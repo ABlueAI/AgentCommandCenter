@@ -51,17 +51,59 @@ assert(CHANNEL.ERROR === 'main-error' && CHANNEL.INFO === 'main-info' && Object.
 // channel; the renderer labels it "[main]".
 const fs = require('fs');
 const path = require('path');
+const vm = require('node:vm');
 const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
 const preload = fs.readFileSync(path.join(__dirname, 'preload.js'), 'utf8');
 const app = fs.readFileSync(path.join(__dirname, 'renderer', 'app.js'), 'utf8');
 assert(/function sendMainLog\(line, kind\)/.test(main) && /channelFor\(line, kind\)/.test(main), 'main has one sender that uses channelFor');
-assert(/const line = `\[TIMING \+\$\{elapsed\}ms\] \$\{msg\}`;\s*console\.log\(line\);\s*sendMainLog\(line, 'routine'\);/.test(main),
-  'timing lines go through it as routine');
+assert(/function tlog\(msg, kind = 'routine'\)/.test(main) &&
+  /const line = `\[TIMING \+\$\{elapsed\}ms\] \$\{msg\}`;\s*console\.log\(line\);\s*sendMainLog\(line, kind\);/.test(main),
+  'timing lines default to routine and forward an explicit kind');
+assert(/const processTree = createProcessTreeKiller\(\{[^}]*\blog: tlog,/.test(main),
+  'process-tree logging reaches tlog with its kind');
+assert(/: createPaneStatusController\(\{[\s\S]*?commandName: AGENT_CMD\.claude,\s*log: tlog,[\s\S]*?publishSetupState: paneStatusPublishers\.publishSetupState,\s*log: tlog,/.test(main),
+  'pane-status version, lock and pipe logging reach tlog with their kind');
 assert(/logUsage: \(line\) => \{\s*console\.log\(line\);\s*sendMainLog\(line, 'routine'\);/.test(main), 'usage lines go through it as routine');
 assert(/log: \(line\) => \{ tlog\(line\); sendMainLog\(line, 'routine'\); \}/.test(main), 'admission budget lines go through it as routine');
 assert(/onMainInfo: \(cb\) => ipcRenderer\.on\('main-info', \(_e, m\) => cb\(m\)\)/.test(preload), 'preload exposes main-info (receive only)');
 assert(/cc\.onMainInfo\(\(m\) => appendLog\('\\n\[main\] ' \+ m \+ '\\n'\)\)/.test(app), 'the renderer labels it [main]');
 assert(/cc\.onMainError\(\(m\) => appendLog\('\\n\[main error\] ' \+ m \+ '\\n'\)\)/.test(app), 'errors keep [main error]');
+
+// Exercise the renderer's actual log appender with a stand-in for the Logs panel. Since #308 the
+// appender batches writes into one animation frame and bounds the log itself (renderer-state.test.js
+// #236 checks reader position); this checks the bound and the truncation notice. A hidden panel
+// (clientHeight 0) skips the scroll handling.
+const logView = { textContent: '', scrollTop: 0, scrollHeight: 42, clientHeight: 0 };
+const logSection = app.slice(app.indexOf('// ---- logs '), app.indexOf('// ---- wiring '));
+const frames = [];
+const appendLog = vm.runInNewContext(logSection + '\nappendLog;', {
+  $(selector) {
+    if (selector !== '#logView') throw new Error(`Unexpected selector: ${selector}`);
+    return logView;
+  },
+  requestAnimationFrame(fn) { frames.push(fn); return frames.length; },
+});
+const flush = () => frames.splice(0).forEach((fn) => fn());
+const maxLogChars = 128 * 1024;
+const trimNotice = '[Older log output truncated]\n';
+appendLog('[main] starting\n');
+appendLog('[main] ready\n');
+flush();
+assert(logView.textContent === '[main] starting\n[main] ready\n', 'short log entries retain their text and order');
+
+const latest = '\n[main error] startup failed\n';
+const oversized = 'x'.repeat(maxLogChars + 100) + latest;
+appendLog(oversized);
+flush();
+assert(logView.textContent.length <= maxLogChars + trimNotice.length && logView.textContent.indexOf(trimNotice) === 0
+  && logView.textContent.endsWith(latest),
+  'an oversized append keeps the newest output within the cap and marks truncation');
+appendLog('[main] retried\n');
+flush();
+assert(logView.textContent.length <= maxLogChars + trimNotice.length &&
+  logView.textContent.indexOf(trimNotice) === 0 && logView.textContent.lastIndexOf(trimNotice) === 0 &&
+  logView.textContent.endsWith(latest + '[main] retried\n'),
+  'continued appends stay bounded with one notice and retain the latest lines');
 
 process.stdout.write(`\nmain-log-level: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
