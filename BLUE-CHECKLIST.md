@@ -1476,13 +1476,13 @@ Step 72 comes from PR #227 (docs/DECISIONS.md, 2026-11-23). Step numbers 69 to 7
 
 Step 75 comes from PR #245. Step numbers 73 and 74 belong to open PRs (#230 and #231).
 
-- [x] **75. Re-deploy the fence hook after PR #245 merges.** *Done 2026-12-01: covered by step 89,
-  which does both (checked from Blue's report to his main chat, 2026-12-01, relayed by the main chat; Blue's words, not verified by an agent).* **About 3 minutes**, the next time you
+- [ ] **75. Re-deploy the fence hook after PR #245 merges.** *2026-12-01, not done yet: step 89,
+  which covers this step, is half reported (see step 89).* **About 3 minutes**, the next time you
   open Mako after merging PR #245. The PR changes the fence hook, and Mako refuses to launch the
   fenced roles (Web Scout, Source Scout, Operator and Page panes) until the deployed copy matches the new one.
   - Before the steps below: after pulling `main`, run `npm ci` in the `app` folder if this checkout
-    hasn't had it since the last pull (until then the Page Reader refuses with "address check is not
-    installed").
+    hasn't had it since the last pull (step 89, which covers this step, needs it: until then the Page
+    Reader refuses with "address check is not installed").
   - Pull `main`, run `scripts/sync-roles.ps1`, and restart Mako fully.
   - **New Agent > 🌐 Web Scout**, **Create & Launch**. The pane should start (before the sync, Mako
     refuses to start it). Then ask it
@@ -1492,10 +1492,11 @@ Step 75 comes from PR #245. Step numbers 73 and 74 belong to open PRs (#230 and 
 
 Step 89 comes from PR #327.
 
-- [x] **89. Re-deploy the fence hook after PR #327 merges, and check a Page pane.** *Done 2026-12-01:
-  fence hook re-deployed with `scripts\sync-roles.ps1` (7 roles), and a Page pane read a page and
-  wrote its report, after `npm ci` in `app\`; the `https://localhost/` refusal and the Web Scout
-  launch weren't named in the report as relayed (checked from Blue's report to his main chat, 2026-12-01, relayed by the main chat; Blue's words, not verified by an agent).* **About 5
+- [ ] **89. Re-deploy the fence hook after PR #327 merges, and check a Page pane.** *2026-12-01,
+  half done: fence hook re-deployed with `scripts\sync-roles.ps1` (7 roles), and a Page pane read a
+  page and wrote its report, after `npm ci` in `app\` (Blue's report to his main chat, 2026-12-01, relayed by the main chat; Blue's words, not verified by an agent). Still to report: the
+  `https://localhost/` refusal and the Web Scout launch; tell any agent both results and it ticks
+  this and step 75.* **About 5
   minutes**, the next time you open Mako after merging PR #327 (if step 75 isn't done yet, do this
   instead of it: it covers both). PR #327 changes the fence hook again, and Mako refuses to launch the
   fenced roles (Web Scout, Source Scout, Operator and Page panes) until the deployed copy matches the
@@ -1709,7 +1710,8 @@ Step 91 comes from PR #314. Step number 90 belongs to an open PR.
   the main chat's walkthrough, which makes the safe copy of `secure.json` first; he didn't say whether
   he re-saved the two credentials or restored them from the copy (checked from Blue's report to his main chat, 2026-12-01, relayed by the main chat; Blue's words, not verified by an agent).* **About 10
   minutes**, on the next Tuesday or Friday PC-check evening after merging PR #314.
-  - Make the safe copy of `secure.json` (in Mako's settings folder) before clearing anything.
+  - Close Mako and make the safe copy of `secure.json` (in Mako's settings folder) before clearing
+    anything; that is the copy you put back below.
   - Pull `main`, fully restart Mako, then save and clear the Gemini key and the ABlueAgent token
     once each; check that each says it worked and that they're still there after another restart.
   - Close Mako, copy `secure.json` in Mako's settings folder somewhere safe, then put `{` (one
@@ -1739,7 +1741,9 @@ Step 88 comes from PR #315 (issue #219). Step numbers 86 and 87 belong to open P
 Step 96 comes from PR #310 (numbered 90 there; renumbered because PR #307's step 90 merged first).
 
 - [x] **96. Check a clean install on Node 26.13.1 (PR #310).** *Done 2026-12-01: clean install on
-  Node 26.13.1; `npm ci` in `app\` completed (checked from Blue's report to his main chat, 2026-12-01, relayed by the main chat; Blue's words, not verified by an agent).* **About 5 minutes**, on the next
+  Node 26.13.1; `npm ci` in `app\` completed (checked from Blue's report to his main chat, 2026-12-01, relayed by the main chat; Blue's words, not verified by an agent). Builder's reading: "clean install"
+  means no blocked install scripts, and Mako started afterwards, since step 89's Page pane ran on
+  it.* **About 5 minutes**, on the next
   Tuesday or Friday PC-check evening after merging PR #310.
   - On a PC with Node 26.13.1, pull `main` in your Mako checkout, open PowerShell in `app\` and
     run `npm ci`.
