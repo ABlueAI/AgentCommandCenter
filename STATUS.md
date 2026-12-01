@@ -106,10 +106,11 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   review run past the run cap, instead of stopping as "needs Blue".
 
 - **The PR sweeper (PR #225, merged 2026-11-25, verified as above; Blue approved it on 2026-11-23, docs/DECISIONS.md
-  2026-11-23):** a Claude routine, "Mako PR sweeper", fires every 6 hours (1:37, 7:37, 13:37 and 19:37
-  Eastern), hourly only on days Blue says are busy, never on a push to `main` (Blue removed that
-  trigger on 2026-11-28); since PR #382 (merged 2026-12-01) each fire first runs a change-check and
-  stops at once when nothing changed in the last 6 hours 20 minutes (docs/SWEEPER.md "Schedule"). It merges `main` into conflicting `claude/` PRs and, since PR #339 (D-092, merged 2026-11-27),
+  2026-11-23):** a Claude routine, "Mako PR sweeper". Since PR #382 (merged 2026-12-01), docs/SWEEPER.md
+  "Schedule" sets it to fire every 6 hours (1:37, 7:37, 13:37 and 19:37 Eastern), hourly only on
+  days Blue says are busy, never on a push to `main` (Blue removed that trigger on 2026-11-28), and
+  every fire except the daily 1:37 full sweep first runs a change-check and stops at once when
+  nothing changed in the last 6 hours 20 minutes; not yet applied to the routine (see below). It merges `main` into conflicting `claude/` PRs and, since PR #339 (D-092, merged 2026-11-27),
   every conflicting `codex/` PR too, fixing Codex's PRs itself instead of asking Codex, clears
   `waits-for-merge` waits, opens PRs for Codex branches that have none and reviews them, and keeps
   this file current through one status PR a day. Its instructions are
