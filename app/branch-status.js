@@ -20,7 +20,7 @@
 
 const STATUS_ARGS = Object.freeze([
   '--no-optional-locks', '-c', 'core.fsmonitor=false', 'status', '--porcelain=v2', '--branch', '-z',
-  '--untracked-files=normal', '--ignore-submodules=all',
+  '--untracked-files=all', '--ignore-submodules=all', // all: each file in a new folder counts
 ]);
 const LIST_WORKTREES_ARGS = Object.freeze(['worktree', 'list', '--porcelain']);
 

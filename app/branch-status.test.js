@@ -328,6 +328,16 @@ async function main() {
     g(work, 'status', '--porcelain');
     assert(fs.statSync(indexFile).mtimeMs !== indexBefore, 'control: a plain git status in the same state does rewrite the index (so the check above is real)');
 
+    // Untracked files inside a new folder count one by one (--untracked-files=all), not as one
+    // collapsed "? newdir/" record.
+    fs.mkdirSync(path.join(work, 'newdir'));
+    fs.writeFileSync(path.join(work, 'newdir', 'a.txt'), 'a\n');
+    fs.writeFileSync(path.join(work, 'newdir', 'b.txt'), 'b\n');
+    r = await readBranchStatus({ execFile, env: ENV }, work);
+    assert(r.ok === true && r.untracked === 3 && r.changed === 6,
+      `real git: two new files in a new folder count as 2 untracked (got ${JSON.stringify(r)})`);
+    fs.rmSync(path.join(work, 'newdir'), { recursive: true, force: true });
+
     // A configured fsmonitor command never runs; a plain git status runs it (the control).
     const marker = path.join(ROOT, 'fsmonitor-ran');
     const hook = path.join(ROOT, 'fsmon.sh');
