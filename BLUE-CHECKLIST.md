@@ -1634,9 +1634,10 @@ Step 93 comes from PR #334 (issue #273). Step numbers 86, 87 and 90 to 92 belong
 
 ## From PR #365 (S47: branch status per agent)
 
-Step 97 comes from PR #365. Step numbers 94 to 96 belong to open PRs.
+Step 99 comes from PR #365 (numbered 97 there; renumbered because PR #335's step 97 merged first). Step
+numbers 92, 94, 95 and 98 belong to open PRs.
 
-- [ ] **97. Check each agent's branch status on Windows (S47, PR #365).** **About 5 minutes**, on
+- [ ] **99. Check each agent's branch status on Windows (S47, PR #365).** **About 5 minutes**, on
   the next Tuesday or Friday PC-check evening after merging PR #365, after fully restarting Mako,
   with a repo that has at least one agent worktree.
   - On the Terminals tab, each agent's card and sidebar row show a short line under its name, such
