@@ -202,12 +202,20 @@ assert(rules.includes('git -c user.name=merge-check -c user.email=merge-check@in
 assert(rules.includes('"Merge order: #A, then #B; any order: #C, #D"'),
   'AGENTS.md step 5 requires the merge-order line');
 
-// Checklist numbering (AGENTS.md: a new step takes the next free number, never reused).
-const numbers = [...checklist.matchAll(/^- \[[ x]\] \*\*(\d+)\. /gm)].map((m) => Number(m[1]));
+// Checklist numbering (AGENTS.md: a new step takes the next free number, never reused). Struck steps
+// (dropped, superseded, or cut by Blue under D-095: "- **N. ~~title~~ Cut.**") keep their numbers too.
+const numbers = [...checklist.matchAll(/^- (?:\[[ x]\] )?\*\*(\d+)\. /gm)].map((m) => Number(m[1]));
 const dupes = numbers.filter((n, i) => numbers.indexOf(n) !== i);
 assert(dupes.length === 0, `checklist step numbers are unique (duplicates: ${dupes.join(', ') || 'none'})`);
 assert(numbers.includes(27) && numbers.includes(28), 'checklist has S04 steps 27 (apply) and 28 (usage credits off)');
 assert(numbers.includes(50), 'checklist has step 50 (apply the merge-order prompts)');
+// D-095 (Blue, 2026-12-01): cut PC checks are struck, never ticked, and keep their place (the usage
+// panel points at step 41's statusLine set-up).
+const cutSteps = [15, 29, 38, 39, 40, 41, 44, 45, 48, 73, 74, 76, 79, 81, 83, 97];
+for (const n of cutSteps) {
+  assert(new RegExp('^- \\*\\*' + n + '\\. ~~[^\\n]+~~ Cut\\.\\*\\* \\*Cut by Blue, 2026-12-01 \\(D-095\\): not tested; fixed if it shows up in use\\.', 'm').test(checklist),
+    `checklist step ${n} is closed as cut by Blue (D-095), not ticked`);
+}
 
 // The PR sweeper (docs/SWEEPER.md, Blue 2026-11-23): an unattended pusher, so its guardrails are pinned
 // the same way as the runner's. Its sections are fenced `text` blocks read from that file.

@@ -1102,7 +1102,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
     `ABlueAgent <344505663+ABlueAgent@users.noreply.github.com>`. Don't push it.
   - *Done when:* you tell an agent what you saw (or what differed). It ticks this with the date, and
     the status PR marks S07 done.
-- **40. ~~S10 on your PC: one-click authority.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **5 minutes**, after you merge the S10 PR,
+- **40. ~~S10 on your PC: one-click authority.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again. A security-guard check, which the PC-check rule would keep if it were new; cut on Blue's explicit word of 2026-12-01, not under the rule.* About **5 minutes**, after you merge the S10 PR,
   #125. Details in docs/AUTHORITY-LEVELS.md.
   - Pull `main` and restart Mako fully. The terminal toolbar shows **Authority** set to "Medium ·
     accept edits".
@@ -1206,7 +1206,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   - *Done when:* the page-reader test and the final suite, `renderer/admission-view.test.js`, both
     pass and `npm test` exits successfully. Tell an agent the result so it can tick this with the date.
 
-- **76. ~~Issue #162 on your PC: the Page Reader refuses local addresses.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **3 minutes**,
+- **76. ~~Issue #162 on your PC: the Page Reader refuses local addresses.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again. A security-guard check, which the PC-check rule would keep if it were new; cut on Blue's explicit word of 2026-12-01, not under the rule.* About **3 minutes**,
   after you merge PR #250 (it adds the `ipaddr.js` package).
   - Pull `main`, run `npm ci` in `app`, and restart Mako fully. Until `npm ci` has run, Mako starts
     as usual and only the Page Reader refuses, with "run npm ci in the app folder, then restart Mako".
@@ -1620,7 +1620,7 @@ behind both steps are in the private report from the S38 session, not in this pu
     this public repository.
   - *Done when:* you've told any agent your answer on each; it records them in docs/DECISIONS.md and
     ticks this with the date and your words.
-- **79. ~~S38's checks on your PC (PR #254).~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* **About 10 minutes**, on the next Tuesday or Friday
+- **79. ~~S38's checks on your PC (PR #254).~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again. A security-guard check, which the PC-check rule would keep if it were new; cut on Blue's explicit word of 2026-12-01, not under the rule.* **About 10 minutes**, on the next Tuesday or Friday
   PC-check evening after merging PR #254, with the S38 private report open. Some findings rest on
   Windows behaviour a cloud session can't run; the report lists each one with a check of under 2
   minutes.
@@ -1666,7 +1666,7 @@ open PRs (#253 and #254).
 
 Step 97 comes from PR #335. Step numbers 92 and 94 to 96 belong to open PRs.
 
-- **97. ~~Check the Mako window and voice after PR #335's window settings (PR #335).~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again. Blue, 2026-12-01: "dictation and tts work as they always have."* **About 5
+- **97. ~~Check the Mako window and voice after PR #335's window settings (PR #335).~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again. A security-guard check, which the PC-check rule would keep if it were new; cut on Blue's explicit word of 2026-12-01, not under the rule. Blue, 2026-12-01: "dictation and tts work as they always have."* **About 5
   minutes**, on the next Tuesday or Friday PC-check evening after merging PR #335. The PR states the
   main window's `sandbox: true` and `webviewTag: false` explicitly, which a cloud session can't check
   in a real Electron window.
