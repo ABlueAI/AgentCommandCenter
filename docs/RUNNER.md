@@ -14,6 +14,17 @@ below posts fix requests or conflict comments for Codex, or leaves fixes to Code
 (docs/CODEX-BUILDER-LANE.md item 6; docs/SWEEPER.md, "CODEX PRS: CLAUDE FIXES"). The stored and
 proposed prompts are not rewritten here; aligning them is a follow-up.
 
+Since 2026-12-01 (Blue: "yes i meant claude routines"; docs/DECISIONS.md, 2026-12-01), two usage
+rules win over everything below:
+
+1. **The all-day runner stays off.** The "Mako all-day runner" routine has been off since
+   2026-11-27 and stays off until a plan row is due for it. Turning it on needs Blue's word (in his
+   session or a comment by `ABlueAI` that no one else has edited); no agent turns it on by itself.
+   The schedule and prompts below describe it for when it is on again.
+2. **Waves of fix and review sessions.** When Blue's main chat starts cloud sessions to fix or
+   review PRs, one session handles 5 to 7 PRs, never one session per PR. The pre-ready reviewers
+   run on review run 1 only (AGENTS.md "How work flows" step 3, "Pre-ready reviewers").
+
 ## Schedule
 
 - **When:** every day at 8:01 AM Eastern (`CRON_TZ=America/New_York 1 8 * * *`), one minute after
