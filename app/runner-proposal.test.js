@@ -320,6 +320,8 @@ const usageMustHave = [
   [shortPrompt, 'Window: always 380 minutes (6 hours 20 minutes), whatever the schedule.', 'short prompt: the fixed window'],
   [shortPrompt, 'Change-check, before reading any file yourself.', 'short prompt: change-check first'],
   [shortPrompt, 'Read docs/SWEEPER.md on main and follow it', 'short prompt: points to this file'],
+  [sweeper, '**The idle exit is Blue\'s exception to "The shared brain".**', 'the idle exit is recorded as Blue\'s exception to the shared-brain read'],
+  [shortPrompt, 'except that step 3\'s change-check runs before its shared-brain reads (Blue\'s exception, docs/DECISIONS.md 2026-12-01)', 'short prompt: names the exception it relies on'],
   [shortPrompt, 'Never merge a PR, enable auto-merge, push to main, force-push, change repository settings', 'short prompt: never merges or pushes to main'],
 ];
 for (const [block, text, label] of usageMustHave) assert(block.includes(text), `sweeper ${label}`);
