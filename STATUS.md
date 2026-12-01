@@ -3,7 +3,13 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-01 by the PR sweeper's status PR of the day (covers main up to 8c13978:
+Updated 2026-12-01 by the PR sweeper's second status PR of the day (covers main up to 115c785:
+PR #376, Codex's follow-up on safe error codes (the Gemini key IPC refusal comment, #248; seven
+other rows deferred); PR #377, Codex's follow-up on the licence checker and notices (the app
+README's vendor layout and the TTS comment, #168; the other rows deferred); neither is a plan row;
+verified: GitHub's REST API, read 2026-12-01 about 17:15 UTC, shows them merged 2026-12-01 16:24
+and 16:25 UTC in that order). Before that: updated 2026-12-01 by the PR sweeper's status PR of
+the day, PR #380 (covers main up to 8c13978:
 PR #369, `npm test` discovers the app's test files (`app/run-tests.js`) instead of a list in
 `app/package.json`; PR #335, S38's low-severity hardening (explicit renderer sandbox, no
 webviews; Blue's restart check is checklist step 97); neither is a plan row; verified: GitHub's
