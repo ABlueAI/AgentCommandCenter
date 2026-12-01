@@ -6,7 +6,8 @@ it, adding the date and how they checked. Blue can tick boxes himself, or tell a
 
 Permanent link: https://github.com/ABlueAI/AgentCommandCenter/blob/main/BLUE-CHECKLIST.md
 
-Last updated 2026-11-24 by Claude (S14, PR #253: step 18 ticked with your go on the UI, step 77
+Last updated 2026-12-01 by Claude (D-095: 16 PC checks cut by you, steps 75 and 89 ticked, the
+"Open for Blue" list updated); earlier, on 2026-11-24, by Claude (S14, PR #253: step 18 ticked with your go on the UI, step 77
 added to read the brief's questions); earlier, on 2026-11-23, by Claude (S53's AgentPlayback verdict recorded and step 67 ticked, PR
 #208); earlier, on 2026-11-23 (S37, PR #218: step 69 added, a 3-minute live check of the
 account guard on the PowerShell tool); earlier, on 2026-11-21 (your decisions of 2026-11-16 to 2026-11-21, PR #212: steps 27
@@ -34,7 +35,9 @@ changed to classic `public_repo` (PR #46); step 8 moved to 2026-10-28 and steps 
 Updated 2026-11-26 by Claude (checklist cleanup, PR #303): step 77 ticked, steps 30, 59 and 72
 struck as superseded, steps 22 and 27 handed to agents (your part of each is done), each with its
 evidence in the step. Later the same day (issue #304): step 27 ticked against the routine read-back
-recorded in docs/RUNNER.md, and step 81 (from PR #283) added. This is everything still open for you on `main`, grouped by when. Each
+recorded in docs/RUNNER.md, and step 81 (from PR #283) added. On 2026-12-01 (D-095, the PC-check
+rule): you cut 16 PC checks without testing them, so they leave this list, and steps 75 and 89 are
+ticked from your report. This is everything still open for you on `main`, grouped by when. Each
 link goes to the section that holds the step. Under D-090 (your words, 2026-11-25; on `main` since
 PR #301 merged on 2026-11-26) agents decide procedural PR questions themselves, such as "one more
 push" or "one more review run", so those are not listed here.
@@ -80,20 +83,17 @@ push" or "one more review run", so those are not listed here.
 
 **PC-check evenings** (Tuesdays and Fridays; next: Friday 2026-11-27, then Tuesday 2026-12-01):
 
-- [Step 15](#any-time-not-blocking), the voice check on Electron 42.11.16 (10 minutes).
 - [Step 69](#from-s37-the-account-guard-and-the-powershell-tool) (3 minutes), then
   [step 35](#any-time-not-blocking) (15 minutes), then [step 49](#any-time-not-blocking) (5 minutes
   per PC), in that order.
-- [Steps 23 and 24](#any-time-not-blocking) (24 is optional), [29](#any-time-not-blocking),
-  [31](#any-time-not-blocking) (its plugin bullet waits for your word on PR #300),
-  [38, 39, 40, 41, 44, 45 and 48](#any-time-not-blocking),
-  [74 and 76](#any-time-not-blocking): the older PC checks, each a few minutes.
-- [Step 57](#from-the-mako-11-decision-sheet-2026-11-16) (10 minutes),
-  [step 73](#video-scout-s54) (20 minutes; PR #230 merged 2026-11-26),
-  [step 75](#from-s58-fenced-web-reading-agents) (3 minutes) and
-  [step 79](#from-s38-the-full-security-check) (10 minutes, with the S38 private report).
-- [Step 81](#from-s66-the-shared-navigation), the three-tab shell (10 minutes; PR #283 merged
-  2026-11-26).
+- [Steps 23 and 24](#any-time-not-blocking) (24 is optional) and
+  [31](#any-time-not-blocking) (its plugin bullet waits for your word on PR #300): the older PC
+  checks, each a few minutes.
+- [Step 57](#from-the-mako-11-decision-sheet-2026-11-16) (10 minutes).
+- **Cut by you on 2026-12-01, not tested (D-095):** steps 15, 29, 38, 39, 40, 41, 44, 45, 48, 73,
+  74, 76, 79, 81, 83 and 97. Each is closed where it stands; anything they would have caught gets
+  fixed if it shows up in use. No agent asks you for them again. New PC checks follow the rule in
+  AGENTS.md "The shared brain".
 
 **At H1:**
 
@@ -547,7 +547,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
     ticks this on your word (it can't see the token), which lets the runner start S06. The S06 PR
     then shows a pull request opened from a local Mako pane with `ABlueAgent` as its author and
     confirms the exact scopes.
-- [ ] **15. Check voice on the new Electron (after you merge PR #45, S02).** About 10 minutes, the
+- **15. ~~Check voice on the new Electron (after you merge PR #45, S02).~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again. Blue, 2026-12-01: "dictation and tts work as they always have."* About 10 minutes, the
   next time you sit down at your PC. S02 moves Mako from Electron 42.5.0 to 42.11.15 for six security
   fixes; step 15 now also covers S36's 42.11.16. CI covers the code, but only your PC has the microphone, GPU and speakers.
   - Fully close Mako. In PowerShell: `cd` to the repo, `git switch main`, `git pull`, then `cd app`
@@ -843,7 +843,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   - *Done when:* that session reads the scheduled task back, its prompt matches docs/RUNNER.md
     "Current prompt (verbatim)" on `main`, and it ticks this step with the date and how it checked.
 
-- [ ] **29. Quick Links bundle on your PC (S12).** About **5 minutes**, after you merge the S12 PR,
+- **29. ~~Quick Links bundle on your PC (S12).~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **5 minutes**, after you merge the S12 PR,
   #86. Pull `main`, then fully close and restart Mako (renderer changes need a full restart).
   - Quick Links > **Manage** > **+ Add Mako bundle** > **Save Changes**. Seven links appear: Claude
     desktop, Codex app, Mako PRs, Project board, Obsidian vault, Hermes docs, Dodaios docs. Your
@@ -1078,7 +1078,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   - *Done when:* you tell an agent the drafts are final (or what to change). It ticks this with the
     date and your words.
 
-- [ ] **38. S07 on your PC: stable and dev copies side by side.** About **12 minutes**, after you
+- **38. ~~S07 on your PC: stable and dev copies side by side.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **12 minutes**, after you
   merge the S07 PR, #123. Steps are in docs/DEV-INSTANCE.md.
   - Pull `main` in your usual checkout and restart Mako fully: the title still reads `Mako 1.0.0 ·
     main@...`, your settings and Quick Links are as before, and the toolbar's Claude status shows
@@ -1102,7 +1102,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
     `ABlueAgent <344505663+ABlueAgent@users.noreply.github.com>`. Don't push it.
   - *Done when:* you tell an agent what you saw (or what differed). It ticks this with the date, and
     the status PR marks S07 done.
-- [ ] **40. S10 on your PC: one-click authority.** About **5 minutes**, after you merge the S10 PR,
+- **40. ~~S10 on your PC: one-click authority.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **5 minutes**, after you merge the S10 PR,
   #125. Details in docs/AUTHORITY-LEVELS.md.
   - Pull `main` and restart Mako fully. The terminal toolbar shows **Authority** set to "Medium ·
     accept edits".
@@ -1134,7 +1134,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
        no). High now sends the same tool lists as Medium, so every git command asks. Delete
        `s31-check.txt`.
     5. Tell an agent what each step did.
-- [ ] **41. S11 on your PC: usage panel.** About **10 minutes**, after you merge the S11 PR, #126.
+- **41. ~~S11 on your PC: usage panel.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again. The set-up bullets below stay for reference: Mako's usage panel points at this step for the `statusLine` line, which is a set-up step, not a check.* About **10 minutes**, after you merge the S11 PR, #126.
   Details in docs/USAGE-PANEL.md.
   - Pull `main` in your usual (stable) copy, not the dev copy, and restart Mako fully. The top bar
     shows `5h –`, `Week –`, "No usage yet" and a **Set up** button. Click **Set up** (it copies one
@@ -1157,7 +1157,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   - *Done when:* you tell an agent what you saw (or what differed). It ticks this with the date, and
     the status PR marks S11 done.
 
-- [ ] **39. S08 on your PC: session memory.** About **3 minutes**, after you merge the S08 PR, #124.
+- **39. ~~S08 on your PC: session memory.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **3 minutes**, after you merge the S08 PR, #124.
   - Pull `main` and restart Mako fully. Open a builder pane, wait for Claude to start, send one short
     message (for example "Reply with one word: ready") and wait for the reply, then close the pane.
     Claude Code writes a session's transcript only after its first message, so without one there
@@ -1185,7 +1185,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
     comments with no login, click, typing or robot check.
   - *Done when:* the verdict and what you saw are on PR #130. Done.
 
-- [ ] **48. S15 on your PC: send a Reddit thread to the Reviewer.** About **10 minutes**, after you
+- **48. ~~S15 on your PC: send a Reddit thread to the Reviewer.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **10 minutes**, after you
   merge PR #130.
   - Pull `main`, run `npm ci` in `app`, then `npx playwright install chromium` in `app` (once; it
     installs the browser version the lockfile pins), run `scripts/sync-roles.ps1`, and restart Mako
@@ -1199,14 +1199,14 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   - *Done when:* you tell an agent the Reviewer answered from the thread (or what went wrong). It
     ticks this with the date. This is S15's "Done when".
 
-- [ ] **74. Issue #211 on your PC: run the app tests with page-reader installed.** About **5 minutes**
+- **74. ~~Issue #211 on your PC: run the app tests with page-reader installed.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **5 minutes**
   with dependencies already installed, at the next PC check after the draft fix is available.
   - Check out the fix branch on a Windows PC where the page-reader agent is already installed.
     From the `app` folder, run `npm test`.
   - *Done when:* the page-reader test and the final suite, `renderer/admission-view.test.js`, both
     pass and `npm test` exits successfully. Tell an agent the result so it can tick this with the date.
 
-- [ ] **76. Issue #162 on your PC: the Page Reader refuses local addresses.** About **3 minutes**,
+- **76. ~~Issue #162 on your PC: the Page Reader refuses local addresses.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **3 minutes**,
   after you merge PR #250 (it adds the `ipaddr.js` package).
   - Pull `main`, run `npm ci` in `app`, and restart Mako fully. Until `npm ci` has run, Mako starts
     as usual and only the Page Reader refuses, with "run npm ci in the app folder, then restart Mako".
@@ -1215,7 +1215,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
     www.reddit.com thread URL: the page-reader pane should start as before.
   - *Done when:* you tell an agent both results. It ticks this with the date.
 
-- [ ] **44. S09 on your PC: Resume or Start fresh.** About **5 minutes**, after you merge the S09
+- **44. ~~S09 on your PC: Resume or Start fresh.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **5 minutes**, after you merge the S09
   PR, #131 (and S08's step 39, which it builds on).
   - Pull `main` and restart Mako fully. Open a builder pane on a worktree and a bare `claude` pane,
     and ask the builder something short (for example "say hello"). Close Mako with both open.
@@ -1229,7 +1229,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   - *Done when:* you tell an agent what you saw (or what differed), in particular whether the
     resumed builder kept its role. It ticks this with the date, and the status PR marks S09 done.
 
-- [ ] **45. S21 on your PC: the B2 shark icon on the taskbar.** About **3 minutes**, after you merge
+- **45. ~~S21 on your PC: the B2 shark icon on the taskbar.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **3 minutes**, after you merge
   the S21 PR (B2 shark, the PR that replaces #127).
   - Pull `main` and restart Mako fully from its desktop shortcut. The taskbar button and the window
     icon show the shark with the bolder white centre "M" (B2, your pick on 2026-10-28).
@@ -1445,7 +1445,7 @@ Step 72 comes from PR #227 (docs/DECISIONS.md, 2026-11-23). Step numbers 69 to 7
 
 ## Video Scout (S54)
 
-- [ ] **73. Run real videos through Video Scout with Claude Code (PR #230).** About **20 minutes**
+- **73. ~~Run real videos through Video Scout with Claude Code (PR #230).~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **20 minutes**
   with Whisper cached (most of it is the 10-minute video's download and transcription). On first
   use, allow extra time for the 1.1–1.6 GB Whisper model download. After installing the S54 build,
   fully restart Mako.
@@ -1473,7 +1473,11 @@ Step 72 comes from PR #227 (docs/DECISIONS.md, 2026-11-23). Step numbers 69 to 7
 
 Step 75 comes from PR #245. Step numbers 73 and 74 belong to open PRs (#230 and #231).
 
-- [ ] **75. Re-deploy the fence hook after PR #245 merges.** **About 3 minutes**, the next time you
+- [x] **75. Re-deploy the fence hook after PR #245 merges.** *Done 2026-12-01 through step 89,
+  which covers it ("do this instead of it: it covers both"): a Web Scout pane launched after the
+  fence-hook re-deploy, which is this step's "Done when" (Blue's report to his main chat, 2026-12-01,
+  relayed by the main chat; not verified by an agent). The `C:\Windows\win.ini` read below wasn't
+  reported.* **About 3 minutes**, the next time you
   open Mako after merging PR #245. The PR changes the fence hook, and Mako refuses to launch the
   fenced roles (Web Scout, Source Scout, Operator and Page panes) until the deployed copy matches the new one.
   - Pull `main`, run `scripts/sync-roles.ps1`, and restart Mako fully.
@@ -1485,7 +1489,15 @@ Step 75 comes from PR #245. Step numbers 73 and 74 belong to open PRs (#230 and 
 
 Step 89 comes from PR #327.
 
-- [ ] **89. Re-deploy the fence hook after PR #327 merges, and check a Page pane.** **About 5
+- [x] **89. Re-deploy the fence hook after PR #327 merges, and check a Page pane.** *Done
+  2026-12-01: "89 ok" (Blue's report to his main chat, 2026-12-01, relayed by the main chat; Blue's
+  words, not verified by an agent). After `npm ci` in `app\` and the fence-hook re-deploy, a Page
+  pane read a page and wrote its report; Blue's screenshots showed the Page Reader refusing a
+  localhost address and a Web Scout pane that launched. Builder's reading: that meets both checks
+  and the "Done when"; the relay doesn't say whether the refusal was the pane's "Blocked by Mako page
+  fence" or the New Agent dialog's own refusal. For the record, not part of this step: that Web
+  Scout run said 4 of its 5 searches were rejected, cause unknown (issue #389). This also
+  closes step 75.* **About 5
   minutes**, the next time you open Mako after merging PR #327 (if step 75 isn't done yet, do this
   instead of it: it covers both). PR #327 changes the fence hook again, and Mako refuses to launch the
   fenced roles (Web Scout, Source Scout, Operator and Page panes) until the deployed copy matches the
@@ -1538,7 +1550,7 @@ Step 77 comes from PR #253.
 
 Step 81 comes from PR #283.
 
-- [ ] **81. PC check of the three-tab shell (S66).** **About 10 minutes**, at the first Tuesday or
+- **81. ~~PC check of the three-tab shell (S66).~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* **About 10 minutes**, at the first Tuesday or
   Friday PC-check evening after PR #283 merges. Pull `main` and fully restart Mako, then:
   1. Mako opens on the **Control room** tab with your panes as before, under a thin blue scope stripe
      naming the repo, with Brain and Aquarium tabs beside it and a rail of round repo emblems on the
@@ -1560,7 +1572,7 @@ Step 81 comes from PR #283.
 
 Step 83 comes from PR #286.
 
-- [ ] **83. Check the daily idle-sessions list on your PC.** **About 5 minutes**, at the next Tuesday
+- **83. ~~Check the daily idle-sessions list on your PC.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* **About 5 minutes**, at the next Tuesday
   or Friday PC check after PR #286 merges, on the dev copy (`npm run start:dev` in `app`).
   - Close Mako with one Claude pane open, then in Mako's settings folder for the dev copy open
     `session-memory.json` and, in that record, set `startedAt`, `stoppedAt` and (if it is there)
@@ -1608,7 +1620,7 @@ behind both steps are in the private report from the S38 session, not in this pu
     this public repository.
   - *Done when:* you've told any agent your answer on each; it records them in docs/DECISIONS.md and
     ticks this with the date and your words.
-- [ ] **79. S38's checks on your PC (PR #254).** **About 10 minutes**, on the next Tuesday or Friday
+- **79. ~~S38's checks on your PC (PR #254).~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* **About 10 minutes**, on the next Tuesday or Friday
   PC-check evening after merging PR #254, with the S38 private report open. Some findings rest on
   Windows behaviour a cloud session can't run; the report lists each one with a check of under 2
   minutes.
@@ -1654,7 +1666,7 @@ open PRs (#253 and #254).
 
 Step 97 comes from PR #335. Step numbers 92 and 94 to 96 belong to open PRs.
 
-- [ ] **97. Check the Mako window and voice after PR #335's window settings (PR #335).** **About 5
+- **97. ~~Check the Mako window and voice after PR #335's window settings (PR #335).~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again. Blue, 2026-12-01: "dictation and tts work as they always have."* **About 5
   minutes**, on the next Tuesday or Friday PC-check evening after merging PR #335. The PR states the
   main window's `sandbox: true` and `webviewTag: false` explicitly, which a cloud session can't check
   in a real Electron window.

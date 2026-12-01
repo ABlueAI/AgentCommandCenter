@@ -3,6 +3,25 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-01: PC checks, the rule and the cut list (D-095)
+
+Blue said these on 2026-12-01 in his main chat (Mako main), after doing seven PC checks and asking
+whether they were a waste of time. The main chat had proposed keeping six checks, cutting the rest,
+finishing the automatic window test (S72, PR #306), and a rule limiting new PC checks. His words are
+quoted as the hand-off for this PR relayed them (not verified here: this cloud session can't see
+that chat). How AGENTS.md and BLUE-CHECKLIST.md word them is the builder's reading, proposed in
+this PR; merging it approves that. "Builder's reading" and 🤖 mark lines that are the builder's,
+not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-095: a rule for new PC checks.** Builder's reading, written into AGENTS.md "The shared brain" ("PC checks"): a PR adds a PC check for Blue to BLUE-CHECKLIST.md only when both hold: a failure would be hard to undo, or it is a security, credential or merge guard; and no automatic test, the S72 smoke test included, can cover it. Something that would show up in Blue's normal use of Mako and can be fixed afterwards gets no PC check: the builder covers it with an automatic test where it can, and otherwise names it in the TLDR's "not covered" test line. Set-up steps (sign-ins, settings, installs) are not checks and are unaffected. | "the rule may also help but if they are things that can be fixed in the near future as well, i dont want to bother. many things could still pop up during the real use workdays and fixed after the fact. lets focus on the ones that are most important. make it a rule and lets cut the slop." |
+| **Keep six PC checks, cut the rest.** Kept: steps 94, 95, 78, 69, 65 and 70. Cut without testing: steps 97, 81, 83, 73, 79, 74, 76, 15, 29, 38, 39, 44, 40, 41, 48 and 45, each closed in BLUE-CHECKLIST.md as "Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use", never as verified. Steps 54, 55, 80 (H1 set-up) and 57 stay open as they are. | "Keep, 6 checks cut the rest. dictation and tts work as they always have." |
+| **Finish S72, the automatic window test (PR #306).** It waits for PR #346; issue #388 lists, for each cut step, whether the smoke test could cover it. | "yes, yes, please." |
+| **🤖 Claude decided: where the rule goes.** In AGENTS.md "The shared brain", right after the sentence that sends everything Blue must do to BLUE-CHECKLIST.md, because that is where a builder adding a checklist step meets it; "Who does what" (Blue's PC-check evenings) points back to it. A PR that adds a PC check says in its TLDR which condition it meets, so a reviewer can check it. | Builder's reading of "make it a rule" (2026-12-01). |
+| **🤖 Claude decided: how a cut step is closed.** The file's existing format for steps that won't be done (as steps 6, 10, 26, 30, 59 and 72): no checkbox, the title struck through, then "Cut." and the reason, with the step's text left in place so links and the app's pointers (step 41's `statusLine` set-up) still work. Plan rows whose "Done when" waits on a cut step are not changed here; the PR lists them for a plan-change PR. | Builder's reading of "cut the rest" (2026-12-01). |
+| **Steps 75 and 89 ticked from Blue's report.** After `npm ci` and the fence-hook re-deploy, a Page pane read a page and wrote its report; Blue then sent screenshots of the Page Reader refusing a localhost address and of a Web Scout pane that launched. Builder's reading: that meets step 89, which covers step 75. For the record: that Web Scout run said 4 of 5 of its searches were rejected, cause unknown (issue #389). Relayed by the main chat (not verified here). | "89 ok" |
+
 ## 2026-12-01: cut wasted Claude usage in the routines
 
 Blue said these in his watcher chat (Mako main): the two quotes dated 2026-11-27 on that day, the

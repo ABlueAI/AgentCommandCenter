@@ -54,7 +54,24 @@ Every session, any agent, starts by reading these on `main`:
 
 Anything Blue must do goes into `BLUE-CHECKLIST.md` in order, with when, how long and how you will
 verify it, never only in a chat message or a PR. Tick a box only after verifying it, with the date
-and how you checked. Every PR leaves `STATUS.md` to the PR sweeper's status PR, the only PR that
+and how you checked.
+
+**PC checks** (D-095; Blue, 2026-12-01: "lets focus on the ones that are most important. make it a
+rule and lets cut the slop"). A PR adds a check for Blue to run on his PC to `BLUE-CHECKLIST.md`
+only when both hold:
+
+1. a failure would be hard to undo, or the check covers a security, credential or merge guard; and
+2. no automatic test can cover it, the Windows CI smoke test (S72) included.
+
+Anything else that would show up in Blue's normal use of Mako and can be fixed afterwards gets no
+PC check: the builder covers it with an automatic test where it can, and otherwise names it in the
+TLDR's "not covered" test line. A PR that does add a PC check says in its TLDR which part of
+condition 1 it meets and why no test can cover it. Set-up steps Blue must do (sign-ins, settings,
+installs) are not checks and are unaffected. The PC checks Blue cut on 2026-12-01 are closed in
+`BLUE-CHECKLIST.md` as "Cut by Blue, 2026-12-01 (D-095)": they were never run, so they are neither
+passed nor open, and no agent asks him for them again.
+
+Every PR leaves `STATUS.md` to the PR sweeper's status PR, the only PR that
 edits it (docs/SWEEPER.md, Job D; Blue, 2026-11-23); a session that finds a merge more than a day
 old missing from both `STATUS.md` and every open "Sweeper status" PR adds "NOT READY: PR sweeper not running" to its session-end message. Once session S04's all-day
 runner is merged and applied to the scheduled task (recorded as the ticked BLUE-CHECKLIST.md step
@@ -580,7 +597,8 @@ account stays clear of GitHub's abuse detection.
 - **Blue**: sets goals, approves plan changes, merges. Owns credentials and repository settings.
   He merges in one sitting each evening, about 10 minutes, after the 8:03 PM digest, and does PC
   checks on Tuesday and Friday evenings until H1 automates them (Blue, 2026-11-16), so anything an
-  agent needs him to check on a PC goes in BLUE-CHECKLIST.md for the next of those evenings.
+  agent needs him to check on a PC goes in BLUE-CHECKLIST.md for the next of those evenings, and
+  only if "PC checks" under "The shared brain" allows it (D-095).
 - **The commander and the watcher** (Blue, 2026-11-24; docs/DECISIONS.md, D-084): "Mako command",
   a local Claude chat on Blue's always-on H1 PC (plan row S67, which Blue sets up there,
   BLUE-CHECKLIST.md step 80), runs the build. On a 30-minute heartbeat it starts and resumes cloud
