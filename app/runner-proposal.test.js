@@ -305,8 +305,8 @@ const usageMustHave = [
   [sweepChanges, 'gh api "repos/ABlueAI/AgentCommandCenter/pulls?state=all&sort=updated&direction=desc&per_page=5" --jq \'[.[].updated_at] | max\'', 'the change-check reads the newest PR update of any state'],
   [sweepChanges, 'gh api "repos/ABlueAI/AgentCommandCenter/activity?per_page=20" --jq \'[.[].timestamp] | max\'', 'the change-check reads the newest activity entry'],
   [sweepChanges, 'gh api "repos/ABlueAI/AgentCommandCenter/actions/runs?event=pull_request&per_page=5" --jq \'[.workflow_runs[].updated_at] | max\'', 'the change-check sees CI finishing on a PR'],
-  [sweepChanges, 'Nothing changed only when all four commands succeeded', 'the change-check skips only on clean evidence'],
-  [sweepChanges, 'and P, A and R are all earlier than W', 'the change-check skips only when every signal is older than the window'],
+  [sweepChanges, 'Nothing changed only when all five commands succeeded', 'the change-check skips only on clean evidence'],
+  [sweepChanges, 'P, A and R are all earlier than W (compare them as text: these UTC timestamps sort the same as times), and Q is 0.', 'the change-check skips only when every signal is older than the window'],
   [sweepChanges, 'The window is always 380 minutes (6 hours 20 minutes), whatever the schedule; a prompt never makes it shorter.', 'the window never shrinks below the 6-hour gap'],
   [sweepChanges, 'end with "NOT READY: sweeper change-check failed (<what failed>)"', 'a failed change-check reaches Blue as NOT READY'],
   [sweepChanges, 'That includes your own pushes, comments and labels in the window', 'the sweeper\'s own writes count as a change'],
@@ -329,10 +329,10 @@ const usageMustHave = [
 for (const [block, text, label] of usageMustHave) assert(block.includes(text), `sweeper ${label}`);
 // The short prompt decides the skip before any file is read, so its commands and rule must match the
 // file's CHANGE-CHECK exactly: pin every command line and the skip and fail-open sentences in both.
-const checkLines = sweepChanges.split('\n').filter((l) => /^\s*[WPAR]=\$\(/.test(l)).map((l) => l.trim());
-assert(checkLines.length === 4, `CHANGE-CHECK has the four commands W, P, A and R (got ${checkLines.length})`);
+const checkLines = sweepChanges.split('\n').filter((l) => /^\s*[WPARQ]=\$\(/.test(l)).map((l) => l.trim());
+assert(checkLines.length === 5, `CHANGE-CHECK has the five commands W, P, A, R and Q (got ${checkLines.length})`);
 for (const line of checkLines) assert(shortPrompt.includes(line), `short prompt runs the same command: ${line.slice(0, 2)}`);
-for (const text of ['P, A and R are all earlier than W', 'end with the single line "Sweeper: nothing to do (nothing changed since the last fire; earlier NOT READY lines still stand)" and stop',
+for (const text of ['P, A and R are all earlier than W (compare as text), and Q is 0', 'end with the single line "Sweeper: nothing to do (nothing changed since the last fire; earlier NOT READY lines still stand)" and stop',
   'first write "Sweeper: change-check failed (<what failed>); doing the full sweep"', 'end with "NOT READY: sweeper change-check failed (<what failed>)"'])
   assert(shortPrompt.includes(text), `short prompt keeps the change-check rule: ${text.slice(0, 40)}`);
 assert(shortPrompt.split('\n').length < 25, 'the sweeper\'s short prompt stays under 25 lines');
