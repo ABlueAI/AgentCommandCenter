@@ -301,28 +301,40 @@ assert(!/[@＠]codex/i.test(sweeper), 'docs/SWEEPER.md never writes Codex\'s han
 const shortPrompt = sweeperBlock('## The routine\'s short prompt');
 const usageMustHave = [
   [sweepChanges, 'CHANGE-CHECK (Blue, 2026-12-01', 'the change-check block'],
-  [sweepChanges, 'before reading AGENTS.md or any other file, and before START step 2', 'the change-check runs first, before any rule file'],
+  [sweepChanges, 'before START step 2 and before reading AGENTS.md\'s shared-brain files, docs/SWEEPER.md or any other file yourself', 'the change-check runs first, before any rule file'],
   [sweepChanges, 'gh api "repos/ABlueAI/AgentCommandCenter/pulls?state=all&sort=updated&direction=desc&per_page=5" --jq \'[.[].updated_at] | max\'', 'the change-check reads the newest PR update of any state'],
   [sweepChanges, 'gh api "repos/ABlueAI/AgentCommandCenter/activity?per_page=20" --jq \'[.[].timestamp] | max\'', 'the change-check reads the newest activity entry'],
-  [sweepChanges, 'Nothing changed only when all three commands succeeded', 'the change-check skips only on clean evidence'],
+  [sweepChanges, 'gh api "repos/ABlueAI/AgentCommandCenter/actions/runs?event=pull_request&per_page=5" --jq \'[.workflow_runs[].updated_at] | max\'', 'the change-check sees CI finishing on a PR'],
+  [sweepChanges, 'Nothing changed only when all four commands succeeded', 'the change-check skips only on clean evidence'],
+  [sweepChanges, 'and P, A and R are all earlier than W', 'the change-check skips only when every signal is older than the window'],
+  [sweepChanges, 'The window is always 380 minutes (6 hours 20 minutes), whatever the schedule; a prompt never makes it shorter.', 'the window never shrinks below the 6-hour gap'],
+  [sweepChanges, 'end with "NOT READY: sweeper change-check failed (<what failed>)"', 'a failed change-check reaches Blue as NOT READY'],
   [sweepChanges, 'That includes your own pushes, comments and labels in the window', 'the sweeper\'s own writes count as a change'],
   [sweepChanges, 'fail open: write the line "Sweeper: change-check failed (<what failed>); doing the full sweep" first', 'a failed change-check does the full sweep, visibly'],
-  [sweepChanges, 'end with the single line "Sweeper: nothing to do (nothing changed since the last fire)"', 'the change-check idle line keeps AGENTS.md\'s idle-line prefix'],
+  [sweepChanges, 'end with the single line "Sweeper: nothing to do (nothing changed since the last fire; earlier NOT READY lines still stand)"', 'the change-check idle line keeps AGENTS.md\'s idle-line prefix'],
   [sweepChanges, 'PACING (AGENTS.md "Agent-account pacing", a hard rule; always applies', 'the pacing rule is in the file, not only in the prompt'],
   [sweepChanges, 'never on a push to main', 'no fire on a push to main'],
   [sweeper, '`CRON_TZ=America/New_York 37 1,7,13,19 * * *`', 'the 6-hour default schedule'],
   [shortPrompt, 'If it is ABlueAI, stop at once and report "NOT READY: sweeper ran as ABlueAI"', 'short prompt: login check'],
   [shortPrompt, 'Pacing (AGENTS.md "Agent-account pacing", a hard rule; always applies)', 'short prompt: pacing note'],
-  [shortPrompt, 'Window: 380 minutes', 'short prompt: the window'],
-  [shortPrompt, 'Change-check, before reading any file.', 'short prompt: change-check first'],
+  [shortPrompt, 'Window: always 380 minutes (6 hours 20 minutes), whatever the schedule.', 'short prompt: the fixed window'],
+  [shortPrompt, 'Change-check, before reading any file yourself.', 'short prompt: change-check first'],
   [shortPrompt, 'Read docs/SWEEPER.md on main and follow it', 'short prompt: points to this file'],
   [shortPrompt, 'Never merge a PR, enable auto-merge, push to main, force-push, change repository settings', 'short prompt: never merges or pushes to main'],
 ];
 for (const [block, text, label] of usageMustHave) assert(block.includes(text), `sweeper ${label}`);
+// The short prompt decides the skip before any file is read, so its commands and rule must match the
+// file's CHANGE-CHECK exactly: pin every command line and the skip and fail-open sentences in both.
+const checkLines = sweepChanges.split('\n').filter((l) => /^\s*[WPAR]=\$\(/.test(l)).map((l) => l.trim());
+assert(checkLines.length === 4, `CHANGE-CHECK has the four commands W, P, A and R (got ${checkLines.length})`);
+for (const line of checkLines) assert(shortPrompt.includes(line), `short prompt runs the same command: ${line.slice(0, 2)}`);
+for (const text of ['P, A and R are all earlier than W', 'end with the single line "Sweeper: nothing to do (nothing changed since the last fire; earlier NOT READY lines still stand)" and stop',
+  'first write "Sweeper: change-check failed (<what failed>); doing the full sweep"', 'end with "NOT READY: sweeper change-check failed (<what failed>)"'])
+  assert(shortPrompt.includes(text), `short prompt keeps the change-check rule: ${text.slice(0, 40)}`);
 assert(shortPrompt.split('\n').length < 25, 'the sweeper\'s short prompt stays under 25 lines');
 assert(!/[@＠]codex/i.test(shortPrompt) && !shortPrompt.includes('＠'), 'the short prompt never writes Codex\'s handle');
 assert(runnerFlat.includes('**The all-day runner stays off.**') && runnerFlat.includes('Turning it on needs Blue\'s word') &&
-  runnerFlat.includes('one session handles 5 to 7 PRs, never one session per PR'),
+  runnerFlat.includes('one session handles 5 to 7 PRs (all of them when fewer need work), never one session per PR'),
   'docs/RUNNER.md keeps the runner off and batches fix and review waves');
 const planSyncYml = read('.github', 'workflows', 'plan-sync.yml');
 const crons = [...planSyncYml.matchAll(/^\s*- cron: '([^']+)'/gm)].map((m) => m[1]);

@@ -21,8 +21,9 @@ rules win over everything below:
    2026-11-27 and stays off until a plan row is due for it. Turning it on needs Blue's word (in his
    session or a comment by `ABlueAI` that no one else has edited); no agent turns it on by itself.
    The schedule and prompts below describe it for when it is on again.
-2. **Waves of fix and review sessions.** When Blue's main chat starts cloud sessions to fix or
-   review PRs, one session handles 5 to 7 PRs, never one session per PR. The pre-ready reviewers
+2. **Waves of fix and review sessions.** When Blue's main chat (or, once S67 runs, the commander)
+   starts cloud sessions to fix or review PRs, one session handles 5 to 7 PRs (all of them when
+   fewer need work), never one session per PR. The pre-ready reviewers
    run on review run 1 only (AGENTS.md "How work flows" step 3, "Pre-ready reviewers").
 
 ## Schedule

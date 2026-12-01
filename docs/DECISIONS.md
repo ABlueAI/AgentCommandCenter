@@ -5,8 +5,8 @@ of editing an old one, and say which entry it replaces. Agents follow the newest
 
 ## 2026-12-01: cut wasted Claude usage in the routines
 
-Blue said these in his watcher chat (Mako main): the first two on 2026-11-27, the rest on
-2026-12-01, after Claude's weekly limit ran out on Sunday morning, 2026-11-29, in the week of
+Blue said these in his watcher chat (Mako main): the two quotes dated 2026-11-27 on that day, the
+rest on 2026-12-01, after Claude's weekly limit ran out on Sunday morning, 2026-11-29, in the week of
 2026-11-24 to 2026-12-01. The watcher's review found the waste in the Claude routines, not in CI
 (free here: a public repository on GitHub-hosted runners). His words are quoted as the hand-off for
 this PR relayed them (not verified here: this cloud session can't see that chat). How
@@ -16,13 +16,13 @@ not Blue's.
 
 | Decision | Blue's words |
 |---|---|
-| **Cut the waste in the Claude routines.** The fix is the watcher's proposal: the changes below. | "okay, fair enough, do it your way, but we need to fix it" · "you already know the source of the issue, so lets proceed with your solution" · "yes i meant claude routines" (2026-12-01) |
+| **Cut the waste in the Claude routines.** The fix is the watcher's proposal: the changes below. | "okay, fair enough, do it your way, but we need to fix it" (2026-12-01) · "you already know the source of the issue, so lets proceed with your solution" (2026-12-01) · "yes i meant claude routines" (2026-12-01) |
 | **The PR sweeper fires every 6 hours by default** (1:37, 7:37, 13:37 and 19:37 Eastern), **hourly only on days Blue says are busy**; his main chat changes the routine and changes it back. | "it can go to every 6 hours during slow days and 1 time per hour when we are busy working" (2026-11-27) |
 | **No sweep on every push to `main`.** Blue removed that trigger on 2026-11-28 (builder's reading: as the hand-off for this PR says; not verified here, the routine page isn't readable from this session). When Blue tells his main chat that 3 or more PRs merged, it starts one fire by hand. | About a sweep on every merge: "that is truly overkill" (2026-11-27) |
-| **🤖 Claude decided: the sweeper's change-check.** Each fire first compares the newest PR update (any state) and the newest repository activity entry (any branch) with a window of 6 hours 20 minutes (80 minutes on busy days); if both are older, it ends "Sweeper: nothing to do (nothing changed since the last fire)" without reading any rule file. A failed check does the full sweep. Exact commands: docs/SWEEPER.md, "CHANGE-CHECK". | Builder's reading of "proceed with your solution" (2026-12-01). |
+| **🤖 Claude decided: the sweeper's change-check.** Each fire first compares the newest PR update (any state), the newest repository activity entry (any branch) and the newest CI run on a PR with a window of 6 hours 20 minutes, the same on busy days; if all three are older, it ends "Sweeper: nothing to do (nothing changed since the last fire; earlier NOT READY lines still stand)" without reading the shared-brain files or docs/SWEEPER.md. A failed check does the full sweep and ends NOT READY. Aligning AGENTS.md and CLAUDE.md with it is issue #383. Exact commands: docs/SWEEPER.md, "CHANGE-CHECK". | Builder's reading of "proceed with your solution" (2026-12-01). |
 | **🤖 Claude decided: the sweeper's prompt becomes a short pointer** to docs/SWEEPER.md (text in that file), applied by the main chat after this PR merges, once it has checked that nothing in the stored prompt is missing from the file. | Builder's reading of "proceed with your solution" (2026-12-01). |
 | **The all-day runner stays off** (off since 2026-11-27) until a plan row is due for it; turning it on needs Blue's word. **Fix and review waves**: one cloud session per 5 to 7 PRs, never one per PR. | Builder's reading of "proceed with your solution" and "yes i meant claude routines" (2026-12-01). |
-| **🤖 Claude decided: plan sync runs twice a day** (`17 5,17 * * *` UTC, about midnight and noon Eastern) instead of hourly, keeping its push and by-hand triggers. A PR leaving draft can take up to about 12 hours to show as "Ready to merge" on the board. Builder's reading: it costs no Claude usage (GitHub Actions), but it was part of the watcher's proposal. | Builder's reading of "proceed with your solution" (2026-12-01). |
+| **Plan sync runs twice a day** (`17 5,17 * * *` UTC, about midnight and noon Eastern) instead of hourly, keeping its push and by-hand triggers; part of the watcher's proposal as its hand-off for this PR gave it. A PR leaving draft can take up to about 12 hours to show as "Ready to merge" on the board. Builder's reading: it saves GitHub Actions runs and issue writes, not Claude usage. | Builder's reading of "proceed with your solution" (2026-12-01). |
 
 ## 2026-11-27: Claude's review alone while Codex's quota is out (D-091); Claude fixes every Codex PR (D-092)
 

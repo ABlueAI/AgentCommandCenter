@@ -1418,7 +1418,8 @@ Step 69 comes from S37 (PR #218, issue #217), not from the decisions above.
 - [ ] **70. Finish the PR sweeper's set-up.** **About 5 minutes**, after PR #225 merges. At
   claude.ai/code/routines, open "Mako PR sweeper": (a) check it has a push-to-`main` trigger besides
   the hourly schedule (on 2026-11-23 only the hourly schedule showed), and add one if the page
-  offers it; (b) turn on its push notifications, so a "NOT READY" fire reaches your phone (they were
+  offers it (*(a) withdrawn 2026-12-01: you removed that trigger on 2026-11-28 and it stays off;
+  skip (a) and don't add it back (docs/SWEEPER.md "Schedule", PR #382)*); (b) turn on its push notifications, so a "NOT READY" fire reaches your phone (they were
   off). A push is sent when a run ends with something noteworthy (the scheduled-task tool's own
   description; not tested here); an idle fire ends "Sweeper: nothing to do", so expect few. If you
   get one every hour, tell any agent and it will narrow the sweeper's idle line. Or tell any agent "set up the sweeper's trigger and notifications".
