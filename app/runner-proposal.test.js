@@ -306,6 +306,8 @@ const usageMustHave = [
   [sweepChanges, 'gh api "repos/ABlueAI/AgentCommandCenter/activity?per_page=20" --jq \'[.[].timestamp] | max\'', 'the change-check reads the newest activity entry'],
   [sweepChanges, 'gh api "repos/ABlueAI/AgentCommandCenter/actions/runs?event=pull_request&per_page=5" --jq \'[.workflow_runs[].updated_at] | max\'', 'the change-check sees CI finishing on a PR'],
   [sweepChanges, 'Nothing changed only when all five commands succeeded', 'the change-check skips only on clean evidence'],
+  [sweepChanges, 'or W, P, A or R returns something that isn\'t such a timestamp, or Q isn\'t a whole number, fail open', 'the fail-open test reads Q as a count, not a timestamp'],
+  [shortPrompt, 'if a command failed, W, P, A or R isn\'t such a timestamp, or Q isn\'t a whole number, first write', 'short prompt: the fail-open test reads Q as a count'],
   [sweepChanges, 'P, A and R are all earlier than W (compare them as text: these UTC timestamps sort the same as times), and Q is 0.', 'the change-check skips only when every signal is older than the window'],
   [sweepChanges, 'The window is always 380 minutes (6 hours 20 minutes), whatever the schedule; a prompt never makes it shorter.', 'the window never shrinks below the 6-hour gap'],
   [sweepChanges, 'end with "NOT READY: sweeper change-check failed (<what failed>)"', 'a failed change-check reaches Blue as NOT READY'],
