@@ -3,6 +3,20 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-01: the sweeper doc carries every rule of the routine's stored prompt
+
+Blue said this in his main chat on 2026-12-01, answering its proposal to carry the stored prompt's
+missing sentences into docs/SWEEPER.md before the short prompt replaces it; his words are quoted as
+the hand-off for this PR relayed them (not verified here: this cloud session can't see that chat).
+How docs/SWEEPER.md carries or retires each sentence is proposed in this PR; merging it approves
+that. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **Carry or retire every sentence of the stored prompt.** Each sentence of the stored prompt as read back on 2026-12-01 (`app/test-fixtures/sweeper-stored-prompt-2026-12-01.txt`) is either in docs/SWEEPER.md's blocks or quoted in its list "Stored-prompt sentences this file retires" with what replaces it, so the main chat's read-back can pass before it applies the short prompt. | "regarding the sweeper. yes to your changes and please double check your work." (2026-12-01) |
+| **🤖 Claude decided: the stored prompt's move-forward job is Job E**, run after Job B and before Job C, where the stored prompt placed it, so its pacing order (conflicts on ready PRs, conflicts on drafts, waits-for-merge, Job E, new Codex PRs) holds; docs/SWEEPER.md's Job D stays STATUS. Builder's reading: the stored prompt's "Jobs A to C" and its place in the text disagree, and its place matches its pacing order. | — |
+| **🤖 Claude decided: what is retired.** The hourly and push-to-`main` sentence (Schedule), the pointer to docs/SWEEPER.md (short prompt step 4), the #218 stop rule (#218 merged 2026-11-24; verified: GitHub's REST API, read 2026-12-01), "at the cap, needs Blue" and "Never answer a question that is Blue's" (D-090), D-058 and D-070 (D-092), D-076's note (now in AGENTS.md "Codex PRs"), "always applies" for Codex's pass and "NOT READY: waiting for Codex's pass" (D-091, READY TEST, AGENTS.md step 3). Builder's reading: each was already overridden, because the stored prompt follows docs/SWEEPER.md where they differ. | — |
+
 ## 2026-12-01: cut wasted Claude usage in the routines
 
 Blue said these in his watcher chat (Mako main): the two quotes dated 2026-11-27 on that day, the

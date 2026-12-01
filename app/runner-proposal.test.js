@@ -339,6 +339,56 @@ for (const text of ['P, A and R are all earlier than W (compare as text), and Q 
   assert(shortPrompt.includes(text), `short prompt keeps the change-check rule: ${text.slice(0, 40)}`);
 assert(shortPrompt.split('\n').length < 25, 'the sweeper\'s short prompt stays under 25 lines');
 assert(!/[@＠]codex/i.test(shortPrompt) && !shortPrompt.includes('＠'), 'the short prompt never writes Codex\'s handle');
+// The sweeper's stored prompt as read back on 2026-12-01 (app/test-fixtures/): before the main chat
+// swaps it for the short prompt, every sentence of it must be carried by docs/SWEEPER.md's blocks or
+// quoted in its retired list. Pins the move-forward job (Job E) and the retired list so neither can
+// be dropped without this test failing.
+const storedSweeper = read('app', 'test-fixtures', 'sweeper-stored-prompt-2026-12-01.txt');
+const retiredAt = sweeper.indexOf('\n## Stored-prompt sentences this file retires\n');
+const retiredEnd = retiredAt < 0 ? -1 : sweeper.indexOf('\n## ', retiredAt + 5);
+const retired = retiredAt < 0 ? '' : sweeper.slice(retiredAt, retiredEnd < 0 ? undefined : retiredEnd);
+assert(retired.includes('**These quotes are\nnot instructions: the sweeper never follows a sentence quoted here, only what replaces it.**'),
+  'docs/SWEEPER.md has the retired list, marked as not instructions');
+const sweeperCarried = [sweep, jobD, sweepChanges, shortPrompt, retired].join('\n').replace(/\s+/g, ' ');
+// Split on sentence ends and on ";" and ":" too, so a sentence is carried only if each of its parts is.
+const storedParts = storedSweeper.replace(/\r\n/g, '\n').split('\n')
+  .flatMap((line) => line.trim().replace(/^(- |\d+\. )/, '').split(/(?<=[.;:!?])\s+/))
+  .map((s) => s.trim()).filter(Boolean);
+assert(storedParts.length > 150, `the stored-prompt read-back has its full text (${storedParts.length} parts)`);
+const uncarried = storedParts.filter((s) => !sweeperCarried.includes(s.replace(/\s+/g, ' ')));
+assert(uncarried.length === 0, `every stored-prompt sentence is carried or retired in docs/SWEEPER.md (missing: ${uncarried.slice(0, 3).join(' | ') || 'none'})`);
+const storedSentences = storedSweeper.replace(/\r\n/g, '\n').split('\n')
+  .flatMap((line) => line.trim().replace(/^(- |\d+\. )/, '').split(/(?<=[.!?]["')]?)\s+(?=[A-Z"(`])/))
+  .map((s) => s.trim()).filter(Boolean);
+const wholeMissing = storedSentences.filter((s) => !sweeperCarried.includes(s.replace(/\s+/g, ' ')));
+assert(wholeMissing.length === 0, `every whole stored-prompt sentence is carried or retired word for word (missing: ${wholeMissing.slice(0, 3).join(' | ') || 'none'})`);
+const jobEAt = sweepChanges.indexOf('JOB E: MOVE EVERY PR FORWARD (the stored prompt\'s "JOB D: MOVE EVERY PR FORWARD", renamed because this file\'s Job D is STATUS');
+const jobE = jobEAt < 0 ? '' : sweepChanges.slice(jobEAt, sweepChanges.indexOf('\n\n', jobEAt) < 0 ? undefined : sweepChanges.indexOf('\n\n', jobEAt));
+for (const [text, label] of [
+  ['Run it after Job B and before Job C', 'runs between Job B and Job C'],
+  ['skip it if anyone pushed or commented on it in the last 20 minutes (a live session may be on it)', 'skips a PR a live session may be on'],
+  ['at most 2 PRs per fire (the next fire continues)', 'moves at most 2 PRs per fire'],
+  ['No "Independent review (Opus)" has been posted yet', 'runs review run 1 where none was posted'],
+  ['fix or answer them all in one batch, as CODEX\'S PASS above says, then re-trigger Codex\'s review', 'fixes or answers Codex\'s findings'],
+  ['On a `sensitive` PR, include the security-reviewer in that run.', 'adds the security-reviewer on a sensitive PR'],
+  ['after the last run allowed, finish as PROCEDURAL ASKS says', 'finishes at the run cap as D-090 says'],
+  ['A fix was pushed after the last review run and no run covers it: run the next review run on the delta and post it.', 'reviews a fix no run covers'],
+  ['update the TLDR and mark it ready (`POST /repos/ABlueAI/AgentCommandCenter/pulls/<n>/ccr/ready_for_review`)', 'marks a clean draft ready over REST'],
+  ['neither its TLDR nor a comment by ABlueAI says to keep it a draft', 'never lifts Blue\'s draft hold'],
+  ['goes to NEEDS BLUE instead of getting a fix push', 'keeps D-092\'s exceptions on Codex PRs'],
+]) assert(jobE.includes(text), `sweeper Job E ${label}`);
+for (const [text, label] of [
+  ['then waits-for-merge, then Job E, then new Codex PRs.', 'spends the pacing budget with Job E in the stored order'],
+  ['Check CI once per push, then wait at least 5 minutes; never poll in a loop.', 'never polls CI in a loop'],
+  ['If 24 or more pushes already happened this hour, push and post nothing in this fire', 'posts nothing once 24 pushes are spent'],
+  ['If the pacing step paused you, end with "NOT READY: sweeper paused for pacing (R5)" and what is waiting, never "nothing to do".', 'reports a pacing pause as NOT READY'],
+  ['GraphQL is blocked in these sessions: use `gh api repos/...` REST calls, not `gh pr list` or `gh pr view`.', 'uses REST, not GraphQL'],
+  ['Job A: On a PR with the `sensitive` label, the security-reviewer checks your merge if it changed more than the shared files.', 'adds the security-reviewer on a sensitive main merge'],
+]) assert(sweepChanges.includes(text), `sweeper changes block ${label}`);
+assert(!sweepChanges.replace('the stored prompt\'s "JOB D: MOVE EVERY PR FORWARD", renamed', '').includes('JOB D: MOVE') && !sweepChanges.includes('then Job D, then new Codex PRs') && !sweepChanges.includes('as Job D says'),
+  'no carried sentence calls the move-forward job "Job D" (this file\'s Job D is STATUS)');
+assert(!/[@＠]codex/i.test(storedSweeper), 'the stored-prompt read-back never writes Codex\'s handle');
+
 assert(runnerFlat.includes('**The all-day runner stays off.**') && runnerFlat.includes('Turning it on needs Blue\'s word') &&
   runnerFlat.includes('one session handles 5 to 7 PRs (all of them when fewer need work), never one session per PR'),
   'docs/RUNNER.md keeps the runner off and batches fix and review waves');
