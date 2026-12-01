@@ -93,8 +93,9 @@ There is no test framework and no coverage tool, so you map coverage by reading.
 - **PowerShell tests:** Pester files named `*.Tests.ps1` under `scripts/`, run by
   `scripts/run-pester.ps1` on Windows PowerShell 5.1 with its built-in Pester 3.4.
 - **CI:** `.github/workflows/ci.yml` runs both on Windows. Anything that needs a real Electron
-  window, a real PTY, a microphone or Blue's PC isn't covered by CI; those changes need a check on
-  Blue's PC (a `BLUE-CHECKLIST.md` step), and AGENTS.md says to fully restart Electron before
+  window, a real PTY, a microphone or Blue's PC isn't covered by CI. Such a change gets a check on
+  Blue's PC (a `BLUE-CHECKLIST.md` step) only when AGENTS.md "PC checks" (D-095) allows it;
+  otherwise the TLDR's "not covered" line names it. AGENTS.md also says to fully restart Electron before
   calling a main or renderer change verified.
 - **Wiring:** a new `*.test.js` runs only if it is added to the `test` script, and
   `app/test-reachability.test.js` fails if it isn't. A new `*.Tests.ps1` must sit under `scripts/`.

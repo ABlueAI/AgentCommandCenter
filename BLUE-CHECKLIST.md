@@ -90,6 +90,9 @@ push" or "one more review run", so those are not listed here.
   [31](#any-time-not-blocking) (its plugin bullet waits for your word on PR #300): the older PC
   checks, each a few minutes.
 - [Step 57](#from-the-mako-11-decision-sheet-2026-11-16) (10 minutes).
+- [Step 93](#from-pr-334-terminal-clipboard-paste-and-links), terminal paste and clipboard (10
+  minutes; in neither of your 2026-12-01 lists, so still open). Steps 88, 90, 91 and 96, which you
+  did on 2026-12-01, are ticked by PR #386.
 - **Cut by you on 2026-12-01, not tested (D-095):** steps 15, 29, 38, 39, 40, 41, 44, 45, 48, 73,
   74, 76, 79, 81, 83 and 97. Each is closed where it stands; anything they would have caught gets
   fixed if it shows up in use. No agent asks you for them again. New PC checks follow the rule in
@@ -1134,7 +1137,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
        no). High now sends the same tool lists as Medium, so every git command asks. Delete
        `s31-check.txt`.
     5. Tell an agent what each step did.
-- **41. ~~S11 on your PC: usage panel.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again. The set-up bullets below stay for reference: Mako's usage panel points at this step for the `statusLine` line, which is a set-up step, not a check.* About **10 minutes**, after you merge the S11 PR, #126.
+- **41. ~~S11 on your PC: usage panel.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again. The set-up bullets below stay for reference: Mako's usage panel points at this step for the `statusLine` line, which is a set-up step, not a check: if you haven't set it up yet, that part is still yours, whenever you want the usage panel.* About **10 minutes**, after you merge the S11 PR, #126.
   Details in docs/USAGE-PANEL.md.
   - Pull `main` in your usual (stable) copy, not the dev copy, and restart Mako fully. The top bar
     shows `5h –`, `Week –`, "No usage yet" and a **Set up** button. Click **Set up** (it copies one
