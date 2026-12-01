@@ -320,6 +320,8 @@ const usageMustHave = [
   [shortPrompt, 'Window: always 380 minutes (6 hours 20 minutes), whatever the schedule.', 'short prompt: the fixed window'],
   [shortPrompt, 'Change-check, before reading any file yourself.', 'short prompt: change-check first'],
   [shortPrompt, 'Read docs/SWEEPER.md on main and follow it', 'short prompt: points to this file'],
+  [sweepChanges, 'Daily full sweep: if `TZ=America/New_York date +%H` prints 01 (the 1:37 fire, on any schedule), skip the change-check and do the full sweep.', 'a daily full sweep starts the new status PR and retries stopped work'],
+  [shortPrompt, 'If `TZ=America/New_York date +%H` prints 01, skip it and go to step 4 (the daily full sweep).', 'short prompt: the daily full sweep'],
   [sweeper, '**The idle exit is Blue\'s exception to "The shared brain".**', 'the idle exit is recorded as Blue\'s exception to the shared-brain read'],
   [shortPrompt, 'except that step 3\'s change-check runs before its shared-brain reads (Blue\'s exception, docs/DECISIONS.md 2026-12-01)', 'short prompt: names the exception it relies on'],
   [shortPrompt, 'Never merge a PR, enable auto-merge, push to main, force-push, change repository settings', 'short prompt: never merges or pushes to main'],

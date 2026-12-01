@@ -114,6 +114,7 @@ The status PR is the only PR that edits STATUS.md (AGENTS.md "The shared brain")
 ```text
 CHANGE-CHECK (Blue, 2026-12-01: "you already know the source of the issue, so lets proceed with your solution"; his exception to AGENTS.md "The shared brain" for an idle fire, "Schedule" in docs/SWEEPER.md; the first step after START step 1, before START step 2 and before reading AGENTS.md's shared-brain files, docs/SWEEPER.md or any other file yourself)
 - The window is always 380 minutes (6 hours 20 minutes), whatever the schedule; a prompt never makes it shorter.
+- Daily full sweep: if `TZ=America/New_York date +%H` prints 01 (the 1:37 fire, on any schedule), skip the change-check and do the full sweep. This is what starts the new day's status PR (Job D) when the old one was already ready and later merges wait for it, and it retries anything an earlier fire stopped without writing.
 - Run exactly these four commands:
   W=$(date -u -d "-380 minutes" +%Y-%m-%dT%H:%M:%SZ)
   P=$(gh api "repos/ABlueAI/AgentCommandCenter/pulls?state=all&sort=updated&direction=desc&per_page=5" --jq '[.[].updated_at] | max')
@@ -121,7 +122,7 @@ CHANGE-CHECK (Blue, 2026-12-01: "you already know the source of the issue, so le
   R=$(gh api "repos/ABlueAI/AgentCommandCenter/actions/runs?event=pull_request&per_page=5" --jq '[.workflow_runs[].updated_at] | max')
 - P is the newest update to any PR, open, closed or merged (a push, a comment, a review, a label, a draft or ready change, a close or a merge). A is the newest entry in the repository's activity list: a push, merge, force-push or branch creation or deletion on any branch, main, codex/ and claude/ ones included. R is the newest change to a CI run on a PR, so a check that finished (green or red) after the last fire counts too. A reaction alone (such as Codex's +1) changes none of them; the next change that does brings it in.
 - Nothing changed only when all four commands succeeded, W, P, A and R each look like 2026-12-01T13:37:00Z (four-digit year, ends in Z), and P, A and R are all earlier than W (compare them as text: these UTC timestamps sort the same as times). Then end with the single line "Sweeper: nothing to do (nothing changed since the last fire; earlier NOT READY lines still stand)" and stop: run no other command and write nothing. This is the one idle line allowed without every job running (FAILURES' FINISH rule otherwise holds), and it starts with "Sweeper: nothing to do", so it stays AGENTS.md step 5's idle-line exception.
-- In every other case something changed: carry on with START step 2 and every job as before. That includes your own pushes, comments and labels in the window (they update P or A), so work a previous fire left unfinished after writing something continues in this one. A fire that ends NOT READY without writing anything (a failed step, a pacing or rate-limit stop) is not retried until something changes, which is why the idle line says earlier NOT READY lines still stand.
+- In every other case something changed: carry on with START step 2 and every job as before. That includes your own pushes, comments and labels in the window (they update P or A), so work a previous fire left unfinished after writing something continues in this one. A fire that ends NOT READY without writing anything (a failed step, a pacing or rate-limit stop) is not retried until something changes or the next daily full sweep, which is why the idle line says earlier NOT READY lines still stand.
 - If a command fails, returns nothing or returns something that isn't such a timestamp, fail open: write the line "Sweeper: change-check failed (<what failed>); doing the full sweep" first in your report, carry on as if something changed, and end with "NOT READY: sweeper change-check failed (<what failed>)" plus the usual lines, never with "Sweeper: nothing to do".
 - Many PRs updating at once is not a reason to skip work, and a fire Blue's main chat starts by hand runs the change-check like any other.
 
@@ -184,7 +185,7 @@ Window: always 380 minutes (6 hours 20 minutes), whatever the schedule.
 
 2. Pacing (AGENTS.md "Agent-account pacing", a hard rule; always applies). At most 24 pushes and 120 GitHub writes an hour for the agent account across all sessions; count before writing as AGENTS.md says, and stop at 100 counted writes. On the first 403 or 429 that mentions a rate limit or abuse detection, stop every write, never retry, and report "NOT READY: GitHub rate limit".
 
-3. Change-check, before reading any file yourself. Run:
+3. Change-check, before reading any file yourself. If `TZ=America/New_York date +%H` prints 01, skip it and go to step 4 (the daily full sweep). Otherwise run:
    W=$(date -u -d "-380 minutes" +%Y-%m-%dT%H:%M:%SZ)
    P=$(gh api "repos/ABlueAI/AgentCommandCenter/pulls?state=all&sort=updated&direction=desc&per_page=5" --jq '[.[].updated_at] | max')
    A=$(gh api "repos/ABlueAI/AgentCommandCenter/activity?per_page=20" --jq '[.[].timestamp] | max')
