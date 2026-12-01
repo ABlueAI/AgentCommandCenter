@@ -3,7 +3,11 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-01 by the PR sweeper's second status PR of the day (covers main up to 115c785:
+Updated 2026-12-01 by the PR sweeper's third status PR of the day (covers main up to b74fdf5:
+PR #382, usage fixes for the Claude routines (the PR sweeper's change-check and 6-hour schedule,
+Plan sync twice a day, the all-day runner kept off); not a plan row; verified: GitHub's REST API,
+read 2026-12-01 about 22:15 UTC, shows it merged 2026-12-01 19:44 UTC). Before that: updated
+2026-12-01 by the PR sweeper's second status PR of the day, PR #381 (covers main up to 115c785:
 PR #376, Codex's follow-up on safe error codes (the Gemini key IPC refusal comment, #248; seven
 other rows deferred); PR #377, Codex's follow-up on the licence checker and notices (the app
 README's vendor layout and the TTS comment, #168; the other rows deferred); neither is a plan row;
@@ -102,14 +106,18 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   review run past the run cap, instead of stopping as "needs Blue".
 
 - **The PR sweeper (PR #225, merged 2026-11-25, verified as above; Blue approved it on 2026-11-23, docs/DECISIONS.md
-  2026-11-23):** a Claude routine, "Mako PR sweeper", fires hourly (and on every push to `main` once
-  that trigger is added). It merges `main` into conflicting `claude/` PRs and, since PR #339 (D-092, merged 2026-11-27),
+  2026-11-23):** a Claude routine, "Mako PR sweeper", fires every 6 hours (1:37, 7:37, 13:37 and 19:37
+  Eastern), hourly only on days Blue says are busy, never on a push to `main` (Blue removed that
+  trigger on 2026-11-28); since PR #382 (merged 2026-12-01) each fire first runs a change-check and
+  stops at once when nothing changed in the last 6 hours 20 minutes (docs/SWEEPER.md "Schedule"). It merges `main` into conflicting `claude/` PRs and, since PR #339 (D-092, merged 2026-11-27),
   every conflicting `codex/` PR too, fixing Codex's PRs itself instead of asking Codex, clears
   `waits-for-merge` waits, opens PRs for Codex branches that have none and reviews them, and keeps
   this file current through one status PR a day. Its instructions are
-  [docs/SWEEPER.md](docs/SWEEPER.md). Blue's part: checklist step 70 (about 5 minutes: add the
-  push-to-`main` trigger and turn on its notifications). Not verified: whether the push trigger is
-  set; an agent reading the routine back checks it (step 70).
+  [docs/SWEEPER.md](docs/SWEEPER.md). Blue's part: checklist step 70 (about 5 minutes: turn on its
+  notifications; its push-trigger part was withdrawn by PR #382). Verified by this status PR's own fire (2026-12-01
+  about 22:09 UTC, outside the 6-hour times): the routine still ran the older long prompt then, so
+  the short prompt and schedule from docs/SWEEPER.md were not yet applied; Blue's main chat applies
+  them now that PR #382 has merged.
 - **Video Scout (S54, PR #230, merged 2026-11-26):** Claude Code analyzes a YouTube or Vimeo video from frames
   sampled at scene changes (at least one every 10 seconds, near-duplicates dropped, 640 px or 1280 px
   in detail mode, at most 120 frames with batching) and an on-device Whisper transcript, using
@@ -294,6 +302,8 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   sync refuse and create nothing when its listing misses every existing sync issue, the cause of the
   2026-10-22 duplicates. PR #247 (issue #156, merged 2026-11-24) makes it refuse too when its listing
   finds fewer items in the "1.1 Month 1" milestone than GitHub counts there (a partial listing).
+  Since PR #382 (merged 2026-12-01) its timer runs twice a day (05:17 and 17:17 UTC) instead of
+  hourly; a push that changes the plan still runs it at once.
 - **Research capture (S15, PR #130 merged 2026-11-04, in progress):** Blue's verdict (2026-11-03): ADOPT
   Playwright MCP as the page reader. Claude in Chrome was rejected: on his PC it returned "This site
   is blocked." on reddit.com, while Playwright MCP read a www.reddit.com thread with no login
@@ -396,7 +406,9 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   `ABlueAgent`), the evening digest is on (8:03 PM Eastern, push on, no connectors), and the old
   daily runner is off; checklist step 27 is ticked against that read. The runner's stored prompt,
   a short wrapper set on 2026-11-24 outside a PR, is now recorded there; changing it is issue
-  #313. Applying the current digest prompt is still step 50.
+  #313. Applying the current digest prompt is still step 50. Since PR #382 (merged 2026-12-01;
+  docs/RUNNER.md), the all-day runner has been off since 2026-11-27 and stays off until a plan row
+  needs it and Blue says to turn it on (not verified here: the routines page is not read back).
 - **Guardrails:**
   - The repo-side files are live on `main`, and the merge audit has passed on every merge.
   - Part A (checklist step 2) is done and verified on 2026-10-18. `main` now requires a pull request
