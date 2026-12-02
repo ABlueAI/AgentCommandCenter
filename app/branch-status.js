@@ -170,13 +170,16 @@ async function listAuthorizedDirs(deps) {
   let entries;
   try { entries = await deps.readdir(root, { withFileTypes: true }); }
   catch (e) { return { dirs: [], failures: [{ step: 'projects-folder', detail: String((e && e.message) || e).slice(0, 300) }] }; }
-  const sep = root.endsWith('/') || root.endsWith('\\') ? '' : (root.includes('\\') ? '\\' : '/');
+  // The root's own separator style; a root that already ends in one (such as a drive root, C:\)
+  // gets none added before the repo name, but `.git` is always joined with its own separator.
+  const endsInSep = root.endsWith('/') || root.endsWith('\\');
+  const pathSep = endsInSep ? root.slice(-1) : (root.includes('\\') ? '\\' : '/');
   const repos = [];
   for (const d of entries) {
     if (!d.isDirectory()) continue;
-    const repo = root + sep + d.name;
+    const repo = root + (endsInSep ? '' : pathSep) + d.name;
     let isRepo = false;
-    try { isRepo = !!deps.exists(repo + sep + '.git'); } catch { isRepo = false; }
+    try { isRepo = !!deps.exists(repo + pathSep + '.git'); } catch { isRepo = false; }
     if (isRepo) repos.push(repo);
   }
   const dirs = [];

@@ -209,6 +209,21 @@ async function main() {
     assert(res.failures.length === 1 && res.failures[0].step === 'git-worktree-list' && res.failures[0].repo === 'C:\\P\\broken' && res.failures[0].detail === 'fatal: bad config line 3', 'a failed listing is kept with its repo and first stderr line');
   }
   {
+    // A projects folder that ends in a separator (a drive root such as C:\, or a trailing slash)
+    // still probes <repo><sep>.git, not <repo>.git (Codex P2 on #365, app/branch-status.js).
+    const dirent = (name) => ({ name, isDirectory: () => true });
+    for (const [root, repo, git] of [['C:\\', 'C:\\repo', 'C:\\repo\\.git'], ['C:\\P\\', 'C:\\P\\repo', 'C:\\P\\repo\\.git'], ['/p/', '/p/repo', '/p/repo/.git']]) {
+      const probed = [];
+      const res = await listAuthorizedDirs({
+        projectsRoot: root,
+        readdir: async () => [dirent('repo')],
+        exists: (p) => { probed.push(p); return p === git; },
+        execFile: (c, args, o, cb) => cb(null, `worktree ${repo}\n`, ''),
+      });
+      assert(probed[0] === git && res.dirs[0] === repo && res.failures.length === 0, `projects folder ${root} ending in a separator: ${repo} is found via ${git}`);
+    }
+  }
+  {
     const r1 = await listAuthorizedDirs({ projectsRoot: '' });
     assert(r1.dirs.length === 0 && r1.failures[0].step === 'settings', 'no projects folder: a settings failure');
     const r2 = await listAuthorizedDirs({ projectsRoot: '/p', readdir: async () => { throw new Error('ENOENT: /p'); } });
