@@ -3,6 +3,54 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-02: the sweeper's Job E stays broad; the retired sentences move out of its instructions
+
+Blue said this on 2026-12-02 in the cloud session that reassessed PR #385 at his request (verified:
+his words in that session, which this PR's push comes from). The session had recommended narrowing
+Job E to what AGENTS.md already allows and moving the retired list out of docs/SWEEPER.md.
+🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **Job E stays as broad as the stored prompt had it:** the sweeper does the remaining builder steps, fix pushes included, on `claude/` PRs as well as `codex/` ones, with Job E's guards (the 20-minute skip, 2 PRs per fire, no fix push to a PR that changes the rule files, never a Dependabot PR or the status PR). Builder's reading: AGENTS.md "Merge order" should then name Job E beside Jobs A and B; that change is issue #387, in its own PR. | "Yes make that push, not so narrow, what's the downside to broadening the sweeper and having it fix builders prs?" (2026-12-02) |
+| **🤖 Claude decided: the retired sentences are a record, not instructions.** The list of stored-prompt sentences that docs/SWEEPER.md drops, and the read-back itself, live in docs/SWEEPER-STORED-PROMPT-2026-12-01.md, which the sweeper never reads. The sentence-by-sentence comparison was run once (0 missing) and is not a test, so docs/SWEEPER.md can be edited later without matching a prompt that no longer exists. | Builder's reading of "Yes make that push" (2026-12-02), answering that recommendation. |
+
+## 2026-12-01: the sweeper doc carries every rule of the routine's stored prompt
+
+Blue said this in his main chat on 2026-12-01, answering its proposal to carry the stored prompt's
+missing sentences into docs/SWEEPER.md before the short prompt replaces it; his words are quoted as
+the hand-off for this PR relayed them (not verified here: this cloud session can't see that chat).
+How docs/SWEEPER.md carries or retires each sentence is proposed in this PR; merging it approves
+that. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **Carry or retire every sentence of the stored prompt.** Each sentence of the stored prompt as read back on 2026-12-01 (kept in the record docs/SWEEPER-STORED-PROMPT-2026-12-01.md) is either in docs/SWEEPER.md's blocks or quoted in that record with what replaces it, so the main chat's read-back can pass before it applies the short prompt. | "regarding the sweeper. yes to your changes and please double check your work." (2026-12-01) |
+| **🤖 Claude decided: the stored prompt's move-forward job is Job E**, run after Job B and before Job C, where the stored prompt placed it, so its pacing order (conflicts on ready PRs, conflicts on drafts, waits-for-merge, Job E, new Codex PRs) holds; docs/SWEEPER.md's Job D stays STATUS. Builder's reading: the stored prompt's "Jobs A to C" and its place in the text disagree, and its place matches its pacing order. | — |
+| **🤖 Claude decided: what is retired.** The hourly and push-to-`main` sentence (Schedule), the pointer to docs/SWEEPER.md (short prompt step 4), the #218 stop rule (#218 merged 2026-11-24; verified: GitHub's REST API, read 2026-12-01), "at the cap, needs Blue" and "Never answer a question that is Blue's" (D-090), D-058 and D-070 (D-092), D-076's note (now in AGENTS.md "Codex PRs"), "always applies" for Codex's pass and "NOT READY: waiting for Codex's pass" (D-091, READY TEST, AGENTS.md step 3). Builder's reading: each was already overridden, because the stored prompt follows docs/SWEEPER.md where they differ. | — |
+
+## 2026-12-01: cut wasted Claude usage in the routines
+
+Blue said these in his watcher chat (Mako main): the two quotes dated 2026-11-27 on that day, the
+rest on 2026-12-01, after Claude's weekly limit ran out on Sunday morning, 2026-11-29, in the week of
+2026-11-24 to 2026-12-01. The watcher's review found the waste in the Claude routines, not in CI
+(free here: a public repository on GitHub-hosted runners). His words are quoted as the hand-off for
+this PR relayed them (not verified here: this cloud session can't see that chat). How
+docs/SWEEPER.md, docs/RUNNER.md and `.github/workflows/plan-sync.yml` carry them out is proposed in
+this PR; merging it approves that. "Builder's reading" and 🤖 mark lines that are the builder's,
+not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **Cut the waste in the Claude routines.** The fix is the watcher's proposal: the changes below. | "okay, fair enough, do it your way, but we need to fix it" (2026-12-01) · "you already know the source of the issue, so lets proceed with your solution" (2026-12-01) · "yes i meant claude routines" (2026-12-01) |
+| **The PR sweeper fires every 6 hours by default** (1:37, 7:37, 13:37 and 19:37 Eastern), **hourly only on days Blue says are busy**; his main chat changes the routine and changes it back. | "it can go to every 6 hours during slow days and 1 time per hour when we are busy working" (2026-11-27) |
+| **No sweep on every push to `main`.** Blue removed that trigger on 2026-11-28 (builder's reading: as the hand-off for this PR says; not verified here, the routine page isn't readable from this session). When Blue tells his main chat that 3 or more PRs merged, it starts one fire by hand. | About a sweep on every merge: "that is truly overkill" (2026-11-27) |
+| **An idle sweeper fire stops before reading the rule files.** If nothing happened since the previous fire, the sweeper ends with one line and stops "without reading AGENTS.md or anything else"; if something happened, or the check fails, it does the full sweep. This is the one exception to AGENTS.md "The shared brain" and CLAUDE.md's "start every session by reading" (only for a sweeper fire whose change-check finds nothing); writing it into AGENTS.md and CLAUDE.md is issue #383. | The hand-off for this PR, giving the watcher's solution Blue approved ("lets proceed with your solution", 2026-12-01); not verified here. |
+| **🤖 Claude decided: the sweeper's change-check.** Each fire first compares the newest PR update (any state), the newest repository activity entry (any branch) and the newest CI run on a PR with a window of 6 hours 20 minutes, the same on busy days; if all three are older and no ready PR carries the D-091 "Claude's review alone" line (so a Codex reaction that ends D-091 is never missed), it ends "Sweeper: nothing to do (nothing changed since the last fire; earlier NOT READY lines still stand)" without reading the shared-brain files or docs/SWEEPER.md. A failed check does the full sweep and ends NOT READY, and the 1:37 Eastern fire always does the full sweep, so the new day's status PR starts and a stopped fire is retried at least daily. Aligning AGENTS.md and CLAUDE.md with it is issue #383. Exact commands: docs/SWEEPER.md, "CHANGE-CHECK". | Builder's reading of "proceed with your solution" (2026-12-01). |
+| **🤖 Claude decided: the sweeper's prompt becomes a short pointer** to docs/SWEEPER.md (text in that file), applied by the main chat after this PR merges, once it has checked that nothing in the stored prompt is missing from the file. | Builder's reading of "proceed with your solution" (2026-12-01). |
+| **The all-day runner stays off** (off since 2026-11-27) until a plan row is due for it; turning it on needs Blue's word. **Fix and review waves**: one cloud session per 5 to 7 PRs, never one per PR. | Builder's reading of "proceed with your solution" and "yes i meant claude routines" (2026-12-01). |
+| **Plan sync runs twice a day** (`17 5,17 * * *` UTC, about midnight and noon Eastern) instead of hourly, keeping its push and by-hand triggers; part of the watcher's proposal as its hand-off for this PR gave it. A PR leaving draft can take up to about 12 hours to show as "Ready to merge" on the board. Builder's reading: it saves GitHub Actions runs and issue writes, not Claude usage. | Builder's reading of "proceed with your solution" (2026-12-01). |
+
 ## 2026-11-27: Claude's review alone while Codex's quota is out (D-091); Claude fixes every Codex PR (D-092)
 
 Blue said these on 2026-11-27 in his watcher chat (Mako main, on his laptop), which recorded them as
