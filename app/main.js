@@ -634,7 +634,7 @@ function createWindow() {
   win.webContents.on('render-process-gone', () => {
     ptyRendererUnavailable = true;
     claudeScout.shutdown();
-    retireRendererPanes();
+    retireRendererPanes('crash');
   });
   win.webContents.on('destroyed', () => { claudeScout.shutdown(); });
   // A main-document reload replaces the renderer that owned these panes.
@@ -645,7 +645,7 @@ function createWindow() {
       claudeScout.shutdown();
       if ((details?.url ?? url) === ENTRY_URL) {
         ptyRendererUnavailable = true;
-        retireRendererPanes();
+        retireRendererPanes('reload');
       }
     }
   });
@@ -654,6 +654,10 @@ function createWindow() {
   });
   // Startup credential notices (loadStoredCredentials) wait for the page, then go to the Logs tab.
   win.webContents.once('did-finish-load', () => flushCredentialNotices((line) => {
+    if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
+  }));
+  // Each later page load (after a reload or a crash) is told which terminals the old page lost.
+  win.webContents.on('did-finish-load', () => flushPtyRetireNotices((line) => {
     if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
   }));
   win.loadFile(ENTRY_PATH);
@@ -1772,6 +1776,15 @@ const launcherAuthorizer = createLauncherAuthorizer({
   isDirectory: (p) => fs.statSync(p).isDirectory(),
   listAuthorizedDirs: listLauncherAuthorizedDirs,
 });
+// Pane start-up is the hot path: a match within 30 s of the last enumeration skips the per-repo
+// `git worktree list`; a miss enumerates afresh (launcher-authz.js cacheMs).
+const PTY_CWD_AUTH_CACHE_MS = 30 * 1000;
+const ptyCwdAuthorizer = createLauncherAuthorizer({
+  realpath: (p) => fs.realpathSync.native(p),
+  isDirectory: (p) => fs.statSync(p).isDirectory(),
+  listAuthorizedDirs: listLauncherAuthorizedDirs,
+  cacheMs: PTY_CWD_AUTH_CACHE_MS,
+});
 const launcherIpc = createLauncherIpc({
   assessSender: (e) => launcherGate.assess(e),
   authorize: (p) => launcherAuthorizer.authorize(p),
@@ -2031,17 +2044,29 @@ function ptyLaunchInputRefusal(opts, launch) {
   return null;
 }
 
+// Each failure has its own bounded reason (the caller prefixes `cwd-`), so a settings, home-folder or
+// authorizer fault is not reported as a bad folder.
 function resolvePtyWorkingDirectory(cwd, launch) {
+  if (cwd === undefined) {
+    let home;
+    try { home = fs.realpathSync.native(process.env.USERPROFILE || app.getPath('home')); }
+    catch { return { ok: false, reason: 'home-unresolved' }; }
+    let isDir = false;
+    try { isDir = fs.statSync(home).isDirectory(); } catch { isDir = false; }
+    return isDir ? { ok: true, dir: home } : { ok: false, reason: 'home-not-a-directory' };
+  }
+  let permitted;
+  try { permitted = ptyCwdAuthorizer.authorize(cwd); }
+  catch { return { ok: false, reason: 'authorization-failed' }; }
+  if (permitted.ok || launch.role !== 'reviewer' || permitted.reason !== 'not-authorized') return permitted;
+  // Page-report handoff creates a separate main-owned sandbox for Reviewer. With no outputs folder
+  // (or no readable settings) there is no such sandbox, so the authorizer's refusal stands.
+  let outputs;
+  try { outputs = fs.realpathSync.native(path.join(loadSettings().projectsRoot, '.command-center', 'outputs')); }
+  catch { return permitted; }
+  let report;
+  try { report = fs.realpathSync.native(cwd); } catch { return { ok: false, reason: 'unresolved-path' }; }
   try {
-    if (cwd === undefined) {
-      const home = fs.realpathSync.native(process.env.USERPROFILE || app.getPath('home'));
-      return fs.statSync(home).isDirectory() ? { ok: true, dir: home } : { ok: false, reason: 'not-a-directory' };
-    }
-    const permitted = launcherAuthorizer.authorize(cwd);
-    if (permitted.ok || launch.role !== 'reviewer' || permitted.reason !== 'not-authorized') return permitted;
-    // Page-report handoff creates a separate main-owned sandbox for Reviewer.
-    const outputs = fs.realpathSync.native(path.join(loadSettings().projectsRoot, '.command-center', 'outputs'));
-    const report = fs.realpathSync.native(cwd);
     if (!sameResumeFolder(path.dirname(report), outputs) || !path.basename(report).startsWith('page-report-')) return permitted;
     if (preparedReviewerDirs.has(report)) return { ok: true, dir: report };
     const history = sessionMemoryCall(() => sessionMemory().list());
@@ -2050,7 +2075,7 @@ function resolvePtyWorkingDirectory(cwd, launch) {
     }
     return permitted;
   } catch {
-    return { ok: false, reason: 'unresolved-path' };
+    return { ok: false, reason: 'reviewer-check-failed' };
   }
 }
 
@@ -2373,9 +2398,14 @@ ipcMain.on('pty-write', (e, payload) => {
   if (ipcSenderRefusal('pty-write', e)) return;
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)
     || Object.keys(payload).some((key) => key !== 'id' && key !== 'data')
-    || typeof payload.data !== 'string' || payload.data.length > MAX_PTY_WRITE_BYTES
-    || Buffer.byteLength(payload.data, 'utf8') > MAX_PTY_WRITE_BYTES) {
+    || typeof payload.data !== 'string') {
     return refusePty('pty-write', 'invalid-terminal-input');
+  }
+  // Its own reason, so an oversized write is not mistaken for a malformed one. The renderer splits
+  // large input (pastes) into chunks under this bound (ptyWriteChunked in renderer/app.js).
+  if (payload.data.length > MAX_PTY_WRITE_BYTES
+    || Buffer.byteLength(payload.data, 'utf8') > MAX_PTY_WRITE_BYTES) {
+    return refusePty('pty-write', 'terminal-input-too-large-64kb');
   }
   const { id, data } = payload;
   try {
@@ -2422,9 +2452,27 @@ function retirePtyPane(id, stopReason) {
   stopPaneSession(id, stopReason);
 }
 
-function retireRendererPanes() {
+// A reload or renderer crash stops every running terminal. The departing page cannot show that, so
+// one notice is queued for the next page load (flushed on did-finish-load in createWindow).
+const ptyRetireNotices = [];
+function retireRendererPanes(cause) {
   pendingPaneIds.clear();
-  for (const id of startedPaneIds) retirePtyPane(id, sessionMemoryMod.STOP_REASON.MAKO_CLOSED);
+  let running = 0;
+  let claude = 0;
+  for (const id of startedPaneIds) {
+    if (ptys.has(id)) running += 1;
+    if (paneSessions.has(id)) claude += 1;
+    retirePtyPane(id, sessionMemoryMod.STOP_REASON.MAKO_CLOSED);
+  }
+  if (running > 0) {
+    const line = `[pty] ${cause === 'crash' ? 'A window crash' : 'Reloading the window'} stopped `
+      + `${running} running terminal process(es); ${claude} Claude session(s) can be resumed from the recovery offer`;
+    tlog(line);
+    ptyRetireNotices.push(line);
+  }
+}
+function flushPtyRetireNotices(send) {
+  while (ptyRetireNotices.length) send(ptyRetireNotices.shift());
 }
 
 ipcMain.on('pty-kill', (e, id) => {

@@ -443,6 +443,15 @@ Module._load = function (request) {
     const startCount = record.spawnArgs.length;
     assert(!(await start({ role: 'reviewer', cwd: unprepared })).ok && record.spawnArgs.length === startCount,
       'a similarly named folder without a report hand-off is refused');
+    // The first start used up the prepared folder; a relaunch there is authorized by the Reviewer
+    // session that session memory recorded for that exact folder (resolvePtyWorkingDirectory).
+    const relaunch = await start({ role: 'reviewer', cwd: sent.dir });
+    assert(relaunch.ok && record.spawnArgs.length === startCount + 1
+      && record.spawnArgs.at(-1).cwd === fs.realpathSync.native(sent.dir),
+    'a Reviewer relaunch in its own report folder is authorized by its recorded session');
+    const notOwn = await start({ role: 'reviewer', cwd: unprepared });
+    assert(!notOwn.ok && notOwn.error === 'cwd-not-authorized' && record.spawnArgs.length === startCount + 1,
+      'a Reviewer session recorded for another report folder does not authorize this one');
     fs.rmSync(path.join(r.dir, pr.REPORT_FILE));
     fs.writeFileSync(path.join(r.dir, pr.REPORT_FILE), Buffer.alloc(pr.MAX_REPORT_BYTES + 1, 0x61));
     const big = await toReviewer(good);

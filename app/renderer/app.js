@@ -467,6 +467,21 @@ function showTermEmpty() {
 function resizeLivePty(id, cols, rows) {
   if (terms.get(id)?.ptyState === 'running') cc.ptyResize(id, cols, rows);
 }
+// Main refuses a single pty-write over 64 KB (UTF-8). xterm hands a whole paste to onData as one
+// string, so large input is sent in order as several writes. 16384 UTF-16 units is at most 48 KB of
+// UTF-8 (3 bytes per unit; a surrogate pair is 4 bytes for 2 units), and a chunk never ends between
+// the two halves of a surrogate pair.
+const PTY_WRITE_CHUNK_UNITS = 16384;
+function ptyWriteChunked(id, data) {
+  if (typeof data !== 'string' || data.length <= PTY_WRITE_CHUNK_UNITS) { cc.ptyWrite(id, data); return; }
+  for (let at = 0; at < data.length;) {
+    let end = Math.min(at + PTY_WRITE_CHUNK_UNITS, data.length);
+    const last = data.charCodeAt(end - 1);
+    if (end < data.length && last >= 0xd800 && last <= 0xdbff) end -= 1;
+    cc.ptyWrite(id, data.slice(at, end));
+    at = end;
+  }
+}
 
 async function openInAppTerminal(opts = {}) {
   // S10: Maximum never runs a Claude agent on this PC (authority-choice.js). No pane is created and
@@ -491,7 +506,10 @@ async function openInAppTerminal(opts = {}) {
     if (startAcknowledged || typeof opts.onStarted !== 'function') return;
     startAcknowledged = true;
     try { opts.onStarted(res); }
-    catch { appendLog('[pty] start acknowledgement handler failed\n'); }
+    catch (error) {
+      const detail = (error && typeof error.message === 'string') ? error.message.slice(0, 200) : 'unknown error';
+      appendLog(`[pty] start acknowledgement handler failed for ${id}: ${detail}\n`);
+    }
   };
   let reservation;
   try { reservation = await cc.ptyReserve(); }
@@ -542,7 +560,7 @@ async function openInAppTerminal(opts = {}) {
     term.loadAddon(webgl);
   } catch { /* no WebGL here — xterm keeps its DOM renderer */ }
   fit.fit();
-  if (!claudeVideoScout) term.onData((d) => cc.ptyWrite(id, d));
+  if (!claudeVideoScout) term.onData((d) => ptyWriteChunked(id, d));
   term.onResize(({ cols, rows }) => resizeLivePty(id, cols, rows));
   // Clipboard, mirroring Windows Terminal / VS Code (not the purist xterm convention):
   //   Ctrl+V (or Ctrl+Shift+V)  -> paste
@@ -577,7 +595,7 @@ async function openInAppTerminal(opts = {}) {
     if (remap.handled) {
       if (remap.send) {
         e.preventDefault();
-        if (!term.options.disableStdin) cc.ptyWrite(id, remap.send);
+        if (!term.options.disableStdin) ptyWriteChunked(id, remap.send);
       }
       return false;
     }
@@ -1909,7 +1927,7 @@ function setupSTTControls() {
       charCount: (text || '').length,
     });
     appendLog(action.log); // pane id + char count only, by construction — never the text
-    if (action.deliver) cc.ptyWrite(targetId, text + ' ');
+    if (action.deliver) ptyWriteChunked(targetId, text + ' ');
   });
 }
 

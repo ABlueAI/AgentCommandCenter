@@ -468,7 +468,7 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
       vm.runInNewContext(`${mainRetire}\n${mainReload}\nretireRendererPanes();`, {
         ptys: s.panes, admissionEnabled: true, admissionBudget: s.budget, admissionIpc: s.ipc,
         paneStatus: { releasePane() {} }, processTree: { killTree() {} }, videoScoutRunIds: { remove() {} },
-        stopPaneSession() {}, sessionMemoryMod: { STOP_REASON }, refusePty() {},
+        stopPaneSession() {}, sessionMemoryMod: { STOP_REASON }, refusePty() {}, tlog() {}, paneSessions: new Map(), ptyRetireNotices: [],
         startedPaneIds: new Set(['pty1']), pendingPaneIds: new Set(),
         win: { isDestroyed: () => false, webContents: { send(channel, payload) { sent.push({ channel, payload }); } } },
       });

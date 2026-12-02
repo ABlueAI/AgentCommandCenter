@@ -328,12 +328,12 @@ for (const action of ['Resume', 'Start fresh']) {
 
 // PR #325 + #353: openInAppTerminal returns the pane id (the Dockview host's contract), and session
 // recovery gets main's acknowledgement through the onStarted callback instead of the return value.
-function ptyRenderer(starts, extra = {}) {
+function ptyRenderer(starts, extra = {}, kills = []) {
   let reserved = 0;
   return renderer({
     ptyReserve: async () => ({ ok: true, id: 'pty' + (++reserved) }),
     ptyRelease: noop,
-    ptyKill: noop,
+    ptyKill: (id) => kills.push(id),
     ptyResize: noop,
     ptyStart: (id, options) => { const d = deferred(); starts.push({ id, options, d }); return d.promise; },
     ...extra,
@@ -364,15 +364,18 @@ test('a refused reservation returns null and never calls onStarted', async () =>
   assert.equal(app.run('acks.length'), 0);
 });
 
-for (const [name, settle, expected] of [
-  ['an acknowledged start', (d) => d.resolve({ ok: true, id: 'pty1' }), { ok: true, id: 'pty1' }],
-  ['a refused start', (d) => d.resolve({ ok: false, error: 'synthetic refusal' }), { ok: false, error: 'synthetic refusal' }],
-  ['a start for another pane id', (d) => d.resolve({ ok: true, id: 'pty9' }), { ok: false, error: 'unexpected-response' }],
-  ['a rejected start', (d) => d.reject(new Error('synthetic IPC rejection')), { ok: false, error: 'ipc-rejected' }],
+// The last column is the ptyKill calls expected: main already retired a refused start, but after a
+// rejected invoke or an answer for another pane the renderer must close what main may have started.
+for (const [name, settle, expected, expectedKills] of [
+  ['an acknowledged start', (d) => d.resolve({ ok: true, id: 'pty1' }), { ok: true, id: 'pty1' }, []],
+  ['a refused start', (d) => d.resolve({ ok: false, error: 'synthetic refusal' }), { ok: false, error: 'synthetic refusal' }, []],
+  ['a start for another pane id', (d) => d.resolve({ ok: true, id: 'pty9' }), { ok: false, error: 'unexpected-response' }, ['pty1']],
+  ['a rejected start', (d) => d.reject(new Error('synthetic IPC rejection')), { ok: false, error: 'ipc-rejected' }, ['pty1']],
 ]) {
   test('onStarted is called exactly once for ' + name, async () => {
     const starts = [];
-    const app = ptyRenderer(starts);
+    const kills = [];
+    const app = ptyRenderer(starts, {}, kills);
     app.run('globalThis.acks = [];');
     const id = await app.run('openInAppTerminal({ onStarted: (r) => acks.push(r) })');
     assert.equal(id, 'pty1');
@@ -381,8 +384,33 @@ for (const [name, settle, expected] of [
     await tick();
     await tick();
     assert.equal(app.run('JSON.stringify(acks)'), JSON.stringify([expected]));
+    assert.deepEqual(kills, expectedKills, 'ptyKill is sent exactly when main may hold an unowned process');
   });
 }
+
+test('large terminal input is sent in order, in chunks under main\'s 64 KB write bound', () => {
+  const writes = [];
+  const app = renderer({ ptyWrite: (id, data) => writes.push({ id, data }) });
+  const ascii = 'a'.repeat(40000);
+  app.run('ptyWriteChunked')('pty1', ascii);
+  assert.ok(writes.length > 1, 'a 40,000-character paste is split');
+  assert.equal(writes.map((w) => w.data).join(''), ascii, 'the chunks rebuild the input in order');
+  assert.ok(writes.every((w) => w.id === 'pty1' && Buffer.byteLength(w.data, 'utf8') <= 64 * 1024));
+  writes.length = 0;
+  // A surrogate pair straddling a chunk boundary stays whole.
+  const emoji = 'b'.repeat(16383) + '\u{1F600}' + 'c'.repeat(10);
+  app.run('ptyWriteChunked')('pty1', emoji);
+  assert.equal(writes.map((w) => w.data).join(''), emoji);
+  assert.ok(writes.every((w) => Buffer.from(w.data, 'utf8').toString('utf8') === w.data), 'no chunk splits a surrogate pair');
+  writes.length = 0;
+  const wide = '\u20ac'.repeat(30000); // 3 UTF-8 bytes each, 90,000 bytes in all
+  app.run('ptyWriteChunked')('pty1', wide);
+  assert.ok(writes.every((w) => Buffer.byteLength(w.data, 'utf8') <= 64 * 1024), 'multi-byte input stays under the bound');
+  assert.equal(writes.map((w) => w.data).join(''), wide);
+  writes.length = 0;
+  app.run('ptyWriteChunked')('pty1', 'ls\r');
+  assert.deepEqual(writes, [{ id: 'pty1', data: 'ls\r' }], 'ordinary keystrokes go through as one write');
+});
 
 test('a recovery launch whose start answers for another pane keeps the offer', async () => {
   const starts = [];

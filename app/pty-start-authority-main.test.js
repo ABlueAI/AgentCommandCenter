@@ -243,19 +243,25 @@ Module._load = function (request) {
   assert(shell.ok && JSON.stringify(record.spawnArgs.at(-1).args) === JSON.stringify(['-NoLogo', '-NoProfile']),
     '#262: PowerShell receives only the fixed default start-up options');
   const foreign = await startShell({ cwd: HOME });
-  assert(!foreign.ok, '#262: an existing but unauthorized directory is refused');
+  assert(!foreign.ok && foreign.error === 'cwd-not-authorized', '#262: an existing but unauthorized directory is refused');
   assert(typeof shell.id === 'string' && shell.id !== (await startShell()).id,
     '#263: main issues distinct pane IDs');
   const logsBeforeKill = record.mainErrors.length;
   record.on.get('pty-kill')(goodEvent, 'unknown-pane');
   assert(record.mainErrors.length > logsBeforeKill, '#263: closing an unknown pane is refused visibly');
-  assert(!(await startShell({ id: 'renderer-pane' })).ok, '#263: a renderer ID in launch options is refused');
-  assert(!(await startShell({ cols: 100000 })).ok, '#268: excessive dimensions are refused at start');
-  assert(!(await startShell({ extra: true })).ok, '#268: unknown launch fields are refused');
+  assert((await startShell({ id: 'renderer-pane' })).error === 'unknown-launch-field', '#263: a renderer ID in launch options is refused');
+  assert((await startShell({ cols: 100000 })).error === 'invalid-terminal-size', '#268: excessive dimensions are refused at start');
+  assert((await startShell({ extra: true })).error === 'unknown-launch-field', '#268: unknown launch fields are refused');
   const logsBeforeInput = record.mainErrors.length;
   record.on.get('pty-write')(goodEvent, { id: shell.id, data: 'x'.repeat(65537) });
   record.on.get('pty-resize')(goodEvent, { id: shell.id, cols: 80, rows: -1 });
-  assert(record.mainErrors.length >= logsBeforeInput + 2, '#268: oversized writes and invalid resizes are refused visibly');
+  record.on.get('pty-write')(goodEvent, { id: shell.id, data: 42 });
+  const inputLogs = record.mainErrors.slice(logsBeforeInput).filter((l) => !l.startsWith('[TIMING'));
+  assert(JSON.stringify(inputLogs) === JSON.stringify([
+    'pty-write refused: terminal-input-too-large-64kb',
+    'pty-resize refused: invalid-terminal-size',
+    'pty-write refused: invalid-terminal-input',
+  ]), '#268: an oversized write, an invalid resize and a malformed write are each refused visibly with their own reason (got ' + JSON.stringify(inputLogs) + ')');
   const shellExit = record.exitHandlers[0];
   const shellData = record.dataHandlers[0];
   const startsBeforeReplay = record.ptySpawns;
@@ -271,6 +277,16 @@ Module._load = function (request) {
     '#263: reloading retires reservations');
   assert(!reserve().ok, '#263: a departing renderer cannot reserve another pane during reload');
   assert(record.killed.includes(1), '#263: reloading cleans up a live process');
+  {
+    // The departing page cannot show the stop, so the next page load is told how many stopped.
+    const logsBeforeLoad = record.mainErrors.length;
+    record.windowEvents.get('did-finish-load')();
+    record.windowEvents.get('did-finish-load')();
+    const notices = record.mainErrors.slice(logsBeforeLoad).filter((l) => !l.startsWith('[TIMING'));
+    assert(notices.length === 1
+      && /^\[pty\] Reloading the window stopped [1-9]\d* running terminal process\(es\); 0 Claude session\(s\) can be resumed/.test(notices[0]),
+    'a reload leaves one notice, on the next page load, counting the terminals it stopped');
+  }
   const eventsBeforeExit = record.ptyEvents.length;
   shellData?.('old output');
   shellExit?.();
@@ -279,7 +295,7 @@ Module._load = function (request) {
   const afterReload = await startShell();
   assert(afterReload.ok && typeof afterReload.id === 'string' && afterReload.id !== shell.id,
     '#263: reload does not reuse a retired ID');
-  assert(!(await startShell({ cwd: path.join(REPO, 'missing') })).ok,
+  assert((await startShell({ cwd: path.join(REPO, 'missing') })).error === 'cwd-unresolved-path',
     '#262: an explicitly missing folder is refused');
   const inputBefore = record.writes.length;
   const resizeBefore = record.resizes.length;
@@ -294,6 +310,52 @@ Module._load = function (request) {
   record.on.get('pty-resize')(goodEvent, { id: afterReload.id, cols: 120, rows: 40 });
   assert(record.writes.at(-1) === 'é\r' && record.resizes.at(-1)?.cols === 120,
     '#268: valid terminal input and geometry reach the current PTY');
+  {
+    // A renderer crash retires every pane like a reload, and only a fresh page load re-arms pane IDs.
+    const crashed = await startShell();
+    const crashedSpawn = record.spawnArgs.length;
+    assert(crashed.ok, 'render-process-gone: a pane is running before the crash');
+    record.windowEvents.get('render-process-gone')({}, { reason: 'crashed' });
+    assert(record.killed.includes(crashedSpawn), 'render-process-gone: the crashed page\'s process is killed');
+    assert(reserve().ok === false, 'render-process-gone: no pane can be reserved until a new page loads');
+    const logsBeforeLoad = record.mainErrors.length;
+    record.windowEvents.get('did-finish-load')();
+    assert(/^\[pty\] A window crash stopped 2 running terminal process\(es\)/.test(record.mainErrors.slice(logsBeforeLoad).filter((l) => !l.startsWith('[TIMING'))[0] || ''),
+      'render-process-gone: the next page load is told the crash stopped both running terminals (got ' + JSON.stringify(record.mainErrors.slice(logsBeforeLoad)) + ')');
+    record.windowEvents.get('did-navigate')({}, ENTRY_URL);
+    const rearmed = reserve();
+    assert(rearmed.ok === true, 'render-process-gone: the new page can reserve panes again');
+    record.on.get('pty-release')(goodEvent, rearmed.id);
+  }
+  {
+    // Launch-field checks: each refusal has its exact reason, spawns nothing and uses up the id.
+    const inputRefusals = [
+      ['a relative cwd', { cwd: 'repo' }, 'invalid-working-directory'],
+      ['a cwd with a control character', { cwd: REPO + '\x07' }, 'invalid-working-directory'],
+      ['an unknown model', { cli: 'claude', model: 'not-a-model' }, 'invalid-launch-model'],
+      ['an unknown effort', { cli: 'claude', effort: 'not-an-effort' }, 'invalid-launch-effort'],
+      ['an opening prompt on a non-role launch', { cli: 'claude', initialPrompt: 'hello' }, 'invalid-initial-prompt'],
+      ['an opening prompt over 4096 characters', { role: 'builder', cli: 'claude', initialPrompt: 'x'.repeat(4097) }, 'invalid-initial-prompt'],
+      ['an opening prompt containing NUL', { role: 'builder', cli: 'claude', initialPrompt: 'a\0b' }, 'invalid-initial-prompt'],
+    ];
+    for (const [label, fields, reason] of inputRefusals) {
+      const before = record.ptySpawns;
+      const held = reserve();
+      const res = await ptyStart(goodEvent, { cwd: REPO, cols: 80, rows: 24, ...fields }, held.id);
+      assert(res && res.ok === false && res.error === reason && record.ptySpawns === before,
+        '#268: ' + label + ' is refused as ' + reason + ' with nothing spawned');
+      const replay = await ptyStart(goodEvent, { cwd: REPO }, held.id);
+      assert(replay.ok === false && replay.error === 'unknown-reservation' && record.ptySpawns === before,
+        '#263: after ' + label + ' the reservation is retired');
+    }
+    const notADir = path.join(SANDBOX, 'not-a-directory.txt');
+    fs.writeFileSync(notADir, 'x');
+    const before = record.ptySpawns;
+    const fenced = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: notADir });
+    assert(fenced.ok === false && fenced.error === 'fenced-cwd-not-a-directory' && record.ptySpawns === before,
+      'a fenced launch whose cwd is a file inside the sandbox is refused as fenced-cwd-not-a-directory');
+    fs.rmSync(notADir);
+  }
   record.ptySpawns = 0;
 
   section('PRECONDITIONS');
@@ -330,6 +392,7 @@ Module._load = function (request) {
   {
     // The denials are MAIN-OWNED constants: no renderer field may add, remove, or reorder them.
       const before = record.ptySpawns;
+    const spawnArgsBefore = record.spawnArgs.length;
     const refused = await startPane(goodEvent, {
       role: 'web-scout', cli: 'claude', cwd: SANDBOX,
       disallowedTools: 'nothing', allowedTools: 'Bash',
@@ -340,14 +403,10 @@ Module._load = function (request) {
     });
     assert(!refused.ok && refused.error === 'unknown-launch-field' && record.ptySpawns === before,
       'the launch refuses unknown fields before any spawn');
-    const cmd = record.spawnArgs[record.spawnArgs.length - 1].args.join(' ');
-    assert((cmd.match(/--disallowedTools Bash Glob NotebookEdit/g) || []).length === 1,
-      'renderer fields cannot alter the denial arguments');
-    assert(cmd.indexOf('--allowedTools') === -1, 'and cannot introduce an allowlist argument');
-    assert(cmd.indexOf('evil.com') === -1 && cmd.indexOf('WebFetch(') === -1,
-      'renderer WebFetch fields cannot introduce a WebFetch grant');
-    assert(record.spawnArgs[record.spawnArgs.length - 1].env.BLUE_HELM_CONTROLLED_WEBFETCH_MODE === 'disabled',
-      'nor raise the pane\'s WebFetch mode above `disabled`');
+    // The refusal above is the whole guarantee: the spoofed fields never reach a command, an
+    // allowlist, a WebFetch grant or a WebFetch mode, because nothing is spawned at all.
+    assert(record.spawnArgs.length === spawnArgsBefore,
+      'renderer denial, allowlist and WebFetch spoof fields reach no constructed command');
   }
   {
     const before = record.ptySpawns;
@@ -580,6 +639,16 @@ Module._load = function (request) {
       assert(res && res.ok === false && res.error === 'fence-policy-forbidden-tool-declared',
         'REFUSES a fenced role that gained ' + bad);
       assert(record.ptySpawns === before, 'and spawns nothing');
+    }
+    {
+      // A policy-stage refusal comes after main has taken the reservation, so the id is used up
+      // and cannot pile up toward the pending-pane limit.
+      const held = reserve();
+      const res = await ptyStart(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX }, held.id);
+      assert(res && res.error === 'fence-policy-forbidden-tool-declared', 'the drifted role is refused at the policy stage');
+      const replay = await ptyStart(goodEvent, { cwd: REPO }, held.id);
+      assert(replay.ok === false && replay.error === 'unknown-reservation',
+        'a policy-stage refusal retires the reservation (no pending-id leak)');
     }
     // Hook removed entirely: a safe-looking tools list must not be enough.
     fs.writeFileSync(file, clean.replace(/hooks:[\s\S]*?---/, '---'), 'utf8');
