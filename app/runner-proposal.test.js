@@ -202,12 +202,20 @@ assert(rules.includes('git -c user.name=merge-check -c user.email=merge-check@in
 assert(rules.includes('"Merge order: #A, then #B; any order: #C, #D"'),
   'AGENTS.md step 5 requires the merge-order line');
 
-// Checklist numbering (AGENTS.md: a new step takes the next free number, never reused).
-const numbers = [...checklist.matchAll(/^- \[[ x]\] \*\*(\d+)\. /gm)].map((m) => Number(m[1]));
+// Checklist numbering (AGENTS.md: a new step takes the next free number, never reused). Struck steps
+// (dropped, superseded, or cut by Blue under D-095: "- **N. ~~title~~ Cut.**") keep their numbers too.
+const numbers = [...checklist.matchAll(/^- (?:\[[ x]\] )?\*\*(\d+)\. /gm)].map((m) => Number(m[1]));
 const dupes = numbers.filter((n, i) => numbers.indexOf(n) !== i);
 assert(dupes.length === 0, `checklist step numbers are unique (duplicates: ${dupes.join(', ') || 'none'})`);
 assert(numbers.includes(27) && numbers.includes(28), 'checklist has S04 steps 27 (apply) and 28 (usage credits off)');
 assert(numbers.includes(50), 'checklist has step 50 (apply the merge-order prompts)');
+// D-095 (Blue, 2026-12-01): cut PC checks are struck, never ticked, and keep their place (the usage
+// panel points at step 41's statusLine set-up).
+const cutSteps = [15, 29, 38, 39, 40, 41, 44, 45, 48, 73, 74, 76, 79, 81, 83, 97];
+for (const n of cutSteps) {
+  assert(new RegExp('^- \\*\\*' + n + '\\. ~~[^\\n]+~~ Cut\\.\\*\\* \\*Cut by Blue, 2026-12-01 \\(D-095\\): not tested; fixed if it shows up in use\\.', 'm').test(checklist),
+    `checklist step ${n} is closed as cut by Blue (D-095), not ticked`);
+}
 
 // The PR sweeper (docs/SWEEPER.md, Blue 2026-11-23): an unattended pusher, so its guardrails are pinned
 // the same way as the runner's. Its sections are fenced `text` blocks read from that file.
@@ -294,6 +302,21 @@ assert(rulesFlat.includes('except the PR sweeper\'s idle line "Sweeper: nothing 
   && sweepChanges.includes('end with the single line "Sweeper: nothing to do" only when every job ran and nothing needed action'),
   'AGENTS.md step 5 names the sweeper\'s idle line as its one exception, and SWEEPER.md limits it to clean idle fires');
 assert(!/[@＠]codex/i.test(sweeper), 'docs/SWEEPER.md never writes Codex\'s handle');
+// Issue #387 (Blue, 2026-12-02: "Yes, name it"): AGENTS.md names Job E beside Jobs A and B, with
+// the guards docs/SWEEPER.md gives it, and SWEEPER.md no longer says AGENTS.md leaves it out.
+const sweeperFlat = sweeper.replace(/\s+/g, ' ');
+assert(rulesFlat.includes('The PR sweeper\'s Jobs A and B (docs/SWEEPER.md) may also change another builder\'s PR, and so may its Job E')
+  && rulesFlat.includes('within the guards docs/SWEEPER.md gives it (it skips a PR pushed to or commented on in the last 20 minutes or under a live runner lock, takes at most 2 PRs per fire, never touches a Dependabot PR or the status PR, and gives no fix push to a PR that changes the rule files docs/SWEEPER.md lists)')
+  && rulesFlat.includes('Its Job E also moves a PR whose building session has ended through its remaining builder steps to ready'),
+  'AGENTS.md "Merge order" names the sweeper\'s Job E with its guards (issue #387)');
+assert(sweeperFlat.includes('skip it if anyone pushed or commented on it in the last 20 minutes')
+  && sweeperFlat.includes('at most 2 PRs per fire')
+  && sweeperFlat.includes('Never on a Dependabot PR')
+  && sweeperFlat.includes('never on the open status PR')
+  && sweeperFlat.includes('gets no fix push from this job'),
+  'the Job E guards AGENTS.md cites are still in docs/SWEEPER.md');
+assert(!sweeperFlat.includes('still names only Jobs A and B') && sweeperFlat.includes('names Job E beside Jobs A and B'),
+  'docs/SWEEPER.md says AGENTS.md names Job E (issue #387)');
 
 // Usage fixes (docs/DECISIONS.md, 2026-12-01): the sweeper's change-check, its 6-hour schedule and
 // its short prompt, and plan sync twice a day. Pinned so a later edit can't quietly drop the cheap

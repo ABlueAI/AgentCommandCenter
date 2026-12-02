@@ -20,7 +20,8 @@
   "author": "ABlueAI",
   "license": "MIT",
   "devDependencies": {
-    "electron": "42.11.16"
+    "electron": "42.11.16",
+    "playwright-core": "1.65.1"
   },
   "dependencies": {
     "@huggingface/transformers": "3.8.1",
