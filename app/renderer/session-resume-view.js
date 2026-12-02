@@ -26,8 +26,7 @@
     return { label: `${who} · ${folderName(row.worktree)}`, detail: `${how} ${when}`, title: row.worktree || '', warnings };
   }
 
-  // host: the empty #resumeHost element. Handlers get the row; onResume and onFresh return false to keep
-  // the row (for example at Maximum, where no local Claude pane starts).
+  // host: the empty #resumeHost element. onResume and onFresh can resolve false to keep the offer.
   function create(deps) {
     const d = deps || {};
     const doc = d.document;
@@ -58,18 +57,25 @@
       draw();
     }
 
-    async function launch(row, action) {
-      if (pending.has(row) || !rows.includes(row)) return;
+    async function choose(row, launch) {
+      if (pending.has(row)) return;
       pending.add(row);
       failed.delete(row);
       draw();
-      let started = false;
-      try { started = (await action(row)) === true; }
-      catch (err) { if (onLaunchError) onLaunchError(err); }
-      finally {
+      let started;
+      try {
+        started = await launch(row);
+      } catch (err) {
+        started = false;
+        if (typeof onLaunchError === 'function') onLaunchError(err);
+      } finally {
         pending.delete(row);
-        if (started) drop(row);
-        else { failed.add(row); draw(); }
+      }
+      if (started === false) {
+        failed.add(row);
+        draw();
+      } else {
+        drop(row);
       }
     }
 
@@ -83,10 +89,8 @@
       head.appendChild(node('span', null, `${n === 1 ? 'One Claude pane was' : n + ' Claude panes were'} open when Mako last closed. Resume each conversation, or start fresh.`));
       const dismissAll = button('Not now', 'mini ghost', 'Don\'t offer these again', () => {
         if (pending.size) return;
-        const all = rows;
-        rows = [];
+        const all = rows; rows = []; draw();
         failed.clear();
-        draw();
         for (const r of all) onDismiss(r);
       });
       dismissAll.disabled = pending.size > 0;
@@ -103,12 +107,16 @@
         if (row.worktreeMissing) {
           line.appendChild(button('Dismiss', 'mini ghost', 'Don\'t offer this again', () => { drop(row); onDismiss(row); }));
         } else {
-          const resume = button('Resume', 'mini accent', 'Open this pane again with claude --resume', () => launch(row, onResume));
-          const fresh = button('Start fresh', 'mini ghost', 'Open the same pane with a new conversation', () => launch(row, onFresh));
+          const resume = button('Resume', 'mini accent', 'Open this pane again with claude --resume', () => choose(row, onResume));
+          const fresh = button('Start fresh', 'mini ghost', 'Open the same pane with a new conversation', () => choose(row, onFresh));
           resume.disabled = fresh.disabled = pending.has(row);
           line.appendChild(resume);
           line.appendChild(fresh);
-          if (failed.has(row)) line.appendChild(node('span', 'resume-warn small', 'Could not start the pane. See Logs.'));
+          if (failed.has(row)) {
+            const error = node('span', 'resume-warn small', 'Could not start this pane. Check Logs for details, then try again.');
+            error.setAttribute('role', 'alert');
+            line.appendChild(error);
+          }
         }
         box.appendChild(line);
       }

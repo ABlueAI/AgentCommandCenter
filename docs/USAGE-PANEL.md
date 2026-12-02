@@ -11,7 +11,7 @@ Claude Code passes plan usage to its **status line** command: `rate_limits.five_
 `rate_limits.seven_day`, each with `used_percentage` (0 to 100) and `resets_at` (Unix epoch
 seconds). They appear "only for claude.ai Pro and Max subscribers ... and only after the first API
 response in the session" (https://code.claude.com/docs/en/statusline). They are documented as the plan's usage;
-step 41 checks that they match `/usage`.
+step 41 was the check that they match `/usage` (cut untested by Blue on 2026-12-01, D-095; its `statusLine` set-up stays).
 
 1. Blue sets `statusLine` in `%USERPROFILE%\.claude\settings.json` once (BLUE-CHECKLIST.md step 41),
    from his usual (stable) copy, to run `node "<Mako>/app/usage/usage-statusline.js"`. The panel's **Set up** button copies the

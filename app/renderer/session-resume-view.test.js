@@ -19,6 +19,7 @@ class Stub {
   set textContent(t) { this._text = String(t); this.children = []; }
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(' '); }
   set innerHTML(_) { throw new Error('innerHTML must not be used'); }
+  setAttribute() {}
   all(tag) { return this.children.flatMap((c) => (c.tagName === tag ? [c] : []).concat(c.all(tag))); }
 }
 const doc = { createElement: (t) => new Stub(t) };
@@ -111,7 +112,7 @@ async function testChoices() {
   answer(false);
   await pending;
   assert(v.rows()[0] === offered && btn('Resume').disabled !== true, 'a refusal keeps Resume available');
-  assert(host.textContent.includes('Could not start the pane'), 'the row shows the launch refusal');
+  assert(host.textContent.includes('Could not start this pane'), 'the row shows the launch refusal');
   if (btn('Start fresh')) await btn('Start fresh').onclick();
   assert(v.rows().length === 0, 'Start fresh can replace a refused Resume in the same run');
 
@@ -135,7 +136,7 @@ async function testChoices() {
       'a throwing launch reports its error to onLaunchError once');
     assert(tv.rows()[0] === thrown && tbtn('Resume').disabled !== true && tbtn('Start fresh').disabled !== true,
       'after a throwing launch the row stays and its buttons work again');
-    assert(throwHost.textContent.includes('Could not start the pane'), 'a throwing launch shows the warning on the row');
+    assert(throwHost.textContent.includes('Could not start this pane'), 'a throwing launch shows the warning on the row');
   }
 
   // "Not now" while a launch is pending does nothing, and Start fresh can't start a second pane.
