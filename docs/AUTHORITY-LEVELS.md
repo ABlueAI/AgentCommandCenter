@@ -73,13 +73,13 @@ several values and would otherwise swallow the opening prompt. Mako also passes 
   reviewer's diff) still happens at Maximum; only the pane is skipped.
 - The role files in agent-roles/ declare `permissionMode: default`. Whether Claude Code's
   `--permission-mode` flag wins over that frontmatter for `claude --agent <role>` is not verified
-  here; BLUE-CHECKLIST.md step 40 checks it on a builder pane. If the frontmatter wins, a follow-up
+  here; BLUE-CHECKLIST.md step 40 was its check on a builder pane, cut untested by Blue on 2026-12-01 (D-095; issue #388). If the frontmatter wins, a follow-up
   drops `permissionMode` from the unfenced role files (agent-roles/README.md already treats launch
   flags as an overlay on the frontmatter).
 - Changing the level doesn't change panes that are already running. Inside a pane, Claude Code's own
   Shift+Tab still cycles modes; Mako doesn't block that.
-- Whether `auto` is available on Blue's current plan is not verified here (BLUE-CHECKLIST.md step 40
-  checks it).
+- Whether `auto` is available on Blue's current plan is not verified here (BLUE-CHECKLIST.md step 40, cut untested by Blue on
+  2026-12-01, D-095).
 
 ## Follow-ups
 

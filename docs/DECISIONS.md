@@ -3,6 +3,18 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-02: AGENTS.md names the sweeper's Job E (issue #387)
+
+Blue said this on 2026-12-02 in his main chat (Mako main), answering its recommendation on issue
+#387 to name Job E in AGENTS.md "Merge order"; his words are quoted as the hand-off for PR #390
+relayed them (not verified here: this cloud session can't see that chat). This follows the
+2026-12-02 entry below, which kept Job E broad. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **Name Job E beside Jobs A and B** as a sweeper job that may change another builder's PR, in AGENTS.md "Merge order" ("Who waits"), worded as docs/SWEEPER.md describes Job E today (the remaining builder steps of a `claude/` or `codex/` PR whose building session has ended, with its guards), and nothing wider. | "Yes, name it" (2026-12-02) |
+| **🤖 Claude decided: the other places.** AGENTS.md "The sweeper" (in "Merge order") listed what the sweeper does without Job E, so it gains one sentence pointing to "Who waits"; docs/SWEEPER.md's sentence saying AGENTS.md still names only Jobs A and B is updated to match. The other sweeper mentions in AGENTS.md (Job B's wait-clearing in step 5, Job D's status PR, the idle line, "Out of scope") each name one job for one duty and are not lists of who may change a PR, so they are unchanged. | Builder's reading of "Yes, name it" (2026-12-02). |
+
 ## 2026-12-02: the sweeper's Job E stays broad; the retired sentences move out of its instructions
 
 Blue said this on 2026-12-02 in the cloud session that reassessed PR #385 at his request (verified:
@@ -28,6 +40,25 @@ that. 🤖 marks lines that are the builder's, not Blue's.
 | **Carry or retire every sentence of the stored prompt.** Each sentence of the stored prompt as read back on 2026-12-01 (kept in the record docs/SWEEPER-STORED-PROMPT-2026-12-01.md) is either in docs/SWEEPER.md's blocks or quoted in that record with what replaces it, so the main chat's read-back can pass before it applies the short prompt. | "regarding the sweeper. yes to your changes and please double check your work." (2026-12-01) |
 | **🤖 Claude decided: the stored prompt's move-forward job is Job E**, run after Job B and before Job C, where the stored prompt placed it, so its pacing order (conflicts on ready PRs, conflicts on drafts, waits-for-merge, Job E, new Codex PRs) holds; docs/SWEEPER.md's Job D stays STATUS. Builder's reading: the stored prompt's "Jobs A to C" and its place in the text disagree, and its place matches its pacing order. | — |
 | **🤖 Claude decided: what is retired.** The hourly and push-to-`main` sentence (Schedule), the pointer to docs/SWEEPER.md (short prompt step 4), the #218 stop rule (#218 merged 2026-11-24; verified: GitHub's REST API, read 2026-12-01), "at the cap, needs Blue" and "Never answer a question that is Blue's" (D-090), D-058 and D-070 (D-092), D-076's note (now in AGENTS.md "Codex PRs"), "always applies" for Codex's pass and "NOT READY: waiting for Codex's pass" (D-091, READY TEST, AGENTS.md step 3). Builder's reading: each was already overridden, because the stored prompt follows docs/SWEEPER.md where they differ. | — |
+
+## 2026-12-01: PC checks, the rule and the cut list (D-095)
+
+Blue said these on 2026-12-01 in his main chat (Mako main), after doing seven PC checks and asking
+whether they were a waste of time. The main chat had proposed keeping six checks, cutting the rest,
+finishing the automatic window test (S72, PR #306), and a rule limiting new PC checks. His words are
+quoted as the hand-off for this PR relayed them (not verified here: this cloud session can't see
+that chat). How AGENTS.md and BLUE-CHECKLIST.md word them is the builder's reading, proposed in
+this PR; merging it approves that. "Builder's reading" and 🤖 mark lines that are the builder's,
+not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-095: a rule for new PC checks.** Builder's reading, written into AGENTS.md "The shared brain" ("PC checks"): a PR adds a PC check for Blue to BLUE-CHECKLIST.md only when both hold: a failure would be hard to undo, or it is a security, credential or merge guard; and no automatic test, the S72 smoke test included, can cover it. Something that would show up in Blue's normal use of Mako and can be fixed afterwards gets no PC check: the builder covers it with an automatic test where it can, and otherwise names it in the TLDR's "not covered" test line. Set-up steps (sign-ins, settings, installs) are not checks and are unaffected. | "the rule may also help but if they are things that can be fixed in the near future as well, i dont want to bother. many things could still pop up during the real use workdays and fixed after the fact. lets focus on the ones that are most important. make it a rule and lets cut the slop." |
+| **Keep six PC checks, cut the rest.** Kept: steps 94, 95, 78, 69, 65 and 70. Cut without testing: steps 97, 81, 83, 73, 79, 74, 76, 15, 29, 38, 39, 44, 40, 41, 48 and 45, each closed in BLUE-CHECKLIST.md as "Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use", never as verified. Steps 54, 55, 80 (H1 set-up) and 57 stay open as they are. Four of the cut steps check security guards (40, authority levels; 76, the Page Reader's local-address refusal; 79, S38's Windows-only security checks; 97, the window sandbox): the rule would keep such checks if they were new, so they are cut on Blue's explicit word, not under the rule, and the PR put them to him in a 🔴 line before he merged. | "Keep, 6 checks cut the rest. dictation and tts work as they always have." |
+| **Finish S72, the automatic window test (PR #306).** It waits for PR #346; issue #388 lists, for each cut step, whether the smoke test could cover it. | "yes, yes, please." |
+| **🤖 Claude decided: where the rule goes.** In AGENTS.md "The shared brain", right after the sentence that sends everything Blue must do to BLUE-CHECKLIST.md, because that is where a builder adding a checklist step meets it; "Who does what" (Blue's PC-check evenings) points back to it. A PR that adds a PC check says in its TLDR which condition it meets, so a reviewer can check it. | Builder's reading of "make it a rule" (2026-12-01). |
+| **🤖 Claude decided: how a cut step is closed.** The file's existing format for steps that won't be done (as steps 6, 10, 26, 30, 59 and 72): no checkbox, the title struck through, then "Cut." and the reason, with the step's text left in place so links and the app's pointers (step 41's `statusLine` set-up) still work. Plan rows whose "Done when" waits on a cut step are not changed here; the PR lists them for a plan-change PR. | Builder's reading of "cut the rest" (2026-12-01). |
+| **Steps 75 and 89 ticked from Blue's report.** After `npm ci` and the fence-hook re-deploy, a Page pane read a page and wrote its report; Blue then sent screenshots of the Page Reader refusing a localhost address and of a Web Scout pane that launched. Builder's reading: that meets step 89, which covers step 75. For the record: that Web Scout run said 4 of 5 of its searches were rejected, cause unknown (issue #389). Relayed by the main chat (not verified here). | "89 ok" |
 
 ## 2026-12-01: cut wasted Claude usage in the routines
 
