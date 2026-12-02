@@ -317,6 +317,7 @@ const LEDGER = 'admission-ledger.json';
       for (const data of inputs) write(event, { id: 'pty2', data });
       assert(JSON.stringify(record.spawns[1].writes) === JSON.stringify(inputs),
         'ordinary PTY receives each typed and pasted byte in order');
+      for (const fn of record.appHandlers.get('will-quit') || []) fn();
     } finally {
       fs.rmSync(userDataDir, { recursive: true, force: true });
     }
