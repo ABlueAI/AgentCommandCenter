@@ -139,7 +139,8 @@ runAsyncSuite('report-followup', async () => {
     if (end === 'error') scans[1].reject(new Error('IPC unavailable'));
     else if (end === 'refusal') scans[1].resolve({ ok: false, error: 'refresh-superseded' });
     else scans[1].resolve(listResult('Second report'));
-    await running;
+    const outcome = await running;
+    assert(outcome === (end === 'success' ? 'ok' : 'failed'), `a scan ending in ${end} reports its outcome`);
     const expected = { success: ['Second report', '1 run(s)'], error: ['First report', 'Scan failed.'],
       refusal: ['First report', 'Scan refused.'] }[end];
     assert($('#libList').textContent.includes(expected[0]) && $('#libStatus').textContent.startsWith(expected[1]),

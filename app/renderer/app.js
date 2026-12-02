@@ -349,6 +349,7 @@ async function refreshLibrary({ preserveReader = false } = {}) {
     $('#libRefresh').disabled = false;
     renderLibraryList();
   }
+  return outcome;
 }
 
 function clearReader() {
