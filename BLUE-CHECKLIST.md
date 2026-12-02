@@ -1199,6 +1199,20 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   - *Done when:* you tell an agent the Reviewer answered from the thread (or what went wrong). It
     ticks this with the date. This is S15's "Done when".
 
+- [ ] **98. Re-install the page reader's browser after PR #346 (PR #346).** About **5 minutes**, on
+  each PC that has used the page reader, on the next Tuesday or Friday PC-check evening after merging
+  PR #346. Step 98 comes from PR #346; step numbers 92 and 94 to 97 belong to open PRs. The PR moves
+  Playwright to 1.66.0-alpha-2026-11-18, which needs Chromium build 1255 (the old pin used 1252;
+  verified from each version's `browsers.json`). Mako's own check passes with the old build still on
+  disk, so without this step the page reader fails only inside its pane.
+  - In PowerShell, run `node --version`: it must be 20 or later (the new `@playwright/mcp` needs it).
+  - Pull `main`, run `npm ci` in `app`, then `npx playwright install chromium` in `app`, and restart
+    Mako fully.
+  - **New Agent > 📄 Page**, paste any public page URL, **Create & Launch**: a Chromium window opens
+    and the pane writes `report.md`.
+  - *Done when:* you tell an agent the page was read (or what went wrong, with the pane's error). It
+    ticks this with the date and how it checked.
+
 - [ ] **74. Issue #211 on your PC: run the app tests with page-reader installed.** About **5 minutes**
   with dependencies already installed, at the next PC check after the draft fix is available.
   - Check out the fix branch on a Windows PC where the page-reader agent is already installed.
@@ -1208,6 +1222,9 @@ on its own, one session at a time on Pro until you upgrade (step 8).
 
 - [ ] **76. Issue #162 on your PC: the Page Reader refuses local addresses.** About **3 minutes**,
   after you merge PR #250 (it adds the `ipaddr.js` package).
+  - Before the steps below: after pulling `main`, run `npm ci` in the `app` folder if this checkout
+    hasn't had it since the last pull (until then the Page Reader refuses with "address check is not
+    installed").
   - Pull `main`, run `npm ci` in `app`, and restart Mako fully. Until `npm ci` has run, Mako starts
     as usual and only the Page Reader refuses, with "run npm ci in the app folder, then restart Mako".
   - **New Agent > 📄 Page**, enter `https://localhost/`, **Create & Launch**: it should refuse with
@@ -1473,9 +1490,13 @@ Step 72 comes from PR #227 (docs/DECISIONS.md, 2026-11-23). Step numbers 69 to 7
 
 Step 75 comes from PR #245. Step numbers 73 and 74 belong to open PRs (#230 and #231).
 
-- [ ] **75. Re-deploy the fence hook after PR #245 merges.** **About 3 minutes**, the next time you
+- [ ] **75. Re-deploy the fence hook after PR #245 merges.** *2026-12-01, not done yet: step 89,
+  which covers this step, is half reported (see step 89).* **About 3 minutes**, the next time you
   open Mako after merging PR #245. The PR changes the fence hook, and Mako refuses to launch the
   fenced roles (Web Scout, Source Scout, Operator and Page panes) until the deployed copy matches the new one.
+  - Before the steps below: after pulling `main`, run `npm ci` in the `app` folder if this checkout
+    hasn't had it since the last pull (step 89, which covers this step, needs it: until then the Page
+    Reader refuses with "address check is not installed").
   - Pull `main`, run `scripts/sync-roles.ps1`, and restart Mako fully.
   - **New Agent > 🌐 Web Scout**, **Create & Launch**. The pane should start (before the sync, Mako
     refuses to start it). Then ask it
@@ -1485,11 +1506,18 @@ Step 75 comes from PR #245. Step numbers 73 and 74 belong to open PRs (#230 and 
 
 Step 89 comes from PR #327.
 
-- [ ] **89. Re-deploy the fence hook after PR #327 merges, and check a Page pane.** **About 5
+- [ ] **89. Re-deploy the fence hook after PR #327 merges, and check a Page pane.** *2026-12-01,
+  half done: fence hook re-deployed with `scripts\sync-roles.ps1` (7 roles), and a Page pane read a
+  page and wrote its report, after `npm ci` in `app\` (Blue's report to his main chat, 2026-12-01, relayed by the main chat; Blue's words, not verified by an agent). Still to report: the
+  `https://localhost/` refusal and the Web Scout launch; tell any agent both results and it ticks
+  this and step 75.* **About 5
   minutes**, the next time you open Mako after merging PR #327 (if step 75 isn't done yet, do this
   instead of it: it covers both). PR #327 changes the fence hook again, and Mako refuses to launch the
   fenced roles (Web Scout, Source Scout, Operator and Page panes) until the deployed copy matches the
   new one. The hook now also loads Mako's own page-URL check, which CI can't run on your PC.
+  - Before the steps below: after pulling `main`, run `npm ci` in the `app` folder if this checkout
+    hasn't had it since the last pull (until then the Page Reader refuses with "address check is not
+    installed").
   - Pull `main`, run `scripts/sync-roles.ps1`, and restart Mako fully (close every window).
   - Open a Page pane on a public https page (for example `https://example.org/`): it should open and
     read the page. Then ask it to open `https://localhost/`: it should show "Blocked by Mako page
@@ -1500,7 +1528,8 @@ Step 89 comes from PR #327.
 
 Step 90 comes from PR #307.
 
-- [ ] **90. Check Dictate and read-aloud failures on your PC (S56, PR #307).** **About 3 minutes**,
+- [x] **90. Check Dictate and read-aloud failures on your PC (S56, PR #307).** *Done 2026-12-01:
+  "90 ok" (checked from Blue's report to his main chat, 2026-12-01, relayed by the main chat; Blue's words, not verified by an agent).* **About 3 minutes**,
   on the next Tuesday or Friday PC check after you merge PR #307. PR #307 makes Dictate and
   read-aloud let go of the microphone and speakers when something fails; CI checks it only with
   stand-ins, so only your PC can show the real microphone and speakers behave.
@@ -1691,8 +1720,12 @@ open PRs (#283, #286 and #287).
 
 Step 91 comes from PR #314. Step number 90 belongs to an open PR.
 
-- [ ] **91. Check the credential store after a restart (PR #314).** **About 10 minutes**, on the
-  next Tuesday or Friday PC-check evening after merging PR #314.
+- [x] **91. Check the credential store after a restart (PR #314).** *Done 2026-12-01: "91 ok", after
+  the main chat's walkthrough, which makes the safe copy of `secure.json` first; he didn't say whether
+  he re-saved the two credentials or restored them from the copy (checked from Blue's report to his main chat, 2026-12-01, relayed by the main chat; Blue's words, not verified by an agent).* **About 10
+  minutes**, on the next Tuesday or Friday PC-check evening after merging PR #314.
+  - Close Mako and make the safe copy of `secure.json` (in Mako's settings folder) before clearing
+    anything; that is the copy you put back below.
   - Pull `main`, fully restart Mako, then save and clear the Gemini key and the ABlueAgent token
     once each; check that each says it worked and that they're still there after another restart.
   - Close Mako, copy `secure.json` in Mako's settings folder somewhere safe, then put `{` (one
@@ -1707,7 +1740,9 @@ Step 91 comes from PR #314. Step number 90 belongs to an open PR.
 
 Step 88 comes from PR #315 (issue #219). Step numbers 86 and 87 belong to open PRs.
 
-- [ ] **88. Check the PowerShell deny rules on Windows (PR #315).** **About 5 minutes**, on the next
+- [x] **88. Check the PowerShell deny rules on Windows (PR #315).** *Done 2026-12-01: "88 ok", with a
+  screenshot of the Deny list showing the `PowerShell(...)` rules, and no settings warning at start-up
+  (checked from Blue's report to his main chat, 2026-12-01, relayed by the main chat; Blue's words, not verified by an agent).* **About 5 minutes**, on the next
   Tuesday or Friday PC-check evening after merging PR #315.
   - On your PC, pull `main` in your Mako checkout, start Claude Code there and run `/permissions`.
   - Check that Claude Code showed no settings warning at start-up, and that the "Deny" list shows
@@ -1719,7 +1754,10 @@ Step 88 comes from PR #315 (issue #219). Step numbers 86 and 87 belong to open P
 
 Step 96 comes from PR #310 (numbered 90 there; renumbered because PR #307's step 90 merged first).
 
-- [ ] **96. Check a clean install on Node 26.13.1 (PR #310).** **About 5 minutes**, on the next
+- [x] **96. Check a clean install on Node 26.13.1 (PR #310).** *Done 2026-12-01: clean install on
+  Node 26.13.1; `npm ci` in `app\` completed (checked from Blue's report to his main chat, 2026-12-01, relayed by the main chat; Blue's words, not verified by an agent). Builder's reading: "clean install"
+  means no blocked install scripts, and Mako started afterwards, since step 89's Page pane ran on
+  it.* **About 5 minutes**, on the next
   Tuesday or Friday PC-check evening after merging PR #310.
   - On a PC with Node 26.13.1, pull `main` in your Mako checkout, open PowerShell in `app\` and
     run `npm ci`.
