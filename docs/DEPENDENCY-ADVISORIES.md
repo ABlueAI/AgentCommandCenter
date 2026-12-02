@@ -28,7 +28,7 @@ GHSA-hp3w-g68c-fv3c for `sprintf-js`, or its inherited findings in `roarr`, `glo
 their disappearance is not caused by this Electron update. Their installed versions are unchanged.
 
 The regression floor in `app/ci-hygiene.test.js` now requires Electron 42.11.16 or newer.
-The Windows voice check remains BLUE-CHECKLIST.md step 15, on 42.11.16; it is still pending.
+The Windows voice check was BLUE-CHECKLIST.md step 15, on 42.11.16; Blue cut it untested on 2026-12-01 (D-095: "dictation and tts work as they always have").
 
 ### S02 historical result (2026-10-19)
 
@@ -105,7 +105,7 @@ and TTS checked on Blue's PC, since the models run on his GPU.
   42.11.16. In particular, `app/media-permission-policy.js` grants the microphone only when the
   request matches facts probed on Electron 42.5.0 (`securityOrigin` `file:///` and the exact
   requesting URL). If 42.11.16 reports them differently, the policy refuses the microphone and CI
-  stays green. Dictation working in BLUE-CHECKLIST.md step 15 is what confirms they still hold.
+  stays green. Dictation working in Blue's daily use is what confirms they still hold (step 15, the PC check for it, was cut on 2026-12-01, D-095).
   Likewise `app/renderer/tts.js` relies on two facts probed on 42.5.0: unprefixed `preservesPitch`
   works, and a `play()` that starts after synthesis (well after the click) still resolves. Step
   15's TTS check at 1.0× and 2.0× confirms both.
