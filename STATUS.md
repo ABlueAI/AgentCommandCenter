@@ -118,19 +118,19 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   "Schedule" sets it to fire every 6 hours (1:37, 7:37, 13:37 and 19:37 Eastern), hourly only on
   days Blue says are busy, never on a push to `main` (Blue removed that trigger on 2026-11-28), and
   every fire except the daily 1:37 full sweep first runs a change-check and stops at once when
-  nothing changed in the last 6 hours 20 minutes; not yet applied to the routine (see below). It merges `main` into conflicting `claude/` PRs and, since PR #339 (D-092, merged 2026-11-27),
+  nothing changed in the last 6 hours 20 minutes; the short prompt, change-check included, is
+  applied as of 2026-12-02, and the schedule is not verified (see below). It merges `main` into conflicting `claude/` PRs and, since PR #339 (D-092, merged 2026-11-27),
   every conflicting `codex/` PR too, fixing Codex's PRs itself instead of asking Codex, clears
   `waits-for-merge` waits, opens PRs for Codex branches that have none and reviews them, and keeps
   this file current through one status PR a day. Its instructions are
   [docs/SWEEPER.md](docs/SWEEPER.md). Blue's part: checklist step 70 (about 5 minutes: turn on its
-  notifications; its push-trigger part was withdrawn by PR #382). Verified by this status PR's own fire (2026-12-01
-  about 22:09 UTC, outside the 6-hour times): the routine still ran the older long prompt then, so
-  the short prompt and schedule from docs/SWEEPER.md were not yet applied; Blue's main chat applies
-  them now that PR #382 has merged. PR #385 (merged 2026-12-02) makes docs/SWEEPER.md carry every
+  notifications; its push-trigger part was withdrawn by PR #382). PR #384's fire (2026-12-01 about 22:09 UTC,
+  outside the 6-hour times) still ran the older long prompt. PR #385 (merged 2026-12-02) makes docs/SWEEPER.md carry every
   live rule of the stored prompt, Job E (moving PRs whose builder has ended through review to ready)
   included, and keeps the dropped sentences in the record docs/SWEEPER-STORED-PROMPT-2026-12-01.md.
-  This status PR's fire (2026-12-02 06:37 UTC) ran the short prompt, so it is applied (verified:
-  the fire's own prompt text).
+  This status PR's fire (2026-12-02 06:37 UTC) ran the short prompt (verified: the fire's own
+  prompt text). Whether the routine's schedule is the 6-hour one is not verified: a 06:37 UTC fire
+  also fits an hourly schedule; reading the routine back checks it.
 - **Video Scout (S54, PR #230, merged 2026-11-26):** Claude Code analyzes a YouTube or Vimeo video from frames
   sampled at scene changes (at least one every 10 seconds, near-duplicates dropped, 640 px or 1280 px
   in detail mode, at most 120 frames with batching) and an on-device Whisper transcript, using
@@ -177,7 +177,7 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   `1b23fc8`, in the same form. PR #359 (merged 2026-11-27) fixes the renderer audit's security row
   "Video Scout log handling" (medium; issue #358, closed; verified: GitHub's REST API for #358).
   On 2026-12-02, PR #351 fixed four main-audit rows (scripts report failure through their exit
-  code), PR #349 three controlled-run admission rows, and PR #333 added branch tests across 62
+  code), PR #349 the three controlled-run admission rows Codex was asked to fix, and PR #333 added branch tests across 62
   main-process modules.
 - **Session hygiene (S46, PR #286, merged 2026-11-27):** every recorded Claude session has an
   owner, a state and a "done when"; finished sessions archive themselves; the Terminals tab shows
