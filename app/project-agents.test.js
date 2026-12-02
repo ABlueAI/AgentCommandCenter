@@ -616,5 +616,21 @@ if (sharedBlocks.length > 0) {
     'the record keeps the PATTERN-MINE verdict and the commit the skills were read at');
 }
 
+// D-095 (Blue, 2026-12-01, "make it a rule and lets cut the slop"): the PC-check rule.
+{
+  const flat = fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8').replace(/\s+/g, ' ');
+  assert(flat.includes('**PC checks** (D-095; Blue, 2026-12-01:') &&
+    flat.includes('a failure would be hard to undo, or the check covers a security, credential or merge guard; and') &&
+    flat.includes('no automatic test can cover it, the Windows CI smoke test (S72) included') &&
+    flat.includes('says in its TLDR which part of condition 1 it meets and why no test can cover it') &&
+    flat.includes('Set-up steps Blue must do (sign-ins, settings, installs) are not checks and are unaffected') &&
+    flat.includes('only if "PC checks" under "The shared brain" allows it (D-095)'),
+    'AGENTS.md carries the D-095 PC-check rule, its TLDR duty and the "Who does what" pointer');
+  const decisions = fs.readFileSync(path.join(repoRoot, 'docs', 'DECISIONS.md'), 'utf8').replace(/\s+/g, ' ');
+  assert(decisions.includes('## 2026-12-01: PC checks, the rule and the cut list (D-095)') &&
+    decisions.includes('"Keep, 6 checks cut the rest. dictation and tts work as they always have."'),
+    'docs/DECISIONS.md records D-095 with Blue\'s words');
+}
+
 process.stdout.write(`\nproject-agents: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
