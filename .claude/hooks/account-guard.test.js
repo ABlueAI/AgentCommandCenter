@@ -1527,6 +1527,17 @@ process.stdout.write('\ngit aliases (issue #337)\n');
   assert(noted(find("GIT_CONFIG_PARAMETERS=\"'alias.p'='push'\" git p")), 'GIT_CONFIG_PARAMETERS naming the alias: login check');
   assert(noted(find('git config alias.p push && git p')), 'an alias set by `git config` in the same call gets the login check');
   assert(noted(find('git config --global alias.p push; git p origin')), '... with --global');
+  // Codex's review of #361: reading an alias in the same call defines nothing.
+  for (const read of ['git config --get alias.p', 'git config --global --get alias.p', 'git config get alias.p', 'git.exe config --get alias.p']) {
+    assert(find(read + ' && git p') === null && find(read + '\ngit p') === null && find(read + '; git p') === null,
+      `a plain read (\`${read}\`) before \`git p\` is not a definition`);
+  }
+  for (const write of ['git config --get alias.p push', 'git config alias.p push --get', "git config --get alias.p 'x'", 'git config --get alias.p $(echo push)',
+    'git config --get alias.p > f', 'git config --add --get alias.p', 'git -c alias.q=push config --get alias.p', 'git config --get alias.p \\\n push',
+    '"git" config --get alias.p', 'git config --file f --get alias.p']) {
+    assert(noted(find(write + ' && git p')), `anything beyond a plain read still counts as a definition: ${JSON.stringify(write)}`);
+  }
+  assert(noted(find('git config --get alias.p && git config alias.p push && git p')), 'a read next to a write of the same alias: login check');
   assert(find('bash -c "git -c alias.p=push p"') === 'git push', 'inside `bash -c`');
   assert(find('git -c alias.p=push p', 'ps') === 'git push', 'the PowerShell tool');
   // Review run 1 fixes.

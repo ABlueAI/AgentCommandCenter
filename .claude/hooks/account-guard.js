@@ -175,7 +175,8 @@ const GIT_VALUE_OPTS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--names
 // git aliases (issue #337). git runs an alias when the subcommand is not one of its own commands, so
 // `git p` can be a push. The guard reads an alias from, in order: `-c alias.NAME=VALUE` before the
 // subcommand; `GIT_CONFIG_KEY_n=alias.NAME` with `GIT_CONFIG_VALUE_n` (or GIT_CONFIG_PARAMETERS) set on
-// the same command; a `git config ... alias.NAME` in the same tool call (its value isn't read); and,
+// the same command; a `git config ... alias.NAME` in the same tool call (its value isn't read; a plain
+// `git config --get alias.NAME` is a read and defines nothing); and,
 // when decide() runs, the configured value (`git config --get alias.NAME`, a local read through
 // runCheck, so it counts against the work budget, at most GIT_ALIAS_LOOKUPS per tool call). A value
 // starting with `!` is a shell command and is checked as Bash; any other value is expanded like git
@@ -219,10 +220,22 @@ const GIT_ALIAS_TIMEOUT_MS = 3000;
 // `alias.NAME` (`export ...` in Bash, `$env:...` in PowerShell), anywhere in the tool call's text.
 const GIT_CONFIG_ALIAS = /\bgit(?:\.exe)?["']?\s[^\n;&|]*?\bconfig\b[^\n;&|]*?\balias\.([A-Za-z0-9][A-Za-z0-9-]*)\b/gi;
 const GIT_CONFIG_ENV_ALIAS = /\bGIT_CONFIG_(?:KEY_\d+|PARAMETERS)\b[^\n;&|]*?\balias\.([A-Za-z0-9][A-Za-z0-9-]*)\b/gi;
+// A plain read defines nothing: exactly `git config [--global|--local|--system|--worktree] --get
+// alias.NAME` (or `get`), with nothing else before the next `;`, `&`, `|` or line end. Any other
+// spelling (quotes, more words, a redirect, a substitution) still counts as a definition.
+const GIT_CONFIG_ALIAS_READ = /^git(?:\.exe)?[ \t]+config(?:[ \t]+--(?:global|local|system|worktree))?[ \t]+(?:--get|get)[ \t]+alias\.[A-Za-z0-9][A-Za-z0-9-]*$/i;
+function isPlainAliasRead(text, m) {
+  if (!GIT_CONFIG_ALIAS_READ.test(m[0])) return false;
+  return /^[ \t]*(?:[\n;&|]|$)/.test(text.slice(m.index + m[0].length));
+}
 function scriptAliasNames(text) {
   const names = new Set();
+  const script = String(text);
   for (const re of [GIT_CONFIG_ALIAS, GIT_CONFIG_ENV_ALIAS]) {
-    for (const m of String(text).matchAll(re)) names.add(m[1].toLowerCase());
+    for (const m of script.matchAll(re)) {
+      if (re === GIT_CONFIG_ALIAS && isPlainAliasRead(script, m)) continue;
+      names.add(m[1].toLowerCase());
+    }
   }
   return names;
 }
