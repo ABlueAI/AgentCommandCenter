@@ -3,7 +3,14 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-02 by the PR sweeper's status PR of the day (covers main up to b62f66b:
+Updated 2026-12-02 by the PR sweeper's second status PR of the day (covers main up to 6bb4906:
+PR #347, settings read failures refused visibly and one process per profile owns session records
+(audit rows); PR #319, Video Scout's Gemini and download hardening (Gemini CLI signs in with
+`GEMINI_API_KEY` only, tools denied, minimal child environment, native executables only); PR #306,
+S72's E2E smoke test on Windows runners, which completes S72; PR #390, the PC-check rule (D-095:
+16 PC checks cut, 6 kept) and AGENTS.md naming the sweeper's Job E; verified: GitHub's REST API,
+read 2026-12-02 about 08:15 UTC, shows them merged 2026-12-02 07:30 to 07:33 UTC in that order).
+Before that: updated 2026-12-02 by the PR sweeper's status PR of the day, PR #392 (covers main up to b62f66b:
 PR #385, docs/SWEEPER.md carries every rule of the sweeper's stored prompt (Job E stays broad,
 Blue, 2026-12-02); PR #351, scripts report failure through their exit code (four audit rows);
 PR #333, plain Node branch tests across 62 main-process modules; PR #346, dependency patch and
@@ -136,7 +143,11 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   in detail mode, at most 120 frames with batching) and an on-device Whisper transcript, using
   Claude.ai subscription sign-in, after an estimate the user can cancel (Blue's design, D-065).
   Reviewed by Claude and Codex before the merge (builder's reading: the PR's TLDR; not re-checked
-  here); the real-video PC check (step 73) is still pending, so the S54 row stays as it is.
+  here); the real-video PC check (step 73) was cut by Blue on 2026-12-01 (D-095). PR #319 (merged
+  2026-12-02) hardens the Gemini route and downloads: the Gemini CLI signs in with
+  `GEMINI_API_KEY` only (a cached Google sign-in no longer works for it), every model tool is
+  denied, yt-dlp and Gemini get a minimal environment (no proxy or `PATH`), and only native `.exe`
+  launchers are accepted.
 - **Codex's lane (PRs #291, #293 and #292, merged 2026-11-25; Blue, 2026-11-25, docs/DECISIONS.md):**
   Codex may build any plan row or issue Claude could, sensitive ones included, through the normal
   hand-off. Claude keeps the UI rows (S66, S18 to S20), the Composer's dispatch tools and the rules
@@ -146,6 +157,16 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   SkillSpector and Obsidian Skills, S69 pattern-mines Trail of Bits skills into `security-reviewer`,
   S70 one claude-security trial scan (Blue starts it, checklist step 85), S71 one elephant-goldfish
   trial on the Composer spec, S72 an E2E smoke test on Windows runners.
+  S72 is done (PR #306, merged 2026-12-02): the "E2E smoke (Windows)" CI job starts Mako with
+  Playwright's `_electron.launch` and checks its first window loads; verified: its check runs
+  failed on the planted break (`15f87ad`) and passed on the revert (`c3af315`, 1 min 47 s) and on
+  the merged head (`fadb050`). Making it a required check is Blue's (repository settings).
+- **PC checks (PR #390, merged 2026-12-02; Blue, 2026-12-01, D-095):** a PR adds a PC check for
+  Blue only when a failure would be hard to undo or it covers a security, credential or merge
+  guard, and no automatic test (S72's smoke test included) can cover it (AGENTS.md "PC checks").
+  The 16 checks Blue cut are closed in BLUE-CHECKLIST.md as "Cut by Blue, 2026-12-01 (D-095)",
+  never as passed; steps 94, 95, 78, 69, 65 and 70 are kept. Plan rows that waited only on a cut
+  check are marked done by open PR #391 (not verified until it merges).
 
 - **Procedural asks go to agents (PR #301, merged 2026-11-26; Blue, 2026-11-25, D-090):** agents
   no longer ask Blue procedural questions on PRs (one more push or run, finishing after the review
@@ -178,7 +199,9 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   "Video Scout log handling" (medium; issue #358, closed; verified: GitHub's REST API for #358).
   On 2026-12-02, PR #351 fixed four main-audit rows (scripts report failure through their exit
   code), PR #349 the three controlled-run admission rows Codex was asked to fix, and PR #333 added branch tests across 62
-  main-process modules.
+  main-process modules. PR #347 (merged 2026-12-02) fixes the settings and session-record rows: a
+  broken settings.json stops boot visibly instead of being replaced with defaults, and only one
+  Mako process per profile owns session records.
 - **Session hygiene (S46, PR #286, merged 2026-11-27):** every recorded Claude session has an
   owner, a state and a "done when"; finished sessions archive themselves; the Terminals tab shows
   a once-a-day list of sessions idle 3 days or more. Its "Done when" still needs Blue's PC check
