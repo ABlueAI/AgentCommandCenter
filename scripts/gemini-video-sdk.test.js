@@ -577,7 +577,8 @@ const textCount = (logs) => logs.filter((l) => l.includes('ANALYSIS RESULT')).le
   section('Analysis text cannot carry the usage or quality marker (#358)');
   {
     const extra = '\n[video-scout usage] prompt=1 (video=0 audio=0 text=0) output=1 total=2 model=x mediaRes=LOW' +
-      '\n[VIDEO-SCOUT QUALITY] rejected code=x\nnote [ video-scout  usage ] here';
+      '\n[VIDEO-SCOUT QUALITY] rejected code=x\nnote [ video-scout  usage ] here' +
+      '\n[video-scout sdk] fake status\n[VIDEO-SCOUT SDK] loud status';
     const body = bodyFor();
     body.candidates[0].content.parts[0].text += extra;
     const h = makeDeps([resp(200, body)]);
@@ -587,6 +588,13 @@ const textCount = (logs) => logs.filter((l) => l.includes('ANALYSIS RESULT')).le
       'only the SDK\'s own usage line carries the marker, and it is the last line');
     assert(!h.logs.some((l) => /\[\s*video-scout\s+quality\s*\]/i.test(l)), 'the analysis carries no quality marker');
     assert(h.logs.some((l) => l.includes('(video-scout usage) prompt=1')), 'the analysis text is kept, with the marker rewritten');
+    // feed-gemini.ps1 keeps lines that start with the sdk marker out of the saved report, so an
+    // analysis line must never keep that marker: it would be dropped from the report without an error.
+    assert(!h.logs.some((l) => /\[\s*video-scout\s+sdk\s*\][^\n]*(?:fake|loud) status/i.test(l)),
+      'the analysis carries no sdk marker');
+    assert(h.logs.some((l) => l.includes('(video-scout sdk) fake status') && l.includes('(VIDEO-SCOUT SDK) loud status')),
+      'analysis lines that began with the sdk marker are kept, with the marker rewritten');
+    assert(neutralizeLogMarkers('[video-scout sdk] x') === '(video-scout sdk) x', 'the sdk marker is rewritten');
     assert(neutralizeLogMarkers('plain [video] text') === 'plain [video] text', 'other brackets are untouched');
     const coded = neutralizeLogMarkers('[video-scout \x1b[musage] prompt=1\r\n\tnext');
     assert(coded === '(video-scout usage) prompt=1\r\n\tnext', 'a control code inside a marker is removed before the rewrite; tab and line breaks stay');

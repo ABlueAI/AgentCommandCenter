@@ -87,7 +87,10 @@ const DIAGNOSTIC_FILENAME = 'rejected-response.txt';
 const RETRY_MAX_ATTEMPTS = 3;          // total submitted attempts, structural for-loop cap
 const RETRY_BASE_DELAY_MS = 1000;      // delay n = base * 2^(n-1) + jitter -> 1.0-1.5s, 2.0-2.5s
 const RETRY_JITTER_MS = 500;
-const VIDEO_REQUEST_DEADLINE_MS = 5 * 60 * 1000; // one budget for the full video request and retries
+// One budget for the full video request and its retries. It exists to end a stalled request, not
+// to cut a slow one short: an aborted request may already be billed. 20 minutes is a judgement,
+// not a measurement of the longest allowed video (up to 14400s); raise it if real runs come close.
+const VIDEO_REQUEST_DEADLINE_MS = 20 * 60 * 1000;
 // Explicit terminal statuses: never retried, EVEN IF a malformed/contradictory body claims
 // UNAVAILABLE (approved correction #1 — the transport status outranks the body's story).
 const NON_RETRYABLE_STATUSES = [400, 401, 403, 404, 429];
@@ -1087,7 +1090,7 @@ async function submitGeminiRequest({ endpoint, key, bodyJson }, deps = {}) {
   const controller = new AbortController();
   const { signal } = controller;
   const timer = deadlineMs === undefined ? undefined : setTimeout(() => {
-    controller.abort(new Error(`Gemini request deadline exceeded after ${deadlineMs / 1000}s.`));
+    controller.abort(new Error(`Gemini request deadline exceeded after ${deadlineMs / 1000}s; the provider may still have billed it.`));
   }, deadlineMs);
   try {
     for (let attempt = 1; attempt <= RETRY_MAX_ATTEMPTS; attempt++) {
