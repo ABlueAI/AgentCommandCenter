@@ -191,7 +191,8 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   ticked, struck or re-labelled there.
 - **Shared navigation (S66, PR #283, merged 2026-11-26):** the three-tab layout (brain, control
   room, aquarium) behind a setting, the Ctrl K palette and the one Settings page are on `main`. Its
-  "Done when" still needs the batched PC-check session, so S66 stays IN PROGRESS (#283).
+  PC check (checklist step 81) was cut by Blue (D-095), so S66 is DONE (#283) since PR #391 (merged
+  2026-12-02).
 - **S68 done (PR #300, merged 2026-11-26):** the pin-and-scan scanner is SkillSpector 2.13.7
   (commit `c323ad4`, Apache-2.0, `--no-llm` only) and Obsidian Skills is 1.2.3 from
   `obsidianmd/obsidian-skills` (commit `a53f591`, MIT); verified: docs/decisions/OSS-ecc.md and
@@ -216,8 +217,8 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   Mako process per profile owns session records.
 - **Session hygiene (S46, PR #286, merged 2026-11-27):** every recorded Claude session has an
   owner, a state and a "done when"; finished sessions archive themselves; the Terminals tab shows
-  a once-a-day list of sessions idle 3 days or more. Its "Done when" still needs Blue's PC check
-  (checklist step 83), so S46 stays IN PROGRESS (#286).
+  a once-a-day list of sessions idle 3 days or more. Its PC check (checklist step 83) was cut by
+  Blue (D-095), so S46 is DONE (#286) since PR #391 (merged 2026-12-02).
 - **Symvibe record (S47, PR #287, merged 2026-11-27):** `docs/decisions/OSS-symvibe.md` records
   the builder's defaults under D-090 (crew presets BUILD FRESH, goal-stopping loops ADOPT, branch
   status BUILD FRESH), which the merge approved; checklist step 84's done-when is met by that merge
@@ -686,7 +687,8 @@ verification, and the brief's PR in the private repo was not opened.
 - **Merged but still `IN PROGRESS`,** because each "Done when" needs a check or a verdict: S03
   (step 25), S04 (steps 27 and 50; the runner is off), S05 (steps 23 and 24), S06 (35), S07 (38),
   S08 (39), S09 (44), S10 (40), S11 (41), S12 (29), S13 (31), S15 (48), S21 (45), S31 (re-runs of
-  23, 24 and 40), S34 (Blue's verdict, step 22) and S36 (the voice check, step 15).
+  23, 24 and 40), S34 (Blue's verdict, step 22) and S36 (the voice check, step 15). Since PR #391
+  (merged 2026-12-02; D-095), S07 to S12, S15, S21 and S36 are DONE; the rest are as listed.
 - **Open PRs:** #221 (S55) and #225 (PR sweeper) are marked ready and wait for Codex's pass; #208
   (S53) and #230 (S54) wait for #221; #226 (runner refresh) waits for #225; #253 (S14), #254 (S38),
   #255 (S45) and #256 (S40) are drafts being built (on `main`, S14 still reads `HOLD (Blue)` and
