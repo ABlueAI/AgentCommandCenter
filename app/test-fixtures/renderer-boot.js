@@ -93,6 +93,9 @@ async function bootRenderer({ cc, admission }) {
     ccShellNav: { createShell: () => ({ refreshScope: noop }), createPushToTalk: () => ({}) },
     ccEmblemRail: { createEmblemRail: () => ({ render: noop }) },
     addEventListener: noop, setTimeout: noop, setInterval: noop,
+    // main's renderer batches Logs writes into an animation frame; run the frame at once so the
+    // fixture's #logView shows each line when it is logged (as renderer/launch-dialogs.test.js does).
+    requestAnimationFrame: (fn) => { fn(); return null; },
     ResizeObserver: class { observe() {} },
     FitAddon: { FitAddon: class { fit() {} } }, WebLinksAddon: { WebLinksAddon: class {} },
     Unicode11Addon: { Unicode11Addon: class {} }, WebglAddon: { WebglAddon: class { onContextLoss() {} } },
