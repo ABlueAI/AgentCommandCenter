@@ -16,6 +16,8 @@
 // queues drain) and spies on URL.createObjectURL/revokeObjectURL around Node's real
 // implementations, so the real Blob → object URL → element pipeline runs for real.
 
+import { readFileSync } from 'node:fs';
+
 let passed = 0;
 let failed = 0;
 
@@ -31,6 +33,20 @@ function assert(condition, label) {
 
 function section(name) { process.stdout.write(`\n${name}\n`); }
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+section('Renderer vendor layout documentation');
+const ttsSource = readFileSync(new URL('./tts.js', import.meta.url), 'utf8');
+const ttsIntro = ttsSource.split('// This is an ES module', 1)[0];
+assert(ttsIntro.includes('vendor/kokoro.web.js') && /WASM binaries.+jsDelivr/s.test(ttsIntro)
+  && !ttsIntro.includes('vendor/ort/'),
+  'the TTS intro identifies the tracked bundle and the remote ONNX Runtime WASM');
+
+const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+const architecture = /^## Architecture\r?\n([\s\S]+?)(?=^## )/m.exec(readme)?.[1] ?? '';
+const documentedVendorItems = ['xterm.js', 'xterm.css', 'fit', 'Unicode 11', 'web links', 'WebGL',
+  'kokoro.web.js', 'Inter', 'Cascadia Code', 'fonts/'];
+assert(documentedVendorItems.every((item) => architecture.includes(item)),
+  'the app README describes the vendored terminal, speech bundle, and fonts');
 
 // --- minimal window stub -------------------------------------------------------
 // tts.js needs EventTarget (addEventListener/dispatchEvent) at import time and
@@ -209,6 +225,45 @@ let currentGenerate = null;
     kokoro.KokoroTTS.from_pretrained = original;
     window.ccTTS.setVoice('am_michael');
     window.ccTTS.setSpeed(1);
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+section('#238: a synthesis failure stops live audio and discards queued speech before reporting');
+
+{
+  const played = playedElements.length;
+  const created = createdUrls.length;
+  let generated = 0;
+  currentGenerate = async () => {
+    if (++generated === 3) throw new Error('simulated synthesis failure');
+    return { audio: new Float32Array([0.1]), sampling_rate: 24000 };
+  };
+  playImpl = () => Promise.resolve(); // Keep the first chunk playing until stopped.
+  let errorReport;
+  window.ccTTS.onStatus(({ state, detail }) => {
+    if (state !== 'error') return;
+    errorReport = {
+      detail,
+      speaking: window.ccTTS.isSpeaking(),
+      pauses: playedElements[played]?.pauseCalls,
+      newUrls: createdUrls.slice(created),
+      released: createdUrls.slice(created).every((url) => revokedUrls.includes(url)),
+    };
+  });
+  try {
+    await window.ccTTS.speak('first chunk. queued chunk. failing chunk.');
+    assert(playedElements.length === played + 1 && errorReport?.newUrls.length === 2,
+      'synthesis fails with one chunk playing and a second queued');
+    assert(errorReport?.pauses === 1 && errorReport.released,
+      'the active chunk is paused and both URLs released by the time the error is shown');
+    assert(errorReport?.detail.includes('simulated synthesis failure') && !errorReport.speaking,
+      'the synthesis error is visible and the engine reports playback has stopped');
+    playedElements[played].fire('ended');
+    assert(playedElements.length === played + 1, 'a late ended event cannot start the discarded chunk');
+  } finally {
+    window.ccTTS.stop();
+    playImpl = null;
   }
 }
 

@@ -56,8 +56,9 @@ step the task waits on. Then the code the task touches, its callers and its test
 4. **Steps.** Small, ordered, each one checkable on its own: the file, the action, why, what it
    depends on, and its risk (low, medium, high). Prefer extending existing code to rewriting it.
 5. **Tests.** Which `app/*.test.js` files and Pester tests (`scripts/*.Tests.ps1`) change or are
-   added, what each proves, and what only a PC check can prove (that one goes in
-   BLUE-CHECKLIST.md for the next PC-check evening).
+   added, what each proves, and what no automatic test can cover: a PC check in
+   BLUE-CHECKLIST.md only when AGENTS.md "PC checks" (D-095) allows it, otherwise a "not covered"
+   line for the TLDR.
 6. **Sensitive areas and guardrails.** Every sensitive area the work touches (AGENTS.md
    "Sensitive areas"), what second review it needs, and anything in "Hard rules" or "Never" the
    task comes near.
@@ -90,7 +91,7 @@ step the task waits on. Then the code the task touches, its callers and its test
 
 ## Tests
 - Automated (Windows CI):
-- PC check (BLUE-CHECKLIST.md):
+- PC check (BLUE-CHECKLIST.md, only if AGENTS.md "PC checks" allows it) or not covered:
 
 ## Sensitive areas and guardrails
 - ...
@@ -107,8 +108,9 @@ step the task waits on. Then the code the task touches, its callers and its test
 
 A short example of the level of detail: for "add a Settings toggle that mutes pane sounds", the
 steps would name `app/renderer/` for the toggle, the main-process setting it is stored in, the IPC
-channel and its validator, the test file that pins the channel, and a PC check that the sound
-stops; the sensitive-area line would say "none (no credentials, process control or listeners)".
+channel and its validator, the test file that pins the channel, and, since a sound that doesn't
+stop shows up in normal use and is easy to fix, no PC check but a "not covered" line for the real
+speakers (AGENTS.md "PC checks"); the sensitive-area line would say "none (no credentials, process control or listeners)".
 
 ## Red flags to call out
 

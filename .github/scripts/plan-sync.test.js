@@ -391,7 +391,7 @@ function fakeBoard(columns = COLUMNS) {
 
   // The workflow's own `script:` block, run the way actions/github-script runs it: as an async
   // function whose only parameters are the names the pinned version passes. Any other free name (as
-  // `getOctokit` was, run 41501308744) throws a ReferenceError here instead of on the hourly run.
+  // `getOctokit` was, run 41501308744) throws a ReferenceError here instead of on the scheduled run.
   process.stdout.write('\nthe workflow script, with only the names github-script passes\n');
   {
     const workflow = fs.readFileSync(path.join(__dirname, '..', 'workflows', 'plan-sync.yml'), 'utf8');
