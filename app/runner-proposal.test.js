@@ -426,11 +426,12 @@ assert(!/[@＠]codex/i.test(stored), 'recorded runner prompt never writes Codex\
     const doneWhen = cells[2] || '';
     assert(cells.length === 7 && cells[6] === `DONE (#${pr}) |`
       && doneWhen.includes(`PC check cut by Blue, 2026-12-01 (D-095; checklist step ${step}): not tested; fixed if it shows up in use.`)
-      && !/\bpass(ed|es)?\b[^.]*PC check|Blue's PC|batched PC-check|Blue confirms|Blue can read|Blue sends|voice check/.test(doneWhen),
+      && !/\bpass(ed|es)?\b[^.]*PC check|PC check[^.]*\bpass(ed|es)?\b|Blue's PC|batched PC-check|Blue confirms|Blue can read|Blue sends|voice check/.test(doneWhen),
       `${id} is DONE (#${pr}) as a cut PC check (step ${step}), not a passed one, and no longer asks for it`);
   }
-  assert(/\| IN PROGRESS \(#152\) \|$/.test(rowOf('S31')) && rowOf('S31').includes('Blue\'s re-runs of checklist steps 23, 24 and 40 pass on his PC'),
-    'S31 still waits on steps 23 and 24, so it stays open');
+  assert(/\| IN PROGRESS \(#152\) \|$/.test(rowOf('S31')) && rowOf('S31').includes('Blue\'s re-runs of checklist steps 23 and 24 pass on his PC')
+    && !(rowOf('S31').split(' | ')[2] || '').includes('23, 24 and 40'),
+    'S31 still waits on steps 23 and 24, so it stays open, and no longer asks for cut step 40');
 }
 
 process.stdout.write(`\nrunner-proposal: ${passed} passed, ${failed} failed\n`);
