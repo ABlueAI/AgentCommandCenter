@@ -31,7 +31,9 @@ $em = [char]0x2014   # EM DASH
 # UTF-8 en dash (0xE2 0x80 0x93) mis-decoded as CP437 becomes these three code points:
 $mojibakeEn = ([char]0x0393).ToString() + ([char]0x00C7) + ([char]0x00F4)
 
-$nodeCmd = Get-Command node -CommandType Application -ErrorAction SilentlyContinue
+# Two node.exe on PATH (as on the Windows CI runner) make Get-Command return both. Take the first,
+# as a bare `node` call would, so .Source is one path and not two joined by a space.
+$nodeCmd = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 $nodeExe = if ($nodeCmd) { $nodeCmd.Source } else { $null }
 
 # A node script that emits real UTF-8 en/em dashes. String.fromCharCode keeps THIS file ASCII-only;
