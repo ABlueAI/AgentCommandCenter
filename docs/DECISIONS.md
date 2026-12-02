@@ -3,6 +3,19 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-02: plan rows that waited only on a cut PC check are done (D-095)
+
+Blue said this on 2026-12-02 in his main chat (Mako main), answering its recommendation, from PR
+#390's TLDR, to mark done the plan rows that still waited on a PC check he cut on 2026-12-01
+(D-095, recorded by PR #390: "Keep, 6 checks cut the rest."). His words are quoted as the hand-off
+for this PR relayed them (not verified here: this cloud session can't see that chat). 🤖 marks lines
+that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **Mark them done.** S07, S08, S09, S10, S11, S12, S15, S21, S36, S46, S54 and S66 are `DONE` with their merged PR in docs/PLAN-1.1.md. Each "Done when" says "PC check cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use", never that a check passed. | "Yes, mark done" (2026-12-02) |
+| **🤖 Claude decided: which rows.** A row is marked done only if its PR is merged and a cut checklist step is the only thing its "Done when" still waits on (checked row by row, 2026-12-02). That holds for all 12; S12's Hexona-URL confirmation was part of cut step 29, so it goes with it. S31 stays `IN PROGRESS (#152)`: it also waits on Blue's re-runs of steps 23 and 24, which weren't cut. No other row fits: the other open rows wait on a kept or open step, on Blue's input, or on work not yet merged. | Builder's reading of "Yes, mark done" (2026-12-02). |
+
 ## 2026-12-02: the sweeper's Job E stays broad; the retired sentences move out of its instructions
 
 Blue said this on 2026-12-02 in the cloud session that reassessed PR #385 at his request (verified:
