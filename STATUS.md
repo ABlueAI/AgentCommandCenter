@@ -132,10 +132,10 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   this file current through one status PR a day. Its instructions are
   [docs/SWEEPER.md](docs/SWEEPER.md). Blue's part: checklist step 70 (about 5 minutes: turn on its
   notifications; its push-trigger part was withdrawn by PR #382). PR #384's fire (2026-12-01 about 22:09 UTC,
-  outside the 6-hour times) still ran the older long prompt. PR #385 (merged 2026-12-02) makes docs/SWEEPER.md carry every
+  outside the 6-hour times) still ran the older long prompt (verified then by that fire's own prompt text, PR #384's TLDR). PR #385 (merged 2026-12-02) makes docs/SWEEPER.md carry every
   live rule of the stored prompt, Job E (moving PRs whose builder has ended through review to ready)
   included, and keeps the dropped sentences in the record docs/SWEEPER-STORED-PROMPT-2026-12-01.md.
-  This status PR's fire (2026-12-02 06:37 UTC) ran the short prompt (verified: the fire's own
+  PR #392's fire (2026-12-02 06:37 UTC) ran the short prompt (verified: the fire's own
   prompt text). Whether the routine's schedule is the 6-hour one is not verified: a 06:37 UTC fire
   also fits an hourly schedule; reading the routine back checks it.
 - **Video Scout (S54, PR #230, merged 2026-11-26):** Claude Code analyzes a YouTube or Vimeo video from frames
