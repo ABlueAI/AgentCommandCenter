@@ -165,7 +165,9 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   Blue only when a failure would be hard to undo or it covers a security, credential or merge
   guard, and no automatic test (S72's smoke test included) can cover it (AGENTS.md "PC checks").
   The 16 checks Blue cut are closed in BLUE-CHECKLIST.md as "Cut by Blue, 2026-12-01 (D-095)",
-  never as passed; steps 94, 95, 78, 69, 65 and 70 are kept. Plan rows that waited only on a cut
+  never as passed; steps 94, 95, 78, 69, 65 and 70 are kept. The cut steps are 15, 29, 38, 39, 40,
+  41, 44, 45, 48, 73, 74, 76, 79, 81, 83 and 97: wherever a bullet below still names one of them
+  as a check Blue has to do, it is cut, not pending, and no agent asks Blue for it again. Plan rows that waited only on a cut
   check are marked done by open PR #391 (not verified until it merges).
 
 - **Procedural asks go to agents (PR #301, merged 2026-11-26; Blue, 2026-11-25, D-090):** agents
