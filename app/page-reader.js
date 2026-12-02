@@ -8,25 +8,36 @@
 // JSON file in the fresh outputs folder; the pane reads that file. Renderer-supplied opening prompts
 // stay refused for every fenced role (pty-launch-classify.js).
 //
-// Pure apart from the `path` module: no Electron, filesystem, process or spawning.
+// Pure apart from the `path` module and ipaddr.js: no Electron, filesystem, network, process or
+// spawning.
 
 const path = require('path');
+// Issue #162: IP range classification from ipaddr.js (MIT, pinned in package.json; the choice is in
+// docs/decisions/OSS-ip-ranges.md), rather than a hand-written list of CIDR ranges. Loaded on first
+// use, not at startup: main.js requires this file when Mako starts, and a checkout that hasn't run
+// `npm ci` yet must refuse the Page Reader visibly (REASON.CHECK_UNAVAILABLE), not stop Mako opening.
+let ipaddrModule = null;
+function loadIpaddr() {
+  if (!ipaddrModule) ipaddrModule = require('ipaddr.js');
+  return ipaddrModule;
+}
 
 const ROLE = 'page-reader';
+const POLICY_ENV_KEY = 'BLUE_HELM_PAGE_READER_POLICY';
 
 // The MCP server's name in the config. Claude Code names its tools mcp__<server>__<tool>.
 const MCP_SERVER = 'playwright';
 
 // THE ONLY TWO BROWSER TOOLS. Navigate to a page; read it as an accessibility snapshot. Everything
 // else Playwright MCP offers (click, type, fill, evaluate, upload, screenshot, tabs, file output) is
-// left out. scripts/hooks/fence-write.js carries the same two literals (it is deployed standalone and
-// cannot require this module); page-reader.test.js holds them equal.
+// left out. scripts/hooks/fence-write.js carries the same two tool names and receives this validator
+// from the launcher. page-reader.test.js checks the names and the deployed hook's behavior.
 const MCP_TOOLS = Object.freeze([
   'mcp__playwright__browser_navigate',
   'mcp__playwright__browser_snapshot',
 ]);
 
-// EVERY OTHER TOOL @playwright/mcp 0.0.84 documents (its README's tool list, all capabilities), denied
+// EVERY OTHER TOOL the pinned @playwright/mcp documents (its README's tool list, all capabilities), denied
 // by name with --disallowedTools. The role's `tools:` line should already keep them out, but that
 // filtering of MCP tools under `--agent` is not verified on Blue's PC, and the fence hook only sees the
 // tools its matcher names, so this list is the layer that does not depend on either. page-reader.test.js
@@ -106,7 +117,7 @@ const DENIED_MCP_TOOLS = Object.freeze([
 ]);
 
 // Pinned exactly in app/package.json and package-lock.json; page-reader.test.js holds them equal.
-const PLAYWRIGHT_MCP_VERSION = '0.0.84';
+const PLAYWRIGHT_MCP_VERSION = '0.0.86';
 
 const MAX_URL_LENGTH = 2000;
 const REQUEST_FILE = 'page-request.json';
@@ -129,13 +140,66 @@ const REASON = Object.freeze({
   NOT_HTTPS: 'page-url-not-https',
   CREDENTIALS: 'page-url-has-credentials',
   WHITESPACE: 'page-url-has-whitespace-or-control',
+  NOT_PUBLIC_ADDRESS: 'page-url-not-public-address',
+  LOCAL_NAME: 'page-url-local-name',
+  CHECK_UNAVAILABLE: 'page-url-check-unavailable',
 });
+
+// Names that only ever mean this machine or the local network: `localhost` (RFC 6761), mDNS `.local`
+// (RFC 6762), `.home.arpa` (RFC 8375), `.internal` (ICANN, 2024), and the common private suffixes
+// ICANN will never delegate (`.lan`, `.home`, `.corp`). A name with no dot is refused too: Windows
+// resolves a single label through LLMNR or NetBIOS on the local network, never on the public web.
+const GLOBAL_UNICAST_V6_CIDR = '2000::/3';
+const LOCAL_SUFFIXES = Object.freeze(['localhost', 'local', 'home.arpa', 'internal', 'lan', 'home', 'corp']);
+
+/**
+ * hostRefusal(hostname) -> null when the host may be read, else a REASON.
+ *
+ * An IP literal must be a public unicast address: ipaddr.js `range()` must be exactly 'unicast',
+ * after `process()` turns an IPv4-mapped IPv6 address into its IPv4 address. Everything else is
+ * refused, among them loopback, private (10/8, 172.16/12, 192.168/16), link-local (169.254/16,
+ * fe80::/10), unique local (fc00::/7), unspecified (0.0.0.0, ::), carrier-grade NAT, multicast,
+ * broadcast, reserved, the ranges that embed an IPv4 address (6to4, Teredo, NAT64), and any IPv6
+ * address outside 2000::/3.
+ *
+ * This checks the URL Blue gives before launch and each navigation URL passed to the hook. Host
+ * names are not resolved: a check here and Chromium's own lookup later can get different answers.
+ * Browser-initiated requests are outside this check (see the PR for #162).
+ */
+function hostRefusal(hostname) {
+  let ipaddr;
+  try { ipaddr = loadIpaddr(); } catch (e) { return REASON.CHECK_UNAVAILABLE; }
+  let host = String(hostname).toLowerCase();
+  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+  if (host === '') return REASON.LOCAL_NAME;
+  if (ipaddr.isValid(host)) {
+    let addr;
+    // Fail closed. isValid() has just passed, so process() should never throw here.
+    try { addr = ipaddr.process(host); } catch (e) { return REASON.NOT_PUBLIC_ADDRESS; }
+    if (addr.range() !== 'unicast') return REASON.NOT_PUBLIC_ADDRESS;
+    // Public IPv6 unicast lives only in 2000::/3 (RFC 4291 global unicast). This also refuses
+    // the deprecated IPv4-compatible form (::a.b.c.d), which ipaddr.js labels 'unicast'.
+    if (addr.kind() === 'ipv6' && !addr.match(ipaddr.parseCIDR(GLOBAL_UNICAST_V6_CIDR))) return REASON.NOT_PUBLIC_ADDRESS;
+    return null;
+  }
+  // A name with an empty label (`a..b`, or more than one trailing dot) is never a public site's
+  // name; refusing it keeps the dot-count and suffix rules below from being read on a stray dot.
+  const name = host.endsWith('.') ? host.slice(0, -1) : host;
+  if (name.split('.').includes('')) return REASON.LOCAL_NAME;
+  if (!name.includes('.')) return REASON.LOCAL_NAME;
+  for (const suffix of LOCAL_SUFFIXES) {
+    if (name === suffix || name.endsWith('.' + suffix)) return REASON.LOCAL_NAME;
+  }
+  return null;
+}
 
 /**
  * validatePageUrl(raw) -> { ok:true, url } | { ok:false, reason }
  *
  * `https:` only, no user name or password, no whitespace or control characters, at most
- * MAX_URL_LENGTH characters, parsed by WHATWG `URL`. Returns the parser's normalized href.
+ * MAX_URL_LENGTH characters, parsed by WHATWG `URL`, and a public host (hostRefusal: no local
+ * names, no loopback, private, link-local or other non-public IP literal). Returns the parser's
+ * normalized href.
  */
 function validatePageUrl(raw) {
   if (typeof raw !== 'string') return { ok: false, reason: REASON.NOT_STRING };
@@ -148,6 +212,8 @@ function validatePageUrl(raw) {
   try { u = new URL(s); } catch (e) { return { ok: false, reason: REASON.UNPARSEABLE }; }
   if (u.protocol !== 'https:') return { ok: false, reason: REASON.NOT_HTTPS };
   if (u.username !== '' || u.password !== '') return { ok: false, reason: REASON.CREDENTIALS };
+  const hostReason = hostRefusal(u.hostname);
+  if (hostReason) return { ok: false, reason: hostReason };
   if (u.href.length > MAX_URL_LENGTH) return { ok: false, reason: REASON.TOO_LONG };
   return { ok: true, url: u.href };
 }
@@ -206,6 +272,7 @@ function pageReaderCliArgs(mcpConfigPath) {
 
 module.exports = {
   ROLE,
+  POLICY_ENV_KEY,
   MCP_SERVER,
   MCP_TOOLS,
   DENIED_MCP_TOOLS,

@@ -32,6 +32,7 @@ function harness(overrides = {}) {
     getTrustedWindow: () => win,
     store,
     openExternal: async (url) => { opens.push(url); },
+    presets: { list: () => ({ ok: true, presets: [] }), open: async () => ({ ok: true }) },
     log: (line) => logs.push(line),
     ...overrides,
   };
@@ -44,6 +45,33 @@ function harness(overrides = {}) {
 }
 
 (async () => {
+  {
+    const h = harness({
+      store: { load: () => null, saveText: () => ({ ok: false }) },
+      presets: { list: () => null, open: async () => ({ ok: false }) },
+    });
+    for (const result of [
+      h.ipc.handleList(h.trustedEvent),
+      h.ipc.handleSave(h.trustedEvent, '{}'),
+      await h.ipc.handleOpen(h.trustedEvent, 'ql-fixture'),
+      h.ipc.handleListPresets(h.trustedEvent),
+      await h.ipc.handleOpenPreset(h.trustedEvent, 'ql-fixture'),
+    ]) {
+      eq(result.error, IPC_REASON.STORE_FAILURE, 'missing adapter failure details map to a bounded refusal');
+    }
+    eq(h.opens.length, 0, 'store failure prevents an OS open');
+    eq(h.logs.length, 5, 'all five adapter failures are visible');
+  }
+
+  {
+    const h = harness({ presets: {
+      list: () => { throw new Error('fixture list failure'); },
+      open: async () => ({ ok: true }),
+    } });
+    eq(h.ipc.handleListPresets(h.trustedEvent).error, IPC_REASON.STORE_FAILURE,
+      'a throwing preset list returns a bounded refusal');
+  }
+
   process.stdout.write('\ntrusted sender on every operation\n');
   {
     const h = harness();
@@ -86,6 +114,48 @@ function harness(overrides = {}) {
     const h = harness({ getTrustedWindow: () => win });
     eq(h.ipc.handleList({ sender: webContents, senderFrame: {} }).error,
       'not-main-frame', 'torn-down mainFrame getter refuses without throw');
+  }
+
+  {
+    let accesses = 0;
+    const h = harness({ presets: {
+      list: () => { accesses++; return { ok: true, presets: [] }; },
+      open: async () => { accesses++; return { ok: false, reason: 'firefox-profile-missing' }; },
+    } });
+    const wrong = { sender: {}, senderFrame: h.mainFrame };
+    eq(h.ipc.handleListPresets(wrong).error, 'untrusted-sender', 'preset listing checks the sender');
+    eq((await h.ipc.handleOpenPreset(wrong, 'preset-one')).error, 'untrusted-sender', 'preset launch checks the sender');
+    eq(accesses, 0, 'a rejected sender cannot access the preset service');
+    assert(h.ipc.handleListPresets(h.trustedEvent).ok, 'trusted sender can list presets');
+    eq((await h.ipc.handleOpenPreset(h.trustedEvent, 'preset-one')).error,
+      'firefox-profile-missing', 'trusted sender gets the preset refusal reason');
+    assert(h.logs.some((l) => l === '[quick-links] operation=preset-open result=refused reason=firefox-profile-missing'),
+      'a preset refusal is logged through emit()');
+    assert(h.logs.some((l) => l === '[quick-links] operation=presets-list result=ok count=0'),
+      'a preset listing is logged through emit()');
+  }
+  {
+    const h = harness({ presets: {
+      list: () => ({ ok: false, reason: 'C:\\Users\\example\\secret-path' }),
+      open: async () => { throw new Error('boom C:\\Users\\example\\secret'); },
+    } });
+    eq(h.ipc.handleListPresets(h.trustedEvent).error, 'store-failure', 'an unlisted preset reason is bounded to store-failure');
+    eq((await h.ipc.handleOpenPreset(h.trustedEvent, 'preset-one')).error, 'firefox-launch-failed',
+      'a throwing preset open becomes firefox-launch-failed');
+    assert(!h.logs.some((l) => l.includes('secret')), 'no unbounded reason or exception text reaches the log');
+  }
+  {
+    const h = harness({ presets: { list: () => ({ ok: true, presets: [{ id: 'preset-one', label: 'L' }] }),
+      open: async () => ({ ok: true }) } });
+    eq((await h.ipc.handleOpenPreset(h.trustedEvent, 'preset-one')).ok, true, 'a successful preset launch returns ok');
+    assert(h.logs.includes('[quick-links] operation=preset-open result=ok'), 'a successful preset launch is logged');
+    const { PRESET_REASONS, ALLOWED_REASONS } = require('./quick-links-ipc');
+    assert(PRESET_REASONS.every((r) => ALLOWED_REASONS.has(r)), 'every preset reason is in the IPC allowlist');
+  }
+  for (const presets of [undefined, {}, { list: () => {} }, { open: async () => {} }]) {
+    let threw = false;
+    try { harness({ presets }); } catch { threw = true; }
+    assert(threw, `construction refuses presets=${JSON.stringify(presets && Object.keys(presets))}`);
   }
 
   process.stdout.write('\nlist/save boundary\n');

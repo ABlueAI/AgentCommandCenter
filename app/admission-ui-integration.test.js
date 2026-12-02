@@ -15,13 +15,13 @@
 // modules are composed the way main.js composes them — in particular that the UI cannot double-spend,
 // cannot bypass the boundary, and cannot make a refusal cheaper than it is.
 //
-// It also holds the QUICK LINKS COEXISTENCE assertions. Both features touched main.js, preload.js and
-// package.json, so "the rebase did not quietly drop one of them" is a property worth a test rather
-// than a glance at a merge summary.
+// It also holds the QUICK LINKS COEXISTENCE assertions for the app wiring and test coverage.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const vm = require('vm');
+const { getTestFiles } = require('./run-tests');
 
 const config = require('./admission-budget-config');
 const budgetModule = require('./admission-budget');
@@ -381,14 +381,20 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
     const css = read('renderer/styles.css');
     assert(css.includes('.quick-links-list'), 'the Quick Links styles survived');
     assert(css.includes('.admission-bar'), 'the admission styles were added alongside them');
-    // The test chain must carry BOTH feature sets.
-    const chain = JSON.parse(read('package.json')).scripts.test.split('&&').map((s) => s.trim());
-    eq(chain.length, new Set(chain).size, 'no duplicate entry in the test chain');
-    eq(chain.filter((c) => c.includes('quick-links')).length, 5, 'all 5 Quick Links suites are in the chain');
-    // 10 = the 8 original admission suites + admission-main-startup (the semantic main-entry
-    // startup test) + admission-process-cas (the independent-process ledger CAS test). Both were added
-    // by the bootstrap/recovery correction; single-instance.test.js was removed with its module.
-    eq(chain.filter((c) => c.includes('admission')).length, 10, 'all 10 admission suites are in the chain');
+    // Pin existing coverage by path so adding another suite needs no change here.
+    const suites = getTestFiles();
+    const discovered = new Set(suites);
+    eq(suites.length, discovered.size, 'no duplicate entry in test discovery');
+    const expected = [
+      'quick-links-integration.test.js', 'quick-links-ipc.test.js', 'quick-links-policy.test.js',
+      'quick-links-presets.test.js', 'quick-links-store.test.js', 'renderer/quick-links-view.test.js',
+      'admission-budget-config.test.js', 'admission-budget-store.test.js', 'admission-budget.test.js',
+      'admission-ipc.test.js', 'admission-main-startup.test.js', 'admission-process-cas.test.js',
+      'admission-protective-state.test.js', 'admission-pty-boundary.test.js',
+      'admission-ui-integration.test.js', 'renderer/admission-view.test.js',
+    ];
+    eq(expected.filter((file) => !discovered.has(file)).join(', '), '',
+      'npm test discovers the existing Quick Links and admission suites');
   }
 
   // ---- (12) no renderer path bypasses admission-submit-prompt -----------------------------------
@@ -441,6 +447,50 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
       'the production launch transaction still issues exactly one ptyStart');
     assert(productionOpen.includes('if (admissionView) await admissionView.refresh();'),
       'no admission bridge means ordinary launches make no refresh IPC call');
+  }
+
+  section('(12c) the toolbar refreshes after natural exit and explicit pane close');
+  {
+    const appJs = fs.readFileSync(path.join(__dirname, 'renderer', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+    const mainJs = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8').replace(/\r\n/g, '\n');
+    const rendererExit = appJs.match(/^  cc\.onPtyExit\([\s\S]*?^  \}\);/m)[0];
+    const mainExit = mainJs.match(/^  p\.onExit\(\(\) => \{[\s\S]*?^  \}\);/m)[0];
+    const mainClose = mainJs.match(/^ipcMain\.on\('pty-kill',[\s\S]*?^\}\);/m)[0];
+    for (const pathName of ['natural exit', 'explicit close']) {
+      const s = makeStack();
+      s.budget.claimPane('pty1');
+      s.view.mount(); await s.view.refresh();
+      eq(s.send().disabled, false, `${pathName}: Send starts enabled`);
+      let rendererListener;
+      const terms = new Map([['pty1', { parser: { flush() {} }, term: { write() {}, options: {} } }]]);
+      vm.runInNewContext(rendererExit, {
+        cc: { onPtyExit: (cb) => { rendererListener = cb; } }, terms, admissionView: s.view,
+      });
+      const runMain = (code, extra) => vm.runInNewContext(code, {
+        id: 'pty1', ptys: s.panes, admissionEnabled: true, admissionBudget: s.budget,
+        admissionIpc: s.ipc, paneStatus: { notePaneExit() {}, releasePane() {} },
+        win: { isDestroyed: () => false, webContents: { send(channel, payload) {
+          if (channel === 'pty-exit') rendererListener(payload);
+        } } },
+        ...extra,
+      });
+      if (pathName === 'natural exit') {
+        runMain(mainExit, { p: { onExit: (cb) => cb() }, claudeSessionId: null });
+      } else {
+        terms.delete('pty1');
+        runMain(mainClose, {
+          ipcMain: { on: (_channel, cb) => cb(null, 'pty1') }, processTree: { killTree() {} },
+          videoScoutRunIds: { remove() {} }, stopPaneSession() {}, sessionMemoryMod: { STOP_REASON: {} },
+          ipcSenderRefusal: () => false,
+        });
+      }
+      await settle();
+      eq(s.view.snapshot().run.runState, 'closed', `${pathName}: the toolbar shows the closed run`);
+      eq(s.view.snapshot().run.paneBound, false, `${pathName}: the toolbar no longer shows the binding`);
+      eq(s.send().disabled, true, `${pathName}: Send is disabled as soon as the run closes`);
+      assert(s.host.textContent.includes('2 of 2 unused turn(s) voided'),
+        `${pathName}: the toolbar labels the remaining allowance as voided`);
+    }
   }
 
   // ---- (13) live ledger access failure writes NOTHING -------------------------------------------

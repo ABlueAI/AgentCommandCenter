@@ -307,18 +307,21 @@ const REGIONS = [
     // itself refuses the identity for either (pty-env.test.js and agent-git-env.test.js prove it).
     // Every other argument, the scrub and P1 are byte-identical.
     // Previous pin retained: 217 / 8227036cb1ce84d0c32fd38ff4999c6db71a9625dc6beba26b9a85dd6bec5f08
+    // Page-reader navigation adds one buildPtyEnv argument with the app validator's path for the
+    // classified fenced page-reader role. page-reader.test.js checks the deployed hook and its launch.
+    // Previous pin: 302 / fc8deeab81b2e88627956f87b871de00f210e5515ee82236214572db21b70088
     //
-    // RE-PINNED (S35, GitHub App mode), 302 -> 339 code units. Exactly ONE added line, +37:
-    // `    agentApp: agentAppPrep.agentApp,` as a new buildPtyEnv argument. `agentAppPrep` is main's own
-    // result of `agentAppForPane(launch)` (a helper ABOVE the handler): `agentApp` is set only for an
-    // agent pane whose App config and key are in place, and buildPtyEnv applies it only to an unfenced,
-    // non-Video-Scout agent pane (agent-git-env tests prove it). Every other argument, the scrub and P1
-    // are byte-identical.
-    // Previous pin retained: 302 / fc8deeab81b2e88627956f87b871de00f210e5515ee82236214572db21b70088
+    // RE-PINNED (S35, GitHub App mode, merged with main's page-reader pin on 2026-12-02), 421 -> 458
+    // code units. Exactly ONE added line, +37: `    agentApp: agentAppPrep.agentApp,` as a new
+    // buildPtyEnv argument. `agentAppPrep` is main's own result of `agentAppForPane(launch)` (a helper
+    // ABOVE the handler): `agentApp` is set only for an agent pane whose App config and key are in
+    // place, and buildPtyEnv applies it only to an unfenced, non-Video-Scout agent pane (agent-git-env
+    // tests prove it). Every other argument, the scrub and P1 are byte-identical.
+    // Previous pin retained: 421 / 0341bc5cc23ed5060a8d25e459c9415dcd3c36343896f45c21609f1f3fdc7ea2
     start: 'const fencedRole = launch.fenced;',
     end: 'let p;',
-    utf16Length: 339,
-    sha: '6e13698cec63c23ef1edf16d9ebaf0df36b02cbe7e1469da9e76fe5a1a56f4cc',
+    utf16Length: 458,
+    sha: 'abbb0212ac9f1dbf4642437b4c8595ce334b3f5a4e0f06996ad62406f480f072',
   },
   {
     name: 'pty-start handler',
@@ -397,20 +400,23 @@ const REGIONS = [
     // block, spawn sink and failure cleanup are unchanged. The S09 assertions at the end of this file
     // pin the new wiring.
     // Previous pin retained: 17354 / 1ed564dea4af33f5dbe7afcb47b0d0cb2178ff1fb289a60b2e37a3d078581b2d
+    // Page-reader navigation adds the argument pinned above. Comments describe its environment
+    // scope and the separate responsibilities of the launcher's cwd check and the tool hook.
+    // Previous pin: 18861 / 790e4fa29a245a5064c1d1da05940f73f8a7b0c250747150bb601d378ef313f6
     //
-    // RE-PINNED (S35, GitHub App mode), 18861 -> 19214 code units. Changes inside this region, all
-    // additions: right after `const { id, cols, rows } = opts;`, `const agentAppPrep =
-    // agentAppForPane(launch);` and a refusal `if (agentAppPrep.mode === 'refused') return { ok: false,
-    // error: 'github-app' };` (before any admission claim, enrolment or spawn, so there is nothing to
-    // undo; the logging, the visible banner and the once-per-run `mako-token status` check live in the
-    // helper above the handler); the ptyEnv block's one added argument (pinned above); the `env built`
-    // log's agent-git word becomes `github-app` for an App pane (a constant, never a token); and the
-    // once-per-run "started WITHOUT the ABlueAgent token" notice is skipped for an App pane. The sender
-    // gate, classification, fenced-role cwd gate, admission claim, WebFetch decision, spawn sink and
-    // failure cleanup are unchanged.
-    // Previous pin retained: 18861 / 790e4fa29a245a5064c1d1da05940f73f8a7b0c250747150bb601d378ef313f6
-    utf16Length: 19214,
-    sha: '574bdd2372f841803b90c77215aeea189c30d3e28db3c084ec74aa19b65ad573',
+    // RE-PINNED (S35, GitHub App mode, merged with main's page-reader pin on 2026-12-02), 18721 ->
+    // 19074 code units. Changes inside this region, all additions: right after `const { id, cols, rows } =
+    // opts;`, `const agentAppPrep = agentAppForPane(launch);` and a refusal `if (agentAppPrep.mode ===
+    // 'refused') return { ok: false, error: 'github-app' };` (before any admission claim, enrolment or
+    // spawn, so there is nothing to undo; the logging, the visible banner and the once-per-run
+    // `mako-token status` check live in the helper above the handler); the ptyEnv block's one added
+    // argument (pinned above); the `env built` log's agent-git word becomes `github-app` for an App pane
+    // (a constant, never a token); and the once-per-run "started WITHOUT the ABlueAgent token" notice is
+    // skipped for an App pane. The sender gate, classification, fenced-role cwd gate, admission claim,
+    // WebFetch decision, spawn sink and failure cleanup are unchanged.
+    // Previous pin retained: 18721 / 3376aed51170cb667c3030155985b52c949d3af3e9d6fc88396270cde0677121
+    utf16Length: 19074,
+    sha: '5e6b413c458c4f76fdba0d76d2ba1cd18a71ed7d45e7feec1025f374e5cce9d0',
   },
 ];
 

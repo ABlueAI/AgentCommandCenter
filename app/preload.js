@@ -40,16 +40,28 @@ contextBridge.exposeInMainWorld('cc', {
   quickLinksList: () => ipcRenderer.invoke('quick-links-list'),
   quickLinksSave: (text) => ipcRenderer.invoke('quick-links-save', text),
   quickLinksOpen: (id) => ipcRenderer.invoke('quick-links-open', id),
+  quickLinksPresetsList: () => ipcRenderer.invoke('quick-links-presets-list'),
+  quickLinksPresetOpen: (id) => ipcRenderer.invoke('quick-links-preset-open', id),
 
   // S11 usage panel (invoke-only): validated plan-usage numbers from the status-line snapshot.
   usageRead: () => ipcRenderer.invoke('usage-read'),
 
   // in-app terminals (node-pty)
+  openTerminalLink: (u) => ipcRenderer.invoke('open-terminal-link', u),
   tlogReset: () => ipcRenderer.invoke('tlog-reset'),
   ptyStart: (o) => ipcRenderer.invoke('pty-start', o),
+  claudeVideoScoutRun: (req) => ipcRenderer.invoke('claude-video-scout-run', req),
+  claudeVideoScoutTranscript: (req) => ipcRenderer.invoke('claude-video-scout-transcript', req),
+  claudeVideoScoutConfirm: (req) => ipcRenderer.invoke('claude-video-scout-confirm', req),
+  claudeVideoScoutCancel: (id) => ipcRenderer.send('claude-video-scout-cancel', id),
+  onClaudeVideoScoutEvent: (cb) => ipcRenderer.on('claude-video-scout-event', (_e, p) => cb(p)),
   // S09 Resume or Start fresh: what main offers to resume, and "don't offer this one again".
   sessionResumeOffer: () => ipcRenderer.invoke('session-resume-offer'),
   sessionResumeDismiss: (sessionId) => ipcRenderer.invoke('session-resume-dismiss', sessionId),
+  // S46 session hygiene: every recorded session's owner, state, done-when and idle time, and setting a
+  // session's done-when.
+  sessionHygieneList: () => ipcRenderer.invoke('session-hygiene-list'),
+  sessionHygieneDoneWhen: (sessionId, text) => ipcRenderer.invoke('session-hygiene-done-when', sessionId, text),
   ptyWrite: (id, data) => ipcRenderer.send('pty-write', { id, data }),
   ptyResize: (id, cols, rows) => ipcRenderer.send('pty-resize', { id, cols, rows }),
   ptyKill: (id) => ipcRenderer.send('pty-kill', id),

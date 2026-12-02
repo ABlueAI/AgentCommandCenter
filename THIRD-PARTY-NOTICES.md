@@ -22,9 +22,29 @@ file under `app/renderer/vendor/` is missing from the table below.
 | `app/renderer/vendor/addon-web-links.js` | xterm.js web links addon (`@xterm/addon-web-links`, `lib/addon-web-links.js`) | 0.12.0 | MIT ([text](LICENSES/MIT-xterm.js.txt)) | Copyright (c) 2017, The xterm.js authors | [xtermjs/xterm.js@f447274, `addons/addon-web-links`](https://github.com/xtermjs/xterm.js/tree/f447274f430fd22513f6adbf9862d19524471c04/addons/addon-web-links) |
 | `app/renderer/vendor/addon-webgl.js` | xterm.js WebGL addon (`@xterm/addon-webgl`, `lib/addon-webgl.js`) | 0.19.0 | MIT ([text](LICENSES/MIT-xterm.js.txt)) | Copyright (c) 2018, The xterm.js authors | [xtermjs/xterm.js@f447274, `addons/addon-webgl`](https://github.com/xtermjs/xterm.js/tree/f447274f430fd22513f6adbf9862d19524471c04/addons/addon-webgl) |
 | `app/renderer/vendor/kokoro.web.js` | kokoro-js (`kokoro-js`, `dist/kokoro.web.js`), a prebuilt bundle; **contains eSpeak NG, GPL-3.0-or-later** (next section) | 1.2.1 | Mixed: GPL-3.0-or-later ([text](LICENSES/GPL-3.0.txt)) for the eSpeak NG engine and data; Apache-2.0 ([text](LICENSES/Apache-2.0.txt)) and MIT ([text](LICENSES/MIT-kokoro-bundle.txt)) for the rest | See the next section, one line per component | See the next section, one link per component |
+| `app/renderer/vendor/fonts/InterVariable.woff2` | Inter, the UI font of the 1.1 layout (S66); `web/InterVariable.woff2` from the release file `Inter-4.1.zip`, unmodified | 4.1 | OFL-1.1 ([text](LICENSES/OFL-1.1-Inter.txt)) | Copyright (c) 2016 The Inter Project Authors | [rsms/inter@e3a3d4c (tag v4.1)](https://github.com/rsms/inter/tree/e3a3d4c57d5ecc01453a575621882a384c1995a3) |
+| `app/renderer/vendor/fonts/CascadiaCode.woff2` | Cascadia Code, the code font of the 1.1 layout (S66); `woff2/CascadiaCode.woff2` from the release file `CascadiaCode-2407.24.zip`, unmodified (the licence reserves the name "Cascadia Code" for unmodified copies) | 2407.24 | OFL-1.1 ([text](LICENSES/OFL-1.1-CascadiaCode.txt)) | Copyright (c) 2019 - Present, Microsoft Corporation, with Reserved Font Name Cascadia Code | [microsoft/cascadia-code@56bcca3 (tag v2407.24)](https://github.com/microsoft/cascadia-code/tree/56bcca3f2c1e4cb19458954f0e2bb4635960df91) |
 
 The five xterm.js npm packages above were all published from the same xterm.js commit, `f447274`
 (each package's `gitHead`).
+
+## Adapted agent files (`.claude/agents/`)
+
+These project agents (S39 and S40) are edited copies of other projects' agent prompts, or, for
+`pr-reviewer`, Mako's own reviewer with parts of one folded in. Each file's header comment names its
+source, its licence and what Mako changed. Details and file hashes:
+[docs/decisions/OSS-ecc.md](docs/decisions/OSS-ecc.md).
+
+| File | Upstream file | Licence | Copyright | Source (pinned) |
+|---|---|---|---|---|
+| `.claude/agents/security-reviewer.md` | ECC `agents/security-reviewer.md` (v2.2.3) | MIT ([text](LICENSES/MIT-ECC.txt)) | Copyright (c) 2026 Affaan Mustafa | [affaan-m/ECC@d2ef268](https://github.com/affaan-m/ECC/tree/d2ef2680594f9a17526a6e1a2e18b3d242c5d17b) |
+| `.claude/agents/typescript-reviewer.md` | ECC `agents/typescript-reviewer.md` (v2.2.3) | MIT ([text](LICENSES/MIT-ECC.txt)) | Copyright (c) 2026 Affaan Mustafa | [affaan-m/ECC@d2ef268](https://github.com/affaan-m/ECC/tree/d2ef2680594f9a17526a6e1a2e18b3d242c5d17b) |
+| `.claude/agents/silent-failure-hunter.md` | Anthropic `pr-review-toolkit` plugin, `agents/silent-failure-hunter.md` (1.0.1) | Apache-2.0 ([text](LICENSES/Apache-2.0.txt)) | No copyright line or NOTICE file upstream; author: Anthropic (`plugin.json`) | [anthropics/claude-plugins-official@b5b01ac, `plugins/pr-review-toolkit`](https://github.com/anthropics/claude-plugins-official/tree/b5b01ac4f889fec0c4c6bb89f27ca7c8574473f6/plugins/pr-review-toolkit) |
+| `.claude/agents/pr-test-analyzer.md` | Anthropic `pr-review-toolkit` plugin, `agents/pr-test-analyzer.md` (1.0.1) | Apache-2.0 ([text](LICENSES/Apache-2.0.txt)) | No copyright line or NOTICE file upstream; author: Anthropic (`plugin.json`) | [anthropics/claude-plugins-official@b5b01ac, `plugins/pr-review-toolkit`](https://github.com/anthropics/claude-plugins-official/tree/b5b01ac4f889fec0c4c6bb89f27ca7c8574473f6/plugins/pr-review-toolkit) |
+| `.claude/agents/pr-reviewer.md` | Parts of ECC `agents/code-reviewer.md` (v2.2.3), folded into Mako's own reviewer | MIT ([text](LICENSES/MIT-ECC.txt)) | Copyright (c) 2026 Affaan Mustafa | [affaan-m/ECC@d2ef268](https://github.com/affaan-m/ECC/tree/d2ef2680594f9a17526a6e1a2e18b3d242c5d17b) |
+| `.claude/agents/planner.md` | ECC `agents/planner.md` (v2.2.3) | MIT ([text](LICENSES/MIT-ECC.txt)) | Copyright (c) 2026 Affaan Mustafa | [affaan-m/ECC@d2ef268](https://github.com/affaan-m/ECC/tree/d2ef2680594f9a17526a6e1a2e18b3d242c5d17b) |
+| `.claude/agents/agent-evaluator.md` | ECC `agents/agent-evaluator.md` (v2.2.3) | MIT ([text](LICENSES/MIT-ECC.txt)) | Copyright (c) 2026 Affaan Mustafa | [affaan-m/ECC@d2ef268](https://github.com/affaan-m/ECC/tree/d2ef2680594f9a17526a6e1a2e18b3d242c5d17b) |
+| `docs/HARNESS-CHANGES.md` | The method of ECC `agents/harness-optimizer.md` (v2.2.3), rewritten as text | MIT ([text](LICENSES/MIT-ECC.txt)) | Copyright (c) 2026 Affaan Mustafa | [affaan-m/ECC@d2ef268](https://github.com/affaan-m/ECC/tree/d2ef2680594f9a17526a6e1a2e18b3d242c5d17b) |
 
 ## What is inside `kokoro.web.js`
 
@@ -65,6 +85,34 @@ source: [huggingface/transformers.js@2ec882e (tag 3.8.1)](https://github.com/hug
 Commit `efa5207` removed it the same day and `.gitignore` keeps it out, so only the history holds it.
 It does not contain eSpeak NG.
 
+## npm packages outside the permissive list
+
+`npm ci` in `app/` installs these from the npm registry; none of them is stored in this repository.
+They are the only packages in `app/package-lock.json` whose declared licence isn't one of the
+permissive licences listed in `app/licence-policy.js` (S57). Each is an optional platform package
+of sharp, which `@huggingface/transformers` depends on; npm installs only the one for the machine it
+runs on. The libvips image library in them is LGPL-3.0-or-later and stays a separate prebuilt
+library that sharp loads at run time.
+
+| npm package | Version | Licence (as declared) | Source |
+|---|---|---|---|
+| `@img/sharp-libvips-darwin-arm64` | 1.2.4 | LGPL-3.0-or-later | [lovell/sharp-libvips](https://github.com/lovell/sharp-libvips) |
+| `@img/sharp-libvips-darwin-x64` | 1.2.4 | LGPL-3.0-or-later | [lovell/sharp-libvips](https://github.com/lovell/sharp-libvips) |
+| `@img/sharp-libvips-linux-arm` | 1.2.4 | LGPL-3.0-or-later | [lovell/sharp-libvips](https://github.com/lovell/sharp-libvips) |
+| `@img/sharp-libvips-linux-arm64` | 1.2.4 | LGPL-3.0-or-later | [lovell/sharp-libvips](https://github.com/lovell/sharp-libvips) |
+| `@img/sharp-libvips-linux-ppc64` | 1.2.4 | LGPL-3.0-or-later | [lovell/sharp-libvips](https://github.com/lovell/sharp-libvips) |
+| `@img/sharp-libvips-linux-riscv64` | 1.2.4 | LGPL-3.0-or-later | [lovell/sharp-libvips](https://github.com/lovell/sharp-libvips) |
+| `@img/sharp-libvips-linux-s390x` | 1.2.4 | LGPL-3.0-or-later | [lovell/sharp-libvips](https://github.com/lovell/sharp-libvips) |
+| `@img/sharp-libvips-linux-x64` | 1.2.4 | LGPL-3.0-or-later | [lovell/sharp-libvips](https://github.com/lovell/sharp-libvips) |
+| `@img/sharp-libvips-linuxmusl-arm64` | 1.2.4 | LGPL-3.0-or-later | [lovell/sharp-libvips](https://github.com/lovell/sharp-libvips) |
+| `@img/sharp-libvips-linuxmusl-x64` | 1.2.4 | LGPL-3.0-or-later | [lovell/sharp-libvips](https://github.com/lovell/sharp-libvips) |
+| `@img/sharp-wasm32` | 0.34.5 | Apache-2.0 AND LGPL-3.0-or-later AND MIT | [lovell/sharp](https://github.com/lovell/sharp) |
+| `@img/sharp-win32-arm64` | 0.34.5 | Apache-2.0 AND LGPL-3.0-or-later | [lovell/sharp](https://github.com/lovell/sharp) |
+| `@img/sharp-win32-ia32` | 0.34.5 | Apache-2.0 AND LGPL-3.0-or-later | [lovell/sharp](https://github.com/lovell/sharp) |
+| `@img/sharp-win32-x64` | 0.34.5 | Apache-2.0 AND LGPL-3.0-or-later | [lovell/sharp](https://github.com/lovell/sharp) |
+
+The full LGPL-3.0 text isn't in `LICENSES/` yet; each package ships its own licence files.
+
 ## Downloaded at runtime, not in this repository
 
 Read-aloud downloads these when it first runs; none of them is stored in the repository:
@@ -84,9 +132,48 @@ one in `phonemizer` 1.2.0 and 1.2.1's `dist/phonemizer.js`, and kokoro-js 1.2.1'
 1.2.1. Each commit linked above is the package's npm `gitHead`, or a tag that resolves to that
 commit, except espeak-ng (version unverified, above) and `@huggingface/jinja` (no `gitHead`).
 
+The two fonts (S66, 2026-11-24) were checked the same way against their upstream release files
+rather than npm: `Inter-4.1.zip` (sha256 `9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e`)
+and `CascadiaCode-2407.24.zip` (sha256 `e67a68ee3386db63f48b9054bd196ea752bc6a4ebb4df35adce6733da50c8474`),
+downloaded from each project's GitHub release for the tag linked above; each font file here is the
+named file in its zip, byte for byte (`InterVariable.woff2` sha256 `693b77d4…29a8e3`,
+`CascadiaCode.woff2` sha256 `3ec1f7e7…bc60dccc`). The fonts are copied unmodified, so the Reserved
+Font Name in Cascadia Code's licence doesn't apply (it restricts modified versions). The licence
+texts in `LICENSES/` are each project's own licence file at that tag.
+
+## File checksums
+
+SHA-256 pins the vendored files and linked licence texts checked into the repository.
+The test treats CRLF as LF for JavaScript, CSS and plain text; it hashes binary files byte for byte.
+
+| File | SHA-256 |
+|---|---|
+| `app/renderer/vendor/addon-fit.js` | `ba3ea256ce0620a0992a197d6c9baea64823fc93d8da07a9e366ca9943c18527` |
+| `app/renderer/vendor/addon-unicode11.js` | `72353b5178e1a7382716df1cfedf8ab070eea655d38995bb9f4f284fe56e2f2b` |
+| `app/renderer/vendor/addon-web-links.js` | `b74864125ef3889753b94e61eb4dabb99b2a27f920f0c9a7bd53cbe6d10f032a` |
+| `app/renderer/vendor/addon-webgl.js` | `b85f8d4b3e9756bebb757e3fe47134d70f03ea3d6b187624426d2e2b65dec06c` |
+| `app/renderer/vendor/fonts/CascadiaCode.woff2` | `3ec1f7e7250c055d35504a1500e8a9ba12b26f25214a86da6537e28abc60dccc` |
+| `app/renderer/vendor/fonts/InterVariable.woff2` | `693b77d4f32ee9b8bfc995589b5fad5e99adf2832738661f5402f9978429a8e3` |
+| `app/renderer/vendor/kokoro.web.js` | `6067712fe4c43cdb36c762f860a5ab8d96ea1d9c8882466438eb9f3d0d20be8f` |
+| `app/renderer/vendor/xterm.css` | `854a7c0fb70e8b1a083c16797ab827299fb18744f5ad34f227b48337e33293c6` |
+| `app/renderer/vendor/xterm.js` | `14903579ff54664cd72f8e8699e6961a6272c21863ec1c3b118cdc8af5d4a972` |
+| `LICENSES/Apache-2.0.txt` | `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` |
+| `LICENSES/GPL-3.0.txt` | `3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986` |
+| `LICENSES/MIT-ECC.txt` | `326146379f01bb137c0a5d3c54770c1aa31076705c8b88a7f6b26a460f6221b2` |
+| `LICENSES/MIT-kokoro-bundle.txt` | `01fa396390f296fc111c9c6d4e88b0719d6fe0cbeaa3bb1dc276d49feba9e64e` |
+| `LICENSES/MIT-xterm.js.txt` | `647680a4785240f888d42260bf7b7b6c121fca920712ca84d5d80e698d806e7a` |
+| `LICENSES/OFL-1.1-CascadiaCode.txt` | `82c05d6c53dfa0c9025985c19e371810020b74ed2c61d51d370f2a8ab2506d52` |
+| `LICENSES/OFL-1.1-Inter.txt` | `262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a` |
+
 ## Keeping this file current
 
 Anyone who adds, replaces or updates a file under `app/renderer/vendor/` updates its row here, and
-adds any new licence text to `LICENSES/`. The test `app/third-party-notices.test.js` (run by
+adds any new licence text to `LICENSES/`. Update the checksums above after verifying changed files
+and licence texts against upstream. The test `app/third-party-notices.test.js` (run by
 `npm test` in `app/`) checks that every tracked file under `app/renderer/vendor/` has a row, that
-every row names a tracked file, and that every licence file linked here exists.
+every row names a tracked file, every licence cell is filled, and the vendored files and linked
+licence texts match their recorded checksums. Since S57 it also
+fails if an npm package in `app/package-lock.json` or a row in this file's file tables carries a
+licence that isn't on the permissive list in `app/licence-policy.js` and isn't one of that file's
+named exceptions, and if the npm table above doesn't list exactly those exceptions with the
+licence and version the lockfile has.

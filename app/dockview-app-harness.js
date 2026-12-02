@@ -668,7 +668,14 @@ async function scenarioAdoptionRollback() {
       dockHidden: dock.hidden,
       dockChildren: dock.children.length,
       engineActive: !!window.ccDockviewDiagnostics,
-      panesVisible: panes.every((p) => window.__cc.reachable(p.querySelector('.term-body'))),
+      // The classic grid is a scroll container: on a small screen (GitHub's Windows runner clamps
+      // this window to about 1008 x 655) two stacked panes of the grid's 260 px minimum don't both
+      // fit under the app's chrome, so each pane is scrolled into view within the grid first, as a
+      // user would. What is measured is unchanged: each pane is in the document, laid out, and the
+      // topmost element at its own centre, not hidden or covered.
+      panesVisible: panes.every((p) => { p.scrollIntoView({ block: 'nearest' }); return window.__cc.reachable(p.querySelector('.term-body')); }),
+      // Diagnostic only: the window's real content size (a CI screen can clamp the window).
+      viewport: { w: window.innerWidth, h: window.innerHeight },
       logs: window.__cc.logs().slice(-3000),
     };
   })()`);
@@ -1196,7 +1203,7 @@ async function scenarioMalformedAndConcurrency() {
   const malformed = [];
   const CORRUPTIONS = [
     ['populated-params', (e) => { e.layout.panels.pty1.params = { cwd: 'D:\\Workspace\\secret' }; }],
-    ['path-in-title', (e) => { e.layout.panels.pty1.title = 'C:\\Users\\levij\\key'; }],
+    ['path-in-title', (e) => { e.layout.panels.pty1.title = 'C:\\Users\\sampleuser\\key'; }],
     ['unknown-component', (e) => { e.layout.panels.pty1.contentComponent = 'iframe'; }],
     ['floating-groups', (e) => { e.layout.floatingGroups = [{}]; }],
     ['hidden-pane-group', (e) => { e.layout.grid.root.data[0].visible = false; }],
@@ -1340,7 +1347,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('list-repos', () => ({ repos: [], selectedRepo: '' }));
   ipcMain.handle('list-worktrees', () => []);
   ipcMain.handle('repo-github-url', () => '');
-  ipcMain.handle('get-gemini-key-status', () => ({ hasKey: true }));
+  // Issue #161: the real handler (gemini-key-ipc.js handleStatus) answers { ok, hasKey, available }; the
+  // renderer treats a reply without ok: true as a refusal and shows the key banner over the panes.
+  ipcMain.handle('get-gemini-key-status', () => ({ ok: true, hasKey: true, available: true }));
   ipcMain.handle('get-agent-token-status', () => ({ ok: true, hasToken: true })); // S06
   ipcMain.handle('tlog-reset', () => ({ ok: true }));
   ipcMain.handle('pty-start', async (_e, o) => {

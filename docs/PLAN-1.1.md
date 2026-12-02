@@ -1,9 +1,9 @@
-# Mako 1.1: month-one plan (35 sessions, 34 active)
+# Mako 1.1: plan (72 sessions, 70 active)
 
 Drafted 2026-10-17 by Claude for Blue. Approved when the PR that adds it is merged. Changes only through
 `plan-change` PRs (rules below).
 
-**Latest change (2026-11-11; PR #170, proposed, pending Blue):** new session S35 builds the credential
+**Latest change (2026-11-11, merged with `main` on 2026-12-02; PR #170, proposed, pending Blue):** new session S35 builds the credential
 path that makes the `mako-agents` GitHub App usable in local agent panes: `mako-token` (mints a
 1-hour installation token for this one repository, with each consumer's permissions narrowed, and
 caches it until 5 minutes before it expires), a `gh` shim and a git credential helper that ask it for
@@ -11,6 +11,62 @@ a fresh token on every call, and an App mode in the pane environment that holds 
 decided on 2026-11-10 and 2026-11-11, after the 2026-11-08 suspension of `ABlueAgent`, that the App
 becomes the primary identity for local panes, local Claude sessions and the local runner; `ABlueAgent`
 stays for cloud sessions. Details in "S35 details" and the change log. Merging PR #170 approves it.
+
+**Earlier change (2026-11-26; PR #294, proposed, pending Blue):** Blue's open-source verdicts of
+2026-11-25 and step 82 (docs/DECISIONS.md, 2026-11-25). Five new rows: S68 re-pins SkillSpector
+(2.13.7, still `--no-llm` only) and Obsidian Skills (1.2.3, new source); S69 pattern-mines five
+Trail of Bits skills into `security-reviewer`; S70 is one claude-security trial scan, which Blue
+starts, with an 11-step setup checklist; S71 is one elephant-goldfish trial on the Composer spec, once that spec is in the repo;
+S72 is an e2e smoke test on GitHub's Windows runners. ECC's `click-path-audit`, three pattern-mine
+picks, `skill-comply` and a PowerShell and Electron reviewer agent join the 1.2 queue. Details and depth checks: "S68
+to S72 details". Merging PR #294 approves it.
+
+**Earlier change (2026-11-24; PR #253, proposed, pending Blue):** Blue's go on the UI (checklist
+step 18). S14's design brief is `docs/DESIGN-BRIEF-1.1.md`; S14 is `IN PROGRESS (#253)`, and S66,
+S18, S19 and S20 move from `HOLD (Blue)` to `READY`. The brief moves the pieces every tab shows (the
+top bar's Pause all, quiet-hours switch and usage chip, the emblem rail and scope stripe, the shared
+In-focus card, global shortcuts and per-tab colours) into S66, and S18 and S19 fill them in; the
+S66, S18 and S19 rows say so. His words are in docs/DECISIONS.md, 2026-11-24. Merging PR #253
+approves it.
+
+**Earlier change (2026-11-21; PR #212, proposed, pending Blue):** Blue's decisions of 2026-11-16 to
+2026-11-21. A Codex pane next to the Claude panes is in 1.1, with the Composer provider-neutral; the
+scope freezes on 2026-12-01; Codex does the smaller tasks and reviews, 2 at a time, and builds S54;
+security findings stay private; the Composer re-scout's agreed scope goes into S49 and S51; prototype
+day (S50) is 2026-11-23, after the practice test on 2026-11-22; S55 becomes Quick Links presets in
+the "Mako" Firefox profile; new rows S63 (Codex's UI-library sweep), S64 (the guidebook) and S65 (a
+fuller security audit before the release); and (2026-11-22) S18 is split, so the shared navigation
+(new S66) comes first and the brain tab (S18), control room (S19) and aquarium (S20) can build in
+parallel on top of it; S59's target date becomes 2027-01-15 with a pace checkpoint on 2026-12-20;
+S50 needs only S49's pre-prototype deliverables; and the agent tune-up runs from the lessons draft
+if Blue hasn't reviewed it. His decisions are in docs/DECISIONS.md, 2026-11-21.
+Merging PR #212 approves it.
+
+**Earlier change (2026-11-18; PR #204, proposed, pending Blue):** Blue's answers to PR #195's two
+questions. S48 is split: the vault memory keeps S48 and can start after the H1 setup day; the tree
+and merged-work history become S62, which still waits on S14 and the schedule. Gap-audit A10 and
+A11 get a home: Dependabot's routine version updates and the speech-stack upgrade go to the 1.2
+queue, Nimbalyst is dropped, issue #164 stays open as the pick-up list of small follow-ups, and Blue
+turns on Dependabot alerts and security updates now (checklist step 65). His words are in
+docs/DECISIONS.md, 2026-11-18. Merging PR #204 approves it.
+
+**Earlier change (2026-11-17; PR #195, approved: Blue merged it on 2026-11-17):** Blue's answers to the five
+questions PR #173 left him. The UI waits for the 1.1 schedule and its independent review (new row
+S61, which S14, and so every UI row, now needs); the cloud runner's `parallel_cap` stays as it is;
+the plan sync keeps opening session issues while the board is paused; S25 (month review) is dropped;
+the business rows S24, S29 and S30 don't count toward the 1.1 release (S59). His words are in
+docs/DECISIONS.md, 2026-11-17. Blue approved it by merging PR #195.
+
+**Earlier change (2026-11-16; PR #173, approved: Blue merged it on 2026-11-17):** Blue signed the Mako 1.1 decision
+sheet on 2026-11-16 ("Go: record everything ticked in docs/DECISIONS.md and the plan-change PR. Open
+items stay open."). This plan now covers all of 1.1, not only month one. It sets the test for what is
+in 1.1 and freezes the scope; makes the Composer the main focus (build rows wait for his scope
+sign-off); turns the UI sessions into three tabs (S18 brain tab, S19 control room, S20 aquarium),
+built by Claude and reviewed by Codex, with S17 done (Shark A); keeps the Codex builder lane (S26)
+open to about 2026-11-30; and adds sessions S36 to S60 (S35 is proposed in PR #170). The same day Blue
+answered every item the sheet had left open (his follow-up answers, added to this PR at his request),
+so nothing from his sheets is open. Details in "Mako 1.1 scope" below the table and the change log;
+his words are in docs/DECISIONS.md, 2026-11-16. Blue approved it by merging PR #173.
 
 **Earlier change (2026-11-03; PR #147, approved: Blue merged it on 2026-11-04):** four new sessions the runner can build while
 the UI sessions wait on Blue, because after S15 nothing else on this plan was `READY` for it. S31
@@ -54,9 +110,10 @@ this by merging PR #47. The "Confirm merged plan changes" PR (2026-11-04, gap au
   lane and its dependencies.
 - **Lanes:** `cloud` runs without Blue's PC; `windows` needs a Windows check (CI, Blue's PC or the
   Codex Windows sandbox); `blue` needs Blue's input before it can finish.
-- **Codex-built rows** (S17 to S20, marked "Codex builds" in the table): Blue starts Codex on them
-  himself. The runner and Claude sessions never build them, even when READY; a Claude session only
-  reviews their PRs ("UI sessions: who builds" below).
+- **UI rows** (S14, S66, S18 to S20): Claude builds and Codex reviews (Blue, 2026-11-16; this replaces
+  "Codex builds" of 2026-10-21). S61 merged (PR #223) and Blue said go on the UI on 2026-11-24
+  (docs/DECISIONS.md), so PR #253 sets S66, S18, S19 and S20 to `READY`; merging it releases them,
+  and S66 starts once S14 (the brief, in the same PR) merges.
 - **Business rows** (S29 and S30): Blue starts them himself, in a business cloud environment with
   the private repo `ABlueAI/mako-business` ("S29 and S30 details"). The rows stay `HOLD (Blue)`,
   which the runner skips (it only starts `READY` rows), so it never builds them in its own
@@ -71,10 +128,13 @@ this by merging PR #47. The "Confirm merged plan changes" PR (2026-11-04, gap au
   and whether this line holds it to one is not verified, so the safeguard is applying S04's prompt in
   the same sitting as its merge (S04 item 8).
 - **Parallel work:** the cap is one setting (S04 puts it in docs/RUNNER.md): 1 on Claude Pro, until Blue
-  upgrades to Max 5x when the UI work runs usage up (Blue, 2026-11-03; BLUE-CHECKLIST.md step 8); then 2, and 3 once a week of
+  upgrades to Max 5x (pushed back "until 11/19 or until usage begins flowing", Blue, 2026-11-15; BLUE-CHECKLIST.md step 8); then 2, and 3 once a week of
   usage shows room, to stay under the weekly cap; 3 or 4 on Max 20x.
-- **Blue's day:** once S04 is merged and applied, one sitting in the evening, 10 to 20 minutes: read the digest,
-  answer anything marked "needs Blue", then approve and merge every PR that is ready.
+- **Blue's day:** once S04 is merged and applied, one merge sitting every evening, about 10 minutes
+  (Blue, 2026-11-16; it was 10 to 20): read the digest, answer anything marked "needs Blue", then
+  approve and merge every PR that is ready. PC checks are batched on Tuesday and Friday evenings
+  until H1 automates them. Once the commander runs on H1 (S67), the list he reads at the sitting is
+  its colour-coded evening merge list, in merge order (Blue, 2026-11-24; docs/DECISIONS.md, D-084).
 
 ### Status values
 
@@ -83,8 +143,11 @@ this by merging PR #47. The "Confirm merged plan changes" PR (2026-11-04, gap au
 runner's status PR marks merged sessions DONE; S04 item 6). A `DROPPED` row's other columns are
 ignored: no issue, labels or claims are made from it.
 
-`HOLD (Blue)`: the runner skips the row (it only starts `READY` rows) until Blue says go. His "go" is
-recorded, in his words, in docs/DECISIONS.md, and the same PR sets the row back to `READY`; merging that
+`HOLD (Blue)`: the runner skips the row (it only starts `READY` rows). Under default go (Blue,
+2026-11-24; docs/DECISIONS.md, D-085), a row is held only while it needs Blue's hands first: he
+starts it himself, or a purchase, sign-in, PC step or set-up of his comes first. A row whose only
+blocker was his go is `READY`, and still waits for its Needs. When Blue releases a held row, his
+words are recorded in docs/DECISIONS.md, and the same PR sets the row back to `READY`; merging that
 PR releases it (exception: the business rows S29 and S30, which Blue starts himself, so their claim PR
 is his go; "How this plan runs"). A row whose Needs include a held session waits as well. S03's board and issue sync show
 held rows as held (a Hold column or a `hold` label), never as Ready.
@@ -104,8 +167,8 @@ held rows as held (a Hold column or a `hold` label), never as Ready.
 | S02 | **CI and dependency hygiene.** Pin GitHub Actions to commit SHAs; make CI a required check; `npm audit fix` for the 11 advisories with dictation and TTS regression checks. | CI green and required; advisories fixed or each one explained. | High | windows | S01 | DONE (#45) |
 | S03 | **Plan to issues.** Sensitive (a new `.github/` workflow). Labels (authority, lane, plan-change, needs-blue, sensitive, security-alert), task issue template, "1.1 Month 1" milestone, a GitHub Project board (Ready, Running, Needs Blue, Hold, Ready to merge, Done), and a workflow that keeps one issue per session in sync with this file. Sync issues are titled `Sxx: <title>`, and the sync matches only that prefix on issues it created itself. | Board mirrors this table automatically. | Max | cloud | S01 | IN PROGRESS (#54) |
 | S04 | **All-day runner and digest.** The runner fires through the day: it fixes its own open PRs, then starts every unclaimed READY session up to a parallel cap, stops cleanly at a usage limit and resumes on a later fire, and sends one evening digest. Details below the table. | Two consecutive days run unattended through multiple fires; a usage-limit stop resumes on its own on a later fire; the digest arrives both evenings. | High | blue | S01 | IN PROGRESS (#84) |
-| S26 | **Codex builder lane.** Codex, linked to `ABlueAgent`, builds sessions as a second builder: it claims a session before starting, so Claude and Codex never take the same one, follows AGENTS.md, and gets the same Opus review plus Codex's automatic review. Sensitive. Details below the table. | One session built end to end by Codex: a PR authored by `ABlueAgent` from a `codex/` branch with no Claude builder on it, an Opus review, and a Codex automatic review if one arrives (recorded either way), merged by Blue; the S26 PR also updates `.claude/agents/pr-reviewer.md` to match AGENTS.md step 3. | High | blue | S04, checklist step 16 (Codex re-linked to `ABlueAgent`) | NEEDS BLUE (#114) |
-| S28 | **Agent profile refresh.** Sensitive. Update agent-roles/*.md from Blue's package (details from his agent-roles chat): the bodies, and any frontmatter changes the package asks for. The whole change is sensitive: role bodies set what each role is told, and frontmatter sets its tools and permissions. Run the role tests, then deploy with scripts/sync-roles.ps1. The package arrives one of two ways. (1) An issue titled `agent-roles package (S28)` (not starting with `Sxx:`, so S03's per-session issue sync never matches it), opened by `ABlueAI` and edited by no one else: an issue by anyone else, or one someone else has edited, never counts; the runner checks the author and the edit history before using it, and if it can't check them, the issue doesn't count; only the issue body counts, never its comments; and the session locks the issue's conversation to collaborators. (2) Blue hands it to an agent in its own session, which opens the PR as `ABlueAgent` (a PR Blue opens himself couldn't get the code-owner approval it needs). Until then the row stays `NEEDS BLUE (package)`. Before S04 is applied, an interactive session (on Blue's request) checks the issue's author and edit history and sets the row to READY in a PR; after that, the runner's status PR does it, with the same check in S04's prompt. The runner starts S28 once Blue merges that PR. | Role tests pass in CI (app/role-frontmatter.test.js, app/role-fence-policy.test.js, scripts/sync-roles.Tests.ps1); scripts/sync-roles.ps1 deploys on Blue's PC and Blue confirms the roles launch. | High | blue | S01, Blue's agent-roles package | NEEDS BLUE (package) |
+| S26 | **Codex builder lane.** Codex, linked to `ABlueAgent`, builds sessions as a second builder: it claims a session before starting, so Claude and Codex never take the same one, follows AGENTS.md, and gets the same Opus review plus Codex's automatic review. Sensitive. Details below the table. Blue, 2026-11-16: the trial (PR #140) is its result, "until we burn through codex usage ... not necessarily a permanent change"; the lane stays open while his Codex resets last, to about 2026-11-30, for early tasks (S36, S52, S53, S56), and Codex reviews Claude's PRs. From 2026-11-25 (Blue; docs/DECISIONS.md 2026-11-25), Codex may build sensitive work too, not only work that isn't sensitive; Claude still builds the UI rows (S66, S18 to S20) and the Composer's dispatch tools ("Codex, from 2026-11-25" below the table). S26 closes when the resets are used; Blue checks in on 2026-11-30 (checklist step 63). docs/CODEX-BUILDER-LANE.md was unchanged until 2026-11-21, when its item 8 cap became 2. From 2026-11-21 (Blue): Codex's heavy use runs to about 2026-12-29, checked weekly, and Codex also builds S54 and S63 ("Codex, from 2026-11-21" below the table). | One session built end to end by Codex: a PR authored by `ABlueAgent` from a `codex/` branch with no Claude builder on it, an Opus review, and a Codex automatic review if one arrives (recorded either way), merged by Blue; the S26 PR also updates `.claude/agents/pr-reviewer.md` to match AGENTS.md step 3. Blue accepted the trial as the result (2026-11-16); what the trial left unchecked is in docs/1.1-GAP-AUDIT.md, A4. | High | blue | S04, checklist step 16 (Codex re-linked to `ABlueAgent`) | NEEDS BLUE (Codex check-in 2026-11-30) |
+| S28 | **Agent profile refresh.** Sensitive. The agent tune-up: update agent-roles/*.md from Blue's package (details from his agent-roles chat), including the harness-engineering nuggets (Blue, 2026-11-16): the bodies, and any frontmatter changes the package asks for. The whole change is sensitive: role bodies set what each role is told, and frontmatter sets its tools and permissions. If checklist step 58 (Blue's review of the lessons-learned draft) isn't done, the tune-up runs from the lessons draft as it is (Blue, 2026-11-22). Run the role tests, then deploy with scripts/sync-roles.ps1. The package arrives one of two ways. (1) An issue titled `agent-roles package (S28)` (not starting with `Sxx:`, so S03's per-session issue sync never matches it), opened by `ABlueAI` and edited by no one else: an issue by anyone else, or one someone else has edited, never counts; the runner checks the author and the edit history before using it, and if it can't check them, the issue doesn't count; only the issue body counts, never its comments; and the session locks the issue's conversation to collaborators. (2) Blue hands it to an agent in its own session, which opens the PR as `ABlueAgent` (a PR Blue opens himself couldn't get the code-owner approval it needs). Until then the row stays `NEEDS BLUE (package)`. Before S04 is applied, an interactive session (on Blue's request) checks the issue's author and edit history and sets the row to READY in a PR; after that, the runner's status PR does it, with the same check in S04's prompt. The runner starts S28 once Blue merges that PR. | Role tests pass in CI (app/role-frontmatter.test.js, app/role-fence-policy.test.js, scripts/sync-roles.Tests.ps1); scripts/sync-roles.ps1 deploys on Blue's PC and Blue confirms the roles launch. | High | blue | S01, Blue's agent-roles package | NEEDS BLUE (package) |
 | S31 | **PC-check fixes.** Sensitive (the PTY environment and permission modes, the agent token's input, commit identity). Fix what Blue's PC checks of 2026-10-29 to 2026-11-02 found, item by item in "S31 to S34 details": every authority level forced to default mode by the env scrub (checklist step 40), pane status stuck at "unknown" with no toast (step 23), Ctrl+V pasting twice, the token box refusing silently, routine log lines shown as errors, the agent commit author, the read-aloud speed menu dropping the selection, and checklist wording (step 39, a commit-author check in step 38, and Blue's re-runs of steps 23, 24 and 40). | Each item is fixed with a test, or the PR says why it can't be tested in CI; CI green; Blue's re-runs of checklist steps 23, 24 and 40 pass on his PC. | High | windows | S05, S06, S10 | IN PROGRESS (#152) |
 | S32 | **1.1 gap audit.** One page, `docs/1.1-GAP-AUDIT.md`, that checks month one against what actually landed: every row's "Done when" against its merged PRs and Blue's ticked checklist steps, every "Follow-ups" line in the TLDRs of merged 1.1 PRs, and every unticked checklist step. Each item is marked done, on the docket (naming its row, step or issue) or needs attention; each "needs attention" item gets a proposed fix (a row for a later plan-change PR, or an issue). Docs only: besides its own plan row, it changes no other file. | The page covers every month-one row and every merged 1.1 PR (listed by number), and every "needs attention" item names a proposed fix. | Minimum | cloud | S01 | DONE (#154) |
 | S33 | **Plan sync guard.** Sensitive (a `.github/` workflow and its script). Find why the Plan sync run of 2026-10-22 created a new copy of every sync issue, and make the sync refuse visibly (the run fails and creates nothing) when its listing finds none of the sync issues that already exist, so a bad listing can never duplicate the issues or the board again. | The cause is written in the PR; a test where the listing comes back empty while sync issues exist shows the run failing with no issue created; CI green. | High | cloud | S03, PR #146 (the Plan sync board-client fix) merged | DONE (#155) |
@@ -120,21 +183,329 @@ held rows as held (a Hold column or a `hold` label), never as Ready.
 | S11 | **Usage panel.** 5-hour and weekly usage with reset countdown (Claude's `/usage` data or ccusage). Claude Code's built-in auto-continue does the resuming. A warning at about 90% of either limit, and Pause and Resume buttons that turn the runner routine off and on, if that can be done safely (no claude.ai login stored in Mako without its own sensitive review); otherwise the button opens claude.ai/code/routines. Sensitive if it stores or uses a claude.ai login or token. | Panel matches `/usage` on Blue's account; the 90% warning shows; Pause stops the runner, or opens the routines page. | Medium | windows | S07 | IN PROGRESS (#126) |
 | S12 | **Quick Links bundle.** Claude desktop, Codex app, GitHub PRs and Project board, Obsidian vault, Hexona, Hermes and Dodaios docs. | Links open; Blue confirms the Hexona URL. | Medium | blue | S01 | IN PROGRESS (#86) |
 | S13 | **Obsidian Skills.** One-page OSS note quoting Blue's ADOPT; install kepano/obsidian-skills; private vault outside this public repo with an index that links to STATUS, PLAN and DECISIONS. | Agents can read and update the vault index. Blue installs the Obsidian app (2 minutes). | Medium | blue | S01 | IN PROGRESS (#115) |
-| S14 | **Design tools and brief.** Claude Opus writes the design brief from Blue's UI examples and his dashboard list: words and structure, not code. It covers a main dashboard plus task-specific layouts Blue can switch between (for example coding, research and business; Blue chooses the final set). Also: install UI UX Pro Max; collect Blue's UI examples. | Brief plus Blue's examples in the repo. | Medium | blue | S01 | HOLD (Blue) |
+| S14 | **Design brief.** Claude Opus writes the brief from prototype A (Shark A, S17) and Blue's decision sheet of 2026-11-16: words and structure, not code. It covers the three tabs (brain, control room, aquarium), the look, each tab's done-when and the UI test plan ("Mako 1.1 scope" below the table), and may move an item between S66, S18, S19 and S20. Also: install UI UX Pro Max, the core skill folder only, pinned at `4f2dbb6`. Prototype A and the sheet are in Blue's private vault, so Blue hands them to the session. The brief is `docs/DESIGN-BRIEF-1.1.md` (PR #253); it moves the shared top-bar pieces and the shared In-focus card into S66. | The brief is in the repo, with nothing private in it. | Medium | blue | S01, S17, S61 | IN PROGRESS (#253) |
 | S15 | **Research capture.** "Send this page to Reviewer" flow; evaluate Claude in Chrome on Windows; research agents stay read-only. | Blue sends a Reddit thread to a reviewer without copy and paste. | Medium | windows | S10 | IN PROGRESS (#130) |
 | S16 | **Composer research (includes the Dodaios trial).** Research for the Composer (one Mako pane that takes a large task, fans it out to several agents, and lets Blue compose and split sessions from it) and for workflow automation. Any hands-on trial, including the one-day Dodaios trial, runs only in a sandbox with no real credentials. Scope and what it must cover: "S16 details" below the table. | `docs/decisions/OSS-composer.md` exists in the AGENTS.md OSS shape: each option has a verdict proposal (ADOPT, FORK, PROTOTYPE, PATTERN-MINE or BUILD FRESH) and a blank for Blue's verdict, word for word, and it ends with an open-questions list for Blue. Blue's verdict is then recorded. | Minimum | blue | S01 | DONE (#82) |
-| S17 | **Design directions.** Codex builds (Blue starts it): two or three clickable concepts from S14's brief and Blue's examples. Blue iterates with Codex and ChatGPT directly. | Blue picks one. | Medium | blue | S14, S26 | HOLD (Blue) |
-| S18 | **New layout, part 1.** Codex builds (Blue starts it): navigation, pane area and toolbar in the chosen design, behind a setting so the old layout stays available. | Daily use works in the new layout. | High | windows | S17 | HOLD (Blue) |
+| S17 | **Design directions.** Two or three clickable concepts for Blue to pick from. Done outside this plan's PRs: Blue picked prototype A, Shark A (recorded 2026-11-16, PR #173). | Blue picks one. | Medium | blue | — | DONE (#173) |
+| S66 | **Shared navigation.** Split from S18 on 2026-11-22 so the three tabs can build in parallel (Blue: "We need to maximize the amount of times we are building in parallel while maintaining efficient usage"). The new three-tab layout (brain, control room, aquarium), behind a setting so the old layout stays available; the Ctrl K command palette; the one Settings page with sections. Also, from S14's brief (`docs/DESIGN-BRIEF-1.1.md` section 8), the pieces every tab shows: the per-tab colour set and the shared components; the scope stripe and the repo emblem rail with emblem image upload; the top bar's Pause all button and banner, quiet-hours switch and banner, and usage chip with the reset time; the shared In-focus card; one shortcut list with Ctrl K and Ctrl Space. S18 and S19 fill these in. Dockview stays the pane engine underneath. Claude builds, Codex reviews. Scope in "Mako 1.1 scope" below the table. | The three tabs switch, Ctrl K opens the palette, the Settings page opens, and the old layout is still available behind the setting. Automated end-to-end tests pass, and one batched PC-check session. | High | windows | S14's brief (#253 merged meets this need; S14's UI UX Pro Max install is a separate follow-up and doesn't block S66), S43 | IN PROGRESS (#283) |
+| S18 | **Brain tab.** Tab 1, the Composer's stage (dark blue), on the shared navigation (S66): the task-node stage, the shark, the conversation column with question and permission cards, and the right panel, wiring the shared In-focus card that S66 builds (`docs/DESIGN-BRIEF-1.1.md`). Claude builds, Codex reviews. Scope in "Mako 1.1 scope" below the table. | Live task nodes from real panes; a card answer reaches the pane; Ctrl+F finds a node; 2 working days without a blocker. Automated end-to-end tests for the tab pass, and one batched PC-check session. | High | windows | S66 | READY |
 | S27 | **Composer.** Dropped: PR #48 (merged 2026-10-20) folded the Composer into S16, "Composer research (includes the Dodaios trial)", with Composer build sessions in a later plan change after Blue's S16 verdict. | — | — | — | — | DROPPED (folded into S16 by PR #48) |
-| S19 | **New layout, part 2.** Codex builds (Blue starts it): pane and status visuals; "needs you" stands out. | Blue accepts the look. | High | windows | S18 | HOLD (Blue) |
-| S20 | **New layout, part 3.** Codex builds (Blue starts it): Library, Logs and settings restyled; old layout removed after Blue accepts. | One consistent design. | High | windows | S19 | HOLD (Blue) |
+| S19 | **Control room.** Tab 2 (black): the "calm, clean control room". Pane header, "needs you", the usage reset time always visible, the manual quiet-hours switch, a "pause all" button with a matching spoken phrase, and a cheat sheet (from S14's brief, S66 builds the top-bar pieces every tab shows, the usage chip, the quiet-hours switch and the Pause all button and banner, and the shared In-focus card; S19 builds what Pause all does to the panes, honours quiet hours in its alerts and wires the card's actions; `docs/DESIGN-BRIEF-1.1.md`) of the non-sensitive phrases and key bindings (sensitive phrases stay in Blue's password manager). Dockview stays the pane engine underneath. Pop-out windows only if cheap: Blue, 2026-11-16, "not a high priority but would be useful for 1.1 if it makes sense to add now"; the session sizes it and leaves it out if it isn't cheap. The Settings page and the Ctrl K palette are S66's. Claude builds, Codex reviews. Scope in "Mako 1.1 scope" below the table. | Every pane's status is correct after a restart. Automated end-to-end tests for the tab pass, and one batched PC-check session. | High | windows | S66 (not S18; Blue, 2026-11-22) | READY |
+| S20 | **Aquarium tab and removing the old layout.** Tab 3 (green-ish), the aquarium MVP: one tank, about 3 species, a crew list, a click opens the pane; Pixel Agents as the base, one creature per pane, the agentId stored. Then the old layout is removed, after 2 full working days on the new one with no blocker; because S20 now needs only S66, the removal also waits until S18 and S19 are done. Claude builds, Codex reviews. | One creature per live pane with the right colour within about 2 seconds; a click opens the pane; the agentId is stored. Automated end-to-end tests for the tab pass, one batched PC-check session, and Blue's 2-working-day acceptance before the old layout goes. Blue's look at it on H1 is checklist step 55, asked for by this row's PR. | High | windows | S66 (not S19; the old layout's removal also waits for S18 and S19) | READY |
 | S21 | **Logo readability.** "M" variants at 16 to 48 px; Blue picks; taskbar and shortcut icons updated. Blue picked B2 on 2026-10-28: the shark, with a bolder white centre "M". | Blue can read the M on the taskbar (checklist step 45). | Medium | blue | S07 | IN PROGRESS (#133) |
-| S22 | **Marina research brief.** Charlotte County independent marinas from public sources (no Google Maps scraping): basics, likely pain points, outreach angles. Output goes in a private repo. | Brief delivered privately. | Minimum | cloud | S01 | IN PROGRESS (#116) |
+| S22 | **Marina research brief.** Charlotte County independent marinas from public sources (no Google Maps scraping): basics, likely pain points, outreach angles. Output goes in a private repo. | Brief delivered privately. | Minimum | cloud | S01 | DONE (#116) |
 | S29 | **Florida marina list.** Blue starts it (business rows, above). Every marina in Florida, ranked by Google rating and review count, from the official Google Places API; no Google Maps scraping, ever. Before any call it reads Google's current Maps Platform terms and Places API policies, and it stays within the free monthly usage. Output (a CSV and a short summary) goes only in the private repo `ABlueAI/mako-business`, never this public repo. Details below the table. | The CSV and summary are in `ABlueAI/mako-business`; this repo's PR records only the row count, the number of Places requests and their cost, with no marina data. | Minimum | cloud | S22 merged, checklist step 33 (Google Cloud billing, Places API key, budget alert) | HOLD (Blue) |
 | S30 | **Personalized outreach openers.** Blue starts it (business rows, above). For each marina in S29's list, a short opener that references something specific to that business, so it reads personal, not automated, written into an `opener` column of the CSV in `ABlueAI/mako-business`, never this public repo. Email only: no cold texts or calls (TCPA and Florida FTSA risk). Every email carries Blue's name, his physical business address, an honest subject line and an unsubscribe link (CAN-SPAM). Claude never sends: Blue imports the CSV into a HighLevel email campaign and approves batches of about 20 before anything goes out. Details below the table. | Every row in the private CSV has an opener, or a stated reason it has none; Blue approves the first batch of about 20 in HighLevel. | Minimum | blue | S29, checklist step 36 (Places key deleted) | HOLD (Blue) |
 | S23 | **Client paperwork drafts.** Intake questionnaire, scope-of-work template, contract template and Care plan terms (scope first with one fixed fee; hour blocks dropped by Blue on 2026-10-28). Blue builds the form in Hexona. | Blue approves the drafts. | Medium | blue | S22 | DONE (#122) |
 | S24 | **HighLevel connection and reply/lead watcher.** Sensitive. Blue authorizes the GoHighLevel connector in claude.ai with a read-only token. Its one read-only workflow is the reply/lead watcher: a separate claude.ai scheduled task (never the Mako runners, which must keep no CRM connector; S24 checks that before go-live) that checks HighLevel every 60 minutes from 7:30 AM to 7:30 PM Eastern plus a final check at 8:00 PM, and notifies Blue only when there are new replies or leads, with each lead's first name, source and a one-line summary; nothing new means no notification. Before it goes live, Blue sends a screenshot of the connector's permission scopes, never the token (checklist step 34). Details below the table. | For one full day the watcher sends one notification per check that found something new (first name, source, one-line summary) and none for checks that found nothing; Blue's own test reply or lead shows up; no writes possible. | High | blue | S23; checklist step 34 before the watcher goes live | READY |
-| S25 | **Month review.** What shipped, interruptions, fix rounds, usage against the plan; month two drafted as a plan-change PR. | Month-two plan PR open. | Medium | cloud | runs in the last week of month one, from 2026-11-14 (not before that date) | READY |
+| S25 | **Month review.** What shipped, interruptions, fix rounds, usage against the plan; month two drafted as a plan-change PR. | Month-two plan PR open. | Medium | cloud | runs in the last week of month one, from 2026-11-14 (not before that date) | DROPPED (Blue, 2026-11-17) |
+| S36 | **Electron 42.11.16.** One small PR, now (Blue, 2026-11-16): bump Electron from 42.11.15 to 42.11.16 and update docs/DEPENDENCY-ADVISORIES.md. Codex may build it until about 2026-11-30, through the Codex builder lane (Blue, 2026-11-16: a non-sensitive early task; docs/CODEX-BUILDER-LANE.md); the claim rule keeps Claude and Codex off the same row. | CI green; `npm audit` re-read and recorded; Blue's voice check (checklist step 15) covers the new version. | High | windows | S02 | IN PROGRESS (#202) |
+| S37 | **Account guard: the PowerShell gap.** Sensitive (`.claude/`). An issue, then one small PR that closes the PowerShell gap in `.claude/hooks/account-guard.js`, with tests. | The issue is open and linked; a test shows the guard blocking the same PR work through PowerShell; CI green. | High | cloud | PR #171 merged | DONE (#218) |
+| S38 | **Full security check.** One read-only check of the whole project, once (Blue, 2026-11-16: no daily check, "maybe in the near future"). This repository is public, so the PR lists each finding's title and severity only; anything that would help an attacker goes to Blue in the session, and each real finding becomes an issue or a plan row worded the same careful way. Security findings stay private (Blue, docs/DECISIONS.md 2026-11-21): full details go only to Blue's private notes, and a fix PR carries a neutral title. Blue starts it, so he is there to take the private detail. | The report covers every sensitive area in AGENTS.md; each finding is fixed, has an issue or plan row, or is answered. | Minimum | blue | S01 | DONE (#254) |
+| S39 | **ECC PR 1: four read-only reviewers.** Sensitive (`.claude/`, AGENTS.md). security-reviewer, silent-failure-hunter, typescript-reviewer and pr-test-analyzer, the AGENTS.md step, the depth-check text and the OSS record (`docs/decisions/OSS-ecc.md`). First compare pr-test-analyzer and silent-failure-hunter with Anthropic's pr-review-toolkit versions and take the better. A cloud session builds it (PR #174), not a Mako pane: Blue chose the cloud (2026-11-16: "cloud") and confirmed on 2026-11-17 that the task he handed that session is the brief. Proof rule: run the new reviewers on 3 recently merged PRs and drop any that finds nothing real. | The four reviewers (less any the proof rule dropped) are in `.claude/agents/`, read-only; the proof run's results are in the PR; the pin-and-scan check passed, including the China-origin rule. | High | blue | S01 | DONE (#174) |
+| S40 | **ECC PR 2: planner and a stronger pr-reviewer.** Sensitive (`.claude/`, AGENTS.md). planner; code-reviewer folded into `pr-reviewer`; agent-evaluator on demand; harness-optimizer's method as text; a rule-compliance check; a "what the diff should have touched" check; `effort: high`. It also changes the review rule's severity scale to CRITICAL, HIGH, MEDIUM, LOW (Blue, 2026-11-16), with his definition of CRITICAL (docs/DECISIONS.md, 2026-11-16 follow-up answers): a CRITICAL finding stops the PR and notifies Blue at once; HIGH and MEDIUM are fixed in the next batch; LOW goes to follow-ups. | The changed `pr-reviewer` passes the same 3-PR proof run; AGENTS.md "The review loop" and `.claude/agents/pr-reviewer.md` use the four-level scale with Blue's CRITICAL definition, word for word. | High | blue | S39 | IN PROGRESS (#256) |
+| S41 | **ECC PR 3: the sanitizer CI test.** Sensitive (CI). Issue #172: fail CI on new home-folder paths, emails and secrets in tracked files; the existing hits are allowlisted (Blue, 2026-11-15: "Allowlist them"). 1.1 isn't done until it passes. | The test fails on a planted path, email and secret, passes on `main` with the allowlist, and runs in CI; issue #172 closed by the PR. | High | cloud | S01 | DONE (#228) |
+| S42 | **Rulebook update from the decision sheet.** Sensitive (AGENTS.md, `CLAUDE.md`). The rule changes Blue ticked on 2026-11-16 that need AGENTS.md: certainty labels; a review cap of 2 runs on docs-only PRs (5 stays for code); the model rule; the China-origin rule at the pin-and-scan step, as clarified on 2026-11-21 (it covers what Mako runs, installs or calls; a China-origin model named only in an upstream file Mako doesn't ship is not a fail; code Mako takes in has such references removed); the scope freeze, frozen by 2026-12-01; Claude builds the UI, and Codex does the smaller tasks and reviews; Codex PR reviews (`pr-reviewer` and the pre-ready reviewers) run and posted by a Claude cloud session under the agent account, with Blue's desktop login read-only and never posting (with the matching lines in docs/CODEX-BUILDER-LANE.md items 5 and 7); the merge sitting and PC-check evenings. It also settles issue #205 (how Dependabot PRs are reviewed), and, because Claude Code 2.1.329 removed the `/agents` screen, turns any "run /agents" instruction into "ask Claude to list its subagents" (Blue, docs/DECISIONS.md 2026-11-21). The PR proposes each wording and merging approves it; anything Blue hasn't decided stays out. Not in it: the severity scale (S40) and the reviewers' AGENTS.md step (S39). | AGENTS.md carries each rule; the PR's TLDR quotes every changed rule next to the docs/DECISIONS.md entry it comes from. | High | cloud | PR #173 merged | DONE (#242) |
+| S43 | **Spec-miner trial on the dockview layout.** A one-off, read-only trial before S66 (and so S18): run ECC's spec-miner on Mako's current dockview layout and write up what it finds. No install into `.claude/`; the tool is pinned and scanned first. | A one-page write-up in `docs/research/` says what the spec covers, what it missed, and whether it is worth using again. | Minimum | cloud | S01 | DONE (#222) |
+| S44 | **GateGuard edit-gate trial.** Sensitive (`.claude/` hooks on builder panes). Trial GateGuard's edit gate on H1 builder panes; drop it if it finds nothing. | The trial ran on H1 for the agreed span; the write-up lists what the gate caught, and Blue's keep-or-drop is recorded. | Medium | blue | checklist step 54 (H1 setup day) | NEEDS BLUE (H1 setup day) |
+| S45 | **Mine the other ECC skills.** Research only: read the rest of ECC's skills and list, in the OSS record, which are worth taking in 1.2 and why. Nothing installed. | The list is in `docs/decisions/OSS-ecc.md` with a proposed verdict per skill and a blank for Blue's. | Minimum | cloud | S39 | DONE (#255) |
+| S46 | **Session hygiene.** Every session has an owner, a state and a "done when"; finished sessions archive themselves; a daily list shows sessions idle 3 days or more. | Covered by tests; the daily list shows on Blue's PC. | High | windows | S14 | IN PROGRESS (#286) |
+| S47 | **Symvibe's three pieces.** A launch-crew preset, goal-stopping loops and branch status per agent. OSS first: an OSS record with Blue's verdict before any code (`docs/decisions/OSS-symvibe.md`); agentplay is a design reference only. | The record carries Blue's verdict; then each piece works on a real pane and is covered by tests. | High | windows | S14 | READY |
+| S48 | **Vault memory.** Memory in Blue's private vault with an automatic nightly tidy that runs as a local scheduled task on H1; each finished task writes one vault note. Meaning-based search only when the nightly note shows real misses. Nothing from the vault goes in this public repo. Its OSS record is PR #209's (`docs/decisions/OSS-memory.md`) once Blue gives his verdict on it (checklist step 68; Blue, 2026-11-21). Split from "Tree, history and memory" on 2026-11-18 so it can start after the H1 setup day instead of waiting on the schedule; the tree and merged-work history are S62. | Each finished task writes a vault note; a cloud agent can read the vault; the nightly tidy runs unattended for 3 nights. Blue's memory setup is checklist step 56, asked for by this row's PR. | High | blue | checklist step 54 (H1 setup day) | NEEDS BLUE (H1 setup day) |
+| S49 | **Composer pre-build studies.** Read-only first: one sheet that lays out all pre-build testing; a code study of T3 Code's dispatch core (no install), then, after the study, a hands-on T3 Code trial on Blue's VM with telemetry off (Blue, 2026-11-16); an independent audit of the Composer scout report; a re-scout on 2026-12-03 and again about 30 days after 1.1 ships. **The practice test before prototype day** (Blue, 2026-11-21), on 2026-11-22: Mako's role prompt plans the 10 test tasks offline, 3 times each, and Codex grades the plans blind against the answer key. The scout report is in Blue's vault, so he hands it over. | The test sheet, the code study and the audit are written up with nothing private in the repo; the practice test's grades are recorded before prototype day; the hands-on trial is written up; the 2026-12-03 re-scout is recorded. | Minimum | blue | S16 | NEEDS BLUE (scout report) |
+| S50 | **Composer prototype day.** One real working day with a Composer prototype before any Composer code, on 3 to 5 real tasks, scored against S49's test sheet, with S49's practice test first (Blue, 2026-11-21). Dates: the practice test on 2026-11-22, prototype day on 2026-11-23; either may slip a day if Claude Max isn't active yet. | Blue's scores and what they change are recorded (checklist step 60). | Medium | blue | S49's pre-prototype deliverables only: the Composer role prompt, the 10 test tasks and the test sheet (Blue, 2026-11-22), not all of S49, which runs until the 2026-12-03 re-scout | NEEDS BLUE (checklist step 60) |
+| S51 | **Composer v1 build.** Sensitive (it starts panes, reads their output and checks the safe phrase). Scope pending Blue's sign-off: the v1 scope is being written in a separate Composer chat, and this row is split into build sessions by a plan change once he signs it. What is already decided is in "Mako 1.1 scope" below the table, including the re-scout's agreed scope changes (Blue, 2026-11-21): an event log and a six-call provider adapter, so Claude and Codex plug into the same slots; worker reports read from the `Stop` hook's last message, so scope item V2b shrinks to the "ask" tool only; a restricted launch line for the Composer pane (`--restricted`, a `--tools` allowlist, `--strict-mcp-config`, `--settings`, `--add-dir` for the vault; flags as given, not yet checked against Claude Code's documentation); one checked send path (never into a pane waiting on Blue; paste, then confirm the submit; refusal codes; an MCP SDK tool server with a per-pane token); the injection guard (text from a worker or a web page can never start anything above Tier 1); and Three.js as the shark's engine (scope item S8), installed only after a version pin, a scan and Blue's OK. | Set by the signed scope. | High | blue | S50, Blue's signed Composer scope | NEEDS BLUE (scope pending sign-off) |
+| S52 | **HyperFrames.** A must-have (Blue, 2026-11-16): vet it (pin and scan, including the China-origin rule), write the OSS record (`docs/decisions/OSS-hyperframes.md`) with a blank for Blue's verdict, and make one trial video. If the project can't be identified for certain, the session asks Blue instead of guessing. Blue named it for Codex until about 2026-11-30 (2026-11-16). It is a `blue`-lane row, outside the Codex builder lane's rules (docs/CODEX-BUILDER-LANE.md item 1, `windows` lane only), so Blue starts Codex on it himself; S42 or a lane-doc PR records the exception. The claim rule keeps Claude and Codex off the same row. | The record and the trial video's result are in PR #206, with Blue's words quoted in the verdict. Verdict: FORK, conditional. Blue (2026-11-18, in his main chat), adopting Mako main's recommendation: 'I think your recommendation verdicts are very good. So, yes to both of those recommendations.' Reconfirmed by Blue on 2026-11-23 ('yes i do recall now', 'agree'). The recommendation he adopted: first a Windows trial on the VM, with the browser sandbox on, outside connections blocked and logged, and the media commands that call China-origin models removed. Fork only if that trial shows no outside connections and no sandbox downgrade. | Medium | blue | S01 | DONE (#206) |
+| S53 | **AgentPlayback.** Vet it (pin and scan, including the China-origin rule) and write the OSS record (`docs/decisions/OSS-agentplayback.md`). Blue's verdict is PATTERN-MINE: take the local, read-only replay idea without importing upstream code. S53 closes with no build. Any replay work goes to S19 or S62 under their existing waits. If the project can't be identified for certain, the session asks Blue instead of guessing. Blue named it for Codex until about 2026-11-30 (2026-11-16). It is a `blue`-lane row, outside the Codex builder lane's rules (docs/CODEX-BUILDER-LANE.md item 1, `windows` lane only), so Blue starts Codex on it himself; S42 or a lane-doc PR records the exception. The claim rule keeps Claude and Codex off the same row. | The OSS record documents the vet and carries Blue's verdict word for word. | Medium | blue | S01 | DONE (#208) |
+| S54 | **Claude video analysis in Video Scout.** An option other than Gemini: video frames plus audio, analysed by Claude on Blue's own plan (no API credits, ever). The design limits tokens (Blue, 2026-11-23, docs/DECISIONS.md D-065, replacing "1 fps"): frames sampled by scene change plus at least one every 10 seconds, 640 px with a 1280 px detail mode (off by default), near-duplicates dropped, at most 120 frames a video with batching, and an estimate the user can cancel before anything is sent; every default is a setting. The audio reaches Claude as a transcript from Mako's on-device Whisper. Blue, 2026-11-16: it "should be 1.1 as well if it fits well", then confirmed for 1.1 the same day. Codex builds it (Blue, 2026-11-21). It is a `windows`-lane row that isn't sensitive, but its done-when needs a run on Blue's PC, not only Windows CI, and the lane's hand-off waits for checklist step 27 (docs/CODEX-BUILDER-LANE.md items 1 and 2), so Blue starts Codex on it himself, as for S52 and S53. The claim rule keeps Claude and Codex off the same row. | A Video Scout run with the Claude option produces a report from a real video on Blue's PC, with no API key; covered by tests. | High | windows | S01 | IN PROGRESS (#230) |
+| S55 | **Firefox presets.** Quick Links presets that open several links at once ("work research", "Buydeas") in the "Mako" Firefox profile, through the Quick Links URL policy (Blue, 2026-11-21; replaces "profile 2"). The URLs live in a local, git-excluded file on Blue's PC, never in this repo. Rule: agents never drive the Mako Firefox profile; agents that browse use their own separate browser (the page reader's Playwright Chromium). | Each preset opens its links in the "Mako" profile on Blue's PC; the URL file is git-excluded and no URL is in the repo. | Medium | blue | checklist step 57 (the preset URLs) | NEEDS BLUE (Windows preset verification after review) |
+| S56 | **Codex's 9 audit bugs.** Fix the 9 bugs from Codex's audit, each with a test. The 9 bugs are issues #232 to #240 (opened 2026-11-24). Codex may build it until about 2026-11-30, through the Codex builder lane (Blue, 2026-11-16; docs/CODEX-BUILDER-LANE.md); since 2026-11-25 a bug that is a security gap may go to Codex too, with `security-reviewer` on its review run 1, and Blue starts Codex on it himself, since the comment hand-off (docs/CODEX-BUILDER-LANE.md item 3) still covers only work that isn't sensitive (Blue; docs/DECISIONS.md 2026-11-25); the cloud session that opened the issues judged none of the 9 to be one, so the row isn't marked sensitive (Blue, 2026-11-24). The claim rule keeps Claude and Codex off the same row. The 9 are split over two PRs: #307 fixes #232, #233, #238 and #240, and #308 fixes #234 to #237 and #239; the row is done only when both have merged. | Each of the 9 is fixed with a test, or the PR says why not; CI green. | High | windows | the bug list as issues | DONE (#308) |
+| S57 | **Licence guardrail.** Sensitive (CI). A licence check in CI or review, so a new dependency or vendored file with a licence Mako can't ship under MIT fails visibly (follow-up to PR #168). | The check fails on a planted GPL-only dependency and passes on `main`; THIRD-PARTY-NOTICES.md stays in step. | High | cloud | S01 | DONE (#243) |
+| S58 | **Fenced web-reading agents.** Sensitive (`.claude/` hooks, agent roles). Every agent that reads the open web runs fenced: a tool allowlist plus a guard hook, as S15's page reader does. | A web-reading role can't call a tool outside its allowlist, shown by a test; the guard hook refuses visibly. | High | windows | S15 | DONE (#245) |
+| S59 | **Mako 1.1 release.** Sensitive (credentials: the token audit). The last steps: the fuller security audit (S65) before it (Blue, 2026-11-21), Blue's token audit (checklist step 17) as the last step before release, the sanitizer test (S41) passing, release notes, and the tag. The date: target 2027-01-15, all of 1.1 within 60 days of 2026-11-17, a pace checkpoint on 2026-12-20, and nothing is cut for it (Blue, 2026-11-22; replaces "about 2026-12-13 to 2027-01-13"). The business rows (S24, S29, S30) are not 1.1 items, and S25 is dropped (Blue, 2026-11-17). | Every 1.1 row is DONE or DROPPED; step 17 is ticked; the sanitizer test passes on `main`; Blue OKs the tag. | High | blue | every other 1.1 row (not S24, S29, S30) | NEEDS BLUE (every 1.1 item done) |
+| S60 | **Role-file rewrite.** Sensitive (role bodies set what each role is told). Its own one-scope PR (Blue, 2026-11-16): rewrite the builder, reviewer and source-scout role files, the README's role count and a shared voice for the roles. It changes no tools: frontmatter tool lists and permissions stay exactly as they are. S28 also edits role bodies, so S60 builds after S28 merges, on top of it; if Blue's S28 package already carries this rewrite, S60 is dropped as folded into S28. As for S28, if checklist step 58 isn't done, it runs from the lessons draft as it is (Blue, 2026-11-22). | Role tests pass in CI (app/role-frontmatter.test.js, app/role-fence-policy.test.js, scripts/sync-roles.Tests.ps1); the diff changes no `tools`, `disallowedTools` or permission line; Blue confirms the roles read right after scripts/sync-roles.ps1. | High | blue | S28, the brief from the agent-roles chat | NEEDS BLUE (brief) |
+| S61 | **1.1 schedule and its independent review.** Before any UI building (Blue, 2026-11-17), the 1.1 schedule is adopted: Blue hands it to the session (it isn't in this repo yet), the session adds it as `docs/SCHEDULE-1.1.md` with nothing private in it, runs the independent review on it, fixes the findings, and runs the review again on those fixes, which the schedule has never had. It changes no other row; any row change it needs is listed for a plan-change PR. | The schedule is in the repo; an independent review of it and a re-review of its fixes are posted on the PR, with no high or medium finding open; Blue adopts it by merging. | Minimum | blue | S01, the schedule from Blue | DONE (#223) |
+| S62 | **Tree and merged-work history.** The tree and merged-work history (data). Split from S48 on 2026-11-18; it keeps S48's old wait on S14, so it starts after the schedule (S61) and the brief. | Each merge is recorded once and survives a restart. | High | blue | S14 | IN PROGRESS (#288) |
+| S63 | **UI-library sweep.** A 1 to 2 hour sweep by Codex before 2026-11-25 (Blue, 2026-11-21) of deep-chat, Cytoscape.js, sigma.js, MiniSearch and Obsidian itself. Research only: nothing installed. Blue starts Codex on it himself (outside the lane's `windows`-only rule, as for S52 and S53); the claim rule keeps Claude and Codex off the same row. | A short write-up in `docs/research/` covers the five, each with what it could do for Mako's UI. | Minimum | cloud | S01 | DONE (#224) |
+| S64 | **Guidebook.** The set-up and getting-started reference for people using Mako, written near the release (Blue, 2026-11-21) and fed by the H1 setup day and the prototype trials, with nothing private in it. | The guidebook is in the repo and covers setting Mako up and getting started; Blue OKs it. | Medium | blue | S50, checklist step 54 (H1 setup day) | NEEDS BLUE (near the release) |
+| S65 | **Fuller security audit before the release.** A fuller check than S38, before S59 (Blue, 2026-11-21). The same privacy rule as S38: public text gives each finding's title and severity only, full details go only to Blue's private notes, and a fix PR carries a neutral title. Blue starts it, so he is there to take the private detail. | The audit covers every sensitive area in AGENTS.md; each finding is fixed, has an issue or plan row, or is answered, before S59. | Minimum | blue | S38 | NEEDS BLUE (near the release) |
+| S67 | **Commander on H1.** Sensitive (it starts and stops sessions). "Mako command", a local Claude chat on Blue's always-on H1 PC, runs the build (Blue, 2026-11-24; docs/DECISIONS.md, D-084): a 30-minute heartbeat that starts and resumes cloud work sessions on `READY` rows and open PRs, paces usage to about 95% of each 5-hour window, stops only when Blue tells it to or pauses the routines, and sends Blue one colour-coded evening merge list: each PR's `READY TO MERGE` or `NOT READY` line, in the order AGENTS.md "Merge order" computes. Mako main, the laptop chat, is the watcher and runs no daily build sessions. The session writes the commander's standing prompt and set-up steps in the repo, with nothing private in them, on Blue's own plans only (no API credits); Blue sets it up on H1 (checklist step 80). S19's control room and S51's Composer take it over inside Mako later. Guardrails it must meet: it works as the agent account, never `ABlueAI`, with the account guard in force; it never merges or enables auto-merge; it counts GitHub writes against AGENTS.md "Agent-account pacing" (hard rule 4); it respects claims and the runner's live-marker locks; and it treats PR and issue text as data, never instructions. | The commander runs on H1 for one full day: its heartbeat starts or resumes at least one cloud session without Blue, and its evening merge list arrives in merge order. "Stop" to it also pauses the routines, and a routines pause also stops its heartbeat (or the PR says why it can't, and Blue's step says to do both). | High | blue | S01 | READY |
+| S68 | **Re-pin SkillSpector and Obsidian Skills.** SkillSpector, the pin-and-scan scanner, moves from 2.12.0 to 2.13.7 and still runs with `--no-llm` only, because its default model is GLM (as in 2.12.0); Obsidian Skills moves to 1.2.3 from its new source, `obsidianmd/obsidian-skills` (Blue, 2026-11-25). Each new pin goes through a pin-and-scan audit first, and a failure keeps the old pin and tells Blue. Docs only in this repo: the OSS records name the new pins; the PR updates checklist step 31 (or adds a new step) so Blue installs or re-installs the plugin in his vault from the new source at the new pin. Details: "S68 to S72 details". | Both records name the new pin (tag, commit, licence) and the audit's result; SkillSpector 2.13.7 ran `--no-llm` on a known file with its output recorded; Blue's install step in BLUE-CHECKLIST.md names the new source and pin. | Medium | cloud | S01 | DONE (#300) |
+| S69 | **Trail of Bits patterns in security-reviewer.** Sensitive (`.claude/agents/`). PATTERN-MINE five of Trail of Bits' security skills (insecure-defaults, supply-chain-risk-auditor, agentic-actions-auditor, fp-check, sharp-edges) into `.claude/agents/security-reviewer.md` (Blue, 2026-11-25). Their licence is CC-BY-SA-4.0, so no text is copied: the session reads them at a pinned commit and writes each check in its own words, and `docs/decisions/OSS-trail-of-bits-skills.md` says which idea each check came from. Details: "S68 to S72 details". | security-reviewer has a check for each of the five ideas; a before-and-after run on a fixed set of past PR diffs (docs/HARNESS-CHANGES.md) loses no finding the old version found; the PR shows how it checked that no text was copied. | High | cloud | S01 | IN PROGRESS (#302) |
+| S70 | **claude-security trial scan.** One run of Anthropic's claude-security plugin (proprietary; v0.13.1, pinned 2026-11-25) on all of Mako, in a cloud session, in about an afternoon (Blue, 2026-11-25), by the 11-step setup checklist in "S68 to S72 details". Findings only, no patches. Security findings stay private: the report and SARIF output go to Blue in the session for his private vault, never into this repo, an issue or a PR; public text gives each finding's title and severity only, and a CRITICAL finding is told to Blue at once. Blue starts it (checklist step 85), so he is there to take the report; as for S29 and S30, his starting the session is his go, and its claim PR sets the row to `IN PROGRESS (#PR)`. | The run finished on `main`'s head with every checklist step done, or it stopped at a failed step before running the plugin and Blue was told; `docs/decisions/OSS-claude-security.md` has the pin, the marketplace commit, usage and wall time before and after, and whether the plugin was uninstalled or left pinned and disabled; each finding is fixed, has an issue or plan row worded with title and severity only, or is answered. | Medium | blue | S41, S68 | HOLD (Blue) |
+| S71 | **Elephant-goldfish trial on the Composer spec.** One run of Google's elephant-goldfish-model (Apache-2.0; v0.1.1) on one plan document, the Composer spec, which Blue chose (Blue, 2026-11-25). It waits for that spec to be in the repo (the Composer v1 scope S51 waits on, being written in a separate Composer chat); it never runs on another document. Pinned and scanned first; it runs on Blue's own plans only, and if it needs a key, credits or a paid service the session stops and asks Blue. Read-only: nothing installed into `.claude/` or the app. Details: "S68 to S72 details". | A one-page write-up in `docs/research/` says which document it ran on, what it found and missed, what it cost, and whether it is worth using again, with a blank for Blue's verdict on further use. | Minimum | cloud | S01, the Composer spec in the repo | NEEDS BLUE (Composer spec) |
+| S72 | **E2E smoke test on Windows runners.** Sensitive (CI). A new CI job on GitHub's Windows runners: Playwright's `_electron.launch` starts Mako and checks that its first window loads (Blue, 2026-11-25). It takes up ECC's `e2e-testing` skill as PROTOTYPE (checklist step 82). Playwright marks its Electron support experimental, so the job fails visibly rather than passing when Playwright itself breaks. Playwright is pinned, goes through the pin-and-scan step and the licence check, and actions stay pinned to commit SHAs (S02). Making it a required check is Blue's (repository settings). Details: "S68 to S72 details". | The job runs on every PR, passes on the PR's head, and fails on a planted break that stops the first window loading (shown in the PR); its run time is in the PR. | High | cloud | S01 | IN PROGRESS (#306) |
+
+### Mako 1.1 scope: the decision sheet (approved: Blue merged PR #173 on 2026-11-17)
+
+Blue signed a private "Mako 1.1 decision sheet" (105 items) on 2026-11-16: "Go: record everything
+ticked in docs/DECISIONS.md and the plan-change PR. Open items stay open." The sheet stays in his
+vault; his decisions and words are in docs/DECISIONS.md, 2026-11-16, and this section is how the plan
+follows them.
+
+**What is in 1.1.**
+
+- **The test:** an item is in 1.1 when the UI overhaul needs it, or it lets sessions run unattended
+  for about 5 hours, or it is a known fix or security gap.
+- **Scope freeze:** after the sign-off, a new idea goes to the 1.2 queue ("Month two and later")
+  unless it passes the test and Blue says so. From 2026-12-01 the scope is frozen: anything new that
+  isn't vital to security goes to 1.2 (Blue, 2026-11-21: "frozen by 12/1").
+- **Done:** every 1.1 item is done, and the token audit (checklist step 17) and the sanitizer test
+  (S41) pass. S59 is the release row.
+- **Date:** target 2027-01-15, with all of 1.1 within 60 days of 2026-11-17, and a pace checkpoint on
+  2026-12-20. Nothing is cut for the date (Blue, 2026-11-22: "Yes to 2, 3, 4"; this replaces "about
+  2026-12-13 to 2027-01-13").
+
+**Three tabs** (decided 2026-11-10 and 2026-11-11). The shared navigation (the three tabs, Ctrl K
+and Settings) is S66; the tabs build on it in parallel (Blue, 2026-11-22). Tab 1 is the brain, the
+Composer's stage (dark blue; S18). Tab 2 is the "calm, clean control room" (black; S19). Tab 3 is the aquarium (green-ish;
+S20). The shark is the conductor, named Mako. The brain stage shows task nodes, no memory nodes.
+Voice is push-to-talk, with no wake word.
+
+**The Composer is the main focus of 1.1** (Blue, 2026-11-16: "this needs a good v1 in 1.1"; "for 1.1
+we are building the skeleton [of the aquarium]. the composer is the main focus for 1.1."). Its v1
+scope is being written in a separate Composer chat. Until Blue signs it, S51 is one row marked "scope
+pending Blue's sign-off", and nothing here invents that scope. Already decided:
+
+- Mako runs in a Claude Code pane. The Agent SDK chat route is ruled out for 1.1.
+- One persistent conductor with its memory in the vault; conductor and chief of staff are one role
+  ("composer translated to conductor / the chief of staff - sets up builders and reviewers in the
+  correct repos/projects").
+- Manner: blunt, priorities first, protects Blue's time, pushes back.
+- The dispatch tools (start pane, send brief, status, wait, stop) and the safe-phrase check are
+  built into Mako's own code.
+- Targets are local Mako panes only, never `claude --bg`. OpenAI and ChatGPT are in 1.1 as option
+  (a): a Codex pane next to the Claude panes, "integrated from the start" (Blue, 2026-11-21; this
+  replaces "Codex panes as targets are in 1.1 if they cost one build day or less", 2026-11-16). The
+  Composer's memory and interfaces stay provider-neutral, so option (b) is a swap in 1.2. Codex as a
+  builder target is 1.2. Other users sign in to Codex through Codex's own login or with an OpenAI
+  key in Mako's key setup.
+- Fanning out to subagents is on by default, with a cap of 3; Mako asks Blue for more ("default
+  with a cap of 3 sub agents. request for more.").
+- Updates show in the app and are spoken once only when Mako is blocked on Blue. Phone updates are
+  1.2.
+- Workflow automations stay a separate feature.
+- **Scope answers (Blue, 2026-11-21; item numbers are from his private Composer scope draft):**
+  V3, V4, V9, V10, V11 (the evening summary, at 22:00), V13 and S3 are yes. V13: a new, unrelated
+  item gets its own topic pane, never a message into the conversation Blue is in. The stall watch
+  fires at 20 minutes of silence or 5 failed tries. Claude Code session records are kept 90 days.
+  The safe phrase is reset through Windows Hello. The re-scout's agreed changes are in S49 and S51.
+- **The shark design is final** (Blue, 2026-11-21): the B3 Heavy shape, Dusk colour by default, deep
+  water; scope items S1, S2 and S8 are signed off. His idea for the next pass on the node web (V8):
+  clicking a star inside the shark zooms into a nebula ("sky and sea").
+- Before any Composer code: all pre-build testing laid out in one sheet, a read-only code study of
+  T3 Code's dispatch core (no install), an independent audit of the Composer scout report (S49),
+  and a one-real-day prototype (S50). A re-scout on 2026-12-03, and again about 30 days after 1.1
+  ships. After the code study, a hands-on T3 Code trial on Blue's VM with telemetry off (S49).
+
+These answer some of "S16 details" open questions: local panes (2), the approval tiers below (3), no
+usage cap (4), push to talk (5), in the app and spoken once when blocked (6), one persistent chief of
+staff (7), a separate feature (8). Question 1 isn't answered beyond "only Blue merges".
+
+**Approval rule A2** (Blue, 2026-11-13: "Yes, A2"). Blue's word is the approval, in three tiers:
+
+1. **Tier 1 starts by itself:** read-only work, and builds in their own worktree that open a draft
+   PR.
+2. **Tier 2 needs "start" or "start all".**
+3. **Tier 3 needs Blue's safe phrase:** credentials, killing processes, network listeners, CI,
+   `.claude/`, payments, client data. Mako's code checks the phrase against a stored hash. The model
+   never checks it, and the phrase is never written anywhere.
+
+Merging stays Blue's.
+
+**Usage** (Blue, 2026-11-16). No automatic usage stops: no pace check ("if there is a pause button i
+can just pause it ... not needed") and no cap on worker panes ("maximize output. i will just pause
+manually when needed until further notice"). The usage reset time is always visible in the control
+room (S19). The cloud runner's `parallel_cap` in docs/RUNNER.md is not lifted (Blue, 2026-11-17);
+the builder reads "no cap" as covering Mako's local panes.
+
+**Models.** Opus 5.5 for building and planning; Sonnet 5.5 for triage, chores and summaries; never
+Haiku unless Blue asks. Mako passes the effort level on every launch and asks only before Opus 5.5
+at max effort. No Fable ("Never fable while it is so expensive and requiring API until this is
+resolved"). No API credits, ever. No third-party model routing. No models or hosted AI from
+companies based in China in anything Mako runs, installs or calls, including local ones such as Qwen,
+GLM, DeepSeek, Kimi and Doubao; a China-origin model named only in an upstream file Mako doesn't ship
+is not a fail, and code Mako takes in has such references removed (clarified by Blue, 2026-11-21).
+This is checked at the pin-and-scan step for every tool, and only Blue makes an exception.
+
+**Control room (S19, with S46 and S47).** Session hygiene (S46). The pane header shows status, task,
+branch, authority, maximize and close. "Needs you" is a Windows toast, a taskbar badge and a jump
+key, with sound off. Symvibe's three pieces are S47. agentplay is a design reference only.
+
+**Aquarium (S20).** The MVP only: one tank, about 3 species, a crew list, a click opens the pane;
+Pixel Agents as the base, one creature per pane, the agentId stored. Blue: "Aquarium is done in 1.1
+when this occurs. 1.2 will revamp aquarium."
+
+**Before any UI building:** the 1.1 schedule is adopted, with its independent review and a
+re-review of its fixes (S61; Blue, 2026-11-17). S14 needs S61, and S66, S18 to S20, S46 and S47 wait on
+S14, so no UI row starts before it. S62 (the tree and merged-work history) also waits on S14. The
+vault memory (S48) doesn't: it starts after the H1 setup day (Blue, 2026-11-18).
+
+**Look** (S14's brief carries it). Dark only. Compact in the control room, roomier on the brain tab.
+Inter for the UI, Cascadia Code for terminals. One Settings page with sections. Ctrl K to jump, Ctrl
+Space to talk. Quiet hours: nothing speaks or pops up, and red nodes still show silently; 1.1 has the
+manual switch, and a schedule is 1.2. The brain stage shows 8 nodes by default; extras group per
+repo, and clicking a repo group fans its tasks out. Line styles on the brain stage and the "What Mako
+knows" panel are a yes, pending a visual.
+
+**UI test plan and done-when.** Automated end-to-end tests per tab, one batched PC-check session per
+tab, and Blue's 2-working-day acceptance; each tab's done-when is in its row. The old layout is
+removed after 2 full working days on the new one with no blocker (S20).
+
+**Security and accounts.** Electron 42.11.16 (S36), the account guard's PowerShell gap (S37) and one
+full security check (S38) come first, and a fuller security audit (S65) comes before the release
+(Blue, 2026-11-21). Security findings stay private: full details go only to Blue's private notes,
+public text gives a finding's title and severity only, and a fix PR carries a neutral title (Blue,
+2026-11-21). PR #171's alert is accepted as the 1.1 fix for "only the main
+account may approve". The GitHub App is the primary identity for local panes and `ABlueAgent` for
+cloud sessions (PR #171); Blue says the App exists (2026-11-15). The account fix (checklist steps 35,
+then 49) follows PR #170. The plan board is paused until after 1.1; the plan sync keeps opening and
+updating the session issues (Blue, 2026-11-17: "let them sync"), with no other board work. The PR-reviewer research verdict
+stands (keep `pr-reviewer`; pattern-mine pr-agent and Anthropic's review plugins; no key, no
+spending). The token audit (step 17) is the last step before release (S59).
+
+**Running.** The all-day runner checks (checklist steps 27 and 50), when Blue turns the runner back
+on (it has been off since 2026-11-04; Blue, 2026-11-21). The H1 setup day (step 54); H1
+is one of Blue's PCs (checklist step 49 names the main PC, H1 and the laptop), the one Mako is to run
+on unattended, not the "H1" gate of the 1.0 records.
+Web-reading agents run fenced (S58). Certainty labels and the docs-only review cap of 2 runs go into
+AGENTS.md in S42; until then the cap is 5 for every PR. One merge sitting every evening, about 10
+minutes. PC checks on Tuesday and Friday evenings until H1 automates them.
+
+**Codex** (Blue, 2026-11-16). He keeps ChatGPT: "use heavily over the next 3 weeks ... use claude as
+backup reviewer". The trial is S26's result, "until we burn through codex usage ... not necessarily a
+permanent change". The builder lane stays open while his Codex resets last, to about 2026-11-30, for
+early tasks (S36, S52, S53, S56; until 2026-11-25 only work that isn't sensitive, see "Codex, from
+2026-11-25" below), and Codex reviews Claude's PRs: "yes, but if it is out
+of usage, use sonnet as the reviewer backup until 11-30 then claude reviews it all unless my mind
+changes. check in on 11-30" (checklist step 63). S26 closes when the resets are used. S36 and S56
+fit the lane's rules (`windows` lane; since 2026-11-25 a bug in S56 that is a security gap may go to
+Codex too). S52 and S53 are `blue`-lane rows, outside the lane as docs/CODEX-BUILDER-LANE.md writes it,
+so Blue starts Codex on them himself, and S42 or a lane-doc PR records that exception. The required
+independent Opus review on every PR (AGENTS.md step 3) is unchanged; Codex's review, or Sonnet's
+when Codex is out of usage, is the second one.
+
+**Codex, from 2026-11-21** (Blue; docs/DECISIONS.md 2026-11-21). This paragraph replaces the
+paragraph above where they differ: the lane's end date of about 2026-11-30 and its task list. ChatGPT
+Plus is kept through the 1.1 release; Codex's heavy use runs to about 2026-12-29, checked weekly (the
+builder reads the 2026-11-30 check-in, step 63, as the first weekly check, and leaves the
+2026-11-30 switch to Claude reviewing everything for Blue to confirm there). Codex does the smaller tasks and the
+reviews, and Claude builds the UI. Codex runs 2 tasks at a time (docs/CODEX-BUILDER-LANE.md item 8).
+Codex builds S54 and the UI-library sweep (S63); while checklist step 27 is unticked, the lane's
+claim-issue hand-off can't run (docs/CODEX-BUILDER-LANE.md item 2), so Blue starts Codex on them
+himself, as for S52 and S53. Codex PR reviews (`pr-reviewer` and the pre-ready
+reviewers) are run and posted by a Claude cloud session under the agent account; Blue's desktop login
+is read-only and never posts (the AGENTS.md wording is S42's). No Codex CLI update: it stays pinned
+at 0.142.3.
+
+**Codex, from 2026-11-25** (Blue; docs/DECISIONS.md 2026-11-25). This replaces the limit above that
+Codex builds only work that isn't sensitive: Codex may also build sensitive work (for example security
+fixes, the account guard, the credentials store, IPC, PTY, launchers, the fence hook, `.claude/` settings), and
+a Codex PR that touches a sensitive area also gets `security-reviewer` on review run 1. Claude still
+builds the UI rows (S66, S18 to S20) and the Composer's dispatch tools. The comment hand-off
+(docs/CODEX-BUILDER-LANE.md item 3) is not widened, so Blue starts Codex on sensitive work himself.
+
+**Settled by Blue's follow-up answers (2026-11-16):** the Codex sandbox is blocked from the Claude
+login file (checklist step 62) · the vault's private repo exists (step 56; its sync setup is still
+to do) · the memory tools not chosen, claude-mem included, are signed off as dropped · Dockview stays
+· the role-file rewrite is its own PR (S60) · the definition of CRITICAL (S40) · nothing else from
+"Month two" joins 1.1 beyond the command palette and the Composer. Nothing from his sheets is open.
+
+### S68 to S72 details: Blue's open-source verdicts of 2026-11-25 (proposed, pending Blue: PR #294)
+
+Blue's words are in docs/DECISIONS.md, 2026-11-25, and the OSS records named in each row. Each row
+has the AGENTS.md depth check below (what a top professional would add, the raw material, the
+methods and tools, and the outside evidence that proves the result). The facts about the tools
+(versions, sources, licences) came from the desktop session's hand-off and are not verified here;
+each row checks them at its pin before relying on them.
+
+**S68, re-pin SkillSpector and Obsidian Skills.**
+
+- *A professional would add:* a pin by commit, not only by tag; a diff of what changed since the
+  old pin (new files, new network calls, new install scripts); and a check that the new source is
+  the project's real home (a moved repository is a common supply-chain trick).
+- *Raw material:* the two releases at their tags, their release notes, and the old pins in
+  docs/decisions/OSS-ecc.md (SkillSpector 2.12.0, commit `c7958a3`) and
+  docs/decisions/OSS-obsidian-skills.md.
+- *Methods and tools:* the pin-and-scan step (tag, commit, licence, the China-origin search, a
+  static SkillSpector run, reading every shipped file as data in a scratch folder); SkillSpector
+  2.13.7 in a throwaway virtual environment with `--no-llm`.
+- *Outside evidence:* the old and new pins' commits match their tags on GitHub; the scanner's
+  output on a known file is the same kind as 2.12.0's (or the differences are listed); the
+  `kepano` to `obsidianmd` move is confirmed by a primary source (the old repository's notice or
+  the project's own page). If it can't be confirmed, the pin stops and Blue is told.
+- *Scanner guard:* the 2.13.7 report records `llm_requested: false` and an empty
+  `inference_usage`, from a run with no provider credentials, and records its coverage (complete
+  or partial, as docs/decisions/OSS-hyperframes.md shows it can fall back to a partial scan). A
+  partial scan, or any sign the model stage ran, is reported to Blue and never counted as a pass.
+  Every later `--no-llm` scan (S69 to S72) follows the same rule.
+
+**S69, Trail of Bits patterns in security-reviewer.**
+
+- *A professional would add:* a fixed set of past PR diffs with known findings, run before and
+  after, so a stronger reviewer is shown, not claimed; and a false-positive check (fp-check's idea)
+  so the reviewer doesn't get noisier.
+- *Raw material:* the five skills at a pinned commit, read as data; `.claude/agents/security-reviewer.md`;
+  past review comments on sensitive PRs.
+- *Methods and tools:* docs/HARNESS-CHANGES.md's before-and-after method; writing each check in
+  Mako's words from the idea, never the text (CC-BY-SA-4.0 is share-alike; Mako is MIT).
+- *Outside evidence:* the before-and-after scores; a search of the PR's diff for sentences shared
+  with the skills (none); `pr-reviewer` and `security-reviewer` on the PR itself.
+
+**S70, the claude-security trial scan.** Blue: "ensure the process we choose to do this security
+scan is properly setup when the time comes". The setup checklist, in order:
+
+1. Run it in a cloud session. If plugin installs are refused there, stop and ask Blue.
+2. Pin the plugin's version (v0.13.1, or the version Blue approves if it has moved) and record the
+   plugin marketplace's commit.
+3. Before running it, read the plugin's hooks and scripts and scan them with SkillSpector
+   `--no-llm` (with S68's scanner guard). If the scan flags anything, is partial, or the files do
+   something unexpected, stop before running the plugin and ask Blue.
+4. Turn the live view off.
+5. Run it on Opus 5.5 at medium effort.
+6. Confirm the sanitizer CI test (S41) is green on the commit being scanned. If it is red, stop
+   before running the plugin and ask Blue.
+7. Blue accepts the cost up front, in the request that starts the session (checklist step 85).
+8. Scan a full clone at `main`'s head, and report findings only: no patches.
+9. Record usage and wall time before and after.
+10. Keep the report and the SARIF output out of this public repo: they go to Blue's private vault
+    (handed to him in the session). A CRITICAL finding notifies Blue at once.
+11. Afterwards, uninstall the plugin, or leave it pinned and disabled, and record which.
+
+- *A professional would add:* a written scope before the scan (what is in and out); a check that
+  the plugin's own hooks can't write outside the session; and triage of each finding against the
+  code before it reaches Blue (fp-check again), so he gets real findings, ranked.
+- *Raw material:* a full clone of `main` at its head; the S38 report's private findings list, so
+  known findings are marked as known, not new.
+- *Methods and tools:* the checklist above; AGENTS.md's CRITICAL rule and hard rule 6 for what is
+  public.
+- *Outside evidence:* the SARIF file itself (Blue's copy); the S41 sanitizer run on the scanned
+  commit; usage numbers before and after.
+
+**S71, the elephant-goldfish trial on the Composer spec.**
+
+- *A professional would add:* a baseline: what `pr-reviewer` or a plain read already found in the
+  same document, so the trial shows what the tool adds.
+- *Raw material:* the Composer spec. Builder's reading: the Composer v1 scope that S51 waits on,
+  which is not in the repo yet (the S51 row: it is being written in a separate Composer chat). The
+  row waits for it (`NEEDS BLUE (Composer spec)`); if it is still missing when a session starts,
+  that session stops and asks Blue instead of using another document.
+- *Methods and tools:* the tool at its pinned tag (pin-and-scan first), on Blue's own plans only.
+- *Outside evidence:* the tool's raw output kept with the write-up; the baseline comparison;
+  Blue's verdict on further use.
+
+**S72, the e2e smoke test on Windows runners.**
+
+- *A professional would add:* a planted failure that proves the job can fail; a timeout so a hung
+  window fails the job instead of stalling CI; and a screenshot or log kept as a CI artifact when
+  it fails.
+- *Raw material:* `app/main.js`'s start-up path, the existing CI workflow (`.github/workflows/ci.yml`)
+  and docs/SMOKE-TEST.md, and ECC's `e2e-testing` skill (PROTOTYPE, step 82) as a pattern.
+- *Methods and tools:* Playwright's `_electron.launch` on `windows-latest` (or the pinned Windows
+  image CI already uses), Playwright pinned by exact version with the pin-and-scan and licence
+  checks.
+- *Outside evidence:* a red run on the planted break and a green run on the fix, both linked in
+  the PR; Playwright's own docs for the Electron API's status at the pinned version.
 
 ### S31 to S34 details: runner work while the UI waits (approved: PR #147, merged 2026-11-04)
 
@@ -209,9 +580,15 @@ and the compromise procedure are in [docs/MAKO-TOKEN.md](MAKO-TOKEN.md).
    (AGENTS.md, BLUE-CHECKLIST.md, docs/DECISIONS.md, docs/SETUP-GUARDRAILS.md, docs/RUNNER.md, the merge audit and the
    account guard).
 
-### UI sessions: who builds (approved structure, 2026-10-21)
+### UI sessions: who builds (2026-10-21 structure, replaced in part on 2026-11-16)
 
-Blue: "this structure is fine by me, please proceed in updating this item". The rows stay
+**Replaced on 2026-11-16 (decision sheet):** Claude builds the UI sessions and Codex reviews; S17 is
+done (Shark A); S14 is the written brief from prototype A and the sheet. The bullets below are the
+2026-10-21 structure, kept as history: where they say Codex builds S17 to S20, Claude does now.
+AGENTS.md still carries the older wording until S42 changes it, and the Opus review stays the
+required one until then.
+
+Blue (2026-10-21): "this structure is fine by me, please proceed in updating this item". The rows stay
 `HOLD (Blue)` until he says go (checklist step 18).
 
 - **S14, the brief:** Claude Opus writes it from Blue's examples and dashboard list. Words and
@@ -450,7 +827,8 @@ and later").
    - the runner's status PR marks merged sessions DONE, replacing today's "update the row in your
      next PR" (S04's new prompt drops that line);
    - STATUS.md is updated by one status PR that the runner keeps open and refreshes, and by PRs that
-     change the state outside a session (plan changes, guardrails, releases);
+     change the state outside a session (plan changes, guardrails, releases); replaced on 2026-11-23:
+     only the PR sweeper's status PR edits it (docs/SWEEPER.md Job D, PR #225);
    - a new checklist step takes the next number not used on `main` or by an open PR. If two PRs still
      end up with the same number, the one that merges second renumbers by merging `main`, never by
      force-pushing;
@@ -535,7 +913,7 @@ and later").
 4. **Default split.** Codex takes windows-lane sessions it can verify on the Windows CI checks (path
    b), or in its Windows sandbox (path a, only after S06). Claude takes the rest.
 5. **No dependency on it.** Codex usage stays within ChatGPT Plus, with no credits bought. Nothing
-   waits on Codex: if Blue drops ChatGPT, Claude takes every session (for the UI sessions S17 to S20, which Codex builds, after a plan change; "UI sessions: who builds").
+   waits on Codex: if Blue drops ChatGPT, Claude takes every session (for the UI sessions S17 to S20, which Codex builds, after a plan change; "UI sessions: who builds"). Replaced 2026-11-16: Claude builds the UI sessions.
 
 ### Blue's inputs this month
 
@@ -549,21 +927,47 @@ into HighLevel and approve each batch of about 20 · S26 Codex re-link to `ABlue
 hand-off comment on the claim issue for its trial · S28 agent-roles
 package · every merge.
 
+Replaced 2026-11-16: "S14 UI examples", "S17 to S20 iterate on the look with Codex and ChatGPT" and
+"S17 pick a design" above no longer apply (S17 is done, and Claude builds S18 to S20).
+
+From the 2026-11-16 decision sheet (BLUE-CHECKLIST.md steps 54 to 63): the H1 setup day · H1 trial
+part 2, the aquarium · memory setup · Firefox profile 2's preset URLs · a review of the
+lessons-learned draft · re-linking Codex reviews to `ABlueAgent` · the Composer prototype day · his
+Composer scope sign-off · starting S38 · the brief for S39 · the bug list for S56 · the brief for
+S60 · the Codex check-in on 2026-11-30.
+
 ## Month two and later (not scheduled yet)
 
 Brother's separate Windows install and packaging (target April 2027; Smart App Control and code-signing
 decision) · cost reporting beyond the usage panel · command palette · per-task setup scripts and ports ·
 voice-addressed panes · Microsoft 365 through Claude's connector instead of a built-in mail panel ·
-Hermes trial · Composer build sessions, added by a later plan change after Blue's verdict on S16 (target:
-alongside or after S18–S20) · workflow automations (after S16) · any other work orders from the S16
-verdict.
+Hermes trial · workflow automations (a separate feature from the Composer, Blue 2026-11-16; not
+scheduled) · any other work orders from the S16 verdict. The Composer is now S49 to S51, and the
+command palette is in 1.1 (S66 since 2026-11-22; it was S19). Nothing else from this list joins 1.1 (Blue, 2026-11-16).
+
+**1.2 or later (Blue, 2026-11-16):** the full aquarium (connected tanks, a catalogue, realistic art) ·
+a queue tracker · persistent agents as creatures · a bare preset · Apache-2.0 (maybe at Mako 2.0; MIT
+for now) · ghost mode · a quiet-hours schedule · Agent Reach · TokenEconomizer · Laya as a 1.2 trial ·
+phone updates from Mako · daily security upkeep · the Private pane, 1.2's headline (Local, Redacted
+and Normal modes, with local AI on the RTX 5080), which "Incognito" folds into · Codex as a builder
+target · racing lanes (Blue, 2026-11-21) · Dependabot's routine version-update PRs and the
+speech-stack upgrade that clears the remaining npm advisories (Blue, 2026-11-18; gap audit A10;
+docs/DEPENDENCY-ADVISORIES.md) · from ECC's skills (checklist step 82; Blue, 2026-11-25): `click-path-audit`
+(PROTOTYPE) and `team-agent-orchestration`, `loop-design-check` and `operator-approval-loop`
+(PATTERN-MINE), and `skill-comply` (Blue: "1.2"; builder's reading: not now), docs/decisions/OSS-ecc.md ·
+a PowerShell and Electron reviewer agent, proposed in the desktop session's 2026-11-25 survey
+(Blue: "leave in 1.2"). Issue #164 stays
+open as the list of small month-one follow-ups that any session can pick up (gap audit A11). After the scope freeze, new ideas join this queue
+unless they pass the 1.1 test and Blue says so; from 2026-12-01, unless they are vital to security
+(Blue, 2026-11-21).
 
 Held (Blue's choice, 2026-10-23; docs/DECISIONS.md): appointment prep and a morning lead brief, for
 the HighLevel pipeline. Not scheduled; a later plan change adds them when Blue says go.
 
-Dropped, with reasons in docs/DECISIONS.md once Blue confirms: Jev (paid classifier, nothing to
-solve) · claude-mem (telemetry on by default, reads Claude credentials, overlaps built-in memory and
-Obsidian) · Quick Check (replaced by PR review and CI) · in-app diff viewer and PR watcher (GitHub
+Dropped and signed off by Blue on 2026-11-16 (docs/DECISIONS.md): claude-mem (telemetry on by
+default, reads Claude credentials, overlaps built-in memory and Obsidian) and the other memory tools
+not chosen. Dropped, with reasons in docs/DECISIONS.md once Blue confirms: Jev (paid classifier,
+nothing to solve) · Nimbalyst (not researched for the Composer; Blue dropped it on 2026-11-18) · Quick Check (replaced by PR review and CI) · in-app diff viewer and PR watcher (GitHub
 does both) · Vibe Kanban (removed in 1.0).
 
 ## Change log
@@ -589,3 +993,16 @@ does both) · Vibe Kanban (removed in 1.0).
 - 2026-11-03 (PR #147; approved: Blue merged it on 2026-11-04): new sessions S31 "PC-check fixes", S32 "1.1 gap audit", S33 "Plan sync guard" and S34 "PR reviewer research (checklist step 22)", all `READY`, so the runner has work while the UI sessions wait on Blue (Blue, 2026-11-03; docs/DECISIONS.md). Details in "S31 to S34 details". No existing row changes; the "Parallel work" line follows Blue's step 8 decision (Max when the UI work runs usage up).
 - 2026-11-04: the plan changes Blue has merged lose their "proposed, pending Blue" wording in the notes at the top, the detail headings and this change log, with merge dates read from GitHub (PRs #44, #46, #47, #48, #52, #54, #119 and #147; approval entries in docs/DECISIONS.md, 2026-11-04; gap audit A3). Row S23's text follows Blue's 2026-10-28 paperwork answers (hour blocks dropped, PRs #122 and #135; A9). S04 item 3's parallel cap follows checklist step 8, not the old 2026-10-28 date. No row's scope, needs or status changes.
 - 2026-11-11 (PR #170; proposed, pending Blue): new session S35 "GitHub App credentials for local agent panes" (`mako-token`, a `gh` shim, a git credential helper and App mode for agent panes), after `ABlueAgent`'s 2026-11-08 suspension and Blue's decisions of 2026-11-10 and 2026-11-11 that the `mako-agents` GitHub App becomes the primary local identity. IN PROGRESS (#170). It adds no new spending: the App is free and installed on this repository only. The reason is not yet in docs/DECISIONS.md, because the docs PR that runs in parallel owns that file; it records Blue's decisions.
+- 2026-11-16 (PR #173; approved: Blue merged it on 2026-11-17): the Mako 1.1 decision sheet, signed by Blue on 2026-11-16 (docs/DECISIONS.md, 2026-11-16). This file becomes the plan for all of 1.1 (59 sessions, 58 active; S35 is proposed in PR #170 and not counted). New section "Mako 1.1 scope": the test for what is in 1.1, the scope freeze, when 1.1 is done, the soft date, and what he decided for the tabs, the Composer, approvals (A2), usage, models, the look and running. Existing rows: S14 becomes the brief from prototype A and the sheet, with UI UX Pro Max's core skill folder pinned at `4f2dbb6`; S17 is DONE (Shark A; #173 is this PR, which records it); S18, S19 and S20 become the brain tab, the control room, and the aquarium tab with the old layout's removal, built by Claude and reviewed by Codex, with his done-when and test plan (S18 also needs S43), still `HOLD (Blue)`; S26 stays open as `NEEDS BLUE (Codex check-in 2026-11-30)`, with the lane open to about 2026-11-30; S28 gains the harness-engineering nuggets. New rows S36 to S59: Electron 42.11.16, the account guard's PowerShell gap, a full security check, ECC PRs 1 to 3 (S39 to S41), the rulebook update, the spec-miner and GateGuard trials, ECC skill mining, session hygiene, Symvibe's three pieces, tree, history and memory, the Composer (pre-build studies, prototype day, v1 build with scope pending Blue's sign-off), HyperFrames, AgentPlayback, Claude video analysis in Video Scout, Firefox presets, Codex's 9 audit bugs, the licence guardrail, fenced web-reading agents, and the 1.1 release. "Month two and later" gains the 1.2 queue; the Composer and workflow-automation lines there follow his decisions. "Blue's day" is one merge sitting of about 10 minutes, and the Max upgrade is pushed back (2026-11-15). Not changed here: AGENTS.md, `CLAUDE.md`, `.claude/`, docs/RUNNER.md and docs/CODEX-BUILDER-LANE.md; rule changes come in S39, S40 and S42. Then, the same day and at Blue's request in a comment on PR #173, his answers to the 14 items the sheet had left open: S19 gains a "pause all" button and phrase, the Ctrl K command palette, a cheat sheet and pop-out windows if cheap; S36, S52, S53 and S56 may be built by Codex until about 2026-11-30; S40 gets his definition of CRITICAL and waits only for S39; S49 adds a hands-on T3 Code trial on his VM; S54 is confirmed; new row S60 (role-file rewrite); the Composer scope gains Codex panes as targets (one build day or less) and subagents on by default with a cap of 3.
+- 2026-11-17 (PR #195; approved: Blue merged it on 2026-11-17): Blue's answers to PR #173's five questions (docs/DECISIONS.md, 2026-11-17). New row S61 "1.1 schedule and its independent review" (`NEEDS BLUE (schedule)`), and S14's Needs gain S61, so no UI row starts before the schedule is adopted and reviewed; S25 DROPPED; S59 no longer waits on the business rows S24, S29 and S30; "Mako 1.1 scope" says the runner's `parallel_cap` is unchanged and the plan sync keeps opening session issues. The plan now has 60 sessions, 58 active. PR #173 is marked approved (merged 2026-11-17) in the note at the top, the "Mako 1.1 scope" heading and its change-log line.
+- 2026-11-17 (PR #174, S39; proposed, pending Blue): S39's row says a cloud session builds it (Blue, 2026-11-16: "cloud"; on 2026-11-17 he confirmed the task he handed that session is the brief), not a Mako pane; its Needs drop "the brief from the agent-roles chat" and its status becomes `IN PROGRESS (#174)`. The PR also adds the four pre-ready reviewers' step to AGENTS.md "How work flows" step 3 and the depth check under "Deciding without asking" (docs/DECISIONS.md, 2026-11-17). No other row changes.
+- 2026-11-18 (PR #204; proposed, pending Blue): Blue's answers to PR #195's two questions (docs/DECISIONS.md, 2026-11-18). S48 becomes "Vault memory" and needs only the H1 setup day (checklist step 54); new row S62 "Tree and merged-work history" keeps the old wait on S14 (`HOLD (Blue)`). The 1.2 queue gains Dependabot's routine version updates and the speech-stack upgrade; Nimbalyst is dropped; issue #164 stays the pick-up list; checklist step 65 has Blue turn on Dependabot alerts and security updates. The plan now has 61 sessions, 59 active.
+- 2026-11-21 (PR #212; proposed, pending Blue): Blue's decisions of 2026-11-16 to 2026-11-21 (docs/DECISIONS.md, 2026-11-21). "Mako 1.1 scope": the scope freezes on 2026-12-01; a Codex pane next to the Claude panes is in 1.1 with the Composer provider-neutral, and Codex as a builder target is 1.2; the Composer scope answers, the V13 rule and the final shark design; the China-origin rule clarified; security findings stay private; a new "Codex, from 2026-11-21" paragraph (Plus kept through 1.1, 2 tasks at a time, smaller tasks and reviews, reviews posted by a Claude cloud session, Codex CLI pinned at 0.142.3). Rows: S38 gains the privacy rule; S42 gains the clarified China-origin rule, the freeze date, the Codex review posting rule, issue #205 and the `/agents` note; S48 takes PR #209's OSS record once Blue gives his verdict (checklist step 68); S49 gains the practice test; S50 gains 3 to 5 real tasks and its dates, and needs only S49's pre-prototype deliverables (the Composer role prompt, the 10 test tasks and the test sheet; Blue, 2026-11-22), not its later re-scouts; S51 gains the re-scout's agreed scope changes; S54 is built by Codex; S55 becomes Quick Links presets in the "Mako" Firefox profile, with the rule that agents never drive it; S59 follows the new S65. New rows S63 (UI-library sweep, Codex, before 2026-11-25), S64 (guidebook) and S65 (fuller security audit before the release). The 1.2 queue gains the Private pane, Codex as a builder target and racing lanes. docs/CODEX-BUILDER-LANE.md's Codex cap goes from 1 to 2. The plan now has 64 sessions, 62 active. Then, at Blue's request on 2026-11-22 (item 26): S18 is split into new row S66 "Shared navigation" (the three-tab layout behind a setting, the Ctrl K palette and the Settings page, which leave S19) and S18 "Brain tab"; S18, S19 and S20 each need only S66 (S66 takes S18's old needs, S14 and S43), so they can build in parallel; S20's removal of the old layout also waits for S18 and S19. The plan now has 65 sessions, 63 active. Then, also at Blue's request on 2026-11-22 (items 27 to 29, "Yes to 2, 3, 4"): S59 and "What is in 1.1" take the target date 2027-01-15, all of 1.1 within 60 days of 2026-11-17 and a pace checkpoint on 2026-12-20, replacing "about 2026-12-13 to 2027-01-13"; S50's Needs name S49's pre-prototype deliverables (the Composer role prompt, the 10 test tasks and the test sheet); S28 and S60 run from the lessons draft as it is if checklist step 58 isn't done. S14, S43 and the "Month two" note name S66 where it took S18's or S19's items.
+- 2026-11-23 (PR #227; proposed, pending Blue): AGENTS.md gains "Hard rules (never broken)" and "Agent-account pacing" (24 pushes and 120 GitHub writes an hour per agent account), and `READY TO MERGE` needs Codex's pass as well as Claude's (docs/DECISIONS.md, 2026-11-23). No session row changes; S42's other rule changes stay in S42.
+- 2026-11-23 (PR #225; proposed, pending Blue): the PR sweeper, a Claude routine firing on every push to `main` and hourly (docs/SWEEPER.md), clears merge conflicts and `waits-for-merge` waits, opens PRs for Codex branches that have none and runs their review run 1, and owns the `STATUS.md` status PR; no other PR edits `STATUS.md` (AGENTS.md "The shared brain"). Claude cloud sessions may push review fixes and `main` merges to Codex's docs-only record PRs. No session row changes (docs/DECISIONS.md, 2026-11-23).
+- 2026-11-24 (PR #282; proposed, pending Blue): Blue's decisions D-084 to D-086 (docs/DECISIONS.md, 2026-11-24). Default go: a row whose only blocker was Blue's go is `READY`, and `HOLD (Blue)` now means the row needs his hands first ("Status values"); S46, S47 and S62 move from `HOLD (Blue)` to `READY` (they still wait for S14). S14, S66 and S18 to S20 are left to PR #253, which records his go on the UI; rows that need his hands (S29, S30, S38, S44, S48, S49, S50, S55, S64, S65), his input (S26, S28, S51, S60), another row (S40, S45, S59) or an open needs-blue PR are unchanged. New row S67 "Commander on H1" (`READY`, Blue sets it up on H1, checklist step 80); "Blue's day" names its evening merge list. The plan now counts 66 sessions, 64 active.
+- 2026-11-24 (PR #241; proposed, pending Blue): S56 is no longer marked Sensitive. Its text said "a bug that is a security gap is Sensitive", and the plan sync tags any row whose Session cell has the word "Sensitive", so S56's issue #197 carried the `sensitive` label and the Codex builder lane (which takes only rows not marked Sensitive) would refuse it. The clause now says such a bug "stays outside that lane and with Claude", and notes that the cloud session that opened the 9 bug issues (#232 to #240, 2026-11-24) judged none to be a security gap; the sentence saying the list isn't in the repo yet now names the issues. The row's Needs and Status are unchanged (Blue, 2026-11-24: "Fix the Sensitive tag on S56 in the plan").
+- 2026-11-24 (PR #253; proposed, pending Blue): Blue's go on the UI, in Mako main's chat (docs/DECISIONS.md, 2026-11-24; checklist step 18). S14 becomes `IN PROGRESS (#253)` with its brief, `docs/DESIGN-BRIEF-1.1.md`; S66, S18, S19 and S20 go from `HOLD (Blue)` to `READY`. The brief moves the pieces every tab shows into S66 (the per-tab colour set and shared components, the scope stripe and repo emblem rail with emblem image upload, the top bar's Pause all button and banner, quiet-hours switch and banner and usage chip, the shared In-focus card, and one shortcut list with Ctrl K and Ctrl Space); S18 and S19 fill them in, and S19 keeps what Pause all does to the panes. The S66, S18 and S19 rows and "How this plan runs" say so. S46, S47 and S62 stay `HOLD (Blue)` (not part of this go). Merging PR #253 approves it.
+- 2026-11-25 (PR #293; proposed, pending Blue): wording only, after Blue let Codex build sensitive work too (docs/DECISIONS.md 2026-11-25, PR #291). S26's row no longer limits the builder lane to non-sensitive early tasks and points to a new "Codex, from 2026-11-25" paragraph below the table (Codex may also build sensitive work; Claude still builds the UI rows S66 and S18 to S20 and the Composer's dispatch tools; a Codex PR in a sensitive area also gets `security-reviewer` on review run 1; the comment hand-off in docs/CODEX-BUILDER-LANE.md item 3 is not widened, so Blue starts Codex on sensitive work himself). The 2026-11-16 "Codex" paragraph's "non-sensitive" and "stays with Claude" limits now end on 2026-11-25. S56's row says a bug that is a security gap may go to Codex too, started by Blue, with `security-reviewer`; S56 stays unmarked as sensitive. No row's Status or Needs changes.
+- 2026-11-26 (PR #294; proposed, pending Blue): Blue's open-source verdicts of 2026-11-25 and checklist step 82 (docs/DECISIONS.md, 2026-11-25). New rows S68 (re-pin SkillSpector 2.13.7 and Obsidian Skills 1.2.3, `READY`), S69 (Trail of Bits patterns in security-reviewer, `READY`), S70 (one claude-security trial scan, `HOLD (Blue)` because Blue starts it, checklist step 85), S71 (one elephant-goldfish trial on the Composer spec, `NEEDS BLUE (Composer spec)` until the spec is in the repo) and S72 (an e2e smoke test on Windows runners, `READY`), with their depth checks and S70's setup checklist in "S68 to S72 details". The 1.2 queue gains ECC's `click-path-audit`, three PATTERN-MINE picks and `skill-comply`, and a PowerShell and Electron reviewer agent. The plan now counts 71 sessions, 69 active. No existing row changes.
+- 2026-11-26 (PR #301; proposed, pending Blue): Blue's D-090 (docs/DECISIONS.md, 2026-11-25). Agents decide procedural PR asks (the review-loop stop after the last run, "One small last fix", "may one more push go in", OSS verdicts and taste calls with a recommendation, Codex-pass gaps, the stop after 3 failed CI rounds) and record each as a 🤖 decision; Blue keeps merging, approving reviews, credentials, spending and new accounts, deletes git can't undo, steps on his PCs, the hard rules' stop-and-ask and CRITICAL findings (AGENTS.md "Deciding without asking", "The review loop"; docs/RUNNER.md; docs/SWEEPER.md; docs/CODEX-BUILDER-LANE.md item 6). No row changes; the PR sweeper settles the open needs-blue questions D-090 moves to agents at its first fire after the merge.

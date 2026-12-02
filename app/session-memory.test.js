@@ -9,7 +9,9 @@ const path = require('path');
 const crypto = require('crypto');
 const {
   createSessionMemoryStore, isSessionId, FILENAME, MAX_RECORDS, STOP_REASON, REASON,
+  acquireProfileLease, errorCause,
 } = require('./session-memory');
+const childProcess = require('child_process');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -144,15 +146,38 @@ for (const [label, text] of [
   }
 }
 
-section('the newest records are kept, up to ' + MAX_RECORDS);
+section('retention keeps running sessions and prunes the oldest closed record first');
 {
-  const dir = freshDir();
-  const s = createSessionMemoryStore({ userDataDir: dir });
+  const s = createSessionMemoryStore({ userDataDir: freshDir() });
+  const active = id();
+  s.recordStart({ sessionId: active, cli: 'claude' });
   const ids = [];
-  for (let i = 0; i < MAX_RECORDS + 5; i++) { const sid = id(); ids.push(sid); s.recordStart({ sessionId: sid, paneId: 'p' + i }); }
+  for (let i = 0; i < MAX_RECORDS; i++) {
+    const sid = id();
+    ids.push(sid);
+    s.recordStart({ sessionId: sid });
+    s.recordStop(sid, STOP_REASON.CLOSED);
+  }
   const recs = s.list().records;
   assert(recs.length === MAX_RECORDS, 'the file holds at most ' + MAX_RECORDS + ' records');
-  assert(recs[0].sessionId === ids[5] && recs[recs.length - 1].sessionId === ids[ids.length - 1], 'the oldest five dropped off');
+  assert(recs[0].sessionId === active && recs[0].stoppedAt === null, 'the oldest running session stays recorded');
+  assert(recs[1].sessionId === ids[1] && recs.at(-1).sessionId === ids.at(-1), 'the oldest closed session drops off');
+  const restarted = createSessionMemoryStore({ userDataDir: path.dirname(s.filePath()) });
+  restarted.closeOpen(STOP_REASON.UNKNOWN);
+  assert(restarted.resumeOffer().records.some((r) => r.sessionId === active), 'the running session is offered after restart');
+}
+
+{
+  const s = createSessionMemoryStore({ userDataDir: freshDir() });
+  for (let i = 0; i < MAX_RECORDS; i++) s.recordStart({ sessionId: id() });
+  const before = fs.readFileSync(s.filePath(), 'utf8');
+  const overflowId = id();
+  const full = s.recordStart({ sessionId: overflowId });
+  assert(!full.ok && full.reason === REASON.FULL, 'a full store of open records visibly refuses a new record');
+  assert(fs.readFileSync(s.filePath(), 'utf8') === before, 'the refusal leaves every open record intact');
+  s.recordStop(JSON.parse(before).records[0].sessionId, STOP_REASON.EXITED);
+  assert(s.recordStart({ sessionId: overflowId }).ok && s.list().records.at(-1).sessionId === overflowId,
+    'recording can resume once a closed record is available to prune');
 }
 
 section('a failed write is refused and leaves the previous file');
@@ -231,6 +256,148 @@ section('S09: `offered` keeps S08 files valid and refuses a bad value');
   assert(JSON.parse(fs.readFileSync(path.join(dir, FILENAME), 'utf8')).records[0].offered === 'yes', 'and the file is left exactly as it was');
 }
 
+section('S46: owner, done-when, last activity and auto-archive');
+{
+  const dir = freshDir();
+  const s = createSessionMemoryStore({ userDataDir: dir, now: clock('2026-11-25T10:00:00Z') });
+  const a = id(), b = id(), c = id(), d = id();
+  assert(s.recordStart({ sessionId: a, cli: 'claude' }).ok && s.list().records[0].owner === 'blue', 'a new record is owned by Blue by default');
+  assert(s.recordStart({ sessionId: b, cli: 'claude', owner: 'composer' }).ok, 'a known owner is accepted');
+  const badOwner = s.recordStart({ sessionId: id(), cli: 'claude', owner: 'mallory' });
+  assert(!badOwner.ok && badOwner.reason === REASON.BAD_OWNER, 'an unknown owner is refused');
+
+  assert(s.touch(a).ok && typeof s.list().records.find((r) => r.sessionId === a).lastActiveAt === 'string', 'touch records last activity on an open record');
+  assert(s.setDoneWhen(a, '  tests pass  ').ok && s.list().records.find((r) => r.sessionId === a).doneWhen === 'tests pass', 'setDoneWhen saves one trimmed line');
+  for (const bad of ['two\nlines', 'tab\there', 'x'.repeat(201), 42, null, 'a\u2028b']) {
+    const r = s.setDoneWhen(a, bad);
+    assert(!r.ok && r.reason === REASON.BAD_DONE_WHEN, 'setDoneWhen refuses ' + JSON.stringify(bad).slice(0, 30));
+  }
+  assert(s.list().records.find((r) => r.sessionId === a).doneWhen === 'tests pass', 'and a refused value changes nothing');
+  assert(s.setDoneWhen(id(), 'x').reason === REASON.UNKNOWN_SESSION, 'setDoneWhen refuses an unknown session');
+  assert(s.setDoneWhen(a, '').ok && !('doneWhen' in s.list().records.find((r) => r.sessionId === a)), "'' clears it");
+
+  s.recordStart({ sessionId: c, cli: 'claude' });
+  s.recordStart({ sessionId: d, cli: 'claude' });
+  s.recordStop(a, STOP_REASON.EXITED);   // finished
+  s.recordStop(b, STOP_REASON.CLOSED);   // finished
+  s.recordStop(c, STOP_REASON.MAKO_CLOSED); // waiting for Resume or Start fresh
+  const lastA = s.list().records.find((r) => r.sessionId === a).lastActiveAt;
+  assert(s.touch(a).ok && s.list().records.find((r) => r.sessionId === a).lastActiveAt === lastA, 'touch on a stopped record changes nothing');
+  const arch = s.archiveFinished();
+  assert(arch.ok && arch.archived === 2, 'archiveFinished archives the exited and the closed session');
+  const recs = s.list().records;
+  assert(recs.find((r) => r.sessionId === c).archivedAt === undefined && recs.find((r) => r.sessionId === d).archivedAt === undefined,
+    'a session waiting for Resume, and a running one, stay');
+  assert(s.archiveFinished().archived === 0, 'a second sweep archives nothing new');
+  s.markOffered(c);
+  assert(s.archiveFinished().archived === 1, 'once Blue answers the offer, that session archives too');
+}
+
+section('S46: files written before S46 stay valid; bad S46 fields make the file invalid');
+{
+  const dir = freshDir();
+  const base = { sessionId: id(), paneId: 'p1', role: null, cli: 'claude', worktree: 'D:\\w',
+    startedAt: '2026-10-27T09:00:00.000Z', stoppedAt: null, stopReason: null };
+  const s = createSessionMemoryStore({ userDataDir: dir });
+  fs.writeFileSync(path.join(dir, FILENAME), JSON.stringify({ version: 1, records: [base] }));
+  assert(s.list().ok, 'a record with no owner, done-when, last activity or archive time reads');
+  for (const [label, extra] of [
+    ['an unknown owner', { owner: 'x' }],
+    ['a done-when with a line break', { doneWhen: 'a\nb' }],
+    ['an untrimmed done-when', { doneWhen: ' a' }],
+    ['a bad lastActiveAt', { lastActiveAt: 'yesterday' }],
+    ['a bad archivedAt', { archivedAt: 5 }],
+  ]) {
+    fs.writeFileSync(path.join(dir, FILENAME), JSON.stringify({ version: 1, records: [Object.assign({}, base, extra)] }));
+    const r = s.list();
+    assert(!r.ok && r.reason === REASON.INVALID, label + ' makes the file invalid (refused, never repaired)');
+  }
+}
+
+section('Profile lease: one owner per profile across OS processes');
+{
+  const dir = freshDir();
+  const modulePath = path.join(__dirname, 'session-memory.js');
+  // A separate OS process holds the lease until its stdin closes, as a second Mako copy would.
+  const holder = childProcess.spawnSync(process.execPath, ['-e', `
+    const m = require(${JSON.stringify(modulePath)});
+    const l = m.acquireProfileLease(${JSON.stringify(dir)});
+    const own = l.ok;
+    const { spawnSync } = require('child_process');
+    const probe = spawnSync(process.execPath, ['-e', 'const m = require(' + JSON.stringify(${JSON.stringify(modulePath)}) + '); const r = m.acquireProfileLease(' + JSON.stringify(${JSON.stringify(dir)}) + '); process.stdout.write(JSON.stringify(r)); if (r.ok) r.release();'], { encoding: 'utf8' });
+    if (own) l.release();
+    process.stdout.write(JSON.stringify({ own, other: JSON.parse(probe.stdout || 'null') }));
+  `], { encoding: 'utf8' });
+  let out = null;
+  try { out = JSON.parse(holder.stdout); } catch { out = null; }
+  assert(out && out.own === true, 'a process acquires the free profile lease');
+  assert(out && out.other && out.other.ok === false && out.other.reason === REASON.PROFILE_BUSY,
+    'another OS process on the same profile is refused as profile-busy');
+  const after = acquireProfileLease(dir);
+  assert(after.ok === true, 'the lease is free again once the holder released it and exited');
+  if (after.ok) after.release();
+  const again = acquireProfileLease(dir);
+  assert(again.ok === true, 'release then re-acquire works in one process');
+  if (again.ok) again.release();
+
+  const notADir = path.join(dir, 'regular-file');
+  fs.writeFileSync(notADir, 'x');
+  const broken = acquireProfileLease(notADir);
+  assert(broken.ok === false && broken.reason === REASON.PROFILE_LOCK_FAILED,
+    'a lock that cannot be created is refused as profile-lock-failed, not as busy');
+  assert(typeof broken.cause === 'string' && /^[A-Za-z0-9_-]{1,48}$/.test(broken.cause) && !broken.cause.includes(dir),
+    'the lock failure carries a bounded, path-free cause');
+  assert(errorCause(Object.assign(new Error('D:\\fixture\\lock-dir\\path'), { code: 'EACCES' })) === 'EACCES'
+    && errorCause(new TypeError('x')) === 'TypeError' && errorCause(null) === 'unknown',
+    'errorCause keeps only the code or name, never the message');
+}
+
 try { fs.rmSync(ROOT, { recursive: true, force: true }); } catch { /* best effort */ }
+{
+  const store = createSessionMemoryStore({
+    userDataDir: path.join(os.tmpdir(), 'mako-session-memory-fixture'),
+    fsImpl: { lstatSync: () => { throw Object.assign(new Error('fixture access failure'), { code: 'EACCES' }); } },
+  });
+  const result = store.list();
+  assert(!result.ok && result.reason === REASON.READ_FAILED, 'inspection failure is distinct from an absent session ledger');
+  assert(store.recordStop('invalid', STOP_REASON.EXITED).reason === REASON.BAD_SESSION_ID,
+    'stop rejects a malformed ID before touching the ledger');
+  assert(store.recordResume('invalid', 'pty1').reason === REASON.BAD_SESSION_ID,
+    'resume rejects a malformed ID before touching the ledger');
+}
+
+{
+  const userDataDir = path.join(os.tmpdir(), 'mako-session-memory-fixture');
+  const stats = { isFile: () => true, isSymbolicLink: () => false, size: 1 };
+  const oversized = createSessionMemoryStore({
+    userDataDir,
+    fsImpl: { lstatSync: () => ({ ...stats, size: Number.MAX_SAFE_INTEGER }) },
+  });
+  assert(oversized.list().reason === REASON.TOO_LARGE, 'an oversized ledger is refused before reading');
+  const unreadable = createSessionMemoryStore({
+    userDataDir,
+    fsImpl: {
+      lstatSync: () => stats,
+      readFileSync: () => { throw new Error('fixture ledger read failure'); },
+    },
+  });
+  assert(unreadable.list().reason === REASON.READ_FAILED, 'failed bytes read is distinct from missing session data');
+
+  const record = { sessionId: id(), paneId: 'pty1', role: 'builder', cli: 'claude', worktree: null,
+    startedAt: '2026-10-24T10:00:00Z', stoppedAt: null, stopReason: null };
+  for (const [label, malformed] of [
+    ['non-object row', null],
+    ['numeric saved pane ID', { ...record, paneId: 1 }],
+    ['oversized saved role', { ...record, role: 'r'.repeat(1025) }],
+    ['bad timestamp', { ...record, startedAt: 'fixture time' }],
+  ]) {
+    const store = createSessionMemoryStore({
+      userDataDir,
+      fsImpl: { lstatSync: () => stats, readFileSync: () => JSON.stringify({ version: 1, records: [malformed] }) },
+    });
+    assert(store.list().reason === REASON.INVALID, `${label} refuses the persisted record`);
+  }
+}
+
 process.stdout.write('\nsession-memory: ' + passed + ' passed, ' + failed + ' failed\n');
 process.exit(failed ? 1 : 0);

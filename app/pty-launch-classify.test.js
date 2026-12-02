@@ -146,7 +146,7 @@ section('M2 \u2014 fenced roles take no opening prompt; unfenced prompt behaviou
 
 section('REFUSAL REASONS ARE BOUNDED CONSTANTS');
 {
-  const secret = 'D:\\Users\\levij\\.ssh\\id_rsa';
+  const secret = 'D:\\Users\\sampleuser\\.ssh\\id_rsa';
   const r = go({ role: secret, cwd: secret, initialPrompt: secret });
   assert(r.ok === false, 'hostile payload refuses');
   assert(r.reason.indexOf(secret) === -1 && r.reason.indexOf('\\') === -1,
@@ -178,6 +178,15 @@ section('AGREEMENT \u2014 admission eligibility must match the accepted classifi
   const divergent = { id: 'x', role: 'web-scout', videoScout: 1 };
   assert(go(divergent).ok === false,
     'the shape that split loose `!opts.videoScout` from strict `=== true` never reaches a consumer');
+}
+
+{
+  const shell = classifyPtyLaunch({});
+  assert(shell.ok && shell.kind === KIND.SHELL, 'plain shell classifies without optional role and CLI sets');
+  const cli = classifyPtyLaunch({ cli: 'claude' });
+  const role = classifyPtyLaunch({ role: 'builder' }, { validRoles: ['builder'] });
+  assert(!cli.ok && cli.reason === REASON.UNKNOWN_CLI, 'an absent CLI set authorizes no named CLI');
+  assert(!role.ok && role.reason === REASON.UNKNOWN_ROLE, 'an invalid role set authorizes no named role');
 }
 
 process.stdout.write('\npty-launch-classify: ' + passed + ' passed, ' + failed + ' failed\n');

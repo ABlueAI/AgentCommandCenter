@@ -20,7 +20,7 @@ function assert(cond, label) {
 }
 function section(t) { process.stdout.write('\n' + t + '\n'); }
 
-const HOME = 'C:\\Users\\levij';
+const HOME = 'C:\\Users\\sampleuser';
 const SANDBOX = 'D:\\Workspace\\.command-center\\outputs\\web-scout-2026-08-28T00-00-00-abc123';
 
 function roleDoc(name, extra) {
@@ -277,6 +277,29 @@ section('REFUSAL REASONS ARE BOUNDED CONSTANTS');
     .resolve({ role: 'web-scout', cwd: SANDBOX });
   assert(all.indexOf(r.reason) !== -1 && r.reason.indexOf('\\') === -1 && r.reason.indexOf('Program') === -1,
     'reason is a declared constant carrying no path');
+}
+
+{
+  const path = require('node:path');
+  const os = require('node:os');
+  const { throws } = require('node:assert/strict');
+  throws(() => createRoleDefinitionResolver(), /fsx.existsSync is required/);
+  throws(() => createRoleDefinitionResolver({ fsx: { existsSync() {} } }), /probeRegistryKey is required/);
+  const cwd = path.join(os.tmpdir(), 'mako-role-fixture');
+  const agentsDir = path.join(cwd, '.claude', 'agents');
+  const resolver = createRoleDefinitionResolver({
+    fsx: {
+      existsSync: (candidate) => candidate === agentsDir,
+      readdirSync: () => { throw new Error('fixture directory read failure'); },
+    },
+    homeDir: path.join(cwd, 'home'),
+    probeRegistryKey: noManaged,
+    managedPaths: [],
+    managedRegistryKeys: [],
+  });
+  const result = resolver.resolve({ role: 'builder', cwd });
+  assert(!result.ok && result.reason === REASON.CANDIDATE_UNREADABLE,
+    'failure to list an existing role directory refuses the resolution');
 }
 
 process.stdout.write('\nrole-definition-resolver: ' + passed + ' passed, ' + failed + ' failed\n');
