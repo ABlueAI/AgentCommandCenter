@@ -3,7 +3,15 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-01 by the PR sweeper's third status PR of the day (covers main up to b74fdf5:
+Updated 2026-12-02 by the PR sweeper's status PR of the day (covers main up to b62f66b:
+PR #385, docs/SWEEPER.md carries every rule of the sweeper's stored prompt (Job E stays broad,
+Blue, 2026-12-02); PR #351, scripts report failure through their exit code (four audit rows);
+PR #333, plain Node branch tests across 62 main-process modules; PR #346, dependency patch and
+minor updates (the Page Reader's Playwright pins, checklist step 98); PR #349, controlled-run
+admission (three audit rows); PR #386, checklist ticks for PC checks 88, 90, 91 and 96 (step 89
+half done) and the `npm ci` line; none of them is a plan row; verified: GitHub's REST API, read
+2026-12-02 about 06:50 UTC, shows them merged 2026-12-02 05:36 to 05:56 UTC in that order).
+Before that: updated 2026-12-01 by the PR sweeper's third status PR of the day, PR #384 (covers main up to b74fdf5:
 PR #382, usage fixes for the Claude routines (the PR sweeper's change-check and 6-hour schedule,
 Plan sync twice a day, the all-day runner kept off); not a plan row; verified: GitHub's REST API,
 read 2026-12-01 about 22:15 UTC, shows it merged 2026-12-01 19:44 UTC). Before that: updated
@@ -118,7 +126,11 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   notifications; its push-trigger part was withdrawn by PR #382). Verified by this status PR's own fire (2026-12-01
   about 22:09 UTC, outside the 6-hour times): the routine still ran the older long prompt then, so
   the short prompt and schedule from docs/SWEEPER.md were not yet applied; Blue's main chat applies
-  them now that PR #382 has merged.
+  them now that PR #382 has merged. PR #385 (merged 2026-12-02) makes docs/SWEEPER.md carry every
+  live rule of the stored prompt, Job E (moving PRs whose builder has ended through review to ready)
+  included, and keeps the dropped sentences in the record docs/SWEEPER-STORED-PROMPT-2026-12-01.md.
+  This status PR's fire (2026-12-02 06:37 UTC) ran the short prompt, so it is applied (verified:
+  the fire's own prompt text).
 - **Video Scout (S54, PR #230, merged 2026-11-26):** Claude Code analyzes a YouTube or Vimeo video from frames
   sampled at scene changes (at least one every 10 seconds, near-duplicates dropped, 640 px or 1280 px
   in detail mode, at most 120 frames with batching) and an on-device Whisper transcript, using
@@ -164,6 +176,9 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   PR #352 (merged 2026-11-27) adds `docs/audits/codex-ci-2026-11.md`, the CI workflow audit at
   `1b23fc8`, in the same form. PR #359 (merged 2026-11-27) fixes the renderer audit's security row
   "Video Scout log handling" (medium; issue #358, closed; verified: GitHub's REST API for #358).
+  On 2026-12-02, PR #351 fixed four main-audit rows (scripts report failure through their exit
+  code), PR #349 three controlled-run admission rows, and PR #333 added branch tests across 62
+  main-process modules.
 - **Session hygiene (S46, PR #286, merged 2026-11-27):** every recorded Claude session has an
   owner, a state and a "done when"; finished sessions archive themselves; the Terminals tab shows
   a once-a-day list of sessions idle 3 days or more. Its "Done when" still needs Blue's PC check
@@ -312,6 +327,8 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   URL, a fenced `page-reader` pane allowed only to navigate, snapshot and write its own report, and
   the Reviewer reading that report (docs/decisions/OSS-research-capture.md); step 48 checks it on
   his PC, and S15 is done once it passes.
+  PR #346 (merged 2026-12-02) moves its pins to `@playwright/mcp` 0.0.86 and `playwright` and
+  `playwright-core` 1.66.0-alpha-2026-11-18; Blue re-installs the browser in checklist step 98.
 - **Obsidian Skills (S13, PR #115 merged 2026-10-23, in progress):** `scripts/new-mako-vault.ps1` creates Blue's
   private vault outside this repo, with `Mako index.md` (links to STATUS, PLAN, DECISIONS and the
   checklist on GitHub) an `AGENTS.md` and a `CLAUDE.md`; the kepano/obsidian-skills plugin is to be installed in
