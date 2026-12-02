@@ -478,6 +478,18 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
     eq(starts, 1, 'a pane starts with no admission bridge');
     eq(document.getElementById('admissionHost').children.length, 0, 'the ordinary launch leaves the admission host empty');
   }
+  {
+    // Main's #331 check, kept beside this PR's behaviour tests: session recovery awaits the value
+    // openInAppTerminal returns, so it must hand back main's start acknowledgement.
+    const appJs = fs.readFileSync(path.join(__dirname, 'renderer', 'app.js'), 'utf8');
+    const openStart = appJs.indexOf('function openInAppTerminal(opts = {}) {');
+    const openEnd = appJs.indexOf('// ---- Dockview layout engine scripts', openStart);
+    assert(openStart >= 0 && openEnd > openStart, 'the real openInAppTerminal production function is pinned');
+    const productionOpen = appJs.slice(openStart, openEnd);
+    const rejectAt = productionOpen.indexOf("() => onStartFailed('ipc-rejected')");
+    assert(rejectAt >= 0 && productionOpen.indexOf('return startResult;', rejectAt) > rejectAt,
+      'callers can observe main\'s start result');
+  }
 
   section('(12c) the toolbar refreshes after natural exit and explicit pane close');
   {
@@ -499,6 +511,7 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
       const runMain = (code, extra) => vm.runInNewContext(code, {
         id: 'pty1', ptys: s.panes, admissionEnabled: true, admissionBudget: s.budget,
         admissionIpc: s.ipc, paneStatus: { notePaneExit() {}, releasePane() {} },
+        pendingPaneKills: new Set(), finishPendingPaneKill() {},
         win: { isDestroyed: () => false, webContents: { send(channel, payload) {
           if (channel === 'pty-exit') rendererListener(payload);
         } } },

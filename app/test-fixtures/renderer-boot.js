@@ -93,6 +93,11 @@ async function bootRenderer({ cc, admission }) {
     ccShellNav: { createShell: () => ({ refreshScope: noop }), createPushToTalk: () => ({}) },
     ccEmblemRail: { createEmblemRail: () => ({ render: noop }) },
     addEventListener: noop, setTimeout: noop, setInterval: noop,
+    // main's renderer keeps its pane-ID sequence in the window's session storage (#331).
+    sessionStorage: (() => {
+      const items = new Map();
+      return { getItem: (key) => (items.has(key) ? items.get(key) : null), setItem: (key, value) => { items.set(key, String(value)); } };
+    })(),
     // main's renderer batches Logs writes into an animation frame; run the frame at once so the
     // fixture's #logView shows each line when it is logged (as renderer/launch-dialogs.test.js does).
     requestAnimationFrame: (fn) => { fn(); return null; },
