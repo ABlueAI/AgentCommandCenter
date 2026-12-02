@@ -165,17 +165,17 @@ section('bad input is refused, and nothing is written');
 section('a bad file is refused and left exactly as it was');
 {
   const cases = [
-    ['not JSON', '{oops'],
-    ['wrong version', JSON.stringify({ version: 2, records: [] })],
-    ['records not a list', JSON.stringify({ version: 1, records: {} })],
+    ['not JSON', '{oops', 'invalid-json'],
+    ['wrong version', JSON.stringify({ version: 2, records: [] }), 'invalid-document'],
+    ['records not a list', JSON.stringify({ version: 1, records: {} }), 'invalid-document'],
     ['an extra field', JSON.stringify({ version: 1, records: [{ repo: REPO, number: 1, mergeSha: sha('a'),
       mergedAt: '2026-11-20T10:00:00.000Z', recordedAt: '2026-11-20T10:00:00.000Z', title: null, branch: null,
-      session: null, extra: 1 }] })],
+      session: null, extra: 1 }] }), 'invalid-record', 0],
     ['the same merge twice', JSON.stringify({ version: 1, records: [1, 2].map(() => ({ repo: REPO, number: 1,
       mergeSha: sha('a'), mergedAt: '2026-11-20T10:00:00.000Z', recordedAt: '2026-11-20T10:00:00.000Z',
-      title: null, branch: null, session: null })) })],
+      title: null, branch: null, session: null })) }), 'duplicate-record', 1],
   ];
-  for (const [label, text] of cases) {
+  for (const [label, text, detail, index] of cases) {
     const dir = freshDir();
     fs.writeFileSync(path.join(dir, FILENAME), text);
     const s = createMergeHistoryStore({ userDataDir: dir });
@@ -184,6 +184,7 @@ section('a bad file is refused and left exactly as it was');
     const t = s.tree();
     assert(!l.ok && l.reason === REASON.INVALID && !w.ok && !t.ok, label + ': list, record and tree all refuse');
     assert(typeof l.detail === 'string' && l.detail === w.detail && l.detail === t.detail, label + ': all reads report the invalid data');
+    assert(l.detail === detail && l.index === index, label + `: the refusal says ${detail}` + (index === undefined ? '' : ` at record ${index}`));
     assert(fs.readFileSync(path.join(dir, FILENAME), 'utf8') === text, label + ': the file is left exactly as it was');
   }
   {
@@ -214,6 +215,7 @@ section('a bad file is refused and left exactly as it was');
     });
     const r = createMergeHistoryStore({ userDataDir: dir, fsImpl: fake }).list();
     assert(!r.ok && r.reason === REASON.TOO_LARGE && reads === 0, 'a file over the size cap is refused before it is read');
+    assert(r.size === 5 * 1024 * 1024 && r.max === 4 * 1024 * 1024, 'and the refusal carries the file size and the cap');
   }
   for (const [operation, code] of [
     ['lstatSync', 'EPERM'],
@@ -279,7 +281,7 @@ section('parseGitMergeLog');
 {
   const dir = freshDir();
   const git = (args, input) => execFileSync('git', [
-    '-c', 'user.name=Merge history test', '-c', 'user.email=merge-history@example.invalid', ...args,
+    '-c', 'user.name=Merge history test', '-c', 'user.email=merge-history@example.invalid', '-c', 'commit.gpgSign=false', ...args,
   ], { cwd: dir, encoding: 'utf8', input }).trimEnd();
   git(['init', '--quiet']);
   const tree = git(['write-tree']);
@@ -315,11 +317,17 @@ section('parseGitMergeLog');
   const bad = parseGitMergeLog(REPO, text.slice(0, -1));
   assert(!bad.ok && bad.reason === REASON.BAD_MERGE && bad.index === 2 && bad.detail === 'incomplete-record',
     'an unterminated record is refused with its index, even after valid records');
+  const short = parseGitMergeLog(REPO, [sha('1'), '2026-11-25T01:30:57-05:00', 'Merge pull request #1 from a/b'].join('\0') + '\0');
+  assert(!short.ok && short.reason === REASON.BAD_MERGE && short.detail === 'incomplete-record' && short.index === 0,
+    'a NUL-terminated record with a field missing is refused, never parsed with an undefined body');
   const badSha = parseGitMergeLog(REPO, text + gitRecord('nothex', '2026-11-25T01:30:57-05:00', subject, ''));
   assert(!badSha.ok && badSha.index === 3 && badSha.detail === 'invalid-merge-sha', 'a bad commit id is refused with its record index');
   const badTime = parseGitMergeLog(REPO, gitRecord(sha('1'), 'Nov 25 2026', subject, ''));
   assert(!badTime.ok && badTime.detail === 'invalid-merged-at', 'a time that is not ISO is refused');
   assert(!parseGitMergeLog(REPO, `${sha('1')}\t2026-11-25T01:30:57-05:00\t${subject}\t\x1e`).ok, 'the old log format is refused');
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'MERGE-HISTORY.md'), 'utf8');
+  assert(doc.includes(`git log -z --first-parent --merges --format=${GIT_LOG_FORMAT} origin/main`),
+    'docs/MERGE-HISTORY.md gives the git command the parser accepts (-z and GIT_LOG_FORMAT)');
   assert(!parseGitMergeLog('bad', '').ok && !parseGitMergeLog(REPO, null).ok, 'a bad repository or text is refused');
   assert(parseGitMergeLog(REPO, '').ok && parseGitMergeLog(REPO, '\n').merges.length === 0, 'empty output is no merges');
   const dir = freshDir();
