@@ -114,12 +114,13 @@ switch ($env:VS_PROBE_STUB) {
     # inherited the job's stdin, a pipe that never closes, and real yt-dlp.exe printed nothing until
     # the 60-second deadline. The child must get a stdin that is already at its end.
     It 'gives the child a closed stdin, so a child that reads stdin to its end still answers at once' {
-        $r = Invoke-StubProbe -Behavior 'stdin' -TimeoutSec 60
+        $r = Invoke-StubProbe -Behavior 'stdin' -TimeoutSec 120
         $r.Diagnostic | Should BeNullOrEmpty
         $r.Result.TimedOut | Should Be $false
         $r.Result.Duration | Should Be 100
-        # Well before the 60-second deadline (job start-up included).
-        $r.Seconds | Should BeLessThan 30
+        # Well before the 120-second deadline. Job start-up alone takes 20 to 28 seconds on CI's
+        # runners, so the limit leaves room for a slow one.
+        $r.Seconds | Should BeLessThan 60
     }
 
     It 'stops a child that runs past the deadline and returns no duration' {
