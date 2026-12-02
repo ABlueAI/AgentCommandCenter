@@ -8,7 +8,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { summarize, lockExpiries, read, ERRORS } = require('./commander-read.js');
+const { summarize, lockExpiries, read, ERRORS, MAX_LIST_PAGES } = require('./commander-read.js');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -102,8 +102,52 @@ async function run() {
   await read(broken, now).then(() => assert(false, 'a non-list throws'), (e) => assert(e.code === 'bad-response', 'a non-list answer is a bad response'));
   const down = async () => { throw new Error('offline'); };
   await read(down, now).then(() => assert(false, 'offline throws'), (e) => assert(e.code === 'network-error', 'a network failure is reported'));
-  assert(ERRORS.includes('rate-limited') && ERRORS.includes('internal-error') && ERRORS.length === 5, 'the error codes are a fixed list');
+  assert(ERRORS.includes('rate-limited') && ERRORS.includes('internal-error') && ERRORS.includes('too-many') && ERRORS.length === 6, 'the error codes are a fixed list');
   await read(undefined, now).then(() => assert(false, 'no fetch throws'), (e) => assert(e.code === 'internal-error', 'a missing fetch (old Node) is an internal error, not a network one'));
+
+  // Pagination (Codex's P2 on #289): both listings are read to the end, never one page only.
+  const many = (n, make) => Array.from({ length: n }, (_, i) => make(i));
+  const bigPulls = many(150, (i) => pr({ number: 1000 + i, labels: L('runner') }));
+  bigPulls[140] = pr({ number: 1140, body: '<!-- runner-lock: expires=2026-11-25T21:00Z -->', draft: false }); // live lock on page 2
+  const bigIssues = many(100, (i) => ({ title: 'S' + (i % 10) + ': c', user: { login: 'someone' } }));
+  bigIssues.push({ title: 'S99: page two claim', user: { login: 'ABlueAgent' } }); // claim on page 2
+  const pageOf = (list, url) => { const p = Number(new URL(url).searchParams.get('page')); return list.slice((p - 1) * 100, p * 100); };
+  const paged = [];
+  const pager = async (url) => {
+    paged.push(url);
+    if (url.includes('/pulls')) return ok(pageOf(bigPulls, url));
+    if (url.includes('/issues')) return ok(pageOf(bigIssues, url));
+    return ok(events);
+  };
+  const big = await read(pager, now);
+  assert(big.ok === true && JSON.stringify(big.livePRs) === '[1140]', 'a live lock on the second page of PRs is counted');
+  assert(big.claimedSessions.includes('S99'), 'a claim issue on the second page is counted');
+  assert(big.stalledRunnerPRs.length === 149, 'every PR on every page is read (got ' + big.stalledRunnerPRs.length + ')');
+  assert(paged.filter((u) => u.includes('/pulls')).length === 2 && paged.filter((u) => u.includes('/issues')).length === 2,
+    'it stops at the first short page (two pages each here)');
+  assert(paged.every((u) => /[?&]per_page=100(&|$)/.test(u) && /[?&]page=\d+(&|$)/.test(u)), 'every listing request names per_page=100 and a page');
+
+  const exact = many(100, (i) => pr({ number: 2000 + i }));
+  const exactCalls = [];
+  const exactFetch = async (url) => { exactCalls.push(url); return ok(url.includes('/pulls') ? pageOf(exact, url) : url.includes('/issues') ? [] : events); };
+  const ex = await read(exactFetch, now);
+  assert(ex.ok === true && exactCalls.filter((u) => u.includes('/pulls')).length === 2, 'a full page of exactly 100 is followed by a check of the next page');
+
+  const endless = async (url) => ok(url.includes('/pulls') ? many(100, (i) => pr({ number: 3000 + i })) : url.includes('/issues') ? [] : events);
+  let endlessCalls = 0;
+  const countEndless = async (url) => { if (url.includes('/pulls')) endlessCalls++; return endless(url); };
+  await read(countEndless, now).then(() => assert(false, 'a listing past the bound throws'),
+    (e) => assert(e.code === 'too-many', 'a listing still full after the page bound fails visibly as too-many'));
+  assert(endlessCalls === MAX_LIST_PAGES && MAX_LIST_PAGES === 10, 'the page bound is 10 pages (1,000 entries), then it stops');
+
+  const page2Fails = async (url) => {
+    if (url.includes('/issues') && url.includes('page=2')) return { ok: false, status: 502, headers: { get: () => null }, text: async () => '' };
+    if (url.includes('/pulls')) return ok([]);
+    if (url.includes('/issues')) return ok(many(100, () => ({ title: 'x', user: { login: 'someone' } })));
+    return ok(events);
+  };
+  await read(page2Fails, now).then(() => assert(false, 'a failed later page throws'),
+    (e) => assert(e.code === 'http-error' && e.status === 502, 'a failure on a later page fails the whole read, never a partial count'));
 
   process.stdout.write('\ncommander-read: ' + passed + ' passed, ' + failed + ' failed\n');
   process.exit(failed ? 1 : 0);

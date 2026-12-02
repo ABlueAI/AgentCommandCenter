@@ -74,8 +74,11 @@ So:
   `/permissions`; if it can't, the prompt is the only thing that keeps the commander from changing
   a routine, which is why no outside text reaches it, and doing step 80 means Blue accepts that.
 - **The public API's limit:** GitHub allows about 60 unauthenticated requests an hour from one
-  address. A tick makes 3 to 5; ticks outside the window make none. A rate-limit answer starts
-  nothing that tick and is logged.
+  address. A tick makes 3 to 5 today (one page each of open PRs and claim issues, one to three of
+  events), plus one per further 100 open PRs or claim issues: the reader reads each listing to its
+  last page, and past 1,000 of either it fails with `too-many` rather than count part of the list.
+  Ticks outside the window make none. A rate-limit or `too-many` answer starts nothing that tick and
+  is logged.
 
 ## How it shares the work with the runner and the sweeper
 

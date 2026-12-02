@@ -16,7 +16,12 @@ const REPO = 'ABlueAI/AgentCommandCenter';
 const API = 'https://api.github.com/repos/' + REPO;
 const HOUR = 60 * 60 * 1000;
 const MAX_EVENT_PAGES = 3; // GitHub keeps at most 300 public events.
-const ERRORS = Object.freeze(['rate-limited', 'http-error', 'bad-response', 'network-error', 'internal-error']);
+const PAGE_SIZE = 100;
+// Open PRs and claim issues: up to 1,000 of each. Past that the reader fails with `too-many`
+// rather than count from a partial listing (Codex's P2 on #289: a lock or claim on a later page
+// must not drop out silently). Each page is one of the public API's 60 requests an hour.
+const MAX_LIST_PAGES = 10;
+const ERRORS = Object.freeze(['rate-limited', 'http-error', 'bad-response', 'network-error', 'internal-error', 'too-many']);
 
 const labelsOf = (pr) => (Array.isArray(pr.labels) ? pr.labels : []).map((l) => String((l && l.name) || ''));
 const loginOf = (x) => (x && x.user && typeof x.user.login === 'string' ? x.user.login : '');
@@ -114,9 +119,21 @@ async function getJson(fetchImpl, url) {
   return data;
 }
 
+// Every page of a listing, until a page shorter than PAGE_SIZE. A listing still full after
+// MAX_LIST_PAGES pages throws `too-many`: it is never counted from part of the list.
+async function getAll(fetchImpl, url) {
+  const all = [];
+  for (let page = 1; page <= MAX_LIST_PAGES; page++) {
+    const batch = await getJson(fetchImpl, url + '&per_page=' + PAGE_SIZE + '&page=' + page);
+    all.push(...batch);
+    if (batch.length < PAGE_SIZE) return all;
+  }
+  throw new ReadError('too-many', 0);
+}
+
 async function read(fetchImpl, now) {
-  const pulls = await getJson(fetchImpl, API + '/pulls?state=open&per_page=100');
-  const claimIssues = await getJson(fetchImpl, API + '/issues?state=open&labels=agent-claimed&per_page=100');
+  const pulls = await getAll(fetchImpl, API + '/pulls?state=open');
+  const claimIssues = await getAll(fetchImpl, API + '/issues?state=open&labels=agent-claimed');
   const events = [];
   let reached = false;
   for (let page = 1; page <= MAX_EVENT_PAGES && !reached; page++) {
@@ -142,4 +159,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { summarize, lockExpiries, read, ERRORS, REPO };
+module.exports = { summarize, lockExpiries, read, ERRORS, REPO, MAX_LIST_PAGES };
