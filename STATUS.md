@@ -3,7 +3,17 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-02 by the PR sweeper's second status PR of the day (covers main up to 6bb4906:
+Updated 2026-12-02 by the PR sweeper's third status PR of the day (covers main up to b38a3e6:
+PR #371, test suites can't pass without asserting (audit rows); PR #354, Codex's test-suite audit
+(ten test gaps on `main`); PR #350, the Quick Links editor waits for its data (audit rows); PR
+#391, the 12 plan rows that waited only on a cut PC check marked `DONE` (D-095, Blue: "Yes, mark
+done"); PR #378, merge-history parser and diagnostics follow-ups (#288); PR #331, the month-one
+low follow-ups (#164; pane IDs now survive a renderer reload, with Blue's answer 8 on #332's
+conflict); PR #373, the four plan-sync CI audit rows; PR #289, S67's commander on H1 (standing
+prompt and set-up; S67 stays `IN PROGRESS` until Blue sets it up on H1, checklist step 80);
+verified: GitHub's REST API, read 2026-12-02 about 18:40 UTC, shows them merged 2026-12-02 08:25
+to 16:27 UTC in that order).
+Before that: updated 2026-12-02 by the PR sweeper's second status PR of the day, PR #393 (covers main up to 6bb4906:
 PR #347, settings read failures refused visibly and one process per profile owns session records
 (audit rows); PR #319, Video Scout's Gemini and download hardening (Gemini CLI signs in with
 `GEMINI_API_KEY` only, tools denied, minimal child environment, native executables only); PR #306,
@@ -168,7 +178,7 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   never as passed; steps 94, 95, 78, 69, 65 and 70 are kept. The cut steps are 15, 29, 38, 39, 40,
   41, 44, 45, 48, 73, 74, 76, 79, 81, 83 and 97: wherever a bullet below still names one of them
   as a check Blue has to do, it is cut, not pending, and no agent asks Blue for it again. Plan rows that waited only on a cut
-  check are marked done by open PR #391 (not verified until it merges).
+  check are marked done by PR #391 (merged 2026-12-02; verified: GitHub's REST API).
 
 - **Procedural asks go to agents (PR #301, merged 2026-11-26; Blue, 2026-11-25, D-090):** agents
   no longer ask Blue procedural questions on PRs (one more push or run, finishing after the review
