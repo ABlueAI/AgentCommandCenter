@@ -96,7 +96,22 @@ const EMPTY = path.join(path.dirname(BIN), 'gh-empty');
       const c = await runGhShim({ argv, env: { PATH: 'X' }, realGh: process.execPath, ghConfigDir: EMPTY, binDir: BIN, getToken: async () => { spawned = true; return { token: TOKEN }; }, spawn: () => { spawned = true; return { status: 0 }; }, stderr: sink, fs: { mkdirSync() {} } });
       assert(c === 2 && !spawned && /not available here/.test(errText), `gh ${argv.join(' ')} is refused (no token minted, gh not run)`);
     }
-    for (const argv of [['auth', 'status'], ['auth', 'status', '--hostname', 'github.com'], ['auth', 'status', '--hostname=github.com'], ['auth', 'status', '-h', 'github.com'], ['config', 'get', 'editor'], ['pr', 'list']]) {
+    // Flags before or between the command words (cobra accepts them there, and a flag without `=` may take
+    // the next argument as its value): every such ordering of a refused command is refused too.
+    for (const argv of [
+      ['auth', '-h', 'github.com', 'token'], ['auth', '--hostname', 'github.com', 'token'], ['auth', '--hostname=github.com', 'token'],
+      ['--repo', 'x/y', 'auth', 'token'], ['-R', 'x/y', 'auth', 'token'], ['auth', '-h', 'github.com', 'login'], ['auth', '--unknown', 'v', 'setup-git'],
+      ['config', '--host', 'github.com', 'set', 'pager', 'cat'], ['config', '-h', 'github.com', 'set', 'pager', 'cat'], ['--repo', 'x/y', 'config', 'set', 'pager', 'cat'],
+      ['--repo', 'x/y', 'alias', 'set', 'x', 'y'], ['-R', 'x/y', 'extension', 'install', 'o/r'],
+      ['auth', '-h', 'github.com', 'status', '-t'], ['auth', '-t', 'status'], ['--show-token', 'auth', 'status'],
+      ['auth', '--', 'token'], ['-R', 'x/y', '--', 'auth', 'token'],
+      ['-a', 'b', '-c', 'd', '-e', 'f', '-g', 'h', '-i', 'j', '-k', 'l', '-m', 'n', '-o', 'p', 'auth', 'token'],
+    ]) {
+      errText = ''; spawned = false;
+      const c = await runGhShim({ argv, env: { PATH: 'X' }, realGh: process.execPath, ghConfigDir: EMPTY, binDir: BIN, getToken: async () => { spawned = true; return { token: TOKEN }; }, spawn: () => { spawned = true; return { status: 0 }; }, stderr: sink, fs: { mkdirSync() {} } });
+      assert(c === 2 && !spawned && /not available here/.test(errText), `gh ${argv.join(' ')} is refused whatever the flag order (no token minted, gh not run)`);
+    }
+    for (const argv of [['auth', 'status'], ['auth', 'status', '--hostname', 'github.com'], ['auth', 'status', '--hostname=github.com'], ['auth', 'status', '-h', 'github.com'], ['auth', '-h', 'github.com', 'status'], ['config', 'get', 'editor'], ['config', '--host', 'github.com', 'get', 'editor'], ['pr', 'list'], ['-R', 'x/y', 'pr', 'list'], ['--repo=x/y', 'issue', 'view', '12'], ['pr', 'create', '--title', 'auth token', '--body', 'config set']]) {
       const c = await runGhShim({ argv, env: { PATH: 'X' }, realGh: process.execPath, ghConfigDir: EMPTY, binDir: BIN, getToken: async () => ({ token: TOKEN }), spawn: () => ({ status: 0 }), fs: { mkdirSync() {} } });
       assert(c === 0, `gh ${argv.join(' ')} is allowed`);
     }

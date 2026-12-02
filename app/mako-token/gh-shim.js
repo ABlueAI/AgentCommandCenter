@@ -24,13 +24,67 @@ const REFUSED_TOP = new Set(['alias', 'extension', 'extensions', 'ext']);
 // gh auth status --show-token / -t, in a cluster (-at) and in pflag's `=` forms (--show-token=true, -t=true).
 const SHOWS_TOKEN = /^(?:--show-token(?:=.*)?|-[A-Za-z]*t.*)$/;
 
+// gh parses flags with cobra/pflag, which accepts flags before, between and after the subcommand words;
+// while it looks for the subcommand, a flag without `=` (`--hostname x`, `-h x`) may take the next
+// argument as its value. So `gh auth -h github.com token` runs `gh auth token`. The shim can't know every
+// gh flag, so it reads the two command words under every way the flags could take values, and refuses
+// if any reading is refused: an ambiguous command line is refused, never allowed.
+// Each flag doubles the readings, so the walk stops after this many flag steps and refuses.
+const MAX_FLAG_STEPS = 64;
+
+/** Every possible [first word index, second word index] (-1 = none), or null if too ambiguous to read. */
+function commandWordReadings(argv) {
+  const readings = new Map();
+  let flagSteps = 0;
+  let tooMany = false;
+  const walk = (i, words) => {
+    if (tooMany) return;
+    if (words.length === 2 || i >= argv.length) {
+      const pair = [words.length > 0 ? words[0] : -1, words.length > 1 ? words[1] : -1];
+      readings.set(pair.join(','), pair);
+      return;
+    }
+    const a = String(argv[i]);
+    if (a === '--') {
+      // Conservatively, anything after `--` may still be a command word.
+      const rest = [...words];
+      for (let j = i + 1; j < argv.length && rest.length < 2; j++) rest.push(j);
+      walk(argv.length, rest);
+      return;
+    }
+    if (a.startsWith('-')) {
+      if (++flagSteps > MAX_FLAG_STEPS) { tooMany = true; return; }
+      const mayTakeValue = !a.includes('=') && (a.startsWith('--') || a.length === 2);
+      walk(i + 1, words);
+      if (mayTakeValue) walk(i + 2, words);
+      return;
+    }
+    walk(i + 1, [...words, i]);
+  };
+  walk(0, []);
+  return tooMany ? null : [...readings.values()];
+}
+
+function refusedForReading(argv, w0, w1) {
+  const first = w0 >= 0 ? String(argv[w0]) : undefined;
+  const second = w1 >= 0 ? String(argv[w1]) : undefined;
+  if (REFUSED_TOP.has(first)) return `"gh ${first}" is not available here: it would plant code or behaviour that runs in every later pane with the token set.`;
+  if (first === 'config' && second === 'set') return '"gh config set" is not available here: it would persist settings (a pager, browser or editor command) into every later pane\'s shared gh config.';
+  if (first === 'auth') {
+    if (REFUSED_AUTH.has(second)) return `"gh auth ${second}" is not available here: panes use a GitHub App token that mako-token hands to each gh call and never shows or stores.`;
+    // The flag may sit anywhere, before or after the command words.
+    if (second === 'status' && argv.some((a, i) => i !== w0 && i !== w1 && SHOWS_TOKEN.test(String(a)))) return '"gh auth status --show-token" would print the token; it is not available here.';
+  }
+  return null;
+}
+
 /** null if allowed, else the reason. */
 function refusedReason(argv) {
-  if (REFUSED_TOP.has(argv[0])) return `"gh ${argv[0]}" is not available here: it would plant code or behaviour that runs in every later pane with the token set.`;
-  if (argv[0] === 'config' && argv[1] === 'set') return '"gh config set" is not available here: it would persist settings (a pager, browser or editor command) into every later pane\'s shared gh config.';
-  if (argv[0] === 'auth') {
-    if (REFUSED_AUTH.has(argv[1])) return `"gh auth ${argv[1]}" is not available here: panes use a GitHub App token that mako-token hands to each gh call and never shows or stores.`;
-    if (argv[1] === 'status' && argv.slice(2).some((a) => SHOWS_TOKEN.test(a))) return '"gh auth status --show-token" would print the token; it is not available here.';
+  const readings = commandWordReadings(argv);
+  if (!readings) return `too many flags before the subcommand: the shim can't tell which gh command this is, so it is not available here. Put the subcommand first.`;
+  for (const [w0, w1] of readings) {
+    const reason = refusedForReading(argv, w0, w1);
+    if (reason) return reason;
   }
   return null;
 }
