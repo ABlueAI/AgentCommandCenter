@@ -3,7 +3,67 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-11-26 by the PR sweeper's status PR (covers main up to 0a5702c: PR #254, S38's full
+Updated 2026-12-02 by the PR sweeper's status PR of the day (covers main up to b62f66b:
+PR #385, docs/SWEEPER.md carries every rule of the sweeper's stored prompt (Job E stays broad,
+Blue, 2026-12-02); PR #351, scripts report failure through their exit code (four audit rows);
+PR #333, plain Node branch tests across 62 main-process modules; PR #346, dependency patch and
+minor updates (the Page Reader's Playwright pins, checklist step 98); PR #349, controlled-run
+admission (three audit rows); PR #386, checklist ticks for PC checks 88, 90, 91 and 96 (step 89
+half done) and the `npm ci` line; none of them is a plan row; verified: GitHub's REST API, read
+2026-12-02 about 06:50 UTC, shows them merged 2026-12-02 05:36 to 05:56 UTC in that order).
+Before that: updated 2026-12-01 by the PR sweeper's third status PR of the day, PR #384 (covers main up to b74fdf5:
+PR #382, usage fixes for the Claude routines (the PR sweeper's change-check and 6-hour schedule,
+Plan sync twice a day, the all-day runner kept off); not a plan row; verified: GitHub's REST API,
+read 2026-12-01 about 22:15 UTC, shows it merged 2026-12-01 19:44 UTC). Before that: updated
+2026-12-01 by the PR sweeper's second status PR of the day, PR #381 (covers main up to 115c785:
+PR #376, Codex's follow-up on safe error codes (the Gemini key IPC refusal comment, #248; seven
+other rows deferred); PR #377, Codex's follow-up on the licence checker and notices (the app
+README's vendor layout and the TTS comment, #168; the other rows deferred); neither is a plan row;
+verified: GitHub's REST API, read 2026-12-01 about 17:15 UTC, shows them merged 2026-12-01 16:24
+and 16:25 UTC in that order). Before that: updated 2026-12-01 by the PR sweeper's status PR of
+the day, PR #380 (covers main up to 8c13978:
+PR #369, `npm test` discovers the app's test files (`app/run-tests.js`) instead of a list in
+`app/package.json`; PR #335, S38's low-severity hardening (explicit renderer sandbox, no
+webviews; Blue's restart check is checklist step 97); neither is a plan row; verified: GitHub's
+REST API, read 2026-12-01 about 12:50 UTC, shows them merged 2026-11-29 16:01 and 16:02 UTC in
+that order). It also carries PR #379's update, which it replaces, never merged:
+updated 2026-11-29 by the PR sweeper's status PR of the day (covers main up to 6203b82:
+PR #356, startup wiring and preference saves (audit rows 10, 27 and 28); PR #355, Codex's audit
+of unfiled follow-ups (`docs/audits/followups-2026-11.md`); PR #353, launch dialogs keep their own
+options (four renderer audit rows); PR #344, Pester coverage for `scripts/`; PR #332, app
+follow-ups from the S39 proof replay (issue #196, part); none of them is a plan row; verified:
+GitHub's REST API, read 2026-11-29 about 06:50 UTC, shows them merged 2026-11-28 07:04, 07:05,
+07:06, 07:07 and 07:10 UTC in that order). It also carries PR #375's update, which it replaces:
+updated 2026-11-28 by the PR sweeper's status PR of the day (covers main up to 4a879f1:
+PR #308, S56's five renderer state bugs (#234 to #237 and #239), which completes S56 with #307;
+verified: GitHub's REST API, read 2026-11-28 about 07:10 UTC, shows it merged 2026-11-28 02:46
+UTC). Before that: updated 2026-11-27 by the PR sweeper's third status PR of the day, PR #368
+(covers main up to 365dd26:
+PR #352, Codex's CI audit; PR #359, Video Scout's Logs copies only the exact usage line (#358);
+verified: GitHub's REST API, read 2026-11-27 about 17:15 UTC, shows them merged 2026-11-27 16:17
+and 16:18 UTC in that order). Before that: updated 2026-11-27 by the PR sweeper's second status PR
+of the day, PR #367 (covers main up to c50b569:
+PR #302, S69's Trail of Bits patterns in security-reviewer; PR #315, account guard line endings
+and PowerShell deny rules; PR #288, S62's tree and merged-work history data; PR #327, the fence
+hook's page-reader host rule; PR #339, D-091 and D-092 in the rules (Claude's review alone while
+Codex's quota is out; Claude fixes every Codex PR); PR #307, S56's audio bugs; PR #310, fix #210
+(the 3 install scripts); PR #314, fix #249 (secure.json refuses instead of overwriting); PR #316,
+one trusted-sender check on every IPC handler; PR #324, the account guard's remaining command
+forms and work budget; PR #326, authority levels match the docs; PR #334, terminal clipboard,
+paste and links; PR #360, Quick Links refuses every Unicode bidi control (#340); PR #343, renderer
+module tests; PR #362, checklist step 90's duplicate renumbered to 96; verified: GitHub's REST
+API, read 2026-11-27 about 15:50 UTC, shows them merged 2026-11-27 05:11 to 15:37 UTC in that
+order). Before that: updated 2026-11-27 by the PR sweeper's status PR #338 (covers main up to d664229: PR #317, Codex's
+main-process and scripts audit; PR #318, Codex's renderer audit; PR #286, S46's session hygiene;
+PR #287, S47's Symvibe OSS record; verified: GitHub's REST API, read 2026-11-27 about 05:15 UTC,
+shows them merged 2026-11-26 23:42 UTC to 2026-11-27 05:10 UTC in that order). Before that:
+updated 2026-11-26 by the PR sweeper's second status PR of the day, PR #328, never merged, its
+edits carried here (covers main up to 0baa0cd:
+PR #312, the runner record for issue #304, merged 2026-11-26 18:42 UTC (verified: GitHub's REST
+API, read 2026-11-26 about 23:40 UTC); before it, up to 1136f88: PR #303, the checklist cleanup; PR #301, D-090 in the rules; PR #300, S68's re-pins; PR #283, S66's
+shared navigation; PR #208, S53's AgentPlayback record; verified: GitHub's REST API, read
+2026-11-26 about 18:45 UTC, shows them merged 2026-11-26 06:59 to 07:05 UTC in that order). Before
+that: updated 2026-11-26 by the PR sweeper's status PR #309 (covers main up to 0a5702c: PR #254, S38's full
 security check; PRs #291, #293 and #292, Codex's lane widened to sensitive work; PR #230, S54's
 Claude video analysis; PR #294, Blue's open-source verdicts and rows S68 to S72; verified: GitHub's
 REST API, read 2026-11-26 about 05:45 UTC, shows them merged 2026-11-25 08:51 UTC to 2026-11-26
@@ -54,14 +114,23 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   review run past the run cap, instead of stopping as "needs Blue".
 
 - **The PR sweeper (PR #225, merged 2026-11-25, verified as above; Blue approved it on 2026-11-23, docs/DECISIONS.md
-  2026-11-23):** a Claude routine, "Mako PR sweeper", fires hourly (and on every push to `main` once
-  that trigger is added). It merges `main` into conflicting `claude/` PRs and Codex's docs-only record PRs (on Codex's
-  other PRs it asks Codex in a comment), clears
+  2026-11-23):** a Claude routine, "Mako PR sweeper". Since PR #382 (merged 2026-12-01), docs/SWEEPER.md
+  "Schedule" sets it to fire every 6 hours (1:37, 7:37, 13:37 and 19:37 Eastern), hourly only on
+  days Blue says are busy, never on a push to `main` (Blue removed that trigger on 2026-11-28), and
+  every fire except the daily 1:37 full sweep first runs a change-check and stops at once when
+  nothing changed in the last 6 hours 20 minutes; the short prompt, change-check included, is
+  applied as of 2026-12-02, and the schedule is not verified (see below). It merges `main` into conflicting `claude/` PRs and, since PR #339 (D-092, merged 2026-11-27),
+  every conflicting `codex/` PR too, fixing Codex's PRs itself instead of asking Codex, clears
   `waits-for-merge` waits, opens PRs for Codex branches that have none and reviews them, and keeps
   this file current through one status PR a day. Its instructions are
-  [docs/SWEEPER.md](docs/SWEEPER.md). Blue's part: checklist step 70 (about 5 minutes: add the
-  push-to-`main` trigger and turn on its notifications). Not verified: whether the push trigger is
-  set; an agent reading the routine back checks it (step 70).
+  [docs/SWEEPER.md](docs/SWEEPER.md). Blue's part: checklist step 70 (about 5 minutes: turn on its
+  notifications; its push-trigger part was withdrawn by PR #382). PR #384's fire (2026-12-01 about 22:09 UTC,
+  outside the 6-hour times) still ran the older long prompt. PR #385 (merged 2026-12-02) makes docs/SWEEPER.md carry every
+  live rule of the stored prompt, Job E (moving PRs whose builder has ended through review to ready)
+  included, and keeps the dropped sentences in the record docs/SWEEPER-STORED-PROMPT-2026-12-01.md.
+  This status PR's fire (2026-12-02 06:37 UTC) ran the short prompt (verified: the fire's own
+  prompt text). Whether the routine's schedule is the 6-hour one is not verified: a 06:37 UTC fire
+  also fits an hourly schedule; reading the routine back checks it.
 - **Video Scout (S54, PR #230, merged 2026-11-26):** Claude Code analyzes a YouTube or Vimeo video from frames
   sampled at scene changes (at least one every 10 seconds, near-duplicates dropped, 640 px or 1280 px
   in detail mode, at most 120 frames with batching) and an on-device Whisper transcript, using
@@ -77,6 +146,48 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   SkillSpector and Obsidian Skills, S69 pattern-mines Trail of Bits skills into `security-reviewer`,
   S70 one claude-security trial scan (Blue starts it, checklist step 85), S71 one elephant-goldfish
   trial on the Composer spec, S72 an E2E smoke test on Windows runners.
+
+- **Procedural asks go to agents (PR #301, merged 2026-11-26; Blue, 2026-11-25, D-090):** agents
+  no longer ask Blue procedural questions on PRs (one more push or run, finishing after the review
+  cap, OSS verdicts and taste calls with a recommendation, Codex-pass gaps, failed CI rounds); they
+  take the recommended default, mark it 🤖 in the TLDR, and his merge approves it. Merges, review
+  approvals, credentials, spending, deletes and his PC steps stay his (AGENTS.md "Deciding without
+  asking").
+- **Checklist cleanup (PR #303, merged 2026-11-26):** BLUE-CHECKLIST.md opens with "Open for Blue,
+  by when", one short list of what is still his; steps done, superseded or moved to agents are
+  ticked, struck or re-labelled there.
+- **Shared navigation (S66, PR #283, merged 2026-11-26):** the three-tab layout (brain, control
+  room, aquarium) behind a setting, the Ctrl K palette and the one Settings page are on `main`. Its
+  "Done when" still needs the batched PC-check session, so S66 stays IN PROGRESS (#283).
+- **S68 done (PR #300, merged 2026-11-26):** the pin-and-scan scanner is SkillSpector 2.13.7
+  (commit `c323ad4`, Apache-2.0, `--no-llm` only) and Obsidian Skills is 1.2.3 from
+  `obsidianmd/obsidian-skills` (commit `a53f591`, MIT); verified: docs/decisions/OSS-ecc.md and
+  docs/decisions/OSS-obsidian-skills.md on `main` record both pins and audits, and BLUE-CHECKLIST.md
+  step 31 names the new source and pin. The Obsidian Skills scan was partial, so its result is
+  not a pass, and the plugin install from the new source waits for Blue's word on PR #300 (step 31).
+- **S53 done (PR #208, merged 2026-11-26):** AgentPlayback is vetted and recorded in
+  docs/decisions/OSS-agentplayback.md with Blue's verdict, PATTERN-MINE; no build.
+- **Codex's November audits (PRs #317 and #318, merged 2026-11-26 and 2026-11-27):**
+  `docs/audits/codex-main-2026-11.md` (main process and scripts) and
+  `docs/audits/codex-renderer-2026-11.md` (renderer) list findings on `main` at `1136f88`, each
+  with severity and a fix idea; security rows give a title and severity only. Codex PR #336
+  (issue #329, confirm before removing a worktree), open as of 2026-11-27 05:15 UTC, takes the main
+  audit's first high row (verified: GitHub's REST API for #336 and #329, and the audit's line 9).
+  PR #352 (merged 2026-11-27) adds `docs/audits/codex-ci-2026-11.md`, the CI workflow audit at
+  `1b23fc8`, in the same form. PR #359 (merged 2026-11-27) fixes the renderer audit's security row
+  "Video Scout log handling" (medium; issue #358, closed; verified: GitHub's REST API for #358).
+  On 2026-12-02, PR #351 fixed four main-audit rows (scripts report failure through their exit
+  code), PR #349 the three controlled-run admission rows Codex was asked to fix, and PR #333 added branch tests across 62
+  main-process modules.
+- **Session hygiene (S46, PR #286, merged 2026-11-27):** every recorded Claude session has an
+  owner, a state and a "done when"; finished sessions archive themselves; the Terminals tab shows
+  a once-a-day list of sessions idle 3 days or more. Its "Done when" still needs Blue's PC check
+  (checklist step 83), so S46 stays IN PROGRESS (#286).
+- **Symvibe record (S47, PR #287, merged 2026-11-27):** `docs/decisions/OSS-symvibe.md` records
+  the builder's defaults under D-090 (crew presets BUILD FRESH, goal-stopping loops ADOPT, branch
+  status BUILD FRESH), which the merge approved; checklist step 84's done-when is met by that merge
+  (not yet ticked). No code yet, so S47
+  stays READY for its build.
 
 - **Release: Mako 1.0.0 is released.**
   - Tag `v1.0.0` was created on 2026-10-18 at `main` commit `37009eb`, which includes the
@@ -134,7 +245,7 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   session's final message (not verified: Blue confirms he has them when he does step 78). New
   findings: 1 high (#258), 11 medium (#259 to #269) and 16 low (15 hardening items and 1 question
   for Blue; checklist issue #270) (verified: the issues on GitHub, 2026-11-24). Known issues #85,
-  #249 and #252 still hold (builder's reading: the code they name is unchanged on `b99e377`; not
+  #249 (since fixed by PR #314, merged 2026-11-27) and #252 still hold (builder's reading: the code they name is unchanged on `b99e377`; not
   re-tested). Nothing was fixed in that PR: each fix comes in its own PR with a neutral title. #265
   needs a repository-settings change only Blue makes (BLUE-CHECKLIST.md step 78), and some findings
   need a check on his PC (step 79).
@@ -177,7 +288,7 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   on Node 22 to test the oldest supported version. Two issues from his PCs are open: #210 (npm's
   allowScripts) and #211 (`app/page-reader.test.js` on a PC with the page-reader agent installed).
   #211 was closed by PR #231 (merged 2026-11-24; checklist step 74 re-runs the tests on his PC);
-  #210 is still open.
+  #210 was fixed by PR #310 (merged 2026-11-27).
 - **Composer research (S16, PR #82):** [docs/decisions/OSS-composer.md](docs/decisions/OSS-composer.md)
   covers Dodaios (sandboxed trial without any model or key), Claude Code's parallel-agent features
   and Projects, Microsoft Conductor, the R15 pattern mine, Cloudroom (no Windows build) and workflow
@@ -207,6 +318,8 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   sync refuse and create nothing when its listing misses every existing sync issue, the cause of the
   2026-10-22 duplicates. PR #247 (issue #156, merged 2026-11-24) makes it refuse too when its listing
   finds fewer items in the "1.1 Month 1" milestone than GitHub counts there (a partial listing).
+  Since PR #382 (merged 2026-12-01) its timer runs twice a day (05:17 and 17:17 UTC) instead of
+  hourly; a push that changes the plan still runs it at once.
 - **Research capture (S15, PR #130 merged 2026-11-04, in progress):** Blue's verdict (2026-11-03): ADOPT
   Playwright MCP as the page reader. Claude in Chrome was rejected: on his PC it returned "This site
   is blocked." on reddit.com, while Playwright MCP read a www.reddit.com thread with no login
@@ -214,6 +327,8 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   URL, a fenced `page-reader` pane allowed only to navigate, snapshot and write its own report, and
   the Reviewer reading that report (docs/decisions/OSS-research-capture.md); step 48 checks it on
   his PC, and S15 is done once it passes.
+  PR #346 (merged 2026-12-02) moves its pins to `@playwright/mcp` 0.0.86 and `playwright` and
+  `playwright-core` 1.66.0-alpha-2026-11-18; Blue re-installs the browser in checklist step 98.
 - **Obsidian Skills (S13, PR #115 merged 2026-10-23, in progress):** `scripts/new-mako-vault.ps1` creates Blue's
   private vault outside this repo, with `Mako index.md` (links to STATUS, PLAN, DECISIONS and the
   checklist on GitHub) an `AGENTS.md` and a `CLAUDE.md`; the kepano/obsidian-skills plugin is to be installed in
@@ -301,12 +416,17 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   (`trig_01LPKxs49xvwN7mcuGLGwyN8`, :07 Eastern, no push) is on and fired at 07:09 UTC. As read
   on 2026-10-23 at about 07:40 UTC, the evening digest (`trig_0166nBynncK2BWPaarALAq8q`) is off,
   the old daily runner is still on with the new prompt, and both new tasks have connectors the plan
-  didn't call for (the digest has the GoHighLevel CRM). Blue's clicks are in checklist step 27;
-  step 27 isn't ticked; step 28 was closed on 2026-11-16 (usage credits off, Blue's word of
-  2026-11-04). The S04 follow-up fixed the prompts' open follow-ups and
-  recorded this read-back (PR #117, merged 2026-10-24; docs/RUNNER.md "Applied so far"). The
-  runner has been off since 2026-11-04 (Blue, 2026-11-21), so steps 27 and 50 wait until he turns
-  it back on.
+  didn't call for (the digest has the GoHighLevel CRM). Step 28 was closed on 2026-11-16 (usage
+  credits off, Blue's word of 2026-11-04). The S04 follow-up fixed the prompts' open follow-ups and
+  recorded this read-back (PR #117, merged 2026-10-24; docs/RUNNER.md "Applied so far"). Read back
+  again on 2026-11-26 (PR #312, issue #304; docs/RUNNER.md "Read back 2026-11-26 (issue #304)"):
+  the all-day runner is on (:07 Eastern, Opus 5.5, no connectors, fires succeed, PRs open as
+  `ABlueAgent`), the evening digest is on (8:03 PM Eastern, push on, no connectors), and the old
+  daily runner is off; checklist step 27 is ticked against that read. The runner's stored prompt,
+  a short wrapper set on 2026-11-24 outside a PR, is now recorded there; changing it is issue
+  #313. Applying the current digest prompt is still step 50. Since PR #382 (merged 2026-12-01;
+  docs/RUNNER.md), the all-day runner has been off since 2026-11-27 and stays off until a plan row
+  needs it and Blue says to turn it on (not verified here: the routines page is not read back).
 - **Guardrails:**
   - The repo-side files are live on `main`, and the merge audit has passed on every merge.
   - Part A (checklist step 2) is done and verified on 2026-10-18. `main` now requires a pull request
@@ -336,7 +456,8 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
     tasks keep their older prompt text until a checklist step applies the new prompts (docs/RUNNER.md).
   - Hard rules (PR #227, merged 2026-11-24; docs/DECISIONS.md 2026-11-23): AGENTS.md opens with
     its hard rules; `READY TO MERGE` needs both Claude's review pass and Codex's pass on the latest
-    head; the agent account keeps to 24 pushes and 120 GitHub writes an hour. PR #244 (merged
+    head (since PR #339, D-091, merged 2026-11-27: Claude's pass alone while Codex's review quota is
+    exhausted); the agent account keeps to 24 pushes and 120 GitHub writes an hour. PR #244 (merged
     2026-11-24) lets a Claude session mark a Codex PR ready under the same rule as its own.
   - The merge audit raised a false alert on 2026-10-18 (issue #35): PR #33 was stacked on #32's
     branch, and its commits reached `main` through PR #34. The audit now counts every commit of a PR
@@ -374,8 +495,9 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   `pr-reviewer` step, then PR #52's capped review loop, on Opus 5.5. PR #83's claim-check prompt
   (step 26, now dropped) was never applied to it: since 05:48 UTC on 2026-10-23 it runs PR #84's
   runner prompt ([docs/RUNNER.md](docs/RUNNER.md) "Applied so far"). S04's hourly all-day runner
-  replaces it (S04 bullet above). Turning it off is part of checklist step 27; as read on
-  2026-10-23 it was still on, and no read since is recorded.
+  replaces it (S04 bullet above). It is off since 2026-11-05 (last fire 2026-11-04), as read on
+  2026-11-26 (PR #312, docs/RUNNER.md "Read back 2026-11-26 (issue #304)"); checklist step 27 is
+  ticked.
 - **Review loop (adopted: PR #52 merged 2026-10-21, applied to the runner the same day):** every PR gets one complete first review ranked
   high, medium and low; high and medium findings are fixed in one batch, low ones go to Follow-ups;
   later runs check only the fixes; at most 5 runs, then "needs Blue" with questions for Blue; one
@@ -520,8 +642,12 @@ verification, and the brief's PR in the private repo was not opened.
   #161 to #163, gap audit A5a to A5c); #227 (hard rules, Codex's pass, pacing), #241
   (S56 not tagged Sensitive), #209 (S48's OSS record) and #244 (Claude sessions mark Codex PRs
   ready).
-- **S56 is `READY`:** its 9 bug issues (#232 to #240) exist, opened on Blue's "Yes, open them"
-  (docs/DECISIONS.md, 2026-11-24) so Codex can build it next.
+- **S56 is `DONE` (#308):** all 9 bug issues (#232 to #240), opened on Blue's "Yes, open them"
+  (docs/DECISIONS.md, 2026-11-24), are fixed and closed: PR #307 (merged 2026-11-27) fixes #232,
+  #233, #238 and #240, and PR #308 (merged 2026-11-28) fixes #234 to #237 and #239, each with a
+  test named for its issue (`app/renderer/renderer-state.test.js` for #308), CI green on both
+  heads (verified: GitHub's REST API for both PRs' check runs and the 9 issues, read 2026-11-28
+  about 07:10 UTC).
 - **Merged but still `IN PROGRESS`,** because each "Done when" needs a check or a verdict: S03
   (step 25), S04 (steps 27 and 50; the runner is off), S05 (steps 23 and 24), S06 (35), S07 (38),
   S08 (39), S09 (44), S10 (40), S11 (41), S12 (29), S13 (31), S15 (48), S21 (45), S31 (re-runs of
