@@ -82,19 +82,19 @@ not edit that file).
 1. **2026-11-12, about 10 minutes: create the App.** GitHub > Settings > Developer settings > GitHub Apps
    > New. Name `mako-agents`. Untick Webhook. Permissions exactly as above. "Only on this account".
    Create it, note the **App ID**, then "Generate a private key" and save the `.pem` to
-   `C:\Users\levij\.mako-agents\`. Install the App on `ABlueAI/AgentCommandCenter` only (not "All
+   `%USERPROFILE%\.mako-agents\`. Install the App on `ABlueAI/AgentCommandCenter` only (not "All
    repositories"). Verify: the App page lists one installation, "Only select repositories", one repository.
 2. **About 5 minutes: import the key.** From `app\` in PowerShell, after `npm ci`:
 
    ```powershell
-   node mako-token\cli.js import "C:\Users\levij\.mako-agents\<the file>.pem" --app-id <the App ID>
+   node mako-token\cli.js import "$env:USERPROFILE\.mako-agents\<the file>.pem" --app-id <the App ID>
    ```
 
    It checks the key and the installation, finds the slug and the bot's user ID itself, mints one test
    token, stores the key (Windows-protected), writes `%APPDATA%\Mako\mako-agents.json`, deletes the PEM,
    and prints a line `Key fingerprint: SHA256:...`. **Compare it with the fingerprint next to the key on
    the App page.** If they differ, stop: that is not the key you made. Then delete the now-empty
-   `C:\Users\levij\.mako-agents\` folder if nothing else is in it, and check no other copy of the PEM
+   `%USERPROFILE%\.mako-agents\` folder if nothing else is in it, and check no other copy of the PEM
    exists (Downloads, a synced folder, a password manager attachment). One key per PC, never copied.
    Verify: `node mako-token\cli.js status` prints `ok: mako-agents ... token minted` and never a token.
 3. **Fully restart Mako, then open a new agent pane.** In the pane, verify (each takes seconds):

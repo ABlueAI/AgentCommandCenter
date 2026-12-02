@@ -131,7 +131,7 @@ const EMPTY = path.join(path.dirname(BIN), 'gh-empty');
   // --- launchers ------------------------------------------------------------------------------------
   {
     const runtime = { exe: 'C:\\Program Files\\Mako\\electron.exe', runAsNode: true };
-    const files = launcherFiles({ runtime, ghShimJs: 'C:\\app\\mako-token\\gh-shim.js', cliJs: 'C:\\app\\mako-token\\cli.js', binDir: 'C:\\Users\\b\\AppData\\Roaming\\Mako\\bin' });
+    const files = launcherFiles({ runtime, ghShimJs: 'C:\\app\\mako-token\\gh-shim.js', cliJs: 'C:\\app\\mako-token\\cli.js', binDir: 'C:\\Users\\sampleuser\\AppData\\Roaming\\Mako\\bin' });
     assert(Object.keys(files).sort().join() === 'gh,gh.cmd,gh.ps1,git-credential-mako,mako-claude.cmd', 'the launcher set: gh (sh), gh.cmd, gh.ps1, git-credential-mako, mako-claude.cmd');
     assert(files.gh.startsWith('#!/bin/sh\n') && !files.gh.includes('\r') && files.gh.includes("exec 'C:/Program Files/Mako/electron.exe' 'C:/app/mako-token/gh-shim.js' \"$@\""), 'the sh shim uses LF, forward slashes and exec with "$@"');
     assert(files['git-credential-mako'].includes("'C:/app/mako-token/cli.js' git \"$@\""), 'the git helper runs `cli.js git <action>`');
@@ -147,7 +147,7 @@ const EMPTY = path.join(path.dirname(BIN), 'gh-empty');
     }
     const e = await rejects(async () => launcherFiles({ runtime: { exe: "C:\\o'x\\node.exe" }, ghShimJs: 'a', cliJs: 'b', binDir: 'c' }));
     assert(e && e.code === 'unsafe-path', 'launcherFiles refuses an unsafe runtime path');
-    assert(gitHelperValue('C:\\Users\\b\\AppData\\Roaming\\Mako\\bin') === "!'C:/Users/b/AppData/Roaming/Mako/bin/git-credential-mako'", 'git helper value: ! + quoted forward-slash path');
+    assert(gitHelperValue('C:\\Users\\sampleuser\\AppData\\Roaming\\Mako\\bin') === "!'C:/Users/sampleuser/AppData/Roaming/Mako/bin/git-credential-mako'", 'git helper value: ! + quoted forward-slash path');
 
     const dir = path.join(tmp(), 'bin');
     const first = installLaunchers({ fs, binDir: dir, files });
@@ -160,7 +160,7 @@ const EMPTY = path.join(path.dirname(BIN), 'gh-empty');
 
   // --- App mode in the pane environment ---------------------------------------------------------
   {
-    const ambient = { Path: 'C:\\Windows;C:\\Tools', SystemRoot: 'C:\\Windows', GH_TOKEN: 'ambient', Github_Token: 'ambient2', GH_ENTERPRISE_TOKEN: 'e', GH_HOST: 'evil.example', GH_CONFIG_DIR: 'C:\\Users\\b\\AppData\\Roaming\\GitHub CLI', GIT_CONFIG_COUNT: '9', Git_Config_Key_4: 'core.pager', GIT_CONFIG_PARAMETERS: "'credential.helper=manager'", GIT_ASKPASS: 'evil', GIT_AUTHOR_NAME: 'ABlueAI', ELECTRON_RUN_AS_NODE: '1' };
+    const ambient = { Path: 'C:\\Windows;C:\\Tools', SystemRoot: 'C:\\Windows', GH_TOKEN: 'ambient', Github_Token: 'ambient2', GH_ENTERPRISE_TOKEN: 'e', GH_HOST: 'evil.example', GH_CONFIG_DIR: 'C:\\Users\\sampleuser\\AppData\\Roaming\\GitHub CLI', GIT_CONFIG_COUNT: '9', Git_Config_Key_4: 'core.pager', GIT_CONFIG_PARAMETERS: "'credential.helper=manager'", GIT_ASKPASS: 'evil', GIT_AUTHOR_NAME: 'ABlueAI', ELECTRON_RUN_AS_NODE: '1' };
     const app = { config: CONFIG, binDir: BIN, ghConfigDir: EMPTY };
     const env = buildPtyEnv({ baseEnv: ambient, fencedRole: false, videoScout: false, paneStatusEnv: {}, agentGit: true, agentGitToken: null, agentApp: app });
     const names = Object.keys(env).map((k) => k.toUpperCase());

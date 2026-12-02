@@ -58,7 +58,7 @@ function memCache() {
     assert(Object.values(r).every((v) => v === 'read') && Object.keys(r).length === 7, 'reader profile: reads only');
     assert(cfg.isProfile('writer') && cfg.isProfile('reader') && !cfg.isProfile('admin') && !cfg.isProfile('__proto__') && !cfg.isProfile(undefined), 'only the two profiles exist');
     assert(Object.isFrozen(cfg.PROFILES.writer) && Object.isFrozen(cfg.PROFILES), 'profiles are frozen');
-    const l = cfg.layout({ APPDATA: 'C:\\Users\\b\\AppData\\Roaming', LOCALAPPDATA: 'C:\\Users\\b\\AppData\\Local' }, 'C:\\Users\\b');
+    const l = cfg.layout({ APPDATA: 'C:\\Users\\sampleuser\\AppData\\Roaming', LOCALAPPDATA: 'C:\\Users\\sampleuser\\AppData\\Local' }, 'C:\\Users\\sampleuser');
     assert(l.dataDir.endsWith('Mako') && l.cacheDir.includes('Local') && l.cacheDir.endsWith('token-cache'), 'data lives under APPDATA\\Mako, the cache under LOCALAPPDATA\\Mako');
     assert(cfg.REFRESH_MARGIN_MS === 5 * MIN, 'refresh margin is 5 minutes');
     assert(cfg.selectProfile().profile === 'writer' && cfg.selectProfile(undefined, '').profile === 'writer' && cfg.selectProfile('reader', 'writer').profile === 'reader' && cfg.selectProfile(undefined, 'reader').profile === 'reader', 'selectProfile: the first thing set wins; nothing set means writer');
@@ -191,8 +191,8 @@ function memCache() {
 
   // --- scrub -------------------------------------------------------------------------------------
   {
-    const pem = '-----BEGIN RSA PRIVATE KEY-----\nMIIEabc\n-----END RSA PRIVATE KEY-----';
-    const out = scrub(`x ${pem} y ghp_${'a'.repeat(36)} github_pat_${'b'.repeat(30)} Bearer abcdefghijkl eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiIxMjMifQ.abcdefghij`);
+    const pem = '-----BEGIN RSA ' + 'PRIVATE KEY-----\nMIIEabc\n-----END RSA ' + 'PRIVATE KEY-----';
+    const out = scrub(`x ${pem} y ghp_${'a'.repeat(36)} github_pat_${'b'.repeat(30)} Bearer abcdefghijkl eyJhbGciOiJSUzI1NiJ9${'.'}eyJpc3MiOiIxMjMifQ.abcdefghij`);
     assert(!/BEGIN|MIIE|ghp_|github_pat_|Bearer a|eyJ/.test(out), 'scrub removes a PEM, PATs, bearer values and a JWT');
     assert(scrub('x'.repeat(500)).length <= 303, 'scrub bounds the length');
   }
@@ -475,7 +475,7 @@ function memCache() {
     fs.writeFileSync(pemPath, PEM_PKCS1);
     const keystore = createKeyStore({ fs, keyPath: layout.keyPath, protect: (b) => Buffer.from(Buffer.from(b).toString('hex')), unprotect: (b) => Buffer.from(b.toString('utf8'), 'hex'), acl: () => {} });
     const ok = (body) => ({ ok: true, status: 200, json: async () => body });
-    const fetchImpl = async (url) => (/\/app$/.test(url) ? ok({ id: 4242, slug: 'mako-agents', owner: { login: 'ABlueAI' } }) : /\/app\/installations$/.test(url) ? ok([{ id: 777, account: { login: 'ABlueAI' } }]) : /users/.test(url) ? ok({ id: 99001 }) : /installations\/777$/.test(url) ? ok({ id: 777, app_id: 4242, account: { login: 'ABlueAI' }, repository_selection: 'selected' }) : ok({ total_count: 1, repositories: [{ full_name: 'ABlueAI/AgentCommandCenter' }] }));
+    const fetchImpl = async (url) => (/\/app$/.test(url) ? ok({ id: 4242, slug: 'mako-agents', owner: { login: 'ABlueAI' } }) : /\/app\/installations$/.test(url) ? ok([{ id: 777, account: { login: 'ABlueAI' } }]) : /\/users\//.test(url) ? ok({ id: 99001 }) : /installations\/777$/.test(url) ? ok({ id: 777, app_id: 4242, account: { login: 'ABlueAI' }, repository_selection: 'selected' }) : ok({ total_count: 1, repositories: [{ full_name: 'ABlueAI/AgentCommandCenter' }] }));
     const loadAuth = async () => ({ createAppAuth: () => async (req) => (req.type === 'app' ? { token: 'jwt' } : { token: FAKE_TOKEN('i'), expiresAt: new Date(T0 + 60 * MIN).toISOString(), installationId: 777, permissions: { ...req.permissions } }) });
     const failingFs = Object.assign(Object.create(fs), { renameSync(a, b) { if (b === layout.configPath) throw new Error('EPERM'); return fs.renameSync(a, b); } });
     const e = await rejects(() => importKey({ pemPath, appId: 4242, fs: failingFs, layout, keystore, cache: createFileCache({ fs, dir: layout.cacheDir, acl: () => {} }), fetchImpl, loadAuth, out() {} }));

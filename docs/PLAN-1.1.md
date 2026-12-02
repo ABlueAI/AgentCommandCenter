@@ -555,7 +555,7 @@ Blue (2026-11-10 and 2026-11-11), after `ABlueAgent` was suspended on 2026-11-08
 `mako-agents` (owned by `ABlueAI`, installed on this repository only; permissions Metadata R, Contents
 RW, Pull requests RW, Issues RW, Actions R, Checks R, Commit statuses R) becomes the primary identity for
 local Mako panes, local Claude sessions and the local runner. `ABlueAgent` stays for cloud sessions.
-Blue creates the App on 2026-11-12 and saves its key under `C:\Users\levij\.mako-agents\`. An
+Blue creates the App on 2026-11-12 and saves its key under `%USERPROFILE%\.mako-agents\`. An
 installation token lasts 1 hour and `gh` prefers `GH_TOKEN` to any stored login, so no long-lived
 process may hold one. The design came from an independent review, all agreed; the rules, the commands
 and the compromise procedure are in [docs/MAKO-TOKEN.md](MAKO-TOKEN.md).

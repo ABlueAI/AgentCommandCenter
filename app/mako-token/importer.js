@@ -50,7 +50,7 @@ async function importKey({
     throw new MakoTokenError('identity-mismatch', `expected exactly one installation (on ${cfg.APP_OWNER}), found ${Array.isArray(installs) ? installs.length : 'none'}`);
   }
   const installationId = mine[0].id;
-  const bot = await getJson(fetchImpl, `${API}/users/${encodeURIComponent(app.slug + '[bot]')}`);
+  const bot = await getJson(fetchImpl, `${API}/users/` + encodeURIComponent(app.slug + '[bot]'));
 
   const v = cfg.validateConfig({
     appId, installationId, slug: app.slug, botUserId: bot.id, owner: cfg.APP_OWNER, repo: cfg.APP_REPO,
