@@ -100,6 +100,15 @@ function fakeBoard(columns = COLUMNS) {
       /invalid session table separator/, 'a missing separator cannot silently drop the first row');
     eq(state.writes, [], 'a missing separator produces no repository writes');
   }
+  for (const interruption of ['## Accidental\n', '# Accidental\n']) {
+    // The table sits under a `##` heading, as in the real plan; a heading at that level or higher
+    // straight after a row (no blank line) is an interruption, not the next section.
+    const { api, state } = fakeRepo();
+    const markdown = `# Plan\n## Sessions\n${HEAD}${row('S01', 'A', 'READY')}${row('S02', 'B', 'READY')}${interruption}${row('S03', 'C', 'READY')}\nAfter.\n`;
+    await throws(() => syncPlan({ markdown, planUrl: URL, api }),
+      /interrupted session table before S03 on line 8 /, `a same-or-higher-level heading inside the table fails visibly (${interruption.trim()})`);
+    eq(state.writes, [], 'a table broken by a same-level heading produces no repository writes');
+  }
   {
     const markdown = `# Plan\n## Sessions\n${HEAD}${row('S01', 'A', 'READY')}\n## Other table\n${row('S02', 'B', 'READY')}`;
     eq(parsePlan(markdown).map((s) => s.id), ['S01'], 'a session-shaped row in a different section is outside the table');
@@ -457,6 +466,45 @@ function fakeBoard(columns = COLUMNS) {
       { project: 'P', item: 'item-I5', field: 'F', option: 'ready' },
     ], 'only a missing card is added; changed, unset and new cards get a Status write');
     eq(pages, [{ project: 'P', cursor: null }, { project: 'P', cursor: 'next' }], 'the configured board is read once, across all pages');
+  }
+  {
+    // The board listing's two refusals: an unreadable page, and a cursor that does not advance.
+    // Each fake counts its item-page reads, so a missing guard fails the count instead of hanging.
+    const listing = (pageFor) => {
+      const reads = [];
+      const graphql = async (query, vars) => {
+        if (/projectV2\(number/.test(query)) {
+          return { user: { projectV2: { id: 'P', field: { id: 'F', options: [{ id: 'o1', name: 'Ready' }] } } } };
+        }
+        if (/\bitems\(/.test(query)) {
+          reads.push(vars.cursor);
+          if (reads.length > 5) throw new Error('listing loop did not stop');
+          return pageFor(vars.cursor);
+        }
+        throw new Error('unexpected board query');
+      };
+      return { board: githubBoard(graphql, { login: 'x', number: 1 }), reads };
+    };
+    for (const [label, page] of [
+      ['a null node', { node: null }],
+      ['missing nodes', { node: { items: { pageInfo: { hasNextPage: false, endCursor: null } } } }],
+      ['missing pageInfo', { node: { items: { nodes: [] } } }],
+    ]) {
+      const { board, reads } = listing(() => page);
+      await throws(() => board.columns(), /board item listing is unreadable/, `an unreadable board listing refuses (${label})`);
+      eq(reads.length, 1, `an unreadable board listing stops after one read (${label})`);
+      await throws(() => board.place('I1', 'o1'), /columns\(\) must run before place/, `an unreadable listing leaves no snapshot (${label})`);
+    }
+    {
+      const { board, reads } = listing(() => ({ node: { items: { nodes: [], pageInfo: { hasNextPage: true, endCursor: 'same' } } } }));
+      await throws(() => board.columns(), /board item listing did not advance/, 'a repeated board cursor refuses');
+      eq(reads, [null, 'same'], 'a repeated board cursor stops on the second read');
+    }
+    {
+      const { board, reads } = listing(() => ({ node: { items: { nodes: [], pageInfo: { hasNextPage: true, endCursor: null } } } }));
+      await throws(() => board.columns(), /board item listing did not advance/, 'a missing board cursor with more pages refuses');
+      eq(reads, [null], 'a missing board cursor stops after one read');
+    }
   }
   {
     const calls = [];

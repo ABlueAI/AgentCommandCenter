@@ -113,13 +113,16 @@ function parsePlan(markdown) {
   }
 
   // A blank line or other interruption ends the Markdown table. Refuse if more session rows
-  // appear before the enclosing section ends, including under any subheadings.
+  // appear before the enclosing section ends, including under any subheadings. A heading right
+  // after the last row (no blank line) is an interruption even at the section's own level or
+  // higher, so the scan goes on past it to the end of the section it starts.
   const heading = /^ {0,3}(#{1,6})(?:[ \t]|$)/;
   const section = lines.slice(0, header).reverse().find((line) => heading.test(line));
   const sectionDepth = section ? heading.exec(section)[1].length : 6;
+  const tableEnd = i;
   for (; i < lines.length; i++) {
     const nextHeading = heading.exec(lines[i]);
-    if (nextHeading && nextHeading[1].length <= sectionDepth) break;
+    if (nextHeading && nextHeading[1].length <= sectionDepth && i !== tableEnd) break;
     const nextSession = /^\s*\|?\s*(S\d{2})\s*\|/.exec(lines[i]);
     if (nextSession) {
       throw new Error(`plan sync: interrupted session table before ${nextSession[1]} on line ${i + 1} in docs/PLAN-1.1.md`);
