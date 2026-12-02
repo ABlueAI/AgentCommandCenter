@@ -91,6 +91,8 @@ async function fixture(t, opts = {}) {
       return stdout({ format: { duration: String(opts.probeDuration ?? opts.duration ?? 3.2) }, streams });
     }
     if (args.includes('-fps_mode')) {
+      if (opts.frameFailure === 'scene') return { code: 1, stdout: '', stderr: 'fixture decode error' };
+      if (opts.frameFailure === 'missing-data') return stdout(null);
       // Pass 1: the frame-time log and the 9x8 thumbnails, as FFmpeg's metadata and rawvideo outputs write them.
       const log = candidates.map(({ time }, i) => `frame:${i}    pts:${Math.round(time * 1000)}   pts_time:${time}\nlavfi.scene_score=0.500000`);
       await fs.writeFile(path.join(options.cwd, 'frames.txt'), log.join('\n') + '\n');
@@ -100,10 +102,12 @@ async function fixture(t, opts = {}) {
       return stdout(null);
     }
     if (args.includes('-frames:v')) {
+      if (opts.frameFailure === 'frame') return { code: 1, stdout: '', stderr: 'fixture extraction error' };
       const seek = args[args.indexOf('-ss') + 1];
       await fs.writeFile(args.at(-1), Buffer.from(`fake image at ${seek}`));
       return stdout(null);
     }
+    if (opts.frameFailure === 'audio') return { code: 1, stdout: '', stderr: 'fixture audio error' };
     await fs.writeFile(args.at(-1), Buffer.from(opts.oddPcm ? [0, 0, 4] : [0, 0, 4, 0]));
     return stdout(null);
   };
@@ -180,6 +184,24 @@ test('leaves out --js-runtimes when deno is not found as an absolute path', asyn
   const { analyze, calls } = await fixture(t);
   await analyze();
   for (const call of calls.filter(({ exe }) => exe === 'yt-dlp')) assert(!call.args.includes('--js-runtimes'));
+});
+
+test('refuses unavailable media tools, invalid durations and decode failures before analysis', async (t) => {
+  for (const [options, reason] of [
+    [{ missing: 'ffmpeg' }, /ffmpeg is missing/],
+    [{ metadata: stdout({ duration: 0 }) }, /duration is unavailable/],
+    [{ download: async ({ cwd }) => { await fs.writeFile(path.join(cwd, 'video.mp4'), ''); return stdout(null); } },
+      /MP4 is empty/],
+    [{ frameFailure: 'scene' }, /could not decode its frames/],
+    [{ frameFailure: 'missing-data' }, /scene detection produced no frames/],
+    [{ frameFailure: 'frame' }, /could not extract a sampled frame/],
+    [{ frameFailure: 'audio' }, /audio could not be decoded/],
+  ]) {
+    const { analyze, analysisCalls, root } = await fixture(t, options);
+    await assert.rejects(analyze, reason);
+    assert.equal(analysisCalls().length, 0);
+    assert.deepEqual(await fs.readdir(root), []);
+  }
 });
 
 test('sends shell-free CLI arguments, scene-sampled 640 px frames and the local transcript after the estimate', async (t) => {
@@ -561,7 +583,8 @@ test('Video Scout offers both providers and Claude bypasses the Gemini key and l
   assert.match(html, /<input type="checkbox" id="claudeDetailMode" \/> Detail mode/);
   assert.match(html, /<script src="claude-video-settings\.js"><\/script>/);
   const controls = Object.fromEntries([
-    ['#videoProviderSelect', { value: 'claude' }], ['#taskName', { value: url }],
+    ['#videoProviderSelect', { value: 'claude' }], ['#taskName', { value: url, setAttribute: () => {} }],
+    ['#modalCreate', {}], ['#videoUrlError', { classList: { toggle: () => {} } }],
     ['#geminiVideoOptions', { classList: { toggle: (_class, hidden) => { controls.geminiHidden = hidden; } } }],
     ['#claudeVideoOptions', { classList: { toggle: (_class, hidden) => { controls.claudeHidden = hidden; } } }],
   ]);
@@ -572,17 +595,21 @@ test('Video Scout offers both providers and Claude bypasses the Gemini key and l
     $: (id) => controls[id], URL, ROLES: { 'video-scout': { video: true } },
     state: { chosenRole: 'video-scout', repo: '/synthetic', analysisMode: 'transcript', videoModel: 'gemini-2.5-flash-lite', mediaResolution: 'MEDIUM' },
     cc: { tlogReset: async () => {}, getGeminiKeyStatus: async () => { geminiChecks++; return { ok: true, hasKey: true }; } },
-    updateModalHint: () => {}, closeModal: () => {}, openInAppTerminal: (launch) => launches.push(launch),
+    updateModalHint: () => {},
+    closeModal: () => vm.runInContext('releaseVideoSubmission()', context),
+    openInAppTerminal: (launch) => launches.push(launch),
     appendLog: () => {}, clearSliceRowErrors: () => {}, collectSliceRowValues: () => [],
     videoRangeUi: { detectStaleSliceRows: () => null }, readVideoAnalysisFocus: () => ({}),
     readClaudeVideoSettings: () => settingsResult,
   });
   const sync = js.slice(js.indexOf('function syncVideoProvider()'), js.indexOf('// Reflect what the modal'));
-  const start = js.indexOf('async function createAgent()');
+  const start = js.indexOf('async function launchVideoScout(');
   const upToVideoScout = js.slice(start, js.indexOf('  // S15 Page Reader:', start));
+  const fieldError = js.slice(js.indexOf('function showVideoUrlError('), js.indexOf('function syncVideoProvider()'));
+  const guard = js.slice(js.indexOf('let videoSubmission ='), js.indexOf('function openModal()'));
   // main's #161 helper: the Gemini key status call goes through geminiKeyStatusOrLog.
   const keyStatus = js.slice(js.indexOf('async function geminiKeyStatusOrLog()'), js.indexOf('function updateKeyBanner('));
-  vm.runInContext(keyStatus + sync + upToVideoScout + '\n}', context);
+  vm.runInContext(keyStatus + fieldError + sync + guard + upToVideoScout + '\n}', context);
   await vm.runInContext('syncVideoProvider(); createAgent()', context);
   assert(controls.geminiHidden && !controls.claudeHidden);
   assert.equal(geminiChecks, 0);
@@ -863,19 +890,58 @@ test('IPC maps Whisper replies, cancels only its own run, and logs real errors b
   assert(causes.at(-1) instanceof RangeError, 'the original error goes to the developer console');
 });
 
+test('IPC reports failed renderer deliveries and cancels an active request on shutdown', async () => {
+  let phase = 'transcript';
+  let sendFailure = true;
+  const sent = [];
+  const errors = [];
+  const event = { sender: { send: (_channel, payload) => {
+    if (sendFailure) throw new Error('fixture renderer unavailable');
+    sent.push(payload);
+  } } };
+  const scout = createClaudeVideoScoutIpc({
+    trustedSenderGate: { assess: (candidate) => ({ ok: candidate === event }) },
+    validateVideoUrl: (candidate) => candidate,
+    log: (line) => errors.push(line),
+    analyze: async ({ focus, progress, transcribe, confirm }) => {
+      assert.equal(focus, 'fixture focus');
+      if (phase === 'transcript') return transcribe(Buffer.from([0, 0]), { durationSeconds: 1 });
+      if (!sendFailure) progress('Fixture status');
+      return confirm('Fixture estimate');
+    },
+  });
+  const request = { id: 'pty1', url, focus: '  fixture focus  ' };
+  assert.equal(scout.shutdown(), null);
+  const transcript = await scout.run(event, request);
+  assert.equal(transcript.error, 'Mako could not send the audio to local Whisper.');
+  phase = 'confirm';
+  const estimate = await scout.run(event, request);
+  assert.equal(estimate.error, 'Mako could not show the estimate in the Video Scout pane.');
+  assert.deepEqual(errors, [transcript.error, estimate.error]);
+
+  sendFailure = false;
+  const waiting = scout.run(event, request);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sent[0].status, 'Fixture status');
+  assert.equal(scout.shutdown(), waiting);
+  assert.equal((await waiting).error, 'Claude Video Scout was cancelled.');
+  assert.equal(scout.shutdown(), null);
+  assert.equal(errors.length, 2);
+});
+
 test('main cancels the run when the window reloads, and the renderer shows Whisper failures and cleans terminal text', async () => {
   const main = await fs.readFile(path.join(__dirname, 'main.js'), 'utf8');
   assert.match(main, /win\.webContents\.on\('did-start-navigation', \(details, _url, isInPlace, isMainFrame\) => \{\s*const mainFrame = details\?\.isMainFrame \?\? isMainFrame;\s*const sameDocument = details\?\.isSameDocument \?\? isInPlace;\s*if \(mainFrame && !sameDocument\) claudeScout\.shutdown\(\);/);
 
   const js = await fs.readFile(path.join(__dirname, 'renderer/app.js'), 'utf8');
   const writes = [];
-  const fed = [];
   const submitted = [];
   const cancelled = [];
   let failSubmit = false;
   const context = vm.createContext({
     window: {},
-    terms: new Map([['pty1', { term: { write: (data) => writes.push(data) }, parser: { feed: (data) => fed.push(data) } }]]),
+    // Claude Video Scout writes straight to xterm, without a hidden chat history.
+    terms: new Map([['pty1', { term: { write: (data) => writes.push(data) } }]]),
     cc: {
       claudeVideoScoutTranscript: async (req) => { if (failSubmit) throw new Error('ipc gone'); submitted.push(req); return { ok: true }; },
       claudeVideoScoutCancel: (id) => cancelled.push(id),
@@ -888,7 +954,6 @@ test('main cancels the run when the window reloads, and the renderer shows Whisp
 
   vm.runInContext("writeClaudeVideoPane('pty1', 'a\\x1b[31mred\\x07\\x9b2J\\r\\nnext\\nline')", context);
   assert.equal(writes.at(-1), 'a[31mred2J\r\nnext\r\nline\r\n');
-  assert.equal(fed.at(-1), writes.at(-1));
 
   await vm.runInContext("handleClaudeVideoEvent({ id: 'pty1', token: 't1', pcm: new Uint8Array(2) })", context);
   assert.deepEqual(JSON.parse(JSON.stringify(submitted.at(-1))), { id: 'pty1', token: 't1', error: 'unavailable' });
