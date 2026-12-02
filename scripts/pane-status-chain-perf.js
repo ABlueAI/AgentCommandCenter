@@ -166,4 +166,4 @@ process.stdout.write('CONTROLLED-LIVE ACCEPTANCE MEASUREMENT, NOT EVIDENCE ESTAB
 try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* best effort */ }
 
 const badExit = Array.from(exits.keys()).some((k) => k !== '0');
-process.exitCode = (badExit || stdoutEscaped || stderrEscaped || !censusAvailable) ? 1 : 0;
+process.exit((badExit || stdoutEscaped || stderrEscaped || !censusAvailable) ? 1 : 0);
