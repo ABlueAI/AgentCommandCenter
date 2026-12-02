@@ -3,6 +3,18 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-02: the sweeper's Job E stays broad; the retired sentences move out of its instructions
+
+Blue said this on 2026-12-02 in the cloud session that reassessed PR #385 at his request (verified:
+his words in that session, which this PR's push comes from). The session had recommended narrowing
+Job E to what AGENTS.md already allows and moving the retired list out of docs/SWEEPER.md.
+🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **Job E stays as broad as the stored prompt had it:** the sweeper does the remaining builder steps, fix pushes included, on `claude/` PRs as well as `codex/` ones, with Job E's guards (the 20-minute skip, 2 PRs per fire, no fix push to a PR that changes the rule files, never a Dependabot PR or the status PR). Builder's reading: AGENTS.md "Merge order" should then name Job E beside Jobs A and B; that change is issue #387, in its own PR. | "Yes make that push, not so narrow, what's the downside to broadening the sweeper and having it fix builders prs?" (2026-12-02) |
+| **🤖 Claude decided: the retired sentences are a record, not instructions.** The list of stored-prompt sentences that docs/SWEEPER.md drops, and the read-back itself, live in docs/SWEEPER-STORED-PROMPT-2026-12-01.md, which the sweeper never reads. The sentence-by-sentence comparison was run once (0 missing) and is not a test, so docs/SWEEPER.md can be edited later without matching a prompt that no longer exists. Replaces, in the 2026-12-01 entry below, the list inside docs/SWEEPER.md and the test fixture. | Builder's reading of "Yes make that push" (2026-12-02), answering that recommendation. |
+
 ## 2026-12-01: the sweeper doc carries every rule of the routine's stored prompt
 
 Blue said this in his main chat on 2026-12-01, answering its proposal to carry the stored prompt's
@@ -13,7 +25,7 @@ that. 🤖 marks lines that are the builder's, not Blue's.
 
 | Decision | Blue's words |
 |---|---|
-| **Carry or retire every sentence of the stored prompt.** Each sentence of the stored prompt as read back on 2026-12-01 (`app/test-fixtures/sweeper-stored-prompt-2026-12-01.txt`) is either in docs/SWEEPER.md's blocks or quoted in its list "Stored-prompt sentences this file retires" with what replaces it, so the main chat's read-back can pass before it applies the short prompt. | "regarding the sweeper. yes to your changes and please double check your work." (2026-12-01) |
+| **Carry or retire every sentence of the stored prompt.** Each sentence of the stored prompt as read back on 2026-12-01 (kept in the record docs/SWEEPER-STORED-PROMPT-2026-12-01.md) is either in docs/SWEEPER.md's blocks or quoted in that record with what replaces it, so the main chat's read-back can pass before it applies the short prompt. | "regarding the sweeper. yes to your changes and please double check your work." (2026-12-01) |
 | **🤖 Claude decided: the stored prompt's move-forward job is Job E**, run after Job B and before Job C, where the stored prompt placed it, so its pacing order (conflicts on ready PRs, conflicts on drafts, waits-for-merge, Job E, new Codex PRs) holds; docs/SWEEPER.md's Job D stays STATUS. Builder's reading: the stored prompt's "Jobs A to C" and its place in the text disagree, and its place matches its pacing order. | — |
 | **🤖 Claude decided: what is retired.** The hourly and push-to-`main` sentence (Schedule), the pointer to docs/SWEEPER.md (short prompt step 4), the #218 stop rule (#218 merged 2026-11-24; verified: GitHub's REST API, read 2026-12-01), "at the cap, needs Blue" and "Never answer a question that is Blue's" (D-090), D-058 and D-070 (D-092), D-076's note (now in AGENTS.md "Codex PRs"), "always applies" for Codex's pass and "NOT READY: waiting for Codex's pass" (D-091, READY TEST, AGENTS.md step 3). Builder's reading: each was already overridden, because the stored prompt follows docs/SWEEPER.md where they differ. | — |
 
