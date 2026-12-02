@@ -128,5 +128,11 @@ const mainSrc = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8').replace
   assert(shutdown.includes('videoScoutRunIds.clear()'), 'window-all-closed clears the registry (window shutdown)');
 }
 
+{
+  const { throws } = require('node:assert/strict');
+  throws(() => generateRunId({ now: new Date(NaN), pid: 42, randomHex: '01234567' }),
+    /generated an invalid run ID/);
+}
+
 process.stdout.write(`\nvideo-scout-run-id: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

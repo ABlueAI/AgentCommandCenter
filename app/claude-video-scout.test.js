@@ -65,6 +65,7 @@ async function fixture(t, opts = {}) {
     PATH: 'fake-path', HOME: 'fake-home', ANTHROPIC_API_KEY: 'discard-me', anthropic_auth_token: 'discard-me',
     ANTHROPIC_BASE_URL: 'discard-me', CLAUDE_CODE_OAUTH_TOKEN: 'discard-me',
     CLAUDE_CODE_USE_BEDROCK: 'discard-me', NODE_OPTIONS: 'discard-me', GEMINI_API_KEY: 'discard-me',
+    GH_TOKEN: 'discard-me', GITHUB_TOKEN: 'discard-me', HTTPS_PROXY: 'discard-me',
   };
   let claudeCalls = 0;
   const run = async (exe, args, options) => {
@@ -80,7 +81,7 @@ async function fixture(t, opts = {}) {
     if (exe === 'yt-dlp') {
       if (args.includes('--simulate')) return opts.metadata ?? stdout({ duration: 3.2, live_status: 'not_live' });
       if (opts.download) return opts.download(options);
-      await fs.writeFile(path.join(options.cwd, 'video.mp4'), 'fake video');
+      await fs.writeFile(args[args.indexOf('-o') + 1], 'fake video');
       return stdout(null);
     }
     if (exe === 'ffprobe') {
@@ -90,6 +91,8 @@ async function fixture(t, opts = {}) {
       return stdout({ format: { duration: String(opts.probeDuration ?? opts.duration ?? 3.2) }, streams });
     }
     if (args.includes('-fps_mode')) {
+      if (opts.frameFailure === 'scene') return { code: 1, stdout: '', stderr: 'fixture decode error' };
+      if (opts.frameFailure === 'missing-data') return stdout(null);
       // Pass 1: the frame-time log and the 9x8 thumbnails, as FFmpeg's metadata and rawvideo outputs write them.
       const log = candidates.map(({ time }, i) => `frame:${i}    pts:${Math.round(time * 1000)}   pts_time:${time}\nlavfi.scene_score=0.500000`);
       await fs.writeFile(path.join(options.cwd, 'frames.txt'), log.join('\n') + '\n');
@@ -99,18 +102,24 @@ async function fixture(t, opts = {}) {
       return stdout(null);
     }
     if (args.includes('-frames:v')) {
+      if (opts.frameFailure === 'frame') return { code: 1, stdout: '', stderr: 'fixture extraction error' };
       const seek = args[args.indexOf('-ss') + 1];
       await fs.writeFile(args.at(-1), Buffer.from(`fake image at ${seek}`));
       return stdout(null);
     }
+    if (opts.frameFailure === 'audio') return { code: 1, stdout: '', stderr: 'fixture audio error' };
     await fs.writeFile(args.at(-1), Buffer.from(opts.oddPcm ? [0, 0, 4] : [0, 0, 4, 0]));
     return stdout(null);
   };
   const analyze = () => analyzeVideo({
-    url, focus: 'Describe the color changes.', baseEnv: isolateEnv, tempRoot: root, settings: opts.settings,
+    url, focus: 'Describe the color changes.', baseEnv: isolateEnv, settings: opts.settings,
+    ...(opts.defaultTempRoot ? {} : { tempRoot: root }),
     ...(opts.removeDir ? { removeDir: opts.removeDir } : {}),
     signal: new AbortController().signal, progress: () => {},
-    locate: async (name) => name === opts.missing ? null : name,
+    locate: async (name) => {
+      if (name === opts.missing) return null;
+      return opts.locations?.[name] ?? name;
+    },
     run,
     verifyPolicy: () => ({ ok: !opts.managed }),
     transcribe: async (pcm, { durationSeconds }) => {
@@ -130,6 +139,70 @@ async function fixture(t, opts = {}) {
   const extractions = () => calls.filter(({ exe, args }) => exe === 'ffmpeg' && args.includes('-frames:v') && !args.includes('-fps_mode'));
   return { analyze, calls, root, estimates, analysisCalls, extractions };
 }
+
+test('runs both downloader calls with a minimal environment and a dedicated output folder', async (t) => {
+  const { analyze, calls, root } = await fixture(t);
+  await analyze();
+  const [lookup, download] = calls.filter(({ exe }) => exe === 'yt-dlp');
+  assert.equal(path.dirname(path.dirname(download.cwd)), root);
+  assert.equal(path.basename(download.cwd), 'download');
+  assert.equal(lookup.cwd, download.cwd);
+  assert.deepEqual(lookup.env, download.env);
+  assert.deepEqual(download.env, { TEMP: download.cwd, TMP: download.cwd, TMPDIR: download.cwd });
+  assert.equal(download.args[download.args.indexOf('-o') + 1], path.join(download.cwd, 'video.mp4'));
+});
+
+test('keeps its work folder under the OS temp folder by default, not the Video Scout Library', async (t) => {
+  const { analyze, calls } = await fixture(t, { defaultTempRoot: true });
+  await analyze();
+  const download = calls.find(({ exe, args }) => exe === 'yt-dlp' && !args.includes('--simulate'));
+  const runDir = path.dirname(download.cwd);
+  assert.equal(path.dirname(runDir), os.tmpdir());
+  assert.match(path.basename(runDir), /^mako-claude-video-/);
+});
+
+test('uses the work-folder root it is given', async (t) => {
+  const { analyze, calls, root } = await fixture(t);
+  await analyze();
+  const download = calls.find(({ exe, args }) => exe === 'yt-dlp' && !args.includes('--simulate'));
+  assert.equal(path.dirname(path.dirname(download.cwd)), root);
+});
+
+test('passes an absolute deno path to both downloader calls before the yt-dlp arguments', async (t) => {
+  const deno = path.join(os.tmpdir(), 'tools', 'deno.exe');
+  const { analyze, calls } = await fixture(t, { locations: { deno } });
+  await analyze();
+  const downloader = calls.filter(({ exe }) => exe === 'yt-dlp');
+  assert.equal(downloader.length, 2);
+  for (const call of downloader) {
+    assert.deepEqual(call.args.slice(0, 2), ['--js-runtimes', `deno:${deno}`]);
+    assert.deepEqual(call.args.slice(-2), ['--', url]);
+  }
+});
+
+test('leaves out --js-runtimes when deno is not found as an absolute path', async (t) => {
+  const { analyze, calls } = await fixture(t);
+  await analyze();
+  for (const call of calls.filter(({ exe }) => exe === 'yt-dlp')) assert(!call.args.includes('--js-runtimes'));
+});
+
+test('refuses unavailable media tools, invalid durations and decode failures before analysis', async (t) => {
+  for (const [options, reason] of [
+    [{ missing: 'ffmpeg' }, /ffmpeg is missing/],
+    [{ metadata: stdout({ duration: 0 }) }, /duration is unavailable/],
+    [{ download: async ({ cwd }) => { await fs.writeFile(path.join(cwd, 'video.mp4'), ''); return stdout(null); } },
+      /MP4 is empty/],
+    [{ frameFailure: 'scene' }, /could not decode its frames/],
+    [{ frameFailure: 'missing-data' }, /scene detection produced no frames/],
+    [{ frameFailure: 'frame' }, /could not extract a sampled frame/],
+    [{ frameFailure: 'audio' }, /audio could not be decoded/],
+  ]) {
+    const { analyze, analysisCalls, root } = await fixture(t, options);
+    await assert.rejects(analyze, reason);
+    assert.equal(analysisCalls().length, 0);
+    assert.deepEqual(await fs.readdir(root), []);
+  }
+});
 
 test('sends shell-free CLI arguments, scene-sampled 640 px frames and the local transcript after the estimate', async (t) => {
   const { analyze, calls, root, estimates, analysisCalls, extractions } = await fixture(t);
@@ -152,21 +225,22 @@ test('sends shell-free CLI arguments, scene-sampled 640 px frames and the local 
   assert.deepEqual(analysis.env, calls[0].env);
   assert.equal(calls[0].cwd, analysis.cwd);
   assert.deepEqual(calls[1].args.slice(-2), ['--', url]);
+  const video = path.join(calls[2].cwd, 'video.mp4');
   assert.deepEqual(calls[2].args, [
     '--ignore-config', '--no-plugin-dirs', '--no-cache-dir', '--no-playlist', '--use-extractors',
     'youtube,vimeo', '--no-progress', '--no-warnings', '--ffmpeg-location', 'ffmpeg',
     '--max-filesize', '4G', '--match-filter', 'duration <= 3600 & !is_live & !is_upcoming',
     '-f', 'bv[ext=mp4][width<=1280][height<=1280]+ba[ext=m4a]/b[ext=mp4][width<=1280][height<=1280]',
-    '--merge-output-format', 'mp4', '-o', path.join(analysis.cwd, 'video.mp4'), '--', url,
+    '--merge-output-format', 'mp4', '-o', video, '--', url,
   ]);
   // Pass 1 samples by scene change plus the 10-second gap, writing no full frames.
-  assert.deepEqual(calls[4].args, sampleArgs(path.join(analysis.cwd, 'video.mp4'), defaults, 'frames.txt', 'hashes.gray'));
+  assert.deepEqual(calls[4].args, sampleArgs(video, defaults, 'frames.txt', 'hashes.gray'));
   assert.match(calls[4].args[calls[4].args.indexOf('-vf') + 1],
     /select='eq\(n,0\)\+gt\(scene,0\.3\)\+gte\(t-prev_selected_t,10\)',metadata=mode=print:file=frames\.txt,scale=9:8/);
   // Pass 2 extracts each kept moment at 640 px on the long edge.
   assert.equal(extractions().length, 4);
   for (const [i, call] of extractions().entries()) {
-    assert.deepEqual(call.args, frameArgs(path.join(analysis.cwd, 'video.mp4'), i, 640, path.join(analysis.cwd, `frame-000${i}.jpg`)));
+    assert.deepEqual(call.args, frameArgs(video, i, 640, path.join(analysis.cwd, `frame-000${i}.jpg`)));
     assert.match(call.args[call.args.indexOf('-vf') + 1], /^scale=w='min\(640,iw\)':h='min\(640,ih\)'/);
   }
   assert.deepEqual(calls[9].args.slice(-10), ['-vn', '-ac', '1', '-ar', '16000', '-t', '3601', '-f', 's16le', path.join(analysis.cwd, 'speech.pcm')]);
@@ -509,7 +583,8 @@ test('Video Scout offers both providers and Claude bypasses the Gemini key and l
   assert.match(html, /<input type="checkbox" id="claudeDetailMode" \/> Detail mode/);
   assert.match(html, /<script src="claude-video-settings\.js"><\/script>/);
   const controls = Object.fromEntries([
-    ['#videoProviderSelect', { value: 'claude' }], ['#taskName', { value: url }],
+    ['#videoProviderSelect', { value: 'claude' }], ['#taskName', { value: url, setAttribute: () => {} }],
+    ['#modalCreate', {}], ['#videoUrlError', { classList: { toggle: () => {} } }],
     ['#geminiVideoOptions', { classList: { toggle: (_class, hidden) => { controls.geminiHidden = hidden; } } }],
     ['#claudeVideoOptions', { classList: { toggle: (_class, hidden) => { controls.claudeHidden = hidden; } } }],
   ]);
@@ -520,17 +595,21 @@ test('Video Scout offers both providers and Claude bypasses the Gemini key and l
     $: (id) => controls[id], URL, ROLES: { 'video-scout': { video: true } },
     state: { chosenRole: 'video-scout', repo: '/synthetic', analysisMode: 'transcript', videoModel: 'gemini-2.5-flash-lite', mediaResolution: 'MEDIUM' },
     cc: { tlogReset: async () => {}, getGeminiKeyStatus: async () => { geminiChecks++; return { ok: true, hasKey: true }; } },
-    updateModalHint: () => {}, closeModal: () => {}, openInAppTerminal: (launch) => launches.push(launch),
+    updateModalHint: () => {},
+    closeModal: () => vm.runInContext('releaseVideoSubmission()', context),
+    openInAppTerminal: (launch) => launches.push(launch),
     appendLog: () => {}, clearSliceRowErrors: () => {}, collectSliceRowValues: () => [],
     videoRangeUi: { detectStaleSliceRows: () => null }, readVideoAnalysisFocus: () => ({}),
     readClaudeVideoSettings: () => settingsResult,
   });
   const sync = js.slice(js.indexOf('function syncVideoProvider()'), js.indexOf('// Reflect what the modal'));
-  const start = js.indexOf('async function createAgent()');
+  const start = js.indexOf('async function launchVideoScout(');
   const upToVideoScout = js.slice(start, js.indexOf('  // S15 Page Reader:', start));
+  const fieldError = js.slice(js.indexOf('function showVideoUrlError('), js.indexOf('function syncVideoProvider()'));
+  const guard = js.slice(js.indexOf('let videoSubmission ='), js.indexOf('function openModal()'));
   // main's #161 helper: the Gemini key status call goes through geminiKeyStatusOrLog.
   const keyStatus = js.slice(js.indexOf('async function geminiKeyStatusOrLog()'), js.indexOf('function updateKeyBanner('));
-  vm.runInContext(keyStatus + sync + upToVideoScout + '\n}', context);
+  vm.runInContext(keyStatus + fieldError + sync + guard + upToVideoScout + '\n}', context);
   await vm.runInContext('syncVideoProvider(); createAgent()', context);
   assert(controls.geminiHidden && !controls.claudeHidden);
   assert.equal(geminiChecks, 0);
@@ -809,6 +888,45 @@ test('IPC maps Whisper replies, cancels only its own run, and logs real errors b
   assert.equal((await scout.run(good, { id: 'pty2', url })).error, 'Claude Video Scout failed to start (RangeError).');
   assert.equal(logged.at(-1), 'Claude Video Scout failed to start (RangeError).');
   assert(causes.at(-1) instanceof RangeError, 'the original error goes to the developer console');
+});
+
+test('IPC reports failed renderer deliveries and cancels an active request on shutdown', async () => {
+  let phase = 'transcript';
+  let sendFailure = true;
+  const sent = [];
+  const errors = [];
+  const event = { sender: { send: (_channel, payload) => {
+    if (sendFailure) throw new Error('fixture renderer unavailable');
+    sent.push(payload);
+  } } };
+  const scout = createClaudeVideoScoutIpc({
+    trustedSenderGate: { assess: (candidate) => ({ ok: candidate === event }) },
+    validateVideoUrl: (candidate) => candidate,
+    log: (line) => errors.push(line),
+    analyze: async ({ focus, progress, transcribe, confirm }) => {
+      assert.equal(focus, 'fixture focus');
+      if (phase === 'transcript') return transcribe(Buffer.from([0, 0]), { durationSeconds: 1 });
+      if (!sendFailure) progress('Fixture status');
+      return confirm('Fixture estimate');
+    },
+  });
+  const request = { id: 'pty1', url, focus: '  fixture focus  ' };
+  assert.equal(scout.shutdown(), null);
+  const transcript = await scout.run(event, request);
+  assert.equal(transcript.error, 'Mako could not send the audio to local Whisper.');
+  phase = 'confirm';
+  const estimate = await scout.run(event, request);
+  assert.equal(estimate.error, 'Mako could not show the estimate in the Video Scout pane.');
+  assert.deepEqual(errors, [transcript.error, estimate.error]);
+
+  sendFailure = false;
+  const waiting = scout.run(event, request);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sent[0].status, 'Fixture status');
+  assert.equal(scout.shutdown(), waiting);
+  assert.equal((await waiting).error, 'Claude Video Scout was cancelled.');
+  assert.equal(scout.shutdown(), null);
+  assert.equal(errors.length, 2);
 });
 
 test('main cancels the run when the window reloads, and the renderer shows Whisper failures and cleans terminal text', async () => {
