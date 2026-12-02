@@ -441,6 +441,8 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
     assert(successGateAt > settlementAt, 'a refused start returns through the existing failure cleanup');
     assert(refreshAt > successGateAt, 'the admission refresh is reachable only after the success gate');
     assert(rejectAt > refreshAt, 'an IPC rejection still takes the failure handler instead of refreshing');
+    // Session recovery reads main's acknowledgement from the returned start promise (main's #332 shape).
+    assert(productionOpen.indexOf('return startResult;', rejectAt) > rejectAt, 'callers can observe main\'s start result');
     eq((productionOpen.match(/admissionView\.refresh\(\)/g) || []).length, 1,
       'openInAppTerminal has exactly one post-start admission refresh');
     eq((productionOpen.match(/cc\.ptyStart\(/g) || []).length, 1,
@@ -469,6 +471,7 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
       const runMain = (code, extra) => vm.runInNewContext(code, {
         id: 'pty1', ptys: s.panes, admissionEnabled: true, admissionBudget: s.budget,
         admissionIpc: s.ipc, paneStatus: { notePaneExit() {}, releasePane() {} },
+        pendingPaneKills: new Set(), finishPendingPaneKill() {},
         win: { isDestroyed: () => false, webContents: { send(channel, payload) {
           if (channel === 'pty-exit') rendererListener(payload);
         } } },
