@@ -401,8 +401,11 @@ const REGIONS = [
     // Re-pinned after merging main: the branch's handler (16824) plus main's page-reader argument and
     // env-comment rewording only (verified by diffing the region).
     // Previous pins: 18861 / 790e4fa2...; branch 16824 / a3e67026...; main 18721 / 3376aed5...
-    utf16Length: 16932,
-    sha: '726caf2885dbff60d338958127d89df0120ff1fcf9741dcff6cf3cf4a2e927a7',
+    // Re-pinned after merging main (#331, pin 18753 / 57a73db9...): the one line main added, PTY exit
+    // removing its handle from pending tree cleanup (verified by diffing the region: 32 code units).
+    // Previous pin: 16932 / 726caf2885dbff60d338958127d89df0120ff1fcf9741dcff6cf3cf4a2e927a7
+    utf16Length: 16964,
+    sha: 'd40b506a13476bb8c233e2fcd84f7af45ba1e94291c891c8cefa309ba0289e11',
   },
 ];
 

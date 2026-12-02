@@ -179,5 +179,27 @@ section('All shipped roles resolve and serialize');
     fs.rmSync(home, { recursive: true, force: true });
   }
 }
+// From main (#333), on this PR's resolver: the constructor's guards, and a role folder that exists
+// but can't be listed refuses.
+{
+  const { throws } = require('node:assert/strict');
+  throws(() => createRoleDefinitionResolver(), /fsx.existsSync is required/);
+  throws(() => createRoleDefinitionResolver({ fsx: { existsSync() {} } }), /probeRegistryKey is required/);
+  const directory = { isSymbolicLink: () => false, isDirectory: () => true };
+  const resolver = createRoleDefinitionResolver({
+    fsx: {
+      existsSync: () => false,
+      lstatSync: () => directory,
+      readdirSync: () => { throw new Error('fixture directory read failure'); },
+    },
+    homeDir: path.join(os.tmpdir(), 'mako-role-fixture', 'home'),
+    probeRegistryKey: noManaged,
+    managedPaths: [],
+    managedRegistryKeys: [],
+  });
+  const result = resolver.resolve({ role: 'builder' });
+  assert(!result.ok && result.reason === REASON.CANDIDATE_UNREADABLE,
+    'failure to list an existing role directory refuses the resolution');
+}
 process.stdout.write(`\nrole-definition-resolver: ${passed} passed, ${failed} failed\n`);
 process.exitCode = failed ? 1 : 0;

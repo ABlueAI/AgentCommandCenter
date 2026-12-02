@@ -179,5 +179,26 @@ section('ROLE HOOKS \u2014 only a fenced role may carry exactly one PreToolUse h
     'a fenced role with exactly one PreToolUse hook passes the fence policy and keeps its settings');
 }
 
+{
+  const logs = [];
+  const deps = {
+    assessSender: () => ({ ok: true }),
+    classify: () => ({ ok: true }),
+    resolveDefinition: () => ({ ok: true }),
+    assertPolicy: () => ({ ok: true }),
+    logRefusal: (line) => logs.push(line),
+  };
+  for (const [override, invoke, stage, reason] of [
+    [{ assessSender: () => undefined }, (ipc) => ipc.assess({}, {}), 'sender', 'untrusted-sender'],
+    [{ classify: () => ({ ok: false }) }, (ipc) => ipc.assess({}, {}), 'classify', 'classify-malformed-opts'],
+    [{ resolveDefinition: () => null }, (ipc) => ipc.authorizeFencedRole({}), 'resolve', 'resolve-bad-input'],
+    [{ assertPolicy: () => null }, (ipc) => ipc.authorizeFencedRole({}), 'policy', 'fence-policy-declaration-unparseable'],
+  ]) {
+    const result = invoke(createPtyStartAuthority({ ...deps, ...override }));
+    assert(!result.ok && result.reason === reason && logs.pop() === `pty-start refused [${stage}]: ${reason}`,
+      `a missing ${stage} decision fails closed with a bounded refusal`);
+  }
+}
+
 process.stdout.write('\npty-start-authority: ' + passed + ' passed, ' + failed + ' failed\n');
 process.exit(failed ? 1 : 0);

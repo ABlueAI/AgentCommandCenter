@@ -90,8 +90,12 @@ function renderer(ipc = {}) {
   control('#videoProviderSelect').value = 'gemini';
   const launches = [];
   const alerts = [];
+  // The renderer keeps its pane ID sequence in sessionStorage (allocateTerminalId).
+  const stored = new Map();
+  const sessionStorage = { getItem: (k) => (stored.has(k) ? stored.get(k) : null), setItem: (k, v) => { stored.set(k, String(v)); } };
   const context = vm.createContext({
     URL,
+    sessionStorage,
     Terminal,
     FitAddon: { FitAddon: class { fit() {} } },
     WebLinksAddon: { WebLinksAddon: class {} },
@@ -105,6 +109,7 @@ function renderer(ipc = {}) {
     window: {
       addEventListener: noop,
       ccAuthorityChoice: require('./authority-choice'),
+      ccAgentTokenView: require('./agent-token-view'),
       ccAudioModuleHealth: { createAudioModuleHealth: noop },
       ccQuickLinksView: { createQuickLinksView: noop },
       ccUsageView: { createUsageView: noop },
