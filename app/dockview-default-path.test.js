@@ -370,7 +370,11 @@ process.stdout.write('\nindex.html ships the EMBEDDED dock and loads no Dockview
   // `emblem-rail.js` publishes `window.ccEmblemRail` and builds only when app.js creates it.
   // S46 adds the daily idle-sessions view: 34 -> 35. `session-hygiene-view.js` publishes
   // `window.ccSessionHygieneView` and builds into #hygieneHost only when app.js asks it to.
-  assert(scriptTags === 35, `index.html loads exactly 35 <script src> tags — the original 21 plus the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, and the idle-sessions view (S46) (found ${scriptTags})`);
+  // Issue #358 adds the Video Scout usage-line gate: 35 -> 36. `video-scout-usage-line.js` publishes
+  // `window.ccVideoScoutUsage` and touches no DOM.
+  assert(scriptTags === 36, `index.html loads exactly 36 <script src> tags — the original 21 plus the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46) and the Video Scout usage-line gate (#358) (found ${scriptTags})`);
+  assert(/<script src="video-scout-usage-line\.js"><\/script>/.test(indexSrc),
+    'the #358 Video Scout usage-line gate is loaded');
   assert(/<script src="session-resume-view\.js"><\/script>/.test(indexSrc),
     'the S09 resume view is loaded');
   assert(/<script src="session-hygiene-view\.js"><\/script>/.test(indexSrc),
@@ -685,10 +689,18 @@ process.stdout.write('\nthe audio seam is GONE, not disabled\n');
 process.stdout.write('\nterminal IDs stay monotonic and are never reused\n');
 // ---------------------------------------------------------------------------
 {
-  assert(/let termSeq = 0;/.test(appCode), 'the terminal sequence starts at zero');
-  assert(/'pty' \+ \(\+\+termSeq\)/.test(appCode), 'every terminal takes the NEXT sequence value');
-  assert((appCode.match(/termSeq\s*=\s*0/g) || []).length === 1,
-    'termSeq is initialised exactly once and never reset — "Terminal 17" means 17 created, not 17 live');
+  assert(/id = allocateTerminalId\(\)/.test(appCode), 'new panes get the next ID from the window sequence');
+  const allocate = appCode.match(/function allocateTerminalId\(\) \{[\s\S]*?\n\}/)?.[0];
+  const storage = new Map();
+  const loadAllocator = () => allocate && require('node:vm').runInNewContext(allocate + '; allocateTerminalId', {
+    sessionStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
+  });
+  const firstRenderer = loadAllocator();
+  assert(firstRenderer && firstRenderer() === 'pty1' && firstRenderer() === 'pty2' && loadAllocator()() === 'pty3',
+    'a reloaded renderer continues allocating IDs after the old renderer');
+  const installLog = appCode.indexOf('cc.onMainError(');
+  const askForResume = appCode.indexOf('await offerResume();');
+  assert(installLog !== -1 && installLog < askForResume, 'boot installs the main-error listener before asking for Resume offers');
   assert(/liveTerminalCount: \(\) => terms\.size/.test(appCode),
     'a separate live counter exists so a monotonic label cannot be mistaken for a live count');
 }

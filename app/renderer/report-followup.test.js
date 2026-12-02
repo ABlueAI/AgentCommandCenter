@@ -69,6 +69,7 @@ function makeCtl(opts) {
 const clickAsk = (n) => n.btn.onclick({ preventDefault() { } });
 
 // Run the actual Library click, render, and report functions with controlled IPC replies.
+const { runAsyncSuite } = require('../test-helpers/run-async-suite');
 const appSource = readFileSync(join(__dirname, 'app.js'), 'utf8');
 const libraryScript = new Script(appSource.slice(
   appSource.indexOf('const LV = window.ccLibraryView;'),
@@ -121,27 +122,36 @@ function listResult(title) {
   ] };
 }
 
-(async () => {
-  // The renderer also checks request order, including IPC errors that never arrive as a main reply.
-  for (const late of ['success', 'error', 'refusal']) {
+// runAsyncSuite fails the run if a case never settles, instead of Node exiting 0 with no summary.
+runAsyncSuite('report-followup', async () => {
+  // One scan at a time (#237): a Refresh during a scan starts nothing, and the list and status
+  // follow that one scan however it ends, including an IPC error that never arrives as a main reply.
+  for (const end of ['success', 'error', 'refusal']) {
     const { $, scans, logs, accepted, refresh } = makeLibrary();
-    const older = refresh();
-    const newer = refresh();
-    scans[1].resolve(listResult('Newer report'));
-    await newer;
-    const latestStatus = $('#libStatus').textContent;
-    if (late === 'error') scans[0].reject(new Error('IPC unavailable'));
-    else if (late === 'refusal') scans[0].resolve({ ok: false, error: 'refresh-superseded' });
-    else scans[0].resolve(listResult('Older report'));
-    await older;
-    assert($('#libList').textContent.includes('Newer report') &&
-      $('#libStatus').textContent === latestStatus,
-      `a late scan ${late} leaves the newest list and status visible`);
-    assert(accepted.length === 1 && accepted[0] === scans[1].generation,
-      'only the newest scan generation is accepted');
-    if (late === 'error') {
+    const first = refresh();
+    scans[0].resolve(listResult('First report'));
+    await first;
+    const running = refresh();
+    const second = await refresh();
+    assert(scans.length === 2 && second === 'superseded' && $('#libList').inert === true &&
+      $('#libRefresh').disabled === true,
+      'a Refresh during a scan starts no second scan, and the list and Refresh stay blocked');
+    if (end === 'error') scans[1].reject(new Error('IPC unavailable'));
+    else if (end === 'refusal') scans[1].resolve({ ok: false, error: 'refresh-superseded' });
+    else scans[1].resolve(listResult('Second report'));
+    await running;
+    const expected = { success: ['Second report', '1 run(s)'], error: ['First report', 'Scan failed.'],
+      refusal: ['First report', 'Scan refused.'] }[end];
+    assert($('#libList').textContent.includes(expected[0]) && $('#libStatus').textContent.startsWith(expected[1]),
+      `a scan ending in ${end} leaves the right list and status visible`);
+    assert($('#libList').inert === false && $('#libRefresh').disabled === false,
+      `the list and Refresh are usable again after a scan ending in ${end}`);
+    assert(accepted.length === (end === 'success' ? 2 : 1) && accepted[0] === scans[0].generation &&
+      scans[0].generation !== scans[1].generation,
+      'each scan carries its own generation, and only a scan that succeeded is accepted');
+    if (end === 'error') {
       assert(logs.some((line) => line.includes('list failed: ipc-failed (list: Error)')),
-        'the late IPC error is logged with the step and error name');
+        'the IPC error is logged with the step and error name');
     }
   }
 
@@ -421,5 +431,5 @@ function listResult(title) {
   }
 
   process.stdout.write(`\nreport-followup: ${passed} passed, ${failed} failed\n`);
-  process.exit(failed ? 1 : 0);
-})();
+  return { passed, failed };
+});
