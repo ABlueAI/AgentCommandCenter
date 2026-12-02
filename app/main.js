@@ -157,7 +157,7 @@ const { buildDefaultConfig: buildQuickLinksDefaultConfig, validateUrl: validateQ
 const { createOpenExternalIpc } = require('./open-external-ipc');
 const { createGeminiKeyIpc } = require('./gemini-key-ipc');
 // S07: which copy this process is (stable or dev), decided once from argv (instance-profile.js).
-const { resolveInstanceProfile, createDevPaneStatusController } = require('./instance-profile');
+const { resolveInstanceProfile, createDevPaneStatusController, DEV_REFUSAL } = require('./instance-profile');
 
 // ---- Windows taskbar identity (branding) --------------------------------------------------------
 // One stable, explicit AppUserModelID, so Windows attributes this process's windows to Mako rather
@@ -385,11 +385,35 @@ const SETTING_KEYS = new Set([
   'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince',
 ]);
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
-function loadSettings() {
-  try { return JSON.parse(fs.readFileSync(settingsPath(), 'utf8')); }
-  catch { return { projectsRoot: DEFAULT_PROJECTS_ROOT, selectedRepo: '' }; }
+const defaultSettings = () => ({ projectsRoot: DEFAULT_PROJECTS_ROOT, selectedRepo: '' });
+function settingsError(message) {
+  sendMainLog(message);
+  return new Error(message);
 }
-function saveSettings(s) { fs.writeFileSync(settingsPath(), JSON.stringify(s, null, 2)); }
+function readSettings(file) {
+  // Only a missing directory entry is first run. A failed read after this check is a refusal.
+  try { fs.lstatSync(file); }
+  catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw settingsError('Cannot read settings.json. Restore access to the file and try again.');
+  }
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); }
+  catch { throw settingsError('Cannot read settings.json. Restore access to the file and try again.'); }
+  let settings;
+  try { settings = JSON.parse(text); }
+  catch { throw settingsError('Invalid settings.json. Recover the file and try again.'); }
+  if (!validSettingsShape(settings)) throw settingsError('Invalid settings.json. Recover the file and try again.');
+  return settings;
+}
+// One shape check for what is read and what is written, so a save can never produce a file that
+// the next read refuses.
+function validSettingsShape(settings) {
+  return !!settings && typeof settings === 'object' && !Array.isArray(settings)
+    && typeof settings.projectsRoot === 'string' && !!settings.projectsRoot
+    && (settings.selectedRepo === undefined || typeof settings.selectedRepo === 'string');
+}
+function loadSettings() { return readSettings(settingsPath()) ?? defaultSettings(); }
 
 // ---- encrypted secrets store (userData/secure.json) -------------------------
 // Values are encrypted with the OS credential store (DPAPI on Windows) via Electron's
@@ -449,12 +473,22 @@ let geminiKey = null; // decrypted GEMINI_API_KEY; null = not configured
 // S06: decrypted ABlueAgent GitHub token (checklist step 14); null = not configured. Same store and
 // rules as the Gemini key: ciphertext on disk, plaintext only in main memory and agent pane envs.
 let agentGitToken = null;
+// Why a stored token was refused at start-up ('invalid-shape' | 'unreadable'), or null. Start-up log
+// lines go out before the window exists, so the status reply carries this to the Logs tab.
+let agentGitTokenLoadIssue = null;
 function loadAgentGitToken(s) {
   if (!s.agentGitTokenEnc) return;
   try {
     const t = safeStorage.decryptString(Buffer.from(s.agentGitTokenEnc, 'base64'));
     agentGitToken = isAgentToken(t) ? t : null;
-  } catch { noteCredential('[agent-git] stored ABlueAgent token unreadable (different OS user?); agent panes use your own git login'); }
+    if (agentGitToken === null) {
+      agentGitTokenLoadIssue = 'invalid-shape';
+      noteCredential('[agent-git] stored ABlueAgent token refused: invalid shape');
+    }
+  } catch {
+    agentGitTokenLoadIssue = 'unreadable';
+    noteCredential('[agent-git] stored ABlueAgent token unreadable (different OS user?); agent panes use your own git login');
+  }
 }
 
 function loadGeminiKey(s) {
@@ -494,6 +528,7 @@ const ENTRY_PATH = path.join(__dirname, 'renderer', 'index.html');
 const ENTRY_URL = pathToFileURL(ENTRY_PATH).toString();
 const launcherGate = createTrustedSenderGate({ entryUrl: ENTRY_URL, getTrustedWindow: () => win });
 const ptys = new Map(); // terminal id -> pty process (in-app terminals)
+const pendingPaneKills = new Set(); // closed panes whose process-tree cleanup has yet to finish
 // The only production PTY write primitive. Its admitted closure holds a module-private capability;
 // generic IPC can never manufacture that capability from renderer-controlled data.
 const admissionPtyBoundary = createAdmissionPtyBoundary({
@@ -642,7 +677,9 @@ function createWindow() {
 
 app.whenReady().then(() => {
   loadStoredCredentials(); // decrypt stored credentials before any PTY can launch
+  sessionMemoryLease = sessionMemoryMod.acquireProfileLease(app.getPath('userData'));
   // S08: a record still open now was never closed (a crash or a forced kill): close it as `unknown`.
+  // Only the profile's session memory owner can recover records left open by an interrupted run.
   sessionMemoryCall(() => sessionMemory().closeOpen(sessionMemoryMod.STOP_REASON.UNKNOWN));
   // S46: finished sessions archive themselves.
   sessionMemoryCall(() => sessionMemory().archiveFinished());
@@ -821,6 +858,7 @@ app.whenReady().then(() => {
     ipcMain,
     trustedSenderGate: createTrustedSenderGate({ entryUrl: ENTRY_URL, getTrustedWindow: () => win }),
     controller: paneStatus,
+    clearStaleLockRefusal: instanceProfile.claudeHooks ? null : DEV_REFUSAL,
     // NATIVE main-process confirmation. A renderer-drawn dialog is content the renderer controls;
     // deleting another process's lock file is the one action here that reaches outside this app, so it
     // gets a real human at a real OS dialog.
@@ -936,7 +974,10 @@ app.whenReady().then(() => {
   // allowance and no terminator: it supplies a pane id and one bounded prompt, and main owns the rest.
   if (admissionEnabled) {
     const admissionGate = createTrustedSenderGate({ entryUrl: ENTRY_URL, getTrustedWindow: () => win });
-    const admissionStore = createAdmissionLedgerStore({ userDataDir: app.getPath('userData') });
+    const admissionStore = createAdmissionLedgerStore({
+      userDataDir: app.getPath('userData'),
+      log: (line) => { tlog(line); sendMainLog(line, 'error'); },
+    });
     admissionBudget = createAdmissionBudget({
       plan: admissionPlan,
       storage: admissionStore,
@@ -1054,7 +1095,8 @@ let paneTreesKilledOnShutdown = false;
 function killPaneTreesOnShutdown() {
   if (paneTreesKilledOnShutdown) return;
   paneTreesKilledOnShutdown = true;
-  processTree.killTreesSync([...ptys.values()].map((p) => p && p.pid));
+  processTree.killTreesSync([...ptys.values(), ...pendingPaneKills].map((p) => p.pid));
+  for (const p of pendingPaneKills) finishPendingPaneKill(p);
   // S08: after the kill, so recording can never block it. The panes' exits arrive later, through the
   // event loop, so the open records still read `mako-closed` rather than `exited`.
   sessionMemoryCall(() => sessionMemory().closeOpen(sessionMemoryMod.STOP_REASON.MAKO_CLOSED));
@@ -1064,7 +1106,13 @@ function killPaneTreesOnShutdown() {
 // Listeners run in registration order, so the tree kill runs before the controlled-run closure.
 app.on('before-quit', () => { killPaneTreesOnShutdown(); });
 app.on('before-quit', () => { closeControlledRunOnShutdown(); });
-app.on('will-quit', () => { paneStatusNotifications.dispose(); });
+app.on('will-quit', () => {
+  paneStatusNotifications.dispose();
+  if (sessionMemoryLease?.ok) {
+    sessionMemoryLease.release();
+    sessionMemoryLease = null;
+  }
+});
 app.on('window-all-closed', () => {
   paneStatusNotifications.dispose();
   killPaneTreesOnShutdown();
@@ -1183,9 +1231,14 @@ handleTrustedIpc('save-settings', async (partial) => {
   if (Object.keys(partial).some((key) => !SETTING_KEYS.has(key))) {
     throw new Error(reportIpcRefusal('save-settings', 'unknown-setting'));
   }
-  const s = { ...loadSettings(), ...partial };
-  saveSettings(s);
-  return s;
+  const file = settingsPath();
+  const current = readSettings(file);
+  const settings = { ...(current ?? defaultSettings()), ...partial };
+  if (!validSettingsShape(settings)) throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
+  // A concurrent first save must not replace a file that appeared after our missing-file check.
+  try { fs.writeFileSync(file, JSON.stringify(settings, null, 2), { flag: current ? 'w' : 'wx' }); }
+  catch { throw settingsError('Cannot save settings.json. Check access to the file and try again.'); }
+  return settings;
 });
 
 // ---- IPC: Gemini key management (safeStorage) --------------------------------
@@ -1566,9 +1619,7 @@ handleTrustedIpc('review-diff', async (request) => {
 // enumeration failure degrades to a smaller/empty set, so the launch refuses rather than opens.
 function listLauncherAuthorizedDirs() {
   const dirs = [];
-  let root;
-  try { root = loadSettings().projectsRoot; } catch { root = null; }
-  if (!root) return dirs;
+  const root = loadSettings().projectsRoot;
   let repos = [];
   try {
     repos = fs.readdirSync(root, { withFileTypes: true })
@@ -1777,7 +1828,7 @@ ipcMain.handle('usage-read', (e) => usageIpc.handleRead(e));
 ipcMain.handle('get-agent-token-status', (e) => {
   const g = launcherGate.assess(e);
   if (!g.ok) return { ok: false, error: g.reason };
-  return { ok: true, hasToken: agentGitToken !== null, available: safeStorage.isEncryptionAvailable() };
+  return { ok: true, hasToken: agentGitToken !== null, available: safeStorage.isEncryptionAvailable(), loadIssue: agentGitTokenLoadIssue };
 });
 ipcMain.handle('set-agent-token', (e, token) => {
   const g = launcherGate.assess(e);
@@ -1796,6 +1847,7 @@ ipcMain.handle('set-agent-token', (e, token) => {
   try { saveSecure(s); }
   catch { return { ok: false, error: 'could not save secure.json' }; }
   agentGitToken = t;
+  agentGitTokenLoadIssue = null;
   tlog(`[agent-git] ABlueAgent token stored; new agent panes push as ABlueAgent${norm.removed ? ` (${norm.removed} invisible or space character(s) removed)` : ''}`);
   return { ok: true };
 });
@@ -1809,6 +1861,7 @@ ipcMain.handle('clear-agent-token', (e) => {
   try { saveSecure(s); }
   catch { return { ok: false, error: 'could not save secure.json' }; }
   agentGitToken = null;
+  agentGitTokenLoadIssue = null;
   tlog('[agent-git] ABlueAgent token cleared; new agent panes use your own git login');
   return { ok: true };
 });
@@ -1819,6 +1872,7 @@ let agentTokenMissingNoticeSent = false;
 // It never gates a launch: a refused read or write is logged and shown once per reason on the
 // visible error channel, and the pane still starts.
 let sessionMemoryStore = null;
+let sessionMemoryLease = null;
 function sessionMemory() {
   if (!sessionMemoryStore) sessionMemoryStore = sessionMemoryMod.createSessionMemoryStore({ userDataDir: app.getPath('userData') });
   return sessionMemoryStore;
@@ -1827,18 +1881,39 @@ const sessionMemoryNoticesSent = new Set();
 function noteSessionMemory(res) {
   if (res && res.ok) return;
   const reason = (res && res.reason) || 'session-memory-failed';
-  tlog(`[session-memory] refused [${reason}]`);
+  const cause = res && res.cause ? ` (cause: ${res.cause})` : '';
+  tlog(`[session-memory] refused [${reason}]${cause}`);
   // Counted as sent only once it reaches a window, so a refusal at startup shows on the next one.
   if (sessionMemoryNoticesSent.has(reason) || !win || win.isDestroyed()) return;
   sessionMemoryNoticesSent.add(reason);
-  win.webContents.send('main-error',
-    `Session memory refused [${reason}]: Claude session IDs are not being recorded (${sessionMemoryMod.FILENAME} in Mako's settings folder).`);
+  const R = sessionMemoryMod.REASON;
+  const detail = reason === R.PROFILE_BUSY
+    ? 'Another Mako process owns this profile’s session records. Close it, then reopen this window to use session history and Resume.'
+    : reason === R.PROFILE_LOCK_FAILED
+      ? 'Mako could not lock session-memory-lock.sqlite in its settings folder, so session history and Resume are off for this run. Check that the folder is writable, then restart Mako.'
+      : reason === R.FULL
+        ? `The session store holds ${sessionMemoryMod.MAX_RECORDS} open sessions. Close finished panes so recording can resume.`
+        : `Claude session IDs are not being recorded (${sessionMemoryMod.FILENAME} in Mako's settings folder).`;
+  win.webContents.send('main-error', `Session memory refused [${reason}]${cause}: ${detail}`);
 }
-// Every session-memory call goes through here: a throw is logged, never passed on, so recording can
-// never stop a launch, a kill or a shutdown.
+function sessionMemoryResult(fn) {
+  return sessionMemoryLease?.ok
+    ? fn()
+    : { ok: false, reason: sessionMemoryLease?.reason ?? sessionMemoryMod.REASON.PROFILE_LOCK_FAILED,
+      ...(sessionMemoryLease?.cause ? { cause: sessionMemoryLease.cause } : {}) };
+}
+// Refusals are visible while PTY launch and cleanup can still finish.
 function sessionMemoryCall(fn) {
-  try { const res = fn(); noteSessionMemory(res); return res; }
-  catch (e) { tlog(`[session-memory] failed: ${(e && e.message) || e}`); return { ok: false }; }
+  try {
+    const res = sessionMemoryResult(fn);
+    noteSessionMemory(res);
+    return res;
+  } catch (e) {
+    // An unexpected throw is a refusal like any other: logged with a bounded cause and shown once.
+    const res = { ok: false, reason: 'session-memory-failed', cause: sessionMemoryMod.errorCause(e) };
+    noteSessionMemory(res);
+    return res;
+  }
 }
 // paneId -> the main-minted session ID of the Claude pane running in it.
 const paneSessions = new Map();
@@ -1900,18 +1975,15 @@ ipcMain.handle('session-hygiene-list', (e) => {
 ipcMain.handle('session-hygiene-done-when', (e, sessionId, text) => {
   const g = launcherGate.assess(e);
   if (!g.ok) return { ok: false, error: g.reason };
-  // Not through sessionMemoryCall: a refused done-when (bad text, an unknown session) is Blue's input,
-  // shown on the row, not a session-memory failure, so it must not raise the "IDs are not being
-  // recorded" notice. A real store failure (read or write) still does.
+  // Input refusals are shown on the row. Only a store failure needs the shared warning.
   const INPUT_REFUSALS = [sessionMemoryMod.REASON.BAD_DONE_WHEN, sessionMemoryMod.REASON.UNKNOWN_SESSION, sessionMemoryMod.REASON.BAD_SESSION_ID];
   let res;
-  try { res = sessionMemory().setDoneWhen(sessionId, text); }
-  catch (err) { tlog(`[session-hygiene] done-when failed: ${(err && err.message) || err}`); return { ok: false, error: 'session-memory-failed' }; }
-  if (res && res.ok) return { ok: true };
-  const reason = (res && res.reason) || 'session-memory-failed';
-  if (INPUT_REFUSALS.includes(reason)) tlog(`[session-hygiene] done-when refused [${reason}]`);
+  try { res = sessionMemoryResult(() => sessionMemory().setDoneWhen(sessionId, text)); }
+  catch (err) { res = { ok: false, reason: 'session-memory-failed', cause: sessionMemoryMod.errorCause(err) }; }
+  if (res.ok) return { ok: true };
+  if (INPUT_REFUSALS.includes(res.reason)) tlog(`[session-hygiene] done-when refused [${res.reason}]`);
   else noteSessionMemory(res);
-  return { ok: false, error: reason };
+  return { ok: false, error: res.reason };
 });
 // S46: a session's last activity: the last input that reached its pane (typing, a pasted or spoken
 // prompt; every ordinary input route converges on pty-write). Recorded here rather than from the
@@ -2205,6 +2277,7 @@ ipcMain.handle('pty-start', (e, opts) => {
   // not wait for a SessionEnd hook that may never fire), while the run-ID mapping is deliberately not.
   p.onExit(() => {
     ptys.delete(id);
+    pendingPaneKills.delete(p);
     if (claudeSessionId) stopPaneSession(id, sessionMemoryMod.STOP_REASON.EXITED, claudeSessionId);
     // PANE STATUS: publish `exited` first, while the pane is still addressable, then revoke its token.
     paneStatus.notePaneExit(id);
@@ -2242,10 +2315,21 @@ ipcMain.on('pty-resize', (e, payload) => {
     catch (err) { tlog(`pty-resize ${id} failed (process likely exiting): ${(err && err.message) || err}`); }
   }
 });
+function finishPendingPaneKill(pane) {
+  if (!pendingPaneKills.delete(pane)) return;
+  try { pane.kill(); }
+  catch { tlog('[process-tree] could not close PTY after tree cleanup'); }
+}
+
 // S06: pty-kill kills the pane's process tree first (taskkill /T needs the live shell), then pty.kill().
 ipcMain.on('pty-kill', (e, id) => {
   if (ipcSenderRefusal('pty-kill', e)) return;
-  const p = ptys.get(id); if (p) { ptys.delete(id); processTree.killTree(p.pid, () => { try { p.kill(); } catch {} }); }
+  const p = ptys.get(id);
+  if (p) {
+    ptys.delete(id);
+    pendingPaneKills.add(p);
+    processTree.killTree(p.pid, () => finishPendingPaneKill(p));
+  }
   // Explicit pane close: the run's report is no longer reachable from the UI, so drop the mapping.
   videoScoutRunIds.remove(id);
   // EXPERIMENT A: the pane is gone, so its token must die with it. Releasing here (not on pty-exit)
@@ -2255,6 +2339,8 @@ ipcMain.on('pty-kill', (e, id) => {
   // remainder is voided, never transferred, and the consumed count is untouched.
   if (admissionEnabled && admissionBudget.enabled) admissionBudget.notePaneExit(id);
   if (admissionIpc) admissionIpc.forgetPane(id);
+  // A close may never get a process-exit event. Notify admission after updating main's run state.
+  if (admissionEnabled && win && !win.isDestroyed()) win.webContents.send('pty-exit', { id, closed: true });
   // S08: last, after the kill is started, so recording can never block it.
   stopPaneSession(id, sessionMemoryMod.STOP_REASON.CLOSED);
 });
