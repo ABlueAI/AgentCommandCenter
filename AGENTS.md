@@ -344,7 +344,12 @@ any order.
   below), and the merge-order line orders the two. No builder changes another builder's PR (a
   Claude session's draft and ready changes on a Codex PR, below, excepted), and a ready PR never
   gets a push only to make room for another. The PR sweeper's Jobs A and B (docs/SWEEPER.md) may
-  also change another builder's PR.
+  also change another builder's PR, and so may its Job E (Blue, 2026-12-02: "Yes, name it"): on a
+  `claude/` or `codex/` PR whose building session has ended, it does the remaining builder steps
+  (review runs, fix pushes, re-triggering Codex's review, marking ready), within the guards
+  docs/SWEEPER.md gives it (it skips a PR pushed to or commented on in the last 20 minutes or under
+  a live runner lock, takes at most 2 PRs per fire, never touches a Dependabot PR or the status PR,
+  and gives no fix push to a PR that changes the rule files docs/SWEEPER.md lists).
 - **Codex PRs** (`codex/` branches) follow the same rule. A Claude session (the PR sweeper, a
   scheduled Claude routine described in docs/SWEEPER.md; the runner; or the
   session that reviewed the PR) changes the draft state of a Codex PR from a branch in this
@@ -379,7 +384,8 @@ any order.
   step 70), and hourly, the PR sweeper (docs/SWEEPER.md) merges
   `main` into each conflicting `claude/` and `codex/` PR (Codex's, by D-092, Blue, 2026-11-27, as
   docs/SWEEPER.md says) and clears every `waits-for-merge` wait whose blocker is merged or closed, so
-  builders don't need Blue to say "clear the wait on #N".
+  builders don't need Blue to say "clear the wait on #N". Its Job E also moves a PR whose building
+  session has ended through its remaining builder steps to ready ("Who waits" above).
 
 ### Never
 

@@ -3,6 +3,18 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-02: AGENTS.md names the sweeper's Job E (issue #387)
+
+Blue said this on 2026-12-02 in his main chat (Mako main), answering its recommendation on issue
+#387 to name Job E in AGENTS.md "Merge order"; his words are quoted as the hand-off for PR #390
+relayed them (not verified here: this cloud session can't see that chat). This follows the
+2026-12-02 entry below, which kept Job E broad. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **Name Job E beside Jobs A and B** as a sweeper job that may change another builder's PR, in AGENTS.md "Merge order" ("Who waits"), worded as docs/SWEEPER.md describes Job E today (the remaining builder steps of a `claude/` or `codex/` PR whose building session has ended, with its guards), and nothing wider. | "Yes, name it" (2026-12-02) |
+| **🤖 Claude decided: the other places.** AGENTS.md "The sweeper" (in "Merge order") listed what the sweeper does without Job E, so it gains one sentence pointing to "Who waits"; docs/SWEEPER.md's sentence saying AGENTS.md still names only Jobs A and B is updated to match. The other sweeper mentions in AGENTS.md (Job B's wait-clearing in step 5, Job D's status PR, the idle line, "Out of scope") each name one job for one duty and are not lists of who may change a PR, so they are unchanged. | Builder's reading of "Yes, name it" (2026-12-02). |
+
 ## 2026-12-02: the sweeper's Job E stays broad; the retired sentences move out of its instructions
 
 Blue said this on 2026-12-02 in the cloud session that reassessed PR #385 at his request (verified:
