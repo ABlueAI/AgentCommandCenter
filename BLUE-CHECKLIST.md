@@ -106,7 +106,7 @@ push" or "one more review run", so those are not listed here.
   includes step 25's tick). No record shows it done.
 - [Step 80](#from-the-h1-commander-pr-282), the commander, once S67's PR (#289) merges.
 - [Step 55](#from-the-mako-11-decision-sheet-2026-11-16) when S20's PR asks, and
-  [step 56](#from-the-mako-11-decision-sheet-2026-11-16) when S48's PR asks.
+  [step 56](#from-the-mako-11-decision-sheet-2026-11-16) once S48's PR (#411) merges.
 
 **Business, spending and credentials, when you start that work:**
 
@@ -1333,10 +1333,10 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     ```powershell
     cd D:\Workspace\agent-command-center; git switch main; git pull
     cd D:\Workspace\Mako-Vault; git init -b main
-    cd D:\Workspace\Mako-Vault; git config core.sshCommand "C:/Windows/System32/OpenSSH/ssh.exe"
+    cd D:\Workspace\Mako-Vault; git config core.sshCommand "C:/Windows/System32/OpenSSH/ssh.exe -o BatchMode=yes"
     cd D:\Workspace\Mako-Vault; git config user.name "Blue"; git config user.email "vault@mako.invalid"
     cd D:\Workspace\Mako-Vault; git remote add origin git@github-mako-vault:ABlueAI/mako-vault.git
-    cd D:\Workspace\Mako-Vault; Set-Content -Path .gitignore -Value ".obsidian/workspace*.json", ".trash/" -Encoding Ascii
+    cd D:\Workspace\Mako-Vault; Set-Content -Path .gitignore -Value ".obsidian/", ".trash/" -Encoding Ascii
     cd D:\Workspace\agent-command-center; node scripts\vault-memory.js scan --vault D:\Workspace\Mako-Vault
     ```
     If the scan names a file, take the credential out of it and run the scan again. Then:
@@ -1346,7 +1346,12 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     cd D:\Workspace\Mako-Vault; git push -u origin main
     cd D:\Workspace\agent-command-center; powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register-vault-memory.ps1 -Vault D:\Workspace\Mako-Vault -Tasks Sync
     ```
-    It prints `registered: \Mako\Mako vault sync every 15 minutes and at sign-in`. No Obsidian
+    It prints `registered: \Mako\Mako vault sync every 15 minutes and at sign-in`. If it says
+    access is denied instead, run that last line again in an administrator PowerShell (not
+    verified whether a new `\Mako\` task folder needs one). `.obsidian/` stays out of the
+    repository: Obsidian runs what is in it, so nothing pulled from GitHub may change it
+    (docs/VAULT-MEMORY.md, "Guards"); `BatchMode=yes` stops a scheduled run from waiting for a
+    passphrase that nobody types. No Obsidian
     sync plug-in is needed. If you'd rather sync inside Obsidian, the scanned, pinned Obsidian Git
     2.44.0 and its SHA-256 hashes are in docs/decisions/OSS-memory.md ("Obsidian Git"); install
     only those three files, check each hash with `Get-FileHash`, and skip the `-Tasks Sync` line.
@@ -1355,7 +1360,7 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     ```powershell
     cd D:\Workspace\agent-command-center; git switch main; git pull
     cd D:\Workspace; git -c core.sshCommand="C:/Windows/System32/OpenSSH/ssh.exe" clone git@github-mako-vault:ABlueAI/mako-vault.git Mako-Vault
-    cd D:\Workspace\Mako-Vault; git config core.sshCommand "C:/Windows/System32/OpenSSH/ssh.exe"
+    cd D:\Workspace\Mako-Vault; git config core.sshCommand "C:/Windows/System32/OpenSSH/ssh.exe -o BatchMode=yes"
     cd D:\Workspace\Mako-Vault; git config user.name "Mako H1"; git config user.email "vault@mako.invalid"
     cd D:\Workspace\agent-command-center; powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register-vault-memory.ps1 -Vault D:\Workspace\Mako-Vault
     cd D:\Workspace\agent-command-center; Start-ScheduledTask -TaskPath '\Mako\' -TaskName 'Mako vault tidy'
@@ -1367,17 +1372,28 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     ```
   - **Day 1, part D: read access for cloud agents (about 5 minutes, on github.com).** Signed in
     as `ABlueAI`, open Settings > Applications > Installed GitHub Apps > **Claude** >
-    **Configure**, and add `mako-vault` under "Only select repositories". Then ask any cloud
-    session: "Check S48's cloud read path (docs/VAULT-MEMORY.md)." If it reports no access, add
-    `ABlueAgent` under `mako-vault` > Settings > Collaborators and accept the invitation as
-    `ABlueAgent`. On a personal repository, GitHub gives a collaborator write access (there is no
-    read-only role). The rules keep cloud sessions read-only (docs/VAULT-MEMORY.md), but nothing
-    technical does. Codex is linked to `ABlueAgent` too (step 16), so it could reach the vault as
-    well.
+    **Configure**, and add `mako-vault` under "Only select repositories". Read "Repository
+    permissions" on that page first: if it includes writing contents (builder's reading: cloud
+    sessions push branches to this repository through it; not verified), every cloud session on
+    your account could push to the vault. The rules keep them read-only, and the vault's sync
+    refuses any incoming change to `.obsidian/`, Git's own files and the vault's `AGENTS.md` and
+    `CLAUDE.md` (docs/VAULT-MEMORY.md, "Guards"), but a cloud session could still change notes.
+    If you'd rather not allow that, skip this part: cloud agents then can't read the vault, and
+    S48's done-when waits. Then ask any cloud session: "Check S48's cloud read path
+    (docs/VAULT-MEMORY.md)." If it reports no access, stop and tell an agent. Don't add
+    `ABlueAgent` as a collaborator instead: on a personal repository GitHub gives a collaborator
+    write access (builder's reading of GitHub's "Permission levels for a personal account
+    repository"), and Codex is linked to that account too (step 16).
   - **Day 2 (about 10 minutes):** in Obsidian, open `Mako/Nightly/` and read the newest note.
     Tell an agent whether it tidied what it should.
   - If a toast says the tidy, the check or the sync failed, the newest note in `Mako/Nightly/`
-    and the log above say why. `scripts\register-vault-memory.ps1 -Unregister` removes the
+    and the log above say why. Two failures need you in the vault folder. **"Refused to pull"**:
+    a change to `.obsidian/`, a Git file or the vault's `AGENTS.md` or `CLAUDE.md` arrived from
+    GitHub. Look at it on github.com (`mako-vault` > Commits); only if it is yours, run
+    `cd D:\Workspace\Mako-Vault; git pull --rebase --autostash` once on that PC. **A conflict**
+    (you and the tidy changed the same file, such as `Mako/Handoff.md`): ask an agent to resolve
+    it, or run `cd D:\Workspace\Mako-Vault; git pull --rebase --autostash`, keep the right side and
+    finish with `git rebase --continue`. `scripts\register-vault-memory.ps1 -Unregister` removes the
     scheduled tasks; deleting a PC's deploy key on GitHub cuts that PC off.
   - *Done when:* you tell an agent the first tidy ran (the log line) and what the Day 2 note
     showed, and a cloud session has read the vault (part D). It ticks this with the date; the 3

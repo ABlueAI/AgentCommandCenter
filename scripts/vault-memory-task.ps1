@@ -76,7 +76,8 @@ function Invoke-MvVaultTask {
     }
     $command = $Mode.ToLowerInvariant()
     $r = & $RunNode $node (Join-Path $ScriptsDir 'vault-memory.js') $command
-    $code = [int]$r.Code
+    # No exit code at all (node was killed, or the call itself failed) counts as a failure.
+    $code = if ($null -eq $r.Code) { 1 } else { [int]$r.Code }
     $lines = @("$stamp $Mode exit $code") + @($r.Output | ForEach-Object { "    $_" })
     $marker = Join-Path (Split-Path -Parent $LogPath) 'vault-sync-failing'
     if ($code -ne 0) {
@@ -87,7 +88,8 @@ function Invoke-MvVaultTask {
         else {
             $shown = & $Notify $kind
             $lines += "    toast $kind exit $shown"
-            if ($Mode -eq 'Sync') {
+            # Remember a shown sync toast only: if it couldn't be shown, the next run tries again.
+            if ($Mode -eq 'Sync' -and $shown -eq 0) {
                 $dir = Split-Path -Parent $marker
                 if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
                 Set-Content -LiteralPath $marker -Value $stamp

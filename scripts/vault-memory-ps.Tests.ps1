@@ -151,6 +151,8 @@ Describe 'register-vault-memory: registering (Task Scheduler mocked)' {
             $triggers = @($script:MvRegistered[0].Trigger)
             $triggers.Count | Should Be 2
             $triggers[0].Repetition.Interval | Should Be 'PT15M'
+            [string]::IsNullOrEmpty([string]$triggers[0].Repetition.Duration) | Should Be $true
+            $triggers[1].CimClass.CimClassName | Should Be 'MSFT_TaskLogonTrigger'
         }
         finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
     }
@@ -224,6 +226,32 @@ Describe 'vault-memory-task: the scheduled task wrapper' {
             Test-Path -LiteralPath (Join-Path $root 'vault-sync-failing') | Should Be $false
             Invoke-MvVaultTask -Mode Sync -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $fail -Notify $notify | Out-Null
             ($script:notified -join ',') | Should Be 'sync-failed,sync-failed'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'toasts for the sync again on the next run when the toast could not be shown' {
+        $root = New-MvTestRoot
+        try {
+            $log = Join-Path $root 'task.log'
+            $script:notified = @()
+            $notify = { param($k) $script:notified += $k; 1 }
+            $fail = { param($n, $s, $c) @{ Code = 1; Output = @('push failed') } }
+            foreach ($i in 1..2) { Invoke-MvVaultTask -Mode Sync -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $fail -Notify $notify | Out-Null }
+            $script:notified.Count | Should Be 2
+            Test-Path -LiteralPath (Join-Path $root 'vault-sync-failing') | Should Be $false
+            (Get-Content -LiteralPath $log -Raw) | Should Match 'toast sync-failed exit 1'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'counts a run with no exit code as failed' {
+        $root = New-MvTestRoot
+        try {
+            $script:notified = @()
+            $none = { param($n, $s, $c) @{ Output = @('killed') } }
+            (Invoke-MvVaultTask -Mode Tidy -ScriptsDir 'C:\s' -LogPath (Join-Path $root 'task.log') -FindNode { 'node.exe' } -RunNode $none -Notify { param($k) $script:notified += $k; 0 }) | Should Be 1
+            ($script:notified -join ',') | Should Be 'tidy-failed'
         }
         finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
     }

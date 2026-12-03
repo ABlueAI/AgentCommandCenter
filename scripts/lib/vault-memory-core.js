@@ -18,6 +18,8 @@ const MISSING_LOOKBACK_DAYS = 7;
 const MAX_LINE = 600;
 const MAX_ITEMS = 20;
 const STATUSES = ['finished', 'merged', 'abandoned'];
+const AGENT_RE = /^[A-Za-z0-9 ._-]+$/;
+const BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
 
 // Credentials must never reach the vault repository, private or not (the vault's own AGENTS.md:
 // "No secrets here either"). Each pattern is a well-known token shape; a hit refuses the write.
@@ -32,17 +34,47 @@ const SECRET_PATTERNS = [
   { name: 'private key', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
 ];
 
+// A file's bytes, scanned whatever they are: as Latin-1 (every pattern is ASCII, so this finds
+// them in UTF-8, ANSI and the text runs of binary files such as PDFs), and, when the bytes hold a
+// NUL, as UTF-16 at both byte alignments (Notepad's "Unicode" files, little or big endian).
+function findSecretsInBuffer(buf) {
+  const names = new Set(findSecrets(buf.toString('latin1')));
+  if (buf.includes(0)) {
+    for (const n of findSecrets(buf.toString('utf16le'))) names.add(n);
+    if (buf.length > 1) for (const n of findSecrets(buf.subarray(1).toString('utf16le'))) names.add(n);
+  }
+  return SECRET_PATTERNS.map((p) => p.name).filter((n) => names.has(n));
+}
+
+// Vault files only Blue changes by hand. A pull that would bring in a change to one of them is
+// refused (docs/VAULT-MEMORY.md, "Guards"): Obsidian runs whatever is in .obsidian/ (community
+// plug-ins are code), Git's own files change what is tracked and how, and the vault's AGENTS.md
+// and CLAUDE.md steer agents that work in it.
+function isProtectedPath(rel) {
+  const p = String(rel).replace(/\\/g, '/');
+  const base = p.split('/').pop().toLowerCase();
+  if (p.toLowerCase() === '.obsidian' || p.toLowerCase().startsWith('.obsidian/')) return true;
+  if (['.gitignore', '.gitattributes', '.gitmodules'].includes(base)) return true;
+  return ['agents.md', 'claude.md'].includes(p.toLowerCase());
+}
+
 function findSecrets(text) {
   const hits = [];
   for (const p of SECRET_PATTERNS) if (p.re.test(String(text))) hits.push(p.name);
   return hits;
 }
 
+// HTML comments hide text in Obsidian's reading view, so they never reach a note: a comment is
+// removed with what it hides (ended by "-->", "--!>" or the end of the text), and any opener or
+// closer left over is blanked. Each is replaced by a space, so the removal can't join two halves
+// into a new opener.
+function stripComments(text) {
+  return String(text).replace(/<!--[\s\S]*?(?:--!?>|$)/g, ' ').replace(/<!--|--!?>/g, ' ');
+}
+
 // One line of plain text: no control characters, no line breaks, bounded length.
 function cleanLine(value, max = MAX_LINE) {
-  const s = String(value == null ? '' : value)
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
-    .replace(/<!--|-->/g, ' ')
+  const s = stripComments(value == null ? '' : value)
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -206,10 +238,19 @@ function buildNoteData(input) {
   for (const k of supersedes) if (!isKey(k)) throw new Error(`Not a task key: ${k}`);
   const sources = cleanList(input.sources);
   for (const s of sources) if (!/^https:\/\/\S+$/.test(s)) throw new Error(`A source is an https:// link: ${s}`);
-  const agent = cleanLine(input.agent || '', 40);
-  if (agent && !/^[A-Za-z0-9 ._-]+$/.test(agent)) throw new Error('--agent may use letters, digits, " ", ".", "_" and "-" only.');
-  const branch = cleanLine(input.branch || '', 200);
-  if (branch && !/^[A-Za-z0-9._/-]+$/.test(branch)) throw new Error('--branch is a git branch name.');
+  // A merged PR's author and branch are someone else's text: a bot login ("name[bot]") is kept
+  // as "name bot", and anything else that doesn't fit is left out rather than failing the note.
+  let agent = cleanLine(input.agent || '', 40);
+  if (harvest) agent = agent.replace(/\[bot\]$/i, ' bot');
+  if (agent && !AGENT_RE.test(agent)) {
+    if (!harvest) throw new Error('--agent may use letters, digits, " ", ".", "_" and "-" only.');
+    agent = '';
+  }
+  let branch = cleanLine(input.branch || '', 200);
+  if (branch && !BRANCH_RE.test(branch)) {
+    if (!harvest) throw new Error('--branch is a git branch name.');
+    branch = '';
+  }
   const data = {
     key,
     date,
@@ -240,7 +281,7 @@ function buildNoteData(input) {
 
 // The PR's own one-line summary: the TLDR's "**Summary:**" line, else its first plain line.
 function prSummary(body) {
-  const text = String(body || '').replace(/<!--[\s\S]*?(?:-->|$)/g, ' ').replace(/<!--|-->/g, ' ').replace(/\r\n/g, '\n');
+  const text = stripComments(body || '').replace(/\r\n/g, '\n');
   const m = /\*\*Summary:\*\*\s*(.+)/.exec(text);
   if (m) return cleanLine(m[1]);
   const first = text.split('\n').map((l) => l.trim()).find((l) => l && !/^[#>|`-]/.test(l) && !/^\*\*/.test(l));
@@ -263,10 +304,10 @@ function indexNotes(files) {
     const key = n.fields['mako-task'];
     if (!n.hasFrontmatter || !isKey(key)) { problems.push(`${f.path}: no valid "mako-task" key in its front matter`); continue; }
     if (!isDate(n.fields.date)) { problems.push(`${f.path}: no valid "date"`); continue; }
-    if (byKey.has(key)) { problems.push(`${f.path}: same task key as ${byKey.get(key).path} (${key})`); continue; }
     const note = {
       path: f.path,
       key,
+      source: n.fields.source === 'harvest' ? 'harvest' : 'agent',
       date: n.fields.date,
       title: cleanLine(n.fields.title || key, 160),
       status: n.fields.status,
@@ -274,6 +315,16 @@ function indexNotes(files) {
       decisions: n.bullets('decisions'),
       next: n.bullets('next'),
     };
+    // Two notes for one task: the agent's outranks the tidy's (docs/VAULT-MEMORY.md, "Precedence").
+    // Either way the duplicate is reported, never hidden.
+    const prev = byKey.get(key);
+    if (prev) {
+      const keepNew = prev.source === 'harvest' && note.source === 'agent';
+      const [kept, dropped] = keepNew ? [note, prev] : [prev, note];
+      problems.push(`${dropped.path}: same task key as ${kept.path} (${key}); ${kept.path} is used`);
+      if (keepNew) { notes[notes.indexOf(prev)] = note; byKey.set(key, note); }
+      continue;
+    }
     byKey.set(key, note);
     notes.push(note);
   }
@@ -355,6 +406,9 @@ function renderNightly(r) {
   out.push('', '## Last nights', '', '| Night | Result |', '|---|---|');
   for (const n of r.lastNights) out.push(`| ${n.date} | ${n.result} |`);
   if (r.knownGaps.length) out.push('', `Earlier missed nights, already reported: ${r.knownGaps.join(', ')}.`);
+  if (r.knownProblems && r.knownProblems.length) {
+    out.push('', 'Already reported on an earlier night, still not fixed:', '', ...r.knownProblems.map((f) => `- ${f}`));
+  }
   return out.join('\n') + '\n';
 }
 
@@ -385,7 +439,7 @@ function recall(files, query, limit = 10) {
 module.exports = {
   TASKS_DIR, NIGHTLY_DIR, STATE_DIR, MEMORY_FILE, DECISIONS_FILE, HANDOFF_FILE, TIDY_STATE_FILE,
   HANDOFF_DAYS, MISSING_LOOKBACK_DAYS,
-  findSecrets, cleanLine, isDate, localDate, addDays, parsePrUrl, taskKey, isKey, notePath,
+  findSecrets, findSecretsInBuffer, isProtectedPath, stripComments, cleanLine, isDate, localDate, addDays, parsePrUrl, taskKey, isKey, notePath,
   parseNote, renderNote, buildNoteData, prSummary, indexNotes, renderDecisions, renderHandoff,
   renderMemory, missingNights, renderNightly, recall, queryTerms,
 };

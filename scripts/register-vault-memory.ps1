@@ -105,11 +105,11 @@ function Register-MvTasks {
     foreach ($d in $Definitions) {
         $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $d.Argument
         if ($d.Every -gt 0) {
-            # Repeats indefinitely (no -RepetitionDuration), and once at sign-in.
-            $trigger = @(
-                (New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes $d.Every)),
-                (New-ScheduledTaskTrigger -AtLogOn -User $user)
-            )
+            # Repeats indefinitely, and once at sign-in. An empty Duration is Task Scheduler's
+            # "indefinitely"; it is set explicitly because older Windows builds default to a day.
+            $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes $d.Every)
+            $repeat.Repetition.Duration = ''
+            $trigger = @($repeat, (New-ScheduledTaskTrigger -AtLogOn -User $user))
             $when = "every $($d.Every) minutes and at sign-in"
         }
         else {
