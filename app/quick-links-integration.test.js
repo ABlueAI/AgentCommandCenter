@@ -7,6 +7,8 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { bootRenderer } = require('./test-fixtures/renderer-boot');
+const { getTestFiles } = require('./run-tests');
 
 const BASE = 'a2121ca36727bbb3294fd61a057f13730b8a1d17';
 const APP = __dirname;
@@ -103,8 +105,6 @@ const appJs = read('renderer/app.js');
 assert(html.includes('id="quickLinksList"') && html.includes('id="quickLinksSave"') && html.includes('id="quickLinksCancel"'),
   'visible Quick Links list and Save/Cancel controls are in shipped markup');
 assert(html.includes('<script src="quick-links-view.js"></script>'), 'renderer controller is loaded before app wiring');
-assert(appJs.includes('quickLinksView.mount()') && appJs.includes('await quickLinksView.load()'),
-  'Quick Links UI is mounted and explicitly loaded during boot');
 assert(!/\.openById\([^)]*\)/.test(appJs), 'app boot/wiring never auto-opens a Quick Link');
 assert(view.includes("button.onclick = () => { openById(entry.id); }"),
   'the only renderer open trigger is an explicit rendered button click by stored ID');
@@ -128,13 +128,14 @@ for (const forbiddenLabel of ['Starboard CRM', 'GoHighLevel', 'Hexona']) {
   assert(!productionQuickLinks.includes(forbiddenLabel), `production Quick Links source contains no forbidden label ${forbiddenLabel}`);
 }
 
-process.stdout.write('\nno dependency delta and full-chain reachability\n');
+process.stdout.write('\nno dependency delta and npm test reachability\n');
 const currentPkg = JSON.parse(read('package.json'));
 const basePkg = JSON.parse(fromBase('package.json'));
 // S15 (PR #130, Blue's verdict 2026-11-03: ADOPT Playwright MCP) adds exactly one runtime dependency,
 // pinned exactly; it is set aside here and pinned below. Any other change still fails.
-const S15_DEPENDENCY = ['@playwright/mcp', '0.0.84'];
-assert(currentPkg.dependencies[S15_DEPENDENCY[0]] === S15_DEPENDENCY[1], 'S15: @playwright/mcp is pinned exactly to 0.0.84');
+const S15_DEPENDENCY = ['@playwright/mcp', '0.0.86'];
+assert(currentPkg.dependencies[S15_DEPENDENCY[0]] === S15_DEPENDENCY[1],
+  `S15: ${S15_DEPENDENCY[0]} is pinned exactly to ${S15_DEPENDENCY[1]}`);
 // Issue #162 adds ipaddr.js (MIT), pinned exactly, for the page reader's host check.
 const IP_DEPENDENCY = ['ipaddr.js', '2.5.0'];
 assert(currentPkg.dependencies[IP_DEPENDENCY[0]] === IP_DEPENDENCY[1], '#162: ipaddr.js is pinned exactly to 2.5.0');
@@ -142,10 +143,13 @@ const depsWithoutS15 = Object.assign({}, currentPkg.dependencies);
 delete depsWithoutS15[S15_DEPENDENCY[0]];
 delete depsWithoutS15[IP_DEPENDENCY[0]];
 assert(JSON.stringify(depsWithoutS15) === JSON.stringify(basePkg.dependencies), 'runtime dependencies unchanged from base apart from S15\'s and #162\'s one addition each');
-// S36 pins Electron's certificate-advisory fix; every other dev dependency stays unchanged.
+// S36 pins Electron's certificate-advisory fix; S72 (the e2e smoke test, docs/decisions/OSS-e2e-playwright.md)
+// adds playwright-core, pinned exactly, as a dev dependency. Every other dev dependency stays unchanged.
+const S72_DEV_DEPENDENCY = ['playwright-core', '1.65.1'];
 assert(currentPkg.devDependencies.electron === '42.11.16', 'S36: electron is pinned exactly to 42.11.16');
-assert(JSON.stringify(currentPkg.devDependencies) === JSON.stringify({ ...basePkg.devDependencies, electron: '42.11.16' }),
-  'devDependencies unchanged from base apart from S36\'s Electron pin');
+assert(currentPkg.devDependencies[S72_DEV_DEPENDENCY[0]] === S72_DEV_DEPENDENCY[1], 'S72: playwright-core is pinned exactly to 1.65.1');
+assert(JSON.stringify(currentPkg.devDependencies) === JSON.stringify({ ...basePkg.devDependencies, electron: '42.11.16', [S72_DEV_DEPENDENCY[0]]: S72_DEV_DEPENDENCY[1] }),
+  'devDependencies unchanged from base apart from S36\'s Electron pin and S72\'s playwright-core pin');
 // Compared as JSON with the app's OWN version fields set aside: the 1.0.0 release bump (2026-10-16)
 // changes those two fields and nothing else, and the point here is that no dependency changed.
 // Also set aside: the 1.1 S02 `npm audit fix` (docs/DEPENDENCY-ADVISORIES.md), which moved exactly
@@ -162,10 +166,19 @@ const AUDIT_FIX = {
 };
 // S15's three new lockfile entries (the server and the Playwright it depends on, a pinned pre-release).
 // Each must match this version, registry tarball and integrity exactly, and is then set aside.
+// Since S72 put its own playwright-core at the top level, npm keeps S15's pre-release copy nested
+// under the two packages that need it, so that one entry now appears at two keys, unchanged.
+const S15_CORE = ['1.66.0-alpha-2026-11-18', 'sha512-VQ60tKPjqhf/3tHJGKuQ8Qn6e28Ziorhpmh4DGBZThgQp5geZeyKmuoJF2o/OwQBs5K7LNkhxNbOclBoAicqPg=='];
 const S15_LOCK = {
-  'node_modules/@playwright/mcp': ['0.0.84', 'sha512-weqLrA7/D8MJzNV9/t3Hnjp100tS2sxFXKeb2gH6Nhktqmdfvx5qRA9AZ5Mhjnre1jY0wltsrRK5VZS5NBgcvw=='],
-  'node_modules/playwright': ['1.65.0-alpha-2026-10-30', 'sha512-dmAJMVHKzHvMQjn+XDcaq/pxaZ0W6n8i78rwTM+VGRtQ3WBF5ZiSdB1yL/cyoYUGUMwg3jxN65KqC9cERaCbIg=='],
-  'node_modules/playwright-core': ['1.65.0-alpha-2026-10-30', 'sha512-LPMw8B/HRQKMcJeXTqWSrkB/AfCKKmbDQMbu0p7zg8MgibOWaKMjZWR/StAtrQkOxvOmZEju1o1TnPgdoOCwrg=='],
+  'node_modules/@playwright/mcp': ['0.0.86', 'sha512-4SL9OSINmik3+EObCYJIxH8BkhcqqGU6CM8XIgztW015iBVR9WR6Q0xF180Ery+xuEVyyK5r6nC2bOg3zjgCoA=='],
+  'node_modules/playwright': ['1.66.0-alpha-2026-11-18', 'sha512-otQ+PFujQwUSpcLjoZ1zocwpEEF/5WhsBKaOuZeRhJ3ifjyRJJskKeosaw55WYdJzwlmfugK7OMX/tey1ExhWQ=='],
+  'node_modules/playwright/node_modules/playwright-core': S15_CORE,
+  'node_modules/@playwright/mcp/node_modules/playwright-core': S15_CORE,
+};
+// S72's one new lockfile entry: the e2e smoke test's playwright-core, a dev dependency, pinned the
+// same way and then set aside.
+const S72_LOCK = {
+  'node_modules/playwright-core': ['1.65.1', 'sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw=='],
 };
 // #162's one new lockfile entry, pinned the same way and then set aside.
 const IP_LOCK = {
@@ -181,13 +194,23 @@ for (const [key, [version, integrity]] of Object.entries(IP_LOCK)) {
     && entry.resolved === `https://registry.npmjs.org/${name}/-/${name}-${version}.tgz` && !entry.hasInstallScript,
     `#162: ${name} is ${version} (MIT, no install script) from registry.npmjs.org with the pinned integrity`);
 }
-for (const [key, [version, integrity]] of Object.entries(S15_LOCK)) {
+for (const [key, [version, integrity]] of Object.entries(S72_LOCK)) {
   const entry = currentLock.packages[key] || {};
   const name = key.slice('node_modules/'.length);
+  assert(entry.version === version && entry.integrity === integrity && entry.license === 'Apache-2.0' && entry.dev === true
+    && entry.resolved === `https://registry.npmjs.org/${name}/-/${name}-${version}.tgz` && !entry.hasInstallScript
+    && !entry.dependencies,
+    `S72: ${name} is ${version} (Apache-2.0, dev only, no install script, no dependencies) from registry.npmjs.org with the pinned integrity`);
+}
+for (const [key, [version, integrity]] of Object.entries(S15_LOCK)) {
+  const entry = currentLock.packages[key] || {};
+  // The package name is what follows the last node_modules/ (a nested key keeps its parent's path).
+  const name = key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length);
   const file = name.split('/').pop();
   assert(entry.version === version && entry.integrity === integrity
-    && entry.resolved === `https://registry.npmjs.org/${name}/-/${file}-${version}.tgz`,
-    `S15: ${name} is ${version} from registry.npmjs.org with the pinned integrity`);
+    && entry.resolved === `https://registry.npmjs.org/${name}/-/${file}-${version}.tgz`
+    && !entry.hasInstallScript,
+    `S15: ${name} is ${version} from registry.npmjs.org with the pinned integrity and no install script`);
 }
 for (const [key, [version, integrity]] of Object.entries(AUDIT_FIX)) {
   const entry = currentLock.packages[key] || {};
@@ -205,8 +228,11 @@ const withoutOwnVersion = (lockText) => {
     if (lock.packages[''].dependencies) delete lock.packages[''].dependencies[S15_DEPENDENCY[0]];
     if (lock.packages[''].dependencies) delete lock.packages[''].dependencies[IP_DEPENDENCY[0]];
     if (lock.packages[''].devDependencies) lock.packages[''].devDependencies.electron = basePkg.devDependencies.electron;
+    if (lock.packages[''].devDependencies) delete lock.packages[''].devDependencies[S72_DEV_DEPENDENCY[0]];
   }
-  for (const key of Object.keys(S15_LOCK)) if (lock.packages) delete lock.packages[key];
+  // S15's top-level playwright-core (before S72) and its nested copies (after S72) are both set
+  // aside, so this comparison holds against a base on either side of S72.
+  for (const key of [...Object.keys(S15_LOCK), ...Object.keys(S72_LOCK)]) if (lock.packages) delete lock.packages[key];
   for (const key of Object.keys(IP_LOCK)) if (lock.packages) delete lock.packages[key];
   for (const key of Object.keys(AUDIT_FIX)) {
     if (lock.packages && lock.packages[key]) {
@@ -218,16 +244,44 @@ const withoutOwnVersion = (lockText) => {
   return JSON.stringify(lock);
 };
 assert(withoutOwnVersion(read('package-lock.json')) === withoutOwnVersion(fromBase('package-lock.json')),
-  'package-lock.json has no dependency delta from base beyond the S02 audit fix, S15\'s three entries, S36\'s Electron pin and #162\'s ipaddr.js');
+  'package-lock.json has no dependency delta from base beyond the S02 audit fix, S15\'s three entries, S36\'s Electron pin, #162\'s ipaddr.js and S72\'s playwright-core');
 const requiredTests = [
   'quick-links-policy.test.js', 'quick-links-store.test.js', 'quick-links-ipc.test.js',
   'quick-links-integration.test.js', 'renderer/quick-links-view.test.js',
 ];
+const suites = getTestFiles();
 for (const suite of requiredTests) {
-  const token = `node ${suite}`;
-  assert(currentPkg.scripts.test.split('&&').map((part) => part.trim()).filter((part) => part === token).length === 1,
+  assert(suites.filter((file) => file === suite).length === 1,
     `${suite} is reachable exactly once from npm test`);
 }
 
-process.stdout.write(`\nquick-links-integration: ${passed} passed, ${failed} failed\n`);
-process.exit(failed ? 1 : 0);
+async function verifyQuickLinksBoot() {
+  process.stdout.write('\nQuick Links loads saved links on renderer boot\n');
+  const entries = [
+    { id: 'saved-docs', label: 'Saved documentation', url: 'https://docs.example.org/' },
+    { id: 'saved-board', label: 'Saved project board', url: 'https://board.example.org/' },
+  ];
+  let listCalls = 0;
+  const document = await bootRenderer({
+    cc: {
+      quickLinksList: async () => {
+        listCalls += 1;
+        return { ok: true, config: { schemaVersion: 1, entries } };
+      },
+    },
+  });
+  assert(typeof document.getElementById('quickLinksManage').onclick === 'function', 'boot wires the Quick Links Manage button');
+  assert(listCalls === 1, `boot requests the saved Quick Links once (got ${listCalls})`);
+  const buttons = document.getElementById('quickLinksList').children.filter((node) => node.tagName === 'BUTTON');
+  const labels = buttons.map((button) => button.textContent);
+  assert(JSON.stringify(labels) === JSON.stringify(entries.map((entry) => entry.label)),
+    `boot renders the saved Quick Link buttons in order (got ${JSON.stringify(labels)})`);
+}
+
+verifyQuickLinksBoot().then(() => {
+  process.stdout.write(`\nquick-links-integration: ${passed} passed, ${failed} failed\n`);
+  process.exitCode = failed ? 1 : 0;
+}, (error) => {
+  process.stderr.write(`quick-links-integration harness failed: ${error.stack}\n`);
+  process.exitCode = 1;
+});

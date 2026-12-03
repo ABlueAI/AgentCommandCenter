@@ -132,7 +132,16 @@ const ROLES = {
 
 // ---- in-app terminals (xterm.js front-end; real ConPTY lives in main) -------
 const terms = new Map();
-let termSeq = 0;
+// A renderer reload leaves the main-process PTYs alive. The window's session storage survives
+// the reload, so new panes continue the same sequence without reusing an old pane's IPC ID.
+function allocateTerminalId() {
+  const key = 'mako-terminal-sequence';
+  const previous = Number(sessionStorage.getItem(key));
+  const next = previous + 1;
+  if (previous < 0 || !Number.isSafeInteger(next)) throw new Error('invalid terminal sequence');
+  sessionStorage.setItem(key, String(next));
+  return 'pty' + next;
+}
 let activeTermId = null;  // last-focused pane (dictation LOCKS its target from this at record start)
 let sttDictationTargetId = null; // pane locked when recording started; transcript goes ONLY here
 const THEMES_XTERM = {
@@ -283,50 +292,68 @@ function renderLibraryList() {
     `${c.total} run(s) · ${c.available} with report · ${c.notPersisted} metadata-only · ${c.incomplete} incomplete · ${c.approximate} approx · ${c.unknown} unknown`;
 }
 
-async function refreshLibrary() {
-  if (libState.scanning) return;
-  // A successful scan replaces every Library handle in main. Retire Ask immediately and
-  // block the old list until the new handles arrive. Open Report uses a separate pane identity.
-  const myEpoch = libFollowup.noteRefreshStart();
+// One scan at a time (#237): the list is inert and Refresh is disabled until the scan settles.
+// Main prepares the new handles under this scan's generation and swaps them in only when this
+// window accepts that generation, so a scan that fails or is refused leaves the list, the open
+// report, its question and Ask as they were: their handles are still the ones main holds.
+async function refreshLibrary({ preserveReader = false } = {}) {
+  if (libState.scanning) return 'superseded';
+  const generation = crypto.randomUUID();
+  const readerEpoch = libFollowup.currentEpoch();
   libState.loaded = true;
   libState.scanning = true;
   libState.scanError = '';
   $('#libList').inert = true;
   $('#libRefresh').disabled = true;
   $('#libStatus').textContent = 'Scanning…';
+  let outcome = 'failed';
+  let step = 'list';
   try {
-    const res = await cc.libraryList();
-    if (!res || !res.ok || !Array.isArray(res.entries)) {
-      appendLog(`[library] list refused: ${res?.error || 'invalid response'}\n`);
+    let res = await cc.libraryList(generation);
+    if (res?.ok === true) {
+      if (!Array.isArray(res.entries)) res = { ok: false, error: 'invalid-list-response' };
+      else {
+        // Keep main's handles aligned with what this renderer accepts: the accept is synchronous,
+        // so the list below renders in the same turn main swaps its handle table.
+        step = 'accept';
+        const accepted = cc.libraryAcceptList(generation);
+        if (accepted?.ok !== true) res = accepted;
+      }
+    }
+    if (res?.ok !== true) {
+      appendLog(`[library] list refused: ${res?.error || 'unknown-error'}\n`);
       libState.scanError = 'Scan refused.';
     } else {
       libState.entries = res.entries;
+      if (!preserveReader && libFollowup.isCurrent(readerEpoch)) {
+        libState.selectedHandle = null;
+        clearReader();
+      }
+      outcome = 'ok';
       // Metadata only. The scan results can include excluded or unlisted runs.
       appendLog(`[library] scanned root: total=${res.total} valid=${libState.entries.length} invalid=${res.invalidCount} capExceeded=${res.capExceeded === true}\n`);
       if (res.capExceeded) appendLog('[library] NOTE: run-directory cap reached; some runs are not listed.\n');
       if (res.invalidCount > 0) {
         const byReason = {};
-        for (const iv of res.invalid) byReason[iv.reason] = (byReason[iv.reason] || 0) + 1;
+        for (const iv of (res.invalid || [])) byReason[iv.reason] = (byReason[iv.reason] || 0) + 1;
         appendLog(`[library] ${res.invalidCount} invalid record(s) excluded: ${Object.entries(byReason).map(([k, v]) => `${k}x${v}`).join(', ')}\n`);
       }
     }
   } catch (e) {
-    appendLog(`[library] list failed: ${(e && e.message) || e}\n`);
+    // The error's name and step only: its message can carry a path.
+    appendLog(`[library] list failed: ipc-failed (${step}: ${(e && e.name) || 'Error'})\n`);
     libState.scanError = 'Scan failed.';
   } finally {
-    if (libState.scanError) libState.entries = [];
-    if (libFollowup.isCurrent(myEpoch)) {
-      libState.selectedHandle = null;
-      clearReader();
-    }
     libState.scanning = false;
     $('#libList').inert = false;
     $('#libRefresh').disabled = false;
     renderLibraryList();
   }
+  return outcome;
 }
 
 function clearReader() {
+  libFollowup.noteCleared();
   $('#libMetaHost').textContent = '';
   $('#libReportText').textContent = '';
   const st = $('#libReportStatus'); st.textContent = ''; st.classList.add('hidden');
@@ -398,7 +425,7 @@ async function openReportForPane(paneId) {
   // identity as the follow-up source (no Library handle is minted for Open Report).
   await window.ccReportFollowup.openPaneReportOrdered(libFollowup, {
     isLoaded: () => libState.loaded,
-    refresh: () => refreshLibrary(),
+    refresh: () => refreshLibrary({ preserveReader: true }),
     beforeRead: () => {
       libState.selectedHandle = null;
       renderLibraryList();
@@ -479,9 +506,14 @@ function openInAppTerminal(opts = {}) {
   const { worktree, title, claudeVideoScout } = opts;
   const cli = opts.cli || opts.agent || null;
   const role = (opts.role && ROLES[opts.role]) ? opts.role : null;
+  let id;
+  try { id = allocateTerminalId(); }
+  catch {
+    appendLog('[pty] start refused: could not allocate a terminal ID\n');
+    return false;
+  }
   switchTab('terminals');
   const empty = $('#termEmpty'); if (empty) empty.remove();
-  const id = 'pty' + (++termSeq);
   const wtName = worktree ? worktree.split(/[\\/]/).pop() : 'shell';
   const label = title || (role ? `${ROLES[role].label} · ${wtName}` : `${cli ? cli + ' · ' : ''}${wtName}`);
   // Role badge (tinted + lock for read-only) replaces the plain CLI dot when a role is set.
@@ -1408,6 +1440,7 @@ async function offerResume() {
     onResume: (row) => launch(row, true),
     onFresh: (row) => launch(row, false),
     onDismiss: dismiss,
+    onLaunchError: () => appendLog('[resume] could not start the pane\n'),
   });
   let offer = null;
   try { offer = await cc.sessionResumeOffer(); } catch { offer = null; }
@@ -1600,7 +1633,13 @@ async function boot() {
   // once the page has loaded, and ipcRenderer drops a message that arrives with no listener.
   cc.onMainError((m) => appendLog('\n[main error] ' + m + '\n'));
   cc.onMainInfo((m) => appendLog('\n[main] ' + m + '\n'));
-  const s = await cc.getSettings();
+  let s;
+  try { s = await cc.getSettings(); }
+  catch (error) {
+    appendLog(`[settings] ${error.message}\n`);
+    switchTab('logs');
+    return;
+  }
   applyTheme((s && s.theme) || 'obsidian');
   startShell(s);
   bindPushToTalk();
@@ -1617,9 +1656,19 @@ async function boot() {
   updateKeyBanner(await geminiKeyStatusOrLog());
   // S06: not awaited, so the token check adds no IPC round trip to the boot path (pane startup is
   // timing-sensitive); a failed check leaves the banner showing and says so in the Logs tab.
-  cc.getAgentTokenStatus().then(updateAgentTokenBanner)
-    .catch(() => { updateAgentTokenBanner(null); appendLog('[agent token] status check failed\n'); });
+  agentTokenStatusCheck.read(cc.getAgentTokenStatus);
   await refreshRepos();
+  cc.onPtyExit(async ({ id, closed }) => {
+    const t = terms.get(id);
+    if (t && !closed) {
+      t.term.options.disableStdin = true;
+      t.usageParser?.flush();
+      t.term.write('\r\n\x1b[90m[process exited — close this pane]\x1b[0m\r\n');
+    }
+    if (admissionView) {
+      await admissionView.refresh().catch(() => appendLog('[admission-ui] refresh after pane exit failed\n'));
+    }
+  });
   wireUi();
   await quickLinksView.load();
   // Pull the controlled run's bounded counts once the bar exists. No-op with no run configured.
@@ -1635,14 +1684,6 @@ async function boot() {
   cc.onPtyData(({ id, data }) => {
     const t = terms.get(id);
     if (t) { t.term.write(data); t.usageParser?.feed(data); }
-  });
-  cc.onPtyExit(({ id }) => {
-    const t = terms.get(id);
-    if (t) {
-      t.term.options.disableStdin = true;
-      t.usageParser?.flush();
-      t.term.write('\r\n\x1b[90m[process exited — close this pane]\x1b[0m\r\n');
-    }
   });
   cc.onClaudeVideoScoutEvent(handleClaudeVideoEvent);
   // S09: the main-error listener (top of boot) is up, so a session-memory refusal or a refused Resume is shown.
@@ -2116,6 +2157,7 @@ function updateKeyBanner(status) {
 }
 
 // ---- ABlueAgent token banner (S06) ------------------------------------------
+const agentTokenStatusCheck = window.ccAgentTokenView.createStatusCheck(updateAgentTokenBanner, appendLog);
 function updateAgentTokenBanner(status) {
   const hasToken = !!(status && status.ok && status.hasToken);
   $('#agentTokenBanner').classList.toggle('hidden', hasToken);
@@ -2262,21 +2304,38 @@ function wireUi() {
     // banner and keeps the input so the token can be fixed; the input is cleared only once stored.
     const input = $('#agentTokenInput');
     const status = $('#agentTokenStatus');
+    const button = $('#agentTokenSave');
     const token = input.value;
     if (!token.trim()) { status.textContent = 'Paste the token first.'; input.focus(); return; }
+    button.disabled = true;
     status.textContent = 'Saving…';
-    const r = await cc.setAgentToken(token);
+    status.classList.toggle('error', false);
+    let r;
+    let invokeFailure;
+    try {
+      r = await cc.setAgentToken(token);
+    } catch (error) {
+      invokeFailure = 'token save request failed';
+      const reason = typeof error === 'string' ? error : error?.message;
+      r = { ok: false, error: typeof reason === 'string' && reason ? reason.replaceAll(token, '[redacted]') : invokeFailure };
+    } finally {
+      button.disabled = false;
+    }
     const msg = window.ccAgentTokenView.saveResultMessage(r);
     status.textContent = msg.text;
     status.classList.toggle('error', !msg.ok);
-    if (msg.ok) { input.value = ''; updateAgentTokenBanner({ ok: true, hasToken: true }); }
-    else { appendLog(`[agent token] save failed: ${msg.text}\n`); input.focus(); }
+    if (msg.ok) { input.value = ''; agentTokenStatusCheck.update({ ok: true, hasToken: true }); }
+    else {
+      // An unexpected rejection can carry arbitrary text. Only log the known IPC failure.
+      appendLog(`[agent token] save failed: ${invokeFailure || msg.text}\n`);
+      input.focus();
+    }
   };
   $('#agentTokenInput').onkeydown = (e) => { if (e.key === 'Enter') $('#agentTokenSave').click(); };
-  $('#agentTokenChange').onclick = () => updateAgentTokenBanner({ ok: true, hasToken: false });
+  $('#agentTokenChange').onclick = () => agentTokenStatusCheck.update({ ok: true, hasToken: false });
   $('#agentTokenClear').onclick = async () => {
     const r = await cc.clearAgentToken();
-    if (r && r.ok) updateAgentTokenBanner({ ok: true, hasToken: false });
+    if (r && r.ok) agentTokenStatusCheck.update({ ok: true, hasToken: false });
     else appendLog(`[agent token] clear failed: ${(r && r.error) || 'unknown error'}\n`);
   };
 

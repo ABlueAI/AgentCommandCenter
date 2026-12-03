@@ -6,6 +6,7 @@
 // later release of the floor's major version is SUPPORTED but not VERIFIED.
 
 const versionMod = require('./pane-status-version');
+const { CHANNEL, channelFor } = require('../main-log-level');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -97,10 +98,16 @@ assert(versionMod.SUPPORTED_CLAUDE_VERSIONS.every((v) => /^\d+\.\d+\.\d+$/.test(
     assert(gate.supported() === true && gate.verified() === true && gate.reason() === null, 'and the gate opens');
   }
   {
-    const gate = versionMod.createVersionGate({ resolveVersion: async () => ({ ok: true, raw: '9.9.8' }), supportedVersions: ['9.9.9'] });
+    const logs = [];
+    const gate = versionMod.createVersionGate({
+      resolveVersion: async () => ({ ok: true, raw: '9.9.8' }), supportedVersions: ['9.9.9'],
+      log: (line, kind = 'routine') => logs.push({ line, channel: channelFor(line, kind) }),
+    });
     await gate.probe();
     assert(gate.supported() === false && gate.reason() === versionMod.VERSION_REFUSAL.UNSUPPORTED,
       'an UNLISTED version leaves the gate closed with version-unsupported');
+    assert(logs.some(({ line, channel }) => line.includes('NOT supported') && channel === CHANNEL.ERROR),
+      'the unsupported Claude version is shown as a failure');
   }
   {
     const gate = versionMod.createVersionGate({ resolveVersion: async () => ({ ok: true, raw: 'garbage' }), supportedVersions: ['9.9.9'] });
@@ -263,6 +270,28 @@ assert(versionMod.SUPPORTED_CLAUDE_VERSIONS.every((v) => /^\d+\.\d+\.\d+$/.test(
     // Match an actual require, not the words in the file's own explanatory comments.
     assert(!/require\(\s*['"]child_process['"]\s*\)/.test(src),
       'pane-status-version.js never requires child_process — the resolver is injected');
+  }
+
+  {
+    let attempted = 0;
+    const badCommand = versionMod.createClaudeVersionResolver({
+      commandName: 'two words',
+      resolvePowerShell: () => process.execPath,
+      execFile: () => { attempted += 1; },
+    });
+    const result = await badCommand.discover();
+    assert(!result.ok && result.reason === 'unsafe-command-name' && attempted === 0,
+      'an unsupported version-probe command name refuses before starting a child');
+    const logs = [];
+    const failedProbe = versionMod.createClaudeVersionResolver({
+      resolvePowerShell: () => process.execPath,
+      execFile: () => { throw new Error('fixture process start failure'); },
+      log: (line) => logs.push(line),
+    });
+    const refused = await failedProbe.discover();
+    assert(!refused.ok && refused.reason === 'version-probe-failed' &&
+      logs.length === 1 && logs[0].includes('version-probe-failed'),
+    'a synchronous process error resolves to a bounded version refusal');
   }
 
   process.stdout.write(`\npane-status-version: ${passed} passed, ${failed} failed\n`);

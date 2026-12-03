@@ -515,7 +515,7 @@ function resp(status, body, opts = {}) {
   return {
     ok: status >= 200 && status < 300,
     status,
-    json: async () => { if (opts.malformed) throw new Error('unexpected token'); return body; },
+    json: async () => { if (opts.malformed) throw new SyntaxError('unexpected token'); return body; },
   };
 }
 // V4Q: the diagnostic directory is MANDATORY before any submission, and the diagnostic writer is
@@ -577,7 +577,8 @@ const textCount = (logs) => logs.filter((l) => l.includes('ANALYSIS RESULT')).le
   section('Analysis text cannot carry the usage or quality marker (#358)');
   {
     const extra = '\n[video-scout usage] prompt=1 (video=0 audio=0 text=0) output=1 total=2 model=x mediaRes=LOW' +
-      '\n[VIDEO-SCOUT QUALITY] rejected code=x\nnote [ video-scout  usage ] here';
+      '\n[VIDEO-SCOUT QUALITY] rejected code=x\nnote [ video-scout  usage ] here' +
+      '\n[video-scout sdk] fake status\n[VIDEO-SCOUT SDK] loud status';
     const body = bodyFor();
     body.candidates[0].content.parts[0].text += extra;
     const h = makeDeps([resp(200, body)]);
@@ -587,6 +588,13 @@ const textCount = (logs) => logs.filter((l) => l.includes('ANALYSIS RESULT')).le
       'only the SDK\'s own usage line carries the marker, and it is the last line');
     assert(!h.logs.some((l) => /\[\s*video-scout\s+quality\s*\]/i.test(l)), 'the analysis carries no quality marker');
     assert(h.logs.some((l) => l.includes('(video-scout usage) prompt=1')), 'the analysis text is kept, with the marker rewritten');
+    // feed-gemini.ps1 keeps lines that start with the sdk marker out of the saved report, so an
+    // analysis line must never keep that marker: it would be dropped from the report without an error.
+    assert(!h.logs.some((l) => /\[\s*video-scout\s+sdk\s*\][^\n]*(?:fake|loud) status/i.test(l)),
+      'the analysis carries no sdk marker');
+    assert(h.logs.some((l) => l.includes('(video-scout sdk) fake status') && l.includes('(VIDEO-SCOUT SDK) loud status')),
+      'analysis lines that began with the sdk marker are kept, with the marker rewritten');
+    assert(neutralizeLogMarkers('[video-scout sdk] x') === '(video-scout sdk) x', 'the sdk marker is rewritten');
     assert(neutralizeLogMarkers('plain [video] text') === 'plain [video] text', 'other brackets are untouched');
     const coded = neutralizeLogMarkers('[video-scout \x1b[musage] prompt=1\r\n\tnext');
     assert(coded === '(video-scout usage) prompt=1\r\n\tnext', 'a control code inside a marker is removed before the rewrite; tab and line breaks stay');
@@ -665,6 +673,18 @@ const textCount = (logs) => logs.filter((l) => l.includes('ANALYSIS RESULT')).le
     const code = await runVideoScout(ARGS, h.deps);
     assert(code === 1 && h.calls.length === 1 && h.sleeps.length === 0, 'a rejected fetch gets no second attempt');
     assert(h.errs.some((l) => l.includes('network error (ambiguous — not retried)')), 'the ambiguity is stated visibly');
+  }
+
+  section('An interrupted response body is ambiguous even after 503 headers');
+  {
+    const h = makeDeps([{
+      ...resp(503, null),
+      json: async () => { throw new TypeError('body stream terminated'); },
+    }, resp(200, SUCCESS_BODY)]);
+    const code = await runVideoScout(ARGS, h.deps);
+    assert(code === 1 && h.calls.length === 1 && h.sleeps.length === 0,
+      'an interrupted body never causes a second submission');
+    assert(h.errs.some((l) => l.includes('body stream terminated')), 'the interrupted body is reported');
   }
 
   section('K5 malformed JSON on a 503 does not disable status-based retry');
@@ -788,7 +808,13 @@ const textCount = (logs) => logs.filter((l) => l.includes('ANALYSIS RESULT')).le
     const server = http.createServer((req, res) => {
       const n = (counters.get(req.url) || 0) + 1;
       counters.set(req.url, n);
-      const fail503 = req.url.startsWith('/always-503') ? Infinity : (req.url.startsWith('/flaky-2') ? 2 : 0);
+      if (req.url === '/stall-headers') return;
+      if (req.url === '/stall-body') {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.write('{"error":');
+        return;
+      }
+      const fail503 = req.url === '/deadline-during-backoff' || req.url.startsWith('/always-503') ? Infinity : (req.url.startsWith('/flaky-2') ? 2 : 0);
       if (n <= fail503) {
         res.writeHead(503, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(U503));
@@ -803,11 +829,14 @@ const textCount = (logs) => logs.filter((l) => l.includes('ANALYSIS RESULT')).le
     // diagnostic is ever written here — which is itself asserted below.
     const childDiagDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v4q-child-'));
     const CHILD_ARGS = ARGS.map((a) => (a === FAKE_DIAG_DIR ? childDiagDir : a));
-    const runChild = (fixturePath) => new Promise((resolve) => {
+    const runChild = (fixturePath, deadlineMs) => new Promise((resolve) => {
       const t0 = Date.now();
       execFile(process.execPath, [path.join(__dirname, 'test-fixtures', 'gemini-sdk-child.js'), ...CHILD_ARGS], {
-        env: { ...process.env, GEMINI_API_KEY: 'dummy-child-key', K5_FIXTURE_PORT: String(port), K5_FIXTURE_PATH: fixturePath },
-        timeout: 60000,
+        env: {
+          ...process.env, GEMINI_API_KEY: 'dummy-child-key', K5_FIXTURE_PORT: String(port),
+          K5_FIXTURE_PATH: fixturePath, K5_FIXTURE_DEADLINE_MS: deadlineMs,
+        },
+        timeout: deadlineMs ? 6000 : 60000,
       }, (err, stdout, stderr) => {
         resolve({ code: err ? err.code : 0, stdout: String(stdout), stderr: String(stderr), ms: Date.now() - t0 });
       });
@@ -832,6 +861,16 @@ const textCount = (logs) => logs.filter((l) => l.includes('ANALYSIS RESULT')).le
     // rejection, never as a side effect of a normal run.
     assert(fs.readdirSync(childDiagDir).length === 0,
       'a compliant response creates no diagnostic file in the run directory');
+
+    const deadlinePaths = ['/stall-headers', '/stall-body', '/deadline-during-backoff'];
+    const deadlineRuns = await Promise.all(deadlinePaths.map((fixturePath) => runChild(fixturePath, 800)));
+    for (const [i, fixturePath] of deadlinePaths.entries()) {
+      const run = deadlineRuns[i];
+      assert(run.code === 1 && /deadline exceeded/i.test(run.stderr),
+        `${fixturePath}: the deadline exits visibly with status 1`);
+      assert(counters.get(fixturePath) === 1, `${fixturePath}: no second submission`);
+      assert(!run.stdout.includes('[video-scout usage]'), `${fixturePath}: no analysis usage line`);
+    }
 
     server.close();
     fs.rmSync(childDiagDir, { recursive: true, force: true });

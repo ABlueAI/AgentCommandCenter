@@ -32,7 +32,8 @@ test('all app helper launches use the shared process boundary', () => {
   const direct = [];
   for (const file of productionSources(__dirname)) {
     const rel = path.relative(__dirname, file).split(path.sep).join('/');
-    if (rel === 'helper-programs.js') continue;
+    // run-tests.js is the test runner (`npm test`), not part of the app: it starts each test file.
+    if (rel === 'helper-programs.js' || rel === 'run-tests.js') continue;
     const source = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
     if (/['"](?:node:)?child_process['"]/.test(source)) direct.push(rel + ' imports child_process');
     if (/['"]@lydell\/node-pty['"]/.test(source) && rel !== 'main.js') direct.push(rel + ' imports node-pty');

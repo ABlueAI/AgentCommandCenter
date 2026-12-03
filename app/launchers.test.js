@@ -154,5 +154,20 @@ if (IS_WIN) {
   process.stdout.write('  · (positive-control cmd.exe test is Windows-only — skipped on this platform)\n');
 }
 
+{
+  // main's #332 cases, on the helper resolver that replaced `resolveVscodeExe` (PR #323).
+  const base = path.win32.join('X:\\', 'mako-launcher-fixture');
+  const exe = path.win32.join(base, 'Microsoft VS Code', 'Code.exe');
+  const result = createHelperPrograms({
+    platform: 'win32',
+    env: { 'ProgramFiles(x86)': base },
+    isExecutable: (candidate) => candidate === exe,
+  }).resolve('code');
+  assert(result.ok && result.exe === exe, 'VS Code resolves an x86 installation when earlier locations are absent');
+  const missing = createHelperPrograms({ platform: 'win32', env: {}, isExecutable: () => true }).resolve('code');
+  assert(missing.ok === false && missing.reason === 'code-not-found',
+    'an empty Windows install environment returns a visible refusal');
+}
+
 process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

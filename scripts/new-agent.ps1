@@ -34,13 +34,14 @@ if (Test-Path $worktreePath) {
 # attach that branch to the new worktree instead of trying to re-create it.
 $branchExists = & $GitExe branch --list $branch
 if ($LASTEXITCODE -ne 0) { throw "Could not check the worktree branch." }
+# Handle Git's exit code directly, including when the caller uses PowerShell 7 native errors.
+$PSNativeCommandUseErrorActionPreference = $false
 if ($branchExists) {
     & $GitExe worktree add $worktreePath $branch
 } else {
     & $GitExe worktree add -b $branch $worktreePath $Base
 }
-
-if ($LASTEXITCODE -ne 0) { throw "Could not create the worktree." }
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host ""
 Write-Host "Agent worktree ready:" -ForegroundColor Green

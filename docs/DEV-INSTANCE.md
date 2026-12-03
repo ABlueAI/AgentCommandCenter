@@ -76,4 +76,5 @@ These are outside Mako's settings folder, so both copies use them.
 - `app/build-info.test.js`: the `(dev)` label. `app/mako-branding.test.js`: the stable taskbar ID is
   still `ABlueAI.Mako`.
 - On Blue's PC: BLUE-CHECKLIST.md step 38 (both copies open at once, separate settings, hooks
-  untouched, the dev copy's agent panes on `ABlueAgent`).
+  untouched, the dev copy's agent panes on `ABlueAgent`), cut untested by Blue on 2026-12-01 (D-095;
+  issue #388).
