@@ -47,10 +47,16 @@ $cwd = (Get-Location).ProviderPath
 } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $cwd 'gemini-launch.json')
 '@ | Set-Content -LiteralPath $recordGeminiEnv -Encoding ASCII
 
-# node.ps1: the CLI-direct path invokes `node <bundle>\gemini.js ...`. Capture argv, emit a fake report.
+# node.ps1 stands in for both SDK and direct CLI launches, tagging each captured invocation.
 @'
 $argsFile = $env:VS_POLICY_ARGS_FILE
 $first = if ($args.Count -gt 0) { [string]$args[0] } else { '' }
+if ([IO.Path]::GetFileName($first) -eq 'gemini-video-sdk.js') {
+    Add-Content -LiteralPath $argsFile -Value ("SDK`t" + ($args -join "`t")) -ErrorAction Stop
+    Write-Output '## 1. TL;DR'
+    Write-Output 'Fake SDK analysis body.'
+    exit 0
+}
 if ($first -match 'gemini\.js') {
     if ($argsFile) { Add-Content -LiteralPath $argsFile -Value ("DIRECT`t" + ($args -join "`t")) }
     & $env:VS_RECORD_GEMINI_ENV
@@ -58,7 +64,7 @@ if ($first -match 'gemini\.js') {
     Write-Output 'Fake CLI-direct analysis body.'
     exit 0
 }
-exit 0
+throw "node fixture: unexpected provider script '$first'"
 '@ | Set-Content -LiteralPath (Join-Path $commonBin 'node.ps1') -Encoding ASCII
 
 # yt-dlp.ps1: MODE-AWARE — writes .mp3 for audio, .mp4 for video, else .srt (transcript).
@@ -337,12 +343,15 @@ Describe 'Video Scout Gemini launch refusals (no Gemini call)' {
 }
 
 Describe 'V5 policy wiring — the SDK route does NOT pass --policy (update_topic is a CLI tool only)' {
-    It 'a YouTube video (SDK route) never invokes a CLI gemini with --policy' {
-        # Bare -VideoScout on a YouTube URL -> video mode -> SDK route (no download, no CLI gemini).
+    It 'completes YouTube analysis on the SDK without invoking the CLI or passing --policy' {
         $r = Invoke-FeedCapture -RouteBin $directBin -Params @{ Url = $YT; VideoScout = $true; RunId = (New-RunId) }
-        # The node.ps1 stub only records when invoked as `gemini.js` (CLI-direct); the SDK route calls
-        # `gemini-video-sdk.js`, which this bin does not stub, so no CLI-gemini argv is captured.
-        ($r.Args -match '--policy') | Should Be $false
+        if ($r.Error) { throw $r.Error }
+        $r.Manifest.route | Should Be 'sdk'
+        $r.Manifest.outcome | Should Be 'completed'
+        $calls = @(([string]$r.Args).TrimEnd() -split '\r?\n')
+        $calls.Count | Should Be 1
+        $calls[0] | Should Match "^SDK`t"
+        $calls[0] | Should Not Match '--policy'
     }
 }
 
