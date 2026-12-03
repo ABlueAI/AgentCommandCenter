@@ -46,6 +46,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { setTimeout: delay } = require('node:timers/promises');
 
 const MEDIA_RESOLUTION_MAP = {
   LOW: 'MEDIA_RESOLUTION_LOW',
@@ -86,6 +87,10 @@ const DIAGNOSTIC_FILENAME = 'rejected-response.txt';
 const RETRY_MAX_ATTEMPTS = 3;          // total submitted attempts, structural for-loop cap
 const RETRY_BASE_DELAY_MS = 1000;      // delay n = base * 2^(n-1) + jitter -> 1.0-1.5s, 2.0-2.5s
 const RETRY_JITTER_MS = 500;
+// One budget for the full video request and its retries. It exists to end a stalled request, not
+// to cut a slow one short: an aborted request may already be billed. 20 minutes is a judgement,
+// not a measurement of the longest allowed video (up to 14400s); raise it if real runs come close.
+const VIDEO_REQUEST_DEADLINE_MS = 20 * 60 * 1000;
 // Explicit terminal statuses: never retried, EVEN IF a malformed/contradictory body claims
 // UNAVAILABLE (approved correction #1 — the transport status outranks the body's story).
 const NON_RETRYABLE_STATUSES = [400, 401, 403, 404, 429];
@@ -1020,12 +1025,11 @@ function formatUsageLine(usage, model, mediaResolution, sliced, sliceCount) {
     `model=${model} mediaRes=${mediaResolution}${sliceTag}`;
 }
 
-// The analysis is model output and prints to the same stream as the usage and quality lines, which
-// the renderer and feed-gemini.ps1 pick out by their bracketed markers (any letter case in
-// PowerShell's -match). Rewrite those markers in the analysis so only the SDK's own lines carry them.
+// Analysis shares stdout with status, usage and quality lines. The renderer and PowerShell
+// recognize these markers, so reserve them for SDK-generated lines.
 // Control characters other than tab and line breaks go first: the renderer strips terminal codes
 // before it matches, so a code inside a marker must not hide it from the rewrite.
-const LOG_MARKER_RE = /\[(\s*video-scout\s+(?:usage|quality)\s*)\]/gi;
+const LOG_MARKER_RE = /\[(\s*video-scout\s+(?:sdk|usage|quality)\s*)\]/gi;
 function neutralizeLogMarkers(text) {
   return String(text == null ? '' : text)
     // The renderer's own terminal-code pattern (app/renderer/pty-parser.js RE_ANSI), then any other control.
@@ -1066,63 +1070,70 @@ function retryDelayMs(attempt, random) {
 // verbatim-in-behavior from runVideoScout so the text-follow-up child (scripts/gemini-followup.js)
 // and the video path submit through the SAME loop — there must never be a second implementation of
 // the attempt cap, classification, backoff, ambiguous-network refusal, or terminal handling.
-// Policy is unchanged: at most RETRY_MAX_ATTEMPTS submitted attempts for retryable 503/UNAVAILABLE,
-// two bounded jittered sleeps, a thrown fetch is ambiguous (the server may have processed and might
-// bill it) and is NEVER retried, terminal statuses stop immediately, and bodyJson is serialized by
-// the CALLER exactly once so every retry submits the byte-identical payload.
+// Up to RETRY_MAX_ATTEMPTS submissions are allowed for an explicit 503/UNAVAILABLE. A
+// transport failure before or during body consumption is ambiguous and never retried.
+// The video caller supplies one deadline across all attempts, response bodies and backoff.
 //
-// Returns a discriminated outcome; PRESENTATION (log lines, exit codes, stdout shape) stays with
-// the caller so the video path's observable output is unchanged:
+// Returns a discriminated outcome:
 //   { kind: 'success',       json, attempt, secs }
-//   { kind: 'network-error', message, attempt }                       (ambiguous — never retried)
+//   { kind: 'network-error', message, attempt }
 //   { kind: 'http-failure',  status, json, attempt, secs, exhaustedRetries }
-// deps.onRetryScheduled({ status, json, attempt, delayMs }) fires before each bounded sleep so a
-// caller can log its own retry line; it must not (and cannot) alter the loop.
 async function submitGeminiRequest({ endpoint, key, bodyJson }, deps = {}) {
   const {
     fetchImpl = fetch,
-    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep = (ms, signal) => delay(ms, undefined, { signal }),
     random = Math.random,
     onRetryScheduled = () => {},
+    deadlineMs,
   } = deps;
   const t0 = Date.now();
-  // Structural attempt cap: a plain counted loop, no recursion, no open-ended timers. Cost
-  // truth: at most three submitted attempts; failed attempts return no usable analysis or
-  // usage metadata, and whether the provider bills them is unknown.
-  for (let attempt = 1; attempt <= RETRY_MAX_ATTEMPTS; attempt++) {
-    let res;
-    try {
-      res = await fetchImpl(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: bodyJson,
-      });
-    } catch (err) {
-      // Ambiguous by definition: we cannot know whether the server processed (and might bill)
-      // the request, so it is NEVER retried.
-      return { kind: 'network-error', message: err && err.message ? err.message : String(err), attempt };
+  const controller = new AbortController();
+  const { signal } = controller;
+  const timer = deadlineMs === undefined ? undefined : setTimeout(() => {
+    controller.abort(new Error(`Gemini request deadline exceeded after ${deadlineMs / 1000}s; the provider may still have billed it.`));
+  }, deadlineMs);
+  try {
+    for (let attempt = 1; attempt <= RETRY_MAX_ATTEMPTS; attempt++) {
+      try {
+        signal.throwIfAborted();
+        const res = await fetchImpl(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+          body: bodyJson,
+          signal,
+        });
+
+        // A fully received but malformed body still leaves the HTTP status usable.
+        // Body stream failures can leave the submission outcome unknown.
+        let json = null;
+        try {
+          json = await res.json();
+        } catch (err) {
+          if (!(err instanceof SyntaxError)) throw err;
+        }
+        signal.throwIfAborted();
+        const secs = ((Date.now() - t0) / 1000).toFixed(1);
+
+        if (res.ok) return { kind: 'success', json, attempt, secs };
+
+        const { retryable } = classifyHttpFailure(res.status, json);
+        if (retryable && attempt < RETRY_MAX_ATTEMPTS) {
+          const delayMs = retryDelayMs(attempt, random);
+          onRetryScheduled({ status: res.status, json, attempt, delayMs });
+          await sleep(delayMs, signal);
+          continue;
+        }
+        return { kind: 'http-failure', status: res.status, json, attempt, secs, exhaustedRetries: retryable };
+      } catch (err) {
+        const reason = signal.aborted ? signal.reason : err;
+        return { kind: 'network-error', message: reason && reason.message ? reason.message : String(reason), attempt };
+      }
     }
-
-    // A malformed body must not hide the transport status: parse failures leave json null and
-    // classification proceeds on res.status alone (503 stays retryable, 400 stays terminal).
-    let json = null;
-    try { json = await res.json(); } catch { json = null; }
-    const secs = ((Date.now() - t0) / 1000).toFixed(1);
-
-    if (res.ok) return { kind: 'success', json, attempt, secs };
-
-    const { retryable } = classifyHttpFailure(res.status, json);
-    if (retryable && attempt < RETRY_MAX_ATTEMPTS) {
-      const delayMs = retryDelayMs(attempt, random);
-      onRetryScheduled({ status: res.status, json, attempt, delayMs });
-      await sleep(delayMs);
-      continue;
-    }
-    // Terminal: either a non-retryable status/body, or the third 503 in a row.
-    return { kind: 'http-failure', status: res.status, json, attempt, secs, exhaustedRetries: retryable };
+    // Unreachable (every loop path returns or continues), kept as a fail-closed backstop.
+    return { kind: 'http-failure', status: 0, json: null, attempt: RETRY_MAX_ATTEMPTS, secs: '0.0', exhaustedRetries: true };
+  } finally {
+    clearTimeout(timer);
   }
-  // Unreachable (every loop path returns or continues), kept as a fail-closed backstop.
-  return { kind: 'http-failure', status: 0, json: null, attempt: RETRY_MAX_ATTEMPTS, secs: '0.0', exhaustedRetries: true };
 }
 
 // The whole operation, dependency-injected for tests (production defaults are Node's real
@@ -1132,8 +1143,9 @@ async function submitGeminiRequest({ endpoint, key, bodyJson }, deps = {}) {
 async function runVideoScout(rawArgs, deps = {}) {
   const {
     fetchImpl = fetch,
-    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep,
     random = Math.random,
+    deadlineMs = VIDEO_REQUEST_DEADLINE_MS,
     log = console.log,
     logError = console.error,
     env = process.env,
@@ -1209,10 +1221,9 @@ async function runVideoScout(rawArgs, deps = {}) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
   // V3b: the attempt loop itself now lives in submitGeminiRequest (the ONE shared transport —
-  // see its comment). Policy, attempt cap, backoff, classification, and the ambiguous-network
-  // refusal are unchanged; this caller keeps every log line and exit code exactly as before.
+  // see its comment). The deadline covers the entire video submission and any allowed retries.
   const outcome = await submitGeminiRequest({ endpoint, key, bodyJson }, {
-    fetchImpl, sleep, random,
+    fetchImpl, sleep, random, deadlineMs,
     onRetryScheduled: ({ status, json, attempt, delayMs }) => {
       // Bounded metadata only: status, parsed status word (a known enum when present), attempt
       // counter, delay. Never the body, prompt, or key.

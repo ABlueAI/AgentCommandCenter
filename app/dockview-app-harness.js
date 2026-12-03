@@ -48,12 +48,14 @@ const STEP_TIMEOUT_MS = 30000;
 // ---------------------------------------------------------------------------
 // Main-side observation. Everything privileged the renderer can reach is counted here.
 // ---------------------------------------------------------------------------
+let paneSequence = 0;
 const ipc = {
   ptyStart: [], ptyKill: [], ptyResize: 0, ptyWrite: 0,
   libraryList: 0, libraryRead: 0, libraryOpenReport: 0,
   layoutSave: 0, layoutLoad: 0, layoutReset: 0, savedLayouts: [],
 };
 function resetIpc() {
+  paneSequence = 0;
   ipc.ptyStart = []; ipc.ptyKill = []; ipc.ptyResize = 0; ipc.ptyWrite = 0;
   ipc.libraryList = 0; ipc.libraryRead = 0; ipc.libraryOpenReport = 0;
   ipc.layoutSave = 0; ipc.layoutLoad = 0; ipc.layoutReset = 0; ipc.savedLayouts = [];
@@ -830,6 +832,7 @@ async function scenarioLibrary() {
       inDock: !!(el && el.closest('#terminalDock')),
       terminalsTabActive: [...document.querySelectorAll('.tab')].some((t) => t.dataset.tab === 'terminals' && t.classList.contains('active')),
       visible: window.__cc.reachable(document.getElementById('libRefresh')),
+      scanStatus: document.getElementById('libStatus').textContent,
       box: window.__cc.box(el),
       controls: ['libRefresh','libSearch','libMode','libRoute','libOutcome','libDateKind','libSort','libStatus','libList','libReader','libCopy','libMax','libMetaHost','libReportText','libFollowupHost']
         .filter((id) => !!document.getElementById(id)).length,
@@ -1374,17 +1377,24 @@ app.whenReady().then(async () => {
   ipcMain.handle('get-gemini-key-status', () => ({ ok: true, hasKey: true, available: true }));
   ipcMain.handle('get-agent-token-status', () => ({ ok: true, hasToken: true })); // S06
   ipcMain.handle('tlog-reset', () => ({ ok: true }));
-  ipcMain.handle('pty-start', async (_e, o) => {
-    ipc.ptyStart.push((o && o.id) || 'unknown');
+  ipcMain.handle('pty-reserve', () => ({ ok: true, id: 'pty' + (++paneSequence) }));
+  ipcMain.on('pty-release', () => {});
+  ipcMain.handle('pty-start', async (_e, _opts, id) => {
+    ipc.ptyStart.push(id || 'unknown');
     if (control.ptyStartDelayMs) await new Promise((r) => setTimeout(r, control.ptyStartDelayMs));
-    return control.ptyStartResult;
+    return { ...control.ptyStartResult, id };
   });
   ipcMain.on('pty-kill', (_e, id) => { ipc.ptyKill.push(id); });
   ipcMain.on('pty-write', () => { ipc.ptyWrite++; });
   ipcMain.on('pty-resize', () => { ipc.ptyResize++; });
-  ipcMain.handle('library-list', () => {
+  let libraryGeneration;
+  ipcMain.handle('library-list', (_e, generation) => {
     ipc.libraryList++;
+    libraryGeneration = generation;
     return { ok: true, entries: [], total: 0, invalidCount: 0, invalid: [], capExceeded: false };
+  });
+  ipcMain.on('library-accept-list', (e, generation) => {
+    e.returnValue = { ok: typeof generation === 'string' && generation === libraryGeneration };
   });
   ipcMain.handle('library-read', () => { ipc.libraryRead++; return { ok: false, status: 'not-persisted' }; });
   ipcMain.handle('library-open-report', () => { ipc.libraryOpenReport++; return { ok: false, status: 'not-persisted' }; });

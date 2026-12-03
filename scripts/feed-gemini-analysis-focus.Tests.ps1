@@ -101,8 +101,11 @@ function Invoke-FocusGeminiMissing {
     try {
         $params = @{ Url = $YT; Mode = 'transcript'; OutDir = $outDir }
         if ($PSBoundParameters.ContainsKey('AnalysisFocus')) { $params.AnalysisFocus = $AnalysisFocus }
-        $text = (& $feedGemini @params 6>&1 | Out-String -Width 32767)
-        [PSCustomObject]@{ Output = $text }
+        $output = New-Object 'System.Collections.Generic.List[object]'
+        $failure = $null
+        try { & $feedGemini @params 6>&1 | ForEach-Object { $output.Add($_) } }
+        catch { $failure = $_.Exception.Message }
+        [PSCustomObject]@{ Output = ($output | Out-String -Width 32767); Failure = $failure }
     } finally {
         $env:PATH = $savedPath
         $env:APPDATA = $savedAppData
@@ -172,6 +175,9 @@ Describe 'feed-gemini -AnalysisFocus wiring + privacy (behavioral, no network)' 
 
     Context 'no-focus CLI-missing fallback: deferred command unchanged' {
         $run = Invoke-FocusGeminiMissing
+        It 'surfaces the missing analysis as a failure' {
+            $run.Failure | Should Match 'Gemini CLI not found'
+        }
         It 'reaches the "Gemini CLI not found" branch' {
             $run.Output | Should Match 'Gemini CLI not found'
         }

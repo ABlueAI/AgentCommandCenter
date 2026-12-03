@@ -232,6 +232,7 @@ assert(versionMod.SUPPORTED_CLAUDE_VERSIONS.every((v) => /^\d+\.\d+\.\d+$/.test(
     versionMod.SOURCE_TAG + 'C:\\Users\\acceptance\\.local\\bin\\claude.exe\r\n'
     + versionMod.VERSION_TAG + versionText + '\r\n';
   const resolverFor = (versionText) => versionMod.createClaudeVersionResolver({
+    resolvePowerShell: () => process.execPath,
     execFile: (_exe, _args, _opts, cb) => cb(null, tagged(versionText)),
     env: {},
     commandName: 'claude',
@@ -275,6 +276,7 @@ assert(versionMod.SUPPORTED_CLAUDE_VERSIONS.every((v) => /^\d+\.\d+\.\d+$/.test(
     let attempted = 0;
     const badCommand = versionMod.createClaudeVersionResolver({
       commandName: 'two words',
+      resolvePowerShell: () => process.execPath,
       execFile: () => { attempted += 1; },
     });
     const result = await badCommand.discover();
@@ -282,6 +284,7 @@ assert(versionMod.SUPPORTED_CLAUDE_VERSIONS.every((v) => /^\d+\.\d+\.\d+$/.test(
       'an unsupported version-probe command name refuses before starting a child');
     const logs = [];
     const failedProbe = versionMod.createClaudeVersionResolver({
+      resolvePowerShell: () => process.execPath,
       execFile: () => { throw new Error('fixture process start failure'); },
       log: (line) => logs.push(line),
     });

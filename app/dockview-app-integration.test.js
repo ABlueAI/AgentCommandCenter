@@ -332,8 +332,7 @@ process.stdout.write('\na PTY that refuses to start takes its panel and pane wit
   assert(JSON.stringify(f.after.panels) === JSON.stringify([]), 'no Dockview panel survives — no ghost');
   assert(JSON.stringify(f.after.owned) === JSON.stringify([]), 'no ownership survives');
   assert(f.after.ghostHosts === 0, 'no empty panel host survives');
-  assert(JSON.stringify(f.ptyKill) === JSON.stringify(['pty1']),
-    'exactly one kill is issued — the belt-and-braces guarantee that no process outlives a failed start');
+  assert(f.ptyKill.length === 0, 'the start refusal already retired its reservation in main');
 }
 
 // ---------------------------------------------------------------------------
@@ -356,6 +355,8 @@ process.stdout.write('\nLibrary navigation adds, focuses, and never duplicates t
   assert(JSON.stringify(L.open.panels) === JSON.stringify(['library']), 'exactly one panel exists');
   assert(L.libraryListCalls.afterOpen === 1,
     'opening the Library for the first time runs the existing first-load scan exactly once');
+  assert(/^0 run\(s\) ·/.test(L.open.scanStatus),
+    'the renderer accepts the matching scan generation through the real preload and Electron IPC');
 
   assert(L.again.count === 1, 'clicking Library again creates NO second element');
   assert(L.again.libraryPanels === 1, 'and no second panel');

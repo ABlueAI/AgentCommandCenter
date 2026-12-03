@@ -7,7 +7,7 @@
 
 const path = require('path');
 const { spawn, execFile, execFileSync } = require('child_process');
-const { createProcessTreeKiller, taskkillArgs, taskkillPath } = require('./process-tree');
+const { createProcessTreeKiller, taskkillArgs } = require('./process-tree');
 const { CHANNEL, channelFor } = require('./main-log-level');
 
 let passed = 0, failed = 0;
@@ -16,7 +16,6 @@ function assert(cond, label) {
   else { process.stderr.write(`  ✗ FAIL: ${label}\n`); failed++; }
 }
 
-const WIN_ENV = { SystemRoot: 'C:\\Windows' };
 const TASKKILL = 'C:\\Windows\\System32\\taskkill.exe';
 
 function makeKiller(over, onLog = () => {}) {
@@ -24,7 +23,7 @@ function makeKiller(over, onLog = () => {}) {
   const logs = [];
   const killer = createProcessTreeKiller(Object.assign({
     platform: 'win32',
-    env: WIN_ENV,
+    resolveTaskkill: () => TASKKILL,
     execFile: (exe, args, opts, cb) => { calls.push({ kind: 'async', exe, args, opts }); cb(null); },
     execFileSync: (exe, args, opts) => { calls.push({ kind: 'sync', exe, args, opts }); return ''; },
     log: (line, kind) => { logs.push(line); onLog(line, kind); },
@@ -40,11 +39,6 @@ function makeKiller(over, onLog = () => {}) {
     'several PIDs are de-duplicated, one /PID each');
   assert(taskkillArgs([0, -1, 1.5, '7', NaN, undefined, null]) === null, 'non-integer, zero, negative and string PIDs are dropped');
   assert(taskkillArgs([]) === null && taskkillArgs(undefined) === null, 'no PID gives no command');
-  assert(taskkillPath(WIN_ENV) === TASKKILL, 'taskkill comes from %SystemRoot%\\System32');
-  assert(taskkillPath({ windir: 'D:\\Win' }) === 'D:\\Win\\System32\\taskkill.exe', 'windir is accepted when SystemRoot is absent');
-  assert(taskkillPath({}) === null, 'no SystemRoot gives no path (never a PATH lookup)');
-  assert(taskkillPath({ SystemRoot: 'Windows' }) === null, 'a relative SystemRoot is refused');
-  assert(taskkillPath({ SystemRoot: '\\\\server\\share' }) === null, 'a UNC SystemRoot is refused');
 }
 
 // --- constructor validation --------------------------------------------------------------------
@@ -57,12 +51,14 @@ function makeKiller(over, onLog = () => {}) {
 {
   const { throws } = require('node:assert/strict');
   throws(() => createProcessTreeKiller({ platform: null }), /platform must be a string/);
-  const { killer, calls, logs } = makeKiller({ env: {} });
+  const { killer, calls, logs } = makeKiller({
+    resolveTaskkill() { throw Object.assign(new Error('missing'), { code: 'taskkill-not-found' }); },
+  });
   let done = 0;
   killer.killTree(4321, () => { done += 1; });
   killer.killTreesSync([4321]);
   assert(done === 1 && calls.length === 0, 'missing taskkill path still completes pane cleanup without launching a process');
-  assert(logs.length === 2 && logs.every((line) => line.includes('taskkill-path-unresolved')),
+  assert(logs.length === 2 && logs.every((line) => line.includes('taskkill-not-found')),
     'both missing-path cases explain the limited cleanup');
 }
 {
@@ -125,14 +121,17 @@ function makeKiller(over, onLog = () => {}) {
 }
 {
   const channels = [];
-  const { killer, calls, logs } = makeKiller({ env: {} }, (line, kind = 'routine') => channels.push(channelFor(line, kind)));
+  const { killer, calls, logs } = makeKiller(
+    { resolveTaskkill() { throw Object.assign(new Error('missing'), { code: 'taskkill-not-found' }); } },
+    (line, kind = 'routine') => channels.push(channelFor(line, kind)));
   let done = false;
   killer.killTree(10, () => { done = true; });
-  assert(done && calls.length === 0 && logs.some((l) => /taskkill-path-unresolved/.test(l)),
+  assert(done && calls.length === 0 && logs.some((l) => /taskkill-not-found/.test(l)),
     'without SystemRoot, nothing runs, the skip is logged, and pty.kill() still runs');
   killer.killTreesSync([10]);
-  assert(channels.length === 2 && channels[1] === CHANNEL.ERROR && /shutdown: skipped/.test(logs[1]),
-    'a skipped shutdown taskkill is shown as a failure');
+  assert(channels.length === 2 && channels[0] === CHANNEL.ERROR && channels[1] === CHANNEL.ERROR
+    && /shutdown: taskkill FAILED \(taskkill-not-found\)/.test(logs[1]),
+  'a taskkill that cannot be found is shown as a failure, at pane close and at shutdown');
 }
 {
   const { killer, calls, logs } = makeKiller({ platform: 'linux' });
@@ -168,7 +167,10 @@ function makeKiller(over, onLog = () => {}) {
   const src = require('fs').readFileSync(path.join(__dirname, 'main.js'), 'utf8');
   const kill = src.slice(src.indexOf("ipcMain.on('pty-kill'"));
   const killBody = kill.slice(0, kill.indexOf('\n});'));
-  assert(killBody.includes('processTree.killTree(p.pid, () => finishPendingPaneKill(p))'),
+  const retire = src.slice(src.indexOf('function retirePtyPane('), src.indexOf("ipcMain.on('pty-kill'"));
+  assert(killBody.includes('retirePtyPane(id, sessionMemoryMod.STOP_REASON.CLOSED)')
+    && retire.includes('processTree.killTree(p.pid, () => finishPendingPaneKill(p))')
+    && !/\bp\.kill\(\)/.test(retire),
     'pty-kill kills the tree and calls pty.kill() only from the callback');
   const wac = src.slice(src.indexOf("app.on('window-all-closed'"));
   const wacBody = wac.slice(0, wac.indexOf('\n});'));
@@ -202,7 +204,7 @@ async function realTree() {
   });
   assert(Number.isSafeInteger(grandchild) && alive(parent.pid) && alive(grandchild), 'Windows: parent and detached grandchild are running');
   const logs = [];
-  const killer = createProcessTreeKiller({ platform: process.platform, env: process.env, execFile, execFileSync, log: (l) => logs.push(l) });
+  const killer = createProcessTreeKiller({ platform: process.platform, resolveTaskkill: () => require('./helper-programs').path('taskkill'), execFile, execFileSync, log: (l) => logs.push(l) });
   killer.killTreesSync([parent.pid]);
   await new Promise((r) => setTimeout(r, 1000));
   assert(!alive(parent.pid), 'Windows: the parent is gone');
