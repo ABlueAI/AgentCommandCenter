@@ -6,8 +6,8 @@
   Run with: Invoke-Pester -Path scripts\lib\invoke-video-scout-process.Tests.ps1
   The launch refusals are pure checks (no process starts). The probe tests run the real Start-Job,
   Wait-Job and Receive-Job against a native yt-dlp stub (test-fixtures\video-scout-native-stub.ps1),
-  so the job's library loading, the native launch, the nonzero-exit refusal and the deadline are all
-  exercised. No network and no real yt-dlp.
+  so the job's library loading, the native launch, the closed stdin, the nonzero-exit refusal and
+  the deadline are all exercised. No network and no real yt-dlp.
 #>
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here 'invoke-duration-probe.ps1')
@@ -52,6 +52,13 @@ $record | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path (Get-Loc
 switch ($env:VS_PROBE_STUB) {
     'fail' { [Console]::Error.WriteLine('ERROR: fixture failure'); exit 1 }
     'hang' { Start-Sleep -Seconds 30; '100|NA'; exit 0 }
+    # Like real yt-dlp.exe inside a background job: nothing is printed until stdin reaches its end.
+    'stdin' {
+        $stdin = [Console]::OpenStandardInput()
+        $buffer = New-Object byte[] 4096
+        while ($stdin.Read($buffer, 0, $buffer.Length) -gt 0) { }
+        '100|NA'; exit 0
+    }
     default { '100|NA'; exit 0 }
 }
 '@ | Set-Content -LiteralPath (Join-Path $bin 'yt-dlp.ps1') -Encoding ASCII
@@ -101,6 +108,19 @@ switch ($env:VS_PROBE_STUB) {
         $r.Result.Duration | Should BeNullOrEmpty
         $r.Diagnostic | Should Match 'exited with code 1'
         $r.Result.TimedOut | Should Be $false
+    }
+
+    # Blue's PC, 2026-12-02 (BLUE-CHECKLIST.md step 100): inside the probe's background job the child
+    # inherited the job's stdin, a pipe that never closes, and real yt-dlp.exe printed nothing until
+    # the 60-second deadline. The child must get a stdin that is already at its end.
+    It 'gives the child a closed stdin, so a child that reads stdin to its end still answers at once' {
+        $r = Invoke-StubProbe -Behavior 'stdin' -TimeoutSec 120
+        $r.Diagnostic | Should BeNullOrEmpty
+        $r.Result.TimedOut | Should Be $false
+        $r.Result.Duration | Should Be 100
+        # Well before the 120-second deadline. Job start-up alone takes 20 to 28 seconds on CI's
+        # runners, so the limit leaves room for a slow one.
+        $r.Seconds | Should BeLessThan 60
     }
 
     It 'stops a child that runs past the deadline and returns no duration' {

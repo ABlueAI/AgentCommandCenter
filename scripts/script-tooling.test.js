@@ -93,8 +93,8 @@ const benchmark = runScript('pane-status-chain-perf.js', {
       resolveCmdExe: () => 'fixture-cmd',
       buildHookArgs: () => ['mock-hook'],
     },
-    [path.join(app, 'pane-status', 'pane-status-lock')]: {
-      resolveWindowsPowerShellPath: () => ({ ok: true, path: 'fixture-powershell' }),
+    [path.join(app, 'helper-programs')]: {
+      resolve: () => ({ ok: true, exe: 'fixture-powershell' }),
     },
   },
 });

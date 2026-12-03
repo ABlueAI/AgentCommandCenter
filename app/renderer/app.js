@@ -132,7 +132,6 @@ const ROLES = {
 
 // ---- in-app terminals (xterm.js front-end; real ConPTY lives in main) -------
 const terms = new Map();
-let termSeq = 0;
 let activeTermId = null;  // last-focused pane (dictation LOCKS its target from this at record start)
 let sttDictationTargetId = null; // pane locked when recording started; transcript goes ONLY here
 const THEMES_XTERM = {
@@ -196,7 +195,7 @@ const paneMaximizer = window.ccPaneMaximize.createPaneMaximizer({
       // Refit and tell ConPTY the new geometry so long lines REFLOW to the new width
       // instead of becoming unreachable. Hidden panes no-op (FitAddon proposes nothing
       // for a zero-size container) and refit again when the grid returns.
-      try { t.fit.fit(); cc.ptyResize(tid, t.term.cols, t.term.rows); } catch {}
+      try { t.fit.fit(); resizeLivePty(tid, t.term.cols, t.term.rows); } catch {}
     }
     // Predictable focus: the maximized pane on maximize; the same pane back in the
     // grid on restore (previousId). Close-while-maximized passes neither — the pane
@@ -283,50 +282,68 @@ function renderLibraryList() {
     `${c.total} run(s) · ${c.available} with report · ${c.notPersisted} metadata-only · ${c.incomplete} incomplete · ${c.approximate} approx · ${c.unknown} unknown`;
 }
 
-async function refreshLibrary() {
-  if (libState.scanning) return;
-  // A successful scan replaces every Library handle in main. Retire Ask immediately and
-  // block the old list until the new handles arrive. Open Report uses a separate pane identity.
-  const myEpoch = libFollowup.noteRefreshStart();
+// One scan at a time (#237): the list is inert and Refresh is disabled until the scan settles.
+// Main prepares the new handles under this scan's generation and swaps them in only when this
+// window accepts that generation, so a scan that fails or is refused leaves the list, the open
+// report, its question and Ask as they were: their handles are still the ones main holds.
+async function refreshLibrary({ preserveReader = false } = {}) {
+  if (libState.scanning) return 'superseded';
+  const generation = crypto.randomUUID();
+  const readerEpoch = libFollowup.currentEpoch();
   libState.loaded = true;
   libState.scanning = true;
   libState.scanError = '';
   $('#libList').inert = true;
   $('#libRefresh').disabled = true;
   $('#libStatus').textContent = 'Scanning…';
+  let outcome = 'failed';
+  let step = 'list';
   try {
-    const res = await cc.libraryList();
-    if (!res || !res.ok || !Array.isArray(res.entries)) {
-      appendLog(`[library] list refused: ${res?.error || 'invalid response'}\n`);
+    let res = await cc.libraryList(generation);
+    if (res?.ok === true) {
+      if (!Array.isArray(res.entries)) res = { ok: false, error: 'invalid-list-response' };
+      else {
+        // Keep main's handles aligned with what this renderer accepts: the accept is synchronous,
+        // so the list below renders in the same turn main swaps its handle table.
+        step = 'accept';
+        const accepted = cc.libraryAcceptList(generation);
+        if (accepted?.ok !== true) res = accepted;
+      }
+    }
+    if (res?.ok !== true) {
+      appendLog(`[library] list refused: ${res?.error || 'unknown-error'}\n`);
       libState.scanError = 'Scan refused.';
     } else {
       libState.entries = res.entries;
+      if (!preserveReader && libFollowup.isCurrent(readerEpoch)) {
+        libState.selectedHandle = null;
+        clearReader();
+      }
+      outcome = 'ok';
       // Metadata only. The scan results can include excluded or unlisted runs.
       appendLog(`[library] scanned root: total=${res.total} valid=${libState.entries.length} invalid=${res.invalidCount} capExceeded=${res.capExceeded === true}\n`);
       if (res.capExceeded) appendLog('[library] NOTE: run-directory cap reached; some runs are not listed.\n');
       if (res.invalidCount > 0) {
         const byReason = {};
-        for (const iv of res.invalid) byReason[iv.reason] = (byReason[iv.reason] || 0) + 1;
+        for (const iv of (res.invalid || [])) byReason[iv.reason] = (byReason[iv.reason] || 0) + 1;
         appendLog(`[library] ${res.invalidCount} invalid record(s) excluded: ${Object.entries(byReason).map(([k, v]) => `${k}x${v}`).join(', ')}\n`);
       }
     }
   } catch (e) {
-    appendLog(`[library] list failed: ${(e && e.message) || e}\n`);
+    // The error's name and step only: its message can carry a path.
+    appendLog(`[library] list failed: ipc-failed (${step}: ${(e && e.name) || 'Error'})\n`);
     libState.scanError = 'Scan failed.';
   } finally {
-    if (libState.scanError) libState.entries = [];
-    if (libFollowup.isCurrent(myEpoch)) {
-      libState.selectedHandle = null;
-      clearReader();
-    }
     libState.scanning = false;
     $('#libList').inert = false;
     $('#libRefresh').disabled = false;
     renderLibraryList();
   }
+  return outcome;
 }
 
 function clearReader() {
+  libFollowup.noteCleared();
   $('#libMetaHost').textContent = '';
   $('#libReportText').textContent = '';
   const st = $('#libReportStatus'); st.textContent = ''; st.classList.add('hidden');
@@ -398,7 +415,7 @@ async function openReportForPane(paneId) {
   // identity as the follow-up source (no Library handle is minted for Open Report).
   await window.ccReportFollowup.openPaneReportOrdered(libFollowup, {
     isLoaded: () => libState.loaded,
-    refresh: () => refreshLibrary(),
+    refresh: () => refreshLibrary({ preserveReader: true }),
     beforeRead: () => {
       libState.selectedHandle = null;
       renderLibraryList();
@@ -465,7 +482,26 @@ function showTermEmpty() {
     $('#terminalGrid').appendChild(d);
   }
 }
-function openInAppTerminal(opts = {}) {
+function resizeLivePty(id, cols, rows) {
+  if (terms.get(id)?.ptyState === 'running') cc.ptyResize(id, cols, rows);
+}
+// Main refuses a single pty-write over 64 KB (UTF-8). xterm hands a whole paste to onData as one
+// string, so large input is sent in order as several writes. 16384 UTF-16 units is at most 48 KB of
+// UTF-8 (3 bytes per unit; a surrogate pair is 4 bytes for 2 units), and a chunk never ends between
+// the two halves of a surrogate pair.
+const PTY_WRITE_CHUNK_UNITS = 16384;
+function ptyWriteChunked(id, data) {
+  if (typeof data !== 'string' || data.length <= PTY_WRITE_CHUNK_UNITS) { cc.ptyWrite(id, data); return; }
+  for (let at = 0; at < data.length;) {
+    let end = Math.min(at + PTY_WRITE_CHUNK_UNITS, data.length);
+    const last = data.charCodeAt(end - 1);
+    if (end < data.length && last >= 0xd800 && last <= 0xdbff) end -= 1;
+    cc.ptyWrite(id, data.slice(at, end));
+    at = end;
+  }
+}
+
+async function openInAppTerminal(opts = {}) {
   // S10: Maximum never runs a Claude agent on this PC (authority-choice.js). No pane is created and
   // no PTY is requested: the task goes to a cloud session instead, through the vetted open-external
   // path. Main refuses a Claude pane at Maximum as well (app/authority-level.js).
@@ -479,9 +515,30 @@ function openInAppTerminal(opts = {}) {
   const { worktree, title, claudeVideoScout } = opts;
   const cli = opts.cli || opts.agent || null;
   const role = (opts.role && ROLES[opts.role]) ? opts.role : null;
+  // The return value is the pane id (or null when no pane was made), which the Dockview host needs.
+  // A caller that must know whether main started the PTY (session recovery) passes `onStarted`: it
+  // is called exactly once for every returned id, with main's acknowledgement (`{ ok: true, id }`)
+  // or a refusal (`{ ok: false, error }`), and never for a launch that returned null.
+  let startAcknowledged = false;
+  const acknowledgeStart = (res) => {
+    if (startAcknowledged || typeof opts.onStarted !== 'function') return;
+    startAcknowledged = true;
+    try { opts.onStarted(res); }
+    catch (error) {
+      const detail = (error && typeof error.message === 'string') ? error.message.slice(0, 200) : 'unknown error';
+      appendLog(`[pty] start acknowledgement handler failed for ${id}: ${detail}\n`);
+    }
+  };
+  let reservation;
+  try { reservation = await cc.ptyReserve(); }
+  catch { appendLog('[pty] Pane reservation failed: IPC unavailable\n'); return null; }
+  if (reservation?.ok !== true) {
+    appendLog(`[pty] Pane reservation refused: ${reservation?.error || 'unexpected response'}\n`);
+    return null;
+  }
+  const { id } = reservation;
   switchTab('terminals');
   const empty = $('#termEmpty'); if (empty) empty.remove();
-  const id = 'pty' + (++termSeq);
   const wtName = worktree ? worktree.split(/[\\/]/).pop() : 'shell';
   const label = title || (role ? `${ROLES[role].label} · ${wtName}` : `${cli ? cli + ' · ' : ''}${wtName}`);
   // Role badge (tinted + lock for read-only) replaces the plain CLI dot when a role is set.
@@ -504,6 +561,7 @@ function openInAppTerminal(opts = {}) {
   };
   const term = new Terminal({
     theme: xtermTheme(), fontFamily: "'Cascadia Code','Consolas',monospace", fontSize: 13, cursorBlink: true, allowProposedApi: true, scrollback: 5000,
+    disableStdin: true,
     // Route OSC 8 through the same app policy as detected text links, including rejected schemes.
     linkHandler: { activate: openTerminalLink, allowNonHttpProtocols: true },
   });
@@ -520,9 +578,8 @@ function openInAppTerminal(opts = {}) {
     term.loadAddon(webgl);
   } catch { /* no WebGL here — xterm keeps its DOM renderer */ }
   fit.fit();
-  if (!claudeVideoScout) term.onData((d) => cc.ptyWrite(id, d));
-  else term.options.disableStdin = true;
-  term.onResize(({ cols, rows }) => cc.ptyResize(id, cols, rows));
+  if (!claudeVideoScout) term.onData((d) => ptyWriteChunked(id, d));
+  term.onResize(({ cols, rows }) => resizeLivePty(id, cols, rows));
   // Clipboard, mirroring Windows Terminal / VS Code (not the purist xterm convention):
   //   Ctrl+V (or Ctrl+Shift+V)  -> paste
   //   Ctrl+C                    -> copy when text is selected, otherwise send SIGINT (^C)
@@ -554,7 +611,10 @@ function openInAppTerminal(opts = {}) {
     // keypress that would otherwise make xterm also send a submitting CR.
     const remap = window.ccTermKeys.resolveKey(e, paneCli);
     if (remap.handled) {
-      if (remap.send) { e.preventDefault(); cc.ptyWrite(id, remap.send); }
+      if (remap.send) {
+        e.preventDefault();
+        if (!term.options.disableStdin) ptyWriteChunked(id, remap.send);
+      }
       return false;
     }
     // Ctrl+V / Ctrl+Shift+V: paste once and cancel the browser's own paste (term-keys.js, S31).
@@ -741,6 +801,12 @@ function openInAppTerminal(opts = {}) {
       openReportForPane(id);
     };
   }
+  let ptyRequested = false;
+  const cancelPty = () => {
+    if (!ptyRequested) return;
+    ptyRequested = false;
+    cc.ptyKill(id);
+  };
   // Xterm is the only terminal history view. The SDK Video Scout still needs the
   // line-buffered, ANSI-stripped usage record in Logs, even when split across PTY chunks.
   // The pane's other lines are model output, so only an exact usage line is copied
@@ -755,6 +821,8 @@ function openInAppTerminal(opts = {}) {
       }, { completedLinesOnly: true, maxPendingChars: 4096 })
     : null;
   const paneData = { term, fit, pane, ro, roConnected: true, role, usageParser };
+  // S20: what the aquarium's creature and crew row show for this pane (text only).
+  paneData.aquarium = { label, repo: aquariumRepoLabel() };
   // The ONE close path for this pane. Extracted from the close button's handler (behaviour and
   // ordering are unchanged) and made IDEMPOTENT so that a second caller cannot double-kill a PTY or
   // double-dispose an xterm. On the Dockview prototype branch a panel-removal event is that second
@@ -786,16 +854,15 @@ function openInAppTerminal(opts = {}) {
       if (window.ccSTT && window.ccSTT.cancelVideoTranscription) window.ccSTT.cancelVideoTranscription(id);
       cc.claudeVideoScoutCancel(id);
     }
-    else cc.ptyKill(id);
+    else cancelPty();
     term.dispose(); pane.remove(); terms.delete(id);
     if (terms.size === 0) showTermEmpty();
+    aquariumRefresh();
   };
   // ---- LOCAL ROLLBACK (pre-PTY only) ----------------------------------------------------------
   // Undo everything this function built in the RENDERER, for the window in which no PTY exists yet.
   // It is deliberately NOT `closeThisPane`: this path must invoke neither `ptyStart` nor `ptyKill`.
-  // Killing an ID main has never seen would be a false entry in the process trace and would make
-  // "zero PTY was started" unprovable; the whole point of docking before starting is that there is
-  // nothing to kill here. Bounded: it touches only what the lines above created.
+  // Release the unused reservation separately from process control.
   const rollbackLocalPane = () => {
     if (!terms.has(id)) return;
     paneMaximizer.handlePaneClosed(id);
@@ -805,6 +872,7 @@ function openInAppTerminal(opts = {}) {
     if (copyFlashTimer) { clearTimeout(copyFlashTimer); copyFlashTimer = null; }
     term.dispose(); pane.remove(); terms.delete(id);
     if (terms.size === 0) showTermEmpty();
+    aquariumRefresh();
   };
   paneData.closePane = closeThisPane;
   pane.querySelector('.x').onclick = closeThisPane;
@@ -814,6 +882,7 @@ function openInAppTerminal(opts = {}) {
   });
   term.textarea && term.textarea.addEventListener('focus', () => { activeTermId = id; });
   terms.set(id, paneData);
+  aquariumRefresh();
 
   // ---- TERMINAL LAUNCH TRANSACTION -------------------------------------------------------------
   // ORDER IS LOAD-BEARING: dock FIRST, start the PTY only once the dock has succeeded.
@@ -836,29 +905,38 @@ function openInAppTerminal(opts = {}) {
         + 'pane was removed and NO terminal process was started, so there is no orphan PTY, no '
         + 'hidden pane, and nothing to kill\n');
       rollbackLocalPane();
-      return;
+      cc.ptyRelease(id);
+      return null;
     }
   }
 
+  // A Claude Video Scout pane starts no PTY, so there is nothing for main to acknowledge.
+  if (claudeVideoScout) acknowledgeStart({ ok: false, error: 'no-pty' });
   if (claudeVideoScout) {
+    cc.ptyRelease(id); // This pane uses the Claude Video Scout IPC, without a PTY.
     runClaudeVideoInPane(id, opts.videoUrl, opts.analysisFocus, opts.claudeVideoSettings);
-    return;
+    return id;
   }
 
   // Exactly one ptyStart for shell or agent launches, after the pane is visible and owned.
   // S09: `resumeSessionId` comes only from main's own offer (offerResume, above boot); main checks it again.
-  const startResult = cc.ptyStart({ id, cwd: worktree, cli, role, authority: state.authority, resumeSessionId: opts.resumeSessionId, model: opts.model, effort: opts.effort, initialPrompt: opts.initialPrompt, videoScout: opts.videoScout, videoUrl: opts.videoUrl, videoModel: opts.videoModel, mediaResolution: opts.mediaResolution, analysisMode: opts.analysisMode, startOffset: opts.startOffset, endOffset: opts.endOffset, sliceRanges: opts.sliceRanges, analysisFocus: opts.analysisFocus, cols: term.cols, rows: term.rows });
+  ptyRequested = true;
+  const startResult = cc.ptyStart(id, { cwd: worktree, cli, role, authority: state.authority, resumeSessionId: opts.resumeSessionId, model: opts.model, effort: opts.effort, initialPrompt: opts.initialPrompt, videoScout: opts.videoScout, videoUrl: opts.videoUrl, videoModel: opts.videoModel, mediaResolution: opts.mediaResolution, analysisMode: opts.analysisMode, startOffset: opts.startOffset, endOffset: opts.endOffset, sliceRanges: opts.sliceRanges, analysisFocus: opts.analysisFocus, cols: term.cols, rows: term.rows });
   // A refused or rejected start must not leave a Dockview panel behind: the panel would be a ghost
   // host for a terminal that never ran, and a later Save would persist it. Convergence goes through
   // the SAME idempotent close path the ✕ uses, so the panel, the observer, the xterm and the map
-  // entry each go exactly once — and its `cc.ptyKill` is the belt-and-braces guarantee that no
-  // process survives a start that reported failure after spawning (main ignores a kill for an ID it
-  // does not hold).
+  // entry each go exactly once. Main retires a refused start. If the invoke fails before returning
+  // a result, cancel the reservation or close the process if it already started.
   //
   // In CLASSIC mode this only logs: the pane stays exactly as it always has, because there is no
   // panel to strand and main already surfaces its own refusal through `main-error`.
-  const onStartFailed = (reason) => {
+  const onStartFailed = (reason, cancel) => {
+    // Acknowledge first, even if the pane is already closed, so a caller waiting on `onStarted`
+    // always hears back and a throw in the teardown below cannot leave it waiting.
+    acknowledgeStart({ ok: false, error: reason });
     if (!terms.has(id)) return;             // the user closed it first — nothing to undo
+    if (cancel) cancelPty();
+    ptyRequested = false;
     term.options.disableStdin = true;
     appendLog(`[pty] start FAILED for ${id}: ${reason}`
       + (layoutInstance ? ' — removing the pane and its layout panel\n' : '\n'));
@@ -866,22 +944,29 @@ function openInAppTerminal(opts = {}) {
   };
   Promise.resolve(startResult).then(
     async (res) => {
-      if (!res || res.ok !== true) { onStartFailed((res && res.error) || 'refused'); return; }
+      if (res?.ok === false) { onStartFailed(res.error || 'refused', false); return; }
+      if (res?.ok !== true || res.id !== id) { onStartFailed('unexpected-response', true); return; }
+      acknowledgeStart({ ok: true, id });
+      if (!terms.has(id)) return;
+      if (paneData.ptyState !== 'exited') {
+        paneData.ptyState = 'running';
+        term.options.disableStdin = false;
+        resizeLivePty(id, term.cols, term.rows);
+      }
       // `ptyStart` is the operation that lets main bind an eligible pane. Boot's earlier snapshot can
       // therefore be legitimately unbound; pull main's post-start truth before Blue uses the bar.
       // With no controlled run `admissionView` is null, so ordinary launches add no IPC call.
       if (admissionView) await admissionView.refresh();
     },
-    () => onStartFailed('ipc-rejected'),
+    () => onStartFailed('ipc-rejected', true),
   );
   // The settle-in refit. Guarded on the pane still being live, because a start failure can close it
   // inside this window and fitting a disposed xterm would throw out of a timer callback.
   setTimeout(() => {
     if (!terms.has(id)) return;
-    fit.fit(); cc.ptyResize(id, term.cols, term.rows); activeTermId = id; term.focus();
+    fit.fit(); resizeLivePty(id, term.cols, term.rows); activeTermId = id; term.focus();
   }, 40);
-  // Session recovery waits for main to acknowledge the PTY before removing its offer.
-  return startResult;
+  return id;
 }
 
 // ---- Dockview layout engine scripts ------------------------------------------------------------
@@ -1326,7 +1411,7 @@ function buildDockviewHost(container) {
       const t = terms.get(paneId);
       return t ? { cols: t.term.cols, rows: t.term.rows } : null;
     },
-    sendResize: (paneId, cols, rows) => cc.ptyResize(paneId, cols, rows),
+    sendResize: resizeLivePty,
     focusPane: (paneId) => {
       const t = terms.get(paneId);
       if (t) { activeTermId = paneId; try { t.term.focus(); } catch {} }
@@ -1338,11 +1423,7 @@ function buildDockviewHost(container) {
     reattachPaneStatus: () => (paneStatusBadge ? paneStatusBadge.reattachAll() : 0),
     // Pane creation goes through the EXISTING code path, so the prototype's terminals are real
     // PTYs carrying the app's own clipboard, OSC 52, TTS, Dictate, and close wiring — not stand-ins.
-    createTerminalPane: async () => {
-      const before = new Set(terms.keys());
-      openInAppTerminal({});
-      return [...terms.keys()].find((id) => !before.has(id)) || null;
-    },
+    createTerminalPane: () => openInAppTerminal({}),
     // The Library is a SINGLETON element that already lives in the tab strip. The prototype docks
     // that exact element and must be able to put it back; it never clones or rebuilds it, because a
     // clone would lose every listener library-view.js and report-followup.js bound to it.
@@ -1389,10 +1470,17 @@ async function offerResume() {
     }
     if (resume) appendLog(`[resume] resuming a ${row.role || 'claude'} pane with claude --resume\n`);
     try {
-      const result = await openInAppTerminal({
+      // openInAppTerminal returns the pane id; main's acknowledgement arrives through onStarted,
+      // which is called once for every returned id. No id means no pane and no PTY was requested.
+      let acknowledged;
+      const started = new Promise((resolve) => { acknowledged = resolve; });
+      const id = await openInAppTerminal({
         worktree: row.worktree, role: row.role || undefined, cli: 'claude',
         ...(resume ? { resumeSessionId: row.sessionId } : {}),
+        onStarted: acknowledged,
       });
+      if (!id) return false;
+      const result = await started;
       if (result?.ok !== true) return false;
     } catch {
       appendLog('[resume] could not start the pane. The recovery offer is still available.\n');
@@ -1408,6 +1496,7 @@ async function offerResume() {
     onResume: (row) => launch(row, true),
     onFresh: (row) => launch(row, false),
     onDismiss: dismiss,
+    onLaunchError: () => appendLog('[resume] could not start the pane\n'),
   });
   let offer = null;
   try { offer = await cc.sessionResumeOffer(); } catch { offer = null; }
@@ -1587,12 +1676,142 @@ function startShell(settings) {
     emblemRail = null;
     appendLog('[shell] REFUSED: the repo emblem rail did not start (rail-start-failed); use the repo picker\n');
   }
+  startAquarium();
   // Coming back to the control room: its terminals were display:none, so refit the classic grid
   // (docked panes refit through their own observers).
   window.addEventListener('mako-shell-change', (e) => {
     const d = e.detail || {};
     if (d.view === 'tab' && (d.layout === 'old' || d.tab === 'control')) setTimeout(fitAllTerms, 0);
   });
+}
+
+// ---- S20: the aquarium tab (aquarium.js, on aquarium-engine.js) -----------------------------------
+// One creature per live pane, in its pane-status colour; a click on a creature or its crew row opens
+// that pane in the control room. The aquarium reads each pane's id, title, repo, role and
+// pane-status state, and never writes to a pane. The tank draws only while the aquarium tab shows
+// and the window is visible.
+let aquarium = null;
+const aquariumStatus = new Map(); // paneId -> pane-status state word
+function aquariumRepoLabel() {
+  const sel = $('#repoSelect');
+  const o = sel && sel.selectedOptions && sel.selectedOptions[0];
+  return o && o.value ? o.textContent : '';
+}
+function aquariumPanes() {
+  const out = [];
+  for (const [id, t] of terms) {
+    const a = t.aquarium || {};
+    out.push({ id, title: a.label || id, repo: a.repo || '', role: t.role || '', status: aquariumStatus.get(id) || 'unknown' });
+  }
+  return out;
+}
+// A refusal's fixed kind (aquarium.js sets `kind` on what it throws); anything else is the
+// fallback. An exception's own text is never echoed.
+function aquariumKind(e, fallback) {
+  return e && typeof e.kind === 'string' && /^[a-z0-9-]{1,40}$/.test(e.kind) ? e.kind : fallback;
+}
+let aquariumSync = () => {}; // names the tank and shows or hides it; set by startAquarium
+let aquariumUpdateFailed = null; // the last update failure's kind, logged once until an update works
+function aquariumRefresh() {
+  for (const id of Array.from(aquariumStatus.keys())) if (!terms.has(id)) aquariumStatus.delete(id);
+  if (!aquarium) return;
+  try {
+    aquarium.update(aquariumPanes());
+    aquariumUpdateFailed = null;
+  } catch (e) {
+    const kind = aquariumKind(e, 'update-failed');
+    if (aquariumUpdateFailed !== kind) {
+      aquariumUpdateFailed = kind;
+      appendLog(`[aquarium] REFUSED: the tank could not update (${kind}); the crew list may be out of date\n`);
+    }
+  }
+}
+function aquariumNoteStatus(view) {
+  if (!aquarium || !view || typeof view.paneId !== 'string' || !view.paneId) return;
+  aquariumStatus.set(view.paneId, typeof view.state === 'string' ? view.state : 'unknown');
+  aquariumRefresh();
+}
+// Bring a pane into view in the control room: switch it to its Terminals view, un-maximize another
+// pane or bring a docked pane's tab forward, then focus it. Throws a refusal with a kind if the pane can't be shown.
+function aquariumRevealPane(id) {
+  if (!terms.has(id)) { const e = new Error('pane-closed'); e.kind = 'pane-closed'; throw e; }
+  shell.setTab('control');
+  // The control room's own Terminals view (it may be on Agents, Library or Logs).
+  switchTab('terminals');
+  if (paneIsDocked(id)) {
+    let panel = null;
+    try { panel = layoutInstance.api().getPanel(id); } catch { panel = null; }
+    if (!panel || !panel.api || typeof panel.api.setActive !== 'function') { const e = new Error('panel-missing'); e.kind = 'panel-missing'; throw e; }
+    panel.api.setActive();
+    // Dockview leaves a maximized group when another becomes active: keep the ⛶/🗗 buttons true.
+    refreshDockedMaximizeGlyphs();
+  } else if (paneMaximizer.maximizedId && paneMaximizer.maximizedId !== id) {
+    paneMaximizer.restore('aquarium-open');
+  }
+  const t = terms.get(id);
+  activeTermId = id;
+  // Focus is a convenience: a pane closed in between simply isn't focused.
+  setTimeout(() => { try { t.term.focus(); } catch { /* pane gone: nothing to focus */ } }, 0);
+}
+function aquariumShowing() {
+  if (!shell || document.hidden) return false;
+  const st = shell.getState();
+  return st.layout === 'tabs' && st.view === 'tab' && st.tab === 'aquarium';
+}
+function startAquarium() {
+  const frame = $('#makoPanel-aquarium');
+  const host = frame && frame.querySelector('.mk-frame-main');
+  // A refusal is shown on the tab itself (replacing S66's placeholder) as well as in the log.
+  const refuse = (kind) => {
+    appendLog(`[aquarium] REFUSED: the aquarium tab did not start (${kind}); your agents are in the control room\n`);
+    if (!host) return;
+    const note = host.querySelector('.mk-frame-note');
+    if (note) {
+      note.textContent = `The aquarium didn't start (${kind}). Your agents are in the control room.`;
+      note.setAttribute('id', 'makoAquariumRefused');
+    }
+  };
+  if (!host || !window.ccAquarium || !window.ccAquariumEngine || !window.ccUiTokens) {
+    refuse('aquarium-module-missing');
+    return;
+  }
+  const reduced = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  try {
+    aquarium = window.ccAquarium.createAquarium({
+      doc: document, host, engine: window.ccAquariumEngine, tokens: window.ccUiTokens,
+      log: (line) => appendLog(line),
+      prefersReducedMotion: () => !!(reduced && reduced.matches),
+      onOpenPane: (id) => aquariumRevealPane(id),
+    });
+  } catch (e) {
+    aquarium = null;
+    refuse(aquariumKind(e, 'start-failed'));
+    return;
+  }
+  const frameNote = host.querySelector('.mk-frame-note');
+  if (frameNote) frameNote.remove();
+  // A failure here is logged, never thrown into boot() or an event listener.
+  aquariumSync = () => {
+    if (!aquarium) return;
+    try {
+      aquarium.setTankName(aquariumRepoLabel());
+      aquarium.setShown(aquariumShowing());
+    } catch (e) {
+      appendLog(`[aquarium] REFUSED: the tank could not show or hide (${aquariumKind(e, 'sync-failed')})\n`);
+    }
+  };
+  const sync = () => aquariumSync();
+  window.addEventListener('mako-shell-change', sync);
+  document.addEventListener('visibilitychange', sync);
+  window.addEventListener('resize', () => {
+    if (!aquarium || !aquariumShowing()) return;
+    try { aquarium.resize(); }
+    catch (e) { appendLog(`[aquarium] REFUSED: the tank could not resize (${aquariumKind(e, 'resize-failed')})\n`); }
+  });
+  const repoSel = $('#repoSelect');
+  if (repoSel) repoSel.addEventListener('change', sync);
+  aquariumRefresh();
+  sync();
 }
 
 async function boot() {
@@ -1623,12 +1842,12 @@ async function boot() {
   updateKeyBanner(await geminiKeyStatusOrLog());
   // S06: not awaited, so the token check adds no IPC round trip to the boot path (pane startup is
   // timing-sensitive); a failed check leaves the banner showing and says so in the Logs tab.
-  cc.getAgentTokenStatus().then(updateAgentTokenBanner)
-    .catch(() => { updateAgentTokenBanner(null); appendLog('[agent token] status check failed\n'); });
+  agentTokenStatusCheck.read(cc.getAgentTokenStatus);
   await refreshRepos();
   cc.onPtyExit(async ({ id, closed }) => {
     const t = terms.get(id);
     if (t && !closed) {
+      t.ptyState = 'exited';
       t.term.options.disableStdin = true;
       t.usageParser?.flush();
       t.term.write('\r\n\x1b[90m[process exited — close this pane]\x1b[0m\r\n');
@@ -1706,6 +1925,7 @@ const paneStatusSetup = (window.ccPaneStatus && window.ccPaneStatusBadge)
   : null;
 if (paneStatusBadge) {
   window.ccPaneStatus.onView((view) => {
+    aquariumNoteStatus(view);
     const shown = paneStatusBadge.update(view);
     if (shown && view && view.paneId) {
       appendLog(`[pane-status] ${view.paneId} -> ${shown.label}${view.reason ? ` (${view.reason})` : ''}\n`);
@@ -1861,7 +2081,7 @@ function setupSTTControls() {
       charCount: (text || '').length,
     });
     appendLog(action.log); // pane id + char count only, by construction — never the text
-    if (action.deliver) cc.ptyWrite(targetId, text + ' ');
+    if (action.deliver) ptyWriteChunked(targetId, text + ' ');
   });
 }
 
@@ -1947,6 +2167,7 @@ async function onRepoChange(repo) {
   }
   if (shell) shell.refreshScope();   // S66: the scope stripe names the repo in use
   refreshEmblemRail();
+  aquariumSync();                     // S20: the tank is named after the repo in use
   github.disabled = !state.githubUrl;
   const agents = refreshAgents();
   // Saving the selection must not hold up repository data or startup's control wiring.
@@ -2125,6 +2346,7 @@ function updateKeyBanner(status) {
 }
 
 // ---- ABlueAgent token banner (S06) ------------------------------------------
+const agentTokenStatusCheck = window.ccAgentTokenView.createStatusCheck(updateAgentTokenBanner, appendLog);
 function updateAgentTokenBanner(status) {
   const hasToken = !!(status && status.ok && status.hasToken);
   $('#agentTokenBanner').classList.toggle('hidden', hasToken);
@@ -2291,7 +2513,7 @@ function wireUi() {
     const msg = window.ccAgentTokenView.saveResultMessage(r);
     status.textContent = msg.text;
     status.classList.toggle('error', !msg.ok);
-    if (msg.ok) { input.value = ''; updateAgentTokenBanner({ ok: true, hasToken: true }); }
+    if (msg.ok) { input.value = ''; agentTokenStatusCheck.update({ ok: true, hasToken: true }); }
     else {
       // An unexpected rejection can carry arbitrary text. Only log the known IPC failure.
       appendLog(`[agent token] save failed: ${invokeFailure || msg.text}\n`);
@@ -2299,10 +2521,10 @@ function wireUi() {
     }
   };
   $('#agentTokenInput').onkeydown = (e) => { if (e.key === 'Enter') $('#agentTokenSave').click(); };
-  $('#agentTokenChange').onclick = () => updateAgentTokenBanner({ ok: true, hasToken: false });
+  $('#agentTokenChange').onclick = () => agentTokenStatusCheck.update({ ok: true, hasToken: false });
   $('#agentTokenClear').onclick = async () => {
     const r = await cc.clearAgentToken();
-    if (r && r.ok) updateAgentTokenBanner({ ok: true, hasToken: false });
+    if (r && r.ok) agentTokenStatusCheck.update({ ok: true, hasToken: false });
     else appendLog(`[agent token] clear failed: ${(r && r.error) || 'unknown error'}\n`);
   };
 

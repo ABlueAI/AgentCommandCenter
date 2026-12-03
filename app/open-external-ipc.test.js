@@ -124,6 +124,9 @@ async function testTerminalLinks() {
 }
 
 {
+  const { ipc, opened } = makeIpc();
+  const url = 'https://example.com/%E2%80%93';
+  assert(ipc.handleOpenExternal({}, url).ok && opened[0] === url, 'a UTF-8 encoded en dash opens from the terminal');
   const { throws } = require('node:assert/strict');
   throws(() => createOpenExternalIpc(), /assessSender must be a function/);
   throws(() => createOpenExternalIpc({ assessSender: () => ({ ok: true }) }), /validateUrl must be a function/);
