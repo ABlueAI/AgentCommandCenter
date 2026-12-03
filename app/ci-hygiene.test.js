@@ -67,9 +67,10 @@ try {
   const result = spawnSync(process.execPath, [
     '--test', '--test-name-pattern=^real FFmpeg:', path.join(__dirname, 'claude-video-scout.test.js'),
   ], { cwd: emptyPath, env: { ...env, PATH: emptyPath, MAKO_REQUIRE_FFMPEG: '1' }, encoding: 'utf8', timeout: 15_000 });
-  if (result.error) throw result.error;
-  assert(result.status === 1 && /FFmpeg coverage required: ffmpeg could not run/.test(result.stdout),
-    'the real FFmpeg test exits nonzero with an actionable error when CI cannot run ffmpeg');
+  const seen = result.error ? `spawn error: ${result.error.message}`
+    : `status ${result.status}; stdout ends: ${String(result.stdout).slice(-300)}; stderr ends: ${String(result.stderr).slice(-300)}`;
+  assert(!result.error && result.status === 1 && /FFmpeg coverage required: ffmpeg could not run/.test(result.stdout),
+    `the real FFmpeg test exits nonzero with an actionable error when CI cannot run ffmpeg (${seen})`);
 } finally {
   fs.rmSync(emptyPath, { recursive: true });
 }
@@ -78,6 +79,31 @@ process.stdout.write('\nWindows CI provisions an exact Pester version\n');
 assert(/^    runs-on: windows-\d{4}$/m.test(pesterJob) &&
   /Install pinned Pester/.test(pesterJob) && /Import-Module[^\r\n]+-RequiredVersion/.test(pesterRunner),
   'the PowerShell job names its Windows image and provisions and imports pinned Pester');
+assert(/^\$pesterVersion = '3\.4\.0'$/m.test(pesterRunner) &&
+  /Import-Module -Name \$PesterModulePath -RequiredVersion \$pesterVersion -ErrorAction Stop/.test(pesterRunner),
+  'run-pester.ps1 imports exactly Pester 3.4.0 from the path it is given, refusing on failure');
+assert(/run-pester\.ps1 -PesterModulePath \$env:MAKO_CI_PESTER_MODULE/.test(pesterJob) &&
+  /if \(-not \$env:MAKO_CI_PESTER_MODULE\) \{ throw /.test(pesterJob),
+  'the PowerShell job runs the gate on the provisioned Pester and refuses if it is missing');
+
+// Each download CI executes is pinned to an exact source and checked against a SHA-256 before use
+// (docs/decisions/OSS-ci-tools.md), so a later edit can't drop the check and stay green.
+process.stdout.write('\nCI downloads are pinned and hash-checked\n');
+function downloadStep(job, name) {
+  const m = job.match(new RegExp(`^      - name: ${name}\\r?\\n[\\s\\S]*?(?=^      - |(?![\\s\\S]))`, 'm'));
+  return m ? m[0] : '';
+}
+for (const [job, name, source] of [
+  [appJob, 'Install pinned FFmpeg', /\$version = '8\.1\.1'[\s\S]+https:\/\/github\.com\/GyanD\/codexffmpeg\/releases\/download\/\$version\/\$build\.zip/],
+  [pesterJob, 'Install pinned Pester', /\$commit = 'd656dc7a5f737f9e217161f9d0c6fcfab4ab3f2e'[\s\S]+https:\/\/codeload\.github\.com\/pester\/Pester\/zip\/\$commit/],
+]) {
+  const step = downloadStep(job, name);
+  assert(step && source.test(step), `${name}: downloads from its pinned source`);
+  assert(/^\s+\$sha256 = '[0-9A-F]{64}'$/m.test(step) &&
+    /if \(\(Get-FileHash -LiteralPath \$archive -Algorithm SHA256\)\.Hash -ne \$sha256\) \{\r?\n\s+throw /.test(step) &&
+    step.indexOf('Get-FileHash') < step.indexOf('Expand-Archive'),
+    `${name}: checks the archive's SHA-256 and throws on a mismatch before extracting it`);
+}
 
 process.stdout.write('\nApp CI fetches only the fixed Quick Links baseline\n');
 const quickLinksTest = fs.readFileSync(path.join(__dirname, 'quick-links-integration.test.js'), 'utf8');
