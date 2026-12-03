@@ -34,7 +34,7 @@ const AGENT_LOGIN = 'ABlueAgent';
 const AGENT_NOREPLY_EMAIL = '344505663+ABlueAgent@users.noreply.github.com';
 const GH_HELPER = '!gh auth git-credential';
 
-// Classic GitHub token shapes: ghp_ (classic PAT) or github_pat_ (fine-grained). The value is only
+// GitHub token shapes: ghp_ (classic PAT) or github_pat_ (fine-grained). The value is only
 // shape-checked so a pasted label or whitespace is refused; it is never logged.
 const TOKEN_RE = /^(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,255})$/;
 
@@ -88,12 +88,14 @@ function normalizeAgentToken(raw) {
   const removed = raw.length - token.length;
   if (!token) return { ok: false, reason: 'no token was entered' };
   if (isAgentToken(token)) return { ok: true, token, removed };
+  const classic = token.startsWith('ghp_');
   const chars = Array.from(token);
-  const badAt = chars.findIndex((c) => !TOKEN_CHAR_RE.test(c));
+  const badAt = chars.findIndex((c, i) => !TOKEN_CHAR_RE.test(c) || (classic && i >= 4 && c === '_'));
   if (badAt !== -1) {
-    return { ok: false, reason: `character ${badAt + 1} (${codePoint(chars[badAt])}) can't be in a GitHub token; copy the token again` };
+    const kind = chars[badAt] === '_' ? 'a classic token (ghp_)' : 'a GitHub token';
+    return { ok: false, reason: `character ${badAt + 1} (${codePoint(chars[badAt])}) can't be in ${kind}; copy the token again` };
   }
-  if (token.startsWith('ghp_')) {
+  if (classic) {
     return { ok: false, reason: `a classic token (ghp_) is 40 characters; this one is ${token.length}` };
   }
   if (token.startsWith('github_pat_')) {

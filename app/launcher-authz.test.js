@@ -84,6 +84,34 @@ try {
     assert(reasonOf(badShape.authorize(proj)) === 'enumeration-failed', 'a non-array enumeration degrades to a refusal (enumeration-failed)');
   }
 
+  {
+    const brokenStat = createLauncherAuthorizer({
+      realpath: realFn,
+      isDirectory: () => { throw new Error('fixture stat failure'); },
+      listAuthorizedDirs: () => { throw new Error('must not enumerate after failed stat'); },
+    });
+    assert(reasonOf(brokenStat.authorize(proj)) === 'not-a-directory',
+      'a throwing directory check visibly refuses before enumeration');
+
+    const emptyRealpath = createLauncherAuthorizer({
+      realpath: () => '',
+      isDirectory: () => { throw new Error('must not stat an empty path'); },
+      listAuthorizedDirs: () => [],
+    });
+    assert(reasonOf(emptyRealpath.authorize(proj)) === 'unresolved-path',
+      'an empty canonical path is refused before the directory check');
+
+    const folded = createLauncherAuthorizer({
+      realpath: (p) => p,
+      isDirectory: () => true,
+      listAuthorizedDirs: () => [null, '', proj.toUpperCase()],
+      isWin: true,
+    });
+    const result = folded.authorize(proj.toLowerCase());
+    assert(result.ok && result.dir === proj.toLowerCase(),
+      'Windows identity skips empty entries and folds case while retaining the canonical candidate');
+  }
+
   // --- Windows case-insensitivity: an upper-cased authorized path still resolves to the same dir --
   if (IS_WIN) {
     const a = authz.authorize(proj.toUpperCase());
@@ -114,6 +142,37 @@ try {
     fs.symlinkSync(foreign, linkOut);
     assert(authz.authorize(linkIn).ok === true, 'a symlink INTO the authorized set is allowed');
     assert(reasonOf(authz.authorize(linkOut)) === 'not-authorized', 'a symlink OUT of the authorized set is refused');
+  }
+
+  // --- cacheMs (pane start-up): a recent match skips enumeration; a miss always enumerates afresh ---
+  {
+    let clock = 1000;
+    let listed = [proj];
+    let enumerations = 0;
+    const cachedAuthz = createLauncherAuthorizer({
+      realpath: realFn, isDirectory: isDirFn, cacheMs: 30000, now: () => clock,
+      listAuthorizedDirs: () => { enumerations += 1; return listed.slice(); },
+    });
+    assert(cachedAuthz.authorize(proj).ok === true && enumerations === 1, 'cache: the first launch enumerates once');
+    assert(cachedAuthz.authorize(proj).ok === true && enumerations === 1, 'cache: a second launch within cacheMs does not enumerate again');
+    listed = [proj, wt]; // a worktree created a moment ago
+    const fresh = cachedAuthz.authorize(wt);
+    assert(fresh.ok === true && fresh.dir === realWt && enumerations === 2,
+      'cache: a directory missing from the cached list is re-checked against a fresh enumeration');
+    assert(reasonOf(cachedAuthz.authorize(foreign)) === 'not-authorized' && enumerations === 3,
+      'cache: a foreign directory is still refused, after a fresh enumeration');
+    listed = [proj]; // the worktree is no longer listed
+    clock += 30000;
+    assert(reasonOf(cachedAuthz.authorize(wt)) === 'not-authorized' && enumerations === 4,
+      'cache: once cacheMs has passed, a worktree no longer listed is refused');
+    assert(reasonOf(cachedAuthz.authorize(missing)) === 'unresolved-path',
+      'cache: a missing path is refused before any cached list is consulted');
+    let plainCalls = 0;
+    const plain = createLauncherAuthorizer({
+      realpath: realFn, isDirectory: isDirFn, listAuthorizedDirs: () => { plainCalls += 1; return [proj]; },
+    });
+    plain.authorize(proj); plain.authorize(proj);
+    assert(plainCalls === 2, 'without cacheMs every authorization enumerates (open-in-VS-Code and the diff keep that)');
   }
 } finally {
   try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }

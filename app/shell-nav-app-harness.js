@@ -17,7 +17,7 @@ const INDEX_FILE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD_FILE = path.join(__dirname, 'preload.js');
 const STEP_TIMEOUT_MS = 30000;
 
-const ipc = { saves: [], ptyStart: 0, ptyIds: [], writes: [], kills: [], dismissed: [], terminals: [] };
+const ipc = { saves: [], ptyStart: 0, reserves: 0, ptyIds: [], writes: [], kills: [], dismissed: [], terminals: [] };
 const control = { settings: {}, gate: null, release: () => {}, repos: [], saveFail: false, worktrees: [], ptyOk: false, resumeRows: null, savePreference: null };
 const remote = [];
 const consoleErrors = [];
@@ -53,7 +53,7 @@ async function open(name, settings, beforeBoot, repos, worktrees) {
     { path: 'D:\\Workspace\\AgentCommandCenter-search-bar', branch: 'agent/search-bar' },
   ] : []);
   control.gate = new Promise((r) => { control.release = r; });
-  ipc.saves = []; ipc.ptyStart = 0; ipc.ptyIds = []; ipc.writes = []; ipc.kills = []; ipc.dismissed = []; ipc.terminals = [];
+  ipc.saves = []; ipc.ptyStart = 0; ipc.reserves = 0; ipc.ptyIds = []; ipc.writes = []; ipc.kills = []; ipc.dismissed = []; ipc.terminals = [];
   await withTimeout(win.loadFile(INDEX_FILE), STEP_TIMEOUT_MS, `${name}: loadFile`);
   await run(PRELUDE);
   if (beforeBoot) await run(beforeBoot);
@@ -493,8 +493,10 @@ async function scenarioPauseAll() {
     out.banner = await run(`window.__t.shown('#makoPausedBanner')`);
     out.logged = await run(`window.__t.log().includes('Esc requested for 1 working pane(s)') && window.__t.log().includes('nothing killed')`);
     const before = ipc.ptyStart;
+    const reservesBefore = ipc.reserves;
     await run(`(async () => { document.getElementById('newTermShell').click(); await window.__t.sleep(200); })()`);
     out.startedWhilePaused = ipc.ptyStart - before;
+    out.reservedWhilePaused = ipc.reserves - reservesBefore;
     out.refusalLogged = await run(`window.__t.log().includes('refused to start a shell: Pause all is on')`);
     ipc.writes = [];
     await run(`document.getElementById('makoResumeAll').click()`);
@@ -556,6 +558,7 @@ async function scenarioPausedResume() {
       };
     })()`));
     out.ptyStart = ipc.ptyStart;
+    out.reserves = ipc.reserves;
     out.dismissed = ipc.dismissed.slice();
   } finally {
     control.ptyOk = false;
@@ -741,14 +744,26 @@ app.whenReady().then(async () => {
   ipcMain.handle('get-gemini-key-status', () => ({ ok: true, hasKey: true, available: true }));
   ipcMain.handle('get-agent-token-status', () => ({ ok: true, hasToken: true }));
   ipcMain.handle('tlog-reset', () => ({ ok: true }));
-  ipcMain.handle('pty-start', (_e, o) => { ipc.ptyStart += 1; ipc.ptyIds.push(o && o.id); return control.ptyOk ? { ok: true } : { ok: false, error: 'harness' }; });
+  // Main's pane-id reservation (#401). Each reservation gets its own id (pty1, pty2, ...) so S19's
+  // two-pane scenarios can tell the panes apart; the count lets a scenario prove that a refused
+  // launch reserved nothing.
+  ipcMain.handle('pty-reserve', () => { ipc.reserves += 1; return { ok: true, id: `pty${ipc.reserves}` }; });
+  ipcMain.on('pty-release', () => {});
+  ipcMain.handle('pty-start', (_e, _o, id) => { ipc.ptyStart += 1; ipc.ptyIds.push(id); return control.ptyOk ? { ok: true, id } : { ok: false, error: 'harness' }; });
   ipcMain.on('pty-kill', (_e, id) => { ipc.kills.push(id); });
   // S19: a Resume offer only for the scenario that sets one; otherwise the invoke is unhandled, as before.
   ipcMain.handle('session-resume-offer', () => (control.resumeRows ? { ok: true, rows: control.resumeRows.slice(), retentionDays: 14 } : Promise.reject(new Error('harness: no offer'))));
   ipcMain.handle('session-resume-dismiss', (_e, id) => { ipc.dismissed.push(id); return { ok: true }; });
   ipcMain.on('pty-write', (_e, m) => { ipc.writes.push([m && m.id, m && m.data]); });
   ipcMain.on('pty-resize', () => {});
-  ipcMain.handle('library-list', () => ({ ok: true, entries: [], total: 0, invalidCount: 0, invalid: [], capExceeded: false }));
+  let libraryGeneration;
+  ipcMain.handle('library-list', (_e, generation) => {
+    libraryGeneration = generation;
+    return { ok: true, entries: [], total: 0, invalidCount: 0, invalid: [], capExceeded: false };
+  });
+  ipcMain.on('library-accept-list', (e, generation) => {
+    e.returnValue = { ok: typeof generation === 'string' && generation === libraryGeneration };
+  });
   ipcMain.handle('clipboard-read', () => ({ ok: true, text: '' }));
   ipcMain.handle('clipboard-write', () => ({ ok: true }));
   ipcMain.handle('open-external', () => ({ ok: true }));

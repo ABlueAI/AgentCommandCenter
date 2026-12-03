@@ -11,7 +11,8 @@
 //
 // Not covered here: the emblem image upload (not built; Blue's question 10), push to talk with a
 // real microphone, and Ctrl K / Ctrl Space against a focused live terminal (no PTY runs in this
-// harness); BLUE-CHECKLIST.md step 81 covers the last two on Blue's PC.
+// harness). BLUE-CHECKLIST.md step 81 was their PC check until Blue cut it on 2026-12-01 (D-095);
+// issue #388 tracks covering them in the S72 smoke test.
 
 const { spawnSync } = require('child_process');
 const path = require('path');
@@ -210,6 +211,7 @@ eq(pa.kills, [], 'nothing is killed');
 assert(pa.banner === true, 'the "Paused since" banner shows');
 assert(pa.logged === true, 'Logs says what was sent and that nothing was killed');
 eq(pa.startedWhilePaused, 0, 'no new pane starts while paused');
+eq(pa.reservedWhilePaused, 0, 'and no pane id is reserved: the refusal comes before the reservation');
 assert(pa.refusalLogged === true, 'and the refusal is in Logs');
 eq(pa.writesOnResume, 0, 'Resume all sends nothing');
 assert(pa.bannerAfterResume === false, 'and the banner goes');
@@ -224,6 +226,7 @@ const pr = S.pausedResume || {};
 assert(pr.restoredLogged === true, 'a pause restored at startup sends nothing, and says so');
 assert(pr.refusedResume === true && pr.refusedFresh === true, 'Resume and Start fresh are refused while paused, visibly');
 eq(pr.ptyStart, 0, 'no pane starts');
+eq(pr.reserves, 0, 'and no pane id is reserved');
 eq(pr.dismissed, [], 'and the session is not dismissed');
 eq(pr.rowsLeft, 1, 'so it stays on offer for after Resume all');
 

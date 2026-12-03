@@ -25,6 +25,9 @@ test('a valid time is quiet; "not-a-time", empty and null are not', () => {
 test('main reads quiet hours through it, and releases held toasts when they end', () => {
   const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
   assert.match(main, /isQuiet: \(\) => isQuietSince\(loadSettings\(\)\.uiQuietSince\)/);
-  assert.match(main, /if \(partial && Object\.hasOwn\(partial, 'uiQuietSince'\) && !isQuietSince\(partial\.uiQuietSince\) && isQuietSince\(before\.uiQuietSince\)\) \{\s*paneStatusNotifications\.releaseHeld\(\);/);
+  // save-settings already refused a patch that isn't an object, so the release needs no `partial &&`.
+  // It runs only after the write succeeded (a failed save throws first), so a quiet-hours switch
+  // that did not save never releases the held toasts.
+  assert.match(main, /fs\.writeFileSync\(file, JSON\.stringify\(settings, null, 2\)[^\n]*\n[^\n]*catch \{ throw settingsError[^\n]*\n\s*\/\/ S19:[^\n]*\n\s*if \(Object\.hasOwn\(partial, 'uiQuietSince'\) && !isQuietSince\(partial\.uiQuietSince\) && isQuietSince\(before\.uiQuietSince\)\) \{\s*paneStatusNotifications\.releaseHeld\(\);/);
 });
 console.log(`\nquiet-hours: ${passed} passed, ${failed} failed`);

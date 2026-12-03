@@ -72,7 +72,7 @@ test('words', () => { assert.equal(describe(1), '1 pane needs you'); assert.equa
 test('main feeds it every published view and clears it on quit', () => {
   const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
   assert.match(main, /paneStatusNotifications\.observe\(view\);\s*needsYouTaskbar\.observe\(view\);/);
-  assert.match(main, /app\.on\('will-quit', \(\) => \{ paneStatusNotifications\.dispose\(\); needsYouTaskbar\.dispose\(\); \}\);/);
+  assert.match(main, /app\.on\('will-quit', \(\) => \{\s*paneStatusNotifications\.dispose\(\);\s*needsYouTaskbar\.dispose\(\);/);
 });
 test('toasts are silent (sound off)', () => {
   const src = fs.readFileSync(path.join(__dirname, 'pane-status', 'pane-status-notifications.js'), 'utf8');
