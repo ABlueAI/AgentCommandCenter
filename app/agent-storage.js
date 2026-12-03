@@ -50,13 +50,29 @@ const REASON_TEXT = Object.freeze({
   [REASON.BAD_ID]: 'Internal error: the generated agent id is malformed.',
 });
 
-/** A new agent id: 8 chars of lowercase base32, the first a letter. `randomBytes(n)` is injectable. */
+/**
+ * A new agent id: 8 chars of lowercase base32, the first a letter. No modulo bias: each later char is
+ * `byte & 31` over the 32-char alphabet (exact), and the first char is drawn from the 26 letters by
+ * rejection sampling (bytes 0..233, the largest multiple of 26 below 256, are kept; others are drawn
+ * again). `randomBytes(n)` is injectable for tests.
+ */
 function makeAgentId(randomBytes) {
   const rb = typeof randomBytes === 'function' ? randomBytes : nodeCrypto.randomBytes;
-  const bytes = rb(ID_LENGTH);
-  if (!bytes || bytes.length < ID_LENGTH) throw new Error('agent-storage: randomBytes returned too few bytes');
-  let id = LETTERS[bytes[0] % LETTERS.length];
-  for (let i = 1; i < ID_LENGTH; i += 1) id += BASE32[bytes[i] & 31];
+  const draw = (n) => {
+    const bytes = rb(n);
+    if (!bytes || bytes.length < n) throw new Error('agent-storage: randomBytes returned too few bytes');
+    return bytes;
+  };
+  const LIMIT = 256 - (256 % LETTERS.length); // 234
+  let first = null;
+  for (let tries = 0; first === null; tries += 1) {
+    if (tries >= 64) throw new Error('agent-storage: randomBytes kept returning out-of-range bytes');
+    const b = draw(1)[0];
+    if (b < LIMIT) first = LETTERS[b % LETTERS.length];
+  }
+  const rest = draw(ID_LENGTH - 1);
+  let id = first;
+  for (let i = 0; i < ID_LENGTH - 1; i += 1) id += BASE32[rest[i] & 31];
   return id;
 }
 
