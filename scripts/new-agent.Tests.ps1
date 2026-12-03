@@ -51,4 +51,20 @@ Describe 'new-agent worktree creation' {
         ($output | Out-String) | Should Match 'Agent worktree ready'
         Test-Path -LiteralPath "$repo-fixture" -PathType Container | Should Be $true
     }
+
+    It 'creates the worktree at -WorktreePath outside the repository folder (S73)' {
+        $ErrorActionPreference = 'Continue'
+        $target = Join-Path $TestDrive ('store\' + [guid]::NewGuid().ToString('N') + '\abcdefgh')
+        Push-Location -LiteralPath $repo
+        try {
+            $output = & $powerShell -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Task abcdefgh -WorktreePath $target 2>&1
+            $actualExit = $LASTEXITCODE
+        } finally { Pop-Location }
+
+        $actualExit | Should Be 0
+        ($output | Out-String) | Should Match 'Agent worktree ready'
+        Test-Path -LiteralPath $target -PathType Container | Should Be $true
+        Test-Path -LiteralPath "$repo-abcdefgh" | Should Be $false
+        (git -C $target rev-parse --abbrev-ref HEAD) | Should Be 'agent/abcdefgh'
+    }
 }

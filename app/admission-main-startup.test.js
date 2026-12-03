@@ -238,10 +238,14 @@ const LEDGER = 'admission-ledger.json';
     assert(!fs.existsSync(path.join(r.userDataDir, 'secure.json')), 'credential refusals create no storage file');
 
     const invalidTask = { repo: r.userDataDir, task: '' };
-    const creation = await handled.get('new-agent')(trusted, invalidTask);
+    // S73: new-agent takes { repo, name?, taskText?, provider? }; an empty name is refused, as is the
+    // old `task` field, before any path is built or process started.
+    const creation = await handled.get('new-agent')(trusted, { repo: r.userDataDir, name: '' });
+    const oldShape = await handled.get('new-agent')(trusted, invalidTask);
     const removal = await handled.get('remove-agent')(trusted, invalidTask);
-    assert(!creation.ok && !removal.ok && /cannot remove worktree/i.test(removal.error),
-      'both worktree commands independently refuse a missing task name');
+    assert(!creation.ok && /Name is empty/.test(creation.error) && !oldShape.ok && /unknown field "task"/.test(oldShape.error)
+      && !removal.ok && /cannot remove worktree/i.test(removal.error),
+      'both worktree commands independently refuse a bad request (an empty name; a missing task name)');
     assert(r.record.sent.includes('New agent refused: ' + creation.error) && r.record.sent.includes(removal.error),
       'both worktree command refusals reach the window');
 
@@ -259,6 +263,7 @@ const LEDGER = 'admission-ledger.json';
         'branch refs/heads/main',
         '',
         'worktree ' + detached,
+        'HEAD ' + 'a'.repeat(40),
         'detached',
         '',
       ].join('\n'));
@@ -272,14 +277,28 @@ const LEDGER = 'admission-ledger.json';
     deepEqual(gitCalls, []);
     deepEqual(await list(trusted, undefined), []);
     deepEqual(gitCalls, []);
+    // S73: Mako's record of an agent it created is joined to the worktree by folder (one file read,
+    // no extra git call), and the HEAD commit is passed on for "Finished".
+    const record = { id: 'abcdefgh', repo: r.userDataDir, worktree: path.join(r.userDataDir, 'detached fixture'), branch: 'agent/abcdefgh',
+      name: 'Fixture name', taskText: null, provider: 'codex', createdAt: '2026-12-03T10:00:00.000Z', automatic: false };
+    fs.writeFileSync(path.join(r.userDataDir, 'agent-records.json'), JSON.stringify({ version: 1, records: [record] }));
     const listed = await list(trusted, r.userDataDir);
     deepEqual(gitCalls, [{
       command: require('./helper-programs').path('git'), args: ['worktree', 'list', '--porcelain'], cwd: r.userDataDir,
     }]);
     deepEqual(listed, [
       { path: r.userDataDir, branch: 'main' },
-      { path: path.join(r.userDataDir, 'detached fixture'), branch: '(detached)' },
+      { path: path.join(r.userDataDir, 'detached fixture'), branch: '(detached)', head: 'a'.repeat(40),
+        record: { id: 'abcdefgh', name: 'Fixture name', taskText: null, provider: 'codex', createdAt: '2026-12-03T10:00:00.000Z', automatic: false } },
     ]);
+    fs.writeFileSync(path.join(r.userDataDir, 'agent-records.json'), '{broken');
+    const sentBefore = r.record.sent.length;
+    const withoutRecords = await list(trusted, r.userDataDir);
+    await list(trusted, r.userDataDir);
+    assert(withoutRecords.length === 2 && !withoutRecords[1].record && fs.readFileSync(path.join(r.userDataDir, 'agent-records.json'), 'utf8') === '{broken',
+      'a malformed record file is kept as it is and the list still works without it');
+    assert(r.record.sent.slice(sentBefore).filter((line) => /^agent records refused: agent-records-invalid/.test(line)).length === 1,
+      'the refusal is said once in Logs, not on every refresh');
     assert(listed.length === 2, 'worktree IPC parses named and detached entries, including a path with spaces');
   }
 
@@ -779,6 +798,8 @@ const LEDGER = 'admission-ledger.json';
     const gitCalls = [];
     const powershellCalls = [];
     const libraryOutcomes = [];
+    const ghCalls = [];
+    const ghOutcomes = [];
     // The review fixture uses real Git. The stubs record only main's calls and prevent any other
     // child process from running during the all-channel sweep.
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-ipc-'));
@@ -813,6 +834,12 @@ const LEDGER = 'admission-ledger.json';
           if (file === powershell) {
             powershellCalls.push({ args, options });
             callback(Object.assign(new Error('worktree script failed'), { code: 1 }), '', 'fatal: fixture\x1b[31m reason\r\nsecond line');
+            return;
+          }
+          if (args[0] === 'pr' && args[1] === 'list') {
+            ghCalls.push({ args, cwd: options.cwd });
+            const next = ghOutcomes.shift() || { error: Object.assign(new Error('gh missing'), { code: 'ENOENT' }), stdout: '' };
+            callback(next.error, next.stdout, '');
             return;
           }
           gitCalls.push(args);
@@ -864,10 +891,73 @@ const LEDGER = 'admission-ledger.json';
       const trusted = { sender, senderFrame: sender.mainFrame };
       fs.mkdirSync(path.join(projects, 'repo-review'));
       const failedWorktree = { repo, task: 'review' };
-      for (const channel of ['new-agent', 'remove-agent']) {
-        const result = await r.record.handled.get(channel)(trusted, failedWorktree);
-        assert(result.ok === false && result.error === `${channel} refused: exit-1: fatal: fixture [31m reason second line`,
-          `${channel} reports a failed helper, with its reason on one line, instead of accepting an existing worktree as success (got ${JSON.stringify(result.error)})`);
+      // S73: Mako's worktree folder is never inside the temp folder. This fixture's userData is, so
+      // the first request is refused before any process starts.
+      const inTemp = await r.record.handled.get('new-agent')(trusted, { repo });
+      assert(inTemp.ok === false && /temp folder/.test(inTemp.error) && powershellCalls.length === 0,
+        `new-agent refuses a worktree folder inside the temp folder before starting anything (got ${JSON.stringify(inTemp.error)})`);
+      const unknownRepo = await r.record.handled.get('new-agent')(trusted, { repo: outside });
+      assert(unknownRepo.ok === false && /not one of the repositories/.test(unknownRepo.error) && powershellCalls.length === 0,
+        'new-agent refuses a folder that is not a repository in the projects folder');
+      const tmpVars = ['TMPDIR', 'TEMP', 'TMP'];
+      const tmpBefore = tmpVars.map((k) => process.env[k]);
+      for (const k of tmpVars) process.env[k] = path.join(fixture, 'elsewhere-temp');
+      try {
+        for (const channel of ['new-agent', 'remove-agent']) {
+          const result = await r.record.handled.get(channel)(trusted, channel === 'new-agent' ? { repo, name: 'Review fixture' } : failedWorktree);
+          assert(result.ok === false && result.error === `${channel} refused: exit-1: fatal: fixture [31m reason second line`,
+            `${channel} reports a failed helper, with its reason on one line, instead of accepting an existing worktree as success (got ${JSON.stringify(result.error)})`);
+        }
+      } finally {
+        tmpVars.forEach((k, i) => { if (tmpBefore[i] === undefined) delete process.env[k]; else process.env[k] = tmpBefore[i]; });
+      }
+      {
+        // S73: pull-request data for the agent list: one gh call per repo, cached, and a failure is
+        // one visible line, after which the list works without it.
+        const agentPrs = r.record.handled.get('agent-prs');
+        const unknown = await agentPrs(trusted, outside);
+        assert(unknown.ok === false && ghCalls.length === 0, 'agent-prs refuses a folder that is not a known repository, without running gh');
+        const errorsBefore = r.record.mainErrors.length;
+        const [first, second] = await Promise.all([agentPrs(trusted, repo), agentPrs(trusted, repo)]);
+        assert(first.ok === false && first.error === 'gh-failed' && second.ok === false && second.error === 'gh-failed', 'a missing gh is reported as gh-failed');
+        assert(ghCalls.length === 1 && ghCalls[0].cwd === repo
+          && ghCalls[0].args.join(' ') === 'pr list --state all --limit 200 --json number,title,state,isDraft,headRefName,headRefOid',
+          `concurrent requests share one gh pr list in the repo (got ${ghCalls.length} calls)`);
+        await agentPrs(trusted, repo);
+        assert(ghCalls.length === 1, 'a failure is cached too, so it is not retried on every refresh');
+        assert(r.record.mainErrors.slice(errorsBefore).filter((l) => /agent-prs: GitHub PR data unavailable/.test(l)).length === 1,
+          'the failure is one visible line in Logs');
+        const repo2 = path.join(projects, 'repo2');
+        realGit(['init', '-q', '-b', 'main', repo2]);
+        const good = { number: 7, title: 'S73: <b>x</b>', state: 'MERGED', isDraft: false, headRefName: 'claude/s73', headRefOid: 'f'.repeat(40), extra: 'dropped' };
+        ghOutcomes.push({ error: null, stdout: JSON.stringify([good]) });
+        const ok = await agentPrs(trusted, repo2);
+        assert(ok.ok === true && ok.prs.length === 1 && ok.prs[0].title === good.title && !('extra' in ok.prs[0]),
+          'well-formed gh output is passed on with only the known fields');
+        fs.rmSync(repo2, { recursive: true, force: true });
+        const repo3 = path.join(projects, 'repo3');
+        realGit(['init', '-q', '-b', 'main', repo3]);
+        ghOutcomes.push({ error: null, stdout: JSON.stringify([Object.assign({}, good, { headRefOid: 'not-a-sha' })]) });
+        const bad = await agentPrs(trusted, repo3);
+        assert(bad.ok === false && bad.error === 'gh-invalid-output', 'gh output of an unexpected shape is refused whole, never partly used');
+        fs.rmSync(repo3, { recursive: true, force: true });
+      }
+      {
+        // S73: list-repos lists only real repositories. A linked worktree sibling (its `.git` is a
+        // file) leaves the repo list and the rail; a plain folder never was a repo.
+        realGit(['-C', repo, 'worktree', 'add', '-b', 'sibling-fixture', path.join(projects, 'repo-sibling')]);
+        const listed = await r.record.handled.get('list-repos')(trusted);
+        assert(JSON.stringify(listed.repos) === JSON.stringify([repo]),
+          `list-repos skips a linked worktree sibling and lists only the real repository (got ${JSON.stringify(listed.repos)})`);
+        realGit(['-C', repo, 'worktree', 'remove', '--force', path.join(projects, 'repo-sibling')]);
+      }
+      {
+        const args = powershellCalls[0].args;
+        const id = args[args.indexOf('-Task') + 1];
+        const target = args[args.indexOf('-WorktreePath') + 1];
+        assert(/^[a-z][a-z2-7]{7}$/.test(id) && target.startsWith(path.join(fixture, 'agent-worktrees-non-windows') + path.sep)
+          && path.basename(target) === id && !target.startsWith(projects),
+          `new-agent names the worktree with a generated id in Mako's own folder, outside the projects folder (got ${id}, ${target})`);
       }
       assert(powershellCalls.length === 2 && powershellCalls.every(({ args, options }) =>
         args.includes('-File') && args[args.indexOf('-GitExe') + 1] === gitExe && options.shell === false),

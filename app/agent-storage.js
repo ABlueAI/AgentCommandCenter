@@ -53,8 +53,7 @@ const REASON_TEXT = Object.freeze({
 /**
  * A new agent id: 8 chars of lowercase base32, the first a letter. No modulo bias: each later char is
  * `byte & 31` over the 32-char alphabet (exact), and the first char is drawn from the 26 letters by
- * rejection sampling (bytes 0..233, the largest multiple of 26 below 256, are kept; others are drawn
- * again). `randomBytes(n)` is injectable for tests.
+ * rejection sampling on `byte & 31` (0..25 is kept as a letter; 26..31 is drawn again). `randomBytes(n)` is injectable for tests.
  */
 function makeAgentId(randomBytes) {
   const rb = typeof randomBytes === 'function' ? randomBytes : nodeCrypto.randomBytes;
@@ -63,12 +62,11 @@ function makeAgentId(randomBytes) {
     if (!bytes || bytes.length < n) throw new Error('agent-storage: randomBytes returned too few bytes');
     return bytes;
   };
-  const LIMIT = 256 - (256 % LETTERS.length); // 234
   let first = null;
   for (let tries = 0; first === null; tries += 1) {
     if (tries >= 64) throw new Error('agent-storage: randomBytes kept returning out-of-range bytes');
-    const b = draw(1)[0];
-    if (b < LIMIT) first = LETTERS[b % LETTERS.length];
+    const v = draw(1)[0] & 31;
+    if (v < LETTERS.length) first = LETTERS[v];
   }
   const rest = draw(ID_LENGTH - 1);
   let id = first;
@@ -146,16 +144,7 @@ function worktreePathFor(root, repoPath, id, deps) {
   return { ok: true, repoKey: key, dir: p.join(root, key, id), branch: `agent/${id}` };
 }
 
-/** Is `dir` a worktree folder Mako made under `root` (exactly <root>/<repo-key>/<id>)? */
-function isUnderWorktreeRoot(dir, root, deps) {
-  const p = (deps && deps.path) || nodePath;
-  if (typeof dir !== 'string' || typeof root !== 'string' || !dir || !root) return false;
-  if (!isSameOrInside(dir, root, p)) return false;
-  const rel = p.relative(p.resolve(root), p.resolve(dir)).split(/[\\/]/);
-  return rel.length === 2 && isAgentId(rel[1].toLowerCase());
-}
-
 module.exports = {
   ID_LENGTH, ID_RE, NON_WINDOWS_DIR, REASON, REASON_TEXT,
-  makeAgentId, isAgentId, repoKey, resolveWorktreeRoot, worktreePathFor, isUnderWorktreeRoot, isSameOrInside,
+  makeAgentId, isAgentId, repoKey, resolveWorktreeRoot, worktreePathFor, isSameOrInside,
 };

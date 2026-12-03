@@ -23,6 +23,8 @@ class Element {
     this.scrollTop = 0;
     this.clientHeight = 10;
     this.writes = 0;
+    // S73: the agent list sets its row cap as a CSS custom property.
+    this.style = { props: {}, setProperty: (name, value) => { this.style.props[name] = value; } };
     this.classList = {
       add: (name) => this.classes.add(name),
       remove: (...names) => names.forEach((name) => this.classes.delete(name)),
@@ -119,6 +121,7 @@ function setup(overrides = {}) {
     ccTermKeys: require('./term-keys'),
     ccTTSSelection: require('./tts-selection'),
     ccVideoScoutUsage: require('./video-scout-usage-line'),
+    ccAgentList: require('./agent-list'),
     ccQuickLinksView: { createQuickLinksView: () => ({ load: noop }) },
     ccUsageView: { createUsageView: () => ({}) },
   };
@@ -220,6 +223,53 @@ test('#234 late repository responses cannot replace the current cards or link', 
   slowSameRepo.resolve(worktrees('B'));
   await oldRefresh;
   assert.equal(env.evaluate('state.worktrees[0].path'), 'B/new', 'only the newest refresh of B can update the cards');
+});
+
+test('S73 the agent list groups by status, keeps groups closed, and re-renders when PR data lands', async () => {
+  const sha = (c) => c.repeat(40);
+  const trees = [{ path: 'R', branch: 'main' }];
+  for (let i = 0; i < 11; i++) trees.push({ path: `W/live-${i}`, branch: `agent/l${i}`, head: sha('a') });
+  trees.push({ path: 'W/sweep', branch: 'claude/sweeper-status-2026-12-01', head: sha('b') });
+  trees.push({ path: 'W/.codex/worktrees/x', branch: 'codex/x', head: sha('c') });
+  trees.push({ path: 'W/done', branch: 'claude/s1-done', head: sha('d') });
+  trees.push({ path: 'W/named', branch: 'agent/abcdefgh', head: sha('e'), record: { id: 'abcdefgh', name: 'My <b>agent</b>', taskText: null, provider: 'codex', createdAt: '2026-12-01T10:00:00Z', automatic: false } });
+  const prs = deferred();
+  const saved = [];
+  let prCalls = 0;
+  const env = setup({
+    listWorktrees: async () => trees,
+    agentPrs: () => { prCalls++; return prs.promise; },
+    saveSettings: async (patch) => { saved.push(patch); return { ok: true }; },
+  });
+  await env.evaluate("onRepoChange('R')");
+  const list = env.document.querySelector('#agentList');
+  const grid = env.document.querySelector('#agentGrid');
+  const live = list.children[0];
+  assert.equal(prCalls, 1, 'one PR request per refresh, not awaited');
+  assert.equal(live.style.props['--agent-live-max'], '8', 'the sidebar live area is capped at 8 rows');
+  assert.equal(grid.style.props['--agent-live-max'], '8', 'the grid is capped at 8 cards');
+  assert.equal(live.querySelectorAll('.agent-row').length, 13, 'all 13 live rows are in the list (the rest scroll)');
+  assert.equal(grid.children.length, 13, 'the grid shows only live agents');
+  assert.match(list.textContent, /“My <b>agent<\/b>”/, 'a typed name shows in quotation marks, as text');
+  const heads = list.querySelectorAll('.agent-group-head');
+  assert.deepEqual(heads.map((h) => h.textContent), ['▸Automatic1', '▸Other apps1'], 'collapsed groups with counts; empty groups are not shown');
+  assert.equal(list.querySelectorAll('.agent-group-body').length, 0, 'closed groups render no rows');
+
+  prs.resolve({ ok: true, prs: [{ number: 1, title: 'Done work', state: 'MERGED', isDraft: false, headRefName: 'claude/s1-done', headRefOid: sha('d') },
+    { number: 2, title: 'Ready one', state: 'OPEN', isDraft: false, headRefName: 'agent/l3', headRefOid: sha('a') }] });
+  await nextTurn();
+  env.flushFrames();
+  const heads2 = list.querySelectorAll('.agent-group-head').map((h) => h.textContent);
+  assert.deepEqual(heads2, ['▸Automatic1', '▸Other apps1', '▸Finished1'], 'PR data moves merged work to Finished once it lands');
+  const firstHeading = list.children[0].children[0];
+  assert.match(firstHeading.textContent, /Needs you1/, 'an open, non-draft PR puts its agent under "Needs you"');
+  assert.match(list.children[0].children[1].textContent, /Ready one/, 'titled from the PR');
+
+  list.querySelectorAll('.agent-group-head')[2].onclick();
+  assert.equal(list.querySelectorAll('.agent-group-body').length, 1, 'a click opens the group');
+  assert.match(list.querySelectorAll('.agent-group-body')[0].textContent, /Done work/, 'and renders its rows');
+  await nextTurn();
+  assert.equal(JSON.stringify(saved.at(-1)), JSON.stringify({ agentGroupsOpen: ['finished'] }), 'the open state is saved through settings');
 });
 
 test('#234 a late repository list cannot switch back to the old repo', async () => {
