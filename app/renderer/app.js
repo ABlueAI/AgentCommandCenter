@@ -3426,6 +3426,8 @@ async function createAgent() {
       appendLog('[TIMING] createAgent: newAgent START\n');
       res = await cc.newAgent(request);
       appendLog('[TIMING] createAgent: newAgent END\n');
+      // S73: the worktree exists but main could not save its record (name, badge): say so now.
+      if (res && res.ok === true && typeof res.warning === 'string') appendLog(`[agent] WARNING: ${res.warning}\n`);
       appendLog('[TIMING] createAgent: refreshAgents START\n');
       await refreshAgents();
       appendLog('[TIMING] createAgent: refreshAgents END\n');

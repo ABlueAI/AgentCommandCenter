@@ -78,7 +78,7 @@ class Terminal {
   clearSelection() { this.selection = ''; this.onSelect(); }
 }
 
-function setup(overrides = {}) {
+function setup(overrides = {}, windowExtras = {}) {
   const elements = new Map();
   const frames = [];
   const clipboard = [];
@@ -124,6 +124,7 @@ function setup(overrides = {}) {
     ccAgentList: require('./agent-list'),
     ccQuickLinksView: { createQuickLinksView: () => ({ load: noop }) },
     ccUsageView: { createUsageView: () => ({}) },
+    ...windowExtras,
   };
   let reserved = 0;
   const cc = {
@@ -270,6 +271,51 @@ test('S73 the agent list groups by status, keeps groups closed, and re-renders w
   assert.match(list.querySelectorAll('.agent-group-body')[0].textContent, /Done work/, 'and renders its rows');
   await nextTurn();
   assert.equal(JSON.stringify(saved.at(-1)), JSON.stringify({ agentGroupsOpen: ['finished'] }), 'the open state is saved through settings');
+});
+
+test('S73 a pane-status push moves its agent under "Needs you"', async () => {
+  const views = [];
+  const paneStatus = {
+    ccPaneStatus: { onView: (fn) => views.push(fn), onSetupState: noop },
+    ccPaneStatusBadge: {
+      createPaneStatusBadge: () => ({ update: () => null }),
+      createSetupControl: () => ({ render: noop, refresh: async () => ({}) }),
+    },
+  };
+  const trees = [{ path: 'R', branch: 'main' }, { path: 'W/one', branch: 'agent/one', head: 'a'.repeat(40) }, { path: 'W/two', branch: 'agent/two', head: 'b'.repeat(40) }];
+  const env = setup({ listWorktrees: async () => trees, agentPrs: async () => ({ ok: true, prs: [] }) }, paneStatus);
+  await env.start();
+  assert.equal(views.length, 1, 'the agent list listens to pane-status views');
+  await env.evaluate("onRepoChange('R')");
+  await env.evaluate("openInAppTerminal({ worktree: 'W/two', cli: 'claude' })");
+  env.flushFrames();
+  const list = env.document.querySelector('#agentList');
+  assert.match(list.children[0].children[0].textContent, /Working1/, 'a live pane on the agent: working');
+  views[0]({ paneId: 'pty1', state: 'attention' });
+  env.flushFrames();
+  assert.match(list.children[0].children[0].textContent, /Needs you1/, 'after the push, the first heading is "Needs you"');
+  assert.match(list.children[0].children[1].textContent, /agent\/two/, 'with that agent under it');
+});
+
+test('S73 a late PR reply for the previous repo leaves the current repo unchanged', async () => {
+  const sha = (c) => c.repeat(40);
+  const slowA = deferred();
+  const trees = (repo) => [{ path: repo, branch: 'main' }, { path: repo + '/w', branch: 'claude/s1-x', head: sha('d') }];
+  const env = setup({
+    listWorktrees: async (repo) => trees(repo),
+    agentPrs: (repo) => (repo === 'A' ? slowA.promise : Promise.resolve({ ok: true, prs: [] })),
+  });
+  await env.evaluate("onRepoChange('A')");
+  await env.evaluate("onRepoChange('B')");
+  await nextTurn();
+  env.flushFrames();
+  const before = env.document.querySelector('#agentList').textContent;
+  slowA.resolve({ ok: true, prs: [{ number: 1, title: 'From A', state: 'MERGED', isDraft: false, headRefName: 'claude/s1-x', headRefOid: sha('d') }] });
+  await nextTurn();
+  env.flushFrames();
+  assert.equal(JSON.stringify(env.evaluate('state.agentPrs')), '[]', 'B keeps its own PR data');
+  assert.equal(env.document.querySelector('#agentList').textContent, before, 'and its list is unchanged');
+  assert.doesNotMatch(before, /Finished|From A/, 'nothing from A shows');
 });
 
 test('#234 a late repository list cannot switch back to the old repo', async () => {

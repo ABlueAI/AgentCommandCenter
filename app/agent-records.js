@@ -35,7 +35,12 @@ const REASON = Object.freeze({
   DUPLICATE: 'agent-records-duplicate',
 });
 
-function refuse(reason) { return { ok: false, reason }; }
+// A read or write failure carries the error's code (EACCES, EBUSY, ...) so Logs can say which.
+function refuse(reason, error) {
+  const out = { ok: false, reason };
+  if (error && typeof error.code === 'string') out.code = error.code;
+  return out;
+}
 
 function isPath(v) { return typeof v === 'string' && v.length > 0 && v.length <= MAX_PATH_LENGTH && !v.includes('\0') && path.isAbsolute(v); }
 function isIsoTime(v) { return typeof v === 'string' && v.length <= 40 && ISO_RE.test(v) && !Number.isNaN(Date.parse(v)); }
@@ -83,14 +88,14 @@ function createAgentRecordStore({ userDataDir, fsImpl = fs } = {}) {
     try { stat = fsImpl.lstatSync(filePath); }
     catch (error) {
       if (error && error.code === 'ENOENT') return { ok: true, records: [] };
-      return refuse(REASON.READ_FAILED);
+      return refuse(REASON.READ_FAILED, error);
     }
     if (stat.isSymbolicLink()) return refuse(REASON.REPARSE_POINT);
     if (!stat.isFile()) return refuse(REASON.NOT_REGULAR_FILE);
     if (stat.size > MAX_FILE_BYTES) return refuse(REASON.TOO_LARGE);
     let bytes;
     try { bytes = fsImpl.readFileSync(filePath); }
-    catch { return refuse(REASON.READ_FAILED); }
+    catch (error) { return refuse(REASON.READ_FAILED, error); }
     if (!Buffer.isBuffer(bytes) || bytes.length > MAX_FILE_BYTES) return refuse(REASON.TOO_LARGE);
     let text;
     try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes); }
@@ -111,10 +116,10 @@ function createAgentRecordStore({ userDataDir, fsImpl = fs } = {}) {
       fsImpl.closeSync(fd);
       fd = null;
       fsImpl.renameSync(tempPath, filePath);
-    } catch {
+    } catch (error) {
       if (fd !== null) { try { fsImpl.closeSync(fd); } catch { /* bounded cleanup */ } }
       try { fsImpl.rmSync(tempPath, { force: true }); } catch { /* bounded cleanup */ }
-      return refuse(REASON.WRITE_FAILED);
+      return refuse(REASON.WRITE_FAILED, error);
     }
     return { ok: true };
   }

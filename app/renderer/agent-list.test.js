@@ -82,6 +82,35 @@ process.stdout.write('\ngroups and precedence\n');
   assert(!L.otherAppOf('D:/W/my.codex/worktrees-x') && L.otherAppOf('/home/sampleuser/.codex/worktrees') === 'codex', 'the other-app rule matches whole path segments only');
 }
 
+process.stdout.write('\npane statuses, and a live pane beats every group\n');
+{
+  const trees = [
+    wt('D:/W/r-ended', 'agent/e', sha('a')),
+    wt('D:/W/r-failed', 'agent/f', sha('b')),
+    wt('D:/W/r-auto', 'claude/sweeper-status-2026-12-03', sha('c')),
+    wt('D:/W/r-done', 'claude/s20-done', sha('d')),
+    wt('D:/W/repo/.codex/worktrees/x1/repo', 'codex/y', sha('e')),
+    wt('D:/W/r-auto-exited', 'claude/runner-status-2026-12-03', sha('1')),
+  ];
+  const prs = [pr(20, 'claude/s20-done', sha('d'), 'MERGED')];
+  const panes = [
+    { worktree: 'D:/W/r-ended', cli: 'claude', status: 'turn ended', live: true },
+    { worktree: 'D:/W/r-failed', cli: 'claude', status: 'failed', live: true },
+    { worktree: 'D:/W/r-auto', cli: 'claude', status: 'attention', live: true },
+    { worktree: 'D:/W/r-done', cli: 'claude', status: 'working', live: true },
+    { worktree: 'D:/W/repo/.codex/worktrees/x1/repo', cli: 'codex', status: '', live: true },
+    { worktree: 'D:/W/r-auto-exited', cli: 'claude', status: 'attention', live: false },
+  ];
+  const m = L.buildModel(trees, { prs, panes, now });
+  const st = (end) => { const it = m.live.find((i) => i.wt.path.endsWith(end)); return it ? it.status : null; };
+  assert(st('r-ended') === 'needs', 'a pane whose turn ended needs you');
+  assert(st('r-failed') === 'needs', 'a failed pane needs you');
+  assert(st('r-auto') === 'needs' && m.groups.automatic.every((i) => !i.wt.path.endsWith('r-auto')), 'an automatic worktree with a pane waiting stays live, under "Needs you", not in the closed group');
+  assert(st('r-done') === 'working' && m.groups.finished.length === 0, 'a finished worktree with a live pane stays live as working');
+  assert(st('x1/repo') === 'working' && L.groupCount(m, 'other') === 0, 'another app\'s worktree with a live pane stays live');
+  assert(m.groups.automatic.length === 1 && m.groups.automatic[0].wt.path.endsWith('r-auto-exited'), 'an exited pane does not hold a worktree in the live list');
+}
+
 process.stdout.write('\nthe automatic pattern table\n');
 {
   const yes = ['claude/sweeper-status-2026-12-01', 'Codex/Sweeper-fix', 'claude/runner-status-2026-12-02', 'claude/routine-nightly', 'dependabot/npm_and_yarn/electron-40'];
@@ -107,6 +136,8 @@ process.stdout.write('\nnaming\n');
   assert(t(wt('/x/foreign', 'feature/z'), null, null).text === 'feature/z', 'no record: the branch, as before');
   assert(t(wt('/x/foreign', 'feature/z'), null, pr(7, 'feature/z', sha('a'), 'OPEN', false, 'Title')).text === 'Title', 'no record: the PR title when known');
   assert(t(wt('/x/foreign-folder', '(detached)'), null, null).text === 'foreign-folder', 'detached with no record: the folder');
+  assert(t(wt('/x/foreign', 'feature/z'), null, Object.assign(pr(9, 'feature/z', sha('a'), 'OPEN'), { title: null })).text === 'feature/z',
+    'a PR whose title main withheld (control or direction characters) falls back to the branch');
   const long = t(wt('/x/y', 'b'), null, pr(8, 'b', sha('a'), 'OPEN', false, 'x'.repeat(100)));
   assert(long.title.length === 60 && long.title.endsWith('…'), 'long titles are shortened to 60 characters');
 }

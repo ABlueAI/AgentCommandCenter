@@ -255,6 +255,16 @@ test('S73: a worktree agent sends its optional name and task text as typed, and 
   assert.equal(app.launches[1].worktree, '/synthetic/abcdefgh');
 });
 
+test('S73: a created agent whose record could not be saved shows main\'s warning in Logs and still starts', async () => {
+  const warning = 'The agent was created, but its record could not be saved (agent-records-invalid), so its name and badge are not shown.';
+  const app = renderer({ newAgent: async () => ({ ok: true, worktree: '/synthetic/abcdefgh', id: 'abcdefgh', warning }) });
+  app.run("Object.assign(state, { chosenRole: 'builder', repo: '/synthetic/repo' });");
+  app.control('#taskName').value = 'Warned';
+  await app.run('createAgent()');
+  assert.equal(app.launches.length, 1, 'the agent still starts');
+  assert.match(app.control('#logView').textContent, /\[agent\] WARNING: The agent was created, but its record could not be saved \(agent-records-invalid\)/);
+});
+
 test('a rejected worktree request is logged with its reason and starts nothing', async () => {
   const app = renderer({ newAgent: async () => { throw new Error('synthetic IPC rejection'); } });
   app.run("Object.assign(state, { chosenRole: 'builder' });");

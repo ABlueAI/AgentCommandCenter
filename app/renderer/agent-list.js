@@ -5,7 +5,8 @@
 // builders in agent-dom.js draw. Dual browser-<script> / CommonJS module (like agent-dom.js), so every
 // rule here is unit-tested in plain node (agent-list.test.js).
 //
-// Groups, in order of precedence (the first that matches wins):
+// A worktree with a live pane (not exited) is always live, whatever group it would fall in below.
+// Otherwise the groups, in order of precedence (the first that matches wins):
 //   1. "Other apps"  the worktree's path has a `.codex/worktrees` or `.claude/worktrees` segment
 //                    (either slash, any case): worktrees the Codex app or the Claude app made.
 //                    Sub-groups "Codex" and "Claude".
@@ -206,12 +207,16 @@
         prNumber: pr ? pr.number : null,
         status: null, reason: null, group: null, sub: null,
       };
-      const app = otherAppOf(wt.path);
-      if (app) { item.group = GROUP.OTHER; item.sub = app; groups.other[app].push(item); return; }
-      const merged = prs ? mergedPrOf(wt, prIndex, prs) : null;
-      if (merged) { item.group = GROUP.FINISHED; item.prNumber = merged.number; groups.finished.push(item); return; }
-      const auto = (record && record.automatic === true) ? 'record' : automaticPatternOf(wt.branch);
-      if (auto) { item.group = GROUP.AUTOMATIC; item.reason = auto; groups.automatic.push(item); return; }
+      // A worktree with a live pane (not exited) always stays in the live list with its status, so a
+      // pane waiting for Blue is never hidden in a closed group.
+      if (!here.length) {
+        const app = otherAppOf(wt.path);
+        if (app) { item.group = GROUP.OTHER; item.sub = app; groups.other[app].push(item); return; }
+        const merged = prs ? mergedPrOf(wt, prIndex, prs) : null;
+        if (merged) { item.group = GROUP.FINISHED; item.prNumber = merged.number; groups.finished.push(item); return; }
+        const auto = (record && record.automatic === true) ? 'record' : automaticPatternOf(wt.branch);
+        if (auto) { item.group = GROUP.AUTOMATIC; item.reason = auto; groups.automatic.push(item); return; }
+      }
       const paneNeeds = here.some((p) => NEEDS_PANE_STATES.has(p.status));
       const ready = openReadyPrOf(wt, prIndex);
       if (paneNeeds) { item.status = STATUS.NEEDS; item.reason = 'pane'; }

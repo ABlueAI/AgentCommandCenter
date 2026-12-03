@@ -79,7 +79,11 @@ process.stdout.write('\nrepo keys and worktree paths\n');
 {
   const a = s.repoKey('D:\\Workspace\\AgentCommandCenter', { path: W });
   const b = s.repoKey('E:\\Other\\AgentCommandCenter', { path: W });
-  assert(/^agentcommandcenter-[0-9a-f]{8}$/.test(a), `repo key is the folder name plus a short hash (got ${a})`);
+  assert(/^agentcommandcent-[0-9a-f]{8}$/.test(a), `repo key is the folder name, cut to 16 characters, plus a short hash (got ${a})`);
+  assert(a.length === 16 + 1 + 8, 'the key is at most 25 characters, leaving room under the 260-character Windows path limit');
+  assert(/^short-[0-9a-f]{8}$/.test(s.repoKey('D:\\W\\short', { path: W })), 'a short folder name is kept whole');
+  const c = s.repoKey('D:\\W\\AgentCommandCenterTwo', { path: W });
+  assert(c.startsWith('agentcommandcent-') && c !== a, 'two names that agree in their first 16 characters still get different keys');
   assert(a !== b, 'two repos with the same folder name get different keys (no collision)');
   assert(s.repoKey('d:\\workspace\\agentcommandcenter', { path: W }) === a, 'the same repo written in another case gets the same key on Windows');
   assert(s.repoKey('D:\\Workspace\\AgentCommandCenter\\', { path: W }) === a, 'a trailing slash does not change the key');

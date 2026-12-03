@@ -96,6 +96,12 @@ function validateOneLine(value, what, max) {
   return { ok: true, value };
 }
 
+// True when text holds a character validateOneLine refuses as a control or direction character
+// (used for text main only shows, such as pull-request titles from GitHub).
+function hasControlOrBidi(text) {
+  return typeof text === 'string' && (TEXT_CONTROL_RE.test(text) || TEXT_BIDI_RE.test(text));
+}
+
 // Returns { ok: true, name } or { ok: false, error }. Only call it when a name was given.
 function validateDisplayName(name) {
   const r = validateOneLine(name, 'Name', MAX_DISPLAY_NAME_LEN);
@@ -110,5 +116,5 @@ function validateTaskText(text) {
 
 module.exports = {
   validateTask, MAX_TASK_LEN, TASK_RE,
-  validateDisplayName, validateTaskText, MAX_DISPLAY_NAME_LEN, MAX_TASK_TEXT_LEN,
+  validateDisplayName, validateTaskText, MAX_DISPLAY_NAME_LEN, MAX_TASK_TEXT_LEN, hasControlOrBidi,
 };

@@ -68,11 +68,29 @@ try {
   fs.mkdirSync(file);
   assert(store.list().reason === rec.REASON.NOT_REGULAR_FILE, 'a folder in its place is refused');
   fs.rmdirSync(file);
-  try {
-    fs.symlinkSync(abs('elsewhere.json'), file);
-    assert(store.list().reason === rec.REASON.REPARSE_POINT, 'a link in its place is refused');
-    fs.rmSync(file);
-  } catch (e) { process.stdout.write(`  (link case skipped: ${e.code})\n`); }
+  // A file link needs a privilege Windows CI may lack; a directory junction does not, and Node's
+  // lstat reports both as links, so on Windows the junction keeps this case running.
+  let linkKind = null;
+  try { fs.symlinkSync(abs('elsewhere.json'), file); linkKind = 'symbolic link'; }
+  catch (e) {
+    if (process.platform !== 'win32') throw e;
+    fs.mkdirSync(abs('elsewhere-dir'), { recursive: true });
+    fs.symlinkSync(abs('elsewhere-dir'), file, 'junction');
+    linkKind = 'junction';
+  }
+  assert(store.list().reason === rec.REASON.REPARSE_POINT, `a link in its place is refused (${linkKind})`);
+  if (linkKind === 'junction') fs.rmdirSync(file); else fs.rmSync(file);
+
+  // Read and write failures carry the error's code, so Logs can say which.
+  const failing = (method, code) => new Proxy(fs, { get: (t, k) => (k === method ? () => { throw Object.assign(new Error(code), { code }); } : t[k]) });
+  fs.writeFileSync(file, JSON.stringify({ version: 1, records: [] }));
+  const readFail = rec.createAgentRecordStore({ userDataDir: dir, fsImpl: failing('readFileSync', 'EACCES') }).list();
+  assert(!readFail.ok && readFail.reason === rec.REASON.READ_FAILED && readFail.code === 'EACCES', `a read failure carries its code (got ${JSON.stringify(readFail)})`);
+  const statFail = rec.createAgentRecordStore({ userDataDir: dir, fsImpl: failing('lstatSync', 'EPERM') }).list();
+  assert(!statFail.ok && statFail.reason === rec.REASON.READ_FAILED && statFail.code === 'EPERM', 'a stat failure carries its code');
+  const writeFail = rec.createAgentRecordStore({ userDataDir: dir, fsImpl: failing('openSync', 'EBUSY') }).add(good({ id: 'efghijkl', worktree: abs('wt/efghijkl') }).record);
+  assert(!writeFail.ok && writeFail.reason === rec.REASON.WRITE_FAILED && writeFail.code === 'EBUSY', `a write failure carries its code (got ${JSON.stringify(writeFail)})`);
+  fs.rmSync(file);
 
   // Size cap: the oldest record drops off first.
   const many = [];

@@ -23,7 +23,7 @@ const { createClaudeVideoScoutIpc } = require('./claude-video-scout-ipc');
 const { generateRunId, createRunIdRegistry } = require('./video-scout-run-id');
 // Untrusted IPC `task` names flow into a filesystem path and a git branch name; validate them here
 // (the enforcement boundary) before any fs/git/spawn call. See app/task-name.js / finding #4.
-const { validateTask, validateDisplayName, validateTaskText } = require('./task-name');
+const { validateTask, validateDisplayName, validateTaskText, hasControlOrBidi } = require('./task-name');
 // S73: where a new agent's worktree goes (outside the workspace, never temp) and main's record of it.
 const agentStorage = require('./agent-storage');
 const agentRecordsMod = require('./agent-records');
@@ -1297,12 +1297,27 @@ handleTrustedIpc('pick-folder', async () => {
 // Immediate sub-folders of `root` that are real repositories: their `.git` is a FOLDER. A linked
 // worktree (an agent's `<repo>-<task>` sibling) has a `.git` FILE, so it is not listed as a repo and
 // leaves the repo rail (S73) without being moved; it still shows as a worktree of its repository.
+// A gitfile repository (a submodule checkout, or one made with --separate-git-dir) also has a `.git`
+// FILE and is excluded the same way. A folder with no `.git` is simply not a repo; any other stat
+// error (EACCES, EPERM, ...) skips the folder and says so once in Logs.
 // Throws when `root` can't be read; callers decide what an unreadable root means.
+const repoStatSkipsSaid = new Set();
 function listRealRepos(root) {
   return fs.readdirSync(root, { withFileTypes: true })
     .filter((d) => {
       if (!d.isDirectory()) return false;
-      try { return fs.statSync(path.join(root, d.name, '.git')).isDirectory(); } catch { return false; }
+      try { return fs.statSync(path.join(root, d.name, '.git')).isDirectory(); }
+      catch (error) {
+        const code = (error && error.code) || 'error';
+        if (code !== 'ENOENT') {
+          const key = `${path.join(root, d.name)}|${code}`;
+          if (!repoStatSkipsSaid.has(key)) {
+            repoStatSkipsSaid.add(key);
+            tlog(`list-repos: skipped folder ${d.name} (its .git could not be read: ${code})`, 'error');
+          }
+        }
+        return false;
+      }
     })
     .map((d) => path.join(root, d.name));
 }
@@ -1316,12 +1331,22 @@ handleTrustedIpc('list-repos', async () => {
 });
 
 // S73: a renderer-supplied repo is used only if it is one of the real repositories list-repos shows.
-// Returns that repo's path as main listed it, or null.
+// Returns { ok: true, repo } with that repo's path as main listed it, or { ok: false, code, error }:
+// settings unreadable, the projects folder unreadable (with the error code), or not a repository in
+// the projects folder; each is a different problem for Blue to fix, so each says which.
+const NOT_A_KNOWN_REPO = 'the repository is not one of the repositories in your projects folder.';
 function knownRepo(repo) {
-  if (typeof repo !== 'string' || !repo || repo.includes('\0') || !path.isAbsolute(repo)) return null;
+  if (typeof repo !== 'string' || !repo || repo.includes('\0') || !path.isAbsolute(repo)) {
+    return { ok: false, code: 'unknown-repo', error: NOT_A_KNOWN_REPO };
+  }
+  let settings;
+  try { settings = loadSettings(); }
+  catch (e) { return { ok: false, code: 'settings-unreadable', error: `settings could not be read (${(e && e.message) || 'error'})` }; }
   let repos;
-  try { repos = listRealRepos(loadSettings().projectsRoot); } catch { return null; }
-  return repos.find((r) => sameResumeFolder(r, repo)) || null;
+  try { repos = listRealRepos(settings.projectsRoot); }
+  catch (e) { return { ok: false, code: 'projects-folder-unreadable', error: `the projects folder could not be read (${(e && e.code) || 'error'}).` }; }
+  const found = repos.find((r) => sameResumeFolder(r, repo));
+  return found ? { ok: true, repo: found } : { ok: false, code: 'unknown-repo', error: NOT_A_KNOWN_REPO };
 }
 
 // S73 agent records (app/agent-records.js), joined to `git worktree list` by folder. A store that
@@ -1336,11 +1361,13 @@ let agentRecordsRefusal = '';
 function agentRecordsByFolder() {
   const byFolder = new Map();
   let res;
-  try { res = agentRecords().list(); } catch { res = { ok: false, reason: 'agent-records-read-failed' }; }
+  try { res = agentRecords().list(); }
+  catch (e) { res = { ok: false, reason: `agent-records-list-threw: ${String((e && e.message) || e).slice(0, 200)}` }; }
   if (!res.ok) {
-    if (agentRecordsRefusal !== res.reason) {
-      agentRecordsRefusal = res.reason;
-      reportIpcRefusal('agent records', `${res.reason}; agent names and stored badges are not shown (the file is kept as it is)`);
+    const reason = res.code ? `${res.reason} (${res.code})` : res.reason;
+    if (agentRecordsRefusal !== reason) {
+      agentRecordsRefusal = reason;
+      reportIpcRefusal('agent records', `${reason}; agent names and stored badges are not shown (the file is kept as it is)`);
     }
     return byFolder;
   }
@@ -1393,41 +1420,71 @@ handleTrustedIpc('list-worktrees', async (repo) => {
 // branch; nothing is marked finished or ready for review from it). A failure is cached for the same
 // time, so it is not retried (or logged) on every refresh.
 const AGENT_PR_TTL_MS = 5 * 60 * 1000;
-const AGENT_PR_LIMIT = 200;
+// The newest 1000 PRs (this repository is past #400); at that limit one line says older merged work
+// is not marked Finished. 16 MiB holds 1000 entries with titles at GitHub's 256-character maximum
+// many times over.
+const AGENT_PR_LIMIT = 1000;
+const AGENT_PR_MAX_BUFFER = 16 * 1024 * 1024;
 const agentPrCache = new Map(); // folderKey(repo) -> { at, promise }
-function validPrEntry(p) {
-  return !!p && typeof p === 'object' && Number.isInteger(p.number) && p.number > 0
-    && typeof p.title === 'string' && p.title.length <= 1024
-    && ['OPEN', 'CLOSED', 'MERGED'].includes(p.state) && typeof p.isDraft === 'boolean'
-    && typeof p.headRefName === 'string' && p.headRefName.length > 0 && p.headRefName.length <= 255
-    && typeof p.headRefOid === 'string' && /^[0-9a-f]{40}$/.test(p.headRefOid);
+const AGENT_PR_FIELDS = 'number,title,state,isDraft,headRefName,headRefOid,isCrossRepository';
+// The first field of a gh entry that is not as expected, or null when the entry is well formed.
+function prEntryProblem(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return 'entry';
+  if (!Number.isInteger(p.number) || p.number <= 0) return 'number';
+  if (typeof p.title !== 'string' || p.title.length > 1024) return 'title';
+  if (!['OPEN', 'CLOSED', 'MERGED'].includes(p.state)) return 'state';
+  if (typeof p.isDraft !== 'boolean') return 'isDraft';
+  if (typeof p.headRefName !== 'string' || p.headRefName.length === 0 || p.headRefName.length > 255) return 'headRefName';
+  if (typeof p.headRefOid !== 'string' || !/^[0-9a-f]{40}$/.test(p.headRefOid)) return 'headRefOid';
+  if (typeof p.isCrossRepository !== 'boolean') return 'isCrossRepository';
+  return null;
 }
 async function fetchAgentPrs(repo) {
   let out;
   try {
     out = await runHelper('gh', ['pr', 'list', '--state', 'all', '--limit', String(AGENT_PR_LIMIT),
-      '--json', 'number,title,state,isDraft,headRefName,headRefOid'],
-    { cwd: repo, windowsHide: true, timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
+      '--json', AGENT_PR_FIELDS],
+    { cwd: repo, windowsHide: true, timeout: 30000, maxBuffer: AGENT_PR_MAX_BUFFER });
   } catch (error) {
-    tlog(`agent-prs: GitHub PR data unavailable for ${path.basename(repo)} (${helperError(error)}${helperDetail(error)}); the agent list shows branches and marks nothing finished or ready for review`);
+    tlog(`agent-prs: GitHub PR data unavailable for ${path.basename(repo)} (${helperError(error)}${helperDetail(error)}); the agent list shows branches and marks nothing finished or ready for review`, 'error');
     return { ok: false, error: 'gh-failed' };
   }
-  let list;
-  try { list = JSON.parse(out); } catch { list = null; }
-  if (!Array.isArray(list) || list.length > AGENT_PR_LIMIT || !list.every(validPrEntry)) {
-    tlog(`agent-prs: GitHub PR data for ${path.basename(repo)} was refused (unexpected shape); the agent list works without it`);
+  const refuseShape = (what) => {
+    tlog(`agent-prs: GitHub PR data for ${path.basename(repo)} was refused (${what}); the agent list works without it`, 'error');
     return { ok: false, error: 'gh-invalid-output' };
+  };
+  let list;
+  try { list = JSON.parse(out); } catch { return refuseShape('the output is not JSON'); }
+  if (!Array.isArray(list)) return refuseShape('the output is not a list');
+  if (list.length > AGENT_PR_LIMIT) return refuseShape(`more than ${AGENT_PR_LIMIT} entries`);
+  for (let i = 0; i < list.length; i++) {
+    const problem = prEntryProblem(list[i]);
+    if (problem) return refuseShape(`entry ${i}: field ${problem} is not as expected`);
   }
-  const prs = list.map((p) => ({ number: p.number, title: p.title, state: p.state, isDraft: p.isDraft, headRefName: p.headRefName, headRefOid: p.headRefOid }));
+  if (list.length === AGENT_PR_LIMIT) {
+    tlog(`agent-prs: only the newest ${AGENT_PR_LIMIT} PRs of ${path.basename(repo)} were read; older merged work is not marked Finished`, 'error');
+  }
+  // A PR from a fork is never used: its branch name is the fork owner's choice and must not label or
+  // move one of Blue's rows. A title with control or direction characters is kept without its title,
+  // so one hostile title can't take down all PR data.
+  let hiddenTitles = 0;
+  const prs = list.filter((p) => !p.isCrossRepository).map((p) => {
+    const bad = hasControlOrBidi(p.title);
+    if (bad) hiddenTitles += 1;
+    return { number: p.number, title: bad ? null : p.title, state: p.state, isDraft: p.isDraft, headRefName: p.headRefName, headRefOid: p.headRefOid };
+  });
+  if (hiddenTitles) {
+    tlog(`agent-prs: ${hiddenTitles} PR title(s) of ${path.basename(repo)} hold control or text-direction characters and are not shown`, 'error');
+  }
   return { ok: true, prs, fetchedAt: new Date().toISOString() };
 }
 handleTrustedIpc('agent-prs', async (repo) => {
   const known = knownRepo(repo);
-  if (!known) return { ok: false, error: reportIpcRefusal('agent-prs', 'unknown-repo') };
-  const key = folderKey(known);
+  if (!known.ok) return { ok: false, error: reportIpcRefusal('agent-prs', `${known.code}: ${known.error}`) };
+  const key = folderKey(known.repo);
   const hit = agentPrCache.get(key);
   if (hit && Date.now() - hit.at < AGENT_PR_TTL_MS) return hit.promise;
-  const entry = { at: Date.now(), promise: fetchAgentPrs(known) };
+  const entry = { at: Date.now(), promise: fetchAgentPrs(known.repo) };
   agentPrCache.set(key, entry);
   return entry.promise;
 });
@@ -1478,8 +1535,9 @@ handleTrustedIpc('new-agent', async (request) => {
   const id = agentStorage.makeAgentId();
   const taskCheck = validateTask(id);
   if (!taskCheck.ok || !agentStorage.isAgentId(id)) return refuseNewAgent(`internal error: generated id refused (${taskCheck.error || 'bad id'}).`);
-  const knownRepoPath = knownRepo(repo);
-  if (!knownRepoPath) return refuseNewAgent('the repository is not one of the repositories in your projects folder.');
+  const known = knownRepo(repo);
+  if (!known.ok) return refuseNewAgent(known.error);
+  const knownRepoPath = known.repo;
   let settings;
   try { settings = loadSettings(); } catch (e) { return refuseNewAgent((e && e.message) || 'settings unreadable.'); }
   const rootRes = agentStorage.resolveWorktreeRoot({
@@ -1515,10 +1573,16 @@ handleTrustedIpc('new-agent', async (request) => {
   // The worktree exists: a record that can't be written costs the name and badge, not the agent.
   const made = agentRecordsMod.makeRecord({ id, repo: knownRepoPath, worktree: wt, name, taskText, provider, createdAt: new Date().toISOString() });
   let saved;
-  try { saved = made.ok ? agentRecords().add(made.record) : made; } catch { saved = { ok: false, reason: 'agent-records-write-failed' }; }
-  if (!saved.ok) reportIpcRefusal('new-agent record', `${saved.reason}; the agent was created but its name and badge are not stored`);
+  try { saved = made.ok ? agentRecords().add(made.record) : made; }
+  catch (e) { saved = { ok: false, reason: `agent-records-add-threw: ${String((e && e.message) || e).slice(0, 200)}` }; }
+  let warning;
+  if (!saved.ok) {
+    const reason = saved.code ? `${saved.reason} (${saved.code})` : saved.reason;
+    warning = `The agent was created, but its record could not be saved (${reason}), so its name and badge are not shown.`;
+    reportIpcRefusal('new-agent record', `${reason}; the agent was created but its name and badge are not stored`);
+  }
   tlog('new-agent: END ok');
-  return { ok: true, worktree: wt, branch, id };
+  return warning ? { ok: true, worktree: wt, branch, id, warning } : { ok: true, worktree: wt, branch, id };
 });
 
 // Tear down an agent's worktree (branch is preserved by the script).

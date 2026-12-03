@@ -52,9 +52,9 @@ Describe 'new-agent worktree creation' {
         Test-Path -LiteralPath "$repo-fixture" -PathType Container | Should Be $true
     }
 
-    It 'creates the worktree at -WorktreePath outside the repository folder (S73)' {
+    It 'creates the worktree at -WorktreePath outside the repository folder, in a path with spaces (S73)' {
         $ErrorActionPreference = 'Continue'
-        $target = Join-Path $TestDrive ('store\' + [guid]::NewGuid().ToString('N') + '\abcdefgh')
+        $target = Join-Path $TestDrive ('store dir with spaces\' + [guid]::NewGuid().ToString('N') + '\abcdefgh')
         Push-Location -LiteralPath $repo
         try {
             $output = & $powerShell -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Task abcdefgh -WorktreePath $target 2>&1

@@ -55,7 +55,7 @@ Describe 'PowerShell agent worktree commands' {
     }
 
     It 'creates the worktree in the folder -WorktreePath names (S73)' {
-        $custom = Join-Path $TestDrive 'mako-worktrees\repo-key\abcdefgh'
+        $custom = Join-Path $TestDrive 'mako worktrees\repo-key\abcdefgh'
         & $newAgent -Task 'sample-task' -WorktreePath $custom 6>$null
         ($fixture.Calls -join ', ') | Should Be "rev-parse|--show-toplevel, branch|--list|agent/sample-task, worktree|add|-b|agent/sample-task|${custom}|main"
     }

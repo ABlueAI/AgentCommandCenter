@@ -28,7 +28,7 @@ $branch       = "agent/$Task"
 $worktreePath = if ($WorktreePath) { $WorktreePath } else { Join-Path (Split-Path $repoRoot -Parent) "$repoName-$Task" }
 
 # Idempotent: if the worktree folder is already there, reuse it (the app just reopens a terminal).
-if (Test-Path $worktreePath) {
+if (Test-Path -LiteralPath $worktreePath) {
     Write-Host "Worktree already exists, reusing: $worktreePath"
     exit 0
 }

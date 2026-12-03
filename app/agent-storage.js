@@ -24,7 +24,7 @@ const ID_RE = /^[a-z][a-z2-7]{7}$/;
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
 const NON_WINDOWS_DIR = 'agent-worktrees-non-windows';
-const REPO_NAME_MAX = 40;
+const REPO_NAME_MAX = 16; // short, to leave room under Windows' 260-character path limit; the hash keeps it unique
 const REPO_HASH_LEN = 8;
 
 const REASON = Object.freeze({
@@ -89,7 +89,7 @@ function isSameOrInside(child, parent, p) {
   return !!rel && !rel.startsWith('..') && !p.isAbsolute(rel);
 }
 
-/** "<folder name, safe chars, max 40>-<8 hex of sha256(full path, case-folded on Windows)>". */
+/** "<folder name, safe chars, max 16>-<8 hex of sha256(full path, case-folded on Windows)>". */
 function repoKey(repoPath, deps) {
   const d = deps || {};
   const p = d.path || nodePath;
