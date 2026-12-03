@@ -2,16 +2,16 @@
 // Tests for scripts/vault-memory.js and scripts/lib/vault-memory-core.js (S48, docs/VAULT-MEMORY.md).
 // Every vault is a temporary Git clone of a temporary bare repository standing in for Blue's
 // private vault repository, so commit, pull and push run for real. GitHub is a fake fetch: no
-// network, no token. Run: node scripts/vault-memory.test.js (Pester runs it through
-// scripts/vault-memory-node.Tests.ps1).
+// network, no token. Run: node app/vault-memory.test.js. It lives in app/ so the App tests job
+// (npm test, app/run-tests.js) runs it; the Pester job is already near its 30-minute limit.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const core = require('./lib/vault-memory-core');
-const vm = require('./vault-memory');
+const core = require('../scripts/lib/vault-memory-core');
+const vm = require('../scripts/vault-memory');
 
 let passed = 0;
 let failed = 0;
