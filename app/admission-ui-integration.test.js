@@ -424,9 +424,13 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
     let stateReads = 0;
     let paneId = null;
     const starts = [];
+    let reserved = 0;
     const document = await bootRenderer({
       cc: {
-        ptyStart: ({ id }) => new Promise((resolve, reject) => starts.push({ id, resolve, reject })),
+        // Main issues each pane ID before the pane is built (PR #325's ptyReserve), then starts it.
+        ptyReserve: async () => ({ ok: true, id: 'pty' + (++reserved) }),
+        ptyStart: (id) => new Promise((resolve, reject) => starts.push({ id, resolve, reject })),
+        ptyResize() {}, ptyKill() {}, ptyRelease() {},
       },
       admission: {
         enabled: true,
@@ -444,17 +448,19 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
     assert(host.textContent.includes('pane: unbound'), 'the mounted bar initially shows no binding');
 
     shell.onclick();
+    await settle();
     eq(starts.length, 1, 'the shell click requests one PTY start');
     await settle();
     eq(stateReads, 1, 'the pending start has not refreshed admission state');
     paneId = starts[0].id;
-    starts[0].resolve({ ok: true });
+    starts[0].resolve({ ok: true, id: paneId });
     await settle();
     eq(stateReads, 2, 'a successful pane start refreshes admission state once');
     assert(host.textContent.includes(`pane: ${paneId}`), 'the admission bar renders the new binding');
 
     const readsAfterSuccess = stateReads;
     shell.onclick();
+    await settle();
     eq(starts.length, 2, 'the second click requests one PTY start');
     starts[1].resolve({ ok: false, error: 'fixture-refusal' });
     await settle();
@@ -462,6 +468,7 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
     assert(logs.textContent.includes(`start FAILED for ${starts[1].id}: fixture-refusal`), 'the refusal is visible in Logs');
 
     shell.onclick();
+    await settle();
     eq(starts.length, 3, 'the third click requests one PTY start');
     starts[2].reject(new Error('fixture IPC rejection'));
     await settle();
@@ -471,7 +478,10 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
   {
     let starts = 0;
     const document = await bootRenderer({
-      cc: { ptyStart: async () => { starts += 1; return { ok: true }; } },
+      cc: {
+        ptyReserve: async () => ({ ok: true, id: 'pty1' }), ptyResize() {}, ptyKill() {}, ptyRelease() {},
+        ptyStart: async (id) => { starts += 1; return { ok: true, id }; },
+      },
     });
     document.getElementById('newTermShell').onclick();
     await settle();
@@ -486,9 +496,24 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
     const openEnd = appJs.indexOf('// ---- Dockview layout engine scripts', openStart);
     assert(openStart >= 0 && openEnd > openStart, 'the real openInAppTerminal production function is pinned');
     const productionOpen = appJs.slice(openStart, openEnd);
-    const rejectAt = productionOpen.indexOf("() => onStartFailed('ipc-rejected')");
-    assert(rejectAt >= 0 && productionOpen.indexOf('return startResult;', rejectAt) > rejectAt,
-      'callers can observe main\'s start result');
+    const ptyStartAt = productionOpen.indexOf('const startResult = cc.ptyStart(');
+    const settlementAt = productionOpen.indexOf('Promise.resolve(startResult).then(');
+    const successGate = "if (res?.ok !== true || res.id !== id) { onStartFailed('unexpected-response', true); return; }";
+    const successGateAt = productionOpen.indexOf(successGate, settlementAt);
+    const refreshLine = 'if (admissionView) await admissionView.refresh();';
+    const refreshAt = productionOpen.indexOf(refreshLine, settlementAt);
+    const rejectAt = productionOpen.indexOf("() => onStartFailed('ipc-rejected', true)", settlementAt);
+    assert(ptyStartAt >= 0, 'the proof starts at the real cc.ptyStart call');
+    assert(settlementAt > ptyStartAt, 'settlement remains downstream of the real ptyStart promise');
+    assert(successGateAt > settlementAt, 'a refused start returns through the existing failure cleanup');
+    assert(refreshAt > successGateAt, 'the admission refresh is reachable only after the success gate');
+    assert(rejectAt > refreshAt, 'an IPC rejection still takes the failure handler instead of refreshing');
+    eq((productionOpen.match(/admissionView\.refresh\(\)/g) || []).length, 1,
+      'openInAppTerminal has exactly one post-start admission refresh');
+    eq((productionOpen.match(/cc\.ptyStart\(/g) || []).length, 1,
+      'the production launch transaction still issues exactly one ptyStart');
+    assert(productionOpen.includes('if (admissionView) await admissionView.refresh();'),
+      'no admission bridge means ordinary launches make no refresh IPC call');
   }
 
   section('(12c) the toolbar refreshes after natural exit and explicit pane close');
@@ -498,6 +523,12 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
     const rendererExit = appJs.match(/^  cc\.onPtyExit\([\s\S]*?^  \}\);/m)[0];
     const mainExit = mainJs.match(/^  p\.onExit\(\(\) => \{[\s\S]*?^  \}\);/m)[0];
     const mainClose = mainJs.match(/^ipcMain\.on\('pty-kill',[\s\S]*?^\}\);/m)[0];
+    const mainRetire = mainJs.match(/^function retirePtyPane\([\s\S]*?^\}/m)[0];
+    const STOP_REASON = require('./session-memory').STOP_REASON;
+    // #331: a reload or a renderer crash keeps the PTYs, so neither closes a run.
+    assert(!/retireRendererPanes/.test(mainJs)
+      && (mainJs.match(/retirePtyPane\(/g) || []).length === 2,
+    'only an explicit pane close retires a pane: the window handlers never do');
     for (const pathName of ['natural exit', 'explicit close']) {
       const s = makeStack();
       s.budget.claimPane('pty1');
@@ -518,13 +549,18 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
         ...extra,
       });
       if (pathName === 'natural exit') {
-        runMain(mainExit, { p: { onExit: (cb) => cb() }, claudeSessionId: null });
+        // PR #325: the exit handler acts only for the process main still owns under this pane id.
+        const p = { onExit: (cb) => cb() };
+        s.panes.set('pty1', p);
+        runMain(mainExit, { p, claudeSessionId: null });
       } else {
         terms.delete('pty1');
-        runMain(mainClose, {
+        // PR #325 moved the close work into retirePtyPane, which pty-kill calls for a started pane.
+        runMain(`${mainRetire}\n${mainClose}`, {
           ipcMain: { on: (_channel, cb) => cb(null, 'pty1') }, processTree: { killTree() {} },
-          videoScoutRunIds: { remove() {} }, stopPaneSession() {}, sessionMemoryMod: { STOP_REASON: {} },
-          ipcSenderRefusal: () => false,
+          videoScoutRunIds: { remove() {} }, stopPaneSession() {}, sessionMemoryMod: { STOP_REASON },
+          ipcSenderRefusal: () => false, refusePty() { throw new Error('the close was refused'); },
+          startedPaneIds: new Set(['pty1']), pendingPaneIds: new Set(),
         });
       }
       await settle();
