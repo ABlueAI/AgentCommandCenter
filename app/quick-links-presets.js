@@ -79,7 +79,8 @@ function verifyProfile(root) {
   }
   try {
     const directory = relative === '1' ? path.join(root, profilePath) : profilePath;
-    if (fs.statSync(directory).isDirectory()) return { ok: true };
+    if (!fs.statSync(directory).isDirectory()) return refuse('firefox-profile-unreadable');
+    return { ok: true };
   } catch (error) {
     if (error.code !== 'ENOENT') return refuse('firefox-profile-unreadable');
   }
@@ -94,6 +95,8 @@ function createQuickLinksPresets({
 
   function list() {
     const loaded = loadPresets(file);
+    // The optional configuration is empty until the user creates it.
+    if (loaded.reason === 'presets-file-missing') return { ok: true, presets: [] };
     if (!loaded.ok) return loaded;
     return { ok: true, presets: Array.from(loaded.presets.values(), ({ id, label }) => ({ id, label })) };
   }
@@ -118,7 +121,11 @@ function createQuickLinksPresets({
         child.once('error', reject);
         child.once('spawn', () => { child.unref(); resolve(); });
       });
-    } catch { return refuse('firefox-launch-failed'); }
+    } catch (error) {
+      if (['ENOENT', 'ENOTDIR'].includes(error?.code)) return refuse('firefox-not-found');
+      if (['EACCES', 'EPERM'].includes(error?.code)) return refuse('firefox-executable-unreadable');
+      return refuse('firefox-launch-failed');
+    }
     return { ok: true };
   }
 
