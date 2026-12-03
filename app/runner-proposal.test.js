@@ -456,12 +456,17 @@ assert(runnerFlat.includes('**The all-day runner stays off.**') && runnerFlat.in
     'Mako main applies the night cron on the commander\'s first day; no agent changes a routine itself');
 
   const pauseAt = sweeper.indexOf('### Pause for a night');
-  const pause = pauseAt < 0 ? '' : sweeper.slice(pauseAt, sweeper.indexOf('\n## ', pauseAt)).replace(/\s+/g, ' ');
+  const pauseEnd = pauseAt < 0 ? -1 : sweeper.indexOf('\n## ', pauseAt);
+  const pause = pauseAt < 0 || pauseEnd < 0 ? '' : sweeper.slice(pauseAt, pauseEnd).replace(/\s+/g, ' ');
   assert(pause.includes('Tell Mako main "pause tonight".') && pause.includes('It pauses both routines, the "Mako PR sweeper" and the "Mako all-day runner"')
     && pause.includes('pause both routines on claude.ai/code/routines, and tell the commander "stop"')
     && pause.includes('**To resume:** tell Mako main "resume"') && pause.includes('un-pause both yourself'),
     'docs/SWEEPER.md "Pause for a night" gives both ways to pause and to resume');
-  assert(pause.includes('may wait for the next 01:37 full sweep'), 'the pause section says what a pause can delay');
+  assert(pause.includes('may wait for the next 01:37 full sweep') && pause.includes('it can end "Sweeper: nothing to do" without having seen those merges')
+    && !pause.includes('tell Mako main when you say "resume"'), 'the pause section says plainly what a pause can delay, with no remedy that does nothing');
+  assert(sweeperFlat.includes('"NOT READY: sweeper schedule not applied (<what it read>)"') && pause.includes('"NOT READY: <routine> pause not applied (<what it read>)"')
+    && pause.includes('"NOT READY: <routine> resume not applied (<what it read>)"') && runnerFlat.includes('"NOT READY: runner switch-on not applied (<what it read>)"'),
+    'a routine change whose read-back differs reaches Blue as NOT READY');
 
   assert(runnerFlat.includes('stays off until the commander runs on H1') && runnerFlat.includes('D-098')
     && runnerFlat.includes('No agent turns it on by itself.') && runnerFlat.includes('docs/SWEEPER.md "Pause for a night"'),

@@ -28,7 +28,8 @@ rules win over everything below:
    the H1 is needed for that to be useful."): Blue's main chat (Mako main) switches it back on, on
    its schedule below, on the day Blue tells it the commander runs on H1 (BLUE-CHECKLIST.md step
    80), the same day it applies the PR sweeper's night schedule (docs/SWEEPER.md "Schedule"), and
-   reads it back. Until then the commander's ticks start nothing (docs/COMMANDER.md). No agent
+   reads it back; if it is still off, it tells Blue at once with "NOT READY: runner switch-on not
+   applied (<what it read>)". Until then the commander's ticks start nothing (docs/COMMANDER.md). No agent
    turns it on by itself. The schedule and prompts below describe it for when it is on again.
 2. **Waves of fix and review sessions.** When Blue's main chat (or, once S67 runs, the commander)
    starts cloud sessions to fix or review PRs, one session handles 5 to 7 PRs (all of them when
