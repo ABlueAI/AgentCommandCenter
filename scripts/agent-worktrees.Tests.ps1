@@ -11,6 +11,8 @@ Describe 'PowerShell agent worktree commands' {
             Branch = $null
             WorktreeExit = 0
             BranchExit = 0
+            Status = @()
+            Unpushed = '0'
             Calls = New-Object 'System.Collections.Generic.List[string]'
         }
         $worktree = Join-Path $TestDrive "$repoName-sample-task"
@@ -27,6 +29,8 @@ Describe 'PowerShell agent worktree commands' {
                 'worktree|list' { return 'fixture worktree listing' }
                 'worktree|add|*' { $global:LASTEXITCODE = $fixture.WorktreeExit }
                 'worktree|remove|*' { $global:LASTEXITCODE = $fixture.WorktreeExit }
+                '-C|*|status|--porcelain=v1|--untracked-files=all' { return $fixture.Status }
+                '-C|*|rev-list|--count|HEAD|--not|--remotes' { return $fixture.Unpushed }
                 default { throw "Unexpected git call: $command" }
             }
         }
@@ -66,10 +70,40 @@ Describe 'PowerShell agent worktree commands' {
         ($fixture.Calls -join ', ') | Should Be 'rev-parse|--show-toplevel'
     }
 
-    It 'removes the worktree without force by default and leaves its branch alone' {
+    It 'checks the worktree, then removes it without force and leaves its branch alone' {
         [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
         & $removeAgent -Task 'sample-task' 6>$null
-        ($fixture.Calls -join ', ') | Should Be "rev-parse|--show-toplevel, worktree|remove|${worktree}"
+        ($fixture.Calls -join ', ') | Should Be ("rev-parse|--show-toplevel, " +
+            "-C|${worktree}|status|--porcelain=v1|--untracked-files=all, " +
+            "-C|${worktree}|rev-list|--count|HEAD|--not|--remotes, worktree|remove|${worktree}")
+    }
+
+    It 'remove-agent has no force switch' {
+        (Get-Command $removeAgent).Parameters.ContainsKey('Force') | Should Be $false
+        (Get-Content -Raw $removeAgent) | Should Not Match '--force'
+    }
+
+    It 'remove-agent refuses a worktree with uncommitted files and never calls worktree remove' {
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.Status = @(' M app.js', '?? notes.txt')
+        & $removeAgent -Task 'sample-task' 2>$null 6>$null
+        $LASTEXITCODE | Should Be 3
+        ($fixture.Calls -join ', ') | Should Not Match 'worktree\|remove'
+    }
+
+    It 'remove-agent refuses a worktree with unpushed commits and never calls worktree remove' {
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.Unpushed = '2'
+        & $removeAgent -Task 'sample-task' 2>$null 6>$null
+        $LASTEXITCODE | Should Be 3
+        ($fixture.Calls -join ', ') | Should Not Match 'worktree\|remove'
+    }
+
+    It 'remove-agent refuses, removing nothing, when the unpushed count cannot be read' {
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.Unpushed = 'not a number'
+        { & $removeAgent -Task 'sample-task' 6>$null } | Should Throw 'nothing was removed'
+        ($fixture.Calls -join ', ') | Should Not Match 'worktree\|remove'
     }
 
     It 'refuses to call Git worktree remove when its target is missing' {
@@ -94,5 +128,83 @@ Describe 'PowerShell agent worktree commands' {
         [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
         $fixture.WorktreeExit = 42
         { & $removeAgent -Task 'sample-task' 6>$null } | Should Throw 'Could not remove the worktree'
+    }
+}
+
+# Real Git, real worktrees: the script is run the way app/main.js runs it (a child PowerShell with
+# -File), so its exit code and its stderr reason are what the app sees.
+Describe 'remove-agent.ps1 against real Git worktrees' {
+    BeforeEach {
+        $gitExe = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+        $psExe = (Get-Process -Id $PID).Path
+        function Invoke-TestGit {
+            $previous = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            $out = & $gitExe -c user.name=mako-test -c user.email=mako-test@invalid -c init.defaultBranch=main @args 2>&1
+            $code = $LASTEXITCODE
+            $ErrorActionPreference = $previous
+            if ($code -ne 0) { throw "git $($args -join ' ') failed: $($out | Out-String)" }
+            return $out
+        }
+        function Invoke-Remove {
+            Push-Location $repo
+            try {
+                $previous = $ErrorActionPreference
+                $ErrorActionPreference = 'Continue'
+                $out = & $psExe -NoProfile -ExecutionPolicy Bypass -File $removeAgent -Task 'sample-task' -GitExe $gitExe 2>&1
+                $code = $LASTEXITCODE
+                $ErrorActionPreference = $previous
+            } finally { Pop-Location }
+            return @{ Exit = $code; Text = (($out | ForEach-Object { [string]$_ }) -join ' ') }
+        }
+
+        $name = 'real-repo-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+        $origin = Join-Path $TestDrive "$name-origin.git"
+        $repo = Join-Path $TestDrive $name
+        Invoke-TestGit init --bare $origin | Out-Null
+        Invoke-TestGit init $repo | Out-Null
+        # The worktree path is built the way remove-agent.ps1 builds it, from Git's own view of the
+        # repository root, so a short (8.3) temp path on a Windows runner cannot make them differ.
+        $top = (Invoke-TestGit -C $repo rev-parse --show-toplevel | Out-String).Trim()
+        $worktree = Join-Path (Split-Path $top -Parent) "$name-sample-task"
+        Set-Content -LiteralPath (Join-Path $repo 'README.md') -Value 'fixture'
+        Invoke-TestGit -C $repo add README.md | Out-Null
+        Invoke-TestGit -C $repo commit -m 'first' | Out-Null
+        Invoke-TestGit -C $repo remote add origin $origin | Out-Null
+        Invoke-TestGit -C $repo push -u origin main | Out-Null
+        Invoke-TestGit -C $repo worktree add -b agent/sample-task $worktree main | Out-Null
+    }
+
+    It 'removes a clean worktree with every commit on a remote branch, and keeps its branch' {
+        $r = Invoke-Remove
+        $r.Exit | Should Be 0
+        Test-Path -LiteralPath $worktree | Should Be $false
+        (Invoke-TestGit -C $repo branch --list agent/sample-task | Out-String).Trim() | Should Be 'agent/sample-task'
+    }
+
+    It 'refuses a worktree with an uncommitted change and an untracked file, and removes nothing' {
+        Set-Content -LiteralPath (Join-Path $worktree 'README.md') -Value 'edited'
+        Set-Content -LiteralPath (Join-Path $worktree 'notes.txt') -Value 'new'
+        $r = Invoke-Remove
+        $r.Exit | Should Be 3
+        $r.Text | Should Match 'Not removed: removing it would lose 2 uncommitted or untracked files and 0 commits not on any remote branch'
+        Test-Path -LiteralPath (Join-Path $worktree 'notes.txt') | Should Be $true
+        (Get-Content -Raw -LiteralPath (Join-Path $worktree 'README.md')).Trim() | Should Be 'edited'
+    }
+
+    It 'refuses a worktree with a commit on no remote branch, then removes it once the branch is pushed' {
+        Set-Content -LiteralPath (Join-Path $worktree 'work.txt') -Value 'work'
+        Invoke-TestGit -C $worktree add work.txt | Out-Null
+        Invoke-TestGit -C $worktree commit -m 'agent work' | Out-Null
+        $r = Invoke-Remove
+        $r.Exit | Should Be 3
+        $r.Text | Should Match 'Not removed: removing it would lose 0 uncommitted or untracked files and 1 commit not on any remote branch'
+        Test-Path -LiteralPath (Join-Path $worktree 'work.txt') | Should Be $true
+
+        Invoke-TestGit -C $worktree push origin agent/sample-task | Out-Null
+        $r = Invoke-Remove
+        $r.Exit | Should Be 0
+        Test-Path -LiteralPath $worktree | Should Be $false
+        (Invoke-TestGit -C $repo branch --list agent/sample-task | Out-String).Trim() | Should Be 'agent/sample-task'
     }
 }

@@ -1,15 +1,21 @@
 <#
 .SYNOPSIS
-  Remove an agent's worktree once its work is merged.
+  Remove an agent's worktree once its work is committed and pushed.
 .DESCRIPTION
-  Removes the sibling folder ..\<repo>-<task>. The branch agent/<task> is left intact
-  so you don't lose unmerged work by accident; delete it manually when you're sure.
+  Removes the sibling folder ..\<repo>-<task>, but only when removing it loses nothing:
+    - no uncommitted changes and no untracked files in the worktree, and
+    - no commit in the worktree that is not on a remote branch.
+  If either check finds work, or a check cannot run, nothing is removed: the script writes one
+  plain-words reason to stderr, naming the counts, and exits with code 3 (a check that cannot run
+  throws, exit code 1). There is no force option: Git's own `worktree remove` runs without its
+  force flag, so Git refuses too if the worktree changed after the checks.
+  The branch agent/<task> is never deleted; delete it yourself with `git branch -d` when you are
+  sure it is merged.
 .EXAMPLE
   .\remove-agent.ps1 -Task search-bar
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Task,
-    [switch]$Force,
     [string]$GitExe = "git"
 )
 $ErrorActionPreference = "Stop"
@@ -22,9 +28,31 @@ $worktreePath = Join-Path (Split-Path $repoRoot -Parent) "$repoName-$Task"
 
 if (-not (Test-Path $worktreePath)) { throw "No worktree found at: $worktreePath" }
 
-if ($Force) { & $GitExe worktree remove --force $worktreePath }
-else        { & $GitExe worktree remove $worktreePath }
+# Uncommitted changes and untracked files (ignored files are not counted, as in Git's own check).
+$statusLines = @(& $GitExe -C $worktreePath status --porcelain=v1 --untracked-files=all)
+if ($LASTEXITCODE -ne 0) { throw "Could not check the worktree for uncommitted files, so nothing was removed: $worktreePath" }
+$dirtyCount = @($statusLines | Where-Object { $_ -ne '' }).Count
 
+# Commits reachable from the worktree's HEAD that no remote-tracking branch contains. This reads the
+# remote branches as last fetched: a stale fetch can only over-count, which refuses, never under-count.
+$unpushedText = (& $GitExe -C $worktreePath rev-list --count HEAD --not --remotes)
+if ($LASTEXITCODE -ne 0) { throw "Could not check the worktree for unpushed commits, so nothing was removed: $worktreePath" }
+$unpushedCount = 0
+if (-not [int]::TryParse(([string]$unpushedText).Trim(), [ref]$unpushedCount)) {
+    throw "Could not read the unpushed commit count, so nothing was removed: $worktreePath"
+}
+
+if ($dirtyCount -gt 0 -or $unpushedCount -gt 0) {
+    $files   = if ($dirtyCount -eq 1) { '1 uncommitted or untracked file' } else { "$dirtyCount uncommitted or untracked files" }
+    $commits = if ($unpushedCount -eq 1) { '1 commit not on any remote branch' } else { "$unpushedCount commits not on any remote branch" }
+    # One line; the path goes last so a length limit downstream can only cut the path.
+    [Console]::Error.WriteLine(
+        "Not removed: removing it would lose $files and $commits. " +
+        "Commit and push that work, then remove it again. Worktree: $worktreePath")
+    exit 3
+}
+
+& $GitExe worktree remove $worktreePath
 if ($LASTEXITCODE -ne 0) { throw "Could not remove the worktree." }
 
 Write-Host "Removed worktree: $worktreePath" -ForegroundColor Green
