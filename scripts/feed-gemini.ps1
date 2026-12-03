@@ -353,11 +353,8 @@ if ($VideoScout) {
             # money discovering that. Escaped at the same PS 5.1 -> node boundary as every other
             # value-bearing argument (a run directory can contain spaces).
             $sdkArgs += @('--diagnostic-dir', (ConvertTo-NodeCliArg -Arg $sdkRun.RunDir))
-            # V5b1 bounded streaming capture: every stdout line still streams live to the pane (the
-            # trailing `$line` re-emits it), while the bounded collector retains at most the report
-            # limit -- NOT the whole stream (the old Tee-Object -Variable accumulated it all). The one
-            # machine-readable "[video-scout usage]" line is captured separately (bounded: one line),
-            # so usage parsing no longer needs the complete provider stream.
+            # Stream the entire SDK output to the pane. Reserve the bounded report collector
+            # for analysis and capture the usage and quality lines separately for the manifest.
             $reportCollector = New-BoundedReportCollector
             $usageLine = $null
             # V4Q: the ONE machine-readable quality-gate line, captured bounded (one line) exactly
@@ -373,9 +370,11 @@ if ($VideoScout) {
                 [Console]::OutputEncoding = New-NativeOutputEncoding
                 & node $sdkScript @sdkArgs | ForEach-Object {
                     $line = [string]$_
-                    Add-BoundedReportLine -Collector $reportCollector -Line $line
-                    if ($line -match '\[video-scout usage\]') { $usageLine = $line }
-                    if ($line -match '\[video-scout quality\]') { $qualityLine = $line }
+                    if ($line -match '^\[video-scout usage\]') { $usageLine = $line }
+                    elseif ($line -match '^\[video-scout quality\]') { $qualityLine = $line }
+                    elseif ($line -notmatch '^\[video-scout sdk\]') {
+                        Add-BoundedReportLine -Collector $reportCollector -Line $line
+                    }
                     $line
                 }
                 $sdkExit = $LASTEXITCODE
@@ -444,7 +443,8 @@ if ($VideoScout) {
                 if ([string]::IsNullOrWhiteSpace($report.Text)) {
                     # Clean exit but no meaningful output is NOT a successful analysis artifact.
                     Complete-VideoScoutRunManifest -RunDir $sdkRun.RunDir -Manifest $sdkManifest -Outcome 'error' `
-                        -Reason 'The provider exited cleanly but produced no analysis output; no report was persisted.'
+                        -Reason 'The provider exited cleanly but produced no analysis output; no report was persisted.' `
+                        -Usage (ConvertFrom-VideoScoutUsageLine -Lines $usageLine)
                 }
                 else {
                     if ($report.Truncated) {
@@ -455,12 +455,11 @@ if ($VideoScout) {
                         -Usage (ConvertFrom-VideoScoutUsageLine -Lines $usageLine) -ReportFile $reportName
                 }
             }
+            if ($sdkManifest.outcome -eq 'error') { throw $sdkManifest.reason }
             return
         }
         catch {
-            # Terminal-truth backstop: classify our own guard refusals as 'refused', anything else
-            # as 'error', then rethrow the ORIGINAL failure. If the outcome is already terminal the
-            # in-flight exception IS a manifest-write failure -- let it propagate untouched.
+            # Finalize failures that have no outcome yet, then propagate the original error.
             if ($null -eq $sdkManifest.outcome) {
                 Complete-VideoScoutRunManifest -RunDir $sdkRun.RunDir -Manifest $sdkManifest `
                     -Outcome (Resolve-ManifestFailureClass -Message $_.Exception.Message) `
@@ -535,7 +534,7 @@ try {
         # this filter runs the duration is known and this clause can only ever RE-REJECT -- a source that
         # changed between probe and download (TOCTOU, expected and fine). It must NEVER permit what the
         # probe would refuse; if the two ever diverge, tighten HERE, never loosen the probe to match.
-        '--match-filter', "duration < $($guardResult.Limit) & !is_live"
+        '--match-filter', "duration <= $($guardResult.Limit) & !is_live"
     )
 
     # yt-dlp receives argv under a fresh per-run working directory with no provider credentials.
@@ -665,7 +664,7 @@ try {
         # must record the truth: this run terminated without its analysis -- an error, not success.
         Complete-VideoScoutRunManifest -RunDir $runDir -Manifest $cliManifest -Outcome 'error' `
             -Reason 'Gemini CLI not found: the downloaded file was saved but never analyzed.' -VideoTitle $videoTitle
-        return
+        throw $cliManifest.reason
     }
 
     # The isolated Gemini profile below can't reach a cached Google sign-in, and the tracked settings
@@ -740,6 +739,7 @@ try {
         if ([string]::IsNullOrWhiteSpace($report.Text)) {
             Complete-VideoScoutRunManifest -RunDir $runDir -Manifest $cliManifest -Outcome 'error' `
                 -Reason 'The Gemini CLI exited cleanly but produced no analysis output; no report was persisted.' -VideoTitle $videoTitle
+            throw $cliManifest.reason
         }
         else {
             if ($report.Truncated) {
@@ -766,9 +766,7 @@ try {
     }
 }
 catch {
-    # Same terminal-truth backstop as the SDK route: record refused/error, then rethrow the
-    # ORIGINAL failure unchanged. If the outcome is already terminal, the in-flight exception is a
-    # manifest-write failure from Complete-VideoScoutRunManifest itself -- propagate it untouched.
+    # As on the SDK route, finalize failures that have no outcome yet and propagate the original error.
     if ($null -eq $cliManifest.outcome) {
         Complete-VideoScoutRunManifest -RunDir $runDir -Manifest $cliManifest `
             -Outcome (Resolve-ManifestFailureClass -Message $_.Exception.Message) `
