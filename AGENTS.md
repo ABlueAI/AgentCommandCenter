@@ -39,7 +39,9 @@ judgment only where it leaves room, and record each such assumption in the PR.
    `chatgpt-codex-connector[bot]` on the PR, or a comment by that bot, edited by no one else, on the
    latest head saying it found no major issues; a comment by any other account never counts).
    Codex's own inline findings are fixed, or answered with evidence if wrong, never parked as low
-   ("How work flows" steps 3 and 5).
+   ("How work flows" steps 3 and 5). One exception (D-091, Blue, 2026-11-27): while Codex's
+   code-review quota is exhausted, as "How work flows" step 3 ("Codex's quota") defines it, Claude's
+   pass alone is enough; Codex's pass is required again once its quota returns.
 
 ## The shared brain: read first, update always
 
@@ -52,7 +54,24 @@ Every session, any agent, starts by reading these on `main`:
 
 Anything Blue must do goes into `BLUE-CHECKLIST.md` in order, with when, how long and how you will
 verify it, never only in a chat message or a PR. Tick a box only after verifying it, with the date
-and how you checked. Every PR leaves `STATUS.md` to the PR sweeper's status PR, the only PR that
+and how you checked.
+
+**PC checks** (D-095; Blue, 2026-12-01: "lets focus on the ones that are most important. make it a
+rule and lets cut the slop"). A PR adds a check for Blue to run on his PC to `BLUE-CHECKLIST.md`
+only when both hold:
+
+1. a failure would be hard to undo, or the check covers a security, credential or merge guard; and
+2. no automatic test can cover it, the Windows CI smoke test (S72) included.
+
+Anything else that would show up in Blue's normal use of Mako and can be fixed afterwards gets no
+PC check: the builder covers it with an automatic test where it can, and otherwise names it in the
+TLDR's "not covered" test line. A PR that does add a PC check says in its TLDR which part of
+condition 1 it meets and why no test can cover it. Set-up steps Blue must do (sign-ins, settings,
+installs) are not checks and are unaffected. The PC checks Blue cut on 2026-12-01 are closed in
+`BLUE-CHECKLIST.md` as "Cut by Blue, 2026-12-01 (D-095)": they were never run, so they are neither
+passed nor open, and no agent asks him for them again.
+
+Every PR leaves `STATUS.md` to the PR sweeper's status PR, the only PR that
 edits it (docs/SWEEPER.md, Job D; Blue, 2026-11-23); a session that finds a merge more than a day
 old missing from both `STATUS.md` and every open "Sweeper status" PR adds "NOT READY: PR sweeper not running" to its session-end message. Once session S04's all-day
 runner is merged and applied to the scheduled task (recorded as the ticked BLUE-CHECKLIST.md step
@@ -109,7 +128,8 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      step, the China-origin check included ("Engineering rules"), and the review says what it found.
      A Dependabot PR is `NOT READY` until that review is posted, CI is green, every high and
      medium finding is answered and it has Codex's pass ("Hard rules" item 9); if Codex doesn't
-     review it, it is `NOT READY: no Codex pass` and Blue decides. No agent pushes to a
+     review it, it is `NOT READY: no Codex pass` and Blue decides (while Codex's quota is
+     exhausted, Claude's review alone is enough: "Codex's quota" below). No agent pushes to a
      Dependabot branch or changes its draft state: a finding that needs a change goes in a comment
      and becomes an issue, and Blue decides whether to merge or close the PR. The runner never
      builds on one; the routine that does PR upkeep (docs/RUNNER.md) reviews it. In the merge-order
@@ -158,8 +178,30 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      that way; if Codex still doesn't review, the builder goes on with Claude's review alone, without
      asking Blue: the PR is marked ready once step 5's other conditions hold, its line stays
      `NOT READY: no Codex pass (<reason>)` (hard rule 9), and a 🔴 line in its TLDR says so, so Blue
-     decides at the merge (builder's reading of D-090; docs/DECISIONS.md, 2026-11-25). Never re-trigger it with a
+     decides at the merge (builder's reading of D-090; docs/DECISIONS.md, 2026-11-25), unless
+     Codex's quota is exhausted (next bullet). Never re-trigger it with a
      comment that writes Codex's handle.
+   - **Codex's quota** (D-091; Blue, 2026-11-27: "yes continue to ready to merge with claude
+     review alone"). Codex's code-review quota counts as exhausted for a PR only when
+     `chatgpt-codex-connector[bot]` answered that PR's latest review trigger (its latest head
+     pushed, or its latest mark-ready; a later commit that only merges `main` with no change beyond
+     resolving a conflict doesn't count as a new trigger) with its usage-limit notice ("You have reached your Codex
+     usage limits for code reviews", as on #286, #287, #302 and #315), that notice is edited by no
+     one else (check its edit history; if you can't, it doesn't count), and since that notice the
+     bot has posted no review, no comment with findings or a pass, and no 👍 (+1) reaction, on any
+     PR in this repository (check the bot's issue comments, PR reviews and reactions). If the bot
+     posted nothing at all on the PR, D-091 doesn't apply: the Codex-pass gap above does. While
+     D-091 applies, a PR is `READY TO MERGE` on Claude's pass alone: CI green on the latest head,
+     the Opus review loop done with no high or medium finding open, author and latest pusher not
+     `ABlueAI`, the merge-order check clean, and every other step 5 condition met. Its TLDR carries
+     a 🟡 line "Claude's review alone (D-091: Codex's review quota exhausted, <link to that PR's
+     notice and its time>)", and nobody writes "waiting for Codex's pass" or `NOT READY: no Codex
+     pass` for it. Codex's inline findings already posted are still fixed or answered. The quota
+     has returned once that bot posts any review, pass, finding or 👍 reaction after its newest
+     notice; from then on Codex's pass is required again, also on a PR marked ready under D-091
+     and not yet merged: a Claude session re-triggers Codex's review on it through draft and ready
+     as above, once per head, and its line becomes `NOT READY: no Codex pass` until Codex passes
+     (🤖 Claude decided: "required again" read as covering every unmerged PR).
 4. The builder fixes CI failures and review findings itself. After 3 failed fix rounds on the same
    CI problem, it writes its diagnosis and options in the PR, takes the best option and goes on,
    recorded as a `🤖 Claude decided:` line in the TLDR (D-090); it stops for Blue only when that
@@ -188,7 +230,8 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
    - Every session-end message and phone notification about a PR starts with `READY TO MERGE` (CI
      green, independent review done and every high and medium finding fixed or answered, low ones
      listed as follow-ups, Codex's pass on the latest head with its findings fixed or answered
-     (step 3), PR marked ready) or `NOT READY: <reason>`. A summary covering
+     (step 3; not needed while Codex's quota is exhausted, D-091), PR marked ready) or
+     `NOT READY: <reason>`. A summary covering
      several PRs starts each PR's line that way; a session-end message or phone notification about no
      PR (such as the runner's gate notice) starts with `NOT READY: <reason>`, except the PR sweeper's idle line "Sweeper: nothing to do" (docs/SWEEPER.md). Blue merges only on `READY TO MERGE`; a reason that
      needs his answer says so. A PR with the `waits-for-merge` label is `NOT READY: waits for #X`.
@@ -301,7 +344,12 @@ any order.
   below), and the merge-order line orders the two. No builder changes another builder's PR (a
   Claude session's draft and ready changes on a Codex PR, below, excepted), and a ready PR never
   gets a push only to make room for another. The PR sweeper's Jobs A and B (docs/SWEEPER.md) may
-  also change another builder's PR.
+  also change another builder's PR, and so may its Job E (Blue, 2026-12-02: "Yes, name it"): on a
+  `claude/` or `codex/` PR whose building session has ended, it does the remaining builder steps
+  (review runs, fix pushes, re-triggering Codex's review, marking ready), within the guards
+  docs/SWEEPER.md gives it (it skips a PR pushed to or commented on in the last 20 minutes or under
+  a live runner lock, takes at most 2 PRs per fire, never touches a Dependabot PR or the status PR,
+  and gives no fix push to a PR that changes the rule files docs/SWEEPER.md lists).
 - **Codex PRs** (`codex/` branches) follow the same rule. A Claude session (the PR sweeper, a
   scheduled Claude routine described in docs/SWEEPER.md; the runner; or the
   session that reviewed the PR) changes the draft state of a Codex PR from a branch in this
@@ -334,9 +382,10 @@ any order.
 - The `waits-for-merge` label is created by the first builder that needs it, if missing.
 - **The sweeper.** After every merge to `main` (once its push trigger is set up, BLUE-CHECKLIST.md
   step 70), and hourly, the PR sweeper (docs/SWEEPER.md) merges
-  `main` into each conflicting `claude/` PR and Codex docs-only record PR (docs/SWEEPER.md defines
-  it; Codex's other PRs keep the rule above) and clears every `waits-for-merge` wait whose blocker is merged or closed, so
-  builders don't need Blue to say "clear the wait on #N".
+  `main` into each conflicting `claude/` and `codex/` PR (Codex's, by D-092, Blue, 2026-11-27, as
+  docs/SWEEPER.md says) and clears every `waits-for-merge` wait whose blocker is merged or closed, so
+  builders don't need Blue to say "clear the wait on #N". Its Job E also moves a PR whose building
+  session has ended through its remaining builder steps to ready ("Who waits" above).
 
 ### Never
 
@@ -554,7 +603,8 @@ account stays clear of GitHub's abuse detection.
 - **Blue**: sets goals, approves plan changes, merges. Owns credentials and repository settings.
   He merges in one sitting each evening, about 10 minutes, after the 8:03 PM digest, and does PC
   checks on Tuesday and Friday evenings until H1 automates them (Blue, 2026-11-16), so anything an
-  agent needs him to check on a PC goes in BLUE-CHECKLIST.md for the next of those evenings.
+  agent needs him to check on a PC goes in BLUE-CHECKLIST.md for the next of those evenings, and
+  only if "PC checks" under "The shared brain" allows it (D-095).
 - **The commander and the watcher** (Blue, 2026-11-24; docs/DECISIONS.md, D-084): "Mako command",
   a local Claude chat on Blue's always-on H1 PC (plan row S67, which Blue sets up there,
   BLUE-CHECKLIST.md step 80), runs the build. On a 30-minute heartbeat it starts and resumes cloud
@@ -593,15 +643,18 @@ account stays clear of GitHub's abuse detection.
   `.github/`, the checks that CI runs every suite, and docs/DECISIONS.md entries on the rules; it
   never loosens a test that reads them; the full list is docs/CODEX-BUILDER-LANE.md item 1), which stay Claude's (Blue, docs/DECISIONS.md 2026-11-25, "Codex's lane, reworded";
   docs/CODEX-BUILDER-LANE.md item 1), and planning partner. Works in its own `codex/` branch,
-  never Claude's, and fixes its own PRs; Claude never pushes to a `codex/` branch unless Blue asks.
-  He has asked it for Claude cloud sessions to push review fixes and `main` merges to Codex's
-  docs-only record PRs (as docs/SWEEPER.md defines them), one fixer per PR at a time, and for the
-  PR sweeper (docs/DECISIONS.md, 2026-11-23; docs/SWEEPER.md), and for the reviewing Claude
-  session to fix security findings on Codex's PRs itself, a CRITICAL one included (builder's
-  reading of D-090), and, by D-090 as the builder reads it, to
-  merge `main` or make the fix on a Codex PR whose fix request got no push within a day, when its
-  own prompt allows pushing there
-  (docs/CODEX-BUILDER-LANE.md item 6).
+  never Claude's, and keeps building new tasks. Claude fixes every Codex PR's review findings
+  (Claude's, Codex's own and failing checks) and merge conflicts itself on its `codex/` branch,
+  one fixer per branch at a time, each fix push followed by the usual Opus delta run (Blue,
+  2026-11-27, D-092: "Yes, Claude fixes all"; docs/CODEX-BUILDER-LANE.md item 6). Blue no longer
+  pastes fix requests into the Codex app or comments "Claude fixes #N". A Codex PR that changes
+  anything under `.claude/`, `.github/` or `agent-roles/`, or AGENTS.md, CLAUDE.md,
+  docs/SWEEPER.md, docs/RUNNER.md or docs/CODEX-BUILDER-LANE.md, goes to Blue instead of getting a
+  fix push or a `main` merge (docs/CODEX-BUILDER-LANE.md item 6). The fixer is the PR
+  sweeper (docs/SWEEPER.md) or a Claude cloud session; Claude otherwise never pushes to a `codex/`
+  branch. This replaces the narrower asks before it (docs-only record PRs, 2026-11-23; security
+  findings, a CRITICAL one included, and a fix request with no push within a day, D-090), which
+  D-092 covers.
   If Blue drops it, Claude takes its rows after a plan change, and "Hard rules" item 9 would need
   changing too.
 - Plans and reviews happen in the repo (PRs, issues, these files), never by copying text between apps.

@@ -72,6 +72,9 @@ function Invoke-SdkRouteWithStub {
     function global:node        {
         Set-Content -LiteralPath $global:E2EMarkerPath -Value 'reached'   # tripwire
         if ($global:E2ENodeSucceeds) {
+            # An analysis line too: the usage line alone is not a report (it is kept out of the
+            # saved text), so a run that printed only usage ends as an error.
+            '[00:00:00-00:00:07] stub analysis line'
             '[video-scout usage] prompt=100 (video=80 audio=10 text=10) output=50 total=150 model=stub mediaRes=MEDIUM'
             $global:LASTEXITCODE = 0
         }
@@ -417,6 +420,8 @@ function Invoke-SdkSliceRun {
         }
         # A nonzero run emits NO usage line -- exactly like the real SDK refusing or failing.
         if ($global:E2ENodeExit -eq 0) {
+            # An analysis line too: the usage line alone is not a report (see the stub above).
+            '[00:00:00-00:00:07] stub analysis line'
             '[video-scout usage] prompt=100 (video=80 audio=10 text=10) output=50 total=150 model=stub mediaRes=MEDIUM'
         }
         $global:LASTEXITCODE = $global:E2ENodeExit
@@ -625,8 +630,9 @@ Describe 'V4R feed-gemini: a nonzero SDK exit is recorded truthfully, never blam
     $r = Invoke-SdkSliceRun -SliceRangesJson $V4Good -NodeExit 1
     $m = Get-E2ERunManifest -OutDir $r.OutDir
 
-    It 'reaches node (the run was accepted; the failure is downstream of every guard)' {
-        $r.Threw | Should Be $false
+    It 'reaches node, then fails the script with the recorded reason (a caller sees a nonzero exit)' {
+        $r.Threw | Should Be $true
+        $r.Message | Should Match 'gemini-video-sdk\.js exited with code 1'
         $r.NodeReached | Should Be $true
     }
     It 'records outcome=error' {

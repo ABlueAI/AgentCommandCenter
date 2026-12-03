@@ -29,6 +29,11 @@ function createLauncherAuthorizer(deps) {
   if (typeof realpath !== 'function') throw new Error('launcher-authz: realpath must be a function.');
   if (typeof isDirectory !== 'function') throw new Error('launcher-authz: isDirectory must be a function.');
   if (typeof listAuthorizedDirs !== 'function') throw new Error('launcher-authz: listAuthorizedDirs must be a function.');
+  // cacheMs (optional, default 0 = no cache): pane start-up uses a short cache so each launch does not
+  // run `git worktree list` for every repo on Electron's main thread (PR #325 review run 1).
+  const cacheMs = deps && Number.isInteger(deps.cacheMs) && deps.cacheMs > 0 ? deps.cacheMs : 0;
+  const now = deps && typeof deps.now === 'function' ? deps.now : Date.now;
+  let cached = null; // { at, list } of the last enumeration, only when cacheMs > 0
 
   // Windows path identity is case-insensitive; POSIX is case-sensitive. Fold the same way the fence
   // gate in main.js folds, so both layers agree on when two paths are "the same directory".
@@ -55,16 +60,28 @@ function createLauncherAuthorizer(deps) {
     try { dir = !!isDirectory(cand.real); } catch { dir = false; }
     if (!dir) return { ok: false, reason: 'not-a-directory' };
 
+    // Optional short cache (cacheMs): only a MATCH in a list enumerated within cacheMs is served from
+    // it. A miss always enumerates afresh, so a worktree created a moment ago is never refused.
+    if (cacheMs > 0 && cached && now() - cached.at < cacheMs && listHas(cached.list, cand)) {
+      return { ok: true, dir: cand.real };
+    }
+
     let authorized;
     try { authorized = listAuthorizedDirs(); } catch { return { ok: false, reason: 'enumeration-failed' }; }
     if (!Array.isArray(authorized)) return { ok: false, reason: 'enumeration-failed' };
+    if (cacheMs > 0) cached = { at: now(), list: authorized.slice() };
 
-    for (const a of authorized) {
+    if (listHas(authorized, cand)) return { ok: true, dir: cand.real };
+    return { ok: false, reason: 'not-authorized' };
+  }
+
+  function listHas(list, cand) {
+    for (const a of list) {
       if (typeof a !== 'string' || a.length === 0) continue;
       const ra = resolveReal(a);
-      if (ra && ra.folded === cand.folded) return { ok: true, dir: cand.real };
+      if (ra && ra.folded === cand.folded) return true;
     }
-    return { ok: false, reason: 'not-authorized' };
+    return false;
   }
 
   return { authorize };

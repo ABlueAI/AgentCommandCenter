@@ -45,16 +45,18 @@ crash leaves the old file or the new one, never half of either.
 `parseGitMergeLog(repo, text)` reads the output of
 
 ```text
-git log --first-parent --merges --format=%H%x09%cI%x09%s%x09%b%x1e origin/main
+git log -z --first-parent --merges --format=%H%x00%cI%x00%s%x00%b origin/main
 ```
 
-(`GIT_LOG_FORMAT` in the module) from a local clone and keeps the commits GitHub writes as "Merge
+(`GIT_LOG_FORMAT` in the module; the caller must pass `-z`, which ends each record with NUL) from a local clone and keeps the commits GitHub writes as "Merge
 pull request #N from owner/branch". GitHub puts the PR title on the first line of the merge commit's
 body when its merge message includes it, so such a merge gets its title and, from a `Sxx:` title, its
 plan session. This repository's merge commits carry no body (checked 2026-11-25 on #225 and #282), so
 here the session comes from a branch named like `claude/s62-…`, and the rest go under `other` until a
 caller supplies their titles (for example from GitHub, which S18 would wire). Other merges (a local
-`main` merge, for instance) are skipped and counted; an entry in another format is refused. Squash
+`main` merge, for instance) are skipped and counted, each with its subject, commit and index; output in another format (the
+earlier tab-separated one, or a log read without `-z`) refuses the whole log with the index of the
+record that broke it. Squash
 and rebase merges have no merge commit and aren't seen; this repository uses merge commits. No GitHub token or network call is needed. Running git, and when to do it, is left to the
 caller: the brain tab's history (S18) wires it.
 

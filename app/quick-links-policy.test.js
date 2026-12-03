@@ -75,10 +75,23 @@ refused('https://fixture.example/line\nbreak', REASON.URL_CONTROL_CHARACTER, 're
 refused('https://fixture.example/line\rbreak', REASON.URL_CONTROL_CHARACTER, 'rejects literal CR control');
 refused('https://fixture.example/%0d%0aInjected', REASON.URL_ENCODED_CONTROL, 'rejects encoded CRLF ambiguity');
 refused('https://fixture.example/%7f', REASON.URL_ENCODED_CONTROL, 'rejects encoded DEL');
-refused('https://fixture.example/%8f', REASON.URL_ENCODED_CONTROL, 'rejects encoded C1 control');
+refused('https://fixture.example/%8f', REASON.URL_ENCODED_CONTROL, 'rejects a standalone encoded C1 byte');
+refused('https://fixture.example/%C2%9F', REASON.URL_ENCODED_CONTROL, 'rejects a UTF-8 encoded C1 control');
+refused('https://fixture.example/%E2%80%AE', REASON.URL_BIDI_CHARACTER, 'rejects a UTF-8 encoded bidi override');
+refused('https://fixture.example/%C3', REASON.URL_INVALID_PERCENT_ENCODING, 'rejects truncated percent-encoded UTF-8');
+assert(validateUrl('https://fixture.example/%E2%80%93?q=%F0%9F%98%80').ok,
+  'accepts UTF-8 continuation bytes in an en dash and emoji');
 refused('https://fixture.example/%GG', REASON.URL_INVALID_PERCENT_ENCODING, 'rejects malformed percent escape');
 refused('https://fixture.example/%', REASON.URL_INVALID_PERCENT_ENCODING, 'rejects truncated percent escape');
 refused('https://fixture.example/\u202eevil', REASON.URL_BIDI_CHARACTER, 'rejects bidi override');
+// Issue #340: every Unicode Bidi_Control character, the implicit marks included.
+for (const [ch, name] of [['\u200e', 'LEFT-TO-RIGHT MARK'], ['\u200f', 'RIGHT-TO-LEFT MARK'], ['\u061c', 'ARABIC LETTER MARK'],
+  ['\u202a', 'LEFT-TO-RIGHT EMBEDDING'], ['\u2066', 'LEFT-TO-RIGHT ISOLATE'], ['\u2069', 'POP DIRECTIONAL ISOLATE']]) {
+  refused(`https://fixture.example/${ch}path`, REASON.URL_BIDI_CHARACTER, `rejects ${name} in a URL`);
+  eq(validateConfigObject(config([entry('ql-a', `Label${ch}x`)])).reason, REASON.LABEL_BIDI_CHARACTER, `rejects ${name} in a label, with its own reason`);
+}
+assert(validateUrl('https://fixture.example/العربية').ok, 'accepts right-to-left letters that are not bidi controls');
+assert(validateConfigObject(config([entry('ql-a', 'موقع Docs')])).ok, 'accepts a right-to-left label without bidi controls');
 
 process.stdout.write('\nbounded URL/config input\n');
 refused('https://fixture.example/' + 'x'.repeat(MAX_URL_LENGTH), REASON.URL_TOO_LONG, 'rejects URL over length bound');
@@ -127,6 +140,27 @@ eq(buildDefaultConfig({ starboardUrl: 'https://fixture.example' }).reason, REASO
   'missing second approved URL cannot build defaults');
 assert(!DEFAULT_LABELS.some((label) => /CRM|Hexona|GoHighLevel/.test(label)),
   'default labels contain no forbidden historical/vendor name');
+
+{
+  const { serializeConfig } = require('./quick-links-policy');
+  eq(validateConfigObject([]).reason, REASON.CONFIG_NOT_OBJECT, 'a config array is refused');
+  eq(validateEntry(null).reason, REASON.ENTRY_NOT_OBJECT, 'a null entry is refused');
+  eq(serializeConfig(config([null])).reason, REASON.ENTRY_NOT_OBJECT, 'serialization propagates entry validation failure');
+  assert(validateConfigObject(Object.assign(Object.create(null), config())).ok,
+    'closed-schema records with a null prototype are accepted');
+}
+
+{
+  const { serializeConfig } = require('./quick-links-policy');
+  const expanded = (n) => config(Array.from({ length: 4 }, (_, i) =>
+    entry(`ql-${i}`, 'Fixture', 'https://fixture.example/' + 'é'.repeat(n))));
+  eq(validateConfigObject(expanded(1500)).reason, REASON.CONFIG_TOO_LARGE,
+    'canonical URL expansion is bounded even when the raw config fits');
+  const nearLimit = expanded(1350);
+  assert(validateConfigObject(nearLimit).ok, 'compact normalized config can fit just under the byte cap');
+  eq(serializeConfig(nearLimit).reason, REASON.CONFIG_TOO_LARGE,
+    'the pretty-printed file must also fit the byte cap');
+}
 
 process.stdout.write(`\nquick-links-policy: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

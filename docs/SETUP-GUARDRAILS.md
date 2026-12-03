@@ -80,7 +80,9 @@ The merge audit workflow opens a `security-alert` issue if anything reaches main
 ## Part C: restrict who can merge (issue #85)
 
 The Claude Code deny rules and shell hook block the merge calls they match in sessions that load
-them. Claude Code 2.1.295 or later also blocks a shell call if the hook cannot run. GitHub controls
+them. Because this repository's `.claude/settings.json` sets `onFailure: "block"` on the hook
+(Blue, 2026-12-03: "yes block"), Claude Code also blocks a shell call when the hook cannot run;
+without that setting it would let the call go ahead. Checklist step 95 checks this on Blue's PC. GitHub controls
 merge permission for every client. Approval and status checks alone do not identify who may merge
 an approved PR.
 

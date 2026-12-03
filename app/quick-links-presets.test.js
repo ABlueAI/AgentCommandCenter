@@ -34,7 +34,9 @@ function fixture(options = {}) {
   const configFile = path.join(root, 'quick-links-presets.json');
   const calls = [];
   const api = createQuickLinksPresets({
-    settingsDir: root, appData: root, isWin: options.isWin !== false, env: { ProgramFiles: root },
+    settingsDir: root, appData: root, isWin: options.isWin !== false,
+    resolveFirefox: () => fs.statSync(exe, { throwIfNoEntry: false })?.isFile()
+      ? { ok: true, exe } : { ok: false, reason: 'firefox-not-found' },
     spawnFirefox(...request) {
       calls.push(request);
       const child = new EventEmitter();
@@ -158,6 +160,19 @@ async function main() {
     fs.writeFileSync(crlf.profilesFile, '[General]\r\nStartWithLastProfile=1\r\n\r\n[Profile0]\r\nName=Mako\r\nIsRelative=1\r\nPath=Profiles/test\r\n');
     same(await crlf.api.open('preset-one'), { ok: true }, 'a CRLF profiles.ini passes');
     same(crlf.calls.length, 1, 'the CRLF case spawns once');
+  }
+
+  {
+    const f = fixture();
+    writeConfig(f);
+    const profile = path.join(f.firefoxDir, 'Profiles', 'test');
+    fs.writeFileSync(f.profilesFile, `[Profile0]\nName=Mako\nIsRelative=0\nPath=${profile}\n`);
+    same(await f.api.open('preset-one'), { ok: true }, 'an existing absolute profile is accepted');
+    fs.rmSync(f.profilesFile);
+    fs.mkdirSync(f.profilesFile);
+    same(await f.api.open('preset-one'), { ok: false, reason: 'firefox-profiles-unreadable' },
+      'an unreadable profiles file is distinguished from an absent profile');
+    same(f.calls.length, 1, 'the failed profile read did not launch Firefox');
   }
 
   process.stdout.write('\nmissing profile or executable\n');

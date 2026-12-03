@@ -10,7 +10,7 @@
     - node.ps1  : one smart stub. When invoked for gemini-video-sdk.js it plays the SDK route; when
                   invoked for the bundle gemini.js it plays the CLI-direct route. Output/exit are
                   controlled by VS_STUB_* env vars.
-    - gemini.ps1: the CLI FALLBACK shim (used when no bundle gemini.js sits beside it).
+    - gemini.ps1: the CLI fallback executable (used when no bundle gemini.js sits beside it).
     - yt-dlp.ps1: writes a fake .srt into the run dir (CLI route); can also drop a blocking
                   analysis-output.txt DIRECTORY to force a report-persistence failure.
     - the duration probe's Start-Job/Receive-Job layer is shadowed with globals feeding a
@@ -20,6 +20,7 @@
 #>
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $feedGemini = Join-Path $here 'feed-gemini.ps1'
+. (Join-Path $here 'test-fixtures\video-scout-native-stub.ps1')
 $YT = 'https://youtu.be/aqz-KE-bpKQ'
 
 # --- stub roots -------------------------------------------------------------------------------------
@@ -38,11 +39,14 @@ $mode = $env:VS_STUB_MODE
 $code = if ($env:VS_STUB_EXIT) { [int]$env:VS_STUB_EXIT } else { 0 }
 if ($first -match 'gemini-video-sdk\.js') {
     if ($mode -eq 'retry') { [Console]::Error.WriteLine('[video-scout sdk] HTTP 503 - attempt 1/3; retrying in 1.0s') }
-    if ($mode -ne 'empty') {
+    Write-Output '[video-scout sdk] analyzing fixture'
+    if ($mode -eq 'retry') { Write-Output '[video-scout sdk] recovered on attempt 2/3' }
+    if ($mode -notin @('empty', 'quality')) {
         Write-Output 'SDK-ANALYSIS-MARKER: TLDR is the first line and most valuable.'
         Write-Output 'A second line of SDK analysis.'
-        Write-Output '[video-scout usage] prompt=10 (video=5 audio=2 text=3) output=7 total=17 model=gemini-2.5-flash-lite mediaRes=MEDIUM'
     }
+    Write-Output '[video-scout usage] prompt=10 (video=5 audio=2 text=3) output=7 total=17 model=gemini-2.5-flash-lite mediaRes=MEDIUM'
+    if ($mode -eq 'quality') { Write-Output '[video-scout quality] rejected code=diagnostic-write-failed' }
     exit $code
 }
 elseif ($first -match 'gemini\.js') {
@@ -59,8 +63,23 @@ exit 0
 # persistence failure.
 @'
 $template = $null
-for ($i = 0; $i -lt $args.Count; $i++) { if ($args[$i] -eq '-o') { $template = $args[$i + 1] } }
+$filter = $null
+for ($i = 0; $i -lt $args.Count; $i++) {
+    if ($args[$i] -eq '-o') { $template = $args[$i + 1] }
+    if ($args[$i] -eq '--match-filter') { $filter = $args[$i + 1] }
+}
 if (-not $template) { throw 'yt-dlp stub: no -o template argument found' }
+if ($env:VS_DOWNLOAD_DURATION) {
+    if ($filter -notmatch '^duration (<=?) (\d+) & !is_live$') {
+        throw 'yt-dlp stub: unexpected duration/live filter'
+    }
+    $seconds = [int]$env:VS_DOWNLOAD_DURATION
+    $limit = [int]$Matches[2]
+    if ($seconds -gt $limit -or ($seconds -eq $limit -and $Matches[1] -eq '<')) {
+        Write-Output "[download] Fixture does not pass filter ($filter), skipping"
+        exit 0
+    }
+}
 $runDir = Split-Path -Parent $template
 Set-Content -LiteralPath (Join-Path $runDir 'Fake_Test_Video.en.srt') -Value "1`r`n00:00:01,000 --> 00:00:03,500`r`nHello.`r`n" -Encoding ASCII
 if ($env:VS_STUB_BLOCK_REPORT -eq '1') {
@@ -68,8 +87,9 @@ if ($env:VS_STUB_BLOCK_REPORT -eq '1') {
 }
 "[yt-dlp-stub] wrote srt into $runDir"
 '@ | Set-Content -LiteralPath (Join-Path $commonBin 'yt-dlp.ps1') -Encoding ASCII
+Install-VideoScoutNativeStub (Join-Path $commonBin 'yt-dlp.ps1')
 
-# gemini.ps1: the CLI FALLBACK shim.
+# gemini.ps1: the CLI fallback executable.
 $geminiShim = @'
 $mode = $env:VS_STUB_MODE
 $code = if ($env:VS_STUB_EXIT) { [int]$env:VS_STUB_EXIT } else { 0 }
@@ -81,9 +101,13 @@ exit $code
 '@
 $geminiShim | Set-Content -LiteralPath (Join-Path $directBin 'gemini.ps1') -Encoding ASCII
 $geminiShim | Set-Content -LiteralPath (Join-Path $fallbackBin 'gemini.ps1') -Encoding ASCII
+Install-VideoScoutNativeStub (Join-Path $fallbackBin 'gemini.ps1')
 # A real (non-empty) bundle gemini.js beside the DIRECT shim so feed-gemini takes the node path.
 '// stub bundle gemini.js (never executed directly; node.ps1 stub intercepts)' |
     Set-Content -LiteralPath (Join-Path $directBin 'node_modules\@google\gemini-cli\bundle\gemini.js') -Encoding ASCII
+Install-VideoScoutNativeStub (Join-Path $directBin 'gemini.ps1')
+Copy-Item (Join-Path $commonBin 'node.ps1') $directBin
+Install-VideoScoutNativeStub (Join-Path $directBin 'node.ps1')
 
 # --- run helpers ------------------------------------------------------------------------------------
 function New-RunId {
@@ -100,6 +124,7 @@ function Invoke-Feed {
         [string]$StubMode = 'success',
         [int]$StubExit = 0,
         [string]$ProbeLine = '100|NA',
+        [int]$DownloadDuration,
         [switch]$BlockReport
     )
     $outDir = Join-Path $stubRoot ('out-' + [Guid]::NewGuid().ToString('N'))
@@ -111,19 +136,25 @@ function Invoke-Feed {
     function global:Stop-Job    { }
     function global:Remove-Job  { }
     $savedPath = $env:PATH
+    # The CLI route refuses to launch Gemini without a key; a fixture value stands in for it.
+    $savedKey = $env:GEMINI_API_KEY
+    $env:GEMINI_API_KEY = 'fixture-gemini-key'
     $env:VS_PROBE_LINE = $ProbeLine
     $env:VS_STUB_MODE = $StubMode
     $env:VS_STUB_EXIT = "$StubExit"
+    if ($DownloadDuration) { $env:VS_DOWNLOAD_DURATION = "$DownloadDuration" }
     if ($BlockReport) { $env:VS_STUB_BLOCK_REPORT = '1' } else { Remove-Item Env:\VS_STUB_BLOCK_REPORT -ErrorAction SilentlyContinue }
     $env:PATH = (($ExtraPathBins + $commonBin) -join ';') + ';' + $savedPath
     try {
+        Write-VideoScoutFixtureEnvironment -OutputRoot $outDir -Names 'VS_STUB_MODE', 'VS_STUB_EXIT', 'VS_STUB_BLOCK_REPORT', 'VS_DOWNLOAD_DURATION'
         $p = @{ OutDir = $outDir } + $Params
         # feed-gemini's terminal-truth backstop finalizes the manifest (refused/error) and then
         # RETHROWS the original failure. That is correct production behavior; catch it here so the
         # test can still inspect the manifest the run wrote before the rethrow.
-        $text = ''
-        try { $text = (& $feedGemini @p 6>&1 2>&1 | Out-String -Width 32767) }
-        catch { $text = "[caught] $($_.Exception.Message)" }
+        $output = New-Object 'System.Collections.Generic.List[object]'
+        $failure = $null
+        try { & $feedGemini @p 6>&1 2>&1 | ForEach-Object { $output.Add($_) } }
+        catch { $failure = $_.Exception.Message }
         $runDir = Get-ChildItem -Path $outDir -Directory -Filter 'run-*' -ErrorAction SilentlyContinue | Select-Object -First 1
         $manifest = $null
         if ($runDir) {
@@ -131,7 +162,8 @@ function Invoke-Feed {
             if (Test-Path -LiteralPath $mp) { $manifest = Get-Content -LiteralPath $mp -Raw -Encoding UTF8 | ConvertFrom-Json }
         }
         [PSCustomObject]@{
-            Output   = $text
+            Output   = ($output | Out-String -Width 32767)
+            Failure  = $failure
             RunDir   = if ($runDir) { $runDir.FullName } else { $null }
             Manifest = $manifest
             ReportPath = if ($runDir) { Join-Path $runDir.FullName 'analysis-output.txt' } else { $null }
@@ -139,7 +171,9 @@ function Invoke-Feed {
     }
     finally {
         $env:PATH = $savedPath
-        Remove-Item Env:\VS_STUB_MODE, Env:\VS_STUB_EXIT, Env:\VS_STUB_BLOCK_REPORT, Env:\VS_PROBE_LINE -ErrorAction SilentlyContinue
+        if ($null -eq $savedKey) { Remove-Item Env:\GEMINI_API_KEY -ErrorAction SilentlyContinue }
+        else { $env:GEMINI_API_KEY = $savedKey }
+        Remove-Item Env:\VS_STUB_MODE, Env:\VS_STUB_EXIT, Env:\VS_STUB_BLOCK_REPORT, Env:\VS_PROBE_LINE, Env:\VS_DOWNLOAD_DURATION -ErrorAction SilentlyContinue
         'Start-Job', 'Wait-Job', 'Receive-Job', 'Stop-Job', 'Remove-Job' |
             ForEach-Object { Remove-Item "function:global:$_" -ErrorAction SilentlyContinue }
     }
@@ -163,21 +197,35 @@ Describe 'V5b1 SDK route report lifecycle' {
         $r.Manifest.outcome | Should Be 'completed'
         $body = Get-Content -LiteralPath $r.ReportPath -Raw
         ([regex]::Matches($body, 'SDK-ANALYSIS-MARKER')).Count | Should Be 1     # exactly one report body
-        ($body -match 'HTTP 503') | Should Be $false                            # retry stderr noise not persisted
+        $body | Should Be "SDK-ANALYSIS-MARKER: TLDR is the first line and most valuable.`nA second line of SDK analysis.`n"
+        $r.Output | Should Match 'analyzing fixture'
+        $r.Output | Should Match 'recovered on attempt 2/3'
+        $r.Output | Should Match '\[video-scout usage\]'
+        $r.Manifest.usage.totalTokens | Should Be 17
     }
 
-    It 'K5 exhausted / nonzero exit: NO report file and reportFile stays null (outcome error)' {
+    It 'K5 exhausted / nonzero exit: surfaces the failure after recording it in the manifest' {
         $r = Invoke-Feed -Params @{ Url = $YT; VideoScout = $true; RunId = (New-RunId) } -StubMode success -StubExit 1
         Test-Path -LiteralPath $r.ReportPath | Should Be $false
         $r.Manifest.outcome | Should Be 'error'
         $r.Manifest.reportFile | Should Be $null
+        $r.Failure | Should Match 'gemini-video-sdk\.js exited with code 1'
     }
 
-    It 'empty clean output: outcome error, no report (never completed with an empty report)' {
-        $r = Invoke-Feed -Params @{ Url = $YT; VideoScout = $true; RunId = (New-RunId) } -StubMode empty -StubExit 0
+    It 'SDK status and usage alone are an analysis failure even when the child exits cleanly' {
+        $r = Invoke-Feed -Params @{ Url = $YT; VideoScout = $true; RunId = (New-RunId) } -StubMode empty
         Test-Path -LiteralPath $r.ReportPath | Should Be $false
         $r.Manifest.outcome | Should Be 'error'
         $r.Manifest.reportFile | Should Be $null
+        $r.Failure | Should Match 'produced no analysis output'
+    }
+
+    It 'SDK quality rejection surfaces a failure and keeps the recorded usage' {
+        $r = Invoke-Feed -Params @{ Url = $YT; VideoScout = $true; RunId = (New-RunId) } -StubMode quality -StubExit 1
+        Test-Path -LiteralPath $r.ReportPath | Should Be $false
+        $r.Manifest.outcome | Should Be 'error'
+        $r.Manifest.usage.totalTokens | Should Be 17
+        $r.Failure | Should Match '\[quality:diagnostic-write-failed\]'
     }
 
     It 'guard refusal: outcome refused, no report (duration over the limit)' {
@@ -215,6 +263,26 @@ Describe 'V5b1 CLI route report lifecycle' {
         Test-Path -LiteralPath $r.ReportPath | Should Be $false
         $r.Manifest.outcome | Should Be 'error'
         $r.Manifest.reportFile | Should Be $null
+    }
+
+    It 'CLI empty output surfaces a failure even when the child exits cleanly' {
+        $r = Invoke-Feed -ExtraPathBins @($fallbackBin) -Params @{ Url = $YT; Mode = 'transcript' } -StubMode empty
+        Test-Path -LiteralPath $r.ReportPath | Should Be $false
+        $r.Manifest.outcome | Should Be 'error'
+        $r.Manifest.reason | Should Match 'produced no analysis output'
+        $r.Failure | Should Match 'produced no analysis output'
+    }
+
+    It 'allows a download exactly at the preflight duration cap' {
+        $r = Invoke-Feed -Params @{ Url = $YT; Mode = 'transcript'; MaxDurationSeconds = 100; NoFeed = $true } -DownloadDuration 100
+        $r.Manifest.outcome | Should Be 'completed'
+        $r.Failure | Should Be $null
+    }
+
+    It 'refuses a download that grows past the cap after preflight' {
+        $r = Invoke-Feed -Params @{ Url = $YT; Mode = 'transcript'; MaxDurationSeconds = 100; NoFeed = $true } -DownloadDuration 101
+        $r.Manifest.outcome | Should Be 'refused'
+        $r.Failure | Should Match 'Refused by'
     }
 
     It 'report persistence failure: manifest is error/never-completed with a null pointer (crash truth)' {

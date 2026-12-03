@@ -211,8 +211,12 @@ Describe 'V4: the recorder refuses to record media into a schema-v3 multi-slice 
             try { [void](Add-VideoScoutMediaArtifact -RunDir $runDir -File $file -Kind 'transcript' -Manifest $v3) } catch { }
             @($v3.mediaArtifacts).Count | Should Be 0
         }
-        It 'leaves the file on disk untouched (the recorder never deletes or moves anything)' {
-            (Test-Path -LiteralPath $file.FullName) | Should Be $true
+        It 'leaves the media bytes unchanged when recording is refused' {
+            $media = New-Srt -Dir $runDir -Name 'Unchanged.en.srt'
+            $before = (Get-FileHash -LiteralPath $media.FullName -Algorithm SHA256 -ErrorAction Stop).Hash
+            { Add-VideoScoutMediaArtifact -RunDir $runDir -File $media -Kind 'transcript' -Manifest $v3 } |
+                Should Throw 'not schema version 2'
+            (Get-FileHash -LiteralPath $media.FullName -Algorithm SHA256 -ErrorAction Stop).Hash | Should BeExactly $before
         }
     }
     finally { if (Test-Path -LiteralPath $base) { Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue } }
