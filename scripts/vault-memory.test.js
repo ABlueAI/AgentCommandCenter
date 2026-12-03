@@ -129,7 +129,7 @@ test('core: a note path never leaves Mako/Tasks, whatever the title or id', () =
 });
 
 test('core: credentials are refused in any field', () => {
-  const tokens = ['ghp_' + 'a'.repeat(36), 'github_pat_' + 'B'.repeat(40), 'sk-ant-api03-' + 'c'.repeat(30), '-----BEGIN OPENSSH PRIVATE KEY-----', 'AKIA' + 'D'.repeat(16), 'AIza' + 'e'.repeat(35)];
+  const tokens = ['ghp_' + 'a'.repeat(36), 'github_pat_' + 'B'.repeat(40), 'sk-ant-api03-' + 'c'.repeat(30), ['-----BEGIN OPENSSH', 'PRIVATE KEY-----'].join(' '), 'AKIA' + 'D'.repeat(16), 'AIza' + 'e'.repeat(35)];
   for (const t of tokens) {
     assert.throws(() => core.buildNoteData({ title: 'x', task: 't', date: '2026-12-03', next: [`use ${t}`] }), (e) => e.code === 'SECRET', t.slice(0, 12));
   }
@@ -139,6 +139,7 @@ test('core: credentials are refused in any field', () => {
 test('core: text is cleaned to one bounded line without controls, bidi marks or HTML comments', () => {
   assert.equal(core.cleanLine('a\nb\u202e c <!-- hidden --> d\u0007'), 'a b c d');
   assert.equal(core.cleanLine('x'.repeat(700)).length, 600);
+  assert.doesNotMatch(core.cleanLine('a <!<!-- x -->-- b <!-- never closed'), /<!--|-->/);
   assert.throws(() => core.buildNoteData({ title: 't', task: 't', date: '2026-12-03', next: Array(21).fill('x') }), /At most 20/);
   assert.throws(() => core.buildNoteData({ title: 't', task: 't', date: '2026-02-30' }), /Not a date/);
   assert.throws(() => core.buildNoteData({ title: 't', task: 't', date: '2026-12-03', sources: ['javascript:alert(1)'] }), /https:\/\/ link/);
@@ -149,6 +150,10 @@ test('core: a PR summary is the TLDR line, comments removed, else the first plai
   assert.equal(core.prSummary('## TLDR\n<!-- x -->\n**Summary:** Does a thing. <!-- y -->\n'), 'Does a thing.');
   assert.equal(core.prSummary('## Title\n\nFirst plain line.\nSecond.'), 'First plain line.');
   assert.equal(core.prSummary(null), '');
+  assert.doesNotMatch(core.prSummary('**Summary:** a <!<!-- -->-- b'), /<!--/);
+  const h = core.buildNoteData({ title: '<img src=x onerror=alert(1)>', pr: 'https://github.com/a/b/pull/1', date: '2026-12-03', outcome: '<script>x</script> & co', source: 'harvest' });
+  assert.doesNotMatch(h.text, /<img|<script/);
+  assert.match(h.text, /&lt;script&gt;x&lt;\/script&gt; &amp; co/);
 });
 
 test('core: the index reports unreadable and duplicate notes, and supersedes strike decisions', () => {

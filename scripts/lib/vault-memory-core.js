@@ -41,7 +41,8 @@ function findSecrets(text) {
 // One line of plain text: no control characters, no line breaks, bounded length.
 function cleanLine(value, max = MAX_LINE) {
   const s = String(value == null ? '' : value)
-    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
+    .replace(/<!--|-->/g, ' ')
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -186,8 +187,14 @@ function renderNote(data) {
   return out.join('\n');
 }
 
+// Text from a pull request is someone else's: keep Obsidian from rendering any HTML in it.
+function escapeHtml(text) {
+  return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 function buildNoteData(input) {
-  const title = cleanLine(input.title, 160);
+  const harvest = input.source === 'harvest';
+  const title = harvest ? escapeHtml(cleanLine(input.title, 160)) : cleanLine(input.title, 160);
   if (!title) throw new Error('Give the task a --title.');
   const key = taskKey(input);
   const date = input.date || null;
@@ -215,7 +222,7 @@ function buildNoteData(input) {
     prNumber: pr ? pr.number : undefined,
     branch: branch || undefined,
     supersedes,
-    outcome: cleanLine(input.outcome || '', 2000),
+    outcome: harvest ? escapeHtml(cleanLine(input.outcome || '', 2000)) : cleanLine(input.outcome || '', 2000),
     decisions: cleanList(input.decisions),
     next: cleanList(input.next),
     sources,
@@ -233,7 +240,7 @@ function buildNoteData(input) {
 
 // The PR's own one-line summary: the TLDR's "**Summary:**" line, else its first plain line.
 function prSummary(body) {
-  const text = String(body || '').replace(/<!--[\s\S]*?-->/g, '').replace(/\r\n/g, '\n');
+  const text = String(body || '').replace(/<!--[\s\S]*?(?:-->|$)/g, ' ').replace(/<!--|-->/g, ' ').replace(/\r\n/g, '\n');
   const m = /\*\*Summary:\*\*\s*(.+)/.exec(text);
   if (m) return cleanLine(m[1]);
   const first = text.split('\n').map((l) => l.trim()).find((l) => l && !/^[#>|`-]/.test(l) && !/^\*\*/.test(l));
