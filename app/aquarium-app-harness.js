@@ -293,11 +293,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('get-gemini-key-status', () => ({ ok: true, hasKey: true, available: true }));
   ipcMain.handle('get-agent-token-status', () => ({ ok: true, hasToken: true }));
   ipcMain.handle('tlog-reset', () => ({ ok: true }));
-  // Main issues pane ids (#325): the renderer reserves one, then starts it as `pty-start(opts, id)`
-  // and accepts the start only if main's answer names the same id.
+  // Main issues pane ids (pty-reserve) and the renderer passes the id beside the options, as
+  // preload.js sends them since #325.
   ipcMain.handle('pty-reserve', () => ({ ok: true, id: 'pty' + (++paneSequence) }));
   ipcMain.on('pty-release', () => {});
-  ipcMain.handle('pty-start', (_e, _opts, id) => { ipc.ptyStart.push(id || 'unknown'); return { ok: true, id }; });
+  ipcMain.handle('pty-start', (_e, _o, id) => { ipc.ptyStart.push(id || 'unknown'); return { ok: true, id }; });
   ipcMain.on('pty-kill', (_e, id) => { ipc.ptyKill.push(id); });
   ipcMain.on('pty-write', (_e, p) => { ipc.ptyWrite.push({ id: p && p.id, data: p && p.data }); });
   ipcMain.on('pty-resize', () => {});
