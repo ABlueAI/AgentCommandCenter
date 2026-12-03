@@ -91,15 +91,21 @@ function firstLine(text) {
   return core.cleanLine(String(text).split(/\r?\n/).find((l) => l.trim()) || '(no output)', 300);
 }
 
+// The operating system's own real path. On Windows this also expands 8.3 short names (such as
+// C:\Users\RUNNER~1), which git never prints, so the two compare as equal.
+function realPath(p) {
+  return fs.realpathSync.native(p);
+}
+
 // The vault must be a Git clone outside this public repository whose remote isn't this repository.
 function assertVault(vault, { needRemote }) {
   if (!fs.existsSync(vault) || !fs.statSync(vault).isDirectory()) throw new Error(`The vault folder doesn't exist: ${vault}`);
-  const real = fs.realpathSync(vault);
-  const repoReal = fs.realpathSync(REPO_ROOT);
+  const real = realPath(vault);
+  const repoReal = realPath(REPO_ROOT);
   if (samePathOrInside(real, repoReal)) throw new Error('Refused: the vault is inside the public Mako repository. Use the private vault clone.');
   const top = git(real, ['rev-parse', '--show-toplevel']);
   if (top.status !== 0) throw new Error(`The vault folder is not a Git clone: ${firstLine(top.stderr)}`);
-  const topReal = fs.realpathSync(top.stdout.trim());
+  const topReal = realPath(top.stdout.trim());
   if (process.platform === 'win32' ? topReal.toLowerCase() !== real.toLowerCase() : topReal !== real) {
     throw new Error('The vault folder must be the top of its Git clone, not a folder inside one.');
   }
