@@ -780,6 +780,6 @@ test('config: a bad config file or harvest list is refused visibly', async () =>
     catch (e) { process.stderr.write(`  \u2717 FAIL: ${t.label}\n    ${e.stack}\n`); failed++; }
   }
   for (const d of temps) fs.rmSync(d, { recursive: true, force: true });
-  process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+  process.stdout.write(`\nvault-memory: ${passed} passed, ${failed} failed\n`);
   process.exitCode = failed ? 1 : 0;
 })();
