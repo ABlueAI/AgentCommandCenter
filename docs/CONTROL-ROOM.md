@@ -34,8 +34,8 @@ Builder's reading of the signals (no Blue decision behind them):
   confirm delivery, so Logs and the notice say "requested". Panes with no Claude status are named,
   not interrupted.
 - The 20-minute silence stall counts any PTY output as activity. Claude Code redraws its spinner
-  while a turn runs, so a hung turn may never be 20 minutes silent (not verified; step 87 can't wait
-  20 minutes). The 5-failed-turns stall doesn't depend on output.
+  while a turn runs, so a hung turn may never be 20 minutes silent (not verified: no automatic test
+  runs a real Claude spinner). The 5-failed-turns stall doesn't depend on output.
 
 ## Pop-out windows: sized, left out of 1.1
 
@@ -50,8 +50,11 @@ touches every sensitive boundary in main, so it is not cheap: it moves to the 1.
 The seam: `createShell` takes its `doc` and `win`, and everything S19 adds is keyed by pane id, not
 by window or position, so one window can host any tab and a later pop-out can host one.
 
-## Checked on Blue's PC
+## What the automatic tests don't cover
 
-BLUE-CHECKLIST.md step 87. Windows CI runs the real renderer (`app/shell-nav-app-integration.test.js`)
-with main stubbed and counts writes, starts and kills at the IPC boundary; it can't show the toast,
-the taskbar dot or F8 against a live terminal.
+No PC check (D-095, AGENTS.md "PC checks"): Pause all and Interrupt only request an Esc and kill
+nothing, so a failure would show in normal use and can be fixed afterwards. Windows CI runs the real
+renderer (`app/shell-nav-app-integration.test.js`) with main stubbed and counts writes, starts and
+kills at the IPC boundary; `app/renderer/launch-dialogs.test.js` checks that every launch and resume
+path refuses while paused. They can't show the toast, the taskbar dot, F8 against a live terminal,
+an Esc reaching a real Claude pane, or a resumed pane's status after a restart.
