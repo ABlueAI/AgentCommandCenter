@@ -76,10 +76,10 @@ Any mismatch refuses, and nothing is cached.
 
 ## Blue's steps
 
-These need doing in order; the docs PR that runs alongside S35 puts them in `BLUE-CHECKLIST.md` (S35 does
-not edit that file).
+These need doing in order. They are step 101 in `BLUE-CHECKLIST.md`, which is the one to follow and tick;
+this list is the reference for it.
 
-1. **2026-11-12, about 10 minutes: create the App.** GitHub > Settings > Developer settings > GitHub Apps
+1. **About 10 minutes: create the App.** GitHub > Settings > Developer settings > GitHub Apps
    > New. Name `mako-agents`. Untick Webhook. Permissions exactly as above. "Only on this account".
    Create it, note the **App ID**, then "Generate a private key" and save the `.pem` to
    `%USERPROFILE%\.mako-agents\`. Install the App on `ABlueAI/AgentCommandCenter` only (not "All
@@ -123,7 +123,9 @@ not edit that file).
    `git push origin --delete mako-token-check`. Fail: copy the message (it names the cause) into the PR.
 5. **Local sessions started from a plain terminal** use the interim launcher, until Mako's panes cover
    that: put `%APPDATA%\Mako\bin` on your user PATH (or call it by full path) and run `mako-claude` instead
-   of `claude`. It starts `claude` with exactly the environment a Mako pane gets. Mako writes the launcher
+   of `claude`. It starts `claude` with exactly the environment a Mako pane gets. It needs Claude Code's
+   `claude.exe` (the native installer's, or npm's under `%APPDATA%\npm\node_modules`); a `claude.cmd`
+   alone is refused with a message. Mako writes the launcher
    the first time an App-mode pane starts, or run `node mako-token\cli.js install-launchers`.
 
 ## Rules the code follows
@@ -146,10 +148,14 @@ not edit that file).
 - **A misspelt profile is refused, never widened.** `MAKO_TOKEN_PROFILE` and `--profile` accept `writer` or
   `reader`; anything else set (`Reader`, `read`) exits 2 with a message and mints nothing. Only when neither is
   set does a pane get `writer`.
-- **mako-token starts only absolute programs.** `powershell.exe` (DPAPI) and `icacls.exe` are resolved under
-  `%SystemRoot%\System32` (PowerShell through the resolver in `app/pane-status/pane-status-lock.js`), and
-  `cmd.exe` for `mako-claude` likewise (ComSpec and PATH are not consulted), never by a bare name: on Windows a program of that name in the current
-  directory would win, and git runs the credential helper in an agent's worktree. A missing one refuses.
+- **mako-token starts only absolute programs, through the app's process boundary.** `powershell.exe` (DPAPI) and
+  `icacls.exe` are resolved under `%SystemRoot%\System32` (PowerShell through the app's shared helper resolver,
+  `app/helper-programs.js`), never by a bare name: on Windows a program of that name in the current directory
+  would win, and git runs the credential helper in an agent's worktree. A missing one refuses. Every launch
+  (PowerShell, `icacls`, the real `gh`, `claude` and Mako's status check) goes through `app/helper-programs.js`,
+  which starts no shell and no verbatim command line, and refuses a relative or malformed path visibly.
+  So `mako-claude` starts only a real `claude.exe` (on PATH, else the native installer's or npm's), never a
+  `claude.cmd`.
 - **The cache** is `%LOCALAPPDATA%\Mako\token-cache\token-<profile>.json`, in a folder locked to the
   current Windows user with `icacls` (inheritance removed). If the folder can't be locked down, nothing
   is written and each call mints a fresh token (with a warning). A cache for another App, installation,
