@@ -12,7 +12,8 @@ param(
     [Parameter(Mandatory = $true)][string]$Task,
     [switch]$Check,
     [switch]$Force,
-    [ValidatePattern('^[0-9a-f]{64}$')][string]$ExpectedState
+    [ValidatePattern('^[0-9a-f]{64}$')][string]$ExpectedState,
+    [string]$GitExe = "git"
 )
 $ErrorActionPreference = "Stop"
 
@@ -27,7 +28,7 @@ $script:SafeGitConfig = @('-c', 'core.fsmonitor=false', '-c', "core.hooksPath=$s
 function Invoke-CheckedGit {
     param([string]$Directory, [string[]]$Arguments)
     # No stdin: Windows PowerShell 5.1 adds a byte-order mark and CRLF to text piped into git.
-    & git --no-replace-objects @script:SafeGitConfig -C $Directory @Arguments
+    & $GitExe --no-replace-objects @script:SafeGitConfig -C $Directory @Arguments
     if ($LASTEXITCODE -ne 0) {
         $subcommand = $null
         for ($n = 0; $n -lt $Arguments.Count -and -not $subcommand; $n++) {
@@ -81,6 +82,71 @@ function Assert-SafeRepositoryConfig {
     # A submodule has its own config, which this check doesn't read, and git status runs inside it.
     if (@(Invoke-CheckedGit $Directory @('ls-files', '--stage') | Where-Object { $_ -like '160000 *' }).Count) {
         throw 'The worktree has submodules, which Mako does not check. Remove the worktree by hand from a terminal.'
+    }
+}
+
+function Get-Sha256Hex {
+    param([Security.Cryptography.SHA256]$Sha, $Data)
+    return [BitConverter]::ToString($Sha.ComputeHash($Data)).Replace('-', '').ToLowerInvariant()
+}
+
+# Size and time of every file under an ignored or untracked folder that status lists as one line.
+# Links are named, not followed: Windows PowerShell 5.1 would loop on a junction that points up.
+function Get-FolderEntries {
+    param([string]$Path)
+    $pending = New-Object 'System.Collections.Generic.Stack[string]'
+    $pending.Push($Path)
+    while ($pending.Count) {
+        foreach ($entry in (New-Object IO.DirectoryInfo $pending.Pop()).GetFileSystemInfos()) {
+            $isFolder = ($entry.Attributes -band [IO.FileAttributes]::Directory) -ne 0
+            $isLink = ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0
+            if ($isFolder -and -not $isLink) { $pending.Push($entry.FullName) }
+            elseif ($isFolder) { "$($entry.FullName)`tlink" }
+            else { "$($entry.FullName)`t$($entry.Length)`t$($entry.LastWriteTimeUtc.Ticks)" }
+        }
+    }
+}
+
+# What the state token covers beyond the status lines. A file that is already modified or
+# untracked keeps its status line when it is edited again, so the token also takes the content
+# of every file status lists (and the size and time of files under a folder it lists as one line).
+function Get-WorkFingerprint {
+    param([string]$Directory, [string[]]$StatusLines)
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try {
+        $entries = [string[]]@(
+            foreach ($line in $StatusLines) {
+                $name = $line.Substring(3)
+                # Git puts a name with a space in double quotes, and escapes with a backslash only
+                # characters a Windows file name cannot hold. A rename reads "old -> new".
+                if ($name.Contains('\')) {
+                    throw 'A changed file has a name Mako cannot check. Remove the worktree by hand from a terminal.'
+                }
+                if ($name.EndsWith('"')) {
+                    $open = $name.LastIndexOf('"', $name.Length - 2)
+                    $name = $name.Substring($open + 1, $name.Length - $open - 2)
+                } elseif ($line.Substring(0, 2) -match '[RC]') {
+                    $arrow = $name.LastIndexOf(' -> ')
+                    if ($arrow -ge 0) { $name = $name.Substring($arrow + 4) }
+                }
+                $full = [IO.Path]::Combine($Directory, $name.Replace('/', [IO.Path]::DirectorySeparatorChar))
+                if ([IO.File]::Exists($full)) {
+                    $stream = [IO.File]::Open($full, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+                        ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+                    try { "$line`t$(Get-Sha256Hex $sha256 $stream)" } finally { $stream.Dispose() }
+                } elseif ([IO.Directory]::Exists($full)) {
+                    $line
+                    $inside = [string[]]@(Get-FolderEntries $full)
+                    [Array]::Sort($inside, [StringComparer]::Ordinal)
+                    $inside
+                } else {
+                    "$line`tmissing"
+                }
+            }
+        )
+        return Get-Sha256Hex $sha256 ([Text.Encoding]::UTF8.GetBytes($entries -join "`n"))
+    } finally {
+        $sha256.Dispose()
     }
 }
 
@@ -162,7 +228,12 @@ try {
     $changes = @(Invoke-CheckedGit $worktreePath @('--no-optional-locks', '-c', 'core.quotePath=false', 'status',
         '--porcelain=v1', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=none'))
 
-    $snapshot = [ordered]@{ head = $head; changes = $changes; commits = $commits } | ConvertTo-Json -Compress
+    # The index too: restaging different content can leave a status line as it was.
+    $index = @(Invoke-CheckedGit $worktreePath @('ls-files', '--stage')) -join "`n"
+    $work = Get-WorkFingerprint $worktreePath $changes
+
+    $snapshot = [ordered]@{ head = $head; changes = $changes; commits = $commits; index = $index; work = $work } |
+        ConvertTo-Json -Compress
     $sha256 = [Security.Cryptography.SHA256]::Create()
     try {
         $state = [BitConverter]::ToString($sha256.ComputeHash([Text.Encoding]::UTF8.GetBytes($snapshot))).Replace('-', '').ToLowerInvariant()

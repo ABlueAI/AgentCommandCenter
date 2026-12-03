@@ -37,7 +37,7 @@ function test(name, options, run) {
 }
 after(() => process.stdout.write(`\nremove-agent: ${passed} passed, ${failed} failed\n`));
 
-function handler({ inspection = clean, checkError, checkStdout, checkStderr = 'Git check failed', removeError, response = 0, trusted = true, request } = {}) {
+function handler({ inspection = clean, checkError, checkStdout, checkStderr = 'Git check failed', removeError, response = 0, trusted = true, request, missingHelper } = {}) {
   const calls = [];
   const entryUrl = 'file:///mako/index.html';
   const frame = { url: entryUrl };
@@ -51,13 +51,18 @@ function handler({ inspection = clean, checkError, checkStdout, checkStderr = 'G
     } },
     path, validateTask, win, createTrustedSenderGate, ENTRY_URL: entryUrl,
     SCRIPTS_DIR: path.dirname(script), tlog() {},
-    execFile: (command, args, options, callback) => {
-      assert.equal(command, 'powershell');
+    helperError: (error) => String(error?.code ?? 'unknown-error'),
+    helpers: { path: (name) => {
+      if (missingHelper === name) throw Object.assign(new Error('missing'), { code: 'helper-not-found' });
+      return `X:\\helpers\\${name}.exe`;
+    }, execFile: (command, args, options, callback) => {
+      assert.equal(command, 'X:\\helpers\\powershell.exe');
       assert.ok(args.includes(script));
+      assert.equal(args[args.indexOf('-GitExe') + 1], 'X:\\helpers\\git.exe');
       calls.push({ args, options });
       if (args.includes('-Check')) callback(checkError, checkStdout ?? JSON.stringify(inspection), checkStderr);
       else callback(removeError, '', 'Git refused worktree removal');
-    },
+    } },
   });
   const event = trusted ? { sender: win.webContents, senderFrame: frame } : {};
   const body = request === undefined ? { repo: path.join(os.tmpdir(), 'repo'), task: 'demo' } : request;
@@ -182,6 +187,16 @@ test('an untrusted sender cannot start the removal check', async () => {
   assert.deepEqual(calls, []);
 });
 
+for (const name of ['powershell', 'git']) {
+  test(`a missing ${name} refuses visibly and starts nothing`, async () => {
+    const { calls, invoke } = handler({ missingHelper: name });
+    const result = await invoke();
+    assert.equal(result.ok, false);
+    assert.match(result.error, /helper program is missing \(helper-not-found\)/);
+    assert.deepEqual(calls, []);
+  });
+}
+
 const powershell = process.env.MAKO_TEST_POWERSHELL || (process.platform === 'win32' ? 'powershell' : 'pwsh');
 const hasPowerShell = spawnSync(powershell, ['-NoProfile', '-Command', 'exit 0']).status === 0;
 
@@ -244,6 +259,54 @@ test('inspection lists local work and preserves it when the removal state has ch
   assert.ok(!fs.existsSync(worktree));
   assert.equal(git(repo, 'branch', '--list', 'agent/demo'), 'agent/demo');
 });
+
+// A file that is already modified, untracked or staged keeps its status line when it changes
+// again, so the state has to cover content, not only the status lines (Codex's finding on #336).
+for (const [label, prepare, change, sameLines = true] of [
+  ['an already-modified file', (w) => fs.appendFileSync(path.join(w, 'tracked.txt'), 'first edit\n'),
+    (w) => fs.appendFileSync(path.join(w, 'tracked.txt'), 'second edit\n')],
+  ['an already-untracked file', (w) => fs.writeFileSync(path.join(w, 'new file.txt'), 'first\n'),
+    (w) => fs.writeFileSync(path.join(w, 'new file.txt'), 'second\n')],
+  ['an ignored file', (w) => fs.writeFileSync(path.join(w, 'ignored.txt'), 'first\n'),
+    (w) => fs.writeFileSync(path.join(w, 'ignored.txt'), 'second\n')],
+  ['a file inside an untracked folder', (w) => {
+    fs.mkdirSync(path.join(w, 'new folder'));
+    fs.writeFileSync(path.join(w, 'new folder', 'inner.txt'), 'first\n');
+  }, (w) => fs.writeFileSync(path.join(w, 'new folder', 'inner.txt'), 'second\n')],
+  ['a renamed file', (w, git) => {
+    git(w, 'mv', 'tracked.txt', 'moved file.txt');
+    fs.appendFileSync(path.join(w, 'moved file.txt'), 'first edit\n');
+    git(w, 'add', 'moved file.txt');
+  }, (w, git) => {
+    fs.appendFileSync(path.join(w, 'moved file.txt'), 'second edit\n');
+    git(w, 'add', 'moved file.txt');
+  }, false], // Git may stop calling it a rename once the content differs enough, so its line can change
+  ['a restaged file', (w, git) => {
+    fs.appendFileSync(path.join(w, 'tracked.txt'), 'staged one\n');
+    git(w, 'add', 'tracked.txt');
+  }, (w, git) => {
+    fs.appendFileSync(path.join(w, 'tracked.txt'), 'staged two\n');
+    git(w, 'add', 'tracked.txt');
+  }],
+]) {
+  test(`an edit to ${label} after the check changes the state and keeps the worktree`, { skip }, (t) => {
+    const { worktree, git, run, inspect } = fixture(t);
+    prepare(worktree, git);
+    const before = inspect();
+    assert.equal(inspect().state, before.state, 'an unchanged worktree gives the same state twice');
+    change(worktree, git);
+    const after = inspect();
+    if (sameLines) assert.deepEqual(after.changes, before.changes, 'set-up: the status lines did not change');
+    assert.notEqual(after.state, before.state);
+    const stale = run('-Force', '-ExpectedState', before.state);
+    assert.notEqual(stale.status, 0);
+    assert.match(stale.stderr, /changed/i);
+    assert.ok(fs.existsSync(worktree));
+    const removed = run('-Force', '-ExpectedState', after.state);
+    assert.equal(removed.status, 0, removed.stderr);
+    assert.ok(!fs.existsSync(worktree));
+  });
+}
 
 test('only live remote branch history counts, including branches with no local tracking ref', { skip }, (t) => {
   const { worktree, remote, git, inspect, run } = fixture(t);
