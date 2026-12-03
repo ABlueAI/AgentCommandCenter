@@ -74,19 +74,19 @@ function normalizeAnalysisFocus(value) {
 }
 
 // The live counter under the field: "N / 2,000", N being the NORMALIZED length (what is validated and
-// sent). The textarea's maxlength equals MAX_ANALYSIS_FOCUS_CHARS, so the box itself stops typing and
-// cuts a longer paste at the limit; `atLimit` lets the counter say so instead of cutting silently.
-// `over` stays for a value that reaches this code some other way (the launch is then refused).
+// sent). The textarea deliberately has NO maxlength: a browser-side maxlength cuts a longer paste
+// without a word, and this contract never truncates. One number, one behaviour: past the limit the
+// counter says by how much and the launch is refused until the text is shortened.
 function analysisFocusCounterState(rawValue) {
   const raw = typeof rawValue === 'string' ? rawValue : '';
   const res = normalizeAnalysisFocus(raw);
   const len = (typeof res.chars === 'number') ? res.chars : raw.length;
-  const atLimit = raw.length >= MAX_ANALYSIS_FOCUS_CHARS;
-  const base = `${len.toLocaleString('en-US')} / ${MAX_ANALYSIS_FOCUS_CHARS.toLocaleString('en-US')}`;
+  const fmt = (n) => n.toLocaleString('en-US');
+  const over = len > MAX_ANALYSIS_FOCUS_CHARS;
+  const base = `${fmt(len)} / ${fmt(MAX_ANALYSIS_FOCUS_CHARS)}`;
   return {
-    text: atLimit ? `${base} (limit reached: the box keeps no text past ${MAX_ANALYSIS_FOCUS_CHARS.toLocaleString('en-US')} characters)` : base,
-    over: len > MAX_ANALYSIS_FOCUS_CHARS,
-    atLimit,
+    text: over ? `${base} (${fmt(len - MAX_ANALYSIS_FOCUS_CHARS)} over the limit: shorten it, nothing is cut and the launch is refused until it fits)` : base,
+    over,
   };
 }
 

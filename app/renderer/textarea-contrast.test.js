@@ -1,9 +1,11 @@
 'use strict';
 // Run: node app/renderer/textarea-contrast.test.js
 //
-// Plain Node.js, no framework. Measures, from styles.css itself, that a textarea (today only Video
-// Scout's "Analysis focus / instructions" box) is visible in every theme Mako ships: the colours its
-// rule names are resolved per theme and the WCAG contrast ratios computed.
+// Plain Node.js, no framework. Measures, from styles.css itself, that a textarea in a dialog (today
+// only Video Scout's "Analysis focus / instructions" box) is visible in every theme Mako ships: the
+// colours the `.modal textarea` rules name are resolved per theme and the WCAG contrast ratios computed.
+// The rules are scoped to `.modal` so xterm's hidden helper textarea and the Library follow-up box
+// (`.lib-followup-q`, which has its own surface) keep their own styles.
 //   - box edge against the dialog (--panel): at least 3:1   (WCAG 1.4.11)
 //   - focus ring against the dialog:         at least 3:1   (WCAG 1.4.11)
 //   - text and placeholder on the box:       at least 4.5:1 (WCAG 1.4.3)
@@ -97,11 +99,11 @@ for (const name of new Set([...pickerThemes, ...cssThemes])) {
 }
 
 // --- the textarea rules -------------------------------------------------------------------------
-const box = rule('textarea');
-const placeholder = rule('textarea::placeholder');
-const focus = rule('textarea:focus');
+const box = rule('.modal textarea');
+const placeholder = rule('.modal textarea::placeholder');
+const focus = rule('.modal textarea:focus');
 const input = rule('input');
-const invalid = rule('textarea.invalid');
+const invalid = rule('.modal textarea.invalid');
 assert(box && placeholder && focus && input && invalid, 'styles.css styles textarea, its placeholder, its focus state and its refused state');
 
 if (box && placeholder && focus && input && invalid) {
@@ -135,6 +137,8 @@ assert((rule('.modal') || {}).background === 'var(--panel)', 'the dialog surface
 const tag = (html.match(/<textarea\b[^>]*\bid="analysisFocusInput"[^>]*>/) || [''])[0];
 assert(tag !== '' && !/\bstyle=/.test(tag), 'the Analysis focus textarea carries no inline style');
 assert(!/#analysisFocusInput\b[^{]*\{/.test(css), 'no id rule restyles the box away from the shared textarea rule');
+assert(rule('textarea') === null && rule('textarea:focus') === null, 'no bare textarea rule: other textareas (xterm helper, Library follow-up) are left alone');
+assert(/<div[^>]*class="modal"[^>]*>[\s\S]*id="analysisFocusInput"/.test(html), 'the box sits inside a .modal dialog, where the rules apply');
 
 process.stdout.write(`\ntextarea-contrast.test.js: ${passed} passed, ${failed} failed\n`);
 process.exit(failed === 0 ? 0 : 1);

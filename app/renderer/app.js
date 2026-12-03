@@ -2628,14 +2628,14 @@ function wireUi() {
 }
 
 // Update the "N / 2,000" analysis-focus counter from the current textarea value. The shared module
-// counts the normalized length (trim + CRLF/CR/LF/tab -> space), exactly what will be validated, and
-// says when the box has reached its maxlength (equal to the enforced limit), so a cut paste is visible.
+// counts the normalized length (trim + CRLF/CR/LF/tab -> space), exactly what will be validated. The
+// box has no maxlength (nothing is ever cut): past the limit the counter turns red and says by how much.
 function updateAnalysisFocusCounter() {
   const el = $('#analysisFocusInput'); const counter = $('#analysisFocusCounter');
   if (!el || !counter) return;
   const state = analysisFocus.analysisFocusCounterState(el.value);
   counter.textContent = state.text;
-  counter.classList.toggle('over', state.over || state.atLimit);
+  counter.classList.toggle('over', state.over);
 }
 
 // The task field doubles as the URL field for video-scout and page-reader — relabel it accordingly.
