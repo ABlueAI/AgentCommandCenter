@@ -20,6 +20,7 @@ const PRELOAD_FILE = path.join(__dirname, 'preload.js');
 const STEP_TIMEOUT_MS = 30000;
 
 const ipc = { ptyStart: [], ptyWrite: [], ptyKill: [] };
+let paneSequence = 0;
 const control = { settings: {}, gate: null, release: () => {} };
 const remote = [];
 const consoleErrors = [];
@@ -292,7 +293,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('get-gemini-key-status', () => ({ ok: true, hasKey: true, available: true }));
   ipcMain.handle('get-agent-token-status', () => ({ ok: true, hasToken: true }));
   ipcMain.handle('tlog-reset', () => ({ ok: true }));
-  ipcMain.handle('pty-start', (_e, o) => { ipc.ptyStart.push((o && o.id) || 'unknown'); return { ok: true }; });
+  // Main issues pane ids (#325): the renderer reserves one, then starts it as `pty-start(opts, id)`
+  // and accepts the start only if main's answer names the same id.
+  ipcMain.handle('pty-reserve', () => ({ ok: true, id: 'pty' + (++paneSequence) }));
+  ipcMain.on('pty-release', () => {});
+  ipcMain.handle('pty-start', (_e, _opts, id) => { ipc.ptyStart.push(id || 'unknown'); return { ok: true, id }; });
   ipcMain.on('pty-kill', (_e, id) => { ipc.ptyKill.push(id); });
   ipcMain.on('pty-write', (_e, p) => { ipc.ptyWrite.push({ id: p && p.id, data: p && p.data }); });
   ipcMain.on('pty-resize', () => {});
