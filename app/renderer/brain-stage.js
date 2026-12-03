@@ -129,6 +129,35 @@
     return { kind: permission ? 'permission' : 'question', question, detail, complete, options };
   }
 
+  /**
+   * A pane's last output lines, read from its terminal screen (xterm's buffer, which the pane already
+   * keeps with a bounded scrollback) instead of a second parser of the PTY stream (#235: ordinary
+   * panes keep no parsed copy of their output). rows: the buffer rows to read, top to bottom, each
+   * { text, wrapped } where `wrapped` means the row continues the row above it. A wrapped row is
+   * joined to its line; each line loses a leading or trailing │ border, as the old terminal parser
+   * did, and screen noise (blank lines, borders, spinners, "esc to interrupt") is dropped with that
+   * parser's own isChrome. At most `max` lines are kept (the newest); truncated says that older
+   * lines were left out, here or by the caller (cutAbove), so readPrompt marks a request incomplete.
+   */
+  function screenLines(rows, opts) {
+    const o = opts || {};
+    if (typeof o.isChrome !== 'function') throw refusal('chrome-filter-missing');
+    const max = Number.isInteger(o.max) && o.max > 0 ? o.max : MAX_PROMPT_LINES;
+    const joined = [];
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const text = row && typeof row.text === 'string' ? row.text : '';
+      if (row && row.wrapped === true && joined.length) joined[joined.length - 1] += text;
+      else joined.push(text);
+    }
+    const lines = [];
+    for (const raw of joined) {
+      const text = raw.replace(/^[│┃]\s?|\s?[│┃]$/g, '').trimEnd();
+      if (!o.isChrome(text)) lines.push(text);
+    }
+    const truncated = o.cutAbove === true || lines.length > max;
+    return { lines: lines.length > max ? lines.slice(-max) : lines, truncated };
+  }
+
   // A stable signature of a prompt, so a click is checked against the prompt still on screen.
   function promptSignature(prompt) {
     if (!prompt) return '';
@@ -775,7 +804,7 @@
 
   return {
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
-    readPrompt, promptSignature, allowOnceOption, widens, keysForAction, buildTask, orderTasks, mostUrgent, stageItems, layoutItems,
+    readPrompt, screenLines, promptSignature, allowOnceOption, widens, keysForAction, buildTask, orderTasks, mostUrgent, stageItems, layoutItems,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord,
   };
 });

@@ -24,6 +24,7 @@ const PRELOAD_FILE = path.join(__dirname, 'preload.js');
 const STEP_TIMEOUT_MS = 30000;
 
 const ipc = { ptyStart: [], ptyWrite: [], ptyKill: [] };
+let paneSequence = 0;
 const control = { settings: {}, gate: null, release: () => {} };
 const remote = [];
 const consoleErrors = [];
@@ -169,6 +170,9 @@ async function scenarioStage() {
   send('pane-status-view', { paneId: ids[0], state: 'attention' });
   await run(`window.__t.waitFor(() => /npm run build/.test((document.querySelector('#makoConvoCards article[data-kind=permission]') || {}).textContent || ''))`);
   out.newPermissionShown = await run(`/npm run build/.test((document.querySelector('#makoConvoCards article[data-kind=permission]') || {}).textContent || '')`);
+  // The card reads the pane's screen from where it last started working, so the answered request
+  // (still on the screen above) is not part of the new card.
+  out.oldCommandOnNewCard = await run(`/npm test/.test((document.querySelector('#makoConvoCards article[data-kind=permission]') || {}).textContent || '')`);
   // A click on a node opens In focus; Deny there reaches the pane as Esc.
   await run(`document.querySelector('#makoStageField .mk-node[data-task="${ids[0]}"]').click(); true`);
   out.focusState = await run(`(() => { const c = document.querySelector('#makoBrainRight .mk-infocus'); return c ? c.getAttribute('data-state') : null; })()`);
@@ -225,7 +229,11 @@ app.whenReady().then(async () => {
   ipcMain.handle('get-gemini-key-status', () => ({ ok: true, hasKey: true, available: true }));
   ipcMain.handle('get-agent-token-status', () => ({ ok: true, hasToken: true }));
   ipcMain.handle('tlog-reset', () => ({ ok: true }));
-  ipcMain.handle('pty-start', (_e, o) => { ipc.ptyStart.push((o && o.id) || 'unknown'); return { ok: true }; });
+  // Main issues pane ids (pty-reserve) and the renderer passes the id beside the options, as
+  // preload.js sends them since #325 (the same stubs as aquarium-app-harness.js, #401).
+  ipcMain.handle('pty-reserve', () => ({ ok: true, id: 'pty' + (++paneSequence) }));
+  ipcMain.on('pty-release', () => {});
+  ipcMain.handle('pty-start', (_e, _o, id) => { ipc.ptyStart.push(id || 'unknown'); return { ok: true, id }; });
   ipcMain.on('pty-kill', (_e, id) => { ipc.ptyKill.push(id); });
   ipcMain.on('pty-write', (_e, p) => { ipc.ptyWrite.push({ id: p && p.id, data: p && p.data }); });
   ipcMain.on('pty-resize', () => {});

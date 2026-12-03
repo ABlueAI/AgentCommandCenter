@@ -367,6 +367,33 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
   eq(threw, 'brain-stage: in-focus-card-missing', 'no In-focus card module: refuses to mount');
 }
 
+{
+  process.stdout.write('\nscreenLines: a pane\'s lines from its terminal screen (#235: no parsed copy)\n');
+  const { isChrome } = require('./pty-parser');
+  const row = (text, wrapped) => ({ text, wrapped: wrapped === true });
+  const screen = [
+    row('● Bash(npm test)'), row(''), row('╭────────╮'), row('│ Do you want to proceed? │'),
+    row(' ❯ 1. Yes'), row('   2. Yes, and don\'t ask again for npm test commands in this '), row('project', true),
+    row('   3. No, and tell Claude what to do differently (esc)'), row('⠹ Thinking'), row('esc to interrupt'), row(''), row(''),
+  ];
+  const r = B.screenLines(screen, { isChrome });
+  eq(r.lines, ['● Bash(npm test)', 'Do you want to proceed?', ' ❯ 1. Yes', '   2. Yes, and don\'t ask again for npm test commands in this project', '   3. No, and tell Claude what to do differently (esc)'],
+    'blank rows, borders, spinners and "esc to interrupt" are dropped; a wrapped row joins its line; a │ border is stripped');
+  eq(r.truncated, false, 'nothing was left out');
+  const p = B.readPrompt(r.lines, { truncated: r.truncated });
+  assert(p && p.kind === 'permission' && p.options.length === 3 && p.complete === true, 'the screen\'s menu reads as a whole permission prompt');
+  const many = [];
+  for (let i = 0; i < 60; i++) many.push(row(`line ${i}`));
+  const m = B.screenLines(many, { isChrome, max: 40 });
+  eq([m.lines.length, m.lines[0], m.truncated], [40, 'line 20', true], 'only the newest 40 lines are kept, marked truncated');
+  eq(B.screenLines([row('a')], { isChrome, cutAbove: true }).truncated, true, 'rows the caller left out above mark the lines truncated');
+  eq(B.screenLines([row('more', true), row('b')], { isChrome }).lines, ['more', 'b'], 'a wrapped first row starts its own line');
+  eq(B.screenLines(null, { isChrome }), { lines: [], truncated: false }, 'no rows: no lines');
+  let threw = '';
+  try { B.screenLines([row('a')], {}); } catch (e) { threw = e.kind; }
+  eq(threw, 'chrome-filter-missing', 'no noise filter: refuses instead of passing noise through');
+}
+
 // Small sequential runner for the promise-based clicks.
 function await_(...fns) { steps.push(...fns); }
 (async () => {

@@ -10,6 +10,10 @@
 
 const RF = require('./report-followup');
 const { el } = require('./agent-dom');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { webcrypto } = require('node:crypto');
+const { Script, createContext } = require('node:vm');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -41,6 +45,7 @@ class StubEl {
   get textContent() { return this._text !== null ? this._text : this.childNodes.map((c) => c.textContent).join(''); }
   set innerHTML(v) { this.childNodes = parseHtml(); }
   appendChild(n) { this._text = null; this.childNodes.push(n); return n; }
+  addEventListener() {}
   walk(acc) { for (const c of this.childNodes) { if (c instanceof StubEl) { acc.push(c); c.walk(acc); } } return acc; }
 }
 class StubText { constructor(t) { this.nodeType = 3; this.tagName = '#text'; this._text = t == null ? '' : String(t); } get textContent() { return this._text; } }
@@ -63,13 +68,150 @@ function makeCtl(opts) {
 }
 const clickAsk = (n) => n.btn.onclick({ preventDefault() { } });
 
-(async () => {
+// Run the actual Library click, render, and report functions with controlled IPC replies.
+const { runAsyncSuite } = require('../test-helpers/run-async-suite');
+const appSource = readFileSync(join(__dirname, 'app.js'), 'utf8');
+const libraryScript = new Script(appSource.slice(
+  appSource.indexOf('const LV = window.ccLibraryView;'),
+  appSource.indexOf('function showTermEmpty()'),
+) + '\nsetupLibrary();', { filename: 'app.js (Library)' });
+
+function makeLibrary({ accept = () => ({ ok: true }), openReport = null, globals = {} } = {}) {
+  const scans = [];
+  const accepted = [];
+  const logs = [];
+  const elements = new Map();
+  const $ = (id) => {
+    if (!elements.has(id)) elements.set(id, new StubEl(doc, 'div'));
+    return elements.get(id);
+  };
+  const ctx = createContext({
+    window: {
+      ccLibraryView: require('./library-view'),
+      ccClipboardConsumer: { createClipboardConsumer() {} },
+      ccReportFollowup: RF,
+    },
+    cc: {
+      libraryList: (generation) => {
+        const scan = { generation, ...Promise.withResolvers() };
+        scans.push(scan);
+        return scan.promise;
+      },
+      libraryAcceptList: (generation) => {
+        accepted.push(generation);
+        return accept(generation);
+      },
+      libraryRead: async () => ({ ok: true, status: 'available', text: 'Stored report' }),
+      libraryOpenReport: openReport || (async () => { throw new Error('unexpected open report'); }),
+    },
+    crypto: webcrypto,
+    document: doc,
+    agentDom: { el },
+    appendLog: (line) => logs.push(line),
+    $,
+    ...globals,
+  });
+  libraryScript.runInContext(ctx);
+  const nodes = new Script('libFollowup._nodes()').runInContext(ctx);
+  return { $, ctx, nodes, scans, logs, accepted, refresh: () => $('#libRefresh').onclick() };
+}
+
+function listResult(title) {
+  return { ok: true, total: 1, invalidCount: 0, entries: [
+    { handle: 'lib_' + title, title, reportStatus: 'available' },
+  ] };
+}
+
+// runAsyncSuite fails the run if a case never settles, instead of Node exiting 0 with no summary.
+runAsyncSuite('report-followup', async () => {
+  // One scan at a time (#237): a Refresh during a scan starts nothing, and the list and status
+  // follow that one scan however it ends, including an IPC error that never arrives as a main reply.
+  for (const end of ['success', 'error', 'refusal']) {
+    const { $, scans, logs, accepted, refresh } = makeLibrary();
+    const first = refresh();
+    scans[0].resolve(listResult('First report'));
+    await first;
+    const running = refresh();
+    const second = await refresh();
+    assert(scans.length === 2 && second === 'superseded' && $('#libList').inert === true &&
+      $('#libRefresh').disabled === true,
+      'a Refresh during a scan starts no second scan, and the list and Refresh stay blocked');
+    if (end === 'error') scans[1].reject(new Error('IPC unavailable'));
+    else if (end === 'refusal') scans[1].resolve({ ok: false, error: 'refresh-superseded' });
+    else scans[1].resolve(listResult('Second report'));
+    const outcome = await running;
+    assert(outcome === (end === 'success' ? 'ok' : 'failed'), `a scan ending in ${end} reports its outcome`);
+    const expected = { success: ['Second report', '1 run(s)'], error: ['First report', 'Scan failed.'],
+      refusal: ['First report', 'Scan refused.'] }[end];
+    assert($('#libList').textContent.includes(expected[0]) && $('#libStatus').textContent.startsWith(expected[1]),
+      `a scan ending in ${end} leaves the right list and status visible`);
+    assert($('#libList').inert === false && $('#libRefresh').disabled === false,
+      `the list and Refresh are usable again after a scan ending in ${end}`);
+    assert(accepted.length === (end === 'success' ? 2 : 1) && accepted[0] === scans[0].generation &&
+      scans[0].generation !== scans[1].generation,
+      'each scan carries its own generation, and only a scan that succeeded is accepted');
+    if (end === 'error') {
+      assert(logs.some((line) => line.includes('list failed: ipc-failed (list: Error)')),
+        'the IPC error is logged with the step and error name');
+    }
+  }
+
+  {
+    // Open Report on a Library that hasn't loaded: its first scan keeps the reader, so the pane's
+    // report still shows once the scan finishes (audit renderer:22 moved the epoch bump to clearReader).
+    const { $, ctx, nodes, scans } = makeLibrary({
+      openReport: async () => ({ ok: true, status: 'available', text: 'Pane report', title: 'Pane run' }),
+      globals: { focusLibrarySurface() {} },
+    });
+    const opening = new Script("openReportForPane('pty4')").runInContext(ctx);
+    scans[0].resolve(listResult('Listed report'));
+    await opening;
+    assert($('#libReportText').textContent === 'Pane report' && !nodes.wrap.classList.contains('hidden'),
+      'Open Report before the first scan shows the pane report and its Ask control after the scan');
+  }
+
+  // The report, question and Ask identity stay together if the newest refresh fails.
+  for (const failure of ['refusal', 'rejection', 'accept refusal']) {
+    let refuseAcceptance = false;
+    const { $, nodes, scans, refresh } = makeLibrary({
+      accept: () => refuseAcceptance ? { ok: false, error: 'refresh-not-pending' } : { ok: true },
+    });
+    const initial = refresh();
+    scans[0].resolve(listResult('Selected report'));
+    await initial;
+    await $('#libList').childNodes[0].onclick();
+    nodes.question.value = 'My unsent question';
+    nodes.question.oninput();
+    const failedRefresh = refresh();
+    const draftWhilePending = nodes.question.value;
+    if (failure === 'rejection') scans[1].reject(new Error('IPC unavailable'));
+    else if (failure === 'refusal') scans[1].resolve({ ok: false, error: 'library-subprocess-failed' });
+    else {
+      refuseAcceptance = true;
+      scans[1].resolve(listResult('Unaccepted report'));
+    }
+    await failedRefresh;
+    const failureStatus = failure === 'rejection' ? 'Scan failed.' : 'Scan refused.';
+    assert($('#libStatus').textContent === failureStatus && $('#libReportText').textContent === 'Stored report' &&
+      $('#libList').textContent.includes('Selected report'), `a refresh ${failure} is visible alongside the old list and report`);
+    assert(draftWhilePending === 'My unsent question' && nodes.question.value === 'My unsent question' &&
+      !nodes.btn.disabled && !nodes.wrap.classList.contains('hidden'),
+      `a refresh ${failure} preserves the draft question and Ask control`);
+    refuseAcceptance = false;
+    const retry = refresh();
+    scans[2].resolve(listResult('Refreshed report'));
+    await retry;
+    assert($('#libList').textContent.includes('Refreshed report') && $('#libReportText').textContent === '' &&
+      nodes.question.value === '' && nodes.wrap.classList.contains('hidden'),
+      'a successful retry replaces the list and clears the old reader and Ask state together');
+  }
+
   // ── mount + visibility/enable rules; nothing auto-submits ──────────────────────────────────
   {
     const { ctl, calls, n } = makeCtl();
     assert(n.wrap.classList.contains('hidden'), 'the section mounts hidden (no report yet)');
     assert(n.btn.disabled === true, 'Ask starts disabled');
-    ctl.noteSelection(); ctl.noteOpenReportStart(); ctl.noteRefreshStart(); ctl.noteCleared();
+    ctl.noteSelection(); ctl.noteOpenReportStart(); ctl.noteCleared();
     ctl.setSource({ kind: 'library', handle: 'lib_a' }, true);
     assert(calls.length === 0, 'mount + selection + open + refresh + clear + setSource submit NOTHING (submission is explicit only)');
     assert(!n.wrap.classList.contains('hidden'), 'the section shows once an available report + source exist');
@@ -198,7 +340,7 @@ const clickAsk = (n) => n.btn.onclick({ preventDefault() { } });
   // ── epoch decision used by app.js: a late refresh must not clear ───────────────────────────
   {
     const { ctl } = makeCtl();
-    const refreshEpoch = ctl.noteRefreshStart();
+    const refreshEpoch = ctl.currentEpoch();
     assert(ctl.isCurrent(refreshEpoch), 'a refresh with no newer action is current (its completion MAY clear the reader)');
     ctl.noteOpenReportStart();
     assert(!ctl.isCurrent(refreshEpoch), 'after Open Report starts, that refresh is LATE — app.js skips its reader clear');
@@ -212,14 +354,14 @@ const clickAsk = (n) => n.btn.onclick({ preventDefault() { } });
     let loaded = false;
     const res = await RF.openPaneReportOrdered(ctl, {
       isLoaded: () => loaded,
-      refresh: async () => { order.push('refresh-start'); ctl.noteRefreshStart(); loaded = true; order.push('refresh-done(clears reader)'); },
+      refresh: async () => { order.push('refresh-start'); loaded = true; order.push('refresh-done'); },
       beforeRead: () => order.push('before-read'),
       readPane: async () => { order.push('read'); return { ok: true, status: 'available', text: 'PANE REPORT' }; },
       display: () => order.push('display'),
       displayError: () => order.push('display-error'),
     }, 'pty4');
     assert(res === 'done', 'the ordered open completes');
-    assert(order.join(' -> ') === 'refresh-start -> refresh-done(clears reader) -> before-read -> read -> display',
+    assert(order.join(' -> ') === 'refresh-start -> refresh-done -> before-read -> read -> display',
       'the initial Library refresh completes strictly BEFORE the pane report is read and displayed');
     assert(JSON.stringify(ctl._state().source) === JSON.stringify({ kind: 'pane', paneId: 'pty4' }),
       'the follow-up source recorded after the read is the PANE identity');
@@ -230,7 +372,7 @@ const clickAsk = (n) => n.btn.onclick({ preventDefault() { } });
     let displayed = 0;
     const res = await RF.openPaneReportOrdered(ctl, {
       isLoaded: () => false,
-      refresh: async () => { ctl.noteRefreshStart(); ctl.noteSelection(); /* user clicked a run mid-scan */ },
+      refresh: async () => { ctl.noteSelection(); },
       readPane: async () => ({ ok: true, status: 'available', text: 'T' }),
       display: () => { displayed++; },
     }, 'pty4');
@@ -251,6 +393,19 @@ const clickAsk = (n) => n.btn.onclick({ preventDefault() { } });
     releaseRead();
     const res = await p;
     assert(res === 'superseded' && displayed === 0, 'a pane read finishing after a newer action does not display');
+  }
+  {
+    const { ctl } = makeCtl();
+    let reads = 0;
+    const deps = {
+      isLoaded: () => false,
+      readPane: async () => { reads++; return { ok: true, status: 'available', text: 'T' }; },
+      display: () => {},
+    };
+    const stale = await RF.openPaneReportOrdered(ctl, { ...deps, refresh: async () => 'superseded' }, 'pty4');
+    assert(stale === 'superseded' && reads === 0, 'a superseded initial scan cannot continue its pane read');
+    const failedScan = await RF.openPaneReportOrdered(ctl, { ...deps, refresh: async () => 'failed' }, 'pty4');
+    assert(failedScan === 'done' && reads === 1, 'a failed initial scan still allows the independent pane read');
   }
   {
     // 4) An unavailable pane read records NO follow-up source.
@@ -277,5 +432,5 @@ const clickAsk = (n) => n.btn.onclick({ preventDefault() { } });
   }
 
   process.stdout.write(`\nreport-followup: ${passed} passed, ${failed} failed\n`);
-  process.exit(failed ? 1 : 0);
-})();
+  return { passed, failed };
+});

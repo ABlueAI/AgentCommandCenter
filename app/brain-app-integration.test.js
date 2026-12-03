@@ -77,6 +77,7 @@ eq(S.allowOnceButtons, 0, 'the permission card has no Allow once: approving happ
 eq(S.writes, [{ id: p1, data: '\u001b' }, { id: p2, data: '2' }], 'Deny reached its pane as Esc and an answer as its digit, at the IPC boundary');
 eq(S.duplicateWrites, [], 'a second Deny on the same prompt sends nothing');
 eq(S.newPermissionShown, true, 'when the pane asks again, the new card shows the new command');
+eq(S.oldCommandOnNewCard, false, 'and not the answered request above it on the screen (read from where the pane last started working)');
 eq(S.focusState, 'permission', 'a click on a node opens the In-focus card in its state');
 eq(S.denyWrites, [{ id: p1, data: '\u001b' }], 'Deny on the In-focus card reached the pane as Esc');
 assert(S.rightNow === true, 'Back to Right now shows the counts');
