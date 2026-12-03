@@ -92,7 +92,8 @@ function firstLine(text) {
 }
 
 // The operating system's own real path. On Windows this also expands 8.3 short names (such as
-// C:\Users\RUNNER~1), which git never prints, so the two compare as equal.
+// the "RUNNER~1" folder in the CI runner's temp path), which git never prints, so the two
+// compare as equal.
 function realPath(p) {
   return fs.realpathSync.native(p);
 }
