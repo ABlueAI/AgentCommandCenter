@@ -7,7 +7,7 @@ const { app, BrowserWindow, ipcMain, shell, dialog, session, safeStorage, clipbo
 const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
-const { spawn, execFile, execFileSync } = require('child_process');
+const helpers = require('./helper-programs');
 const crypto = require('crypto');
 const pty = require('@lydell/node-pty'); // prebuilt ConPTY — powers in-app terminals
 // Video-scout's Gemini model/media-resolution options are untrusted IPC input, same posture as
@@ -32,7 +32,6 @@ const { createNavGuards } = require('./nav-guard');
 // only the current repo root or one of its live git worktrees). Both dependency-free + unit-tested
 // (launchers.test.js / launcher-authz.test.js); the byte-invariance of the fenced-role gate + the
 // whole pty-start handler is asserted by launcher-fence-invariant.test.js.
-const { resolveVscodeExe, resolveTerminalExe } = require('./launchers');
 const { createLauncherAuthorizer } = require('./launcher-authz');
 // The launcher IPC boundary: gate -> authorize -> resolve exe -> shell-free spawn. Pure + unit-tested
 // (launcher-ipc.test.js); an untrusted sender or unauthorized dir spawns zero children.
@@ -74,7 +73,6 @@ const paneStatusShim = require('./pane-status/pane-status-runtime-shim');
 // natively-confirmed stale-lock liveness check (dependency B). Both are injected into the controller
 // below and nowhere else; no provider-event path can reach either.
 const paneStatusVersionMod = require('./pane-status/pane-status-version');
-const paneStatusLockMod = require('./pane-status/pane-status-lock');
 // MAIN-OWNED TURN ADMISSION BUDGET — Blue's turn-accounting OUTCOME B. For a controlled live evidence
 // run, main owns a durable per-pane allowance: direct terminal input to the controlled pane is blocked
 // here, and a paid prompt reaches the PTY only through the narrow controlled-submission handler, which
@@ -100,7 +98,8 @@ const { isAgentToken, isAgentPane, normalizeAgentToken } = require('./agent-git-
 // S06: kill a pane's whole process tree (taskkill /T) before pty.kill(); see process-tree.js.
 const { createProcessTreeKiller } = require('./process-tree');
 const processTree = createProcessTreeKiller({
-  platform: process.platform, env: process.env, execFile, execFileSync,
+  platform: process.platform, resolveTaskkill: () => helpers.path('taskkill'),
+  execFile: helpers.execFile, execFileSync: helpers.execFileSync,
   log: tlog,
 });
 const { createAdmissionBudget, REASON: ADMISSION_REASON } = require('./admission-budget');
@@ -254,18 +253,21 @@ const LIBRARY_MAX_BUFFER = 32 * 1024 * 1024;   // bounded stdout/stderr (a 4 MiB
 
 // Run the V5b2 library PowerShell boundary shell-free (execFile) and parse its JSON-only stdout.
 // -RunRoot is the fixed main-owned root; -RunId (Read only) is a main-issued identity. The script
-// always prints one JSON document even on internal error, so a parse failure is the only "reject".
+// reports application-level errors as JSON. Launch and transport errors reject the request.
 function runLibraryAction({ action, runId }) {
   return new Promise((resolve, reject) => {
     const args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', LIBRARY_SCRIPT,
       '-Action', action, '-RunRoot', VIDEO_SCOUT_RUN_ROOT];
     if (action === 'Read') args.push('-RunId', String(runId == null ? '' : runId));
-    execFile('powershell', args,
+    helpers.execFile(helpers.path('powershell'), args,
       { timeout: LIBRARY_TIMEOUT_MS, maxBuffer: LIBRARY_MAX_BUFFER, windowsHide: true, encoding: 'buffer' },
-      (_err, stdout) => {
+      (error, stdout) => {
         const text = Buffer.isBuffer(stdout) ? stdout.toString('utf8') : String(stdout || '');
         let parsed = null;
-        try { parsed = JSON.parse(text); } catch { parsed = null; }
+        try { parsed = JSON.parse(text); } catch { /* reported below */ }
+        if (error && !(error.code === 1 && !error.killed && parsed?.ok === false)) {
+          return reject(new Error(`library: ${helperError(error)}`));
+        }
         if (parsed && typeof parsed === 'object') return resolve(parsed);
         return reject(new Error('library: no JSON on stdout'));
       });
@@ -526,6 +528,11 @@ const ENTRY_PATH = path.join(__dirname, 'renderer', 'index.html');
 const ENTRY_URL = pathToFileURL(ENTRY_PATH).toString();
 const launcherGate = createTrustedSenderGate({ entryUrl: ENTRY_URL, getTrustedWindow: () => win });
 const ptys = new Map(); // terminal id -> pty process (in-app terminals)
+const pendingPaneIds = new Set();
+const startedPaneIds = new Set(); // Includes exited PTYs whose panes can still open a report.
+let nextPaneId = 0;
+let ptyRendererUnavailable = false;
+const MAX_PENDING_PANES = 128;
 const pendingPaneKills = new Set(); // closed panes whose process-tree cleanup has yet to finish
 // The only production PTY write primitive. Its admitted closure holds a module-private capability;
 // generic IPC can never manufacture that capability from renderer-controlled data.
@@ -635,14 +642,29 @@ function createWindow() {
       ],
     },
   });
-  win.webContents.on('render-process-gone', () => { claudeScout.shutdown(); });
+  // A reload or a renderer crash leaves the main-process PTYs alive (#331). Only the departing
+  // page's unused pane reservations are dropped; main's pane-ID sequence keeps counting.
+  win.webContents.on('render-process-gone', () => {
+    ptyRendererUnavailable = true;
+    pendingPaneIds.clear();
+    claudeScout.shutdown();
+  });
   win.webContents.on('destroyed', () => { claudeScout.shutdown(); });
-  // A reload (Ctrl+R in the default menu) restarts the renderer's pane numbering, so a run left
-  // going could send its estimate or audio request to a new pane with the same ID. Cancel it.
-  win.webContents.on('did-start-navigation', (details, _url, isInPlace, isMainFrame) => {
+  // A main-document reload replaces the renderer. A scout run left going could send its estimate
+  // or audio request to a page that no longer shows its pane, so cancel it.
+  win.webContents.on('did-start-navigation', (details, url, isInPlace, isMainFrame) => {
     const mainFrame = details?.isMainFrame ?? isMainFrame;
     const sameDocument = details?.isSameDocument ?? isInPlace;
-    if (mainFrame && !sameDocument) claudeScout.shutdown();
+    if (mainFrame && !sameDocument) {
+      claudeScout.shutdown();
+      if ((details?.url ?? url) === ENTRY_URL) {
+        ptyRendererUnavailable = true;
+        pendingPaneIds.clear();
+      }
+    }
+  });
+  win.webContents.on('did-navigate', (_event, url) => {
+    if (url === ENTRY_URL) ptyRendererUnavailable = false;
   });
   // Startup credential notices (loadStoredCredentials) wait for the page, then go to the Logs tab.
   win.webContents.once('did-finish-load', () => flushCredentialNotices((line) => {
@@ -782,64 +804,39 @@ app.whenReady().then(() => {
     net: require('net'),
     crypto,
     randomToken: () => crypto.randomBytes(32).toString('hex'),
-    // Dependency A. THE VERSION GATE MUST PROBE THE SAME `claude` THE PANE LAUNCHES.
-    //
-    // CORRECTED (advisory review, finding 3). This used to be `execFile('claude', ['--version'])`
-    // straight from Electron main, which resolves against MAIN'S PATH. The pane, by contrast, is a
-    // PowerShell PTY launched with -NoLogo -ExecutionPolicy Bypass -NoExit, and it LOADS THE USER'S
-    // POWERSHELL PROFILE — which can prepend to PATH or define a `claude` function. Those two
-    // resolutions can name different executables; the reviewed prototype recorded exactly that
-    // happening on this machine, so main's answer was never evidence about the pane's binary.
-    //
-    // (The spawn call itself is deliberately NOT reproduced in this comment. A source-order
-    //  assertion in admission-budget.test.js locates the real pty.spawn by its literal text, and a
-    //  comment containing that text would be found first and make the assertion measure the wrong
-    //  line — a defect this branch already caused once.)
-    //
-    // The resolver below runs ONE PowerShell process with the pane's flags minus `-NoExit`, resolves
-    // the bare name with Get-Command inside it, and invokes THAT resolved source for `--version`. No
-    // `-NoProfile`: the pane loads the profile, so the probe must too. Fail-closed at every branch —
-    // not found, empty source, timeout, nonzero exit, unparseable output — leaves the version null and
-    // every badge `unknown`/`version-mismatch`.
+    // Dependency A. Probe the provider inside a system PowerShell with the pane's flags and
+    // profile. The command resolved inside that profile determines the advisory badge.
     resolveVersion: () => paneStatusVersionMod.createClaudeVersionResolver({
-      execFile: require('child_process').execFile,
-      // The PATH/PATHEXT the PTY will inherit. Unfenced construction removes only admission keys;
-      // fenced construction copies both names case-insensitively with their exact values. Command
-      // resolution therefore stays identical even though fenced PTYs omit every unrelated ambient
-      // entry by construction.
+      execFile: helpers.execFile,
+      resolvePowerShell: () => helpers.path('powershell'),
       env: process.env,
       commandName: AGENT_CMD.claude,
       log: tlog,
     }).discover(),
-    // Dependency B. PID plus PROCESS START TIME, because a recycled PID is otherwise indistinguishable
-    // from the original lock owner. Anything it cannot determine becomes a conservative refusal.
-    //
-    // CORRECTED (advisory review, finding 7). The executable used to be selected by
-    // `process.env.ComSpec ? 'powershell.exe' : 'powershell.exe'` — a ternary whose branches are
-    // identical, so it consulted an environment variable and then ignored it, and handed a BARE NAME
-    // to execFile either way. A bare name is resolved through PATH. This one is resolved to a bounded
-    // absolute path under the validated system directory, and if it is not there the answer is
-    // "liveness unknown", which the lock turns into a refusal to clear.
+    // Dependency B. PID plus process start time distinguishes a recycled PID from the lock owner.
+    // An unsuccessful probe is reported as unknown so lock recovery refuses.
     resolveProcessStartTime: (pid) => new Promise((resolve) => {
-      const ps = paneStatusLockMod.resolveWindowsPowerShellPath(process.env);
-      if (!ps.ok) { tlog(`[pane-status] liveness resolver unavailable (${ps.reason})`); return resolve({ ok: false }); }
+      const failed = (reason) => {
+        reportIpcRefusal('pane-status liveness', reason);
+        resolve({ ok: false });
+      };
       try {
-        require('child_process').execFile(
-          ps.path,
+        helpers.execFile(
+          helpers.path('powershell'),
           ['-NoProfile', '-NonInteractive', '-Command',
             `$p = Get-Process -Id ${Number(pid)} -ErrorAction SilentlyContinue; ` +
             'if ($p) { "RUNNING " + [int64]($p.StartTime.ToUniversalTime() - [datetime]"1970-01-01").TotalMilliseconds } else { "GONE" }'],
-          { windowsHide: true, timeout: 15000, shell: false },
+          { windowsHide: true, timeout: 15000 },
           (err, stdout) => {
-            if (err) return resolve({ ok: false });
+            if (err) return failed(helperError(err));
             const out = String(stdout || '').trim();
             if (out === 'GONE') return resolve({ ok: true, running: false });
             const m = /^RUNNING\s+(\d+)$/.exec(out);
-            if (!m) return resolve({ ok: false });
+            if (!m) return failed('unrecognized-output');
             resolve({ ok: true, running: true, startTimeMs: Number(m[1]) });
           },
         );
-      } catch { resolve({ ok: false }); }
+      } catch (error) { failed(helperError(error)); }
     }),
     publishView: (view) => {
       const delivered = paneStatusPublishers.publishView(view);
@@ -913,7 +910,10 @@ app.whenReady().then(() => {
       if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
     },
   });
-  ipcMain.handle('library-list', (e) => libraryIpc.handleList(e));
+  ipcMain.handle('library-list', (e, generation) => libraryIpc.handleList(e, generation));
+  ipcMain.on('library-accept-list', (e, generation) => {
+    e.returnValue = libraryIpc.handleAcceptList(e, generation);
+  });
   ipcMain.handle('library-read', (e, handle) => libraryIpc.handleRead(e, handle));
   ipcMain.handle('library-open-report', (e, paneId) => libraryIpc.handleOpenReport(e, paneId));
 
@@ -1081,7 +1081,7 @@ function closeControlledRunOnShutdown() {
   if (!(admissionEnabled && admissionBudget.enabled)) return;
   for (const [id, p] of ptys) {
     if (!admissionBudget.isControlledPane(id)) continue;
-    try { p.kill(); } catch {} finally {
+    try { p.kill(); } catch { refusePty('pty-kill', 'terminal-kill-failed'); } finally {
       admissionBudget.notePaneExit(id);
       if (admissionIpc) admissionIpc.forgetPane(id);
     }
@@ -1115,8 +1115,10 @@ app.on('window-all-closed', () => {
   paneStatusNotifications.dispose();
   killPaneTreesOnShutdown();
   closeControlledRunOnShutdown();
-  for (const p of ptys.values()) { try { p.kill(); } catch {} }
+  for (const p of ptys.values()) { try { p.kill(); } catch { refusePty('pty-kill', 'terminal-kill-failed'); } }
   ptys.clear();
+  pendingPaneIds.clear();
+  startedPaneIds.clear();
   videoScoutRunIds.clear(); // window shutdown: the run-ID mapping is process-lifetime only
   // PANE STATUS teardown (finding 6). Clears the heartbeat, stops the named pipe, revokes every
   // token. Idempotent, and it initiates no process control of its own — the pane kills above are the
@@ -1126,10 +1128,32 @@ app.on('window-all-closed', () => {
 });
 
 // ---- helpers ----------------------------------------------------------------
-function git(args, cwd) {
-  return new Promise((resolve) => {
-    execFile('git', args, { cwd }, (_err, stdout) => resolve((stdout || '').trim()));
+function helperError(error) {
+  if (Number.isInteger(error?.code)) return `exit-${error.code}`;
+  const code = String(error?.code ?? 'unknown-error');
+  return /^[a-z0-9-]{1,48}$/i.test(code) ? code : 'unknown-error';
+}
+
+// The helper's own words for a failure (Git's "fatal: ...", a script's throw), as one bounded line
+// with control characters removed, so a refusal says why and cannot forge a second log line.
+function helperDetail(error) {
+  const text = String(error?.stderrExcerpt ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return text ? `: ${text.slice(0, 300)}` : '';
+}
+
+function runHelper(name, args, options) {
+  return new Promise((resolve, reject) => {
+    helpers.execFile(helpers.path(name), args, options, (error, stdout, stderr) => {
+      if (error) {
+        if (typeof stderr === 'string') error.stderrExcerpt = stderr.slice(0, 2000);
+        reject(error);
+      } else resolve(stdout);
+    });
   });
+}
+
+async function git(args, cwd) {
+  return (await runHelper('git', args, { cwd, windowsHide: true })).trim();
 }
 // Launch a detached external process (Windows Terminal, VS Code) and don't block. shell:false is
 // EXPLICIT and load-bearing (P12): callers resolve a real executable (Code.exe / wt.exe) and pass the
@@ -1139,7 +1163,7 @@ function git(args, cwd) {
 function launch(cmd, args, onError) {
   let child;
   try {
-    child = spawn(cmd, args, { detached: true, shell: false, windowsHide: false });
+    child = helpers.spawn(cmd, args, { detached: true, shell: false, windowsHide: false });
   } catch (e) {
     if (typeof onError === 'function') onError(e);
     return;
@@ -1206,7 +1230,10 @@ handleTrustedIpc('build-info', () => {
     buildInfoPromise = readBuildInfo({
       version: require('./package.json').version,
       instanceTag: instanceProfile.buildLabelTag,
-      runGit: (args) => git(args, __dirname),
+      runGit: (args) => git(args, __dirname).catch((error) => {
+        reportIpcRefusal('build-info', helperError(error));
+        throw error;
+      }),
     });
   }
   return buildInfoPromise;
@@ -1270,7 +1297,10 @@ handleTrustedIpc('list-repos', async () => {
 handleTrustedIpc('list-worktrees', async (repo) => {
   if (!repo) return [];
   tlog('list-worktrees: git worktree list START');
-  const out = await git(['worktree', 'list', '--porcelain'], repo);
+  const out = await git(['worktree', 'list', '--porcelain'], repo).catch((error) => {
+    reportIpcRefusal('list-worktrees', helperError(error));
+    return '';
+  });
   tlog('list-worktrees: git worktree list END');
   const items = [];
   let cur = {};
@@ -1284,7 +1314,13 @@ handleTrustedIpc('list-worktrees', async (repo) => {
   return items;
 });
 
-handleTrustedIpc('repo-github-url', async (repo) => remoteToHttps(await git(['remote', 'get-url', 'origin'], repo)));
+handleTrustedIpc('repo-github-url', async (repo) => {
+  try { return remoteToHttps(await git(['remote', 'get-url', 'origin'], repo)); }
+  catch (error) {
+    reportIpcRefusal('repo-github-url', helperError(error));
+    return '';
+  }
+});
 
 // ---- IPC: agents ------------------------------------------------------------
 // `detail` is a bounded diagnostic for the Logs tab only (an error code or one cleaned line of a
@@ -1324,14 +1360,16 @@ ipcMain.handle('new-agent', async (e, req) => {
   const script = path.join(SCRIPTS_DIR, 'new-agent.ps1');
   const worktree = path.join(path.dirname(repo.dir), `${path.basename(repo.dir)}-${task}`);
   const branch = `agent/${task}`;
-  const created = await new Promise((resolve) => {
-    execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', task],
-      { cwd: repo.dir }, (error, _stdout, stderr) => resolve(error
-        ? { ok: false, detail: boundedDetail(stderr) || boundedDetail(error.message) || 'no error output' }
-        : { ok: true }));
-  });
   // The script's own error line (for example a branch that already exists) goes to the Logs tab.
-  if (!created.ok) return refuse('worktree-creation-failed', created.detail);
+  // #323: PowerShell and Git are started by their resolved full paths, without a shell.
+  try {
+    await runHelper('powershell', [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', task, '-GitExe', helpers.path('git'),
+    ], { cwd: repo.dir, windowsHide: true });
+  } catch (error) {
+    return refuse('worktree-creation-failed',
+      boundedDetail(error && error.stderrExcerpt) || boundedDetail(error && error.message) || helperError(error));
+  }
   let tree;
   try { tree = fs.realpathSync.native(worktree); }
   catch (error) {
@@ -1341,7 +1379,7 @@ ipcMain.handle('new-agent', async (e, req) => {
   }
   let entries;
   try { entries = listGitWorktrees(repo.dir); }
-  catch (error) { return refuse('worktree-enumeration-failed', (error && error.code) || 'git-failed'); }
+  catch (error) { return refuse('worktree-enumeration-failed', helperError(error)); }
   const registered = entries.find((entry) =>
     entry.branch === `refs/heads/${branch}` && equalLaunchPaths(entry.path, tree));
   try {
@@ -1379,12 +1417,14 @@ handleTrustedIpc('remove-agent', async ({ repo, task }) => {
     return { ok: false, error: msg };
   }
   const script = path.join(SCRIPTS_DIR, 'remove-agent.ps1');
-  await new Promise((resolve) => {
-    execFile('powershell',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', task, '-Force'],
-      { cwd: repo }, () => resolve());
-  });
-  return { ok: true };  // normalized contract: { ok, error? } — matches new-agent / the refusal above (L3)
+  try {
+    await runHelper('powershell', [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', task, '-Force', '-GitExe', helpers.path('git'),
+    ], { cwd: repo, windowsHide: true });
+  } catch (error) {
+    return { ok: false, error: reportIpcRefusal('remove-agent', helperError(error) + helperDetail(error)) };
+  }
+  return { ok: true };
 });
 
 // Create a dedicated, fenced outputs sandbox for a research role (web-scout/operator) so it
@@ -1515,6 +1555,7 @@ const pageReaderGate = createTrustedSenderGate({ entryUrl: ENTRY_URL, getTrusted
 // folder for the report hand-off below.
 let lastPageReaderDir = null;
 const preparedOutputDirs = new Map();
+const preparedReviewerDirs = new Set();
 ipcMain.handle('page-reader-prepare', async (e, req) => {
   const sender = pageReaderGate.assess(e);
   if (!sender.ok) return { ok: false, error: sender.reason };
@@ -1586,11 +1627,14 @@ ipcMain.handle('page-report-to-reviewer', async (e) => {
   }
   const sandbox = await createOutputSandbox('page-report');
   if (!sandbox || !sandbox.ok) return { ok: false, error: 'page-report-sandbox-failed' };
+  let dir;
   try {
-    fs.writeFileSync(path.join(sandbox.dir, pageReaderMod.REPORT_FILE), text, { encoding: 'utf8', flag: 'wx' });
+    dir = fs.realpathSync.native(sandbox.dir);
+    fs.writeFileSync(path.join(dir, pageReaderMod.REPORT_FILE), text, { encoding: 'utf8', flag: 'wx' });
   } catch (err) {
     return { ok: false, error: 'page-report-copy-failed' };
   }
+  preparedReviewerDirs.add(dir);
   tlog('page-report-to-reviewer: report copied');
   return { ok: true, dir: sandbox.dir, initialPrompt: pageReaderMod.REVIEWER_PROMPT };
 });
@@ -1629,24 +1673,27 @@ ipcMain.handle('verify-fence', async (e, req) => {
 // write it to .agent-review.diff in that worktree so the read-only Reviewer can Read it —
 // the Reviewer has no shell, so the launcher produces the diff for it (Blue Helm spec §2).
 ipcMain.handle('review-diff', async (e, req) => {
-  const refuse = (reason) => refuseLaunch('Reviewer diff', reason);
+  const refuse = (reason, detail) => refuseLaunch('Reviewer diff', reason, detail);
   const sender = launcherGate.assess(e);
   if (!sender.ok) return refuse(sender.reason);
   if (!isLaunchRequest(req, ['worktree', 'base'])) return refuse('invalid-request');
   const base = req.base === undefined ? 'main' : req.base;
   if (!validBranchName(base)) return refuse('invalid-branch-name');
   // Git checks the complete ref grammar too (main's #316 guard), on top of the branch-name rule.
-  const refError = await new Promise((resolve) => {
-    execFile('git', ['check-ref-format', '--allow-onelevel', base], { windowsHide: true }, resolve);
-  });
-  if (refError) return refuse(refError.code === 1 ? 'invalid-branch-name' : 'git-ref-check-failed');
+  try { await runHelper('git', ['check-ref-format', '--allow-onelevel', base], { windowsHide: true }); }
+  catch (error) {
+    if (error && error.code === 1) return refuse('invalid-branch-name');
+    return refuse('git-ref-check-failed', helperError(error));
+  }
   const dir = launcherAuthorizer.authorize(req.worktree);
   if (!dir.ok) return refuse(dir.reason);
-  const diff = await new Promise((resolve) => {
-    execFile('git', ['-C', dir.dir, 'diff', '--end-of-options', `refs/heads/${base}`, '--'],
-      { maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => resolve(error ? null : stdout));
-  });
-  if (diff === null) return refuse('git-diff-failed');
+  let diff;
+  try {
+    diff = await runHelper('git', ['-C', dir.dir, 'diff', '--end-of-options', `refs/heads/${base}`, '--'],
+      { maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+  } catch (error) {
+    return refuse('git-diff-failed', helperError(error));
+  }
   const fileName = '.agent-review.diff';
   const file = path.join(dir.dir, fileName);
   if (!diff.trim()) return { ok: true, empty: true, fileName };
@@ -1662,7 +1709,8 @@ function equalLaunchPaths(a, b) {
 }
 
 function listGitWorktrees(repo) {
-  const text = execFileSync('git', ['worktree', 'list', '--porcelain', '-z'], {
+  // #323: Git by its resolved full path, without a shell.
+  const text = helpers.execFileSync(helpers.path('git'), ['worktree', 'list', '--porcelain', '-z'], {
     cwd: repo, encoding: 'utf8', timeout: 10000, windowsHide: true, maxBuffer: 4 * 1024 * 1024,
   });
   return text.split('\0\0').flatMap((record) => {
@@ -1692,9 +1740,7 @@ function listOutputSandboxes(root, role) {
     return fs.readdirSync(outputs, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => path.join(outputs, entry.name))
-      .filter((dir) => role === 'page-report'
-        ? /^page-report-\d{4}(?:-\d{2}){2}T\d{2}(?:-\d{2}){2}(?:-[A-Za-z0-9]{6})?$/.test(path.basename(dir))
-        : preparedOutputDirs.get(dir) === role);
+      .filter((dir) => preparedOutputDirs.get(dir) === role);
   } catch (error) {
     if (error.code === 'ENOENT') return [];
     throw error;
@@ -1707,10 +1753,11 @@ function listOutputSandboxes(root, role) {
 // repository whose name the folder carries (new-agent's `<repo>-<task>` sibling) is listed first;
 // the other repositories are listed only if that finds nothing, so a hand-made worktree elsewhere
 // still launches.
-function listLauncherAuthorizedDirs({ repoRootsOnly = false, sandboxRole = null, includeReport = false } = {}, candidate = null) {
+// A Reviewer's page-report folder is checked in pty-start (resolvePtyWorkingDirectory, #325), not here.
+function listLauncherAuthorizedDirs({ repoRootsOnly = false, sandboxRole = null } = {}, candidate = null) {
   const root = loadSettings().projectsRoot;
   if (sandboxRole) return listOutputSandboxes(root, sandboxRole);
-  const dirs = includeReport ? listOutputSandboxes(root, 'page-report') : [];
+  const dirs = [];
   const repos = fs.readdirSync(root, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(root, entry.name, '.git')))
     .map((entry) => path.join(root, entry.name));
@@ -1727,9 +1774,9 @@ function listLauncherAuthorizedDirs({ repoRootsOnly = false, sandboxRole = null,
   for (const repo of [...likely, ...repos.filter((r) => !likely.includes(r))]) {
     let trees;
     try { trees = listGitWorktrees(repo).map((entry) => entry.path); }
-    catch {
+    catch (error) {
       // Only the independently enumerated repository root is authorized; say why its worktrees refuse.
-      sendMainLog('Launcher: git worktree list failed for one repository; its worktrees cannot launch', 'error');
+      sendMainLog(`Launcher: git worktree list failed for one repository (${helperError(error)}); its worktrees cannot launch`, 'error');
       continue;
     }
     dirs.push(...trees);
@@ -1788,7 +1835,7 @@ function probeManagedRegistryKey(key) {
   const parentKey = parts.slice(0, -1).join('\\');
   const parentLine = [hive].concat(parts.slice(1, -1)).join('\\').toLowerCase();
   const childLine = [hive].concat(parts.slice(1)).join('\\').toLowerCase();
-  const listing = execFileSync('reg', ['query', parentKey], {
+  const listing = helpers.execFileSync(helpers.path('reg'), ['query', parentKey], {
     encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 10000, maxBuffer: 4 * 1024 * 1024,
   });
   const unrecognized = () => new Error('registry-probe-unrecognized-listing');
@@ -1838,6 +1885,8 @@ const ptyStartAuthority = createPtyStartAuthority({
       validRoles: VALID_ROLES, fencedRoles: FENCED_ROLES, validClis: new Set(Object.keys(AGENT_CMD)),
     });
     if (!launch || launch.ok !== true) return launch;
+    const inputRefusal = ptyLaunchInputRefusal(opts, launch);
+    if (inputRefusal) return { ok: false, reason: inputRefusal };
     const withAuthority = applyAuthority(launch, opts.authority);
     if (withAuthority.ok === true && withAuthority.authority !== null) {
       tlog(`pty-start: authority=${withAuthority.authority} permission-mode=${withAuthority.permissionMode || 'not-applied'}`);
@@ -1865,11 +1914,20 @@ const launcherAuthorizer = createLauncherAuthorizer({
   isDirectory: (p) => fs.statSync(p).isDirectory(),
   listAuthorizedDirs: listLauncherAuthorizedDirs,
 });
+// Pane start-up is the hot path: a match within 30 s of the last enumeration skips the per-repo
+// `git worktree list`; a miss enumerates afresh (launcher-authz.js cacheMs).
+const PTY_CWD_AUTH_CACHE_MS = 30 * 1000;
+const ptyCwdAuthorizer = createLauncherAuthorizer({
+  realpath: (p) => fs.realpathSync.native(p),
+  isDirectory: (p) => fs.statSync(p).isDirectory(),
+  listAuthorizedDirs: listLauncherAuthorizedDirs,
+  cacheMs: PTY_CWD_AUTH_CACHE_MS,
+});
 const launcherIpc = createLauncherIpc({
   assessSender: (e) => launcherGate.assess(e),
   authorize: (p) => launcherAuthorizer.authorize(p),
-  resolveVscode: () => resolveVscodeExe({ env: process.env, exists: fs.existsSync }),
-  resolveTerminal: () => resolveTerminalExe({ env: process.env, exists: fs.existsSync }),
+  resolveVscode: () => helpers.resolve('code'),
+  resolveTerminal: () => helpers.resolve('wt'),
   launch,
   // Bounded visible refusal on the same main-error channel the nav/%-path refusals use — reason
   // CONSTANT only, never the offending path.
@@ -2011,8 +2069,7 @@ function sessionMemoryCall(fn) {
 }
 // paneId -> the main-minted session ID of the Claude pane running in it.
 const paneSessions = new Map();
-// `expected`, when given, is the session the caller started: a pane id the renderer reused (after a
-// reload) then maps to a newer session, which an old pane's exit must not close.
+// `expected`, when given, is the session owned by the exiting process.
 function stopPaneSession(id, reason, expected) {
   const sid = paneSessions.get(id);
   if (!sid || (expected !== undefined && sid !== expected)) return;
@@ -2101,18 +2158,100 @@ function touchPaneSession(id) {
 // Each renderer terminal pane gets a real ConPTY here: PowerShell spawned in the
 // worktree, optionally running the chosen agent CLI, with bytes streamed both ways.
 // This is what makes agents run *inside* the Command Center window.
-ipcMain.handle('pty-start', (e, opts) => {
-  // FIRST STATEMENT, DELIBERATELY. Sender trust and main-owned classification run before ANY log,
-  // filesystem read, pane-status enrolment, admission claim, command construction or spawn. The
-  // previous handler logged `opts.cwd` and `opts.role` here — before any validation — and
-  // dereferenced `opts.id` on a malformed payload, producing a TypeError instead of a visible
-  // refusal. Both are closed by moving the gate ahead of the log and refusing on a bad shape.
+const PTY_LAUNCH_FIELDS = new Set([
+  'cwd', 'cli', 'agent', 'role', 'authority', 'resumeSessionId', 'model', 'effort', 'initialPrompt',
+  'videoScout', 'videoUrl', 'videoModel', 'mediaResolution', 'analysisMode', 'startOffset',
+  'endOffset', 'sliceRanges', 'analysisFocus', 'cols', 'rows',
+]);
+const MAX_PTY_WRITE_BYTES = 64 * 1024;
+function validPtySize(cols, rows) {
+  return Number.isInteger(cols) && cols >= 1 && cols <= 500
+    && Number.isInteger(rows) && rows >= 1 && rows <= 300;
+}
+
+function ptyLaunchInputRefusal(opts, launch) {
+  if (Object.keys(opts).some((key) => !PTY_LAUNCH_FIELDS.has(key))) return 'unknown-launch-field';
+  const { cwd, cols = 80, rows = 24, model, effort, initialPrompt } = opts;
+  if (!validPtySize(cols, rows)) return 'invalid-terminal-size';
+  if (cwd !== undefined && (typeof cwd !== 'string' || cwd.length > 4096
+    || !path.isAbsolute(cwd) || /[\x00-\x1f\x7f]/.test(cwd))) return 'invalid-working-directory';
+  if (model !== undefined && !VALID_MODELS.has(model)) return 'invalid-launch-model';
+  if (effort !== undefined && !VALID_EFFORTS.has(effort)) return 'invalid-launch-effort';
+  if (initialPrompt !== undefined && (typeof initialPrompt !== 'string' || initialPrompt.length > 4096
+    || initialPrompt.includes('\0') || (initialPrompt && launch.kind !== LAUNCH_KIND.ROLE))) {
+    return 'invalid-initial-prompt';
+  }
+  return null;
+}
+
+// Each failure has its own bounded reason (the caller prefixes `cwd-`), so a settings, home-folder or
+// authorizer fault is not reported as a bad folder.
+function resolvePtyWorkingDirectory(cwd, launch) {
+  if (cwd === undefined) {
+    let home;
+    try { home = fs.realpathSync.native(process.env.USERPROFILE || app.getPath('home')); }
+    catch { return { ok: false, reason: 'home-unresolved' }; }
+    let isDir = false;
+    try { isDir = fs.statSync(home).isDirectory(); } catch { isDir = false; }
+    return isDir ? { ok: true, dir: home } : { ok: false, reason: 'home-not-a-directory' };
+  }
+  let permitted;
+  try { permitted = ptyCwdAuthorizer.authorize(cwd); }
+  catch { return { ok: false, reason: 'authorization-failed' }; }
+  if (permitted.ok || launch.role !== 'reviewer' || permitted.reason !== 'not-authorized') return permitted;
+  // Page-report handoff creates a separate main-owned sandbox for Reviewer. With no outputs folder
+  // (or no readable settings) there is no such sandbox, so the authorizer's refusal stands.
+  let outputs;
+  try { outputs = fs.realpathSync.native(path.join(loadSettings().projectsRoot, '.command-center', 'outputs')); }
+  catch { return permitted; }
+  let report;
+  try { report = fs.realpathSync.native(cwd); } catch { return { ok: false, reason: 'unresolved-path' }; }
+  try {
+    if (!sameResumeFolder(path.dirname(report), outputs) || !path.basename(report).startsWith('page-report-')) return permitted;
+    if (preparedReviewerDirs.has(report)) return { ok: true, dir: report };
+    const history = sessionMemoryCall(() => sessionMemory().list());
+    if (history.ok && history.records.some((r) => r.role === 'reviewer' && sameResumeFolder(r.worktree, report))) {
+      return { ok: true, dir: report };
+    }
+    return permitted;
+  } catch {
+    return { ok: false, reason: 'reviewer-check-failed' };
+  }
+}
+
+function refusePty(channel, reason) {
+  reportIpcRefusal(channel, reason);
+  return { ok: false, error: reason };
+}
+
+ipcMain.handle('pty-reserve', (e) => {
+  if (ipcSenderRefusal('pty-reserve', e)) return { ok: false, error: 'untrusted-sender' };
+  if (ptyRendererUnavailable) return refusePty('pty-reserve', 'renderer-navigating');
+  if (pendingPaneIds.size >= MAX_PENDING_PANES || nextPaneId >= 999999) {
+    return refusePty('pty-reserve', 'pane-id-limit');
+  }
+  const id = 'pty' + (++nextPaneId);
+  pendingPaneIds.add(id);
+  return { ok: true, id };
+});
+
+ipcMain.on('pty-release', (e, id) => {
+  if (ipcSenderRefusal('pty-release', e)) return;
+  if (!pendingPaneIds.delete(id)) refusePty('pty-release', 'unknown-reservation');
+});
+
+ipcMain.handle('pty-start', (e, opts, id) => {
+  // Sender trust and classification precede filesystem reads, claims, and process startup.
   const authorized = ptyStartAuthority.assess(e, opts);
-  if (!authorized.ok) return { ok: false, error: authorized.reason };
+  if (!authorized.ok) {
+    if (authorized.stage === 'classify') pendingPaneIds.delete(id);
+    return { ok: false, error: authorized.reason };
+  }
+  if (!pendingPaneIds.delete(id)) return refusePty('pty-start', 'unknown-reservation');
   const launch = authorized.launch;
   // Bounded: kind and the fence verdict only. No cwd, no role-supplied string, no prompt.
   tlog(`pty-start: START kind=${launch.kind} fenced=${launch.fenced}`);
-  const { id, cols, rows } = opts;
+  const { cols = 80, rows = 24 } = opts;
   let admissionPaneClaimed = false;
   const refuseAdmissionStart = (reason) => {
     const line = `[admission] eligible Claude pane startup REFUSED [${reason}]`;
@@ -2125,40 +2264,69 @@ ipcMain.handle('pty-start', (e, opts) => {
   // a successful spawn (below), so a refused/failed launch leaves no mapping.
   let acceptedRunId = null;
 
+  // #330's checks on top of #325's: classify (ptyLaunchInputRefusal) has already checked the payload's
+  // fields, size, model, effort and the opening prompt's type and length. The opening prompt is put
+  // into the -Command string as one quoted argument (buildAgentCommand), so only plain characters pass.
   const refuse = (reason) => refuseLaunch('Pane launch', reason);
-  if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id)) return refuse('invalid-pane-id');
   if (ptys.has(id)) return refuse('pane-already-running');
-  if ([cols, rows].some((size) => size !== undefined && (!Number.isInteger(size) || size < 1 || size > 4096))) {
-    return refuse('invalid-pane-size');
-  }
-  if (opts.model !== undefined && !VALID_MODELS.has(opts.model)) return refuse('invalid-role-model');
-  if (opts.effort !== undefined && !VALID_EFFORTS.has(opts.effort)) return refuse('invalid-role-effort');
   if (opts.initialPrompt !== undefined && opts.initialPrompt !== ''
-      && (typeof opts.initialPrompt !== 'string' || opts.initialPrompt.length > 4096
-        || !/^[A-Za-z0-9][A-Za-z0-9 .,/!?_:()'-]*$/.test(opts.initialPrompt))) {
+      && !/^[A-Za-z0-9][A-Za-z0-9 .,/!?_:()'-]*$/.test(opts.initialPrompt)) {
     return refuse('invalid-opening-prompt');
   }
 
-  // The profile is the explicit default when a non-role pane has no repo selected.
-  // An explicitly supplied folder must resolve and be authorized for this kind of launch.
-  let cwd;
-  if (opts.cwd === undefined && launch.kind !== LAUNCH_KIND.ROLE) {
-    cwd = process.env.USERPROFILE || app.getPath('home');
+  // The main process requires fenced roles to launch inside the ensure-output-dir sandbox.
+  // That working directory is the sandbox root for the tool hook's separate file checks.
+  let fencedCwd = null;
+  let definition;
+  if (launch.fenced) {
+    const fenceRefuse = (reason) => {
+      const line = `Fenced launch refused [${reason}]`;
+      tlog(line);
+      if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
+      return { ok: false, error: reason };
+    };
+    const declaredCwd = opts.cwd;
+    let resolvedRoot, resolvedCwd;
     try {
-      if (!fs.statSync(cwd).isDirectory()) return refuse('missing-home-directory');
-    } catch { return refuse('missing-home-directory'); }
-  } else {
-    const folder = launcherAuthorizer.authorize(opts.cwd, {
-      sandboxRole: launch.fenced ? launch.role : null,
-      includeReport: launch.role === 'reviewer',
-    });
-    if (!folder.ok) return refuse(folder.reason);
-    cwd = folder.dir;
+      const outputsRoot = path.join(loadSettings().projectsRoot, '.command-center', 'outputs');
+      resolvedRoot = fs.realpathSync.native(outputsRoot);
+      resolvedCwd = fs.realpathSync.native(declaredCwd);
+      if (!fs.statSync(resolvedCwd).isDirectory()) return fenceRefuse('fenced-cwd-not-a-directory');
+    } catch {
+      return fenceRefuse('fenced-cwd-missing');
+    }
+    const fold = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+    const within = fold(resolvedCwd) === fold(resolvedRoot) ||
+                   fold(resolvedCwd).startsWith(fold(resolvedRoot) + path.sep);
+    if (!within) {
+      return fenceRefuse('fenced-cwd-outside-outputs-sandbox');
+    }
+    // #330: inside the outputs root is not enough. The folder must be a sandbox this Mako session
+    // prepared for this role (ensure-output-dir or page-reader-prepare).
+    const sandbox = launcherAuthorizer.authorize(declaredCwd, { sandboxRole: launch.role });
+    if (!sandbox.ok) return refuse(sandbox.reason);
+    if (!equalLaunchPaths(sandbox.dir, resolvedCwd)) return refuse('not-authorized');
+    tlog('pty-start: fenced-role cwd check PASSED');
+
+    // PHASE 2, AND ONLY NOW. Containment is established. The role's deployed definition is read and
+    // its fence policy checked; the pane is then given that exact definition (`--agents`/`--settings`).
+    definition = ptyStartAuthority.authorizeRole({ role: launch.role }, true);
+    if (!definition.ok) return { ok: false, error: definition.reason };
+    tlog('pty-start: fenced-role declaration ACCEPTED');
+    fencedCwd = resolvedCwd;
   }
 
-  let definition;
-  if (launch.kind === LAUNCH_KIND.ROLE) {
-    definition = ptyStartAuthority.authorizeRole({ role: launch.role }, launch.fenced);
+  // Never spawn into a missing directory or substitute home for an explicit working directory.
+  // #330: a role pane always names its folder; only a plain shell or CLI pane may start in home.
+  if (fencedCwd === null && opts.cwd === undefined && launch.kind === LAUNCH_KIND.ROLE) {
+    return refuse('role-folder-missing');
+  }
+  const workingDir = fencedCwd !== null ? { ok: true, dir: fencedCwd }
+    : resolvePtyWorkingDirectory(opts.cwd, launch);
+  if (!workingDir.ok) return refusePty('pty-start', 'cwd-' + workingDir.reason);
+  const cwd = workingDir.dir;
+  if (launch.kind === LAUNCH_KIND.ROLE && !launch.fenced) {
+    definition = ptyStartAuthority.authorizeRole({ role: launch.role }, false);
     if (!definition.ok) return { ok: false, error: definition.reason };
   }
 
@@ -2181,7 +2349,7 @@ ipcMain.handle('pty-start', (e, opts) => {
     return { ok: false, error: resumeCheck.reason };
   }
   const resumeSessionId = resumeCheck.sessionId;
-  // -ExecutionPolicy Bypass so npm .ps1 shims (claude/codex/gemini) always launch.
+  // Main-owned CLI/script launches keep the flags required by the tool shims.
   const args = ['-NoLogo', '-ExecutionPolicy', 'Bypass', '-NoExit'];
   if (launch.videoScout) {
     if (!geminiKey) {
@@ -2202,7 +2370,7 @@ ipcMain.handle('pty-start', (e, opts) => {
     // and passes it as a discrete -RunId argument. The renderer never generates, supplies, or
     // derives it, and it is never parsed from terminal output. PowerShell re-validates it before any
     // filesystem use. It is stored in the pane->runId registry below but is NOT returned to the
-    // renderer (pty-start still returns only { ok }).
+    // renderer.
     const runId = generateRunId();
     acceptedRunId = runId;
     // -OutDir is the fixed main-owned run root (V5b2). It equals feed-gemini.ps1's own default, so the
@@ -2221,7 +2389,7 @@ ipcMain.handle('pty-start', (e, opts) => {
   const admissionLaunch = prepareAdmissionPaneLaunch({
     plan: admissionPlan,
     budget: admissionBudget,
-    opts,
+    opts: { ...opts, id },
     validRoles: VALID_ROLES,
   });
   if (!admissionLaunch.ok) return refuseAdmissionStart(admissionLaunch.reason);
@@ -2294,16 +2462,17 @@ ipcMain.handle('pty-start', (e, opts) => {
     agentTokenMissingNoticeSent = true;
     if (win && !win.isDestroyed()) win.webContents.send('main-error', 'Agent pane started WITHOUT the ABlueAgent token: it pushes with your own git login. Save the token in the key setup (🐙) to fix.');
   }
-  tlog(`pty-start: pty.spawn START cwd=${cwd}`);
+  tlog('pty-start: pty.spawn START');
   try {
-    p = pty.spawn('powershell.exe', args, {
+    const startupArgs = launch.kind === LAUNCH_KIND.SHELL ? ['-NoLogo', '-NoProfile'] : args;
+    p = pty.spawn('powershell.exe', startupArgs, {
       name: 'xterm-256color',
-      cols: cols || 80, rows: rows || 24,
+      cols, rows,
       cwd,
       env: ptyEnv,
     });
-  } catch (e) {
-    tlog(`pty-start: pty.spawn FAILED: ${e.message}`);
+  } catch {
+    tlog('pty-start: pty.spawn FAILED');
     // EXPERIMENT A: `envForPane` above ENROLLED this pane and minted its token before the spawn was
     // attempted. No process exists to report status, so main must hand the single Experiment A slot
     // back here — where it was taken — rather than relying on renderer cleanup. Revision 1 leaked the
@@ -2314,11 +2483,11 @@ ipcMain.handle('pty-start', (e, opts) => {
     // A durable pre-spawn claim exists but no process does. Close the run and void its remainder; the
     // already-persisted claim is never transferred to another pane.
     closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
-    if (win && !win.isDestroyed()) win.webContents.send('pty-exit', { id });
-    return { ok: false, error: String((e && e.message) || e) };
+    return refusePty('pty-start', 'spawn-failed');
   }
   tlog('pty-start: pty.spawn END ok');
   ptys.set(id, p);
+  startedPaneIds.add(id);
   if (claudeSessionId) {
     // Recorded only after a successful spawn, so a refused or failed launch leaves no record.
     // S09: a resumed session opens its existing record again in this pane.
@@ -2328,6 +2497,7 @@ ipcMain.handle('pty-start', (e, opts) => {
         sessionId: claudeSessionId, paneId: id, role: launch.role, cli: 'claude', worktree: cwd,
       }));
     if (resumeSessionId) tlog(`pty-start: resumed a recorded Claude session (record ${rec.ok ? 'reopened' : 'not reopened'})`);
+    if (rec.ok) preparedReviewerDirs.delete(cwd);
     // A resumed session is running even if its record couldn't be reopened, so it stays in
     // paneSessions and a second Resume of it is refused as already running.
     if (rec.ok || resumeSessionId) paneSessions.set(id, claudeSessionId);
@@ -2336,7 +2506,9 @@ ipcMain.handle('pty-start', (e, opts) => {
   // returned to the renderer). It intentionally OUTLIVES p.onExit below -- a finished run's report
   // stays openable until the pane is explicitly closed (pty-kill) or the window shuts down.
   if (acceptedRunId) { videoScoutRunIds.set(id, acceptedRunId); tlog(`pty-start: registered video-scout runId for pane ${id}`); }
-  p.onData((data) => { if (win && !win.isDestroyed()) win.webContents.send('pty-data', { id, data }); });
+  p.onData((data) => {
+    if (ptys.get(id) === p && win && !win.isDestroyed()) win.webContents.send('pty-data', { id, data });
+  });
   // NOTE: onExit removes the PTY handle but deliberately does NOT remove the run-ID mapping (V5b1).
   //
   // TWO REGISTRIES, TWO DELIBERATELY DIFFERENT LIFETIMES — and the difference is the point.
@@ -2352,8 +2524,10 @@ ipcMain.handle('pty-start', (e, opts) => {
   // So pane status is notified HERE (finding 6 / Work Order 1 § F.7: PTY exit is authoritative and does
   // not wait for a SessionEnd hook that may never fire), while the run-ID mapping is deliberately not.
   p.onExit(() => {
-    ptys.delete(id);
+    // The process is gone, so a pending tree cleanup must never close it or target its PID.
     pendingPaneKills.delete(p);
+    if (ptys.get(id) !== p) return; // an explicit close already handled it
+    ptys.delete(id);
     if (claudeSessionId) stopPaneSession(id, sessionMemoryMod.STOP_REASON.EXITED, claudeSessionId);
     // PANE STATUS: publish `exited` first, while the pane is still addressable, then revoke its token.
     paneStatus.notePaneExit(id);
@@ -2363,7 +2537,7 @@ ipcMain.handle('pty-start', (e, opts) => {
     if (admissionIpc) admissionIpc.forgetPane(id);
     if (win && !win.isDestroyed()) win.webContents.send('pty-exit', { id });
   });
-  return { ok: true };
+  return { ok: true, id };
 });
 // TURN ADMISSION BUDGET — THE DIRECT-INPUT CHOKEPOINT.
 //
@@ -2377,30 +2551,52 @@ ipcMain.handle('pty-start', (e, opts) => {
 // and it never echoes the bytes. Uncontrolled panes take the original path, byte-for-byte.
 ipcMain.on('pty-write', (e, payload) => {
   if (ipcSenderRefusal('pty-write', e)) return;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)
+    || Object.keys(payload).some((key) => key !== 'id' && key !== 'data')
+    || typeof payload.data !== 'string') {
+    return refusePty('pty-write', 'invalid-terminal-input');
+  }
+  // Its own reason, so an oversized write is not mistaken for a malformed one. The renderer splits
+  // large input (pastes) into chunks under this bound (ptyWriteChunked in renderer/app.js).
+  if (payload.data.length > MAX_PTY_WRITE_BYTES
+    || Buffer.byteLength(payload.data, 'utf8') > MAX_PTY_WRITE_BYTES) {
+    return refusePty('pty-write', 'terminal-input-too-large-64kb');
+  }
   const { id, data } = payload;
-  // S46: input reaching a Claude pane is the session's activity (at most one write an hour).
-  touchPaneSession(id);
-  admissionPtyBoundary.writeDirect(id, data);
+  try {
+    const result = admissionPtyBoundary.writeDirect(id, data);
+    if (result.ok) touchPaneSession(id);
+    else if (result.reason === 'pty-missing') refusePty('pty-write', 'unknown-live-pane');
+    // The admission boundary reports blocked input itself with throttling.
+  } catch {
+    refusePty('pty-write', 'terminal-write-failed');
+  }
 });
 ipcMain.on('pty-resize', (e, payload) => {
   if (ipcSenderRefusal('pty-resize', e)) return;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)
+    || Object.keys(payload).some((key) => key !== 'id' && key !== 'cols' && key !== 'rows')
+    || !validPtySize(payload.cols, payload.rows)) {
+    return refusePty('pty-resize', 'invalid-terminal-size');
+  }
   const { id, cols, rows } = payload;
   const p = ptys.get(id);
-  if (p) {
-    try { p.resize(cols, rows); }
-    catch (err) { tlog(`pty-resize ${id} failed (process likely exiting): ${(err && err.message) || err}`); }
-  }
+  if (!p) return refusePty('pty-resize', 'unknown-live-pane');
+  try { p.resize(cols, rows); }
+  catch { refusePty('pty-resize', 'terminal-resize-failed'); }
 });
 function finishPendingPaneKill(pane) {
   if (!pendingPaneKills.delete(pane)) return;
   try { pane.kill(); }
-  catch { tlog('[process-tree] could not close PTY after tree cleanup'); }
+  catch { refusePty('pty-kill', 'terminal-kill-failed'); }
 }
 
-// S06: pty-kill kills the pane's process tree first (taskkill /T needs the live shell), then pty.kill().
-ipcMain.on('pty-kill', (e, id) => {
-  if (ipcSenderRefusal('pty-kill', e)) return;
+// An explicit pane close. A reload or a renderer crash never comes here: the main-process PTYs
+// stay alive across both (#331), and main's pane-ID sequence keeps counting, so no ID is reused.
+function retirePtyPane(id, stopReason) {
+  startedPaneIds.delete(id);
   const p = ptys.get(id);
+  // S06: kill the pane's process tree first (taskkill /T needs the live shell), then pty.kill().
   if (p) {
     ptys.delete(id);
     pendingPaneKills.add(p);
@@ -2418,6 +2614,13 @@ ipcMain.on('pty-kill', (e, id) => {
   // A close may never get a process-exit event. Notify admission after updating main's run state.
   if (admissionEnabled && win && !win.isDestroyed()) win.webContents.send('pty-exit', { id, closed: true });
   // S08: last, after the kill is started, so recording can never block it.
-  stopPaneSession(id, sessionMemoryMod.STOP_REASON.CLOSED);
+  stopPaneSession(id, stopReason);
+}
+
+ipcMain.on('pty-kill', (e, id) => {
+  if (ipcSenderRefusal('pty-kill', e)) return;
+  if (pendingPaneIds.delete(id)) return;
+  if (!startedPaneIds.has(id)) return refusePty('pty-kill', 'unknown-pane');
+  retirePtyPane(id, sessionMemoryMod.STOP_REASON.CLOSED);
 });
 

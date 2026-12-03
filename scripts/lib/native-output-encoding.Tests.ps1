@@ -17,7 +17,8 @@
   (where the bug was found: UTF-8 0xE2 0x80 0x93 decoded as CP437 -> U+0393 U+00C7 U+00F4). A control
   case (no fix) proves the mojibake reproduces -- so a regression that dropped the fix would fail this
   suite -- and the fixed case uses the exact production pattern (New-NativeOutputEncoding scoped around
-  the capture, restored in finally). No network, no paid call.
+  the capture, restored in finally). The SDK integration case also invokes feed-gemini.ps1 with
+  the same native byte fixture and checks what the entry point streams and saves. No network, no paid call.
 #>
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here 'get-native-output-encoding.ps1')
@@ -30,7 +31,9 @@ $em = [char]0x2014   # EM DASH
 # UTF-8 en dash (0xE2 0x80 0x93) mis-decoded as CP437 becomes these three code points:
 $mojibakeEn = ([char]0x0393).ToString() + ([char]0x00C7) + ([char]0x00F4)
 
-$nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+# Two node.exe on PATH (as on the Windows CI runner) make Get-Command return both. Take the first,
+# as a bare `node` call would, so .Source is one path and not two joined by a space.
+$nodeCmd = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 $nodeExe = if ($nodeCmd) { $nodeCmd.Source } else { $null }
 
 # A node script that emits real UTF-8 en/em dashes. String.fromCharCode keeps THIS file ASCII-only;
@@ -149,25 +152,57 @@ Describe 'V5b1 native-output decoding (FAIL 2, real node execution)' {
             $fixed.EncAfterScope | Should Be 437
         }
     }
+
+    $feedGemini = Join-Path (Split-Path $here -Parent) 'feed-gemini.ps1'
+    It 'streams and persists exact Unicode on the SDK route under a CP437 console' {
+        $runId = 'run-20260722-090000-000-4444-abcdef03'
+        $capture = & {
+            # Stub only the metadata probe and SDK entry point. The SDK fixture still writes native
+            # bytes via Node, decoded using the encoding feed-gemini sets for the capture.
+            function Get-Command {
+                if ($args[0] -eq 'yt-dlp') { return $nodeCmd }
+                throw "Unexpected command lookup: $($args[0])"
+            }
+            function Start-Job   { [PSCustomObject]@{ Id = 1 } }
+            function Wait-Job    { $true }
+            function Receive-Job { '100|NA' }
+            function Remove-Job  { }
+            function node {
+                if ((Split-Path -Leaf $args[0]) -cne 'gemini-video-sdk.js') {
+                    throw "Expected the SDK entry point, got $($args[0])"
+                }
+                & $nodeExe $nodeScriptPath
+            }
+
+            $previousEncoding = [Console]::OutputEncoding
+            try {
+                [Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding(437)
+                $lines = & $feedGemini -Url 'https://youtu.be/aqz-KE-bpKQ' -VideoScout -StartOffset 0 -EndOffset 30 `
+                    -OutDir $TestDrive -RunId $runId
+                [PSCustomObject]@{ Lines = $lines; CodePage = [Console]::OutputEncoding.CodePage }
+            }
+            finally {
+                [Console]::OutputEncoding = $previousEncoding
+            }
+        }
+
+        $runDir = Join-Path $TestDrive $runId
+        $manifest = Get-Content -LiteralPath (Join-Path $runDir 'manifest.json') -Raw -Encoding UTF8 -ErrorAction Stop |
+            ConvertFrom-Json -ErrorAction Stop
+        $manifest.route | Should Be 'sdk'
+        $manifest.outcome | Should Be 'completed'
+        $report = Get-Content -LiteralPath (Join-Path $runDir $manifest.reportFile) -Raw -Encoding UTF8 -ErrorAction Stop
+        $expected = "[00:00:00${en}00:00:07] $em intro"
+        ($capture.Lines | Where-Object { $_ -like '* intro' }) | Should BeExactly $expected
+        (($report -split '\r?\n') | Where-Object { $_ -like '* intro' }) | Should BeExactly $expected
+        $capture.CodePage | Should Be 437
+    }
 }
 
-Describe 'V5b1 native-output decoding: feed-gemini.ps1 source wiring' {
-    $feedGemini = Join-Path (Split-Path $here -Parent) 'feed-gemini.ps1'
-    $src = Get-Content -LiteralPath $feedGemini -Raw -Encoding UTF8
-
-    It 'dot-sources the shared native-output encoding helper' {
-        $src | Should Match 'get-native-output-encoding\.ps1'
-    }
-    It 'scopes console encoding for the SDK and uses a UTF-8 child stream for the CLI' {
-        ([regex]::Matches($src, '\[Console\]::OutputEncoding = New-NativeOutputEncoding')).Count | Should Be 1
-        ([regex]::Matches($src, '\[Console\]::OutputEncoding = \$prevOutputEncoding')).Count | Should Be 1
-        $launcher = Get-Content -LiteralPath (Join-Path $here 'invoke-video-scout-process.ps1') -Raw
+Describe 'V5b1 native-output decoding: CLI child stream wiring' {
+    It 'uses a UTF-8 child stream for the CLI' {
+        $launcher = Get-Content -LiteralPath (Join-Path $here 'invoke-video-scout-process.ps1') -Raw -ErrorAction Stop
         $launcher | Should Match 'StandardOutputEncoding = \[System.Text.Encoding\]::UTF8'
-    }
-    It 'sets UTF-8 encoding BEFORE invoking node on the SDK route' {
-        $setIdx  = $src.IndexOf('[Console]::OutputEncoding = New-NativeOutputEncoding')
-        $nodeIdx = $src.IndexOf('& node $sdkScript')
-        ($setIdx -gt 0 -and $nodeIdx -gt $setIdx) | Should Be $true
     }
 }
 

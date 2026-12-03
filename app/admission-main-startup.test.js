@@ -45,7 +45,7 @@ const ENTRY_URL = require('url').pathToFileURL(path.join(__dirname, 'renderer', 
 function makeElectronStub(userDataDir, record) {
   const fakeWebContents = {
     mainFrame: { url: ENTRY_URL },
-    on() {}, isDestroyed: () => false, setWindowOpenHandler() {}, openDevTools() {},
+    on() {}, once() {}, isDestroyed: () => false, setWindowOpenHandler() {}, openDevTools() {},
     send(ch, line) {
       record.sent.push(String(line));
       if (ch === 'main-error') record.mainErrors.push(String(line));
@@ -128,16 +128,17 @@ async function bootMain(admissionEnv, options) {
     whenReadyCalls: 0, appUserModelIds: [], mainErrors: [],
   };
   const electronStub = makeElectronStub(userDataDir, record);
-  // Only the shutdown scenarios opt in to a spawnable PTY. It is a plain object: no process exists,
+  // Tests with panes opt in to a spawnable PTY. It is a plain object: no process exists,
   // and its onExit callback is recorded but NEVER invoked — exactly the teardown race in which a
   // synchronous quit outruns node-pty's asynchronous exit notification.
   const ptyStub = {
     spawn(file, args, spawnOpts) {
       record.ptySpawns += 1;
       if (!opt.spawnable) throw new Error('pty.spawn must not run in this test');
-      record.spawns.push({ args: (args || []).slice(), env: (spawnOpts && spawnOpts.env) || {} });
+      const writes = [];
+      record.spawns.push({ args: (args || []).slice(), env: (spawnOpts && spawnOpts.env) || {}, writes });
       return {
-        pid: 4242, onData() {}, onExit() {}, write() {}, resize() {},
+        pid: 4242, onData() {}, onExit() {}, write(bytes) { writes.push(bytes); }, resize() {},
         kill() { record.kills += 1; if (opt.killThrows) throw new Error('kill failed'); },
       };
     },
@@ -149,6 +150,17 @@ async function bootMain(admissionEnv, options) {
     if (request === 'electron') return electronStub;
     if (request === '@lydell/node-pty') return ptyStub;
     if (request === 'fs' && parent?.filename === MAIN_PATH && opt.mainFs) return opt.mainFs;
+    // main.js starts every helper through helper-programs (PR #323), so a test's child-process
+    // stub, or its `execFile` alone, is handed to that boundary.
+    const helperProcess = opt.childProcess
+      || (opt.execFile ? { ...realLoad.call(this, 'child_process', parent, false), execFile: opt.execFile } : null);
+    if (helperProcess && request === './helper-programs' && parent?.filename === MAIN_PATH) {
+      const helpers = realLoad.apply(this, arguments).createHelperPrograms({ childProcess: helperProcess });
+      return {
+        ...helpers,
+        path: (name) => name === 'powershell' && opt.powershell ? opt.powershell : helpers.path(name),
+      };
+    }
     if (opt.childProcess && request === 'child_process' && parent?.filename === MAIN_PATH) return opt.childProcess;
     const loaded = realLoad.apply(this, arguments);
     if (request === 'child_process' && opt.execFile) return { ...loaded, execFile: opt.execFile };
@@ -262,7 +274,7 @@ const LEDGER = 'admission-ledger.json';
     deepEqual(gitCalls, []);
     const listed = await list(trusted, r.userDataDir);
     deepEqual(gitCalls, [{
-      command: 'git', args: ['worktree', 'list', '--porcelain'], cwd: r.userDataDir,
+      command: require('./helper-programs').path('git'), args: ['worktree', 'list', '--porcelain'], cwd: r.userDataDir,
     }]);
     deepEqual(listed, [
       { path: r.userDataDir, branch: 'main' },
@@ -298,6 +310,34 @@ const LEDGER = 'admission-ledger.json';
     assert(r.record.ptySpawns === 0, 'no PTY is spawned during startup');
   }
 
+  section('(2b) the registered pty-write handler forwards ordinary terminal input');
+  {
+    const { record, userDataDir, loadError } = await bootMain(VALID_ENV, { spawnable: true });
+    try {
+      if (loadError) throw loadError;
+      const { webContents } = record;
+      const event = { sender: webContents, senderFrame: webContents.mainFrame };
+      const start = record.handled.get('pty-start');
+      const write = record.on.get('pty-write');
+      // Main issues each pane ID (PR #325's pty-reserve); the launch options carry none.
+      const reserve = () => record.handled.get('pty-reserve')(event).id;
+      const controlledId = reserve();
+      const controlled = await start(event, { cli: 'claude', cols: 80, rows: 24 }, controlledId);
+      const state = await record.handled.get(CH_STATE)(event);
+      const ordinaryId = reserve();
+      const ordinary = await start(event, { cols: 80, rows: 24 }, ordinaryId);
+      assert(controlled.ok === true && state.state.paneId === controlledId, 'the admission run is bound to the first pane');
+      assert(ordinary.ok === true && record.spawns.length === 2, 'the ordinary shell gets its own PTY');
+      const inputs = ['x', '\r', '\x1b[200~pasted text\x1b[201~'];
+      for (const data of inputs) write(event, { id: ordinaryId, data });
+      assert(JSON.stringify(record.spawns[1].writes) === JSON.stringify(inputs),
+        'ordinary PTY receives each typed and pasted byte in order');
+      for (const fn of record.appHandlers.get('will-quit') || []) fn();
+    } finally {
+      fs.rmSync(userDataDir, { recursive: true, force: true });
+    }
+  }
+
   // ---- (3) MALFORMED requested configuration: protective, not ordinary ------------------------
   section('(3) admission configuration MALFORMED but REQUESTED -- fails closed');
   const malformed = [
@@ -321,7 +361,7 @@ const LEDGER = 'admission-ledger.json';
     assert(typeof ptyStart === 'function', '[' + label + '] pty-start is registered');
     if (typeof ptyStart === 'function') {
       let res = null, threw = null;
-      try { res = ptyStart({}, { id: 'pty1', cli: 'claude', cols: 80, rows: 24 }); } catch (e) { threw = e; }
+      try { res = ptyStart({}, { cli: 'claude', cols: 80, rows: 24 }, 'pty1'); } catch (e) { threw = e; }
       assert(r.record.ptySpawns === 0, '[' + label + '] an eligible Claude pane never reaches pty.spawn');
       assert(threw === null && !!res && res.ok === false,
         '[' + label + '] eligible Claude startup is visibly refused' +
@@ -387,7 +427,8 @@ const LEDGER = 'admission-ledger.json';
     async function bindControlledPane(r) {
       const ptyStart = r.record.handled.get('pty-start');
       const ev = { sender: r.record.webContents, senderFrame: r.record.webContents.mainFrame };
-      return ptyStart(ev, { id: 'pty1', cli: 'claude', cols: 80, rows: 24 });
+      const { id } = r.record.handled.get('pty-reserve')(ev);
+      return ptyStart(ev, { cli: 'claude', cols: 80, rows: 24 }, id);
     }
 
     // S1 — window-all-closed with a bound pane whose onExit never fires.
@@ -453,7 +494,7 @@ const LEDGER = 'admission-ledger.json';
       'S4: before-quit closes the run too');
     const helper = src.slice(src.indexOf('function closeControlledRunOnShutdown()'));
     const helperBody = helper.slice(0, helper.indexOf('\n}\n') === -1 ? helper.indexOf('\r\n}\r\n') : helper.indexOf('\n}\n'));
-    assert(/try \{ p\.kill\(\); \} catch \{\} finally \{\s*admissionBudget\.notePaneExit\(id\);/.test(helperBody),
+    assert(/try \{ p\.kill\(\); \} catch \{[^}]+\} finally \{\s*admissionBudget\.notePaneExit\(id\);/.test(helperBody),
       'S4: notePaneExit is attempted in finally, even if kill() throws');
   }
 
@@ -491,12 +532,14 @@ const LEDGER = 'admission-ledger.json';
       const ev = { sender: r.record.webContents, senderFrame: r.record.webContents.mainFrame };
       const before = r.record.spawns.length;
       const launch = { cols: 80, rows: 24, ...opts };
+      // A fenced role starts only in a sandbox main prepared for it this session (#330).
       if (opts.role === 'web-scout' || opts.role === 'operator') {
         const sandbox = await r.record.handled.get('ensure-output-dir')(ev, { role: opts.role });
         if (!sandbox.ok) throw new Error('fixture sandbox was not prepared: ' + sandbox.error);
         launch.cwd = sandbox.dir;
       }
-      const res = await r.record.handled.get('pty-start')(ev, launch);
+      const { id } = r.record.handled.get('pty-reserve')(ev);
+      const res = await r.record.handled.get('pty-start')(ev, launch, id);
       const spawned = r.record.spawns.length === before + 1 ? r.record.spawns[r.record.spawns.length - 1] : null;
       return { res, spawned, cmd: spawned ? spawned.args.join(' ') : '', env: spawned ? spawned.env : {} };
     }
@@ -515,7 +558,7 @@ const LEDGER = 'admission-ledger.json';
       // W1 — the controlled pane, then a non-target web-scout and a non-target operator in the same run.
       const r1 = await boot(ENV);
       assert(r1.loadError === null, 'W1: main.js evaluates under a valid controlled run');
-      const c = await start(r1, Object.assign({ id: 'pty1', role: 'web-scout', cli: 'claude' }, SPOOF));
+      const c = await start(r1, { role: 'web-scout', cli: 'claude' });
       assert(!!c.spawned && (!c.res || c.res.ok !== false), 'W1: the controlled fenced web-scout pane spawns');
       assert(c.cmd.split(GRANT).length === 2, 'W1: its command carries the CLI grant exactly once');
       assert(c.cmd.indexOf(DENIALS + ' ' + GRANT) !== -1, 'W1: directly after the main-issued denials');
@@ -526,13 +569,13 @@ const LEDGER = 'admission-ledger.json';
       const ledger = JSON.parse(fs.readFileSync(path.join(r1.userDataDir, LEDGER), 'utf8'));
       assert(ledger.runs['webfetch-probe-run'].paneId === 'pty1', 'W1: the ledger binds the run to that pane');
 
-      const nt = await start(r1, Object.assign({ id: 'pty2', role: 'web-scout', cli: 'claude' }, SPOOF));
+      const nt = await start(r1, { role: 'web-scout', cli: 'claude' });
       assert(!!nt.spawned, 'W1: a second web-scout in the same run launches as a non-target pane');
       assert(nt.cmd.indexOf('--allowedTools') === -1 && nt.cmd.indexOf('WebFetch(') === -1,
         'W1: the non-target web-scout gets NO CLI grant');
       assert(nt.env[MODE_KEY] === 'disabled' && modeNames(nt.env).length === 1,
         'W1: and exactly the `disabled` mode');
-      const op = await start(r1, { id: 'pty3', role: 'operator', cli: 'claude' });
+      const op = await start(r1, { role: 'operator', cli: 'claude' });
       assert(!!op.spawned && noWebFetch(op), 'W1: a non-target operator gets no grant and no mode');
 
       // W2 — admission absent: an ordinary web-scout, with an ambient mode variant in process.env.
@@ -540,14 +583,17 @@ const LEDGER = 'admission-ledger.json';
       let r2;
       try {
         r2 = await boot({});
-        const ws = await start(r2, Object.assign({ id: 'pty1', role: 'web-scout', cli: 'claude' }, SPOOF));
+        const spoof = await start(r2, { role: 'web-scout', cli: 'claude', ...SPOOF });
+        assert(!spoof.spawned && spoof.res.error === 'unknown-launch-field',
+          'W2: renderer-supplied policy and environment fields are visibly refused before spawn');
+        const ws = await start(r2, { role: 'web-scout', cli: 'claude' });
         assert(!!ws.spawned && ws.cmd.indexOf('--allowedTools') === -1 && ws.cmd.indexOf('WebFetch(') === -1,
           'W2: with no admission run, web-scout gets NO CLI grant');
         assert(ws.env[MODE_KEY] === 'disabled' && modeNames(ws.env).length === 1,
           'W2: and exactly the `disabled` mode, whatever the ambient environment says');
-        const b = await start(r2, { id: 'pty2', role: 'builder', cli: 'claude', cwd: repo });
+        const b = await start(r2, { role: 'builder', cli: 'claude', cwd: repo });
         assert(!!b.spawned && noWebFetch(b), 'W2: an unfenced builder receives neither grant nor any mode variant');
-        const bare = await start(r2, { id: 'pty3', cli: 'claude' });
+        const bare = await start(r2, { cli: 'claude' });
         assert(!!bare.spawned && noWebFetch(bare), 'W2: a bare Claude pane receives neither grant nor any mode variant');
       } finally {
         delete process.env.blue_helm_controlled_webfetch_mode;
@@ -556,13 +602,13 @@ const LEDGER = 'admission-ledger.json';
 
       // W3 / W4 — a CONTROLLED pane of another role never gets the WebFetch grant.
       const r3 = await boot(Object.assign({}, ENV, { BLUE_HELM_ADMISSION_RUN_ID: 'webfetch-probe-operator' }));
-      const cop = await start(r3, { id: 'pty1', role: 'operator', cli: 'claude' });
+      const cop = await start(r3, { role: 'operator', cli: 'claude' });
       const l3 = JSON.parse(fs.readFileSync(path.join(r3.userDataDir, LEDGER), 'utf8'));
       assert(!!cop.spawned && l3.runs['webfetch-probe-operator'].paneId === 'pty1',
         'W3: a fenced operator can be the controlled pane');
       assert(cop.cmd.indexOf(DENIALS) !== -1 && noWebFetch(cop), 'W3: and it gets its denials but no WebFetch grant or mode');
       const r4 = await boot(Object.assign({}, ENV, { BLUE_HELM_ADMISSION_RUN_ID: 'webfetch-probe-builder' }));
-      const cb = await start(r4, Object.assign({ id: 'pty1', role: 'builder', cli: 'claude', cwd: repo }, SPOOF));
+      const cb = await start(r4, { role: 'builder', cli: 'claude', cwd: repo });
       const l4 = JSON.parse(fs.readFileSync(path.join(r4.userDataDir, LEDGER), 'utf8'));
       assert(!!cb.spawned && l4.runs['webfetch-probe-builder'].paneId === 'pty1' && noWebFetch(cb),
         'W4: a controlled unfenced builder gets no WebFetch grant or mode');
@@ -579,7 +625,7 @@ const LEDGER = 'admission-ledger.json';
       try {
         const r5 = await boot(Object.assign({}, ENV, { BLUE_HELM_ADMISSION_RUN_ID: 'webfetch-probe-drift' }));
         const before5 = r5.record.ptySpawns;
-        const d = await start(r5, { id: 'pty1', role: 'web-scout', cli: 'claude' });
+        const d = await start(r5, { role: 'web-scout', cli: 'claude' });
         assert(!!d.res && d.res.ok === false && d.res.error === 'fence-policy-matcher-does-not-cover-declared-tools',
           'W5: the controlled web-scout start is REFUSED for missing WebFetch matcher coverage');
         assert(r5.record.ptySpawns === before5 && d.spawned === null,
@@ -730,6 +776,8 @@ const LEDGER = 'admission-ledger.json';
   section('(9) trusted sender at every registered IPC channel, settings, and review diff');
   {
     const gitCalls = [];
+    const powershellCalls = [];
+    const libraryOutcomes = [];
     // The review fixture uses real Git. The stubs record only main's calls and prevent any other
     // child process from running during the all-channel sweep.
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-ipc-'));
@@ -739,7 +787,10 @@ const LEDGER = 'admission-ledger.json';
     const outside = path.join(fixture, 'outside');
     const settingsPath = path.join(fixture, 'settings.json');
     const diffFile = path.join(worktree, '.agent-review.diff');
-    const realGit = (args) => childProcess.execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const helpers = require('./helper-programs');
+    const gitExe = helpers.path('git');
+    const powershell = process.platform === 'win32' ? helpers.path('powershell') : process.execPath;
+    const realGit = (args) => childProcess.execFileSync(gitExe, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     try {
       for (const dir of [repo, outside]) fs.mkdirSync(dir, { recursive: true });
       realGit(['-C', repo, 'init', '-b', 'main']);
@@ -751,16 +802,26 @@ const LEDGER = 'admission-ledger.json';
       const initialSettings = { projectsRoot: projects, selectedRepo: repo, legacySetting: 'retained' };
       fs.writeFileSync(settingsPath, JSON.stringify(initialSettings));
       let allowReviewGit = false;
-      const r = await bootMain(VALID_ENV, { userDataDir: fixture, childProcess: {
+      const r = await bootMain(VALID_ENV, { userDataDir: fixture, powershell, childProcess: {
         execFile(file, args, options, callback) {
+          if (file === powershell && args.includes('-Action')) {
+            const next = libraryOutcomes.shift();
+            callback(next.error, Buffer.from(next.stdout, 'utf8'), Buffer.alloc(0));
+            return;
+          }
+          if (file === powershell) {
+            powershellCalls.push({ args, options });
+            callback(Object.assign(new Error('worktree script failed'), { code: 1 }), '', 'fatal: fixture\x1b[31m reason\r\nsecond line');
+            return;
+          }
           gitCalls.push(args);
-          if (allowReviewGit && file === 'git') return childProcess.execFile(file, args, options, callback);
+          if (allowReviewGit && file === gitExe) return childProcess.execFile(file, args, options, callback);
           callback(new Error('Unexpected subprocess in the IPC sweep'), '');
         },
         execFileSync(file, args, options) {
           gitCalls.push(args);
-          // Keep main's options (its cwd names the repository for `git worktree list`).
-          if (allowReviewGit && file === 'git') return childProcess.execFileSync(file, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+          // Keep the caller's options (its cwd names the repository for `git worktree list`).
+          if (allowReviewGit && file === gitExe) return childProcess.execFileSync(file, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
           throw new Error('Unexpected subprocess in the IPC sweep');
         },
       } });
@@ -797,10 +858,45 @@ const LEDGER = 'admission-ledger.json';
           }
         }
       }
-      assert(gitCalls.length === 0 && r.record.ptySpawns === 0, 'refused senders start no subprocesses');
+      assert(gitCalls.length === 0 && powershellCalls.length === 0 && r.record.ptySpawns === 0, 'refused senders start no subprocesses');
 
       const sender = r.record.webContents;
       const trusted = { sender, senderFrame: sender.mainFrame };
+      fs.mkdirSync(path.join(projects, 'repo-review'));
+      const failedWorktree = { repo, task: 'review' };
+      // new-agent (#330) returns a reason constant and puts the helper's first error line, cleaned of
+      // colour codes and control characters, in the Logs tab; remove-agent returns the line itself.
+      const logsBefore = r.record.mainErrors.length;
+      const created = await r.record.handled.get('new-agent')(trusted, failedWorktree);
+      assert(created.ok === false && created.error === 'worktree-creation-failed'
+        && r.record.mainErrors.slice(logsBefore).includes('New agent refused: worktree-creation-failed (fatal: fixture reason)'),
+      `new-agent reports a failed helper, with its reason on one line, instead of accepting an existing worktree as success (got ${JSON.stringify(created.error)})`);
+      const removed = await r.record.handled.get('remove-agent')(trusted, failedWorktree);
+      assert(removed.ok === false && removed.error === 'remove-agent refused: exit-1: fatal: fixture [31m reason second line',
+        `remove-agent reports a failed helper, with its reason on one line, instead of accepting an existing worktree as success (got ${JSON.stringify(removed.error)})`);
+      assert(powershellCalls.length === 2 && powershellCalls.every(({ args, options }) =>
+        args.includes('-File') && args[args.indexOf('-GitExe') + 1] === gitExe && options.shell === false),
+      'both worktree scripts receive the resolved Git executable as one argument');
+      {
+        // The Library script's exit decides what reaches the window: its own JSON refusal (exit 1
+        // with ok:false) passes through; any other failed exit, or a killed run, is a subprocess failure.
+        const list = r.record.handled.get('library-list');
+        const exit = (code, extra) => Object.assign(new Error('library script exit'), { code }, extra);
+        const cases = [
+          [{ error: null, stdout: '{"ok":true,"entries":[],"total":0}' }, (res) => res.ok === true, 'exit 0 with JSON resolves'],
+          [{ error: exit(1), stdout: '{"ok":false,"reason":"fixture-refusal"}' }, (res) => res.ok === false && res.error === 'fixture-refusal', 'exit 1 with the script\'s own refusal passes that refusal on'],
+          [{ error: exit(2), stdout: '{"ok":false,"reason":"fixture-refusal"}' }, (res) => res.ok === false && res.error === 'library-subprocess-failed', 'any other exit code is a subprocess failure'],
+          [{ error: exit(1, { killed: true }), stdout: '{"ok":false,"reason":"fixture-refusal"}' }, (res) => res.ok === false && res.error === 'library-subprocess-failed', 'a killed run is a subprocess failure'],
+          [{ error: exit(1), stdout: '{"ok":true,"entries":[]}' }, (res) => res.ok === false && res.error === 'library-subprocess-failed', 'a failed exit never passes as success'],
+          [{ error: null, stdout: 'not json' }, (res) => res.ok === false && res.error === 'library-subprocess-failed', 'exit 0 without JSON is a subprocess failure'],
+        ];
+        for (const [outcome, check, label] of cases) {
+          libraryOutcomes.push(outcome);
+          const res = await list(trusted, require('crypto').randomUUID());
+          assert(check(res), `library list: ${label} (got ${JSON.stringify(res).slice(0, 120)})`);
+        }
+        assert(libraryOutcomes.length === 0, 'each library case ran the script once');
+      }
       const saveSettings = r.record.handled.get('save-settings');
       let saveError;
       try { await saveSettings(trusted, { theme: 'obsidian', unexpectedSetting: true }); }

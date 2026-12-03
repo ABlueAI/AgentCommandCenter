@@ -284,10 +284,15 @@ const REGIONS = [
     // Previous pin retained: 1896 / ba003038c21fb4c802fa0d86c0d65dd1e12774f24e57fe6568d15182c36d8de0
     // Launch checks authorize scoped directories and resolve the deployed role before spawning.
     // Previous pin retained: 2183 / 080893bcf88208575975d6cea67703c646b944e9495e625cf82d71520d7b93dc
+    // Branch pin: 1834 / bb0ce888...; main's #262 pin over `if (launch.fenced) {`: 1839 / 567c1649...
+    // Re-pinned after merging main (#325) on 2026-12-03: main's fenced containment (strict realpath,
+    // inside the outputs root) is kept, and this PR adds the prepared-sandbox check, the exact deployed
+    // role definition, the role-folder rule and the opening-prompt allowlist; other folders go through
+    // main's resolvePtyWorkingDirectory. Region: this PR's start anchor to the S09 comment.
     start: "const refuse = (reason) => refuseLaunch('Pane launch', reason);",
     end: '// S09: a resume request',
-    utf16Length: 1834,
-    sha: 'bb0ce88804b1b7ef0aa1aed3057a54fc347020663d5da58b9ef8efcaabb52110',
+    utf16Length: 3265,
+    sha: 'c2e6bcc1e6b2e0258ed26f843f9ccaed409ab7d79f93c828ed6cbd016d3906f0',
   },
   {
     name: 'ptyEnv block',
@@ -326,7 +331,7 @@ const REGIONS = [
     // pane-status enrolment, admission claim, command construction or spawn. The IPC event parameter
     // is consequently `e` rather than `_e`, which moves this region's own start anchor.
     // Previous pin retained: 13566 / da784a2e5c6be38e4daecc0e7fdfaf1f404aacfa5aac2cd01c8f6c2e2235fad9
-    start: "ipcMain.handle('pty-start', (e, opts) => {",
+    start: "ipcMain.handle('pty-start', (e, opts, id) => {",
     end: "ipcMain.on('pty-write'",
     // RE-PINNED when Experiment A was retired and production pane status landed. The handler now
     // enrolls the pane through the production controller instead of the prototype's envForPane().
@@ -398,14 +403,13 @@ const REGIONS = [
     // Previous pin retained: 17354 / 1ed564dea4af33f5dbe7afcb47b0d0cb2178ff1fb289a60b2e37a3d078581b2d
     // Launcher input and role source checks run before the admission claim and spawn.
     // Page-reader navigation adds the argument pinned above and rewords the env comment.
-    // Re-pinned after merging main: the branch's handler (16824) plus main's page-reader argument and
-    // env-comment rewording only (verified by diffing the region).
     // Previous pins: 18861 / 790e4fa2...; branch 16824 / a3e67026...; main 18721 / 3376aed5...
-    // Re-pinned after merging main (#331, pin 18753 / 57a73db9...): the one line main added, PTY exit
-    // removing its handle from pending tree cleanup (verified by diffing the region: 32 code units).
-    // Previous pin: 16932 / 726caf2885dbff60d338958127d89df0120ff1fcf9741dcff6cf3cf4a2e927a7
-    utf16Length: 16964,
-    sha: 'd40b506a13476bb8c233e2fcd84f7af45ba1e94291c891c8cefa309ba0289e11',
+    // Branch pin after merging #331: 16964 / d40b506a...; main's #325 pin: 18369 / b1ff8254...
+    // Re-pinned after merging main (#325, #323) on 2026-12-03: main's pane-ID reservation, its input
+    // checks, cwd resolution, shell -NoProfile start, refusal paths and exit guard, plus this PR's
+    // launch-folder, role-definition and opening-prompt checks (the region above).
+    utf16Length: 18705,
+    sha: '473d10b267be261da8f29acc1f7ca5961c70172b4891ad8bde6da1231412fd8f',
   },
 ];
 
@@ -451,7 +455,7 @@ assert(!/BLUE_HELM_PANE_STATUS_PANE_REF\s*:/.test(src),
 // re-pin cannot quietly drop them along with the hash.
 {
   const failTail = src.slice(mustFind(src, 'pty-start: pty.spawn FAILED', 'spawn-failure block'));
-  const failBlock = failTail.slice(0, mustFind(failTail, 'return { ok: false', 'spawn-failure block end'));
+  const failBlock = failTail.slice(0, mustFind(failTail, "return refusePty('pty-start', 'spawn-failed')", 'spawn-failure block end'));
   assert(failBlock.indexOf('paneStatus.releasePane(id)') !== -1,
     'a failed pty.spawn releases the pane-status enrolment in main\'s own failure path');
 }
@@ -498,25 +502,42 @@ assert(/admissionBudget\.notePaneExit\(id\)/.test(src),
 assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src),
   'main.js never calls a mutation that could restore or extend an allowance (none exists)');
 
-// The scoped launcher authorizer supplies the canonical cwd. The role
-// definition is checked after directory approval and before admission.
+// FENCE BOUNDARY CORRECTION (L1) content assertions — pinned as wiring so a future re-pin cannot drop
+// them with the hash. The fenced branch records the canonical cwd it resolved from, and the spawn cwd
+// uses it for fenced launches; other launches require their own directory authorization. #330: a fenced
+// folder must also be a sandbox prepared for that role, and every role pane gets its exact deployed
+// definition after its folder is approved.
 {
-  const gateStart = mustFind(src, 'const folder = launcherAuthorizer.authorize(opts.cwd,', 'launch folder gate');
-  const gate = src.slice(gateStart, mustFind(src, '// S09: a resume request', 'launch folder gate end'));
-  assert(gate.includes('sandboxRole: launch.fenced ? launch.role : null,')
-    && gate.includes('if (!folder.ok) return refuse(folder.reason);')
-    && gate.includes('cwd = folder.dir;'),
-    'the role-scoped folder gate refuses before using its canonical directory');
-  assert(gate.indexOf('ptyStartAuthority.authorizeRole({ role: launch.role }, launch.fenced)')
-    > gate.indexOf('cwd = folder.dir;'),
-    'role definition resolution follows launcher directory authorization');
+  const gateStart = mustFind(src, 'if (launch.fenced) {', 'fenced gate');
+  const gate = src.slice(gateStart, mustFind(src, '// Never spawn into a missing directory', 'fenced gate end'));
+  const assignAt = gate.indexOf('fencedCwd = resolvedCwd;');
+  const fencedDefinitionAt = gate.indexOf('definition = ptyStartAuthority.authorizeRole({ role: launch.role }, true);');
+  const sandboxAt = gate.indexOf('const sandbox = launcherAuthorizer.authorize(declaredCwd, { sandboxRole: launch.role });');
+  assert(assignAt !== -1 && fencedDefinitionAt !== -1 && assignAt > fencedDefinitionAt,
+    'L1: the fenced branch records resolvedCwd only AFTER the deployed definition was accepted');
+  assert(sandboxAt !== -1 && sandboxAt > gate.indexOf("return fenceRefuse('fenced-cwd-outside-outputs-sandbox');")
+    && gate.includes('if (!sandbox.ok) return refuse(sandbox.reason);')
+    && gate.includes("if (!equalLaunchPaths(sandbox.dir, resolvedCwd)) return refuse('not-authorized');")
+    && fencedDefinitionAt > sandboxAt,
+    'a fenced folder inside the outputs root must also be a sandbox prepared for its role, before its definition is read');
+  assert(src.includes("const workingDir = fencedCwd !== null ? { ok: true, dir: fencedCwd }\n    : resolvePtyWorkingDirectory(opts.cwd, launch)")
+    && src.includes('const cwd = workingDir.dir;'),
+    'L1: fenced launches spawn from the canonical cwd; other launches resolve an authorized directory');
+  const tail = src.slice(mustFind(src, '// Never spawn into a missing directory', 'cwd selection'),
+    mustFind(src, '// S09: a resume request', 'cwd selection end'));
+  assert(tail.indexOf("return refuse('role-folder-missing');") !== -1
+    && tail.indexOf("return refuse('role-folder-missing');") < tail.indexOf('resolvePtyWorkingDirectory(opts.cwd, launch)'),
+    'a role pane with no folder is refused before any home-folder default');
+  assert(tail.indexOf('definition = ptyStartAuthority.authorizeRole({ role: launch.role }, false);')
+    > tail.indexOf('const cwd = workingDir.dir;'),
+    'an unfenced role definition is resolved after its folder is authorized');
 }
 
 // CONTROLLED WEBFETCH content assertions — pinned as wiring so a future re-pin cannot drop them with the
 // hash. The grant is decided only after the admission claim, only from main-owned values, and the
 // command is built exactly once, after that decision.
 {
-  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts) => {", 'pty-start handler');
+  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id) => {", 'pty-start handler');
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
   const claimAt = handler.indexOf('admissionPaneClaimed = admissionLaunch.controlled === true;');
   const decideAt = handler.indexOf('const webFetch = controlledWebFetchLaunch({');
@@ -537,7 +558,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
 // the hash. The session ID is minted in main, after the WebFetch decision, only for Claude panes; it is
 // recorded only after a successful spawn; and the command builder accepts only a UUID.
 {
-  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts) => {", 'pty-start handler');
+  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id) => {", 'pty-start handler');
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
   const mintAt = handler.indexOf('const claudeSessionId = resumeSessionId\n    || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === \'claude\'))\n      ? crypto.randomUUID() : null);');
   assert(mintAt !== -1 && mintAt > handler.indexOf('const webFetch = controlledWebFetchLaunch({')
@@ -555,7 +576,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   // S09: the resume check runs after the spawn cwd is chosen and before the admission claim, a refusal
   // returns before anything else, and only main's checked copy of the ID can reach the command.
   const checkAt = handler.indexOf('const resumeCheck = sessionResume.checkResume({');
-  assert(checkAt !== -1 && checkAt > handler.indexOf('cwd = folder.dir;')
+  assert(checkAt !== -1 && checkAt > handler.indexOf('const cwd = workingDir.dir;')
     && checkAt < handler.indexOf('const admissionLaunch = prepareAdmissionPaneLaunch({'),
     'S09: the resume check runs after the spawn cwd is chosen and before the admission claim');
   const refuseAt = handler.indexOf('if (!resumeCheck.ok) {');
@@ -575,8 +596,11 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
     'S08: the process exit closes only the session this launch started, as `exited`');
   // The three call sites outside pty-start. Each runs AFTER its kill, so recording can never block one.
   const kill = src.slice(mustFind(src, "ipcMain.on('pty-kill'", 'pty-kill'), src.indexOf('\n});', src.indexOf("ipcMain.on('pty-kill'")));
-  const closeAt = kill.indexOf('stopPaneSession(id, sessionMemoryMod.STOP_REASON.CLOSED);');
-  assert(closeAt !== -1 && closeAt > kill.indexOf('processTree.killTree(p.pid'),
+  const retireAt = mustFind(src, 'function retirePtyPane(', 'retire helper');
+  const retire = src.slice(retireAt, mustFind(src, "ipcMain.on('pty-kill'", 'retire helper end'));
+  const closeAt = retire.indexOf('stopPaneSession(id, stopReason);');
+  assert(kill.includes('retirePtyPane(id, sessionMemoryMod.STOP_REASON.CLOSED);')
+    && retire.includes('processTree.killTree(p.pid') && closeAt > retire.indexOf('processTree.killTree(p.pid'),
     'S08: pty-kill closes the record as `closed`, after the tree kill is started');
   const shut = src.slice(mustFind(src, 'function killPaneTreesOnShutdown() {', 'shutdown kill'), src.indexOf('\n}', src.indexOf('function killPaneTreesOnShutdown() {')));
   const madeAt = shut.indexOf('sessionMemoryCall(() => sessionMemory().closeOpen(sessionMemoryMod.STOP_REASON.MAKO_CLOSED));');

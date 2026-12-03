@@ -21,8 +21,8 @@ function runBenchmark(before, after) {
     shim.buildShimContent = () => '';
     shim.resolveCmdExe = () => 'fixture-cmd';
     shim.buildHookArgs = () => [];
-    const lock = requireFromScript('../app/pane-status/pane-status-lock');
-    lock.resolveWindowsPowerShellPath = () => ({ ok: true, path: 'fixture-powershell' });
+    const helpers = requireFromScript('../app/helper-programs');
+    helpers.resolve = () => ({ ok: true, exe: 'fixture-powershell' });
     const censuses = JSON.parse(fixtures);
     require('node:child_process').spawnSync = (file) => {
       if (file === 'fixture-powershell') return censuses.shift();

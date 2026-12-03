@@ -559,11 +559,20 @@ app.whenReady().then(async () => {
   ipcMain.handle('get-gemini-key-status', () => ({ ok: true, hasKey: true, available: true }));
   ipcMain.handle('get-agent-token-status', () => ({ ok: true, hasToken: true }));
   ipcMain.handle('tlog-reset', () => ({ ok: true }));
+  ipcMain.handle('pty-reserve', () => ({ ok: true, id: 'pty1' }));
+  ipcMain.on('pty-release', () => {});
   ipcMain.handle('pty-start', () => { ipc.ptyStart += 1; return { ok: false, error: 'harness' }; });
   ipcMain.on('pty-kill', () => {});
   ipcMain.on('pty-write', () => {});
   ipcMain.on('pty-resize', () => {});
-  ipcMain.handle('library-list', () => ({ ok: true, entries: [], total: 0, invalidCount: 0, invalid: [], capExceeded: false }));
+  let libraryGeneration;
+  ipcMain.handle('library-list', (_e, generation) => {
+    libraryGeneration = generation;
+    return { ok: true, entries: [], total: 0, invalidCount: 0, invalid: [], capExceeded: false };
+  });
+  ipcMain.on('library-accept-list', (e, generation) => {
+    e.returnValue = { ok: typeof generation === 'string' && generation === libraryGeneration };
+  });
   ipcMain.handle('clipboard-read', () => ({ ok: true, text: '' }));
   ipcMain.handle('clipboard-write', () => ({ ok: true }));
   ipcMain.handle('open-external', () => ({ ok: true }));
