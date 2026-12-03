@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { createLibraryIpc } = require('../library-ipc');
 
+const { runAsyncSuite } = require('../test-helpers/run-async-suite');
 const appSource = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
 const noop = () => {};
 const cases = [];
@@ -107,6 +108,7 @@ function setup(overrides = {}) {
   };
   const window = {
     addEventListener: noop,
+    ccAgentTokenView: require('./agent-token-view'),
     ccAudioModuleHealth: require('./audio-module-health'),
     ccAuthorityChoice: require('./authority-choice'),
     ccClipboardConsumer: require('./clipboard-consumer'),
@@ -120,6 +122,7 @@ function setup(overrides = {}) {
     ccQuickLinksView: { createQuickLinksView: () => ({ load: noop }) },
     ccUsageView: { createUsageView: () => ({}) },
   };
+  let reserved = 0;
   const cc = {
     getSettings: async () => ({}),
     getGeminiKeyStatus: async () => ({ ok: true }),
@@ -128,7 +131,11 @@ function setup(overrides = {}) {
     saveSettings: async () => ({}),
     repoGithubUrl: async (repo) => 'https://example.test/' + repo,
     listWorktrees: async () => [],
-    ptyStart: async () => ({ ok: true }),
+    // Main reserves each pane ID before the pane is built (PR #325's ptyReserve), then starts it.
+    ptyReserve: async () => ({ ok: true, id: 'pty' + (++reserved) }),
+    ptyRelease: noop,
+    ptyResize: noop,
+    ptyStart: async (id) => ({ ok: true, id }),
     onPtyData: (handler) => { pty.data = handler; },
     onPtyExit: (handler) => { pty.exit = handler; },
     onClaudeVideoScoutEvent: noop,
@@ -138,8 +145,15 @@ function setup(overrides = {}) {
     ...overrides,
   };
   const addon = class {};
+  // The pane-ID sequence lives in session storage so a renderer reload never reuses an ID (#331).
+  const session = new Map();
+  const sessionStorage = {
+    getItem: (key) => (session.has(key) ? session.get(key) : null),
+    setItem: (key, value) => { session.set(key, String(value)); },
+  };
   const context = vm.createContext({
-    window, document, cc, Terminal, PtyParser: require('./pty-parser').PtyParser,
+    window, document, cc, Terminal, sessionStorage, PtyParser: require('./pty-parser').PtyParser,
+    crypto: require('node:crypto').webcrypto,
     agentDom: require('./agent-dom'),
     videoModelPolicy: require('./video-model-policy'),
     FitAddon: { FitAddon: class { fit() {} } },
@@ -251,7 +265,7 @@ test('#234 failed repository and agent refreshes are visible', async () => {
 test('#235 long-running terminals do not render hidden history and SDK usage still reaches Logs', async () => {
   const env = setup();
   await env.start();
-  env.evaluate('openInAppTerminal(); openInAppTerminal({ role: "video-scout" })');
+  await env.evaluate('(async () => { await openInAppTerminal(); await openInAppTerminal({ role: "video-scout" }); })()');
   env.flushFrames();
   const output = 'ordinary terminal output\r\n'.repeat(10_000);
   env.pty.data({ id: 'pty1', data: output });
@@ -337,7 +351,8 @@ test('#237 Refresh prevents a row from binding Ask to an expired Library handle'
     },
   });
   const env = setup({
-    libraryList: () => library.handleList(sender),
+    libraryList: (generation) => library.handleList(sender, generation),
+    libraryAcceptList: (generation) => library.handleAcceptList(sender, generation),
     libraryRead: (handle) => library.handleRead(sender, handle),
     libraryFollowup: async (request) => {
       asks.push(library.resolveHandle(request.handle));
@@ -373,17 +388,21 @@ test('#237 Refresh prevents a row from binding Ask to an expired Library handle'
   await env.evaluate('refreshLibrary()');
   assert.equal(env.document.querySelector('#libStatus').textContent, 'Scan failed.');
   assert.equal(env.document.querySelector('#libRefresh').disabled, false);
+  assert.equal(env.document.querySelector('#libList').inert, false);
+  // A failed scan swaps nothing in main: its handles change only when this window accepts a new
+  // list. So the list on screen still holds main's current handles, and Ask is never bound to an
+  // expired one (`asks` records what main resolves each handle to).
   const readsBefore = reads.length;
-  await freshRow.onclick();
+  await env.document.querySelector('#libList').children[0].onclick();
   question.value = 'What happened?';
   await env.evaluate('libFollowup.submit()');
-  assert.equal(reads.length, readsBefore, 'a row from the failed refresh does not read its report');
-  assert.deepEqual(asks, [run.runId], 'a rejected refresh retires the old Ask source');
+  assert.equal(reads.length, readsBefore + 1, 'a row kept after the failed refresh still reads its report');
+  assert.deepEqual(asks, [run.runId, run.runId], 'after a rejected refresh Ask still reaches the run main holds');
 });
 
 test('#239 Copy Output ignores cleared selection memory but preserves live pointer selection', async () => {
   const env = setup();
-  env.evaluate('openInAppTerminal()');
+  await env.evaluate('openInAppTerminal()');
   const pane = env.evaluate('terms.get("pty1")');
   const copy = pane.pane.querySelector('.copy-out');
   const speak = pane.pane.querySelector('.spk');
@@ -417,7 +436,8 @@ test('#239 Copy Output ignores cleared selection memory but preserves live point
   assert.equal(env.clipboard.at(-1), 'current buffer output', 'keyboard activation ignores an abandoned pointer snapshot');
 });
 
-(async () => {
+// runAsyncSuite fails the run if a case never settles, instead of Node exiting 0 with no summary.
+runAsyncSuite('renderer-state', async () => {
   let passed = 0;
   let failed = 0;
   for (const { name, run } of cases) {
@@ -431,5 +451,5 @@ test('#239 Copy Output ignores cleared selection memory but preserves live point
     }
   }
   process.stdout.write(`\nrenderer-state: ${passed} passed, ${failed} failed\n`);
-  if (failed) process.exitCode = 1;
-})();
+  return { passed, failed };
+});

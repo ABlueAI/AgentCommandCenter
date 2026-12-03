@@ -50,9 +50,10 @@ function resolveElectron() {
 
 /** Count Electron processes, and how many of them own a visible top-level window. */
 function electronProcessCensus() {
-  const ps = require(path.join(APP_DIR, 'pane-status', 'pane-status-lock')).resolveWindowsPowerShellPath(process.env);
+  // The app's helper resolver (System32 only, never PATH) replaced pane-status-lock's own lookup.
+  const ps = require(path.join(APP_DIR, 'helper-programs')).resolve('powershell');
   if (!ps.ok) return { ok: false, reason: ps.reason };
-  const r = cp.spawnSync(ps.path, ['-NoProfile', '-NonInteractive', '-Command',
+  const r = cp.spawnSync(ps.exe, ['-NoProfile', '-NonInteractive', '-Command',
     // Progress records would reach stderr when it is piped and fail a good census.
     '$ErrorActionPreference = "Stop"; $ProgressPreference = "SilentlyContinue"; '
     + '$p = @(Get-Process | Where-Object { $_.ProcessName -eq "electron" }); '

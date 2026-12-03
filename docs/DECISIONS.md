@@ -3,6 +3,19 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-02: plan rows that waited only on a cut PC check are done (follows D-095)
+
+Blue said this on 2026-12-02 in his main chat (Mako main), answering its recommendation, from PR
+#390's TLDR, to mark done the plan rows that still waited on a PC check he cut on 2026-12-01
+(D-095, recorded by PR #390: "Keep, 6 checks cut the rest."). His words are quoted as the hand-off
+for this PR relayed them (not verified here: this cloud session can't see that chat). 🤖 marks lines
+that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **Mark them done.** S07, S08, S09, S10, S11, S12, S15, S21, S36, S46, S54 and S66 are `DONE` with their merged PR in docs/PLAN-1.1.md. Each "Done when" says "PC check cut by Blue, 2026-12-01 (D-095; checklist step N): not tested; fixed if it shows up in use", never that a check passed. | "Yes, mark done" (2026-12-02) |
+| **🤖 Claude decided: which rows.** A row is marked done only if its PR is merged and a cut checklist step is the only thing its "Done when" still waits on (checked row by row, 2026-12-02). That holds for all 12; S12's Hexona-URL confirmation was part of cut step 29, so it goes with it. S31 stays `IN PROGRESS (#152)`: it also waits on Blue's re-runs of steps 23 and 24, which weren't cut; its "Done when" no longer asks for step 40's re-run, which was. No other row fits: the other open rows wait on a kept or open step, on Blue's input, or on work not yet merged. | Builder's reading of "Yes, mark done" (2026-12-02). |
+
 ## 2026-12-02: AGENTS.md names the sweeper's Job E (issue #387)
 
 Blue said this on 2026-12-02 in his main chat (Mako main), answering its recommendation on issue
@@ -106,6 +119,17 @@ it.
 | Decision | Blue's words |
 |---|---|
 | **No limit on how many Codex builds run at a time.** Blue starts as many Codex lanes as he likes and refreshes them after Codex's usage resets. Replaces the 2-at-a-time Codex cap (2026-11-21). Codex builds still don't count toward the runner's `parallel_cap`. | "why shouldnt i just paster more lanes over at codex and refresh them after resets. that seems like itd be fine" |
+
+## 2026-11-25: the commander's design (S67)
+
+Blue answered S67's needs-Blue question on PR #289 (his comment of 2026-11-25). It replaces D-084's
+"a local Claude chat" with a 30-minute heartbeat wherever they differ (the 2026-11-24 entry below);
+the rest of D-084 stands. How docs/COMMANDER.md and BLUE-CHECKLIST.md step 80 word it is proposed,
+pending Blue (PR #289); merging approves it. "Builder's reading" marks a line that is the builder's.
+
+| Decision | Blue's words |
+|---|---|
+| **The commander is a desktop scheduled task on H1** that starts the routines; there is no long-running chat, and no GitHub login or token on H1. Builder's reading: the list Blue reads each evening is the "Mako evening digest" routine's, and pausing the routines is the stop. | "Use the tested design instead: H1's desktop scheduled task "Mako command tick" every 30 minutes, firing only between :07 and :25, starting the routines with RemoteTrigger. No GitHub login or token on H1: it reads with git fetch and the public API only (the repo is public). Drop the CLI /loop design and the read-only token, which closes both open findings. Rewrite docs/COMMANDER.md and step 80 to match." |
 
 ## 2026-11-25: agents decide procedural PR asks; Blue keeps merges and review approvals (D-090)
 

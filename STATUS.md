@@ -3,7 +3,33 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-02 by the PR sweeper's status PR of the day (covers main up to b62f66b:
+Updated 2026-12-03 by the PR sweeper's status PR of the day (covers main up to 9d77f19:
+PR #361, the account guard recognises a push spelled through a git alias (#337); PR #348, Library
+refresh races (audit rows; one scan at a time); PR #398, Video Scout scripts and follow-ups (four
+audit rows); PR #397, PowerShell tests that can't fail (four test-audit rows); PR #370, behaviour
+tests instead of source-text checks (three test-audit rows); PR #399, Video Scout's duration probe
+no longer hangs on Windows (every child gets a closed stdin; the cause of checklist step 100's
+refusals); none of them is a plan row; verified: GitHub's REST API, read 2026-12-03 about 06:50
+UTC, shows them merged 2026-12-03 02:01 to 02:04 UTC in that order).
+Before that, it carries PR #396's update, which it replaces, never merged:
+updated 2026-12-02 by the PR sweeper's third status PR of the day (covers main up to b38a3e6:
+PR #371, test suites can't pass without asserting (audit rows); PR #354, Codex's test-suite audit
+(ten test gaps on `main`); PR #350, the Quick Links editor waits for its data (audit rows); PR
+#391, the 12 plan rows that waited only on a cut PC check marked `DONE` (D-095, Blue: "Yes, mark
+done"); PR #378, merge-history parser and diagnostics follow-ups (#288); PR #331, the month-one
+low follow-ups (#164; pane IDs now survive a renderer reload, with Blue's answer 8 on #332's
+conflict); PR #373, the four plan-sync CI audit rows; PR #289, S67's commander on H1 (standing
+prompt and set-up; S67 stays `IN PROGRESS` until Blue sets it up on H1, checklist step 80);
+verified: GitHub's REST API, read 2026-12-02 about 18:40 UTC, shows them merged 2026-12-02 08:25
+to 16:27 UTC in that order).
+Before that: updated 2026-12-02 by the PR sweeper's second status PR of the day, PR #393 (covers main up to 6bb4906:
+PR #347, settings read failures refused visibly and one process per profile owns session records
+(audit rows); PR #319, Video Scout's Gemini and download hardening (Gemini CLI signs in with
+`GEMINI_API_KEY` only, tools denied, minimal child environment, native executables only); PR #306,
+S72's E2E smoke test on Windows runners, which completes S72; PR #390, the PC-check rule (D-095:
+16 PC checks cut, 6 kept) and AGENTS.md naming the sweeper's Job E; verified: GitHub's REST API,
+read 2026-12-02 about 08:15 UTC, shows them merged 2026-12-02 07:30 to 07:33 UTC in that order).
+Before that: updated 2026-12-02 by the PR sweeper's status PR of the day, PR #392 (covers main up to b62f66b:
 PR #385, docs/SWEEPER.md carries every rule of the sweeper's stored prompt (Job E stays broad,
 Blue, 2026-12-02); PR #351, scripts report failure through their exit code (four audit rows);
 PR #333, plain Node branch tests across 62 main-process modules; PR #346, dependency patch and
@@ -125,10 +151,10 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   this file current through one status PR a day. Its instructions are
   [docs/SWEEPER.md](docs/SWEEPER.md). Blue's part: checklist step 70 (about 5 minutes: turn on its
   notifications; its push-trigger part was withdrawn by PR #382). PR #384's fire (2026-12-01 about 22:09 UTC,
-  outside the 6-hour times) still ran the older long prompt. PR #385 (merged 2026-12-02) makes docs/SWEEPER.md carry every
+  outside the 6-hour times) still ran the older long prompt (verified then by that fire's own prompt text, PR #384's TLDR). PR #385 (merged 2026-12-02) makes docs/SWEEPER.md carry every
   live rule of the stored prompt, Job E (moving PRs whose builder has ended through review to ready)
   included, and keeps the dropped sentences in the record docs/SWEEPER-STORED-PROMPT-2026-12-01.md.
-  This status PR's fire (2026-12-02 06:37 UTC) ran the short prompt (verified: the fire's own
+  PR #392's fire (2026-12-02 06:37 UTC) ran the short prompt (verified: the fire's own
   prompt text). Whether the routine's schedule is the 6-hour one is not verified: a 06:37 UTC fire
   also fits an hourly schedule; reading the routine back checks it.
 - **Video Scout (S54, PR #230, merged 2026-11-26):** Claude Code analyzes a YouTube or Vimeo video from frames
@@ -136,7 +162,11 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   in detail mode, at most 120 frames with batching) and an on-device Whisper transcript, using
   Claude.ai subscription sign-in, after an estimate the user can cancel (Blue's design, D-065).
   Reviewed by Claude and Codex before the merge (builder's reading: the PR's TLDR; not re-checked
-  here); the real-video PC check (step 73) is still pending, so the S54 row stays as it is.
+  here); the real-video PC check (step 73) was cut by Blue on 2026-12-01 (D-095). PR #319 (merged
+  2026-12-02) hardens the Gemini route and downloads: the Gemini CLI signs in with
+  `GEMINI_API_KEY` only (a cached Google sign-in no longer works for it), every model tool is
+  denied, yt-dlp and Gemini get a minimal environment (no proxy or `PATH`), and only native `.exe`
+  launchers are accepted.
 - **Codex's lane (PRs #291, #293 and #292, merged 2026-11-25; Blue, 2026-11-25, docs/DECISIONS.md):**
   Codex may build any plan row or issue Claude could, sensitive ones included, through the normal
   hand-off. Claude keeps the UI rows (S66, S18 to S20), the Composer's dispatch tools and the rules
@@ -146,6 +176,18 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   SkillSpector and Obsidian Skills, S69 pattern-mines Trail of Bits skills into `security-reviewer`,
   S70 one claude-security trial scan (Blue starts it, checklist step 85), S71 one elephant-goldfish
   trial on the Composer spec, S72 an E2E smoke test on Windows runners.
+  S72 is done (PR #306, merged 2026-12-02): the "E2E smoke (Windows)" CI job starts Mako with
+  Playwright's `_electron.launch` and checks its first window loads; verified: its check runs
+  failed on the planted break (`15f87ad`) and passed on the revert (`c3af315`, 1 min 47 s) and on
+  the merged head (`fadb050`). Making it a required check is Blue's (repository settings).
+- **PC checks (PR #390, merged 2026-12-02; Blue, 2026-12-01, D-095):** a PR adds a PC check for
+  Blue only when a failure would be hard to undo or it covers a security, credential or merge
+  guard, and no automatic test (S72's smoke test included) can cover it (AGENTS.md "PC checks").
+  The 16 checks Blue cut are closed in BLUE-CHECKLIST.md as "Cut by Blue, 2026-12-01 (D-095)",
+  never as passed; steps 94, 95, 78, 69, 65 and 70 are kept. The cut steps are 15, 29, 38, 39, 40,
+  41, 44, 45, 48, 73, 74, 76, 79, 81, 83 and 97: wherever a bullet below still names one of them
+  as a check Blue has to do, it is cut, not pending, and no agent asks Blue for it again. Plan rows that waited only on a cut
+  check are marked done by PR #391 (merged 2026-12-02; verified: GitHub's REST API).
 
 - **Procedural asks go to agents (PR #301, merged 2026-11-26; Blue, 2026-11-25, D-090):** agents
   no longer ask Blue procedural questions on PRs (one more push or run, finishing after the review
@@ -158,7 +200,8 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   ticked, struck or re-labelled there.
 - **Shared navigation (S66, PR #283, merged 2026-11-26):** the three-tab layout (brain, control
   room, aquarium) behind a setting, the Ctrl K palette and the one Settings page are on `main`. Its
-  "Done when" still needs the batched PC-check session, so S66 stays IN PROGRESS (#283).
+  PC check (checklist step 81) was cut by Blue (D-095), so S66 is DONE (#283) since PR #391 (merged
+  2026-12-02).
 - **S68 done (PR #300, merged 2026-11-26):** the pin-and-scan scanner is SkillSpector 2.13.7
   (commit `c323ad4`, Apache-2.0, `--no-llm` only) and Obsidian Skills is 1.2.3 from
   `obsidianmd/obsidian-skills` (commit `a53f591`, MIT); verified: docs/decisions/OSS-ecc.md and
@@ -178,11 +221,15 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   "Video Scout log handling" (medium; issue #358, closed; verified: GitHub's REST API for #358).
   On 2026-12-02, PR #351 fixed four main-audit rows (scripts report failure through their exit
   code), PR #349 the three controlled-run admission rows Codex was asked to fix, and PR #333 added branch tests across 62
-  main-process modules.
+  main-process modules. PR #347 (merged 2026-12-02) fixes the settings and session-record rows: a
+  broken settings.json stops boot visibly instead of being replaced with defaults, and only one
+  Mako process per profile owns session records.
+  On 2026-12-03, PRs #348 and #398 fixed the Library refresh and Video Scout audit rows, and PRs
+  #397 and #370 the PowerShell and behaviour-test rows of the test-suite audit (#354).
 - **Session hygiene (S46, PR #286, merged 2026-11-27):** every recorded Claude session has an
   owner, a state and a "done when"; finished sessions archive themselves; the Terminals tab shows
-  a once-a-day list of sessions idle 3 days or more. Its "Done when" still needs Blue's PC check
-  (checklist step 83), so S46 stays IN PROGRESS (#286).
+  a once-a-day list of sessions idle 3 days or more. Its PC check (checklist step 83) was cut by
+  Blue (D-095), so S46 is DONE (#286) since PR #391 (merged 2026-12-02).
 - **Symvibe record (S47, PR #287, merged 2026-11-27):** `docs/decisions/OSS-symvibe.md` records
   the builder's defaults under D-090 (crew presets BUILD FRESH, goal-stopping loops ADOPT, branch
   status BUILD FRESH), which the merge approved; checklist step 84's done-when is met by that merge
@@ -651,7 +698,8 @@ verification, and the brief's PR in the private repo was not opened.
 - **Merged but still `IN PROGRESS`,** because each "Done when" needs a check or a verdict: S03
   (step 25), S04 (steps 27 and 50; the runner is off), S05 (steps 23 and 24), S06 (35), S07 (38),
   S08 (39), S09 (44), S10 (40), S11 (41), S12 (29), S13 (31), S15 (48), S21 (45), S31 (re-runs of
-  23, 24 and 40), S34 (Blue's verdict, step 22) and S36 (the voice check, step 15).
+  23, 24 and 40), S34 (Blue's verdict, step 22) and S36 (the voice check, step 15). Since PR #391
+  (merged 2026-12-02; D-095), S07 to S12, S15, S21 and S36 are DONE; the rest are as listed.
 - **Open PRs:** #221 (S55) and #225 (PR sweeper) are marked ready and wait for Codex's pass; #208
   (S53) and #230 (S54) wait for #221; #226 (runner refresh) waits for #225; #253 (S14), #254 (S38),
   #255 (S45) and #256 (S40) are drafts being built (on `main`, S14 still reads `HOLD (Blue)` and

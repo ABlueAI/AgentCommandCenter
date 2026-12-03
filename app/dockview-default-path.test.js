@@ -372,9 +372,12 @@ process.stdout.write('\nindex.html ships the EMBEDDED dock and loads no Dockview
   // `window.ccSessionHygieneView` and builds into #hygieneHost only when app.js asks it to.
   // Issue #358 adds the Video Scout usage-line gate: 35 -> 36. `video-scout-usage-line.js` publishes
   // `window.ccVideoScoutUsage` and touches no DOM.
-  assert(scriptTags === 36, `index.html loads exactly 36 <script src> tags — the original 21 plus the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46) and the Video Scout usage-line gate (#358) (found ${scriptTags})`);
+  // S20 adds the aquarium engine and the aquarium view: 36 -> 38. Both publish a window global
+  // (`ccAquariumEngine`, `ccAquarium`) and build nothing until app.js creates the aquarium.
+  assert(scriptTags === 38, `index.html loads exactly 38 <script src> tags — the original 21 plus the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358) and S20's aquarium engine and view (found ${scriptTags})`);
   assert(/<script src="video-scout-usage-line\.js"><\/script>/.test(indexSrc),
     'the #358 Video Scout usage-line gate is loaded');
+  assert(/<script src="aquarium-engine\.js"><\/script>/.test(indexSrc) && /<script src="aquarium\.js"><\/script>/.test(indexSrc), 'S20: the two added scripts are exactly the aquarium engine and the aquarium view');
   assert(/<script src="session-resume-view\.js"><\/script>/.test(indexSrc),
     'the S09 resume view is loaded');
   assert(/<script src="session-hygiene-view\.js"><\/script>/.test(indexSrc),
@@ -495,7 +498,7 @@ process.stdout.write('\nthe terminal launch transaction docks BEFORE it starts a
   const openBody = appCode.slice(openStart, openEnd);
 
   const dockAt = openBody.indexOf("layoutInstance.addPane(id, 'terminal')");
-  const startAt = openBody.indexOf('cc.ptyStart({');
+  const startAt = openBody.indexOf('cc.ptyStart(id, {');
   assert(dockAt > -1 && startAt > -1, 'both the dock attempt and the PTY start are present');
   assert(dockAt < startAt,
     'THE ORDERING: adoption is attempted BEFORE ptyStart, so a failed dock cannot race a spawning PTY');
@@ -503,7 +506,7 @@ process.stdout.write('\nthe terminal launch transaction docks BEFORE it starts a
   assert((appCode.match(/cc\.ptyStart\(/g) || []).length === 1,
     'ptyStart appears exactly once in app.js — there is no second terminal implementation');
   assert((appCode.match(/cc\.ptyKill\(/g) || []).length === 1,
-    'ptyKill appears exactly once — one kill path, in the single close path');
+    'ptyKill appears exactly once in the shared cancellation path');
 
   // The pre-PTY rollback must invoke NEITHER. Bounded to its own function body.
   const rbStart = openBody.indexOf('const rollbackLocalPane = () => {');
@@ -524,7 +527,7 @@ process.stdout.write('\nthe terminal launch transaction docks BEFORE it starts a
     'NEGATIVE CONTROL: the dock-failure path no longer calls the full close path (which would ptyKill)');
 
   // A refused or rejected start must converge on the ONE close path, and only when docked.
-  assert(/const onStartFailed = \(reason\) => \{[\s\S]{0,600}if \(layoutInstance\) closeThisPane\(\);/.test(openBody),
+  assert(/const onStartFailed = \(reason, cancel\) => \{[\s\S]{0,600}if \(layoutInstance\) closeThisPane\(\);/.test(openBody),
     'a failed start removes the pane and its panel — and only when a panel exists to remove');
   assert(/Promise\.resolve\(startResult\)\.then\(/.test(openBody),
     'the ptyStart result is always consumed, so a rejection cannot go unhandled');
@@ -689,10 +692,15 @@ process.stdout.write('\nthe audio seam is GONE, not disabled\n');
 process.stdout.write('\nterminal IDs stay monotonic and are never reused\n');
 // ---------------------------------------------------------------------------
 {
-  assert(/let termSeq = 0;/.test(appCode), 'the terminal sequence starts at zero');
-  assert(/'pty' \+ \(\+\+termSeq\)/.test(appCode), 'every terminal takes the NEXT sequence value');
-  assert((appCode.match(/termSeq\s*=\s*0/g) || []).length === 1,
-    'termSeq is initialised exactly once and never reset — "Terminal 17" means 17 created, not 17 live');
+  assert(/let nextPaneId = 0;/.test(mainSrc), 'the main-process terminal sequence starts at zero');
+  assert(/'pty' \+ \(\+\+nextPaneId\)/.test(mainSrc) && /reservation = await cc\.ptyReserve\(\)/.test(appCode),
+    'every terminal takes the next sequence value from main');
+  assert((mainSrc.match(/nextPaneId\s*=\s*0/g) || []).length === 1,
+    'the terminal sequence is initialized once in main and survives a renderer reload');
+  assert(!/sessionStorage/.test(appCode), 'the window keeps no pane sequence of its own');
+  const installLog = appCode.indexOf('cc.onMainError(');
+  const askForResume = appCode.indexOf('await offerResume();');
+  assert(installLog !== -1 && installLog < askForResume, 'boot installs the main-error listener before asking for Resume offers');
   assert(/liveTerminalCount: \(\) => terms\.size/.test(appCode),
     'a separate live counter exists so a monotonic label cannot be mistaken for a live count');
 }
