@@ -1138,21 +1138,26 @@ function helperError(error) {
 
 // The helper's own words for a failure (Git's "fatal: ...", a script's throw), as one bounded line
 // with control characters removed, so a refusal says why and cannot forge a second log line.
+const HELPER_DETAIL_MAX = 300;
+function cleanHelperText(error) {
+  return String(error?.stderrExcerpt ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
 function helperDetail(error) {
-  const text = String(error?.stderrExcerpt ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
-  return text ? `: ${text.slice(0, 300)}` : '';
+  const text = cleanHelperText(error);
+  return text ? `: ${text.slice(0, HELPER_DETAIL_MAX)}` : '';
 }
 
 // remove-agent.ps1 exits 3 when the worktree holds work that removal would lose; its stderr is
 // then one plain-words reason (the counts of files and commits), shown without the exit code.
 // Any other failure keeps the usual code-plus-detail form.
 const REMOVE_AGENT_WORK_AT_RISK_EXIT = 3;
+const REMOVE_AGENT_REASON_MAX = 400;   // the reason ends with the worktree path, which can be long
 function removeAgentRefusalReason(error) {
   if (error?.code === REMOVE_AGENT_WORK_AT_RISK_EXIT) {
-    // Same cleaning as helperDetail; a Git warning printed before the reason is skipped.
-    const text = String(error?.stderrExcerpt ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
+    // A Git warning printed before the reason is skipped.
+    const text = cleanHelperText(error);
     const at = text.indexOf('Not removed: ');
-    if (at >= 0) return text.slice(at, at + 400);
+    if (at >= 0) return text.slice(at, at + REMOVE_AGENT_REASON_MAX);
   }
   return helperError(error) + helperDetail(error);
 }

@@ -28,14 +28,29 @@ $worktreePath = Join-Path (Split-Path $repoRoot -Parent) "$repoName-$Task"
 
 if (-not (Test-Path $worktreePath)) { throw "No worktree found at: $worktreePath" }
 
+# The worktree's files are written by an agent, so Git must not be steered from inside it. Two guards:
+#  1. The worktree must belong to THIS repository: its common Git directory must be the repository's
+#     own. Otherwise an agent could repoint the worktree's `.git` file at a Git directory it wrote,
+#     whose config Git would then read (and run commands from) when Mako checks or removes it.
+#  2. Every Git call here runs with the file-system monitor hook off (`core.fsmonitor=false`), which
+#     `git status` would otherwise run; `-c` also reaches the status check `worktree remove` runs.
+$repoCommon = (& $GitExe -C $repoRoot rev-parse --path-format=absolute --git-common-dir)
+if ($LASTEXITCODE -ne 0 -or -not $repoCommon) { throw "Could not read the repository's Git directory, so nothing was removed." }
+$wtCommon = (& $GitExe -c core.fsmonitor=false -C $worktreePath rev-parse --path-format=absolute --git-common-dir)
+if ($LASTEXITCODE -ne 0 -or -not $wtCommon) { throw "Could not read the worktree's Git directory, so nothing was removed: $worktreePath" }
+$normalize = { param($p) [System.IO.Path]::GetFullPath(([string]$p).Trim()).TrimEnd('\', '/') }
+if ((& $normalize $wtCommon) -ne (& $normalize $repoCommon)) {
+    throw "Not removed: $worktreePath is not a worktree of this repository (its Git directory is elsewhere), so nothing was removed."
+}
+
 # Uncommitted changes and untracked files (ignored files are not counted, as in Git's own check).
-$statusLines = @(& $GitExe -C $worktreePath status --porcelain=v1 --untracked-files=all)
+$statusLines = @(& $GitExe -c core.fsmonitor=false -C $worktreePath status --porcelain=v1 --untracked-files=all)
 if ($LASTEXITCODE -ne 0) { throw "Could not check the worktree for uncommitted files, so nothing was removed: $worktreePath" }
 $dirtyCount = @($statusLines | Where-Object { $_ -ne '' }).Count
 
 # Commits reachable from the worktree's HEAD that no remote-tracking branch contains. This reads the
 # remote branches as last fetched: a stale fetch can only over-count, which refuses, never under-count.
-$unpushedText = (& $GitExe -C $worktreePath rev-list --count HEAD --not --remotes)
+$unpushedText = (& $GitExe -c core.fsmonitor=false -C $worktreePath rev-list --count HEAD --not --remotes)
 if ($LASTEXITCODE -ne 0) { throw "Could not check the worktree for unpushed commits, so nothing was removed: $worktreePath" }
 $unpushedCount = 0
 if (-not [int]::TryParse(([string]$unpushedText).Trim(), [ref]$unpushedCount)) {
@@ -52,9 +67,9 @@ if ($dirtyCount -gt 0 -or $unpushedCount -gt 0) {
     exit 3
 }
 
-& $GitExe worktree remove $worktreePath
+& $GitExe -c core.fsmonitor=false worktree remove $worktreePath
 if ($LASTEXITCODE -ne 0) { throw "Could not remove the worktree." }
 
-Write-Host "Removed worktree: $worktreePath" -ForegroundColor Green
+Write-Host "Removed worktree: $worktreePath (files Git ignores, such as build output, were deleted with it)" -ForegroundColor Green
 Write-Host "Branch agent/$Task still exists. When you're sure it's merged, delete it with:" -ForegroundColor Yellow
 Write-Host "  git branch -d agent/$Task"

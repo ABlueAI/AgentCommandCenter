@@ -40,8 +40,11 @@ const PATTERNS = [
   ['server class', /\b(?:net|http|https|http2|tls)\s*\.\s*Server\b|\bWebSocketServer\b|\bWebSocket\s*\.\s*Server\b/g],
   ['network module', /require\s*\(\s*['"`](?:node:)?(?:http|https|http2|net|tls|dgram|inspector|ws|express|fastify|koa|socket\.io)['"`]\s*\)/g],
   ['network module import', /\bfrom\s+['"`](?:node:)?(?:http|https|http2|net|tls|dgram|inspector|ws|express|fastify|koa|socket\.io)['"`]/g],
+  ['dynamic network import', /\bimport\s*\(\s*['"`](?:node:)?(?:http|https|http2|net|tls|dgram|inspector|ws|express|fastify|koa|socket\.io)['"`]\s*\)/g],
   ['UDP socket', /\bcreateSocket\s*\(/g],
-  ['debug port flag', /remote-debugging-(?:port|address)|--inspect(?:-brk|-port)?\b|\binspector\s*\.\s*open\s*\(/g],
+  // PowerShell and .NET listeners, for the scripts Mako's main process runs from scripts/.
+  ['.NET listener', /\b(?:HttpListener|TcpListener|UdpClient|Sockets\.Socket)\b/g],
+  ['debug port flag', /remote-debugging-(?:port|address)|--inspect(?:-brk|-port)?\b|\binspector\s*\.\s*open\s*\(|appendSwitch\s*\(\s*['"`]inspect/g],
 ];
 
 // The only places allowed to match, with their exact counts. A change in either direction fails,
@@ -58,12 +61,13 @@ const ALLOWED = {
 
 // Test code is excluded: test files, test harnesses and fixtures, and the e2e driver (Playwright
 // opens loopback debug ports on the dev copy while it runs; app/e2e/first-window-smoke.js says so).
-const EXCLUDED_DIRS = new Set(['node_modules', '.git', '.worktrees', 'dist', 'source-material', 'e2e']);
+const EXCLUDED_DIRS = new Set(['node_modules', '.git', '.worktrees', 'dist', 'source-material']);
 function isTestCode(rel) {
   const base = path.posix.basename(rel);
-  return /\.test\.js$/.test(base) || /-harness\.(?:js|html)$/.test(base) || /^dockview-tripwire\./.test(base);
+  return rel.startsWith('e2e/') || /\.test\.js$/.test(base) || /\.Tests\.ps1$/.test(base)
+    || /-harness\.(?:js|html)$/.test(base) || /^dockview-tripwire\./.test(base);
 }
-const SCANNED_EXT = /\.(?:js|cjs|mjs|ts|html|json)$/;
+const SCANNED_EXT = /\.(?:js|cjs|mjs|ts|html|json|ps1|psm1|sh)$/;
 
 function walk(dir, prefix, out) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -88,12 +92,18 @@ function scan(rel, text) {
 
 process.stdout.write('\nno-network-listener: app code opens no TCP/HTTP/WebSocket listener or debug port\n');
 
+// app/ (keys are relative to app/), and the repository's scripts/ folder, whose PowerShell and
+// Node scripts the main process runs (keys start with '../scripts/').
+const SCRIPTS_DIR = path.join(__dirname, '..', 'scripts');
 const files = walk(__dirname, '', []);
+const scriptFiles = fs.existsSync(SCRIPTS_DIR) ? walk(SCRIPTS_DIR, '../scripts/', []) : [];
 assert(files.length > 50 && files.includes('main.js') && files.includes('renderer/app.js')
   && files.includes('package.json'), `the scan covers the app's code (${files.length} files)`);
+assert(scriptFiles.includes('../scripts/remove-agent.ps1') && !scriptFiles.some((f) => /\.Tests\.ps1$/.test(f)),
+  `the scan covers scripts/ without its Pester tests (${scriptFiles.length} files)`);
 
 const found = {};
-for (const rel of files) {
+for (const rel of [...files, ...scriptFiles]) {
   const counts = scan(rel, fs.readFileSync(path.join(__dirname, rel), 'utf8'));
   if (Object.keys(counts).length) found[rel] = counts;
 }
@@ -123,7 +133,7 @@ for (const [rel, allowed] of Object.entries(ALLOWED)) {
   const name = pipeMod.buildPipeName('0123456789abcdef');
   assert(name.startsWith('\\\\.\\pipe\\'), 'pipeName is a local Windows named pipe (\\\\.\\pipe\\...)');
   let refusedNonHex = false;
-  try { pipeMod.buildPipeName('127.0.0.1:8080'); } catch { refusedNonHex = true; }
+  try { pipeMod.buildPipeName('127.0.0.1:8080'); } catch (e) { refusedNonHex = /hex/.test(String(e && e.message)); }
   assert(refusedNonHex, 'buildPipeName refuses anything but a hex suffix, so it can never become host:port');
 }
 
@@ -135,11 +145,15 @@ for (const [rel, allowed] of Object.entries(ALLOWED)) {
     'server class': "new WebSocketServer({ port: 8080 })",
     'network module': "const http = require('node:http');",
     'network module import': "import { WebSocketServer } from 'ws';",
+    'dynamic network import': "const http = await import('node:http');",
     'UDP socket': "dgram.createSocket('udp4')",
+    '.NET listener': '$l = [System.Net.HttpListener]::new()',
+    'debug port flag (Electron switch)': "app.commandLine.appendSwitch('inspect', '9229')",
     'debug port flag': "app.commandLine.appendSwitch('remote-debugging-port', '9222')",
   };
-  for (const [name, sample] of Object.entries(samples)) {
-    assert((scan('sample.js', sample)[name] || 0) >= 1, `the scan detects a ${name}: ${sample}`);
+  for (const [label, sample] of Object.entries(samples)) {
+    const name = label.replace(/ \(.*\)$/, '');
+    assert((scan('sample.js', sample)[name] || 0) >= 1, `the scan detects a ${label}: ${sample}`);
   }
   assert(Object.keys(scan('sample.js', "const x = require('path'); fetch('https://example.com');")).length === 0,
     'ordinary code with an outbound https URL is not flagged');
