@@ -75,6 +75,30 @@ const win = (over) => s.resolveWorktreeRoot(Object.assign({
   for (const reason of Object.values(s.REASON)) assert(typeof s.REASON_TEXT[reason] === 'string', `${reason} has a user-facing sentence`);
 }
 
+process.stdout.write('\nfolder keys: one key for every name of a folder\n');
+{
+  // Windows 8.3 short names: the runner's temp folder is an 8.3 short path, git prints the
+  // long form. The injected realpath stands in for fs.realpathSync.native, so this runs on every OS.
+  const longOf = { 'c:\\progra~1\\temp\\x': 'C:\\Program Files\\Temp\\x' };
+  let calls = 0;
+  const realpath = (p) => {
+    calls += 1;
+    const hit = longOf[W.resolve(p).toLowerCase()];
+    if (hit) return hit;
+    if (W.resolve(p).toLowerCase().startsWith('c:\\gone')) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+    return W.resolve(p);
+  };
+  const k = (p) => s.folderKey(p, { realpath, path: W });
+  assert(k('C:\\PROGRA~1\\Temp\\x') === k('C:/Program Files/Temp/x'),
+    'a short (8.3) path and the long form git prints get the same key');
+  assert(k('C:\\PROGRA~1\\Temp\\x') === 'c:\\program files\\temp\\x', 'the key is the real path, case-folded on Windows');
+  calls = 0;
+  assert(k('C:\\gone\\y') === 'c:\\gone\\y' && calls === 1, 'a folder that does not exist falls back to the resolved path, with one file-system call');
+  assert(s.folderKey('C:/Stored/Real/Path', { path: W }) === 'c:\\stored\\real\\path', 'without realpath: the resolved path only (stored records), no file-system call');
+  assert(s.folderKey('/home/x/Repo', { realpath: (p) => p, path: P }) === '/home/x/Repo', 'no case-folding elsewhere');
+  assert(s.folderKey('', { path: W }) === '' && s.folderKey(null, { path: W }) === '', 'no path: an empty key');
+}
+
 process.stdout.write('\nrepo keys and worktree paths\n');
 {
   const a = s.repoKey('D:\\Workspace\\AgentCommandCenter', { path: W });

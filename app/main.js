@@ -1372,13 +1372,15 @@ function agentRecordsByFolder() {
     return byFolder;
   }
   agentRecordsRefusal = '';
-  for (const r of res.records) byFolder.set(folderKey(r.worktree), r);
+  // Records store the worktree's real path (new-agent below), so no file-system call per record.
+  for (const r of res.records) byFolder.set(agentStorage.folderKey(r.worktree), r);
   return byFolder;
 }
-// Git prints C:/x on Windows, path.join writes C:\x: compare resolved, and without case on Windows.
+// One key for every name of a folder: git prints C:/x and the long form of a path, main and the
+// renderer may hold C:\x or an 8.3 short form (such as C:\PROGRA~1, or a short TEMP). The real path,
+// case-folded on Windows; one file-system call per path (agent-storage.js folderKey).
 function folderKey(p) {
-  const r = path.resolve(p);
-  return process.platform === 'win32' ? r.toLowerCase() : r;
+  return agentStorage.folderKey(p, { realpath: (x) => fs.realpathSync.native(x) });
 }
 
 // Parse `git worktree list --porcelain` into [{path, branch}] — these are your live agents.
@@ -1570,8 +1572,13 @@ handleTrustedIpc('new-agent', async (request) => {
   if (!fs.existsSync(wt)) {
     return { ok: false, error: reportIpcRefusal('new-agent', 'worktree was not created'), worktree: wt, branch };
   }
+  // The worktree's real path (8.3 short names expanded, as git prints it), so the stored record, the
+  // pane's folder and `git worktree list` all name it the same way.
+  let worktree;
+  try { worktree = fs.realpathSync.native(wt); }
+  catch (error) { return { ok: false, error: reportIpcRefusal('new-agent', `the new worktree could not be read back (${(error && error.code) || 'error'})`), worktree: wt, branch }; }
   // The worktree exists: a record that can't be written costs the name and badge, not the agent.
-  const made = agentRecordsMod.makeRecord({ id, repo: knownRepoPath, worktree: wt, name, taskText, provider, createdAt: new Date().toISOString() });
+  const made = agentRecordsMod.makeRecord({ id, repo: knownRepoPath, worktree, name, taskText, provider, createdAt: new Date().toISOString() });
   let saved;
   try { saved = made.ok ? agentRecords().add(made.record) : made; }
   catch (e) { saved = { ok: false, reason: `agent-records-add-threw: ${String((e && e.message) || e).slice(0, 200)}` }; }
@@ -1582,7 +1589,7 @@ handleTrustedIpc('new-agent', async (request) => {
     reportIpcRefusal('new-agent record', `${reason}; the agent was created but its name and badge are not stored`);
   }
   tlog('new-agent: END ok');
-  return warning ? { ok: true, worktree: wt, branch, id, warning } : { ok: true, worktree: wt, branch, id };
+  return warning ? { ok: true, worktree, branch, id, warning } : { ok: true, worktree, branch, id };
 });
 
 // Tear down an agent's worktree (branch is preserved by the script).

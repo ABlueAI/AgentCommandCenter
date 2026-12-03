@@ -29,15 +29,11 @@ const { randomUUID } = require('crypto');
 const { createSessionMemoryStore, STOP_REASON } = require('./session-memory');
 const childProcess = require('child_process');
 
-// S73: on Windows, main puts new agent worktrees under %LOCALAPPDATA%. No test may ever reach the
-// real one: for the whole file it points at a folder under the temp folder that is never created
-// (main refuses a worktree root inside temp before making anything), and section (9) points it at
-// its own fixture. Restored when the suite ends.
-const LOCALAPPDATA_BEFORE = process.env.LOCALAPPDATA;
-process.env.LOCALAPPDATA = path.join(os.tmpdir(), `mako-test-no-localappdata-${process.pid}`);
-process.on('exit', () => {
-  if (LOCALAPPDATA_BEFORE === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = LOCALAPPDATA_BEFORE;
-});
+// S73: on Windows, main puts new agent worktrees under %LOCALAPPDATA%. No test reaches the real one:
+// before section (9), new-agent is only called with requests refused before the worktree root is
+// resolved (asserted there: no powershell call), and section (9) points LOCALAPPDATA at its own
+// fixture, after the helper-programs instances have read the real one (a per-user Git install lives
+// under it), and restores it in `finally`.
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -824,6 +820,11 @@ const LEDGER = 'admission-ledger.json';
     const gitExe = helpers.path('git');
     const powershell = process.platform === 'win32' ? helpers.path('powershell') : process.execPath;
     const realGit = (args) => childProcess.execFileSync(gitExe, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const localAppDataBefore = process.env.LOCALAPPDATA;
+    // One name per folder whatever form a path takes: on the Windows runner the temp folder is an 8.3
+    // short (8.3) path while git prints the long form.
+    const realOf = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+    const sameFolder = (a, b) => (process.platform === 'win32' ? realOf(a).toLowerCase() === realOf(b).toLowerCase() : realOf(a) === realOf(b));
     try {
       for (const dir of [repo, outside]) fs.mkdirSync(dir, { recursive: true });
       realGit(['-C', repo, 'init', '-b', 'main']);
@@ -913,7 +914,6 @@ const LEDGER = 'admission-ledger.json';
       // Windows (LOCALAPPDATA points here for this section), <userData>/agent-worktrees-non-windows
       // elsewhere (userData is the fixture). Both are inside the temp folder until the temp
       // variables are moved below, so nothing is created before that.
-      const localAppDataBefore = process.env.LOCALAPPDATA;
       process.env.LOCALAPPDATA = path.join(fixture, 'localappdata');
       const storeRoot = process.platform === 'win32' ? path.join(fixture, 'localappdata') : path.join(fixture, 'agent-worktrees-non-windows');
       const inStoreRoot = (p) => process.platform === 'win32'
@@ -1114,17 +1114,16 @@ const LEDGER = 'admission-ledger.json';
           const call = powershellCalls[powershellCalls.length - 1].args;
           const sentId = call[call.indexOf('-Task') + 1];
           const sentPath = call[call.indexOf('-WorktreePath') + 1];
-          assert(made.ok === true && made.id === sentId && made.worktree === sentPath && made.branch === `agent/${sentId}` && !('warning' in made),
-            `a successful new-agent returns the id it passed as -Task and the folder it passed as -WorktreePath (got ${JSON.stringify(made)})`);
+          assert(made.ok === true && made.id === sentId && made.worktree === realOf(sentPath) && made.branch === `agent/${sentId}` && !('warning' in made),
+            `a successful new-agent returns the id it passed as -Task and the real path of the folder it passed as -WorktreePath (got ${JSON.stringify(made)})`);
           const stored = JSON.parse(fs.readFileSync(recordsFile, 'utf8')).records;
           assert(stored.length === 1 && stored[0].id === sentId && stored[0].name === 'Search bar' && stored[0].taskText === 'Add a search bar'
-            && stored[0].provider === 'codex' && stored[0].worktree === sentPath && stored[0].automatic === false,
+            && stored[0].provider === 'codex' && stored[0].worktree === realOf(sentPath) && stored[0].automatic === false,
           `the records file holds exactly one record with what was sent (got ${JSON.stringify(stored)})`);
           allowReviewGit = true;
           const items = await r.record.handled.get('list-worktrees')(trusted, repo);
           allowReviewGit = false;
-          const key = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
-          const joined = items.find((it) => key(it.path) === key(sentPath));
+          const joined = items.find((it) => sameFolder(it.path, sentPath));
           assert(joined && joined.branch === `agent/${sentId}` && /^[0-9a-f]{40}$/.test(joined.head || '') && joined.record
             && joined.record.id === sentId && joined.record.name === 'Search bar' && joined.record.taskText === 'Add a search bar' && joined.record.provider === 'codex',
           `the next list-worktrees returns the new worktree with its record joined (got ${JSON.stringify(joined)})`);
@@ -1157,7 +1156,6 @@ const LEDGER = 'admission-ledger.json';
         } finally {
           allowReviewGit = false;
           restoreTemp();
-          if (localAppDataBefore === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = localAppDataBefore;
         }
       }
       {
@@ -1236,6 +1234,7 @@ const LEDGER = 'admission-ledger.json';
       // the fixture is removed (an open lock file fails the removal on Windows with EBUSY).
       for (const fn of r.record.appHandlers.get('will-quit') || []) fn();
     } finally {
+      if (localAppDataBefore === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = localAppDataBefore;
       fs.rmSync(fixture, { recursive: true, force: true });
     }
   }

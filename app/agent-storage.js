@@ -144,7 +144,27 @@ function worktreePathFor(root, repoPath, id, deps) {
   return { ok: true, repoKey: key, dir: p.join(root, key, id), branch: `agent/${id}` };
 }
 
+/**
+ * folderKey(p, { realpath?, path? }) -> the key two names of one folder share.
+ * With `realpath` (main passes fs.realpathSync.native), the folder's real path: on Windows that
+ * expands 8.3 short names (C:\PROGRA~1 -> C:\Program Files), which `git worktree list`
+ * never prints, and resolves links. A folder that doesn't exist (or can't be read) falls back to the
+ * resolved path. Without `realpath`, the resolved path only (no file-system call): for paths already
+ * stored in real form, such as agent records. Case-folded on Windows.
+ */
+function folderKey(p, d = {}) {
+  const pathMod = d.path || nodePath;
+  if (typeof p !== 'string' || !p) return '';
+  let r;
+  if (typeof d.realpath === 'function') {
+    try { r = pathMod.resolve(d.realpath(p)); } catch { r = pathMod.resolve(p); }
+  } else {
+    r = pathMod.resolve(p);
+  }
+  return isWinFlavour(pathMod) ? r.toLowerCase() : r;
+}
+
 module.exports = {
   ID_LENGTH, ID_RE, NON_WINDOWS_DIR, REASON, REASON_TEXT,
-  makeAgentId, isAgentId, repoKey, resolveWorktreeRoot, worktreePathFor, isSameOrInside,
+  makeAgentId, isAgentId, repoKey, resolveWorktreeRoot, worktreePathFor, isSameOrInside, folderKey,
 };
