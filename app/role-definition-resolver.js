@@ -106,15 +106,18 @@ function createRoleDefinitionResolver(deps) {
       // On a case-insensitive filesystem, opening the requested path alone can
       // succeed even when the deployed filename differs by case.
       if (!fsx.readdirSync(agents).includes(filename)) return refuse(REASON.ROLE_NOT_DEPLOYED);
-      const stat = fsx.lstatSync(file);
+      // File identity is read as BigInt: NTFS file IDs exceed 2^53, and as plain numbers two different
+      // files can round to the same ino (seen on a Windows CI runner).
+      const stat = fsx.lstatSync(file, { bigint: true });
       if (stat.isSymbolicLink()) return refuse(REASON.LINKED_ENTRY);
       if (!stat.isFile()) return refuse(REASON.UNSUPPORTED_ENTRY);
       if (stat.nlink > 1) return refuse(REASON.LINKED_ENTRY);
       if (stat.size > MAX_ROLE_BYTES) return refuse(REASON.ROLE_TOO_LARGE);
       const fd = fsx.openSync(file, 'r');
       try {
-        const opened = fsx.fstatSync(fd);
-        if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino || opened.nlink !== 1) {
+        const opened = fsx.fstatSync(fd, { bigint: true });
+        if (!opened.isFile() || String(opened.dev) !== String(stat.dev) || String(opened.ino) !== String(stat.ino)
+          || Number(opened.nlink) !== 1) {
           return refuse(REASON.CANDIDATE_UNREADABLE);
         }
         while (length < bytes.length) {

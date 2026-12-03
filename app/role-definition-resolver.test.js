@@ -56,6 +56,23 @@ section('Exact deployed role files');
     });
     assert(resolve('web-scout', changed).reason === REASON.CANDIDATE_UNREADABLE,
       'the opened file must match the exact file inspected');
+    // Two file IDs above 2^53 that differ only in their low bits are the same JavaScript number, so the
+    // identity check must compare them exactly (NTFS file IDs are this large).
+    const big = 2n ** 60n;
+    assert(Number(big + 1n) === Number(big + 2n), 'fixture: the two IDs collide as plain numbers');
+    const idStat = (real, ino) => Object.assign(Object.create(Object.getPrototypeOf(real)), real, { ino });
+    const collides = Object.assign({}, fs, {
+      lstatSync(file, options) {
+        const real = fs.lstatSync(file, options);
+        return file === deployed && options && options.bigint ? idStat(real, big + 1n) : real;
+      },
+      fstatSync(fd, options) {
+        const real = fs.fstatSync(fd, options);
+        return options && options.bigint ? idStat(real, big + 2n) : real;
+      },
+    });
+    assert(resolve('web-scout', collides).reason === REASON.CANDIDATE_UNREADABLE,
+      'file IDs that differ only beyond 2^53 still count as different files');
     // Each malformed definition refuses with its own bounded reason, so Blue can tell which line of
     // which file to fix.
     const doc = (lines, body = 'Body.') => ['---', ...lines, '---', '', body].join('\n');
