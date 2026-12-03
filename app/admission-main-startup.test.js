@@ -769,6 +769,7 @@ const LEDGER = 'admission-ledger.json';
   {
     const gitCalls = [];
     const powershellCalls = [];
+    const libraryOutcomes = [];
     // The review fixture uses real Git. The stubs record only main's calls and prevent any other
     // child process from running during the all-channel sweep.
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-ipc-'));
@@ -795,9 +796,14 @@ const LEDGER = 'admission-ledger.json';
       let allowReviewGit = false;
       const r = await bootMain(VALID_ENV, { userDataDir: fixture, powershell, childProcess: {
         execFile(file, args, options, callback) {
+          if (file === powershell && args.includes('-Action')) {
+            const next = libraryOutcomes.shift();
+            callback(next.error, Buffer.from(next.stdout, 'utf8'), Buffer.alloc(0));
+            return;
+          }
           if (file === powershell) {
             powershellCalls.push({ args, options });
-            callback(Object.assign(new Error('worktree script failed'), { code: 1 }), '');
+            callback(Object.assign(new Error('worktree script failed'), { code: 1 }), '', 'fatal: fixture\x1b[31m reason\r\nsecond line');
             return;
           }
           gitCalls.push(args);
@@ -851,12 +857,32 @@ const LEDGER = 'admission-ledger.json';
       const failedWorktree = { repo, task: 'review' };
       for (const channel of ['new-agent', 'remove-agent']) {
         const result = await r.record.handled.get(channel)(trusted, failedWorktree);
-        assert(result.ok === false && typeof result.error === 'string' && result.error.length > 0,
-          `${channel} reports a failed helper instead of accepting an existing worktree as success`);
+        assert(result.ok === false && result.error === `${channel} refused: exit-1: fatal: fixture [31m reason second line`,
+          `${channel} reports a failed helper, with its reason on one line, instead of accepting an existing worktree as success (got ${JSON.stringify(result.error)})`);
       }
       assert(powershellCalls.length === 2 && powershellCalls.every(({ args, options }) =>
         args.includes('-File') && args[args.indexOf('-GitExe') + 1] === gitExe && options.shell === false),
       'both worktree scripts receive the resolved Git executable as one argument');
+      {
+        // The Library script's exit decides what reaches the window: its own JSON refusal (exit 1
+        // with ok:false) passes through; any other failed exit, or a killed run, is a subprocess failure.
+        const list = r.record.handled.get('library-list');
+        const exit = (code, extra) => Object.assign(new Error('library script exit'), { code }, extra);
+        const cases = [
+          [{ error: null, stdout: '{"ok":true,"entries":[],"total":0}' }, (res) => res.ok === true, 'exit 0 with JSON resolves'],
+          [{ error: exit(1), stdout: '{"ok":false,"reason":"fixture-refusal"}' }, (res) => res.ok === false && res.error === 'fixture-refusal', 'exit 1 with the script\'s own refusal passes that refusal on'],
+          [{ error: exit(2), stdout: '{"ok":false,"reason":"fixture-refusal"}' }, (res) => res.ok === false && res.error === 'library-subprocess-failed', 'any other exit code is a subprocess failure'],
+          [{ error: exit(1, { killed: true }), stdout: '{"ok":false,"reason":"fixture-refusal"}' }, (res) => res.ok === false && res.error === 'library-subprocess-failed', 'a killed run is a subprocess failure'],
+          [{ error: exit(1), stdout: '{"ok":true,"entries":[]}' }, (res) => res.ok === false && res.error === 'library-subprocess-failed', 'a failed exit never passes as success'],
+          [{ error: null, stdout: 'not json' }, (res) => res.ok === false && res.error === 'library-subprocess-failed', 'exit 0 without JSON is a subprocess failure'],
+        ];
+        for (const [outcome, check, label] of cases) {
+          libraryOutcomes.push(outcome);
+          const res = await list(trusted, require('crypto').randomUUID());
+          assert(check(res), `library list: ${label} (got ${JSON.stringify(res).slice(0, 120)})`);
+        }
+        assert(libraryOutcomes.length === 0, 'each library case ran the script once');
+      }
       const saveSettings = r.record.handled.get('save-settings');
       let saveError;
       try { await saveSettings(trusted, { theme: 'obsidian', unexpectedSetting: true }); }

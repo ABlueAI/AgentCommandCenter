@@ -41,11 +41,13 @@ function windowsCandidates(env) {
     ffmpeg: [...programs('FFmpeg', 'bin', 'ffmpeg.exe'), ...winGet('ffmpeg.exe')],
     ffprobe: [...programs('FFmpeg', 'bin', 'ffprobe.exe'), ...winGet('ffprobe.exe')],
     'yt-dlp': [...programs('yt-dlp', 'yt-dlp.exe'), ...winGet('yt-dlp.exe')],
+    // Optional for Video Scout (yt-dlp's JavaScript runtime): its own installer, then WinGet.
+    deno: [under(home, '.deno', 'bin', 'deno.exe'), ...winGet('deno.exe')],
   };
 }
 
 function unixCandidates() {
-  const names = ['git', 'gh', 'node', 'code', 'firefox', 'claude', 'ffmpeg', 'ffprobe', 'yt-dlp'];
+  const names = ['git', 'gh', 'node', 'code', 'firefox', 'claude', 'ffmpeg', 'ffprobe', 'yt-dlp', 'deno'];
   const directories = ['/usr/local/bin', '/opt/homebrew/bin', '/usr/bin', '/bin'];
   return Object.fromEntries(names.map((name) => [name, directories.map((dir) => path.posix.join(dir, name))]));
 }

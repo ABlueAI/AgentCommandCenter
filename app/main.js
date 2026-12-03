@@ -1114,11 +1114,20 @@ function helperError(error) {
   return /^[a-z0-9-]{1,48}$/i.test(code) ? code : 'unknown-error';
 }
 
+// The helper's own words for a failure (Git's "fatal: ...", a script's throw), as one bounded line
+// with control characters removed, so a refusal says why and cannot forge a second log line.
+function helperDetail(error) {
+  const text = String(error?.stderrExcerpt ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return text ? `: ${text.slice(0, 300)}` : '';
+}
+
 function runHelper(name, args, options) {
   return new Promise((resolve, reject) => {
-    helpers.execFile(helpers.path(name), args, options, (error, stdout) => {
-      if (error) reject(error);
-      else resolve(stdout);
+    helpers.execFile(helpers.path(name), args, options, (error, stdout, stderr) => {
+      if (error) {
+        if (typeof stderr === 'string') error.stderrExcerpt = stderr.slice(0, 2000);
+        reject(error);
+      } else resolve(stdout);
     });
   });
 }
@@ -1325,7 +1334,7 @@ handleTrustedIpc('new-agent', async ({ repo, task }) => {
       '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', task, '-GitExe', helpers.path('git'),
     ], { cwd: repo, windowsHide: true });
   } catch (error) {
-    return { ok: false, error: reportIpcRefusal('new-agent', helperError(error)), worktree: wt, branch };
+    return { ok: false, error: reportIpcRefusal('new-agent', helperError(error) + helperDetail(error)), worktree: wt, branch };
   }
   if (!fs.existsSync(wt)) {
     return { ok: false, error: reportIpcRefusal('new-agent', 'worktree was not created'), worktree: wt, branch };
@@ -1366,7 +1375,7 @@ handleTrustedIpc('remove-agent', async ({ repo, task }) => {
       '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', task, '-Force', '-GitExe', helpers.path('git'),
     ], { cwd: repo, windowsHide: true });
   } catch (error) {
-    return { ok: false, error: reportIpcRefusal('remove-agent', helperError(error)) };
+    return { ok: false, error: reportIpcRefusal('remove-agent', helperError(error) + helperDetail(error)) };
   }
   return { ok: true };
 });

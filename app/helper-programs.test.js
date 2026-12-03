@@ -41,6 +41,34 @@ test('all app helper launches use the shared process boundary', () => {
     if (ptyCalls.length !== (rel === 'main.js' ? 1 : 0)) direct.push(rel + ' has unexpected PTY launches');
   }
   assert.deepEqual(direct, []);
+  const scanned = productionSources(__dirname).map((file) => path.basename(file));
+  assert.ok(scanned.includes('main.js') && scanned.includes('claude-video-scout.js'), 'the scan reads the app sources');
+});
+
+test('every tool Video Scout looks up is a known helper, and a missing optional one is not an error', () => {
+  const { createHelperPrograms } = require('./helper-programs');
+  const scout = fs.readFileSync(path.join(__dirname, 'claude-video-scout.js'), 'utf8');
+  const names = new Set([...scout.matchAll(/\blocate\('([^']+)'/g)].map((m) => m[1]));
+  const required = scout.match(/for \(const name of \[([^\]]+)\]\) \{\s*tools\[name\] = await locate\(name, env\);/);
+  assert.ok(required, 'the required-tool list is found in the source');
+  for (const m of required[1].matchAll(/'([^']+)'/g)) names.add(m[1]);
+  assert.deepEqual([...names].sort(), ['claude', 'deno', 'ffmpeg', 'ffprobe', 'yt-dlp']);
+  for (const platform of ['win32', 'linux']) {
+    const helpers = createHelperPrograms({
+      platform, isExecutable: () => false,
+      env: { SystemRoot: 'C:\\Windows', USERPROFILE: 'Y:\\Profile', LOCALAPPDATA: 'Y:\\Profile\\AppData\\Local' },
+    });
+    for (const name of names) assert.equal(helpers.resolve(name).reason, `${name}-not-found`, `${platform}: ${name}`);
+  }
+  const deno = createHelperPrograms({
+    platform: 'win32', env: { USERPROFILE: 'Y:\\Profile' },
+    isExecutable: (file) => file === 'Y:\\Profile\\.deno\\bin\\deno.exe',
+  }).resolve('deno');
+  assert.deepEqual(deno, { ok: true, exe: 'Y:\\Profile\\.deno\\bin\\deno.exe' });
+  // The real lookup Video Scout uses: a tool that is not installed gives null, never a throw.
+  const { findTool } = require('./claude-video-scout');
+  const real = require('./helper-programs').resolve('deno');
+  assert.equal(findTool('deno'), real.ok ? real.exe : null);
 });
 
 test('Windows tools resolve once from System32 and installed tools never consult PATH', () => {

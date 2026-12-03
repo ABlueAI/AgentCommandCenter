@@ -641,7 +641,7 @@ async function analyzeVideo({ url, focus, settings: rawSettings, signal, progres
 }
 
 module.exports = {
-  analyzeVideo, ScoutError, CANCELLED, ESTIMATE_CANCELLED, errorLabel, runProcess, MAX_TRANSCRIPT_CHARS, CONFIRM_TIMEOUT_MS, MAX_CANDIDATES,
+  analyzeVideo, findTool, ScoutError, CANCELLED, ESTIMATE_CANCELLED, errorLabel, runProcess, MAX_TRANSCRIPT_CHARS, CONFIRM_TIMEOUT_MS, MAX_CANDIDATES,
   sampleArgs, frameArgs, parseFrameLog, differenceHash, hammingDistance, chooseFrames, planBatches,
   scaledSize, estimateRun, formatEstimate, formatTime, HASH_BYTES,
 };

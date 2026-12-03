@@ -10,6 +10,7 @@ Describe 'PowerShell agent worktree commands' {
             Root = Join-Path $TestDrive $repoName
             Branch = $null
             WorktreeExit = 0
+            BranchExit = 0
             Calls = New-Object 'System.Collections.Generic.List[string]'
         }
         $worktree = Join-Path $TestDrive "$repoName-sample-task"
@@ -22,7 +23,7 @@ Describe 'PowerShell agent worktree commands' {
             $global:LASTEXITCODE = 0
             switch -Wildcard ($command) {
                 'rev-parse|--show-toplevel' { return $fixture.Root }
-                'branch|--list|agent/sample-task' { return $fixture.Branch }
+                'branch|--list|agent/sample-task' { $global:LASTEXITCODE = $fixture.BranchExit; return $fixture.Branch }
                 'worktree|list' { return 'fixture worktree listing' }
                 'worktree|add|*' { $global:LASTEXITCODE = $fixture.WorktreeExit }
                 'worktree|remove|*' { $global:LASTEXITCODE = $fixture.WorktreeExit }
@@ -76,14 +77,22 @@ Describe 'PowerShell agent worktree commands' {
         ($fixture.Calls -join ', ') | Should Be 'rev-parse|--show-toplevel'
     }
 
-    It 'known failure: new-agent refuses when Git cannot add the worktree' -Pending {
+    It 'new-agent passes on Git''s exit code when Git cannot add the worktree' {
         $fixture.WorktreeExit = 42
-        { & $newAgent -Task 'sample-task' } | Should Throw
+        $output = (& $newAgent -Task 'sample-task' 6>&1 | Out-String)
+        $LASTEXITCODE | Should Be 42
+        $output | Should Not Match 'Agent worktree ready'
     }
 
-    It 'known failure: remove-agent refuses when Git cannot remove the worktree' -Pending {
+    It 'new-agent refuses when Git cannot check the branch' {
+        $fixture.BranchExit = 42
+        { & $newAgent -Task 'sample-task' } | Should Throw 'Could not check the worktree branch'
+        ($fixture.Calls -join ', ') | Should Be 'rev-parse|--show-toplevel, branch|--list|agent/sample-task'
+    }
+
+    It 'remove-agent refuses when Git cannot remove the worktree' {
         [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
         $fixture.WorktreeExit = 42
-        { & $removeAgent -Task 'sample-task' } | Should Throw
+        { & $removeAgent -Task 'sample-task' 6>$null } | Should Throw 'Could not remove the worktree'
     }
 }
