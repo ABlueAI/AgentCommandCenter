@@ -150,6 +150,17 @@ async function bootMain(admissionEnv, options) {
     if (request === 'electron') return electronStub;
     if (request === '@lydell/node-pty') return ptyStub;
     if (request === 'fs' && parent?.filename === MAIN_PATH && opt.mainFs) return opt.mainFs;
+    // main.js starts every helper through helper-programs (PR #323), so a test's child-process
+    // stub, or its `execFile` alone, is handed to that boundary.
+    const helperProcess = opt.childProcess
+      || (opt.execFile ? { ...realLoad.call(this, 'child_process', parent, false), execFile: opt.execFile } : null);
+    if (helperProcess && request === './helper-programs' && parent?.filename === MAIN_PATH) {
+      const helpers = realLoad.apply(this, arguments).createHelperPrograms({ childProcess: helperProcess });
+      return {
+        ...helpers,
+        path: (name) => name === 'powershell' && opt.powershell ? opt.powershell : helpers.path(name),
+      };
+    }
     if (opt.childProcess && request === 'child_process' && parent?.filename === MAIN_PATH) return opt.childProcess;
     const loaded = realLoad.apply(this, arguments);
     if (request === 'child_process' && opt.execFile) return { ...loaded, execFile: opt.execFile };
@@ -263,7 +274,7 @@ const LEDGER = 'admission-ledger.json';
     deepEqual(gitCalls, []);
     const listed = await list(trusted, r.userDataDir);
     deepEqual(gitCalls, [{
-      command: 'git', args: ['worktree', 'list', '--porcelain'], cwd: r.userDataDir,
+      command: require('./helper-programs').path('git'), args: ['worktree', 'list', '--porcelain'], cwd: r.userDataDir,
     }]);
     deepEqual(listed, [
       { path: r.userDataDir, branch: 'main' },
@@ -757,6 +768,8 @@ const LEDGER = 'admission-ledger.json';
   section('(9) trusted sender at every registered IPC channel, settings, and review diff');
   {
     const gitCalls = [];
+    const powershellCalls = [];
+    const libraryOutcomes = [];
     // The review fixture uses real Git. The stubs record only main's calls and prevent any other
     // child process from running during the all-channel sweep.
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-ipc-'));
@@ -766,7 +779,10 @@ const LEDGER = 'admission-ledger.json';
     const outside = path.join(fixture, 'outside');
     const settingsPath = path.join(fixture, 'settings.json');
     const diffFile = path.join(worktree, '.agent-review.diff');
-    const realGit = (args) => childProcess.execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const helpers = require('./helper-programs');
+    const gitExe = helpers.path('git');
+    const powershell = process.platform === 'win32' ? helpers.path('powershell') : process.execPath;
+    const realGit = (args) => childProcess.execFileSync(gitExe, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     try {
       for (const dir of [repo, outside]) fs.mkdirSync(dir, { recursive: true });
       realGit(['-C', repo, 'init', '-b', 'main']);
@@ -778,15 +794,25 @@ const LEDGER = 'admission-ledger.json';
       const initialSettings = { projectsRoot: projects, selectedRepo: repo, legacySetting: 'retained' };
       fs.writeFileSync(settingsPath, JSON.stringify(initialSettings));
       let allowReviewGit = false;
-      const r = await bootMain(VALID_ENV, { userDataDir: fixture, childProcess: {
+      const r = await bootMain(VALID_ENV, { userDataDir: fixture, powershell, childProcess: {
         execFile(file, args, options, callback) {
+          if (file === powershell && args.includes('-Action')) {
+            const next = libraryOutcomes.shift();
+            callback(next.error, Buffer.from(next.stdout, 'utf8'), Buffer.alloc(0));
+            return;
+          }
+          if (file === powershell) {
+            powershellCalls.push({ args, options });
+            callback(Object.assign(new Error('worktree script failed'), { code: 1 }), '', 'fatal: fixture\x1b[31m reason\r\nsecond line');
+            return;
+          }
           gitCalls.push(args);
-          if (allowReviewGit && file === 'git') return childProcess.execFile(file, args, options, callback);
+          if (allowReviewGit && file === gitExe) return childProcess.execFile(file, args, options, callback);
           callback(new Error('Unexpected subprocess in the IPC sweep'), '');
         },
         execFileSync(file, args) {
           gitCalls.push(args);
-          if (allowReviewGit && file === 'git') return realGit(args);
+          if (allowReviewGit && file === gitExe) return realGit(args);
           throw new Error('Unexpected subprocess in the IPC sweep');
         },
       } });
@@ -823,10 +849,40 @@ const LEDGER = 'admission-ledger.json';
           }
         }
       }
-      assert(gitCalls.length === 0 && r.record.ptySpawns === 0, 'refused senders start no subprocesses');
+      assert(gitCalls.length === 0 && powershellCalls.length === 0 && r.record.ptySpawns === 0, 'refused senders start no subprocesses');
 
       const sender = r.record.webContents;
       const trusted = { sender, senderFrame: sender.mainFrame };
+      fs.mkdirSync(path.join(projects, 'repo-review'));
+      const failedWorktree = { repo, task: 'review' };
+      for (const channel of ['new-agent', 'remove-agent']) {
+        const result = await r.record.handled.get(channel)(trusted, failedWorktree);
+        assert(result.ok === false && result.error === `${channel} refused: exit-1: fatal: fixture [31m reason second line`,
+          `${channel} reports a failed helper, with its reason on one line, instead of accepting an existing worktree as success (got ${JSON.stringify(result.error)})`);
+      }
+      assert(powershellCalls.length === 2 && powershellCalls.every(({ args, options }) =>
+        args.includes('-File') && args[args.indexOf('-GitExe') + 1] === gitExe && options.shell === false),
+      'both worktree scripts receive the resolved Git executable as one argument');
+      {
+        // The Library script's exit decides what reaches the window: its own JSON refusal (exit 1
+        // with ok:false) passes through; any other failed exit, or a killed run, is a subprocess failure.
+        const list = r.record.handled.get('library-list');
+        const exit = (code, extra) => Object.assign(new Error('library script exit'), { code }, extra);
+        const cases = [
+          [{ error: null, stdout: '{"ok":true,"entries":[],"total":0}' }, (res) => res.ok === true, 'exit 0 with JSON resolves'],
+          [{ error: exit(1), stdout: '{"ok":false,"reason":"fixture-refusal"}' }, (res) => res.ok === false && res.error === 'fixture-refusal', 'exit 1 with the script\'s own refusal passes that refusal on'],
+          [{ error: exit(2), stdout: '{"ok":false,"reason":"fixture-refusal"}' }, (res) => res.ok === false && res.error === 'library-subprocess-failed', 'any other exit code is a subprocess failure'],
+          [{ error: exit(1, { killed: true }), stdout: '{"ok":false,"reason":"fixture-refusal"}' }, (res) => res.ok === false && res.error === 'library-subprocess-failed', 'a killed run is a subprocess failure'],
+          [{ error: exit(1), stdout: '{"ok":true,"entries":[]}' }, (res) => res.ok === false && res.error === 'library-subprocess-failed', 'a failed exit never passes as success'],
+          [{ error: null, stdout: 'not json' }, (res) => res.ok === false && res.error === 'library-subprocess-failed', 'exit 0 without JSON is a subprocess failure'],
+        ];
+        for (const [outcome, check, label] of cases) {
+          libraryOutcomes.push(outcome);
+          const res = await list(trusted, require('crypto').randomUUID());
+          assert(check(res), `library list: ${label} (got ${JSON.stringify(res).slice(0, 120)})`);
+        }
+        assert(libraryOutcomes.length === 0, 'each library case ran the script once');
+      }
       const saveSettings = r.record.handled.get('save-settings');
       let saveError;
       try { await saveSettings(trusted, { theme: 'obsidian', unexpectedSetting: true }); }
