@@ -5,6 +5,10 @@ Blue gave his time zone (BLUE-CHECKLIST.md step 3). Session S04 replaces this fi
 full runner (parallel sessions, evening digest).
 
 Since 2026-11-23 the PR sweeper (docs/SWEEPER.md) clears conflicts and `waits-for-merge` waits and owns the `STATUS.md` status PR; where a prompt below differs, docs/SWEEPER.md and AGENTS.md win.
+The sweeper's schedule is docs/SWEEPER.md "Schedule" (every 6 hours until the commander runs on H1,
+then hourly at :37 from 21:37 to 02:37 Eastern and at 07:37, 13:37 and 19:37; Blue, 2026-12-03,
+D-099), never on a push to `main`; where a prompt below says it fires at :37 every hour or on every
+merge, that section wins.
 
 Since 2026-11-27 (Blue, D-091 and D-092; docs/DECISIONS.md), two more rules win over the prompts
 below: while Codex's code-review quota is exhausted, a PR is `READY TO MERGE` on Claude's Opus
@@ -18,9 +22,14 @@ Since 2026-12-01 (Blue: "yes i meant claude routines"; docs/DECISIONS.md, 2026-1
 rules win over everything below:
 
 1. **The all-day runner stays off.** The "Mako all-day runner" routine has been off since
-   2026-11-27 and stays off until a plan row is due for it. Turning it on needs Blue's word (in his
-   session or a comment by `ABlueAI` that no one else has edited); no agent turns it on by itself.
-   The schedule and prompts below describe it for when it is on again.
+   2026-11-27 and stays off until the commander runs on H1. Turning it on needs Blue's word (in his
+   session or a comment by `ABlueAI` that no one else has edited), and he gave it on 2026-12-03 for
+   that day (D-098, docs/DECISIONS.md: "yes - we will turn it back on when the commander is set up.
+   the H1 is needed for that to be useful."): Blue's main chat (Mako main) switches it back on, on
+   its schedule below, on the day Blue tells it the commander runs on H1 (BLUE-CHECKLIST.md step
+   80), the same day it applies the PR sweeper's night schedule (docs/SWEEPER.md "Schedule"), and
+   reads it back. Until then the commander's ticks start nothing (docs/COMMANDER.md). No agent
+   turns it on by itself. The schedule and prompts below describe it for when it is on again.
 2. **Waves of fix and review sessions.** When Blue's main chat (or, once S67 runs, the commander)
    starts cloud sessions to fix or review PRs, one session handles 5 to 7 PRs (all of them when
    fewer need work), never one session per PR. The pre-ready reviewers
@@ -324,6 +333,9 @@ agent_logins: ABlueAgent, mako-agents[bot]
   claude.ai/code and stop any runner session still working (a paused task doesn't stop a run
   already going). Its PRs keep their locks, which expire on their own.
 - **Resume:** switch it back on. The next :07 fire picks up where things stopped.
+- **Pause for a night** (the runner and the PR sweeper together): docs/SWEEPER.md "Pause for a
+  night" (Blue tells Mako main "pause tonight", or pauses both routines himself; "resume" or
+  un-pausing both brings them back).
 - Leave **Mako evening digest** on; it only reads. Mako's own Pause and Resume buttons come in S11.
 - Agents never pause, resume, edit or create these tasks on their own; the main chat applies
   changes when Blue asks.

@@ -413,6 +413,62 @@ assert(!/[@＠]codex/i.test(storedRecord), 'the stored-prompt record never write
 assert(runnerFlat.includes('**The all-day runner stays off.**') && runnerFlat.includes('Turning it on needs Blue\'s word') &&
   runnerFlat.includes('one session handles 5 to 7 PRs (all of them when fewer need work), never one session per PR'),
   'docs/RUNNER.md keeps the runner off and batches fix and review waves');
+// Blue's answers of 2026-12-03 (docs/DECISIONS.md, D-096 to D-101): the runner goes back on only
+// when the commander runs on H1 (D-098), the sweeper runs hourly at night from that night on
+// (D-099), and Blue has one way to pause both for a night.
+{
+  const decisions = read('docs', 'DECISIONS.md');
+  for (const n of ['D-096', 'D-097', 'D-098', 'D-099', 'D-100', 'D-101']) {
+    assert(decisions.split(`**${n}: `).length === 2, `docs/DECISIONS.md records ${n} exactly once`);
+  }
+  for (const quote of ['"Git, 100%"', '"sticking with the 5x for now will upgrade to (10x?) if its not enough"',
+    '"yes - we will turn it back on when the commander is set up. the H1 is needed for that to be useful."',
+    '"some buidling through the day then 9pm to 3am is sweeper every hour and constantly moving PRs."',
+    '"yes, inside S73 (the agent-list redesign in #402"', '"a - yes block"']) {
+    assert(decisions.includes(quote), `docs/DECISIONS.md quotes Blue word for word: ${quote.slice(0, 30)}`);
+  }
+
+  const NIGHT_CRON = 'CRON_TZ=America/New_York 37 0-2,7,13,19,21-23 * * *';
+  assert(sweeper.includes('\n  `' + NIGHT_CRON + '`\n'), 'docs/SWEEPER.md writes the night cron line out exactly, on its own line');
+  assert(sweeper.includes('`CRON_TZ=America/New_York 37 1,7,13,19 * * *`') && sweeperFlat.includes('**Until the commander runs on H1: every 6 hours**'),
+    'the 6-hour cron stays until the commander runs on H1');
+  // Expand the cron's hour field and check the gaps against the change-check window: a gap longer
+  // than 380 minutes would let a fire take the idle exit over work the previous fire never saw.
+  const hourField = NIGHT_CRON.split(' ')[2];
+  const hours = [];
+  for (const part of hourField.split(',')) {
+    const [lo, hi] = part.split('-').map(Number);
+    for (let h = lo; h <= (hi === undefined ? lo : hi); h++) hours.push(h);
+  }
+  hours.sort((x, y) => x - y);
+  assert(JSON.stringify(hours) === JSON.stringify([0, 1, 2, 7, 13, 19, 21, 22, 23]),
+    `the night cron fires 21:37 to 02:37 hourly and at 07:37, 13:37 and 19:37 (got ${hours.join(',')})`);
+  assert(NIGHT_CRON.split(' ')[1] === '37', 'every fire is at :37, after the commander\'s :07 to :25 tick window');
+  assert(hours.includes(1), 'the night cron keeps the 01:37 daily full sweep');
+  const gaps = hours.map((h, i) => ((hours[(i + 1) % hours.length] - h + 24) % 24) * 60);
+  assert(Math.max(...gaps) <= 380, `no gap between fires is longer than the 380-minute window (longest ${Math.max(...gaps)} minutes)`);
+  assert(sweepChanges.includes('then hourly at night from 21:37 to 02:37 Eastern and at 07:37, 13:37 and 19:37 by day')
+    && sweepChanges.includes('Your window stays 380 minutes on every schedule.'),
+    'the sweeper\'s SCHEDULE block carries the night schedule and keeps the window');
+  assert(sweeperFlat.includes('Blue\'s main chat (Mako main) applies that cron line, exactly as written above, to the "Mako PR sweeper" routine')
+    && sweeperFlat.includes('on the first day Blue tells it the commander runs on H1 (checklist step 80)')
+    && sweeperFlat.includes('Agents never change a routine on their own.'),
+    'Mako main applies the night cron on the commander\'s first day; no agent changes a routine itself');
+
+  const pauseAt = sweeper.indexOf('### Pause for a night');
+  const pause = pauseAt < 0 ? '' : sweeper.slice(pauseAt, sweeper.indexOf('\n## ', pauseAt)).replace(/\s+/g, ' ');
+  assert(pause.includes('Tell Mako main "pause tonight".') && pause.includes('It pauses both routines, the "Mako PR sweeper" and the "Mako all-day runner"')
+    && pause.includes('pause both routines on claude.ai/code/routines, and tell the commander "stop"')
+    && pause.includes('**To resume:** tell Mako main "resume"') && pause.includes('un-pause both yourself'),
+    'docs/SWEEPER.md "Pause for a night" gives both ways to pause and to resume');
+  assert(pause.includes('may wait for the next 01:37 full sweep'), 'the pause section says what a pause can delay');
+
+  assert(runnerFlat.includes('stays off until the commander runs on H1') && runnerFlat.includes('D-098')
+    && runnerFlat.includes('No agent turns it on by itself.') && runnerFlat.includes('docs/SWEEPER.md "Pause for a night"'),
+    'docs/RUNNER.md: the runner goes back on only once the commander runs, and points to the night pause');
+  assert(runnerFlat.includes('where a prompt below says it fires at :37 every hour or on every merge, that section wins'),
+    'docs/RUNNER.md lets docs/SWEEPER.md "Schedule" override the prompts\' old sweeper timing');
+}
 const planSyncYml = read('.github', 'workflows', 'plan-sync.yml');
 const crons = [...planSyncYml.matchAll(/^\s*- cron: '([^']+)'/gm)].map((m) => m[1]);
 assert(crons.length === 1 && crons[0] === '17 5,17 * * *', `plan sync runs twice a day, not hourly (got ${crons.join(', ') || 'none'})`);
