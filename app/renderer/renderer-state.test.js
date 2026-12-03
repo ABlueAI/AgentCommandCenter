@@ -33,7 +33,8 @@ class Element {
     };
   }
   set className(value) { this.classes = new Set(value.split(' ')); }
-  setAttribute(name, value) { if (name === 'data-act') this.dataset.act = value; }
+  setAttribute(name, value) { if (name === 'data-act') this.dataset.act = value; (this.attrs ||= {})[name] = value; }
+  getAttribute(name) { return this.attrs && name in this.attrs ? this.attrs[name] : null; }
   set innerHTML(value) { this.textContent = value; }
   set textContent(value) {
     this.children = [];
@@ -295,6 +296,69 @@ test('S73 a pane-status push moves its agent under "Needs you"', async () => {
   env.flushFrames();
   assert.match(list.children[0].children[0].textContent, /Needs you1/, 'after the push, the first heading is "Needs you"');
   assert.match(list.children[0].children[1].textContent, /agent\/two/, 'with that agent under it');
+});
+
+test('S73 an open group\'s worktrees get full cards with working actions after the live cards; a closed group gets none', async () => {
+  const trees = [{ path: 'R', branch: 'main' },
+    { path: 'W/live', branch: 'agent/live', head: 'a'.repeat(40) },
+    { path: 'W/sweep', branch: 'claude/sweeper-status-2026-12-01', head: 'b'.repeat(40) },
+    { path: 'W/.codex/worktrees/x/R', branch: 'codex/x', head: 'c'.repeat(40) },
+    { path: 'W/.claude/worktrees/y', branch: 'claude/y', head: 'd'.repeat(40) },
+    { path: 'W/R-nightly', branch: 'claude/routine-nightly', head: 'e'.repeat(40) }];
+  const opened = [];
+  const removed = [];
+  const env = setup({
+    listWorktrees: async () => trees,
+    agentPrs: async () => ({ ok: true, prs: [] }),
+    saveSettings: async () => ({ ok: true }),
+    openVscode: async (dir) => { opened.push(['code', dir]); return { ok: true }; },
+    openTerminal: async (dir) => { opened.push(['term', dir]); return { ok: true }; },
+    removeAgent: async (req) => { removed.push(req); return { ok: true }; },
+  });
+  await env.evaluate("onRepoChange('R')");
+  const grid = env.document.querySelector('#agentGrid');
+  const list = env.document.querySelector('#agentList');
+  const cardPaths = () => grid.querySelectorAll('.card').map((c) => c.querySelector('.meta').textContent);
+  assert.deepEqual(cardPaths(), ['W/live'], 'groups closed: only the live card');
+  assert.equal(grid.querySelectorAll('.agent-grid-heading').length, 0, 'and no group heading');
+
+  // Open Other apps, then Automatic, from the sidebar.
+  list.querySelectorAll('.agent-group-head').find((h) => h.getAttribute('data-group') === 'other').onclick();
+  assert.deepEqual(cardPaths(), ['W/live', 'W/.codex/worktrees/x/R', 'W/.claude/worktrees/y'], 'the open group\'s cards follow the live card');
+  assert.deepEqual(grid.querySelectorAll('.agent-grid-heading').map((h) => h.textContent), ['Other apps2', 'Codex1', 'Claude1'], 'under the group\'s name, with Codex and Claude sub-headings');
+  list.querySelectorAll('.agent-group-head').find((h) => h.getAttribute('data-group') === 'automatic').onclick();
+  assert.deepEqual(cardPaths(), ['W/live', 'W/sweep', 'W/R-nightly', 'W/.codex/worktrees/x/R', 'W/.claude/worktrees/y'], 'groups in their sidebar order');
+  const nightly = grid.querySelectorAll('.card')[2];
+  const rm = nightly.querySelectorAll('[data-act]').find((b) => b.dataset.act === 'rm');
+  assert.equal(rm.getAttribute('disabled'), null, 'a grouped <repo>-<task> folder keeps a working Remove');
+  rm.onclick();
+  await nextTurn();
+  assert.equal(JSON.stringify(removed), JSON.stringify([{ repo: 'R', task: 'nightly' }]), 'and Remove sends the same request as before');
+  const sweep = grid.querySelectorAll('.card')[1];
+  assert.equal(sweep.getAttribute('data-group'), 'automatic');
+  const act = (card, name) => card.querySelectorAll('[data-act]').find((b) => b.dataset.act === name);
+  assert.equal(typeof act(sweep, 'code').onclick, 'function', 'every action button is wired');
+  act(sweep, 'code').onclick();
+  act(sweep, 'term').onclick();
+  assert.deepEqual(opened, [['code', 'W/sweep'], ['term', 'W/sweep']], 'VS Code and Terminal open the grouped worktree');
+  assert.equal(act(sweep, 'rm').getAttribute('disabled'), '', 'Remove keeps its rule: disabled for a folder that is not <repo>-<task>');
+  assert.equal(env.evaluate("agentCards.has('W/sweep')"), true, 'the palette\'s Agent: command finds the grouped card');
+
+  // Opening an agent terminal on it makes it live: one card, now among the live ones.
+  act(sweep, 'claude').onclick();
+  await nextTurn(); await nextTurn();
+  env.flushFrames();
+  const paths = cardPaths();
+  assert.equal(paths.filter((p) => p === 'W/sweep').length, 1, 'no duplicate card');
+  assert.ok(paths.indexOf('W/sweep') < paths.indexOf('W/.codex/worktrees/x/R') && grid.querySelectorAll('.card')[paths.indexOf('W/sweep')].getAttribute('data-group') === null,
+    'the worktree with a live pane moved to the live cards');
+  assert.match(list.children[0].textContent, /claude\/sweeper-status-2026-12-01/, 'and to the sidebar\'s live list');
+
+  // Closing the groups again removes their cards.
+  for (const id of ['automatic', 'other']) list.querySelectorAll('.agent-group-head').find((h) => h.getAttribute('data-group') === id)?.onclick();
+  assert.deepEqual(cardPaths().sort(), ['W/live', 'W/sweep'], 'closed groups: no cards');
+  assert.equal(grid.querySelectorAll('.agent-grid-heading').length, 0, 'and no headings');
+  assert.equal(env.evaluate("agentCards.has('W/.codex/worktrees/x/R')"), false, 'and the palette no longer finds them');
 });
 
 test('S73 a late PR reply for the previous repo leaves the current repo unchanged', async () => {

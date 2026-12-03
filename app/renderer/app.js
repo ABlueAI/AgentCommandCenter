@@ -1586,14 +1586,14 @@ function shellCommands() {
     if (typeof btn.onclick !== 'function') { appendLog('[shell] New agent is still starting\n'); if (shell) shell.showNotice('New agent is still starting. Try again in a moment.', 6000); return; }
     btn.click();
   } });
-  // Agents (worktrees) of the repo in use: the Agents view, with that agent's card focused. S73: only
-  // live agents have a card; the grouped ones are in the sidebar.
+  // Agents (worktrees) of the repo in use: the Agents view, with that agent's card focused. S73: live
+  // agents have a card, and so do the worktrees of each group open in the sidebar.
   state.worktrees.forEach((wt, i) => {
     cmds.push({ id: `agent:${i}`, label: `Agent: ${displayNameOf(wt)}`, group: 'Agents', run: () => {
       if (!goToView('agents', 'Agents')) return;
       const card = agentCards.get(wt.path);
       const target = card && card.querySelector('button');
-      if (target) target.focus(); else appendLog('[shell] that agent has no card on the Agents view (it is in a sidebar group, or no longer listed)\n');
+      if (target) target.focus(); else appendLog('[shell] that agent has no card on the Agents view (its sidebar group is closed, or it is no longer listed)\n');
     } });
   });
   // Repos, from the repo picker's own options (text only; the picker's change handler switches).
@@ -2396,14 +2396,49 @@ function toggleAgentGroup(id) {
   if (state.agentGroupsOpen.has(id)) state.agentGroupsOpen.delete(id);
   else state.agentGroupsOpen.add(id);
   renderAgentList();
+  renderAgentGrid();
   const head = $('#agentList').querySelector(`.agent-group-head[data-group="${id}"]`);
   if (head && typeof head.focus === 'function') head.focus();
   const order = window.ccAgentList.GROUP_ORDER.filter((g) => state.agentGroupsOpen.has(g));
   void savePreference('agentGroupsOpen', order, 'which agent groups are open');
 }
 
-// The main screen shows only live agents (the collapsed groups live in the sidebar), at most
-// MAX_VISIBLE_LIVE cards in view, the rest by scrolling inside the grid.
+// The main screen shows the live agents first, then the worktrees of each group open in the
+// sidebar (under the group's name; Codex and Claude under Other apps), so a grouped worktree keeps
+// every launch and open action. A closed group shows nothing here. At most MAX_VISIBLE_LIVE cards
+// are in view; the rest scroll inside the grid.
+function agentCardFor(item, group) {
+  const wt = item.wt;
+  const task = taskOf(wt);
+  // wt.branch / wt.path are git-derived — build with safe DOM APIs, never innerHTML (finding #1).
+  // removable=false disables the card's Remove button for non-<repo>-<task> folders (finding M1).
+  const card = agentDom.buildAgentCard(document, {
+    status: item.status, colorClass: 'idle', label: item.label, branchText: item.label.text, path: wt.path,
+    provider: item.provider, removable: !!task,
+  });
+  if (group) card.setAttribute('data-group', group);
+  card.querySelectorAll('[data-act]').forEach((b) => {
+    b.onclick = () => {
+      const act = b.dataset.act;
+      if (['claude', 'codex', 'gemini'].includes(act)) openInAppTerminal({ worktree: wt.path, cli: act });
+      // read-only roles operate on the existing checkout — no new worktree
+      else if (act === 'review') launchReviewer(wt.path);
+      else if (act === 'scout') openInAppTerminal({ worktree: wt.path, role: 'codebase-scout', cli: 'claude' });
+      else if (act === 'code') cc.openVscode(wt.path);
+      else if (act === 'term') cc.openTerminal(wt.path);
+      else if (act === 'rm') { if (task) removeAgent(task); } // disabled button won't fire; guard anyway
+    };
+  });
+  agentCards.set(wt.path, card);
+  return card;
+}
+
+function agentGridHeading(label, count) {
+  const head = agentDom.buildListHeading(document, { label, count });
+  head.classList.add('agent-grid-heading');
+  return head;
+}
+
 function renderAgentGrid() {
   const grid = $('#agentGrid');
   grid.innerHTML = '';
@@ -2413,38 +2448,29 @@ function renderAgentGrid() {
     grid.innerHTML = '<div class="empty muted">No active agents. Use <b>+ New</b> in the sidebar.</div>';
     return;
   }
+  const AL = window.ccAgentList;
   const model = agentListModel();
   grid.style.setProperty('--agent-live-max', String(window.ccAgentList.MAX_VISIBLE_LIVE));
   if (model.live.length === 0) {
     const none = document.createElement('div');
     none.className = 'empty muted';
-    none.textContent = 'No live agents. Finished, automatic and other apps\u2019 worktrees are grouped in the sidebar.';
+    none.textContent = 'No live agents. Finished, automatic and other apps\u2019 worktrees are grouped in the sidebar; open a group to see its cards here.';
     grid.appendChild(none);
-    return;
   }
-  for (const item of model.live) {
-    const wt = item.wt;
-    const task = taskOf(wt);
-    // wt.branch / wt.path are git-derived — build with safe DOM APIs, never innerHTML (finding #1).
-    // removable=false disables the card's Remove button for non-<repo>-<task> folders (finding M1).
-    const card = agentDom.buildAgentCard(document, {
-      status: item.status, colorClass: 'idle', label: item.label, branchText: item.label.text, path: wt.path,
-      provider: item.provider, removable: !!task,
-    });
-    card.querySelectorAll('[data-act]').forEach((b) => {
-      b.onclick = () => {
-        const act = b.dataset.act;
-        if (['claude', 'codex', 'gemini'].includes(act)) openInAppTerminal({ worktree: wt.path, cli: act });
-        // read-only roles operate on the existing checkout — no new worktree
-        else if (act === 'review') launchReviewer(wt.path);
-        else if (act === 'scout') openInAppTerminal({ worktree: wt.path, role: 'codebase-scout', cli: 'claude' });
-        else if (act === 'code') cc.openVscode(wt.path);
-        else if (act === 'term') cc.openTerminal(wt.path);
-        else if (act === 'rm') { if (task) removeAgent(task); } // disabled button won't fire; guard anyway
-      };
-    });
-    agentCards.set(wt.path, card);
-    grid.appendChild(card);
+  for (const item of model.live) grid.appendChild(agentCardFor(item, null));
+  for (const id of AL.GROUP_ORDER) {
+    if (!state.agentGroupsOpen.has(id) || AL.groupCount(model, id) === 0) continue;
+    grid.appendChild(agentGridHeading(AL.GROUP_LABEL[id], AL.groupCount(model, id)));
+    if (id === AL.GROUP.OTHER) {
+      for (const sub of ['codex', 'claude']) {
+        const items = model.groups.other[sub];
+        if (!items.length) continue;
+        grid.appendChild(agentGridHeading(AL.OTHER_SUB_LABEL[sub], items.length));
+        for (const item of items) grid.appendChild(agentCardFor(item, id));
+      }
+    } else {
+      for (const item of model.groups[id]) grid.appendChild(agentCardFor(item, id));
+    }
   }
 }
 // The cards on screen by worktree path, for the command palette's "Agent:" commands.

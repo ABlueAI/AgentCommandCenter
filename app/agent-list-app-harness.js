@@ -97,17 +97,18 @@ const MEASURE = `(() => {
         if (q.top >= gr.top - EPS && q.bottom <= gr.bottom + EPS) gFully += 1;
         else if (q.bottom > gr.top + EPS && q.top < gr.bottom - EPS) gCut += 1;
       }
-      return { shown: true, cards: cards.length, fully: gFully, cut: gCut, scrolls: g.scrollHeight > g.clientHeight, clientHeight: g.clientHeight, capPx: parseFloat(getComputedStyle(g).maxHeight), columns: getComputedStyle(g).gridTemplateColumns.split(' ').length };
+      return { shown: true, cards: cards.length, groupCards: cards.filter((c) => c.hasAttribute('data-group')).length, headings: g.querySelectorAll('.agent-grid-heading').length, liveFirst: cards.findIndex((c) => c.hasAttribute('data-group')) === -1 || cards.slice(cards.findIndex((c) => c.hasAttribute('data-group'))).every((c) => c.hasAttribute('data-group')), fully: gFully, cut: gCut, scrolls: g.scrollHeight > g.clientHeight, clientHeight: g.clientHeight, capPx: parseFloat(getComputedStyle(g).maxHeight), columns: getComputedStyle(g).gridTemplateColumns.split(' ').length };
     })(),
   };
 })()`;
 
-async function scenario(name, statuses) {
+async function scenario(name, statuses, openGroups) {
   progress(`${name}: loading`);
   const f = fixture(statuses);
   control.worktrees = f.trees;
   control.prs = f.prs;
   control.settings = { theme: 'obsidian', projectsRoot: 'D:\\Workspace', selectedRepo: REPO, uiLayout: 'tabs', uiTab: 'control' };
+  if (openGroups) control.settings.agentGroupsOpen = openGroups;
   control.gate = new Promise((r) => { control.release = r; });
   await withTimeout(win.loadFile(INDEX_FILE), STEP_TIMEOUT_MS, `${name}: loadFile`);
   control.release();
@@ -194,6 +195,10 @@ app.whenReady().then(async () => {
     ['exactly8', [...rep('needs', 2), 'working', ...rep('idle', 5)]],
     // Fewer than eight.
     ['five', [...rep('needs', 1), ...rep('idle', 4)]],
+    // Every group open: their cards follow the live cards in the grid, and their rows sit below the
+    // live box in the sidebar; the 8-visible rules still hold.
+    ['mixed11Open', [...rep('needs', 3), 'working', ...rep('idle', 7)], ['automatic', 'other', 'finished']],
+    ['fiveOpen', [...rep('needs', 1), ...rep('idle', 4)], ['automatic', 'other', 'finished']],
   ];
   const scenarios = {};
   let fatal = null;
@@ -201,8 +206,8 @@ app.whenReady().then(async () => {
     process.stdout.write(JSON.stringify({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' }, scenarios }) + '\n');
     app.exit(1);
   }, 3 * 60 * 1000);
-  for (const [name, statuses] of plan) {
-    try { scenarios[name] = await scenario(name, statuses); progress(`${name}: done`); }
+  for (const [name, statuses, openGroups] of plan) {
+    try { scenarios[name] = await scenario(name, statuses, openGroups); progress(`${name}: done`); }
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
   }
   clearTimeout(watchdog);

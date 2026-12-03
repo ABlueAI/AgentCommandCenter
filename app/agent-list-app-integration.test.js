@@ -52,7 +52,9 @@ assert(report.ok === true, `every scenario ran (fatal: ${JSON.stringify(report.f
 const S = report.scenarios || {};
 const MAX = 8;
 
-for (const [name, total] of [['mixed11', 11], ['needsFirst11', 11], ['idle20', 20], ['exactly8', 8], ['five', 5]]) {
+for (const [name, total, open] of [['mixed11', 11], ['needsFirst11', 11], ['idle20', 20], ['exactly8', 8], ['five', 5], ['mixed11Open', 11, true], ['fiveOpen', 5, true]]) {
+  // Each scenario also has 4 grouped worktrees: 1 automatic, 2 other apps (Codex, Claude), 1 finished.
+  const grouped = open ? 4 : 0;
   const s = S[name] || {};
   const top = s.top || {};
   const box = top.box || {};
@@ -72,18 +74,24 @@ for (const [name, total] of [['mixed11', 11], ['needsFirst11', 11], ['idle20', 2
   assert(s.scrollKeptAfterRender === true, 'a re-render keeps the box where it was scrolled');
   const groups = top.groups || [];
   eq(groups.map((g) => g.group), ['automatic', 'other', 'finished'], 'the three groups are listed');
-  assert(groups.every((g) => g.expanded === 'false'), 'the groups are closed by default');
+  if (open) assert(groups.every((g) => g.expanded === 'true'), 'the groups are open, as saved');
+  else assert(groups.every((g) => g.expanded === 'false'), 'the groups are closed by default');
   assert(groups.length === 3 && groups.every((g) => g.belowBox && g.height > 0), 'the collapsed groups sit below the live box, with height');
   // The grid's own cap is 8 cards (2 or 4 columns); a short window can show fewer, never more.
   const grid = top.grid || {};
   eq(grid.shown, true, 'the Agents view shows the grid');
-  eq(grid.cards, total, 'the grid has one card per live agent');
+  eq(grid.cards, total + grouped, open ? 'the grid has a card per live agent and per grouped worktree' : 'the grid has one card per live agent');
+  eq(grid.groupCards, grouped, open ? 'the open groups\' worktrees have cards' : 'closed groups have no cards');
+  eq(grid.headings, open ? 5 : 0, open ? 'three group headings plus Codex and Claude' : 'no group headings');
+  assert(grid.liveFirst === true, 'live cards come first');
   assert(grid.fully + grid.cut <= MAX, `the grid has at most ${MAX} cards in view (${grid.fully} whole, ${grid.cut} cut)`);
-  if (total > MAX) assert(grid.scrolls === true, 'the grid scrolls for the rest');
+  const cardCount = total + grouped;
+  if (cardCount > MAX) assert(grid.scrolls === true, 'the grid scrolls for the rest');
   // A window shorter than the cap (a small CI screen) clips the grid and it scrolls; that is fine.
   else if (grid.clientHeight >= grid.capPx - 0.5) eq(grid.scrolls, false, 'the grid does not scroll');
   else process.stdout.write(`  (the window is shorter than the grid's cap, ${grid.clientHeight} < ${grid.capPx} px: not checked for no scrolling)\n`);
-  if (grid.clientHeight >= grid.capPx - 0.5) eq(grid.fully, Math.min(total, MAX), `with room for its cap, ${Math.min(total, MAX)} cards are fully in view (${grid.columns} columns)`);
+  // With a group open its headings take room, so fewer whole cards may fit; never more than 8.
+  if (!open && grid.clientHeight >= grid.capPx - 0.5) eq(grid.fully, Math.min(total, MAX), `with room for its cap, ${Math.min(total, MAX)} cards are fully in view (${grid.columns} columns)`);
 }
 
 process.stdout.write('\nnothing reached the network, and no renderer errors\n');
