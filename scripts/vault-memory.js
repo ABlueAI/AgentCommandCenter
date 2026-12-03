@@ -1,0 +1,532 @@
+#!/usr/bin/env node
+'use strict';
+// S48 vault memory (docs/VAULT-MEMORY.md). Blue's private Obsidian vault is a Git clone of his
+// private vault repository; this script writes one note per finished task into it, tidies it each
+// night (a Windows scheduled task on H1), and searches it by keyword. It never writes into this
+// public repository, and refuses a vault inside it or one whose remote is it.
+//
+//   node scripts/vault-memory.js note --title "..." (--pr <url> | --task <id>) [--outcome "..."]
+//        [--decision "..."]... [--next "..."]... [--supersedes <key>]... [--source <https url>]...
+//        [--agent claude] [--branch <name>] [--status finished|merged|abandoned] [--json <file>]
+//        [--no-sync]
+//   node scripts/vault-memory.js tidy        the nightly tidy (scheduled task "Mako vault tidy")
+//   node scripts/vault-memory.js check       did last night's tidy run and pass? (morning task)
+//   node scripts/vault-memory.js recall <words...> [--limit 10] [--no-log]
+//   node scripts/vault-memory.js sync        commit, pull and push the whole vault (the PC Blue
+//                                             edits on; scheduled task "Mako vault sync")
+//   Every command also takes --vault <folder> (else the set-up's config file) and --config <file>.
+//
+// Exit codes: 0 done · 1 failed (and Blue is told: a toast on Windows, and the next nightly report)
+//             2 wrong use · 3 vault memory isn't set up on this PC (BLUE-CHECKLIST.md step 56).
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const core = require('./lib/vault-memory-core');
+
+const REPO_ROOT = path.resolve(__dirname, '..');
+const LOCK_NAME = 'mako-vault-memory.lock';
+const STATUS_NAME = 'mako-vault-memory-status.json';
+const LOCK_STALE_MS = 30 * 60 * 1000;
+const HARVEST_FIRST_DAYS = 2;
+const HARVEST_MAX_PAGES = 5;
+const REPO_RE = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+const SKIP_DIRS = new Set(['.git', '.obsidian', '.trash', 'node_modules']);
+
+class UsageError extends Error {}
+class NotSetUp extends Error {}
+
+function defaultConfigPath(env = process.env, platform = process.platform) {
+  if (env.MAKO_VAULT_MEMORY_CONFIG) return env.MAKO_VAULT_MEMORY_CONFIG;
+  if (platform === 'win32') {
+    if (!env.APPDATA) throw new NotSetUp('APPDATA is not set, so the vault memory config can\'t be found.');
+    return path.join(env.APPDATA, 'command-center', 'vault-memory.json');
+  }
+  const base = env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+  return path.join(base, 'command-center', 'vault-memory.json');
+}
+
+function loadConfig(opts, env) {
+  const file = opts.config || defaultConfigPath(env);
+  let config = {};
+  if (fs.existsSync(file)) {
+    try { config = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\ufeff/, '')); }
+    catch (e) { throw new Error(`The vault memory config can't be read (${file}): ${e.message}`); }
+    if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error(`The vault memory config is not a JSON object (${file}).`);
+  }
+  const vault = opts.vault || config.vault;
+  if (!vault) throw new NotSetUp('Vault memory is not set up on this PC (BLUE-CHECKLIST.md step 56). No note was written.');
+  const harvestRepos = config.harvestRepos === undefined ? [] : config.harvestRepos;
+  if (!Array.isArray(harvestRepos) || !harvestRepos.every((r) => typeof r === 'string' && REPO_RE.test(r))) {
+    throw new Error(`"harvestRepos" in ${file} must be a list of "owner/name" repositories.`);
+  }
+  return { vault: path.resolve(String(vault)), harvestRepos };
+}
+
+function samePathOrInside(child, parent) {
+  const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const c = norm(child);
+  const p = norm(parent.replace(/[\\/]+$/, ''));
+  return c === p || c.startsWith(p + path.sep);
+}
+
+function git(vault, args, { timeout = 120000, allowFail = true } = {}) {
+  const r = spawnSync('git', ['-C', vault, ...args], {
+    encoding: 'utf8',
+    timeout,
+    windowsHide: true,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
+  });
+  const out = { status: r.error ? -1 : r.status, stdout: r.stdout || '', stderr: r.stderr || (r.error ? r.error.message : '') };
+  if (!allowFail && out.status !== 0) throw new Error(`git ${args[0]} failed: ${firstLine(out.stderr || out.stdout)}`);
+  return out;
+}
+
+function firstLine(text) {
+  return core.cleanLine(String(text).split(/\r?\n/).find((l) => l.trim()) || '(no output)', 300);
+}
+
+// The vault must be a Git clone outside this public repository whose remote isn't this repository.
+function assertVault(vault, { needRemote }) {
+  if (!fs.existsSync(vault) || !fs.statSync(vault).isDirectory()) throw new Error(`The vault folder doesn't exist: ${vault}`);
+  const real = fs.realpathSync(vault);
+  const repoReal = fs.realpathSync(REPO_ROOT);
+  if (samePathOrInside(real, repoReal)) throw new Error('Refused: the vault is inside the public Mako repository. Use the private vault clone.');
+  const top = git(real, ['rev-parse', '--show-toplevel']);
+  if (top.status !== 0) throw new Error(`The vault folder is not a Git clone: ${firstLine(top.stderr)}`);
+  const topReal = fs.realpathSync(top.stdout.trim());
+  if (process.platform === 'win32' ? topReal.toLowerCase() !== real.toLowerCase() : topReal !== real) {
+    throw new Error('The vault folder must be the top of its Git clone, not a folder inside one.');
+  }
+  const remote = git(real, ['remote', 'get-url', 'origin']);
+  if (remote.status === 0 && /agentcommandcenter/i.test(remote.stdout)) {
+    throw new Error('Refused: the vault\'s remote is the public Mako repository. The vault syncs only with the private vault repository.');
+  }
+  if (needRemote && remote.status !== 0) throw new Error('The vault clone has no "origin" remote to sync with (BLUE-CHECKLIST.md step 56).');
+  return real;
+}
+
+function gitDir(vault) {
+  const r = git(vault, ['rev-parse', '--absolute-git-dir'], { allowFail: false });
+  return r.stdout.trim();
+}
+
+function hostLabel(deps) {
+  return (deps.hostname || os.hostname()).toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 40) || 'pc';
+}
+
+function listMarkdown(vault, sub) {
+  const out = [];
+  const root = sub ? path.join(vault, sub) : vault;
+  if (!fs.existsSync(root)) return out;
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.isSymbolicLink()) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name)) walk(full); }
+      else if (e.isFile() && e.name.endsWith('.md')) out.push({ path: path.relative(vault, full).split(path.sep).join('/'), full });
+    }
+  };
+  walk(root);
+  return out;
+}
+
+function readNotes(vault, sub) {
+  return listMarkdown(vault, sub).map((f) => ({ path: f.path, text: fs.readFileSync(f.full, 'utf8') }));
+}
+
+function writeVaultFile(vault, rel, text) {
+  const full = path.join(vault, ...rel.split('/'));
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  const old = fs.existsSync(full) ? fs.readFileSync(full, 'utf8') : null;
+  if (old === text) return false;
+  fs.writeFileSync(full, text, 'utf8');
+  return true;
+}
+
+function appendJsonl(vault, rel, entry) {
+  const full = path.join(vault, ...rel.split('/'));
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.appendFileSync(full, JSON.stringify(entry) + '\n', 'utf8');
+}
+
+function readJsonl(vault, prefix) {
+  const dir = path.join(vault, ...core.STATE_DIR.split('/'));
+  const entries = [];
+  const bad = [];
+  if (!fs.existsSync(dir)) return { entries, bad };
+  for (const name of fs.readdirSync(dir).sort()) {
+    if (!name.startsWith(prefix) || !name.endsWith('.jsonl')) continue;
+    const lines = fs.readFileSync(path.join(dir, name), 'utf8').split(/\r?\n/);
+    lines.forEach((line, i) => {
+      if (!line.trim()) return;
+      try { entries.push({ ...JSON.parse(line), file: name }); } catch { bad.push(`${core.STATE_DIR}/${name} line ${i + 1}`); }
+    });
+  }
+  return { entries, bad };
+}
+
+// Commit only the given vault paths, then pull (rebase) and push. A credential in any of them
+// refuses the commit; a conflict is aborted, never forced.
+function syncPaths(vault, rels, message) {
+  const tokens = git(vault, ['status', '--porcelain', '-z', '-uall', '--', ...rels], { allowFail: false }).stdout.split('\0');
+  const changed = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.length < 4) continue;
+    changed.push(t.slice(3));
+    if (/[RC]/.test(t.slice(0, 2))) i++; // a rename or copy: the next entry is its old path
+  }
+  for (const rel of changed) {
+    const full = path.join(vault, rel);
+    if (!fs.existsSync(full) || !fs.statSync(full).isFile()) continue;
+    const hits = core.findSecrets(fs.readFileSync(full, 'utf8'));
+    if (hits.length) throw Object.assign(new Error(`Refused to commit ${rel}: it looks like it holds a credential (${hits.join(', ')}). Remove it from the file.`), { stage: 'secret' });
+  }
+  const result = { committed: false, pushed: false };
+  if (changed.length) {
+    git(vault, ['add', '--', ...rels], { allowFail: false });
+    const staged = git(vault, ['diff', '--cached', '--quiet', '--', ...rels]);
+    if (staged.status === 1) {
+      const id = git(vault, ['config', 'user.email']).stdout.trim() ? [] : ['-c', 'user.name=Mako vault memory', '-c', 'user.email=vault-memory@mako.invalid'];
+      const c = spawnSync('git', ['-C', vault, ...id, 'commit', '--quiet', '-m', message, '--', ...rels], { encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+      if (c.status !== 0) throw Object.assign(new Error(`git commit failed: ${firstLine(c.stderr || c.stdout)}`), { stage: 'commit' });
+      result.committed = true;
+    }
+  }
+  const pull = git(vault, ['pull', '--rebase', '--autostash', '--quiet']);
+  if (pull.status !== 0) {
+    git(vault, ['rebase', '--abort']);
+    throw Object.assign(new Error(`git pull failed (nothing was forced; the commit stays local): ${firstLine(pull.stderr || pull.stdout)}`), { stage: 'pull' });
+  }
+  const push = git(vault, ['push', '--quiet']);
+  if (push.status !== 0) throw Object.assign(new Error(`git push failed (the commit stays local until the next sync): ${firstLine(push.stderr || push.stdout)}`), { stage: 'push' });
+  result.pushed = true;
+  return result;
+}
+
+// A Windows toast with fixed text (never a path, a title or vault text). Elsewhere: stderr only.
+function notify(kind, deps) {
+  if (deps.notify) return deps.notify(kind);
+  if (process.platform !== 'win32') return;
+  const script = path.join(__dirname, 'vault-memory-toast.ps1');
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Kind', kind], { windowsHide: true, timeout: 30000, encoding: 'utf8' });
+  if (r.status !== 0) process.stderr.write(`The failure toast could not be shown: ${firstLine(r.stderr || (r.error && r.error.message) || '')}\n`);
+}
+
+function parseArgs(argv) {
+  const opts = { _: [], decisions: [], next: [], supersedes: [], sources: [] };
+  const repeat = { '--decision': 'decisions', '--next': 'next', '--supersedes': 'supersedes', '--source': 'sources' };
+  const single = { '--title': 'title', '--pr': 'pr', '--task': 'task', '--outcome': 'outcome', '--agent': 'agent', '--branch': 'branch', '--status': 'status', '--json': 'json', '--vault': 'vault', '--config': 'config', '--limit': 'limit', '--date': 'date' };
+  const flags = { '--no-sync': 'noSync', '--no-log': 'noLog' };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (flags[a]) { opts[flags[a]] = true; continue; }
+    if (repeat[a] || single[a]) {
+      if (i + 1 >= argv.length) throw new UsageError(`${a} needs a value.`);
+      const v = argv[++i];
+      if (repeat[a]) opts[repeat[a]].push(v); else opts[single[a]] = v;
+      continue;
+    }
+    if (a.startsWith('--')) throw new UsageError(`Unknown option: ${a}`);
+    opts._.push(a);
+  }
+  return opts;
+}
+
+function noteInput(opts) {
+  if (!opts.json) return opts;
+  let j;
+  try { j = JSON.parse(fs.readFileSync(opts.json, 'utf8').replace(/^\ufeff/, '')); }
+  catch (e) { throw new UsageError(`--json: ${e.message}`); }
+  const arr = (v) => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
+  return {
+    ...opts,
+    title: j.title ?? opts.title, pr: j.pr ?? opts.pr, task: j.task ?? opts.task, outcome: j.outcome ?? opts.outcome,
+    agent: j.agent ?? opts.agent, branch: j.branch ?? opts.branch, status: j.status ?? opts.status,
+    decisions: [...opts.decisions, ...arr(j.decisions)], next: [...opts.next, ...arr(j.next)],
+    supersedes: [...opts.supersedes, ...arr(j.supersedes)], sources: [...opts.sources, ...arr(j.sources)],
+  };
+}
+
+function findByKey(vault, key) {
+  for (const f of listMarkdown(vault, core.TASKS_DIR)) {
+    const n = core.parseNote(fs.readFileSync(f.full, 'utf8'));
+    if (n.fields['mako-task'] === key) return { ...f, source: n.fields.source };
+  }
+  return null;
+}
+
+async function cmdNote(opts, deps) {
+  const config = loadConfig(opts, deps.env);
+  const vault = assertVault(config.vault, { needRemote: !opts.noSync });
+  const input = noteInput(opts);
+  const failFile = `${core.STATE_DIR}/note-failures-${hostLabel(deps)}.jsonl`;
+  const fail = (stage, message, key) => {
+    appendJsonl(vault, failFile, { at: deps.now().toISOString(), stage, key: key || null, message: core.cleanLine(message, 300) });
+    notify('note-failed', deps);
+  };
+  let built;
+  try {
+    built = core.buildNoteData({ ...input, date: input.date || core.localDate(deps.now()), source: 'agent' });
+  } catch (e) {
+    if (e.code === 'SECRET') { fail('refused-secret', 'the note looked like it held a credential; nothing was written'); throw e; }
+    throw new UsageError(e.message);
+  }
+  return withLockAsync(vault, deps.now, async () => {
+    const existing = findByKey(vault, built.data.key);
+    const rel = existing ? existing.path : built.path;
+    const changed = writeVaultFile(vault, rel, built.text);
+    deps.out(`${changed ? (existing ? 'updated' : 'written') : 'unchanged'}: ${rel}\n`);
+    if (opts.noSync) return 0;
+    try {
+      const paths = [rel];
+      if (fs.existsSync(path.join(vault, failFile))) paths.push(failFile);
+      syncPaths(vault, paths, `Task note: ${built.data.key}`);
+      deps.out('synced with the vault repository\n');
+      return 0;
+    } catch (e) {
+      fail(e.stage || 'sync', e.message, built.data.key);
+      throw new Error(`The note is saved in the vault folder but did not sync: ${e.message}`);
+    }
+  });
+}
+
+async function fetchMergedPrs(repo, since, deps) {
+  const out = [];
+  for (let page = 1; page <= HARVEST_MAX_PAGES; page++) {
+    const url = `https://api.github.com/repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`;
+    const res = await deps.fetch(url, { headers: { 'User-Agent': 'mako-vault-memory', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(30000) });
+    if (res.status !== 200) throw new Error(`GitHub answered ${res.status} for ${repo}'s pull requests`);
+    const list = await res.json();
+    if (!Array.isArray(list)) throw new Error(`GitHub's answer for ${repo} was not a list`);
+    for (const pr of list) if (pr && pr.merged_at && pr.merged_at >= since) out.push(pr);
+    if (list.length < 100 || list.some((pr) => pr && pr.updated_at < since)) return out;
+  }
+  throw new Error(`more than ${HARVEST_MAX_PAGES * 100} closed pull requests in ${repo} since ${since}; harvest stopped (raise the page cap)`);
+}
+
+function readStatus(vault) {
+  const file = path.join(gitDir(vault), STATUS_NAME);
+  if (!fs.existsSync(file)) return null;
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { result: 'unreadable' }; }
+}
+
+async function cmdTidy(opts, deps) {
+  const config = loadConfig(opts, deps.env);
+  const vault = assertVault(config.vault, { needRemote: true });
+  const now = deps.now();
+  const today = core.localDate(now);
+  const statusFile = path.join(gitDir(vault), STATUS_NAME);
+  let report;
+  await withLockAsync(vault, deps.now, async () => {
+    const failures = [];
+    const pull = git(vault, ['pull', '--rebase', '--autostash', '--quiet']);
+    if (pull.status !== 0) { git(vault, ['rebase', '--abort']); failures.push(`Pull from the vault repository failed: ${firstLine(pull.stderr || pull.stdout)}`); }
+
+    const stateText = fs.existsSync(path.join(vault, core.TIDY_STATE_FILE)) ? fs.readFileSync(path.join(vault, core.TIDY_STATE_FILE), 'utf8') : '{}';
+    let state;
+    try { state = JSON.parse(stateText); } catch { state = {}; failures.push(`${core.TIDY_STATE_FILE} was unreadable and was reset.`); }
+    const local = readStatus(vault) || {};
+    let cutoff = state.cutoff || null;
+    if (state.lastNight && state.lastNight !== today) {
+      cutoff = local.lastRunAt || new Date(`${state.lastNight}T00:00:00`).toISOString();
+    }
+
+    // Capture: one note per pull request merged in the configured repositories.
+    const harvested = [];
+    let cursor = state.harvestCursor || null;
+    const known = new Set(core.indexNotes(readNotes(vault, core.TASKS_DIR)).notes.map((n) => n.key));
+    for (const repo of config.harvestRepos) {
+      const since = cursor
+        ? new Date(new Date(cursor).getTime() - 24 * 3600 * 1000).toISOString()
+        : new Date(now.getTime() - HARVEST_FIRST_DAYS * 24 * 3600 * 1000).toISOString();
+      let prs;
+      try { prs = await fetchMergedPrs(repo, since, deps); }
+      catch (e) { failures.push(`Harvest of ${repo}'s merged pull requests failed: ${core.cleanLine(e.message, 300)}`); continue; }
+      for (const pr of prs.sort((a, b) => (a.merged_at < b.merged_at ? -1 : 1))) {
+        const key = `pr:${repo}#${pr.number}`;
+        if (!cursor || pr.merged_at > cursor) cursor = pr.merged_at;
+        if (known.has(key)) continue;
+        try {
+          const built = core.buildNoteData({
+            title: pr.title || `${repo}#${pr.number}`, pr: `https://github.com/${repo}/pull/${pr.number}`,
+            date: core.localDate(new Date(pr.merged_at)), status: 'merged', source: 'harvest',
+            agent: pr.user && pr.user.login, branch: pr.head && pr.head.ref, outcome: core.prSummary(pr.body),
+          });
+          writeVaultFile(vault, built.path, built.text);
+          known.add(key);
+          harvested.push({ path: built.path, title: built.data.title });
+        } catch (e) {
+          failures.push(`${repo}#${pr.number} was not written: ${core.cleanLine(e.message, 200)}`);
+        }
+      }
+    }
+
+    // Consolidate: rebuild the rollups from every task note.
+    const idx = core.indexNotes(readNotes(vault, core.TASKS_DIR));
+    const nightly = readNotes(vault, core.NIGHTLY_DIR).map((f) => ({ path: f.path, fields: core.parseNote(f.text).fields }))
+      .filter((n) => core.isDate(n.fields['mako-nightly']));
+    const nightlyDates = nightly.map((n) => n.fields['mako-nightly']);
+    const firstNight = state.firstNight || today;
+    const missing = core.missingNights({ today, firstNight, nightlyDates });
+    const reported = new Set(Array.isArray(state.reportedMissing) ? state.reportedMissing : []);
+    for (const d of missing) if (!reported.has(d)) failures.push(`No nightly report for ${d}: the tidy didn't run or didn't finish that night.`);
+    const knownGaps = missing.filter((d) => reported.has(d));
+
+    const inWindow = (e) => typeof e.at === 'string' && (!cutoff || e.at > cutoff);
+    const misses = readJsonl(vault, 'recall-misses-');
+    const noteFails = readJsonl(vault, 'note-failures-');
+    for (const f of noteFails.entries.filter(inWindow)) {
+      failures.push(`A task note failed on ${f.file.replace(/^note-failures-|\.jsonl$/g, '')} at ${f.at} (${core.cleanLine(f.stage, 40)}${f.key ? `, ${core.cleanLine(f.key, 140)}` : ''}): ${core.cleanLine(f.message, 300)}`);
+    }
+    for (const b of [...misses.bad, ...noteFails.bad]) failures.push(`Unreadable log line: ${b}`);
+    if (local.result === 'failed' && local.night && local.night !== today && local.pushed === false) {
+      failures.push(`The ${local.night} tidy's push failed; tonight's push carries it if it succeeds.`);
+    }
+
+    const lastNights = [];
+    for (let i = 3; i >= 1; i--) {
+      const d = core.addDays(today, -i);
+      if (d < firstNight) continue;
+      const n = nightly.find((x) => x.fields['mako-nightly'] === d);
+      lastNights.push({ date: d, result: n ? String(n.fields.result || 'unknown') : 'missing' });
+    }
+    lastNights.push({ date: today, result: failures.length ? 'failed' : 'ok' });
+
+    // A re-run the same night keeps the night's earlier harvest in its report.
+    if (state.lastNight === today && Array.isArray(state.harvestedTonight)) {
+      const seen = new Set(harvested.map((h) => h.path));
+      for (const h of state.harvestedTonight) if (h && typeof h.path === 'string' && !seen.has(h.path)) harvested.unshift({ path: h.path, title: core.cleanLine(h.title, 160) });
+    }
+    const lastNightlyPath = `${core.NIGHTLY_DIR}/${today}.md`;
+    report = { date: today, failures, harvested, taskCount: idx.notes.length, misses: misses.entries.filter(inWindow), lastNights, knownGaps };
+    writeVaultFile(vault, core.MEMORY_FILE, core.renderMemory(idx, today, lastNightlyPath));
+    writeVaultFile(vault, core.DECISIONS_FILE, core.renderDecisions(idx));
+    writeVaultFile(vault, core.HANDOFF_FILE, core.renderHandoff(idx, today));
+    let nightlyText = core.renderNightly(report);
+    if (idx.problems.length) {
+      nightlyText += `\n## Notes the tidy couldn't read\n\n${idx.problems.map((p) => `- ${core.cleanLine(p, 300)}`).join('\n')}\n`;
+    }
+    writeVaultFile(vault, lastNightlyPath, nightlyText);
+    const lookback = core.addDays(today, -core.MISSING_LOOKBACK_DAYS);
+    const newState = {
+      firstNight, lastNight: today, cutoff, harvestCursor: cursor,
+      reportedMissing: [...new Set([...reported, ...missing])].filter((d) => d >= lookback).sort(),
+      harvestedTonight: harvested,
+    };
+    writeVaultFile(vault, core.TIDY_STATE_FILE, JSON.stringify(newState, null, 2) + '\n');
+
+    let pushed = false;
+    try { syncPaths(vault, ['Mako'], `Nightly tidy ${today}`); pushed = true; }
+    catch (e) { failures.push(`Sync failed: ${e.message}`); }
+    fs.writeFileSync(statusFile, JSON.stringify({ night: today, lastRunAt: now.toISOString(), result: failures.length ? 'failed' : 'ok', pushed, failures }, null, 2));
+  });
+  deps.out(`Nightly tidy ${today}: ${report.failures.length ? 'failed' : 'ok'}; ${report.harvested.length} note(s) from merged PRs; ${report.taskCount} task note(s).\n`);
+  for (const f of report.failures) deps.out(`  problem: ${f}\n`);
+  return report.failures.length ? 1 : 0;
+}
+
+async function withLockAsync(vault, now, fn) {
+  const file = path.join(gitDir(vault), LOCK_NAME);
+  const take = () => fs.writeFileSync(file, JSON.stringify({ pid: process.pid, at: now().toISOString() }), { flag: 'wx' });
+  try { take(); }
+  catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+    const age = now().getTime() - fs.statSync(file).mtimeMs;
+    if (age < LOCK_STALE_MS) throw new Error('Another vault memory run is in progress (its lock is under 30 minutes old).');
+    fs.rmSync(file, { force: true });
+    take();
+  }
+  try { return await fn(); } finally { fs.rmSync(file, { force: true }); }
+}
+
+// The PC where Blue edits in Obsidian: commit everything changed, pull, push (every 15 minutes
+// by the "Mako vault sync" scheduled task). Same rules as the other writes: no credential is
+// committed, a conflict is aborted and reported, nothing is forced.
+async function cmdSync(opts, deps) {
+  const config = loadConfig(opts, deps.env);
+  const vault = assertVault(config.vault, { needRemote: true });
+  return withLockAsync(vault, deps.now, async () => {
+    const r = syncPaths(vault, ['.'], `Vault sync ${hostLabel(deps)} ${deps.now().toISOString().slice(0, 16)}`);
+    deps.out(`Vault sync: ${r.committed ? 'committed and ' : ''}pulled and pushed.\n`);
+    return 0;
+  });
+}
+
+function cmdCheck(opts, deps) {
+  const config = loadConfig(opts, deps.env);
+  const vault = assertVault(config.vault, { needRemote: false });
+  const today = core.localDate(deps.now());
+  const problems = [];
+  const nightlyFile = path.join(vault, ...core.NIGHTLY_DIR.split('/'), `${today}.md`);
+  if (!fs.existsSync(nightlyFile)) problems.push(`no nightly report for ${today}: the tidy didn't run or didn't finish`);
+  else {
+    const result = core.parseNote(fs.readFileSync(nightlyFile, 'utf8')).fields.result;
+    if (result !== 'ok') problems.push(`the ${today} nightly report says "${core.cleanLine(result || 'no result', 20)}"; read it in the vault`);
+  }
+  const local = readStatus(vault);
+  if (local && local.night === today && local.pushed === false) problems.push(`the ${today} tidy could not push to the vault repository`);
+  if (problems.length) { deps.out(`Vault memory check ${today}: NOT OK: ${problems.join('; ')}.\n`); return 1; }
+  deps.out(`Vault memory check ${today}: ok.\n`);
+  return 0;
+}
+
+function cmdRecall(opts, deps) {
+  const config = loadConfig(opts, deps.env);
+  const vault = assertVault(config.vault, { needRemote: false });
+  const query = opts._.slice(1).join(' ');
+  const limit = opts.limit ? Number(opts.limit) : 10;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new UsageError('--limit is a whole number from 1 to 50.');
+  let r;
+  try { r = core.recall(readNotes(vault, ''), query, limit); } catch (e) { throw new UsageError(e.message); }
+  deps.out('Private vault text: never paste it into the public repository, a PR, an issue or a comment.\n');
+  deps.out(`${r.total} match(es) for: ${r.terms.join(' ')}\n`);
+  for (const h of r.hits) deps.out(`- ${h.path}${h.date ? ` (${h.date})` : ''}${h.title ? ` · ${h.title}` : ''}\n    ${h.line}\n`);
+  if (!r.total && !opts.noLog) {
+    try {
+      appendJsonl(vault, `${core.STATE_DIR}/recall-misses-${hostLabel(deps)}.jsonl`, { at: deps.now().toISOString(), query: core.cleanLine(query, 200) });
+      deps.out('Logged as a recall miss for the nightly report.\n');
+    } catch (e) {
+      deps.out(`Could not log this recall miss (${e.message}); mention it in your session-end message.\n`);
+    }
+  }
+  return 0;
+}
+
+async function run(argv, deps) {
+  const opts = parseArgs(argv);
+  const cmd = opts._[0];
+  if (cmd === 'note') return cmdNote(opts, deps);
+  if (cmd === 'tidy') return cmdTidy(opts, deps);
+  if (cmd === 'check') return cmdCheck(opts, deps);
+  if (cmd === 'sync') return cmdSync(opts, deps);
+  if (cmd === 'recall') return cmdRecall(opts, deps);
+  throw new UsageError('Use: note | tidy | check | recall | sync (see the top of scripts/vault-memory.js).');
+}
+
+async function main(argv = process.argv.slice(2), deps = {}) {
+  const d = {
+    env: process.env,
+    now: () => new Date(),
+    fetch: globalThis.fetch,
+    out: (s) => process.stdout.write(s),
+    err: (s) => process.stderr.write(s),
+    ...deps,
+  };
+  try {
+    return await run(argv, d);
+  } catch (e) {
+    if (e instanceof UsageError) { d.err(`vault-memory: ${e.message}\n`); return 2; }
+    if (e instanceof NotSetUp) { d.err(`vault-memory: ${e.message}\n`); return 3; }
+    d.err(`vault-memory: FAILED: ${e.message}\n`);
+    return 1;
+  }
+}
+
+module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, REPO_ROOT };
+
+if (require.main === module) {
+  main().then((code) => { process.exitCode = code; });
+}
