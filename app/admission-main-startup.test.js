@@ -961,7 +961,7 @@ const LEDGER = 'admission-ledger.json';
     assert(scriptCall?.args[scriptCall.args.indexOf('-Task') + 1] === 'sample-task' && scriptCall.cwd === r.userDataDir,
       'the task and the repository reach the script');
 
-    const reason = 'Not removed: removing it would lose 2 uncommitted or untracked files and 1 commit not on any '
+    const reason = 'Not removed: the worktree has 2 uncommitted or untracked files and 1 commit not on any '
       + 'remote branch. Commit and push that work, then remove it again. Worktree: C:\\x\\repo-sample-task';
     nextResult = { error: exitError(3), stderr: 'warning: a Git warning first\r\n' + reason + '\r\n' };
     const refused = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });

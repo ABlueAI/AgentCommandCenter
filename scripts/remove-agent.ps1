@@ -2,9 +2,11 @@
 .SYNOPSIS
   Remove an agent's worktree once its work is committed and pushed.
 .DESCRIPTION
-  Removes the sibling folder ..\<repo>-<task>, but only when removing it loses nothing:
-    - no uncommitted changes and no untracked files in the worktree, and
-    - no commit in the worktree that is not on a remote branch.
+  Removes the sibling folder ..\<repo>-<task>, but only when:
+    - the worktree has no uncommitted changes and no untracked files, and
+    - every commit in it is on a remote branch.
+  Files Git ignores (build output, node_modules, a local .env) are not checked and are deleted with
+  the folder, as Git's own `worktree remove` does.
   If either check finds work, or a check cannot run, nothing is removed: the script writes one
   plain-words reason to stderr, naming the counts, and exits with code 3 (a check that cannot run
   throws, exit code 1). There is no force option: Git's own `worktree remove` runs without its
@@ -49,7 +51,9 @@ if ($LASTEXITCODE -ne 0) { throw "Could not check the worktree for uncommitted f
 $dirtyCount = @($statusLines | Where-Object { $_ -ne '' }).Count
 
 # Commits reachable from the worktree's HEAD that no remote-tracking branch contains. This reads the
-# remote branches as last fetched: a stale fetch can only over-count, which refuses, never under-count.
+# remote branches as last fetched, so it can be stale either way: too high after new pushes upstream
+# (a needless refusal), too low after a remote branch was deleted or rewritten (the commits then stay
+# on the kept local branch, unless HEAD is detached).
 $unpushedText = (& $GitExe -c core.fsmonitor=false -C $worktreePath rev-list --count HEAD --not --remotes)
 if ($LASTEXITCODE -ne 0) { throw "Could not check the worktree for unpushed commits, so nothing was removed: $worktreePath" }
 $unpushedCount = 0
@@ -60,9 +64,10 @@ if (-not [int]::TryParse(([string]$unpushedText).Trim(), [ref]$unpushedCount)) {
 if ($dirtyCount -gt 0 -or $unpushedCount -gt 0) {
     $files   = if ($dirtyCount -eq 1) { '1 uncommitted or untracked file' } else { "$dirtyCount uncommitted or untracked files" }
     $commits = if ($unpushedCount -eq 1) { '1 commit not on any remote branch' } else { "$unpushedCount commits not on any remote branch" }
-    # One line; the path goes last so a length limit downstream can only cut the path.
+    # One line; the path goes last so a length limit downstream can only cut the path. The commits
+    # would stay on the kept branch (unless HEAD is detached), but unpushed work is refused all the same.
     [Console]::Error.WriteLine(
-        "Not removed: removing it would lose $files and $commits. " +
+        "Not removed: the worktree has $files and $commits. " +
         "Commit and push that work, then remove it again. Worktree: $worktreePath")
     exit 3
 }

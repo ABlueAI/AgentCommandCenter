@@ -217,7 +217,7 @@ Describe 'remove-agent.ps1 against real Git worktrees' {
         Set-Content -LiteralPath (Join-Path $worktree 'notes.txt') -Value 'new'
         $r = Invoke-Remove
         $r.Exit | Should Be 3
-        $r.Text | Should Match 'Not removed: removing it would lose 2 uncommitted or untracked files and 0 commits not on any remote branch'
+        $r.Text | Should Match 'Not removed: the worktree has 2 uncommitted or untracked files and 0 commits not on any remote branch'
         Test-Path -LiteralPath (Join-Path $worktree 'notes.txt') | Should Be $true
         (Get-Content -Raw -LiteralPath (Join-Path $worktree 'README.md')).Trim() | Should Be 'edited'
     }
@@ -228,7 +228,7 @@ Describe 'remove-agent.ps1 against real Git worktrees' {
         Invoke-TestGit -C $worktree commit -m 'agent work' | Out-Null
         $r = Invoke-Remove
         $r.Exit | Should Be 3
-        $r.Text | Should Match 'Not removed: removing it would lose 0 uncommitted or untracked files and 1 commit not on any remote branch'
+        $r.Text | Should Match 'Not removed: the worktree has 0 uncommitted or untracked files and 1 commit not on any remote branch'
         Test-Path -LiteralPath (Join-Path $worktree 'work.txt') | Should Be $true
 
         Invoke-TestGit -C $worktree push origin agent/sample-task | Out-Null
