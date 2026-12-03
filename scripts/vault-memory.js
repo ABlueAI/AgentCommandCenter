@@ -14,6 +14,7 @@
 //   node scripts/vault-memory.js recall <words...> [--limit 10] [--no-log]
 //   node scripts/vault-memory.js sync        commit, pull and push the whole vault (the PC Blue
 //                                             edits on; scheduled task "Mako vault sync")
+//   node scripts/vault-memory.js scan        list files that look like they hold a credential
 //   Every command also takes --vault <folder> (else the set-up's config file) and --config <file>.
 //
 // Exit codes: 0 done · 1 failed (and Blue is told: a toast on Windows, and the next nightly report)
@@ -455,6 +456,34 @@ async function cmdSync(opts, deps) {
   });
 }
 
+// Before a vault's first commit: list every file that looks like it holds a credential.
+function cmdScan(opts, deps) {
+  const config = loadConfig(opts, deps.env);
+  const vault = assertVault(config.vault, { needRemote: false });
+  const hits = [];
+  let files = 0;
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.isSymbolicLink()) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { if (e.name !== '.git') walk(full); continue; }
+      if (!e.isFile() || fs.statSync(full).size > 5 * 1024 * 1024) continue;
+      const buf = fs.readFileSync(full);
+      if (buf.includes(0)) continue;
+      files++;
+      const found = core.findSecrets(buf.toString('utf8'));
+      if (found.length) hits.push(`${path.relative(vault, full).split(path.sep).join('/')} (${found.join(', ')})`);
+    }
+  };
+  walk(vault);
+  if (hits.length) {
+    deps.out(`Credential-shaped text in ${hits.length} file(s); remove it before the vault is committed:\n${hits.map((h) => `  ${h}\n`).join('')}`);
+    return 1;
+  }
+  deps.out(`Scanned ${files} text file(s): no credential-shaped text.\n`);
+  return 0;
+}
+
 function cmdCheck(opts, deps) {
   const config = loadConfig(opts, deps.env);
   const vault = assertVault(config.vault, { needRemote: false });
@@ -502,8 +531,9 @@ async function run(argv, deps) {
   if (cmd === 'tidy') return cmdTidy(opts, deps);
   if (cmd === 'check') return cmdCheck(opts, deps);
   if (cmd === 'sync') return cmdSync(opts, deps);
+  if (cmd === 'scan') return cmdScan(opts, deps);
   if (cmd === 'recall') return cmdRecall(opts, deps);
-  throw new UsageError('Use: note | tidy | check | recall | sync (see the top of scripts/vault-memory.js).');
+  throw new UsageError('Use: note | tidy | check | recall | sync | scan (see the top of scripts/vault-memory.js).');
 }
 
 async function main(argv = process.argv.slice(2), deps = {}) {

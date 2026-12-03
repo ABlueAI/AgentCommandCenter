@@ -469,6 +469,17 @@ test('sync: commits every change in the vault, pulls the other PC\'s work and pu
   assert.throws(() => git(v.bare, 'show', 'main:Notes/oops.md'));
 });
 
+test('scan: lists files with credential-shaped text, and passes a clean vault', async () => {
+  const v = makeVault();
+  const clean = await run(['scan'], v);
+  assert.equal(clean.code, 0);
+  assert.match(clean.out, /no credential-shaped text/);
+  fs.writeFileSync(path.join(v.vault, 'keys.txt'), 'AKIA' + 'Q'.repeat(16));
+  const bad = await run(['scan'], v);
+  assert.equal(bad.code, 1);
+  assert.match(bad.out, /keys\.txt \(AWS access key\)/);
+});
+
 test('config: a bad config file or harvest list is refused visibly', async () => {
   const v = makeVault();
   fs.writeFileSync(v.config, '{ not json');
