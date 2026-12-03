@@ -292,50 +292,68 @@ function renderLibraryList() {
     `${c.total} run(s) · ${c.available} with report · ${c.notPersisted} metadata-only · ${c.incomplete} incomplete · ${c.approximate} approx · ${c.unknown} unknown`;
 }
 
-async function refreshLibrary() {
-  if (libState.scanning) return;
-  // A successful scan replaces every Library handle in main. Retire Ask immediately and
-  // block the old list until the new handles arrive. Open Report uses a separate pane identity.
-  const myEpoch = libFollowup.noteRefreshStart();
+// One scan at a time (#237): the list is inert and Refresh is disabled until the scan settles.
+// Main prepares the new handles under this scan's generation and swaps them in only when this
+// window accepts that generation, so a scan that fails or is refused leaves the list, the open
+// report, its question and Ask as they were: their handles are still the ones main holds.
+async function refreshLibrary({ preserveReader = false } = {}) {
+  if (libState.scanning) return 'superseded';
+  const generation = crypto.randomUUID();
+  const readerEpoch = libFollowup.currentEpoch();
   libState.loaded = true;
   libState.scanning = true;
   libState.scanError = '';
   $('#libList').inert = true;
   $('#libRefresh').disabled = true;
   $('#libStatus').textContent = 'Scanning…';
+  let outcome = 'failed';
+  let step = 'list';
   try {
-    const res = await cc.libraryList();
-    if (!res || !res.ok || !Array.isArray(res.entries)) {
-      appendLog(`[library] list refused: ${res?.error || 'invalid response'}\n`);
+    let res = await cc.libraryList(generation);
+    if (res?.ok === true) {
+      if (!Array.isArray(res.entries)) res = { ok: false, error: 'invalid-list-response' };
+      else {
+        // Keep main's handles aligned with what this renderer accepts: the accept is synchronous,
+        // so the list below renders in the same turn main swaps its handle table.
+        step = 'accept';
+        const accepted = cc.libraryAcceptList(generation);
+        if (accepted?.ok !== true) res = accepted;
+      }
+    }
+    if (res?.ok !== true) {
+      appendLog(`[library] list refused: ${res?.error || 'unknown-error'}\n`);
       libState.scanError = 'Scan refused.';
     } else {
       libState.entries = res.entries;
+      if (!preserveReader && libFollowup.isCurrent(readerEpoch)) {
+        libState.selectedHandle = null;
+        clearReader();
+      }
+      outcome = 'ok';
       // Metadata only. The scan results can include excluded or unlisted runs.
       appendLog(`[library] scanned root: total=${res.total} valid=${libState.entries.length} invalid=${res.invalidCount} capExceeded=${res.capExceeded === true}\n`);
       if (res.capExceeded) appendLog('[library] NOTE: run-directory cap reached; some runs are not listed.\n');
       if (res.invalidCount > 0) {
         const byReason = {};
-        for (const iv of res.invalid) byReason[iv.reason] = (byReason[iv.reason] || 0) + 1;
+        for (const iv of (res.invalid || [])) byReason[iv.reason] = (byReason[iv.reason] || 0) + 1;
         appendLog(`[library] ${res.invalidCount} invalid record(s) excluded: ${Object.entries(byReason).map(([k, v]) => `${k}x${v}`).join(', ')}\n`);
       }
     }
   } catch (e) {
-    appendLog(`[library] list failed: ${(e && e.message) || e}\n`);
+    // The error's name and step only: its message can carry a path.
+    appendLog(`[library] list failed: ipc-failed (${step}: ${(e && e.name) || 'Error'})\n`);
     libState.scanError = 'Scan failed.';
   } finally {
-    if (libState.scanError) libState.entries = [];
-    if (libFollowup.isCurrent(myEpoch)) {
-      libState.selectedHandle = null;
-      clearReader();
-    }
     libState.scanning = false;
     $('#libList').inert = false;
     $('#libRefresh').disabled = false;
     renderLibraryList();
   }
+  return outcome;
 }
 
 function clearReader() {
+  libFollowup.noteCleared();
   $('#libMetaHost').textContent = '';
   $('#libReportText').textContent = '';
   const st = $('#libReportStatus'); st.textContent = ''; st.classList.add('hidden');
@@ -407,7 +425,7 @@ async function openReportForPane(paneId) {
   // identity as the follow-up source (no Library handle is minted for Open Report).
   await window.ccReportFollowup.openPaneReportOrdered(libFollowup, {
     isLoaded: () => libState.loaded,
-    refresh: () => refreshLibrary(),
+    refresh: () => refreshLibrary({ preserveReader: true }),
     beforeRead: () => {
       libState.selectedHandle = null;
       renderLibraryList();
