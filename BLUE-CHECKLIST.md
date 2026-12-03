@@ -1839,6 +1839,55 @@ Step 96 comes from PR #310 (numbered 90 there; renumbered because PR #307's step
   - *Done when:* you've told any agent what you saw (clean install and Mako started, or the message
     you got); it ticks this with the date and how it checked.
 
+## From PR #170 (S35: GitHub App mode for agent panes)
+
+Step 101 comes from PR #170 (S35). Until you do it, nothing changes: with no App set up, agent panes
+keep using the `ABlueAgent` token from step 35 (verified: `agentAppForPane` in `app/main.js` returns
+the token path when no App config exists). The full reference is docs/MAKO-TOKEN.md, "Blue's steps".
+
+- [ ] **101. Set up the `mako-agents` GitHub App and check it on your PC (PR #170).** About
+  **20 minutes of work plus about 70 minutes of waiting**, after you merge PR #170, on your main PC first
+  (one key per PC, never copied; docs/MAKO-TOKEN.md). Part D is a PC check under D-095: it covers a credential guard (a
+  token that must never reach a pane, and the bot as pusher), and no automatic test can cover it,
+  because it needs your private key, the real installation and a real hour for the token to renew.
+  - **A. Create the App (about 10 minutes).** Signed in as `ABlueAI`: GitHub > Settings > Developer
+    settings > GitHub Apps > **New GitHub App**. Name `mako-agents`. Untick **Webhook**. Repository
+    permissions exactly as docs/MAKO-TOKEN.md lists (Contents, Pull requests, Issues: read and write;
+    Actions, Checks, Commit statuses, Metadata: read). "Only on this account". Create it and note the
+    **App ID**. Click **Generate a private key** and save the `.pem` to `%USERPROFILE%\.mako-agents\`.
+    Then **Install App** on `ABlueAI/AgentCommandCenter` only ("Only select repositories", not "All
+    repositories"). Check: the App page lists one installation, with one repository.
+  - **B. Import the key (about 5 minutes).** Pull `main`, then in PowerShell in `app\` run `npm ci`
+    and:
+    `node mako-token\cli.js import "$env:USERPROFILE\.mako-agents\<the file>.pem" --app-id <the App ID>`.
+    It prints `Key fingerprint: SHA256:...`: **compare it with the fingerprint shown next to the key
+    on the App page**; if they differ, stop and tell an agent. It deletes the PEM itself. Delete the
+    empty `%USERPROFILE%\.mako-agents\` folder, and make sure no other copy of the PEM exists
+    (Downloads, a synced folder, a password-manager attachment). Then run
+    `node mako-token\cli.js status`: it prints `ok: mako-agents ... token minted` and never a token.
+  - **C. Check a pane (about 5 minutes).** Fully restart Mako and open a new agent pane on this repo.
+    In it, run each of these and note the result: `$env:GH_TOKEN` prints nothing;
+    `gh api installation/repositories --jq '.repositories[].full_name'` prints only
+    `ABlueAI/AgentCommandCenter`; `git config user.email` prints `<ID>+mako-agents[bot]@users.noreply.github.com`;
+    `gh auth token` is refused by the shim; `git remote -v` shows `https://github.com/...`;
+    `git config --get-regexp insteadOf` prints nothing. If Mako shows an "Agent pane refused
+    [github-app]" banner instead, copy its message for the agent.
+  - **D. The 65-minute check (about 70 minutes, mostly waiting).** In that pane, at minute 0, run
+    `gh api repos/ABlueAI/AgentCommandCenter --jq .full_name`,
+    `gh pr list --repo ABlueAI/AgentCommandCenter --limit 3` and
+    `git push origin HEAD:refs/heads/mako-token-check`. Leave the pane open 65 minutes (the PC may
+    sleep for part of it), run the same three commands again in the same pane, and run
+    `node mako-token\cli.js status --profile writer` from any terminal. Pass: all six commands
+    succeed with no new sign-in, `$env:GH_TOKEN` is still empty, and GitHub shows the push with the
+    `mako-agents` bot as pusher. Finish with `git push origin --delete mako-token-check`.
+  - **Optional, plain terminals:** to start `claude` outside Mako with the same environment, put
+    `%APPDATA%\Mako\bin` on your user PATH and run `mako-claude` instead of `claude` (it needs
+    Claude Code's `claude.exe`; a `claude.cmd` alone is refused with a message).
+  - *Done when:* you tell an agent the results of A to D (or the message from whatever failed). It
+    checks the `mako-token-check` push's pusher on GitHub (the branch's push event, while the branch
+    exists, or the repository's activity list), ticks this with the date and what it saw, and marks
+    S35's set-up done in the next status PR.
+
 ## Coming up this month (the runner will ask when it gets there)
 
 You can start on the first one now, which saves time later.

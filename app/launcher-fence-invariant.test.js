@@ -312,10 +312,18 @@ const REGIONS = [
     // Page-reader navigation adds one buildPtyEnv argument with the app validator's path for the
     // classified fenced page-reader role. page-reader.test.js checks the deployed hook and its launch.
     // Previous pin: 302 / fc8deeab81b2e88627956f87b871de00f210e5515ee82236214572db21b70088
+    //
+    // RE-PINNED (S35, GitHub App mode, merged with main's page-reader pin on 2026-12-02), 421 -> 458
+    // code units. Exactly ONE added line, +37: `    agentApp: agentAppPrep.agentApp,` as a new
+    // buildPtyEnv argument. `agentAppPrep` is main's own result of `agentAppForPane(launch)` (a helper
+    // ABOVE the handler): `agentApp` is set only for an agent pane whose App config and key are in
+    // place, and buildPtyEnv applies it only to an unfenced, non-Video-Scout agent pane (agent-git-env
+    // tests prove it). Every other argument, the scrub and P1 are byte-identical.
+    // Previous pin retained: 421 / 0341bc5cc23ed5060a8d25e459c9415dcd3c36343896f45c21609f1f3fdc7ea2
     start: 'const fencedRole = launch.fenced;',
     end: 'let p;',
-    utf16Length: 421,
-    sha: '0341bc5cc23ed5060a8d25e459c9415dcd3c36343896f45c21609f1f3fdc7ea2',
+    utf16Length: 458,
+    sha: 'abbb0212ac9f1dbf4642437b4c8595ce334b3f5a4e0f06996ad62406f480f072',
   },
   {
     name: 'pty-start handler',
@@ -401,8 +409,24 @@ const REGIONS = [
     // Previous pin: 18239 / f9c0afb3aba2d2df09a9f87aa605dbe8e5147244b2575c049ad94386807b409a
     // Merged with main's #164 pin (18753 / 57a73db9...): PTY exit removes its handle from pending
     // tree cleanup first, so shutdown never targets a PID that has already exited.
-    utf16Length: 18369,
-    sha: 'b1ff82542f9fe24146cff123dac641dc10f561768d09e13d73384d90070e469c',
+    // Previous pin retained: 18369 / b1ff82542f9fe24146cff123dac641dc10f561768d09e13d73384d90070e469c
+    //
+    // RE-PINNED (S35, GitHub App mode, merged with main's pane-reservation pin on 2026-12-03), 18369 ->
+    // 18722 code units (+353, the same additions as S35's earlier pin 18721 -> 19074, which is
+    // retained below). Changes inside this region, all additions: right after main's `const { cols =
+    // 80, rows = 24 } = opts;`, `const agentAppPrep = agentAppForPane(launch);` and a refusal `if
+    // (agentAppPrep.mode === 'refused') return { ok: false, error: 'github-app' };` (after the pane-ID
+    // reservation is consumed, before any admission claim, enrolment or spawn, so there is nothing to
+    // undo; the logging, the visible banner and the once-per-run `mako-token status` check live in the
+    // helper above the handler); the ptyEnv block's one added argument (pinned above); the `env built`
+    // log's agent-git word becomes `github-app` for an App pane (a constant, never a token); and the
+    // once-per-run "started WITHOUT the ABlueAgent token" notice is skipped for an App pane. The sender
+    // gate, classification, reservation check, fenced-role cwd gate, admission claim, WebFetch
+    // decision, spawn sink and failure cleanup are main's, unchanged.
+    // Previous pin retained (S35 before this merge): 19074 / 5e6b413c458c4f76fdba0d76d2ba1cd18a71ed7d45e7feec1025f374e5cce9d0
+    // Previous pin retained (S35's base): 18721 / 3376aed51170cb667c3030155985b52c949d3af3e9d6fc88396270cde0677121
+    utf16Length: 18722,
+    sha: '7d3920f35b732a1971b069298fa782d696a8c9a6574dc377d55a27fbc93adaa3',
   },
 ];
 
