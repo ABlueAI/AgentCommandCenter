@@ -322,11 +322,18 @@ function memCache() {
     // non-Windows platforms refuse real DPAPI visibly
     const e3 = await rejects(async () => windowsDpapi('protect', Buffer.from('x'), { platform: 'linux' }));
     assert(e3 && e3.code === 'unsupported-platform', 'DPAPI on a non-Windows platform is refused, not faked');
-    // PowerShell is started by absolute path under the system directory, never by a bare name
-    const sysRoot = process.platform === 'win32' ? 'C:\\Windows' : '/win';
+    // PowerShell is started by absolute path under the system directory, never by a bare name. It is
+    // resolved by the app's shared helper resolver (app/helper-programs.js), which takes Windows paths
+    // only, so the fixture is a Windows path on every platform.
+    const sysRoot = 'C:\\Windows';
     let target = null;
     windowsDpapi('protect', Buffer.from('x'), { platform: 'win32', env: { SystemRoot: sysRoot }, exists: () => true, spawn: (c) => { target = c; return { status: 0, stdout: 'AA==' }; } });
-    assert(target === path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') && path.isAbsolute(target), 'DPAPI starts PowerShell by ABSOLUTE path under the system directory, never a bare name');
+    assert(target === path.win32.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') && path.win32.isAbsolute(target), 'DPAPI starts PowerShell by ABSOLUTE path under the system directory, never a bare name');
+    let probed = [];
+    const eRel = await rejects(async () => windowsDpapi('protect', Buffer.from('x'), { platform: 'win32', env: { SystemRoot: 'Windows' }, exists: (p) => { probed.push(p); return true; }, spawn: () => { throw new Error('must not run'); } }));
+    assert(eRel && eRel.code === 'system-exe-missing' && probed.length === 0, 'a relative SystemRoot is never used to find PowerShell (refused before any lookup)');
+    const eThrow = await rejects(async () => windowsDpapi('unprotect', Buffer.from('x'), { platform: 'win32', env: { SystemRoot: sysRoot }, exists: () => true, spawn: () => { throw Object.assign(new Error('helper-args-invalid'), { code: 'helper-args-invalid' }); } }));
+    assert(eThrow && eThrow.code === 'dpapi-failed' && /helper-args-invalid/.test(eThrow.message), 'a start the helper boundary refuses is a visible dpapi-failed, never an unlabelled throw');
     const e4 = await rejects(async () => windowsDpapi('protect', Buffer.from('x'), { platform: 'win32', env: { SystemRoot: sysRoot }, exists: () => false, spawn: () => { throw new Error('must not run'); } }));
     assert(e4 && e4.code === 'system-exe-missing', 'a missing PowerShell refuses visibly');
     assert(!/(?:spawn(?:Sync)?|run|execFile(?:Sync)?)\(\s*'(?:powershell|icacls|cmd)/.test(fs.readFileSync(path.join(__dirname, 'mako-token', 'keystore.js'), 'utf8') + fs.readFileSync(path.join(__dirname, 'mako-token', 'acl.js'), 'utf8')), 'no spawn or run of a bare powershell, icacls or cmd name remains in keystore.js or acl.js');

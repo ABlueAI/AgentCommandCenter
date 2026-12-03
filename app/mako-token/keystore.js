@@ -13,7 +13,7 @@
 
 const path = require('path');
 const crypto = require('crypto');
-const { spawnSync } = require('child_process');
+const helpers = require('../helper-programs');
 const { MakoTokenError, scrub } = require('./errors');
 const { restrictToCurrentUser } = require('./acl');
 const { resolvePowerShell } = require('./winexe');
@@ -21,12 +21,17 @@ const { resolvePowerShell } = require('./winexe');
 const DPAPI_SCRIPT = path.join(__dirname, 'dpapi.ps1');
 
 /** Real DPAPI through Windows PowerShell 5.1. Data moves only over stdin and stdout, as base64. */
-function windowsDpapi(mode, buffer, { platform = process.platform, spawn = spawnSync, env = process.env, exists } = {}) {
+function windowsDpapi(mode, buffer, { platform = process.platform, spawn = helpers.spawnSync, env = process.env, exists } = {}) {
   if (platform !== 'win32') throw new MakoTokenError('unsupported-platform', 'the App key is protected with Windows DPAPI; this works on Windows only');
   const powershell = resolvePowerShell(env, exists); // absolute path, never a bare name (winexe.js)
-  const r = spawn(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', DPAPI_SCRIPT, mode], {
-    input: buffer.toString('base64'), encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 20,
-  });
+  let r;
+  try {
+    r = spawn(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', DPAPI_SCRIPT, mode], {
+      input: buffer.toString('base64'), encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 20,
+    });
+  } catch (e) { // the helper boundary refuses an invalid path or argument by throwing
+    throw new MakoTokenError('dpapi-failed', `Windows could not ${mode} the App key (${scrub((e && (e.code || e.message)) || 'start refused')})`);
+  }
   if (r.error || r.status !== 0) {
     throw new MakoTokenError('dpapi-failed', `Windows could not ${mode} the App key (${scrub((r.error && r.error.message) || r.stderr || `exit ${r.status}`)})`);
   }

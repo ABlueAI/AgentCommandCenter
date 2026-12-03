@@ -41,11 +41,15 @@ function prepareAgentApp({ env = process.env, fs = nodefs, homedir = os.homedir(
 /** Once per run: `mako-token status` in a child process (Electron as Node), so a dead key or a suspended
  *  installation shows up as a banner before the agent hits it. Never blocks a pane; never prints a token. */
 function runStatusPreflight({ execFile, execPath = process.execPath, env = process.env, onFailure, cliPath = path.join(__dirname, 'cli.js') }) {
-  execFile(execPath, [cliPath, 'status'], {
-    env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 90 * 1000, windowsHide: true,
-  }, (err, _stdout, stderr) => {
-    if (err) onFailure(scrub(String(stderr || err.message).trim()));
-  });
+  try {
+    execFile(execPath, [cliPath, 'status'], {
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, timeout: 90 * 1000, windowsHide: true,
+    }, (err, _stdout, stderr) => {
+      if (err) onFailure(scrub(String(stderr || err.message).trim()));
+    });
+  } catch (e) { // the helper boundary refuses an invalid path synchronously; report it, never throw into pty-start
+    onFailure(scrub(String((e && (e.code || e.message)) || 'start refused')));
+  }
 }
 
 module.exports = { prepareAgentApp, runStatusPreflight };

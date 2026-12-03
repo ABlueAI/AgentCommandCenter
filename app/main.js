@@ -1924,7 +1924,7 @@ function agentAppForPane(launch) {
   } else if (prep.mode === 'app' && !agentAppPreflightDone) {
     agentAppPreflightDone = true;
     makoTokenMain.runStatusPreflight({
-      execFile: require('child_process').execFile,
+      execFile: helpers.execFile,
       onFailure: (msg) => {
         tlog(`[github-app] status check failed: ${msg}`);
         if (win && !win.isDestroyed()) win.webContents.send('main-error', `GitHub App check failed: ${msg}`);

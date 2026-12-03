@@ -10,7 +10,7 @@
 
 const path = require('path');
 const nodefs = require('fs');
-const { spawnSync } = require('child_process');
+const helpers = require('../helper-programs');
 const cfg = require('./config');
 const { MakoTokenError, scrub } = require('./errors');
 
@@ -127,7 +127,7 @@ function childEnv(parentEnv, { token, ghConfigDir }) {
  *   getToken: async (profile) -> { token }        (mako-token's service)
  */
 async function runGhShim({
-  argv, env, getToken, ghConfigDir, binDir, realGh, spawn = spawnSync, stderr = process.stderr, fs = nodefs, platform = process.platform,
+  argv, env, getToken, ghConfigDir, binDir, realGh, spawn = helpers.spawnSync, stderr = process.stderr, fs = nodefs, platform = process.platform,
 }) {
   const say = (line) => stderr.write(`mako-token gh shim: ${line}\n`);
   const refused = refusedReason(argv);
@@ -145,7 +145,9 @@ async function runGhShim({
     return 3;
   }
   try { fs.mkdirSync(ghConfigDir, { recursive: true }); } catch { /* gh will report an unusable config dir */ }
-  const r = spawn(real, argv, { env: childEnv(env, { token, ghConfigDir }), stdio: 'inherit', windowsHide: true });
+  let r;
+  try { r = spawn(real, argv, { env: childEnv(env, { token, ghConfigDir }), stdio: 'inherit', windowsHide: true }); }
+  catch (e) { say(`could not start the real gh (${scrub((e && (e.code || e.message)) || 'start refused')})`); return 4; }
   if (r.error) { say(`could not start the real gh (${scrub(r.error.message)})`); return 4; }
   return typeof r.status === 'number' ? r.status : 1;
 }

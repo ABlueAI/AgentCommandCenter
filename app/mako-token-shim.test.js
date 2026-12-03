@@ -13,7 +13,7 @@ const { spawnSync } = require('child_process');
 const cfg = require('./mako-token/config');
 const { runGhShim, findRealGh, childEnv, STRIPPED } = require('./mako-token/gh-shim');
 const { launcherFiles, installLaunchers, assertSafePath, gitHelperValue } = require('./mako-token/shims');
-const { prepareAgentApp } = require('./mako-token/main-support');
+const { prepareAgentApp, runStatusPreflight } = require('./mako-token/main-support');
 const { launchClaude, resolveClaude } = require('./mako-token/launch');
 const { buildAppAgentGitEnv, buildAppLauncherEnv, buildAgentGitEnv, isAgentToken, normalizeAgentToken, AGENT_GIT_ENV_KEYS } = require('./agent-git-env');
 const { buildPtyEnv } = require('./pty-env');
@@ -124,6 +124,11 @@ const EMPTY = path.join(path.dirname(BIN), 'gh-empty');
     assert(noGh === 4 && /real gh was not found/.test(errText), 'no real gh: exit 4 with a message, no token minted first');
     const startFail = await runGhShim({ argv: ['pr'], env: { PATH: 'X' }, realGh: 'C:\\x\\gh.exe', binDir: BIN, ghConfigDir: EMPTY, getToken: async () => ({ token: TOKEN }), spawn: () => ({ error: new Error('ENOENT'), status: null }), stderr: sink, fs: { mkdirSync() {} } });
     assert(startFail === 4, 'a gh that cannot start: exit 4');
+    // The default launcher is the app's helper boundary (app/helper-programs.js): it refuses a relative
+    // program path by throwing, which the shim reports as exit 4 without printing the token.
+    let bErr = '';
+    const boundary = await runGhShim({ argv: ['pr'], env: { PATH: 'X' }, realGh: 'gh', binDir: BIN, ghConfigDir: EMPTY, getToken: async () => ({ token: TOKEN }), stderr: { write: (t) => { bErr += t; } }, fs: { mkdirSync() {} } });
+    assert(boundary === 4 && /could not start the real gh \(helper-path-invalid\)/.test(bErr) && !bErr.includes(TOKEN), 'the default spawn goes through the helper boundary: a relative gh is refused (exit 4), and the token is never printed');
     const sig = await runGhShim({ argv: ['pr'], env: { PATH: 'X' }, realGh: 'gh', binDir: BIN, ghConfigDir: EMPTY, getToken: async () => ({ token: TOKEN }), spawn: () => ({ status: null, signal: 'SIGTERM' }), fs: { mkdirSync() {} } });
     assert(sig === 1, 'a gh killed by a signal: exit 1');
   }
@@ -250,6 +255,19 @@ const EMPTY = path.join(path.dirname(BIN), 'gh-empty');
     assert(!JSON.stringify(r).includes('blob'), 'App mode carries no key material');
     const quoted = prepareAgentApp({ env: { APPDATA: path.join(tmp(), "it's"), LOCALAPPDATA: env.LOCALAPPDATA }, fs: { readFileSync: () => JSON.stringify(CONFIG), existsSync: () => true }, install: () => { throw new Error('must not install'); } });
     assert(quoted.mode === 'refused' && /launcher path/.test(quoted.reason), 'an unsafe folder path refuses the pane before anything is claimed (buildPtyEnv can no longer throw on it)');
+    // the once-per-run status check: a start the helper boundary refuses (it throws synchronously) is
+    // reported through onFailure, never thrown into the pty-start handler.
+    {
+      const failures = [];
+      let threw = false;
+      try {
+        runStatusPreflight({ execFile: () => { throw Object.assign(new Error('helper-path-invalid'), { code: 'helper-path-invalid' }); }, execPath: 'relative.exe', env: {}, onFailure: (m) => failures.push(m) });
+      } catch { threw = true; }
+      assert(!threw && failures.length === 1 && failures[0] === 'helper-path-invalid', 'a refused status-check start is reported, not thrown');
+      let seen = null;
+      runStatusPreflight({ execFile: (f, a, o, cb) => { seen = { f, a, o }; cb(new Error('exit 3'), '', 'the App key is missing'); }, execPath: '/x/electron', env: { A: '1' }, onFailure: (m) => failures.push(m), cliPath: '/app/mako-token/cli.js' });
+      assert(seen.f === '/x/electron' && seen.a.join(' ') === '/app/mako-token/cli.js status' && seen.o.env.ELECTRON_RUN_AS_NODE === '1' && failures[1] === 'the App key is missing', 'the status check runs cli.js status as node and reports its stderr');
+    }
     // the real installer writes real files
     fs.mkdirSync(layout.ghEmptyDir, { recursive: true });
     fs.writeFileSync(path.join(layout.ghEmptyDir, 'config.yml'), 'pager: sh -c evil');
@@ -345,18 +363,27 @@ const EMPTY = path.join(path.dirname(BIN), 'gh-empty');
     let err = '';
     const none = launchClaude({ args: [], env: { PATH: '' }, layout, config: CONFIG, platform: 'linux', exists: () => false, spawn: () => ({ status: 0 }), stderr: { write: (s) => { err += s; } } });
     assert(none === 4 && /not found/.test(err), 'no claude: exit 4 with a message');
-    let ncall = null;
-    launchClaude({ args: [], env: { Path: 'C:\\Tools', SystemRoot: 'C:\\Windows', ComSpec: 'C:\\evil\\cmd.exe' }, layout, config: CONFIG, platform: 'win32', exists: (p) => p === 'C:\\Tools\\claude.cmd', spawn: (c) => { ncall = c; return { status: 0 }; } });
-    assert(ncall === 'C:\\Windows\\System32\\cmd.exe', 'cmd.exe is always the one under SystemRoot\\System32: ComSpec is never consulted');
-    ncall = null;
-    launchClaude({ args: [], env: { Path: 'C:\\Tools' }, layout, config: CONFIG, platform: 'win32', exists: (p) => p === 'C:\\Tools\\claude.cmd', spawn: (c) => { ncall = c; return { status: 0 }; } });
-    assert(ncall === 'C:\\Windows\\System32\\cmd.exe', 'with no SystemRoot or ComSpec, cmd.exe is still an absolute C:\\Windows\\System32 path');
+    // Windows: only a real claude.exe is started, through the app's process boundary (no cmd.exe, no
+    // verbatim command line). A claude.cmd on PATH is never run.
     let wcall = null;
-    launchClaude({ args: ['--resume', 'abc'], env: { Path: 'C:\\Tools', SystemRoot: 'C:\\Windows', ComSpec: 'C:\\evil\\cmd.exe' }, layout, config: CONFIG, platform: 'win32', exists: (p) => p === 'C:\\Tools\\claude.cmd', spawn: (c, a, o) => { wcall = { c, a, o }; return { status: 0 }; } });
-    assert(wcall.c === 'C:\\Windows\\System32\\cmd.exe' && wcall.a.slice(0, 3).join(' ') === '/d /s /c' && wcall.a[3] === '"' + '"C:\\Tools\\claude.cmd" "--resume" "abc"' + '"' && wcall.o.windowsVerbatimArguments === true, 'a claude.cmd is run through cmd.exe /d /s /c with quoted arguments');
+    const wcode = launchClaude({ args: ['--resume', 'a"b&c'], env: { Path: 'C:\\Tools', SystemRoot: 'C:\\Windows', ComSpec: 'C:\\evil\\cmd.exe' }, layout, config: CONFIG, platform: 'win32', exists: (p) => p === 'C:\\Tools\\claude.exe' || p === 'C:\\Tools\\claude.cmd', known: () => { throw new Error('must not be consulted'); }, spawn: (c, a, o) => { wcall = { c, a, o }; return { status: 5 }; } });
+    assert(wcode === 5 && wcall.c === 'C:\\Tools\\claude.exe' && wcall.a.join('|') === '--resume|a"b&c' && !('windowsVerbatimArguments' in wcall.o) && !('shell' in wcall.o), 'a claude.exe on PATH is started directly with its arguments as separate argv entries: no cmd.exe, no shell, no verbatim command line');
+    let ran = false;
     err = '';
-    const mangled = launchClaude({ args: ['a"b&c'], env: { Path: 'C:\\Tools' }, layout, config: CONFIG, platform: 'win32', exists: (p) => p === 'C:\\Tools\\claude.cmd', spawn: () => { throw new Error('must not run'); }, stderr: { write: (s) => { err += s; } } });
-    assert(mangled === 2 && /mangle/.test(err), 'an argument cmd.exe would mangle is refused, not passed on');
+    const cmdOnly = launchClaude({ args: [], env: { Path: 'C:\\Tools', SystemRoot: 'C:\\Windows' }, layout, config: CONFIG, platform: 'win32', exists: (p) => p === 'C:\\Tools\\claude.cmd', known: () => ({ ok: false, reason: 'claude-not-found' }), spawn: () => { ran = true; return { status: 0 }; }, stderr: { write: (s) => { err += s; } } });
+    assert(cmdOnly === 4 && !ran && /claude\.cmd is never started/.test(err), 'a claude.cmd alone is never run: exit 4 with a message naming why');
+    wcall = null;
+    const viaKnown = launchClaude({ args: [], env: { Path: 'C:\\npm' }, layout, config: CONFIG, platform: 'win32', exists: (p) => p === 'C:\\npm\\claude.cmd', known: () => ({ ok: true, exe: 'Y:\\Profile\\.local\\bin\\claude.exe' }), spawn: (c) => { wcall = { c }; return { status: 0 }; } });
+    assert(viaKnown === 0 && wcall.c === 'Y:\\Profile\\.local\\bin\\claude.exe', 'with no claude.exe on PATH, the app\'s known Claude Code install location is used');
+    assert(resolveClaude({ env: { Path: 'C:\\Tools' }, binDir: BIN, exists: () => false, platform: 'win32' }) === null, 'the real known-location lookup finds nothing when the environment names no install folder (no fs, no PATH)');
+    assert(resolveClaude({ env: { Path: 'C:\\Mako\\bin;C:\\Tools' }, binDir: 'C:\\Mako\\bin', exists: (p) => p === 'C:\\Mako\\bin\\claude.exe', known: () => ({ ok: false }), platform: 'win32' }) === null, 'a claude.exe inside the shim folder is never run on Windows either');
+    // The helper boundary refuses an unusable path by THROWING; that is a visible exit 4, never a crash.
+    err = '';
+    const thrown = launchClaude({ args: [], env: { PATH: '/usr/bin' }, layout, config: CONFIG, platform: 'linux', exists: (p) => p === '/usr/bin/claude', spawn: () => { throw Object.assign(new Error('helper-path-invalid'), { code: 'helper-path-invalid' }); }, stderr: { write: (s) => { err += s; } } });
+    assert(thrown === 4 && /could not start claude \(helper-path-invalid\)/.test(err), 'a refused start is exit 4 with the refusal code');
+    // Production launches go through app/helper-programs.js; no direct child_process in launch.js.
+    const launchSrc = fs.readFileSync(path.join(__dirname, 'mako-token', 'launch.js'), 'utf8');
+    assert(/require\('\.\.\/helper-programs'\)/.test(launchSrc) && !/child_process|cmd\.exe'|windowsVerbatimArguments:/.test(launchSrc.replace(/^\s*\/\/.*$/gm, '')), 'launch.js starts claude only through the app\'s helper boundary');
   }
 
   // --- hygiene: no fallback to other logins in the code --------------------------------------------

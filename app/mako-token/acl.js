@@ -3,7 +3,7 @@
 // permissions, grant this user full control). On other platforms, mode 0700. A failure THROWS: the
 // token cache is never written to a folder that could not be locked down.
 
-const { execFileSync } = require('child_process');
+const helpers = require('../helper-programs');
 const { MakoTokenError, scrub } = require('./errors');
 const { resolveIcacls } = require('./winexe');
 
@@ -16,7 +16,7 @@ function currentUserSpec(env) {
   return spec;
 }
 
-function restrictToCurrentUser(dir, { fs, env = process.env, platform = process.platform, run = execFileSync, exists } = {}) {
+function restrictToCurrentUser(dir, { fs, env = process.env, platform = process.platform, run = helpers.execFileSync, exists } = {}) {
   if (platform !== 'win32') { fs.chmodSync(dir, 0o700); return; }
   const spec = currentUserSpec(env);
   const icacls = resolveIcacls(env, exists); // an absolute path under System32, never a bare name
