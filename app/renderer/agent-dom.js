@@ -28,8 +28,10 @@ function assertSafeAttr(name) {
 
 // Recovery hint shown on a Remove control that had to be disabled because the worktree folder isn't
 // named "<repo>-<task>", so no safe task name can be derived for it (finding M1). Constant text.
+// S73: also true for a worktree in Mako's own worktree folder (named by its short id), which the
+// Remove command does not handle yet.
 const DISABLED_REMOVE_TIP =
-  "This worktree's folder isn't named <repo>-<task>, so the app can't derive a safe name to remove it. " +
+  "Mako can't remove this worktree from here: its folder isn't a <repo>-<task> sibling of the repo. " +
   'Remove it from a terminal in the repo: git worktree remove <path>.';
 
 // Create an element and set only known-safe primitives on it. `text` goes through textContent (never
@@ -97,10 +99,41 @@ function buildTermPane(doc, opts) {
 // <div class="agent-row"><span class="dot COLOR"></span>
 //   <span class="name" title=PATH>NAME</span><button class="x" title="Remove worktree">✕</button></div>
 // NAME (wt.branch||task) and PATH (wt.path) are the git-derived, untrusted values.
+// S73 additions, all optional (a caller that passes none gets the row above, unchanged):
+//   status    'needs' | 'working' | 'idle': the dot takes the status colour and names it in its title
+//   label     { quoted, date, title } from agent-list.js labelOf(): the typed name in quotation marks
+//             (its own span) or the date, then the title. All three are untrusted text.
+//   provider  'claude' | 'codex': a small badge after the name; anything else draws no badge
+const STATUS_WORD = { needs: 'Needs you', working: 'Working', idle: 'Idle' };
+const PROVIDER_WORD = { claude: 'Claude', codex: 'Codex' };
+function buildStatusDot(doc, opts) {
+  if (opts.status && STATUS_WORD[opts.status]) {
+    return el(doc, 'span', { className: `dot st-${opts.status}`, title: STATUS_WORD[opts.status] });
+  }
+  return el(doc, 'span', { className: `dot ${opts.colorClass}` });
+}
+function buildLabel(doc, className, opts, text) {
+  const node = el(doc, 'span', { className, title: opts.path });
+  const label = opts.label;
+  if (label && (label.quoted || label.date || label.title)) {
+    const lead = label.quoted || label.date;
+    if (lead) node.appendChild(el(doc, 'span', { className: label.quoted ? 'agent-quoted' : 'agent-date', text: lead }));
+    if (label.title) node.appendChild(doc.createTextNode(lead ? (label.quoted ? ' ' : ' · ') + label.title : label.title));
+  } else {
+    node.textContent = text == null ? '' : String(text);
+  }
+  return node;
+}
+function buildProviderBadge(doc, provider) {
+  return PROVIDER_WORD[provider] ? el(doc, 'span', { className: `agent-badge ${provider}`, text: PROVIDER_WORD[provider] }) : null;
+}
+
 function buildAgentRow(doc, opts) {
   const row = el(doc, 'div', { className: 'agent-row' });
-  row.appendChild(el(doc, 'span', { className: `dot ${opts.colorClass}` }));
-  row.appendChild(el(doc, 'span', { className: 'name', text: opts.name, title: opts.path }));
+  row.appendChild(buildStatusDot(doc, opts));
+  row.appendChild(buildLabel(doc, 'name', opts, opts.name));
+  const badge = buildProviderBadge(doc, opts.provider);
+  if (badge) row.appendChild(badge);
   // removable === false => folder isn't <repo>-<task>, so there is no app-derivable task name to send
   // to remove-agent (finding M1). Disable the control with a CLI-recovery tooltip instead of wiring a
   // name the main process would (correctly) refuse anyway.
@@ -121,8 +154,11 @@ function buildAgentCard(doc, opts) {
   const card = el(doc, 'div', { className: 'card' });
 
   const title = el(doc, 'div', { className: 'title' });
-  title.appendChild(el(doc, 'span', { className: `dot ${opts.colorClass}` }));
-  title.appendChild(doc.createTextNode(opts.branchText == null ? '' : String(opts.branchText)));
+  title.appendChild(buildStatusDot(doc, opts));
+  if (opts.label) title.appendChild(buildLabel(doc, 'card-name', opts, opts.branchText));
+  else title.appendChild(doc.createTextNode(opts.branchText == null ? '' : String(opts.branchText)));
+  const badge = buildProviderBadge(doc, opts.provider);
+  if (badge) title.appendChild(badge);
   card.appendChild(title);
 
   card.appendChild(el(doc, 'div', { className: 'meta', text: opts.path }));
@@ -155,6 +191,29 @@ function buildAgentCard(doc, opts) {
   return card;
 }
 
-const api = { el, buildBadge, buildTermPane, buildAgentRow, buildAgentCard };
+// S73: a collapsible group header in the sidebar agent list. A real <button> with aria-expanded, so
+// it is reachable by Tab and toggled by Enter or Space. `label` is a fixed group name; the count is a
+// number. Neither is git- or user-derived, but both are still set as text.
+function buildGroupHeader(doc, opts) {
+  const open = opts.open === true;
+  const btn = el(doc, 'button', {
+    className: 'agent-group-head',
+    attrs: { type: 'button', 'aria-expanded': open ? 'true' : 'false', 'data-group': opts.id },
+  });
+  btn.appendChild(el(doc, 'span', { className: 'chev', text: open ? '▾' : '▸', attrs: { 'aria-hidden': 'true' } }));
+  btn.appendChild(el(doc, 'span', { className: 'label', text: opts.label }));
+  btn.appendChild(el(doc, 'span', { className: 'count', text: opts.count }));
+  return btn;
+}
+
+// A status or sub-group heading inside the list ("Needs you 2", "Codex 4"): text only, not a control.
+function buildListHeading(doc, opts) {
+  const head = el(doc, 'div', { className: `agent-heading${opts.status ? ` st-${opts.status}` : ''}` });
+  head.appendChild(el(doc, 'span', { className: 'label', text: opts.label }));
+  head.appendChild(el(doc, 'span', { className: 'count', text: opts.count }));
+  return head;
+}
+
+const api = { el, buildBadge, buildTermPane, buildAgentRow, buildAgentCard, buildGroupHeader, buildListHeading, buildProviderBadge };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 else window.agentDom = api;

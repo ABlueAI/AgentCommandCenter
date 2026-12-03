@@ -352,8 +352,9 @@ Before starting, fully **quit and reopen** the app if you changed anything under
    PowerShell pane opens and accepts input. This exercises the PTY layer,
    `@lydell/node-pty`, and xterm rendering **without any provider**.
 5. **One builder pane starts — only if Claude Code is authenticated.** Agents →
-   **+ New** → **🔨 Builder** → a kebab-case task name. A worktree is created,
-   the pane shows the orange 🔨 badge, and `claude --agent builder` starts.
+   **+ New** → **🔨 Builder** → an optional name. A worktree is created in
+   `%LOCALAPPDATA%\Mako\worktrees`, named with a short generated id on branch
+   `agent/<id>`; the pane shows the orange 🔨 badge, and `claude --agent builder` starts.
    **Stop at the CLI's ready prompt — do not submit a prompt.** Reaching the
    prompt proves launch, wiring, and role deployment; submitting one would
    consume provider usage. *(SMOKE-TEST.md § B, second item.)*

@@ -4,7 +4,7 @@
 // validator (the enforcement boundary) REFUSES traversal / injection / malformed names before any
 // fs/git/spawn call, and still accepts every legitimate name unchanged (AUDIT-REPORT.md finding #4).
 
-const { validateTask, MAX_TASK_LEN } = require('./task-name');
+const { validateTask, MAX_TASK_LEN, validateDisplayName, validateTaskText, MAX_DISPLAY_NAME_LEN, MAX_TASK_TEXT_LEN, hasControlOrBidi } = require('./task-name');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -88,6 +88,42 @@ accepted('a', 'single char');
 accepted('feature_x', 'underscore allowed');
 accepted('9lives', 'leading digit allowed');
 accepted('_scratch', 'leading underscore allowed');
+
+// --- S73: the optional display name and task text (shown as text, never used in a path) ------------
+for (const [fn, what, max] of [[validateDisplayName, 'name', MAX_DISPLAY_NAME_LEN], [validateTaskText, 'task text', MAX_TASK_TEXT_LEN]]) {
+  const ok = (v, label) => { const r = fn(v); assert(r.ok === true && (r.name ?? r.taskText) === v, `${what} accepted exactly as typed: ${label}`); };
+  const no = (v, label) => { const r = fn(v); assert(r.ok === false && typeof r.error === 'string' && r.error.length > 0, `${what} REFUSED (visible error): ${label}`); };
+  ok('Search bar', 'plain words');
+  ok('Fix "login" <b>now</b> & then', 'quotes, angle brackets and ampersand are kept (rendered as text)');
+  ok('Café — naïve 日本', 'non-ASCII letters');
+  ok('x'.repeat(max), `exactly ${max} characters`);
+  no('x'.repeat(max + 1), `over ${max} characters`);
+  no('', 'empty');
+  no('   ', 'only spaces');
+  no(' padded', 'a leading space (refused, never trimmed and accepted)');
+  no('padded ', 'a trailing space');
+  no('two\nlines', 'a newline');
+  no('carriage\rreturn', 'a carriage return');
+  no('tab\there', 'a tab');
+  no('nul\x00', 'NUL');
+  no('c1\x85', 'a C1 control');
+  no('sep\u2028x', 'a line separator');
+  no('rtl \u202e gnp.exe', 'a right-to-left override');
+  no('iso \u2066x\u2069', 'a bidi isolate');
+  no(42, 'a number');
+  no(null, 'null');
+}
+
+{
+  // S73: pull-request titles from GitHub are shown only when they hold none of these characters.
+  const t = (v, want, label) => assert(hasControlOrBidi(v) === want, label);
+  t('S73: Agent list', false, 'an ordinary title has none');
+  t('  spaced  ', false, 'spaces are not control characters');
+  t('a\nb', true, 'a line break is found');
+  t('x\u202ey', true, 'a direction override is found');
+  t('x\u0085y', true, 'a C1 control is found');
+  t(null, false, 'not text: false');
+}
 
 process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

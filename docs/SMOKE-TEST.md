@@ -14,10 +14,10 @@ A manual pass to confirm everything works. Check a box when it passes; for a fai
 
 ## B. Roles (New Agent modal)
 - [ ] Modal shows all 7: Builder / Reviewer / Codebase / Web Scout / Operator / 🎥 Video / Plain.
-- [ ] **Builder** → creates a worktree; pane shows the orange 🔨 badge; runs `claude --agent builder`.
+- [ ] **Builder** → creates a worktree in `%LOCALAPPDATA%\Mako\worktrees` on branch `agent/<id>` (a generated id; the optional name shows in the list in quotation marks); pane shows the orange 🔨 badge; runs `claude --agent builder`.
 - [ ] Builder **"Hard task"** checkbox → command includes `--model opus --effort xhigh`.
 - [ ] **Plain** → CLI sub-picker appears; launches a bare claude/codex/gemini.
-- [ ] Re-use a task name you previously removed → reuses/attaches the branch (no error-267 crash).
+- [ ] Re-use a name you used before → a new id, a new worktree and branch (names never pick the folder).
 
 ## C. Reviewer & read-only roles
 - [ ] On an agent card, **🔎 Review** → green 🔎🔒 pane; Logs shows "diff ready: N file(s)"; reviewer reads `.agent-review.diff`.

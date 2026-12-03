@@ -15,8 +15,9 @@ npm start
 
 ## What it does
 - **Repo picker** — scans your projects root (default `D:\Workspace`, change with 📁) for git repos.
-- **Embedded terminals** — agents run *inside* the app: "+ New" creates an `agent/<task>`
-  worktree (via `../scripts/new-agent.ps1`) and opens a real ConPTY terminal running your
+- **Embedded terminals** — agents run *inside* the app: "+ New" creates an `agent/<id>`
+  worktree in `%LOCALAPPDATA%\Mako\worktrees` (a short generated id; the optional name you type is
+  only shown; via `../scripts/new-agent.ps1`) and opens a real ConPTY terminal running your
   chosen CLI. The **Terminals** tab tiles them in a multi-pane grid (`+ Shell` for a plain shell).
   Agent cards also re-open a terminal, open VSCode, or remove the worktree.
 - **Themes** — 5 dark themes (Obsidian, Void, Dracula, Nord, Synthwave) via the top-bar

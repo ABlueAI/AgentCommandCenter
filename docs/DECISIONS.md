@@ -3,6 +3,29 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-03: the agent-list redesign joins 1.1; phone access goes to 1.2
+
+Blue said this on 2026-12-03 in his main chat (Mako main), which asked him "Go ahead with the
+agent-list redesign in 1.1 and phone access in 1.2?" after he described what bothers him about the
+control room's agent list. His words are quoted as the hand-off for PR #402 relayed them (not
+verified here: this cloud session can't see that chat). Proposed, pending Blue: merging PR #402
+approves the plan change (new row S73). 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **The agent-list redesign is in 1.1** although the scope froze on 2026-12-01 (AGENTS.md "Scope freeze": after that date only Blue adds to 1.1). New plan row S73. | "yes" (2026-12-03, to "Go ahead with the agent-list redesign in 1.1 and phone access in 1.2?") |
+| **Phone access is 1.2.** It joins the 1.2 queue in docs/PLAN-1.1.md and is not built now. | The same "yes" (2026-12-03). |
+| **Old and automatic worktrees are out of sight.** Automatic runs get their own collapsed group, and finished work another. | "I don't want to see those 63 work trees" · "Some sort of automatic process folder where everything that's an automatic process goes" · "I don't want it all over my face" |
+| **At most 8 rows show on the main screen;** the rest scroll. | "Visibility on the main screen should not show more than 8, and then I can scroll through the remainder" |
+| **A name is optional.** A typed name shows in quotation marks at the front; without one the row is dated and titled from the task. | The name should be "in quotations at the front if there is one. Otherwise, it should just be dated, and the name should be an approximation of what the task was" |
+| **Codex and Claude are told apart.** | "Can we not separate Codex and Claude into their own folders as well?" |
+| **Agent worktrees are stored outside the workspace.** | "they need to be stored elsewhere" |
+| **The list should be faster.** | "It's slower than I'd like" |
+| **🤖 Claude decided: status first, provider as a badge.** The live rows are grouped by status ("Needs you", then "Working", then "Idle" for agents with no pane open), and a row carries a Claude or Codex badge where the CLI is known (Mako's record, the branch prefix, the folder or the live pane; otherwise none); Codex and Claude get their own sub-groups only under "Other apps" (worktrees those apps made). Reason: the comparable tools in `docs/decisions/OSS-agent-list.md` organise by status and show the provider as a badge. | Builder's reading of "Can we not separate Codex and Claude into their own folders as well?" (2026-12-03); Blue's merge approves it, or he says otherwise on the PR. |
+| **🤖 Claude decided: nothing existing is moved or deleted.** Only new agent worktrees go to the user-level folder (`%LOCALAPPDATA%\Mako\worktrees\<repo>\<id>`); existing ones keep working where they are. Clean-up after a merge is not built: Blue has not answered that question yet. | Builder's reading of "they need to be stored elsewhere" (2026-12-03). |
+| **🤖 Claude decided: "Finished" means a merged PR at the worktree's commit.** "Archived" is not used: Mako's archive state belongs to a chat session, not a worktree, and an archived session doesn't mean the work merged. A worktree with a live pane always stays in the live list. | Builder's reading of "I don't want to see those 63 work trees" (2026-12-03). |
+| **🤖 builder's default (D-090): PATTERN-MINE** for the list's design, recorded in `docs/decisions/OSS-agent-list.md`. Nothing is installed. | No verdict from Blue; his merge approves it. |
+
 ## 2026-12-02: plan rows that waited only on a cut PC check are done (follows D-095)
 
 Blue said this on 2026-12-02 in his main chat (Mako main), answering its recommendation, from PR

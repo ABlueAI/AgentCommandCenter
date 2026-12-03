@@ -23,6 +23,8 @@ class Element {
     this.scrollTop = 0;
     this.clientHeight = 10;
     this.writes = 0;
+    // S73: the agent list sets its row cap as a CSS custom property.
+    this.style = { props: {}, setProperty: (name, value) => { this.style.props[name] = value; } };
     this.classList = {
       add: (name) => this.classes.add(name),
       remove: (...names) => names.forEach((name) => this.classes.delete(name)),
@@ -31,7 +33,8 @@ class Element {
     };
   }
   set className(value) { this.classes = new Set(value.split(' ')); }
-  setAttribute(name, value) { if (name === 'data-act') this.dataset.act = value; }
+  setAttribute(name, value) { if (name === 'data-act') this.dataset.act = value; (this.attrs ||= {})[name] = value; }
+  getAttribute(name) { return this.attrs && name in this.attrs ? this.attrs[name] : null; }
   set innerHTML(value) { this.textContent = value; }
   set textContent(value) {
     this.children = [];
@@ -76,7 +79,7 @@ class Terminal {
   clearSelection() { this.selection = ''; this.onSelect(); }
 }
 
-function setup(overrides = {}) {
+function setup(overrides = {}, windowExtras = {}) {
   const elements = new Map();
   const frames = [];
   const clipboard = [];
@@ -119,8 +122,10 @@ function setup(overrides = {}) {
     ccTermKeys: require('./term-keys'),
     ccTTSSelection: require('./tts-selection'),
     ccVideoScoutUsage: require('./video-scout-usage-line'),
+    ccAgentList: require('./agent-list'),
     ccQuickLinksView: { createQuickLinksView: () => ({ load: noop }) },
     ccUsageView: { createUsageView: () => ({}) },
+    ...windowExtras,
   };
   let reserved = 0;
   const cc = {
@@ -220,6 +225,161 @@ test('#234 late repository responses cannot replace the current cards or link', 
   slowSameRepo.resolve(worktrees('B'));
   await oldRefresh;
   assert.equal(env.evaluate('state.worktrees[0].path'), 'B/new', 'only the newest refresh of B can update the cards');
+});
+
+test('S73 the agent list groups by status, keeps groups closed, and re-renders when PR data lands', async () => {
+  const sha = (c) => c.repeat(40);
+  const trees = [{ path: 'R', branch: 'main' }];
+  for (let i = 0; i < 11; i++) trees.push({ path: `W/live-${i}`, branch: `agent/l${i}`, head: sha('a') });
+  trees.push({ path: 'W/sweep', branch: 'claude/sweeper-status-2026-12-01', head: sha('b') });
+  trees.push({ path: 'W/.codex/worktrees/x', branch: 'codex/x', head: sha('c') });
+  trees.push({ path: 'W/done', branch: 'claude/s1-done', head: sha('d') });
+  trees.push({ path: 'W/named', branch: 'agent/abcdefgh', head: sha('e'), record: { id: 'abcdefgh', name: 'My <b>agent</b>', taskText: null, provider: 'codex', createdAt: '2026-12-01T10:00:00Z', automatic: false } });
+  const prs = deferred();
+  const saved = [];
+  let prCalls = 0;
+  const env = setup({
+    listWorktrees: async () => trees,
+    agentPrs: () => { prCalls++; return prs.promise; },
+    saveSettings: async (patch) => { saved.push(patch); return { ok: true }; },
+  });
+  await env.evaluate("onRepoChange('R')");
+  const list = env.document.querySelector('#agentList');
+  const grid = env.document.querySelector('#agentGrid');
+  const live = list.children[0];
+  assert.equal(prCalls, 1, 'one PR request per refresh, not awaited');
+  assert.equal(live.style.props['--agent-live-max'], '8', 'the sidebar live area is capped at 8 rows');
+  assert.equal(grid.style.props['--agent-live-max'], '8', 'the grid is capped at 8 cards');
+  assert.equal(live.querySelectorAll('.agent-row').length, 13, 'all 13 live rows are in the list (the rest scroll)');
+  assert.equal(grid.children.length, 13, 'the grid shows only live agents');
+  assert.match(list.textContent, /“My <b>agent<\/b>”/, 'a typed name shows in quotation marks, as text');
+  const heads = list.querySelectorAll('.agent-group-head');
+  assert.deepEqual(heads.map((h) => h.textContent), ['▸Automatic1', '▸Other apps1'], 'collapsed groups with counts; empty groups are not shown');
+  assert.equal(list.querySelectorAll('.agent-group-body').length, 0, 'closed groups render no rows');
+
+  prs.resolve({ ok: true, prs: [{ number: 1, title: 'Done work', state: 'MERGED', isDraft: false, headRefName: 'claude/s1-done', headRefOid: sha('d') },
+    { number: 2, title: 'Ready one', state: 'OPEN', isDraft: false, headRefName: 'agent/l3', headRefOid: sha('a') }] });
+  await nextTurn();
+  env.flushFrames();
+  const heads2 = list.querySelectorAll('.agent-group-head').map((h) => h.textContent);
+  assert.deepEqual(heads2, ['▸Automatic1', '▸Other apps1', '▸Finished1'], 'PR data moves merged work to Finished once it lands');
+  const firstHeading = list.children[0].children[0];
+  assert.match(firstHeading.textContent, /Needs you1/, 'an open, non-draft PR puts its agent under "Needs you"');
+  assert.match(list.children[0].children[1].textContent, /Ready one/, 'titled from the PR');
+
+  list.querySelectorAll('.agent-group-head')[2].onclick();
+  assert.equal(list.querySelectorAll('.agent-group-body').length, 1, 'a click opens the group');
+  assert.match(list.querySelectorAll('.agent-group-body')[0].textContent, /Done work/, 'and renders its rows');
+  await nextTurn();
+  assert.equal(JSON.stringify(saved.at(-1)), JSON.stringify({ agentGroupsOpen: ['finished'] }), 'the open state is saved through settings');
+});
+
+test('S73 a pane-status push moves its agent under "Needs you"', async () => {
+  const views = [];
+  const paneStatus = {
+    ccPaneStatus: { onView: (fn) => views.push(fn), onSetupState: noop },
+    ccPaneStatusBadge: {
+      createPaneStatusBadge: () => ({ update: () => null }),
+      createSetupControl: () => ({ render: noop, refresh: async () => ({}) }),
+    },
+  };
+  const trees = [{ path: 'R', branch: 'main' }, { path: 'W/one', branch: 'agent/one', head: 'a'.repeat(40) }, { path: 'W/two', branch: 'agent/two', head: 'b'.repeat(40) }];
+  const env = setup({ listWorktrees: async () => trees, agentPrs: async () => ({ ok: true, prs: [] }) }, paneStatus);
+  await env.start();
+  assert.equal(views.length, 1, 'the agent list listens to pane-status views');
+  await env.evaluate("onRepoChange('R')");
+  await env.evaluate("openInAppTerminal({ worktree: 'W/two', cli: 'claude' })");
+  env.flushFrames();
+  const list = env.document.querySelector('#agentList');
+  assert.match(list.children[0].children[0].textContent, /Working1/, 'a live pane on the agent: working');
+  views[0]({ paneId: 'pty1', state: 'attention' });
+  env.flushFrames();
+  assert.match(list.children[0].children[0].textContent, /Needs you1/, 'after the push, the first heading is "Needs you"');
+  assert.match(list.children[0].children[1].textContent, /agent\/two/, 'with that agent under it');
+});
+
+test('S73 an open group\'s worktrees get full cards with working actions after the live cards; a closed group gets none', async () => {
+  const trees = [{ path: 'R', branch: 'main' },
+    { path: 'W/live', branch: 'agent/live', head: 'a'.repeat(40) },
+    { path: 'W/sweep', branch: 'claude/sweeper-status-2026-12-01', head: 'b'.repeat(40) },
+    { path: 'W/.codex/worktrees/x/R', branch: 'codex/x', head: 'c'.repeat(40) },
+    { path: 'W/.claude/worktrees/y', branch: 'claude/y', head: 'd'.repeat(40) },
+    { path: 'W/R-nightly', branch: 'claude/routine-nightly', head: 'e'.repeat(40) }];
+  const opened = [];
+  const removed = [];
+  const env = setup({
+    listWorktrees: async () => trees,
+    agentPrs: async () => ({ ok: true, prs: [] }),
+    saveSettings: async () => ({ ok: true }),
+    openVscode: async (dir) => { opened.push(['code', dir]); return { ok: true }; },
+    openTerminal: async (dir) => { opened.push(['term', dir]); return { ok: true }; },
+    removeAgent: async (req) => { removed.push(req); return { ok: true }; },
+  });
+  await env.evaluate("onRepoChange('R')");
+  const grid = env.document.querySelector('#agentGrid');
+  const list = env.document.querySelector('#agentList');
+  const cardPaths = () => grid.querySelectorAll('.card').map((c) => c.querySelector('.meta').textContent);
+  assert.deepEqual(cardPaths(), ['W/live'], 'groups closed: only the live card');
+  assert.equal(grid.querySelectorAll('.agent-grid-heading').length, 0, 'and no group heading');
+
+  // Open Other apps, then Automatic, from the sidebar.
+  list.querySelectorAll('.agent-group-head').find((h) => h.getAttribute('data-group') === 'other').onclick();
+  assert.deepEqual(cardPaths(), ['W/live', 'W/.codex/worktrees/x/R', 'W/.claude/worktrees/y'], 'the open group\'s cards follow the live card');
+  assert.deepEqual(grid.querySelectorAll('.agent-grid-heading').map((h) => h.textContent), ['Other apps2', 'Codex1', 'Claude1'], 'under the group\'s name, with Codex and Claude sub-headings');
+  list.querySelectorAll('.agent-group-head').find((h) => h.getAttribute('data-group') === 'automatic').onclick();
+  assert.deepEqual(cardPaths(), ['W/live', 'W/sweep', 'W/R-nightly', 'W/.codex/worktrees/x/R', 'W/.claude/worktrees/y'], 'groups in their sidebar order');
+  const nightly = grid.querySelectorAll('.card')[2];
+  const rm = nightly.querySelectorAll('[data-act]').find((b) => b.dataset.act === 'rm');
+  assert.equal(rm.getAttribute('disabled'), null, 'a grouped <repo>-<task> folder keeps a working Remove');
+  rm.onclick();
+  await nextTurn();
+  assert.equal(JSON.stringify(removed), JSON.stringify([{ repo: 'R', task: 'nightly' }]), 'and Remove sends the same request as before');
+  const sweep = grid.querySelectorAll('.card')[1];
+  assert.equal(sweep.getAttribute('data-group'), 'automatic');
+  const act = (card, name) => card.querySelectorAll('[data-act]').find((b) => b.dataset.act === name);
+  assert.equal(typeof act(sweep, 'code').onclick, 'function', 'every action button is wired');
+  act(sweep, 'code').onclick();
+  act(sweep, 'term').onclick();
+  assert.deepEqual(opened, [['code', 'W/sweep'], ['term', 'W/sweep']], 'VS Code and Terminal open the grouped worktree');
+  assert.equal(act(sweep, 'rm').getAttribute('disabled'), '', 'Remove keeps its rule: disabled for a folder that is not <repo>-<task>');
+  assert.equal(env.evaluate("agentCards.has('W/sweep')"), true, 'the palette\'s Agent: command finds the grouped card');
+
+  // Opening an agent terminal on it makes it live: one card, now among the live ones.
+  act(sweep, 'claude').onclick();
+  await nextTurn(); await nextTurn();
+  env.flushFrames();
+  const paths = cardPaths();
+  assert.equal(paths.filter((p) => p === 'W/sweep').length, 1, 'no duplicate card');
+  assert.ok(paths.indexOf('W/sweep') < paths.indexOf('W/.codex/worktrees/x/R') && grid.querySelectorAll('.card')[paths.indexOf('W/sweep')].getAttribute('data-group') === null,
+    'the worktree with a live pane moved to the live cards');
+  assert.match(list.children[0].textContent, /claude\/sweeper-status-2026-12-01/, 'and to the sidebar\'s live list');
+
+  // Closing the groups again removes their cards.
+  for (const id of ['automatic', 'other']) list.querySelectorAll('.agent-group-head').find((h) => h.getAttribute('data-group') === id)?.onclick();
+  assert.deepEqual(cardPaths().sort(), ['W/live', 'W/sweep'], 'closed groups: no cards');
+  assert.equal(grid.querySelectorAll('.agent-grid-heading').length, 0, 'and no headings');
+  assert.equal(env.evaluate("agentCards.has('W/.codex/worktrees/x/R')"), false, 'and the palette no longer finds them');
+});
+
+test('S73 a late PR reply for the previous repo leaves the current repo unchanged', async () => {
+  const sha = (c) => c.repeat(40);
+  const slowA = deferred();
+  const trees = (repo) => [{ path: repo, branch: 'main' }, { path: repo + '/w', branch: 'claude/s1-x', head: sha('d') }];
+  const env = setup({
+    listWorktrees: async (repo) => trees(repo),
+    agentPrs: (repo) => (repo === 'A' ? slowA.promise : Promise.resolve({ ok: true, prs: [] })),
+  });
+  await env.evaluate("onRepoChange('A')");
+  await env.evaluate("onRepoChange('B')");
+  await nextTurn();
+  env.flushFrames();
+  const before = env.document.querySelector('#agentList').textContent;
+  slowA.resolve({ ok: true, prs: [{ number: 1, title: 'From A', state: 'MERGED', isDraft: false, headRefName: 'claude/s1-x', headRefOid: sha('d') }] });
+  await nextTurn();
+  env.flushFrames();
+  assert.equal(JSON.stringify(env.evaluate('state.agentPrs')), '[]', 'B keeps its own PR data');
+  assert.equal(env.document.querySelector('#agentList').textContent, before, 'and its list is unchanged');
+  assert.doesNotMatch(before, /Finished|From A/, 'nothing from A shows');
 });
 
 test('#234 a late repository list cannot switch back to the old repo', async () => {
