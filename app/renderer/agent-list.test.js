@@ -39,7 +39,7 @@ process.stdout.write('\ngroups and precedence\n');
     wt('D:/W/repo-h', 'claude/sweeper-status-2026-12-01', sha('1')),       // automatic
     wt('D:/W/repo-i', 'claude/runner-status-2026-12-02', sha('2')),        // automatic
     wt('D:/W/repo-j', 'dependabot/npm_and_yarn/x', sha('3')),              // automatic
-    wt('C:\\Users\\u\\.codex\\worktrees\\ab12\\repo', 'codex/x', sha('4')), // other: codex
+    wt('C:\\Users\\sampleuser\\.codex\\worktrees\\ab12\\repo', 'codex/x', sha('4')), // other: codex
     wt('D:/W/repo/.claude/worktrees/agent-1', 'claude/sweeper-q', sha('5')), // other beats automatic
     wt('D:/W/repo/.CLAUDE/Worktrees/agent-2', 'claude/s16', sha('f')),     // other beats finished (any case)
     wt('D:/W/repo-k', 'agent/k', sha('6'), { id: 'kaaaaaaa', name: null, taskText: null, provider: 'claude', createdAt: '2026-12-01T00:00:00Z', automatic: true }),
@@ -79,7 +79,7 @@ process.stdout.write('\ngroups and precedence\n');
   assert(L.groupCount(m, 'other') === 3 && L.groupCount(m, 'automatic') === 4 && L.groupCount(m, 'finished') === 2, 'group counts');
   const noPr = L.buildModel(trees, { prs: null, panes, now });
   assert(noPr.groups.finished.length === 0 && !noPr.live.some((i) => i.reason === 'ready-for-review'), 'without PR data nothing is finished or ready for review');
-  assert(!L.otherAppOf('D:/W/my.codex/worktrees-x') && L.otherAppOf('/home/u/.codex/worktrees') === 'codex', 'the other-app rule matches whole path segments only');
+  assert(!L.otherAppOf('D:/W/my.codex/worktrees-x') && L.otherAppOf('/home/sampleuser/.codex/worktrees') === 'codex', 'the other-app rule matches whole path segments only');
 }
 
 process.stdout.write('\nthe automatic pattern table\n');

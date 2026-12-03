@@ -44,32 +44,32 @@ process.stdout.write('\nids\n');
 
 process.stdout.write('\nthe root folder\n');
 const win = (over) => s.resolveWorktreeRoot(Object.assign({
-  platform: 'win32', path: W, env: { LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local' },
-  tmpDir: 'C:\\Users\\u\\AppData\\Local\\Temp', projectsRoot: 'D:\\Workspace', appDirName: 'Mako',
+  platform: 'win32', path: W, env: { LOCALAPPDATA: 'C:\\Users\\sampleuser\\AppData\\Local' },
+  tmpDir: 'C:\\Users\\sampleuser\\AppData\\Local\\Temp', projectsRoot: 'D:\\Workspace', appDirName: 'Mako',
 }, over));
 {
   const r = win();
-  assert(r.ok && r.root === 'C:\\Users\\u\\AppData\\Local\\Mako\\worktrees', `Windows: %LOCALAPPDATA%\\Mako\\worktrees (got ${r.root})`);
-  assert(win({ appDirName: 'Mako-dev' }).root === 'C:\\Users\\u\\AppData\\Local\\Mako-dev\\worktrees', 'the dev copy has its own folder');
+  assert(r.ok && r.root === 'C:\\Users\\sampleuser\\AppData\\Local\\Mako\\worktrees', `Windows: %LOCALAPPDATA%\\Mako\\worktrees (got ${r.root})`);
+  assert(win({ appDirName: 'Mako-dev' }).root === 'C:\\Users\\sampleuser\\AppData\\Local\\Mako-dev\\worktrees', 'the dev copy has its own folder');
   assert(win({ env: {} }).reason === s.REASON.LOCALAPPDATA_MISSING, 'a missing LOCALAPPDATA is refused');
   assert(win({ env: { LOCALAPPDATA: '' } }).reason === s.REASON.LOCALAPPDATA_MISSING, 'an empty LOCALAPPDATA is refused');
   assert(win({ env: { LOCALAPPDATA: 'AppData\\Local' } }).reason === s.REASON.LOCALAPPDATA_RELATIVE, 'a relative LOCALAPPDATA is refused');
-  assert(win({ env: { LOCALAPPDATA: '\\Users\\u\\AppData\\Local' } }).reason === s.REASON.LOCALAPPDATA_RELATIVE, 'a drive-relative LOCALAPPDATA (\\Users\\...) is refused');
+  assert(win({ env: { LOCALAPPDATA: '\\Users\\sampleuser\\AppData\\Local' } }).reason === s.REASON.LOCALAPPDATA_RELATIVE, 'a drive-relative LOCALAPPDATA (starting with a backslash, no drive) is refused');
   assert(win({ env: { LOCALAPPDATA: '\\\\server\\share\\Local' } }).ok, 'a UNC LOCALAPPDATA is absolute');
   // Never temp.
-  assert(win({ tmpDir: 'C:\\Users\\u\\AppData\\Local' }).reason === s.REASON.IN_TEMP, 'refused when the root is inside the temp folder');
-  assert(win({ tmpDir: 'c:\\users\\U\\appdata\\local\\mako' }).reason === s.REASON.IN_TEMP, 'refused when the root is inside temp, compared without case on Windows');
-  assert(win({ tmpDir: 'C:\\Users\\u\\AppData\\Local\\Mako\\worktrees\\tmp' }).reason === s.REASON.IN_TEMP, 'refused when temp is inside the root');
-  assert(win({ extraTempDirs: ['C:\\Users\\u\\AppData\\Local\\Mako'] }).reason === s.REASON.IN_TEMP, 'TEMP and TMP are checked as well as os.tmpdir()');
-  assert(win({ env: { LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local\\Temp' } }).reason === s.REASON.IN_TEMP, 'a LOCALAPPDATA pointing at temp is refused, not used');
+  assert(win({ tmpDir: 'C:\\Users\\sampleuser\\AppData\\Local' }).reason === s.REASON.IN_TEMP, 'refused when the root is inside the temp folder');
+  assert(win({ tmpDir: 'c:\\users\\SAMPLEUSER\\appdata\\local\\mako' }).reason === s.REASON.IN_TEMP, 'refused when the root is inside temp, compared without case on Windows');
+  assert(win({ tmpDir: 'C:\\Users\\sampleuser\\AppData\\Local\\Mako\\worktrees\\tmp' }).reason === s.REASON.IN_TEMP, 'refused when temp is inside the root');
+  assert(win({ extraTempDirs: ['C:\\Users\\sampleuser\\AppData\\Local\\Mako'] }).reason === s.REASON.IN_TEMP, 'TEMP and TMP are checked as well as os.tmpdir()');
+  assert(win({ env: { LOCALAPPDATA: 'C:\\Users\\sampleuser\\AppData\\Local\\Temp' } }).reason === s.REASON.IN_TEMP, 'a LOCALAPPDATA pointing at temp is refused, not used');
   // Never inside the workspace.
-  assert(win({ projectsRoot: 'C:\\Users\\u\\AppData\\Local' }).reason === s.REASON.IN_PROJECTS, 'refused when the root is inside the projects folder');
-  assert(win({ projectsRoot: 'C:\\Users\\u\\AppData\\Local\\Mako\\worktrees\\x' }).reason === s.REASON.IN_PROJECTS, 'refused when the projects folder is inside the root');
-  assert(win({ projectsRoot: 'C:\\Users\\u\\AppData\\Local\\Makoworktrees' }).ok, 'a sibling folder whose name merely starts the same is not "inside"');
+  assert(win({ projectsRoot: 'C:\\Users\\sampleuser\\AppData\\Local' }).reason === s.REASON.IN_PROJECTS, 'refused when the root is inside the projects folder');
+  assert(win({ projectsRoot: 'C:\\Users\\sampleuser\\AppData\\Local\\Mako\\worktrees\\x' }).reason === s.REASON.IN_PROJECTS, 'refused when the projects folder is inside the root');
+  assert(win({ projectsRoot: 'C:\\Users\\sampleuser\\AppData\\Local\\Makoworktrees' }).ok, 'a sibling folder whose name merely starts the same is not "inside"');
   assert(win({ appDirName: '..\\x' }).reason === s.REASON.BAD_APP_DIR, 'the app folder name is a fixed safe word');
   // Other OSes: under userData, clearly named.
-  const nix = s.resolveWorktreeRoot({ platform: 'linux', path: P, userDataDir: '/home/u/.config/command-center', tmpDir: '/tmp', projectsRoot: '/home/u/src', appDirName: 'Mako' });
-  assert(nix.ok && nix.root === '/home/u/.config/command-center/agent-worktrees-non-windows', 'non-Windows: a clearly named folder under userData');
+  const nix = s.resolveWorktreeRoot({ platform: 'linux', path: P, userDataDir: '/home/sampleuser/.config/command-center', tmpDir: '/tmp', projectsRoot: '/home/sampleuser/src', appDirName: 'Mako' });
+  assert(nix.ok && nix.root === '/home/sampleuser/.config/command-center/agent-worktrees-non-windows', 'non-Windows: a clearly named folder under userData');
   assert(s.resolveWorktreeRoot({ platform: 'linux', path: P, userDataDir: '/tmp/x', tmpDir: '/tmp', appDirName: 'Mako' }).reason === s.REASON.IN_TEMP, 'non-Windows: a userData inside temp is refused too');
   assert(s.resolveWorktreeRoot({ platform: 'linux', path: P, userDataDir: '', appDirName: 'Mako' }).reason === s.REASON.USERDATA_MISSING, 'non-Windows: a missing userData is refused');
   for (const reason of Object.values(s.REASON)) assert(typeof s.REASON_TEXT[reason] === 'string', `${reason} has a user-facing sentence`);
@@ -85,7 +85,7 @@ process.stdout.write('\nrepo keys and worktree paths\n');
   assert(s.repoKey('D:\\Workspace\\AgentCommandCenter\\', { path: W }) === a, 'a trailing slash does not change the key');
   assert(/^my-repo-x-[0-9a-f]{8}$/.test(s.repoKey('D:\\W\\My Repo (x)', { path: W })), 'unsafe characters in the folder name become dashes');
   assert(s.repoKey('relative\\repo', { path: W }) === null && s.repoKey('', { path: W }) === null, 'a relative or empty repo path has no key');
-  const root = 'C:\\Users\\u\\AppData\\Local\\Mako\\worktrees';
+  const root = 'C:\\Users\\sampleuser\\AppData\\Local\\Mako\\worktrees';
   const t = s.worktreePathFor(root, 'D:\\Workspace\\AgentCommandCenter', 'abcdefgh', { path: W });
   assert(t.ok && t.dir === `${root}\\${a}\\abcdefgh` && t.branch === 'agent/abcdefgh', `the worktree is <root>\\<repo-key>\\<id> on branch agent/<id> (got ${t.dir})`);
   assert(!t.dir.toLowerCase().startsWith('d:\\workspace'), 'the worktree is never inside the workspace');

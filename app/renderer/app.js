@@ -2322,9 +2322,12 @@ function agentRowFor(item) {
   return row;
 }
 
-function setAgentLiveCap(box, headings) {
+// The live box's height cap (styles.css .agent-live): MAX_VISIBLE_LIVE rows plus only the status
+// headings that sit above the last of them, so exactly that many rows are in view whatever the mix
+// of statuses; a heading after the cap scrolls with the rows below it.
+function setAgentLiveCap(box, headingsInView) {
   box.style.setProperty('--agent-live-max', String(window.ccAgentList.MAX_VISIBLE_LIVE));
-  box.style.setProperty('--agent-live-heads', String(headings));
+  box.style.setProperty('--agent-live-heads', String(headingsInView));
 }
 
 function renderAgentList() {
@@ -2334,18 +2337,23 @@ function renderAgentList() {
     list.innerHTML = '<div class="empty">No agents yet. Click <b>+ New</b>.</div>';
     return;
   }
+  // A re-render (status pushes, panes opening) keeps the live box where Blue scrolled it.
+  const oldLive = list.querySelector('.agent-live');
+  const keepScroll = oldLive ? oldLive.scrollTop : 0;
   list.innerHTML = '';
   const AL = window.ccAgentList;
   const model = agentListModel();
   const live = document.createElement('div');
   live.className = 'agent-live';
-  let headings = 0;
+  let headingsInView = 0;
+  let rowsSoFar = 0;
   for (const status of AL.STATUS_ORDER) {
     const rows = model.live.filter((it) => it.status === status);
     if (!rows.length) continue;
-    headings += 1;
+    if (rowsSoFar < AL.MAX_VISIBLE_LIVE) headingsInView += 1;
     live.appendChild(agentDom.buildListHeading(document, { status, label: AL.STATUS_LABEL[status], count: rows.length }));
     for (const it of rows) live.appendChild(agentRowFor(it));
+    rowsSoFar += rows.length;
   }
   if (model.live.length === 0) {
     const none = document.createElement('div');
@@ -2353,8 +2361,9 @@ function renderAgentList() {
     none.textContent = 'No live agents. Older ones are in the groups below.';
     live.appendChild(none);
   }
-  setAgentLiveCap(live, headings);
+  setAgentLiveCap(live, headingsInView);
   list.appendChild(live);
+  if (keepScroll) live.scrollTop = keepScroll;
   for (const id of AL.GROUP_ORDER) {
     const count = AL.groupCount(model, id);
     if (!count) continue;
