@@ -198,6 +198,7 @@ function execFilePostFailure(file, args, opts, cb) {
 // ---- the real-route harness ---------------------------------------------------------------------
 
 function makeElectronStub(userDataDir, sends) {
+  const appHandlers = new Map();
   const fakeWebContents = {
     on() {}, setWindowOpenHandler() {}, openDevTools() {},
     // THE SINK UNDER TEST. `tlog` calls exactly this, with channel 'main-error' or, since S31, 'main-info'
@@ -223,9 +224,11 @@ function makeElectronStub(userDataDir, sends) {
       whenReady: () => Promise.resolve(),
       getPath: (name) => (name === 'userData' ? userDataDir : os.tmpdir()),
       setAppUserModelId() {},
-      on() {}, quit() {},
+      on(ev, fn) { if (!appHandlers.has(ev)) appHandlers.set(ev, []); appHandlers.get(ev).push(fn); },
+      quit() {},
       requestSingleInstanceLock() { throw new Error('main.js must not request the single-instance lock'); },
     },
+    appHandlers,
     BrowserWindow,
     ipcMain: { handle() {}, on() {} },
     shell: { openExternal: async () => {}, openPath: async () => {} },
@@ -272,9 +275,12 @@ async function driveRealRoute(execFileStub, baseline) {
   Module._load = function (request) {
     if (request === 'electron') return electronStub;
     if (request === '@lydell/node-pty') return ptyStub;
-    // main.js does `require('child_process').execFile` INSIDE the resolveVersion closure, so this
-    // hook must still be installed when the closure runs, not merely while main.js evaluates.
     if (request === 'child_process' || request === 'node:child_process') return childProcessMock;
+    if (request === './helper-programs' && process.platform !== 'win32') {
+      const real = realLoad.apply(this, arguments);
+      // Keep the real launch validation and substitute only the Windows executable on Linux.
+      return { ...real, path: (name) => name === 'powershell' ? process.execPath : real.path(name) };
+    }
     // Capture the deps main.js really passes, without replacing the controller's behaviour.
     if (/pane-status-controller$/.test(request)) {
       const real = realLoad.apply(this, arguments);
@@ -331,6 +337,9 @@ async function driveRealRoute(execFileStub, baseline) {
     for (const k of Object.keys(require.cache)) if (!cacheBefore.has(k)) delete require.cache[k];
     for (const k of Object.keys(process.env)) if (!(k in envBefore)) delete process.env[k];
     for (const k of Object.keys(envBefore)) if (process.env[k] !== envBefore[k]) process.env[k] = envBefore[k];
+    // Quit as the app does: will-quit closes the session-memory profile lease, whose open lock
+    // file would otherwise keep userDataDir from being removed on Windows (EBUSY).
+    for (const fn of electronStub.appHandlers.get('will-quit') || []) fn();
     try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch { /* best effort */ }
   }
 

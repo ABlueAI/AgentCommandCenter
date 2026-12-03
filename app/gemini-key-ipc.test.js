@@ -448,7 +448,7 @@ withSecureStore(({ file, startup, logs, dialogs, getKey, getToken, flushNotices 
     (clear.match(/updateKeyBanner/g) || []).length === 1,
     'renderer: Clear shows "no key" only after main says ok, and logs a refusal');
   const tokenClear = app.match(/\$\('#agentTokenClear'\)\.onclick = async \(\) => \{[\s\S]*?\n  \};/)[0];
-  assert(/if \(r && r\.ok\) updateAgentTokenBanner/.test(tokenClear) &&
+  assert(/if \(r && r\.ok\) agentTokenStatusCheck\.update\(\{ ok: true, hasToken: false \}\)/.test(tokenClear) &&
     /else appendLog\(.*clear failed: .*r\.error/.test(tokenClear),
     'renderer: token Clear displays the refusal and keeps the stored banner');
   // Startup credential notices go out on main-error as soon as the page has loaded, so boot() must
@@ -464,6 +464,11 @@ withSecureStore(({ file, startup, logs, dialogs, getKey, getToken, flushNotices 
   'renderer: boot() registers the main-error and main-info listeners once, before its first await');
   const preload = fs.readFileSync(path.join(__dirname, 'preload.js'), 'utf8');
   assert(!/getGeminiKey\s*:|readGeminiKey/.test(preload), 'preload has no way to read the key back');
+}
+
+{
+  const { throws } = require('node:assert/strict');
+  throws(() => createGeminiKeyIpc(), /assessSender must be a function/);
 }
 
 process.stdout.write(`\ngemini-key-ipc: ${passed} passed, ${failed} failed\n`);

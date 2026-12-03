@@ -25,6 +25,7 @@
 #>
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $feedGemini = Join-Path $here 'feed-gemini.ps1'
+. (Join-Path $here 'test-fixtures\video-scout-native-stub.ps1')
 $YT = 'https://youtu.be/aqz-KE-bpKQ'
 $SENTINEL = 'ZZSENTINELFOCUS9F3A'   # distinctive, single-token, survives normalization verbatim
 
@@ -42,6 +43,7 @@ $cue = "1`r`n00:00:01,000 --> 00:00:03,500`r`nHello from the fake captions.`r`n"
 Set-Content -LiteralPath $srt -Value $cue -Encoding ASCII
 "[yt-dlp-stub] wrote $srt"
 '@ | Set-Content -LiteralPath (Join-Path $stubRoot 'yt-dlp.ps1') -Encoding ASCII
+Install-VideoScoutNativeStub (Join-Path $stubRoot 'yt-dlp.ps1')
 
 # Run the transcript path with -NoFeed (returns after the deferred-command print, before any gemini).
 function Invoke-FocusNoFeed {
@@ -99,8 +101,11 @@ function Invoke-FocusGeminiMissing {
     try {
         $params = @{ Url = $YT; Mode = 'transcript'; OutDir = $outDir }
         if ($PSBoundParameters.ContainsKey('AnalysisFocus')) { $params.AnalysisFocus = $AnalysisFocus }
-        $text = (& $feedGemini @params 6>&1 | Out-String -Width 32767)
-        [PSCustomObject]@{ Output = $text }
+        $output = New-Object 'System.Collections.Generic.List[object]'
+        $failure = $null
+        try { & $feedGemini @params 6>&1 | ForEach-Object { $output.Add($_) } }
+        catch { $failure = $_.Exception.Message }
+        [PSCustomObject]@{ Output = ($output | Out-String -Width 32767); Failure = $failure }
     } finally {
         $env:PATH = $savedPath
         $env:APPDATA = $savedAppData
@@ -170,6 +175,9 @@ Describe 'feed-gemini -AnalysisFocus wiring + privacy (behavioral, no network)' 
 
     Context 'no-focus CLI-missing fallback: deferred command unchanged' {
         $run = Invoke-FocusGeminiMissing
+        It 'surfaces the missing analysis as a failure' {
+            $run.Failure | Should Match 'Gemini CLI not found'
+        }
         It 'reaches the "Gemini CLI not found" branch' {
             $run.Output | Should Match 'Gemini CLI not found'
         }
