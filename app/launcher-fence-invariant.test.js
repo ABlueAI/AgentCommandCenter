@@ -398,9 +398,11 @@ const REGIONS = [
     // scope and the separate responsibilities of the launcher's cwd check and the tool hook.
     // Previous pin: 18861 / 790e4fa29a245a5064c1d1da05940f73f8a7b0c250747150bb601d378ef313f6
     // #262, #263 and #268 add cwd authorization, main-issued pane IDs, and input checks.
-    // Previous pin: 18721 / 3376aed51170cb667c3030155985b52c949d3af3e9d6fc88396270cde0677121
-    utf16Length: 18239,
-    sha: 'f9c0afb3aba2d2df09a9f87aa605dbe8e5147244b2575c049ad94386807b409a',
+    // Previous pin: 18239 / f9c0afb3aba2d2df09a9f87aa605dbe8e5147244b2575c049ad94386807b409a
+    // Merged with main's #164 pin (18753 / 57a73db9...): PTY exit removes its handle from pending
+    // tree cleanup first, so shutdown never targets a PID that has already exited.
+    utf16Length: 18369,
+    sha: 'b1ff82542f9fe24146cff123dac641dc10f561768d09e13d73384d90070e469c',
   },
 ];
 
@@ -571,7 +573,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   // The three call sites outside pty-start. Each runs AFTER its kill, so recording can never block one.
   const kill = src.slice(mustFind(src, "ipcMain.on('pty-kill'", 'pty-kill'), src.indexOf('\n});', src.indexOf("ipcMain.on('pty-kill'")));
   const retireAt = mustFind(src, 'function retirePtyPane(', 'retire helper');
-  const retire = src.slice(retireAt, mustFind(src, 'function retireRendererPanes(', 'retire helper end'));
+  const retire = src.slice(retireAt, mustFind(src, "ipcMain.on('pty-kill'", 'retire helper end'));
   const closeAt = retire.indexOf('stopPaneSession(id, stopReason);');
   assert(kill.includes('retirePtyPane(id, sessionMemoryMod.STOP_REASON.CLOSED);')
     && retire.includes('processTree.killTree(p.pid') && closeAt > retire.indexOf('processTree.killTree(p.pid'),

@@ -120,7 +120,7 @@ const mainSrc = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8').replace
   assert(/videoScoutRunIds\.set\(id, acceptedRunId\)/.test(mainSrc), 'main.js registers pane->runId after a successful spawn');
   const onExit = mainSrc.slice(mainSrc.indexOf('p.onExit(('), mainSrc.indexOf('return { ok: true, id }', mainSrc.indexOf('p.onExit((')));
   assert(!/videoScoutRunIds\.(remove|delete|clear)/.test(onExit), 'onExit does NOT remove the run-ID mapping (it survives PTY exit)');
-  const retire = mainSrc.slice(mainSrc.indexOf('function retirePtyPane('), mainSrc.indexOf('function retireRendererPanes('));
+  const retire = mainSrc.slice(mainSrc.indexOf('function retirePtyPane('), mainSrc.indexOf("ipcMain.on('pty-kill'"));
   const kill = mainSrc.slice(mainSrc.indexOf("ipcMain.on('pty-kill'")).split('\n});')[0];
   assert(kill.includes('retirePtyPane(id, sessionMemoryMod.STOP_REASON.CLOSED)') && retire.includes('videoScoutRunIds.remove(id)'),
     'pty-kill removes the mapping (explicit pane close)');

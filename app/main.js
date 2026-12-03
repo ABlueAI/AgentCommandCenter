@@ -157,7 +157,7 @@ const { buildDefaultConfig: buildQuickLinksDefaultConfig, validateUrl: validateQ
 const { createOpenExternalIpc } = require('./open-external-ipc');
 const { createGeminiKeyIpc } = require('./gemini-key-ipc');
 // S07: which copy this process is (stable or dev), decided once from argv (instance-profile.js).
-const { resolveInstanceProfile, createDevPaneStatusController } = require('./instance-profile');
+const { resolveInstanceProfile, createDevPaneStatusController, DEV_REFUSAL } = require('./instance-profile');
 
 // ---- Windows taskbar identity (branding) --------------------------------------------------------
 // One stable, explicit AppUserModelID, so Windows attributes this process's windows to Mako rather
@@ -473,12 +473,22 @@ let geminiKey = null; // decrypted GEMINI_API_KEY; null = not configured
 // S06: decrypted ABlueAgent GitHub token (checklist step 14); null = not configured. Same store and
 // rules as the Gemini key: ciphertext on disk, plaintext only in main memory and agent pane envs.
 let agentGitToken = null;
+// Why a stored token was refused at start-up ('invalid-shape' | 'unreadable'), or null. Start-up log
+// lines go out before the window exists, so the status reply carries this to the Logs tab.
+let agentGitTokenLoadIssue = null;
 function loadAgentGitToken(s) {
   if (!s.agentGitTokenEnc) return;
   try {
     const t = safeStorage.decryptString(Buffer.from(s.agentGitTokenEnc, 'base64'));
     agentGitToken = isAgentToken(t) ? t : null;
-  } catch { noteCredential('[agent-git] stored ABlueAgent token unreadable (different OS user?); agent panes use your own git login'); }
+    if (agentGitToken === null) {
+      agentGitTokenLoadIssue = 'invalid-shape';
+      noteCredential('[agent-git] stored ABlueAgent token refused: invalid shape');
+    }
+  } catch {
+    agentGitTokenLoadIssue = 'unreadable';
+    noteCredential('[agent-git] stored ABlueAgent token unreadable (different OS user?); agent panes use your own git login');
+  }
 }
 
 function loadGeminiKey(s) {
@@ -523,6 +533,7 @@ const startedPaneIds = new Set(); // Includes exited PTYs whose panes can still 
 let nextPaneId = 0;
 let ptyRendererUnavailable = false;
 const MAX_PENDING_PANES = 128;
+const pendingPaneKills = new Set(); // closed panes whose process-tree cleanup has yet to finish
 // The only production PTY write primitive. Its admitted closure holds a module-private capability;
 // generic IPC can never manufacture that capability from renderer-controlled data.
 const admissionPtyBoundary = createAdmissionPtyBoundary({
@@ -631,13 +642,16 @@ function createWindow() {
       ],
     },
   });
+  // A reload or a renderer crash leaves the main-process PTYs alive (#331). Only the departing
+  // page's unused pane reservations are dropped; main's pane-ID sequence keeps counting.
   win.webContents.on('render-process-gone', () => {
     ptyRendererUnavailable = true;
+    pendingPaneIds.clear();
     claudeScout.shutdown();
-    retireRendererPanes('crash');
   });
   win.webContents.on('destroyed', () => { claudeScout.shutdown(); });
-  // A main-document reload replaces the renderer that owned these panes.
+  // A main-document reload replaces the renderer. A scout run left going could send its estimate
+  // or audio request to a page that no longer shows its pane, so cancel it.
   win.webContents.on('did-start-navigation', (details, url, isInPlace, isMainFrame) => {
     const mainFrame = details?.isMainFrame ?? isMainFrame;
     const sameDocument = details?.isSameDocument ?? isInPlace;
@@ -645,7 +659,7 @@ function createWindow() {
       claudeScout.shutdown();
       if ((details?.url ?? url) === ENTRY_URL) {
         ptyRendererUnavailable = true;
-        retireRendererPanes('reload');
+        pendingPaneIds.clear();
       }
     }
   });
@@ -654,10 +668,6 @@ function createWindow() {
   });
   // Startup credential notices (loadStoredCredentials) wait for the page, then go to the Logs tab.
   win.webContents.once('did-finish-load', () => flushCredentialNotices((line) => {
-    if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
-  }));
-  // Each later page load (after a reload or a crash) is told which terminals the old page lost.
-  win.webContents.on('did-finish-load', () => flushPtyRetireNotices((line) => {
     if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
   }));
   win.loadFile(ENTRY_PATH);
@@ -868,6 +878,7 @@ app.whenReady().then(() => {
     ipcMain,
     trustedSenderGate: createTrustedSenderGate({ entryUrl: ENTRY_URL, getTrustedWindow: () => win }),
     controller: paneStatus,
+    clearStaleLockRefusal: instanceProfile.claudeHooks ? null : DEV_REFUSAL,
     // NATIVE main-process confirmation. A renderer-drawn dialog is content the renderer controls;
     // deleting another process's lock file is the one action here that reaches outside this app, so it
     // gets a real human at a real OS dialog.
@@ -924,7 +935,10 @@ app.whenReady().then(() => {
       if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
     },
   });
-  ipcMain.handle('library-list', (e) => libraryIpc.handleList(e));
+  ipcMain.handle('library-list', (e, generation) => libraryIpc.handleList(e, generation));
+  ipcMain.on('library-accept-list', (e, generation) => {
+    e.returnValue = libraryIpc.handleAcceptList(e, generation);
+  });
   ipcMain.handle('library-read', (e, handle) => libraryIpc.handleRead(e, handle));
   ipcMain.handle('library-open-report', (e, paneId) => libraryIpc.handleOpenReport(e, paneId));
 
@@ -1104,7 +1118,8 @@ let paneTreesKilledOnShutdown = false;
 function killPaneTreesOnShutdown() {
   if (paneTreesKilledOnShutdown) return;
   paneTreesKilledOnShutdown = true;
-  processTree.killTreesSync([...ptys.values()].map((p) => p && p.pid));
+  processTree.killTreesSync([...ptys.values(), ...pendingPaneKills].map((p) => p.pid));
+  for (const p of pendingPaneKills) finishPendingPaneKill(p);
   // S08: after the kill, so recording can never block it. The panes' exits arrive later, through the
   // event loop, so the open records still read `mako-closed` rather than `exited`.
   sessionMemoryCall(() => sessionMemory().closeOpen(sessionMemoryMod.STOP_REASON.MAKO_CLOSED));
@@ -1842,7 +1857,7 @@ ipcMain.handle('usage-read', (e) => usageIpc.handleRead(e));
 ipcMain.handle('get-agent-token-status', (e) => {
   const g = launcherGate.assess(e);
   if (!g.ok) return { ok: false, error: g.reason };
-  return { ok: true, hasToken: agentGitToken !== null, available: safeStorage.isEncryptionAvailable() };
+  return { ok: true, hasToken: agentGitToken !== null, available: safeStorage.isEncryptionAvailable(), loadIssue: agentGitTokenLoadIssue };
 });
 ipcMain.handle('set-agent-token', (e, token) => {
   const g = launcherGate.assess(e);
@@ -1861,6 +1876,7 @@ ipcMain.handle('set-agent-token', (e, token) => {
   try { saveSecure(s); }
   catch { return { ok: false, error: 'could not save secure.json' }; }
   agentGitToken = t;
+  agentGitTokenLoadIssue = null;
   tlog(`[agent-git] ABlueAgent token stored; new agent panes push as ABlueAgent${norm.removed ? ` (${norm.removed} invisible or space character(s) removed)` : ''}`);
   return { ok: true };
 });
@@ -1874,6 +1890,7 @@ ipcMain.handle('clear-agent-token', (e) => {
   try { saveSecure(s); }
   catch { return { ok: false, error: 'could not save secure.json' }; }
   agentGitToken = null;
+  agentGitTokenLoadIssue = null;
   tlog('[agent-git] ABlueAgent token cleared; new agent panes use your own git login');
   return { ok: true };
 });
@@ -2371,7 +2388,9 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   // So pane status is notified HERE (finding 6 / Work Order 1 § F.7: PTY exit is authoritative and does
   // not wait for a SessionEnd hook that may never fire), while the run-ID mapping is deliberately not.
   p.onExit(() => {
-    if (ptys.get(id) !== p) return; // close/reload already handled it
+    // The process is gone, so a pending tree cleanup must never close it or target its PID.
+    pendingPaneKills.delete(p);
+    if (ptys.get(id) !== p) return; // an explicit close already handled it
     ptys.delete(id);
     if (claudeSessionId) stopPaneSession(id, sessionMemoryMod.STOP_REASON.EXITED, claudeSessionId);
     // PANE STATUS: publish `exited` first, while the pane is still addressable, then revoke its token.
@@ -2430,49 +2449,36 @@ ipcMain.on('pty-resize', (e, payload) => {
   try { p.resize(cols, rows); }
   catch { refusePty('pty-resize', 'terminal-resize-failed'); }
 });
+function finishPendingPaneKill(pane) {
+  if (!pendingPaneKills.delete(pane)) return;
+  try { pane.kill(); }
+  catch { refusePty('pty-kill', 'terminal-kill-failed'); }
+}
 
+// An explicit pane close. A reload or a renderer crash never comes here: the main-process PTYs
+// stay alive across both (#331), and main's pane-ID sequence keeps counting, so no ID is reused.
 function retirePtyPane(id, stopReason) {
   startedPaneIds.delete(id);
   const p = ptys.get(id);
-  ptys.delete(id);
-  // S06: taskkill needs the live shell to find its process tree.
-  if (p) processTree.killTree(p.pid, () => {
-    try { p.kill(); } catch { refusePty('pty-kill', 'terminal-kill-failed'); }
-  });
+  // S06: kill the pane's process tree first (taskkill /T needs the live shell), then pty.kill().
+  if (p) {
+    ptys.delete(id);
+    pendingPaneKills.add(p);
+    processTree.killTree(p.pid, () => finishPendingPaneKill(p));
+  }
+  // Explicit pane close: the run's report is no longer reachable from the UI, so drop the mapping.
   videoScoutRunIds.remove(id);
+  // EXPERIMENT A: the pane is gone, so its token must die with it. Releasing here (not on pty-exit)
+  // matches the run-ID registry's rule — a finished agent's pane still exists until Blue closes it.
   paneStatus.releasePane(id);
+  // TURN ADMISSION BUDGET: an explicitly closed pane closes its run too. Same rule as pty-exit — the
+  // remainder is voided, never transferred, and the consumed count is untouched.
   if (admissionEnabled && admissionBudget.enabled) admissionBudget.notePaneExit(id);
   if (admissionIpc) admissionIpc.forgetPane(id);
-  // An explicit close (pty-kill, stop reason CLOSED) may never get a process-exit event. Notify
-  // admission after updating main's run state. A renderer reload (MAKO_CLOSED) has no live page.
-  if (stopReason === sessionMemoryMod.STOP_REASON.CLOSED && admissionEnabled && win && !win.isDestroyed()) {
-    win.webContents.send('pty-exit', { id, closed: true });
-  }
+  // A close may never get a process-exit event. Notify admission after updating main's run state.
+  if (admissionEnabled && win && !win.isDestroyed()) win.webContents.send('pty-exit', { id, closed: true });
   // S08: last, after the kill is started, so recording can never block it.
   stopPaneSession(id, stopReason);
-}
-
-// A reload or renderer crash stops every running terminal. The departing page cannot show that, so
-// one notice is queued for the next page load (flushed on did-finish-load in createWindow).
-const ptyRetireNotices = [];
-function retireRendererPanes(cause) {
-  pendingPaneIds.clear();
-  let running = 0;
-  let claude = 0;
-  for (const id of startedPaneIds) {
-    if (ptys.has(id)) running += 1;
-    if (paneSessions.has(id)) claude += 1;
-    retirePtyPane(id, sessionMemoryMod.STOP_REASON.MAKO_CLOSED);
-  }
-  if (running > 0) {
-    const line = `[pty] ${cause === 'crash' ? 'A window crash' : 'Reloading the window'} stopped `
-      + `${running} running terminal process(es); ${claude} Claude session(s) can be resumed from the recovery offer`;
-    tlog(line);
-    ptyRetireNotices.push(line);
-  }
-}
-function flushPtyRetireNotices(send) {
-  while (ptyRetireNotices.length) send(ptyRetireNotices.shift());
 }
 
 ipcMain.on('pty-kill', (e, id) => {

@@ -694,6 +694,10 @@ process.stdout.write('\nterminal IDs stay monotonic and are never reused\n');
     'every terminal takes the next sequence value from main');
   assert((mainSrc.match(/nextPaneId\s*=\s*0/g) || []).length === 1,
     'the terminal sequence is initialized once in main and survives a renderer reload');
+  assert(!/sessionStorage/.test(appCode), 'the window keeps no pane sequence of its own');
+  const installLog = appCode.indexOf('cc.onMainError(');
+  const askForResume = appCode.indexOf('await offerResume();');
+  assert(installLog !== -1 && installLog < askForResume, 'boot installs the main-error listener before asking for Resume offers');
   assert(/liveTerminalCount: \(\) => terms\.size/.test(appCode),
     'a separate live counter exists so a monotonic label cannot be mistaken for a live count');
 }

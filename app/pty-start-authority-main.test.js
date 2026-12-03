@@ -60,7 +60,10 @@ function makeElectronStub(userDataDir, record) {
       whenReady: () => Promise.resolve(),
       getPath: (name) => (name === 'userData' ? userDataDir : os.tmpdir()),
       setAppUserModelId() {},
-      on() {}, quit() {},
+      on(ch, fn) {
+        if (!record.appEvents.has(ch)) record.appEvents.set(ch, []);
+        record.appEvents.get(ch).push(fn);
+      }, quit() {},
       requestSingleInstanceLock() { throw new Error('main.js must not request the single-instance lock'); },
     },
     BrowserWindow,
@@ -126,6 +129,10 @@ function removeFixtureLink(link) {
 }
 
 const record = { handled: new Map(), on: new Map(), windowsCreated: 0, ptySpawns: 0, spawnArgs: [], exitHandlers: [], dataHandlers: [], killed: [], writes: [], resizes: [], ptyEvents: [], windowEvents: new Map(), mainErrors: [], webContents: null };
+record.appEvents = new Map();
+record.ptyKills = [];
+record.treeKills = [];
+let finishTreeKill;
 const ptyStub = {
   spawn(file, args, opts) {
     record.ptySpawns += 1;
@@ -133,12 +140,14 @@ const ptyStub = {
     // onExit handlers are kept so the S08 section can simulate a process exit without pty-kill (which
     // would run a real tree kill on the stub's pid).
     const spawnNumber = record.spawnArgs.length;
+    const pid = 1000 + record.ptySpawns;
     return new Proxy({
       onData(cb) { record.dataHandlers.push(cb); },
       onExit(cb) { record.exitHandlers.push(cb); },
       write(data) { record.writes.push(data); },
       resize(cols, rows) { record.resizes.push({ cols, rows }); },
-      kill() { record.killed.push(spawnNumber); },
+      kill() { record.killed.push(spawnNumber); record.ptyKills.push(pid); },
+      pid,
     },
       { get(t, k) { return k in t ? t[k] : () => {}; } });
   },
@@ -216,6 +225,14 @@ for (const k of Object.keys(process.env)) {
 Module._load = function (request) {
   if (request === 'electron') return makeElectronStub(USER_DATA, record);
   if (request === '@lydell/node-pty') return ptyStub;
+  if (request === './process-tree') {
+    return {
+      createProcessTreeKiller: () => ({
+        killTree: (_pid, done) => { finishTreeKill = done; },
+        killTreesSync: (pids) => { record.treeKills.push(pids); },
+      }),
+    };
+  }
   if (request === 'child_process') return cpWrapped;
   return realLoad.apply(this, arguments);
 };
@@ -272,25 +289,40 @@ Module._load = function (request) {
   assert(!(await ptyStart(goodEvent, { cwd: REPO }, pending?.id)).ok,
     '#263: closing before start retires the reservation');
   const stale = await reserve();
+  finishTreeKill = undefined;
   record.windowEvents.get('did-start-navigation')({ url: ENTRY_URL, isMainFrame: true, isSameDocument: false });
   assert(!(await ptyStart(goodEvent, { cwd: REPO }, stale?.id)).ok,
     '#263: reloading retires reservations');
   assert(!reserve().ok, '#263: a departing renderer cannot reserve another pane during reload');
-  assert(record.killed.includes(1), '#263: reloading cleans up a live process');
+  // #331: a reload keeps the main-process PTYs alive. Nothing is killed and no notice is queued.
+  assert(finishTreeKill === undefined && record.killed.length === 0 && record.treeKills.length === 0,
+    'a reload starts no kill for a live process');
   {
-    // The departing page cannot show the stop, so the next page load is told how many stopped.
     const logsBeforeLoad = record.mainErrors.length;
     record.windowEvents.get('did-finish-load')();
-    record.windowEvents.get('did-finish-load')();
     const notices = record.mainErrors.slice(logsBeforeLoad).filter((l) => !l.startsWith('[TIMING'));
-    assert(notices.length === 1
-      && /^\[pty\] Reloading the window stopped [1-9]\d* running terminal process\(es\); 0 Claude session\(s\) can be resumed/.test(notices[0]),
-    'a reload leaves one notice, on the next page load, counting the terminals it stopped');
+    assert(notices.length === 0, 'a reload leaves no stopped-terminal notice (got ' + JSON.stringify(notices) + ')');
   }
-  const eventsBeforeExit = record.ptyEvents.length;
-  shellData?.('old output');
-  shellExit?.();
-  assert(record.ptyEvents.length === eventsBeforeExit, '#263: a retired pane cannot send late output or exit');
+  const eventsBeforeOutput = record.ptyEvents.length;
+  shellData?.('late output');
+  assert(record.ptyEvents.length === eventsBeforeOutput + 1, 'a pane that outlives the reload still sends its output');
+  {
+    // The surviving pane is still main's: an explicit close kills its tree first, then the PTY, once.
+    const logsBeforeClose = record.mainErrors.length;
+    record.on.get('pty-kill')(goodEvent, shell.id);
+    assert(typeof finishTreeKill === 'function' && !record.killed.includes(1), 'closing the surviving pane starts its tree kill first');
+    finishTreeKill();
+    finishTreeKill();
+    assert(record.killed.filter((n) => n === 1).length === 1, 'the PTY is closed once, after the tree kill');
+    const eventsBeforeExit = record.ptyEvents.length;
+    shellExit?.();
+    assert(record.ptyEvents.length === eventsBeforeExit, '#263: a closed pane cannot send a late exit');
+    record.on.get('pty-kill')(goodEvent, shell.id);
+    record.on.get('pty-resize')(goodEvent, { id: shell.id, cols: 80, rows: 24 });
+    const closeLogs = record.mainErrors.slice(logsBeforeClose).filter((l) => !l.startsWith('[TIMING'));
+    assert(JSON.stringify(closeLogs) === JSON.stringify(['pty-kill refused: unknown-pane', 'pty-resize refused: unknown-live-pane']),
+      'a second close and a resize of the closed pane are refused visibly (got ' + JSON.stringify(closeLogs) + ')');
+  }
   record.windowEvents.get('did-navigate')({}, ENTRY_URL);
   const afterReload = await startShell();
   assert(afterReload.ok && typeof afterReload.id === 'string' && afterReload.id !== shell.id,
@@ -311,17 +343,16 @@ Module._load = function (request) {
   assert(record.writes.at(-1) === 'é\r' && record.resizes.at(-1)?.cols === 120,
     '#268: valid terminal input and geometry reach the current PTY');
   {
-    // A renderer crash retires every pane like a reload, and only a fresh page load re-arms pane IDs.
+    // A renderer crash, like a reload, leaves the PTYs alive; only a fresh page load re-arms pane IDs.
     const crashed = await startShell();
     const crashedSpawn = record.spawnArgs.length;
-    assert(crashed.ok, 'render-process-gone: a pane is running before the crash');
+    const waiting = await reserve();
+    assert(crashed.ok && waiting.ok, 'render-process-gone: a pane is running before the crash');
+    finishTreeKill = undefined;
     record.windowEvents.get('render-process-gone')({}, { reason: 'crashed' });
-    assert(record.killed.includes(crashedSpawn), 'render-process-gone: the crashed page\'s process is killed');
+    assert(finishTreeKill === undefined && !record.killed.includes(crashedSpawn), 'render-process-gone: the running process is not killed');
     assert(reserve().ok === false, 'render-process-gone: no pane can be reserved until a new page loads');
-    const logsBeforeLoad = record.mainErrors.length;
-    record.windowEvents.get('did-finish-load')();
-    assert(/^\[pty\] A window crash stopped 2 running terminal process\(es\)/.test(record.mainErrors.slice(logsBeforeLoad).filter((l) => !l.startsWith('[TIMING'))[0] || ''),
-      'render-process-gone: the next page load is told the crash stopped both running terminals (got ' + JSON.stringify(record.mainErrors.slice(logsBeforeLoad)) + ')');
+    assert(!(await ptyStart(goodEvent, { cwd: REPO }, waiting.id)).ok, 'render-process-gone: the crashed page\'s reservation is retired');
     record.windowEvents.get('did-navigate')({}, ENTRY_URL);
     const rearmed = reserve();
     assert(rearmed.ok === true, 'render-process-gone: the new page can reserve panes again');
@@ -727,16 +758,22 @@ Module._load = function (request) {
   section('S10 — the authority level picks a main-owned permission mode; Maximum never spawns a Claude pane');
   {
     const lastCmd = () => record.spawnArgs[record.spawnArgs.length - 1].args.join(' ');
+    const sessionSuffix = ' --session-id [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$';
     for (const [level, mode] of [['minimum', 'plan'], ['medium', 'acceptEdits'], ['high', 'auto']]) {
+      const toolArgs = " --allowedTools '[^']+'" + (level === 'minimum' ? " --disallowedTools 'Edit,Write,NotebookEdit'" : '');
       let before = record.ptySpawns;
       await startPane(goodEvent, { role: 'builder', cli: 'claude', cwd: REPO, authority: level });
       assert(record.ptySpawns === before + 1, `builder at ${level} spawns`);
       assert(lastCmd().indexOf('claude --agent builder --allowedTools ') !== -1 && lastCmd().indexOf('--permission-mode ' + mode) !== -1,
         `and launches with its explicit tool set and --permission-mode ${mode}`);
+      assert(new RegExp('claude --agent builder' + toolArgs + ' --permission-mode ' + mode + sessionSuffix).test(lastCmd()),
+        'builder mode ' + mode + ' precedes the final session ID');
       before = record.ptySpawns;
       await startPane(goodEvent, { role: null, cli: 'claude', cwd: REPO, authority: level });
       assert(record.ptySpawns === before + 1 && / claude --allowedTools '/.test(' ' + lastCmd()) && lastCmd().indexOf('--permission-mode ' + mode) !== -1,
         `a bare claude pane at ${level} launches with --permission-mode ${mode}`);
+      assert(new RegExp('claude' + toolArgs + ' --permission-mode ' + mode + sessionSuffix).test(lastCmd()),
+        'bare Claude mode ' + mode + ' precedes the final session ID');
     }
     {
       const before = record.ptySpawns;
@@ -745,7 +782,8 @@ Module._load = function (request) {
         initialPrompt: 'Review the change set in ./x.diff',
       });
       assert(record.ptySpawns === before + 1
-        && /claude --agent reviewer --allowedTools '[^']+' --disallowedTools 'Edit,Write,NotebookEdit' --permission-mode plan "Review the change set in \.\/x\.diff"/.test(lastCmd()),
+        && new RegExp(String.raw`claude --agent reviewer --allowedTools '[^']+' --disallowedTools 'Edit,Write,NotebookEdit' --permission-mode plan "Review the change set in \./x\.diff"`
+          + sessionSuffix).test(lastCmd()),
       'the tool lists and the mode sit before the reviewer\'s opening prompt, the mode last');
     }
     {
@@ -1209,6 +1247,34 @@ Module._load = function (request) {
       assert(r3.status === 2 && r3.stderr === REFUSAL,
         'mode disabled + no tool_name: continues to the unchanged path check (outside path refused)');
     }
+  }
+
+  section('S06 — shutdown includes a pane whose asynchronous tree kill is pending');
+  {
+    const started = await startPane(goodEvent, { cli: 'claude', cwd: REPO });
+    const pid = 1000 + record.ptySpawns;
+    assert(started.ok, 'the pending-close test pane started');
+    finishTreeKill = undefined;
+    record.on.get('pty-kill')(goodEvent, started.id);
+    assert(typeof finishTreeKill === 'function' && !record.ptyKills.includes(pid), 'pane close starts the tree kill first');
+    const finishFirst = finishTreeKill;
+    // A second pane is closed and its process exits before quit: its PID may already belong to
+    // another process (Windows reuses PIDs), so shutdown must not target it.
+    const exitedStarted = await startPane(goodEvent, { cli: 'claude', cwd: REPO });
+    const exitedPid = 1000 + record.ptySpawns;
+    assert(exitedStarted.ok, 'the exited-before-quit test pane started');
+    record.on.get('pty-kill')(goodEvent, exitedStarted.id);
+    const finishExited = finishTreeKill;
+    record.exitHandlers[record.exitHandlers.length - 1]({ exitCode: 0 });
+    for (const listener of record.appEvents.get('before-quit')) listener();
+    assert(record.treeKills.length === 1 && record.treeKills[0].includes(pid),
+      'shutdown includes the PID removed from the live pane map');
+    assert(!record.treeKills[0].includes(exitedPid), 'shutdown never targets the PID of a pane whose process already exited');
+    assert(record.ptyKills.filter((killed) => killed === pid).length === 1, 'shutdown closes the pending PTY');
+    assert(!record.ptyKills.includes(exitedPid), 'shutdown does not close the PTY of a pane that already exited');
+    finishFirst();
+    finishExited();
+    assert(record.ptyKills.filter((killed) => killed === pid).length === 1, 'a late async callback cannot kill the PTY twice');
   }
 
   process.env.USERPROFILE = envBefore.USERPROFILE;

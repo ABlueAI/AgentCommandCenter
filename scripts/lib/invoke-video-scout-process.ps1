@@ -28,6 +28,11 @@ function Invoke-VideoScoutProcess {
     $start.FileName = $Executable
     $start.WorkingDirectory = $WorkingDirectory
     $start.UseShellExecute = $false
+    # Every child gets its own stdin pipe, closed right after it starts (below), never the caller's.
+    # Inside the duration probe's background job the inherited stdin is the job's own pipe, which
+    # never closes: real yt-dlp.exe then printed nothing until the deadline (Blue's PC, 2026-12-02).
+    # No caller sends input: yt-dlp and the Gemini CLI take everything from their arguments.
+    $start.RedirectStandardInput = $true
     $start.RedirectStandardOutput = $true
     $start.StandardOutputEncoding = [System.Text.Encoding]::UTF8
     if ($DiscardStandardError) { $start.RedirectStandardError = $true }
@@ -48,6 +53,8 @@ function Invoke-VideoScoutProcess {
     try {
         $started = $process.Start()
         if (-not $started) { throw 'Video Scout could not start its child process.' }
+        # Nothing is ever written: closing the pipe gives the child end-of-file at once.
+        $process.StandardInput.Close()
         # Read stderr asynchronously so a full stderr pipe can never block the child.
         if ($DiscardStandardError) { $null = $process.StandardError.ReadToEndAsync() }
         if ($Deadline -eq [datetime]::MaxValue) {
