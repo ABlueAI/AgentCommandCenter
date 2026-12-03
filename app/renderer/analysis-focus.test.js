@@ -10,6 +10,7 @@ const {
   MAX_ANALYSIS_FOCUS_CHARS,
   normalizeAnalysisFocus,
   analysisFocusRejectionMessage,
+  analysisFocusCounterState,
 } = require('./analysis-focus');
 
 let passed = 0;
@@ -87,6 +88,38 @@ assert(normalizeAnalysisFocus(meta).value === meta, 'shell metacharacters preser
 // --- rejection messages are non-empty and never echo content -----------------------------------
 assert(typeof analysisFocusRejectionMessage('too-long') === 'string' && analysisFocusRejectionMessage('too-long').length > 0, 'too-long has a message');
 assert(analysisFocusRejectionMessage('unknown-reason') === 'Analysis focus is invalid.', 'unknown reason => generic message');
+
+// --- one limit everywhere: the enforced bound, the box's maxlength and the counter Blue sees -----
+// The enforced limit is MAX_ANALYSIS_FOCUS_CHARS (main re-checks it in video-scout-args.js, and
+// feed-gemini.ps1 again). The dialog's maxlength and its starting counter must state the same number.
+{
+  const fs = require('fs');
+  const path = require('path');
+  const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  const tag = (html.match(/<textarea\b[^>]*\bid="analysisFocusInput"[^>]*>/) || [''])[0];
+  const maxlength = (tag.match(/\bmaxlength="(\d+)"/) || [])[1];
+  assert(maxlength === String(MAX_ANALYSIS_FOCUS_CHARS), `the textarea's maxlength (${maxlength}) equals the enforced limit (${MAX_ANALYSIS_FOCUS_CHARS})`);
+  const staticCounter = (html.match(/id="analysisFocusCounter"[^>]*>([^<]*)</) || [])[1];
+  assert(staticCounter === analysisFocusCounterState('').text, `the counter in index.html ("${staticCounter}") is what the code shows for an empty box`);
+  assert(analysisFocusCounterState('').text === '0 / 2,000', 'an empty box reads "0 / 2,000"');
+  const ps = fs.readFileSync(path.join(__dirname, '..', '..', 'scripts', 'lib', 'get-analysis-focus.ps1'), 'utf8');
+  const psMax = (ps.match(/-Name\s+VideoScoutAnalysisFocusMaxChars\s+-Value\s+(\d+)/) || [])[1];
+  assert(psMax === String(MAX_ANALYSIS_FOCUS_CHARS), `get-analysis-focus.ps1's limit (${psMax}) equals the enforced limit`);
+}
+{
+  const s = analysisFocusCounterState('  abc' + LF + 'def  ');
+  assert(s.text === '7 / 2,000' && !s.over && !s.atLimit, 'the counter counts the normalized length');
+  const below = analysisFocusCounterState('a'.repeat(MAX_ANALYSIS_FOCUS_CHARS - 1));
+  assert(below.text === '1,999 / 2,000' && !below.atLimit && !below.over, 'one under the limit: plain count');
+  const full = analysisFocusCounterState('a'.repeat(MAX_ANALYSIS_FOCUS_CHARS));
+  assert(full.atLimit && !full.over && full.text.startsWith('2,000 / 2,000 (limit reached'), 'a full box says the limit is reached, so a cut paste is not silent');
+  assert(normalizeAnalysisFocus('a'.repeat(MAX_ANALYSIS_FOCUS_CHARS)).ok, 'a full box is still a valid value: everything the box can hold can be sent');
+  const padded = analysisFocusCounterState(' '.repeat(10) + 'a'.repeat(MAX_ANALYSIS_FOCUS_CHARS - 10));
+  assert(padded.atLimit && padded.text.startsWith('1,990 / 2,000 (limit reached'), 'a box filled partly with outer spaces still says it is full');
+  const over = analysisFocusCounterState('a'.repeat(MAX_ANALYSIS_FOCUS_CHARS + 1));
+  assert(over.over && over.text.startsWith('2,001 / 2,000'), 'a value past the limit (not reachable through the box) is marked over');
+  assert(analysisFocusCounterState(undefined).text === '0 / 2,000', 'a missing value reads as empty');
+}
 
 process.stdout.write(`\nanalysis-focus.test.js: ${passed} passed, ${failed} failed\n`);
 process.exit(failed === 0 ? 0 : 1);

@@ -73,8 +73,25 @@ function normalizeAnalysisFocus(value) {
   return { ok: true, provided: true, value: normalized, chars: normalized.length };
 }
 
+// The live counter under the field: "N / 2,000", N being the NORMALIZED length (what is validated and
+// sent). The textarea's maxlength equals MAX_ANALYSIS_FOCUS_CHARS, so the box itself stops typing and
+// cuts a longer paste at the limit; `atLimit` lets the counter say so instead of cutting silently.
+// `over` stays for a value that reaches this code some other way (the launch is then refused).
+function analysisFocusCounterState(rawValue) {
+  const raw = typeof rawValue === 'string' ? rawValue : '';
+  const res = normalizeAnalysisFocus(raw);
+  const len = (typeof res.chars === 'number') ? res.chars : raw.length;
+  const atLimit = raw.length >= MAX_ANALYSIS_FOCUS_CHARS;
+  const base = `${len.toLocaleString('en-US')} / ${MAX_ANALYSIS_FOCUS_CHARS.toLocaleString('en-US')}`;
+  return {
+    text: atLimit ? `${base} (limit reached: the box keeps no text past ${MAX_ANALYSIS_FOCUS_CHARS.toLocaleString('en-US')} characters)` : base,
+    over: len > MAX_ANALYSIS_FOCUS_CHARS,
+    atLimit,
+  };
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = { MAX_ANALYSIS_FOCUS_CHARS, normalizeAnalysisFocus, analysisFocusRejectionMessage };
+  module.exports = { MAX_ANALYSIS_FOCUS_CHARS, normalizeAnalysisFocus, analysisFocusRejectionMessage, analysisFocusCounterState };
 } else {
-  window.analysisFocus = { MAX_ANALYSIS_FOCUS_CHARS, normalizeAnalysisFocus, analysisFocusRejectionMessage };
+  window.analysisFocus = { MAX_ANALYSIS_FOCUS_CHARS, normalizeAnalysisFocus, analysisFocusRejectionMessage, analysisFocusCounterState };
 }
