@@ -34,7 +34,7 @@ if (-not (Test-Path $worktreePath)) { throw "No worktree found at: $worktreePath
 #  1. The worktree must belong to THIS repository: its common Git directory must be the repository's
 #     own. Otherwise an agent could repoint the worktree's `.git` file at a Git directory it wrote,
 #     whose config Git would then read (and run commands from) when Mako checks or removes it.
-#  2. Every Git call here runs with the file-system monitor hook off (`core.fsmonitor=false`), which
+#  2. Every Git call in the worktree runs with the file-system monitor hook off (`core.fsmonitor=false`), which
 #     `git status` would otherwise run; `-c` also reaches the status check `worktree remove` runs.
 $repoCommon = (& $GitExe -C $repoRoot rev-parse --path-format=absolute --git-common-dir)
 if ($LASTEXITCODE -ne 0 -or -not $repoCommon) { throw "Could not read the repository's Git directory, so nothing was removed." }

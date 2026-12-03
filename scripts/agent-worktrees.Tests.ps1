@@ -25,7 +25,7 @@ Describe 'PowerShell agent worktree commands' {
             $fixture.Calls.Add($command)
             # A real Git sets the exit code on every call; the scripts check it after each one (PR #323).
             $global:LASTEXITCODE = 0
-            switch -Wildcard ($command) {
+            switch -Wildcard -CaseSensitive ($command) {
                 'rev-parse|--show-toplevel' { return $fixture.Root }
                 'branch|--list|agent/sample-task' { $global:LASTEXITCODE = $fixture.BranchExit; return $fixture.Branch }
                 'worktree|list' { return 'fixture worktree listing' }
