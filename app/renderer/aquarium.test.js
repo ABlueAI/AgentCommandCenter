@@ -301,6 +301,13 @@ process.stdout.write('\nan unknown creature is not an idle one (Blue, step 55)\n
   eq(W('version-mismatch', 'version-mismatch'), 'Claude version not supported', 'version mismatch says so');
   eq(W('reconciliation-required', 'reconciliation-required'), 'Status needs attention', 'reconciliation required says so');
   eq(W(null, 'ready'), 'Status unknown', 'no reason while status is on -> "Status unknown"');
+  eq(W(null, 'dev-instance'), 'Status off', 'the dev copy: no reason -> "Status off"');
+  for (const st of ['version-mismatch', 'locked', 'other-installation', 'malformed', 'reconciliation-required']) {
+    eq(W(null, st), 'Status not working', `setup ${st}, no reason -> "Status not working" (as the tank's note says)`);
+    eq(W('not-enrolled', st), 'Status not working', `setup ${st}, a refused pane -> "Status not working", not "off"`);
+  }
+  eq(W(null, 'in-flight'), 'Status unknown', 'while setting up: "Status unknown"');
+  eq(W('not-enrolled', 'in-flight'), 'Status off', 'a pane refused before setup finished: "Status off" until status is on');
   eq(W(null, null), 'Status unknown', 'no reason and no setup state -> "Status unknown"');
   eq(W('made-up', 'ready'), 'Status unknown', 'an unrecognised reason -> "Status unknown"');
   eq(W('__proto__', 'ready'), 'Status unknown', 'a prototype key is not a reason');

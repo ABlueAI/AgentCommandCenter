@@ -77,6 +77,7 @@
     'not-enrolled': 'Opened before status was on; reopen the pane',
   });
   const STATUS_OFF_WORD = 'Status off';
+  const STATUS_BROKEN_WORD = 'Status not working';
   function knownKey(map, key) { return typeof key === 'string' && Object.prototype.hasOwnProperty.call(map, key); }
   /**
    * The crew row's word for a pane. A reason only explains `unknown`; setupState is the toolbar's
@@ -86,11 +87,15 @@
     const s = normalizeState(state);
     if (s !== 'unknown') return STATE_STYLE[s].word;
     const on = setupState === 'ready';
-    // A pane main refused to enroll needs reopening, but only once status is on; until then the
-    // honest word is that status is off.
-    if (reason === 'not-enrolled') return on ? UNKNOWN_WORD[reason] : STATUS_OFF_WORD;
+    // "Status off" only when it is off (or not known yet, for a refused pane); a broken setup says
+    // so instead, the same as the tank's note (statusNote).
+    const off = setupState === 'disabled' || setupState === 'dev-instance';
+    const broken = typeof setupState === 'string' && !on && !off && setupState !== 'in-flight';
+    // A pane main refused to enroll needs reopening, but only once status is on.
+    if (reason === 'not-enrolled') return on ? UNKNOWN_WORD[reason] : broken ? STATUS_BROKEN_WORD : STATUS_OFF_WORD;
     if (knownKey(UNKNOWN_WORD, reason)) return UNKNOWN_WORD[reason];
-    if (typeof setupState === 'string' && !on) return STATUS_OFF_WORD;
+    if (off) return STATUS_OFF_WORD;
+    if (broken) return STATUS_BROKEN_WORD;
     return STATE_STYLE.unknown.word;
   }
 

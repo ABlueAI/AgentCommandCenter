@@ -42,11 +42,24 @@ const WORST_CASE_STALE_MS = MAX_NONTERMINAL_STALE_MS + HEARTBEAT_MS;
 // unknown/stale.
 //
 // Needs you (Notification), turn ended (Stop) and idle (SessionStart) are WAIT states: Claude Code is
-// waiting for a person, and no hook fires while it waits. Silence there is expected, not a signal, so
-// ageing them only turned every waiting pane grey after two minutes, which is exactly when a person
-// looks. They stay true until the next event or until the PTY exits, which main reports itself
-// (`exited`, pane-status-controller.js notePaneExit). The cost, accepted: if Claude Code dies while
-// waiting and its PTY stays open, the pane keeps its last wait state until the PTY closes.
+// waiting for a person, and no hook keeps them fresh while it waits (the only later event may be one
+// idle `Notification` about a minute in, which moves the pane to needs you). Silence there is
+// expected, not a signal, so ageing them only turned every waiting pane grey after two minutes, which
+// is exactly when a person looks. They stay true until the next event or until the PTY exits, which main reports itself
+// (`exited`, pane-status-controller.js notePaneExit). Three costs, accepted:
+//   * Claude Code's idle `Notification` (about a minute after a turn ends with no input; docs/
+//     NEEDS-YOU-ALERTS.md) moves a finished pane from turn ended to needs you, and it now stays
+//     there until the next prompt instead of fading to unknown. It is not suppressed, for the
+//     reason that doc gives: hiding it would also hide a real prompt after a turn ends;
+//   * if Claude Code dies while waiting and its PTY stays open, the pane keeps its last wait state
+//     until the PTY closes;
+//   * after Blue approves a permission prompt (Notification -> attention), the pane stays "needs
+//     you" until the approved tool's turn moves on (the next PreToolUse, Stop or prompt), because
+//     PostToolUse stays a refresh of `working` only (classifyEvent below). Letting PostToolUse
+//     clear attention would let one finished tool hide another tool's open permission prompt when
+//     tools run in parallel; a red Blue has just answered is the lesser error.
+// Only WAIT_STATES hold. Any other non-terminal state ages like `working`, so a state added to the
+// protocol later is never silently held (pane-status-freshness.test.js classifies every state).
 const AGEING_STATES = Object.freeze(['working']);
 const WAIT_STATES = Object.freeze(['attention', 'turn ended', 'idle']);
 
@@ -111,8 +124,8 @@ function resolveDisplayState(input) {
     return { state, reason: null };
   }
 
-  // A wait state is a fact until the next event: it does not age (AGEING_STATES above).
-  if (AGEING_STATES.indexOf(state) === -1) {
+  // A wait state is a fact until the next event: it does not age (WAIT_STATES above).
+  if (WAIT_STATES.indexOf(state) !== -1) {
     return { state, reason: null };
   }
 

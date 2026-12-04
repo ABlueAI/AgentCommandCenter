@@ -1956,6 +1956,8 @@ if (paneStatusSetup) {
   // Ask once at startup so the control is honest before main pushes anything.
   Promise.resolve(paneStatusSetup.refresh()).then((shown) => {
     if (shown) aquariumNoteSetup(shown.state);
+    // An ok:false answer (or no bridge) resolves null: say so, as a rejection does below.
+    else appendLog('[pane-status] could not read setup state at startup; the control shows "off" until it can.\n');
   }).catch(() => {
     // A failed first read must be VISIBLE, not silent: the control stays at its "off" default and the
     // Logs tab says why. Fixed constant — no path, no settings content, no token.

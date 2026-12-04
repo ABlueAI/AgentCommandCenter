@@ -50,6 +50,36 @@ for (const [ev, st] of [['Notification', 'attention'], ['Stop', 'turn ended'], [
 }
 eq(freshness.AGEING_STATES, ['working'], 'working is the only state that ages');
 eq(freshness.WAIT_STATES, ['attention', 'turn ended', 'idle'], 'needs you, turn ended and idle are the wait states');
+// Every state an event can set is classified exactly once: it ages, it holds, or it is terminal. A
+// state added to the protocol fails here until someone decides which.
+{
+  const protocol = require('./pane-status-protocol');
+  const states = Array.from(new Set(Object.values(protocol.EVENT_STATE).filter((s) => typeof s === 'string')));
+  assert(states.length > 0, 'the protocol maps events to states');
+  for (const st of states) {
+    const homes = [freshness.AGEING_STATES.includes(st), freshness.WAIT_STATES.includes(st), protocol.TERMINAL_STATES.has(st)].filter(Boolean).length;
+    eq(homes, 1, `"${st}" ages, holds or is terminal: exactly one`);
+  }
+}
+// The hold reads WAIT_STATES: a non-terminal state outside it ages (fail-closed for new states).
+{
+  const protocol = require('./pane-status-protocol');
+  const saved = protocol.EVENT_STATE;
+  const fake = Object.freeze(Object.assign({}, saved, { SessionStart: 'brand-new-state' }));
+  protocol.EVENT_STATE = fake;
+  let aged = null;
+  try { aged = resolve({ lastEvent: 'SessionStart', now: 120001 }); } finally { protocol.EVENT_STATE = saved; }
+  assert(aged && aged.state === 'unknown' && aged.reason === R.STALE, 'a state that is not a listed wait state ages to stale');
+}
+
+// Claude Code's idle Notification after a turn (docs/NEEDS-YOU-ALERTS.md) is kept on purpose: it moves
+// a finished pane to needs you, which then holds like any wait state.
+assert(freshness.classifyEvent('Notification', 'turn ended').apply === 'state',
+  'a Notification after a turn ended is applied (it is not suppressed)');
+{
+  const r = resolve({ lastEvent: 'Notification', lastEventAt: 60000, now: 60000 + 3600000 });
+  assert(r.state === 'attention' && r.reason === null, 'and the pane then holds needs you an hour later');
+}
 
 // ---------------------------------------------------------------- terminal states never age out
 for (const [ev, st] of [['SessionEnd', 'exited'], ['StopFailure', 'failed']]) {
