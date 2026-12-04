@@ -70,6 +70,9 @@ const PRELUDE = `(() => {
     },
     log() { const n = document.getElementById('logView'); return n ? n.textContent : ''; },
     note() { const n = document.getElementById('makoTankNote'); return n ? { text: n.textContent, error: n.classList.contains('mk-aq-note-error') } : null; },
+    // The page's own nth pane id (terms keeps start order), so a step names a pane without splicing
+    // a value into the code it runs.
+    paneId(n) { return Array.from(terms.keys())[n]; },
   };
 })();`;
 
@@ -136,11 +139,12 @@ async function tankSteps() {
 
   // An enrolled pane that has heard nothing yet: main sends unknown/no-signal. It must not look idle.
   send('pane-status-view', { paneId: ids[0], state: 'unknown', reason: 'no-signal' });
-  await run(`window.__t.waitFor(() => window.__t.rows().some((r) => r.id === ${JSON.stringify(ids[0])} && /No signal yet/.test(r.text)))`);
+  out.unknownPaneId = await run(`window.__t.paneId(0)`);
+  await run(`window.__t.waitFor(() => window.__t.rows().some((r) => r.id === window.__t.paneId(0) && /No signal yet/.test(r.text)))`);
   await sleep(200);
-  out.unknownRow = await run(`window.__t.rows().find((r) => r.id === ${JSON.stringify(ids[0])})`);
-  out.unknownCreature = await run(`aquarium.creatures().find((c) => c.agentId === ${JSON.stringify(ids[0])})`);
-  out.unknownPixel = await run(`window.__t.pixel(${JSON.stringify(ids[0])})`);
+  out.unknownRow = await run(`window.__t.rows().find((r) => r.id === window.__t.paneId(0))`);
+  out.unknownCreature = await run(`aquarium.creatures().find((c) => c.agentId === window.__t.paneId(0))`);
+  out.unknownPixel = await run(`window.__t.pixel(window.__t.paneId(0))`);
 
   // Each state reaches the canvas within about 2 seconds of main reporting it.
   out.timing = {};
@@ -277,7 +281,8 @@ async function scenarioStatusOff() {
     out.note = await run(`window.__t.note()`);
     out.row = await run(`window.__t.rows()[0]`);
     out.creature = await run(`aquarium.creatures()[0]`);
-    out.pixel = await run(`window.__t.pixel(${JSON.stringify(id)})`);
+    out.paneId = await run(`window.__t.paneId(0)`);
+    out.pixel = await run(`window.__t.pixel(window.__t.paneId(0))`);
     out.idle = await run(`window.ccUiTokens.SHARED_TOKENS['status-idle']`);
     // Status is turned on: main pushes the new setup state.
     send('pane-status-setup-state', setupState('ready'));

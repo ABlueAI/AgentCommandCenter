@@ -75,6 +75,7 @@ assert(rows.every((r) => /Status unknown/.test(r.text)), 'before any signal each
 
 process.stdout.write('\nan unknown pane is not drawn as idle, and says why (Blue, step 55)\n');
 eq(S.noteStatusOn, { text: '', error: false }, 'with Claude status on, the tank shows no status note');
+eq(S.unknownPaneId, ids[0], 'set-up: the page\'s first pane is the one main reported');
 eq(S.unknownRow && S.unknownRow.state, 'unknown', 'the crew row carries data-state="unknown"');
 assert(S.unknownRow && /No signal yet/.test(S.unknownRow.text), `an unknown/no-signal row says "No signal yet" (got ${JSON.stringify(S.unknownRow && S.unknownRow.text)})`);
 eq(S.unknownCreature && S.unknownCreature.hollow, true, 'the unknown creature is drawn hollow');
@@ -133,6 +134,7 @@ assert(O.note && /Claude status is off/.test(O.note.text) && /Terminals toolbar/
 eq(O.note && O.note.error, true, 'the note stands out');
 assert(O.row && O.row.state === 'unknown' && /Status off/.test(O.row.text), `a pane main refused to enroll says "Status off" (got ${JSON.stringify(O.row)})`);
 eq(O.creature && O.creature.hollow, true, 'its creature is hollow');
+eq(O.paneId, O.row && O.row.id, 'set-up: the pixel is read from that pane\'s creature');
 assert(typeof O.pixel === 'string' && O.pixel !== O.idle, `and not idle grey on the canvas (got ${O.pixel})`);
 eq(O.noteClearedAfterOn, true, 'once status is turned on, the note clears');
 assert(O.rowAfterOn && /Opened before status was on; reopen the pane/.test(O.rowAfterOn.text), `and the pane opened before says to reopen it (got ${JSON.stringify(O.rowAfterOn && O.rowAfterOn.text)})`);
