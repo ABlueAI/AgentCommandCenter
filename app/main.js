@@ -1567,7 +1567,9 @@ ipcMain.handle('page-report-to-reviewer', async (e) => {
     if (err.code === 'ENOENT') {
       return { ok: false, error: 'page-report-missing', hint: 'The Page Reader has not written report.md yet.' };
     }
-    return { ok: false, error: 'page-report-read-failed', hint: 'Could not read the Page Reader report.' };
+    const reason = helperError(err);
+    reportIpcRefusal('page-report-to-reviewer read', reason);
+    return { ok: false, error: 'page-report-read-failed', hint: `Could not read the Page Reader report (${reason}).` };
   }
   const sandbox = await createOutputSandbox('page-report');
   if (!sandbox || !sandbox.ok) return { ok: false, error: 'page-report-sandbox-failed' };

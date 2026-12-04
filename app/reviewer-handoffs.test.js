@@ -5,10 +5,25 @@ const { execFile, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { test } = require('node:test');
+const { after, test: runTest } = require('node:test');
 const { promisify } = require('node:util');
 const vm = require('node:vm');
 const pageReaderMod = require('./page-reader');
+
+let passed = 0;
+let failed = 0;
+function test(name, run) {
+  runTest(name, async (context) => {
+    try {
+      await run(context);
+      passed++;
+    } catch (error) {
+      failed++;
+      throw error;
+    }
+  });
+}
+after(() => process.stdout.write(`reviewer-handoffs: ${passed} passed, ${failed} failed\n`));
 
 const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
 const exec = promisify(execFile);
@@ -85,8 +100,11 @@ test('page report handoff distinguishes absent files from permission and I/O err
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'page-report-handoff-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   let failure;
+  const refusals = [];
   const sendReport = loadHandler('ipcMain.handle', 'page-report-to-reviewer', {
     pageReaderGate: { assess: () => ({ ok: true }) },
+    helperError: (error) => String(error.code),
+    reportIpcRefusal: (channel, reason) => refusals.push(`${channel} refused: ${reason}`),
     lastPageReaderDir: dir,
     pageReaderMod,
     fs: {
@@ -102,6 +120,7 @@ test('page report handoff distinguishes absent files from permission and I/O err
   const missing = await sendReport({});
   assert.equal(missing.ok, false);
   assert.equal(missing.error, 'page-report-missing');
+  assert.equal(refusals.length, 0, 'an absent report is not logged as a refusal');
   assert.match(missing.hint, /not written/);
 
   fs.writeFileSync(path.join(dir, pageReaderMod.REPORT_FILE), 'Report body');
@@ -110,6 +129,8 @@ test('page report handoff distinguishes absent files from permission and I/O err
     assert.equal(unreadable.ok, false);
     assert.equal(unreadable.error, 'page-report-read-failed');
     assert.match(unreadable.hint, /could not read/i);
+    assert.match(unreadable.hint, new RegExp(`\\(${failure}\\)`), 'the hint names the error code');
+    assert.equal(refusals.at(-1), `page-report-to-reviewer read refused: ${failure}`, 'the read failure is logged with its code');
     assert.doesNotMatch(JSON.stringify(unreadable), /Internal filesystem detail|not written/i);
   }
 });
