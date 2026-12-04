@@ -95,6 +95,16 @@ function makeController(overrides) {
     assert(result.ok && result.setupState === 'disabled' &&
       rig.c.enrollPane('pty1').reason === 'not-ready',
     'an ordinary startup stays disabled and cannot enroll a pane');
+    // A refused pane gets one view saying why, so it never looks idle (BLUE-CHECKLIST.md step 55).
+    rig.views.length = 0;
+    const refused = rig.c.enrollPane('pty7');
+    eq(JSON.stringify(refused), JSON.stringify({ ok: false, reason: 'not-ready' }), 'the refusal itself is returned unchanged');
+    eq(JSON.stringify(rig.views), JSON.stringify([{ paneId: 'pty7', state: 'unknown', reason: freshness.UNKNOWN_REASON.NOT_ENROLLED }]),
+      'a refused pane gets one view: unknown, not-enrolled');
+    rig.views.length = 0;
+    rig.c.enrollPane('');
+    rig.c.enrollPane(null);
+    eq(rig.views.length, 0, 'a refusal for a malformed pane id publishes nothing');
     rig.c.shutdown();
   }
 

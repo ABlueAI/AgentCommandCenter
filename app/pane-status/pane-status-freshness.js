@@ -11,12 +11,13 @@
 // THE THREE WAYS A PANE BECOMES `unknown`, and why they are separate reasons rather than one:
 //   * version-mismatch — we do not trust the event vocabulary at all. Nothing we heard is meaningful.
 //   * no-signal        — enrolled, but nothing has ever arrived. Silence is not idleness.
-//   * stale            — we heard something, and it aged out. The last fact was true once.
+//   * stale            — we heard `working`, and it aged out. The last fact was true once.
 // Collapsing these into a bare `unknown` would throw away exactly the information a person needs to
 // decide whether to re-run setup, wait, or go look at the pane.
 
-// A non-terminal state older than this stops being believable. Chosen well above a normal turn gap so
-// an idle agent does not flicker, and well below "we forgot about this pane".
+// A `working` state older than this stops being believable. Chosen well above a normal turn gap, and
+// well below "we forgot about this pane". Only `working` ages (AGEING_STATES below): the wait states
+// hold until the next event.
 //
 // TUNABLE (?) — and coupled. This number is only defensible BECAUSE PreToolUse/PostToolUse refresh
 // freshness during long tool work. Remove tool-event freshness and 120s becomes wrong, not merely
@@ -33,6 +34,22 @@ const HEARTBEAT_MS = 5000;
 // 120000 + 5000 = 125000 ms. Documented so nobody "fixes" the 5s tick without re-deciding the 120s.
 const WORST_CASE_STALE_MS = MAX_NONTERMINAL_STALE_MS + HEARTBEAT_MS;
 
+// WHICH STATES AGE (Blue's step 55 on H1, 2026-12-03: "tasks do mot change the colors at all.
+// constant grey."; this policy since 2026-12-04).
+//
+// `working` is the only state a hook keeps refreshing (PreToolUse, PostToolUse), so silence while
+// working is a signal: the turn may have crashed. After MAX_NONTERMINAL_STALE_MS it becomes
+// unknown/stale.
+//
+// Needs you (Notification), turn ended (Stop) and idle (SessionStart) are WAIT states: Claude Code is
+// waiting for a person, and no hook fires while it waits. Silence there is expected, not a signal, so
+// ageing them only turned every waiting pane grey after two minutes, which is exactly when a person
+// looks. They stay true until the next event or until the PTY exits, which main reports itself
+// (`exited`, pane-status-controller.js notePaneExit). The cost, accepted: if Claude Code dies while
+// waiting and its PTY stays open, the pane keeps its last wait state until the PTY closes.
+const AGEING_STATES = Object.freeze(['working']);
+const WAIT_STATES = Object.freeze(['attention', 'turn ended', 'idle']);
+
 const UNKNOWN_REASON = Object.freeze({
   VERSION_MISMATCH: 'version-mismatch',
   NO_SIGNAL: 'no-signal',
@@ -40,6 +57,9 @@ const UNKNOWN_REASON = Object.freeze({
   HOOK_REMOVED: 'hook-removed',
   RECONCILIATION_REQUIRED: 'reconciliation-required',
   NOT_INSTALLED: 'not-installed',
+  // Main refused to enroll the pane when its PTY started (status was off, or not ready yet), so the
+  // pane carries no status environment and will never report. Reopening it is the fix.
+  NOT_ENROLLED: 'not-enrolled',
 });
 
 const protocol = require('./pane-status-protocol');
@@ -91,6 +111,11 @@ function resolveDisplayState(input) {
     return { state, reason: null };
   }
 
+  // A wait state is a fact until the next event: it does not age (AGEING_STATES above).
+  if (AGEING_STATES.indexOf(state) === -1) {
+    return { state, reason: null };
+  }
+
   // Freshness is the later of the state event and any refresh-only event that followed it.
   const freshAt = typeof i.lastRefreshAt === 'number' && i.lastRefreshAt > i.lastEventAt
     ? i.lastRefreshAt
@@ -131,7 +156,7 @@ function classifyEvent(eventName, resolvedState) {
 
 // DEPENDENCY, RECORDED DELIBERATELY.
 //
-// MAX_NONTERMINAL_STALE_MS = 120000 is only honest because PreToolUse sets `working` and PostToolUse
+// MAX_NONTERMINAL_STALE_MS = 120000 now applies to `working` only, and is only honest because PreToolUse sets `working` and PostToolUse
 // refreshes it, so a long tool call keeps the pane alive. If tool-event freshness is ever removed, this
 // constant REQUIRES A FRESH DECISION — it does not merely become conservative.
 //
@@ -143,6 +168,8 @@ const api = {
   MAX_NONTERMINAL_STALE_MS,
   HEARTBEAT_MS,
   WORST_CASE_STALE_MS,
+  AGEING_STATES,
+  WAIT_STATES,
   UNKNOWN_REASON,
   resolveDisplayState,
   classifyEvent,

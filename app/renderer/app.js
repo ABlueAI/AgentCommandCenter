@@ -1688,10 +1688,11 @@ function startShell(settings) {
 // ---- S20: the aquarium tab (aquarium.js, on aquarium-engine.js) -----------------------------------
 // One creature per live pane, in its pane-status colour; a click on a creature or its crew row opens
 // that pane in the control room. The aquarium reads each pane's id, title, repo, role and
-// pane-status state, and never writes to a pane. The tank draws only while the aquarium tab shows
-// and the window is visible.
+// pane-status state (with its reason when unknown), and never writes to a pane. The tank draws only
+// while the aquarium tab shows and the window is visible.
 let aquarium = null;
-const aquariumStatus = new Map(); // paneId -> pane-status state word
+const aquariumStatus = new Map(); // paneId -> { state, reason } from main's pane-status view
+let aquariumSetupState = null; // the Claude status toolbar's setup state word, once known
 function aquariumRepoLabel() {
   const sel = $('#repoSelect');
   const o = sel && sel.selectedOptions && sel.selectedOptions[0];
@@ -1701,7 +1702,8 @@ function aquariumPanes() {
   const out = [];
   for (const [id, t] of terms) {
     const a = t.aquarium || {};
-    out.push({ id, title: a.label || id, repo: a.repo || '', role: t.role || '', status: aquariumStatus.get(id) || 'unknown' });
+    const s = aquariumStatus.get(id);
+    out.push({ id, title: a.label || id, repo: a.repo || '', role: t.role || '', status: s ? s.state : 'unknown', reason: s ? s.reason : null });
   }
   return out;
 }
@@ -1728,8 +1730,21 @@ function aquariumRefresh() {
 }
 function aquariumNoteStatus(view) {
   if (!aquarium || !view || typeof view.paneId !== 'string' || !view.paneId) return;
-  aquariumStatus.set(view.paneId, typeof view.state === 'string' ? view.state : 'unknown');
+  // The reason says why a pane is unknown (status off, no signal yet, opened before status was on);
+  // aquarium.js keeps only the reasons it has words for.
+  aquariumStatus.set(view.paneId, {
+    state: typeof view.state === 'string' ? view.state : 'unknown',
+    reason: typeof view.reason === 'string' ? view.reason : null,
+  });
   aquariumRefresh();
+}
+// Whether Claude status is on: the toolbar's setup state word, from main's pane-status-setup-state
+// and the startup read. With status off the tank says so and where to turn it on.
+function aquariumNoteSetup(state) {
+  aquariumSetupState = typeof state === 'string' ? state : null;
+  if (!aquarium) return;
+  try { aquarium.setStatusSetup(aquariumSetupState); }
+  catch (e) { appendLog(`[aquarium] REFUSED: the tank could not show the Claude status setting (${aquariumKind(e, 'setup-failed')})\n`); }
 }
 // Bring a pane into view in the control room: switch it to its Terminals view, un-maximize another
 // pane or bring a docked pane's tab forward, then focus it. Throws a refusal with a kind if the pane can't be shown.
@@ -1790,6 +1805,7 @@ function startAquarium() {
   }
   const frameNote = host.querySelector('.mk-frame-note');
   if (frameNote) frameNote.remove();
+  aquariumNoteSetup(aquariumSetupState);
   // A failure here is logged, never thrown into boot() or an event listener.
   aquariumSync = () => {
     if (!aquarium) return;
@@ -1933,9 +1949,14 @@ if (paneStatusBadge) {
   });
 }
 if (paneStatusSetup) {
-  window.ccPaneStatus.onSetupState((setup) => { paneStatusSetup.render(setup); });
+  window.ccPaneStatus.onSetupState((setup) => {
+    const shown = paneStatusSetup.render(setup);
+    aquariumNoteSetup(shown && shown.state);
+  });
   // Ask once at startup so the control is honest before main pushes anything.
-  Promise.resolve(paneStatusSetup.refresh()).catch(() => {
+  Promise.resolve(paneStatusSetup.refresh()).then((shown) => {
+    if (shown) aquariumNoteSetup(shown.state);
+  }).catch(() => {
     // A failed first read must be VISIBLE, not silent: the control stays at its "off" default and the
     // Logs tab says why. Fixed constant — no path, no settings content, no token.
     appendLog('[pane-status] could not read setup state at startup; the control shows "off" until it can.\n');

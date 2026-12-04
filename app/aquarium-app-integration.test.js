@@ -10,7 +10,10 @@
 // Terminals view and un-maximizing another pane); the agentId is
 // stored on each creature and its crew row; a closed pane's creature goes; the tank draws nothing
 // while its tab is hidden and catches up when it shows; under reduced motion the fish hold still but
-// keep their colours; nothing is written to a pane; and nothing is fetched from the network.
+// keep their colours; an unknown pane is drawn hollow, not idle grey, and its crew row says why; with
+// Claude status off the tank says so and where to turn it on, and a pane main refused to enroll says
+// to reopen it once status is on; nothing is written to a pane; and nothing is fetched from the
+// network.
 //
 // Blue's look at it with real panes on H1 is BLUE-CHECKLIST.md step 55.
 
@@ -47,6 +50,7 @@ if (!report) {
 assert(report.ok === true, `every scenario ran (fatal: ${JSON.stringify(report.fatal)})`);
 const S = (report.scenarios || {}).tank || {};
 const R = (report.scenarios || {}).reducedMotion || {};
+const O = (report.scenarios || {}).statusOff || {};
 const ids = S.paneIds || [];
 
 process.stdout.write('\nthe tank and the crew list\n');
@@ -68,6 +72,13 @@ eq((S.creatures || []).map((c) => c.agentId).sort(), ids.slice().sort(), 'each c
 const species = Object.fromEntries((S.stored || []).filter(Boolean).map((c) => [c.agentId, c.species]));
 eq([species[ids[0]], species[ids[1]], species[ids[2]]], ['builder', 'reviewer', 'scout'], 'a shell pane is a builder, a reviewer pane a reviewer, a codebase scout a scout');
 assert(rows.every((r) => /Status unknown/.test(r.text)), 'before any signal each row says its state is unknown, in words');
+
+process.stdout.write('\nan unknown pane is not drawn as idle, and says why (Blue, step 55)\n');
+eq(S.noteStatusOn, { text: '', error: false }, 'with Claude status on, the tank shows no status note');
+eq(S.unknownRow && S.unknownRow.state, 'unknown', 'the crew row carries data-state="unknown"');
+assert(S.unknownRow && /No signal yet/.test(S.unknownRow.text), `an unknown/no-signal row says "No signal yet" (got ${JSON.stringify(S.unknownRow && S.unknownRow.text)})`);
+eq(S.unknownCreature && S.unknownCreature.hollow, true, 'the unknown creature is drawn hollow');
+assert(typeof S.unknownPixel === 'string' && S.unknownPixel !== (S.tokens || {}).idle, `its body on the canvas is not idle grey (got ${S.unknownPixel}, idle ${(S.tokens || {}).idle})`);
 
 process.stdout.write('\nthe right colour within about 2 seconds (read from the canvas)\n');
 const T = S.timing || {};
@@ -114,6 +125,18 @@ eq(S.storedAfterClose, null, 'and its creature is gone');
 eq(S.killed, [ids[0]], 'closing went through the pane\'s one close path (one pty-kill)');
 eq(S.writes, [], 'the aquarium wrote nothing to any pane');
 eq((S.log || []).filter((l) => /REFUSED/.test(l)), [], 'no aquarium refusals in the log');
+
+process.stdout.write('\nClaude status off: the tank says so, and where to turn it on\n');
+eq(O.toolbar, true, 'set-up: the toolbar shows "Claude status: off"');
+assert(O.noteEmptyTank && /Claude status is off/.test(O.noteEmptyTank.text), `with no panes and status off, the tank says status is off (got ${JSON.stringify(O.noteEmptyTank)})`);
+assert(O.note && /Claude status is off/.test(O.note.text) && /Terminals toolbar/.test(O.note.text), `the tank's note says status is off and where to turn it on (got ${JSON.stringify(O.note)})`);
+eq(O.note && O.note.error, true, 'the note stands out');
+assert(O.row && O.row.state === 'unknown' && /Status off/.test(O.row.text), `a pane main refused to enroll says "Status off" (got ${JSON.stringify(O.row)})`);
+eq(O.creature && O.creature.hollow, true, 'its creature is hollow');
+assert(typeof O.pixel === 'string' && O.pixel !== O.idle, `and not idle grey on the canvas (got ${O.pixel})`);
+eq(O.noteClearedAfterOn, true, 'once status is turned on, the note clears');
+assert(O.rowAfterOn && /Opened before status was on; reopen the pane/.test(O.rowAfterOn.text), `and the pane opened before says to reopen it (got ${JSON.stringify(O.rowAfterOn && O.rowAfterOn.text)})`);
+eq((O.log || []).filter((l) => /REFUSED/.test(l)), [], 'no aquarium refusals in the log');
 
 process.stdout.write('\nreduced motion\n');
 eq(R.matches, true, 'the page sees prefers-reduced-motion');

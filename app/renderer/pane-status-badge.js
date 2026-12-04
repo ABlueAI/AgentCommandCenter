@@ -41,6 +41,7 @@
     'hook-removed': 'Status reporting was removed for this installation.',
     'reconciliation-required': 'Pane status needs attention — see the Claude status control.',
     'not-installed': 'Pane status is not set up.',
+    'not-enrolled': 'This pane was opened while pane status was off, so it never reports. Reopen it once Claude status is on.',
   };
 
   const STATE_CLASS = {

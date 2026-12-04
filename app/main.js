@@ -881,7 +881,14 @@ app.whenReady().then(() => {
       tlog('[pane-status] dev instance: Claude Code hooks are left to the stable copy; panes show no status.');
       return;
     }
-    if (res && res.setupState && res.setupState !== 'ready' && res.setupState !== 'disabled') {
+    if (res && res.setupState === 'disabled') {
+      // Status off is the out-of-the-box state, so it is a notice, not an error, but it is never
+      // silent: without it a grey tank and "unknown" badges look like a fault (Blue's step 55 on H1).
+      // A fixed line: reconcile's detail (such as descriptor-missing) would read as an error here.
+      tlog(`[pane-status] Claude status is off: panes and the aquarium show "Status off". Turn it on with Set up beside "Claude status: off" in the control room's Terminals toolbar, then open fresh panes.`);
+      return;
+    }
+    if (res && res.setupState && res.setupState !== 'ready') {
       // A non-ready installed state is a VISIBLE outcome, not a silent one. The detail is a bounded
       // constant: no path, no environment value, no command output, no token.
       const msg = `[pane-status] setup state: ${res.setupState}${res.detail ? ` (${res.detail})` : ''} — panes show "unknown".`;

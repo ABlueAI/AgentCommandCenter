@@ -37,6 +37,8 @@ function makeElectronStub(userDataDir, record) {
     send(ch, payload) {
       if (ch === 'main-error') record.mainErrors.push(String(payload));
       if (ch === 'pty-data' || ch === 'pty-exit') record.ptyEvents.push({ ch, payload });
+      if (ch === 'pane-status-view') record.paneViews.push(payload);
+      if (ch === 'main-info') record.mainInfo.push(String(payload));
     },
     setWindowOpenHandler() {}, openDevTools() {},
     session: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} },
@@ -130,6 +132,8 @@ function removeFixtureLink(link) {
 
 const record = { handled: new Map(), on: new Map(), windowsCreated: 0, ptySpawns: 0, spawnArgs: [], exitHandlers: [], dataHandlers: [], killed: [], writes: [], resizes: [], ptyEvents: [], windowEvents: new Map(), mainErrors: [], webContents: null };
 record.appEvents = new Map();
+record.paneViews = [];
+record.mainInfo = [];
 record.ptyKills = [];
 record.treeKills = [];
 let finishTreeKill;
@@ -259,6 +263,19 @@ Module._load = function (request) {
   const shell = await startShell();
   assert(shell.ok && JSON.stringify(record.spawnArgs.at(-1).args) === JSON.stringify(['-NoLogo', '-NoProfile']),
     '#262: PowerShell receives only the fixed default start-up options');
+
+  section('pane status off: said at startup, and a refused pane says why (BLUE-CHECKLIST.md step 55)');
+  {
+    // This fixture never set up the hooks, so pane status starts in its `disabled` state.
+    const statusOff = [...record.mainInfo, ...record.mainErrors].filter((l) => /\[pane-status\] Claude status is off/.test(l));
+    assert(statusOff.length === 1 && /Terminals toolbar/.test(statusOff[0]) && /open fresh panes/.test(statusOff[0]),
+      'startup with status off logs one line saying so and where to turn it on (got ' + JSON.stringify(statusOff) + ')');
+    assert(record.mainInfo.some((l) => /Claude status is off/.test(l)),
+      'it is a notice in the Logs tab, not an error');
+    const refused = record.paneViews.filter((v) => v && v.paneId === shell.id);
+    assert(JSON.stringify(refused) === JSON.stringify([{ paneId: shell.id, state: 'unknown', reason: 'not-enrolled' }]),
+      'a pane started while status is off gets one view: unknown, not-enrolled (got ' + JSON.stringify(refused) + ')');
+  }
   const foreign = await startShell({ cwd: HOME });
   assert(!foreign.ok && foreign.error === 'cwd-not-authorized', '#262: an existing but unauthorized directory is refused');
   assert(typeof shell.id === 'string' && shell.id !== (await startShell()).id,

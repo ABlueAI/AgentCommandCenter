@@ -10,7 +10,8 @@
 // reviewer and scout are the brief's default species (question 11).
 //
 // What this module may know about a pane: its id, its title, its repo label, its role word and its
-// pane-status state word (S06/S07's advisory hook view). It never writes to a pane. Every visible
+// pane-status state word and, for an unknown state, its reason word (S06/S07's advisory hook view),
+// and the toolbar's setup state word (is Claude status on). It never writes to a pane. Every visible
 // value reaches the DOM as text (createElement and textContent), never as HTML.
 //
 // Motion rules (brief 3.6): the tank draws only while its tab is showing and the window is visible
@@ -47,6 +48,10 @@
   // The pane-status words (pane-status-badge.js) onto the brief's status tokens (3.1, 3.2): red needs
   // you, blue working, green turn ended, grey idle or gone. "failed" is red too: it needs Blue. The
   // word always goes with the colour.
+  //
+  // Unknown is NOT idle (Blue's step 55 on H1, 2026-12-03: "constant grey."): a pane whose status
+  // Mako can't see is drawn hollow, an outline with a "?" over it, and its crew word says why
+  // (creatureWord below), so "status is off" never looks like "idle".
   const STATE_STYLE = Object.freeze({
     attention: Object.freeze({ token: 'status-needs', word: 'Needs you', rank: 0 }),
     failed: Object.freeze({ token: 'status-needs', word: 'Failed', rank: 1 }),
@@ -54,12 +59,52 @@
     'turn ended': Object.freeze({ token: 'status-ended', word: 'Turn ended', rank: 3 }),
     idle: Object.freeze({ token: 'status-idle', word: 'Idle', rank: 4 }),
     exited: Object.freeze({ token: 'status-idle', word: 'Exited', rank: 5 }),
-    unknown: Object.freeze({ token: 'status-idle', word: 'Status unknown', rank: 6 }),
+    unknown: Object.freeze({ token: 'status-idle', word: 'Status unknown', rank: 6, hollow: true }),
   });
   function normalizeState(state) {
     return typeof state === 'string' && Object.prototype.hasOwnProperty.call(STATE_STYLE, state) ? state : 'unknown';
   }
   function stateStyle(state) { return STATE_STYLE[normalizeState(state)]; }
+
+  // Why a pane is unknown (pane-status-freshness.js UNKNOWN_REASON), in the crew row's words.
+  const UNKNOWN_WORD = Object.freeze({
+    'not-installed': 'Status off',
+    'hook-removed': 'Status off',
+    'no-signal': 'No signal yet',
+    stale: 'No signal for 2 min',
+    'version-mismatch': 'Claude version not supported',
+    'reconciliation-required': 'Status needs attention',
+    'not-enrolled': 'Opened before status was on; reopen the pane',
+  });
+  const STATUS_OFF_WORD = 'Status off';
+  function knownKey(map, key) { return typeof key === 'string' && Object.prototype.hasOwnProperty.call(map, key); }
+  /**
+   * The crew row's word for a pane. A reason only explains `unknown`; setupState is the toolbar's
+   * setup state word ('ready' when Claude status is on), or null while it is not known yet.
+   */
+  function creatureWord(state, reason, setupState) {
+    const s = normalizeState(state);
+    if (s !== 'unknown') return STATE_STYLE[s].word;
+    const on = setupState === 'ready';
+    // A pane main refused to enroll needs reopening, but only once status is on; until then the
+    // honest word is that status is off.
+    if (reason === 'not-enrolled') return on ? UNKNOWN_WORD[reason] : STATUS_OFF_WORD;
+    if (knownKey(UNKNOWN_WORD, reason)) return UNKNOWN_WORD[reason];
+    if (typeof setupState === 'string' && !on) return STATUS_OFF_WORD;
+    return STATE_STYLE.unknown.word;
+  }
+
+  // The tank's note for the toolbar's setup state: empty when status is on (or not known yet, or
+  // being set up), otherwise what is wrong and where to fix it. The state word is never echoed.
+  const WHERE = 'the control room\'s Terminals toolbar';
+  function statusNote(setupState) {
+    if (typeof setupState !== 'string' || setupState === 'ready' || setupState === 'in-flight') return '';
+    if (setupState === 'disabled') {
+      return `Claude status is off, so the creatures can't show what each pane is doing. Turn it on with Set up beside "Claude status: off" in ${WHERE}, then open fresh panes.`;
+    }
+    if (setupState === 'dev-instance') return 'This is the dev copy of Mako: it shows no Claude status. The stable copy does.';
+    return `Claude status isn't working, so the creatures can't show what each pane is doing. See "Claude status" in ${WHERE}.`;
+  }
 
   // ---- colours -----------------------------------------------------------------------------------
   function parseHex(hex) {
@@ -146,20 +191,48 @@
     '___________',
   ]);
 
-  /** A fish as SpriteData (rows of colour strings, '' transparent) in the given body colour. */
+  // The "?" bubble over a hollow (unknown) fish: the permission bubble's frame with a question mark
+  // in place of its dots, so it can't be mistaken for needs-you.
+  const QUESTION_ROWS = Object.freeze([
+    'BBBBBBBBBBB',
+    'BFFFFFFFFFB',
+    'BFFFAAAFFFB',
+    'BFFAFFFAFFB',
+    'BFFFFFFAFFB',
+    'BFFFFFAFFFB',
+    'BFFFFAFFFFB',
+    'BFFFFFFFFFB',
+    'BFFFFAFFFFB',
+    'BBBBBBBBBBB',
+    '____BBB____',
+    '_____B_____',
+    '___________',
+  ]);
+
+  /**
+   * A fish as SpriteData (rows of colour strings, '' transparent) in the given body colour. A hollow
+   * fish (an unknown pane) is only its outline and fins in that colour, with open water for a body.
+   */
   function fishSprite(species, bodyColour, opts) {
     const fish = FISH[species] || FISH.builder;
     const shut = !!(opts && opts.eyesShut);
     const flip = !!(opts && opts.facingRight);
+    const hollow = !!(opts && opts.hollow);
     const shade = mix(bodyColour, '#000000', 0.3);
     const fin = mix(bodyColour, '#ffffff', 0.35);
-    const map = { '.': '', O: OUTLINE, B: bodyColour, D: shade, F: fin, E: shut ? shade : EYE, P: shut ? shade : PUPIL };
+    const map = hollow
+      ? { '.': '', O: bodyColour, B: '', D: '', F: bodyColour, E: shut ? bodyColour : EYE, P: shut ? bodyColour : PUPIL }
+      : { '.': '', O: OUTLINE, B: bodyColour, D: shade, F: fin, E: shut ? shade : EYE, P: shut ? shade : PUPIL };
     const out = fish.rows.map((row) => Array.from(row, (ch) => map[ch]));
     return flip ? out.map((r) => r.slice().reverse()) : out;
   }
   function bubbleSprite(needsColour) {
     const map = { _: '', B: '#555566', F: '#EEEEFF', A: needsColour };
     return BUBBLE_ROWS.map((row) => Array.from(row, (ch) => map[ch]));
+  }
+  function questionSprite(markColour) {
+    const map = { _: '', B: '#555566', F: '#EEEEFF', A: markColour };
+    return QUESTION_ROWS.map((row) => Array.from(row, (ch) => map[ch]));
   }
   function fishSize(species) { const f = FISH[species] || FISH.builder; return { w: f.rows[0].length, h: f.rows.length }; }
 
@@ -244,16 +317,22 @@
     let t = 0;
     let overCap = 0; // live panes past MAX_CREATURES, shown in the note
     let cappedLogged = false;
+    let setupState = null; // the toolbar's setup state word; null until app.js hands one over
     const spriteCache = new Map();
 
     function sprite(c, shut) {
-      const key = `${c.species}|${c.colour}|${shut ? 1 : 0}|${c.facingRight ? 1 : 0}`;
+      const hollow = stateStyle(c.state).hollow === true;
+      const key = `${c.species}|${c.colour}|${shut ? 1 : 0}|${c.facingRight ? 1 : 0}|${hollow ? 1 : 0}`;
       let s = spriteCache.get(key);
-      if (!s) { s = fishSprite(c.species, c.colour, { eyesShut: shut, facingRight: c.facingRight }); spriteCache.set(key, s); }
+      if (!s) { s = fishSprite(c.species, c.colour, { eyesShut: shut, facingRight: c.facingRight, hollow }); spriteCache.set(key, s); }
       return s;
     }
     let bubble = null;
     function bubbleSpriteOnce() { if (!bubble) bubble = bubbleSprite(colourOf('status-needs')); return bubble; }
+    let question = null;
+    function questionSpriteOnce() { if (!question) question = questionSprite(colourOf(STATE_STYLE.unknown.token)); return question; }
+    // A reason is kept only for an unknown state, and only if it is one this module has words for.
+    function reasonFor(state, reason) { return state === 'unknown' && knownKey(UNKNOWN_WORD, reason) ? reason : null; }
 
     function setNote(message, isError) {
       note.textContent = message || '';
@@ -298,12 +377,14 @@
         seen.add(p.id);
         const state = normalizeState(p.status);
         const style = stateStyle(state);
+        const reason = reasonFor(state, p.reason);
+        const word = creatureWord(state, reason, setupState);
         const species = speciesForRole(p.role);
         let c = creatures.get(p.id);
         if (!c) {
           const { w } = fishSize(species);
           c = {
-            agentId: p.id, species, state, word: style.word, colour: colourOf(style.token),
+            agentId: p.id, species, state, reason, word, colour: colourOf(style.token),
             title: text(p.title, 80) || p.id, repo: text(p.repo, 60),
             x: Math.round(rand() * Math.max(1, tank.w - w - 2)) + 1, y: 0, ty: 0,
             dir: rand() < 0.5 ? -1 : 1, facingRight: false, phase: rand() * Math.PI * 2,
@@ -315,10 +396,10 @@
           placeIn(c, true);
         } else {
           if (c.state !== state) {
-            changes.push(`${speciesLabel(species)} ${c.title}: ${style.word}`);
+            changes.push(`${speciesLabel(species)} ${c.title}: ${word}`);
             c.since = Date.now();
           }
-          c.state = state; c.word = style.word; c.colour = colourOf(style.token); c.species = species;
+          c.state = state; c.reason = reason; c.word = word; c.colour = colourOf(style.token); c.species = species;
           c.title = text(p.title, 80) || p.id; c.repo = text(p.repo, 60);
         }
       }
@@ -349,7 +430,13 @@
       crewEmpty.hidden = list.length > 0;
       for (const c of list) {
         const dot = h(doc, 'span', { className: 'mk-aq-dot', attrs: { 'aria-hidden': 'true' } });
-        dot.style.background = c.colour;
+        if (stateStyle(c.state).hollow) {
+          // A hollow ring, like its hollow fish: no status is not the same as idle grey.
+          dot.style.background = 'transparent';
+          dot.style.boxShadow = `inset 0 0 0 2px ${c.colour}`;
+        } else {
+          dot.style.background = c.colour;
+        }
         const btn = h(doc, 'button', {
           className: 'mk-aq-row',
           attrs: { type: 'button', 'data-agent-id': c.agentId, 'data-state': c.state, 'data-species': c.species, title: `Open ${c.title} in the control room` },
@@ -370,7 +457,9 @@
       canvas.setAttribute('aria-label', n === 0 ? 'The tank is empty: no live panes.'
         : `The tank: ${n} creature${n === 1 ? '' : 's'}, one per live pane${needs ? `; ${needs} need${needs === 1 ? 's' : ''} you` : ''}. The crew list below names each one.`);
       if (!broken) {
+        const off = statusNote(setupState);
         if (overCap) setNote(`${overCap} more pane${overCap === 1 ? '' : 's'} than the tank holds (${MAX_CREATURES}) have no creature; they are in the control room.`, true);
+        else if (off) setNote(off, true);
         else setNote(n === 0 ? 'No live panes.' : '', false);
       }
     }
@@ -428,10 +517,10 @@
         const py = (Math.round(c.y) + bob(c)) * z;
         if (hoverId === c.agentId) ctx.drawImage(engine.getCachedSprite(doc, engine.getOutlineSprite(s, focusColour), z), px - z, py - z);
         ctx.drawImage(engine.getCachedSprite(doc, s, z), px, py);
-        if (c.state === 'attention') {
-          const b = bubbleSpriteOnce();
+        const mark = c.state === 'attention' ? bubbleSpriteOnce() : stateStyle(c.state).hollow ? questionSpriteOnce() : null;
+        if (mark) {
           const { w } = fishSize(c.species);
-          ctx.drawImage(engine.getCachedSprite(doc, b, z), px + Math.round((w - b[0].length) / 2) * z, py - (b.length - 1) * z);
+          ctx.drawImage(engine.getCachedSprite(doc, mark, z), px + Math.round((w - mark[0].length) / 2) * z, py - (mark.length - 1) * z);
         }
       }
     }
@@ -486,12 +575,24 @@
       if (shown) { resize(); loop.resume(); } else loop.pause();
     }
 
+    /**
+     * The toolbar's setup state word ('ready' when Claude status is on), from main's
+     * pane-status-setup-state. Anything that is not a string counts as not known yet. Rewords every
+     * crew row and the tank's note.
+     */
+    function setStatusSetup(state) {
+      setupState = typeof state === 'string' && state ? state.slice(0, 40) : null;
+      for (const c of creatures.values()) c.word = creatureWord(c.state, c.reason, setupState);
+      renderCrew();
+    }
+
     title.textContent = 'Tank';
     renderCrew();
 
     return {
       update,
       setShown,
+      setStatusSetup,
       resize,
       setTankName: (name) => { title.textContent = text(name, 60) ? `Tank · ${text(name, 60)}` : 'Tank'; },
       // What each creature shows, for the end-to-end test and for S19 or S51 to read: its stored
@@ -504,7 +605,8 @@
         const y = (Math.round(c.y) + bob(c)) * z;
         const bx = c.facingRight ? w - 1 - f.body[0] : f.body[0];
         return {
-          agentId: c.agentId, species: c.species, state: c.state, word: c.word, colour: c.colour,
+          agentId: c.agentId, species: c.species, state: c.state, reason: c.reason, word: c.word, colour: c.colour,
+          hollow: stateStyle(c.state).hollow === true,
           box: { x, y, w: w * z, h: fh * z },
           body: { x: x + bx * z + Math.floor(z / 2), y: y + f.body[1] * z + Math.floor(z / 2) },
         };
@@ -516,8 +618,8 @@
   }
 
   return {
-    SPECIES, SPECIES_IDS, STATE_STYLE, FISH, BUBBLE_ROWS, MAX_CREATURES,
-    speciesForRole, speciesLabel, normalizeState, stateStyle, mix, fishSprite, bubbleSprite, fishSize,
+    SPECIES, SPECIES_IDS, STATE_STYLE, UNKNOWN_WORD, FISH, BUBBLE_ROWS, QUESTION_ROWS, MAX_CREATURES,
+    speciesForRole, speciesLabel, normalizeState, stateStyle, creatureWord, statusNote, mix, fishSprite, bubbleSprite, questionSprite, fishSize,
     bandFor, targetY, zoomFor, speedFactor, createAquarium,
   };
 });

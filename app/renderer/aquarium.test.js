@@ -268,5 +268,134 @@ process.stdout.write('\nupdate guards\n');
   eq(byId(host, 'makoTankTitle').textContent, 'Tank', 'and just "Tank" with no repo');
 }
 
+process.stdout.write('\nan unknown creature is not an idle one (Blue, step 55)\n');
+{
+  const grey = T.SHARED_TOKENS['status-idle'];
+  eq(A.stateStyle('unknown').hollow, true, 'unknown has its own look: a hollow fish');
+  for (const st of ['attention', 'failed', 'working', 'turn ended', 'idle', 'exited']) {
+    eq(!!A.stateStyle(st).hollow, false, `${st} is a filled fish`);
+  }
+  for (const sp of A.SPECIES_IDS) {
+    const f = A.FISH[sp];
+    const hs = A.fishSprite(sp, grey, { hollow: true });
+    eq(hs[f.body[1]][f.body[0]], '', `${sp}: a hollow fish's body pixel is open water, not grey`);
+    assert(hs.some((row) => row.includes(grey)), `${sp}: a hollow fish's outline is drawn`);
+    assert(hs.some((row) => row.includes('#eaf5f3')), `${sp}: a hollow fish still has its eye`);
+    eq(hs.length, f.rows.length, `${sp}: a hollow fish has the same shape`);
+  }
+  const q = A.questionSprite(grey);
+  assert(q.some((row) => row.includes(grey)), 'the "?" bubble draws its mark');
+  assert(q.every((row) => row.length === q[0].length), 'the "?" bubble is rectangular');
+  assert(JSON.stringify(q) !== JSON.stringify(A.bubbleSprite(grey)), 'the "?" bubble is not the needs-you bubble');
+
+  process.stdout.write('\nthe crew row says why a pane shows no status\n');
+  const W = (reason, setup) => A.creatureWord('unknown', reason, setup);
+  eq(W('not-installed', 'ready'), 'Status off', 'not installed -> "Status off"');
+  eq(W('hook-removed', 'disabled'), 'Status off', 'hooks removed -> "Status off"');
+  eq(W(null, 'disabled'), 'Status off', 'no view while setup is off -> "Status off"');
+  eq(W('no-signal', 'ready'), 'No signal yet', 'no-signal -> "No signal yet"');
+  eq(W('stale', 'ready'), 'No signal for 2 min', 'stale -> "No signal for 2 min"');
+  eq(W('not-enrolled', 'ready'), 'Opened before status was on; reopen the pane', 'not enrolled, status now on -> reopen the pane');
+  eq(W('not-enrolled', 'disabled'), 'Status off', 'not enrolled while status is still off -> "Status off"');
+  eq(W('not-enrolled', null), 'Status off', 'not enrolled before the setup state is known -> "Status off"');
+  eq(W('version-mismatch', 'version-mismatch'), 'Claude version not supported', 'version mismatch says so');
+  eq(W('reconciliation-required', 'reconciliation-required'), 'Status needs attention', 'reconciliation required says so');
+  eq(W(null, 'ready'), 'Status unknown', 'no reason while status is on -> "Status unknown"');
+  eq(W(null, null), 'Status unknown', 'no reason and no setup state -> "Status unknown"');
+  eq(W('made-up', 'ready'), 'Status unknown', 'an unrecognised reason -> "Status unknown"');
+  eq(W('__proto__', 'ready'), 'Status unknown', 'a prototype key is not a reason');
+  for (const reason of Object.values(require('../pane-status/pane-status-freshness.js').UNKNOWN_REASON)) {
+    assert(Object.prototype.hasOwnProperty.call(A.UNKNOWN_WORD, reason), `main's unknown reason "${reason}" has a crew word`);
+  }
+  eq(A.creatureWord('working', 'stale', 'disabled'), 'Working', 'a reason only explains an unknown state');
+  eq(A.creatureWord('attention', null, null), 'Needs you', 'a real state keeps its own word');
+
+  process.stdout.write('\nthe tank says when Claude status is off, and where to turn it on\n');
+  eq(A.statusNote('ready'), '', 'status on: no note');
+  eq(A.statusNote(null), '', 'setup state not known yet: no note');
+  eq(A.statusNote('in-flight'), '', 'while setting up: no note');
+  assert(/Claude status is off/.test(A.statusNote('disabled')), 'status off: the note says so');
+  assert(/Terminals toolbar/.test(A.statusNote('disabled')) && /Set up/.test(A.statusNote('disabled')), 'and where to turn it on');
+  assert(/open fresh panes/.test(A.statusNote('disabled')), 'and that panes opened before need reopening');
+  for (const st of ['version-mismatch', 'locked', 'other-installation', 'malformed', 'reconciliation-required', 'made-up']) {
+    assert(/Claude status isn't working/.test(A.statusNote(st)) && /Terminals toolbar/.test(A.statusNote(st)), `${st}: the note says status isn't working and where to look`);
+  }
+  assert(!/made-up/.test(A.statusNote('made-up')), 'an unrecognised setup state is not echoed');
+  assert(/dev copy/.test(A.statusNote('dev-instance')), 'the dev copy says it shows no status');
+}
+
+process.stdout.write('\nthe tank shows an unknown pane in its own look, with its reason\n');
+{
+  const grey = T.SHARED_TOKENS['status-idle'];
+  const { aq, host } = make();
+  const rowsOf = () => findAll(host, (e) => e.className === 'mk-aq-row');
+  const row = (id) => rowsOf().find((r) => r.attrs['data-agent-id'] === id);
+  const word = (id) => find(row(id), (e) => e.className === 'mk-aq-state').textContent;
+  const note = () => byId(host, 'makoTankNote');
+  aq.update([
+    { id: 'p1', title: 'One', status: 'unknown', reason: 'no-signal' },
+    { id: 'p2', title: 'Two', status: 'idle' },
+    { id: 'p3', title: 'Three', status: 'unknown', reason: 'stale' },
+    { id: 'p4', title: 'Four', status: 'unknown', reason: 'not-enrolled' },
+  ]);
+  eq(row('p1').attrs['data-state'], 'unknown', 'the unknown row carries data-state="unknown"');
+  eq(word('p1'), 'No signal yet', 'its crew word gives the reason');
+  eq(word('p2'), 'Idle', 'an idle row says Idle');
+  eq(word('p3'), 'No signal for 2 min', 'a stale row says so');
+  const cs = Object.fromEntries(aq.creatures().map((c) => [c.agentId, c]));
+  eq([cs.p1.hollow, cs.p2.hollow], [true, false], 'the unknown creature is hollow, the idle one is not');
+  eq(cs.p1.reason, 'no-signal', 'the creature keeps its reason');
+  const dot = (id) => find(row(id), (e) => e.className === 'mk-aq-dot');
+  eq(dot('p1').style.background, 'transparent', 'the unknown row\'s dot is a hollow ring');
+  assert(String(dot('p1').style.boxShadow).includes(grey), 'drawn as a ring');
+  eq(dot('p2').style.background, grey, 'the idle row\'s dot is filled grey');
+  eq(note().textContent, '', 'with status not known yet, no note');
+
+  aq.setStatusSetup('disabled');
+  assert(/Claude status is off/.test(note().textContent), 'status off: the tank\'s note says so');
+  eq(note().classList.contains('mk-aq-note-error'), true, 'and stands out');
+  eq(word('p4'), 'Status off', 'a pane refused enrollment says "Status off" while status is off');
+  aq.setStatusSetup('ready');
+  eq(note().textContent, '', 'status on: the note clears');
+  eq(word('p4'), 'Opened before status was on; reopen the pane', 'and that pane now says to reopen it');
+  aq.setStatusSetup({ state: 'disabled' });
+  eq(note().textContent, '', 'a setup value that is not a word is ignored (treated as not known)');
+
+  aq.update([{ id: 'p1', title: 'One', status: 'unknown', reason: 'stale' }]);
+  eq(word('p1'), 'No signal for 2 min', 'a new reason with the same state updates the word');
+  aq.update([{ id: 'p1', title: 'One', status: 'attention', reason: 'stale' }]);
+  eq(aq.creatures()[0].hollow, false, 'a real state fills the fish again');
+  eq(aq.creatures()[0].reason, null, 'and a reason is only kept for unknown');
+
+  aq.setStatusSetup('disabled');
+  aq.update([]);
+  assert(/Claude status is off/.test(note().textContent), 'with no panes and status off, the note says status is off');
+}
+
+process.stdout.write('\na needs-you creature stays red past 2 minutes (fake clock, registry to tank)\n');
+{
+  const crypto = require('crypto');
+  const { createPaneStatusRegistry } = require('../pane-status/pane-status-registry.js');
+  let clock = 1000;
+  const reg = createPaneStatusRegistry({ now: () => clock, randomToken: () => crypto.randomBytes(32).toString('hex'), crypto, isVersionSupported: () => true });
+  reg.setOverrideReason(null);
+  const a = reg.enroll('pty1');
+  const b = reg.enroll('pty2');
+  reg.applyMessage({ e: 'Notification', t: a.token });
+  reg.applyMessage({ e: 'PreToolUse', t: b.token });
+  const { aq } = make();
+  const show = () => aq.update(reg.views().map((v) => ({ id: v.paneId, title: v.paneId, status: v.state, reason: v.reason })));
+  const of = (id) => aq.creatures().find((c) => c.agentId === id);
+  show();
+  eq(of('pty1').colour, T.SHARED_TOKENS['status-needs'], 'set-up: the needs-you creature is red');
+  clock += 120001;
+  show();
+  eq([of('pty1').state, of('pty1').colour], ['attention', T.SHARED_TOKENS['status-needs']], 'at 2 minutes and 1 ms it is still red');
+  clock += 3600000;
+  show();
+  eq([of('pty1').state, of('pty1').colour, of('pty1').word], ['attention', T.SHARED_TOKENS['status-needs'], 'Needs you'], 'an hour later it is still red, still "Needs you"');
+  eq([of('pty2').state, of('pty2').hollow, of('pty2').word], ['unknown', true, 'No signal for 2 min'], 'a working pane silent for over 2 minutes turns hollow, "No signal for 2 min"');
+}
+
 process.stdout.write(`\naquarium: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

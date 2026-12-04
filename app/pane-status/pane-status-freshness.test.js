@@ -12,6 +12,7 @@ function assert(cond, label) {
   if (cond) { process.stdout.write(`  ✓ ${label}\n`); passed++; }
   else { process.stderr.write(`  ✗ FAIL: ${label}\n`); failed++; }
 }
+const eq = (a, b, label) => assert(JSON.stringify(a) === JSON.stringify(b), `${label} (got ${JSON.stringify(a)})`);
 
 const R = freshness.UNKNOWN_REASON;
 
@@ -30,25 +31,44 @@ function resolve(over) {
 }
 
 // ---------------------------------------------------------------- the 120000 boundary, exactly
-assert(resolve({ now: 119999 }).state === 'working', 'at 119999ms the state still shows');
-assert(resolve({ now: 120000 }).state === 'working', 'at exactly 120000ms the state STILL shows (boundary is strictly greater)');
+// Only `working` ages: a turn that goes silent for over 2 minutes may have crashed mid-turn.
+assert(resolve({ now: 119999 }).state === 'working', 'working: at 119999ms the state still shows');
+assert(resolve({ now: 120000 }).state === 'working', 'working: at exactly 120000ms the state STILL shows (boundary is strictly greater)');
 const past = resolve({ now: 120001 });
-assert(past.state === 'unknown' && past.reason === R.STALE, 'at 120001ms it becomes unknown/stale');
+assert(past.state === 'unknown' && past.reason === R.STALE, 'working: at 120001ms it becomes unknown/stale (a crash mid-turn)');
+
+// ---------------------------------------------------------------- wait states hold (Blue, step 55)
+// Needs you, turn ended and idle are WAIT states: Claude Code is waiting for Blue, and no hook fires
+// while it waits. They stay true until the next event, or until the PTY exits (main publishes
+// `exited` itself). Ageing them to unknown after 2 minutes turned a waiting pane grey (Blue's step 55
+// on H1, 2026-12-03: "tasks do mot change the colors at all. constant grey.").
+for (const [ev, st] of [['Notification', 'attention'], ['Stop', 'turn ended'], ['SessionStart', 'idle']]) {
+  for (const now of [119999, 120000, 120001, 600000, 86400000]) {
+    const r = resolve({ lastEvent: ev, now });
+    assert(r.state === st && r.reason === null, `${ev} -> ${st} still shows at ${now}ms (a wait state does not age)`);
+  }
+}
+eq(freshness.AGEING_STATES, ['working'], 'working is the only state that ages');
+eq(freshness.WAIT_STATES, ['attention', 'turn ended', 'idle'], 'needs you, turn ended and idle are the wait states');
 
 // ---------------------------------------------------------------- terminal states never age out
 for (const [ev, st] of [['SessionEnd', 'exited'], ['StopFailure', 'failed']]) {
   const r = resolve({ lastEvent: ev, now: 999999999 });
   assert(r.state === st && r.reason === null, `${ev} -> ${st} is terminal and never ages to unknown`);
 }
-const turnEnded = resolve({ lastEvent: 'Stop', now: 120001 });
-assert(turnEnded.state === 'unknown' && turnEnded.reason === R.STALE,
-  '"turn ended" is NOT terminal and does age out');
+
+// A wait state still yields to the gates that come first: an override, the version gate.
+assert(resolve({ lastEvent: 'Notification', overrideReason: R.NOT_INSTALLED, now: 600000 }).reason === R.NOT_INSTALLED,
+  'an override still outranks a held wait state');
+assert(resolve({ lastEvent: 'Notification', versionSupported: false, now: 0 }).reason === R.VERSION_MISMATCH,
+  'the version gate still outranks a held wait state');
 
 // ---------------------------------------------------------------- the three unknowns are distinct
 assert(resolve({ versionSupported: false }).reason === R.VERSION_MISMATCH, 'unsupported version -> version-mismatch');
 assert(resolve({ lastEvent: null, lastEventAt: null }).reason === R.NO_SIGNAL, 'never heard anything -> no-signal');
 assert(resolve({ now: 200000 }).reason === R.STALE, 'heard something that aged -> stale');
 assert(resolve({ overrideReason: R.HOOK_REMOVED }).reason === R.HOOK_REMOVED, 'an override outranks a live state');
+eq(R.NOT_ENROLLED, 'not-enrolled', 'a pane main refused to enroll has its own reason');
 assert(resolve({ overrideReason: R.RECONCILIATION_REQUIRED, now: 0 }).state === 'unknown',
   'reconciliation-required forces unknown even with a fresh event');
 

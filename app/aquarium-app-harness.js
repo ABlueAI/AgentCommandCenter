@@ -21,7 +21,12 @@ const STEP_TIMEOUT_MS = 30000;
 
 const ipc = { ptyStart: [], ptyWrite: [], ptyKill: [] };
 let paneSequence = 0;
-const control = { settings: {}, gate: null, release: () => {} };
+const control = { settings: {}, gate: null, release: () => {}, setup: null };
+// What main's pane-status-get-setup-state answers, projected as pane-status-ipc.js does.
+function setupState(state) {
+  return { state, detail: null, versionSupported: state === 'ready', versionReason: null, installedEvents: [], worstCaseStaleMs: 125000 };
+}
+control.setup = setupState('ready');
 const remote = [];
 const consoleErrors = [];
 let win = null;
@@ -64,6 +69,7 @@ const PRELUDE = `(() => {
       cv.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y }));
     },
     log() { const n = document.getElementById('logView'); return n ? n.textContent : ''; },
+    note() { const n = document.getElementById('makoTankNote'); return n ? { text: n.textContent, error: n.classList.contains('mk-aq-note-error') } : null; },
   };
 })();`;
 
@@ -126,6 +132,15 @@ async function tankSteps() {
   out.creatures = await run(`aquarium.creatures()`);
   out.stored = await run(`${JSON.stringify(ids)}.map((id) => aquarium.creatureFor(id))`);
   out.tokens = await run(`(() => { const s = window.ccUiTokens.SHARED_TOKENS; return { needs: s['status-needs'], working: s['status-working'], ended: s['status-ended'], idle: s['status-idle'] }; })()`);
+  out.noteStatusOn = await run(`window.__t.note()`);
+
+  // An enrolled pane that has heard nothing yet: main sends unknown/no-signal. It must not look idle.
+  send('pane-status-view', { paneId: ids[0], state: 'unknown', reason: 'no-signal' });
+  await run(`window.__t.waitFor(() => window.__t.rows().some((r) => r.id === ${JSON.stringify(ids[0])} && /No signal yet/.test(r.text)))`);
+  await sleep(200);
+  out.unknownRow = await run(`window.__t.rows().find((r) => r.id === ${JSON.stringify(ids[0])})`);
+  out.unknownCreature = await run(`aquarium.creatures().find((c) => c.agentId === ${JSON.stringify(ids[0])})`);
+  out.unknownPixel = await run(`window.__t.pixel(${JSON.stringify(ids[0])})`);
 
   // Each state reaches the canvas within about 2 seconds of main reporting it.
   out.timing = {};
@@ -242,6 +257,40 @@ async function tankSteps() {
   return out;
 }
 
+// Claude status off (hooks never set up): the tank says so and where to turn it on, and a pane main
+// refused to enroll says why. Then status is turned on: the note clears and that pane says to reopen.
+async function scenarioStatusOff() {
+  control.setup = setupState('disabled');
+  try {
+    await open('statusOff', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'aquarium' });
+    const out = {};
+    out.toolbar = await run(`window.__t.waitFor(() => { const n = document.querySelector('[data-pane-status-setup]'); return n && n.getAttribute('data-pane-status-setup') === 'disabled'; })`);
+    out.noteEmptyTank = await run(`window.__t.note()`);
+    await run(`document.getElementById('makoTab-control').click(); true`);
+    await sleep(50);
+    await run(`document.getElementById('newTermShell').click(); true`);
+    await waitStarts(1);
+    const id = ipc.ptyStart[0];
+    send('pane-status-view', { paneId: id, state: 'unknown', reason: 'not-enrolled' });
+    await run(`document.getElementById('makoTab-aquarium').click(); window.__t.waitFor(() => window.__t.rows().length === 1 && /Status off/.test(window.__t.rows()[0].text))`);
+    await sleep(200);
+    out.note = await run(`window.__t.note()`);
+    out.row = await run(`window.__t.rows()[0]`);
+    out.creature = await run(`aquarium.creatures()[0]`);
+    out.pixel = await run(`window.__t.pixel(${JSON.stringify(id)})`);
+    out.idle = await run(`window.ccUiTokens.SHARED_TOKENS['status-idle']`);
+    // Status is turned on: main pushes the new setup state.
+    send('pane-status-setup-state', setupState('ready'));
+    out.noteClearedAfterOn = await run(`window.__t.waitFor(() => window.__t.note().text === '')`);
+    out.rowAfterOn = await run(`window.__t.rows()[0]`);
+    out.log = (await run(`window.__t.log()`)).split('\n').filter((l) => l.startsWith('[aquarium]'));
+    await park();
+    return out;
+  } finally {
+    control.setup = setupState('ready');
+  }
+}
+
 // Under reduced motion the fish hold still but keep their colours.
 async function scenarioReducedMotion() {
   const dbg = win.webContents.debugger;
@@ -293,6 +342,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('get-gemini-key-status', () => ({ ok: true, hasKey: true, available: true }));
   ipcMain.handle('get-agent-token-status', () => ({ ok: true, hasToken: true }));
   ipcMain.handle('tlog-reset', () => ({ ok: true }));
+  ipcMain.handle('pane-status-get-setup-state', () => ({ ok: true, setup: Object.assign({}, control.setup) }));
   // Main issues pane ids (pty-reserve) and the renderer passes the id beside the options, as
   // preload.js sends them since #325.
   ipcMain.handle('pty-reserve', () => ({ ok: true, id: 'pty' + (++paneSequence) }));
@@ -321,7 +371,7 @@ app.whenReady().then(async () => {
     process.stdout.write(JSON.stringify({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' }, scenarios }) + '\n');
     app.exit(1);
   }, 3 * 60 * 1000);
-  for (const [name, fn] of [['tank', scenarioTank], ['reducedMotion', scenarioReducedMotion]]) {
+  for (const [name, fn] of [['tank', scenarioTank], ['statusOff', scenarioStatusOff], ['reducedMotion', scenarioReducedMotion]]) {
     try { scenarios[name] = await fn(); progress(`${name}: done`); }
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
   }
