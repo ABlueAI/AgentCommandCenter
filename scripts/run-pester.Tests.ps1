@@ -163,7 +163,7 @@ Describe 'run-pester entry point' {
             if ($Path -like '*a-first.Tests.ps1') {
                 [pscustomobject]@{ PassedCount = 0; FailedCount = 1; SkippedCount = 0; TotalCount = 1 }
             } else {
-                [pscustomobject]@{ PassedCount = 2; FailedCount = 0; SkippedCount = 1; TotalCount = 3 }
+                [pscustomobject]@{ PassedCount = 2; FailedCount = 0; SkippedCount = 0; TotalCount = 2 }
             }
         }
 
@@ -172,7 +172,7 @@ Describe 'run-pester entry point' {
             $LASTEXITCODE | Should Be 1
             ($invocations -join ', ') | Should Be "$first|True, $second|True"
             ($output -join "`n") | Should Match 'discovered 2 suite'
-            ($output -join "`n") | Should Match '2 passed, 1 failed, 1 skipped \(of 4\)'
+            ($output -join "`n") | Should Match '2 passed, 1 failed, 0 skipped, 0 pending, 0 inconclusive \(of 3\)'
             ($output -join "`n") | Should Match 'a-first\.Tests\.ps1 took [0-9.]+ s'
             ($output -join "`n") | Should Match 'b-second\.Tests\.ps1 took [0-9.]+ s'
         }
