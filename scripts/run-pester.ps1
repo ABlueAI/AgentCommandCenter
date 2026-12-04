@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Run EVERY PowerShell (Pester) suite under scripts/ and exit non-zero if any assertion fails.
+  Run EVERY PowerShell (Pester) suite under scripts/ and exit non-zero if the run is incomplete or fails.
 .DESCRIPTION
   The PowerShell-side equivalent of `npm test` in app/. Orphaned-test rot has bitten this repo twice
   (a suite existed but nothing ran it, so a regression shipped green); this is the single gate that
@@ -31,7 +31,7 @@ if ($suites.Count -eq 0) { Write-Error "No *.Tests.ps1 suites found under $root"
 
 Write-Host "run-pester: discovered $($suites.Count) suite(s) under $root" -ForegroundColor Cyan
 
-$passed = $failed = $skipped = $total = 0
+$passed = $failed = $skipped = $pending = $inconclusive = $total = 0
 foreach ($suite in $suites) {
     $relativePath = $suite.FullName.Substring($root.Length + 1)
     Write-Host "run-pester: starting $relativePath" -ForegroundColor Cyan
@@ -41,15 +41,23 @@ foreach ($suite in $suites) {
         $passed += $result.PassedCount
         $failed += $result.FailedCount
         $skipped += $result.SkippedCount
+        $pending += $result.PendingCount
+        # Pester 3.4's PassThru object omits InconclusiveCount, but retains the individual results.
+        $inconclusive += @($result.TestResult | Where-Object { $_.Result -eq 'Inconclusive' }).Count
         $total += $result.TotalCount
     } finally {
         Write-Host ('run-pester: {0} took {1:F2} s' -f $relativePath, $timer.Elapsed.TotalSeconds)
     }
 }
 
-Write-Host ""
-Write-Host ("run-pester: {0} passed, {1} failed, {2} skipped (of {3})" -f `
-    $passed, $failed, $skipped, $total) -ForegroundColor $(if ($failed -gt 0) { 'Red' } else { 'Green' })
+$executed = $passed + $failed + $inconclusive
+$runFailed = $executed -eq 0 -or $failed -gt 0 -or $skipped -gt 0 -or $pending -gt 0 -or $inconclusive -gt 0
 
-if ($failed -gt 0) { exit 1 }
+Write-Host ""
+Write-Host ("run-pester: {0} passed, {1} failed, {2} skipped, {3} pending, {4} inconclusive (of {5})" -f `
+    $passed, $failed, $skipped, $pending, $inconclusive, $total) `
+    -ForegroundColor $(if ($runFailed) { 'Red' } else { 'Green' })
+
+if ($executed -eq 0) { Write-Host 'run-pester: no test cases ran' -ForegroundColor Red }
+if ($runFailed) { exit 1 }
 exit 0

@@ -1,3 +1,69 @@
+#Requires -Version 5.1
+
+function Invoke-PesterRunnerFixture {
+    param([string]$Suite)
+
+    $fixture = Join-Path ([IO.Path]::GetTempPath()) ('mako-pester-runner-' + [guid]::NewGuid())
+    New-Item -Path $fixture -ItemType Directory -ErrorAction Stop | Out-Null
+    try {
+        $runner = Join-Path $fixture 'run-pester.ps1'
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'run-pester.ps1') -Destination $runner -ErrorAction Stop
+        Set-Content -LiteralPath (Join-Path $fixture 'fixture.Tests.ps1') -Value $Suite -Encoding UTF8 -ErrorAction Stop
+
+        # Windows PowerShell can surface redirected native stderr as a non-terminating error.
+        $ErrorActionPreference = 'Continue'
+        $shell = (Get-Process -Id $PID).Path
+        # Since #372 the runner imports Pester by -PesterModulePath; hand it the copy running these
+        # tests (in CI, the SHA-256-checked one) rather than any Pester 3.4.0 found by name.
+        $pester = Join-Path (Get-Module Pester | Select-Object -First 1).ModuleBase 'Pester.psd1'
+        $output = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runner -PesterModulePath $pester 2>&1
+        $exitCode = $LASTEXITCODE
+        [pscustomobject]@{ ExitCode = $exitCode; Output = ($output | Out-String) }
+    }
+    finally {
+        Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction Stop
+    }
+}
+
+Describe 'run-pester.ps1 CI summary and exit status' {
+    It 'reports every category, including pending and inconclusive on Pester 3.4' {
+        $run = Invoke-PesterRunnerFixture @'
+Describe 'fixture' {
+    It 'passes' { $true | Should Be $true }
+    It 'fails' { $true | Should Be $false }
+    It 'skips' -Skip { throw 'must not run' }
+    It 'is pending' -Pending { throw 'must not run' }
+    It 'is inconclusive' { Set-TestInconclusive -Message 'fixture unavailable' }
+}
+'@
+        $run.ExitCode | Should Be 1
+        $run.Output | Should Match 'run-pester: 1 passed, 1 failed, 1 skipped, 1 pending, 1 inconclusive \(of 5\)'
+    }
+
+    It 'fails when suite discovery finds a file but Pester runs zero cases' {
+        $run = Invoke-PesterRunnerFixture '# no test cases'
+        $run.ExitCode | Should Be 1
+        $run.Output | Should Match 'run-pester: no test cases ran'
+    }
+
+    It 'fails with a passing case and a <Kind> case' -TestCases @(
+        @{ Kind = 'skipped'; Code = "It 'skips' -Skip { throw 'must not run' }" }
+        @{ Kind = 'pending'; Code = "It 'is pending' -Pending { throw 'must not run' }" }
+        @{ Kind = 'inconclusive'; Code = "It 'is inconclusive' { Set-TestInconclusive -Message 'fixture unavailable' }" }
+    ) {
+        param($Kind, $Code)
+        $run = Invoke-PesterRunnerFixture "Describe 'fixture' { It 'passes' { 1 | Should Be 1 }; $Code }"
+        $run.ExitCode | Should Be 1
+        $run.Output | Should Match "1 $Kind"
+    }
+
+    It 'exits zero when all cases pass' {
+        $run = Invoke-PesterRunnerFixture "Describe 'fixture' { It 'passes' { 1 | Should Be 1 } }"
+        $run.ExitCode | Should Be 0
+        $run.Output | Should Match 'run-pester: 1 passed'
+    }
+}
+
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $runner = Join-Path $here 'run-pester.ps1'
 # Each staged runner imports the Pester copy that is running these tests (in CI, the SHA-256-checked
@@ -97,7 +163,7 @@ Describe 'run-pester entry point' {
             if ($Path -like '*a-first.Tests.ps1') {
                 [pscustomobject]@{ PassedCount = 0; FailedCount = 1; SkippedCount = 0; TotalCount = 1 }
             } else {
-                [pscustomobject]@{ PassedCount = 2; FailedCount = 0; SkippedCount = 1; TotalCount = 3 }
+                [pscustomobject]@{ PassedCount = 2; FailedCount = 0; SkippedCount = 0; TotalCount = 2 }
             }
         }
 
@@ -106,7 +172,7 @@ Describe 'run-pester entry point' {
             $LASTEXITCODE | Should Be 1
             ($invocations -join ', ') | Should Be "$first|True, $second|True"
             ($output -join "`n") | Should Match 'discovered 2 suite'
-            ($output -join "`n") | Should Match '2 passed, 1 failed, 1 skipped \(of 4\)'
+            ($output -join "`n") | Should Match '2 passed, 1 failed, 0 skipped, 0 pending, 0 inconclusive \(of 3\)'
             ($output -join "`n") | Should Match 'a-first\.Tests\.ps1 took [0-9.]+ s'
             ($output -join "`n") | Should Match 'b-second\.Tests\.ps1 took [0-9.]+ s'
         }
