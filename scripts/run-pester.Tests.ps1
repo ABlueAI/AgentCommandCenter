@@ -13,7 +13,10 @@ function Invoke-PesterRunnerFixture {
         # Windows PowerShell can surface redirected native stderr as a non-terminating error.
         $ErrorActionPreference = 'Continue'
         $shell = (Get-Process -Id $PID).Path
-        $output = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runner 2>&1
+        # Since #372 the runner imports Pester by -PesterModulePath; hand it the copy running these
+        # tests (in CI, the SHA-256-checked one) rather than any Pester 3.4.0 found by name.
+        $pester = Join-Path (Get-Module Pester | Select-Object -First 1).ModuleBase 'Pester.psd1'
+        $output = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runner -PesterModulePath $pester 2>&1
         $exitCode = $LASTEXITCODE
         [pscustomobject]@{ ExitCode = $exitCode; Output = ($output | Out-String) }
     }
@@ -63,6 +66,9 @@ Describe 'fixture' {
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $runner = Join-Path $here 'run-pester.ps1'
+# Each staged runner imports the Pester copy that is running these tests (in CI, the SHA-256-checked
+# one), by its manifest, rather than loading another Pester 3.4.0 by name while this one runs.
+$loadedPester = Join-Path (Get-Module Pester | Select-Object -First 1).ModuleBase 'Pester.psd1'
 
 Describe 'run-pester entry point' {
     It 'propagates a failing suite result as exit 1' {
@@ -81,9 +87,10 @@ Describe 'run-pester entry point' {
         }
 
         try {
-            $output = & $copy 6>&1
+            $output = & $copy -PesterModulePath $loadedPester 6>&1
             $LASTEXITCODE | Should Be 1
-            ($invocations -join ', ') | Should Be "$TestDrive|True"
+            # One Invoke-Pester call per discovered suite (PR #372), so the path is the suite's own file.
+            ($invocations -join ', ') | Should Be "$(Join-Path $nested.FullName 'fixture.Tests.ps1')|True"
             ($output -join "`n") | Should Match 'discovered 1 suite'
             ($output -join "`n") | Should Match '1 failed'
         }
@@ -106,7 +113,7 @@ Describe 'run-pester entry point' {
         }
 
         try {
-            { & $copy 6>&1 | Out-Null } | Should Throw 'No *.Tests.ps1 suites found'
+            { & $copy -PesterModulePath $loadedPester 6>&1 | Out-Null } | Should Throw 'No *.Tests.ps1 suites found'
             $invocations.Count | Should Be 0
         }
         finally {
@@ -128,10 +135,70 @@ Describe 'run-pester entry point' {
         }
 
         try {
-            $output = & $copy 6>&1
+            $output = & $copy -PesterModulePath $loadedPester 6>&1
             $LASTEXITCODE | Should Be 0
-            ($invocations -join ', ') | Should Be "$($passing.FullName)|True"
+            ($invocations -join ', ') | Should Be "$(Join-Path $passing.FullName 'fixture.Tests.ps1')|True"
             ($output -join "`n") | Should Match '3 passed, 0 failed'
+        }
+        finally {
+            $global:LASTEXITCODE = $previousExitCode
+        }
+    }
+
+    It 'adds up every suite, so a failure in an earlier suite still fails the run' {
+        # Two suites: the first (alphabetically) fails one test, the second passes two. Only the summed
+        # counts give "2 passed, 1 failed" and exit 1; counting the last suite alone would exit 0.
+        $multi = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'multi') -ErrorAction Stop
+        $copy = Join-Path $multi.FullName 'run-pester.ps1'
+        Copy-Item -LiteralPath $runner -Destination $copy -ErrorAction Stop
+        $first = Join-Path $multi.FullName 'a-first.Tests.ps1'
+        $second = Join-Path $multi.FullName 'b-second.Tests.ps1'
+        Set-Content -LiteralPath $first -Value '# fixture' -ErrorAction Stop
+        Set-Content -LiteralPath $second -Value '# fixture' -ErrorAction Stop
+        $invocations = New-Object 'System.Collections.Generic.List[string]'
+        $previousExitCode = $global:LASTEXITCODE
+        function Invoke-Pester {
+            param([string]$Path, [switch]$PassThru)
+            $invocations.Add("$Path|$PassThru")
+            if ($Path -like '*a-first.Tests.ps1') {
+                [pscustomobject]@{ PassedCount = 0; FailedCount = 1; SkippedCount = 0; TotalCount = 1 }
+            } else {
+                [pscustomobject]@{ PassedCount = 2; FailedCount = 0; SkippedCount = 1; TotalCount = 3 }
+            }
+        }
+
+        try {
+            $output = & $copy -PesterModulePath $loadedPester 6>&1
+            $LASTEXITCODE | Should Be 1
+            ($invocations -join ', ') | Should Be "$first|True, $second|True"
+            ($output -join "`n") | Should Match 'discovered 2 suite'
+            ($output -join "`n") | Should Match '2 passed, 1 failed, 1 skipped \(of 4\)'
+            ($output -join "`n") | Should Match 'a-first\.Tests\.ps1 took [0-9.]+ s'
+            ($output -join "`n") | Should Match 'b-second\.Tests\.ps1 took [0-9.]+ s'
+        }
+        finally {
+            $global:LASTEXITCODE = $previousExitCode
+        }
+    }
+
+    It 'refuses visibly when the given Pester manifest cannot be imported' {
+        # A missing or wrong -PesterModulePath must stop the gate, never fall back to another Pester.
+        $badDir = New-Item -ItemType Directory -Path (Join-Path $TestDrive 'bad-pester') -ErrorAction Stop
+        $copy = Join-Path $badDir.FullName 'run-pester.ps1'
+        Copy-Item -LiteralPath $runner -Destination $copy -ErrorAction Stop
+        Set-Content -LiteralPath (Join-Path $badDir.FullName 'fixture.Tests.ps1') -Value '# fixture' -ErrorAction Stop
+        $missing = Join-Path $TestDrive 'no-such-pester\Pester.psd1'
+        $invocations = New-Object 'System.Collections.Generic.List[string]'
+        $previousExitCode = $global:LASTEXITCODE
+        function Invoke-Pester {
+            param([string]$Path, [switch]$PassThru)
+            $invocations.Add("$Path|$PassThru")
+            [pscustomobject]@{ PassedCount = 1; FailedCount = 0; SkippedCount = 0; TotalCount = 1 }
+        }
+
+        try {
+            { & $copy -PesterModulePath $missing 6>&1 | Out-Null } | Should Throw 'Pester 3.4.0 is required'
+            $invocations.Count | Should Be 0
         }
         finally {
             $global:LASTEXITCODE = $previousExitCode

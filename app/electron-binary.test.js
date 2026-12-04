@@ -4,8 +4,9 @@
 // The desktop shortcut starts app\node_modules\electron\dist\electron.exe directly. Electron 42
 // downloads that binary lazily, so `npm ci` alone left the shortcut with nothing to start. This
 // checks the postinstall that fixes it is wired up, that its check and failure paths behave, and
-// that this install really has the binary. It runs first in `npm test`, before any test that calls
-// require('electron') (which would quietly download the binary and hide a broken postinstall).
+// that this install really has the binary. It runs first in `npm test` (app/run-tests.js RUN_FIRST),
+// and if it fails the runner stops before any test that calls require('electron') (which would
+// quietly download the binary and hide a broken postinstall).
 
 const fs = require('fs');
 const os = require('os');
@@ -57,6 +58,10 @@ try {
     assert(r.ok && r.exe === path.join(dir, 'dist', 'electron.exe'), 'complete install: ok, exe is dist/electron.exe');
   }
   {
+    const missingVersion = checkElectronBinary(fakeElectron('version-file-missing', { pathTxt: 'electron.exe', exe: 'electron.exe' }));
+    assert(!missingVersion.ok && /package is 42\.5\.0/.test(missingVersion.reason),
+      'an installed executable without dist/version cannot be verified');
+
     const r = ensureElectronBinary(fakeElectron('no-install-js'));
     assert(!r.ok && /devDependencies/.test(r.reason), 'ensure without install.js (devDependencies omitted): fails, not skipped');
   }

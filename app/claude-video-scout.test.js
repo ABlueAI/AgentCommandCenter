@@ -8,7 +8,7 @@ const path = require('node:path');
 const { after, test: runTest } = require('node:test');
 const vm = require('node:vm');
 const {
-  analyzeVideo, findTool, MAX_CANDIDATES, MAX_TRANSCRIPT_CHARS, frameArgs, sampleArgs, runProcess, ScoutError, parseFrameLog, differenceHash, hammingDistance,
+  analyzeVideo, MAX_CANDIDATES, MAX_TRANSCRIPT_CHARS, frameArgs, sampleArgs, runProcess, ScoutError, parseFrameLog, differenceHash, hammingDistance,
   chooseFrames, planBatches, scaledSize, estimateRun, formatEstimate, formatTime, HASH_BYTES,
 } = require('./claude-video-scout');
 const { createClaudeVideoScoutIpc } = require('./claude-video-scout-ipc');
@@ -65,6 +65,7 @@ async function fixture(t, opts = {}) {
     PATH: 'fake-path', HOME: 'fake-home', ANTHROPIC_API_KEY: 'discard-me', anthropic_auth_token: 'discard-me',
     ANTHROPIC_BASE_URL: 'discard-me', CLAUDE_CODE_OAUTH_TOKEN: 'discard-me',
     CLAUDE_CODE_USE_BEDROCK: 'discard-me', NODE_OPTIONS: 'discard-me', GEMINI_API_KEY: 'discard-me',
+    GH_TOKEN: 'discard-me', GITHUB_TOKEN: 'discard-me', HTTPS_PROXY: 'discard-me',
   };
   let claudeCalls = 0;
   const run = async (exe, args, options) => {
@@ -80,7 +81,7 @@ async function fixture(t, opts = {}) {
     if (exe === 'yt-dlp') {
       if (args.includes('--simulate')) return opts.metadata ?? stdout({ duration: 3.2, live_status: 'not_live' });
       if (opts.download) return opts.download(options);
-      await fs.writeFile(path.join(options.cwd, 'video.mp4'), 'fake video');
+      await fs.writeFile(args[args.indexOf('-o') + 1], 'fake video');
       return stdout(null);
     }
     if (exe === 'ffprobe') {
@@ -90,6 +91,8 @@ async function fixture(t, opts = {}) {
       return stdout({ format: { duration: String(opts.probeDuration ?? opts.duration ?? 3.2) }, streams });
     }
     if (args.includes('-fps_mode')) {
+      if (opts.frameFailure === 'scene') return { code: 1, stdout: '', stderr: 'fixture decode error' };
+      if (opts.frameFailure === 'missing-data') return stdout(null);
       // Pass 1: the frame-time log and the 9x8 thumbnails, as FFmpeg's metadata and rawvideo outputs write them.
       const log = candidates.map(({ time }, i) => `frame:${i}    pts:${Math.round(time * 1000)}   pts_time:${time}\nlavfi.scene_score=0.500000`);
       await fs.writeFile(path.join(options.cwd, 'frames.txt'), log.join('\n') + '\n');
@@ -99,18 +102,24 @@ async function fixture(t, opts = {}) {
       return stdout(null);
     }
     if (args.includes('-frames:v')) {
+      if (opts.frameFailure === 'frame') return { code: 1, stdout: '', stderr: 'fixture extraction error' };
       const seek = args[args.indexOf('-ss') + 1];
       await fs.writeFile(args.at(-1), Buffer.from(`fake image at ${seek}`));
       return stdout(null);
     }
+    if (opts.frameFailure === 'audio') return { code: 1, stdout: '', stderr: 'fixture audio error' };
     await fs.writeFile(args.at(-1), Buffer.from(opts.oddPcm ? [0, 0, 4] : [0, 0, 4, 0]));
     return stdout(null);
   };
   const analyze = () => analyzeVideo({
-    url, focus: 'Describe the color changes.', baseEnv: isolateEnv, tempRoot: root, settings: opts.settings,
+    url, focus: 'Describe the color changes.', baseEnv: isolateEnv, settings: opts.settings,
+    ...(opts.defaultTempRoot ? {} : { tempRoot: root }),
     ...(opts.removeDir ? { removeDir: opts.removeDir } : {}),
     signal: new AbortController().signal, progress: () => {},
-    locate: async (name) => name === opts.missing ? null : name,
+    locate: async (name) => {
+      if (name === opts.missing) return null;
+      return opts.locations?.[name] ?? name;
+    },
     run,
     verifyPolicy: () => ({ ok: !opts.managed }),
     transcribe: async (pcm, { durationSeconds }) => {
@@ -130,6 +139,70 @@ async function fixture(t, opts = {}) {
   const extractions = () => calls.filter(({ exe, args }) => exe === 'ffmpeg' && args.includes('-frames:v') && !args.includes('-fps_mode'));
   return { analyze, calls, root, estimates, analysisCalls, extractions };
 }
+
+test('runs both downloader calls with a minimal environment and a dedicated output folder', async (t) => {
+  const { analyze, calls, root } = await fixture(t);
+  await analyze();
+  const [lookup, download] = calls.filter(({ exe }) => exe === 'yt-dlp');
+  assert.equal(path.dirname(path.dirname(download.cwd)), root);
+  assert.equal(path.basename(download.cwd), 'download');
+  assert.equal(lookup.cwd, download.cwd);
+  assert.deepEqual(lookup.env, download.env);
+  assert.deepEqual(download.env, { TEMP: download.cwd, TMP: download.cwd, TMPDIR: download.cwd });
+  assert.equal(download.args[download.args.indexOf('-o') + 1], path.join(download.cwd, 'video.mp4'));
+});
+
+test('keeps its work folder under the OS temp folder by default, not the Video Scout Library', async (t) => {
+  const { analyze, calls } = await fixture(t, { defaultTempRoot: true });
+  await analyze();
+  const download = calls.find(({ exe, args }) => exe === 'yt-dlp' && !args.includes('--simulate'));
+  const runDir = path.dirname(download.cwd);
+  assert.equal(path.dirname(runDir), os.tmpdir());
+  assert.match(path.basename(runDir), /^mako-claude-video-/);
+});
+
+test('uses the work-folder root it is given', async (t) => {
+  const { analyze, calls, root } = await fixture(t);
+  await analyze();
+  const download = calls.find(({ exe, args }) => exe === 'yt-dlp' && !args.includes('--simulate'));
+  assert.equal(path.dirname(path.dirname(download.cwd)), root);
+});
+
+test('passes an absolute deno path to both downloader calls before the yt-dlp arguments', async (t) => {
+  const deno = path.join(os.tmpdir(), 'tools', 'deno.exe');
+  const { analyze, calls } = await fixture(t, { locations: { deno } });
+  await analyze();
+  const downloader = calls.filter(({ exe }) => exe === 'yt-dlp');
+  assert.equal(downloader.length, 2);
+  for (const call of downloader) {
+    assert.deepEqual(call.args.slice(0, 2), ['--js-runtimes', `deno:${deno}`]);
+    assert.deepEqual(call.args.slice(-2), ['--', url]);
+  }
+});
+
+test('leaves out --js-runtimes when deno is not found as an absolute path', async (t) => {
+  const { analyze, calls } = await fixture(t);
+  await analyze();
+  for (const call of calls.filter(({ exe }) => exe === 'yt-dlp')) assert(!call.args.includes('--js-runtimes'));
+});
+
+test('refuses unavailable media tools, invalid durations and decode failures before analysis', async (t) => {
+  for (const [options, reason] of [
+    [{ missing: 'ffmpeg' }, /ffmpeg is missing/],
+    [{ metadata: stdout({ duration: 0 }) }, /duration is unavailable/],
+    [{ download: async ({ cwd }) => { await fs.writeFile(path.join(cwd, 'video.mp4'), ''); return stdout(null); } },
+      /MP4 is empty/],
+    [{ frameFailure: 'scene' }, /could not decode its frames/],
+    [{ frameFailure: 'missing-data' }, /scene detection produced no frames/],
+    [{ frameFailure: 'frame' }, /could not extract a sampled frame/],
+    [{ frameFailure: 'audio' }, /audio could not be decoded/],
+  ]) {
+    const { analyze, analysisCalls, root } = await fixture(t, options);
+    await assert.rejects(analyze, reason);
+    assert.equal(analysisCalls().length, 0);
+    assert.deepEqual(await fs.readdir(root), []);
+  }
+});
 
 test('sends shell-free CLI arguments, scene-sampled 640 px frames and the local transcript after the estimate', async (t) => {
   const { analyze, calls, root, estimates, analysisCalls, extractions } = await fixture(t);
@@ -152,21 +225,22 @@ test('sends shell-free CLI arguments, scene-sampled 640 px frames and the local 
   assert.deepEqual(analysis.env, calls[0].env);
   assert.equal(calls[0].cwd, analysis.cwd);
   assert.deepEqual(calls[1].args.slice(-2), ['--', url]);
+  const video = path.join(calls[2].cwd, 'video.mp4');
   assert.deepEqual(calls[2].args, [
     '--ignore-config', '--no-plugin-dirs', '--no-cache-dir', '--no-playlist', '--use-extractors',
     'youtube,vimeo', '--no-progress', '--no-warnings', '--ffmpeg-location', 'ffmpeg',
     '--max-filesize', '4G', '--match-filter', 'duration <= 3600 & !is_live & !is_upcoming',
     '-f', 'bv[ext=mp4][width<=1280][height<=1280]+ba[ext=m4a]/b[ext=mp4][width<=1280][height<=1280]',
-    '--merge-output-format', 'mp4', '-o', path.join(analysis.cwd, 'video.mp4'), '--', url,
+    '--merge-output-format', 'mp4', '-o', video, '--', url,
   ]);
   // Pass 1 samples by scene change plus the 10-second gap, writing no full frames.
-  assert.deepEqual(calls[4].args, sampleArgs(path.join(analysis.cwd, 'video.mp4'), defaults, 'frames.txt', 'hashes.gray'));
+  assert.deepEqual(calls[4].args, sampleArgs(video, defaults, 'frames.txt', 'hashes.gray'));
   assert.match(calls[4].args[calls[4].args.indexOf('-vf') + 1],
     /select='eq\(n,0\)\+gt\(scene,0\.3\)\+gte\(t-prev_selected_t,10\)',metadata=mode=print:file=frames\.txt,scale=9:8/);
   // Pass 2 extracts each kept moment at 640 px on the long edge.
   assert.equal(extractions().length, 4);
   for (const [i, call] of extractions().entries()) {
-    assert.deepEqual(call.args, frameArgs(path.join(analysis.cwd, 'video.mp4'), i, 640, path.join(analysis.cwd, `frame-000${i}.jpg`)));
+    assert.deepEqual(call.args, frameArgs(video, i, 640, path.join(analysis.cwd, `frame-000${i}.jpg`)));
     assert.match(call.args[call.args.indexOf('-vf') + 1], /^scale=w='min\(640,iw\)':h='min\(640,ih\)'/);
   }
   assert.deepEqual(calls[9].args.slice(-10), ['-vn', '-ac', '1', '-ar', '16000', '-t', '3601', '-f', 's16le', path.join(analysis.cwd, 'speech.pcm')]);
@@ -396,11 +470,15 @@ test('analyzes video with no audio track and does not call Whisper', async (t) =
 });
 
 test('real FFmpeg: scene changes and the gap are sampled, static repeats are deduped, frames are 640 or 1280 px', async (t) => {
-  try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); }
-  catch (err) {
-    if (err.code !== 'ENOENT') throw err;
-    t.skip('FFmpeg executable unavailable');
-    return skipped;
+  for (const tool of ['ffmpeg', 'ffprobe']) {
+    try { execFileSync(tool, ['-version'], { stdio: 'ignore' }); }
+    catch (err) {
+      if (tool === 'ffmpeg' && err.code === 'ENOENT' && process.env.MAKO_REQUIRE_FFMPEG !== '1') {
+        t.skip('FFmpeg executable unavailable');
+        return skipped;
+      }
+      throw new Error(`FFmpeg coverage required: ${tool} could not run. Install FFmpeg and ffprobe on PATH.`, { cause: err });
+    }
   }
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'test-s54-ffmpeg-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
@@ -559,7 +637,7 @@ test('Video Scout offers both providers and Claude bypasses the Gemini key and l
   });
   // Closing the pane stops local Whisper as well as the run in main (Codex finding on 8ad4b6d).
   assert.match(js, /if \(claudeVideoScout\) \{\s*\/\/[^\n]*\n\s*if \(window\.ccSTT && window\.ccSTT\.cancelVideoTranscription\) window\.ccSTT\.cancelVideoTranscription\(id\);\s*cc\.claudeVideoScoutCancel\(id\);/);
-  assert.match(js, /if \(claudeVideoScout\) \{\s*runClaudeVideoInPane\(id, opts.videoUrl, opts.analysisFocus, opts.claudeVideoSettings\);\s*return;/);
+  assert.match(js, /if \(claudeVideoScout\) \{\s*cc\.ptyRelease\(id\);[^\n]*\n\s*runClaudeVideoInPane\(id, opts\.videoUrl, opts\.analysisFocus, opts\.claudeVideoSettings\);\s*return id;/);
 });
 
 test('the modal loads, validates and remembers Claude settings, and the estimate bar sends the answer', async () => {
@@ -714,38 +792,8 @@ test('the real process runner times out, caps output and reports a missing execu
   assert.equal(slow.stopped, 'timed out');
   const loud = await runProcess(process.execPath, ['-e', "process.stdout.write('x'.repeat(3 * 1024 * 1024)); setInterval(() => {}, 1000)"], { ...opts, timeoutMs: 10000 });
   assert.equal(loud.stopped, 'produced too much output');
-  const missing = await runProcess(path.join(os.tmpdir(), 'mako-no-such-tool-' + process.pid), [], { ...opts, timeoutMs: 5000 });
+  const missing = await runProcess(path.join(os.tmpdir(), 'mako-no-such-tool-' + process.pid + (process.platform === 'win32' ? '.exe' : '')), [], { ...opts, timeoutMs: 5000 });
   assert.equal(missing.error?.code, 'ENOENT');
-});
-
-test('findTool ignores relative PATH entries and folders, strips quotes, and on Windows finds the npm claude.exe', async (t) => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'test-s54-path-'));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
-  const exe = (name) => (process.platform === 'win32' ? name + '.exe' : name);
-  const spaced = path.join(root, 'with space');
-  const folderOnly = path.join(root, 'folder-only');
-  await fs.mkdir(spaced);
-  await fs.mkdir(path.join(folderOnly, exe('sometool')), { recursive: true });
-  await fs.writeFile(path.join(spaced, exe('sometool')), 'fake', { mode: 0o755 });
-  // Run from the temp folder so 'with space' is a real relative entry that would resolve to the tool.
-  // (path.relative would return an absolute path when the temp folder is on another drive, as on CI.)
-  const previous = process.cwd();
-  process.chdir(root);
-  try {
-    assert.equal(await findTool('sometool', { PATH: 'with space' }), null, 'a relative PATH entry is never searched');
-  } finally {
-    process.chdir(previous);
-  }
-  assert.equal(await findTool('sometool', { PATH: folderOnly }), null, 'a folder with the tool’s name is not the tool');
-  assert.equal(await findTool('sometool', { Path: [folderOnly, `"${spaced}"`].join(path.delimiter) }), path.join(spaced, exe('sometool')));
-  if (process.platform === 'win32') {
-    const npm = path.join(root, 'npm');
-    const native = path.join(npm, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
-    await fs.mkdir(path.dirname(native), { recursive: true });
-    await fs.writeFile(path.join(npm, 'claude.cmd'), 'fake shim');
-    await fs.writeFile(native, 'fake');
-    assert.equal(await findTool('claude', { PATH: npm }), native, 'the native claude.exe is used, never the .cmd shim');
-  }
 });
 
 test('IPC refuses credentials, ports, bad pane IDs and over-long focus before any work', async () => {
@@ -816,9 +864,48 @@ test('IPC maps Whisper replies, cancels only its own run, and logs real errors b
   assert(causes.at(-1) instanceof RangeError, 'the original error goes to the developer console');
 });
 
+test('IPC reports failed renderer deliveries and cancels an active request on shutdown', async () => {
+  let phase = 'transcript';
+  let sendFailure = true;
+  const sent = [];
+  const errors = [];
+  const event = { sender: { send: (_channel, payload) => {
+    if (sendFailure) throw new Error('fixture renderer unavailable');
+    sent.push(payload);
+  } } };
+  const scout = createClaudeVideoScoutIpc({
+    trustedSenderGate: { assess: (candidate) => ({ ok: candidate === event }) },
+    validateVideoUrl: (candidate) => candidate,
+    log: (line) => errors.push(line),
+    analyze: async ({ focus, progress, transcribe, confirm }) => {
+      assert.equal(focus, 'fixture focus');
+      if (phase === 'transcript') return transcribe(Buffer.from([0, 0]), { durationSeconds: 1 });
+      if (!sendFailure) progress('Fixture status');
+      return confirm('Fixture estimate');
+    },
+  });
+  const request = { id: 'pty1', url, focus: '  fixture focus  ' };
+  assert.equal(scout.shutdown(), null);
+  const transcript = await scout.run(event, request);
+  assert.equal(transcript.error, 'Mako could not send the audio to local Whisper.');
+  phase = 'confirm';
+  const estimate = await scout.run(event, request);
+  assert.equal(estimate.error, 'Mako could not show the estimate in the Video Scout pane.');
+  assert.deepEqual(errors, [transcript.error, estimate.error]);
+
+  sendFailure = false;
+  const waiting = scout.run(event, request);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sent[0].status, 'Fixture status');
+  assert.equal(scout.shutdown(), waiting);
+  assert.equal((await waiting).error, 'Claude Video Scout was cancelled.');
+  assert.equal(scout.shutdown(), null);
+  assert.equal(errors.length, 2);
+});
+
 test('main cancels the run when the window reloads, and the renderer shows Whisper failures and cleans terminal text', async () => {
   const main = await fs.readFile(path.join(__dirname, 'main.js'), 'utf8');
-  assert.match(main, /win\.webContents\.on\('did-start-navigation', \(details, _url, isInPlace, isMainFrame\) => \{\s*const mainFrame = details\?\.isMainFrame \?\? isMainFrame;\s*const sameDocument = details\?\.isSameDocument \?\? isInPlace;\s*if \(mainFrame && !sameDocument\) claudeScout\.shutdown\(\);/);
+  assert.match(main, /win\.webContents\.on\('did-start-navigation', \(details, url, isInPlace, isMainFrame\) => \{\s*const mainFrame = details\?\.isMainFrame \?\? isMainFrame;\s*const sameDocument = details\?\.isSameDocument \?\? isInPlace;\s*if \(mainFrame && !sameDocument\) \{\s*claudeScout\.shutdown\(\);/);
 
   const js = await fs.readFile(path.join(__dirname, 'renderer/app.js'), 'utf8');
   const writes = [];

@@ -33,6 +33,7 @@
     const host = d.host;
     const roleLabel = typeof d.roleLabel === 'function' ? d.roleLabel : (r) => r;
     const onResume = d.onResume, onFresh = d.onFresh, onDismiss = d.onDismiss;
+    const onLaunchError = d.onLaunchError;
     let rows = [];
     const pending = new Set();
     const failed = new Set();
@@ -50,7 +51,11 @@
       b.onclick = handler;
       return b;
     }
-    function drop(row) { rows = rows.filter((r) => r !== row); draw(); }
+    function drop(row) {
+      failed.delete(row);
+      rows = rows.filter((r) => r !== row);
+      draw();
+    }
 
     async function choose(row, launch) {
       if (pending.has(row)) return;
@@ -60,8 +65,9 @@
       let started;
       try {
         started = await launch(row);
-      } catch {
+      } catch (err) {
         started = false;
+        if (typeof onLaunchError === 'function') onLaunchError(err);
       } finally {
         pending.delete(row);
       }
@@ -82,6 +88,7 @@
       const n = rows.length;
       head.appendChild(node('span', null, `${n === 1 ? 'One Claude pane was' : n + ' Claude panes were'} open when Mako last closed. Resume each conversation, or start fresh.`));
       const dismissAll = button('Not now', 'mini ghost', 'Don\'t offer these again', () => {
+        if (pending.size) return;
         const all = rows; rows = []; draw();
         failed.clear();
         for (const r of all) onDismiss(r);

@@ -11,7 +11,8 @@
 //
 // Not covered here: the emblem image upload (not built; Blue's question 10), push to talk with a
 // real microphone, and Ctrl K / Ctrl Space against a focused live terminal (no PTY runs in this
-// harness); BLUE-CHECKLIST.md step 81 covers the last two on Blue's PC.
+// harness). BLUE-CHECKLIST.md step 81 was their PC check until Blue cut it on 2026-12-01 (D-095);
+// issue #388 tracks covering them in the S72 smoke test.
 
 const strictAssert = require('node:assert/strict');
 const { spawnSync } = require('child_process');

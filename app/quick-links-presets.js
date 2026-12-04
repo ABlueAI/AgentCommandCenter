@@ -2,9 +2,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const helpers = require('./helper-programs');
 const policy = require('./quick-links-policy');
-const { resolveFirefoxExe } = require('./launchers');
 
 const FILE = 'quick-links-presets.json';
 const PROFILE = 'Mako';
@@ -80,18 +79,24 @@ function verifyProfile(root) {
   }
   try {
     const directory = relative === '1' ? path.join(root, profilePath) : profilePath;
-    if (fs.statSync(directory).isDirectory()) return { ok: true };
+    if (!fs.statSync(directory).isDirectory()) return refuse('firefox-profile-unreadable');
+    return { ok: true };
   } catch (error) {
     if (error.code !== 'ENOENT') return refuse('firefox-profile-unreadable');
   }
   return refuse('firefox-profile-missing');
 }
 
-function createQuickLinksPresets({ settingsDir, appData, env = process.env, isWin = process.platform === 'win32', spawnFirefox = spawn }) {
+function createQuickLinksPresets({
+  settingsDir, appData, isWin = process.platform === 'win32',
+  resolveFirefox = () => helpers.resolve('firefox'), spawnFirefox = helpers.spawn,
+}) {
   const file = path.join(settingsDir, FILE);
 
   function list() {
     const loaded = loadPresets(file);
+    // The optional configuration is empty until the user creates it.
+    if (loaded.reason === 'presets-file-missing') return { ok: true, presets: [] };
     if (!loaded.ok) return loaded;
     return { ok: true, presets: Array.from(loaded.presets.values(), ({ id, label }) => ({ id, label })) };
   }
@@ -107,7 +112,7 @@ function createQuickLinksPresets({ settingsDir, appData, env = process.env, isWi
     if (!isWin) return refuse('firefox-platform-unsupported');
     const profile = verifyProfile(path.join(appData, 'Mozilla', 'Firefox'));
     if (!profile.ok) return profile;
-    const firefox = resolveFirefoxExe({ env, isFile: (filePath) => fs.statSync(filePath, { throwIfNoEntry: false })?.isFile() });
+    const firefox = resolveFirefox();
     if (!firefox.ok) return firefox;
     const args = ['-P', PROFILE, ...preset.urls.flatMap((url) => ['-new-tab', url])];
     try {
@@ -116,7 +121,11 @@ function createQuickLinksPresets({ settingsDir, appData, env = process.env, isWi
         child.once('error', reject);
         child.once('spawn', () => { child.unref(); resolve(); });
       });
-    } catch { return refuse('firefox-launch-failed'); }
+    } catch (error) {
+      if (['ENOENT', 'ENOTDIR'].includes(error?.code)) return refuse('firefox-not-found');
+      if (['EACCES', 'EPERM'].includes(error?.code)) return refuse('firefox-executable-unreadable');
+      return refuse('firefox-launch-failed');
+    }
     return { ok: true };
   }
 
