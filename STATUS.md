@@ -3,7 +3,17 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-03 by the PR sweeper's second status PR of the day (covers main up to f4f6764:
+Updated 2026-12-04 by the PR sweeper's status PR of the day (covers main up to 6a6765b:
+PR #407, Video Scout's "Analysis focus / instructions" box is styled like the dialog's other
+inputs in every theme, and its only limit is the enforced 2,000 characters (the `maxlength="4000"`
+is gone); Blue reported on 2026-12-03 that he couldn't see the box; PR #372, four Windows CI audit
+rows (the real FFmpeg test is required in CI with a pinned, SHA-256-checked FFmpeg; Pester 3.4.0
+pinned; every Pester suite timed; CI now depends on those two pinned downloads); PR #415, Firefox
+presets error-handling follow-ups from #221 (discovery keeps looking after a read error, distinct
+refusals, an absent optional presets file lists zero presets); none of them is a plan row
+(summaries: builder's reading of each PR's TLDR); verified: GitHub's REST API, read 2026-12-04
+about 06:40 and 07:00 UTC, shows them merged 2026-12-04 06:37 to 06:40 UTC in that order).
+Before that: updated 2026-12-03 by the PR sweeper's second status PR of the day, PR #409 (covers main up to f4f6764:
 PR #404, the aquarium test harness answers the pane-id call from #325, which fixes #401 (`main`'s
 "App tests (Windows)" check is green again; test harness only, not a plan row; summary: builder's
 reading of PR #404's TLDR); verified: GitHub's REST API, read 2026-12-04 about 00:25 UTC, shows it
