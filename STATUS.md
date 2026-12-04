@@ -3,13 +3,18 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-03 by the PR sweeper's second status PR of the day (covers main up to 5be1651:
+Updated 2026-12-03 by the PR sweeper's second status PR of the day (covers main up to f4f6764:
+PR #404, the aquarium test harness answers the pane-id call from #325, which fixes #401 (`main`'s
+"App tests (Windows)" check is green again; test harness only, not a plan row; summary: builder's
+reading of PR #404's TLDR); verified: GitHub's REST API, read 2026-12-04 about 00:25 UTC, shows it
+merged 2026-12-03 19:32 UTC, issue #401 closed, and all 7 checks green on `main` at f4f6764).
+Before that, the same PR covered main up to 5be1651:
 PR #323, the main process starts its helper programs (PowerShell, taskkill, Git, VS Code and the
 rest) by full path without a shell, and reports a missing one (#258, #275); PR #325, PTY start-up
 options, main-issued pane IDs and input checks (#262, #263, #268); PR #322, S20's aquarium tab MVP
 (S20 stays `IN PROGRESS`: Blue's look on H1, checklist step 55, his 2 working days and the old
 layout's removal remain); only #322 is a plan row (summaries: builder's reading of each PR's TLDR). After these three merged, `main`'s "App tests
-(Windows)" check fails (issue #401, open; fix in PR #404, open); verified: GitHub's REST API, read
+(Windows)" check failed (issue #401; fixed by PR #404, above); verified: GitHub's REST API, read
 2026-12-03 about 18:45 UTC, shows them merged 2026-12-03 07:08 to 07:49 UTC in that order, and that
 check failing on `main` at 5be1651).
 Before that: updated 2026-12-03 by the PR sweeper's status PR of the day, PR #400 (covers main up to 9d77f19:
