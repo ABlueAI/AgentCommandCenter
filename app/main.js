@@ -1564,7 +1564,12 @@ ipcMain.handle('page-report-to-reviewer', async (e) => {
       text = fs.readFileSync(fd, 'utf8');
     } finally { fs.closeSync(fd); }
   } catch (err) {
-    return { ok: false, error: 'page-report-missing', hint: 'The Page Reader has not written report.md yet.' };
+    if (err.code === 'ENOENT') {
+      return { ok: false, error: 'page-report-missing', hint: 'The Page Reader has not written report.md yet.' };
+    }
+    const reason = helperError(err);
+    reportIpcRefusal('page-report-to-reviewer read', reason);
+    return { ok: false, error: 'page-report-read-failed', hint: `Could not read the Page Reader report (${reason}).` };
   }
   const sandbox = await createOutputSandbox('page-report');
   if (!sandbox || !sandbox.ok) return { ok: false, error: 'page-report-sandbox-failed' };
@@ -1624,6 +1629,21 @@ handleTrustedIpc('review-diff', async (request) => {
   }
   const authorized = launcherAuthorizer.authorize(worktree);
   if (!authorized.ok) return { ok: false, error: authorized.reason };
+  const fileName = '.agent-review.diff';
+  let untracked;
+  try {
+    const listing = await runHelper('git', ['-C', authorized.dir, 'ls-files', '--others', '--exclude-standard', '-z'],
+      { windowsHide: true });
+    untracked = listing.split('\0').filter((name) => name && name !== fileName);
+  } catch (error) {
+    reportIpcRefusal('review-diff untracked check', helperError(error));
+    return { ok: false, error: 'git-untracked-check-failed' };
+  }
+  if (untracked.length) {
+    const names = untracked.slice(0, 5).map((name) =>
+      JSON.stringify(name.length > 120 ? name.slice(0, 120) + '…' : name)).join(', ');
+    return { ok: false, error: `Untracked files outside the review diff (${untracked.length}): ${names}. Stage them to include them, then retry.` };
+  }
   let diff;
   try {
     diff = await runHelper('git', ['-C', authorized.dir, 'diff', '--end-of-options', base, '--'],
@@ -1632,7 +1652,6 @@ handleTrustedIpc('review-diff', async (request) => {
     reportIpcRefusal('review-diff', helperError(error));
     return { ok: false, error: 'git-diff-failed' };
   }
-  const fileName = '.agent-review.diff';
   const file = path.join(authorized.dir, fileName);
   if (!diff.trim()) return { ok: true, empty: true, fileName };
   try { fs.writeFileSync(file, diff, 'utf8'); }
