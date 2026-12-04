@@ -2627,17 +2627,15 @@ function wireUi() {
   if (focusInput) focusInput.oninput = updateAnalysisFocusCounter;
 }
 
-// Update the "N / 2000" analysis-focus counter from the current textarea value. Uses the shared
-// normalizer so the count matches exactly what will be validated (trim + CRLF/CR/LF/tab -> space).
+// Update the "N / 2,000" analysis-focus counter from the current textarea value. The shared module
+// counts the normalized length (trim + CRLF/CR/LF/tab -> space), exactly what will be validated. The
+// box has no maxlength (nothing is ever cut): past the limit the counter turns red and says by how much.
 function updateAnalysisFocusCounter() {
   const el = $('#analysisFocusInput'); const counter = $('#analysisFocusCounter');
   if (!el || !counter) return;
-  const res = analysisFocus.normalizeAnalysisFocus(el.value);
-  // chars is populated for a valid value (provided) and for the too-long case; blank -> 0. For the
-  // (textarea-unreachable) non-string / control-char cases, fall back to the raw length.
-  const len = (typeof res.chars === 'number') ? res.chars : el.value.length;
-  counter.textContent = `${len} / ${analysisFocus.MAX_ANALYSIS_FOCUS_CHARS}`;
-  counter.classList.toggle('over', len > analysisFocus.MAX_ANALYSIS_FOCUS_CHARS);
+  const state = analysisFocus.analysisFocusCounterState(el.value);
+  counter.textContent = state.text;
+  counter.classList.toggle('over', state.over);
 }
 
 // The task field doubles as the URL field for video-scout and page-reader — relabel it accordingly.
