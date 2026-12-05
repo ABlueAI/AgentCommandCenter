@@ -158,6 +158,29 @@ test('installed launchers and media tools resolve from fixed per-user locations'
   for (const [name, file] of Object.entries(expected)) assert.equal(helpers.path(name), file);
 });
 
+test('Firefox checks later install roots after an unreadable candidate', () => {
+  const { createHelperPrograms } = require('./helper-programs');
+  const first = 'X:\\Programs';
+  const second = 'Y:\\Local';
+  const firefox = (root) => path.win32.join(root, 'Mozilla Firefox', 'firefox.exe');
+  for (const laterExists of [true, false]) {
+    const checked = [];
+    const helpers = createHelperPrograms({
+      platform: 'win32',
+      env: { ProgramFiles: first, LOCALAPPDATA: second },
+      isExecutable(file) {
+        checked.push(file);
+        if (file === firefox(first)) throw Object.assign(new Error('unreadable'), { code: 'EACCES' });
+        return laterExists && file === firefox(second);
+      },
+    });
+    assert.deepEqual(helpers.resolve('firefox'), laterExists
+      ? { ok: true, exe: firefox(second) }
+      : { ok: false, reason: 'firefox-executable-unreadable' });
+    assert.deepEqual(checked, [firefox(first), firefox(second)]);
+  }
+});
+
 test('an unreadable install gives a stable refusal without selecting a later candidate', () => {
   const { createHelperPrograms } = require('./helper-programs');
   const checks = [];
