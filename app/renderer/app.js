@@ -506,7 +506,8 @@ async function openInAppTerminal(opts = {}) {
   // Every launch and resume path funnels through here (New agent, Resume and Start fresh, the
   // Agents list, + Shell, the Dockview prototype's new pane, the Reviewer and Video Scout). Refused
   // before a pane id is reserved, so it returns null: no pane was made and no PTY was requested.
-  if (pauseAll && pauseAll.refuseStart(opts.role ? (ROLES[opts.role] ? ROLES[opts.role].label : 'an agent') : 'a shell')) return null;
+  const pauseLabel = opts.role ? (ROLES[opts.role] ? ROLES[opts.role].label : 'an agent') : 'a shell';
+  if (pauseAll && pauseAll.refuseStart(pauseLabel)) return null;
   // S10: Maximum never runs a Claude agent on this PC (authority-choice.js). No pane is created and
   // no PTY is requested: the task goes to a cloud session instead, through the vetted open-external
   // path. Main refuses a Claude pane at Maximum as well (app/authority-level.js).
@@ -542,6 +543,13 @@ async function openInAppTerminal(opts = {}) {
     return null;
   }
   const { id } = reservation;
+  // S19: Pause all may have been turned on while main reserved the id (the one wait above). Refuse
+  // again and hand the id back, before any pane is built or a PTY requested: a pane started now
+  // would also miss the pause's one Esc, since it was not open when the pause began.
+  if (pauseAll && pauseAll.refuseStart(pauseLabel)) {
+    cc.ptyRelease(id);
+    return null;
+  }
   switchTab('terminals');
   const empty = $('#termEmpty'); if (empty) empty.remove();
   const wtName = worktree ? worktree.split(/[\\/]/).pop() : 'shell';

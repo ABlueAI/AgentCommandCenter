@@ -498,6 +498,25 @@ test('S19: while Pause all is on, openInAppTerminal refuses before a pane id is 
   assert.equal(starts.length, 1);
 });
 
+test('S19: Pause all turned on while the pane id is being reserved refuses and releases the id', async () => {
+  const starts = [];
+  const released = [];
+  const reservation = deferred();
+  const app = ptyRenderer(starts, { ptyReserve: () => reservation.promise, ptyRelease: (id) => released.push(id) });
+  app.run('globalThis.acks = [];');
+  const pending = app.run("openInAppTerminal({ worktree: '/synthetic/wt', role: 'builder', cli: 'claude', onStarted: (r) => acks.push(r) })");
+  await tick();
+  pauseOn(app); // Blue presses Pause all while main is still answering pty-reserve.
+  reservation.resolve({ ok: true, id: 'pty7' });
+  assert.equal(await pending, null, 'no pane id is returned');
+  assert.deepEqual(JSON.parse(app.run('JSON.stringify(refused)')), ['Builder']);
+  assert.equal(starts.length, 0, 'no PTY is requested');
+  assert.deepEqual(released, ['pty7'], 'the reserved id goes back to main');
+  assert.equal(app.run('terms.has("pty7")'), false, 'no pane is built');
+  await tick();
+  assert.equal(app.run('acks.length'), 0, 'a refused launch is never acknowledged');
+});
+
 for (const action of ['Resume', 'Start fresh']) {
   test('S19: ' + action + ' while Pause all is on starts nothing and keeps the offer', async () => {
     const starts = [];
