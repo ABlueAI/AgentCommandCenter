@@ -823,6 +823,11 @@ async function openInAppTerminal(opts = {}) {
   const paneData = { term, fit, pane, ro, roConnected: true, role, usageParser };
   // S20: what the aquarium's creature and crew row show for this pane (text only).
   paneData.aquarium = { label, repo: aquariumRepoLabel() };
+  // S18: what the brain tab's task node shows for this pane. Text only; brain-stage.js never
+  // writes any of it back into a pane. Its output lines are read from this pane's own terminal
+  // screen when the brain tab asks (brainScreenLines), so the pane keeps no parsed copy (#235).
+  // The authority this pane was started at (the selector applies only to panes started after it).
+  paneData.brain = { label, repo: aquariumRepoLabel(), branch: worktree ? wtName : '', authority: state.authority || '', openedAt: Date.now(), lastOutputAt: Date.now(), workMarker: null };
   // The ONE close path for this pane. Extracted from the close button's handler (behaviour and
   // ordering are unchanged) and made IDEMPOTENT so that a second caller cannot double-kill a PTY or
   // double-dispose an xterm. On the Dockview prototype branch a panel-removal event is that second
@@ -857,6 +862,7 @@ async function openInAppTerminal(opts = {}) {
     else cancelPty();
     term.dispose(); pane.remove(); terms.delete(id);
     if (terms.size === 0) showTermEmpty();
+    brainRefresh();
     aquariumRefresh();
   };
   // ---- LOCAL ROLLBACK (pre-PTY only) ----------------------------------------------------------
@@ -872,6 +878,7 @@ async function openInAppTerminal(opts = {}) {
     if (copyFlashTimer) { clearTimeout(copyFlashTimer); copyFlashTimer = null; }
     term.dispose(); pane.remove(); terms.delete(id);
     if (terms.size === 0) showTermEmpty();
+    brainRefresh();
     aquariumRefresh();
   };
   paneData.closePane = closeThisPane;
@@ -882,6 +889,7 @@ async function openInAppTerminal(opts = {}) {
   });
   term.textarea && term.textarea.addEventListener('focus', () => { activeTermId = id; });
   terms.set(id, paneData);
+  brainRefresh();
   aquariumRefresh();
 
   // ---- TERMINAL LAUNCH TRANSACTION -------------------------------------------------------------
@@ -1676,6 +1684,7 @@ function startShell(settings) {
     emblemRail = null;
     appendLog('[shell] REFUSED: the repo emblem rail did not start (rail-start-failed); use the repo picker\n');
   }
+  startBrainStage();
   startAquarium();
   // Coming back to the control room: its terminals were display:none, so refit the classic grid
   // (docked panes refit through their own observers).
@@ -1683,6 +1692,211 @@ function startShell(settings) {
     const d = e.detail || {};
     if (d.view === 'tab' && (d.layout === 'old' || d.tab === 'control')) setTimeout(fitAllTerms, 0);
   });
+}
+
+// ---- S18: the brain tab (brain-stage.js) ----------------------------------------------------------
+// The stage reads three things per pane: its pane-status state (S06/S07's hook view), when its PTY
+// last printed, and its last output lines (for the permission or question menu on screen). A card
+// answer goes back through `cc.ptyWrite`, main's one `pty-write` chokepoint, and brain-stage.js only
+// ever produces a digit the menu offered or Esc.
+let brainStage = null;
+const brainStatus = new Map(); // paneId -> { state, since }
+// A pane's last output lines for the brain tab, read from its own terminal screen when asked (a
+// stage refresh, or a card click checking the prompt still on screen) rather than kept as they
+// arrive: xterm already holds the pane's output in its bounded scrollback, so the brain tab adds no
+// parser and no copy (#235). Only rows since the pane last started working are read (its work
+// marker; a menu answered before that is never shown again), and at most BRAIN_SCAN_ROWS of them.
+// If a screen redraw starts above the marker, the tool's header may be left out: the request is
+// then marked incomplete and the card shows the lines above the question, never a guessed key.
+const BRAIN_SCAN_ROWS = 400;
+function brainScreenLines(t) {
+  const buf = t.term.buffer.active;
+  const end = buf.length - 1;
+  const m = t.brain.workMarker;
+  // Markers live in the normal buffer; a full-screen program's alternate screen is read whole.
+  const floor = buf.type === 'normal' && m && !m.isDisposed && m.line >= 0 ? m.line : 0;
+  const start = Math.max(floor, end - BRAIN_SCAN_ROWS + 1);
+  const rows = [];
+  for (let y = start; y <= end; y++) {
+    const row = buf.getLine(y);
+    if (!row) continue;
+    const next = y < end ? buf.getLine(y + 1) : null;
+    // Keep a row's trailing spaces when the next row continues it, so a wrapped line joins whole.
+    rows.push({ text: row.translateToString(!(next && next.isWrapped)), wrapped: y > start && row.isWrapped === true });
+  }
+  return window.ccBrainStage.screenLines(rows, { isChrome: window.PtyParser.isChrome, cutAbove: start > floor });
+}
+function brainNoteStatus(view) {
+  if (!view || typeof view.paneId !== 'string' || !view.paneId) return;
+  const state = typeof view.state === 'string' ? view.state : 'unknown';
+  const prev = brainStatus.get(view.paneId);
+  if (!prev || prev.state !== state) {
+    // A stale unknown remembers that the pane was working, so the stall watch keeps running on it
+    // (pane status ages a silent working pane into unknown after about 2 minutes).
+    const staleFrom = state === 'unknown' && view.reason === 'stale' && prev
+      ? (prev.state === 'working' ? 'working' : (prev.staleFrom || '')) : '';
+    brainStatus.set(view.paneId, { state, since: Date.now(), staleFrom });
+    // Working again means any menu on screen was answered: from now on only rows from the cursor's
+    // line down are read, so a later "needs you" never shows a card for a menu that is gone.
+    const t = terms.get(view.paneId);
+    if (state === 'working' && t && t.brain) {
+      if (t.brain.workMarker) t.brain.workMarker.dispose();
+      t.brain.workMarker = t.term.registerMarker(0) || null;
+    }
+  }
+  brainRefresh();
+}
+function brainInput(id) {
+  const t = terms.get(id);
+  if (!t || !t.brain) return null;
+  const s = brainStatus.get(id);
+  const screen = brainScreenLines(t);
+  return {
+    id, title: t.brain.label, repo: t.brain.repo, branch: t.brain.branch, role: t.role || '', authority: t.brain.authority,
+    status: s ? s.state : 'unknown', statusSince: s ? s.since : t.brain.openedAt, lastOutputAt: t.brain.lastOutputAt,
+    staleFrom: s && s.staleFrom ? s.staleFrom : '',
+    lines: screen.lines, linesTruncated: screen.truncated,
+  };
+}
+// Output can reach the screen after its pane's "needs you" status (xterm parses writes in batches),
+// so a pane that waits on Blue refreshes the stage once its output is on screen, at most every 100 ms.
+let brainOutputTimer = null;
+function brainOutputParsed(id) {
+  if (!brainStage || brainOutputTimer !== null) return;
+  const s = brainStatus.get(id);
+  if (!s || s.state !== 'attention') return;
+  brainOutputTimer = setTimeout(() => { brainOutputTimer = null; brainRefresh(); }, 100);
+}
+function brainInputs() {
+  const out = [];
+  for (const id of terms.keys()) { const p = brainInput(id); if (p) out.push(p); }
+  return out;
+}
+function brainRefresh() {
+  if (!brainStage) return;
+  try { brainStage.update(brainInputs()); }
+  catch { appendLog('[brain] REFUSED: the stage could not update (update-failed)\n'); }
+}
+function brainTabShowing() {
+  return !!(shell && shell.getState().layout === 'tabs' && shell.getState().view === 'tab' && shell.getState().tab === 'brain');
+}
+// The shark (brief 7): shark-renderer.js (an ES module, loaded after the classic scripts) draws it;
+// shark-shape.js's clock decides when. It draws only while the brain tab is showing and the window
+// is visible, at 30 fps by default, and holds still under reduced motion. A renderer that can't
+// start (no WebGL, the module failed to load) is shown on the stage with its reason.
+// A refusal's fixed kind (brain-stage.js and shark-renderer.js set `kind` on what they throw);
+// anything else becomes the fallback. An exception's own text is never echoed.
+function refusalKind(e, fallback) {
+  return e && typeof e.kind === 'string' && /^[a-z0-9-]{1,40}$/.test(e.kind) ? e.kind : fallback;
+}
+let sharkClock = null;
+let sharkRenderer = null;
+function startShark(shape) {
+  const begin = () => {
+    if (sharkRenderer || !brainStage) return;
+    const sharkFailed = (kind) => {
+      brainStage.setShark({ note: `The shark stopped (${kind})`, error: true });
+      appendLog(`[shark] REFUSED: the shark stopped drawing (${kind})\n`);
+    };
+    try {
+      sharkRenderer = window.ccSharkRenderer.create({ host: brainStage.sharkHost, shape, geo: window.ccSharkShape, onError: (kind) => { if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); } });
+    } catch (e) {
+      const reason = refusalKind(e, 'renderer-failed');
+      brainStage.setShark({ note: `The shark can't draw here (${reason})`, error: true });
+      appendLog(`[shark] REFUSED: the renderer did not start (${reason})\n`);
+      return;
+    }
+    const reduced = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+    sharkClock = window.ccSharkShape.createSharkClock({
+      draw: (frame) => sharkRenderer.draw(frame),
+      requestFrame: (cb) => requestAnimationFrame(cb),
+      cancelFrame: (id) => cancelAnimationFrame(id),
+      now: () => performance.now(),
+      isHidden: () => document.hidden || !brainTabShowing(),
+      prefersReducedMotion: () => !!(reduced && reduced.matches),
+      log: (line) => appendLog(line),
+      onError: sharkFailed,
+    });
+    const wake = () => { sharkClock.visibilityChanged(); };
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) sharkRenderer.resize(); wake(); });
+    window.addEventListener('resize', () => { if (brainTabShowing()) sharkRenderer.resize(); });
+    if (reduced && typeof reduced.addEventListener === 'function') reduced.addEventListener('change', wake);
+    sharkClock.start();
+  };
+  // The renderer starts the first time the brain tab shows, so a session spent in the control room
+  // never creates a WebGL context.
+  const whenShown = (fn) => {
+    if (brainTabShowing()) { fn(); return; }
+    const onChange = () => { if (brainTabShowing()) { window.removeEventListener('mako-shell-change', onChange); fn(); } };
+    window.addEventListener('mako-shell-change', onChange);
+  };
+  if (window.ccSharkRenderer) { whenShown(begin); return; }
+  let done = false;
+  window.addEventListener('mako-shark-renderer-ready', () => { if (!done) { done = true; whenShown(begin); } }, { once: true });
+  setTimeout(() => {
+    if (done) return;
+    done = true;
+    if (window.ccSharkRenderer) { whenShown(begin); return; }
+    brainStage.setShark({ note: 'The shark can\'t draw here (renderer-module-missing)', error: true });
+    appendLog('[shark] REFUSED: the renderer module did not load (renderer-module-missing)\n');
+  }, 10000);
+}
+function startBrainStage() {
+  const frame = $('#makoPanel-brain');
+  const host = frame && frame.querySelector('.mk-frame-main');
+  if (!host || !window.ccBrainStage || !window.ccInFocusCard || !window.PtyParser || typeof window.PtyParser.isChrome !== 'function') {
+    appendLog('[brain] REFUSED: the brain tab did not start (brain-module-missing); your agents are in the control room\n');
+    return;
+  }
+  try {
+    const note = host.querySelector('.mk-frame-note');
+    if (note) note.remove();
+    brainStage = window.ccBrainStage.createBrainStage({
+      doc: document, host, inFocus: window.ccInFocusCard,
+      onViewPaused: (paused) => { if (sharkClock) { if (paused) sharkClock.pause(); else sharkClock.resume(); } },
+      log: (line) => appendLog(line),
+      readPane: (id) => brainInput(id),
+      onKeys: (id, keys) => {
+        if (!terms.has(id)) return { ok: false, reason: 'pane-closed' };
+        cc.ptyWrite(id, keys);
+        return { ok: true };
+      },
+      // Open pane shows the pane itself: the control room's Terminals view, its docked tab brought
+      // forward or another maximized pane restored, then focus (the aquarium's reveal path).
+      onOpenPane: (id) => aquariumRevealPane(id, 'brain-open'),
+    });
+  } catch (e) {
+    brainStage = null;
+    appendLog(`[brain] REFUSED: the brain tab did not start (${refusalKind(e, 'start-failed')}); your agents are in the control room\n`);
+    return;
+  }
+  // The shark's shape file (brief 7): checked strictly; a bad or missing file is shown and logged,
+  // and the last good shape stays. shark-renderer.js draws it (startShark).
+  if (window.ccSharkShape) {
+    const loader = window.ccSharkShape.createShapeLoader({ log: (line) => appendLog(line) });
+    loader.load(() => fetch('../assets/shark/shark-shape-B3.json').then((r) => { if (!r.ok) throw new Error('missing'); return r.text(); }))
+      .then((res) => {
+        if (res.ok) brainStage.setShark({ note: `Shape ${res.shape.id} (${res.shape.name}) loaded` });
+        else brainStage.setShark({ note: `Shark shape refused (${res.reason})${res.fellBack ? '; using the last good shape' : ''}`, error: true });
+        if (res.shape) startShark(res.shape);
+      })
+      .catch(() => {
+        brainStage.setShark({ note: 'The shark can\'t draw here (start-failed)', error: true });
+        appendLog('[shark] REFUSED: the shark did not start (start-failed)\n');
+      });
+  } else {
+    brainStage.setShark({ note: 'Shark shape refused (shape-module-missing)', error: true });
+    appendLog('[shark] REFUSED: the shape module did not load\n');
+  }
+  // Ctrl+F on the brain tab finds a node; elsewhere it is left alone (terminals keep their own).
+  window.addEventListener('keydown', (e) => {
+    if (brainStage && brainTabShowing() && window.ccBrainStage.isFindChord(e)) { e.preventDefault(); e.stopPropagation(); brainStage.focusFind(); }
+  }, true);
+  // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
+  setInterval(() => { if (!document.hidden && brainTabShowing()) brainRefresh(); }, 5000);
+  window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) brainRefresh(); });
+  brainRefresh();
 }
 
 // ---- S20: the aquarium tab (aquarium.js, on aquarium-engine.js) -----------------------------------
@@ -1697,6 +1911,7 @@ function aquariumRepoLabel() {
   const o = sel && sel.selectedOptions && sel.selectedOptions[0];
   return o && o.value ? o.textContent : '';
 }
+
 function aquariumPanes() {
   const out = [];
   for (const [id, t] of terms) {
@@ -1733,7 +1948,8 @@ function aquariumNoteStatus(view) {
 }
 // Bring a pane into view in the control room: switch it to its Terminals view, un-maximize another
 // pane or bring a docked pane's tab forward, then focus it. Throws a refusal with a kind if the pane can't be shown.
-function aquariumRevealPane(id) {
+// The brain tab's Open pane uses it too (S18), with its own reason in the restore log.
+function aquariumRevealPane(id, reason = 'aquarium-open') {
   if (!terms.has(id)) { const e = new Error('pane-closed'); e.kind = 'pane-closed'; throw e; }
   shell.setTab('control');
   // The control room's own Terminals view (it may be on Agents, Library or Logs).
@@ -1746,7 +1962,7 @@ function aquariumRevealPane(id) {
     // Dockview leaves a maximized group when another becomes active: keep the ⛶/🗗 buttons true.
     refreshDockedMaximizeGlyphs();
   } else if (paneMaximizer.maximizedId && paneMaximizer.maximizedId !== id) {
-    paneMaximizer.restore('aquarium-open');
+    paneMaximizer.restore(reason);
   }
   const t = terms.get(id);
   activeTermId = id;
@@ -1870,7 +2086,12 @@ async function boot() {
   appendLog(`[build] ${buildLabel}\n`);
   cc.onPtyData(({ id, data }) => {
     const t = terms.get(id);
-    if (t) { t.term.write(data); t.usageParser?.feed(data); }
+    if (t) {
+      // The brain tab reads this pane's screen, so it hears when this chunk is on it (brainOutputParsed).
+      t.term.write(data, t.brain ? () => brainOutputParsed(id) : undefined);
+      t.usageParser?.feed(data);
+      if (t.brain) t.brain.lastOutputAt = Date.now();
+    }
   });
   cc.onClaudeVideoScoutEvent(handleClaudeVideoEvent);
   // S09: the main-error listener (top of boot) is up, so a session-memory refusal or a refused Resume is shown.
@@ -1925,6 +2146,7 @@ const paneStatusSetup = (window.ccPaneStatus && window.ccPaneStatusBadge)
   : null;
 if (paneStatusBadge) {
   window.ccPaneStatus.onView((view) => {
+    brainNoteStatus(view);
     aquariumNoteStatus(view);
     const shown = paneStatusBadge.update(view);
     if (shown && view && view.paneId) {
@@ -2040,6 +2262,10 @@ function setupSTTControls() {
     // Last, and after this handler returns: a pending push-to-talk stop calls the engine, which
     // reports 'transcribing' at once; doing it here would let this 'recording' update overwrite it.
     if (pushToTalk) setTimeout(() => pushToTalk.onSttStatus(st), 0);
+    // S18: the shark listens while Blue holds Ctrl Space (Mako's own state, never a task's).
+    // Thinking and speaking come with the conductor (S51), through the same setState call.
+    if (sharkClock) sharkClock.setState(st === 'recording' ? 'listening' : 'idle');
+    if (brainStage) brainStage.setShark({ state: st === 'recording' ? 'Listening' : 'Idle' });
   };
   // start() and stopAndTranscribe() report their expected failures themselves; anything that
   // still throws or rejects here is unexpected, so its reason is shown, never swallowed.
