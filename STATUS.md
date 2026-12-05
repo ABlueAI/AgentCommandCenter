@@ -3,13 +3,37 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-03 by the PR sweeper's status PR of the day (covers main up to 9d77f19:
+Updated 2026-12-04 by the PR sweeper's status PR of the day (covers main up to 6a6765b:
+PR #407, Video Scout's "Analysis focus / instructions" box is styled like the dialog's other
+inputs in every theme, and its only limit is the enforced 2,000 characters (the `maxlength="4000"`
+is gone); Blue reported on 2026-12-03 that he couldn't see the box; PR #372, four Windows CI audit
+rows (the real FFmpeg test is required in CI with a pinned, SHA-256-checked FFmpeg; Pester 3.4.0
+pinned; every Pester suite timed; CI now depends on those two pinned downloads); PR #415, Firefox
+presets error-handling follow-ups from #221 (discovery keeps looking after a read error, distinct
+refusals, an absent optional presets file lists zero presets); none of them is a plan row
+(summaries: builder's reading of each PR's TLDR); verified: GitHub's REST API, read 2026-12-04
+about 06:40 and 07:00 UTC, shows them merged 2026-12-04 06:37 to 06:40 UTC in that order).
+Before that: updated 2026-12-03 by the PR sweeper's second status PR of the day, PR #409 (covers main up to f4f6764:
+PR #404, the aquarium test harness answers the pane-id call from #325, which fixes #401 (`main`'s
+"App tests (Windows)" check is green again; test harness only, not a plan row; summary: builder's
+reading of PR #404's TLDR); verified: GitHub's REST API, read 2026-12-04 about 00:25 UTC, shows it
+merged 2026-12-03 19:32 UTC, issue #401 closed, and all 7 checks green on `main` at f4f6764).
+Before that, the same PR covered main up to 5be1651:
+PR #323, the main process starts its helper programs (PowerShell, taskkill, Git, VS Code and the
+rest) by full path without a shell, and reports a missing one (#258, #275); PR #325, PTY start-up
+options, main-issued pane IDs and input checks (#262, #263, #268); PR #322, S20's aquarium tab MVP
+(S20 stays `IN PROGRESS`: Blue's look on H1, checklist step 55, his 2 working days and the old
+layout's removal remain); only #322 is a plan row (summaries: builder's reading of each PR's TLDR). After these three merged, `main`'s "App tests
+(Windows)" check failed (issue #401; fixed by PR #404, above); verified: GitHub's REST API, read
+2026-12-03 about 18:45 UTC, shows them merged 2026-12-03 07:08 to 07:49 UTC in that order, and that
+check failing on `main` at 5be1651).
+Before that: updated 2026-12-03 by the PR sweeper's status PR of the day, PR #400 (covers main up to 9d77f19:
 PR #361, the account guard recognises a push spelled through a git alias (#337); PR #348, Library
 refresh races (audit rows; one scan at a time); PR #398, Video Scout scripts and follow-ups (four
 audit rows); PR #397, PowerShell tests that can't fail (four test-audit rows); PR #370, behaviour
 tests instead of source-text checks (three test-audit rows); PR #399, Video Scout's duration probe
 no longer hangs on Windows (every child gets a closed stdin; the cause of checklist step 100's
-refusals); none of them is a plan row; verified: GitHub's REST API, read 2026-12-03 about 06:50
+refusals, builder's reading of PR #399's TLDR); none of them is a plan row; verified: GitHub's REST API, read 2026-12-03 about 06:50
 UTC, shows them merged 2026-12-03 02:01 to 02:04 UTC in that order).
 Before that, it carries PR #396's update, which it replaces, never merged:
 updated 2026-12-02 by the PR sweeper's third status PR of the day (covers main up to b38a3e6:
