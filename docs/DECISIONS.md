@@ -3,6 +3,20 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-03: the account guard fails closed; Claude may push to PR #345 (issue #85)
+
+Blue answered PR #345's two `@ABlueAI needs Blue:` questions on 2026-12-03 in his main chat; his
+words are quoted as the hand-off for this session relayed them (not verified here: this cloud
+session can't see that chat). It replaces, for the account guard's failure mode only, the
+2026-11-04 entry's "everything else goes ahead" (No PR work under Blue's own GitHub login). 🤖 marks
+lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **The account guard fails closed.** `.claude/settings.json` sets `onFailure: "block"` on the hook, so Claude Code refuses a Bash or PowerShell call when the hook can't start, crashes or times out, and the hook itself refuses input it can't read (not JSON, no tool name, no string command) and any internal error. Unchanged: when gh can't say who is logged in, `gh pr create` and `gh pr ready` still go ahead with a notice (2026-11-04). Checklist step 95 gets the PC check that ordinary shell calls still run after a full restart. | "yes block" (asked: keep `onFailure: "block"`, reversing the 2026-11-04 fail-open choice?) |
+| **A Claude session may push to PR #345,** a Codex PR that changes `.claude/`: merge `main` into it and push the review fixes, each followed by an Opus delta run (docs/CODEX-BUILDER-LANE.md item 6 held it for Blue). Blue merges it himself. | "yes so long as i approve the merge" |
+| **🤖 Claude decided: a broken guard file locks the shell.** Seen in this session (verified, 2026-12-03, Claude Code 2.1.335 in a cloud session): mid-merge, the guard script held conflict markers, and every shell call was refused (Claude Code's message: blocking because onFailure is "block"), until the file was fixed with Claude's file-editing tools, which the hook doesn't cover. Anyone resolving a conflict in `.claude/hooks/account-guard.js` fixes that file first, with an editor or the file tools. | — |
+
 ## 2026-12-02: plan rows that waited only on a cut PC check are done (follows D-095)
 
 Blue said this on 2026-12-02 in his main chat (Mako main), answering its recommendation, from PR
