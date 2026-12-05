@@ -3,7 +3,19 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-04 by the PR sweeper's status PR of the day (covers main up to 6a6765b:
+Updated 2026-12-04 by the PR sweeper's second status PR of the day (covers main up to d666650:
+PR #374, the CI test harnesses report every failure (the shell navigation test needs a clean
+Electron exit; the Pester gate fails if no case ran or any case failed, was skipped, pending or
+inconclusive; the feed-gemini child test drains both streams with a bounded wait); PR #330,
+launchers and roles check their inputs and sources (#259, #264): each role pane gets its synced
+definition through `--agents` (and a fenced role its hook through `--settings`), panes start only
+in a repo, a worktree or a Mako sandbox, role files must be exact, and task names are refused, not
+rewritten; #330's TLDR named checklist step 94 (a live Windows pane) as its check before merging;
+neither is a plan row (summaries: builder's reading of each PR's TLDR); verified: GitHub's REST
+API, read 2026-12-05 about 00:50 UTC, shows them merged 2026-12-04 19:36 and 19:38 UTC in that
+order). After #330 merged, it conflicts with #402 (S73, approved) and #414 in `app/main.js` IPC
+code; both carry `needs-blue` (PR sweeper, 2026-12-05).
+Before that: updated 2026-12-04 by the PR sweeper's status PR of the day, PR #416 (covers main up to 6a6765b:
 PR #407, Video Scout's "Analysis focus / instructions" box is styled like the dialog's other
 inputs in every theme, and its only limit is the enforced 2,000 characters (the `maxlength="4000"`
 is gone); Blue reported on 2026-12-03 that he couldn't see the box; PR #372, four Windows CI audit
