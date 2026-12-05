@@ -375,7 +375,9 @@ process.stdout.write('\nindex.html ships the EMBEDDED dock and loads no Dockview
   // S20 adds the aquarium engine and the aquarium view: 36 -> 38. Both publish a window global
   // (`ccAquariumEngine`, `ccAquarium`) and build nothing until app.js creates the aquarium.
   // The shared task-name validator (`../task-name.js`) loads before app.js: 38 -> 39.
-  assert(scriptTags === 39, `index.html loads exactly 39 <script src> tags — the original 21 plus the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view and the shared task-name validator (found ${scriptTags})`);
+  // S47 adds the branch status view: 39 -> 40. `branch-status-view.js` publishes
+  // `window.branchStatusView` (pure text, no DOM) for the agent cards and sidebar rows.
+  assert(scriptTags === 40, `index.html loads exactly 40 <script src> tags — the original 21 plus the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view, the shared task-name validator and the branch status view (S47) (found ${scriptTags})`);
   assert(/<script src="video-scout-usage-line\.js"><\/script>/.test(indexSrc),
     'the #358 Video Scout usage-line gate is loaded');
   const taskValidator = '<script src="../task-name.js"></script>';
@@ -383,6 +385,8 @@ process.stdout.write('\nindex.html ships the EMBEDDED dock and loads no Dockview
     && indexSrc.indexOf(taskValidator) < indexSrc.indexOf('<script src="app.js"></script>'),
     'the shared task-name validator loads once before the launcher');
   assert(/<script src="aquarium-engine\.js"><\/script>/.test(indexSrc) && /<script src="aquarium\.js"><\/script>/.test(indexSrc), 'S20: the two added scripts are exactly the aquarium engine and the aquarium view');
+  assert(/<script src="branch-status-view\.js"><\/script>/.test(indexSrc),
+    'the S47 branch status view is loaded');
   assert(/<script src="session-resume-view\.js"><\/script>/.test(indexSrc),
     'the S09 resume view is loaded');
   assert(/<script src="session-hygiene-view\.js"><\/script>/.test(indexSrc),
