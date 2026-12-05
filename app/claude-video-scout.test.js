@@ -597,6 +597,7 @@ test('Video Scout offers both providers and Claude bypasses the Gemini key and l
   let settingsResult = { ...defaults, detailMode: true };
   const context = vm.createContext({
     $: (id) => controls[id], URL, ROLES: { 'video-scout': { video: true } },
+    pauseAll: null, // S19: createAgent's Pause all gate; off here, as when nothing is paused
     state: { chosenRole: 'video-scout', repo: '/synthetic', analysisMode: 'transcript', videoModel: 'gemini-2.5-flash-lite', mediaResolution: 'MEDIUM' },
     cc: { tlogReset: async () => {}, getGeminiKeyStatus: async () => { geminiChecks++; return { ok: true, hasKey: true }; } },
     updateModalHint: () => {},
@@ -638,6 +639,27 @@ test('Video Scout offers both providers and Claude bypasses the Gemini key and l
   // Closing the pane stops local Whisper as well as the run in main (Codex finding on 8ad4b6d).
   assert.match(js, /if \(claudeVideoScout\) \{\s*\/\/[^\n]*\n\s*if \(window\.ccSTT && window\.ccSTT\.cancelVideoTranscription\) window\.ccSTT\.cancelVideoTranscription\(id\);\s*cc\.claudeVideoScoutCancel\(id\);/);
   assert.match(js, /if \(claudeVideoScout\) \{\s*cc\.ptyRelease\(id\);[^\n]*\n\s*runClaudeVideoInPane\(id, opts\.videoUrl, opts\.analysisFocus, opts\.claudeVideoSettings\);\s*return id;/);
+  // S19: while Pause all is on, createAgent refuses before anything runs (no log reset, no launch).
+  let tlogResets = 0;
+  const refused = [];
+  context.cc.tlogReset = async () => { tlogResets++; };
+  context.pauseAll = { refuseStart: (what) => { refused.push(what); return true; } };
+  const launchesBefore = launches.length;
+  await vm.runInContext('createAgent()', context);
+  assert.deepEqual(refused, ['a new agent']);
+  assert.equal(tlogResets, 0);
+  assert.equal(launches.length, launchesBefore);
+  assert.equal(vm.runInContext('videoSubmission', context), null, 'a refused launch holds no Video Scout submission');
+  context.pauseAll = null;
+  // And the gate stays above every launch step in the real source: the Video Scout launch, the
+  // launch timing reset, the Page Reader, the Reviewer and the worktree call.
+  const cStart = js.indexOf('async function createAgent()');
+  const body = js.slice(cStart, js.indexOf('\nboot();', cStart));
+  const gate = body.indexOf("pauseAll.refuseStart('a new agent')");
+  assert.ok(gate > -1);
+  for (const step of ['launchVideoScout(', 'resetCreateAgentTiming(', 'cc.pageReaderPrepare(', 'launchReviewer(', 'cc.newAgent(', 'cc.verifyFence(', 'openInAppTerminal(']) {
+    assert.ok(body.indexOf(step) > gate, `the Pause all gate comes before ${step}`);
+  }
 });
 
 test('the modal loads, validates and remembers Claude settings, and the estimate bar sends the answer', async () => {
