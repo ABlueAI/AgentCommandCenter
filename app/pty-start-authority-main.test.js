@@ -621,6 +621,24 @@ process.exitCode = 1;
     const args = record.spawnArgs.at(-1)?.args;
     assert(result?.ok === true && args?.[args.indexOf('-Url') + 1] === opts.videoUrl
       && args?.[args.indexOf('-MediaResolution') + 1] === 'HIGH', 'valid Video Scout inputs reach their discrete arguments');
+    // The launch dialog's host list (renderer/video-url-check.js) and main's VIDEO_HOSTS agree in
+    // both directions: every host the dialog lets through launches here, and a host it refuses
+    // (Blue's x.com link, 2026-12-05) is refused here too.
+    const videoUrlCheck = require('./renderer/video-url-check');
+    for (const host of videoUrlCheck.VIDEO_HOSTS) {
+      const url = `https://${host}/watch?v=fixture`;
+      const launched = await startPane(goodEvent, { ...opts, videoUrl: url });
+      const hostArgs = record.spawnArgs.at(-1)?.args;
+      assert(videoUrlCheck.checkVideoUrl(url).ok === true && launched?.ok === true
+        && hostArgs?.[hostArgs.indexOf('-Url') + 1] === url, `main launches ${host}, which the dialog accepts`);
+    }
+    for (const url of ['https://x.com/someone/status/1', 'https://twitter.com/someone/status/1', 'https://www.tiktok.com/@a/video/1']) {
+      const before = record.ptySpawns;
+      const refused = await startPane(goodEvent, { ...opts, videoUrl: url });
+      assert(videoUrlCheck.checkVideoUrl(url).ok === false && refused?.ok === false
+        && refused.error === 'invalid video URL' && record.ptySpawns === before,
+      `main refuses ${url}, which the dialog refuses first`);
+    }
   }
 
   section('POSITIVE CONTROL — a fenced role launches and carries the main-issued denials');

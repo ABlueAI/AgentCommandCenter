@@ -2645,8 +2645,14 @@ function setTaskInputMode(mode) {
   const lbl = $('#taskNameLabel'); const inp = $('#taskName');
   showVideoUrlError('');
   if (mode === true || mode === 'video') {
-    if (lbl) lbl.innerHTML = 'Video URL';
-    if (inp) inp.placeholder = 'https://youtu.be/…';
+    if (lbl) {
+      lbl.textContent = 'Video URL ';
+      const sites = document.createElement('span');
+      sites.className = 'muted';
+      sites.textContent = `(${videoUrlCheck.SUPPORTED_SITES_TEXT})`;
+      lbl.append(sites);
+    }
+    if (inp) inp.placeholder = 'https://youtu.be/… or https://vimeo.com/…';
   } else if (mode === 'page') {
     if (lbl) lbl.innerHTML = 'Page URL <span class="muted">(https)</span>';
     if (inp) inp.placeholder = 'https://www.reddit.com/r/…/comments/…';
@@ -3070,13 +3076,15 @@ async function handleClaudeVideoEvent({ id, token, status, estimate, pcm }) {
 async function launchVideoScout(role, url, submission) {
   const taskInput = $('#taskName');
   showVideoUrlError('');
-  const parsed = /^https?:\/\/\S+$/.test(url) ? URL.parse(url) : null;
-  if (!parsed?.hostname) {
-    showVideoUrlError('Enter a valid video URL starting with http:// or https://.');
+  // Refuse here, under the URL field, any link main.js would refuse (video-url-check.js mirrors its
+  // VIDEO_HOSTS), so an unsupported site never becomes a pane that main closes again.
+  const checked = videoUrlCheck.checkVideoUrl(url);
+  if (!checked.ok) {
+    showVideoUrlError(checked.message);
     taskInput.focus();
     return;
   }
-  const host = parsed.hostname;
+  const { host } = checked;
   const provider = $('#videoProviderSelect').value;
   if (provider !== 'claude' && provider !== 'gemini') {
     alert('Choose Gemini or Claude Code for Video Scout.');
@@ -3170,6 +3178,13 @@ async function launchVideoScout(role, url, submission) {
     worktree: repo || undefined, role, videoScout: true, videoUrl: url,
     videoModel, mediaResolution, analysisMode, ...rangeOpts, ...focusOpt,
     title: `Video Scout · ${host}`,
+    // The dialog is closed by now and a refused pane is removed, so main's refusal (its main-error
+    // line goes only to the Logs tab) is also shown where Blue launched it.
+    onStarted: (res) => {
+      if (res.ok) return;
+      appendLog(`[video-scout] did not start: ${res.error}\n`);
+      alert(videoUrlCheck.refusedStartMessage(res.error));
+    },
   });
 }
 

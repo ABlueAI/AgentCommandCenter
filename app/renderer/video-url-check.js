@@ -1,0 +1,55 @@
+'use strict';
+// Video Scout's link check in the launch dialog: the sites Video Scout can read, and the wording
+// for a link it can't. Plain node and browser <script> (the pty-parser.js pattern), so it is
+// unit-tested in video-url-check.test.js.
+//
+// main.js `VIDEO_HOSTS` and `validateVideoUrl` stay the authority: they refuse a bypassed renderer
+// in `pty-start` and in the Claude Video Scout IPC. This copy exists only so the dialog can refuse
+// a link main would refuse, under the URL field, before any pane is created (Blue, 2026-12-05: an
+// x.com link "just disappeared entirely"). video-url-check.test.js fails if this list and main's
+// differ, and pty-start-authority-main.test.js launches every host here through main's real
+// pty-start. Adding a site is a change to both lists, and to Blue's scope (docs/PLAN-1.1.md).
+const VIDEO_SITES = Object.freeze([
+  Object.freeze({ name: 'YouTube', hosts: Object.freeze(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be']) }),
+  Object.freeze({ name: 'Vimeo', hosts: Object.freeze(['vimeo.com', 'www.vimeo.com', 'player.vimeo.com']) }),
+]);
+const VIDEO_HOSTS = new Set(VIDEO_SITES.flatMap((site) => site.hosts));
+const SUPPORTED_SITES_TEXT = VIDEO_SITES.map((site) => site.name).join(' or ');
+
+const NOT_A_URL = 'Enter a valid video URL starting with http:// or https://.';
+
+// The same scheme, character and length limits as main's validateVideoUrl.
+const URL_SHAPE = /^https?:\/\/[^\s"\\$\x00-\x1f\x60\x7f]+$/;
+// Returns { ok: true, host } for a link on a supported site, else { ok: false, message } with the
+// text the dialog shows under the URL field.
+function checkVideoUrl(url) {
+  if (typeof url !== 'string' || url.length > 2048 || !URL_SHAPE.test(url)) return { ok: false, message: NOT_A_URL };
+  let parsed;
+  try { parsed = new URL(url); } catch { return { ok: false, message: NOT_A_URL }; }
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+    return { ok: false, message: NOT_A_URL };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!VIDEO_HOSTS.has(host)) {
+    return { ok: false, message: `Video Scout can't read videos from ${host}. Use a ${SUPPORTED_SITES_TEXT} link.` };
+  }
+  if (parsed.port || parsed.username || parsed.password) {
+    return { ok: false, message: `Remove the port or a sign-in part from the link: Video Scout takes a plain ${SUPPORTED_SITES_TEXT} link.` };
+  }
+  return { ok: true, host };
+}
+
+// The alert for a start main refused after the dialog closed. `reason` is main's short refusal
+// (pty-start's `error`) or the renderer's own ('ipc-rejected', 'unexpected-response').
+function refusedStartMessage(reason) {
+  const text = (typeof reason === 'string' && reason) ? reason.slice(0, 300) : 'refused';
+  let detail = text;
+  if (text === 'invalid video URL') detail = `the link is not on a site Video Scout can read. Use a ${SUPPORTED_SITES_TEXT} link.`;
+  else if (text === 'GEMINI_API_KEY not configured') detail = 'the Gemini API key is not saved. Enter it in the key setup banner.';
+  return `Video Scout did not start: ${detail}\n\nDetails are in the Logs tab.`;
+}
+
+// Uniquely named: renderer <script> files share one global scope (see video-range-ui.js).
+const videoUrlCheckExports = { VIDEO_SITES, VIDEO_HOSTS, SUPPORTED_SITES_TEXT, checkVideoUrl, refusedStartMessage };
+if (typeof module !== 'undefined') module.exports = videoUrlCheckExports;
+else window.videoUrlCheck = videoUrlCheckExports;

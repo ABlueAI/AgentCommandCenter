@@ -1,0 +1,101 @@
+'use strict';
+// Run: node app/renderer/video-url-check.test.js
+//
+// The Video Scout dialog's host check (video-url-check.js). main.js `VIDEO_HOSTS` stays the
+// authority; this file proves the renderer's copy can't drift from it, and that a link on any other
+// site (Blue's x.com link, 2026-12-05) is refused in the dialog with the supported sites named.
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { after, test: runTest } = require('node:test');
+const check = require('./video-url-check');
+
+let passed = 0;
+let failed = 0;
+function test(name, run) {
+  runTest(name, async () => {
+    try { await run(); passed++; } catch (error) { failed++; throw error; }
+  });
+}
+after(() => process.stdout.write(`video-url-check: ${passed} passed, ${failed} failed\n`));
+
+// main.js can't be required in plain node (it needs Electron), so read its one allowlist literal.
+// pty-start-authority-main.test.js separately drives main's real pty-start with every host below.
+function mainVideoHosts() {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const matches = [...source.matchAll(/const VIDEO_HOSTS = new Set\(\[([\s\S]*?)\]\);/g)];
+  assert.equal(matches.length, 1, 'main.js declares VIDEO_HOSTS exactly once, as a Set literal');
+  const hosts = [...matches[0][1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.ok(hosts.length > 0, 'main.js VIDEO_HOSTS lists at least one host');
+  return hosts;
+}
+
+test('the renderer host list is exactly main.js VIDEO_HOSTS (fails if either side changes alone)', () => {
+  assert.deepEqual([...check.VIDEO_HOSTS].sort(), mainVideoHosts().sort());
+});
+
+test('every host belongs to exactly one named site, and the hint names every site', () => {
+  const all = check.VIDEO_SITES.flatMap((site) => site.hosts);
+  assert.equal(new Set(all).size, all.length, 'no host is listed under two sites');
+  assert.deepEqual([...check.VIDEO_HOSTS].sort(), [...all].sort());
+  assert.deepEqual(check.VIDEO_SITES.map((site) => site.name), ['YouTube', 'Vimeo']);
+  assert.equal(check.SUPPORTED_SITES_TEXT, 'YouTube or Vimeo');
+});
+
+test('YouTube and Vimeo links pass, with their host', () => {
+  for (const [url, host] of [
+    ['https://www.youtube.com/watch?v=abc', 'www.youtube.com'],
+    ['https://youtu.be/abc', 'youtu.be'],
+    ['http://m.youtube.com/watch?v=abc', 'm.youtube.com'],
+    ['https://vimeo.com/123456', 'vimeo.com'],
+    ['https://player.vimeo.com/video/123456', 'player.vimeo.com'],
+    ['https://WWW.YouTube.com/watch?v=abc', 'www.youtube.com'],
+  ]) {
+    assert.deepEqual(check.checkVideoUrl(url), { ok: true, host }, url);
+  }
+});
+
+test('a link on another site is refused, naming that site and the supported ones', () => {
+  for (const [url, host] of [
+    ['https://x.com/someone/status/1234567890', 'x.com'],
+    ['https://twitter.com/someone/status/1234567890', 'twitter.com'],
+    ['https://www.tiktok.com/@someone/video/1', 'www.tiktok.com'],
+    ['https://youtube.com.example.com/watch?v=abc', 'youtube.com.example.com'],
+    ['https://localhost/video', 'localhost'],
+  ]) {
+    const result = check.checkVideoUrl(url);
+    assert.equal(result.ok, false, url);
+    assert.ok(result.message.includes(host), url + ' names the refused site');
+    assert.match(result.message, /YouTube or Vimeo/, url + ' names the supported sites');
+  }
+});
+
+test('a link that is not an http(s) URL keeps the existing "valid video URL" message', () => {
+  for (const url of ['', 'youtube.com/watch?v=abc', 'ftp://youtube.com/x', 'https://[invalid', 'https://you tube.com/x', null, 42,
+    // main's validateVideoUrl refuses these too: an upper-case scheme, a $ or backtick, over 2,048 characters.
+    'HTTPS://www.youtube.com/watch?v=abc', 'https://www.youtube.com/watch?v=$abc', 'https://youtu.be/a`b',
+    'https://www.youtube.com/' + 'x'.repeat(2048)]) {
+    const result = check.checkVideoUrl(url);
+    assert.equal(result.ok, false, String(url));
+    assert.match(result.message, /valid video URL starting with http:\/\/ or https:\/\//, String(url));
+  }
+});
+
+test('a supported site with a port or a sign-in part is refused, as main refuses it', () => {
+  for (const url of ['https://www.youtube.com:8443/watch?v=abc', 'https://user:pass@vimeo.com/1', 'https://user@youtu.be/abc']) {
+    const result = check.checkVideoUrl(url);
+    assert.equal(result.ok, false, url);
+    assert.match(result.message, /port or a sign-in/, url);
+  }
+});
+
+test('a refused start is worded for Blue, and an unknown reason is passed on, bounded', () => {
+  assert.match(check.refusedStartMessage('invalid video URL'), /YouTube or Vimeo/);
+  assert.match(check.refusedStartMessage('GEMINI_API_KEY not configured'), /Gemini API key/);
+  const other = check.refusedStartMessage('Invalid media resolution "X"');
+  assert.match(other, /^Video Scout did not start: Invalid media resolution "X"/);
+  assert.match(other, /Logs tab/);
+  assert.match(check.refusedStartMessage(undefined), /did not start: refused/);
+  assert.ok(check.refusedStartMessage('x'.repeat(5000)).length < 500, 'a long reason is cut');
+});

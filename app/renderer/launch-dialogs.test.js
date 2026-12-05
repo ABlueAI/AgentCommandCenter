@@ -119,12 +119,14 @@ function renderer(ipc = {}) {
       ccSessionResumeView: require('./session-resume-view'),
       ccTaskName: { validateTask: require('../task-name').validateTask },
       ccTTSSelection: { createSelectionMemory: noop, installMouseTrackingSelectionFallback: noop },
+      ccVideoScoutUsage: require('./video-scout-usage-line'),
     },
     cc: { tlogReset: async () => {}, ...ipc },
     agentDom: { buildTermPane: terminalPane },
     analysisFocus: require('./analysis-focus'),
     videoModelPolicy: require('./video-model-policy'),
     videoRangeUi: require('./video-range-ui'),
+    videoUrlCheck: require('./video-url-check'),
   });
   // Run the renderer with synthetic controls and IPC, without starting unrelated boot work.
   vm.runInContext(source.replace(/\nboot\(\);\s*$/, ''), context, { filename: 'app.js' });
@@ -212,6 +214,76 @@ for (const provider of ['gemini', 'claude']) {
     assert.equal(keyChecks, 0);
   });
 }
+
+// Blue, 2026-12-05: an x.com link "just disappeared entirely". A site main.js would refuse is now
+// refused in the dialog, under the URL field, before any pane or key check.
+for (const provider of ['gemini', 'claude']) {
+  test(provider + ' refuses a link on an unsupported site in the dialog, naming the supported sites', async () => {
+    let keyChecks = 0;
+    const app = renderer({ getGeminiKeyStatus: async () => { keyChecks++; return { ok: true, hasKey: true }; } });
+    app.control('#videoProviderSelect').value = provider;
+    const input = app.control('#taskName');
+    input.value = 'https://x.com/someone/status/1234567890';
+    await app.run('createAgent()');
+    assert.equal(app.control('#modal').classList.contains('hidden'), false, 'the dialog stays open');
+    assert.equal(input.focused, true);
+    const error = app.control('#videoUrlError');
+    assert.equal(error.classList.contains('hidden'), false);
+    assert.match(error.textContent, /x\.com/);
+    assert.match(error.textContent, /YouTube or Vimeo/);
+    assert.equal(input['aria-invalid'], 'true');
+    assert.equal(app.launches.length, 0, 'no pane is created');
+    assert.equal(keyChecks, 0);
+    assert.equal(app.control('#modalCreate').disabled, false, 'a corrected link can be submitted');
+    input.value = 'https://vimeo.com/123456';
+    await app.run('createAgent()');
+    assert.equal(app.launches.length, 1);
+    assert.equal(error.classList.contains('hidden'), true, 'the error clears on a good launch');
+  });
+}
+
+test('the Video URL field names the supported sites', () => {
+  const app = renderer();
+  app.run("setTaskInputMode('video')");
+  assert.match(app.control('#taskNameLabel').textContent, /Video URL.*\(YouTube or Vimeo\)/);
+  assert.match(app.control('#taskName').placeholder, /youtu.*vimeo/i);
+  app.run('setTaskInputMode(false)');
+  assert.equal(app.control('#taskName').placeholder, 'e.g. search-bar');
+});
+
+// If main still refuses a Gemini launch (a renderer bypassed, or a check only main makes), the
+// refusal is shown at the launch, not only in the Logs tab, even though the pane closes.
+for (const [name, reason, expected] of [
+  ['an unsupported site', 'invalid video URL', /YouTube or Vimeo/],
+  ['another reason', 'Invalid media resolution "X"', /did not start: Invalid media resolution "X"/],
+]) {
+  test('a Gemini Video Scout start main refuses for ' + name + ' is shown in an alert', async () => {
+    const starts = [];
+    const app = ptyRenderer(starts, { getGeminiKeyStatus: async () => ({ ok: true, hasKey: true }) });
+    await app.run('createAgent()');
+    for (let i = 0; i < 4 && !starts.length; i++) await tick();
+    assert.equal(starts.length, 1, 'the launch reached main');
+    assert.equal(starts[0].options.videoScout, true);
+    assert.equal(app.alerts.length, 0, 'nothing is shown before main answers');
+    starts[0].d.resolve({ ok: false, error: reason });
+    await tick();
+    await tick();
+    assert.equal(app.alerts.length, 1);
+    assert.match(app.alerts[0], expected);
+    assert.match(app.control('#logView').textContent, /\[video-scout\] did not start/);
+  });
+}
+
+test('an accepted Gemini Video Scout start shows no alert', async () => {
+  const starts = [];
+  const app = ptyRenderer(starts, { getGeminiKeyStatus: async () => ({ ok: true, hasKey: true }) });
+  await app.run('createAgent()');
+  for (let i = 0; i < 4 && !starts.length; i++) await tick();
+  starts[0].d.resolve({ ok: true, id: starts[0].id });
+  await tick();
+  await tick();
+  assert.equal(app.alerts.length, 0);
+});
 
 for (const role of ['plain', 'builder']) {
   test('pending ' + role + ' worktree launch uses the submitted options', async () => {
