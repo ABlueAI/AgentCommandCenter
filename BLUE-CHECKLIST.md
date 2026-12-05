@@ -1729,9 +1729,12 @@ open PRs (#253 and #254).
   S67's PR is merged. docs/COMMANDER.md has the tick prompt and why each step is there (your
   design of 2026-11-25: a desktop scheduled task, RemoteTrigger, no GitHub login on H1).
   - Clone the repository to `D:\Mako\command` and stay on `main`; in it, run
-    `cmd /c git config --local credential.helper ""` (so a failed fetch can never ask you to
-    sign in to GitHub; `git config --local --get credential.helper` then prints an empty line);
-    make an empty folder `D:\Mako\command-state`.
+    `cmd /c 'git config --local credential.helper ""'` (so a failed fetch can never ask you to
+    sign in to GitHub). Keep the single quotes: without them, Windows PowerShell 5.1 drops the
+    empty `""`, so the command exits 1 and sets nothing (checked 2026-12-03 in a test repository;
+    CI checks it on every run, `scripts/credential-helper-quoting.Tests.ps1`). Then
+    `git config --local --list` must show the line `credential.helper=` (nothing after the `=`);
+    if it doesn't, stop and tell an agent. Make an empty folder `D:\Mako\command-state`.
   - Check H1 has no GitHub login: in PowerShell, `gh auth status` must say you are not logged in
     (or `gh` isn't installed), and Windows Credential Manager > Windows Credentials must list no
     `git:https://github.com` entry. If either has one, stop and ask an agent; don't remove a login
@@ -1752,13 +1755,17 @@ open PRs (#253 and #254).
     created or started at about :10 past the hour (or set to :10 and :40 if the app asks for a
     time), so one tick an hour lands between :07 and :25, folder `D:\Mako\command`, model Sonnet 5.5, permission mode default, with the one-line prompt
     in docs/COMMANDER.md "Set-up".
+  - Once the first tick between :07 and :25 has logged its line, tell Mako main "the commander runs
+    on H1". The same day it switches the all-day runner back on (D-098) and applies the PR
+    sweeper's night schedule (D-099), so a tick can start a runner fire. Until then every tick logs
+    "stopped: runner routine off", which is expected.
   - To stop everything: pause the routines on claude.ai/code/routines; the next tick sees the runner
     routine is off and starts nothing. Turning the "Mako command tick" task off stops only the
     commander.
   - *Verify (5 minutes, after the first tick between :07 and :25):* the tick ran with no permission
     prompt; `D:\Mako\command-state\log.md` has its line ("started …", "at cap …", "nothing READY"
-    or "usage not readable …"); a tick outside the window logged "outside window". If the log
-    says "stopped: runner routine off" while the routine is on, "read failed", or, after an hour,
+    or "usage not readable …"; before you tell Mako main, "stopped: runner routine off"); a tick
+    outside the window logged "outside window". If the log says "stopped: runner routine off" while the routine is on, "read failed", or, after an hour,
     only "outside window", tell an agent.
   - *Verify the one guard left to the prompt (2 minutes):* in a Claude Code session in
     `D:\Mako\command`, run `/permissions` and try adding a rule that allows RemoteTrigger only for

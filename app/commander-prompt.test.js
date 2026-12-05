@@ -104,12 +104,32 @@ assert(s80.includes('`gh auth status` must say you are not logged in'), 'step 80
 assert(!/token|GH_CONFIG_DIR|\/loop|--remote-control/.test(s80), 'step 80 makes no GitHub token and drops the CLI design');
 assert(/pause the routines/.test(s80), 'step 80 says how to stop everything');
 assert(s80.includes('credential.helper ""'), 'step 80 empties the clone\'s credential helper');
+// Windows PowerShell 5.1 drops an empty "" argument to a native command, so the unquoted form exits
+// 1 and sets nothing; the whole git command goes to cmd in single quotes (2026-12-03).
+assert(s80.includes('`cmd /c \'git config --local credential.helper ""\'`'), 'step 80 quotes the whole credential.helper command for PowerShell 5.1');
+assert(!s80.includes('`cmd /c git config --local credential.helper ""`'), 'step 80 no longer gives the unquoted form that sets nothing on PowerShell 5.1');
+assert(s80.includes('`git config --local --list` must show the line `credential.helper=`') && !s80.includes('--get credential.helper` then prints an empty line'),
+  'step 80\'s check tells an empty helper from an unset one');
+assert(s80.includes('tell Mako main "the commander runs\n    on H1"') && s80.includes('(D-098)') && s80.includes('(D-099)'),
+  'step 80 tells Blue to tell Mako main, which switches the runner on and applies the night schedule');
+assert(fs.existsSync(path.join(repoRoot, 'scripts', 'credential-helper-quoting.Tests.ps1')), 'a Pester suite checks the quoted form on Windows PowerShell 5.1');
 assert(s80.includes('switch it **on**'), 'step 80 switches the evening digest on');
 assert(s80.includes('/permissions') && s80.includes('allows RemoteTrigger only for'), 'step 80 checks whether RemoteTrigger can be narrowed');
 assert(/:10/.test(s80), 'step 80 places the ticks inside the window');
 const setupLine = /`(Run one Mako command tick:[^`]*)`/.exec(doc);
 assert(Boolean(setupLine) && setupLine[1].includes('Tick prompt (verbatim)') && setupLine[1].includes('git show origin/main:docs/COMMANDER.md'),
   'the task prompt in "Set-up" points at the tick prompt on main');
+
+// Blue, 2026-12-03 (docs/DECISIONS.md D-098 and D-099): the runner goes back on once the commander
+// runs, the sweeper's night schedule, and the night pause match docs/SWEEPER.md.
+const docFlat = doc.replace(/\s+/g, ' ');
+assert(!docFlat.includes('(hourly at :37 and on merges)'), 'docs/COMMANDER.md no longer says the sweeper fires on merges');
+assert(docFlat.includes('hourly at :37 from 21:37 to 02:37 Eastern and at 07:37, 13:37 and 19:37 by day') && docFlat.includes('D-099'),
+  'docs/COMMANDER.md gives the sweeper\'s night schedule');
+assert(docFlat.includes('stays off until the commander runs on H1') && docFlat.includes('D-098'),
+  'docs/COMMANDER.md says the runner goes back on only once the commander runs');
+assert(docFlat.includes('**Pause for a night:** tell Mako main "pause tonight"') && docFlat.includes('docs/SWEEPER.md "Pause for a night"'),
+  'docs/COMMANDER.md "Stopping it" points to the night pause');
 
 process.stdout.write('\ncommander-prompt: ' + passed + ' passed, ' + failed + ' failed\n');
 process.exit(failed ? 1 : 0);
