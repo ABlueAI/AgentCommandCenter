@@ -3174,18 +3174,25 @@ async function launchVideoScout(role, url, submission) {
 
   closeModal();
   appendLog(`\n[video-scout] downloading + analyzing ${url}… (mode: ${analysisMode}, model: ${videoModel}, media resolution: ${mediaResolution}${rangeLogSuffix}${focusLogSuffix})\n`);
-  openInAppTerminal({
+  // The dialog is closed by now and a refused pane is removed, so a launch that fails from here on
+  // (main's main-error line goes only to the Logs tab) is also shown where Blue launched it.
+  const paneId = await openInAppTerminal({
     worktree: repo || undefined, role, videoScout: true, videoUrl: url,
     videoModel, mediaResolution, analysisMode, ...rangeOpts, ...focusOpt,
     title: `Video Scout · ${host}`,
-    // The dialog is closed by now and a refused pane is removed, so main's refusal (its main-error
-    // line goes only to the Logs tab) is also shown where Blue launched it.
     onStarted: (res) => {
       if (res.ok) return;
       appendLog(`[video-scout] did not start: ${res.error}\n`);
-      alert(videoUrlCheck.refusedStartMessage(res.error));
+      // openInAppTerminal tears the refused pane down right after this call; a microtask lets that
+      // (and any cancel it sends main) finish before the alert blocks the window.
+      Promise.resolve().then(() => alert(videoUrlCheck.refusedStartMessage(res.error)));
     },
   });
+  if (paneId === null) {
+    // No pane was reserved or docked (openInAppTerminal logged why), so onStarted never runs.
+    appendLog('[video-scout] did not start: no pane could be opened\n');
+    alert(videoUrlCheck.refusedStartMessage('pane-not-opened'));
+  }
 }
 
 async function resetCreateAgentTiming() {

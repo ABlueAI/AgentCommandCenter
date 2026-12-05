@@ -10,6 +10,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { after, test: runTest } = require('node:test');
 const check = require('./video-url-check');
+// A link's sign-in part is written with this, so repo-sanitizer.test.js doesn't read it as an email address.
+const AT = '@';
 
 let passed = 0;
 let failed = 0;
@@ -75,7 +77,9 @@ test('a link that is not an http(s) URL keeps the existing "valid video URL" mes
   for (const url of ['', 'youtube.com/watch?v=abc', 'ftp://youtube.com/x', 'https://[invalid', 'https://you tube.com/x', null, 42,
     // main's validateVideoUrl refuses these too: an upper-case scheme, a $ or backtick, over 2,048 characters.
     'HTTPS://www.youtube.com/watch?v=abc', 'https://www.youtube.com/watch?v=$abc', 'https://youtu.be/a`b',
-    'https://www.youtube.com/' + 'x'.repeat(2048)]) {
+    'https://www.youtube.com/' + 'x'.repeat(2048),
+    // Short as typed, over 2,048 once percent-encoded: main measures the normalised link.
+    'https://youtu.be/' + '\u00e9'.repeat(400)]) {
     const result = check.checkVideoUrl(url);
     assert.equal(result.ok, false, String(url));
     assert.match(result.message, /valid video URL starting with http:\/\/ or https:\/\//, String(url));
@@ -83,7 +87,7 @@ test('a link that is not an http(s) URL keeps the existing "valid video URL" mes
 });
 
 test('a supported site with a port or a sign-in part is refused, as main refuses it', () => {
-  for (const url of ['https://www.youtube.com:8443/watch?v=abc', 'https://user:pass@vimeo.com/1', 'https://user@youtu.be/abc']) {
+  for (const url of ['https://www.youtube.com:8443/watch?v=abc', `https://user:pass${AT}vimeo.com/1`, `https://user${AT}youtu.be/abc`]) {
     const result = check.checkVideoUrl(url);
     assert.equal(result.ok, false, url);
     assert.match(result.message, /port or a sign-in/, url);
@@ -91,11 +95,23 @@ test('a supported site with a port or a sign-in part is refused, as main refuses
 });
 
 test('a refused start is worded for Blue, and an unknown reason is passed on, bounded', () => {
-  assert.match(check.refusedStartMessage('invalid video URL'), /YouTube or Vimeo/);
+  assert.match(check.refusedStartMessage('invalid video URL'), /refused the link\. Use a plain YouTube or Vimeo link \(http or https, with no port or sign-in part\)/);
+  for (const code of ['ipc-rejected', 'unexpected-response', 'pane-not-opened']) {
+    assert.match(check.refusedStartMessage(code), /Try again\./, code + ' tells Blue what to do');
+    assert.doesNotMatch(check.refusedStartMessage(code), new RegExp(code), code + ' is not shown as a raw code');
+  }
+  assert.match(check.refusedStartMessage('toString'), /did not start: toString/, 'an inherited name is not a mapped code');
   assert.match(check.refusedStartMessage('GEMINI_API_KEY not configured'), /Gemini API key/);
   const other = check.refusedStartMessage('Invalid media resolution "X"');
   assert.match(other, /^Video Scout did not start: Invalid media resolution "X"/);
   assert.match(other, /Logs tab/);
   assert.match(check.refusedStartMessage(undefined), /did not start: refused/);
   assert.ok(check.refusedStartMessage('x'.repeat(5000)).length < 500, 'a long reason is cut');
+});
+
+test('index.html loads video-url-check.js before app.js, which uses its global', () => {
+  const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  const tag = html.indexOf('<script src="video-url-check.js"></script>');
+  assert.ok(tag !== -1, 'the dialog\'s link check is loaded');
+  assert.ok(tag < html.indexOf('<script src="app.js"></script>'), 'and loads before app.js');
 });

@@ -274,6 +274,37 @@ for (const [name, reason, expected] of [
   });
 }
 
+test('the alert for a rejected start waits until the pane has cancelled the start', async () => {
+  const starts = [];
+  const kills = [];
+  const app = ptyRenderer(starts, { getGeminiKeyStatus: async () => ({ ok: true, hasKey: true }) }, kills);
+  // Record what main had been sent at the moment the alert came up.
+  const seen = [];
+  app.run('globalThis').alert = (message) => seen.push({ message, kills: [...kills] });
+  await app.run('createAgent()');
+  for (let i = 0; i < 4 && !starts.length; i++) await tick();
+  starts[0].d.reject(new Error('synthetic IPC rejection'));
+  await tick();
+  await tick();
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0].kills, ['pty1'], 'the cancel reached main before the alert blocked the window');
+  assert.match(seen[0].message, /could not confirm the start\. Try again/);
+});
+
+test('a Gemini Video Scout launch that gets no pane at all is shown in an alert', async () => {
+  const starts = [];
+  const app = ptyRenderer(starts, {
+    getGeminiKeyStatus: async () => ({ ok: true, hasKey: true }),
+    ptyReserve: async () => ({ ok: false, error: 'pane-id-limit' }),
+  });
+  await app.run('createAgent()');
+  assert.equal(starts.length, 0, 'no start was requested');
+  assert.equal(app.alerts.length, 1);
+  assert.match(app.alerts[0], /could not open a pane for it\. Try again/);
+  assert.match(app.control('#logView').textContent, /Pane reservation refused: pane-id-limit/);
+  assert.match(app.control('#logView').textContent, /\[video-scout\] did not start: no pane could be opened/);
+});
+
 test('an accepted Gemini Video Scout start shows no alert', async () => {
   const starts = [];
   const app = ptyRenderer(starts, { getGeminiKeyStatus: async () => ({ ok: true, hasKey: true }) });

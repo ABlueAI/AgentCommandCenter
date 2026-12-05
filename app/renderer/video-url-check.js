@@ -26,7 +26,8 @@ function checkVideoUrl(url) {
   if (typeof url !== 'string' || url.length > 2048 || !URL_SHAPE.test(url)) return { ok: false, message: NOT_A_URL };
   let parsed;
   try { parsed = new URL(url); } catch { return { ok: false, message: NOT_A_URL }; }
-  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+  // main also measures the normalised link: percent-encoding can take a short link past 2,048.
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname || parsed.href.length > 2048) {
     return { ok: false, message: NOT_A_URL };
   }
   const host = parsed.hostname.toLowerCase();
@@ -39,13 +40,20 @@ function checkVideoUrl(url) {
   return { ok: true, host };
 }
 
-// The alert for a start main refused after the dialog closed. `reason` is main's short refusal
-// (pty-start's `error`) or the renderer's own ('ipc-rejected', 'unexpected-response').
+// The alert for a launch that failed after the dialog closed. `reason` is main's short refusal
+// (pty-start's `error`), the renderer's own ('ipc-rejected', 'unexpected-response'), or
+// 'pane-not-opened' when no pane could be opened at all.
+const REFUSAL_DETAILS = Object.freeze({
+  // main gives this one code for every link its validateVideoUrl refuses, so name all its limits.
+  'invalid video URL': `Mako refused the link. Use a plain ${SUPPORTED_SITES_TEXT} link (http or https, with no port or sign-in part).`,
+  'GEMINI_API_KEY not configured': 'the Gemini API key is not saved. Enter it in the key setup banner.',
+  'ipc-rejected': 'Mako could not confirm the start. Try again.',
+  'unexpected-response': 'Mako could not confirm the start. Try again.',
+  'pane-not-opened': 'Mako could not open a pane for it. Try again.',
+});
 function refusedStartMessage(reason) {
   const text = (typeof reason === 'string' && reason) ? reason.slice(0, 300) : 'refused';
-  let detail = text;
-  if (text === 'invalid video URL') detail = `the link is not on a site Video Scout can read. Use a ${SUPPORTED_SITES_TEXT} link.`;
-  else if (text === 'GEMINI_API_KEY not configured') detail = 'the Gemini API key is not saved. Enter it in the key setup banner.';
+  const detail = Object.hasOwn(REFUSAL_DETAILS, text) ? REFUSAL_DETAILS[text] : text;
   return `Video Scout did not start: ${detail}\n\nDetails are in the Logs tab.`;
 }
 
