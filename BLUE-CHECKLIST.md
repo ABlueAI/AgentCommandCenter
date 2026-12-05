@@ -106,7 +106,7 @@ push" or "one more review run", so those are not listed here.
   includes step 25's tick). No record shows it done.
 - [Step 80](#from-the-h1-commander-pr-282), the commander, once S67's PR (#289) merges.
 - [Step 55](#from-the-mako-11-decision-sheet-2026-11-16) when S20's PR asks, and
-  [step 56](#from-the-mako-11-decision-sheet-2026-11-16) when S48's PR asks.
+  [step 56](#from-the-mako-11-decision-sheet-2026-11-16) once S48's PR (#411) merges.
 
 **Business, spending and credentials, when you start that work:**
 
@@ -167,7 +167,7 @@ starts the build sessions and sends you the merge order each evening.
 5. **Step 35, then step 49**, after PR #170 (the account fix follows it): the agent token in Mako,
    then removing the `ABlueAI` command-line login from every PC Claude runs on. If PR #218 is
    merged by then, do step 69 (3 minutes) before step 49.
-6. **Step 56**, memory setup (about 45 minutes over 2 days), when S48's PR asks for it, and
+6. **Step 56**, memory setup (about an hour over 2 days), once S48's PR (#411) merges, and
    **step 55**, H1 trial part 2, the aquarium (15 to 20 minutes), when S20's PR asks for it.
 7. Your Composer scope sign-off unblocks S51.
 8. **Step 57** (the "Mako" Firefox profile's preset URLs, 10 minutes), **step 58** (the lessons-learned
@@ -1288,18 +1288,116 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     colour within about 2 seconds, and a click on a creature opens its pane.
   - *Done when:* you tell an agent what you saw (or what differed). It ticks this with the date in
     S20's PR.
-- [ ] **56. Memory setup.** **About 45 minutes over 2 days**, after step 54, when S48's PR asks
-  for it (S48 builds the nightly tidy this step turns on).
-  - Day 1 (about 30 minutes): with an agent, point Mako's memory at your private vault and turn on
-    the nightly tidy as a local scheduled task on H1.
-  - Day 2 (about 15 minutes): read the first nightly note and tell the agent whether it tidied what
-    it should.
+- [ ] **56. Memory setup.** **About an hour over 2 days**, after step 54, once S48's PR (#411)
+  is merged (S48 builds the nightly tidy this step turns on). How it works:
+  [docs/VAULT-MEMORY.md](docs/VAULT-MEMORY.md). Every line below is PowerShell and starts with
+  the `cd` it needs, so each one can be pasted on its own. It assumes your Mako checkout is
+  `D:\Workspace\agent-command-center` and your vault is `D:\Workspace\Mako-Vault` (step 31's
+  folder), and that the private repository is `ABlueAI/mako-vault` (builder's reading of "your
+  private `mako-vault` repo"). If any of those differ on a PC, change them in its lines.
   - **The vault's private repo:** *created by you on 2026-11-16 (your statement, relayed in a
-    comment on PR #173; Claude can't see a private repo it isn't given).* Still to do, on Day 1:
-    the sync setup between the vault and that repo, which S48's "a cloud agent can read the vault"
-    needs.
-  - *Done when:* you tell an agent the tidy ran and what the note showed. It ticks this with the
-    date; the 3 unattended nights are S48's own done-when.
+    comment on PR #173; Claude can't see a private repo it isn't given).* Day 1 sets up the sync
+    between the vault and that repo, which S48's "a cloud agent can read the vault" needs.
+  - **Day 1, part A: a deploy key on each PC (H1 and the PC you edit the vault on; about 10
+    minutes each).** A deploy key opens only `mako-vault`, nothing else on your account, and H1
+    keeps no GitHub login (docs/COMMANDER.md). Creating the keys is yours alone; never paste a
+    private key into a chat. In PowerShell as yourself:
+    ```powershell
+    cd $env:USERPROFILE; New-Item -ItemType Directory -Force .ssh | Out-Null
+    cd $env:USERPROFILE; & "$env:WINDIR\System32\OpenSSH\ssh-keygen.exe" -t ed25519 -f "$env:USERPROFILE\.ssh\mako-vault" -C "mako-vault deploy key"
+    ```
+    It asks for a passphrase twice: choose one and keep it in Bitwarden. Then, **once per PC in
+    an administrator PowerShell**, turn on Windows' ssh-agent, which keeps the unlocked key for
+    the scheduled tasks across restarts:
+    ```powershell
+    cd $env:USERPROFILE; Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent
+    ```
+    Back in PowerShell as yourself (the first line asks for the passphrase):
+    ```powershell
+    cd $env:USERPROFILE; & "$env:WINDIR\System32\OpenSSH\ssh-add.exe" "$env:USERPROFILE\.ssh\mako-vault"
+    cd $env:USERPROFILE; Add-Content -Path "$env:USERPROFILE\.ssh\config" -Value "`nHost github-mako-vault`n  HostName github.com`n  User git`n  IdentityFile ~/.ssh/mako-vault`n  IdentitiesOnly yes"
+    cd $env:USERPROFILE; Get-Content "$env:USERPROFILE\.ssh\mako-vault.pub" | Set-Clipboard
+    ```
+    On github.com, open `mako-vault` > **Settings** > **Deploy keys** > **Add deploy key**. Name
+    it after the PC ("H1" or "main PC"), paste, tick **Allow write access**, then **Add key**.
+    Then test it:
+    ```powershell
+    cd $env:USERPROFILE; & "$env:WINDIR\System32\OpenSSH\ssh.exe" -T github-mako-vault
+    ```
+    The first time, it shows github.com's key fingerprint. Type `yes` only if it matches the
+    one on GitHub's "GitHub's SSH key fingerprints" page (docs.github.com). It should then say
+    "Hi ABlueAI/mako-vault! You've successfully authenticated".
+  - **Day 1, part B: the PC you edit the vault on (about 10 minutes).** This turns the vault
+    folder into a clone of `mako-vault`, checks it for credentials before anything is committed,
+    pushes it, and turns on the 15-minute sync:
+    ```powershell
+    cd D:\Workspace\agent-command-center; git switch main; git pull
+    cd D:\Workspace\Mako-Vault; git init -b main
+    cd D:\Workspace\Mako-Vault; git config core.sshCommand "C:/Windows/System32/OpenSSH/ssh.exe -o BatchMode=yes"
+    cd D:\Workspace\Mako-Vault; git config user.name "Blue"; git config user.email "vault@mako.invalid"
+    cd D:\Workspace\Mako-Vault; git remote add origin git@github-mako-vault:ABlueAI/mako-vault.git
+    cd D:\Workspace\Mako-Vault; Set-Content -Path .gitignore -Value ".obsidian/", ".trash/" -Encoding Ascii
+    cd D:\Workspace\agent-command-center; node scripts\vault-memory.js scan --vault D:\Workspace\Mako-Vault
+    ```
+    If the scan names a file, take the credential out of it and run the scan again. Then:
+    ```powershell
+    cd D:\Workspace\Mako-Vault; git add -A; git commit -m "Vault: first commit"
+    cd D:\Workspace\Mako-Vault; if (git ls-remote --heads origin main) { git pull --no-rebase --allow-unrelated-histories --no-edit origin main }
+    cd D:\Workspace\Mako-Vault; git push -u origin main
+    cd D:\Workspace\agent-command-center; powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register-vault-memory.ps1 -Vault D:\Workspace\Mako-Vault -Tasks Sync
+    ```
+    It prints `registered: \Mako\Mako vault sync every 15 minutes and at sign-in`. If it says
+    access is denied instead, run that last line again in an administrator PowerShell (not
+    verified whether a new `\Mako\` task folder needs one). `.obsidian/` stays out of the
+    repository: Obsidian runs what is in it, so nothing pulled from GitHub may change it
+    (docs/VAULT-MEMORY.md, "Guards"); `BatchMode=yes` stops a scheduled run from waiting for a
+    passphrase that nobody types. No Obsidian
+    sync plug-in is needed. If you'd rather sync inside Obsidian, the scanned, pinned Obsidian Git
+    2.44.0 and its SHA-256 hashes are in docs/decisions/OSS-memory.md ("Obsidian Git"); install
+    only those three files, check each hash with `Get-FileHash`, and skip the `-Tasks Sync` line.
+  - **Day 1, part C: H1 (about 10 minutes).** H1 gets its own clone and runs the nightly tidy
+    (02:17) and the morning check (07:43):
+    ```powershell
+    cd D:\Workspace\agent-command-center; git switch main; git pull
+    cd D:\Workspace; git -c core.sshCommand="C:/Windows/System32/OpenSSH/ssh.exe" clone git@github-mako-vault:ABlueAI/mako-vault.git Mako-Vault
+    cd D:\Workspace\Mako-Vault; git config core.sshCommand "C:/Windows/System32/OpenSSH/ssh.exe -o BatchMode=yes"
+    cd D:\Workspace\Mako-Vault; git config user.name "Mako H1"; git config user.email "vault@mako.invalid"
+    cd D:\Workspace\agent-command-center; powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register-vault-memory.ps1 -Vault D:\Workspace\Mako-Vault
+    cd D:\Workspace\agent-command-center; Start-ScheduledTask -TaskPath '\Mako\' -TaskName 'Mako vault tidy'
+    ```
+    Wait a minute, then read the run's log. It should end with `Tidy exit 0` and
+    `Nightly tidy <today>: ok`:
+    ```powershell
+    cd D:\Workspace\agent-command-center; Get-Content "$env:LOCALAPPDATA\command-center\vault-memory-task.log" -Tail 15
+    ```
+  - **Day 1, part D: read access for cloud agents (about 5 minutes, on github.com).** Signed in
+    as `ABlueAI`, open Settings > Applications > Installed GitHub Apps > **Claude** >
+    **Configure**, and add `mako-vault` under "Only select repositories". Read "Repository
+    permissions" on that page first: if it includes writing contents (builder's reading: cloud
+    sessions push branches to this repository through it; not verified), every cloud session on
+    your account could push to the vault. The rules keep them read-only, and the vault's sync
+    refuses any incoming change to `.obsidian/`, Git's own files and the vault's `AGENTS.md` and
+    `CLAUDE.md` (docs/VAULT-MEMORY.md, "Guards"), but a cloud session could still change notes.
+    If you'd rather not allow that, skip this part: cloud agents then can't read the vault, and
+    S48's done-when waits. Then ask any cloud session: "Check S48's cloud read path
+    (docs/VAULT-MEMORY.md)." If it reports no access, stop and tell an agent. Don't add
+    `ABlueAgent` as a collaborator instead: on a personal repository GitHub gives a collaborator
+    write access (builder's reading of GitHub's "Permission levels for a personal account
+    repository"), and Codex is linked to that account too (step 16).
+  - **Day 2 (about 10 minutes):** in Obsidian, open `Mako/Nightly/` and read the newest note.
+    Tell an agent whether it tidied what it should.
+  - If a toast says the tidy, the check or the sync failed, the newest note in `Mako/Nightly/`
+    and the log above say why. Two failures need you in the vault folder. **"Refused to pull"**:
+    a change to `.obsidian/`, a Git file or the vault's `AGENTS.md` or `CLAUDE.md` arrived from
+    GitHub. Look at it on github.com (`mako-vault` > Commits); only if it is yours, run
+    `cd D:\Workspace\Mako-Vault; git pull --rebase --autostash` once on that PC. **A conflict**
+    (you and the tidy changed the same file, such as `Mako/Handoff.md`): ask an agent to resolve
+    it, or run `cd D:\Workspace\Mako-Vault; git pull --rebase --autostash`, keep the right side and
+    finish with `git rebase --continue`. `scripts\register-vault-memory.ps1 -Unregister` removes the
+    scheduled tasks; deleting a PC's deploy key on GitHub cuts that PC off.
+  - *Done when:* you tell an agent the first tidy ran (the log line) and what the Day 2 note
+    showed, and a cloud session has read the vault (part D). It ticks this with the date; the 3
+    unattended nights are S48's own done-when.
 - [ ] **57. The "Mako" Firefox profile: the preset URLs.** **10 minutes**, after installing the
   S55 build. Copy `app/quick-links-presets.example.json` to
   `%APPDATA%\command-center\quick-links-presets.json`. Set the local labels to your preset names
