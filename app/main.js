@@ -357,8 +357,9 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
 //
 // Beyond "is it a URL", yt-dlp can be steered at internal targets (SSRF-shaped: file://, localhost,
 // link-local 169.254 cloud-metadata) or at huge playlists. So we allow only known video hosts and
-// reject anything private/local. Extend VIDEO_HOSTS (?) to taste; the download size/playlist caps
-// live in feed-gemini.ps1 (--no-playlist / --max-filesize / duration match-filter).
+// reject anything private/local. Extend VIDEO_HOSTS (?) to taste, together with the launch dialog's
+// copy in renderer/video-url-check.js (a test fails if the two differ); the download size/playlist
+// caps live in feed-gemini.ps1 (--no-playlist / --max-filesize / duration match-filter).
 const VIDEO_HOSTS = new Set([                 // (?) hosts the video-scout is allowed to fetch
   'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be',
   'vimeo.com', 'www.vimeo.com', 'player.vimeo.com',

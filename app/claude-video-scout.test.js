@@ -604,7 +604,7 @@ test('Video Scout offers both providers and Claude bypasses the Gemini key and l
     openInAppTerminal: (launch) => launches.push(launch),
     appendLog: () => {}, clearSliceRowErrors: () => {}, collectSliceRowValues: () => [],
     videoRangeUi: { detectStaleSliceRows: () => null }, readVideoAnalysisFocus: () => ({}),
-    readClaudeVideoSettings: () => settingsResult,
+    readClaudeVideoSettings: () => settingsResult, videoUrlCheck: require('./renderer/video-url-check'),
   });
   const sync = js.slice(js.indexOf('function syncVideoProvider()'), js.indexOf('// Reflect what the modal'));
   const start = js.indexOf('async function launchVideoScout(');
