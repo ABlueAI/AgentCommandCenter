@@ -39,9 +39,10 @@ function fixture(options = {}) {
       ? { ok: true, exe } : { ok: false, reason: 'firefox-not-found' },
     spawnFirefox(...request) {
       calls.push(request);
+      if (options.spawnThrow) throw options.spawnThrow;
       const child = new EventEmitter();
       child.unref = () => {};
-      queueMicrotask(() => child.emit(options.spawnError ? 'error' : 'spawn', new Error('spawn failed')));
+      queueMicrotask(() => child.emit(options.spawnError ? 'error' : 'spawn', options.spawnError));
       return child;
     },
   });
@@ -57,8 +58,8 @@ async function main() {
   process.stdout.write('\nmissing and malformed preset files\n');
   {
     const f = fixture();
-    same(f.api.list(), { ok: false, reason: 'presets-file-missing' }, 'missing file refuses listing');
-    same(await f.api.open('preset-one'), f.api.list(), 'missing file refuses launch');
+    same(f.api.list(), { ok: true, presets: [] }, 'absent optional file lists zero presets');
+    same(await f.api.open('preset-one'), { ok: false, reason: 'presets-file-missing' }, 'missing file refuses launch');
     fs.writeFileSync(f.configFile, '{');
     same(f.api.list(), { ok: false, reason: 'invalid-json' }, 'malformed JSON refuses listing');
     same(await f.api.open('preset-one'), f.api.list(), 'malformed JSON refuses launch');
@@ -120,10 +121,18 @@ async function main() {
     writeConfig(off);
     same(await off.api.open('preset-one'), { ok: false, reason: 'firefox-platform-unsupported' }, 'off Windows refuses');
     same(off.calls, [], 'nothing spawned off Windows');
-    const broken = fixture({ spawnError: true });
-    writeConfig(broken);
-    same(await broken.api.open('preset-one'), { ok: false, reason: 'firefox-launch-failed' },
-      'a spawn error event becomes firefox-launch-failed');
+    for (const [options, reason, label] of [
+      [{ spawnError: Object.assign(new Error('missing executable'), { code: 'ENOENT' }) },
+        'firefox-not-found', 'missing executable reported by spawn'],
+      [{ spawnThrow: Object.assign(new Error('access denied'), { code: 'EACCES' }) },
+        'firefox-executable-unreadable', 'access denied thrown by spawn'],
+      [{ spawnError: new Error('unexpected failure') }, 'firefox-launch-failed', 'other spawn failure'],
+    ]) {
+      const broken = fixture(options);
+      writeConfig(broken);
+      same(await broken.api.open('preset-one'), { ok: false, reason }, label);
+      same(broken.calls.length, 1, `${label}: no retry`);
+    }
   }
 
   process.stdout.write('\nlaunch\n');
@@ -155,6 +164,14 @@ async function main() {
       same(await f.api.open('preset-one'), { ok: false, reason }, `${label} refuses with ${reason}`);
       same(f.calls, [], `${label}: nothing spawned`);
     }
+    const broken = fixture();
+    writeConfig(broken);
+    const profile = path.join(broken.firefoxDir, 'Profiles', 'test');
+    fs.rmdirSync(profile);
+    fs.writeFileSync(profile, '');
+    same(await broken.api.open('preset-one'), { ok: false, reason: 'firefox-profile-unreadable' },
+      'a regular file at the profile path is a broken profile');
+    same(broken.calls, [], 'the broken profile did not launch Firefox');
     const crlf = fixture();
     writeConfig(crlf);
     fs.writeFileSync(crlf.profilesFile, '[General]\r\nStartWithLastProfile=1\r\n\r\n[Profile0]\r\nName=Mako\r\nIsRelative=1\r\nPath=Profiles/test\r\n');

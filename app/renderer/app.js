@@ -2498,7 +2498,8 @@ async function launchReviewer(worktree) {
     initialPrompt = `Review the change set in ./${r.fileName} (this branch vs main, ${r.files} file(s)). Read that file, then report findings per your role instructions.`;
   } else {
     appendLog(`[reviewer] could not build diff for ${name}: ${(r && r.error) || 'unknown error'}\n`);
-    initialPrompt = 'The diff could not be generated automatically. Ask the human to paste the diff you should review.';
+    alert('Could not start Reviewer. ' + ((r && r.error) || 'The diff could not be generated.'));
+    return;
   }
   openInAppTerminal({ worktree, role: 'reviewer', cli: 'claude', initialPrompt, title: `Reviewer · ${name}` });
 }
@@ -2801,17 +2802,15 @@ function wireUi() {
   if (focusInput) focusInput.oninput = updateAnalysisFocusCounter;
 }
 
-// Update the "N / 2000" analysis-focus counter from the current textarea value. Uses the shared
-// normalizer so the count matches exactly what will be validated (trim + CRLF/CR/LF/tab -> space).
+// Update the "N / 2,000" analysis-focus counter from the current textarea value. The shared module
+// counts the normalized length (trim + CRLF/CR/LF/tab -> space), exactly what will be validated. The
+// box has no maxlength (nothing is ever cut): past the limit the counter turns red and says by how much.
 function updateAnalysisFocusCounter() {
   const el = $('#analysisFocusInput'); const counter = $('#analysisFocusCounter');
   if (!el || !counter) return;
-  const res = analysisFocus.normalizeAnalysisFocus(el.value);
-  // chars is populated for a valid value (provided) and for the too-long case; blank -> 0. For the
-  // (textarea-unreachable) non-string / control-char cases, fall back to the raw length.
-  const len = (typeof res.chars === 'number') ? res.chars : el.value.length;
-  counter.textContent = `${len} / ${analysisFocus.MAX_ANALYSIS_FOCUS_CHARS}`;
-  counter.classList.toggle('over', len > analysisFocus.MAX_ANALYSIS_FOCUS_CHARS);
+  const state = analysisFocus.analysisFocusCounterState(el.value);
+  counter.textContent = state.text;
+  counter.classList.toggle('over', state.over);
 }
 
 // The task field doubles as the URL field for video-scout and page-reader — relabel it accordingly.
@@ -3378,9 +3377,13 @@ async function createAgent() {
   }
 
   const needsWorktree = role === 'plain' || meta?.needsWorktree;
-  const task = input.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '');
+  // Task names become worktree folders and agent/<task> refs: refuse a bad name with its reason
+  // instead of rewriting it (main checks it again before using it).
+  const taskCheck = window.ccTaskName.validateTask($('#taskName').value);
+  const task = taskCheck.ok ? taskCheck.task : '';
+  const refuseTask = () => { alert(taskCheck.error); $('#taskName').focus(); };
   if (needsWorktree) {
-    if (!task) { $('#taskName').focus(); return; }
+    if (!taskCheck.ok) { refuseTask(); return; }
     closeModal();
   }
   try {
@@ -3461,7 +3464,7 @@ async function createAgent() {
     appendLog('[TIMING] createAgent: openInAppTerminal (builder)\n');
     openInAppTerminal({ worktree: res.worktree, role, cli: 'claude', model, effort, title: `${meta.label} · ${task}` });
   } else {
-    if (!task) { $('#taskName').focus(); return; }
+    if (!taskCheck.ok) { refuseTask(); return; }
     closeModal();
     // Web-Scout / Operator: run in a dedicated fenced sandbox outside any repo. Its
     // PreToolUse write-fence confines writes to this dir — it can't touch a repo.
