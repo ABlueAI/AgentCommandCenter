@@ -102,6 +102,11 @@ process.stdout.write('\ntasks: states, stall watch, usage stop\n');
   eq([stalled.state, stalled.stalled, stalled.word], ['needs', true, 'Stalled'], '20 minutes of silence: stalled, red');
   eq(B.buildTask(pane('pty9', 'working', { lastOutputAt: NOW - 19 * MIN }), NOW).stalled, false, '19 minutes: not stalled');
   eq(B.buildTask(pane('pty10', 'working', { failedTries: 5 }), NOW).stalled, true, '5 failed tries: stalled');
+  // Pane status ages a silent working pane into a stale unknown after about 2 minutes: the watch still runs.
+  const agedOut = B.buildTask(pane('pty11', 'unknown', { staleFrom: 'working', lastOutputAt: NOW - 20 * MIN }), NOW);
+  eq([agedOut.state, agedOut.stalled, agedOut.word], ['needs', true, 'Stalled'], 'working aged into a stale unknown, 20 minutes silent: stalled');
+  eq(B.buildTask(pane('pty12', 'unknown', { staleFrom: 'working', lastOutputAt: NOW - 19 * MIN }), NOW).stalled, false, 'aged out but 19 minutes silent: not stalled');
+  eq(B.buildTask(pane('pty13', 'unknown', { lastOutputAt: NOW - 30 * MIN }), NOW).stalled, false, 'an unknown that was never working is not stalled');
   const usage = B.buildTask(pane('pty11', 'working', { lastOutputAt: NOW - 60 * MIN, usageResetAt: NOW + 30 * MIN }), NOW);
   assert(usage.stalled === false && /^Waiting for reset at /.test(usage.word), 'a usage stop is "waiting for reset at", never stalled');
   const noPrompt = B.buildTask(pane('pty12', 'attention', { lines: ['idle'] }), NOW);

@@ -1731,7 +1731,11 @@ function brainNoteStatus(view) {
   const state = typeof view.state === 'string' ? view.state : 'unknown';
   const prev = brainStatus.get(view.paneId);
   if (!prev || prev.state !== state) {
-    brainStatus.set(view.paneId, { state, since: Date.now() });
+    // A stale unknown remembers that the pane was working, so the stall watch keeps running on it
+    // (pane status ages a silent working pane into unknown after about 2 minutes).
+    const staleFrom = state === 'unknown' && view.reason === 'stale' && prev
+      ? (prev.state === 'working' ? 'working' : (prev.staleFrom || '')) : '';
+    brainStatus.set(view.paneId, { state, since: Date.now(), staleFrom });
     // Working again means any menu on screen was answered: from now on only rows from the cursor's
     // line down are read, so a later "needs you" never shows a card for a menu that is gone.
     const t = terms.get(view.paneId);
@@ -1750,6 +1754,7 @@ function brainInput(id) {
   return {
     id, title: t.brain.label, repo: t.brain.repo, branch: t.brain.branch, role: t.role || '', authority: t.brain.authority,
     status: s ? s.state : 'unknown', statusSince: s ? s.since : t.brain.openedAt, lastOutputAt: t.brain.lastOutputAt,
+    staleFrom: s && s.staleFrom ? s.staleFrom : '',
     lines: screen.lines, linesTruncated: screen.truncated,
   };
 }

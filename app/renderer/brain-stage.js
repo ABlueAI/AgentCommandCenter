@@ -218,7 +218,8 @@
   /**
    * Build one task from what the app knows about a pane.
    * input: { id, title, repo, branch, role, model, authority, holder, status, statusSince,
-   *          lastOutputAt, failedTries, usageResetAt, held, lines }
+   *          lastOutputAt, failedTries, usageResetAt, held, lines, staleFrom }
+   * staleFrom: 'working' when the pane's status aged from working into a stale unknown.
    * Returns null for an exited pane (it leaves the stage) or input without an id.
    */
   function buildTask(input, now) {
@@ -257,7 +258,9 @@
     const reset = num(p.usageResetAt);
     if (reset !== null && reset > t) {
       task.word = `Waiting for reset at ${clock(reset)}`;
-    } else if (task.state === 'working') {
+    } else if (task.state === 'working' || (p.status === 'unknown' && p.staleFrom === 'working')) {
+      // A hung pane sends no hook events, so pane status ages its `working` into `unknown` (reason
+      // stale) after about 2 minutes; the app passes staleFrom 'working' so the watch still runs.
       const last = num(p.lastOutputAt);
       const silent = last !== null && t - last >= STALL_SILENCE_MS;
       const tries = num(p.failedTries) !== null && p.failedTries >= STALL_FAILED_TRIES;

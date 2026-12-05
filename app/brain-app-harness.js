@@ -202,6 +202,15 @@ async function scenarioStage() {
   await run(`document.querySelector('#makoStageField .mk-node[data-group]').click(); true`);
   out.nodesFanned = await run(`window.__t.nodes().length`);
 
+  // Pane status ages a silent working pane into a stale unknown after about 2 minutes; the stall watch
+  // still turns it Stalled after 20 minutes without output. Then it works again, for what follows.
+  send('pane-status-view', { paneId: ids[2], state: 'unknown', reason: 'stale' });
+  await sleep(50);
+  out.agedOut = await run(`(() => { terms.get(${JSON.stringify(ids[2])}).brain.lastOutputAt = Date.now() - 21 * 60000; brainRefresh(); const t = brainStage.state().tasks.find((x) => x.id === ${JSON.stringify(ids[2])}); return t ? { state: t.state, stalled: t.stalled, word: t.word } : null; })()`);
+  send('pane-status-view', { paneId: ids[2], state: 'working' });
+  await sleep(50);
+  await run(`terms.get(${JSON.stringify(ids[2])}).brain.lastOutputAt = Date.now(); brainRefresh(); true`);
+
   // Open pane goes to the control room and shows the pane, even when the control room was left on
   // its Logs view.
   await run(`switchTab('logs'); true`);
