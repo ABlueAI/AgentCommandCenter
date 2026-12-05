@@ -1284,6 +1284,8 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     out.
 - [ ] **55. H1 trial part 2: the aquarium.** **15 to 20 minutes**, on H1, when S20's PR asks for it
   (after step 54).
+  - First check the control room toolbar says "Claude status: on"; if not, set it up, then open
+    fresh panes. (Panes opened while it was off never report; their creatures say so.)
   - With a few live panes open, look at the aquarium tab: one creature per live pane, in the right
     colour within about 2 seconds, and a click on a creature opens its pane.
   - *Done when:* you tell an agent what you saw (or what differed). It ticks this with the date in

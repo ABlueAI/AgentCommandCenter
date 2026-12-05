@@ -197,9 +197,9 @@ function createPaneStatusController(deps) {
    * token leaves the registry, and the caller puts it straight into the spawn environment.
    */
   function enrollPane(paneId) {
-    if (!reportingEnabled || !pipe) return { ok: false, reason: 'not-ready' };
+    if (!reportingEnabled || !pipe) return refuseEnrollment(paneId, { ok: false, reason: 'not-ready' });
     const res = registry.enroll(paneId);
-    if (!res.ok) return res;
+    if (!res.ok) return refuseEnrollment(paneId, res);
     deliverView(registry.viewFor(paneId));
     return {
       ok: true,
@@ -208,6 +208,19 @@ function createPaneStatusController(deps) {
         BLUE_HELM_PANE_STATUS_PANE_REF: res.token,
       },
     };
+  }
+
+  /**
+   * A refused pane will never report, so it gets one view that says so: `unknown`/`not-enrolled`.
+   * Without it the renderer has no view for the pane and shows a bare unknown that looks idle (Blue's
+   * step 55 on H1, 2026-12-03: "constant grey."). The reason is a fixed constant, never the
+   * refusal's own text, and the refusal itself is returned unchanged.
+   */
+  function refuseEnrollment(paneId, refusal) {
+    if (typeof paneId === 'string' && paneId.length > 0) {
+      deliverView({ paneId, state: 'unknown', reason: freshness.UNKNOWN_REASON.NOT_ENROLLED });
+    }
+    return refusal;
   }
 
   /**
