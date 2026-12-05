@@ -90,7 +90,7 @@ eq((S.groups || []).length, 1, 'nine tasks in one repo: one group node');
 assert(/· 9/.test(((S.groups || [])[0] || {}).text || ''), 'the group shows its count');
 eq(S.nodesWhenGrouped, 0, 'no single nodes while grouped');
 eq(S.nodesFanned, 9, 'a click on the group fans its tasks out');
-eq(S.agedOut, { state: 'needs', stalled: true, word: 'Stalled' }, 'a working pane whose status aged into a stale unknown still turns Stalled after 20 silent minutes');
+eq(S.agedOut, { id: S.agedOutExpectedId, state: 'needs', stalled: true, word: 'Stalled' }, 'a working pane whose status aged into a stale unknown still turns Stalled after 20 silent minutes');
 eq(S.afterOpenTab, 'control', 'Open pane goes to the control room');
 eq([S.viewBeforeOpen, S.viewAfterOpen], ['logs', 'terminals'], 'and to its Terminals view, even when the control room was left on Logs');
 

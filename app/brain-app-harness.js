@@ -206,10 +206,13 @@ async function scenarioStage() {
   // still turns it Stalled after 20 minutes without output. Then it works again, for what follows.
   send('pane-status-view', { paneId: ids[2], state: 'unknown', reason: 'stale' });
   await sleep(50);
-  out.agedOut = await run(`(() => { terms.get(${JSON.stringify(ids[2])}).brain.lastOutputAt = Date.now() - 21 * 60000; brainRefresh(); const t = brainStage.state().tasks.find((x) => x.id === ${JSON.stringify(ids[2])}); return t ? { state: t.state, stalled: t.stalled, word: t.word } : null; })()`);
+  // The third pane is found in the page by its place in `terms`, not by building code from its id;
+  // the test checks it is ids[2].
+  out.agedOut = await run(`(() => { const id = [...terms.keys()][2]; terms.get(id).brain.lastOutputAt = Date.now() - 21 * 60000; brainRefresh(); const t = brainStage.state().tasks.find((x) => x.id === id); return t ? { id, state: t.state, stalled: t.stalled, word: t.word } : null; })()`);
+  out.agedOutExpectedId = ids[2];
   send('pane-status-view', { paneId: ids[2], state: 'working' });
   await sleep(50);
-  await run(`terms.get(${JSON.stringify(ids[2])}).brain.lastOutputAt = Date.now(); brainRefresh(); true`);
+  await run(`terms.get([...terms.keys()][2]).brain.lastOutputAt = Date.now(); brainRefresh(); true`);
 
   // Open pane goes to the control room and shows the pane, even when the control room was left on
   // its Logs view.
