@@ -35,6 +35,7 @@ function windowsCandidates(env) {
     node: programs('nodejs', 'node.exe'),
     code: [under(local, 'Programs', 'Microsoft VS Code', 'Code.exe'), ...programs('Microsoft VS Code', 'Code.exe')],
     wt: [under(local, 'Microsoft', 'WindowsApps', 'wt.exe')],
+    // Firefox uses the configured Program Files roots in order, then the per-user root.
     firefox: [...programs('Mozilla Firefox', 'firefox.exe'), under(local, 'Mozilla Firefox', 'firefox.exe')],
     claude: [under(home, '.local', 'bin', 'claude.exe'),
       under(roaming, 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe')],
@@ -83,15 +84,18 @@ function createHelperPrograms({
     if (!Object.hasOwn(candidates, name)) return { ok: false, reason: 'helper-unknown' };
     if (!resolved.has(name)) {
       let result = { ok: false, reason: `${name}-not-found` };
-      try {
-        for (const file of new Set(candidates[name])) {
-          if (file && isExecutable(file, windows)) {
+      for (const file of new Set(candidates[name])) {
+        if (!file) continue;
+        try {
+          if (isExecutable(file, windows)) {
             result = { ok: true, exe: file };
             break;
           }
+        } catch {
+          result = { ok: false, reason: `${name}-executable-unreadable` };
+          // Firefox can use a later install. Keep the read refusal if none is available.
+          if (name !== 'firefox') break;
         }
-      } catch {
-        result = { ok: false, reason: `${name}-executable-unreadable` };
       }
       resolved.set(name, Object.freeze(result));
     }
