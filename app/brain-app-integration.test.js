@@ -91,6 +91,7 @@ assert(/· 9/.test(((S.groups || [])[0] || {}).text || ''), 'the group shows its
 eq(S.nodesWhenGrouped, 0, 'no single nodes while grouped');
 eq(S.nodesFanned, 9, 'a click on the group fans its tasks out');
 eq(S.afterOpenTab, 'control', 'Open pane goes to the control room');
+eq([S.viewBeforeOpen, S.viewAfterOpen], ['logs', 'terminals'], 'and to its Terminals view, even when the control room was left on Logs');
 
 process.stdout.write('\nthe shark: draws on the brain tab, stops when hidden, pauses with the view\n');
 assert(S.sharkStarted === true, `the real Three.js renderer started (note: ${JSON.stringify(S.sharkNoteAfter)})`);

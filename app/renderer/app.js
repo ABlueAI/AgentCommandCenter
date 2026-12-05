@@ -1857,14 +1857,9 @@ function startBrainStage() {
         cc.ptyWrite(id, keys);
         return { ok: true };
       },
-      onOpenPane: (id) => {
-        if (!terms.has(id)) { const e = new Error('pane-closed'); e.kind = 'pane-closed'; throw e; }
-        shell.setTab('control');
-        const t = terms.get(id);
-        activeTermId = id;
-        // Focus is a convenience: a pane disposed in between simply isn't focused.
-        setTimeout(() => { try { t.term.focus(); } catch { /* pane gone: nothing to focus */ } }, 0);
-      },
+      // Open pane shows the pane itself: the control room's Terminals view, its docked tab brought
+      // forward or another maximized pane restored, then focus (the aquarium's reveal path).
+      onOpenPane: (id) => aquariumRevealPane(id, 'brain-open'),
     });
   } catch (e) {
     brainStage = null;
@@ -1948,7 +1943,8 @@ function aquariumNoteStatus(view) {
 }
 // Bring a pane into view in the control room: switch it to its Terminals view, un-maximize another
 // pane or bring a docked pane's tab forward, then focus it. Throws a refusal with a kind if the pane can't be shown.
-function aquariumRevealPane(id) {
+// The brain tab's Open pane uses it too (S18), with its own reason in the restore log.
+function aquariumRevealPane(id, reason = 'aquarium-open') {
   if (!terms.has(id)) { const e = new Error('pane-closed'); e.kind = 'pane-closed'; throw e; }
   shell.setTab('control');
   // The control room's own Terminals view (it may be on Agents, Library or Logs).
@@ -1961,7 +1957,7 @@ function aquariumRevealPane(id) {
     // Dockview leaves a maximized group when another becomes active: keep the ⛶/🗗 buttons true.
     refreshDockedMaximizeGlyphs();
   } else if (paneMaximizer.maximizedId && paneMaximizer.maximizedId !== id) {
-    paneMaximizer.restore('aquarium-open');
+    paneMaximizer.restore(reason);
   }
   const t = terms.get(id);
   activeTermId = id;

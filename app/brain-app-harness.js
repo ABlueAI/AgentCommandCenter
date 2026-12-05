@@ -202,9 +202,13 @@ async function scenarioStage() {
   await run(`document.querySelector('#makoStageField .mk-node[data-group]').click(); true`);
   out.nodesFanned = await run(`window.__t.nodes().length`);
 
-  // Open pane goes to the control room.
+  // Open pane goes to the control room and shows the pane, even when the control room was left on
+  // its Logs view.
+  await run(`switchTab('logs'); true`);
+  out.viewBeforeOpen = await run(`(document.querySelector('.tabpane.active') || {}).dataset.pane || null`);
   await run(`document.getElementById('makoStageFind').value=''; document.getElementById('makoStageFind').dispatchEvent(new Event('input')); document.querySelector('#makoConvoCards article [data-action=openPane]').click(); true`);
   out.afterOpenTab = await run(`document.documentElement.getAttribute('data-mako-tab')`);
+  out.viewAfterOpen = await run(`(document.querySelector('.tabpane.active') || {}).dataset.pane || null`);
   out.log = (await run(`window.__t.log()`)).split('\n').filter((l) => l.startsWith('[brain]')).slice(-10);
   await park();
   return out;

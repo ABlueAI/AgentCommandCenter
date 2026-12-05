@@ -307,6 +307,16 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     eq(stage.state().focusId, 'pty2', 'and puts it in focus');
     eq(stage.find('proceed'), ['pty1'], 'and by content (the question on screen)');
     assert(/^No task matches/.test((stage.find('zzz'), status())), 'no match says so');
+    // Typing searches as you go and leaves keyboard focus in the box; Enter moves it to the match.
+    const findBox = byId(host, 'makoStageFind');
+    const nodeOf = (id) => host.all((n) => n.className.includes('mk-node') && n.attrs['data-task'] === id)[0];
+    findBox.value = 's'; findBox.fire('input');
+    findBox.value = 'store'; findBox.fire('input');
+    eq([stage.state().focusId, !!nodeOf('pty2').focused], ['pty2', false], 'typing finds the node but leaves keyboard focus in the find box');
+    findBox.fire('keydown', { key: 'Enter', preventDefault() {} });
+    eq(!!nodeOf('pty2').focused, true, 'Enter moves keyboard focus to the match');
+    findBox.fire('keydown', { key: 'Escape', preventDefault() {} });
+    eq([findBox.value, status()], ['', ''], 'Escape in the box clears the search');
 
     // Pause freezes the view, not the agents, and its cards send nothing.
     byId(host, 'makoStagePause').click();

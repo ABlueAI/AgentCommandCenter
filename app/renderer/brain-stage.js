@@ -68,8 +68,8 @@
    * Claude Code draws a permission request as a question line ("Do you want to proceed?") over a
    * numbered menu ("❯ 1. Yes", "2. Yes, and don't ask again ...", "3. No, and tell Claude ...").
    * The last numbered menu that counts up from 1 wins. Returns null when there is none.
-   * kind is 'permission' only for a "Do you want to ..." question whose first option is "Yes";
-   * anything else with a menu is a 'question'.
+   * kind is 'permission' for ANY menu whose first option starts with "Yes", whatever the question
+   * says (so the brain tab never answers it "Yes"); anything else with a menu is a 'question'.
    */
   function readPrompt(lines, opts) {
     if (!Array.isArray(lines) || lines.length === 0) return null;
@@ -198,7 +198,7 @@
     if (promptSignature(task.prompt) !== clickedSignature) return { ok: false, reason: 'prompt-changed' };
     if (action === 'deny') return task.prompt.kind === 'permission' ? { ok: true, keys: '\u001b' } : { ok: false, reason: 'not-permission' };
     // Allow once is answered in the pane for now: the pane output Mako reads can miss a line of
-    // the command (the terminal parser drops some lines as screen noise), so the brain tab never
+    // the command (screenLines drops some lines as screen noise), so the brain tab never
     // approves a command. allowOnceOption stays for the follow-up that brings it back once the
     // real prompt layout is checked (BLUE-CHECKLIST.md step 86).
     if (action === 'allowOnce') return { ok: false, reason: 'allow-in-pane' };
@@ -573,7 +573,7 @@
     }
 
     function openPane(id) {
-      try { d.onOpenPane(id); } catch (e) { notice(`Could not open the pane: ${e && e.kind === 'pane-closed' ? 'pane-closed' : 'open-failed'}.`); }
+      try { d.onOpenPane(id); } catch (e) { notice(`Could not open the pane: ${e && typeof e.kind === 'string' && /^[a-z0-9-]{1,40}$/.test(e.kind) ? e.kind : 'open-failed'}.`); }
     }
 
     function nodeButton(item) {
@@ -746,7 +746,9 @@
       return true;
     }
 
-    function find(query) {
+    // Typing searches as you go and keeps keyboard focus in the find box; Enter (or a caller passing
+    // { focusNode: true }) moves focus to the first live match.
+    function find(query, opts) {
       st.findQuery = str(query, 120);
       const hits = findTasks(Array.from(st.history.values()), st.findQuery);
       st.findHits = hits.map((x) => x.id);
@@ -764,12 +766,15 @@
       }
       render();
       const node = live ? field.querySelector(`[data-task="${live.id.replace(/[^A-Za-z0-9_-]/g, '')}"]`) : null;
-      if (node && typeof node.focus === 'function') node.focus();
+      if (opts && opts.focusNode === true && node && typeof node.focus === 'function') node.focus();
       return hits.map((x) => x.id);
     }
 
     findBox.addEventListener('input', () => find(findBox.value));
-    findBox.addEventListener('keydown', (e) => { if (e.key === 'Escape') { findBox.value = ''; find(''); } });
+    findBox.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { findBox.value = ''; find(''); }
+      else if (e.key === 'Enter') { e.preventDefault(); find(findBox.value, { focusNode: true }); }
+    });
     groupSel.addEventListener('change', () => { st.mode = GROUP_MODES.includes(groupSel.value) ? groupSel.value : 'repo'; st.expanded = null; render(); });
     pauseBtn.addEventListener('click', () => {
       st.paused = !st.paused;
