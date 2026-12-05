@@ -865,15 +865,18 @@ const LEDGER = 'admission-ledger.json';
       fs.mkdirSync(path.join(projects, 'repo-review'));
       const failedWorktree = { repo, task: 'review' };
       // new-agent (#330) returns a reason constant and puts the helper's first error line, cleaned of
-      // colour codes and control characters, in the Logs tab; remove-agent returns the line itself.
+      // colour codes and control characters, in the Logs tab.
       const logsBefore = r.record.mainErrors.length;
       const created = await r.record.handled.get('new-agent')(trusted, failedWorktree);
       assert(created.ok === false && created.error === 'worktree-creation-failed'
         && r.record.mainErrors.slice(logsBefore).includes('New agent refused: worktree-creation-failed (fatal: fixture reason)'),
       `new-agent reports a failed helper, with its reason on one line, instead of accepting an existing worktree as success (got ${JSON.stringify(created.error)})`);
-      const removed = await r.record.handled.get('remove-agent')(trusted, failedWorktree);
-      assert(removed.ok === false && removed.error === 'remove-agent refused: exit-1: fatal: fixture [31m reason second line',
-        `remove-agent reports a failed helper, with its reason on one line, instead of accepting an existing worktree as success (got ${JSON.stringify(removed.error)})`);
+      {
+        // remove-agent checks the worktree first (#329); a failed check refuses with Git's reason.
+        const result = await r.record.handled.get('remove-agent')(trusted, failedWorktree);
+        assert(result.ok === false && result.error.startsWith('Could not check the worktree: fatal: fixture'),
+          `remove-agent reports a failed check, with Git's reason, and removes nothing (got ${JSON.stringify(result.error)})`);
+      }
       assert(powershellCalls.length === 2 && powershellCalls.every(({ args, options }) =>
         args.includes('-File') && args[args.indexOf('-GitExe') + 1] === gitExe && options.shell === false),
       'both worktree scripts receive the resolved Git executable as one argument');
