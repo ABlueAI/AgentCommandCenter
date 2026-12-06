@@ -77,17 +77,26 @@ push" or "one more review run", so those are not listed here.
 - [Step 58](#from-the-mako-11-decision-sheet-2026-11-16), **by Friday 2026-11-27**: the
   lessons-learned draft, when the agent sends it (15 minutes). If it isn't done, the tune-up runs
   from the draft as it is (your decision, 2026-11-22).
-- [Step 63](#from-the-mako-11-decision-sheet-2026-11-16), **Monday 2026-11-30**: the Codex check-in
-  (5 minutes).
+- [Step 63](#from-the-mako-11-decision-sheet-2026-11-16), **2026-12-31** (moved from 2026-11-30,
+  D-108): the Codex check-in (5 minutes).
 - [Step 85](#from-your-open-source-verdicts-2026-11-25), **any day after S68 (PR #300) merges**: start
   the claude-security trial scan (an afternoon, you at the start and the end).
+
+**The brain, first** (D-110):
+
+- [Step 108](#from-your-decisions-of-2026-12-06-pr-439), when S89's PR asks: say whether the
+  brain's topics read right (about 20 minutes).
 
 **Composer v1, once its build rows merge** (docs/PLAN-1.1.md "S51 details"):
 
 - [Step 102](#from-the-composer-v1-sign-off-pr-424), after S79 (the safe phrase) merges: set the
   phrase in Mako's Settings (5 minutes).
-- [Step 103](#from-the-composer-v1-sign-off-pr-424), after S75 to S85 merge: two working days with
-  the Composer, then score it (S86).
+- [Step 104](#from-your-decisions-of-2026-12-06-pr-439), once S18, S19 and S20 merge: the Brain
+  day, a working day in the new tabs.
+- [Step 107](#from-your-decisions-of-2026-12-06-pr-439), weekly from the week after S91 merges:
+  score the 20-claim sample in the app (10 minutes).
+- [Step 103](#from-the-composer-v1-sign-off-pr-424), after S75 to S85 and S91 to S94 merge and the Brain day: one
+  working day of 8 to 10 hours with the Composer, then score it (S86).
 
 **PC-check evenings** (Tuesdays and Fridays; next: Friday 2026-11-27, then Tuesday 2026-12-01):
 
@@ -113,6 +122,8 @@ push" or "one more review run", so those are not listed here.
 - [Step 54](#from-the-mako-11-decision-sheet-2026-11-16), the H1 setup day (1.5 to 3 hours; it
   includes step 25's tick). No record shows it done.
 - [Step 80](#from-the-h1-commander-pr-282), the commander, once S67's PR (#289) merges.
+- [Step 105](#from-your-decisions-of-2026-12-06-pr-439), a separate Windows user for agents and
+  locked `D:\` folders (about 30 minutes, any time).
 - [Step 55](#from-the-mako-11-decision-sheet-2026-11-16) when S20's PR asks, and
   [step 56](#from-the-mako-11-decision-sheet-2026-11-16) when S48's PR asks.
 
@@ -131,13 +142,13 @@ push" or "one more review run", so those are not listed here.
   with their answer key, are in your vault. S80 is `NEEDS BLUE` for them: once S79 and S85 have
   merged, start S80's session yourself and hand them over there; hand the test set to S86's session
   too. Never on GitHub.
-- **The Composer scout report and study material** (S49, `NEEDS BLUE (VM trial, and the vault
-  material the write-ups need)`): they are in your vault, so hand them to the session that writes
-  S49's audit and records, in that session, never on GitHub. S49's hands-on trial needs your VM. S49
-  no longer holds up any Composer build row.
-- **The agent-roles package and brief** from your agent-roles chat: S28's package
-  ([Waiting on you](#waiting-on-you-the-runner-wont-ask): an issue you open as `ABlueAI`, or a
-  hand-off to an agent in its own session), and S60's brief from the same chat.
+- **The Composer scout report and study material** (S49, `NEEDS BLUE (the vault material the
+  write-ups need)`): they are in your vault, so hand them to the session that writes S49's audit
+  and records, in that session, never on GitHub. S49's hands-on VM trial is covered by your S86
+  working day (step 103; 2026-12-06, D-105). S49 no longer holds up any Composer build row.
+- ~~**The agent-roles package and brief** from your agent-roles chat.~~ *Nothing to hand over from
+  2026-12-06 (D-107): S28 and S60 are one PR built from your vault draft "Lessons learned (draft)",
+  which a local session supplies.*
 
 **Open, but agents' work, not yours:** [step 22](#any-time-not-blocking) (your verdict is already
 on your signed 2026-11-16 sheet; an agent copies it into the OSS record), and, since PR #301 (D-090)
@@ -1314,7 +1325,8 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     needs.
   - *Done when:* you tell an agent the tidy ran and what the note showed. It ticks this with the
     date; the 3 unattended nights are S48's own done-when.
-- [ ] **57. The "Mako" Firefox profile: the preset URLs.** **10 minutes**, after installing the
+- [ ] **57. The "Mako" Firefox profile: the preset URLs.** **Top priority** (your decision of
+  2026-12-06, D-107: S55 is your top priority). **10 minutes**, after installing the
   S55 build. Copy `app/quick-links-presets.example.json` to
   `%APPDATA%\command-center\quick-links-presets.json`. Set the local labels to your preset names
   and replace each placeholder with an HTTPS link. Keep this file on your PC.
@@ -1342,7 +1354,7 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
 - **60. ~~The Composer prototype day.~~ Replaced.** *Replaced by S86 (Composer v1 acceptance), Blue
   2026-12-06: his sign-off of the Composer v1 scope (docs/DECISIONS.md, D-104); PR #424 proposes the
   replacement and merging it approves it. Not done and not passed: no scores were recorded. Step 103
-  is S86's two working days. The text below is kept so links still work.* **A normal working day
+  is S86's working day (one day from 2026-12-06, D-105). The text below is kept so links still work.* **A normal working day
   plus 30 minutes of scoring**, on
   **2026-11-23**, after S49's test sheet is ready and before any Composer code (your decision,
   2026-11-21). Either date may slip a day if Claude Max isn't active yet.
@@ -1361,7 +1373,8 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
 - [x] **62. Block the Codex sandbox from the Claude login file.** *Done 2026-11-16 by Blue, who ran
   the command himself (his statement, relayed in a comment on PR #173; Claude can't see his PC, so
   this rests on his word).* Nothing more to do.
-- [ ] **63. The Codex check-in.** **About 5 minutes**, on **2026-11-30**. Until then Codex builds
+- [ ] **63. The Codex check-in.** **About 5 minutes**, on **2026-12-31** (moved from 2026-11-30:
+  Codex builds and reviews through 2026-12-31, your decision of 2026-12-06, D-108). Until then Codex builds
   non-sensitive early tasks (S36 and S56 through the lane; S52 and S53 you start on Codex yourself,
   as they are `blue`-lane rows) and reviews Claude's PRs, with Sonnet as the backup
   reviewer if Codex is out of usage; after 2026-11-30 Claude reviews it all "unless my mind
@@ -1369,7 +1382,8 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
   your resets are used. S26 closes when they are. From 2026-11-21: you keep ChatGPT Plus through the
   1.1 release, and Codex's heavy use runs to about 2026-12-29, checked weekly, so this check-in is
   the first of the weekly checks (the agent's reading of "checked weekly"; docs/DECISIONS.md,
-  2026-11-21).
+  2026-11-21). Both dates are replaced by 2026-12-31 (your decision of 2026-12-06, D-108: Codex
+  builds and reviews through 2026-12-31), which is this check-in's date.
   - *Done when:* your answer is recorded in docs/DECISIONS.md in your words, S26's row in
     docs/PLAN-1.1.md follows it, and the agent ticks this with the date.
 
@@ -1755,7 +1769,9 @@ open PRs (#253 and #254).
     `git:https://github.com` entry. If either has one, stop and ask an agent; don't remove a login
     another tool on H1 needs without deciding that first.
   - Copy the permission file from docs/COMMANDER.md "Permissions" to
-    `D:\Mako\command\.claude\settings.local.json`. Never set the task to `auto` or bypass mode.
+    `D:\Mako\command\.claude\settings.local.json`. Never set the task to bypass mode. (You
+    switched it to `auto` on 2026-12-06 after a 3:19 AM permission-prompt hang, D-109;
+    docs/COMMANDER.md "Permissions" says what that leaves open.)
   - Set Mako's usage status line on H1. Open `%USERPROFILE%\.claude\settings.json` (create it with
     `{}` if missing). If it already has a `statusLine`, stop and ask an agent. Otherwise add
     `"statusLine": { "type": "command", "command": "node \"D:/Mako/command/app/usage/usage-statusline.js\"" }`,
@@ -1768,11 +1784,17 @@ open PRs (#253 and #254).
     app open.
   - In the Claude desktop app, add a scheduled task named "Mako command tick": every 30 minutes,
     created or started at about :10 past the hour (or set to :10 and :40 if the app asks for a
-    time), so one tick an hour lands between :07 and :25, folder `D:\Mako\command`, model Sonnet 5.5, permission mode default, with the one-line prompt
+    time), so one tick an hour lands between :07 and :25, folder `D:\Mako\command`, model Sonnet 5.5, permission mode Auto (your choice, 2026-12-06, D-109; it was default), with the one-line prompt
     in docs/COMMANDER.md "Set-up".
   - To stop everything: pause the routines on claude.ai/code/routines; the next tick sees the runner
     routine is off and starts nothing. Turning the "Mako command tick" task off stops only the
     commander.
+  - *Verify the permission file is read (3 minutes; needed because the task runs in `auto`, where
+    no prompt ever shows, D-109):* in a Code session of the Claude desktop app (the app the task
+    runs in) opened in `D:\Mako\command`, run
+    `/permissions`: the file's allow and deny rules must be listed as written. Then ask that
+    session to run `gh --version`: it must be refused by the deny rule. If either fails, tell an
+    agent: the deny rules aren't applying.
   - *Verify (5 minutes, after the first tick between :07 and :25):* the tick ran with no permission
     prompt; `D:\Mako\command-state\log.md` has its line ("started …", "at cap …", "nothing READY"
     or "usage not readable …"); a tick outside the window logged "outside window". If the log
@@ -1879,6 +1901,68 @@ Step 96 comes from PR #310 (numbered 90 there; renumbered because PR #307's step
   - *Done when:* you've told any agent what you saw (clean install and Mako started, or the message
     you got); it ticks this with the date and how it checked.
 
+## From your decisions of 2026-12-06 (PR #439)
+
+Steps 104, 105, 107 and 108 come from your later decisions of 2026-12-06 (docs/DECISIONS.md, D-105,
+D-112, D-106 and D-110). Steps 104 and 107 are real use and step 108 is a sign-off, not PC checks. Step 105 is a PC check that D-095 allows: it checks a
+security guard (condition 1), and no CI test can cover it, because it needs H1's own Windows
+accounts and drive permissions.
+
+- [ ] **104. The Brain day.** **One working day**, once S18 (the brain tab), S19 (the control room)
+  and S20 (the aquarium) have all merged, and before the Composer day (step 103). Builder's reading
+  of your "Brain day" (D-105): a day of real work in the three new tabs.
+  - Work a normal day in Mako's new tabs. Whatever breaks or reads wrong, tell any agent; it
+    becomes a fix PR or an issue (D-095: things found in real use are fixed afterwards).
+  - *Done when:* you tell an agent "step 104 done". It ticks this with the date and your words.
+- [ ] **105. A separate Windows user on H1 for agents, and locked `D:\` folders.** **About 30
+  minutes**, at H1, any time (your decision of 2026-12-06, D-112). A standard user, never an
+  administrator, so an agent running as it can't read your files.
+  - Create the user: Settings > Accounts > Other users > Add account, as a local account with a
+    password (for example `mako-agent`); leave its type **Standard user**. Sign in to it once, then sign out.
+  - Lock each `D:\` folder that holds your own material. On extra drives Windows gives
+    Authenticated Users modify rights on new folders by default, which would include the agent
+    user. In PowerShell **as yourself**, for each such folder (here `D:\Example`):
+    `icacls "D:\Example"` first, to see who has access now. On a new drive your own name is often
+    not listed (you get in through Authenticated Users), so give yourself full access first:
+    `icacls "D:\Example" /grant "${env:USERNAME}:(OI)(CI)F"`. Then
+    `icacls "D:\Example" /inheritance:d` (it copies today's inherited entries as its own), then
+    `icacls "D:\Example" /remove:g "Authenticated Users" "Users"`. Run `icacls "D:\Example"` again:
+    neither name may be listed, and your own name, SYSTEM and Administrators must be. Then
+    `icacls "D:\Example" /t | findstr /i "Users"` must print nothing (no subfolder or file keeps
+    its own entry for them). If any check fails, stop and tell an agent before you close the window
+    (undo: `icacls "D:\Example" /reset /t`, which puts back the drive's defaults).
+  - A folder of yours you create on `D:\` later starts open to the agent user again; run the same
+    commands on it.
+  - *Verify (5 minutes):* in your own PowerShell, run `[Environment]::GetFolderPath('MyDocuments')`
+    and copy the path it prints (your Documents folder). Open PowerShell as the agent user
+    (`runas /user:mako-agent powershell`, with its password), then run `Get-ChildItem "<that path>"`
+    and `Get-ChildItem "D:\Example"` for one locked folder. Both must fail with "Access to the path
+    ... is denied". If either lists files, stop and tell an agent.
+  - Which programs then run as this user (Mako's agent panes, the commander tick) is a later step
+    an agent proposes (issue #442); this step only sets up the user and proves the
+    locks.
+  - *Done when:* you tell an agent both commands were denied. It ticks this with the date, on your
+    word: an agent can't see H1.
+- [ ] **107. Score the weekly claim sample (S91), every week.** **About 10 minutes a week**, from
+  the first week after S91's PR merges (builder's default for "a weekly sample of 20 claims is
+  scored", D-106; the hand-off didn't say who scores, so S91's PR can move it to Codex and strike
+  this step instead).
+  - Each week Mako draws 20 claims at random (receipts, summaries, briefs) and shows them in the
+    app. Mark each right or wrong; the score shows in the evening summary.
+  - *Done when:* this is a standing step and is never ticked. Each week's score is recorded by the
+    app itself (S91's test covers that), so no agent asks you to confirm it; a week with no score
+    shows as "not scored" in the evening summary.
+- [ ] **108. Say whether the brain's topics read right (S89).** **About 20 minutes**, when S89's PR
+  asks (the brain comes first, D-110; S90 waits for S89, and S89 is done only when you say the
+  topics read right).
+  - S89's PR lists the topics it sorted about 3 months of your notes into, with the counts read,
+    filed and unfiled (no note content in the PR). Open your vault in Obsidian and look through
+    the topics and a few notes under each.
+  - Answer on S89's PR: "topics read right", or which topics to rename, merge or split. A change
+    goes into the same PR, and it asks again.
+  - *Done when:* your comment on S89's PR (from your own login, unedited by anyone else) says the
+    topics read right. An agent ticks this with the date and a link to that comment.
+
 ## From the Composer v1 sign-off (PR #424)
 
 Steps 102 and 103 come from your sign-off of the Composer v1 scope on 2026-12-06 (docs/DECISIONS.md,
@@ -1898,10 +1982,14 @@ which CI can't run, needs one.
   - *Done when:* you tell any agent "step 102 done" (no phrase, just that). It ticks this with the
     date, on your word: an agent can't see your PC or the phrase, and S79's tests cover the check
     itself.
-- [ ] **103. Composer v1 acceptance: two working days with the Composer (S86).** **Two normal
-  working days, plus about 45 minutes of scoring**, once S75 to S85 have merged (about 2 to 3 weeks
-  after PR #424 merges; not verified, a planning guess). It replaces prototype day (step 60).
-  - Work two normal days with the Composer on the brain tab, giving it your real tasks.
+- [ ] **103. Composer v1 acceptance: one working day with the Composer (S86).** **One full working
+  day of 8 to 10 hours, plus about 45 minutes of scoring**, once S75 to S85 and S91 to S94 have merged (later
+  than the 2 to 3 weeks after PR #424 this said before, because S91 to S94 follow lane A's other
+  rows and wait on the OSS scout; not verified, a planning guess) and after the Brain day (step 104).
+  It replaces prototype day (step 60). One day, not two: your decision of 2026-12-06 (D-105).
+  - Work one full day with the Composer on the brain tab, giving it your real tasks, unguided. The
+    day also covers the items of S49's VM trial (the hands-on T3 Code trial); note anything it
+    shows about them for S86's session.
   - Then score its splits, briefs and model choices against the pass bars in docs/COMPOSER-V1.md
     "V12", with S86's session. If that session asks for the replay's private test set, hand it over
     there, never on GitHub.
@@ -1937,11 +2025,10 @@ You can start on the first one now, which saves time later.
 
 ## Waiting on you (the runner won't ask)
 
-- **Session S28:** your agent-roles package (new role texts, from your agent-roles chat), as an issue
-  you open yourself as `ABlueAI`, titled `agent-roles package (S28)` (agents ignore one opened, or
-  edited, by anyone else), or hand it to an agent in its own session to open the PR. Not as a PR of your
-  own: you can't approve your own PR, so it couldn't merge. S28 stays `NEEDS BLUE (package)` until
-  it arrives.
+- **Session S28:** ~~your agent-roles package~~ *Nothing from you from 2026-12-06 (D-107): S28,
+  with S60 folded in, is built from your vault draft "Lessons learned (draft)", and a local session
+  (Mako main, or a Mako agent pane on your PC) starts it and supplies the draft. S28 is
+  `HOLD (Blue)` until then, so the runner skips it.*
 - [ ] **71. Your verdict on S63's UI-library record (PR #224).** **Yours until PR #301 (D-090)
   merges, then an agent decides.** *Marked 2026-11-26: D-090 (your words, 2026-11-25) is recorded
   in PR #301, which merged on 2026-11-26, so this is now an agent's. The agent that next needs these libraries (S49 or S51)
@@ -1976,6 +2063,14 @@ You can start on the first one now, which saves time later.
   records your words in `docs/decisions/OSS-symvibe.md`.
   - *Done when:* PR #287 is merged (the defaults stand) or your own verdict is in the record word for
     word; the agent ticks this with the date and which.
+- [ ] **106. Your verdict on further use of elephant-goldfish (S71, PR #444).** **About 5 minutes**,
+  any evening after merging PR #444. Read "Worth using again?" at the end of
+  `docs/research/S71-elephant-goldfish-trial.md` (the builder recommends yes, narrowly: once per new
+  spec, four personas plus stage 8, never installed) and say yes, no or "yes, but ..." in any agent
+  session or on a PR. An agent then writes your words and the date into the blank there and into
+  `docs/decisions/OSS-elephant-goldfish.md`. No further run happens before then.
+  - *Done when:* your verdict is in both files word for word; the agent ticks this with the date and
+    the PR that recorded it.
 
 ## Dated reminders
 
