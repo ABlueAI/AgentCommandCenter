@@ -448,8 +448,12 @@ const SCENARIOS = [
       const d = (m.dialogs.length > n && m.dialogs.splice(n, 1)[0]) || { message: '(no dialog)' };
       ctx.check('Mako refuses with "The Page Reader reads public web pages only, never this PC or your local network."',
         /Could not start the Page Reader/.test(d.message) && /reads public web pages only, never this PC or your local network/.test(d.message), d.message);
+      // Logs are flushed on the next animation frame, which the alert() holds back until it is
+      // dismissed: wait for the line rather than read the log once.
+      const refusedLogged = await m.waitFor(() => /\[page-reader\] refused: page-url-\S+/.test((document.getElementById('logView') || {}).textContent || ''),
+        null, 'the [page-reader] refused line').then(() => true, () => false);
       const log = await m.log();
-      ctx.check('Logs say "[page-reader] refused: page-url-…"', /\[page-reader\] refused: page-url-\S+/.test(log), log.slice(-300));
+      ctx.check('Logs say "[page-reader] refused: page-url-…"', refusedLogged, log.slice(-300));
       const panes = await m.page.$$eval('#terminalGrid .xterm, #terminalDock .xterm', (ns) => ns.length);
       ctx.check('no pane opened', panes === 0, `${panes} pane(s)`);
     },

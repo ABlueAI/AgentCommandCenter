@@ -236,7 +236,10 @@ function createContext(id, root, opts) {
       const titleRe = instance === 'dev' ? smoke.BOOTED_TITLE : /^Mako( \S+)? · (?!build unknown)\S/;
       await m.page.waitForFunction((src) => new RegExp(src).test(document.title), titleRe.source, { timeout: BOOT_TIMEOUT_MS });
       m.title = await m.page.title();
-      m.log = () => m.page.evaluate(() => (document.getElementById('logView') || {}).textContent || '');
+      // Mako flushes Logs on the next animation frame (renderer/app.js appendLog): wait two frames
+      // so a line written just before is in the text, for "says" and "never says" checks alike.
+      m.log = () => m.page.evaluate(() => new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(() => res(
+        (document.getElementById('logView') || {}).textContent || '')))));
       m.waitFor = (fn, arg, label, ms) => withTimeout(
         m.page.waitForFunction(fn, arg, { timeout: ms || STEP_TIMEOUT_MS }), (ms || STEP_TIMEOUT_MS) + 2000, label || 'waitFor');
       return m;
