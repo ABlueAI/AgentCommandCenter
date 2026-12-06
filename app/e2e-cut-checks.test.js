@@ -20,7 +20,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 const cut = require('./e2e/cut-checks.js');
-const { SCENARIOS } = require('./e2e/cut-check-scenarios.js');
+const { SCENARIOS, EXPECTED_MAIN_ERRORS, EXPECTED_BUNDLE, EXPECTED_ROUTINES_URL } = require('./e2e/cut-check-scenarios.js');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -68,6 +68,7 @@ process.stdout.write('\nthe isolated profile\n');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-e2e-'));
   const other = fs.mkdtempSync(path.join(os.tmpdir(), 'not-e2e-'));
   fs.mkdirSync(path.join(tmp, 'appdata')); fs.mkdirSync(path.join(tmp, 'home'));
+  fs.writeFileSync(path.join(tmp, 'a-file'), '');
   const load = (vars) => {
     const calls = { paths: {}, switches: [] };
     require.cache[electronPath] = { id: electronPath, filename: electronPath, loaded: true, exports: { app: {
@@ -91,6 +92,9 @@ process.stdout.write('\nthe isolated profile\n');
       'a relative path': { MAKO_E2E_APPDATA: 'appdata', MAKO_E2E_HOME: path.join(tmp, 'home') },
       'a folder outside mako-e2e-': { MAKO_E2E_APPDATA: other, MAKO_E2E_HOME: path.join(tmp, 'home') },
       'a missing folder': { MAKO_E2E_APPDATA: path.join(tmp, 'nope'), MAKO_E2E_HOME: path.join(tmp, 'home') },
+      'a file, not a folder': { MAKO_E2E_APPDATA: path.join(tmp, 'a-file'), MAKO_E2E_HOME: path.join(tmp, 'home') },
+      'no MAKO_E2E_HOME': { MAKO_E2E_APPDATA: path.join(tmp, 'appdata') },
+      'a MAKO_E2E_HOME outside mako-e2e-': { MAKO_E2E_APPDATA: path.join(tmp, 'appdata'), MAKO_E2E_HOME: other },
     };
     for (const [name, vars] of Object.entries(refusals)) {
       const r = load(vars);
@@ -110,6 +114,22 @@ const ids = SCENARIOS.map((s) => s.id);
 assert(new Set(ids).size === ids.length, 'scenario ids are unique');
 assert(SCENARIOS.every((s) => typeof s.run === 'function' && Array.isArray(s.steps) && s.steps.length > 0 && typeof s.title === 'string'),
   'every scenario has a title, its checklist steps and a run function');
+{
+  const excused = (l) => EXPECTED_MAIN_ERRORS.some((re) => re.test(l));
+  assert(excused('[main error] [audio-permission] denied check: untrusted-document (audio)')
+    && excused('[main error] [audio-permission] denied check: media-type-missing'), 'a page-load permission probe line is excused');
+  assert(!excused('[main error] [audio-permission] denied check: policy-error (audio)'), 'a policy-error line is never excused');
+  assert(!excused('[main error] [audio-permission] denied request: untrusted-document') && !excused('[main error] pty-start failed'),
+    'a denied request or any other main error is never excused');
+  const src = fs.readFileSync(path.join(__dirname, 'e2e', 'cut-check-scenarios.js'), 'utf8');
+  assert(!/ROUTINES_URL\s*\}\s*=\s*require/.test(src) && !/of BUNDLE_ENTRIES\b|BUNDLE_ENTRIES\.map\(\(e\) => e\.label\)/.test(src),
+    'the scenarios take the expected bundle and routines page from their own literals, not from the code they test');
+  assert(EXPECTED_BUNDLE.length === 7 && EXPECTED_ROUTINES_URL === 'https://claude.ai/code/routines', 'the seven bundle links and the routines page of steps 29 and 41');
+  const runner = fs.readFileSync(path.join(__dirname, 'e2e', 'cut-checks.js'), 'utf8');
+  assert(/getPath\(k\)/.test(runner) && /profile isolation did not take effect/.test(runner),
+    'every launch asks Mako for its folders and stops if one is outside the scenario folder');
+  assert(/copy showed no unexpected dialog/.test(runner), 'an alert() no scenario expected fails the scenario');
+}
 const covered = new Set(SCENARIOS.flatMap((s) => s.steps));
 // Issue #388: every "Yes" and "Mostly" row (74 is a CI step, pinned below), and the "Part" or
 // "Little" rows S74 took on, plus the step-89 candidate.

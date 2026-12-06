@@ -6,8 +6,10 @@
 //     (instance-profile.js) and the stable copy's is <appData>/command-center;
 //   - home    -> $MAKO_E2E_HOME, where main looks for Claude Code's settings and the fence hook
 //     (the runner also sets USERPROFILE and HOME to it for the child, for the code that reads those).
-// It refuses to load unless both variables name absolute, existing folders whose names start with
-// "mako-e2e-" (the runner's mkdtemp prefix), so a stray `-r` can't point Mako at a real profile.
+// It refuses to load unless both variables name absolute, existing folders inside a folder whose
+// name starts with "mako-e2e-" (the runner's mkdtemp prefix), so a stray `-r` can't point Mako at a
+// real profile. cut-checks.js also asks the launched Mako for its folders and stops if any is
+// outside the scenario's own folder.
 //
 // With MAKO_E2E_FAKE_MEDIA=1 it also turns on Chromium's fake camera and microphone
 // (`--use-fake-device-for-media-stream`), so dictation's capture path runs on a machine with no

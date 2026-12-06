@@ -1574,7 +1574,7 @@ Step 89 comes from PR #327.
   - **New Agent > 🌐 Web Scout**, **Create & Launch**: the pane should start.
   - *Done when:* both checks behave as above, and you tell any agent "step 89 done"; it ticks this
     with the date.
-  - *Covered in CI by S74 (PR #423): `page-reader-refuses-localhost` feeds the fence hook as `sync-roles.ps1` deploys it (into a temporary profile) a page navigation to `https://localhost/`, `https://127.0.0.1/` and `https://[::1]/`, checks each is refused with "Blocked by Mako page fence" (`[fence-page-denied]`), and that `https://example.com/` passes, on every PR, so the Windows half the relay of "89 ok" left unclear is checked by CI. Already ticked; this adds the check, it asks nothing.*
+  - *Covered in CI by S74 (PR #423): `page-reader-refuses-localhost` feeds the fence hook as `sync-roles.ps1` deploys it (into a temporary profile) a page navigation to `https://localhost/`, `https://127.0.0.1/` and `https://[::1]/`, checks each is refused with "Blocked by Mako page fence" (`[fence-page-denied]`), and that `https://example.com/` passes, on every PR. So CI checks that the hook as `sync-roles.ps1` deploys it refuses these URLs on Windows; it does not say which refusal Blue saw (a pane's fence or the New Agent dialog). Already ticked; this adds the check, it asks nothing.*
 
 Step 90 comes from PR #307.
 

@@ -12,6 +12,21 @@ const path = require('path');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const STEP_MS = 20000;
+// How long a "nothing started" check watches before it passes.
+const MAXIMUM_WATCH_MS = 5000;
+
+// What the cut checks name, written out so a scenario never takes its expected value from the code
+// it tests. BLUE-CHECKLIST.md step 29 (the Mako bundle) and step 41 (Pause runner).
+const EXPECTED_BUNDLE = [
+  { label: 'Claude desktop', url: 'claude://claude.ai/new' },
+  { label: 'Codex app', url: 'codex://threads/new' },
+  { label: 'Mako PRs', url: 'https://github.com/ABlueAI/AgentCommandCenter/pulls' },
+  { label: 'Project board', url: 'https://github.com/users/ABlueAI/projects' },
+  { label: 'Obsidian vault', url: 'obsidian://open' },
+  { label: 'Hermes docs', url: 'https://hermes-agent.nousresearch.com/docs/' },
+  { label: 'Dodaios docs', url: 'https://github.com/Dodaios/Dodaios/tree/main/docs' },
+];
+const EXPECTED_ROUTINES_URL = 'https://claude.ai/code/routines';
 
 // ---- shared page helpers ---------------------------------------------------------------------------
 
@@ -36,7 +51,9 @@ async function stubOpenExternal(m) {
 // Chromium probes permissions while a page loads; media-permission-policy.js denies those checks
 // and logs each kind once, by design (its decideMediaCheck comment). Only these lines are expected;
 // any other [main error] line fails the scenario. Requests (getUserMedia itself) are never excused.
-const EXPECTED_MAIN_ERRORS = [/^\[main error\] \[audio-permission\] denied check: /];
+// Chromium's page-load permission probes, which media-permission-policy.js denies by design. A
+// policy-error (the policy itself threw) is never excused.
+const EXPECTED_MAIN_ERRORS = [/^\[main error\] \[audio-permission\] denied check: (?!policy-error\b)[a-z-]+( \([a-z-]+\))?$/];
 // Wait until at least `count` links were handed to the stub (or 5 seconds pass), and return them all.
 async function waitForOpened(opened, count) {
   const end = Date.now() + 5000;
@@ -238,19 +255,31 @@ const SCENARIOS = [
       const gone = await m.waitFor(() => !document.querySelector('#resumeHost button'), null, 'the offer closing')
         .then(() => true, () => false);
       ctx.check('Not now closes the offer', gone);
-      // Each dismissal is one IPC; give main a moment to write both before closing.
-      await new Promise((r) => setTimeout(r, 1000));
+      // Each dismissal is one IPC: wait until main has written both before closing.
+      for (const until = Date.now() + STEP_MS; Date.now() < until;) {
+        if (ctx.readJson(memory).records.every((r) => r.offered === true)) break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
       await m.close();
       const after = ctx.readJson(memory).records;
       ctx.check('session-memory.json marks both sessions answered', after.length === 2 && after.every((r) => r.offered === true), JSON.stringify(after.map((r) => r.offered)));
 
       m = await ctx.launch();
       await openView(m, 'terminals');
-      await new Promise((r) => setTimeout(r, 1500));
+      // Main answers the boot's offer request with "[session-memory] resume offer: N pane(s)" on its
+      // console: wait for that answer, so "no buttons" below is checked after the offer step ran.
+      let offerLine = null;
+      for (const until = Date.now() + STEP_MS; !offerLine && Date.now() < until;) {
+        offerLine = (m.mainOut.match(/\[session-memory\] resume offer: (\d+) pane\(s\)/) || [])[0] || null;
+        if (!offerLine) await new Promise((r) => setTimeout(r, 250));
+      }
+      ctx.check('after a restart main answers the offer with nothing to offer', offerLine === '[session-memory] resume offer: 0 pane(s)', offerLine || 'no answer');
+      await m.page.waitForTimeout(500);
       const again = await m.page.$$eval('#resumeHost button', (ns) => ns.length);
       ctx.check('after a restart, Not now held: no Resume offer', again === 0, `${again} button(s)`);
       const log = await m.log();
       ctx.check('Logs say nothing is offered', !/\[resume\] \d+ Claude pane\(s\) were open/.test(log));
+      ctx.check('Logs show the offer step read session memory', !/\[resume\] could not read what to offer/.test(log));
       ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
     },
   },
@@ -259,8 +288,12 @@ const SCENARIOS = [
     steps: [29],
     title: 'Manage, + Add Mako bundle, Save: the seven links show, held after a restart, and each opens its own target',
     async run(ctx) {
+      // The expected links are written out here (checklist step 29), not read back from Mako, so a
+      // wrong label or URL in quick-links-view.js fails this scenario.
       const { BUNDLE_ENTRIES } = require('../renderer/quick-links-view.js');
-      ctx.check('the bundle under test has seven links', BUNDLE_ENTRIES.length === 7, BUNDLE_ENTRIES.length);
+      const mako = JSON.stringify(BUNDLE_ENTRIES.map((e) => [e.label, e.url]));
+      ctx.check('Mako\'s bundle is the seven links of checklist step 29',
+        mako === JSON.stringify(EXPECTED_BUNDLE.map((e) => [e.label, e.url])), mako);
       const repo = ctx.repo('alpha');
       ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo });
       let m = await ctx.launch();
@@ -269,7 +302,7 @@ const SCENARIOS = [
       await m.page.click('#quickLinksManage');
       await m.page.click('#quickLinksAddBundle');
       await m.page.click('#quickLinksSave');
-      const want = BUNDLE_ENTRIES.map((e) => e.label);
+      const want = EXPECTED_BUNDLE.map((e) => e.label);
       const shown = await m.waitFor((labels) => {
         const have = Array.from(document.querySelectorAll('#quickLinksList button.ql-open')).map((n) => n.textContent);
         return labels.every((l) => have.includes(l)) && !document.getElementById('quickLinksList').classList.contains('hidden');
@@ -284,9 +317,15 @@ const SCENARIOS = [
       const reloaded = await m.page.$$eval('#quickLinksList button.ql-open', (ns) => ns.map((n) => n.textContent));
       ctx.check('after a restart the seven links are still there', want.every((l) => reloaded.includes(l)), JSON.stringify(reloaded));
       const opened = await stubOpenExternal(m);
-      for (const e of BUNDLE_ENTRIES) {
+      for (const e of EXPECTED_BUNDLE) {
         const n = (await opened()).length;
-        await m.page.click(`#quickLinksList button.ql-open[data-link-id="${e.id}"]`);
+        let button = null;
+        for (const b of await m.page.$$('#quickLinksList button.ql-open')) {
+          if ((await b.textContent()) === e.label) { button = b; break; }
+        }
+        ctx.check(`a "${e.label}" button is shown`, button !== null);
+        if (!button) continue;
+        await button.click();
         const got = (await waitForOpened(opened, n + 1))[n];
         ctx.check(`"${e.label}" opens ${e.url}`, got === e.url, got);
       }
@@ -300,7 +339,6 @@ const SCENARIOS = [
     title: 'a usage file at 95% shows the red "90%+ used" warning, and Pause runner opens the routines page',
     async run(ctx) {
       const usageFile = require('../usage/usage-file.js');
-      const { ROUTINES_URL } = require('../renderer/usage-view.js');
       const file = usageFile.defaultUsageFilePath({ env: { LOCALAPPDATA: ctx.paths.local }, homedir: ctx.paths.home, platform: process.platform });
       const nowS = Math.floor(Date.now() / 1000);
       ctx.writeJson(file, {
@@ -327,7 +365,8 @@ const SCENARIOS = [
       const opened = await stubOpenExternal(m);
       await m.page.click('#usageRoutines');
       const list = await waitForOpened(opened, 1);
-      ctx.check(`Pause runner opens ${ROUTINES_URL}`, list.length === 1 && list[0] === ROUTINES_URL, JSON.stringify(list));
+      // Written out here (checklist step 41), not read from usage-view.js, so a wrong URL there fails.
+      ctx.check(`Pause runner opens ${EXPECTED_ROUTINES_URL}`, list.length === 1 && list[0] === EXPECTED_ROUTINES_URL, JSON.stringify(list));
     },
   },
   {
@@ -370,9 +409,10 @@ const SCENARIOS = [
     async run(ctx) {
       // Deploy the roles and the fence hook into the scenario's own profile, as Blue's PC has them.
       const script = path.join(__dirname, '..', '..', 'scripts', 'sync-roles.ps1');
-      const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-      const { spawnSync } = require('child_process');
-      const r = spawnSync(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
+      // Through Mako's shared process boundary: System32's Windows PowerShell, no shell.
+      const helpers = require('../helper-programs.js');
+      const spawnSync = helpers.spawnSync;
+      const r = spawnSync(helpers.path('powershell'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
         { encoding: 'utf8', timeout: 60000, windowsHide: true, env: Object.assign({}, process.env, { USERPROFILE: ctx.paths.home }) });
       const hook = path.join(ctx.paths.home, '.claude', 'hooks', 'fence-write.js');
       const role = path.join(ctx.paths.home, '.claude', 'agents', 'page-reader.md');
@@ -404,11 +444,12 @@ const SCENARIOS = [
       await m.page.click('#modalCreate');
       const end = Date.now() + STEP_MS;
       while (m.dialogs.length === n && Date.now() < end) await new Promise((res) => setTimeout(res, 100));
-      const d = m.dialogs[n] || { message: '(no dialog)' };
+      // The one dialog this scenario expects; any other still fails it when the copy closes.
+      const d = (m.dialogs.length > n && m.dialogs.splice(n, 1)[0]) || { message: '(no dialog)' };
       ctx.check('Mako refuses with "The Page Reader reads public web pages only, never this PC or your local network."',
         /Could not start the Page Reader/.test(d.message) && /reads public web pages only, never this PC or your local network/.test(d.message), d.message);
       const log = await m.log();
-      ctx.check('Logs say "[page-reader] refused: page-url-…"', /\[page-reader\] refused: \S+/.test(log), log.slice(-300));
+      ctx.check('Logs say "[page-reader] refused: page-url-…"', /\[page-reader\] refused: page-url-\S+/.test(log), log.slice(-300));
       const panes = await m.page.$$eval('#terminalGrid .xterm, #terminalDock .xterm', (ns) => ns.length);
       ctx.check('no pane opened', panes === 0, `${panes} pane(s)`);
     },
@@ -487,11 +528,21 @@ const SCENARIOS = [
       const opened = await stubOpenExternal(m);
       await setLevel('maximum');
       const beforeMax = calls().length;
+      const recordsBeforeMax = records().length;
+      const panesNow = () => m.page.$$eval('#terminalGrid .term-pane, #terminalDock .term-pane', (ns) => ns.length);
+      const panesBeforeMax = await panesNow();
       await openClaude();
       const list = await waitForOpened(opened, 1);
       ctx.check('maximum: opens https://claude.ai/code instead of a pane', list.length === 1 && list[0] === 'https://claude.ai/code', JSON.stringify(list));
-      await new Promise((r) => setTimeout(r, 1000));
-      ctx.check('maximum: no local claude started', calls().length === beforeMax, `${calls().length - beforeMax} call(s)`);
+      // A pane shows in the page at once and main records the session right after it spawns the
+      // shell, long before a cold PowerShell reaches the stub; so watch all three for a while.
+      let maxStarted = null;
+      for (const until = Date.now() + MAXIMUM_WATCH_MS; !maxStarted && Date.now() < until;) {
+        const [p, r, c] = [await panesNow(), records().length, calls().length];
+        if (p > panesBeforeMax || r > recordsBeforeMax || c > beforeMax) maxStarted = `${p - panesBeforeMax} pane(s), ${r - recordsBeforeMax} record(s), ${c - beforeMax} stub call(s)`;
+        else await new Promise((res) => setTimeout(res, 200));
+      }
+      ctx.check('maximum: no local pane, session record or claude started', maxStarted === null, maxStarted);
       await m.close();
       ctx.check('the level is saved in settings.json', ctx.readSettings().authority === 'maximum', JSON.stringify(ctx.readSettings()));
 
@@ -527,7 +578,9 @@ const SCENARIOS = [
         resumed ? resumed.argv.join(' ') : 'no call');
       ctx.check('Resume passes no new --session-id', !!resumed && argAfter(resumed.argv, '--session-id') === undefined, resumed ? resumed.argv.join(' ') : '');
       ctx.check('Resume opens it in the same folder', !!resumed && samePath(resumed.cwd, repo), resumed && resumed.cwd);
-      await m.waitFor(() => document.querySelectorAll('#resumeHost button').length >= 2, null, 'the remaining row').catch(() => {});
+      const remaining = await m.waitFor(() => document.querySelectorAll('#resumeHost button').length >= 2, null, 'the remaining row')
+        .then(() => true, () => false);
+      ctx.check('after Resume the other pane is still offered', remaining, JSON.stringify(await m.page.$$eval('#resumeHost button', (ns) => ns.map((n) => n.textContent))));
       await m.page.locator('#resumeHost button:text-is("Start fresh")').first().click();
       const fresh = (await waitCalls(afterOffer + 2))[afterOffer + 1];
       const freshId = fresh && argAfter(fresh.argv, '--session-id');
@@ -548,4 +601,4 @@ const SCENARIOS = [
   },
 ];
 
-module.exports = { SCENARIOS, sessionRecord, stubOpenExternal, openView, mainErrors };
+module.exports = { SCENARIOS, EXPECTED_MAIN_ERRORS, EXPECTED_BUNDLE, EXPECTED_ROUTINES_URL, sessionRecord, stubOpenExternal, openView, mainErrors };

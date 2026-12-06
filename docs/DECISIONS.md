@@ -13,8 +13,8 @@ word, as AGENTS.md "Scope freeze" requires. 🤖 marks lines that are the builde
 
 | Decision | Blue's words |
 |---|---|
-| **D-103: automated testing is in 1.1**, as plan row S74: (a) S72's E2E job covers the PC checks he cut on 2026-12-01 (D-095) as far as GitHub's Windows runners can (issue #388); (b) a sandboxed test lane for what CI can't run, in a Windows VM or a disposable machine, never his own Windows account. | "we need that in 1.1 ... Manual testing is just not an option at this point." |
-| **🤖 Claude decided: one row, two parts.** PR #423 builds (a) and writes (b)'s design (docs/PLAN-1.1.md, "S74 details"); (b)'s build is the next PR on the same row, so the row stays `IN PROGRESS` after #423 merges. Builder's reading of the hand-off, which asked for (b) "as a design to build next, not code in this PR". | — |
+| **D-103: automated testing is in 1.1**, as plan row S74. | "we need that in 1.1 ... Manual testing is just not an option at this point." |
+| **🤖 Claude decided: one row, two parts.** (a) S72's E2E job covers the PC checks he cut on 2026-12-01 (D-095) as far as GitHub's Windows runners can (issue #388); (b) a sandboxed test lane for what CI can't run, in a Windows VM or a disposable machine, never his own Windows account. PR #423 builds (a) and writes (b)'s design (docs/PLAN-1.1.md, "S74 details"); (b)'s build is the next PR on the same row, so the row stays `IN PROGRESS` after #423 merges. Builder's reading of the hand-off (its wording, not Blue's quoted words), which asked for (b) "as a design to build next, not code in this PR"; "never his own Windows account" also follows AGENTS.md "Authority levels". | — |
 | **🤖 Claude decided: a covered cut step stays closed.** BLUE-CHECKLIST.md keeps each cut step "Cut by Blue, 2026-12-01 (D-095)" and adds which S74 test now covers which part, so no PC check is reopened or asked of him again (D-095). | — |
 
 ## 2026-12-02: plan rows that waited only on a cut PC check are done (follows D-095)

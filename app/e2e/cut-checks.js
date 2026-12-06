@@ -26,7 +26,9 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+// Helper programs go through Mako's shared process boundary (absolute path, no shell), as the app's
+// own launches do (helper-programs.test.js).
+const helpers = require('../helper-programs.js');
 const smoke = require('./first-window-smoke.js');
 
 const APP_DIR = path.resolve(__dirname, '..');
@@ -85,8 +87,10 @@ function withTimeout(p, ms, label) {
   ]).finally(() => clearTimeout(t));
 }
 
-function run(cmd, args, opts) {
-  const r = spawnSync(cmd, args, Object.assign({ encoding: 'utf8', windowsHide: true, timeout: 60000 }, opts));
+// name: a helper helper-programs.js knows (git), run by its resolved absolute path.
+function run(name, args, opts) {
+  const cmd = helpers.path(name);
+  const r = helpers.spawnSync(cmd, args, Object.assign({ encoding: 'utf8', windowsHide: true, timeout: 60000 }, opts));
   if (r.error) throw new Error(`${path.basename(cmd)} did not run: ${oneLine(r.error)}`);
   if (r.status !== 0) throw new Error(`${path.basename(cmd)} ${args[0] || ''} exited ${r.status}: ${oneLine(r.stderr || r.stdout)}`);
   return r.stdout;
@@ -123,6 +127,7 @@ function createContext(id, root, opts) {
 
   const ctx = {
     id, paths, checks, isWindows: process.platform === 'win32',
+    cancelled: false,
     check(label, ok, detail) {
       checks.push({ label, ok: !!ok, detail: ok ? '' : (detail === undefined ? '' : String(detail).slice(0, 300)) });
       process.stdout.write(`    ${ok ? '✓' : 'x'} ${label}${ok || detail === undefined ? '' : ` (${String(detail).slice(0, 300)})`}\n`);
@@ -184,12 +189,31 @@ function createContext(id, root, opts) {
       if (claudeLog) env.MAKO_E2E_CLAUDE_LOG = claudeLog; else delete env.MAKO_E2E_CLAUDE_LOG;
       const args = ['-r', PRELOAD, APP_DIR];
       if (instance === 'dev') args.push('--dev-instance');
+      if (ctx.cancelled) throw new Error('the scenario timed out; no new launch');
       const app = await electron.launch({ executablePath, args, cwd: APP_DIR, env, timeout: LAUNCH_TIMEOUT_MS });
-      const m = { instance, app, page: null, dialogs: [], pageErrors: [] };
+      const m = { instance, app, page: null, dialogs: [], pageErrors: [], mainOut: '' };
       launched.add(m);
+      // Main's own console lines (tlog), for checks that need main's word rather than the screen's.
+      const out = app.process() && app.process().stdout;
+      if (out) out.on('data', (b) => { m.mainOut = (m.mainOut + b.toString('utf8')).slice(-200000); });
       m.page = await app.firstWindow({ timeout: LAUNCH_TIMEOUT_MS });
       m.page.on('pageerror', (err) => m.pageErrors.push(oneLine(err)));
+      // Mako refuses visibly through alert(): every dialog is recorded, and one no scenario takes
+      // (m.takeDialog) fails the scenario when the copy closes. Dismissing can only fail if the page
+      // is already gone, and then there is nothing left to answer.
       m.page.on('dialog', (d) => { m.dialogs.push({ type: d.type(), message: d.message() }); d.dismiss().catch(() => {}); });
+      m.takeDialog = () => m.dialogs.shift();
+      // The -r preload must have moved every profile folder into this scenario's own folder before
+      // anything is read; if it did not, stop now rather than run against a real profile.
+      const where = await app.evaluate(({ app: a }) => ['appData', 'userData', 'home'].map((k) => [k, a.getPath(k)]));
+      const inside = (p) => { const rel = path.relative(paths.root, p); return rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
+      const outside = where.filter(([, p]) => !inside(p));
+      if (outside.length) {
+        launched.delete(m);
+        try { app.process().kill(); } catch { /* the throw below reports it */ }
+        throw new Error(`profile isolation did not take effect: ${outside.map(([k, p]) => `${k} is ${p}`).join(', ')}`);
+      }
+      if (ctx.cancelled) { await m.close(); throw new Error('the scenario timed out; closed a late launch'); }
       const titleRe = instance === 'dev' ? smoke.BOOTED_TITLE : /^Mako( \S+)? · (?!build unknown)\S/;
       await m.page.waitForFunction((src) => new RegExp(src).test(document.title), titleRe.source, { timeout: BOOT_TIMEOUT_MS });
       m.title = await m.page.title();
@@ -199,13 +223,18 @@ function createContext(id, root, opts) {
       m.close = async () => {
         if (!launched.has(m)) return;
         launched.delete(m);
+        ctx.check(`${instance} copy showed no unexpected dialog`, m.dialogs.length === 0, JSON.stringify(m.dialogs));
         const proc = app.process();
         const closed = await Promise.race([
-          app.close().then(() => true, () => false),
-          new Promise((r) => setTimeout(() => r(false), CLOSE_TIMEOUT_MS)),
+          app.close().then(() => null, (e) => `close failed: ${oneLine(e)}`),
+          new Promise((r) => setTimeout(() => r('close timed out'), CLOSE_TIMEOUT_MS)),
         ]);
-        if (!closed && proc && proc.exitCode === null) { try { proc.kill(); } catch { /* reported below */ } }
-        if (!closed) ctx.check(`${instance} copy closed cleanly`, false, 'close timed out; killed');
+        if (closed === null) return;
+        let killed = 'it had already exited';
+        if (proc && proc.exitCode === null) {
+          try { proc.kill(); killed = 'killed it'; } catch (e) { killed = `could not kill it: ${oneLine(e)}`; }
+        }
+        ctx.check(`${instance} copy closed cleanly`, false, `${closed}; ${killed}`);
       };
       return m;
     },
@@ -233,18 +262,26 @@ async function runScenario(s, opts) {
     result.checks = ctx.checks;
     await withTimeout(s.run(ctx), SCENARIO_TIMEOUT_MS, s.id);
   } catch (e) {
-    // Playwright names what it was waiting for on a later line ("waiting for locator(...)").
-    const lines = String((e && e.message) || e).replace(/\u001b\[[0-9;]*m/g, "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    // A timed-out run keeps going in the background: stop it launching another copy. (A check it
+    // still adds can only add a failure to a scenario that has already failed.)
+    if (ctx) ctx.cancelled = true;
+    // Playwright names what it was waiting for on a later line ("waiting for locator(...)"), and puts
+    // its call log (Electron's stderr included) below that: CI keeps no artifacts, so print it here.
+    const lines = String((e && e.message) || e).replace(/\u001b\[[0-9;]*m/g, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const waiting = lines.find((l) => /waiting for/.test(l));
     result.error = `threw: ${oneLine(e)}${waiting && waiting !== lines[0] ? ` [${waiting.slice(0, 200)}]` : ''}`;
     process.stdout.write(`    x ${result.error}\n`);
+    if (lines.length > 1) process.stdout.write(lines.slice(1, 41).map((l) => `        ${l.slice(0, 300)}\n`).join(''));
   }
-  const failed = !!result.error || result.checks.some((c) => !c.ok);
+  let failed = !!result.error || result.checks.some((c) => !c.ok);
   if (ctx) {
     if (failed && opts.artifactsDir) {
       try { fs.mkdirSync(opts.artifactsDir, { recursive: true }); await ctx.screenshotAll(opts.artifactsDir); } catch { /* best effort */ }
     }
     try { await ctx.closeAll(); } catch (e) { result.checks.push({ label: 'every copy closed', ok: false, detail: oneLine(e) }); }
+    ctx.cancelled = true;
+    // A copy that would not close, or an unexpected dialog, fails it too: keep its folder then.
+    failed = failed || result.checks.some((c) => !c.ok);
   }
   if (!opts.keep && !(failed && opts.artifactsDir)) {
     try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); }
