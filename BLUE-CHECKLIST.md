@@ -1375,7 +1375,8 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
   your resets are used. S26 closes when they are. From 2026-11-21: you keep ChatGPT Plus through the
   1.1 release, and Codex's heavy use runs to about 2026-12-29, checked weekly, so this check-in is
   the first of the weekly checks (the agent's reading of "checked weekly"; docs/DECISIONS.md,
-  2026-11-21).
+  2026-11-21). Both dates are replaced by 2026-12-31 (your decision of 2026-12-06, D-108: Codex
+  builds and reviews through 2026-12-31), which is this check-in's date.
   - *Done when:* your answer is recorded in docs/DECISIONS.md in your words, S26's row in
     docs/PLAN-1.1.md follows it, and the agent ticks this with the date.
 
@@ -1782,7 +1783,8 @@ open PRs (#253 and #254).
     routine is off and starts nothing. Turning the "Mako command tick" task off stops only the
     commander.
   - *Verify the permission file is read (3 minutes; needed because the task runs in `auto`, where
-    no prompt ever shows, D-109):* in a Claude Code session in `D:\Mako\command`, run
+    no prompt ever shows, D-109):* in a Code session of the Claude desktop app (the app the task
+    runs in) opened in `D:\Mako\command`, run
     `/permissions`: the file's allow and deny rules must be listed as written. Then ask that
     session to run `gh --version`: it must be refused by the deny rule. If either fails, tell an
     agent: the deny rules aren't applying.

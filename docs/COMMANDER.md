@@ -137,7 +137,8 @@ tick hung on a permission prompt at 3:19 AM: "Looks to be fixed" (docs/DECISIONS
 relayed, not verified here). AGENTS.md "Authority levels" counts Claude Code's auto mode on Blue's
 PC as High, which it allows. `bypassPermissions` stays disabled, and the file below is unchanged.
 Not verified: that the desktop task's sessions read the file at all (step 80's `/permissions` and
-`gh --version` checks settle it); in default mode a missing file showed up as a prompt, in `auto`
+`gh --version` checks show it for a desktop-app session in that folder, not for the scheduled task
+itself); in default mode a missing file showed up as a prompt, in `auto`
 mode it shows nothing.
 
 **What `auto` leaves open** (builder's reading; not tested):
