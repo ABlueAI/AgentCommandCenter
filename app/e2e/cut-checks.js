@@ -193,33 +193,7 @@ function createContext(id, root, opts) {
       const app = await electron.launch({ executablePath, args, cwd: APP_DIR, env, timeout: LAUNCH_TIMEOUT_MS });
       const m = { instance, app, page: null, dialogs: [], pageErrors: [], mainOut: '' };
       launched.add(m);
-      // Main's own console lines (tlog), for checks that need main's word rather than the screen's.
-      const out = app.process() && app.process().stdout;
-      if (out) out.on('data', (b) => { m.mainOut = (m.mainOut + b.toString('utf8')).slice(-200000); });
-      m.page = await app.firstWindow({ timeout: LAUNCH_TIMEOUT_MS });
-      m.page.on('pageerror', (err) => m.pageErrors.push(oneLine(err)));
-      // Mako refuses visibly through alert(): every dialog is recorded, and one no scenario takes
-      // (m.takeDialog) fails the scenario when the copy closes. Dismissing can only fail if the page
-      // is already gone, and then there is nothing left to answer.
-      m.page.on('dialog', (d) => { m.dialogs.push({ type: d.type(), message: d.message() }); d.dismiss().catch(() => {}); });
-      m.takeDialog = () => m.dialogs.shift();
-      // The -r preload must have moved every profile folder into this scenario's own folder before
-      // anything is read; if it did not, stop now rather than run against a real profile.
-      const where = await app.evaluate(({ app: a }) => ['appData', 'userData', 'home'].map((k) => [k, a.getPath(k)]));
-      const inside = (p) => { const rel = path.relative(paths.root, p); return rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
-      const outside = where.filter(([, p]) => !inside(p));
-      if (outside.length) {
-        launched.delete(m);
-        try { app.process().kill(); } catch { /* the throw below reports it */ }
-        throw new Error(`profile isolation did not take effect: ${outside.map(([k, p]) => `${k} is ${p}`).join(', ')}`);
-      }
-      if (ctx.cancelled) { await m.close(); throw new Error('the scenario timed out; closed a late launch'); }
-      const titleRe = instance === 'dev' ? smoke.BOOTED_TITLE : /^Mako( \S+)? · (?!build unknown)\S/;
-      await m.page.waitForFunction((src) => new RegExp(src).test(document.title), titleRe.source, { timeout: BOOT_TIMEOUT_MS });
-      m.title = await m.page.title();
-      m.log = () => m.page.evaluate(() => (document.getElementById('logView') || {}).textContent || '');
-      m.waitFor = (fn, arg, label, ms) => withTimeout(
-        m.page.waitForFunction(fn, arg, { timeout: ms || STEP_TIMEOUT_MS }), (ms || STEP_TIMEOUT_MS) + 2000, label || 'waitFor');
+      // Set before anything below can throw, so closeAll and a late launch can always close it.
       m.close = async () => {
         if (!launched.has(m)) return;
         launched.delete(m);
@@ -236,6 +210,35 @@ function createContext(id, root, opts) {
         }
         ctx.check(`${instance} copy closed cleanly`, false, `${closed}; ${killed}`);
       };
+      // Main's own console lines (tlog), for checks that need main's word rather than the screen's.
+      const out = app.process() && app.process().stdout;
+      if (out) out.on('data', (b) => { m.mainOut = (m.mainOut + b.toString('utf8')).slice(-200000); });
+      m.page = await app.firstWindow({ timeout: LAUNCH_TIMEOUT_MS });
+      m.page.on('pageerror', (err) => m.pageErrors.push(oneLine(err)));
+      // Mako refuses visibly through alert(): every dialog is recorded, and one no scenario takes
+      // (m.takeDialog) fails the scenario when the copy closes. Dismissing can only fail if the page
+      // is already gone, and then there is nothing left to answer.
+      m.page.on('dialog', (d) => { m.dialogs.push({ type: d.type(), message: d.message() }); d.dismiss().catch(() => {}); });
+      m.takeDialog = () => m.dialogs.shift();
+      // The -r preload must have moved every profile folder into this scenario's own folder. This
+      // runs right after the first window opens, when main has already read its profile: so a failed
+      // isolation stops the run after one launch, not before it. The preload's own refusal (it
+      // throws before main.js runs) is the guard that acts first.
+      const where = await app.evaluate(({ app: a }) => ['appData', 'userData', 'home'].map((k) => [k, a.getPath(k)]));
+      const inside = (p) => { const rel = path.relative(paths.root, p); return rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
+      const outside = where.filter(([, p]) => !inside(p));
+      if (outside.length) {
+        launched.delete(m);
+        try { app.process().kill(); } catch { /* the throw below reports it */ }
+        throw new Error(`profile isolation did not take effect: ${outside.map(([k, p]) => `${k} is ${p}`).join(', ')}`);
+      }
+      if (ctx.cancelled) { await m.close(); throw new Error('the scenario timed out; closed a late launch'); }
+      const titleRe = instance === 'dev' ? smoke.BOOTED_TITLE : /^Mako( \S+)? · (?!build unknown)\S/;
+      await m.page.waitForFunction((src) => new RegExp(src).test(document.title), titleRe.source, { timeout: BOOT_TIMEOUT_MS });
+      m.title = await m.page.title();
+      m.log = () => m.page.evaluate(() => (document.getElementById('logView') || {}).textContent || '');
+      m.waitFor = (fn, arg, label, ms) => withTimeout(
+        m.page.waitForFunction(fn, arg, { timeout: ms || STEP_TIMEOUT_MS }), (ms || STEP_TIMEOUT_MS) + 2000, label || 'waitFor');
       return m;
     },
     async closeAll() { for (const m of Array.from(launched)) await m.close(); },
