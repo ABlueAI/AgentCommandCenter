@@ -1,0 +1,168 @@
+# Composer contracts (S75)
+
+What the Composer's dispatch tools take and return, what a worker's receipt holds, the refusal
+codes, the event-log record and the six-call provider adapter. The scope is docs/COMPOSER-V1.md
+("V2", "V3", "V4", "V5"); this file says how S75 wrote it down as code. The code is the source of
+truth: `app/composer/contracts.js`. The stand-in server and the real dispatch server (S77) both
+register these same schemas with the MCP SDK, so a tool can't drift from its contract.
+
+## Ground rules
+
+- **One schema per contract**, written in zod 4 (the MCP TypeScript SDK's own schema library). The
+  SDK turns each one into the JSON Schema it sends to the client; `toJsonSchema()` gives the same.
+- **Strict objects.** An unknown field is refused, never dropped, so a call can't carry a field a
+  later check doesn't look at.
+- **Every free-text field has a size cap**, and every list has a maximum length.
+- **No identity in arguments.** No tool takes its caller's pane, token, session or authority as an
+  argument (V4: the caller's identity comes from the per-pane token). A test checks it.
+- **Shapes only.** The schemas decide nothing about tiers, models, lanes or panes. Those checks are
+  S77's (dispatch server) and S78's (receipts), and they answer with the refusal codes below. A
+  model id, for example, only has to look like one ("opus-5.5"); refusing Haiku and Fable is S77's
+  `model_not_allowed`, so a refused model gets its named refusal, not a schema error.
+- **Version 1.** Receipts and event records carry `v: 1`; a different version is refused.
+
+## The eight tools
+
+| Tool | Takes | Returns |
+|---|---|---|
+| `propose_plan` | `task_id`, `title`, `repo`, 1 to 8 `lanes`, optional `why` | `plan_id`, `task_id`, `state: "proposed"`, `lane_check` (`ok`, `conflicts`), `agent_count` |
+| `start_pane` | `plan_id`, `lane_id` | `pane_id`, `lane_id`, `state`, `model`, `effort`, `tier` |
+| `send_brief` | `pane_id`, `brief` (200 to 600 characters), 1 to 3 `done_checks`, optional `blue_words` (1,000) and `evidence` (2,000) | `pane_id`, `delivery`: `delivered` or `queued_waiting_on_you` |
+| `read_status` | `pane_id` | one pane status |
+| `wait` | 1 to 8 `pane_ids`, `timeout_seconds` (1 to 3,600) | `timed_out`, `statuses` |
+| `interrupt` | `pane_id` | `pane_id`, `sent: "esc"` (never a kill) |
+| `pause_all` | nothing | `paused: true`, `since` |
+| `read_receipt` | `pane_id` | `pane_id`, `receipt_state` (`ok`, `unreadable`, `none`), the `receipt` exactly when `ok`, a `reason` exactly when `unreadable` |
+
+A **lane** (V3) is: `lane_id`, `does`, `provider` (`claude` or `codex`), `model`, `effort` (`low`,
+`medium`, `high`, `xhigh`, `max`), `model_reason`, up to 50 `files` it writes (none for a
+read-only lane, such as a review), `check`, `tier` (1, 2 or 3), `context`, and optional `after`
+(lanes it waits for). A file path is relative to the lane's repository: no leading slash or
+backslash, no colon (so no drive letter or Windows alternate data stream), no `..`, no segment
+ending in a dot or a space (Windows trims those, so `.. ` could act as `..`), no control
+characters; either slash direction (Windows first). **This is a shape check only:** S77 must still
+resolve each path against the lane's worktree, check that it stays inside, and apply the
+sensitive-path deny rules (`.github/`, `.claude/`, key files); the schema accepts those paths.
+
+**Text typed into a pane** (`brief`, `done_checks`, `blue_words`, `evidence`, and an intent's
+`brief`) may hold no control characters apart from tab and newline, so nothing in it can end a
+bracketed paste (ESC `[201~`), press Enter (CR) or send another key. S77 still pastes it as a
+bracketed paste.
+
+A **pane status** is: `pane_id`, `state`, `since`, `model`, `effort`, `tier`, optional `reset_at`
+and `reason`. The states are `starting`, `working`, `needs_you`, `turn_ended`, `paused`, `stalled`,
+`waiting_for_reset` (with `reset_at`, V7) and `gone`. Times are UTC ISO 8601 with a `Z`.
+
+Ids (task, plan, lane, pane) are lower-case letters, digits, `_` and `-`, at most 64 characters. A
+repository is named as it is on the rail; S77 refuses names not on it (`unknown_repo`).
+
+## Refusals
+
+A refused call comes back as a tool error (`isError: true`) whose one text block is the JSON
+`{"refusal": {"code": ..., "message": ...}}`, with no `structuredContent` (the SDK's client checks
+that against the tool's output schema even on an error). `refusalFromResult()` reads it back and
+returns `null` for anything else, so a refusal is never mistaken for the SDK's own "Input
+validation error" or for an answer. The codes are a closed list, each with a fixed message:
+
+| Code | When |
+|---|---|
+| `invalid_arguments` | the call did not match its schema |
+| `unknown_repo`, `unknown_pane`, `unknown_plan` | the id names nothing this Composer has |
+| `thread_not_sendable` | the pane is waiting on Blue; nothing is typed into it |
+| `submit_not_confirmed` | the brief was pasted but the submit wasn't confirmed after the retries |
+| `runtime_mode_escalation_denied` | the injection guard: the turn's newest input came from a worker, a receipt or a web page |
+| `tier_needs_start`, `tier_needs_phrase` | Tier 2 waits for "start"; Tier 3 for the safe phrase |
+| `phrase_check_unavailable` | Tier 3 while the safe-phrase check doesn't exist or doesn't work |
+| `model_not_allowed`, `model_needs_ask` | the model rule: Haiku or Fable; Opus 5.5 at max |
+| `lane_conflict`, `agent_cap_reached` | the lane check; the 3-agent count |
+| `paused` | Pause all is on |
+| `launcher_guard_denied` | the launcher's guards (authority, worktree, fence, environment scrub) |
+| `write_outside_lane` | the lane wrote outside its declared files and was stopped |
+| `receipt_unreadable` | the receipt didn't fit its schema or size cap |
+| `not_built` | the stand-in server doesn't do this; S77 will |
+
+## Receipts (V4a, V4b)
+
+A worker ends its turn with its receipt as the last fenced block of its final message:
+
+````text
+```mako-receipt
+{"v": 1, "outcome": "done", "files_changed": ["app/x.js"],
+ "tests": [{"command": "npm test", "result": "pass"}],
+ "open_questions": [],
+ "claims": [{"text": "...", "certainty": "verified"}]}
+```
+````
+
+`outcome` is `done` or `failed`; a test `result` is `pass`, `fail` or `not_run`; each claim carries
+one of AGENTS.md's three certainty labels as `verified`, `builders_reading` or `not_verified`, and
+is passed on as given (V4b). `parseReceiptMessage()` reads the Stop hook's
+`last_assistant_message`:
+
+- missing or empty: `none` ("no receipt"); anything that isn't text: `unreadable` (a wiring bug,
+  not a worker that sent nothing);
+- larger than 16 KiB in UTF-8 (a placeholder until real lanes are measured): `unreadable`, before
+  parsing;
+- no block: `none`;
+- an unclosed block, a block that isn't JSON, or one that doesn't fit the schema (an extra field
+  included, such as a planted instruction): `unreadable`, with the reason;
+- two or more blocks: the last one counts, and if a block opens after the last closed one (a
+  cut-off receipt), the result is `unreadable`, never the older receipt.
+
+How the Stop hook's message reaches the app, and the "receipt not received" watch, are S78's.
+
+## The event log (V5)
+
+One JSON object per line (JSON Lines), append only, written before the side effect it records. S76
+writes and reads it; S75 defines the record. Every record has `v`, `seq` (from 1, rising within a
+file), `at` and `kind`:
+
+| Kind | Fields |
+|---|---|
+| `intent` | `action` (`start`, `send`, `resume`, `interrupt`), `task_id`, `lane_id`, optional `pane_id`, `provider`, `model`, `effort`, `tier`, optional `brief` |
+| `state` | optional `task_id`, `pane_id`, optional `from`, `to`, optional `reason` |
+| `receipt` | `pane_id`, `receipt_state`, the `receipt` exactly when `ok`, a `reason` exactly when `unreadable` |
+| `refusal` | `tool`, optional `pane_id`, `code`, `message` |
+| `message` | `from` (`blue` or `composer`), `text` (8,000): the drawn conversation (V2) |
+| `pause`, `resume` | `by` (`button` or `phrase`) |
+
+Torn, corrupt or unreadable logs are S76's failure paths (docs/PLAN-1.1.md "S51 details").
+
+## The six-call adapter
+
+Claude and Codex plug into the same six async calls (re-scout item 1): `start`, `send`, `status`,
+`receipt`, `resume`, `interrupt`. `assertAdapter()` refuses, by name, an adapter that is missing one
+or has another function, its own or inherited from its class (a `kill`, for example), so a
+half-built adapter fails at start-up. `start`
+takes `AdapterStartSpec`: `task_id`, `lane_id`, `repo`, `provider`, `model`, `effort`, `tier`. S76
+builds the Claude half and Codex `start` and `resume`; S83 the Codex review lane.
+
+## The stand-in server
+
+`node app/composer/stand-in-server.js` runs a mock dispatch server over stdio, so S81's brain tab
+and S85's replay can be built before S77. It registers the eight tools with the schemas above and
+answers each from `app/composer/fixtures/valid.json`, echoing the ids it was given. It starts
+nothing, types into nothing, reads no pane and opens no port; the app never launches it. The pane
+id `pane-waiting-on-you` is a pane waiting on Blue: `send_brief` refuses it with
+`thread_not_sendable`, and `read_status` shows it as `needs_you`. A malformed call is a tool error
+from the SDK; a tool that doesn't exist is a tool error too.
+
+## Fixtures and tests
+
+- `app/composer/fixtures/valid.json`: a valid input and output for each tool, a refusal, and an
+  event of every kind.
+- `app/composer/fixtures/malformed.json`: cases that start from a valid fixture, change one thing,
+  and name where the refusal must point (53 today).
+- `app/composer/contracts.test.js`: every valid fixture passes, every malformed one is refused at
+  its path, the JSON Schema export is strict, no tool takes an identity argument, the closed lists,
+  receipts, refusals and the adapter check.
+- `app/composer/stand-in-server.test.js`: starts the server as a child process and talks to it with
+  the SDK's own client: exactly eight strict tools, every answer fits its contract, the refusal, and
+  malformed and unknown calls as visible errors.
+
+## Dependencies
+
+`@modelcontextprotocol/sdk` 1.32.2 and `zod` 4.6.7, pinned exactly in `app/package.json`. Every
+lockfile entry they bring in (90) is pinned by version, integrity and licence in
+`app/composer/dependency-pins.json`, which `app/quick-links-integration.test.js` checks. The
+pin-and-scan record is in docs/decisions/OSS-composer.md, "S75: the MCP TypeScript SDK".

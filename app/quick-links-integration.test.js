@@ -139,10 +139,17 @@ assert(currentPkg.dependencies[S15_DEPENDENCY[0]] === S15_DEPENDENCY[1],
 // Issue #162 adds ipaddr.js (MIT), pinned exactly, for the page reader's host check.
 const IP_DEPENDENCY = ['ipaddr.js', '2.5.0'];
 assert(currentPkg.dependencies[IP_DEPENDENCY[0]] === IP_DEPENDENCY[1], '#162: ipaddr.js is pinned exactly to 2.5.0');
+// S75 (PR #437, docs/decisions/OSS-composer.md) adds the MCP TypeScript SDK and its schema library
+// zod, both pinned exactly, for the Composer's contracts and stand-in server.
+const S75_DEPENDENCIES = [['@modelcontextprotocol/sdk', '1.32.2'], ['zod', '4.6.7']];
+for (const [name, version] of S75_DEPENDENCIES) {
+  assert(currentPkg.dependencies[name] === version, `S75: ${name} is pinned exactly to ${version}`);
+}
 const depsWithoutS15 = Object.assign({}, currentPkg.dependencies);
 delete depsWithoutS15[S15_DEPENDENCY[0]];
 delete depsWithoutS15[IP_DEPENDENCY[0]];
-assert(JSON.stringify(depsWithoutS15) === JSON.stringify(basePkg.dependencies), 'runtime dependencies unchanged from base apart from S15\'s and #162\'s one addition each');
+for (const [name] of S75_DEPENDENCIES) delete depsWithoutS15[name];
+assert(JSON.stringify(depsWithoutS15) === JSON.stringify(basePkg.dependencies), 'runtime dependencies unchanged from base apart from S15\'s and #162\'s one addition each and S75\'s two');
 // S36 pins Electron's certificate-advisory fix; S72 (the e2e smoke test, docs/decisions/OSS-e2e-playwright.md)
 // adds playwright-core, pinned exactly, as a dev dependency. Every other dev dependency stays unchanged.
 const S72_DEV_DEPENDENCY = ['playwright-core', '1.65.1'];
@@ -219,6 +226,22 @@ for (const [key, [version, integrity]] of Object.entries(AUDIT_FIX)) {
     && entry.resolved === `https://registry.npmjs.org/${name}/-/${name}-${version}.tgz`,
     `${name} is the audited ${version} from registry.npmjs.org with the audited integrity`);
 }
+// S75's lockfile entries: every one is listed in app/composer/dependency-pins.json with its version,
+// integrity and licence, comes from registry.npmjs.org and has no install script; then all are set
+// aside. A listed entry missing from the lockfile fails too, so the list can't rot. debug and ms were
+// dev-only before S75; the SDK's express needs them at run time, so their "dev" flag is set aside.
+const S75_PINS = JSON.parse(read('composer/dependency-pins.json')).packages;
+const S75_NOW_RUNTIME = ['node_modules/debug', 'node_modules/ms'];
+const S75_LICENCES = new Set(['MIT', 'ISC', 'BSD-2-Clause', 'BSD-3-Clause']);
+assert(Object.keys(S75_PINS).length === 90, `S75: 90 pinned lockfile entries (${Object.keys(S75_PINS).length})`);
+const s75Bad = Object.entries(S75_PINS).filter(([key, [version, integrity, licence]]) => {
+  const entry = currentLock.packages[key] || {};
+  const name = key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length);
+  return !(entry.version === version && entry.integrity === integrity && entry.license === licence
+    && S75_LICENCES.has(licence) && !entry.hasInstallScript && !entry.dev
+    && entry.resolved === `https://registry.npmjs.org/${name}/-/${name.split('/').pop()}-${version}.tgz`);
+}).map(([key]) => key);
+assert(s75Bad.length === 0, `S75: every pinned entry matches its version, integrity and licence, from registry.npmjs.org, no install script${s75Bad.length ? ' (bad: ' + s75Bad.join(', ') + ')' : ''}`);
 const withoutOwnVersion = (lockText) => {
   const lock = JSON.parse(lockText);
   delete lock.version;
@@ -229,7 +252,10 @@ const withoutOwnVersion = (lockText) => {
     if (lock.packages[''].dependencies) delete lock.packages[''].dependencies[IP_DEPENDENCY[0]];
     if (lock.packages[''].devDependencies) lock.packages[''].devDependencies.electron = basePkg.devDependencies.electron;
     if (lock.packages[''].devDependencies) delete lock.packages[''].devDependencies[S72_DEV_DEPENDENCY[0]];
+    if (lock.packages[''].dependencies) for (const [name] of S75_DEPENDENCIES) delete lock.packages[''].dependencies[name];
   }
+  for (const key of Object.keys(S75_PINS)) if (lock.packages) delete lock.packages[key];
+  for (const key of S75_NOW_RUNTIME) if (lock.packages && lock.packages[key]) delete lock.packages[key].dev;
   // S15's top-level playwright-core (before S72) and its nested copies (after S72) are both set
   // aside, so this comparison holds against a base on either side of S72.
   for (const key of [...Object.keys(S15_LOCK), ...Object.keys(S72_LOCK)]) if (lock.packages) delete lock.packages[key];
@@ -244,7 +270,7 @@ const withoutOwnVersion = (lockText) => {
   return JSON.stringify(lock);
 };
 assert(withoutOwnVersion(read('package-lock.json')) === withoutOwnVersion(fromBase('package-lock.json')),
-  'package-lock.json has no dependency delta from base beyond the S02 audit fix, S15\'s three entries, S36\'s Electron pin, #162\'s ipaddr.js and S72\'s playwright-core');
+  'package-lock.json has no dependency delta from base beyond the S02 audit fix, S15\'s three entries, S36\'s Electron pin, #162\'s ipaddr.js, S72\'s playwright-core and S75\'s MCP SDK');
 const requiredTests = [
   'quick-links-policy.test.js', 'quick-links-store.test.js', 'quick-links-ipc.test.js',
   'quick-links-integration.test.js', 'renderer/quick-links-view.test.js',
