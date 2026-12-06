@@ -101,7 +101,7 @@ async function main() {
   }
   assert(/ready on stdio/.test(stderr.join('')), 'the server says it is ready on stderr, never on stdout');
 
-  process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+  process.stdout.write(`\ncomposer-stand-in-server: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 }
 
