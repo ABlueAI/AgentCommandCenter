@@ -32,13 +32,22 @@ register these same schemas with the MCP SDK, so a tool can't drift from its con
 | `wait` | 1 to 8 `pane_ids`, `timeout_seconds` (1 to 3,600) | `timed_out`, `statuses` |
 | `interrupt` | `pane_id` | `pane_id`, `sent: "esc"` (never a kill) |
 | `pause_all` | nothing | `paused: true`, `since` |
-| `read_receipt` | `pane_id` | `pane_id`, `receipt_state` (`ok`, `unreadable`, `none`), the `receipt` only when `ok`, a `reason` when unreadable |
+| `read_receipt` | `pane_id` | `pane_id`, `receipt_state` (`ok`, `unreadable`, `none`), the `receipt` exactly when `ok`, a `reason` exactly when `unreadable` |
 
 A **lane** (V3) is: `lane_id`, `does`, `provider` (`claude` or `codex`), `model`, `effort` (`low`,
-`medium`, `high`, `xhigh`, `max`), `model_reason`, 1 to 50 `files` it writes, `check`, `tier`
-(1, 2 or 3), `context`, and optional `after` (lanes it waits for). A file path is relative to the
-lane's repository: no leading slash or backslash, no drive letter, no `..`, no NUL; either slash
-direction (Windows first).
+`medium`, `high`, `xhigh`, `max`), `model_reason`, up to 50 `files` it writes (none for a
+read-only lane, such as a review), `check`, `tier` (1, 2 or 3), `context`, and optional `after`
+(lanes it waits for). A file path is relative to the lane's repository: no leading slash or
+backslash, no colon (so no drive letter or Windows alternate data stream), no `..`, no segment
+ending in a dot or a space (Windows trims those, so `.. ` could act as `..`), no control
+characters; either slash direction (Windows first). **This is a shape check only:** S77 must still
+resolve each path against the lane's worktree, check that it stays inside, and apply the
+sensitive-path deny rules (`.github/`, `.claude/`, key files); the schema accepts those paths.
+
+**Text typed into a pane** (`brief`, `done_checks`, `blue_words`, `evidence`, and an intent's
+`brief`) may hold no control characters apart from tab and newline, so nothing in it can end a
+bracketed paste (ESC `[201~`), press Enter (CR) or send another key. S77 still pastes it as a
+bracketed paste.
 
 A **pane status** is: `pane_id`, `state`, `since`, `model`, `effort`, `tier`, optional `reset_at`
 and `reason`. The states are `starting`, `working`, `needs_you`, `turn_ended`, `paused`, `stalled`,
@@ -90,11 +99,15 @@ one of AGENTS.md's three certainty labels as `verified`, `builders_reading` or `
 is passed on as given (V4b). `parseReceiptMessage()` reads the Stop hook's
 `last_assistant_message`:
 
-- larger than 16 KiB (a placeholder until real lanes are measured): `unreadable`, before parsing;
-- no block: `none` ("no receipt");
+- missing or empty: `none` ("no receipt"); anything that isn't text: `unreadable` (a wiring bug,
+  not a worker that sent nothing);
+- larger than 16 KiB in UTF-8 (a placeholder until real lanes are measured): `unreadable`, before
+  parsing;
+- no block: `none`;
 - an unclosed block, a block that isn't JSON, or one that doesn't fit the schema (an extra field
   included, such as a planted instruction): `unreadable`, with the reason;
-- two or more blocks: the last one counts.
+- two or more blocks: the last one counts, and if a block opens after the last closed one (a
+  cut-off receipt), the result is `unreadable`, never the older receipt.
 
 How the Stop hook's message reaches the app, and the "receipt not received" watch, are S78's.
 
@@ -108,7 +121,7 @@ file), `at` and `kind`:
 |---|---|
 | `intent` | `action` (`start`, `send`, `resume`, `interrupt`), `task_id`, `lane_id`, optional `pane_id`, `provider`, `model`, `effort`, `tier`, optional `brief` |
 | `state` | optional `task_id`, `pane_id`, optional `from`, `to`, optional `reason` |
-| `receipt` | `pane_id`, `receipt_state`, optional `receipt` and `reason` |
+| `receipt` | `pane_id`, `receipt_state`, the `receipt` exactly when `ok`, a `reason` exactly when `unreadable` |
 | `refusal` | `tool`, optional `pane_id`, `code`, `message` |
 | `message` | `from` (`blue` or `composer`), `text` (8,000): the drawn conversation (V2) |
 | `pause`, `resume` | `by` (`button` or `phrase`) |
@@ -119,7 +132,8 @@ Torn, corrupt or unreadable logs are S76's failure paths (docs/PLAN-1.1.md "S51 
 
 Claude and Codex plug into the same six async calls (re-scout item 1): `start`, `send`, `status`,
 `receipt`, `resume`, `interrupt`. `assertAdapter()` refuses, by name, an adapter that is missing one
-or adds another function (a `kill`, for example), so a half-built adapter fails at start-up. `start`
+or has another function, its own or inherited from its class (a `kill`, for example), so a
+half-built adapter fails at start-up. `start`
 takes `AdapterStartSpec`: `task_id`, `lane_id`, `repo`, `provider`, `model`, `effort`, `tier`. S76
 builds the Claude half and Codex `start` and `resume`; S83 the Codex review lane.
 
@@ -138,7 +152,7 @@ from the SDK; a tool that doesn't exist is a tool error too.
 - `app/composer/fixtures/valid.json`: a valid input and output for each tool, a refusal, and an
   event of every kind.
 - `app/composer/fixtures/malformed.json`: cases that start from a valid fixture, change one thing,
-  and name where the refusal must point (40 today).
+  and name where the refusal must point (53 today).
 - `app/composer/contracts.test.js`: every valid fixture passes, every malformed one is refused at
   its path, the JSON Schema export is strict, no tool takes an identity argument, the closed lists,
   receipts, refusals and the adapter check.
@@ -148,5 +162,7 @@ from the SDK; a tool that doesn't exist is a tool error too.
 
 ## Dependencies
 
-`@modelcontextprotocol/sdk` 1.32.2 and `zod` 4.6.7, pinned exactly in `app/package.json`. The
+`@modelcontextprotocol/sdk` 1.32.2 and `zod` 4.6.7, pinned exactly in `app/package.json`. Every
+lockfile entry they bring in (90) is pinned by version, integrity and licence in
+`app/composer/dependency-pins.json`, which `app/quick-links-integration.test.js` checks. The
 pin-and-scan record is in docs/decisions/OSS-composer.md, "S75: the MCP TypeScript SDK".

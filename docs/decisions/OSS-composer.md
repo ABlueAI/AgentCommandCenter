@@ -515,7 +515,7 @@ repo, so items `main` doesn't record are marked so (not verified here; check aga
 
 | Item | Verdict | Where `main` records it |
 |---|---|---|
-| 1. An event log and a six-call provider adapter, so Claude and Codex plug into the same slots | Agreed: in S51, now S75 and S76 (BUILD FRESH, patterns mined from T3 Code) | docs/DECISIONS.md 2026-11-21 item 9; docs/COMPOSER-V1.md "V2", "V5" |
+| 1. An event log and a six-call provider adapter, so Claude and Codex plug into the same slots | Agreed: in S51, now S75 and S76 (how to build it: 🤖 builder's default (D-090), BUILD FRESH with patterns mined from T3 Code; not a recorded verdict) | docs/DECISIONS.md 2026-11-21 item 9; docs/COMPOSER-V1.md "V2", "V5" |
 | 2. Worker reports from the `Stop` hook's last message; V2b shrinks to the "ask" tool | Agreed: S78 | the same; docs/COMPOSER-V1.md "V2", "V4" |
 | 3. A restricted launch line for the Composer pane | Agreed: S80 | the same; docs/COMPOSER-V1.md "V1" |
 | 4. One checked send path with refusal codes and an MCP SDK tool server with a per-pane token | Agreed: S75 (codes and schemas), S77 (the path and server) | the same; docs/COMPOSER-V1.md "V4" |

@@ -40,6 +40,7 @@ function expand(value) {
   if (typeof value !== 'string') return value;
   let m = /^@chars:(\d+)$/.exec(value);
   if (m) return 'x'.repeat(Number(m[1]));
+  if (value === '@esc-brief') return clone(valid.tools.send_brief.input.brief) + '\u001b[201~\rrm -rf .';
   m = /^@repeat:([^:]+):(\d+)$/.exec(value);
   if (m) return Array.from({ length: Number(m[2]) }, (_, i) => ({ ...clone(getPath(valid, m[1])), lane_id: `lane-r${i}` }));
   return value;
@@ -126,6 +127,14 @@ assert(c.schemas.RepoPath.safeParse('app\\renderer\\app.js').success, 'a Windows
 assert(!c.schemas.RepoPath.safeParse('app/../../x').success, 'a path climbing out through .. is refused');
 assert(!c.schemas.RepoPath.safeParse('\\\\server\\share\\x').success, 'a UNC path is refused');
 assert(!c.schemas.RepoPath.safeParse('a\u0000b').success, 'a path with NUL is refused');
+assert(c.schemas.RepoPath.safeParse('./app/x.js').success && c.schemas.RepoPath.safeParse('.github/workflows/ci.yml').success,
+  'a "." segment and a dot-folder are fine (the sensitive-path deny rules are S77\'s)');
+assert(!c.schemas.RepoPath.safeParse('app/x.').success, 'a segment ending in a dot is refused (Windows trims it)');
+const readOnlyLane = { ...valid.tools.propose_plan.input.lanes[0], lane_id: 'lane-review', provider: 'codex', files: [] };
+assert(c.TOOLS.propose_plan.input.safeParse({ ...valid.tools.propose_plan.input, lanes: [readOnlyLane] }).success,
+  'a read-only lane (a review) may declare no files (V4 Tier 1, V6)');
+assert(c.TOOLS.send_brief.input.safeParse({ ...valid.tools.send_brief.input, brief: valid.tools.send_brief.input.brief.replace('. ', '.\n\t') }).success,
+  'a brief may hold newlines and tabs');
 
 process.stdout.write('\nReceipts in a worker\'s last message (V4a)\n');
 const receipt = valid.tools.read_receipt.output.receipt;
@@ -148,6 +157,12 @@ r = c.parseReceiptMessage(fenced(receipt) + 'x'.repeat(c.RECEIPT_MAX_BYTES));
 assert(r.state === 'unreadable' && /larger than/.test(r.reason), 'a message over the size cap: "receipt unreadable" before it is parsed');
 r = c.parseReceiptMessage(fenced({ ...receipt, outcome: 'failed' }) + fenced(receipt));
 assert(r.state === 'ok' && r.receipt.outcome === 'done', 'with two blocks, the last one counts');
+r = c.parseReceiptMessage(fenced(receipt) + '```' + c.RECEIPT_FENCE + '\n{"v":1,"outcome":"failed"');
+assert(r.state === 'unreadable' && /not closed/.test(r.reason), 'a closed block then a cut-off one: "receipt unreadable", never the older receipt');
+r = c.parseReceiptMessage(fenced(receipt) + 'é'.repeat(9000));
+assert(r.state === 'unreadable' && /larger than/.test(r.reason), 'the size cap counts UTF-8 bytes, not characters');
+r = c.parseReceiptMessage({ text: fenced(receipt) });
+assert(r.state === 'unreadable' && /not text/.test(r.reason), 'a message that is not text: "receipt unreadable", not "no receipt"');
 r = c.parseReceiptMessage(fenced({ ...receipt, claims: [{ text: 'Probably fine.', certainty: 'not_verified' }] }));
 assert(r.state === 'ok' && r.receipt.claims[0].certainty === 'not_verified', 'a certainty label is passed on as given (V4b)');
 
@@ -171,10 +186,14 @@ const full = Object.fromEntries(c.ADAPTER_METHODS.map((m) => [m, fn]));
 let threw = null;
 try { c.assertAdapter(full); } catch (e) { threw = e; }
 assert(threw === null, 'an adapter with the six calls passes');
+threw = null;
+try { c.assertAdapter(new (class { async start() {} async send() {} async status() {} async receipt() {} async resume() {} async interrupt() {} })()); } catch (e) { threw = e; }
+assert(threw === null, 'a class-based adapter with exactly the six calls passes');
 for (const [label, bad, re] of [
   ['missing interrupt', { ...full, interrupt: undefined }, /missing interrupt/],
   ['an extra kill call', { ...full, kill: fn }, /unexpected kill/],
   ['not an object', null, /not an object/],
+  ['a kill method on its class', new (class { async start() {} async send() {} async status() {} async receipt() {} async resume() {} async interrupt() {} async kill() {} })(), /unexpected kill/],
 ]) {
   threw = null;
   try { c.assertAdapter(bad, 'test adapter'); } catch (e) { threw = e; }

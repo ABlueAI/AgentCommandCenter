@@ -35,7 +35,8 @@ function withTimeout(promise, ms, what) {
 async function main() {
   process.stdout.write('\nThe stand-in server stays on stdio\n');
   const source = fs.readFileSync(SERVER, 'utf8');
-  const requires = [...source.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1]);
+  const requires = [...source.matchAll(/(?:require|import)\(\s*['"`]([^'"`]+)['"`]/g)].map((m) => m[1]);
+  assert(!/\bimport\s+[^(]/.test(source) && !/require\(\s*[^'"`\s]/.test(source), 'every module it loads is a literal require (none computed)');
   assert(requires.includes('@modelcontextprotocol/sdk/server/stdio.js'), 'it uses the SDK\'s stdio transport');
   assert(!requires.some((r) => /^(node:)?(net|http|https|http2|dgram|child_process)$/.test(r) || /streamableHttp|sse|express|hono/i.test(r)),
     `it requires no network, HTTP or process module (${requires.join(', ')})`);
@@ -62,19 +63,19 @@ async function main() {
       const parsed = c.TOOLS[name].output.safeParse(res.structuredContent);
       assert(!res.isError && parsed.success, `${name}: answers, and the answer fits its contract${parsed.success ? '' : ': ' + c.describeIssues(parsed.error)}`);
     }
-    let res = await client.callTool({ name: 'read_status', arguments: { pane_id: 'pane-7' } });
+    let res = await withTimeout(client.callTool({ name: 'read_status', arguments: { pane_id: 'pane-7' } }), 10000, 'callTool');
     assert(res.structuredContent.pane_id === 'pane-7', 'it echoes the pane id it was asked about');
-    res = await client.callTool({ name: 'wait', arguments: { pane_ids: ['pane-3', 'pane-4'], timeout_seconds: 5 } });
+    res = await withTimeout(client.callTool({ name: 'wait', arguments: { pane_ids: ['pane-3', 'pane-4'], timeout_seconds: 5 } }), 10000, 'callTool');
     assert(res.structuredContent.statuses.map((s) => s.pane_id).join(',') === 'pane-3,pane-4', 'wait answers one status per pane asked about');
-    res = await client.callTool({ name: 'interrupt', arguments: { pane_id: 'pane-2' } });
+    res = await withTimeout(client.callTool({ name: 'interrupt', arguments: { pane_id: 'pane-2' } }), 10000, 'callTool');
     assert(res.structuredContent.sent === 'esc', 'interrupt answers Esc');
 
     process.stdout.write('\nA pane waiting on Blue is refused by code\n');
-    res = await client.callTool({ name: 'send_brief', arguments: { ...valid.tools.send_brief.input, pane_id: WAITING_PANE } });
+    res = await withTimeout(client.callTool({ name: 'send_brief', arguments: { ...valid.tools.send_brief.input, pane_id: WAITING_PANE } }), 10000, 'callTool');
     const refusal = c.refusalFromResult(res);
     assert(res.isError === true && refusal && refusal.code === 'thread_not_sendable', 'send_brief to a pane waiting on Blue: thread_not_sendable');
     assert(c.schemas.Refusal.safeParse(refusal).success && !res.structuredContent, 'the refusal fits the Refusal contract and carries no answer');
-    res = await client.callTool({ name: 'read_status', arguments: { pane_id: WAITING_PANE } });
+    res = await withTimeout(client.callTool({ name: 'read_status', arguments: { pane_id: WAITING_PANE } }), 10000, 'callTool');
     assert(res.structuredContent.state === 'needs_you', 'that pane\'s status is needs_you');
 
     process.stdout.write('\nA malformed call is a visible error\n');
@@ -84,18 +85,19 @@ async function main() {
       ['a path outside the repository', 'propose_plan', { ...valid.tools.propose_plan.input, lanes: [{ ...valid.tools.propose_plan.input.lanes[0], files: ['../x'] }] }],
       ['no arguments', 'read_receipt', {}],
     ]) {
-      res = await client.callTool({ name, arguments: args });
+      res = await withTimeout(client.callTool({ name, arguments: args }), 10000, `${name} with ${label}`);
       const text = (res.content && res.content[0] && res.content[0].text) || '';
       assert(res.isError === true && /validation error/i.test(text) && !res.structuredContent && c.refusalFromResult(res) === null,
         `${name} with ${label}: tool error, no answer`);
     }
-    res = await client.callTool({ name: 'kill_pane', arguments: { pane_id: 'pane-1' } });
+    res = await withTimeout(client.callTool({ name: 'kill_pane', arguments: { pane_id: 'pane-1' } }), 10000, 'callTool');
     const notFound = (res.content && res.content[0] && res.content[0].text) || '';
     assert(res.isError === true && /not found/.test(notFound), 'a tool that does not exist (kill_pane) is a tool error');
   } catch (err) {
     assert(false, `stand-in session failed: ${err.message}${stderr.length ? ' (stderr: ' + stderr.join('').trim() + ')' : ''}`);
   } finally {
-    await client.close().catch(() => {});
+    // Best effort: the assertions above already decided the result; a failed close is only reported.
+    await withTimeout(client.close(), 5000, 'close').catch((e) => process.stderr.write(`  (close failed: ${e.message})\n`));
   }
   assert(/ready on stdio/.test(stderr.join('')), 'the server says it is ready on stderr, never on stdout');
 

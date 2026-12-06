@@ -27,17 +27,29 @@ const Id = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'an id: a-z, 0-9, _ an
 const IsoTime = z.iso.datetime({ offset: false });
 const Text = (max) => z.string().min(1).max(max);
 
+// Text that S77 types into a pane (a brief and what goes with it): no control characters apart from
+// tab and newline, so nothing in it can end a bracketed paste (ESC [ 2 0 1 ~), press Enter (CR) or
+// send any other key. S77 still pastes it as a bracketed paste; this refuses it before then.
+const TYPED_CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/;
+const typed = (schema) => schema.refine((t) => !TYPED_CONTROL.test(t),
+  'no control characters (only tab and newline) in text typed into a pane');
+const TypedText = (max) => typed(Text(max));
+
 // A repository on the rail, by name ("AgentCommandCenter"). Unknown names are refused by S77
 // (unknown_repo); the schema only checks the shape.
-const RepoName = z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/, 'a repository name on the rail');
+const RepoName = z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/, 'a repository name on the rail')
+  .refine((n) => n !== '.' && n !== '..', 'a repository name, not "." or ".."');
 
-// A path inside the lane's repository: relative, no drive letter, no "..", no NUL. Both slash
-// directions are allowed (Windows first), since the lane check compares normalised paths (S77).
+// A path inside the lane's repository: relative, no drive letter or other colon (Windows alternate
+// data streams), no "..", no segment ending in a dot or a space (Windows trims those, so ".. " can
+// act as ".."), no control characters. Both slash directions are allowed (Windows first).
+// This is a shape check only: S77 must still resolve each path against the lane's worktree, check
+// it stays inside, and apply the sensitive-path deny rules (docs/COMPOSER-CONTRACTS.md).
 const RepoPath = z.string().min(1).max(260).refine((p) => {
-  if (p.includes('\0')) return false;
-  if (/^[\\/]/.test(p) || /^[A-Za-z]:/.test(p)) return false;
-  return !p.split(/[\\/]/).some((part) => part === '..');
-}, 'a relative path inside the repository, without ".." or a drive letter');
+  if (/[\u0000-\u001F\u007F]/.test(p) || p.includes(':')) return false;
+  if (/^[\\/]/.test(p)) return false;
+  return p.split(/[\\/]/).every((part) => part === '.' || !(part === '..' || /[. ]$/.test(part)));
+}, 'a relative path inside the repository, without "..", a colon, or a segment ending in a dot or space');
 
 const TIERS = [1, 2, 3];
 const Tier = z.union([z.literal(1), z.literal(2), z.literal(3)]);
@@ -113,7 +125,7 @@ const Lane = z.strictObject({
   model: Model,
   effort: Effort,
   model_reason: Text(200), // the one-line reason for the model and effort
-  files: z.array(RepoPath).min(1).max(MAX_FILES_PER_LANE), // files it writes (lane check)
+  files: z.array(RepoPath).max(MAX_FILES_PER_LANE), // files it writes (lane check); none for a read-only lane
   check: Text(300), // how it is checked
   tier: Tier,
   context: Text(600), // what context the lane gets
@@ -163,10 +175,10 @@ const BRIEF_MIN = 200;
 const BRIEF_MAX = 600;
 const SendBriefInput = z.strictObject({
   pane_id: Id,
-  brief: z.string().min(BRIEF_MIN).max(BRIEF_MAX),
-  done_checks: z.array(Text(200)).min(1).max(3),
-  blue_words: Text(1000).optional(),
-  evidence: Text(2000).optional(),
+  brief: typed(z.string().min(BRIEF_MIN).max(BRIEF_MAX)),
+  done_checks: z.array(TypedText(200)).min(1).max(3),
+  blue_words: TypedText(1000).optional(),
+  evidence: TypedText(2000).optional(),
 });
 const SendBriefOutput = z.strictObject({
   pane_id: Id,
@@ -228,13 +240,19 @@ const Receipt = z.strictObject({
 });
 
 const ReadReceiptInput = z.strictObject({ pane_id: Id });
-const ReadReceiptOutput = z.strictObject({
+// A receipt is present exactly when the state is "ok", and a reason exactly when it is "unreadable"
+// (so Blue always sees why). Shared by read_receipt's answer and the event log's receipt record.
+const receiptConsistent = (schema) => schema
+  .refine((r) => (r.receipt_state === 'ok') === (r.receipt !== undefined),
+    'a receipt is present exactly when receipt_state is "ok"')
+  .refine((r) => (r.receipt_state === 'unreadable') === (r.reason !== undefined),
+    'a reason is present exactly when receipt_state is "unreadable"');
+const ReadReceiptOutput = receiptConsistent(z.strictObject({
   pane_id: Id,
   receipt_state: z.enum(['ok', 'unreadable', 'none']),
   receipt: Receipt.optional(), // only when receipt_state is "ok"
-  reason: Text(300).optional(), // why it is unreadable
-}).refine((r) => (r.receipt_state === 'ok') === (r.receipt !== undefined),
-  'a receipt is present exactly when receipt_state is "ok"');
+  reason: Text(300).optional(), // only when it is unreadable: why
+}));
 
 // How a worker writes its receipt: the last fenced block of its final message, fenced as
 // ```mako-receipt ... ``` and holding one JSON object. parseReceiptMessage() reads it.
@@ -242,7 +260,11 @@ const RECEIPT_FENCE = 'mako-receipt';
 const FENCE_RE = /```mako-receipt[ \t]*\r?\n([\s\S]*?)\r?\n```/g;
 
 function parseReceiptMessage(message) {
-  if (typeof message !== 'string' || message.length === 0) return { state: 'none' };
+  if (message === undefined || message === null || message === '') return { state: 'none' };
+  if (typeof message !== 'string') {
+    // A wiring bug (a hook payload read the wrong way), not a worker that sent nothing.
+    return { state: 'unreadable', reason: `message is not text (${typeof message})` };
+  }
   if (Buffer.byteLength(message, 'utf8') > RECEIPT_MAX_BYTES) {
     return { state: 'unreadable', reason: `message larger than ${RECEIPT_MAX_BYTES} bytes` };
   }
@@ -252,9 +274,15 @@ function parseReceiptMessage(message) {
       ? { state: 'unreadable', reason: 'receipt block is not closed' }
       : { state: 'none' };
   }
+  const last = blocks[blocks.length - 1];
+  if (message.indexOf('```' + RECEIPT_FENCE, last.index + last[0].length) !== -1) {
+    // A later block that never closed: the newest receipt is cut off. Never fall back to an
+    // earlier one, which could say "done" for a lane that failed.
+    return { state: 'unreadable', reason: 'the last receipt block is not closed' };
+  }
   let data;
   try {
-    data = JSON.parse(blocks[blocks.length - 1][1]);
+    data = JSON.parse(last[1]);
   } catch (err) {
     return { state: 'unreadable', reason: `receipt is not JSON (${err.message.slice(0, 200)})` };
   }
@@ -270,6 +298,8 @@ function parseReceiptMessage(message) {
 // effect it records (intent first). S76 writes and reads it; this is the record format.
 
 const EVENT_KINDS = ['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume'];
+// The eight tool names, in the spec's order; TOOLS below must list exactly these (tested).
+const TOOL_NAME_LIST = ['propose_plan', 'start_pane', 'send_brief', 'read_status', 'wait', 'interrupt', 'pause_all', 'read_receipt'];
 const EventBase = {
   v: z.literal(CONTRACT_VERSION),
   seq: z.number().int().min(1), // strictly increasing within one log file
@@ -288,7 +318,7 @@ const EventRecord = z.discriminatedUnion('kind', [
     model: Model,
     effort: Effort,
     tier: Tier,
-    brief: z.string().min(BRIEF_MIN).max(BRIEF_MAX).optional(),
+    brief: typed(z.string().min(BRIEF_MIN).max(BRIEF_MAX)).optional(),
   }),
   z.strictObject({
     ...EventBase,
@@ -299,18 +329,18 @@ const EventRecord = z.discriminatedUnion('kind', [
     to: PaneState,
     reason: Text(300).optional(),
   }),
-  z.strictObject({
+  receiptConsistent(z.strictObject({
     ...EventBase,
     kind: z.literal('receipt'),
     pane_id: Id,
     receipt_state: z.enum(['ok', 'unreadable', 'none']),
     receipt: Receipt.optional(),
     reason: Text(300).optional(),
-  }),
+  })),
   z.strictObject({
     ...EventBase,
     kind: z.literal('refusal'),
-    tool: z.enum(['propose_plan', 'start_pane', 'send_brief', 'read_status', 'wait', 'interrupt', 'pause_all', 'read_receipt']),
+    tool: z.enum(TOOL_NAME_LIST),
     pane_id: Id.optional(),
     code: RefusalCode,
     message: Text(500),
@@ -347,7 +377,12 @@ const AdapterStartSpec = z.strictObject({
 function assertAdapter(adapter, name = 'adapter') {
   if (!adapter || typeof adapter !== 'object') throw new TypeError(`${name} is not an object`);
   const missing = ADAPTER_METHODS.filter((m) => typeof adapter[m] !== 'function');
-  const extra = Object.keys(adapter).filter((k) => typeof adapter[k] === 'function' && !ADAPTER_METHODS.includes(k));
+  // Own and inherited methods both count (a class keeps its methods on the prototype).
+  const names = new Set();
+  for (let o = adapter; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
+    for (const k of Object.getOwnPropertyNames(o)) if (k !== 'constructor') names.add(k);
+  }
+  const extra = [...names].filter((k) => typeof adapter[k] === 'function' && !ADAPTER_METHODS.includes(k));
   if (missing.length || extra.length) {
     const parts = [];
     if (missing.length) parts.push(`missing ${missing.join(', ')}`);
@@ -403,6 +438,9 @@ const TOOLS = {
   },
 };
 const TOOL_NAMES = Object.keys(TOOLS);
+if (JSON.stringify(TOOL_NAMES) !== JSON.stringify(TOOL_NAME_LIST)) {
+  throw new Error(`contracts.js: TOOLS (${TOOL_NAMES.join(', ')}) does not match TOOL_NAME_LIST`);
+}
 
 // ---------------------------------------------------------------------------------------------
 // Helpers

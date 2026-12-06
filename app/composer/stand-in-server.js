@@ -17,6 +17,7 @@
 // schema even on an error. contracts.refusalFromResult() reads it back.
 // Schema errors in a call come back as tool errors from the SDK itself ("Input validation error").
 
+const fs = require('fs');
 const path = require('path');
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
@@ -26,8 +27,13 @@ const SERVER_NAME = 'mako-dispatch-stand-in';
 const WAITING_PANE = 'pane-waiting-on-you';
 
 function loadFixtures() {
-  // require() parses the JSON once; a broken fixture file fails here, at start-up, by name.
-  return require(path.join(__dirname, 'fixtures', 'valid.json'));
+  // A missing or broken fixture file throws here, at start-up, naming the file.
+  const file = path.join(__dirname, 'fixtures', 'valid.json');
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (err) {
+    throw new Error(`cannot read the stand-in fixtures ${file}: ${err.message}`);
+  }
 }
 
 function clone(value) {
