@@ -1,0 +1,90 @@
+'use strict';
+// Run: node app/composer-plan.test.js
+//
+// Pins the Composer v1 build rows that PR #424 adds to docs/PLAN-1.1.md (D-104, Blue's 2026-12-06
+// sign-off of docs/COMPOSER-V1.md), so a later edit can't silently drop a guard the plan relies on:
+// S75 to S85 carry "Sensitive" (the plan sync labels the board from that word), S86 is Blue's
+// acceptance, S50 and S51 stay DROPPED into the new rows, each lane's order stays in the Needs cells,
+// the title's session counts match the table, every build row points at the failure paths and guards
+// in "S51 details", and checklist step 60 stays closed as replaced, never ticked as passed.
+
+const fs = require('fs');
+const path = require('path');
+
+let passed = 0, failed = 0;
+function assert(cond, label) {
+  if (cond) { process.stdout.write('  ✓ ' + label + '\n'); passed++; }
+  else { process.stderr.write('  x FAIL: ' + label + '\n'); failed++; }
+}
+
+const repoRoot = path.join(__dirname, '..');
+// Windows checkouts get CRLF line endings (git autocrlf), so normalise before matching on "\n".
+const read = (...parts) => fs.readFileSync(path.join(repoRoot, ...parts), 'utf8').replace(/\r\n/g, '\n');
+const { parsePlan } = require(path.join(repoRoot, '.github', 'scripts', 'plan-sync.js'));
+
+const planText = read('docs', 'PLAN-1.1.md');
+const sessions = parsePlan(planText);
+const byId = new Map(sessions.map((s) => [s.id, s]));
+// A row's cells: id, session, done when, authority, where, needs, status.
+const cellsOf = (id) => {
+  const line = planText.split('\n').find((l) => l.startsWith(`| ${id} | `)) || '';
+  return line.replace(/^\| /, '').replace(/ \|$/, '').split(' | ');
+};
+const BUILD_ROWS = ['S75', 'S76', 'S77', 'S78', 'S79', 'S80', 'S81', 'S82', 'S83', 'S84', 'S85'];
+
+process.stdout.write('\nComposer v1 plan rows (D-104, PR #424)\n');
+for (const id of BUILD_ROWS) {
+  assert(byId.has(id) && byId.get(id).sensitive, `${id} is a plan row marked sensitive`);
+  assert(cellsOf(id).length === 7, `${id} has 7 cells`);
+}
+assert(byId.has('S86') && !byId.get('S86').sensitive, 'S86 (Blue\'s acceptance) is a plan row and not sensitive');
+assert(byId.get('S86') && byId.get('S86').status.kind === 'needs-blue', 'S86 is NEEDS BLUE (his two working days)');
+assert(byId.get('S80') && byId.get('S80').status.kind === 'needs-blue', 'S80 is NEEDS BLUE (the role prompt and test set from his vault)');
+for (const id of ['S50', 'S51']) {
+  assert(byId.get(id) && byId.get(id).status.kind === 'dropped', `${id} is DROPPED`);
+}
+assert(/^DROPPED \(split into S75 to S86 by PR #424\)$/.test(cellsOf('S51')[6] || ''), 'S51 says it was split into S75 to S86');
+assert(/^DROPPED \(folded into S86 by PR #424\)$/.test(cellsOf('S50')[6] || ''), 'S50 says it was folded into S86');
+
+// Each lane's order is carried in the Needs cells (one writer per file set at a time).
+for (const [id, before] of [['S76', 'S75'], ['S77', 'S76'], ['S78', 'S77'], ['S79', 'S78'], ['S80', 'S79'],
+  ['S80', 'S85'], ['S83', 'S80'], ['S82', 'S81'], ['S84', 'S85'], ['S85', 'S75']]) {
+  assert(new RegExp(`\\b${before}\\b`).test(cellsOf(id)[5] || ''), `${id} needs ${before} (lane order)`);
+}
+assert(/^S75 to S85$/.test(cellsOf('S86')[5] || ''), 'S86 needs every build row, S75 to S85');
+
+// Every build row but S75 points at the failure paths and guards in "S51 details", and each named
+// row has an entry there.
+const details = (planText.split('### S51 details')[1] || '').split('\n### ')[0];
+assert(details.includes('**Failures refuse visibly**') && details.includes('**Guards are tested, not just declared**'),
+  '"S51 details" lists the failure paths and the guards');
+for (const id of BUILD_ROWS.slice(1)) {
+  assert((cellsOf(id)[2] || '').includes('The failure paths and guards "S51 details" lists for this row are tested.'),
+    `${id}'s done-when points at "S51 details"`);
+  assert(new RegExp(`\\n  - ${id}: `).test(details), `"S51 details" has an entry for ${id}`);
+}
+
+// The title's counts match the table.
+const title = planText.match(/^# Mako 1\.1: plan \((\d+) sessions, (\d+) active\)$/m);
+const active = sessions.filter((s) => s.status.kind !== 'dropped').length;
+assert(title && Number(title[1]) === sessions.length && Number(title[2]) === active,
+  `the title's counts match the table (${title && title[1]}/${title && title[2]} vs ${sessions.length}/${active})`);
+
+// The spec names the rows it is built by.
+const spec = read('docs', 'COMPOSER-V1.md');
+assert(/\bBuild rows: S75 to S86 in docs\/PLAN-1\.1\.md/.test(spec), 'docs/COMPOSER-V1.md names its build rows S75 to S86');
+
+// Checklist step 60 (the prototype day) is closed as replaced by S86, never ticked as passed.
+const checklist = read('BLUE-CHECKLIST.md');
+// A step is its first line plus its indented continuation lines, joined so a wrap can't break a match.
+const step60 = checklist.split(/\n(?=\S)/).filter((b) => /^- (\[[ x]\] )?\*\*60\. /.test(b)).map((b) => b.replace(/\n\s+/g, ' '));
+assert(step60.length === 1 && /^- \*\*60\. ~~[^\n]+~~ Replaced\.\*\* \*Replaced by S86 \(Composer v1 acceptance\), Blue 2026-12-06/.test(step60[0]),
+  'checklist step 60 is closed as replaced by S86, not passed');
+assert(!/\[x\]/i.test(step60[0] || ''), 'checklist step 60 is not ticked');
+for (const n of [102, 103]) {
+  assert(checklist.split('\n').filter((l) => new RegExp(`^- (\\[[ x]\\] )?\\*\\*${n}\\. `).test(l)).length === 1,
+    `checklist step ${n} exists once`);
+}
+
+process.stdout.write(`\ncomposer-plan: ${passed} passed, ${failed} failed\n`);
+process.exit(failed ? 1 : 0);

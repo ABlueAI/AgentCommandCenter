@@ -128,8 +128,9 @@ push" or "one more review run", so those are not listed here.
 
 - **The Composer role prompt and the replay's test set** (S80 and S86; you signed the scope on
   2026-12-06, PR #424): the role prompt as revised after the practice test, and the 10 test tasks
-  with their answer key, are in your vault. Hand them to the session that builds S80, and the test
-  set to S86's, in that session, never on GitHub.
+  with their answer key, are in your vault. S80 is `NEEDS BLUE` for them: once S79 and S85 have
+  merged, start S80's session yourself and hand them over there; hand the test set to S86's session
+  too. Never on GitHub.
 - **The Composer scout report and study material** (S49, `NEEDS BLUE (VM trial, and the vault
   material the write-ups need)`): they are in your vault, so hand them to the session that writes
   S49's audit and records, in that session, never on GitHub. S49's hands-on trial needs your VM. S49
@@ -1882,8 +1883,10 @@ Step 96 comes from PR #310 (numbered 90 there; renumbered because PR #307's step
 
 Steps 102 and 103 come from your sign-off of the Composer v1 scope on 2026-12-06 (docs/DECISIONS.md,
 D-104; docs/COMPOSER-V1.md; build rows S75 to S86 in docs/PLAN-1.1.md). Neither is a PC check (D-095):
-step 102 is a set-up step and step 103 is the acceptance S86 replaces prototype day with; every check
-in the build rows is an automated test.
+step 102 is a set-up step and step 103 is the acceptance S86 replaces prototype day with. No build
+row asks you for a PC check now: their checks are automated tests or the builder's own (S77's
+by-hand MCP Inspector run), and S79's PR decides under D-095 whether the real Windows Hello prompt,
+which CI can't run, needs one.
 
 - [ ] **102. Set the Composer's safe phrase.** **About 5 minutes**, any time after S79's PR (the safe
   phrase) merges; until then, and until you set it, Mako refuses every Tier 3 lane.

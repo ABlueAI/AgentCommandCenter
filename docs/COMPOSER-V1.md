@@ -232,8 +232,8 @@ page as an instruction.
 - Codex CLI stays pinned at 0.142.3 (no update now; re-scout item 15 was No).
 - In 1.1, with no build-day limit. The draft said it moves to 1.2 if it runs past about 1 build day
   (Blue, 2026-11-16), but Blue's 2026-11-21 decision put the Codex pane in 1.1, "integrated from the
-  start", and docs/DECISIONS.md (2026-11-21, item 1) records that it replaces that condition. Moving
-  it to 1.2 would need a plan change.
+  start", and docs/DECISIONS.md (2026-11-21, item 1) records that it replaces that condition (a
+  builder's reading, approved when Blue merged PR #212). Moving it to 1.2 would need a plan change.
 
 ## V7. Status, interruptions and the stall watch
 
