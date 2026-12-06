@@ -9,7 +9,8 @@
 // the permission card has no Allow once;
 // a click on a node opens the In-focus card in its state; Ctrl+F (a real key event) opens find,
 // which finds a node by content; more than 8 tasks group by repo and a click fans them out; Open
-// pane goes to the control room; the shark draws, stops on another tab and pauses with the view;
+// pane goes to the control room; the shark draws, stops on another tab and pauses with the view,
+// and under reduced motion a window resize redraws its still frame;
 // and nothing is fetched from the network.
 //
 // The shark runs on software WebGL here (SwiftShader, harness only). Its state timing, reduced
@@ -118,6 +119,15 @@ if (windowLive && S.reducedMotion === true) {
 eq(S.sharkFramesHidden, 0, 'on another tab it draws nothing');
 eq(S.sharkRunningHidden, false, 'and its clock is stopped');
 eq(S.sharkPausedWithView, true, 'the stage\'s Pause freezes the shark too');
+eq(S.stillReduced, true, 'reduced motion forced on (emulated) for the resize check');
+if (windowLive) {
+  // Codex's finding on d832b28: a resize clears the canvas, so it must wake the stopped clock.
+  eq(S.stillRunningBefore, false, 'reduced motion: the clock has stopped after its still frame');
+  assert(S.stillFramesAfterResize >= 1, `reduced motion: a window resize redraws the still shark (${S.stillFramesAfterResize} frames)`);
+  eq(S.stillRunningAfterResize, false, 'and the clock stops again after that one frame');
+} else {
+  process.stdout.write('  (window hidden on this runner: the still-frame redraw after a resize is not observable here)\n');
+}
 
 process.stdout.write('\nnothing reached the network, and no renderer errors\n');
 eq(report.remote, [], 'no remote request');

@@ -1820,7 +1820,9 @@ function startShark(shape) {
     const wake = () => { sharkClock.visibilityChanged(); };
     document.addEventListener('visibilitychange', wake);
     window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) sharkRenderer.resize(); wake(); });
-    window.addEventListener('resize', () => { if (brainTabShowing()) sharkRenderer.resize(); });
+    // A resize clears the canvas (setSize), so wake the clock too: under reduced motion it has
+    // stopped after its still frame and would otherwise leave the stage blank.
+    window.addEventListener('resize', () => { if (brainTabShowing()) sharkRenderer.resize(); wake(); });
     if (reduced && typeof reduced.addEventListener === 'function') reduced.addEventListener('change', wake);
     sharkClock.start();
   };

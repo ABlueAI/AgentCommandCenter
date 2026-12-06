@@ -129,6 +129,25 @@ async function scenarioStage() {
     await run(`document.getElementById('makoStagePause').click(); true`);
     out.sharkPausedWithView = await run(`sharkClock.state().paused`);
     await run(`document.getElementById('makoStagePause').click(); true`);
+    // Reduced motion, forced on whatever this machine asks for: the clock draws one still frame and
+    // stops. A window resize clears the canvas (setSize), so it must wake the clock for a new still
+    // frame, or the shark vanishes until something else happens.
+    const dbg = win.webContents.debugger;
+    dbg.attach('1.3');
+    await dbg.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await sleep(300);
+    out.stillReduced = await run(`window.matchMedia('(prefers-reduced-motion: reduce)').matches`);
+    out.stillRunningBefore = await run(`sharkClock.state().running`);
+    const r0 = await run(`sharkClock.state().frames`);
+    const [w0, h0px] = win.getContentSize();
+    win.setContentSize(w0 - 40, h0px - 30);
+    await run(`window.__t.waitFor(() => sharkClock.state().frames > ${r0}, 2000)`);
+    out.stillFramesAfterResize = (await run(`sharkClock.state().frames`)) - r0;
+    out.stillRunningAfterResize = await run(`sharkClock.state().running`);
+    win.setContentSize(w0, h0px);
+    await dbg.sendCommand('Emulation.setEmulatedMedia', { features: [] });
+    dbg.detach();
+    await sleep(200);
   }
   const ids = await openPanes(3);
   out.paneIds = ids;
