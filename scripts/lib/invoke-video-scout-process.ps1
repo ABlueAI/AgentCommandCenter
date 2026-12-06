@@ -19,7 +19,10 @@ function Invoke-VideoScoutProcess {
         # Drain and drop the child's stderr instead of inheriting it. The metadata probe needs this:
         # inside a Windows PowerShell 5.1 background job, any stderr the child writes fails the
         # whole job ("The background process reported an error"), as `2>$null` used to prevent.
-        [switch]$DiscardStandardError
+        [switch]$DiscardStandardError,
+        # With -DiscardStandardError only: receives the last 4,000 characters of the drained stderr
+        # once the child has exited, so the caller can tell why it failed. Never printed as is.
+        [ref]$StandardErrorTail
     )
     if (-not [System.IO.Path]::IsPathRooted($Executable) -or [IO.Path]::GetExtension($Executable) -ne '.exe') {
         throw 'Video Scout requires a native executable for this step. Launch refused.'
@@ -56,7 +59,8 @@ function Invoke-VideoScoutProcess {
         # Nothing is ever written: closing the pipe gives the child end-of-file at once.
         $process.StandardInput.Close()
         # Read stderr asynchronously so a full stderr pipe can never block the child.
-        if ($DiscardStandardError) { $null = $process.StandardError.ReadToEndAsync() }
+        $stderrRead = $null
+        if ($DiscardStandardError) { $stderrRead = $process.StandardError.ReadToEndAsync() }
         if ($Deadline -eq [datetime]::MaxValue) {
             while ($null -ne ($line = $process.StandardOutput.ReadLine())) { Write-Output $line }
             $process.WaitForExit()
@@ -73,6 +77,12 @@ function Invoke-VideoScoutProcess {
             if (-not $process.WaitForExit($remaining)) { throw 'Video Scout metadata lookup timed out.' }
         }
         $ExitCode.Value = $process.ExitCode
+        # The child has exited, so its stderr pipe is closed and the read finishes; the wait is a bound.
+        if ($null -ne $StandardErrorTail -and $null -ne $stderrRead -and $stderrRead.Wait(2000)) {
+            $tail = [string]$stderrRead.Result
+            if ($tail.Length -gt 4000) { $tail = $tail.Substring($tail.Length - 4000) }
+            $StandardErrorTail.Value = $tail
+        }
     }
     finally {
         try {

@@ -652,7 +652,7 @@ process.exitCode = 1;
     }
     // The dialog's other limits give main's verdict too, link by link.
     for (const url of [
-      'https://x.com/someone/status/1', 'https://twitter.com/someone/status/1', 'https://www.tiktok.com/@a/video/1',
+      'https://www.tiktok.com/@a/video/1', 'https://mobile.x.com/someone/status/1', 'https://t.co/abc',
       'https://youtube.com.example.com/watch?v=a', 'https://localhost/video', 'https://127.0.0.1/video',
       'HTTPS://www.youtube.com/watch?v=a', 'ftp://youtube.com/x', 'https://[invalid', 'https://www.youtube.com/watch?v=$a',
       'https://youtu.be/a`b', 'https://www.youtube.com:8443/watch?v=a', `https://user:pass${AT}vimeo.com/1`, `https://user${AT}youtu.be/a`,
@@ -664,10 +664,19 @@ process.exitCode = 1;
         && refused.error === 'invalid video URL' && record.ptySpawns === before,
       `main refuses ${url.slice(0, 60)}, which the dialog refuses first`);
     }
-    for (const url of ['https://WWW.YouTube.com/watch?v=a', 'http://m.youtube.com/watch?v=a', 'https://youtu.be/' + 'a'.repeat(2000)]) {
+    for (const url of ['https://WWW.YouTube.com/watch?v=a', 'http://m.youtube.com/watch?v=a', 'https://youtu.be/' + 'a'.repeat(2000),
+      // Blue, 2026-12-05 ("Add it in 1.1"): X video posts pass validateVideoUrl.
+      'https://x.com/someone/status/1234567890', 'https://www.twitter.com/i/web/status/1234567890']) {
       const launched = await startPane(goodEvent, { ...opts, videoUrl: url });
       assert(videoUrlCheck.checkVideoUrl(url).ok === true && launched?.ok === true,
         `main launches ${url.slice(0, 60)}, which the dialog accepts`);
+    }
+    // An X post takes the download + CLI-attach route, so main refuses a time range on it.
+    {
+      const before = record.ptySpawns;
+      const ranged = await startPane(goodEvent, { ...opts, videoUrl: 'https://x.com/someone/status/1234567890', analysisMode: 'video', startOffset: 0, endOffset: 30 });
+      assert(ranged?.ok === false && /only works for YouTube URLs/.test(ranged.error) && record.ptySpawns === before,
+        'main refuses a time range on an X post (the CLI route cannot apply one)');
     }
   }
 

@@ -8,13 +8,19 @@
 // a link main would refuse, under the URL field, before any pane is created (Blue, 2026-12-05: an
 // x.com link "just disappeared entirely"). video-url-check.test.js fails if this list and main's
 // differ, and pty-start-authority-main.test.js launches every host here through main's real
-// pty-start. Adding a site is a change to both lists, and to Blue's scope (docs/PLAN-1.1.md).
+// pty-start. Adding a site is a change to both lists, and to Blue's scope (docs/PLAN-1.1.md;
+// X was added on his word, docs/DECISIONS.md 2026-12-05).
 const VIDEO_SITES = Object.freeze([
   Object.freeze({ name: 'YouTube', hosts: Object.freeze(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be']) }),
   Object.freeze({ name: 'Vimeo', hosts: Object.freeze(['vimeo.com', 'www.vimeo.com', 'player.vimeo.com']) }),
+  // Blue, 2026-12-05: "Add it in 1.1". Video posts only; time slices stay YouTube-only.
+  Object.freeze({ name: 'X', hosts: Object.freeze(['x.com', 'www.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com']) }),
 ]);
 const VIDEO_HOSTS = new Set(VIDEO_SITES.flatMap((site) => site.hosts));
-const SUPPORTED_SITES_TEXT = VIDEO_SITES.map((site) => site.name).join(' or ');
+// "YouTube, Vimeo or X"
+const SITE_NAMES = VIDEO_SITES.map((site) => site.name);
+const SUPPORTED_SITES_TEXT = SITE_NAMES.length > 1
+  ? `${SITE_NAMES.slice(0, -1).join(', ')} or ${SITE_NAMES.at(-1)}` : SITE_NAMES[0];
 
 const NOT_A_URL = 'Enter a valid video URL starting with http:// or https://.';
 

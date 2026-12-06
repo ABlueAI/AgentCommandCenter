@@ -216,21 +216,22 @@ for (const provider of ['gemini', 'claude']) {
 }
 
 // Blue, 2026-12-05: an x.com link "just disappeared entirely". A site main.js would refuse is now
-// refused in the dialog, under the URL field, before any pane or key check.
+// refused in the dialog, under the URL field, before any pane or key check. (X itself is supported
+// since his "Add it in 1.1" the same day; an unknown site still gets this refusal.)
 for (const provider of ['gemini', 'claude']) {
   test(provider + ' refuses a link on an unsupported site in the dialog, naming the supported sites', async () => {
     let keyChecks = 0;
     const app = renderer({ getGeminiKeyStatus: async () => { keyChecks++; return { ok: true, hasKey: true }; } });
     app.control('#videoProviderSelect').value = provider;
     const input = app.control('#taskName');
-    input.value = 'https://x.com/someone/status/1234567890';
+    input.value = 'https://www.tiktok.com/@someone/video/1234567890';
     await app.run('createAgent()');
     assert.equal(app.control('#modal').classList.contains('hidden'), false, 'the dialog stays open');
     assert.equal(input.focused, true);
     const error = app.control('#videoUrlError');
     assert.equal(error.classList.contains('hidden'), false);
-    assert.match(error.textContent, /x\.com/);
-    assert.match(error.textContent, /YouTube or Vimeo/);
+    assert.match(error.textContent, /www\.tiktok\.com/);
+    assert.match(error.textContent, /YouTube, Vimeo or X/);
     assert.equal(input['aria-invalid'], 'true');
     assert.equal(app.launches.length, 0, 'no pane is created');
     assert.equal(keyChecks, 0);
@@ -242,11 +243,25 @@ for (const provider of ['gemini', 'claude']) {
   });
 }
 
+for (const provider of ['gemini', 'claude']) {
+  test(provider + ' launches an X video post from the dialog (Blue, 2026-12-05: "Add it in 1.1")', async () => {
+    const app = renderer({ getGeminiKeyStatus: async () => ({ ok: true, hasKey: true }) });
+    app.control('#videoProviderSelect').value = provider;
+    app.control('#taskName').value = 'https://x.com/someone/status/1234567890';
+    await app.run('createAgent()');
+    assert.equal(app.control('#videoUrlError').classList.contains('hidden'), true, 'no field error');
+    assert.equal(app.launches.length, 1);
+    assert.equal(app.launches[0].videoUrl, 'https://x.com/someone/status/1234567890');
+    assert.match(app.launches[0].title, /· x\.com$/);
+    assert.equal(app.launches[0][provider === 'claude' ? 'claudeVideoScout' : 'videoScout'], true);
+  });
+}
+
 test('the Video URL field names the supported sites', () => {
   const app = renderer();
   app.run("setTaskInputMode('video')");
-  assert.match(app.control('#taskNameLabel').textContent, /Video URL.*\(YouTube or Vimeo\)/);
-  assert.match(app.control('#taskName').placeholder, /youtu.*vimeo/i);
+  assert.match(app.control('#taskNameLabel').textContent, /Video URL.*\(YouTube, Vimeo or X\)/);
+  assert.match(app.control('#taskName').placeholder, /youtu.*vimeo.*x\.com/i);
   app.run('setTaskInputMode(false)');
   assert.equal(app.control('#taskName').placeholder, 'e.g. search-bar');
 });
@@ -254,7 +269,7 @@ test('the Video URL field names the supported sites', () => {
 // If main still refuses a Gemini launch (a renderer bypassed, or a check only main makes), the
 // refusal is shown at the launch, not only in the Logs tab, even though the pane closes.
 for (const [name, reason, expected] of [
-  ['an unsupported site', 'invalid video URL', /YouTube or Vimeo/],
+  ['an unsupported site', 'invalid video URL', /YouTube, Vimeo or X/],
   ['another reason', 'Invalid media resolution "X"', /did not start: Invalid media resolution "X"/],
 ]) {
   test('a Gemini Video Scout start main refuses for ' + name + ' is shown in an alert', async () => {

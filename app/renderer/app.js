@@ -2675,7 +2675,7 @@ function setTaskInputMode(mode) {
       sites.textContent = `(${videoUrlCheck.SUPPORTED_SITES_TEXT})`;
       lbl.append(sites);
     }
-    if (inp) inp.placeholder = 'https://youtu.be/… or https://vimeo.com/…';
+    if (inp) inp.placeholder = 'https://youtu.be/…, https://vimeo.com/… or https://x.com/…/status/…';
   } else if (mode === 'page') {
     if (lbl) lbl.innerHTML = 'Page URL <span class="muted">(https)</span>';
     if (inp) inp.placeholder = 'https://www.reddit.com/r/…/comments/…';

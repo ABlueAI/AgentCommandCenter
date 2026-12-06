@@ -41,11 +41,13 @@ test('every host belongs to exactly one named site, and the hint names every sit
   const all = check.VIDEO_SITES.flatMap((site) => site.hosts);
   assert.equal(new Set(all).size, all.length, 'no host is listed under two sites');
   assert.deepEqual([...check.VIDEO_HOSTS].sort(), [...all].sort());
-  assert.deepEqual(check.VIDEO_SITES.map((site) => site.name), ['YouTube', 'Vimeo']);
-  assert.equal(check.SUPPORTED_SITES_TEXT, 'YouTube or Vimeo');
+  assert.deepEqual(check.VIDEO_SITES.map((site) => site.name), ['YouTube', 'Vimeo', 'X']);
+  assert.equal(check.SUPPORTED_SITES_TEXT, 'YouTube, Vimeo or X');
+  assert.deepEqual([...check.VIDEO_SITES[2].hosts].sort(),
+    ['mobile.twitter.com', 'twitter.com', 'www.twitter.com', 'www.x.com', 'x.com'], 'X: exactly the five hosts Blue named');
 });
 
-test('YouTube and Vimeo links pass, with their host', () => {
+test('YouTube, Vimeo and X links pass, with their host', () => {
   for (const [url, host] of [
     ['https://www.youtube.com/watch?v=abc', 'www.youtube.com'],
     ['https://youtu.be/abc', 'youtu.be'],
@@ -53,6 +55,12 @@ test('YouTube and Vimeo links pass, with their host', () => {
     ['https://vimeo.com/123456', 'vimeo.com'],
     ['https://player.vimeo.com/video/123456', 'player.vimeo.com'],
     ['https://WWW.YouTube.com/watch?v=abc', 'www.youtube.com'],
+    // Blue, 2026-12-05: X video posts, in the URL shapes yt-dlp's X extractor reads.
+    ['https://x.com/someone/status/1234567890', 'x.com'],
+    ['https://www.x.com/i/web/status/1234567890', 'www.x.com'],
+    ['https://twitter.com/someone/status/1234567890/video/1', 'twitter.com'],
+    ['https://www.twitter.com/someone/status/1234567890', 'www.twitter.com'],
+    ['https://mobile.twitter.com/someone/status/1234567890', 'mobile.twitter.com'],
   ]) {
     assert.deepEqual(check.checkVideoUrl(url), { ok: true, host }, url);
   }
@@ -60,16 +68,19 @@ test('YouTube and Vimeo links pass, with their host', () => {
 
 test('a link on another site is refused, naming that site and the supported ones', () => {
   for (const [url, host] of [
-    ['https://x.com/someone/status/1234567890', 'x.com'],
-    ['https://twitter.com/someone/status/1234567890', 'twitter.com'],
     ['https://www.tiktok.com/@someone/video/1', 'www.tiktok.com'],
+    // X look-alikes and X hosts Blue didn't name stay refused.
+    ['https://x.com.example.com/someone/status/1', 'x.com.example.com'],
+    ['https://mobile.x.com/someone/status/1', 'mobile.x.com'],
+    ['https://t.co/abcdef', 't.co'],
+    ['https://video.twimg.com/ext_tw_video/1/pu/vid/1.mp4', 'video.twimg.com'],
     ['https://youtube.com.example.com/watch?v=abc', 'youtube.com.example.com'],
     ['https://localhost/video', 'localhost'],
   ]) {
     const result = check.checkVideoUrl(url);
     assert.equal(result.ok, false, url);
     assert.ok(result.message.includes(host), url + ' names the refused site');
-    assert.match(result.message, /YouTube or Vimeo/, url + ' names the supported sites');
+    assert.match(result.message, /YouTube, Vimeo or X/, url + ' names the supported sites');
   }
 });
 
@@ -95,7 +106,7 @@ test('a supported site with a port or a sign-in part is refused, as main refuses
 });
 
 test('a refused start is worded for Blue, and an unknown reason is passed on, bounded', () => {
-  assert.match(check.refusedStartMessage('invalid video URL'), /refused the link\. Use a plain YouTube or Vimeo link \(http or https, with no port or sign-in part\)/);
+  assert.match(check.refusedStartMessage('invalid video URL'), /refused the link\. Use a plain YouTube, Vimeo or X link \(http or https, with no port or sign-in part\)/);
   for (const code of ['ipc-rejected', 'unexpected-response', 'pane-not-opened']) {
     assert.match(check.refusedStartMessage(code), /Try again\./, code + ' tells Blue what to do');
     assert.doesNotMatch(check.refusedStartMessage(code), new RegExp(code), code + ' is not shown as a raw code');

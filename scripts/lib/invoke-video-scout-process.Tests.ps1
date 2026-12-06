@@ -51,6 +51,13 @@ $record = [PSCustomObject]@{ Cwd = (Get-Location).ProviderPath; Temp = $env:TEMP
 $record | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path (Get-Location).ProviderPath 'probe-launch.json')
 switch ($env:VS_PROBE_STUB) {
     'fail' { [Console]::Error.WriteLine('ERROR: fixture failure'); exit 1 }
+    # yt-dlp 2026.12.06's words for a sensitive X post (raise_login_required plus its --cookies hint).
+    'signin' {
+        [Console]::Error.WriteLine('ERROR: [twitter] 1234567890: NSFW tweet requires authentication. Use --cookies-from-browser or --cookies for the authentication.')
+        exit 1
+    }
+    # 6,003 characters: the last 4,000 are 3,997 B's and END, with none of the A's.
+    'longerr' { [Console]::Error.Write(('A' * 1000) + ('B' * 5000) + 'END'); exit 2 }
     'hang' { Start-Sleep -Seconds 30; '100|NA'; exit 0 }
     # Like real yt-dlp.exe inside a background job: nothing is printed until stdin reaches its end.
     'stdin' {
@@ -108,6 +115,37 @@ switch ($env:VS_PROBE_STUB) {
         $r.Result.Duration | Should BeNullOrEmpty
         $r.Diagnostic | Should Match 'exited with code 1'
         $r.Result.TimedOut | Should Be $false
+    }
+
+    It 'turns yt-dlp''s sign-in error into SignInRequired, without the "probe itself failed" line' {
+        $r = Invoke-StubProbe -Behavior 'signin' -TimeoutSec 120
+        $r.Result.SignInRequired | Should Be $true
+        $r.Result.Duration | Should BeNullOrEmpty
+        $r.Result.TimedOut | Should Be $false
+        $r.Diagnostic | Should BeNullOrEmpty
+    }
+
+    It 'keeps SignInRequired false for any other failure' {
+        (Invoke-StubProbe -Behavior 'fail' -TimeoutSec 120).Result.SignInRequired | Should Be $false
+    }
+
+    It 'hands back only the last 4,000 characters of a drained stderr, and only when asked' {
+        try {
+            ConvertTo-Json -InputObject @{ VS_PROBE_STUB = 'longerr' } |
+                Set-Content -LiteralPath (Join-Path $root 'fixture-env.json')
+            $code = 0
+            $tail = $null
+            $null = Invoke-VideoScoutDownload -Executable $ytdlp -WorkingDirectory $run -Arguments @('--', $url) `
+                -ExitCode ([ref]$code) -DiscardStandardError -StandardErrorTail ([ref]$tail)
+            $code | Should Be 2
+            $tail.Length | Should Be 4000
+            $tail | Should Match 'BEND$'
+            $tail | Should Not Match 'A'
+            $code = 0
+            { $null = Invoke-VideoScoutDownload -Executable $ytdlp -WorkingDirectory $run -Arguments @('--', $url) `
+                -ExitCode ([ref]$code) -DiscardStandardError } | Should Not Throw
+        }
+        finally { Remove-Item -LiteralPath (Join-Path $root 'fixture-env.json') -ErrorAction SilentlyContinue }
     }
 
     # Blue's PC, 2026-12-02 (BLUE-CHECKLIST.md step 100): inside the probe's background job the child

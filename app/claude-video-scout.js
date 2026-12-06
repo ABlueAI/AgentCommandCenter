@@ -154,6 +154,11 @@ function ytDlpRefusal(result, fallback) {
   if (/confirm you.?re not a bot|nsig|signature extraction|HTTP Error 403/i.test(text)) {
     return new ScoutError('yt-dlp was refused by the video site, which usually means yt-dlp needs updating. Run yt-dlp -U, then retry.');
   }
+  // A video only a signed-in account can watch: yt-dlp's login hint names --cookies, and its X
+  // extractor words two cases itself. Video Scout never signs in or passes cookies.
+  if (/--cookies|requires authentication|not authorized to view/i.test(text)) {
+    return new ScoutError('Video could not be read: it can only be watched when signed in (for example a sensitive X post or a protected account). Video Scout never signs in or passes cookies.');
+  }
   if (/Requested format is not available/i.test(text)) {
     return new ScoutError('Video could not be read: it has no MP4 format at or below 1280 px.');
   }
@@ -188,9 +193,11 @@ function requireSubscription(result) {
 
 // ---- FFmpeg, FFprobe and yt-dlp argument arrays (no shell, ever) ----------------------------
 
+// --use-extractors full-matches yt-dlp's extractor names (yt-dlp 2026.12.06), so each site's main
+// extractor only: 'twitter' reads X video posts (Blue, 2026-12-05: "Add it in 1.1").
 const downloadOptions = [
   '--ignore-config', '--no-plugin-dirs', '--no-cache-dir', '--no-playlist',
-  '--use-extractors', 'youtube,vimeo', '--no-progress', '--no-warnings',
+  '--use-extractors', 'youtube,vimeo,twitter', '--no-progress', '--no-warnings',
 ];
 function metadataArgs(url) {
   return [...downloadOptions, '--simulate', '--print', '%(.{duration,live_status,is_live,is_upcoming})j', '--', url];
