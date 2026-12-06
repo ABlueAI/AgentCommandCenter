@@ -357,11 +357,14 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
 //
 // Beyond "is it a URL", yt-dlp can be steered at internal targets (SSRF-shaped: file://, localhost,
 // link-local 169.254 cloud-metadata) or at huge playlists. So we allow only known video hosts and
-// reject anything private/local. Extend VIDEO_HOSTS (?) to taste; the download size/playlist caps
-// live in feed-gemini.ps1 (--no-playlist / --max-filesize / duration match-filter).
+// reject anything private/local. Extend VIDEO_HOSTS (?) to taste, together with the launch dialog's
+// copy in renderer/video-url-check.js (a test fails if the two differ); the download size/playlist
+// caps live in feed-gemini.ps1 (--no-playlist / --max-filesize / duration match-filter).
 const VIDEO_HOSTS = new Set([                 // (?) hosts the video-scout is allowed to fetch
   'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be',
   'vimeo.com', 'www.vimeo.com', 'player.vimeo.com',
+  // X video posts (Blue, 2026-12-05: "Add it in 1.1"): yt-dlp download + Gemini CLI attach, like Vimeo.
+  'x.com', 'www.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com',
 ]);
 function validateVideoUrl(url) {
   if (typeof url !== 'string' || url.length > 2048) return null;
@@ -2367,7 +2370,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     const url = validateVideoUrl(opts.videoUrl);
     if (!url) {
       if (win && !win.isDestroyed()) win.webContents.send('main-error',
-        'Invalid or disallowed video URL — must be an http(s) link on an allowed video host (YouTube/Vimeo).');
+        'Invalid or disallowed video URL — must be an http(s) link on an allowed video host (YouTube, Vimeo or X).');
       return { ok: false, error: 'invalid video URL' };
     }
     // Pass the URL via `-File` as a discrete argv element: PowerShell binds it to the script's

@@ -638,6 +638,46 @@ process.exitCode = 1;
     const args = record.spawnArgs.at(-1)?.args;
     assert(result?.ok === true && args?.[args.indexOf('-Url') + 1] === opts.videoUrl
       && args?.[args.indexOf('-MediaResolution') + 1] === 'HIGH', 'valid Video Scout inputs reach their discrete arguments');
+    // The launch dialog's host list (renderer/video-url-check.js) and main's VIDEO_HOSTS agree in
+    // both directions: every host the dialog lets through launches here, and a host it refuses
+    // (such as tiktok.com or mobile.x.com) is refused here too.
+    const videoUrlCheck = require('./renderer/video-url-check');
+    const AT = '@'; // a sign-in part, written so repo-sanitizer.test.js doesn't read it as an email address
+    for (const host of videoUrlCheck.VIDEO_HOSTS) {
+      const url = `https://${host}/watch?v=fixture`;
+      const launched = await startPane(goodEvent, { ...opts, videoUrl: url });
+      const hostArgs = record.spawnArgs.at(-1)?.args;
+      assert(videoUrlCheck.checkVideoUrl(url).ok === true && launched?.ok === true
+        && hostArgs?.[hostArgs.indexOf('-Url') + 1] === url, `main launches ${host}, which the dialog accepts`);
+    }
+    // The dialog's other limits give main's verdict too, link by link.
+    for (const url of [
+      'https://www.tiktok.com/@a/video/1', 'https://mobile.x.com/someone/status/1', 'https://t.co/abc',
+      'https://youtube.com.example.com/watch?v=a', 'https://localhost/video', 'https://127.0.0.1/video',
+      'HTTPS://www.youtube.com/watch?v=a', 'ftp://youtube.com/x', 'https://[invalid', 'https://www.youtube.com/watch?v=$a',
+      'https://youtu.be/a`b', 'https://www.youtube.com:8443/watch?v=a', `https://user:pass${AT}vimeo.com/1`, `https://user${AT}youtu.be/a`,
+      'https://www.youtube.com/' + 'x'.repeat(2048), 'https://youtu.be/' + '\u00e9'.repeat(400),
+    ]) {
+      const before = record.ptySpawns;
+      const refused = await startPane(goodEvent, { ...opts, videoUrl: url });
+      assert(videoUrlCheck.checkVideoUrl(url).ok === false && refused?.ok === false
+        && refused.error === 'invalid video URL' && record.ptySpawns === before,
+      `main refuses ${url.slice(0, 60)}, which the dialog refuses first`);
+    }
+    for (const url of ['https://WWW.YouTube.com/watch?v=a', 'http://m.youtube.com/watch?v=a', 'https://youtu.be/' + 'a'.repeat(2000),
+      // Blue, 2026-12-05 ("Add it in 1.1"): X video posts pass validateVideoUrl.
+      'https://x.com/someone/status/1234567890', 'https://www.twitter.com/i/web/status/1234567890']) {
+      const launched = await startPane(goodEvent, { ...opts, videoUrl: url });
+      assert(videoUrlCheck.checkVideoUrl(url).ok === true && launched?.ok === true,
+        `main launches ${url.slice(0, 60)}, which the dialog accepts`);
+    }
+    // An X post takes the download + CLI-attach route, so main refuses a time range on it.
+    {
+      const before = record.ptySpawns;
+      const ranged = await startPane(goodEvent, { ...opts, videoUrl: 'https://x.com/someone/status/1234567890', analysisMode: 'video', startOffset: 0, endOffset: 30 });
+      assert(ranged?.ok === false && /only works for YouTube URLs/.test(ranged.error) && record.ptySpawns === before,
+        'main refuses a time range on an X post (the CLI route cannot apply one)');
+    }
   }
 
   section('POSITIVE CONTROL — a fenced role launches and carries the main-issued denials');
