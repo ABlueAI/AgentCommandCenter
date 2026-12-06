@@ -619,6 +619,11 @@ process.exitCode = 1;
     // and a worktree is found through the repository whose name its folder carries. (A folder under
     // the projects root that holds a .git entry counts as a root itself, so these worktrees live
     // outside it.)
+    // Before any other launch here, so the pane-start cache (30 s) can't answer it.
+    record.worktreeLists = [];
+    const inStore = await startPane(goodEvent, { cli: 'codex', cwd: good.worktree });
+    assert(inStore?.ok === true && record.worktreeLists.length === 1 && record.worktreeLists[0] === REPO,
+      'S73: a launch in a worktree in Mako\'s own folder lists only its own repository\'s worktrees (its parent folder carries the repository\'s key), although "other" sorts first (got ' + JSON.stringify(record.worktreeLists) + ')');
     const other = path.join(PROJECTS, 'zz-other');
     fs.mkdirSync(other);
     realCp.execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: other });

@@ -1989,7 +1989,8 @@ function listOutputSandboxes(root, role) {
 // The scope is chosen in main. Directory membership is re-derived for each launch.
 // `candidate` is the launch folder's canonical path (launcher-authz.js). `git worktree list` runs
 // synchronously, so it is spared where it can't matter: a repository root needs no git call, and the
-// repository whose name the folder carries (new-agent's `<repo>-<task>` sibling) is listed first;
+// repository whose name the folder or its parent carries (an old `<repo>-<task>` sibling, or an S73
+// worktree under `<repo>-<hash>`) is listed first;
 // the other repositories are listed only if that finds nothing, so a hand-made worktree elsewhere
 // still launches.
 // A Reviewer's page-report folder is checked in pty-start (resolvePtyWorkingDirectory, #325), not here.
@@ -2008,8 +2009,13 @@ function listLauncherAuthorizedDirs({ repoRootsOnly = false, sandboxRole = null 
   };
   if (repos.some(isCandidate)) return dirs;
   const fold = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  // An old sibling `<repo>-<task>` carries the repo's name in its own folder name; an S73 worktree
+  // (`<worktrees>/<repoKey>/<id>`, agent-storage.js) carries the repo's key as its parent's name.
+  // Either only orders the git calls; membership is still decided by `git worktree list`.
   const folder = typeof candidate === 'string' ? fold(path.basename(candidate)) : '';
-  const likely = repos.filter((repo) => folder.startsWith(fold(path.basename(repo)) + '-'));
+  const parent = typeof candidate === 'string' ? fold(path.basename(path.dirname(candidate))) : '';
+  const likely = repos.filter((repo) => folder.startsWith(fold(path.basename(repo)) + '-')
+    || parent === fold(agentStorage.repoKey(repo) || ''));
   for (const repo of [...likely, ...repos.filter((r) => !likely.includes(r))]) {
     let trees;
     try { trees = listGitWorktrees(repo).map((entry) => entry.path); }
