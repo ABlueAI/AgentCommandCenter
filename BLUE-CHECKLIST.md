@@ -82,6 +82,11 @@ push" or "one more review run", so those are not listed here.
 - [Step 85](#from-your-open-source-verdicts-2026-11-25), **any day after S68 (PR #300) merges**: start
   the claude-security trial scan (an afternoon, you at the start and the end).
 
+**The brain, first** (D-110):
+
+- [Step 108](#from-your-decisions-of-2026-12-06-pr-439), when S89's PR asks: say whether the
+  brain's topics read right (about 20 minutes).
+
 **Composer v1, once its build rows merge** (docs/PLAN-1.1.md "S51 details"):
 
 - [Step 102](#from-the-composer-v1-sign-off-pr-424), after S79 (the safe phrase) merges: set the
@@ -1898,8 +1903,8 @@ Step 96 comes from PR #310 (numbered 90 there; renumbered because PR #307's step
 
 ## From your decisions of 2026-12-06 (PR #439)
 
-Steps 104, 105 and 107 come from your later decisions of 2026-12-06 (docs/DECISIONS.md, D-105,
-D-112 and D-106). Steps 104 and 107 are real use, not PC checks. Step 105 is a PC check that D-095 allows: it checks a
+Steps 104, 105, 107 and 108 come from your later decisions of 2026-12-06 (docs/DECISIONS.md, D-105,
+D-112, D-106 and D-110). Steps 104 and 107 are real use and step 108 is a sign-off, not PC checks. Step 105 is a PC check that D-095 allows: it checks a
 security guard (condition 1), and no CI test can cover it, because it needs H1's own Windows
 accounts and drive permissions.
 
@@ -1947,6 +1952,16 @@ accounts and drive permissions.
   - *Done when:* this is a standing step and is never ticked. Each week's score is recorded by the
     app itself (S91's test covers that), so no agent asks you to confirm it; a week with no score
     shows as "not scored" in the evening summary.
+- [ ] **108. Say whether the brain's topics read right (S89).** **About 20 minutes**, when S89's PR
+  asks (the brain comes first, D-110; S90 waits for S89, and S89 is done only when you say the
+  topics read right).
+  - S89's PR lists the topics it sorted about 3 months of your notes into, with the counts read,
+    filed and unfiled (no note content in the PR). Open your vault in Obsidian and look through
+    the topics and a few notes under each.
+  - Answer on S89's PR: "topics read right", or which topics to rename, merge or split. A change
+    goes into the same PR, and it asks again.
+  - *Done when:* your comment on S89's PR (from your own login, unedited by anyone else) says the
+    topics read right. An agent ticks this with the date and a link to that comment.
 
 ## From the Composer v1 sign-off (PR #424)
 

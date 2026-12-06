@@ -6,7 +6,7 @@
 // their Needs, the brain rows come right after S48 (the runner takes the first READY row whose Needs
 // are met), the injection rows wait on the OSS scout and keep lane A's order, S60 stays folded into
 // S28 and S28 is never READY (cloud can't read the vault draft it is built from), S86 is one working
-// day after the Brain day, checklist steps 104 and 105 exist once and step 105 carries its proof,
+// day after the Brain day, checklist steps 104, 105, 107 and 108 exist once and step 105 carries its proof,
 // and docs/COMMANDER.md says the tick runs in auto mode with bypass still disabled.
 
 const fs = require('fs');
@@ -87,11 +87,11 @@ const active = sessions.filter((s) => s.status.kind !== 'dropped').length;
 assert(title && Number(title[1]) === sessions.length && Number(title[2]) === active,
   `the title's counts match the table (${title && title[1]}/${title && title[2]} vs ${sessions.length}/${active})`);
 
-// Checklist steps 104 and 105 exist once; 105 carries its proof and the D-095 reason.
+// Checklist steps 104, 105, 107 and 108 exist once; 105 carries its proof and the D-095 reason.
 const checklist = read('BLUE-CHECKLIST.md');
 const steps = checklist.split(/\n(?=\S)/);
 const stepText = (n) => steps.filter((b) => new RegExp(`^- (\\[[ x]\\] )?\\*\\*${n}\\. `).test(b)).map(flat);
-for (const n of [104, 105, 107]) {
+for (const n of [104, 105, 107, 108]) {
   assert(checklist.split('\n').filter((l) => new RegExp(`^- (\\[[ x]\\] )?\\*\\*${n}\\. `).test(l)).length === 1,
     `checklist step ${n} exists once`);
 }
@@ -106,6 +106,10 @@ const s107 = stepText(107)[0] || '';
 assert(s107.includes('S91') && s107.includes('About 10 minutes a week') && s107.includes('Done when:'),
   "step 107 gives Blue the weekly claim scoring S91 assigns him, with its time and how it is checked");
 assert(field('S91', 'session').includes('checklist step 107'), 'S91 points at checklist step 107');
+const s108 = stepText(108)[0] || '';
+assert(s108.includes('S89') && s108.includes('About 20 minutes') && s108.includes('Done when:'),
+  "step 108 gives Blue S89's topic sign-off, with its time and how it is checked");
+assert(field('S89', 'doneWhen').includes('checklist step 108'), "S89's done-when points at checklist step 108");
 
 // docs/COMMANDER.md (D-109): auto mode recorded with its risk; bypass still disabled.
 const cmd = read('docs', 'COMMANDER.md');
