@@ -3,7 +3,31 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-04 by the PR sweeper's status PR of the day (covers main up to 6a6765b:
+Updated 2026-12-05 by the PR sweeper's status PR of the day (covers main up to 97c3018:
+PR #417, the aquarium no longer stays grey on H1 (Blue's step 55 test, 2026-12-03): a pane whose
+status Mako can't see draws as a hollow creature with a "?" and its crew row says why, the tank
+says when Claude status is off, and Needs you, Turn ended and Idle hold until the next event
+instead of fading after 2 minutes (only Working still ages); step 55 now starts with checking the
+toolbar says "Claude status: on", and is still unticked (verified: BLUE-CHECKLIST.md at 97c3018);
+S20 stays `IN PROGRESS`; not a plan row (summary: builder's reading of PR #417's TLDR); verified:
+GitHub's REST API, read 2026-12-06 about 00:45 UTC, shows it merged 2026-12-05 19:13 UTC). PRs
+#402, #414 and #170 still conflict with main in `app/main.js` and carry `needs-blue` (verified:
+`git merge-tree` against main b2837d2 and the PRs' labels, PR sweeper, 2026-12-06 about 00:40 UTC).
+Before that: updated 2026-12-04 by the PR sweeper's second status PR of the day, PR #418 (covers main up to d666650:
+PR #374, the CI test harnesses report every failure (the shell navigation test needs a clean
+Electron exit; the Pester gate fails if no case ran or any case failed, was skipped, pending or
+inconclusive; the feed-gemini child test drains both streams with a bounded wait); PR #330,
+launchers and roles check their inputs and sources (#259, #264): each role pane gets its synced
+definition through `--agents` (and a fenced role its hook through `--settings`), panes start only
+in a repo, a worktree or a Mako sandbox, role files must be exact, and task names are refused, not
+rewritten; step 94, the live Windows pane check #330's TLDR asked for before merging, is still
+unticked on main (verified: BLUE-CHECKLIST.md at d666650);
+neither is a plan row (summaries: builder's reading of each PR's TLDR); verified: GitHub's REST
+API, read 2026-12-05 about 00:50 UTC, shows them merged 2026-12-04 19:36 and 19:38 UTC in that
+order). Since #330 merged, PRs #402 and #414 conflict with main in `app/main.js` IPC code; both
+carry `needs-blue` (verified: `git merge-tree` against main d666650 and the PRs' labels, PR
+sweeper, 2026-12-05 about 00:50 UTC).
+Before that: updated 2026-12-04 by the PR sweeper's status PR of the day, PR #416 (covers main up to 6a6765b:
 PR #407, Video Scout's "Analysis focus / instructions" box is styled like the dialog's other
 inputs in every theme, and its only limit is the enforced 2,000 characters (the `maxlength="4000"`
 is gone); Blue reported on 2026-12-03 that he couldn't see the box; PR #372, four Windows CI audit

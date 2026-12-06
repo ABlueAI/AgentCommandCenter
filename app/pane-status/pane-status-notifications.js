@@ -48,9 +48,9 @@ function createPaneStatusNotifications({ Notification, platform, getWindow, log,
     const { paneId, state, reason } = view;
     if (state === 'unknown') {
       // A heartbeat becoming stale (or a transport/version outage) must never re-arm an alert,
-      // and must not take back a toast Blue has not seen yet: attention and turn-ended age to
-      // stale after the freshness window. Clear only when a pane is new/released or the hooks
-      // have been removed.
+      // and must not take back a toast Blue has not seen yet: a working pane ages to stale after
+      // the freshness window (attention and turn-ended no longer age, but an outage can still turn
+      // them unknown). Clear only when a pane is new/released or the hooks have been removed.
       if (reason === 'no-signal' || reason === 'hook-removed') {
         states.delete(paneId);
         dismiss(paneId);

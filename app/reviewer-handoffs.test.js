@@ -1,0 +1,152 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { execFile, execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { after, test: runTest } = require('node:test');
+const { promisify } = require('node:util');
+const vm = require('node:vm');
+const pageReaderMod = require('./page-reader');
+const { validBranchName } = require('./task-name');
+
+let passed = 0;
+let failed = 0;
+function test(name, run) {
+  runTest(name, async (context) => {
+    try {
+      await run(context);
+      passed++;
+    } catch (error) {
+      failed++;
+      throw error;
+    }
+  });
+}
+after(() => process.stdout.write(`reviewer-handoffs: ${passed} passed, ${failed} failed\n`));
+
+const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+const exec = promisify(execFile);
+
+function loadHandler(registrar, channel, dependencies) {
+  const start = main.indexOf(`${registrar}('${channel}', async`);
+  assert.notEqual(start, -1, `${channel} is registered in main`);
+  const end = main.indexOf('\n});', start);
+  assert.notEqual(end, -1, `${channel} registration has an end`);
+  let handler;
+  const capture = (name, fn) => { handler = fn; };
+  const registration = registrar === 'ipcMain.handle' ? { ipcMain: { handle: capture } } : { [registrar]: capture };
+  vm.runInNewContext(main.slice(start, end + 4), { fs, path, ...registration, ...dependencies });
+  return handler;
+}
+
+test('review diff names untracked additions before claiming the checkout is empty or complete', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-handoff-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', dir, ...args], { stdio: 'pipe' });
+  git('init', '-b', 'main');
+  fs.writeFileSync(path.join(dir, '.gitignore'), 'ignored.txt\n');
+  fs.writeFileSync(path.join(dir, 'tracked.txt'), 'original\n');
+  git('add', '.gitignore', 'tracked.txt');
+  git('-c', 'user.name=Review Test', '-c', 'user.email=review@example.invalid',
+    '-c', 'commit.gpgsign=false', 'commit', '-m', 'Fixture');
+
+  let failListing = false;
+  const refusals = [];
+  const handler = loadHandler('ipcMain.handle', 'review-diff', {
+    launcherGate: { assess: () => ({ ok: true }) },
+    isLaunchRequest: (req, fields) => Object.keys(req).every((key) => fields.includes(key)),
+    validBranchName,
+    launcherAuthorizer: { authorize: () => ({ ok: true, dir }) },
+    runHelper: async (name, args, options) => {
+      if (failListing && args.includes('ls-files')) throw Object.assign(new Error('Git listing failed'), { code: 2 });
+      return (await exec(name, args, options)).stdout;
+    },
+    refuseLaunch: (launcher, reason, detail) => { refusals.push([launcher, reason, detail]); return { ok: false, error: reason }; },
+    helperError: (error) => String(error.code),
+  });
+  const review = (req) => handler({}, req);
+
+  const artifact = path.join(dir, '.agent-review.diff');
+  fs.writeFileSync(artifact, 'previous review');
+  fs.writeFileSync(path.join(dir, 'ignored.txt'), 'ignored');
+  assert.equal((await review({ worktree: dir })).empty, true, 'ignored files and the previous output are excluded');
+
+  const addition = path.join(dir, 'new file.txt');
+  fs.writeFileSync(addition, 'new content');
+  const untrackedOnly = await review({ worktree: dir });
+  assert.equal(untrackedOnly.ok, false, 'untracked-only changes require a visible refusal');
+  assert.match(untrackedOnly.error, /untracked.*new file[.]txt/i);
+  assert.equal(fs.readFileSync(artifact, 'utf8'), 'previous review');
+
+  fs.writeFileSync(path.join(dir, 'tracked.txt'), 'updated\n');
+  const mixed = await review({ worktree: dir });
+  assert.equal(mixed.ok, false, 'a tracked diff must not conceal untracked additions');
+  assert.match(mixed.error, /new file[.]txt/);
+  assert.equal(fs.readFileSync(artifact, 'utf8'), 'previous review');
+
+  git('add', 'new file.txt');
+  failListing = true;
+  const listingFailure = await review({ worktree: dir });
+  assert.equal(listingFailure.ok, false);
+  assert.equal(listingFailure.error, 'git-untracked-check-failed');
+  assert.deepEqual(refusals, [['Reviewer diff', 'git-untracked-check-failed', '2']], 'the listing failure is logged with its code');
+  assert.equal(fs.readFileSync(artifact, 'utf8'), 'previous review');
+
+  failListing = false;
+  const staged = await review({ worktree: dir });
+  assert.equal(staged.ok, true);
+  assert.equal(staged.files, 2);
+  assert.match(fs.readFileSync(artifact, 'utf8'), /new content/);
+
+  // The message gives the total, names at most five files and cuts each name at 120 characters.
+  const long = 'L'.repeat(130) + '.txt';
+  for (const name of ['a1.txt', 'a2.txt', 'a3.txt', 'a4.txt', 'a5.txt', long]) fs.writeFileSync(path.join(dir, name), 'x');
+  const many = await review({ worktree: dir });
+  assert.equal(many.ok, false);
+  assert.match(many.error, /^Untracked files outside the review diff \(6\): /);
+  assert.equal((many.error.match(/"[^"]*"/g) || []).length, 5, 'at most five names');
+  // Git lists names in byte order, so the upper-case long name is among the five shown.
+  assert.ok(many.error.includes(JSON.stringify('L'.repeat(120) + '…')), 'a long name is cut at 120 characters');
+  assert.doesNotMatch(many.error, new RegExp('L{121}'), 'no name longer than 120 characters appears');
+});
+
+test('page report handoff distinguishes absent files from permission and I/O errors', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'page-report-handoff-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let failure;
+  const refusals = [];
+  const sendReport = loadHandler('ipcMain.handle', 'page-report-to-reviewer', {
+    pageReaderGate: { assess: () => ({ ok: true }) },
+    helperError: (error) => String(error.code),
+    reportIpcRefusal: (channel, reason) => refusals.push(`${channel} refused: ${reason}`),
+    lastPageReaderDir: dir,
+    pageReaderMod,
+    fs: {
+      ...fs,
+      readFileSync(...args) {
+        if (failure) throw Object.assign(new Error('Internal filesystem detail'), { code: failure });
+        return fs.readFileSync(...args);
+      },
+    },
+    createOutputSandbox: () => assert.fail('failed reads must never prepare a reviewer folder'),
+  });
+
+  const missing = await sendReport({});
+  assert.equal(missing.ok, false);
+  assert.equal(missing.error, 'page-report-missing');
+  assert.equal(refusals.length, 0, 'an absent report is not logged as a refusal');
+  assert.match(missing.hint, /not written/);
+
+  fs.writeFileSync(path.join(dir, pageReaderMod.REPORT_FILE), 'Report body');
+  for (failure of ['EACCES', 'EIO']) {
+    const unreadable = await sendReport({});
+    assert.equal(unreadable.ok, false);
+    assert.equal(unreadable.error, 'page-report-read-failed');
+    assert.match(unreadable.hint, /could not read/i);
+    assert.match(unreadable.hint, new RegExp(`\\(${failure}\\)`), 'the hint names the error code');
+    assert.equal(refusals.at(-1), `page-report-to-reviewer read refused: ${failure}`, 'the read failure is logged with its code');
+    assert.doesNotMatch(JSON.stringify(unreadable), /Internal filesystem detail|not written/i);
+  }
+});

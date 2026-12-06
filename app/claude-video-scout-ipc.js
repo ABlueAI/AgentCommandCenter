@@ -68,7 +68,7 @@ function createClaudeVideoScoutIpc({
     const url = validateVideoUrl(req.url);
     const parsed = url ? new URL(url) : null;
     if (!parsed || parsed.username || parsed.password || parsed.port) {
-      return { ok: false, error: 'Video could not be read: use a YouTube or Vimeo video link.' };
+      return { ok: false, error: 'Video could not be read: use a YouTube, Vimeo or X video link.' };
     }
     const focus = normalizeAnalysisFocus(req.focus);
     if (!focus.ok) return { ok: false, error: analysisFocusRejectionMessage(focus.reason) };
