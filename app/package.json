@@ -26,6 +26,7 @@
   "dependencies": {
     "@huggingface/transformers": "3.8.1",
     "@lydell/node-pty": "^1.2.0-beta.12",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@playwright/mcp": "0.0.86",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-unicode11": "^0.9.0",
@@ -34,6 +35,7 @@
     "@xterm/xterm": "^6.0.0",
     "dockview": "7.0.4",
     "ipaddr.js": "2.5.0",
-    "kokoro-js": "^1.2.1"
+    "kokoro-js": "^1.2.1",
+    "zod": "4.6.7"
   }
 }
