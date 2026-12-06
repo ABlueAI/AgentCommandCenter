@@ -360,11 +360,14 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
 //
 // Beyond "is it a URL", yt-dlp can be steered at internal targets (SSRF-shaped: file://, localhost,
 // link-local 169.254 cloud-metadata) or at huge playlists. So we allow only known video hosts and
-// reject anything private/local. Extend VIDEO_HOSTS (?) to taste; the download size/playlist caps
-// live in feed-gemini.ps1 (--no-playlist / --max-filesize / duration match-filter).
+// reject anything private/local. Extend VIDEO_HOSTS (?) to taste, together with the launch dialog's
+// copy in renderer/video-url-check.js (a test fails if the two differ); the download size/playlist
+// caps live in feed-gemini.ps1 (--no-playlist / --max-filesize / duration match-filter).
 const VIDEO_HOSTS = new Set([                 // (?) hosts the video-scout is allowed to fetch
   'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be',
   'vimeo.com', 'www.vimeo.com', 'player.vimeo.com',
+  // X video posts (Blue, 2026-12-05: "Add it in 1.1"): yt-dlp download + Gemini CLI attach, like Vimeo.
+  'x.com', 'www.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com',
 ]);
 function validateVideoUrl(url) {
   if (typeof url !== 'string' || url.length > 2048) return null;
@@ -882,7 +885,14 @@ app.whenReady().then(() => {
       tlog('[pane-status] dev instance: Claude Code hooks are left to the stable copy; panes show no status.');
       return;
     }
-    if (res && res.setupState && res.setupState !== 'ready' && res.setupState !== 'disabled') {
+    if (res && res.setupState === 'disabled') {
+      // Status off is the out-of-the-box state, so it is a notice, not an error, but it is never
+      // silent: without it a grey tank and "unknown" badges look like a fault (Blue's step 55 on H1).
+      // A fixed line: reconcile's detail (such as descriptor-missing) would read as an error here.
+      tlog(`[pane-status] Claude status is off: panes and the aquarium show "Status off". Turn it on with Set up beside "Claude status: off" in the control room's Terminals toolbar, then open fresh panes.`);
+      return;
+    }
+    if (res && res.setupState && res.setupState !== 'ready') {
       // A non-ready installed state is a VISIBLE outcome, not a silent one. The detail is a bounded
       // constant: no path, no environment value, no command output, no token.
       const msg = `[pane-status] setup state: ${res.setupState}${res.detail ? ` (${res.detail})` : ''} — panes show "unknown".`;
@@ -1626,7 +1636,12 @@ ipcMain.handle('page-report-to-reviewer', async (e) => {
       text = fs.readFileSync(fd, 'utf8');
     } finally { fs.closeSync(fd); }
   } catch (err) {
-    return { ok: false, error: 'page-report-missing', hint: 'The Page Reader has not written report.md yet.' };
+    if (err.code === 'ENOENT') {
+      return { ok: false, error: 'page-report-missing', hint: 'The Page Reader has not written report.md yet.' };
+    }
+    const reason = helperError(err);
+    reportIpcRefusal('page-report-to-reviewer read', reason);
+    return { ok: false, error: 'page-report-read-failed', hint: `Could not read the Page Reader report (${reason}).` };
   }
   const sandbox = await createOutputSandbox('page-report');
   if (!sandbox || !sandbox.ok) return { ok: false, error: 'page-report-sandbox-failed' };
@@ -1690,6 +1705,22 @@ ipcMain.handle('review-diff', async (e, req) => {
   }
   const dir = launcherAuthorizer.authorize(req.worktree);
   if (!dir.ok) return refuse(dir.reason);
+  // A review diff covers tracked files only, so untracked additions would be left out silently:
+  // refuse and name them (up to five) so the operator can stage them and retry.
+  const fileName = '.agent-review.diff';
+  let untracked;
+  try {
+    const listing = await runHelper('git', ['-C', dir.dir, 'ls-files', '--others', '--exclude-standard', '-z'],
+      { maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+    untracked = listing.split('\0').filter((name) => name && name !== fileName);
+  } catch (error) {
+    return refuse('git-untracked-check-failed', helperError(error));
+  }
+  if (untracked.length) {
+    const names = untracked.slice(0, 5).map((name) =>
+      JSON.stringify(name.length > 120 ? name.slice(0, 120) + '…' : name)).join(', ');
+    return { ok: false, error: `Untracked files outside the review diff (${untracked.length}): ${names}. Stage them to include them, then retry.` };
+  }
   let diff;
   try {
     diff = await runHelper('git', ['-C', dir.dir, 'diff', '--end-of-options', `refs/heads/${base}`, '--'],
@@ -1697,7 +1728,6 @@ ipcMain.handle('review-diff', async (e, req) => {
   } catch (error) {
     return refuse('git-diff-failed', helperError(error));
   }
-  const fileName = '.agent-review.diff';
   const file = path.join(dir.dir, fileName);
   if (!diff.trim()) return { ok: true, empty: true, fileName };
   try { fs.writeFileSync(file, diff, 'utf8'); }
@@ -2396,7 +2426,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     const url = validateVideoUrl(opts.videoUrl);
     if (!url) {
       if (win && !win.isDestroyed()) win.webContents.send('main-error',
-        'Invalid or disallowed video URL — must be an http(s) link on an allowed video host (YouTube/Vimeo).');
+        'Invalid or disallowed video URL — must be an http(s) link on an allowed video host (YouTube, Vimeo or X).');
       return { ok: false, error: 'invalid video URL' };
     }
     // Pass the URL via `-File` as a discrete argv element: PowerShell binds it to the script's
