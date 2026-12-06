@@ -11,8 +11,9 @@ session. Certainty labels are AGENTS.md's: **verified** (with its source), **bui
 
 S48 (PR #411, open) writes one Markdown note per finished task into Blue's private Obsidian vault,
 syncs it through his private `mako-vault` Git repository and tidies it nightly on H1. Search is by
-keyword only. Blue's direction of 2026-12-06 (relayed by the session that started this one; the
-separate decisions PR records it in docs/DECISIONS.md):
+keyword only. Blue's direction of 2026-12-06 (not verified on `main`: the hand-off of the session
+that started this one, not Blue's quoted words; PR #439, open, records it as D-110, "the brain is
+the first priority, over everything", with its 1.1 rows S89 and S90):
 
 - **basic-memory** as the main adoption: Markdown in his vault plus an MCP server. It is AGPL-3.0,
   so it runs as a separate process and Mako stays MIT.
@@ -39,7 +40,7 @@ it is recorded, not this one).
    OpenAI-compatible embedding server (llama.cpp's `llama-server --embeddings`) bound to loopback;
    S48's nightly tidy as the validator for the fact fields.
 4. **Outside evidence:** recall@10 on 30 to 50 real queries from Blue's vault, default model against
-   fallback; a test that no `BAAI/*` model file appears in the model cache; a test that the tidy
+   the alternative candidate; a test that no `BAAI/*` model file appears in the model cache; a test that the tidy
    refuses a fact note with `invalid_at` before `valid_at`.
 
 Same scope as Blue's direction; nothing here grows it.
@@ -172,8 +173,10 @@ memory* is unlimited and "held outside your immediate context", reached by an ex
 **In Mako** (builder's reading; proposed for Sxx-new-M3):
 - **Core:** a `core/` folder of a few notes (who Blue is, the current goals, the rules that matter
   most), marked `locked: true`, loaded into every Composer and builder session through the vault's
-  CLAUDE.md, with a hard cap (proposed: 8 KB in total) that the nightly tidy enforces. Changing core
-  is a hand edit by Blue or a PR-reviewed change, never an agent's write.
+  CLAUDE.md, with a hard cap (proposed: 8 KB in total). The nightly tidy refuses and reports to
+  Blue a core over the cap or a core note that is missing or unreadable; it never trims, drops or
+  skips one, so what every session loads never changes silently. Changing core is a hand edit by
+  Blue or a PR-reviewed change, never an agent's write.
 - **Archive:** everything else in the vault, reached through basic-memory's search.
 - **Recall:** S48's per-task notes and S78's receipts, already in the vault.
 
@@ -234,18 +237,31 @@ Granite small R2 and EmbeddingGemma for CPU use (verified: fastembed's model lis
 
 ## Proposed 1.1 rows (for the decisions PR; this PR adds no plan rows)
 
+Placement: 1.1, as D-110 in PR #439 puts the brain first (not verified on `main` until #439
+merges). These three rows are a split of #439's S90 ("the memory engine"); S89, the brain-structure
+pass, is #439's own.
+
 - **Sxx-new-M1, basic-memory as the vault's MCP server.** Sensitive (a new process; it writes to
   Blue's vault). Pin-and-scan basic-memory v1.1.0 (SkillSpector `--no-llm`, China-origin search,
   the lock file's packages); run it unmodified as a separate process; config pins the embedding
-  provider and model before the first start, and a test fails if any `BAAI/*` model appears in its
-  cache; first run on a copy of the vault, then one reviewed "add permalinks" commit; read-only tool
+  provider, model and dimensions before the first start. basic-memory ignores unknown config keys
+  silently (verified: `config_models.py` line 932, `extra="ignore"`), so a misspelt key would leave
+  the BAAI default in place: a pre-start check reads basic-memory's effective config and refuses to
+  start unless provider, model and dimensions equal the pinned values, and a test fails if the model
+  cache folder (set explicitly; fastembed's `cache_dir`, `fastembed_provider.py` line 62) is missing,
+  lacks the pinned model, or holds any `BAAI/*` model; first run on a copy of the vault, then one reviewed "add permalinks" commit; read-only tool
   list for every agent except the S48 note writer; `core/` notes locked. Done when the Composer and
   a builder pane find a planted note by keyword and by meaning, and no BAAI file exists. 1.5 days.
   Needs S48 merged.
 - **Sxx-new-M2, local embeddings on the RTX 5080.** Sensitive (a network listener, loopback only).
   llama.cpp `llama-server --embeddings` with IBM's Granite R2 GGUF (pinned by SHA-256), started at
-  sign-in, bound to `127.0.0.1`; CPU fallback through fastembed's Granite small R2 when the GPU
-  server is down, shown in "What Mako knows", never silent. A recall test of 30 to 50 queries from
+  sign-in, bound to `127.0.0.1`. When the GPU is unavailable, the same Granite R2 GGUF runs on
+  the CPU through `llama-server` (same model, same vectors, no re-index; a different model would
+  not match the index). When no embedding server answers, search falls to keyword only, shown in
+  "What Mako knows", never silent: basic-memory has a keyword-only fallback
+  (`services/search_service.py` line 752) and a transient-error type for an unreachable embedding
+  provider (`repository/semantic_errors.py`), but whether a search result tells the caller is not
+  verified, so the row's done-when includes stopping the server and showing the notice. A recall test of 30 to 50 queries from
   Blue's vault (kept in the private vault, never this repo) compares Granite R2 with
   EmbeddingGemma-300m; the better recall@10 wins. 1 day. Needs Sxx-new-M1.
 - **Sxx-new-M3, dated facts and the core.** The fact-note schema above in docs/VAULT-MEMORY.md; S48's
@@ -264,7 +280,7 @@ Total: about 4 build days (builder's reading).
   databases. 🤖 builder's default (D-090).
 - **Letta: PATTERN-MINE** the core, archive and recall split. 🤖 builder's default (D-090).
 - **IBM granite-embedding-english-r2: ADOPT** as the default model, **EmbeddingGemma-300m:
-  PROTOTYPE** as the fallback in Sxx-new-M2's recall test. 🤖 builder's default (D-090).
+  PROTOTYPE** as the alternative candidate in Sxx-new-M2's recall test. 🤖 builder's default (D-090).
 - **Nomic, Snowflake Arctic v2, Harrier: not used** (China-origin lineage or unclear). 🤖 builder's
   default (D-090); Blue can overrule on Nomic, whose only China link is in data filtering.
 - **txtai: fallback** if basic-memory fails Sxx-new-M1. **server-memory, Khoj, Smart Connections,
@@ -273,6 +289,7 @@ Total: about 4 build days (builder's reading).
 ## Still to verify (before Sxx-new-M1 installs anything)
 
 - Basic Machines' country (a US state business registry, or ask the maker).
+- What a search returns when the embedding server is down (Sxx-new-M2 stops it and looks).
 - Each "not verified" model claim on its Hugging Face card, once huggingface.co is reachable: the
   base model and teachers of Granite R2 and EmbeddingGemma, and the current Gemma Terms of Use text.
 - That the AGPL's network clause does not apply to an unmodified copy used only by Blue (builder's
