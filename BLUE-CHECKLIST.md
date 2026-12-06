@@ -1764,10 +1764,13 @@ open PRs (#253 and #254).
     only "outside window", tell an agent.
   - *Verify the one guard left to the prompt (2 minutes):* in a Claude Code session in
     `D:\Mako\command`, run `/permissions` and try adding a rule that allows RemoteTrigger only for
-    running a routine. If Claude Code accepts such a rule, tell an agent, which will narrow the
+    getting and running a routine (each tick needs both). If Claude Code accepts such a rule, tell an agent, which will narrow the
     permission file to it. If not, nothing technical stops the commander from changing a routine;
     only its prompt does (docs/COMMANDER.md "What is verified and what isn't"). Going on with this
     step means you accept that.
+  - If the log ever says "runner routine not found" or "digest routine not found", the tick started
+    nothing: a routine's trigger ID changed or RemoteTrigger's get was refused (docs/COMMANDER.md
+    "Routines by trigger ID"). Tell an agent.
   - *Done when:* the commander has run on H1 for one full day, a runner fire it started shows in
     claude.ai/code, and the evening digest reached your phone; tell any agent "step 80
     done" and it ticks this with the date.
