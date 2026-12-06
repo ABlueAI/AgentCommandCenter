@@ -567,6 +567,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   - *Done when:* you tell any agent "step 15 passed", or what failed. The agent ticks this with the
     date. A failure gets a fix PR, or a revert of the Electron bump, before other work, and the
     agent sets S02 back to IN PROGRESS in docs/PLAN-1.1.md until it is fixed.
+  - *Covered in CI by S74 (PR #423): `window-and-dictation` runs Dictate's capture path on Chromium's fake microphone. Not covered: a real microphone, read-aloud's voice, pitch and 2.0× speed (S74 (b)). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 - [x] **16. Re-link Codex's GitHub to `ABlueAgent`.** *Done early, on 2026-10-20, before S04's prompt
   (your word, relayed to the PR #48 session; docs/DECISIONS.md, 2026-10-20). Verified 2026-10-20 on
   GitHub rather than by the screenshot this step first asked for: Codex reviewed `ABlueAgent`'s PR #48
@@ -863,6 +864,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   - *Done when:* you tell an agent which links opened and whether Starboard Platform is your
     Hexona login or you added another link (never paste a login or password); it ticks this with the date. A link that fails: say which and what
     happened, and Mako's Logs line (it names a reason, never the URL).
+  - *Covered in CI by S74 (PR #423): `quick-links-bundle` adds the Mako bundle, saves it, checks the seven links show and hold after a restart, and that each click hands its own target to the operating system (recorded, not opened). Not covered: the apps those links open, and whether Starboard Platform is your Hexona login (knowledge, not a test). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 - **30. ~~Codex trial build (S26).~~ Superseded.** *Struck 2026-11-26: the trial ran as PR #140
   (merged 2026-11-04), you made it S26's result on 2026-11-16 (docs/DECISIONS.md, 2026-11-16,
@@ -1107,6 +1109,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
     `ABlueAgent <344505663+ABlueAgent@users.noreply.github.com>`. Don't push it.
   - *Done when:* you tell an agent what you saw (or what differed). It ticks this with the date, and
     the status PR marks S07 done.
+  - *Covered in CI by S74 (PR #423): `stable-and-dev-side-by-side` runs both copies at once, checks their titles and separate settings folders, and that a setting changed in the dev copy doesn't reach the stable one. Not covered: the token and `gh` login checks (credentials). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 - **40. ~~S10 on your PC: one-click authority.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again. A security-guard check, which the PC-check rule would keep if it were new; cut on Blue's explicit word of 2026-12-01, not under the rule.* About **5 minutes**, after you merge the S10 PR,
   #125. Details in docs/AUTHORITY-LEVELS.md.
   - Pull `main` and restart Mako fully. The terminal toolbar shows **Authority** set to "Medium ·
@@ -1139,6 +1142,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
        no). High now sends the same tool lists as Medium, so every git command asks. Delete
        `s31-check.txt`.
     5. Tell an agent what each step did.
+  - *Covered in CI by S74 (PR #423): `claude-panes-stub` checks the flags each level passes to a Claude pane (Minimum `plan` with the edit tools denied, Medium `acceptEdits`, High `auto`, each with its allowed tools), that Maximum opens `https://claude.ai/code` (recorded, not opened) and starts no pane, and that the level holds after a restart. Not covered: whether Claude Code honours them (Claude sign-in, S74 (b)). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 - **41. ~~S11 on your PC: usage panel.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again. The set-up bullets below stay for reference: Mako's usage panel points at this step for the `statusLine` line, which is a set-up step, not a check: if you haven't set it up yet, that part is still yours, whenever you want the usage panel.* About **10 minutes**, after you merge the S11 PR, #126.
   Details in docs/USAGE-PANEL.md.
   - Pull `main` in your usual (stable) copy, not the dev copy, and restart Mako fully. The top bar
@@ -1161,6 +1165,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   - Click **Pause runner**: claude.ai/code/routines opens in your browser.
   - *Done when:* you tell an agent what you saw (or what differed). It ticks this with the date, and
     the status PR marks S11 done.
+  - *Covered in CI by S74 (PR #423): `usage-warning` writes a usage file at 95% and checks the warning style, "⚠ 90%+ used: pause the runner" and that Pause runner opens the routines page (recorded, not opened). Not covered: matching `/usage` on your account; the `statusLine` set-up is a set-up step. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 - **39. ~~S08 on your PC: session memory.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **3 minutes**, after you merge the S08 PR, #124.
   - Pull `main` and restart Mako fully. Open a builder pane, wait for Claude to start, send one short
@@ -1173,6 +1178,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   - In a PowerShell window in that worktree, run `claude --resume <the record's sessionId>`: the
     conversation from that pane opens. Exit it.
   - *Done when:* you tell an agent what you saw (or what differed). It ticks this with the date.
+  - *Covered in CI by S74 (PR #423): `claude-panes-stub` opens and closes Claude panes with a stub `claude` and checks that `session-memory.json` records each one open and then closed, in its worktree. Not covered: `claude --resume` on a real transcript (Claude sign-in, S74 (b)). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 - [x] **43. S15: research capture, your verdict and a page-reader check.** About **15 minutes**.
   *Done 2026-11-03 on Blue's word: his verdict comment on PR #130 (posted as `ABlueAI`, unedited)
@@ -1224,6 +1230,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
     From the `app` folder, run `npm test`.
   - *Done when:* the page-reader test and the final suite, `renderer/admission-view.test.js`, both
     pass and `npm test` exits successfully. Tell an agent the result so it can tick this with the date.
+  - *Covered in CI by S74 (PR #423): the app job's step "Install the agent roles as on Blue's PC (sync-roles.ps1)" deploys the roles and fence hook into the runner's profile before `npm test`, so every PR's `npm test` runs with the page-reader agent installed. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 - **76. ~~Issue #162 on your PC: the Page Reader refuses local addresses.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again. A security-guard check, which the PC-check rule would keep if it were new; cut on Blue's explicit word of 2026-12-01, not under the rule.* About **3 minutes**,
   after you merge PR #250 (it adds the `ipaddr.js` package).
@@ -1236,6 +1243,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
     "The Page Reader reads public web pages only, never this PC or your local network." Then enter a
     www.reddit.com thread URL: the page-reader pane should start as before.
   - *Done when:* you tell an agent both results. It ticks this with the date.
+  - *Covered in CI by S74 (PR #423): `page-reader-refuses-localhost` deploys the roles with `sync-roles.ps1` into a temporary profile, opens New Agent > Page with `https://localhost/`, and checks the refusal ("reads public web pages only, never this PC or your local network") and that no pane opens. Not covered: starting a Reddit thread (network and a browser install). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 - **44. ~~S09 on your PC: Resume or Start fresh.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **5 minutes**, after you merge the S09
   PR, #131 (and S08's step 39, which it builds on).
@@ -1250,6 +1258,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
     more. Click **Not now**: the offer goes away and doesn't come back on the next start.
   - *Done when:* you tell an agent what you saw (or what differed), in particular whether the
     resumed builder kept its role. It ticks this with the date, and the status PR marks S09 done.
+  - *Covered in CI by S74 (PR #423): `idle-sessions-and-resume-offer` checks that Not now holds after a restart, and `claude-panes-stub` (a stub `claude` that records its arguments) checks that two panes open when Mako closes are offered, that Resume reopens one with `claude --resume <its ID>` in the same folder and that Start fresh opens the other with a new session ID. Not covered: the real conversation coming back (Claude sign-in, S74 (b)). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 - **45. ~~S21 on your PC: the B2 shark icon on the taskbar.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **3 minutes**, after you merge
   the S21 PR (B2 shark, the PR that replaces #127).
@@ -1260,6 +1269,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
     Icon... > Browse..., pick `app\assets\mako.ico` in your Mako checkout, then OK twice.
   - *Done when:* you tell an agent you can read the M on the taskbar (or what you saw). It ticks
     this with the date, and the status PR marks S21 done.
+  - *Covered in CI by S74 (PR #423): `app/e2e-cut-checks.test.js` pins `app/assets/mako.ico`'s SHA-256, and `app/mako-branding.test.js` the window's icon option and the ICO's sizes. Not covered: the taskbar's rendering and Windows' icon cache. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 ## From the Mako 1.1 decision sheet (2026-11-16)
 
@@ -1564,6 +1574,7 @@ Step 89 comes from PR #327.
   - **New Agent > 🌐 Web Scout**, **Create & Launch**: the pane should start.
   - *Done when:* both checks behave as above, and you tell any agent "step 89 done"; it ticks this
     with the date.
+  - *Covered in CI by S74 (PR #423): `page-reader-refuses-localhost` feeds the fence hook as `sync-roles.ps1` deploys it (into a temporary profile) a page navigation to `https://localhost/`, `https://127.0.0.1/` and `https://[::1]/`, checks each is refused with "Blocked by Mako page fence" (`[fence-page-denied]`), and that `https://example.com/` passes, on every PR, so the Windows half the relay of "89 ok" left unclear is checked by CI. Already ticked; this adds the check, it asks nothing.*
 
 Step 90 comes from PR #307.
 
@@ -1623,6 +1634,7 @@ Step 81 comes from PR #283.
      greyed-out switches, **Quiet hours** and **Pause all**, which S18 and S19 turn on.
   - *Done when:* you tell any agent "S66 PC check: OK" or what looked wrong; the agent ticks this
     with the date and your words, and anything wrong becomes a fix PR.
+  - *Covered in CI by S74 (PR #423): `three-tab-shell` clicks the three tabs, opens Ctrl K, types "logs" and lands on Logs with Enter, closes it with Esc, switches repo from an emblem, and ticks "Use the old layout", which applies at once and holds after a restart. Not covered: Ctrl Space dictation on a real microphone, and whether it feels cramped. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 ## From S46 (session hygiene)
 
@@ -1640,6 +1652,7 @@ Step 83 comes from PR #286.
     and restart: the row shows it.
   - *Done when:* the list shows and the done-when survives a restart; tell any agent "step 83 done"
     (or what went wrong) and it ticks this with the date.
+  - *Covered in CI by S74 (PR #423): `idle-sessions-and-resume-offer` seeds two Claude sessions idle 4 days, checks their rows on the Terminals tab, saves a done-when and checks it held after a restart. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 ## Every day, once the runner is on
 
@@ -1788,6 +1801,7 @@ Step 97 comes from PR #335. Step numbers 92 and 94 to 96 belong to open PRs.
     you used Dictate (for example a microphone refusal).
   - *Done when:* you've told any agent what you saw (window, Dictate and Logs as above, or what
     differed); it ticks this with the date and how it checked.
+  - *Covered in CI by S74 (PR #423): `window-and-dictation` checks the main window's webPreferences (sandbox on, webview off, context isolation on, Node off) and that Dictate opens Chromium's fake microphone and records, with no unexpected `[main error]` line. Not covered: the real microphone and speakers (S74 (b)). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 ## From your open-source verdicts (2026-11-25)
 
