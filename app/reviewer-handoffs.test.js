@@ -9,6 +9,7 @@ const { after, test: runTest } = require('node:test');
 const { promisify } = require('node:util');
 const vm = require('node:vm');
 const pageReaderMod = require('./page-reader');
+const { validBranchName } = require('./task-name');
 
 let passed = 0;
 let failed = 0;
@@ -53,15 +54,19 @@ test('review diff names untracked additions before claiming the checkout is empt
 
   let failListing = false;
   const refusals = [];
-  const review = loadHandler('handleTrustedIpc', 'review-diff', {
+  const handler = loadHandler('ipcMain.handle', 'review-diff', {
+    launcherGate: { assess: () => ({ ok: true }) },
+    isLaunchRequest: (req, fields) => Object.keys(req).every((key) => fields.includes(key)),
+    validBranchName,
     launcherAuthorizer: { authorize: () => ({ ok: true, dir }) },
     runHelper: async (name, args, options) => {
       if (failListing && args.includes('ls-files')) throw Object.assign(new Error('Git listing failed'), { code: 2 });
       return (await exec(name, args, options)).stdout;
     },
-    reportIpcRefusal: (...args) => refusals.push(args),
+    refuseLaunch: (launcher, reason, detail) => { refusals.push([launcher, reason, detail]); return { ok: false, error: reason }; },
     helperError: (error) => String(error.code),
   });
+  const review = (req) => handler({}, req);
 
   const artifact = path.join(dir, '.agent-review.diff');
   fs.writeFileSync(artifact, 'previous review');
@@ -86,7 +91,7 @@ test('review diff names untracked additions before claiming the checkout is empt
   const listingFailure = await review({ worktree: dir });
   assert.equal(listingFailure.ok, false);
   assert.equal(listingFailure.error, 'git-untracked-check-failed');
-  assert.equal(refusals.length, 1);
+  assert.deepEqual(refusals, [['Reviewer diff', 'git-untracked-check-failed', '2']], 'the listing failure is logged with its code');
   assert.equal(fs.readFileSync(artifact, 'utf8'), 'previous review');
 
   failListing = false;
@@ -94,6 +99,17 @@ test('review diff names untracked additions before claiming the checkout is empt
   assert.equal(staged.ok, true);
   assert.equal(staged.files, 2);
   assert.match(fs.readFileSync(artifact, 'utf8'), /new content/);
+
+  // The message gives the total, names at most five files and cuts each name at 120 characters.
+  const long = 'L'.repeat(130) + '.txt';
+  for (const name of ['a1.txt', 'a2.txt', 'a3.txt', 'a4.txt', 'a5.txt', long]) fs.writeFileSync(path.join(dir, name), 'x');
+  const many = await review({ worktree: dir });
+  assert.equal(many.ok, false);
+  assert.match(many.error, /^Untracked files outside the review diff \(6\): /);
+  assert.equal((many.error.match(/"[^"]*"/g) || []).length, 5, 'at most five names');
+  // Git lists names in byte order, so the upper-case long name is among the five shown.
+  assert.ok(many.error.includes(JSON.stringify('L'.repeat(120) + '…')), 'a long name is cut at 120 characters');
+  assert.doesNotMatch(many.error, new RegExp('L{121}'), 'no name longer than 120 characters appears');
 });
 
 test('page report handoff distinguishes absent files from permission and I/O errors', async (t) => {
