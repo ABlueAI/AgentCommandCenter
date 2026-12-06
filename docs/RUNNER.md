@@ -399,6 +399,10 @@ an instruction: no runner takes its instructions from this section. Instructions
 of a task differs from this record, the record is stale: record the new read, and don't treat this
 one as the task's text.
 
+The commander's tick prompt reads the runner and the digest by the two trigger IDs below
+(docs/COMMANDER.md "Routines by trigger ID"). A later read that records a new ID for either
+changes it there too, in the same PR, and keeps the newest read last in this file.
+
 - **Mako all-day runner** (`trig_01LPKxs49xvwN7mcuGLGwyN8`): on,
   `CRON_TZ=America/New_York 7 * * * *`, Opus 5.5 (`claude-opus-5-5`), a fresh session per fire,
   push and email off, no connectors.
