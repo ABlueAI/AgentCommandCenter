@@ -2,7 +2,6 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
-
 ## 2026-12-06: Composer v1 scope signed (D-104)
 
 Blue said this on 2026-12-06 in his main chat (Mako main); his words are quoted as the hand-off for
