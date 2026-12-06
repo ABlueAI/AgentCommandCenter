@@ -77,6 +77,9 @@ assert(field('S28', 'session').includes('Lessons learned (draft)'), 'S28 is buil
 // S86 (D-105): one working day after the Brain day, never READY.
 assert(flat(field('S86', 'session')).includes('one full working day of 8 to 10 hours'), 'S86 is one working day of 8 to 10 hours');
 assert(byId.get('S86') && byId.get('S86').status.kind !== 'ready', 'S86 is never READY');
+for (const id of ['S91', 'S92', 'S93', 'S94']) {
+  assert(new RegExp(`(^|, )${id}\\b`).test(field('S86', 'needs')), `S86's acceptance waits for ${id}, which changes the Composer it accepts`);
+}
 
 // The title's counts match the table.
 const title = planText.match(/^# Mako 1\.1: plan \((\d+) sessions, (\d+) active\)$/m);

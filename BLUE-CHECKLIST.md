@@ -88,7 +88,7 @@ push" or "one more review run", so those are not listed here.
   phrase in Mako's Settings (5 minutes).
 - [Step 104](#from-your-decisions-of-2026-12-06-pr-439), once S18, S19 and S20 merge: the Brain
   day, a working day in the new tabs.
-- [Step 103](#from-the-composer-v1-sign-off-pr-424), after S75 to S85 merge and the Brain day: one
+- [Step 103](#from-the-composer-v1-sign-off-pr-424), after S75 to S85 and S91 to S94 merge and the Brain day: one
   working day of 8 to 10 hours with the Composer, then score it (S86).
 
 **PC-check evenings** (Tuesdays and Fridays; next: Friday 2026-11-27, then Tuesday 2026-12-01):
@@ -1957,8 +1957,9 @@ which CI can't run, needs one.
     date, on your word: an agent can't see your PC or the phrase, and S79's tests cover the check
     itself.
 - [ ] **103. Composer v1 acceptance: one working day with the Composer (S86).** **One full working
-  day of 8 to 10 hours, plus about 45 minutes of scoring**, once S75 to S85 have merged (about 2 to
-  3 weeks after PR #424 merges; not verified, a planning guess) and after the Brain day (step 104).
+  day of 8 to 10 hours, plus about 45 minutes of scoring**, once S75 to S85 and S91 to S94 have merged (later
+  than the 2 to 3 weeks after PR #424 this said before, because S91 to S94 follow lane A's other
+  rows and wait on the OSS scout; not verified, a planning guess) and after the Brain day (step 104).
   It replaces prototype day (step 60). One day, not two: your decision of 2026-12-06 (D-105).
   - Work one full day with the Composer on the brain tab, giving it your real tasks, unguided. The
     day also covers the items of S49's VM trial (the hands-on T3 Code trial); note anything it

@@ -51,8 +51,8 @@ for (const [id, before] of [['S76', 'S75'], ['S77', 'S76'], ['S78', 'S77'], ['S7
   ['S80', 'S85'], ['S83', 'S80'], ['S82', 'S81'], ['S84', 'S85'], ['S85', 'S75']]) {
   assert(new RegExp(`(^|, )${before}\\b`).test(field(id, 'needs')), `${id} needs ${before} (lane order)`);
 }
-assert(field('S86', 'needs') === 'S75 to S85, checklist step 104 (Brain day)',
-  'S86 needs every build row, S75 to S85, and the Brain day before it (D-105)');
+assert(field('S86', 'needs') === 'S75 to S85, S91, S92, S93, S94, checklist step 104 (Brain day)',
+  'S86 needs every build row, S75 to S85 and S91 to S94, and the Brain day before it (D-105)');
 
 // Every build row but S75 points at the failure paths and guards in "S51 details", and each named
 // row has an entry there.
