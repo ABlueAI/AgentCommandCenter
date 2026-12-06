@@ -5,7 +5,7 @@
 // sign-off of docs/COMPOSER-V1.md), so a later edit can't silently drop a guard the plan relies on:
 // S75 to S85 carry "Sensitive" (the plan sync labels the board from that word), S86 is Blue's
 // acceptance, S80 and S86 are never READY (no runner or commander starts them before Blue hands over
-// his vault material or does his two days; a claim or DONE is fine), S50 and S51 stay DROPPED into
+// his vault material or does his working day (D-105); a claim or DONE is fine), S50 and S51 stay DROPPED into
 // the new rows, each lane's order stays in the Needs cells,
 // the title's session counts match the table, every build row points at the failure paths and guards
 // in "S51 details", and checklist step 60 stays closed as replaced, never ticked as passed.
@@ -36,7 +36,7 @@ for (const id of BUILD_ROWS) {
   assert(byId.has(id) && byId.get(id).sensitive, `${id} is a plan row marked sensitive`);
 }
 assert(byId.has('S86') && !byId.get('S86').sensitive, 'S86 (Blue\'s acceptance) is a plan row and not sensitive');
-for (const [id, why] of [['S80', 'the role prompt and test set from his vault'], ['S86', 'his two working days']]) {
+for (const [id, why] of [['S80', 'the role prompt and test set from his vault'], ['S86', 'his working day (D-105)']]) {
   assert(byId.has(id) && byId.get(id).status.kind !== 'ready', `${id} is never READY, so nothing starts it before Blue (${why})`);
 }
 for (const id of ['S50', 'S51']) {
@@ -51,7 +51,8 @@ for (const [id, before] of [['S76', 'S75'], ['S77', 'S76'], ['S78', 'S77'], ['S7
   ['S80', 'S85'], ['S83', 'S80'], ['S82', 'S81'], ['S84', 'S85'], ['S85', 'S75']]) {
   assert(new RegExp(`(^|, )${before}\\b`).test(field(id, 'needs')), `${id} needs ${before} (lane order)`);
 }
-assert(field('S86', 'needs') === 'S75 to S85', 'S86 needs every build row, S75 to S85');
+assert(field('S86', 'needs') === 'S75 to S85, checklist step 104 (Brain day)',
+  'S86 needs every build row, S75 to S85, and the Brain day before it (D-105)');
 
 // Every build row but S75 points at the failure paths and guards in "S51 details", and each named
 // row has an entry there.

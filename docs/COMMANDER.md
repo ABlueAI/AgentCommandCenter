@@ -127,9 +127,23 @@ the tick starts nothing and logs it.
 ## Permissions (it runs unattended on Blue's own Windows account)
 
 AGENTS.md "Authority levels" never allows full permissions on Blue's own Windows account. The tick
-runs in Claude Code's **default** permission mode with a narrow allow list, never `auto` or
-`bypassPermissions`. Anything outside the list waits for an approval nobody gives, so the tick
-stalls visibly (no log line) instead of doing something new. Step 80 puts this in
+was designed (2026-11-25) to run in Claude Code's **default** permission mode with a narrow allow
+list, so that anything outside the list waited for an approval nobody gives and the tick stalled
+visibly (no log line) instead of doing something new.
+
+**From 2026-12-06 the "Mako command tick" task runs in `auto` mode.** Blue switched it after a
+tick hung on a permission prompt at 3:19 AM: "Looks to be fixed" (docs/DECISIONS.md, D-109;
+relayed, not verified here). AGENTS.md "Authority levels" counts Claude Code's auto mode on Blue's
+PC as High, which it allows. `bypassPermissions` stays disabled, and the file below is unchanged:
+its deny rules still refuse, and its allow rules still run without a check. **What it leaves
+open:** a call outside the allow list no longer waits; Claude Code's own auto-mode check decides
+it. The allow list allows RemoteTrigger whole, so only the tick prompt's "never create, update,
+delete or reschedule a routine" stands between text the tick reads and a routine change: text in a
+routine run's title, which RemoteTrigger returns, could steer a tick to create or change a routine
+(builder's reading; not tested). Narrowing RemoteTrigger to get and run, which step 80 asks Blue to
+try, would close it.
+
+Step 80 puts the file below in
 `D:\Mako\command\.claude\settings.local.json` (a local file; the commander never commits):
 
 ```json
@@ -167,7 +181,8 @@ stalls visibly (no log line) instead of doing something new. Step 80 puts this i
 }
 ```
 
-Every allow rule is an exact command, so nothing else runs without a prompt. The deny rules keep
+Every allow rule is an exact command, so nothing else runs without a check (in `auto` mode, Claude
+Code's own; before 2026-12-06, a prompt nobody answered). The deny rules keep
 the tick to its one reader: no `gh`, no `curl` and no web fetch (with no credential they couldn't
 write anyway, but they'd let outside text in), and no git command that changes the clone beyond
 the one fast-forward. Step 80 also empties the clone's credential helper (`git config
