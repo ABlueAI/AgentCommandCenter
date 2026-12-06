@@ -88,6 +88,8 @@ push" or "one more review run", so those are not listed here.
   phrase in Mako's Settings (5 minutes).
 - [Step 104](#from-your-decisions-of-2026-12-06-pr-439), once S18, S19 and S20 merge: the Brain
   day, a working day in the new tabs.
+- [Step 107](#from-your-decisions-of-2026-12-06-pr-439), weekly from the week after S91 merges:
+  score the 20-claim sample in the app (10 minutes).
 - [Step 103](#from-the-composer-v1-sign-off-pr-424), after S75 to S85 and S91 to S94 merge and the Brain day: one
   working day of 8 to 10 hours with the Composer, then score it (S86).
 
@@ -1896,8 +1898,8 @@ Step 96 comes from PR #310 (numbered 90 there; renumbered because PR #307's step
 
 ## From your decisions of 2026-12-06 (PR #439)
 
-Steps 104 and 105 come from your later decisions of 2026-12-06 (docs/DECISIONS.md, D-105 and
-D-112). Step 104 is real use, not a PC check. Step 105 is a PC check that D-095 allows: it checks a
+Steps 104, 105 and 107 come from your later decisions of 2026-12-06 (docs/DECISIONS.md, D-105,
+D-112 and D-106). Steps 104 and 107 are real use, not PC checks. Step 105 is a PC check that D-095 allows: it checks a
 security guard (condition 1), and no CI test can cover it, because it needs H1's own Windows
 accounts and drive permissions.
 
@@ -1936,6 +1938,15 @@ accounts and drive permissions.
     locks.
   - *Done when:* you tell an agent both commands were denied. It ticks this with the date, on your
     word: an agent can't see H1.
+- [ ] **107. Score the weekly claim sample (S91), every week.** **About 10 minutes a week**, from
+  the first week after S91's PR merges (builder's default for "a weekly sample of 20 claims is
+  scored", D-106; the hand-off didn't say who scores, so S91's PR can move it to Codex and strike
+  this step instead).
+  - Each week Mako draws 20 claims at random (receipts, summaries, briefs) and shows them in the
+    app. Mark each right or wrong; the score shows in the evening summary.
+  - *Done when:* this is a standing step and is never ticked. Each week's score is recorded by the
+    app itself (S91's test covers that), so no agent asks you to confirm it; a week with no score
+    shows as "not scored" in the evening summary.
 
 ## From the Composer v1 sign-off (PR #424)
 

@@ -91,7 +91,7 @@ assert(title && Number(title[1]) === sessions.length && Number(title[2]) === act
 const checklist = read('BLUE-CHECKLIST.md');
 const steps = checklist.split(/\n(?=\S)/);
 const stepText = (n) => steps.filter((b) => new RegExp(`^- (\\[[ x]\\] )?\\*\\*${n}\\. `).test(b)).map(flat);
-for (const n of [104, 105]) {
+for (const n of [104, 105, 107]) {
   assert(checklist.split('\n').filter((l) => new RegExp(`^- (\\[[ x]\\] )?\\*\\*${n}\\. `).test(l)).length === 1,
     `checklist step ${n} exists once`);
 }
@@ -102,6 +102,10 @@ assert(s105.includes('runas /user:') && s105.includes('Access to the path') && (
 assert(flat(checklist).includes('it checks a security guard (condition 1), and no CI test can cover it'),
   'step 105 says which D-095 condition it meets and why no test covers it');
 assert(/^- \[ \] \*\*104\. The Brain day\./m.test(checklist), 'step 104 is the Brain day');
+const s107 = stepText(107)[0] || '';
+assert(s107.includes('S91') && s107.includes('About 10 minutes a week') && s107.includes('Done when:'),
+  "step 107 gives Blue the weekly claim scoring S91 assigns him, with its time and how it is checked");
+assert(field('S91', 'session').includes('checklist step 107'), 'S91 points at checklist step 107');
 
 // docs/COMMANDER.md (D-109): auto mode recorded with its risk; bypass still disabled.
 const cmd = read('docs', 'COMMANDER.md');
