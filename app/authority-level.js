@@ -26,7 +26,7 @@ const LEVEL = Object.freeze({
 const LEVELS = Object.freeze([LEVEL.MINIMUM, LEVEL.MEDIUM, LEVEL.HIGH, LEVEL.MAXIMUM]);
 
 const PERMISSION_MODE = Object.freeze({
-  [LEVEL.MINIMUM]: 'plan',
+  [LEVEL.MINIMUM]: 'acceptEdits',
   [LEVEL.MEDIUM]: 'acceptEdits',
   [LEVEL.HIGH]: 'auto',
 });
