@@ -1700,10 +1700,11 @@ function startShell(settings) {
 // ---- S20: the aquarium tab (aquarium.js, on aquarium-engine.js) -----------------------------------
 // One creature per live pane, in its pane-status colour; a click on a creature or its crew row opens
 // that pane in the control room. The aquarium reads each pane's id, title, repo, role and
-// pane-status state, and never writes to a pane. The tank draws only while the aquarium tab shows
-// and the window is visible.
+// pane-status state (with its reason when unknown), and never writes to a pane. The tank draws only
+// while the aquarium tab shows and the window is visible.
 let aquarium = null;
-const aquariumStatus = new Map(); // paneId -> pane-status state word
+const aquariumStatus = new Map(); // paneId -> { state, reason } from main's pane-status view
+let aquariumSetupState = null; // the Claude status toolbar's setup state word, once known
 function aquariumRepoLabel() {
   const sel = $('#repoSelect');
   const o = sel && sel.selectedOptions && sel.selectedOptions[0];
@@ -1713,7 +1714,8 @@ function aquariumPanes() {
   const out = [];
   for (const [id, t] of terms) {
     const a = t.aquarium || {};
-    out.push({ id, title: a.label || id, repo: a.repo || '', role: t.role || '', status: aquariumStatus.get(id) || 'unknown' });
+    const s = aquariumStatus.get(id);
+    out.push({ id, title: a.label || id, repo: a.repo || '', role: t.role || '', status: s ? s.state : 'unknown', reason: s ? s.reason : null });
   }
   return out;
 }
@@ -1740,8 +1742,21 @@ function aquariumRefresh() {
 }
 function aquariumNoteStatus(view) {
   if (!aquarium || !view || typeof view.paneId !== 'string' || !view.paneId) return;
-  aquariumStatus.set(view.paneId, typeof view.state === 'string' ? view.state : 'unknown');
+  // The reason says why a pane is unknown (status off, no signal yet, opened before status was on);
+  // aquarium.js keeps only the reasons it has words for.
+  aquariumStatus.set(view.paneId, {
+    state: typeof view.state === 'string' ? view.state : 'unknown',
+    reason: typeof view.reason === 'string' ? view.reason : null,
+  });
   aquariumRefresh();
+}
+// Whether Claude status is on: the toolbar's setup state word, from main's pane-status-setup-state
+// and the startup read. With status off the tank says so and where to turn it on.
+function aquariumNoteSetup(state) {
+  aquariumSetupState = typeof state === 'string' ? state : null;
+  if (!aquarium) return;
+  try { aquarium.setStatusSetup(aquariumSetupState); }
+  catch (e) { appendLog(`[aquarium] REFUSED: the tank could not show the Claude status setting (${aquariumKind(e, 'setup-failed')})\n`); }
 }
 // Bring a pane into view in the control room: switch it to its Terminals view, un-maximize another
 // pane or bring a docked pane's tab forward, then focus it. Throws a refusal with a kind if the pane can't be shown.
@@ -1802,6 +1817,7 @@ function startAquarium() {
   }
   const frameNote = host.querySelector('.mk-frame-note');
   if (frameNote) frameNote.remove();
+  aquariumNoteSetup(aquariumSetupState);
   // A failure here is logged, never thrown into boot() or an event listener.
   aquariumSync = () => {
     if (!aquarium) return;
@@ -1955,9 +1971,16 @@ if (paneStatusBadge) {
   });
 }
 if (paneStatusSetup) {
-  window.ccPaneStatus.onSetupState((setup) => { paneStatusSetup.render(setup); });
+  window.ccPaneStatus.onSetupState((setup) => {
+    const shown = paneStatusSetup.render(setup);
+    aquariumNoteSetup(shown && shown.state);
+  });
   // Ask once at startup so the control is honest before main pushes anything.
-  Promise.resolve(paneStatusSetup.refresh()).catch(() => {
+  Promise.resolve(paneStatusSetup.refresh()).then((shown) => {
+    if (shown) aquariumNoteSetup(shown.state);
+    // An ok:false answer (or no bridge) resolves null: say so, as a rejection does below.
+    else appendLog('[pane-status] could not read setup state at startup; the control shows "off" until it can.\n');
+  }).catch(() => {
     // A failed first read must be VISIBLE, not silent: the control stays at its "off" default and the
     // Logs tab says why. Fixed constant — no path, no settings content, no token.
     appendLog('[pane-status] could not read setup state at startup; the control shows "off" until it can.\n');
@@ -2503,7 +2526,8 @@ async function launchReviewer(worktree) {
     initialPrompt = `Review the change set in ./${r.fileName} (this branch vs main, ${r.files} file(s)). Read that file, then report findings per your role instructions.`;
   } else {
     appendLog(`[reviewer] could not build diff for ${name}: ${(r && r.error) || 'unknown error'}\n`);
-    initialPrompt = 'The diff could not be generated automatically. Ask the human to paste the diff you should review.';
+    alert('Could not start Reviewer. ' + ((r && r.error) || 'The diff could not be generated.'));
+    return;
   }
   openInAppTerminal({ worktree, role: 'reviewer', cli: 'claude', initialPrompt, title: `Reviewer · ${name}` });
 }
@@ -2806,17 +2830,15 @@ function wireUi() {
   if (focusInput) focusInput.oninput = updateAnalysisFocusCounter;
 }
 
-// Update the "N / 2000" analysis-focus counter from the current textarea value. Uses the shared
-// normalizer so the count matches exactly what will be validated (trim + CRLF/CR/LF/tab -> space).
+// Update the "N / 2,000" analysis-focus counter from the current textarea value. The shared module
+// counts the normalized length (trim + CRLF/CR/LF/tab -> space), exactly what will be validated. The
+// box has no maxlength (nothing is ever cut): past the limit the counter turns red and says by how much.
 function updateAnalysisFocusCounter() {
   const el = $('#analysisFocusInput'); const counter = $('#analysisFocusCounter');
   if (!el || !counter) return;
-  const res = analysisFocus.normalizeAnalysisFocus(el.value);
-  // chars is populated for a valid value (provided) and for the too-long case; blank -> 0. For the
-  // (textarea-unreachable) non-string / control-char cases, fall back to the raw length.
-  const len = (typeof res.chars === 'number') ? res.chars : el.value.length;
-  counter.textContent = `${len} / ${analysisFocus.MAX_ANALYSIS_FOCUS_CHARS}`;
-  counter.classList.toggle('over', len > analysisFocus.MAX_ANALYSIS_FOCUS_CHARS);
+  const state = analysisFocus.analysisFocusCounterState(el.value);
+  counter.textContent = state.text;
+  counter.classList.toggle('over', state.over);
 }
 
 // The task field doubles as the URL field for video-scout and page-reader — relabel it accordingly.
@@ -3389,11 +3411,15 @@ async function createAgent() {
   }
 
   const needsWorktree = role === 'plain' || meta?.needsWorktree;
-  const task = input.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '');
   // S73: a worktree agent takes an optional name and one line of task text, both shown as typed;
   // main checks them and names the folder and branch with an id it generates.
   const agentTaskEl = $('#agentTaskText');
   const agentTaskText = agentTaskEl && typeof agentTaskEl.value === 'string' ? agentTaskEl.value.trim() : '';
+  // A fenced-sandbox role still takes a task name: refuse a bad one with its reason instead of
+  // rewriting it (#330; main checks it again before using it).
+  const taskCheck = window.ccTaskName.validateTask($('#taskName').value);
+  const task = taskCheck.ok ? taskCheck.task : '';
+  const refuseTask = () => { alert(taskCheck.error); $('#taskName').focus(); };
   if (needsWorktree) closeModal();
   try {
     await resetCreateAgentTiming();
@@ -3479,7 +3505,7 @@ async function createAgent() {
     appendLog('[TIMING] createAgent: openInAppTerminal (builder)\n');
     openInAppTerminal({ worktree: res.worktree, role, cli: 'claude', model, effort, title: `${meta.label} · ${input || agentTaskText || res.id || 'agent'}` });
   } else {
-    if (!task) { $('#taskName').focus(); return; }
+    if (!taskCheck.ok) { refuseTask(); return; }
     closeModal();
     // Web-Scout / Operator: run in a dedicated fenced sandbox outside any repo. Its
     // PreToolUse write-fence confines writes to this dir — it can't touch a repo.

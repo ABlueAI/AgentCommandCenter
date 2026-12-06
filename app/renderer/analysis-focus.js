@@ -73,8 +73,25 @@ function normalizeAnalysisFocus(value) {
   return { ok: true, provided: true, value: normalized, chars: normalized.length };
 }
 
+// The live counter under the field: "N / 2,000", N being the NORMALIZED length (what is validated and
+// sent). The textarea deliberately has NO maxlength: a browser-side maxlength cuts a longer paste
+// without a word, and this contract never truncates. One number, one behaviour: past the limit the
+// counter says by how much and the launch is refused until the text is shortened.
+function analysisFocusCounterState(rawValue) {
+  const raw = typeof rawValue === 'string' ? rawValue : '';
+  const res = normalizeAnalysisFocus(raw);
+  const len = (typeof res.chars === 'number') ? res.chars : raw.length;
+  const fmt = (n) => n.toLocaleString('en-US');
+  const over = len > MAX_ANALYSIS_FOCUS_CHARS;
+  const base = `${fmt(len)} / ${fmt(MAX_ANALYSIS_FOCUS_CHARS)}`;
+  return {
+    text: over ? `${base} (${fmt(len - MAX_ANALYSIS_FOCUS_CHARS)} over the limit: shorten it, nothing is cut and the launch is refused until it fits)` : base,
+    over,
+  };
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = { MAX_ANALYSIS_FOCUS_CHARS, normalizeAnalysisFocus, analysisFocusRejectionMessage };
+  module.exports = { MAX_ANALYSIS_FOCUS_CHARS, normalizeAnalysisFocus, analysisFocusRejectionMessage, analysisFocusCounterState };
 } else {
-  window.analysisFocus = { MAX_ANALYSIS_FOCUS_CHARS, normalizeAnalysisFocus, analysisFocusRejectionMessage };
+  window.analysisFocus = { MAX_ANALYSIS_FOCUS_CHARS, normalizeAnalysisFocus, analysisFocusRejectionMessage, analysisFocusCounterState };
 }

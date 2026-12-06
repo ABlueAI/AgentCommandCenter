@@ -209,6 +209,20 @@ input {
   border-radius: 7px; padding: 8px 10px; font-family: inherit; font-size: 13px;
 }
 input:focus { outline: none; border-color: var(--accent); }
+/* A multi-line text box in a dialog (Video Scout's Analysis focus) takes the look of `input` (same surface, text, radius and font). Without this
+   rule a textarea kept the browser's own style: a narrow white box in a monospace font, out of step
+   with every theme. Its edge uses --muted, not --border, because --border is only about 1.2:1
+   against --panel in every theme; --muted is at least 3:1 (WCAG 1.4.11). The placeholder is mixed
+   from --text so it stays at least 4.5:1 on --panel-2 (WCAG 1.4.3). textarea-contrast.test.js
+   measures all of it for each theme. */
+.modal textarea {
+  display: block; width: 100%; min-height: 64px; resize: vertical;
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--muted);
+  border-radius: 7px; padding: 8px 10px; font-family: inherit; font-size: 13px; line-height: 1.4;
+}
+.modal textarea::placeholder { color: color-mix(in srgb, var(--text) 65%, var(--panel-2)); opacity: 1; }
+.modal textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+.modal textarea.invalid { border-color: var(--danger); } /* a refused value marks its box, as .slice-row input.invalid does */
 
 /* ---- agents grid (cards) ---- */
 .agent-grid { padding: 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px,1fr)); gap: 12px; align-content: start; overflow-y: auto; }
@@ -304,7 +318,7 @@ input:focus { outline: none; border-color: var(--accent); }
 .slice-row .slice-remove { flex: 0 0 auto; padding: 2px 8px; }
 .slice-controls { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }
 .small-btn { font-size: 12px; padding: 3px 10px; }
-#sliceAggregate.over { color: var(--danger); } /* over-cap shown live, BEFORE submission */
+#sliceAggregate.over, #analysisFocusCounter.over { color: var(--danger); } /* over-cap shown live, BEFORE submission */
 
 /* ---- Gemini key banner & topbar indicator ---- */
 .key-banner {

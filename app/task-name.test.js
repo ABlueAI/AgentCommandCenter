@@ -4,7 +4,10 @@
 // validator (the enforcement boundary) REFUSES traversal / injection / malformed names before any
 // fs/git/spawn call, and still accepts every legitimate name unchanged (AUDIT-REPORT.md finding #4).
 
-const { validateTask, MAX_TASK_LEN, validateDisplayName, validateTaskText, MAX_DISPLAY_NAME_LEN, MAX_TASK_TEXT_LEN, hasControlOrBidi } = require('./task-name');
+const {
+  validBranchName, validateTask, MAX_TASK_LEN,
+  validateDisplayName, validateTaskText, MAX_DISPLAY_NAME_LEN, MAX_TASK_TEXT_LEN, hasControlOrBidi,
+} = require('./task-name');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -56,9 +59,9 @@ refused('_'.repeat(0) || '', 'empty (guard)');
 accepted('x'.repeat(MAX_TASK_LEN), `exactly MAX_TASK_LEN (${MAX_TASK_LEN}) chars`);
 refused('x'.repeat(MAX_TASK_LEN + 1), 'one over MAX_TASK_LEN');
 
-// --- case rule (M2): lowercase-only, mirroring what the renderer canonicalizes to. REFUSE mixed
+// --- case rule (M2): lowercase-only. Refuse mixed
 //     case, never silently lowercase. -------------------------------------------------------------
-refused('Task-1', 'mixed case (uppercase T) — renderer canonicalizes to lowercase, so this is refused not folded');
+refused('Task-1', 'mixed case (uppercase T) refuses');
 refused('MixedCase', 'interior uppercase');
 refused('ALLCAPS', 'all uppercase');
 refused('CON', 'uppercase reserved name — refused by the lowercase rule (before the device-name check even runs)');
@@ -125,5 +128,61 @@ for (const [fn, what, max] of [[validateDisplayName, 'name', MAX_DISPLAY_NAME_LE
   t(null, false, 'not text: false');
 }
 
-process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
-process.exit(failed ? 1 : 0);
+for (const branch of ['main', 'feature/topic.v2', 'release/1.0', '@', 'fix/part_name']) {
+  assert(validBranchName(branch), 'accepts branch ' + branch);
+}
+for (const branch of ['HEAD', '-topic', 'topic..draft', 'topic//draft', '/topic', 'topic/', 'topic.',
+  'topic/.draft', 'topic.lock/draft', 'topic@{draft}', 'topic draft', 'topic:draft', 'x'.repeat(256), [], null]) {
+  assert(!validBranchName(branch), 'refuses invalid branch input ' + JSON.stringify(branch));
+}
+
+async function testRendererLaunch() {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const js = fs.readFileSync(path.join(__dirname, 'renderer', 'app.js'), 'utf8');
+  const start = js.indexOf('async function createAgent()');
+  const source = js.slice(start, js.lastIndexOf('boot();'));
+  const calls = [];
+  const alerts = [];
+  const fences = [];
+  const fields = { '#taskName': { value: 'Two words', focus() {} }, '#agentTaskText': { value: '' } };
+  const state = { chosenRole: 'plain', chosenCli: 'codex', repo: 'fixture' };
+  const context = vm.createContext({
+    window: {}, $: (selector) => fields[selector] || null, state,
+    // Declared above createAgent in app.js, so the sliced source needs them here.
+    ROLES: { 'web-scout': { label: 'Web Scout', cli: 'claude', readOnly: false, needsWorktree: false } },
+    videoSubmission: null, resetCreateAgentTiming: async () => {},
+    cc: {
+      tlogReset() {}, newAgent(req) { calls.push(req); return { ok: false }; },
+      verifyFence(req) { fences.push(req); return { ok: false, error: 'fixture' }; },
+    },
+    alert(message) { alerts.push(message); }, closeModal() {}, appendLog() {}, refreshAgents() {},
+    worktreeOk: (result) => result.ok,
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'task-name.js'), 'utf8'), context);
+  vm.runInContext(source, context);
+  // S73: a worktree agent's typed text is an optional display name, sent exactly as typed (never
+  // rewritten into a slug); main checks it and names the folder and branch with its own id.
+  await vm.runInContext('createAgent()', context);
+  assert(calls.length === 1 && alerts.length === 0
+    && JSON.stringify(calls[0]) === JSON.stringify({ repo: 'fixture', provider: 'codex', name: 'Two words' }),
+  `renderer sends a worktree agent's name unchanged and no task name (got ${JSON.stringify(calls)})`);
+  // #330: a fenced-sandbox role still takes a task name, and a bad one is refused with its reason
+  // instead of being changed, before the fence check.
+  state.chosenRole = 'web-scout';
+  await vm.runInContext('createAgent()', context);
+  assert(calls.length === 1 && fences.length === 0 && alerts.length === 1 && /lowercase letters/.test(alerts[0]),
+    'renderer refuses an invalid sandbox task name instead of changing it');
+  fields['#taskName'].value = 'two_words';
+  await vm.runInContext('createAgent()', context);
+  assert(fences.length === 1 && fences[0].role === 'web-scout' && calls.length === 1,
+    'renderer accepts a valid sandbox task name and goes on to the fence check');
+}
+
+testRendererLaunch().catch((error) => {
+  assert(false, 'renderer launch validation failed: ' + error.message);
+}).finally(() => {
+  process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+  process.exitCode = failed ? 1 : 0;
+});
