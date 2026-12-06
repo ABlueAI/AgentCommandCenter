@@ -45,7 +45,7 @@ Certainty labels are AGENTS.md's. The full findings, condensed, are in
 
 ## What it found
 
-Seven reports, 125 raw findings (5 Blocker, 64 Major and 56 Nit by EGM's own scale, as counted by the runner), many
+Seven reports, 125 raw findings (5 Blocker, 64 Major and 56 Nit by EGM's own scale, as counted by the runner; 100 from stages 5 to 7 and 25 from stage 8, most of which restate earlier ones), many
 duplicated across personas. After merging, the ones that hold up (checked against the repo by the
 runner, marked verified where it did so):
 
@@ -70,9 +70,10 @@ runner, marked verified where it did so):
    are cited in V8 but defined nowhere) and several smaller wording gaps: "Medium" used as a
    certainty label (line 203), "vault", "taint", "fence", "the rail" and "Right now" undefined,
    Codex's receipt source given two ways (lines 199-200 against V6).
-8. **Security findings, title and severity only** (AGENTS.md hard rule 6; details went to Blue
-   privately in the session's end message): injection guard's reach and its pass bar (Major);
-   what the tier rules can enforce against code a Tier 1 lane runs (Major); send-path timing and
+8. **Security findings, title and severity only** (AGENTS.md hard rule 6; details go to Blue
+   privately in the S71 run's session-end message). Severity is the highest any persona gave:
+   injection guard's reach and its pass bar (Blocker); what the tier rules can enforce against code
+   a Tier 1 lane runs (Blocker); send-path timing and
    duplicate submits (Major); who reads an approval word (Major); safe-phrase limits and recovery
    (Major); worker text shown beside the permission control (Major).
 
@@ -84,8 +85,8 @@ which reviewed the same spec as it was written.
 - Already handled before this trial: most of #424's findings on the spec (Codex lane "done",
   unreadable log, unconfirmed submit after the retry cap, missing grades, missed timed jobs,
   unreadable vault) were fixed in #424 by failure paths in docs/PLAN-1.1.md "S51 details". The
-  goldfish readers, given the spec alone, re-raised several as "missing" (design critic M2, M6, M9,
-  M10); the stage 8 pass caught that they live in the plan.
+  goldfish readers, given the spec alone, re-raised several as "missing" (the design critic's
+  risks section, lockdown fail-closed rule, permission-control and event-log findings); the stage 8 pass caught that they live in the plan.
 - Not found by EGM: Esc probably not stopping `codex exec` (a LOW in #424); the plan-side items
   (tests, checklist steps, row statuses), which EGM never looks at.
 - Found by EGM and not by #424: items 1 to 7 above. Item 1 (reuse) is the most useful; the
@@ -110,7 +111,7 @@ which reviewed the same spec as it was written.
 
 🤖 Builder's recommendation: **yes, narrowly**: once per new spec, before its build rows start,
 stages 5, 6 and 8 plus stage 7's design critic, with the zoom-out persona allowed to search
-`app/`. Those produced every finding above; the design critic alone found two of the six security
+`app/`. Those produced every finding above; the design critic alone found three of the six security
 titles. Skip stage 7's structural and style personas on Mako's scope documents (template and
 wording noise, about 145,000 tokens; their few real points, naming and denominators, comprehension
 also found), and never install the plugin (SkillSpector `DO_NOT_INSTALL` on the full tree). Any further use needs Blue's verdict.

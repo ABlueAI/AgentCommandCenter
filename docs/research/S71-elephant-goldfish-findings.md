@@ -3,7 +3,7 @@
 The seven reports from the S71 trial ([S71-elephant-goldfish-trial.md](S71-elephant-goldfish-trial.md)),
 condensed by the runner. Line numbers refer to docs/COMPOSER-V1.md at `8f20086`. Severity is EGM's
 own (Blocker, Major, Nit). Security findings are cut to title and severity (AGENTS.md hard rule 6),
-marked [security]; their details went to Blue privately. 🤖 Claude decided: the reports are kept
+marked [security]; their details go to Blue privately in the S71 run's session-end message. 🤖 Claude decided: the reports are kept
 condensed rather than verbatim, because verbatim copies carry the security details and run to about
 40 KB; nothing else was dropped on purpose. The runner's checks are in the trial write-up.
 
@@ -120,6 +120,8 @@ Its paraphrase of the spec was accurate. 11 Major, 9 Nit.
   "glowing" twice (337); "Right now" undefined (247); "(S5)" unclear (254).
 
 ## Stage 8: intermediate zoom-out (93,098 tokens, 97 s; read the stage 5 to 7 summaries)
+
+13 Major, 12 Nit (counted by the runner; most restate stage 5 to 7 findings with a verdict).
 
 Verdict: the spec passes the context check; most stage 5 to 7 proposals would make it heavier
 without lowering risk.

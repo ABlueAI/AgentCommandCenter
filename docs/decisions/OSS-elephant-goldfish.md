@@ -13,15 +13,15 @@ reader with no history would misread.
 
 **elephant-goldfish-model**, from Google.
 
-- **Licence: Apache-2.0. Version: v0.1.1.** From the hand-off; not verified here. S71 pins the
+- **Licence: Apache-2.0. Version: v0.1.1.** From the hand-off; not verified here. (Superseded 2026-12-06: see "Pin and trial" below.) S71 pins the
   tag and commit and confirms both.
 - **What it does** (builder's reading from its name; not verified): a document is read by a reader
   that holds all the context (the elephant) and one that holds none (the goldfish), and the gaps
   between their readings are reported. S71 reads its README and code at the pin before running it.
-- **Which model it calls:** not verified. S71 runs it only on Blue's own plans. If it needs an API
+- **Which model it calls:** not verified. (Superseded 2026-12-06: see "Pin and trial" below.) S71 runs it only on Blue's own plans. If it needs an API
   key, credits or a paid service Blue doesn't already use for it, S71 stops and asks Blue
   (AGENTS.md "Deciding without asking"). It never calls a China-origin model.
-- **Pin-and-scan:** not run yet. S71 checks the tag, commit and licence, runs SkillSpector
+- **Pin-and-scan:** not run yet. (Superseded 2026-12-06: see "Pin and trial" below.) S71 checks the tag, commit and licence, runs SkillSpector
   `--no-llm` on it and searches it for China-origin model names before the trial.
 
 ## Verdict
