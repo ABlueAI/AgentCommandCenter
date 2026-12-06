@@ -8,6 +8,15 @@ function Get-VideoScoutProcessEnvironment {
     return $environment
 }
 
+# The last $Max characters of a child's drained stderr: enough to tell why yt-dlp failed, never
+# more. Pure, so its bound is tested without starting a process.
+function Get-VideoScoutStandardErrorTail {
+    param([AllowNull()][AllowEmptyString()][string]$Text, [int]$Max = 4000)
+    if (-not $Text) { return '' }
+    if ($Text.Length -gt $Max) { return $Text.Substring($Text.Length - $Max) }
+    return $Text
+}
+
 function Invoke-VideoScoutProcess {
     param(
         [string]$Executable,
@@ -79,9 +88,7 @@ function Invoke-VideoScoutProcess {
         $ExitCode.Value = $process.ExitCode
         # The child has exited, so its stderr pipe is closed and the read finishes; the wait is a bound.
         if ($null -ne $StandardErrorTail -and $null -ne $stderrRead -and $stderrRead.Wait(2000)) {
-            $tail = [string]$stderrRead.Result
-            if ($tail.Length -gt 4000) { $tail = $tail.Substring($tail.Length - 4000) }
-            $StandardErrorTail.Value = $tail
+            $StandardErrorTail.Value = Get-VideoScoutStandardErrorTail ([string]$stderrRead.Result)
         }
     }
     finally {
