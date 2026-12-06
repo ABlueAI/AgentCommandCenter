@@ -154,16 +154,17 @@ function ytDlpRefusal(result, fallback) {
   if (/confirm you.?re not a bot|nsig|signature extraction|HTTP Error 403/i.test(text)) {
     return new ScoutError('yt-dlp was refused by the video site, which usually means yt-dlp needs updating. Run yt-dlp -U, then retry.');
   }
-  // A video only a signed-in account can watch: yt-dlp's login hint names --cookies, and its X
-  // extractor words two cases itself. Video Scout never signs in or passes cookies.
-  if (/--cookies|requires authentication|not authorized to view/i.test(text)) {
-    return new ScoutError('Video could not be read: it can only be watched when signed in (for example a sensitive X post or a protected account). Video Scout never signs in or passes cookies.');
-  }
   if (/Requested format is not available/i.test(text)) {
     return new ScoutError('Video could not be read: it has no MP4 format at or below 1280 px.');
   }
   if (/Private video|Video unavailable|This video is not available|members-only|Sign in to confirm your age/i.test(text)) {
     return new ScoutError('Video could not be read: it is private, age-restricted or unavailable.');
+  }
+  // Any other video only a signed-in account can watch: yt-dlp's login hint names --cookies (it
+  // follows YouTube's private and age errors too, so those are matched first), and its X extractor
+  // words two cases itself. Video Scout never signs in or passes cookies.
+  if (/--cookies|requires authentication|not authorized to view/i.test(text)) {
+    return new ScoutError('Video could not be read: it can only be watched when signed in (for example a sensitive X post or a protected account). Video Scout never signs in or passes cookies.');
   }
   if (/does not pass filter/i.test(text)) {
     return new ScoutError('Video could not be read: it is a livestream or longer than the longest-video setting.');

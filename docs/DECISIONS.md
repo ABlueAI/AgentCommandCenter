@@ -15,7 +15,7 @@ lines that are the builder's, not Blue's.
 | Decision | Blue's words |
 |---|---|
 | **X (Twitter) video posts are in 1.1**, added to Video Scout in PR #419 itself: `x.com`, `www.x.com`, `twitter.com`, `www.twitter.com` and `mobile.twitter.com` join `VIDEO_HOSTS` in `app/main.js` and the launch dialog's copy. They take the existing non-YouTube route (yt-dlp download, then the Gemini CLI attach, or the Claude Code route); time ranges and slices stay YouTube-only. A post that needs a signed-in account is refused visibly; Video Scout never passes cookies or credentials. | "Add it in 1.1" |
-| **🤖 Claude decided: no other X hosts.** Only the five hosts above; `mobile.x.com`, `t.co` short links and `video.twimg.com` media links stay refused (yt-dlp reads more, but Blue named these five). | — |
+| **🤖 Claude decided: no other X hosts.** Only the five hosts above; `mobile.x.com`, `t.co` short links and `video.twimg.com` media links stay refused (yt-dlp reads more). The five are the ones the hand-off from the Mako main chat listed; Blue's quoted words name no hosts (builder's reading). | — |
 | **🤖 Claude decided: no new plan row.** The work is in PR #419, so docs/PLAN-1.1.md records it in "Mako 1.1 scope" and its change log rather than as a session row. | — |
 
 ## 2026-12-02: plan rows that waited only on a cut PC check are done (follows D-095)

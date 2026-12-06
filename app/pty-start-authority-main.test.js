@@ -640,7 +640,7 @@ process.exitCode = 1;
       && args?.[args.indexOf('-MediaResolution') + 1] === 'HIGH', 'valid Video Scout inputs reach their discrete arguments');
     // The launch dialog's host list (renderer/video-url-check.js) and main's VIDEO_HOSTS agree in
     // both directions: every host the dialog lets through launches here, and a host it refuses
-    // (Blue's x.com link, 2026-12-05) is refused here too.
+    // (such as tiktok.com or mobile.x.com) is refused here too.
     const videoUrlCheck = require('./renderer/video-url-check');
     const AT = '@'; // a sign-in part, written so repo-sanitizer.test.js doesn't read it as an email address
     for (const host of videoUrlCheck.VIDEO_HOSTS) {

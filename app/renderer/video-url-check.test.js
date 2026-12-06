@@ -3,7 +3,7 @@
 //
 // The Video Scout dialog's host check (video-url-check.js). main.js `VIDEO_HOSTS` stays the
 // authority; this file proves the renderer's copy can't drift from it, and that a link on any other
-// site (Blue's x.com link, 2026-12-05) is refused in the dialog with the supported sites named.
+// site (such as tiktok.com or mobile.x.com) is refused in the dialog with the supported sites named.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -44,7 +44,7 @@ test('every host belongs to exactly one named site, and the hint names every sit
   assert.deepEqual(check.VIDEO_SITES.map((site) => site.name), ['YouTube', 'Vimeo', 'X']);
   assert.equal(check.SUPPORTED_SITES_TEXT, 'YouTube, Vimeo or X');
   assert.deepEqual([...check.VIDEO_SITES[2].hosts].sort(),
-    ['mobile.twitter.com', 'twitter.com', 'www.twitter.com', 'www.x.com', 'x.com'], 'X: exactly the five hosts Blue named');
+    ['mobile.twitter.com', 'twitter.com', 'www.twitter.com', 'www.x.com', 'x.com'], 'X: exactly the five hosts in D-102');
 });
 
 test('YouTube, Vimeo and X links pass, with their host', () => {

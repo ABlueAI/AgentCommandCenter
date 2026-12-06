@@ -716,6 +716,10 @@ test('refuses live streams, bad downloads, over-limit probes, bad sampling data 
     [{ metadata: stdout({ duration: 30, is_live: true }) }, /use an uploaded video or a finished livestream/, 2],
     [{ metadata: { code: 1, stdout: '', stderr: "ERROR: [youtube] x: Sign in to confirm you're not a bot" } }, /yt-dlp -U/, 2],
     [{ metadata: { code: 1, stdout: '', stderr: 'ERROR: [youtube] x: Private video' } }, /private, age-restricted or unavailable/, 2],
+    // yt-dlp 2026.12.06 adds its --cookies login hint to YouTube's own sign-in reasons: those keep
+    // the private/age message, not the sign-in one.
+    [{ metadata: { code: 1, stdout: '', stderr: "ERROR: [youtube] x: Private video. Sign in if you've been granted access to this video. Use --cookies-from-browser or --cookies for the authentication." } }, /private, age-restricted or unavailable/, 2],
+    [{ metadata: { code: 1, stdout: '', stderr: 'ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users. Use --cookies-from-browser or --cookies for the authentication.' } }, /private, age-restricted or unavailable/, 2],
     // yt-dlp 2026.12.06's words for X posts that need a signed-in account.
     [{ metadata: { code: 1, stdout: '', stderr: 'ERROR: [twitter] 1234567890: NSFW tweet requires authentication. Use --cookies-from-browser or --cookies for the authentication.' } }, /can only be watched when signed in.*never signs in or passes cookies/, 2],
     [{ metadata: { code: 1, stdout: '', stderr: 'ERROR: [twitter] 1234567890: You are not authorized to view this protected tweet. Use --cookies-from-browser or --cookies for the authentication.' } }, /can only be watched when signed in/, 2],
