@@ -53,10 +53,16 @@ for (const id of ['S90', 'S92', 'S93', 'S94']) {
 for (const [id, before] of [['S91', 'S83'], ['S91', 'S78'], ['S92', 'S91'], ['S93', 'S92'], ['S94', 'S93']]) {
   assert(new RegExp(`(^|, )${before}\\b`).test(field(id, 'needs')), `${id} needs ${before} (lane A order)`);
 }
-assert(field('S91', 'doneWhen').includes('The failure paths and guards "S51 details" lists for this row are tested.'),
-  "S91's done-when points at \"S51 details\"");
 const details = (planText.split('### S51 details')[1] || '').split('\n### ')[0];
-assert(/\n  - S91: /.test(details), '"S51 details" has a failure-path entry for S91');
+for (const id of ['S91', 'S92', 'S93', 'S94']) {
+  assert(new RegExp(`\\n  - ${id}: `).test(details), `"S51 details" has a failure-path entry for ${id}`);
+  assert(field(id, 'doneWhen').includes('The failure paths and guards "S51 details" lists for this row are tested.'),
+    `${id}'s done-when points at "S51 details"`);
+}
+assert(/no tag or an unknown tag is treated as untrusted/.test(flat(details)), 'S92 treats an untagged value as untrusted (fails closed)');
+// S28 keeps S60's no-tool-change rule (D-107; the lessons draft is agent-written).
+assert(flat(field('S28', 'session')).includes('no `tools`, `disallowedTools` or permission line changes unless Blue names the change'),
+  "S28 keeps S60's rule: no tool or permission changes unless Blue names them");
 
 // The stocktake rows wait on their row text, so nothing starts them blind.
 for (const id of ['S87', 'S88']) {
@@ -98,7 +104,9 @@ assert(/^- \[ \] \*\*104\. The Brain day\./m.test(checklist), 'step 104 is the B
 const cmd = read('docs', 'COMMANDER.md');
 const perms = flat((cmd.split('## Permissions')[1] || '').split('\n## ')[0]);
 assert(perms.includes('runs in `auto` mode') && perms.includes('D-109'), 'docs/COMMANDER.md records the auto mode (D-109)');
-assert(perms.includes('What it leaves open:') && perms.includes("routine run's title"), 'docs/COMMANDER.md names the risk auto mode leaves');
+assert(perms.includes('What `auto` leaves open') && perms.includes("routine run's title") && perms.includes('**New with `auto`:**'),
+  'docs/COMMANDER.md names the risk auto mode leaves, new and old apart');
+assert(perms.includes('Not verified: that the desktop task') , 'docs/COMMANDER.md says the permission file being read is not verified');
 assert(perms.includes('`bypassPermissions` stays disabled'), 'bypass stays disabled');
 
 // docs/DECISIONS.md numbers the entries once.

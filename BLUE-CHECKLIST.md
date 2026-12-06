@@ -77,8 +77,8 @@ push" or "one more review run", so those are not listed here.
 - [Step 58](#from-the-mako-11-decision-sheet-2026-11-16), **by Friday 2026-11-27**: the
   lessons-learned draft, when the agent sends it (15 minutes). If it isn't done, the tune-up runs
   from the draft as it is (your decision, 2026-11-22).
-- [Step 63](#from-the-mako-11-decision-sheet-2026-11-16), **Monday 2026-11-30**: the Codex check-in
-  (5 minutes).
+- [Step 63](#from-the-mako-11-decision-sheet-2026-11-16), **2026-12-31** (moved from 2026-11-30,
+  D-108): the Codex check-in (5 minutes).
 - [Step 85](#from-your-open-source-verdicts-2026-11-25), **any day after S68 (PR #300) merges**: start
   the claude-security trial scan (an afternoon, you at the start and the end).
 
@@ -86,8 +86,10 @@ push" or "one more review run", so those are not listed here.
 
 - [Step 102](#from-the-composer-v1-sign-off-pr-424), after S79 (the safe phrase) merges: set the
   phrase in Mako's Settings (5 minutes).
-- [Step 103](#from-the-composer-v1-sign-off-pr-424), after S75 to S85 merge: two working days with
-  the Composer, then score it (S86).
+- [Step 104](#from-your-decisions-of-2026-12-06-pr-439), once S18, S19 and S20 merge: the Brain
+  day, a working day in the new tabs.
+- [Step 103](#from-the-composer-v1-sign-off-pr-424), after S75 to S85 merge and the Brain day: one
+  working day of 8 to 10 hours with the Composer, then score it (S86).
 
 **PC-check evenings** (Tuesdays and Fridays; next: Friday 2026-11-27, then Tuesday 2026-12-01):
 
@@ -113,6 +115,8 @@ push" or "one more review run", so those are not listed here.
 - [Step 54](#from-the-mako-11-decision-sheet-2026-11-16), the H1 setup day (1.5 to 3 hours; it
   includes step 25's tick). No record shows it done.
 - [Step 80](#from-the-h1-commander-pr-282), the commander, once S67's PR (#289) merges.
+- [Step 105](#from-your-decisions-of-2026-12-06-pr-439), a separate Windows user for agents and
+  locked `D:\` folders (about 30 minutes, any time).
 - [Step 55](#from-the-mako-11-decision-sheet-2026-11-16) when S20's PR asks, and
   [step 56](#from-the-mako-11-decision-sheet-2026-11-16) when S48's PR asks.
 
@@ -1314,8 +1318,8 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     needs.
   - *Done when:* you tell an agent the tidy ran and what the note showed. It ticks this with the
     date; the 3 unattended nights are S48's own done-when.
-- [ ] **57. The "Mako" Firefox profile: the preset URLs.** **Top priority** (your words, 2026-12-06:
-  S55 is your top priority; D-107). **10 minutes**, after installing the
+- [ ] **57. The "Mako" Firefox profile: the preset URLs.** **Top priority** (your decision of
+  2026-12-06, D-107: S55 is your top priority). **10 minutes**, after installing the
   S55 build. Copy `app/quick-links-presets.example.json` to
   `%APPDATA%\command-center\quick-links-presets.json`. Set the local labels to your preset names
   and replace each placeholder with an HTTPS link. Keep this file on your PC.
@@ -1343,7 +1347,7 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
 - **60. ~~The Composer prototype day.~~ Replaced.** *Replaced by S86 (Composer v1 acceptance), Blue
   2026-12-06: his sign-off of the Composer v1 scope (docs/DECISIONS.md, D-104); PR #424 proposes the
   replacement and merging it approves it. Not done and not passed: no scores were recorded. Step 103
-  is S86's two working days. The text below is kept so links still work.* **A normal working day
+  is S86's working day (one day from 2026-12-06, D-105). The text below is kept so links still work.* **A normal working day
   plus 30 minutes of scoring**, on
   **2026-11-23**, after S49's test sheet is ready and before any Composer code (your decision,
   2026-11-21). Either date may slip a day if Claude Max isn't active yet.
@@ -1362,7 +1366,8 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
 - [x] **62. Block the Codex sandbox from the Claude login file.** *Done 2026-11-16 by Blue, who ran
   the command himself (his statement, relayed in a comment on PR #173; Claude can't see his PC, so
   this rests on his word).* Nothing more to do.
-- [ ] **63. The Codex check-in.** **About 5 minutes**, on **2026-11-30**. Until then Codex builds
+- [ ] **63. The Codex check-in.** **About 5 minutes**, on **2026-12-31** (moved from 2026-11-30:
+  Codex builds and reviews through 2026-12-31, your decision of 2026-12-06, D-108). Until then Codex builds
   non-sensitive early tasks (S36 and S56 through the lane; S52 and S53 you start on Codex yourself,
   as they are `blue`-lane rows) and reviews Claude's PRs, with Sonnet as the backup
   reviewer if Codex is out of usage; after 2026-11-30 Claude reviews it all "unless my mind
@@ -1776,6 +1781,11 @@ open PRs (#253 and #254).
   - To stop everything: pause the routines on claude.ai/code/routines; the next tick sees the runner
     routine is off and starts nothing. Turning the "Mako command tick" task off stops only the
     commander.
+  - *Verify the permission file is read (3 minutes; needed because the task runs in `auto`, where
+    no prompt ever shows, D-109):* in a Claude Code session in `D:\Mako\command`, run
+    `/permissions`: the file's allow and deny rules must be listed as written. Then ask that
+    session to run `gh --version`: it must be refused by the deny rule. If either fails, tell an
+    agent: the deny rules aren't applying.
   - *Verify (5 minutes, after the first tick between :07 and :25):* the tick ran with no permission
     prompt; `D:\Mako\command-state\log.md` has its line ("started …", "at cap …", "nothing READY"
     or "usage not readable …"); a tick outside the window logged "outside window". If the log
@@ -1903,12 +1913,17 @@ accounts and drive permissions.
   - Lock each `D:\` folder that holds your own material. On extra drives Windows gives
     Authenticated Users modify rights on new folders by default, which would include the agent
     user. In PowerShell **as yourself**, for each such folder (here `D:\Example`):
-    `icacls "D:\Example"` first, to see who has access now. Then
-    `icacls "D:\Example" /inheritance:d` (it keeps today's entries, copied, so you keep yours), then
+    `icacls "D:\Example"` first, to see who has access now. On a new drive your own name is often
+    not listed (you get in through Authenticated Users), so give yourself full access first:
+    `icacls "D:\Example" /grant "${env:USERNAME}:(OI)(CI)F"`. Then
+    `icacls "D:\Example" /inheritance:d` (it copies today's inherited entries as its own), then
     `icacls "D:\Example" /remove:g "Authenticated Users" "Users"`. Run `icacls "D:\Example"` again:
-    neither name may be listed, and your own name, SYSTEM and Administrators must be. If yours is
-    missing, stop and tell an agent before you close the window (undo:
-    `icacls "D:\Example" /reset /t`, which puts back the drive's defaults).
+    neither name may be listed, and your own name, SYSTEM and Administrators must be. Then
+    `icacls "D:\Example" /t | findstr /i "Users"` must print nothing (no subfolder or file keeps
+    its own entry for them). If any check fails, stop and tell an agent before you close the window
+    (undo: `icacls "D:\Example" /reset /t`, which puts back the drive's defaults).
+  - A folder of yours you create on `D:\` later starts open to the agent user again; run the same
+    commands on it.
   - *Verify (5 minutes):* in your own PowerShell, run `[Environment]::GetFolderPath('MyDocuments')`
     and copy the path it prints (your Documents folder). Open PowerShell as the agent user
     (`runas /user:mako-agent powershell`, with its password), then run `Get-ChildItem "<that path>"`
