@@ -1,0 +1,110 @@
+{
+  "_about": "Valid fixtures for the Composer contracts (S75). The stand-in server answers each tool with its output here; app/composer/contracts.test.js checks every entry validates. Ids and times are made up.",
+  "tools": {
+    "propose_plan": {
+      "input": {
+        "task_id": "task-voice-fix",
+        "title": "Fix the push-to-talk release delay",
+        "repo": "AgentCommandCenter",
+        "why": "The fix and its test touch different files from the docs lane, so they can run side by side.",
+        "lanes": [
+          {
+            "lane_id": "lane-1",
+            "does": "Fix the release delay in the push-to-talk handler and add a test.",
+            "provider": "claude",
+            "model": "opus-5.5",
+            "effort": "high",
+            "model_reason": "Building: the model rule's default.",
+            "files": ["app/renderer/stt-bootstrap.js", "app/renderer/stt-bootstrap.test.js"],
+            "check": "The new test fails before the fix and passes after; npm test is green.",
+            "tier": 1,
+            "context": "Blue's report of the delay and the handler's current code path."
+          },
+          {
+            "lane_id": "lane-2",
+            "does": "Update the voice section of the user guide.",
+            "provider": "claude",
+            "model": "sonnet-5.5",
+            "effort": "medium",
+            "model_reason": "A docs chore.",
+            "files": ["docs/USER-GUIDE.md"],
+            "check": "The guide names the new behaviour.",
+            "tier": 1,
+            "context": "Lane 1's change summary.",
+            "after": ["lane-1"]
+          }
+        ]
+      },
+      "output": {
+        "plan_id": "plan-1",
+        "task_id": "task-voice-fix",
+        "state": "proposed",
+        "lane_check": { "ok": true, "conflicts": [] },
+        "agent_count": 2
+      }
+    },
+    "start_pane": {
+      "input": { "plan_id": "plan-1", "lane_id": "lane-1" },
+      "output": { "pane_id": "pane-1", "lane_id": "lane-1", "state": "starting", "model": "opus-5.5", "effort": "high", "tier": 1 }
+    },
+    "send_brief": {
+      "input": {
+        "pane_id": "pane-1",
+        "brief": "Fix the delay between releasing Ctrl Space and the transcript reaching the talk box. Change only app/renderer/stt-bootstrap.js and its test. Add a test that fails on the current code (release to transcript takes more than 300 ms with the fake recorder) and passes after the fix. Do not touch other renderer files.",
+        "done_checks": ["The new test fails before the fix and passes after.", "npm test is green."],
+        "blue_words": "the transcript shows up way after I let go of the key"
+      },
+      "output": { "pane_id": "pane-1", "delivery": "delivered" }
+    },
+    "read_status": {
+      "input": { "pane_id": "pane-1" },
+      "output": { "pane_id": "pane-1", "state": "working", "since": "2026-12-06T12:30:00Z", "model": "opus-5.5", "effort": "high", "tier": 1 }
+    },
+    "wait": {
+      "input": { "pane_ids": ["pane-1", "pane-2"], "timeout_seconds": 600 },
+      "output": {
+        "timed_out": false,
+        "statuses": [
+          { "pane_id": "pane-1", "state": "turn_ended", "since": "2026-12-06T12:41:00Z", "model": "opus-5.5", "effort": "high", "tier": 1 },
+          { "pane_id": "pane-2", "state": "waiting_for_reset", "since": "2026-12-06T12:35:00Z", "model": "sonnet-5.5", "effort": "medium", "tier": 1, "reset_at": "2026-12-06T15:00:00Z" }
+        ]
+      }
+    },
+    "interrupt": {
+      "input": { "pane_id": "pane-1" },
+      "output": { "pane_id": "pane-1", "sent": "esc" }
+    },
+    "pause_all": {
+      "input": {},
+      "output": { "paused": true, "since": "2026-12-06T12:45:00Z" }
+    },
+    "read_receipt": {
+      "input": { "pane_id": "pane-1" },
+      "output": {
+        "pane_id": "pane-1",
+        "receipt_state": "ok",
+        "receipt": {
+          "v": 1,
+          "outcome": "done",
+          "files_changed": ["app/renderer/stt-bootstrap.js", "app/renderer/stt-bootstrap.test.js"],
+          "tests": [{ "command": "npm test", "result": "pass", "summary": "all suites green" }],
+          "open_questions": [],
+          "claims": [
+            { "text": "Release to transcript now takes under 300 ms with the fake recorder.", "certainty": "verified" },
+            { "text": "The real microphone path behaves the same.", "certainty": "not_verified" }
+          ]
+        }
+      }
+    }
+  },
+  "refusal": { "code": "thread_not_sendable", "message": "The pane is waiting on Blue; nothing is typed into it." },
+  "events": [
+    { "v": 1, "seq": 1, "at": "2026-12-06T12:29:00Z", "kind": "message", "from": "blue", "text": "the transcript shows up way after I let go of the key" },
+    { "v": 1, "seq": 2, "at": "2026-12-06T12:29:30Z", "kind": "intent", "action": "start", "task_id": "task-voice-fix", "lane_id": "lane-1", "provider": "claude", "model": "opus-5.5", "effort": "high", "tier": 1 },
+    { "v": 1, "seq": 3, "at": "2026-12-06T12:29:31Z", "kind": "state", "task_id": "task-voice-fix", "pane_id": "pane-1", "to": "starting" },
+    { "v": 1, "seq": 4, "at": "2026-12-06T12:30:00Z", "kind": "refusal", "tool": "send_brief", "pane_id": "pane-1", "code": "thread_not_sendable", "message": "The pane is waiting on Blue; nothing is typed into it." },
+    { "v": 1, "seq": 5, "at": "2026-12-06T12:41:00Z", "kind": "receipt", "pane_id": "pane-1", "receipt_state": "unreadable", "reason": "claims.0.certainty: invalid option" },
+    { "v": 1, "seq": 6, "at": "2026-12-06T12:45:00Z", "kind": "pause", "by": "button" },
+    { "v": 1, "seq": 7, "at": "2026-12-06T12:50:00Z", "kind": "resume", "by": "phrase" }
+  ]
+}

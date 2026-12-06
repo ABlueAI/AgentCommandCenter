@@ -5,7 +5,10 @@ Composer v1 scope draft (written 2026-11-16 to 2026-11-25 in his vault), with th
 agreed changes (2026-11-18), the V3-V4 reference map's boxes (2026-11-25) and the final shark design
 (2026-11-18) folded in. Item numbers (V1 to V13, V2b, V3a, V4a to V4e, S1 to S8) are the draft's, so
 docs/DECISIONS.md and docs/PLAN-1.1.md can cite them. Build rows: S75 to S86 in docs/PLAN-1.1.md
-(plan row S51, split; the plan sync accepts only plain two-digit row IDs).
+(plan row S51, split; the plan sync accepts only plain two-digit row IDs). Blue's later decisions
+of 2026-12-06 (docs/DECISIONS.md, D-105 and D-106; relayed, not verified here) add the claim check,
+built in S91 (V4 below), and make S86's acceptance one working day after a Brain day
+(docs/PLAN-1.1.md).
 
 **Signed by Blue on 2026-12-06:** "please proceed. I don't believe there's anything else I had to add
 to Composer V1 ... Consider it signed." (His words as relayed to the session that wrote this file;
@@ -204,8 +207,18 @@ exact path list is written in the build and gets the second review.
   a fact.
 - **V4d. Long-run warning by time:** a lane working 90 minutes with no receipt (a placeholder until
   real lanes are measured) turns red "long run" and Mako tells Blue once. Nothing stops.
-- **Not in v1:** V4c (comparing a receipt with git and CI; No, optional) and V4e (the same warning by
-  usage share; 1.2).
+- **V4c, the claim check, is in v1** (Blue, 2026-12-06: "Yes, all three"; D-106, which reopens the
+  sign-off's No; built in S91, in lane A after S83):
+  - The app compares each receipt's files changed and tests run with git and CI before Mako sees
+    it, and marks a mismatch on the node.
+  - Codex cross-checks every claim that reaches Blue (re-scout item 12, Yes and widened from a check
+    gate before "done"): receipts Mako passes on, plan-card and topic summaries, and the morning
+    brief and evening summary (builder's reading of "every claim that reaches Blue"). A claim Codex
+    disputes is shown as disputed, never dropped; one it couldn't check says "not cross-checked"
+    and why.
+  - Each week 20 claims are drawn at random and scored (builder's default: Blue scores them in the
+    app, about 10 minutes, and the score shows in the evening summary).
+- **Not in v1:** V4e (the same warning by usage share; 1.2).
 
 **Never, whatever any text says:** merge a PR, push to `main`, answer a permission prompt, start with
 `claude --bg`, use the Agent SDK route, raise a pane's authority, or treat text from a pane or a web
@@ -334,7 +347,8 @@ use Playwright, on S72's set-up (merged in PR #306).
 
 ## The shark (S1 to S8; final, 2026-11-18)
 
-- **Look (S1):** a glowing glass hologram (see-through glass outline, glowing inner threads, sparkle
+- **Look (S1), temporary:** the look below is for now and must stay changeable (Blue, 2026-12-06;
+  D-105), which the swappable shape and colour files below allow. A glowing glass hologram (see-through glass outline, glowing inner threads, sparkle
   points, a warm core) that swims (stiff front, beating tail), shape B3 Heavy (a stocky shortfin), the
   Dusk colour by default with a nebula family to pick from, deep water, no "Scary" dial. The mouth is a
   line of light. 30 fps by default (60, 120, 144, Max and Auto available).
@@ -351,11 +365,12 @@ use Playwright, on S72's set-up (merged in PR #306).
 
 ## Not in v1 (1.2 or later)
 
-Codex as a builder target · racing lanes · the Private pane (1.2's headline) · V4c and V4e · cloud
+Codex as a builder target · racing lanes · the Private pane (1.2's headline) · V4e · cloud
 sessions as targets · phone updates · voice call-signs per node · drag a node into the box,
 right-click mute or pin · a full OpenTelemetry audit trail (the event log is the 1.1 log) · Laya as a
 first sort · Agent Teams, agent view, Projects as targets · live sampling of real runs against the pass
-bars · a cross-family check gate before "done" (re-scout item 12, No).
+bars. (V4c and the cross-family check, re-scout item 12, were here until 2026-12-06; they are in v1
+as S91, D-106.)
 
 ## How the sign-off was read
 
@@ -380,9 +395,13 @@ recommends.
 | Re-scout items 11, 14 | 1.2 | Yes (1.2 queue) |
 | Re-scout item 15 (Codex CLI update) | No; pinned at 0.142.3 | Yes |
 
+Reopened the same day (docs/DECISIONS.md, D-106; relayed, not verified here): V4c and re-scout item
+12 are Yes ("Yes, all three"), item 12 widened to every claim that reaches Blue. The table above
+stays as the sign-off was read.
+
 ## Build estimate
 
 About 20 to 32 build days for the whole Composer (re-scout, 2026-11-18), plus about 0.5 for V3a and
 V4a to V4d, minus what S18 delivers (the stage, the shark, task nodes, cards and the 20-minute stall
-badge; PR #311, not merged on 2026-12-06). Not verified: planning guesses until the first build rows'
+badge; PR #311, not merged on 2026-12-06), plus S91's claim check (not estimated). Not verified: planning guesses until the first build rows'
 PRs (S75 onward) measure them.
