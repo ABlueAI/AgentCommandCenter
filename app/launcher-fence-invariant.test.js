@@ -408,8 +408,11 @@ const REGIONS = [
     // Re-pinned after merging main (#325, #323) on 2026-12-03: main's pane-ID reservation, its input
     // checks, cwd resolution, shell -NoProfile start, refusal paths and exit guard, plus this PR's
     // launch-folder, role-definition and opening-prompt checks (the region above).
-    utf16Length: 18705,
-    sha: '473d10b267be261da8f29acc1f7ca5961c70172b4891ad8bde6da1231412fd8f',
+    // Re-pinned for PR #419 (X video posts, Blue 2026-12-05: "Add it in 1.1"): the one change in this
+    // region is the invalid-video-URL Logs text, "(YouTube/Vimeo)" -> "(YouTube, Vimeo or X)".
+    // Previous pin retained: 18705 / 473d10b267be261da8f29acc1f7ca5961c70172b4891ad8bde6da1231412fd8f
+    utf16Length: 18711,
+    sha: 'bc1869068294ab6d1b71e8ba4249ed73e22852b4a1d82d0fbdb64dadd2c15afe',
   },
 ];
 
