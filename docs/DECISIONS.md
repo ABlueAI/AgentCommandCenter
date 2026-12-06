@@ -3,6 +3,20 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-06: automated testing joins 1.1, after the scope freeze (D-103)
+
+Blue said this on 2026-12-06 to the session that handed this work to PR #423; his words are quoted
+as that hand-off relayed them (not verified here: this cloud session can't see that chat). On
+2026-12-02 he had said, in the same relay, that checks which can run automatically in a sandbox or
+VM should not be his. It is an exception to the scope freeze ("frozen by 12/1", 2026-11-21) on his
+word, as AGENTS.md "Scope freeze" requires. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-103: automated testing is in 1.1**, as plan row S74: (a) S72's E2E job covers the PC checks he cut on 2026-12-01 (D-095) as far as GitHub's Windows runners can (issue #388); (b) a sandboxed test lane for what CI can't run, in a Windows VM or a disposable machine, never his own Windows account. | "we need that in 1.1 ... Manual testing is just not an option at this point." |
+| **🤖 Claude decided: one row, two parts.** PR #423 builds (a) and writes (b)'s design (docs/PLAN-1.1.md, "S74 details"); (b)'s build is the next PR on the same row, so the row stays `IN PROGRESS` after #423 merges. Builder's reading of the hand-off, which asked for (b) "as a design to build next, not code in this PR". | — |
+| **🤖 Claude decided: a covered cut step stays closed.** BLUE-CHECKLIST.md keeps each cut step "Cut by Blue, 2026-12-01 (D-095)" and adds which S74 test now covers which part, so no PC check is reopened or asked of him again (D-095). | — |
+
 ## 2026-12-02: plan rows that waited only on a cut PC check are done (follows D-095)
 
 Blue said this on 2026-12-02 in his main chat (Mako main), answering its recommendation, from PR
