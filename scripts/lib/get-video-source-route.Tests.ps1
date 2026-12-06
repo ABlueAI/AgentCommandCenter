@@ -25,6 +25,14 @@ Describe 'Resolve-VideoSourceRoute' {
         (Resolve-VideoSourceRoute -Url 'https://vimeo.com/12345' -Mode video).Route | Should Be 'cli'
     }
 
+    # Blue, 2026-12-05 ("Add it in 1.1"): X video posts are downloaded with yt-dlp, in every mode.
+    foreach ($xUrl in @('https://x.com/someone/status/1234567890', 'https://twitter.com/someone/status/1234567890', 'https://mobile.twitter.com/someone/status/1234567890')) {
+        foreach ($xMode in @('video', 'transcript', 'audio')) {
+            It "routes $xUrl in $xMode mode to the CLI (yt-dlp download + attach)" {
+                (Resolve-VideoSourceRoute -Url $xUrl -Mode $xMode).Route | Should Be 'cli'
+            }
+        }
+    }
     It 'routes transcript mode to the CLI even for a YouTube URL (needs yt-dlp .srt)' {
         (Resolve-VideoSourceRoute -Url 'https://www.youtube.com/watch?v=abc123' -Mode transcript).Route | Should Be 'cli'
     }

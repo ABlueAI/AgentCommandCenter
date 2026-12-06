@@ -6,8 +6,9 @@ it, adding the date and how they checked. Blue can tick boxes himself, or tell a
 
 Permanent link: https://github.com/ABlueAI/AgentCommandCenter/blob/main/BLUE-CHECKLIST.md
 
-Last updated 2026-12-01 by Claude (D-095: 16 PC checks cut by you, steps 75 and 89 ticked, the
-"Open for Blue" list updated); earlier, on 2026-11-24, by Claude (S14, PR #253: step 18 ticked with your go on the UI, step 77
+Last updated 2026-12-06 by Claude (PR #424, the Composer v1 sign-off: step 60 closed as replaced
+by S86, steps 102 and 103 added, the "Open for Blue" list updated); earlier, 2026-12-01 by Claude
+(D-095: 16 PC checks cut by you, steps 75 and 89 ticked, the "Open for Blue" list updated); earlier, on 2026-11-24, by Claude (S14, PR #253: step 18 ticked with your go on the UI, step 77
 added to read the brief's questions); earlier, on 2026-11-23, by Claude (S53's AgentPlayback verdict recorded and step 67 ticked, PR
 #208); earlier, on 2026-11-23 (S37, PR #218: step 69 added, a 3-minute live check of the
 account guard on the PowerShell tool); earlier, on 2026-11-21 (your decisions of 2026-11-16 to 2026-11-21, PR #212: steps 27
@@ -37,7 +38,9 @@ struck as superseded, steps 22 and 27 handed to agents (your part of each is don
 evidence in the step. Later the same day (issue #304): step 27 ticked against the routine read-back
 recorded in docs/RUNNER.md, and step 81 (from PR #283) added. On 2026-12-01 (D-095, the PC-check
 rule): you cut 16 PC checks without testing them, so they leave this list, and steps 75 and 89 are
-ticked from your report. This is everything still open for you on `main`, grouped by when. Each
+ticked from your report. On 2026-12-06 (PR #424) you signed the Composer v1 scope: step 60 is
+replaced by S86 and leaves this list, and steps 102 and 103 join it. This is everything still open
+for you on `main`, grouped by when. Each
 link goes to the section that holds the step. Under D-090 (your words, 2026-11-25; on `main` since
 PR #301 merged on 2026-11-26) agents decide procedural PR questions themselves, such as "one more
 push" or "one more review run", so those are not listed here.
@@ -74,12 +77,17 @@ push" or "one more review run", so those are not listed here.
 - [Step 58](#from-the-mako-11-decision-sheet-2026-11-16), **by Friday 2026-11-27**: the
   lessons-learned draft, when the agent sends it (15 minutes). If it isn't done, the tune-up runs
   from the draft as it is (your decision, 2026-11-22).
-- [Step 60](#from-the-mako-11-decision-sheet-2026-11-16), **overdue** (it was set for 2026-11-24):
-  the Composer prototype day. No scores are recorded; give an agent your scores, or a new date.
 - [Step 63](#from-the-mako-11-decision-sheet-2026-11-16), **Monday 2026-11-30**: the Codex check-in
   (5 minutes).
 - [Step 85](#from-your-open-source-verdicts-2026-11-25), **any day after S68 (PR #300) merges**: start
   the claude-security trial scan (an afternoon, you at the start and the end).
+
+**Composer v1, once its build rows merge** (docs/PLAN-1.1.md "S51 details"):
+
+- [Step 102](#from-the-composer-v1-sign-off-pr-424), after S79 (the safe phrase) merges: set the
+  phrase in Mako's Settings (5 minutes).
+- [Step 103](#from-the-composer-v1-sign-off-pr-424), after S75 to S85 merge: two working days with
+  the Composer, then score it (S86).
 
 **PC-check evenings** (Tuesdays and Fridays; next: Friday 2026-11-27, then Tuesday 2026-12-01):
 
@@ -118,12 +126,15 @@ push" or "one more review run", so those are not listed here.
 
 **Inputs only you can hand over (no step number; their plan rows wait on them):**
 
-- **The Composer v1 scope sign-off** (S51, `NEEDS BLUE (scope pending sign-off)` in
-  docs/PLAN-1.1.md; "Do next" item 7). The scope is being written in your separate Composer chat;
-  once you sign it, the spec goes into the repo and a plan change splits S51 into build sessions.
-  S71 (the elephant-goldfish trial) also waits on that spec. The 1.1 scope freezes on 2026-12-01.
-- **The Composer scout report** (S49, `NEEDS BLUE (scout report)`): it is in your vault, so hand it
-  to the session that runs S49's independent audit, in that session, never on GitHub.
+- **The Composer role prompt and the replay's test set** (S80 and S86; you signed the scope on
+  2026-12-06, PR #424): the role prompt as revised after the practice test, and the 10 test tasks
+  with their answer key, are in your vault. S80 is `NEEDS BLUE` for them: once S79 and S85 have
+  merged, start S80's session yourself and hand them over there; hand the test set to S86's session
+  too. Never on GitHub.
+- **The Composer scout report and study material** (S49, `NEEDS BLUE (VM trial, and the vault
+  material the write-ups need)`): they are in your vault, so hand them to the session that writes
+  S49's audit and records, in that session, never on GitHub. S49's hands-on trial needs your VM. S49
+  no longer holds up any Composer build row.
 - **The agent-roles package and brief** from your agent-roles chat: S28's package
   ([Waiting on you](#waiting-on-you-the-runner-wont-ask): an issue you open as `ABlueAI`, or a
   hand-off to an agent in its own session), and S60's brief from the same chat.
@@ -153,8 +164,8 @@ task didn't cover and blockers after 3 tries still come to you, with a default; 
 "Deciding without asking"); **step 80**, setting up the commander on H1, once S67's PR is merged: it is what
 starts the build sessions and sends you the merge order each evening.
 
-1. **Step 60**, the Composer practice test on **2026-11-22**, then prototype day on **2026-11-23**
-   (3 to 5 real tasks). Either may slip a day if Claude Max isn't active yet.
+1. ~~**Step 60**, the Composer practice test on **2026-11-22**, then prototype day on **2026-11-23**
+   (3 to 5 real tasks).~~ Replaced by S86, step 103 (2026-12-06, PR #424).
 2. **Step 59**, re-link Codex reviews to `ABlueAgent` (about 5 minutes; your yes, 2026-11-16), and
    **step 65**, Dependabot alerts and security updates on (about 3 minutes; your words, 2026-11-18).
    **Step 63** on 2026-11-30: the Codex check-in, the first of the weekly checks. **Step 68**,
@@ -169,7 +180,8 @@ starts the build sessions and sends you the merge order each evening.
    merged by then, do step 69 (3 minutes) before step 49.
 6. **Step 56**, memory setup (about 45 minutes over 2 days), when S48's PR asks for it, and
    **step 55**, H1 trial part 2, the aquarium (15 to 20 minutes), when S20's PR asks for it.
-7. Your Composer scope sign-off unblocks S51.
+7. ~~Your Composer scope sign-off unblocks S51.~~ Signed 2026-12-06; S51 is split into S75 to S86
+   (PR #424).
 8. **Step 57** (the "Mako" Firefox profile's preset URLs, 10 minutes), **step 58** (the lessons-learned
    draft, 15 minutes; by 2026-11-27, before it if the work runs ahead) and **step 61** (an agent deletes the StarNet clone, a leftover local copy on
    your PC, and the OpenCode leftovers; you say when).
@@ -1327,7 +1339,11 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
   keep automatic reviews on for `ABlueAI/AgentCommandCenter`.
   - *Done when:* you say it is done. Claude checks on GitHub that Codex reviews the next PR
     `ABlueAgent` opens without being asked, and ticks this with the date and that PR's number.
-- [ ] **60. The Composer prototype day.** **A normal working day plus 30 minutes of scoring**, on
+- **60. ~~The Composer prototype day.~~ Replaced.** *Replaced by S86 (Composer v1 acceptance), Blue
+  2026-12-06: his sign-off of the Composer v1 scope (docs/DECISIONS.md, D-104); PR #424 proposes the
+  replacement and merging it approves it. Not done and not passed: no scores were recorded. Step 103
+  is S86's two working days. The text below is kept so links still work.* **A normal working day
+  plus 30 minutes of scoring**, on
   **2026-11-23**, after S49's test sheet is ready and before any Composer code (your decision,
   2026-11-21). Either date may slip a day if Claude Max isn't active yet.
   - **First, 2026-11-22: the practice test (S49).** Mako's role prompt plans the 10 test tasks
@@ -1764,10 +1780,13 @@ open PRs (#253 and #254).
     only "outside window", tell an agent.
   - *Verify the one guard left to the prompt (2 minutes):* in a Claude Code session in
     `D:\Mako\command`, run `/permissions` and try adding a rule that allows RemoteTrigger only for
-    running a routine. If Claude Code accepts such a rule, tell an agent, which will narrow the
+    getting and running a routine (each tick needs both). If Claude Code accepts such a rule, tell an agent, which will narrow the
     permission file to it. If not, nothing technical stops the commander from changing a routine;
     only its prompt does (docs/COMMANDER.md "What is verified and what isn't"). Going on with this
     step means you accept that.
+  - If the log ever says "runner routine not found" or "digest routine not found", the tick started
+    nothing: a routine's trigger ID changed or RemoteTrigger's get was refused (docs/COMMANDER.md
+    "Routines by trigger ID"). Tell an agent.
   - *Done when:* the commander has run on H1 for one full day, a runner fire it started shows in
     claude.ai/code, and the evening digest reached your phone; tell any agent "step 80
     done" and it ticks this with the date.
@@ -1908,6 +1927,35 @@ the token path when no App config exists). The full reference is docs/MAKO-TOKEN
     checks the `mako-token-check` push's pusher on GitHub (the branch's push event, while the branch
     exists, or the repository's activity list), ticks this with the date and what it saw, and marks
     S35's set-up done in the next status PR.
+
+## From the Composer v1 sign-off (PR #424)
+
+Steps 102 and 103 come from your sign-off of the Composer v1 scope on 2026-12-06 (docs/DECISIONS.md,
+D-104; docs/COMPOSER-V1.md; build rows S75 to S86 in docs/PLAN-1.1.md). Neither is a PC check (D-095):
+step 102 is a set-up step and step 103 is the acceptance S86 replaces prototype day with. No build
+row asks you for a PC check now: their checks are automated tests or the builder's own (S77's
+by-hand MCP Inspector run), and S79's PR decides under D-095 whether the real Windows Hello prompt,
+which CI can't run, needs one.
+
+- [ ] **102. Set the Composer's safe phrase.** **About 5 minutes**, any time after S79's PR (the safe
+  phrase) merges; until then, and until you set it, Mako refuses every Tier 3 lane.
+  - Pick the phrase yourself and keep it only in your password manager. Never type it into a chat,
+    the talk box, a pane, a PR, an issue or the vault, and never tell an agent what it is or hint at
+    it.
+  - In Mako, open Settings, find the safe-phrase box S79 adds, and type the phrase there. If you
+    forget it later, you set a new one there after Windows Hello.
+  - *Done when:* you tell any agent "step 102 done" (no phrase, just that). It ticks this with the
+    date, on your word: an agent can't see your PC or the phrase, and S79's tests cover the check
+    itself.
+- [ ] **103. Composer v1 acceptance: two working days with the Composer (S86).** **Two normal
+  working days, plus about 45 minutes of scoring**, once S75 to S85 have merged (about 2 to 3 weeks
+  after PR #424 merges; not verified, a planning guess). It replaces prototype day (step 60).
+  - Work two normal days with the Composer on the brain tab, giving it your real tasks.
+  - Then score its splits, briefs and model choices against the pass bars in docs/COMPOSER-V1.md
+    "V12", with S86's session. If that session asks for the replay's private test set, hand it over
+    there, never on GitHub.
+  - *Done when:* you give S86's session your scores. Its PR records them against the pass bars,
+    with a fix row or your word for each miss, and ticks this with the date.
 
 ## Coming up this month (the runner will ask when it gets there)
 

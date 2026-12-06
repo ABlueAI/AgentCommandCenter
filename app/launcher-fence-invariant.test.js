@@ -453,8 +453,12 @@ const REGIONS = [
     // S35's additions described above: the agentAppPrep line and its refusal, the ptyEnv argument, the
     // `github-app` log word and the skipped token notice). main's #330 launcher and role checks are
     // byte-identical to main's pin.
-    utf16Length: 19058,
-    sha: '785a4389b80355428ac583b5bd8849951fbf6866cfacbdac88a9582c61642106',
+    // Previous pin retained (S35 before PR #419's merge): 19058 / 785a4389b80355428ac583b5bd8849951fbf6866cfacbdac88a9582c61642106
+    // RE-PINNED (S35 merged with main after #419, 2026-12-06, by the PR sweeper), 19058 -> 19064 code
+    // units (+6): the one change in this region is #419's invalid-video-URL Logs text,
+    // "(YouTube/Vimeo)" -> "(YouTube, Vimeo or X)" (main's own re-pin, 18705 -> 18711, is the same +6).
+    utf16Length: 19064,
+    sha: 'e2d3058ae936b7ad93ea48537008374763148da7a00e8f447bdb29d5d49679ef',
   },
 ];
 
