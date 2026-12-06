@@ -504,3 +504,57 @@ building the coordinator; if not, its patterns are mined with Blue's OK. Agent T
 small trials for comparison, Projects only after the merge gap (issue #85) is closed. Conductor, parallel-code,
 crystal, Emdash, Cloudroom, Gumloop and n8n are pattern sources only, and Activepieces is the
 prototype candidate for the later workflow-automation session.
+
+## S75 (2026-12-06): the re-scout's verdicts and the MCP TypeScript SDK
+
+Added by S75 (PR #437), as its plan row asks. The verdicts below are the Composer re-scout's
+(2026-11-18) as `main` records them; the re-scout report itself is in Blue's vault, not in this
+repo, so items `main` doesn't record are marked so (not verified here; check against the report).
+
+### The re-scout's verdicts
+
+| Item | Verdict | Where `main` records it |
+|---|---|---|
+| 1. An event log and a six-call provider adapter, so Claude and Codex plug into the same slots | Agreed: in S51, now S75 and S76 (BUILD FRESH, patterns mined from T3 Code) | docs/DECISIONS.md 2026-11-21 item 9; docs/COMPOSER-V1.md "V2", "V5" |
+| 2. Worker reports from the `Stop` hook's last message; V2b shrinks to the "ask" tool | Agreed: S78 | the same; docs/COMPOSER-V1.md "V2", "V4" |
+| 3. A restricted launch line for the Composer pane | Agreed: S80 | the same; docs/COMPOSER-V1.md "V1" |
+| 4. One checked send path with refusal codes and an MCP SDK tool server with a per-pane token | Agreed: S75 (codes and schemas), S77 (the path and server) | the same; docs/COMPOSER-V1.md "V4" |
+| 5. The injection guard | Agreed: S77 | the same; docs/COMPOSER-V1.md "V4" |
+| 6. The offline replay | Agreed: S49's practice test, then S85 | docs/COMPOSER-V1.md "V12" |
+| 8, 9, 10, 12, 16 and question 7 | No (out of v1) | docs/DECISIONS.md 2026-12-06 (D-104) |
+| 13. Replace Windows Hello for the phrase reset | No: Hello kept for 1.1 | docs/COMPOSER-V1.md "V4" |
+| 15. Update the Codex CLI | No: stays pinned at 0.142.3 | docs/COMPOSER-V1.md "V6" |
+| 7, 11, 14 | Not recorded on `main` (not verified) | — |
+
+Three.js as the shark's engine (scope item S8) was agreed with the re-scout's changes, behind a pin,
+a scan and Blue's OK (docs/DECISIONS.md 2026-11-21 item 9); S18 (PR #311) vendored it.
+
+### The MCP TypeScript SDK: ADOPT (🤖 builder's default, D-090)
+
+The spec names it (docs/COMPOSER-V1.md "V4": "the official MCP TypeScript SDK over stdio"), so
+adopting it is the default; S75 uses its `McpServer`, `StdioServerTransport`, `Client` and
+`StdioClientTransport`, and nothing from its HTTP, SSE or OAuth parts.
+
+| | `@modelcontextprotocol/sdk` | `zod` |
+|---|---|---|
+| Version, pinned exactly | 1.32.2 (published 2026-10-23) | 4.6.7 (published 2026-10-12), the SDK's schema library |
+| Licence | MIT | MIT |
+| Source | github.com/modelcontextprotocol/typescript-sdk; npm maintainers from Anthropic and modelcontextprotocol.io | github.com/colinhacks/zod |
+| Integrity (lockfile) | `sha512-SWsVtH/0vULSQStoZ6xxH2K09Li8fXYTMC64ZeogCdpZ3XSi1eCPOByV1OpuJxuI3OcmHhosDWYyii07tpPsLw==` | `sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==` |
+
+**Scan (2026-12-06, verified by running each):**
+
+- **China-origin check: pass.** Neither package is or calls an AI model; the SDK is the protocol
+  library published by the MCP project (started by Anthropic). No transitive package is an AI model
+  or a hosted AI client.
+- **What comes in:** 90 new lockfile entries, mostly the SDK's HTTP transports (express, hono,
+  cors, jose and their dependencies), which Mako never loads: the stand-in imports only the server
+  and stdio modules, and its test checks that it requires no network or process module. No new
+  entry has an install script (`hasInstallScript` on none).
+- **Licences:** MIT, ISC, BSD-2-Clause and BSD-3-Clause only; `app/third-party-notices.test.js`
+  (the S57 licence guard) passes on the new lockfile.
+- **Release age:** resolved with `npm install --before=2026-11-21`, so every new package version
+  was published at least 15 days before this PR (newest: `@hono/node-server` 2.1.11, 2026-11-20).
+- **Advisories:** `npm audit --omit=dev` reports no advisory for any new package. The 4 high
+  advisories it shows (sharp's bundled libvips through `@huggingface/transformers` and
+  `kokoro-js`, and `tar`) are already on `main`, unchanged by this PR.
