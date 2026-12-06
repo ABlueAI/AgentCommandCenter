@@ -622,7 +622,7 @@ function createWindow() {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      webviewTag: true,
+      webviewTag: false,
       // Forwards MAIN's already-made layout decision into the preload's process.argv.
       // additionalArguments is set at window construction by the main process, so renderer script
       // cannot add, remove, or forge it. Empty array = production Dockview; the token is present
