@@ -38,3 +38,16 @@ relayed.
   `docs/research/`: what it found, what it missed, what it cost, and whether it is worth using
   again. Nothing is installed into `.claude/` or the app.
 - Any further use needs a new verdict from Blue.
+
+## Pin and trial (S71, 2026-12-06)
+
+- **Pin** (verified: `git ls-remote` on `https://github.com/google/elephant-goldfish-model` and a
+  clone at the tag): tag `v0.1.1`, commit `dea7761de06ce5b51c177ebb9bba0469f24af5a4` (annotated tag
+  object `0c00c16fcae1c0985c2faeaaf4f651ac529f2ddf`). Licence Apache-2.0 (the `LICENSE` file at the
+  tag). It is a set of reviewer prompts and an orchestration skill, not a program: it calls no model
+  of its own and needs no key or paid service.
+- **Pin-and-scan:** China-origin check passed; SkillSpector 2.13.7 `--no-llm` gives the full tree
+  `DO_NOT_INSTALL` (install scripts, CI and tests) and the 27 prompt files the trial used `SAFE`.
+- **Trial:** one run on docs/COMPOSER-V1.md; result, cost and the builder's recommendation in
+  [docs/research/S71-elephant-goldfish-trial.md](../research/S71-elephant-goldfish-trial.md).
+  Nothing was installed. Any further use still needs Blue's verdict.
