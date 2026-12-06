@@ -282,6 +282,22 @@ function assert(condition, label) {
     'absent analysisMode falls back to video (script -VideoScout fallback) → SDK');
   assert(predictVideoRoute('https://vimeo.com/123', 'video').route === 'cli',
     'Vimeo predicts CLI (fileUri only ingests YouTube)');
+  // Blue, 2026-12-05 ("Add it in 1.1"): X video posts take the same download + CLI-attach route.
+  for (const url of ['https://x.com/someone/status/1234567890', 'https://twitter.com/someone/status/1234567890',
+    'https://mobile.twitter.com/someone/status/1234567890']) {
+    for (const mode of ['video', 'transcript', 'audio']) {
+      assert(predictVideoRoute(url, mode).route === 'cli', `${new URL(url).hostname} in ${mode} mode predicts CLI`);
+    }
+  }
+  {
+    const x = 'https://x.com/someone/status/1234567890';
+    const ranged = buildVideoScoutArgs({ videoUrl: x, analysisMode: 'video', startOffset: 0, endOffset: 30 });
+    assert(/only works for YouTube URLs/.test(ranged.error || ''), 'a time range on an X post is refused (slices stay YouTube-only)');
+    const sliced = buildVideoScoutArgs({ videoUrl: x, analysisMode: 'video', sliceRanges: [{ start: 0, end: 10 }, { start: 20, end: 30 }] });
+    assert(typeof sliced.error === 'string' && sliced.error.length > 0, 'time slices on an X post are refused');
+    const plain = buildVideoScoutArgs({ videoUrl: x, analysisMode: 'video' });
+    assert(plain.error === null && plain.notes.some((n) => /^route=CLI/.test(n)), 'a plain X video run is accepted with a route=CLI note');
+  }
   assert(predictVideoRoute('https://www.youtube.com/watch?v=abc', 'transcript').route === 'cli',
     'transcript mode predicts CLI even for YouTube');
   assert(predictVideoRoute('https://www.youtube.com/watch?v=abc', 'audio').route === 'cli',

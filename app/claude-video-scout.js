@@ -160,6 +160,12 @@ function ytDlpRefusal(result, fallback) {
   if (/Private video|Video unavailable|This video is not available|members-only|Sign in to confirm your age/i.test(text)) {
     return new ScoutError('Video could not be read: it is private, age-restricted or unavailable.');
   }
+  // Any other video only a signed-in account can watch: yt-dlp's login hint names --cookies (it
+  // follows YouTube's private and age errors too, so those are matched first), and its X extractor
+  // words two cases itself. Video Scout never signs in or passes cookies.
+  if (/--cookies|requires authentication|not authorized to view/i.test(text)) {
+    return new ScoutError('Video could not be read: it can only be watched when signed in (for example a sensitive X post or a protected account). Video Scout never signs in or passes cookies.');
+  }
   if (/does not pass filter/i.test(text)) {
     return new ScoutError('Video could not be read: it is a livestream or longer than the longest-video setting.');
   }
@@ -188,9 +194,11 @@ function requireSubscription(result) {
 
 // ---- FFmpeg, FFprobe and yt-dlp argument arrays (no shell, ever) ----------------------------
 
+// --use-extractors full-matches yt-dlp's extractor names (yt-dlp 2026.12.06), so each site's main
+// extractor only: 'twitter' reads X video posts (Blue, 2026-12-05: "Add it in 1.1").
 const downloadOptions = [
   '--ignore-config', '--no-plugin-dirs', '--no-cache-dir', '--no-playlist',
-  '--use-extractors', 'youtube,vimeo', '--no-progress', '--no-warnings',
+  '--use-extractors', 'youtube,vimeo,twitter', '--no-progress', '--no-warnings',
 ];
 function metadataArgs(url) {
   return [...downloadOptions, '--simulate', '--print', '%(.{duration,live_status,is_live,is_upcoming})j', '--', url];
