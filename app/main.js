@@ -1633,7 +1633,12 @@ ipcMain.handle('page-report-to-reviewer', async (e) => {
       text = fs.readFileSync(fd, 'utf8');
     } finally { fs.closeSync(fd); }
   } catch (err) {
-    return { ok: false, error: 'page-report-missing', hint: 'The Page Reader has not written report.md yet.' };
+    if (err.code === 'ENOENT') {
+      return { ok: false, error: 'page-report-missing', hint: 'The Page Reader has not written report.md yet.' };
+    }
+    const reason = helperError(err);
+    reportIpcRefusal('page-report-to-reviewer read', reason);
+    return { ok: false, error: 'page-report-read-failed', hint: `Could not read the Page Reader report (${reason}).` };
   }
   const sandbox = await createOutputSandbox('page-report');
   if (!sandbox || !sandbox.ok) return { ok: false, error: 'page-report-sandbox-failed' };
@@ -1697,6 +1702,22 @@ ipcMain.handle('review-diff', async (e, req) => {
   }
   const dir = launcherAuthorizer.authorize(req.worktree);
   if (!dir.ok) return refuse(dir.reason);
+  // A review diff covers tracked files only, so untracked additions would be left out silently:
+  // refuse and name them (up to five) so the operator can stage them and retry.
+  const fileName = '.agent-review.diff';
+  let untracked;
+  try {
+    const listing = await runHelper('git', ['-C', dir.dir, 'ls-files', '--others', '--exclude-standard', '-z'],
+      { maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+    untracked = listing.split('\0').filter((name) => name && name !== fileName);
+  } catch (error) {
+    return refuse('git-untracked-check-failed', helperError(error));
+  }
+  if (untracked.length) {
+    const names = untracked.slice(0, 5).map((name) =>
+      JSON.stringify(name.length > 120 ? name.slice(0, 120) + '…' : name)).join(', ');
+    return { ok: false, error: `Untracked files outside the review diff (${untracked.length}): ${names}. Stage them to include them, then retry.` };
+  }
   let diff;
   try {
     diff = await runHelper('git', ['-C', dir.dir, 'diff', '--end-of-options', `refs/heads/${base}`, '--'],
@@ -1704,7 +1725,6 @@ ipcMain.handle('review-diff', async (e, req) => {
   } catch (error) {
     return refuse('git-diff-failed', helperError(error));
   }
-  const fileName = '.agent-review.diff';
   const file = path.join(dir.dir, fileName);
   if (!diff.trim()) return { ok: true, empty: true, fileName };
   try { fs.writeFileSync(file, diff, 'utf8'); }
