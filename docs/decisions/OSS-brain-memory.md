@@ -247,9 +247,12 @@ pass, is #439's own.
   provider, model and dimensions before the first start. basic-memory ignores unknown config keys
   silently (verified: `config_models.py` line 932, `extra="ignore"`), so a misspelt key would leave
   the BAAI default in place: a pre-start check reads basic-memory's effective config and refuses to
-  start unless provider, model and dimensions equal the pinned values, and a test fails if the model
-  cache folder (set explicitly; fastembed's `cache_dir`, `fastembed_provider.py` line 62) is missing,
-  lacks the pinned model, or holds any `BAAI/*` model; first run on a copy of the vault, then one reviewed "add permalinks" commit; read-only tool
+  start unless provider, model and dimensions equal the pinned values: provider `openai`,
+  `semantic_embedding_api_base` at the local `llama-server`, Granite R2, 768 dimensions (until
+  Sxx-new-M2 adds the GPU, M1 starts that same server on the CPU). The pinned model is checked where
+  it is served: the GGUF's SHA-256 before `llama-server` loads it. A test fails if fastembed's cache
+  folder (set explicitly; `cache_dir`, `fastembed_provider.py` line 62) is missing or holds any
+  `BAAI/*` model; it is never required to hold the pinned model, which fastembed doesn't serve; first run on a copy of the vault, then one reviewed "add permalinks" commit; read-only tool
   list for every agent except the S48 note writer; `core/` notes locked. Done when the Composer and
   a builder pane find a planted note by keyword and by meaning, and no BAAI file exists. 1.5 days.
   Needs S48 merged.
