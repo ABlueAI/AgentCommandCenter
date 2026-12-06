@@ -2063,6 +2063,14 @@ You can start on the first one now, which saves time later.
   records your words in `docs/decisions/OSS-symvibe.md`.
   - *Done when:* PR #287 is merged (the defaults stand) or your own verdict is in the record word for
     word; the agent ticks this with the date and which.
+- [ ] **106. Your verdict on further use of elephant-goldfish (S71, PR #444).** **About 5 minutes**,
+  any evening after merging PR #444. Read "Worth using again?" at the end of
+  `docs/research/S71-elephant-goldfish-trial.md` (the builder recommends yes, narrowly: once per new
+  spec, four personas plus stage 8, never installed) and say yes, no or "yes, but ..." in any agent
+  session or on a PR. An agent then writes your words and the date into the blank there and into
+  `docs/decisions/OSS-elephant-goldfish.md`. No further run happens before then.
+  - *Done when:* your verdict is in both files word for word; the agent ticks this with the date and
+    the PR that recorded it.
 
 ## Dated reminders
 
