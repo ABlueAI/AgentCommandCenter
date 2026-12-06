@@ -1915,7 +1915,7 @@ accounts and drive permissions.
     and `Get-ChildItem "D:\Example"` for one locked folder. Both must fail with "Access to the path
     ... is denied". If either lists files, stop and tell an agent.
   - Which programs then run as this user (Mako's agent panes, the commander tick) is a later step
-    an agent proposes (follow-up issue on PR #439); this step only sets up the user and proves the
+    an agent proposes (issue #442); this step only sets up the user and proves the
     locks.
   - *Done when:* you tell an agent both commands were denied. It ticks this with the date, on your
     word: an agent can't see H1.
