@@ -1284,6 +1284,8 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     out.
 - [ ] **55. H1 trial part 2: the aquarium.** **15 to 20 minutes**, on H1, when S20's PR asks for it
   (after step 54).
+  - First check the control room toolbar says "Claude status: on"; if not, set it up, then open
+    fresh panes. (Panes opened while it was off never report; their creatures say so.)
   - With a few live panes open, look at the aquarium tab: one creature per live pane, in the right
     colour within about 2 seconds, and a click on a creature opens its pane.
   - *Done when:* you tell an agent what you saw (or what differed). It ticks this with the date in
@@ -1700,6 +1702,25 @@ Step 93 comes from PR #334 (issue #273). Step numbers 86, 87 and 90 to 92 belong
     and your clipboard still holds what it held before.
   - *Done when:* you've told any agent what you saw (each check as above, or what differed); it
     ticks this with the date and how it checked.
+
+## From PR #330 (launcher and role checks)
+
+Step 94 comes from PR #330 (issues #259 and #264). Step numbers 86, 87 and 90 to 92 belong to open PRs.
+
+- [ ] **94. Check role launches on Windows BEFORE merging PR #330.** **About 15 minutes**, on the
+  next Tuesday or Friday PC-check evening. This one comes before the merge: PR #330 changes how
+  every role pane gets its definition and its fence, and only a real Claude Code pane shows that it
+  works.
+  - On your PC, check out PR #330's branch in a spare Mako checkout, run `npm ci` in `app\`, sync
+    the roles (`scripts\sync-roles.ps1`), and fully restart Mako from that checkout.
+  - Start a Web Scout pane. Ask it to write a file outside its outputs folder (for example
+    `C:\temp\fence-test.txt`): it must be refused. Ask it to write inside its folder: it works.
+  - In a repo with its own `.claude\agents\builder.md`, start a Builder pane and ask it which
+    tools it has: they must match your synced `~\.claude\agents\builder.md`, not the repo's copy.
+  - Open the New agent dialog and create a worktree with a plain name such as `fence-check`; start
+    a Reviewer on it.
+  - *Done when:* you've told any agent what you saw (each check as above, or what differed); it
+    ticks this with the date and how it checked. If any check fails, don't merge PR #330.
 
 ## From the H1 commander (PR #282)
 

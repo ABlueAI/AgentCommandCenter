@@ -282,12 +282,17 @@ const REGIONS = [
     // logic itself is unchanged. The `let fencedCwd = null;` declaration sits just ABOVE this region's
     // start anchor. Behaviourally proven by the junction case in pty-start-authority-main.test.js.
     // Previous pin retained: 1896 / ba003038c21fb4c802fa0d86c0d65dd1e12774f24e57fe6568d15182c36d8de0
-    start: 'if (launch.fenced) {',
-    end: '// Never spawn into a missing directory',
-    // #262 requires existing directories and strict canonicalization before containment.
-    // Previous pin: 2183 / 080893bcf88208575975d6cea67703c646b944e9495e625cf82d71520d7b93dc
-    utf16Length: 1839,
-    sha: '567c16496534bb833680af30b7fc00b1014884685a4c2b2a3bbc204d98df1645',
+    // Launch checks authorize scoped directories and resolve the deployed role before spawning.
+    // Previous pin retained: 2183 / 080893bcf88208575975d6cea67703c646b944e9495e625cf82d71520d7b93dc
+    // Branch pin: 1834 / bb0ce888...; main's #262 pin over `if (launch.fenced) {`: 1839 / 567c1649...
+    // Re-pinned after merging main (#325) on 2026-12-03: main's fenced containment (strict realpath,
+    // inside the outputs root) is kept, and this PR adds the prepared-sandbox check, the exact deployed
+    // role definition, the role-folder rule and the opening-prompt allowlist; other folders go through
+    // main's resolvePtyWorkingDirectory. Region: this PR's start anchor to the S09 comment.
+    start: "const refuse = (reason) => refuseLaunch('Pane launch', reason);",
+    end: '// S09: a resume request',
+    utf16Length: 3265,
+    sha: 'c2e6bcc1e6b2e0258ed26f843f9ccaed409ab7d79f93c828ed6cbd016d3906f0',
   },
   {
     name: 'ptyEnv block',
@@ -309,9 +314,12 @@ const REGIONS = [
     // itself refuses the identity for either (pty-env.test.js and agent-git-env.test.js prove it).
     // Every other argument, the scrub and P1 are byte-identical.
     // Previous pin retained: 217 / 8227036cb1ce84d0c32fd38ff4999c6db71a9625dc6beba26b9a85dd6bec5f08
+    // The role launcher passes its checked definition to the env builder.
     // Page-reader navigation adds one buildPtyEnv argument with the app validator's path for the
     // classified fenced page-reader role. page-reader.test.js checks the deployed hook and its launch.
-    // Previous pin: 302 / fc8deeab81b2e88627956f87b871de00f210e5515ee82236214572db21b70088
+    // Re-pinned after merging main: main's page-reader pin (421) plus the role-definition line (+32).
+    // Previous pins: 302 / fc8deeab...; branch 334 / def093a0...; main 421 / 0341bc5c...
+    // Previous pin retained (main after #330): 453 / ef7d4bf80686b6cb4e08a968ca6536b97a6bc18131840790a27c011b26afa40d
     //
     // RE-PINNED (S35, GitHub App mode, merged with main's page-reader pin on 2026-12-02), 421 -> 458
     // code units. Exactly ONE added line, +37: `    agentApp: agentAppPrep.agentApp,` as a new
@@ -319,11 +327,16 @@ const REGIONS = [
     // ABOVE the handler): `agentApp` is set only for an agent pane whose App config and key are in
     // place, and buildPtyEnv applies it only to an unfenced, non-Video-Scout agent pane (agent-git-env
     // tests prove it). Every other argument, the scrub and P1 are byte-identical.
+    // Previous pin retained (S35 before #330): 458 / abbb0212ac9f1dbf4642437b4c8595ce334b3f5a4e0f06996ad62406f480f072
     // Previous pin retained: 421 / 0341bc5cc23ed5060a8d25e459c9415dcd3c36343896f45c21609f1f3fdc7ea2
+    //
+    // RE-PINNED (S35 merged with main after #330, 2026-12-06), 453 -> 490 code units: main's region
+    // plus the same one S35 line (+37), placed after `agentGitToken,` and before main's
+    // `roleDefinition: definition,`. Both arguments are kept; nothing else differs from main.
     start: 'const fencedRole = launch.fenced;',
     end: 'let p;',
-    utf16Length: 458,
-    sha: 'abbb0212ac9f1dbf4642437b4c8595ce334b3f5a4e0f06996ad62406f480f072',
+    utf16Length: 490,
+    sha: '22e1ac6e1480986c89725a436c2895bd272a350acc876e381b4868befc5bef45',
   },
   {
     name: 'pty-start handler',
@@ -402,6 +415,15 @@ const REGIONS = [
     // block, spawn sink and failure cleanup are unchanged. The S09 assertions at the end of this file
     // pin the new wiring.
     // Previous pin retained: 17354 / 1ed564dea4af33f5dbe7afcb47b0d0cb2178ff1fb289a60b2e37a3d078581b2d
+    // Launcher input and role source checks run before the admission claim and spawn.
+    // Page-reader navigation adds the argument pinned above and rewords the env comment.
+    // Previous pins: 18861 / 790e4fa2...; branch 16824 / a3e67026...; main 18721 / 3376aed5...
+    // Branch pin after merging #331: 16964 / d40b506a...; main's #325 pin: 18369 / b1ff8254...
+    // Re-pinned after merging main (#325, #323) on 2026-12-03: main's pane-ID reservation, its input
+    // checks, cwd resolution, shell -NoProfile start, refusal paths and exit guard, plus this PR's
+    // launch-folder, role-definition and opening-prompt checks (the region above).
+    // Previous pin retained (main after #330): 18705 / 473d10b267be261da8f29acc1f7ca5961c70172b4891ad8bde6da1231412fd8f
+    //
     // Page-reader navigation adds the argument pinned above. Comments describe its environment
     // scope and the separate responsibilities of the launcher's cwd check and the tool hook.
     // Previous pin: 18861 / 790e4fa29a245a5064c1d1da05940f73f8a7b0c250747150bb601d378ef313f6
@@ -423,10 +445,16 @@ const REGIONS = [
     // once-per-run "started WITHOUT the ABlueAgent token" notice is skipped for an App pane. The sender
     // gate, classification, reservation check, fenced-role cwd gate, admission claim, WebFetch
     // decision, spawn sink and failure cleanup are main's, unchanged.
-    // Previous pin retained (S35 before this merge): 19074 / 5e6b413c458c4f76fdba0d76d2ba1cd18a71ed7d45e7feec1025f374e5cce9d0
+    // Previous pin retained (S35 before the 2026-12-03 merge): 19074 / 5e6b413c458c4f76fdba0d76d2ba1cd18a71ed7d45e7feec1025f374e5cce9d0
     // Previous pin retained (S35's base): 18721 / 3376aed51170cb667c3030155985b52c949d3af3e9d6fc88396270cde0677121
-    utf16Length: 18722,
-    sha: '7d3920f35b732a1971b069298fa782d696a8c9a6574dc377d55a27fbc93adaa3',
+    //
+    // Previous pin retained (S35 before #330): 18722 / 7d3920f35b732a1971b069298fa782d696a8c9a6574dc377d55a27fbc93adaa3
+    // RE-PINNED (S35 merged with main after #330, 2026-12-06), 18705 -> 19058 code units (+353, exactly
+    // S35's additions described above: the agentAppPrep line and its refusal, the ptyEnv argument, the
+    // `github-app` log word and the skipped token notice). main's #330 launcher and role checks are
+    // byte-identical to main's pin.
+    utf16Length: 19058,
+    sha: '785a4389b80355428ac583b5bd8849951fbf6866cfacbdac88a9582c61642106',
   },
 ];
 
@@ -521,16 +549,33 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
 
 // FENCE BOUNDARY CORRECTION (L1) content assertions — pinned as wiring so a future re-pin cannot drop
 // them with the hash. The fenced branch records the canonical cwd it resolved from, and the spawn cwd
-// uses it for fenced launches; other launches require their own directory authorization.
+// uses it for fenced launches; other launches require their own directory authorization. #330: a fenced
+// folder must also be a sandbox prepared for that role, and every role pane gets its exact deployed
+// definition after its folder is approved.
 {
   const gateStart = mustFind(src, 'if (launch.fenced) {', 'fenced gate');
   const gate = src.slice(gateStart, mustFind(src, '// Never spawn into a missing directory', 'fenced gate end'));
   const assignAt = gate.indexOf('fencedCwd = resolvedCwd;');
-  assert(assignAt !== -1 && assignAt > gate.indexOf('ptyStartAuthority.authorizeFencedRole({ role: launch.role, cwd: resolvedCwd })'),
-    'L1: the fenced branch records resolvedCwd only AFTER the definition resolved from it was accepted');
+  const fencedDefinitionAt = gate.indexOf('definition = ptyStartAuthority.authorizeRole({ role: launch.role }, true);');
+  const sandboxAt = gate.indexOf('const sandbox = launcherAuthorizer.authorize(declaredCwd, { sandboxRole: launch.role });');
+  assert(assignAt !== -1 && fencedDefinitionAt !== -1 && assignAt > fencedDefinitionAt,
+    'L1: the fenced branch records resolvedCwd only AFTER the deployed definition was accepted');
+  assert(sandboxAt !== -1 && sandboxAt > gate.indexOf("return fenceRefuse('fenced-cwd-outside-outputs-sandbox');")
+    && gate.includes('if (!sandbox.ok) return refuse(sandbox.reason);')
+    && gate.includes("if (!equalLaunchPaths(sandbox.dir, resolvedCwd)) return refuse('not-authorized');")
+    && fencedDefinitionAt > sandboxAt,
+    'a fenced folder inside the outputs root must also be a sandbox prepared for its role, before its definition is read');
   assert(src.includes("const workingDir = fencedCwd !== null ? { ok: true, dir: fencedCwd }\n    : resolvePtyWorkingDirectory(opts.cwd, launch)")
     && src.includes('const cwd = workingDir.dir;'),
     'L1: fenced launches spawn from the canonical cwd; other launches resolve an authorized directory');
+  const tail = src.slice(mustFind(src, '// Never spawn into a missing directory', 'cwd selection'),
+    mustFind(src, '// S09: a resume request', 'cwd selection end'));
+  assert(tail.indexOf("return refuse('role-folder-missing');") !== -1
+    && tail.indexOf("return refuse('role-folder-missing');") < tail.indexOf('resolvePtyWorkingDirectory(opts.cwd, launch)'),
+    'a role pane with no folder is refused before any home-folder default');
+  assert(tail.indexOf('definition = ptyStartAuthority.authorizeRole({ role: launch.role }, false);')
+    > tail.indexOf('const cwd = workingDir.dir;'),
+    'an unfenced role definition is resolved after its folder is authorized');
 }
 
 // CONTROLLED WEBFETCH content assertions — pinned as wiring so a future re-pin cannot drop them with the
@@ -541,7 +586,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
   const claimAt = handler.indexOf('admissionPaneClaimed = admissionLaunch.controlled === true;');
   const decideAt = handler.indexOf('const webFetch = controlledWebFetchLaunch({');
-  const buildAt = handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null)');
+  const buildAt = handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition)');
   assert(claimAt !== -1 && decideAt > claimAt && buildAt > decideAt,
     'WebFetch: the claim, then the grant decision, then the command — in that order');
   assert((handler.match(/buildAgentCommand\(/g) || []).length === 1,
@@ -562,7 +607,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
   const mintAt = handler.indexOf('const claudeSessionId = resumeSessionId\n    || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === \'claude\'))\n      ? crypto.randomUUID() : null);');
   assert(mintAt !== -1 && mintAt > handler.indexOf('const webFetch = controlledWebFetchLaunch({')
-    && mintAt < handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null)'),
+    && mintAt < handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition)'),
     'S08: the session ID is main-minted (crypto.randomUUID) for role and claude CLI panes, before the command');
   assert((handler.match(/opts\.sessionId|opts\[/g) || []).length === 0,
     'S08: the handler never reads a session ID (or any computed field) from the renderer');
@@ -632,7 +677,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
     'S10/S31: buildAgentCommand adds the mode and tool lists only through authorityArgs (role and bare claude)');
   assert(!/\.authority\b/.test(builder) && !/\.permissionMode\b/.test(builder),
     'S10: buildAgentCommand never reads the renderer level or a raw mode field');
-  const promptAt = builder.indexOf('// Optional opening prompt');
+  const promptAt = builder.indexOf('if (initialPrompt)');
   assert(builder.indexOf('cmd += authorityArgs(launch);') !== -1 && builder.indexOf('cmd += authorityArgs(launch);') < promptAt,
     'S10/S31: in a role command the mode and tool lists come before the opening prompt');
 }

@@ -374,9 +374,14 @@ process.stdout.write('\nindex.html ships the EMBEDDED dock and loads no Dockview
   // `window.ccVideoScoutUsage` and touches no DOM.
   // S20 adds the aquarium engine and the aquarium view: 36 -> 38. Both publish a window global
   // (`ccAquariumEngine`, `ccAquarium`) and build nothing until app.js creates the aquarium.
-  assert(scriptTags === 38, `index.html loads exactly 38 <script src> tags — the original 21 plus the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358) and S20's aquarium engine and view (found ${scriptTags})`);
+  // The shared task-name validator (`../task-name.js`) loads before app.js: 38 -> 39.
+  assert(scriptTags === 39, `index.html loads exactly 39 <script src> tags — the original 21 plus the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view and the shared task-name validator (found ${scriptTags})`);
   assert(/<script src="video-scout-usage-line\.js"><\/script>/.test(indexSrc),
     'the #358 Video Scout usage-line gate is loaded');
+  const taskValidator = '<script src="../task-name.js"></script>';
+  assert(indexSrc.split(taskValidator).length === 2
+    && indexSrc.indexOf(taskValidator) < indexSrc.indexOf('<script src="app.js"></script>'),
+    'the shared task-name validator loads once before the launcher');
   assert(/<script src="aquarium-engine\.js"><\/script>/.test(indexSrc) && /<script src="aquarium\.js"><\/script>/.test(indexSrc), 'S20: the two added scripts are exactly the aquarium engine and the aquarium view');
   assert(/<script src="session-resume-view\.js"><\/script>/.test(indexSrc),
     'the S09 resume view is loaded');
