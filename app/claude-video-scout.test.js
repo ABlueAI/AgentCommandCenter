@@ -228,7 +228,7 @@ test('sends shell-free CLI arguments, scene-sampled 640 px frames and the local 
   const video = path.join(calls[2].cwd, 'video.mp4');
   assert.deepEqual(calls[2].args, [
     '--ignore-config', '--no-plugin-dirs', '--no-cache-dir', '--no-playlist', '--use-extractors',
-    'youtube,vimeo', '--no-progress', '--no-warnings', '--ffmpeg-location', 'ffmpeg',
+    'youtube,vimeo,twitter', '--no-progress', '--no-warnings', '--ffmpeg-location', 'ffmpeg',
     '--max-filesize', '4G', '--match-filter', 'duration <= 3600 & !is_live & !is_upcoming',
     '-f', 'bv[ext=mp4][width<=1280][height<=1280]+ba[ext=m4a]/b[ext=mp4][width<=1280][height<=1280]',
     '--merge-output-format', 'mp4', '-o', video, '--', url,
@@ -470,11 +470,15 @@ test('analyzes video with no audio track and does not call Whisper', async (t) =
 });
 
 test('real FFmpeg: scene changes and the gap are sampled, static repeats are deduped, frames are 640 or 1280 px', async (t) => {
-  try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); }
-  catch (err) {
-    if (err.code !== 'ENOENT') throw err;
-    t.skip('FFmpeg executable unavailable');
-    return skipped;
+  for (const tool of ['ffmpeg', 'ffprobe']) {
+    try { execFileSync(tool, ['-version'], { stdio: 'ignore' }); }
+    catch (err) {
+      if (tool === 'ffmpeg' && err.code === 'ENOENT' && process.env.MAKO_REQUIRE_FFMPEG !== '1') {
+        t.skip('FFmpeg executable unavailable');
+        return skipped;
+      }
+      throw new Error(`FFmpeg coverage required: ${tool} could not run. Install FFmpeg and ffprobe on PATH.`, { cause: err });
+    }
   }
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'test-s54-ffmpeg-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
@@ -600,7 +604,7 @@ test('Video Scout offers both providers and Claude bypasses the Gemini key and l
     openInAppTerminal: (launch) => launches.push(launch),
     appendLog: () => {}, clearSliceRowErrors: () => {}, collectSliceRowValues: () => [],
     videoRangeUi: { detectStaleSliceRows: () => null }, readVideoAnalysisFocus: () => ({}),
-    readClaudeVideoSettings: () => settingsResult,
+    readClaudeVideoSettings: () => settingsResult, videoUrlCheck: require('./renderer/video-url-check'),
   });
   const sync = js.slice(js.indexOf('function syncVideoProvider()'), js.indexOf('// Reflect what the modal'));
   const start = js.indexOf('async function launchVideoScout(');
@@ -712,6 +716,14 @@ test('refuses live streams, bad downloads, over-limit probes, bad sampling data 
     [{ metadata: stdout({ duration: 30, is_live: true }) }, /use an uploaded video or a finished livestream/, 2],
     [{ metadata: { code: 1, stdout: '', stderr: "ERROR: [youtube] x: Sign in to confirm you're not a bot" } }, /yt-dlp -U/, 2],
     [{ metadata: { code: 1, stdout: '', stderr: 'ERROR: [youtube] x: Private video' } }, /private, age-restricted or unavailable/, 2],
+    // yt-dlp 2026.12.06 adds its --cookies login hint to YouTube's own sign-in reasons: those keep
+    // the private/age message, not the sign-in one.
+    [{ metadata: { code: 1, stdout: '', stderr: "ERROR: [youtube] x: Private video. Sign in if you've been granted access to this video. Use --cookies-from-browser or --cookies for the authentication." } }, /private, age-restricted or unavailable/, 2],
+    [{ metadata: { code: 1, stdout: '', stderr: 'ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users. Use --cookies-from-browser or --cookies for the authentication.' } }, /private, age-restricted or unavailable/, 2],
+    // yt-dlp 2026.12.06's words for X posts that need a signed-in account.
+    [{ metadata: { code: 1, stdout: '', stderr: 'ERROR: [twitter] 1234567890: NSFW tweet requires authentication. Use --cookies-from-browser or --cookies for the authentication.' } }, /can only be watched when signed in.*never signs in or passes cookies/, 2],
+    [{ metadata: { code: 1, stdout: '', stderr: 'ERROR: [twitter] 1234567890: You are not authorized to view this protected tweet. Use --cookies-from-browser or --cookies for the authentication.' } }, /can only be watched when signed in/, 2],
+    [{ download: async () => ({ code: 1, stdout: '', stderr: 'ERROR: [twitter] 1234567890: NSFW tweet requires authentication' }) }, /can only be watched when signed in/, 3],
     [{ download: async () => stdout(null) }, /the downloader produced no MP4/, 3],
     [{ download: async () => ({ code: 1, stdout: '', stderr: 'ERROR: Requested format is not available' }) }, /no MP4 format at or below 1280 px/, 3],
     [{ download: async () => ({ code: 1, stdout: '', stderr: 'ERROR: something new' }) }, /yt-dlp could not download an MP4\.$/, 3],
@@ -801,10 +813,12 @@ test('IPC refuses credentials, ports, bad pane IDs and over-long focus before an
     log: () => {}, analyze: async () => { analyzed.push(1); return 'report'; },
   });
   for (const [req, message] of [
-    [{ id: 'pty1', url: 'https://u:p@example.com/watch?v=x' }, /YouTube or Vimeo/],
-    [{ id: 'pty1', url: 'https://www.youtube.com:8443/watch?v=x' }, /YouTube or Vimeo/],
+    [{ id: 'pty1', url: 'https://u:p@example.com/watch?v=x' }, /YouTube, Vimeo or X/],
+    [{ id: 'pty1', url: 'https://www.youtube.com:8443/watch?v=x' }, /YouTube, Vimeo or X/],
     [{ id: 'pty0', url }, /refused this window or pane/],
     [{ id: '../x', url }, /refused this window or pane/],
+    [{ id: 'pty1', url, extra: true }, /invalid launch request/i],
+    [{ id: 'pty1', url, settings: [] }, /settings must be an object/i],
     [{ id: 'pty1', url, focus: 'x'.repeat(2001) }, /too long/],
   ]) {
     assert.match(scout.run(good, req).error, message);

@@ -51,7 +51,7 @@ docs/DECISIONS.md 2026-11-25, "Codex's lane, reworded").
 - S43 done;
 - Blue's go on the UI (step 18).
 
-**Chain 1, the Composer (S51):**
+**Chain 1, the Composer (S51; since 2026-12-06 rows S75 to S86, docs/PLAN-1.1.md "S51 details", PR #424):**
 - Its back-end lane (dispatch tools, run ledger, provider adapter) starts once the scope is signed
   and S38 is done, about 2026-11-27 to 11-30.
 - Its screen pieces start once S66 (the shared navigation) exists.
@@ -103,9 +103,9 @@ re-estimated on the day.
 
 | Mark | Must be true |
 |---|---|
-| 1. Composer (mandatory) | the dispatch tools merged, and S51 pieces worth at least 13 build days merged |
+| 1. Composer (mandatory) | the dispatch tools (S77) merged, and Composer pieces (S75 to S85) worth at least 13 build days merged |
 | 2. Navigation (mandatory) | S66 merged and look-reviewed |
-| 3. Gate rows | S37, S38, S41 to S43, S48, S49, S50, S57, S58, S61, S14 merged |
+| 3. Gate rows | S37, S38, S41 to S43, S48, S49, S57, S58, S61, S14 merged (S50 was dropped on 2026-12-06 and folded into S86, PR #424, so it no longer counts) |
 | 4. Other tabs | S18 and S19 merged or in review; S20 started |
 | 5. Remaining (mandatory) | 36 build days or fewer (12 working days × 3 lanes to 2027-01-03) |
 
@@ -124,8 +124,8 @@ checklist stays the source of truth for each step's instructions.
 |---|---|---|
 | 2026-11-22 | merge the plan-change PR (#212) | done (merged 2026-11-22) |
 | 2026-11-23 | answer this file's open decisions; 64: hand over the schedule | done (decisions 6 and 7 still open) |
-| 2026-11-24 | 60: Composer prototype day | a working day + 45 to 90 |
-| 2026-11-25 | finish the Composer v1 scope | 60 to 150 |
+| 2026-11-24 | 60: Composer prototype day (replaced by S86, step 103, on 2026-12-06; PR #424) | a working day + 45 to 90 |
+| 2026-11-25 | finish the Composer v1 scope (signed 2026-12-06; docs/COMPOSER-V1.md) | 60 to 150 |
 | 2026-11-27, earlier if ahead | 55: aquarium trial part 2; the design visuals (step 55 as written needs S20's PR, which the lane plan puts after 12-06; which trial this date is for is to confirm) | 35 to 80 |
 | 2026-11-27, before it if ahead | 58: lessons review; 68: verdict on S48's OSS record | 45 to 55 |
 | 2026-11-30, then weekly to 12-28 | 63: Codex check-in | 5 to 10 each |

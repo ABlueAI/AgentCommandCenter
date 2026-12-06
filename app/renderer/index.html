@@ -361,10 +361,10 @@
           <p class="muted small caveat">Media resolution is enforced for YouTube URLs in video mode (sent to the API directly — LOW cuts video tokens ~65%). For non-YouTube/local files the CLI fallback applies and the choice is recorded in the run log only (the installed Gemini CLI has no flag for it).</p>
         </div>
         <label for="analysisFocusInput">Analysis focus / instructions <span class="muted">(optional)</span></label>
-        <textarea id="analysisFocusInput" rows="3" maxlength="4000" placeholder="e.g. Prioritize pricing objections, onboarding friction, and concrete UI patterns."></textarea>
+        <textarea id="analysisFocusInput" rows="3" placeholder="e.g. Prioritize pricing objections, onboarding friction, and concrete UI patterns."></textarea>
         <p id="analysisFocusError" class="range-error hidden"></p>
         <p class="muted small">Steers the analysis toward what you care about while preserving the required report format and every section. Leave blank for the standard analysis.</p>
-        <p class="muted small" id="analysisFocusCounter">0 / 2000</p>
+        <p class="muted small" id="analysisFocusCounter">0 / 2,000</p>
       </div>
       <div id="pageReaderOpts" class="modal-opt hidden">
         <p class="muted small">Opens the page in Playwright's own Chromium window (no sign-in) and writes what it says to <code>report.md</code>. Read only: it can't click or type. If a robot check appears, complete it yourself in that window.</p>
@@ -386,10 +386,12 @@
   <script src="pty-parser.js"></script>
   <script src="video-scout-usage-line.js"></script>
   <script src="video-range-ui.js"></script>
+  <script src="video-url-check.js"></script>
   <!-- V4Q Phase B: must load BEFORE app.js — app.js reads window.videoModelPolicy at module scope
        to seed the per-modal-session policy, so a later <script> would leave it undefined. -->
   <script src="video-model-policy.js"></script>
   <script src="analysis-focus.js"></script>
+  <script src="../task-name.js"></script>
   <script src="claude-video-settings.js"></script>
   <script src="agent-dom.js"></script>
   <script src="authority-choice.js"></script>

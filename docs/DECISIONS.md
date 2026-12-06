@@ -2,6 +2,38 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+## 2026-12-06: Composer v1 scope signed (D-104)
+
+Blue said this on 2026-12-06 in his main chat (Mako main); his words are quoted as the hand-off for
+PR #424 relayed them (not verified here: this cloud session can't see that chat). How
+docs/COMPOSER-V1.md, docs/PLAN-1.1.md and BLUE-CHECKLIST.md follow it is proposed, pending Blue (PR
+#424); merging that PR approves it. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-104: the Composer v1 scope is signed.** docs/COMPOSER-V1.md is its public spec. S51 is split into build rows S75 to S86 (the hand-off named them S51a to S51l; the plan sync takes only two-digit IDs, so they are numbered plainly). | "please proceed. I don't believe there's anything else I had to add to Composer V1 ... Consider it signed." |
+| **🤖 Claude decided: every box still open takes the draft's recommended default** (V3, V4, V9, V10, V11 at 22:00, V13, S2, S3 and open questions 1 to 4; most were already recorded on 2026-11-21, items 18 and 19). Listed in docs/COMPOSER-V1.md "How the sign-off was read". | Builder's reading of the words above. |
+| **V3a, V4a, V4b and V4d are in v1; V4c is not; V4e is 1.2.** (The 2026-11-25 reference-map boxes, not recorded on `main` until now.) | "regarding v3/v4 proceed as recommended" (2026-11-25, relayed the same way) |
+| **🤖 Claude decided: re-scout items 8, 9, 10, 12 and 16 and question 7 stay out** (No, as recommended and not contested on 2026-11-18). | — |
+| **🤖 Claude decided (🔴 reopens 2026-11-16): S50's prototype day is no longer a gate.** It is folded into S86's acceptance, and checklist step 60 is closed as replaced, not passed. Blue ticked "a one-real-day prototype comes before any Composer code" on his 2026-11-16 sheet and set its dates on 2026-11-21 (item 11); this drops the "before any code" part. His merge approves it, or he says otherwise on the PR (keep it as the gate, or keep it optional before S81). | "nothing else to wait for" (2026-12-06, as relayed) |
+| **🤖 Claude decided: S49 no longer gates the Composer; S71 is `READY` once the spec is on `main`; S64 waits on S86 instead of S50.** | — |
+| **🤖 Claude decided: V6, the Codex review lane (S83), is in 1.1 with no build-day limit.** The draft said it moves to 1.2 past about 1 build day (Blue, 2026-11-16), but this log's 2026-11-21 entry, item 1, records that "integrated from the start" replaced that condition (a builder's reading there, approved when Blue merged PR #212). Blue says so on the PR if he wants the limit back. | — |
+| **🤖 Claude decided: each lane's order is in the rows' Needs** (docs/PLAN-1.1.md "S51 details"), so no one starts two rows of one lane at once; and S80 needs S85, because its done-when runs S85's replay. | — |
+
+## 2026-12-05: X video posts join Video Scout in 1.1, after the scope freeze (D-102)
+
+Blue said this on 2026-12-05 in his main chat (Mako main), after PR #419 made Video Scout refuse his
+X link visibly instead of letting the pane vanish, and listed X support as a follow-up needing his
+word under the 2026-12-01 scope freeze. His words are quoted as the hand-off for PR #419 relayed
+them (not verified here: this cloud session can't see that chat). It is an exception to the scope
+freeze ("frozen by 12/1", 2026-11-21) on his word, as AGENTS.md "Scope freeze" requires. 🤖 marks
+lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **X (Twitter) video posts are in 1.1**, added to Video Scout in PR #419 itself: `x.com`, `www.x.com`, `twitter.com`, `www.twitter.com` and `mobile.twitter.com` join `VIDEO_HOSTS` in `app/main.js` and the launch dialog's copy. They take the existing non-YouTube route (yt-dlp download, then the Gemini CLI attach, or the Claude Code route); time ranges and slices stay YouTube-only. A post that needs a signed-in account is refused visibly; Video Scout never passes cookies or credentials. | "Add it in 1.1" |
+| **🤖 Claude decided: no other X hosts.** Only the five hosts above; `mobile.x.com`, `t.co` short links and `video.twimg.com` media links stay refused (yt-dlp reads more). The five are the ones the hand-off from the Mako main chat listed; Blue's quoted words name no hosts (builder's reading). | — |
+| **🤖 Claude decided: no new plan row.** The work is in PR #419, so docs/PLAN-1.1.md records it in "Mako 1.1 scope" and its change log rather than as a session row. | — |
 
 ## 2026-12-03: S48 (vault memory) is built now, and the vault syncs through Git
 

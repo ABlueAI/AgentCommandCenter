@@ -72,6 +72,10 @@ const doc = { createElement: () => makeEl() };
     const d = badgeMod.describeView({ state: 'unknown', reason });
     assert(d.title.indexOf(badgeMod.REASON_TEXT[reason]) !== -1, `the tooltip explains "${reason}"`);
   }
+  // ...and every reason main can send has one, the not-enrolled refusal included (step 55)
+  for (const reason of Object.values(require('../pane-status/pane-status-freshness.js').UNKNOWN_REASON)) {
+    assert(Object.prototype.hasOwnProperty.call(badgeMod.REASON_TEXT, reason), `main's unknown reason "${reason}" has tooltip text`);
+  }
 
   // and the PROTOTYPE presentation is gone
   const all = Object.keys(badgeMod.STATE_LABEL).map((s) => badgeMod.describeView({ state: s }));
