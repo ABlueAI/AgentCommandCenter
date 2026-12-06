@@ -220,6 +220,12 @@ for (const [key, [version, integrity]] of Object.entries(S35_LOCK)) {
     && entry.resolved === `https://registry.npmjs.org/${name}/-/${file}-${version}.tgz`,
   `S35: ${name} is ${version} from registry.npmjs.org with the pinned integrity`);
 }
+// S35's OSS record (AGENTS.md "Engineering rules": OSS first) exists and names the same pinned integrity.
+{
+  const record = read('../docs/decisions/OSS-mako-token.md');
+  assert(record.includes('`@octokit/auth-app` 8.3.1') && record.includes(S35_LOCK['node_modules/@octokit/auth-app'][1]),
+    'S35: docs/decisions/OSS-mako-token.md records @octokit/auth-app 8.3.1 with the pinned integrity');
+}
 assert(currentLock.packages[''].devDependencies.electron === currentPkg.devDependencies.electron,
   'S36: lockfile root and manifest agree on the exact Electron pin');
 for (const [key, [version, integrity]] of Object.entries(IP_LOCK)) {
