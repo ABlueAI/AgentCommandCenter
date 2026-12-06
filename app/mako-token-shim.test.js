@@ -209,6 +209,12 @@ const EMPTY = path.join(path.dirname(BIN), 'gh-empty');
     // no PATH at all
     const nopath = buildPtyEnv({ baseEnv: {}, fencedRole: false, videoScout: false, paneStatusEnv: {}, agentGit: true, agentApp: app });
     assert(nopath.PATH === BIN, 'App mode: with no ambient PATH, PATH is just the launcher folder');
+    // App mode and main's checked role definition (#330) in the same pane: both are applied, neither replaces the other
+    const roleDefinition = { roleArg: 'checked role', settingsArg: 'checked hook settings' };
+    const withRole = buildPtyEnv({ baseEnv: { ...ambient, mako_launch_role_arg: 'ambient' }, fencedRole: false, videoScout: false, paneStatusEnv: {}, agentGit: true, agentGitToken: null, agentApp: app, roleDefinition });
+    assert(withRole.MAKO_LAUNCH_ROLE_ARG === roleDefinition.roleArg && withRole.MAKO_LAUNCH_ROLE_SETTINGS === roleDefinition.settingsArg
+      && Object.keys(withRole).filter((n) => /^mako_launch_role_/i.test(n)).length === 2, 'App mode with a role definition: the checked role arguments are emitted and the ambient variant removed');
+    assert(withRole.PATH === env.PATH && withRole.GH_CONFIG_DIR === EMPTY && withRole.GIT_CONFIG_VALUE_2 === gitHelperValue(BIN) && !('GH_TOKEN' in withRole), 'App mode with a role definition: the App entries are exactly as without one');
     // refusals are loud, not empty
     let thrown = await rejects(async () => buildAppAgentGitEnv({ config: { ...CONFIG, botUserId: 'x' }, binDir: BIN, ghConfigDir: EMPTY, ambientPath: '' }));
     assert(thrown && /config refused/.test(thrown.message), 'an invalid config throws instead of yielding an empty environment');
