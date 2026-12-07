@@ -1,5 +1,5 @@
 'use strict';
-// Run: node app/e2e/first-window-smoke.js [--app <dir>] [--expect-fail] [--artifacts <dir>]
+// Run: node app/e2e/first-window-smoke.js [--app <dir>] [--expect-fail] [--artifacts <dir>] [--brain-tab]
 //
 // S72: the e2e smoke test. Playwright's `_electron.launch` starts the real Mako (app/main.js,
 // through the repository's own pinned Electron) and checks that its first window loads:
@@ -24,6 +24,10 @@
 // exists) and a JSON report are written to that folder on the machine that ran it; CI doesn't upload
 // them yet (an S72 follow-up), so in CI the log's failure lines are the record.
 //
+// `--brain-tab` (S85, the brain tab's Playwright set-up for S81 and S82 to build on) also opens the
+// Brain tab from the shared navigation (S66) after boot and checks that it is selected and its panel
+// shows, with no uncaught error. It clicks the tab like Blue would, so the dev copy remembers it.
+//
 // `--expect-fail` inverts the exit code (0 only when the smoke check FAILED). CI uses it on the
 // broken fixture apps in app/e2e/fixtures/ on every run, so the job keeps proving it can fail.
 
@@ -38,10 +42,11 @@ const SETTLE_MS = 2000;            // watch for late uncaught errors after boot
 const HARD_TIMEOUT_MS = 180000;    // the whole run, close included
 
 function parseArgs(argv) {
-  const out = { appDir: APP_DIR_DEFAULT, expectFail: false, artifactsDir: null };
+  const out = { appDir: APP_DIR_DEFAULT, expectFail: false, artifactsDir: null, brainTab: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--expect-fail') out.expectFail = true;
+    else if (a === '--brain-tab') out.brainTab = true;
     else if (a === '--app' || a === '--artifacts') {
       const v = argv[i + 1];
       if (typeof v !== 'string' || v.startsWith('--')) throw new Error(`${a} needs a value`);
@@ -72,6 +77,10 @@ function verdict(obs) {
     if (obs.bridge !== true) failures.push('preload bridge: window.cc missing');
     if (!titleShowsBoot(obs.title)) failures.push(`boot: title "${obs.title}" is not the build label${obs.bootError ? ` (${obs.bootError})` : ''}`);
     if (obs.repoPicker !== true) failures.push('repo picker: #repoSelect not visible');
+    if (obs.brainTabWanted) {
+      if (obs.brainTabSelected !== true) failures.push(`brain tab: #makoTab-brain is not selected after a click${obs.brainTabError ? ` (${obs.brainTabError})` : ''}`);
+      if (obs.brainPanel !== true) failures.push('brain tab: #makoPanel-brain is not visible');
+    }
     for (const e of obs.pageErrors || []) failures.push(`uncaught page error: ${e}`);
   }
   // A step that threw says so itself, so a crash isn't reported only as the check it broke.
@@ -88,7 +97,7 @@ function oneLine(e) {
 async function run(opts) {
   const started = Date.now();
   const expectedUrl = entryUrlFor(opts.appDir);
-  const obs = { expectedUrl, pageErrors: [], stepErrors: [] };
+  const obs = { expectedUrl, pageErrors: [], stepErrors: [], brainTabWanted: opts.brainTab === true };
   const stepError = (step, e) => obs.stepErrors.push({ step, error: oneLine(e) });
   let electronApp = null;
   let page = null;
@@ -142,6 +151,19 @@ async function run(opts) {
     catch (e) { stepError('checking window.cc', e); }
     try { obs.repoPicker = await page.locator('#repoSelect').isVisible(); }
     catch (e) { stepError('checking #repoSelect', e); }
+    if (obs.brainTabWanted) {
+      try { await page.locator('#makoTab-brain').click({ timeout: BOOT_TIMEOUT_MS }); }
+      catch (e) { stepError('clicking the Brain tab', e); }
+      try {
+        await page.waitForFunction(() => {
+          const tab = document.getElementById('makoTab-brain');
+          return !!tab && tab.getAttribute('aria-selected') === 'true';
+        }, null, { timeout: 10000 });
+        obs.brainTabSelected = true;
+      } catch (e) { obs.brainTabSelected = false; obs.brainTabError = oneLine(e); }
+      try { obs.brainPanel = await page.locator('#makoPanel-brain').isVisible(); }
+      catch (e) { stepError('checking #makoPanel-brain', e); }
+    }
     await new Promise((r) => setTimeout(r, SETTLE_MS));
   })();
 
@@ -156,7 +178,8 @@ async function run(opts) {
     try {
       fs.mkdirSync(opts.artifactsDir, { recursive: true });
       if (page) {
-        try { await page.screenshot({ path: path.join(opts.artifactsDir, 'first-window.png'), timeout: 10000 }); }
+        const shot = opts.brainTab ? 'brain-tab.png' : 'first-window.png';
+        try { await page.screenshot({ path: path.join(opts.artifactsDir, shot), timeout: 10000 }); }
         catch (e) { result.screenshotError = oneLine(e); }
       }
     } catch (e) { result.artifactsError = oneLine(e); }
@@ -180,7 +203,7 @@ async function run(opts) {
     killError: result.killError || null,
   };
   if (opts.artifactsDir && !result.artifactsError) {
-    try { fs.writeFileSync(path.join(opts.artifactsDir, 'smoke-report.json'), JSON.stringify(report, null, 2) + '\n'); }
+    try { fs.writeFileSync(path.join(opts.artifactsDir, opts.brainTab ? 'brain-tab-report.json' : 'smoke-report.json'), JSON.stringify(report, null, 2) + '\n'); }
     catch (e) { report.artifactsError = oneLine(e); }
   }
   return report;
@@ -191,7 +214,7 @@ async function main() {
   try { opts = parseArgs(process.argv.slice(2)); }
   catch (e) { process.stderr.write(`first-window smoke: ${e.message}\n`); process.exit(2); }
   const report = await run(opts);
-  const name = path.basename(opts.appDir);
+  const name = path.basename(opts.appDir) + (opts.brainTab ? ', brain tab' : '');
   if (report.ok) process.stdout.write(`first-window smoke (${name}): PASS in ${report.durationMs} ms, title "${report.title}"\n`);
   else {
     process.stdout.write(`first-window smoke (${name}): FAIL in ${report.durationMs} ms\n`);

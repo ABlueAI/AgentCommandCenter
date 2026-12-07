@@ -99,6 +99,11 @@ jobs:
         working-directory: app
         timeout-minutes: 5
         run: node e2e/first-window-smoke.js --artifacts e2e-artifacts
+      # S85: the brain tab's Playwright set-up (S81 and S82 add their checks on top of it).
+      - name: Brain tab smoke on Mako
+        working-directory: app
+        timeout-minutes: 5
+        run: node e2e/first-window-smoke.js --brain-tab --artifacts e2e-artifacts
 
   pester:
     name: PowerShell tests (Windows)

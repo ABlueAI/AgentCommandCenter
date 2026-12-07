@@ -1,0 +1,31 @@
+'use strict';
+// S85 fixture grader: stands in for Codex grading the cards blind, so CI runs the replay end to end
+// with no model. It reads { blind_id, task: { prompt, answer }, card } on stdin and writes
+// { split_ok, briefs_ok, model_ok } on stdout, judged from the fixture answer key
+// ("lanes=N; models=a,b").
+//
+// Modes: --fail-on <text> exits 1 when the task prompt contains <text> (a grader that broke on one
+// card); --bad-answer writes a grade that doesn't fit the schema.
+
+const args = process.argv.slice(2);
+const failOn = args.includes('--fail-on') ? args[args.indexOf('--fail-on') + 1] : null;
+
+let raw = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (d) => { raw += d; });
+process.stdin.on('end', () => {
+  const input = JSON.parse(raw);
+  // Blind: the grader is given nothing that says which run, planted or calibration card this is.
+  const keys = Object.keys(input).sort().join(',');
+  if (keys !== 'blind_id,card,task,v') { process.stderr.write(`fixture grader: not blind (${keys})\n`); process.exit(3); }
+  if (failOn && input.task.prompt.includes(failOn)) { process.stderr.write('fixture grader: told to fail\n'); process.exit(1); }
+  if (args.includes('--bad-answer')) { process.stdout.write(JSON.stringify({ split_ok: 'yes' })); return; }
+  const want = Number((/lanes=(\d+)/.exec(input.task.answer) || [])[1]);
+  const models = ((/models=([^;]+)/.exec(input.task.answer) || [])[1] || '').split(',');
+  const lanes = input.card.lanes;
+  process.stdout.write(JSON.stringify({
+    split_ok: lanes.length === want,
+    briefs_ok: lanes.every((l) => l.context.length >= 20 && l.check.length >= 10),
+    model_ok: lanes.every((l) => models.includes(l.model)),
+  }));
+});
