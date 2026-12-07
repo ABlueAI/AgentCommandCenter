@@ -344,8 +344,8 @@ input:focus { outline: none; border-color: var(--accent); }
 
 /* ---- V5b2 Library / in-app report reader ---- */
 .lib-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--bg); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-.lib-search { flex: 1 1 180px; min-width: 140px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); padding: 5px 8px; }
-.lib-filter { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 6px; font-size: 12px; }
+.lib-search { flex: 1 1 180px; min-width: 140px; background: var(--panel-2); color: var(--text); border: 1px solid var(--muted); border-radius: var(--radius); padding: 5px 8px; }
+.lib-filter { background: var(--panel-2); color: var(--text); border: 1px solid var(--muted); border-radius: var(--radius); padding: 4px 6px; font-size: 12px; }
 .lib-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(260px, 360px) 1fr; gap: 10px; padding: 10px; overflow: hidden; }
 .lib-grid.has-maximized { display: block; }
 .lib-grid.has-maximized > .lib-list { display: none; }
