@@ -7,7 +7,8 @@
 //      --expect-fail before the real check, and runs the real check without it;
 //   3. Playwright is pinned to one exact version, in package.json and the lockfile, with the
 //      integrity recorded in docs/decisions/OSS-e2e-playwright.md;
-//   4. the two broken fixture apps exist.
+//   4. the two broken fixture apps exist;
+//   5. its speech-runtime step (#274) checks the same folders and files the renderer uses.
 // The smoke run itself launches Electron, so it runs in its own CI job, not here.
 
 const fs = require('fs');
@@ -26,7 +27,7 @@ const read = (...parts) => fs.readFileSync(path.join(repoRoot, ...parts), 'utf8'
 process.stdout.write('\nthe verdict\n');
 const url = smoke.entryUrlFor(__dirname);
 const good = {
-  expectedUrl: url, url, windowOpened: true, bridge: true, repoPicker: true, pageErrors: [],
+  expectedUrl: url, url, windowOpened: true, bridge: true, repoPicker: true, speechRuntime: true, pageErrors: [],
   title: 'Mako (dev) 1.0.0 · main@abc1234',
 };
 assert(smoke.verdict(good).ok === true, 'a fully booted first window passes');
@@ -42,6 +43,8 @@ const broken = {
   'no repo picker': { repoPicker: false },
   'an uncaught page error': { pageErrors: ['TypeError: x is undefined'] },
   'the hard timeout': { hardTimeout: true },
+  'the local speech runtime blocked': { speechRuntime: '../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.mjs did not import: blocked' },
+  'the speech runtime step never ran': { speechRuntime: undefined },
   'a step that threw (with every check otherwise passing)': { stepErrors: [{ step: 'checking window.cc', error: 'Target page closed' }] },
 };
 for (const [name, change] of Object.entries(broken)) {
@@ -131,6 +134,23 @@ process.stdout.write('\nthe fixtures\n');
 for (const f of ['exits-on-start/main.js', 'exits-on-start/package.json', 'never-boots/main.js',
   'never-boots/package.json', 'never-boots/renderer/index.html', 'never-boots/renderer/boot.js']) {
   assert(fs.existsSync(path.join(__dirname, 'e2e', 'fixtures', f)), `fixture ${f} exists`);
+}
+
+process.stdout.write('\nthe speech runtime step (#274)\n');
+{
+  const v = smoke.verdict(Object.assign({}, good, { speechRuntime: 'x.wasm is not WebAssembly (status 404)' }));
+  assert(v.failures.includes('speech runtime: x.wasm is not WebAssembly (status 404)'),
+    'a blocked speech runtime is reported with what the window saw');
+  const src = read('app', 'renderer', 'speech-runtime-paths.js');
+  const files = /ORT_WASM_FILES = Object\.freeze\(\[([^\]]*)\]/.exec(src);
+  const listed = files ? [...files[1].matchAll(/'([^']+)'/g)].map((m) => m[1]) : [];
+  assert(listed.length === 2 && JSON.stringify(listed) === JSON.stringify(smoke.SPEECH_RUNTIME_FILES),
+    `the smoke loads the same file pair as ORT_WASM_FILES (${JSON.stringify(listed)})`);
+  for (const dir of smoke.SPEECH_RUNTIME_DIRS) {
+    assert(src.includes(`new URL('${dir}', import.meta.url)`), `the renderer points a speech engine at ${dir}`);
+  }
+  assert(smoke.SPEECH_RUNTIME_DIRS.length === (src.match(/new URL\('\.\.\/node_modules\//g) || []).length,
+    'the smoke checks every folder the renderer points at, and no other');
 }
 
 process.stdout.write(`\ne2e-smoke: ${passed} passed, ${failed} failed\n`);
