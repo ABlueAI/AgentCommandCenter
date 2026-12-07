@@ -55,6 +55,20 @@ docs/COMPOSER-V1.md, docs/PLAN-1.1.md and BLUE-CHECKLIST.md follow it is propose
 | **🤖 Claude decided: V6, the Codex review lane (S83), is in 1.1 with no build-day limit.** The draft said it moves to 1.2 past about 1 build day (Blue, 2026-11-16), but this log's 2026-11-21 entry, item 1, records that "integrated from the start" replaced that condition (a builder's reading there, approved when Blue merged PR #212). Blue says so on the PR if he wants the limit back. | — |
 | **🤖 Claude decided: each lane's order is in the rows' Needs** (docs/PLAN-1.1.md "S51 details"), so no one starts two rows of one lane at once; and S80 needs S85, because its done-when runs S85's replay. | — |
 
+## 2026-12-06: automated testing joins 1.1, after the scope freeze (D-103)
+
+Blue said this on 2026-12-06 to the session that handed this work to PR #423; his words are quoted
+as that hand-off relayed them (not verified here: this cloud session can't see that chat). On
+2026-12-02 he had said, in the same relay, that checks which can run automatically in a sandbox or
+VM should not be his. It is an exception to the scope freeze ("frozen by 12/1", 2026-11-21) on his
+word, as AGENTS.md "Scope freeze" requires. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-103: automated testing is in 1.1**, as plan row S74. | "we need that in 1.1 ... Manual testing is just not an option at this point." |
+| **🤖 Claude decided: one row, two parts.** (a) S72's E2E job covers the PC checks he cut on 2026-12-01 (D-095) as far as GitHub's Windows runners can (issue #388); (b) a sandboxed test lane for what CI can't run, in a Windows VM or a disposable machine, never his own Windows account. PR #423 builds (a) and writes (b)'s design (docs/PLAN-1.1.md, "S74 details"); (b)'s build is the next PR on the same row, so the row stays `IN PROGRESS` after #423 merges. Builder's reading of the hand-off (its wording, not Blue's quoted words), which asked for (b) "as a design to build next, not code in this PR"; "never his own Windows account" also follows AGENTS.md "Authority levels". | — |
+| **🤖 Claude decided: a covered cut step stays closed.** BLUE-CHECKLIST.md keeps each cut step "Cut by Blue, 2026-12-01 (D-095)" and adds which S74 test now covers which part, so no PC check is reopened or asked of him again (D-095). | — |
+
 ## 2026-12-05: X video posts join Video Scout in 1.1, after the scope freeze (D-102)
 
 Blue said this on 2026-12-05 in his main chat (Mako main), after PR #419 made Video Scout refuse his

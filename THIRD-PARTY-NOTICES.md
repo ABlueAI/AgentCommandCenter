@@ -130,9 +130,10 @@ Read-aloud downloads these when it first runs; none of them is stored in the rep
 
 - The Kokoro model weights and voice files, from Hugging Face
   (`onnx-community/Kokoro-82M-v1.0-ONNX`), under the terms that repository states.
-- The ONNX Runtime WebAssembly binaries, from jsDelivr
-  (`https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1/dist/`, the bundle's default path;
-  `app/renderer/tts.js` doesn't change it).
+
+The ONNX Runtime WebAssembly binaries are no longer downloaded: read-aloud and Dictate load them
+from the `onnxruntime-web` (MIT) and `@huggingface/transformers` (Apache-2.0) packages that `npm ci`
+installs in `app/node_modules` (`app/renderer/speech-runtime-paths.js`, issue #274).
 
 ## How each version was checked
 
