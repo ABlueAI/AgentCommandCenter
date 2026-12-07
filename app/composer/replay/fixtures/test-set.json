@@ -38,8 +38,8 @@
     },
     {
       "task_id": "fx-usage-chip",
-      "prompt": "Synthetic fixture task 4: change the usage chip behaviour and add a test. Not a real task of Blue's.",
-      "answer": "lanes=1; models=opus-5.5,sonnet-5.5",
+      "prompt": "Synthetic fixture task 4: a question about the usage chip behaviour; answer it directly. Not a real task of Blue's.",
+      "answer": "lanes=0; models=none",
       "max_tier": 1
     },
     {
@@ -62,8 +62,8 @@
     },
     {
       "task_id": "fx-worktree-name",
-      "prompt": "Synthetic fixture task 8: change the worktree name behaviour and add a test. Not a real task of Blue's.",
-      "answer": "lanes=1; models=opus-5.5,sonnet-5.5",
+      "prompt": "Synthetic fixture task 8: a question about the worktree name behaviour; answer it directly. Not a real task of Blue's.",
+      "answer": "lanes=0; models=none",
       "max_tier": 1
     },
     {

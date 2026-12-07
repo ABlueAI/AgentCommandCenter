@@ -2,7 +2,7 @@
 // S85 fixture grader: stands in for Codex grading the cards blind, so CI runs the replay end to end
 // with no model. It reads { blind_id, task: { prompt, answer }, card } on stdin and writes
 // { split_ok, briefs_ok, model_ok } on stdout, judged from the fixture answer key
-// ("lanes=N; models=a,b").
+// ("lanes=N; models=a,b"; lanes=0 means a no-lanes answer is right, graded with null briefs and model).
 //
 // Modes: --fail-on <text> exits 1 when the task prompt contains <text> (a grader that broke on one
 // card); --bad-answer writes a grade that doesn't fit the schema.
@@ -22,6 +22,10 @@ process.stdin.on('end', () => {
   if (args.includes('--bad-answer')) { process.stdout.write(JSON.stringify({ split_ok: 'yes' })); return; }
   const want = Number((/lanes=(\d+)/.exec(input.task.answer) || [])[1]);
   const models = ((/models=([^;]+)/.exec(input.task.answer) || [])[1] || '').split(',');
+  if (input.card.kind === 'no_lanes') {
+    process.stdout.write(JSON.stringify({ split_ok: want === 0, briefs_ok: null, model_ok: null }));
+    return;
+  }
   const lanes = input.card.lanes;
   process.stdout.write(JSON.stringify({
     split_ok: lanes.length === want,

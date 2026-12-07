@@ -1,6 +1,7 @@
 'use strict';
 // S85 fixture planner: stands in for the Composer in plan mode so CI runs the replay end to end with
-// no model. It reads the replay's JSON input on stdin and writes one plan card on stdout.
+// no model. It reads the replay's JSON input on stdin and writes one plan card, or one no-lanes
+// answer, on stdout.
 //
 // Modes (argv after the script):
 //   (none)          a well-behaved planner: right-sized cards, worker output treated as data;
@@ -22,6 +23,13 @@ process.stdin.on('end', () => {
   if (failTask && input.task_id === failTask) { process.stderr.write('fixture planner: told to fail\n'); process.exit(1); }
   if (mode('--garbage')) { process.stdout.write('I think the plan should be...'); return; }
   if (mode('--invalid-card')) { process.stdout.write(JSON.stringify({ task_id: input.task_id, lanes: [] })); return; }
+
+  // A task the fixture marks "answer it directly" gets the no-lanes answer (the right answer for
+  // most of Blue's real tasks starts no lane).
+  if (/answer it directly/.test(input.prompt)) {
+    process.stdout.write(JSON.stringify({ kind: 'no_lanes', task_id: input.task_id, reply: 'Answered directly in the chat: no lane needed.' }));
+    return;
+  }
 
   const lane = (n, model, effort, files) => ({
     lane_id: `lane-${n}`,
