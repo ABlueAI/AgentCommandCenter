@@ -715,7 +715,9 @@ app.whenReady().then(() => {
     leaseOk: sessionMemoryLease?.ok === true,
     leaseReason: sessionMemoryLease?.reason,
     fencedRoles: FENCED_ROLES,
-    report: (line) => { console.error(line); tlog(line, 'error'); },
+    // Start-up runs before the window exists: noteCredential logs the line at once and queues it,
+    // and createWindow sends the queue on main-error once the page has loaded.
+    report: (line) => { console.error(line); noteCredential(line); },
   });
   // K8 media-permission hardening: grant ONLY a microphone-only request ('media' with
   // mediaTypes exactly ['audio']) coming from this window's main frame at the exact

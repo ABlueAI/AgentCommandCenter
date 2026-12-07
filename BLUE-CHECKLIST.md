@@ -2006,8 +2006,8 @@ to be kept 90 days "through the per-pane settings if Claude Code honours `cleanu
 old transcripts for the whole PC whenever any `claude` starts, and Mako's other panes (and your own
 terminals) start without it, so they would still clear them at 30 days (builder's reading of
 Claude Code's settings docs, not verified on your PC). Without the records, Restart on the
-"this was running when Mako stopped" card can't resume a Composer lane older than 30 days and
-starts it fresh instead. Your decision of 2026-10-18 to keep 30 days ("Skip it", on raising it to 365; docs/DECISIONS.md)
+"this was running when Mako stopped" card can't resume a Composer lane older than 30 days: Claude
+Code no longer has its conversation, so you Drop it and start it again. Your decision of 2026-10-18 to keep 30 days ("Skip it", on raising it to 365; docs/DECISIONS.md)
 came before the Composer; S76's row, which you merged in PR #424, asks for 90.
 
 - [ ] **109. Keep Claude Code's session records for 90 days.** **About 2 minutes per PC**, on each

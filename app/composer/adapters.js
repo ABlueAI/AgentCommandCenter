@@ -23,8 +23,10 @@
 //                         wires the hook; until then it answers undefined, which reads "no receipt")
 //   mintSessionId()       a new lower-case UUID (crypto.randomUUID in the app)
 //   fencedRoles           Set of fenced role names (main.js FENCED_ROLES)
-//   isPaused()            optional: true while Pause all is on (then nothing is resumed); a throw
-//                         or any answer but false counts as paused, so a broken check holds work
+//   isPaused()            true while Pause all is on (then nothing is resumed); a throw or any
+//                         answer but false counts as paused, so a broken check holds work
+//   phraseCheckAvailable() optional: true once S79's safe-phrase check exists and works; missing,
+//                         a throw or any answer but true refuses every Tier 3 resume
 
 const { schemas, describeIssues, parseReceiptMessage, assertAdapter, REFUSAL_CODES } = require('./contracts');
 const { foldTasks, restartDecision } = require('./recovery');
@@ -37,8 +39,10 @@ const MAX_SEND_CHARS = 8000;
 
 class AdapterError extends Error {
   constructor(code, detail) {
+    // The detail leads, so a failure is named by what actually went wrong (a log that can't be
+    // written, a failed PTY write), not only by the closed refusal code's generic text.
     const base = REFUSAL_CODES[code] || code;
-    super(detail ? `${base} (${detail})` : base);
+    super(detail ? `${detail} [${code}: ${base}]` : base);
     this.name = 'AdapterError';
     this.code = code;
     this.detail = detail || null;
@@ -51,14 +55,13 @@ function need(deps, names) {
 }
 
 function createTaskBook(records) {
-  // pane_id -> task, from the log's fold plus everything this adapter starts.
+  // Lanes come from the log's fold (so resume works after a restart) plus everything this adapter
+  // starts. Panes come ONLY from launches this adapter instance made: pane ids restart at each Mako
+  // launch, so an old run's pane id must never let send or interrupt reach a pane of this run.
   const { tasks } = foldTasks(records || []);
   const byPane = new Map();
   const byLane = new Map();
-  for (const t of tasks.values()) {
-    byLane.set(`${t.task_id}\u0000${t.lane_id}`, t);
-    if (t.pane_id) byPane.set(t.pane_id, t);
-  }
+  for (const t of tasks.values()) byLane.set(`${t.task_id}\u0000${t.lane_id}`, t);
   return {
     pane: (id) => byPane.get(id),
     lane: (taskId, laneId) => byLane.get(`${taskId}\u0000${laneId}`),
@@ -72,14 +75,27 @@ function createTaskBook(records) {
 function common(deps, provider) {
   if (!deps || typeof deps !== 'object') throw new TypeError('adapter dependencies missing');
   if (!deps.log || typeof deps.log.append !== 'function') throw new TypeError('adapter needs the event log');
-  need(deps, ['launch']);
+  // status and isPaused are required for both providers: a resume must see whether the old pane
+  // still runs and whether Pause all is on, and a missing hook must never read as "no" (fail closed).
+  need(deps, ['launch', 'status', 'isPaused']);
   const fenced = deps.fencedRoles instanceof Set ? deps.fencedRoles : new Set();
   const book = createTaskBook(deps.records);
 
   function logOrRefuse(event) {
     const res = deps.log.append(event);
-    if (!res || res.ok !== true) throw new AdapterError('launcher_guard_denied', `intent not recorded: ${(res && res.reason) || 'no answer from the event log'}`);
+    if (!res || res.ok !== true) throw new AdapterError('launcher_guard_denied', `nothing was started: the intent could not be recorded in the event log (${(res && res.reason) || 'no answer from the event log'})`);
     return res.record;
+  }
+
+  // One start or resume per lane at a time: a second call while the first waits for its launch
+  // (a double click on Restart, or Restart and Resume all together) is refused, so two panes never
+  // run the same lane or session.
+  const inFlight = new Set();
+  async function once(t, fn) {
+    const key = `${t.task_id}\u0000${t.lane_id}`;
+    if (inFlight.has(key)) throw new AdapterError('lane_conflict', 'a start or resume of this lane is already under way');
+    inFlight.add(key);
+    try { return await fn(); } finally { inFlight.delete(key); }
   }
   // After the side effect, a state record that fails to write is reported but doesn't undo it.
   function logAfter(event, onFail) {
@@ -91,20 +107,32 @@ function common(deps, provider) {
     let res;
     try { res = await deps.launch(req); }
     catch (e) { res = { ok: false, reason: `the launcher threw: ${e && e.message ? e.message : String(e)}` }; }
-    if (!res || res.ok !== true || !schemas.Id.safeParse(res.pane_id).success) {
-      const reason = (res && res.reason) || 'the launcher gave no pane';
-      logAfter({ kind: 'refusal', tool: 'start_pane', code: 'launcher_guard_denied', message: `${REFUSAL_CODES.launcher_guard_denied} (${reason})`.slice(0, 500) }, () => {});
-      throw new AdapterError('launcher_guard_denied', reason);
+    const paneOk = res && schemas.Id.safeParse(res.pane_id).success;
+    if (!res || res.ok !== true || !paneOk) {
+      // A launcher that said ok but gave no usable pane id may still have started a pane.
+      const reason = res && res.ok === true
+        ? 'the launcher answered ok without a valid pane id: a pane may be running that Mako does not track; check the open panes'
+        : (res && res.reason) || 'the launcher gave no pane';
+      let detail = reason;
+      logAfter({ kind: 'refusal', tool: 'start_pane', code: 'launcher_guard_denied', message: `${REFUSAL_CODES.launcher_guard_denied} (${reason})`.slice(0, 500) },
+        (why) => { detail = `${reason}; refusal not recorded: ${why}`; });
+      throw new AdapterError('launcher_guard_denied', detail);
     }
-    let sessionId = req.session_id || null;
-    if (res.session_id !== undefined) {
-      if (!schemas.SessionId.safeParse(res.session_id).success) throw new AdapterError('launcher_guard_denied', 'the launcher answered a malformed session id');
-      sessionId = res.session_id;
-    }
-    Object.assign(t, { pane_id: res.pane_id, session_id: sessionId, last_state: 'starting' });
-    book.put(t);
     const warnings = [];
-    logAfter({ kind: 'state', task_id: t.task_id, pane_id: res.pane_id, to: 'starting',
+    if (res.session_id !== undefined && !schemas.SessionId.safeParse(res.session_id).success) {
+      // The pane runs: record it (so recovery and the card see it), but without the bad session id,
+      // and refuse visibly. The task can't be resumed until a valid session is on record.
+      Object.assign(t, { pane_id: res.pane_id, session_id: provider === 'codex' ? null : t.session_id, last_state: 'starting' });
+      book.put(t);
+      let detail = `pane ${res.pane_id} started, but the launcher answered a malformed session id; the pane is recorded and can't be resumed`;
+      logAfter({ kind: 'state', task_id: t.task_id, lane_id: t.lane_id, pane_id: res.pane_id, to: 'starting', reason: 'malformed session id from the launcher' },
+        (why) => { detail += `; state not recorded: ${why}`; });
+      throw new AdapterError('launcher_guard_denied', detail);
+    }
+    const sessionId = res.session_id !== undefined ? res.session_id : (req.session_id || null);
+    Object.assign(t, { pane_id: res.pane_id, session_id: sessionId, last_state: 'starting', ever_ran: true });
+    book.put(t);
+    logAfter({ kind: 'state', task_id: t.task_id, lane_id: t.lane_id, pane_id: res.pane_id, to: 'starting',
       ...(provider === 'codex' && sessionId ? { session_id: sessionId } : {}) },
     (reason) => warnings.push(`state not recorded: ${reason}`));
     return { pane_id: res.pane_id, session_id: sessionId, ...(warnings.length ? { warnings } : {}) };
@@ -128,31 +156,47 @@ function common(deps, provider) {
     if (t.provider !== provider) throw new AdapterError('invalid_arguments', `the task runs on ${t.provider}`);
     if (t.role && fenced.has(t.role)) throw new AdapterError('launcher_guard_denied', `fenced role "${t.role}" is never resumed`);
     const a = approval && typeof approval === 'object' ? approval : {};
+    // Whether Pause all is on and whether the safe-phrase check exists come from the app's own hooks,
+    // never from the caller. `approval` ('start' or 'phrase') is the caller's word that Blue gave it:
+    // S77 and S79 are the ones that check that word; this re-check only stops a caller that skips
+    // asking at all.
+    let paused;
+    try { paused = deps.isPaused() !== false; } catch { paused = true; }
+    let phraseCheck = false;
+    if (typeof deps.phraseCheckAvailable === 'function') {
+      try { phraseCheck = deps.phraseCheckAvailable() === true; } catch { phraseCheck = false; }
+    }
     const gate = restartDecision(t, { fencedRoles: fenced, approval: a.approval || null,
-      phraseCheck: a.phraseCheck === true, auto: a.auto === true,
-      paused: a.paused === true || (typeof deps.isPaused === 'function' && deps.isPaused() !== false) });
+      phraseCheck, auto: a.auto === true, paused: paused || a.paused === true });
     if (!gate.ok) throw new AdapterError(gate.code, gate.reason);
     if (!t.session_id) throw new AdapterError('launcher_guard_denied', 'no session on record to resume');
     if (!t.repo) throw new AdapterError('unknown_repo', 'no repository on record to resume in');
-    if (t.pane_id && typeof deps.status === 'function') {
+    // The old pane is checked only if this run started it: an old run's pane id may now belong to
+    // another pane.
+    if (t.pane_id && book.pane(t.pane_id) === t) {
       const live = deps.status(t.pane_id);
       if (live && live.state !== 'gone') throw new AdapterError('launcher_guard_denied', 'the task\'s pane is still running');
     }
+    return once(t, async () => {
+    // A session that no pane ever ran (a Claude start killed before its launch) is started with the
+    // same id (--session-id), because Claude Code never created it and --resume would fail.
+    const resumeIt = t.ever_ran === true;
     logOrRefuse({ kind: 'intent', action: 'resume', task_id: t.task_id, lane_id: t.lane_id,
       ...(t.pane_id ? { pane_id: t.pane_id } : {}), provider, model: t.model, effort: t.effort, tier: t.tier,
       session_id: t.session_id, ...(t.role ? { role: t.role } : {}), ...(t.repo ? { repo: t.repo } : {}) });
     const next = { ...t };
     return launchAndRecord(next, { provider, repo: t.repo, model: t.model, effort: t.effort,
-      tier: t.tier, role: t.role, task_id: t.task_id, lane_id: t.lane_id, session_id: t.session_id, resume: true });
+      tier: t.tier, role: t.role, task_id: t.task_id, lane_id: t.lane_id, session_id: t.session_id, resume: resumeIt });
+    });
   }
 
-  return { book, fenced, logOrRefuse, logAfter, launchAndRecord, parseSpec, resume };
+  return { book, fenced, logOrRefuse, logAfter, launchAndRecord, parseSpec, resume, once };
 }
 
 /** createClaudeAdapter(deps) -> the six calls for Claude Code panes. */
 function createClaudeAdapter(deps) {
   const c = common(deps, 'claude');
-  need(deps, ['write', 'status', 'lastMessage', 'mintSessionId']);
+  need(deps, ['write', 'lastMessage', 'mintSessionId']);
 
   function taskFor(paneId) {
     if (!schemas.Id.safeParse(paneId).success) throw new AdapterError('invalid_arguments', 'not a pane id');
@@ -176,11 +220,13 @@ function createClaudeAdapter(deps) {
       const s = c.parseSpec(spec);
       const sessionId = deps.mintSessionId();
       if (!schemas.SessionId.safeParse(sessionId).success) throw new AdapterError('launcher_guard_denied', 'the minted session id is not a lower-case UUID');
-      c.logOrRefuse({ kind: 'intent', action: 'start', task_id: s.task_id, lane_id: s.lane_id, provider: 'claude',
-        model: s.model, effort: s.effort, tier: s.tier, session_id: sessionId, repo: s.repo, ...(s.role ? { role: s.role } : {}) });
-      const t = { ...s, pane_id: null, session_id: sessionId, last_state: null };
-      c.book.put(t);
-      return c.launchAndRecord(t, { ...s, role: s.role || null, session_id: sessionId, resume: false });
+      return c.once(s, async () => {
+        c.logOrRefuse({ kind: 'intent', action: 'start', task_id: s.task_id, lane_id: s.lane_id, provider: 'claude',
+          model: s.model, effort: s.effort, tier: s.tier, session_id: sessionId, repo: s.repo, ...(s.role ? { role: s.role } : {}) });
+        const t = { ...s, pane_id: null, session_id: sessionId, last_state: null, ever_ran: false };
+        c.book.put(t);
+        return c.launchAndRecord(t, { ...s, role: s.role || null, session_id: sessionId, resume: false });
+      });
     },
 
     // Types text into the pane as one bracketed paste and presses Enter. S77 puts the checked send
@@ -240,11 +286,13 @@ function createCodexAdapter(deps) {
     async start(spec) {
       const s = c.parseSpec(spec);
       // Codex makes its own session id; the launcher reports it when Codex has started.
-      c.logOrRefuse({ kind: 'intent', action: 'start', task_id: s.task_id, lane_id: s.lane_id, provider: 'codex',
-        model: s.model, effort: s.effort, tier: s.tier, repo: s.repo, ...(s.role ? { role: s.role } : {}) });
-      const t = { ...s, pane_id: null, session_id: null, last_state: null };
-      c.book.put(t);
-      return c.launchAndRecord(t, { ...s, role: s.role || null, session_id: null, resume: false });
+      return c.once(s, async () => {
+        c.logOrRefuse({ kind: 'intent', action: 'start', task_id: s.task_id, lane_id: s.lane_id, provider: 'codex',
+          model: s.model, effort: s.effort, tier: s.tier, repo: s.repo, ...(s.role ? { role: s.role } : {}) });
+        const t = { ...s, pane_id: null, session_id: null, last_state: null, ever_ran: false };
+        c.book.put(t);
+        return c.launchAndRecord(t, { ...s, role: s.role || null, session_id: null, resume: false });
+      });
     },
     send: notBuilt('send'),
     status: notBuilt('status'),

@@ -41,8 +41,11 @@ function killMidRun(dir) {
     });
     child.on('exit', (code, signal) => {
       clearTimeout(timer);
-      if (signal === 'SIGKILL' || (process.platform === 'win32' && code !== 0 && out.includes('ready'))) resolve();
-      else reject(new Error(`the child exited on its own (code ${code}, signal ${signal}): ${err}`));
+      // On Windows, kill() is TerminateProcess and the exit shows as code 1 with no signal. The
+      // child's own failure exits (2, 3) print a reason on stderr, so either one is a failure here.
+      const killed = signal === 'SIGKILL' || (process.platform === 'win32' && code === 1);
+      if (killed && err === '' && out.includes('ready')) resolve();
+      else reject(new Error(`the child was not killed mid-run as planned (code ${code}, signal ${signal}): ${err}`));
     });
   });
 }
@@ -68,8 +71,8 @@ async function main() {
   assert(row('task-new', 'lane-1').true_state === 'not_started', 'an intent with no pane is "not started"');
   assert(card.tasks.every((t) => t.actions.join() === 'restart,drop'), 'each task offers Restart and Drop');
   assert(row('task-build', 'lane-1').restart.ready && row('task-build', 'lane-1').restart.action === 'resume', 'Tier 1: Restart resumes its session on Blue\'s click');
-  assert(row('task-new', 'lane-1').restart.ready && row('task-new', 'lane-1').restart.action === 'resume',
-    'a start killed before its launch still resumes the session minted in its intent');
+  assert(row('task-new', 'lane-1').restart.ready && row('task-new', 'lane-1').restart.action === 'start' && row('task-new', 'lane-1').session_id,
+    'a start killed before its launch starts fresh with the session id minted in its intent (Claude Code never created it)');
   assert(!row('task-build', 'lane-2').restart.ready && row('task-build', 'lane-2').restart.code === 'tier_needs_start', 'Tier 2: Restart asks for "start" again');
   assert(!row('task-ci', 'lane-1').restart.ready && row('task-ci', 'lane-1').restart.code === 'phrase_check_unavailable',
     'Tier 3: Restart is refused while the safe-phrase check does not exist');
@@ -110,13 +113,13 @@ async function main() {
   const base = { provider: 'claude', model: 'opus-5.5', effort: 'high', repo: 'AgentCommandCenter' };
   const records = [
     rec({ kind: 'intent', action: 'start', task_id: 'a', lane_id: 'l1', tier: 1, session_id: '00000000-0000-4000-8000-000000000001', ...base }, 1),
-    rec({ kind: 'state', task_id: 'a', pane_id: 'p1', to: 'working' }, 2),
+    rec({ kind: 'state', task_id: 'a', lane_id: 'l1', pane_id: 'p1', to: 'working' }, 2),
     rec({ kind: 'intent', action: 'start', task_id: 'b', lane_id: 'l1', tier: 2, session_id: '00000000-0000-4000-8000-000000000002', ...base }, 3),
-    rec({ kind: 'state', task_id: 'b', pane_id: 'p2', to: 'working' }, 4),
+    rec({ kind: 'state', task_id: 'b', lane_id: 'l1', pane_id: 'p2', to: 'working' }, 4),
     rec({ kind: 'intent', action: 'start', task_id: 'c', lane_id: 'l1', tier: 1, role: 'operator', session_id: '00000000-0000-4000-8000-000000000003', ...base }, 5),
-    rec({ kind: 'state', task_id: 'c', pane_id: 'p3', to: 'working' }, 6),
+    rec({ kind: 'state', task_id: 'c', lane_id: 'l1', pane_id: 'p3', to: 'working' }, 6),
     rec({ kind: 'intent', action: 'start', task_id: 'd', lane_id: 'l1', tier: 3, session_id: '00000000-0000-4000-8000-000000000004', ...base }, 7),
-    rec({ kind: 'state', task_id: 'd', pane_id: 'p4', to: 'working' }, 8),
+    rec({ kind: 'state', task_id: 'd', lane_id: 'l1', pane_id: 'p4', to: 'working' }, 8),
     rec({ kind: 'pause', by: 'button' }, 9),
   ];
   const pausedCard = r.recoveryCard({ state: 'ok', records, problems: [] }, new Map(), { fencedRoles: FENCED });
@@ -124,6 +127,7 @@ async function main() {
   assert(pausedCard.tasks.every((x) => !x.restart.ready && (x.restart.code === 'paused' || x.fenced)), 'while paused, no task is ready to restart');
   const plan = r.resumeAllPlan(pausedCard, { fencedRoles: FENCED, phraseCheck: true });
   assert(plan.restart.map((x) => x.task_id).join() === 'a', 'Resume all restarts the Tier 1 task by itself');
+  assert(plan.restart[0].action === 'resume', 'and resumes its session rather than starting it fresh');
   assert(plan.waiting.map((x) => `${x.row.task_id}:${x.code}`).join() === 'b:tier_needs_start,d:tier_needs_phrase', 'Tier 2 and 3 wait for "start" and the phrase');
   assert(plan.never.map((x) => x.task_id).join() === 'c', 'the fenced role is never resumed by Resume all');
   const resumed = r.recoveryCard({ state: 'ok', records: [...records, rec({ kind: 'resume', by: 'phrase' }, 10)], problems: [] }, new Map(), { fencedRoles: FENCED });
@@ -139,15 +143,70 @@ async function main() {
     ...records.slice(0, 2),
     rec({ kind: 'state', task_id: 'a', pane_id: 'p1', to: 'gone' }, 3),
     rec({ kind: 'intent', action: 'resume', task_id: 'a', lane_id: 'l1', pane_id: 'p1', tier: 1, session_id: '00000000-0000-4000-8000-000000000001', ...base }, 4),
-    rec({ kind: 'state', task_id: 'a', pane_id: 'p9', to: 'working' }, 5),
+    rec({ kind: 'state', task_id: 'a', lane_id: 'l1', pane_id: 'p9', to: 'working' }, 5),
     rec({ kind: 'state', task_id: 'a', pane_id: 'p1', to: 'gone' }, 6), // a late record from the old pane
   ];
   const { tasks } = r.foldTasks(chain);
   const ta = [...tasks.values()][0];
   assert(ta.pane_id === 'p9' && ta.last_state === 'working' && ta.resumed_from === 'p1', 'a resume moves the task to its new pane, and the old pane no longer speaks for it');
+  const lateGone = r.foldTasks([
+    ...records.slice(0, 2),
+    rec({ kind: 'intent', action: 'resume', task_id: 'a', lane_id: 'l1', pane_id: 'p1', tier: 1, session_id: '00000000-0000-4000-8000-000000000001', ...base }, 3),
+    rec({ kind: 'state', task_id: 'a', lane_id: 'l1', pane_id: 'p1', to: 'gone' }, 4), // the old pane's late record
+    rec({ kind: 'state', task_id: 'a', lane_id: 'l1', pane_id: 'p9', to: 'working' }, 5),
+  ]);
+  const tl = [...lateGone.tasks.values()][0];
+  assert(tl.pane_id === 'p9' && tl.last_state === 'working', 'an old pane\'s late "gone" after a resume intent is not taken as the new pane');
   const restartedAfterDrop = r.foldTasks([...records.slice(0, 2), rec({ ...drop }, 3),
     rec({ kind: 'intent', action: 'resume', task_id: 'a', lane_id: 'l1', tier: 1, session_id: '00000000-0000-4000-8000-000000000001', ...base }, 4)]);
   assert(r.wasRunning([...restartedAfterDrop.tasks.values()][0]), 'a new intent after a Drop puts the task back');
+
+  process.stdout.write('\nA new pane binds only to its own lane\n');
+  {
+    const cx = { provider: 'codex', model: 'gpt-5.5', effort: 'high', repo: 'AgentCommandCenter' };
+    const recs = [
+      rec({ kind: 'intent', action: 'start', task_id: 'x', lane_id: 'l1', tier: 1, ...cx }, 1),
+      rec({ kind: 'refusal', tool: 'start_pane', code: 'launcher_guard_denied', message: 'refused' }, 2),
+      rec({ kind: 'intent', action: 'start', task_id: 'x', lane_id: 'l2', tier: 1, role: 'web-scout', ...cx }, 3),
+      rec({ kind: 'state', task_id: 'x', lane_id: 'l2', pane_id: 'p2', to: 'working', session_id: '00000000-0000-4000-8000-000000000042' }, 4),
+      rec({ kind: 'state', task_id: 'x', pane_id: 'p7', to: 'working', session_id: '00000000-0000-4000-8000-000000000043' }, 5),
+    ];
+    const f = r.foldTasks(recs).tasks;
+    const l1 = [...f.values()].find((x) => x.lane_id === 'l1');
+    const l2 = [...f.values()].find((x) => x.lane_id === 'l2');
+    assert(l1.pane_id === null && l1.session_id === null, 'a refused lane keeps no pane and no session from a neighbour lane');
+    assert(l2.pane_id === 'p2' && l2.session_id === '00000000-0000-4000-8000-000000000042' && l2.role === 'web-scout', 'the fenced lane keeps its own pane, session and role');
+    const c = r.recoveryCard({ state: 'ok', records: recs, problems: [] }, new Map(), { fencedRoles: FENCED });
+    const plan = r.resumeAllPlan(c, { fencedRoles: FENCED });
+    assert(plan.restart.every((x) => x.lane_id !== 'l2') && plan.never.some((x) => x.lane_id === 'l2'), 'Resume all never restarts the fenced lane under its neighbour\'s name');
+    assert(c.tasks.find((x) => x.lane_id === 'l1').restart.action === 'start', 'the refused lane restarts fresh, never with another lane\'s session');
+  }
+
+  process.stdout.write('\nPane ids reused across Mako runs, and launches that answer out of order\n');
+  {
+    const cl = { provider: 'claude', model: 'opus-5.5', effort: 'high', repo: 'AgentCommandCenter' };
+    const recs = [
+      // run 1: task X on pty1, finished
+      rec({ kind: 'intent', action: 'start', task_id: 'x', lane_id: 'l1', tier: 1, session_id: '00000000-0000-4000-8000-000000000001', ...cl }, 1),
+      rec({ kind: 'state', task_id: 'x', lane_id: 'l1', pane_id: 'pty1', to: 'turn_ended' }, 2),
+      // run 2: pane ids start again; task Y gets pty1
+      rec({ kind: 'intent', action: 'start', task_id: 'y', lane_id: 'l1', tier: 1, session_id: '00000000-0000-4000-8000-000000000002', ...cl }, 3),
+      rec({ kind: 'state', task_id: 'y', lane_id: 'l1', pane_id: 'pty1', to: 'working' }, 4),
+      // two lanes of task Z whose launches answer out of order
+      rec({ kind: 'intent', action: 'start', task_id: 'z', lane_id: 'l1', tier: 1, session_id: '00000000-0000-4000-8000-000000000003', ...cl }, 5),
+      rec({ kind: 'intent', action: 'start', task_id: 'z', lane_id: 'l2', tier: 3, session_id: '00000000-0000-4000-8000-000000000004', ...cl }, 6),
+      rec({ kind: 'state', task_id: 'z', lane_id: 'l2', pane_id: 'pty3', to: 'working' }, 7),
+      rec({ kind: 'state', task_id: 'z', lane_id: 'l1', pane_id: 'pty2', to: 'working' }, 8),
+    ];
+    const f = r.foldTasks(recs).tasks;
+    const get = (task, lane) => f.get(`${task}\u0000${lane}`);
+    assert(get('x', 'l1').last_state === 'turn_ended' && get('y', 'l1').pane_id === 'pty1' && get('y', 'l1').last_state === 'working',
+      'a reused pane id binds to the new task; the finished task stays finished');
+    assert(get('z', 'l1').pane_id === 'pty2' && get('z', 'l2').pane_id === 'pty3', 'each lane keeps its own pane when launches answer out of order');
+    const card = r.recoveryCard({ state: 'ok', records: recs, problems: [] }, new Map(), { fencedRoles: FENCED });
+    assert(!card.tasks.some((t) => t.task_id === 'x'), 'the finished task is not offered for Restart');
+    assert(card.tasks.find((t) => t.task_id === 'z' && t.lane_id === 'l2').restart.code === 'phrase_check_unavailable', 'the Tier 3 lane keeps its own tier');
+  }
 
   process.stdout.write('\nA damaged log is named on the card\n');
   const dmg = path.join(tmpRoot, 'damaged');
@@ -165,14 +224,18 @@ async function main() {
   assert(r.recoveryCard(undefined, new Map(), {}).log.state === 'unreadable', 'no read-back at all is shown as unreadable, not as an empty log');
   assert(r.recoveryCard({ state: 'ok', records: [], problems: [] }, new Map(), {}).show === false, 'a clean, empty log shows no card');
 
-  fs.rmSync(tmpRoot, { recursive: true, force: true });
+  finish();
+}
+
+// The one summary line, reached from the normal end and from a crash alike.
+function finish() {
+  try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch { /* a leftover temp folder is harmless */ }
   process.stdout.write(`\ncomposer-recovery: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 }
 
 main().catch((e) => {
   process.stderr.write(`  x FAIL: ${e && e.stack ? e.stack : e}\n`);
-  try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch { /* reported below */ }
-  process.stdout.write(`\ncomposer-recovery: ${passed} passed, ${failed + 1} failed\n`);
-  process.exit(1);
+  failed++;
+  finish();
 });

@@ -61,7 +61,8 @@ function foldTasks(records) {
       let t = tasks.get(key);
       if (!t) {
         t = { task_id: r.task_id, lane_id: r.lane_id, pane_id: null, session_id: null, role: null,
-          last_state: null, last_reason: null, last_at: r.at, dropped: false, started_at: r.at, intents: 0 };
+          last_state: null, last_reason: null, last_at: r.at, dropped: false, started_at: r.at, intents: 0,
+          ever_ran: false };
         tasks.set(key, t);
       }
       t.intents += 1;
@@ -76,23 +77,30 @@ function foldTasks(records) {
         t.session_id = r.session_id || (r.action === 'resume' ? t.session_id : null);
         t.last_state = null;
         t.last_reason = null;
-      } else if (r.pane_id && !byPane.has(r.pane_id)) {
-        byPane.set(r.pane_id, t);
       }
       continue;
     }
     if (r.kind === 'state') {
-      let t = r.pane_id ? byPane.get(r.pane_id) : undefined;
-      if (!t && r.task_id) {
-        // The launch's first state ties the new pane to the task whose start or resume intent came
-        // before it (the earliest one still waiting for its pane).
-        for (const cand of tasks.values()) {
-          if (cand.task_id === r.task_id && cand.pane_id === null && cand.last_state === null) { t = cand; break; }
-        }
+      let t;
+      if (r.task_id && r.lane_id) {
+        // A state that names its task and lane (every state the adapters write) binds only to that
+        // lane: its current pane, or a new pane while the lane waits for one. Pane ids restart at
+        // each Mako launch, so a reused id never pulls in an older task; a state that matches
+        // neither is left out of the fold (it stays in the log), never bound to a neighbour lane.
+        const cand = tasks.get(laneKey(r.task_id, r.lane_id));
+        // The pane a resume left behind never becomes the lane's new pane: its late records (a
+        // "gone" arriving after the resume intent) are left out.
+        if (cand && (cand.pane_id === r.pane_id
+          || (cand.pane_id === null && cand.last_state === null && r.pane_id !== cand.resumed_from))) t = cand;
+      } else {
+        // A state without a lane (an older writer) follows its pane, within the same task.
+        const cand = byPane.get(r.pane_id);
+        if (cand && (!r.task_id || cand.task_id === r.task_id)) t = cand;
       }
       if (!t) continue;
       t.pane_id = r.pane_id;
-      byPane.set(r.pane_id, t);
+      byPane.set(r.pane_id, t); // the newest binding of a (possibly reused) pane id wins
+      t.ever_ran = true;
       t.last_state = r.to;
       t.last_reason = r.reason || null;
       t.last_at = r.at;
@@ -150,8 +158,10 @@ function restartDecision(t, ctx) {
   }
   if (t.tier !== 1 && t.tier !== 2 && t.tier !== 3) return refusal('launcher_guard_denied', { reason: 'the task has no tier on record' });
   if (c.auto && t.tier !== 1) return refusal(t.tier === 2 ? 'tier_needs_start' : 'tier_needs_phrase');
-  // Resume the same session where there is one; a task that never started starts fresh.
-  return { ok: true, action: t.session_id ? 'resume' : 'start' };
+  // Resume the session if a pane ever ran it. A Claude task killed between its intent and its
+  // launch has a minted session id that Claude Code never created, so it starts fresh with that
+  // same id (`--session-id`), not `--resume`.
+  return { ok: true, action: t.session_id && t.ever_ran ? 'resume' : 'start' };
 }
 
 /**
@@ -183,6 +193,7 @@ function recoveryCard(readBack, livePanes, ctx) {
     rows.push({
       task_id: t.task_id, lane_id: t.lane_id, pane_id: t.pane_id, provider: t.provider, model: t.model,
       effort: t.effort, tier: t.tier, role: t.role, last_state: t.last_state, since: t.last_at,
+      session_id: t.session_id, ever_ran: t.ever_ran, repo: t.repo,
       true_state: state,
       fenced: !!(t.role && c.fencedRoles instanceof Set && c.fencedRoles.has(t.role)),
       restart: restart.ok ? { ready: true, action: restart.action } : { ready: false, code: restart.code, message: restart.message, reason: restart.reason },

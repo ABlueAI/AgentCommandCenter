@@ -338,6 +338,7 @@ const EventRecord = z.discriminatedUnion('kind', [
     to: PaneState,
     reason: Text(300).optional(),
     session_id: SessionId.optional(), // S76: a Codex session id, known only once Codex has started
+    lane_id: Id.optional(), // S76: the lane a new pane belongs to, so recovery never binds it to a neighbour
   }),
   receiptConsistent(z.strictObject({
     ...EventBase,

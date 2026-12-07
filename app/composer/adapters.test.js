@@ -57,7 +57,8 @@ function rig(opts) {
     status: (id) => live.get(id) || null,
     lastMessage: (id) => (o.lastMessage ? o.lastMessage(id) : undefined),
     mintSessionId: () => (o.mint ? o.mint() : SID(++sids)),
-    ...(o.isPaused ? { isPaused: o.isPaused } : {}),
+    isPaused: o.isPaused || (() => false),
+    ...(o.phrase ? { phraseCheckAvailable: o.phrase } : {}),
   };
   return { dir, log, calls, live, deps, readAll: () => createEventLog({ dir }).readBack().records };
 }
@@ -146,7 +147,7 @@ async function main() {
     log.readBack();
     const { deps, calls } = rig({ log });
     const a = createClaudeAdapter(deps);
-    await rejects(a.start(SPEC), /launcher_guard_denied.*intent not recorded/, 'with an unreadable log, start is refused');
+    await rejects(a.start(SPEC), /launcher_guard_denied.*intent could not be recorded/, 'with an unreadable log, start is refused');
     assert(!calls.some((c) => c[0] === 'launch'), 'and the launcher is never called');
   }
   {
@@ -172,8 +173,73 @@ async function main() {
     await rejects(createClaudeAdapter(deps).start(SPEC), /launcher threw: spawn EPERM/, 'a launcher that throws is refused with its message');
   }
   {
-    const { deps } = rig({ launch: async () => ({ ok: true, pane_id: 'pane-1', session_id: 'bad' }) });
-    await rejects(createClaudeAdapter(deps).start(SPEC), /malformed session id/, 'a malformed session id from the launcher is refused');
+    const { deps, readAll } = rig({ launch: async () => ({ ok: true, pane_id: 'pane-1', session_id: 'bad' }) });
+    await rejects(createClaudeAdapter(deps).start(SPEC), /pane pane-1 started.*malformed session id/, 'a malformed session id from the launcher is refused, saying the pane started');
+    const st = readAll().find((r) => r.kind === 'state');
+    assert(st && st.pane_id === 'pane-1' && st.lane_id === 'lane-1', 'and the running pane is still recorded, so recovery sees it');
+  }
+  {
+    const { deps, readAll } = rig({ launch: async () => ({ ok: true, pane_id: 'BAD ID' }) });
+    await rejects(createClaudeAdapter(deps).start(SPEC), /answered ok without a valid pane id.*not track/, 'an ok answer with no valid pane id says a pane may be running untracked');
+    assert(readAll().some((r) => r.kind === 'refusal' && /may be running/.test(r.message)), 'and that is recorded');
+  }
+
+  process.stdout.write('\nOne start or resume per lane at a time\n');
+  {
+    let release;
+    const gate = new Promise((res) => { release = res; });
+    const { deps, calls } = rig({ launch: async () => { await gate; return { ok: true, pane_id: 'pane-1' }; } });
+    const a = createClaudeAdapter(deps);
+    const first = a.start(SPEC);
+    await rejects(a.start(SPEC), /lane_conflict.*already under way/, 'a second start of the same lane while the first waits is refused');
+    release();
+    await first;
+    assert(calls.filter((c) => c[0] === 'launch').length === 1, 'only one launch happened');
+  }
+
+  process.stdout.write('\nPane ids from an earlier run\n');
+  {
+    const base = rig();
+    await createClaudeAdapter(base.deps).start(SPEC); // pane-1 in run 1
+    const log2 = createEventLog({ dir: base.dir }); const rb = log2.readBack();
+    const r2 = rig({ log: log2, records: rb.records });
+    r2.live.set('pane-1', { pane_id: 'pane-1', state: 'working', since: '2026-12-07T01:00:00Z', model: 'opus-5.5', effort: 'high', tier: 1 }); // another pane now has that id
+    const a2 = createClaudeAdapter(r2.deps);
+    await rejects(a2.send('pane-1', 'hello'), /unknown_pane/, 'after a restart, an old run\'s pane id does not reach whatever pane has it now (send)');
+    await rejects(a2.interrupt('pane-1'), /unknown_pane/, 'nor does interrupt');
+    assert(!r2.calls.some((c) => c[0] === 'write'), 'nothing was typed');
+    const res = await a2.resume({ task_id: 'task-a', lane_id: 'lane-1' });
+    assert(res.pane_id && r2.calls.find((c) => c[0] === 'launch')[1].resume === true,
+      'the old run\'s pane id being taken by another pane does not block the lane\'s resume');
+  }
+
+  process.stdout.write('\nA session no pane ever ran\n');
+  {
+    const base = rig({ launch: async () => ({ ok: false, reason: 'worktree missing' }) });
+    await rejects(createClaudeAdapter(base.deps).start(SPEC), /worktree missing/, '(the first launch is refused)');
+    const log2 = createEventLog({ dir: base.dir }); const rb = log2.readBack();
+    const r2 = rig({ log: log2, records: rb.records });
+    await createClaudeAdapter(r2.deps).resume({ task_id: 'task-a', lane_id: 'lane-1' });
+    const req = r2.calls.find((c) => c[0] === 'launch')[1];
+    assert(req.resume === false && req.session_id === SID(1), 'it starts with the minted id (--session-id), never --resume on a session Claude Code never created');
+  }
+
+  process.stdout.write('\nA planted session id in the log never reaches the launcher\n');
+  {
+    const dir = path.join(tmpRoot, 'planted');
+    fs.mkdirSync(dir, { recursive: true });
+    const line = (o) => JSON.stringify({ v: 1, at: '2026-12-07T01:00:00Z', ...o });
+    const intent = { kind: 'intent', action: 'start', task_id: 'task-a', lane_id: 'lane-1', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1, repo: 'AgentCommandCenter' };
+    fs.writeFileSync(path.join(dir, 'event-log.jsonl'), [
+      line({ ...intent, seq: 1, session_id: '--dangerously-skip-permissions' }),
+      line({ ...intent, seq: 2, session_id: 'X; calc' }),
+      line({ ...intent, seq: 3, session_id: '0B6F3A52-6C1E-4D0E-9B5A-0D6A3F1E2C4B' }),
+    ].join('\n') + '\n');
+    const log = createEventLog({ dir }); const rb = log.readBack();
+    assert(rb.records.length === 0 && rb.problems.length === 3 && rb.problems.every((p) => p.kind === 'corrupt_record'), 'each planted session id is a named corrupt record');
+    const r2 = rig({ log, records: rb.records });
+    await rejects(createClaudeAdapter(r2.deps).resume({ task_id: 'task-a', lane_id: 'lane-1' }), /unknown_plan/, 'and there is nothing to resume');
+    assert(!r2.calls.some((c) => c[0] === 'launch'), 'the launcher never saw them');
   }
 
   process.stdout.write('\nResume after a restart (S09 path)\n');
@@ -190,6 +256,9 @@ async function main() {
     log2.readBack();
     const r2 = rig({ log: log2, records });
     const a2 = createClaudeAdapter(r2.deps);
+    const r2p = rig({ log: log2, records, phrase: () => true });
+    r2p.live = r2.live; r2p.deps.status = r2.deps.status; r2p.deps.launch = r2.deps.launch;
+    const a2p = createClaudeAdapter(r2p.deps);
     const res = await a2.resume({ task_id: 'task-a', lane_id: 'lane-1' });
     const req = r2.calls.find((c) => c[0] === 'launch')[1];
     assert(req.resume === true && req.session_id === SID(1) && req.repo === 'AgentCommandCenter', 'Tier 1 resumes the session from the log, in its repository (--resume)');
@@ -200,10 +269,12 @@ async function main() {
     const ok2 = await a2.resume({ task_id: 'task-a', lane_id: 'lane-2' }, { approval: 'start' });
     assert(ok2.session_id === SID(2), 'and resumes once Blue says "start"');
     await rejects(a2.resume({ task_id: 'task-a', lane_id: 'lane-3' }, { approval: 'start' }), /phrase_check_unavailable/, 'a Tier 3 resume is refused while there is no phrase check');
-    await rejects(a2.resume({ task_id: 'task-a', lane_id: 'lane-3' }, { approval: 'start', phraseCheck: true }), /tier_needs_phrase/, 'a Tier 3 resume asks for the phrase again');
-    const ok3 = await a2.resume({ task_id: 'task-a', lane_id: 'lane-3' }, { approval: 'phrase', phraseCheck: true });
+    await rejects(a2.resume({ task_id: 'task-a', lane_id: 'lane-3' }, { approval: 'phrase', phraseCheck: true }), /phrase_check_unavailable/,
+      'a caller claiming the phrase check exists is ignored: only the app\'s own hook says so');
+    await rejects(a2p.resume({ task_id: 'task-a', lane_id: 'lane-3' }, { approval: 'start' }), /tier_needs_phrase/, 'a Tier 3 resume asks for the phrase again');
+    const ok3 = await a2p.resume({ task_id: 'task-a', lane_id: 'lane-3' }, { approval: 'phrase' });
     assert(ok3.session_id === SID(3), 'and resumes after the phrase');
-    await rejects(a2.resume({ task_id: 'task-a', lane_id: 'lane-4' }, { approval: 'phrase', phraseCheck: true }), /launcher_guard_denied.*fenced/, 'a fenced role is never resumed, whatever the approval');
+    await rejects(a2p.resume({ task_id: 'task-a', lane_id: 'lane-4' }, { approval: 'phrase' }), /launcher_guard_denied.*fenced/, 'a fenced role is never resumed, whatever the approval');
     await rejects(a2.resume({ task_id: 'task-a', lane_id: 'lane-1' }), /still running/, 'a task whose pane runs is not resumed twice');
     await rejects(a2.resume({ task_id: 'task-zzz', lane_id: 'lane-1' }), /unknown_plan/, 'an unknown task is refused');
     const fencedResumes = r2.calls.filter((c) => c[0] === 'launch' && c[1].role === 'web-scout');
@@ -218,6 +289,13 @@ async function main() {
     await rejects(createClaudeAdapter(paused.deps).resume({ task_id: 'task-a', lane_id: 'lane-1' }), /paused/, 'nothing resumes while Pause all is on');
     const broken = rig({ log: log2, records, isPaused: () => undefined });
     await rejects(createClaudeAdapter(broken.deps).resume({ task_id: 'task-a', lane_id: 'lane-1' }), /paused/, 'a pause check that gives no clear answer holds the resume');
+    const throwing = rig({ log: log2, records, isPaused: () => { throw new Error('store gone'); } });
+    await rejects(createClaudeAdapter(throwing.deps).resume({ task_id: 'task-a', lane_id: 'lane-1' }), /paused/, 'a pause check that throws holds the resume');
+    for (const dep of ['isPaused', 'status']) {
+      let t = null;
+      try { createCodexAdapter({ ...broken.deps, [dep]: undefined }); } catch (e) { t = e; }
+      assert(t && new RegExp(dep).test(t.message), `an adapter with no ${dep} hook fails at creation, never reads it as "no"`);
+    }
   }
 
   process.stdout.write('\nCodex start and resume\n');
@@ -246,14 +324,18 @@ async function main() {
     await rejects(createCodexAdapter(r2.deps).resume({ task_id: 'task-a', lane_id: 'lane-1' }), /no session on record/, 'a Codex task whose session id never arrived is refused, not resumed blind');
   }
 
-  fs.rmSync(tmpRoot, { recursive: true, force: true });
+  finish();
+}
+
+// The one summary line, reached from the normal end and from a crash alike.
+function finish() {
+  try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch { /* a leftover temp folder is harmless */ }
   process.stdout.write(`\ncomposer-adapters: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 }
 
 main().catch((e) => {
   process.stderr.write(`  x FAIL: ${e && e.stack ? e.stack : e}\n`);
-  try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch { /* reported below */ }
-  process.stdout.write(`\ncomposer-adapters: ${passed} passed, ${failed + 1} failed\n`);
-  process.exit(1);
+  failed++;
+  finish();
 });

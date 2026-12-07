@@ -30,6 +30,7 @@ const PROBLEM = Object.freeze({
   TORN: 'torn_last_record',
   CORRUPT: 'corrupt_record',
   UNREADABLE: 'unreadable',
+  WRITE_FAILED: 'write_failed',
 });
 
 function errText(e) {
@@ -56,7 +57,8 @@ function parseLogText(text) {
     if (line.trim() === '') { bad('empty line'); return; }
     if (Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES) { bad(`line longer than ${MAX_LINE_BYTES} bytes`); return; }
     let value;
-    try { value = JSON.parse(line); } catch (e) { bad(`not JSON (${e.message})`); return; }
+    // The parser's own message quotes the line's text, so it is not repeated in the problem.
+    try { value = JSON.parse(line); } catch { bad('not JSON'); return; }
     const parsed = schemas.EventRecord.safeParse(value);
     if (!parsed.success) { bad(`does not fit the event record: ${describeIssues(parsed.error)}`); return; }
     if (parsed.data.seq <= lastSeq) { bad(`seq ${parsed.data.seq} does not rise after ${lastSeq}`); return; }
@@ -143,20 +145,32 @@ function createEventLog(options) {
     let fd = null;
     try {
       fd = fs.openSync(file, 'a');
-      fs.writeSync(fd, line);
+    } catch (e) {
+      // Nothing was written, so the file's ending and the seq are unchanged.
+      const reason = `the event log could not be opened for writing (${errText(e)})`;
+      report({ kind: PROBLEM.WRITE_FAILED, reason, file });
+      return { ok: false, reason };
+    }
+    // From here the line may reach the disk whatever happens next, so its seq is used up even on a
+    // failure: a later record always gets a higher seq, and a record the caller was told failed
+    // can never take the place of one it was told succeeded.
+    lastSeq = parsed.data.seq;
+    try {
+      const want = Buffer.byteLength(line, 'utf8');
+      const wrote = fs.writeSync(fd, line);
+      if (wrote !== want) throw Object.assign(new Error(`short write: ${wrote} of ${want} bytes`), { code: 'ESHORTWRITE' });
       fs.fsyncSync(fd);
     } catch (e) {
-      // A failed write may have left part of a line: the next append closes it off first, and the
-      // next read-back names it. The log stays usable for later appends.
+      // The line may be partly or wholly on disk: the next append starts on a new line, and the
+      // next read-back names a partial line. The log stays usable for later appends.
       needsNewline = true;
       const reason = `the event log could not be written (${errText(e)})`;
-      report({ kind: PROBLEM.UNREADABLE, reason, file });
+      report({ kind: PROBLEM.WRITE_FAILED, reason, file });
       return { ok: false, reason };
     } finally {
-      if (fd !== null) { try { fs.closeSync(fd); } catch { /* the write already succeeded or was reported */ } }
+      try { fs.closeSync(fd); } catch { /* the write already succeeded or was reported */ }
     }
     needsNewline = false;
-    lastSeq = parsed.data.seq;
     return { ok: true, record: parsed.data };
   }
 

@@ -148,7 +148,10 @@ resume a fenced role, and `repo` says where a resume runs (Claude Code keeps ses
   fragment stays as evidence), `corrupt_record` (a line that isn't JSON, doesn't fit the contract,
   or whose `seq` doesn't rise, with its line number) and `unreadable` (a log that won't open, or
   over 64 MiB, with the reason). An unreadable log refuses every append, so nothing starts whose
-  intent can't be recorded.
+  intent can't be recorded. A failed append (`write_failed`: open, write, short write or fsync)
+  is refused and uses up its `seq`, so a record the caller was told failed never takes the place of
+  a later one it was told succeeded. Start-up lines are queued until the window exists and shown on
+  `main-error`.
 
 ### Restart recovery (V5, V10)
 
@@ -159,9 +162,14 @@ state, and whether Restart is ready. Restart resumes the task's session (or star
 never had one). Tier 1 restarts on Blue's click; Tier 2 asks for "start" again; Tier 3 asks for the
 safe phrase again, and is refused with `phrase_check_unavailable` until S79's check exists; nothing
 restarts while Pause all is on; a fenced role is never restarted. Resume all restarts Tier 1 tasks
-by itself and lists the rest as waiting. Drop writes a `drop` record. The adapters run the same
-checks again in `resume`, so a caller that skips the card can't get around them. The card shows
-whenever a task was running or the log has a problem.
+by itself and lists the rest as waiting. Restart resumes a session only if a pane ever ran it; a
+Claude start killed before its launch starts fresh with the session id its intent minted. Drop
+writes a `drop` record. A state record names its lane (`lane_id`), and binds only to that lane, so
+a pane id reused by a later Mako run, or two launches that answer out of order, never move a pane
+or session to another lane. The adapters run the tier, fenced-role and pause checks again in
+`resume`, with Pause all and the phrase check's existence read from the app's own hooks; the
+approval itself ("start" or the phrase) is the caller's word, which S77 and S79 check. The card
+shows whenever a task was running or the log has a problem.
 
 ## The six-call adapter
 
@@ -198,7 +206,7 @@ from the SDK; a tool that doesn't exist is a tool error too.
 - `app/composer/fixtures/valid.json`: a valid input and output for each tool, a refusal, and an
   event of every kind.
 - `app/composer/fixtures/malformed.json`: cases that start from a valid fixture, change one thing,
-  and name where the refusal must point (53 today).
+  and name where the refusal must point (61 today).
 - `app/composer/contracts.test.js`: every valid fixture passes, every malformed one is refused at
   its path, the JSON Schema export is strict, no tool takes an identity argument, the closed lists,
   receipts, refusals and the adapter check.

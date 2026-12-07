@@ -157,7 +157,7 @@ process.stdout.write('\nA log that will not open\n');
   assert(!bad.ok && /ENOSPC/.test(bad.reason) && seen.length === 1, 'a failed write is refused with the reason and reported');
   failWrite = false;
   const ok = log.append(STATE);
-  assert(ok.ok && ok.record.seq === 2, 'the next append works and reuses the seq the failed one never took');
+  assert(ok.ok && ok.record.seq === 3, 'the next append works, with a seq above the failed one (a failed append uses up its seq)');
   const rb = createEventLog({ dir, now: clock }).readBack();
   assert(rb.records.length === 2 && rb.problems.length === 1 && rb.problems[0].kind === PROBLEM.CORRUPT,
     'the partial line the failed write left is named on read-back, and both good records come back');
@@ -169,6 +169,56 @@ process.stdout.write('\nA log that will not open\n');
   fs.writeFileSync(path.join(dir, LOG_FILE), 'garbage\n');
   const rb = log.readBack();
   assert(rb.problems.some((p) => /problem reporter failed/.test(p.reason)), 'a problem reporter that throws is itself named, never lost');
+}
+{
+  // The whole line reaches the disk, then fsync fails: the caller is told it failed and does nothing.
+  const dir = freshDir();
+  const real = require('fs');
+  let failSync = false;
+  const flaky = { ...real, fsyncSync(fd) { if (failSync) { failSync = false; throw Object.assign(new Error('I/O error'), { code: 'EIO' }); } return real.fsyncSync(fd); } };
+  const seen = [];
+  const log = createEventLog({ dir, fs: flaky, now: clock, onProblem: (p) => seen.push(p) });
+  log.readBack();
+  log.append(START);
+  failSync = true;
+  const bad = log.append({ ...STATE, pane_id: 'pane-refused' });
+  assert(!bad.ok && /EIO/.test(bad.reason) && seen[0].kind === PROBLEM.WRITE_FAILED, 'an fsync failure after a full write is refused and named write_failed');
+  const good = log.append({ ...STATE, pane_id: 'pane-real' });
+  assert(good.ok && good.record.seq === 3, 'the next append takes a higher seq than the refused one');
+  const rb = createEventLog({ dir, now: clock }).readBack();
+  const real3 = rb.records.find((r) => r.seq === 3);
+  assert(real3 && real3.pane_id === 'pane-real', 'on read-back the record the caller was told succeeded is there, never replaced by the refused one');
+  assert(rb.problems.every((p) => p.kind === PROBLEM.CORRUPT && /empty line/.test(p.reason)), 'the only damage named is the empty line that closed off the uncertain write');
+}
+{
+  // writeSync returns fewer bytes than asked, without throwing.
+  const dir = freshDir();
+  const real = require('fs');
+  let shortOnce = false;
+  const shorty = { ...real, writeSync(fd, str) { if (shortOnce) { shortOnce = false; real.writeSync(fd, str.slice(0, 7)); return 7; } return real.writeSync(fd, str); } };
+  const log = createEventLog({ dir, fs: shorty, now: clock });
+  log.readBack();
+  log.append(START);
+  shortOnce = true;
+  const bad = log.append(STATE);
+  assert(!bad.ok && /short write/.test(bad.reason), 'a short write is refused, never reported as on disk');
+  assert(log.append(STATE).ok, 'and the next append works');
+  const rb = createEventLog({ dir, now: clock }).readBack();
+  assert(rb.records.length === 2 && rb.problems.length === 1 && rb.problems[0].kind === PROBLEM.CORRUPT, 'the fragment is named and both good records come back');
+}
+{
+  // openSync fails: nothing was written, so no newline is owed.
+  const dir = freshDir();
+  const real = require('fs');
+  let failOpen = false;
+  const noopen = { ...real, openSync(...a) { if (failOpen) { failOpen = false; throw Object.assign(new Error('busy'), { code: 'EBUSY' }); } return real.openSync(...a); } };
+  const log = createEventLog({ dir, fs: noopen, now: clock });
+  log.readBack();
+  log.append(START);
+  failOpen = true;
+  const bad = log.append(STATE);
+  assert(!bad.ok && /EBUSY/.test(bad.reason), 'a log that cannot be opened for writing is refused with the reason');
+  assert(log.append(STATE).ok && createEventLog({ dir, now: clock }).readBack().problems.length === 0, 'and leaves no false empty line behind');
 }
 let threw = null;
 try { createEventLog({}); } catch (e) { threw = e; }

@@ -18,23 +18,23 @@ const base = { provider: 'claude', model: 'opus-5.5', effort: 'high', repo: 'Age
 
 // working, tier 1
 must({ kind: 'intent', action: 'start', task_id: 'task-build', lane_id: 'lane-1', tier: 1, session_id: sid(1), ...base });
-must({ kind: 'state', task_id: 'task-build', pane_id: 'pane-1', to: 'working' });
+must({ kind: 'state', task_id: 'task-build', lane_id: 'lane-1', pane_id: 'pane-1', to: 'working' });
 // waiting on Blue, tier 2
 must({ kind: 'intent', action: 'start', task_id: 'task-build', lane_id: 'lane-2', tier: 2, session_id: sid(2), ...base });
-must({ kind: 'state', task_id: 'task-build', pane_id: 'pane-2', to: 'needs_you' });
+must({ kind: 'state', task_id: 'task-build', lane_id: 'lane-2', pane_id: 'pane-2', to: 'needs_you' });
 // tier 3, working
 must({ kind: 'intent', action: 'start', task_id: 'task-ci', lane_id: 'lane-1', tier: 3, session_id: sid(3), ...base });
-must({ kind: 'state', task_id: 'task-ci', pane_id: 'pane-3', to: 'working' });
+must({ kind: 'state', task_id: 'task-ci', lane_id: 'lane-1', pane_id: 'pane-3', to: 'working' });
 // a fenced role, working
 must({ kind: 'intent', action: 'start', task_id: 'task-scout', lane_id: 'lane-1', tier: 1, session_id: sid(4), role: 'web-scout', ...base });
-must({ kind: 'state', task_id: 'task-scout', pane_id: 'pane-4', to: 'working' });
+must({ kind: 'state', task_id: 'task-scout', lane_id: 'lane-1', pane_id: 'pane-4', to: 'working' });
 // finished before the kill: not on the card
 must({ kind: 'intent', action: 'start', task_id: 'task-done', lane_id: 'lane-1', tier: 1, session_id: sid(5), ...base });
-must({ kind: 'state', task_id: 'task-done', pane_id: 'pane-5', to: 'turn_ended' });
+must({ kind: 'state', task_id: 'task-done', lane_id: 'lane-1', pane_id: 'pane-5', to: 'turn_ended' });
 // intent written, killed before the launch answered
 must({ kind: 'intent', action: 'start', task_id: 'task-new', lane_id: 'lane-1', tier: 1, session_id: sid(6), ...base });
 
 process.stdout.write('ready\n');
 // Busy appends on pane-1 until killed: each stays "working", so the fold's answer doesn't depend on
 // where the kill lands.
-for (;;) must({ kind: 'state', task_id: 'task-build', pane_id: 'pane-1', from: 'working', to: 'working' });
+for (;;) must({ kind: 'state', task_id: 'task-build', lane_id: 'lane-1', pane_id: 'pane-1', from: 'working', to: 'working' });

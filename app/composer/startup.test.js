@@ -31,7 +31,7 @@ process.stdout.write('With the profile lease\n');
   assert(fs.existsSync(path.join(ud, COMPOSER_DIR)), 'the log lives in <userData>/composer');
   first.log.append({ kind: 'intent', action: 'start', task_id: 't', lane_id: 'l', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1,
     session_id: '00000000-0000-4000-8000-000000000001', repo: 'AgentCommandCenter' });
-  first.log.append({ kind: 'state', task_id: 't', pane_id: 'p1', to: 'working' });
+  first.log.append({ kind: 'state', task_id: 't', lane_id: 'l', pane_id: 'p1', to: 'working' });
   fs.appendFileSync(path.join(ud, COMPOSER_DIR, LOG_FILE), '{"v":1,"seq":3');
   const again = composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, report: (l) => lines.push(l) });
   assert(again.card.show && again.card.tasks.length === 1 && again.card.tasks[0].true_state === 'pane_gone', 'after a restart, the running task shows as "pane gone"');
@@ -60,7 +60,10 @@ process.stdout.write('\nmain.js wiring\n');
   const ready = main.indexOf('app.whenReady().then(');
   const archive = main.indexOf('sessionMemory().archiveFinished()', ready);
   const call = main.indexOf('composerStartup(', ready);
-  assert(ready > 0 && archive > ready && call > archive, 'it runs in app.whenReady, after session memory\'s own recovery');
+  const lease = main.indexOf('acquireProfileLease(', ready);
+  assert(ready > 0 && lease > ready && archive > lease && call > archive, 'it runs in app.whenReady, after the profile lease and session memory\'s own recovery');
+  assert(/report:[^\n]*noteCredential\(line\)/.test(main.slice(call, call + 600)),
+    'its lines are queued for the window (noteCredential), so a problem found before the window exists still reaches main-error');
   assert((main.match(/composerStartup\(/g) || []).length === 1, 'it runs once');
   const callText = main.slice(call, main.indexOf(');', call));
   assert(/leaseOk:\s*sessionMemoryLease\?\.ok === true/.test(callText) && /fencedRoles:\s*FENCED_ROLES/.test(callText),
