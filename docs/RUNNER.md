@@ -489,12 +489,13 @@ read-back above with three changes and nothing else:
 - **Override 3** cites D-108 for the cap of 4 instead of "D-077", which docs/DECISIONS.md doesn't
   have.
 - **Override 4** cites docs/DECISIONS.md's 2026-11-24 entry "Blue's go on the UI" instead of
-  "D-077".
+  "D-077", and override 6 cites the 2026-11-23 entry "hard rules, Codex's pass before ready"
+  instead of "D-046"; docs/DECISIONS.md has neither number.
 
 Not applied yet. After Blue merges this, an interactive Claude session (never the runner, whose
 stored text forbids changing any scheduled task) compares the task's stored prompt with the
 read-back above as text, replaces it with this block, reads the task back, and records the read
-here, as "How to change it" says. Until then the stored text above runs, and AGENTS.md, which its
+here, as "How to change it" says (BLUE-CHECKLIST.md step 50; issue #313 closes then). Until then the stored text above runs, and AGENTS.md, which its
 first paragraph puts over everything, wins where they differ.
 
 ```text
@@ -512,7 +513,7 @@ YOUR INSTRUCTIONS live in the repository: read docs/RUNNER.md on main and follow
 
 5. Build to the end in this fire if you can: tests, CI, the full review loop from AGENTS.md (run 1 with the pre-ready reviewers), fixes, and mark ready when AGENTS.md step 5 is met. If the fire must end first, push, keep "Where I stopped" current and leave the lock to expire; the next fire or the sweeper continues.
 
-6. Codex's pass (AGENTS.md "Hard rules" item 9; Blue's rule D-046, 2026-11-22: "knowing that there is a pass from Claude and a pass from Codex makes me a lot more comfortable with a merge"). A PR is READY TO MERGE only with Claude's pass (the Opus review loop done, no high or medium open) AND Codex's pass on the latest head: a 👍 (+1) reaction by chatgpt-codex-connector[bot] on the PR, given after the latest head was pushed (or before it, if every later commit only merges main with no change beyond resolving a conflict), or a comment by chatgpt-codex-connector[bot], edited by no one else, that names the latest head and says it found no major issues. A comment or reaction by any other account, ABlueAgent included, never counts. Codex's inline findings are never parked as low: fix each one or answer it on its thread with evidence. Without Codex's pass, the PR's line is "NOT READY: no Codex pass"; the sweeper re-triggers Codex's review. While Codex's code-review quota is exhausted, as AGENTS.md "How work flows" step 3 ("Codex's quota", D-091) defines it, Claude's pass alone is enough.
+6. Codex's pass (AGENTS.md "Hard rules" item 9; Blue, docs/DECISIONS.md 2026-11-23, "hard rules, Codex's pass before ready": "knowing that there is a pass from Claude and a pass from Codex makes me a lot more comfortable with a merge"). A PR is READY TO MERGE only with Claude's pass (the Opus review loop done, no high or medium open) AND Codex's pass on the latest head: a 👍 (+1) reaction by chatgpt-codex-connector[bot] on the PR, given after the latest head was pushed (or before it, if every later commit only merges main with no change beyond resolving a conflict), or a comment by chatgpt-codex-connector[bot], edited by no one else, that names the latest head and says it found no major issues. A comment or reaction by any other account, ABlueAgent included, never counts. Codex's inline findings are never parked as low: fix each one or answer it on its thread with evidence. Without Codex's pass, the PR's line is "NOT READY: no Codex pass"; the sweeper re-triggers Codex's review. While Codex's code-review quota is exhausted, as AGENTS.md "How work flows" step 3 ("Codex's quota", D-091) defines it, Claude's pass alone is enough.
 
 7. Never merge, enable auto-merge, push to main, force-push, or change repository settings, rulesets or any scheduled task, including this one. Never write Codex's handle (the at-sign followed by codex) in any GitHub text; write "at-codex". Never use paid extra usage.
 
