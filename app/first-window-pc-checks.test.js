@@ -4,7 +4,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { test } = require('node:test');
+// A plain runner, not node:test: test-summary-formats.test.js counts only the repo's summary
+// shapes, and node:test's TAP output would add this suite to the run as zero.
+const tests = [];
+function test(name, fn) { tests.push({ name, fn }); }
 const { entryUrlFor, runPcChecks } = require('./e2e/first-window-smoke');
 
 const links = new Map([
@@ -159,3 +162,19 @@ test('the isolation check refuses a dev copy outside the smoke fixture', () => {
   assert.equal(isIsolated({ ...ok, userData: path.join(profile, 'command-center') }, { profile, userData }), false,
     'mismatched userData');
 });
+
+(async () => {
+  let passed = 0, failed = 0;
+  for (const { name, fn } of tests) {
+    try {
+      await fn();
+      passed++;
+      process.stdout.write(`  \u2713 ${name}\n`);
+    } catch (e) {
+      failed++;
+      process.stdout.write(`  \u2717 FAIL: ${name}\n      ${e && e.message ? e.message.split('\n').join('\n      ') : String(e)}\n`);
+    }
+  }
+  process.stdout.write(`\nfirst-window-pc-checks: ${passed} passed, ${failed} failed\n`);
+  process.exit(failed ? 1 : 0);
+})();
