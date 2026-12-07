@@ -88,6 +88,9 @@ function verdict(obs) {
   }
   // A step that threw says so itself, so a crash isn't reported only as the check it broke.
   for (const s of obs.stepErrors || []) failures.push(`${s.step} threw: ${s.error}`);
+  // Issue #443: a rejection nothing awaited (Playwright's launch can raise one when the app exits at
+  // once) is a failure of the run, reported, never a crash that skips the verdict.
+  for (const e of obs.unhandled || []) failures.push(`unhandled rejection: ${e}`);
   if (obs.hardTimeout) failures.push(`hard timeout: the run passed ${HARD_TIMEOUT_MS} ms`);
   return { ok: failures.length === 0, failures };
 }
@@ -96,6 +99,12 @@ function oneLine(e) {
   const s = (e && e.message) || String(e);
   return s.split(/\r?\n/)[0].slice(0, 300);
 }
+
+// Issue #443: rejections nothing awaited, recorded while the script runs (see main) so the verdict
+// counts them. Without this, Node's default turns one into a crash before the verdict and before
+// --expect-fail is read, and the negative control fails for the wrong reason.
+const unhandledRejections = [];
+function recordUnhandledRejection(e) { unhandledRejections.push(oneLine(e)); }
 
 async function run(opts) {
   const started = Date.now();
@@ -177,6 +186,7 @@ async function run(opts) {
 
   await Promise.race([body, hard]);
   clearTimeout(hardTimer);
+  obs.unhandled = unhandledRejections.slice();
   if (obs.hardTimeout && !electronApp) {
     process.stderr.write('  ! the hard timeout fired before Electron finished launching; a dev copy may still be running\n');
   }
@@ -240,10 +250,11 @@ async function main() {
 }
 
 if (require.main === module) {
+  process.on('unhandledRejection', recordUnhandledRejection);
   main().catch((e) => { process.stderr.write(`first-window smoke crashed: ${(e && e.stack) || e}\n`); process.exit(1); });
 }
 
 module.exports = {
-  parseArgs, verdict, titleShowsBoot, entryUrlFor, BOOTED_TITLE, HARD_TIMEOUT_MS,
+  parseArgs, verdict, titleShowsBoot, entryUrlFor, BOOTED_TITLE, HARD_TIMEOUT_MS, recordUnhandledRejection, unhandledRejections,
   SPEECH_RUNTIME_DIRS, SPEECH_RUNTIME_FILES,
 };

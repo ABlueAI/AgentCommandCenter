@@ -46,6 +46,7 @@ const broken = {
   'the local speech runtime blocked': { speechRuntime: '../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.mjs did not import: blocked' },
   'the speech runtime step never ran': { speechRuntime: undefined },
   'a step that threw (with every check otherwise passing)': { stepErrors: [{ step: 'checking window.cc', error: 'Target page closed' }] },
+  'an unhandled rejection (with every check otherwise passing)': { unhandled: ['Process failed to launch!'] },
 };
 for (const [name, change] of Object.entries(broken)) {
   const v = smoke.verdict(Object.assign({}, good, change));
@@ -53,6 +54,30 @@ for (const [name, change] of Object.entries(broken)) {
 }
 assert(smoke.titleShowsBoot('Mako (dev) · abc1234') && smoke.titleShowsBoot('Mako (dev) 1.0.0 · commit unknown'),
   'the boot title matches build-info.js labels with or without a version');
+{
+  // #443: an unhandled rejection (Playwright's launch when the app exits at once) is recorded and
+  // reported by the verdict, and the script keeps running to its own exit code: it neither crashes
+  // nor passes.
+  const v = smoke.verdict(Object.assign({}, good, { unhandled: ['Process failed to launch!'] }));
+  assert(v.failures.includes('unhandled rejection: Process failed to launch!'), 'an unhandled rejection is reported by name');
+  const src = read('app', 'e2e', 'first-window-smoke.js');
+  const mainBlock = src.slice(src.indexOf('if (require.main === module) {'));
+  assert(mainBlock.indexOf("process.on('unhandledRejection', recordUnhandledRejection);") !== -1
+    && mainBlock.indexOf("process.on('unhandledRejection'") < mainBlock.indexOf('main()'),
+    'the script records unhandled rejections before main() runs');
+  assert(/obs\.unhandled = unhandledRejections\.slice\(\);\s*\n\s*if \(obs\.hardTimeout/.test(src.replace(/\r\n/g, '\n'))
+    && src.indexOf('obs.unhandled = unhandledRejections.slice();') < src.indexOf('const result = verdict(obs);'),
+    'the recorded rejections reach the verdict');
+  const { spawnSync } = require('child_process');
+  const child = spawnSync(process.execPath, ['-e', [
+    `const s = require(${JSON.stringify(path.join(__dirname, 'e2e', 'first-window-smoke.js'))});`,
+    "process.on('unhandledRejection', s.recordUnhandledRejection);",
+    "Promise.reject(new Error('Process failed to launch!\\nstack line'));",
+    "setTimeout(() => { process.stdout.write(JSON.stringify(s.unhandledRejections)); process.exit(7); }, 50);",
+  ].join('\n')], { encoding: 'utf8', timeout: 20000 });
+  assert(child.status === 7 && child.stdout === '["Process failed to launch!"]',
+    `a real unhandled rejection is recorded as one line and the process runs on to its own exit (status ${child.status}, ${child.stdout || child.stderr})`);
+}
 {
   const v = smoke.verdict(Object.assign({}, good, { bridge: undefined, stepErrors: [{ step: 'checking window.cc', error: 'Target page closed' }] }));
   assert(v.failures.some((f) => f === 'checking window.cc threw: Target page closed'),
