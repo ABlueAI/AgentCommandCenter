@@ -1238,8 +1238,10 @@ you upgrade (step 8).
   each PC that has used the page reader, on the next Tuesday or Friday PC-check evening after merging
   PR #346. Step 98 comes from PR #346; step numbers 92 and 94 to 97 belong to open PRs. The PR moves
   Playwright to 1.66.0-alpha-2026-11-18, which needs Chromium build 1255 (the old pin used 1252;
-  verified from each version's `browsers.json`). Mako's own check passes with the old build still on
-  disk, so without this step the page reader fails only inside its pane.
+  verified from each version's `browsers.json`). Once PR #476 (issue #364) is merged, Mako refuses
+  the page reader up front on a PC with the old build and its hint gives the install command below;
+  before that, its check passed with the old build still on disk and the page reader failed only
+  inside its pane.
   - In PowerShell, run `node --version`: it must be 20 or later (the new `@playwright/mcp` needs it).
   - Pull `main`, run `npm ci` in `app`, then `npx playwright install chromium` in `app`, and restart
     Mako fully.

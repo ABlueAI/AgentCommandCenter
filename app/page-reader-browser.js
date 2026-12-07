@@ -17,11 +17,14 @@ const BROWSER_MISSING = 'page-reader-browser-missing';
 const BROWSER_UNKNOWN = 'page-reader-browser-unknown';
 const INSTALL_MARKER = 'INSTALLATION_COMPLETE';
 
-// Playwright's own rule: PLAYWRIGHT_BROWSERS_PATH wins (except "0", which means inside the package);
-// on Windows the default is %LOCALAPPDATA%\ms-playwright. Null means "leave it to Playwright".
-function browsersRoot(env, platform) {
+// Playwright's own rule: PLAYWRIGHT_BROWSERS_PATH wins, and "0" means the playwright-core package's
+// own .local-browsers folder (so it needs `coreDir`); on Windows the default is
+// %LOCALAPPDATA%\ms-playwright. Null means "leave it to Playwright". A relative override is resolved
+// against the current folder here; Playwright may resolve it against INIT_CWD instead.
+function browsersRoot(env, platform, coreDir) {
   const custom = env.PLAYWRIGHT_BROWSERS_PATH;
-  if (custom && custom !== '0') return custom;
+  if (custom === '0') return coreDir ? path.join(coreDir, '.local-browsers') : null;
+  if (custom) return path.resolve(custom);
   if (platform === 'win32' && env.LOCALAPPDATA) return path.join(env.LOCALAPPDATA, 'ms-playwright');
   return null;
 }
@@ -43,7 +46,9 @@ function resolvePlaywrightCore(fromDir) {
 }
 
 // The Chromium revision a playwright-core folder launches, from its browsers.json. Throws with a
-// plain reason when the file is missing, unreadable or has no numeric chromium revision.
+// plain reason when the file is missing, unreadable or has no numeric chromium revision, and when
+// chromium has platform-specific builds (`revisionOverrides`), which Playwright installs under
+// another folder name: refusing beats guessing which one this PC needs.
 function chromiumRevision(coreDir) {
   const file = path.join(coreDir, 'browsers.json');
   let data;
@@ -51,6 +56,9 @@ function chromiumRevision(coreDir) {
     throw new Error(`could not read ${file}: ${err.message}`);
   }
   const entry = Array.isArray(data && data.browsers) ? data.browsers.find((b) => b && b.name === 'chromium') : null;
+  if (entry && entry.revisionOverrides && Object.keys(entry.revisionOverrides).length) {
+    throw new Error(`${file} gives chromium platform-specific builds, which this check does not follow`);
+  }
   const revision = entry && String(entry.revision);
   if (!revision || !/^\d+$/.test(revision)) throw new Error(`${file} names no chromium revision`);
   return revision;
@@ -58,9 +66,10 @@ function chromiumRevision(coreDir) {
 
 // { ok: true } or { ok: false, error, hint }. `mcpCliPath` is the MCP server's cli.js.
 function checkPageReaderBrowser({ mcpCliPath, env = process.env, platform = process.platform }) {
-  const root = browsersRoot(env, platform);
-  if (!root) return { ok: true }; // not Windows and no override: Playwright reports it in the pane
   const core = resolvePlaywrightCore(path.dirname(mcpCliPath));
+  const useLocal = env.PLAYWRIGHT_BROWSERS_PATH === '0';
+  const root = browsersRoot(env, platform, core);
+  if (!root && !useLocal) return { ok: true }; // not Windows and no override: Playwright reports it in the pane
   let revision;
   try {
     if (!core) throw new Error('playwright-core is not installed next to the Playwright MCP server');
@@ -70,18 +79,24 @@ function checkPageReaderBrowser({ mcpCliPath, env = process.env, platform = proc
       hint: `Mako could not tell which Chromium build the Page Reader needs (${err.message}): run npm ci in the app folder, then restart Mako.` };
   }
   let names = [];
-  try { names = fs.readdirSync(root); } catch { names = []; }
+  try { names = fs.readdirSync(root); } catch (err) {
+    // A missing folder means nothing is installed. Any other error (no access, a file where the
+    // folder should be) is not something a reinstall fixes, so say what failed instead.
+    if (!err || err.code !== 'ENOENT') {
+      return { ok: false, error: BROWSER_UNKNOWN, hint: `Mako could not read the Playwright browsers folder ${root} (${err && err.message}).` };
+    }
+  }
   if (names.includes(`chromium-${revision}`)) {
     if (fs.existsSync(path.join(root, `chromium-${revision}`, INSTALL_MARKER))) return { ok: true };
     return { ok: false, error: BROWSER_MISSING,
-      hint: `Chromium build ${revision} did not finish installing: run npx playwright install chromium in the app folder.` };
+      hint: `Chromium build ${revision} did not finish installing (checked ${root}): run npx playwright install chromium in the app folder.` };
   }
   if (names.some((n) => /^chromium-\d+$/.test(n))) {
     return { ok: false, error: BROWSER_MISSING,
-      hint: `Playwright was updated and needs Chromium build ${revision}, which is not installed: run npx playwright install chromium in the app folder.` };
+      hint: `Playwright was updated and needs Chromium build ${revision}, which is not installed (checked ${root}): run npx playwright install chromium in the app folder.` };
   }
   return { ok: false, error: BROWSER_MISSING,
-    hint: 'Playwright\'s Chromium is not installed: run npx playwright install chromium in the app folder.' };
+    hint: `Playwright's Chromium is not installed (checked ${root}): run npx playwright install chromium in the app folder.` };
 }
 
 module.exports = { BROWSER_MISSING, BROWSER_UNKNOWN, INSTALL_MARKER, browsersRoot, resolvePlaywrightCore, chromiumRevision, checkPageReaderBrowser };
