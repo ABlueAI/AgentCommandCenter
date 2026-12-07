@@ -65,9 +65,27 @@ assert(smoke.titleShowsBoot('Mako (dev) · abc1234') && smoke.titleShowsBoot('Ma
   assert(mainBlock.indexOf("process.on('unhandledRejection', recordUnhandledRejection);") !== -1
     && mainBlock.indexOf("process.on('unhandledRejection'") < mainBlock.indexOf('main()'),
     'the script records unhandled rejections before main() runs');
-  assert(/obs\.unhandled = unhandledRejections\.slice\(\);\s*\n\s*if \(obs\.hardTimeout/.test(src.replace(/\r\n/g, '\n'))
+  assert(src.indexOf('obs.unhandled = unhandledRejections.slice();') !== -1
     && src.indexOf('obs.unhandled = unhandledRejections.slice();') < src.indexOf('const result = verdict(obs);'),
-    'the recorded rejections reach the verdict');
+    'the rejections recorded during the run reach the verdict');
+  // A rejection recorded after the verdict (screenshot, close, or one Node reports after run()
+  // returned) still fails the run; main() applies this after one more turn of the event loop.
+  const passed = { ok: true, failures: [], unhandledSeen: 0 };
+  assert(smoke.withLateRejections(passed, [], 0) === passed, 'no late rejection: the report is unchanged');
+  const lateRun = smoke.withLateRejections(passed, ['closing failed'], 0);
+  assert(lateRun.ok === false && lateRun.failures.includes('unhandled rejection after the verdict: closing failed'),
+    'a rejection after the verdict turns a pass into a named failure');
+  const counted = smoke.withLateRejections({ ok: false, failures: ['unhandled rejection: a'], unhandledSeen: 1 }, ['a'], 1);
+  assert(counted.failures.length === 1, 'a rejection the verdict already counted is not counted twice');
+  assert(/const ran = await run\(opts\);\s*\n\s*await new Promise\(\(r\) => setImmediate\(r\)\);\s*\n\s*const report = withLateRejections\(ran, unhandledRejections, ran\.unhandledSeen\);/
+    .test(src.replace(/\r\n/g, '\n')), 'main() waits one turn, then adds late rejections before printing and exiting');
+  // The exit code: the #443 case (the only failure is an unhandled rejection) is the expected result
+  // under --expect-fail, and a failure otherwise.
+  const onlyRejection = { ok: false, failures: ['unhandled rejection: Process failed to launch!'] };
+  assert(smoke.exitCodeFor(onlyRejection, true) === 0 && smoke.exitCodeFor(onlyRejection, false) === 1,
+    'an unhandled rejection alone: exit 0 under --expect-fail, 1 otherwise');
+  assert(smoke.exitCodeFor({ ok: true, failures: [] }, true) === 1 && smoke.exitCodeFor({ ok: true, failures: [] }, false) === 0,
+    'a passing run: exit 1 under --expect-fail (the negative control caught nothing), 0 otherwise');
   const { spawnSync } = require('child_process');
   const child = spawnSync(process.execPath, ['-e', [
     `const s = require(${JSON.stringify(path.join(__dirname, 'e2e', 'first-window-smoke.js'))});`,
