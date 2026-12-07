@@ -129,7 +129,7 @@ test('the smoke profile guard accepts only a real mako-first-window-* folder in 
     assert.equal(isSmokeProfile(good), true);
     assert.equal(isSmokeProfile(undefined), false, 'unset');
     assert.equal(isSmokeProfile(''), false, 'empty');
-    assert.equal(isSmokeProfile(path.relative(process.cwd(), good)), false, 'relative path');
+    assert.equal(isSmokeProfile(path.basename(good)), false, 'relative path'); // always relative, even across drives
     assert.equal(isSmokeProfile(otherName), false, 'wrong prefix');
     assert.equal(isSmokeProfile(nested), false, 'not directly in the temp folder');
     assert.equal(isSmokeProfile(good, { tmpdir: otherName }), false, 'outside the given temp folder');
