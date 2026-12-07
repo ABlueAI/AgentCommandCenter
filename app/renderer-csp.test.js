@@ -133,7 +133,7 @@ function rendererFiles(dir, out = []) {
   }
   assert(offenders.length === 0, `no renderer file uses frames, plugins, forms or <base>${offenders.length ? `: ${offenders.join('; ')}` : ''}`);
 
-  process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+  process.stdout.write(`\nrenderer-csp: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exitCode = 1;
 })().catch((err) => {
   process.stderr.write(`  ✗ FAIL: ${err && err.stack ? err.stack : err}\n`);
