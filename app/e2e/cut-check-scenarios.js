@@ -599,7 +599,13 @@ const SCENARIOS = [
       const NO_TOKEN = /^\[main error\] Agent pane started WITHOUT the ABlueAgent token: /;
       ctx.check('Logs warn once that the agent pane has no ABlueAgent token (none in a test profile)',
         ((await m.log()).match(/Agent pane started WITHOUT the ABlueAgent token/g) || []).length === 1);
-      const errs = await mainErrors(m, [NO_TOKEN]);
+      // S73: the agent list asks `gh` for pull-request data; a test profile has no gh sign-in, so
+      // Mako says once per repository (the failure is cached for 5 minutes) that the list works
+      // without it. Only that exact line is excused, and at most once.
+      const NO_PR_DATA = /^\[main error\] \[TIMING \+\d+ms\] agent-prs: GitHub PR data unavailable for alpha \([^\r\n]*\); the agent list shows branches and marks nothing finished or ready for review$/;
+      const noPrData = (await m.log()).split(/\r?\n/).filter((l) => NO_PR_DATA.test(l));
+      ctx.check('Logs say at most once that the agent list has no GitHub PR data (no gh sign-in in a test profile)', noPrData.length <= 1, noPrData.join(' | '));
+      const errs = await mainErrors(m, [NO_TOKEN, NO_PR_DATA]);
       ctx.check('no other [main error] line in Logs', errs.length === 0, errs.join(' | '));
     },
   },
