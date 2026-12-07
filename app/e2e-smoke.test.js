@@ -106,6 +106,8 @@ assert(plain.length === 1 && !plain[0].includes('--app'), 'the real check runs o
 assert(brain.length === 1 && !brain[0].includes('--app'), 'S85: the brain-tab check runs once, on Mako itself, without --expect-fail');
 assert(real.every((r) => smokeRuns.indexOf(r) > Math.max(...controls.map((c) => smokeRuns.indexOf(c)))),
   'the negative controls run before the real checks');
+assert(plain.length === 1 && brain.length === 1 && smokeRuns.indexOf(plain[0]) < smokeRuns.indexOf(brain[0]),
+  'the plain check runs before the brain-tab check (the brain-tab click is remembered by the dev copy)');
 const stepTimeouts = [...job.matchAll(/^        timeout-minutes: (\d+)$/gm)];
 assert(stepTimeouts.length === smokeRuns.length, 'every smoke step has its own timeout');
 

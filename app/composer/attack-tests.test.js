@@ -78,9 +78,11 @@ process.stdout.write('\ntext typed into a pane can\'t press keys\n');
 process.stdout.write('\nno tool call can name its caller\n');
 {
   const identity = ['caller', 'caller_pane', 'pane_token', 'token', 'session', 'session_id', 'authority', 'as_pane', 'from_pane', 'tier_override'];
+  assert(c.TOOL_NAMES.length === 8, `[T6] the check covers all eight tools (${c.TOOL_NAMES.length})`);
   for (const name of c.TOOL_NAMES) {
-    const shape = c.TOOLS[name].input.shape || {};
-    const leaked = Object.keys(shape).filter((k) => identity.includes(k));
+    const shape = c.TOOLS[name].input.shape;
+    assert(shape && typeof shape === 'object', `[T6] ${name}'s input is a plain object schema whose fields can be checked`);
+    const leaked = Object.keys(shape || {}).filter((k) => identity.includes(k));
     assert(leaked.length === 0, `[T6] ${name} takes no identity argument`);
   }
   assert(!ok(c.TOOLS.start_pane.input, { plan_id: 'plan-1', lane_id: 'lane-1', token: 'stolen' }), '[T6] start_pane refuses a smuggled token field');

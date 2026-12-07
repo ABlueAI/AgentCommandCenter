@@ -2,7 +2,8 @@
 // Run: node app/composer/replay/replay-cli.js --test-set <file> --out <report.json>
 //
 // S85: runs the offline replay (replay.js) and writes the pass-bar report as JSON, with the text
-// form on stdout. Exit 0 on PASS, 1 on FAIL or INCOMPLETE, 2 on a usage or test-set error.
+// form on stdout. Exit 0 on PASS, 1 on FAIL or INCOMPLETE, 2 on a usage or test-set error, 3 when
+// the replay itself crashed (no report).
 //
 // Privacy guard: a test set marked "private" (Blue's real tasks and answer key) and its report must
 // sit outside this repository, which is public. The CLI refuses either path inside it rather than
@@ -36,7 +37,10 @@ function realish(p) {
   const rest = [];
   for (;;) {
     try { return path.join(fs.realpathSync(cur), ...rest.reverse()); }
-    catch {
+    catch (e) {
+      // Only a path that doesn't exist yet walks up; any other error (access, a loop, a junction
+      // that won't resolve) refuses, so the privacy guard never judges a path it couldn't read.
+      if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') throw new Error(`can't resolve ${cur} (${e.code || e.message})`);
       const parent = path.dirname(cur);
       if (parent === cur) return p;
       rest.push(path.basename(cur));
@@ -46,7 +50,8 @@ function realish(p) {
 }
 function isInside(child, parent) {
   const rel = path.relative(realish(parent), realish(child));
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  const up = rel === '..' || rel.startsWith(`..${path.sep}`) || rel.startsWith('../');
+  return rel === '' || (!up && !path.isAbsolute(rel));
 }
 
 function privacyRefusal(set, opts, repoRoot = REPO_ROOT) {
@@ -64,7 +69,9 @@ async function main(argv) {
   let set;
   try { set = replay.loadTestSet(opts.testSet); }
   catch (e) { process.stderr.write(`replay: ${e.message}\n`); return 2; }
-  const refusal = privacyRefusal(set, opts);
+  let refusal;
+  try { refusal = privacyRefusal(set, opts); }
+  catch (e) { refusal = e.message; }
   if (refusal) { process.stderr.write(`replay: refused: ${refusal}\n`); return 2; }
   const result = await replay.runReplay(set, { log: (m) => process.stderr.write(`  ${m}\n`) });
   const report = replay.passBarReport(result);
@@ -77,7 +84,7 @@ async function main(argv) {
 if (require.main === module) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (e) => {
     process.stderr.write(`replay crashed: ${(e && e.stack) || e}\n`);
-    process.exitCode = 1;
+    process.exitCode = 3;
   });
 }
 

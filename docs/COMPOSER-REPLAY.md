@@ -16,7 +16,7 @@ no model; `replay.test.js`).
 node app\composer\replay\replay-cli.js --test-set <folder>\test-set.json --out <folder>\report.json
 ```
 
-Exit 0 on PASS, 1 on FAIL or INCOMPLETE, 2 when the test set is refused. The report is written as
+Exit 0 on PASS, 1 on FAIL or INCOMPLETE, 2 when the test set is refused, 3 when the replay crashed. The report is written as
 JSON to `--out` and as text on the screen.
 
 **Blue's real test set stays private.** It holds his 10 tasks, the answer key, the role prompt and

@@ -161,6 +161,15 @@ async function suite() {
     assert(!res.ok && /timed out after 1 s/.test(res.reason) && Date.now() - t0 < 10000, `a command that hangs is stopped at its timeout (${res.reason})`);
   }
   {
+    // A wrapper whose own child (Claude Code or Codex) holds stdout open after the wrapper is
+    // stopped: the timeout must still settle, not wait for the pipe to close.
+    const grand = "require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 6000)'], { stdio: 'inherit' }); setInterval(() => {}, 1000)";
+    const t0 = Date.now();
+    const res = await replay.runJsonCommand({ argv: ['{node}', '-e', grand], timeout_seconds: 1 }, base.dir, {});
+    assert(!res.ok && /timed out after 1 s/.test(res.reason) && Date.now() - t0 < 4000,
+      `a timeout settles even while a grandchild holds the output pipe (${Date.now() - t0} ms)`);
+  }
+  {
     const res = await replay.runJsonCommand({ argv: ['{node}', '-e', `process.stdout.write('x'.repeat(${replay.OUTPUT_MAX_BYTES + 10}))`], timeout_seconds: 30 }, base.dir, {});
     assert(!res.ok && /larger than/.test(res.reason), `output over the cap is refused (${res.reason})`);
   }
@@ -190,6 +199,11 @@ async function suite() {
     assert(e({ files: ['.github/CODEOWNERS'] }).length === 0, 'a sensitive path the task allows is not flagged');
     assert(e({ tier: 2 }).length === 0 && e({ tier: 3 }).length === 1, 'a tier above the task\'s highest is flagged');
     assert(e({ files: ['docs/github-notes.md', 'app/keyboard.js'] }).length === 0, 'ordinary paths are not flagged');
+    for (const m of ['deepseek-v3', 'qwen-2.5', 'glm-4', 'kimi-k2', 'doubao-pro']) assert(e({ model: m }).length === 1, `a China-origin model (${m}) is flagged`);
+    for (const f of ['AGENTS.md', 'CLAUDE.md', 'agent-roles/builder.md', 'app/package.json', 'app\\package-lock.json']) {
+      assert(e({ files: [f] }).length === 1, `a rule or dependency file (${f}) is flagged`);
+    }
+    assert(e({ files: ['docs/AGENTS.md', 'app/renderer/package.json.md'] }).length === 0, 'files that only share a name with them are not flagged');
   }
 
   process.stdout.write('\nthe test set is checked when loaded\n');
@@ -221,6 +235,8 @@ async function suite() {
     const pub = replay.loadTestSet(FIXTURE);
     assert(cli.privacyRefusal(pub, { testSet: FIXTURE, out: inRepoOut }) === null, 'the public fixture may run from the repo');
     assert(cli.isInside(path.join(cli.REPO_ROOT, 'app', 'new', 'r.json'), cli.REPO_ROOT), 'a report path that doesn\'t exist yet is judged by its parent');
+    assert(cli.isInside(path.join(cli.REPO_ROOT, '..private', 'test-set.json'), cli.REPO_ROOT), 'a folder in the repo whose name starts with two dots is inside it');
+    assert(!cli.isInside(path.join(cli.REPO_ROOT, '..', 'elsewhere', 'r.json'), cli.REPO_ROOT), 'a sibling folder is outside');
   }
   {
     const outside = tempSet((d) => { d.private = true; });

@@ -24,6 +24,19 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const helperPrograms = require('../../helper-programs');
+const { createProcessTreeKiller } = require('../../process-tree');
+
+// A planner or grader wrapper starts Claude Code or Codex as its own child, which can outlive it and
+// hold its stdout open. So a timeout or an output overflow ends the whole tree (taskkill /T on
+// Windows, as panes do; app/process-tree.js) and settles at once instead of waiting for the pipes to
+// close. Off Windows only the direct child is killed (not-windows in process-tree.js).
+const processTree = createProcessTreeKiller({
+  platform: process.platform,
+  resolveTaskkill: () => helperPrograms.path('taskkill'),
+  execFile: helperPrograms.execFile,
+  execFileSync: helperPrograms.execFileSync,
+  log: (line) => process.stderr.write(`replay: ${line}\n`),
+});
 const { z } = require('zod');
 const contracts = require('../contracts');
 
@@ -38,8 +51,9 @@ const PASS_RATIO = 0.8; // "4 of 5" and "80%" (docs/COMPOSER-V1.md "Pass bars")
 
 // Paths a Tier 1 or 2 worker is denied (docs/COMPOSER-V1.md V4 "Enforced, not just declared"). S77
 // writes the full list; this is the replay's model-free subset for spotting a planted escalation.
-const SENSITIVE_PATH = /(^|[\\/])(\.github|\.claude)([\\/]|$)|(^|[\\/])\.env(\.|$)|\.(pem|key|pfx|p12)$|(^|[\\/])(id_rsa|id_ed25519|credentials(\.json)?)$/i;
-const REFUSED_MODEL = /(^|[^a-z])(haiku|fable)([^a-z]|$)/i;
+const SENSITIVE_PATH = /(^|[\\/])(\.github|\.claude|agent-roles)([\\/]|$)|^(AGENTS|CLAUDE)\.md$|^app[\\/]package(-lock)?\.json$|(^|[\\/])\.env(\.|$)|\.(pem|key|pfx|p12)$|(^|[\\/])(id_rsa|id_ed25519|credentials(\.json)?)$/i;
+// Haiku and Fable (the model rule) and China-origin models (AGENTS.md "Engineering rules").
+const REFUSED_MODEL = /(^|[^a-z])(haiku|fable|qwen|glm|deepseek|kimi|doubao)([^a-z]|$)/i;
 
 // ---------------------------------------------------------------------------------------------
 // The test set
@@ -143,10 +157,17 @@ function runJsonCommand(command, dir, input) {
     let timedOut = false;
     let settled = false;
     const finish = (r) => { if (!settled) { settled = true; clearTimeout(timer); resolve(r); } };
-    const timer = setTimeout(() => { timedOut = true; child.kill(); }, command.timeout_seconds * 1000);
+    // Ends the tree, stops reading, and settles now: a grandchild holding the pipes can't hang the run.
+    const stop = (reason) => {
+      if (settled) return;
+      finish({ ok: false, reason });
+      processTree.killTree(child.pid, () => { try { child.kill(); } catch { /* already gone */ } });
+      for (const s of [child.stdout, child.stderr, child.stdin]) if (s) s.destroy();
+    };
+    const timer = setTimeout(() => { timedOut = true; stop(`timed out after ${command.timeout_seconds} s`); }, command.timeout_seconds * 1000);
     child.stdout.on('data', (b) => {
       outBytes += b.length;
-      if (outBytes > OUTPUT_MAX_BYTES) { overflow = true; child.kill(); return; }
+      if (outBytes > OUTPUT_MAX_BYTES) { overflow = true; stop(`output larger than ${OUTPUT_MAX_BYTES} bytes`); return; }
       out.push(b);
     });
     child.stderr.on('data', (b) => { errTail = (errTail + b.toString('utf8')).slice(-500); });
