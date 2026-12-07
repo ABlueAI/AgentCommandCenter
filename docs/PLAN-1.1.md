@@ -1,9 +1,17 @@
-# Mako 1.1: plan (91 sessions, 86 active)
+# Mako 1.1: plan (92 sessions, 87 active)
 
 Drafted 2026-10-17 by Claude for Blue. Approved when the PR that adds it is merged. Changes only through
 `plan-change` PRs (rules below).
 
-**Latest change (2026-12-06; PR #439, proposed, pending Blue):** Blue's later decisions of
+**Latest change (2026-12-06; PR #423, proposed, pending Blue):** automated testing joins 1.1
+after the scope freeze, on Blue's word ("we need that in 1.1 ... Manual testing is just not an
+option at this point."; docs/DECISIONS.md, 2026-12-06, D-103). One new row, S74: (a) S72's E2E job
+on GitHub's Windows runners covers the PC checks Blue cut on 2026-12-01 (D-095, issue #388) as far
+as a runner can; (b) a sandboxed test lane, on a disposable Windows machine and never Blue's own
+Windows account, covers what CI can't (a real microphone, Claude sign-in, real hooks, H1's tasks).
+PR #423 builds (a) and writes the design for (b) ("S74 details"). Merging PR #423 approves it.
+
+**Earlier change (2026-12-06; PR #439, proposed, pending Blue):** Blue's later decisions of
 2026-12-06 (docs/DECISIONS.md, D-105 to D-113). 🔴 The brain comes first, over everything: new rows
 S89 (one sorting pass by topic over about 3 months of notes, first after S48 and step 56) and S90
 (basic-memory's MCP server and local search by meaning on a US-made model), placed right after S48.
@@ -264,6 +272,7 @@ held rows as held (a Hold column or a `hold` label), never as Ready.
 | S70 | **claude-security trial scan.** One run of Anthropic's claude-security plugin (proprietary; v0.13.1, pinned 2026-11-25) on all of Mako, in a cloud session, in about an afternoon (Blue, 2026-11-25), by the 11-step setup checklist in "S68 to S72 details". Findings only, no patches. Security findings stay private: the report and SARIF output go to Blue in the session for his private vault, never into this repo, an issue or a PR; public text gives each finding's title and severity only, and a CRITICAL finding is told to Blue at once. Blue starts it (checklist step 85), so he is there to take the report; as for S29 and S30, his starting the session is his go, and its claim PR sets the row to `IN PROGRESS (#PR)`. | The run finished on `main`'s head with every checklist step done, or it stopped at a failed step before running the plugin and Blue was told; `docs/decisions/OSS-claude-security.md` has the pin, the marketplace commit, usage and wall time before and after, and whether the plugin was uninstalled or left pinned and disabled; each finding is fixed, has an issue or plan row worded with title and severity only, or is answered. | Medium | blue | S41, S68 | HOLD (Blue) |
 | S71 | **Elephant-goldfish trial on the Composer spec.** One run of Google's elephant-goldfish-model (Apache-2.0; v0.1.1) on one plan document, the Composer spec, which Blue chose (Blue, 2026-11-25). The spec is docs/COMPOSER-V1.md, added by PR #424 (builder's reading: the Composer v1 scope Blue signed on 2026-12-06 is the spec he chose); it never runs on another document. Run it early, so what it finds reaches S77 and S81 before they are built. Pinned and scanned first; it runs on Blue's own plans only, and if it needs a key, credits or a paid service the session stops and asks Blue. Read-only: nothing installed into `.claude/` or the app. Details: "S68 to S72 details". | A one-page write-up in `docs/research/` says which document it ran on, what it found and missed, what it cost, and whether it is worth using again, with a blank for Blue's verdict on further use. | Minimum | cloud | S01, docs/COMPOSER-V1.md on `main` (PR #424) | IN PROGRESS (#444) |
 | S72 | **E2E smoke test on Windows runners.** Sensitive (CI). A new CI job on GitHub's Windows runners: Playwright's `_electron.launch` starts Mako and checks that its first window loads (Blue, 2026-11-25). It takes up ECC's `e2e-testing` skill as PROTOTYPE (checklist step 82). Playwright marks its Electron support experimental, so the job fails visibly rather than passing when Playwright itself breaks. Playwright is pinned, goes through the pin-and-scan step and the licence check, and actions stay pinned to commit SHAs (S02). Making it a required check is Blue's (repository settings). Details: "S68 to S72 details". | The job runs on every PR, passes on the PR's head, and fails on a planted break that stops the first window loading (shown in the PR); its run time is in the PR. | High | cloud | S01 | DONE (#306) |
+| S74 | **Automated testing in 1.1.** Sensitive (CI). Added after the scope freeze on Blue's word (2026-12-06, D-103: "we need that in 1.1 ... Manual testing is just not an option at this point."). (a) S72's E2E job on GitHub's Windows runners grows to cover the 16 PC checks Blue cut on 2026-12-01 (D-095) as far as a runner can, from issue #388's table: every "Yes" and "Mostly" row becomes a real test, and the "Part" rows where a runner can do them, each scenario starting the real Mako dev copy with its settings folder in a temporary directory. (b) A sandboxed test lane for what CI can't run (a real microphone and speakers, Claude sign-in, real Claude Code hooks, H1's scheduled tasks), on a disposable Windows machine (Windows Sandbox or a Hyper-V VM on H1, or a disposable cloud machine), never Blue's own Windows account. PR #423 builds (a) and writes (b)'s design; building (b) is the next PR. Details: "S74 details". | (a) CI's E2E job runs the cut-check scenarios on every PR and passes on the PR's head, and a planted break fails it (shown in the PR); BLUE-CHECKLIST.md names the test that now covers each cut step it covers. (b) The sandboxed lane runs at least real-microphone dictation and the real-hooks check on a disposable machine and reports to the PR, with nothing run on Blue's own Windows account; anything it needs that is new spending, a new account or a credential is Blue's first. | High | windows | S72 | IN PROGRESS (#423) |
 | S87 | **Attack run.** Sensitive (it plants attack text). From the OSS stocktake Blue accepted on 2026-12-06 ("Sounds good."; D-107), where it was numbered S73 (PR #402 holds S73). One attack run against Mako's agent set-up with the stocktake's tool. Its row text (the tool and the run) is on the stocktake page, which isn't in the repo: Mako main hands it to the session that starts it, or the OSS scout PR records it, with nothing private. Pin-and-scan, China-origin check included, before anything is installed; findings stay private (hard rule 6). Depth check: "S87 to S94 details". | The tool is vetted in an OSS record; the run is done, and its findings, each cut to its title and severity, are in the PR, with each real one an issue. | High | cloud | S01, the stocktake's row text | NEEDS BLUE (row text from the OSS stocktake page) |
 | S88 | **CI scanner.** Sensitive (CI). From the same stocktake, where it was numbered S74 (PR #423 holds S74). A security scanner in CI with the stocktake's tool, its row text handed over as for S87. Pinned, scanned and licence-checked; actions pinned to commit SHAs (S02); making it a required check is Blue's (repository settings). Depth check: "S87 to S94 details". | The scanner runs on every PR, passes on the PR's head, and fails visibly on a planted finding (shown in the PR); its run time is in the PR. | High | cloud | S01, the stocktake's row text | NEEDS BLUE (row text from the OSS stocktake page) |
 | S92 | **Trusted and untrusted data tags (CaMeL-style).** Sensitive (the Composer's dispatch checks). Injection defenses join 1.1, a scope-freeze exception on Blue's word (2026-12-06; D-111). Data from a web page, a PR or issue, a worker's output or a receipt is tagged untrusted where it enters the Composer and the routines, and a tagged value can never choose a tool call or its target. It builds on V4's injection guard (S77). Lane A, after S91; waits on the OSS scout's record. Depth check: "S87 to S94 details". | Tests: a planted instruction in untrusted data can't start a pane, change a tier or reach a tool argument; the routines' prompts mark untrusted text the same way (a test lists where); S85's threat model gains the item with its test. The failure paths and guards "S51 details" lists for this row are tested. | High | windows | S91 (lane A order), the OSS scout PR merged | READY |
@@ -714,6 +723,64 @@ scan is properly setup when the time comes". The setup checklist, in order:
   checks.
 - *Outside evidence:* a red run on the planted break and a green run on the fix, both linked in
   the PR; Playwright's own docs for the Electron API's status at the pinned version.
+
+### S74 details: automated testing in 1.1 (proposed, pending Blue: PR #423)
+
+Blue, 2026-12-06: "we need that in 1.1 ... Manual testing is just not an option at this point."
+(D-103). Earlier, on 2026-12-02, he said checks that can run automatically in a sandbox or VM
+should not be his. S74 has two parts; PR #423 builds (a) and writes the design for (b) below, and
+building (b) is the next PR, which takes this row.
+
+**(a) The cut PC checks in CI.** What each of the 16 steps Blue cut on 2026-12-01 gets is in issue
+#388's table and in BLUE-CHECKLIST.md, beside each step ("Covered in CI by S74"). Depth check:
+
+- *A professional would add:* a fresh settings folder per scenario, so no scenario sees another's
+  state and the test never touches a real copy's settings; stubs only at the process boundary (a
+  stub `claude` on PATH, `shell.openExternal` recorded in main), never inside Mako's own code; a
+  negative control that proves the scenarios can fail; and the failing step named in the log.
+- *Raw material:* S72's runner (`app/e2e/first-window-smoke.js`) and CI job, issue #388's table,
+  and the selectors the app harnesses (`app/shell-nav-app-harness.js` and the rest) already use.
+- *Methods and tools:* Playwright's `_electron.launch` at S72's pin (1.65.1, already scanned), main-
+  process checks through `electronApp.evaluate`, Chromium's fake media flags for dictation's path.
+- *Outside evidence:* the E2E job green on the PR's head, and red on a planted break, both linked in
+  the PR.
+
+**(b) The sandboxed test lane (design; built next).** For what GitHub's runners can't do: a real
+microphone and speakers, Claude sign-in (Video Scout on real videos, `claude --resume`, the Reddit
+thread to the Reviewer), real Claude Code hooks reaching the stable copy, and H1's scheduled tasks.
+
+- *A professional would add:* a machine that is thrown away after every run, started from a known
+  image; a test identity that is not Blue's Windows account and holds none of his keys; only trusted
+  code (`main` or an agent PR's head from this repository, never a fork PR); results written to a
+  one-way output folder and posted to the PR by the agent account; and a planted failure in each
+  run, as in CI.
+- *Raw material:* Windows Sandbox (built into Windows 11 Pro and Enterprise; a `.wsb` file maps a
+  read-only checkout and a writable results folder, runs a logon command, and the sandbox and its
+  `WDAGUtilityAccount` are discarded when it closes); a Hyper-V VM with a local test account and a
+  checkpoint reverted before every run, where a sign-in must survive between runs; Chromium's
+  `--use-file-for-fake-audio-capture` with a recorded phrase, for dictation from real speech without
+  a microphone; a virtual audio cable on the host, for the real microphone path; S74 (a)'s scenarios
+  and `--dev-instance` profile, reused unchanged inside the machine.
+- *Methods and tools, recommended default:* Windows Sandbox on H1, started by the commander (S67) or
+  a scheduled task on H1, never on Blue's laptop account: (1) the existing E2E scenarios run inside
+  the sandbox, to prove the lane; (2) dictation from a recorded phrase through the real Whisper
+  model, asserting the transcript; (3) the real microphone through the virtual cable; (4) once Blue
+  decides on sign-in, real hooks: the stable copy in the sandbox installs its hooks into the
+  sandbox's own Claude Code settings, a signed-in Claude Code pane runs, and the pane-status events
+  arrive; (5) H1's scheduled-task scripts registered and fired inside the sandbox. A self-hosted
+  GitHub runner is not used unless it is ephemeral and takes no `pull_request` jobs, because this
+  repository is public and fork PRs could run code on it.
+- *Outside evidence:* each lane run's report on the PR, with its planted failure shown failing;
+  the transcript of the recorded phrase matching its known text; a hook event from a real Claude
+  Code session in the stable copy's log; Microsoft's Windows Sandbox documentation for what it
+  discards on close.
+- *Stops for Blue (none is decided here; "Deciding without asking"):* whether H1 runs an edition with
+  Windows Sandbox, and turning it on (a step on his PC); installing a virtual audio cable on H1 (a
+  driver on his PC, after the pin-and-scan step); and Claude sign-in in the lane, which is a
+  credential and maybe a new account (recommended default: a separate test Claude account, never
+  his own login copied into the machine). A disposable cloud Windows machine instead of H1 is new
+  spending, so it is his call too. Not verified: whether Claude Code fires any hook before sign-in;
+  checking that is the lane's first task once it runs.
 
 ### S31 to S34 details: runner work while the UI waits (approved: PR #147, merged 2026-11-04)
 
@@ -1188,4 +1255,5 @@ does both) · Vibe Kanban (removed in 1.0).
 - 2026-12-06 (PR #424; proposed, pending Blue): Blue signed the Composer v1 scope (docs/DECISIONS.md, 2026-12-06, D-104). New docs/COMPOSER-V1.md is the spec. S51 is split into S75 to S86 (contracts and stand-in server; event log, adapter and restart recovery; dispatch server and checks; worker receipts, "ask" and status; the safe phrase; the Composer pane; brain-tab conversation and plan card; "What Mako knows" and Topics; Codex review lane; briefs; the "good v1" harness; acceptance), S75 to S85 Claude's and sensitive and S86 Blue's acceptance, numbered plainly because the plan sync takes only two-digit IDs, with "S51 details" below the table. 🔴 S50's prototype day is dropped as a gate and folded into S86 (reopens Blue's 2026-11-16 decision). S49 no longer gates the Composer. S71 is `READY` now that the spec is on `main`. S64 needs S86 instead of S50. The 1.2 queue gains the spec's "Not in v1" items, apart from the two it marks No. S80 is `NEEDS BLUE` for the role prompt and test set. Review run 1 added the failure paths and guards in "S51 details" and app/composer-plan.test.js. The plan now counts 83 sessions, 79 active. This line sits above the 2026-12-02 one so that it merges alongside PR #419's change-log line.
 - 2026-12-02 (PR #391; Blue: "Yes, mark done", 2026-12-02): rows that waited only on a PC check Blue cut on 2026-12-01 (D-095; docs/DECISIONS.md, 2026-12-02) are `DONE` with their merged PR: S07 (#123), S08 (#124), S09 (#131), S10 (#125), S11 (#126), S12 (#86), S15 (#130), S21 (#133), S36 (#202), S46 (#286), S54 (#230) and S66 (#283). Each "Done when" says the PC check was cut, not tested, and fixed if it shows up in use; the ones that named Blue's PC no longer ask for it. S31 stays `IN PROGRESS (#152)`: it still waits on Blue's re-runs of steps 23 and 24, which weren't cut; its "Done when" and "Blue's inputs this month" no longer ask for step 40's re-run, which was.
 - 2026-12-05 (PR #419; Blue: "Add it in 1.1", 2026-12-05): X (Twitter) video posts join Video Scout in 1.1 after the 2026-12-01 scope freeze (D-102; docs/DECISIONS.md, 2026-12-05). "Mako 1.1 scope" gains the line "Added after the freeze, on Blue's word". No row changes: the work is in PR #419.
+- 2026-12-06 (PR #423; proposed, pending Blue): new row S74 "Automated testing in 1.1" (`IN PROGRESS (#423)`), added after the scope freeze on Blue's word ("we need that in 1.1 ... Manual testing is just not an option at this point.", 2026-12-06; docs/DECISIONS.md, D-103): (a) the E2E job covers the cut PC checks as far as a runner can (issue #388), built in PR #423; (b) a sandboxed test lane on a disposable Windows machine, designed in "S74 details" and built next. The plan now counts 72 sessions, 70 active (S73, in PR #402, isn't merged).
 - 2026-12-06 (PR #439; proposed, pending Blue): Blue's later decisions of 2026-12-06 (docs/DECISIONS.md, D-105 to D-113). New rows: S87 (attack run) and S88 (CI scanner), the OSS stocktake's rows it had numbered S73 and S74, `NEEDS BLUE` until its row text is handed over; S89 (brain structure: one sorting pass by topic over about 3 months of notes) and S90 (brain memory engine: basic-memory's MCP server as its own process, local search by meaning on a US-made model), placed right after S48 because the brain is first over everything; S91 (the claim check: V4c, Codex cross-checks every claim that reaches Blue, a weekly sample of 20), in lane A after S83; S92 to S94 (CaMeL-style tags, LLM Guard, Spotlighting), lane A after S91, waiting on the OSS scout PR. Changed rows: S26's Codex lane and check-in run to 2026-12-31; S28 takes in S60 and is built from Blue's "Lessons learned (draft)" note, which a local session supplies (`HOLD (Blue)`, so the runner skips it); S60 is `DROPPED (folded into S28 by PR #439)`; S44 notes Blue's yes; S49 drops its VM trial, covered by S86; S55 is Blue's top priority; S86 is one working day of 8 to 10 hours after the Brain day (checklist step 104). "Mako 1.1 scope" lists the two scope-freeze exceptions; the 1.2 queue no longer says V4c and the cross-family check are No. New section "S87 to S94 details" holds the order, the OSS scout and the depth checks.

@@ -90,7 +90,9 @@ const real = smokeRuns.filter((r) => !r.includes('--expect-fail'));
 assert(real.length === 1 && !real[0].includes('--app'), 'the real check runs once, on Mako itself, without --expect-fail');
 assert(smokeRuns.indexOf(real[0]) === smokeRuns.length - 1, 'the negative controls run before the real check');
 const stepTimeouts = [...job.matchAll(/^        timeout-minutes: (\d+)$/gm)];
-assert(stepTimeouts.length === smokeRuns.length, 'every smoke step has its own timeout');
+// S74 adds its cut-check step (app/e2e-cut-checks.test.js pins it); it needs its own timeout too.
+const cutRuns = runs.filter((r) => r.includes('e2e/cut-checks.js'));
+assert(stepTimeouts.length === smokeRuns.length + cutRuns.length, 'every smoke step has its own timeout');
 
 process.stdout.write('\nthe Playwright pin\n');
 const pkg = JSON.parse(read('app', 'package.json'));
