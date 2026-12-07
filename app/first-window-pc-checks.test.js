@@ -109,3 +109,53 @@ test('step 45 refuses changed icon bytes at the expected path', async () => {
     fs.rmSync(appDir, { recursive: true });
   }
 });
+
+// The guards that keep the smoke off a real Mako profile (app/e2e/smoke-profile.js): each must
+// refuse, or a weakened guard would let Step 29's Save write into a real dev copy.
+test('the smoke profile guard accepts only a real mako-first-window-* folder in the temp folder', () => {
+  const { isSmokeProfile } = require('./e2e/smoke-profile');
+  const tmp = fs.realpathSync(os.tmpdir());
+  const good = fs.mkdtempSync(path.join(tmp, 'mako-first-window-'));
+  const otherName = fs.mkdtempSync(path.join(tmp, 'mako-other-'));
+  const nested = fs.mkdtempSync(path.join(good, 'mako-first-window-'));
+  const file = path.join(tmp, `mako-first-window-file-${process.pid}`);
+  fs.writeFileSync(file, '');
+  let link = null;
+  try {
+    link = path.join(tmp, `mako-first-window-link-${process.pid}`);
+    fs.symlinkSync(good, link, 'dir');
+  } catch { link = null; } // symbolic links can need extra rights on Windows
+  try {
+    assert.equal(isSmokeProfile(good), true);
+    assert.equal(isSmokeProfile(undefined), false, 'unset');
+    assert.equal(isSmokeProfile(''), false, 'empty');
+    assert.equal(isSmokeProfile(path.relative(process.cwd(), good)), false, 'relative path');
+    assert.equal(isSmokeProfile(otherName), false, 'wrong prefix');
+    assert.equal(isSmokeProfile(nested), false, 'not directly in the temp folder');
+    assert.equal(isSmokeProfile(good, { tmpdir: otherName }), false, 'outside the given temp folder');
+    assert.equal(isSmokeProfile(file), false, 'a file, not a folder');
+    assert.equal(isSmokeProfile(path.join(tmp, 'mako-first-window-missing-x')), false, 'missing');
+    if (link) assert.equal(isSmokeProfile(link), false, 'its real path differs');
+    const fakeFs = { realpathSync: (p) => (p === good ? `${good}-real` : p), statSync: fs.statSync };
+    assert.equal(isSmokeProfile(good, { fsImpl: fakeFs }), false, 'real path differs (injected)');
+  } finally {
+    if (link) fs.rmSync(link, { force: true });
+    fs.rmSync(file, { force: true });
+    fs.rmSync(good, { recursive: true, force: true });
+    fs.rmSync(otherName, { recursive: true, force: true });
+  }
+});
+
+test('the isolation check refuses a dev copy outside the smoke fixture', () => {
+  const { isIsolated } = require('./e2e/smoke-profile');
+  const profile = path.join(os.tmpdir(), 'mako-first-window-x');
+  const userData = path.join(profile, 'command-center-dev');
+  const ok = { marker: true, home: profile, appData: profile, userData };
+  assert.equal(isIsolated(ok, { profile, userData }), true);
+  assert.equal(isIsolated(null, { profile, userData }), false, 'nothing observed');
+  assert.equal(isIsolated({ ...ok, marker: false }, { profile, userData }), false, 'fixture not loaded');
+  assert.equal(isIsolated({ ...ok, home: os.homedir() }, { profile, userData }), false, 'real home');
+  assert.equal(isIsolated({ ...ok, appData: path.dirname(profile) }, { profile, userData }), false, 'other appData');
+  assert.equal(isIsolated({ ...ok, userData: path.join(profile, 'command-center') }, { profile, userData }), false,
+    'mismatched userData');
+});

@@ -2,17 +2,15 @@
 
 // Loaded by Electron before the smoke app entry point. Keep profile and OS side effects here so
 // the test runs the same BrowserWindow, renderer and Quick Links IPC as the dev copy.
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const Module = require('node:module');
 const electron = require('electron');
 const { app, BrowserWindow, session, shell } = electron;
 
+const { isSmokeProfile } = require('./smoke-profile');
+
 const profile = process.env.MAKO_FIRST_WINDOW_SMOKE_PROFILE;
-if (!profile || !path.isAbsolute(profile) || !path.basename(profile).startsWith('mako-first-window-') ||
-    fs.realpathSync(profile) !== profile || path.dirname(profile) !== fs.realpathSync(os.tmpdir()) ||
-    !fs.statSync(profile).isDirectory()) {
+if (!isSmokeProfile(profile)) {
   throw new Error('first-window smoke requires a temporary profile');
 }
 

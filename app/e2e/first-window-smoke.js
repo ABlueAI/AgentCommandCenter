@@ -33,6 +33,7 @@ const path = require('path');
 const { createHash } = require('crypto');
 const { pathToFileURL } = require('url');
 const { CONFIG_FILENAME } = require('../quick-links-store');
+const { isIsolated } = require('./smoke-profile');
 
 const APP_DIR_DEFAULT = path.resolve(__dirname, '..');
 const LAUNCH_TIMEOUT_MS = 60000;   // Electron start to first window (cold Windows runners are slow)
@@ -240,11 +241,11 @@ async function run(opts) {
     catch (e) { stepError('checking #repoSelect', e); }
     if (checkPcSteps && verdict(obs).ok) {
       await step('checking the temporary profile', async () => {
-        const isolated = await electronApp.evaluate(({ app }, { profile, userData }) =>
-          Boolean(app[Symbol.for('mako.first-window-smoke')]) &&
-          app.getPath('home') === profile && app.getPath('appData') === profile &&
-          app.getPath('userData') === userData, { profile, userData });
-        if (!isolated) throw new Error('the dev copy is outside the smoke fixture');
+        const observed = await electronApp.evaluate(({ app }) => ({
+          marker: Boolean(app[Symbol.for('mako.first-window-smoke')]),
+          home: app.getPath('home'), appData: app.getPath('appData'), userData: app.getPath('userData'),
+        }));
+        if (!isIsolated(observed, { profile, userData })) throw new Error('the dev copy is outside the smoke fixture');
       });
       if (verdict(obs).ok) await runPcChecks({ electronApp, page, appDir: opts.appDir, step });
     }
