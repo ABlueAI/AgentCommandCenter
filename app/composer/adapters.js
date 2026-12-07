@@ -122,7 +122,9 @@ function common(deps, provider) {
     if (res.session_id !== undefined && !schemas.SessionId.safeParse(res.session_id).success) {
       // The pane runs: record it (so recovery and the card see it), but without the bad session id,
       // and refuse visibly. The task can't be resumed until a valid session is on record.
-      Object.assign(t, { pane_id: res.pane_id, session_id: provider === 'codex' ? null : t.session_id, last_state: 'starting' });
+      // The pane ran (recovery's fold says so too, from the state record below), so a later restart
+      // is a resume that has no session to name, and is refused rather than started fresh.
+      Object.assign(t, { pane_id: res.pane_id, session_id: provider === 'codex' ? null : t.session_id, last_state: 'starting', ever_ran: true });
       book.put(t);
       let detail = `pane ${res.pane_id} started, but the launcher answered a malformed session id; the pane is recorded and can't be resumed`;
       logAfter({ kind: 'state', task_id: t.task_id, lane_id: t.lane_id, pane_id: res.pane_id, to: 'starting', reason: 'malformed session id from the launcher' },
@@ -170,7 +172,12 @@ function common(deps, provider) {
     const gate = restartDecision(t, { fencedRoles: fenced, approval: a.approval || null,
       phraseCheck, auto: a.auto === true, paused: paused || a.paused === true });
     if (!gate.ok) throw new AdapterError(gate.code, gate.reason);
-    if (!t.session_id) throw new AdapterError('launcher_guard_denied', 'no session on record to resume');
+    // A Codex task that no pane ever ran (Mako stopped between its intent and its launch, or the
+    // launch was refused) has no session id, because Codex makes one only once it starts: it starts
+    // fresh, as the recovery card's "start" says. A task whose pane ran but whose session id never
+    // arrived is refused: starting it fresh would drop that session's work without saying so.
+    const freshCodex = provider === 'codex' && t.ever_ran !== true;
+    if (!t.session_id && !freshCodex) throw new AdapterError('launcher_guard_denied', 'no session on record to resume');
     if (!t.repo) throw new AdapterError('unknown_repo', 'no repository on record to resume in');
     // The old pane is checked only if this run started it: an old run's pane id may now belong to
     // another pane.
@@ -180,16 +187,17 @@ function common(deps, provider) {
     }
     return once(t, async () => {
     // A session that no pane ever ran (a Claude start killed before its launch) is started with the
-    // same id (--session-id), because Claude Code never created it and --resume would fail.
+    // same id (--session-id), because Claude Code never created it and --resume would fail. A Codex
+    // task that never ran starts fresh with no session id: Codex makes its own.
     const resumeIt = t.ever_ran === true;
     logOrRefuse({ kind: 'intent', action: 'resume', task_id: t.task_id, lane_id: t.lane_id,
       // The old pane is named only if this run started it: an earlier run's pane id may be handed
       // out again (to this very resume), and recovery leaves the named pane's records out.
       ...(t.pane_id && book.pane(t.pane_id) === t ? { pane_id: t.pane_id } : {}), provider, model: t.model, effort: t.effort, tier: t.tier,
-      session_id: t.session_id, ...(t.role ? { role: t.role } : {}), ...(t.repo ? { repo: t.repo } : {}) });
+      ...(t.session_id ? { session_id: t.session_id } : {}), ...(t.role ? { role: t.role } : {}), ...(t.repo ? { repo: t.repo } : {}) });
     const next = { ...t };
     return launchAndRecord(next, { provider, repo: t.repo, model: t.model, effort: t.effort,
-      tier: t.tier, role: t.role, task_id: t.task_id, lane_id: t.lane_id, session_id: t.session_id, resume: resumeIt });
+      tier: t.tier, role: t.role, task_id: t.task_id, lane_id: t.lane_id, session_id: t.session_id || null, resume: resumeIt });
     });
   }
 

@@ -15,7 +15,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createEventLog } = require('./event-log');
-const { foldTasks } = require('./recovery');
+const { foldTasks, recoveryCard } = require('./recovery');
 const { assertAdapter, ADAPTER_METHODS } = require('./contracts');
 const { createClaudeAdapter, createCodexAdapter, AdapterError, PASTE_START, PASTE_END } = require('./adapters');
 
@@ -326,6 +326,57 @@ async function main() {
     const log2 = createEventLog({ dir: base.dir }); log2.readBack();
     const r2 = rig({ log: log2, records: log2.readBack().records });
     await rejects(createCodexAdapter(r2.deps).resume({ task_id: 'task-a', lane_id: 'lane-1' }), /no session on record/, 'a Codex task whose session id never arrived is refused, not resumed blind');
+  }
+  // A Codex task that never ran has no session id (Codex makes one only once it starts), so a
+  // restart starts it fresh instead of refusing it: after a refused launch, after Mako stopped
+  // between the intent and the launch, and within the same run.
+  {
+    const base = rig({ launch: async () => ({ ok: false, reason: 'authority-not-allowed' }) });
+    await rejects(createCodexAdapter(base.deps).start({ ...SPEC, provider: 'codex', model: 'gpt-5.5' }), /authority-not-allowed/, 'a refused Codex launch is refused visibly');
+    const log2 = createEventLog({ dir: base.dir }); log2.readBack();
+    const records = log2.readBack().records;
+    const card = recoveryCard({ state: 'ok', records, problems: [] }, new Map(), { fencedRoles: FENCED, paused: false });
+    const row = card.tasks.find((x) => x.task_id === 'task-a');
+    assert(row && row.restart.ready === true && row.restart.action === 'start', 'the recovery card offers a fresh start for a Codex task that never ran');
+    const r2 = rig({ log: log2, records, launch: async () => ({ ok: true, pane_id: 'pane-c2', session_id: SID(78) }) });
+    const res = await createCodexAdapter(r2.deps).resume({ task_id: 'task-a', lane_id: 'lane-1' });
+    const req = r2.calls.find((x) => x[0] === 'launch')[1];
+    assert(req.provider === 'codex' && req.resume === false && req.session_id === null, 'a never-started Codex task restarts as a fresh launch, with no session id');
+    assert(res.pane_id === 'pane-c2' && res.session_id === SID(78), 'and answers the pane and the session id Codex reported');
+    const recs = base.readAll();
+    const intent = recs.filter((r) => r.kind === 'intent' && r.action === 'resume');
+    assert(intent.length === 1 && intent[0].session_id === undefined, 'its intent is recorded first, with no session id');
+    const fold = foldTasks(recs).tasks.get('task-a\u0000lane-1');
+    assert(fold && fold.session_id === SID(78) && fold.ever_ran === true, 'and the new session id is on record for the next restart');
+  }
+  {
+    const base = rig();
+    base.log.append({ kind: 'intent', action: 'start', task_id: 'task-a', lane_id: 'lane-1', provider: 'codex', model: 'gpt-5.5', effort: 'high', tier: 1, repo: 'AgentCommandCenter' });
+    const log2 = createEventLog({ dir: base.dir }); log2.readBack();
+    const r2 = rig({ log: log2, records: log2.readBack().records });
+    await createCodexAdapter(r2.deps).resume({ task_id: 'task-a', lane_id: 'lane-1' });
+    const req = r2.calls.find((x) => x[0] === 'launch')[1];
+    assert(req.resume === false && req.session_id === null && req.repo === 'AgentCommandCenter', 'a Codex start intent with no launch (Mako stopped between them) restarts as a fresh launch');
+  }
+  {
+    let k = 0;
+    const r = rig({ launch: async () => (++k === 1 ? { ok: false, reason: 'busy' } : { ok: true, pane_id: 'pane-c3', session_id: SID(79) }) });
+    const c = createCodexAdapter(r.deps);
+    await rejects(c.start({ ...SPEC, provider: 'codex', model: 'gpt-5.5' }), /busy/, 'a refused Codex launch in this run');
+    const res = await c.resume({ task_id: 'task-a', lane_id: 'lane-1' });
+    assert(res.pane_id === 'pane-c3' && r.calls.filter((x) => x[0] === 'launch')[1][1].resume === false, 'restarts fresh in the same run');
+  }
+  {
+    // A pane that ran but answered a malformed session id: a restart is refused in the same run too,
+    // as after a restart (the fold sees its state record), never started fresh.
+    const r = rig({ launch: async () => ({ ok: true, pane_id: 'pane-c4', session_id: 'bad' }) });
+    const c = createCodexAdapter(r.deps);
+    await rejects(c.start({ ...SPEC, provider: 'codex', model: 'gpt-5.5' }), /malformed session id/, 'a malformed Codex session id is refused');
+    r.live.delete('pane-c4');
+    await rejects(c.resume({ task_id: 'task-a', lane_id: 'lane-1' }), /no session on record/, 'and a restart of that ran-but-unnamed session is refused in the same run');
+    const log2 = createEventLog({ dir: r.dir }); log2.readBack();
+    const r2 = rig({ log: log2, records: log2.readBack().records });
+    await rejects(createCodexAdapter(r2.deps).resume({ task_id: 'task-a', lane_id: 'lane-1' }), /no session on record/, 'and after a restart');
   }
 
   finish();
