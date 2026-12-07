@@ -126,3 +126,53 @@ Describe 'new-mako-vault' {
         $all -match '(ghp_|github_pat_|sk-[A-Za-z0-9]|AIza)' | Should Be $false
     }
 }
+
+Describe 'new-mako-vault location gate' {
+    BeforeEach {
+        Mock Test-MakoVaultInsideRepo { throw 'fixture reached the repository check' }
+    }
+
+    It 'refuses a drive root before checking the repository or writing anything' {
+        $driveRoot = [System.IO.Path]::GetPathRoot($script:MvRepoRoot)
+        { New-MakoVault -Path $driveRoot -RepoRoot $script:MvRepoRoot } | Should Throw 'drive root'
+        Assert-MockCalled Test-MakoVaultInsideRepo -Times 0 -Exactly -Scope It
+    }
+
+    It 'refuses UNC locations before checking the repository or contacting a share' {
+        foreach ($candidate in @('\\vault.invalid\share\mako', '//vault.invalid/share/mako')) {
+            { New-MakoVault -Path $candidate -RepoRoot $script:MvRepoRoot } | Should Throw 'network path'
+        }
+        Assert-MockCalled Test-MakoVaultInsideRepo -Times 0 -Exactly -Scope It
+    }
+
+    It 'refuses device paths before checking the repository' {
+        foreach ($candidate in @('\\?\C:\mako-vault', '\\.\C:\mako-vault')) {
+            { New-MakoVault -Path $candidate -RepoRoot $script:MvRepoRoot } | Should Throw 'device path'
+        }
+        Assert-MockCalled Test-MakoVaultInsideRepo -Times 0 -Exactly -Scope It
+    }
+
+    # Pester 3.4 keeps a mock made inside an It until its Describe or Context ends, so the mapped-drive
+    # mock lives in its own Context and can't reach the real-drive case below.
+    Context 'on a mapped network drive' {
+        Mock Get-MakoVaultDriveType { 'Network' }
+
+        It 'refuses a folder on a mapped network drive before checking the repository or writing anything' {
+            $root = New-MvTempRoot
+            try {
+                $vault = Join-Path $root 'Mako-Vault'
+                { New-MakoVault -Path $vault -RepoRoot $script:MvRepoRoot } | Should Throw 'mapped network drive'
+                Assert-MockCalled Get-MakoVaultDriveType -Times 1 -Exactly -Scope It
+                Assert-MockCalled Test-MakoVaultInsideRepo -Times 0 -Exactly -Scope It
+                Test-Path -LiteralPath $vault | Should Be $false
+            }
+            finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'reports a local drive as not a network drive' {
+        $type = Get-MakoVaultDriveType -Root ([System.IO.Path]::GetPathRoot([System.IO.Path]::GetTempPath()))
+        $type | Should Not Be 'Network'
+        $type | Should Not BeNullOrEmpty
+    }
+}
