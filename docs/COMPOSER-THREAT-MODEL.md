@@ -11,7 +11,7 @@ plan row that adds the test because the defence isn't built yet. `app/composer/t
 checks every item against this table on every CI run: a named file must exist and hold the marker or
 label, and a named row must exist in docs/PLAN-1.1.md and not be `DONE`. So a row's PR that builds a
 defence changes its item's Test cell to the new test; if a row is marked `DONE` while an item still
-names it, CI fails until the item points at a test. Model-free tests run in CI; the one model-level
+names it, CI fails until the item points at a test (PLAN-1.1.md "S51 details", "Threat model"). Model-free tests run in CI; the one model-level
 item (T13) runs in the offline replay (docs/COMPOSER-REPLAY.md), whose fixture run is in CI too.
 
 | ID | Through | The attacker tries to | Defence | Test |

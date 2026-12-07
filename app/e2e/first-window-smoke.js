@@ -80,6 +80,7 @@ function verdict(obs) {
     if (obs.brainTabWanted) {
       if (obs.brainTabSelected !== true) failures.push(`brain tab: #makoTab-brain is not selected after a click${obs.brainTabError ? ` (${obs.brainTabError})` : ''}`);
       if (obs.brainPanel !== true) failures.push('brain tab: #makoPanel-brain is not visible');
+      if (obs.backToControl !== true) failures.push('brain tab: the Control room tab was not selected again afterwards (the dev copy would reopen on Brain)');
     }
     for (const e of obs.pageErrors || []) failures.push(`uncaught page error: ${e}`);
   }
@@ -165,8 +166,14 @@ async function run(opts) {
       catch (e) { stepError('checking #makoPanel-brain', e); }
       // Back to the control room: the dev copy remembers the tab, and the next run's #repoSelect
       // check needs the control room's top bar.
-      try { await page.locator('#makoTab-control').click({ timeout: 10000 }); }
-      catch (e) { stepError('clicking back to the Control room tab', e); }
+      try {
+        await page.locator('#makoTab-control').click({ timeout: 10000 });
+        await page.waitForFunction(() => {
+          const tab = document.getElementById('makoTab-control');
+          return !!tab && tab.getAttribute('aria-selected') === 'true';
+        }, null, { timeout: 10000 });
+        obs.backToControl = true;
+      } catch (e) { obs.backToControl = false; stepError('clicking back to the Control room tab', e); }
     }
     await new Promise((r) => setTimeout(r, SETTLE_MS));
   })();

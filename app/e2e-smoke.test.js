@@ -61,11 +61,13 @@ assert(url.startsWith('file://') && url.endsWith('/renderer/index.html'), `the e
 process.stdout.write('\nthe brain tab (S85)\n');
 {
   const wanted = Object.assign({}, good, { brainTabWanted: true });
-  assert(smoke.verdict(Object.assign({}, wanted, { brainTabSelected: true, brainPanel: true })).ok === true,
-    'a boot whose Brain tab opens and shows its panel passes');
-  const notSel = smoke.verdict(Object.assign({}, wanted, { brainTabSelected: false, brainTabError: 'Timeout 10000ms', brainPanel: true }));
+  assert(smoke.verdict(Object.assign({}, wanted, { brainTabSelected: true, brainPanel: true, backToControl: true })).ok === true,
+    'a boot whose Brain tab opens, shows its panel and hands back to the control room passes');
+  assert(!smoke.verdict(Object.assign({}, wanted, { brainTabSelected: true, brainPanel: true, backToControl: false })).ok,
+    'fails when the run leaves the dev copy on the Brain tab');
+  const notSel = smoke.verdict(Object.assign({}, wanted, { brainTabSelected: false, brainTabError: 'Timeout 10000ms', brainPanel: true, backToControl: true }));
   assert(!notSel.ok && notSel.failures.some((f) => /not selected.*Timeout/.test(f)), 'fails when the Brain tab is not selected, with the reason');
-  assert(!smoke.verdict(Object.assign({}, wanted, { brainTabSelected: true, brainPanel: false })).ok, 'fails when the brain panel is not visible');
+  assert(!smoke.verdict(Object.assign({}, wanted, { brainTabSelected: true, brainPanel: false, backToControl: true })).ok, 'fails when the brain panel is not visible');
   assert(!smoke.verdict(wanted).ok, 'fails when the brain tab was never checked');
   assert(smoke.verdict(good).ok === true, 'the plain smoke run does not look at the brain tab');
   assert(smoke.parseArgs(['--brain-tab']).brainTab === true && smoke.parseArgs([]).brainTab === false, '--brain-tab parses');

@@ -481,6 +481,10 @@ order: S51a is S75, b S76, c S77, e S78, d S79, f S80, g S81, h S82, i S83, j S8
   mostly new files. Each row's Needs names the row before it in its lane, so whoever starts rows
   (a builder, the runner or the commander) keeps the order (🤖 Claude decided).
 - **Spec:** docs/COMPOSER-V1.md is the scope; a row's PR changes it only through a `plan-change` PR.
+- **Threat model** (S85, docs/COMPOSER-THREAT-MODEL.md): a row whose defence an item there names
+  (its Test cell says the row's ID) changes that cell to its new test in the same PR. CI
+  (`app/composer/threat-model.test.js`) fails once the row is marked `DONE` with an item still
+  naming it, so a row that skips this blocks the status PR (🤖 Claude decided, S85).
 - **Depth check** (AGENTS.md) at the top of each row's draft PR; the OSS pin-and-scan, China-origin
   check included, before any new dependency (the MCP TypeScript SDK in S75; a Windows Hello add-on
   in S79).
