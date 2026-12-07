@@ -37,9 +37,9 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 section('Renderer vendor layout documentation');
 const ttsSource = readFileSync(new URL('./tts.js', import.meta.url), 'utf8');
 const ttsIntro = ttsSource.split('// This is an ES module', 1)[0];
-assert(ttsIntro.includes('vendor/kokoro.web.js') && /WASM binaries.+jsDelivr/s.test(ttsIntro)
-  && !ttsIntro.includes('vendor/ort/'),
-  'the TTS intro identifies the tracked bundle and the remote ONNX Runtime WASM');
+assert(ttsIntro.includes('vendor/kokoro.web.js') && /WASM binaries.+onnxruntime-web/s.test(ttsIntro)
+  && /never from a CDN/.test(ttsIntro) && !ttsIntro.includes('vendor/ort/'),
+  'the TTS intro identifies the tracked bundle and the locally installed ONNX Runtime WASM');
 
 const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
 const architecture = /^## Architecture\r?\n([\s\S]+?)(?=^## )/m.exec(readme)?.[1] ?? '';
@@ -94,12 +94,32 @@ win.addEventListener('cc-tts-ready', () => { readyFired = true; });
 section('Bootstrap contract: importing tts.js against the tracked bundle');
 // ══════════════════════════════════════════════════════════════════════════════
 
+// #274: the model loader points the bundle's ONNX Runtime at the installed package before each
+// load. In Node the bundle's ONNX backend isn't registered, so its real env.wasmPaths accessor
+// throws; a recording accessor stands in for it, so these tests can see what the loader sets.
+const { TTS_WASM_PATHS } = await import('./speech-runtime-paths.js');
+const kokoroForEnv = await import('./vendor/kokoro.web.js');
+{
+  let threwInNode = false;
+  try { kokoroForEnv.env.wasmPaths = TTS_WASM_PATHS; } catch { threwInNode = true; }
+  assert(threwInNode, 'the real bundle env accessor throws in Node (why tts.js never sets it at import time)');
+}
+const wasmPathWrites = [];
+let wasmPathsStored;
+let wasmPathsSticks = true;
+Object.defineProperty(kokoroForEnv.env, 'wasmPaths', {
+  configurable: true,
+  get: () => wasmPathsStored,
+  set: (v) => { wasmPathWrites.push(v); if (wasmPathsSticks) wasmPathsStored = v; },
+});
+
 let importError = null;
 try {
   await import('./tts.js');
 } catch (e) {
   importError = e;
 }
+assert(wasmPathWrites.length === 0, 'importing tts.js sets no ONNX Runtime path (only the loader does)');
 
 assert(importError === null,
   `module import does not throw against the tracked vendor bundle${importError ? ' — threw: ' + importError.message : ''}`);
@@ -160,6 +180,36 @@ section('Failure path is visible, not silent (both devices fail)');
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
+section('#274: a local ONNX Runtime path that does not stick is refused, never a CDN fallback');
+// ══════════════════════════════════════════════════════════════════════════════
+
+{
+  const kokoro = await import('./vendor/kokoro.web.js');
+  const original = kokoro.KokoroTTS.from_pretrained;
+  let loadCalls = 0;
+  kokoro.KokoroTTS.from_pretrained = async () => { loadCalls++; return { generate: async () => null }; };
+  wasmPathsSticks = false;
+  wasmPathsStored = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1/dist/';
+  const writesBefore = wasmPathWrites.length;
+  try {
+    const events = [];
+    window.ccTTS.onStatus((e) => events.push(e));
+    await window.ccTTS.speak('this load must be refused.');
+    const errorEvent = events.find((e) => e.state === 'error');
+    assert(loadCalls === 0, 'no model load starts while the ONNX Runtime path is not the local one');
+    assert(wasmPathWrites.length > writesBefore && wasmPathWrites.slice(writesBefore).every((v) => v === TTS_WASM_PATHS),
+      'the loader tried to set the local path, and only the local path');
+    assert(!!(errorEvent && /did not stick/.test(errorEvent.detail) && /webgpu/.test(errorEvent.detail)
+      && /wasm/.test(errorEvent.detail)),
+      'the refusal is a visible error status naming both device attempts');
+  } finally {
+    kokoro.KokoroTTS.from_pretrained = original;
+    wasmPathsSticks = true;
+    wasmPathsStored = undefined;
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
 section('Fast Clear invariant: natural-speed synthesis, listening-speed playback');
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -176,9 +226,11 @@ let currentGenerate = null;
     generateOptions.push(opts);
     return { audio: new Float32Array([0.25, -0.5]), sampling_rate: 24000 };
   };
-  kokoro.KokoroTTS.from_pretrained = async () => ({
-    generate: (text, opts) => currentGenerate(text, opts),
-  });
+  const wasmPathsAtLoad = [];
+  kokoro.KokoroTTS.from_pretrained = async () => {
+    wasmPathsAtLoad.push(kokoro.env.wasmPaths);
+    return { generate: (text, opts) => currentGenerate(text, opts) };
+  };
   try {
     window.ccTTS.setVoice('bm_daniel');
     window.ccTTS.setSpeed(2);
@@ -192,6 +244,8 @@ let currentGenerate = null;
     const created = createdUrls.length;
     const played = playedElements.length;
     await window.ccTTS.speak('one sentence. two sentence.');
+    assert(wasmPathsAtLoad.length === 1 && wasmPathsAtLoad[0] === TTS_WASM_PATHS,
+      'the model loads with ONNX Runtime already pointed at the installed package (#274)');
     assert(generateOptions.length === 2 && generateOptions.every((o) => o.speed === 1.0),
       'Kokoro ALWAYS receives synthesis speed 1.0, even with 2x selected');
     assert(generateOptions.every((o) => o.voice === 'bm_daniel'),

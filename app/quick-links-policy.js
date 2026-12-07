@@ -62,7 +62,7 @@ const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/;
 // Every Unicode Bidi_Control character (UAX #9): the embeddings, overrides and isolates, and the
 // implicit marks U+061C, U+200E and U+200F, which reorder displayed text just as well (issue #340).
 const BIDI_RE = /\p{Bidi_Control}/u;
-const ENCODED_CONTROL_RE = /%(?:0[0-9a-f]|1[0-9a-f]|7f|8[0-9a-f]|9[0-9a-f])/i;
+const LONE_ENCODED_C1_RE = /(?<!%[0-9a-f]{2})%[89][0-9a-f](?!%[0-9a-f]{2})/gi;
 
 function refuse(reason) { return { ok: false, reason }; }
 function isPlainObject(value) {
@@ -102,11 +102,10 @@ function validateUrl(input) {
   if (absolute[1].includes('@')) return refuse(REASON.URL_USERINFO);
   // Check characters after percent-decoding, so UTF-8 continuation bytes in ordinary text
   // are not mistaken for C1 controls. Parse the original input to preserve escaped delimiters.
+  // Decode an isolated legacy C1 byte as a control for diagnosis. Other malformed escapes still fail.
   let decoded;
-  try { decoded = decodeURIComponent(input); }
-  catch {
-    return refuse(ENCODED_CONTROL_RE.test(input) ? REASON.URL_ENCODED_CONTROL : REASON.URL_INVALID_PERCENT_ENCODING);
-  }
+  try { decoded = decodeURIComponent(input.replace(LONE_ENCODED_C1_RE, '%C2$&')); }
+  catch { return refuse(REASON.URL_INVALID_PERCENT_ENCODING); }
   if (CONTROL_RE.test(decoded)) return refuse(REASON.URL_ENCODED_CONTROL);
   if (BIDI_RE.test(decoded)) return refuse(REASON.URL_BIDI_CHARACTER);
 
