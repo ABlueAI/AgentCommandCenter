@@ -72,13 +72,19 @@ function refusalLine(guard, url, forwarded, reason) {
   return `[nav-guard] denied ${guard}: ${disp} -- ${sanitizeForLog(url)}`;
 }
 
+const OS_OPEN_CATEGORIES = new Map([
+  ['EACCES', 'permission-denied'],
+  ['EPERM', 'permission-denied'],
+  ['ENOENT', 'not-found'],
+]);
+
 // createNavGuards({ entryUrl, openExternal, send }) -> { onWindowOpen, onNavigate(label) }
 //
 // The two Electron handlers main.js installs, built here so they can run in plain node tests with
 // stub dependencies. `openExternal` is shell.openExternal; `send` puts one line on the main-error
 // channel. Every denial sends exactly one refusal line (with the policy's reason). A link handed to
 // the OS browser is the decision's normalized externalUrl and nothing else; if the OS browser throws
-// or rejects, one more line says so, naming the link (sanitized), never dropped.
+// or rejects, a second line reports the failure with a fixed category for recognized error codes.
 function createNavGuards(deps) {
   const d0 = deps || {};
   const entryUrl = d0.entryUrl;
@@ -93,7 +99,11 @@ function createNavGuards(deps) {
       const target = d.externalUrl;
       Promise.resolve()
         .then(() => openExternal(target))
-        .catch(() => send(`[nav-guard] ${guard}: the external browser could not open the link (os-open-failed) -- ${sanitizeForLog(target)}`));
+        .catch((error) => {
+          const category = OS_OPEN_CATEGORIES.get(error?.code);
+          const reason = category ? `os-open-failed: ${category}` : 'os-open-failed';
+          send(`[nav-guard] ${guard}: the external browser could not open the link (${reason})`);
+        });
     }
     send(refusalLine(guard, url, !!d.externalUrl, d.reason));
   }

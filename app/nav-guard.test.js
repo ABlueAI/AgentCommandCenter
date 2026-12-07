@@ -45,9 +45,8 @@ assert(decideNavigation('file:///C:/Windows/System32/x', ENTRY).externalUrl === 
 assert(decideNavigation('javascript:fetch(0)', ENTRY).allow === false, 'a javascript: navigation is blocked');
 
 // --- refusal is SURFACED (AUDIT #2, finding B): every denial produces a visible, safe log line -----
-// This models the exact wiring in main.js's guardNav: when decideNavigation blocks a URL, main.js
-// emits refusalLine(...) on the main-error channel. We assert the refusal-line contract here (the
-// electron send itself is exercised end-to-end in P11).
+// createNavGuards builds each denial with refusalLine and sends it through the callback main.js
+// wires to main-error. These cases check the formatter separately from the handlers below.
 {
   // a denied file: navigation -> a refusal line naming the guard and the blocked URL is produced
   const url = 'file:///C:/Windows/System32/x';
@@ -72,8 +71,7 @@ assert(decideNavigation('javascript:fetch(0)', ENTRY).allow === false, 'a javasc
   assert(/window\.open/.test(line) && line.indexOf(url) !== -1, 'a denied window.open produces a refusal line with the URL');
 }
 {
-  // allowed navigation (the entry doc reload) is NOT a denial -> main.js emits nothing. We assert the
-  // precondition that drives that: allow === true, so guardNav never calls sendRefusal.
+  // createNavGuards allows the entry-document reload without calling its send callback.
   assert(decideNavigation(ENTRY, ENTRY).allow === true, 'the allowed entry-doc navigation is not a denial (no refusal emitted)');
 }
 
@@ -243,17 +241,24 @@ const settle = () => new Promise((r) => setImmediate(r));
       assert(ev.prevented === 1 && opened.length === 0 && lines.length === 1 && /blocked \(not forwarded\) -- /.test(lines[0]), `${label} to a local file: prevented, blocked`);
     }
   }
-  for (const [label, opener] of [
-    ['rejects', () => Promise.reject(new Error('no handler'))],
-    ['throws synchronously', () => { throw new Error('no handler'); }],
+  const failedUrl = 'https://example.com/a';
+  const openError = (code) => Object.assign(new Error(`could not open ${failedUrl}`), { code });
+  for (const [label, opener, category] of [
+    ['rejects', () => Promise.reject(openError('EACCES')), 'permission-denied'],
+    ['throws synchronously', () => { throw openError('ENOENT'); }, 'not-found'],
+    ['rejects without a code', () => Promise.reject(new Error(failedUrl)), null],
+    ['rejects with an unrecognized code', () => Promise.reject(openError(failedUrl)), null],
   ]) {
     const { g, opened, lines } = makeGuards(opener);
-    const r = g.onWindowOpen({ url: 'https://example.com/a' });
-    await settle(); await settle();
-    const failed = lines.filter((l) => l.includes('(os-open-failed)'));
-    assert(r.action === 'deny' && opened.length === 1 && failed.length === 1 && failed[0].endsWith('-- https://example.com/a') &&
-      lines.some((l) => /forwarded to external browser/.test(l)),
-      `an OS browser that ${label}: reported once, naming the link, after the forwarded line`);
+    const r = g.onWindowOpen({ url: failedUrl });
+    const forwarded = refusalLine('window.open', failedUrl, true);
+    assert(r.action === 'deny' && opened.length === 0 && lines.length === 1 && lines[0] === forwarded,
+      `an OS browser that ${label}: the navigation denial is sent before the open attempt`);
+    await settle();
+    const reason = category ? `os-open-failed: ${category}` : 'os-open-failed';
+    assert(opened.length === 1 && opened[0] === failedUrl && lines.length === 2 && lines[0] === forwarded &&
+      lines[1] === `[nav-guard] window.open: the external browser could not open the link (${reason})`,
+      `an OS browser that ${label}: one category-only failure follows the denial`);
   }
   {
     const { g, opened, lines } = makeGuards();
