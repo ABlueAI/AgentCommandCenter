@@ -40,6 +40,7 @@ const { createLauncherIpc } = require('./launcher-ipc');
 // P12 adds the two launcher handlers as callers so they, too, refuse any non-trusted-window sender.
 const { createTrustedSenderGate } = require('./trusted-ipc-sender');
 const pageReaderMod = require('./page-reader');
+const pageReaderBrowser = require('./page-reader-browser');
 const { createUsageIpc } = require('./usage-ipc');
 const { defaultUsageFilePath } = require('./usage/usage-file');
 // FENCE COMPLETION — main-owned launch authority for `pty-start`. Classification happens ONCE here
@@ -1546,15 +1547,6 @@ function pageReaderMcpConfigPath() { return path.join(app.getPath('userData'), '
 function pageReaderProfileDir() { return path.join(app.getPath('userData'), 'page-reader', 'browser-profile'); }
 const PAGE_READER_MCP_CLI = path.join(__dirname, 'node_modules', '@playwright', 'mcp', 'cli.js');
 
-// Playwright installs its browsers under %LOCALAPPDATA%\ms-playwright on Windows unless
-// PLAYWRIGHT_BROWSERS_PATH says otherwise. Returns true when a chromium-* folder is there.
-function pageReaderBrowserInstalled() {
-  const custom = process.env.PLAYWRIGHT_BROWSERS_PATH;
-  const root = custom && custom !== '0' ? custom
-    : (process.platform === 'win32' && process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'ms-playwright') : null);
-  if (!root) return true; // not Windows and no override: let Playwright report it in the pane
-  try { return fs.readdirSync(root).some((n) => /^chromium-\d+$/.test(n)); } catch (e) { return false; }
-}
 
 // S15: "Send a page to Reviewer". Checks the URL Blue gave, writes the MCP config, creates a fresh
 // fenced outputs folder and writes the URL into it as page-request.json. The renderer then launches
@@ -1583,9 +1575,9 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
   if (!fs.existsSync(PAGE_READER_MCP_CLI)) {
     return { ok: false, error: 'page-reader-mcp-missing', hint: 'Playwright MCP is not installed: run npm ci in the app folder, then restart Mako.' };
   }
-  if (!pageReaderBrowserInstalled()) {
-    return { ok: false, error: 'page-reader-browser-missing', hint: 'Playwright\'s Chromium is not installed: run npx playwright install chromium in the app folder.' };
-  }
+  // Issue #364: the exact Chromium build the MCP server's Playwright launches, not any chromium-* folder.
+  const browser = pageReaderBrowser.checkPageReaderBrowser({ mcpCliPath: PAGE_READER_MCP_CLI });
+  if (!browser.ok) return { ok: false, error: browser.error, hint: browser.hint };
   try {
     const cfgPath = pageReaderMcpConfigPath();
     fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
