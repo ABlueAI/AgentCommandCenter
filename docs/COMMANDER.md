@@ -95,13 +95,13 @@ So:
   runner prompt (verbatim)", step 5), so a row is only ever built once.
 - **The sweeper** (hourly at :37 and on merges) keeps PRs mergeable. The commander never resolves
   conflicts, clears waits or marks PRs ready.
-- **The cap** is `parallel_cap` in docs/RUNNER.md "Runner settings" on `main` (1 today), compared
+- **The cap** is `parallel_cap` in docs/RUNNER.md "Runner settings" on `main` (4 today), compared
   with the live units `app/commander-read.js` counts as docs/RUNNER.md counts them: open PRs holding
   a live runner-lock marker, status PRs left out. (The runner routine's own prompt also counts
   recently pushed `claude/` drafts; the fires the commander starts apply that themselves.) The runner
   routine's prompt overrides the cap to 4 (Blue, 2026-11-24), but that override lives only in the
-  routine, so the commander can't read it; to let the commander start up to 4, `parallel_cap` in
-  docs/RUNNER.md must say 4 (a one-line PR Blue merges). The fires it starts still check their own
+  routine, so the commander can't read it; `parallel_cap` in docs/RUNNER.md says 4 as well (D-108,
+  2026-12-06), so the commander can start up to 4. The fires it starts still check their own
   cap after locking and back off if past it.
 
 ## Stopping it
