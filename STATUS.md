@@ -3,7 +3,26 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-06 by the PR sweeper's second status PR of the day (covers main up to 50232e8:
+Updated 2026-12-07 by the PR sweeper's status PR of the day (covers main up to b6a45b2:
+PR #423, 🔴 plan change: new row S74 "Automated testing in 1.1" (D-103, a scope-freeze exception on
+Blue's word): CI's Windows E2E job now runs scenarios covering the PC checks Blue cut on 2026-12-01
+as far as a runner can (issue #388), each starting the real Mako dev copy in its own temporary
+profile, the E2E job's time limit goes from 20 to 30 minutes, the App tests job installs the agent
+roles with `sync-roles.ps1` first, and each covered cut step in BLUE-CHECKLIST.md gets a "Covered in
+CI by S74" line (all stay cut and closed); part (b), a sandboxed test lane on a disposable Windows
+machine, is designed in "S74 details" and built next, so S74 stays `IN PROGRESS (#423)`; PR #462,
+🔴 plan change: the runner's `parallel_cap` goes from 1 to 4 (D-108), so the H1 commander can start
+up to 4 runner fires at once, and checklist step 8 (Max 5x) no longer changes the cap; merged on
+Claude's review alone under D-091. No plan row becomes `DONE` (summaries: builder's reading of each
+PR's TLDR; verified: GitHub's REST API, read 2026-12-07 about 06:55 UTC, shows them merged
+2026-12-07 01:36 and 04:20 UTC, with all checks green on each merged head and on `main` b6a45b2).
+The sweeper merged `main` b6a45b2 into PRs #402, #455 and #460 on 2026-12-07 about 06:45 UTC
+(plan conflicts in #402 and #455; in #460 both sides' new CI steps kept, checked by
+security-reviewer); #402 now waits for #321, and the waits of #455 and #460 on #423 and #454 are
+over (verified: `git merge-tree` against `main` b6a45b2 and the open, non-draft PRs, PR sweeper,
+2026-12-07 about 06:50 UTC).
+
+Before that: updated 2026-12-06 by the PR sweeper's second status PR of the day, PR #454 (covers main up to 50232e8:
 PR #437, S75, the Composer's contracts (the eight dispatch tools' schemas, the worker receipt,
 refusal codes, the event-log record and the six-call adapter) and a stand-in MCP server over stdio
 that answers each tool with fixture data and that the app never launches, with the MCP TypeScript
@@ -413,8 +432,9 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   (docs/DECISIONS.md, 2026-11-03).
 - **Claude plan:** Pro. The Max 5x upgrade is pushed back "until 11/19 or until usage begins
   flowing" (Blue, 2026-11-15, docs/DECISIONS.md 2026-11-16; before that, when the UI work runs
-  usage up; checklist step 8, not ticked on `main` as of 2026-11-16). Until
-  then, the runner builds one session at a time (`parallel_cap: 1`).
+  usage up; checklist step 8, not ticked on `main` as of 2026-11-16). The runner's cap was
+  `parallel_cap: 1` until PR #462 (merged 2026-12-07; D-108) set it to 4, which step 8 no longer
+  changes.
 - **CI and dependencies (S02, done in PR #45):** every GitHub Action is pinned to a commit SHA, and both
   Windows checks were confirmed as required on `main` (ruleset `protect-main`, read 2026-10-19).
   S36 pins Electron to exactly 42.11.16, fixing GHSA-jr5w-w6x2-84p9. The 2026-11-17 audit drops
