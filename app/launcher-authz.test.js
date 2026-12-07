@@ -79,7 +79,10 @@ try {
       isDirectory: (p) => { touched.push(p); return isDirFn(p); },
       listAuthorizedDirs: () => { touched.push('list'); return [proj, wt]; },
     });
-    for (const p of ['\\\\host\\share\\repo', '//host/share/repo', '\\\\?\\UNC\\host\\share', '\\\\.\\pipe\\x']) {
+    const network = IS_WIN
+      ? ['\\\\host\\share\\repo', '//host/share/repo', '\\\\?\\UNC\\host\\share', '\\\\.\\pipe\\x', '\\??\\UNC\\host\\share']
+      : ['//host/share/repo'];
+    for (const p of network) {
       assert(reasonOf(watch.authorize(p)) === 'network-path', `refuses ${JSON.stringify(p)} (network-path)`);
     }
     assert(touched.length === 0, 'a network or device path never reaches realpath, isDirectory or the listing');
@@ -87,6 +90,13 @@ try {
     const share = '\\\\host\\share\\repo';
     const toShare = createLauncherAuthorizer({ realpath: () => share, isDirectory: () => true, listAuthorizedDirs: () => [share] });
     assert(reasonOf(toShare.authorize(proj)) === 'network-path', 'a folder whose real path is a network path is refused (network-path)');
+    if (IS_WIN) {
+      // A mapped network drive: realpath gives its UNC form, so it is refused by the canonical check
+      // (the TLDR's decision: Mako opens local folders only).
+      const mapped = createLauncherAuthorizer({ realpath: (p) => p.replace(/^Z:/i, '\\\\server\\share'), isDirectory: () => true,
+        listAuthorizedDirs: () => ['Z:\\repo'] });
+      assert(reasonOf(mapped.authorize('Z:\\repo')) === 'network-path', 'a folder on a mapped network drive is refused (network-path)');
+    }
   }
 
   // --- enumeration failure degrades to a refusal, never a throw ----------------------------------
