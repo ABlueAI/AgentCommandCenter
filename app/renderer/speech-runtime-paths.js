@@ -6,8 +6,11 @@
 //   - Dictate (stt.js) through the @huggingface/transformers 3.8.1 browser bundle, whose dist/
 //     folder ships the matching ort-wasm-simd-threaded.jsep.{mjs,wasm} pair;
 //   - Read aloud (tts.js) through the vendored vendor/kokoro.web.js bundle, matched to the
-//     onnxruntime-web package (a dependency of kokoro-js and transformers) it was built from.
-// speech-runtime-paths.test.js checks that both folders hold the files at that version.
+//     onnxruntime-web package it was built from. app/package.json doesn't declare that package:
+//     it is a dependency of @huggingface/transformers (which kokoro-js also depends on) that npm
+//     hoists to app/node_modules.
+// speech-runtime-paths.test.js fails if either folder loses the files or changes version, and
+// the S72 smoke (e2e/first-window-smoke.js) loads both pairs in the real Mako window.
 //
 // A relative file URL is enough: Electron 42 lets this file:// page fetch() and import() file://
 // URLs under the page's 'self' policy (probed on 2026-12-07 with a sandboxed, context-isolated
