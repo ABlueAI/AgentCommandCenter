@@ -101,7 +101,7 @@ const { STT_WASM_PATHS } = await import('./stt-env-config.js');
 assert(bundle.env.allowLocalModels === false, 'env.allowLocalModels = false');
 assert(bundle.env.allowRemoteModels === true, 'env.allowRemoteModels = true');
 assert(bundle.env.backends.onnx.wasm.wasmPaths === STT_WASM_PATHS,
-  'env.backends.onnx.wasm.wasmPaths = the pinned 3.8.1 jsdelivr dist');
+  'env.backends.onnx.wasm.wasmPaths = the installed transformers dist (local, #274)');
 assert(bundle.env.backends.onnx.wasm.numThreads === 1, 'env.backends.onnx.wasm.numThreads = 1');
 assert(bundle.env.backends.onnx.wasm.proxy === false, 'env.backends.onnx.wasm.proxy = false');
 
