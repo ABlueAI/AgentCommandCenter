@@ -375,7 +375,7 @@ process.stdout.write('\nindex.html ships the EMBEDDED dock and loads no Dockview
   // S20 adds the aquarium engine and the aquarium view: 36 -> 38. Both publish a window global
   // (`ccAquariumEngine`, `ccAquarium`) and build nothing until app.js creates the aquarium.
   // The shared task-name validator (`../task-name.js`) loads before app.js: 38 -> 39.
-  assert(scriptTags === 40, `index.html loads exactly 40 <script src> tags — the original 21 plus the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view, the shared task-name validator and the Video Scout link check (found ${scriptTags})`);
+  assert(scriptTags === 41, `index.html loads exactly 41 <script src> tags — the original 21 plus the CSP block logger (#269), the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view, the shared task-name validator and the Video Scout link check (found ${scriptTags})`);
   assert(/<script src="video-scout-usage-line\.js"><\/script>/.test(indexSrc),
     'the #358 Video Scout usage-line gate is loaded');
   const taskValidator = '<script src="../task-name.js"></script>';
