@@ -275,6 +275,32 @@ section('S54 Video Scout: windowed transcription stops between windows when canc
   assert(JSON.stringify(starts) === '[[0,5],[3,5],[6,3]]',
     'passes each boundary to Whisper with context on both sides inside the window limit');
   assert(overlap.text === 'Before boundary next', 'retains the word crossing the boundary just once');
+  // Windows that cut the same speech into different segments (window 1 owns 0-4 s, window 2 4-7 s).
+  const byWindow = (first, second) => async (window) => {
+    if (window[0] === 0) return { text: 'x', chunks: first };
+    if (window[0] === 16000 * 3) return { text: 'x', chunks: second };
+    return { text: '', chunks: [] };
+  };
+  const duplicated = await transcribeInWindows(samples, byWindow(
+    [word(' alpha beta', [2.5, 4.5])], // midpoint 3.5 s: window 1's
+    [word(' alpha', [0, 0.8]), word(' beta', [0.8, 1.8])], // 3-3.8 s and 3.8-4.8 s: only "beta" is window 2's
+  ), () => false, 16000 * 5, 16000);
+  assert(duplicated.text === 'alpha beta', `a word both windows keep is joined once (${duplicated.text})`);
+  const dropped = await transcribeInWindows(samples, byWindow(
+    [word(' alpha beta', [3.2, 5])], // midpoint 4.1 s: window 2's by midpoint
+    [word(' alpha', [0.2, 0.9]), word(' beta', [0.9, 2])], // "alpha" (3.55 s) would be window 1's
+  ), () => false, 16000 * 5, 16000);
+  assert(dropped.text === 'alpha beta', `a word neither window keeps by midpoint is not lost (${dropped.text})`);
+  const differing = await transcribeInWindows(samples, byWindow(
+    [word(' gonna go', [3, 4.6])],
+    [word(' going to go', [0, 1.6]), word(' later', [2, 2.5])],
+  ), () => false, 16000 * 5, 16000);
+  assert(differing.text === 'gonna go later', `when the windows' words disagree, the midpoint split stands (${differing.text})`);
+  const repeated = await transcribeInWindows(samples, byWindow(
+    [word(' the end', [2, 3.5]), word(' the', [3.6, 4.4])],
+    [word(' the', [0.6, 1.4]), word(' the next', [1.5, 3])],
+  ), () => false, 16000 * 5, 16000);
+  assert(repeated.text === 'the end the the next', `a word said twice at a boundary keeps both copies (${repeated.text})`);
   const missingTimings = await transcribeInWindows(samples, async () => ({ text: 'speech', chunks: [] }),
     () => false, 16000 * 5, 16000);
   assert(missingTimings.text === null && /no timestamps for window 1 \(from 0 s\)/.test(missingTimings.reason),

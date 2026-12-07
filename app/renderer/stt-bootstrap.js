@@ -60,17 +60,77 @@ export function pcm16leToFloat32(bytes) {
 }
 
 // Give Whisper context on both sides of each boundary while keeping each inference at most two
-// minutes long. Assign each timed piece (a segment) to the window whose unshared interval contains
-// its midpoint. A refusal says why ({ text: null, reason }), so Blue isn't told "no text" when
-// Whisper's timings were the problem.
+// minutes long. Each window owns the part of the audio no other window has; a segment belongs to
+// the window whose owned part contains its midpoint. Where a segment crosses a boundary, the two
+// windows may cut the same speech into different segments, so the boundary is reconciled by text:
+// the segments overlapping each side's owned part are joined, dropping the longest run of words
+// that the earlier side ends with and the later side starts with. If their words don't agree, the
+// midpoint split stands. A refusal says why ({ text: null, reason }), so Blue isn't told "no text"
+// when Whisper's timings were the problem.
 const WHISPER_SAMPLE_RATE = 16000;
 export const VIDEO_WINDOW_SAMPLES = WHISPER_SAMPLE_RATE * 120;
 const VIDEO_CONTEXT_SAMPLES = WHISPER_SAMPLE_RATE * 5;
+
+const splitWords = (text) => text.split(/\s+/).filter(Boolean);
+const wordKey = (word) => word.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, '');
+
+// The longest k (at most maxK) such that left's last k words equal right's first k, compared
+// without case or punctuation; 0 if none.
+function repeatedWords(left, right, maxK) {
+  for (let k = Math.min(maxK, left.length, right.length); k > 0; k--) {
+    let same = true;
+    for (let i = 0; i < k && same; i++) {
+      const a = wordKey(left[left.length - k + i]);
+      same = a !== '' && a === wordKey(right[i]);
+    }
+    if (same) return k;
+  }
+  return 0;
+}
+
+// Join the windows' segments. Each window: { segs: [{ text, from, to }] in samples, own: [a, b) }.
+function joinWindows(windows) {
+  const out = [];
+  // For window i: where its segments start (index and words to skip) and where they stop.
+  const left = windows.map((w) => ({ seg: w.segs.findIndex((g) => (g.from + g.to) / 2 >= w.own[0]), skip: 0 }));
+  const right = windows.map((w) => {
+    let n = 0;
+    while (n < w.segs.length && (w.segs[n].from + w.segs[n].to) / 2 < w.own[1]) n++;
+    return n;
+  });
+  for (let i = 1; i < windows.length; i++) {
+    const p = windows[i - 1];
+    const c = windows[i];
+    const b = c.own[0];
+    const pWide = p.segs.filter((g) => g.from < b);
+    const cFrom = c.segs.findIndex((g) => g.to > b);
+    const cWide = cFrom < 0 ? [] : c.segs.slice(cFrom);
+    const crosses = (pWide.length && pWide[pWide.length - 1].to > b) || (cWide.length && cWide[0].from < b);
+    if (!crosses) continue;
+    const pWords = pWide.flatMap((g) => splitWords(g.text));
+    const cWords = cWide.flatMap((g) => splitWords(g.text));
+    const maxK = Math.min(
+      p.segs.filter((g) => g.to > c.start && g.from < b).reduce((n, g) => n + splitWords(g.text).length, 0),
+      c.segs.filter((g) => g.from < p.end && g.to > b).reduce((n, g) => n + splitWords(g.text).length, 0));
+    const k = repeatedWords(pWords, cWords, maxK);
+    if (k > 0) {
+      right[i - 1] = pWide.length;
+      left[i] = { seg: cFrom, skip: k };
+    }
+  }
+  windows.forEach((w, i) => {
+    if (left[i].seg < 0) return;
+    const words = w.segs.slice(left[i].seg, Math.max(left[i].seg, right[i])).flatMap((g) => splitWords(g.text));
+    out.push(...words.slice(left[i].skip));
+  });
+  return out.join(' ');
+}
+
 export async function transcribeInWindows(pcm, runWindow, isCancelled,
   windowSamples = VIDEO_WINDOW_SAMPLES, contextSamples = VIDEO_CONTEXT_SAMPLES) {
   const step = windowSamples - 2 * contextSamples;
   if (step <= 0) throw new RangeError('Whisper window context must fit within the window.');
-  const words = [];
+  const windows = [];
   for (let start = 0; start < pcm.length; start += step) {
     if (isCancelled()) return { cancelled: true };
     const end = Math.min(start + windowSamples, pcm.length);
@@ -85,20 +145,21 @@ export async function transcribeInWindows(pcm, runWindow, isCancelled,
       return { text: null, reason: `Whisper gave no timestamps for ${where}` };
     }
 
-    const firstSample = start === 0 ? start : start + contextSamples;
-    const lastSample = end === pcm.length ? end : end - contextSamples;
+    const own = [start === 0 ? start : start + contextSamples, end === pcm.length ? end : end - contextSamples];
+    const segs = [];
     for (const piece of result.chunks) {
       const [from, rawTo] = Array.isArray(piece?.timestamp) ? piece.timestamp : [];
       // Whisper may leave the last segment's end open (null) when speech runs to the window's end.
       const to = rawTo === null ? (end - start) / WHISPER_SAMPLE_RATE : rawTo;
       if (typeof piece?.text !== 'string' || !Number.isFinite(from) || !Number.isFinite(to) ||
           from < 0 || to < from) return { text: null, reason: `Whisper gave an invalid timestamp for ${where}` };
-      const midpoint = start + Math.round((from + to) * WHISPER_SAMPLE_RATE / 2);
-      if (midpoint >= firstSample && midpoint < lastSample && piece.text.trim()) words.push(piece.text.trim());
+      if (!piece.text.trim()) continue;
+      segs.push({ text: piece.text.trim(), from: start + Math.round(from * WHISPER_SAMPLE_RATE), to: start + Math.round(to * WHISPER_SAMPLE_RATE) });
     }
+    windows.push({ start, end, own, segs });
     if (end === pcm.length) break;
   }
-  return { text: words.join(' ') };
+  return { text: joinWindows(windows) };
 }
 
 // Only the pane that owns a running Video Scout transcription may cancel it: closing any other
