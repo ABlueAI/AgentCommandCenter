@@ -1982,6 +1982,21 @@ accounts and drive permissions.
   - *Done when:* your comment on S89's PR (from your own login, unedited by anyone else) says the
     topics read right. An agent ticks this with the date and a link to that comment.
 
+Step 110 comes from PR #459.
+
+- [ ] **110. Re-deploy the fence hook after PR #459 merges, and send the next Web Scout fence lines.**
+  **About 5 minutes**, the next time you open Mako after merging PR #459, plus one copy-paste after
+  the next Web Scout run whose searches are rejected. PR #459 changes the fence hook again, and Mako
+  refuses to launch the fenced roles (Web Scout, Source Scout, Operator and Page panes) until the
+  deployed copy matches the new one. This is a set-up step, not a PC check (D-095).
+  - Pull `main`, run `scripts/sync-roles.ps1`, and restart Mako fully (close every window).
+  - **New Agent > 🌐 Web Scout**, **Create & Launch**: the pane should start.
+  - The next time a Web Scout run says searches were rejected (issue #389), open the **Logs** tab and
+    copy every line that starts with `Web Scout fence` from that run into issue #389 (they hold only
+    a tool name and a tag, never a query, URL or path). If there are none, say "zero lines".
+  - *Done when:* the pane starts and you have posted the lines (or "zero lines") on issue #389; an
+    agent ticks this with the date and a link to your comment.
+
 ## From the Composer v1 sign-off (PR #424)
 
 Steps 102 and 103 come from your sign-off of the Composer v1 scope on 2026-12-06 (docs/DECISIONS.md,

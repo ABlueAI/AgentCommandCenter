@@ -54,6 +54,7 @@ const { applyAuthority, authorityArgs } = require('./authority-level');
 const { channelFor } = require('./main-log-level');
 const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
 const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
+const { openFenceRefusalLog } = require('./fence-refusal-log');
 const { createPtyStartAuthority } = require('./pty-start-authority');
 // PRODUCTION PANE STATUS — docs/OSS-PROCUREMENT-pane-status.md,
 // "BLUE SUBSYSTEM VERDICT: BUILD FRESH". Advisory, pane-ID-bound Claude Code lifecycle status with
@@ -287,6 +288,17 @@ const FENCED_ROLES = new Set(['web-scout', 'operator', 'source-scout', 'page-rea
 const VALID_MODELS = new Set(['sonnet', 'opus', 'haiku', 'fable']);
 const VALID_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
+let webScoutFenceLog;
+function webScoutFenceLogPrefix() {
+  try {
+    webScoutFenceLog ??= openFenceRefusalLog(app.getPath('temp'), (line) => sendMainLog(line, 'error'));
+    return webScoutFenceLog.commandPrefix;
+  } catch {
+    sendMainLog('Web Scout fence: could not start refusal diagnostics [fence-log-setup-failed]', 'error');
+    return '';
+  }
+}
+
 // Resolve a launch spec to the command run inside the PTY. Three cases:
 //   role set    -> `claude --agent <role> [--model x] [--effort y] [--permission-mode m]` (roles are a Claude feature)
 //   cli only    -> bare CLI (claude/codex/gemini); `claude` may carry `--permission-mode m`
@@ -344,7 +356,8 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
       cmd += ' --agents $env:' + ROLE_ARG_ENV;
       if (definition.settingsArg) cmd += ' --settings $env:' + ROLE_SETTINGS_ENV;
     }
-    return cmd + sessionArg;
+    const prefix = launch?.fenced === true && launch.role === 'web-scout' ? webScoutFenceLogPrefix() : '';
+    return prefix + cmd + sessionArg;
   }
   // S10: a bare `claude` pane carries the authority level's permission mode too; S08's session ID goes last.
   if (launch && launch.kind === 'cli' && launch.cli === 'claude') return AGENT_CMD.claude + authorityArgs(launch) + sessionArg;
@@ -453,7 +466,9 @@ function saveSecure(s) {
     fs.renameSync(temp, file);
   } catch (err) {
     try { fs.rmSync(temp, { force: true }); }
-    catch { tlog('[secure] could not remove the temporary secure.json file'); }
+    catch (cleanupError) {
+      tlog(`[secure] could not remove the temporary secure.json file [${secureStoreReason(cleanupError)}]`, 'error');
+    }
     throw err;
   }
 }
@@ -550,6 +565,7 @@ const pendingPaneKills = new Set(); // closed panes whose process-tree cleanup h
 // generic IPC can never manufacture that capability from renderer-controlled data.
 const admissionPtyBoundary = createAdmissionPtyBoundary({
   getPty: (paneId) => ptys.get(paneId),
+  onAdmittedWrite: touchPaneSession,
   isDirectInputBlocked: (paneId) => admissionBudget.isDirectInputBlocked(paneId),
   onDirectRefusal: (paneId) => {
     if (admissionIpc) admissionIpc.refuseDirectWrite(paneId);
@@ -1131,6 +1147,7 @@ app.on('will-quit', () => {
     sessionMemoryLease.release();
     sessionMemoryLease = null;
   }
+  webScoutFenceLog?.close();
 });
 app.on('window-all-closed', () => {
   paneStatusNotifications.dispose();
@@ -1263,8 +1280,12 @@ handleTrustedIpc('save-settings', async (partial) => {
   if (!partial || typeof partial !== 'object' || Array.isArray(partial)) {
     throw new Error(reportIpcRefusal('save-settings', 'invalid-settings-patch'));
   }
-  if (Object.keys(partial).some((key) => !SETTING_KEYS.has(key))) {
-    throw new Error(reportIpcRefusal('save-settings', 'unknown-setting'));
+  const unknownKey = Object.keys(partial).find((key) => !SETTING_KEYS.has(key));
+  if (unknownKey !== undefined) {
+    const name = JSON.stringify(unknownKey.slice(0, 80)).replace(/[^\x20-\x7e]/g,
+      (char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
+    const suffix = unknownKey.length > 80 ? ' (truncated)' : '';
+    throw new Error(reportIpcRefusal('save-settings', `unknown-setting ${name}${suffix}`));
   }
   const file = settingsPath();
   const current = readSettings(file);
@@ -1479,6 +1500,10 @@ async function createOutputSandbox(role) {
   let dir;
   try {
     const outputs = outputSandboxRoot(loadSettings().projectsRoot, true);
+    // The hook requires a native drive-absolute root on Windows. A mapped share can resolve to UNC.
+    if (process.platform === 'win32' && !/^[a-z]:\\/i.test(fs.realpathSync.native(outputs))) {
+      return refuseLaunch('Output sandbox', 'sandbox-unsupported-drive');
+    }
     dir = fs.mkdtempSync(path.join(outputs, `${role}-${stamp}-`));
   }
   catch (error) {
