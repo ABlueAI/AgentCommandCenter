@@ -3,7 +3,25 @@
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
-const { test } = require('node:test');
+const { after, test: runTest } = require('node:test');
+
+// Count each case so the gate's total includes this suite (app/test-summary-formats.test.js).
+// A skipped case never runs its body, so it counts as neither passed nor failed.
+let passed = 0;
+let failed = 0;
+function test(name, options, run) {
+  if (typeof options === 'function') { run = options; options = {}; }
+  runTest(name, options, async (context) => {
+    try {
+      await run(context);
+      passed++;
+    } catch (error) {
+      failed++;
+      throw error;
+    }
+  });
+}
+after(() => process.stdout.write(`main-december-ipc: ${passed} passed, ${failed} failed\n`));
 const vm = require('node:vm');
 
 const main = readFileSync(require.resolve('./main'), 'utf8');
@@ -87,7 +105,7 @@ test('review-diff reports a write error instead of claiming the file was saved',
 });
 
 test('review-diff reports the actual UTF-8 size of a saved report', {
-  skip: 'app/main.js:1733 currently returns UTF-16 code units in the bytes field.',
+  skip: 'Issue #477: review-diff returns UTF-16 code units in the bytes field. Remove this skip with the fix.',
 }, async () => {
   const patch = 'diff --git a/file b/file\n+café\n';
   const rig = reviewDiff({ stdout: { diff: patch } });
@@ -102,6 +120,7 @@ function terminals({ trusted = true, write, resize, kill } = {}) {
   const logs = [];
   const treeKills = [];
   const retired = [];
+  const touches = [];
   const id = 'pty1';
   const pane = { pid: 1234, resize, kill };
   const channels = register("ipcMain.on('pty-write',", null, {
@@ -110,7 +129,8 @@ function terminals({ trusted = true, write, resize, kill } = {}) {
     validPtySize: (cols, rows) => cols === 80 && rows === 24,
     MAX_PTY_WRITE_BYTES: 64 * 1024,
     admissionPtyBoundary: { writeDirect: write },
-    touchPaneSession: () => assert.fail('A refused write touched session history'),
+    // Records rather than throws: a throw here would be caught by pty-write's own try.
+    touchPaneSession: (paneId) => touches.push(paneId),
     ptys: new Map([[id, pane]]),
     pendingPaneIds: new Set(),
     pendingPaneKills: new Set(),
@@ -124,7 +144,7 @@ function terminals({ trusted = true, write, resize, kill } = {}) {
     sessionMemoryMod: { STOP_REASON: { CLOSED: 'closed' } },
   });
   return {
-    logs, treeKills, retired,
+    logs, treeKills, retired, touches,
     write: (data) => channels.get('pty-write')({}, { id, data }),
     resize: () => channels.get('pty-resize')({}, { id, cols: 80, rows: 24 }),
     kill: () => channels.get('pty-kill')({}, id),
@@ -141,20 +161,32 @@ test('terminal IPC logs direct write and resize failures', () => {
   assert.deepEqual(rig.logs, [
     ['pty-write', 'terminal-write-failed'], ['pty-resize', 'terminal-resize-failed'],
   ]);
+  assert.deepEqual(rig.touches, [], 'a failed write never touches session history');
 });
 
 test('terminal IPC reports a missing live pane on a write', () => {
   const rig = terminals({ write: () => ({ ok: false, reason: 'pty-missing' }) });
   rig.write('fixture');
   assert.deepEqual(rig.logs, [['pty-write', 'unknown-live-pane']]);
+  assert.deepEqual(rig.touches, [], 'a refused write never touches session history');
 });
 
 test('untrusted terminal IPC reaches no process operation', () => {
-  const tripwire = () => assert.fail('Untrusted IPC reached the process');
-  const rig = terminals({ trusted: false, write: tripwire, resize: tripwire, kill: tripwire });
+  // Each tripwire only records its call. The handlers catch what write and resize throw, so a
+  // throwing tripwire would turn a missing sender gate into a logged failure and still pass.
+  const calls = [];
+  const rig = terminals({
+    trusted: false,
+    write: () => { calls.push('write'); return { ok: true }; },
+    resize: () => { calls.push('resize'); },
+    kill: () => { calls.push('kill'); },
+  });
   rig.write('fixture');
   rig.resize();
   rig.kill();
+  assert.deepEqual(calls, []);
+  assert.deepEqual(rig.touches, []);
+  assert.deepEqual(rig.logs, []);
   assert.deepEqual(rig.treeKills, []);
   assert.deepEqual(rig.retired, []);
 });

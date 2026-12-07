@@ -2,7 +2,25 @@
 
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
-const { test } = require('node:test');
+const { after, test: runTest } = require('node:test');
+
+// Count each case so the gate's total includes this suite (app/test-summary-formats.test.js).
+// A skipped case never runs its body, so it counts as neither passed nor failed.
+let passed = 0;
+let failed = 0;
+function test(name, options, run) {
+  if (typeof options === 'function') { run = options; options = {}; }
+  runTest(name, options, async (context) => {
+    try {
+      await run(context);
+      passed++;
+    } catch (error) {
+      failed++;
+      throw error;
+    }
+  });
+}
+after(() => process.stdout.write(`cut-check-cli-errors: ${passed} passed, ${failed} failed\n`));
 const { oneLine, parseArgs } = require('./cut-checks');
 
 test('the cut-check CLI trims selected IDs and refuses missing artifact values', () => {

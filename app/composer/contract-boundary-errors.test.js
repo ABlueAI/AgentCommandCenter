@@ -3,7 +3,25 @@
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { createRequire } = require('node:module');
-const { test } = require('node:test');
+const { after, test: runTest } = require('node:test');
+
+// Count each case so the gate's total includes this suite (app/test-summary-formats.test.js).
+// A skipped case never runs its body, so it counts as neither passed nor failed.
+let passed = 0;
+let failed = 0;
+function test(name, options, run) {
+  if (typeof options === 'function') { run = options; options = {}; }
+  runTest(name, options, async (context) => {
+    try {
+      await run(context);
+      passed++;
+    } catch (error) {
+      failed++;
+      throw error;
+    }
+  });
+}
+after(() => process.stdout.write(`contract-boundary-errors: ${passed} passed, ${failed} failed\n`));
 const vm = require('node:vm');
 const contracts = require('./contracts');
 const { refusal } = require('./fixtures/valid.json');
