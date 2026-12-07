@@ -3,9 +3,9 @@
 //
 // Pins session S04's proposed all-day runner (docs/RUNNER.md "S04: the all-day runner") so the
 // prompts an interactive session will paste into the scheduled tasks can't silently lose a
-// guardrail: the settings block parses, the parallel cap stays at 1 until Blue's Max upgrade
-// (BLUE-CHECKLIST.md step 8) is ticked, schedules respect the documented one-hour minimum and avoid
-// the on-the-hour late start, the runner prompt keeps the claim, lock, usage-limit, review-loop and
+// guardrail: the settings block parses, the parallel cap is pinned at 4 (D-108) and
+// docs/COMMANDER.md and the recorded runner prompt name the same cap, schedules respect the
+// documented one-hour minimum and avoid the on-the-hour late start, the runner prompt keeps the claim, lock, usage-limit, review-loop and
 // READY TO MERGE rules, the digest stays read-only, neither writes Codex's handle, and checklist
 // step numbers stay unique. It also pins the guardrails of the all-day runner's stored prompt as
 // recorded in docs/RUNNER.md "Read back 2026-11-26 (issue #304)".
@@ -43,8 +43,17 @@ for (const line of settingsText.split('\n')) {
 }
 const cap = Number(settings.parallel_cap);
 assert(Number.isInteger(cap) && cap >= 1, `parallel_cap is a whole number >= 1 (got ${settings.parallel_cap})`);
-const step8Ticked = /^- \[x\] \*\*8\. /m.test(checklist);
-assert(step8Ticked || cap === 1, 'parallel_cap stays 1 until checklist step 8 (Max 5x) is ticked');
+// The cap was 1 on Pro until the Max 5x upgrade (checklist step 8). D-108 (docs/DECISIONS.md,
+// 2026-12-06) records the all-day runner at cap 4, the cap its routine's override 3 already set
+// (Blue, 2026-11-24: "we need to prioritize maxing out here"), without waiting for step 8. So the
+// cap is pinned at exactly 4: any change, up or down, is a PR that edits this line too.
+assert(cap === 4, `parallel_cap is 4 (D-108; got ${settings.parallel_cap})`);
+// The commander reads this value from main; its doc must name the same cap.
+const commanderDoc = read('docs', 'COMMANDER.md').replace(/\s+/g, ' ');
+assert(commanderDoc.includes('"Runner settings" on `main` (' + cap + ' today)'),
+  'docs/COMMANDER.md "The cap" names the same parallel_cap as Runner settings');
+assert(!/must say 4 \(a one-line PR Blue merges\)/.test(commanderDoc),
+  'docs/COMMANDER.md no longer says parallel_cap still has to change to 4');
 const expiry = Number(settings.lock_expiry_hours);
 assert(expiry > 0 && expiry <= 6, `lock_expiry_hours is between 0 and 6 (got ${settings.lock_expiry_hours})`);
 const hour = Number(settings.status_pr_hour);
@@ -423,7 +432,7 @@ assert(/^\s*push:/m.test(planSyncYml) && /^\s*workflow_dispatch:/m.test(planSync
 const stored = fenced('### Read back 2026-11-26 (issue #304)');
 assert(stored.startsWith('You are the Mako all-day runner'), 'docs/RUNNER.md records the all-day runner\'s stored prompt (issue #304)');
 const storedFlat = stored.replace(/\s+/g, ' ');
-for (const [text, label] of [
+const STORED_GUARDRAILS = [
   ['if it returns ABlueAI or fails, do nothing else and end "NOT READY: runner identity check failed"', 'fails closed on the ABlueAI login'],
   ['Never merge, enable auto-merge, push to main, force-push, or change repository settings, rulesets or any scheduled task, including this one.', 'never merges, pushes to main, force-pushes or changes settings or tasks'],
   ['at most 24 pushes an hour', 'keeps the 24-pushes-an-hour cap'],
@@ -432,9 +441,60 @@ for (const [text, label] of [
   ['Never use paid extra usage.', 'never uses paid extra usage'],
   ['write "at-codex"', 'replaces Codex\'s handle'],
   ['The rules in that repository\'s AGENTS.md govern everything you do.', 'puts AGENTS.md over everything'],
-]) assert(storedFlat.includes(text), `recorded runner prompt ${label}`);
+];
+for (const [text, label] of STORED_GUARDRAILS) assert(storedFlat.includes(text), `recorded runner prompt ${label}`);
 for (const login of AGENT_LOGINS) assert(stored.includes(login), `recorded runner prompt names the agent login ${login}`);
+assert(storedFlat.includes('parallel_cap is ' + cap + ', whatever Runner settings says'),
+  'recorded runner prompt\'s override 3 names the same cap as Runner settings');
 assert(!/[@＠]codex/i.test(stored), 'recorded runner prompt never writes Codex\'s handle');
+
+// The proposed stored text (issue #313): the read-back with overrides 3, 4 and 6 aligned to main.
+// It keeps every guardrail above, states Codex's pass as hard rule 9 does, and changes nothing else.
+{
+  const proposed = fenced('### Proposed stored text (issue #313)');
+  assert(proposed.startsWith('You are the Mako all-day runner'), 'docs/RUNNER.md holds the proposed stored text (issue #313)');
+  const proposedFlat = proposed.replace(/\s+/g, ' ');
+  for (const [text, label] of STORED_GUARDRAILS) assert(proposedFlat.includes(text), `proposed stored text ${label}`);
+  for (const login of AGENT_LOGINS) assert(proposed.includes(login), `proposed stored text names the agent login ${login}`);
+  assert(proposedFlat.includes('parallel_cap is ' + cap + ', whatever Runner settings says'),
+    'proposed stored text\'s override 3 names the same cap as Runner settings');
+  assert(!/[@＠]codex/i.test(proposed), 'proposed stored text never writes Codex\'s handle');
+  // Every decision it cites exists: each D-number is an entry in docs/DECISIONS.md, and the two
+  // dated entries it names by title are there (issue #313 was a citation of a D-077 that isn't).
+  const decisions = read('docs', 'DECISIONS.md');
+  const cited = [...new Set(proposed.match(/\bD-\d+\b/g) || [])];
+  assert(cited.length > 0 && cited.every((d) => decisions.includes(`**${d}:`)),
+    `every D-number the proposed stored text cites is an entry in docs/DECISIONS.md (${cited.join(', ')})`);
+  for (const heading of ['## 2026-11-24: Blue\'s go on the UI', '## 2026-11-23: hard rules, Codex\'s pass before ready'])
+    assert(decisions.includes(heading), `docs/DECISIONS.md has the entry the proposed stored text cites: "${heading.slice(3)}"`);
+  // Overrides 3 and 4 change only their citation: each is the read-back line with exactly that swap.
+  const lineOf = (text, prefix) => text.split('\n').find((l) => l.startsWith(prefix)) || '';
+  for (const [prefix, from, to] of [
+    ['3. ', '"we need to prioritize maxing out here" (D-077).', '"we need to prioritize maxing out here"; the cap of 4 is recorded as D-108 (docs/DECISIONS.md, 2026-12-06), and Runner settings says 4 too.'],
+    ['4. ', 'and his go on the UI on 2026-11-24, D-077)', 'and his go on the UI on 2026-11-24, docs/DECISIONS.md "Blue\'s go on the UI")'],
+  ]) {
+    const before = lineOf(stored, prefix);
+    assert(before.includes(from) && lineOf(proposed, prefix) === before.replace(from, to),
+      `proposed override ${prefix.trim().replace('.', '')} is the read-back line with only its citation changed`);
+  }
+  const overrideSix = lineOf(proposed, '6. Codex\'s pass');
+  assert(overrideSix, 'proposed stored text has an override 6 line starting "6. Codex\'s pass"');
+  for (const [text, label] of [
+    ['AGENTS.md "Hard rules" item 9', 'cites hard rule 9'],
+    ['given after the latest head was pushed', 'takes the +1 only after the latest head'],
+    ['a comment by chatgpt-codex-connector[bot], edited by no one else, that names the latest head', 'takes a comment only from the bot, unedited, naming the head'],
+    ['A comment or reaction by any other account, ABlueAgent included, never counts.', 'never counts another account'],
+    ['"NOT READY: no Codex pass"', 'uses AGENTS.md\'s NOT READY line'],
+    ['("Codex\'s quota", D-091)', 'carries the D-091 quota exception'],
+    ['Codex\'s inline findings are never parked as low: fix each one or answer it on its thread with evidence.', 'never parks Codex\'s inline findings'],
+    ['the sweeper re-triggers Codex\'s review.', 'keeps the sweeper\'s re-trigger'],
+  ]) assert(overrideSix.includes(text), `proposed override 6 ${label}`);
+  // Only the lines of overrides 3, 4 and 6 differ from the read-back.
+  const changed = (a, b) => a.split('\n').filter((l, i) => l !== b.split('\n')[i]).map((l) => l.slice(0, 3));
+  assert(proposed.split('\n').length === stored.split('\n').length
+    && JSON.stringify(changed(proposed, stored)) === JSON.stringify(['3. ', '4. ', '6. ']),
+  'proposed stored text differs from the read-back only in overrides 3, 4 and 6');
+}
 
 // D-095 plan rows (Blue, 2026-12-02: "Yes, mark done"): rows that waited only on a PC check Blue cut
 // on 2026-12-01 are DONE with their merged PR, say the check was cut and not tested, never that it
