@@ -340,7 +340,7 @@ for (const failure of ['invalid JSON', 'read error']) {
 }
 
 for (const [channel, explanation] of [
-  ['set-agent-token', 'could not save secure.json'],
+  ['set-agent-token', 'could not save secure.json (EIO)'],
   ['clear-agent-token', 'could not save secure.json'],
 ]) {
   withSecureStore(({ file, startup, handlers, getToken }) => {

@@ -255,7 +255,7 @@ function createVersionGate(deps) {
     if (!parsed) {
       observed = null;
       lastReason = VERSION_REFUSAL.UNPARSEABLE;
-      log('[pane-status] version probe returned output that does not parse as an exact version');
+      log('[pane-status] version probe returned output that does not parse as an exact version', 'error');
       return { ok: false, reason: lastReason };
     }
 
@@ -460,7 +460,7 @@ function createClaudeVersionResolver(deps) {
           log(`[pane-status] provider resolved via ${RESOLUTION_METHOD} (version ${outcome.version})`);
         } else {
           log(`[pane-status] provider version NOT established via ${RESOLUTION_METHOD} `
-            + `(${outcome.reason}) — panes stay "unknown"`);
+            + `(${outcome.reason}) — panes stay "unknown"`, 'error');
         }
         // `executable` is the gate's field name for the same fact `source` names here. It stays on the
         // returned object because the acceptance record needs it, and it reaches no sink: nothing
