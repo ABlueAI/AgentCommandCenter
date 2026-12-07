@@ -60,6 +60,17 @@ function hostAllowed(sources, urlText) {
   });
 }
 
+// Removes HTML comments until none is left, so a nested "<!-<!---->-" can't leave a new one behind.
+// An unclosed "<!--" is left in place: the element scan then still sees what follows it.
+function stripHtmlComments(html) {
+  let text = html;
+  for (;;) {
+    const next = text.replace(/<!--[\s\S]*?-->/g, '');
+    if (next === text) return text;
+    text = next;
+  }
+}
+
 function rendererFiles(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.isDirectory()) {
@@ -108,13 +119,15 @@ function rendererFiles(dir, out = []) {
   const sttEnv = await import(pathToFileURL(path.join(RENDERER, 'stt-env-config.js')).href);
   assert(hostAllowed(connect, sttEnv.STT_WASM_PATHS), `STT's ONNX runtime path (${new URL(sttEnv.STT_WASM_PATHS).hostname}) is in connect-src`);
   assert(get('script-src').includes(new URL(sttEnv.STT_WASM_PATHS).origin), "STT's ONNX runtime host is in script-src (issue #274 moves it local)");
+  // The exact https hosts the vendored Kokoro bundle names, compared whole (never a substring).
   const kokoro = fs.readFileSync(path.join(RENDERER, 'vendor', 'kokoro.web.js'), 'utf8');
-  assert(kokoro.includes('https://huggingface.co'), 'the vendored Kokoro bundle downloads from huggingface.co');
+  const kokoroHosts = new Set([...kokoro.matchAll(/https:\/\/([a-z0-9.-]+)/gi)].map((m) => m[1].toLowerCase()));
+  assert(kokoroHosts.has('huggingface.co'), 'the vendored Kokoro bundle downloads from huggingface.co');
   // TTS loads its ONNX runtime from jsdelivr too (renderer/tts.js), so moving STT's runtime local
   // (issue #274) does not by itself free jsdelivr from the policy.
-  assert(kokoro.includes('https://cdn.jsdelivr.net'), "the vendored Kokoro bundle loads its ONNX runtime from cdn.jsdelivr.net");
+  assert(kokoroHosts.has('cdn.jsdelivr.net'), 'the vendored Kokoro bundle loads its ONNX runtime from cdn.jsdelivr.net');
   assert(hostAllowed(connect, 'https://cdn.jsdelivr.net/'), "Kokoro's ONNX runtime host is in connect-src");
-  assert(get('script-src').includes('https://cdn.jsdelivr.net'), "Kokoro's ONNX runtime host is in script-src");
+  assert(new Set(get('script-src')).has(new URL('https://cdn.jsdelivr.net/').origin), "Kokoro's ONNX runtime host is in script-src");
   assert(hostAllowed(connect, 'https://huggingface.co/'), 'huggingface.co is in connect-src');
 
   section('Frames, plugins, <base> and form posts are refused');
@@ -139,7 +152,7 @@ function rendererFiles(dir, out = []) {
     // never invent one; the createElement scan of vendor/ below needs no stripping.
     const text = file.endsWith('.js')
       ? raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1')
-      : raw.replace(/<!--[\s\S]*?-->/g, '');
+      : stripHtmlComments(raw);
     const rel = path.relative(__dirname, file).replace(/\\/g, '/');
     if (/<(iframe|frame|object|embed|form|base)\b/i.test(text)) offenders.push(`${rel}: an <iframe>, <object>, <embed>, <form> or <base> element`);
     if (/createElement\(\s*['"`](iframe|frame|object|embed|form|base)['"`]/i.test(text)) offenders.push(`${rel}: creates an iframe, object, embed, form or base element`);
