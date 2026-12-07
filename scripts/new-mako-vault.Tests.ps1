@@ -122,4 +122,30 @@ Describe 'new-mako-vault location gate' {
         }
         Assert-MockCalled Test-MakoVaultInsideRepo -Times 0 -Exactly -Scope It
     }
+
+    It 'refuses device paths before checking the repository' {
+        foreach ($candidate in @('\\?\C:\mako-vault', '\\.\C:\mako-vault')) {
+            { New-MakoVault -Path $candidate -RepoRoot $script:MvRepoRoot } | Should Throw 'device path'
+        }
+        Assert-MockCalled Test-MakoVaultInsideRepo -Times 0 -Exactly -Scope It
+    }
+
+    It 'refuses a folder on a mapped network drive before checking the repository or writing anything' {
+        Mock Get-MakoVaultDriveType { 'Network' }
+        $root = New-MvTempRoot
+        try {
+            $vault = Join-Path $root 'Mako-Vault'
+            { New-MakoVault -Path $vault -RepoRoot $script:MvRepoRoot } | Should Throw 'mapped network drive'
+            Assert-MockCalled Get-MakoVaultDriveType -Times 1 -Exactly -Scope It
+            Assert-MockCalled Test-MakoVaultInsideRepo -Times 0 -Exactly -Scope It
+            Test-Path -LiteralPath $vault | Should Be $false
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'reports a local drive as not a network drive' {
+        $type = Get-MakoVaultDriveType -Root ([System.IO.Path]::GetPathRoot([System.IO.Path]::GetTempPath()))
+        $type | Should Not Be 'Network'
+        $type | Should Not BeNullOrEmpty
+    }
 }

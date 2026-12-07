@@ -61,6 +61,14 @@ function Test-MakoVaultInsideRepo {
     return $false
 }
 
+# The drive type of a path root ('Network' for a mapped share), or 'NotWindows' off Windows, where
+# drive letters don't exist. Its own function so the tests can mock a mapped network drive.
+function Get-MakoVaultDriveType {
+    param([string]$Root)
+    if ([System.IO.Path]::DirectorySeparatorChar -ne '\') { return 'NotWindows' }
+    return [string]([System.IO.DriveInfo]::new($Root)).DriveType
+}
+
 function Get-MakoVaultIndexText {
     $u = $script:MvRepoUrl
     return @"
@@ -107,19 +115,18 @@ function New-MakoVault {
     if ([string]::IsNullOrWhiteSpace($Path)) { throw 'Give the vault folder with -Path.' }
     # Reject network and device paths before normalization or filesystem access.
     if ($Path -match '^[\\/]{2}') {
-        throw 'Refusing a network path or device path. Pick a folder on a local drive.'
+        throw "Refusing '$Path': it is a network path or device path. Pick a folder on a local drive."
     }
     $full = Get-MakoVaultFullPath $Path
     $root = [System.IO.Path]::GetPathRoot($full)
     if ($root -match '^[\\/]{2}') {
-        throw 'Refusing a network path. Pick a folder on a local drive.'
+        throw "Refusing '$full': it is a network path or device path. Pick a folder on a local drive."
     }
     if ($full -eq $root) {
-        throw 'Refusing a drive root. Pick a folder under the drive root.'
+        throw "Refusing '$full': it is a drive root. Pick a folder under the drive root."
     }
-    if ([System.IO.Path]::DirectorySeparatorChar -eq '\' -and
-        ([System.IO.DriveInfo]::new($root)).DriveType -eq [System.IO.DriveType]::Network) {
-        throw 'Refusing a mapped network drive. Pick a folder on a local drive.'
+    if ((Get-MakoVaultDriveType -Root $root) -eq 'Network') {
+        throw "Refusing '$full': it is on a mapped network drive. Pick a folder on a local drive."
     }
     if (Test-MakoVaultInsideRepo -VaultPath $full -RepoRoot $RepoRoot) {
         throw "Refusing '$Path': it is inside the public repository ($RepoRoot). Pick a folder outside it."

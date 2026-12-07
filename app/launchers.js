@@ -6,7 +6,7 @@ const path = require('path');
 
 const IS_WIN = process.platform === 'win32';
 
-// Shell metacharacters, wildcard syntax, and straight and typographic quotes. A launcher directory string
+// cmd.exe metacharacters plus shell-significant quoting characters. A launcher directory string
 // carrying any of these is REFUSED before any spawn. The production path no longer uses cmd.exe, so
 // these are no longer *executable* there — this is defense in depth and a canary (refuse-don't-
 // downgrade, the same posture the historical '%' refusal used), and it keeps the off-Windows `code`/
@@ -14,8 +14,16 @@ const IS_WIN = process.platform === 'win32';
 // one of these characters (e.g. a repo placed under "...\Program Files (x86)\...") is refused by
 // design; the actionable fix is to rename/relocate it. Blue's repos live under a metacharacter-free
 // projects root, so this does not fire in normal use.
-const FORBIDDEN_DIR_CHARS = [
-  '%', '&', '|', '^', '<', '>', '(', ')', '"', "'", '`',
+const FORBIDDEN_DIR_CHARS = ['%', '&', '|', '^', '<', '>', '(', ')', '"', "'", '`'];
+
+// Open Terminal only (#281 L7). Windows Terminal reads `;` as its own subcommand separator even inside
+// one argv element, and the rest are shell, wildcard or quote syntax in the shell a new tab opens. The
+// Open Terminal launcher refuses a folder whose canonical path carries any of them. Only that
+// launcher: normalizeLauncherDir (and so pane working folders, new-agent repos, review worktrees and
+// the fenced sandbox) keeps FORBIDDEN_DIR_CHARS alone, because node-pty and Code.exe take the folder
+// as a cwd option or one argv element, and real folder names such as "OneDrive - Contoso, Inc." must
+// keep working there.
+const TERMINAL_FORBIDDEN_DIR_CHARS = [
   '!', '$', ';', '#', '@', '{', '}', '[', ']', '*', '?', ',', '=',
   '\u2018', '\u2019', '\u201a', '\u201b', '\u201c', '\u201d', '\u201e',
 ];
@@ -46,6 +54,20 @@ function normalizeLauncherDir(raw) {
   return { ok: true, dir: raw };
 }
 
+// Extra check for the Open Terminal launcher, run on the already-authorized canonical directory.
+// Returns { ok:true, dir } or { ok:false, reason }, where the reason names the refused character by
+// its code point (taken from the fixed list above, never from the path), so Blue knows what to rename.
+function checkTerminalDir(dir) {
+  if (typeof dir !== 'string' || dir.length === 0) return { ok: false, reason: 'not-a-string' };
+  for (const ch of TERMINAL_FORBIDDEN_DIR_CHARS) {
+    if (dir.indexOf(ch) !== -1) {
+      const cp = ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
+      return { ok: false, reason: `terminal-forbidden-char U+${cp}` };
+    }
+  }
+  return { ok: true, dir };
+}
+
 // argv builders. The directory is ALWAYS a discrete argv element — never concatenated into, nor quoted
 // for, a shell string — and every caller spawns with shell:false, so the path reaches the child as a
 // literal argument. `Code.exe <dir>` opens that folder as a VS Code workspace; `wt -w 0 nt -d <dir>`
@@ -56,7 +78,9 @@ function openTerminalSpec(exe, dir) { return { cmd: exe, args: ['-w', '0', 'nt',
 module.exports = {
   IS_WIN,
   FORBIDDEN_DIR_CHARS,
+  TERMINAL_FORBIDDEN_DIR_CHARS,
   normalizeLauncherDir,
+  checkTerminalDir,
   openVscodeSpec,
   openTerminalSpec,
 };
