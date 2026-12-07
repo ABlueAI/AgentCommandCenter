@@ -62,7 +62,7 @@ function foldTasks(records) {
       if (!t) {
         t = { task_id: r.task_id, lane_id: r.lane_id, pane_id: null, session_id: null, role: null,
           last_state: null, last_reason: null, last_at: r.at, dropped: false, started_at: r.at, intents: 0,
-          ever_ran: false, pane_lost: false };
+          ever_ran: false, pane_lost: false, gone_unfinished: false };
         tasks.set(key, t);
       }
       t.intents += 1;
@@ -78,6 +78,7 @@ function foldTasks(records) {
         t.session_id = r.session_id || (r.action === 'resume' ? t.session_id : null);
         t.last_state = null;
         t.last_reason = null;
+        t.gone_unfinished = false;
       }
       continue;
     }
@@ -107,6 +108,11 @@ function foldTasks(records) {
       t.pane_lost = false;
       byPane.set(r.pane_id, t); // the newest binding of a (possibly reused) pane id wins
       t.ever_ran = true;
+      // A pane recorded gone while its task was still running (an active state, or none yet) leaves
+      // the task unfinished: it stays on the card as pane_gone until a turn ends, a resume or a Drop.
+      t.gone_unfinished = r.to === 'gone'
+        ? (t.gone_unfinished || t.last_state === null || ACTIVE_STATES.has(t.last_state))
+        : false;
       t.last_state = r.to;
       t.last_reason = r.reason || null;
       t.last_at = r.at;
@@ -121,11 +127,13 @@ function foldTasks(records) {
   return { tasks, paused };
 }
 
-// Whether a task was still running when the log ends: a start or resume with no pane yet, or a pane
-// whose last state is active. A turn that ended, a pane recorded gone and a dropped task are not.
+// Whether a task was still running when the log ends: a start or resume with no pane yet, a pane
+// whose last state is active, or a pane recorded gone mid-work (V5: "its pane ... restarts
+// mid-work"). A turn that ended, a pane gone after its turn ended and a dropped task are not.
 function wasRunning(t) {
   if (t.dropped) return false;
   if (t.last_action && t.last_state === null) return true;
+  if (t.last_state === 'gone') return t.gone_unfinished === true;
   return ACTIVE_STATES.has(t.last_state);
 }
 

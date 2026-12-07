@@ -146,6 +146,25 @@ async function main() {
     rec({ kind: 'state', task_id: 'a', lane_id: 'l1', pane_id: 'p9', to: 'working' }, 5),
     rec({ kind: 'state', task_id: 'a', pane_id: 'p1', to: 'gone' }, 6), // a late record from the old pane
   ];
+  {
+    // A pane recorded gone mid-work keeps its task on the card (V5: "its pane ... restarts mid-work").
+    const head = records.slice(0, 2);
+    const goneMidWork = r.recoveryCard({ state: 'ok', records: [...head, rec({ kind: 'state', task_id: 'a', lane_id: 'l1', pane_id: 'p1', to: 'gone' }, 3)], problems: [] }, new Map(), {});
+    const gRow = goneMidWork.tasks.find((x) => x.task_id === 'a');
+    assert(goneMidWork.show === true && gRow && gRow.true_state === 'pane_gone' && gRow.restart.ready === true && gRow.restart.action === 'resume',
+      'a task whose pane was recorded gone mid-work stays on the card as pane_gone, ready to resume');
+    const goneAfterEnd = r.recoveryCard({ state: 'ok', records: [...head,
+      rec({ kind: 'state', task_id: 'a', lane_id: 'l1', pane_id: 'p1', to: 'turn_ended' }, 3),
+      rec({ kind: 'state', task_id: 'a', lane_id: 'l1', pane_id: 'p1', to: 'gone' }, 4)], problems: [] }, new Map(), {});
+    assert(goneAfterEnd.tasks.length === 0 && goneAfterEnd.show === false, 'a pane gone after its turn ended is not on the card');
+    const goneTwice = r.recoveryCard({ state: 'ok', records: [...head,
+      rec({ kind: 'state', task_id: 'a', lane_id: 'l1', pane_id: 'p1', to: 'gone' }, 3),
+      rec({ kind: 'state', task_id: 'a', lane_id: 'l1', pane_id: 'p1', to: 'gone' }, 4)], problems: [] }, new Map(), {});
+    assert(goneTwice.tasks.length === 1, 'a repeated gone record keeps the task unfinished');
+    const goneDropped = r.recoveryCard({ state: 'ok', records: [...head,
+      rec({ kind: 'state', task_id: 'a', lane_id: 'l1', pane_id: 'p1', to: 'gone' }, 3), rec({ ...drop }, 4)], problems: [] }, new Map(), {});
+    assert(goneDropped.tasks.length === 0, 'Drop removes a task whose pane was gone mid-work');
+  }
   const { tasks } = r.foldTasks(chain);
   const ta = [...tasks.values()][0];
   assert(ta.pane_id === 'p9' && ta.last_state === 'working' && ta.resumed_from === 'p1', 'a resume moves the task to its new pane, and the old pane no longer speaks for it');
