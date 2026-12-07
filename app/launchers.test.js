@@ -40,6 +40,18 @@ for (const ch of ['%', '&', '|', '^', '<', '>', '(', ')', '"', "'", '`']) {
   assert(r.ok === false && r.reason === 'forbidden-char', `refuses metacharacter ${JSON.stringify(ch)} (forbidden-char)`);
 }
 
+// Keep Windows drive letters, path separators, spaces and ordinary Unicode names usable.
+const launcherRoot = IS_WIN ? 'X:\\Projects\\' : '/projects/';
+for (const ch of ['!', '$', ';', '#', '@', '{', '}', '[', ']', '*', '?', ',', '=',
+  '\u2018', '\u2019', '\u201a', '\u201b', '\u201c', '\u201d', '\u201e']) {
+  const result = normalizeLauncherDir(`${launcherRoot}a${ch}b`);
+  assert(result.ok === false && result.reason === 'forbidden-char',
+    `refuses shell-significant folder character ${JSON.stringify(ch)}`);
+}
+const ordinaryDir = `${launcherRoot}Project caf\u00e9 2.0`;
+assert(normalizeLauncherDir(ordinaryDir).dir === ordinaryDir,
+  'preserves a folder with spaces, dots and ordinary Unicode letters');
+
 // --- normalizeLauncherDir: control chars, quotes-only, whitespace, type, relative, traversal ----
 {
   assert(normalizeLauncherDir('C:\\repox').reason === 'control-char', 'refuses a control character');

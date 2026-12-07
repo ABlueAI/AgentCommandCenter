@@ -6,7 +6,8 @@
   a CLAUDE.md that imports it.
 .DESCRIPTION
   Never overwrites: an existing index, AGENTS.md or CLAUDE.md is left as it is and reported. Refuses a path
-  inside this repository (it is public, and the vault is private by design; docs/PLAN-1.1.md S13).
+  inside this repository (it is public, and the vault is private by design; docs/PLAN-1.1.md S13),
+  a drive root, or a network location.
   Writes no credentials and reads none. The links point at GitHub, so the vault holds no copy of
   the repository's files. The guard refuses paths that pass through junctions or symlinks.
   It does not resolve subst drives.
@@ -104,10 +105,25 @@ function New-MakoVault {
         [Parameter(Mandatory = $true)][string]$RepoRoot
     )
     if ([string]::IsNullOrWhiteSpace($Path)) { throw 'Give the vault folder with -Path.' }
-    if (Test-MakoVaultInsideRepo -VaultPath $Path -RepoRoot $RepoRoot) {
-        throw "Refusing '$Path': it is inside the public repository ($RepoRoot). Pick a folder outside it."
+    # Reject network and device paths before normalization or filesystem access.
+    if ($Path -match '^[\\/]{2}') {
+        throw 'Refusing a network path or device path. Pick a folder on a local drive.'
     }
     $full = Get-MakoVaultFullPath $Path
+    $root = [System.IO.Path]::GetPathRoot($full)
+    if ($root -match '^[\\/]{2}') {
+        throw 'Refusing a network path. Pick a folder on a local drive.'
+    }
+    if ($full -eq $root) {
+        throw 'Refusing a drive root. Pick a folder under the drive root.'
+    }
+    if ([System.IO.Path]::DirectorySeparatorChar -eq '\' -and
+        ([System.IO.DriveInfo]::new($root)).DriveType -eq [System.IO.DriveType]::Network) {
+        throw 'Refusing a mapped network drive. Pick a folder on a local drive.'
+    }
+    if (Test-MakoVaultInsideRepo -VaultPath $full -RepoRoot $RepoRoot) {
+        throw "Refusing '$Path': it is inside the public repository ($RepoRoot). Pick a folder outside it."
+    }
     if (Test-Path -LiteralPath $full -PathType Leaf) { throw "Refusing '$full': it is a file, not a folder." }
     if (-not (Test-Path -LiteralPath $full)) { New-Item -ItemType Directory -Path $full -Force | Out-Null }
 

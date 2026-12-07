@@ -6,7 +6,7 @@ const path = require('path');
 
 const IS_WIN = process.platform === 'win32';
 
-// cmd.exe metacharacters plus shell-significant quoting characters. A launcher directory string
+// Shell metacharacters, wildcard syntax, and straight and typographic quotes. A launcher directory string
 // carrying any of these is REFUSED before any spawn. The production path no longer uses cmd.exe, so
 // these are no longer *executable* there — this is defense in depth and a canary (refuse-don't-
 // downgrade, the same posture the historical '%' refusal used), and it keeps the off-Windows `code`/
@@ -14,7 +14,11 @@ const IS_WIN = process.platform === 'win32';
 // one of these characters (e.g. a repo placed under "...\Program Files (x86)\...") is refused by
 // design; the actionable fix is to rename/relocate it. Blue's repos live under a metacharacter-free
 // projects root, so this does not fire in normal use.
-const FORBIDDEN_DIR_CHARS = ['%', '&', '|', '^', '<', '>', '(', ')', '"', "'", '`'];
+const FORBIDDEN_DIR_CHARS = [
+  '%', '&', '|', '^', '<', '>', '(', ')', '"', "'", '`',
+  '!', '$', ';', '#', '@', '{', '}', '[', ']', '*', '?', ',', '=',
+  '\u2018', '\u2019', '\u201a', '\u201b', '\u201c', '\u201d', '\u201e',
+];
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const MAX_DIR_LEN = 4096; // generous absolute ceiling; a real Windows path is far shorter

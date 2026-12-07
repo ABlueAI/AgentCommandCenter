@@ -104,3 +104,22 @@ Describe 'new-mako-vault' {
         $all -match '(ghp_|github_pat_|sk-[A-Za-z0-9]|AIza)' | Should Be $false
     }
 }
+
+Describe 'new-mako-vault location gate' {
+    BeforeEach {
+        Mock Test-MakoVaultInsideRepo { throw 'fixture reached the repository check' }
+    }
+
+    It 'refuses a drive root before checking the repository or writing anything' {
+        $driveRoot = [System.IO.Path]::GetPathRoot($script:MvRepoRoot)
+        { New-MakoVault -Path $driveRoot -RepoRoot $script:MvRepoRoot } | Should Throw 'drive root'
+        Assert-MockCalled Test-MakoVaultInsideRepo -Times 0 -Exactly -Scope It
+    }
+
+    It 'refuses UNC locations before checking the repository or contacting a share' {
+        foreach ($candidate in @('\\vault.invalid\share\mako', '//vault.invalid/share/mako')) {
+            { New-MakoVault -Path $candidate -RepoRoot $script:MvRepoRoot } | Should Throw 'network path'
+        }
+        Assert-MockCalled Test-MakoVaultInsideRepo -Times 0 -Exactly -Scope It
+    }
+}
