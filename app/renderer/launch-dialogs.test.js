@@ -709,3 +709,59 @@ for (const role of ['builder', 'plain', 'reviewer', 'codebase-scout', 'web-scout
     assert.equal(app.run('videoSubmission'), null, 'no Video Scout submission is held');
   });
 }
+
+// Codex on 270eeef: a pause saved from the last run must hold before any launch control works. boot()
+// builds Pause all and restores the saved pause (connectPauseAll) right after startShell(), with no
+// await in between, so wireUi(), offerResume() and every later await come after it. Removing the move
+// fails this test.
+test('S19: a saved pause is restored before boot wires a launch control or awaits anything', () => {
+  const boot = source.slice(source.indexOf('async function boot('));
+  const shellAt = boot.indexOf('startShell(s);');
+  const createAt = boot.indexOf('pauseAll = window.ccPauseAll');
+  const connectAt = boot.indexOf('connectPauseAll();');
+  assert.ok(shellAt > -1 && createAt > shellAt && connectAt > createAt, 'Pause all is built and connected after the shell starts');
+  const firstAwaitAfterShell = boot.indexOf('await ', shellAt);
+  assert.ok(connectAt < firstAwaitAfterShell, 'and before the first await after startShell()');
+  assert.ok(connectAt < boot.indexOf('wireUi();'), 'before the launch controls are wired');
+  assert.ok(connectAt < boot.indexOf('await offerResume();'), 'and before the Resume offer');
+  assert.equal(source.split('pauseAll = window.ccPauseAll').length, 2, 'Pause all is built in one place only');
+  assert.equal(source.split('connectPauseAll();').length, 2, 'and connected once');
+});
+
+// Codex on 270eeef: in the classic grid, another pane maximized keeps the jump's pane at display:none,
+// so the Needs you chip and F8 give the grid back before focusing it.
+function stripRenderer() {
+  const app = renderer({});
+  app.run(`
+    globalThis.restores = []; globalThis.focused = [];
+    paneMaximizer.maximizedId = null;
+    paneMaximizer.restore = (why) => { restores.push(why); paneMaximizer.maximizedId = null; return true; };
+    for (const id of ['pty1', 'pty2']) terms.set(id, { term: { focus: () => focused.push(id) }, pane: null });
+  `);
+  // focusPaneFromStrip lives inside boot(), which this harness doesn't run: load the real function.
+  const start = source.indexOf('function focusPaneFromStrip(');
+  app.run(source.slice(start, source.indexOf('\nconst needsYouHost', start)));
+  const tab = app.control('.tab[data-tab="terminals"]');
+  tab.onclick = noop;
+  tab.click = noop;
+  return app;
+}
+
+test('S19: the Needs you jump restores a classic grid maximized on another pane', () => {
+  const app = stripRenderer();
+  app.run("paneMaximizer.maximizedId = 'pty1';");
+  assert.equal(app.run("focusPaneFromStrip('pty2')"), true);
+  assert.deepEqual(JSON.parse(app.run('JSON.stringify(restores)')), ['needs-you-jump'], 'the grid comes back');
+  assert.deepEqual(JSON.parse(app.run('JSON.stringify(focused)')), ['pty2'], 'and the pane is focused');
+  assert.equal(app.run('activeTermId'), 'pty2');
+});
+
+test('S19: the Needs you jump keeps a maximize on the same pane, and nothing when none is maximized', () => {
+  const app = stripRenderer();
+  app.run("paneMaximizer.maximizedId = 'pty2';");
+  assert.equal(app.run("focusPaneFromStrip('pty2')"), true);
+  app.run('paneMaximizer.maximizedId = null;');
+  assert.equal(app.run("focusPaneFromStrip('pty1')"), true);
+  assert.deepEqual(JSON.parse(app.run('JSON.stringify(restores)')), [], 'nothing is restored');
+  assert.deepEqual(JSON.parse(app.run('JSON.stringify(focused)')), ['pty2', 'pty1']);
+});

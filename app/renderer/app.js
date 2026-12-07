@@ -1907,6 +1907,22 @@ async function boot() {
   }
   applyTheme((s && s.theme) || 'obsidian');
   startShell(s);
+  // S19: Pause all. Process control (a sensitive area): one Esc to each WORKING pane when Pause all
+  // turns on, through the same cc.ptyWrite every keystroke uses; nothing is killed, and nothing new
+  // starts while paused. The shell's button turns on only once this exists (connectPauseAll).
+  pauseAll = window.ccPauseAll
+    ? window.ccPauseAll.createPauseAll({
+        write: (paneId, data) => cc.ptyWrite(paneId, data),
+        livePanes: () => [...terms.keys()],
+        log: appendLog,
+        notify: (text, ms) => { if (shell) shell.showNotice(text, ms); },
+      })
+    : null;
+  if (!pauseAll) appendLog('[pause-all] pause-all.js is missing; the Pause all button stays off\n');
+  // This runs right after startShell(), before anything in boot() is awaited and before wireUi() or
+  // offerResume(), so a pause saved from the last run holds before any launch control can be used
+  // (Codex, 270eeef).
+  connectPauseAll();
   bindPushToTalk();
   if (s && s.ttsVoice) state.ttsVoice = s.ttsVoice;
   if (s && s.ttsSpeed) state.ttsSpeed = s.ttsSpeed;
@@ -2018,6 +2034,11 @@ function focusPaneFromStrip(paneId) {
       appendLog(`[needs-you] could not bring ${paneId} to the front (activate-failed)\n`);
     }
   }
+  // Classic grid: another pane maximized keeps this one at display:none, so give the grid back first
+  // (as the aquarium's openPaneFromAquarium does).
+  if (!paneIsDocked(paneId) && paneMaximizer.maximizedId && paneMaximizer.maximizedId !== paneId) {
+    paneMaximizer.restore('needs-you-jump');
+  }
   activeTermId = paneId;
   try { t.term.focus(); } catch { return false; }
   return true;
@@ -2036,20 +2057,6 @@ needsYouStrip = (window.ccNeedsYouStrip && needsYouHost)
       onFocus: focusPaneFromStrip,
     })
   : null;
-// S19: Pause all. Process control (a sensitive area): one Esc to each WORKING pane when Pause all
-// turns on, through the same cc.ptyWrite every keystroke uses; nothing is killed, and nothing new
-// starts while paused. The shell's button turns on only once this exists (connectPauseAll).
-pauseAll = window.ccPauseAll
-  ? window.ccPauseAll.createPauseAll({
-      write: (paneId, data) => cc.ptyWrite(paneId, data),
-      livePanes: () => [...terms.keys()],
-      log: appendLog,
-      notify: (text, ms) => { if (shell) shell.showNotice(text, ms); },
-    })
-  : null;
-if (!pauseAll) appendLog('[pause-all] pause-all.js is missing; the Pause all button stays off\n');
-// This part of boot() runs after startShell(), so the shell (if it started) is there to connect to.
-connectPauseAll();
 // S19: the stall watch. Every 30 seconds it reads S11's usage figures (a usage stop is never
 // "stalled") and repaints the pane headers.
 try {
