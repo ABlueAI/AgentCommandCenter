@@ -2,8 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <!-- connect-src names only the hosts the voice models download from: huggingface.co and the
+       CDN hosts its downloads redirect to (*.huggingface.co, *.hf.co), and jsdelivr for the ONNX
+       runtime files (issue #274 moves those local). The renderer has no frames, plugins or forms,
+       so frame-src, object-src, base-uri and form-action are 'none'. app/renderer-csp.test.js
+       checks this policy. -->
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https:; worker-src 'self' blob:; frame-src http://localhost:* http://127.0.0.1:*;" />
+        content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdn.jsdelivr.net; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';" />
   <title>Mako</title>
   <link rel="stylesheet" href="vendor/xterm.css" />
   <link rel="stylesheet" href="styles.css" />
