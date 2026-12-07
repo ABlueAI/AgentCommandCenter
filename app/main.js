@@ -54,6 +54,7 @@ const { applyAuthority, authorityArgs } = require('./authority-level');
 const { channelFor } = require('./main-log-level');
 const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
 const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
+const { openFenceRefusalLog } = require('./fence-refusal-log');
 const { createPtyStartAuthority } = require('./pty-start-authority');
 // PRODUCTION PANE STATUS — docs/OSS-PROCUREMENT-pane-status.md,
 // "BLUE SUBSYSTEM VERDICT: BUILD FRESH". Advisory, pane-ID-bound Claude Code lifecycle status with
@@ -285,6 +286,17 @@ const FENCED_ROLES = new Set(['web-scout', 'operator', 'source-scout', 'page-rea
 const VALID_MODELS = new Set(['sonnet', 'opus', 'haiku', 'fable']);
 const VALID_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
+let webScoutFenceLog;
+function webScoutFenceLogPrefix() {
+  try {
+    webScoutFenceLog ??= openFenceRefusalLog(app.getPath('temp'), (line) => sendMainLog(line, 'error'));
+    return webScoutFenceLog.commandPrefix;
+  } catch {
+    sendMainLog('Web Scout fence: could not start refusal diagnostics [fence-log-setup-failed]', 'error');
+    return '';
+  }
+}
+
 // Resolve a launch spec to the command run inside the PTY. Three cases:
 //   role set    -> `claude --agent <role> [--model x] [--effort y] [--permission-mode m]` (roles are a Claude feature)
 //   cli only    -> bare CLI (claude/codex/gemini); `claude` may carry `--permission-mode m`
@@ -342,7 +354,8 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
       cmd += ' --agents $env:' + ROLE_ARG_ENV;
       if (definition.settingsArg) cmd += ' --settings $env:' + ROLE_SETTINGS_ENV;
     }
-    return cmd + sessionArg;
+    const prefix = launch?.fenced === true && launch.role === 'web-scout' ? webScoutFenceLogPrefix() : '';
+    return prefix + cmd + sessionArg;
   }
   // S10: a bare `claude` pane carries the authority level's permission mode too; S08's session ID goes last.
   if (launch && launch.kind === 'cli' && launch.cli === 'claude') return AGENT_CMD.claude + authorityArgs(launch) + sessionArg;
@@ -1115,6 +1128,7 @@ function killPaneTreesOnShutdown() {
 app.on('before-quit', () => { killPaneTreesOnShutdown(); });
 app.on('before-quit', () => { closeControlledRunOnShutdown(); });
 app.on('will-quit', () => {
+  webScoutFenceLog?.close();
   paneStatusNotifications.dispose();
   if (sessionMemoryLease?.ok) {
     sessionMemoryLease.release();
@@ -1463,6 +1477,10 @@ async function createOutputSandbox(role) {
   let dir;
   try {
     const outputs = outputSandboxRoot(loadSettings().projectsRoot, true);
+    // The hook requires a native drive-absolute root on Windows. A mapped share can resolve to UNC.
+    if (process.platform === 'win32' && !/^[a-z]:\\/i.test(fs.realpathSync.native(outputs))) {
+      return refuseLaunch('Output sandbox', 'sandbox-unsupported-drive');
+    }
     dir = fs.mkdtempSync(path.join(outputs, `${role}-${stamp}-`));
   }
   catch (error) {
