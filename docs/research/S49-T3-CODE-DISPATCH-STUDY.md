@@ -42,8 +42,9 @@
 ## What Mako’s Composer could take
 
 - **Builder’s reading. PATTERN-MINE the adapter and its capability checks.** Keep `start`, `send`, `status`, `receipt`, `resume` and `interrupt` stable for Claude and Codex. Report unsupported operations before submitting text.
-- **Builder’s reading. PATTERN-MINE durable receipts and distinct IDs.** Write the intended action before touching a pane. Keep the lane, send and provider IDs apart so restart reconciliation can distinguish queued, submitted and delivered work without sending it twice.
-- **Builder’s reading. PATTERN-MINE the approval boundary and visible failures.** Bind each request to its pane and live attempt. Keep a waiting or stale pane out of the send path. Show timeouts and ambiguous delivery in the receipt so a person can tell what happened.
+- **Builder’s reading. PATTERN-MINE durable dispatch records and distinct IDs.** T3’s command acknowledgement is an event-log entry (Mako’s V5), not a worker receipt in the [spec’s](../COMPOSER-V1.md) V4a sense. Write the intended action before touching a pane. Keep the lane, send and provider IDs apart so restart reconciliation can distinguish queued, submitted and delivered work without sending it twice.
+- **Builder’s reading. PATTERN-MINE the approval boundary and visible failures.** Bind each request to its pane and live attempt. Keep a waiting or stale pane out of the send path. Show timeouts and ambiguous delivery in the pane and the event log so a person can tell what happened.
+- **Builder’s reading. Don’t copy T3’s two quiet fallbacks.** A failed native resume that opens a fresh provider thread, and a worktree request that falls back to the plain folder, are refused in Mako or shown in the pane and the event log, never taken silently (AGENTS.md, “Failures refuse visibly”). **Not verified.** Whether T3 tells the user when either fallback happens; the hands-on trial below checks it.
 - **Builder’s reading.** Leave T3’s full database, shared provider processes, remote relay, router catalog and provider-specific permission defaults upstream. Mako already owns the Windows panes, worktree rules and authority checks. Its spec gives Blue the approval decision and limits what a restarted lane can do. [Composer v1 spec](../COMPOSER-V1.md)
 
 ## Questions for the hands-on trial
@@ -52,4 +53,4 @@
 
 - **Not verified.** On the Windows VM, which hosts does the pinned release contact with telemetry and updates off, before and after one Claude turn and one Codex turn? Can both use their existing subscriptions?
 - **Not verified.** After restarting mid-turn or with an approval open, what survives, what expires, and does retry send the brief twice? Try allow once, deny and Stop on throwaway work.
-- **Not verified.** Does Stop end child tools as well as the turn? Do a plain folder, an existing worktree and a new worktree keep the expected working directory after a restart or a provider switch?
+- **Not verified.** Does Stop end child tools as well as the turn? Do a plain folder, an existing worktree and a new worktree keep the expected working directory after a restart or a provider switch? When a resume or a worktree falls back, does T3 say so?
