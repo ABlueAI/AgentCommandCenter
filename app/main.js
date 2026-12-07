@@ -40,6 +40,7 @@ const { createLauncherIpc } = require('./launcher-ipc');
 // P12 adds the two launcher handlers as callers so they, too, refuse any non-trusted-window sender.
 const { createTrustedSenderGate } = require('./trusted-ipc-sender');
 const pageReaderMod = require('./page-reader');
+const pageReaderBrowser = require('./page-reader-browser');
 const { createUsageIpc } = require('./usage-ipc');
 const { defaultUsageFilePath } = require('./usage/usage-file');
 // FENCE COMPLETION — main-owned launch authority for `pty-start`. Classification happens ONCE here
@@ -54,6 +55,7 @@ const { applyAuthority, authorityArgs } = require('./authority-level');
 const { channelFor } = require('./main-log-level');
 const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
 const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
+const { openFenceRefusalLog } = require('./fence-refusal-log');
 const { createPtyStartAuthority } = require('./pty-start-authority');
 // PRODUCTION PANE STATUS — docs/OSS-PROCUREMENT-pane-status.md,
 // "BLUE SUBSYSTEM VERDICT: BUILD FRESH". Advisory, pane-ID-bound Claude Code lifecycle status with
@@ -287,6 +289,17 @@ const FENCED_ROLES = new Set(['web-scout', 'operator', 'source-scout', 'page-rea
 const VALID_MODELS = new Set(['sonnet', 'opus', 'haiku', 'fable']);
 const VALID_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
+let webScoutFenceLog;
+function webScoutFenceLogPrefix() {
+  try {
+    webScoutFenceLog ??= openFenceRefusalLog(app.getPath('temp'), (line) => sendMainLog(line, 'error'));
+    return webScoutFenceLog.commandPrefix;
+  } catch {
+    sendMainLog('Web Scout fence: could not start refusal diagnostics [fence-log-setup-failed]', 'error');
+    return '';
+  }
+}
+
 // Resolve a launch spec to the command run inside the PTY. Three cases:
 //   role set    -> `claude --agent <role> [--model x] [--effort y] [--permission-mode m]` (roles are a Claude feature)
 //   cli only    -> bare CLI (claude/codex/gemini); `claude` may carry `--permission-mode m`
@@ -344,7 +357,8 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
       cmd += ' --agents $env:' + ROLE_ARG_ENV;
       if (definition.settingsArg) cmd += ' --settings $env:' + ROLE_SETTINGS_ENV;
     }
-    return cmd + sessionArg;
+    const prefix = launch?.fenced === true && launch.role === 'web-scout' ? webScoutFenceLogPrefix() : '';
+    return prefix + cmd + sessionArg;
   }
   // S10: a bare `claude` pane carries the authority level's permission mode too; S08's session ID goes last.
   if (launch && launch.kind === 'cli' && launch.cli === 'claude') return AGENT_CMD.claude + authorityArgs(launch) + sessionArg;
@@ -453,7 +467,9 @@ function saveSecure(s) {
     fs.renameSync(temp, file);
   } catch (err) {
     try { fs.rmSync(temp, { force: true }); }
-    catch { tlog('[secure] could not remove the temporary secure.json file'); }
+    catch (cleanupError) {
+      tlog(`[secure] could not remove the temporary secure.json file [${secureStoreReason(cleanupError)}]`, 'error');
+    }
     throw err;
   }
 }
@@ -478,8 +494,8 @@ let geminiKey = null; // decrypted GEMINI_API_KEY; null = not configured
 // S06: decrypted ABlueAgent GitHub token (checklist step 14); null = not configured. Same store and
 // rules as the Gemini key: ciphertext on disk, plaintext only in main memory and agent pane envs.
 let agentGitToken = null;
-// Why a stored token was refused at start-up ('invalid-shape' | 'unreadable'), or null. Start-up log
-// lines go out before the window exists, so the status reply carries this to the Logs tab.
+// Why a stored token was refused at start-up ('invalid-shape' | 'unreadable'), or null.
+// The credential notice queue delivers the recovery message to Logs once the window loads.
 let agentGitTokenLoadIssue = null;
 function loadAgentGitToken(s) {
   if (!s.agentGitTokenEnc) return;
@@ -488,11 +504,11 @@ function loadAgentGitToken(s) {
     agentGitToken = isAgentToken(t) ? t : null;
     if (agentGitToken === null) {
       agentGitTokenLoadIssue = 'invalid-shape';
-      noteCredential('[agent-git] stored ABlueAgent token refused: invalid shape');
+      noteCredential('[agent-git] stored ABlueAgent token refused: invalid shape; save it again in Mako');
     }
   } catch {
     agentGitTokenLoadIssue = 'unreadable';
-    noteCredential('[agent-git] stored ABlueAgent token unreadable (different OS user?); agent panes use your own git login');
+    noteCredential('[agent-git] stored ABlueAgent token unreadable; save it again in Mako');
   }
 }
 
@@ -543,6 +559,7 @@ const pendingPaneKills = new Set(); // closed panes whose process-tree cleanup h
 // generic IPC can never manufacture that capability from renderer-controlled data.
 const admissionPtyBoundary = createAdmissionPtyBoundary({
   getPty: (paneId) => ptys.get(paneId),
+  onAdmittedWrite: touchPaneSession,
   isDirectInputBlocked: (paneId) => admissionBudget.isDirectInputBlocked(paneId),
   onDirectRefusal: (paneId) => {
     if (admissionIpc) admissionIpc.refuseDirectWrite(paneId);
@@ -1133,6 +1150,7 @@ app.on('will-quit', () => {
     sessionMemoryLease.release();
     sessionMemoryLease = null;
   }
+  webScoutFenceLog?.close();
 });
 app.on('window-all-closed', () => {
   paneStatusNotifications.dispose();
@@ -1265,8 +1283,12 @@ handleTrustedIpc('save-settings', async (partial) => {
   if (!partial || typeof partial !== 'object' || Array.isArray(partial)) {
     throw new Error(reportIpcRefusal('save-settings', 'invalid-settings-patch'));
   }
-  if (Object.keys(partial).some((key) => !SETTING_KEYS.has(key))) {
-    throw new Error(reportIpcRefusal('save-settings', 'unknown-setting'));
+  const unknownKey = Object.keys(partial).find((key) => !SETTING_KEYS.has(key));
+  if (unknownKey !== undefined) {
+    const name = JSON.stringify(unknownKey.slice(0, 80)).replace(/[^\x20-\x7e]/g,
+      (char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
+    const suffix = unknownKey.length > 80 ? ' (truncated)' : '';
+    throw new Error(reportIpcRefusal('save-settings', `unknown-setting ${name}${suffix}`));
   }
   const file = settingsPath();
   const current = readSettings(file);
@@ -1476,6 +1498,10 @@ async function createOutputSandbox(role) {
   let dir;
   try {
     const outputs = outputSandboxRoot(loadSettings().projectsRoot, true);
+    // The hook requires a native drive-absolute root on Windows. A mapped share can resolve to UNC.
+    if (process.platform === 'win32' && !/^[a-z]:\\/i.test(fs.realpathSync.native(outputs))) {
+      return refuseLaunch('Output sandbox', 'sandbox-unsupported-drive');
+    }
     dir = fs.mkdtempSync(path.join(outputs, `${role}-${stamp}-`));
   }
   catch (error) {
@@ -1559,15 +1585,6 @@ function pageReaderMcpConfigPath() { return path.join(app.getPath('userData'), '
 function pageReaderProfileDir() { return path.join(app.getPath('userData'), 'page-reader', 'browser-profile'); }
 const PAGE_READER_MCP_CLI = path.join(__dirname, 'node_modules', '@playwright', 'mcp', 'cli.js');
 
-// Playwright installs its browsers under %LOCALAPPDATA%\ms-playwright on Windows unless
-// PLAYWRIGHT_BROWSERS_PATH says otherwise. Returns true when a chromium-* folder is there.
-function pageReaderBrowserInstalled() {
-  const custom = process.env.PLAYWRIGHT_BROWSERS_PATH;
-  const root = custom && custom !== '0' ? custom
-    : (process.platform === 'win32' && process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'ms-playwright') : null);
-  if (!root) return true; // not Windows and no override: let Playwright report it in the pane
-  try { return fs.readdirSync(root).some((n) => /^chromium-\d+$/.test(n)); } catch (e) { return false; }
-}
 
 // S15: "Send a page to Reviewer". Checks the URL Blue gave, writes the MCP config, creates a fresh
 // fenced outputs folder and writes the URL into it as page-request.json. The renderer then launches
@@ -1596,9 +1613,9 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
   if (!fs.existsSync(PAGE_READER_MCP_CLI)) {
     return { ok: false, error: 'page-reader-mcp-missing', hint: 'Playwright MCP is not installed: run npm ci in the app folder, then restart Mako.' };
   }
-  if (!pageReaderBrowserInstalled()) {
-    return { ok: false, error: 'page-reader-browser-missing', hint: 'Playwright\'s Chromium is not installed: run npx playwright install chromium in the app folder.' };
-  }
+  // Issue #364: the exact Chromium build the MCP server's Playwright launches, not any chromium-* folder.
+  const browser = pageReaderBrowser.checkPageReaderBrowser({ mcpCliPath: PAGE_READER_MCP_CLI });
+  if (!browser.ok) return { ok: false, error: browser.error, hint: browser.hint };
   try {
     const cfgPath = pageReaderMcpConfigPath();
     fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
@@ -2636,6 +2653,8 @@ ipcMain.on('pty-resize', (e, payload) => {
   catch { refusePty('pty-resize', 'terminal-resize-failed'); }
 });
 function finishPendingPaneKill(pane) {
+  // Windows node-pty removes the native PTY entry before emitting exit. If exit already removed
+  // this pane from the set, kill() cannot close that entry and can still look up the old PID.
   if (!pendingPaneKills.delete(pane)) return;
   try { pane.kill(); }
   catch { refusePty('pty-kill', 'terminal-kill-failed'); }

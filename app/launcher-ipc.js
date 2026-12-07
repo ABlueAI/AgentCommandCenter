@@ -6,7 +6,7 @@
 // processes. main.js injects the real gate, authorizer, resolvers, spawner, and logger — the same
 // late-binding pattern as clipboard-ipc / library-ipc / followup-ipc. Every refusal carries a bounded
 // reason CONSTANT only, never the offending path, so a refusal log line can't become an injection sink.
-const { openVscodeSpec, openTerminalSpec } = require('./launchers');
+const { openVscodeSpec, openTerminalSpec, checkTerminalDir } = require('./launchers');
 
 function createLauncherIpc(deps) {
   const assessSender = deps && deps.assessSender;       // (event) => { ok, reason? }
@@ -41,6 +41,10 @@ function createLauncherIpc(deps) {
     if (!g.ok) return refuse('Open Terminal', g.reason);
     const a = authorize(rawDir);
     if (!a.ok) return refuse('Open Terminal', a.reason);
+    // #281 L7: Open Terminal also refuses shell-significant characters in the authorized folder,
+    // naming the character's code point (from a fixed list, never the path).
+    const t = checkTerminalDir(a.dir);
+    if (!t.ok) return refuse('Open Terminal', t.reason);
     const exe = resolveTerminal();
     if (!exe.ok) return refuse('Open Terminal', exe.reason);
     const s = openTerminalSpec(exe.exe, a.dir);

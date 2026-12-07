@@ -95,6 +95,21 @@ for (const method of ['handleOpenVscode', 'handleOpenTerminal']) {
   assert(logs.length === 1 && /wt-not-found/.test(logs[0]), 'open-terminal refuses visibly with wt-not-found');
 }
 
+// --- #281 L7: an authorized folder with `;` (Windows Terminal's subcommand separator) or another
+// shell-significant character: Open Terminal spawns ZERO children and names the code point; Open in
+// VS Code still opens the same folder (Code.exe takes it as one argv element).
+{
+  const SEMI_DIR = 'D:\\Workspace\\a;b-SECRETNAME';
+  const { ipc, launched, logs } = makeIpc({ authorize: () => ({ ok: true, dir: SEMI_DIR }) });
+  ipc.handleOpenTerminal({}, SEMI_DIR);
+  assert(launched.length === 0, 'open-terminal in a folder with ";" spawns ZERO child processes');
+  assert(logs.length === 1 && logs[0] === 'Open Terminal refused: terminal-forbidden-char U+003B',
+    'open-terminal names the refused character by code point only (no path echo)');
+  ipc.handleOpenVscode({}, SEMI_DIR);
+  assert(launched.length === 1 && launched[0].args[0] === SEMI_DIR,
+    'open-vscode still opens a folder whose name has ";"');
+}
+
 // --- ordering: the sender gate runs BEFORE authorization (a bad sender never triggers authorize) -
 {
   let authorizeCalled = false;

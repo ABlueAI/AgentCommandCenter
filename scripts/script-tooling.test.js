@@ -43,21 +43,31 @@ function runScript(relativePath, { stdin, argv = [], env = {}, modules }) {
 }
 
 const fetchRequest = { tool_name: 'WebFetch', tool_input: { url: 'https://example.com/' } };
-const fenceModules = { fs, path };
+// The hook writes its refusal with fs.writeSync(2, ...), so fd 2 goes to the captured stderr.
+let hookStderr = '';
+const hookFs = {
+  ...fs,
+  writeSync(fd, value, ...rest) {
+    if (fd !== 2) return fs.writeSync(fd, value, ...rest);
+    hookStderr += String(value);
+    return Buffer.byteLength(String(value));
+  },
+};
+const fenceModules = { fs: hookFs, path, crypto: require('node:crypto') };
 const admitted = runScript('hooks/fence-write.js', {
   stdin: fetchRequest,
   env: { BLUE_HELM_CONTROLLED_WEBFETCH_MODE: 'https://example.com' },
   modules: fenceModules,
 });
 assert.equal(admitted.status, 0);
-assert.equal(admitted.stderr, '');
+assert.equal(admitted.stderr + hookStderr, '');
 
 const refused = runScript('hooks/fence-write.js', {
   stdin: fetchRequest,
   modules: fenceModules,
 });
 assert.equal(refused.status, 2);
-assert.match(refused.stderr, /\[fence-webfetch-denied\]/);
+assert.match(refused.stderr + hookStderr, /\[fence-webfetch-denied\]/);
 console.log('fence-write behavior passed');
 
 const root = path.join('fixture', 'chain-perf-root');
