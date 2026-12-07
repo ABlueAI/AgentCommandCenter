@@ -54,6 +54,7 @@ class Element {
     ]);
   }
   querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+  focus() { this.ownerDocument.activeElement = this; }
 }
 
 class Terminal {
@@ -86,6 +87,7 @@ function setup(overrides = {}, windowExtras = {}) {
   const spoken = [];
   const pty = {};
   const document = {
+    activeElement: null,
     querySelector(selector) {
       if (selector === '#termEmpty') return null;
       if (!elements.has(selector)) elements.set(selector, new Element(document));
@@ -296,6 +298,52 @@ test('S73 a pane-status push moves its agent under "Needs you"', async () => {
   env.flushFrames();
   assert.match(list.children[0].children[0].textContent, /Needs you1/, 'after the push, the first heading is "Needs you"');
   assert.match(list.children[0].children[1].textContent, /agent\/two/, 'with that agent under it');
+});
+
+test('S73 a repeated pane-status view rebuilds nothing, and a real change keeps keyboard focus', async () => {
+  const views = [];
+  const paneStatus = {
+    ccPaneStatus: { onView: (fn) => views.push(fn), onSetupState: noop },
+    ccPaneStatusBadge: {
+      createPaneStatusBadge: () => ({ update: () => null }),
+      createSetupControl: () => ({ render: noop, refresh: async () => ({}) }),
+    },
+  };
+  const trees = [{ path: 'R', branch: 'main' }, { path: 'W/one', branch: 'agent/one', head: 'a'.repeat(40) },
+    { path: 'W/sweep', branch: 'claude/sweeper-status-2026-12-01', head: 'b'.repeat(40) }];
+  const env = setup({ listWorktrees: async () => trees, agentPrs: async () => ({ ok: true, prs: [] }) }, paneStatus);
+  await env.start();
+  await env.evaluate("onRepoChange('R')");
+  await env.evaluate("openInAppTerminal({ worktree: 'W/one', cli: 'claude' })");
+  env.flushFrames();
+  views[0]({ paneId: 'pty1', state: 'working' });
+  env.flushFrames();
+  const list = env.document.querySelector('#agentList');
+  const grid = env.document.querySelector('#agentGrid');
+  // Codex's finding on #402: the heartbeat republishes unchanged views every few seconds.
+  const listWrites = list.writes;
+  const gridWrites = grid.writes;
+  views[0]({ paneId: 'pty1', state: 'working' });
+  views[0]({ paneId: 'pty1', state: 'working' });
+  assert.equal(env.frames.length, 0, 'an unchanged state schedules no render');
+  env.flushFrames();
+  assert.equal(list.writes, listWrites, 'and the list is not rebuilt');
+  assert.equal(grid.writes, gridWrites, 'nor the cards');
+  // A real change rebuilds both, and focus moves to the same control in the new ones.
+  const card = () => grid.querySelectorAll('.card').find((c) => c.querySelectorAll('[data-act]').some((b) => b.getAttribute('data-act') === 'code'));
+  const before = card().querySelectorAll('[data-act]').find((b) => b.getAttribute('data-act') === 'code');
+  before.focus();
+  views[0]({ paneId: 'pty1', state: 'attention' });
+  env.flushFrames();
+  const after = card().querySelectorAll('[data-act]').find((b) => b.getAttribute('data-act') === 'code');
+  assert.ok(grid.writes > gridWrites && after !== before, 'a changed state rebuilds the cards');
+  assert.equal(env.document.activeElement, after, 'focus is on the same card\'s same button after the rebuild');
+  const head = () => list.querySelectorAll('.agent-group-head').find((h) => h.getAttribute('data-group') === 'automatic');
+  const oldHead = head();
+  oldHead.focus();
+  views[0]({ paneId: 'pty1', state: 'working' });
+  env.flushFrames();
+  assert.ok(head() !== oldHead && env.document.activeElement === head(), 'focus on a group header moves to the same header after the rebuild');
 });
 
 test('S73 an open group\'s worktrees get full cards with working actions after the live cards; a closed group gets none', async () => {

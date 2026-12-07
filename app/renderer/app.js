@@ -1961,8 +1961,13 @@ if (paneStatusBadge) {
   window.ccPaneStatus.onView((view) => {
     aquariumNoteStatus(view);
     if (view && typeof view.paneId === 'string' && view.paneId) {
-      agentPaneStatus.set(view.paneId, typeof view.state === 'string' ? view.state : '');
-      scheduleAgentRender();
+      // The heartbeat republishes every pane's view every few seconds: rebuild the agent list only
+      // when a pane's state really changed (a rebuild replaces its controls).
+      const nextState = typeof view.state === 'string' ? view.state : '';
+      if (agentPaneStatus.get(view.paneId) !== nextState) {
+        agentPaneStatus.set(view.paneId, nextState);
+        scheduleAgentRender();
+      }
     }
     const shown = paneStatusBadge.update(view);
     if (shown && view && view.paneId) {
@@ -2284,7 +2289,44 @@ let agentRenderPending = false;
 function scheduleAgentRender() {
   if (agentRenderPending) return;
   agentRenderPending = true;
-  requestAnimationFrame(() => { agentRenderPending = false; renderAgentList(); renderAgentGrid(); });
+  requestAnimationFrame(() => {
+    agentRenderPending = false;
+    // A status change rebuilds the list and the cards; keyboard focus on a group header or a card's
+    // button moves to the same control in the new ones.
+    const focused = agentFocusKey();
+    renderAgentList();
+    renderAgentGrid();
+    restoreAgentFocus(focused);
+  });
+}
+
+// Which agent-list control has keyboard focus, as a key that survives a rebuild: a group header by
+// its group id, or a card's button by the card's folder and the button's action. Null otherwise.
+function agentFocusKey() {
+  const active = document.activeElement;
+  if (!active) return null;
+  const list = $('#agentList');
+  if (list && Array.from(list.querySelectorAll('.agent-group-head')).some((head) => head === active)) {
+    return { group: active.getAttribute('data-group') };
+  }
+  for (const [folder, card] of agentCards) {
+    if (Array.from(card.querySelectorAll('[data-act]')).some((button) => button === active)) {
+      return { folder, act: active.getAttribute('data-act') };
+    }
+  }
+  return null;
+}
+
+function restoreAgentFocus(key) {
+  if (!key) return;
+  let target = null;
+  if (key.group) {
+    target = Array.from($('#agentList').querySelectorAll('.agent-group-head')).find((head) => head.getAttribute('data-group') === key.group) || null;
+  } else {
+    const card = agentCards.get(key.folder);
+    if (card) target = Array.from(card.querySelectorAll('[data-act]')).find((button) => button.getAttribute('data-act') === key.act) || null;
+  }
+  if (target && typeof target.focus === 'function') target.focus();
 }
 
 // The live panes on each worktree, for agent-list.js: folder, CLI, status word, and whether its
