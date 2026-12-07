@@ -8,6 +8,8 @@
 import { bootstrapModel } from './tts-bootstrap.js';
 
 export const WHISPER_MODEL_ID = 'onnx-community/whisper-large-v3-turbo';
+// Supply the verified Hugging Face commit here. Null retains the current Hub default.
+export const WHISPER_MODEL_REVISION = null;
 
 // Truthful approximate FIRST-USE download sizes for whisper-large-v3-turbo at these dtypes.
 // Shown in the UI before/while downloading; Chromium caches afterwards.
@@ -130,8 +132,13 @@ export function createProgressReporter(report, { intervalMs = 250, now = Date.no
 // BOTH attempts, and no success claim until the pipeline promise actually resolves
 // (bootstrapModel additionally treats a falsy resolution as failure and, when every
 // device fails, throws one error naming each device with its bounded reason).
-export function createWhisperLoader(pipelineFn, { modelId = WHISPER_MODEL_ID, intervalMs, now } = {}) {
-  return function loadWhisper({ onStatus, onSelected } = {}) {
+export function createWhisperLoader(pipelineFn, {
+  modelId = WHISPER_MODEL_ID, revision = WHISPER_MODEL_REVISION, intervalMs, now,
+} = {}) {
+  return async function loadWhisper({ onStatus, onSelected } = {}) {
+    if (revision !== null && (typeof revision !== 'string' || !/^[0-9a-f]{40}$/.test(revision))) {
+      throw new Error('Whisper model revision must be an exact Hugging Face commit hash');
+    }
     const report = (text) => { if (onStatus) onStatus('loading', text); };
     const progress = createProgressReporter(report, { intervalMs, now });
     return bootstrapModel(
@@ -139,6 +146,7 @@ export function createWhisperLoader(pipelineFn, { modelId = WHISPER_MODEL_ID, in
         report(`initializing ${device} — first use downloads ${WHISPER_DOWNLOADS[device]}…`);
         return pipelineFn('automatic-speech-recognition', modelId, {
           ...getWhisperLoadOptions(device),
+          ...(revision === null ? {} : { revision }),
           progress_callback: progress,
         });
       },

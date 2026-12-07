@@ -12,7 +12,7 @@
 import { KokoroTTS, env as kokoroEnv } from './vendor/kokoro.web.js';
 import { configureTtsRuntime } from './speech-runtime-paths.js';
 import { bootstrapModel } from './tts-bootstrap.js';
-import { getKokoroLoadOptions } from './tts-device-config.js';
+import { getKokoroLoadOptions, getKokoroModelLoadOptions } from './tts-device-config.js';
 import { validateKokoroAudio } from './tts-audio-contract.js';
 import { encodeWavBytes } from './wav-encode.js';
 import { createPlaybackQueue } from './tts-playback-queue.js';
@@ -93,7 +93,7 @@ async function ensureModel() {
     tts = await bootstrapModel(
       (device) => {
         configureTtsRuntime(kokoroEnv);
-        return KokoroTTS.from_pretrained(MODEL_ID, getKokoroLoadOptions(device));
+        return KokoroTTS.from_pretrained(MODEL_ID, getKokoroModelLoadOptions(device));
       },
       { onStatus: setStatus, onSelected: (device) => { activeDevice = device; } },
     );
