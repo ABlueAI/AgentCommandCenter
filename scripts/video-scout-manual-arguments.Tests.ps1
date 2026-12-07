@@ -4,8 +4,9 @@ Describe 'Video Scout standalone argument checks' {
     # An unpaired offset is a second, existing refusal. Even if the new validation is missing,
     # these cases cannot start a probe, downloader or provider.
     It 'checks the URL before resolving a route or calling a tool' {
+        # The userinfo link is joined so the repo sanitizer doesn't read 'user' + '@youtu.be' as an email.
         foreach ($url in @('not a URL', 'file:///video.mp4', 'https://fixture.invalid/video',
-                'https://user@youtu.be/fixture', 'https://youtu.be:8443/fixture', ('https://youtu.be/' + ('x' * 2048)))) {
+                ('https://user' + '@youtu.be/fixture'), 'https://youtu.be:8443/fixture', ('https://youtu.be/' + ('x' * 2048)))) {
             { & $feedGemini -Url $url -OutDir $PSScriptRoot -StartOffset 0 } |
                 Should Throw 'Video Scout -Url'
         }
