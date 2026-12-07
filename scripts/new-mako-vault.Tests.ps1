@@ -84,6 +84,28 @@ Describe 'new-mako-vault' {
         }
     }
 
+    It 'refuses a symbolic link ancestor before it creates the vault' {
+        $root = New-MvTempRoot
+        $link = Join-Path $root 'alias'
+        try {
+            $repo = Join-Path $root 'repo'
+            New-Item -ItemType Directory -Path $repo -ErrorAction Stop | Out-Null
+            New-Item -ItemType SymbolicLink -Path $link -Target $repo -ErrorAction Stop | Out-Null
+            { New-MakoVault -Path (Join-Path $link 'vault') -RepoRoot $repo } | Should Throw 'reparse point'
+            Test-Path -LiteralPath (Join-Path $repo 'vault') | Should Be $false
+        }
+        finally {
+            if (Test-Path -LiteralPath $link) {
+                if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) {
+                    [System.IO.Directory]::Delete($link)
+                } else {
+                    Remove-Item -LiteralPath $link -ErrorAction Stop
+                }
+            }
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Stop
+        }
+    }
+
     It 'allows a sibling folder whose name starts with the repository name' {
         $sibling = $script:MvRepoRoot + '-vault'
         Test-MakoVaultInsideRepo -VaultPath $sibling -RepoRoot $script:MvRepoRoot | Should Be $false
