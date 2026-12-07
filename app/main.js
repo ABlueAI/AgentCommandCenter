@@ -1129,11 +1129,11 @@ app.on('before-quit', () => { killPaneTreesOnShutdown(); });
 app.on('before-quit', () => { closeControlledRunOnShutdown(); });
 app.on('will-quit', () => {
   paneStatusNotifications.dispose();
-  webScoutFenceLog?.close();
   if (sessionMemoryLease?.ok) {
     sessionMemoryLease.release();
     sessionMemoryLease = null;
   }
+  webScoutFenceLog?.close();
 });
 app.on('window-all-closed', () => {
   paneStatusNotifications.dispose();
