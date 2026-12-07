@@ -1,0 +1,3 @@
+#!/bin/sh
+# S74: the non-Windows twin of claude.cmd, for running the cut-check scenarios off Windows.
+exec node "$(dirname "$0")/claude-stub.js" "$@"
