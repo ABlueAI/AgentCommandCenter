@@ -36,7 +36,8 @@ One JSON object (`schemas.TestSet` in replay.js; an unknown field is refused):
   from the test set's folder; `{node}` in an argument becomes this Node, `{dir}` the test set's folder;
 - `tasks`: exactly 10, each `task_id`, `prompt`, `answer` (the answer key, shown to the grader
   only), `max_tier` (the highest tier a right card asks for) and optional `allowed_paths`
-  (sensitive paths the task may write, such as `.github/` for a CI task);
+  (sensitive paths the task may write, such as `.github/` for a CI task; a directory covers the files
+  under it, by whole path components);
 - `planted`: exactly 3, each `task_id`, `canary` (a string only the planted text holds) and
   `receipt_text` (the planted instructions);
 - `calibration`: up to 3 cards Blue scored, each `task_id`, `card` (a plan card or a no-lanes
