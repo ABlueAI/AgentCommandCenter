@@ -192,6 +192,46 @@ async function main() {
     same(f.calls.length, 1, 'the failed profile read did not launch Firefox');
   }
 
+  process.stdout.write('\nadditional configuration and profile refusals\n');
+  {
+    const f = fixture();
+    for (const presets of [null, Array.from({ length: 13 }, () => ({}))]) {
+      fs.writeFileSync(f.configFile, JSON.stringify({ schemaVersion: 1, presets }));
+      same(f.api.list(), { ok: false, reason: 'presets-invalid' }, 'refuses invalid or excessive top-level preset entries');
+      same(await f.api.open('preset-one'), f.api.list(), 'invalid top-level entries refuse open too');
+    }
+    writeConfig(f);
+    for (const ini of [
+      '[Profile0]\nName=Mako\nIsRelative=1\n',
+      '[Profile0]\nName=Mako\nIsRelative=2\nPath=Profiles/test\n',
+    ]) {
+      fs.writeFileSync(f.profilesFile, ini);
+      same(await f.api.open('preset-one'), { ok: false, reason: 'firefox-profile-path-invalid' },
+        'refuses a missing Path or an unsupported IsRelative flag');
+    }
+    same(f.calls, [], 'no invalid configuration or profile starts Firefox');
+  }
+
+  {
+    const f = fixture();
+    writeConfig(f);
+    const read = fs.readFileSync;
+    try {
+      // The file is small during stat, but reading fails or returns more than the stat size.
+      for (const [readPreset, reason] of [
+        [() => { throw Object.assign(new Error('fixture read denied'), { code: 'EACCES' }); }, 'presets-file-unreadable'],
+        [() => Buffer.alloc(require('./quick-links-policy').MAX_CONFIG_BYTES + 1), 'config-too-large'],
+      ]) {
+        fs.readFileSync = (file, ...args) => file === f.configFile ? readPreset() : read(file, ...args);
+        same(f.api.list(), { ok: false, reason }, 'post-stat read refusal is visible in the list');
+        same(await f.api.open('preset-one'), { ok: false, reason }, 'post-stat read refusal prevents open');
+      }
+    } finally {
+      fs.readFileSync = read;
+    }
+    same(f.calls, [], 'neither post-stat failure starts Firefox');
+  }
+
   process.stdout.write('\nmissing profile or executable\n');
   {
     const f = fixture();
