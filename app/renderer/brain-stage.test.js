@@ -101,7 +101,6 @@ process.stdout.write('\ntasks: states, stall watch, usage stop\n');
   const stalled = B.buildTask(pane('pty8', 'working', { lastOutputAt: NOW - 20 * MIN }), NOW);
   eq([stalled.state, stalled.stalled, stalled.word], ['needs', true, 'Stalled'], '20 minutes of silence: stalled, red');
   eq(B.buildTask(pane('pty9', 'working', { lastOutputAt: NOW - 19 * MIN }), NOW).stalled, false, '19 minutes: not stalled');
-  eq(B.buildTask(pane('pty10', 'working', { failedTries: 5 }), NOW).stalled, true, '5 failed tries: stalled');
   // Pane status ages a silent working pane into a stale unknown after about 2 minutes: the watch still runs.
   const agedOut = B.buildTask(pane('pty11', 'unknown', { staleFrom: 'working', lastOutputAt: NOW - 20 * MIN }), NOW);
   eq([agedOut.state, agedOut.stalled, agedOut.word], ['needs', true, 'Stalled'], 'working aged into a stale unknown, 20 minutes silent: stalled');

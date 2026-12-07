@@ -4,7 +4,7 @@
 //
 // What this module owns:
 //   * the task model: one task per live pane, its state from pane status (S06/S07's hook view),
-//     the stall watch (20 minutes of silence or 5 failed tries; a usage stop is never "stalled"),
+//     the stall watch (20 minutes of silence; a usage stop is never "stalled"),
 //     and the urgency order (needs you on top, oldest first; then held, working, queued, ended);
 //   * the stage layout: up to 8 nodes, then groups by repo (default), by kind, or none; a click on
 //     a group fans its tasks out;
@@ -40,7 +40,6 @@
   });
   const MAX_NODES = 8;
   const STALL_SILENCE_MS = 20 * 60 * 1000;
-  const STALL_FAILED_TRIES = 5;
   const GROUP_MODES = Object.freeze(['repo', 'kind', 'none']);
   const MAX_PROMPT_LINES = 40;
   const MAX_OPTIONS = 6; // the In-focus card shows 6 answers; a longer menu is answered in the pane
@@ -218,7 +217,7 @@
   /**
    * Build one task from what the app knows about a pane.
    * input: { id, title, repo, branch, role, model, authority, holder, status, statusSince,
-   *          lastOutputAt, failedTries, usageResetAt, held, lines, staleFrom }
+   *          lastOutputAt, usageResetAt, held, lines, staleFrom }
    * staleFrom: 'working' when the pane's status aged from working into a stale unknown.
    * Returns null for an exited pane (it leaves the stage) or input without an id.
    */
@@ -254,7 +253,7 @@
     const lines = Array.isArray(p.lines) ? p.lines : [];
     for (let i = lines.length - 1; i >= 0; i--) { const l = str(lines[i], 200).trim(); if (l) { task.latest = l; break; } }
     if (task.state === 'needs' && p.status === 'attention') task.prompt = readPrompt(lines, { truncated: p.linesTruncated === true });
-    // Stall watch (V7): a usage stop is never stalled; otherwise 20 minutes of silence or 5 failed tries.
+    // Stall watch (V7): a usage stop is never stalled; otherwise 20 minutes of silence.
     const reset = num(p.usageResetAt);
     if (reset !== null && reset > t) {
       task.word = `Waiting for reset at ${clock(reset)}`;
@@ -263,8 +262,7 @@
       // stale) after about 2 minutes; the app passes staleFrom 'working' so the watch still runs.
       const last = num(p.lastOutputAt);
       const silent = last !== null && t - last >= STALL_SILENCE_MS;
-      const tries = num(p.failedTries) !== null && p.failedTries >= STALL_FAILED_TRIES;
-      if (silent || tries) { task.state = 'needs'; task.stalled = true; task.word = 'Stalled'; }
+      if (silent) { task.state = 'needs'; task.stalled = true; task.word = 'Stalled'; }
     }
     return task;
   }
@@ -811,7 +809,7 @@
   }
 
   return {
-    STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
+    STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, GROUP_MODES, FROM_PANE_STATUS,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, keysForAction, buildTask, orderTasks, mostUrgent, stageItems, layoutItems,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord,
   };
