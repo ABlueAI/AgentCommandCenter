@@ -39,6 +39,16 @@ export function getWhisperTranscriptionOptions() {
   };
 }
 
+// Video Scout's options: any language, and for audio longer than one window, segment timestamps,
+// which Whisper predicts as tokens with any export. Word timestamps ('word') would need the
+// decoder's cross-attention outputs, which only the separate _timestamped exports provide.
+export function getVideoWhisperOptions(sampleCount) {
+  const options = getWhisperTranscriptionOptions();
+  delete options.language; // The source video can be in a different language.
+  if (sampleCount > VIDEO_WINDOW_SAMPLES) options.return_timestamps = true;
+  return options;
+}
+
 // S54 Video Scout: FFmpeg's 16-bit little-endian mono PCM -> the Float32 samples Whisper takes.
 // Refuses an empty or odd-length buffer rather than guessing at the last byte.
 export function pcm16leToFloat32(bytes) {
@@ -50,7 +60,9 @@ export function pcm16leToFloat32(bytes) {
 }
 
 // Give Whisper context on both sides of each boundary while keeping each inference at most two
-// minutes long. Assign each word to the window whose unshared interval contains its midpoint.
+// minutes long. Assign each timed piece (a segment) to the window whose unshared interval contains
+// its midpoint. A refusal says why ({ text: null, reason }), so Blue isn't told "no text" when
+// Whisper's timings were the problem.
 const WHISPER_SAMPLE_RATE = 16000;
 export const VIDEO_WINDOW_SAMPLES = WHISPER_SAMPLE_RATE * 120;
 const VIDEO_CONTEXT_SAMPLES = WHISPER_SAMPLE_RATE * 5;
@@ -65,23 +77,28 @@ export async function transcribeInWindows(pcm, runWindow, isCancelled,
     const result = await runWindow(pcm.subarray(start, end));
     if (isCancelled()) return { cancelled: true };
     if (start === 0 && end === pcm.length) {
-      return { text: typeof result?.text === 'string' ? result.text.trim() : null };
+      return typeof result?.text === 'string' ? { text: result.text.trim() } : { text: null, reason: 'Whisper returned no text' };
     }
-    if (typeof result?.text !== 'string' || !Array.isArray(result.chunks) ||
-        (result.text.trim() && !result.chunks.length)) return { text: null };
+    const where = `window ${Math.floor(start / step) + 1} (from ${Math.round(start / WHISPER_SAMPLE_RATE)} s)`;
+    if (typeof result?.text !== 'string') return { text: null, reason: `Whisper returned no text for ${where}` };
+    if (!Array.isArray(result.chunks) || (result.text.trim() && !result.chunks.length)) {
+      return { text: null, reason: `Whisper gave no timestamps for ${where}` };
+    }
 
     const firstSample = start === 0 ? start : start + contextSamples;
     const lastSample = end === pcm.length ? end : end - contextSamples;
-    for (const word of result.chunks) {
-      const [from, to] = Array.isArray(word?.timestamp) ? word.timestamp : [];
-      if (typeof word?.text !== 'string' || !Number.isFinite(from) || !Number.isFinite(to) ||
-          from < 0 || to < from) return { text: null };
+    for (const piece of result.chunks) {
+      const [from, rawTo] = Array.isArray(piece?.timestamp) ? piece.timestamp : [];
+      // Whisper may leave the last segment's end open (null) when speech runs to the window's end.
+      const to = rawTo === null ? (end - start) / WHISPER_SAMPLE_RATE : rawTo;
+      if (typeof piece?.text !== 'string' || !Number.isFinite(from) || !Number.isFinite(to) ||
+          from < 0 || to < from) return { text: null, reason: `Whisper gave an invalid timestamp for ${where}` };
       const midpoint = start + Math.round((from + to) * WHISPER_SAMPLE_RATE / 2);
-      if (midpoint >= firstSample && midpoint < lastSample) words.push(word.text);
+      if (midpoint >= firstSample && midpoint < lastSample && piece.text.trim()) words.push(piece.text.trim());
     }
     if (end === pcm.length) break;
   }
-  return { text: words.join('').trim() };
+  return { text: words.join(' ') };
 }
 
 // Only the pane that owns a running Video Scout transcription may cancel it: closing any other

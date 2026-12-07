@@ -92,6 +92,13 @@ for (const [name, input, clean] of modelOutput) {
   });
 }
 
+check('refuses a Claude report that is empty once cleaned, and releases the job', async () => {
+  let calls = 0;
+  const { scout, event, request } = newScout(async () => (calls++ === 0 ? '\x1b[0m\u202e\r' : 'Second report'));
+  assert.deepEqual(await scout.run(event, request), { ok: false, error: 'Claude Code did not return readable analysis text.' });
+  assert.deepEqual(await scout.run(event, request), { ok: true, report: 'Second report' });
+});
+
 async function sdk(extraArgs, text, source = url) {
   const lines = [];
   const errors = [];

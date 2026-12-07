@@ -10,6 +10,7 @@ import {
   WHISPER_MODEL_ID, WHISPER_DOWNLOADS, getWhisperLoadOptions, describeWhisperDtype,
   getWhisperTranscriptionOptions, boundedFileName, createProgressReporter, createWhisperLoader,
   pcm16leToFloat32, describeTranscriptionError, transcribeInWindows, VIDEO_WINDOW_SAMPLES, ownsVideoTranscription,
+  getVideoWhisperOptions,
 } from './stt-bootstrap.js';
 
 let passed = 0;
@@ -276,7 +277,27 @@ section('S54 Video Scout: windowed transcription stops between windows when canc
   assert(overlap.text === 'Before boundary next', 'retains the word crossing the boundary just once');
   const missingTimings = await transcribeInWindows(samples, async () => ({ text: 'speech', chunks: [] }),
     () => false, 16000 * 5, 16000);
-  assert(missingTimings.text === null, 'refuses a long-video transcript when speech has no word timings');
+  assert(missingTimings.text === null && /no timestamps for window 1 \(from 0 s\)/.test(missingTimings.reason),
+    `refuses a long-video transcript when speech has no timings, naming the window (${missingTimings.reason})`);
+  // Segment timestamps: Whisper may leave the last segment's end open; it runs to the window's end.
+  const openEnd = await transcribeInWindows(samples, async (window) => {
+    if (window[0] === 0) return { text: 'first', chunks: [word(' first', [0.5, null])] }; // midpoint 2.75 s, window 1 owns 0-4 s
+    if (window[0] === 16000 * 3) return { text: 'later', chunks: [word(' later', [1.5, null])] }; // midpoint 6.25 s, window 2 owns 4-7 s
+    return { text: '', chunks: [] };
+  }, () => false, 16000 * 5, 16000);
+  assert(openEnd.text === 'first later', `an open final timestamp counts to the window's end (${JSON.stringify(openEnd)})`);
+  const backwards = await transcribeInWindows(samples, async () => ({ text: 'x', chunks: [word(' x', [3, 1])] }), () => false, 16000 * 5, 16000);
+  assert(backwards.text === null && /invalid timestamp for window 1/.test(backwards.reason), `a segment ending before it starts is refused with its reason (${backwards.reason})`);
+  const notNumber = await transcribeInWindows(samples, async () => ({ text: 'x', chunks: [word(' x', [undefined, 1])] }), () => false, 16000 * 5, 16000);
+  assert(notNumber.text === null && /invalid timestamp/.test(notNumber.reason), 'a segment with no start is refused');
+  let threw = null;
+  try { await transcribeInWindows(samples, async () => ({ text: '' }), () => false, 16000 * 2, 16000); } catch (e) { threw = e; }
+  assert(threw instanceof RangeError, 'context that does not fit inside the window is refused');
+  const shortOptions = getVideoWhisperOptions(VIDEO_WINDOW_SAMPLES);
+  const longOptions = getVideoWhisperOptions(VIDEO_WINDOW_SAMPLES + 1);
+  assert(shortOptions.return_timestamps === false && !('language' in shortOptions), 'a video that fits one window keeps plain text, any language');
+  assert(longOptions.return_timestamps === true && !('language' in longOptions),
+    'a longer video asks for segment timestamps, never word timestamps (those need a _timestamped export)');
   let cancelled = false;
   const calls = [];
   const stopped = await transcribeInWindows(pcm, async () => { calls.push(1); cancelled = true; return { text: 'x' }; }, () => cancelled, 4, 0);
@@ -286,7 +307,7 @@ section('S54 Video Scout: windowed transcription stops between windows when canc
   const silent = await transcribeInWindows(pcm, async () => ({ text: '  ' }), () => false);
   assert(silent.text === '', 'windows with no speech give an empty transcript, not a refusal');
   const broken = await transcribeInWindows(pcm, async () => undefined, () => false);
-  assert(broken.text === null, 'a window with no text makes the whole transcript invalid');
+  assert(broken.text === null && /no text/.test(broken.reason), 'a window with no text makes the whole transcript invalid');
   assert(ownsVideoTranscription(true, 'pty3', 'pty3') === true, 'the pane that owns the transcription can cancel it');
   assert(ownsVideoTranscription(true, 'pty3', 'pty4') === false, 'closing another Video Scout pane does not cancel it');
   assert(ownsVideoTranscription(false, 'pty3', 'pty3') === false, 'nothing to cancel when no transcription runs');

@@ -86,12 +86,14 @@ foreach ($value in @{ Url = $Url; OutDir = $OutDir; Model = $Model; Lang = $Lang
         throw "Video Scout -$($value.Key) must not start with a dash. Launch refused."
     }
 }
-# Standalone callers cross the same video-link boundary as the Mako launch dialog.
+# Standalone callers cross the same video-link boundary as the Mako launch dialog. Keep this list
+# equal to app/main.js VIDEO_HOSTS (app/renderer/video-url-check.test.js checks it). \A and \z, not
+# ^ and $: .NET's $ also matches before a trailing newline.
 $videoHosts = @('youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be',
     'vimeo.com', 'www.vimeo.com', 'player.vimeo.com',
     'x.com', 'www.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com')
 $parsedUrl = $null
-if ($Url.Length -gt 2048 -or $Url -cnotmatch '^https?://[^\s"\\$\x00-\x1f\x60\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+$' -or
+if ($Url.Length -gt 2048 -or $Url -cnotmatch '\Ahttps?://[^\s"\\$\x00-\x1f\x60\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+\z' -or
     -not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$parsedUrl) -or
     $parsedUrl.AbsoluteUri.Length -gt 2048 -or $parsedUrl.UserInfo -or -not $parsedUrl.IsDefaultPort -or $parsedUrl.IdnHost -notin $videoHosts) {
     throw 'Video Scout -Url must be a public YouTube, Vimeo or X link without credentials or a custom port.'
@@ -749,7 +751,8 @@ try {
         }
 
     $diagnostic = ConvertTo-VideoScoutPaneText $stderrTail
-    if (-not [string]::IsNullOrWhiteSpace($diagnostic)) { Write-Host $diagnostic }
+    # Labelled, so it can't be read as report text; it arrives once the CLI has exited.
+    if (-not [string]::IsNullOrWhiteSpace($diagnostic)) { Write-Host "Gemini CLI stderr: $diagnostic" }
 
     # The pane sees the sanitized diagnostic and exit code. This route has no machine-readable usage.
     if ($feedExit -ne 0) {

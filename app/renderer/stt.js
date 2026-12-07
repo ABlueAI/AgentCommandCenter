@@ -27,7 +27,7 @@ import {
   ownsVideoTranscription,
   pcm16leToFloat32,
   transcribeInWindows,
-  VIDEO_WINDOW_SAMPLES,
+  getVideoWhisperOptions,
   getWhisperTranscriptionOptions,
   WHISPER_DOWNLOADS,
   WHISPER_MODEL_ID,
@@ -199,12 +199,10 @@ async function transcribeVideoPcm(bytes, onProgress, owner = null) {
   try {
     const model = await ensureModel((_state, detail) => onProgress(detail));
     onProgress(`Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)}`);
-    const options = getWhisperTranscriptionOptions();
-    delete options.language; // The source video can be in a different language.
-    if (pcm.length > VIDEO_WINDOW_SAMPLES) options.return_timestamps = 'word';
+    const options = getVideoWhisperOptions(pcm.length);
     const result = await transcribeInWindows(pcm, (window) => model(window, options), () => videoCancelled);
     if (result.cancelled) return { ok: false, error: 'cancelled', detail: 'transcription stopped: the run was cancelled' };
-    if (typeof result.text !== 'string') return { ok: false, error: 'failed', detail: 'Whisper returned no text' };
+    if (typeof result.text !== 'string') return { ok: false, error: 'failed', detail: result.reason || 'Whisper returned no text' };
     return { ok: true, text: result.text };
   } catch (e) {
     // Same bounded wording Dictate shows, so a model that fails to load says why.

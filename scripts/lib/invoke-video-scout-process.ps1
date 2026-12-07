@@ -90,8 +90,18 @@ function Invoke-VideoScoutProcess {
         }
         $ExitCode.Value = $process.ExitCode
         # The child has exited, so its stderr pipe is closed and the read finishes; the wait is a bound.
-        if ($null -ne $StandardErrorTail -and $null -ne $stderrRead -and $stderrRead.Wait(2000)) {
-            $StandardErrorTail.Value = Get-VideoScoutStandardErrorTail ([string]$stderrRead.Result)
+        if ($null -ne $StandardErrorTail -and $null -ne $stderrRead) {
+            if ($stderrRead.Wait(2000)) {
+                $stderrText = [string]$stderrRead.Result
+                $tailText = Get-VideoScoutStandardErrorTail $stderrText
+                # Say so when the start was cut, so a missing opening error line isn't mistaken for none.
+                if ($tailText.Length -lt $stderrText.Length) { $tailText = "(stderr cut to its last $($tailText.Length) characters) $tailText" }
+                $StandardErrorTail.Value = $tailText
+            }
+            else {
+                # Never an empty tail that reads as "nothing went wrong".
+                $StandardErrorTail.Value = '(its stderr could not be read within 2 seconds of exit)'
+            }
         }
     }
     finally {
