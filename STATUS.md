@@ -3,7 +3,7 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-07 by the PR sweeper's status PR of the day (covers main up to b6a45b2:
+Updated 2026-12-07 by the PR sweeper's status PR of the day (covers main up to 002fec1:
 PR #423, 🔴 plan change: new row S74 "Automated testing in 1.1" (D-103, a scope-freeze exception on
 Blue's word): CI's Windows E2E job now runs scenarios covering the PC checks Blue cut on 2026-12-01
 as far as a runner can (issue #388), each starting the real Mako dev copy in its own temporary
@@ -13,14 +13,20 @@ CI by S74" line (all stay cut and closed); part (b), a sandboxed test lane on a 
 machine, is designed in "S74 details" and built next, so S74 stays `IN PROGRESS (#423)`; PR #462,
 🔴 plan change: the runner's `parallel_cap` goes from 1 to 4 (D-108), so the H1 commander can start
 up to 4 runner fires at once, and checklist step 8 (Max 5x) no longer changes the cap; merged on
-Claude's review alone under D-091. No plan row becomes `DONE` (summaries: builder's reading of each
-PR's TLDR; verified: GitHub's REST API, read 2026-12-07 about 06:55 UTC, shows them merged
-2026-12-07 01:36 and 04:20 UTC, with all checks green on each merged head and on `main` b6a45b2).
+Claude's review alone under D-091; PR #468, Fix #274: Dictate and read-aloud load ONNX Runtime
+from the installed packages instead of jsdelivr, the window's content security policy no longer
+allows jsdelivr scripts, and the first-window smoke checks the runtime loads (check 7). No plan row
+becomes `DONE` (summaries: builder's reading of each PR's TLDR; verified: GitHub's REST API, read
+2026-12-07 about 07:25 UTC, shows them merged 2026-12-07 01:36, 04:20 and 06:56 UTC, with all
+checks green on #423's and #462's merged heads and on `main` b6a45b2).
 The sweeper merged `main` b6a45b2 into PRs #402, #455 and #460 on 2026-12-07 about 06:45 UTC
 (plan conflicts in #402 and #455; in #460 both sides' new CI steps kept, checked by
 security-reviewer); #402 now waits for #321, and the waits of #455 and #460 on #423 and #454 are
 over (verified: `git merge-tree` against `main` b6a45b2 and the open, non-draft PRs, PR sweeper,
-2026-12-07 about 06:50 UTC).
+2026-12-07 about 06:50 UTC). After #468 it merged `main` 002fec1 into #456 and #460 (both
+conflicted in `app/e2e/first-window-smoke.js`); #469's conflict in the renderer's content
+security policy carries `needs-blue` (verified: `git merge-tree` against `main` 002fec1, PR
+sweeper, 2026-12-07 about 07:15 UTC).
 
 Before that: updated 2026-12-06 by the PR sweeper's second status PR of the day, PR #454 (covers main up to 50232e8:
 PR #437, S75, the Composer's contracts (the eight dispatch tools' schemas, the worker receipt,
