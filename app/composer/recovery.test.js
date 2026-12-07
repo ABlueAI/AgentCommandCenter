@@ -206,6 +206,27 @@ async function main() {
     const card = r.recoveryCard({ state: 'ok', records: recs, problems: [] }, new Map(), { fencedRoles: FENCED });
     assert(!card.tasks.some((t) => t.task_id === 'x'), 'the finished task is not offered for Restart');
     assert(card.tasks.find((t) => t.task_id === 'z' && t.lane_id === 'l2').restart.code === 'phrase_check_unavailable', 'the Tier 3 lane keeps its own tier');
+
+    // Codex's finding on 226615c: an old task still working when Mako stopped, whose pane id a new
+    // task of the next run took, must not read as resumed from the new task's live pane.
+    const owned = [
+      // run 1: task P on pty1, still working when Mako stopped
+      rec({ kind: 'intent', action: 'start', task_id: 'p', lane_id: 'l1', tier: 1, session_id: '00000000-0000-4000-8000-000000000005', ...cl }, 1),
+      rec({ kind: 'state', task_id: 'p', lane_id: 'l1', pane_id: 'pty1', to: 'working' }, 2),
+      // run 2: task Q gets pty1, and is working now
+      rec({ kind: 'intent', action: 'start', task_id: 'q', lane_id: 'l1', tier: 1, session_id: '00000000-0000-4000-8000-000000000006', ...cl }, 3),
+      rec({ kind: 'state', task_id: 'q', lane_id: 'l1', pane_id: 'pty1', to: 'working' }, 4),
+    ];
+    const live = new Map([['pty1', { pane_id: 'pty1', state: 'working' }]]);
+    const ownedCard = r.recoveryCard({ state: 'ok', records: owned, problems: [] }, live, { fencedRoles: FENCED });
+    const oldRow = ownedCard.tasks.find((t) => t.task_id === 'p');
+    const newRow = ownedCard.tasks.find((t) => t.task_id === 'q');
+    assert(oldRow && oldRow.true_state === 'pane_gone' && oldRow.restart.ready === true && oldRow.restart.action === 'resume',
+      'an old task whose pane id a newer task took reads as pane_gone and can be restarted from its own session');
+    assert(newRow && newRow.true_state === 'resumed', 'the newer task owns the reused pane id and reads as running');
+    const ownedPlan = r.resumeAllPlan(ownedCard, { fencedRoles: FENCED });
+    assert(ownedPlan.restart.some((x) => x.task_id === 'p') && !ownedPlan.restart.some((x) => x.task_id === 'q'),
+      'Resume all restarts the old task and leaves the newer, running one alone');
   }
 
   process.stdout.write('\nA damaged log is named on the card\n');

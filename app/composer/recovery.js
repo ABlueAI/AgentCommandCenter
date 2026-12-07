@@ -62,7 +62,7 @@ function foldTasks(records) {
       if (!t) {
         t = { task_id: r.task_id, lane_id: r.lane_id, pane_id: null, session_id: null, role: null,
           last_state: null, last_reason: null, last_at: r.at, dropped: false, started_at: r.at, intents: 0,
-          ever_ran: false };
+          ever_ran: false, pane_lost: false };
         tasks.set(key, t);
       }
       t.intents += 1;
@@ -74,6 +74,7 @@ function foldTasks(records) {
         if (r.pane_id && byPane.get(r.pane_id) === t) byPane.delete(r.pane_id);
         t.resumed_from = r.action === 'resume' ? (r.pane_id || null) : null;
         t.pane_id = null;
+        t.pane_lost = false;
         t.session_id = r.session_id || (r.action === 'resume' ? t.session_id : null);
         t.last_state = null;
         t.last_reason = null;
@@ -98,7 +99,12 @@ function foldTasks(records) {
         if (cand && (!r.task_id || cand.task_id === r.task_id)) t = cand;
       }
       if (!t) continue;
+      // Pane ids restart at each Mako launch, so a pane id that a newer task binds no longer speaks
+      // for the older task that held it: that task's pane is gone, whatever runs under the id now.
+      const prev = byPane.get(r.pane_id);
+      if (prev && prev !== t) prev.pane_lost = true;
       t.pane_id = r.pane_id;
+      t.pane_lost = false;
       byPane.set(r.pane_id, t); // the newest binding of a (possibly reused) pane id wins
       t.ever_ran = true;
       t.last_state = r.to;
@@ -129,6 +135,8 @@ function wasRunning(t) {
  */
 function trueState(t, livePanes) {
   if (!t.pane_id) return 'not_started';
+  // A newer task took this pane id (a later Mako run reused it): the live pane is that task's.
+  if (t.pane_lost) return 'pane_gone';
   const live = livePanes instanceof Map ? livePanes.get(t.pane_id) : undefined;
   if (!live || live.state === 'gone') return 'pane_gone';
   if (live.state === 'needs_you') return 'waiting_on_you';
