@@ -3,7 +3,27 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-06 by the PR sweeper's status PR of the day (covers main up to 8f20086:
+Updated 2026-12-06 by the PR sweeper's second status PR of the day (covers main up to 50232e8:
+PR #437, S75, the Composer's contracts (the eight dispatch tools' schemas, the worker receipt,
+refusal codes, the event-log record and the six-call adapter) and a stand-in MCP server over stdio
+that answers each tool with fixture data and that the app never launches, with the MCP TypeScript
+SDK 1.32.2 and zod 4.6.7 pinned exactly; PR #439, 🔴 plan change: Blue's later decisions of
+2026-12-06 (D-105 to D-113): the brain comes first (new rows S89 and S90 after S48), the claim check
+(S91) and injection defenses (S92 to S94) join 1.1 as scope-freeze exceptions, the OSS stocktake's
+attack run and CI scanner become S87 and S88 (`NEEDS BLUE` for their row text), S60 is folded into
+S28, S86 is one working day after the Brain day, and checklist steps 104, 105, 107 and 108 are
+added; PR #440, two OSS records (basic-memory for the brain with a US-made embedding model, and
+prompt-injection defenses; LLM Guard not adopted, a 🔴 builder's default Blue can overrule), with
+rows proposed only; PR #444, S71, the one elephant-goldfish trial on docs/COMPOSER-V1.md, with its
+write-up in docs/research/ and checklist step 106 for Blue's verdict on further use. S71 and S75 are
+`DONE` (summaries: builder's reading of each PR's TLDR; verified: GitHub's REST API, read 2026-12-07
+about 00:15 UTC, shows them merged 2026-12-06 23:43, 23:45, 23:45 and 23:49 UTC in the order #437,
+#439, #440, #444, and all seven checks green on each of #437's and #444's merged heads). The sweeper
+merged `main` 50232e8 into PRs #423, #411 and #402 on 2026-12-07 about 00:05 UTC (plan and checklist
+conflicts only); #170 no longer waits for #437 but conflicts with `main` in its lockfile and carries
+`needs-blue` (verified: `git merge` in a scratch checkout, PR sweeper, 2026-12-07 about 00:05 UTC).
+
+Before that: updated 2026-12-06 by the PR sweeper's status PR of the day, PR #438 (covers main up to 8f20086:
 PR #421, the H1 commander's tick reads the all-day runner and evening digest routines by their
 fixed trigger IDs with RemoteTrigger `get` (not `list`, which shows only the newest 20 routines),
 and a routine it can't find ends the tick with nothing started; step 80's narrowing check now says
@@ -242,6 +262,8 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   SkillSpector and Obsidian Skills, S69 pattern-mines Trail of Bits skills into `security-reviewer`,
   S70 one claude-security trial scan (Blue starts it, checklist step 85), S71 one elephant-goldfish
   trial on the Composer spec, S72 an E2E smoke test on Windows runners.
+  S71 is done (PR #444, merged 2026-12-06): the trial ran on docs/COMPOSER-V1.md; its write-up is
+  docs/research/S71-elephant-goldfish-trial.md, with a blank for Blue's verdict (checklist step 106).
   S72 is done (PR #306, merged 2026-12-02): the "E2E smoke (Windows)" CI job starts Mako with
   Playwright's `_electron.launch` and checks its first window loads; verified: its check runs
   failed on the planted break (`15f87ad`) and passed on the revert (`c3af315`, 1 min 47 s) and on
@@ -320,7 +342,10 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
     2027-01-13).
   - **Main focus: the Composer.** Mako, the shark, is the conductor, in a Claude Code pane. **2026-12-06
     (PR #424):** Blue signed its v1 scope (D-104); docs/COMPOSER-V1.md is the spec and S51 is split
-    into build rows S75 to S86, with S50's prototype day folded into S86's acceptance. Before that,
+    into build rows S75 to S86, with S50's prototype day folded into S86's acceptance. S75, the
+    contracts and stand-in server, is done (PR #437, merged 2026-12-06). **2026-12-06 (PR #439):** the
+    brain comes first, over everything (S89 and S90 after S48), and the claim check (S91) and
+    injection defenses (S92 to S94) join 1.1 as scope-freeze exceptions (D-105 to D-113). Before that,
     its v1 scope was being written in a separate chat, and the pre-build studies (S49) and a one-day
     prototype (S50) came first. **2026-11-21:** the practice
     test is on 2026-11-22 and prototype day (3 to 5 real tasks) on 2026-11-23, either a day later if
