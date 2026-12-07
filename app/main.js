@@ -2034,13 +2034,18 @@ ipcMain.handle('set-agent-token', (e, token) => {
   const t = norm.token;
   if (!isAgentToken(t)) return { ok: false, error: 'not a GitHub token' };
   if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: 'safeStorage encryption not available on this system' };
+  const refuse = (action, category) => {
+    const error = `could not ${action} (${category})`;
+    tlog(`[agent-git] token save refused: ${error}`, 'error');
+    return { ok: false, error };
+  };
   let s;
   try { s = loadSecure(); }
-  catch { return { ok: false, error: 'could not read secure.json' }; }
+  catch (err) { return refuse('read secure.json', secureStoreReason(err)); }
   try { s.agentGitTokenEnc = safeStorage.encryptString(t).toString('base64'); }
-  catch { return { ok: false, error: 'could not encrypt the token' }; }
+  catch (err) { return refuse('encrypt the token', err?.name === 'TypeError' ? 'invalid encryption input' : 'safeStorage error'); }
   try { saveSecure(s); }
-  catch { return { ok: false, error: 'could not save secure.json' }; }
+  catch (err) { return refuse('save secure.json', secureStoreReason(err)); }
   agentGitToken = t;
   agentGitTokenLoadIssue = null;
   tlog(`[agent-git] ABlueAgent token stored; new agent panes push as ABlueAgent${norm.removed ? ` (${norm.removed} invisible or space character(s) removed)` : ''}`);

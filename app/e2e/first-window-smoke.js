@@ -10,7 +10,10 @@
 //      label ("Mako (dev) 1.0.0 · branch@commit") only after repos, the UI wiring and Quick Links
 //      have loaded, so a title still reading plain "Mako" means boot stopped part way;
 //   5. the repo picker (#repoSelect) is visible;
-//   6. no uncaught error reached the page while it loaded.
+//   6. no uncaught error reached the page while it loaded;
+//   7. the window can load ONNX Runtime's WebAssembly from the installed packages (#274): it imports
+//      each folder's .mjs and fetches its .wasm, under the real content security policy and main.js's
+//      real window settings. Dictate and read-aloud both depend on this, and it needs no model.
 //
 // It runs as the dev copy (`--dev-instance`, app/instance-profile.js): its own userData folder and
 // no Claude Code hooks, so running it on Blue's PC never touches the stable copy's settings, keys
@@ -36,6 +39,12 @@ const LAUNCH_TIMEOUT_MS = 60000;   // Electron start to first window (cold Windo
 const BOOT_TIMEOUT_MS = 60000;     // first window to the build-label title
 const SETTLE_MS = 2000;            // watch for late uncaught errors after boot
 const HARD_TIMEOUT_MS = 180000;    // the whole run, close included
+
+// The folders app/renderer/speech-runtime-paths.js points the two speech engines at, relative to
+// the entry document, and the file pair ONNX Runtime loads from each (its ORT_WASM_FILES; that file
+// is an ES module, so it is repeated here, and app/e2e-smoke.test.js checks the two agree).
+const SPEECH_RUNTIME_DIRS = ['../node_modules/@huggingface/transformers/dist/', '../node_modules/onnxruntime-web/dist/'];
+const SPEECH_RUNTIME_FILES = ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm'];
 
 function parseArgs(argv) {
   const out = { appDir: APP_DIR_DEFAULT, expectFail: false, artifactsDir: null };
@@ -73,6 +82,9 @@ function verdict(obs) {
     if (!titleShowsBoot(obs.title)) failures.push(`boot: title "${obs.title}" is not the build label${obs.bootError ? ` (${obs.bootError})` : ''}`);
     if (obs.repoPicker !== true) failures.push('repo picker: #repoSelect not visible');
     for (const e of obs.pageErrors || []) failures.push(`uncaught page error: ${e}`);
+    if (obs.speechRuntime !== true) {
+      failures.push(`speech runtime: ${typeof obs.speechRuntime === 'string' ? obs.speechRuntime : 'not checked'}`);
+    }
   }
   // A step that threw says so itself, so a crash isn't reported only as the check it broke.
   for (const s of obs.stepErrors || []) failures.push(`${s.step} threw: ${s.error}`);
@@ -142,6 +154,24 @@ async function run(opts) {
     catch (e) { stepError('checking window.cc', e); }
     try { obs.repoPicker = await page.locator('#repoSelect').isVisible(); }
     catch (e) { stepError('checking #repoSelect', e); }
+    try {
+      obs.speechRuntime = await page.evaluate(async ([dirs, [mjs, wasm]]) => {
+        const problems = [];
+        for (const dir of dirs) {
+          const base = new URL(dir, location.href);
+          try {
+            const mod = await import(new URL(mjs, base).href);
+            if (typeof mod.default !== 'function') problems.push(`${dir}${mjs} has no default export`);
+          } catch (e) { problems.push(`${dir}${mjs} did not import: ${(e && e.message) || e}`); }
+          try {
+            const res = await fetch(new URL(wasm, base));
+            const head = new Uint8Array(await res.arrayBuffer(), 0, 4);
+            if (!res.ok || head.join(',') !== '0,97,115,109') problems.push(`${dir}${wasm} is not WebAssembly (status ${res.status})`);
+          } catch (e) { problems.push(`${dir}${wasm} did not load: ${(e && e.message) || e}`); }
+        }
+        return problems.length === 0 ? true : problems.join('; ').slice(0, 600);
+      }, [SPEECH_RUNTIME_DIRS, SPEECH_RUNTIME_FILES]);
+    } catch (e) { stepError('loading the local speech runtime', e); }
     await new Promise((r) => setTimeout(r, SETTLE_MS));
   })();
 
@@ -213,4 +243,7 @@ if (require.main === module) {
   main().catch((e) => { process.stderr.write(`first-window smoke crashed: ${(e && e.stack) || e}\n`); process.exit(1); });
 }
 
-module.exports = { parseArgs, verdict, titleShowsBoot, entryUrlFor, BOOTED_TITLE, HARD_TIMEOUT_MS };
+module.exports = {
+  parseArgs, verdict, titleShowsBoot, entryUrlFor, BOOTED_TITLE, HARD_TIMEOUT_MS,
+  SPEECH_RUNTIME_DIRS, SPEECH_RUNTIME_FILES,
+};
