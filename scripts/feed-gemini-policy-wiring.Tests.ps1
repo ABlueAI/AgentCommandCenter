@@ -247,7 +247,10 @@ Describe 'V5 policy wiring — --policy passed on the FALLBACK (native) CLI rout
         $r.Error | Should BeNullOrEmpty
         $r.Output | Should Match 'Fake CLI analysis body\.'
         $r.Output | Should Match 'Link label plus text'
-        $r.Output | Should Match 'Gemini CLI stderr: Fixture diagnostic'
+        # The label and the diagnostic are matched apart: this stub is a PowerShell script, so on Windows its
+        # stderr arrives as CLIXML ('#< CLIXML' first) and the diagnostic lands on the line after the label.
+        $r.Output | Should Match 'Gemini CLI stderr:'
+        $r.Output | Should Match 'Fixture diagnostic'
         $r.Output | Should Not Match '[\x1b\u202c\u202e]|fixture\.invalid'
         $report = Get-Content -LiteralPath (Join-Path $r.Run 'analysis-output.txt') -Raw -Encoding UTF8
         $report | Should Match 'Fake CLI analysis body\.'
