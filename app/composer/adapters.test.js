@@ -15,6 +15,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createEventLog } = require('./event-log');
+const { foldTasks } = require('./recovery');
 const { assertAdapter, ADAPTER_METHODS } = require('./contracts');
 const { createClaudeAdapter, createCodexAdapter, AdapterError, PASTE_START, PASTE_END } = require('./adapters');
 
@@ -211,6 +212,9 @@ async function main() {
     const res = await a2.resume({ task_id: 'task-a', lane_id: 'lane-1' });
     assert(res.pane_id && r2.calls.find((c) => c[0] === 'launch')[1].resume === true,
       'the old run\'s pane id being taken by another pane does not block the lane\'s resume');
+    const refold = foldTasks(createEventLog({ dir: base.dir }).readBack().records).tasks.get('task-a\u0000lane-1');
+    assert(res.pane_id === 'pane-1' && refold.pane_id === 'pane-1' && refold.last_state === 'starting',
+      'a resumed pane that gets the old run\'s pane id again is still bound to its lane on the next read-back');
   }
 
   process.stdout.write('\nA session no pane ever ran\n');

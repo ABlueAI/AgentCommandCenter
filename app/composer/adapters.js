@@ -146,9 +146,10 @@ function common(deps, provider) {
   }
 
   // resume(target, approval): target is { task_id, lane_id } (a recovery card row, for example).
-  // approval is { approval: 'start' | 'phrase' | null, phraseCheck, paused, auto }: the same tier
-  // rules as the recovery card (recovery.js restartDecision) are checked again here, so a caller
-  // that skips the card still can't restart a Tier 2 or 3 lane without asking, or a fenced role.
+  // approval is { approval: 'start' | 'phrase' | null, paused, auto }: the same tier rules as the
+  // recovery card (recovery.js restartDecision) are checked again here. Whether the phrase check
+  // exists comes only from deps.phraseCheckAvailable, and Pause all from deps.isPaused; a caller's
+  // own `phraseCheck` is ignored.
   async function resume(target, approval) {
     if (!target || typeof target !== 'object') throw new AdapterError('invalid_arguments', 'resume needs a task_id and lane_id');
     const t = book.lane(target.task_id, target.lane_id);
@@ -182,7 +183,9 @@ function common(deps, provider) {
     // same id (--session-id), because Claude Code never created it and --resume would fail.
     const resumeIt = t.ever_ran === true;
     logOrRefuse({ kind: 'intent', action: 'resume', task_id: t.task_id, lane_id: t.lane_id,
-      ...(t.pane_id ? { pane_id: t.pane_id } : {}), provider, model: t.model, effort: t.effort, tier: t.tier,
+      // The old pane is named only if this run started it: an earlier run's pane id may be handed
+      // out again (to this very resume), and recovery leaves the named pane's records out.
+      ...(t.pane_id && book.pane(t.pane_id) === t ? { pane_id: t.pane_id } : {}), provider, model: t.model, effort: t.effort, tier: t.tier,
       session_id: t.session_id, ...(t.role ? { role: t.role } : {}), ...(t.repo ? { repo: t.repo } : {}) });
     const next = { ...t };
     return launchAndRecord(next, { provider, repo: t.repo, model: t.model, effort: t.effort,
