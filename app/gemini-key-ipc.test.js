@@ -12,6 +12,7 @@ const path = require('path');
 const { runInNewContext } = require('vm');
 const { isAgentToken, normalizeAgentToken } = require('./agent-git-env');
 const { createGeminiKeyIpc } = require('./gemini-key-ipc');
+const { CHANNEL, channelFor } = require('./main-log-level');
 const { createTrustedSenderGate } = require('./trusted-ipc-sender');
 
 let passed = 0, failed = 0;
@@ -205,6 +206,7 @@ function withSecureStore(run, { fileOps, decryptString } = {}) {
   try {
     const file = path.join(dir, 'secure.json');
     const logs = [];
+    const channels = [];
     const dialogs = [];
     const handlers = new Map();
     const safeStorage = {
@@ -227,11 +229,11 @@ function withSecureStore(run, { fileOps, decryptString } = {}) {
       fs: { ...fs, ...fileOps },
       path, crypto, Buffer, safeStorage, isAgentToken, normalizeAgentToken,
       dialog: { showErrorBox: (_title, message) => dialogs.push(message) },
-      tlog: (line) => logs.push(line),
+      tlog: (line, kind = 'routine') => { logs.push(line); channels.push(channelFor(line, kind)); },
       launcherGate: { assess: () => ({ ok: true }) },
       ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
     });
-    run({ ...store, dir, file, handlers, logs, dialogs });
+    run({ ...store, dir, file, handlers, logs, channels, dialogs });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -310,7 +312,7 @@ for (const failure of ['invalid JSON', 'read error']) {
   let refuseRead = false;
   const content = failure === 'invalid JSON' ? '{"other":' : JSON.stringify(credentials);
   for (const action of ['save', 'clear']) {
-    withSecureStore(({ file, dir, loadSecure, saveSecure, startup, handlers, getToken }) => {
+    withSecureStore(({ file, dir, loadSecure, saveSecure, startup, handlers, getToken, logs, channels }) => {
       refuseRead = false;
       fs.writeFileSync(file, JSON.stringify(credentials));
       startup();
@@ -332,6 +334,12 @@ for (const failure of ['invalid JSON', 'read error']) {
         getToken() === AGENT_TOKEN && fs.readFileSync(file, 'utf8') === content &&
         fs.readdirSync(dir).join() === 'secure.json',
       `ABlueAgent ${action}: ${failure} returns a visible refusal and keeps the file and loaded token`);
+      if (action === 'clear') {
+        const cause = failure === 'invalid JSON' ? 'not valid JSON' : 'EACCES';
+        assert(tokenResult?.error === `could not read secure.json (${cause})`, `clear returns the bounded ${failure} cause`);
+        assert(logs.length === 1 && channels[0] === CHANNEL.ERROR && logs[0].endsWith(tokenResult.error),
+          `clear logs ${failure} once on the error channel`);
+      }
     }, { fileOps: { readFileSync(file, encoding) {
       if (refuseRead) throw readError;
       return fs.readFileSync(file, encoding);
@@ -339,20 +347,31 @@ for (const failure of ['invalid JSON', 'read error']) {
   }
 }
 
-for (const [channel, explanation] of [
-  ['set-agent-token', 'could not save secure.json (EIO)'],
-  ['clear-agent-token', 'could not save secure.json'],
+const failedReplacement = Object.assign(new Error(`${AGENT_TOKEN} fixture-private-path`), { code: 'EIO' });
+const invalidWrite = new TypeError(`${AGENT_TOKEN} fixture-private-path`);
+for (const [channel, failure, explanation] of [
+  ['set-agent-token', failedReplacement, 'EIO'],
+  ['clear-agent-token', failedReplacement, 'EIO'],
+  ['clear-agent-token', invalidWrite, 'invalid write input'],
 ]) {
-  withSecureStore(({ file, startup, handlers, getToken }) => {
+  withSecureStore(({ file, startup, handlers, getToken, logs, channels }) => {
     const content = JSON.stringify(credentials);
     fs.writeFileSync(file, content);
     startup();
     let result;
     const error = thrownBy(() => { result = handlers.get(channel)({}, OTHER_TOKEN); });
-    assert(!error && result?.ok === false && result.error === explanation &&
+    const expected = `could not save secure.json (${explanation})`;
+    assert(!error && result?.ok === false && result.error === expected &&
       getToken() === AGENT_TOKEN && fs.readFileSync(file, 'utf8') === content,
-    `${channel}: a failed replacement is reported and the loaded token is kept`);
-  }, { fileOps: { renameSync: () => { throw fsError('EIO'); } } });
+    `${channel}: ${explanation} is reported and the loaded token is kept`);
+    if (channel === 'clear-agent-token') {
+      assert(logs.length === 1 && channels[0] === CHANNEL.ERROR && logs[0].endsWith(expected),
+        `clear logs ${explanation} once on the error channel`);
+      const output = JSON.stringify({ result, logs });
+      assert(!output.includes(AGENT_TOKEN) && !output.includes('fixture-private-path'),
+        'clear keeps the token and private path out of its reply and Logs');
+    }
+  }, { fileOps: { renameSync: () => { throw failure; } } });
 }
 
 withSecureStore(({ file, startup, dialogs, getKey, getToken }) => {
