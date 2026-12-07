@@ -210,7 +210,8 @@ agent_logins: ABlueAgent, mako-agents[bot]
   2026-12-06; a hand-off's summary of Blue's words, not verified), and the cap the runner
   routine's override 3 sets, citing Blue's "we need to prioritize maxing out here" (2026-11-24).
   It was 1 on Pro, to rise with the Max 5x upgrade (checklist step 8, still unticked); D-108 sets
-  4 without waiting for step 8 (builder's reading). Changing it is a one-line PR Blue merges.
+  4 without waiting for step 8 (builder's reading), replacing docs/DECISIONS.md's 2026-11-17
+  entry that kept the cap at 1 on Pro until step 8. Changing it is a one-line PR Blue merges.
   One exception: the fire in the `status_pr_hour` hour opens and finishes that day's status PR
   outside the cap, so it can run alongside a full cap of sessions.
 - `lock_expiry_hours`: a lock not refreshed for this long is stale and a later fire may take over.

@@ -150,9 +150,11 @@ this by merging PR #47. The "Confirm merged plan changes" PR (2026-11-04, gap au
   session at a time until then, even after S04 merges. Its own prompt drops that limit at S04's merge,
   and whether this line holds it to one is not verified, so the safeguard is applying S04's prompt in
   the same sitting as its merge (S04 item 8).
-- **Parallel work:** the cap is one setting (S04 puts it in docs/RUNNER.md): 1 on Claude Pro, until Blue
-  upgrades to Max 5x (pushed back "until 11/19 or until usage begins flowing", Blue, 2026-11-15; BLUE-CHECKLIST.md step 8); then 2, and 3 once a week of
-  usage shows room, to stay under the weekly cap; 3 or 4 on Max 20x.
+- **Parallel work:** the cap is one setting (S04 puts it in docs/RUNNER.md): 4 (D-108, 2026-12-06;
+  a hand-off's summary of Blue's words, not verified; the runner routine's override 3 already ran
+  at 4 from Blue's 2026-11-24 "we need to prioritize maxing out here"). This replaces the earlier
+  rule of 1 on Claude Pro until the Max 5x upgrade (BLUE-CHECKLIST.md step 8), then 2, and 3 once
+  a week of usage shows room; step 8 no longer changes the cap.
 - **Blue's day:** once S04 is merged and applied, one merge sitting every evening, about 10 minutes
   (Blue, 2026-11-16; it was 10 to 20): read the digest, answer anything marked "needs Blue", then
   approve and merge every PR that is ready. PC checks are batched on Tuesday and Friday evenings
@@ -372,7 +374,8 @@ Merging stays Blue's.
 can just pause it ... not needed") and no cap on worker panes ("maximize output. i will just pause
 manually when needed until further notice"). The usage reset time is always visible in the control
 room (S19). The cloud runner's `parallel_cap` in docs/RUNNER.md is not lifted (Blue, 2026-11-17);
-the builder reads "no cap" as covering Mako's local panes.
+the builder reads "no cap" as covering Mako's local panes. D-108 (2026-12-06) later set the cloud
+runner's cap to 4 ("Parallel work" above).
 
 **Models.** Opus 5.5 for building and planning; Sonnet 5.5 for triage, chores and summaries; never
 Haiku unless Blue asks. Mako passes the effort level on every launch and asks only before Opus 5.5
@@ -1056,9 +1059,9 @@ and later").
    "paused at a usage limit", since draft alone can't tell the two apart. The agent logins are one
    list, `agent_logins` in docs/RUNNER.md "Runner settings" (`ABlueAgent` for cloud sessions,
    `mako-agents[bot]` for local panes and the local runner, Blue 2026-11-10).
-3. **Parallel cap.** One setting in docs/RUNNER.md, read each fire: 1 on Pro; 2 after Blue's Max 5x
-   upgrade (BLUE-CHECKLIST.md step 8); 3 once a week of usage shows there is room. It counts every session being
-   built across overlapping fires, not sessions per fire.
+3. **Parallel cap.** One setting in docs/RUNNER.md, read each fire: 4 (D-108, 2026-12-06; it
+   replaces 1 on Pro, 2 after Blue's Max 5x upgrade, BLUE-CHECKLIST.md step 8, and 3 once a week of
+   usage shows room). It counts every session being built across overlapping fires, not sessions per fire.
 4. **Usage limits.** Builders commit and push after every meaningful step, because a session at the
    limit can't act. If it still can, it marks the PR draft with a one-line status and ends. A later
    fire resumes after the reset. Never paid extra usage: S04 adds a checklist step for Blue to

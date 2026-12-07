@@ -3,9 +3,9 @@
 //
 // Pins session S04's proposed all-day runner (docs/RUNNER.md "S04: the all-day runner") so the
 // prompts an interactive session will paste into the scheduled tasks can't silently lose a
-// guardrail: the settings block parses, the parallel cap stays at 1 until Blue's Max upgrade
-// (BLUE-CHECKLIST.md step 8) is ticked, schedules respect the documented one-hour minimum and avoid
-// the on-the-hour late start, the runner prompt keeps the claim, lock, usage-limit, review-loop and
+// guardrail: the settings block parses, the parallel cap is pinned at 4 (D-108) and
+// docs/COMMANDER.md and the recorded runner prompt name the same cap, schedules respect the
+// documented one-hour minimum and avoid the on-the-hour late start, the runner prompt keeps the claim, lock, usage-limit, review-loop and
 // READY TO MERGE rules, the digest stays read-only, neither writes Codex's handle, and checklist
 // step numbers stay unique. It also pins the guardrails of the all-day runner's stored prompt as
 // recorded in docs/RUNNER.md "Read back 2026-11-26 (issue #304)".
@@ -443,6 +443,8 @@ for (const [text, label] of [
   ['The rules in that repository\'s AGENTS.md govern everything you do.', 'puts AGENTS.md over everything'],
 ]) assert(storedFlat.includes(text), `recorded runner prompt ${label}`);
 for (const login of AGENT_LOGINS) assert(stored.includes(login), `recorded runner prompt names the agent login ${login}`);
+assert(storedFlat.includes('parallel_cap is ' + cap + ', whatever Runner settings says'),
+  'recorded runner prompt\'s override 3 names the same cap as Runner settings');
 assert(!/[@＠]codex/i.test(stored), 'recorded runner prompt never writes Codex\'s handle');
 
 // D-095 plan rows (Blue, 2026-12-02: "Yes, mark done"): rows that waited only on a PC check Blue cut
