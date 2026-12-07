@@ -249,17 +249,43 @@ section('S54 Video Scout: windowed transcription stops between windows when canc
   assert(VIDEO_WINDOW_SAMPLES === 16000 * 120, 'the default window is 2 minutes of 16 kHz audio');
   const pcm = new Float32Array(10);
   const seen = [];
-  const all = await transcribeInWindows(pcm, async (w) => { seen.push(w.length); return ` part${seen.length} `; }, () => false, 4);
+  const all = await transcribeInWindows(pcm, async (w) => {
+    seen.push(w.length);
+    const text = ` part${seen.length}`;
+    return { text, chunks: [{ text, timestamp: [0, 0] }] };
+  }, () => false, 4, 0);
   assert(seen.join(',') === '4,4,2' && all.text === 'part1 part2 part3', 'every window is transcribed in order and the texts are joined');
+  const samples = Float32Array.from({ length: 16000 * 9 }, (_, i) => i);
+  const starts = [];
+  const word = (text, timestamp) => ({ text, timestamp });
+  const results = [
+    { text: 'Before boundary next', chunks: [
+      word('Before', [1, 2]), word(' boundary', [3.5, 4.5]), word(' next', [4.8, 5]),
+    ] },
+    { text: 'Before boundary next', chunks: [
+      word('Before', [0, 0.2]), word(' boundary', [0.5, 1.5]), word(' next', [1.8, 2]),
+    ] },
+    { text: '', chunks: [] },
+  ];
+  const overlap = await transcribeInWindows(samples, async (window) => {
+    starts.push([window[0] / 16000, window.length / 16000]);
+    return results[starts.length - 1];
+  }, () => false, 16000 * 5, 16000);
+  assert(JSON.stringify(starts) === '[[0,5],[3,5],[6,3]]',
+    'passes each boundary to Whisper with context on both sides inside the window limit');
+  assert(overlap.text === 'Before boundary next', 'retains the word crossing the boundary just once');
+  const missingTimings = await transcribeInWindows(samples, async () => ({ text: 'speech', chunks: [] }),
+    () => false, 16000 * 5, 16000);
+  assert(missingTimings.text === null, 'refuses a long-video transcript when speech has no word timings');
   let cancelled = false;
   const calls = [];
-  const stopped = await transcribeInWindows(pcm, async () => { calls.push(1); cancelled = true; return 'x'; }, () => cancelled, 4);
+  const stopped = await transcribeInWindows(pcm, async () => { calls.push(1); cancelled = true; return { text: 'x' }; }, () => cancelled, 4, 0);
   assert(stopped.cancelled === true && calls.length === 1, 'a cancel during a window stops before the next window starts');
-  const before = await transcribeInWindows(pcm, async () => { throw new Error('never runs'); }, () => true, 4);
+  const before = await transcribeInWindows(pcm, async () => { throw new Error('never runs'); }, () => true, 4, 0);
   assert(before.cancelled === true, 'a cancel before the first window runs nothing');
-  const silent = await transcribeInWindows(pcm, async () => '  ', () => false, 4);
+  const silent = await transcribeInWindows(pcm, async () => ({ text: '  ' }), () => false);
   assert(silent.text === '', 'windows with no speech give an empty transcript, not a refusal');
-  const broken = await transcribeInWindows(pcm, async () => undefined, () => false, 4);
+  const broken = await transcribeInWindows(pcm, async () => undefined, () => false);
   assert(broken.text === null, 'a window with no text makes the whole transcript invalid');
   assert(ownsVideoTranscription(true, 'pty3', 'pty3') === true, 'the pane that owns the transcription can cancel it');
   assert(ownsVideoTranscription(true, 'pty3', 'pty4') === false, 'closing another Video Scout pane does not cancel it');

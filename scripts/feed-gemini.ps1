@@ -86,6 +86,27 @@ foreach ($value in @{ Url = $Url; OutDir = $OutDir; Model = $Model; Lang = $Lang
         throw "Video Scout -$($value.Key) must not start with a dash. Launch refused."
     }
 }
+# Standalone callers cross the same video-link boundary as the Mako launch dialog.
+$videoHosts = @('youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be',
+    'vimeo.com', 'www.vimeo.com', 'player.vimeo.com',
+    'x.com', 'www.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com')
+$parsedUrl = $null
+if ($Url.Length -gt 2048 -or $Url -cnotmatch '^https?://[^\s"\\$\x00-\x1f\x60\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+$' -or
+    -not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$parsedUrl) -or
+    $parsedUrl.AbsoluteUri.Length -gt 2048 -or $parsedUrl.UserInfo -or -not $parsedUrl.IsDefaultPort -or $parsedUrl.IdnHost -notin $videoHosts) {
+    throw 'Video Scout -Url must be a public YouTube, Vimeo or X link without credentials or a custom port.'
+}
+if ($Model -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z') {
+    throw 'Video Scout -Model must be a valid model ID.'
+}
+if ($Lang -notmatch '\A[^\s\x00-\x1f\x7f-\x9f]{1,128}\z') {
+    throw 'Video Scout -Lang must be a nonempty subtitle language selector.'
+}
+if ($PSBoundParameters.ContainsKey('RunId')) {
+    . (Join-Path $PSScriptRoot 'lib/get-video-scout-run-dir.ps1')
+    if (-not (Test-VideoScoutRunId -RunId $RunId)) { throw 'Video Scout -RunId is invalid.' }
+}
+$MediaResolution = $MediaResolution.ToUpperInvariant()
 $OutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
 
 # --- section-scoping offset validation: REFUSE, never silently downgrade ------------------------
@@ -718,16 +739,19 @@ try {
     Write-Host (Resolve-MediaResolutionLog -MediaResolution $MediaResolution -Route 'cli') -ForegroundColor Yellow
     $reportCollector = New-BoundedReportCollector
     $feedExit = 0
+    $stderrTail = ''
     Invoke-VideoScoutProcess -Executable $geminiExe -Arguments $geminiArgs -WorkingDirectory $runDir `
-        -Environment $geminiEnv -ExitCode ([ref]$feedExit) | ForEach-Object {
-        $line = [string]$_
-        Add-BoundedReportLine -Collector $reportCollector -Line $line
-        $line
-    }
+        -Environment $geminiEnv -ExitCode ([ref]$feedExit) -DiscardStandardError -StandardErrorTail ([ref]$stderrTail) |
+        ForEach-Object {
+            $line = ConvertTo-VideoScoutPaneText ([string]$_)
+            Add-BoundedReportLine -Collector $reportCollector -Line $line
+            $line
+        }
 
-    # Terminal truth for the feed: the gemini CLI's own stderr already told the user WHAT failed;
-    # the manifest records THAT it failed. No usage metadata exists on this route (the CLI prints
-    # no machine-readable usage line), so usage stays null -- optional metadata, not a fabrication.
+    $diagnostic = ConvertTo-VideoScoutPaneText $stderrTail
+    if (-not [string]::IsNullOrWhiteSpace($diagnostic)) { Write-Host $diagnostic }
+
+    # The pane sees the sanitized diagnostic and exit code. This route has no machine-readable usage.
     if ($feedExit -ne 0) {
         # Keep partial output out of the report and surface the exit to the pane.
         throw "gemini CLI exited with code $feedExit (see the run output above)."

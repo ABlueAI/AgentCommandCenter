@@ -47,7 +47,10 @@ function Invoke-VideoScoutProcess {
     $start.RedirectStandardInput = $true
     $start.RedirectStandardOutput = $true
     $start.StandardOutputEncoding = [System.Text.Encoding]::UTF8
-    if ($DiscardStandardError) { $start.RedirectStandardError = $true }
+    if ($DiscardStandardError) {
+        $start.RedirectStandardError = $true
+        $start.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+    }
     $start.EnvironmentVariables.Clear()
     foreach ($entry in $Environment.GetEnumerator()) { $start.EnvironmentVariables[$entry.Key] = $entry.Value }
 

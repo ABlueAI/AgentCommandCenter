@@ -27,6 +27,7 @@ import {
   ownsVideoTranscription,
   pcm16leToFloat32,
   transcribeInWindows,
+  VIDEO_WINDOW_SAMPLES,
   getWhisperTranscriptionOptions,
   WHISPER_DOWNLOADS,
   WHISPER_MODEL_ID,
@@ -200,8 +201,8 @@ async function transcribeVideoPcm(bytes, onProgress, owner = null) {
     onProgress(`Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)}`);
     const options = getWhisperTranscriptionOptions();
     delete options.language; // The source video can be in a different language.
-    const result = await transcribeInWindows(pcm, async (window) => (await model(window, options))?.text,
-      () => videoCancelled);
+    if (pcm.length > VIDEO_WINDOW_SAMPLES) options.return_timestamps = 'word';
+    const result = await transcribeInWindows(pcm, (window) => model(window, options), () => videoCancelled);
     if (result.cancelled) return { ok: false, error: 'cancelled', detail: 'transcription stopped: the run was cancelled' };
     if (typeof result.text !== 'string') return { ok: false, error: 'failed', detail: 'Whisper returned no text' };
     return { ok: true, text: result.text };

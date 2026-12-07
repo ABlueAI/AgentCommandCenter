@@ -49,19 +49,39 @@ export function pcm16leToFloat32(bytes) {
   return pcm;
 }
 
-// S54 Video Scout: transcribe long audio in windows (2 minutes at 16 kHz by default) and check
-// for a cancel between them, so closing the pane stops inference within one window instead of
-// running the whole recording. Returns { cancelled: true } or { text } (window texts joined).
-export const VIDEO_WINDOW_SAMPLES = 16000 * 120;
-export async function transcribeInWindows(pcm, runWindow, isCancelled, windowSamples = VIDEO_WINDOW_SAMPLES) {
-  const texts = [];
-  for (let start = 0; start < pcm.length; start += windowSamples) {
+// Give Whisper context on both sides of each boundary while keeping each inference at most two
+// minutes long. Assign each word to the window whose unshared interval contains its midpoint.
+const WHISPER_SAMPLE_RATE = 16000;
+export const VIDEO_WINDOW_SAMPLES = WHISPER_SAMPLE_RATE * 120;
+const VIDEO_CONTEXT_SAMPLES = WHISPER_SAMPLE_RATE * 5;
+export async function transcribeInWindows(pcm, runWindow, isCancelled,
+  windowSamples = VIDEO_WINDOW_SAMPLES, contextSamples = VIDEO_CONTEXT_SAMPLES) {
+  const step = windowSamples - 2 * contextSamples;
+  if (step <= 0) throw new RangeError('Whisper window context must fit within the window.');
+  const words = [];
+  for (let start = 0; start < pcm.length; start += step) {
     if (isCancelled()) return { cancelled: true };
-    const text = await runWindow(pcm.subarray(start, start + windowSamples));
-    if (typeof text !== 'string') return { text: null };
-    if (text.trim()) texts.push(text.trim());
+    const end = Math.min(start + windowSamples, pcm.length);
+    const result = await runWindow(pcm.subarray(start, end));
+    if (isCancelled()) return { cancelled: true };
+    if (start === 0 && end === pcm.length) {
+      return { text: typeof result?.text === 'string' ? result.text.trim() : null };
+    }
+    if (typeof result?.text !== 'string' || !Array.isArray(result.chunks) ||
+        (result.text.trim() && !result.chunks.length)) return { text: null };
+
+    const firstSample = start === 0 ? start : start + contextSamples;
+    const lastSample = end === pcm.length ? end : end - contextSamples;
+    for (const word of result.chunks) {
+      const [from, to] = Array.isArray(word?.timestamp) ? word.timestamp : [];
+      if (typeof word?.text !== 'string' || !Number.isFinite(from) || !Number.isFinite(to) ||
+          from < 0 || to < from) return { text: null };
+      const midpoint = start + Math.round((from + to) * WHISPER_SAMPLE_RATE / 2);
+      if (midpoint >= firstSample && midpoint < lastSample) words.push(word.text);
+    }
+    if (end === pcm.length) break;
   }
-  return isCancelled() ? { cancelled: true } : { text: texts.join(' ') };
+  return { text: words.join('').trim() };
 }
 
 // Only the pane that owns a running Video Scout transcription may cancel it: closing any other
