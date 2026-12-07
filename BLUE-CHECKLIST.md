@@ -316,7 +316,8 @@ starts the build sessions and sends you the merge order each evening.
 The runner is on since 2026-10-18 (8:01 AM Eastern). Each morning it first checks steps 1 and 7, and
 does nothing except send you a "waiting on step N" notice until they are complete (once PR #47 merges,
 it is expected to start with `NOT READY:`; not verified until S04's prompt). After that it runs
-on its own, one session at a time on Pro until you upgrade (step 8).
+on its own, up to 4 sessions at a time (`parallel_cap` in docs/RUNNER.md, D-108), whether or not
+you upgrade (step 8).
 
 - [x] **7. Guardrails, Part B: a separate GitHub account for agents.** About 15 minutes. *Done
   2026-10-18 with the guide session. Verified 2026-10-19 by the checker session, acting as the agent
@@ -376,12 +377,12 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   begins flowing** (your words, 2026-11-15, from the decision sheet; before that "when the UI work
   runs usage up", 2026-11-03; it was Wednesday 2026-10-28, moved from 2026-10-21 on 2026-10-20), after you have used your remaining Pro resets: in your words, "2 full
   resets & a weekly reset", plus 3 ChatGPT resets. claude.ai > Settings > Billing. Keep ChatGPT Plus.
-  No longer blocks the runner; it builds one session at a time on Pro until then.
+  No longer blocks the runner; it builds up to 4 sessions at a time already (D-108).
   - The 2026-10-21 date was picked to upgrade before Pro renews on Thursday. If Pro renews on
     Thursday 2026-10-22, it renews once more before the upgrade; Settings > Billing shows the renewal
     date and how an upgrade is charged.
-  - *Done when:* you say so. After S04, the runner then allows 2 sessions in parallel, later 3 (one
-    setting in docs/RUNNER.md).
+  - *Done when:* you say so. It no longer changes the runner's cap, which is 4 (`parallel_cap` in
+    docs/RUNNER.md, D-108, 2026-12-06).
 
 - [x] **28. Confirm usage credits are off (S04).** *Closed 2026-11-16 on Blue's word of 2026-11-04
   that usage credits are off, as recorded on his signed decision sheet (docs/DECISIONS.md,

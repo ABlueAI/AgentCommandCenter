@@ -3,9 +3,9 @@
 //
 // Pins session S04's proposed all-day runner (docs/RUNNER.md "S04: the all-day runner") so the
 // prompts an interactive session will paste into the scheduled tasks can't silently lose a
-// guardrail: the settings block parses, the parallel cap stays at 1 until Blue's Max upgrade
-// (BLUE-CHECKLIST.md step 8) is ticked, schedules respect the documented one-hour minimum and avoid
-// the on-the-hour late start, the runner prompt keeps the claim, lock, usage-limit, review-loop and
+// guardrail: the settings block parses, the parallel cap is pinned at 4 (D-108) and
+// docs/COMMANDER.md and the recorded runner prompt name the same cap, schedules respect the
+// documented one-hour minimum and avoid the on-the-hour late start, the runner prompt keeps the claim, lock, usage-limit, review-loop and
 // READY TO MERGE rules, the digest stays read-only, neither writes Codex's handle, and checklist
 // step numbers stay unique. It also pins the guardrails of the all-day runner's stored prompt as
 // recorded in docs/RUNNER.md "Read back 2026-11-26 (issue #304)".
@@ -43,8 +43,17 @@ for (const line of settingsText.split('\n')) {
 }
 const cap = Number(settings.parallel_cap);
 assert(Number.isInteger(cap) && cap >= 1, `parallel_cap is a whole number >= 1 (got ${settings.parallel_cap})`);
-const step8Ticked = /^- \[x\] \*\*8\. /m.test(checklist);
-assert(step8Ticked || cap === 1, 'parallel_cap stays 1 until checklist step 8 (Max 5x) is ticked');
+// The cap was 1 on Pro until the Max 5x upgrade (checklist step 8). D-108 (docs/DECISIONS.md,
+// 2026-12-06) records the all-day runner at cap 4, the cap its routine's override 3 already set
+// (Blue, 2026-11-24: "we need to prioritize maxing out here"), without waiting for step 8. So the
+// cap is pinned at exactly 4: any change, up or down, is a PR that edits this line too.
+assert(cap === 4, `parallel_cap is 4 (D-108; got ${settings.parallel_cap})`);
+// The commander reads this value from main; its doc must name the same cap.
+const commanderDoc = read('docs', 'COMMANDER.md').replace(/\s+/g, ' ');
+assert(commanderDoc.includes('"Runner settings" on `main` (' + cap + ' today)'),
+  'docs/COMMANDER.md "The cap" names the same parallel_cap as Runner settings');
+assert(!/must say 4 \(a one-line PR Blue merges\)/.test(commanderDoc),
+  'docs/COMMANDER.md no longer says parallel_cap still has to change to 4');
 const expiry = Number(settings.lock_expiry_hours);
 assert(expiry > 0 && expiry <= 6, `lock_expiry_hours is between 0 and 6 (got ${settings.lock_expiry_hours})`);
 const hour = Number(settings.status_pr_hour);
@@ -434,6 +443,8 @@ for (const [text, label] of [
   ['The rules in that repository\'s AGENTS.md govern everything you do.', 'puts AGENTS.md over everything'],
 ]) assert(storedFlat.includes(text), `recorded runner prompt ${label}`);
 for (const login of AGENT_LOGINS) assert(stored.includes(login), `recorded runner prompt names the agent login ${login}`);
+assert(storedFlat.includes('parallel_cap is ' + cap + ', whatever Runner settings says'),
+  'recorded runner prompt\'s override 3 names the same cap as Runner settings');
 assert(!/[@＠]codex/i.test(stored), 'recorded runner prompt never writes Codex\'s handle');
 
 // D-095 plan rows (Blue, 2026-12-02: "Yes, mark done"): rows that waited only on a PC check Blue cut
