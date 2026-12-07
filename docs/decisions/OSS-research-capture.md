@@ -122,10 +122,13 @@ plan); Electron is MIT. No new paid service.
    matcher names.
    The fence policy (`app/role-fence-policy.js`) grants these two MCP names to `page-reader` alone;
    every other fenced role still refuses MCP tools.
-5. **The fence hook also gates the two tools** (`scripts/hooks/fence-write.js`): `browser_navigate`
-   only to an `https:` URL, and `browser_snapshot` never with a `filename` (which would write a
-   file outside the Write fence; Playwright resolves it against the workspace root). Playwright's
-   own `--allowed-origins` is documented as "not a security boundary", so it isn't relied on.
+5. **The fence hook also gates the two tools.** For `browser_navigate`, Mako gives the deployed
+   hook the absolute path to the module that exports `validatePageUrl` in `app/page-reader.js`.
+   The check permits public HTTPS destinations and refuses local names and non-public IP addresses.
+   The hook checks the exact URL string supplied to the browser and refuses if the policy or its
+   check is unavailable. For `browser_snapshot`, the hook refuses file output so Playwright cannot
+   write outside the Write fence. Playwright describes its own `--allowed-origins` as
+   "not a security boundary".
 6. **The report.** The pane reads the page with `browser_snapshot`, writes the title, the post and
    the comments it can see to `report.md` in its outputs folder, says what it couldn't see, and
    stops. If a robot check or login wall appears, it says so and stops; Blue clicks it himself in

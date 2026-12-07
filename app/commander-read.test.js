@@ -149,6 +149,35 @@ async function run() {
   await read(page2Fails, now).then(() => assert(false, 'a failed later page throws'),
     (e) => assert(e.code === 'http-error' && e.status === 502, 'a failure on a later page fails the whole read, never a partial count'));
 
+  // A full events page can end before the countable window, even after all three pages.
+  for (const cutoff of [false, true]) {
+    const eventPages = [];
+    const eventsOnly = async (url) => {
+      const parsed = new URL(url);
+      if (!parsed.pathname.endsWith('/events')) return ok([]);
+      const page = Number(parsed.searchParams.get('page'));
+      eventPages.push(page);
+      const batch = Array.from({ length: 100 }, () => events[0]);
+      if (cutoff && page === 2) batch[99] = events[4];
+      return ok(batch);
+    };
+    const tally = await read(eventsOnly, now);
+    assert(JSON.stringify(eventPages) === (cutoff ? '[1,2]' : '[1,2,3]'),
+      'events paging stops past the hour or at GitHub’s three-page limit');
+    assert(tally.pacingCountable === cutoff && tally.pushesLastHour === (cutoff ? 199 : 300),
+      'an incomplete events window cannot be treated as countable');
+  }
+
+  for (const [response, code, status] of [
+    [{ ok: true, status: 200, json: async () => { throw new SyntaxError('fixture JSON'); } }, 'bad-response', 200],
+    [{ ok: false, status: 403, text: async () => { throw new Error('fixture body read'); } }, 'http-error', 403],
+  ]) {
+    let refused = false;
+    try { await read(async () => response, now); }
+    catch (error) { refused = error.code === code && error.status === status; }
+    assert(refused, 'an unreadable response body reports ' + code + ' with status ' + status);
+  }
+
   process.stdout.write('\ncommander-read: ' + passed + ' passed, ' + failed + ' failed\n');
   process.exit(failed ? 1 : 0);
 }

@@ -1,0 +1,81 @@
+'use strict';
+
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const { after, test: runTest } = require('node:test');
+
+// Count each case so the gate's total includes this suite (app/test-summary-formats.test.js).
+let passed = 0;
+let failed = 0;
+function test(name, run) {
+  runTest(name, async (context) => {
+    try {
+      await run(context);
+      passed++;
+    } catch (error) {
+      failed++;
+      throw error;
+    }
+  });
+}
+after(() => process.stdout.write(`fence-launch-flags: ${passed} passed, ${failed} failed\n`));
+const { authorityArgs } = require('./authority-level');
+const pageReaderMod = require('./page-reader');
+const { DENIED_MCP_TOOLS, MCP_TOOLS } = pageReaderMod;
+const { CONTROLLED_WEBFETCH, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
+
+const main = readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+const start = main.indexOf('function buildAgentCommand(');
+const end = main.indexOf('// Video-scout: download a video', start);
+assert.ok(start >= 0 && end > start, 'the command builder is present');
+const fencedRoles = /const FENCED_ROLES = new Set\(\[([^\]]+)\]\)/.exec(main);
+assert.ok(fencedRoles, 'main declares fenced roles');
+const roles = [...fencedRoles[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
+assert.ok(roles.includes('web-scout') && roles.includes(pageReaderMod.ROLE));
+const build = vm.runInNewContext(main.slice(start, end) + '\nbuildAgentCommand;', {
+  sessionMemoryMod: require('./session-memory'),
+  AGENT_CMD: { claude: 'claude' },
+  VALID_ROLES: new Set(roles),
+  VALID_MODELS: new Set(),
+  VALID_EFFORTS: new Set(),
+  FORBIDDEN_TOOLS,
+  pageReaderMod,
+  pageReaderMcpConfigPath: () => path.join(__dirname, 'fixture-mcp.json'),
+  authorityArgs,
+  webScoutFenceLogPrefix: () => '',
+});
+
+function rules(command, flag) {
+  const matches = [...command.matchAll(new RegExp(' --' + flag + ' ([\\s\\S]*?)(?= --|$)', 'g'))];
+  assert.ok(matches.length <= 1, 'the launch emits at most one --' + flag);
+  if (!matches.length) return [];
+  const value = matches[0][1];
+  return value.startsWith("'") ? value.slice(1, -1).split(',') : value.split(' ');
+}
+
+test('fenced role CLI permission flags exactly match the launch policies', () => {
+  for (const role of roles) {
+    for (const controlled of [false, true]) {
+      const launch = { kind: 'role', role, fenced: true, permissionMode: 'auto' };
+      const pageReader = role === pageReaderMod.ROLE;
+      const webFetch = controlledWebFetchLaunch({ fenced: true, role, controlled });
+      const command = build({}, launch, webFetch);
+      assert.deepEqual(rules(command, 'disallowedTools'), pageReader
+        ? [...FORBIDDEN_TOOLS, ...DENIED_MCP_TOOLS] : [...FORBIDDEN_TOOLS]);
+      const expectedAllowed = pageReader ? [...MCP_TOOLS]
+        : role === 'web-scout' && controlled ? [CONTROLLED_WEBFETCH.allowedToolsRule] : [];
+      assert.deepEqual(rules(command, 'allowedTools'), expectedAllowed);
+      assert.equal(command.includes(' --permission-mode '), false);
+    }
+  }
+});
+
+test('current fence docs point to the implemented navigation and path checks', () => {
+  const notes = readFileSync(path.join(__dirname, '..', 'docs', 'decisions', 'OSS-research-capture.md'), 'utf8');
+  assert.match(notes, /browser_navigate[^]*?validatePageUrl[^]*?public HTTPS/);
+  const audit = readFileSync(path.join(__dirname, '..', 'AUDIT-REPORT.md'), 'utf8');
+  assert.match(audit, /launcher and hook use native realpath/);
+  assert.match(audit, /hook checks the resolved target or its nearest existing ancestor/);
+});
