@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { after, test as runTest } from 'node:test';
 import * as whisper from './stt-bootstrap.js';
 import * as kokoro from './tts-device-config.js';
 
 const commitPattern = /^[0-9a-f]{40}$/;
 const testRevision = 'a'.repeat(40);
+
+let passed = 0;
+let failed = 0;
+// Counted like the other node:test suites, so the gate's total includes this one (test-summary-formats.test.js).
+function test(name, run) {
+  runTest(name, async (t) => {
+    try { await run(t); passed++; } catch (error) { failed++; throw error; }
+  });
+}
+after(() => process.stdout.write(`speech-model-revisions: ${passed} passed, ${failed} failed\n`));
 
 test('Whisper uses its configured commit on both backends', async () => {
   assert.ok(whisper.WHISPER_MODEL_REVISION === null || commitPattern.test(whisper.WHISPER_MODEL_REVISION));

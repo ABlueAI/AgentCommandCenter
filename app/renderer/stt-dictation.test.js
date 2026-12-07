@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { registerHooks } = require('node:module');
-const { test } = require('node:test');
+const { after, test: runTest } = require('node:test');
 
 // Load the real Dictate module with browser audio and the model pipeline stubbed.
 async function dictation(t, { decodeError, closeError, stopMode, model } = {}) {
@@ -87,6 +87,16 @@ function assertRefused({ stt, track, statuses, results }, reason) {
   assert.match(statuses.at(-1).detail, reason);
   assert.deepEqual(results, []);
 }
+
+let passed = 0;
+let failed = 0;
+// Counted like the other node:test suites, so the gate's total includes this one (test-summary-formats.test.js).
+function test(name, run) {
+  runTest(name, async (t) => {
+    try { await run(t); passed++; } catch (error) { failed++; throw error; }
+  });
+}
+after(() => process.stdout.write(`stt-dictation: ${passed} passed, ${failed} failed\n`));
 
 test('a recorder that stops by itself clears Dictate and releases the microphone', async (t) => {
   const capture = await dictation(t);
