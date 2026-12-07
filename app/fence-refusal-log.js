@@ -17,27 +17,49 @@ const MARKER = /^[0-9a-f-]{36}_(.+)_(fence-[a-z-]+)$/;
 
 // The hook creates one empty marker per refusal in this instance's temp directory, outside the
 // pane's writable sandbox. Main never opens marker files or handles raw terminal output.
+// A marker main does not recognise (a tag or tool missing from the lists above) is still reported,
+// with a constant line that never echoes the file name, so a refusal is never dropped unseen.
+function lineFor(name) {
+  const fields = MARKER.exec(name);
+  if (!fields || !TOOLS.has(fields[1]) || !TAGS.has(fields[2])) {
+    return 'Web Scout fence: unrecognized refusal diagnostic [fence-log-unrecognized]';
+  }
+  return 'Web Scout fence: ' + fields[1] + ' [' + fields[2] + ']';
+}
+
 function openFenceRefusalLog(tempDir, log) {
   const directory = fs.mkdtempSync(path.join(tempDir, 'mako-web-scout-fence-'));
   let readFailed = false;
+  // Markers already logged whose removal failed: retried on each drain, never logged twice.
+  const stuck = new Set();
   function drain() {
+    let names;
     try {
-      for (const name of fs.readdirSync(directory)) {
-        const fields = MARKER.exec(name);
-        if (!fields || !TOOLS.has(fields[1]) || !TAGS.has(fields[2])) continue;
-        fs.unlinkSync(path.join(directory, name));
-        log('Web Scout fence: ' + fields[1] + ' [' + fields[2] + ']');
-      }
+      names = fs.readdirSync(directory);
       readFailed = false;
     } catch {
       if (!readFailed) log('Web Scout fence: could not read refusal diagnostics [fence-log-read-failed]');
       readFailed = true;
+      return;
+    }
+    // Each marker is logged before it is removed, so a failed removal never loses its refusal
+    // or stops the markers after it.
+    for (const name of names) {
+      if (!stuck.has(name)) log(lineFor(name));
+      try {
+        fs.unlinkSync(path.join(directory, name));
+        stuck.delete(name);
+      } catch {
+        if (!stuck.has(name)) log('Web Scout fence: could not clear a refusal diagnostic [fence-log-remove-failed]');
+        stuck.add(name);
+      }
     }
   }
   const timer = setInterval(drain, 500);
   timer.unref();
 
   return {
+    drain,
     // Only base64 reaches PowerShell syntax, regardless of the characters in the temp path.
     commandPrefix: '$env:' + DIRECTORY_ENV + " = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('"
       + Buffer.from(directory, 'utf8').toString('base64') + "')); ",
@@ -50,4 +72,4 @@ function openFenceRefusalLog(tempDir, log) {
   };
 }
 
-module.exports = { openFenceRefusalLog };
+module.exports = { openFenceRefusalLog, TOOLS, TAGS };

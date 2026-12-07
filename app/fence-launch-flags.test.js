@@ -4,7 +4,23 @@ const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const { test } = require('node:test');
+const { after, test: runTest } = require('node:test');
+
+// Count each case so the gate's total includes this suite (app/test-summary-formats.test.js).
+let passed = 0;
+let failed = 0;
+function test(name, run) {
+  runTest(name, async (context) => {
+    try {
+      await run(context);
+      passed++;
+    } catch (error) {
+      failed++;
+      throw error;
+    }
+  });
+}
+after(() => process.stdout.write(`fence-launch-flags: ${passed} passed, ${failed} failed\n`));
 const { authorityArgs } = require('./authority-level');
 const pageReaderMod = require('./page-reader');
 const { DENIED_MCP_TOOLS, MCP_TOOLS } = pageReaderMod;

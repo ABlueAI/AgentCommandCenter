@@ -1128,8 +1128,8 @@ function killPaneTreesOnShutdown() {
 app.on('before-quit', () => { killPaneTreesOnShutdown(); });
 app.on('before-quit', () => { closeControlledRunOnShutdown(); });
 app.on('will-quit', () => {
-  webScoutFenceLog?.close();
   paneStatusNotifications.dispose();
+  webScoutFenceLog?.close();
   if (sessionMemoryLease?.ok) {
     sessionMemoryLease.release();
     sessionMemoryLease = null;

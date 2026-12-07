@@ -269,7 +269,7 @@ section('5. Fence hook gates (the real hook)');
   ]) {
     const result = run(nav, { url: 'https://example.org/' }, { ...env, [policyKey]: policyPath });
     assert(result.status === 2 && result.stderr.includes('[' + tag + ']')
-      && !result.stderr.includes('example.org') && !result.stderr.includes(sandbox),
+      && !/example\.org/.test(result.stderr) && !result.stderr.includes(sandbox),
     'navigation visibly refuses with ' + tag);
   }
   for (const u of ['http://www.reddit.com/', 'file:///etc/passwd', 'https://u:p@example.org/', 'chrome://settings', 'javascript:alert(1)', '', 'https://example.org/' + 'a'.repeat(2000)]) {
