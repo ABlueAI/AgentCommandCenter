@@ -131,6 +131,46 @@ if (box && placeholder && focus && input && invalid) {
   }
 }
 
+// --- input and select (issue #408) --------------------------------------------------------------
+// The same measures for every text box and drop-down: edge 3:1 on the dialog, text and placeholder
+// 4.5:1 on the field.
+const select = rule('select');
+const inputHint = rule('input::placeholder');
+assert(select && inputHint, 'styles.css styles select and the input placeholder');
+if (select && input && inputHint) {
+  assert(inputHint.opacity === '1', 'the input placeholder colour is not dimmed further by opacity');
+  for (const [name, tokens] of Object.entries(themes)) {
+    const dialog = resolveColour(tokens['--panel'], tokens);
+    const inputSurface = resolveColour(input.background, tokens);
+    const selectSurface = resolveColour(select.background, tokens);
+    const inputEdge = contrast(resolveColour(shorthandColour(input.border), tokens), dialog);
+    const selectEdge = contrast(resolveColour(shorthandColour(select.border), tokens), dialog);
+    assert(inputEdge >= 3, `${name}: input edge vs dialog ${inputEdge.toFixed(2)}:1 (needs 3:1)`);
+    assert(selectEdge >= 3, `${name}: select edge vs dialog ${selectEdge.toFixed(2)}:1 (needs 3:1)`);
+    const inputText = contrast(resolveColour(input.color, tokens), inputSurface);
+    const selectText = contrast(resolveColour(select.color, tokens), selectSurface);
+    assert(inputText >= 4.5 && selectText >= 4.5, `${name}: field text ${inputText.toFixed(2)}:1 / ${selectText.toFixed(2)}:1 (needs 4.5:1)`);
+    const hint = contrast(resolveColour(inputHint.color, tokens), inputSurface);
+    assert(hint >= 4.5, `${name}: input placeholder on the field ${hint.toFixed(2)}:1 (needs 4.5:1)`);
+  }
+}
+// #408's low: no later, more specific rule may give a field the faint --border edge again.
+{
+  const faint = [];
+  let fieldRules = 0;
+  for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const fields = m[1].split(',').map((s) => s.trim()).filter((s) => /(^|[\s>+~])(input|select|textarea)\b/.test(s));
+    if (!fields.length) continue;
+    fieldRules++;
+    const d = declarations(m[2]);
+    for (const prop of ['border', 'border-color']) {
+      if (d[prop] && /var\(--border\)/.test(d[prop])) faint.push(`${fields.join(', ')} { ${prop}: ${d[prop]} }`);
+    }
+  }
+  assert(fieldRules >= 10, `the field rules are found (${fieldRules})`);
+  assert(faint.length === 0, `no input, select or textarea rule uses the faint --border edge${faint.length ? ': ' + faint.join('; ') : ''}`);
+}
+
 // The dialog the box sits in really uses --panel, the surface measured above.
 assert((rule('.modal') || {}).background === 'var(--panel)', 'the dialog surface is --panel');
 // No inline style or class on the field overrides the shared rule.
