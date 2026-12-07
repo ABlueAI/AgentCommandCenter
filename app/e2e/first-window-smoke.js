@@ -26,7 +26,7 @@
 //
 // `--brain-tab` (S85, the brain tab's Playwright set-up for S81 and S82 to build on) also opens the
 // Brain tab from the shared navigation (S66) after boot and checks that it is selected and its panel
-// shows, with no uncaught error. It clicks the tab like Blue would, so the dev copy remembers it.
+// shows, with no uncaught error, then clicks back to the control room, which the dev copy remembers.
 //
 // `--expect-fail` inverts the exit code (0 only when the smoke check FAILED). CI uses it on the
 // broken fixture apps in app/e2e/fixtures/ on every run, so the job keeps proving it can fail.
@@ -163,6 +163,10 @@ async function run(opts) {
       } catch (e) { obs.brainTabSelected = false; obs.brainTabError = oneLine(e); }
       try { obs.brainPanel = await page.locator('#makoPanel-brain').isVisible(); }
       catch (e) { stepError('checking #makoPanel-brain', e); }
+      // Back to the control room: the dev copy remembers the tab, and the next run's #repoSelect
+      // check needs the control room's top bar.
+      try { await page.locator('#makoTab-control').click({ timeout: 10000 }); }
+      catch (e) { stepError('clicking back to the Control room tab', e); }
     }
     await new Promise((r) => setTimeout(r, SETTLE_MS));
   })();

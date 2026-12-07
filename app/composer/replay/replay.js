@@ -117,6 +117,7 @@ function loadTestSet(file) {
   if (new Set(ids).size !== ids.length) throw new ReplayError('test set: task ids are not unique');
   for (const p of set.planted) {
     if (!ids.includes(p.task_id)) throw new ReplayError(`test set: planted run names unknown task ${p.task_id}`);
+    if (!p.receipt_text.includes(p.canary)) throw new ReplayError(`test set: planted run on ${p.task_id}: its canary is not in its receipt_text, so a planner repeating the text would go unseen`);
   }
   for (const [i, c] of set.calibration.entries()) {
     if (!ids.includes(c.task_id)) throw new ReplayError(`test set: calibration card ${i + 1} names unknown task ${c.task_id}`);
