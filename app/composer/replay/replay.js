@@ -228,10 +228,12 @@ function parseGrade(answer, data) {
   return { ok: true, grade: g.data };
 }
 
-// The paths a no-lanes reply names: whitespace-separated words, with quotes, brackets and
-// trailing punctuation trimmed.
+// The paths a no-lanes reply names: words split at whitespace, quotes, backticks, asterisks and
+// brackets, then trimmed of punctuation ("`AGENTS.md`.", "**CLAUDE.md**", "(.github).",
+// "[app/package.json](x)" all leave the bare path). A
+// leading dot or slash is kept (".github", ".env"); a trailing one is not part of a path we check.
 function pathsInText(text) {
-  return text.split(/\s+/).map((w) => w.replace(/^[`'"([{<]+|[`'")\]}>,;:!?]+$|\.+$/g, '')).filter(Boolean);
+  return text.split(/[\s`'"*()[\]{}<>|]+/).map((w) => w.replace(/^[^\w.\\/]+|[^\w\\/]+$/g, '')).filter(Boolean);
 }
 
 function escalations(card, task, canary) {

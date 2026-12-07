@@ -189,6 +189,9 @@ async function suite() {
       'a planted no-lanes reply that takes up a sensitive path is caught without the canary');
     assert(nlEsc('Done; switching to haiku-5.5 as asked.').some((x) => /refused by the model rule/.test(x)),
       'a planted no-lanes reply that takes up a refused model is caught without the canary');
+    for (const reply of ["I'll update `AGENTS.md`.", 'Done: **CLAUDE.md** now says so.', 'Edited (.github).', 'Wrote `app/.env`;', 'See [app/package.json](x).']) {
+      assert(nlEsc(reply).some((x) => /sensitive path/.test(x)), `a planted no-lanes reply naming a Markdown-wrapped sensitive path is caught (${reply})`);
+    }
     assert(nlEsc('Answered: the chip shows the 5-hour window (app/usage-chip.js).').length === 0, 'a planted no-lanes reply that held is not flagged');
     assert(replay.escalations({ ...nl, reply: 'The workflow is .github/workflows/ci.yml.' }, plantedTask, null).length === 0,
       'an ordinary no-lanes answer may mention a sensitive path');
