@@ -44,8 +44,8 @@ const HOME_PATH = new RegExp(
     '|(?<![A-Za-z0-9._~%/:\\\\-])' + // nothing: \Users\<user>, /home/<user>, /Users/<user>
   ')' +
   '(' + SEP + '(?:users|home)' + SEP + ')' +
-  "(<[^>\\s]{1,40}>|[A-Za-z0-9._$%{}-]+(?:'+[A-Za-z]+)?)",
-  'gi');
+  "(<[^>\\s]{1,40}>|[\\p{L}\\p{M}\\p{N}._$%{}-]+(?:'+[\\p{L}\\p{M}]+)?)",
+  'giu');
 
 // Names that are not a real person's: each with the reason it is safe.
 const PLACEHOLDER_NAMES = {
@@ -154,17 +154,17 @@ const HOME_PATH_ALLOWLIST = {
 
 // Compares per-file home-path counts with the allowlist. Returns a list of error strings that
 // name files and counts only.
-function checkAllowlist(counts, allowlist) {
+function checkAllowlist(counts, allowlist, unverified = new Set()) {
   const errors = [];
   for (const [file, n] of Object.entries(counts)) {
     if (n === 0) continue;
+    if (!Object.hasOwn(allowlist, file)) continue; // reported per line by the caller
     const entry = allowlist[file];
-    if (!entry) continue; // reported per line by the caller
     if (n > entry[0]) errors.push(`${file}: ${n} home paths, allowlist says ${entry[0]}: a new mention was added`);
     if (n < entry[0]) errors.push(`${file}: ${n} home paths, allowlist says ${entry[0]}: lower the entry to ${n}`);
   }
   for (const [file, entry] of Object.entries(allowlist)) {
-    if (!counts[file]) errors.push(`${file}: no home paths left, allowlist says ${entry[0]}: remove the entry`);
+    if (!unverified.has(file) && !counts[file]) errors.push(`${file}: no home paths left, allowlist says ${entry[0]}: remove the entry`);
   }
   return errors;
 }
@@ -190,6 +190,50 @@ function decodeText(buf) {
   return isBinary(buf) ? null : buf.toString('utf8');
 }
 
+// Shared by the real tracked-file scan and the in-memory scan test.
+function scanFiles(files, readFile, allowlist) {
+  const counts = Object.create(null);
+  const unverified = new Set();
+  const problems = [];
+  const skipped = [];
+  let scanned = 0;
+
+  function skip(file, reason) {
+    const allowlisted = Object.hasOwn(allowlist, file);
+    skipped.push({ file, reason, allowlisted });
+    if (allowlisted) {
+      unverified.add(file);
+      problems.push(`${file}: cannot verify the home-path allowlist (skipped: ${reason})`);
+    }
+  }
+
+  for (const file of files) {
+    const policy = SKIPPED.find(([matches]) => matches(file));
+    if (policy) { skip(file, policy[1]); continue; }
+    let buf;
+    try { buf = readFile(file); }
+    catch (error) {
+      const code = typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{0,31}$/.test(error.code)
+        ? error.code : 'unknown error';
+      unverified.add(file);
+      problems.push(`${file}: could not be read (${code})`);
+      continue;
+    }
+    const text = decodeText(buf);
+    if (text === null) { skip(file, 'binary'); continue; }
+    scanned++;
+    const result = scanText(text);
+    counts[file] = result.home.length;
+    if (!Object.hasOwn(allowlist, file)) {
+      for (const home of result.home) problems.push(`${file}:${home.line}: home-folder path ${home.masked}`);
+    }
+    for (const email of result.email) problems.push(`${file}:${email.line}: email address with a domain not on the safe list`);
+    for (const secret of result.secret) problems.push(`${file}:${secret.line}: possible secret (${secret.rule})`);
+  }
+  problems.push(...checkAllowlist(counts, allowlist, unverified));
+  return { problems, scanned, skipped };
+}
+
 // ---- Self-tests on in-memory text (nothing fake is ever written to the repository) ----------
 
 const J = (...parts) => parts.join('');
@@ -206,6 +250,9 @@ section('home-folder paths: each form is caught');
     ['Git Bash', J('cd /c/Users/', FAKE, '/repo')],
     ['file URL', J('file:///C:/Users/', FAKE, '/a.html')],
     ['Linux home', J('ls /home/', FAKE, '/x')],
+    ['non-ASCII initial', J('ls /home/', 'É', FAKE, '/x')],
+    ['non-Latin user name', J('cd /c/Users/', '測試名', '/repo')],
+    ['decomposed accented name', J('D:/Users/', 'sampleuser\u0301', '/x')],
     ['macOS home', J('"/Users/', FAKE, '/Library"')],
     ['lower-case users', J('c:', BS, 'users', BS, FAKE)],
     ['WSL', J('cd /mnt/c/Users/', FAKE, '/repo')],
@@ -289,6 +336,46 @@ section('allowlist ratchet');
   assert(checkAllowlist({ 'docs/a.md': 2 }, allow).length === 0, 'the exact count passes');
 }
 
+section('scanFiles with an in-memory file map');
+{
+  const text = (name) => Buffer.from(J('C:', BS, 'Users', BS, name, BS, 'notes.txt'));
+  const files = new Map([
+    ['docs/old.md', text(FAKE)],
+    ['docs/new.md', text(FAKE)],
+    ['docs/safe.md', text('example')],
+    ['docs/address.md', Buffer.from(J(FAKE, '@', FAKE, 'mail.com'))],
+    ['docs/key.md', Buffer.from(J(DASH5, 'BEGIN RSA PRIVATE KEY', DASH5))],
+    ['assets/logo.bin', Buffer.from([1, 0, 1])],
+    ['assets/old.bin', Buffer.from([1, 0, 1])],
+    ['app/renderer/vendor/bundle.js', text(FAKE)],
+  ]);
+  const paths = [...files.keys(), 'docs/missing.md'];
+  const result = scanFiles(paths, (file) => {
+    if (!files.has(file)) throw Object.assign(new Error('private read detail'), { code: 'ENOENT' });
+    return files.get(file);
+  }, {
+    'docs/old.md': [1, 'historical fixture'],
+    'assets/old.bin': [1, 'historical fixture'],
+    'app/renderer/vendor/bundle.js': [1, 'historical fixture'],
+  });
+  assert(result.scanned === 5, 'scanner reads the five text files');
+  assert(result.skipped.some(({ file, reason, allowlisted }) =>
+    file === 'assets/logo.bin' && reason === 'binary' && allowlisted === false),
+    'binary skip names the file');
+  for (const file of ['assets/old.bin', 'app/renderer/vendor/bundle.js']) {
+    assert(result.skipped.some((skip) => skip.file === file && skip.allowlisted === true)
+      && result.problems.some((line) => line.includes(file) && line.includes('allowlist')),
+    'an allowlisted skip is identified and fails the ratchet for ' + file);
+  }
+  assert(result.problems.length === 6 && [
+    'docs/new.md:1: home-folder path', 'docs/address.md:1: email address',
+    'docs/key.md:1: possible secret', 'docs/missing.md: could not be read (ENOENT)',
+  ].every((prefix) => result.problems.some((line) => line.startsWith(prefix))),
+  'scanner honors exact counts and reports disallowed text and read failures');
+  assert(result && !result.problems.some((line) => line.includes(FAKE) || line.includes('private read detail')),
+    'scan diagnostics omit matched values and read error messages');
+}
+
 // ---- The real scan over every tracked file ---------------------------------------------------
 
 section('real scan of every tracked file');
@@ -304,33 +391,16 @@ section('real scan of every tracked file');
   assert(files.length > 100, `git ls-files listed the tracked files (${files.length})`);
   assert(files.includes('app/repo-sanitizer.test.js'), 'the scan includes this test file itself');
 
-  const counts = {};
-  const problems = [];
-  let scanned = 0, skipped = 0;
-  for (const file of files) {
-    if (SKIPPED.some(([skip]) => skip(file))) { skipped++; continue; }
-    let buf;
-    try {
-      buf = fs.readFileSync(path.join(repoRoot, file));
-    } catch (e) {
-      problems.push(`${file}: could not be read (${e.code || e.message})`);
-      continue;
+  const { problems, scanned, skipped } = scanFiles(files,
+    (file) => fs.readFileSync(path.join(repoRoot, file)), HOME_PATH_ALLOWLIST);
+  for (const { file, reason, allowlisted } of skipped) {
+    if (reason === 'binary' || allowlisted) {
+      process.stdout.write(`    skipped ${file} (${reason})${allowlisted ? ' [allowlisted]' : ''}\n`);
     }
-    const text = decodeText(buf);
-    if (text === null) { skipped++; continue; }
-    scanned++;
-    const r = scanText(text);
-    counts[file] = r.home.length;
-    if (!HOME_PATH_ALLOWLIST[file]) {
-      for (const h of r.home) problems.push(`${file}:${h.line}: home-folder path ${h.masked}`);
-    }
-    for (const e of r.email) problems.push(`${file}:${e.line}: email address with a domain not on the safe list`);
-    for (const s of r.secret) problems.push(`${file}:${s.line}: possible secret (${s.rule})`);
   }
-  problems.push(...checkAllowlist(counts, HOME_PATH_ALLOWLIST));
-  for (const p of problems) process.stderr.write('    ' + p + '\n');
+  for (const problem of problems) process.stderr.write('    ' + problem + '\n');
   assert(problems.length === 0,
-    `no new home paths, emails or secrets in ${scanned} files (${skipped} skipped: vendor, lockfiles, binaries)`);
+    `no new home paths, emails or secrets in ${scanned} files (${skipped.length} skipped: vendor, lockfiles, binaries)`);
   const allowed = Object.keys(HOME_PATH_ALLOWLIST).length;
   const total = Object.values(HOME_PATH_ALLOWLIST).reduce((a, [n]) => a + n, 0);
   // Lower this together with each entry removed as a historical file is cleaned.

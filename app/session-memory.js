@@ -310,8 +310,8 @@ function createSessionMemoryStore({ userDataDir, fsImpl = fs, now = () => new Da
     });
   }
 
-  // S46: the session showed activity (main calls this from the pane's output, at most once an hour
-  // per session). Only an open record is touched.
+  // S46: main records successful pane input and admitted prompts, at most once an hour per
+  // session. Only an open record is touched.
   function touch(sessionId) {
     if (!isSessionId(sessionId)) return refuse(REASON.BAD_SESSION_ID);
     return update((records) => {

@@ -252,12 +252,25 @@ section('5. Fence hook gates (the real hook)');
     assert(r.status === 2 && r.stderr.includes('[fence-page-denied]'),
       'navigation refuses a URL the browser would get with surrounding whitespace ' + JSON.stringify(u));
   }
-  const missingPolicy = { ...env, [policyKey]: '' };
-  const badPolicy = { ...env, [policyKey]: path.join(sandbox, 'missing.js') };
-  for (const hookEnv of [missingPolicy, badPolicy]) {
-    const result = run(nav, { url: 'https://example.org/' }, hookEnv);
-    assert(result.status === 2 && result.stderr.includes('[fence-page-check-unavailable]')
-      && !result.stderr.includes(sandbox), 'navigation visibly refuses when the shared check is unavailable');
+  const policyFixture = (name, source) => {
+    const file = path.join(sandbox, name + '.js');
+    fs.writeFileSync(file, source);
+    return file;
+  };
+  const validExports = "MAX_URL_LENGTH: 2000, REASON: { CHECK_UNAVAILABLE: 'unavailable' }, ";
+  for (const [policyPath, tag] of [
+    ['', 'fence-page-policy-missing'],
+    ['relative.js', 'fence-page-policy-path-invalid'],
+    [path.join(sandbox, 'missing.js'), 'fence-page-policy-load-failed'],
+    [policyFixture('invalid', 'module.exports = {}'), 'fence-page-policy-invalid'],
+    [policyFixture('throws', "module.exports = {" + validExports + "validatePageUrl() { throw new Error('synthetic'); }}"), 'fence-page-check-failed'],
+    [policyFixture('bad-result', "module.exports = {" + validExports + "validatePageUrl() { return {}; }}"), 'fence-page-check-failed'],
+    [policyFixture('unavailable', "module.exports = {" + validExports + "validatePageUrl() { return { ok: false, reason: 'unavailable' }; }}"), 'fence-page-check-unavailable'],
+  ]) {
+    const result = run(nav, { url: 'https://example.org/' }, { ...env, [policyKey]: policyPath });
+    assert(result.status === 2 && result.stderr.includes('[' + tag + ']')
+      && !/example\.org/.test(result.stderr) && !result.stderr.includes(sandbox),
+    'navigation visibly refuses with ' + tag);
   }
   for (const u of ['http://www.reddit.com/', 'file:///etc/passwd', 'https://u:p@example.org/', 'chrome://settings', 'javascript:alert(1)', '', 'https://example.org/' + 'a'.repeat(2000)]) {
     const r = run(nav, { url: u });
@@ -303,7 +316,9 @@ fs.writeFileSync(path.join(USER_DATA, 'settings.json'), JSON.stringify({ project
 const ENTRY_URL = pathToFileURL(path.join(__dirname, 'renderer', 'index.html')).toString();
 const record = { handled: new Map(), on: new Map(), appHandlers: new Map(), spawnArgs: [], webContents: null };
 function electronStub() {
-  const wc = { mainFrame: { url: ENTRY_URL }, on() {}, once() {}, send() {}, setWindowOpenHandler() {}, openDevTools() {}, session: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } };
+  const wc = { mainFrame: { url: ENTRY_URL }, on() {}, once() {}, send(ch, line) {
+    if (ch === 'main-error') (record.errors ??= []).push(line);
+  }, setWindowOpenHandler() {}, openDevTools() {}, session: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } };
   record.webContents = wc;
   const w = new Proxy({ webContents: wc, isDestroyed: () => false, isMinimized: () => false }, { get(t, k) { return k in t ? t[k] : () => {}; } });
   class BrowserWindow { constructor() { return w; } static getAllWindows() { return []; } }
@@ -373,7 +388,19 @@ Module._load = function (request) {
   } else {
     const noBrowser = await prepare(good, { url: URL_OK });
     assert(noBrowser.ok === false && noBrowser.error === 'page-reader-browser-missing' && /playwright install chromium/.test(noBrowser.hint), 'without the browser the launch refuses visibly with the fix');
+    // Issue #364: a Chromium folder of another build doesn't count; only the build the MCP server's
+    // playwright-core names, with Playwright's install marker, does.
     fs.mkdirSync(path.join(BROWSERS, 'chromium-1234'), { recursive: true });
+    fs.writeFileSync(path.join(BROWSERS, 'chromium-1234', 'INSTALLATION_COMPLETE'), '');
+    const pbMod = require('./page-reader-browser');
+    const wantRevision = pbMod.chromiumRevision(pbMod.resolvePlaywrightCore(path.join(__dirname, 'node_modules', '@playwright', 'mcp')));
+    assert(wantRevision !== '1234', 'the stale fixture build differs from the build the MCP server needs');
+    const staleBrowser = await prepare(good, { url: URL_OK });
+    assert(staleBrowser.ok === false && staleBrowser.error === 'page-reader-browser-missing'
+      && staleBrowser.hint.includes(`needs Chromium build ${wantRevision}`) && /playwright install chromium/.test(staleBrowser.hint),
+    'a stale Chromium build is refused visibly, naming the build Playwright needs');
+    fs.mkdirSync(path.join(BROWSERS, `chromium-${wantRevision}`), { recursive: true });
+    fs.writeFileSync(path.join(BROWSERS, `chromium-${wantRevision}`, 'INSTALLATION_COMPLETE'), '');
     const r = await prepare(good, { url: URL_OK });
     assert(r.ok === true && typeof r.dir === 'string', 'a good URL prepares a folder');
     const rel = path.relative(OUTPUTS, r.dir);
@@ -427,6 +454,32 @@ Module._load = function (request) {
       'the web-scout launch receives no page-reader policy');
     const scoutCmd = scout.ok ? scoutSpawn.args[scoutSpawn.args.indexOf('-Command') + 1] : '';
     assert(scoutCmd.indexOf('--mcp-config') === -1 && scoutCmd.indexOf('mcp__') === -1, 'other roles get no MCP config or MCP tools');
+    assert(!cmd.includes('BLUE_HELM_FENCE_LOG_DIR'), 'Page Reader receives no Web Scout diagnostic directory');
+    const logDirArg = scoutCmd.match(/^\$env:BLUE_HELM_FENCE_LOG_DIR = .*FromBase64String\('([a-zA-Z\d+/=]+)'\)\); /);
+    assert(logDirArg, 'only the Web Scout command sets the hook diagnostic directory');
+    if (logDirArg) {
+      const logDir = Buffer.from(logDirArg[1], 'base64').toString('utf8');
+      if (process.platform === 'win32') {
+        const shell = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+          logDirArg[0] + '[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($env:BLUE_HELM_FENCE_LOG_DIR))',
+        ], { encoding: 'utf8', timeout: 10000, windowsHide: true });
+        assert(shell.status === 0 && shell.stdout.trim() === logDirArg[1],
+          'Windows PowerShell sets the exact diagnostic path before running Claude');
+      }
+      const denied = spawnSync(process.execPath, [path.join(hooks, 'fence-write.js')], {
+        input: JSON.stringify({ cwd: webSandbox.dir, tool_name: 'WebFetch', tool_input: {
+          url: 'https://example.org/synthetic-url', prompt: 'synthetic prompt',
+        } }),
+        env: { ...scoutSpawn.env, BLUE_HELM_FENCE_LOG_DIR: logDir, BLUE_HELM_CONTROLLED_WEBFETCH_MODE: policy.CONTROLLED_WEBFETCH.origin },
+        encoding: 'utf8',
+      });
+      assert(denied.status === 2, 'the deployed Web Scout hook refuses the synthetic fetch');
+      const expected = 'Web Scout fence: WebFetch [fence-webfetch-denied]';
+      const until = Date.now() + 3000;
+      while (!record.errors?.includes(expected) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 25));
+      assert(record.errors?.filter((line) => line.includes('Web Scout fence')).join('\n') === expected,
+        'Logs receives exactly the tool and refusal tag from the deployed hook');
+    }
 
     // The report hand-off: the Reviewer never starts in the page-reader's folder.
     const toReviewer = record.handled.get('page-report-to-reviewer');

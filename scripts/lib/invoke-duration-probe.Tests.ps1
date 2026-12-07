@@ -44,6 +44,24 @@ Describe 'Invoke-DurationProbe: output parsing (stubbed job IO -- no process, no
         $r.IsLive   | Should Be $false
         $r.TimedOut | Should Be $false
     }
+    It 'chooses the first delimited metadata line and trims the live flag' {
+        Reset-Stub
+        $global:StubReceive = @('fixture status', '31.1| True ', '99|False')
+        $r = Invoke-DurationProbe -YtDlp 'x' -Url $U -TimeoutSec 30
+        $r.Duration | Should Be 32
+        $r.IsLive | Should Be $true
+    }
+
+    It 'refuses an unrepresentable duration with the probe diagnostic' {
+        Reset-Stub
+        $global:StubReceive = '9999999999999999999|False'
+        Mock Write-Host {}
+        $r = Invoke-DurationProbe -YtDlp 'x' -Url $U -TimeoutSec 30
+        $r.Duration | Should Be $null
+        $r.TimedOut | Should Be $false
+        Assert-MockCalled Write-Host -Exactly 1 -Scope It -ParameterFilter { $Object -match 'duration probe itself failed' }
+    }
+
     It 'reports is_live=True' {
         Reset-Stub; $global:StubReceive = '3600|True'
         (Invoke-DurationProbe -YtDlp 'x' -Url $U -TimeoutSec 30).IsLive | Should Be $true

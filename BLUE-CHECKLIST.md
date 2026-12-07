@@ -1242,8 +1242,10 @@ you upgrade (step 8).
   each PC that has used the page reader, on the next Tuesday or Friday PC-check evening after merging
   PR #346. Step 98 comes from PR #346; step numbers 92 and 94 to 97 belong to open PRs. The PR moves
   Playwright to 1.66.0-alpha-2026-11-18, which needs Chromium build 1255 (the old pin used 1252;
-  verified from each version's `browsers.json`). Mako's own check passes with the old build still on
-  disk, so without this step the page reader fails only inside its pane.
+  verified from each version's `browsers.json`). Once PR #476 (issue #364) is merged, Mako refuses
+  the page reader up front on a PC with the old build and its hint gives the install command below;
+  before that, its check passed with the old build still on disk and the page reader failed only
+  inside its pane.
   - In PowerShell, run `node --version`: it must be 20 or later (the new `@playwright/mcp` needs it).
   - Pull `main`, run `npm ci` in `app`, then `npx playwright install chromium` in `app`, and restart
     Mako fully.
@@ -1981,6 +1983,21 @@ accounts and drive permissions.
     goes into the same PR, and it asks again.
   - *Done when:* your comment on S89's PR (from your own login, unedited by anyone else) says the
     topics read right. An agent ticks this with the date and a link to that comment.
+
+Step 110 comes from PR #459.
+
+- [ ] **110. Re-deploy the fence hook after PR #459 merges, and send the next Web Scout fence lines.**
+  **About 5 minutes**, the next time you open Mako after merging PR #459, plus one copy-paste after
+  the next Web Scout run whose searches are rejected. PR #459 changes the fence hook again, and Mako
+  refuses to launch the fenced roles (Web Scout, Source Scout, Operator and Page panes) until the
+  deployed copy matches the new one. This is a set-up step, not a PC check (D-095).
+  - Pull `main`, run `scripts/sync-roles.ps1`, and restart Mako fully (close every window).
+  - **New Agent > 🌐 Web Scout**, **Create & Launch**: the pane should start.
+  - The next time a Web Scout run says searches were rejected (issue #389), open the **Logs** tab and
+    copy every line that starts with `Web Scout fence` from that run into issue #389 (they hold only
+    a tool name and a tag, never a query, URL or path). If there are none, say "zero lines".
+  - *Done when:* the pane starts and you have posted the lines (or "zero lines") on issue #389; an
+    agent ticks this with the date and a link to your comment.
 
 ## From the Composer v1 sign-off (PR #424)
 
