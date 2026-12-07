@@ -111,7 +111,9 @@ assert(real.every((r) => smokeRuns.indexOf(r) > Math.max(...controls.map((c) => 
 assert(plain.length === 1 && brain.length === 1 && smokeRuns.indexOf(plain[0]) < smokeRuns.indexOf(brain[0]),
   'the plain check runs before the brain-tab check (the brain-tab click is remembered by the dev copy)');
 const stepTimeouts = [...job.matchAll(/^        timeout-minutes: (\d+)$/gm)];
-assert(stepTimeouts.length === smokeRuns.length, 'every smoke step has its own timeout');
+// S74 adds its cut-check step (app/e2e-cut-checks.test.js pins it); it needs its own timeout too.
+const cutRuns = runs.filter((r) => r.includes('e2e/cut-checks.js'));
+assert(stepTimeouts.length === smokeRuns.length + cutRuns.length, 'every smoke step has its own timeout');
 
 process.stdout.write('\nthe Playwright pin\n');
 const pkg = JSON.parse(read('app', 'package.json'));
