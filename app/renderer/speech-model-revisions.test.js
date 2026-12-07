@@ -41,3 +41,13 @@ test('Kokoro exposes its pending revision and refuses to silently ignore a suppl
   assert.deepEqual(kokoro.getKokoroModelLoadOptions('wasm'), { device: 'wasm', dtype: 'q8' });
   assert.throws(() => kokoro.getKokoroModelLoadOptions('wasm', testRevision), /does not support.*revision/i);
 });
+
+test('Kokoro loads only through the revision-checking options, so a configured pin is never dropped', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('./tts.js', import.meta.url), 'utf8');
+  const loads = [...source.matchAll(/from_pretrained\(([^)]*\))?[^)]*\)/g)].map((m) => m[0]);
+  assert.ok(loads.length > 0, 'tts.js loads Kokoro');
+  for (const call of loads) {
+    assert.match(call, /^from_pretrained\(MODEL_ID, getKokoroModelLoadOptions\(device\)\)$/, `tts.js Kokoro load: ${call}`);
+  }
+});

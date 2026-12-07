@@ -190,6 +190,9 @@ async function stopAndTranscribe() {
       setStatus('transcribing', `Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)} · ${captureNote}…`);
       const out = await model(pcm, getWhisperTranscriptionOptions());
       text = ((out && out.text) || '').trim();
+    } else {
+      // Nothing was captured, so nothing was recognised: name the capture, not the speech.
+      throw new Error('the recorder delivered no audio data; check the selected microphone and try again');
     }
     if (!text) throw new Error('No speech was recognized. Try again.');
   } catch (e) {

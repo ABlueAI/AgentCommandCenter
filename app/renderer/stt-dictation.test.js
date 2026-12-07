@@ -5,7 +5,7 @@ const { registerHooks } = require('node:module');
 const { after, test: runTest } = require('node:test');
 
 // Load the real Dictate module with browser audio and the model pipeline stubbed.
-async function dictation(t, { decodeError, closeError, stopMode, model } = {}) {
+async function dictation(t, { decodeError, closeError, stopMode, model, emptyAudio } = {}) {
   let grantMic;
   let denyMic;
   let recorder;
@@ -42,7 +42,7 @@ async function dictation(t, { decodeError, closeError, stopMode, model } = {}) {
     }
     finish() {
       this.state = 'inactive';
-      this.ondataavailable?.({ data: new Blob(['synthetic']) });
+      this.ondataavailable?.({ data: new Blob(emptyAudio ? [] : ['synthetic']) });
       this.onstop?.();
     }
   };
@@ -119,6 +119,16 @@ test('an empty Whisper transcript gives Dictate a visible refusal', async (t) =>
   await capture.start();
   assert.equal(await capture.stt.toggle(), '');
   assertRefused(capture, /no speech was recognized/i);
+});
+
+test('a recording with no audio data is refused with its own reason, not as no speech', async (t) => {
+  const capture = await dictation(t, { emptyAudio: true });
+  await capture.start();
+  assert.equal(await capture.stt.toggle(), '');
+  assertRefused(capture, /recorder delivered no audio data/i);
+  assert.equal(capture.stt.isRecording(), false);
+  assert.equal(capture.track.stop.mock.callCount(), 1);
+  assert.equal(globalThis.dictationTestModel.mock.callCount(), 0, 'no transcription is attempted');
 });
 
 test('missing recorder stop events time out and release the microphone', async (t) => {
