@@ -95,6 +95,8 @@ push" or "one more review run", so those are not listed here.
   day, a working day in the new tabs.
 - [Step 107](#from-your-decisions-of-2026-12-06-pr-439), weekly from the week after S91 merges:
   score the 20-claim sample in the app (10 minutes).
+- [Step 109](#from-s76-the-composers-event-log-and-restart-recovery-pr-455), once S76's PR merges:
+  keep Claude Code's session records 90 days (2 minutes per PC).
 - [Step 103](#from-the-composer-v1-sign-off-pr-424), after S75 to S85 and S91 to S94 merge and the Brain day: one
   working day of 8 to 10 hours with the Composer, then score it (S86).
 
@@ -1995,6 +1997,28 @@ which CI can't run, needs one.
     there, never on GitHub.
   - *Done when:* you give S86's session your scores. Its PR records them against the pass bars,
     with a fix row or your word for each miss, and ticks this with the date.
+
+## From S76 (the Composer's event log and restart recovery, PR #455)
+
+Step 109 is a set-up step, not a PC check (D-095). S76's row asks for Claude Code's session records
+to be kept 90 days "through the per-pane settings if Claude Code honours `cleanupPeriodDays` there
+(otherwise a BLUE-CHECKLIST set-up step)". A per-pane setting can't keep them: Claude Code clears
+old transcripts for the whole PC whenever any `claude` starts, and Mako's other panes (and your own
+terminals) start without it, so they would still clear them at 30 days (builder's reading of
+Claude Code's settings docs, not verified on your PC). Without the records, Restart on the
+"this was running when Mako stopped" card can't resume a Composer lane older than 30 days and
+starts it fresh instead. Your decision of 2026-10-18 to keep 30 days ("Skip it", on raising it to 365; docs/DECISIONS.md)
+came before the Composer; S76's row, which you merged in PR #424, asks for 90.
+
+- [ ] **109. Keep Claude Code's session records for 90 days.** **About 2 minutes per PC**, on each
+  PC that runs Mako (H1 and the laptop), any time; nothing breaks until then, Restart just can't
+  resume a lane older than 30 days.
+  - Open `%USERPROFILE%\.claude\settings.json` in a text editor (create it with `{}` if it doesn't
+    exist) and add `"cleanupPeriodDays": 90` inside the outer braces, with a comma after the line
+    before it if needed. Save it.
+  - *Done when:* you tell any agent "step 109 done on H1 and the laptop". It ticks this with the
+    date, on your word: an agent can't read your user settings, and the recovery tests cover
+    Restart itself.
 
 ## Coming up this month (the runner will ask when it gets there)
 

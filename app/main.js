@@ -148,6 +148,8 @@ const { createLayoutStore } = require('./dockview-layout-store');
 const { createQuickLinksPresets } = require('./quick-links-presets');
 const { createQuickLinksStore } = require('./quick-links-store');
 const sessionMemoryMod = require('./session-memory');
+// S76: the Composer's event log, read back at start-up into the restart-recovery card's data.
+const { composerStartup } = require('./composer/startup');
 const sessionResume = require('./session-resume');
 const sessionHygiene = require('./session-hygiene');
 const { createQuickLinksIpc } = require('./quick-links-ipc');
@@ -706,6 +708,15 @@ app.whenReady().then(() => {
   sessionMemoryCall(() => sessionMemory().closeOpen(sessionMemoryMod.STOP_REASON.UNKNOWN));
   // S46: finished sessions archive themselves.
   sessionMemoryCall(() => sessionMemory().archiveFinished());
+  // S76: read the Composer's event log back (only the profile's lease holder writes it) and keep the
+  // "this was running when Mako stopped" card's data. Problems go to the error log; none stops Mako.
+  composerRecovery = composerStartup({
+    userDataDir: app.getPath('userData'),
+    leaseOk: sessionMemoryLease?.ok === true,
+    leaseReason: sessionMemoryLease?.reason,
+    fencedRoles: FENCED_ROLES,
+    report: (line) => { console.error(line); tlog(line, 'error'); },
+  });
   // K8 media-permission hardening: grant ONLY a microphone-only request ('media' with
   // mediaTypes exactly ['audio']) coming from this window's main frame at the exact
   // entry document with the trusted file: origin — the in-app Whisper dictation path.
@@ -2055,6 +2066,8 @@ let agentTokenMissingNoticeSent = false;
 // visible error channel, and the pane still starts.
 let sessionMemoryStore = null;
 let sessionMemoryLease = null;
+// S76: { log, readBack, card } from composerStartup; S77 builds its adapters on `log`, S81 draws `card`.
+let composerRecovery = null;
 function sessionMemory() {
   if (!sessionMemoryStore) sessionMemoryStore = sessionMemoryMod.createSessionMemoryStore({ userDataDir: app.getPath('userData') });
   return sessionMemoryStore;

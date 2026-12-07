@@ -25,6 +25,9 @@ const CONTRACT_VERSION = 1;
 // Ids the app hands out (task, plan, lane, pane). Lower-case, no spaces or path characters.
 const Id = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'an id: a-z, 0-9, _ and -, at most 64 characters');
 const IsoTime = z.iso.datetime({ offset: false });
+// A Claude Code or Codex session id (S76): what `claude --resume` and `codex resume` take. Lower-case
+// UUID only, so nothing but hex digits and hyphens can reach a command line.
+const SessionId = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, 'a lower-case UUID');
 const Text = (max) => z.string().min(1).max(max);
 
 // Text that S77 types into a pane (a brief and what goes with it): no control characters apart from
@@ -297,7 +300,7 @@ function parseReceiptMessage(message) {
 // The event log (V5): one JSON object per line (JSON Lines), append only, written before the side
 // effect it records (intent first). S76 writes and reads it; this is the record format.
 
-const EVENT_KINDS = ['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume'];
+const EVENT_KINDS = ['intent', 'state', 'receipt', 'refusal', 'message', 'pause', 'resume', 'drop'];
 // The eight tool names, in the spec's order; TOOLS below must list exactly these (tested).
 const TOOL_NAME_LIST = ['propose_plan', 'start_pane', 'send_brief', 'read_status', 'wait', 'interrupt', 'pause_all', 'read_receipt'];
 const EventBase = {
@@ -319,6 +322,12 @@ const EventRecord = z.discriminatedUnion('kind', [
     effort: Effort,
     tier: Tier,
     brief: typed(z.string().min(BRIEF_MIN).max(BRIEF_MAX)).optional(),
+    // S76: the session the pane runs (minted before a Claude start, so a kill between this record
+    // and the launch can still be resumed), and the pane's role, so restart recovery can refuse to
+    // resume a fenced role.
+    session_id: SessionId.optional(),
+    role: Id.optional(),
+    repo: RepoName.optional(), // S76: where a restart resumes it (Claude Code keeps sessions per folder)
   }),
   z.strictObject({
     ...EventBase,
@@ -328,6 +337,7 @@ const EventRecord = z.discriminatedUnion('kind', [
     from: PaneState.optional(),
     to: PaneState,
     reason: Text(300).optional(),
+    session_id: SessionId.optional(), // S76: a Codex session id, known only once Codex has started
   }),
   receiptConsistent(z.strictObject({
     ...EventBase,
@@ -354,6 +364,9 @@ const EventRecord = z.discriminatedUnion('kind', [
   }),
   z.strictObject({ ...EventBase, kind: z.literal('pause'), by: z.enum(['button', 'phrase']) }),
   z.strictObject({ ...EventBase, kind: z.literal('resume'), by: z.enum(['button', 'phrase']) }),
+  // S76: Blue dropped a task from the "this was running when Mako stopped" card. It names the task
+  // and lane, not a pane, because a task that never started has no pane.
+  z.strictObject({ ...EventBase, kind: z.literal('drop'), task_id: Id, lane_id: Id, by: z.literal('blue') }),
 ]);
 
 // ---------------------------------------------------------------------------------------------
@@ -370,6 +383,7 @@ const AdapterStartSpec = z.strictObject({
   model: Model,
   effort: Effort,
   tier: Tier,
+  role: Id.optional(), // S76: a role pane; fenced roles are never resumed
 });
 
 // Checks that an object answers exactly the six calls, each a function. Throws a named error
@@ -489,7 +503,7 @@ module.exports = {
   MAX_LANES,
   WAIT_MAX_SECONDS,
   schemas: {
-    Id, RepoName, RepoPath, Tier, Provider, Model, Effort, Certainty, PaneState,
+    Id, SessionId, RepoName, RepoPath, Tier, Provider, Model, Effort, Certainty, PaneState,
     Refusal, Lane, PaneStatus, Receipt, EventRecord, AdapterStartSpec,
   },
   TOOLS,
