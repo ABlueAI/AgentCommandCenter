@@ -17,6 +17,16 @@ function Get-VideoScoutStandardErrorTail {
     return $Text
 }
 
+# What the pane is given for a child's stderr: its tail, saying so when the start was cut, or a fixed
+# note when the read didn't finish, so neither reads as "nothing went wrong". Pure, like the above.
+function Format-VideoScoutStandardErrorTail {
+    param([AllowNull()][AllowEmptyString()][string]$Text, [bool]$ReadFinished, [int]$Max = 4000)
+    if (-not $ReadFinished) { return '(its stderr could not be read within 2 seconds of exit)' }
+    $tail = Get-VideoScoutStandardErrorTail -Text $Text -Max $Max
+    if ($Text -and $tail.Length -lt $Text.Length) { return "(stderr cut to its last $($tail.Length) characters) $tail" }
+    return $tail
+}
+
 function Invoke-VideoScoutProcess {
     param(
         [string]$Executable,
@@ -91,17 +101,9 @@ function Invoke-VideoScoutProcess {
         $ExitCode.Value = $process.ExitCode
         # The child has exited, so its stderr pipe is closed and the read finishes; the wait is a bound.
         if ($null -ne $StandardErrorTail -and $null -ne $stderrRead) {
-            if ($stderrRead.Wait(2000)) {
-                $stderrText = [string]$stderrRead.Result
-                $tailText = Get-VideoScoutStandardErrorTail $stderrText
-                # Say so when the start was cut, so a missing opening error line isn't mistaken for none.
-                if ($tailText.Length -lt $stderrText.Length) { $tailText = "(stderr cut to its last $($tailText.Length) characters) $tailText" }
-                $StandardErrorTail.Value = $tailText
-            }
-            else {
-                # Never an empty tail that reads as "nothing went wrong".
-                $StandardErrorTail.Value = '(its stderr could not be read within 2 seconds of exit)'
-            }
+            $readFinished = $stderrRead.Wait(2000)
+            $stderrText = if ($readFinished) { [string]$stderrRead.Result } else { '' }
+            $StandardErrorTail.Value = Format-VideoScoutStandardErrorTail -Text $stderrText -ReadFinished $readFinished
         }
     }
     finally {

@@ -247,7 +247,7 @@ Describe 'V5 policy wiring — --policy passed on the FALLBACK (native) CLI rout
         $r.Error | Should BeNullOrEmpty
         $r.Output | Should Match 'Fake CLI analysis body\.'
         $r.Output | Should Match 'Link label plus text'
-        $r.Output | Should Match 'Fixture diagnostic'
+        $r.Output | Should Match 'Gemini CLI stderr: Fixture diagnostic'
         $r.Output | Should Not Match '[\x1b\u202c\u202e]|fixture\.invalid'
         $report = Get-Content -LiteralPath (Join-Path $r.Run 'analysis-output.txt') -Raw -Encoding UTF8
         $report | Should Match 'Fake CLI analysis body\.'

@@ -6,7 +6,8 @@ Describe 'Video Scout standalone argument checks' {
     It 'checks the URL before resolving a route or calling a tool' {
         # The userinfo link is joined so the repo sanitizer doesn't read 'user' + '@youtu.be' as an email.
         foreach ($url in @('not a URL', 'file:///video.mp4', 'https://fixture.invalid/video',
-                ('https://user' + '@youtu.be/fixture'), 'https://youtu.be:8443/fixture', ('https://youtu.be/' + ('x' * 2048)))) {
+                ('https://user' + '@youtu.be/fixture'), 'https://youtu.be:8443/fixture', ('https://youtu.be/' + ('x' * 2048)),
+                "https://youtu.be/fixture`n")) {
             { & $feedGemini -Url $url -OutDir $PSScriptRoot -StartOffset 0 } |
                 Should Throw 'Video Scout -Url'
         }
