@@ -23,7 +23,7 @@ const MAX_DIR_LEN = 4096; // generous absolute ceiling; a real Windows path is f
 // string UNCHANGED (canonicalization + set-membership is launcher-authz.js's job, against real fs), or
 // { ok:false, reason } — a bounded reason CONSTANT, never the offending value, so a refusal log line
 // can never become an injection/spoofing sink. Order: type/empty -> blank -> length -> control chars
-// -> forbidden metacharacters -> absolute -> no `..` traversal segment.
+// -> forbidden metacharacters -> absolute -> not a network or device path -> no `..` traversal segment.
 function normalizeLauncherDir(raw) {
   if (typeof raw !== 'string' || raw.length === 0) return { ok: false, reason: 'not-a-string' };
   if (raw.trim().length === 0) return { ok: false, reason: 'blank' };
@@ -35,6 +35,11 @@ function normalizeLauncherDir(raw) {
   // Absolute-path requirement. path.isAbsolute accepts a Windows drive-absolute ("C:\...") or UNC path
   // and rejects a bare drive-relative ("\foo") or any relative path.
   if (!path.isAbsolute(raw)) return { ok: false, reason: 'not-absolute' };
+  // Issue #394: a path that starts with two separators (a network share "\\host\share", "//host/share",
+  // or a device path "\\?\..." or "\\.\...") is refused here, before the authorizer resolves it, so a
+  // renderer-supplied string never makes main reach out to another machine. Mako's repositories and
+  // worktrees are local folders, so nothing it owns has such a path.
+  if (/^[\\/]{2}/.test(raw)) return { ok: false, reason: 'network-path' };
   // A launcher directory must never contain a `..` traversal segment. Canonicalization would resolve
   // it later, but refuse it early and visibly rather than silently normalize an attacker's path.
   const segs = raw.split(/[\\/]+/);

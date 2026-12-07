@@ -53,6 +53,18 @@ for (const ch of ['%', '&', '|', '^', '<', '>', '(', ')', '"', "'", '`']) {
   assert(normalizeLauncherDir('C:\\' + 'x'.repeat(5000)).reason === 'too-long', 'refuses an over-length path');
 }
 
+// --- normalizeLauncherDir: network and device paths are refused before any file system call (#394) --
+{
+  for (const p of ['\\\\host\\share\\repo', '//host/share/repo', '\\/host\\share', '/\\host/share',
+    '\\\\?\\C:\\Workspace\\repo', '\\\\?\\UNC\\host\\share\\repo', '\\\\.\\C:\\Workspace\\repo', '\\\\host\\share']) {
+    assert(normalizeLauncherDir(p).reason === 'network-path', `refuses ${JSON.stringify(p)} (network-path)`);
+  }
+  const local = normalizeLauncherDir(IS_WIN ? 'D:\\Workspace\\repo' : '/home/blue/repo');
+  assert(local.ok === true, 'a local absolute path still passes');
+  if (!IS_WIN) assert(normalizeLauncherDir('/srv//repo').ok === true, 'a doubled separator after the root is not a network path');
+  else assert(normalizeLauncherDir('D:\\\\Workspace\\repo').ok === true, 'a doubled separator after the drive is not a network path');
+}
+
 // --- Windows launcher installs are resolved in order and fail visibly ----------------------
 {
   const pf = 'X:\\Programs', pf86 = 'X:\\Programs86', local = 'Y:\\Local';

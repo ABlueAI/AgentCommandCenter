@@ -71,6 +71,24 @@ try {
   assert(reasonOf(authz.authorize(proj + '&calc')) === 'forbidden-char', 'refuses a cmd-metacharacter path (forbidden-char)');
   assert(reasonOf(authz.authorize(proj + '\x01')) === 'control-char', 'refuses a control character (control-char)');
 
+  // --- refused before any file system call: network and device paths (#394) ---------------------
+  {
+    const touched = [];
+    const watch = createLauncherAuthorizer({
+      realpath: (p) => { touched.push(p); return realFn(p); },
+      isDirectory: (p) => { touched.push(p); return isDirFn(p); },
+      listAuthorizedDirs: () => { touched.push('list'); return [proj, wt]; },
+    });
+    for (const p of ['\\\\host\\share\\repo', '//host/share/repo', '\\\\?\\UNC\\host\\share', '\\\\.\\pipe\\x']) {
+      assert(reasonOf(watch.authorize(p)) === 'network-path', `refuses ${JSON.stringify(p)} (network-path)`);
+    }
+    assert(touched.length === 0, 'a network or device path never reaches realpath, isDirectory or the listing');
+    // A local folder that resolves to a network path is refused too, by the check on the canonical path.
+    const share = '\\\\host\\share\\repo';
+    const toShare = createLauncherAuthorizer({ realpath: () => share, isDirectory: () => true, listAuthorizedDirs: () => [share] });
+    assert(reasonOf(toShare.authorize(proj)) === 'network-path', 'a folder whose real path is a network path is refused (network-path)');
+  }
+
   // --- enumeration failure degrades to a refusal, never a throw ----------------------------------
   {
     const bad = createLauncherAuthorizer({
