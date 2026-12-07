@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('fs');
 const { createQuickLinksView, BUNDLE_ENTRIES, MAX_ENTRIES } = require('./quick-links-view');
 const policy = require('../quick-links-policy');
 
@@ -9,6 +10,10 @@ function assert(condition, label) {
   else { process.stderr.write(`  ✗ FAIL: ${label}\n`); failed += 1; }
 }
 function eq(actual, expected, label) { assert(actual === expected, `${label} (got ${JSON.stringify(actual)})`); }
+
+const bundleSource = fs.readFileSync(require.resolve('./quick-links-view'), 'utf8');
+assert(/Starboard Platform.*may already open/.test(bundleSource),
+  'the bundle comment leaves the Starboard Platform login unconfirmed');
 
 class Classes {
   constructor(owner) { this.owner = owner; }

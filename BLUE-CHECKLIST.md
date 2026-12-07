@@ -446,11 +446,15 @@ you upgrade (step 8).
   #166's text, without the later "agent login" and "Agent writes" lines of "Proposed digest prompt
   (verbatim)". **As of 2026-11-26 this step covers the digest only:** leave the all-day runner's
   stored text as it is (it already reads "Proposed runner prompt (verbatim)" every fire, and
-  replacing it would drop its overrides; aligning those is issue #313). Your part: tell any Claude
-  session "apply the digest prompt from docs/RUNNER.md". Done when, as of 2026-11-26: the session
-  reads both tasks back, the digest's prompt matches "Proposed digest prompt (verbatim)" on `main`
-  as text, and the runner's still matches the read-back recorded in docs/RUNNER.md. Where the text
-  below says otherwise, this note wins.* About 2 minutes,
+  replacing it with that prompt would drop its overrides). **Once PR #474 is merged (issue #313),
+  it also covers the runner's stored text:** the same session replaces it with docs/RUNNER.md
+  "Proposed stored text (issue #313)", the read-back with its overrides aligned, which keeps them.
+  Your part: tell any Claude session "apply the digest prompt from docs/RUNNER.md" (after PR #474:
+  "apply the digest prompt and the runner's proposed stored text from docs/RUNNER.md"). Done when
+  the session reads both tasks back and records it in docs/RUNNER.md, the digest's prompt matches
+  "Proposed digest prompt (verbatim)" on `main` as text, and the runner's matches "Proposed stored
+  text (issue #313)" as text (before PR #474 merges: the read-back recorded there); issue #313
+  closes then. Where the text below says otherwise, this note wins.* About 2 minutes,
   right after you merge PR #166 (the merge-order rule). Tell any Claude session "apply the runner
   prompts from docs/RUNNER.md". It updates only the prompts of the scheduled tasks **Mako all-day
   runner** and **Mako evening digest** from "Proposed runner prompt (verbatim)" and "Proposed digest

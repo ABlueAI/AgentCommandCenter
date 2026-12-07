@@ -3,12 +3,14 @@
 // Runs the 82M Kokoro TTS model entirely in the renderer on the GPU via WebGPU
 // (fp32, with a q8 WASM/CPU fallback). The selected model files download once from
 // Hugging Face and are cached by Chromium. The ONNX Runtime JavaScript ships in
-// vendor/kokoro.web.js, and its WASM binaries are fetched from jsDelivr.
+// vendor/kokoro.web.js, and its WASM binaries load from the installed onnxruntime-web
+// package (speech-runtime-paths.js), never from a CDN.
 //
 // This is an ES module; it exposes a small API on window.ccTTS for the classic
 // app.js to call. Nothing here speaks automatically — the UI drives it.
 
-import { KokoroTTS } from './vendor/kokoro.web.js';
+import { KokoroTTS, env as kokoroEnv } from './vendor/kokoro.web.js';
+import { configureTtsRuntime } from './speech-runtime-paths.js';
 import { bootstrapModel } from './tts-bootstrap.js';
 import { getKokoroLoadOptions } from './tts-device-config.js';
 import { validateKokoroAudio } from './tts-audio-contract.js';
@@ -17,13 +19,13 @@ import { createPlaybackQueue } from './tts-playback-queue.js';
 
 // --- runtime config -----------------------------------------------------------
 // The model is fetched from Hugging Face on first run and cached by the browser
-// thereafter. The ONNX-runtime WASM is fetched from jsdelivr (transformers.js's
-// default) rather than vendored, because Chromium blocks fetch() of file:// URLs
-// from a file:// page — the CDN path is the reliable one and is also cached.
+// thereafter. The ONNX-runtime WASM loads from the installed onnxruntime-web package
+// (#274): the model loader sets the bundle's wasmPaths to it before each load
+// (configureTtsRuntime), replacing transformers.js's jsDelivr default.
 //
-// No env.* knobs are set here: the tracked vendor/kokoro.web.js bundle exports a
-// minimal `env` shim (only a `wasmPaths` getter/setter) rather than the full
-// transformers.js Env class. Earlier code assumed `env.backends.onnx.wasm.numThreads`
+// Only wasmPaths is set, and never at import time: the tracked vendor/kokoro.web.js
+// bundle exports a minimal `env` shim (only a `wasmPaths` getter/setter) rather than
+// the full transformers.js Env class. Earlier code assumed `env.backends.onnx.wasm.numThreads`
 // existed on that shim; it doesn't, so the assignment threw at module top-level and
 // took window.ccTTS down with it before it was ever assigned. Not setting numThreads
 // is also not a functional loss — the bundle already defaults it to 1 outside
@@ -89,7 +91,10 @@ async function ensureModel() {
   loading = (async () => {
     setStatus('loading', 'first run downloads the voice model (WebGPU ~326MB; WASM ~92MB)…');
     tts = await bootstrapModel(
-      (device) => KokoroTTS.from_pretrained(MODEL_ID, getKokoroLoadOptions(device)),
+      (device) => {
+        configureTtsRuntime(kokoroEnv);
+        return KokoroTTS.from_pretrained(MODEL_ID, getKokoroLoadOptions(device));
+      },
       { onStatus: setStatus, onSelected: (device) => { activeDevice = device; } },
     );
     const options = getKokoroLoadOptions(activeDevice);
