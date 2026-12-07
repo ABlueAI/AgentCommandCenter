@@ -24,9 +24,13 @@ explicit allowed tools (seen on Blue's PC, checklist step 40). Mako passes the r
 
 | Level | Explicit allows | Explicit denies |
 |---|---|---|
-| Minimum | `Read`, `Glob`, `Grep`, `TodoWrite` | `Edit`, `Write`, `NotebookEdit` |
-| Medium | Minimum's, plus `Edit`, `Write`, `NotebookEdit` | None |
+| Minimum | `Read(/**)`, `TodoWrite` | `Edit`, `Write`, `NotebookEdit` |
+| Medium | Minimum's, plus `Edit(/**)` | None |
 | High | Same as Medium | None |
+
+The leading `/` in these CLI rules anchors them to the pane's primary working directory, and `**`
+includes nested paths. `Edit(/**)` also covers `Write` and `NotebookEdit`. Searches use Claude Code's
+normal permission checks. See [Claude Code's path rules](https://code.claude.com/docs/en/permissions#read-and-edit).
 
 - **Minimum** can't use the edit tools at all. Shell commands still ask, and one you approve can change
   files. Plan mode works the same way (Claude Code's docs: in plan mode other shell commands go through
@@ -80,8 +84,3 @@ several values and would otherwise swallow the opening prompt. Mako also passes 
   Shift+Tab still cycles modes; Mako doesn't block that.
 - Whether `auto` is available on Blue's current plan is not verified here (BLUE-CHECKLIST.md step 40, cut untested by Blue on
   2026-12-01, D-095).
-
-## Follow-ups
-
-- Verify Claude Code's worktree-relative path syntax for `Read`, `Edit` and `Write` in
-  `--allowedTools` before scoping those rules. The preset currently emits bare tool names.

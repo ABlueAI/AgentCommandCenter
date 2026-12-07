@@ -478,8 +478,8 @@ let geminiKey = null; // decrypted GEMINI_API_KEY; null = not configured
 // S06: decrypted ABlueAgent GitHub token (checklist step 14); null = not configured. Same store and
 // rules as the Gemini key: ciphertext on disk, plaintext only in main memory and agent pane envs.
 let agentGitToken = null;
-// Why a stored token was refused at start-up ('invalid-shape' | 'unreadable'), or null. Start-up log
-// lines go out before the window exists, so the status reply carries this to the Logs tab.
+// Why a stored token was refused at start-up ('invalid-shape' | 'unreadable'), or null.
+// The credential notice queue delivers the recovery message to Logs once the window loads.
 let agentGitTokenLoadIssue = null;
 function loadAgentGitToken(s) {
   if (!s.agentGitTokenEnc) return;
@@ -488,11 +488,11 @@ function loadAgentGitToken(s) {
     agentGitToken = isAgentToken(t) ? t : null;
     if (agentGitToken === null) {
       agentGitTokenLoadIssue = 'invalid-shape';
-      noteCredential('[agent-git] stored ABlueAgent token refused: invalid shape');
+      noteCredential('[agent-git] stored ABlueAgent token refused: invalid shape; save it again in Mako');
     }
   } catch {
     agentGitTokenLoadIssue = 'unreadable';
-    noteCredential('[agent-git] stored ABlueAgent token unreadable (different OS user?); agent panes use your own git login');
+    noteCredential('[agent-git] stored ABlueAgent token unreadable; save it again in Mako');
   }
 }
 
@@ -2028,13 +2028,18 @@ ipcMain.handle('set-agent-token', (e, token) => {
   const t = norm.token;
   if (!isAgentToken(t)) return { ok: false, error: 'not a GitHub token' };
   if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: 'safeStorage encryption not available on this system' };
+  const refuse = (action, category) => {
+    const error = `could not ${action} (${category})`;
+    tlog(`[agent-git] token save refused: ${error}`, 'error');
+    return { ok: false, error };
+  };
   let s;
   try { s = loadSecure(); }
-  catch { return { ok: false, error: 'could not read secure.json' }; }
+  catch (err) { return refuse('read secure.json', secureStoreReason(err)); }
   try { s.agentGitTokenEnc = safeStorage.encryptString(t).toString('base64'); }
-  catch { return { ok: false, error: 'could not encrypt the token' }; }
+  catch (err) { return refuse('encrypt the token', err?.name === 'TypeError' ? 'invalid encryption input' : 'safeStorage error'); }
   try { saveSecure(s); }
-  catch { return { ok: false, error: 'could not save secure.json' }; }
+  catch (err) { return refuse('save secure.json', secureStoreReason(err)); }
   agentGitToken = t;
   agentGitTokenLoadIssue = null;
   tlog(`[agent-git] ABlueAgent token stored; new agent panes push as ABlueAgent${norm.removed ? ` (${norm.removed} invisible or space character(s) removed)` : ''}`);
@@ -2623,6 +2628,8 @@ ipcMain.on('pty-resize', (e, payload) => {
   catch { refusePty('pty-resize', 'terminal-resize-failed'); }
 });
 function finishPendingPaneKill(pane) {
+  // Windows node-pty removes the native PTY entry before emitting exit. If exit already removed
+  // this pane from the set, kill() cannot close that entry and can still look up the old PID.
   if (!pendingPaneKills.delete(pane)) return;
   try { pane.kill(); }
   catch { refusePty('pty-kill', 'terminal-kill-failed'); }
