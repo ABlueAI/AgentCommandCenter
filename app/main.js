@@ -451,7 +451,9 @@ function saveSecure(s) {
     fs.renameSync(temp, file);
   } catch (err) {
     try { fs.rmSync(temp, { force: true }); }
-    catch { tlog('[secure] could not remove the temporary secure.json file'); }
+    catch (cleanupError) {
+      tlog(`[secure] could not remove the temporary secure.json file [${secureStoreReason(cleanupError)}]`, 'error');
+    }
     throw err;
   }
 }
@@ -541,6 +543,7 @@ const pendingPaneKills = new Set(); // closed panes whose process-tree cleanup h
 // generic IPC can never manufacture that capability from renderer-controlled data.
 const admissionPtyBoundary = createAdmissionPtyBoundary({
   getPty: (paneId) => ptys.get(paneId),
+  onAdmittedWrite: touchPaneSession,
   isDirectInputBlocked: (paneId) => admissionBudget.isDirectInputBlocked(paneId),
   onDirectRefusal: (paneId) => {
     if (admissionIpc) admissionIpc.refuseDirectWrite(paneId);
@@ -1252,8 +1255,12 @@ handleTrustedIpc('save-settings', async (partial) => {
   if (!partial || typeof partial !== 'object' || Array.isArray(partial)) {
     throw new Error(reportIpcRefusal('save-settings', 'invalid-settings-patch'));
   }
-  if (Object.keys(partial).some((key) => !SETTING_KEYS.has(key))) {
-    throw new Error(reportIpcRefusal('save-settings', 'unknown-setting'));
+  const unknownKey = Object.keys(partial).find((key) => !SETTING_KEYS.has(key));
+  if (unknownKey !== undefined) {
+    const name = JSON.stringify(unknownKey.slice(0, 80)).replace(/[^\x20-\x7e]/g,
+      (char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
+    const suffix = unknownKey.length > 80 ? ' (truncated)' : '';
+    throw new Error(reportIpcRefusal('save-settings', `unknown-setting ${name}${suffix}`));
   }
   const file = settingsPath();
   const current = readSettings(file);
