@@ -36,6 +36,16 @@ async function run() {
   assert.match(notices.at(-1), /unknown-setting/);
   await assert.rejects(save({ ['line\nbreak']: true }), (error) =>
     /unknown-setting/.test(error.message) && !error.message.includes('\n'));
+  // The rejected key is renderer text: it reaches Logs only escaped to printable ASCII and cut to
+  // 80 characters. A right-to-left override or a line separator survives JSON.stringify unescaped,
+  // so these cases fail if the escaping step is removed.
+  await assert.rejects(save({ ['a‮b c']: true }), (error) =>
+    /^[\x20-\x7e]*$/.test(error.message) && error.message.includes('"a\\u202eb\\u2028c"')
+    && !error.message.includes('(truncated)'));
+  await assert.rejects(save({ ['k'.repeat(200)]: true }), (error) =>
+    error.message.includes('"' + 'k'.repeat(80) + '" (truncated)') && !error.message.includes('k'.repeat(81)));
+  await assert.rejects(save({ ['k'.repeat(80)]: true }), (error) =>
+    error.message.includes('"' + 'k'.repeat(80) + '"') && !error.message.includes('(truncated)'));
   assert.equal(fileAccesses, 0, 'refused patches never access settings storage');
 
   const renderer = read('renderer/app.js');
@@ -49,7 +59,11 @@ async function run() {
     'main recognizes exactly the settings written by the renderer and its shell');
 }
 
-run().then(() => console.log('settings-ipc passed')).catch((error) => {
+// Count the case so the gate's total includes this suite (app/test-summary-formats.test.js).
+let passed = 0;
+let failed = 0;
+run().then(() => { passed++; }, (error) => {
+  failed++;
   console.error(error);
   process.exitCode = 1;
-});
+}).finally(() => process.stdout.write(`settings-ipc: ${passed} passed, ${failed} failed\n`));

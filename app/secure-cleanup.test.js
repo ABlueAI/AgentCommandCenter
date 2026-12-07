@@ -9,28 +9,38 @@ const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8').replace(/\
 const store = /^const securePath = .*\n[\s\S]*?(?=^let geminiKey =)/m.exec(main);
 assert.ok(store, 'main defines the secure store');
 
+// Count each case so the gate's total includes this suite (app/test-summary-formats.test.js).
+let passed = 0;
+let failed = 0;
 for (const [code, expected] of [['EACCES', 'EACCES'], ['private diagnostic', 'unknown error']]) {
-  const logs = [];
-  const originalFailure = new Error('write failed');
-  const cleanupFailure = Object.assign(new Error('private cleanup message'), { code });
-  const saveSecure = runInNewContext(store[0] + '\nsaveSecure', {
-    app: { getPath: () => 'fixture' },
-    path,
-    crypto: { randomUUID: () => 'fixture-id' },
-    fs: {
-      openSync: () => 1,
-      writeFileSync: () => {},
-      closeSync: () => {},
-      renameSync: () => { throw originalFailure; },
-      rmSync: () => { throw cleanupFailure; },
-    },
-    tlog: (line, kind) => logs.push({ line, kind }),
-  });
-  assert.throws(() => saveSecure({ existing: true }), (error) => error === originalFailure);
-  assert.deepEqual(logs, [{
-    line: '[secure] could not remove the temporary secure.json file [' + expected + ']',
-    kind: 'error',
-  }]);
+  try {
+    const logs = [];
+    const originalFailure = new Error('write failed');
+    const cleanupFailure = Object.assign(new Error('private cleanup message'), { code });
+    const saveSecure = runInNewContext(store[0] + '\nsaveSecure', {
+      app: { getPath: () => 'fixture' },
+      path,
+      crypto: { randomUUID: () => 'fixture-id' },
+      fs: {
+        openSync: () => 1,
+        writeFileSync: () => {},
+        closeSync: () => {},
+        renameSync: () => { throw originalFailure; },
+        rmSync: () => { throw cleanupFailure; },
+      },
+      tlog: (line, kind) => logs.push({ line, kind }),
+    });
+    assert.throws(() => saveSecure({ existing: true }), (error) => error === originalFailure);
+    assert.deepEqual(logs, [{
+      line: '[secure] could not remove the temporary secure.json file [' + expected + ']',
+      kind: 'error',
+    }]);
+    passed++;
+  } catch (error) {
+    failed++;
+    console.error(error);
+  }
 }
 
-console.log('secure-cleanup passed');
+process.stdout.write(`secure-cleanup: ${passed} passed, ${failed} failed\n`);
+if (failed) process.exitCode = 1;
