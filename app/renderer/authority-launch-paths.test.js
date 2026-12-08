@@ -87,8 +87,8 @@ assert(/appendLog\(`\[terminal \$\{id\}\] \$\{switcher\.describeResult\(r\)\}`\)
 assert(/if \(!switcher\) \{[\s\S]*?appendLog\([\s\S]*?markModeSwitch\(head, r\)[\s\S]*?return;/.test(switchFn), 'a missing module is reported, never skipped silently');
 assert(/const noteBlueInput = \(\) => \{ if \(modeSwitch\) modeSwitch\.noteUserInput\(\); \};\r?\n\s*term\.onKey\(noteBlueInput\);/.test(app), 'a key Blue presses in the pane stops the switch');
 assert(/if \(remap\.handled\) \{\r?\n\s*noteBlueInput\(\);/.test(app), 'so does a key the custom handler takes (Shift+Enter)');
-assert(/handlePasteKey\(e, \(\) => \{ noteBlueInput\(\); pasteFromClipboard\(\); \}\)/.test(app), 'so does Ctrl+V');
-assert(/else \{ noteBlueInput\(\); pasteFromClipboard\(\); \}/.test(app), 'so does a right-click paste');
+assert(/const pasteFromClipboard = \(\) => \{ noteBlueInput\(\); clip\.pasteIntoPty\(\)/.test(app) && /handlePasteKey\(e, pasteFromClipboard\)/.test(app)
+  && /else pasteFromClipboard\(\);/.test(app), 'so does a paste: Ctrl+V and right-click both go through pasteFromClipboard');
 assert(/e\.stopImmediatePropagation\(\);\r?\n\s*noteBlueInput\(\);\r?\n\s*try \{ clip\.pasteText/.test(app), 'so does a native paste');
 assert(/function stopModeSwitch\(id\) \{\r?\n\s*const t = terms\.get\(id\);\r?\n\s*if \(t && t\.modeSwitch\) t\.modeSwitch\.noteUserInput\(\);/.test(app), 'stopModeSwitch stops a pane\'s switch by id');
 assert((app.match(/write: \(paneId, data\) => \{ stopModeSwitch\(paneId\); cc\.ptyWrite\(paneId, data\); \}/g) || []).length === 2

@@ -655,7 +655,8 @@ async function openInAppTerminal(opts = {}) {
     paneId: id,
   });
   const clipboardFailed = () => appendLog(`[clipboard ${id}] Clipboard operation failed\n`);
-  const pasteFromClipboard = () => { clip.pasteIntoPty().catch(clipboardFailed); };
+  // #510: a paste is Blue's input, so it stops the switch to auto mode (Ctrl+V and right-click).
+  const pasteFromClipboard = () => { noteBlueInput(); clip.pasteIntoPty().catch(clipboardFailed); };
   term.attachCustomKeyEventHandler((e) => {
     // Shift+Enter -> newline in Claude Code panes (term-keys.js). preventDefault stops the browser
     // keypress that would otherwise make xterm also send a submitting CR.
@@ -669,7 +670,7 @@ async function openInAppTerminal(opts = {}) {
       return false;
     }
     // Ctrl+V / Ctrl+Shift+V: paste once and cancel the browser's own paste (term-keys.js, S31).
-    if (window.ccTermKeys.handlePasteKey(e, () => { noteBlueInput(); pasteFromClipboard(); })) return false;
+    if (window.ccTermKeys.handlePasteKey(e, pasteFromClipboard)) return false;
     if (e.type !== 'keydown' || !e.ctrlKey) return true;
     const isC = e.code === 'KeyC' || (e.key && e.key.toLowerCase() === 'c');
     if (isC) {
@@ -686,7 +687,7 @@ async function openInAppTerminal(opts = {}) {
     e.preventDefault();
     const s = term.getSelection();
     if (s) { clip.writeClip(s).catch(clipboardFailed); term.clearSelection(); }
-    else { noteBlueInput(); pasteFromClipboard(); }
+    else pasteFromClipboard();
   });
   // Intercept native paste (e.g. Shift+Insert or an Edit menu) before xterm's own listeners.
   termBody.addEventListener('paste', (e) => {
