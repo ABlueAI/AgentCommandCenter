@@ -91,8 +91,11 @@ button { font-family: inherit; cursor: pointer; border-radius: var(--radius); tr
 .ghost:hover { color: var(--text); border-color: var(--accent); }
 .mini { background: transparent; color: var(--accent); border: 1px solid var(--border); padding: 2px 8px; font-size: 11px; }
 .mini:hover { background: var(--accent-soft); }
+/* Issue #408: fields use --muted for their edge, as the dialog textarea does: --border is only about
+   1.2:1 against --panel, --muted at least 3:1 (WCAG 1.4.11). Both are measured per theme in
+   textarea-contrast.test.js. */
 select {
-  background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--muted);
   border-radius: 7px; padding: 5px 8px; font-family: inherit; min-width: 170px;
 }
 
@@ -164,9 +167,12 @@ select {
 .manual { display: flex; gap: 6px; margin-top: 10px; }
 .manual input { width: 320px; }
 input {
-  background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--muted);
   border-radius: 7px; padding: 8px 10px; font-family: inherit; font-size: 13px;
 }
+/* Issue #408: the browser's default placeholder grey is below 4.5:1 on --panel-2 in every theme, so
+   it is mixed from --text, as the dialog textarea's is (WCAG 1.4.3). */
+input::placeholder { color: color-mix(in srgb, var(--text) 65%, var(--panel-2)); opacity: 1; }
 input:focus { outline: none; border-color: var(--accent); }
 /* A multi-line text box in a dialog (Video Scout's Analysis focus) takes the look of `input` (same surface, text, radius and font). Without this
    rule a textarea kept the browser's own style: a narrow white box in a monospace font, out of step
@@ -338,8 +344,8 @@ input:focus { outline: none; border-color: var(--accent); }
 
 /* ---- V5b2 Library / in-app report reader ---- */
 .lib-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--bg); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-.lib-search { flex: 1 1 180px; min-width: 140px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); padding: 5px 8px; }
-.lib-filter { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 6px; font-size: 12px; }
+.lib-search { flex: 1 1 180px; min-width: 140px; background: var(--panel-2); color: var(--text); border: 1px solid var(--muted); border-radius: var(--radius); padding: 5px 8px; }
+.lib-filter { background: var(--panel-2); color: var(--text); border: 1px solid var(--muted); border-radius: var(--radius); padding: 4px 6px; font-size: 12px; }
 .lib-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(260px, 360px) 1fr; gap: 10px; padding: 10px; overflow: hidden; }
 .lib-grid.has-maximized { display: block; }
 .lib-grid.has-maximized > .lib-list { display: none; }

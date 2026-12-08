@@ -8,6 +8,8 @@
 import { bootstrapModel } from './tts-bootstrap.js';
 
 export const WHISPER_MODEL_ID = 'onnx-community/whisper-large-v3-turbo';
+// Supply the verified Hugging Face commit here. Null retains the current Hub default.
+export const WHISPER_MODEL_REVISION = null;
 
 // Truthful approximate FIRST-USE download sizes for whisper-large-v3-turbo at these dtypes.
 // Shown in the UI before/while downloading; Chromium caches afterwards.
@@ -39,6 +41,16 @@ export function getWhisperTranscriptionOptions() {
   };
 }
 
+// Video Scout's options: any language, and for audio longer than one window, segment timestamps,
+// which Whisper predicts as tokens with any export. Word timestamps ('word') would need the
+// decoder's cross-attention outputs, which only the separate _timestamped exports provide.
+export function getVideoWhisperOptions(sampleCount) {
+  const options = getWhisperTranscriptionOptions();
+  delete options.language; // The source video can be in a different language.
+  if (sampleCount > VIDEO_WINDOW_SAMPLES) options.return_timestamps = true;
+  return options;
+}
+
 // S54 Video Scout: FFmpeg's 16-bit little-endian mono PCM -> the Float32 samples Whisper takes.
 // Refuses an empty or odd-length buffer rather than guessing at the last byte.
 export function pcm16leToFloat32(bytes) {
@@ -49,19 +61,107 @@ export function pcm16leToFloat32(bytes) {
   return pcm;
 }
 
-// S54 Video Scout: transcribe long audio in windows (2 minutes at 16 kHz by default) and check
-// for a cancel between them, so closing the pane stops inference within one window instead of
-// running the whole recording. Returns { cancelled: true } or { text } (window texts joined).
-export const VIDEO_WINDOW_SAMPLES = 16000 * 120;
-export async function transcribeInWindows(pcm, runWindow, isCancelled, windowSamples = VIDEO_WINDOW_SAMPLES) {
-  const texts = [];
-  for (let start = 0; start < pcm.length; start += windowSamples) {
-    if (isCancelled()) return { cancelled: true };
-    const text = await runWindow(pcm.subarray(start, start + windowSamples));
-    if (typeof text !== 'string') return { text: null };
-    if (text.trim()) texts.push(text.trim());
+// Give Whisper context on both sides of each boundary while keeping each inference at most two
+// minutes long. Each window owns the part of the audio no other window has; a segment belongs to
+// the window whose owned part contains its midpoint. Where a segment crosses a boundary, the two
+// windows may cut the same speech into different segments, so the boundary is reconciled by text:
+// the segments overlapping each side's owned part are joined, dropping the longest run of words
+// that the earlier side ends with and the later side starts with. If their words don't agree, the
+// midpoint split stands. A refusal says why ({ text: null, reason }), so Blue isn't told "no text"
+// when Whisper's timings were the problem.
+const WHISPER_SAMPLE_RATE = 16000;
+export const VIDEO_WINDOW_SAMPLES = WHISPER_SAMPLE_RATE * 120;
+const VIDEO_CONTEXT_SAMPLES = WHISPER_SAMPLE_RATE * 5;
+
+const splitWords = (text) => text.split(/\s+/).filter(Boolean);
+const wordKey = (word) => word.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, '');
+
+// The longest k (at most maxK) such that left's last k words equal right's first k, compared
+// without case or punctuation; 0 if none.
+function repeatedWords(left, right, maxK) {
+  for (let k = Math.min(maxK, left.length, right.length); k > 0; k--) {
+    let same = true;
+    for (let i = 0; i < k && same; i++) {
+      const a = wordKey(left[left.length - k + i]);
+      same = a !== '' && a === wordKey(right[i]);
+    }
+    if (same) return k;
   }
-  return isCancelled() ? { cancelled: true } : { text: texts.join(' ') };
+  return 0;
+}
+
+// Join the windows' segments. Each window: { segs: [{ text, from, to }] in samples, own: [a, b) }.
+function joinWindows(windows) {
+  const out = [];
+  // For window i: where its segments start (index and words to skip) and where they stop.
+  const left = windows.map((w) => ({ seg: w.segs.findIndex((g) => (g.from + g.to) / 2 >= w.own[0]), skip: 0 }));
+  const right = windows.map((w) => {
+    let n = 0;
+    while (n < w.segs.length && (w.segs[n].from + w.segs[n].to) / 2 < w.own[1]) n++;
+    return n;
+  });
+  for (let i = 1; i < windows.length; i++) {
+    const p = windows[i - 1];
+    const c = windows[i];
+    const b = c.own[0];
+    const pWide = p.segs.filter((g) => g.from < b);
+    const cFrom = c.segs.findIndex((g) => g.to > b);
+    const cWide = cFrom < 0 ? [] : c.segs.slice(cFrom);
+    const crosses = (pWide.length && pWide[pWide.length - 1].to > b) || (cWide.length && cWide[0].from < b);
+    if (!crosses) continue;
+    const pWords = pWide.flatMap((g) => splitWords(g.text));
+    const cWords = cWide.flatMap((g) => splitWords(g.text));
+    const maxK = Math.min(
+      p.segs.filter((g) => g.to > c.start && g.from < b).reduce((n, g) => n + splitWords(g.text).length, 0),
+      c.segs.filter((g) => g.from < p.end && g.to > b).reduce((n, g) => n + splitWords(g.text).length, 0));
+    const k = repeatedWords(pWords, cWords, maxK);
+    if (k > 0) {
+      right[i - 1] = pWide.length;
+      left[i] = { seg: cFrom, skip: k };
+    }
+  }
+  windows.forEach((w, i) => {
+    if (left[i].seg < 0) return;
+    const words = w.segs.slice(left[i].seg, Math.max(left[i].seg, right[i])).flatMap((g) => splitWords(g.text));
+    out.push(...words.slice(left[i].skip));
+  });
+  return out.join(' ');
+}
+
+export async function transcribeInWindows(pcm, runWindow, isCancelled,
+  windowSamples = VIDEO_WINDOW_SAMPLES, contextSamples = VIDEO_CONTEXT_SAMPLES) {
+  const step = windowSamples - 2 * contextSamples;
+  if (step <= 0) throw new RangeError('Whisper window context must fit within the window.');
+  const windows = [];
+  for (let start = 0; start < pcm.length; start += step) {
+    if (isCancelled()) return { cancelled: true };
+    const end = Math.min(start + windowSamples, pcm.length);
+    const result = await runWindow(pcm.subarray(start, end));
+    if (isCancelled()) return { cancelled: true };
+    if (start === 0 && end === pcm.length) {
+      return typeof result?.text === 'string' ? { text: result.text.trim() } : { text: null, reason: 'Whisper returned no text' };
+    }
+    const where = `window ${Math.floor(start / step) + 1} (from ${Math.round(start / WHISPER_SAMPLE_RATE)} s)`;
+    if (typeof result?.text !== 'string') return { text: null, reason: `Whisper returned no text for ${where}` };
+    if (!Array.isArray(result.chunks) || (result.text.trim() && !result.chunks.length)) {
+      return { text: null, reason: `Whisper gave no timestamps for ${where}` };
+    }
+
+    const own = [start === 0 ? start : start + contextSamples, end === pcm.length ? end : end - contextSamples];
+    const segs = [];
+    for (const piece of result.chunks) {
+      const [from, rawTo] = Array.isArray(piece?.timestamp) ? piece.timestamp : [];
+      // Whisper may leave the last segment's end open (null) when speech runs to the window's end.
+      const to = rawTo === null ? (end - start) / WHISPER_SAMPLE_RATE : rawTo;
+      if (typeof piece?.text !== 'string' || !Number.isFinite(from) || !Number.isFinite(to) ||
+          from < 0 || to < from) return { text: null, reason: `Whisper gave an invalid timestamp for ${where}` };
+      if (!piece.text.trim()) continue;
+      segs.push({ text: piece.text.trim(), from: start + Math.round(from * WHISPER_SAMPLE_RATE), to: start + Math.round(to * WHISPER_SAMPLE_RATE) });
+    }
+    windows.push({ start, end, own, segs });
+    if (end === pcm.length) break;
+  }
+  return { text: joinWindows(windows) };
 }
 
 // Only the pane that owns a running Video Scout transcription may cancel it: closing any other
@@ -130,8 +230,13 @@ export function createProgressReporter(report, { intervalMs = 250, now = Date.no
 // BOTH attempts, and no success claim until the pipeline promise actually resolves
 // (bootstrapModel additionally treats a falsy resolution as failure and, when every
 // device fails, throws one error naming each device with its bounded reason).
-export function createWhisperLoader(pipelineFn, { modelId = WHISPER_MODEL_ID, intervalMs, now } = {}) {
-  return function loadWhisper({ onStatus, onSelected } = {}) {
+export function createWhisperLoader(pipelineFn, {
+  modelId = WHISPER_MODEL_ID, revision = WHISPER_MODEL_REVISION, intervalMs, now,
+} = {}) {
+  return async function loadWhisper({ onStatus, onSelected } = {}) {
+    if (revision !== null && (typeof revision !== 'string' || !/^[0-9a-f]{40}$/.test(revision))) {
+      throw new Error('Whisper model revision must be an exact Hugging Face commit hash');
+    }
     const report = (text) => { if (onStatus) onStatus('loading', text); };
     const progress = createProgressReporter(report, { intervalMs, now });
     return bootstrapModel(
@@ -139,6 +244,7 @@ export function createWhisperLoader(pipelineFn, { modelId = WHISPER_MODEL_ID, in
         report(`initializing ${device} — first use downloads ${WHISPER_DOWNLOADS[device]}…`);
         return pipelineFn('automatic-speech-recognition', modelId, {
           ...getWhisperLoadOptions(device),
+          ...(revision === null ? {} : { revision }),
           progress_callback: progress,
         });
       },

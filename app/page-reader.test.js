@@ -388,7 +388,19 @@ Module._load = function (request) {
   } else {
     const noBrowser = await prepare(good, { url: URL_OK });
     assert(noBrowser.ok === false && noBrowser.error === 'page-reader-browser-missing' && /playwright install chromium/.test(noBrowser.hint), 'without the browser the launch refuses visibly with the fix');
+    // Issue #364: a Chromium folder of another build doesn't count; only the build the MCP server's
+    // playwright-core names, with Playwright's install marker, does.
     fs.mkdirSync(path.join(BROWSERS, 'chromium-1234'), { recursive: true });
+    fs.writeFileSync(path.join(BROWSERS, 'chromium-1234', 'INSTALLATION_COMPLETE'), '');
+    const pbMod = require('./page-reader-browser');
+    const wantRevision = pbMod.chromiumRevision(pbMod.resolvePlaywrightCore(path.join(__dirname, 'node_modules', '@playwright', 'mcp')));
+    assert(wantRevision !== '1234', 'the stale fixture build differs from the build the MCP server needs');
+    const staleBrowser = await prepare(good, { url: URL_OK });
+    assert(staleBrowser.ok === false && staleBrowser.error === 'page-reader-browser-missing'
+      && staleBrowser.hint.includes(`needs Chromium build ${wantRevision}`) && /playwright install chromium/.test(staleBrowser.hint),
+    'a stale Chromium build is refused visibly, naming the build Playwright needs');
+    fs.mkdirSync(path.join(BROWSERS, `chromium-${wantRevision}`), { recursive: true });
+    fs.writeFileSync(path.join(BROWSERS, `chromium-${wantRevision}`, 'INSTALLATION_COMPLETE'), '');
     const r = await prepare(good, { url: URL_OK });
     assert(r.ok === true && typeof r.dir === 'string', 'a good URL prepares a folder');
     const rel = path.relative(OUTPUTS, r.dir);
