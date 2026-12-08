@@ -298,11 +298,40 @@ const runnerFlat = read('docs', 'RUNNER.md').replace(/\s+/g, ' ');
 assert(runnerFlat.includes('Since 2026-11-27 (Blue, D-091 and D-092; docs/DECISIONS.md), two more rules win over the prompts below') &&
   runnerFlat.includes('**Override 6**\'s "NOT READY: waiting for Codex\'s pass" no longer applies while Codex\'s code-review quota is exhausted'),
   'docs/RUNNER.md carries the D-091 and D-092 note over its stored prompts');
+// Build ahead (AGENTS.md "How work flows" step 2, D-115, Blue 2026-12-08): a builder may start a row on
+// an open PR's head, but the PR stays a draft that targets main and is reviewed only on its own diff
+// once its base has merged, so it never becomes a stacked PR (issue #35).
+const rulesFlat = rules.replace(/\s+/g, ' ');
+const buildAhead = [
+  ['**Build ahead** (D-115; Blue, 2026-12-08:', 'names the rule and its decision'],
+  ['is not itself `builds-ahead` (one level only). A draft still being built is never a base.', 'one level only, and never on a draft still being built'],
+  ['a draft targeting `main`, titled `Sxx:` as usual, labelled `builds-ahead`', 'claim PR is a builds-ahead draft targeting main'],
+  ['"Built ahead on #X: until #X merges, this diff includes #X\'s commits."', 'TLDR first line names the base'],
+  ['never runs the review loop or the pre-ready reviewers, never asks Codex for a review, and never marks the PR ready', 'no review, Codex request or ready while the base is open'],
+  ['Merges #X\'s head again (a merge commit, never a rebase) when #X gets new commits. If #X is closed unmerged', 'follows the base and handles its close'],
+  ['Once #X merges, merges `main`, checks that the diff against `main` now holds none of #X\'s changes, removes `builds-ahead`', 'merges main and drops the label once the base merges'],
+  ['only then starts review run 1 on its own diff against `main`', 'reviews only its own diff, after CI is green'],
+  ['This is not a stacked PR: it targets `main`, nothing is merged into another PR\'s branch', 'says why it is not a stacked PR'],
+  ['it never counts in the merge-order check or makes a ready PR wait', 'never makes a ready PR wait'],
+  ['one with the `builds-ahead` label is `NOT READY: builds ahead on #X` (step 2)', 'its READY line is NOT READY: builds ahead'],
+];
+for (const [text, label] of buildAhead) assert(rulesFlat.includes(text), `AGENTS.md build ahead: ${label}`);
+assert(rulesFlat.includes('targets `main`; no stacked PRs.'), 'AGENTS.md step 2 still forbids stacked PRs');
+const buildsAheadBlock = (() => {
+  const at = sweepChanges.indexOf('BUILDS AHEAD (Blue, 2026-12-08, D-115;');
+  return at < 0 ? '' : sweepChanges.slice(at, sweepChanges.indexOf('\n\n', at) < 0 ? undefined : sweepChanges.indexOf('\n\n', at));
+})();
+assert(buildsAheadBlock.includes('While #X is open, Job E does nothing on it: no review run, no Codex re-trigger, no mark-ready, and it is not stalled work.'),
+  'sweeper leaves a builds-ahead PR alone while its base is open');
+assert(buildsAheadBlock.includes('Never merge #X\'s head into it; that is its builder\'s step.'), 'sweeper never merges the base\'s head');
+assert(buildsAheadBlock.includes('If #X was closed unmerged, change nothing on it'), 'sweeper never closes or moves a builds-ahead PR');
+assert(runnerFlat.includes('Since 2026-12-08 (Blue, D-115; docs/DECISIONS.md), building ahead wins over the prompts below') &&
+  runnerFlat.includes('while #X is open, no review step, Codex request or mark-ready on it is due'),
+  'docs/RUNNER.md carries the D-115 build-ahead note over its stored prompts');
 for (const [name, block] of [['instructions', sweep], ['Job D', jobD], ['changes', sweepChanges]]) {
   assert(!/[@＠]codex/i.test(block), `sweeper ${name} never write Codex's handle`);
   assert(!block.includes('＠'), `sweeper ${name} use a plain @, so a needs-Blue mention notifies Blue`);
 }
-const rulesFlat = rules.replace(/\s+/g, ' ');
 assert(rulesFlat.includes('Every PR leaves `STATUS.md` to the PR sweeper\'s status PR, the only PR that edits it (docs/SWEEPER.md, Job D'),
   'AGENTS.md leaves STATUS.md to the sweeper\'s status PR');
 assert(rulesFlat.includes('The PR sweeper (docs/SWEEPER.md, approved 2026-11-23) merges `main` into PR branches; it never merges a PR, so it is not a merge loop.'),
