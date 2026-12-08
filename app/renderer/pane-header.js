@@ -75,7 +75,8 @@
    * High that can edit or run commands gets one: High is the level whose mode the scrub takes away
    * without its tool lists making up for it. A fenced role gets none, because main sends it no mode
    * or tool lists at all. A read-only role (Reviewer, Codebase Scout) gets none either (#517): its
-   * agent file gives it only Read, Grep and Glob, so default and auto mode behave the same for it.
+   * agent file gives it only Read, Grep and Glob, so auto mode's gain (edits and commands without a
+   * prompt) doesn't apply; a read outside its folder may still ask in default mode.
    */
   function launchNotice(opts) {
     const o = opts || {};

@@ -38,7 +38,8 @@ reported it on Blue's PC (checklist step 40), and issue #503 checked it again on
 So the levels hold through these lists, not through the mode. A High pane starts like Medium, and
 Mako says so: its header tooltip, and one Logs-tab line at each High launch, tell you to press
 Shift+Tab three times for auto mode. Reviewer and Codebase Scout get no such line: they have only
-Read, Grep and Glob, so auto mode changes nothing for them (#517). Turning the scrub off for High panes would start them in auto,
+Read, Grep and Glob, so they have no edits or commands for auto mode to let through (a read outside
+their folder may still ask) (#517). Turning the scrub off for High panes would start them in auto,
 but would break the AGENTS.md security rule; that is Blue's decision (issue #503's PR). Mako passes
 the rules below through
 `--allowedTools` and `--disallowedTools`. Claude Code applies both lists under the scrub

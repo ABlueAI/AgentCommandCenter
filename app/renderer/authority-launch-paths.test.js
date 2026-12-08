@@ -48,8 +48,10 @@ assert(JSON.stringify(rendererFenced) === JSON.stringify(mainFenced), `the rende
 assert(/fenced: role \? ROLES\[role\]\.fenced === true : false/.test(app), 'the header options carry the fenced flag');
 
 process.stdout.write('\nrenderer: read-only roles get no notice because they cannot edit or run commands (#517)\n');
-// launchNotice skips a read-only role: with only Read, Grep and Glob, default and auto mode behave the
-// same. If a read-only role's agent file ever gains a tool that edits or runs commands, the skip is wrong.
+// launchNotice skips a read-only role: with only Read, Grep and Glob it has no edits or commands for
+// auto mode to let through. If a read-only role's agent file ever gains a tool that edits or runs
+// commands, the skip is wrong. This pins the repo copies in agent-roles/, not the deployed copies in
+// ~/.claude/agents/ that a pane loads (scripts/sync-roles.ps1 copies them there).
 const rendererReadOnly = rolesBlock.split(/\r?\n/).filter((l) => /\breadOnly: true\b/.test(l))
   .map((l) => (l.match(/^\s*'?([\w-]+)'?:/) || [, ''])[1]).filter(Boolean).sort();
 assert(JSON.stringify(rendererReadOnly) === JSON.stringify(['codebase-scout', 'reviewer']), `the read-only roles are Codebase Scout and Reviewer (got ${rendererReadOnly.join(', ')})`);
