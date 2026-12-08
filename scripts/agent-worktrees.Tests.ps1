@@ -15,6 +15,8 @@ Describe 'PowerShell agent worktree commands' {
             StatusExit = 0
             Unpushed = '0'
             WorktreeCommon = $null
+            Listing = @()
+            ListExit = 0
             Calls = New-Object 'System.Collections.Generic.List[string]'
         }
         $worktree = Join-Path $TestDrive "$repoName-sample-task"
@@ -27,8 +29,9 @@ Describe 'PowerShell agent worktree commands' {
             $global:LASTEXITCODE = 0
             switch -Wildcard -CaseSensitive ($command) {
                 'rev-parse|--show-toplevel' { return $fixture.Root }
-                'branch|--list|agent/sample-task' { $global:LASTEXITCODE = $fixture.BranchExit; return $fixture.Branch }
+                'branch|--list|agent/*' { $global:LASTEXITCODE = $fixture.BranchExit; return $fixture.Branch }
                 'worktree|list' { return 'fixture worktree listing' }
+                '-C|*|worktree|list|--porcelain' { $global:LASTEXITCODE = $fixture.ListExit; return $fixture.Listing }
                 'worktree|add|*' { $global:LASTEXITCODE = $fixture.WorktreeExit }
                 'worktree|remove|*' { $global:LASTEXITCODE = $fixture.WorktreeExit }
                 '-c|core.fsmonitor=false|worktree|remove|*' { $global:LASTEXITCODE = $fixture.WorktreeExit }
@@ -75,10 +78,92 @@ Describe 'PowerShell agent worktree commands' {
         ($fixture.Calls -join ', ') | Should Be "rev-parse|--show-toplevel, branch|--list|agent/sample-task, worktree|add|${worktree}|agent/sample-task"
     }
 
-    It 'reuses an existing worktree without writing to Git' {
+    It 'reuses an existing worktree that Git lists on the agent branch, without writing to Git' {
         [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
-        & $newAgent -Task 'sample-task' 6>$null
+        # Git for Windows lists paths with forward slashes; the script compares full paths.
+        $fixture.Listing = @("worktree $($fixture.Root)", 'HEAD 1111111', 'branch refs/heads/main', '',
+            "worktree $($worktree.Replace('\', '/'))", 'HEAD 2222222', 'branch refs/heads/agent/sample-task', '')
+        $output = (& $newAgent -Task 'sample-task' 6>&1 | Out-String)
+        $output | Should Match 'reusing'
+        ($fixture.Calls -join ', ') | Should Be "rev-parse|--show-toplevel, -C|$($fixture.Root)|worktree|list|--porcelain"
+    }
+
+    It 'refuses to reuse a folder that is <Scenario>' -TestCases @(
+        @{ Scenario = 'not a worktree of the repository'; Extra = @() }
+        @{ Scenario = 'a worktree on another branch'; Extra = @('worktree {worktree}', 'HEAD 2222222', 'branch refs/heads/agent/other-task', '') }
+        @{ Scenario = 'a plain folder while the agent branch is checked out elsewhere'
+           Extra = @('worktree {elsewhere}', 'HEAD 3333333', 'branch refs/heads/agent/sample-task', '') }
+        @{ Scenario = 'listed by Git as prunable'
+           Extra = @('worktree {worktree}', 'HEAD 4444444', 'branch refs/heads/agent/sample-task', 'prunable gitdir file points to non-existent location', '') }
+    ) {
+        param($Scenario, $Extra)
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.Listing = @("worktree $($fixture.Root)", 'HEAD 1111111', 'branch refs/heads/main', '')
+        $fixture.Listing += @($Extra | ForEach-Object {
+            $_.Replace('{worktree}', $worktree).Replace('{elsewhere}', (Join-Path $TestDrive 'elsewhere'))
+        })
+        { & $newAgent -Task 'sample-task' 6>$null } | Should Throw 'is not a worktree of this repository on branch agent/sample-task'
+        ($fixture.Calls -join ', ') | Should Not Match 'worktree\|add'
+    }
+
+    It 'refuses to reuse a path that is a file' {
+        Set-Content -LiteralPath $worktree -Value 'not a folder'
+        { & $newAgent -Task 'sample-task' 6>$null } | Should Throw 'is not a folder'
         ($fixture.Calls -join ', ') | Should Be 'rev-parse|--show-toplevel'
+    }
+
+    It 'refuses to reuse a folder when Git cannot list the worktrees' {
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.ListExit = 128
+        { & $newAgent -Task 'sample-task' 6>$null } | Should Throw 'Could not list'
+        ($fixture.Calls -join ', ') | Should Not Match 'worktree\|add'
+    }
+
+    It '<Script> refuses the task name <Name> before running Git' -TestCases @(
+        @{ Script = 'new-agent'; Name = 'Upper' }
+        @{ Script = 'new-agent'; Name = '../escape' }
+        @{ Script = 'new-agent'; Name = '-flag' }
+        @{ Script = 'new-agent'; Name = 'two words' }
+        @{ Script = 'new-agent'; Name = ('a' * 65) }
+        @{ Script = 'new-agent'; Name = "sample-task`n" }
+        @{ Script = 'remove-agent'; Name = "sample-task`n" }
+        @{ Script = 'remove-agent'; Name = '..' }
+        @{ Script = 'remove-agent'; Name = 'nested/task' }
+        @{ Script = 'remove-agent'; Name = 'Sample-Task' }
+    ) {
+        param($Script, $Name)
+        $target = if ($Script -eq 'new-agent') { $newAgent } else { $removeAgent }
+        { & $target -Task $Name 6>$null } | Should Throw 'Task name may contain only'
+        $fixture.Calls.Count | Should Be 0
+    }
+
+    It '<Script> refuses the Windows device name <Name> before running Git' -TestCases @(
+        @{ Script = 'new-agent'; Name = 'con' }
+        @{ Script = 'new-agent'; Name = 'lpt1' }
+        @{ Script = 'remove-agent'; Name = 'nul' }
+    ) {
+        param($Script, $Name)
+        $target = if ($Script -eq 'new-agent') { $newAgent } else { $removeAgent }
+        { & $target -Task $Name 6>$null } | Should Throw 'Windows reserved device name'
+        $fixture.Calls.Count | Should Be 0
+    }
+
+    It 'new-agent accepts a 64-character task name' {
+        $long = 'a' * 64
+        & $newAgent -Task $long 6>$null
+        ($fixture.Calls -join ', ') | Should Match "worktree\|add\|-b\|agent/$long\|"
+    }
+
+    It 'new-agent refuses the base <Base> before running Git' -TestCases @(
+        @{ Base = '--upload-pack=evil' }
+        @{ Base = '-b' }
+        @{ Base = 'main extra' }
+        @{ Base = '' }
+        @{ Base = "main`t" }
+    ) {
+        param($Base)
+        { & $newAgent -Task 'sample-task' -Base $Base 6>$null } | Should Throw 'Base must be'
+        $fixture.Calls.Count | Should Be 0
     }
 
     It 'checks the worktree, then removes it without force and leaves its branch alone' {
