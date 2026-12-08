@@ -111,6 +111,15 @@ window.addEventListener('unhandledrejection', (event) => {
   const kind = audioModuleFromFailure('', detail);
   if (kind) reportAudioModuleFailure(kind, detail);
 });
+// A content security policy block otherwise shows only as a generic fetch failure
+// (issue #269): name the directive and the blocked origin in the Logs tab.
+// A missing helper must not stop the app from starting, so it is reported, not thrown.
+if (window.ccCspViolationLog) {
+  window.addEventListener('securitypolicyviolation',
+    window.ccCspViolationLog.createCspViolationReporter((line) => appendLog(line)));
+} else {
+  console.error('[csp] csp-violation-log.js did not load: policy blocks will not reach the Logs tab');
+}
 
 // Blue Helm role metadata (UI + flow only — the tools allowlist that ENFORCES read-only
 // lives in agent-roles/*.md / ~/.claude/agents). Keep colors in sync with styles.css and
