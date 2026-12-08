@@ -3,7 +3,27 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-08 by the PR sweeper's second status PR of the day (covers main up to 7fb6b2d:
+Updated 2026-12-08 by the PR sweeper's third status PR of the day (covers main up to 9403e80:
+PR #496, fixes #281 (its L6 item): the worktree scripts (`new-agent` and `remove-agent`, PowerShell
+and Bash) check their own inputs, and `new-agent.ps1` reuses a folder only when Git lists it as this
+repository's worktree on `agent/<task>`; PR #497, fixes #341: the launch command builder guards its
+own opening-prompt input, a prepared fenced sandbox launches only once, and a builder failure hands
+back the admission claim and shows in the Logs tab; PR #469, fixes #269: the renderer's content
+security policy allows only what the app uses (connections only to the voice-model download hosts;
+frames, plugins, `<base>` and form posts refused), and a blocked host is named in the Logs tab;
+PR #495, fixes #473: the agent that opens a Codex claim issue locks it and checks the lock before the
+hand-off, and Blue's lock step becomes a spot check; PR #486, fixes #196: token save and clear
+refusals name their failed step once in the Logs tab, and the version gate says why it stayed
+closed. No plan row changes (summaries: builder's reading of each PR's TLDR; verified: GitHub's
+REST API, read 2026-12-08 about 19:45 UTC, shows them merged on 2026-12-08 between 14:15 and 18:55
+UTC).
+The sweeper merged `main` 9403e80 into #311, #365, #402 and #500 on 2026-12-08 about 19:40 UTC
+(one conflict each, the script count in `app/dockview-default-path.test.js`, both sides kept: each
+PR's count plus #269's CSP block logger) and cleared #402's wait for #469; #365 now waits for #478
+only (conflict in `app/main.js`) (verified: `git merge-tree` against `main` 9403e80 and each open
+non-draft PR, and local runs of the two affected test files, PR sweeper).
+
+Before that: updated 2026-12-08 by the PR sweeper's second status PR of the day (covers main up to 7fb6b2d:
 PR #455, S76: the Composer's append-only event log (intent written and synced before any side
 effect; a torn or unreadable log is named and refuses new entries), the Claude half of the six-call
 adapter plus Codex start and resume, and the data for the "this was running when Mako stopped"
