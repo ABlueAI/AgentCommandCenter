@@ -133,6 +133,15 @@ process.stdout.write('\nS31: EXPLICIT TOOL SETS\n');
   assert(authorityArgs(applyAuthority(roleBuilder, null)) === '', 'no level sent: nothing');
   assert(authorityArgs(Object.assign({}, roleBuilder, { permissionMode: 'bypassPermissions' })) === '', 'a mode outside the table: nothing');
   assert(authorityArgs(null) === '', 'no launch: nothing');
+  // S79: extra deny rules join the level's one --disallowedTools list, never a second one.
+  const extra = ['Read(//**/x.json)', 'Edit(//**/x.json)'];
+  const minimum = authorityArgs(applyAuthority(roleBuilder, 'minimum'), extra);
+  assert(minimum.includes(" --disallowedTools 'Edit,Write,NotebookEdit,Read(//**/x.json),Edit(//**/x.json)' --permission-mode plan")
+    && (minimum.match(/--disallowedTools/g) || []).length === 1, 'S79: at Minimum the extra rules join the edit denials in one list');
+  const high = authorityArgs(applyAuthority(roleBuilder, 'high'), extra);
+  assert(high.endsWith(" --disallowedTools 'Read(//**/x.json),Edit(//**/x.json)' --permission-mode auto"), 'S79: at High the extra rules are the list, before the mode');
+  assert(authorityArgs(applyAuthority(roleWebScout, 'high'), extra) === '' && authorityArgs(applyAuthority(roleBuilder, null), extra) === '',
+    'S79: no mode applies: nothing (the builder adds the rules itself)');
 }
 
 {

@@ -28,6 +28,10 @@
 //                         answer but false counts as paused, so a broken check holds work
 //   phraseCheckAvailable() optional: true once S79's safe-phrase check exists and works; missing,
 //                         a throw or any answer but true refuses every Tier 3 resume
+//   usePhraseApproval({ task_id, lane_id })  S79's: true, once, when Blue typed the phrase for a
+//                         restart of this task's lane (used up by this call); missing, a throw or
+//                         any answer but true refuses the Tier 3 resume. An approval for a start, or
+//                         for another lane, never passes it.
 
 const { schemas, describeIssues, parseReceiptMessage, assertAdapter, REFUSAL_CODES } = require('./contracts');
 const { foldTasks, restartDecision } = require('./recovery');
@@ -173,6 +177,15 @@ function common(deps, provider) {
     const gate = restartDecision(t, { fencedRoles: fenced, approval: a.approval || null,
       phraseCheck, auto: a.auto === true, paused: paused || a.paused === true });
     if (!gate.ok) throw new AdapterError(gate.code, gate.reason);
+    // S79: "phrase" is the caller's word; the app's own phrase check says whether Blue typed it for
+    // a restart of this very lane, and uses that approval up.
+    if (t.tier === 3) {
+      let used = false;
+      if (typeof deps.usePhraseApproval === 'function') {
+        try { used = deps.usePhraseApproval({ task_id: t.task_id, lane_id: t.lane_id }) === true; } catch { used = false; }
+      }
+      if (!used) throw new AdapterError('tier_needs_phrase', `lane ${t.lane_id} is Tier 3: a restart waits for the safe phrase, typed for this restart`);
+    }
     // A Codex task that no pane ever ran (Mako stopped between its intent and its launch, or the
     // launch was refused) has no session id, because Codex makes one only once it starts: it starts
     // fresh, as the recovery card's "start" says. A task whose pane ran but whose session id never

@@ -16,9 +16,11 @@
 //   sensitivePathTier(lane)           a lane declaring a sensitive path must be Tier 3
 //   writeCheck(lane, file)            a worker's write: sensitive paths for Tier 1 and 2, and
 //                                      anything outside the lane's declared files, stop the lane
-//   workerDenyRules(tier)             the deny rules a Tier 1 or 2 worker's settings carry
+//   workerDenyRules(tier)             the deny rules a worker's settings carry (S79's phrase-file
+//                                      rules for every tier; sensitive paths for Tier 1 and 2)
 
 const { REFUSAL_CODES } = require('./contracts');
+const { PHRASE_DENY_RULES } = require('./safe-phrase');
 
 const AGENT_CAP = 3; // docs/COMPOSER-V1.md "Fan-out": at most 3 agents at once per task
 
@@ -62,6 +64,9 @@ function tierGate(lane, ctx) {
     let ok;
     try { ok = c.phraseGate(); } catch (e) { return refuse('phrase_check_unavailable', `the safe-phrase check failed: ${e && e.message ? e.message : String(e)}`); }
     if (ok === 'unavailable') return refuse('phrase_check_unavailable');
+    // S79: a check that can't run names why (safeStorage unavailable, a hash that won't decrypt, is
+    // missing or changed outside Mako).
+    if (ok && typeof ok === 'object' && typeof ok.unavailable === 'string') return refuse('phrase_check_unavailable', `the safe-phrase check can't run: ${ok.unavailable}`);
     return ok === true ? null : refuse('tier_needs_phrase', `lane ${lane.lane_id} is Tier 3: waits for the safe phrase`);
   }
   return refuse('invalid_arguments', `unknown tier ${lane.tier}`);
@@ -228,18 +233,19 @@ function writeCheck(lane, file) {
   return null;
 }
 
-// Claude Code permission deny rules for a Tier 1 or 2 worker (its launch --settings). Not
-// verified: the rule syntax was read from Claude Code's settings docs; S80 checks the composed
-// settings against the installed Claude Code before the launcher relies on them.
+// Claude Code permission deny rules for a worker (its launch --settings). Not verified: the rule
+// syntax was read from Claude Code's settings docs; S80 checks the composed settings against the
+// installed Claude Code before the launcher relies on them. Every worker, Tier 3 included, gets
+// S79's rules for the safe-phrase hash file; Tier 1 and 2 also get the sensitive paths.
 function workerDenyRules(tier) {
-  if (tier === 3) return [];
+  if (tier === 3) return [...PHRASE_DENY_RULES];
   const globs = [
     ...SENSITIVE_DIRS.map((d) => `**/${d}/**`),
     ...SENSITIVE_PREFIXES.map((d) => `${d}**`),
     ...SENSITIVE_FILES,
     ...SENSITIVE_NAMES.flatMap(([, g]) => g),
   ];
-  const rules = [];
+  const rules = [...PHRASE_DENY_RULES];
   for (const g of globs) for (const tool of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']) rules.push(`${tool}(${g})`);
   return rules;
 }

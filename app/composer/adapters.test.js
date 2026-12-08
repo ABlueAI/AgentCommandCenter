@@ -60,6 +60,7 @@ function rig(opts) {
     mintSessionId: () => (o.mint ? o.mint() : SID(++sids)),
     isPaused: o.isPaused || (() => false),
     ...(o.phrase ? { phraseCheckAvailable: o.phrase } : {}),
+    ...(o.usePhrase ? { usePhraseApproval: o.usePhrase } : {}),
   };
   return { dir, log, calls, live, deps, readAll: () => createEventLog({ dir }).readBack().records };
 }
@@ -260,7 +261,12 @@ async function main() {
     log2.readBack();
     const r2 = rig({ log: log2, records });
     const a2 = createClaudeAdapter(r2.deps);
-    const r2p = rig({ log: log2, records, phrase: () => true });
+    // S79: the app's phrase check holds one restart approval, for task-a's lane-3, used up once.
+    const restartApprovals = new Set();
+    const r2p = rig({ log: log2, records, phrase: () => true,
+      usePhrase: ({ task_id, lane_id }) => restartApprovals.delete(`${task_id}/${lane_id}`) });
+    const r2n = rig({ log: log2, records, phrase: () => true });
+    r2n.live = r2.live; r2n.deps.status = r2.deps.status; r2n.deps.launch = r2.deps.launch;
     r2p.live = r2.live; r2p.deps.status = r2.deps.status; r2p.deps.launch = r2.deps.launch;
     const a2p = createClaudeAdapter(r2p.deps);
     const res = await a2.resume({ task_id: 'task-a', lane_id: 'lane-1' });
@@ -276,8 +282,15 @@ async function main() {
     await rejects(a2.resume({ task_id: 'task-a', lane_id: 'lane-3' }, { approval: 'phrase', phraseCheck: true }), /phrase_check_unavailable/,
       'a caller claiming the phrase check exists is ignored: only the app\'s own hook says so');
     await rejects(a2p.resume({ task_id: 'task-a', lane_id: 'lane-3' }, { approval: 'start' }), /tier_needs_phrase/, 'a Tier 3 resume asks for the phrase again');
+    await rejects(createClaudeAdapter(r2n.deps).resume({ task_id: 'task-a', lane_id: 'lane-3' }, { approval: 'phrase' }), /tier_needs_phrase/,
+      'S79: the caller\'s word "phrase" alone is refused: the app\'s own check must hold an approval for this restart');
+    restartApprovals.add('task-a/lane-9');
+    await rejects(a2p.resume({ task_id: 'task-a', lane_id: 'lane-3' }, { approval: 'phrase' }), /tier_needs_phrase/,
+      'S79: an approval for another lane does not restart this one');
+    restartApprovals.add('task-a/lane-3');
     const ok3 = await a2p.resume({ task_id: 'task-a', lane_id: 'lane-3' }, { approval: 'phrase' });
     assert(ok3.session_id === SID(3), 'and resumes after the phrase');
+    assert(!restartApprovals.has('task-a/lane-3'), 'S79: the restart used its approval up');
     await rejects(a2p.resume({ task_id: 'task-a', lane_id: 'lane-4' }, { approval: 'phrase' }), /launcher_guard_denied.*fenced/, 'a fenced role is never resumed, whatever the approval');
     await rejects(a2.resume({ task_id: 'task-a', lane_id: 'lane-1' }), /still running/, 'a task whose pane runs is not resumed twice');
     await rejects(a2.resume({ task_id: 'task-zzz', lane_id: 'lane-1' }), /unknown_plan/, 'an unknown task is refused');
