@@ -34,6 +34,7 @@ const { createNavGuards } = require('./nav-guard');
 // (launchers.test.js / launcher-authz.test.js); the byte-invariance of the fenced-role gate + the
 // whole pty-start handler is asserted by launcher-fence-invariant.test.js.
 const { createLauncherAuthorizer } = require('./launcher-authz');
+const { createPreparedSandboxes } = require('./prepared-sandboxes');
 const { isNetworkOrDevicePath } = require('./launchers');
 // The launcher IPC boundary: gate -> authorize -> resolve exe -> shell-free spawn. Pure + unit-tested
 // (launcher-ipc.test.js); an untrusted sender or unauthorized dir spawns zero children.
@@ -1528,7 +1529,7 @@ ipcMain.handle('ensure-output-dir', async (e, req) => {
     return refuseLaunch('Output sandbox', 'invalid-sandbox-role');
   }
   const sandbox = await createOutputSandbox(req.role);
-  if (sandbox.ok) preparedOutputDirs.set(sandbox.dir, req.role);
+  if (sandbox.ok) preparedSandboxes.prepare(sandbox.dir, req.role);
   return sandbox;
 });
 
@@ -1640,7 +1641,8 @@ const pageReaderGate = createTrustedSenderGate({ entryUrl: ENTRY_URL, getTrusted
 // The folder of the last page-reader this main process prepared. MAIN-OWNED: the renderer never names a
 // folder for the report hand-off below.
 let lastPageReaderDir = null;
-const preparedOutputDirs = new Map();
+// #330, #341, #528: the fenced sandboxes this session prepared, each usable once (prepared-sandboxes.js).
+const preparedSandboxes = createPreparedSandboxes({ realpath: (p) => fs.realpathSync.native(p), samePath: equalLaunchPaths });
 const preparedReviewerDirs = new Set();
 ipcMain.handle('page-reader-prepare', async (e, req) => {
   const sender = pageReaderGate.assess(e);
@@ -1682,7 +1684,7 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
     tlog('page-reader-prepare: request file write FAILED');
     return { ok: false, error: 'page-reader-request-write-failed' };
   }
-  preparedOutputDirs.set(sandbox.dir, pageReaderMod.ROLE);
+  preparedSandboxes.prepare(sandbox.dir, pageReaderMod.ROLE);
   lastPageReaderDir = sandbox.dir;
   tlog('page-reader-prepare: ready');
   return { ok: true, dir: sandbox.dir };
@@ -1856,30 +1858,13 @@ function outputSandboxRoot(root, create) {
   return outputs;
 }
 
-// #341: spend a prepared sandbox's one launch. `realDir` is the authorizer's resolved folder; each
-// key is resolved the same way, as the authorizer matched it. Returns false if no key for this role
-// resolves to it (already spent, or never prepared), so the caller refuses.
-function consumePreparedOutputDir(realDir, role) {
-  for (const [key, owner] of preparedOutputDirs) {
-    if (owner !== role) continue;
-    let real;
-    // A key that no longer resolves (deleted, unreadable) can't match; the launch then refuses.
-    try { real = fs.realpathSync.native(key); } catch { continue; }
-    if (equalLaunchPaths(real, realDir)) {
-      preparedOutputDirs.delete(key);
-      return true;
-    }
-  }
-  return false;
-}
-
 function listOutputSandboxes(root, role) {
   try {
     const outputs = outputSandboxRoot(root, false);
     return fs.readdirSync(outputs, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => path.join(outputs, entry.name))
-      .filter((dir) => preparedOutputDirs.get(dir) === role);
+      .filter((dir) => preparedSandboxes.roleOf(dir) === role);
   } catch (error) {
     if (error.code === 'ENOENT') return [];
     throw error;
@@ -2462,13 +2447,18 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     // #330: inside the outputs root is not enough. The folder must be a sandbox this Mako session
     // prepared for this role (ensure-output-dir or page-reader-prepare).
     const sandbox = launcherAuthorizer.authorize(declaredCwd, { sandboxRole: launch.role });
-    if (!sandbox.ok) return refuse(sandbox.reason);
+    // #528: a sandbox this role has already launched in is refused with its own reason, so the Logs
+    // line says what happened. Any other role gets the ordinary `not-authorized`.
+    if (!sandbox.ok) {
+      const spent = sandbox.reason === 'not-authorized' && preparedSandboxes.wasSpent(resolvedCwd, launch.role);
+      return refuse(spent ? 'sandbox-already-used' : sandbox.reason);
+    }
     if (!equalLaunchPaths(sandbox.dir, resolvedCwd)) return refuse('not-authorized');
     // #341: a prepared sandbox is single-use. Its authorization is spent here, before anything else
     // can run (pty-start is synchronous), so a second pane can never start in a folder an earlier
     // fenced agent has already written to, for the rest of the session. A launch refused after this
     // point prepares a fresh sandbox, as every new launch from the renderer already does.
-    if (!consumePreparedOutputDir(sandbox.dir, launch.role)) return refuse('not-authorized');
+    if (!preparedSandboxes.consume(sandbox.dir, launch.role)) return refuse('not-authorized');
     tlog('pty-start: fenced-role cwd check PASSED');
 
     // PHASE 2, AND ONLY NOW. Containment is established. The role's deployed definition is read and
