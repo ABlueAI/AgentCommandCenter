@@ -643,6 +643,23 @@ test('tidy: a PR that can\'t be written fails one night, and is listed as alread
   assert.doesNotMatch(read(v.vault, `Mako/Nightly/${core.localDate(new Date(NOON.getTime() + DAY))}.md`), /ghp_/);
 });
 
+test('tidy: a PR whose note failed holds the cursor, so its note is written once the problem is fixed', async () => {
+  const v = makeVault();
+  const older = (body) => pr(40, 'Older', '2026-12-02T01:00:00Z', body);
+  const newer = pr(41, 'Newer', '2026-12-03T10:00:00Z');
+  const n1 = await run(['tidy'], v, { fetch: fakeGitHub([newer, older('**Summary:** key ghp_' + 'q'.repeat(36))]) });
+  assert.equal(n1.code, 1);
+  assert.match(n1.out, /#40 was not written/);
+  assert.equal(taskFiles(v.vault).length, 1, 'the newer PR is written');
+  const state = JSON.parse(read(v.vault, 'Mako/state/tidy.json'));
+  assert.deepEqual(state.harvestCursors, { 'ABlueAI/AgentCommandCenter': '2026-12-02T01:00:00Z' }, 'the cursor waits at the failed merge');
+  // The PR's text is fixed; the next night's harvest still reaches it, though it is more than a day older than the newer merge.
+  const n2 = await run(['tidy'], v, { fetch: fakeGitHub([newer, older('**Summary:** fixed')]), now: new Date(NOON.getTime() + DAY) });
+  assert.equal(n2.code, 0, n2.out);
+  assert.equal(taskFiles(v.vault).length, 2, 'the older PR\'s note is written');
+  assert.deepEqual(JSON.parse(read(v.vault, 'Mako/state/tidy.json')).harvestCursors, { 'ABlueAI/AgentCommandCenter': '2026-12-03T10:00:00Z' });
+});
+
 test('tidy: a log line pushed late is still reported, and only once', async () => {
   const v = makeVault();
   assert.equal((await run(['tidy'], v)).code, 0);

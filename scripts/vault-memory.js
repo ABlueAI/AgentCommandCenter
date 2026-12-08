@@ -417,7 +417,8 @@ function readStatus(vault) {
 function isObject(v) { return Boolean(v) && typeof v === 'object' && !Array.isArray(v); }
 function strings(v) { return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; }
 
-// State in Mako/state/tidy.json: `harvestCursors` (newest merge seen, per repository), and two
+// State in Mako/state/tidy.json: `harvestCursors` (newest merge seen, per repository, or the
+// oldest merge whose note failed, so it is retried), and two
 // records of what the nightly reports have shown: `base` (before tonight) and `seen` (after it).
 // A re-run the same night starts again from `base`, so it writes the same report.
 const EMPTY_SEEN = () => ({ missing: [], prs: [], logs: {} });
@@ -467,6 +468,9 @@ async function cmdTidy(opts, deps) {
       try { prs = await fetchMergedPrs(repo, since, deps); }
       catch (e) { problem(`Harvest of ${repo}'s merged pull requests failed: ${core.cleanLine(e.message, 300)}`); continue; }
       let newest = cursor;
+      // The oldest merge whose note failed holds the cursor, so the next harvest looks back far
+      // enough to retry it (and report it) until its note is written.
+      let held = null;
       for (const pr of prs.sort((a, b) => (a.merged_at < b.merged_at ? -1 : 1))) {
         const key = `pr:${repo}#${pr.number}`;
         if (!newest || pr.merged_at > newest) newest = pr.merged_at;
@@ -482,12 +486,14 @@ async function cmdTidy(opts, deps) {
           known.add(key);
           harvested.push({ path: built.path, title: built.data.title });
         } catch (e) {
+          if (!held || pr.merged_at < held) held = pr.merged_at;
           const text = `${repo}#${pr.number} was not written: ${core.cleanLine(e.message, 200)}`;
           if (base.prs.includes(key)) knownProblems.push(text);
           else { problem(text); if (!seen.prs.includes(key)) seen.prs.push(key); }
         }
       }
-      if (newest) cursors[repo] = newest;
+      if (held) cursors[repo] = held;
+      else if (newest) cursors[repo] = newest;
     }
 
     // Consolidate: rebuild the rollups from every task note.
