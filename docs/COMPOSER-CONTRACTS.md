@@ -51,7 +51,9 @@ bracketed paste.
 
 A **pane status** is: `pane_id`, `state`, `since`, `model`, `effort`, `tier`, optional `reset_at`
 and `reason`. The states are `starting`, `working`, `needs_you`, `turn_ended`, `paused`, `stalled`,
-`waiting_for_reset` (with `reset_at`, V7) and `gone`. Times are UTC ISO 8601 with a `Z`.
+`waiting_for_reset` (with `reset_at`, V7) and `gone`. Times are UTC ISO 8601 with a `Z`. `since`
+is when the pane entered its current state: it moves only on a state event (pane-status's
+`lastEventAt`), never on a read or a refresh, because the send path uses it to confirm a submit.
 
 Ids (task, plan, lane, pane) are lower-case letters, digits, `_` and `-`, at most 64 characters. A
 repository is named as it is on the rail; S77 refuses names not on it (`unknown_repo`).
@@ -219,7 +221,9 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   visibly). A pane that is gone, paused, stalled, waiting for a reset or whose status can't be read
   is `thread_not_sendable`; a fresh pane (`starting`, no hook report yet) is sent to, because it
   never reaches `turn_ended` before its first prompt. After the bracketed paste and Enter, the pane
-  must report `working` within about 8 seconds; otherwise Enter is pressed again (never a second
+  must report `working` (or `needs_you`) within about 8 seconds, or a `turn_ended` whose `since` is
+  later than the status read just before the paste (the turn started and ended between two polls);
+  otherwise Enter is pressed again (never a second
   paste), at most 2 times, and only while its turn is still ended and Pause all is off. Still unconfirmed: `submit_not_confirmed`, recorded in the
   event log, the node turns red "brief not delivered" with Open pane, and the unsent paste is
   flagged, not cleared (clearing it would type more keys into a pane in an unknown state).
