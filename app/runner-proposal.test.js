@@ -304,30 +304,49 @@ assert(runnerFlat.includes('Since 2026-11-27 (Blue, D-091 and D-092; docs/DECISI
 const rulesFlat = rules.replace(/\s+/g, ' ');
 const buildAhead = [
   ['**Build ahead** (D-115; Blue, 2026-12-08:', 'names the rule and its decision'],
-  ['is not itself `builds-ahead` (one level only). A draft still being built is never a base.', 'one level only, and never on a draft still being built'],
+  ['a Claude builder may start the row on a branch cut from #X\'s head instead of waiting (Codex doesn\'t build ahead', 'only Claude builders build ahead'],
+  ['#X must be from a branch in this repository, opened by an agent login, with CI green on its latest head, in its review loop (an "Independent review (Opus)" comment by an agent login, edited by no one else, is posted on it) or marked ready, with no `needs-blue` label, not itself `builds-ahead` (one level only)', 'base: this repository, agent login, CI green, reviewed or ready, not needs-blue, one level only'],
+  ['changing nothing under `.claude/`, `.github/` or `agent-roles/` and none of AGENTS.md, CLAUDE.md, docs/RUNNER.md, docs/SWEEPER.md or docs/CODEX-BUILDER-LANE.md', 'base never changes the guards or rule files'],
+  ['A draft still being built is never a base.', 'never on a draft still being built'],
   ['a draft targeting `main`, titled `Sxx:` as usual, labelled `builds-ahead`', 'claim PR is a builds-ahead draft targeting main'],
-  ['"Built ahead on #X: until #X merges, this diff includes #X\'s commits."', 'TLDR first line names the base'],
+  ['TLDR\'s Summary starts "Built ahead on #X: until #X merges, this diff includes #X\'s commits.", naming exactly one PR', 'TLDR Summary names the one base'],
   ['never runs the review loop or the pre-ready reviewers, never asks Codex for a review, and never marks the PR ready', 'no review, Codex request or ready while the base is open'],
-  ['Merges #X\'s head again (a merge commit, never a rebase) when #X gets new commits. If #X is closed unmerged', 'follows the base and handles its close'],
-  ['Once #X merges, merges `main`, checks that the diff against `main` now holds none of #X\'s changes, removes `builds-ahead`', 'merges main and drops the label once the base merges'],
-  ['only then starts review run 1 on its own diff against `main`', 'reviews only its own diff, after CI is green'],
+  ['It never pushes to #X\'s branch for this work', 'never pushes to the base'],
+  ['Merges #X\'s head again (a merge commit, never a rebase) when #X gets new commits, but only while #X still meets the conditions above', 'follows the base only while it still qualifies'],
+  ['If #X is closed unmerged, it moves its own commits onto a new branch from `main`', 'handles a base closed unmerged without a force-push'],
+  ['checks that #X\'s last head is in this branch\'s history and that the diff against `main` now holds none of #X\'s changes. If either check fails, it keeps `builds-ahead`, starts no review', 'a failed base check keeps the label and starts no review'],
+  ['and gets CI green; only then starts review run 1 on its own diff against `main`', 'reviews only its own diff, after CI is green'],
   ['This is not a stacked PR: it targets `main`, nothing is merged into another PR\'s branch', 'says why it is not a stacked PR'],
   ['it never counts in the merge-order check or makes a ready PR wait', 'never makes a ready PR wait'],
   ['one with the `builds-ahead` label is `NOT READY: builds ahead on #X` (step 2)', 'its READY line is NOT READY: builds ahead'],
 ];
 for (const [text, label] of buildAhead) assert(rulesFlat.includes(text), `AGENTS.md build ahead: ${label}`);
 assert(rulesFlat.includes('targets `main`; no stacked PRs.'), 'AGENTS.md step 2 still forbids stacked PRs');
+assert(read('docs', 'DECISIONS.md').includes('**D-115: build ahead.**'), 'docs/DECISIONS.md has the D-115 entry AGENTS.md cites');
+const planFlat = read('docs', 'PLAN-1.1.md').replace(/\s+/g, ' ');
+assert(planFlat.includes('unless it builds ahead on that PR (AGENTS.md "How work flows" step 2, D-115'),
+  'docs/PLAN-1.1.md S04 item 5 allows building ahead, so the plan and AGENTS.md agree');
 const buildsAheadBlock = (() => {
   const at = sweepChanges.indexOf('BUILDS AHEAD (Blue, 2026-12-08, D-115;');
   return at < 0 ? '' : sweepChanges.slice(at, sweepChanges.indexOf('\n\n', at) < 0 ? undefined : sweepChanges.indexOf('\n\n', at));
 })();
-assert(buildsAheadBlock.includes('While #X is open, Job E does nothing on it: no review run, no Codex re-trigger, no mark-ready, and it is not stalled work.'),
-  'sweeper leaves a builds-ahead PR alone while its base is open');
-assert(buildsAheadBlock.includes('Never merge #X\'s head into it; that is its builder\'s step.'), 'sweeper never merges the base\'s head');
-assert(buildsAheadBlock.includes('If #X was closed unmerged, change nothing on it'), 'sweeper never closes or moves a builds-ahead PR');
-assert(runnerFlat.includes('Since 2026-12-08 (Blue, D-115; docs/DECISIONS.md), building ahead wins over the prompts below') &&
-  runnerFlat.includes('while #X is open, no review step, Codex request or mark-ready on it is due'),
-  'docs/RUNNER.md carries the D-115 build-ahead note over its stored prompts');
+const sweeperBuildsAhead = [
+  ['If it names no single PR #X in this repository, change nothing on it and list it in FINISH as "NOT READY: builds-ahead with no readable base".', 'reports a builds-ahead PR with no readable base'],
+  ['While #X is open, Jobs C and E do nothing on it: no review run, no Codex re-trigger, no mark-ready, and it is not stalled work.', 'leaves it alone while its base is open'],
+  ['Never merge #X\'s head into it; that is its builder\'s step.', 'never merges the base\'s head'],
+  ['check that #X\'s last head is an ancestor of the PR\'s head (git merge-base --is-ancestor) and that the diff against main holds none of #X\'s changes', 'checks the base is in the history and out of the diff'],
+  ['If either check fails, leave the label on and list it in FINISH as "NOT READY: builds ahead on #X (its changes still in the diff)".', 'a failed check keeps the label, visibly'],
+  ['If #X was closed unmerged, change nothing on it', 'never closes or moves a builds-ahead PR'],
+];
+for (const [text, label] of sweeperBuildsAhead) assert(buildsAheadBlock.includes(text), `sweeper builds ahead: ${label}`);
+const runnerBuildAhead = [
+  ['Since 2026-12-08 (Blue, D-115; docs/DECISIONS.md), building ahead wins over the prompts below', 'carries the D-115 note over its stored prompts'],
+  ['When no `READY` row has all its Needs met and unclaimed, a fire may start the first `READY`, unclaimed row whose only unmet Need is one open PR', 'builds ahead only after ready work'],
+  ['under the usual lock and parallel cap', 'keeps the lock and parallel cap'],
+  ['to move or close it if #X was closed unmerged', 'resumes a PR whose base closed unmerged'],
+  ['while #X is open, no review step, Codex request or mark-ready on it is due', 'no review while the base is open'],
+];
+for (const [text, label] of runnerBuildAhead) assert(runnerFlat.includes(text), `docs/RUNNER.md build ahead: ${label}`);
 for (const [name, block] of [['instructions', sweep], ['Job D', jobD], ['changes', sweepChanges]]) {
   assert(!/[@＠]codex/i.test(block), `sweeper ${name} never write Codex's handle`);
   assert(!block.includes('＠'), `sweeper ${name} use a plain @, so a needs-Blue mention notifies Blue`);

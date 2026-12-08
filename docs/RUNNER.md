@@ -19,10 +19,11 @@ Since 2026-12-08 (Blue, D-115; docs/DECISIONS.md), building ahead wins over the 
 unclaimed, a fire may start the first `READY`, unclaimed row whose only unmet Need is one open PR
 that qualifies as that rule's #X, under the usual lock and parallel cap. A `builds-ahead` PR counts
 as a live unit only as any other draft does. Step 5a resumes one only to keep building, to merge
-#X's head again, or, once #X has merged, to do that rule's item 4 and then the review loop; while #X
+#X's head again while #X still qualifies, to move or close it if #X was closed unmerged (that
+rule's item 3), or, once #X has merged, to do that rule's item 4 and then the review loop; while #X
 is open, no review step, Codex request or mark-ready on it is due. The commander's reader
-(`app/commander-read.js`) leaves it out of its stalled runner PRs. The stored and proposed prompts
-are not rewritten here.
+(`app/commander-read.js`) leaves it out of its stalled runner PRs while it carries the label. The
+stored and proposed prompts are not rewritten here.
 
 Since 2026-12-01 (Blue: "yes i meant claude routines"; docs/DECISIONS.md, 2026-12-01), two usage
 rules win over everything below:

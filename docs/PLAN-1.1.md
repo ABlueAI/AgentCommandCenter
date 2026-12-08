@@ -144,7 +144,8 @@ this by merging PR #47. The "Confirm merged plan changes" PR (2026-11-04, gap au
   `IN PROGRESS (#PR)`, with no separate "go" PR.
 - **The all-day runner** (built in S04) fires many times a day on `main`. Each fire first fixes its own
   open PRs, then starts every `READY` session whose dependencies are merged and that nobody has
-  claimed, up to the parallel cap. A session that needs Blue posts its question in the PR and the
+  claimed, up to the parallel cap; when none is left, it may build ahead on an open PR (AGENTS.md
+  "How work flows" step 2, D-115). A session that needs Blue posts its question in the PR and the
   runner moves on, so nothing waits idle. Until S04's prompt is applied to the scheduled task (the ticked checklist
   step S04 adds), today's runner (docs/RUNNER.md) fires once a day at 8:01 AM Eastern, and it runs one
   session at a time until then, even after S04 merges. Its own prompt drops that limit at S04's merge,
@@ -1068,7 +1069,8 @@ and later").
    fire resumes after the reset. Never paid extra usage: S04 adds a checklist step for Blue to
    confirm usage credits are off.
 5. **Dependencies.** A session whose Needs include an unmerged PR waits for Blue's merge (no stacked
-   PRs, AGENTS.md). Independent sessions never wait.
+   PRs, AGENTS.md), unless it builds ahead on that PR (AGENTS.md "How work flows" step 2, D-115,
+   2026-12-08). Independent sessions never wait.
 6. **Fewer merge conflicts between parallel PRs** (AGENTS.md rule, changed with this plan change):
    - session PRs change only their own row in this table (unless they carry a plan change with the
      `plan-change` label, AGENTS.md), and add only the checklist steps and decisions they need;
@@ -1261,3 +1263,4 @@ does both) · Vibe Kanban (removed in 1.0).
 - 2026-12-05 (PR #419; Blue: "Add it in 1.1", 2026-12-05): X (Twitter) video posts join Video Scout in 1.1 after the 2026-12-01 scope freeze (D-102; docs/DECISIONS.md, 2026-12-05). "Mako 1.1 scope" gains the line "Added after the freeze, on Blue's word". No row changes: the work is in PR #419.
 - 2026-12-06 (PR #423; proposed, pending Blue): new row S74 "Automated testing in 1.1" (`IN PROGRESS (#423)`), added after the scope freeze on Blue's word ("we need that in 1.1 ... Manual testing is just not an option at this point.", 2026-12-06; docs/DECISIONS.md, D-103): (a) the E2E job covers the cut PC checks as far as a runner can (issue #388), built in PR #423; (b) a sandboxed test lane on a disposable Windows machine, designed in "S74 details" and built next. The plan now counts 72 sessions, 70 active (S73, in PR #402, isn't merged).
 - 2026-12-06 (PR #439; proposed, pending Blue): Blue's later decisions of 2026-12-06 (docs/DECISIONS.md, D-105 to D-113). New rows: S87 (attack run) and S88 (CI scanner), the OSS stocktake's rows it had numbered S73 and S74, `NEEDS BLUE` until its row text is handed over; S89 (brain structure: one sorting pass by topic over about 3 months of notes) and S90 (brain memory engine: basic-memory's MCP server as its own process, local search by meaning on a US-made model), placed right after S48 because the brain is first over everything; S91 (the claim check: V4c, Codex cross-checks every claim that reaches Blue, a weekly sample of 20), in lane A after S83; S92 to S94 (CaMeL-style tags, LLM Guard, Spotlighting), lane A after S91, waiting on the OSS scout PR. Changed rows: S26's Codex lane and check-in run to 2026-12-31; S28 takes in S60 and is built from Blue's "Lessons learned (draft)" note, which a local session supplies (`HOLD (Blue)`, so the runner skips it); S60 is `DROPPED (folded into S28 by PR #439)`; S44 notes Blue's yes; S49 drops its VM trial, covered by S86; S55 is Blue's top priority; S86 is one working day of 8 to 10 hours after the Brain day (checklist step 104). "Mako 1.1 scope" lists the two scope-freeze exceptions; the 1.2 queue no longer says V4c and the cross-family check are No. New section "S87 to S94 details" holds the order, the OSS scout and the depth checks.
+- 2026-12-08 (PR #492; proposed, pending Blue): build ahead (D-115; docs/DECISIONS.md, 2026-12-08). "How this plan runs" and S04 item 5 say a session whose only unmet Need is one open PR may be built ahead on it, as AGENTS.md "How work flows" step 2 says; no row changes.

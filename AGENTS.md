@@ -102,35 +102,44 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
    happened.)
    - **Build ahead** (D-115; Blue, 2026-12-08: "we're not going to be able to push PR until this is
      ready, but we're building in the background"). When a plan row's only unmet Need is one open
-     PR #X, a builder may start the row on a branch cut from #X's head instead of waiting, if #X is
-     from a branch in this repository, was opened by an agent login, has CI green on its latest
-     head, is in its review loop (an "Independent review (Opus)" comment is posted on it) or marked
-     ready, has no `needs-blue` label, and is not itself `builds-ahead` (one level only). A draft
-     still being built is never a base. The builder:
-     1. Opens its claim PR at once, as step 1 says: a draft targeting `main`, titled `Sxx:` as
-        usual, labelled `builds-ahead` (created by the first builder that needs it, if missing).
-        The TLDR's first line reads "Built ahead on #X: until #X merges, this diff includes #X's
-        commits."
+     PR #X, a Claude builder may start the row on a branch cut from #X's head instead of waiting
+     (Codex doesn't build ahead: its lane, docs/CODEX-BUILDER-LANE.md, has no such step). #X must
+     be from a branch in this repository, opened by an agent login, with CI green on its latest
+     head, in its review loop (an "Independent review (Opus)" comment by an agent login, edited by
+     no one else, is posted on it) or marked ready, with no `needs-blue` label, not itself
+     `builds-ahead` (one level only), and changing nothing under `.claude/`, `.github/` or
+     `agent-roles/` and none of AGENTS.md, CLAUDE.md, docs/RUNNER.md, docs/SWEEPER.md or
+     docs/CODEX-BUILDER-LANE.md (a builder working on #X's head would run its unapproved guards and
+     rules). A draft still being built is never a base. The builder:
+     1. Opens its claim PR at once, as step 1 says: a draft targeting `main`, titled `Sxx:` as usual,
+        labelled `builds-ahead` (created by the first builder that needs it, if missing). The
+        TLDR's Summary starts "Built ahead on #X: until #X merges, this diff includes #X's
+        commits.", naming exactly one PR.
      2. While #X is unmerged, may build, test and push, but never runs the review loop or the
         pre-ready reviewers, never asks Codex for a review, and never marks the PR ready. It never
         pushes to #X's branch for this work; a problem it finds in #X goes to #X as a comment.
-     3. Merges #X's head again (a merge commit, never a rebase) when #X gets new commits. If #X is
-        closed unmerged, it moves its own commits onto a new branch from `main` (with its claim on
-        a new `Sxx:` PR) and closes this PR with a comment linking it, or closes this PR with a
-        comment saying why the work can't stand without #X.
-     4. Once #X merges, merges `main`, checks that the diff against `main` now holds none of #X's
-        changes, removes `builds-ahead`, updates the TLDR's first line to "Built ahead on #X
-        (merged <date>)", and gets CI green; only then starts review run 1 on its own diff against
-        `main`, and goes on as steps 3 to 5 say.
+     3. Merges #X's head again (a merge commit, never a rebase) when #X gets new commits, but only
+        while #X still meets the conditions above; while it doesn't (a `needs-blue` label, red CI
+        on its latest head), it merges nothing more from #X and waits. If #X is closed unmerged, it
+        moves its own commits onto a new branch from `main` (with its claim on a new `Sxx:` PR) and
+        closes this PR with a comment linking it, or closes this PR with a comment saying why the
+        work can't stand without #X.
+     4. Once #X merges, merges `main` and checks that #X's last head is in this branch's history
+        and that the diff against `main` now holds none of #X's changes. If either check fails, it
+        keeps `builds-ahead`, starts no review, and says so in the PR as `NOT READY: builds ahead on
+        #X (its changes still in the diff)`. Otherwise it removes `builds-ahead`, updates the
+        Summary's start to "Built ahead on #X (merged <date>).", and gets CI green; only then starts
+        review run 1 on its own diff against `main`, and goes on as steps 3 to 5 say.
 
      This is not a stacked PR: it targets `main`, nothing is merged into another PR's branch (#X's
      head only flows into this one), it stays a draft (which GitHub won't merge) until #X is on
      `main`, and it is reviewed only on its own diff after that, so #X's commits reach `main` only
      through #X's own merge and no review sees them twice. That avoids the issue #35 failure. A
-     `builds-ahead` draft is not stalled work: the runner, the commander and the PR sweeper don't
-     pick it up for review or count it as stalled while #X is open (docs/RUNNER.md,
-     docs/SWEEPER.md "BUILDS AHEAD"), it never gets `waits-for-merge`, and, as a draft, it never
-     counts in the merge-order check or makes a ready PR wait ("Merge order").
+     `builds-ahead` draft is not stalled work: while it carries the label, the commander's reader
+     doesn't count it as a stalled runner PR, and the runner and the PR sweeper start no review on
+     it (docs/RUNNER.md; docs/SWEEPER.md "BUILDS AHEAD", which also clears the label once #X
+     merges). It never gets `waits-for-merge`, and, as a draft, it never counts in the merge-order
+     check or makes a ready PR wait ("Merge order").
 3. CI runs on Windows. Before marking the PR ready, the builder runs the `pr-reviewer` subagent
    (`.claude/agents/pr-reviewer.md`, Claude Opus, read-only, no shell) on its own PR. On the first
    run it gives the reviewer only the PR number, the TLDR and the diff saved to a file; on a later
