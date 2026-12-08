@@ -391,6 +391,61 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
   eq(threw, 'brain-stage: in-focus-card-missing', 'no In-focus card module: refuses to mount');
 }
 
+process.stdout.write('\nS81 node marks: setMarks shows the Composer log\'s words on nodes (V4a, V4d)\n');
+{
+  const host = new Node('div');
+  const stage = B.createBrainStage({
+    doc, host, log: () => {}, now: () => NOW, inFocus: F,
+    readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+  });
+  const isMark = (n) => n.className.split(' ').includes('mk-node-mark');
+  const nodeOf = (id) => host.all((n) => n.attrs['data-task'] === id && n.className.split(' ').includes('mk-node'))[0];
+  const marksOn = (id) => (nodeOf(id) ? nodeOf(id).all(isMark) : []);
+  const allMarks = () => host.all(isMark);
+  stage.update([pane('a1', 'working', { title: 'Alpha' }), pane('a2', 'idle', { title: 'Beta' })]);
+  assert(nodeOf('a1') && nodeOf('a2'), 'both panes have nodes');
+  eq(allMarks().length, 0, 'no marks: no mark spans');
+  eq(stage.setMarks(new Map([['a1', ['No receipt', 'Long run']]])), true, 'a valid Map is taken');
+  const m1 = marksOn('a1');
+  eq(m1.map((n) => n.textContent), ['No receipt · Long run'], 'the marked node shows its words, joined');
+  eq(m1[0] && m1[0].attrs['data-marks'], '2', 'and how many marks it has');
+  eq(marksOn('a2').length, 0, 'an unmarked node shows none');
+  eq(stage.state().marks.get('a1'), ['No receipt', 'Long run'], 'state() reports the marks');
+
+  // No re-render when nothing changed: a redraw would move keyboard focus.
+  const before = nodeOf('a1');
+  stage.setMarks(new Map([['a1', ['No receipt', 'Long run']]]));
+  eq(nodeOf('a1') === before, true, 'the same marks again: the nodes are not redrawn');
+
+  for (const [bad, what] of [
+    [{ a1: ['x'] }, 'a plain object'],
+    [new Map([['a1', 'x']]), 'words that are not a list'],
+    [new Map([['a1', ['']]]), 'an empty word'],
+    [new Map([['a1', ['x'.repeat(41)]]]), 'a word over 40 characters'],
+    [new Map([['a1', ['a', 'b', 'c', 'd', 'e']]]), 'more than 4 words'],
+    [new Map([[7, ['x']]]), 'an id that is not a string'],
+  ]) {
+    stage.setMarks(new Map([['a1', ['No receipt']]]));
+    eq(stage.setMarks(bad), false, `${what}: refused`);
+    eq([allMarks().length, stage.state().marks.size], [0, 0], `${what}: the marks are cleared, never left stale`);
+  }
+
+  // A paused view keeps the marks for its next redraw.
+  byId(host, 'makoStagePause').click();
+  stage.setMarks(new Map([['a2', ['done']]]));
+  eq(allMarks().length, 0, 'paused: the frozen view is not redrawn');
+  eq(stage.state().marks.get('a2'), ['done'], 'but the marks are kept');
+  byId(host, 'makoStagePause').click();
+  eq(marksOn('a2').map((n) => n.textContent), ['done'], 'resumed: the node shows them');
+
+  // More than 8 tasks fold into a repo node, which counts its marked tasks.
+  const many = [];
+  for (let i = 0; i < 9; i++) many.push(pane(`g${i}`, 'working', { repo: 'RepoA' }));
+  stage.update(many);
+  stage.setMarks(new Map([['g1', ['Long run']], ['g4', ['No receipt']], ['g7', []]]));
+  eq(allMarks().map((n) => n.textContent), ['2 marked'], 'a group node says how many of its tasks are marked (an empty list is no mark)');
+}
+
 {
   process.stdout.write('\nscreenLines: a pane\'s lines from its terminal screen (#235: no parsed copy)\n');
   const { isChrome } = require('./pty-parser');

@@ -110,6 +110,24 @@ process.stdout.write('\nNode marks: receipt unreadable, no receipt, long run (V4
   eq(C.markWords(again.get('p-b')), [], 'a new turn clears the last turn\'s receipt mark');
   const stay = C.paneMarks([ev(1, 0, { kind: 'state', pane_id: 'p-a', to: 'working' }), ev(2, 50, { kind: 'state', pane_id: 'p-a', to: 'working' })], T0 + 91 * MIN);
   eq(C.markWords(stay.get('p-a')), ['Long run'], 'a repeated working report keeps the run\'s first start');
+
+  // S81 step 2: the stage takes these words through setMarks, which refuses more than 4 words or
+  // a word outside 1 to 40 characters. Every mark markWords can make stays inside that.
+  const combos = [];
+  for (const receipt of [null, 'ok', 'none', 'unreadable']) for (const longRun of [false, true]) combos.push({ receipt, longRun, workingSince: null });
+  assert(combos.every((mk) => { const w = C.markWords(mk); return w.length <= 4 && w.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 40); }),
+    'every mark markWords can make fits the stage\'s setMarks limits');
+
+  // app.js wiring: the marks come from the same log read, are set before the unchanged-log early
+  // return (Long run depends on the clock), and a refused read clears them.
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const refresh = appSrc.slice(appSrc.indexOf('function brainConvoRefresh('));
+  const showAt = refresh.indexOf('brainMarksShow(conv, records)');
+  assert(showAt > 0 && showAt < refresh.indexOf('if (key === brainConvoKey) return;'), 'brainConvoRefresh sets the marks before it skips an unchanged log');
+  const refused = appSrc.slice(appSrc.indexOf('function brainConvoRefused('), appSrc.indexOf('function brainConvoRefresh('));
+  assert(/brainStage\.setMarks\(new Map\(\)\)/.test(refused), 'a refused log read clears the marks');
+  const show = appSrc.slice(appSrc.indexOf('function brainMarksShow('), appSrc.indexOf('function brainConvoRefused('));
+  assert(/catch \{[\s\S]*setMarks\(new Map\(\)\)[\s\S]*marks-failed/.test(show) && /marks-malformed/.test(show), 'a marks failure clears them and logs why, never silent');
 }
 
 process.stdout.write('\nThe plan card (V3)\n');

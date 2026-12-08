@@ -300,7 +300,7 @@
     const items = [];
     for (const [key, list] of groups) {
       if (key === expanded) for (const t of list) items.push({ type: 'task', task: t, group: key });
-      else items.push({ type: 'group', key, mode: m, count: list.length, state: list[0].state, top: list[0] });
+      else items.push({ type: 'group', key, mode: m, count: list.length, state: list[0].state, top: list[0], ids: list.map((t) => t.id) });
     }
     // Keep the urgency order across groups and fanned-out tasks.
     const rank = (it) => STATE_ORDER.indexOf(it.type === 'task' ? it.task.state : it.state);
@@ -453,6 +453,7 @@
     const st = {
       tasks: [], history: new Map(), mode: 'repo', expanded: null, focusId: null, paused: false,
       updatedAt: null, frozenAt: null, findQuery: '', findHits: [], notice: '', spent: new Map(),
+      marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
     };
 
     const root = h(doc, 'div', 'mk-brain', null, { id: 'makoBrain' });
@@ -600,6 +601,9 @@
         b.appendChild(h(doc, 'span', 'mk-node-dot', null, { 'aria-hidden': 'true' }));
         b.appendChild(h(doc, 'span', 'mk-node-label', `${str(label, 40)} · ${item.count}`));
         b.appendChild(h(doc, 'span', 'mk-node-sub', STATE_INFO[item.state].word));
+        // A folded group still says that a task inside it carries a mark, so none is hidden.
+        const marked = (item.ids || []).filter((id) => (st.marks.get(id) || []).length).length;
+        if (marked) b.appendChild(h(doc, 'span', 'mk-node-mark', `${marked} marked`, { 'data-marks': String(marked) }));
         b.addEventListener('click', () => { st.expanded = st.expanded === label ? null : label; render(); });
         return b;
       }
@@ -609,6 +613,8 @@
       b.appendChild(h(doc, 'span', 'mk-node-dot', null, { 'aria-hidden': 'true' }));
       b.appendChild(h(doc, 'span', 'mk-node-label', `${t.title} · ${t.holder}`));
       b.appendChild(h(doc, 'span', 'mk-node-sub', `${t.word} · waiting ${t.waitingMin} min`));
+      const words = st.marks.get(t.id) || [];
+      if (words.length) b.appendChild(h(doc, 'span', 'mk-node-mark', words.join(' · '), { 'data-marks': String(words.length) }));
       b.addEventListener('click', () => { st.focusId = t.id; render(); });
       return b;
     }
@@ -814,7 +820,21 @@
         if (typeof i.note === 'string') sharkNote.textContent = str(i.note, 160);
         sharkNote.className = i.error ? 'mk-meta mk-shark-note mk-shark-error' : 'mk-meta mk-shark-note';
       },
-      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice }),
+      // S81 (V4a, V4d): the marks each node shows, as Map(pane id -> words) from
+      // brain-conversation.js's paneMarks and markWords. Anything else is refused (false) and the
+      // marks are cleared, so a stale mark never stays on a node. A paused view keeps them for its
+      // next redraw.
+      setMarks: (marks) => {
+        const next = new Map();
+        const okWord = (w) => typeof w === 'string' && w.length > 0 && w.length <= 40;
+        const valid = marks instanceof Map && Array.from(marks).every(([id, words]) => typeof id === 'string' && Array.isArray(words) && words.length <= 4 && words.every(okWord));
+        if (valid) for (const [id, words] of marks) if (words.length) next.set(id, words.slice());
+        const same = (a, b) => JSON.stringify(Array.from(a)) === JSON.stringify(Array.from(b));
+        // Redraw only on a change: a redraw every refresh would keep moving keyboard focus.
+        if (!same(next, st.marks)) { st.marks = next; if (!st.paused) render(); }
+        return valid;
+      },
+      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks) }),
       root, sharkHost, convoLogHost,
     };
   }

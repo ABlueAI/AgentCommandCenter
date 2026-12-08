@@ -1849,7 +1849,23 @@ function brainConvoShow(key, node) {
   brainStage.convoLogHost.replaceChildren(node);
   brainStage.convoLogHost.scrollTop = brainStage.convoLogHost.scrollHeight;
 }
+// S81 step 2 (V4a, V4d): each node's marks ("No receipt", "Receipt unreadable", "Long run") from
+// the same log read, recomputed every refresh because "Long run" depends on the clock. A read that
+// fails clears them (the column says why), so no node keeps a stale mark.
+function brainMarksShow(conv, records) {
+  if (!brainStage || typeof brainStage.setMarks !== 'function') return;
+  const words = new Map();
+  try {
+    for (const [id, mark] of conv.paneMarks(records, Date.now())) words.set(id, conv.markWords(mark));
+  } catch {
+    brainStage.setMarks(new Map());
+    appendLog('[brain] REFUSED: the node marks could not be read (marks-failed)\n');
+    return;
+  }
+  if (!brainStage.setMarks(words)) appendLog('[brain] REFUSED: the node marks were malformed (marks-malformed)\n');
+}
 function brainConvoRefused(reason) {
+  if (brainStage && typeof brainStage.setMarks === 'function') brainStage.setMarks(new Map());
   const p = document.createElement('p');
   p.className = 'mk-meta mk-convo-line mk-shark-error';
   p.setAttribute('data-entry', 'refused');
@@ -1871,6 +1887,7 @@ function brainConvoRefresh() {
       }
       const records = Array.isArray(res.records) ? res.records : [];
       const unreadable = Number.isInteger(res.unreadable) ? res.unreadable : 0;
+      brainMarksShow(conv, records);
       const last = records.length ? records[records.length - 1] : null;
       const key = `ok:${records.length}:${last && Number.isInteger(last.seq) ? last.seq : 0}:${unreadable}:${res.truncated === true}`;
       if (key === brainConvoKey) return;
