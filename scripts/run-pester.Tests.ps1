@@ -209,9 +209,10 @@ Describe 'run-pester entry point' {
 # Parallel mode (issue #509): -ThrottleLimit above 1 runs each suite in its own process. These run the
 # real runner on real fixture suites, so the counts cross a real process boundary.
 function Invoke-ParallelRunnerFixture {
-    param([hashtable]$Suites, [int]$ThrottleLimit)
+    param([hashtable]$Suites, [int]$ThrottleLimit, [int]$NoteSeconds = 60)
 
-    $fixture = Join-Path ([IO.Path]::GetTempPath()) ('mako-pester-parallel-' + [guid]::NewGuid())
+    # A space in the folder name, so every path the runner hands its suite processes needs its quotes.
+    $fixture = Join-Path ([IO.Path]::GetTempPath()) ('mako pester parallel-' + [guid]::NewGuid())
     New-Item -Path $fixture -ItemType Directory -ErrorAction Stop | Out-Null
     try {
         $runner = Join-Path $fixture 'run-pester.ps1'
@@ -223,7 +224,7 @@ function Invoke-ParallelRunnerFixture {
         $shell = (Get-Process -Id $PID).Path
         $pester = Join-Path (Get-Module Pester | Select-Object -First 1).ModuleBase 'Pester.psd1'
         $output = & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $runner `
-            -PesterModulePath $pester -ThrottleLimit $ThrottleLimit 2>&1
+            -PesterModulePath $pester -ThrottleLimit $ThrottleLimit -NoteSeconds $NoteSeconds 2>&1
         $exitCode = $LASTEXITCODE
         [pscustomobject]@{ ExitCode = $exitCode; Output = ($output | Out-String) }
     }
@@ -278,12 +279,96 @@ Describe 'second' {
         $run.Output | Should Match 'run-pester: 1 passed, 0 failed'
     }
 
-    It 'fails the run when every suite ends without its counts, rather than reporting zero tests green' {
+    It 'fails the run when a suite''s process exits cleanly without its counts, though the rest pass' {
+        # The passing suite keeps the run's "no test cases ran" floor out of it: only the missing counts fail it.
         $run = Invoke-ParallelRunnerFixture -ThrottleLimit 2 -Suites @{
             'crash.Tests.ps1' = "Describe 'crash' { It 'ends the process' { [Environment]::Exit(0) } }"
+            'fine.Tests.ps1'  = "Describe 'fine' { It 'passes' { 1 | Should Be 1 } }"
         }
         $run.ExitCode | Should Be 1
         $run.Output | Should Match 'crash\.Tests\.ps1 ended without a result: its process wrote no counts'
+        $run.Output | Should Match 'run-pester: 1 passed, 0 failed'
+    }
+
+    It 'fails the run when a suite''s counts are <Kind>' -TestCases @(
+        @{ Kind = 'not JSON'; Counts = '{'; Message = 'its counts could not be read' }
+        @{ Kind = 'missing a number'; Counts = '{"Passed":1}'; Message = 'its counts have no whole number for Failed' }
+        @{ Kind = 'not whole numbers'; Counts = '{"Passed":1,"Failed":0.5,"Skipped":0,"Pending":0,"Inconclusive":0,"Total":1}'; Message = 'its counts have no whole number for Failed' }
+    ) {
+        param($Kind, $Counts, $Message)
+        # The suite writes its own counts file (the path its process was given) and ends cleanly, so the
+        # runner's own write never happens and the runner reads exactly these counts.
+        $suite = @'
+Describe 'bad' {
+    It 'writes its counts and ends' {
+        $argv = [Environment]::GetCommandLineArgs()
+        [IO.File]::WriteAllText($argv[[Array]::IndexOf($argv, '-ResultPath') + 1], 'COUNTS')
+        [Environment]::Exit(0)
+    }
+}
+'@
+        $run = Invoke-ParallelRunnerFixture -ThrottleLimit 2 -Suites @{
+            'bad.Tests.ps1'  = $suite.Replace('COUNTS', $Counts)
+            'fine.Tests.ps1' = "Describe 'fine' { It 'passes' { 1 | Should Be 1 } }"
+        }
+        $run.ExitCode | Should Be 1
+        $run.Output | Should Match ('bad\.Tests\.ps1 ended without a result: ' + [regex]::Escape($Message))
+        $run.Output | Should Match 'run-pester: 1 passed, 0 failed'
+    }
+
+    It 'runs a suite that asks to run alone with nothing beside it, then the rest together' {
+        # Each suite records when it ran. The marker line is built here, so this file never asks for itself.
+        $sync = Join-Path ([IO.Path]::GetTempPath()) ('mako-pester-alone-' + [guid]::NewGuid())
+        New-Item -Path $sync -ItemType Directory -ErrorAction Stop | Out-Null
+        $saved = $env:MAKO_RUN_PESTER_SYNC
+        $env:MAKO_RUN_PESTER_SYNC = $sync
+        $timed = @'
+Describe 'NAME' {
+    It 'records when it ran' {
+        $start = [datetime]::UtcNow.Ticks
+        Start-Sleep -Seconds 2
+        Set-Content -LiteralPath (Join-Path $env:MAKO_RUN_PESTER_SYNC 'NAME') -Value "$start $([datetime]::UtcNow.Ticks)"
+    }
+}
+'@
+        $marker = '# run-pester: ' + 'run alone'
+        try {
+            $run = Invoke-ParallelRunnerFixture -ThrottleLimit 3 -Suites @{
+                'b-pooled.Tests.ps1' = $timed.Replace('NAME', 'b')
+                'c-pooled.Tests.ps1' = $timed.Replace('NAME', 'c')
+                'z-alone.Tests.ps1'  = $marker + "`r`n" + $timed.Replace('NAME', 'z')
+            }
+            $times = @{}
+            foreach ($name in 'b', 'c', 'z') {
+                $pair = (Get-Content -LiteralPath (Join-Path $sync $name) -Raw).Trim() -split ' '
+                $times[$name] = @{ Start = [long]$pair[0]; End = [long]$pair[1] }
+            }
+        }
+        finally {
+            $env:MAKO_RUN_PESTER_SYNC = $saved
+            Remove-Item -LiteralPath $sync -Recurse -Force -ErrorAction Stop
+        }
+        $run.ExitCode | Should Be 0
+        $run.Output | Should Match 'starting z-alone\.Tests\.ps1, alone'
+        # Sorted last by name, it still runs first, and ends before either other suite starts.
+        ($times.z.End -lt $times.b.Start -and $times.z.End -lt $times.c.Start) | Should Be $true
+        # The other two still run side by side.
+        ($times.b.Start -lt $times.c.End -and $times.c.Start -lt $times.b.End) | Should Be $true
+    }
+
+    It 'keeps the account-guard suite, whose Node checks are timed, running alone' {
+        $guard = Get-Content -LiteralPath (Join-Path $here 'account-guard-node.Tests.ps1') -Raw
+        $guard | Should Match ('(?m)^\s*#\s*run-pester:\s*' + 'run alone\b')
+    }
+
+    It 'names a suite still running, with the last lines it printed' {
+        $run = Invoke-ParallelRunnerFixture -ThrottleLimit 2 -NoteSeconds 1 -Suites @{
+            'slow.Tests.ps1' = "Describe 'slow' { It 'prints, then waits' { Write-Host 'marker-before-the-wait'; Start-Sleep -Seconds 4; 1 | Should Be 1 } }"
+        }
+        $run.ExitCode | Should Be 0
+        $run.Output | Should Match 'still running after [0-9]+ s: slow\.Tests\.ps1'
+        $run.Output | Should Match 'last lines of slow\.Tests\.ps1:'
+        $run.Output | Should Match '    \| marker-before-the-wait'
     }
 
     It 'really runs suites at the same time' {

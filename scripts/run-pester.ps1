@@ -18,7 +18,13 @@
   CI default lives here, not in .github/workflows/ci.yml, because the agent account's token can't
   change workflow files. Inside a suite's own process the default is always 1, so a suite that
   starts this runner again (run-pester.Tests.ps1) gets the in-process run it expects.
-.PARAMETER Suite
+
+  A suite that holds a line "# run-pester: run alone" (its time budgets need the processor to
+  themselves) runs first, on its own, before any other suite starts; the rest then run in parallel.
+.PARAMETER NoteSeconds
+  With -ThrottleLimit above 1: how often the run names the suites still running and shows the last
+  lines each has printed, so a suite that hangs is named in the log with the test it stopped in.
+.PARAMETER SuitePath
   Internal: set only by a run with -ThrottleLimit above 1, on each process it starts. Runs just this
   suite and writes its counts to -ResultPath, which the starting run reads and adds up.
 .EXAMPLE
@@ -32,7 +38,8 @@ param(
     [ValidateNotNullOrEmpty()][string]$PesterModulePath = 'Pester',
     [ValidateRange(1, 32)][int]$ThrottleLimit =
         $(if ($env:GITHUB_ACTIONS -eq 'true' -and $env:MAKO_RUN_PESTER_SUITE_PROCESS -ne '1') { 4 } else { 1 }),
-    [string]$Suite,
+    [ValidateRange(1, 3600)][int]$NoteSeconds = 60,
+    [string]$SuitePath,
     [string]$ResultPath
 )
 $ErrorActionPreference = 'Stop'
@@ -46,8 +53,8 @@ try {
 
 # One suite's counts, the same way for a run in this process and for one in its own process.
 function Invoke-RunPesterSuite {
-    param([string]$Path)
-    $result = Invoke-Pester -Path $Path -PassThru
+    param([System.IO.FileInfo]$Suite)
+    $result = Invoke-Pester -Path $suite.FullName -PassThru
     [pscustomobject]@{
         Passed       = [int]$result.PassedCount
         Failed       = [int]$result.FailedCount
@@ -59,12 +66,38 @@ function Invoke-RunPesterSuite {
     }
 }
 
+# One argument for a child's command line. Windows paths can't hold a double quote, so quoting is
+# enough, except that backslashes ending the value are doubled: `"C:\Pester\"` would escape its own
+# closing quote under the Windows argument rules.
+function Format-RunPesterArgument {
+    param([string]$Value)
+    '"' + ($Value -replace '(\\+)$', '$1$1') + '"'
+}
+
+# The last lines a running suite has printed so far, read without disturbing the process writing them.
+function Get-RunPesterTail {
+    param([string]$Path, [int]$Lines = 5)
+    if (-not (Test-Path -LiteralPath $Path)) { return @('(nothing printed yet)') }
+    try {
+        $stream = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read,
+            ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+        try {
+            $reader = New-Object System.IO.StreamReader($stream)
+            $all = @($reader.ReadToEnd() -split '\r?\n' | Where-Object { $_.Trim() })
+        }
+        finally { $stream.Dispose() }
+    }
+    catch { return @("(its output could not be read: $($_.Exception.Message))") }
+    if ($all.Count -eq 0) { return @('(nothing printed yet)') }
+    return @($all | Select-Object -Last $Lines)
+}
+
 $countNames = @('Passed', 'Failed', 'Skipped', 'Pending', 'Inconclusive', 'Total')
 
-if ($Suite) {
+if ($SuitePath) {
     # A process started by a parallel run: run the one suite and hand its counts back in a file.
-    if (-not $ResultPath) { throw 'run-pester: -Suite needs -ResultPath.' }
-    $counts = Invoke-RunPesterSuite -Path $Suite
+    if (-not $ResultPath) { throw 'run-pester: -SuitePath needs -ResultPath.' }
+    $counts = Invoke-RunPesterSuite -Suite (Get-Item -LiteralPath $SuitePath -ErrorAction Stop)
     [System.IO.File]::WriteAllText($ResultPath, ($counts | ConvertTo-Json -Compress))
     exit 0
 }
@@ -86,12 +119,12 @@ function Add-RunPesterCounts {
 $broken = New-Object 'System.Collections.Generic.List[string]'
 
 if ($ThrottleLimit -eq 1) {
-    foreach ($suiteFile in $suites) {
-        $relativePath = $suiteFile.FullName.Substring($root.Length + 1)
+    foreach ($suite in $suites) {
+        $relativePath = $suite.FullName.Substring($root.Length + 1)
         Write-Host "run-pester: starting $relativePath" -ForegroundColor Cyan
         $timer = [System.Diagnostics.Stopwatch]::StartNew()
         try {
-            Add-RunPesterCounts (Invoke-RunPesterSuite -Path $suiteFile.FullName)
+            Add-RunPesterCounts (Invoke-RunPesterSuite -Suite $suite)
         } finally {
             Write-Host ('run-pester: {0} took {1:F2} s' -f $relativePath, $timer.Elapsed.TotalSeconds)
         }
@@ -103,11 +136,17 @@ else {
     $shell = (Get-Process -Id $PID).Path
     $work = Join-Path ([System.IO.Path]::GetTempPath()) ('mako-run-pester-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $work -ErrorAction Stop | Out-Null
+    # Suites that must run alone go first, one at a time; the rest follow, up to the limit at once.
+    $alonePattern = '(?m)^\s*#\s*run-pester:\s*run alone\b'
+    $alone = @($suites | Where-Object { [System.IO.File]::ReadAllText($_.FullName) -match $alonePattern })
     $queue = New-Object 'System.Collections.Generic.Queue[object]'
-    foreach ($suiteFile in $suites) { $queue.Enqueue($suiteFile) }
+    foreach ($suite in $alone) { $queue.Enqueue([pscustomobject]@{ File = $suite; Alone = $true }) }
+    foreach ($suite in $suites) {
+        if ($alone -notcontains $suite) { $queue.Enqueue([pscustomobject]@{ File = $suite; Alone = $false }) }
+    }
     $running = New-Object 'System.Collections.Generic.List[object]'
     $runTimer = [System.Diagnostics.Stopwatch]::StartNew()
-    $nextNote = 60
+    $nextNote = $NoteSeconds
     $index = 0
     # Each suite's process inherits this, so a runner started inside a suite defaults to 1 (above).
     # Put back at the end (finally, below), for a shell that ran this script in-process.
@@ -115,33 +154,43 @@ else {
     $env:MAKO_RUN_PESTER_SUITE_PROCESS = '1'
     try {
         while ($queue.Count -gt 0 -or $running.Count -gt 0) {
-            while ($queue.Count -gt 0 -and $running.Count -lt $ThrottleLimit) {
-                $suiteFile = $queue.Dequeue()
+            while ($queue.Count -gt 0 -and $running.Count -lt $ThrottleLimit -and
+                -not ($running | Where-Object { $_.Alone }) -and -not ($queue.Peek().Alone -and $running.Count -gt 0)) {
+                $next = $queue.Dequeue()
+                $suite = $next.File
                 $index++
-                $relativePath = $suiteFile.FullName.Substring($root.Length + 1)
+                $relativePath = $suite.FullName.Substring($root.Length + 1)
                 $base = Join-Path $work ('{0:D3}' -f $index)
-                Write-Host "run-pester: starting $relativePath" -ForegroundColor Cyan
-                # Windows paths can't hold a double quote, so quoting each one is enough here.
+                if ($next.Alone) { Write-Host "run-pester: starting $relativePath, alone (it asks to run alone)" -ForegroundColor Cyan }
+                else { Write-Host "run-pester: starting $relativePath" -ForegroundColor Cyan }
+                # Start-Process on Windows PowerShell joins these with spaces, unquoted: quote each value.
                 $arguments = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-                    '-File', "`"$PSCommandPath`"", '-PesterModulePath', "`"$PesterModulePath`"",
-                    '-Suite', "`"$($suiteFile.FullName)`"", '-ResultPath', "`"$base.json`"")
+                    '-File', (Format-RunPesterArgument $PSCommandPath),
+                    '-PesterModulePath', (Format-RunPesterArgument $PesterModulePath),
+                    '-SuitePath', (Format-RunPesterArgument $suite.FullName),
+                    '-ResultPath', (Format-RunPesterArgument "$base.json"))
                 $process = Start-Process -FilePath $shell -ArgumentList $arguments -NoNewWindow -PassThru `
                     -RedirectStandardOutput "$base.out" -RedirectStandardError "$base.err"
                 # Windows PowerShell gives no ExitCode later unless the handle was taken at the start.
                 $null = $process.Handle
                 $running.Add([pscustomobject]@{
-                    Process = $process; Path = $relativePath; Base = $base
+                    Process = $process; Path = $relativePath; Base = $base; Alone = $next.Alone
                     Timer = [System.Diagnostics.Stopwatch]::StartNew()
                 })
             }
 
             $finished = @($running | Where-Object { $_.Process.HasExited })
             if ($finished.Count -eq 0) {
-                # Name what is still running now and then, so a suite that hangs is named in the log.
+                # Name what is still running now and then, with the last lines each printed, so a suite
+                # that hangs (or a job cancelled at its time limit) shows where it stopped.
                 if ($runTimer.Elapsed.TotalSeconds -ge $nextNote) {
                     Write-Host ('run-pester: still running after {0:F0} s: {1}' -f $runTimer.Elapsed.TotalSeconds,
                         (($running | ForEach-Object { $_.Path }) -join ', '))
-                    $nextNote += 60
+                    foreach ($job in $running) {
+                        Write-Host "run-pester:   last lines of $($job.Path):"
+                        foreach ($line in (Get-RunPesterTail -Path "$($job.Base).out")) { Write-Host "    | $line" }
+                    }
+                    $nextNote += $NoteSeconds
                 }
                 Start-Sleep -Milliseconds 200
                 continue
@@ -198,8 +247,9 @@ else {
             catch { Write-Host "run-pester: could not delete $work ($($_.Exception.Message))" -ForegroundColor Yellow }
         }
         else {
-            Write-Host ("run-pester: stopped with {0} still running; their output is in {1}" -f `
-                (($running | ForEach-Object { $_.Path }) -join ', '), $work) -ForegroundColor Red
+            # Nothing here stops them: they go on running their tests until they end on their own.
+            Write-Host ("run-pester: stopped while these suites' processes still run (process id in brackets): {0}; their output is in {1}" -f `
+                (($running | ForEach-Object { "$($_.Path) [$($_.Process.Id)]" }) -join ', '), $work) -ForegroundColor Red
         }
     }
 }
