@@ -105,6 +105,7 @@
     { "v": 1, "seq": 4, "at": "2026-12-06T12:30:00Z", "kind": "refusal", "tool": "send_brief", "pane_id": "pane-1", "code": "thread_not_sendable", "message": "The pane is waiting on Blue; nothing is typed into it." },
     { "v": 1, "seq": 5, "at": "2026-12-06T12:41:00Z", "kind": "receipt", "pane_id": "pane-1", "receipt_state": "unreadable", "reason": "claims.0.certainty: invalid option" },
     { "v": 1, "seq": 6, "at": "2026-12-06T12:45:00Z", "kind": "pause", "by": "button" },
-    { "v": 1, "seq": 7, "at": "2026-12-06T12:50:00Z", "kind": "resume", "by": "phrase" }
+    { "v": 1, "seq": 7, "at": "2026-12-06T12:50:00Z", "kind": "resume", "by": "phrase" },
+    { "v": 1, "seq": 8, "at": "2026-12-06T12:51:00Z", "kind": "drop", "task_id": "task-voice-fix", "lane_id": "lane-1", "by": "blue" }
   ]
 }

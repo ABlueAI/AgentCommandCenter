@@ -149,6 +149,9 @@ function processRefusal(result, label) {
 
 // yt-dlp's stderr on a public URL is safe to read locally. Map the failures with a next step Blue
 // can take to a fixed message; anything else keeps the generic one. The text itself is never shown.
+const DOWNLOAD_FILTER_REFUSAL = 'Video could not be read: it is a livestream or longer than the longest-video setting.';
+const DOWNLOAD_FILTER_MESSAGE = /does not pass filter/i;
+
 function ytDlpRefusal(result, fallback) {
   const text = result.stderr || '';
   if (/confirm you.?re not a bot|nsig|signature extraction|HTTP Error 403/i.test(text)) {
@@ -166,8 +169,8 @@ function ytDlpRefusal(result, fallback) {
   if (/--cookies|requires authentication|not authorized to view/i.test(text)) {
     return new ScoutError('Video could not be read: it can only be watched when signed in (for example a sensitive X post or a protected account). Video Scout never signs in or passes cookies.');
   }
-  if (/does not pass filter/i.test(text)) {
-    return new ScoutError('Video could not be read: it is a livestream or longer than the longest-video setting.');
+  if (DOWNLOAD_FILTER_MESSAGE.test(text) || DOWNLOAD_FILTER_MESSAGE.test(result.stdout)) {
+    return new ScoutError(DOWNLOAD_FILTER_REFUSAL);
   }
   return new ScoutError(fallback);
 }
@@ -529,7 +532,9 @@ async function analyzeVideo({ url, focus, settings: rawSettings, signal, progres
     processRefusal(downloaded, 'Video download with yt-dlp');
     if (downloaded.code !== 0) throw ytDlpRefusal(downloaded, 'Video could not be read: yt-dlp could not download an MP4.');
     const videoStat = await fs.stat(video).catch((err) => {
-      if (err.code === 'ENOENT') throw new ScoutError('Video could not be read: the downloader produced no MP4.');
+      if (err.code === 'ENOENT') {
+        throw ytDlpRefusal(downloaded, 'Video could not be read: the downloader produced no MP4.');
+      }
       throw err;
     });
     if (!videoStat.isFile() || videoStat.size <= 0 || videoStat.size > MAX_VIDEO_BYTES) {

@@ -179,6 +179,31 @@ const readTrust = () => {
     }
   }
 
+  section('UNSUPPORTED DRIVE — native resolution reports a network share');
+  {
+    const outputs = path.join(PROJECTS, '.command-center', 'outputs');
+    const before = fs.readdirSync(outputs);
+    const trustBefore = fs.readFileSync(CLAUDE_JSON, 'utf8');
+    const logsBefore = (record.sent || []).length;
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    const realpath = fs.realpathSync.native;
+    let result;
+    try {
+      Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+      fs.realpathSync.native = (dir) => dir === outputs ? '\\\\fixture-server\\share\\outputs' : realpath(dir);
+      result = ensure(record.event, { role: 'web-scout' });
+    } finally {
+      fs.realpathSync.native = realpath;
+      Object.defineProperty(process, 'platform', platform);
+    }
+    assert((await result)?.error === 'sandbox-unsupported-drive', 'the launcher refuses before preparing the sandbox');
+    assert(JSON.stringify(fs.readdirSync(outputs)) === JSON.stringify(before)
+      && fs.readFileSync(CLAUDE_JSON, 'utf8') === trustBefore, 'no sandbox or trust entry is created on refusal');
+    assert((record.sent || []).slice(logsBefore).some((line) => line.includes('Output sandbox refused: sandbox-unsupported-drive'))
+      && !(record.sent || []).slice(logsBefore).some((line) => line.includes('fixture-server')),
+    'Logs names the refusal without including the share');
+  }
+
   section('READ-ONLY / PERMISSION PATH — disposable fixture only, never real user configuration');
   {
     // Attempted against a fixture file with icacls. If this machine will not actually produce a

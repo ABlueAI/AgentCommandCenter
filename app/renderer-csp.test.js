@@ -26,9 +26,8 @@ const CONNECT_HOSTS = [
   'https://huggingface.co',
   'https://*.huggingface.co',
   'https://*.hf.co',
-  'https://cdn.jsdelivr.net',
 ];
-const SCRIPT_SOURCES = ["'self'", "'wasm-unsafe-eval'", 'https://cdn.jsdelivr.net'];
+const SCRIPT_SOURCES = ["'self'", "'wasm-unsafe-eval'"];
 
 function readPolicy(html) {
   const metas = html.match(/<meta\s+http-equiv="Content-Security-Policy"[\s\S]*?>/gi) || [];
@@ -104,7 +103,6 @@ function rendererFiles(dir, out = []) {
     'https://us.aws.cdn.hf.co/xet-bridge-us/abc', // where model files redirect (seen 2026-12-07)
     'https://cas-bridge.xethub.hf.co/xet-bridge-us/abc',
     'https://cdn-lfs.huggingface.co/repos/abc',
-    'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/ort-wasm-simd-threaded.jsep.wasm',
   ]) assert(hostAllowed(connect, ok), `allowed: ${new URL(ok).hostname}`);
   for (const bad of [
     'https://example.com/x',
@@ -113,21 +111,24 @@ function rendererFiles(dir, out = []) {
     'https://hf.co/x',
     'http://huggingface.co/x',
     'https://api.github.com/x',
+    'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/ort-wasm-simd-threaded.jsep.wasm',
   ]) assert(!hostAllowed(connect, bad), `refused: ${bad}`);
 
   section('The hosts the voice code uses are allowed');
-  const sttEnv = await import(pathToFileURL(path.join(RENDERER, 'stt-env-config.js')).href);
-  assert(hostAllowed(connect, sttEnv.STT_WASM_PATHS), `STT's ONNX runtime path (${new URL(sttEnv.STT_WASM_PATHS).hostname}) is in connect-src`);
-  assert(get('script-src').includes(new URL(sttEnv.STT_WASM_PATHS).origin), "STT's ONNX runtime host is in script-src (issue #274 moves it local)");
+  // The ONNX runtimes load from node_modules since issue #274 (PR #468), so 'self' covers them and
+  // no CDN host is needed in connect-src or script-src.
+  const runtimePaths = await import(pathToFileURL(path.join(RENDERER, 'speech-runtime-paths.js')).href);
+  for (const [name, href] of [['STT', runtimePaths.STT_WASM_PATHS], ['TTS', runtimePaths.TTS_WASM_PATHS]]) {
+    assert(new URL(href).protocol === 'file:', `${name}'s ONNX runtime loads from the app's own files (${new URL(href).protocol}), covered by 'self'`);
+  }
   // The exact https hosts the vendored Kokoro bundle names, compared whole (never a substring).
   const kokoro = fs.readFileSync(path.join(RENDERER, 'vendor', 'kokoro.web.js'), 'utf8');
   const kokoroHosts = new Set([...kokoro.matchAll(/https:\/\/([a-z0-9.-]+)/gi)].map((m) => m[1].toLowerCase()));
   assert(kokoroHosts.has('huggingface.co'), 'the vendored Kokoro bundle downloads from huggingface.co');
-  // TTS loads its ONNX runtime from jsdelivr too (renderer/tts.js), so moving STT's runtime local
-  // (issue #274) does not by itself free jsdelivr from the policy.
-  assert(kokoroHosts.has('cdn.jsdelivr.net'), 'the vendored Kokoro bundle loads its ONNX runtime from cdn.jsdelivr.net');
-  assert(hostAllowed(connect, 'https://cdn.jsdelivr.net/'), "Kokoro's ONNX runtime host is in connect-src");
-  assert(new Set(get('script-src')).has(new URL('https://cdn.jsdelivr.net/').origin), "Kokoro's ONNX runtime host is in script-src");
+  // The bundle still names its jsdelivr default; renderer/tts.js overrides it (configureTtsRuntime),
+  // so the policy refuses that host and a regression shows as a [csp] blocked line, not a CDN load.
+  assert(!hostAllowed(connect, 'https://cdn.jsdelivr.net/'), 'the jsdelivr CDN is not in connect-src');
+  assert(!get('script-src').some((s) => /jsdelivr/i.test(s)), 'the jsdelivr CDN is not in script-src');
   assert(hostAllowed(connect, 'https://huggingface.co/'), 'huggingface.co is in connect-src');
 
   section('Frames, plugins, <base> and form posts are refused');

@@ -278,10 +278,12 @@ section('7. Windows path spellings use Windows filesystem identity');
       const canonical = realpath(p);
       return { isDirectory: () => !canonical.endsWith('.md'), dev: 1n, ino: BigInt(existing.indexOf(canonical) + 1) };
     };
-    const fsFixture = { realpathSync: { native: realpath }, lstatSync: stat, statSync: stat };
+    const fsFixture = {
+      realpathSync: { native: realpath }, lstatSync: stat, statSync: stat,
+      writeSync: (fd, message) => { if (fd === 2) stderr += message; },
+    };
     const processFixture = {
       platform: 'win32', env: {}, stdin: { on: (event, fn) => callbacks.set(event, fn) },
-      stderr: { write: (message) => { stderr += message; } },
       exit: (status) => { exit.status = status; throw exit; },
     };
     try {
@@ -289,6 +291,7 @@ section('7. Windows path spellings use Windows filesystem identity');
         require: (name) => {
           if (name === 'fs') return fsFixture;
           if (name === 'path') return win;
+          if (name === 'crypto') return require('node:crypto');
           throw new Error('Unexpected fixture dependency ' + name);
         },
         process: processFixture,

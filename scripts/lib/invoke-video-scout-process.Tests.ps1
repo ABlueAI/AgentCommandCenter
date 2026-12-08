@@ -54,6 +54,22 @@ Describe 'Get-VideoScoutStandardErrorTail: only the last 4,000 characters' {
     }
 }
 
+Describe 'Format-VideoScoutStandardErrorTail: what the pane is told about stderr' {
+    It 'says when the start of a long stderr was cut' {
+        $shown = Format-VideoScoutStandardErrorTail -Text (('A' * 1000) + ('B' * 5000) + 'END') -ReadFinished $true
+        $shown.StartsWith('(stderr cut to its last 4000 characters) ') | Should Be $true
+        $shown.EndsWith('BEND') | Should Be $true
+        $shown.Contains('A') | Should Be $false
+    }
+    It 'keeps a short stderr whole, with no note' {
+        Format-VideoScoutStandardErrorTail -Text "ERROR: short" -ReadFinished $true | Should Be 'ERROR: short'
+        Format-VideoScoutStandardErrorTail -Text '' -ReadFinished $true | Should Be ''
+    }
+    It 'gives a fixed note when the read did not finish, never an empty tail' {
+        Format-VideoScoutStandardErrorTail -Text '' -ReadFinished $false | Should Be '(its stderr could not be read within 2 seconds of exit)'
+    }
+}
+
 Describe 'Invoke-DurationProbe: the real probe job against a native yt-dlp stub' {
     It 'runs with the real job cmdlets (no shadow left by another suite)' {
         (Get-Command Start-Job).CommandType | Should Be 'Cmdlet'

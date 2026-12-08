@@ -3,7 +3,62 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-06 by the PR sweeper's second status PR of the day (covers main up to 50232e8:
+Updated 2026-12-07 by the PR sweeper's second status PR of the day (covers main up to be78dd4:
+PR #457, authority levels and log levels: Claude Code's explicit file grants are scoped, and the
+Logs tab shows closed version gates and token-save failures (its TLDR reports, 🔴, that an
+integration session pushed and opened a draft PR without being able to count its writes, a
+deviation from hard rule 4); PR #480, the E2E smoke's cut check expects #457's authority tool lists,
+which turned E2E smoke green again on `main` and every open PR; PR #474, refs #313: the all-day
+runner's proposed stored prompt states Codex's pass as hard rule 9 does (with D-091's quota
+exception), with a test that keeps every guardrail of the stored text (#313 closes once the text is
+applied and read back); PR #465, the rest of the month-one lows (#164); PR #456, the first-window
+smoke runs on a throwaway profile and checks parts of cut PC checks 97, 29 and 45 (issue #388),
+largely overlapping S74's cut checks from #423; PR #458, S49's read-only study of T3 Code's dispatch
+core (`docs/research/S49-T3-CODE-DISPATCH-STUDY.md`; the rest of S49 is still to build); PR #459,
+Web Scout's Logs tab records the tool and tag of each fence refusal (#389 stays open until a run
+shows why searches are refused), and 🔴 BLUE-CHECKLIST.md step 110 (re-deploy the fence hook and
+restart Mako) is due, or the fenced panes won't start; PR #464, follow-ups from #228, #281, #286,
+#314, #316 and #334 (settings refusals name the unknown key, credential-store cleanup logs a bounded
+error code, the sanitizer recognises Unicode home folders); PR #466, the remaining low S38
+hardening: Open Terminal refuses folders with shell-significant characters (#281 L7) and vault
+setup refuses drive roots, network, device and mapped network paths (#270); PR #467, tests for
+untested branches merged since 2026-12-01, which found one bug, filed as #477; PR #472, fixes #305:
+docs/CODEX-BUILDER-LANE.md's not-verified rows filled from GitHub's records; PR #476, fixes #364:
+the Page Reader requires the exact Chromium build its Playwright needs. No plan row becomes `DONE`
+(summaries: builder's reading of each PR's TLDR; verified: GitHub's REST API, read 2026-12-08 about
+00:40 UTC, shows them merged on 2026-12-07 between 07:30 and 19:39 UTC).
+The sweeper merged `main` be78dd4 into #482 and #478 (both conflicted with `main`: #482 in
+`app/e2e/first-window-smoke.js`, both sides' additions kept; #478 in the export lists of
+`app/launchers.js` and its test, both sides kept, checked by security-reviewer with no findings) and
+into #481 (no conflict; it picks up #480's E2E fix), on 2026-12-08 about 00:45 UTC (verified:
+`git merge-tree` against `main` be78dd4, PR sweeper).
+
+Before that: updated 2026-12-07 by the PR sweeper's status PR of the day, PR #471 (covers main up to 002fec1:
+PR #423, 🔴 plan change: new row S74 "Automated testing in 1.1" (D-103, a scope-freeze exception on
+Blue's word): CI's Windows E2E job now runs scenarios covering the PC checks Blue cut on 2026-12-01
+as far as a runner can (issue #388), each starting the real Mako dev copy in its own temporary
+profile, the E2E job's time limit goes from 20 to 30 minutes, the App tests job installs the agent
+roles with `sync-roles.ps1` first, and each covered cut step in BLUE-CHECKLIST.md gets a "Covered in
+CI by S74" line (all stay cut and closed); part (b), a sandboxed test lane on a disposable Windows
+machine, is designed in "S74 details" and built next, so S74 stays `IN PROGRESS (#423)`; PR #462,
+🔴 plan change: the runner's `parallel_cap` goes from 1 to 4 (D-108), so the H1 commander can start
+up to 4 runner fires at once, and checklist step 8 (Max 5x) no longer changes the cap; merged on
+Claude's review alone under D-091; PR #468, Fix #274: Dictate and read-aloud load ONNX Runtime
+from the installed packages instead of jsdelivr, the window's content security policy no longer
+allows jsdelivr scripts, and the first-window smoke checks the runtime loads (check 7). No plan row
+becomes `DONE` (summaries: builder's reading of each PR's TLDR; verified: GitHub's REST API, read
+2026-12-07 about 07:25 UTC, shows them merged 2026-12-07 01:36, 04:20 and 06:56 UTC, with all
+checks green on #423's and #462's merged heads and on `main` b6a45b2).
+The sweeper merged `main` b6a45b2 into PRs #402, #455 and #460 on 2026-12-07 about 06:45 UTC
+(plan conflicts in #402 and #455; in #460 both sides' new CI steps kept, checked by
+security-reviewer); #402 now waits for #321, and the waits of #455 and #460 on #423 and #454 are
+over (verified: `git merge-tree` against `main` b6a45b2 and the open, non-draft PRs, PR sweeper,
+2026-12-07 about 06:50 UTC). After #468 it merged `main` 002fec1 into #456 and #460 (both
+conflicted in `app/e2e/first-window-smoke.js`); #469's conflict in the renderer's content
+security policy carries `needs-blue` (verified: `git merge-tree` against `main` 002fec1, PR
+sweeper, 2026-12-07 about 07:15 UTC).
+
+Before that: updated 2026-12-06 by the PR sweeper's second status PR of the day, PR #454 (covers main up to 50232e8:
 PR #437, S75, the Composer's contracts (the eight dispatch tools' schemas, the worker receipt,
 refusal codes, the event-log record and the six-call adapter) and a stand-in MCP server over stdio
 that answers each tool with fixture data and that the app never launches, with the MCP TypeScript
@@ -413,8 +468,9 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   (docs/DECISIONS.md, 2026-11-03).
 - **Claude plan:** Pro. The Max 5x upgrade is pushed back "until 11/19 or until usage begins
   flowing" (Blue, 2026-11-15, docs/DECISIONS.md 2026-11-16; before that, when the UI work runs
-  usage up; checklist step 8, not ticked on `main` as of 2026-11-16). Until
-  then, the runner builds one session at a time (`parallel_cap: 1`).
+  usage up; checklist step 8, not ticked on `main` as of 2026-11-16). The runner's cap was
+  `parallel_cap: 1` until PR #462 (merged 2026-12-07; D-108) set it to 4, which step 8 no longer
+  changes.
 - **CI and dependencies (S02, done in PR #45):** every GitHub Action is pinned to a commit SHA, and both
   Windows checks were confirmed as required on `main` (ruleset `protect-main`, read 2026-10-19).
   S36 pins Electron to exactly 42.11.16, fixing GHSA-jr5w-w6x2-84p9. The 2026-11-17 audit drops

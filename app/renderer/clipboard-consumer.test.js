@@ -84,7 +84,26 @@ function harness(opts) {
     const unavailable = harness({ paste: () => false });
     assert(unavailable.consumer.pasteText('one') === false && unavailable.logs.at(-1).includes('terminal input unavailable'),
       'paste into a closed or read-only pane is visibly refused');
+    const invalid = harness();
+    for (const value of [null, 42, ['one']]) {
+      assert(invalid.consumer.pasteText(value) === false && invalid.pastes.length === 0
+        && invalid.logs.at(-1)?.includes('clipboard text unavailable'), 'non-string paste gets a visible type refusal');
+    }
+    assert(invalid.consumer.pasteText('') === false && invalid.pastes.length === 0
+      && invalid.logs.at(-1)?.includes('clipboard empty'), 'empty native paste gets a visible refusal');
+    for (const value of [undefined, 'yes', Promise.resolve(true)]) {
+      const notConfirmed = harness({ confirmMultiline: () => value });
+      assert(notConfirmed.consumer.pasteText('one\ntwo') === false && notConfirmed.pastes.length === 0
+        && notConfirmed.logs.at(-1)?.includes('multiline paste cancelled'), 'only a literal true confirms a multiline paste');
+    }
+    const pasteFailed = harness({ paste: () => { throw new Error('private fixture detail'); } });
+    assert(pasteFailed.consumer.pasteText('one') === false
+      && pasteFailed.logs.at(-1) === '[clipboard pty9] Paste refused: terminal paste failed\n',
+      'a throwing paste callback is refused without logging its error message');
     const native = harness();
+    const atLimit = 'a'.repeat(CLIPBOARD_CHAR_LIMIT);
+    assert(native.consumer.pasteText(atLimit) === true && native.pastes.pop() === atLimit,
+      'native paste accepts exactly the clipboard IPC size limit');
     assert(native.consumer.pasteText('a'.repeat(CLIPBOARD_CHAR_LIMIT + 1)) === false
       && native.pastes.length === 0 && native.logs.at(-1).includes('size limit'), 'native paste uses the clipboard IPC size limit');
   }
@@ -129,7 +148,7 @@ function harness(opts) {
       [{ paneCli: 'claude' }, false, false, 'a Claude pane'],
       [{ paneCli: 'codex' }, false, false, 'a Codex pane'],
       [{ paneCli: 'gemini' }, false, true, 'a Gemini pane (including the Video Scout role)'],
-      [{ paneCli: undefined, claudeVideoScout: true }, false, false, 'a Claude Video Scout pane'],
+      [{ paneCli: 'gemini', claudeVideoScout: true }, false, true, 'a Claude Video Scout pane'],
     ];
     for (const [input, confirm, ignoreBracketed, label] of cases) {
       const policy = pastePolicyFor(input);
