@@ -146,10 +146,36 @@ process.stdout.write('\nS31: EXPLICIT TOOL SETS\n');
 process.stdout.write('\nDOCUMENTED PERMISSION BEHAVIOR\n');
 {
   const docs = fs.readFileSync(path.join(__dirname, '..', 'docs', 'AUTHORITY-LEVELS.md'), 'utf8');
-  assert(docs.includes('| Minimum | `Read(/**)`, `TodoWrite` | `Edit`, `Write`, `NotebookEdit` |')
-    && docs.includes("| Medium | Minimum's, plus `Edit(/**)` | None |"),
-    'the docs pin the working-directory tool rules and Minimum denials');
-  assert(docs.includes('| High | Same as Medium | None |'), 'the docs match High\'s explicit tool sets');
+  const lines = docs.split(/\r?\n/);
+  function tableRows(heading) {
+    const start = lines.indexOf(heading);
+    const rows = [];
+    for (let i = start + 2; start >= 0 && lines[i]?.startsWith('|'); i++) rows.push(lines[i]);
+    return rows;
+  }
+  const mode = (level) => '`' + PERMISSION_MODE[level] + '`';
+  const cloud = new URL(CLOUD_SESSION_URL);
+  const modeRows = [
+    `| Minimum | ${mode(LEVEL.MINIMUM)} | Read, research and plan. No edits. |`,
+    `| Medium (default) | ${mode(LEVEL.MEDIUM)} | Edits are accepted; commands with side effects still ask. |`,
+    `| High | ${mode(LEVEL.HIGH)} | Multi-step work with few interruptions. |`,
+    `| Maximum | none on this PC | The task goes to a cloud session: Mako opens ${cloud.host}${cloud.pathname} instead of a pane. |`,
+  ];
+  assert(JSON.stringify(tableRows('| Level | Claude Code mode | What it means |')) === JSON.stringify(modeRows),
+    'the docs match all four modes and the Maximum cloud destination');
+
+  const codeList = (tools) => tools.map((tool) => '`' + tool + '`').join(', ');
+  const extraMedium = ALLOWED_TOOLS.medium.filter((tool) => !ALLOWED_TOOLS.minimum.includes(tool));
+  const toolRows = [
+    `| Minimum | ${codeList(ALLOWED_TOOLS.minimum)} | ${codeList(DISALLOWED_TOOLS.minimum)} |`,
+    `| Medium | Minimum's, plus ${codeList(extraMedium)} | None |`,
+    '| High | Same as Medium | None |',
+  ];
+  assert(JSON.stringify(tableRows('| Level | Explicit allows | Explicit denies |')) === JSON.stringify(toolRows)
+    && ALLOWED_TOOLS.minimum.every((tool) => ALLOWED_TOOLS.medium.includes(tool))
+    && ALLOWED_TOOLS.high.join(',') === ALLOWED_TOOLS.medium.join(',')
+    && !DISALLOWED_TOOLS.medium && !DISALLOWED_TOOLS.high,
+    'the docs match all three local allow and deny sets');
   assert(/tracked hooks or `core\.hooksPath`/.test(docs), 'the docs cover repositories with configured hooks');
   assert(/Whether Claude Code applies `--allowedTools` under the scrub is\s+\*\*unverified\*\*/.test(docs),
     'the docs mark allow-rule behavior under the scrub as unverified');
