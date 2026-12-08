@@ -207,19 +207,22 @@ function splitRow(line) {
   return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
 }
 
-// A bare, unfamiliar word needs an explicit SPDX operator or a list position of its own.
-// Lowercase operators also occur in prose such as "Apache-2.0 with NOTICE".
+// A bare word (no hyphen) counts as a licence id beside an operator or in a list position of its
+// own, so an unlisted id such as "Sleepycat" fails: deny by default. Beside an upper-case SPDX
+// operator every such word is an id. Beside a lower-case "and", "or" or "with", which also occur in
+// prose such as "Apache-2.0 with NOTICE", only the named prose words below are not.
 const SPDX_OPERATOR = /^(?:AND|OR|WITH)$/;
 const PROSE_OPERATOR = /^(?:and|or|with)$/i;
 const BARE_LICENCE_ID = /^[A-Z0-9][A-Za-z0-9.+]*$/;
-const KNOWN_BARE_IDS = new Set(['JSON', 'WTFPL']);
+const PROSE_WORDS = new Set(['copyright', 'notice', 'see', 'text', 'the', 'this', 'that']);
 function licenceIds(text) {
   const tokens = (text.match(/[A-Za-z0-9][A-Za-z0-9.+-]*/g) || []).map((t) => t.replace(/\.+$/, ''));
   const ids = tokens.filter((token, i) => {
     if (PERMISSIVE.has(token) || /^[A-Z0-9][A-Za-z0-9.+]*(?:-[A-Za-z0-9.+]+)+$/.test(token)) return true;
     if (!BARE_LICENCE_ID.test(token) || PROSE_OPERATOR.test(token)) return false;
-    const operator = KNOWN_BARE_IDS.has(token) ? PROSE_OPERATOR : SPDX_OPERATOR;
-    return operator.test(tokens[i - 1] || '') || operator.test(tokens[i + 1] || '');
+    const near = [tokens[i - 1] || '', tokens[i + 1] || ''];
+    if (near.some((t) => SPDX_OPERATOR.test(t))) return true;
+    return near.some((t) => PROSE_OPERATOR.test(t)) && !PROSE_WORDS.has(token.toLowerCase());
   });
   const items = text.split(/[,;/&]/);
   if (items.length > 1) {

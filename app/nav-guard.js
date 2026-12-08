@@ -77,6 +77,23 @@ const OS_OPEN_CATEGORIES = new Map([
   ['EPERM', 'permission-denied'],
   ['ENOENT', 'not-found'],
 ]);
+// Electron's shell.openExternal rejects with a message-only Error (electron_api_shell.cc,
+// OnOpenFinished -> RejectWithErrorMessage). On Windows the message is "Failed to open: " plus
+// Chromium's SystemErrorCodeToString, which ends with the Win32 code as " (0x5)"; the text before it
+// is localized and may quote the link, so only that trailing code is read, never echoed.
+const WIN32_OPEN_CATEGORIES = new Map([
+  [0x5, 'permission-denied'], // ERROR_ACCESS_DENIED
+  [0x2, 'not-found'], // ERROR_FILE_NOT_FOUND
+  [0x3, 'not-found'], // ERROR_PATH_NOT_FOUND
+  [0x483, 'no-handler'], // ERROR_NO_ASSOCIATION: no app is registered for the link's scheme
+]);
+function openFailureCategory(error) {
+  const byCode = OS_OPEN_CATEGORIES.get(error?.code);
+  if (byCode) return byCode;
+  const message = typeof error?.message === 'string' ? error.message : '';
+  const win32 = /^Failed to open: [\s\S]*\(0x([0-9A-F]{1,8})\)$/.exec(message);
+  return win32 ? WIN32_OPEN_CATEGORIES.get(parseInt(win32[1], 16)) : undefined;
+}
 
 // createNavGuards({ entryUrl, openExternal, send }) -> { onWindowOpen, onNavigate(label) }
 //
@@ -84,7 +101,8 @@ const OS_OPEN_CATEGORIES = new Map([
 // stub dependencies. `openExternal` is shell.openExternal; `send` puts one line on the main-error
 // channel. Every denial sends exactly one refusal line (with the policy's reason). A link handed to
 // the OS browser is the decision's normalized externalUrl and nothing else; if the OS browser throws
-// or rejects, a second line reports the failure with a fixed category for recognized error codes.
+// or rejects, a second line reports the failure with a fixed category for recognized error codes
+// and names the link (sanitized), so it can be matched to its forwarded line.
 function createNavGuards(deps) {
   const d0 = deps || {};
   const entryUrl = d0.entryUrl;
@@ -100,9 +118,9 @@ function createNavGuards(deps) {
       Promise.resolve()
         .then(() => openExternal(target))
         .catch((error) => {
-          const category = OS_OPEN_CATEGORIES.get(error?.code);
+          const category = openFailureCategory(error);
           const reason = category ? `os-open-failed: ${category}` : 'os-open-failed';
-          send(`[nav-guard] ${guard}: the external browser could not open the link (${reason})`);
+          send(`[nav-guard] ${guard}: the external browser could not open the link (${reason}) -- ${sanitizeForLog(target)}`);
         });
     }
     send(refusalLine(guard, url, !!d.externalUrl, d.reason));

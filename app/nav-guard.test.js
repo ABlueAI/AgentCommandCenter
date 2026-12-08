@@ -248,6 +248,13 @@ const settle = () => new Promise((r) => setImmediate(r));
     ['throws synchronously', () => { throw openError('ENOENT'); }, 'not-found'],
     ['rejects without a code', () => Promise.reject(new Error(failedUrl)), null],
     ['rejects with an unrecognized code', () => Promise.reject(openError(failedUrl)), null],
+    ['rejects with EPERM', () => Promise.reject(openError('EPERM')), 'permission-denied'],
+    // Electron's real rejection: a message-only Error ending in the Win32 code (no .code).
+    ['rejects as Electron does on Windows, access denied', () => Promise.reject(new Error('Failed to open: Access is denied. (0x5)')), 'permission-denied'],
+    ['rejects as Electron does on Windows, no handler', () => Promise.reject(new Error(`Failed to open: No application is associated with ${failedUrl} (0x483)`)), 'no-handler'],
+    ['rejects as Electron does on Windows, file not found', () => Promise.reject(new Error('Failed to open: The system cannot find the file specified. (0x2)')), 'not-found'],
+    ['rejects as Electron does on Windows, another code', () => Promise.reject(new Error('Failed to open: Unspecified error (0x80004005)')), null],
+    ['rejects with a hex code outside Electron\'s prefix', () => Promise.reject(new Error('could not open (0x5)')), null],
   ]) {
     const { g, opened, lines } = makeGuards(opener);
     const r = g.onWindowOpen({ url: failedUrl });
@@ -257,8 +264,18 @@ const settle = () => new Promise((r) => setImmediate(r));
     await settle();
     const reason = category ? `os-open-failed: ${category}` : 'os-open-failed';
     assert(opened.length === 1 && opened[0] === failedUrl && lines.length === 2 && lines[0] === forwarded &&
-      lines[1] === `[nav-guard] window.open: the external browser could not open the link (${reason})`,
-      `an OS browser that ${label}: one category-only failure follows the denial`);
+      lines[1] === `[nav-guard] window.open: the external browser could not open the link (${reason}) -- ${failedUrl}`,
+      `an OS browser that ${label}: one failure line, with a fixed category and the sanitized link, follows the denial`);
+    assert(!/Access is denied|associated|cannot find|Unspecified|could not open https/.test(lines[1]),
+      `an OS browser that ${label}: the error's own text is never echoed`);
+  }
+  {
+    const { g, opened, lines } = makeGuards(() => Promise.reject(new Error('Failed to open: Access is denied. (0x5)')));
+    const ev = { prevented: 0, preventDefault() { this.prevented++; } }; g.onNavigate('will-navigate')(ev, failedUrl);
+    await settle();
+    assert(ev.prevented === 1 && opened.length === 1 && lines.length === 2 &&
+      lines[1] === `[nav-guard] will-navigate: the external browser could not open the link (os-open-failed: permission-denied) -- ${failedUrl}`,
+      'will-navigate: a failed OS-browser open reports the same categorized line');
   }
   {
     const { g, opened, lines } = makeGuards();

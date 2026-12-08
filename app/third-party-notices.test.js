@@ -206,7 +206,8 @@ assert(/row vendor\/ex-changed\.js.*LGPL-2\.1-only/.test(np) && /stale file exce
 assert(/stale file exception: no row for vendor\/gone\.js/.test(np), 'notices: a stale file exception fails');
 assert(/notices row "\[link\]\(x\)": the first cell must be one backticked file path/.test(np),
   'notices: a file-table row without a backticked path fails instead of being skipped');
-for (const licence of ['MIT AND JSON', 'JSON OR MIT', 'MIT and WTFPL', '(MIT AND JSON)']) {
+for (const licence of ['MIT AND JSON', 'JSON OR MIT', 'MIT and WTFPL', '(MIT AND JSON)',
+  'MIT AND Zed', 'Zed OR MIT', '(MIT AND Zed)', 'MIT and Sleepycat', 'MIT or NCSA', 'Python with MIT']) {
   assert(/not on the permissive list/.test(policy.checkNoticeRows([{ file: 'vendor/sample.js', first: '`vendor/sample.js`', licence }], []).join('\n')),
     `notices: a bare unlisted SPDX id next to an operator fails ("${licence}")`);
 }
@@ -220,7 +221,10 @@ for (const [licence, id] of [
 }
 for (const prose of ['Artistic License 2.0', 'Elastic Licence', 'Business Source License',
   'Non-Commercial terms', 'noncommercial use', 'NoDerivatives', 'No Derivatives']) {
-  assert(checkSampleLicence(`MIT for the code; ${prose} for the data`).length === 1,
+  const found = checkSampleLicence(`MIT for the code; ${prose} for the data`);
+  // A hyphenated word ("Non-Commercial") is read as an id first, so its row fails as an unlisted id.
+  const reason = prose.includes('-') ? `names ${prose.split(' ')[0]},` : 'has a word that marks a non-permissive licence';
+  assert(found.length === 1 && found[0].includes(reason),
     `notices: checks the additional licence prose (${prose})`);
 }
 for (const licence of ['MIT and Copyright notice', 'MIT or See the included notice',
