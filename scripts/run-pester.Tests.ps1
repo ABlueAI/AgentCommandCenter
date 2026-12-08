@@ -322,11 +322,17 @@ Describe 'bad' {
         New-Item -Path $sync -ItemType Directory -ErrorAction Stop | Out-Null
         $saved = $env:MAKO_RUN_PESTER_SYNC
         $env:MAKO_RUN_PESTER_SYNC = $sync
+        # The pooled pair wait (up to 60 s) for each other's start mark, so they overlap however slowly
+        # each process starts; the alone suite only sleeps.
         $timed = @'
 Describe 'NAME' {
     It 'records when it ran' {
         $start = [datetime]::UtcNow.Ticks
-        Start-Sleep -Seconds 2
+        New-Item -ItemType File -Path (Join-Path $env:MAKO_RUN_PESTER_SYNC 'NAME.started') | Out-Null
+        $other = Join-Path $env:MAKO_RUN_PESTER_SYNC 'OTHER.started'
+        $deadline = [datetime]::UtcNow.AddSeconds(60)
+        while ('OTHER' -ne 'none' -and -not (Test-Path -LiteralPath $other) -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+        Start-Sleep -Seconds 1
         Set-Content -LiteralPath (Join-Path $env:MAKO_RUN_PESTER_SYNC 'NAME') -Value "$start $([datetime]::UtcNow.Ticks)"
     }
 }
@@ -334,9 +340,9 @@ Describe 'NAME' {
         $marker = '# run-pester: ' + 'run alone'
         try {
             $run = Invoke-ParallelRunnerFixture -ThrottleLimit 3 -Suites @{
-                'b-pooled.Tests.ps1' = $timed.Replace('NAME', 'b')
-                'c-pooled.Tests.ps1' = $timed.Replace('NAME', 'c')
-                'z-alone.Tests.ps1'  = $marker + "`r`n" + $timed.Replace('NAME', 'z')
+                'b-pooled.Tests.ps1' = $timed.Replace('NAME', 'b').Replace('OTHER', 'c')
+                'c-pooled.Tests.ps1' = $timed.Replace('NAME', 'c').Replace('OTHER', 'b')
+                'z-alone.Tests.ps1'  = $marker + "`r`n" + $timed.Replace('NAME', 'z').Replace('OTHER', 'none')
             }
             $times = @{}
             foreach ($name in 'b', 'c', 'z') {
