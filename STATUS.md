@@ -3,7 +3,43 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-08 by the PR sweeper's second status PR of the day (covers main up to 7fb6b2d:
+Updated 2026-12-08 by the PR sweeper's third status PR of the day, second update (covers main up to a210e63:
+PR #478, fixes #394 (LOW security finding): working and launcher folders must be local drive-letter
+folders, and network and device paths are refused before the file system is read; PR #493, from
+#270: Video Scout sends no process-tree kill to a helper that has already exited; PR #501, fixes
+#290: AGENTS.md's stop lines now say how stopping works (pausing the routines is the stop; the
+commander's tick task stops only the commander); PR #504, fixes #503: Mako says when a High pane
+starts without Claude Code's auto mode (Claude Code drops it while the env scrub is on) and how to
+reach it, the scrub stays; PR #505, part of #366 (MEDIUM security issue): the review-diff half,
+git runs behind the Reviewer's review diff are hardened (#366 stays open for the branch-status
+half). No plan row changes (summaries: builder's reading of each PR's TLDR; verified: GitHub's
+REST API, read 2026-12-08 about 20:40 UTC, shows them merged on 2026-12-08 between 19:59 and 20:12
+UTC).
+The sweeper merged `main` a210e63 into #365 on 2026-12-08 about 20:35 UTC (one conflict, two
+adjacent `require` lines in `app/main.js`, both kept) and cleared its wait for #478 (verified:
+`git merge-tree` against `main` a210e63 and each open non-draft PR, #445 and #506, PR sweeper).
+
+Before that: updated 2026-12-08 by the PR sweeper's third status PR of the day (covers main up to 9403e80:
+PR #496, fixes #281 (its L6 item): the worktree scripts (`new-agent` and `remove-agent`, PowerShell
+and Bash) check their own inputs, and `new-agent.ps1` reuses a folder only when Git lists it as this
+repository's worktree on `agent/<task>`; PR #497, fixes #341: the launch command builder guards its
+own opening-prompt input, a prepared fenced sandbox launches only once, and a builder failure hands
+back the admission claim and shows in the Logs tab; PR #469, fixes #269: the renderer's content
+security policy allows only what the app uses (connections only to the voice-model download hosts;
+frames, plugins, `<base>` and form posts refused), and a blocked host is named in the Logs tab;
+PR #495, fixes #473: the agent that opens a Codex claim issue locks it and checks the lock before the
+hand-off, and Blue's lock step becomes a spot check; PR #486, fixes #196: token save and clear
+refusals name their failed step once in the Logs tab, and the version gate says why it stayed
+closed. No plan row changes (summaries: builder's reading of each PR's TLDR; verified: GitHub's
+REST API, read 2026-12-08 about 19:45 UTC, shows them merged on 2026-12-08 between 14:15 and 18:55
+UTC).
+The sweeper merged `main` 9403e80 into #311, #365, #402 and #500 on 2026-12-08 about 19:40 UTC
+(one conflict each, the script count in `app/dockview-default-path.test.js`, both sides kept: each
+PR's count plus #269's CSP block logger) and cleared #402's wait for #469; #365 now waits for #478
+only (conflict in `app/main.js`) (verified: `git merge-tree` against `main` 9403e80 and each open
+non-draft PR, and local runs of the two affected test files, PR sweeper).
+
+Before that: updated 2026-12-08 by the PR sweeper's second status PR of the day (covers main up to 7fb6b2d:
 PR #455, S76: the Composer's append-only event log (intent written and synced before any side
 effect; a torn or unreadable log is named and refuses new entries), the Claude half of the six-call
 adapter plus Codex start and resume, and the data for the "this was running when Mako stopped"
