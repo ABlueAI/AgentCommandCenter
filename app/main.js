@@ -1845,6 +1845,7 @@ function consumePreparedOutputDir(realDir, role) {
   for (const [key, owner] of preparedOutputDirs) {
     if (owner !== role) continue;
     let real;
+    // A key that no longer resolves (deleted, unreadable) can't match; the launch then refuses.
     try { real = fs.realpathSync.native(key); } catch { continue; }
     if (equalLaunchPaths(real, realDir)) {
       preparedOutputDirs.delete(key);
@@ -2545,7 +2546,11 @@ ipcMain.handle('pty-start', (e, opts, id) => {
       // #341: the builder refused its own input. The pre-claim check makes this unreachable today; if
       // it ever fires, hand back the admission claim taken above and refuse visibly, never a plain shell.
       closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
-      return refuse(error && error.message === INVALID_OPENING_PROMPT ? INVALID_OPENING_PROMPT : 'command-build-failed');
+      if (error && error.message === INVALID_OPENING_PROMPT) return refuse(INVALID_OPENING_PROMPT);
+      // Any other throw is a builder bug: keep its name and message (one bounded line, no prompt text)
+      // so the Logs tab says what broke.
+      return refuseLaunch('Pane launch', 'command-build-failed',
+        boundedDetail(`${(error && error.name) || 'Error'}: ${(error && error.message) || 'no message'}`));
     }
     if (run) args.push('-Command', run);
   }

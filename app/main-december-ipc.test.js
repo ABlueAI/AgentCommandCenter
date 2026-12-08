@@ -278,7 +278,10 @@ test('PTY spawn failure releases status enrollment, closes the failed launch, an
 });
 
 test('#341: a command-builder refusal hands back the admission claim and refuses visibly, with no spawn', () => {
-  for (const [thrown, reason] of [[new Error('invalid-opening-prompt'), 'invalid-opening-prompt'], [new TypeError('boom'), 'command-build-failed']]) {
+  for (const [thrown, reason, detail] of [
+    [new Error('invalid-opening-prompt'), 'invalid-opening-prompt', undefined],
+    [new TypeError('boom'), 'command-build-failed', 'TypeError: boom'],
+  ]) {
     const id = 'pty1';
     const launch = { kind: 'role', role: 'reviewer', fenced: false, videoScout: false };
     const cwd = path.resolve('fixture-terminal');
@@ -296,7 +299,8 @@ test('#341: a command-builder refusal hands back the admission claim and refuses
       },
       isSafeOpeningPrompt: () => true,
       INVALID_OPENING_PROMPT: 'invalid-opening-prompt',
-      refuseLaunch: (launcher, why) => { refusals.push([launcher, why]); return { ok: false, error: why }; },
+      refuseLaunch: (launcher, why, more) => { refusals.push([launcher, why, more]); return { ok: false, error: why }; },
+      boundedDetail: (text) => `bounded(${text})`,
       pendingPaneIds, startedPaneIds, ptys,
       refusePty: (_channel, error) => ({ ok: false, error }),
       LAUNCH_KIND: { SHELL: 'shell', CLI: 'cli', ROLE: 'role' },
@@ -324,7 +328,8 @@ test('#341: a command-builder refusal hands back the admission claim and refuses
     const result = start({}, { cwd, role: 'reviewer', initialPrompt: 'Review it' }, id);
     assert.deepEqual(result, { ok: false, error: reason }, `${thrown.message}: refused as ${reason}`);
     assert.deepEqual(operations, [['close', budget, id, admissionLaunch]], `${thrown.message}: the claim goes back; nothing is enrolled or spawned`);
-    assert.deepEqual(refusals, [['Pane launch', reason]], `${thrown.message}: the refusal is visible`);
+    assert.deepEqual(refusals, [['Pane launch', reason, detail === undefined ? undefined : `bounded(${detail})`]],
+      `${thrown.message}: the refusal is visible, and a builder bug keeps its name and message as a bounded detail`);
     assert.equal(ptys.size, 0);
     assert.equal(startedPaneIds.size, 0);
   }

@@ -1006,6 +1006,20 @@ process.exitCode = 1;
       'REFUSES when the deployed hook is not byte-identical to the tracked fence-write.js');
     assert(record.ptySpawns === b2, 'and spawns nothing');
     fs.copyFileSync(TRACKED_HOOK, DEPLOYED_HOOK);
+    // #341: a launch refused after the folder check (here, at the role policy) still spends the
+    // sandbox. Its next launch needs a fresh one, even once the role is restored.
+    {
+      fs.writeFileSync(file, clean.replace('tools: WebSearch, WebFetch, Read, Write',
+        'tools: WebSearch, WebFetch, Read, Write, Bash'), 'utf8');
+      const spentByRefusal = await freshSandbox();
+      const refused = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: spentByRefusal });
+      assert(refused && refused.error === 'fence-policy-forbidden-tool-declared', 'fixture: refused at the policy stage');
+      fs.writeFileSync(file, clean, 'utf8');
+      const b3 = record.ptySpawns;
+      const again = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: spentByRefusal });
+      assert(again && again.ok === false && again.error === 'not-authorized' && record.ptySpawns === b3,
+        '#341: a sandbox whose launch was refused after the folder check is spent (not-authorized, zero PTYs)');
+    }
   }
 
   section('M1 DRIFT — a deployed fenced role that gains any unsupported tool refuses at spawn');
@@ -1325,20 +1339,26 @@ process.exitCode = 1;
 
   section('#341 — a prepared sandbox launches one fenced pane, then never again this session');
   {
+    // Two sandboxes prepared before either launches, as parallel New agent launches do.
     const dir = await freshSandbox();
+    const sibling = await freshSandbox();
     const before = record.ptySpawns;
     const first = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: dir });
     assert(record.ptySpawns === before + 1 && (!first || first.ok !== false), 'the first launch in a fresh sandbox starts');
+    const parallel = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: sibling });
+    assert(record.ptySpawns === before + 2 && (!parallel || parallel.ok !== false),
+      'spending one sandbox leaves another prepared sandbox of the same role able to launch');
     const sentBefore = record.mainErrors.length;
     const second = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: dir });
     assert(second && second.ok === false && second.error === 'not-authorized', 'a second launch in the same sandbox is refused (not-authorized)');
-    assert(record.ptySpawns === before + 1, 'and spawns zero PTYs');
+    assert(record.ptySpawns === before + 2, 'and spawns zero PTYs');
     assert(record.mainErrors.slice(sentBefore).some((l) => l.indexOf('Pane launch refused: not-authorized') !== -1), 'and the refusal is visible');
     // Spent by the first launch even after that pane exits: the exit handler gives nothing back.
-    const exit = record.exitHandlers[record.exitHandlers.length - 1];
-    if (typeof exit === 'function') exit({ exitCode: 0 });
+    const exit = record.exitHandlers[record.exitHandlers.length - 2];
+    assert(typeof exit === 'function', 'fixture: the first pane registered an exit handler');
+    exit({ exitCode: 0 });
     const third = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: dir });
-    assert(third && third.ok === false && third.error === 'not-authorized' && record.ptySpawns === before + 1,
+    assert(third && third.ok === false && third.error === 'not-authorized' && record.ptySpawns === before + 2,
       'after the first pane exits, the sandbox still refuses a new launch');
     // A launch refused before the folder check (here, at classification) leaves the sandbox unspent.
     const early = await freshSandbox();
