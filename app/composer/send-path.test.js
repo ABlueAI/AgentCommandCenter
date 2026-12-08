@@ -28,8 +28,11 @@ function rig(opts) {
   const red = [];
   let reactions = (o.reactions || []).slice(); // the state the pane goes to after each paste or Enter
   const react = () => { if (reactions.length) state.value = reactions.shift(); };
+  // statusSeq: states the next status reads return, in order, before falling back to state.value
+  // (a pane that changes between send()'s check and the read just before the paste).
+  const statusSeq = (o.statusSeq || []).slice();
   const adapter = {
-    async status() { return { state: state.value }; },
+    async status() { return { state: statusSeq.length ? statusSeq.shift() : state.value }; },
     async send(id, text) { writes.push(['paste', id, text]); react(); return { pane_id: id, delivery: 'delivered' }; },
   };
   const sp = createSendPath({
@@ -210,11 +213,78 @@ async function main() {
     const r2 = rig({ state: 'working' });
     await r2.sp.send(r2.adapter, 'pane-1', 'b');
     r2.adapter.send = async () => { throw Object.assign(new Error('pty write failed'), { code: 'unknown_pane' }); };
+    r2.state.value = 'turn_ended'; // the pane really ended its turn, so the read before the paste agrees
     const d2 = await r2.sp.deliverQueued('pane-1', 'turn_ended');
     assert(d2.delivery === 'not_delivered' && r2.records[0].code === 'thread_not_sendable' && r2.red[0].unsent_paste === 'unknown', 'an adapter failure during delivery is recorded by name, not as an unconfirmed submit');
     const r3 = rig({ state: 'working' });
     await r3.sp.send(r3.adapter, 'pane-1', 'b');
     assert(r3.sp.dropQueued('pane-1', 'the lane was stopped').delivery === 'dropped' && r3.red.length === 1 && !r3.sp.isQueued('pane-1'), 'dropQueued drops a queued brief visibly');
+  }
+
+  // Codex's P2 on 6423b8e: the read just before the paste is checked again, not only send()'s first
+  // read or the state change deliverQueued() was told about.
+  process.stdout.write('Checked again just before the paste\n');
+  {
+    // Codex's example: turn_ended at send()'s check, then working, then working.
+    const r = rig({ statusSeq: ['turn_ended', 'working'], state: 'working', reactions: ['working'] });
+    const out = await r.sp.send(r.adapter, 'pane-1', 'the brief');
+    assert(out.delivery === 'queued_waiting_on_you', 'a pane that became busy before the paste gets "queued: waiting on you", not "delivered"');
+    assert(r.writes.length === 0, 'nothing is pasted into the busy pane');
+    assert(r.sp.isQueued('pane-1') && r.records.length === 0 && r.red.length === 0, 'the brief is held, with no refusal');
+    r.state.value = 'turn_ended';
+    const d = await r.sp.deliverQueued('pane-1', 'turn_ended');
+    assert(d && d.delivery === 'delivered' && r.writes.length === 1 && r.writes[0][2] === 'the brief', 'it is delivered once that turn ends');
+  }
+  {
+    const r = rig({ statusSeq: ['turn_ended', 'needs_you'], state: 'needs_you' });
+    assert((await r.sp.send(r.adapter, 'pane-1', 'b')).delivery === 'queued_waiting_on_you' && r.writes.length === 0, 'a pane that started waiting on Blue before the paste is not typed into either');
+  }
+  {
+    // Pause all comes on during the second status read (the one just before the paste); send()'s own
+    // check, after the first read, still sees it off.
+    let reads = 0;
+    const r = rig({ paused: () => reads > 1 });
+    const status = r.adapter.status;
+    r.adapter.status = async (id) => { const st = await status(id); reads += 1; return st; };
+    let err = null;
+    try { await r.sp.send(r.adapter, 'pane-1', 'b'); } catch (e) { err = e; }
+    assert(err instanceof SendError && err.code === 'paused' && /came on before the paste/.test(err.message) && reads === 2,
+      'Pause all coming on during the read before the paste refuses the send, from the new check');
+    assert(r.writes.length === 0 && !r.sp.isQueued('pane-1'), 'nothing is pasted and nothing is left queued');
+  }
+  {
+    const r = rig({ statusSeq: ['turn_ended', 'stalled'] });
+    await refuses(r.sp.send(r.adapter, 'pane-1', 'b'), 'thread_not_sendable', 'a pane that stalled before the paste is refused');
+    assert(r.writes.length === 0, 'and not typed into');
+  }
+  {
+    const r = rig({ statusSeq: ['turn_ended', 'unknown'] });
+    await refuses(r.sp.send(r.adapter, 'pane-1', 'b'), 'thread_not_sendable', 'a status that can\'t be read just before the paste is refused, never typed into');
+    assert(r.writes.length === 0, 'nothing is typed');
+  }
+  {
+    // A queued brief: told turn_ended, but the pane is working again by the read before the paste.
+    const r = rig({ state: 'working' });
+    await r.sp.send(r.adapter, 'pane-1', 'held');
+    const d = await r.sp.deliverQueued('pane-1', 'turn_ended');
+    assert(d === null && r.writes.length === 0 && r.sp.isQueued('pane-1'), 'a queued brief stays queued when the pane is busy again before the paste');
+    assert(r.records.length === 0 && r.red.length === 0, 'with no refusal');
+    let paused = true;
+    const r2 = rig({ state: 'working', paused: () => paused });
+    paused = false;
+    await r2.sp.send(r2.adapter, 'pane-1', 'held');
+    r2.state.value = 'turn_ended';
+    let checks = 0;
+    const status = r2.adapter.status;
+    r2.adapter.status = async (id) => { const st = await status(id); paused = true; checks += 1; return st; };
+    const d2 = await r2.sp.deliverQueued('pane-1', 'turn_ended');
+    assert(checks === 1 && d2 === null && r2.writes.length === 0 && r2.sp.isQueued('pane-1'), 'Pause all coming on before the paste keeps the queued brief queued, untyped');
+    const r3 = rig({ state: 'working' });
+    await r3.sp.send(r3.adapter, 'pane-1', 'held');
+    r3.state.value = 'gone';
+    const d3 = await r3.sp.deliverQueued('pane-1', 'turn_ended');
+    assert(d3 && d3.delivery === 'dropped' && r3.red.length === 1 && r3.records[0].code === 'thread_not_sendable' && !r3.sp.isQueued('pane-1') && r3.writes.length === 0,
+      'a pane gone before the paste drops the queued brief visibly (recorded and drawn red)');
   }
 
   process.stdout.write(`\ncomposer-send-path: ${passed} passed, ${failed} failed\n`);
