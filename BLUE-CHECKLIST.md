@@ -446,11 +446,15 @@ you upgrade (step 8).
   #166's text, without the later "agent login" and "Agent writes" lines of "Proposed digest prompt
   (verbatim)". **As of 2026-11-26 this step covers the digest only:** leave the all-day runner's
   stored text as it is (it already reads "Proposed runner prompt (verbatim)" every fire, and
-  replacing it would drop its overrides; aligning those is issue #313). Your part: tell any Claude
-  session "apply the digest prompt from docs/RUNNER.md". Done when, as of 2026-11-26: the session
-  reads both tasks back, the digest's prompt matches "Proposed digest prompt (verbatim)" on `main`
-  as text, and the runner's still matches the read-back recorded in docs/RUNNER.md. Where the text
-  below says otherwise, this note wins.* About 2 minutes,
+  replacing it with that prompt would drop its overrides). **Once PR #474 is merged (issue #313),
+  it also covers the runner's stored text:** the same session replaces it with docs/RUNNER.md
+  "Proposed stored text (issue #313)", the read-back with its overrides aligned, which keeps them.
+  Your part: tell any Claude session "apply the digest prompt from docs/RUNNER.md" (after PR #474:
+  "apply the digest prompt and the runner's proposed stored text from docs/RUNNER.md"). Done when
+  the session reads both tasks back and records it in docs/RUNNER.md, the digest's prompt matches
+  "Proposed digest prompt (verbatim)" on `main` as text, and the runner's matches "Proposed stored
+  text (issue #313)" as text (before PR #474 merges: the read-back recorded there); issue #313
+  closes then. Where the text below says otherwise, this note wins.* About 2 minutes,
   right after you merge PR #166 (the merge-order rule). Tell any Claude session "apply the runner
   prompts from docs/RUNNER.md". It updates only the prompts of the scheduled tasks **Mako all-day
   runner** and **Mako evening digest** from "Proposed runner prompt (verbatim)" and "Proposed digest
@@ -1238,8 +1242,10 @@ you upgrade (step 8).
   each PC that has used the page reader, on the next Tuesday or Friday PC-check evening after merging
   PR #346. Step 98 comes from PR #346; step numbers 92 and 94 to 97 belong to open PRs. The PR moves
   Playwright to 1.66.0-alpha-2026-11-18, which needs Chromium build 1255 (the old pin used 1252;
-  verified from each version's `browsers.json`). Mako's own check passes with the old build still on
-  disk, so without this step the page reader fails only inside its pane.
+  verified from each version's `browsers.json`). Once PR #476 (issue #364) is merged, Mako refuses
+  the page reader up front on a PC with the old build and its hint gives the install command below;
+  before that, its check passed with the old build still on disk and the page reader failed only
+  inside its pane.
   - In PowerShell, run `node --version`: it must be 20 or later (the new `@playwright/mcp` needs it).
   - Pull `main`, run `npm ci` in `app`, then `npx playwright install chromium` in `app`, and restart
     Mako fully.
@@ -1977,6 +1983,21 @@ accounts and drive permissions.
     goes into the same PR, and it asks again.
   - *Done when:* your comment on S89's PR (from your own login, unedited by anyone else) says the
     topics read right. An agent ticks this with the date and a link to that comment.
+
+Step 110 comes from PR #459.
+
+- [ ] **110. Re-deploy the fence hook after PR #459 merges, and send the next Web Scout fence lines.**
+  **About 5 minutes**, the next time you open Mako after merging PR #459, plus one copy-paste after
+  the next Web Scout run whose searches are rejected. PR #459 changes the fence hook again, and Mako
+  refuses to launch the fenced roles (Web Scout, Source Scout, Operator and Page panes) until the
+  deployed copy matches the new one. This is a set-up step, not a PC check (D-095).
+  - Pull `main`, run `scripts/sync-roles.ps1`, and restart Mako fully (close every window).
+  - **New Agent > 🌐 Web Scout**, **Create & Launch**: the pane should start.
+  - The next time a Web Scout run says searches were rejected (issue #389), open the **Logs** tab and
+    copy every line that starts with `Web Scout fence` from that run into issue #389 (they hold only
+    a tool name and a tag, never a query, URL or path). If there are none, say "zero lines".
+  - *Done when:* the pane starts and you have posted the lines (or "zero lines") on issue #389; an
+    agent ticks this with the date and a link to your comment.
 
 ## From the Composer v1 sign-off (PR #424)
 

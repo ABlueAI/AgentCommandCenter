@@ -51,6 +51,7 @@ function hasNonemptyInitialPrompt(opts) {
  *   getPty(id)               -> returns the main-owned PTY handle
  *   isDirectInputBlocked(id) -> true for pending/bound protected panes, including fatal states
  *   onDirectRefusal(id)      -> bounded visible notification; never receives input bytes
+ *   onAdmittedWrite(id)      -> optional activity notification after both writes
  *   delay(ms)                -> optional; resolves after ms. Injected by tests so nothing sleeps.
  */
 function createAdmissionPtyBoundary(deps) {
@@ -98,6 +99,7 @@ function createAdmissionPtyBoundary(deps) {
     if (d.getPty(paneId) !== handle) throw new Error(WRITE_REASON.PTY_MISSING);
     const submit = writeAtChokePoint(paneId, SUBMISSION_TERMINATOR, admittedCapability);
     if (!submit.ok) throw new Error(submit.reason);
+    d.onAdmittedWrite?.(paneId);
   }
 
   return Object.freeze({ writeDirect, writeAdmitted });
