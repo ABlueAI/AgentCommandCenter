@@ -9,8 +9,10 @@
 //      waiting for a usage reset is refused (thread_not_sendable).
 //   2. Paste as one bracketed paste, then press Enter (the adapter's send).
 //   3. Confirm the submit: within CONFIRM_MS the pane must report it is working (the pane-status
-//      hook's UserPromptSubmit). If not, press Enter again, at most MAX_RETRIES times. Re-pasting is
-//      never done (it would type the brief twice).
+//      hook's UserPromptSubmit), or report a turn that ended after the paste (its `since` is later
+//      than the status read just before the paste: the turn started and ended between two polls).
+//      If not, press Enter again, at most MAX_RETRIES times. Re-pasting is never done (it would
+//      type the brief twice).
 //   4. Still unconfirmed: the brief is "not delivered" (submit_not_confirmed). The node turns red
 //      with the refusal code and Open pane, the event log records it, and the unsent paste is
 //      FLAGGED (it may still sit in the pane's input box). It is not cleared: clearing would mean
@@ -59,22 +61,35 @@ function createSendPath(deps) {
   const sending = new Set(); // pane_id while a send runs, so two never interleave in one pane
 
   // A status that can't be read is 'unknown': never typed into, never read as gone.
-  async function stateOf(adapter, paneId) {
+  async function statusOf(adapter, paneId) {
     try {
       const st = await adapter.status(paneId);
-      return st && typeof st.state === 'string' ? st.state : 'unknown';
-    } catch { return 'unknown'; }
+      if (!st || typeof st.state !== 'string') return { state: 'unknown', since: null };
+      return { state: st.state, since: typeof st.since === 'string' ? st.since : null };
+    } catch { return { state: 'unknown', since: null }; }
+  }
+  async function stateOf(adapter, paneId) {
+    return (await statusOf(adapter, paneId)).state;
+  }
+  // The prompt was taken: the pane is working or waiting on Blue (a permission prompt may follow at
+  // once), or it reports a turn that ended after `before` (the status read just before the paste),
+  // so a turn that started and ended between two polls still confirms the submit.
+  function taken(st, before) {
+    if (st.state === 'working' || st.state === 'needs_you') return true;
+    if (st.state !== 'turn_ended' || !st.since || !before || !before.since) return false;
+    const now = Date.parse(st.since), then = Date.parse(before.since);
+    return Number.isFinite(now) && Number.isFinite(then) && now > then;
   }
   function tell(info) {
     try { onNotDelivered(info); } catch { /* the node is best effort; the log and the refusal still say it */ }
   }
 
-  async function confirm(adapter, paneId) {
+  async function confirm(adapter, paneId, before) {
     for (let waited = 0; waited < confirmMs; waited += pollMs) {
       await d.sleep(pollMs);
-      const s = await stateOf(adapter, paneId);
-      if (s === 'working' || s === 'needs_you') return true; // the prompt was taken (a permission prompt may follow at once)
-      if (s === 'gone') return false;
+      const st = await statusOf(adapter, paneId);
+      if (taken(st, before)) return true;
+      if (st.state === 'gone') return false;
     }
     return false;
   }
@@ -94,19 +109,21 @@ function createSendPath(deps) {
 
   // The caller holds `sending` for paneId.
   async function deliverNow(adapter, paneId, text) {
+    const before = await statusOf(adapter, paneId); // its `since` tells a later turn from this one
     await adapter.send(paneId, text); // bracketed paste + Enter, intent recorded first
-    if (await confirm(adapter, paneId)) return { pane_id: paneId, delivery: 'delivered' };
+    if (await confirm(adapter, paneId, before)) return { pane_id: paneId, delivery: 'delivered' };
     let why = `the submit was not confirmed after ${MAX_RETRIES} retries`;
     for (let retry = 1; retry <= MAX_RETRIES; retry++) {
       // Re-check before pressing Enter again: only into a pane whose turn has ended (or that never
       // reported), never while paused, never into a pane now waiting on Blue or in any other state.
-      const s = await stateOf(adapter, paneId);
-      if (s === 'working' || s === 'needs_you') return { pane_id: paneId, delivery: 'delivered' };
+      const st = await statusOf(adapter, paneId);
+      if (taken(st, before)) return { pane_id: paneId, delivery: 'delivered' };
+      const s = st.state;
       if (!SENDABLE.has(s)) { why = `the pane became ${s} before the submit was confirmed`; break; }
       if (isPaused()) { why = 'Pause all came on before the submit was confirmed'; break; }
       const w = d.write(paneId, '\r');
       if (!w || w.ok !== true) { why = `Enter could not be pressed again (${(w && w.reason) || 'no answer'})`; break; }
-      if (await confirm(adapter, paneId)) return { pane_id: paneId, delivery: 'delivered' };
+      if (await confirm(adapter, paneId, before)) return { pane_id: paneId, delivery: 'delivered' };
     }
     throw notDelivered(paneId, 'submit_not_confirmed', `brief not delivered: ${why}; the pasted brief may still be in the pane's input box (flagged, not cleared). Open the pane.`, 'flagged');
   }

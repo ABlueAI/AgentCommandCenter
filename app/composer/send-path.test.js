@@ -110,6 +110,33 @@ async function main() {
     assert(out.delivery === 'delivered' && r.writes.filter((w) => w[0] === 'key').length === 0, 'a pane that turns to waiting on Blue before a retry gets no Enter');
   }
   {
+    // Codex's P2 on 2777857: the pane takes the brief and ends its turn before the next poll, so
+    // no poll sees 'working'; its turn_ended `since` is newer than the one read before the paste.
+    const r = rig({});
+    let since = '2026-12-08T08:00:00.000Z';
+    r.adapter.status = async () => ({ state: 'turn_ended', since });
+    const send = r.adapter.send;
+    r.adapter.send = async (id, text) => { const out = await send(id, text); since = '2026-12-08T08:00:05.000Z'; return out; };
+    const out = await r.sp.send(r.adapter, 'pane-1', 'b');
+    assert(out.delivery === 'delivered', 'a turn that starts and ends between two polls still confirms the submit');
+    assert(r.writes.filter((w) => w[0] === 'key').length === 0 && r.records.length === 0 && r.red.length === 0, 'no extra Enter, nothing refused or drawn red');
+  }
+  {
+    // the same turn_ended (its `since` unchanged) is not a confirmation: Enter is pressed again
+    const r = rig({});
+    r.adapter.status = async () => ({ state: 'turn_ended', since: '2026-12-08T08:00:00.000Z' });
+    await refuses(r.sp.send(r.adapter, 'pane-1', 'b'), 'submit_not_confirmed', 'a turn_ended whose since did not move is not read as delivered');
+    assert(r.writes.filter((w) => w[0] === 'key').length === MAX_RETRIES, 'the retries press Enter as before');
+  }
+  {
+    // a newer since on the re-check before a retry also counts: no Enter goes into the idle pane
+    const r = rig({});
+    let n = 0;
+    r.adapter.status = async () => ({ state: 'turn_ended', since: ++n > 6 ? '2026-12-08T08:00:09.000Z' : '2026-12-08T08:00:00.000Z' });
+    const out = await r.sp.send(r.adapter, 'pane-1', 'b');
+    assert(out.delivery === 'delivered' && r.writes.filter((w) => w[0] === 'key').length === 0, 'a turn found ended on the re-check before a retry is delivered with no Enter');
+  }
+  {
     const r = rig({ reactions: [], logFails: true });
     try { await r.sp.send(r.adapter, 'pane-1', 'b'); assert(false, 'refused'); } catch (e) {
       assert(e.code === 'submit_not_confirmed' && /refusal not recorded: disk full/.test(e.message), 'a refusal the log could not record says so in the refusal');
