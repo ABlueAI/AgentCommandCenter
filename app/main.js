@@ -113,6 +113,8 @@ const {
   createAdmissionPtyBoundary,
 } = require('./admission-pty-boundary');
 const { prepareAdmissionPaneLaunch, closeAfterFailedSpawn } = require('./admission-pane-launch');
+// #341: one opening-prompt rule for pty-start's check and the command builder's own splice.
+const { isSafeOpeningPrompt, openingPromptArg, INVALID_OPENING_PROMPT } = require('./opening-prompt');
 // K8 media-permission boundary: both session permission handlers come from this pure,
 // dependency-free, unit-tested module (media-permission-policy.test.js). A grant requires
 // the trusted window's main frame + the exact entry document + audio-only proof; every
@@ -354,7 +356,9 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     // (authority-level.js). Never set for a fenced role; permissionModeArg re-checks both. S31: with
     // the level's explicit tool lists first, because the env scrub forces the mode to default.
     cmd += authorityArgs(launch);
-    if (initialPrompt) cmd += ' "' + initialPrompt + '"';
+    // #341: the builder guards its own splice. openingPromptArg applies pty-start's allowlist again
+    // and throws on anything else, so no caller can put a quote, `$` or backtick into -Command.
+    cmd += openingPromptArg(initialPrompt);
     if (definition) {
       cmd += ' --agents $env:' + ROLE_ARG_ENV;
       if (definition.settingsArg) cmd += ' --settings $env:' + ROLE_SETTINGS_ENV;
@@ -1834,6 +1838,23 @@ function outputSandboxRoot(root, create) {
   return outputs;
 }
 
+// #341: spend a prepared sandbox's one launch. `realDir` is the authorizer's resolved folder; each
+// key is resolved the same way, as the authorizer matched it. Returns false if no key for this role
+// resolves to it (already spent, or never prepared), so the caller refuses.
+function consumePreparedOutputDir(realDir, role) {
+  for (const [key, owner] of preparedOutputDirs) {
+    if (owner !== role) continue;
+    let real;
+    // A key that no longer resolves (deleted, unreadable) can't match; the launch then refuses.
+    try { real = fs.realpathSync.native(key); } catch { continue; }
+    if (equalLaunchPaths(real, realDir)) {
+      preparedOutputDirs.delete(key);
+      return true;
+    }
+  }
+  return false;
+}
+
 function listOutputSandboxes(root, role) {
   try {
     const outputs = outputSandboxRoot(root, false);
@@ -2376,10 +2397,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   // into the -Command string as one quoted argument (buildAgentCommand), so only plain characters pass.
   const refuse = (reason) => refuseLaunch('Pane launch', reason);
   if (ptys.has(id)) return refuse('pane-already-running');
-  if (opts.initialPrompt !== undefined && opts.initialPrompt !== ''
-      && !/^[A-Za-z0-9][A-Za-z0-9 .,/!?_:()'-]*$/.test(opts.initialPrompt)) {
-    return refuse('invalid-opening-prompt');
-  }
+  if (!isSafeOpeningPrompt(opts.initialPrompt)) return refuse(INVALID_OPENING_PROMPT);
 
   // The main process requires fenced roles to launch inside the ensure-output-dir sandbox.
   // That working directory is the sandbox root for the tool hook's separate file checks.
@@ -2413,6 +2431,11 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     const sandbox = launcherAuthorizer.authorize(declaredCwd, { sandboxRole: launch.role });
     if (!sandbox.ok) return refuse(sandbox.reason);
     if (!equalLaunchPaths(sandbox.dir, resolvedCwd)) return refuse('not-authorized');
+    // #341: a prepared sandbox is single-use. Its authorization is spent here, before anything else
+    // can run (pty-start is synchronous), so a second pane can never start in a folder an earlier
+    // fenced agent has already written to, for the rest of the session. A launch refused after this
+    // point prepares a fresh sandbox, as every new launch from the renderer already does.
+    if (!consumePreparedOutputDir(sandbox.dir, launch.role)) return refuse('not-authorized');
     tlog('pty-start: fenced-role cwd check PASSED');
 
     // PHASE 2, AND ONLY NOW. Containment is established. The role's deployed definition is read and
@@ -2516,7 +2539,19 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === 'claude'))
       ? crypto.randomUUID() : null);
   if (!launch.videoScout) {
-    const run = buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition); // role / bare CLI / undefined => plain shell
+    let run;
+    try {
+      run = buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition); // role / bare CLI / undefined => plain shell
+    } catch (error) {
+      // #341: the builder refused its own input. The pre-claim check makes this unreachable today; if
+      // it ever fires, hand back the admission claim taken above and refuse visibly, never a plain shell.
+      closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
+      if (error && error.message === INVALID_OPENING_PROMPT) return refuse(INVALID_OPENING_PROMPT);
+      // Any other throw is a builder bug: keep its name and message (one bounded line, no prompt text)
+      // so the Logs tab says what broke.
+      return refuseLaunch('Pane launch', 'command-build-failed',
+        boundedDetail(`${(error && error.name) || 'Error'}: ${(error && error.message) || 'no message'}`));
+    }
     if (run) args.push('-Command', run);
   }
 
