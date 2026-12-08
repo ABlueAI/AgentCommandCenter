@@ -2005,6 +2005,7 @@ async function boot() {
   await offerResume();
   await checkSessionHygiene();
   setInterval(() => { checkSessionHygiene(); }, HYGIENE_CHECK_MS);
+  setInterval(refreshAgentPrsOnTimer, AGENT_PR_REFRESH_MS);
 
 // EXPERIMENT A — PROTOTYPE pane status (Claude only, one pane).
 // docs/OSS-PROCUREMENT-pane-status.md — "BLUE SUBSYSTEM VERDICT: PROTOTYPE".
@@ -2474,15 +2475,33 @@ async function refreshAgents() {
 // one `gh pr list` per repo every few minutes and caches it; this is never awaited by a refresh, and
 // the list re-renders when it lands. Without it (no gh, not signed in) main logs one line and the list
 // shows branches.
+// The list asks again on its own just past main's 5-minute cache (AGENT_PR_TTL_MS in main.js), so a
+// PR that becomes ready for review or merges reaches the list without a repository switch or a
+// worktree change. Main's cache keeps it to one `gh pr list` per repository per 5 minutes; the 15
+// seconds over the cache's life keep a tick from landing just inside it. A hidden window doesn't ask,
+// and neither does the timer for a repository whose PR data was unavailable (no gh, not signed in):
+// main logs that once per ask, so the timer would repeat the line every 5 minutes. A repository
+// change or a new or removed agent still asks again, as before.
+const AGENT_PR_REFRESH_MS = 5 * 60 * 1000 + 15000;
+let agentPrsUnavailableFor = '';
+function refreshAgentPrsOnTimer() {
+  if (document.hidden || !state.repo || agentPrsUnavailableFor === state.repo) return;
+  requestAgentPrs(state.repo);
+}
 function requestAgentPrs(repo) {
   if (!repo || typeof cc.agentPrs !== 'function') return;
   Promise.resolve(cc.agentPrs(repo)).then((res) => {
-    if (repo !== state.repo) return;
     const prs = res && res.ok === true && Array.isArray(res.prs) ? res.prs : null;
+    if (prs) { if (agentPrsUnavailableFor === repo) agentPrsUnavailableFor = ''; }
+    else agentPrsUnavailableFor = repo;
+    if (repo !== state.repo) return;
     if (prs === state.agentPrs || (!prs && !state.agentPrs)) return;
     state.agentPrs = prs;
     scheduleAgentRender();
-  }).catch((e) => appendLog(`[repositories] pull-request data refused: ${e?.message || e}\n`));
+  }).catch((e) => {
+    agentPrsUnavailableFor = repo;
+    appendLog(`[repositories] pull-request data refused: ${e?.message || e}\n`);
+  });
 }
 
 // Pane status words by pane id, for the agent list's "Needs you" (pane-status pushes below).

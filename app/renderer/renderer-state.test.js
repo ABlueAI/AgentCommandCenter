@@ -160,6 +160,7 @@ function setup(overrides = {}, windowExtras = {}) {
     getItem: (key) => (session.has(key) ? session.get(key) : null),
     setItem: (key, value) => { session.set(key, String(value)); },
   };
+  const intervals = [];
   const context = vm.createContext({
     window, document, cc, Terminal, sessionStorage, PtyParser: require('./pty-parser').PtyParser,
     crypto: require('node:crypto').webcrypto,
@@ -173,7 +174,8 @@ function setup(overrides = {}, windowExtras = {}) {
     requestAnimationFrame(fn) { return frames.push(fn); },
     setTimeout: noop,
     clearTimeout: noop,
-    setInterval: noop,
+    // Recorded, never run on their own: a test fires one when it wants to.
+    setInterval(fn, ms) { intervals.push({ fn, ms }); return intervals.length; },
     clearInterval: noop,
     alert(message) { assert.fail(message); },
   });
@@ -183,7 +185,7 @@ function setup(overrides = {}, windowExtras = {}) {
   const evaluate = (source) => vm.runInContext(source, context);
   const flushFrames = () => frames.splice(0).forEach((fn) => fn());
   const start = () => evaluate('wireUi = () => {}; offerResume = () => {}; startLayoutEngine = async () => {}; boot()');
-  return { cc, clipboard, document, evaluate, flushFrames, frames, pty, start, spoken, window };
+  return { cc, clipboard, document, evaluate, flushFrames, frames, intervals, pty, start, spoken, window };
 }
 
 function deferred() {
@@ -409,6 +411,57 @@ test('S73 an open group\'s worktrees get full cards with working actions after t
   assert.deepEqual(cardPaths().sort(), ['W/live', 'W/sweep'], 'closed groups: no cards');
   assert.equal(grid.querySelectorAll('.agent-grid-heading').length, 0, 'and no headings');
   assert.equal(env.evaluate("agentCards.has('W/.codex/worktrees/x/R')"), false, 'and the palette no longer finds them');
+});
+
+test('S73 PR data is asked for again just past main\'s cache, so a PR that becomes ready or merges reaches the list', async () => {
+  const sha = 'a'.repeat(40);
+  const trees = [{ path: 'R', branch: 'main' }, { path: 'W/one', branch: 'agent/one', head: sha }];
+  const answers = [{ ok: true, prs: [] },
+    { ok: true, prs: [{ number: 7, title: 'Now ready', state: 'OPEN', isDraft: false, headRefName: 'agent/one', headRefOid: sha }] }];
+  const asked = [];
+  const env = setup({ listWorktrees: async () => trees, agentPrs: async (repo) => { asked.push(repo); return answers[Math.min(asked.length - 1, 1)]; } });
+  await env.start();
+  await env.evaluate("onRepoChange('R')");
+  await nextTurn();
+  env.flushFrames();
+  const list = env.document.querySelector('#agentList');
+  assert.doesNotMatch(list.textContent, /Now ready/, 'before the refresh the list has no PR for the agent');
+  const timer = env.intervals.find((t) => t.ms === 5 * 60 * 1000 + 15000);
+  assert.ok(timer, 'boot starts one timer just past main\'s 5-minute cache');
+  const before = asked.length;
+  timer.fn();
+  await nextTurn();
+  env.flushFrames();
+  assert.deepEqual(asked.slice(before), ['R'], 'the timer asks for the selected repository\'s PR data');
+  assert.match(list.children[0].children[0].textContent, /Needs you1/, 'a PR that became ready moves its agent under "Needs you"');
+  assert.match(list.textContent, /Now ready/, 'titled from the new PR data');
+  env.document.hidden = true;
+  timer.fn();
+  await nextTurn();
+  assert.equal(asked.length, before + 1, 'a hidden window does not ask');
+  env.document.hidden = false;
+});
+
+test('S73 the PR-data timer does not re-ask for a repository whose PR data was unavailable (no repeated Logs line)', async () => {
+  const trees = [{ path: 'R', branch: 'main' }, { path: 'W/one', branch: 'agent/one', head: 'a'.repeat(40) }];
+  let answer = { ok: false, error: 'gh-not-signed-in' };
+  const asked = [];
+  const env = setup({ listWorktrees: async () => trees, agentPrs: async (repo) => { asked.push(repo); return answer; } });
+  await env.start();
+  await env.evaluate("onRepoChange('R')");
+  await nextTurn();
+  const timer = env.intervals.find((t) => t.ms === 5 * 60 * 1000 + 15000);
+  const before = asked.length;
+  timer.fn();
+  await nextTurn();
+  assert.equal(asked.length, before, 'unavailable PR data: the timer does not ask again');
+  answer = { ok: true, prs: [] };
+  await env.evaluate('refreshAgents()');
+  await nextTurn();
+  assert.equal(asked.length, before + 1, 'a refresh of the agents still asks, as before');
+  timer.fn();
+  await nextTurn();
+  assert.equal(asked.length, before + 2, 'once PR data is available again, the timer asks again');
 });
 
 test('S73 a late PR reply for the previous repo leaves the current repo unchanged', async () => {
