@@ -90,7 +90,14 @@ async function bootRenderer({ cc, admission }) {
       buildInfo: async () => ({ label: 'Fixture build' }), ...cc,
     },
     ccAdmission: admission, ccDockview: { enabled: false },
-    ccShellNav: { createShell: () => ({ refreshScope: noop }), createPushToTalk: () => ({}) },
+    // S19's boot reads the shell's state (pausedSince, quietSince) and enables its Pause all switch.
+    ccShellNav: {
+      createShell: () => ({
+        refreshScope: noop, enableSwitch: noop, showNotice: noop, setTab: noop, openSettings: noop, closeSettings: noop,
+        getState: () => ({ layout: 'tabs', tab: 'control', pausedSince: null, quietSince: null }),
+      }),
+      createPushToTalk: () => ({}),
+    },
     ccEmblemRail: { createEmblemRail: () => ({ render: noop }) },
     addEventListener: noop, setTimeout: noop, setInterval: noop,
     // main's renderer keeps its pane-ID sequence in the window's session storage (#331).
