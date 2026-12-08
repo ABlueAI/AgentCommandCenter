@@ -17,6 +17,16 @@ function Get-VideoScoutStandardErrorTail {
     return $Text
 }
 
+# What the pane is given for a child's stderr: its tail, saying so when the start was cut, or a fixed
+# note when the read didn't finish, so neither reads as "nothing went wrong". Pure, like the above.
+function Format-VideoScoutStandardErrorTail {
+    param([AllowNull()][AllowEmptyString()][string]$Text, [bool]$ReadFinished, [int]$Max = 4000)
+    if (-not $ReadFinished) { return '(its stderr could not be read within 2 seconds of exit)' }
+    $tail = Get-VideoScoutStandardErrorTail -Text $Text -Max $Max
+    if ($Text -and $tail.Length -lt $Text.Length) { return "(stderr cut to its last $($tail.Length) characters) $tail" }
+    return $tail
+}
+
 function Invoke-VideoScoutProcess {
     param(
         [string]$Executable,
@@ -47,7 +57,10 @@ function Invoke-VideoScoutProcess {
     $start.RedirectStandardInput = $true
     $start.RedirectStandardOutput = $true
     $start.StandardOutputEncoding = [System.Text.Encoding]::UTF8
-    if ($DiscardStandardError) { $start.RedirectStandardError = $true }
+    if ($DiscardStandardError) {
+        $start.RedirectStandardError = $true
+        $start.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+    }
     $start.EnvironmentVariables.Clear()
     foreach ($entry in $Environment.GetEnumerator()) { $start.EnvironmentVariables[$entry.Key] = $entry.Value }
 
@@ -87,8 +100,10 @@ function Invoke-VideoScoutProcess {
         }
         $ExitCode.Value = $process.ExitCode
         # The child has exited, so its stderr pipe is closed and the read finishes; the wait is a bound.
-        if ($null -ne $StandardErrorTail -and $null -ne $stderrRead -and $stderrRead.Wait(2000)) {
-            $StandardErrorTail.Value = Get-VideoScoutStandardErrorTail ([string]$stderrRead.Result)
+        if ($null -ne $StandardErrorTail -and $null -ne $stderrRead) {
+            $readFinished = $stderrRead.Wait(2000)
+            $stderrText = if ($readFinished) { [string]$stderrRead.Result } else { '' }
+            $StandardErrorTail.Value = Format-VideoScoutStandardErrorTail -Text $stderrText -ReadFinished $readFinished
         }
     }
     finally {

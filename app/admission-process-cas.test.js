@@ -19,9 +19,8 @@
 // anywhere in the picture.
 //
 // SHAPE. The file re-executes ITSELF as the worker (`--worker`), so there is no second helper file to
-// become an orphan. Coordination is a DETERMINISTIC BARRIER, not a sleep: each worker announces
-// readiness by creating its own file and then spins until the parent creates `GO`, so the parent
-// releases both only once both are actually loaded and waiting.
+// become an orphan. Each worker initializes and rebinds in turn, then signals readiness. The
+// parent releases both submissions with `GO` once both workers hold the same unspent revision.
 //
 // Nothing here launches Electron, a provider, a hook, an app server, or a PTY. The "PTY write" is an
 // append to a scratch file in a disposable temp directory, which is exactly the ground truth the
@@ -40,6 +39,7 @@ const RUN_ID = 'process-cas-run';
 const PANE_ID = 'pty1';
 const ITERATIONS = 8;
 const BARRIER_TIMEOUT_MS = 20000;
+const RACE_TIMESTAMP = Date.UTC(2026, 0, 1);
 
 // The environment a controlled run is configured with. `REBIND=1` is what lets a second process adopt
 // the seeded binding at all — without it the race could not even be set up, because a binding minted
@@ -54,16 +54,15 @@ const RUN_ENV = {
 // ---------------------------------------------------------------------------------------------
 // WORKER MODE
 // ---------------------------------------------------------------------------------------------
-if (process.argv[2] === '--worker') {
-  const dir = process.argv[3];
-  const tag = process.argv[4];
+async function runWorker(dir, tag) {
   const plan = config.parseAdmissionConfig(RUN_ENV);
   const store = createAdmissionLedgerStore({ userDataDir: dir });
 
   const budget = createAdmissionBudget({
     plan,
     storage: store,
-    now: () => Date.now(),
+    // Rebinding the already seeded pane at the seed timestamp preserves the ledger revision.
+    now: () => RACE_TIMESTAMP,
     // GROUND TRUTH. One line here == one time bytes would have reached the terminal.
     writer: async (paneId, bytes) => {
       fs.appendFileSync(path.join(dir, 'ptywrites.log'), tag + ':' + paneId + ':' + bytes.length + '\n');
@@ -72,24 +71,39 @@ if (process.argv[2] === '--worker') {
     log: () => {},
   });
 
-  // Deterministic barrier: announce readiness, then wait for the parent's release.
-  fs.writeFileSync(path.join(dir, 'ready-' + tag), '1');
-  const goPath = path.join(dir, 'GO');
-  const deadline = Date.now() + BARRIER_TIMEOUT_MS;
-  while (!fs.existsSync(goPath)) {
-    if (Date.now() > deadline) { process.exit(3); }
+  // Finish the first rebind before the second starts so only the submissions race.
+  if (tag === 'B') {
+    await waitForFiles([path.join(dir, 'ready-A')], 'worker A to finish rebinding');
   }
-
-  const out = { tag, init: null, claim: null, submit: null };
   const init = budget.initialize();
-  out.init = init.ok ? 'ok' : init.reason;
   const claim = budget.claimPane(PANE_ID);
-  out.claim = claim.ok ? 'ok' : claim.reason;
-  budget.submitPrompt(PANE_ID, 'process cas probe').then((r) => {
-    out.submit = r.ok ? 'ADMITTED' : r.reason;
-    fs.appendFileSync(path.join(dir, 'results.jsonl'), JSON.stringify(out) + '\n');
-    process.exit(0);
-  }).catch(() => process.exit(4));
+  // The revision each worker holds once bound. The parent requires both to equal the seeded one, so
+  // a rebind that moved the revision (and made the race one-sided) fails instead of passing quietly.
+  const loaded = store.load();
+  const revisionAtReady = loaded.ok ? loaded.revision : 'load-failed:' + loaded.reason;
+
+  fs.writeFileSync(path.join(dir, 'ready-' + tag), '1');
+  await waitForFiles([path.join(dir, 'GO')], 'the parent to release submissions');
+
+  const { remaining } = budget.state();
+  const submitted = await budget.submitPrompt(PANE_ID, 'process cas probe');
+  const result = {
+    tag,
+    remainingAtRelease: remaining,
+    revisionAtReady,
+    init: init.ok ? 'ok' : init.reason,
+    claim: claim.ok ? 'ok' : claim.reason,
+    submit: submitted.ok ? 'ADMITTED' : submitted.reason,
+  };
+  fs.appendFileSync(path.join(dir, 'results.jsonl'), JSON.stringify(result) + '\n');
+}
+
+if (process.argv[2] === '--worker') {
+  const [, , , dir, tag] = process.argv;
+  runWorker(dir, tag).catch((error) => {
+    process.stderr.write(`admission-process-cas: worker ${tag}: ${error.stack || error}\n`);
+    process.exitCode = 1;
+  });
   return;
 }
 
@@ -104,9 +118,8 @@ function assert(cond, label) {
 function section(t) { process.stdout.write('\n' + t + '\n'); }
 
 /** Seed a ledger holding exactly ONE unspent admission, already bound to the pane. */
-function seedOneTurnLedger(dir) {
+function seedOneTurnLedger(dir, now = Date.now()) {
   const store = createAdmissionLedgerStore({ userDataDir: dir });
-  const now = Date.now();
   const doc = {
     schemaVersion: 1,
     runs: {
@@ -118,16 +131,15 @@ function seedOneTurnLedger(dir) {
   };
   const r = store.save(doc, null);
   if (!r.ok) throw new Error('seed failed: ' + r.reason);
+  return r.revision;
 }
 
-function waitForBothReady(dir, timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
+function waitForFiles(paths, description) {
+  const deadline = Date.now() + BARRIER_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
     (function poll() {
-      const a = fs.existsSync(path.join(dir, 'ready-A'));
-      const b = fs.existsSync(path.join(dir, 'ready-B'));
-      if (a && b) return resolve();
-      if (Date.now() > deadline) return reject(new Error('workers did not reach the barrier'));
+      if (paths.every((file) => fs.existsSync(file))) return resolve();
+      if (Date.now() > deadline) return reject(new Error('timed out waiting for ' + description));
       setTimeout(poll, 5);
     })();
   });
@@ -139,12 +151,14 @@ function runRace(dir) {
     const codes = [];
     const done = () => { if (++exited === 2) resolve(codes); };
     for (const tag of ['A', 'B']) {
-      const child = spawn(process.execPath, [__filename, '--worker', dir, tag], { stdio: 'ignore' });
+      const child = spawn(process.execPath, [__filename, '--worker', dir, tag], {
+        stdio: ['ignore', 'ignore', 'inherit'],
+      });
       child.on('error', reject);
       child.on('exit', (code) => { codes.push(code); done(); });
     }
-    // Release both only once BOTH are loaded and spinning on the barrier.
-    waitForBothReady(dir, BARRIER_TIMEOUT_MS)
+    const readyFiles = ['ready-A', 'ready-B'].map((file) => path.join(dir, file));
+    waitForFiles(readyFiles, 'both workers to reach the barrier')
       .then(() => fs.writeFileSync(path.join(dir, 'GO'), '1'))
       .catch(reject);
   });
@@ -154,10 +168,11 @@ function runRace(dir) {
   section('two INDEPENDENT OS processes race the last admission on a one-turn ledger');
   let violations = 0;
   let sawConflictRefusal = 0;
+  let sawBothReadyWithOneTurn = 0;
 
   for (let i = 1; i <= ITERATIONS; i++) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-proc-cas-'));
-    seedOneTurnLedger(dir);
+    const seededRevision = seedOneTurnLedger(dir, RACE_TIMESTAMP);
     const codes = await runRace(dir);
 
     const readLines = (f) => (fs.existsSync(path.join(dir, f))
@@ -165,6 +180,10 @@ function runRace(dir) {
       : []);
     const writes = readLines('ptywrites.log');
     const results = readLines('results.jsonl').map((l) => JSON.parse(l));
+    const bothReadyWithOneTurn = results.length === 2 && results.every((r) =>
+      r.init === 'ok' && r.claim === 'ok' && r.remainingAtRelease === 1
+      && r.revisionAtReady === seededRevision);
+    if (bothReadyWithOneTurn) sawBothReadyWithOneTurn++;
     const ledger = JSON.parse(fs.readFileSync(path.join(dir, LEDGER_FILENAME), 'utf8'));
     const durable = ledger.runs[RUN_ID].admitted;
 
@@ -182,10 +201,10 @@ function runRace(dir) {
       && durable === 1
       && conflictRefusal
       && !lockLeft;
-    if (!ok) {
-      violations++;
+    if (!ok) violations++;
+    if (!ok || !bothReadyWithOneTurn) {
       process.stderr.write('    iteration ' + i + ' detail: exits=' + JSON.stringify(codes) +
-        ' results=' + JSON.stringify(results.map((r) => r.submit)) +
+        ' results=' + JSON.stringify(results) +
         ' ptyWrites=' + writes.length + ' durableAdmitted=' + durable +
         ' lockLeftBehind=' + lockLeft + '\n');
     }
@@ -197,6 +216,9 @@ function runRace(dir) {
     'durable admitted == 1, no lock left behind');
   assert(sawConflictRefusal === ITERATIONS,
     'every loser refused with the bounded reason "' + REASON.STORAGE_CONFLICT + '"');
+  assert(sawBothReadyWithOneTurn === ITERATIONS,
+    'both workers were bound with one turn remaining and the seeded revision when the barrier ' +
+    'released them in all ' + ITERATIONS + ' races');
 
   section('the losing process refuses without side effects');
   {
