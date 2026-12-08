@@ -468,7 +468,9 @@ for (const [block, text, label] of usageMustHave) assert(block.includes(text), `
     && rule.includes('"NOT READY: sweeper fired at <HH:MM> Eastern, outside its 6-hour default;')
     && rule.includes('takes the place of "Sweeper: nothing to do"'),
     'sweeper schedule check (#522): the notice is a NOT READY line, first in FINISH, never hidden behind the idle line');
-  assert(rule.includes('also put that line, once a day, as the first "Before you merge" bullet, marked 🔴, in the TLDR of today\'s status PR (Job D)')
+  assert(rule.includes('also put that line, once a day, in the TLDR of today\'s status PR (Job D)')
+    && rule.includes('as its first "Before you merge" bullet, marked 🔴 and starting "Sweeper schedule:"')
+    && rule.includes('in its "Decisions Blue must make" line with the recommendation "tell the main chat to set the sweeper back to its default schedule"')
     && rule.includes('that is an edit to its body, not a push'),
     'sweeper schedule check (#522, review run 1): the notice also reaches Blue through the status PR he reads, not only the fire\'s report');
   assert(rule.includes('every job runs as usual') && rule.includes('never reads this file, so it can\'t add the line')
