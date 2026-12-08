@@ -51,5 +51,23 @@ eq(H.mountTags(null, head, []), 0, 'nothing to mount into: nothing');
 const bare = new Node('div', 'term-head');
 eq(H.mountTags(doc, bare, H.describeTags({ branch: 'b' })), 1, 'a header with no name still gets the tag');
 
+// #503: Claude Code forces default mode while the env scrub is on, so no tooltip may claim a mode,
+// and a High launch says so once in the Logs tab.
+process.stdout.write('\nthe scrub-forced default mode (#503)\n');
+const titleOf = (authority) => H.describeTags({ cli: 'claude', authority })[0].title;
+assert(!/auto mode$|plan mode/.test(titleOf('high') + titleOf('minimum')), 'no tooltip says the pane is in auto or plan mode');
+assert(/Shift\+Tab three times for auto mode/.test(titleOf('high')), 'the High tooltip says how to reach auto mode');
+assert(/edit tools are denied/.test(titleOf('minimum')), 'the Minimum tooltip names what holds: the edit tools are denied');
+eq(H.launchNotice({ cli: 'claude', authority: 'high' }), H.HIGH_LAUNCH_NOTICE, 'a Claude pane at High gets the notice');
+assert(/^\[authority\] High: .*default mode.*Shift\+Tab three times.*#503\)\.\n$/.test(H.HIGH_LAUNCH_NOTICE), 'the notice is one Logs line naming default mode, the keystrokes and the issue');
+eq(H.launchNotice({ cli: 'claude', authority: 'high', readOnly: true }), null, 'a read-only role at High gets none: its fence holds');
+for (const authority of ['minimum', 'medium', 'maximum', undefined]) {
+  eq(H.launchNotice({ cli: 'claude', authority }), null, `${authority}: no notice`);
+}
+for (const cli of ['codex', 'gemini', null]) {
+  eq(H.launchNotice({ cli, authority: 'high' }), null, `${cli}: no notice for a pane with no Claude permission mode`);
+}
+eq(H.launchNotice(null), null, 'no options: no notice');
+
 process.stdout.write(`\npane-header: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

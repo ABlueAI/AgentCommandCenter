@@ -2,7 +2,9 @@
 
 Mako's terminal toolbar has an **Authority** selector. It sets the level every Claude pane you start
 next launches at; panes already running keep theirs. The levels are the ones in AGENTS.md
-"Authority levels", mapped to Claude Code's own `--permission-mode` flag:
+"Authority levels", mapped to Claude Code's own `--permission-mode` flag. Mako sends that flag, but
+while the env scrub is on Claude Code starts every pane in `default` mode instead (next section), so
+today a level holds through its tool lists, and High starts like Medium:
 
 | Level | Claude Code mode | What it means |
 |---|---|---|
@@ -17,8 +19,27 @@ so it never runs a Claude agent on Blue's PC.
 ## The env scrub and explicit tool sets (S31)
 
 Every Claude pane runs with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` (AGENTS.md "Security rules"). With
-it set, Claude Code 2.1.316 reported that it forced the permission mode to `default` and requested
-explicit allowed tools (seen on Blue's PC, checklist step 40). Mako passes the rules below through
+it set, Claude Code ignores `--permission-mode` and starts in `default` mode. Claude Code 2.1.316
+reported it on Blue's PC (checklist step 40), and issue #503 checked it again on Claude Code 2.1.339
+(**verified**, 2026-12-08, on Blue's laptop, by starting `claude --allowedTools '<High set>'
+--permission-mode auto` in a real terminal through node-pty, the way Mako starts a pane):
+
+- With the scrub on, the screen says "Permission mode forced to default — CLAUDE_CODE_SUBPROCESS_ENV_SCRUB
+  is set (allowed_non_write_users hardening). Declare allowedTools explicitly, or set
+  CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=0 to opt out." Shift+Tab then goes to accept edits, plan, and
+  auto: **three presses for auto mode**.
+- With the scrub off, the same command starts in auto mode.
+- The same happens with `--permission-mode acceptEdits` and with `permissions.defaultMode` set to
+  `auto` through `--settings` (checked in print mode, whose start-up message reports the mode).
+- Claude Code's docs describe the scrub only as removing credentials from the environment of the
+  commands, hooks and MCP servers a session starts
+  ([env-vars](https://code.claude.com/docs/en/env-vars)); they don't mention the mode.
+
+So the levels hold through these lists, not through the mode. A High pane starts like Medium, and
+Mako says so: its header tooltip, and one Logs-tab line at each High launch, tell you to press
+Shift+Tab three times for auto mode. Turning the scrub off for High panes would start them in auto,
+but would break the AGENTS.md security rule; that is Blue's decision (issue #503's PR). Mako passes
+the rules below through
 `--allowedTools` and `--disallowedTools`. Whether Claude Code applies `--allowedTools` under the scrub is
 **unverified**. The sets live in `app/authority-level.js` (`ALLOWED_TOOLS`, `DISALLOWED_TOOLS`).
 
@@ -82,5 +103,7 @@ several values and would otherwise swallow the opening prompt. Mako also passes 
   flags as an overlay on the frontmatter).
 - Changing the level doesn't change panes that are already running. Inside a pane, Claude Code's own
   Shift+Tab still cycles modes; Mako doesn't block that.
-- Whether `auto` is available on Blue's current plan is not verified here (BLUE-CHECKLIST.md step 40, cut untested by Blue on
-  2026-12-01, D-095).
+- `auto` is available on Blue's plan: a pane reaches it with Shift+Tab, and starts in it with the
+  scrub off (**verified** 2026-12-08, Claude Code 2.1.339, issue #503).
+- At every local level the pane starts in `default` mode while the scrub is on (see "The env scrub"
+  above), so Minimum isn't in plan mode either: what holds there is the denied edit tools.

@@ -563,11 +563,13 @@ async function openInAppTerminal(opts = {}) {
   const pane = agentDom.buildTermPane(document, { badge, label, worktreeTitle: worktree || '', openReport: role === 'video-scout' && !claudeVideoScout });
   // S19: the header's branch and authority tags (pane-header.js). The authority is the level this
   // launch sends to pty-start below; the branch is from the worktree list (text only).
+  let authorityNotice = null;
   if (window.ccPaneHeader) {
     const wt = worktree ? state.worktrees.find((w) => w.path === worktree) : null;
-    window.ccPaneHeader.mountTags(document, pane.querySelector('.term-head'), window.ccPaneHeader.describeTags({
-      cli, readOnly: role ? ROLES[role].readOnly === true : false, authority: state.authority, branch: wt && wt.branch ? wt.branch : '',
-    }));
+    const headerOpts = { cli, readOnly: role ? ROLES[role].readOnly === true : false, authority: state.authority, branch: wt && wt.branch ? wt.branch : '' };
+    window.ccPaneHeader.mountTags(document, pane.querySelector('.term-head'), window.ccPaneHeader.describeTags(headerOpts));
+    // #503: a High launch says in the Logs tab that Claude Code starts it in default mode.
+    authorityNotice = window.ccPaneHeader.launchNotice(headerOpts);
   } else {
     appendLog('[pane-header] pane-header.js is missing; the header shows no branch or authority\n');
   }
@@ -979,6 +981,7 @@ async function openInAppTerminal(opts = {}) {
       if (res?.ok === false) { onStartFailed(res.error || 'refused', false); return; }
       if (res?.ok !== true || res.id !== id) { onStartFailed('unexpected-response', true); return; }
       acknowledgeStart({ ok: true, id });
+      if (authorityNotice) appendLog(authorityNotice);
       if (!terms.has(id)) return;
       if (paneData.ptyState !== 'exited') {
         paneData.ptyState = 'running';

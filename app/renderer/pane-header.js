@@ -9,11 +9,19 @@
   // attribute values on fixed names. IIFE: classic <script> files share one global scope.
 
   const AUTHORITY_TEXT = Object.freeze({ minimum: 'Minimum', medium: 'Medium', high: 'High' });
+  // #503: every Claude pane runs with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 (AGENTS.md "Security
+  // rules"), and Claude Code then ignores --permission-mode and starts in default mode ("Permission
+  // mode forced to default", seen on Claude Code 2.1.339). So a level holds through its tool lists
+  // (app/authority-level.js), not through the mode, and High starts like Medium until Blue presses
+  // Shift+Tab (accept edits, plan, then auto). The tooltips say so rather than name a mode the pane
+  // isn't in. docs/AUTHORITY-LEVELS.md has the evidence.
   const AUTHORITY_TITLE = Object.freeze({
-    minimum: 'Started at Minimum: plan mode, no edits',
-    medium: 'Started at Medium: edits accepted, commands ask',
-    high: 'Started at High: auto mode',
+    minimum: 'Started at Minimum: no edits (the edit tools are denied); commands ask',
+    medium: 'Started at Medium: edits in this folder accepted, commands ask',
+    high: 'Started at High: Claude Code starts it like Medium while Mako\'s env scrub is on; press Shift+Tab three times for auto mode',
   });
+  // The one Logs-tab line a High launch adds, so the difference shows where Blue looks.
+  const HIGH_LAUNCH_NOTICE = '[authority] High: Claude Code starts this pane in default mode (edits accepted, commands ask), because Mako runs every Claude pane with its env scrub on. Press Shift+Tab three times in the pane for auto mode (issue #503).\n';
   const MAX_BRANCH = 48;
 
   function clean(text, max) {
@@ -60,7 +68,17 @@
     return n;
   }
 
-  const api = { AUTHORITY_TEXT, MAX_BRANCH, describeTags, mountTags };
+  /**
+   * The Logs-tab line for a launch, or null. opts as describeTags. Only a Claude pane started at
+   * High that isn't a read-only role gets one: High is the level whose mode the scrub takes away
+   * without its tool lists making up for it.
+   */
+  function launchNotice(opts) {
+    const o = opts || {};
+    return o.cli === 'claude' && !o.readOnly && o.authority === 'high' ? HIGH_LAUNCH_NOTICE : null;
+  }
+
+  const api = { AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, MAX_BRANCH, describeTags, mountTags, launchNotice };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccPaneHeader = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);
