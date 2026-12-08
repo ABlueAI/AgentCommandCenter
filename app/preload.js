@@ -45,6 +45,8 @@ contextBridge.exposeInMainWorld('cc', {
 
   // S11 usage panel (invoke-only): validated plan-usage numbers from the status-line snapshot.
   usageRead: () => ipcRenderer.invoke('usage-read'),
+  // S81: the brain tab's conversation; read-only, no arguments (app/composer/log-ipc.js).
+  composerLogRead: () => ipcRenderer.invoke('composer-log-read'),
 
   // in-app terminals (node-pty)
   openTerminalLink: (u) => ipcRenderer.invoke('open-terminal-link', u),

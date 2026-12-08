@@ -154,6 +154,7 @@ const { createQuickLinksStore } = require('./quick-links-store');
 const sessionMemoryMod = require('./session-memory');
 // S76: the Composer's event log, read back at start-up into the restart-recovery card's data.
 const { composerStartup } = require('./composer/startup');
+const { createComposerLogIpc } = require('./composer/log-ipc');
 const sessionResume = require('./session-resume');
 const sessionHygiene = require('./session-hygiene');
 const { createQuickLinksIpc } = require('./quick-links-ipc');
@@ -2049,6 +2050,31 @@ const usageIpc = createUsageIpc({
   logRefusal: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
 });
 ipcMain.handle('usage-read', (e) => usageIpc.handleRead(e));
+
+// ---- IPC: S81, the brain tab's conversation from the Composer's event log (read-only) ----------
+// Trusted sender only; the renderer sends nothing. Reads the newest part of the log S76 opened
+// (composerRecovery.log), never writes it. app/composer/log-ipc.js.
+const composerLogIpc = createComposerLogIpc({
+  assessSender: (e) => launcherGate.assess(e),
+  getLogFile: () => {
+    const log = composerRecovery && composerRecovery.log;
+    if (log && log.isReady()) return { file: log.file };
+    return { reason: (composerRecovery && composerRecovery.readBack && composerRecovery.readBack.reason) || 'the event log is not open' };
+  },
+  statFile: (p) => fs.statSync(p),
+  readTail: (p, start, length) => {
+    const fd = fs.openSync(p, 'r');
+    try {
+      const buf = Buffer.alloc(length);
+      const got = fs.readSync(fd, buf, 0, length, start);
+      return buf.toString('utf8', 0, got);
+    } finally {
+      fs.closeSync(fd);
+    }
+  },
+  logRefusal: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
+});
+ipcMain.handle('composer-log-read', (e) => composerLogIpc.handleRead(e));
 
 // ---- IPC: ABlueAgent GitHub token (S06; safeStorage, same rules as the Gemini key) ---------------
 // Trusted sender only. The renderer can learn whether a token is stored and save or clear one; the

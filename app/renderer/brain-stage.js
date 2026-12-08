@@ -516,6 +516,8 @@
 
     // Conversation and message box
     const convo = h(doc, 'section', 'mk-convo', null, { id: 'makoConvo', 'aria-label': 'Conversation' });
+    // S81: the drawn conversation from the Composer's event log (brain-conversation.js renderEntries).
+    const convoLogHost = h(doc, 'div', 'mk-convo-history', null, { id: 'makoConvoLog' });
     const cards = h(doc, 'div', 'mk-convo-cards', null, { id: 'makoConvoCards' });
     const convoNote = h(doc, 'p', 'mk-meta', 'Mako\'s own replies, plan cards and the morning brief come with the conductor (S51). Questions and permission requests from your panes show here now.');
     const box = h(doc, 'form', 'mk-message-box', null, { id: 'makoMessageBox', 'aria-label': 'Message box' });
@@ -531,6 +533,7 @@
     box.appendChild(send);
     box.appendChild(sendNote);
     box.addEventListener('submit', (e) => { e.preventDefault(); });
+    convo.appendChild(convoLogHost);
     convo.appendChild(cards);
     convo.appendChild(convoNote);
     convo.appendChild(box);
@@ -812,7 +815,7 @@
         sharkNote.className = i.error ? 'mk-meta mk-shark-note mk-shark-error' : 'mk-meta mk-shark-note';
       },
       state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice }),
-      root, sharkHost,
+      root, sharkHost, convoLogHost,
     };
   }
 

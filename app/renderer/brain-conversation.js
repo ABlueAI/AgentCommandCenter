@@ -145,13 +145,14 @@
 
   /**
    * The drawn conversation (V2) from the event log, oldest first, the newest MAX_ENTRIES only.
-   * Records that can't be drawn are counted in one "unreadable" entry at the end, so a log with
-   * problems never looks like a quiet one.
+   * Records that can't be drawn, and lines the reader couldn't parse (linesUnreadable), are
+   * counted in one "unreadable" entry at the end, so a log with problems never looks like a quiet one.
    */
-  function conversation(records) {
+  function conversation(records, linesUnreadable) {
     const { events, unreadable } = readEvents(records);
     const entries = [];
-    let skipped = unreadable;
+    // linesUnreadable: log lines the reader (log-ipc.js, parseLogText) couldn't turn into records.
+    let skipped = unreadable + (Number.isInteger(linesUnreadable) && linesUnreadable > 0 ? linesUnreadable : 0);
     for (const e of events) {
       const entry = entryFor(e);
       if (entry) entries.push(entry); else skipped++;

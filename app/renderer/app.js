@@ -1828,6 +1828,51 @@ function brainRefresh() {
   try { brainStage.update(brainInputs()); }
   catch { appendLog('[brain] REFUSED: the stage could not update (update-failed)\n'); }
 }
+// S81: the drawn conversation (docs/COMPOSER-V1.md V2) from the Composer's event log, read through
+// `cc.composerLogRead` (read-only, main's app/composer/log-ipc.js) and drawn by
+// brain-conversation.js as text only. One read in flight at a time; the column is redrawn only
+// when what it shows changed. A refusal is shown in the column with its reason, never a blank.
+let brainConvoBusy = false;
+let brainConvoKey = '';
+function brainConvoShow(key, node) {
+  if (!brainStage || !brainStage.convoLogHost || key === brainConvoKey) return;
+  brainConvoKey = key;
+  brainStage.convoLogHost.replaceChildren(node);
+  brainStage.convoLogHost.scrollTop = brainStage.convoLogHost.scrollHeight;
+}
+function brainConvoRefused(reason) {
+  const p = document.createElement('p');
+  p.className = 'mk-meta mk-convo-line mk-shark-error';
+  p.setAttribute('data-entry', 'refused');
+  p.textContent = `The conversation can't be read (${reason}). Your panes and the raw terminal still work.`;
+  brainConvoShow(`refused:${reason}`, p);
+}
+function brainConvoRefresh() {
+  if (!brainStage || !brainStage.convoLogHost || brainConvoBusy) return;
+  const conv = window.ccBrainConversation;
+  if (!conv || typeof cc.composerLogRead !== 'function') { brainConvoRefused('conversation-module-missing'); return; }
+  brainConvoBusy = true;
+  Promise.resolve()
+    .then(() => cc.composerLogRead())
+    .then((res) => {
+      if (!res || res.ok !== true) {
+        const reason = res && typeof res.reason === 'string' && /^[a-z0-9-]{1,60}$/.test(res.reason) ? res.reason : 'read-failed';
+        brainConvoRefused(reason);
+        return;
+      }
+      const records = Array.isArray(res.records) ? res.records : [];
+      const unreadable = Number.isInteger(res.unreadable) ? res.unreadable : 0;
+      const last = records.length ? records[records.length - 1] : null;
+      const key = `ok:${records.length}:${last && Number.isInteger(last.seq) ? last.seq : 0}:${unreadable}:${res.truncated === true}`;
+      if (key === brainConvoKey) return;
+      const entries = conv.conversation(records, unreadable);
+      if (res.truncated === true) entries.unshift({ type: 'line', seq: 0, at: null, text: 'Older entries are in the vault note and the raw terminal.' });
+      if (!entries.length) entries.push({ type: 'line', seq: 0, at: null, text: 'No conversation with Mako yet.' });
+      brainConvoShow(key, conv.renderEntries(document, entries));
+    })
+    .catch(() => { brainConvoRefused('read-failed'); appendLog('[brain] REFUSED: the conversation could not be read (read-failed)\n'); })
+    .finally(() => { brainConvoBusy = false; });
+}
 function brainTabShowing() {
   return !!(shell && shell.getState().layout === 'tabs' && shell.getState().view === 'tab' && shell.getState().tab === 'brain');
 }
@@ -1947,9 +1992,10 @@ function startBrainStage() {
     if (brainStage && brainTabShowing() && window.ccBrainStage.isFindChord(e)) { e.preventDefault(); e.stopPropagation(); brainStage.focusFind(); }
   }, true);
   // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
-  setInterval(() => { if (!document.hidden && brainTabShowing()) brainRefresh(); }, 5000);
-  window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) brainRefresh(); });
+  setInterval(() => { if (!document.hidden && brainTabShowing()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
+  window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); } });
   brainRefresh();
+  brainConvoRefresh();
 }
 
 // S19: give the shell's Pause all button its effect. A pause restored from the last run sends no

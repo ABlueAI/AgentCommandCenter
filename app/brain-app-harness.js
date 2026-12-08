@@ -104,6 +104,11 @@ async function scenarioStage() {
   const out = {};
   out.mounted = await run(`!!document.getElementById('makoStage') && !!document.getElementById('makoConvo') && !!document.getElementById('makoBrainRight')`);
   out.emptyText = await run(`document.getElementById('makoStageField').textContent`);
+  // S81: the drawn conversation from the event log (composer-log-read), as text only.
+  await run(`window.__t.waitFor(() => document.querySelectorAll('#makoConvoLog [data-entry]').length >= 4)`);
+  out.convo = await run(`[...document.querySelectorAll('#makoConvoLog [data-entry]')].map((n) => ({ entry: n.getAttribute('data-entry'), from: n.getAttribute('data-from'), text: n.textContent }))`);
+  out.convoImgs = await run(`document.querySelectorAll('#makoConvoLog img').length`);
+  out.convoXss = await run(`window.__convoXss === 1`);
   await run(`window.__t.waitFor(() => !/Loading/.test(document.getElementById('makoSharkNote').textContent))`);
   out.sharkNote = await run(`document.getElementById('makoSharkNote').textContent`);
   // The shark: it draws on the brain tab (or refuses visibly, with its reason), and stops on another tab.
@@ -293,6 +298,18 @@ app.whenReady().then(async () => {
   ipcMain.handle('clipboard-read', () => ({ ok: true, text: '' }));
   ipcMain.handle('clipboard-write', () => ({ ok: true }));
   ipcMain.handle('open-external', () => ({ ok: true }));
+  // S81: the Composer's event log as main's composer-log-read answers it (app/composer/log-ipc.js).
+  // The Composer's reply carries markup, which must be drawn as text; one line could not be read.
+  ipcMain.handle('composer-log-read', () => ({
+    ok: true,
+    unreadable: 1,
+    truncated: false,
+    records: [
+      { v: 1, seq: 1, at: '2026-12-08T12:00:00Z', kind: 'message', from: 'blue', text: 'Fix the login page' },
+      { v: 1, seq: 2, at: '2026-12-08T12:00:05Z', kind: 'message', from: 'composer', text: '<img src=x onerror="window.__convoXss=1">Two lanes' },
+      { v: 1, seq: 3, at: '2026-12-08T12:00:09Z', kind: 'receipt', pane_id: 'pane-a', receipt_state: 'none' },
+    ],
+  }));
 
   win = new BrowserWindow({
     show: false, width: 1440, height: 900,

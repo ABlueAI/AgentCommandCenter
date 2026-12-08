@@ -668,6 +668,18 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-numeral { font: 600 15px/20px var(--mk-mono); font-variant-numeric: tabular-nums; }
 .mk-convo { max-width: 760px; display: flex; flex-direction: column; gap: 12px; padding: 0 24px; }
 .mk-convo-cards { display: flex; flex-direction: column; gap: 12px; }
+/* S81: the drawn conversation (brain-conversation.js renderEntries). */
+.mk-convo-history { max-height: 420px; overflow-y: auto; }
+.mk-convo-log { display: flex; flex-direction: column; gap: 8px; }
+.mk-msg { max-width: 85%; border-radius: 12px; padding: 8px 12px; border: 1px solid var(--mk-line); }
+.mk-msg .mk-overline, .mk-msg-text { margin: 0; }
+.mk-msg-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.mk-msg-blue { align-self: flex-end; background: var(--mk-composer); border-color: var(--mk-composer-line); }
+.mk-msg-mako { align-self: flex-start; background: var(--mk-surface-raised); }
+.mk-card-small { padding: 8px 12px; gap: 4px; }
+.mk-card-small .mk-meta { margin: 0; overflow-wrap: anywhere; }
+.mk-card-alert { border-color: var(--mk-status-needs); }
+.mk-convo-line { margin: 0; }
 .mk-question { margin: 0; font: 600 18px/24px var(--mk-sans); }
 .mk-message-box { background: var(--mk-composer); border: 1px solid var(--mk-composer-line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .mk-message-input { background: transparent; border: none; resize: vertical; }

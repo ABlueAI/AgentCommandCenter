@@ -77,6 +77,20 @@ process.stdout.write('\nThe conversation from the event log (V2)\n');
   assert(!/\u001b/.test(ctl[0].text), 'control characters never reach the DOM text');
 }
 
+process.stdout.write('\nLines the reader could not parse are counted with the records\n');
+{
+  const one = [ev(1, 0, { kind: 'message', from: 'blue', text: 'hi' })];
+  const withLines = C.conversation(one, 2);
+  eq(withLines[withLines.length - 1].type, 'unreadable', 'unreadable lines add the unreadable entry');
+  eq(withLines[withLines.length - 1].count, 2, 'with their count');
+  const both = C.conversation([...one, ev(1, 1, { kind: 'message', from: 'composer', text: 'same seq' })], 3);
+  eq(both[both.length - 1].count, 4, 'lines and records that cannot be drawn add up');
+  for (const bad of [undefined, 0, -1, 1.5, '2', NaN]) {
+    const r = C.conversation(one, bad);
+    eq(r.map((e) => e.type), ['message'], `no unreadable entry for ${JSON.stringify(bad)}`);
+  }
+}
+
 process.stdout.write('\nNode marks: receipt unreadable, no receipt, long run (V4a, V4d)\n');
 {
   const log = [
