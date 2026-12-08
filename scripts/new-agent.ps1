@@ -16,11 +16,14 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
-# The same task-name rule the app applies (app/task-name.js): lowercase letters, digits, dash and
+# The same task-name rule the app applies (app/task-name.js, its characters, length and device names): lowercase letters, digits, dash and
 # underscore, not starting with a dash, at most 64 characters. The name becomes a folder name and the
 # branch agent/<task>, so anything else is refused before Git runs, also when the script is run by hand.
-if ($Task.Length -gt 64 -or $Task -cnotmatch '^[a-z0-9_][a-z0-9_-]*$') {
+if ($Task.Length -gt 64 -or $Task -cnotmatch '^[a-z0-9_][a-z0-9_-]*\z') {
     throw "Task name may contain only lowercase letters, digits, dash and underscore, must not start with a dash, and must be at most 64 characters: '$Task'"
+}
+if ($Task -cmatch '^(con|prn|aux|nul|com[0-9]|lpt[0-9])\z') {
+    throw "Task name '$Task' is a Windows reserved device name, so Git cannot create the branch agent/$Task. Choose another name."
 }
 # The base is passed to Git as a revision, so a value Git could read as an option, or one with
 # spaces or control characters, is refused.
@@ -48,12 +51,18 @@ if (Test-Path -LiteralPath $worktreePath) {
     if ($LASTEXITCODE -ne 0) { throw "Could not list this repository's worktrees, so $worktreePath was not reused." }
     $normalize = { param($p) [System.IO.Path]::GetFullPath(([string]$p).Trim()).TrimEnd('\', '/') }
     $wanted = & $normalize $worktreePath
+    # Git marks an entry "prunable" when its folder no longer holds the worktree (for example the
+    # folder was deleted and a plain one made in its place), so such an entry doesn't count.
     $registered = $false
-    $current = $null
-    foreach ($line in $listing) {
-        if ($line -like 'worktree *') { $current = & $normalize $line.Substring(9) }
-        elseif ($line -ceq "branch refs/heads/$branch" -and $current -and $current -eq $wanted) { $registered = $true }
-        elseif ($line -eq '') { $current = $null }
+    $current = $null; $onBranch = $false; $prunable = $false
+    foreach ($line in @($listing + '')) {
+        if ($line -like 'worktree *') { $current = & $normalize $line.Substring(9); $onBranch = $false; $prunable = $false }
+        elseif ($line -ceq "branch refs/heads/$branch") { $onBranch = $true }
+        elseif ($line -like 'prunable*') { $prunable = $true }
+        elseif ($line -eq '') {
+            if ($current -and $current -eq $wanted -and $onBranch -and -not $prunable) { $registered = $true }
+            $current = $null; $onBranch = $false; $prunable = $false
+        }
     }
     if (-not $registered) {
         throw "Not reused: $worktreePath is not a worktree of this repository on branch $branch. Move or remove that folder, then try again."

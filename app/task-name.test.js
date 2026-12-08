@@ -134,8 +134,12 @@ async function testRendererLaunch() {
   const scriptsDir = path.join(__dirname, '..', 'scripts');
   for (const name of ['new-agent.ps1', 'remove-agent.ps1']) {
     const text = fs.readFileSync(path.join(scriptsDir, name), 'utf8');
-    assert(text.includes(`$Task.Length -gt ${MAX_TASK_LEN} -or $Task -cnotmatch '${TASK_RE.source}'`),
-      `${name} checks the task with TASK_RE and MAX_TASK_LEN (case-sensitive) before Git runs`);
+    // .NET's `$` also matches before a final newline, so the scripts end the pattern with `\z`.
+    const psPattern = TASK_RE.source.replace(/\$$/, '\\z');
+    assert(TASK_RE.source.endsWith('$') && text.includes(`$Task.Length -gt ${MAX_TASK_LEN} -or $Task -cnotmatch '${psPattern}'`),
+      `${name} checks the task with TASK_RE (anchored with \\z) and MAX_TASK_LEN, case-sensitive, before Git runs`);
+    assert(text.includes("$Task -cmatch '^(con|prn|aux|nul|com[0-9]|lpt[0-9])\\z'"),
+      `${name} refuses the Windows device names validateTask refuses`);
   }
   for (const name of ['new-agent.sh', 'remove-agent.sh']) {
     const text = fs.readFileSync(path.join(scriptsDir, name), 'utf8');
@@ -143,8 +147,9 @@ async function testRendererLaunch() {
     const expected = 'abcdefghijklmnopqrstuvwxyz0123456789_';
     assert(chars && chars[1] === expected && TASK_RE.source === '^[a-z0-9_][a-z0-9_-]*$'
       && text.includes('"${#task}" -gt ' + MAX_TASK_LEN)
-      && text.includes('[[ "$task" =~ ^[${task_chars}][${task_chars}-]*$ ]]'),
-    `${name} checks the task with the same characters and length as TASK_RE and MAX_TASK_LEN`);
+      && text.includes('[[ "$task" =~ ^[${task_chars}][${task_chars}-]*$ ]]')
+      && text.includes('con|prn|aux|nul|com[0-9]|lpt[0-9])'),
+    `${name} checks the task with the same characters, length and device names as validateTask`);
   }
 }
 

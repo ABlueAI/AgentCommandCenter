@@ -64,15 +64,21 @@ Describe 'new-agent worktree creation' {
             $top = (git -C $repo rev-parse --show-toplevel | Out-String).Trim()
             $plain = Join-Path (Split-Path $top -Parent) ((Split-Path $top -Leaf) + '-planted')
             [void](New-Item -ItemType Directory -Path $plain -ErrorAction Stop)
-            $refused = & $powerShell -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Task planted 2>&1
-            $refusedExit = $LASTEXITCODE
+            # Raw stderr through Start-Process, as remove-agent's real-Git tests do: PowerShell's own
+            # 2> would format and wrap a long error line.
+            $errFile = Join-Path $TestDrive 'planted.err'
+            $p = Start-Process -FilePath $powerShell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$scriptPath`" -Task planted" `
+                -WorkingDirectory $repo -NoNewWindow -Wait -PassThru -RedirectStandardError $errFile `
+                -RedirectStandardOutput (Join-Path $TestDrive 'planted.out')
+            $refusedExit = $p.ExitCode
+            $refused = ([string](Get-Content -Raw -LiteralPath $errFile)) -replace '\s+', ' '
         } finally { Pop-Location }
 
         $firstExit | Should Be 0
         $againExit | Should Be 0
         ($again | Out-String) | Should Match 'reusing'
         $refusedExit | Should Not Be 0
-        ($refused | Out-String) | Should Match 'is not a worktree of this repository on branch agent/planted'
+        $refused | Should Match 'is not a worktree of this repository on branch agent/planted'
         (git -C $repo branch --list agent/planted | Out-String).Trim() | Should Be ''
     }
 }

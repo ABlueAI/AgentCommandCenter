@@ -29,7 +29,7 @@ Describe 'PowerShell agent worktree commands' {
             $global:LASTEXITCODE = 0
             switch -Wildcard -CaseSensitive ($command) {
                 'rev-parse|--show-toplevel' { return $fixture.Root }
-                'branch|--list|agent/sample-task' { $global:LASTEXITCODE = $fixture.BranchExit; return $fixture.Branch }
+                'branch|--list|agent/*' { $global:LASTEXITCODE = $fixture.BranchExit; return $fixture.Branch }
                 'worktree|list' { return 'fixture worktree listing' }
                 '-C|*|worktree|list|--porcelain' { $global:LASTEXITCODE = $fixture.ListExit; return $fixture.Listing }
                 'worktree|add|*' { $global:LASTEXITCODE = $fixture.WorktreeExit }
@@ -89,13 +89,19 @@ Describe 'PowerShell agent worktree commands' {
     }
 
     It 'refuses to reuse a folder that is <Scenario>' -TestCases @(
-        @{ Scenario = 'not a worktree of the repository'; OtherBranch = $false }
-        @{ Scenario = 'a worktree on another branch'; OtherBranch = $true }
+        @{ Scenario = 'not a worktree of the repository'; Extra = @() }
+        @{ Scenario = 'a worktree on another branch'; Extra = @('worktree {worktree}', 'HEAD 2222222', 'branch refs/heads/agent/other-task', '') }
+        @{ Scenario = 'a plain folder while the agent branch is checked out elsewhere'
+           Extra = @('worktree {elsewhere}', 'HEAD 3333333', 'branch refs/heads/agent/sample-task', '') }
+        @{ Scenario = 'listed by Git as prunable'
+           Extra = @('worktree {worktree}', 'HEAD 4444444', 'branch refs/heads/agent/sample-task', 'prunable gitdir file points to non-existent location', '') }
     ) {
-        param($Scenario, $OtherBranch)
+        param($Scenario, $Extra)
         [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
         $fixture.Listing = @("worktree $($fixture.Root)", 'HEAD 1111111', 'branch refs/heads/main', '')
-        if ($OtherBranch) { $fixture.Listing += @("worktree $worktree", 'HEAD 2222222', 'branch refs/heads/agent/other-task', '') }
+        $fixture.Listing += @($Extra | ForEach-Object {
+            $_.Replace('{worktree}', $worktree).Replace('{elsewhere}', (Join-Path $TestDrive 'elsewhere'))
+        })
         { & $newAgent -Task 'sample-task' 6>$null } | Should Throw 'is not a worktree of this repository on branch agent/sample-task'
         ($fixture.Calls -join ', ') | Should Not Match 'worktree\|add'
     }
@@ -119,6 +125,8 @@ Describe 'PowerShell agent worktree commands' {
         @{ Script = 'new-agent'; Name = '-flag' }
         @{ Script = 'new-agent'; Name = 'two words' }
         @{ Script = 'new-agent'; Name = ('a' * 65) }
+        @{ Script = 'new-agent'; Name = "sample-task`n" }
+        @{ Script = 'remove-agent'; Name = "sample-task`n" }
         @{ Script = 'remove-agent'; Name = '..' }
         @{ Script = 'remove-agent'; Name = 'nested/task' }
         @{ Script = 'remove-agent'; Name = 'Sample-Task' }
@@ -126,6 +134,17 @@ Describe 'PowerShell agent worktree commands' {
         param($Script, $Name)
         $target = if ($Script -eq 'new-agent') { $newAgent } else { $removeAgent }
         { & $target -Task $Name 6>$null } | Should Throw 'Task name may contain only'
+        $fixture.Calls.Count | Should Be 0
+    }
+
+    It '<Script> refuses the Windows device name <Name> before running Git' -TestCases @(
+        @{ Script = 'new-agent'; Name = 'con' }
+        @{ Script = 'new-agent'; Name = 'lpt1' }
+        @{ Script = 'remove-agent'; Name = 'nul' }
+    ) {
+        param($Script, $Name)
+        $target = if ($Script -eq 'new-agent') { $newAgent } else { $removeAgent }
+        { & $target -Task $Name 6>$null } | Should Throw 'Windows reserved device name'
         $fixture.Calls.Count | Should Be 0
     }
 
@@ -140,6 +159,7 @@ Describe 'PowerShell agent worktree commands' {
         @{ Base = '-b' }
         @{ Base = 'main extra' }
         @{ Base = '' }
+        @{ Base = "main`t" }
     ) {
         param($Base)
         { & $newAgent -Task 'sample-task' -Base $Base 6>$null } | Should Throw 'Base must be'
