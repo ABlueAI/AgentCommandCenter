@@ -90,11 +90,12 @@ source "$@"
     }
 
     It 'remove-agent.sh still accepts --force' {
-        [void](New-Item -ItemType Directory -Path "${repo}-remove-task" -ErrorAction Stop)
+        # TestDrive is shared by every It in this Describe, so this case uses its own task folder.
+        [void](New-Item -ItemType Directory -Path "${repo}-force-task" -ErrorAction Stop)
         $target = Join-Path $here 'remove-agent.sh'
-        $output = & $bash --noprofile --norc $launcher.Replace('\', '/') $log.Replace('\', '/') $repo 0 $target.Replace('\', '/') 'remove-task' '--force'
+        $output = & $bash --noprofile --norc $launcher.Replace('\', '/') $log.Replace('\', '/') $repo 0 $target.Replace('\', '/') 'force-task' '--force'
         $LASTEXITCODE | Should Be 0
-        ((Get-Content -LiteralPath $log -ErrorAction Stop) -join ', ') | Should Be "rev-parse --show-toplevel, worktree remove --force ${repo}-remove-task"
+        ((Get-Content -LiteralPath $log -ErrorAction Stop) -join ', ') | Should Be "rev-parse --show-toplevel, worktree remove --force ${repo}-force-task"
     }
 
     It 'requests removal without force and preserves the branch' {
