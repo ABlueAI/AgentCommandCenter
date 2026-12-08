@@ -3,8 +3,9 @@
 Mako's terminal toolbar has an **Authority** selector. It sets the level every Claude pane you start
 next launches at; panes already running keep theirs. The levels are the ones in AGENTS.md
 "Authority levels", mapped to Claude Code's own `--permission-mode` flag. Mako sends that flag, but
-while the env scrub is on Claude Code starts every pane in `default` mode instead (next section), so
-today a level holds through its tool lists, and High starts like Medium:
+while the env scrub is on Claude Code starts every pane in `default` ("manual") mode instead (next
+section). A level holds through its tool lists, and since issue #510 Mako switches High and Medium
+panes to their mode right after launch with Shift+Tab ("Switching after launch" below):
 
 | Level | Claude Code mode | What it means |
 |---|---|---|
@@ -35,15 +36,54 @@ reported it on Blue's PC (checklist step 40), and issue #503 checked it again on
   commands, hooks and MCP servers a session starts
   ([env-vars](https://code.claude.com/docs/en/env-vars)); they don't mention the mode.
 
-So the levels hold through these lists, not through the mode. A High pane starts like Medium, and
-Mako says so: its header tooltip, and one Logs-tab line at each High launch, tell you to press
-Shift+Tab three times for auto mode. Turning the scrub off for High panes would start them in auto,
-but would break the AGENTS.md security rule; that is Blue's decision (issue #503's PR). Mako passes
+So the levels hold through these lists, and Mako switches the mode after launch (next section).
+Turning the scrub off for High panes would start them in auto, but would break the AGENTS.md
+security rule, so the scrub stays on (issue #503's PR, #504). Mako passes
 the rules below through
 `--allowedTools` and `--disallowedTools`. Claude Code applies both lists under the scrub
 (**verified** 2026-12-08, Claude Code 2.1.339, in print mode with the scrub on, asking the agent to
 write a file: with Minimum's lists the Write tool wasn't there at all and no file was made; with
 High's lists the file was written without a prompt). The sets live in `app/authority-level.js` (`ALLOWED_TOOLS`, `DISALLOWED_TOOLS`).
+
+## Switching after launch (issue #510)
+
+Claude Code doesn't honour `--permission-mode` while the scrub is on, but Shift+Tab inside the pane
+still changes the mode, and the scrub stays on. So once a pane's Claude Code is up, Mako presses
+Shift+Tab (`ESC [ Z`) itself, the way Blue did by hand, until the status line shows the level's mode:
+
+- **High**: auto. **Medium**: accept edits. **Minimum**: no switch; it stays in manual mode with
+  its edit tools denied. **Maximum**: still a cloud session. Fenced roles, shells, Codex and Gemini
+  panes never get the key: main decides who does (`postLaunchModeSwitch` in `app/authority-level.js`,
+  from the same re-checked mode the command carries), and the renderer checks again.
+- Mako reads the pane's **rendered screen** (xterm's buffer), not its byte stream: Claude Code's
+  renderer rewrites only the cells that change, so the words of the status line don't always arrive
+  together. Only a row below the input box's bottom rule that starts with a mode indicator counts.
+- One press at a time, and the screen is read again right before each. No key while the status line
+  is missing or a dialog is on screen (the folder-trust question, a permission prompt), so Shift+Tab
+  is never a keystroke inside a dialog. At most 6 presses; at most 60 s waiting for the status line
+  and 4 s for each press to show. It stops as soon as the mode shows.
+- The result shows on the pane header (a tag after the level: "auto…" while switching, then "auto",
+  or "not auto" in red with the reason in its tooltip) and as one line in the Logs tab. A failure is
+  never silent, and Mako doesn't retry after it: press Shift+Tab in the pane yourself.
+- The keys go through `pty-write`, main's one input chokepoint, like Blue's own typing
+  (`app/renderer/auto-mode-switch.js`, wired in `app/renderer/app.js`).
+
+What it reads (**verified** 2026-12-08, Claude Code 2.1.339 on Linux, `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`,
+`claude --permission-mode auto` through a pseudo-terminal and a terminal emulator; the screens are in
+`app/test-fixtures/claude-code-2.1.339-mode-screens.json`): the pane starts with "⏸ manual mode on ·
+? for shortcuts"; Shift+Tab steps through "⏵⏵ accept edits on", "⏸ plan mode on" and "⏵⏵ auto mode
+on", then back to manual. `--permission-mode acceptEdits` and `plan` start in manual mode too. With
+the scrub at 0 the same command starts in auto mode. A permission prompt replaces the status line
+("Do you want to proceed?"), so an opening prompt whose first tool call asks for permission (the
+Reviewer's) can hold the switch until Blue answers it; the switch then reports "not auto" if it
+didn't get through within 60 s.
+
+For the Composer's dispatched workers (S77's dispatch server, S80's wiring): a worker started through
+the normal pane start (`openInAppTerminal` in `app/renderer/app.js`, which calls `pty-start`) gets the
+switch with no extra code. Its first brief should wait for the switch's result (`paneData.modeSwitch`
+is the running switch; its `done` promise resolves with the result), so the brief's first tool call
+doesn't hit a permission prompt before auto is on. A worker started some other way must use
+`createModeSwitch` itself.
 
 | Level | Explicit allows | Explicit denies |
 |---|---|---|
@@ -107,5 +147,8 @@ several values and would otherwise swallow the opening prompt. Mako also passes 
   Shift+Tab still cycles modes; Mako doesn't block that.
 - `auto` is available on Blue's plan: a pane reaches it with Shift+Tab, and starts in it with the
   scrub off (**verified** 2026-12-08, Claude Code 2.1.339, issue #503).
+- The switch after launch depends on Claude Code's status-line words and its Shift+Tab cycle (2.1.339).
+  If a later version changes them, the switch reports "not auto" on the pane header and in the Logs
+  tab; it never guesses.
 - At every local level the pane starts in `default` mode while the scrub is on (see "The env scrub"
   above), so Minimum isn't in plan mode either: what holds there is the denied edit tools.

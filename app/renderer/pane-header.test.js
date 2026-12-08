@@ -51,29 +51,51 @@ eq(H.mountTags(null, head, []), 0, 'nothing to mount into: nothing');
 const bare = new Node('div', 'term-head');
 eq(H.mountTags(doc, bare, H.describeTags({ branch: 'b' })), 1, 'a header with no name still gets the tag');
 
-// #503: Claude Code forces default mode while the env scrub is on, so no tooltip may claim a mode,
-// and a High launch says so once in the Logs tab.
-process.stdout.write('\nthe scrub-forced default mode (#503)\n');
+// #503: Claude Code forces its default ("manual") mode while the env scrub is on, so no tooltip
+// may claim a mode the pane isn't in. #510: Mako switches High and Medium itself after launch, and a
+// mode tag next to the level shows the result.
+process.stdout.write('\nthe scrub-forced manual mode (#503, #510)\n');
 const titleOf = (authority) => H.describeTags({ cli: 'claude', authority })[0].title;
 for (const level of ['minimum', 'medium', 'high']) {
-  assert(!/^Started at \w+: (auto|plan) mode/.test(titleOf(level)), `${level}: the tooltip doesn't say the pane is in auto or plan mode`);
+  assert(!/^Started at \w+: (auto|plan) mode/.test(titleOf(level)), `${level}: the tooltip doesn't say the pane starts in auto or plan mode`);
 }
-assert(/Shift\+Tab three times for auto mode$/.test(titleOf('high')), 'the High tooltip says how to reach auto mode');
-assert(/edit tools are denied/.test(titleOf('minimum')), 'the Minimum tooltip names what holds: the edit tools are denied');
-eq(H.launchNotice({ cli: 'claude', authority: 'high' }), H.HIGH_LAUNCH_NOTICE, 'a Claude pane at High gets the notice');
-assert(/^\[authority\] High: .*default mode.*Shift\+Tab three times.*#503\)\.\n$/.test(H.HIGH_LAUNCH_NOTICE), 'the notice is one Logs line naming default mode, the keystrokes and the issue');
-eq(H.launchNotice({ cli: 'claude', authority: 'high', readOnly: true }), H.HIGH_LAUNCH_NOTICE,
-  'a read-only, unfenced role at High (reviewer, codebase-scout) gets it too: main sends it auto as well');
-eq(H.launchNotice({ cli: 'claude', authority: 'high', fenced: true }), null, 'a fenced role at High gets none: main sends it no mode');
+assert(/manual mode while Mako's env scrub is on, then Mako switches it to auto with Shift\+Tab; the tag next to this one shows the result$/.test(titleOf('high')), 'the High tooltip says Mako switches it to auto and where the result shows');
+assert(/switches it to accept edits with Shift\+Tab/.test(titleOf('medium')), 'the Medium tooltip says Mako switches it to accept edits');
+assert(/edit tools are denied/.test(titleOf('minimum')) && !/Shift\+Tab/.test(titleOf('minimum')), 'the Minimum tooltip names what holds and promises no switch');
 eq(texts(H.describeTags({ cli: 'claude', authority: 'high', fenced: true, branch: 'b' })), ['b', 'fenced'], 'a fenced role shows "fenced", not a level');
 assert(/no permission mode at any level/.test(H.describeTags({ cli: 'claude', authority: 'high', fenced: true })[0].title), 'its tooltip says why');
-for (const authority of ['minimum', 'medium', 'maximum', undefined]) {
-  eq(H.launchNotice({ cli: 'claude', authority }), null, `${authority}: no notice`);
+assert(H.launchNotice === undefined && H.HIGH_LAUNCH_NOTICE === undefined, "#503's \"press Shift+Tab three times\" Logs notice is gone (the switch's own result line replaces it)");
+
+process.stdout.write('\nthe mode tag (#510)\n');
+const sw = H.describeModeTag('switching', 'auto');
+eq([sw.cls, sw.text], ['mode-tag mode-switching', 'auto…'], 'while switching: "auto…"');
+assert(/#510/.test(sw.title), 'its tooltip names the issue');
+const ok = H.describeModeTag('ok', 'auto');
+eq([ok.cls, ok.text], ['mode-tag mode-ok', 'auto'], 'done: "auto"');
+assert(/env scrub is still on/.test(ok.title), 'its tooltip says the scrub is still on');
+const bad = H.describeModeTag('refused', 'auto', 'Shift+Tab did not change the mode');
+eq([bad.cls, bad.text], ['mode-tag mode-refused', 'not auto'], 'refused: "not auto", visibly');
+assert(/could not switch this pane to auto mode: Shift\+Tab did not change the mode\. Press Shift\+Tab in the pane yourself; the Logs tab has the details/.test(bad.title), 'its tooltip gives the reason and what to do');
+eq(H.describeModeTag('refused', 'auto', 'a\u001b[31mb').title.includes('\u001b'), false, 'control characters never reach the tooltip');
+eq(H.describeModeTag('ok', 'acceptEdits').text, 'accept edits', 'Medium: "accept edits"');
+for (const target of ['plan', 'default', 'bypassPermissions', 'toString', undefined]) {
+  eq(H.describeModeTag('ok', target), null, `no tag for ${JSON.stringify(target)}`);
 }
-for (const cli of ['codex', 'gemini', null]) {
-  eq(H.launchNotice({ cli, authority: 'high' }), null, `${cli}: no notice for a pane with no Claude permission mode`);
+{
+  const h2 = new Node('div', 'term-head');
+  h2.appendChild(new Node('span', 'name'));
+  H.mountTags(doc, h2, H.describeTags({ cli: 'claude', authority: 'high', branch: 'b' }));
+  h2.appendChild(new Node('button', 'copy-out'));
+  const span = H.setModeTag(doc, h2, H.describeModeTag('switching', 'auto'));
+  eq(h2.children.map((c) => c.className), ['name', 'pane-tag branch-tag', 'pane-tag auth-tag auth-high', 'pane-tag mode-tag mode-switching', 'copy-out'], 'the mode tag goes right after the level');
+  const again = H.setModeTag(doc, h2, H.describeModeTag('refused', 'auto', 'x'));
+  assert(again === span && h2.children.filter((c) => /mode-tag/.test(c.className)).length === 1, 'the result updates the same tag; never a second one');
+  eq([span.className, span.textContent], ['pane-tag mode-tag mode-refused', 'not auto'], 'it now shows the refusal');
+  eq(H.setModeTag(doc, h2, null), null, 'no tag: nothing changes');
+  const h3 = new Node('div', 'term-head');
+  H.setModeTag(doc, h3, H.describeModeTag('ok', 'auto'));
+  eq(h3.children.length, 1, 'a header with no level tag still gets it');
 }
-eq(H.launchNotice(null), null, 'no options: no notice');
 
 process.stdout.write(`\npane-header: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

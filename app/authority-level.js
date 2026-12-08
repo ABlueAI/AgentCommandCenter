@@ -120,7 +120,21 @@ function authorityArgs(launch) {
   return out + modeArg;
 }
 
+// #510: the mode the renderer switches a pane to after launch, or null for none. With the env scrub
+// on, Claude Code ignores `--permission-mode` and starts every pane in its default ("manual") mode
+// (verified on 2.1.339, docs/AUTHORITY-LEVELS.md), so the renderer presses Shift+Tab until the
+// status line shows this mode (renderer/auto-mode-switch.js). Main decides who gets it, from the same
+// re-checked mode the command carries: an unfenced Claude pane at High (auto) or Medium (accept
+// edits). Minimum keeps its denied edit tools and no switch (issue #510); fenced roles, shells and
+// other CLIs never get one, because they get no permission mode at all.
+const SWITCHED_MODES = Object.freeze(new Set([PERMISSION_MODE[LEVEL.HIGH], PERMISSION_MODE[LEVEL.MEDIUM]]));
+function postLaunchModeSwitch(launch) {
+  if (!launch || launch.fenced === true || launch.authorityApplied !== true) return null;
+  if (!permissionModeArg(launch)) return null;
+  return SWITCHED_MODES.has(launch.permissionMode) ? launch.permissionMode : null;
+}
+
 module.exports = {
   LEVEL, LEVELS, PERMISSION_MODE, ALLOWED_TOOLS, DISALLOWED_TOOLS, CLOUD_SESSION_URL, REASON,
-  applyAuthority, permissionModeArg, authorityArgs,
+  applyAuthority, permissionModeArg, authorityArgs, postLaunchModeSwitch,
 };

@@ -53,7 +53,7 @@ const { defaultUsageFilePath } = require('./usage/usage-file');
 // See docs/BUILDER-HANDOFF-fence-completion.md.
 const { classifyPtyLaunch, KIND: LAUNCH_KIND } = require('./pty-launch-classify');
 // S10: the authority level Blue picks maps to a main-owned Claude permission mode (authority-level.js).
-const { applyAuthority, authorityArgs } = require('./authority-level');
+const { applyAuthority, authorityArgs, postLaunchModeSwitch } = require('./authority-level');
 const { channelFor } = require('./main-log-level');
 const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
 const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
@@ -2712,7 +2712,12 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     if (admissionIpc) admissionIpc.forgetPane(id);
     if (win && !win.isDestroyed()) win.webContents.send('pty-exit', { id });
   });
-  return { ok: true, id };
+  // #510: main names the mode the renderer switches this pane to after launch (Shift+Tab, read off
+  // the pane's screen), from its own re-checked launch: 'auto' at High, 'acceptEdits' at Medium, null
+  // for everything else. The env scrub stays on; this never changes the pane's environment.
+  const modeSwitch = postLaunchModeSwitch(launch);
+  if (modeSwitch) tlog(`pty-start: post-launch mode switch to ${modeSwitch}`);
+  return { ok: true, id, modeSwitch };
 });
 // TURN ADMISSION BUDGET — THE DIRECT-INPUT CHOKEPOINT.
 //

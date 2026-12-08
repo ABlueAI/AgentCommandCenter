@@ -10,18 +10,18 @@
 
   const AUTHORITY_TEXT = Object.freeze({ minimum: 'Minimum', medium: 'Medium', high: 'High' });
   // #503: every Claude pane runs with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 (AGENTS.md "Security
-  // rules"), and Claude Code then ignores --permission-mode and starts in default mode ("Permission
-  // mode forced to default", seen on Claude Code 2.1.339). The level's tool lists still apply
-  // (app/authority-level.js; verified on the same version), so a level holds through them, and High
-  // starts like Medium until Blue presses Shift+Tab (accept edits, plan, then auto). The tooltips say
-  // so rather than name a mode the pane isn't in. docs/AUTHORITY-LEVELS.md has the evidence.
+  // rules"), and Claude Code then ignores --permission-mode and starts in its default ("manual")
+  // mode, seen on Claude Code 2.1.339. #510: Mako then switches High and Medium panes itself, with
+  // Shift+Tab after launch (auto-mode-switch.js), and the mode tag next to the level shows the
+  // result. The tooltips say so rather than name a mode the pane may not be in.
+  // docs/AUTHORITY-LEVELS.md has the evidence.
   const AUTHORITY_TITLE = Object.freeze({
     minimum: 'Started at Minimum: no edits (the edit tools are denied); commands ask',
-    medium: 'Started at Medium: edits in this folder accepted, commands ask',
-    high: 'Started at High: Claude Code starts it like Medium while Mako\'s env scrub is on; press Shift+Tab three times for auto mode',
+    medium: 'Started at Medium: Claude Code starts it in manual mode while Mako\'s env scrub is on, then Mako switches it to accept edits with Shift+Tab; the tag next to this one shows the result',
+    high: 'Started at High: Claude Code starts it in manual mode while Mako\'s env scrub is on, then Mako switches it to auto with Shift+Tab; the tag next to this one shows the result',
   });
-  // The one Logs-tab line a High launch adds, so the difference shows where Blue looks.
-  const HIGH_LAUNCH_NOTICE = '[authority] High: Claude Code starts this pane in default mode (edits accepted, commands ask), because Mako runs every Claude pane with its env scrub on. Press Shift+Tab three times in the pane for auto mode (issue #503).\n';
+  // #510: the mode tag. One per pane, updated in place: switching, then the result.
+  const MODE_TAG_TEXT = Object.freeze({ auto: 'auto', acceptEdits: 'accept edits' });
   const MAX_BRANCH = 48;
 
   function clean(text, max) {
@@ -71,17 +71,35 @@
   }
 
   /**
-   * The Logs-tab line for a launch, or null. opts as describeTags. Only an unfenced Claude pane
-   * started at High gets one, read-only roles included (main sends them auto too): High is the level
-   * whose mode the scrub takes away without its tool lists making up for it. A fenced role gets
-   * none, because main sends it no mode or tool lists at all.
+   * #510: what the mode tag shows. state: 'switching' | 'ok' | 'refused'; target: 'auto' |
+   * 'acceptEdits'; detail: the reason text for a refusal (a bounded constant's text, never screen
+   * text). Returns { cls, text, title }, or null for an unknown target.
    */
-  function launchNotice(opts) {
-    const o = opts || {};
-    return o.cli === 'claude' && !o.fenced && o.authority === 'high' ? HIGH_LAUNCH_NOTICE : null;
+  function describeModeTag(state, target, detail) {
+    if (!Object.hasOwn(MODE_TAG_TEXT, target)) return null;
+    const mode = MODE_TAG_TEXT[target];
+    if (state === 'ok') return { cls: 'mode-tag mode-ok', text: mode, title: `Mako switched this pane to ${mode} mode after launch (Shift+Tab); the env scrub is still on` };
+    if (state === 'refused') return { cls: 'mode-tag mode-refused', text: `not ${mode}`, title: `Mako could not switch this pane to ${mode} mode: ${clean(detail, 200) || 'unknown reason'}. Press Shift+Tab in the pane yourself; the Logs tab has the details` };
+    return { cls: 'mode-tag mode-switching', text: `${mode}…`, title: `Mako is switching this pane to ${mode} mode (Shift+Tab after launch, issue #510)` };
   }
 
-  const api = { AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, MAX_BRANCH, describeTags, mountTags, launchNotice };
+  // Put or update the pane's one mode tag, after the authority tag. Returns the span, or null.
+  function setModeTag(doc, head, tag) {
+    if (!doc || !head || !tag) return null;
+    let span = typeof head.querySelector === 'function' ? head.querySelector('.mode-tag') : null;
+    if (!span) {
+      span = doc.createElement('span');
+      const auth = typeof head.querySelector === 'function' ? head.querySelector('.auth-tag') : null;
+      if (auth && typeof head.insertBefore === 'function') head.insertBefore(span, auth.nextSibling);
+      else head.appendChild(span);
+    }
+    span.className = `pane-tag ${tag.cls}`;
+    span.textContent = tag.text;
+    span.setAttribute('title', tag.title);
+    return span;
+  }
+
+  const api = { AUTHORITY_TEXT, AUTHORITY_TITLE, MODE_TAG_TEXT, MAX_BRANCH, describeTags, mountTags, describeModeTag, setModeTag };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccPaneHeader = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);

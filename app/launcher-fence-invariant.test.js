@@ -422,8 +422,14 @@ const REGIONS = [
     // Previous pin retained: 18711 / bc1869068294ab6d1b71e8ba4249ed73e22852b4a1d82d0fbdb64dadd2c15afe
     // Review run 1 of #497: a builder bug's refusal keeps the error's name and message as one bounded
     // Logs detail. Branch pin before it: 19535 / 013404279c6738e78a30f751a97825f617d7b6e555cd3000cfe52f87aa664c2a
-    utf16Length: 19832,
-    sha: 'ac56703f92a0ae6adb15a3b79109cf6f623946efb02388936f8a85728ea53cd8',
+    // Re-pinned for issue #510: the one change in this region is at its end. After the exit
+    // handler, `postLaunchModeSwitch(launch)` (pure, app/authority-level.js) names the mode the
+    // renderer switches the pane to after launch, one bounded log line records it, and the success
+    // answer becomes `{ ok: true, id, modeSwitch }`. Nothing before the return changes: no input,
+    // environment, command, spawn or refusal path. authority-launch-paths.test.js pins the wiring.
+    // Previous pin retained: 19832 / ac56703f92a0ae6adb15a3b79109cf6f623946efb02388936f8a85728ea53cd8
+    utf16Length: 20270,
+    sha: 'd0b6a08f84073b9a9597c78dd744a2aa65932e58811331176ac9dc23b45018a1',
   },
 ];
 

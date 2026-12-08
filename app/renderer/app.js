@@ -574,13 +574,14 @@ async function openInAppTerminal(opts = {}) {
   const pane = agentDom.buildTermPane(document, { badge, label, worktreeTitle: worktree || '', openReport: role === 'video-scout' && !claudeVideoScout });
   // S19: the header's branch and authority tags (pane-header.js). The authority is the level this
   // launch sends to pty-start below; the branch is from the worktree list (text only).
-  let authorityNotice = null;
+  let headerOptsForMode = null;
   if (window.ccPaneHeader) {
     const wt = worktree ? state.worktrees.find((w) => w.path === worktree) : null;
     const headerOpts = { cli, readOnly: role ? ROLES[role].readOnly === true : false, fenced: role ? ROLES[role].fenced === true : false, authority: state.authority, branch: wt && wt.branch ? wt.branch : '' };
     window.ccPaneHeader.mountTags(document, pane.querySelector('.term-head'), window.ccPaneHeader.describeTags(headerOpts));
-    // #503: a High launch says in the Logs tab that Claude Code starts it in default mode.
-    authorityNotice = window.ccPaneHeader.launchNotice(headerOpts);
+    // #510: the post-launch mode switch (below) only runs for a pane the header also calls an
+    // unfenced Claude pane, on top of main's own say-so.
+    headerOptsForMode = headerOpts;
   } else {
     appendLog('[pane-header] pane-header.js is missing; the header shows no branch or authority\n');
   }
@@ -856,7 +857,44 @@ async function openInAppTerminal(opts = {}) {
         if (logLine) appendLog(logLine);
       }, { completedLinesOnly: true, maxPendingChars: 4096 })
     : null;
-  const paneData = { term, fit, pane, ro, roConnected: true, role, usageParser };
+  const paneData = { term, fit, pane, ro, roConnected: true, role, usageParser, modeSwitch: null };
+  // #510: after main accepts the start, switch the pane to the mode its level asks for (Shift+Tab,
+  // read off this pane's own screen; renderer/auto-mode-switch.js). Main names the mode
+  // (`modeSwitch` in pty-start's answer: 'auto' at High, 'acceptEdits' at Medium, else null) and the
+  // header must agree it is an unfenced Claude pane, so a shell, another CLI or a fenced role never
+  // gets the key. The result goes on the pane header and in the Logs tab; a failure is never silent.
+  // The keys go through cc.ptyWrite, main's one input chokepoint, like Blue's own typing.
+  const startModeSwitch = (target) => {
+    if (target === null || target === undefined) return;
+    const sw = window.ccAutoModeSwitch;
+    const head = pane.querySelector('.term-head');
+    const o = headerOptsForMode;
+    if (!sw || !window.ccPaneHeader || !o || o.cli !== 'claude' || o.fenced || paneCli !== 'claude' || !sw.TARGETS.includes(target)) {
+      appendLog(`[authority] ${label}: mode switch NOT started (${!sw ? 'auto-mode-switch.js is missing' : 'main asked for a switch this pane does not take'}); press Shift+Tab in the pane yourself\n`);
+      return;
+    }
+    window.ccPaneHeader.setModeTag(document, head, window.ccPaneHeader.describeModeTag('switching', target));
+    const run = sw.createModeSwitch({
+      target,
+      readRows: () => sw.xtermRows(term),
+      write: (data) => {
+        if (!terms.has(id) || paneData.ptyState !== 'running' || term.options.disableStdin) return false;
+        cc.ptyWrite(id, data);
+        return true;
+      },
+    });
+    paneData.modeSwitch = run;
+    run.start().then((result) => {
+      if (paneData.modeSwitch === run) paneData.modeSwitch = null;
+      if (result.reason === sw.REASON.CANCELLED) return; // the pane closed or exited; nothing to show
+      appendLog(sw.resultLine(label, result));
+      if (terms.has(id)) {
+        window.ccPaneHeader.setModeTag(document, head, window.ccPaneHeader.describeModeTag(result.ok ? 'ok' : 'refused', target, sw.REASON_TEXT[result.reason]));
+      }
+    });
+  };
+  const cancelModeSwitch = () => { if (paneData.modeSwitch) paneData.modeSwitch.cancel(); };
+  paneData.cancelModeSwitch = cancelModeSwitch;
   // S20: what the aquarium's creature and crew row show for this pane (text only).
   paneData.aquarium = { label, repo: aquariumRepoLabel() };
   // The ONE close path for this pane. Extracted from the close button's handler (behaviour and
@@ -866,6 +904,7 @@ async function openInAppTerminal(opts = {}) {
   // makes any repeat call a no-op.
   const closeThisPane = () => {
     if (!terms.has(id)) return;   // already closed — exactly-once guarantee
+    cancelModeSwitch();
     // CLOSE CONVERGENCE, direction 2 of 2. If this pane is hosted in a Dockview panel, remove the
     // panel too, so closing from the pane's own ✕ does not leave a ghost panel behind. The adapter
     // suppresses its own close-convergence while doing so, and this whole call is inside the
@@ -992,12 +1031,12 @@ async function openInAppTerminal(opts = {}) {
       if (res?.ok === false) { onStartFailed(res.error || 'refused', false); return; }
       if (res?.ok !== true || res.id !== id) { onStartFailed('unexpected-response', true); return; }
       acknowledgeStart({ ok: true, id });
-      if (authorityNotice) appendLog(authorityNotice);
       if (!terms.has(id)) return;
       if (paneData.ptyState !== 'exited') {
         paneData.ptyState = 'running';
         term.options.disableStdin = false;
         resizeLivePty(id, term.cols, term.rows);
+        startModeSwitch(res.modeSwitch);
       }
       // `ptyStart` is the operation that lets main bind an eligible pane. Boot's earlier snapshot can
       // therefore be legitimately unbound; pull main's post-start truth before Blue uses the bar.
@@ -1955,6 +1994,7 @@ async function boot() {
   await refreshRepos();
   cc.onPtyExit(async ({ id, closed }) => {
     const t = terms.get(id);
+    if (t && t.cancelModeSwitch) t.cancelModeSwitch();
     if (t && !closed) {
       t.ptyState = 'exited';
       t.term.options.disableStdin = true;
