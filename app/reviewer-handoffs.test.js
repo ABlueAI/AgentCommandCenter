@@ -55,6 +55,8 @@ test('review diff names untracked additions before claiming the checkout is empt
   let failListing = false;
   const refusals = [];
   const handler = loadHandler('ipcMain.handle', 'review-diff', {
+    gitHardening: require('./git-hardening'),
+    process,
     launcherGate: { assess: () => ({ ok: true }) },
     isLaunchRequest: (req, fields) => Object.keys(req).every((key) => fields.includes(key)),
     validBranchName,
