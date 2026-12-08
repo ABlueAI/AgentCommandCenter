@@ -106,6 +106,18 @@ assert(resolve({ overrideReason: R.RECONCILIATION_REQUIRED, now: 0 }).state === 
 assert(resolve({ versionSupported: false, now: 0 }).state === 'unknown',
   'an unsupported version shows unknown even when the event just arrived');
 
+{
+  const r = resolve({ lastEvent: 'UnrecognizedEvent', lastEventAt: 0, now: 0 });
+  assert(r.state === 'unknown' && r.reason === R.NO_SIGNAL,
+    'an unrecognized event cannot be used as a state-bearing event');
+}
+{
+  const r = resolve({ lastEvent: 'Notification', lastEventAt: 0, now: 999999,
+    versionSupported: false, overrideReason: R.NOT_ENROLLED });
+  assert(r.state === 'unknown' && r.reason === R.NOT_ENROLLED,
+    'the enrollment refusal takes precedence over the version mismatch and held wait state');
+}
+
 // ---------------------------------------------------------------- refresh extends freshness
 assert(resolve({ lastEventAt: 0, lastRefreshAt: 100000, now: 220000 }).state === 'working',
   'a refresh at 100000 keeps the pane alive until 220000');

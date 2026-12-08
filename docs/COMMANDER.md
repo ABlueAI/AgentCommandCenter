@@ -70,7 +70,8 @@ So:
   on H1 can run every 30 minutes and that its sessions have RemoteTrigger. Step 80 checks both on
   the first tick.
 - **Not verified (step 80 checks each on H1):** that the desktop task's sessions read the clone's
-  `.claude\settings.local.json` and run the tick with no permission prompt; that RemoteTrigger can
+  `.claude\settings.local.json` (from 2026-12-06, in `auto` mode, by `/permissions` and one denied
+  command, not by the absence of a prompt); that RemoteTrigger can
   run a routine that is switched off (the evening digest is off today, docs/RUNNER.md "Applied so
   far"; it matters only if Blue switches the digest off); that `%LOCALAPPDATA%\Mako\usage.json`
   stays fresh on H1; where the desktop app places a 30-minute task's ticks; and that a permission
@@ -94,13 +95,13 @@ So:
   runner prompt (verbatim)", step 5), so a row is only ever built once.
 - **The sweeper** (hourly at :37 and on merges) keeps PRs mergeable. The commander never resolves
   conflicts, clears waits or marks PRs ready.
-- **The cap** is `parallel_cap` in docs/RUNNER.md "Runner settings" on `main` (1 today), compared
+- **The cap** is `parallel_cap` in docs/RUNNER.md "Runner settings" on `main` (4 today), compared
   with the live units `app/commander-read.js` counts as docs/RUNNER.md counts them: open PRs holding
   a live runner-lock marker, status PRs left out. (The runner routine's own prompt also counts
   recently pushed `claude/` drafts; the fires the commander starts apply that themselves.) The runner
   routine's prompt overrides the cap to 4 (Blue, 2026-11-24), but that override lives only in the
-  routine, so the commander can't read it; to let the commander start up to 4, `parallel_cap` in
-  docs/RUNNER.md must say 4 (a one-line PR Blue merges). The fires it starts still check their own
+  routine, so the commander can't read it; `parallel_cap` in docs/RUNNER.md says 4 as well (D-108,
+  2026-12-06), so the commander can start up to 4. The fires it starts still check their own
   cap after locking and back off if past it.
 
 ## Stopping it
@@ -127,9 +128,39 @@ the tick starts nothing and logs it.
 ## Permissions (it runs unattended on Blue's own Windows account)
 
 AGENTS.md "Authority levels" never allows full permissions on Blue's own Windows account. The tick
-runs in Claude Code's **default** permission mode with a narrow allow list, never `auto` or
-`bypassPermissions`. Anything outside the list waits for an approval nobody gives, so the tick
-stalls visibly (no log line) instead of doing something new. Step 80 puts this in
+was designed (2026-11-25) to run in Claude Code's **default** permission mode with a narrow allow
+list, so that anything outside the list waited for an approval nobody gives and the tick stalled
+visibly (no log line) instead of doing something new.
+
+**From 2026-12-06 the "Mako command tick" task runs in `auto` mode.** Blue switched it after a
+tick hung on a permission prompt at 3:19 AM: "Looks to be fixed" (docs/DECISIONS.md, D-109;
+relayed, not verified here). AGENTS.md "Authority levels" counts Claude Code's auto mode on Blue's
+PC as High, which it allows. `bypassPermissions` stays disabled, and the file below is unchanged.
+Not verified: that the desktop task's sessions read the file at all (step 80's `/permissions` and
+`gh --version` checks show it for a desktop-app session in that folder, not for the scheduled task
+itself); in default mode a missing file showed up as a prompt, in `auto`
+mode it shows nothing.
+
+**What `auto` leaves open** (builder's reading; not tested):
+
+- **New with `auto`:** a call that is in neither the allow list nor the deny list no longer stalls
+  at a prompt nobody answers; Claude Code's own auto-mode check alone decides it, unattended, on
+  Blue's account on H1. That covers, for example, a PowerShell tool call, `node -e`, `powershell
+  -c` or `Invoke-WebRequest` through the shell, and a write outside `D:\Mako\command-state`, none of
+  which the deny list names. The text that could steer such a call is text the tick reads that can
+  change outside a PR: the routines' stored prompts and run titles, which RemoteTrigger `get`
+  returns ("No PR text reaches it" above).
+- **Not new:** the allow list allowed RemoteTrigger whole before 2026-12-06 too, so the tick
+  prompt's "never create, update, delete or reschedule a routine" was already the only guard
+  between that text and a routine change (as the hand-off put it: text in a routine run's title
+  could steer a routine create or change). Narrowing RemoteTrigger to get and run, which step 80
+  asks Blue to try, would close it.
+- **Hardening, not done here** (issue #441): deny rules for the obvious paths (a PowerShell tool,
+  `powershell`, `pwsh`, `cmd`, `node -e`, writes outside the state folder), or Claude Code's
+  `dontAsk` mode, which refuses anything not pre-approved instead of waiting (not verified that
+  the desktop scheduled task offers it).
+
+Step 80 puts the file below in
 `D:\Mako\command\.claude\settings.local.json` (a local file; the commander never commits):
 
 ```json
@@ -167,7 +198,8 @@ stalls visibly (no log line) instead of doing something new. Step 80 puts this i
 }
 ```
 
-Every allow rule is an exact command, so nothing else runs without a prompt. The deny rules keep
+Every allow rule is an exact command, so nothing else runs without a check (in `auto` mode, Claude
+Code's own; before 2026-12-06, a prompt nobody answered). The deny rules keep
 the tick to its one reader: no `gh`, no `curl` and no web fetch (with no credential they couldn't
 write anyway, but they'd let outside text in), and no git command that changes the clone beyond
 the one fast-forward. Step 80 also empties the clone's credential helper (`git config
@@ -175,7 +207,8 @@ credential.helper ""` in the clone), so a failed fetch can't pop up a GitHub sig
 hand the tick a credential. The project's `.claude/settings.json` deny rules and
 `.claude/hooks/account-guard.js` still apply on top. The rule syntax (`//D:/…` for an absolute
 path, a bare tool name for RemoteTrigger) is the builder's reading of the Claude Code permissions
-docs; it is **not verified** on H1, so step 80 checks the first tick ran with no prompt. If the
+docs; it is **not verified** on H1. Step 80 checks it with `/permissions` and one denied command,
+because in `auto` mode a tick that ran with no prompt proves nothing about the rules. If the
 desktop task runs commands through a PowerShell tool instead of Bash, the same rules are needed as
 `PowerShell(...)` rules (not verified).
 
@@ -247,7 +280,7 @@ Step 80 holds the steps; this is what they do and why.
   lands in the :07 to :25 window, in the folder
   `D:\Mako\command`, model Sonnet 5.5 (it only reads, counts and starts; AGENTS.md model rule:
   "Sonnet 5.5 for triage, chores and summaries"; the runner fires it starts build on the routine's
-  own model), permission mode default, with this prompt:
+  own model), permission mode Auto (Blue, 2026-12-06, D-109; it was default), with this prompt:
   `Run one Mako command tick: run git fetch --quiet origin main, then read the "Tick prompt (verbatim)" block in docs/COMMANDER.md with git show origin/main:docs/COMMANDER.md and follow it.`
 - **The digest switched on**, with its connectors removed (it only reads GitHub), as docs/RUNNER.md
   already says, so the evening list doesn't depend on H1.

@@ -82,6 +82,12 @@ refused('https://fixture.example/%C3', REASON.URL_INVALID_PERCENT_ENCODING, 'rej
 assert(validateUrl('https://fixture.example/%E2%80%93?q=%F0%9F%98%80').ok,
   'accepts UTF-8 continuation bytes in an en dash and emoji');
 refused('https://fixture.example/%GG', REASON.URL_INVALID_PERCENT_ENCODING, 'rejects malformed percent escape');
+refused('https://fixture.example/%E2%80%93%GG', REASON.URL_INVALID_PERCENT_ENCODING,
+  'reports malformed encoding alongside valid multibyte text');
+refused('https://fixture.example/%F0%9F', REASON.URL_INVALID_PERCENT_ENCODING,
+  'reports a truncated multibyte character as invalid encoding');
+refused('https://fixture.example/%8f/%C3', REASON.URL_INVALID_PERCENT_ENCODING,
+  'reports malformed encoding alongside a standalone C1 byte');
 refused('https://fixture.example/%', REASON.URL_INVALID_PERCENT_ENCODING, 'rejects truncated percent escape');
 refused('https://fixture.example/\u202eevil', REASON.URL_BIDI_CHARACTER, 'rejects bidi override');
 // Issue #340: every Unicode Bidi_Control character, the implicit marks included.

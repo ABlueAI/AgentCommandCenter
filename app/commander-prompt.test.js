@@ -119,13 +119,14 @@ has('git merge --ff-only --quiet origin/main', 'each tick fast-forwards its clon
 has('git fetch --quiet origin main', 'the fetch prints nothing, so no branch names reach the tick');
 has('starting with the date and time', 'log lines carry the date');
 
-// The permission file: default mode, no bypass, no GitHub tool, no shell beyond the reader.
+// The permission file: default mode in the file, no bypass, no GitHub tool, no shell beyond the reader.
+// The desktop task itself runs in Auto from 2026-12-06 (D-109); that is set in the app, not in this file.
 const perm = /## Permissions[\s\S]*?```json\n([\s\S]*?)\n```/.exec(doc);
 let settings = null;
 try { settings = perm ? JSON.parse(perm[1]) : null; } catch { settings = null; }
 assert(Boolean(settings), 'docs/COMMANDER.md "Permissions" has a JSON settings block that parses');
 const p = (settings && settings.permissions) || {};
-assert(p.defaultMode === 'default', 'the commander runs in default permission mode');
+assert(p.defaultMode === 'default', "the permission file's defaultMode stays default (the task's Auto mode is set in the desktop app, D-109)");
 assert(p.disableBypassPermissionsMode === 'disable', 'bypass mode is disabled');
 const allow = p.allow || [];
 const deny = p.deny || [];
@@ -153,6 +154,9 @@ assert(s80.includes('credential.helper ""'), 'step 80 empties the clone\'s crede
 assert(s80.includes('switch it **on**'), 'step 80 switches the evening digest on');
 assert(s80.includes('/permissions') && s80.includes('allows RemoteTrigger only for'), 'step 80 checks whether RemoteTrigger can be narrowed');
 assert(/:10/.test(s80), 'step 80 places the ticks inside the window');
+assert(s80.includes('Never set the task to bypass mode'), 'step 80 never allows bypass mode');
+assert(s80.includes('`gh --version`') && s80.includes('it must be refused by the deny rule'),
+  'step 80 checks the deny rules apply with one denied command, since Auto mode shows no prompt (D-109)');
 const setupLine = /`(Run one Mako command tick:[^`]*)`/.exec(doc);
 assert(Boolean(setupLine) && setupLine[1].includes('Tick prompt (verbatim)') && setupLine[1].includes('git show origin/main:docs/COMMANDER.md'),
   'the task prompt in "Set-up" points at the tick prompt on main');

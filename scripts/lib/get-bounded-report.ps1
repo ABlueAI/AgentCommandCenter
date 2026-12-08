@@ -120,3 +120,14 @@ function Complete-BoundedReport {
         Truncated      = $true
     }
 }
+
+
+# Match the JavaScript pane cleaner. Remove terminal strings before stripping controls so link
+# destinations stay hidden while the labels, Markdown, tabs and line breaks remain readable.
+function ConvertTo-VideoScoutPaneText {
+    param([AllowEmptyString()][string]$Text)
+    $Text = $Text -replace '(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x80-\x9f]*(?:\x07|\x1b\\|\x9c|(?=[\x1b\x80-\x9f]|$))', ''
+    $Text = $Text -replace '(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]', ''
+    $Text = $Text -replace '\r(?!\n)', ''
+    return ($Text -replace '[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]', '')
+}
