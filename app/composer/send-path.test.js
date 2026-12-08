@@ -1,0 +1,127 @@
+'use strict';
+// Run: node app/composer/send-path.test.js
+//
+// S77: the checked send path (send-path.js), with a fake clock and a fake pane. Never pastes into a
+// pane waiting on Blue (it queues and delivers once the turn ends); submit confirmation with at most
+// 2 retries that press Enter, never re-paste; a brief still unconfirmed after the retry cap is "not
+// delivered" with submit_not_confirmed, recorded in the event log, drawn as a red node, and its
+// unsent paste flagged.
+
+const { createSendPath, SendError, MAX_RETRIES } = require('./send-path');
+
+let passed = 0, failed = 0;
+function assert(cond, label) {
+  if (cond) { process.stdout.write('  ✓ ' + label + '\n'); passed++; }
+  else { process.stderr.write('  x FAIL: ' + label + '\n'); failed++; }
+}
+async function refuses(promise, code, label) {
+  try { await promise; assert(false, `${label} (no refusal)`); }
+  catch (e) { assert(e instanceof SendError && e.code === code, `${label} [${e && e.code}]`); }
+}
+
+// A fake pane: `script` gives its state after each send or Enter (a list consumed in order).
+function rig(opts) {
+  const o = opts || {};
+  const state = { value: o.state || 'turn_ended' };
+  const writes = [];
+  const records = [];
+  const red = [];
+  let reactions = (o.reactions || []).slice(); // the state the pane goes to after each paste or Enter
+  const react = () => { if (reactions.length) state.value = reactions.shift(); };
+  const adapter = {
+    async status() { return { state: state.value }; },
+    async send(id, text) { writes.push(['paste', id, text]); react(); return { pane_id: id, delivery: 'delivered' }; },
+  };
+  const sp = createSendPath({
+    write: (id, data) => { writes.push(['key', id, data]); react(); return o.writeFails ? { ok: false, reason: 'pty-gone' } : { ok: true }; },
+    sleep: async () => {},
+    log: { append: (e) => { records.push(e); return o.logFails ? { ok: false, reason: 'disk full' } : { ok: true }; } },
+    onNotDelivered: (i) => red.push(i),
+    confirmMs: 1000,
+    pollMs: 250,
+  });
+  return { sp, adapter, state, writes, records, red, setReactions: (r) => { reactions = r.slice(); } };
+}
+
+async function main() {
+  process.stdout.write('Delivered\n');
+  {
+    const r = rig({ reactions: ['working'] });
+    const out = await r.sp.send(r.adapter, 'pane-1', 'the brief');
+    assert(out.delivery === 'delivered', 'a pane whose turn ended takes the brief and the submit is confirmed');
+    assert(r.writes.length === 1 && r.writes[0][0] === 'paste', 'one paste, no extra Enter');
+    assert(r.records.length === 0 && r.red.length === 0, 'nothing is refused or drawn red');
+  }
+  {
+    const r = rig({ state: 'starting', reactions: ['needs_you'] });
+    assert((await r.sp.send(r.adapter, 'pane-1', 'b')).delivery === 'delivered', 'a prompt that leads straight to a permission prompt counts as taken');
+  }
+
+  process.stdout.write('Never typed into a pane waiting on Blue\n');
+  {
+    const r = rig({ state: 'needs_you', reactions: ['working'] });
+    const out = await r.sp.send(r.adapter, 'pane-1', 'queued brief');
+    assert(out.delivery === 'queued_waiting_on_you', 'a pane waiting on Blue gets "queued: waiting on you"');
+    assert(r.writes.length === 0, 'nothing is typed into it');
+    assert(r.sp.isQueued('pane-1'), 'the brief is held');
+    await refuses(r.sp.send(r.adapter, 'pane-1', 'second'), 'thread_not_sendable', 'a second brief while one is queued is refused');
+    assert((await r.sp.deliverQueued('pane-1', 'needs_you')) === null && r.writes.length === 0, 'still waiting on Blue: still not typed');
+    assert((await r.sp.deliverQueued('pane-1', 'working')) === null && r.writes.length === 0, 'working: not typed either');
+    r.state.value = 'turn_ended';
+    const d = await r.sp.deliverQueued('pane-1', 'turn_ended');
+    assert(d && d.delivery === 'delivered' && r.writes.length === 1 && r.writes[0][2] === 'queued brief', 'once the turn has ended, the queued brief is delivered');
+    assert(!r.sp.isQueued('pane-1'), 'and is no longer queued');
+  }
+  {
+    const r = rig({ state: 'working' });
+    assert((await r.sp.send(r.adapter, 'pane-1', 'b')).delivery === 'queued_waiting_on_you', 'a working pane queues the brief too');
+    const d = await r.sp.deliverQueued('pane-1', 'gone');
+    assert(d && d.delivery === 'dropped' && r.records[0].code === 'thread_not_sendable' && r.red.length === 1, 'a queued brief whose pane ends is dropped visibly, logged and drawn red');
+  }
+  for (const s of ['gone', 'paused', 'stalled', 'waiting_for_reset']) {
+    const r = rig({ state: s });
+    await refuses(r.sp.send(r.adapter, 'pane-1', 'b'), 'thread_not_sendable', `a pane that is ${s} is refused`);
+    assert(r.writes.length === 0, `nothing is typed into a ${s} pane`);
+  }
+
+  process.stdout.write('Submit confirmation and retry cap\n');
+  {
+    const r = rig({ reactions: ['turn_ended', 'working'] }); // the paste does nothing; the first Enter takes it
+    const out = await r.sp.send(r.adapter, 'pane-1', 'b');
+    assert(out.delivery === 'delivered', 'an unconfirmed submit is retried and then confirmed');
+    assert(r.writes.length === 2 && r.writes[1][0] === 'key' && r.writes[1][2] === '\r', 'the retry presses Enter; it never pastes again');
+  }
+  {
+    const r = rig({ reactions: [] }); // the pane never reports working
+    await refuses(r.sp.send(r.adapter, 'pane-1', 'b'), 'submit_not_confirmed', 'still unconfirmed after the retries: refused submit_not_confirmed');
+    const enters = r.writes.filter((w) => w[0] === 'key');
+    assert(enters.length === MAX_RETRIES && MAX_RETRIES === 2, 'at most 2 retries (2 extra Enters)');
+    assert(r.writes.filter((w) => w[0] === 'paste').length === 1, 'the brief was pasted exactly once');
+    assert(r.records.length === 1 && r.records[0].kind === 'refusal' && r.records[0].code === 'submit_not_confirmed' && r.records[0].tool === 'send_brief', 'the event log records it');
+    assert(r.red.length === 1 && r.red[0].code === 'submit_not_confirmed' && r.red[0].unsent_paste === 'flagged' && /Open the pane/.test(r.red[0].message), 'the node turns red "brief not delivered" with its code, Open pane and the unsent paste flagged');
+  }
+  {
+    const r = rig({ reactions: ['turn_ended', 'needs_you'] });
+    // after the first wait the pane is waiting on Blue: no Enter may be pressed into it
+    r.setReactions(['turn_ended']);
+    r.adapter.status = (() => { let n = 0; return async () => ({ state: ++n > 4 ? 'needs_you' : 'turn_ended' }); })();
+    const out = await r.sp.send(r.adapter, 'pane-1', 'b');
+    assert(out.delivery === 'delivered' && r.writes.filter((w) => w[0] === 'key').length === 0, 'a pane that turns to waiting on Blue before a retry gets no Enter');
+  }
+  {
+    const r = rig({ reactions: [], logFails: true });
+    try { await r.sp.send(r.adapter, 'pane-1', 'b'); assert(false, 'refused'); } catch (e) {
+      assert(e.code === 'submit_not_confirmed' && /refusal not recorded: disk full/.test(e.message), 'a refusal the log could not record says so in the refusal');
+    }
+  }
+  {
+    const r = rig({ reactions: [], writeFails: true });
+    await refuses(r.sp.send(r.adapter, 'pane-1', 'b'), 'submit_not_confirmed', 'an Enter that cannot be written ends the retries with submit_not_confirmed');
+    assert(r.writes.filter((w) => w[0] === 'key').length === 1, 'no further Enter after a failed write');
+  }
+
+  process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+  if (failed) process.exit(1);
+}
+
+main().catch((e) => { process.stderr.write(`${e.stack}\n`); process.exit(1); });
