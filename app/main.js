@@ -8,6 +8,7 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
 const helpers = require('./helper-programs');
+const gitHardening = require('./git-hardening');
 const crypto = require('crypto');
 const os = require('os');
 const pty = require('@lydell/node-pty'); // prebuilt ConPTY — powers in-app terminals
@@ -37,6 +38,7 @@ const { createNavGuards } = require('./nav-guard');
 // (launchers.test.js / launcher-authz.test.js); the byte-invariance of the fenced-role gate + the
 // whole pty-start handler is asserted by launcher-fence-invariant.test.js.
 const { createLauncherAuthorizer } = require('./launcher-authz');
+const { isNetworkOrDevicePath } = require('./launchers');
 // The launcher IPC boundary: gate -> authorize -> resolve exe -> shell-free spawn. Pure + unit-tested
 // (launcher-ipc.test.js); an untrusted sender or unauthorized dir spawns zero children.
 const { createLauncherIpc } = require('./launcher-ipc');
@@ -2000,21 +2002,37 @@ ipcMain.handle('review-diff', async (e, req) => {
   if (!isLaunchRequest(req, ['worktree', 'base'])) return refuse('invalid-request');
   const base = req.base === undefined ? 'main' : req.base;
   if (!validBranchName(base)) return refuse('invalid-branch-name');
+  // Every git run here gets a minimal environment and config that stops git starting programs the
+  // worktree's own config or attributes name (issue #366; app/git-hardening.js).
+  const baseGitEnv = gitHardening.gitEnv(process.env);
   // Git checks the complete ref grammar too (main's #316 guard), on top of the branch-name rule.
-  try { await runHelper('git', ['check-ref-format', '--allow-onelevel', base], { windowsHide: true }); }
+  try { await runHelper('git', ['check-ref-format', '--allow-onelevel', base], { env: baseGitEnv, windowsHide: true }); }
   catch (error) {
     if (error && error.code === 1) return refuse('invalid-branch-name');
     return refuse('git-ref-check-failed', helperError(error));
   }
   const dir = launcherAuthorizer.authorize(req.worktree);
   if (!dir.ok) return refuse(dir.reason);
+  // The worktree's filter and diff drivers, so each one's command can be emptied for the runs below.
+  let gitEnv;
+  try {
+    const names = await runHelper('git', ['-C', dir.dir, ...gitHardening.CONFIG_LIST_ARGS],
+      { env: baseGitEnv, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+    // A git older than 2.31 ignores the command-scope config without a word: refuse instead.
+    if (!gitHardening.commandScopeApplied(names)) {
+      return refuse('git-config-check-failed', 'git ignored its command-line config; git 2.31 or later is needed');
+    }
+    gitEnv = gitHardening.worktreeGitEnv(process.env, names);
+  } catch (error) {
+    return refuse('git-config-check-failed', helperError(error) + helperDetail(error));
+  }
   // A review diff covers tracked files only, so untracked additions would be left out silently:
   // refuse and name them (up to five) so the operator can stage them and retry.
   const fileName = '.agent-review.diff';
   let untracked;
   try {
     const listing = await runHelper('git', ['-C', dir.dir, 'ls-files', '--others', '--exclude-standard', '-z'],
-      { maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+      { env: gitEnv, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
     untracked = listing.split('\0').filter((name) => name && name !== fileName);
   } catch (error) {
     return refuse('git-untracked-check-failed', helperError(error));
@@ -2026,8 +2044,8 @@ ipcMain.handle('review-diff', async (e, req) => {
   }
   let diff;
   try {
-    diff = await runHelper('git', ['-C', dir.dir, 'diff', '--end-of-options', `refs/heads/${base}`, '--'],
-      { maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+    diff = await runHelper('git', ['-C', dir.dir, 'diff', ...gitHardening.DIFF_SAFETY_ARGS, '--end-of-options',
+      `refs/heads/${base}`, '--'], { env: gitEnv, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
   } catch (error) {
     return refuse('git-diff-failed', helperError(error));
   }
@@ -2553,6 +2571,9 @@ function ptyLaunchInputRefusal(opts, launch) {
   if (!validPtySize(cols, rows)) return 'invalid-terminal-size';
   if (cwd !== undefined && (typeof cwd !== 'string' || cwd.length > 4096
     || !path.isAbsolute(cwd) || /[\x00-\x1f\x7f]/.test(cwd))) return 'invalid-working-directory';
+  // Issue #394: refused at classification, so no pty-start route (the fenced-role check included)
+  // resolves a network or device path.
+  if (cwd !== undefined && isNetworkOrDevicePath(cwd)) return 'network-path';
   if (model !== undefined && !VALID_MODELS.has(model)) return 'invalid-launch-model';
   if (effort !== undefined && !VALID_EFFORTS.has(effort)) return 'invalid-launch-effort';
   if (initialPrompt !== undefined && (typeof initialPrompt !== 'string' || initialPrompt.length > 4096

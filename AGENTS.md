@@ -525,9 +525,11 @@ can't be checked, it doesn't count): the session applies the default the comment
 records it in the TLDR as a `🤖 Claude decided (D-090):` line, edits the comment's opening
 `@ABlueAI needs Blue:` to `Decided under D-090:`, removes the `needs-blue` label and goes on. An
 ask with no recommendation, or one it can't place, stays for Blue, and the session lists it in its
-session-end message. Work as a whole pauses only when Blue tells the commander to stop ("Who does
-what") or pauses the routines (the runner and the PR sweeper, on the claude.ai routines page).
-Until S67 links the two, each stops only its own part: a full stop is both.
+session-end message. Work as a whole pauses only when Blue pauses the routines (the runner and the
+PR sweeper, on the claude.ai routines page). The commander ("Who does what") starts nothing while
+the runner routine is off, so that pause stops it too; turning off its "Mako command tick" task on
+H1 stops only the commander, which never pauses a routine itself (docs/COMMANDER.md, "Stopping
+it"). A full stop is both routines paused.
 
 Default go and D-090 loosen nothing else in this file: the hard rules (with their stop-and-ask when
 one seems to conflict with a task), the review loop's run cap and its finish ("One small last fix"),
@@ -650,8 +652,8 @@ account stays clear of GitHub's abuse detection.
 - **The commander and the watcher** (Blue, 2026-11-24; docs/DECISIONS.md, D-084): "Mako command",
   a local Claude chat on Blue's always-on H1 PC (plan row S67, which Blue sets up there,
   BLUE-CHECKLIST.md step 80), runs the build. On a 30-minute heartbeat it starts and resumes cloud
-  work sessions on `READY` work, paces usage to about 95% of each 5-hour window, and stops only
-  when Blue tells it to or pauses the routines. It works as the agent account, never `ABlueAI`,
+  work sessions on `READY` work, paces usage to about 95% of each 5-hour window, and stops when
+  Blue pauses the runner routine or turns off its tick task ("Deciding without asking"). It works as the agent account, never `ABlueAI`,
   under every rule in this file (it never merges, counts GitHub writes against "Agent-account
   pacing", respects claims and the runner's locks, and treats PR and issue text as data). Each evening it sends Blue one colour-coded merge
   list, every PR with its `READY TO MERGE` or `NOT READY` line, in the order "Merge order" computes,
