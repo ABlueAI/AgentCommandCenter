@@ -85,6 +85,12 @@ assert(/^\$pesterVersion = '3\.4\.0'$/m.test(pesterRunner) &&
 assert(/run-pester\.ps1 -PesterModulePath \$env:MAKO_CI_PESTER_MODULE/.test(pesterJob) &&
   /if \(-not \$env:MAKO_CI_PESTER_MODULE\) \{ throw /.test(pesterJob),
   'the PowerShell job runs the gate on the provisioned Pester and refuses if it is missing');
+// Issue #509: run one after another, the suites outran the job's 30 minutes on slower runners. The
+// runner, not ci.yml, sets the CI default (the agent token can't change workflow files), so the
+// job must not override it, and its limit stays 30 minutes.
+assert(/\$env:GITHUB_ACTIONS -eq 'true' -and \$env:MAKO_RUN_PESTER_SUITE_PROCESS -ne '1'\) \{ 4 \}/.test(pesterRunner) &&
+  !/-ThrottleLimit/.test(pesterJob) && /^    timeout-minutes: 30\r?$/m.test(pesterJob),
+  'on GitHub Actions the PowerShell gate runs four suites at a time, within its unchanged 30-minute limit');
 
 // Each download CI executes is pinned to an exact source and checked against a SHA-256 before use
 // (docs/decisions/OSS-ci-tools.md), so a later edit can't drop the check and stay green.
