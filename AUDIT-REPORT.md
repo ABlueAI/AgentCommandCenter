@@ -127,12 +127,21 @@ There is no `setWindowOpenHandler`, `will-navigate`, or `will-redirect` handler 
 
 ## Phase 2 — Fence & trust boundaries
 
-- **Fence gate (`app/main.js:448-474`):** for `role ∈ {web-scout, operator, source-scout}` and not videoScout, the declared `cwd` is realpath-resolved (symlink-safe, case-folded on win32, same logic as the hook) and must be inside `<projectsRoot>/.command-center/outputs`. Refuses with a visible error otherwise. **Enforced in main, not by renderer discipline** — bypass-proof. I traced every path to `pty.spawn` (line 537): the only branches are (a) videoScout, (b) fenced role (gated here), (c) everything else. The recently-added offset-refusal block (`:506-509`) sits *before* `args.push(...geminiArgs)` and returns early — ordering cannot skip it. No path reaches `pty.spawn` around the fence.
+**Fence path implementation on current main.** The launcher and hook use native realpath for the
+paths they authorize. The launcher checks the canonical working directory against the prepared
+outputs sandbox. For file tools, the hook checks the resolved target or its nearest existing ancestor
+when the target does not yet exist. The hook applies its own Windows path checks and refuses paths
+it cannot verify. The audit observations below refer to the checkout listed at the top.
+
+- **Fence gate (`app/main.js:448-474`):** at the audit revision, main resolved the declared `cwd`
+  for Web Scout, Operator and Source Scout and visibly refused a directory outside the outputs
+  root. The gate ran before `pty.spawn`.
 - **Tool enforcement per role:** `agent-roles/*.md` `tools:` lines — builder `Read,Edit,Write,Grep,Glob,Bash`; reviewer/codebase-scout `Read,Grep,Glob`; web-scout/source-scout `WebSearch,WebFetch,Read,Write`; operator `Read,WebSearch,WebFetch,Write`. The three fenced roles have **no Bash/shell**, so the file-path fence hook is sufficient *today*. But enforcement lives in the deployed `--agent` role file, not a spawn-time check (**finding #12, INFO**); nothing stops a future edit from adding Bash to a fenced role and slipping past the file-only fence.
 - **ENV leakage (WO-4):** confirmed still open (**finding #2, HIGH**). Every PTY receives full `process.env`. Enumerated: whatever the OS session holds — `PATH`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, plus any user/global vars including secret-shaped ones (`*_API_KEY`, `*_TOKEN`, cloud creds). Video-scout additionally gets the decrypted `GEMINI_API_KEY` (intended).
 - **API key trace:** `safeStorage.decryptString` → `geminiKey` (main memory) → injected only into the videoScout PTY env (`:531`). Never on argv, never written to disk in plaintext (`secure.json` is DPAPI ciphertext), never returned across IPC, never logged (only its *presence* is logged, `:534`). `gemini-video-sdk.js:110` reads `process.env.GEMINI_API_KEY` exclusively. **Clean.**
 - **PowerShell arg passing:** all JS→PS calls use `execFile('powershell', ['-File', script, '-Param', value])` — discrete argv, no shell string. The URL reaches `feed-gemini.ps1` as a bound `[string]$Url` (validated by `validateVideoUrl`, `:67` — allowlist hosts, rejects file:/localhost/link-local/RFC1918/metadata). The PS→node boundary is handled with `ConvertTo-NodeCliArg` (CommandLineToArgvW escaping). The one gap is `task` (**finding #4**) — safe from shell injection but not from traversal/arbitrary-ref.
-- **Path handling:** worktree paths come from `git worktree list`; cwd guards use `realOrNearest` + case-fold (shared with the hook) so symlink/case tricks can't split "inside sandbox." `ensure-output-dir` writes atomically (unique temp + rename) under a Promise-chain mutex — race-correct.
+- **Path handling:** worktree paths come from `git worktree list`. `ensure-output-dir` writes trust
+  entries by renaming a unique temporary file under a Promise-chain mutex.
 
 ---
 

@@ -21,12 +21,13 @@ function makeEnv() {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-section('Pinned version and WASM CDN path');
+section('Pinned version and local WASM path');
 // ══════════════════════════════════════════════════════════════════════════════
 
 assert(TRANSFORMERS_VERSION === '3.8.1', 'contract is pinned to transformers 3.8.1 (the locked dependency version)');
-assert(STT_WASM_PATHS === 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/',
-  'wasmPaths points at the jsdelivr dist for EXACTLY the bundled version');
+assert(STT_WASM_PATHS === new URL('../node_modules/@huggingface/transformers/dist/', import.meta.url).href,
+  'wasmPaths points at the installed transformers dist folder (local, #274)');
+assert(STT_WASM_PATHS.startsWith('file:'), 'wasmPaths is a file URL, never a CDN');
 
 // ══════════════════════════════════════════════════════════════════════════════
 section('configureSttEnv applies the exact contract');
@@ -38,7 +39,7 @@ section('configureSttEnv applies the exact contract');
   assert(returned === env, 'returns the same env object it configured');
   assert(env.allowLocalModels === false, 'allowLocalModels = false');
   assert(env.allowRemoteModels === true, 'allowRemoteModels = true');
-  assert(env.backends.onnx.wasm.wasmPaths === STT_WASM_PATHS, 'wasm.wasmPaths = pinned CDN dist path');
+  assert(env.backends.onnx.wasm.wasmPaths === STT_WASM_PATHS, 'wasm.wasmPaths = the local dist path');
   assert(env.backends.onnx.wasm.numThreads === 1, 'wasm.numThreads = 1 (file:// is never crossOriginIsolated)');
   assert(env.backends.onnx.wasm.proxy === false, 'wasm.proxy = false (no worker proxy)');
   assert(env.existing === 'untouched', 'unrelated env fields are left alone');

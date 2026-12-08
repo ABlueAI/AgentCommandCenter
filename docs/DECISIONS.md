@@ -55,6 +55,20 @@ docs/COMPOSER-V1.md, docs/PLAN-1.1.md and BLUE-CHECKLIST.md follow it is propose
 | **🤖 Claude decided: V6, the Codex review lane (S83), is in 1.1 with no build-day limit.** The draft said it moves to 1.2 past about 1 build day (Blue, 2026-11-16), but this log's 2026-11-21 entry, item 1, records that "integrated from the start" replaced that condition (a builder's reading there, approved when Blue merged PR #212). Blue says so on the PR if he wants the limit back. | — |
 | **🤖 Claude decided: each lane's order is in the rows' Needs** (docs/PLAN-1.1.md "S51 details"), so no one starts two rows of one lane at once; and S80 needs S85, because its done-when runs S85's replay. | — |
 
+## 2026-12-06: automated testing joins 1.1, after the scope freeze (D-103)
+
+Blue said this on 2026-12-06 to the session that handed this work to PR #423; his words are quoted
+as that hand-off relayed them (not verified here: this cloud session can't see that chat). On
+2026-12-02 he had said, in the same relay, that checks which can run automatically in a sandbox or
+VM should not be his. It is an exception to the scope freeze ("frozen by 12/1", 2026-11-21) on his
+word, as AGENTS.md "Scope freeze" requires. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-103: automated testing is in 1.1**, as plan row S74. | "we need that in 1.1 ... Manual testing is just not an option at this point." |
+| **🤖 Claude decided: one row, two parts.** (a) S72's E2E job covers the PC checks he cut on 2026-12-01 (D-095) as far as GitHub's Windows runners can (issue #388); (b) a sandboxed test lane for what CI can't run, in a Windows VM or a disposable machine, never his own Windows account. PR #423 builds (a) and writes (b)'s design (docs/PLAN-1.1.md, "S74 details"); (b)'s build is the next PR on the same row, so the row stays `IN PROGRESS` after #423 merges. Builder's reading of the hand-off (its wording, not Blue's quoted words), which asked for (b) "as a design to build next, not code in this PR"; "never his own Windows account" also follows AGENTS.md "Authority levels". | — |
+| **🤖 Claude decided: a covered cut step stays closed.** BLUE-CHECKLIST.md keeps each cut step "Cut by Blue, 2026-12-01 (D-095)" and adds which S74 test now covers which part, so no PC check is reopened or asked of him again (D-095). | — |
+
 ## 2026-12-05: X video posts join Video Scout in 1.1, after the scope freeze (D-102)
 
 Blue said this on 2026-12-05 in his main chat (Mako main), after PR #419 made Video Scout refuse his
@@ -85,6 +99,18 @@ lines that are the builder's, not Blue's; PR #411's merge approves them.
 | **🤖 Claude decided: the Open Second Brain prototype falls back to pattern-mining.** The dream pass's import closure is 529 files and 155,821 lines, including the AI-provider stack, so it can't be isolated. The OSS record's PROTOTYPE row says to fall back to its formats in that case. | Builder's reading of Blue's verdict of 2026-11-24 ("sounds correct, go with that"). |
 | **🤖 Claude decided: how Blue is told of a failure.** A Windows toast with fixed text (a failed note, tidy or sync, a missing or failed night, Node missing). The nightly report lists every problem. A 07:43 check catches a night that never ran. Not built: a line in the commander's evening list, which is S67's prompt (follow-up). | Builder's reading of OSS-memory.md ("Blue must be visibly notified…"). |
 | **🤖 Claude decided: access.** One deploy key per PC with write access to `mako-vault` only, its passphrase held by Windows' ssh-agent service (H1 keeps no GitHub login, docs/COMMANDER.md). Cloud agents read through the Claude GitHub App only, never by adding `ABlueAgent` as a collaborator (that gives write access on a personal repository). Read-only is a rule, not a technical limit, so every pull refuses incoming changes to `.obsidian/`, Git's own files and the vault's `AGENTS.md` and `CLAUDE.md` until Blue pulls them by hand, and `.obsidian/` isn't committed. Creating keys and granting access stay Blue's step 56. | Builder's default (D-090), after review run 1 of PR #411. |
+
+## 2026-12-03: Remove never forces; no local network listener without four checks (PR #403)
+
+Blue said this on 2026-12-03 to the watcher chat (Mako main), about two gaps it found on `main`.
+His words are quoted as the hand-off for this PR relayed them (not verified here: this cloud
+session can't see that chat). 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **Remove must not lose work.** Mako's Remove never forces: a worktree with uncommitted or untracked files, or with commits on no remote branch, is refused with the counts and nothing is removed; a clean one is removed with plain `git worktree remove`; the branch is never deleted. | "fix it" (2026-12-03), about the forced removal |
+| **Local listeners need four checks.** Mako opens no TCP, HTTP or WebSocket listener and no debug port (audited 2026-12-03). One may only be added together with: bind to 127.0.0.1 only; Host and Origin allow-list checks; a per-session secret; rate limiting. `app/no-network-listener.test.js` fails when app code or `scripts/` gains a listener, until the PR adds it to the test's allow-list. | "sounds good lets do it." (2026-12-03), about checks on Mako's local server |
+| **🤖 Claude decided: no "remove anyway" path.** A forced removal after a confirmation has a time-of-check gap; the refusal says what to do instead (commit and push, or remove by hand). | — |
 
 ## 2026-12-02: plan rows that waited only on a cut PC check are done (follows D-095)
 
