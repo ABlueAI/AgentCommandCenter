@@ -104,9 +104,7 @@ test('review-diff reports a write error instead of claiming the file was saved',
   assert.equal(rig.writes[0].encoding, 'utf8');
 });
 
-test('review-diff reports the actual UTF-8 size of a saved report', {
-  skip: 'Issue #477: review-diff returns UTF-16 code units in the bytes field. Remove this skip with the fix.',
-}, async () => {
+test('review-diff reports the actual UTF-8 size of a saved report', async () => {
   const patch = 'diff --git a/file b/file\n+café\n';
   const rig = reviewDiff({ stdout: { diff: patch } });
   const result = await rig.run();
