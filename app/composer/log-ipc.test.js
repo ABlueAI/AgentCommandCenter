@@ -154,7 +154,7 @@ process.stdout.write('\nWiring in main.js and preload.js\n');
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
   const preload = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
   assert(/ipcMain\.handle\('composer-log-read', \(e\) => composerLogIpc\.handleRead\(e\)\);/.test(main), 'composer-log-read passes only the event (no renderer payload)');
-  assert(/assessSender: \(e\) => launcherGate\.assess\(e\),\n  getLogFile:/.test(main), 'the channel is gated by the trusted-sender gate');
+  assert(/assessSender: \(e\) => launcherGate\.assess\(e\),\r?\n  getLogFile:/.test(main), 'the channel is gated by the trusted-sender gate');
   assert(/composerLogRead: \(\) => ipcRenderer\.invoke\('composer-log-read'\),/.test(preload), 'preload exposes composerLogRead with no arguments');
   const block = main.slice(main.indexOf('const composerLogIpc'), main.indexOf("ipcMain.handle('composer-log-read'"));
   assert(block.length > 0 && !/\bappend\(|writeSync|writeFile|openSync\(p, '[aw]/.test(block), 'the wiring never writes the log');
