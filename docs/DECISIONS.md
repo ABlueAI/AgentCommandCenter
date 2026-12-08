@@ -107,6 +107,18 @@ approves the plan change (new row S73). 🤖 marks lines that are the builder's,
 | **🤖 Claude decided: "Finished" means a merged PR at the worktree's commit.** "Archived" is not used: Mako's archive state belongs to a chat session, not a worktree, and an archived session doesn't mean the work merged. A worktree with a live pane always stays in the live list. | Builder's reading of "I don't want to see those 63 work trees" (2026-12-03). |
 | **🤖 builder's default (D-090): PATTERN-MINE** for the list's design, recorded in `docs/decisions/OSS-agent-list.md`. Nothing is installed. | No verdict from Blue; his merge approves it. |
 
+## 2026-12-03: Remove never forces; no local network listener without four checks (PR #403)
+
+Blue said this on 2026-12-03 to the watcher chat (Mako main), about two gaps it found on `main`.
+His words are quoted as the hand-off for this PR relayed them (not verified here: this cloud
+session can't see that chat). 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **Remove must not lose work.** Mako's Remove never forces: a worktree with uncommitted or untracked files, or with commits on no remote branch, is refused with the counts and nothing is removed; a clean one is removed with plain `git worktree remove`; the branch is never deleted. | "fix it" (2026-12-03), about the forced removal |
+| **Local listeners need four checks.** Mako opens no TCP, HTTP or WebSocket listener and no debug port (audited 2026-12-03). One may only be added together with: bind to 127.0.0.1 only; Host and Origin allow-list checks; a per-session secret; rate limiting. `app/no-network-listener.test.js` fails when app code or `scripts/` gains a listener, until the PR adds it to the test's allow-list. | "sounds good lets do it." (2026-12-03), about checks on Mako's local server |
+| **🤖 Claude decided: no "remove anyway" path.** A forced removal after a confirmation has a time-of-check gap; the refusal says what to do instead (commit and push, or remove by hand). | — |
+
 ## 2026-12-02: plan rows that waited only on a cut PC check are done (follows D-095)
 
 Blue said this on 2026-12-02 in his main chat (Mako main), answering its recommendation, from PR
