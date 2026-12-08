@@ -120,7 +120,7 @@ async function main() {
     assert(r.writes.filter((w) => w[0] === 'key').length === 1, 'no further Enter after a failed write');
   }
 
-  process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+  process.stdout.write(`\ncomposer-send-path: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);
 }
 

@@ -127,5 +127,5 @@ process.stdout.write('Every refusal uses a contract code\n');
   assert(all.every((r) => r && r.code in REFUSAL_CODES && typeof r.reason === 'string'), 'each check refuses with a code from REFUSAL_CODES and a reason');
 }
 
-process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+process.stdout.write(`\ncomposer-dispatch-policy: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

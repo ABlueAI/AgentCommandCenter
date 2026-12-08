@@ -1,0 +1,180 @@
+'use strict';
+// Run: node app/composer/dispatch-pipe.test.js
+//
+// S77: the dispatch server end to end, model-free. A real listener (dispatch-pipe.js) on a Unix
+// socket here (a named pipe on Windows; never a TCP port), the real shim (dispatch-shim.js) as a
+// child process, and the MCP SDK's own client on the shim's stdio: what Claude Code will see. The
+// caller's identity comes from the shim's token only: a wrong, missing or second token gets no
+// server; two Composers with their own tokens see only their own panes. The listener and the shim
+// open no TCP port.
+
+const fs = require('fs');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
+const contracts = require('./contracts');
+const { buildPipeName, isPipeName, createDispatchPipe } = require('./dispatch-pipe');
+const { createTokenRegistry, createDispatchMcpServer, SERVER_NAME } = require('./dispatch-server');
+
+let passed = 0, failed = 0;
+function assert(cond, label) {
+  if (cond) { process.stdout.write('  ✓ ' + label + '\n'); passed++; }
+  else { process.stderr.write('  x FAIL: ' + label + '\n'); failed++; }
+}
+function withTimeout(promise, ms, what) {
+  let timer;
+  return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} timed out after ${ms} ms`)), ms); })])
+    .finally(() => clearTimeout(timer));
+}
+
+const SHIM = path.join(__dirname, 'dispatch-shim.js');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-pipe-'));
+
+// A core stand-in that answers read_status for its own caller's one pane and names the caller,
+// so the test can see whose server answered. The real core's checks are dispatch-server.test.js's.
+function fakeCore() {
+  const calls = [];
+  return {
+    calls,
+    async handle(caller, name, args) {
+      calls.push([caller, name, args]);
+      if (name !== 'read_status') return { refusal: { code: 'not_built', message: contracts.REFUSAL_CODES.not_built } };
+      if (args.pane_id !== `pane-of-${caller}`) return { refusal: { code: 'unknown_pane', message: contracts.REFUSAL_CODES.unknown_pane } };
+      return { ok: { pane_id: args.pane_id, state: 'working', since: '2026-12-08T08:00:00Z', model: 'opus-5.5', effort: 'high', tier: 1 } };
+    },
+  };
+}
+
+function shimClient(env) {
+  const transport = new StdioClientTransport({ command: process.execPath, args: [SHIM], env: { PATH: process.env.PATH || '', ...env }, stderr: 'pipe' });
+  let stderr = '';
+  if (transport.stderr) transport.stderr.on('data', (c) => { stderr += c; });
+  const client = new Client({ name: 'pipe-test', version: '1' });
+  return { client, transport, stderr: () => stderr };
+}
+
+function rawConnect(pipeName, firstLine) {
+  return new Promise((resolve) => {
+    const s = net.connect(pipeName);
+    let got = '';
+    s.on('connect', () => { if (firstLine !== null) s.write(firstLine); });
+    s.on('data', (c) => { got += c; });
+    s.on('close', () => resolve({ closed: true, got }));
+    s.on('error', () => {});
+    setTimeout(() => { s.destroy(); resolve({ closed: false, got }); }, 1500);
+  });
+}
+
+async function main() {
+  process.stdout.write('Pipe names\n');
+  const suffix = crypto.randomBytes(8).toString('hex');
+  assert(buildPipeName(suffix, { platform: 'win32' }) === `\\\\.\\pipe\\mako-dispatch-${suffix}`, 'on Windows it is a named pipe');
+  const sockName = buildPipeName(suffix, { platform: 'linux', socketDir: dir });
+  assert(isPipeName(sockName) && sockName.endsWith('.sock'), 'elsewhere it is a Unix socket file');
+  // The test listens on what this platform uses: a named pipe on Windows (CI), a socket file here.
+  const pipeName = process.platform === 'win32' ? buildPipeName(suffix, { platform: 'win32' }) : sockName;
+  let threw = null;
+  try { buildPipeName('127.0.0.1:80', { platform: 'win32' }); } catch (e) { threw = e; }
+  assert(threw !== null, 'a suffix that is not hex is refused');
+  assert(!isPipeName('127.0.0.1:4000') && !isPipeName('4000') && !isPipeName('\\\\.\\pipe\\other'), 'a host, a port or another pipe is not a dispatch pipe');
+  threw = null;
+  try { createDispatchPipe({ net, pipeName: 4000, tokens: createTokenRegistry(), serve: () => null }); } catch (e) { threw = e; }
+  assert(threw !== null, 'the listener refuses anything but a dispatch pipe name (no port)');
+
+  process.stdout.write('Source checks\n');
+  for (const f of ['dispatch-pipe.js', 'dispatch-shim.js', 'dispatch-server.js', 'send-path.js', 'dispatch-policy.js']) {
+    const src = fs.readFileSync(path.join(__dirname, f), 'utf8');
+    assert(!/child_process|\.kill\(|process\.kill|taskkill/.test(src), `${f} starts and kills no process`);
+    assert(!/\.listen\(\s*\d|createServer\([^)]*\)\.listen\(\s*\d|listen\(\s*\{\s*port/.test(src), `${f} listens on no port`);
+  }
+
+  const core = fakeCore();
+  const tokens = createTokenRegistry();
+  const logs = [];
+  const pipe = createDispatchPipe({ net, pipeName, tokens, serve: (id) => createDispatchMcpServer(core, id), log: (l) => logs.push(l), handshakeMs: 500 });
+  const started = await pipe.start();
+  assert(started.ok === true, 'the listener starts');
+  const tA = tokens.mint({ caller_id: 'composer-a' });
+  const tB = tokens.mint({ caller_id: 'composer-b' });
+
+  try {
+    process.stdout.write('Through the shim with the SDK client\n');
+    const a = shimClient({ MAKO_DISPATCH_PIPE: pipeName, MAKO_DISPATCH_TOKEN: tA });
+    await withTimeout(a.client.connect(a.transport), 8000, 'connect A');
+    assert(a.client.getServerVersion().name === SERVER_NAME, 'the client reaches the real dispatch server');
+    const listed = await a.client.listTools();
+    assert(JSON.stringify(listed.tools.map((t) => t.name)) === JSON.stringify(contracts.TOOL_NAMES), 'it lists exactly the eight dispatch tools');
+    const own = await a.client.callTool({ name: 'read_status', arguments: { pane_id: 'pane-of-composer-a' } });
+    assert(!own.isError && own.structuredContent.state === 'working', 'Composer A reads its own pane');
+    const other = await a.client.callTool({ name: 'read_status', arguments: { pane_id: 'pane-of-composer-b' } });
+    const ref = contracts.refusalFromResult(other);
+    assert(ref && ref.code === 'unknown_pane', 'Composer A can\'t read Composer B\'s pane');
+    const forged = await a.client.callTool({ name: 'read_status', arguments: { pane_id: 'pane-of-composer-b', caller_id: 'composer-b' } });
+    assert(forged.isError === true && contracts.refusalFromResult(forged) === null, 'a forged caller argument is refused by the schema before any handler runs');
+    assert(core.calls.every(([caller]) => caller === 'composer-a'), 'every call so far ran as the token\'s caller');
+    assert(!core.calls.some(([, , args]) => args && 'caller_id' in args), 'no handler ever saw a caller argument');
+
+    process.stdout.write('Tokens\n');
+    const dup = shimClient({ MAKO_DISPATCH_PIPE: pipeName, MAKO_DISPATCH_TOKEN: tA });
+    let dupFailed = false;
+    try { await withTimeout(dup.client.connect(dup.transport), 4000, 'connect dup'); } catch { dupFailed = true; }
+    assert(dupFailed, 'a second live connection with the same caller\'s token gets no server');
+    await dup.transport.close().catch(() => {});
+
+    const bad = shimClient({ MAKO_DISPATCH_PIPE: pipeName, MAKO_DISPATCH_TOKEN: crypto.randomBytes(32).toString('hex') });
+    let badFailed = false;
+    try { await withTimeout(bad.client.connect(bad.transport), 4000, 'connect bad'); } catch { badFailed = true; }
+    assert(badFailed, 'an unknown token gets no server');
+    await bad.transport.close().catch(() => {});
+
+    const none = shimClient({ MAKO_DISPATCH_PIPE: pipeName });
+    let noneFailed = false;
+    try { await withTimeout(none.client.connect(none.transport), 4000, 'connect none'); } catch { noneFailed = true; }
+    assert(noneFailed && /MAKO_DISPATCH_TOKEN/.test(none.stderr()), 'a shim with no token exits and says why');
+    await none.transport.close().catch(() => {});
+
+    const port = shimClient({ MAKO_DISPATCH_PIPE: '127.0.0.1:4000', MAKO_DISPATCH_TOKEN: tB });
+    let portFailed = false;
+    try { await withTimeout(port.client.connect(port.transport), 4000, 'connect port'); } catch { portFailed = true; }
+    assert(portFailed && /MAKO_DISPATCH_PIPE/.test(port.stderr()), 'a shim pointed at a host and port refuses to connect');
+    await port.transport.close().catch(() => {});
+
+    const r1 = await rawConnect(pipeName, '{"token":"' + 'ab'.repeat(32) + '"}\n');
+    assert(r1.closed && r1.got === '', 'a raw connection with a made-up token is closed with no answer');
+    const r2 = await rawConnect(pipeName, JSON.stringify({ token: tB, caller_id: 'composer-a' }) + '\n');
+    assert(r2.closed && r2.got === '', 'a handshake carrying anything beside the token is closed');
+    const r3 = await rawConnect(pipeName, null);
+    assert(r3.closed && r3.got === '', 'a connection that sends no handshake is closed after the timeout');
+    const r4 = await rawConnect(pipeName, 'x'.repeat(400));
+    assert(r4.closed && r4.got === '', 'an over-long handshake is closed');
+
+    process.stdout.write('Two Composers\n');
+    const b = shimClient({ MAKO_DISPATCH_PIPE: pipeName, MAKO_DISPATCH_TOKEN: tB });
+    await withTimeout(b.client.connect(b.transport), 8000, 'connect B');
+    const bOwn = await b.client.callTool({ name: 'read_status', arguments: { pane_id: 'pane-of-composer-b' } });
+    assert(!bOwn.isError && bOwn.structuredContent.pane_id === 'pane-of-composer-b', 'Composer B reads its own pane through its own token');
+    assert(core.calls.some(([caller]) => caller === 'composer-b'), 'B\'s calls run as B');
+    await b.client.close();
+    await a.client.close();
+
+    process.stdout.write('A revoked token\n');
+    tokens.revoke(tA);
+    const late = shimClient({ MAKO_DISPATCH_PIPE: pipeName, MAKO_DISPATCH_TOKEN: tA });
+    let lateFailed = false;
+    try { await withTimeout(late.client.connect(late.transport), 4000, 'connect revoked'); } catch { lateFailed = true; }
+    assert(lateFailed, 'a revoked token gets no server');
+    await late.transport.close().catch(() => {});
+    assert(!logs.some((l) => l.includes(tA) || l.includes(tB)), 'no token is ever logged');
+  } finally {
+    await pipe.stop();
+  }
+
+  process.stdout.write(`\ncomposer-dispatch-pipe: ${passed} passed, ${failed} failed\n`);
+  if (failed) process.exit(1);
+  process.exit(0);
+}
+
+main().catch((e) => { process.stderr.write(`${e.stack}\n`); process.exit(1); });
