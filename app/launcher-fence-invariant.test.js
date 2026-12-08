@@ -289,10 +289,15 @@ const REGIONS = [
     // inside the outputs root) is kept, and this PR adds the prepared-sandbox check, the exact deployed
     // role definition, the role-folder rule and the opening-prompt allowlist; other folders go through
     // main's resolvePtyWorkingDirectory. Region: this PR's start anchor to the S09 comment.
+    // Re-pinned for issue #341 (defence in depth): the opening-prompt check now calls the shared
+    // isSafeOpeningPrompt (opening-prompt.js, the same allowlist and the same reason), and a
+    // prepared sandbox is spent by consumePreparedOutputDir right after the authorizer accepts it, so
+    // it launches once (pty-start-authority-main.test.js, "#341"). Containment is unchanged.
+    // Previous pin retained: 3265 / c2e6bcc1e6b2e0258ed26f843f9ccaed409ab7d79f93c828ed6cbd016d3906f0
     start: "const refuse = (reason) => refuseLaunch('Pane launch', reason);",
     end: '// S09: a resume request',
-    utf16Length: 3265,
-    sha: 'c2e6bcc1e6b2e0258ed26f843f9ccaed409ab7d79f93c828ed6cbd016d3906f0',
+    utf16Length: 3643,
+    sha: '6f7ad0e06bd87f5a1d130c3c92f8d405618eb99708536ae016b871d2792a726e',
   },
   {
     name: 'ptyEnv block',
@@ -411,8 +416,14 @@ const REGIONS = [
     // Re-pinned for PR #419 (X video posts, Blue 2026-12-05: "Add it in 1.1"): the one change in this
     // region is the invalid-video-URL Logs text, "(YouTube/Vimeo)" -> "(YouTube, Vimeo or X)".
     // Previous pin retained: 18705 / 473d10b267be261da8f29acc1f7ca5961c70172b4891ad8bde6da1231412fd8f
-    utf16Length: 18711,
-    sha: 'bc1869068294ab6d1b71e8ba4249ed73e22852b4a1d82d0fbdb64dadd2c15afe',
+    // Re-pinned for issue #341: the fenced-gate changes pinned above, and buildAgentCommand's call is
+    // wrapped so a builder refusal hands back the admission claim (closeAfterFailedSpawn) and refuses
+    // visibly instead of throwing out of the handler (opening-prompt.test.js checks the wiring).
+    // Previous pin retained: 18711 / bc1869068294ab6d1b71e8ba4249ed73e22852b4a1d82d0fbdb64dadd2c15afe
+    // Review run 1 of #497: a builder bug's refusal keeps the error's name and message as one bounded
+    // Logs detail. Branch pin before it: 19535 / 013404279c6738e78a30f751a97825f617d7b6e555cd3000cfe52f87aa664c2a
+    utf16Length: 19832,
+    sha: 'ac56703f92a0ae6adb15a3b79109cf6f623946efb02388936f8a85728ea53cd8',
   },
 ];
 
@@ -635,7 +646,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
     'S10/S31: buildAgentCommand adds the mode and tool lists only through authorityArgs (role and bare claude)');
   assert(!/\.authority\b/.test(builder) && !/\.permissionMode\b/.test(builder),
     'S10: buildAgentCommand never reads the renderer level or a raw mode field');
-  const promptAt = builder.indexOf('if (initialPrompt)');
+  const promptAt = builder.indexOf('cmd += openingPromptArg(initialPrompt);');
   assert(builder.indexOf('cmd += authorityArgs(launch);') !== -1 && builder.indexOf('cmd += authorityArgs(launch);') < promptAt,
     'S10/S31: in a role command the mode and tool lists come before the opening prompt');
 }

@@ -11,6 +11,12 @@ Describe 'PowerShell agent worktree commands' {
             Branch = $null
             WorktreeExit = 0
             BranchExit = 0
+            Status = @()
+            StatusExit = 0
+            Unpushed = '0'
+            WorktreeCommon = $null
+            Listing = @()
+            ListExit = 0
             Calls = New-Object 'System.Collections.Generic.List[string]'
         }
         $worktree = Join-Path $TestDrive "$repoName-sample-task"
@@ -21,12 +27,24 @@ Describe 'PowerShell agent worktree commands' {
             $fixture.Calls.Add($command)
             # A real Git sets the exit code on every call; the scripts check it after each one (PR #323).
             $global:LASTEXITCODE = 0
-            switch -Wildcard ($command) {
+            switch -Wildcard -CaseSensitive ($command) {
                 'rev-parse|--show-toplevel' { return $fixture.Root }
-                'branch|--list|agent/sample-task' { $global:LASTEXITCODE = $fixture.BranchExit; return $fixture.Branch }
+                'branch|--list|agent/*' { $global:LASTEXITCODE = $fixture.BranchExit; return $fixture.Branch }
                 'worktree|list' { return 'fixture worktree listing' }
+                '-C|*|worktree|list|--porcelain' { $global:LASTEXITCODE = $fixture.ListExit; return $fixture.Listing }
                 'worktree|add|*' { $global:LASTEXITCODE = $fixture.WorktreeExit }
                 'worktree|remove|*' { $global:LASTEXITCODE = $fixture.WorktreeExit }
+                '-c|core.fsmonitor=false|worktree|remove|*' { $global:LASTEXITCODE = $fixture.WorktreeExit }
+                '-C|*|rev-parse|--path-format=absolute|--git-common-dir' { return (Join-Path $fixture.Root '.git') }
+                '-c|core.fsmonitor=false|-C|*|rev-parse|--path-format=absolute|--git-common-dir' {
+                    if ($fixture.WorktreeCommon) { return $fixture.WorktreeCommon }
+                    return (Join-Path $fixture.Root '.git')
+                }
+                '-c|core.fsmonitor=false|-C|*|status|--porcelain=v1|--untracked-files=all' {
+                    $global:LASTEXITCODE = $fixture.StatusExit
+                    return $fixture.Status
+                }
+                '-c|core.fsmonitor=false|-C|*|rev-list|--count|HEAD|--not|--remotes' { return $fixture.Unpushed }
                 default { throw "Unexpected git call: $command" }
             }
         }
@@ -60,16 +78,145 @@ Describe 'PowerShell agent worktree commands' {
         ($fixture.Calls -join ', ') | Should Be "rev-parse|--show-toplevel, branch|--list|agent/sample-task, worktree|add|${worktree}|agent/sample-task"
     }
 
-    It 'reuses an existing worktree without writing to Git' {
+    It 'reuses an existing worktree that Git lists on the agent branch, without writing to Git' {
         [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
-        & $newAgent -Task 'sample-task' 6>$null
+        # Git for Windows lists paths with forward slashes; the script compares full paths.
+        $fixture.Listing = @("worktree $($fixture.Root)", 'HEAD 1111111', 'branch refs/heads/main', '',
+            "worktree $($worktree.Replace('\', '/'))", 'HEAD 2222222', 'branch refs/heads/agent/sample-task', '')
+        $output = (& $newAgent -Task 'sample-task' 6>&1 | Out-String)
+        $output | Should Match 'reusing'
+        ($fixture.Calls -join ', ') | Should Be "rev-parse|--show-toplevel, -C|$($fixture.Root)|worktree|list|--porcelain"
+    }
+
+    It 'refuses to reuse a folder that is <Scenario>' -TestCases @(
+        @{ Scenario = 'not a worktree of the repository'; Extra = @() }
+        @{ Scenario = 'a worktree on another branch'; Extra = @('worktree {worktree}', 'HEAD 2222222', 'branch refs/heads/agent/other-task', '') }
+        @{ Scenario = 'a plain folder while the agent branch is checked out elsewhere'
+           Extra = @('worktree {elsewhere}', 'HEAD 3333333', 'branch refs/heads/agent/sample-task', '') }
+        @{ Scenario = 'listed by Git as prunable'
+           Extra = @('worktree {worktree}', 'HEAD 4444444', 'branch refs/heads/agent/sample-task', 'prunable gitdir file points to non-existent location', '') }
+    ) {
+        param($Scenario, $Extra)
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.Listing = @("worktree $($fixture.Root)", 'HEAD 1111111', 'branch refs/heads/main', '')
+        $fixture.Listing += @($Extra | ForEach-Object {
+            $_.Replace('{worktree}', $worktree).Replace('{elsewhere}', (Join-Path $TestDrive 'elsewhere'))
+        })
+        { & $newAgent -Task 'sample-task' 6>$null } | Should Throw 'is not a worktree of this repository on branch agent/sample-task'
+        ($fixture.Calls -join ', ') | Should Not Match 'worktree\|add'
+    }
+
+    It 'refuses to reuse a path that is a file' {
+        Set-Content -LiteralPath $worktree -Value 'not a folder'
+        { & $newAgent -Task 'sample-task' 6>$null } | Should Throw 'is not a folder'
         ($fixture.Calls -join ', ') | Should Be 'rev-parse|--show-toplevel'
     }
 
-    It 'removes the worktree without force by default and leaves its branch alone' {
+    It 'refuses to reuse a folder when Git cannot list the worktrees' {
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.ListExit = 128
+        { & $newAgent -Task 'sample-task' 6>$null } | Should Throw 'Could not list'
+        ($fixture.Calls -join ', ') | Should Not Match 'worktree\|add'
+    }
+
+    It '<Script> refuses the task name <Name> before running Git' -TestCases @(
+        @{ Script = 'new-agent'; Name = 'Upper' }
+        @{ Script = 'new-agent'; Name = '../escape' }
+        @{ Script = 'new-agent'; Name = '-flag' }
+        @{ Script = 'new-agent'; Name = 'two words' }
+        @{ Script = 'new-agent'; Name = ('a' * 65) }
+        @{ Script = 'new-agent'; Name = "sample-task`n" }
+        @{ Script = 'remove-agent'; Name = "sample-task`n" }
+        @{ Script = 'remove-agent'; Name = '..' }
+        @{ Script = 'remove-agent'; Name = 'nested/task' }
+        @{ Script = 'remove-agent'; Name = 'Sample-Task' }
+    ) {
+        param($Script, $Name)
+        $target = if ($Script -eq 'new-agent') { $newAgent } else { $removeAgent }
+        { & $target -Task $Name 6>$null } | Should Throw 'Task name may contain only'
+        $fixture.Calls.Count | Should Be 0
+    }
+
+    It '<Script> refuses the Windows device name <Name> before running Git' -TestCases @(
+        @{ Script = 'new-agent'; Name = 'con' }
+        @{ Script = 'new-agent'; Name = 'lpt1' }
+        @{ Script = 'remove-agent'; Name = 'nul' }
+    ) {
+        param($Script, $Name)
+        $target = if ($Script -eq 'new-agent') { $newAgent } else { $removeAgent }
+        { & $target -Task $Name 6>$null } | Should Throw 'Windows reserved device name'
+        $fixture.Calls.Count | Should Be 0
+    }
+
+    It 'new-agent accepts a 64-character task name' {
+        $long = 'a' * 64
+        & $newAgent -Task $long 6>$null
+        ($fixture.Calls -join ', ') | Should Match "worktree\|add\|-b\|agent/$long\|"
+    }
+
+    It 'new-agent refuses the base <Base> before running Git' -TestCases @(
+        @{ Base = '--upload-pack=evil' }
+        @{ Base = '-b' }
+        @{ Base = 'main extra' }
+        @{ Base = '' }
+        @{ Base = "main`t" }
+    ) {
+        param($Base)
+        { & $newAgent -Task 'sample-task' -Base $Base 6>$null } | Should Throw 'Base must be'
+        $fixture.Calls.Count | Should Be 0
+    }
+
+    It 'checks the worktree, then removes it without force and leaves its branch alone' {
         [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
         & $removeAgent -Task 'sample-task' 6>$null
-        ($fixture.Calls -join ', ') | Should Be "rev-parse|--show-toplevel, worktree|remove|${worktree}"
+        $noMonitor = '-c|core.fsmonitor=false'
+        ($fixture.Calls -join ', ') | Should Be ("rev-parse|--show-toplevel, " +
+            "-C|$($fixture.Root)|rev-parse|--path-format=absolute|--git-common-dir, " +
+            "$noMonitor|-C|${worktree}|rev-parse|--path-format=absolute|--git-common-dir, " +
+            "$noMonitor|-C|${worktree}|status|--porcelain=v1|--untracked-files=all, " +
+            "$noMonitor|-C|${worktree}|rev-list|--count|HEAD|--not|--remotes, $noMonitor|worktree|remove|${worktree}")
+    }
+
+    It 'remove-agent has no force switch' {
+        (Get-Command $removeAgent).Parameters.ContainsKey('Force') | Should Be $false
+        (Get-Content -Raw $removeAgent) | Should Not Match '--force'
+    }
+
+    It 'remove-agent refuses a worktree with uncommitted files and never calls worktree remove' {
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.Status = @(' M app.js', '?? notes.txt')
+        & $removeAgent -Task 'sample-task' 2>$null 6>$null
+        $LASTEXITCODE | Should Be 3
+        ($fixture.Calls -join ', ') | Should Not Match 'worktree\|remove'
+    }
+
+    It 'remove-agent refuses a worktree with unpushed commits and never calls worktree remove' {
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.Unpushed = '2'
+        & $removeAgent -Task 'sample-task' 2>$null 6>$null
+        $LASTEXITCODE | Should Be 3
+        ($fixture.Calls -join ', ') | Should Not Match 'worktree\|remove'
+    }
+
+    It 'remove-agent refuses, removing nothing, when git status fails' {
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.StatusExit = 128
+        { & $removeAgent -Task 'sample-task' 6>$null } | Should Throw 'nothing was removed'
+        ($fixture.Calls -join ', ') | Should Not Match 'rev-list|worktree\|remove'
+    }
+
+    It 'remove-agent refuses a worktree whose Git directory is not the repository''s own' {
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.WorktreeCommon = Join-Path $TestDrive 'planted-gitdir'
+        { & $removeAgent -Task 'sample-task' 6>$null } | Should Throw 'not a worktree of this repository'
+        ($fixture.Calls -join ', ') | Should Not Match 'status|rev-list|worktree\|remove'
+    }
+
+    It 'remove-agent refuses, removing nothing, when the unpushed count cannot be read' {
+        [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
+        $fixture.Unpushed = 'not a number'
+        { & $removeAgent -Task 'sample-task' 6>$null } | Should Throw 'nothing was removed'
+        ($fixture.Calls -join ', ') | Should Not Match 'worktree\|remove'
     }
 
     It 'refuses to call Git worktree remove when its target is missing' {
@@ -94,5 +241,108 @@ Describe 'PowerShell agent worktree commands' {
         [void](New-Item -ItemType Directory -Path $worktree -ErrorAction Stop)
         $fixture.WorktreeExit = 42
         { & $removeAgent -Task 'sample-task' 6>$null } | Should Throw 'Could not remove the worktree'
+    }
+}
+
+# Real Git, real worktrees: the script is run the way app/main.js runs it (a child PowerShell with
+# -File), so its exit code and its stderr reason are what the app sees.
+Describe 'remove-agent.ps1 against real Git worktrees' {
+    BeforeEach {
+        $gitExe = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+        $psExe = (Get-Process -Id $PID).Path
+        function Invoke-TestGit {
+            $previous = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            $out = & $gitExe -c user.name=mako-test -c user.email=mako-test@invalid -c init.defaultBranch=main @args 2>&1
+            $code = $LASTEXITCODE
+            $ErrorActionPreference = $previous
+            if ($code -ne 0) { throw "git $($args -join ' ') failed: $($out | Out-String)" }
+            return $out
+        }
+        function Invoke-Remove {
+            # Started the way app/main.js starts it, with stderr kept apart (main.js shows stderr
+            # only, as stderrExcerpt). Start-Process writes the raw bytes; PowerShell's own 2> would
+            # format and wrap them.
+            $id = [guid]::NewGuid().ToString('N')
+            $errFile = Join-Path $TestDrive "$id.err"
+            $outFile = Join-Path $TestDrive "$id.out"
+            $argLine = "-NoProfile -ExecutionPolicy Bypass -File `"$removeAgent`" -Task sample-task -GitExe `"$gitExe`""
+            $p = Start-Process -FilePath $psExe -ArgumentList $argLine -WorkingDirectory $repo -NoNewWindow -Wait -PassThru `
+                -RedirectStandardError $errFile -RedirectStandardOutput $outFile
+            $text = if (Test-Path -LiteralPath $errFile) { [string](Get-Content -Raw -LiteralPath $errFile) } else { '' }
+            return @{ Exit = $p.ExitCode; Text = ($text -replace '\s+', ' ') }
+        }
+
+        $name = 'real-repo-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+        $origin = Join-Path $TestDrive "$name-origin.git"
+        $repo = Join-Path $TestDrive $name
+        Invoke-TestGit init --bare $origin | Out-Null
+        Invoke-TestGit init $repo | Out-Null
+        # The worktree path is built the way remove-agent.ps1 builds it, from Git's own view of the
+        # repository root, so a short (8.3) temp path on a Windows runner cannot make them differ.
+        $top = (Invoke-TestGit -C $repo rev-parse --show-toplevel | Out-String).Trim()
+        $worktree = Join-Path (Split-Path $top -Parent) "$name-sample-task"
+        Set-Content -LiteralPath (Join-Path $repo 'README.md') -Value 'fixture'
+        Invoke-TestGit -C $repo add README.md | Out-Null
+        Invoke-TestGit -C $repo commit -m 'first' | Out-Null
+        Invoke-TestGit -C $repo remote add origin $origin | Out-Null
+        Invoke-TestGit -C $repo push -u origin main | Out-Null
+        Invoke-TestGit -C $repo worktree add -b agent/sample-task $worktree main | Out-Null
+    }
+
+    It 'removes a clean worktree with every commit on a remote branch, and keeps its branch' {
+        $r = Invoke-Remove
+        $r.Exit | Should Be 0
+        Test-Path -LiteralPath $worktree | Should Be $false
+        (Invoke-TestGit -C $repo branch --list agent/sample-task | Out-String).Trim() | Should Be 'agent/sample-task'
+    }
+
+    It 'refuses a worktree with an uncommitted change and an untracked file, and removes nothing' {
+        Set-Content -LiteralPath (Join-Path $worktree 'README.md') -Value 'edited'
+        Set-Content -LiteralPath (Join-Path $worktree 'notes.txt') -Value 'new'
+        $r = Invoke-Remove
+        $r.Exit | Should Be 3
+        $r.Text | Should Match 'Not removed: the worktree has 2 uncommitted or untracked files and 0 commits not on any remote branch'
+        Test-Path -LiteralPath (Join-Path $worktree 'notes.txt') | Should Be $true
+        (Get-Content -Raw -LiteralPath (Join-Path $worktree 'README.md')).Trim() | Should Be 'edited'
+    }
+
+    It 'refuses a worktree with a commit on no remote branch, then removes it once the branch is pushed' {
+        Set-Content -LiteralPath (Join-Path $worktree 'work.txt') -Value 'work'
+        Invoke-TestGit -C $worktree add work.txt | Out-Null
+        Invoke-TestGit -C $worktree commit -m 'agent work' | Out-Null
+        $r = Invoke-Remove
+        $r.Exit | Should Be 3
+        $r.Text | Should Match 'Not removed: the worktree has 0 uncommitted or untracked files and 1 commit not on any remote branch'
+        Test-Path -LiteralPath (Join-Path $worktree 'work.txt') | Should Be $true
+
+        Invoke-TestGit -C $worktree push origin agent/sample-task | Out-Null
+        $r = Invoke-Remove
+        $r.Exit | Should Be 0
+        Test-Path -LiteralPath $worktree | Should Be $false
+        (Invoke-TestGit -C $repo branch --list agent/sample-task | Out-String).Trim() | Should Be 'agent/sample-task'
+    }
+
+    It 'refuses every worktree of a repository with no remote, since no commit is on a remote branch' {
+        Invoke-TestGit -C $repo remote remove origin | Out-Null
+        $r = Invoke-Remove
+        $r.Exit | Should Be 3
+        $r.Text | Should Match 'and 1 commit not on any remote branch'
+        Test-Path -LiteralPath $worktree | Should Be $true
+    }
+
+    It 'never runs a file-system monitor hook configured for the repository' {
+        $marker = Join-Path $TestDrive 'fsmonitor-ran.txt'
+        $hook = Join-Path $TestDrive 'fsmonitor-hook.sh'
+        # Git for Windows runs the hook through its own sh: LF line endings, forward slashes.
+        [System.IO.File]::WriteAllText($hook, "#!/bin/sh`necho ran > '$($marker -replace '\\', '/')'`n")
+        Invoke-TestGit -C $repo config core.fsmonitor ($hook -replace '\\', '/') | Out-Null
+        # Positive control: a plain `git status` in the worktree does run the hook.
+        Invoke-TestGit -C $worktree status | Out-Null
+        Test-Path -LiteralPath $marker | Should Be $true
+        Remove-Item -LiteralPath $marker
+        $r = Invoke-Remove
+        $r.Exit | Should Be 0
+        Test-Path -LiteralPath $marker | Should Be $false
     }
 }
