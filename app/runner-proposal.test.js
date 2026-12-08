@@ -370,7 +370,7 @@ assert(sweepChanges.includes('As your first command after reading this file, bef
   && sweepChanges.includes('"NOT READY: sweeper schedule check failed (Eastern time zone not available)"')
   && sweepChanges.includes('"NOT READY: sweeper schedule check: fired at <HH>:37 Eastern, off its 6-hour default; D-114\'s hourly week ended 2026-12-16')
   && sweepChanges.includes('If the fire would otherwise end with "Sweeper: nothing to do", end with this line instead.')
-  && sweepChanges.includes('as the first line of the TLDR of today\'s open status PR (Job D)')
+  && sweepChanges.includes('at the end of Job D (so a status PR opened in this fire counts), put the same line, starting with 🔴, as the first bullet of the "Before you merge" part of the TLDR of today\'s open status PR')
   && sweepChanges.includes('never read or change the routine\'s schedule yourself'),
   'sweeper: from 2026-12-18 to 2026-12-24 an off-schedule fire reports, visibly, that D-114\'s hourly schedule was not set back (#522)');
 const defaultCron = /\*\*Default: every 6 hours\*\*[\s\S]*?CRON_TZ=America\/New_York 37 ([\d,]+) \* \* \*/.exec(sweeper);

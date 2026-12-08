@@ -46,7 +46,8 @@ BLUE-CHECKLIST.md step 70 covers the notifications (its push-trigger part is wit
   this file, so it can't; the first non-idle fire off those hours does. Busy days in that week get
   the same line, worded so it can be ignored then. The report reaches Blue's phone only once the
   routine's push notifications are on (BLUE-CHECKLIST.md step 70(b)); the status PR's line reaches
-  him at the evening merge either way.
+  him at the evening merge when a status PR is open that day (on a day with no merges to cover,
+  there may be none, and then only the report carries it).
 - **No fire on a push to `main`.** Blue removed that trigger on 2026-11-28 ("that is truly
   overkill", 2026-11-27, about a sweep on every merge); nobody adds it back without his word.
 - **Many merges at once:** when Blue tells his main chat that 3 or more PRs merged, the main chat
@@ -147,7 +148,7 @@ You fire every 6 hours by default and hourly only on days Blue says are busy, ne
 SCHEDULE CHECK (issue #522: D-114's hourly week ends 2026-12-16, and nothing else checks the routine went back; only from 2026-12-18 to 2026-12-24)
 - As your first command after reading this file, before START step 2 and every job, run `TZ=America/New_York date '+%F %H %Z'` once, and use the date, hour and zone it printed for this whole check, never a later reading (a fire can run past the hour).
 - If the date is earlier than 2026-12-18 or later than 2026-12-24 (compare as text), skip this check. If the zone is neither EST nor EDT (the time zone wasn't applied, so the hour isn't Eastern), add the line "NOT READY: sweeper schedule check failed (Eastern time zone not available)" to your final lines instead, and do nothing else for this check.
-- Otherwise, if the hour is anything other than 01, 07, 13 or 19, this fire is off the default schedule. Add the line "NOT READY: sweeper schedule check: fired at <HH>:37 Eastern, off its 6-hour default; D-114's hourly week ended 2026-12-16, so unless Blue said today is busy or this fire was started by hand, the main chat sets the routine back ("Schedule" in docs/SWEEPER.md)" to your final lines. If the fire would otherwise end with "Sweeper: nothing to do", end with this line instead. Also put the same line, starting with 🔴, as the first line of the TLDR of today's open status PR (Job D), if there is one and it doesn't already carry that line for today; that is an edit to the PR's description, never a push, so it is allowed on a ready status PR too.
+- Otherwise, if the hour is anything other than 01, 07, 13 or 19, this fire is off the default schedule. Add the line "NOT READY: sweeper schedule check: fired at <HH>:37 Eastern, off its 6-hour default; D-114's hourly week ended 2026-12-16, so unless Blue said today is busy or this fire was started by hand, the main chat sets the routine back ("Schedule" in docs/SWEEPER.md)" to your final lines. If the fire would otherwise end with "Sweeper: nothing to do", end with this line instead. Also, at the end of Job D (so a status PR opened in this fire counts), put the same line, starting with 🔴, as the first bullet of the "Before you merge" part of the TLDR of today's open status PR, and add "🔴 sweeper schedule check (see Before you merge)" at the end of its "Ready to merge" line, if there is such a PR and it doesn't already carry that line for today; that is an edit to the PR's description, never a push, so it is allowed on a ready status PR too.
 - Reading the clock is the only check: never read or change the routine's schedule yourself.
 
 PACING (AGENTS.md "Agent-account pacing", a hard rule; always applies, in every job and every fire)
