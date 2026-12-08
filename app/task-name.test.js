@@ -153,6 +153,8 @@ async function testRendererLaunch() {
     // Declared above createAgent in app.js, so the sliced source needs them here.
     ROLES: { 'web-scout': { label: 'Web Scout', cli: 'claude', readOnly: false, needsWorktree: false } },
     videoSubmission: null, resetCreateAgentTiming: async () => {},
+    // S19: createAgent's Pause all gate; off here, as when nothing is paused.
+    pauseAll: null,
     cc: {
       tlogReset() {}, newAgent(req) { calls.push(req); return { ok: false }; },
       verifyFence(req) { fences.push(req); return { ok: false, error: 'fixture' }; },

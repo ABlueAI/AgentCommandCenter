@@ -376,8 +376,10 @@ process.stdout.write('\nindex.html ships the EMBEDDED dock and loads no Dockview
   // (`ccAquariumEngine`, `ccAquarium`) and build nothing until app.js creates the aquarium.
   // The shared task-name validator (`../task-name.js`, #330) loads before app.js, and S73 adds its
   // agent-list model: 38 -> 40.
-  // The Video Scout link check (`video-url-check.js`, #419): 40 -> 41.
-  assert(scriptTags === 41, `index.html loads exactly 41 <script src> tags — the original 21 plus the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view, the shared task-name validator, S73's agent-list model and the Video Scout link check (found ${scriptTags})`);
+  // S19 adds the needs-you strip, Pause all, the cheat sheet, the stall watch, the pane header and
+  // the right panel: 40 -> 46.
+  // The Video Scout link check (`video-url-check.js`, #419): 46 -> 47.
+  assert(scriptTags === 47, `index.html loads exactly 47 <script src> tags — the original 21 plus the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view, the shared task-name validator, S73's agent-list model, S19's needs-you strip, Pause all, cheat sheet, stall watch, pane header and right panel, and the Video Scout link check (found ${scriptTags})`);
   assert(/<script src="agent-list\.js"><\/script>/.test(indexSrc), 'S73: the added script is exactly the agent-list model');
   assert(/<script src="video-scout-usage-line\.js"><\/script>/.test(indexSrc),
     'the #358 Video Scout usage-line gate is loaded');

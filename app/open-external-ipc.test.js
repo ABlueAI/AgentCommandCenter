@@ -8,6 +8,7 @@ const { createOpenExternalIpc } = require('./open-external-ipc');
 const { validateUrl } = require('./quick-links-policy');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
+const { runInNewContext } = require('node:vm');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -25,6 +26,34 @@ function makeIpc(over) {
     logRefusal: (line) => logs.push(line),
   }, over || {}));
   return { ipc, opened, logs };
+}
+
+async function testNativeConfirmation() {
+  const main = readFileSync(join(__dirname, 'main.js'), 'utf8').replace(/\r\n/g, '\n');
+  const adapter = main.match(/^  confirmTerminalLink: (async \(url\) => \{[\s\S]*?^  \}),/m);
+  assert(Boolean(adapter), 'main wires the native link confirmation adapter');
+  if (!adapter) return;
+  const target = 'https://example.com/docs';
+  const win = {};
+  let options;
+  let response;
+  const confirm = runInNewContext(adapter[1], {
+    win,
+    dialog: { showMessageBox: (parent, settings) => {
+      assert(parent === win && settings.detail === target, 'confirmation is parented and shows the target');
+      options = settings;
+      return Promise.resolve({ response });
+    } },
+  });
+  response = 1;
+  assert(await confirm(target) === true && options.buttons[response] === 'Open Link',
+    'the Open Link button is at the response index that allows the open');
+  response = 0;
+  assert(await confirm(target) === false && options.buttons[response] === 'Cancel'
+    && options.defaultId === response && options.cancelId === response,
+    'the default and cancel response is the Cancel button and refuses the open');
+  response = 2;
+  assert(await confirm(target) === false, 'an unexpected dialog response refuses the open');
 }
 
 async function testTerminalLinks() {
@@ -181,6 +210,7 @@ for (const appLink of ['claude://claude.ai/new', 'codex://threads/new', 'obsidia
       assert(r2.ok === false && r2.reason === 'os-open-failed' && t.logs.length === 1, 'a throwing openExternal is a visible refusal');
     }
     await testTerminalLinks();
+    await testNativeConfirmation();
     process.stdout.write(`\nopen-external-ipc: ${passed} passed, ${failed} failed\n`);
     process.exit(failed ? 1 : 0);
   });

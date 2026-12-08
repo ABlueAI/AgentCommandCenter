@@ -6,10 +6,9 @@
 //                             there is no local model directory in this app.
 //   allowRemoteModels=true  — explicit, so a future bundle default change cannot silently
 //                             strand first-use downloads.
-//   wasmPaths (pinned CDN)  — the ONNX WASM binaries are fetched from jsdelivr at the SAME
-//                             version as the bundled runtime; fetch() of file:// is blocked
-//                             from a file:// page, so a local path is not an option (same
-//                             reasoning as the Kokoro/TTS setup).
+//   wasmPaths (local)       — the ONNX WASM binaries load from the installed transformers
+//                             package's dist/ folder, the pair that matches the bundled
+//                             runtime, never from a CDN (#274; speech-runtime-paths.js).
 //   numThreads=1            — this file:// renderer is never crossOriginIsolated, so
 //                             multi-threaded WASM (SharedArrayBuffer) is unavailable anyway;
 //                             pinning 1 avoids a misleading capability probe.
@@ -21,8 +20,10 @@
 // transformers.web.min.js this repairs away from, or the web bundle evaluated outside a
 // browser) cannot honor this contract — refuse loudly instead of configuring a phantom.
 
+import { STT_WASM_PATHS } from './speech-runtime-paths.js';
+
+export { STT_WASM_PATHS };
 export const TRANSFORMERS_VERSION = '3.8.1';
-export const STT_WASM_PATHS = `https://cdn.jsdelivr.net/npm/@huggingface/transformers@${TRANSFORMERS_VERSION}/dist/`;
 
 export function configureSttEnv(env) {
   if (!env || typeof env !== 'object') {

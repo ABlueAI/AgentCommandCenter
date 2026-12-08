@@ -3,7 +3,11 @@
 //
 // S46: session hygiene's pure view: state, owner, done-when, idle time and the local day.
 
-const { IDLE_DAYS, STATE, stateOf, view, idleRows, dayKey } = require('./session-hygiene');
+const fs = require('node:fs');
+const path = require('node:path');
+const { runInNewContext } = require('node:vm');
+const sessionHygiene = require('./session-hygiene');
+const { IDLE_DAYS, STATE, stateOf, view, idleRows, dayKey } = sessionHygiene;
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -54,8 +58,50 @@ section('view');
   assert(IDLE_DAYS === 3, 'the default threshold is 3 days');
 }
 
+section('crash recovery preserves the activity clock');
+{
+  const startedAt = '2026-11-20T08:00:00.000Z';
+  const stoppedAt = '2026-11-25T11:00:00.000Z';
+  const lastActiveAt = '2026-11-21T08:00:00.000Z';
+  const [legacy, active] = view([
+    rec({ sessionId: 'legacy', startedAt, stoppedAt, stopReason: 'unknown' }),
+    rec({ sessionId: 'touched', startedAt, stoppedAt, lastActiveAt, stopReason: 'unknown' }),
+  ], { now });
+  assert(legacy.lastActivityAt === startedAt && legacy.idle && legacy.state === STATE.WAITING,
+    'a recovered legacy session uses its start instead of the startup recovery time');
+  assert(active.lastActivityAt === lastActiveAt && active.idle && active.state === STATE.WAITING,
+    'a recovered touched session keeps its last input and stays idle');
+}
+
 section('dayKey');
 assert(dayKey(new Date(2026, 0, 5, 23, 59)) === '2026-01-05', 'the local calendar day, zero-padded');
+
+section('main-process list refusals');
+{
+  const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8').replace(/\r\n/g, '\n');
+  const handler = /^ipcMain\.handle\('session-hygiene-list',[\s\S]*?^\}\);/m.exec(main);
+  assert(Boolean(handler), 'main registers the hygiene list handler');
+  if (handler) {
+    let list;
+    let archiveCalls = 0;
+    runInNewContext(handler[0], {
+      ipcMain: { handle: (_channel, fn) => { list = fn; } },
+      launcherGate: { assess: (trusted) => trusted ? { ok: true } : { ok: false, reason: 'untrusted-sender' } },
+      sessionMemoryCall: (fn) => fn(),
+      sessionMemory: () => ({ archiveFinished: () => {
+        archiveCalls++;
+        return { ok: false, reason: 'session-memory-invalid' };
+      } }),
+      sessionHygiene,
+    });
+    const denied = list(false);
+    assert(!denied.ok && denied.error === 'untrusted-sender' && archiveCalls === 0,
+      'the list rejects an untrusted sender before accessing the session store');
+    const invalid = list(true);
+    assert(!invalid.ok && invalid.error === 'session-memory-invalid' && archiveCalls === 1,
+      'the list returns the store refusal instead of an empty list');
+  }
+}
 
 process.stdout.write('\nsession-hygiene: ' + passed + ' passed, ' + failed + ' failed\n');
 process.exit(failed ? 1 : 0);

@@ -18,6 +18,7 @@
 // registry, whose lifetime is deliberately different. Both are proven together below.
 
 const crypto = require('crypto');
+const { EventEmitter } = require('node:events');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -106,6 +107,31 @@ function makeController(overrides) {
     rig.c.enrollPane(null);
     eq(rig.views.length, 0, 'a refusal for a malformed pane id publishes nothing');
     rig.c.shutdown();
+  }
+
+  {
+    // The registry can refuse even when the controller is ready. This tripwire transport
+    // drives the normal listen lifecycle without creating a socket or named pipe.
+    const listener = new EventEmitter();
+    listener.listen = () => listener.emit('listening');
+    listener.close = () => {};
+    const rig = makeController({
+      net: { createServer: () => listener },
+      randomToken: () => 'fixture-invalid-token',
+    });
+    try {
+      const installed = await rig.c.install();
+      assert(installed.ok && rig.c.isReporting(), 'the fixture is ready to enroll');
+      rig.views.length = 0;
+      const refusal = rig.c.enrollPane('pty7');
+      eq(JSON.stringify(refusal), JSON.stringify({ ok: false, reason: 'bad-token-generated' }),
+        'a registry refusal is returned verbatim');
+      eq(JSON.stringify(rig.views), JSON.stringify([{ paneId: 'pty7', state: 'unknown', reason: freshness.UNKNOWN_REASON.NOT_ENROLLED }]),
+        'a failed enrollment reports a reason without exposing the token');
+      assert(!rig.c.registry.has('pty7'), 'a failed enrollment leaves no entry in the registry');
+    } finally {
+      rig.c.shutdown();
+    }
   }
 
   process.stdout.write('\n6. PTY exit publishes `exited` and revokes the token IMMEDIATELY\n');
