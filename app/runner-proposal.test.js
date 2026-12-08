@@ -458,17 +458,26 @@ for (const [block, text, label] of usageMustHave) assert(block.includes(text), `
 {
   const at = sweepChanges.indexOf('SCHEDULE CHECK (issue #522');
   const rule = at === -1 ? '' : sweepChanges.slice(at, sweepChanges.indexOf('\n\n', at) === -1 ? undefined : sweepChanges.indexOf('\n\n', at));
-  assert(rule.includes('From 2026-12-17 Eastern (`TZ=America/New_York date +%F` prints 2026-12-17 or later)')
-    && rule.includes('prints anything but 01, 07, 13 or 19'),
+  assert(rule.includes('From 2026-12-17 Eastern (the kept date is 2026-12-17 or later)')
+    && rule.includes('kept hour is anything but 01, 07, 13 or 19'),
     'sweeper schedule check (#522): from 2026-12-17 it tests the fire\'s hour against the four default hours');
+  assert(rule.includes("before any job, run `TZ=America/New_York date '+%F %H:%M'` once and keep its value: the time this fire started, not the time it reaches FINISH")
+    && rule.includes('with <HH:MM> the kept time'),
+    'sweeper schedule check (#522, review run 1): the time is read once at the start, so a long fire past the hour is no false alarm');
   assert(rule.includes('put this line first in FINISH, before the PR lines')
     && rule.includes('"NOT READY: sweeper fired at <HH:MM> Eastern, outside its 6-hour default;')
     && rule.includes('takes the place of "Sweeper: nothing to do"'),
     'sweeper schedule check (#522): the notice is a NOT READY line, first in FINISH, never hidden behind the idle line');
-  assert(rule.includes('every job runs as usual') && rule.includes('never reads this file, so it can\'t add the line'),
+  assert(rule.includes('also put that line, once a day, as the first "Before you merge" bullet, marked 🔴, in the TLDR of today\'s status PR (Job D)')
+    && rule.includes('that is an edit to its body, not a push'),
+    'sweeper schedule check (#522, review run 1): the notice also reaches Blue through the status PR he reads, not only the fire\'s report');
+  assert(rule.includes('every job runs as usual') && rule.includes('never reads this file, so it can\'t add the line')
+    && rule.includes('a stretch with no changes shows nothing'),
     'sweeper schedule check (#522): it skips no job, and it states the idle-fire gap');
-  assert(sweeper.includes('a fire outside the default hours says so in its report'),
-    'sweeper "Schedule" points to the check (#522)');
+  const schedAt = sweeper.indexOf('## Schedule (');
+  const schedule = schedAt === -1 ? '' : sweeper.slice(schedAt, sweeper.indexOf('\n## ', schedAt + 1));
+  assert(/\*\*Full-tilt week: hourly until 2026-12-16\*\*[^]*?a fire outside the default hours says so in its report[^]*?\n- \*\*No fire on a push/.test(schedule),
+    'sweeper "Schedule": the D-114 bullet points to the check (#522)');
 }
 // The short prompt decides the skip before any file is read, so its commands and rule must match the
 // file's CHANGE-CHECK exactly: pin every command line and the skip and fail-open sentences in both.
