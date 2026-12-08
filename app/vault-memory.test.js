@@ -401,6 +401,39 @@ test('note: a conflicting edit on another PC is aborted, never forced', async ()
   assert.match(git(v.bare, 'log', '-1', '--format=%s', 'main'), /pc2 edit/, 'the remote was not overwritten');
 });
 
+test('note and sync: uncommitted edits that conflict after a pull are never committed with their conflict markers', async () => {
+  const v = makeVault();
+  const pc2 = v.clone('pc2');
+  fs.writeFileSync(path.join(pc2, 'Mako index.md'), '# from pc2\n');
+  git(pc2, 'commit', '--quiet', '-am', 'pc2 edit');
+  git(pc2, 'push', '--quiet');
+  // Blue's uncommitted edit on pc1 to the same line: the note's pull stashes it, and putting it
+  // back conflicts, though the rebase itself exits 0.
+  fs.writeFileSync(path.join(v.vault, 'Mako index.md'), '# from pc1\n');
+  const r = await run(['note', '--title', 'x', '--task', 't'], v);
+  assert.equal(r.code, 1, r.err);
+  assert.match(r.err, /unresolved conflicts \(Mako index\.md\)/);
+  assert.deepEqual(r.notified, ['note-failed']);
+  assert.match(read(v.vault, 'Mako/state/note-failures-test-pc.jsonl'), /"stage":"conflict"/);
+  assert.notEqual(git(v.vault, 'ls-files', '--unmerged'), '', 'the conflict is left for Blue');
+  const pushedBefore = git(v.bare, 'rev-parse', 'main');
+  const s = await run(['sync'], v);
+  assert.equal(s.code, 1);
+  assert.match(s.err, /Refused to sync: 1 file\(s\) in the vault have unresolved conflicts \(Mako index\.md\)/);
+  assert.equal(git(v.bare, 'rev-parse', 'main'), pushedBefore, 'nothing was pushed');
+  assert.doesNotMatch(git(v.vault, 'show', 'HEAD:Mako index.md'), /<<<<<<<|>>>>>>>/, 'no conflict markers were committed');
+  // Once Blue fixes the file, the next sync commits his version and pushes.
+  fs.writeFileSync(path.join(v.vault, 'Mako index.md'), '# merged by Blue\n');
+  git(v.vault, 'add', 'Mako index.md');
+  git(v.vault, 'stash', 'drop', '--quiet');
+  const ok = await run(['sync'], v);
+  assert.equal(ok.code, 0, ok.err);
+  assert.equal(git(v.bare, 'show', 'main:Mako index.md'), '# merged by Blue');
+  assert.equal(taskFiles(pc2).length, 0);
+  git(pc2, 'pull', '--quiet');
+  assert.equal(taskFiles(pc2).length, 1, 'the note committed before the conflict is pushed too');
+});
+
 test('note: a fresh lock refuses a second run; a stale one is removed', async () => {
   const v = makeVault();
   const lock = path.join(v.vault, '.git', 'mako-vault-memory.lock');

@@ -96,7 +96,11 @@ Toasts carry fixed text only, never a path, a title or vault text.
   folder inside this public repository, and a clone whose remote is this repository.
 - **Conflicts.** A conflicting pull is aborted (`git rebase --abort`); nothing is force-pushed.
   The local commit waits, and Blue is told. A network failure clears itself on the next sync; a
-  real conflict fails every sync until it is resolved by hand (step 56 says how).
+  real conflict fails every sync until it is resolved by hand (step 56 says how). A file left
+  with unresolved conflicts (for example when uncommitted edits put back after a pull conflict:
+  Git keeps them in its stash) is never staged or committed: every run refuses, nothing is pushed
+  and Blue is told, until he fixes the conflict markers, runs `git add` on the file and, if
+  `git stash list` shows an autostash entry, `git stash drop`.
 - **One run at a time.** A lock in the clone's `.git` folder keeps two runs apart. A busy lock is
   retried for about 30 seconds; a lock over 30 minutes old counts as stale.
 - **Scheduled tasks.** They run as the signed-in user, interactive, with no stored password. They

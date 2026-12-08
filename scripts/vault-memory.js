@@ -215,6 +215,17 @@ function fileSecrets(full) {
   return [...names];
 }
 
+// Refuse while the vault has files with unresolved conflicts: "git add" would mark them resolved
+// and commit their conflict markers. A rebase with --autostash exits 0 even when putting the
+// uncommitted changes back conflicts, so this runs after every pull as well as before staging.
+function refuseUnmerged(vault, when) {
+  const u = git(vault, ['ls-files', '--unmerged', '-z']);
+  if (u.status !== 0) throw Object.assign(new Error(`git could not check the vault for unresolved conflicts: ${firstLine(u.stderr)}`), { stage: 'pull' });
+  const files = [...new Set(u.stdout.split('\0').filter(Boolean).map((e) => e.slice(e.indexOf('\t') + 1)))];
+  if (!files.length) return;
+  throw Object.assign(new Error(`${when}: ${files.length} file(s) in the vault have unresolved conflicts (${files.slice(0, 5).join(', ')}). Nothing was pushed, and nothing more is committed until they are fixed. In the vault, fix the conflict markers in those files, then run "git add" on them; if "git stash list" shows an autostash entry, run "git stash drop" once its changes are back (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'conflict' });
+}
+
 // Fetch, refuse incoming changes to the files only Blue changes by hand (core.isProtectedPath),
 // then rebase onto exactly what was checked. A conflict is aborted, never forced.
 function pullGuarded(vault) {
@@ -235,11 +246,13 @@ function pullGuarded(vault) {
     const left = abort.status === 0 ? '' : ` The rebase could not be aborted either (${firstLine(abort.stderr)}); run "git rebase --abort" in the vault.`;
     throw Object.assign(new Error(`git pull failed (nothing was forced; the commit stays local): ${firstLine(rebase.stderr || rebase.stdout)}.${left}`), { stage: 'pull' });
   }
+  refuseUnmerged(vault, 'Pulled, but putting back the uncommitted changes conflicted (Git keeps them in its stash)');
 }
 
 // Commit only the given vault paths, then pull (rebase) and push. A credential in any of them
 // refuses the commit; a conflict is aborted, never forced.
 function syncPaths(vault, rels, message) {
+  refuseUnmerged(vault, 'Refused to sync');
   const tokens = git(vault, ['status', '--porcelain', '-z', '-uall', '--', ...rels], { allowFail: false }).stdout.split('\0');
   const changed = [];
   for (let i = 0; i < tokens.length; i++) {
