@@ -100,6 +100,13 @@ const sample = '| File | Licence |\n|---|---|\n| `app/renderer/vendor/a.js` | [t
 assert(JSON.stringify(policy.noticeFileRows(sample).map(({ file }) => file)) === '["app/renderer/vendor/a.js"]',
   'parser: only table rows count as rows');
 assert(JSON.stringify(licenceLinks(sample)) === '["LICENSES/MIT.txt"]', 'parser: licence links are found once each');
+const componentTables = policy.noticeTables(notices).filter(({ header }) =>
+  header[0] === 'Component in the bundle' && header.includes('Licence'));
+assert(componentTables.length === 1 && componentTables[0].rows.every(([first]) =>
+  !realRows.some((row) => row.first === first)), 'parser: exactly one bundled-component table is skipped');
+const similarHeading = '| Component in the bundle inventory | Licence |\n|---|---|\n| `vendor/sample.js` | JSON |\n';
+assert(policy.noticeFileRows(similarHeading).some(({ file }) => file === 'vendor/sample.js'),
+  'parser: a file table with a similar heading still gets checked');
 
 // --- Licence guardrail (S57, app/licence-policy.js) -------------------------------------------
 // 5. every npm package in app/package-lock.json declares only permissive licences, or is a named
@@ -199,9 +206,30 @@ assert(/row vendor\/ex-changed\.js.*LGPL-2\.1-only/.test(np) && /stale file exce
 assert(/stale file exception: no row for vendor\/gone\.js/.test(np), 'notices: a stale file exception fails');
 assert(/notices row "\[link\]\(x\)": the first cell must be one backticked file path/.test(np),
   'notices: a file-table row without a backticked path fails instead of being skipped');
-for (const licence of ['MIT AND JSON', 'JSON OR MIT', 'MIT and WTFPL', '(MIT AND JSON)']) {
+for (const licence of ['MIT AND JSON', 'JSON OR MIT', 'MIT and WTFPL', '(MIT AND JSON)',
+  'MIT AND Zed', 'Zed OR MIT', '(MIT AND Zed)', 'MIT and Sleepycat', 'MIT or NCSA', 'Python with MIT']) {
   assert(/not on the permissive list/.test(policy.checkNoticeRows([{ file: 'vendor/sample.js', first: '`vendor/sample.js`', licence }], []).join('\n')),
     `notices: a bare unlisted SPDX id next to an operator fails ("${licence}")`);
+}
+const checkSampleLicence = (licence) => policy.checkNoticeRows([{ file: 'vendor/sample.js', licence }], []);
+for (const [licence, id] of [
+  ['MIT, JSON', 'JSON'], ['JSON; MIT', 'JSON'], ['MIT / JSON', 'JSON'], ['MIT & JSON', 'JSON'],
+  ['MIT, `Unlisted`, ISC', 'Unlisted'], ['MIT, ISC, Zed', 'Zed'],
+]) {
+  assert(checkSampleLicence(licence).some((line) => line.includes(`names ${id},`)),
+    `notices: a punctuation-separated unlisted id is checked (${licence})`);
+}
+for (const prose of ['Artistic License 2.0', 'Elastic Licence', 'Business Source License',
+  'Non-Commercial terms', 'noncommercial use', 'NoDerivatives', 'No Derivatives']) {
+  const found = checkSampleLicence(`MIT for the code; ${prose} for the data`);
+  // A hyphenated word ("Non-Commercial") is read as an id first, so its row fails as an unlisted id.
+  const reason = prose.includes('-') ? `names ${prose.split(' ')[0]},` : 'has a word that marks a non-permissive licence';
+  assert(found.length === 1 && found[0].includes(reason),
+    `notices: checks the additional licence prose (${prose})`);
+}
+for (const licence of ['MIT and Copyright notice', 'MIT or See the included notice',
+  'Apache-2.0 with NOTICE', 'MIT with Notice text', 'MIT and ISC']) {
+  assert(checkSampleLicence(licence).length === 0, `notices: ordinary prose does not name another id (${licence})`);
 }
 assert(policy.checkNoticeRows([{ file: 'x', first: '`x`', licence: 'Apache-2.0 (text) and MIT (text) for the rest' }], []).length === 0,
   'notices: a prose "and" between permissive ids and lower-case words passes');

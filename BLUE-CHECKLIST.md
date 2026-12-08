@@ -50,8 +50,10 @@ push" or "one more review run", so those are not listed here.
 - Before you approve a Codex PR (a `codex/` branch), open its "Independent review (Opus)" comment's
   "Run by:" link and check it is a Claude session that reviewed that PR: the line alone can be
   forged (AGENTS.md "How work flows" step 3; docs/CODEX-BUILDER-LANE.md item 5).
-- When an agent opens an `agent-claimed` claim issue to hand work to Codex, lock it (right sidebar >
-  **Lock conversation**), since agents can't (docs/CODEX-BUILDER-LANE.md item 4).
+- Spot check: each open `agent-claimed` claim issue shows "locked" (a lock icon under its title).
+  The agent that opens one now locks it itself and checks the lock before the hand-off
+  (docs/CODEX-BUILDER-LANE.md item 4; issue #473). If one isn't locked, lock it (right sidebar >
+  **Lock conversation**) and tell any agent which issue.
 
 **At your desk, this week (about 25 minutes in all):**
 
