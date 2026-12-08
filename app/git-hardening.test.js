@@ -1,8 +1,8 @@
 'use strict';
 // Run: node app/git-hardening.test.js
-// Issue #366: review-diff's git runs start no program that the worktree's own config, attributes
-// or hooks name, and pass no token from main's environment. The last test plants every such program
-// in a real repository, shows plain git runs them, then runs the real review-diff handler.
+// Issue #366: review-diff's git runs get a minimal environment and fixed settings. The last test
+// sets commands in a real repository's config and attributes, shows plain git runs each of them,
+// then runs the real review-diff handler. Hooks are pinned at the environment level only.
 
 const assert = require('node:assert/strict');
 const { execFile, execFileSync } = require('node:child_process');
@@ -31,13 +31,15 @@ function test(name, run) {
 after(() => process.stdout.write(`git-hardening: ${passed} passed, ${failed} failed\n`));
 
 const exec = promisify(execFile);
+// A listing as `git config --list --name-only --show-scope -z` prints it.
+const scoped = (names, scope = 'local') => names.map((name) => `${scope}\0${name}\0`).join('');
 const configOf = (env) => new Map(Array.from({ length: Number(env.GIT_CONFIG_COUNT) },
   (_, i) => [env['GIT_CONFIG_KEY_' + i], env['GIT_CONFIG_VALUE_' + i]]));
 
 
 test('gitEnv keeps only what git needs and drops tokens, keys and GIT_* redirections', () => {
   const env = gitHardening.gitEnv({
-    Path: 'C:\\bin', SystemRoot: 'C:\\Windows', USERPROFILE: 'C:\\Users\\fixture', TEMP: 'C:\\tmp',
+    Path: 'C:\\bin', SystemRoot: 'C:\\Windows', USERPROFILE: 'D:\\profile-fixture', TEMP: 'C:\\tmp',
     ProgramData: 'C:\\ProgramData',
     GH_TOKEN: 'secret', GITHUB_TOKEN: 'secret', ANTHROPIC_API_KEY: 'secret', OPENAI_API_KEY: 'secret',
     GIT_DIR: 'C:\\elsewhere', GIT_WORK_TREE: 'C:\\elsewhere', GIT_CONFIG_PARAMETERS: "'core.pager'='x'",
@@ -46,7 +48,7 @@ test('gitEnv keeps only what git needs and drops tokens, keys and GIT_* redirect
   });
   assert.equal(env.Path, 'C:\\bin');
   assert.equal(env.SystemRoot, 'C:\\Windows');
-  assert.equal(env.USERPROFILE, 'C:\\Users\\fixture');
+  assert.equal(env.USERPROFILE, 'D:\\profile-fixture');
   assert.equal(env.TEMP, 'C:\\tmp');
   assert.equal(env.ProgramData, 'C:\\ProgramData', 'Git for Windows finds its ProgramData config');
   for (const name of ['GH_TOKEN', 'GITHUB_TOKEN', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GIT_DIR', 'GIT_WORK_TREE',
@@ -64,13 +66,13 @@ test('gitEnv keeps only what git needs and drops tokens, keys and GIT_* redirect
 });
 
 test('configOverrides covers every driver, protocol and hook key and nothing else', () => {
-  const listing = [
+  const listing = scoped([
     'user.name', 'filter.lfs.clean', 'filter.lfs.smudge', 'filter.lfs.process', 'filter.lfs.required',
     'Filter.Mixed.Case.CLEAN', 'filter.a=b.c.clean', 'diff.word.textconv', 'diff.tool.command', 'diff.external',
     'diff.renames', 'diff.word.binary', 'core.fsmonitor', 'core.editor', 'filter.noSub', 'diff.external',
     'protocol.ext.allow', 'protocol.allow', 'protocol.version', 'hook.lint.command', 'hook.lint.event',
-    'remote.origin.url\nhttps://example.invalid/repo.git', '',
-  ].join('\0');
+    'remote.origin.url\nhttps://example.invalid/repo.git',
+  ]);
   assert.deepEqual(gitHardening.configOverrides(listing), [
     ['filter.lfs.clean', ''], ['filter.lfs.smudge', ''], ['filter.lfs.process', ''], ['filter.lfs.required', 'false'],
     ['Filter.Mixed.Case.CLEAN', ''], ['filter.a=b.c.clean', ''], ['diff.word.textconv', ''], ['diff.tool.command', ''],
@@ -78,17 +80,21 @@ test('configOverrides covers every driver, protocol and hook key and nothing els
   ]);
   assert.deepEqual(gitHardening.configOverrides(''), []);
   assert.throws(() => gitHardening.configOverrides(undefined), TypeError, 'a failed read is never "nothing to override"');
+  assert.throws(() => gitHardening.configOverrides('local\0filter.x.clean\0local\0'), TypeError, 'an unpaired listing refuses');
+  assert.throws(() => gitHardening.configOverrides('local\0filter.x.clean'), TypeError, 'a cut-off listing refuses');
 });
 
-test('commandScopeApplied is true only when the listing shows every base key back', () => {
-  assert.equal(gitHardening.commandScopeApplied('core.fsmonitor\0core.hookspath\0protocol.allow\0diff.submodule\0'), true);
-  assert.equal(gitHardening.commandScopeApplied('core.fsmonitor\0protocol.allow\0diff.submodule\0'), false);
+test('commandScopeApplied is true only when the listing shows every base key at command scope', () => {
+  const base = ['core.fsmonitor', 'core.hookspath', 'protocol.allow', 'diff.submodule'];
+  assert.equal(gitHardening.commandScopeApplied(scoped(base, 'command')), true);
+  assert.equal(gitHardening.commandScopeApplied(scoped(base.slice(1), 'command')), false);
+  assert.equal(gitHardening.commandScopeApplied(scoped(base, 'local')), false, 'the same names from the repository config do not count');
   assert.equal(gitHardening.commandScopeApplied(''), false);
   assert.throws(() => gitHardening.commandScopeApplied(null), TypeError);
 });
 
 test('worktreeGitEnv puts the overrides after the base config, numbered from zero', () => {
-  const env = gitHardening.worktreeGitEnv({ PATH: '/bin' }, 'filter.x.clean\0');
+  const env = gitHardening.worktreeGitEnv({ PATH: '/bin' }, 'local\0filter.x.clean\0');
   assert.equal(env.GIT_CONFIG_COUNT, '5');
   assert.equal(env.GIT_CONFIG_KEY_4, 'filter.x.clean');
   assert.equal(env.GIT_CONFIG_VALUE_4, '');

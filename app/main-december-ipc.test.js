@@ -40,8 +40,8 @@ function register(from, until, deps) {
   return channels;
 }
 
-// What `git config --list --name-only -z` shows when git read the command-scope config.
-const BASE_LISTING = 'core.fsmonitor\0core.hookspath\0protocol.allow\0diff.submodule\0';
+// What `git config --list --name-only --show-scope -z` shows when git read the command-scope config.
+const BASE_LISTING = 'command\0core.fsmonitor\0command\0core.hookspath\0command\0protocol.allow\0command\0diff.submodule\0';
 
 function reviewDiff({ failAt, code, stdout = {}, writeError, env = {} } = {}) {
   const commands = [];
@@ -102,7 +102,8 @@ test('review-diff ignores its own artifact and writes nothing for an empty diff'
 });
 
 test('review-diff refuses when git did not read its command-scope config (git older than 2.31)', async () => {
-  const rig = reviewDiff({ stdout: { config: 'user.name\0filter.lfs.clean\0' } });
+  // The base names set in the repository's own config, as an older git would list them.
+  const rig = reviewDiff({ stdout: { config: BASE_LISTING.replace(/command/g, 'local') + 'local\0filter.lfs.clean\0' } });
   const result = await rig.run();
   assert.equal(result.ok, false);
   assert.equal(result.error, 'git-config-check-failed');
@@ -115,7 +116,7 @@ test('review-diff runs every git with a minimal environment and the worktree dri
   const rig = reviewDiff({
     env: { Path: 'C:\\fixture\\bin', GH_TOKEN: 'fixture-secret', ANTHROPIC_API_KEY: 'fixture-key',
       GIT_DIR: 'C:\\elsewhere', GIT_CONFIG_PARAMETERS: "'core.fsmonitor'='run-me'" },
-    stdout: { config: BASE_LISTING + 'filter.lfs.clean\0diff.word.textconv\0user.name\0', diff: 'diff --git a/f b/f\n' },
+    stdout: { config: BASE_LISTING + 'local\0filter.lfs.clean\0local\0diff.word.textconv\0global\0user.name\0', diff: 'diff --git a/f b/f\n' },
   });
   const result = await rig.run();
   assert.equal(result.ok, true);

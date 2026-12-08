@@ -10,11 +10,12 @@
 //   Windows' line-ending default (core.autocrlf), so the diff matches what the agent's git sees;
 // - carries config of the "command" scope, which outranks every config file (git-config(1),
 //   GIT_CONFIG_COUNT, git 2.31 and later): the base settings below, and, for every name that
-//   `git config --list --name-only -z` lists (all scopes, includes followed), an empty command for
+//   `git config --list --name-only --show-scope -z` lists (all scopes, includes followed), an empty command for
 //   each filter and diff driver, filter.<x>.required=false, protocol.<x>.allow=never and
 //   hook.<x>.enabled=false (configOverrides). The keys travel in the environment, not as
 //   `-c key=value`, so a name holding "=" or "." stays whole. The listing must show the base
-//   settings back (commandScopeApplied), or the caller refuses: an older git ignores them silently;
+//   settings back at command scope (commandScopeApplied), or the caller refuses: a git older than
+//   2.31 ignores them silently (and one older than 2.26 fails the listing, so it is refused too);
 // - for the diff, also --no-ext-diff, --no-textconv, --ignore-submodules=dirty and --submodule=short.
 //
 // Its remaining limits are in Blue's private notes on #366 (AGENTS.md hard rule 6).
@@ -33,7 +34,7 @@ const BASE_CONFIG = Object.freeze([
   Object.freeze(['diff.submodule', 'short']),
 ]);
 
-const CONFIG_LIST_ARGS = Object.freeze(['config', '--list', '--name-only', '-z']);
+const CONFIG_LIST_ARGS = Object.freeze(['config', '--list', '--name-only', '--show-scope', '-z']);
 const DIFF_SAFETY_ARGS = Object.freeze(['--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty',
   '--submodule=short']);
 
@@ -51,18 +52,25 @@ function splitConfigName(name) {
   };
 }
 
-// The names in a `git config --list --name-only -z` listing. Throws on a listing that isn't a
-// string, so a caller can't mistake a failed read for "nothing to override".
-function listedNames(listing) {
+// The entries of a `git config --list --name-only --show-scope -z` listing: each is a scope and a
+// name, each ended by NUL. Throws on a listing that isn't a string or doesn't pair up, so a caller
+// can't mistake a failed read for "nothing to override".
+function listedEntries(listing) {
   if (typeof listing !== 'string') throw new TypeError('git config listing must be a string');
-  // With --name-only each entry is the name alone; without it, the value follows a newline.
-  return listing.split('\0').map((entry) => entry.split('\n')[0]).filter(Boolean);
+  const fields = listing.split('\0');
+  if (fields.pop() !== '' || fields.length % 2 !== 0) throw new TypeError('git config listing is not scope and name pairs');
+  const out = [];
+  for (let i = 0; i < fields.length; i += 2) {
+    // With --name-only the entry is the name alone; without it, the value follows a newline.
+    out.push({ scope: fields[i], name: fields[i + 1].split('\n')[0] });
+  }
+  return out;
 }
 
-// True when the listing (made with gitEnv's environment) shows every base key back, so this git
-// read the command-scope config. Git lists section and key in lower case.
+// True when the listing (made with gitEnv's environment) shows every base key at command scope, so
+// this git read the command-scope config. Git lists section and key in lower case.
 function commandScopeApplied(listing) {
-  const names = new Set(listedNames(listing).map((name) => name.toLowerCase()));
+  const names = new Set(listedEntries(listing).filter((e) => e.scope === 'command').map((e) => e.name.toLowerCase()));
   return BASE_CONFIG.every(([name]) => names.has(name.toLowerCase()));
 }
 
@@ -76,7 +84,7 @@ function configOverrides(listing) {
     seen.add(name);
     out.push([name, value]);
   };
-  for (const name of listedNames(listing)) {
+  for (const { name } of listedEntries(listing)) {
     const parts = splitConfigName(name);
     if (!parts) continue;
     const { section, subsection, key } = parts;
