@@ -6,7 +6,7 @@
 
 const {
   validBranchName, validateTask, MAX_TASK_LEN,
-  validateDisplayName, validateTaskText, MAX_DISPLAY_NAME_LEN, MAX_TASK_TEXT_LEN, hasControlOrBidi,
+  validateDisplayName, validateTaskText, MAX_DISPLAY_NAME_LEN, MAX_TASK_TEXT_LEN, hasControlOrBidi, TASK_RE,
 } = require('./task-name');
 
 let passed = 0, failed = 0;
@@ -180,6 +180,33 @@ async function testRendererLaunch() {
   await vm.runInContext('createAgent()', context);
   assert(fences.length === 1 && fences[0].role === 'web-scout' && calls.length === 1,
     'renderer accepts a valid sandbox task name and goes on to the fence check');
+}
+
+// #281 L6: the worktree scripts can be run by hand, so each applies the same task-name rule itself.
+// Pin their copies of the rule to TASK_RE and MAX_TASK_LEN, so the two can't drift apart.
+{
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const scriptsDir = path.join(__dirname, '..', 'scripts');
+  for (const name of ['new-agent.ps1', 'remove-agent.ps1']) {
+    const text = fs.readFileSync(path.join(scriptsDir, name), 'utf8');
+    // .NET's `$` also matches before a final newline, so the scripts end the pattern with `\z`.
+    const psPattern = TASK_RE.source.replace(/\$$/, '\\z');
+    assert(TASK_RE.source.endsWith('$') && text.includes(`$Task.Length -gt ${MAX_TASK_LEN} -or $Task -cnotmatch '${psPattern}'`),
+      `${name} checks the task with TASK_RE (anchored with \\z) and MAX_TASK_LEN, case-sensitive, before Git runs`);
+    assert(text.includes("$Task -cmatch '^(con|prn|aux|nul|com[0-9]|lpt[0-9])\\z'"),
+      `${name} refuses the Windows device names validateTask refuses`);
+  }
+  for (const name of ['new-agent.sh', 'remove-agent.sh']) {
+    const text = fs.readFileSync(path.join(scriptsDir, name), 'utf8');
+    const chars = /task_chars='([^']*)'/.exec(text);
+    const expected = 'abcdefghijklmnopqrstuvwxyz0123456789_';
+    assert(chars && chars[1] === expected && TASK_RE.source === '^[a-z0-9_][a-z0-9_-]*$'
+      && text.includes('"${#task}" -gt ' + MAX_TASK_LEN)
+      && text.includes('[[ "$task" =~ ^[${task_chars}][${task_chars}-]*$ ]]')
+      && text.includes('con|prn|aux|nul|com[0-9]|lpt[0-9])'),
+    `${name} checks the task with the same characters, length and device names as validateTask`);
+  }
 }
 
 testRendererLaunch().catch((error) => {

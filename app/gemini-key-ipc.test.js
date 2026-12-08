@@ -418,7 +418,30 @@ withSecureStore(({ file, startup, logs, dialogs, getKey, getToken, flushNotices 
   const block = ci < 0 ? '' : src.slice(ci, src.indexOf('\n});', ci));
   assert(/assessSender:\s*\(e\)\s*=>\s*launcherGate\.assess\(e\)/.test(block),
     'main.js gives the module the same trusted-sender gate as the ABlueAgent token channels');
-  assert(/win\.webContents\.send\('main-error', line\)/.test(block), 'main.js shows refusals on the main-error channel');
+  const timingSource = src.slice(src.indexOf('let _t0 = null;'), src.indexOf('// Call at the start of each createAgent attempt'));
+  const logBlock = block.slice(block.indexOf('logRefusal:'));
+  const sent = [];
+  const consoleLines = [];
+  const { logRefusal } = runInNewContext(`${timingSource}\n({ ${logBlock} })`, {
+    channelFor: require('./main-log-level').channelFor,
+    console: { log: (line) => consoleLines.push(line) },
+    win: { isDestroyed: () => false, webContents: { send: (...args) => sent.push(args) } },
+  });
+  const { ipc, world } = makeIpc({ logRefusal });
+  for (const [operation, call] of [
+    ['status', () => ipc.handleStatus(world.foreign)],
+    ['save', () => ipc.handleSet(world.trusted, '')],
+    ['clear', () => ipc.handleClear(world.foreign)],
+  ]) {
+    sent.length = 0;
+    consoleLines.length = 0;
+    const result = call();
+    const detail = `Gemini key ${operation} refused: ${result.error}`;
+    assert(result.ok === false && sent.length === 1 && sent[0][0] === 'main-error' && sent[0][1].endsWith(detail),
+      `main.js: Gemini ${operation} refusal reaches Logs exactly once as an error`);
+    assert(consoleLines.length === 1 && consoleLines[0].endsWith(detail),
+      `main.js: Gemini ${operation} refusal also reaches the process console`);
+  }
   const cw = src.slice(src.indexOf('function createWindow()'), src.indexOf('\napp.whenReady()'));
   assert(/webContents\.once\('did-finish-load', \(\) => flushCredentialNotices\(/.test(cw) &&
     /flushCredentialNotices\([\s\S]*?send\('main-error', line\)/.test(cw),
