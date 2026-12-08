@@ -1761,6 +1761,10 @@ function startShell(settings) {
 // ever produces a digit the menu offered or Esc.
 let brainStage = null;
 const brainStatus = new Map(); // paneId -> { state, since }
+// The latest usage figures (S11's usage read), kept by the control room's stall watch on its
+// 30-second read below, so a pane stopped by its usage window shows "Waiting for reset at hh:mm"
+// on the stage, never "Stalled" (brain-stage.js usageResetAt uses the stall watch's own rule).
+let brainUsage = null;
 // A pane's last output lines for the brain tab, read from its own terminal screen when asked (a
 // stage refresh, or a card click checking the prompt still on screen) rather than kept as they
 // arrive: xterm already holds the pane's output in its bounded scrollback, so the brain tab adds no
@@ -1815,6 +1819,8 @@ function brainInput(id) {
     id, title: t.brain.label, repo: t.brain.repo, branch: t.brain.branch, role: t.role || '', authority: t.brain.authority,
     status: s ? s.state : 'unknown', statusSince: s ? s.since : t.brain.openedAt, lastOutputAt: t.brain.lastOutputAt,
     staleFrom: s && s.staleFrom ? s.staleFrom : '',
+    usageResetAt: window.ccBrainStage.usageResetAt({ status: s ? s.state : 'unknown', staleFrom: s && s.staleFrom ? s.staleFrom : '', lastOutputAt: t.brain.lastOutputAt },
+      brainUsage, Date.now(), window.ccStallWatch),
     lines: screen.lines, linesTruncated: screen.truncated,
   };
 }
@@ -2310,6 +2316,7 @@ if (stallWatch) {
       let usage = null;
       try { usage = await cc.usageRead(); }
       catch { if (!usageFailLogged) { usageFailLogged = true; appendLog('[stall-watch] usage figures unreadable (usage-read-failed); a usage stop may show as stalled\n'); } }
+      brainUsage = usage && usage.ok !== false ? usage : null; // the brain tab's usage stop (S18)
       stallWatch.setUsage(usage);
       stallWatch.tick();
     } finally { stallBusy = false; }

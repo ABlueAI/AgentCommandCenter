@@ -92,6 +92,7 @@ assert(/· 9/.test(((S.groups || [])[0] || {}).text || ''), 'the group shows its
 eq(S.nodesWhenGrouped, 0, 'no single nodes while grouped');
 eq(S.nodesFanned, 9, 'a click on the group fans its tasks out');
 eq(S.agedOut, { id: S.agedOutExpectedId, state: 'needs', stalled: true, word: 'Stalled' }, 'a working pane whose status aged into a stale unknown still turns Stalled after 20 silent minutes');
+eq(S.usageStop, { stalled: false, needsYou: false, waiting: true }, 'the same pane in a usage stop (a full 5-hour window) shows Waiting for reset, not Stalled, through brainInput');
 eq(S.afterOpenTab, 'control', 'Open pane goes to the control room');
 eq([S.viewBeforeOpen, S.viewAfterOpen], ['logs', 'terminals'], 'and to its Terminals view, even when the control room was left on Logs');
 

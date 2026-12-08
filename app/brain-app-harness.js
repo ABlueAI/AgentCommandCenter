@@ -229,6 +229,10 @@ async function scenarioStage() {
   // the test checks it is ids[2].
   out.agedOut = await run(`(() => { const id = [...terms.keys()][2]; terms.get(id).brain.lastOutputAt = Date.now() - 21 * 60000; brainRefresh(); const t = brainStage.state().tasks.find((x) => x.id === id); return t ? { id, state: t.state, stalled: t.stalled, word: t.word } : null; })()`);
   out.agedOutExpectedId = ids[2];
+  // A usage stop (a 5-hour window full, its reset ahead) shows "Waiting for reset at ..." through the
+  // real brainInput, never Stalled (Codex P2 on 06450b6). The usage is set as the stall watch's
+  // 30-second read sets it, then cleared again for what follows.
+  out.usageStop = await run(`(() => { const id = [...terms.keys()][2]; brainUsage = { ok: true, fiveHour: { usedPercentage: 100, resetsAt: Math.floor(Date.now() / 1000) + 3600 } }; terms.get(id).brain.lastOutputAt = Date.now() - 21 * 60000; brainRefresh(); const t = brainStage.state().tasks.find((x) => x.id === id); brainUsage = null; brainRefresh(); return t ? { stalled: t.stalled, needsYou: t.state === 'needs', waiting: /^Waiting for reset at /.test(t.word) } : null; })()`);
   send('pane-status-view', { paneId: ids[2], state: 'working' });
   await sleep(50);
   await run(`terms.get([...terms.keys()][2]).brain.lastOutputAt = Date.now(); brainRefresh(); true`);
