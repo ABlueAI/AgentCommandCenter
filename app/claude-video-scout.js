@@ -104,9 +104,9 @@ function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree, l
       // the run ends as stopped, and say that the tree was not killed. Ending the descendant itself
       // would need a Windows Job Object.
       if (windows && exited) {
-        log(`A helper stop (${reason}) came after the helper had exited, so its process tree was not killed; a leftover child process may still be running until it finishes.`);
         child.stdout.destroy();
         child.stderr.destroy();
+        log(`${path.basename(exe)} was stopped (${reason}) after it had exited, so its process tree was not killed: a child process it started may still be running, and may keep the run's temporary folder from being removed until it ends. Check Task Manager for it if the run seemed stuck.`);
         return;
       }
       terminating = new Promise((done) => {

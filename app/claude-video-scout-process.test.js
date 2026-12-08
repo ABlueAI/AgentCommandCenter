@@ -68,7 +68,7 @@ test('an already-aborted run does not start a child', async () => {
 });
 
 test('Windows cancellation waits for tree termination and tries the direct child once', async () => {
-  const { runProcess, child, kills } = fixture();
+  const { runProcess, child, kills, destroyed } = fixture();
   const controller = new AbortController();
   let completeTreeKill;
   const running = runProcess('fixture.exe', ['argument'], {
@@ -89,6 +89,24 @@ test('Windows cancellation waits for tree termination and tries the direct child
   completeTreeKill();
   assert.equal((await running).stopped, 'cancelled');
   assert.deepEqual(kills, ['SIGKILL']);
+  assert.deepEqual(destroyed, [], 'a live child is killed, and its pipes are left to close');
+});
+
+test('Windows output cap after the helper exited drops the pipes too (#494)', async () => {
+  const { runProcess, child, kills, destroyed } = fixture();
+  const lines = [];
+  const running = runProcess('fixture.exe', [], {
+    signal: new AbortController().signal, timeoutMs: 10000, log: (line) => lines.push(line),
+    killTree: () => assert.fail('An exited child\'s PID may belong to another process'),
+  });
+  child.emit('exit', 0, null);
+  child.stdout.emit('data', Buffer.alloc(2 * 1024 * 1024 + 1));
+  assert.deepEqual(destroyed, ['stdout', 'stderr']);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^fixture\.exe was stopped \(produced too much output\) after it had exited/);
+  child.emit('close', 0);
+  assert.equal((await running).stopped, 'produced too much output');
+  assert.deepEqual(kills, []);
 });
 
 for (const reason of ['cancel', 'timeout']) {
@@ -109,7 +127,7 @@ for (const reason of ['cancel', 'timeout']) {
     // Our ends of the pipes are dropped so 'close' can fire while a descendant holds them (#494).
     assert.deepEqual(destroyed, ['stdout', 'stderr']);
     assert.equal(lines.length, 1);
-    assert.match(lines[0], /came after the helper had exited, so its process tree was not killed/);
+    assert.match(lines[0], /^fixture\.exe was stopped \((cancelled|timed out)\) after it had exited, so its process tree was not killed/);
     child.emit('close', 0);
     const result = await running;
     assert.equal(result.stopped, reason === 'timeout' ? 'timed out' : 'cancelled');
