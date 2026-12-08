@@ -2,8 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <!-- connect-src names only the hosts the voice models download from: huggingface.co and the
+       CDN hosts its downloads redirect to (*.huggingface.co, *.hf.co). The ONNX runtime files load
+       from node_modules ('self'; issue #274), so no CDN is allowed. The renderer has no frames, plugins or forms,
+       so frame-src, object-src, base-uri and form-action are 'none'. app/renderer-csp.test.js
+       checks this policy. -->
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https:; worker-src 'self' blob:; frame-src http://localhost:* http://127.0.0.1:*;" />
+        content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';" />
   <title>Mako</title>
   <link rel="stylesheet" href="vendor/xterm.css" />
   <link rel="stylesheet" href="styles.css" />
@@ -428,6 +433,7 @@
   <script src="admission-view.js"></script>
   <script src="tts-selection.js"></script>
   <script src="audio-module-health.js"></script>
+  <script src="csp-violation-log.js"></script>
   <script src="stt-target-lock.js"></script>
   <!-- EXPERIMENT A prototype badge (Claude only, one pane). docs/OSS-PROCUREMENT-pane-status.md,
        "BLUE SUBSYSTEM VERDICT: PROTOTYPE". Loading it is inert: main never sends on the

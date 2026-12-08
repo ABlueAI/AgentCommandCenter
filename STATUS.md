@@ -3,7 +3,29 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-08 by the PR sweeper's status PR of the day (covers main up to b89c631:
+Updated 2026-12-08 by the PR sweeper's second status PR of the day (covers main up to 7fb6b2d:
+PR #455, S76: the Composer's append-only event log (intent written and synced before any side
+effect; a torn or unreadable log is named and refuses new entries), the Claude half of the six-call
+adapter plus Codex start and resume, and the data for the "this was running when Mako stopped"
+card; no pane is started by this code yet; PR #321, S19: the control room (tab 2): a "needs you"
+strip, F8 and a taskbar dot, silent toasts held in quiet hours, Pause all and Interrupt acting on
+panes (one Esc each, nothing killed), stall watch in the pane header, and a cheat sheet; PR #403,
+fixes #329: Remove refuses to delete a worktree with uncommitted, untracked or unpushed work, and a
+test fails if Mako's code gains a local network listener not on its allow-list; PR #487: the
+remaining licence-policy, Gemini IPC, navigation-guard and authority-documentation audit rows;
+PR #460, S85, with a 🔴 small plan change (a row whose defence the threat model names swaps that
+item's test in the same PR): the Composer's threat model with one test per item, model-free attack
+tests, the offline replay with its pass-bar report, and a brain-tab smoke step in CI's E2E job;
+PR #492, 🔴 rulebook and plan change, D-115: a Claude builder may "build ahead" on an open PR's head
+as a `builds-ahead` draft, reviewed only on its own diff once that PR is on `main`. No plan row
+becomes `DONE`: S19 (#321), S76 (#455) and S85 (#460) stay `IN PROGRESS` until their "Done when" is
+checked on evidence (summaries: builder's reading of each PR's TLDR; verified: GitHub's REST API,
+read 2026-12-08 about 10:50 UTC, shows them merged on 2026-12-08 between 07:15 and 10:09 UTC).
+The sweeper marked #469 (fixes #269, renderer CSP) ready on 2026-12-08 about 10:45 UTC: its blocker
+#311 went back to draft (review cap reached), so the wait was cleared; #402 and #365 now wait for
+#469 (verified: `git merge-tree` against `main` 7fb6b2d and each open non-draft PR, PR sweeper).
+
+Before that: updated 2026-12-08 by the PR sweeper's status PR of the day, PR #489 (covers main up to b89c631:
 PR #484, Dictate follow-ups: Dictate recovers from a recorder that stops on its own or never sends
 its stop event, shows an empty recording, empty transcript or decode failure as a visible refusal,
 the Whisper and Kokoro downloads get a revision setting (still unset), and a test keeps new

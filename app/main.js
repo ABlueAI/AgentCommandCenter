@@ -2350,18 +2350,22 @@ ipcMain.handle('set-agent-token', (e, token) => {
   const t = norm.token;
   if (!isAgentToken(t)) return { ok: false, error: 'not a GitHub token' };
   if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: 'safeStorage encryption not available on this system' };
-  const refuse = (action, category) => {
-    const error = `could not ${action} (${category})`;
-    tlog(`[agent-git] token save refused: ${error}`, 'error');
-    return { ok: false, error };
-  };
+  // The renderer shows and logs the returned refusal once.
+  const refuse = (action, category) => ({ ok: false, error: `could not ${action} (${category})` });
   let s;
   try { s = loadSecure(); }
   catch (err) { return refuse('read secure.json', secureStoreReason(err)); }
   try { s.agentGitTokenEnc = safeStorage.encryptString(t).toString('base64'); }
-  catch (err) { return refuse('encrypt the token', err?.name === 'TypeError' ? 'invalid encryption input' : 'safeStorage error'); }
+  catch (err) {
+    const code = secureStoreReason({ code: err?.code });
+    const fallback = err?.name === 'TypeError' ? 'invalid encryption input' : 'safeStorage error';
+    return refuse('encrypt the token', code === 'unknown error' ? fallback : code);
+  }
   try { saveSecure(s); }
-  catch (err) { return refuse('save secure.json', secureStoreReason(err)); }
+  catch (err) {
+    const category = secureStoreReason(err);
+    return refuse('save secure.json', category === 'not a JSON object' ? 'invalid write input' : category);
+  }
   agentGitToken = t;
   agentGitTokenLoadIssue = null;
   tlog(`[agent-git] ABlueAgent token stored; new agent panes push as ABlueAgent${norm.removed ? ` (${norm.removed} invisible or space character(s) removed)` : ''}`);
@@ -2370,12 +2374,20 @@ ipcMain.handle('set-agent-token', (e, token) => {
 ipcMain.handle('clear-agent-token', (e) => {
   const g = launcherGate.assess(e);
   if (!g.ok) return { ok: false, error: g.reason };
+  const refuse = (action, category) => {
+    const error = `could not ${action} (${category})`;
+    tlog(`[agent-git] token clear refused: ${error}`, 'error');
+    return { ok: false, error };
+  };
   let s;
   try { s = loadSecure(); }
-  catch { return { ok: false, error: 'could not read secure.json' }; }
+  catch (err) { return refuse('read secure.json', secureStoreReason(err)); }
   delete s.agentGitTokenEnc;
   try { saveSecure(s); }
-  catch { return { ok: false, error: 'could not save secure.json' }; }
+  catch (err) {
+    const category = secureStoreReason(err);
+    return refuse('save secure.json', category === 'not a JSON object' ? 'invalid write input' : category);
+  }
   agentGitToken = null;
   agentGitTokenLoadIssue = null;
   tlog('[agent-git] ABlueAgent token cleared; new agent panes use your own git login');
