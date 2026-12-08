@@ -40,9 +40,13 @@ BLUE-CHECKLIST.md step 70 covers the notifications (its push-trigger part is wit
   routine runs hourly at :37 Eastern (read back 2026-12-08 about 21:35 UTC:
   `CRON_TZ=America/New_York 37 * * * *`) through 2026-12-16 Eastern, whether or not Blue says
   "busy"; then the daily main chat sets it back to the default above and records the read-back
-  here. Nothing else resets it, so from 2026-12-17 a fire that isn't idle and runs off the default
-  hours says so (SCHEDULE CHECK in "Changes to the instructions" below; issue #522). An idle fire
-  stops before it reads this file, so it can't; the first non-idle fire off those hours does.
+  here. Nothing else resets it, so from 2026-12-18 to 2026-12-24 a fire that isn't idle and runs
+  off the default hours says so, in its report and as a 🔴 line on that day's status PR (SCHEDULE
+  CHECK in "Changes to the instructions" below; issue #522). An idle fire stops before it reads
+  this file, so it can't; the first non-idle fire off those hours does. Busy days in that week get
+  the same line, worded so it can be ignored then. The report reaches Blue's phone only once the
+  routine's push notifications are on (BLUE-CHECKLIST.md step 70(b)); the status PR's line reaches
+  him at the evening merge either way.
 - **No fire on a push to `main`.** Blue removed that trigger on 2026-11-28 ("that is truly
   overkill", 2026-11-27, about a sweep on every merge); nobody adds it back without his word.
 - **Many merges at once:** when Blue tells his main chat that 3 or more PRs merged, the main chat
@@ -140,8 +144,11 @@ CHANGE-CHECK (Blue, 2026-12-01: "you already know the source of the issue, so le
 SCHEDULE (Blue, 2026-11-27 and 2026-12-01; replaces the prompt's "You fire on every push to main of github.com/ABlueAI/AgentCommandCenter (right after Blue merges a PR) and once an hour as a backup.")
 You fire every 6 hours by default and hourly only on days Blue says are busy, never on a push to main, and once by hand when Blue tells his main chat that 3 or more PRs merged ("Schedule" in docs/SWEEPER.md). Finish your work in this fire as before; what you can't finish, the next fire continues.
 
-SCHEDULE CHECK (issue #522: D-114's hourly week ends 2026-12-16, and nothing else checks the routine went back)
-- From 2026-12-17 Eastern (`TZ=America/New_York date +%F` prints 2026-12-17 or later), if `TZ=America/New_York date +%H` prints anything other than 01, 07, 13 or 19, this fire is off the default schedule. Add the line "NOT READY: sweeper fired at <HH>:37 Eastern, off its 6-hour default; D-114's hourly week ended 2026-12-16, so unless Blue said today is busy or this fire was started by hand, the main chat sets the routine back ("Schedule" in docs/SWEEPER.md)" to your final lines. If the fire would otherwise end with "Sweeper: nothing to do", end with this line instead. Reading the clock is the only check: never read or change the routine's schedule yourself.
+SCHEDULE CHECK (issue #522: D-114's hourly week ends 2026-12-16, and nothing else checks the routine went back; only from 2026-12-18 to 2026-12-24)
+- As your first command after reading this file, before START step 2 and every job, run `TZ=America/New_York date '+%F %H %Z'` once, and use the date, hour and zone it printed for this whole check, never a later reading (a fire can run past the hour).
+- If the date is earlier than 2026-12-18 or later than 2026-12-24 (compare as text), skip this check. If the zone is neither EST nor EDT (the time zone wasn't applied, so the hour isn't Eastern), add the line "NOT READY: sweeper schedule check failed (Eastern time zone not available)" to your final lines instead, and do nothing else for this check.
+- Otherwise, if the hour is anything other than 01, 07, 13 or 19, this fire is off the default schedule. Add the line "NOT READY: sweeper schedule check: fired at <HH>:37 Eastern, off its 6-hour default; D-114's hourly week ended 2026-12-16, so unless Blue said today is busy or this fire was started by hand, the main chat sets the routine back ("Schedule" in docs/SWEEPER.md)" to your final lines. If the fire would otherwise end with "Sweeper: nothing to do", end with this line instead. Also put the same line, starting with 🔴, as the first line of the TLDR of today's open status PR (Job D), if there is one and it doesn't already carry that line for today; that is an edit to the PR's description, never a push, so it is allowed on a ready status PR too.
+- Reading the clock is the only check: never read or change the routine's schedule yourself.
 
 PACING (AGENTS.md "Agent-account pacing", a hard rule; always applies, in every job and every fire)
 - Before every push, count the agent account's pushes in the last hour (gh api "repos/ABlueAI/AgentCommandCenter/activity?time_period=day&per_page=100", entries whose actor is the account); before a batch of other writes, count its events in the last hour as AGENTS.md says. At most 24 pushes and 120 GitHub writes an hour across all sessions; stop at 100 counted writes. At the limit, stop writing, say where you stopped, and let the next fire continue. If you can't count, write nothing more and say so.
