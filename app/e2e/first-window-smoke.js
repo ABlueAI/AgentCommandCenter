@@ -15,9 +15,9 @@
 //      each folder's .mjs and fetches its .wasm, under the real content security policy and main.js's
 //      real window settings. Dictate and read-aloud both depend on this, and it needs no model.
 //
-// It runs as the dev copy (`--dev-instance`, app/instance-profile.js): its own userData folder and
-// no Claude Code hooks, so running it on Blue's PC never touches the stable copy's settings, keys
-// or admission ledger. While it runs, Playwright opens two loopback-only debug ports on that dev copy
+// It runs as the dev copy (`--dev-instance`, app/instance-profile.js) with a fresh temporary profile.
+// The test-only fixture blocks renderer network requests and records external opens in memory.
+// While it runs, Playwright opens two loopback-only debug ports on that dev copy
 // (the Node inspector and Chromium's remote debugging, `--inspect=0 --remote-debugging-port=0`), so
 // on a PC, run it only when no untrusted local process is running.
 //
@@ -31,14 +31,29 @@
 // broken fixture apps in app/e2e/fixtures/ on every run, so the job keeps proving it can fail.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { createHash } = require('crypto');
 const { pathToFileURL } = require('url');
+const { CONFIG_FILENAME } = require('../quick-links-store');
+const { isIsolated } = require('./smoke-profile');
 
 const APP_DIR_DEFAULT = path.resolve(__dirname, '..');
 const LAUNCH_TIMEOUT_MS = 60000;   // Electron start to first window (cold Windows runners are slow)
 const BOOT_TIMEOUT_MS = 60000;     // first window to the build-label title
 const SETTLE_MS = 2000;            // watch for late uncaught errors after boot
 const HARD_TIMEOUT_MS = 180000;    // the whole run, close included
+const UI_TIMEOUT_MS = 10000;
+const MAKO_ICON_SHA256 = 'baa99e545ce11bc5901ad882cda250739490b66004b5a32e876ba6a9ff11baa9';
+const EXPECTED_BUNDLE = [
+  ['Claude desktop', 'claude://claude.ai/new'],
+  ['Codex app', 'codex://threads/new'],
+  ['Mako PRs', 'https://github.com/ABlueAI/AgentCommandCenter/pulls'],
+  ['Project board', 'https://github.com/users/ABlueAI/projects'],
+  ['Obsidian vault', 'obsidian://open'],
+  ['Hermes docs', 'https://hermes-agent.nousresearch.com/docs/'],
+  ['Dodaios docs', 'https://github.com/Dodaios/Dodaios/tree/main/docs'],
+];
 
 // The folders app/renderer/speech-runtime-paths.js points the two speech engines at, relative to
 // the entry document, and the file pair ONNX Runtime loads from each (its ORT_WASM_FILES; that file
@@ -91,7 +106,7 @@ function verdict(obs) {
   // Issue #443: a rejection nothing awaited (Playwright's launch can raise one when the app exits at
   // once) is a failure of the run, reported, never a crash that skips the verdict.
   for (const e of obs.unhandled || []) failures.push(`unhandled rejection: ${e}`);
-  if (obs.hardTimeout) failures.push(`hard timeout: the run passed ${HARD_TIMEOUT_MS} ms`);
+  if (obs.hardTimeout) failures.push(`hard timeout: the run passed ${HARD_TIMEOUT_MS} ms${obs.activeStep ? ` during ${obs.activeStep}` : ''}`);
   return { ok: failures.length === 0, failures };
 }
 
@@ -129,14 +144,78 @@ function exitCodeFor(report, expectFail) {
   return report.ok ? 0 : 1;
 }
 
+async function runPcChecks({ electronApp, page, appDir, step }) {
+  const entryUrl = entryUrlFor(appDir);
+  await step('Step 97 — window security preferences', async () => {
+    const prefs = await electronApp.evaluate(({ BrowserWindow }, url) => {
+      const win = BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.getURL() === url);
+      if (!win) throw new Error('main window missing');
+      const { sandbox, webviewTag } = win.webContents.getLastWebPreferences();
+      return { sandbox, webviewTag };
+    }, entryUrl);
+    if (prefs.sandbox !== true || prefs.webviewTag !== false) {
+      throw new Error(`expected sandbox=true and webviewTag=false, saw sandbox=${prefs.sandbox} and webviewTag=${prefs.webviewTag}`);
+    }
+  });
+
+  await step('Step 29 — Quick Links bundle', async () => {
+    const timeout = UI_TIMEOUT_MS;
+    await page.locator('#quickLinksManage').click({ timeout });
+    await page.locator('#quickLinksAddBundle').click({ timeout });
+    await page.locator('#quickLinksSave').click({ timeout });
+    await page.locator('#quickLinksEditor').waitFor({ state: 'hidden', timeout });
+    const list = page.locator('#quickLinksList');
+    const count = await list.getByRole('button').count();
+    if (count !== EXPECTED_BUNDLE.length) throw new Error(`expected seven saved links, found ${count}`);
+
+    for (const [label] of EXPECTED_BUNDLE) {
+      const link = list.getByRole('button', { name: label, exact: true });
+      if (!await link.isVisible()) throw new Error(`saved link missing: ${label}`);
+      await link.click({ timeout });
+    }
+    const opened = await electronApp.evaluate(async ({ app }, { count, timeout }) => {
+      const { openedUrls } = app[Symbol.for('mako.first-window-smoke')];
+      const deadline = Date.now() + timeout;
+      while (openedUrls.length < count && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      return openedUrls;
+    }, { count, timeout });
+    if (opened.length !== count) throw new Error(`expected ${count} stubbed opens, saw ${opened.length}`);
+    for (const [index, [label, url]] of EXPECTED_BUNDLE.entries()) {
+      if (opened[index] !== url) throw new Error(`wrong dispatch target for ${label}`);
+    }
+  });
+
+  await step('Step 45 — window icon', async () => {
+    const icon = await electronApp.evaluate(({ app, BrowserWindow }, url) => {
+      const win = BrowserWindow.getAllWindows().find((candidate) => candidate.webContents.getURL() === url);
+      if (!win) throw new Error('main window missing');
+      return app[Symbol.for('mako.first-window-smoke')].icons.get(win.id);
+    }, entryUrl);
+    const expectedIcon = path.join(appDir, 'assets', 'mako.ico');
+    if (icon !== expectedIcon) throw new Error('main window must use app/assets/mako.ico');
+    const actualHash = createHash('sha256').update(fs.readFileSync(expectedIcon)).digest('hex');
+    if (actualHash !== MAKO_ICON_SHA256) throw new Error('app/assets/mako.ico SHA-256 differs from the approved icon');
+  });
+}
+
 async function run(opts) {
   const started = Date.now();
   const expectedUrl = entryUrlFor(opts.appDir);
   const obs = { expectedUrl, pageErrors: [], stepErrors: [] };
   const stepError = (step, e) => obs.stepErrors.push({ step, error: oneLine(e) });
+  const step = async (name, check) => {
+    if (obs.hardTimeout) return;
+    obs.activeStep = name;
+    try { await check(); } catch (e) { stepError(name, e); }
+    finally { obs.activeStep = null; }
+  };
   let electronApp = null;
   let page = null;
   let hardTimer = null;
+  let profile = null;
+  let launchPending = false;
 
   const hard = new Promise((resolve) => {
     hardTimer = setTimeout(() => { obs.hardTimeout = true; resolve(); }, HARD_TIMEOUT_MS);
@@ -155,18 +234,36 @@ async function run(opts) {
     try { executablePath = require(path.join(APP_DIR_DEFAULT, 'node_modules', 'electron')); }
     catch (e) { obs.launchError = `the pinned Electron did not load: ${oneLine(e)}`; return; }
 
-    // ELECTRON_RUN_AS_NODE would make Electron plain Node; strip it for the child only.
-    const env = Object.assign({}, process.env);
-    delete env.ELECTRON_RUN_AS_NODE;
+    // The negative fixtures keep their original checks. Only the actual dev copy uses seeded links.
+    const checkPcSteps = opts.appDir === APP_DIR_DEFAULT;
+    let userData;
     try {
+      profile = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'mako-first-window-'));
+      userData = path.join(profile, 'command-center-dev');
+      fs.mkdirSync(userData);
+      if (checkPcSteps) {
+        const projectsRoot = path.join(profile, 'projects');
+        fs.mkdirSync(projectsRoot);
+        fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ projectsRoot, selectedRepo: '' }));
+        fs.writeFileSync(path.join(userData, CONFIG_FILENAME), JSON.stringify({ schemaVersion: 1, entries: [] }));
+      }
+    } catch (e) { stepError('preparing the temporary profile', e); return; }
+    const env = { ...process.env, MAKO_FIRST_WINDOW_SMOKE_PROFILE: profile,
+      HOME: profile, USERPROFILE: profile, APPDATA: profile, LOCALAPPDATA: profile, XDG_CONFIG_HOME: profile };
+    // Strip Node-mode and user-supplied preloads from the child only.
+    delete env.ELECTRON_RUN_AS_NODE;
+    delete env.NODE_OPTIONS;
+    try {
+      launchPending = true;
       electronApp = await electron.launch({
         executablePath,
-        args: [opts.appDir, '--dev-instance'],
+        args: ['-r', path.join(__dirname, 'first-window-fixture.js'), opts.appDir, '--dev-instance'],
         cwd: opts.appDir,
         env,
         timeout: LAUNCH_TIMEOUT_MS,
       });
     } catch (e) { obs.launchError = oneLine(e); return; }
+    finally { launchPending = false; }
 
     try {
       page = await electronApp.firstWindow({ timeout: LAUNCH_TIMEOUT_MS });
@@ -204,7 +301,23 @@ async function run(opts) {
         return problems.length === 0 ? true : problems.join('; ').slice(0, 600);
       }, [SPEECH_RUNTIME_DIRS, SPEECH_RUNTIME_FILES]);
     } catch (e) { stepError('loading the local speech runtime', e); }
+    if (checkPcSteps && verdict(obs).ok) {
+      await step('checking the temporary profile', async () => {
+        const observed = await electronApp.evaluate(({ app }) => ({
+          marker: Boolean(app[Symbol.for('mako.first-window-smoke')]),
+          home: app.getPath('home'), appData: app.getPath('appData'), userData: app.getPath('userData'),
+        }));
+        if (!isIsolated(observed, { profile, userData })) throw new Error('the dev copy is outside the smoke fixture');
+      });
+      if (verdict(obs).ok) await runPcChecks({ electronApp, page, appDir: opts.appDir, step });
+    }
     await new Promise((r) => setTimeout(r, SETTLE_MS));
+    if (checkPcSteps && !obs.hardTimeout) {
+      await step('checking for renderer network requests', async () => {
+        const count = await electronApp.evaluate(({ app }) => app[Symbol.for('mako.first-window-smoke')].blockedRequests);
+        if (count !== 0) throw new Error(`blocked ${count} network request(s)`);
+      });
+    }
   })();
 
   await Promise.race([body, hard]);
@@ -227,12 +340,25 @@ async function run(opts) {
 
   if (electronApp) {
     const proc = electronApp.process();
-    const closed = await Promise.race([
-      electronApp.close().then(() => true, () => false),
-      new Promise((r) => setTimeout(() => r(false), 15000)),
+    let closeTimer;
+    const closeError = await Promise.race([
+      electronApp.close().then(() => null, oneLine),
+      new Promise((resolve) => { closeTimer = setTimeout(() => resolve('closing Electron timed out'), 15000); }),
     ]);
-    if (!closed && proc && proc.exitCode === null) {
-      try { proc.kill(); } catch (e) { result.killError = oneLine(e); }
+    clearTimeout(closeTimer);
+    if (closeError !== null) {
+      result.ok = false;
+      result.failures.push(`closing Electron: ${closeError}`);
+      if (proc && proc.exitCode === null) {
+        try { proc.kill(); } catch (e) { result.killError = oneLine(e); }
+      }
+    }
+  }
+  if (profile && !launchPending) {
+    try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+    catch (e) {
+      result.ok = false;
+      result.failures.push(`cleaning up the temporary profile: ${oneLine(e)}`);
     }
   }
 
@@ -280,6 +406,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  parseArgs, verdict, titleShowsBoot, entryUrlFor, BOOTED_TITLE, HARD_TIMEOUT_MS, recordUnhandledRejection, unhandledRejections, withLateRejections, exitCodeFor,
+  parseArgs, verdict, titleShowsBoot, entryUrlFor, BOOTED_TITLE, HARD_TIMEOUT_MS, recordUnhandledRejection, unhandledRejections, withLateRejections, exitCodeFor, runPcChecks,
   SPEECH_RUNTIME_DIRS, SPEECH_RUNTIME_FILES,
 };

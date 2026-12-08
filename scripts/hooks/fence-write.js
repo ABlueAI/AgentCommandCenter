@@ -63,6 +63,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const { randomUUID } = require('crypto');
 
 const WEBFETCH_MODE_ENV = 'BLUE_HELM_CONTROLLED_WEBFETCH_MODE';
 const WEBFETCH_ORIGIN = 'https://example.com';
@@ -80,9 +81,6 @@ const PAGE_SNAPSHOT_TOOL = 'mcp__playwright__browser_snapshot';
 const PAGE_POLICY_ENV_KEY = 'BLUE_HELM_PAGE_READER_POLICY';
 const PAGE_REFUSAL_MESSAGE =
   'Blocked by Mako page fence: this pane may only open public HTTPS pages and read them, with no file output. [fence-page-denied]';
-const PAGE_POLICY_REFUSAL_MESSAGE =
-  'Blocked by Mako page fence: the page URL check is unavailable. [fence-page-check-unavailable]';
-
 const HOOK_ALLOWED_TOOLS = ['Read', 'Write', 'Edit', 'MultiEdit', 'WebSearch', 'WebFetch'];
 const FILE_TOOLS = new Set(['Read', 'Write', 'Edit', 'MultiEdit']);
 const TOOL_REFUSAL_MESSAGE =
@@ -206,10 +204,25 @@ function isAllowedPath(cwd, target) {
   return absolute === lexical || isWithin(root, realOrNearest(absolute));
 }
 
-// Constant refusals only: none names a path, URL, host or port.
+const LOG_TOOLS = new Set([...HOOK_ALLOWED_TOOLS, PAGE_NAVIGATE_TOOL, PAGE_SNAPSHOT_TOOL]);
+let requestTool = 'UnknownTool';
+
+// Constant refusals only. An enrolled Web Scout hook also sends its known tool and tag to main.
 function refuse(message) {
-  process.stderr.write(message);
-  process.exit(2); // block
+  const directory = process.env.BLUE_HELM_FENCE_LOG_DIR;
+  let stderr = message;
+  if (directory) {
+    try {
+      if (!path.isAbsolute(directory)) throw new Error('Invalid log directory');
+      const tag = /\[(fence-[a-z-]+)\]$/.exec(message)[1];
+      const marker = path.join(directory, randomUUID() + '_' + requestTool + '_' + tag);
+      fs.closeSync(fs.openSync(marker, 'wx', 0o600));
+    } catch {
+      stderr += '\nThe fence could not record the refusal. [fence-log-write-failed]';
+    }
+  }
+  try { fs.writeSync(2, stderr); }
+  finally { process.exit(2); } // block even if stderr is closed
 }
 
 // Origin mode: exactly https://example.com on the default port, no userinfo. WHATWG parsing, the same
@@ -227,19 +240,42 @@ function isAllowedWebFetchUrl(url) {
 // The hook is deployed outside the checkout, so it uses that app-owned path for navigation only.
 function isAllowedPageUrl(url) {
   const policyPath = process.env[PAGE_POLICY_ENV_KEY];
-  if (!policyPath || !path.isAbsolute(policyPath)) refuse(PAGE_POLICY_REFUSAL_MESSAGE);
-  try {
-    const policy = require(policyPath);
-    if (typeof url === 'string' && url.length > policy.MAX_URL_LENGTH) return false;
-    // validatePageUrl trims its input, but the browser is given the string as sent. Refuse any URL
-    // with leading or trailing whitespace, so the browser opens exactly the string that was checked.
-    if (typeof url === 'string' && url !== url.trim()) return false;
-    const checked = policy.validatePageUrl(url);
-    if (checked.reason !== policy.REASON.CHECK_UNAVAILABLE) return checked.ok === true;
-  } catch {
-    refuse(PAGE_POLICY_REFUSAL_MESSAGE);
+  if (!policyPath) {
+    refuse('Blocked by Mako page fence: the page URL policy was not supplied. [fence-page-policy-missing]');
   }
-  refuse(PAGE_POLICY_REFUSAL_MESSAGE);
+  if (!path.isAbsolute(policyPath)) {
+    refuse('Blocked by Mako page fence: the page URL policy path is invalid. [fence-page-policy-path-invalid]');
+  }
+
+  let policy;
+  try {
+    policy = require(policyPath);
+  } catch {
+    refuse('Blocked by Mako page fence: the page URL policy could not load. [fence-page-policy-load-failed]');
+  }
+  let validatePageUrl, maxUrlLength, unavailableReason;
+  try {
+    ({ validatePageUrl, MAX_URL_LENGTH: maxUrlLength } = policy);
+    unavailableReason = policy.REASON.CHECK_UNAVAILABLE;
+    if (typeof validatePageUrl !== 'function' || !Number.isSafeInteger(maxUrlLength)
+        || maxUrlLength <= 0 || typeof unavailableReason !== 'string') throw new Error('Invalid policy');
+  } catch {
+    refuse('Blocked by Mako page fence: the page URL policy is invalid. [fence-page-policy-invalid]');
+  }
+
+  // The validator trims its input. Require the browser to receive exactly the string that was checked.
+  if (typeof url !== 'string' || url.length > maxUrlLength || url !== url.trim()) return false;
+  try {
+    const checked = validatePageUrl(url);
+    if (checked?.reason === unavailableReason) {
+      refuse('Blocked by Mako page fence: the page URL check dependency is unavailable. [fence-page-check-unavailable]');
+    }
+    if (checked?.ok === true && typeof checked.url === 'string') return true;
+    if (checked?.ok === false && typeof checked.reason === 'string') return false;
+    throw new Error('Invalid policy result');
+  } catch {
+    refuse('Blocked by Mako page fence: the page URL check failed. [fence-page-check-failed]');
+  }
 }
 
 let input = '';
@@ -251,6 +287,7 @@ process.stdin.on('end', () => {
   try { data = JSON.parse(input.replace(/^﻿/, '')); } catch { parsed = false; }
   const wellFormed = parsed && data !== null && typeof data === 'object' && !Array.isArray(data)
     && typeof data.tool_name === 'string';
+  if (wellFormed && LOG_TOOLS.has(data.tool_name)) requestTool = data.tool_name;
   if (!wellFormed) {
     if (mode !== WEBFETCH_DISABLED) refuse(INPUT_REFUSAL_MESSAGE);
     if (!parsed) process.exit(0); // `disabled` only: unparseable -> don't block (historical behaviour)
