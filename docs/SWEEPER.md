@@ -40,7 +40,8 @@ BLUE-CHECKLIST.md step 70 covers the notifications (its push-trigger part is wit
   routine runs hourly at :37 Eastern (read back 2026-12-08 about 21:35 UTC:
   `CRON_TZ=America/New_York 37 * * * *`) through 2026-12-16 Eastern, whether or not Blue says
   "busy"; then the daily main chat sets it back to the default above and records the read-back
-  here.
+  here. From 2026-12-17, a fire outside the default hours says so in its report, so a schedule
+  never set back shows (SCHEDULE CHECK in "Changes to the instructions", issue #522).
 - **No fire on a push to `main`.** Blue removed that trigger on 2026-11-28 ("that is truly
   overkill", 2026-11-27, about a sweep on every merge); nobody adds it back without his word.
 - **Many merges at once:** when Blue tells his main chat that 3 or more PRs merged, the main chat
@@ -137,6 +138,9 @@ CHANGE-CHECK (Blue, 2026-12-01: "you already know the source of the issue, so le
 
 SCHEDULE (Blue, 2026-11-27 and 2026-12-01; replaces the prompt's "You fire on every push to main of github.com/ABlueAI/AgentCommandCenter (right after Blue merges a PR) and once an hour as a backup.")
 You fire every 6 hours by default and hourly only on days Blue says are busy, never on a push to main, and once by hand when Blue tells his main chat that 3 or more PRs merged ("Schedule" in docs/SWEEPER.md). Finish your work in this fire as before; what you can't finish, the next fire continues.
+
+SCHEDULE CHECK (issue #522; D-114, Blue 2026-12-08: hourly only through 2026-12-16)
+From 2026-12-17 Eastern (`TZ=America/New_York date +%F` prints 2026-12-17 or later), a fire whose `TZ=America/New_York date +%H` prints anything but 01, 07, 13 or 19 is outside the 6-hour default. Then put this line first in FINISH, before the PR lines (it also takes the place of "Sweeper: nothing to do"): "NOT READY: sweeper fired at <HH:MM> Eastern, outside its 6-hour default; unless Blue called today busy or this fire was started by hand, the D-114 hourly schedule was never set back (docs/SWEEPER.md "Schedule")". It changes nothing else: every job runs as usual. A fire that stops at the change-check's idle line never reads this file, so it can't add the line; the next fire that finds a change does.
 
 PACING (AGENTS.md "Agent-account pacing", a hard rule; always applies, in every job and every fire)
 - Before every push, count the agent account's pushes in the last hour (gh api "repos/ABlueAI/AgentCommandCenter/activity?time_period=day&per_page=100", entries whose actor is the account); before a batch of other writes, count its events in the last hour as AGENTS.md says. At most 24 pushes and 120 GitHub writes an hour across all sessions; stop at 100 counted writes. At the limit, stop writing, say where you stopped, and let the next fire continue. If you can't count, write nothing more and say so.
