@@ -253,5 +253,5 @@ process.stdout.write('\nDOM: the conversation\n');
   assert(evil.textContent.includes('<img src=x onerror=alert(1)>'), 'markup in a message is shown as text (textContent only)');
 }
 
-process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+process.stdout.write(`\nbrain-conversation: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

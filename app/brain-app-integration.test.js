@@ -75,11 +75,14 @@ eq(S.needsToken, '#f2606b', 'which is the status-needs token');
 assert(perm && /Mako never answers this for you/.test(perm.text), 'with "Mako never answers this for you"');
 assert(cards.some((c) => c.kind === 'question' && /Which store/.test(c.text)), 'the question shows as a question card');
 eq(S.allowOnceButtons, 0, 'the permission card has no Allow once: approving happens in the pane');
+eq(S.syntheticDenyWrites, [], 'S81: a synthetic Deny click (code in the page) sends nothing to the pane');
+assert(/^Not sent: not-blue/.test(S.syntheticDenyNotice || ''), `and says why (got ${JSON.stringify(S.syntheticDenyNotice)})`);
 eq(S.writes, [{ id: p1, data: '\u001b' }, { id: p2, data: '2' }], 'Deny reached its pane as Esc and an answer as its digit, at the IPC boundary');
 eq(S.duplicateWrites, [], 'a second Deny on the same prompt sends nothing');
 eq(S.newPermissionShown, true, 'when the pane asks again, the new card shows the new command');
 eq(S.oldCommandOnNewCard, false, 'and not the answered request above it on the screen (read from where the pane last started working)');
 eq(S.focusState, 'permission', 'a click on a node opens the In-focus card in its state');
+eq(S.syntheticFocusDenyWrites, [], 'S81: a synthetic Deny on the In-focus card sends nothing');
 eq(S.denyWrites, [{ id: p1, data: '\u001b' }], 'Deny on the In-focus card reached the pane as Esc');
 assert(S.rightNow === true, 'Back to Right now shows the counts');
 

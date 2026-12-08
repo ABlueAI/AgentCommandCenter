@@ -432,7 +432,14 @@
     'widening-option': 'That choice widens what the agent may do; pick it in the pane if you want it.',
     'bad-answer': 'That isn\'t one of the choices on screen.',
     'unknown-action': 'Open the pane.',
+    'not-blue': 'Only your own click answers a permission request (S81); click Deny yourself, or open the pane.',
   });
+
+  /** S81: only Blue's own click (a real input event, isTrusted) answers a permission card; a
+   *  synthetic event or a call from code never does. Same check as brain-conversation.js isBlueClick. */
+  function isBlueClick(e) {
+    return !!e && e.isTrusted === true && (e.type === undefined || e.type === 'click');
+  }
 
   function createBrainStage(deps) {
     const d = deps || {};
@@ -547,6 +554,12 @@
     // and only a digit the menu offered or Esc goes out.
     // The check is against the pane as it is now (deps.readPane), not the stage's last snapshot,
     // and nothing is sent while the view is paused (its cards may be out of date).
+    function refuseNotBlue() {
+      notice(`Not sent: not-blue. ${REFUSAL_TEXT['not-blue']}`);
+      log('[brain] REFUSED: a permission answer that was not Blue\'s own click (not-blue)\n');
+      return Promise.resolve({ ok: false, reason: 'not-blue' });
+    }
+
     function act(action, id, signature, answerId) {
       if (st.paused) { notice('Not sent: view-paused. Resume the view, then answer.'); return Promise.resolve({ ok: false, reason: 'view-paused' }); }
       let task = taskById(id);
@@ -619,7 +632,7 @@
       };
       if (permission) {
         // No Allow once here (see keysForAction): approving happens in the pane.
-        btn('Deny', false, () => act('deny', t.id, sig), { 'data-action': 'deny' });
+        btn('Deny', false, (e) => (isBlueClick(e) ? act('deny', t.id, sig) : refuseNotBlue()), { 'data-action': 'deny' });
         actions.appendChild(h(doc, 'span', 'mk-meta', 'To allow it, open the pane.', { 'data-allow': 'in-pane' }));
       } else {
         for (const o of t.prompt.options) {
@@ -640,7 +653,7 @@
         let card;
         try {
           card = d.inFocus.buildInFocusCard(doc, focusTask(task, now()), {
-            deny: () => act('deny', task.id, sig),
+            deny: (_t, _a, e) => (isBlueClick(e) ? act('deny', task.id, sig) : refuseNotBlue()),
             answer: (_t, answerId) => act('answer', task.id, sig, answerId),
             interrupt: () => act('interrupt', task.id, ''),
             openPane: () => openPane(task.id),

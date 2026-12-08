@@ -216,7 +216,8 @@ class Node {
   getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
   fire(type, ev) { for (const fn of this.listeners[type] || []) fn(ev || { preventDefault() {} }); }
-  click() { if (!this.disabled) this.fire('click'); }
+  click() { if (!this.disabled) this.fire('click'); } // like el.click() from code: not trusted
+  userClick() { if (!this.disabled) this.fire('click', { isTrusted: true, type: 'click', preventDefault() {} }); } // Blue's own click
   focus() { this.focused = true; }
   select() {}
   all(pred, out) { out = out || []; for (const c of this.children) { if (pred(c)) out.push(c); c.all(pred, out); } return out; }
@@ -267,11 +268,17 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
   eq(permCard.all((n) => n.attrs['data-action'] === 'allowOnce').length, 0, 'the permission card has no Allow once (approve in the pane)');
   assert(permCard.all((n) => n.attrs['data-allow'] === 'in-pane').length === 1, 'it says to open the pane to allow it');
   const denyBtn = permCard.all((n) => n.attrs['data-action'] === 'deny')[0];
+  // S81: a synthetic click (code, an IPC message, a dispatch call) never answers a permission card.
   denyBtn.click();
+  denyBtn.fire('click', { isTrusted: false, type: 'click' });
+  eq(sent, [], 'a synthetic Deny click sends nothing (only Blue\'s own click answers a permission card)');
+  assert(/^Not sent: not-blue/.test(status()), 'and says why, never silent');
+  assert(logs.some((l) => /REFUSED: .*not-blue/.test(l)), 'and logs the refusal');
+  denyBtn.userClick();
   await_(() => {
     eq(sent, [['pty1', '\u001b']], 'Deny on the card reaches the pane as Esc');
     assert(/^Key sent to Run tests; check that it moved on/.test(status()), 'the notice says the key was sent, not that the pane moved on');
-    denyBtn.click();
+    denyBtn.userClick();
   }, () => {
     eq(sent.length, 1, 'a second click on the same prompt sends nothing');
     assert(/^Not sent: already-answered/.test(status()), 'and says it was already answered');
@@ -285,7 +292,7 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
 
     // The pane moves on to another permission request; the stage hasn't refreshed yet.
     live.pty1 = pane('pty1', 'attention', { title: 'Run tests', statusSince: NOW - 2 * MIN, lines: PERMISSION_LINES.map((l) => l.replace(/npm test/g, 'rm -rf build')) });
-    cardOf('permission').all((n) => n.attrs['data-action'] === 'deny')[0].click();
+    cardOf('permission').all((n) => n.attrs['data-action'] === 'deny')[0].userClick();
   }, () => {
     eq(sent.length, 2, 'a stale card\'s Deny sends nothing: the click is checked against the pane now');
     assert(/^Not sent: prompt-changed/.test(status()), 'and says the prompt changed');
@@ -298,6 +305,9 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     const deny = card.all((n) => n.attrs['data-action'] === 'deny')[0];
     assert(deny && deny.disabled === false, 'Deny is wired on the In-focus card');
     deny.click();
+    eq(sent.length, 2, 'a synthetic Deny on the In-focus card sends nothing');
+    assert(/^Not sent: not-blue/.test(status()), 'and says why');
+    deny.userClick();
   }, () => {
     eq(sent[2], ['pty1', '\u001b'], 'Deny on the In-focus card reaches the pane as Esc');
 
@@ -368,7 +378,7 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     host2 = new Node('div');
     const s2 = B.createBrainStage({ doc, host: host2, now: () => NOW, inFocus: F, onKeys: () => Promise.resolve({ ok: false, reason: 'pty-gone' }), onOpenPane: () => {} });
     s2.update([pane('z', 'attention', { lines: PERMISSION_LINES })]);
-    host2.all((n) => n.attrs['data-action'] === 'deny')[0].click();
+    host2.all((n) => n.attrs['data-action'] === 'deny')[0].userClick();
   }, () => {
     assert(/^Not sent: pty-gone/.test(byId(host2, 'makoStageFindStatus').textContent), 'a write the pane refused is shown, never silent');
   });

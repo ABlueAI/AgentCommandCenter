@@ -61,6 +61,15 @@ const PERMISSION = [
 const QUESTION = ['Which store should the history use?', '❯ 1. Adapter', '  2. Port', ''].join('\r\n');
 
 function send(channel, payload) { win.webContents.send(channel, payload); }
+// S81: Blue's own click. A real mouse event through Electron's input pipeline (isTrusted in the
+// page), unlike el.click() from executeJavaScript, which a permission card must refuse.
+async function realClick(selector) {
+  const at = await run(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center', inline: 'center' }); const b = el.getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+  if (!at) throw new Error(`realClick: nothing matches ${selector}`);
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+  win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+  win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+}
 
 async function open(name, settings) {
   progress(`${name}: loading`);
@@ -171,7 +180,12 @@ async function scenarioStage() {
   // A card answer reaches the pane.
   const w0 = ipc.ptyWrite.length;
   out.allowOnceButtons = await run(`document.querySelectorAll('#makoConvoCards article[data-kind=permission] [data-action=allowOnce]').length`);
+  // S81: a synthetic click (code in the page) never answers a permission card.
   await run(`document.querySelector('#makoConvoCards article[data-kind=permission] [data-action=deny]').click(); true`);
+  await sleep(150);
+  out.syntheticDenyWrites = ipc.ptyWrite.slice(w0);
+  out.syntheticDenyNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
+  await realClick('#makoConvoCards article[data-kind=permission] [data-action=deny]');
   await sleep(150);
   await run(`document.querySelector('#makoConvoCards article[data-kind=question] [data-answer="opt-2"]').click(); true`);
   await sleep(150);
@@ -179,7 +193,7 @@ async function scenarioStage() {
 
   // A second Deny on the same prompt sends nothing (one answer per prompt).
   const wDup = ipc.ptyWrite.length;
-  await run(`(() => { const b = document.querySelector('#makoConvoCards article[data-kind=permission] [data-action=deny]'); if (b) b.click(); return true; })()`);
+  if (await run(`!!document.querySelector('#makoConvoCards article[data-kind=permission] [data-action=deny]')`)) await realClick('#makoConvoCards article[data-kind=permission] [data-action=deny]');
   await sleep(150);
   out.duplicateWrites = ipc.ptyWrite.slice(wDup);
   // The pane moves on: it works, then asks a new permission for another command.
@@ -197,6 +211,9 @@ async function scenarioStage() {
   out.focusState = await run(`(() => { const c = document.querySelector('#makoBrainRight .mk-infocus'); return c ? c.getAttribute('data-state') : null; })()`);
   const w1 = ipc.ptyWrite.length;
   await run(`document.querySelector('#makoBrainRight [data-action=deny]').click(); true`);
+  await sleep(150);
+  out.syntheticFocusDenyWrites = ipc.ptyWrite.slice(w1);
+  await realClick('#makoBrainRight [data-action=deny]');
   await sleep(150);
   out.denyWrites = ipc.ptyWrite.slice(w1);
   await run(`document.querySelector('#makoBrainRight [data-action=backToRightNow]').click(); true`);
