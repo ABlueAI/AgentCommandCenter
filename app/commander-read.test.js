@@ -42,6 +42,7 @@ const pulls = [
   pr({ number: 19, title: 'S71: outsider', user: { login: 'someone' } }), // not a claim
   pr({ number: 20, title: 'S72: by Blue', user: { login: 'ABlueAI' } }), // Blue's claim counts
   pr({ number: 21, labels: L('runner'), user: { login: 'someone' } }), // runner label, not agent: not stalled
+  pr({ number: 22, title: 'S78: built ahead', labels: L('runner', 'builds-ahead') }), // builds ahead (D-115): a claim, held, not stalled
 ];
 const claimIssues = [
   { title: 'S26: codex claim', user: { login: 'ABlueAgent' } },
@@ -58,8 +59,8 @@ const events = [
 const s = summarize({ pulls, claimIssues, events, eventsReachedHourBack: true, now });
 assert(JSON.stringify(s.livePRs) === '[10]', 'live units: only PRs holding a live lock, as docs/RUNNER.md counts (got ' + JSON.stringify(s.livePRs) + ')');
 assert(s.liveUnits === 1, 'liveUnits is their count');
-assert(JSON.stringify(s.stalledRunnerPRs) === '[11,17]', 'stalled runner PRs: agent, runner label, draft, unheld, no live lock (got ' + JSON.stringify(s.stalledRunnerPRs) + ')');
-assert(JSON.stringify(s.claimedSessions) === '["S26","S54","S66","S72"]', 'claims: agent or Blue PRs and agent-claimed issues, never forks or others (got ' + JSON.stringify(s.claimedSessions) + ')');
+assert(JSON.stringify(s.stalledRunnerPRs) === '[11,17]', 'stalled runner PRs: agent, runner label, draft, unheld (no needs-blue, waits-for-merge or builds-ahead), no live lock (got ' + JSON.stringify(s.stalledRunnerPRs) + ')');
+assert(JSON.stringify(s.claimedSessions) === '["S26","S54","S66","S72","S78"]', 'claims: agent or Blue PRs (a builds-ahead draft too) and agent-claimed issues, never forks or others (got ' + JSON.stringify(s.claimedSessions) + ')');
 assert(s.pushesLastHour === 2 && s.writesLastHour === 3, 'counts the agent logins\' pushes and writes in the last hour only');
 assert(s.pacingCountable === true, 'pacing is countable once the listing reached an hour back');
 assert(summarize({ pulls: [], claimIssues: [], events: [], eventsReachedHourBack: false, now }).pacingCountable === false,

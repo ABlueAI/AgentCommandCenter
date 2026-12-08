@@ -8,6 +8,7 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
 const helpers = require('./helper-programs');
+const gitHardening = require('./git-hardening');
 const crypto = require('crypto');
 const pty = require('@lydell/node-pty'); // prebuilt ConPTY — powers in-app terminals
 // Video-scout's Gemini model/media-resolution options are untrusted IPC input, same posture as
@@ -33,6 +34,7 @@ const { createNavGuards } = require('./nav-guard');
 // (launchers.test.js / launcher-authz.test.js); the byte-invariance of the fenced-role gate + the
 // whole pty-start handler is asserted by launcher-fence-invariant.test.js.
 const { createLauncherAuthorizer } = require('./launcher-authz');
+const { isNetworkOrDevicePath } = require('./launchers');
 // The launcher IPC boundary: gate -> authorize -> resolve exe -> shell-free spawn. Pure + unit-tested
 // (launcher-ipc.test.js); an untrusted sender or unauthorized dir spawns zero children.
 const { createLauncherIpc } = require('./launcher-ipc');
@@ -113,6 +115,8 @@ const {
   createAdmissionPtyBoundary,
 } = require('./admission-pty-boundary');
 const { prepareAdmissionPaneLaunch, closeAfterFailedSpawn } = require('./admission-pane-launch');
+// #341: one opening-prompt rule for pty-start's check and the command builder's own splice.
+const { isSafeOpeningPrompt, openingPromptArg, INVALID_OPENING_PROMPT } = require('./opening-prompt');
 // K8 media-permission boundary: both session permission handlers come from this pure,
 // dependency-free, unit-tested module (media-permission-policy.test.js). A grant requires
 // the trusted window's main frame + the exact entry document + audio-only proof; every
@@ -354,7 +358,9 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     // (authority-level.js). Never set for a fenced role; permissionModeArg re-checks both. S31: with
     // the level's explicit tool lists first, because the env scrub forces the mode to default.
     cmd += authorityArgs(launch);
-    if (initialPrompt) cmd += ' "' + initialPrompt + '"';
+    // #341: the builder guards its own splice. openingPromptArg applies pty-start's allowlist again
+    // and throws on anything else, so no caller can put a quote, `$` or backtick into -Command.
+    cmd += openingPromptArg(initialPrompt);
     if (definition) {
       cmd += ' --agents $env:' + ROLE_ARG_ENV;
       if (definition.settingsArg) cmd += ' --settings $env:' + ROLE_SETTINGS_ENV;
@@ -1351,7 +1357,7 @@ const geminiKeyIpc = createGeminiKeyIpc({
   saveSecure,
   getKey: () => geminiKey,
   setKey: (k) => { geminiKey = k; },
-  logRefusal: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
+  logRefusal: (line) => tlog(line, 'error'),
 });
 ipcMain.handle('get-gemini-key-status', (e) => geminiKeyIpc.handleStatus(e));
 ipcMain.handle('set-gemini-key', (e, key) => geminiKeyIpc.handleSet(e, key));
@@ -1764,21 +1770,37 @@ ipcMain.handle('review-diff', async (e, req) => {
   if (!isLaunchRequest(req, ['worktree', 'base'])) return refuse('invalid-request');
   const base = req.base === undefined ? 'main' : req.base;
   if (!validBranchName(base)) return refuse('invalid-branch-name');
+  // Every git run here gets a minimal environment and config that stops git starting programs the
+  // worktree's own config or attributes name (issue #366; app/git-hardening.js).
+  const baseGitEnv = gitHardening.gitEnv(process.env);
   // Git checks the complete ref grammar too (main's #316 guard), on top of the branch-name rule.
-  try { await runHelper('git', ['check-ref-format', '--allow-onelevel', base], { windowsHide: true }); }
+  try { await runHelper('git', ['check-ref-format', '--allow-onelevel', base], { env: baseGitEnv, windowsHide: true }); }
   catch (error) {
     if (error && error.code === 1) return refuse('invalid-branch-name');
     return refuse('git-ref-check-failed', helperError(error));
   }
   const dir = launcherAuthorizer.authorize(req.worktree);
   if (!dir.ok) return refuse(dir.reason);
+  // The worktree's filter and diff drivers, so each one's command can be emptied for the runs below.
+  let gitEnv;
+  try {
+    const names = await runHelper('git', ['-C', dir.dir, ...gitHardening.CONFIG_LIST_ARGS],
+      { env: baseGitEnv, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+    // A git older than 2.31 ignores the command-scope config without a word: refuse instead.
+    if (!gitHardening.commandScopeApplied(names)) {
+      return refuse('git-config-check-failed', 'git ignored its command-line config; git 2.31 or later is needed');
+    }
+    gitEnv = gitHardening.worktreeGitEnv(process.env, names);
+  } catch (error) {
+    return refuse('git-config-check-failed', helperError(error) + helperDetail(error));
+  }
   // A review diff covers tracked files only, so untracked additions would be left out silently:
   // refuse and name them (up to five) so the operator can stage them and retry.
   const fileName = '.agent-review.diff';
   let untracked;
   try {
     const listing = await runHelper('git', ['-C', dir.dir, 'ls-files', '--others', '--exclude-standard', '-z'],
-      { maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+      { env: gitEnv, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
     untracked = listing.split('\0').filter((name) => name && name !== fileName);
   } catch (error) {
     return refuse('git-untracked-check-failed', helperError(error));
@@ -1790,8 +1812,8 @@ ipcMain.handle('review-diff', async (e, req) => {
   }
   let diff;
   try {
-    diff = await runHelper('git', ['-C', dir.dir, 'diff', '--end-of-options', `refs/heads/${base}`, '--'],
-      { maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+    diff = await runHelper('git', ['-C', dir.dir, 'diff', ...gitHardening.DIFF_SAFETY_ARGS, '--end-of-options',
+      `refs/heads/${base}`, '--'], { env: gitEnv, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
   } catch (error) {
     return refuse('git-diff-failed', helperError(error));
   }
@@ -1832,6 +1854,23 @@ function outputSandboxRoot(root, create) {
     if (!fs.lstatSync(dir).isDirectory()) throw new Error('invalid-outputs-root');
   }
   return outputs;
+}
+
+// #341: spend a prepared sandbox's one launch. `realDir` is the authorizer's resolved folder; each
+// key is resolved the same way, as the authorizer matched it. Returns false if no key for this role
+// resolves to it (already spent, or never prepared), so the caller refuses.
+function consumePreparedOutputDir(realDir, role) {
+  for (const [key, owner] of preparedOutputDirs) {
+    if (owner !== role) continue;
+    let real;
+    // A key that no longer resolves (deleted, unreadable) can't match; the launch then refuses.
+    try { real = fs.realpathSync.native(key); } catch { continue; }
+    if (equalLaunchPaths(real, realDir)) {
+      preparedOutputDirs.delete(key);
+      return true;
+    }
+  }
+  return false;
 }
 
 function listOutputSandboxes(root, role) {
@@ -2091,18 +2130,22 @@ ipcMain.handle('set-agent-token', (e, token) => {
   const t = norm.token;
   if (!isAgentToken(t)) return { ok: false, error: 'not a GitHub token' };
   if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: 'safeStorage encryption not available on this system' };
-  const refuse = (action, category) => {
-    const error = `could not ${action} (${category})`;
-    tlog(`[agent-git] token save refused: ${error}`, 'error');
-    return { ok: false, error };
-  };
+  // The renderer shows and logs the returned refusal once.
+  const refuse = (action, category) => ({ ok: false, error: `could not ${action} (${category})` });
   let s;
   try { s = loadSecure(); }
   catch (err) { return refuse('read secure.json', secureStoreReason(err)); }
   try { s.agentGitTokenEnc = safeStorage.encryptString(t).toString('base64'); }
-  catch (err) { return refuse('encrypt the token', err?.name === 'TypeError' ? 'invalid encryption input' : 'safeStorage error'); }
+  catch (err) {
+    const code = secureStoreReason({ code: err?.code });
+    const fallback = err?.name === 'TypeError' ? 'invalid encryption input' : 'safeStorage error';
+    return refuse('encrypt the token', code === 'unknown error' ? fallback : code);
+  }
   try { saveSecure(s); }
-  catch (err) { return refuse('save secure.json', secureStoreReason(err)); }
+  catch (err) {
+    const category = secureStoreReason(err);
+    return refuse('save secure.json', category === 'not a JSON object' ? 'invalid write input' : category);
+  }
   agentGitToken = t;
   agentGitTokenLoadIssue = null;
   tlog(`[agent-git] ABlueAgent token stored; new agent panes push as ABlueAgent${norm.removed ? ` (${norm.removed} invisible or space character(s) removed)` : ''}`);
@@ -2111,12 +2154,20 @@ ipcMain.handle('set-agent-token', (e, token) => {
 ipcMain.handle('clear-agent-token', (e) => {
   const g = launcherGate.assess(e);
   if (!g.ok) return { ok: false, error: g.reason };
+  const refuse = (action, category) => {
+    const error = `could not ${action} (${category})`;
+    tlog(`[agent-git] token clear refused: ${error}`, 'error');
+    return { ok: false, error };
+  };
   let s;
   try { s = loadSecure(); }
-  catch { return { ok: false, error: 'could not read secure.json' }; }
+  catch (err) { return refuse('read secure.json', secureStoreReason(err)); }
   delete s.agentGitTokenEnc;
   try { saveSecure(s); }
-  catch { return { ok: false, error: 'could not save secure.json' }; }
+  catch (err) {
+    const category = secureStoreReason(err);
+    return refuse('save secure.json', category === 'not a JSON object' ? 'invalid write input' : category);
+  }
   agentGitToken = null;
   agentGitTokenLoadIssue = null;
   tlog('[agent-git] ABlueAgent token cleared; new agent panes use your own git login');
@@ -2282,6 +2333,9 @@ function ptyLaunchInputRefusal(opts, launch) {
   if (!validPtySize(cols, rows)) return 'invalid-terminal-size';
   if (cwd !== undefined && (typeof cwd !== 'string' || cwd.length > 4096
     || !path.isAbsolute(cwd) || /[\x00-\x1f\x7f]/.test(cwd))) return 'invalid-working-directory';
+  // Issue #394: refused at classification, so no pty-start route (the fenced-role check included)
+  // resolves a network or device path.
+  if (cwd !== undefined && isNetworkOrDevicePath(cwd)) return 'network-path';
   if (model !== undefined && !VALID_MODELS.has(model)) return 'invalid-launch-model';
   if (effort !== undefined && !VALID_EFFORTS.has(effort)) return 'invalid-launch-effort';
   if (initialPrompt !== undefined && (typeof initialPrompt !== 'string' || initialPrompt.length > 4096
@@ -2376,10 +2430,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   // into the -Command string as one quoted argument (buildAgentCommand), so only plain characters pass.
   const refuse = (reason) => refuseLaunch('Pane launch', reason);
   if (ptys.has(id)) return refuse('pane-already-running');
-  if (opts.initialPrompt !== undefined && opts.initialPrompt !== ''
-      && !/^[A-Za-z0-9][A-Za-z0-9 .,/!?_:()'-]*$/.test(opts.initialPrompt)) {
-    return refuse('invalid-opening-prompt');
-  }
+  if (!isSafeOpeningPrompt(opts.initialPrompt)) return refuse(INVALID_OPENING_PROMPT);
 
   // The main process requires fenced roles to launch inside the ensure-output-dir sandbox.
   // That working directory is the sandbox root for the tool hook's separate file checks.
@@ -2413,6 +2464,11 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     const sandbox = launcherAuthorizer.authorize(declaredCwd, { sandboxRole: launch.role });
     if (!sandbox.ok) return refuse(sandbox.reason);
     if (!equalLaunchPaths(sandbox.dir, resolvedCwd)) return refuse('not-authorized');
+    // #341: a prepared sandbox is single-use. Its authorization is spent here, before anything else
+    // can run (pty-start is synchronous), so a second pane can never start in a folder an earlier
+    // fenced agent has already written to, for the rest of the session. A launch refused after this
+    // point prepares a fresh sandbox, as every new launch from the renderer already does.
+    if (!consumePreparedOutputDir(sandbox.dir, launch.role)) return refuse('not-authorized');
     tlog('pty-start: fenced-role cwd check PASSED');
 
     // PHASE 2, AND ONLY NOW. Containment is established. The role's deployed definition is read and
@@ -2516,7 +2572,19 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === 'claude'))
       ? crypto.randomUUID() : null);
   if (!launch.videoScout) {
-    const run = buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition); // role / bare CLI / undefined => plain shell
+    let run;
+    try {
+      run = buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition); // role / bare CLI / undefined => plain shell
+    } catch (error) {
+      // #341: the builder refused its own input. The pre-claim check makes this unreachable today; if
+      // it ever fires, hand back the admission claim taken above and refuse visibly, never a plain shell.
+      closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
+      if (error && error.message === INVALID_OPENING_PROMPT) return refuse(INVALID_OPENING_PROMPT);
+      // Any other throw is a builder bug: keep its name and message (one bounded line, no prompt text)
+      // so the Logs tab says what broke.
+      return refuseLaunch('Pane launch', 'command-build-failed',
+        boundedDetail(`${(error && error.name) || 'Error'}: ${(error && error.message) || 'no message'}`));
+    }
     if (run) args.push('-Command', run);
   }
 

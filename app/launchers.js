@@ -35,7 +35,17 @@ const MAX_DIR_LEN = 4096; // generous absolute ceiling; a real Windows path is f
 // string UNCHANGED (canonicalization + set-membership is launcher-authz.js's job, against real fs), or
 // { ok:false, reason } — a bounded reason CONSTANT, never the offending value, so a refusal log line
 // can never become an injection/spoofing sink. Order: type/empty -> blank -> length -> control chars
-// -> forbidden metacharacters -> absolute -> no `..` traversal segment.
+// -> forbidden metacharacters -> absolute -> not a network or device path -> no `..` traversal segment.
+// Issue #394: true for a path that names another machine or a device rather than a local folder: two
+// leading separators (a network share "\\host\share" or "//host/share", a device path "\\?\..." or
+// "\\.\...") or, on Windows, an NT path "\??\...". Mako's repositories, worktrees and sandboxes are
+// local folders, so none of them has such a path.
+function isNetworkOrDevicePath(p, isWin = IS_WIN) {
+  if (typeof p !== 'string') return false;
+  if (/^[\\/]{2}/.test(p)) return true;
+  return isWin && /^[\\/]\?\?[\\/]/.test(p);
+}
+
 function normalizeLauncherDir(raw) {
   if (typeof raw !== 'string' || raw.length === 0) return { ok: false, reason: 'not-a-string' };
   if (raw.trim().length === 0) return { ok: false, reason: 'blank' };
@@ -44,9 +54,17 @@ function normalizeLauncherDir(raw) {
   for (const ch of FORBIDDEN_DIR_CHARS) {
     if (raw.indexOf(ch) !== -1) return { ok: false, reason: 'forbidden-char' };
   }
-  // Absolute-path requirement. path.isAbsolute accepts a Windows drive-absolute ("C:\...") or UNC path
-  // and rejects a bare drive-relative ("\foo") or any relative path.
+  // Absolute-path requirement. path.isAbsolute rejects any relative path; on Windows it also accepts a
+  // UNC or device path and a root-relative "\foo", which the two checks below refuse.
   if (!path.isAbsolute(raw)) return { ok: false, reason: 'not-absolute' };
+  // Issue #394: a network or device path is refused here, before the authorizer resolves it, so this
+  // string never reaches the file system. A local-looking path whose real path is a network path (a
+  // mapped network drive, or a link to a share) is refused by the same check on the canonical path,
+  // after realpath has resolved it.
+  if (isNetworkOrDevicePath(raw)) return { ok: false, reason: 'network-path' };
+  // On Windows only a drive-letter path ("C:\...") names a local folder; "\foo" depends on the
+  // current drive.
+  if (IS_WIN && !/^[A-Za-z]:[\\/]/.test(raw)) return { ok: false, reason: 'not-absolute' };
   // A launcher directory must never contain a `..` traversal segment. Canonicalization would resolve
   // it later, but refuse it early and visibly rather than silently normalize an attacker's path.
   const segs = raw.split(/[\\/]+/);
@@ -78,6 +96,7 @@ function openTerminalSpec(exe, dir) { return { cmd: exe, args: ['-w', '0', 'nt',
 module.exports = {
   IS_WIN,
   FORBIDDEN_DIR_CHARS,
+  isNetworkOrDevicePath,
   TERMINAL_FORBIDDEN_DIR_CHARS,
   normalizeLauncherDir,
   checkTerminalDir,

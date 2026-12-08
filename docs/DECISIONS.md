@@ -2,6 +2,24 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+## 2026-12-08: build ahead on an open PR (D-115)
+
+Blue said this on 2026-12-08 in his desktop main chat (Mako main), which relayed it to the session
+that wrote this PR; his words are quoted as that hand-off relayed them (not verified here: this
+cloud session can't see that chat). It came up because the plan's long serial chains (the Composer
+rows alone are about 10 in a row, each needing the one before merged) leave lanes idle for hours
+while one PR waits for review or for his merge, in a full-tilt usage week (2026-12-08 to 12-16).
+D-114 is kept free for the 2026-12-08 full-tilt settings. How AGENTS.md, docs/RUNNER.md,
+docs/SWEEPER.md and `app/commander-read.js` carry it out is proposed in this PR; merging it
+approves that. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-115: build ahead.** When a plan row's only unmet Need is one open PR #X that is in its review loop or marked ready, a builder may start the row on a branch cut from #X's head instead of waiting. Its claim PR is a draft targeting `main`, labelled `builds-ahead`; it builds, tests and pushes, but is not reviewed, sent to Codex or marked ready until #X merges; then it merges `main` and is reviewed on its own diff only. One level only. AGENTS.md "How work flows" step 2 gives the rule; it replaces that step's "wait for it to merge, or put the change in that PR" as the only choices, and keeps "no stacked PRs". It narrows the 2026-10-18 entry "Every PR targets `main`; no stacked PRs", which stays in force otherwise. | "Why can't we just keep building? ... we're not going to be able to push PR until this is ready, but we're building in the background"; to the proposal: "Write the build-ahead PR rule. Yeah, sure. Let's do it." |
+| **🤖 Claude decided: who may be a base, and who builds ahead.** #X must be from a branch in this repository, opened by an agent login, with CI green on its latest head, an "Independent review (Opus)" by an agent login posted or marked ready, no `needs-blue` label, and no change to `.claude/`, `.github/`, `agent-roles/` or the rule files Codex PRs already can't get fixes on (a builder on #X's head would run its unapproved hooks and rules). The builder stops merging #X's new heads while #X stops qualifying. Only Claude builders build ahead; the Codex lane has no claim step for it (a follow-up, if wanted). Builder's reading of "in its review loop or marked ready; not a draft still being built": a fork's or Dependabot's head would bring outside code into an agent branch, and a `needs-blue` base may be held by a CRITICAL finding. | Builder's reading. |
+| **🤖 Claude decided: the runner may build ahead, after ready work.** A runner fire takes a build-ahead row only when no `READY` row has all its Needs met, so work that can merge still goes first; a builds-ahead draft counts toward the parallel cap like any other draft. Builder's reading of "building in the background": the hourly runner is the background builder. | Builder's reading. |
+| **🤖 Claude decided: a closed base.** If #X is closed unmerged, the builder moves its own commits onto a new branch from `main` with a new claim PR and closes the old one, or closes it saying why the work can't stand without #X. The PR sweeper only reports it, never closes or moves it; the runner's next fire may (docs/RUNNER.md). A new branch, not a reset of the old one, because a reset needs a force-push. | Builder's reading. |
+| **🤖 Claude decided: "not stalled" in code too.** The commander's reader (`app/commander-read.js`) treats a `builds-ahead` label like `needs-blue` and `waits-for-merge`: held, not a stalled runner PR, so the commander doesn't start fires to resume a PR that is only waiting. The PR sweeper's Job E leaves it alone while #X is open, and once #X merges does the merge-`main` step if its builder has ended. | Builder's reading. |
 ## 2026-12-06: Blue's decisions of 2026-12-06 (D-105 to D-113)
 
 Blue said these on 2026-12-06 in his desktop main chat (Mako main), which relayed them to the

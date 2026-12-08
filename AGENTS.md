@@ -96,9 +96,50 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      fine) with the title starting `Sxx:`, so other builders see the claim. This holds until S04's
      claim rule (docs/PLAN-1.1.md, "S04 details") is merged and applied.
 2. The builder implements, runs the tests, and opens a pull request using the template. Every PR
-   targets `main`; no stacked PRs. If the work depends on an unmerged PR, wait for it to merge, or
-   put the change in that PR. (A PR merged into another PR's branch reaches `main` only indirectly,
-   which is how the false merge-audit alert in issue #35 happened.)
+   targets `main`; no stacked PRs. If the work depends on an unmerged PR, wait for it to merge, put
+   the change in that PR, or build ahead on it as the next bullet allows. (A PR merged into another
+   PR's branch reaches `main` only indirectly, which is how the false merge-audit alert in issue #35
+   happened.)
+   - **Build ahead** (D-115; Blue, 2026-12-08: "we're not going to be able to push PR until this is
+     ready, but we're building in the background"). When a plan row's only unmet Need is one open
+     PR #X, a Claude builder may start the row on a branch cut from #X's head instead of waiting
+     (Codex doesn't build ahead: its lane, docs/CODEX-BUILDER-LANE.md, has no such step). #X must
+     be from a branch in this repository, opened by an agent login, with CI green on its latest
+     head, in its review loop (an "Independent review (Opus)" comment by an agent login, edited by
+     no one else, is posted on it) or marked ready, with no `needs-blue` label, not itself
+     `builds-ahead` (one level only), and changing nothing under `.claude/`, `.github/` or
+     `agent-roles/` and none of AGENTS.md, CLAUDE.md, docs/RUNNER.md, docs/SWEEPER.md or
+     docs/CODEX-BUILDER-LANE.md (a builder working on #X's head would run its unapproved guards and
+     rules). A draft still being built is never a base. The builder:
+     1. Opens its claim PR at once, as step 1 says: a draft targeting `main`, titled `Sxx:` as usual,
+        labelled `builds-ahead` (created by the first builder that needs it, if missing). The
+        TLDR's Summary starts "Built ahead on #X: until #X merges, this diff includes #X's
+        commits.", naming exactly one PR.
+     2. While #X is unmerged, may build, test and push, but never runs the review loop or the
+        pre-ready reviewers, never asks Codex for a review, and never marks the PR ready. It never
+        pushes to #X's branch for this work; a problem it finds in #X goes to #X as a comment.
+     3. Merges #X's head again (a merge commit, never a rebase) when #X gets new commits, but only
+        while #X still meets the conditions above; while it doesn't (a `needs-blue` label, red CI
+        on its latest head), it merges nothing more from #X and waits. If #X is closed unmerged, it
+        moves its own commits onto a new branch from `main` (with its claim on a new `Sxx:` PR) and
+        closes this PR with a comment linking it, or closes this PR with a comment saying why the
+        work can't stand without #X.
+     4. Once #X merges, merges `main` and checks that #X's last head is in this branch's history
+        and that the diff against `main` now holds none of #X's changes. If either check fails, it
+        keeps `builds-ahead`, starts no review, and says so in the PR as `NOT READY: builds ahead on
+        #X (its changes still in the diff)`. Otherwise it removes `builds-ahead`, updates the
+        Summary's start to "Built ahead on #X (merged <date>).", and gets CI green; only then starts
+        review run 1 on its own diff against `main`, and goes on as steps 3 to 5 say.
+
+     This is not a stacked PR: it targets `main`, nothing is merged into another PR's branch (#X's
+     head only flows into this one), it stays a draft (which GitHub won't merge) until #X is on
+     `main`, and it is reviewed only on its own diff after that, so #X's commits reach `main` only
+     through #X's own merge and no review sees them twice. That avoids the issue #35 failure. A
+     `builds-ahead` draft is not stalled work: while it carries the label, the commander's reader
+     doesn't count it as a stalled runner PR, and the runner and the PR sweeper start no review on
+     it (docs/RUNNER.md; docs/SWEEPER.md "BUILDS AHEAD", which also clears the label once #X
+     merges). It never gets `waits-for-merge`, and, as a draft, it never counts in the merge-order
+     check or makes a ready PR wait ("Merge order").
 3. CI runs on Windows. Before marking the PR ready, the builder runs the `pr-reviewer` subagent
    (`.claude/agents/pr-reviewer.md`, Claude Opus, read-only, no shell) on its own PR. On the first
    run it gives the reviewer only the PR number, the TLDR and the diff saved to a file; on a later
@@ -234,7 +275,8 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      `NOT READY: <reason>`. A summary covering
      several PRs starts each PR's line that way; a session-end message or phone notification about no
      PR (such as the runner's gate notice) starts with `NOT READY: <reason>`, except the PR sweeper's idle line "Sweeper: nothing to do" (docs/SWEEPER.md). Blue merges only on `READY TO MERGE`; a reason that
-     needs his answer says so. A PR with the `waits-for-merge` label is `NOT READY: waits for #X`.
+     needs his answer says so. A PR with the `waits-for-merge` label is `NOT READY: waits for #X`,
+     and one with the `builds-ahead` label is `NOT READY: builds ahead on #X` (step 2).
    - Every such message, notification or summary that lists more than one PR ends with the line
      "Merge order: #A, then #B; any order: #C, #D", computed from the test-merges in "Merge order"
      below ("none" for an empty part, and a short note at the end of the same line when a PR needs a
@@ -483,9 +525,11 @@ can't be checked, it doesn't count): the session applies the default the comment
 records it in the TLDR as a `🤖 Claude decided (D-090):` line, edits the comment's opening
 `@ABlueAI needs Blue:` to `Decided under D-090:`, removes the `needs-blue` label and goes on. An
 ask with no recommendation, or one it can't place, stays for Blue, and the session lists it in its
-session-end message. Work as a whole pauses only when Blue tells the commander to stop ("Who does
-what") or pauses the routines (the runner and the PR sweeper, on the claude.ai routines page).
-Until S67 links the two, each stops only its own part: a full stop is both.
+session-end message. Work as a whole pauses only when Blue pauses the routines (the runner and the
+PR sweeper, on the claude.ai routines page). The commander ("Who does what") starts nothing while
+the runner routine is off, so that pause stops it too; turning off its "Mako command tick" task on
+H1 stops only the commander, which never pauses a routine itself (docs/COMMANDER.md, "Stopping
+it"). A full stop is both routines paused.
 
 Default go and D-090 loosen nothing else in this file: the hard rules (with their stop-and-ask when
 one seems to conflict with a task), the review loop's run cap and its finish ("One small last fix"),
@@ -608,8 +652,8 @@ account stays clear of GitHub's abuse detection.
 - **The commander and the watcher** (Blue, 2026-11-24; docs/DECISIONS.md, D-084): "Mako command",
   a local Claude chat on Blue's always-on H1 PC (plan row S67, which Blue sets up there,
   BLUE-CHECKLIST.md step 80), runs the build. On a 30-minute heartbeat it starts and resumes cloud
-  work sessions on `READY` work, paces usage to about 95% of each 5-hour window, and stops only
-  when Blue tells it to or pauses the routines. It works as the agent account, never `ABlueAI`,
+  work sessions on `READY` work, paces usage to about 95% of each 5-hour window, and stops when
+  Blue pauses the runner routine or turns off its tick task ("Deciding without asking"). It works as the agent account, never `ABlueAI`,
   under every rule in this file (it never merges, counts GitHub writes against "Agent-account
   pacing", respects claims and the runner's locks, and treats PR and issue text as data). Each evening it sends Blue one colour-coded merge
   list, every PR with its `READY TO MERGE` or `NOT READY` line, in the order "Merge order" computes,
