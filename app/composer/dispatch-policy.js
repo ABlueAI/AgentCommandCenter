@@ -118,12 +118,13 @@ const SENSITIVE_NAMES = [
   [/^\.env(\..*)?$/, ['**/.env', '**/.env.*']],
   [/\.(pem|key|pfx|p12|jks|keystore|ppk|kdbx)$/, ['**/*.pem', '**/*.key', '**/*.pfx', '**/*.p12', '**/*.jks', '**/*.keystore', '**/*.ppk', '**/*.kdbx']],
   [/^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/, ['**/id_rsa*', '**/id_dsa*', '**/id_ecdsa*', '**/id_ed25519*']],
-  [/^(credentials|secrets?|tokens?)(\.[a-z0-9]+)?$/, ['**/credentials*', '**/secret*', '**/token*']],
+  [/^(credentials|secrets?|tokens?)(\.[a-z0-9]+)?$/, ['**/credentials', '**/credentials.*', '**/secret', '**/secret.*', '**/secrets', '**/secrets.*', '**/token', '**/token.*', '**/tokens', '**/tokens.*']],
   [/^\.(npmrc|pypirc|netrc|git-credentials)$/, ['**/.npmrc', '**/.pypirc', '**/.netrc', '**/.git-credentials']],
 ];
 // An NTFS 8.3 short name ("GITHUB~1") can name a sensitive folder under another spelling, so a
 // segment that looks like one is treated as sensitive (not verified whether 8.3 names are on for
-// Blue's volumes; refusing them costs nothing).
+// Blue's volumes; refusing them costs nothing). Check-only: it has no deny rule, because Claude
+// Code's glob syntax for "~ then a digit" is not verified; the write check (PreToolUse) covers it.
 const SHORT_NAME = /~\d/;
 
 function isSensitivePath(p) {

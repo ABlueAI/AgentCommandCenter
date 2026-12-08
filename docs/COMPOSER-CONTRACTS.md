@@ -211,7 +211,8 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   NTFS short name (`~1`). A Tier 1 or 2 lane can't declare one (`launcher_guard_denied` at the plan),
   and its worker's write to one is refused even if declared. `workerDenyRules(tier)` builds the
   Claude Code deny rules for a worker's `--settings` from the same list (a test checks every entry
-  has one; the rule syntax is not verified against a live Claude Code, S80 checks it).
+  has one and that no glob is broader than the check; the short-name rule is check-only; the rule
+  syntax is not verified against a live Claude Code, S80 checks it).
 - `send-path.js`: the checked send path. One send per pane at a time. A pane waiting on Blue or
   still working gets nothing typed: the brief is `queued_waiting_on_you` and delivered once its turn
   ends, but not while Pause all is on and never into a stopped lane (its queued brief is dropped
@@ -225,8 +226,10 @@ The real server, in the main process, on the same eight schemas as the stand-in.
 - `dispatch-server.js`: the core (every check, blocking, before anything happens; starts run one at
   a time, so starts in flight can't pass the 3-agent count or Pause all together; a pane whose
   status can't be read counts as running; a refusal is recorded in the event log with its tool and
-  code, and says so if it couldn't be), the per-pane token registry (revoking a token ends its live
-  connection), and the MCP server for one caller. Codex lanes are `not_built` at start until S83
+  code, and says so if it couldn't be; Resume all delivers the briefs held during the pause), the
+  per-pane token registry (revoking a token ends its live connection when the registry is created
+  with `onRevoke` pointing at the pipe's `dropCaller`, as S80 must wire it), and the MCP server for
+  one caller. Codex lanes are `not_built` at start until S83
   builds Codex status. A caller reaches only the plans and panes it made. Blue's own actions have no tool:
   `approve` ("start" for one lane or all, or "max"), `resumeAll`, `noteInput('blue')` and
   `onWorkerWrite` (a worker's write, from its PreToolUse hook: a refused write sends Esc, records

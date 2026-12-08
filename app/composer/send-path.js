@@ -162,7 +162,7 @@ function createSendPath(deps) {
     }
   }
 
-  return { send, deliverQueued, dropQueued, isQueued: (id) => queued.has(id) };
+  return { send, deliverQueued, dropQueued, isQueued: (id) => queued.has(id), queuedPanes: () => [...queued.keys()] };
 }
 
 module.exports = { createSendPath, SendError, CONFIRM_MS, POLL_MS, MAX_RETRIES };

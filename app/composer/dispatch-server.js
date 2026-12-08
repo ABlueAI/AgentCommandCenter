@@ -176,7 +176,7 @@ function createDispatchCore(deps) {
         const paneId = plan.started.get(after);
         if (!paneId) { unfinished.push(after); continue; }
         const s = await liveState(panes.get(paneId));
-        if (s !== 'gone') unfinished.push(after); // a finished lane whose pane is still open holds its files
+        if (s !== 'turn_ended' && s !== 'gone') unfinished.push(after); // its files stay held by the running-lanes check below
       }
       const running = await runningLanes((p) => p.repo === plan.repo);
       check(policy.runtimeLaneConflict(lane, running.map((p) => p.lane), unfinished));
@@ -349,11 +349,23 @@ function createDispatchCore(deps) {
       onEvent({ type: 'approved', caller_id: caller, plan_id: planId, lanes: ids, kind });
     },
     pauseAll: (by) => pauseAll(by === 'phrase' ? 'phrase' : 'button'),
-    resumeAll(by) {
-      if (!paused) return null;
+    // Resume all also delivers the briefs held during the pause: a pane whose turn ended while
+    // paused (Pause all's own Esc ends it) reports no further state change, so waiting for one would
+    // hold its brief forever.
+    async resumeAll(by) {
+      if (!paused) return { problem: null, delivered: [] };
       paused = false;
       pausedSince = null;
-      return record({ kind: 'resume', by: by === 'phrase' ? 'phrase' : 'button' });
+      const problem = record({ kind: 'resume', by: by === 'phrase' ? 'phrase' : 'button' });
+      const delivered = [];
+      const held = typeof d.sendPath.queuedPanes === 'function' ? d.sendPath.queuedPanes() : [];
+      for (const paneId of held) {
+        const p = panes.get(paneId);
+        if (!p || stopped.has(paneId)) continue;
+        delivered.push(await d.sendPath.deliverQueued(paneId, await liveState(p)));
+      }
+      if (problem) onEvent({ type: 'warning', warnings: [`resume not recorded: ${problem}`] });
+      return { problem, delivered };
     },
     isPaused: () => paused,
     // A pane's state changed (pane-status): deliver a queued brief once its turn has ended.

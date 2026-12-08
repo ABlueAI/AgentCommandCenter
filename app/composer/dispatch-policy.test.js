@@ -131,6 +131,8 @@ process.stdout.write('Worker deny rules\n');
   assert(p.SENSITIVE_NAMES.every(([, g]) => g.length > 0 && g.every((x) => edits.has(x))), 'every sensitive file-name pattern has its deny globs');
   const samples = ['a.ppk', 'a.kdbx', 'a.jks', 'a.keystore', 'id_dsa', 'id_ecdsa', 'tokens.json', '.pypirc', '.netrc', 'CLAUDE.local.md', '.mcp.json'];
   assert(samples.every((x) => p.isSensitivePath(`deep/${x}`)), 'the names the run-1 review found missing are sensitive');
+  // the other direction: no deny glob covers a file the check lets a Tier 1 lane declare
+  assert(!p.isSensitivePath('app/tokenizer.js') && !edits.has('**/token*') && !edits.has('**/secret*'), 'the deny globs are no broader than the check (app/tokenizer.js is neither)');
 }
 
 process.stdout.write('Every refusal uses a contract code\n');

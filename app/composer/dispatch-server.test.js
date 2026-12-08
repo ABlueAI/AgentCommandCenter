@@ -241,7 +241,7 @@ async function main() {
     assert(refused(await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l3' }), 'paused') && launches.length === 2, 'nothing new starts while paused');
     assert(refused(await core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF }), 'paused'), 'no brief is sent while paused');
     assert(records().some((x) => x.kind === 'pause'), 'the pause is in the event log');
-    core.resumeAll('button');
+    await core.resumeAll('button');
     assert(!core.isPaused() && (await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l3' })).ok, 'after Resume all (Blue\'s, not a tool), work starts again');
     const i = await core.handle('c1', 'interrupt', { pane_id: b });
     assert(i.ok && i.ok.sent === 'esc' && writes[writes.length - 1][1] === '\u001b' && live.has(b), 'interrupt sends Esc and ends no process');
@@ -353,6 +353,28 @@ async function main() {
     const before = writes.filter((w) => w[1].startsWith('\u001b[200~')).length;
     assert((await core.onPaneState(p, 'turn_ended')) === null && writes.filter((w) => w[1].startsWith('\u001b[200~')).length === before, 'after Pause all, the queued brief is not typed when the turn ends');
     void records; void events;
+  }
+  {
+    // review run 2: a brief held through Pause all is delivered by Resume all, with no further state event
+    const { core, writes, live } = rig();
+    const id = await plan(core, 'c1', [LANE()]);
+    const p = (await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' })).ok.pane_id;
+    live.get(p).state = 'working';
+    await core.handle('c1', 'send_brief', { pane_id: p, ...BRIEF });
+    await core.handle('c1', 'pause_all', {});
+    live.get(p).state = 'turn_ended';
+    await core.onPaneState(p, 'turn_ended');
+    const pastes = () => writes.filter((w) => w[0] === p && w[1].startsWith('\u001b[200~')).length;
+    const before = pastes();
+    const r = await core.resumeAll('button');
+    assert(r.delivered.length === 1 && r.delivered[0].delivery === 'delivered' && pastes() === before + 1, 'Resume all delivers the brief held during the pause, with no further state event');
+  }
+  {
+    const { core, live } = rig();
+    const id = await plan(core, 'c1', [LANE({ lane_id: 'a', files: ['a.js'] }), LANE({ lane_id: 'b', files: ['b.js'], after: ['a'] })]);
+    await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'a' });
+    live.get('pane-1').state = 'turn_ended';
+    assert((await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'b' })).ok, 'a lane waiting for one with other files starts once that turn has ended');
   }
   {
     const { core, writes, live, events } = rig();
