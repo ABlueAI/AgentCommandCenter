@@ -231,8 +231,11 @@ async function main() {
   }
 
   section('answerBranchStatus: the IPC answer, with the launchers\' real authorizer');
+  // The launcher check accepts only drive-letter folders on Windows (issue #394, PR #478), so the
+  // fake folders carry a drive there; the authorizer itself runs with isWin:false (exact compare).
+  const D = process.platform === 'win32' ? 'C:' : '';
   {
-    const fakeFs = { '/p/repo': true, '/p/repo-agent': true, '/elsewhere': true };
+    const fakeFs = { [D + '/p/repo']: true, [D + '/p/repo-agent']: true, [D + '/elsewhere']: true };
     const mkAuth = (listFn) => createLauncherAuthorizer({
       realpath: (p) => { if (!fakeFs[p]) throw new Error('ENOENT'); return p; },
       isDirectory: () => true, listAuthorizedDirs: listFn, isWin: false,
@@ -240,30 +243,30 @@ async function main() {
     const ran = [];
     const exec = (c, args, o, cb) => { ran.push(args[1]); cb(null, Z(...H('h:' + args[1]))); };
     const res = await answerBranchStatus({
-      listAuthorizedDirs: async () => ({ dirs: ['/p/repo', '/p/repo-agent'], failures: [] }),
+      listAuthorizedDirs: async () => ({ dirs: [D + '/p/repo', D + '/p/repo-agent'], failures: [] }),
       createAuthorizer: mkAuth, execFile: exec,
-    }, ['/p/repo-agent', '/elsewhere', 42, null, '/p/../p/repo', '/missing']);
-    assert(res[0].ok === true && res[0].head === 'h:/p/repo-agent', 'an authorized worktree is read');
+    }, [D + '/p/repo-agent', D + '/elsewhere', 42, null, D + '/p/../p/repo', D + '/missing']);
+    assert(res[0].ok === true && res[0].head === 'h:' + D + '/p/repo-agent', 'an authorized worktree is read');
     assert(res[1].ok === false && res[1].error === 'not-authorized', 'a folder outside the set: not-authorized');
     assert(res[2].error === 'not-a-string' && res[3].error === 'not-a-string', 'non-strings are refused by the launcher check');
     assert(res[4].error === 'traversal', 'a .. path is refused');
     assert(res[5].error === 'unresolved-path', 'a missing folder is refused');
-    assert(JSON.stringify(ran) === JSON.stringify(['/p/repo-agent']), 'git ran only on the one authorized path');
+    assert(JSON.stringify(ran) === JSON.stringify([D + '/p/repo-agent']), 'git ran only on the one authorized path');
   }
   {
     const ran = [];
     const res = await answerBranchStatus({
-      listAuthorizedDirs: async () => ({ dirs: [], failures: [{ step: 'git-worktree-list', repo: '/p/repo', detail: 'fatal: x' }] }),
+      listAuthorizedDirs: async () => ({ dirs: [], failures: [{ step: 'git-worktree-list', repo: D + '/p/repo', detail: 'fatal: x' }] }),
       createAuthorizer: (listFn) => createLauncherAuthorizer({ realpath: (p) => p, isDirectory: () => true, listAuthorizedDirs: listFn, isWin: false }),
       execFile: (c, a, o, cb) => { ran.push(a); cb(null, ''); },
-    }, ['/p/repo-agent']);
-    assert(res[0].ok === false && res[0].error === 'enumeration-failed' && res[0].detail === 'git-worktree-list /p/repo: fatal: x', 'when the listing failed, a path not in the set says so, with the failure');
+    }, [D + '/p/repo-agent']);
+    assert(res[0].ok === false && res[0].error === 'enumeration-failed' && res[0].detail === 'git-worktree-list ' + D + '/p/repo: fatal: x', 'when the listing failed, a path not in the set says so, with the failure');
     assert(ran.length === 0, 'and git never runs');
     const res2 = await answerBranchStatus({
       listAuthorizedDirs: async () => { throw new Error('boom'); },
       createAuthorizer: (listFn) => createLauncherAuthorizer({ realpath: (p) => p, isDirectory: () => true, listAuthorizedDirs: listFn, isWin: false }),
       execFile: () => { ran.push(1); },
-    }, ['/a']);
+    }, [D + '/a']);
     assert(res2[0].error === 'enumeration-failed' && /boom/.test(res2[0].detail) && ran.length === 0, 'a listing that throws refuses every path with its reason');
     let threw = false;
     try { await answerBranchStatus({}, 'x'); } catch (e) { threw = e.message === REASON.INVALID_INPUT; }
