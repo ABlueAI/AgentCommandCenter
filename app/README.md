@@ -8,14 +8,14 @@ git worktree. A BridgeSpace-style ADE built on proven tools.
 ## Run it
 ```powershell
 cd D:\Workspace\agent-command-center\app
-npm ci           # first time only: installs the locked tree from package-lock.json (Electron + node-pty + xterm)
+npm ci           # first time, and again after a pull that changes package-lock.json (Electron + node-pty + xterm)
 npm start
 ```
 (Or double-click the **Mako** desktop shortcut.)
 
 ## What it does
-- **Repo picker** — scans your projects root (default `D:\Workspace`; change it in **Settings** →
-  **Today's settings** → **Change projects folder**, or with 📁 in the old layout) for git repos.
+- **Repo picker** — scans your projects root (default `D:\Workspace`; change it with 📁 in the top bar,
+  or in **Settings** → **Today's settings** → **Change projects folder**) for git repos.
 - **Embedded terminals** — agents run *inside* the app: "+ New" creates an `agent/<task>`
   worktree (via `../scripts/new-agent.ps1`) and opens a real ConPTY terminal running your
   chosen CLI. The **Terminals** tab tiles them in a multi-pane grid (`+ Shell` for a plain shell).
