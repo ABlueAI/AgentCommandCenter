@@ -40,8 +40,10 @@ Mako says so: its header tooltip, and one Logs-tab line at each High launch, tel
 Shift+Tab three times for auto mode. Turning the scrub off for High panes would start them in auto,
 but would break the AGENTS.md security rule; that is Blue's decision (issue #503's PR). Mako passes
 the rules below through
-`--allowedTools` and `--disallowedTools`. Whether Claude Code applies `--allowedTools` under the scrub is
-**unverified**. The sets live in `app/authority-level.js` (`ALLOWED_TOOLS`, `DISALLOWED_TOOLS`).
+`--allowedTools` and `--disallowedTools`. Claude Code applies both lists under the scrub
+(**verified** 2026-12-08, Claude Code 2.1.339, in print mode with the scrub on, asking the agent to
+write a file: with Minimum's lists the Write tool wasn't there at all and no file was made; with
+High's lists the file was written without a prompt). The sets live in `app/authority-level.js` (`ALLOWED_TOOLS`, `DISALLOWED_TOOLS`).
 
 | Level | Explicit allows | Explicit denies |
 |---|---|---|

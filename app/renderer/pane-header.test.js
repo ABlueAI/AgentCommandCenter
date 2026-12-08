@@ -55,12 +55,18 @@ eq(H.mountTags(doc, bare, H.describeTags({ branch: 'b' })), 1, 'a header with no
 // and a High launch says so once in the Logs tab.
 process.stdout.write('\nthe scrub-forced default mode (#503)\n');
 const titleOf = (authority) => H.describeTags({ cli: 'claude', authority })[0].title;
-assert(!/auto mode$|plan mode/.test(titleOf('high') + titleOf('minimum')), 'no tooltip says the pane is in auto or plan mode');
-assert(/Shift\+Tab three times for auto mode/.test(titleOf('high')), 'the High tooltip says how to reach auto mode');
+for (const level of ['minimum', 'medium', 'high']) {
+  assert(!/^Started at \w+: (auto|plan) mode/.test(titleOf(level)), `${level}: the tooltip doesn't say the pane is in auto or plan mode`);
+}
+assert(/Shift\+Tab three times for auto mode$/.test(titleOf('high')), 'the High tooltip says how to reach auto mode');
 assert(/edit tools are denied/.test(titleOf('minimum')), 'the Minimum tooltip names what holds: the edit tools are denied');
 eq(H.launchNotice({ cli: 'claude', authority: 'high' }), H.HIGH_LAUNCH_NOTICE, 'a Claude pane at High gets the notice');
 assert(/^\[authority\] High: .*default mode.*Shift\+Tab three times.*#503\)\.\n$/.test(H.HIGH_LAUNCH_NOTICE), 'the notice is one Logs line naming default mode, the keystrokes and the issue');
-eq(H.launchNotice({ cli: 'claude', authority: 'high', readOnly: true }), null, 'a read-only role at High gets none: its fence holds');
+eq(H.launchNotice({ cli: 'claude', authority: 'high', readOnly: true }), H.HIGH_LAUNCH_NOTICE,
+  'a read-only, unfenced role at High (reviewer, codebase-scout) gets it too: main sends it auto as well');
+eq(H.launchNotice({ cli: 'claude', authority: 'high', fenced: true }), null, 'a fenced role at High gets none: main sends it no mode');
+eq(texts(H.describeTags({ cli: 'claude', authority: 'high', fenced: true, branch: 'b' })), ['b', 'fenced'], 'a fenced role shows "fenced", not a level');
+assert(/no permission mode at any level/.test(H.describeTags({ cli: 'claude', authority: 'high', fenced: true })[0].title), 'its tooltip says why');
 for (const authority of ['minimum', 'medium', 'maximum', undefined]) {
   eq(H.launchNotice({ cli: 'claude', authority }), null, `${authority}: no notice`);
 }

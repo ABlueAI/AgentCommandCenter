@@ -1,6 +1,6 @@
 'use strict';
 // Run: node app/renderer/authority-launch-paths.test.js
-// #503: Blue saw a Claude pane at High start in accept edits, not auto. This proves Mako's side of
+// #503: Blue saw a Claude pane at High start like Medium (accept edits), not auto. This proves Mako's side of
 // every launch path sends High and builds `--permission-mode auto`. The cause is Claude Code: with
 // CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 it prints "Permission mode forced to default" and ignores the
 // flag (docs/AUTHORITY-LEVELS.md). The Logs line that says so is checked here too.
@@ -34,6 +34,24 @@ process.stdout.write('\nrenderer: the High launch notice (#503)\n');
 assert(/authorityNotice = window\.ccPaneHeader\.launchNotice\(headerOpts\);/.test(app), 'the notice is worked out from the same options as the header tag');
 assert(/acknowledgeStart\(\{ ok: true, id \}\);\r?\n\s*if \(authorityNotice\) appendLog\(authorityNotice\);/.test(app),
   'it is logged once, only after main accepted the start');
+
+process.stdout.write('\nrenderer: fenced roles match main (#503)\n');
+// The header and the notice treat a role as fenced from the renderer's ROLES table; main decides
+// from FENCED_ROLES. The two lists must name the same roles.
+const mainFenced = (main.match(/const FENCED_ROLES = new Set\(\[([^\]]*)\]\)/) || [, ''])[1]
+  .split(',').map((s) => s.trim().replace(/^'|'$/g, '')).filter(Boolean).sort();
+const rolesBlock = (app.match(/const ROLES = \{([\s\S]*?)\n\};/) || [, ''])[1];
+const rendererFenced = rolesBlock.split(/\r?\n/).filter((l) => /\bfenced: true\b/.test(l))
+  .map((l) => (l.match(/^\s*'?([\w-]+)'?:/) || [, ''])[1]).filter(Boolean).sort();
+assert(mainFenced.length === 4, `main names four fenced roles (got ${mainFenced.join(', ')})`);
+assert(JSON.stringify(rendererFenced) === JSON.stringify(mainFenced), `the renderer's fenced roles are main's (got ${rendererFenced.join(', ')})`);
+assert(/fenced: role \? ROLES\[role\]\.fenced === true : false/.test(app), 'the header options carry the fenced flag');
+
+process.stdout.write('\nrenderer: the toolbar selector tooltip (#503)\n');
+const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+const selectTitle = (html.match(/<select id="authoritySelect" title="([^"]*)"/) || [, ''])[1];
+assert(/starts every pane in default mode/.test(selectTitle) && /Shift\+Tab three times/.test(selectTitle), 'it says panes start in default mode and how to reach auto');
+assert(!/Minimum: plan mode|High: auto mode/.test(selectTitle), 'it no longer says Minimum is plan mode or High is auto mode');
 
 process.stdout.write('\nmain: the level reaches the command\n');
 assert(/'cwd', 'cli', 'agent', 'role', 'authority',/.test(main), 'pty-start accepts the authority field');

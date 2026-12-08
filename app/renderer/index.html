@@ -166,7 +166,7 @@
           <!-- S10 one-click authority: the level new Claude panes start at (authority-choice.js). Main maps
                it to a permission mode (app/authority-level.js); Maximum opens a cloud session instead. -->
           <label class="muted small" for="authoritySelect">Authority</label>
-          <select id="authoritySelect" title="Authority for Claude panes you start next. Minimum: plan mode, no edits. Medium: edits accepted, commands ask. High: auto mode. Maximum: the task goes to a cloud session (claude.ai/code), never this PC. Fenced roles keep their own fence.">
+          <select id="authoritySelect" title="Authority for Claude panes you start next. Mako asks for the mode in each name, but with its env scrub on Claude Code starts every pane in default mode (issue #503). Minimum: no edits (the edit tools are denied). Medium: edits in the pane's folder accepted, commands ask. High: starts like Medium; press Shift+Tab three times in the pane for auto mode. Maximum: the task goes to a cloud session (claude.ai/code), never this PC. Fenced roles keep their own fence.">
             <option value="minimum">Minimum · plan</option>
             <option value="medium">Medium · accept edits</option>
             <option value="high">High · auto</option>
