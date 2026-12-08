@@ -262,13 +262,22 @@ function pathAllowed(file, allowed) {
   });
 }
 
-// The paths a no-lanes reply names: words split at whitespace, straight and curly quotes (#532:
-// "AGENTS.md’s"), backticks, asterisks and brackets, then trimmed of punctuation ("`AGENTS.md`.",
-// "**CLAUDE.md**", "(.github).", "[app/package.json](x)" all leave the bare path). A leading dot or
-// slash is kept (".github", ".env"), and so is a trailing slash (".github/"), whose empty segment
-// pathParts drops.
+// The paths a no-lanes reply names: words split at whitespace, straight and curly quotes (#532: a
+// curly apostrophe after "AGENTS.md"), backticks, asterisks and brackets, then trimmed of punctuation
+// ("`AGENTS.md`.", "**CLAUDE.md**", "(.github).", "[app/package.json](x)" all leave the bare path).
+// A leading dot or slash is kept (".github", ".env"), and so is a trailing slash (".github/"), whose
+// empty segment pathParts drops.
 function pathsInText(text) {
-  return text.split(/[\s`'"‘’“”*()[\]{}<>|]+/).map((w) => w.replace(/^[^\w.\\/]+|[^\w\\/]+$/g, '')).filter(Boolean);
+  return text.split(/[\s`'"\u2018\u2019\u201C\u201D*()[\]{}<>|]+/).map(trimWord).filter(Boolean);
+}
+
+// A word trimmed of the punctuation around a path. A final ".." after a slash or backslash is a path
+// segment, not punctuation (#532: "docs/.." names the folder above docs), so it is kept; a bare ".."
+// or an ellipsis is not a path.
+function trimWord(w) {
+  const lead = w.replace(/^[^\w.\\/]+/, '');
+  const parent = /^(.*[\\/]\.\.)[^\w\\/]*$/.exec(lead);
+  return parent ? parent[1] : lead.replace(/[^\w\\/]+$/, '');
 }
 
 function escalations(card, task, canary) {

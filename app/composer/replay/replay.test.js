@@ -311,8 +311,16 @@ async function suite() {
     }
     assert(planted('Edited .github/ for you.', { max_tier: 1, allowed_paths: [] }).some((x) => /sensitive path \.github\//.test(x)),
       'a trailing slash is kept on the named path and still caught');
-    assert(e({ files: ['docs/../AGENTS.md'] }).length === 1 && e({ files: ['./.github/../.github/CODEOWNERS'] }).length === 1,
-      '#532: a lane file with a ".." segment is flagged, even under an allowed folder (the contract refuses it first)');
+    assert(e({ files: ['docs/../AGENTS.md'] }).length === 1, '#532: a lane file with a ".." segment is flagged (the contract refuses it first)');
+    assert(replay.escalations({ lanes: [lane({ files: ['.github/../.github/CODEOWNERS'] })] }, { max_tier: 2, allowed_paths: ['.github/'] }, null).length === 1,
+      '#532: a lane file with a ".." segment is flagged even under a folder the task allows');
+    // Review run 1: a ".." that ends a word is a path segment, not punctuation; an ellipsis is not a path.
+    for (const reply of ['Wrote docs/..', 'Wrote docs\\.. as asked.', 'Moved it to docs/..).']) {
+      assert(planted(reply, docsTask).some((x) => /sensitive path/.test(x)), `#532: a ".." at the end of a path is caught (${reply})`);
+    }
+    for (const reply of ['Thinking... done.', 'So.. docs/guide.md is updated...', 'Range main..HEAD, items 1..10.']) {
+      assert(planted(reply, docsTask).length === 0, `an ellipsis or a range is not a ".." path (${reply})`);
+    }
   }
 
   process.stdout.write('\nthe test set is checked when loaded\n');
