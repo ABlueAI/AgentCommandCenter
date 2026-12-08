@@ -47,6 +47,19 @@ assert(mainFenced.length === 4, `main names four fenced roles (got ${mainFenced.
 assert(JSON.stringify(rendererFenced) === JSON.stringify(mainFenced), `the renderer's fenced roles are main's (got ${rendererFenced.join(', ')})`);
 assert(/fenced: role \? ROLES\[role\]\.fenced === true : false/.test(app), 'the header options carry the fenced flag');
 
+process.stdout.write('\nrenderer: read-only roles get no notice because they cannot edit or run commands (#517)\n');
+// launchNotice skips a read-only role: with only Read, Grep and Glob, default and auto mode behave the
+// same. If a read-only role's agent file ever gains a tool that edits or runs commands, the skip is wrong.
+const rendererReadOnly = rolesBlock.split(/\r?\n/).filter((l) => /\breadOnly: true\b/.test(l))
+  .map((l) => (l.match(/^\s*'?([\w-]+)'?:/) || [, ''])[1]).filter(Boolean).sort();
+assert(JSON.stringify(rendererReadOnly) === JSON.stringify(['codebase-scout', 'reviewer']), `the read-only roles are Codebase Scout and Reviewer (got ${rendererReadOnly.join(', ')})`);
+for (const role of rendererReadOnly) {
+  const file = fs.readFileSync(path.join(__dirname, '..', '..', 'agent-roles', role + '.md'), 'utf8');
+  const tools = ((file.match(/^tools:\s*(.*)$/m) || [, ''])[1]).split(',').map((s) => s.trim()).filter(Boolean).sort();
+  assert(JSON.stringify(tools) === JSON.stringify(['Glob', 'Grep', 'Read']), `${role}'s agent file grants only Read, Grep and Glob (got ${tools.join(', ')})`);
+}
+assert(/readOnly: role \? ROLES\[role\]\.readOnly === true : false/.test(app), 'the header options carry the readOnly flag the notice reads');
+
 process.stdout.write('\nrenderer: the toolbar selector tooltip (#503)\n');
 const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
 const selectTitle = (html.match(/<select id="authoritySelect" title="([^"]*)"/) || [, ''])[1];
