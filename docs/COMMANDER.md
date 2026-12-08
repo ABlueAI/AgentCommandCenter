@@ -3,7 +3,9 @@
 "Mako command" runs the build from Blue's always-on H1 PC: it starts the cloud routines that build
 `READY` plan rows and resume runner PRs that stopped mid-build, keeps usage to about 95% of each
 5-hour window, and gets Blue one merge list each evening (Blue, 2026-11-24, docs/DECISIONS.md
-D-084). Mako main, the laptop chat, is the watcher and runs no daily build sessions. S19's control
+D-084). Mako main, the laptop chat, is the watcher: it builds nothing itself, but since D-116
+(2026-12-08) it starts and restarts the build lanes as cloud sessions (AGENTS.md "Who does what",
+"Build lanes"). S19's control
 room and S51's Composer take the commander over inside Mako later.
 
 This file holds its tick prompt and the reasons behind Blue's set-up steps (BLUE-CHECKLIST.md step
@@ -108,7 +110,8 @@ So:
 
 - **Pause the routines** on claude.ai/code/routines. Each tick reads the routines with RemoteTrigger
   first, and starts nothing while the "Mako all-day runner" routine is off, so this one switch stops
-  the runner, the sweeper (if paused too) and the commander together. The evening digest is a
+  the runner, the sweeper (if paused too) and the commander together; the build lanes stop with
+  the runner routine too (AGENTS.md "Who does what", "Build lanes"). The evening digest is a
   routine of its own: leave it on to keep getting the list while the build is paused.
 - **Or turn off the "Mako command tick" task** in the desktop app on H1, which stops only the
   commander.
