@@ -37,6 +37,21 @@ test('the renderer host list is exactly main.js VIDEO_HOSTS (fails if either sid
   assert.deepEqual([...check.VIDEO_HOSTS].sort(), mainVideoHosts().sort());
 });
 
+// feed-gemini.ps1 (the standalone and CLI route) and the Gemini SDK keep their own copies, so a site
+// added to main and the dialog alone would be refused there on every launch.
+test('feed-gemini.ps1 $videoHosts is exactly main.js VIDEO_HOSTS, and the SDK takes only its YouTube hosts', () => {
+  const ps = fs.readFileSync(path.join(__dirname, '..', '..', 'scripts', 'feed-gemini.ps1'), 'utf8');
+  const lists = [...ps.matchAll(/\$videoHosts = @\(([\s\S]*?)\)/g)];
+  assert.equal(lists.length, 1, 'feed-gemini.ps1 declares $videoHosts exactly once');
+  const psHosts = [...lists[0][1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.deepEqual(psHosts.sort(), mainVideoHosts().sort());
+  const sdk = fs.readFileSync(path.join(__dirname, '..', '..', 'scripts', 'gemini-video-sdk.js'), 'utf8');
+  const sdkList = /const YOUTUBE_HOSTS = new Set\(\[([^\]]*)\]\)/.exec(sdk);
+  assert.ok(sdkList, 'gemini-video-sdk.js declares YOUTUBE_HOSTS');
+  const sdkHosts = [...sdkList[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  assert.deepEqual(sdkHosts.sort(), mainVideoHosts().filter((h) => /(^|\.)(youtube\.com|youtu\.be)$/.test(h)).sort());
+});
+
 test('every host belongs to exactly one named site, and the hint names every site', () => {
   const all = check.VIDEO_SITES.flatMap((site) => site.hosts);
   assert.equal(new Set(all).size, all.length, 'no host is listed under two sites');
