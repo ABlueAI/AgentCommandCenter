@@ -59,6 +59,7 @@ const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = requir
 const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
 const { openFenceRefusalLog } = require('./fence-refusal-log');
 const { createPtyStartAuthority } = require('./pty-start-authority');
+const { readOnlyToolsDrift } = require('./read-only-roles');
 // PRODUCTION PANE STATUS — docs/OSS-PROCUREMENT-pane-status.md,
 // "BLUE SUBSYSTEM VERDICT: BUILD FRESH". Advisory, pane-ID-bound Claude Code lifecycle status with
 // reversible setup and removal. Requiring these modules is inert: the controller listens on nothing,
@@ -2033,6 +2034,7 @@ const ptyStartAuthority = createPtyStartAuthority({
     return withAuthority;
   },
   resolveDefinition: (req) => roleDefinitionResolver.resolve(req),
+  checkRoleTools: (role, tools) => readOnlyToolsDrift(role, tools),
   assertPolicy: (req) => assertFencedRoleDefinition({
     role: req.role,
     text: req.text,

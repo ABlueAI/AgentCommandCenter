@@ -9,7 +9,8 @@
 //   assess()              — sender trust, then main-owned classification. Runs as the FIRST
 //                           statement of the handler, before any log, filesystem read, pane-status
 //                           enrolment, admission claim, command construction, or spawn.
-//   authorizeRole()       — read the deployed role and, for fenced panes, check its fence policy.
+//   authorizeRole()       — read the deployed role and, for fenced panes, check its fence policy;
+//                           for an unfenced read-only role, report a tool list that differs (#524).
 //                           Main calls it after authorizing the launch directory.
 //
 // Main owns the directory checks. This module owns role resolution and the resulting refusal.
@@ -22,10 +23,12 @@ function createPtyStartAuthority(deps) {
   const classify = d.classify;
   const resolveDefinition = d.resolveDefinition;
   const assertPolicy = d.assertPolicy;
+  const checkRoleTools = d.checkRoleTools;
   const logRefusal = typeof d.logRefusal === 'function' ? d.logRefusal : function () {};
   for (const pair of [
     ['assessSender', assessSender], ['classify', classify],
     ['resolveDefinition', resolveDefinition], ['assertPolicy', assertPolicy],
+    ['checkRoleTools', checkRoleTools],
   ]) {
     if (typeof pair[1] !== 'function') {
       throw new Error('pty-start-authority: ' + pair[0] + ' must be a function.');
@@ -52,6 +55,10 @@ function createPtyStartAuthority(deps) {
     if (!found || found.ok !== true) return refuse('resolve', (found && found.reason) || 'resolve-bad-input');
     if (!fenced) {
       if (found.settingsArg) return refuse('resolve', 'resolve-unexpected-role-hooks');
+      // #524: a read-only role whose deployed tools differ gets one visible line on the same Logs
+      // channel; the pane still starts (more tools in default mode means more prompts, not fewer).
+      const drift = checkRoleTools(req.role, found.tools);
+      if (drift) logRefusal(drift);
       return found;
     }
     const policy = assertPolicy({ role: req.role, text: found.text });
