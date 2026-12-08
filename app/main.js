@@ -409,7 +409,7 @@ function validateVideoUrl(url) {
 // ---- tiny settings store (userData/settings.json) ---------------------------
 const SETTING_KEYS = new Set([
   'projectsRoot', 'selectedRepo', 'theme', 'ttsVoice', 'ttsSpeed', 'authority',
-  'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince',
+  'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince', 'uiSharkFrameRate',
 ]);
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 const defaultSettings = () => ({ projectsRoot: DEFAULT_PROJECTS_ROOT, selectedRepo: '' });

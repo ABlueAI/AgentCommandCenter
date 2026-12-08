@@ -55,12 +55,32 @@
     Object.freeze({ id: 'layout', title: 'Layout' }),
     Object.freeze({ id: 'general', title: 'Today\'s settings' }),
     Object.freeze({ id: 'shortcuts', title: 'Shortcuts' }),
-    Object.freeze({ id: 'shark', title: 'Shark', pending: 'The shark\'s look, colours and frame rate come with the brain tab (S18).' }),
+    Object.freeze({ id: 'shark', title: 'Shark' }),
     Object.freeze({ id: 'quiet', title: 'Quiet hours', pending: 'A manual switch in the top bar. It is turned on once the brain tab (S18) and the control room (S19) make alerts and voice honour it; a schedule is for 1.2.' }),
     Object.freeze({ id: 'repos', title: 'Repos and emblems', pending: 'The emblem rail on the left switches repos. Uploading your own emblem image waits for Blue\'s go (design brief question 10).' }),
     Object.freeze({ id: 'voice', title: 'Voice', pending: 'Voice and speed are set in the control room\'s terminal bar for now.' }),
     Object.freeze({ id: 'keys', title: 'Keys', pending: 'Keys are stored from the banners at the top of the window for now.' }),
   ]);
+
+  // S81: the Shark section (design brief 7, COMPOSER-V1 S1). The frame rates are shark-shape.js's
+  // (a test keeps the two lists the same); 30 fps is the default. The colour family is Dusk and
+  // seven nebula looks; only Dusk's values exist, so the others are shown, disabled, until Blue adds
+  // the lab page's values.
+  const SHARK_FRAME_RATES = Object.freeze([
+    Object.freeze({ value: '30', label: '30 fps (default)' }),
+    Object.freeze({ value: '60', label: '60 fps' }),
+    Object.freeze({ value: '120', label: '120 fps' }),
+    Object.freeze({ value: '144', label: '144 fps' }),
+    Object.freeze({ value: 'max', label: 'Max (every frame the display gives)' }),
+    Object.freeze({ value: 'auto', label: 'Auto (follow the display)' }),
+  ]);
+  const DEFAULT_SHARK_FRAME_RATE = '30';
+  const SHARK_COLOURS = Object.freeze(['Dusk', 'Dusk Nebula', 'Orion', 'Carina', 'Helix', 'Veil', 'Pillars', 'Rosette']);
+  function normalizeSharkFrameRate(value) {
+    if (value === undefined || value === null) return { rate: DEFAULT_SHARK_FRAME_RATE, fellBack: false };
+    if (SHARK_FRAME_RATES.some((r) => r.value === value)) return { rate: value, fellBack: false };
+    return { rate: DEFAULT_SHARK_FRAME_RATE, fellBack: true };
+  }
 
   // Quiet hours and Pause all are stored as the ISO time they started, or null when off. Anything
   // else in the stored settings is treated as off and reported.
@@ -259,6 +279,8 @@
     if (quietChoice.fellBack) log('[shell] stored quiet-hours state not recognised; quiet hours off\n');
     const pausedChoice = normalizeSince(stored.uiPausedSince);
     if (pausedChoice.fellBack) log('[shell] stored Pause all state not recognised; not paused\n');
+    const sharkRateChoice = normalizeSharkFrameRate(stored.uiSharkFrameRate);
+    if (sharkRateChoice.fellBack) log('[shell] stored shark frame rate not recognised; using 30 fps\n');
     const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
 
     // Every dependency is checked before the page is touched, so a refusal leaves nothing behind.
@@ -269,7 +291,7 @@
 
     const state = {
       layout: layoutChoice.layout, tab: tabChoice.tab, view: 'tab', paletteOpen: false, returnFocus: null, activeIndex: 0, shown: [],
-      quietSince: quietChoice.since, pausedSince: pausedChoice.since,
+      quietSince: quietChoice.since, pausedSince: pausedChoice.since, sharkFrameRate: sharkRateChoice.rate,
     };
 
     // -- header: scope stripe and tab bar ---------------------------------------------------------
@@ -390,6 +412,13 @@
     settingsPage.appendChild(settingsHead);
     const oldLayoutBox = h(doc, 'input', { attrs: { type: 'checkbox', id: 'makoOldLayout' } });
     const layoutStatus = h(doc, 'p', { className: 'mk-meta', attrs: { id: 'makoLayoutStatus', role: 'status', 'aria-live': 'polite' } });
+    const sharkColourSel = h(doc, 'select', { attrs: { id: 'makoSharkColours' } },
+      SHARK_COLOURS.map((name, i) => h(doc, 'option', { text: i === 0 ? name : `${name} (no values yet)`, attrs: i === 0 ? { value: name } : { value: name, disabled: '' } })));
+    sharkColourSel.value = SHARK_COLOURS[0];
+    const sharkRateSel = h(doc, 'select', { attrs: { id: 'makoSharkFrameRate' } },
+      SHARK_FRAME_RATES.map((r) => h(doc, 'option', { text: r.label, attrs: { value: r.value } })));
+    sharkRateSel.value = state.sharkFrameRate;
+    const sharkStatus = h(doc, 'p', { className: 'mk-meta', attrs: { id: 'makoSharkStatus', role: 'status', 'aria-live': 'polite' } });
     for (const section of SETTINGS_SECTIONS) {
       const sec = h(doc, 'section', { className: 'mk-settings-section', attrs: { id: `makoSettings-${section.id}`, 'aria-labelledby': `makoSettingsH-${section.id}` } });
       sec.appendChild(h(doc, 'h3', { className: 'mk-overline', text: section.title, attrs: { id: `makoSettingsH-${section.id}` } }));
@@ -407,6 +436,16 @@
         ]));
       } else if (section.id === 'shortcuts') {
         sec.appendChild(buildShortcutTable(doc));
+      } else if (section.id === 'shark') {
+        const colourLabel = h(doc, 'label', { className: 'mk-field', attrs: { for: 'makoSharkColours' } }, [doc.createTextNode('Colours ')]);
+        colourLabel.appendChild(sharkColourSel);
+        sec.appendChild(colourLabel);
+        sec.appendChild(h(doc, 'p', { className: 'mk-meta mk-pending', text: 'Dusk is the only colour look with its values so far. The other seven come when Blue adds the lab page\'s values.' }));
+        const rateLabel = h(doc, 'label', { className: 'mk-field', attrs: { for: 'makoSharkFrameRate' } }, [doc.createTextNode('Frame rate ')]);
+        rateLabel.appendChild(sharkRateSel);
+        sec.appendChild(rateLabel);
+        sec.appendChild(h(doc, 'p', { className: 'mk-meta', text: 'Higher rates use more of the graphics card. The shark holds still under reduced motion and stops drawing when hidden, whatever this says.' }));
+        sec.appendChild(sharkStatus);
       } else {
         sec.appendChild(h(doc, 'p', { className: 'mk-meta mk-pending', text: section.pending }));
       }
@@ -542,6 +581,28 @@
       emitChange();
       return state.pausedSince;
     }
+    // S81: the shark's frame rate. Saved with the settings and handed to the shark's clock
+    // (deps.onSharkFrameRate); anything not on the list is refused and the select goes back.
+    function setSharkFrameRate(rate) {
+      const r = String(rate);
+      if (!SHARK_FRAME_RATES.some((x) => x.value === r)) {
+        sharkRateSel.value = state.sharkFrameRate;
+        sharkStatus.textContent = 'Not changed: that frame rate is not one of the choices.';
+        log('[shell] REFUSED: unknown shark frame rate; kept the current one\n');
+        return false;
+      }
+      state.sharkFrameRate = r;
+      sharkRateSel.value = r;
+      let applied = true;
+      if (typeof deps.onSharkFrameRate === 'function') {
+        try { applied = deps.onSharkFrameRate(r) !== false; }
+        catch { applied = false; }
+      }
+      if (!applied) log('[shell] the shark did not take the new frame rate; it applies when the brain tab next starts the shark\n');
+      sharkStatus.textContent = applied ? '' : 'Saved. The shark takes it when the brain tab next starts it.';
+      save({ uiSharkFrameRate: r }).then((ok) => { if (!ok) sharkStatus.textContent = 'Not saved: the settings file could not be written. Details in Logs.'; });
+      return true;
+    }
     // A row that gives a switch its effect turns it on here (S18 and S19).
     function enableSwitch(name) {
       const btn = name === 'quiet' ? quietButton : name === 'pause' ? pauseButton : null;
@@ -639,6 +700,7 @@
     settingsButton.addEventListener('click', openSettings);
     settingsClose.addEventListener('click', closeSettings);
     oldLayoutBox.addEventListener('change', () => setLayout(oldLayoutBox.checked ? 'old' : 'tabs'));
+    sharkRateSel.addEventListener('change', () => setSharkFrameRate(sharkRateSel.value));
     quietButton.addEventListener('click', () => setQuiet(!state.quietSince));
     pauseButton.addEventListener('click', () => setPaused(!state.pausedSince));
     quietEnd.addEventListener('click', () => setQuiet(false));
@@ -706,8 +768,8 @@
 
     return {
       setTab, setLayout, openPalette, closePalette, openSettings, closeSettings,
-      setQuiet, setPaused, enableSwitch, refreshScope: render, showNotice, setSidebarSection,
-      getState: () => ({ layout: state.layout, tab: state.tab, view: state.view, paletteOpen: state.paletteOpen, quietSince: state.quietSince, pausedSince: state.pausedSince }),
+      setQuiet, setPaused, enableSwitch, refreshScope: render, showNotice, setSidebarSection, setSharkFrameRate,
+      getState: () => ({ layout: state.layout, tab: state.tab, view: state.view, paletteOpen: state.paletteOpen, quietSince: state.quietSince, pausedSince: state.pausedSince, sharkFrameRate: state.sharkFrameRate }),
       visibleCommands: () => state.shown.map((c) => c.label),
     };
   }
@@ -724,6 +786,7 @@
 
   return {
     TABS, TAB_IDS, LAYOUTS, DEFAULT_LAYOUT, DEFAULT_TAB, SHORTCUTS, SETTINGS_SECTIONS,
+    SHARK_FRAME_RATES, DEFAULT_SHARK_FRAME_RATE, SHARK_COLOURS, normalizeSharkFrameRate,
     normalizeLayout, normalizeTab, normalizeSince, quietBannerText, pausedBannerText, nextTabIndex, isPaletteChord, isPushToTalkChord, createPushToTalk, errorKind, rankCommands, createShell, reasonOf,
   };
 });

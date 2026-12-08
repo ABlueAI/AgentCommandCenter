@@ -467,6 +467,8 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-settings-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; max-width: 760px; }
 .mk-settings-section { max-width: 760px; padding: 16px 0; border-top: 1px solid var(--mk-line, var(--border)); }
 .mk-check { display: inline-flex; align-items: center; gap: 8px; font: 500 13.5px/20px var(--mk-sans); cursor: pointer; }
+.mk-field { display: flex; align-items: center; gap: 8px; margin: 8px 0; font: 500 13.5px/20px var(--mk-sans); }
+.mk-field select:focus-visible { outline: 2px solid var(--mk-focus, var(--accent-2)); outline-offset: 2px; }
 .mk-shortcuts { border-collapse: collapse; font: 400 13.5px/20px var(--mk-sans); }
 .mk-shortcuts th, .mk-shortcuts td { text-align: left; padding: 4px 16px 4px 0; border-bottom: 1px solid var(--mk-line, var(--border)); }
 .mk-shortcuts th { font: 600 11px/14px var(--mk-sans); letter-spacing: 0.12em; text-transform: uppercase; color: var(--mk-ink-faint, var(--muted)); }

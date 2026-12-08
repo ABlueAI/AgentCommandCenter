@@ -172,7 +172,18 @@ process.stdout.write('\nthe one shortcut list and the Settings sections\n');
 assert(N.SHORTCUTS.some((s) => s.keys === 'Ctrl K'), 'Ctrl K is in the shortcut list');
 assert(N.SHORTCUTS.every((s) => s.keys && s.action && s.scope), 'every shortcut says its keys, what it does and where');
 eq(N.SETTINGS_SECTIONS.map((s) => s.id), ['layout', 'general', 'shortcuts', 'shark', 'quiet', 'repos', 'voice', 'keys'], 'the Settings page has the brief\'s sections');
-assert(N.SETTINGS_SECTIONS.filter((s) => !['layout', 'general', 'shortcuts'].includes(s.id)).every((s) => typeof s.pending === 'string' && s.pending.length > 10), 'every section without controls yet says what comes and when');
+assert(N.SETTINGS_SECTIONS.filter((s) => !['layout', 'general', 'shortcuts', 'shark'].includes(s.id)).every((s) => typeof s.pending === 'string' && s.pending.length > 10), 'every section without controls yet says what comes and when');
+
+process.stdout.write('\nS81: the Shark section\'s choices\n');
+{
+  const shape = require('./shark-shape');
+  eq(N.SHARK_FRAME_RATES.map((r) => r.value), Array.from(shape.FRAME_RATES), 'the frame rates offered are exactly the shark clock\'s');
+  eq(N.DEFAULT_SHARK_FRAME_RATE, shape.DEFAULT_FRAME_RATE, 'and the default is the clock\'s (30 fps)');
+  eq(N.SHARK_COLOURS, ['Dusk', 'Dusk Nebula', 'Orion', 'Carina', 'Helix', 'Veil', 'Pillars', 'Rosette'], 'the colour family is the brief\'s eight, Dusk first');
+  eq(N.normalizeSharkFrameRate(undefined), { rate: '30', fellBack: false }, 'nothing stored: 30 fps');
+  eq(N.normalizeSharkFrameRate('144'), { rate: '144', fellBack: false }, 'a stored rate on the list is kept');
+  for (const bad of ['90', 60, 'MAX', '', {}, true]) eq(N.normalizeSharkFrameRate(bad), { rate: '30', fellBack: true }, `${JSON.stringify(bad)}: 30 fps, reported`);
+}
 
 process.stdout.write(`\nshell-nav: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

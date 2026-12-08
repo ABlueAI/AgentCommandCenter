@@ -166,6 +166,16 @@ assert(s.view === 'settings' && s.settingsShown === true && s.controlShownInSett
 eq(s.focusInSettings, 'makoSettingsTitle', 'focus moves to the Settings title');
 eq(s.sections, ['Layout', 'Today\'s settings', 'Shortcuts', 'Shark', 'Quiet hours', 'Repos and emblems', 'Voice', 'Keys'], 'the Settings page has its sections');
 eq(s.shortcutRows, 7, 'the Shortcuts section shows the one shortcut list (S19 added F8)');
+eq(s.sharkRates, ['30', '60', '120', '144', 'max', 'auto'], 'S81: the Shark section offers the shark clock\'s frame rates');
+eq(s.sharkRate, '30', 'nothing saved: 30 fps');
+eq(s.sharkColours, [['Dusk', false], ['Dusk Nebula', true], ['Orion', true], ['Carina', true], ['Helix', true], ['Veil', true], ['Pillars', true], ['Rosette', true]], 'Dusk is chosen; the seven nebula looks are listed, disabled until their values come');
+eq(s.sharkColour, 'Dusk', 'the colour shown is Dusk');
+eq(s.sharkRateAfter, '60', 'choosing 60 fps takes it');
+assert(/brain tab next starts it/.test(s.sharkStatus || ''), 'with the shark not started yet, it says when the shark takes it, never silent');
+assert((s.saves || []).some((x) => x.uiSharkFrameRate === '60'), 'the frame rate is saved with the settings');
+eq(s.sharkRefused, false, 'a rate not on the list is refused');
+eq(s.sharkRateAfterRefusal, ['60', '60'], 'and the rate and the select stay as they were');
+assert(/^Not changed/.test(s.sharkRefusedStatus || ''), 'and it says so');
 assert(s.escPrevented === true && s.viewAfterEsc === 'tab', 'Esc closes the Settings page');
 eq(s.focusAfterEsc, 'makoTab-control', 'focus goes back to the selected tab');
 eq(s.layoutAfterSwitch, 'old', '"Use the old layout" switches at once');

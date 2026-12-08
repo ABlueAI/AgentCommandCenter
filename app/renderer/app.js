@@ -1714,6 +1714,8 @@ function startShell(settings) {
       currentScope: () => { const sel = $('#repoSelect'); const o = sel && sel.selectedOptions && sel.selectedOptions[0]; return o && o.value ? o.textContent : ''; },
       extraCommands: shellCommands,
       sidebarItems: shellSidebarItems,
+      // S81: the Settings page's frame rate goes to the shark's clock; false until it has started.
+      onSharkFrameRate: (rate) => (sharkClock ? sharkClock.setFrameRate(rate) : false),
     });
   } catch (e) {
     shell = null;
@@ -1968,6 +1970,9 @@ function startShark(shape) {
       log: (line) => appendLog(line),
       onError: sharkFailed,
     });
+    // S81: the frame rate chosen on the Settings page (30 fps unless Blue chose another).
+    const rate = shell ? shell.getState().sharkFrameRate : null;
+    if (rate && !sharkClock.setFrameRate(rate)) appendLog('[shark] the saved frame rate was refused; drawing at 30 fps\n');
     const wake = () => { sharkClock.visibilityChanged(); };
     document.addEventListener('visibilitychange', wake);
     window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) sharkRenderer.resize(); wake(); });
