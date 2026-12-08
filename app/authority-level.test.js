@@ -177,8 +177,10 @@ process.stdout.write('\nDOCUMENTED PERMISSION BEHAVIOR\n');
     && !DISALLOWED_TOOLS.medium && !DISALLOWED_TOOLS.high,
     'the docs match all three local allow and deny sets');
   assert(/tracked hooks or `core\.hooksPath`/.test(docs), 'the docs cover repositories with configured hooks');
-  assert(/Whether Claude Code applies `--allowedTools` under the scrub is\s+\*\*unverified\*\*/.test(docs),
-    'the docs mark allow-rule behavior under the scrub as unverified');
+  // #503 checked it: the docs now record both lists as verified under the scrub, with the date, the
+  // Claude Code version and what was seen for Minimum and High.
+  assert(/Claude Code applies both lists under the scrub\s+\(\*\*verified\*\* 2026-12-08, Claude Code 2\.1\.339,[\s\S]*?Minimum's lists the Write tool wasn't there[\s\S]*?High's lists the file was written/.test(docs),
+    'the docs record allow- and deny-rule behavior under the scrub as verified, with how it was checked');
 }
 
 process.stdout.write(`\nauthority-level: ${passed} passed, ${failed} failed\n`);
