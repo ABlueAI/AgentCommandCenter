@@ -778,9 +778,14 @@ const textCount = (logs) => logs.filter((l) => l.includes('ANALYSIS RESULT')).le
     const noKey = { ...h.deps, env: {} };
     assert((await runVideoScout(ARGS, noKey)) === 1 && h.calls.length === 0, 'missing GEMINI_API_KEY: return 1, zero fetches');
     assert((await runVideoScout(['--prompt-text', 'p'], h.deps)) === 1 && h.calls.length === 0, 'missing --url: return 1, zero fetches');
-    assert((await runVideoScout(['--url', 'u'], h.deps)) === 1 && h.calls.length === 0, 'missing prompt: return 1, zero fetches');
-    assert((await runVideoScout(['--url', 'u', '--prompt-text', 'p', '--start-offset', '9'], h.deps)) === 1 && h.calls.length === 0,
-      'slice refusal: return 1, zero fetches (guards unchanged)');
+    // A valid link, so each refusal comes from its own guard, not from the URL check.
+    h.errs.length = 0;
+    assert((await runVideoScout(['--url', 'https://youtu.be/test'], h.deps)) === 1 && h.calls.length === 0
+      && h.errs.some((l) => /prompt/i.test(l)) && !h.errs.some((l) => /--url/.test(l)), `missing prompt: return 1, zero fetches, the prompt refusal named (${h.errs.join(' | ')})`);
+    h.errs.length = 0;
+    assert((await runVideoScout(['--url', 'https://youtu.be/test', '--prompt-text', 'p', '--start-offset', '9'], h.deps)) === 1 && h.calls.length === 0
+      && h.errs.some((l) => /Both --start-offset and --end-offset are required/.test(l)),
+    `slice refusal: return 1, zero fetches, the lone-offset refusal named (${h.errs.join(' | ')})`);
   }
 
   section('K5 no forced exit in production source');

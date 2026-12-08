@@ -3,7 +3,7 @@
 // (git worktrees, VSCode, Windows Terminal, the browser). The renderer
 // never touches Node directly — everything goes through the IPC handlers below.
 
-const { app, BrowserWindow, ipcMain, shell, dialog, session, safeStorage, clipboard, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, session, safeStorage, clipboard, Notification, nativeImage } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
@@ -70,6 +70,8 @@ const { createPtyStartAuthority } = require('./pty-start-authority');
 const { createPaneStatusController } = require('./pane-status/pane-status-controller');
 const { registerPaneStatusIpc, createPublishers } = require('./pane-status/pane-status-ipc');
 const { createPaneStatusNotifications } = require('./pane-status/pane-status-notifications');
+const { createNeedsYouTaskbar } = require('./needs-you-taskbar');
+const { isQuietSince } = require('./quiet-hours');
 const paneStatusDoc = require('./pane-status/pane-status-settings-doc');
 const paneStatusShim = require('./pane-status/pane-status-runtime-shim');
 // The pane-equivalent version resolver (dependency A) and the bounded absolute PowerShell used by the
@@ -151,6 +153,8 @@ const { createLayoutStore } = require('./dockview-layout-store');
 const { createQuickLinksPresets } = require('./quick-links-presets');
 const { createQuickLinksStore } = require('./quick-links-store');
 const sessionMemoryMod = require('./session-memory');
+// S76: the Composer's event log, read back at start-up into the restart-recovery card's data.
+const { composerStartup } = require('./composer/startup');
 const sessionResume = require('./session-resume');
 const sessionHygiene = require('./session-hygiene');
 const { createQuickLinksIpc } = require('./quick-links-ipc');
@@ -373,7 +377,8 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
 // Beyond "is it a URL", yt-dlp can be steered at internal targets (SSRF-shaped: file://, localhost,
 // link-local 169.254 cloud-metadata) or at huge playlists. So we allow only known video hosts and
 // reject anything private/local. Extend VIDEO_HOSTS (?) to taste, together with the launch dialog's
-// copy in renderer/video-url-check.js (a test fails if the two differ); the download size/playlist
+// copy in renderer/video-url-check.js and scripts/feed-gemini.ps1 $videoHosts (the SDK keeps the YouTube
+// hosts; renderer/video-url-check.test.js fails if any copy differs); the download size/playlist
 // caps live in feed-gemini.ps1 (--no-playlist / --max-filesize / duration match-filter).
 const VIDEO_HOSTS = new Set([                 // (?) hosts the video-scout is allowed to fetch
   'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be',
@@ -540,6 +545,13 @@ let win = null;
 const paneStatusNotifications = createPaneStatusNotifications({
   Notification, platform: process.platform, getWindow: () => win,
   log: (line) => tlog(line),
+  // S19: quiet hours (S66's switch, saved as uiQuietSince) hold the toast; the badge still shows.
+  // The same reading as the renderer's (quiet-hours.js), so main never holds toasts the UI shows as on.
+  isQuiet: () => isQuietSince(loadSettings().uiQuietSince),
+});
+// S19: the taskbar badge (a red overlay dot while any pane needs you). Quiet hours never hold it.
+const needsYouTaskbar = createNeedsYouTaskbar({
+  platform: process.platform, getWindow: () => win, nativeImage, log: (line) => tlog(line),
 });
 // Canonical trusted entry document — the ONE definition shared by win.loadFile(), the
 // navigation lockdown, and the media-permission policy, so the three trust anchors can
@@ -724,6 +736,17 @@ app.whenReady().then(() => {
   sessionMemoryCall(() => sessionMemory().closeOpen(sessionMemoryMod.STOP_REASON.UNKNOWN));
   // S46: finished sessions archive themselves.
   sessionMemoryCall(() => sessionMemory().archiveFinished());
+  // S76: read the Composer's event log back (only the profile's lease holder writes it) and keep the
+  // "this was running when Mako stopped" card's data. Problems go to the error log; none stops Mako.
+  composerRecovery = composerStartup({
+    userDataDir: app.getPath('userData'),
+    leaseOk: sessionMemoryLease?.ok === true,
+    leaseReason: sessionMemoryLease?.reason,
+    fencedRoles: FENCED_ROLES,
+    // Start-up runs before the window exists: noteCredential logs the line at once and queues it,
+    // and createWindow sends the queue on main-error once the page has loaded.
+    report: (line) => { console.error(line); noteCredential(line); },
+  });
   // K8 media-permission hardening: grant ONLY a microphone-only request ('media' with
   // mediaTypes exactly ['audio']) coming from this window's main frame at the exact
   // entry document with the trusted file: origin — the in-app Whisper dictation path.
@@ -862,6 +885,7 @@ app.whenReady().then(() => {
     publishView: (view) => {
       const delivered = paneStatusPublishers.publishView(view);
       paneStatusNotifications.observe(view);
+      needsYouTaskbar.observe(view);
       return delivered; // Keep renderer-delivery accounting independent of OS toast delivery.
     },
     publishSetupState: paneStatusPublishers.publishSetupState,
@@ -1134,6 +1158,7 @@ app.on('before-quit', () => { killPaneTreesOnShutdown(); });
 app.on('before-quit', () => { closeControlledRunOnShutdown(); });
 app.on('will-quit', () => {
   paneStatusNotifications.dispose();
+  needsYouTaskbar.dispose();
   if (sessionMemoryLease?.ok) {
     sessionMemoryLease.release();
     sessionMemoryLease = null;
@@ -1280,11 +1305,16 @@ handleTrustedIpc('save-settings', async (partial) => {
   }
   const file = settingsPath();
   const current = readSettings(file);
-  const settings = { ...(current ?? defaultSettings()), ...partial };
+  const before = current ?? defaultSettings();
+  const settings = { ...before, ...partial };
   if (!validSettingsShape(settings)) throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
   // A concurrent first save must not replace a file that appeared after our missing-file check.
   try { fs.writeFileSync(file, JSON.stringify(settings, null, 2), { flag: current ? 'w' : 'wx' }); }
   catch { throw settingsError('Cannot save settings.json. Check access to the file and try again.'); }
+  // S19: quiet hours just ended, so show the toasts they held (each only if its pane still waits).
+  if (Object.hasOwn(partial, 'uiQuietSince') && !isQuietSince(partial.uiQuietSince) && isQuietSince(before.uiQuietSince)) {
+    paneStatusNotifications.releaseHeld();
+  }
   return settings;
 });
 
@@ -2078,6 +2108,8 @@ let agentTokenMissingNoticeSent = false;
 // visible error channel, and the pane still starts.
 let sessionMemoryStore = null;
 let sessionMemoryLease = null;
+// S76: { log, readBack, card } from composerStartup; S77 builds its adapters on `log`, S81 draws `card`.
+let composerRecovery = null;
 function sessionMemory() {
   if (!sessionMemoryStore) sessionMemoryStore = sessionMemoryMod.createSessionMemoryStore({ userDataDir: app.getPath('userData') });
   return sessionMemoryStore;

@@ -96,7 +96,10 @@ $argsFile = $env:VS_POLICY_ARGS_FILE
 if ($argsFile) { Add-Content -LiteralPath $argsFile -Value ("FALLBACK`t" + ($args -join "`t")) }
 & $env:VS_RECORD_GEMINI_ENV
 Write-Output '## 1. TL;DR'
-Write-Output 'Fake CLI-fallback analysis body.'
+Write-Output ('Fake ' + [char]27 + '[38:2::12:34:56mCLI' + [char]27 + '[0m analysis body.')
+Write-Output ([string][char]27 + ']8;;https://fixture.invalid' + [char]27 + '\' + 'Link label' +
+    [char]27 + ']8;;' + [char]7 + ' plus ' + [char]0x202e + 'text' + [char]0x202c)
+[Console]::Error.WriteLine('Fixture ' + [char]27 + '[31mdiagnostic' + [char]27 + '[0m')
 exit 0
 '@
 # The DIRECT bin also needs a gemini.ps1 (feed-gemini resolves the shim to locate the bundle beside it).
@@ -155,7 +158,8 @@ function Invoke-FeedCapture {
         Write-VideoScoutFixtureEnvironment -OutputRoot $outDir -Names 'VS_POLICY_ARGS_FILE', 'VS_RECORD_GEMINI_ENV'
         $p = @{ OutDir = $outDir } + $Params
         $failure = $null
-        try { & $feedGemini @p 6>&1 2>&1 | Out-Null } catch { $failure = $_.Exception.Message }
+        $output = [System.Collections.Generic.List[string]]::new()
+        try { & $feedGemini @p 6>&1 2>&1 | ForEach-Object { $output.Add([string]$_) } } catch { $failure = $_.Exception.Message }
         $captured = if (Test-Path -LiteralPath $argsFile) { Get-Content -LiteralPath $argsFile -Raw } else { '' }
         $run = Join-Path $outDir $Params.RunId
         $launchFile = Join-Path $run 'download-launch.json'
@@ -164,7 +168,7 @@ function Invoke-FeedCapture {
         $gemini = if (Test-Path -LiteralPath $geminiFile) { Get-Content -LiteralPath $geminiFile -Raw | ConvertFrom-Json }
         $manifestFile = Join-Path $run 'manifest.json'
         $manifest = if (Test-Path -LiteralPath $manifestFile) { Get-Content -LiteralPath $manifestFile -Raw -Encoding UTF8 | ConvertFrom-Json }
-        [PSCustomObject]@{ Args = $captured; Error = $failure; Download = $download; Gemini = $gemini; Manifest = $manifest; Run = $run }
+        [PSCustomObject]@{ Args = $captured; Error = $failure; Download = $download; Gemini = $gemini; Manifest = $manifest; Run = $run; Output = ($output -join "`n") }
     }
     finally {
         $env:PATH = $savedPath
@@ -236,6 +240,24 @@ Describe 'V5 policy wiring — --policy passed on the DIRECT (node bundle) CLI r
 }
 
 Describe 'V5 policy wiring — --policy passed on the FALLBACK (native) CLI route' {
+    It 'cleans ANSI, OSC links and bidi controls before emitting or persisting the report' {
+        $r = Invoke-FeedCapture -RouteBin $fallbackBin -Params @{
+            Url = $YT; VideoScout = $true; Mode = 'transcript'; RunId = (New-RunId)
+        }
+        $r.Error | Should BeNullOrEmpty
+        $r.Output | Should Match 'Fake CLI analysis body\.'
+        $r.Output | Should Match 'Link label plus text'
+        # The label and the diagnostic are matched apart: this stub is a PowerShell script, so on Windows its
+        # stderr arrives as CLIXML ('#< CLIXML' first) and the diagnostic lands on the line after the label.
+        $r.Output | Should Match 'Gemini CLI stderr:'
+        $r.Output | Should Match 'Fixture diagnostic'
+        $r.Output | Should Not Match '[\x1b\u202c\u202e]|fixture\.invalid'
+        $report = Get-Content -LiteralPath (Join-Path $r.Run 'analysis-output.txt') -Raw -Encoding UTF8
+        $report | Should Match 'Fake CLI analysis body\.'
+        $report | Should Match 'Link label plus text'
+        $report | Should Not Match '[\x1b\u202c\u202e]|fixture\.invalid'
+    }
+
     It 'transcript: passes --policy <repo policy path> on the fallback route' {
         $r = Invoke-FeedCapture -RouteBin $fallbackBin -Params @{ Url = $YT; VideoScout = $true; Mode = 'transcript'; RunId = (New-RunId) }
         $r.Args | Should Match 'FALLBACK'

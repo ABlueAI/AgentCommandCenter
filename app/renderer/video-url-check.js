@@ -8,7 +8,8 @@
 // a link main would refuse, under the URL field, before any pane is created (Blue, 2026-12-05: an
 // x.com link "just disappeared entirely"). video-url-check.test.js fails if this list and main's
 // differ, and pty-start-authority-main.test.js launches every host here through main's real
-// pty-start. Adding a site is a change to both lists, and to Blue's scope (docs/PLAN-1.1.md;
+// pty-start. Adding a site is a change to both lists and to scripts/feed-gemini.ps1 $videoHosts
+// (tested too; a YouTube host also to the SDK's YOUTUBE_HOSTS), and to Blue's scope (docs/PLAN-1.1.md;
 // X was added on his word, docs/DECISIONS.md 2026-12-05).
 const VIDEO_SITES = Object.freeze([
   Object.freeze({ name: 'YouTube', hosts: Object.freeze(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be']) }),

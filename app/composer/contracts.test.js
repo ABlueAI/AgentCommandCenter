@@ -202,5 +202,8 @@ for (const [label, bad, re] of [
 assert(c.schemas.AdapterStartSpec.safeParse({ task_id: 't', lane_id: 'l', repo: 'AgentCommandCenter', provider: 'codex', model: 'gpt-5', effort: 'high', tier: 1 }).success,
   'an adapter start spec for a Codex pane validates');
 
+assert(!c.schemas.AdapterStartSpec.safeParse({ task_id: 't', lane_id: 'l', repo: 'AgentCommandCenter', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1, role: 'Web Scout' }).success,
+  'an adapter start spec whose role is not an id is refused (S76)');
+
 process.stdout.write(`\ncomposer-contracts: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
