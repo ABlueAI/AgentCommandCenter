@@ -16,7 +16,7 @@ const crypto = require('crypto');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 const contracts = require('./contracts');
-const { buildPipeName, isPipeName, createDispatchPipe, MAX_UNAUTHENTICATED } = require('./dispatch-pipe');
+const { buildPipeName, isPipeName, createDispatchPipe, MAX_UNAUTHENTICATED, MAX_CONNECTS_PER_SECOND, MAX_MESSAGES_PER_SECOND, createRateWindow } = require('./dispatch-pipe');
 const { createTokenRegistry, createDispatchMcpServer, SERVER_NAME } = require('./dispatch-server');
 
 let passed = 0, failed = 0;
@@ -184,6 +184,39 @@ async function main() {
     });
     assert(big, 'an MCP message over 1 MiB after the handshake closes the connection');
     await new Promise((r) => setTimeout(r, 150));
+
+    process.stdout.write('Rate limits\n');
+    {
+      let t = 0;
+      const allow = createRateWindow(3, () => t);
+      const first = [allow(), allow(), allow(), allow()];
+      t = 999;
+      const sameSecond = allow();
+      t = 1000;
+      const nextSecond = allow();
+      assert(first.join() === 'true,true,true,false' && sameSecond === false && nextSecond === true,
+        'the rate window allows its max in one second, refuses the rest and opens again the next second');
+    }
+    const flooded = await new Promise((resolve) => {
+      const sk = net.connect(pipeName);
+      sk.on('connect', () => {
+        sk.write(JSON.stringify({ token: tB }) + '\n');
+        const note = JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n';
+        sk.write(note.repeat(MAX_MESSAGES_PER_SECOND + 10));
+      });
+      sk.on('close', () => resolve(true));
+      sk.on('error', () => {});
+      setTimeout(() => { sk.destroy(); resolve(false); }, 3000);
+    });
+    assert(flooded, `a caller sending more than ${MAX_MESSAGES_PER_SECOND} messages a second is cut off`);
+    assert(logs.some((l) => /connection of composer-b closed: more than \d+ messages a second/.test(l)), 'the message flood is logged with the caller, not the token');
+    await new Promise((r) => setTimeout(r, 1100));
+    const burst = [];
+    for (let i = 0; i < MAX_CONNECTS_PER_SECOND + 5; i++) { const sk = net.connect(pipeName); sk.on('error', () => {}); burst.push(sk); }
+    await new Promise((r) => setTimeout(r, 200));
+    assert(logs.some((l) => /refused: more than \d+ connections a second/.test(l)), `a connection past ${MAX_CONNECTS_PER_SECOND} in one second is refused`);
+    for (const sk of burst) sk.destroy();
+    await new Promise((r) => setTimeout(r, 1100));
 
     process.stdout.write('A revoked token\n');
     const closed = new Promise((r) => a2.transport.onclose = r);

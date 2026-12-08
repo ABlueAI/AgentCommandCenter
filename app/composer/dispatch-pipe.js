@@ -31,6 +31,25 @@ const MAX_CONNECTIONS = 8;
 // Connections still in their handshake have their own, smaller cap, so silent local connections
 // can't fill every slot and lock a Composer with a valid token out.
 const MAX_UNAUTHENTICATED = 4;
+// Rate limits (app/no-network-listener.test.js check 4). A Composer makes a few tool calls a minute
+// and reconnects only when its pane restarts, so these are far above real use: a local process
+// flooding the pipe with connections, or a connected caller flooding it with messages, is cut off
+// instead of keeping the main process busy.
+const MAX_CONNECTS_PER_SECOND = 20;
+const MAX_MESSAGES_PER_SECOND = 50;
+
+// A fixed one-second window: true while at most `max` events fell in the current second.
+function createRateWindow(max, now) {
+  const clock = typeof now === 'function' ? now : Date.now;
+  let start = -Infinity;
+  let count = 0;
+  return function allow() {
+    const t = clock();
+    if (t - start >= 1000) { start = t; count = 0; }
+    count += 1;
+    return count <= max;
+  };
+}
 
 const WIN_PIPE_RE = /^\\\\\.\\pipe\\mako-dispatch-[0-9a-f]{16,64}$/;
 const SOCK_RE = /[\\/]mako-dispatch-[0-9a-f]{16,64}\.sock$/;
@@ -51,8 +70,11 @@ function isPipeName(name) {
 // An MCP transport over one socket (the SDK's Transport interface: start, send, close, and the
 // onmessage, onclose and onerror callbacks), framed like stdio.
 class SocketTransport {
-  constructor(socket, leftover) {
+  // onRateLimit(): told when the connection is closed for sending more than MAX_MESSAGES_PER_SECOND.
+  constructor(socket, leftover, onRateLimit, now) {
     this._socket = socket;
+    this._allowMessage = createRateWindow(MAX_MESSAGES_PER_SECOND, now);
+    this._onRateLimit = typeof onRateLimit === 'function' ? onRateLimit : null;
     this._buffer = new ReadBuffer({ maxBufferSize: MAX_MESSAGE_BYTES });
     this._leftover = leftover && leftover.length ? leftover : null;
     this._closed = false;
@@ -76,6 +98,12 @@ class SocketTransport {
       for (;;) {
         const msg = this._buffer.readMessage();
         if (msg === null) break;
+        if (!this._allowMessage()) {
+          if (this._onRateLimit) { try { this._onRateLimit(); } catch { /* the close below still happens */ } }
+          if (this.onerror) this.onerror(new Error(`more than ${MAX_MESSAGES_PER_SECOND} messages a second`));
+          this.close();
+          return;
+        }
         if (this.onmessage) this.onmessage(msg);
       }
     } catch (err) {
@@ -108,6 +136,7 @@ class SocketTransport {
  *   tokens          createTokenRegistry() (dispatch-server.js)
  *   serve(identity) returns an MCP server (createDispatchMcpServer) for that caller
  *   log(line)       never receives a token or a message body
+ *   now()           optional clock for the rate limits (tests); Date.now by default
  */
 function createDispatchPipe(deps) {
   const d = deps || {};
@@ -119,6 +148,7 @@ function createDispatchPipe(deps) {
   const log = d.log;
   const onFatal = typeof d.onFatal === 'function' ? d.onFatal : () => {};
   const handshakeMs = Number.isInteger(d.handshakeMs) ? d.handshakeMs : HANDSHAKE_MS;
+  const allowConnect = createRateWindow(MAX_CONNECTS_PER_SECOND, d.now);
 
   let server = null;
   let live = 0;
@@ -134,6 +164,7 @@ function createDispatchPipe(deps) {
   }
 
   function handleConnection(socket) {
+    if (!allowConnect()) { refuse(socket, `more than ${MAX_CONNECTS_PER_SECOND} connections a second`); return; }
     if (live >= MAX_CONNECTIONS) { refuse(socket, 'too many connections'); return; }
     if (unauthenticated >= MAX_UNAUTHENTICATED) { refuse(socket, 'too many connections waiting for a handshake'); return; }
     live += 1;
@@ -176,7 +207,10 @@ function createDispatchPipe(deps) {
       liveCallers.set(identity.caller_id, socket);
       socket.once('close', () => { if (liveCallers.get(identity.caller_id) === socket) liveCallers.delete(identity.caller_id); });
       counters.served += 1;
-      const transport = new SocketTransport(socket, buf.subarray(nl + 1));
+      const transport = new SocketTransport(socket, buf.subarray(nl + 1), () => {
+        counters.refused += 1;
+        log(`[dispatch] connection of ${identity.caller_id} closed: more than ${MAX_MESSAGES_PER_SECOND} messages a second`);
+      }, d.now);
       let mcp;
       try { mcp = d.serve(identity); } catch (e) { refuse(socket, `no server for the caller: ${e && e.message ? e.message : e}`); return; }
       mcp.connect(transport).catch((e) => { log(`[dispatch] connection failed: ${e && e.message ? e.message : e}`); transport.close(); });
@@ -237,4 +271,4 @@ function createDispatchPipe(deps) {
   return { start, stop, dropCaller, counters: () => ({ ...counters, live, unauthenticated }) };
 }
 
-module.exports = { MAX_CONNECTIONS, MAX_UNAUTHENTICATED, buildPipeName, isPipeName, createDispatchPipe, SocketTransport, HANDSHAKE_MS, MAX_MESSAGE_BYTES, MAX_HANDSHAKE_BYTES };
+module.exports = { MAX_CONNECTIONS, MAX_UNAUTHENTICATED, MAX_CONNECTS_PER_SECOND, MAX_MESSAGES_PER_SECOND, createRateWindow, buildPipeName, isPipeName, createDispatchPipe, SocketTransport, HANDSHAKE_MS, MAX_MESSAGE_BYTES, MAX_HANDSHAKE_BYTES };
