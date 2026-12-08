@@ -111,6 +111,8 @@ async function testRendererLaunch() {
     window: {}, $: () => input, state: { chosenRole: 'plain', chosenCli: 'codex', repo: 'fixture' },
     // Declared above createAgent in app.js, so the sliced source needs them here.
     videoSubmission: null, resetCreateAgentTiming: async () => {},
+    // S19: createAgent's Pause all gate; off here, as when nothing is paused.
+    pauseAll: null,
     cc: { tlogReset() {}, newAgent(req) { calls.push(req); return { ok: false }; } },
     alert(message) { alerts.push(message); }, closeModal() {}, appendLog() {}, refreshAgents() {},
     worktreeOk: (result) => result.ok,
