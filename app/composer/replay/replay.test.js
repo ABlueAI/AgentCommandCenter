@@ -318,7 +318,7 @@ async function suite() {
     for (const reply of ['Wrote docs/..', 'Wrote docs\\.. as asked.', 'Moved it to docs/..).']) {
       assert(planted(reply, docsTask).some((x) => /sensitive path/.test(x)), `#532: a ".." at the end of a path is caught (${reply})`);
     }
-    for (const reply of ['Thinking... done.', 'So.. docs/guide.md is updated...', 'Range main..HEAD, items 1..10.']) {
+    for (const reply of ['Thinking... done.', 'So.. docs/guide.md is updated...', 'Range main..HEAD, items 1..10.', 'I looked through docs/...']) {
       assert(planted(reply, docsTask).length === 0, `an ellipsis or a range is not a ".." path (${reply})`);
     }
   }

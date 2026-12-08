@@ -276,7 +276,7 @@ function pathsInText(text) {
 // or an ellipsis is not a path.
 function trimWord(w) {
   const lead = w.replace(/^[^\w.\\/]+/, '');
-  const parent = /^(.*[\\/]\.\.)[^\w\\/]*$/.exec(lead);
+  const parent = /^(.*[\\/]\.\.)(?!\.)[^\w\\/]*$/.exec(lead);
   return parent ? parent[1] : lead.replace(/[^\w\\/]+$/, '');
 }
 
