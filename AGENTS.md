@@ -542,7 +542,7 @@ PR sweeper, on the claude.ai routines page). The commander ("Who does what") sta
 the runner routine is off, so that pause stops it too; turning off its "Mako command tick" task on
 H1 stops only the commander, which never pauses a routine itself (docs/COMMANDER.md, "Stopping
 it"). A full stop is both routines paused; build lanes stop with them ("Who does what", "Build
-lanes").
+lanes"; a lane that can't read the routines stops when the main chat or Blue tells it to).
 
 Default go and D-090 loosen nothing else in this file: the hard rules (with their stop-and-ask when
 one seems to conflict with a task), the review loop's run cap and its finish ("One small last fix"),
@@ -678,13 +678,16 @@ account stays clear of GitHub's abuse detection.
   sessions that the daily main chat starts and restarts, with Mako panes as extra capacity; the
   main chat may start lanes without asking until each 5-hour window is about 95% used. A lane works
   as the agent account under every rule in this file. The main chat starts no lane while the
-  all-day runner routine is paused, and a lane ends its turn when Blue tells it to stop or, where
-  it can read the routines, before an item when that routine is paused. Otherwise, by the hand-off
+  all-day runner routine is paused, and tells its running lanes to stop when it is; a lane ends
+  its turn when Blue or the main chat tells it to stop or, where it can read the routines, before
+  an item when that routine is paused. Otherwise, by the hand-off
   that relayed D-116 (not verified as Blue's own words), a lane never ends its turn while an item
   in its queue is actionable. Its queue, in order: its own open PRs, to ready; open PRs whose builder has
   ended ("Merge order", "Who waits"; never a fork PR, a Dependabot PR, the sweeper's status PR or a
-  PR under a live runner lock), locking each with a runner-lock marker (docs/RUNNER.md) before
-  working it, so two lanes or a lane and the sweeper never work the same PR; `READY` plan rows,
+  PR under a live runner lock), locking each with a runner-lock marker (docs/RUNNER.md, expiring
+  after `lock_expiry_hours` and refreshed while it works) before working it, so two lanes or a lane
+  and the sweeper never work the same PR (the runner counts such a marker toward its cap like any
+  other; the main chat, not the cap, paces lanes); `READY` plan rows,
   building ahead where step 2 allows; open issues, highest number first, unlabelled or
   `status: ready` and never `needs-blue`, `hold`, `agent-claimed` or one of Codex's queued issues
   (docs/RUNNER.md override 8 (c)), an `Sxx:` issue that mirrors a plan row being that row, taken

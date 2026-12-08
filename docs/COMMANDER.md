@@ -111,7 +111,8 @@ So:
 - **Pause the routines** on claude.ai/code/routines. Each tick reads the routines with RemoteTrigger
   first, and starts nothing while the "Mako all-day runner" routine is off, so this one switch stops
   the runner, the sweeper (if paused too) and the commander together; the build lanes stop with
-  the runner routine too (AGENTS.md "Who does what", "Build lanes"). The evening digest is a
+  the runner routine too (AGENTS.md "Who does what", "Build lanes"; a lane that can't read the
+  routines stops when the main chat or Blue tells it to). The evening digest is a
   routine of its own: leave it on to keep getting the list while the build is paused.
 - **Or turn off the "Mako command tick" task** in the desktop app on H1, which stops only the
   commander.
