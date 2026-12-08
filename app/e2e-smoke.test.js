@@ -104,6 +104,21 @@ assert(smoke.titleShowsBoot('Mako (dev) · abc1234') && smoke.titleShowsBoot('Ma
 assert(!smoke.titleShowsBoot(undefined) && !smoke.titleShowsBoot(''), 'a missing title is not booted');
 assert(url.startsWith('file://') && url.endsWith('/renderer/index.html'), `the entry URL is the renderer page (${url})`);
 
+process.stdout.write('\nthe brain tab (S85)\n');
+{
+  const wanted = Object.assign({}, good, { brainTabWanted: true });
+  assert(smoke.verdict(Object.assign({}, wanted, { brainTabSelected: true, brainPanel: true, backToControl: true })).ok === true,
+    'a boot whose Brain tab opens, shows its panel and hands back to the control room passes');
+  assert(!smoke.verdict(Object.assign({}, wanted, { brainTabSelected: true, brainPanel: true, backToControl: false })).ok,
+    'fails when the run leaves the dev copy on the Brain tab');
+  const notSel = smoke.verdict(Object.assign({}, wanted, { brainTabSelected: false, brainTabError: 'Timeout 10000ms', brainPanel: true, backToControl: true }));
+  assert(!notSel.ok && notSel.failures.some((f) => /not selected.*Timeout/.test(f)), 'fails when the Brain tab is not selected, with the reason');
+  assert(!smoke.verdict(Object.assign({}, wanted, { brainTabSelected: true, brainPanel: false, backToControl: true })).ok, 'fails when the brain panel is not visible');
+  assert(!smoke.verdict(wanted).ok, 'fails when the brain tab was never checked');
+  assert(smoke.verdict(good).ok === true, 'the plain smoke run does not look at the brain tab');
+  assert(smoke.parseArgs(['--brain-tab']).brainTab === true && smoke.parseArgs([]).brainTab === false, '--brain-tab parses');
+}
+
 process.stdout.write('\nthe arguments\n');
 assert(smoke.parseArgs([]).expectFail === false && smoke.parseArgs([]).appDir === __dirname,
   'with no arguments it checks this app and expects a pass');
@@ -133,8 +148,14 @@ const controls = smokeRuns.filter((r) => r.includes('--expect-fail'));
 assert(controls.some((r) => r.includes('e2e/fixtures/exits-on-start')) && controls.some((r) => r.includes('e2e/fixtures/never-boots')),
   'both negative controls run with --expect-fail');
 const real = smokeRuns.filter((r) => !r.includes('--expect-fail'));
-assert(real.length === 1 && !real[0].includes('--app'), 'the real check runs once, on Mako itself, without --expect-fail');
-assert(smokeRuns.indexOf(real[0]) === smokeRuns.length - 1, 'the negative controls run before the real check');
+const plain = real.filter((r) => !r.includes('--brain-tab'));
+const brain = real.filter((r) => r.includes('--brain-tab'));
+assert(plain.length === 1 && !plain[0].includes('--app'), 'the real check runs once, on Mako itself, without --expect-fail');
+assert(brain.length === 1 && !brain[0].includes('--app'), 'S85: the brain-tab check runs once, on Mako itself, without --expect-fail');
+assert(real.every((r) => smokeRuns.indexOf(r) > Math.max(...controls.map((c) => smokeRuns.indexOf(c)))),
+  'the negative controls run before the real checks');
+assert(plain.length === 1 && brain.length === 1 && smokeRuns.indexOf(plain[0]) < smokeRuns.indexOf(brain[0]),
+  'the plain check runs before the brain-tab check (the brain-tab click is remembered by the dev copy)');
 const stepTimeouts = [...job.matchAll(/^        timeout-minutes: (\d+)$/gm)];
 // S74 adds its cut-check step (app/e2e-cut-checks.test.js pins it); it needs its own timeout too.
 const cutRuns = runs.filter((r) => r.includes('e2e/cut-checks.js'));

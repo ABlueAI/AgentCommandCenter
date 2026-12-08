@@ -107,9 +107,16 @@ function createSendPath(deps) {
     return e;
   }
 
-  // The caller holds `sending` for paneId.
+  // The caller holds `sending` for paneId. Returns { hold, state } without typing anything when the
+  // read just before the paste shows the pane can't take it now (Codex's P2 on 6423b8e): the state
+  // send() checked, or the change deliverQueued() was told about, may be stale once this await
+  // returns, and Pause all may have come on meanwhile. hold is 'busy' (working or waiting on Blue),
+  // 'paused' (Pause all) or 'not_sendable' (any other state); the caller queues, keeps or refuses.
   async function deliverNow(adapter, paneId, text) {
     const before = await statusOf(adapter, paneId); // its `since` tells a later turn from this one
+    if (QUEUE.has(before.state)) return { hold: 'busy', state: before.state };
+    if (!SENDABLE.has(before.state)) return { hold: 'not_sendable', state: before.state };
+    if (isPaused()) return { hold: 'paused', state: before.state };
     await adapter.send(paneId, text); // bracketed paste + Enter, intent recorded first
     if (await confirm(adapter, paneId, before)) return { pane_id: paneId, delivery: 'delivered' };
     let why = `the submit was not confirmed after ${MAX_RETRIES} retries`;
@@ -143,7 +150,14 @@ function createSendPath(deps) {
       if (!SENDABLE.has(s)) throw new SendError('thread_not_sendable', `the pane is ${s}; nothing is typed into it`);
       if (queued.has(paneId)) throw new SendError('thread_not_sendable', 'a brief is already queued for this pane');
       if (isPaused()) throw new SendError('paused', 'Pause all is on: nothing is typed');
-      return await deliverNow(adapter, paneId, text);
+      const out = await deliverNow(adapter, paneId, text);
+      if (out.hold === 'busy') {
+        queued.set(paneId, { adapter, text }); // `sending` is held, so nothing queued for it meanwhile
+        return { pane_id: paneId, delivery: 'queued_waiting_on_you' };
+      }
+      if (out.hold === 'paused') throw new SendError('paused', 'Pause all came on before the paste: nothing is typed');
+      if (out.hold) throw new SendError('thread_not_sendable', `the pane became ${out.state} before the paste; nothing is typed into it`);
+      return out;
     } finally {
       sending.delete(paneId);
     }
@@ -168,7 +182,14 @@ function createSendPath(deps) {
     queued.delete(paneId);
     sending.add(paneId);
     try {
-      return await deliverNow(q.adapter, paneId, q.text);
+      const out = await deliverNow(q.adapter, paneId, q.text);
+      if (!out.hold) return out;
+      // The pane changed again before the paste: nothing was typed. A pane now gone drops the brief
+      // visibly; in any other state it stays queued for the next turn_ended (after Resume all, if
+      // Pause all came on), as a brief queued from the start does.
+      if (out.state === 'gone') { queued.set(paneId, q); return dropQueued(paneId, 'the pane ended while the brief was queued'); }
+      queued.set(paneId, q);
+      return null;
     } catch (e) {
       if (e instanceof SendError) return { pane_id: paneId, delivery: 'not_delivered', code: e.code };
       // The adapter refused before or during the paste (a failed PTY write, for one).
