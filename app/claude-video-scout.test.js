@@ -834,9 +834,17 @@ test('the real process runner times out, caps output and reports a missing execu
   assert.equal(missing.error?.code, 'ENOENT');
 });
 
-test('a Windows stop after the helper exited ends the run even while a descendant holds the pipes (#494)', async () => {
+test('a Windows stop after the helper exited ends the run even while a descendant holds the pipes (#494)', async (t) => {
   // The helper starts a grandchild that inherits stdout and stderr, then exits. 'close' can't fire
-  // until the grandchild lets go of the pipes (4 s), so a cancel must not wait for that.
+  // until the grandchild lets go of the pipes (4 s), so a cancel must not wait for that. This proves
+  // with a real process that dropping our pipe ends lets 'close' fire while a holder is alive. On a
+  // real Windows runner a Node grandchild doesn't keep the helper's pipes (CI, 2026-12-08: 'close'
+  // came before the cancel), so the setup can't be built there; the Windows branch itself is covered
+  // by the fixture cases in claude-video-scout-process.test.js, which run on every platform.
+  if (process.platform === 'win32') {
+    t.skip('a Node grandchild does not hold the helper\'s pipes on Windows; see claude-video-scout-process.test.js');
+    return skipped;
+  }
   const helpers = require('./helper-programs');
   const platform = Object.getOwnPropertyDescriptor(process, 'platform');
   const realSpawn = helpers.spawn;
