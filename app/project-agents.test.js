@@ -378,7 +378,19 @@ if (sharedBlocks.length > 0) {
     && ['the hard rules', "the review loop's run cap and its finish", 'the diagnosis after 3 failed fix rounds', 'the scope freeze', 'the plan-change rule', 'the sensitive-area flags']
       .every((kept) => flatSection.includes(kept)),
     'default go and D-090 keep the hard rules, the run cap, the fix-round diagnosis, scope freeze, plan-change rule and sensitive flags');
-  assert(flatSection.includes('a full stop is both'), 'until S67, a full stop is the commander and the routines');
+  // Issue #290: S67 made pausing the runner routine stop the commander too (docs/COMMANDER.md,
+  // "Stopping it"), so the stop line names the routines as the one switch and the tick task as
+  // the commander-only stop, and no longer waits for S67 to link the two.
+  for (const [needle, label] of [
+    ['Work as a whole pauses only when Blue pauses the routines (the runner and the PR sweeper, on the claude.ai routines page)', 'pausing the routines is the stop'],
+    ['starts nothing while the runner routine is off, so that pause stops it too', 'a paused runner routine stops the commander'],
+    ['stops only the commander, which never pauses a routine itself', 'the tick task stops only the commander'],
+    ['A full stop is both routines paused.', 'a full stop is both routines'],
+  ]) assert(flatSection.includes(needle), `AGENTS.md stop line: ${label}`);
+  assert(!flatSection.includes('Until S67 links the two'), 'the stop line no longer waits for S67');
+  assert(flat.includes('and stops when Blue pauses the runner routine or turns off its tick task')
+    && !flat.includes('stops only when Blue tells it to'),
+    'Who does what: the commander stops on the runner routine or its tick task');
 
   const fix = (/\*\*One small last fix\*\*([\s\S]*?)\n- \*\*/.exec(rules) || [])[1] || '';
   const flatFix = fix.replace(/\s+/g, ' ');

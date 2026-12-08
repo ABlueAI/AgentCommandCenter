@@ -421,6 +421,14 @@ process.exitCode = 1;
     const inputRefusals = [
       ['a relative cwd', { cwd: 'repo' }, 'invalid-working-directory'],
       ['a cwd with a control character', { cwd: REPO + '\x07' }, 'invalid-working-directory'],
+      // #394: refused at classification, before any route (fenced or not) resolves the folder.
+      ['a network-share cwd', { cwd: '//host/share/repo' }, 'network-path'],
+      ['a network-share cwd for a fenced role', { role: 'web-scout', cli: 'claude', cwd: '//host/share/repo' }, 'network-path'],
+      ...(process.platform === 'win32' ? [
+        ['a UNC cwd', { cwd: '\\\\host\\share\\repo' }, 'network-path'],
+        ['a UNC cwd for a fenced role', { role: 'web-scout', cli: 'claude', cwd: '\\\\host\\share\\repo' }, 'network-path'],
+        ['an NT-path cwd', { cwd: '\\??\\UNC\\host\\share' }, 'network-path'],
+      ] : []),
       ['an unknown model', { cli: 'claude', model: 'not-a-model' }, 'invalid-launch-model'],
       ['an unknown effort', { cli: 'claude', effort: 'not-an-effort' }, 'invalid-launch-effort'],
       ['an opening prompt on a non-role launch', { cli: 'claude', initialPrompt: 'hello' }, 'invalid-initial-prompt'],
@@ -478,7 +486,11 @@ process.exitCode = 1;
     assert(badFolder?.ok === false && badFolder.error === 'invalid-working-directory', 'a non-string launcher folder refuses instead of using the profile');
     const inputCases = [
       // Main's own launch-field checks (#325) answer these first, with its reasons.
-      [{ cwd: '/unknown-folder' }, 'cwd-unresolved-path'], [{ cols: '80' }, 'invalid-terminal-size'],
+      // A missing folder. On Windows "/unknown-folder" is root-relative, refused earlier since #394
+      // (its own case below), so the missing folder there is a drive-letter path.
+      [{ cwd: process.platform === 'win32' ? 'C:\\mako-unknown-folder-394' : '/unknown-folder' }, 'cwd-unresolved-path'],
+      ...(process.platform === 'win32' ? [[{ cwd: '/unknown-folder' }, 'cwd-not-absolute']] : []),
+      [{ cols: '80' }, 'invalid-terminal-size'],
       [{ rows: 0 }, 'invalid-terminal-size'], [{ id: 'x'.repeat(65) }, 'unknown-launch-field'],
       [{ role: 'builder', model: 'other' }, 'invalid-launch-model'], [{ role: 'builder', effort: {} }, 'invalid-launch-effort'],
       [{ role: 'builder', initialPrompt: 'x'.repeat(4097) }, 'invalid-initial-prompt'],
