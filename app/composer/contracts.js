@@ -107,6 +107,8 @@ const REFUSAL_CODES = {
   launcher_guard_denied: 'The launcher refused (authority level, worktree, fence or environment scrub).',
   write_outside_lane: 'The lane wrote outside its declared files and was stopped.',
   receipt_unreadable: 'The receipt did not fit its schema or its size cap.',
+  // S78 (V3a): a failed lane gets one new brief; after a second failure it gets none.
+  rebrief_limit_reached: 'The lane failed twice: it gets no third brief; Blue decides what happens next.',
   not_built: 'The stand-in server does not do this; the real dispatch server (S77) will.',
 };
 const RefusalCode = z.enum(Object.keys(REFUSAL_CODES));
@@ -452,6 +454,33 @@ const TOOLS = {
     output: ReadReceiptOutput,
   },
 };
+
+// ---------------------------------------------------------------------------------------------
+// The workers' own tool server (V2b, S78): exactly one tool, "ask". A worker asks Blue a question;
+// it becomes a card with buttons on the brain tab, and only Blue's own click answers it. The
+// question is the worker's text: data for Blue to read, never an instruction to Mako.
+
+const ASK_QUESTION_MAX = 1000;
+const ASK_OPTIONS_MAX = 4;
+const AskInput = z.strictObject({
+  question: TypedText(ASK_QUESTION_MAX),
+  // Up to 4 answer buttons; none means Blue types a short answer.
+  options: z.array(TypedText(80)).min(2).max(ASK_OPTIONS_MAX).optional(),
+});
+const AskOutput = z.strictObject({
+  question_id: Id,
+  // false when Blue didn't answer before the wait ended; the card stays up and the worker may ask
+  // again later. Never a made-up answer.
+  answered: z.boolean(),
+  answer: Text(1000).optional(),
+}).refine((r) => r.answered === (r.answer !== undefined), 'an answer is present exactly when answered is true');
+const WORKER_TOOLS = {
+  ask: {
+    description: 'Ask Blue a question. It shows as a card on his screen and waits for his answer. Use it instead of typing a question into the terminal.',
+    input: AskInput,
+    output: AskOutput,
+  },
+};
 const TOOL_NAMES = Object.keys(TOOLS);
 if (JSON.stringify(TOOL_NAMES) !== JSON.stringify(TOOL_NAME_LIST)) {
   throw new Error(`contracts.js: TOOLS (${TOOL_NAMES.join(', ')}) does not match TOOL_NAME_LIST`);
@@ -509,6 +538,9 @@ module.exports = {
   },
   TOOLS,
   TOOL_NAMES,
+  WORKER_TOOLS,
+  ASK_QUESTION_MAX,
+  ASK_OPTIONS_MAX,
   parseReceiptMessage,
   refusalFromResult,
   assertAdapter,
