@@ -3,7 +3,27 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-07 by the PR sweeper's second status PR of the day (covers main up to be78dd4:
+Updated 2026-12-08 by the PR sweeper's status PR of the day (covers main up to b89c631:
+PR #484, Dictate follow-ups: Dictate recovers from a recorder that stops on its own or never sends
+its stop event, shows an empty recording, empty transcript or decode failure as a visible refusal,
+the Whisper and Kokoro downloads get a revision setting (still unset), and a test keeps new
+China-origin model names out of the speech code; PR #483, Video Scout follow-ups from #270 and #281:
+model text is cleaned before it reaches a pane, standalone arguments are checked before any download
+or paid call, downloader filter refusals and the two IPC timeouts are reported plainly, and long
+videos keep speech at Whisper's 2-minute window boundaries; PR #485, fixes #475: the cross-process
+admission race test races only the submissions and fails visibly if the race didn't happen (test
+only); PR #481, refs #408: text boxes and drop-downs get a visible edge and a readable placeholder
+in every theme (the label-colour part of #408 is left for the UI overhaul); PR #482, fixes #443: the
+E2E smoke counts an unhandled rejection as a failure of the run, so its negative control no longer
+crashes CI for the wrong reason. No plan row becomes `DONE` (summaries: builder's reading of each
+PR's TLDR; verified: GitHub's REST API, read 2026-12-08 about 06:50 UTC, shows them merged on
+2026-12-08 between 02:04 and 02:10 UTC).
+The sweeper merged `main` b89c631 into #460 (conflict in `app/e2e/first-window-smoke.js` with #482;
+both sides kept: #482's late-rejection handling and #460's brain-tab run name) and pushed a fix for
+at-codex's P2 on #478 (an off-Windows test fixture; review run 3: no findings), on 2026-12-08 about
+06:45 UTC (verified: `git merge-tree` against `main` b89c631 and local test runs, PR sweeper).
+
+Before that: updated 2026-12-07 by the PR sweeper's second status PR of the day (covers main up to be78dd4:
 PR #457, authority levels and log levels: Claude Code's explicit file grants are scoped, and the
 Logs tab shows closed version gates and token-save failures (its TLDR reports, 🔴, that an
 integration session pushed and opened a draft PR without being able to count its writes, a

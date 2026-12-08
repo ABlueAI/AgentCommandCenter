@@ -1351,7 +1351,7 @@ const geminiKeyIpc = createGeminiKeyIpc({
   saveSecure,
   getKey: () => geminiKey,
   setKey: (k) => { geminiKey = k; },
-  logRefusal: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
+  logRefusal: (line) => tlog(line, 'error'),
 });
 ipcMain.handle('get-gemini-key-status', (e) => geminiKeyIpc.handleStatus(e));
 ipcMain.handle('set-gemini-key', (e, key) => geminiKeyIpc.handleSet(e, key));
