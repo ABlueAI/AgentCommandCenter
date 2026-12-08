@@ -155,16 +155,16 @@ test('review-diff reports a write error instead of claiming the file was saved',
   assert.equal(rig.writes[0].encoding, 'utf8');
 });
 
-test('review-diff reports the actual UTF-8 size of a saved report', {
-  skip: 'Issue #477: review-diff returns UTF-16 code units in the bytes field. Remove this skip with the fix.',
-}, async () => {
+test('review-diff reports the actual UTF-8 size of a saved report', async () => {
   const patch = 'diff --git a/file b/file\n+café\n';
   const rig = reviewDiff({ stdout: { diff: patch } });
   const result = await rig.run();
   assert.equal(result.ok, true);
   assert.equal(result.files, 1);
   assert.equal(rig.writes[0].text, patch);
-  assert.equal(result.bytes, Buffer.byteLength(patch, 'utf8'));
+  // 31 UTF-16 code units, 32 UTF-8 bytes: the literal pins the contract, not the implementation.
+  assert.equal(patch.length, 31);
+  assert.equal(result.bytes, 32);
 });
 
 function terminals({ trusted = true, write, resize, kill } = {}) {
