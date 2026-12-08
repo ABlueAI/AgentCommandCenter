@@ -111,7 +111,9 @@ test('review-diff reports the actual UTF-8 size of a saved report', async () => 
   assert.equal(result.ok, true);
   assert.equal(result.files, 1);
   assert.equal(rig.writes[0].text, patch);
-  assert.equal(result.bytes, Buffer.byteLength(patch, 'utf8'));
+  // 31 UTF-16 code units, 32 UTF-8 bytes: the literal pins the contract, not the implementation.
+  assert.equal(patch.length, 31);
+  assert.equal(result.bytes, 32);
 });
 
 function terminals({ trusted = true, write, resize, kill } = {}) {
