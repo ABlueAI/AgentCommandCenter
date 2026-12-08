@@ -462,6 +462,15 @@ test('S73 the PR-data timer does not re-ask for a repository whose PR data was u
   timer.fn();
   await nextTurn();
   assert.equal(asked.length, before + 2, 'once PR data is available again, the timer asks again');
+  // A passing failure after PR data worked (no network after sleep, an outage) doesn't stop the timer.
+  answer = { ok: false, error: 'gh-failed' };
+  timer.fn();
+  await nextTurn();
+  assert.equal(asked.length, before + 3, 'the failing ask');
+  answer = { ok: true, prs: [] };
+  timer.fn();
+  await nextTurn();
+  assert.equal(asked.length, before + 4, 'a repository that had PR data is asked again on the next tick after a failure');
 });
 
 test('S73 a late PR reply for the previous repo leaves the current repo unchanged', async () => {

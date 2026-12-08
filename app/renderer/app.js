@@ -2479,20 +2479,24 @@ async function refreshAgents() {
 // PR that becomes ready for review or merges reaches the list without a repository switch or a
 // worktree change. Main's cache keeps it to one `gh pr list` per repository per 5 minutes; the 15
 // seconds over the cache's life keep a tick from landing just inside it. A hidden window doesn't ask,
-// and neither does the timer for a repository whose PR data was unavailable (no gh, not signed in):
-// main logs that once per ask, so the timer would repeat the line every 5 minutes. A repository
-// change or a new or removed agent still asks again, as before.
+// and neither does the timer for a repository that has never had PR data this session (no gh, not
+// signed in): main logs that once per ask, so the timer would repeat the line every 5 minutes. A
+// repository that had PR data once is asked again on every tick, so a passing failure (no network
+// after sleep, a GitHub outage) heals on its own. A repository change or a new or removed agent
+// still asks again, as before.
 const AGENT_PR_REFRESH_MS = 5 * 60 * 1000 + 15000;
 let agentPrsUnavailableFor = '';
+const agentPrsSeen = new Set(); // repositories that returned PR data this session
 function refreshAgentPrsOnTimer() {
-  if (document.hidden || !state.repo || agentPrsUnavailableFor === state.repo) return;
+  if (document.hidden || !state.repo) return;
+  if (agentPrsUnavailableFor === state.repo && !agentPrsSeen.has(state.repo)) return;
   requestAgentPrs(state.repo);
 }
 function requestAgentPrs(repo) {
   if (!repo || typeof cc.agentPrs !== 'function') return;
   Promise.resolve(cc.agentPrs(repo)).then((res) => {
     const prs = res && res.ok === true && Array.isArray(res.prs) ? res.prs : null;
-    if (prs) { if (agentPrsUnavailableFor === repo) agentPrsUnavailableFor = ''; }
+    if (prs) { agentPrsSeen.add(repo); if (agentPrsUnavailableFor === repo) agentPrsUnavailableFor = ''; }
     else agentPrsUnavailableFor = repo;
     if (repo !== state.repo) return;
     if (prs === state.agentPrs || (!prs && !state.agentPrs)) return;
