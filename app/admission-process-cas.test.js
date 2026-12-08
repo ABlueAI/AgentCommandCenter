@@ -77,6 +77,10 @@ async function runWorker(dir, tag) {
   }
   const init = budget.initialize();
   const claim = budget.claimPane(PANE_ID);
+  // The revision each worker holds once bound. The parent requires both to equal the seeded one, so
+  // a rebind that moved the revision (and made the race one-sided) fails instead of passing quietly.
+  const loaded = store.load();
+  const revisionAtReady = loaded.ok ? loaded.revision : 'load-failed:' + loaded.reason;
 
   fs.writeFileSync(path.join(dir, 'ready-' + tag), '1');
   await waitForFiles([path.join(dir, 'GO')], 'the parent to release submissions');
@@ -86,6 +90,7 @@ async function runWorker(dir, tag) {
   const result = {
     tag,
     remainingAtRelease: remaining,
+    revisionAtReady,
     init: init.ok ? 'ok' : init.reason,
     claim: claim.ok ? 'ok' : claim.reason,
     submit: submitted.ok ? 'ADMITTED' : submitted.reason,
@@ -126,6 +131,7 @@ function seedOneTurnLedger(dir, now = Date.now()) {
   };
   const r = store.save(doc, null);
   if (!r.ok) throw new Error('seed failed: ' + r.reason);
+  return r.revision;
 }
 
 function waitForFiles(paths, description) {
@@ -166,7 +172,7 @@ function runRace(dir) {
 
   for (let i = 1; i <= ITERATIONS; i++) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-proc-cas-'));
-    seedOneTurnLedger(dir, RACE_TIMESTAMP);
+    const seededRevision = seedOneTurnLedger(dir, RACE_TIMESTAMP);
     const codes = await runRace(dir);
 
     const readLines = (f) => (fs.existsSync(path.join(dir, f))
@@ -175,7 +181,8 @@ function runRace(dir) {
     const writes = readLines('ptywrites.log');
     const results = readLines('results.jsonl').map((l) => JSON.parse(l));
     const bothReadyWithOneTurn = results.length === 2 && results.every((r) =>
-      r.init === 'ok' && r.claim === 'ok' && r.remainingAtRelease === 1);
+      r.init === 'ok' && r.claim === 'ok' && r.remainingAtRelease === 1
+      && r.revisionAtReady === seededRevision);
     if (bothReadyWithOneTurn) sawBothReadyWithOneTurn++;
     const ledger = JSON.parse(fs.readFileSync(path.join(dir, LEDGER_FILENAME), 'utf8'));
     const durable = ledger.runs[RUN_ID].admitted;
@@ -210,7 +217,8 @@ function runRace(dir) {
   assert(sawConflictRefusal === ITERATIONS,
     'every loser refused with the bounded reason "' + REASON.STORAGE_CONFLICT + '"');
   assert(sawBothReadyWithOneTurn === ITERATIONS,
-    'both workers were bound with one turn remaining when the barrier released them in all eight races');
+    'both workers were bound with one turn remaining and the seeded revision when the barrier ' +
+    'released them in all ' + ITERATIONS + ' races');
 
   section('the losing process refuses without side effects');
   {
