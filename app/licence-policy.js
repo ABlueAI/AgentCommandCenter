@@ -64,7 +64,11 @@ const FILE_EXCEPTIONS = [
 
 // Words that mark a Licence cell in THIRD-PARTY-NOTICES.md as not (only) permissive, on top of
 // the licence-id rule in checkNoticeRows (a net for licences written without an SPDX id).
-const NON_PERMISSIVE_WORDS = /\b(?:A|L)?GPL|\b(?:MPL|EPL|CDDL|EUPL|SSPL|BUSL|OSL|CPAL|CC-BY-NC|CC-BY-SA)\b|copyleft|commons clause|proprietary|commercial|unknown|unlicensed|see licen[cs]e/i;
+const NON_PERMISSIVE_WORDS = [
+  /\b(?:A|L)?GPL|\b(?:MPL|EPL|CDDL|EUPL|SSPL|BUSL|OSL|CPAL|CC-BY-NC|CC-BY-SA)\b/i,
+  /\b(?:artistic|elastic)\s+licen[cs]e\b|\bbusiness[\s-]+source\b|\bno[\s-]*derivatives\b/i,
+  /copyleft|commons clause|proprietary|commercial|unknown|unlicensed|see licen[cs]e/i,
+];
 
 // --- SPDX expressions -------------------------------------------------------------------------
 // Grammar (SPDX spec, annex D, without LicenseRef/DocumentRef, which are refused):
@@ -182,7 +186,7 @@ function noticeFileRows(md) {
     const col = header.findIndex((h) => /^licen[cs]e\b/i.test(h));
     if (col < 0 || header[0] === 'npm package') continue;
     // The kokoro component table names bundle parts, not files; its first header says so.
-    if (/^Component/.test(header[0])) continue;
+    if (header[0] === 'Component in the bundle') continue;
     for (const cells of rows) {
       const file = /^`([^`]+)`$/.exec(cells[0] || '');
       out.push({ file: file ? file[1] : null, first: cells[0] || '', licence: cells[col] || '' });
@@ -203,19 +207,31 @@ function splitRow(line) {
   return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
 }
 
-// Licence ids in a cell: SPDX-shaped tokens (an upper-case letter or digit, then at least one
-// hyphenated part, such as GPL-3.0-only, MS-RL, CC-BY-ND-4.0, Commons-Clause), bare ids on
-// PERMISSIVE (MIT, ISC, ...), and any other bare token starting with an upper-case letter or
-// digit that sits next to an SPDX operator (AND, OR, WITH, in any case), so the JSON in
-// "MIT AND JSON" counts as an id. Every one must be on PERMISSIVE: deny by default.
-const SPDX_OPERATOR = /^(?:and|or|with)$/i;
+// A bare word (no hyphen) counts as a licence id beside an operator or in a list position of its
+// own, so an unlisted id such as "Sleepycat" fails: deny by default. Beside an upper-case SPDX
+// operator every such word is an id. Beside a lower-case "and", "or" or "with", which also occur in
+// prose such as "Apache-2.0 with NOTICE", only the named prose words below are not.
+const SPDX_OPERATOR = /^(?:AND|OR|WITH)$/;
+const PROSE_OPERATOR = /^(?:and|or|with)$/i;
+const BARE_LICENCE_ID = /^[A-Z0-9][A-Za-z0-9.+]*$/;
+const PROSE_WORDS = new Set(['copyright', 'notice', 'see', 'text', 'the', 'this', 'that']);
 function licenceIds(text) {
-  const tokens = text.match(/[A-Za-z0-9][A-Za-z0-9.+-]*/g) || [];
-  const nextToOperator = (i) => SPDX_OPERATOR.test(tokens[i - 1] || '') || SPDX_OPERATOR.test(tokens[i + 1] || '');
-  return tokens.filter((t, i) => !SPDX_OPERATOR.test(t) && (PERMISSIVE.has(t)
-    || /^[A-Z0-9][A-Za-z0-9.+]*(?:-[A-Za-z0-9.+]+)+$/.test(t)
-    || (/^[A-Z0-9]/.test(t) && nextToOperator(i))))
-    .map((t) => t.replace(/[.]+$/, ''));
+  const tokens = (text.match(/[A-Za-z0-9][A-Za-z0-9.+-]*/g) || []).map((t) => t.replace(/\.+$/, ''));
+  const ids = tokens.filter((token, i) => {
+    if (PERMISSIVE.has(token) || /^[A-Z0-9][A-Za-z0-9.+]*(?:-[A-Za-z0-9.+]+)+$/.test(token)) return true;
+    if (!BARE_LICENCE_ID.test(token) || PROSE_OPERATOR.test(token)) return false;
+    const near = [tokens[i - 1] || '', tokens[i + 1] || ''];
+    if (near.some((t) => SPDX_OPERATOR.test(t))) return true;
+    return near.some((t) => PROSE_OPERATOR.test(t)) && !PROSE_WORDS.has(token.toLowerCase());
+  });
+  const items = text.split(/[,;/&]/);
+  if (items.length > 1) {
+    for (const item of items) {
+      const id = item.trim().replace(/\.+$/, '').replace(/^`([^`]+)`$/, '$1');
+      if (BARE_LICENCE_ID.test(id) && !PROSE_OPERATOR.test(id)) ids.push(id);
+    }
+  }
+  return ids;
 }
 
 function checkNoticeRows(rows, exceptions = FILE_EXCEPTIONS) {
@@ -232,7 +248,7 @@ function checkNoticeRows(rows, exceptions = FILE_EXCEPTIONS) {
     // Words outside the id rule, checked with the exception's own ids taken out.
     let rest = text;
     for (const a of allowed) rest = rest.split(a).join('');
-    const badWord = NON_PERMISSIVE_WORDS.test(rest);
+    const badWord = NON_PERMISSIVE_WORDS.some((pattern) => pattern.test(rest));
     if (hasPermissive && !bad.length && !badWord) continue;
     if (ex && hasPermissive && !badWord && JSON.stringify(bad) === JSON.stringify(allowed)) { used.add(file); continue; }
     const why = bad.length ? `names ${bad.join(', ')}, not on the permissive list`
