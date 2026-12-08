@@ -47,6 +47,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { setTimeout: delay } = require('node:timers/promises');
+const { cleanVideoScoutPaneText } = require('./lib/clean-video-scout-pane-text');
 
 const MEDIA_RESOLUTION_MAP = {
   LOW: 'MEDIA_RESOLUTION_LOW',
@@ -95,29 +96,43 @@ const VIDEO_REQUEST_DEADLINE_MS = 20 * 60 * 1000;
 // UNAVAILABLE (approved correction #1 — the transport status outranks the body's story).
 const NON_RETRYABLE_STATUSES = [400, 401, 403, 404, 429];
 
+const SDK_OPTIONS = new Map([
+  ['--url', 'url'],
+  ['--model', 'model'],
+  ['--media-resolution', 'mediaResolution'],
+  ['--prompt-file', 'promptFile'],
+  ['--prompt-text', 'promptText'],
+  ['--start-offset', 'startOffset'],
+  ['--end-offset', 'endOffset'],
+  ['--slice-ranges-json', 'sliceRangesJson'],
+  ['--diagnostic-dir', 'diagnosticDir'],
+]);
+const OPTIONS_WITH_PRESENCE = new Set(['startOffset', 'endOffset', 'sliceRangesJson', 'diagnosticDir']);
+
 function parseArgs(argv) {
   const out = {};
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--url') out.url = argv[++i];
-    else if (a === '--model') out.model = argv[++i];
-    else if (a === '--media-resolution') out.mediaResolution = argv[++i];
-    else if (a === '--prompt-file') out.promptFile = argv[++i];
-    else if (a === '--prompt-text') out.promptText = argv[++i];
-    // Record that the flag was SEEN separately from its value: a flag given as the final argv
-    // element has an undefined value, which must be distinguishable from "flag not passed" so it
-    // can be refused (resolveSliceOffsets) instead of silently falling through to a whole-video run.
-    else if (a === '--start-offset') { out.startOffsetSeen = true; out.startOffset = argv[++i]; }
-    else if (a === '--end-offset') { out.endOffsetSeen = true; out.endOffset = argv[++i]; }
-    // Same seen/value split as the offsets: a trailing valueless flag must be refusable, never
-    // silently treated as "not passed" (which would fall through to a whole-video run).
-    else if (a === '--slice-ranges-json') { out.sliceRangesJsonSeen = true; out.sliceRangesJson = argv[++i]; }
-    // V4Q: mandatory discrete diagnostic directory. Same seen/value split as the offsets so a
-    // trailing valueless flag is refusable rather than silently absent — this argument gates a PAID
-    // submission, so "not supplied" and "supplied empty" must never collapse into each other.
-    else if (a === '--diagnostic-dir') { out.diagnosticDirSeen = true; out.diagnosticDir = argv[++i]; }
+  const seen = new Set();
+  for (let i = 0; i < argv.length; i += 2) {
+    const flag = argv[i];
+    const key = SDK_OPTIONS.get(flag);
+    if (!key) return { error: `unknown option ${sanitizeUpstreamText(flag)}.` };
+    if (seen.has(key)) return { error: `${flag} may only be supplied once.` };
+    seen.add(key);
+    const value = argv[i + 1];
+    // Keep the scope and diagnostic validators' distinct absent and explicitly empty cases.
+    if (OPTIONS_WITH_PRESENCE.has(key)) out[`${key}Seen`] = true;
+    else if (!value || SDK_OPTIONS.has(value)) return { error: `${flag} requires a value.` };
+    out[key] = value;
   }
   return out;
+}
+
+const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be']);
+function isYouTubeSource(url) {
+  if (url.length > 2048 || !/^https?:\/\/[^\s"\\$\x00-\x1f\x60\x7f-\x9f\p{Bidi_Control}]+$/u.test(url)) return false;
+  const parsed = URL.parse(url);
+  return parsed && parsed.href.length <= 2048 && !parsed.username && !parsed.password && !parsed.port &&
+    YOUTUBE_HOSTS.has(parsed.hostname);
 }
 
 // Validate the section-scoping offsets, exported for tests. Returns { sliced:false } (whole video),
@@ -1031,18 +1046,14 @@ function formatUsageLine(usage, model, mediaResolution, sliced, sliceCount) {
 // before it matches, so a code inside a marker must not hide it from the rewrite.
 const LOG_MARKER_RE = /\[(\s*video-scout\s+(?:sdk|usage|quality)\s*)\]/gi;
 function neutralizeLogMarkers(text) {
-  return String(text == null ? '' : text)
-    // The renderer's own terminal-code pattern (app/renderer/pty-parser.js RE_ANSI), then any other control.
-    .replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b./g, '')
-    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
-    .replace(LOG_MARKER_RE, '($1)');
+  return cleanVideoScoutPaneText(String(text ?? '')).replace(LOG_MARKER_RE, '($1)');
 }
 
 // Upstream error text is attacker-adjacent (it renders provider/network strings into our logs):
 // collapse control chars/newlines so it cannot forge extra log lines, and cap it to one bounded
 // line. Never carries the API key (the key only ever enters the request header).
 function sanitizeUpstreamText(text) {
-  const s = String(text == null ? '' : text).replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const s = cleanVideoScoutPaneText(String(text ?? '')).replace(/\s+/g, ' ').trim();
   return s.length > 300 ? s.slice(0, 300) + '...(truncated)' : s;
 }
 
@@ -1152,12 +1163,25 @@ async function runVideoScout(rawArgs, deps = {}) {
   } = deps;
 
   const args = parseArgs(rawArgs);
+  if (args.error) { logError(`[video-scout sdk] ${args.error}`); return 1; }
   const key = env.GEMINI_API_KEY;
   if (!key) {
     logError('[video-scout sdk] GEMINI_API_KEY is not set in the environment. Launch video-scout from the app (which injects it from safeStorage), or set it for this session.');
     return 1;
   }
   if (!args.url) { logError('[video-scout sdk] --url is required.'); return 1; }
+  if (!isYouTubeSource(args.url)) {
+    logError('[video-scout sdk] --url must be a public YouTube link without credentials or a custom port.');
+    return 1;
+  }
+  if (args.model !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(args.model)) {
+    logError('[video-scout sdk] --model must be a valid model ID.');
+    return 1;
+  }
+  if (args.mediaResolution !== undefined && !Object.hasOwn(MEDIA_RESOLUTION_MAP, args.mediaResolution)) {
+    logError('[video-scout sdk] --media-resolution must be LOW, MEDIUM or HIGH.');
+    return 1;
+  }
 
   let prompt = args.promptText;
   if (!prompt && args.promptFile) {
@@ -1166,7 +1190,7 @@ async function runVideoScout(rawArgs, deps = {}) {
   }
   if (!prompt) { logError('[video-scout sdk] no prompt: pass --prompt-file or --prompt-text.'); return 1; }
 
-  const mediaResolution = MEDIA_RESOLUTION_MAP[args.mediaResolution] ? args.mediaResolution : 'MEDIUM';
+  const mediaResolution = args.mediaResolution ?? 'MEDIUM';
 
   // V4 multi-slice control argument first (it also owns the mutual-exclusion refusal). Refuse
   // (return non-zero) on ANY problem rather than silently analyzing (and consuming quota for) anything

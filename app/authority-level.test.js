@@ -103,8 +103,8 @@ assert(permissionModeArg(null) === '' && permissionModeArg(undefined) === '', 'n
 
 process.stdout.write('\nS31: EXPLICIT TOOL SETS\n');
 {
-  const readTools = 'Read,Glob,Grep,TodoWrite';
-  const editingTools = readTools + ',Edit,Write,NotebookEdit';
+  const readTools = 'Read(/**),TodoWrite';
+  const editingTools = readTools + ',Edit(/**)';
   const expectedAllows = { minimum: readTools, medium: editingTools, high: editingTools };
   assert(!(LEVEL.MAXIMUM in ALLOWED_TOOLS), 'Maximum has none (it never runs locally)');
   assert(DISALLOWED_TOOLS.minimum.join(',') === 'Edit,Write,NotebookEdit', 'Minimum denies the edit tools');
@@ -115,7 +115,8 @@ process.stdout.write('\nS31: EXPLICIT TOOL SETS\n');
   const all = [].concat(...Object.values(ALLOWED_TOOLS));
   assert(!all.some((t) => /push|^Bash$|^Bash\(\*|node:|npm install|rm |curl|powershell/i.test(t)),
     'no level allows git push, all of Bash, a general interpreter, installs, deletes or downloads');
-  assert(all.every((t) => /^[A-Za-z]+(\([a-z ]+:\*\))?$/.test(t)), 'every rule is a plain constant (no quotes or shell characters)');
+  assert(all.every((t) => /^(TodoWrite|(?:Read|Edit)\(\/\*\*\))$/.test(t)),
+    'every file allow is anchored to the primary working directory and no bare file tools are granted');
   assert(Object.isFrozen(ALLOWED_TOOLS) && Object.values(ALLOWED_TOOLS).every(Object.isFrozen), 'the sets are frozen');
   for (const [level, allowed] of Object.entries(expectedAllows)) {
     const r = applyAuthority(roleBuilder, level);
@@ -145,6 +146,9 @@ process.stdout.write('\nS31: EXPLICIT TOOL SETS\n');
 process.stdout.write('\nDOCUMENTED PERMISSION BEHAVIOR\n');
 {
   const docs = fs.readFileSync(path.join(__dirname, '..', 'docs', 'AUTHORITY-LEVELS.md'), 'utf8');
+  assert(docs.includes('| Minimum | `Read(/**)`, `TodoWrite` | `Edit`, `Write`, `NotebookEdit` |')
+    && docs.includes("| Medium | Minimum's, plus `Edit(/**)` | None |"),
+    'the docs pin the working-directory tool rules and Minimum denials');
   assert(docs.includes('| High | Same as Medium | None |'), 'the docs match High\'s explicit tool sets');
   assert(/tracked hooks or `core\.hooksPath`/.test(docs), 'the docs cover repositories with configured hooks');
   assert(/Whether Claude Code applies `--allowedTools` under the scrub is\s+\*\*unverified\*\*/.test(docs),

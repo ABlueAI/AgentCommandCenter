@@ -10,6 +10,7 @@ import {
   WHISPER_MODEL_ID, WHISPER_DOWNLOADS, getWhisperLoadOptions, describeWhisperDtype,
   getWhisperTranscriptionOptions, boundedFileName, createProgressReporter, createWhisperLoader,
   pcm16leToFloat32, describeTranscriptionError, transcribeInWindows, VIDEO_WINDOW_SAMPLES, ownsVideoTranscription,
+  getVideoWhisperOptions,
 } from './stt-bootstrap.js';
 
 let passed = 0;
@@ -249,18 +250,90 @@ section('S54 Video Scout: windowed transcription stops between windows when canc
   assert(VIDEO_WINDOW_SAMPLES === 16000 * 120, 'the default window is 2 minutes of 16 kHz audio');
   const pcm = new Float32Array(10);
   const seen = [];
-  const all = await transcribeInWindows(pcm, async (w) => { seen.push(w.length); return ` part${seen.length} `; }, () => false, 4);
+  const all = await transcribeInWindows(pcm, async (w) => {
+    seen.push(w.length);
+    const text = ` part${seen.length}`;
+    return { text, chunks: [{ text, timestamp: [0, 0] }] };
+  }, () => false, 4, 0);
   assert(seen.join(',') === '4,4,2' && all.text === 'part1 part2 part3', 'every window is transcribed in order and the texts are joined');
+  const samples = Float32Array.from({ length: 16000 * 9 }, (_, i) => i);
+  const starts = [];
+  const word = (text, timestamp) => ({ text, timestamp });
+  const results = [
+    { text: 'Before boundary next', chunks: [
+      word('Before', [1, 2]), word(' boundary', [3.5, 4.5]), word(' next', [4.8, 5]),
+    ] },
+    { text: 'Before boundary next', chunks: [
+      word('Before', [0, 0.2]), word(' boundary', [0.5, 1.5]), word(' next', [1.8, 2]),
+    ] },
+    { text: '', chunks: [] },
+  ];
+  const overlap = await transcribeInWindows(samples, async (window) => {
+    starts.push([window[0] / 16000, window.length / 16000]);
+    return results[starts.length - 1];
+  }, () => false, 16000 * 5, 16000);
+  assert(JSON.stringify(starts) === '[[0,5],[3,5],[6,3]]',
+    'passes each boundary to Whisper with context on both sides inside the window limit');
+  assert(overlap.text === 'Before boundary next', 'retains the word crossing the boundary just once');
+  // Windows that cut the same speech into different segments (window 1 owns 0-4 s, window 2 4-7 s).
+  const byWindow = (first, second) => async (window) => {
+    if (window[0] === 0) return { text: 'x', chunks: first };
+    if (window[0] === 16000 * 3) return { text: 'x', chunks: second };
+    return { text: '', chunks: [] };
+  };
+  const duplicated = await transcribeInWindows(samples, byWindow(
+    [word(' alpha beta', [2.5, 4.5])], // midpoint 3.5 s: window 1's
+    [word(' alpha', [0, 0.8]), word(' beta', [0.8, 1.8])], // 3-3.8 s and 3.8-4.8 s: only "beta" is window 2's
+  ), () => false, 16000 * 5, 16000);
+  assert(duplicated.text === 'alpha beta', `a word both windows keep is joined once (${duplicated.text})`);
+  const dropped = await transcribeInWindows(samples, byWindow(
+    [word(' alpha beta', [3.2, 5])], // midpoint 4.1 s: window 2's by midpoint
+    [word(' alpha', [0.2, 0.9]), word(' beta', [0.9, 2])], // "alpha" (3.55 s) would be window 1's
+  ), () => false, 16000 * 5, 16000);
+  assert(dropped.text === 'alpha beta', `a word neither window keeps by midpoint is not lost (${dropped.text})`);
+  const differing = await transcribeInWindows(samples, byWindow(
+    [word(' gonna go', [3, 4.6])],
+    [word(' going to go', [0, 1.6]), word(' later', [2, 2.5])],
+  ), () => false, 16000 * 5, 16000);
+  assert(differing.text === 'gonna go later', `when the windows' words disagree, the midpoint split stands (${differing.text})`);
+  const repeated = await transcribeInWindows(samples, byWindow(
+    [word(' the end', [2, 3.5]), word(' the', [3.6, 4.4])],
+    [word(' the', [0.6, 1.4]), word(' the next', [1.5, 3])],
+  ), () => false, 16000 * 5, 16000);
+  assert(repeated.text === 'the end the the next', `a word said twice at a boundary keeps both copies (${repeated.text})`);
+  const missingTimings = await transcribeInWindows(samples, async () => ({ text: 'speech', chunks: [] }),
+    () => false, 16000 * 5, 16000);
+  assert(missingTimings.text === null && /no timestamps for window 1 \(from 0 s\)/.test(missingTimings.reason),
+    `refuses a long-video transcript when speech has no timings, naming the window (${missingTimings.reason})`);
+  // Segment timestamps: Whisper may leave the last segment's end open; it runs to the window's end.
+  const openEnd = await transcribeInWindows(samples, async (window) => {
+    if (window[0] === 0) return { text: 'first', chunks: [word(' first', [0.5, null])] }; // midpoint 2.75 s, window 1 owns 0-4 s
+    if (window[0] === 16000 * 3) return { text: 'later', chunks: [word(' later', [1.5, null])] }; // midpoint 6.25 s, window 2 owns 4-7 s
+    return { text: '', chunks: [] };
+  }, () => false, 16000 * 5, 16000);
+  assert(openEnd.text === 'first later', `an open final timestamp counts to the window's end (${JSON.stringify(openEnd)})`);
+  const backwards = await transcribeInWindows(samples, async () => ({ text: 'x', chunks: [word(' x', [3, 1])] }), () => false, 16000 * 5, 16000);
+  assert(backwards.text === null && /invalid timestamp for window 1/.test(backwards.reason), `a segment ending before it starts is refused with its reason (${backwards.reason})`);
+  const notNumber = await transcribeInWindows(samples, async () => ({ text: 'x', chunks: [word(' x', [undefined, 1])] }), () => false, 16000 * 5, 16000);
+  assert(notNumber.text === null && /invalid timestamp/.test(notNumber.reason), 'a segment with no start is refused');
+  let threw = null;
+  try { await transcribeInWindows(samples, async () => ({ text: '' }), () => false, 16000 * 2, 16000); } catch (e) { threw = e; }
+  assert(threw instanceof RangeError, 'context that does not fit inside the window is refused');
+  const shortOptions = getVideoWhisperOptions(VIDEO_WINDOW_SAMPLES);
+  const longOptions = getVideoWhisperOptions(VIDEO_WINDOW_SAMPLES + 1);
+  assert(shortOptions.return_timestamps === false && !('language' in shortOptions), 'a video that fits one window keeps plain text, any language');
+  assert(longOptions.return_timestamps === true && !('language' in longOptions),
+    'a longer video asks for segment timestamps, never word timestamps (those need a _timestamped export)');
   let cancelled = false;
   const calls = [];
-  const stopped = await transcribeInWindows(pcm, async () => { calls.push(1); cancelled = true; return 'x'; }, () => cancelled, 4);
+  const stopped = await transcribeInWindows(pcm, async () => { calls.push(1); cancelled = true; return { text: 'x' }; }, () => cancelled, 4, 0);
   assert(stopped.cancelled === true && calls.length === 1, 'a cancel during a window stops before the next window starts');
-  const before = await transcribeInWindows(pcm, async () => { throw new Error('never runs'); }, () => true, 4);
+  const before = await transcribeInWindows(pcm, async () => { throw new Error('never runs'); }, () => true, 4, 0);
   assert(before.cancelled === true, 'a cancel before the first window runs nothing');
-  const silent = await transcribeInWindows(pcm, async () => '  ', () => false, 4);
+  const silent = await transcribeInWindows(pcm, async () => ({ text: '  ' }), () => false);
   assert(silent.text === '', 'windows with no speech give an empty transcript, not a refusal');
-  const broken = await transcribeInWindows(pcm, async () => undefined, () => false, 4);
-  assert(broken.text === null, 'a window with no text makes the whole transcript invalid');
+  const broken = await transcribeInWindows(pcm, async () => undefined, () => false);
+  assert(broken.text === null && /no text/.test(broken.reason), 'a window with no text makes the whole transcript invalid');
   assert(ownsVideoTranscription(true, 'pty3', 'pty3') === true, 'the pane that owns the transcription can cancel it');
   assert(ownsVideoTranscription(true, 'pty3', 'pty4') === false, 'closing another Video Scout pane does not cancel it');
   assert(ownsVideoTranscription(false, 'pty3', 'pty3') === false, 'nothing to cancel when no transcription runs');

@@ -1,6 +1,7 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
+const { cleanVideoScoutPaneText } = require('../scripts/lib/clean-video-scout-pane-text');
 const {
   analyzeVideo, ScoutError, MAX_TRANSCRIPT_CHARS, CONFIRM_TIMEOUT_MS, CANCELLED, ESTIMATE_CANCELLED, errorLabel,
 } = require('./claude-video-scout');
@@ -40,19 +41,14 @@ function askRenderer(job, kind, payload, timeoutMs, timeoutMessage, send) {
   });
 }
 
-function requestTranscript(job, pcm, durationSeconds, send) {
-  // Whisper in the renderer can run slower than real time on the WASM backend.
-  const timeoutMs = Math.max(MIN_TRANSCRIPTION_TIMEOUT_MS, Math.ceil(durationSeconds * 3000));
-  return askRenderer(job, 'transcript', { pcm: new Uint8Array(pcm) }, timeoutMs, 'Local Whisper transcription timed out.', send);
-}
-
-function requestConfirm(job, estimate, send) {
-  return askRenderer(job, 'confirm', { estimate }, CONFIRM_TIMEOUT_MS,
-    'No answer to the estimate within 30 minutes. Nothing was sent to Claude.', send);
+// Whisper in the renderer can run slower than real time on the WASM backend.
+function videoTranscriptTimeoutMs(durationSeconds) {
+  return Math.max(MIN_TRANSCRIPTION_TIMEOUT_MS, Math.ceil(durationSeconds * 3000));
 }
 
 function createClaudeVideoScoutIpc({
   trustedSenderGate, validateVideoUrl, baseEnv, killTree, verifyPolicy, log, analyze = analyzeVideo, logCause = console.error,
+  transcriptTimeoutMs = videoTranscriptTimeoutMs, confirmTimeoutMs = CONFIRM_TIMEOUT_MS,
 }) {
   let active = null;
 
@@ -84,21 +80,24 @@ function createClaudeVideoScoutIpc({
       url: parsed.href, focus: focus.provided ? focus.value : '', settings: settings.settings,
       baseEnv, killTree, verifyPolicy, signal: job.controller.signal,
       progress: (status) => send({ status }),
-      transcribe: (pcm, { durationSeconds }) => requestTranscript(job, pcm, durationSeconds, send),
-      confirm: (estimate) => requestConfirm(job, estimate, send),
-    })).then(
-      (report) => ({ ok: true, report }),
-      (error) => {
-        const reason = error instanceof ScoutError ? error.message
-          : `Claude Video Scout failed to start (${errorLabel(error)}).`;
-        // The user's own cancel is not an error; everything else goes to the Logs tab.
-        if (reason !== CANCELLED && reason !== ESTIMATE_CANCELLED) log(reason);
-        // An unexpected error keeps its original for the developer console, never for the UI.
-        const cause = error instanceof ScoutError ? error.cause : error;
-        if (cause) logCause('[claude-video-scout] unexpected error:', cause);
-        return { ok: false, error: reason };
-      },
-    ).finally(() => { active = null; });
+      transcribe: (pcm, { durationSeconds }) => askRenderer(job, 'transcript', { pcm: new Uint8Array(pcm) },
+        transcriptTimeoutMs(durationSeconds), 'Local Whisper transcription timed out.', send),
+      confirm: (estimate) => askRenderer(job, 'confirm', { estimate }, confirmTimeoutMs,
+        'No answer to the estimate within 30 minutes. Nothing was sent to Claude.', send),
+    })).then((report) => {
+      const clean = cleanVideoScoutPaneText(report);
+      if (!clean.trim()) throw new ScoutError('Claude Code did not return readable analysis text.');
+      return { ok: true, report: clean };
+    }).catch((error) => {
+      const reason = error instanceof ScoutError ? error.message
+        : `Claude Video Scout failed to start (${errorLabel(error)}).`;
+      // The user's own cancel is not an error; everything else goes to the Logs tab.
+      if (reason !== CANCELLED && reason !== ESTIMATE_CANCELLED) log(reason);
+      // An unexpected error keeps its original for the developer console, never for the UI.
+      const cause = error instanceof ScoutError ? error.cause : error;
+      if (cause) logCause('[claude-video-scout] unexpected error:', cause);
+      return { ok: false, error: reason };
+    }).finally(() => { active = null; });
     return job.done;
   }
 
