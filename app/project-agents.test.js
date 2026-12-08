@@ -198,6 +198,14 @@ if (sharedBlocks.length > 0) {
   assert(lane.includes("Blue's desktop login (`ABlueAI`) is read-only and never posts one") &&
     lane.includes("never from Blue's desktop login") && !lane.includes('by `ABlueAI`, or by `ABlueAgent` with a "Run by:" line'),
     'docs/CODEX-BUILDER-LANE.md items 5 and 7 match: reviews come from a Claude cloud session only');
+  // Issue #473: agents lock claim issues themselves, and no hand-off goes out unless the lock reads back.
+  const checklistFlat = fs.readFileSync(path.join(repoRoot, 'BLUE-CHECKLIST.md'), 'utf8').replace(/\s+/g, ' ');
+  assert(lane.includes('issues/<n>/lock') && lane.includes('posts it only if `locked` is `true`') &&
+    lane.includes('it posts no hand-off') && !lane.includes('Blue locks each claim issue (one click)'),
+    'docs/CODEX-BUILDER-LANE.md item 4: the agent locks the claim issue and posts no hand-off unless it reads back locked');
+  assert(checklistFlat.includes('each open `agent-claimed` claim issue shows "locked"') &&
+    !checklistFlat.includes("since agents can't (docs/CODEX-BUILDER-LANE.md item 4)"),
+    'BLUE-CHECKLIST.md: the merge-sitting lock step is a spot check, matching CODEX-BUILDER-LANE.md item 4');
   // Codex's lane (Blue, docs/DECISIONS.md 2026-11-25, "Codex's lane, reworded"): Codex builds any
   // row or issue, sensitive ones included; Claude keeps the UI, the dispatch tools and the rules and
   // checks that judge Codex's own PRs; security findings on a Codex PR are fixed by Claude.
