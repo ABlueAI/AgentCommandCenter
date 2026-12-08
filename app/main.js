@@ -1189,9 +1189,28 @@ function helperError(error) {
 
 // The helper's own words for a failure (Git's "fatal: ...", a script's throw), as one bounded line
 // with control characters removed, so a refusal says why and cannot forge a second log line.
+const HELPER_DETAIL_MAX = 300;
+function cleanHelperText(error) {
+  return String(error?.stderrExcerpt ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
 function helperDetail(error) {
-  const text = String(error?.stderrExcerpt ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
-  return text ? `: ${text.slice(0, 300)}` : '';
+  const text = cleanHelperText(error);
+  return text ? `: ${text.slice(0, HELPER_DETAIL_MAX)}` : '';
+}
+
+// remove-agent.ps1 exits 3 when the worktree holds work that removal would lose; its stderr is
+// then one plain-words reason (the counts of files and commits), shown without the exit code.
+// Any other failure keeps the usual code-plus-detail form.
+const REMOVE_AGENT_WORK_AT_RISK_EXIT = 3;
+const REMOVE_AGENT_REASON_MAX = 400;   // the reason ends with the worktree path, which can be long
+function removeAgentRefusalReason(error) {
+  if (error?.code === REMOVE_AGENT_WORK_AT_RISK_EXIT) {
+    // A Git warning printed before the reason is skipped.
+    const text = cleanHelperText(error);
+    const at = text.indexOf('Not removed: ');
+    if (at >= 0) return text.slice(at, at + REMOVE_AGENT_REASON_MAX);
+  }
+  return helperError(error) + helperDetail(error);
 }
 
 function runHelper(name, args, options) {
@@ -1459,8 +1478,8 @@ handleTrustedIpc('remove-agent', async ({ repo, task }) => {
   // possibly-hostile state: `task` is taskOf(wt), derived from a worktree folder/branch that may
   // have been planted BEFORE this validation existed (an older build, manual git, or a pre-fix
   // bypassed renderer). A create-time gate cannot retroactively sanitize what is already on disk,
-  // and the name then flows into a filesystem path + `git worktree remove --force`
-  // (remove-agent.ps1), so it must be re-checked here, at the layer that actually runs git.
+  // and the name then flows into a filesystem path + `git worktree remove` (remove-agent.ps1), so
+  // it must be re-checked here, at the layer that actually runs git.
   // (finding #4). Do NOT "simplify" this by trusting the create gate — they guard different inputs.
   const taskCheck = validateTask(task);
   if (!taskCheck.ok) {
@@ -1478,13 +1497,17 @@ handleTrustedIpc('remove-agent', async ({ repo, task }) => {
     if (win && !win.isDestroyed()) win.webContents.send('main-error', msg);
     return { ok: false, error: msg };
   }
+  // Never forced. remove-agent.ps1 removes a worktree only when that loses nothing (no uncommitted
+  // or untracked file, no commit missing from every remote branch); otherwise it removes nothing and
+  // exits 3 with a plain-words reason naming the counts, which is shown to the user as is. The
+  // branch is never deleted. There is deliberately no "remove anyway" path (see the PR's TLDR).
   const script = path.join(SCRIPTS_DIR, 'remove-agent.ps1');
   try {
     await runHelper('powershell', [
-      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', task, '-Force', '-GitExe', helpers.path('git'),
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', task, '-GitExe', helpers.path('git'),
     ], { cwd: repo, windowsHide: true });
   } catch (error) {
-    return { ok: false, error: reportIpcRefusal('remove-agent', helperError(error) + helperDetail(error)) };
+    return { ok: false, error: reportIpcRefusal('remove-agent', removeAgentRefusalReason(error)) };
   }
   return { ok: true };
 });
