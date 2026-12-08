@@ -3,7 +3,23 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-08 by the PR sweeper's third status PR of the day (covers main up to 9403e80:
+Updated 2026-12-08 by the PR sweeper's third status PR of the day, second update (covers main up to a210e63:
+PR #478, fixes #394 (LOW security finding): working and launcher folders must be local drive-letter
+folders, and network and device paths are refused before the file system is read; PR #493, from
+#270: Video Scout sends no process-tree kill to a helper that has already exited; PR #501, fixes
+#290: AGENTS.md's stop lines now say how stopping works (pausing the routines is the stop; the
+commander's tick task stops only the commander); PR #504, fixes #503: Mako says when a High pane
+starts without Claude Code's auto mode (Claude Code drops it while the env scrub is on) and how to
+reach it, the scrub stays; PR #505, part of #366 (MEDIUM security issue): the review-diff half,
+git runs behind the Reviewer's review diff are hardened (#366 stays open for the branch-status
+half). No plan row changes (summaries: builder's reading of each PR's TLDR; verified: GitHub's
+REST API, read 2026-12-08 about 20:40 UTC, shows them merged on 2026-12-08 between 19:59 and 20:12
+UTC).
+The sweeper merged `main` a210e63 into #365 on 2026-12-08 about 20:35 UTC (one conflict, two
+adjacent `require` lines in `app/main.js`, both kept) and cleared its wait for #478 (verified:
+`git merge-tree` against `main` a210e63 and each open non-draft PR, #445 and #506, PR sweeper).
+
+Before that: updated 2026-12-08 by the PR sweeper's third status PR of the day (covers main up to 9403e80:
 PR #496, fixes #281 (its L6 item): the worktree scripts (`new-agent` and `remove-agent`, PowerShell
 and Bash) check their own inputs, and `new-agent.ps1` reuses a folder only when Git lists it as this
 repository's worktree on `agent/<task>`; PR #497, fixes #341: the launch command builder guards its
