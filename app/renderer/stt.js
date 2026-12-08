@@ -27,6 +27,7 @@ import {
   ownsVideoTranscription,
   pcm16leToFloat32,
   transcribeInWindows,
+  getVideoWhisperOptions,
   getWhisperTranscriptionOptions,
   WHISPER_DOWNLOADS,
   WHISPER_MODEL_ID,
@@ -87,9 +88,17 @@ async function toPcm16k(blob) {
   let decoded;
   try {
     decoded = await ac.decodeAudioData(buf);
-  } finally {
-    await ac.close();
+  } catch (decodeError) {
+    try {
+      await ac.close();
+    } catch (closeError) {
+      const decodeReason = String(decodeError?.message || decodeError).slice(0, 125);
+      const closeReason = String(closeError?.message || closeError).slice(0, 125);
+      throw new Error(`${decodeReason}; audio context close failed: ${closeReason}`, { cause: decodeError });
+    }
+    throw decodeError;
   }
+  await ac.close();
   const frames = Math.max(1, Math.ceil(decoded.duration * 16000));
   const off = new OfflineAudioContext(1, frames, 16000);
   const src = off.createBufferSource();
@@ -102,6 +111,8 @@ async function toPcm16k(blob) {
 
 // --- record / transcribe ------------------------------------------------------
 const VIDEO_BUSY_STATUS = 'Whisper is transcribing a Video Scout clip. Try again when it finishes.';
+const MICROPHONE_STOPPED = 'the microphone stopped before dictation ended';
+const RECORDER_STOP_TIMEOUT_MS = 5_000;
 
 async function start() {
   if (starting || recording || busy) return;
@@ -122,8 +133,18 @@ async function start() {
       const chunks = [];
       const recorder = new MediaRecorder(stream, getRecorderOptions(MediaRecorder));
       recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+      const stopped = new Promise((resolve) => {
+        recorder.onstop = () => {
+          resolve();
+          // An explicit stop takes ownership (and releases the tracks in its finally).
+          if (recording?.recorder !== recorder) return;
+          recording = null;
+          stream.getTracks().forEach((track) => track.stop());
+          setStatus('error', MICROPHONE_STOPPED);
+        };
+      });
       recorder.start();
-      recording = { stream, recorder, chunks };
+      recording = { stream, recorder, chunks, stopped };
     }
   } catch (e) {
     const reason = String((e && e.message) || e).slice(0, 160);
@@ -138,19 +159,25 @@ async function start() {
 
 async function stopAndTranscribe() {
   if (!recording) return '';
-  const { stream, recorder, chunks } = recording;
+  const { stream, recorder, chunks, stopped } = recording;
   recording = null;
   busy = true;
   setStatus('transcribing', 'finalizing recording…');
 
   let text = '';
   try {
+    let timeout;
     try {
-      await new Promise((resolve) => {
-        recorder.onstop = resolve;
-        recorder.stop();
-      });
+      // The recorder may already be inactive while its unsolicited stop event is queued.
+      if (recorder.state === 'inactive') throw new Error(MICROPHONE_STOPPED);
+      recorder.stop();
+      await Promise.race([stopped, new Promise((_resolve, reject) => {
+        timeout = setTimeout(() => reject(new Error('the recorder did not finish stopping')), RECORDER_STOP_TIMEOUT_MS);
+      })]);
     } finally {
+      clearTimeout(timeout);
+      recorder.onstop = null;
+      recorder.ondataavailable = null;
       stream.getTracks().forEach((track) => track.stop());
     }
     const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
@@ -164,7 +191,11 @@ async function stopAndTranscribe() {
       setStatus('transcribing', `Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)} · ${captureNote}…`);
       const out = await model(pcm, getWhisperTranscriptionOptions());
       text = ((out && out.text) || '').trim();
+    } else {
+      // Nothing was captured, so nothing was recognised: name the capture, not the speech.
+      throw new Error('the recorder delivered no audio data; check the selected microphone and try again');
     }
+    if (!text) throw new Error('No speech was recognized. Try again.');
   } catch (e) {
     // Bounded, honest failure. The bootstrap's combined error already names BOTH
     // attempted backends with their reasons; anything else is a transcription failure.
@@ -198,12 +229,10 @@ async function transcribeVideoPcm(bytes, onProgress, owner = null) {
   try {
     const model = await ensureModel((_state, detail) => onProgress(detail));
     onProgress(`Whisper large-v3-turbo · ${activeDevice}/${describeWhisperDtype(activeDevice)}`);
-    const options = getWhisperTranscriptionOptions();
-    delete options.language; // The source video can be in a different language.
-    const result = await transcribeInWindows(pcm, async (window) => (await model(window, options))?.text,
-      () => videoCancelled);
+    const options = getVideoWhisperOptions(pcm.length);
+    const result = await transcribeInWindows(pcm, (window) => model(window, options), () => videoCancelled);
     if (result.cancelled) return { ok: false, error: 'cancelled', detail: 'transcription stopped: the run was cancelled' };
-    if (typeof result.text !== 'string') return { ok: false, error: 'failed', detail: 'Whisper returned no text' };
+    if (typeof result.text !== 'string') return { ok: false, error: 'failed', detail: result.reason || 'Whisper returned no text' };
     return { ok: true, text: result.text };
   } catch (e) {
     // Same bounded wording Dictate shows, so a model that fails to load says why.

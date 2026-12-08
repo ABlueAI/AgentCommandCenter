@@ -3,7 +3,37 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-07 by the PR sweeper's status PR of the day (covers main up to 002fec1:
+Updated 2026-12-07 by the PR sweeper's second status PR of the day (covers main up to be78dd4:
+PR #457, authority levels and log levels: Claude Code's explicit file grants are scoped, and the
+Logs tab shows closed version gates and token-save failures (its TLDR reports, 🔴, that an
+integration session pushed and opened a draft PR without being able to count its writes, a
+deviation from hard rule 4); PR #480, the E2E smoke's cut check expects #457's authority tool lists,
+which turned E2E smoke green again on `main` and every open PR; PR #474, refs #313: the all-day
+runner's proposed stored prompt states Codex's pass as hard rule 9 does (with D-091's quota
+exception), with a test that keeps every guardrail of the stored text (#313 closes once the text is
+applied and read back); PR #465, the rest of the month-one lows (#164); PR #456, the first-window
+smoke runs on a throwaway profile and checks parts of cut PC checks 97, 29 and 45 (issue #388),
+largely overlapping S74's cut checks from #423; PR #458, S49's read-only study of T3 Code's dispatch
+core (`docs/research/S49-T3-CODE-DISPATCH-STUDY.md`; the rest of S49 is still to build); PR #459,
+Web Scout's Logs tab records the tool and tag of each fence refusal (#389 stays open until a run
+shows why searches are refused), and 🔴 BLUE-CHECKLIST.md step 110 (re-deploy the fence hook and
+restart Mako) is due, or the fenced panes won't start; PR #464, follow-ups from #228, #281, #286,
+#314, #316 and #334 (settings refusals name the unknown key, credential-store cleanup logs a bounded
+error code, the sanitizer recognises Unicode home folders); PR #466, the remaining low S38
+hardening: Open Terminal refuses folders with shell-significant characters (#281 L7) and vault
+setup refuses drive roots, network, device and mapped network paths (#270); PR #467, tests for
+untested branches merged since 2026-12-01, which found one bug, filed as #477; PR #472, fixes #305:
+docs/CODEX-BUILDER-LANE.md's not-verified rows filled from GitHub's records; PR #476, fixes #364:
+the Page Reader requires the exact Chromium build its Playwright needs. No plan row becomes `DONE`
+(summaries: builder's reading of each PR's TLDR; verified: GitHub's REST API, read 2026-12-08 about
+00:40 UTC, shows them merged on 2026-12-07 between 07:30 and 19:39 UTC).
+The sweeper merged `main` be78dd4 into #482 and #478 (both conflicted with `main`: #482 in
+`app/e2e/first-window-smoke.js`, both sides' additions kept; #478 in the export lists of
+`app/launchers.js` and its test, both sides kept, checked by security-reviewer with no findings) and
+into #481 (no conflict; it picks up #480's E2E fix), on 2026-12-08 about 00:45 UTC (verified:
+`git merge-tree` against `main` be78dd4, PR sweeper).
+
+Before that: updated 2026-12-07 by the PR sweeper's status PR of the day, PR #471 (covers main up to 002fec1:
 PR #423, 🔴 plan change: new row S74 "Automated testing in 1.1" (D-103, a scope-freeze exception on
 Blue's word): CI's Windows E2E job now runs scenarios covering the PC checks Blue cut on 2026-12-01
 as far as a runner can (issue #388), each starting the real Mako dev copy in its own temporary

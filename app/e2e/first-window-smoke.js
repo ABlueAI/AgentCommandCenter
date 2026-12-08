@@ -113,6 +113,9 @@ function verdict(obs) {
   }
   // A step that threw says so itself, so a crash isn't reported only as the check it broke.
   for (const s of obs.stepErrors || []) failures.push(`${s.step} threw: ${s.error}`);
+  // Issue #443: a rejection nothing awaited (Playwright's launch can raise one when the app exits at
+  // once) is a failure of the run, reported, never a crash that skips the verdict.
+  for (const e of obs.unhandled || []) failures.push(`unhandled rejection: ${e}`);
   if (obs.hardTimeout) failures.push(`hard timeout: the run passed ${HARD_TIMEOUT_MS} ms${obs.activeStep ? ` during ${obs.activeStep}` : ''}`);
   return { ok: failures.length === 0, failures };
 }
@@ -120,6 +123,35 @@ function verdict(obs) {
 function oneLine(e) {
   const s = (e && e.message) || String(e);
   return s.split(/\r?\n/)[0].slice(0, 300);
+}
+
+// Issue #443: rejections nothing awaited, recorded while the script runs (see main) so the verdict
+// counts them. Without this, Node's default turns one into a crash before the verdict and before
+// --expect-fail is read, and the negative control fails for the wrong reason.
+const unhandledRejections = [];
+function recordUnhandledRejection(e) {
+  unhandledRejections.push(oneLine(e));
+  // The full stack goes to the log at once, so a failure on a healthy app shows where it came from.
+  process.stderr.write(`  ! unhandled rejection: ${(e && e.stack) || e}
+`);
+}
+
+// Rejections recorded after the verdict (during the screenshot or the close, or ones Node reports only
+// after run() returned) are added as failures, so none is lost. `seen` is how many the verdict had.
+function withLateRejections(report, recorded, seen) {
+  const late = recorded.slice(seen);
+  if (late.length === 0) return report;
+  return Object.assign({}, report, {
+    ok: false,
+    failures: report.failures.concat(late.map((e) => `unhandled rejection after the verdict: ${e}`)),
+  });
+}
+
+// The process exit code: under --expect-fail a failing run is the expected result (0) and a pass is
+// the failure (1); otherwise a pass is 0 and a failure 1.
+function exitCodeFor(report, expectFail) {
+  if (expectFail) return report.ok ? 1 : 0;
+  return report.ok ? 0 : 1;
 }
 
 async function runPcChecks({ electronApp, page, appDir, step }) {
@@ -323,6 +355,7 @@ async function run(opts) {
 
   await Promise.race([body, hard]);
   clearTimeout(hardTimer);
+  obs.unhandled = unhandledRejections.slice();
   if (obs.hardTimeout && !electronApp) {
     process.stderr.write('  ! the hard timeout fired before Electron finished launching; a dev copy may still be running\n');
   }
@@ -367,7 +400,7 @@ async function run(opts) {
     app: opts.appDir, expectFail: opts.expectFail, ok: result.ok, failures: result.failures,
     title: obs.title || null, url: obs.url || null, durationMs: Date.now() - started,
     screenshotError: result.screenshotError || null, artifactsError: result.artifactsError || null,
-    killError: result.killError || null,
+    killError: result.killError || null, unhandledSeen: obs.unhandled.length,
   };
   if (opts.artifactsDir && !result.artifactsError) {
     try { fs.writeFileSync(path.join(opts.artifactsDir, opts.brainTab ? 'brain-tab-report.json' : 'smoke-report.json'), JSON.stringify(report, null, 2) + '\n'); }
@@ -380,7 +413,10 @@ async function main() {
   let opts;
   try { opts = parseArgs(process.argv.slice(2)); }
   catch (e) { process.stderr.write(`first-window smoke: ${e.message}\n`); process.exit(2); }
-  const report = await run(opts);
+  // One turn of the event loop lets Node report any rejection left from the run before it is judged.
+  const ran = await run(opts);
+  await new Promise((r) => setImmediate(r));
+  const report = withLateRejections(ran, unhandledRejections, ran.unhandledSeen);
   const name = path.basename(opts.appDir) + (opts.brainTab ? ', brain tab' : '');
   if (report.ok) process.stdout.write(`first-window smoke (${name}): PASS in ${report.durationMs} ms, title "${report.title}"\n`);
   else {
@@ -394,16 +430,16 @@ async function main() {
     process.stdout.write(report.ok
       ? '  x negative control: this broken app PASSED, so the smoke check cannot catch a broken start\n'
       : '  ✓ negative control: the broken app failed, as it must\n');
-    process.exit(report.ok ? 1 : 0);
   }
-  process.exit(report.ok ? 0 : 1);
+  process.exit(exitCodeFor(report, opts.expectFail));
 }
 
 if (require.main === module) {
+  process.on('unhandledRejection', recordUnhandledRejection);
   main().catch((e) => { process.stderr.write(`first-window smoke crashed: ${(e && e.stack) || e}\n`); process.exit(1); });
 }
 
 module.exports = {
-  parseArgs, verdict, titleShowsBoot, entryUrlFor, BOOTED_TITLE, HARD_TIMEOUT_MS, runPcChecks,
+  parseArgs, verdict, titleShowsBoot, entryUrlFor, BOOTED_TITLE, HARD_TIMEOUT_MS, recordUnhandledRejection, unhandledRejections, withLateRejections, exitCodeFor, runPcChecks,
   SPEECH_RUNTIME_DIRS, SPEECH_RUNTIME_FILES,
 };
