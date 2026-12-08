@@ -50,7 +50,9 @@ assert(/fenced: role \? ROLES\[role\]\.fenced === true : false/.test(app), 'the 
 process.stdout.write('\nrenderer: the toolbar selector tooltip (#503)\n');
 const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
 const selectTitle = (html.match(/<select id="authoritySelect" title="([^"]*)"/) || [, ''])[1];
-assert(/starts every pane in default mode/.test(selectTitle) && /Shift\+Tab three times/.test(selectTitle), 'it says panes start in default mode and how to reach auto');
+assert(/starts every pane in default mode/.test(selectTitle) && /High: starts like Medium, then Mako presses Shift\+Tab in the pane until it shows auto mode, and says in the Logs tab and on the pane's High tag if it couldn't \(issue #510\)\./.test(selectTitle),
+  'it says panes start in default mode, and that Mako switches a High pane to auto and reports a failure');
+assert(!/three times/.test(selectTitle), 'it no longer tells Blue to press Shift+Tab himself (#510)');
 assert(!/Minimum: plan mode|High: auto mode/.test(selectTitle), 'it no longer says Minimum is plan mode or High is auto mode');
 
 process.stdout.write('\nmain: the level reaches the command\n');
@@ -66,6 +68,30 @@ for (const [name, launch] of Object.entries(launches)) {
   assert(r.authority === 'high' && r.permissionMode === 'auto', `${name}: High maps to auto`);
   assert(/ --permission-mode auto$/.test(authorityArgs(r)), `${name}: the command ends its authority text with --permission-mode auto`);
 }
+
+process.stdout.write('\n#510: main names the mode, the renderer switches to it\n');
+assert(/const switchMode = modeToSwitchTo\(launch\);[\s\S]{0,200}return \{ ok: true, id, switchMode \};/.test(main),
+  'pty-start returns the mode from main\'s own table (modeToSwitchTo of the classified launch)');
+assert(/const \{ applyAuthority, authorityArgs, modeToSwitchTo \} = require\('\.\/authority-level'\);/.test(main), 'main takes it from authority-level.js');
+assert((main.match(/switchMode/g) || []).length === 4, 'main sets switchMode in that one place only (declared, checked, logged, returned)');
+assert(/if \(res\.switchMode\) startModeSwitch\(res\.switchMode\);/.test(app), 'the renderer switches only to the mode main returned');
+assert((app.match(/startModeSwitch\(/g) || []).length === 2, 'one definition and one call: nothing else starts a switch');
+const acceptBlock = (app.match(/acknowledgeStart\(\{ ok: true, id \}\);[\s\S]*?admissionView\.refresh\(\);/) || [''])[0];
+assert(/if \(!terms\.has\(id\)\) return;[\s\S]*if \(paneData\.ptyState !== 'exited'\) \{[\s\S]*startModeSwitch/.test(acceptBlock),
+  'it starts only after main accepted the start, for a pane still open whose process has not exited');
+const switchFn = (app.match(/function startModeSwitch\(mode\) \{[\s\S]*?\n  \}\r?\n/) || [''])[0];
+assert(/write: \(data\) => cc\.ptyWrite\(id, data\)/.test(switchFn), 'its keys go through pty-write, the same checked path as typing');
+assert(/buf\.getLine\(buf\.baseY \+ i\)/.test(switchFn) && /i < term\.rows/.test(switchFn), 'it reads the live screen, not scrolled history');
+assert(/appendLog\(`\[terminal \$\{id\}\] \$\{switcher\.describeResult\(r\)\}`\)/.test(switchFn) && /markModeSwitch\(head, r\)/.test(switchFn),
+  'every outcome goes to the Logs tab and the pane\'s High tag');
+assert(/if \(!switcher\) \{[\s\S]*?appendLog\([\s\S]*?markModeSwitch\(head, r\)[\s\S]*?return;/.test(switchFn), 'a missing module is reported, never skipped silently');
+assert(/term\.onKey\(\(\) => \{ if \(modeSwitch\) modeSwitch\.noteUserInput\(\); \}\);/.test(app), 'a key Blue presses in the pane stops the switch');
+assert(/else cancelPty\(\);\r?\n\s*if \(modeSwitch\) modeSwitch\.noteExit\(\);/.test(app), 'closing the pane stops it');
+assert(/t\.ptyState = 'exited';\r?\n\s*if \(t\.modeSwitch\) t\.modeSwitch\.noteExit\(\);/.test(app), 'the process exiting stops it');
+const html510 = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+assert(html510.indexOf('<script src="permission-mode-switch.js"></script>') > 0
+  && html510.indexOf('<script src="permission-mode-switch.js"></script>') < html510.indexOf('<script src="app.js"></script>'),
+  'index.html loads the switch before app.js');
 
 process.stdout.write(`\nauthority-launch-paths: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

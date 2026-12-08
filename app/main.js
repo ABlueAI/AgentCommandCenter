@@ -53,7 +53,7 @@ const { defaultUsageFilePath } = require('./usage/usage-file');
 // See docs/BUILDER-HANDOFF-fence-completion.md.
 const { classifyPtyLaunch, KIND: LAUNCH_KIND } = require('./pty-launch-classify');
 // S10: the authority level Blue picks maps to a main-owned Claude permission mode (authority-level.js).
-const { applyAuthority, authorityArgs } = require('./authority-level');
+const { applyAuthority, authorityArgs, modeToSwitchTo } = require('./authority-level');
 const { channelFor } = require('./main-log-level');
 const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
 const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
@@ -2712,7 +2712,12 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     if (admissionIpc) admissionIpc.forgetPane(id);
     if (win && !win.isDestroyed()) win.webContents.send('pty-exit', { id });
   });
-  return { ok: true, id };
+  // #510: the mode main chose for this pane, which the renderer switches it to once Claude Code is up
+  // (the env scrub makes Claude Code ignore --permission-mode). Main's own table only: 'auto' for an
+  // unfenced Claude pane at High, otherwise null (app/authority-level.js modeToSwitchTo).
+  const switchMode = modeToSwitchTo(launch);
+  if (switchMode) tlog(`pty-start: renderer switches the pane to ${switchMode} after start (#510)`);
+  return { ok: true, id, switchMode };
 });
 // TURN ADMISSION BUDGET — THE DIRECT-INPUT CHOKEPOINT.
 //

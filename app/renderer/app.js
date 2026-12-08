@@ -615,6 +615,10 @@ async function openInAppTerminal(opts = {}) {
   } catch { /* no WebGL here — xterm keeps its DOM renderer */ }
   fit.fit();
   if (!claudeVideoScout) term.onData((d) => ptyWriteChunked(id, d));
+  // #510: the switch to auto mode for a High pane (created once main accepts the start, below). A key
+  // Blue presses in the pane stops it: his keys win over Mako's.
+  let modeSwitch = null;
+  term.onKey(() => { if (modeSwitch) modeSwitch.noteUserInput(); });
   term.onResize(({ cols, rows }) => resizeLivePty(id, cols, rows));
   // Clipboard, mirroring Windows Terminal / VS Code (not the purist xterm convention):
   //   Ctrl+V (or Ctrl+Shift+V)  -> paste
@@ -891,6 +895,7 @@ async function openInAppTerminal(opts = {}) {
       cc.claudeVideoScoutCancel(id);
     }
     else cancelPty();
+    if (modeSwitch) modeSwitch.noteExit();
     term.dispose(); pane.remove(); terms.delete(id);
     if (needsYouStrip) needsYouStrip.remove(id);
     if (pauseAll) pauseAll.forget(id);
@@ -963,6 +968,42 @@ async function openInAppTerminal(opts = {}) {
     return id;
   }
 
+  // #510: switch this pane to the mode main named, once Claude Code's prompt is up. Reads the live
+  // screen (not scrolled history) from xterm's buffer; never fails silently: a missing module, or any
+  // outcome, is one Logs line, and a failure also marks the pane's High tag.
+  function startModeSwitch(mode) {
+    const switcher = window.ccPermissionModeSwitch;
+    const head = pane.querySelector('.term-head');
+    if (!switcher) {
+      const r = { ok: false, target: mode, mode: null, presses: 0, reason: 'permission-mode-switch.js is missing' };
+      appendLog(`[authority] Mako could NOT put the pane in ${mode} mode: ${r.reason}. Press Shift+Tab in the pane yourself.\n`);
+      if (window.ccPaneHeader) window.ccPaneHeader.markModeSwitch(head, r);
+      return;
+    }
+    const s = switcher.createPermissionModeSwitch({
+      target: mode,
+      readLines: () => {
+        const buf = term.buffer.active;
+        const lines = [];
+        for (let i = 0; i < term.rows; i += 1) {
+          const line = buf.getLine(buf.baseY + i);
+          lines.push(line ? line.translateToString(true) : '');
+        }
+        return lines;
+      },
+      write: (data) => cc.ptyWrite(id, data),
+      onDone: (r) => {
+        modeSwitch = null;
+        paneData.modeSwitch = null;
+        appendLog(`[terminal ${id}] ${switcher.describeResult(r)}`);
+        if (window.ccPaneHeader) window.ccPaneHeader.markModeSwitch(head, r);
+      },
+    });
+    modeSwitch = s;
+    paneData.modeSwitch = s;
+    s.start();
+  }
+
   // Exactly one ptyStart for shell or agent launches, after the pane is visible and owned.
   // S09: `resumeSessionId` comes only from main's own offer (offerResume, above boot); main checks it again.
   ptyRequested = true;
@@ -998,6 +1039,10 @@ async function openInAppTerminal(opts = {}) {
         paneData.ptyState = 'running';
         term.options.disableStdin = false;
         resizeLivePty(id, term.cols, term.rows);
+        // #510: main names the mode to switch to (only 'auto', only for an unfenced Claude pane at
+        // High); the renderer never picks one. It reads the pane's live screen and presses Shift+Tab
+        // through the same pty-write path as typing. Its outcome goes to Logs and the High tag.
+        if (res.switchMode) startModeSwitch(res.switchMode);
       }
       // `ptyStart` is the operation that lets main bind an eligible pane. Boot's earlier snapshot can
       // therefore be legitimately unbound; pull main's post-start truth before Blue uses the bar.
@@ -1957,6 +2002,7 @@ async function boot() {
     const t = terms.get(id);
     if (t && !closed) {
       t.ptyState = 'exited';
+      if (t.modeSwitch) t.modeSwitch.noteExit();
       t.term.options.disableStdin = true;
       t.usageParser?.flush();
       t.term.write('\r\n\x1b[90m[process exited — close this pane]\x1b[0m\r\n');

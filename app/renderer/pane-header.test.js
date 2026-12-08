@@ -58,10 +58,11 @@ const titleOf = (authority) => H.describeTags({ cli: 'claude', authority })[0].t
 for (const level of ['minimum', 'medium', 'high']) {
   assert(!/^Started at \w+: (auto|plan) mode/.test(titleOf(level)), `${level}: the tooltip doesn't say the pane is in auto or plan mode`);
 }
-assert(/Shift\+Tab three times for auto mode$/.test(titleOf('high')), 'the High tooltip says how to reach auto mode');
+assert(/starts it in default mode.*then Mako presses Shift\+Tab to switch it to auto mode$/.test(titleOf('high')), 'the High tooltip says it starts in default mode and Mako switches it to auto (#510)');
 assert(/edit tools are denied/.test(titleOf('minimum')), 'the Minimum tooltip names what holds: the edit tools are denied');
 eq(H.launchNotice({ cli: 'claude', authority: 'high' }), H.HIGH_LAUNCH_NOTICE, 'a Claude pane at High gets the notice');
-assert(/^\[authority\] High: .*default mode.*Shift\+Tab three times.*#503\)\.\n$/.test(H.HIGH_LAUNCH_NOTICE), 'the notice is one Logs line naming default mode, the keystrokes and the issue');
+assert(/^\[authority\] High: [^\n]*default mode[^\n]*Mako presses Shift\+Tab[^\n]*auto mode[^\n]*says here whether that worked \(issues #503, #510\)\.\n$/.test(H.HIGH_LAUNCH_NOTICE), 'the notice is one Logs line naming default mode, the keystrokes Mako sends, that it reports the outcome, and the issues');
+assert(!/three times/.test(H.HIGH_LAUNCH_NOTICE) && !/three times/.test(titleOf('high')), 'neither tells Blue to press the keys himself any more (#510)');
 eq(H.launchNotice({ cli: 'claude', authority: 'high', readOnly: true }), H.HIGH_LAUNCH_NOTICE,
   'a read-only, unfenced role at High (reviewer, codebase-scout) gets it too: main sends it auto as well');
 eq(H.launchNotice({ cli: 'claude', authority: 'high', fenced: true }), null, 'a fenced role at High gets none: main sends it no mode');
@@ -74,6 +75,54 @@ for (const cli of ['codex', 'gemini', null]) {
   eq(H.launchNotice({ cli, authority: 'high' }), null, `${cli}: no notice for a pane with no Claude permission mode`);
 }
 eq(H.launchNotice(null), null, 'no options: no notice');
+
+process.stdout.write('\nthe switch outcome on the High tag (#510)\n');
+function stubHead(tagClasses) {
+  const tag = {
+    classes: new Set(tagClasses), attrs: {}, textContent: 'High',
+    classList: { add(c) { tag.classes.add(c); } },
+    setAttribute(k, v) { tag.attrs[k] = String(v); },
+  };
+  return {
+    tag,
+    querySelector(sel) {
+      if (sel !== '.auth-tag.auth-high') throw new Error(`unexpected selector ${sel}`);
+      return tag.classes.has('auth-tag') && tag.classes.has('auth-high') ? tag : null;
+    },
+  };
+}
+{
+  const head = stubHead(['pane-tag', 'auth-tag', 'auth-high']);
+  eq(H.markModeSwitch(head, { ok: true, presses: 3 }), true, 'a switched pane: the tag is updated');
+  eq(head.tag.attrs.title, H.SWITCHED_TITLE, 'its tooltip says Mako switched it to auto mode, scrub on');
+  eq(head.tag.textContent, 'High', 'its text stays "High"');
+  assert(!head.tag.classes.has('auth-unconfirmed'), 'it is not marked unconfirmed');
+}
+{
+  const head = stubHead(['pane-tag', 'auth-tag', 'auth-high']);
+  eq(H.markModeSwitch(head, { ok: false, reason: "the pane didn't answer Shift+Tab within 5 s" }), true, 'a failed switch: the tag is updated');
+  eq(head.tag.textContent, 'High ⚠', 'its text shows a warning on the pane');
+  assert(head.tag.classes.has('auth-unconfirmed'), 'it gets the unconfirmed style');
+  assert(head.tag.attrs.title.startsWith(H.NOT_SWITCHED_PREFIX) && /didn't answer Shift\+Tab within 5 s\. Press Shift\+Tab in the pane yourself\.$/.test(head.tag.attrs.title),
+    'its tooltip gives the reason and what to do');
+}
+{
+  const head = stubHead(['pane-tag', 'auth-tag', 'auth-high']);
+  H.markModeSwitch(head, { ok: false, reason: 'a\u001b[31mb' });
+  assert(!/\u001b/.test(head.tag.attrs.title), 'control characters in a reason never reach the tooltip');
+}
+{
+  const head = stubHead(['pane-tag', 'auth-tag', 'auth-high']);
+  H.markModeSwitch(head, null);
+  assert(head.tag.classes.has('auth-unconfirmed') && /unknown reason/.test(head.tag.attrs.title), 'no result counts as a failure with an unknown reason, never as a success');
+}
+{
+  const head = stubHead(['pane-tag', 'auth-tag', 'auth-medium']);
+  eq(H.markModeSwitch(head, { ok: false, reason: 'x' }), false, 'a pane with no High tag is left alone');
+  eq(head.tag.textContent, 'High', 'nothing changed on it');
+}
+eq(H.markModeSwitch(null, { ok: true }), false, 'no header: nothing to mark');
+eq(H.markModeSwitch({}, { ok: true }), false, 'a header without querySelector: nothing to mark');
 
 process.stdout.write(`\npane-header: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);
