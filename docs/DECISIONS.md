@@ -2,6 +2,27 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+## 2026-12-08: self-running lanes (D-116) and full-tilt settings (D-114)
+
+Blue said these on 2026-12-08 in his desktop main chat (Mako main), which relayed them to the
+session that wrote this PR; his words are quoted as that hand-off relayed them (not verified here:
+this cloud session can't see that chat). They came up in the full-tilt build week (2026-12-08 to
+12-16), when lanes kept stopping as soon as their queue looked empty. D-114 was applied to the
+routines before this PR: the scheduled tasks read back on 2026-12-08 at about 21:35 UTC show the
+PR sweeper hourly at :37 Eastern and the all-day runner's stored prompt with override 8, both last
+updated 2026-12-08 about 07:34 UTC (verified: the scheduled-task list, read-only, by this PR's
+session). How AGENTS.md, docs/RUNNER.md and docs/SWEEPER.md carry them out is proposed in this PR;
+merging it approves that. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-114: full-tilt settings, until 2026-12-16.** The PR sweeper runs hourly at :37 Eastern, and the all-day runner has override 8, the issue fallback (when no plan row qualifies, a fire builds one open issue instead of ending idle; its text is in docs/RUNNER.md, "Read back 2026-12-08 (D-114)"). Both end after 2026-12-16 Eastern: the sweeper goes back to its default schedule (docs/SWEEPER.md "Schedule") and override 8 comes out of the runner's stored text. | "Yes, let's start both cleanup waves now and switch on your other 4 recommendations... So yes to all and unblocked 460" (about 02:30 ET) |
+| **🤖 Claude decided: D-114 ends by itself where it can.** After 2026-12-16 Eastern a runner fire ignores override 8 even if the stored text still has it, and the daily main chat sets the sweeper back to every 6 hours and removes override 8 from the stored text, then records the read-back in docs/RUNNER.md and docs/SWEEPER.md. No agent changes a scheduled task otherwise. Builder's reading of "until 2026-12-16, then revert". | Builder's reading. |
+| **D-116: self-running lanes.** (1) A lane may build ahead up to 2 levels deep on open PRs: a row may be built on a `builds-ahead` draft whose own base qualifies under D-115; never deeper. This replaces D-115's "One level only". (2) A lane may bundle up to 5 closely related issues, or one plan row plus its direct follow-ups, into one PR when one "What and why" line states the scope; the review loop and its run caps are unchanged. (3) The main build lanes run as cloud sessions that the daily main chat starts and restarts, with Mako panes as extra capacity. (4) The main chat may start lanes without asking until each 5-hour window is about 95% used. Also: a lane never ends its turn while a queue item is actionable, and its queue is: its own PRs; then ended builders' PRs; then `READY` plan rows (building ahead); then open issues, highest number first; then low follow-ups. AGENTS.md "How work flows" step 2 ("Build ahead"), "The review loop" ("One scope per PR"), "Merge order" ("Who waits") and "Who does what" ("Build lanes") carry it. | "yes to all", to the four questions; the queue order and "never end the turn" came in the same hand-off. |
+| **🤖 Claude decided: what level two means.** At level two the base #X is itself a `builds-ahead` draft, so it can't be in its review loop or ready; it must meet every other base condition (this repository, agent login, CI green, no `needs-blue`, no guard or rule files), and its own base #W must meet all of them, review loop or ready included, and not be `builds-ahead`. The claim PR's Summary still names one base, and adds "#X builds ahead on #W." Once #X merges (which needs #W merged first), item 4 of the rule is unchanged, so the PR sweeper's "BUILDS AHEAD" steps and `app/commander-read.js` need no change. | Builder's reading of "2 levels deep". |
+| **🤖 Claude decided: who a lane may take over.** "Ended builders' PRs" means a `claude/` or `codex/` PR with no push or comment for 2 hours, not Dependabot's, not the sweeper's status PR and not under a live runner lock, the hand-off's own definition; a lane then does the steps the PR sweeper's Job E may do, within Job E's guards apart from its 2-per-fire limit. AGENTS.md "Who waits" otherwise says no builder changes another builder's PR, so it names this exception. | Builder's reading. |
+| **🤖 Claude decided: "the daily main chat".** Read as Blue's desktop main chat (Mako main) as started each day, which plans and starts lanes but doesn't build itself; AGENTS.md's "doesn't run the daily build sessions" becomes "doesn't build itself". The commander on H1 (D-084, S67) still starts sessions under its own 95% pacing once it runs. The lanes' issue order (highest number first) differs from the runner's override 8 (lowest first); both skip an issue an open PR names, so they don't build the same one. | Builder's reading. |
+
 ## 2026-12-08: build ahead on an open PR (D-115)
 
 Blue said this on 2026-12-08 in his desktop main chat (Mako main), which relayed it to the session

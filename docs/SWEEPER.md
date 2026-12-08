@@ -36,6 +36,11 @@ BLUE-CHECKLIST.md step 70 covers the notifications (its push-trigger part is wit
   so a schedule changed back without the window can't make fires skip work.
 - **Busy days: hourly**, at :37 Eastern (`CRON_TZ=America/New_York 37 * * * *`), only on a day Blue tells his main chat he is "busy". The main chat changes the routine's schedule
   (not its window) and changes it back to the default when that day ends or Blue says so.
+- **Full-tilt week: hourly until 2026-12-16** (Blue, D-114; docs/DECISIONS.md, 2026-12-08). The
+  routine runs hourly at :37 Eastern (read back 2026-12-08 about 21:35 UTC:
+  `CRON_TZ=America/New_York 37 * * * *`) through 2026-12-16 Eastern, whether or not Blue says
+  "busy"; then the daily main chat sets it back to the default above and records the read-back
+  here.
 - **No fire on a push to `main`.** Blue removed that trigger on 2026-11-28 ("that is truly
   overkill", 2026-11-27, about a sweep on every merge); nobody adds it back without his word.
 - **Many merges at once:** when Blue tells his main chat that 3 or more PRs merged, the main chat
