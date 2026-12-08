@@ -208,6 +208,46 @@ process.stdout.write('\nThe shark\'s state (S2)\n');
   eq(C.sharkState(log, { listening: true, speaking: true }), 'listening', 'Ctrl Space held wins: Listening');
   eq(C.sharkState([], {}), 'idle', 'an empty log: Idle');
   assert(C.SHARK_STATES.length === 4, 'the four states and no others');
+
+  // app.js's sharkStateApply, run as written (sliced out of app.js) against this model and stubs.
+  const vm = require('vm');
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const from = appSrc.indexOf('let sharkListening = false;');
+  const to = appSrc.indexOf('function brainConvoRefused(');
+  assert(from > 0 && to > from, 'app.js has sharkStateApply before brainConvoRefused');
+  const ctx = { window: { ccBrainConversation: C }, logs: [], clock: [], words: [] };
+  ctx.appendLog = (l) => ctx.logs.push(l);
+  ctx.sharkClock = { setState: (s) => ctx.clock.push(s) };
+  ctx.brainStage = { setShark: (i) => ctx.words.push(i.state) };
+  vm.createContext(ctx);
+  const api = vm.runInContext(`(function () { ${appSrc.slice(from, to)}
+    return { apply: sharkStateApply, set: (l, r) => { sharkListening = l; sharkLogRecords = r; } }; })()`, ctx);
+  api.set(false, log); api.apply();
+  eq([ctx.clock.pop(), ctx.words.pop()], ['thinking', 'Thinking'], 'Blue\'s message with no reply: the shark and its words say Thinking');
+  api.set(true, log); api.apply();
+  eq([ctx.clock.pop(), ctx.words.pop()], ['listening', 'Listening'], 'Ctrl Space held: Listening wins');
+  api.set(false, []); api.apply();
+  eq([ctx.clock.pop(), ctx.words.pop()], ['idle', 'Idle'], 'no log (a refused read): Idle, never a stale Thinking');
+  ctx.window.ccBrainConversation = { sharkState: () => { throw new Error('boom'); } };
+  api.set(false, log); api.apply(); api.apply();
+  eq([ctx.clock.pop(), ctx.words.pop()], ['idle', 'Idle'], 'a model that throws: Idle');
+  eq(ctx.logs.length, 1, 'and it is logged once, not every refresh');
+  assert(/REFUSED: .*shark-state-failed/.test(ctx.logs[0]) && !/boom/.test(ctx.logs[0]), 'with its fixed reason, never the exception text');
+  ctx.window.ccBrainConversation = { sharkState: () => 'dancing' };
+  api.set(true, log); api.apply();
+  eq(ctx.clock.pop(), 'listening', 'an unknown state from the model: falls back to Listening or Idle');
+  ctx.window.ccBrainConversation = undefined;
+  api.set(false, log); api.apply();
+  eq(ctx.clock.pop(), 'idle', 'no conversation module: Idle');
+
+  // Wiring: the dictation status sets Listening through it; each good read feeds it before the
+  // unchanged-log early return; a refused read clears it.
+  assert(/sharkListening = st === 'recording';\s*sharkStateApply\(\);/.test(appSrc), 'the dictation status sets Listening through sharkStateApply');
+  const refresh = appSrc.slice(appSrc.indexOf('function brainConvoRefresh('));
+  const feedAt = refresh.indexOf('sharkLogRecords = records;');
+  assert(feedAt > 0 && feedAt < refresh.indexOf('if (key === brainConvoKey) return;'), 'each good log read feeds the shark before the unchanged-log early return');
+  const refused = appSrc.slice(to, appSrc.indexOf('function brainConvoRefresh('));
+  assert(/sharkLogRecords = \[\];\s*sharkStateApply\(\);/.test(refused), 'a refused read drops the log part of the shark\'s state');
 }
 
 process.stdout.write('\nOnly Blue\'s own click\n');

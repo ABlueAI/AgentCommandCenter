@@ -1864,8 +1864,35 @@ function brainMarksShow(conv, records) {
   }
   if (!brainStage.setMarks(words)) appendLog('[brain] REFUSED: the node marks were malformed (marks-malformed)\n');
 }
+// S81 (S2): the shark's state is Mako's own, one of four: Listening while Blue holds Ctrl Space,
+// Thinking while Blue's newest message in the Composer log has no reply, else Idle. Speaking comes
+// with Mako's voice (the conductor, S51). The log part is kept from the last good read; a refused
+// read drops it, so a stale Thinking never stays.
+let sharkListening = false;
+let sharkLogRecords = [];
+let sharkStateFailed = false;
+const SHARK_WORDS = { idle: 'Idle', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking' };
+function sharkStateApply() {
+  const conv = window.ccBrainConversation;
+  let state = sharkListening ? 'listening' : 'idle';
+  if (conv && typeof conv.sharkState === 'function') {
+    try {
+      state = conv.sharkState(sharkLogRecords, { listening: sharkListening });
+      sharkStateFailed = false;
+    } catch {
+      // Logged once per failure run, not every 5-second refresh.
+      if (!sharkStateFailed) appendLog('[brain] REFUSED: the shark\'s state could not be read from the log (shark-state-failed); it shows Idle\n');
+      sharkStateFailed = true;
+    }
+  }
+  if (!Object.prototype.hasOwnProperty.call(SHARK_WORDS, state)) state = sharkListening ? 'listening' : 'idle';
+  if (sharkClock) sharkClock.setState(state);
+  if (brainStage) brainStage.setShark({ state: SHARK_WORDS[state] });
+}
 function brainConvoRefused(reason) {
   if (brainStage && typeof brainStage.setMarks === 'function') brainStage.setMarks(new Map());
+  sharkLogRecords = [];
+  sharkStateApply();
   const p = document.createElement('p');
   p.className = 'mk-meta mk-convo-line mk-shark-error';
   p.setAttribute('data-entry', 'refused');
@@ -1888,6 +1915,8 @@ function brainConvoRefresh() {
       const records = Array.isArray(res.records) ? res.records : [];
       const unreadable = Number.isInteger(res.unreadable) ? res.unreadable : 0;
       brainMarksShow(conv, records);
+      sharkLogRecords = records;
+      sharkStateApply();
       const last = records.length ? records[records.length - 1] : null;
       const key = `ok:${records.length}:${last && Number.isInteger(last.seq) ? last.seq : 0}:${unreadable}:${res.truncated === true}`;
       if (key === brainConvoKey) return;
@@ -2548,10 +2577,10 @@ function setupSTTControls() {
     // Last, and after this handler returns: a pending push-to-talk stop calls the engine, which
     // reports 'transcribing' at once; doing it here would let this 'recording' update overwrite it.
     if (pushToTalk) setTimeout(() => pushToTalk.onSttStatus(st), 0);
-    // S18: the shark listens while Blue holds Ctrl Space (Mako's own state, never a task's).
-    // Thinking and speaking come with the conductor (S51), through the same setState call.
-    if (sharkClock) sharkClock.setState(st === 'recording' ? 'listening' : 'idle');
-    if (brainStage) brainStage.setShark({ state: st === 'recording' ? 'Listening' : 'Idle' });
+    // S18: the shark listens while Blue holds Ctrl Space (Mako's own state, never a task's);
+    // S81: otherwise it thinks while Blue's newest message has no reply (sharkStateApply).
+    sharkListening = st === 'recording';
+    sharkStateApply();
   };
   // start() and stopAndTranscribe() report their expected failures themselves; anything that
   // still throws or rejects here is unexpected, so its reason is shown, never swallowed.
