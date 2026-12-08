@@ -87,7 +87,9 @@ try {
     }
     assert(touched.length === 0, 'a network or device path never reaches realpath, isDirectory or the listing');
     // A local folder that resolves to a network path is refused too, by the check on the canonical path.
-    const share = '\\\\host\\share\\repo';
+    // POSIX path.isAbsolute doesn't take a leading backslash, so off Windows the canonical fixture
+    // uses the forward-slash form, as the cases above do.
+    const share = IS_WIN ? '\\\\host\\share\\repo' : '//host/share/repo';
     const toShare = createLauncherAuthorizer({ realpath: () => share, isDirectory: () => true, listAuthorizedDirs: () => [share] });
     assert(reasonOf(toShare.authorize(proj)) === 'network-path', 'a folder whose real path is a network path is refused (network-path)');
     if (IS_WIN) {
