@@ -61,10 +61,10 @@ const SCRYPT = Object.freeze({ N: 32768, r: 8, p: 1, keylen: 32, maxmem: 64 * 10
 
 // Claude Code permission rules for every Claude pane Mako launches (and every Composer worker):
 // the hash file by name, anywhere on the disk. `//` starts an absolute path in Claude Code's
-// rules, and on Windows a path is matched in its POSIX form (/c/Users/...), so `//**/` matches it
-// under any user folder (builder's reading of Claude Code's permission docs; not verified against
-// the installed Claude Code, which S80 checks). Constants: no path is spliced in. Edit also covers
-// Write and NotebookEdit.
+// rules, and on Windows a path is matched in its POSIX form (the drive letter as the first
+// folder), so `//**/` matches it under any user folder (builder's reading of Claude Code's
+// permission docs; not verified against the installed Claude Code, which S80 checks).
+// Constants: no path is spliced in. Edit also covers Write and NotebookEdit.
 const PHRASE_DENY_RULES = Object.freeze([
   `Read(//**/${PHRASE_FILE_NAME})`,
   `Edit(//**/${PHRASE_FILE_NAME})`,
@@ -302,10 +302,14 @@ function createSafePhrase(deps) {
       const until = lockedUntil();
       if (until) return { ...refusal('locked'), lockedUntil: until };
       const n = normalizePhrase(typed);
+      const h = hashRec;
       let ok = false;
       if (n !== null) {
-        try { ok = await verifyAgainst(n, hashRec); } catch (e) { return refusal('phrase_check_unavailable', `the check failed [${codeOf(e)}]`); }
+        try { ok = await verifyAgainst(n, h); } catch (e) { return refusal('phrase_check_unavailable', `the check failed [${codeOf(e)}]`); }
       }
+      // The hash file may have changed while scrypt ran: an approval is given only against the hash
+      // that is still the one on record.
+      if (refresh() !== 'ok' || hashRec !== h) return refusal('phrase_check_unavailable', REASONS[state] || REASONS.changed);
       if (!ok) {
         lock.failures += 1;
         if (lock.failures >= MAX_TRIES) {

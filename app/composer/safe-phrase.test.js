@@ -204,6 +204,15 @@ async function main() {
     assert((await s.setPhrase(PHRASE, PHRASE)).code === 'needs_hello', 'setting a phrase now needs Windows Hello');
     assert((await s.resetWithHello(PHRASE, PHRASE)).ok === true && s.status().state === 'ok', 'after Windows Hello, a new phrase clears it');
     // At start-up: a file with no digest on record, or a different digest, is a change.
+    // The file changes while a correct phrase is being checked: no approval is given.
+    const rc = rig(); const sc = rc.make(); await sc.setPhrase(PHRASE, PHRASE);
+    // The first read (before scrypt) sees the real file; every read after it sees a replaced one.
+    const realRead = rc.deps.store.read;
+    let reads = 0;
+    rc.deps.store.read = () => (++reads === 1 ? realRead() : other.file);
+    const res = await sc.approve(START('p1', 'l1'), PHRASE);
+    rc.deps.store.read = realRead;
+    assert(reads >= 2 && res.code === 'phrase_check_unavailable' && sc.gate(START('p1', 'l1')) !== true, 'a hash file changed while the phrase was being checked gives no approval');
     const r2 = rig({ file: good, marker: null });
     assert(r2.make().status().state === 'changed' && r2.warns.length === 1, 'at start-up, a hash file Mako has no record of writing is a change');
     const r3 = rig({ file: good, marker: 'f'.repeat(64) });
