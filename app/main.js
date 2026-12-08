@@ -1785,9 +1785,13 @@ ipcMain.handle('review-diff', async (e, req) => {
   try {
     const names = await runHelper('git', ['-C', dir.dir, ...gitHardening.CONFIG_LIST_ARGS],
       { env: baseGitEnv, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+    // A git older than 2.31 ignores the command-scope config without a word: refuse instead.
+    if (!gitHardening.commandScopeApplied(names)) {
+      return refuse('git-config-check-failed', 'git ignored its command-line config; git 2.31 or later is needed');
+    }
     gitEnv = gitHardening.worktreeGitEnv(process.env, names);
   } catch (error) {
-    return refuse('git-config-check-failed', helperError(error));
+    return refuse('git-config-check-failed', helperError(error) + helperDetail(error));
   }
   // A review diff covers tracked files only, so untracked additions would be left out silently:
   // refuse and name them (up to five) so the operator can stage them and retry.

@@ -1,45 +1,41 @@
 'use strict';
-// Issue #366: git runs that Mako's main process makes in a folder an agent can write to (today the
-// Reviewer's review diff). Such a folder's repository config and attributes are agent-writable, and
-// git starts programs they name: a filter's clean or process command, a diff driver's textconv or
-// command, diff.external, a core.fsmonitor command, and hooks (post-index-change runs when git
-// refreshes the index). Started from main, such a program would run outside the agent's own pane,
-// with main's environment. So every such run:
+// Issue #366 (security, MEDIUM): hardening for the git runs Mako's main process makes in a
+// folder an agent can write to (today the Reviewer's review diff). Every such run:
 //
-// - gets a minimal environment (gitEnv): only what git needs to find itself, the user's global
-//   config and a temp folder; no token or key from main's environment, no GIT_* variable that could
-//   point git elsewhere, and no system config. GIT_OPTIONAL_LOCKS=0 stops git writing the index on
-//   a read, GIT_TERMINAL_PROMPT=0 stops any prompt, GIT_NO_LAZY_FETCH=1 (git 2.45 and later) stops
-//   a partial clone fetching missing objects;
-// - carries config of the "command" scope, which outranks the repository's own (git-config(1),
-//   GIT_CONFIG_COUNT, git 2.31 and later): core.fsmonitor=false, core.hooksPath set to the null
-//   device (no hook can exist under it), protocol.allow=never (no transport, so no ssh command or
-//   credential helper), and an empty command for every filter and diff driver the repository's
-//   config names (configOverrides, from `git config --list --name-only -z` run the same way just
-//   before). The keys travel in the environment, not as `-c key=value`, so a driver name holding
-//   "=" or "." can't split the key;
-// - the diff itself also passes --no-ext-diff, --no-textconv and --ignore-submodules=dirty (a
-//   submodule's work tree isn't read, so git starts no second git there with that submodule's
-//   own config).
+// - gets a minimal environment (gitEnv): only what git needs to find itself, the user's and the
+//   system's config and a temp folder; no token or key from main's environment and no inherited
+//   GIT_* variable. GIT_OPTIONAL_LOCKS=0 (no index write on a read), GIT_TERMINAL_PROMPT=0 (no
+//   prompt), GIT_NO_LAZY_FETCH=1 (git 2.45 and later) and GIT_ALLOW_PROTOCOL=none (no transport,
+//   overriding every protocol.* setting). The system config stays on purpose: it holds Git for
+//   Windows' line-ending default (core.autocrlf), so the diff matches what the agent's git sees;
+// - carries config of the "command" scope, which outranks every config file (git-config(1),
+//   GIT_CONFIG_COUNT, git 2.31 and later): the base settings below, and, for every name that
+//   `git config --list --name-only -z` lists (all scopes, includes followed), an empty command for
+//   each filter and diff driver, filter.<x>.required=false, protocol.<x>.allow=never and
+//   hook.<x>.enabled=false (configOverrides). The keys travel in the environment, not as
+//   `-c key=value`, so a name holding "=" or "." stays whole. The listing must show the base
+//   settings back (commandScopeApplied), or the caller refuses: an older git ignores them silently;
+// - for the diff, also --no-ext-diff, --no-textconv, --ignore-submodules=dirty and --submodule=short.
 //
-// What is left (builder's reading, not verified): a driver added to the repository config between
-// the config listing and the diff (a few milliseconds) isn't overridden; closing that needs git to
-// ignore repository config altogether, which it has no switch for.
+// Its remaining limits are in Blue's private notes on #366 (AGENTS.md hard rule 6).
 
 const os = require('node:os');
 
 // Matched case-insensitively: Windows spells them Path, SystemRoot, ...
 const ENV_KEEP = new Set(['PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'HOME', 'USERPROFILE',
-  'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'XDG_CONFIG_HOME']);
+  'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL',
+  'XDG_CONFIG_HOME']);
 
 const BASE_CONFIG = Object.freeze([
   Object.freeze(['core.fsmonitor', 'false']),
   Object.freeze(['core.hooksPath', os.devNull]),
   Object.freeze(['protocol.allow', 'never']),
+  Object.freeze(['diff.submodule', 'short']),
 ]);
 
 const CONFIG_LIST_ARGS = Object.freeze(['config', '--list', '--name-only', '-z']);
-const DIFF_SAFETY_ARGS = Object.freeze(['--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty']);
+const DIFF_SAFETY_ARGS = Object.freeze(['--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty',
+  '--submodule=short']);
 
 // A config name is section[.subsection].key: the section and key have no dots and are
 // case-insensitive; the subsection (between the first and last dot) may hold anything but a newline
@@ -55,11 +51,24 @@ function splitConfigName(name) {
   };
 }
 
-// The overrides for every program-naming key in a `git config --list --name-only -z` listing:
-// [name, value] pairs, the name exactly as git listed it. Throws on a listing that isn't a string,
-// so a caller can't mistake a failed read for "nothing to override".
-function configOverrides(listing) {
+// The names in a `git config --list --name-only -z` listing. Throws on a listing that isn't a
+// string, so a caller can't mistake a failed read for "nothing to override".
+function listedNames(listing) {
   if (typeof listing !== 'string') throw new TypeError('git config listing must be a string');
+  // With --name-only each entry is the name alone; without it, the value follows a newline.
+  return listing.split('\0').map((entry) => entry.split('\n')[0]).filter(Boolean);
+}
+
+// True when the listing (made with gitEnv's environment) shows every base key back, so this git
+// read the command-scope config. Git lists section and key in lower case.
+function commandScopeApplied(listing) {
+  const names = new Set(listedNames(listing).map((name) => name.toLowerCase()));
+  return BASE_CONFIG.every(([name]) => names.has(name.toLowerCase()));
+}
+
+// The overrides for every program-naming key in a listing: [name, value] pairs, the name exactly as
+// git listed it.
+function configOverrides(listing) {
   const out = [];
   const seen = new Set();
   const add = (name, value) => {
@@ -67,10 +76,7 @@ function configOverrides(listing) {
     seen.add(name);
     out.push([name, value]);
   };
-  for (const entry of listing.split('\0')) {
-    // With --name-only each entry is the name alone; without it, the value follows a newline.
-    const name = entry.split('\n')[0];
-    if (!name) continue;
+  for (const name of listedNames(listing)) {
     const parts = splitConfigName(name);
     if (!parts) continue;
     const { section, subsection, key } = parts;
@@ -82,6 +88,10 @@ function configOverrides(listing) {
       else if (subsection === null && key === 'external') add(name, '');
     } else if (section === 'core' && subsection === null && key === 'fsmonitor') {
       add(name, 'false');
+    } else if (section === 'protocol' && subsection !== null && key === 'allow') {
+      add(name, 'never');
+    } else if (section === 'hook' && subsection !== null) {
+      add(`hook.${subsection}.enabled`, 'false');
     }
   }
   return out;
@@ -95,17 +105,17 @@ function gitEnv(env) {
 function baseEnv(env) {
   const out = {};
   for (const k of Object.keys(env || {})) if (ENV_KEEP.has(k.toUpperCase())) out[k] = env[k];
-  out.GIT_CONFIG_NOSYSTEM = '1';
+  out.GIT_ALLOW_PROTOCOL = 'none';
   out.GIT_TERMINAL_PROMPT = '0';
   out.GIT_OPTIONAL_LOCKS = '0';
   out.GIT_NO_LAZY_FETCH = '1';
   return out;
 }
 
-// gitEnv plus the given overrides, as GIT_CONFIG_COUNT / GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n.
+// The environment plus the base config and the given overrides, as GIT_CONFIG_COUNT /
+// GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n.
 function withConfig(env, overrides) {
   const out = { ...env };
-  for (const k of Object.keys(out)) if (/^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$/i.test(k)) delete out[k];
   const pairs = [...BASE_CONFIG, ...overrides];
   pairs.forEach(([name, value], i) => {
     out[`GIT_CONFIG_KEY_${i}`] = name;
@@ -124,6 +134,7 @@ module.exports = {
   BASE_CONFIG,
   CONFIG_LIST_ARGS,
   DIFF_SAFETY_ARGS,
+  commandScopeApplied,
   configOverrides,
   gitEnv,
   worktreeGitEnv,

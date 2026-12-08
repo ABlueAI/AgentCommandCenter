@@ -40,6 +40,9 @@ function register(from, until, deps) {
   return channels;
 }
 
+// What `git config --list --name-only -z` shows when git read the command-scope config.
+const BASE_LISTING = 'core.fsmonitor\0core.hookspath\0protocol.allow\0diff.submodule\0';
+
 function reviewDiff({ failAt, code, stdout = {}, writeError, env = {} } = {}) {
   const commands = [];
   const runs = [];
@@ -51,6 +54,7 @@ function reviewDiff({ failAt, code, stdout = {}, writeError, env = {} } = {}) {
     isLaunchRequest: () => true,
     validBranchName: () => true,
     helperError: (error) => error.code,
+    helperDetail: () => '',
     refuseLaunch: (_label, error, detail) => ({ ok: false, error, detail }),
     gitHardening: require('./git-hardening'),
     process: { env },
@@ -60,7 +64,7 @@ function reviewDiff({ failAt, code, stdout = {}, writeError, env = {} } = {}) {
       commands.push(operation);
       runs.push({ operation, args, env: options.env });
       if (operation === failAt) throw Object.assign(new Error('fixture Git error'), { code });
-      return stdout[operation] ?? '';
+      return stdout[operation] ?? (operation === 'config' ? BASE_LISTING : '');
     },
     fs: { writeFileSync(file, text, encoding) {
       writes.push({ file, text, encoding });
@@ -97,11 +101,21 @@ test('review-diff ignores its own artifact and writes nothing for an empty diff'
   assert.deepEqual(rig.writes, []);
 });
 
+test('review-diff refuses when git did not read its command-scope config (git older than 2.31)', async () => {
+  const rig = reviewDiff({ stdout: { config: 'user.name\0filter.lfs.clean\0' } });
+  const result = await rig.run();
+  assert.equal(result.ok, false);
+  assert.equal(result.error, 'git-config-check-failed');
+  assert.match(result.detail, /2[.]31/);
+  assert.deepEqual(rig.commands, ['check-ref-format', 'config'], 'no listing or diff runs without the overrides');
+  assert.deepEqual(rig.writes, []);
+});
+
 test('review-diff runs every git with a minimal environment and the worktree drivers emptied (#366)', async () => {
   const rig = reviewDiff({
     env: { Path: 'C:\\fixture\\bin', GH_TOKEN: 'fixture-secret', ANTHROPIC_API_KEY: 'fixture-key',
       GIT_DIR: 'C:\\elsewhere', GIT_CONFIG_PARAMETERS: "'core.fsmonitor'='run-me'" },
-    stdout: { config: 'filter.lfs.clean\0diff.word.textconv\0user.name\0', diff: 'diff --git a/f b/f\n' },
+    stdout: { config: BASE_LISTING + 'filter.lfs.clean\0diff.word.textconv\0user.name\0', diff: 'diff --git a/f b/f\n' },
   });
   const result = await rig.run();
   assert.equal(result.ok, true);
@@ -122,7 +136,7 @@ test('review-diff runs every git with a minimal environment and the worktree dri
     assert.equal(config.has('user.name'), false, operation + ' leaves other config alone');
   }
   const diffArgs = rig.runs.at(-1).args;
-  for (const flag of ['--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty']) {
+  for (const flag of ['--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty', '--submodule=short']) {
     assert.ok(diffArgs.indexOf(flag) > 2 && diffArgs.indexOf(flag) < diffArgs.indexOf('--end-of-options'),
       'diff passes ' + flag + ' before the end of options');
   }
