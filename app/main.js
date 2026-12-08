@@ -33,6 +33,7 @@ const { createNavGuards } = require('./nav-guard');
 // (launchers.test.js / launcher-authz.test.js); the byte-invariance of the fenced-role gate + the
 // whole pty-start handler is asserted by launcher-fence-invariant.test.js.
 const { createLauncherAuthorizer } = require('./launcher-authz');
+const { isNetworkOrDevicePath } = require('./launchers');
 // The launcher IPC boundary: gate -> authorize -> resolve exe -> shell-free spawn. Pure + unit-tested
 // (launcher-ipc.test.js); an untrusted sender or unauthorized dir spawns zero children.
 const { createLauncherIpc } = require('./launcher-ipc');
@@ -2315,6 +2316,9 @@ function ptyLaunchInputRefusal(opts, launch) {
   if (!validPtySize(cols, rows)) return 'invalid-terminal-size';
   if (cwd !== undefined && (typeof cwd !== 'string' || cwd.length > 4096
     || !path.isAbsolute(cwd) || /[\x00-\x1f\x7f]/.test(cwd))) return 'invalid-working-directory';
+  // Issue #394: refused at classification, so no pty-start route (the fenced-role check included)
+  // resolves a network or device path.
+  if (cwd !== undefined && isNetworkOrDevicePath(cwd)) return 'network-path';
   if (model !== undefined && !VALID_MODELS.has(model)) return 'invalid-launch-model';
   if (effort !== undefined && !VALID_EFFORTS.has(effort)) return 'invalid-launch-effort';
   if (initialPrompt !== undefined && (typeof initialPrompt !== 'string' || initialPrompt.length > 4096
