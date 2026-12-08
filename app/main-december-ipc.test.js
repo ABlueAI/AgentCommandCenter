@@ -237,6 +237,7 @@ test('PTY spawn failure releases status enrollment, closes the failed launch, an
   const env = {};
   const start = register("ipcMain.handle('pty-start',", '// TURN ADMISSION BUDGET — THE DIRECT-INPUT CHOKEPOINT.', {
     ptyStartAuthority: { assess: () => ({ ok: true, launch }) },
+    isSafeOpeningPrompt: () => true,
     pendingPaneIds, startedPaneIds, ptys,
     refusePty: (_channel, error) => ({ ok: false, error }),
     LAUNCH_KIND: { SHELL: 'shell', CLI: 'cli', ROLE: 'role' },
@@ -274,4 +275,57 @@ test('PTY spawn failure releases status enrollment, closes the failed launch, an
   assert.ok(logs.includes('pty-start: pty.spawn FAILED'));
   assert.equal(ptys.size, 0);
   assert.equal(startedPaneIds.size, 0);
+});
+
+test('#341: a command-builder refusal hands back the admission claim and refuses visibly, with no spawn', () => {
+  for (const [thrown, reason] of [[new Error('invalid-opening-prompt'), 'invalid-opening-prompt'], [new TypeError('boom'), 'command-build-failed']]) {
+    const id = 'pty1';
+    const launch = { kind: 'role', role: 'reviewer', fenced: false, videoScout: false };
+    const cwd = path.resolve('fixture-terminal');
+    const ptys = new Map();
+    const pendingPaneIds = new Set([id]);
+    const startedPaneIds = new Set();
+    const operations = [];
+    const refusals = [];
+    const budget = {};
+    const admissionLaunch = { ok: true, controlled: true };
+    const start = register("ipcMain.handle('pty-start',", '// TURN ADMISSION BUDGET — THE DIRECT-INPUT CHOKEPOINT.', {
+      ptyStartAuthority: {
+        assess: () => ({ ok: true, launch }),
+        authorizeRole: () => ({ ok: true }),
+      },
+      isSafeOpeningPrompt: () => true,
+      INVALID_OPENING_PROMPT: 'invalid-opening-prompt',
+      refuseLaunch: (launcher, why) => { refusals.push([launcher, why]); return { ok: false, error: why }; },
+      pendingPaneIds, startedPaneIds, ptys,
+      refusePty: (_channel, error) => ({ ok: false, error }),
+      LAUNCH_KIND: { SHELL: 'shell', CLI: 'cli', ROLE: 'role' },
+      resolvePtyWorkingDirectory: () => ({ ok: true, dir: cwd }),
+      sessionResume: { checkResume: () => ({ ok: true, sessionId: null }) },
+      paneSessions: new Map(),
+      sameResumeFolder: () => false,
+      admissionPlan: {}, admissionBudget: budget, VALID_ROLES: new Set(['reviewer']),
+      prepareAdmissionPaneLaunch: () => admissionLaunch,
+      controlledWebFetchLaunch: () => ({}),
+      crypto: { randomUUID: () => '00000000-0000-4000-8000-000000000000' },
+      buildAgentCommand: () => { throw thrown; },
+      paneStatus: {
+        enrollPane(paneId) { operations.push(['enroll', paneId]); return { ok: true, env: {} }; },
+        releasePane(paneId) { operations.push(['release', paneId]); },
+      },
+      isAgentPane: () => false,
+      process: { env: {} }, geminiKey: null, agentGitToken: null,
+      buildPtyEnv: () => ({}),
+      tlog: () => {},
+      pty: { spawn() { operations.push(['spawn']); throw new Error('must not spawn'); } },
+      closeAfterFailedSpawn(...args) { operations.push(['close', ...args]); },
+    }).get('pty-start');
+
+    const result = start({}, { cwd, role: 'reviewer', initialPrompt: 'Review it' }, id);
+    assert.deepEqual(result, { ok: false, error: reason }, `${thrown.message}: refused as ${reason}`);
+    assert.deepEqual(operations, [['close', budget, id, admissionLaunch]], `${thrown.message}: the claim goes back; nothing is enrolled or spawned`);
+    assert.deepEqual(refusals, [['Pane launch', reason]], `${thrown.message}: the refusal is visible`);
+    assert.equal(ptys.size, 0);
+    assert.equal(startedPaneIds.size, 0);
+  }
 });
