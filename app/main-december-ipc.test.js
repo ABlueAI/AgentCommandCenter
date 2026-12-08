@@ -40,8 +40,9 @@ function register(from, until, deps) {
   return channels;
 }
 
-function reviewDiff({ failAt, code, stdout = {}, writeError } = {}) {
+function reviewDiff({ failAt, code, stdout = {}, writeError, env = {} } = {}) {
   const commands = [];
+  const runs = [];
   const writes = [];
   const dir = path.resolve('fixture-review');
   const channels = register("ipcMain.handle('review-diff',", '// ---- IPC: one-click launchers', {
@@ -51,10 +52,13 @@ function reviewDiff({ failAt, code, stdout = {}, writeError } = {}) {
     validBranchName: () => true,
     helperError: (error) => error.code,
     refuseLaunch: (_label, error, detail) => ({ ok: false, error, detail }),
-    runHelper: async (name, args) => {
+    gitHardening: require('./git-hardening'),
+    process: { env },
+    runHelper: async (name, args, options) => {
       assert.equal(name, 'git');
       const operation = args[0] === '-C' ? args[2] : args[0];
       commands.push(operation);
+      runs.push({ operation, args, env: options.env });
       if (operation === failAt) throw Object.assign(new Error('fixture Git error'), { code });
       return stdout[operation] ?? '';
     },
@@ -63,13 +67,14 @@ function reviewDiff({ failAt, code, stdout = {}, writeError } = {}) {
       if (writeError) throw writeError;
     } },
   });
-  return { run: () => channels.get('review-diff')({}, { worktree: dir }), commands, writes };
+  return { run: () => channels.get('review-diff')({}, { worktree: dir }), commands, runs, writes };
 }
 
 for (const [operation, expected, commands] of [
   ['check-ref-format', 'git-ref-check-failed', ['check-ref-format']],
-  ['ls-files', 'git-untracked-check-failed', ['check-ref-format', 'ls-files']],
-  ['diff', 'git-diff-failed', ['check-ref-format', 'ls-files', 'diff']],
+  ['config', 'git-config-check-failed', ['check-ref-format', 'config']],
+  ['ls-files', 'git-untracked-check-failed', ['check-ref-format', 'config', 'ls-files']],
+  ['diff', 'git-diff-failed', ['check-ref-format', 'config', 'ls-files', 'diff']],
 ]) {
   test('review-diff refuses a Git failure in ' + operation, async () => {
     const rig = reviewDiff({ failAt: operation, code: 'EIO' });
@@ -88,8 +93,39 @@ test('review-diff ignores its own artifact and writes nothing for an empty diff'
   assert.equal(result.ok, true);
   assert.equal(result.empty, true);
   assert.equal(result.fileName, '.agent-review.diff');
-  assert.deepEqual(rig.commands, ['check-ref-format', 'ls-files', 'diff']);
+  assert.deepEqual(rig.commands, ['check-ref-format', 'config', 'ls-files', 'diff']);
   assert.deepEqual(rig.writes, []);
+});
+
+test('review-diff runs every git with a minimal environment and the worktree drivers emptied (#366)', async () => {
+  const rig = reviewDiff({
+    env: { Path: 'C:\\fixture\\bin', GH_TOKEN: 'fixture-secret', ANTHROPIC_API_KEY: 'fixture-key',
+      GIT_DIR: 'C:\\elsewhere', GIT_CONFIG_PARAMETERS: "'core.fsmonitor'='run-me'" },
+    stdout: { config: 'filter.lfs.clean\0diff.word.textconv\0user.name\0', diff: 'diff --git a/f b/f\n' },
+  });
+  const result = await rig.run();
+  assert.equal(result.ok, true);
+  assert.deepEqual(rig.runs.map((r) => r.operation), ['check-ref-format', 'config', 'ls-files', 'diff']);
+  for (const { operation, env } of rig.runs) {
+    assert.ok(env, operation + ' gets an explicit environment');
+    assert.equal(env.Path, 'C:\\fixture\\bin', operation + ' keeps the path git needs');
+    for (const name of ['GH_TOKEN', 'ANTHROPIC_API_KEY', 'GIT_DIR', 'GIT_CONFIG_PARAMETERS']) {
+      assert.equal(env[name], undefined, operation + ' drops ' + name);
+    }
+    const config = new Map(Array.from({ length: Number(env.GIT_CONFIG_COUNT) },
+      (_, i) => [env['GIT_CONFIG_KEY_' + i], env['GIT_CONFIG_VALUE_' + i]]));
+    assert.equal(config.get('core.fsmonitor'), 'false', operation + ' turns off fsmonitor');
+    assert.equal(config.get('protocol.allow'), 'never', operation + ' allows no transport');
+    const emptied = operation === 'ls-files' || operation === 'diff';
+    assert.equal(config.get('filter.lfs.clean'), emptied ? '' : undefined, operation + ': the listed filter');
+    assert.equal(config.get('diff.word.textconv'), emptied ? '' : undefined, operation + ': the listed textconv');
+    assert.equal(config.has('user.name'), false, operation + ' leaves other config alone');
+  }
+  const diffArgs = rig.runs.at(-1).args;
+  for (const flag of ['--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty']) {
+    assert.ok(diffArgs.indexOf(flag) > 2 && diffArgs.indexOf(flag) < diffArgs.indexOf('--end-of-options'),
+      'diff passes ' + flag + ' before the end of options');
+  }
 });
 
 test('review-diff reports a write error instead of claiming the file was saved', async () => {
