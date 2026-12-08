@@ -363,6 +363,12 @@ const commanderFlat = read('docs', 'COMMANDER.md').replace(/\s+/g, ' ');
 assert(commanderFlat.includes('the build lanes stop with the runner routine too'), 'docs/COMMANDER.md: pausing the runner routine stops the build lanes too');
 assert(read('docs', 'SWEEPER.md').replace(/\s+/g, ' ').includes('**Full-tilt week: hourly until 2026-12-16** (Blue, D-114; docs/DECISIONS.md, 2026-12-08).'),
   'docs/SWEEPER.md records the hourly schedule until 2026-12-16');
+// Issue #522: from 2026-12-17 a non-idle fire off the default hours says the routine wasn't set back.
+assert(sweepChanges.includes('From 2026-12-17 Eastern (`TZ=America/New_York date +%F` prints 2026-12-17 or later), if `TZ=America/New_York date +%H` prints anything other than 01, 07, 13 or 19, this fire is off the default schedule.')
+  && sweepChanges.includes('"NOT READY: sweeper fired at <HH>:37 Eastern, off its 6-hour default; D-114\'s hourly week ended 2026-12-16')
+  && sweepChanges.includes('If the fire would otherwise end with "Sweeper: nothing to do", end with this line instead.')
+  && sweepChanges.includes('never read or change the routine\'s schedule yourself'),
+  'sweeper: from 2026-12-17 an off-schedule fire reports that D-114\'s hourly schedule was not set back, visibly (#522)');
 assert(rulesFlat.includes('targets `main`; no stacked PRs.'), 'AGENTS.md step 2 still forbids stacked PRs');
 assert(read('docs', 'DECISIONS.md').includes('**D-115: build ahead.**'), 'docs/DECISIONS.md has the D-115 entry AGENTS.md cites');
 const planFlat = read('docs', 'PLAN-1.1.md').replace(/\s+/g, ' ');
