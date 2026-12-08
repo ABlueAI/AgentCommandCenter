@@ -110,10 +110,17 @@ assert(versionMod.SUPPORTED_CLAUDE_VERSIONS.every((v) => /^\d+\.\d+\.\d+$/.test(
       'the unsupported Claude version is shown as a failure');
   }
   {
-    const gate = versionMod.createVersionGate({ resolveVersion: async () => ({ ok: true, raw: 'garbage' }), supportedVersions: ['9.9.9'] });
+    const logs = [];
+    const gate = versionMod.createVersionGate({
+      resolveVersion: async () => ({ ok: true, raw: 'garbage' }),
+      supportedVersions: ['9.9.9'],
+      log: (line, kind = 'routine') => logs.push({ line, channel: channelFor(line, kind) }),
+    });
     await gate.probe();
     assert(gate.supported() === false && gate.reason() === versionMod.VERSION_REFUSAL.UNPARSEABLE,
       'unparseable output leaves the gate closed');
+    assert(logs.length === 1 && logs[0].line.includes('does not parse as an exact version') && logs[0].channel === CHANNEL.ERROR,
+      'an unparseable version goes to the error channel');
   }
   {
     const gate = versionMod.createVersionGate({ resolveVersion: async () => ({ ok: false }), supportedVersions: ['9.9.9'] });
@@ -231,11 +238,12 @@ assert(versionMod.SUPPORTED_CLAUDE_VERSIONS.every((v) => /^\d+\.\d+\.\d+$/.test(
   const tagged = (versionText) =>
     versionMod.SOURCE_TAG + 'C:\\Users\\acceptance\\.local\\bin\\claude.exe\r\n'
     + versionMod.VERSION_TAG + versionText + '\r\n';
-  const resolverFor = (versionText) => versionMod.createClaudeVersionResolver({
+  const resolverFor = (versionText, log) => versionMod.createClaudeVersionResolver({
     resolvePowerShell: () => process.execPath,
     execFile: (_exe, _args, _opts, cb) => cb(null, tagged(versionText)),
     env: {},
     commandName: 'claude',
+    log,
   });
   {
     const res = await resolverFor('2.1.241 (Claude Code)').discover();
@@ -251,9 +259,12 @@ assert(versionMod.SUPPORTED_CLAUDE_VERSIONS.every((v) => /^\d+\.\d+\.\d+$/.test(
       'the full resolver -> gate -> allowlist chain admits the real observed output');
   }
   for (const bad of ['2.1.241-beta', '2.1.241+build', '2.1.241.1']) {
-    const res = await resolverFor(bad).discover();
+    const logs = [];
+    const res = await resolverFor(bad, (line, kind = 'routine') => logs.push({ line, channel: channelFor(line, kind) })).discover();
     assert(res.ok === false && res.version === null && res.reason === 'version-unparseable',
       `the resolver refuses tagged output ${JSON.stringify(bad)} as version-unparseable`);
+    assert(logs.length === 1 && logs[0].line.includes('provider version NOT established') && logs[0].channel === CHANNEL.ERROR,
+      `an unestablished provider version goes to the error channel for ${JSON.stringify(bad)}`);
     const gate = versionMod.createVersionGate({
       resolveVersion: () => resolverFor(bad).discover(),
       supportedVersions: SHIPPED,

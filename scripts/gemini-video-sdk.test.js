@@ -9,7 +9,7 @@
 
 const {
   buildRequestBody, formatUsageLine, neutralizeLogMarkers, parseArgs, resolveSliceOffsets, MEDIA_RESOLUTION_MAP, DEFAULT_MODEL,
-  classifyHttpFailure, retryDelayMs, runVideoScout, runCliEntry,
+  classifyHttpFailure, retryDelayMs, submitGeminiRequest, runVideoScout, runCliEntry,
   RETRY_MAX_ATTEMPTS, RETRY_BASE_DELAY_MS, RETRY_JITTER_MS, NON_RETRYABLE_STATUSES,
   QUALITY_FAILURE_CODES, DIAGNOSTIC_FILENAME,
   findRepeatedObservation, EVIDENCE_REPEAT_LIMIT, normalizeEvidenceLine,
@@ -694,6 +694,29 @@ const textCount = (logs) => logs.filter((l) => l.includes('ANALYSIS RESULT')).le
     assert(code === 0 && h.calls.length === 2, 'a 503 whose body fails to parse still retries on the status');
   }
 
+  section('An interrupted retry delay stops the submission sequence');
+  {
+    const calls = [];
+    const schedules = [];
+    const result = await submitGeminiRequest({
+      endpoint: 'https://example.invalid/video', key: 'fixture', bodyJson: '{}',
+    }, {
+      fetchImpl: async (_url, { signal }) => {
+        calls.push(signal);
+        return resp(503, U503);
+      },
+      onRetryScheduled: (retry) => schedules.push(retry),
+      sleep: async (_ms, signal) => {
+        assert(signal === calls[0], 'backoff receives the same cancellation signal as the request');
+        throw new Error('fixture delay interrupted');
+      },
+      deadlineMs: 10000,
+    });
+    assert(result.kind === 'network-error' && result.attempt === 1
+      && result.message === 'fixture delay interrupted', 'the delay failure is reported with its attempt');
+    assert(calls.length === 1 && schedules.length === 1, 'the failed delay starts no second request');
+  }
+
   section('V4Q empty SUCCESS response takes the FULL quality-gate lifecycle (no early exit)');
   {
     // An empty success is still a BILLED provider response. The corrected lifecycle extracts usage
@@ -755,9 +778,14 @@ const textCount = (logs) => logs.filter((l) => l.includes('ANALYSIS RESULT')).le
     const noKey = { ...h.deps, env: {} };
     assert((await runVideoScout(ARGS, noKey)) === 1 && h.calls.length === 0, 'missing GEMINI_API_KEY: return 1, zero fetches');
     assert((await runVideoScout(['--prompt-text', 'p'], h.deps)) === 1 && h.calls.length === 0, 'missing --url: return 1, zero fetches');
-    assert((await runVideoScout(['--url', 'u'], h.deps)) === 1 && h.calls.length === 0, 'missing prompt: return 1, zero fetches');
-    assert((await runVideoScout(['--url', 'u', '--prompt-text', 'p', '--start-offset', '9'], h.deps)) === 1 && h.calls.length === 0,
-      'slice refusal: return 1, zero fetches (guards unchanged)');
+    // A valid link, so each refusal comes from its own guard, not from the URL check.
+    h.errs.length = 0;
+    assert((await runVideoScout(['--url', 'https://youtu.be/test'], h.deps)) === 1 && h.calls.length === 0
+      && h.errs.some((l) => /prompt/i.test(l)) && !h.errs.some((l) => /--url/.test(l)), `missing prompt: return 1, zero fetches, the prompt refusal named (${h.errs.join(' | ')})`);
+    h.errs.length = 0;
+    assert((await runVideoScout(['--url', 'https://youtu.be/test', '--prompt-text', 'p', '--start-offset', '9'], h.deps)) === 1 && h.calls.length === 0
+      && h.errs.some((l) => /Both --start-offset and --end-offset are required/.test(l)),
+    `slice refusal: return 1, zero fetches, the lone-offset refusal named (${h.errs.join(' | ')})`);
   }
 
   section('K5 no forced exit in production source');

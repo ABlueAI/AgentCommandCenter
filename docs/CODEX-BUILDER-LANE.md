@@ -8,20 +8,20 @@ docs/PLAN-1.1.md "S26 details" and sets how Codex builds. It writes Codex's GitH
 
 | Question (S26 details) | Answer | Evidence |
 |---|---|---|
-| Which account Codex's PRs are attributed to | `ABlueAgent` | PR #49 (S05, built by Codex 2026-10-20): opened by `ABlueAgent` from `codex/s05-needs-you-alerts`. Its two Codex commits carry a git author name, not a GitHub account, so which token pushed them isn't shown. |
+| Which account Codex's PRs are attributed to | `ABlueAgent` | PR #49 (S05, built by Codex 2026-10-20): opened by `ABlueAgent` from `codex/s05-needs-you-alerts`. Its two Codex commits carry a git author name, not a GitHub account. Verified again 2026-12-07 from GitHub's records (issue #305): the trial PR #140 and Codex's PRs #464 to #467 were opened by `ABlueAgent`, and GitHub attributes the trial commit `71ac0ee` and Codex's commit `cc81a62` (git committer name "Codex", 2026-12-07) to the `ABlueAgent` account, unsigned. |
 | Whether a Codex review could count as an approval | No | Codex's reviews are posted by `chatgpt-codex-connector[bot]` (association NONE, PR #42 and #49) as comments, not approvals. `main` needs an approval from the code owner `ABlueAI` on the latest push (docs/SETUP-GUARDRAILS.md), which neither the bot nor `ABlueAgent` can give. |
-| Which token Codex pushes with (linked user's OAuth or the app installation) | Not verified | Search extracts only (below). The PR being opened by `ABlueAgent` points to the linked user's grant for PRs. |
-| Whether Codex can post comments as `ABlueAgent` | Not verified; assume yes | A user report on OpenAI's tracker says connector write actions appear under the linked GitHub account. If Codex can, it could post a comment headed "Independent review (Opus)" as `ABlueAgent`, so the rule below doesn't trust the account alone. |
-| Whether a mention on an issue (not a PR) starts a task | Not verified | A secondary guide says any non-review mention in an issue or PR comment starts a cloud task. The trial checks it; if it doesn't, the fallback is a draft claim PR (S26 details item 3), which needs its own change to AGENTS.md's handle exceptions first. |
-| What context Codex reads from the thread | Not verified | The trial records what Codex's task shows as its context. Until then the hand-off assumes Codex may read the whole thread, which is why the claim issue is locked. |
+| Which token Codex pushes with (linked user's OAuth or the app installation) | The linked user's grant (builder's reading) | PR #140's body says its branch "was published through the GitHub connector", and every Codex PR and commit above is attributed to `ABlueAgent`, never to an app or `[bot]` account. Commit attribution follows the commit's email, not the token, so the token itself isn't shown. The trial's push is older than GitHub's events list keeps. How to check: within an hour of a Codex push, list `repos/ABlueAI/AgentCommandCenter/events` and read the `PushEvent` actor on the event for that branch's push (`ABlueAgent` means the linked grant; a `[bot]` login means the app). The list can lag by hours (AGENTS.md "Agent-account pacing"), so no such event yet is inconclusive: check again later, or leave this row as it is. |
+| Whether Codex can post comments as `ABlueAgent` | Not verified; assume yes | Codex's PRs are opened as `ABlueAgent` (row 1), so at least that connector write appears under the linked account; no comment by Codex as `ABlueAgent` has been identified. A user report on OpenAI's tracker says connector write actions appear under the linked GitHub account. If Codex can, it could post a comment headed "Independent review (Opus)" as `ABlueAgent`, so the rule below doesn't trust the account alone. |
+| Whether a mention on an issue (not a PR) starts a task | Not shown by the trial | On the trial's claim issue #139, both hand-offs (at-codex, 2026-10-31 02:19 and 02:44 UTC) got only `chatgpt-codex-connector[bot]`'s reply "To use Codex here, create an environment for this repo", so neither started a task (verified: the issue's timeline). PR #140 was opened at 02:59 UTC, and how its task started isn't recorded on GitHub. A secondary guide says any non-review mention in an issue or PR comment starts a cloud task. How to check: at the next hand-off (the environment exists now), open the task in ChatGPT's Codex task list, which shows what started it; only a task shown as started by the issue comment answers yes. A `codex/` PR that follows the hand-off is not enough on its own: PR #140 followed both refused mentions. If an issue mention doesn't start a task, the fallback is a draft claim PR (S26 details item 3), which needs its own change to AGENTS.md's handle exceptions first. |
+| What context Codex reads from the thread | Not verified | GitHub doesn't show it: only the task's page in ChatGPT's Codex task list does, so this row stays open unless Blue looks there (how to check: open any Codex task started from GitHub and read its context). Until then the hand-off assumes Codex may read the whole thread, which is why the claim issue is locked. |
 | Whether a mention task can push a fix back to an existing PR | Doubtful | Two user reports on OpenAI's tracker say mention tasks on an existing PR got no tool to push back. The fix path below expects this and falls back to Blue. |
-| Whether ChatGPT's connection drops repos only `ABlueAI` can reach (checklist steps 16 and 20) | Not verified | Not checked from the cloud; the trial notes which repos Codex's task list offers. |
-| Whether any PR comment, without a mention, can start a task | Not verified | One user report says plain PR comments started cloud tasks. If true, any comment by `ABlueAgent` could start one. Merging still needs Blue's approval, so the worst case is an unwanted branch or PR. |
+| Whether ChatGPT's connection drops repos only `ABlueAI` can reach (checklist steps 16 and 20) | Not verified | GitHub doesn't show it. How to check: the repository list in ChatGPT's Codex environment settings. |
+| Whether any PR comment, without a mention, can start a task | Not verified | One user report says plain PR comments started cloud tasks. How to check: ChatGPT's Codex task list shows what started each task; a task started by a comment with no mention would show it. If true, any comment by `ABlueAgent` could start one. Merging still needs Blue's approval, so the worst case is an unwanted branch or PR. |
 
 Official pages (developers.openai.com and learn.chatgpt.com) were blocked by this session's network
 policy on 2026-10-23, as on 2026-10-19, so everything marked "not verified" rests on search-result
-extracts and user reports, not on OpenAI's docs. Blue can check the two that matter most in under 2
-minutes during the trial (checklist step 30).
+extracts and user reports, not on OpenAI's docs. The rows GitHub's records can answer were filled
+on 2026-12-07 (issue #305); each row still open says how to check it.
 
 ## The lane
 
@@ -64,7 +64,8 @@ minutes during the trial (checklist step 30).
    2026-11-21). Because Codex may be able to comment as `ABlueAgent`, a review on a Codex PR counts
    only when it is posted by `ABlueAgent` with a "Run by:" line linking the Claude cloud session or
    runner fire that ran it. That line is free text Codex could forge, so before approving a Codex PR Blue opens
-   the link and checks it is a Claude session that reviewed this PR (step 30 includes it). Nothing
+   the link and checks it is a Claude session that reviewed this PR (BLUE-CHECKLIST.md "Open for Blue,
+   by when", "At every merge sitting"). Nothing
    an agent records on GitHub as `ABlueAgent` is safe from Codex while it may act as that account,
    so Blue's check stays until the trial shows Codex can't comment as `ABlueAgent`. The delta run
    after each fix push a Claude session makes on a Codex PR (item 6) is posted the same way. Codex's
@@ -132,10 +133,12 @@ rows are sensitive, Blue-lane or private-repo work. So Blue picks (PR #114, "nee
   untested in PR #49's run-3 review). Non-sensitive, verified by Windows CI. S26's done-when reads
   "one session or plan task", a plan change in this PR.
 
-Either way, the steps are in BLUE-CHECKLIST.md step 30: the builder opens the claim issue, Blue locks
-it and comments as `ABlueAI` asking the builder to hand it to Codex, the builder posts the hand-off,
-then reviews Codex's PR. The trial records which account pushed, whether the issue mention started
-the task, and what context Codex read, and fills in the "not verified" rows above.
+The trial ran as option (B): claim issue #139, which `ABlueAgent` locked (verified: the issue's timeline, 2026-10-31 02:07 UTC) and Blue asked (as `ABlueAI`) to
+hand to Codex, and PR #140 (merged 2026-11-04), which Blue made S26's result on 2026-11-16.
+Checklist step 30, which held its steps, is struck as superseded (PR #303). Blue's two recurring
+checks from it, locking each claim issue and opening a Codex review's "Run by:" link before
+approving, are in BLUE-CHECKLIST.md "Open for Blue, by when", "At every merge sitting". What the
+trial showed is in the table above (issue #305).
 
 ## Sources (search extracts, 2026-10-23; not OpenAI documentation)
 

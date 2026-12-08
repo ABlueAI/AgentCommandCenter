@@ -14,6 +14,7 @@
 // harness). BLUE-CHECKLIST.md step 81 was their PC check until Blue cut it on 2026-12-01 (D-095);
 // issue #388 tracks covering them in the S72 smoke test.
 
+const strictAssert = require('node:assert/strict');
 const { spawnSync } = require('child_process');
 const path = require('path');
 
@@ -24,8 +25,53 @@ function assert(cond, label) {
 }
 const eq = (a, b, label) => assert(JSON.stringify(a) === JSON.stringify(b), `${label} (got ${JSON.stringify(a)})`);
 
-let electronPath = null;
-try { electronPath = require('electron'); } catch { electronPath = null; }
+function readHarnessReport(run) {
+  const diagnostic = () => [
+    `harness exit ${run.status} signal ${run.signal}`,
+    run.error?.message,
+    `stderr tail:\n${String(run.stderr || '').split('\n').slice(-25).join('\n')}`,
+  ].filter(Boolean).join('\n');
+
+  const line = String(run.stdout || '').split('\n').find((l) => l.startsWith('{"ok"'));
+  if (line === undefined) {
+    throw new Error(`The harness did not produce a JSON report\n${diagnostic()}`, { cause: run.error });
+  }
+  let report;
+  try {
+    report = JSON.parse(line);
+  } catch (error) {
+    throw new Error(`The harness produced an invalid JSON report\n${diagnostic()}`, { cause: error });
+  }
+  if (run.error || run.status !== 0 || run.signal) {
+    const fatal = report.fatal ? `\nfatal: ${JSON.stringify(report.fatal)}` : '';
+    throw new Error(`${diagnostic()}${fatal}`, { cause: run.error });
+  }
+  return report;
+}
+
+// A report can be flushed before the process fails during shutdown.
+const successfulReport = '{"ok":true}\n';
+strictAssert.throws(
+  () => readHarnessReport({ stdout: successfulReport, stderr: 'shutdown failed', status: 7, signal: null }),
+  /harness exit 7[\s\S]*shutdown failed/,
+);
+strictAssert.throws(
+  () => readHarnessReport({ stdout: successfulReport, status: null, signal: 'SIGTERM' }),
+  /signal SIGTERM/,
+);
+strictAssert.throws(
+  () => readHarnessReport({ stdout: '{"ok":false,"fatal":{"scenario":"watchdog"}}', status: 1, signal: null }),
+  /harness exit 1[\s\S]*fatal: {"scenario":"watchdog"}/,
+);
+for (const code of ['ENOENT', 'ETIMEDOUT']) {
+  const error = new Error(`spawnSync electron ${code}`);
+  strictAssert.throws(
+    () => readHarnessReport({ stdout: successfulReport, status: null, signal: null, error }),
+    new RegExp(code),
+  );
+}
+
+const electronPath = require('electron');
 assert(typeof electronPath === 'string' && electronPath.length > 0, 'the existing Electron dependency provides the executable');
 
 const childEnv = Object.assign({}, process.env);
@@ -35,15 +81,8 @@ const args = [path.join(__dirname, 'shell-nav-app-harness.js')];
 if (process.platform === 'linux') args.unshift('--no-sandbox');
 const run = spawnSync(electronPath, args, { cwd: __dirname, env: childEnv, encoding: 'utf8', timeout: 300000 });
 
-let report = null;
-const line = String(run.stdout || '').split('\n').find((l) => l.startsWith('{"ok"'));
-try { report = JSON.parse(line); } catch { report = null; }
+const report = readHarnessReport(run);
 assert(report !== null, 'the harness produced a JSON report');
-if (!report) {
-  process.stderr.write(`harness exit ${run.status} signal ${run.signal}\nstderr tail:\n${String(run.stderr || '').split('\n').slice(-25).join('\n')}\n`);
-  process.stdout.write(`\nshell-nav-app-integration: ${passed} passed, ${failed} failed\n`);
-  process.exit(1);
-}
 assert(report.ok === true, `every scenario ran (fatal: ${JSON.stringify(report.fatal)})`);
 const S = report.scenarios || {};
 
@@ -126,7 +165,7 @@ const s = S.settings || {};
 assert(s.view === 'settings' && s.settingsShown === true && s.controlShownInSettings === false, 'the Settings page opens in place of the tab');
 eq(s.focusInSettings, 'makoSettingsTitle', 'focus moves to the Settings title');
 eq(s.sections, ['Layout', 'Today\'s settings', 'Shortcuts', 'Shark', 'Quiet hours', 'Repos and emblems', 'Voice', 'Keys'], 'the Settings page has its sections');
-eq(s.shortcutRows, 6, 'the Shortcuts section shows the one shortcut list');
+eq(s.shortcutRows, 7, 'the Shortcuts section shows the one shortcut list (S19 added F8)');
 assert(s.escPrevented === true && s.viewAfterEsc === 'tab', 'Esc closes the Settings page');
 eq(s.focusAfterEsc, 'makoTab-control', 'focus goes back to the selected tab');
 eq(s.layoutAfterSwitch, 'old', '"Use the old layout" switches at once');
@@ -148,7 +187,8 @@ assert(b.pausedRestored === true && /^Paused since .+\.Resume all$/.test(b.pause
 assert(b.quietBadStoredOff === true && b.quietBadLogged === true, 'an unreadable saved quiet state is off and reported');
 eq(b.usageOnTab, { brain: true, control: true, aquarium: true }, 'the usage chip shows in the shell\'s top bar on every tab');
 eq(b.pausedOnTab, { brain: true, control: true, aquarium: true }, 'the paused banner shows on every tab');
-assert(b.quietDisabled === true && b.pauseDisabled === true, 'the quiet-hours and Pause all switches stay disabled until S18 and S19 give them their effect');
+assert(b.quietDisabled === true, 'the quiet-hours switch stays disabled until S18 and S19 give it its effect');
+assert(b.pauseDisabled === false, 'S19: the Pause all switch is on, now that it has its effect');
 eq(b.quietOnTab, { brain: true, control: true, aquarium: true }, 'the quiet-hours banner shows on every tab');
 assert(/^Quiet hours since .+\. Agents keep working\.End now$/.test(b.quietText || ''), 'the quiet banner has End now');
 eq(b.rootQuiet, 'on', 'the one quiet state is on the app root for every alert and voice path to read');
@@ -176,6 +216,58 @@ const sf = S.saveFails || {};
 assert(/Saving…$/.test(sf.first || ''), 'the line says "Saving…" until main answers');
 assert(/Not saved \(save-failed\)/.test(sf.final || '') && !/Saved;/.test(sf.final || ''), 'a failed save says "Not saved", never "Saved"');
 assert(sf.logged === true, 'and the Logs tab says which setting failed');
+
+process.stdout.write('\nS19: the "Needs you" strip and the F8 jump key\n');
+const ny = S.needsYou || {};
+assert(ny.hiddenAtStart === true, 'hidden while nothing waits');
+assert(ny.firstLanded === true, 'the first pane-status view reached the renderer');
+assert(ny.shown === true, 'shown once a pane needs you');
+eq(ny.chipsAfterStale, 2, 'a waiting pane whose status only aged out (stale) keeps its chip');
+eq(ny.chips, ['pty1', 'pty2'], 'one chip per waiting pane, oldest first; a working pane gets none');
+eq(ny.title, 'Needs you (2)', 'the title counts them');
+eq(ny.region, 'region|Needs you', 'the strip is a labelled region');
+assert(ny.f8Consumed === true, 'F8 is consumed, so the terminal never sees it');
+assert(ny.ctrlF8Consumed === false, 'Ctrl F8 is left alone');
+assert(ny.f8Logged === true, 'a pane that cannot be focused is logged, never silent');
+eq(ny.afterWorking, ['pty2'], 'a pane working again leaves the strip');
+assert(ny.hiddenAtEnd === true, 'an exited pane leaves it too, and the strip hides');
+eq(ny.ptyStart, 0, 'no PTY started');
+assert(ny.cheatButton === true, 'S19: the cheat sheet\'s "?" button is in the control room');
+assert(ny.cheatOpen === true, 'it opens the cheat sheet');
+eq(ny.cheatRows, 7, 'which lists S66\'s one shortcut list');
+assert(ny.cheatHasF8 === true, 'including F8');
+eq(ny.cheatFocus, 'makoCheatSheetClose', 'focus moves into the sheet');
+assert(ny.cheatClosed === true && ny.cheatFocusBack === true, 'closing it gives focus back to the "?" button');
+
+process.stdout.write('\nS19: what Pause all does to the panes (counted at the IPC boundary)\n');
+const pa = S.pauseAll || {};
+assert(pa.pauseEnabled === true, 'the Pause all button is enabled');
+eq(pa.started, 2, 'two panes started');
+eq(pa.headerTags, [], 'S19: a plain shell pane carries no branch or authority tag');
+eq(pa.escWrites, [[pa.working, '\u001b']], 'Pause all sends exactly one Esc, to the working pane only');
+eq(pa.otherWrites, 0, 'and writes nothing else');
+eq(pa.kills, [], 'nothing is killed');
+assert(pa.banner === true, 'the "Paused since" banner shows');
+assert(pa.logged === true, 'Logs says what was sent and that nothing was killed');
+eq(pa.startedWhilePaused, 0, 'no new pane starts while paused');
+eq(pa.reservedWhilePaused, 0, 'and no pane id is reserved: the refusal comes before the reservation');
+assert(pa.refusalLogged === true, 'and the refusal is in Logs');
+eq(pa.writesOnResume, 0, 'Resume all sends nothing');
+assert(pa.bannerAfterResume === false, 'and the banner goes');
+eq([pa.panel && pa.panel.state, pa.panel && pa.panel.hasInterrupt], ['working', true], 'S19: selecting a working pane puts its In-focus card in the right panel');
+assert(pa.panel && pa.panel.shown === pa.panel.wide, `the panel shows on a window at least 1280 px wide, and is hidden on a narrower one (wide: ${pa.panel && pa.panel.wide}, shown: ${pa.panel && pa.panel.shown})`);
+eq(pa.interruptWrites, [[pa.working, '\u001b']], 'Interrupt sends exactly one Esc, to that pane');
+eq(pa.interruptKills, [], 'and kills nothing');
+eq(pa.stallTag, ['stalled · 5 failed tries|status'], 'S19: five failed turns put "stalled" in that pane\'s real header');
+
+process.stdout.write('\nS19: a restored pause and the Resume offer\n');
+const pr = S.pausedResume || {};
+assert(pr.restoredLogged === true, 'a pause restored at startup sends nothing, and says so');
+assert(pr.refusedResume === true && pr.refusedFresh === true, 'Resume and Start fresh are refused while paused, visibly');
+eq(pr.ptyStart, 0, 'no pane starts');
+eq(pr.reserves, 0, 'and no pane id is reserved');
+eq(pr.dismissed, [], 'and the session is not dismissed');
+eq(pr.rowsLeft, 1, 'so it stays on offer for after Resume all');
 
 process.stdout.write('\na selected repository write failure leaves launch controls usable\n');
 const startup = S.startupSaveFails || {};

@@ -6,8 +6,9 @@ it, adding the date and how they checked. Blue can tick boxes himself, or tell a
 
 Permanent link: https://github.com/ABlueAI/AgentCommandCenter/blob/main/BLUE-CHECKLIST.md
 
-Last updated 2026-12-01 by Claude (D-095: 16 PC checks cut by you, steps 75 and 89 ticked, the
-"Open for Blue" list updated); earlier, on 2026-11-24, by Claude (S14, PR #253: step 18 ticked with your go on the UI, step 77
+Last updated 2026-12-06 by Claude (PR #424, the Composer v1 sign-off: step 60 closed as replaced
+by S86, steps 102 and 103 added, the "Open for Blue" list updated); earlier, 2026-12-01 by Claude
+(D-095: 16 PC checks cut by you, steps 75 and 89 ticked, the "Open for Blue" list updated); earlier, on 2026-11-24, by Claude (S14, PR #253: step 18 ticked with your go on the UI, step 77
 added to read the brief's questions); earlier, on 2026-11-23, by Claude (S53's AgentPlayback verdict recorded and step 67 ticked, PR
 #208); earlier, on 2026-11-23 (S37, PR #218: step 69 added, a 3-minute live check of the
 account guard on the PowerShell tool); earlier, on 2026-11-21 (your decisions of 2026-11-16 to 2026-11-21, PR #212: steps 27
@@ -37,7 +38,9 @@ struck as superseded, steps 22 and 27 handed to agents (your part of each is don
 evidence in the step. Later the same day (issue #304): step 27 ticked against the routine read-back
 recorded in docs/RUNNER.md, and step 81 (from PR #283) added. On 2026-12-01 (D-095, the PC-check
 rule): you cut 16 PC checks without testing them, so they leave this list, and steps 75 and 89 are
-ticked from your report. This is everything still open for you on `main`, grouped by when. Each
+ticked from your report. On 2026-12-06 (PR #424) you signed the Composer v1 scope: step 60 is
+replaced by S86 and leaves this list, and steps 102 and 103 join it. This is everything still open
+for you on `main`, grouped by when. Each
 link goes to the section that holds the step. Under D-090 (your words, 2026-11-25; on `main` since
 PR #301 merged on 2026-11-26) agents decide procedural PR questions themselves, such as "one more
 push" or "one more review run", so those are not listed here.
@@ -74,12 +77,28 @@ push" or "one more review run", so those are not listed here.
 - [Step 58](#from-the-mako-11-decision-sheet-2026-11-16), **by Friday 2026-11-27**: the
   lessons-learned draft, when the agent sends it (15 minutes). If it isn't done, the tune-up runs
   from the draft as it is (your decision, 2026-11-22).
-- [Step 60](#from-the-mako-11-decision-sheet-2026-11-16), **overdue** (it was set for 2026-11-24):
-  the Composer prototype day. No scores are recorded; give an agent your scores, or a new date.
-- [Step 63](#from-the-mako-11-decision-sheet-2026-11-16), **Monday 2026-11-30**: the Codex check-in
-  (5 minutes).
+- [Step 63](#from-the-mako-11-decision-sheet-2026-11-16), **2026-12-31** (moved from 2026-11-30,
+  D-108): the Codex check-in (5 minutes).
 - [Step 85](#from-your-open-source-verdicts-2026-11-25), **any day after S68 (PR #300) merges**: start
   the claude-security trial scan (an afternoon, you at the start and the end).
+
+**The brain, first** (D-110):
+
+- [Step 108](#from-your-decisions-of-2026-12-06-pr-439), when S89's PR asks: say whether the
+  brain's topics read right (about 20 minutes).
+
+**Composer v1, once its build rows merge** (docs/PLAN-1.1.md "S51 details"):
+
+- [Step 102](#from-the-composer-v1-sign-off-pr-424), after S79 (the safe phrase) merges: set the
+  phrase in Mako's Settings (5 minutes).
+- [Step 104](#from-your-decisions-of-2026-12-06-pr-439), once S18, S19 and S20 merge: the Brain
+  day, a working day in the new tabs.
+- [Step 107](#from-your-decisions-of-2026-12-06-pr-439), weekly from the week after S91 merges:
+  score the 20-claim sample in the app (10 minutes).
+- [Step 109](#from-s76-the-composers-event-log-and-restart-recovery-pr-455), once S76's PR merges:
+  keep Claude Code's session records 90 days (2 minutes per PC).
+- [Step 103](#from-the-composer-v1-sign-off-pr-424), after S75 to S85 and S91 to S94 merge and the Brain day: one
+  working day of 8 to 10 hours with the Composer, then score it (S86).
 
 **PC-check evenings** (Tuesdays and Fridays; next: Friday 2026-11-27, then Tuesday 2026-12-01):
 
@@ -105,6 +124,8 @@ push" or "one more review run", so those are not listed here.
 - [Step 54](#from-the-mako-11-decision-sheet-2026-11-16), the H1 setup day (1.5 to 3 hours; it
   includes step 25's tick). No record shows it done.
 - [Step 80](#from-the-h1-commander-pr-282), the commander, once S67's PR (#289) merges.
+- [Step 105](#from-your-decisions-of-2026-12-06-pr-439), a separate Windows user for agents and
+  locked `D:\` folders (about 30 minutes, any time).
 - [Step 55](#from-the-mako-11-decision-sheet-2026-11-16) when S20's PR asks, and
   [step 56](#from-the-mako-11-decision-sheet-2026-11-16) when S48's PR asks.
 
@@ -118,15 +139,18 @@ push" or "one more review run", so those are not listed here.
 
 **Inputs only you can hand over (no step number; their plan rows wait on them):**
 
-- **The Composer v1 scope sign-off** (S51, `NEEDS BLUE (scope pending sign-off)` in
-  docs/PLAN-1.1.md; "Do next" item 7). The scope is being written in your separate Composer chat;
-  once you sign it, the spec goes into the repo and a plan change splits S51 into build sessions.
-  S71 (the elephant-goldfish trial) also waits on that spec. The 1.1 scope freezes on 2026-12-01.
-- **The Composer scout report** (S49, `NEEDS BLUE (scout report)`): it is in your vault, so hand it
-  to the session that runs S49's independent audit, in that session, never on GitHub.
-- **The agent-roles package and brief** from your agent-roles chat: S28's package
-  ([Waiting on you](#waiting-on-you-the-runner-wont-ask): an issue you open as `ABlueAI`, or a
-  hand-off to an agent in its own session), and S60's brief from the same chat.
+- **The Composer role prompt and the replay's test set** (S80 and S86; you signed the scope on
+  2026-12-06, PR #424): the role prompt as revised after the practice test, and the 10 test tasks
+  with their answer key, are in your vault. S80 is `NEEDS BLUE` for them: once S79 and S85 have
+  merged, start S80's session yourself and hand them over there; hand the test set to S86's session
+  too. Never on GitHub.
+- **The Composer scout report and study material** (S49, `NEEDS BLUE (the vault material the
+  write-ups need)`): they are in your vault, so hand them to the session that writes S49's audit
+  and records, in that session, never on GitHub. S49's hands-on VM trial is covered by your S86
+  working day (step 103; 2026-12-06, D-105). S49 no longer holds up any Composer build row.
+- ~~**The agent-roles package and brief** from your agent-roles chat.~~ *Nothing to hand over from
+  2026-12-06 (D-107): S28 and S60 are one PR built from your vault draft "Lessons learned (draft)",
+  which a local session supplies.*
 
 **Open, but agents' work, not yours:** [step 22](#any-time-not-blocking) (your verdict is already
 on your signed 2026-11-16 sheet; an agent copies it into the OSS record), and, since PR #301 (D-090)
@@ -153,8 +177,8 @@ task didn't cover and blockers after 3 tries still come to you, with a default; 
 "Deciding without asking"); **step 80**, setting up the commander on H1, once S67's PR is merged: it is what
 starts the build sessions and sends you the merge order each evening.
 
-1. **Step 60**, the Composer practice test on **2026-11-22**, then prototype day on **2026-11-23**
-   (3 to 5 real tasks). Either may slip a day if Claude Max isn't active yet.
+1. ~~**Step 60**, the Composer practice test on **2026-11-22**, then prototype day on **2026-11-23**
+   (3 to 5 real tasks).~~ Replaced by S86, step 103 (2026-12-06, PR #424).
 2. **Step 59**, re-link Codex reviews to `ABlueAgent` (about 5 minutes; your yes, 2026-11-16), and
    **step 65**, Dependabot alerts and security updates on (about 3 minutes; your words, 2026-11-18).
    **Step 63** on 2026-11-30: the Codex check-in, the first of the weekly checks. **Step 68**,
@@ -169,7 +193,8 @@ starts the build sessions and sends you the merge order each evening.
    merged by then, do step 69 (3 minutes) before step 49.
 6. **Step 56**, memory setup (about 45 minutes over 2 days), when S48's PR asks for it, and
    **step 55**, H1 trial part 2, the aquarium (15 to 20 minutes), when S20's PR asks for it.
-7. Your Composer scope sign-off unblocks S51.
+7. ~~Your Composer scope sign-off unblocks S51.~~ Signed 2026-12-06; S51 is split into S75 to S86
+   (PR #424).
 8. **Step 57** (the "Mako" Firefox profile's preset URLs, 10 minutes), **step 58** (the lessons-learned
    draft, 15 minutes; by 2026-11-27, before it if the work runs ahead) and **step 61** (an agent deletes the StarNet clone, a leftover local copy on
    your PC, and the OpenCode leftovers; you say when).
@@ -293,7 +318,8 @@ starts the build sessions and sends you the merge order each evening.
 The runner is on since 2026-10-18 (8:01 AM Eastern). Each morning it first checks steps 1 and 7, and
 does nothing except send you a "waiting on step N" notice until they are complete (once PR #47 merges,
 it is expected to start with `NOT READY:`; not verified until S04's prompt). After that it runs
-on its own, one session at a time on Pro until you upgrade (step 8).
+on its own, up to 4 sessions at a time (`parallel_cap` in docs/RUNNER.md, D-108), whether or not
+you upgrade (step 8).
 
 - [x] **7. Guardrails, Part B: a separate GitHub account for agents.** About 15 minutes. *Done
   2026-10-18 with the guide session. Verified 2026-10-19 by the checker session, acting as the agent
@@ -353,12 +379,12 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   begins flowing** (your words, 2026-11-15, from the decision sheet; before that "when the UI work
   runs usage up", 2026-11-03; it was Wednesday 2026-10-28, moved from 2026-10-21 on 2026-10-20), after you have used your remaining Pro resets: in your words, "2 full
   resets & a weekly reset", plus 3 ChatGPT resets. claude.ai > Settings > Billing. Keep ChatGPT Plus.
-  No longer blocks the runner; it builds one session at a time on Pro until then.
+  No longer blocks the runner; it builds up to 4 sessions at a time already (D-108).
   - The 2026-10-21 date was picked to upgrade before Pro renews on Thursday. If Pro renews on
     Thursday 2026-10-22, it renews once more before the upgrade; Settings > Billing shows the renewal
     date and how an upgrade is charged.
-  - *Done when:* you say so. After S04, the runner then allows 2 sessions in parallel, later 3 (one
-    setting in docs/RUNNER.md).
+  - *Done when:* you say so. It no longer changes the runner's cap, which is 4 (`parallel_cap` in
+    docs/RUNNER.md, D-108, 2026-12-06).
 
 - [x] **28. Confirm usage credits are off (S04).** *Closed 2026-11-16 on Blue's word of 2026-11-04
   that usage credits are off, as recorded on his signed decision sheet (docs/DECISIONS.md,
@@ -422,11 +448,15 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   #166's text, without the later "agent login" and "Agent writes" lines of "Proposed digest prompt
   (verbatim)". **As of 2026-11-26 this step covers the digest only:** leave the all-day runner's
   stored text as it is (it already reads "Proposed runner prompt (verbatim)" every fire, and
-  replacing it would drop its overrides; aligning those is issue #313). Your part: tell any Claude
-  session "apply the digest prompt from docs/RUNNER.md". Done when, as of 2026-11-26: the session
-  reads both tasks back, the digest's prompt matches "Proposed digest prompt (verbatim)" on `main`
-  as text, and the runner's still matches the read-back recorded in docs/RUNNER.md. Where the text
-  below says otherwise, this note wins.* About 2 minutes,
+  replacing it with that prompt would drop its overrides). **Once PR #474 is merged (issue #313),
+  it also covers the runner's stored text:** the same session replaces it with docs/RUNNER.md
+  "Proposed stored text (issue #313)", the read-back with its overrides aligned, which keeps them.
+  Your part: tell any Claude session "apply the digest prompt from docs/RUNNER.md" (after PR #474:
+  "apply the digest prompt and the runner's proposed stored text from docs/RUNNER.md"). Done when
+  the session reads both tasks back and records it in docs/RUNNER.md, the digest's prompt matches
+  "Proposed digest prompt (verbatim)" on `main` as text, and the runner's matches "Proposed stored
+  text (issue #313)" as text (before PR #474 merges: the read-back recorded there); issue #313
+  closes then. Where the text below says otherwise, this note wins.* About 2 minutes,
   right after you merge PR #166 (the merge-order rule). Tell any Claude session "apply the runner
   prompts from docs/RUNNER.md". It updates only the prompts of the scheduled tasks **Mako all-day
   runner** and **Mako evening digest** from "Proposed runner prompt (verbatim)" and "Proposed digest
@@ -567,6 +597,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   - *Done when:* you tell any agent "step 15 passed", or what failed. The agent ticks this with the
     date. A failure gets a fix PR, or a revert of the Electron bump, before other work, and the
     agent sets S02 back to IN PROGRESS in docs/PLAN-1.1.md until it is fixed.
+  - *Covered in CI by S74 (PR #423): `window-and-dictation` runs Dictate's capture path on Chromium's fake microphone. Not covered: a real microphone, read-aloud's voice, pitch and 2.0× speed (S74 (b)). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 - [x] **16. Re-link Codex's GitHub to `ABlueAgent`.** *Done early, on 2026-10-20, before S04's prompt
   (your word, relayed to the PR #48 session; docs/DECISIONS.md, 2026-10-20). Verified 2026-10-20 on
   GitHub rather than by the screenshot this step first asked for: Codex reviewed `ABlueAgent`'s PR #48
@@ -863,6 +894,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   - *Done when:* you tell an agent which links opened and whether Starboard Platform is your
     Hexona login or you added another link (never paste a login or password); it ticks this with the date. A link that fails: say which and what
     happened, and Mako's Logs line (it names a reason, never the URL).
+  - *Covered in CI by S74 (PR #423): `quick-links-bundle` adds the Mako bundle, saves it, checks the seven links show and hold after a restart, and that each click hands its own target to the operating system (recorded, not opened). Not covered: the apps those links open, and whether Starboard Platform is your Hexona login (knowledge, not a test). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 - **30. ~~Codex trial build (S26).~~ Superseded.** *Struck 2026-11-26: the trial ran as PR #140
   (merged 2026-11-04), you made it S26's result on 2026-11-16 (docs/DECISIONS.md, 2026-11-16,
@@ -1107,6 +1139,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
     `ABlueAgent <344505663+ABlueAgent@users.noreply.github.com>`. Don't push it.
   - *Done when:* you tell an agent what you saw (or what differed). It ticks this with the date, and
     the status PR marks S07 done.
+  - *Covered in CI by S74 (PR #423): `stable-and-dev-side-by-side` runs both copies at once, checks their titles and separate settings folders, and that a setting changed in the dev copy doesn't reach the stable one. Not covered: the token and `gh` login checks (credentials). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 - **40. ~~S10 on your PC: one-click authority.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again. A security-guard check, which the PC-check rule would keep if it were new; cut on Blue's explicit word of 2026-12-01, not under the rule.* About **5 minutes**, after you merge the S10 PR,
   #125. Details in docs/AUTHORITY-LEVELS.md.
   - Pull `main` and restart Mako fully. The terminal toolbar shows **Authority** set to "Medium ·
@@ -1139,6 +1172,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
        no). High now sends the same tool lists as Medium, so every git command asks. Delete
        `s31-check.txt`.
     5. Tell an agent what each step did.
+  - *Covered in CI by S74 (PR #423): `claude-panes-stub` checks the flags each level passes to a Claude pane (Minimum `plan` with the edit tools denied, Medium `acceptEdits`, High `auto`, each with its allowed tools), that Maximum opens `https://claude.ai/code` (recorded, not opened) and starts no pane, and that the level holds after a restart. Not covered: whether Claude Code honours them (Claude sign-in, S74 (b)). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 - **41. ~~S11 on your PC: usage panel.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again. The set-up bullets below stay for reference: Mako's usage panel points at this step for the `statusLine` line, which is a set-up step, not a check: if you haven't set it up yet, that part is still yours, whenever you want the usage panel.* About **10 minutes**, after you merge the S11 PR, #126.
   Details in docs/USAGE-PANEL.md.
   - Pull `main` in your usual (stable) copy, not the dev copy, and restart Mako fully. The top bar
@@ -1161,6 +1195,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   - Click **Pause runner**: claude.ai/code/routines opens in your browser.
   - *Done when:* you tell an agent what you saw (or what differed). It ticks this with the date, and
     the status PR marks S11 done.
+  - *Covered in CI by S74 (PR #423): `usage-warning` writes a usage file at 95% and checks the warning style, "⚠ 90%+ used: pause the runner" and that Pause runner opens the routines page (recorded, not opened). Not covered: matching `/usage` on your account; the `statusLine` set-up is a set-up step. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 - **39. ~~S08 on your PC: session memory.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **3 minutes**, after you merge the S08 PR, #124.
   - Pull `main` and restart Mako fully. Open a builder pane, wait for Claude to start, send one short
@@ -1173,6 +1208,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   - In a PowerShell window in that worktree, run `claude --resume <the record's sessionId>`: the
     conversation from that pane opens. Exit it.
   - *Done when:* you tell an agent what you saw (or what differed). It ticks this with the date.
+  - *Covered in CI by S74 (PR #423): `claude-panes-stub` opens and closes Claude panes with a stub `claude` and checks that `session-memory.json` records each one open and then closed, in its worktree. Not covered: `claude --resume` on a real transcript (Claude sign-in, S74 (b)). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 - [x] **43. S15: research capture, your verdict and a page-reader check.** About **15 minutes**.
   *Done 2026-11-03 on Blue's word: his verdict comment on PR #130 (posted as `ABlueAI`, unedited)
@@ -1208,8 +1244,10 @@ on its own, one session at a time on Pro until you upgrade (step 8).
   each PC that has used the page reader, on the next Tuesday or Friday PC-check evening after merging
   PR #346. Step 98 comes from PR #346; step numbers 92 and 94 to 97 belong to open PRs. The PR moves
   Playwright to 1.66.0-alpha-2026-11-18, which needs Chromium build 1255 (the old pin used 1252;
-  verified from each version's `browsers.json`). Mako's own check passes with the old build still on
-  disk, so without this step the page reader fails only inside its pane.
+  verified from each version's `browsers.json`). Once PR #476 (issue #364) is merged, Mako refuses
+  the page reader up front on a PC with the old build and its hint gives the install command below;
+  before that, its check passed with the old build still on disk and the page reader failed only
+  inside its pane.
   - In PowerShell, run `node --version`: it must be 20 or later (the new `@playwright/mcp` needs it).
   - Pull `main`, run `npm ci` in `app`, then `npx playwright install chromium` in `app`, and restart
     Mako fully.
@@ -1224,6 +1262,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
     From the `app` folder, run `npm test`.
   - *Done when:* the page-reader test and the final suite, `renderer/admission-view.test.js`, both
     pass and `npm test` exits successfully. Tell an agent the result so it can tick this with the date.
+  - *Covered in CI by S74 (PR #423): the app job's step "Install the agent roles as on Blue's PC (sync-roles.ps1)" deploys the roles and fence hook into the runner's profile before `npm test`, so every PR's `npm test` runs with the page-reader agent installed. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 - **76. ~~Issue #162 on your PC: the Page Reader refuses local addresses.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again. A security-guard check, which the PC-check rule would keep if it were new; cut on Blue's explicit word of 2026-12-01, not under the rule.* About **3 minutes**,
   after you merge PR #250 (it adds the `ipaddr.js` package).
@@ -1236,6 +1275,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
     "The Page Reader reads public web pages only, never this PC or your local network." Then enter a
     www.reddit.com thread URL: the page-reader pane should start as before.
   - *Done when:* you tell an agent both results. It ticks this with the date.
+  - *Covered in CI by S74 (PR #423): `page-reader-refuses-localhost` deploys the roles with `sync-roles.ps1` into a temporary profile, opens New Agent > Page with `https://localhost/`, and checks the refusal ("reads public web pages only, never this PC or your local network") and that no pane opens. Not covered: starting a Reddit thread (network and a browser install). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 - **44. ~~S09 on your PC: Resume or Start fresh.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **5 minutes**, after you merge the S09
   PR, #131 (and S08's step 39, which it builds on).
@@ -1250,6 +1290,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
     more. Click **Not now**: the offer goes away and doesn't come back on the next start.
   - *Done when:* you tell an agent what you saw (or what differed), in particular whether the
     resumed builder kept its role. It ticks this with the date, and the status PR marks S09 done.
+  - *Covered in CI by S74 (PR #423): `idle-sessions-and-resume-offer` checks that Not now holds after a restart, and `claude-panes-stub` (a stub `claude` that records its arguments) checks that two panes open when Mako closes are offered, that Resume reopens one with `claude --resume <its ID>` in the same folder and that Start fresh opens the other with a new session ID. Not covered: the real conversation coming back (Claude sign-in, S74 (b)). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 - **45. ~~S21 on your PC: the B2 shark icon on the taskbar.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested; fixed if it shows up in use. Not a passed check: no agent asks Blue for it again.* About **3 minutes**, after you merge
   the S21 PR (B2 shark, the PR that replaces #127).
@@ -1260,6 +1301,7 @@ on its own, one session at a time on Pro until you upgrade (step 8).
     Icon... > Browse..., pick `app\assets\mako.ico` in your Mako checkout, then OK twice.
   - *Done when:* you tell an agent you can read the M on the taskbar (or what you saw). It ticks
     this with the date, and the status PR marks S21 done.
+  - *Covered in CI by S74 (PR #423): `app/e2e-cut-checks.test.js` pins `app/assets/mako.ico`'s SHA-256, and `app/mako-branding.test.js` the window's icon option and the ICO's sizes. Not covered: the taskbar's rendering and Windows' icon cache. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 ## From the Mako 1.1 decision sheet (2026-11-16)
 
@@ -1284,6 +1326,8 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     out.
 - [ ] **55. H1 trial part 2: the aquarium.** **15 to 20 minutes**, on H1, when S20's PR asks for it
   (after step 54).
+  - First check the control room toolbar says "Claude status: on"; if not, set it up, then open
+    fresh panes. (Panes opened while it was off never report; their creatures say so.)
   - With a few live panes open, look at the aquarium tab: one creature per live pane, in the right
     colour within about 2 seconds, and a click on a creature opens its pane.
   - *Done when:* you tell an agent what you saw (or what differed). It ticks this with the date in
@@ -1300,7 +1344,8 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     needs.
   - *Done when:* you tell an agent the tidy ran and what the note showed. It ticks this with the
     date; the 3 unattended nights are S48's own done-when.
-- [ ] **57. The "Mako" Firefox profile: the preset URLs.** **10 minutes**, after installing the
+- [ ] **57. The "Mako" Firefox profile: the preset URLs.** **Top priority** (your decision of
+  2026-12-06, D-107: S55 is your top priority). **10 minutes**, after installing the
   S55 build. Copy `app/quick-links-presets.example.json` to
   `%APPDATA%\command-center\quick-links-presets.json`. Set the local labels to your preset names
   and replace each placeholder with an HTTPS link. Keep this file on your PC.
@@ -1325,7 +1370,11 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
   keep automatic reviews on for `ABlueAI/AgentCommandCenter`.
   - *Done when:* you say it is done. Claude checks on GitHub that Codex reviews the next PR
     `ABlueAgent` opens without being asked, and ticks this with the date and that PR's number.
-- [ ] **60. The Composer prototype day.** **A normal working day plus 30 minutes of scoring**, on
+- **60. ~~The Composer prototype day.~~ Replaced.** *Replaced by S86 (Composer v1 acceptance), Blue
+  2026-12-06: his sign-off of the Composer v1 scope (docs/DECISIONS.md, D-104); PR #424 proposes the
+  replacement and merging it approves it. Not done and not passed: no scores were recorded. Step 103
+  is S86's working day (one day from 2026-12-06, D-105). The text below is kept so links still work.* **A normal working day
+  plus 30 minutes of scoring**, on
   **2026-11-23**, after S49's test sheet is ready and before any Composer code (your decision,
   2026-11-21). Either date may slip a day if Claude Max isn't active yet.
   - **First, 2026-11-22: the practice test (S49).** Mako's role prompt plans the 10 test tasks
@@ -1343,7 +1392,8 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
 - [x] **62. Block the Codex sandbox from the Claude login file.** *Done 2026-11-16 by Blue, who ran
   the command himself (his statement, relayed in a comment on PR #173; Claude can't see his PC, so
   this rests on his word).* Nothing more to do.
-- [ ] **63. The Codex check-in.** **About 5 minutes**, on **2026-11-30**. Until then Codex builds
+- [ ] **63. The Codex check-in.** **About 5 minutes**, on **2026-12-31** (moved from 2026-11-30:
+  Codex builds and reviews through 2026-12-31, your decision of 2026-12-06, D-108). Until then Codex builds
   non-sensitive early tasks (S36 and S56 through the lane; S52 and S53 you start on Codex yourself,
   as they are `blue`-lane rows) and reviews Claude's PRs, with Sonnet as the backup
   reviewer if Codex is out of usage; after 2026-11-30 Claude reviews it all "unless my mind
@@ -1351,7 +1401,8 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
   your resets are used. S26 closes when they are. From 2026-11-21: you keep ChatGPT Plus through the
   1.1 release, and Codex's heavy use runs to about 2026-12-29, checked weekly, so this check-in is
   the first of the weekly checks (the agent's reading of "checked weekly"; docs/DECISIONS.md,
-  2026-11-21).
+  2026-11-21). Both dates are replaced by 2026-12-31 (your decision of 2026-12-06, D-108: Codex
+  builds and reviews through 2026-12-31), which is this check-in's date.
   - *Done when:* your answer is recorded in docs/DECISIONS.md in your words, S26's row in
     docs/PLAN-1.1.md follows it, and the agent ticks this with the date.
 
@@ -1562,6 +1613,7 @@ Step 89 comes from PR #327.
   - **New Agent > 🌐 Web Scout**, **Create & Launch**: the pane should start.
   - *Done when:* both checks behave as above, and you tell any agent "step 89 done"; it ticks this
     with the date.
+  - *Covered in CI by S74 (PR #423): `page-reader-refuses-localhost` feeds the fence hook as `sync-roles.ps1` deploys it (into a temporary profile) a page navigation to `https://localhost/`, `https://127.0.0.1/` and `https://[::1]/`, checks each is refused with "Blocked by Mako page fence" (`[fence-page-denied]`), and that `https://example.com/` passes, on every PR. So CI checks that the hook as `sync-roles.ps1` deploys it refuses these URLs on Windows; it does not say which refusal Blue saw (a pane's fence or the New Agent dialog). Already ticked; this adds the check, it asks nothing.*
 
 Step 90 comes from PR #307.
 
@@ -1621,6 +1673,7 @@ Step 81 comes from PR #283.
      greyed-out switches, **Quiet hours** and **Pause all**, which S18 and S19 turn on.
   - *Done when:* you tell any agent "S66 PC check: OK" or what looked wrong; the agent ticks this
     with the date and your words, and anything wrong becomes a fix PR.
+  - *Covered in CI by S74 (PR #423): `three-tab-shell` clicks the three tabs, opens Ctrl K, types "logs" and lands on Logs with Enter, closes it with Esc, switches repo from an emblem, and ticks "Use the old layout", which applies at once and holds after a restart. Not covered: Ctrl Space dictation on a real microphone, and whether it feels cramped. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 ## From S46 (session hygiene)
 
@@ -1638,6 +1691,7 @@ Step 83 comes from PR #286.
     and restart: the row shows it.
   - *Done when:* the list shows and the done-when survives a restart; tell any agent "step 83 done"
     (or what went wrong) and it ticks this with the date.
+  - *Covered in CI by S74 (PR #423): `idle-sessions-and-resume-offer` seeds two Claude sessions idle 4 days, checks their rows on the Terminals tab, saves a done-when and checks it held after a restart. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 ## Every day, once the runner is on
 
@@ -1701,6 +1755,25 @@ Step 93 comes from PR #334 (issue #273). Step numbers 86, 87 and 90 to 92 belong
   - *Done when:* you've told any agent what you saw (each check as above, or what differed); it
     ticks this with the date and how it checked.
 
+## From PR #330 (launcher and role checks)
+
+Step 94 comes from PR #330 (issues #259 and #264). Step numbers 86, 87 and 90 to 92 belong to open PRs.
+
+- [ ] **94. Check role launches on Windows BEFORE merging PR #330.** **About 15 minutes**, on the
+  next Tuesday or Friday PC-check evening. This one comes before the merge: PR #330 changes how
+  every role pane gets its definition and its fence, and only a real Claude Code pane shows that it
+  works.
+  - On your PC, check out PR #330's branch in a spare Mako checkout, run `npm ci` in `app\`, sync
+    the roles (`scripts\sync-roles.ps1`), and fully restart Mako from that checkout.
+  - Start a Web Scout pane. Ask it to write a file outside its outputs folder (for example
+    `C:\temp\fence-test.txt`): it must be refused. Ask it to write inside its folder: it works.
+  - In a repo with its own `.claude\agents\builder.md`, start a Builder pane and ask it which
+    tools it has: they must match your synced `~\.claude\agents\builder.md`, not the repo's copy.
+  - Open the New agent dialog and create a worktree with a plain name such as `fence-check`; start
+    a Reviewer on it.
+  - *Done when:* you've told any agent what you saw (each check as above, or what differed); it
+    ticks this with the date and how it checked. If any check fails, don't merge PR #330.
+
 ## From the H1 commander (PR #282)
 
 Step 80 comes from PR #282 (docs/DECISIONS.md, 2026-11-24, D-084). Step numbers 77 to 79 belong to
@@ -1718,7 +1791,9 @@ open PRs (#253 and #254).
     `git:https://github.com` entry. If either has one, stop and ask an agent; don't remove a login
     another tool on H1 needs without deciding that first.
   - Copy the permission file from docs/COMMANDER.md "Permissions" to
-    `D:\Mako\command\.claude\settings.local.json`. Never set the task to `auto` or bypass mode.
+    `D:\Mako\command\.claude\settings.local.json`. Never set the task to bypass mode. (You
+    switched it to `auto` on 2026-12-06 after a 3:19 AM permission-prompt hang, D-109;
+    docs/COMMANDER.md "Permissions" says what that leaves open.)
   - Set Mako's usage status line on H1. Open `%USERPROFILE%\.claude\settings.json` (create it with
     `{}` if missing). If it already has a `statusLine`, stop and ask an agent. Otherwise add
     `"statusLine": { "type": "command", "command": "node \"D:/Mako/command/app/usage/usage-statusline.js\"" }`,
@@ -1731,11 +1806,17 @@ open PRs (#253 and #254).
     app open.
   - In the Claude desktop app, add a scheduled task named "Mako command tick": every 30 minutes,
     created or started at about :10 past the hour (or set to :10 and :40 if the app asks for a
-    time), so one tick an hour lands between :07 and :25, folder `D:\Mako\command`, model Sonnet 5.5, permission mode default, with the one-line prompt
+    time), so one tick an hour lands between :07 and :25, folder `D:\Mako\command`, model Sonnet 5.5, permission mode Auto (your choice, 2026-12-06, D-109; it was default), with the one-line prompt
     in docs/COMMANDER.md "Set-up".
   - To stop everything: pause the routines on claude.ai/code/routines; the next tick sees the runner
     routine is off and starts nothing. Turning the "Mako command tick" task off stops only the
     commander.
+  - *Verify the permission file is read (3 minutes; needed because the task runs in `auto`, where
+    no prompt ever shows, D-109):* in a Code session of the Claude desktop app (the app the task
+    runs in) opened in `D:\Mako\command`, run
+    `/permissions`: the file's allow and deny rules must be listed as written. Then ask that
+    session to run `gh --version`: it must be refused by the deny rule. If either fails, tell an
+    agent: the deny rules aren't applying.
   - *Verify (5 minutes, after the first tick between :07 and :25):* the tick ran with no permission
     prompt; `D:\Mako\command-state\log.md` has its line ("started …", "at cap …", "nothing READY"
     or "usage not readable …"); a tick outside the window logged "outside window". If the log
@@ -1743,10 +1824,13 @@ open PRs (#253 and #254).
     only "outside window", tell an agent.
   - *Verify the one guard left to the prompt (2 minutes):* in a Claude Code session in
     `D:\Mako\command`, run `/permissions` and try adding a rule that allows RemoteTrigger only for
-    running a routine. If Claude Code accepts such a rule, tell an agent, which will narrow the
+    getting and running a routine (each tick needs both). If Claude Code accepts such a rule, tell an agent, which will narrow the
     permission file to it. If not, nothing technical stops the commander from changing a routine;
     only its prompt does (docs/COMMANDER.md "What is verified and what isn't"). Going on with this
     step means you accept that.
+  - If the log ever says "runner routine not found" or "digest routine not found", the tick started
+    nothing: a routine's trigger ID changed or RemoteTrigger's get was refused (docs/COMMANDER.md
+    "Routines by trigger ID"). Tell an agent.
   - *Done when:* the commander has run on H1 for one full day, a runner fire it started shows in
     claude.ai/code, and the evening digest reached your phone; tell any agent "step 80
     done" and it ticks this with the date.
@@ -1767,6 +1851,7 @@ Step 97 comes from PR #335. Step numbers 92 and 94 to 96 belong to open PRs.
     you used Dictate (for example a microphone refusal).
   - *Done when:* you've told any agent what you saw (window, Dictate and Logs as above, or what
     differed); it ticks this with the date and how it checked.
+  - *Covered in CI by S74 (PR #423): `window-and-dictation` checks the main window's webPreferences (sandbox on, webview off, context isolation on, Node off) and that Dictate opens Chromium's fake microphone and records, with no unexpected `[main error]` line. Not covered: the real microphone and speakers (S74 (b)). It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 
 ## From your open-source verdicts (2026-11-25)
 
@@ -1839,6 +1924,138 @@ Step 96 comes from PR #310 (numbered 90 there; renumbered because PR #307's step
   - *Done when:* you've told any agent what you saw (clean install and Mako started, or the message
     you got); it ticks this with the date and how it checked.
 
+## From your decisions of 2026-12-06 (PR #439)
+
+Steps 104, 105, 107 and 108 come from your later decisions of 2026-12-06 (docs/DECISIONS.md, D-105,
+D-112, D-106 and D-110). Steps 104 and 107 are real use and step 108 is a sign-off, not PC checks. Step 105 is a PC check that D-095 allows: it checks a
+security guard (condition 1), and no CI test can cover it, because it needs H1's own Windows
+accounts and drive permissions.
+
+- [ ] **104. The Brain day.** **One working day**, once S18 (the brain tab), S19 (the control room)
+  and S20 (the aquarium) have all merged, and before the Composer day (step 103). Builder's reading
+  of your "Brain day" (D-105): a day of real work in the three new tabs.
+  - Work a normal day in Mako's new tabs. Whatever breaks or reads wrong, tell any agent; it
+    becomes a fix PR or an issue (D-095: things found in real use are fixed afterwards).
+  - *Done when:* you tell an agent "step 104 done". It ticks this with the date and your words.
+- [ ] **105. A separate Windows user on H1 for agents, and locked `D:\` folders.** **About 30
+  minutes**, at H1, any time (your decision of 2026-12-06, D-112). A standard user, never an
+  administrator, so an agent running as it can't read your files.
+  - Create the user: Settings > Accounts > Other users > Add account, as a local account with a
+    password (for example `mako-agent`); leave its type **Standard user**. Sign in to it once, then sign out.
+  - Lock each `D:\` folder that holds your own material. On extra drives Windows gives
+    Authenticated Users modify rights on new folders by default, which would include the agent
+    user. In PowerShell **as yourself**, for each such folder (here `D:\Example`):
+    `icacls "D:\Example"` first, to see who has access now. On a new drive your own name is often
+    not listed (you get in through Authenticated Users), so give yourself full access first:
+    `icacls "D:\Example" /grant "${env:USERNAME}:(OI)(CI)F"`. Then
+    `icacls "D:\Example" /inheritance:d` (it copies today's inherited entries as its own), then
+    `icacls "D:\Example" /remove:g "Authenticated Users" "Users"`. Run `icacls "D:\Example"` again:
+    neither name may be listed, and your own name, SYSTEM and Administrators must be. Then
+    `icacls "D:\Example" /t | findstr /i "Users"` must print nothing (no subfolder or file keeps
+    its own entry for them). If any check fails, stop and tell an agent before you close the window
+    (undo: `icacls "D:\Example" /reset /t`, which puts back the drive's defaults).
+  - A folder of yours you create on `D:\` later starts open to the agent user again; run the same
+    commands on it.
+  - *Verify (5 minutes):* in your own PowerShell, run `[Environment]::GetFolderPath('MyDocuments')`
+    and copy the path it prints (your Documents folder). Open PowerShell as the agent user
+    (`runas /user:mako-agent powershell`, with its password), then run `Get-ChildItem "<that path>"`
+    and `Get-ChildItem "D:\Example"` for one locked folder. Both must fail with "Access to the path
+    ... is denied". If either lists files, stop and tell an agent.
+  - Which programs then run as this user (Mako's agent panes, the commander tick) is a later step
+    an agent proposes (issue #442); this step only sets up the user and proves the
+    locks.
+  - *Done when:* you tell an agent both commands were denied. It ticks this with the date, on your
+    word: an agent can't see H1.
+- [ ] **107. Score the weekly claim sample (S91), every week.** **About 10 minutes a week**, from
+  the first week after S91's PR merges (builder's default for "a weekly sample of 20 claims is
+  scored", D-106; the hand-off didn't say who scores, so S91's PR can move it to Codex and strike
+  this step instead).
+  - Each week Mako draws 20 claims at random (receipts, summaries, briefs) and shows them in the
+    app. Mark each right or wrong; the score shows in the evening summary.
+  - *Done when:* this is a standing step and is never ticked. Each week's score is recorded by the
+    app itself (S91's test covers that), so no agent asks you to confirm it; a week with no score
+    shows as "not scored" in the evening summary.
+- [ ] **108. Say whether the brain's topics read right (S89).** **About 20 minutes**, when S89's PR
+  asks (the brain comes first, D-110; S90 waits for S89, and S89 is done only when you say the
+  topics read right).
+  - S89's PR lists the topics it sorted about 3 months of your notes into, with the counts read,
+    filed and unfiled (no note content in the PR). Open your vault in Obsidian and look through
+    the topics and a few notes under each.
+  - Answer on S89's PR: "topics read right", or which topics to rename, merge or split. A change
+    goes into the same PR, and it asks again.
+  - *Done when:* your comment on S89's PR (from your own login, unedited by anyone else) says the
+    topics read right. An agent ticks this with the date and a link to that comment.
+
+Step 110 comes from PR #459.
+
+- [ ] **110. Re-deploy the fence hook after PR #459 merges, and send the next Web Scout fence lines.**
+  **About 5 minutes**, the next time you open Mako after merging PR #459, plus one copy-paste after
+  the next Web Scout run whose searches are rejected. PR #459 changes the fence hook again, and Mako
+  refuses to launch the fenced roles (Web Scout, Source Scout, Operator and Page panes) until the
+  deployed copy matches the new one. This is a set-up step, not a PC check (D-095).
+  - Pull `main`, run `scripts/sync-roles.ps1`, and restart Mako fully (close every window).
+  - **New Agent > 🌐 Web Scout**, **Create & Launch**: the pane should start.
+  - The next time a Web Scout run says searches were rejected (issue #389), open the **Logs** tab and
+    copy every line that starts with `Web Scout fence` from that run into issue #389 (they hold only
+    a tool name and a tag, never a query, URL or path). If there are none, say "zero lines".
+  - *Done when:* the pane starts and you have posted the lines (or "zero lines") on issue #389; an
+    agent ticks this with the date and a link to your comment.
+
+## From the Composer v1 sign-off (PR #424)
+
+Steps 102 and 103 come from your sign-off of the Composer v1 scope on 2026-12-06 (docs/DECISIONS.md,
+D-104; docs/COMPOSER-V1.md; build rows S75 to S86 in docs/PLAN-1.1.md). Neither is a PC check (D-095):
+step 102 is a set-up step and step 103 is the acceptance S86 replaces prototype day with. No build
+row asks you for a PC check now: their checks are automated tests or the builder's own (S77's
+by-hand MCP Inspector run), and S79's PR decides under D-095 whether the real Windows Hello prompt,
+which CI can't run, needs one.
+
+- [ ] **102. Set the Composer's safe phrase.** **About 5 minutes**, any time after S79's PR (the safe
+  phrase) merges; until then, and until you set it, Mako refuses every Tier 3 lane.
+  - Pick the phrase yourself and keep it only in your password manager. Never type it into a chat,
+    the talk box, a pane, a PR, an issue or the vault, and never tell an agent what it is or hint at
+    it.
+  - In Mako, open Settings, find the safe-phrase box S79 adds, and type the phrase there. If you
+    forget it later, you set a new one there after Windows Hello.
+  - *Done when:* you tell any agent "step 102 done" (no phrase, just that). It ticks this with the
+    date, on your word: an agent can't see your PC or the phrase, and S79's tests cover the check
+    itself.
+- [ ] **103. Composer v1 acceptance: one working day with the Composer (S86).** **One full working
+  day of 8 to 10 hours, plus about 45 minutes of scoring**, once S75 to S85 and S91 to S94 have merged (later
+  than the 2 to 3 weeks after PR #424 this said before, because S91 to S94 follow lane A's other
+  rows and wait on the OSS scout; not verified, a planning guess) and after the Brain day (step 104).
+  It replaces prototype day (step 60). One day, not two: your decision of 2026-12-06 (D-105).
+  - Work one full day with the Composer on the brain tab, giving it your real tasks, unguided. The
+    day also covers the items of S49's VM trial (the hands-on T3 Code trial); note anything it
+    shows about them for S86's session.
+  - Then score its splits, briefs and model choices against the pass bars in docs/COMPOSER-V1.md
+    "V12", with S86's session. If that session asks for the replay's private test set, hand it over
+    there, never on GitHub.
+  - *Done when:* you give S86's session your scores. Its PR records them against the pass bars,
+    with a fix row or your word for each miss, and ticks this with the date.
+
+## From S76 (the Composer's event log and restart recovery, PR #455)
+
+Step 109 is a set-up step, not a PC check (D-095). S76's row asks for Claude Code's session records
+to be kept 90 days "through the per-pane settings if Claude Code honours `cleanupPeriodDays` there
+(otherwise a BLUE-CHECKLIST set-up step)". A per-pane setting can't keep them: Claude Code clears
+old transcripts for the whole PC whenever any `claude` starts, and Mako's other panes (and your own
+terminals) start without it, so they would still clear them at 30 days (builder's reading of
+Claude Code's settings docs, not verified on your PC). Without the records, Restart on the
+"this was running when Mako stopped" card can't resume a Composer lane older than 30 days: Claude
+Code no longer has its conversation, so you Drop it and start it again. Your decision of 2026-10-18 to keep 30 days ("Skip it", on raising it to 365; docs/DECISIONS.md)
+came before the Composer; S76's row, which you merged in PR #424, asks for 90.
+
+- [ ] **109. Keep Claude Code's session records for 90 days.** **About 2 minutes per PC**, on each
+  PC that runs Mako (H1 and the laptop), any time; nothing breaks until then, Restart just can't
+  resume a lane older than 30 days.
+  - Open `%USERPROFILE%\.claude\settings.json` in a text editor (create it with `{}` if it doesn't
+    exist) and add `"cleanupPeriodDays": 90` inside the outer braces, with a comma after the line
+    before it if needed. Save it.
+  - *Done when:* you tell any agent "step 109 done on H1 and the laptop". It ticks this with the
+    date, on your word: an agent can't read your user settings, and the recovery tests cover
+    Restart itself.
+
 ## Coming up this month (the runner will ask when it gets there)
 
 You can start on the first one now, which saves time later.
@@ -1868,11 +2085,10 @@ You can start on the first one now, which saves time later.
 
 ## Waiting on you (the runner won't ask)
 
-- **Session S28:** your agent-roles package (new role texts, from your agent-roles chat), as an issue
-  you open yourself as `ABlueAI`, titled `agent-roles package (S28)` (agents ignore one opened, or
-  edited, by anyone else), or hand it to an agent in its own session to open the PR. Not as a PR of your
-  own: you can't approve your own PR, so it couldn't merge. S28 stays `NEEDS BLUE (package)` until
-  it arrives.
+- **Session S28:** ~~your agent-roles package~~ *Nothing from you from 2026-12-06 (D-107): S28,
+  with S60 folded in, is built from your vault draft "Lessons learned (draft)", and a local session
+  (Mako main, or a Mako agent pane on your PC) starts it and supplies the draft. S28 is
+  `HOLD (Blue)` until then, so the runner skips it.*
 - [ ] **71. Your verdict on S63's UI-library record (PR #224).** **Yours until PR #301 (D-090)
   merges, then an agent decides.** *Marked 2026-11-26: D-090 (your words, 2026-11-25) is recorded
   in PR #301, which merged on 2026-11-26, so this is now an agent's. The agent that next needs these libraries (S49 or S51)
@@ -1907,6 +2123,14 @@ You can start on the first one now, which saves time later.
   records your words in `docs/decisions/OSS-symvibe.md`.
   - *Done when:* PR #287 is merged (the defaults stand) or your own verdict is in the record word for
     word; the agent ticks this with the date and which.
+- [ ] **106. Your verdict on further use of elephant-goldfish (S71, PR #444).** **About 5 minutes**,
+  any evening after merging PR #444. Read "Worth using again?" at the end of
+  `docs/research/S71-elephant-goldfish-trial.md` (the builder recommends yes, narrowly: once per new
+  spec, four personas plus stage 8, never installed) and say yes, no or "yes, but ..." in any agent
+  session or on a PR. An agent then writes your words and the date into the blank there and into
+  `docs/decisions/OSS-elephant-goldfish.md`. No further run happens before then.
+  - *Done when:* your verdict is in both files word for word; the agent ticks this with the date and
+    the PR that recorded it.
 
 ## Dated reminders
 

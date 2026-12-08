@@ -253,6 +253,33 @@ process.stdout.write('\n-- admitted delivery framing against a fake Claude Code 
   }
 }
 
+{
+  const scheduler = manualScheduler();
+  const writes = [];
+  const activity = [];
+  let pane = { write: (bytes) => writes.push(bytes) };
+  const boundary = createAdmissionPtyBoundary({
+    getPty: () => pane,
+    isDirectInputBlocked: () => true,
+    delay: scheduler.delay,
+    onAdmittedWrite: (paneId) => activity.push([paneId, writes.at(-1)]),
+  });
+  assert(!boundary.writeDirect('pty1', 'typed').ok && activity.length === 0,
+    'refused keystrokes do not count as activity');
+  const delivered = boundary.writeAdmitted('pty1', 'Fixture prompt');
+  assert(activity.length === 0, 'a partial admitted write does not yet count as activity');
+  await scheduler.advance(SUBMIT_DELAY_MS);
+  await delivered;
+  assert(activity.length === 1 && activity[0][0] === 'pty1' && activity[0][1] === SUBMISSION_TERMINATOR,
+    'completed admitted delivery records activity after the submission write');
+
+  const interrupted = require('node:assert/strict').rejects(boundary.writeAdmitted('pty1', 'Next fixture'));
+  pane = null;
+  await scheduler.advance(SUBMIT_DELAY_MS);
+  await interrupted;
+  assert(activity.length === 1, 'an interrupted delivery does not record more activity');
+}
+
 process.stdout.write('\n-- source tripwires --\n');
 {
   const moduleSrc = fs.readFileSync(path.join(__dirname, 'admission-pty-boundary.js'), 'utf8');
@@ -266,6 +293,10 @@ process.stdout.write('\n-- source tripwires --\n');
     'main has no second PTY write primitive outside the final boundary');
   assert(mainSrc.includes('writer: admissionPtyBoundary.writeAdmitted'),
     'the admission budget receives only the capability-bearing writer closure');
+  assert(mainSrc.includes('onAdmittedWrite: touchPaneSession'),
+    'main connects successful admitted delivery to the session clock');
+  assert(/const result = admissionPtyBoundary\.writeDirect\(id, data\);\s*if \(result\.ok\) touchPaneSession\(id\);/.test(mainSrc),
+    'main touches the session clock for successful direct input only');
   assert(mainSrc.includes('admissionPtyBoundary.writeDirect(id, data)'),
     'generic pty-write also terminates at the same boundary');
   assert((budgetSrc.match(/await writer\(paneId, promptText\)/g) || []).length === 1,

@@ -10,6 +10,7 @@ const {
   MAX_ANALYSIS_FOCUS_CHARS,
   normalizeAnalysisFocus,
   analysisFocusRejectionMessage,
+  analysisFocusCounterState,
 } = require('./analysis-focus');
 
 let passed = 0;
@@ -87,6 +88,45 @@ assert(normalizeAnalysisFocus(meta).value === meta, 'shell metacharacters preser
 // --- rejection messages are non-empty and never echo content -----------------------------------
 assert(typeof analysisFocusRejectionMessage('too-long') === 'string' && analysisFocusRejectionMessage('too-long').length > 0, 'too-long has a message');
 assert(analysisFocusRejectionMessage('unknown-reason') === 'Analysis focus is invalid.', 'unknown reason => generic message');
+
+// --- one limit everywhere: the enforced bound and the counter Blue sees -------------------------
+// The enforced limit is MAX_ANALYSIS_FOCUS_CHARS (main re-checks it in video-scout-args.js, and
+// feed-gemini.ps1 again). The dialog's starting counter states the same number, and the box carries
+// no second number of its own: a maxlength would cut a longer paste silently, and this field refuses
+// instead of truncating.
+{
+  const fs = require('fs');
+  const path = require('path');
+  const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  const tag = (html.match(/<textarea\b[^>]*\bid="analysisFocusInput"[^>]*>/) || [''])[0];
+  assert(tag !== '', 'the Analysis focus textarea is in index.html');
+  assert(tag !== '' && !/\bmaxlength\b/i.test(tag), 'the textarea has no maxlength, so the browser never cuts a paste');
+  const staticCounter = (html.match(/id="analysisFocusCounter"[^>]*>([^<]*)</) || [])[1];
+  assert(staticCounter === analysisFocusCounterState('').text, `the counter in index.html ("${staticCounter}") is what the code shows for an empty box`);
+  assert(analysisFocusCounterState('').text === '0 / 2,000', 'an empty box reads "0 / 2,000"');
+  const ps = fs.readFileSync(path.join(__dirname, '..', '..', 'scripts', 'lib', 'get-analysis-focus.ps1'), 'utf8');
+  const psMax = (ps.match(/-Name\s+VideoScoutAnalysisFocusMaxChars\s+-Value\s+(\d+)/) || [])[1];
+  assert(psMax === String(MAX_ANALYSIS_FOCUS_CHARS), `get-analysis-focus.ps1's limit (${psMax}) equals the enforced limit`);
+  const app = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  assert(/counter\.textContent = state\.text;\s*counter\.classList\.toggle\('over', state\.over\);/.test(app), 'the renderer shows the counter text and turns it red exactly when the value is over');
+}
+{
+  const s = analysisFocusCounterState('  abc' + LF + 'def  ');
+  assert(s.text === '7 / 2,000' && !s.over, 'the counter counts the normalized length');
+  const below = analysisFocusCounterState('a'.repeat(MAX_ANALYSIS_FOCUS_CHARS - 1));
+  assert(below.text === '1,999 / 2,000' && !below.over, 'one under the limit: plain count');
+  const full = analysisFocusCounterState('a'.repeat(MAX_ANALYSIS_FOCUS_CHARS));
+  assert(full.text === '2,000 / 2,000' && !full.over && normalizeAnalysisFocus('a'.repeat(MAX_ANALYSIS_FOCUS_CHARS)).ok, 'exactly at the limit: plain count, not over, and the value is valid');
+  const padded = analysisFocusCounterState(' '.repeat(10) + 'a'.repeat(MAX_ANALYSIS_FOCUS_CHARS) + LF + LF);
+  assert(padded.text === '2,000 / 2,000' && !padded.over, 'outer spaces and line breaks do not count toward the limit');
+  const over = analysisFocusCounterState('a'.repeat(MAX_ANALYSIS_FOCUS_CHARS + 1));
+  assert(over.over && over.text.startsWith('2,001 / 2,000 (1 over the limit'), 'one past the limit is marked over, with by how much');
+  const paste = 'b'.repeat(3000);
+  const pasted = analysisFocusCounterState(paste);
+  assert(pasted.over && pasted.text.startsWith('3,000 / 2,000 (1,000 over the limit'), 'a 3,000-character paste is counted whole, not cut');
+  assert(normalizeAnalysisFocus(paste).ok === false && normalizeAnalysisFocus(paste).reason === 'too-long', 'and that paste is refused at launch, never truncated');
+  assert(analysisFocusCounterState(undefined).text === '0 / 2,000', 'a missing value reads as empty');
+}
 
 process.stdout.write(`\nanalysis-focus.test.js: ${passed} passed, ${failed} failed\n`);
 process.exit(failed === 0 ? 0 : 1);

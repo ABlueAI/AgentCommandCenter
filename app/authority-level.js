@@ -35,9 +35,11 @@ const LOCAL_PERMISSION_MODES = Object.freeze(new Set(Object.values(PERMISSION_MO
 // S31 item 1. With CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1, Claude Code 2.1.316 reported that it
 // forced default mode and requested explicit allowed tools (checklist step 40). Each local level
 // passes an explicit set. Claude Code's handling of --allowedTools under the scrub is unverified.
-const READ_TOOLS = Object.freeze(['Read', 'Glob', 'Grep', 'TodoWrite']);
+// In CLI rules, the leading slash anchors paths to the primary working directory. Edit(path)
+// covers Write and NotebookEdit as well. Searches use Claude Code's normal permission checks.
+const READ_TOOLS = Object.freeze(['Read(/**)', 'TodoWrite']);
 const EDIT_TOOLS = Object.freeze(['Edit', 'Write', 'NotebookEdit']);
-const READ_AND_EDIT_TOOLS = Object.freeze(READ_TOOLS.concat(EDIT_TOOLS));
+const READ_AND_EDIT_TOOLS = Object.freeze([...READ_TOOLS, 'Edit(/**)']);
 // Bash commands use Claude Code's normal permission flow at every level. In particular, commit
 // and switch can run hooks regardless of which directory the repository uses for them.
 const ALLOWED_TOOLS = Object.freeze({

@@ -79,11 +79,7 @@ function assert(condition, label) {
     'a SLICED app request still carries the explicit Lite choice (never silently upgraded to Pro)');
 }
 
-// --- V4Q CORRECTION: an invalid videoModel REFUSES the launch; an invalid mediaResolution does not
-// An out-of-allowlist model used to be dropped so the script default would apply. That stopped
-// being safe when feed-gemini.ps1 gained omitted-model resolution: a dropped -Model on a sliced run
-// now resolves to gemini-2.5-pro, so "drop and continue" would spend real money on a model the user
-// never selected. mediaResolution keeps the drop behavior -- its fallback is genuinely inert.
+// Explicit invalid Video Scout model and resolution values refuse launch.
 {
   const { args, notes, error } = buildVideoScoutArgs({ videoModel: 'gemini-3-ultra-secret', mediaResolution: 'ULTRA' });
   assert(typeof error === 'string' && error.length > 0, 'an invalid videoModel sets a launch-refusing error');
@@ -96,10 +92,10 @@ function assert(condition, label) {
 {
   // mediaResolution is unchanged: dropped with a note, launch still proceeds.
   const { args, notes, error } = buildVideoScoutArgs({ videoModel: 'gemini-2.5-pro', mediaResolution: 'ULTRA' });
-  assert(error === null || error === undefined, 'an invalid mediaResolution alone does NOT refuse the launch');
+  assert(typeof error === 'string' && error.includes('resolution'), 'an invalid mediaResolution refuses the launch');
   assert(!args.includes('-MediaResolution'), 'rejects a mediaResolution outside VALID_MEDIA_RESOLUTIONS');
-  assert(args[args.indexOf('-Model') + 1] === 'gemini-2.5-pro', 'the valid model still serializes');
-  assert(notes.some(n => /mediaResolution=.*REJECTED/.test(n)), 'notes flag the rejected mediaResolution explicitly');
+  assert(args.length === 0, 'a refused request returns no arguments');
+  assert(notes.some(n => /mediaResolution.*REJECTED/.test(n)), 'notes flag the rejected mediaResolution explicitly');
 }
 {
   // The exact escalation the correction closes: an invalid model on a SLICED request must never be
@@ -286,6 +282,22 @@ function assert(condition, label) {
     'absent analysisMode falls back to video (script -VideoScout fallback) → SDK');
   assert(predictVideoRoute('https://vimeo.com/123', 'video').route === 'cli',
     'Vimeo predicts CLI (fileUri only ingests YouTube)');
+  // Blue, 2026-12-05 ("Add it in 1.1"): X video posts take the same download + CLI-attach route.
+  for (const url of ['https://x.com/someone/status/1234567890', 'https://twitter.com/someone/status/1234567890',
+    'https://mobile.twitter.com/someone/status/1234567890']) {
+    for (const mode of ['video', 'transcript', 'audio']) {
+      assert(predictVideoRoute(url, mode).route === 'cli', `${new URL(url).hostname} in ${mode} mode predicts CLI`);
+    }
+  }
+  {
+    const x = 'https://x.com/someone/status/1234567890';
+    const ranged = buildVideoScoutArgs({ videoUrl: x, analysisMode: 'video', startOffset: 0, endOffset: 30 });
+    assert(/only works for YouTube URLs/.test(ranged.error || ''), 'a time range on an X post is refused (slices stay YouTube-only)');
+    const sliced = buildVideoScoutArgs({ videoUrl: x, analysisMode: 'video', sliceRanges: [{ start: 0, end: 10 }, { start: 20, end: 30 }] });
+    assert(typeof sliced.error === 'string' && sliced.error.length > 0, 'time slices on an X post are refused');
+    const plain = buildVideoScoutArgs({ videoUrl: x, analysisMode: 'video' });
+    assert(plain.error === null && plain.notes.some((n) => /^route=CLI/.test(n)), 'a plain X video run is accepted with a route=CLI note');
+  }
   assert(predictVideoRoute('https://www.youtube.com/watch?v=abc', 'transcript').route === 'cli',
     'transcript mode predicts CLI even for YouTube');
   assert(predictVideoRoute('https://www.youtube.com/watch?v=abc', 'audio').route === 'cli',

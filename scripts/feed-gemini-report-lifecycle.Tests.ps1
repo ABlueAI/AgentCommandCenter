@@ -218,6 +218,8 @@ Describe 'V5b1 SDK route report lifecycle' {
         $r.Manifest.outcome | Should Be 'error'
         $r.Manifest.reportFile | Should Be $null
         $r.Failure | Should Match 'produced no analysis output'
+        $r.Manifest.usage.totalTokens | Should Be 17
+        $r.Output | Should Match '\[video-scout usage\]'
     }
 
     It 'SDK quality rejection surfaces a failure and keeps the recorded usage' {
