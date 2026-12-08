@@ -51,4 +51,28 @@ Describe 'new-agent worktree creation' {
         ($output | Out-String) | Should Match 'Agent worktree ready'
         Test-Path -LiteralPath "$repo-fixture" -PathType Container | Should Be $true
     }
+
+    It 'reuses its own worktree on a second run, and refuses a plain folder at the worktree path' {
+        $ErrorActionPreference = 'Continue'
+        Push-Location -LiteralPath $repo
+        try {
+            $null = & $powerShell -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Task fixture 2>&1
+            $firstExit = $LASTEXITCODE
+            $again = & $powerShell -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Task fixture 2>&1
+            $againExit = $LASTEXITCODE
+            # A folder that Git doesn't list as a worktree, where the next task's worktree would go.
+            $top = (git -C $repo rev-parse --show-toplevel | Out-String).Trim()
+            $plain = Join-Path (Split-Path $top -Parent) ((Split-Path $top -Leaf) + '-planted')
+            [void](New-Item -ItemType Directory -Path $plain -ErrorAction Stop)
+            $refused = & $powerShell -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Task planted 2>&1
+            $refusedExit = $LASTEXITCODE
+        } finally { Pop-Location }
+
+        $firstExit | Should Be 0
+        $againExit | Should Be 0
+        ($again | Out-String) | Should Match 'reusing'
+        $refusedExit | Should Not Be 0
+        ($refused | Out-String) | Should Match 'is not a worktree of this repository on branch agent/planted'
+        (git -C $repo branch --list agent/planted | Out-String).Trim() | Should Be ''
+    }
 }

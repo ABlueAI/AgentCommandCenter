@@ -6,6 +6,19 @@ set -euo pipefail
 
 task="${1:?Usage: ./remove-agent.sh <task-slug> [--force]}"
 force="${2:-}"
+if [ -n "$force" ] && [ "$force" != "--force" ]; then
+  echo "Unknown option: '$force'. Usage: ./remove-agent.sh <task-slug> [--force]" >&2
+  exit 1
+fi
+
+# The same task-name rule the app applies (app/task-name.js): lowercase letters, digits, dash and
+# underscore, not starting with a dash, at most 64 characters. Letters are spelled out so the check
+# doesn't depend on the locale's collation order.
+task_chars='abcdefghijklmnopqrstuvwxyz0123456789_'
+if [ "${#task}" -gt 64 ] || ! [[ "$task" =~ ^[${task_chars}][${task_chars}-]*$ ]]; then
+  echo "Task name may contain only lowercase letters, digits, dash and underscore, must not start with a dash, and must be at most 64 characters: '$task'" >&2
+  exit 1
+fi
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
 [ -n "$repo_root" ] || { echo "Not inside a git repository. cd into your project repo first." >&2; exit 1; }

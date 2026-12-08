@@ -4,7 +4,7 @@
 // validator (the enforcement boundary) REFUSES traversal / injection / malformed names before any
 // fs/git/spawn call, and still accepts every legitimate name unchanged (AUDIT-REPORT.md finding #4).
 
-const { validBranchName, validateTask, MAX_TASK_LEN } = require('./task-name');
+const { validBranchName, validateTask, MAX_TASK_LEN, TASK_RE } = require('./task-name');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -124,6 +124,28 @@ async function testRendererLaunch() {
   input.value = 'two_words';
   await vm.runInContext('createAgent()', context);
   assert(calls.length === 1 && calls[0].task === input.value, 'renderer passes the accepted task name unchanged');
+}
+
+// #281 L6: the worktree scripts can be run by hand, so each applies the same task-name rule itself.
+// Pin their copies of the rule to TASK_RE and MAX_TASK_LEN, so the two can't drift apart.
+{
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const scriptsDir = path.join(__dirname, '..', 'scripts');
+  for (const name of ['new-agent.ps1', 'remove-agent.ps1']) {
+    const text = fs.readFileSync(path.join(scriptsDir, name), 'utf8');
+    assert(text.includes(`$Task.Length -gt ${MAX_TASK_LEN} -or $Task -cnotmatch '${TASK_RE.source}'`),
+      `${name} checks the task with TASK_RE and MAX_TASK_LEN (case-sensitive) before Git runs`);
+  }
+  for (const name of ['new-agent.sh', 'remove-agent.sh']) {
+    const text = fs.readFileSync(path.join(scriptsDir, name), 'utf8');
+    const chars = /task_chars='([^']*)'/.exec(text);
+    const expected = 'abcdefghijklmnopqrstuvwxyz0123456789_';
+    assert(chars && chars[1] === expected && TASK_RE.source === '^[a-z0-9_][a-z0-9_-]*$'
+      && text.includes('"${#task}" -gt ' + MAX_TASK_LEN)
+      && text.includes('[[ "$task" =~ ^[${task_chars}][${task_chars}-]*$ ]]'),
+    `${name} checks the task with the same characters and length as TASK_RE and MAX_TASK_LEN`);
+  }
 }
 
 testRendererLaunch().catch((error) => {

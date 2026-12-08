@@ -22,6 +22,12 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+# The same task-name rule the app applies (app/task-name.js), so a name run by hand can't point the
+# removal at another folder (for example with "..", a slash or a leading dash).
+if ($Task.Length -gt 64 -or $Task -cnotmatch '^[a-z0-9_][a-z0-9_-]*$') {
+    throw "Task name may contain only lowercase letters, digits, dash and underscore, must not start with a dash, and must be at most 64 characters: '$Task'"
+}
+
 $repoRoot = (& $GitExe rev-parse --show-toplevel 2>$null)
 if ($LASTEXITCODE -ne 0 -or -not $repoRoot) { throw "Not inside a git repository. cd into your project repo first." }
 

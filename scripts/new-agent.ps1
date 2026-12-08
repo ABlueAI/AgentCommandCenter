@@ -16,6 +16,18 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+# The same task-name rule the app applies (app/task-name.js): lowercase letters, digits, dash and
+# underscore, not starting with a dash, at most 64 characters. The name becomes a folder name and the
+# branch agent/<task>, so anything else is refused before Git runs, also when the script is run by hand.
+if ($Task.Length -gt 64 -or $Task -cnotmatch '^[a-z0-9_][a-z0-9_-]*$') {
+    throw "Task name may contain only lowercase letters, digits, dash and underscore, must not start with a dash, and must be at most 64 characters: '$Task'"
+}
+# The base is passed to Git as a revision, so a value Git could read as an option, or one with
+# spaces or control characters, is refused.
+if ([string]::IsNullOrWhiteSpace($Base) -or $Base.StartsWith('-') -or $Base -match '[\s\x00-\x1f\x7f]') {
+    throw "Base must be a branch, tag or commit name, not starting with a dash and without spaces: '$Base'"
+}
+
 # Must be inside a git repo
 $repoRoot = (& $GitExe rev-parse --show-toplevel 2>$null)
 if ($LASTEXITCODE -ne 0 -or -not $repoRoot) { throw "Not inside a git repository. cd into your project repo first." }
@@ -24,8 +36,28 @@ $repoName     = Split-Path $repoRoot -Leaf
 $branch       = "agent/$Task"
 $worktreePath = Join-Path (Split-Path $repoRoot -Parent) "$repoName-$Task"
 
-# Idempotent: if the worktree folder is already there, reuse it (the app just reopens a terminal).
-if (Test-Path $worktreePath) {
+# Idempotent: if the worktree folder is already there, reuse it (the app just reopens a terminal),
+# but only when Git lists it as a worktree of this repository on the branch agent/<task>. A plain
+# folder, or a worktree on another branch, is refused rather than handed to an agent as its worktree.
+# Git is asked from the repository root, never from inside the folder, whose files may be an agent's.
+if (Test-Path -LiteralPath $worktreePath) {
+    if (-not (Test-Path -LiteralPath $worktreePath -PathType Container)) {
+        throw "Not reused: $worktreePath exists but is not a folder."
+    }
+    $listing = @(& $GitExe -C $repoRoot worktree list --porcelain)
+    if ($LASTEXITCODE -ne 0) { throw "Could not list this repository's worktrees, so $worktreePath was not reused." }
+    $normalize = { param($p) [System.IO.Path]::GetFullPath(([string]$p).Trim()).TrimEnd('\', '/') }
+    $wanted = & $normalize $worktreePath
+    $registered = $false
+    $current = $null
+    foreach ($line in $listing) {
+        if ($line -like 'worktree *') { $current = & $normalize $line.Substring(9) }
+        elseif ($line -ceq "branch refs/heads/$branch" -and $current -and $current -eq $wanted) { $registered = $true }
+        elseif ($line -eq '') { $current = $null }
+    }
+    if (-not $registered) {
+        throw "Not reused: $worktreePath is not a worktree of this repository on branch $branch. Move or remove that folder, then try again."
+    }
     Write-Host "Worktree already exists, reusing: $worktreePath"
     exit 0
 }

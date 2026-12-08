@@ -61,6 +61,22 @@ source "$@"
         ((Get-Content -LiteralPath $log -ErrorAction Stop) -join ', ') | Should Be "rev-parse --show-toplevel, worktree add -b agent/create-task ${repo}-create-task develop"
     }
 
+    It '<Script> refuses <Label> without running Git' -TestCases @(
+        @{ Script = 'new-agent.sh'; Label = 'a task name with a path'; Arguments = @('../escape') }
+        @{ Script = 'new-agent.sh'; Label = 'a task name starting with a dash'; Arguments = @('-flag') }
+        @{ Script = 'new-agent.sh'; Label = 'an uppercase task name'; Arguments = @('Upper') }
+        @{ Script = 'new-agent.sh'; Label = 'a base Git could read as an option'; Arguments = @('create-task', '--upload-pack=evil') }
+        @{ Script = 'remove-agent.sh'; Label = 'a task name with a path'; Arguments = @('..') }
+        @{ Script = 'remove-agent.sh'; Label = 'an unknown option'; Arguments = @('remove-task', '--forcce') }
+    ) {
+        param($Script, $Label, $Arguments)
+        $target = Join-Path $here $Script
+        $output = & $bash --noprofile --norc $launcher.Replace('\', '/') $log.Replace('\', '/') $repo 0 $target.Replace('\', '/') @Arguments
+        $LASTEXITCODE | Should Be 1
+        ($output -join "`n") | Should Match 'Task name may contain only|Base must be|Unknown option'
+        Test-Path -LiteralPath $log | Should Be $false
+    }
+
     It 'requests removal without force and preserves the branch' {
         [void](New-Item -ItemType Directory -Path "${repo}-remove-task" -ErrorAction Stop)
         $target = Join-Path $here 'remove-agent.sh'
