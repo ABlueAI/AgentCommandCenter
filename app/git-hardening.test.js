@@ -107,8 +107,9 @@ function loadReviewDiff(dependencies) {
   assert.notEqual(start, -1, 'review-diff is registered in main');
   const end = main.indexOf('\n});', start);
   let handler;
+  // Buffer is a global in Electron's main process; review-diff uses it to report the saved size (#477).
   vm.runInNewContext(main.slice(start, end + 4), {
-    fs, path, ipcMain: { handle: (name, fn) => { handler = fn; } }, ...dependencies,
+    fs, path, Buffer, ipcMain: { handle: (name, fn) => { handler = fn; } }, ...dependencies,
   });
   return handler;
 }

@@ -555,6 +555,10 @@ adopting it is the default; S75 uses its `McpServer`, `StdioServerTransport`, `C
   (the S57 licence guard) passes on the new lockfile.
 - **Release age:** resolved with `npm install --before=2026-11-21`, so every new package version
   was published at least 15 days before this PR (newest: `@hono/node-server` 2.1.11, 2026-11-20).
+  One deliberate exception since (issue #491, 2026-12-08): `cross-spawn` moved from 7.0.6 to 7.1.2,
+  published 2026-11-29, inside the 15-day margin, because 7.0.6 has three Windows-only advisories
+  (GHSA-ghv9-86vm-4v8m, critical; GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f, high) and 7.1.2 has
+  none. Its pin in `app/composer/dependency-pins.json` moved with it.
 - **Advisories:** `npm audit --omit=dev` reports no advisory for any new package. The 4 high
   advisories it shows (sharp's bundled libvips through `@huggingface/transformers` and
   `kokoro-js`, and `tar`) are already on `main`, unchanged by this PR.

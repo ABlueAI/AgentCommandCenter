@@ -6,9 +6,12 @@
 // The flaw class this guards against: a local server that trusts "localhost". Any web page open in
 // the PC's browser can send requests to 127.0.0.1 (fetch, a form post, an <img>, a WebSocket), and
 // DNS rebinding can make a page's own hostname resolve to 127.0.0.1, so a listener that trusts
-// loopback lets the open web reach it. Audited 2026-12-03: Mako has no such listener. Its only
-// listener is the pane-status Windows named pipe (pane-status/pane-status-pipe.js), which a browser
-// cannot open (no web API addresses a named pipe) and which is guarded by a per-run token.
+// loopback lets the open web reach it. Audited 2026-12-03: Mako has no such listener. Its
+// listeners are Windows named pipes, which a browser cannot open (no web API addresses a named
+// pipe): the pane-status pipe (pane-status/pane-status-pipe.js), guarded by a per-run token, and,
+// from S77, the Composer's dispatch pipe (composer/dispatch-pipe.js), guarded by a per-pane token,
+// with connection caps and per-second rate limits. For a named pipe, checks 1 and 2 below don't
+// apply (no host or port is bound, and no web request reaches it); 3 and 4 do.
 //
 // This test fails as soon as app code under app/ (tests and test harnesses excluded) gains a way to
 // open a listener or a debug port. Adding one is a sensitive-area change (AGENTS.md "Sensitive
@@ -57,6 +60,12 @@ const ALLOWED = {
   'main.js': { 'network module': 1 },
   // The hook reporter: a CLIENT that connects to the pipe; it never listens.
   'pane-status/pane-status-reporter.js': { 'network module': 1 },
+  // S77's dispatch pipe: one createServer and one listen, plus one mention of createServer in its
+  // dependency check. Its listen() target is checked below to be a pipe name; the per-pane token,
+  // the connection caps and the rate limits are tested in composer/dispatch-pipe.test.js.
+  'composer/dispatch-pipe.js': { 'server factory': 2, 'listen call': 1 },
+  // The Composer's MCP shim: a CLIENT that connects to the dispatch pipe; it never listens.
+  'composer/dispatch-shim.js': { 'network module': 1 },
 };
 
 // Test code is excluded: test files, test harnesses and fixtures, and the e2e driver (Playwright
@@ -135,6 +144,21 @@ for (const [rel, allowed] of Object.entries(ALLOWED)) {
   let refusedNonHex = false;
   try { pipeMod.buildPipeName('127.0.0.1:8080'); } catch (e) { refusedNonHex = /hex/.test(String(e && e.message)); }
   assert(refusedNonHex, 'buildPipeName refuses anything but a hex suffix, so it can never become host:port');
+}
+
+// The dispatch pipe's one listen() binds a pipe name too, and its names can't become host:port.
+{
+  const src = fs.readFileSync(path.join(__dirname, 'composer', 'dispatch-pipe.js'), 'utf8');
+  const listens = src.match(/\.listen\s*\(([^,)]*)/g) || [];
+  assert(listens.length === 1 && /^\.listen\s*\(\s*d\.pipeName\s*$/.test(listens[0]),
+    'the dispatch pipe listens on d.pipeName alone (no port, no host)');
+  assert(/if \(!isPipeName\(d\.pipeName\)\) throw/.test(src), 'the dispatch pipe refuses a pipeName that buildPipeName() did not make');
+  const dp = require('./composer/dispatch-pipe');
+  assert(dp.buildPipeName('0123456789abcdef', { platform: 'win32' }).startsWith('\\\\.\\pipe\\'),
+    'the dispatch pipeName is a local Windows named pipe on Windows');
+  assert(!dp.isPipeName('127.0.0.1:8080') && !dp.isPipeName('8080') && !dp.isPipeName('localhost'),
+    'isPipeName refuses a host, a port and host:port');
+  assert(dp.MAX_CONNECTS_PER_SECOND > 0 && dp.MAX_MESSAGES_PER_SECOND > 0, 'the dispatch pipe has rate limits (check 4)');
 }
 
 // The detector itself: each pattern catches a typical listener (a guard that cannot fail proves nothing).
