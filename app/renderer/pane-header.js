@@ -88,19 +88,22 @@
 
   /**
    * #510: show the switch's outcome on the pane's authority tag. result as permission-mode-switch.js
-   * onDone gives it ({ ok, reason }). A failure turns the tag to "High ⚠" with the reason in its
-   * tooltip, so it shows on the pane, not only in the Logs tab. Returns true when a tag was changed.
+   * onDone gives it ({ ok, reason }). A failure turns the tag to "High ⚠" (on a read-only role at
+   * High, which main switches too, "read-only ⚠") with the reason in its tooltip, so it shows on the
+   * pane, not only in the Logs tab. A success updates a High tag's tooltip and leaves a read-only
+   * tag as it is. Returns true when a tag was found.
    */
   function markModeSwitch(head, result) {
     if (!head || typeof head.querySelector !== 'function') return false;
-    const tag = head.querySelector('.auth-tag.auth-high');
+    const high = head.querySelector('.auth-tag.auth-high');
+    const tag = high || head.querySelector('.auth-tag.auth-readonly');
     if (!tag) return false;
     if (result && result.ok === true) {
-      tag.setAttribute('title', SWITCHED_TITLE);
+      if (high) tag.setAttribute('title', SWITCHED_TITLE);
       return true;
     }
     tag.classList.add('auth-unconfirmed');
-    tag.textContent = `${AUTHORITY_TEXT.high} ⚠`;
+    tag.textContent = `${high ? AUTHORITY_TEXT.high : 'read-only'} ⚠`;
     tag.setAttribute('title', `${NOT_SWITCHED_PREFIX}${clean(result && result.reason, 200) || 'unknown reason'}. Press Shift+Tab in the pane yourself.`);
     return true;
   }

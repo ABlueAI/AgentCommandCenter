@@ -86,8 +86,9 @@ function stubHead(tagClasses) {
   return {
     tag,
     querySelector(sel) {
-      if (sel !== '.auth-tag.auth-high') throw new Error(`unexpected selector ${sel}`);
-      return tag.classes.has('auth-tag') && tag.classes.has('auth-high') ? tag : null;
+      const want = { '.auth-tag.auth-high': 'auth-high', '.auth-tag.auth-readonly': 'auth-readonly' }[sel];
+      if (!want) throw new Error(`unexpected selector ${sel}`);
+      return tag.classes.has('auth-tag') && tag.classes.has(want) ? tag : null;
     },
   };
 }
@@ -120,6 +121,16 @@ function stubHead(tagClasses) {
   const head = stubHead(['pane-tag', 'auth-tag', 'auth-medium']);
   eq(H.markModeSwitch(head, { ok: false, reason: 'x' }), false, 'a pane with no High tag is left alone');
   eq(head.tag.textContent, 'High', 'nothing changed on it');
+}
+{
+  const head = stubHead(['pane-tag', 'auth-tag', 'auth-readonly']);
+  head.tag.textContent = 'read-only';
+  head.tag.attrs.title = 'A read-only role: its fence holds at any authority';
+  eq(H.markModeSwitch(head, { ok: true, presses: 3 }), true, 'a read-only role at High (main switches it too): its tag is found');
+  eq([head.tag.textContent, head.tag.attrs.title], ['read-only', 'A read-only role: its fence holds at any authority'], 'a success leaves the read-only tag as it is');
+  eq(H.markModeSwitch(head, { ok: false, reason: 'the pane closed' }), true, 'a failed switch on a read-only role marks its tag too');
+  eq(head.tag.textContent, 'read-only ⚠', 'it shows the warning on the pane');
+  assert(head.tag.classes.has('auth-unconfirmed') && head.tag.attrs.title.startsWith(H.NOT_SWITCHED_PREFIX), 'with the unconfirmed style and the reason in its tooltip');
 }
 eq(H.markModeSwitch(null, { ok: true }), false, 'no header: nothing to mark');
 eq(H.markModeSwitch({}, { ok: true }), false, 'a header without querySelector: nothing to mark');

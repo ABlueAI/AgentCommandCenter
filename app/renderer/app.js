@@ -501,6 +501,13 @@ function resizeLivePty(id, cols, rows) {
 // UTF-8 (3 bytes per unit; a surrogate pair is 4 bytes for 2 units), and a chunk never ends between
 // the two halves of a surrogate pair.
 const PTY_WRITE_CHUNK_UNITS = 16384;
+// #510: Blue's Pause all or Interrupt reaches a pane: stop its switch to auto mode first, so Mako
+// presses no key into a pane he just paused or interrupted.
+function stopModeSwitch(id) {
+  const t = terms.get(id);
+  if (t && t.modeSwitch) t.modeSwitch.noteUserInput();
+}
+
 function ptyWriteChunked(id, data) {
   if (typeof data !== 'string' || data.length <= PTY_WRITE_CHUNK_UNITS) { cc.ptyWrite(id, data); return; }
   for (let at = 0; at < data.length;) {
@@ -615,10 +622,13 @@ async function openInAppTerminal(opts = {}) {
   } catch { /* no WebGL here — xterm keeps its DOM renderer */ }
   fit.fit();
   if (!claudeVideoScout) term.onData((d) => ptyWriteChunked(id, d));
-  // #510: the switch to auto mode for a High pane (created once main accepts the start, below). A key
-  // Blue presses in the pane stops it: his keys win over Mako's.
+  // #510: the switch to auto mode for a High pane (created once main accepts the start, below). Blue's
+  // own input in the pane stops it, so his keys win over Mako's: a key (onKey), and the inputs the
+  // custom key handler and paste listeners below take before xterm sees them (Shift+Enter, Ctrl+V,
+  // right-click and native paste). Pause all and Interrupt stop it through stopModeSwitch (boot).
   let modeSwitch = null;
-  term.onKey(() => { if (modeSwitch) modeSwitch.noteUserInput(); });
+  const noteBlueInput = () => { if (modeSwitch) modeSwitch.noteUserInput(); };
+  term.onKey(noteBlueInput);
   term.onResize(({ cols, rows }) => resizeLivePty(id, cols, rows));
   // Clipboard, mirroring Windows Terminal / VS Code (not the purist xterm convention):
   //   Ctrl+V (or Ctrl+Shift+V)  -> paste
@@ -651,6 +661,7 @@ async function openInAppTerminal(opts = {}) {
     // keypress that would otherwise make xterm also send a submitting CR.
     const remap = window.ccTermKeys.resolveKey(e, paneCli);
     if (remap.handled) {
+      noteBlueInput();
       if (remap.send) {
         e.preventDefault();
         if (!term.options.disableStdin) ptyWriteChunked(id, remap.send);
@@ -658,7 +669,7 @@ async function openInAppTerminal(opts = {}) {
       return false;
     }
     // Ctrl+V / Ctrl+Shift+V: paste once and cancel the browser's own paste (term-keys.js, S31).
-    if (window.ccTermKeys.handlePasteKey(e, pasteFromClipboard)) return false;
+    if (window.ccTermKeys.handlePasteKey(e, () => { noteBlueInput(); pasteFromClipboard(); })) return false;
     if (e.type !== 'keydown' || !e.ctrlKey) return true;
     const isC = e.code === 'KeyC' || (e.key && e.key.toLowerCase() === 'c');
     if (isC) {
@@ -675,12 +686,13 @@ async function openInAppTerminal(opts = {}) {
     e.preventDefault();
     const s = term.getSelection();
     if (s) { clip.writeClip(s).catch(clipboardFailed); term.clearSelection(); }
-    else pasteFromClipboard();
+    else { noteBlueInput(); pasteFromClipboard(); }
   });
   // Intercept native paste (e.g. Shift+Insert or an Edit menu) before xterm's own listeners.
   termBody.addEventListener('paste', (e) => {
     e.preventDefault();
     e.stopImmediatePropagation();
+    noteBlueInput();
     try { clip.pasteText(e.clipboardData?.getData('text/plain')); }
     catch { clipboardFailed(); }
   }, true);
@@ -895,7 +907,7 @@ async function openInAppTerminal(opts = {}) {
       cc.claudeVideoScoutCancel(id);
     }
     else cancelPty();
-    if (modeSwitch) modeSwitch.noteExit();
+    if (modeSwitch) modeSwitch.noteExit('the pane closed');
     term.dispose(); pane.remove(); terms.delete(id);
     if (needsYouStrip) needsYouStrip.remove(id);
     if (pauseAll) pauseAll.forget(id);
@@ -1971,7 +1983,7 @@ async function boot() {
   // starts while paused. The shell's button turns on only once this exists (connectPauseAll).
   pauseAll = window.ccPauseAll
     ? window.ccPauseAll.createPauseAll({
-        write: (paneId, data) => cc.ptyWrite(paneId, data),
+        write: (paneId, data) => { stopModeSwitch(paneId); cc.ptyWrite(paneId, data); },
         livePanes: () => [...terms.keys()],
         log: appendLog,
         notify: (text, ms) => { if (shell) shell.showNotice(text, ms); },
@@ -2002,7 +2014,7 @@ async function boot() {
     const t = terms.get(id);
     if (t && !closed) {
       t.ptyState = 'exited';
-      if (t.modeSwitch) t.modeSwitch.noteExit();
+      if (t.modeSwitch) t.modeSwitch.noteExit('its process exited');
       t.term.options.disableStdin = true;
       t.usageParser?.flush();
       t.term.write('\r\n\x1b[90m[process exited — close this pane]\x1b[0m\r\n');
@@ -2156,7 +2168,7 @@ try {
       return { title: text('.term-head .name'), branch: text('.term-head .branch-tag'), authority: text('.term-head .auth-tag'), role: t.role && ROLES[t.role] ? ROLES[t.role].label : '' };
     },
     focusPane: focusPaneFromStrip,
-    write: (paneId, data) => cc.ptyWrite(paneId, data),
+    write: (paneId, data) => { stopModeSwitch(paneId); cc.ptyWrite(paneId, data); },
   });
 } catch {
   controlFocus = null;

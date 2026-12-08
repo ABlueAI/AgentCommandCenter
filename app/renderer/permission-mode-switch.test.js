@@ -46,19 +46,45 @@ assert(!S.promptReady([...BANNER, '❯ Try something']), 'a ❯ line with no rul
 const trust = [...BANNER, ' Do you trust the files in this folder?', '', ' ❯ 1. Yes, proceed', '   2. No, exit', RULE, '❯ ', RULE];
 assert(!S.promptReady(trust), 'never ready while the trust-this-folder dialog shows');
 assert(!S.promptReady([...BANNER, RULE, '❯ 1. Yes', RULE]), 'never ready while a numbered choice shows');
+// The real 2.1.339 trust dialog, from a never-trusted folder (2026-12-08; the path is replaced).
+const realTrust = [
+  '⚠ Permission mode forced to default — CLAUDE_CODE_SUBPROCESS_ENV_SCRUB is set (allowed_non_write_use',
+  RULE.slice(0, 100),
+  ' Accessing workspace:',
+  ' C:\\work\\new-folder',
+  ' Quick safety check: Is this a project you created or one you trust? (Like your own code, a',
+  ' Claude Code\'ll be able to read, edit, and execute files here.',
+  ' Security guide',
+  ' ❯ No, exit',
+  '   Yes, I trust this folder',
+  ' Enter to confirm · Esc to cancel',
+];
+assert(!S.promptReady(realTrust), 'never ready on the real 2.1.339 trust dialog (default choice "No, exit")');
+assert(!S.promptReady([...realTrust.slice(0, 7), RULE, ' ❯ No, exit', '   Yes, I trust this folder']), 'nor with a rule right above its choice line, from its own wording alone');
+assert(!S.promptReady([...BANNER, RULE, '❯ Allow', RULE, ' Enter to confirm · Esc to cancel']), 'nor on any selection list with the confirm and cancel footer');
 const quoted = screen(STATUS.default, ['● I turned auto mode on for you', '  ⏵⏵ auto mode on (shift+tab to cycle)']);
 eq(S.modeOnScreen(quoted), 'default', 'text above the input box (the conversation) is never read as the mode');
 eq(S.modeOnScreen(screen(STATUS.plan, ['⚠ Permission mode forced to default — CLAUDE_CODE_SUBPROCESS_ENV_SCRUB is set'])), 'plan',
   'the forced-to-default warning above the box is not the mode either');
 eq(S.modeOnScreen([]), null, 'an empty screen: no mode');
+const spoof = [...BANNER, ' Bash command', '   echo "' + RULE + '"', RULE, '❯ x', RULE, '  ⏵⏵ accept edits on (shift+tab to cycle)',
+  ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'];
+assert(!S.promptReady(spoof), 'a permission dialog whose agent-printed text spoofs a rule, a prompt and a mode line is not the ready prompt');
+eq(S.modeOnScreen([...BANNER, RULE, '❯ ', RULE, '  usage', '', '', '', '  ⏵⏵ auto mode on']), null,
+  'mode text further down than the status lines under the input box is not read');
+eq(S.modeOnScreen([...BANNER, RULE, '❯ ', '  ⏵⏵ auto mode on']), null, 'an input box with no closing rule: no mode read');
+eq(S.modeOnScreen([...BANNER, RULE, '❯ first line', '  second line of what Blue typed', RULE, '  ⏸ plan mode on']), 'plan',
+  'a multi-line input box: the mode is read under its closing rule');
 
 // A simulated Claude Code: Shift+Tab steps through `cycle`; the screen shows the prompt from `readyAt`.
 function simulate(opts = {}) {
   const o = Object.assign({ cycle: ['default', 'acceptEdits', 'plan', 'auto'], start: 0, readyAt: 1000, answers: true, firstStatus: 'initial', dialogUntil: 0 }, opts);
-  const sim = { t: 0, at: o.start, cycled: false, writes: [], results: [], timers: [], cleared: [] };
+  const sim = { t: 0, at: o.start, cycled: false, writes: [], results: [], timers: [], cleared: [], dropped: 0 };
   sim.lines = () => {
     if (sim.t < o.readyAt) return [...BANNER];
     if (sim.t < o.dialogUntil) return trust;
+    if (o.dialogAfterPress && sim.writes.length >= o.dialogAfterPress) return spoof;
+    if (o.dropStatusReads && sim.writes.length === 1 && sim.dropped < o.dropStatusReads) { sim.dropped += 1; return screen(''); }
     const mode = o.cycle[sim.at];
     return screen(!sim.cycled && o.firstStatus === 'initial' && mode === 'default' ? STATUS.initial : STATUS[mode]);
   };
@@ -116,8 +142,33 @@ for (const [target, presses] of [['acceptEdits', 1], ['plan', 2]]) {
   sim.sw.start();
   sim.run(7900);
   eq(sim.writes.length, 0, 'nothing is pressed into a start-up dialog');
+  sim.sw.noteUserInput(); // Blue answers the dialog with a key in the pane (term.onKey)
+  eq(sim.results.length, 0, 'the key that answers the dialog does not stop the switch');
   sim.run(30000);
-  eq(sim.results.map((r) => r.ok), [true], 'once the dialog is answered, it switches');
+  eq(sim.results.map((r) => [r.ok, r.mode, r.presses]), [[true, 'auto', 3]], 'once the dialog is answered, it switches');
+}
+{
+  const sim = simulate();
+  sim.sw.start();
+  sim.run(500);
+  sim.sw.noteUserInput();
+  sim.run(30000);
+  eq(sim.results.map((r) => r.ok), [true], 'a key before the prompt is up (nothing pressed yet) does not stop it');
+}
+{
+  const sim = simulate({ dropStatusReads: 3 });
+  sim.sw.start();
+  sim.run(30000);
+  eq(sim.results.map((r) => [r.ok, r.mode, r.presses]), [[true, 'auto', 3]], 'a redraw that drops the mode line for a moment causes no extra press');
+  eq(sim.dropped, 3, 'the mode line really was missing for those reads');
+}
+{
+  const sim = simulate({ dialogAfterPress: 1 });
+  sim.sw.start();
+  sim.run(60000);
+  eq(sim.writes.length, 1, 'a dialog that opens mid-switch gets no Shift+Tab, even with a spoofed mode line in it');
+  eq(sim.results.map((r) => [r.ok, r.presses]), [[false, 1]], 'and the switch ends with a visible failure');
+  assert(/didn't answer Shift\+Tab within 5 s \(a dialog may be open/.test(sim.results[0].reason), 'whose reason says a dialog may be open');
 }
 
 process.stdout.write('\nit never fails silently\n');
@@ -132,7 +183,7 @@ process.stdout.write('\nit never fails silently\n');
   const sim = simulate({ answers: false });
   sim.sw.start();
   sim.run(60000);
-  eq(sim.results.map((r) => [r.ok, r.presses, r.mode, r.reason]), [[false, 1, 'default', "the pane didn't answer Shift+Tab within 5 s"]],
+  eq(sim.results.map((r) => [r.ok, r.presses, r.mode, r.reason]), [[false, 1, 'default', "the pane didn't answer Shift+Tab within 5 s (a dialog may be open, or Mako refused the key: any refusal is in the Logs tab above)"]],
     'a pane that ignores the key: one press, then a visible failure');
 }
 {
@@ -165,10 +216,16 @@ process.stdout.write('\nit never fails silently\n');
   const sim = simulate();
   sim.sw.start();
   sim.run(500);
-  sim.sw.noteExit();
-  sim.sw.noteExit();
+  sim.sw.noteExit('its process exited');
+  sim.sw.noteExit('the pane closed');
   sim.sw.noteUserInput();
-  eq(sim.results.map((r) => [r.ok, r.reason]), [[false, 'the pane closed']], 'a closed pane: one result, said once');
+  eq(sim.results.map((r) => [r.ok, r.reason]), [[false, 'its process exited']], 'an exited process: one result with the reason given, said once');
+}
+{
+  const sim = simulate();
+  sim.sw.start();
+  sim.sw.noteExit();
+  eq(sim.results.map((r) => r.reason), ['the pane closed'], 'no reason given: "the pane closed"');
 }
 {
   const sim = simulate({ writeThrows: true });
@@ -180,8 +237,14 @@ process.stdout.write('\nit never fails silently\n');
   const sim = simulate({ readThrows: true, readyAt: 0 });
   sim.sw.start();
   sim.run(S.LIMITS.readyMs + 1000);
-  eq(sim.results.map((r) => r.ok), [false], 'an unreadable screen ends in a reported failure, not a crash or a press');
+  eq(sim.results.map((r) => [r.ok, r.reason]), [[false, "the pane's screen could not be read (Error)"]], 'an unreadable screen ends at once in a failure naming it, not a crash, a wait or a press');
   eq(sim.writes.length, 0, 'and nothing is pressed blind');
+}
+{
+  const sim = simulate({ deps: { readLines: () => 'not lines' } });
+  sim.sw.start();
+  sim.run(1000);
+  eq(sim.results.map((r) => r.reason), ["the pane's screen could not be read (not a list of lines)"], 'a screen that is not a list of lines is a named failure too');
 }
 for (const target of ['default', 'bypassPermissions', undefined, 'toString']) {
   const sim = simulate({ deps: { target } });

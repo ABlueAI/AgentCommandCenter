@@ -20,7 +20,8 @@
   //
   // It never fails silently. Every outcome is reported once through `onDone`: switched, already in
   // the mode, or not switched with a reason (the prompt never appeared, the pane didn't answer a
-  // press, the mode never came round, Blue typed in the pane first, or the pane closed).
+  // press, the mode never came round, the screen couldn't be read, Blue typed in the pane first, or
+  // the pane closed or its process exited).
   // IIFE: classic <script> files share one global scope.
 
   const SHIFT_TAB = '\x1b[Z';
@@ -48,8 +49,10 @@
 
   const RULE = /^\s*─{20,}\s*$/;
   const PROMPT = /^\s*❯(\s|$)/;
-  // A start-up dialog (trust this folder, a numbered choice) also uses ❯; never press into one.
-  const DIALOG = /^\s*❯\s*\d+\.|\btrust (the files in )?this folder\b/i;
+  // A dialog (trust this folder, a numbered choice, a selection list) also uses ❯; never press into
+  // one. 2.1.339's trust dialog is "❯ No, exit / Yes, I trust this folder / Enter to confirm · Esc to
+  // cancel" (seen 2026-12-08 in a never-trusted folder).
+  const DIALOG = /^\s*❯\s*\d+\.|\btrust (the files in )?this folder\b|\bEnter to confirm\b|\bEsc to cancel\b/i;
 
   // Where the prompt line is: the last ❯ line drawn just under a horizontal rule (the input box), or -1.
   function promptLine(lines) {
@@ -59,13 +62,23 @@
     return -1;
   }
 
-  // The mode the status line shows, read only from the lines under the prompt, so text in the
-  // conversation can't be taken for it. null when no mode line is shown (Claude Code shows none in
-  // default mode until the mode is cycled).
+  // How many lines under the input box's closing rule the status lines take (2.1.339: a usage line,
+  // then the mode line).
+  const STATUS_LINES = 3;
+
+  // The mode the status line shows, read only from the few lines just under the input box's closing
+  // rule, so text in the conversation, or text an agent prints inside a dialog, can't be taken for
+  // it. null when no mode line is shown (Claude Code shows none in default mode until the mode is
+  // cycled) or the input box isn't closed by a rule.
   function modeOnScreen(lines) {
     const at = promptLine(lines);
     if (at < 0) return null;
-    for (let i = lines.length - 1; i > at; i -= 1) {
+    let close = -1;
+    for (let i = at + 1; i < lines.length; i += 1) {
+      if (RULE.test(lines[i])) { close = i; break; }
+    }
+    if (close < 0) return null;
+    for (let i = close + 1; i <= close + STATUS_LINES && i < lines.length; i += 1) {
       for (const [mode, re] of MODE_TEXT) if (re.test(lines[i])) return mode;
     }
     return null;
@@ -99,9 +112,17 @@
     let presses = 0;
     let lastMode = null;
 
+    // The screen, or null after ending the switch when it can't be read: never guessed from an empty one.
     function read() {
-      try { const l = d.readLines(); return Array.isArray(l) ? l.map((x) => String(x)) : []; }
-      catch { return []; }
+      let l;
+      try { l = d.readLines(); }
+      catch (error) {
+        const name = String((error && error.name) || 'Error').replace(/[^\w ]/g, '').slice(0, 40);
+        finish(false, lastMode, `the pane's screen could not be read (${name})`);
+        return null;
+      }
+      if (!Array.isArray(l)) { finish(false, lastMode, "the pane's screen could not be read (not a list of lines)"); return null; }
+      return l.map((x) => String(x));
     }
 
     function finish(ok, mode, reason) {
@@ -121,6 +142,7 @@
     function tick() {
       if (phase === 'done' || phase === 'idle') return;
       const lines = read();
+      if (lines === null) return;
       const t = now();
       if (phase === 'waiting') {
         if (promptReady(lines)) { phase = 'settling'; since = t; return; }
@@ -136,8 +158,11 @@
         press();
         return;
       }
-      // pressing: wait for the status line to change, then stop at the target or press again.
-      const mode = modeOnScreen(lines) || (promptReady(lines) ? 'default' : null);
+      // pressing: wait for the status line to change, then stop at the target or press again. Only
+      // while the input box is up with no dialog on screen: a dialog that opens mid-switch (a tool
+      // permission, a numbered choice) gets no key, and the switch fails on the answer wait below. A
+      // screen with no mode line counts as no change, so a redraw that drops it causes no extra press.
+      const mode = promptReady(lines) ? modeOnScreen(lines) : null;
       if (mode !== null && mode !== lastMode) {
         lastMode = mode;
         if (mode === target) { finish(true, mode, null); return; }
@@ -146,7 +171,7 @@
         press();
         return;
       }
-      if (t - since >= limits.answerMs) finish(false, lastMode, `the pane didn't answer Shift+Tab within ${Math.round(limits.answerMs / 1000)} s`);
+      if (t - since >= limits.answerMs) finish(false, lastMode, `the pane didn't answer Shift+Tab within ${Math.round(limits.answerMs / 1000)} s (a dialog may be open, or Mako refused the key: any refusal is in the Logs tab above)`);
     }
 
     return {
@@ -157,14 +182,17 @@
         startedAt = now();
         timer = setTick(tick, limits.tickMs);
       },
-      // Blue typed in the pane: his keys win, so stop and say so.
+      // Blue typed, pasted, paused or interrupted in the pane: his input wins, so stop and say so.
+      // Not while still waiting for the prompt: nothing has been pressed yet, and a start-up dialog
+      // (trust this folder) can only be answered with a key, after which the switch goes on.
       noteUserInput() {
-        if (phase === 'waiting' || phase === 'settling' || phase === 'pressing') {
+        if (phase === 'settling' || phase === 'pressing') {
           finish(false, lastMode, 'you typed in the pane first, so Mako stopped');
         }
       },
-      noteExit() {
-        if (phase !== 'done' && phase !== 'idle') finish(false, lastMode, 'the pane closed');
+      // The pane closed, or its process exited: `reason` says which (fixed text from app.js).
+      noteExit(reason) {
+        if (phase !== 'done' && phase !== 'idle') finish(false, lastMode, typeof reason === 'string' && reason ? reason : 'the pane closed');
       },
       tick,
       state() { return { phase, presses, mode: lastMode }; },

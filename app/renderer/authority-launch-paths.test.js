@@ -85,9 +85,16 @@ assert(/buf\.getLine\(buf\.baseY \+ i\)/.test(switchFn) && /i < term\.rows/.test
 assert(/appendLog\(`\[terminal \$\{id\}\] \$\{switcher\.describeResult\(r\)\}`\)/.test(switchFn) && /markModeSwitch\(head, r\)/.test(switchFn),
   'every outcome goes to the Logs tab and the pane\'s High tag');
 assert(/if \(!switcher\) \{[\s\S]*?appendLog\([\s\S]*?markModeSwitch\(head, r\)[\s\S]*?return;/.test(switchFn), 'a missing module is reported, never skipped silently');
-assert(/term\.onKey\(\(\) => \{ if \(modeSwitch\) modeSwitch\.noteUserInput\(\); \}\);/.test(app), 'a key Blue presses in the pane stops the switch');
-assert(/else cancelPty\(\);\r?\n\s*if \(modeSwitch\) modeSwitch\.noteExit\(\);/.test(app), 'closing the pane stops it');
-assert(/t\.ptyState = 'exited';\r?\n\s*if \(t\.modeSwitch\) t\.modeSwitch\.noteExit\(\);/.test(app), 'the process exiting stops it');
+assert(/const noteBlueInput = \(\) => \{ if \(modeSwitch\) modeSwitch\.noteUserInput\(\); \};\r?\n\s*term\.onKey\(noteBlueInput\);/.test(app), 'a key Blue presses in the pane stops the switch');
+assert(/if \(remap\.handled\) \{\r?\n\s*noteBlueInput\(\);/.test(app), 'so does a key the custom handler takes (Shift+Enter)');
+assert(/handlePasteKey\(e, \(\) => \{ noteBlueInput\(\); pasteFromClipboard\(\); \}\)/.test(app), 'so does Ctrl+V');
+assert(/else \{ noteBlueInput\(\); pasteFromClipboard\(\); \}/.test(app), 'so does a right-click paste');
+assert(/e\.stopImmediatePropagation\(\);\r?\n\s*noteBlueInput\(\);\r?\n\s*try \{ clip\.pasteText/.test(app), 'so does a native paste');
+assert(/function stopModeSwitch\(id\) \{\r?\n\s*const t = terms\.get\(id\);\r?\n\s*if \(t && t\.modeSwitch\) t\.modeSwitch\.noteUserInput\(\);/.test(app), 'stopModeSwitch stops a pane\'s switch by id');
+assert((app.match(/write: \(paneId, data\) => \{ stopModeSwitch\(paneId\); cc\.ptyWrite\(paneId, data\); \}/g) || []).length === 2
+  && /createPauseAll\(\{\r?\n\s*write: \(paneId, data\) => \{ stopModeSwitch\(paneId\);/.test(app), 'Pause all and Interrupt stop it before they write');
+assert(/else cancelPty\(\);\r?\n\s*if \(modeSwitch\) modeSwitch\.noteExit\('the pane closed'\);/.test(app), 'closing the pane stops it, saying so');
+assert(/t\.ptyState = 'exited';\r?\n\s*if \(t\.modeSwitch\) t\.modeSwitch\.noteExit\('its process exited'\);/.test(app), 'the process exiting stops it, saying so');
 const html510 = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
 assert(html510.indexOf('<script src="permission-mode-switch.js"></script>') > 0
   && html510.indexOf('<script src="permission-mode-switch.js"></script>') < html510.indexOf('<script src="app.js"></script>'),

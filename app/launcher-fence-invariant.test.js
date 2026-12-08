@@ -422,8 +422,16 @@ const REGIONS = [
     // Previous pin retained: 18711 / bc1869068294ab6d1b71e8ba4249ed73e22852b4a1d82d0fbdb64dadd2c15afe
     // Review run 1 of #497: a builder bug's refusal keeps the error's name and message as one bounded
     // Logs detail. Branch pin before it: 19535 / 013404279c6738e78a30f751a97825f617d7b6e555cd3000cfe52f87aa664c2a
-    utf16Length: 19832,
-    sha: 'ac56703f92a0ae6adb15a3b79109cf6f623946efb02388936f8a85728ea53cd8',
+    // Re-pinned for issue #510 (High panes switch to auto after start), 19832 -> 20286 code units. The
+    // one change in this region is at its end: the success return becomes `{ ok: true, id, switchMode }`,
+    // where `switchMode = modeToSwitchTo(launch)` (app/authority-level.js: 'auto' only for an unfenced
+    // Claude pane at High, else null), plus its comment and one bounded log line naming that mode. Only
+    // the reply to the renderer changes: the sender gate, classification, fenced-role cwd gate, admission
+    // claim, command, ptyEnv block, spawn sink, failure cleanup and exit path are unchanged, and the env
+    // scrub stays on (asserted below). authority-launch-paths.test.js pins the new wiring.
+    // Previous pin retained: 19832 / ac56703f92a0ae6adb15a3b79109cf6f623946efb02388936f8a85728ea53cd8
+    utf16Length: 20286,
+    sha: 'bee037f1052cbf3dbd6bf6565c2703e2ceeae79179a489f516021f8d13bc55dc',
   },
 ];
 
