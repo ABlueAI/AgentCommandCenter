@@ -2045,7 +2045,9 @@ const ptyStartAuthority = createPtyStartAuthority({
     platform: process.platform,
   }),
   // Bounded visible refusal on the same main-error channel the launcher/nav refusals use — reason
-  // CONSTANT only, never a path, prompt, environment value, or other renderer payload.
+  // CONSTANT only, never a path, prompt, environment value, or other renderer payload. It also
+  // carries #524's role-tools line: main's role name and only plain tool names from the deployed
+  // file (read-only-roles.js), never other file text.
   logRefusal: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
 });
 // Both launchers check the sender and authorize the directory before resolving or spawning an
