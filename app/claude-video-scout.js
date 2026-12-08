@@ -84,11 +84,19 @@ function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree })
     let error;
     let inputError;
     let stopped;
+    let exited = false;
     let terminating = Promise.resolve();
     const stop = (reason) => {
       if (stopped) return;
       stopped = reason;
       if (!child.pid) return;
+      // Exit-state check before kill (#270). 'exit' can fire well before 'close' (a descendant may
+      // still hold the pipes), and once the child has exited Windows may hand its PID to an unrelated
+      // process: `taskkill /T /F` on it would kill that process's whole tree. taskkill /T also finds
+      // descendants only through a live parent, so after exit it could never reach this run's tree
+      // anyway. Off Windows the group kill stays: a process group ID isn't reused while any member
+      // is alive, and a group with no members left answers ESRCH, which is already handled.
+      if (windows && exited) return;
       terminating = new Promise((done) => {
         if (windows) {
           killTree(child.pid, () => {
@@ -115,6 +123,7 @@ function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree })
     };
     child.stdout.on('data', collect(stdout));
     child.stderr.on('data', collect(stderr));
+    child.on('exit', () => { exited = true; });
     child.on('error', (err) => { error = err; });
     child.stdin.on('error', (err) => { inputError = err; });
     child.on('close', (code) => {

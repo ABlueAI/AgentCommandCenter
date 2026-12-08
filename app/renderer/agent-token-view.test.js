@@ -127,6 +127,11 @@ async function saveHandlerTest() {
   assert(!status.textContent.includes(input.value) && !logs.join('').includes(input.value),
     'the failure message and Logs do not expose the submitted token');
   assert(input.value === 'synthetic token input' && focused, 'a rejected save keeps and focuses the token input for retry');
+  logs.length = 0;
+  request = Promise.resolve({ ok: false, error: 'could not encrypt the token (ERR_ENCRYPTION_FAILED)' });
+  await button.onclick();
+  assert(logs.length === 1 && logs[0].includes('ERR_ENCRYPTION_FAILED') && flagged && !button.disabled &&
+    status.textContent.includes('ERR_ENCRYPTION_FAILED'), 'a main-process refusal appears once in Logs and shows its cause in the banner');
   request = Promise.resolve({ ok: true });
   await button.onclick();
   assert(!button.disabled && !flagged && !input.value && saved, 'the next save can succeed');

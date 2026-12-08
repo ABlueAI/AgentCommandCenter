@@ -104,7 +104,8 @@ The merge audit workflow opens a `security-alert` issue if anything reaches main
   appear as `chatgpt-codex-connector[bot]` (seen on PR #42).
   Checked in S26 (docs/CODEX-BUILDER-LANE.md, 2026-10-23): Codex's PR #49 was opened as
   `ABlueAgent`, and a Codex review can't count as an approval. Still not verified: which token
-  Codex pushes with, and whether it can comment as `ABlueAgent`; S26's trial checks them.
+  Codex pushes with, and whether it can comment as `ABlueAgent`. The trial is over; where each
+  stands is in docs/CODEX-BUILDER-LANE.md's "What is known" table (issue #305).
 - **AI that drives your own screen or browser.** ChatGPT computer use, browser agents and extensions
   (including Claude in Chrome, which S15 evaluates) act as you in every account you are signed in to,
   so GitHub would see Blue clicking Merge. Use them only in a separate browser profile that is not
