@@ -2447,8 +2447,9 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     // #330: inside the outputs root is not enough. The folder must be a sandbox this Mako session
     // prepared for this role (ensure-output-dir or page-reader-prepare).
     const sandbox = launcherAuthorizer.authorize(declaredCwd, { sandboxRole: launch.role });
-    // #528: a sandbox this role has already launched in is refused with its own reason, so the Logs
-    // line says what happened. Any other role gets the ordinary `not-authorized`.
+    // #528: a sandbox this role's launch has already spent (it passed the folder check, whether or not
+    // its pane then started) is refused with its own reason, so the Logs line says what happened. Any
+    // other role gets the ordinary `not-authorized`.
     if (!sandbox.ok) {
       const spent = sandbox.reason === 'not-authorized' && preparedSandboxes.wasSpent(resolvedCwd, launch.role);
       return refuse(spent ? 'sandbox-already-used' : sandbox.reason);

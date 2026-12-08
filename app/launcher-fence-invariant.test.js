@@ -302,8 +302,8 @@ const REGIONS = [
     // Previous pin retained: 3643 / 6f7ad0e06bd87f5a1d130c3c92f8d405618eb99708536ae016b871d2792a726e
     start: "const refuse = (reason) => refuseLaunch('Pane launch', reason);",
     end: '// S09: a resume request',
-    utf16Length: 3988,
-    sha: '5dbacff2627b295a3e95c16ac684393f934e9e4920c82bdec428b8ca1ff1b430',
+    utf16Length: 4065,
+    sha: 'bc28e7afffac1fe065495117b06ddd234e265d53fc53d0defe2e0bc8cacbedc0',
   },
   {
     name: 'ptyEnv block',
@@ -430,8 +430,8 @@ const REGIONS = [
     // Logs detail. Branch pin before it: 19535 / 013404279c6738e78a30f751a97825f617d7b6e555cd3000cfe52f87aa664c2a
     // Re-pinned for issue #528: only the fenced-gate change pinned above.
     // Previous pin retained: 19832 / ac56703f92a0ae6adb15a3b79109cf6f623946efb02388936f8a85728ea53cd8
-    utf16Length: 20177,
-    sha: 'bbf2d6df7c269362ed18c675cd0cffa3918cb3a6a86893e761d54c04099db3f6',
+    utf16Length: 20254,
+    sha: '6188fd34a45ff635b53ffed0854fd51c4aec456366ca39cbd8f0da76621d0e86',
   },
 ];
 

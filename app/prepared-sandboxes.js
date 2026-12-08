@@ -41,7 +41,8 @@ function createPreparedSandboxes({ realpath, samePath } = {}) {
     return false;
   }
 
-  // #528: true only if a launch of this same role already used this folder, so the refusal can say so.
+  // #528: true only if a launch of this same role already spent this folder (it passed the folder
+  // check, whether or not its pane then started), so the refusal can say so.
   // Another role asking for it learns nothing: it gets the ordinary `not-authorized`.
   function wasSpent(realDir, role) {
     return spent.some((s) => s.role === role && samePath(s.real, realDir));
