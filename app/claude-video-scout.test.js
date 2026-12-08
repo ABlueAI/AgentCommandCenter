@@ -826,6 +826,39 @@ test('the real process runner times out, caps output and reports a missing execu
   assert.equal(missing.error?.code, 'ENOENT');
 });
 
+test('a Windows stop after the helper exited ends the run even while a descendant holds the pipes (#494)', async () => {
+  // The helper starts a grandchild that inherits stdout and stderr, then exits. 'close' can't fire
+  // until the grandchild lets go of the pipes (4 s), so a cancel must not wait for that.
+  const helpers = require('./helper-programs');
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const realSpawn = helpers.spawn;
+  let child;
+  helpers.spawn = (...args) => (child = realSpawn(...args));
+  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+  try {
+    const controller = new AbortController();
+    const kills = [];
+    const lines = [];
+    const running = runProcess(process.execPath, ['-e',
+      "require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 4000)'], { stdio: 'inherit' }).unref();"], {
+      env: process.env, cwd: os.tmpdir(), signal: controller.signal, timeoutMs: 20000,
+      killTree: (pid, done) => { kills.push(pid); done(); }, log: (line) => lines.push(line),
+    });
+    await new Promise((resolve) => (child.exitCode !== null ? resolve() : child.once('exit', resolve)));
+    const stoppedAt = Date.now();
+    controller.abort();
+    const result = await running;
+    assert.equal(result.stopped, 'cancelled');
+    assert.ok(Date.now() - stoppedAt < 2500, 'the cancel did not wait for the descendant to release the pipes');
+    assert.deepEqual(kills, [], 'no tree kill on a PID that may have been reused');
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /^A helper stop \(cancelled\) came after the helper had exited, so its process tree was not killed/);
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+    helpers.spawn = realSpawn;
+  }
+});
+
 test('IPC refuses credentials, ports, bad pane IDs and over-long focus before any work', async () => {
   const analyzed = [];
   const good = { sender: { send: () => {} } };

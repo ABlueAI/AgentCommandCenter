@@ -27,12 +27,13 @@ const vm = require('node:vm');
 function fixture(platform = 'win32', pid = 1234) {
   const child = Object.assign(new EventEmitter(), {
     pid,
-    stdout: new EventEmitter(),
-    stderr: new EventEmitter(),
+    stdout: Object.assign(new EventEmitter(), { destroy() { destroyed.push('stdout'); } }),
+    stderr: Object.assign(new EventEmitter(), { destroy() { destroyed.push('stderr'); } }),
     stdin: Object.assign(new EventEmitter(), { end() {} }),
     kill(signal) { kills.push(signal); },
   });
   const kills = [];
+  const destroyed = [];
   const launches = [];
   const stubHelpers = {
     spawn(...args) { launches.push(args); return child; },
@@ -53,7 +54,7 @@ function fixture(platform = 'win32', pid = 1234) {
     require: (name) => name === './helper-programs' ? stubHelpers : localRequire(name),
   }, { filename });
   return {
-    child, kills, launches,
+    child, kills, launches, destroyed,
     runProcess: module.exports.runProcess,
     failProcessKill(error) { processKillError = error; },
   };
@@ -94,16 +95,21 @@ for (const reason of ['cancel', 'timeout']) {
   test('Windows never kills the tree of a child that has already exited (' + reason + ', #270)', async (context) => {
     // Before the fixture, so the module under test is handed the mocked setTimeout.
     if (reason === 'timeout') context.mock.timers.enable({ apis: ['setTimeout'] });
-    const { runProcess, child, kills } = fixture();
+    const { runProcess, child, kills, destroyed } = fixture();
     const controller = new AbortController();
+    const lines = [];
     const running = runProcess('fixture.exe', [], {
-      signal: controller.signal, timeoutMs: 10,
+      signal: controller.signal, timeoutMs: 10, log: (line) => lines.push(line),
       killTree: () => assert.fail('An exited child\'s PID may belong to another process'),
     });
     // 'exit' arrives before 'close' while a descendant still holds the pipes.
     child.emit('exit', 0, null);
     if (reason === 'timeout') context.mock.timers.tick(10);
     else controller.abort();
+    // Our ends of the pipes are dropped so 'close' can fire while a descendant holds them (#494).
+    assert.deepEqual(destroyed, ['stdout', 'stderr']);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /came after the helper had exited, so its process tree was not killed/);
     child.emit('close', 0);
     const result = await running;
     assert.equal(result.stopped, reason === 'timeout' ? 'timed out' : 'cancelled');
@@ -112,7 +118,7 @@ for (const reason of ['cancel', 'timeout']) {
 }
 
 test('the process-group kill still runs off Windows after the leader exits (#270)', async () => {
-  const { runProcess, child, kills } = fixture('linux');
+  const { runProcess, child, kills, destroyed } = fixture('linux');
   const controller = new AbortController();
   const running = runProcess('fixture', [], { signal: controller.signal, timeoutMs: 10000 });
   child.emit('exit', 0, null);
@@ -120,6 +126,7 @@ test('the process-group kill still runs off Windows after the leader exits (#270
   child.emit('close', 0);
   assert.equal((await running).stopped, 'cancelled');
   assert.deepEqual(kills, [[-child.pid, 'SIGKILL']]);
+  assert.deepEqual(destroyed, [], 'off Windows the group kill reaches descendants, so the pipes are left to close');
 });
 
 test('cancelling a child without a PID never attempts termination', async () => {
