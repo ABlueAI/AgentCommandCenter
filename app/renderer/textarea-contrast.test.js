@@ -131,6 +131,70 @@ if (box && placeholder && focus && input && invalid) {
   }
 }
 
+// --- input and select (issue #408) --------------------------------------------------------------
+// The same measures for every text box and drop-down: edge 3:1 on the dialog, text and placeholder
+// 4.5:1 on the field.
+const select = rule('select');
+const inputHint = rule('input::placeholder');
+assert(select && inputHint, 'styles.css styles select and the input placeholder');
+if (select && input && inputHint) {
+  assert(inputHint.opacity === '1', 'the input placeholder colour is not dimmed further by opacity');
+  for (const [name, tokens] of Object.entries(themes)) {
+    const dialog = resolveColour(tokens['--panel'], tokens);
+    const inputSurface = resolveColour(input.background, tokens);
+    const selectSurface = resolveColour(select.background, tokens);
+    const inputEdge = contrast(resolveColour(shorthandColour(input.border), tokens), dialog);
+    const selectEdge = contrast(resolveColour(shorthandColour(select.border), tokens), dialog);
+    assert(inputEdge >= 3, `${name}: input edge vs dialog ${inputEdge.toFixed(2)}:1 (needs 3:1)`);
+    assert(selectEdge >= 3, `${name}: select edge vs dialog ${selectEdge.toFixed(2)}:1 (needs 3:1)`);
+    const inputText = contrast(resolveColour(input.color, tokens), inputSurface);
+    const selectText = contrast(resolveColour(select.color, tokens), selectSurface);
+    assert(inputText >= 4.5 && selectText >= 4.5, `${name}: field text ${inputText.toFixed(2)}:1 / ${selectText.toFixed(2)}:1 (needs 4.5:1)`);
+    const hint = contrast(resolveColour(inputHint.color, tokens), inputSurface);
+    assert(hint >= 4.5, `${name}: input placeholder on the field ${hint.toFixed(2)}:1 (needs 4.5:1)`);
+  }
+}
+// #408's low: no later, more specific rule may give a field the faint --border edge again. A field
+// rule names the element (input, select, textarea) or a class that a field carries in index.html
+// (the Library bar's .lib-search and .lib-filter, for example), and every border property counts,
+// --border as a var() fallback included. Two fields keep their own look on purpose:
+// .lib-followup-q sits on its own #06090d surface (see the header), and .mk-palette-input has no
+// box edge (border: 0), only the palette's divider line from the UI overhaul's --mk-line.
+{
+  const OWN_LOOK = new Set(['lib-followup-q', 'mk-palette-input']);
+  const fieldClasses = new Set();
+  for (const tag of html.matchAll(/<(?:input|select|textarea)\b[^>]*\bclass="([^"]+)"/g)) {
+    for (const c of tag[1].split(/\s+/)) if (c && !OWN_LOOK.has(c)) fieldClasses.add(c);
+  }
+  assert(fieldClasses.has('lib-search') && fieldClasses.has('lib-filter'), `field classes are read from index.html (${[...fieldClasses].join(', ')})`);
+  const isField = (s) => /(^|[\s>+~])(input|select|textarea)\b/.test(s)
+    || [...s.matchAll(/\.([\w-]+)/g)].some((c) => fieldClasses.has(c[1]));
+  const faint = [];
+  let fieldRules = 0;
+  for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const fields = m[1].split(',').map((s) => s.trim()).filter(isField);
+    if (!fields.length) continue;
+    fieldRules++;
+    for (const [prop, value] of Object.entries(declarations(m[2]))) {
+      if (/^border(-(top|right|bottom|left))?(-color)?$/.test(prop) && /--border\b/.test(value)) faint.push(`${fields.join(', ')} { ${prop}: ${value} }`);
+    }
+  }
+  assert(fieldRules >= 12, `the field rules are found (${fieldRules})`);
+  assert(faint.length === 0, `no field rule uses the faint --border edge${faint.length ? ': ' + faint.join('; ') : ''}`);
+  // The Library bar's fields sit on --bg, not the dialog: their edge is measured there too.
+  for (const cls of ['lib-search', 'lib-filter']) {
+    const r = rule(`.${cls}`);
+    assert(r && r.border, `.${cls} sets its own edge`);
+    if (!r || !r.border) continue;
+    for (const [name, tokens] of Object.entries(themes)) {
+      const edgeColour = resolveColour(shorthandColour(r.border), tokens);
+      const onBg = contrast(edgeColour, resolveColour(tokens['--bg'], tokens));
+      const onPanel = contrast(edgeColour, resolveColour(tokens['--panel'], tokens));
+      assert(onBg >= 3 && onPanel >= 3, `${name}: .${cls} edge ${onBg.toFixed(2)}:1 on --bg, ${onPanel.toFixed(2)}:1 on --panel (needs 3:1)`);
+    }
+  }
+}
+
 // The dialog the box sits in really uses --panel, the surface measured above.
 assert((rule('.modal') || {}).background === 'var(--panel)', 'the dialog surface is --panel');
 // No inline style or class on the field overrides the shared rule.
