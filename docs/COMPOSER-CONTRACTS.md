@@ -119,14 +119,57 @@ file), `at` and `kind`:
 
 | Kind | Fields |
 |---|---|
-| `intent` | `action` (`start`, `send`, `resume`, `interrupt`), `task_id`, `lane_id`, optional `pane_id`, `provider`, `model`, `effort`, `tier`, optional `brief` |
-| `state` | optional `task_id`, `pane_id`, optional `from`, `to`, optional `reason` |
+| `intent` | `action` (`start`, `send`, `resume`, `interrupt`), `task_id`, `lane_id`, optional `pane_id`, `provider`, `model`, `effort`, `tier`, optional `brief`, and (S76) optional `session_id`, `role` and `repo` |
+| `state` | optional `task_id`, `pane_id`, optional `from`, `to`, optional `reason`, and (S76) optional `session_id` |
 | `receipt` | `pane_id`, `receipt_state`, the `receipt` exactly when `ok`, a `reason` exactly when `unreadable` |
 | `refusal` | `tool`, optional `pane_id`, `code`, `message` |
 | `message` | `from` (`blue` or `composer`), `text` (8,000): the drawn conversation (V2) |
 | `pause`, `resume` | `by` (`button` or `phrase`) |
+| `drop` (S76) | `task_id`, `lane_id`, `by: "blue"`: Blue dropped the task from the recovery card |
 
-Torn, corrupt or unreadable logs are S76's failure paths (docs/PLAN-1.1.md "S51 details").
+S76 added the optional fields and the `drop` kind, all within version 1 (no existing record
+changes meaning). `session_id` is a lower-case UUID: a Claude start mints it before the launch and
+puts it in the intent, so a kill between the intent and the launch can still be resumed; Codex
+reports its own, which goes on the pane's first `state` record. `role` lets recovery refuse to
+resume a fenced role, and `repo` says where a resume runs (Claude Code keeps sessions per folder).
+
+### How S76 writes and reads it
+
+- **File:** `<userData>/composer/event-log.jsonl`, opened only by the Mako that holds the profile
+  lease (session memory's), so two Makos on one profile never interleave records
+  (`app/composer/startup.js`).
+- **Append** (`app/composer/event-log.js`): the record is checked against the contract, `v`, `seq`
+  and `at` are filled in, and the whole line is written in one write and fsynced before the caller
+  goes on. A record that doesn't fit is refused and nothing is written. The file is never rewritten
+  or truncated.
+- **Read back** at start-up, with every problem named in the app's error log and on the recovery
+  card, never dropped silently or read as an empty log; the other records still come back:
+  `torn_last_record` (a last line cut off by a kill; the next append starts on a new line, so the
+  fragment stays as evidence), `corrupt_record` (a line that isn't JSON, doesn't fit the contract,
+  or whose `seq` doesn't rise, with its line number) and `unreadable` (a log that won't open, or
+  over 64 MiB, with the reason). An unreadable log refuses every append, so nothing starts whose
+  intent can't be recorded. A failed append (`write_failed`: open, write, short write or fsync)
+  is refused and uses up its `seq`, so a record the caller was told failed never takes the place of
+  a later one it was told succeeded. Start-up lines are queued until the window exists and shown on
+  `main-error`.
+
+### Restart recovery (V5, V10)
+
+`app/composer/recovery.js` folds the records into one task per task and lane and gives the
+"this was running when Mako stopped" card's data: each task that was still running, with its true
+state (`not_started`, `pane_gone`, `waiting_on_you` or `resumed`, from the live panes), its last
+state, and whether Restart is ready. Restart resumes the task's session (or starts it fresh if it
+never had one). Tier 1 restarts on Blue's click; Tier 2 asks for "start" again; Tier 3 asks for the
+safe phrase again, and is refused with `phrase_check_unavailable` until S79's check exists; nothing
+restarts while Pause all is on; a fenced role is never restarted. Resume all restarts Tier 1 tasks
+by itself and lists the rest as waiting. Restart resumes a session only if a pane ever ran it; a
+Claude start killed before its launch starts fresh with the session id its intent minted. Drop
+writes a `drop` record. A state record names its lane (`lane_id`), and binds only to that lane, so
+a pane id reused by a later Mako run, or two launches that answer out of order, never move a pane
+or session to another lane. The adapters run the tier, fenced-role and pause checks again in
+`resume`, with Pause all and the phrase check's existence read from the app's own hooks; the
+approval itself ("start" or the phrase) is the caller's word, which S77 and S79 check. The card
+shows whenever a task was running or the log has a problem.
 
 ## The six-call adapter
 
@@ -134,8 +177,19 @@ Claude and Codex plug into the same six async calls (re-scout item 1): `start`, 
 `receipt`, `resume`, `interrupt`. `assertAdapter()` refuses, by name, an adapter that is missing one
 or has another function, its own or inherited from its class (a `kill`, for example), so a
 half-built adapter fails at start-up. `start`
-takes `AdapterStartSpec`: `task_id`, `lane_id`, `repo`, `provider`, `model`, `effort`, `tier`. S76
-builds the Claude half and Codex `start` and `resume`; S83 the Codex review lane.
+takes `AdapterStartSpec`: `task_id`, `lane_id`, `repo`, `provider`, `model`, `effort`, `tier`, and
+(S76) optional `role`. S76 builds the Claude half and Codex `start` and `resume`
+(`app/composer/adapters.js`); S83 the Codex review lane.
+
+Every call with a side effect writes its intent first and does nothing if that write fails. The
+adapter takes the launcher, the PTY write path, pane status and the Stop hook's last message as
+dependencies: `start` hands the launcher the minted session id for `--session-id` (S08) and `resume`
+the logged one for `--resume` (S09; `codex resume` for Codex); `send` types one bracketed paste and
+Enter (S77 adds the checked send path on top); `interrupt` sends Esc only; `receipt` reads the
+Stop hook's message with `parseReceiptMessage()` and records the result. The adapter checks no tier,
+model or lane on `start`: those are S77's dispatch checks and the launcher's own guards, which run
+inside the launcher it is given. S77 wires the adapters to the app's launcher when it builds the
+dispatch server, their only caller.
 
 ## The stand-in server
 
@@ -152,7 +206,7 @@ from the SDK; a tool that doesn't exist is a tool error too.
 - `app/composer/fixtures/valid.json`: a valid input and output for each tool, a refusal, and an
   event of every kind.
 - `app/composer/fixtures/malformed.json`: cases that start from a valid fixture, change one thing,
-  and name where the refusal must point (53 today).
+  and name where the refusal must point (61 today).
 - `app/composer/contracts.test.js`: every valid fixture passes, every malformed one is refused at
   its path, the JSON Schema export is strict, no tool takes an identity argument, the closed lists,
   receipts, refusals and the adapter check.

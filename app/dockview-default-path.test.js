@@ -375,12 +375,14 @@ process.stdout.write('\nindex.html ships the EMBEDDED dock and loads no Dockview
   // S20 adds the aquarium engine and the aquarium view: 36 -> 38. Both publish a window global
   // (`ccAquariumEngine`, `ccAquarium`) and build nothing until app.js creates the aquarium.
   // The shared task-name validator (`../task-name.js`) loads before app.js: 38 -> 39.
-  // The Video Scout link check (`video-url-check.js`) loads before app.js: 39 -> 40.
-  // S18 adds the brain stage, the shark shape and the shark renderer: 40 -> 43. `brain-stage.js`
+  // S19 adds the needs-you strip, Pause all, the cheat sheet, the stall watch, the pane header and
+  // the right panel: 39 -> 45.
+  // The Video Scout link check (`video-url-check.js`, #419): 45 -> 46.
+  // S18 adds the brain stage, the shark shape and the shark renderer: 46 -> 49. `brain-stage.js`
   // and `shark-shape.js` publish `window.ccBrainStage` and `window.ccSharkShape` and build only
   // when app.js asks; `shark-renderer.js` is an ES module (it imports the vendored Three.js) that
   // publishes `window.ccSharkRenderer` and draws only once app.js creates it on the brain tab.
-  assert(scriptTags === 43, `index.html loads exactly 43 <script src> tags — the original 21 plus the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view, the shared task-name validator, the Video Scout link check, and S18's brain stage, shark shape and shark renderer module (found ${scriptTags})`);
+  assert(scriptTags === 49, `index.html loads exactly 49 <script src> tags — the original 21 plus the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view, the shared task-name validator, S19's needs-you strip, Pause all, cheat sheet, stall watch, pane header and right panel, the Video Scout link check, and S18's brain stage, shark shape and shark renderer module (found ${scriptTags})`);
   assert(/<script src="video-scout-usage-line\.js"><\/script>/.test(indexSrc),
     'the #358 Video Scout usage-line gate is loaded');
   const taskValidator = '<script src="../task-name.js"></script>';

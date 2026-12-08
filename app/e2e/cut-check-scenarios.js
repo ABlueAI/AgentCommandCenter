@@ -499,11 +499,13 @@ const SCENARIOS = [
       };
 
       // Step 40: what each local level passes to the pane (AGENTS.md "Authority levels";
-      // docs/AUTHORITY-LEVELS.md), and step 39: the session record each pane leaves.
+      // docs/AUTHORITY-LEVELS.md, whose table #457 changed to path-scoped rules), and step 39:
+      // the session record each pane leaves. Written out here, not read from authority-level.js,
+      // so a change there has to change this check too.
       const LOCAL = {
-        minimum: { mode: 'plan', allowed: 'Read,Glob,Grep,TodoWrite', disallowed: 'Edit,Write,NotebookEdit' },
-        medium: { mode: 'acceptEdits', allowed: 'Read,Glob,Grep,TodoWrite,Edit,Write,NotebookEdit', disallowed: undefined },
-        high: { mode: 'auto', allowed: 'Read,Glob,Grep,TodoWrite,Edit,Write,NotebookEdit', disallowed: undefined },
+        minimum: { mode: 'plan', allowed: 'Read(/**),TodoWrite', disallowed: 'Edit,Write,NotebookEdit' },
+        medium: { mode: 'acceptEdits', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: undefined },
+        high: { mode: 'auto', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: undefined },
       };
       for (const [level, want] of Object.entries(LOCAL)) {
         await setLevel(level);
