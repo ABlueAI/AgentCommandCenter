@@ -14,8 +14,10 @@
 // message can name another caller.
 //
 // THE PIPE NAME IS NOT A SECRET; the token is the authority. On Windows the name is
-// \\.\pipe\mako-dispatch-<hex>. Elsewhere (the Linux CI and tests) it is a Unix socket path ending
-// in mako-dispatch-<hex>.sock: also no port and nothing on the network.
+// \\.\pipe\mako-dispatch-<hex>. Elsewhere (the tests) it is a Unix socket path ending in
+// mako-dispatch-<hex>.sock. Neither is a TCP port. Not verified: whether Node creates the Windows pipe
+// with PIPE_REJECT_REMOTE_CLIENTS, so whether an authenticated SMB client could reach it by name;
+// the token still holds either way (the pane-status pipe shares the question; S80 checks it).
 //
 // `net` is injected; this module starts no process and kills none.
 
@@ -26,6 +28,9 @@ const HANDSHAKE_MS = 5000;
 const MAX_HANDSHAKE_BYTES = 256;
 const MAX_MESSAGE_BYTES = 1024 * 1024; // one JSON-RPC message; the largest tool input is a few KiB
 const MAX_CONNECTIONS = 8;
+// Connections still in their handshake have their own, smaller cap, so silent local connections
+// can't fill every slot and lock a Composer with a valid token out.
+const MAX_UNAUTHENTICATED = 4;
 
 const WIN_PIPE_RE = /^\\\\\.\\pipe\\mako-dispatch-[0-9a-f]{16,64}$/;
 const SOCK_RE = /[\\/]mako-dispatch-[0-9a-f]{16,64}\.sock$/;
@@ -110,12 +115,16 @@ function createDispatchPipe(deps) {
   if (!isPipeName(d.pipeName)) throw new Error('dispatch-pipe: pipeName must come from buildPipeName()');
   if (!d.tokens || typeof d.tokens.resolve !== 'function') throw new Error('dispatch-pipe: the token registry is required');
   if (typeof d.serve !== 'function') throw new Error('dispatch-pipe: serve is required');
-  const log = typeof d.log === 'function' ? d.log : () => {};
+  if (typeof d.log !== 'function') throw new Error('dispatch-pipe: log is required (refused connections must be visible)');
+  const log = d.log;
+  const onFatal = typeof d.onFatal === 'function' ? d.onFatal : () => {};
   const handshakeMs = Number.isInteger(d.handshakeMs) ? d.handshakeMs : HANDSHAKE_MS;
 
   let server = null;
   let live = 0;
-  const liveCallers = new Set();
+  let unauthenticated = 0;
+  const sockets = new Set(); // every open connection, so stop() can end them
+  const liveCallers = new Map(); // caller_id -> its socket
   const counters = { refused: 0, served: 0 };
 
   function refuse(socket, why) {
@@ -126,9 +135,19 @@ function createDispatchPipe(deps) {
 
   function handleConnection(socket) {
     if (live >= MAX_CONNECTIONS) { refuse(socket, 'too many connections'); return; }
+    if (unauthenticated >= MAX_UNAUTHENTICATED) { refuse(socket, 'too many connections waiting for a handshake'); return; }
     live += 1;
+    unauthenticated += 1;
+    sockets.add(socket);
     let released = false;
-    const release = () => { if (!released) { released = true; live -= 1; } };
+    let authed = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      live -= 1;
+      if (!authed) unauthenticated -= 1;
+      sockets.delete(socket);
+    };
     socket.once('close', release);
     let buf = Buffer.alloc(0);
     let done = false;
@@ -144,6 +163,7 @@ function createDispatchPipe(deps) {
       done = true;
       clearTimeout(timer);
       socket.removeListener('data', onData);
+      if (!released) { unauthenticated -= 1; authed = true; }
       if (nl > MAX_HANDSHAKE_BYTES) { refuse(socket, 'handshake too long'); return; }
       let token;
       try {
@@ -153,8 +173,8 @@ function createDispatchPipe(deps) {
       const identity = d.tokens.resolve(token);
       if (!identity) { refuse(socket, 'unknown token'); return; }
       if (liveCallers.has(identity.caller_id)) { refuse(socket, `caller ${identity.caller_id} already has a live connection`); return; }
-      liveCallers.add(identity.caller_id);
-      socket.once('close', () => liveCallers.delete(identity.caller_id));
+      liveCallers.set(identity.caller_id, socket);
+      socket.once('close', () => { if (liveCallers.get(identity.caller_id) === socket) liveCallers.delete(identity.caller_id); });
       counters.served += 1;
       const transport = new SocketTransport(socket, buf.subarray(nl + 1));
       let mcp;
@@ -162,7 +182,10 @@ function createDispatchPipe(deps) {
       mcp.connect(transport).catch((e) => { log(`[dispatch] connection failed: ${e && e.message ? e.message : e}`); transport.close(); });
     };
     socket.on('data', onData);
-    socket.on('error', () => { if (!done) { done = true; clearTimeout(timer); } try { socket.destroy(); } catch { /* gone */ } });
+    socket.on('error', (err) => {
+      if (!done) { done = true; clearTimeout(timer); refuse(socket, `socket error before the handshake (${(err && err.code) || 'error'})`); return; }
+      try { socket.destroy(); } catch { /* gone */ }
+    });
   }
 
   // Resolves { ok: true } once listening, or { ok: false, error } if the pipe couldn't be bound.
@@ -170,28 +193,48 @@ function createDispatchPipe(deps) {
     if (server) return Promise.resolve({ ok: true, pipeName: d.pipeName });
     return new Promise((resolve) => {
       let settled = false;
-      const s = d.net.createServer(handleConnection);
+      let s;
+      try { s = d.net.createServer(handleConnection); } catch (e) { resolve({ ok: false, error: (e && e.code) || 'create-failed' }); return; }
       s.on('error', (err) => {
         const code = (err && err.code) || 'unknown';
         log(`[dispatch] pipe error: ${code}`);
-        if (!settled) { settled = true; try { s.close(); } catch { /* never bound */ } resolve({ ok: false, error: code }); }
+        if (!settled) { settled = true; try { s.close(); } catch { /* never bound */ } resolve({ ok: false, error: code }); return; }
+        // After it was listening: the owner is told, so it stops claiming a working server.
+        try { onFatal(code); } catch { /* a failing handler must not take the process down */ }
       });
-      s.listen(d.pipeName, () => {
+      try {
+        s.listen(d.pipeName, () => {
+          settled = true;
+          server = s;
+          resolve({ ok: true, pipeName: d.pipeName });
+        });
+      } catch (e) {
         settled = true;
-        server = s;
-        resolve({ ok: true, pipeName: d.pipeName });
-      });
+        resolve({ ok: false, error: (e && e.code) || 'listen-failed' });
+      }
     });
   }
 
+  // Ends every open connection too: server.close() alone waits for them, so stop() would hang while
+  // a Composer is connected and keep serving it.
   function stop() {
+    for (const sock of sockets) { try { sock.destroy(); } catch { /* gone */ } }
     if (!server) return Promise.resolve();
     const s = server;
     server = null;
     return new Promise((resolve) => s.close(() => resolve()));
   }
 
-  return { start, stop, counters: () => ({ ...counters, live }) };
+  // Ends a caller's live connection (its token was revoked, or its pane was replaced).
+  function dropCaller(callerId) {
+    const sock = liveCallers.get(callerId);
+    if (!sock) return false;
+    log(`[dispatch] connection of ${callerId} ended by the app`);
+    try { sock.destroy(); } catch { /* gone */ }
+    return true;
+  }
+
+  return { start, stop, dropCaller, counters: () => ({ ...counters, live, unauthenticated }) };
 }
 
-module.exports = { buildPipeName, isPipeName, createDispatchPipe, SocketTransport, HANDSHAKE_MS, MAX_MESSAGE_BYTES, MAX_HANDSHAKE_BYTES };
+module.exports = { MAX_CONNECTIONS, MAX_UNAUTHENTICATED, buildPipeName, isPipeName, createDispatchPipe, SocketTransport, HANDSHAKE_MS, MAX_MESSAGE_BYTES, MAX_HANDSHAKE_BYTES };

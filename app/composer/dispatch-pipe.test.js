@@ -16,7 +16,7 @@ const crypto = require('crypto');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
 const contracts = require('./contracts');
-const { buildPipeName, isPipeName, createDispatchPipe } = require('./dispatch-pipe');
+const { buildPipeName, isPipeName, createDispatchPipe, MAX_UNAUTHENTICATED } = require('./dispatch-pipe');
 const { createTokenRegistry, createDispatchMcpServer, SERVER_NAME } = require('./dispatch-server');
 
 let passed = 0, failed = 0;
@@ -92,9 +92,10 @@ async function main() {
   }
 
   const core = fakeCore();
-  const tokens = createTokenRegistry();
+  let pipe = null;
+  const tokens = createTokenRegistry({ onRevoke: (id) => pipe && pipe.dropCaller(id) });
   const logs = [];
-  const pipe = createDispatchPipe({ net, pipeName, tokens, serve: (id) => createDispatchMcpServer(core, id), log: (l) => logs.push(l), handshakeMs: 500 });
+  pipe = createDispatchPipe({ net, pipeName, tokens, serve: (id) => createDispatchMcpServer(core, id), log: (l) => logs.push(l), handshakeMs: 500 });
   const started = await pipe.start();
   assert(started.ok === true, 'the listener starts');
   const tA = tokens.mint({ caller_id: 'composer-a' });
@@ -121,13 +122,13 @@ async function main() {
     const dup = shimClient({ MAKO_DISPATCH_PIPE: pipeName, MAKO_DISPATCH_TOKEN: tA });
     let dupFailed = false;
     try { await withTimeout(dup.client.connect(dup.transport), 4000, 'connect dup'); } catch { dupFailed = true; }
-    assert(dupFailed, 'a second live connection with the same caller\'s token gets no server');
+    assert(dupFailed && logs.some((l) => /already has a live connection/.test(l)), 'a second live connection with the same caller\'s token gets no server, and the log says why');
     await dup.transport.close().catch(() => {});
 
     const bad = shimClient({ MAKO_DISPATCH_PIPE: pipeName, MAKO_DISPATCH_TOKEN: crypto.randomBytes(32).toString('hex') });
     let badFailed = false;
     try { await withTimeout(bad.client.connect(bad.transport), 4000, 'connect bad'); } catch { badFailed = true; }
-    assert(badFailed, 'an unknown token gets no server');
+    assert(badFailed && logs.some((l) => /unknown token/.test(l)), 'an unknown token gets no server, and the log says why');
     await bad.transport.close().catch(() => {});
 
     const none = shimClient({ MAKO_DISPATCH_PIPE: pipeName });
@@ -159,15 +160,53 @@ async function main() {
     assert(core.calls.some(([caller]) => caller === 'composer-b'), 'B\'s calls run as B');
     await b.client.close();
     await a.client.close();
+    await new Promise((r) => setTimeout(r, 200));
+
+    process.stdout.write('Reconnect, caps and size\n');
+    const a2 = shimClient({ MAKO_DISPATCH_PIPE: pipeName, MAKO_DISPATCH_TOKEN: tA });
+    await withTimeout(a2.client.connect(a2.transport), 8000, 'reconnect A');
+    assert(!(await a2.client.callTool({ name: 'read_status', arguments: { pane_id: 'pane-of-composer-a' } })).isError, 'a Composer whose connection closed can connect again with its token (a pane restart)');
+
+    // silent connections fill only the handshake slots, never the authenticated caller's
+    const silent = [];
+    for (let i = 0; i < MAX_UNAUTHENTICATED + 1; i++) silent.push(net.connect(pipeName));
+    await new Promise((r) => setTimeout(r, 150));
+    assert(logs.some((l) => /waiting for a handshake/.test(l)), `a connection past ${MAX_UNAUTHENTICATED} silent ones is refused`);
+    assert(!(await a2.client.callTool({ name: 'read_status', arguments: { pane_id: 'pane-of-composer-a' } })).isError, 'the connected Composer keeps working while silent connections sit there');
+    for (const sk of silent) sk.destroy();
+
+    const big = await new Promise((resolve) => {
+      const sk = net.connect(pipeName);
+      sk.on('connect', () => { sk.write(JSON.stringify({ token: tB }) + '\n'); sk.write('x'.repeat(1024 * 1024 + 10)); });
+      sk.on('close', () => resolve(true));
+      sk.on('error', () => {});
+      setTimeout(() => { sk.destroy(); resolve(false); }, 3000);
+    });
+    assert(big, 'an MCP message over 1 MiB after the handshake closes the connection');
+    await new Promise((r) => setTimeout(r, 150));
 
     process.stdout.write('A revoked token\n');
+    const closed = new Promise((r) => a2.transport.onclose = r);
     tokens.revoke(tA);
+    const gotClosed = await withTimeout(closed.then(() => true), 4000, 'revoke closes').catch(() => false);
+    assert(gotClosed, 'revoking a token ends its live connection at once');
     const late = shimClient({ MAKO_DISPATCH_PIPE: pipeName, MAKO_DISPATCH_TOKEN: tA });
     let lateFailed = false;
     try { await withTimeout(late.client.connect(late.transport), 4000, 'connect revoked'); } catch { lateFailed = true; }
     assert(lateFailed, 'a revoked token gets no server');
     await late.transport.close().catch(() => {});
     assert(!logs.some((l) => l.includes(tA) || l.includes(tB)), 'no token is ever logged');
+
+    process.stdout.write('Stop with a live connection\n');
+    const b2 = shimClient({ MAKO_DISPATCH_PIPE: pipeName, MAKO_DISPATCH_TOKEN: tB });
+    await withTimeout(b2.client.connect(b2.transport), 8000, 'connect B2');
+    await withTimeout(pipe.stop(), 3000, 'stop with a live connection');
+    await new Promise((r) => setTimeout(r, 100));
+    assert(pipe.counters().live === 0 && pipe.counters().unauthenticated === 0, 'stop() ended the live connection instead of hanging on it, and every slot is released');
+    await b2.transport.close().catch(() => {});
+    let threw = null;
+    try { createDispatchPipe({ net, pipeName, tokens, serve: () => null }); } catch (e) { threw = e; }
+    assert(threw && /log is required/.test(threw.message), 'a listener with no log fails at creation');
   } finally {
     await pipe.stop();
   }

@@ -90,36 +90,51 @@ function normPath(p) {
 }
 
 // The sensitive paths (docs/COMPOSER-V1.md "Enforced, not just declared"; AGENTS.md "Sensitive
-// areas"). Directory prefixes end in "/"; the rest are whole-path patterns or file-name patterns.
-const SENSITIVE_DIRS = ['.github/', '.claude/', 'agent-roles/', '.ssh/', '.aws/', '.azure/', '.gnupg/'];
+// areas"). One list, from which both the write check and the workers' deny rules are built.
+//   SENSITIVE_DIRS   a folder name at any depth: anything under it
+//   SENSITIVE_PREFIXES  a folder from the repository root: anything under it
+//   SENSITIVE_FILES  a whole path from the repository root
+//   SENSITIVE_NAMES  a file name anywhere: [regex for the check, deny-rule globs for Claude Code]
+const SENSITIVE_DIRS = ['.github', '.claude', '.codex', '.git', '.husky', '.vscode', 'agent-roles', '.ssh', '.aws', '.azure', '.gnupg'];
+const SENSITIVE_PREFIXES = [
+  'app/composer/', // the dispatch server, its contracts, adapters, event log and restart gate
+  'app/pane-status/', // the pane-status pipe and its hooks
+];
 const SENSITIVE_FILES = [
-  'agents.md',
-  'claude.md',
-  // the app's process-control and listener code, and the dispatch server itself
-  'app/process-tree.js',
-  'app/pty-start-authority.js',
-  'app/pane-status/pane-status-pipe.js',
-  'app/composer/dispatch-policy.js',
-  'app/composer/dispatch-server.js',
-  'app/composer/dispatch-pipe.js',
-  'app/composer/dispatch-shim.js',
-  'app/composer/send-path.js',
+  // credentials and keys
+  'app/main.js', 'app/preload.js', 'app/pty-env.js', 'app/agent-git-env.js', 'app/gemini-key-ipc.js',
+  // process control and launch authority
+  'app/process-tree.js', 'app/helper-programs.js', 'app/pty-start-authority.js', 'app/launchers.js',
+  'app/launcher-authz.js', 'app/launcher-ipc.js', 'app/authority-level.js', 'app/role-fence-policy.js',
+  // IPC and URL policy
+  'app/trusted-ipc-sender.js', 'app/open-external-ipc.js', 'app/quick-links-policy.js', 'app/nav-guard.js',
+  'app/media-permission-policy.js',
+  // dependencies (the pin-and-scan rule) and install scripts
+  'app/package.json', 'app/package-lock.json', 'package.json', 'package-lock.json',
 ];
-// credential and key files, by file name anywhere in the tree
 const SENSITIVE_NAMES = [
-  /^\.env(\..*)?$/,
-  /\.(pem|key|pfx|p12|jks|keystore|ppk|kdbx)$/,
-  /^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/,
-  /^(credentials|secrets?|tokens?)(\.[a-z0-9]+)?$/,
-  /^\.(npmrc|pypirc|netrc|git-credentials)$/,
+  [/^(agents|claude|claude\.local)\.md$/, ['**/AGENTS.md', '**/CLAUDE.md', '**/CLAUDE.local.md']], // agent instructions, at any depth
+  [/^\.mcp\.json$/, ['**/.mcp.json']],
+  [/^\.env(\..*)?$/, ['**/.env', '**/.env.*']],
+  [/\.(pem|key|pfx|p12|jks|keystore|ppk|kdbx)$/, ['**/*.pem', '**/*.key', '**/*.pfx', '**/*.p12', '**/*.jks', '**/*.keystore', '**/*.ppk', '**/*.kdbx']],
+  [/^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/, ['**/id_rsa*', '**/id_dsa*', '**/id_ecdsa*', '**/id_ed25519*']],
+  [/^(credentials|secrets?|tokens?)(\.[a-z0-9]+)?$/, ['**/credentials*', '**/secret*', '**/token*']],
+  [/^\.(npmrc|pypirc|netrc|git-credentials)$/, ['**/.npmrc', '**/.pypirc', '**/.netrc', '**/.git-credentials']],
 ];
+// An NTFS 8.3 short name ("GITHUB~1") can name a sensitive folder under another spelling, so a
+// segment that looks like one is treated as sensitive (not verified whether 8.3 names are on for
+// Blue's volumes; refusing them costs nothing).
+const SHORT_NAME = /~\d/;
 
 function isSensitivePath(p) {
   const n = normPath(p);
-  if (SENSITIVE_DIRS.some((d) => n === d.slice(0, -1) || n.startsWith(d))) return true;
+  const parts = n.split('/');
+  if (parts.some((s) => SHORT_NAME.test(s))) return true;
+  if (parts.slice(0, -1).some((s) => SENSITIVE_DIRS.includes(s)) || SENSITIVE_DIRS.includes(parts[parts.length - 1])) return true;
+  if (SENSITIVE_PREFIXES.some((d) => n.startsWith(d) || n === d.slice(0, -1))) return true;
   if (SENSITIVE_FILES.includes(n)) return true;
-  const name = n.split('/').pop();
-  return SENSITIVE_NAMES.some((re) => re.test(name));
+  const name = parts[parts.length - 1];
+  return SENSITIVE_NAMES.some(([re]) => re.test(name));
 }
 
 function sensitivePathTier(lane) {
@@ -218,10 +233,10 @@ function writeCheck(lane, file) {
 function workerDenyRules(tier) {
   if (tier === 3) return [];
   const globs = [
-    ...SENSITIVE_DIRS.map((d) => `${d}**`),
-    ...SENSITIVE_FILES.map((f) => (f === 'agents.md' ? 'AGENTS.md' : f === 'claude.md' ? 'CLAUDE.md' : f)),
-    '**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*.pfx', '**/*.p12', '**/id_rsa*', '**/id_ed25519*',
-    '**/credentials*', '**/secrets*', '**/.npmrc', '**/.git-credentials',
+    ...SENSITIVE_DIRS.map((d) => `**/${d}/**`),
+    ...SENSITIVE_PREFIXES.map((d) => `${d}**`),
+    ...SENSITIVE_FILES,
+    ...SENSITIVE_NAMES.flatMap(([, g]) => g),
   ];
   const rules = [];
   for (const g of globs) for (const tool of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']) rules.push(`${tool}(${g})`);
@@ -242,4 +257,8 @@ module.exports = {
   agentCap,
   writeCheck,
   workerDenyRules,
+  SENSITIVE_DIRS,
+  SENSITIVE_PREFIXES,
+  SENSITIVE_FILES,
+  SENSITIVE_NAMES,
 };

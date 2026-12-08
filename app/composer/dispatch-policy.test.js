@@ -84,10 +84,15 @@ assert(p.AGENT_CAP === 3, 'the cap is 3');
 process.stdout.write('Sensitive paths (guards tested, not just declared)\n');
 for (const f of ['.github/workflows/ci.yml', '.claude/settings.json', '.CLAUDE/hooks/x.js', 'AGENTS.md', 'claude.md',
   '.env', 'app/.env.local', 'keys/server.pem', 'deploy/id_rsa', 'x/credentials.json', 'app/process-tree.js',
-  'app/composer/dispatch-server.js', 'app/pane-status/pane-status-pipe.js', '.npmrc']) {
+  'app/composer/dispatch-server.js', 'app/pane-status/pane-status-pipe.js', '.npmrc',
+  // review run 1: instruction files at any depth, the app's own security code, dependency manifests
+  'docs/AGENTS.md', 'app/CLAUDE.md', 'CLAUDE.local.md', 'sub/.mcp.json', 'pkg/.claude/settings.json', '.codex/config.toml',
+  '.git/hooks/pre-commit', '.husky/pre-push', '.vscode/tasks.json', 'app/main.js', 'app/preload.js', 'app/pty-env.js',
+  'app/launchers.js', 'app/composer/contracts.js', 'app/package.json', 'app/package-lock.json',
+  'keys/a.ppk', 'x/.netrc', 'deploy/id_ecdsa', 'GITHUB~1/workflows/x.yml']) {
   assert(p.isSensitivePath(f), `${f} is sensitive`);
 }
-for (const f of ['app/main.css', 'docs/README.md', 'app/composer/contracts.js', 'environment.md']) {
+for (const f of ['app/main.css', 'docs/README.md', 'app/renderer/stage.js', 'environment.md', 'docs/agents-notes.md']) {
   assert(!p.isSensitivePath(f), `${f} is not sensitive`);
 }
 assert(code(p.sensitivePathTier(lane({ tier: 2, files: ['.github/workflows/ci.yml'] }))) === 'launcher_guard_denied', 'a Tier 2 lane declaring a CI file is refused at the plan');
@@ -113,11 +118,19 @@ process.stdout.write('Write check (a write outside the lane stops it)\n');
 process.stdout.write('Worker deny rules\n');
 {
   const rules = p.workerDenyRules(1);
-  for (const r of ['Edit(.github/**)', 'Write(.claude/**)', 'Edit(**/.env)', 'Write(**/*.pem)', 'Edit(AGENTS.md)', 'Edit(app/process-tree.js)']) {
+  for (const r of ['Edit(**/.github/**)', 'Write(**/.claude/**)', 'Edit(**/.env)', 'Write(**/*.pem)', 'Edit(**/AGENTS.md)', 'Edit(app/process-tree.js)', 'Write(app/composer/**)']) {
     assert(rules.includes(r), `Tier 1 settings deny ${r}`);
   }
   assert(JSON.stringify(p.workerDenyRules(2)) === JSON.stringify(rules), 'Tier 2 gets the same deny rules');
   assert(p.workerDenyRules(3).length === 0, 'Tier 3 (phrase-approved) gets none from this list');
+  // One list: every entry the write check refuses has a deny rule, so the two can't drift apart.
+  const edits = new Set(rules.filter((r) => r.startsWith('Edit(')).map((r) => r.slice(5, -1)));
+  assert(p.SENSITIVE_DIRS.every((d) => edits.has(`**/${d}/**`)), 'every sensitive folder has a deny rule');
+  assert(p.SENSITIVE_PREFIXES.every((d) => edits.has(`${d}**`)), 'every sensitive root folder has a deny rule');
+  assert(p.SENSITIVE_FILES.every((f) => edits.has(f)), 'every sensitive file has a deny rule');
+  assert(p.SENSITIVE_NAMES.every(([, g]) => g.length > 0 && g.every((x) => edits.has(x))), 'every sensitive file-name pattern has its deny globs');
+  const samples = ['a.ppk', 'a.kdbx', 'a.jks', 'a.keystore', 'id_dsa', 'id_ecdsa', 'tokens.json', '.pypirc', '.netrc', 'CLAUDE.local.md', '.mcp.json'];
+  assert(samples.every((x) => p.isSensitivePath(`deep/${x}`)), 'the names the run-1 review found missing are sensitive');
 }
 
 process.stdout.write('Every refusal uses a contract code\n');

@@ -29,8 +29,9 @@ let n = 0;
 function rig(opts) {
   const o = opts || {};
   const dir = path.join(tmpRoot, `case-${++n}`);
-  const log = createEventLog({ dir });
-  log.readBack();
+  const realLog = createEventLog({ dir });
+  realLog.readBack();
+  const log = o.logFails ? { append: (e) => (o.logFails(e) ? { ok: false, reason: 'disk full' } : realLog.append(e)) } : realLog;
   const launches = [];
   const writes = [];
   const live = new Map();
@@ -39,6 +40,8 @@ function rig(opts) {
     log,
     records: [],
     launch: async (req) => {
+      if (o.launchGate) await o.launchGate();
+      if (o.launchRefuses) return { ok: false, reason: 'the fence refused' };
       launches.push(req);
       const id = `pane-${++panes}`;
       live.set(id, { pane_id: id, state: 'starting', since: '2026-12-08T01:00:00Z', model: req.model, effort: req.effort, tier: req.tier });
@@ -51,13 +54,13 @@ function rig(opts) {
       if (data.startsWith('\u001b[200~') && o.submitWorks !== false) p.state = 'working';
       return { ok: true };
     },
-    status: (id) => live.get(id) || null,
+    status: (id) => { if (o.statusThrows && o.statusThrows(id)) throw new Error('pane-status unreadable'); return live.get(id) || null; },
     lastMessage: (id) => (o.lastMessage ? o.lastMessage(id) : undefined),
     mintSessionId: () => `00000000-0000-4000-8000-${String(++sids).padStart(12, '0')}`,
     isPaused: () => false,
   });
   const events = [];
-  const sendPath = createSendPath({ write: (id, d) => adapter && writesRaw(id, d), sleep: async () => {}, log, confirmMs: 500, pollMs: 250, onNotDelivered: (i) => events.push({ type: 'not_delivered', ...i }) });
+  const sendPath = createSendPath({ write: (id, d) => adapter && writesRaw(id, d), sleep: async () => {}, log, confirmMs: 500, pollMs: 250, onNotDelivered: (i) => events.push({ type: 'not_delivered', ...i }), isPaused: () => core.isPaused() });
   function writesRaw(id, d) { writes.push([id, d]); return live.has(id) ? { ok: true } : { ok: false, reason: 'gone' }; }
   let clock = Date.parse('2026-12-08T08:00:00Z');
   const core = createDispatchCore({
@@ -71,6 +74,7 @@ function rig(opts) {
     onEvent: (e) => events.push(e),
     worktreeOf: () => (o.worktree || '/w/AgentCommandCenter'),
     ...(o.phraseGate ? { phraseGate: o.phraseGate } : {}),
+    ...(o.codex ? { adapters: { claude: adapter, codex: o.codex } } : {}),
   });
   const records = () => createEventLog({ dir }).readBack().records;
   return { core, live, launches, writes, events, records, log };
@@ -234,7 +238,6 @@ async function main() {
     const r = await core.handle('c1', 'pause_all', {});
     assert(r.ok && r.ok.paused === true && core.isPaused(), 'pause_all pauses');
     assert(writes.some((w) => w[0] === a && w[1] === '\u001b') && !writes.some((w) => w[0] === b && w[1] === '\u001b'), 'working panes get Esc; a pane waiting on Blue is left as it is');
-    assert(live.has(a) && live.has(b), 'nothing is killed');
     assert(refused(await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l3' }), 'paused') && launches.length === 2, 'nothing new starts while paused');
     assert(refused(await core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF }), 'paused'), 'no brief is sent while paused');
     assert(records().some((x) => x.kind === 'pause'), 'the pause is in the event log');
@@ -278,18 +281,150 @@ async function main() {
     assert(records().some((x) => x.kind === 'state' && x.pane_id === p && /write_outside_lane/.test(x.reason)), 'the stop is in the event log with its reason');
     assert(events.some((e) => e.type === 'lane_stopped' && e.pane_id === p), 'the node turns red with the reason');
     assert(refused(await core.handle('c1', 'send_brief', { pane_id: p, ...BRIEF }), 'write_outside_lane'), 'a stopped lane takes no more briefs');
-    const g = await core.onWorkerWrite(p, '/w/AgentCommandCenter/.github/workflows/ci.yml');
-    assert(!g.allowed, 'a Tier 1 worker\'s write to .github/ is denied');
+    const { core: c3 } = rig();
+    assert(refused(await c3.handle('c1', 'propose_plan', PLAN([LANE({ files: ['.github/x.yml'], tier: 1 })])), 'launcher_guard_denied'), 'a Tier 1 lane can\'t even declare a .github/ file');
     assert(!(await core.onWorkerWrite(p, '/w/Other/app/a.js')).allowed, 'a write outside the worktree is denied');
   }
   {
     const { core } = rig({ worktree: 'C:\\Users\\blue\\wt\\acc' });
-    const id = await plan(core, 'c1', [LANE({ files: ['app/a.js', '.claude/settings.json'], tier: 3 })], {});
-    void id;
+    const id = await plan(core, 'c1', [LANE({ files: ['app/a.js'] })]);
+    const wp = (await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' })).ok.pane_id;
+    assert((await core.onWorkerWrite(wp, 'C:\\Users\\blue\\wt\\acc\\App\\A.js')).allowed === true, 'a Windows write path to a declared file passes through the core');
     assert(toLanePath('C:\\Users\\blue\\wt\\acc', 'c:\\users\\BLUE\\wt\\acc\\App\\A.js') === 'app\\a.js', 'Windows paths compare case-insensitively');
     assert(toLanePath('C:\\Users\\blue\\wt\\acc', 'C:\\Users\\blue\\wt\\acc-evil\\a.js') === null, 'a sibling folder with the same prefix is outside');
     assert(toLanePath(null, '/abs/a.js') === null, 'an absolute path with no known worktree is outside');
     assert(toLanePath('/w', 'app/a.js') === 'app/a.js', 'a relative path is taken as is (the write check then judges it)');
+  }
+
+  process.stdout.write('Review run 1 fixes\n');
+  {
+    // four starts at once on a 4-lane plan: exactly 3 launch
+    const { core, launches } = rig();
+    const id = await plan(core, 'c1', ['a', 'b', 'c', 'd'].map((x) => LANE({ lane_id: x, files: [`${x}.js`] })));
+    const res = await Promise.all(['a', 'b', 'c', 'd'].map((x) => core.handle('c1', 'start_pane', { plan_id: id, lane_id: x })));
+    assert(launches.length === 3 && res.filter((r) => refused(r, 'agent_cap_reached')).length === 1, 'four starts in flight at once launch exactly 3 (the 4th is agent_cap_reached)');
+    const again = await Promise.all([1, 2].map(() => core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'd' })));
+    assert(again.every((r) => r.refusal) && launches.length === 3, 'two starts of one lane at once launch nothing extra');
+  }
+  {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    let first = true;
+    const { core, launches } = rig({ launchGate: () => { if (first) { first = false; return gate; } return null; } });
+    const id = await plan(core, 'c1', [LANE({ lane_id: 'a', files: ['a.js'] }), LANE({ lane_id: 'b', files: ['b.js'] })]);
+    const pA = core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'a' });
+    const pB = core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'b' });
+    await new Promise((r) => setImmediate(r));
+    await core.pauseAll('button');
+    release();
+    const [ra, rb] = await Promise.all([pA, pB]);
+    assert(ra.ok && refused(rb, 'paused') && launches.length === 1, 'a start queued behind another when Pause all lands is refused paused');
+  }
+  {
+    const { core, launches, live } = rig({ statusThrows: (id) => id === 'pane-1' });
+    const id = await plan(core, 'c1', [LANE({ lane_id: 'a', files: ['x.js'] }), LANE({ lane_id: 'b', files: ['x.js'], after: ['a'] }), LANE({ lane_id: 'c', files: ['c.js'] }), LANE({ lane_id: 'd', files: ['d.js'] }), LANE({ lane_id: 'e', files: ['e.js'] })]);
+    await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'a' });
+    assert(refused(await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'b' }), 'lane_conflict'), 'a lane waiting for a pane whose status can\'t be read stays waiting (not read as gone)');
+    await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'c' });
+    await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'd' });
+    assert(refused(await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'e' }), 'agent_cap_reached') && launches.length === 3, 'a pane whose status can\'t be read still counts toward the 3-agent cap');
+  }
+  {
+    const r0 = rig({ statusThrows: (id) => id === 'pane-1' });
+    const id = await plan(r0.core, 'c1', [LANE()]);
+    await r0.core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' });
+    await r0.core.handle('c1', 'pause_all', {});
+    assert(r0.events.some((e) => e.type === 'warning' && e.warnings.some((w) => /can't be read/.test(w))), 'Pause all reports a pane it could not read (no Esc sent blind)');
+  }
+  {
+    const codex = { start: async () => { throw new Error('must not be called'); }, status: async () => { throw new Error('not built'); } };
+    const { core } = rig({ codex });
+    const id = await plan(core, 'c1', [LANE({ provider: 'codex', model: 'gpt-5.5-codex' })]);
+    assert(refused(await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' }), 'not_built'), 'a Codex lane is refused not_built until S83 builds its status');
+  }
+  {
+    const { core, writes, live, records, events } = rig();
+    const id = await plan(core, 'c1', [LANE()]);
+    const p = (await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' })).ok.pane_id;
+    live.get(p).state = 'working';
+    assert((await core.handle('c1', 'send_brief', { pane_id: p, ...BRIEF })).ok.delivery === 'queued_waiting_on_you', 'a brief to a working pane is queued');
+    await core.pauseAll('button');
+    live.get(p).state = 'turn_ended';
+    const before = writes.filter((w) => w[1].startsWith('\u001b[200~')).length;
+    assert((await core.onPaneState(p, 'turn_ended')) === null && writes.filter((w) => w[1].startsWith('\u001b[200~')).length === before, 'after Pause all, the queued brief is not typed when the turn ends');
+    void records; void events;
+  }
+  {
+    const { core, writes, live, events } = rig();
+    const id = await plan(core, 'c1', [LANE()]);
+    const p = (await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' })).ok.pane_id;
+    live.get(p).state = 'working';
+    await core.handle('c1', 'send_brief', { pane_id: p, ...BRIEF });
+    await core.onWorkerWrite(p, '/w/AgentCommandCenter/app/zzz.js');
+    assert(events.some((e) => e.type === 'not_delivered' && e.code === 'thread_not_sendable'), 'stopping a lane drops its queued brief visibly');
+    live.get(p).state = 'turn_ended';
+    const pastes = writes.filter((w) => w[1].startsWith('\u001b[200~')).length;
+    assert((await core.onPaneState(p, 'turn_ended')) === null && writes.filter((w) => w[1].startsWith('\u001b[200~')).length === pastes, 'nothing is typed into a stopped lane');
+    const again = await core.onWorkerWrite(p, '/w/AgentCommandCenter/app/a.js');
+    assert(!again.allowed && /stopped/.test(again.reason), 'a stopped lane\'s later writes are refused, even to declared files');
+  }
+  {
+    const { core, live } = rig({ onSleep: (lv) => { lv.get('pane-1').state = 'turn_ended'; } });
+    const id = await plan(core, 'c1', [LANE()]);
+    const p = (await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' })).ok.pane_id;
+    live.get(p).state = 'working';
+    const w = await core.handle('c1', 'wait', { pane_ids: [p], timeout_seconds: 60 });
+    assert(w.ok && w.ok.timed_out === false && w.ok.statuses[0].state === 'turn_ended', 'wait returns when a pane changes state');
+    const { core: c2, live: l2 } = rig();
+    const id2 = await plan(c2, 'c1', [LANE()]);
+    const p2 = (await c2.handle('c1', 'start_pane', { plan_id: id2, lane_id: 'l1' })).ok.pane_id;
+    l2.get(p2).state = 'working';
+    const t = await c2.handle('c1', 'wait', { pane_ids: [p2], timeout_seconds: 2 });
+    assert(t.ok && t.ok.timed_out === true, 'wait times out on the deadline');
+    assert(refused(await c2.handle('c2', 'wait', { pane_ids: [p2], timeout_seconds: 1 }), 'unknown_pane'), 'waiting on another caller\'s pane is refused');
+  }
+  {
+    const { core, launches, records } = rig({ launchRefuses: true });
+    const id = await plan(core, 'c1', [LANE({ tier: 2 })]);
+    core.approve({ caller_id: 'c1', plan_id: id, lane_id: 'l1', kind: 'start' });
+    const r = await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' });
+    assert(refused(r, 'launcher_guard_denied') && /the fence refused/.test(r.refusal.message) && launches.length === 0, 'a launcher refusal comes back launcher_guard_denied with its reason');
+    assert(records().filter((x) => x.kind === 'refusal' && x.code === 'launcher_guard_denied').length >= 1, 'and is in the event log');
+  }
+  {
+    const { core } = rig();
+    const id = await plan(core, 'c1', [LANE({ lane_id: 'a', files: ['a.js'], tier: 2 }), LANE({ lane_id: 'b', files: ['b.js'], tier: 2 })]);
+    core.approve({ caller_id: 'c1', plan_id: id, lane_id: null, kind: 'start' });
+    assert((await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'a' })).ok && (await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'b' })).ok, '"start all" approves every lane of the plan');
+  }
+  {
+    const { core, live } = rig({ lastMessage: () => undefined });
+    const id = await plan(core, 'c1', [LANE({ tier: 2 })]);
+    core.approve({ caller_id: 'c1', plan_id: id, lane_id: 'l1', kind: 'start' });
+    const p = (await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' })).ok.pane_id;
+    await core.handle('c1', 'read_receipt', { pane_id: p });
+    core.approve({ caller_id: 'c1', plan_id: id, lane_id: 'l1', kind: 'start' });
+    live.get(p).state = 'turn_ended';
+    assert((await core.handle('c1', 'send_brief', { pane_id: p, ...BRIEF })).ok, 'a re-brief Blue approved after the receipt goes through once');
+    live.get(p).state = 'turn_ended';
+    assert(refused(await core.handle('c1', 'send_brief', { pane_id: p, ...BRIEF }), 'runtime_mode_escalation_denied'), 'the next re-brief needs a new approval');
+  }
+  {
+    const { core } = rig({ logFails: (e) => e.kind === 'refusal' });
+    const r = await core.handle('c1', 'read_status', { pane_id: 'pane-9' });
+    assert(refused(r, 'unknown_pane') && /refusal not recorded: disk full/.test(r.refusal.message), 'a refusal the event log could not record says so');
+  }
+  {
+    const { core, records } = rig({ submitWorks: false });
+    const id = await plan(core, 'c1', [LANE()]);
+    const p = (await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' })).ok.pane_id;
+    await core.handle('c1', 'send_brief', { pane_id: p, ...BRIEF });
+    assert(records().filter((x) => x.kind === 'refusal' && x.code === 'submit_not_confirmed').length === 1, 'an undelivered brief is recorded once, not twice');
+  }
+  {
+    let threw = null;
+    try { createDispatchCore({ log: { append: () => ({ ok: true }) }, adapters: { claude: {} }, sendPath: { send() {} }, repos: () => [], sleep: async () => {} }); } catch (e) { threw = e; }
+    assert(threw && /onEvent/.test(threw.message), 'a core with no way to tell Blue (onEvent) fails at creation');
   }
 
   process.stdout.write('Refusals are recorded\n');

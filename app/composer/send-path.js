@@ -22,6 +22,12 @@
 //   log       the event log ({ append })
 //   sleep(ms) resolves after ms (setTimeout in the app)
 //   onNotDelivered(info)  draws the red "brief not delivered" node (the brain tab, S81)
+//   isPaused()  Pause all (the core's); no Enter is pressed while it is on, or if it can't be read
+//
+// 'starting' counts as sendable (🤖 builder's decision): a fresh pane has had no hook report yet and
+// never reaches turn_ended before its first prompt, so queueing there would hold its first brief
+// forever. S80's launcher must leave no start-up prompt (workspace trust, login) for that paste to
+// answer.
 
 const CONFIRM_MS = 8000; // "re-check within about 8 seconds"
 const POLL_MS = 250;
@@ -43,16 +49,24 @@ function createSendPath(deps) {
   const d = deps || {};
   for (const n of ['write', 'sleep']) if (typeof d[n] !== 'function') throw new TypeError(`send-path needs ${n}`);
   if (!d.log || typeof d.log.append !== 'function') throw new TypeError('send-path needs the event log');
-  const onNotDelivered = typeof d.onNotDelivered === 'function' ? d.onNotDelivered : () => {};
+  if (typeof d.onNotDelivered !== 'function') throw new TypeError('send-path needs onNotDelivered (a brief not delivered must reach Blue)');
+  const onNotDelivered = d.onNotDelivered;
+  const isPaused = () => { try { return typeof d.isPaused !== 'function' || d.isPaused() !== false; } catch { return true; } };
   const confirmMs = Number.isInteger(d.confirmMs) ? d.confirmMs : CONFIRM_MS;
   const pollMs = Number.isInteger(d.pollMs) ? d.pollMs : POLL_MS;
 
   const queued = new Map(); // pane_id -> { adapter, text }
   const sending = new Set(); // pane_id while a send runs, so two never interleave in one pane
 
+  // A status that can't be read is 'unknown': never typed into, never read as gone.
   async function stateOf(adapter, paneId) {
-    const st = await adapter.status(paneId);
-    return st && typeof st.state === 'string' ? st.state : 'gone';
+    try {
+      const st = await adapter.status(paneId);
+      return st && typeof st.state === 'string' ? st.state : 'unknown';
+    } catch { return 'unknown'; }
+  }
+  function tell(info) {
+    try { onNotDelivered(info); } catch { /* the node is best effort; the log and the refusal still say it */ }
   }
 
   async function confirm(adapter, paneId) {
@@ -65,72 +79,90 @@ function createSendPath(deps) {
     return false;
   }
 
+  // Records a refusal and returns the message to show, naming a failed log write.
   function recordRefusal(paneId, code, message) {
     const res = d.log.append({ kind: 'refusal', tool: 'send_brief', pane_id: paneId, code, message: message.slice(0, 500) });
-    return res && res.ok === true ? null : `refusal not recorded: ${(res && res.reason) || 'no answer from the event log'}`;
+    return res && res.ok === true ? message : `${message} (refusal not recorded: ${(res && res.reason) || 'no answer from the event log'})`;
+  }
+  function notDelivered(paneId, code, message, unsent) {
+    const shown = recordRefusal(paneId, code, message);
+    tell({ pane_id: paneId, code, message: shown, unsent_paste: unsent });
+    const e = new SendError(code, shown);
+    e.recorded = true; // the core doesn't record it a second time
+    return e;
   }
 
+  // The caller holds `sending` for paneId.
   async function deliverNow(adapter, paneId, text) {
+    await adapter.send(paneId, text); // bracketed paste + Enter, intent recorded first
+    if (await confirm(adapter, paneId)) return { pane_id: paneId, delivery: 'delivered' };
+    let why = `the submit was not confirmed after ${MAX_RETRIES} retries`;
+    for (let retry = 1; retry <= MAX_RETRIES; retry++) {
+      // Re-check before pressing Enter again: only into a pane whose turn has ended (or that never
+      // reported), never while paused, never into a pane now waiting on Blue or in any other state.
+      const s = await stateOf(adapter, paneId);
+      if (s === 'working' || s === 'needs_you') return { pane_id: paneId, delivery: 'delivered' };
+      if (!SENDABLE.has(s)) { why = `the pane became ${s} before the submit was confirmed`; break; }
+      if (isPaused()) { why = 'Pause all came on before the submit was confirmed'; break; }
+      const w = d.write(paneId, '\r');
+      if (!w || w.ok !== true) { why = `Enter could not be pressed again (${(w && w.reason) || 'no answer'})`; break; }
+      if (await confirm(adapter, paneId)) return { pane_id: paneId, delivery: 'delivered' };
+    }
+    throw notDelivered(paneId, 'submit_not_confirmed', `brief not delivered: ${why}; the pasted brief may still be in the pane's input box (flagged, not cleared). Open the pane.`, 'flagged');
+  }
+
+  // send(adapter, pane_id, text) -> { pane_id, delivery } or throws SendError(code)
+  async function send(adapter, paneId, text) {
+    // Claimed before the first await, so two sends to one pane never both pass this check.
+    if (sending.has(paneId)) throw new SendError('thread_not_sendable', 'a brief is already being sent to this pane');
     sending.add(paneId);
     try {
-      await adapter.send(paneId, text); // bracketed paste + Enter, intent recorded first
-      if (await confirm(adapter, paneId)) return { pane_id: paneId, delivery: 'delivered' };
-      for (let retry = 1; retry <= MAX_RETRIES; retry++) {
-        // Re-check before pressing Enter again: never press it into a pane now waiting on Blue.
-        const s = await stateOf(adapter, paneId);
-        if (s === 'working' || s === 'needs_you') return { pane_id: paneId, delivery: 'delivered' };
-        if (s === 'gone') break;
-        const w = d.write(paneId, '\r');
-        if (!w || w.ok !== true) break;
-        if (await confirm(adapter, paneId)) return { pane_id: paneId, delivery: 'delivered' };
+      const s = await stateOf(adapter, paneId);
+      if (QUEUE.has(s)) {
+        if (queued.has(paneId)) throw new SendError('thread_not_sendable', 'a brief is already queued for this pane');
+        queued.set(paneId, { adapter, text });
+        return { pane_id: paneId, delivery: 'queued_waiting_on_you' };
       }
-      const message = `brief not delivered: the submit was not confirmed after ${MAX_RETRIES} retries; the pasted brief may still be in the pane's input box (flagged, not cleared). Open the pane.`;
-      const logProblem = recordRefusal(paneId, 'submit_not_confirmed', message);
-      try { onNotDelivered({ pane_id: paneId, code: 'submit_not_confirmed', message, unsent_paste: 'flagged' }); } catch { /* the node is best effort; the log and the refusal still say it */ }
-      throw new SendError('submit_not_confirmed', logProblem ? `${message} (${logProblem})` : message);
+      if (!SENDABLE.has(s)) throw new SendError('thread_not_sendable', `the pane is ${s}; nothing is typed into it`);
+      if (queued.has(paneId)) throw new SendError('thread_not_sendable', 'a brief is already queued for this pane');
+      if (isPaused()) throw new SendError('paused', 'Pause all is on: nothing is typed');
+      return await deliverNow(adapter, paneId, text);
     } finally {
       sending.delete(paneId);
     }
   }
 
-  // send(adapter, pane_id, text) -> { pane_id, delivery } or throws SendError(code)
-  async function send(adapter, paneId, text) {
-    if (sending.has(paneId)) throw new SendError('thread_not_sendable', 'a brief is already being sent to this pane');
-    const s = await stateOf(adapter, paneId);
-    if (QUEUE.has(s)) {
-      if (queued.has(paneId)) throw new SendError('thread_not_sendable', 'a brief is already queued for this pane');
-      queued.set(paneId, { adapter, text });
-      return { pane_id: paneId, delivery: 'queued_waiting_on_you' };
-    }
-    if (!SENDABLE.has(s)) throw new SendError('thread_not_sendable', `the pane is ${s}; nothing is typed into it`);
-    return deliverNow(adapter, paneId, text);
+  // Drops a pane's queued brief visibly (the lane was stopped, or its pane ended).
+  function dropQueued(paneId, why) {
+    if (!queued.has(paneId)) return null;
+    queued.delete(paneId);
+    notDelivered(paneId, 'thread_not_sendable', `brief not delivered: ${why}`, 'none');
+    return { pane_id: paneId, delivery: 'dropped' };
   }
 
   // Called when a pane's state changes. Delivers its queued brief once its turn has ended.
+  // A queued brief waits while Pause all is on (it is delivered at a later state change after Resume
+  // all); the core drops it when the lane is stopped.
   async function deliverQueued(paneId, newState) {
     const q = queued.get(paneId);
     if (!q) return null;
-    if (newState === 'gone') {
-      queued.delete(paneId);
-      const message = 'brief not delivered: the pane ended while the brief was queued';
-      recordRefusal(paneId, 'thread_not_sendable', message);
-      try { onNotDelivered({ pane_id: paneId, code: 'thread_not_sendable', message, unsent_paste: 'none' }); } catch { /* best effort */ }
-      return { pane_id: paneId, delivery: 'dropped' };
-    }
-    if (!SENDABLE.has(newState) || sending.has(paneId)) return null;
+    if (newState === 'gone') return dropQueued(paneId, 'the pane ended while the brief was queued');
+    if (newState !== 'turn_ended' || sending.has(paneId) || isPaused()) return null;
     queued.delete(paneId);
+    sending.add(paneId);
     try {
       return await deliverNow(q.adapter, paneId, q.text);
     } catch (e) {
       if (e instanceof SendError) return { pane_id: paneId, delivery: 'not_delivered', code: e.code };
-      const message = `brief not delivered: ${e && e.message ? e.message : String(e)}`;
-      recordRefusal(paneId, 'submit_not_confirmed', message);
-      try { onNotDelivered({ pane_id: paneId, code: 'submit_not_confirmed', message, unsent_paste: 'flagged' }); } catch { /* best effort */ }
-      return { pane_id: paneId, delivery: 'not_delivered', code: e && e.code ? e.code : 'submit_not_confirmed' };
+      // The adapter refused before or during the paste (a failed PTY write, for one).
+      notDelivered(paneId, 'thread_not_sendable', `brief not delivered: ${e && e.message ? e.message : String(e)}`, 'unknown');
+      return { pane_id: paneId, delivery: 'not_delivered', code: (e && e.code) || 'thread_not_sendable' };
+    } finally {
+      sending.delete(paneId);
     }
   }
 
-  return { send, deliverQueued, isQueued: (id) => queued.has(id) };
+  return { send, deliverQueued, dropQueued, isQueued: (id) => queued.has(id) };
 }
 
 module.exports = { createSendPath, SendError, CONFIRM_MS, POLL_MS, MAX_RETRIES };

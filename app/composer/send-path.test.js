@@ -37,6 +37,7 @@ function rig(opts) {
     sleep: async () => {},
     log: { append: (e) => { records.push(e); return o.logFails ? { ok: false, reason: 'disk full' } : { ok: true }; } },
     onNotDelivered: (i) => red.push(i),
+    isPaused: () => (o.paused ? o.paused() : false),
     confirmMs: 1000,
     pollMs: 250,
   });
@@ -118,6 +119,75 @@ async function main() {
     const r = rig({ reactions: [], writeFails: true });
     await refuses(r.sp.send(r.adapter, 'pane-1', 'b'), 'submit_not_confirmed', 'an Enter that cannot be written ends the retries with submit_not_confirmed');
     assert(r.writes.filter((w) => w[0] === 'key').length === 1, 'no further Enter after a failed write');
+  }
+
+  process.stdout.write('Review run 1 fixes\n');
+  {
+    // two sends to one pane at once: one paste, the other refused
+    const r = rig({ reactions: ['working'] });
+    const [x, y] = await Promise.allSettled([r.sp.send(r.adapter, 'pane-1', 'a'), r.sp.send(r.adapter, 'pane-1', 'b')]);
+    assert(r.writes.filter((w) => w[0] === 'paste').length === 1, 'two sends at once paste exactly one brief');
+    assert([x, y].filter((z) => z.status === 'rejected' && z.reason.code === 'thread_not_sendable').length === 1, 'the other is refused thread_not_sendable');
+  }
+  {
+    let paused = false;
+    const r = rig({ state: 'working', paused: () => paused, reactions: ['working'] });
+    await r.sp.send(r.adapter, 'pane-1', 'held');
+    paused = true;
+    r.state.value = 'turn_ended';
+    assert((await r.sp.deliverQueued('pane-1', 'turn_ended')) === null && r.writes.length === 0, 'a queued brief is not typed while Pause all is on');
+    paused = false;
+    assert((await r.sp.deliverQueued('pane-1', 'turn_ended')).delivery === 'delivered', 'after Resume all it goes in at the next state change');
+  }
+  {
+    let paused = false;
+    const r = rig({ reactions: [] });
+    r.adapter.send = async (id, text) => { r.writes.push(['paste', id, text]); paused = true; return {}; };
+    const rr = rig({ paused: () => paused });
+    void rr;
+    const sp = createSendPath({ write: (id, d) => { r.writes.push(['key', id, d]); return { ok: true }; }, sleep: async () => {}, log: { append: (e) => { r.records.push(e); return { ok: true }; } },
+      onNotDelivered: (i) => r.red.push(i), isPaused: () => paused, confirmMs: 500, pollMs: 250 });
+    await refuses(sp.send(r.adapter, 'pane-1', 'b'), 'submit_not_confirmed', 'Pause all coming on before the submit is confirmed ends the retries');
+    assert(r.writes.filter((w) => w[0] === 'key').length === 0 && /Pause all/.test(r.red[0].message), 'no Enter is pressed after the pause, and the reason says so');
+  }
+  {
+    const r = rig({ paused: () => true });
+    await refuses(r.sp.send(r.adapter, 'pane-1', 'b'), 'paused', 'nothing is pasted while Pause all is on');
+    const r2 = rig({});
+    const sp = createSendPath({ write: () => ({ ok: true }), sleep: async () => {}, log: { append: () => ({ ok: true }) }, onNotDelivered: () => {} });
+    await refuses(sp.send(r2.adapter, 'pane-1', 'b'), 'paused', 'a send path with no pause check counts as paused (fail closed)');
+    let threw = null;
+    try { createSendPath({ write: () => ({}), sleep: async () => {}, log: { append: () => ({}) } }); } catch (e) { threw = e; }
+    assert(threw && /onNotDelivered/.test(threw.message), 'a send path with no way to show "not delivered" fails at creation');
+  }
+  {
+    const r = rig({ reactions: ['stalled'] });
+    await refuses(r.sp.send(r.adapter, 'pane-1', 'b'), 'submit_not_confirmed', 'a pane that stalls after the paste gets no Enter');
+    assert(r.writes.filter((w) => w[0] === 'key').length === 0 && /became stalled/.test(r.red[0].message), 'the reason names the state');
+  }
+  {
+    const r = rig({ reactions: [] });
+    r.adapter.status = async () => { throw new Error('malformed status'); };
+    await refuses(r.sp.send(r.adapter, 'pane-1', 'b'), 'thread_not_sendable', 'a pane whose status can\'t be read is never typed into');
+    assert(r.writes.length === 0, 'nothing was typed');
+  }
+  {
+    const r = rig({ reactions: [], writeFails: true });
+    try { await r.sp.send(r.adapter, 'pane-1', 'b'); } catch (e) { assert(/pty-gone/.test(e.message), 'a failed Enter names the write\'s own reason'); }
+  }
+  {
+    const r = rig({ state: 'working', logFails: true });
+    await r.sp.send(r.adapter, 'pane-1', 'b');
+    const d = await r.sp.deliverQueued('pane-1', 'gone');
+    assert(d.delivery === 'dropped' && /refusal not recorded: disk full/.test(r.red[0].message), 'a dropped queued brief that the log could not record says so');
+    const r2 = rig({ state: 'working' });
+    await r2.sp.send(r2.adapter, 'pane-1', 'b');
+    r2.adapter.send = async () => { throw Object.assign(new Error('pty write failed'), { code: 'unknown_pane' }); };
+    const d2 = await r2.sp.deliverQueued('pane-1', 'turn_ended');
+    assert(d2.delivery === 'not_delivered' && r2.records[0].code === 'thread_not_sendable' && r2.red[0].unsent_paste === 'unknown', 'an adapter failure during delivery is recorded by name, not as an unconfirmed submit');
+    const r3 = rig({ state: 'working' });
+    await r3.sp.send(r3.adapter, 'pane-1', 'b');
+    assert(r3.sp.dropQueued('pane-1', 'the lane was stopped').delivery === 'dropped' && r3.red.length === 1 && !r3.sp.isQueued('pane-1'), 'dropQueued drops a queued brief visibly');
   }
 
   process.stdout.write(`\ncomposer-send-path: ${passed} passed, ${failed} failed\n`);

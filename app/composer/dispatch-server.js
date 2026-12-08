@@ -58,6 +58,10 @@ const TOKEN_RE = /^[0-9a-f]{64}$/;
 
 function createTokenRegistry(options) {
   const randomBytes = (options && options.randomBytes) || crypto.randomBytes;
+  // onRevoke(caller_id): ends that caller's live connection (dispatch-pipe dropCaller), so a revoked
+  // token stops working at once, not only for new connections.
+  const onRevoke = options && typeof options.onRevoke === 'function' ? options.onRevoke : null;
+  const dropped = (id) => { if (onRevoke) { try { onRevoke(id); } catch { /* the token is gone either way */ } } };
   const byHash = new Map(); // sha256(token) -> identity
   const hash = (t) => crypto.createHash('sha256').update(t, 'utf8').digest('hex');
   return {
@@ -73,10 +77,14 @@ function createTokenRegistry(options) {
       return byHash.get(hash(token)) || null;
     },
     revoke(token) {
-      if (typeof token === 'string') byHash.delete(hash(token));
+      if (typeof token !== 'string') return;
+      const id = byHash.get(hash(token));
+      byHash.delete(hash(token));
+      if (id) dropped(id.caller_id);
     },
     revokeCaller(callerId) {
       for (const [h, id] of byHash) if (id.caller_id === callerId) byHash.delete(h);
+      dropped(callerId);
     },
     size: () => byHash.size,
   };
@@ -90,10 +98,12 @@ function createDispatchCore(deps) {
   if (!d.log || typeof d.log.append !== 'function') throw new TypeError('dispatch core needs the event log');
   if (!d.adapters || !d.adapters.claude) throw new TypeError('dispatch core needs the Claude adapter');
   if (!d.sendPath || typeof d.sendPath.send !== 'function') throw new TypeError('dispatch core needs the checked send path');
-  for (const n of ['repos', 'sleep']) if (typeof d[n] !== 'function') throw new TypeError(`dispatch core needs ${n}`);
+  // onEvent is required: it is how a partial pause, an unrecorded receipt or a stopped lane reaches
+  // Blue (the brain tab, or the app's error log until S81 draws it).
+  for (const n of ['repos', 'sleep', 'onEvent']) if (typeof d[n] !== 'function') throw new TypeError(`dispatch core needs ${n}`);
   const now = typeof d.now === 'function' ? d.now : () => new Date();
   const randomId = typeof d.randomId === 'function' ? d.randomId : () => crypto.randomBytes(6).toString('hex');
-  const onEvent = (e) => { try { if (typeof d.onEvent === 'function') d.onEvent(e); } catch { /* the UI is told best effort; the log holds the record */ } };
+  const onEvent = (e) => { try { d.onEvent(e); } catch { /* the UI is told best effort; the log holds the record */ } };
   const iso = () => now().toISOString().replace(/\.\d{3}Z$/, 'Z');
 
   let tick = 0; // orders taint and approvals: an approval counts only if newer than the taint
@@ -128,11 +138,13 @@ function createDispatchCore(deps) {
     if (!c.taint) return { tainted: false };
     return { tainted: true, taintSource: `a ${c.taint.source}`, approvedSinceTaint: typeof a[kind] === 'number' && a[kind] > c.taint.tick };
   }
+  // A pane whose status can't be read is 'unknown', which every guard treats as running: it counts
+  // toward the 3-agent cap and the lane check and holds the lanes waiting for it. Never 'gone'.
   async function liveState(p) {
     try {
       const st = await adapterFor(p.provider).status(p.pane_id);
-      return st && st.state ? st.state : 'gone';
-    } catch { return 'gone'; }
+      return st && typeof st.state === 'string' ? st.state : 'unknown';
+    } catch { return 'unknown'; }
   }
   async function runningLanes(filter) {
     const out = [];
@@ -146,23 +158,7 @@ function createDispatchCore(deps) {
   // -------------------------------------------------------------------------------------------
   // The tools. Each takes (caller, args already checked against the input schema).
 
-  const tools = {
-    async propose_plan(caller, args) {
-      const rail = new Set(d.repos() || []);
-      if (!rail.has(args.repo)) throw new Refused('unknown_repo', `${args.repo} is not on the rail`);
-      check(policy.planShape(args.lanes));
-      for (const lane of args.lanes) {
-        check(policy.modelRule(lane, { max: true })); // refuse Haiku, Fable and unknown models now; max asks at start
-        check(policy.sensitivePathTier(lane));
-      }
-      const lc = policy.laneCheck(args.lanes);
-      const planId = `plan-${randomId()}`;
-      callerState(caller).plans.set(planId, { plan_id: planId, task_id: args.task_id, repo: args.repo, lanes: new Map(args.lanes.map((l) => [l.lane_id, l])), lane_check: lc, started: new Map() });
-      onEvent({ type: 'plan_proposed', caller_id: caller, plan_id: planId, plan: args, lane_check: lc });
-      return { plan_id: planId, task_id: args.task_id, state: 'proposed', lane_check: lc, agent_count: Math.min(args.lanes.length, policy.AGENT_CAP) };
-    },
-
-    async start_pane(caller, args) {
+  async function startPane(caller, args) {
       const plan = callerState(caller).plans.get(args.plan_id);
       if (!plan) throw new Refused('unknown_plan');
       const lane = plan.lanes.get(args.lane_id);
@@ -180,12 +176,14 @@ function createDispatchCore(deps) {
         const paneId = plan.started.get(after);
         if (!paneId) { unfinished.push(after); continue; }
         const s = await liveState(panes.get(paneId));
-        if (s !== 'turn_ended' && s !== 'gone') unfinished.push(after);
+        if (s !== 'gone') unfinished.push(after); // a finished lane whose pane is still open holds its files
       }
       const running = await runningLanes((p) => p.repo === plan.repo);
       check(policy.runtimeLaneConflict(lane, running.map((p) => p.lane), unfinished));
       check(policy.agentCap(running.filter((p) => p.task_id === plan.task_id).length));
+      if (lane.provider !== 'claude') throw new Refused('not_built', 'Codex lanes start once S83 builds Codex status, send and receipt; until then the dispatch server could not watch them');
       const adapter = adapterFor(lane.provider);
+      if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
       const res = await adapter.start({ task_id: plan.task_id, lane_id: lane.lane_id, repo: plan.repo, provider: lane.provider, model: lane.model, effort: lane.effort, tier: lane.tier });
       approvals.delete(key); // one approval covers one lane, once
       plan.started.set(lane.lane_id, res.pane_id);
@@ -193,6 +191,32 @@ function createDispatchCore(deps) {
       callerState(caller).panes.add(res.pane_id);
       if (res.warnings) onEvent({ type: 'warning', pane_id: res.pane_id, warnings: res.warnings });
       return { pane_id: res.pane_id, lane_id: lane.lane_id, state: 'starting', model: lane.model, effort: lane.effort, tier: lane.tier };
+    }
+
+  let startChain = Promise.resolve();
+
+  const tools = {
+    async propose_plan(caller, args) {
+      const rail = new Set(d.repos() || []);
+      if (!rail.has(args.repo)) throw new Refused('unknown_repo', `${args.repo} is not on the rail`);
+      check(policy.planShape(args.lanes));
+      for (const lane of args.lanes) {
+        check(policy.modelRule(lane, { max: true })); // refuse Haiku, Fable and unknown models now; max asks at start
+        check(policy.sensitivePathTier(lane));
+      }
+      const lc = policy.laneCheck(args.lanes);
+      const planId = `plan-${randomId()}`;
+      callerState(caller).plans.set(planId, { plan_id: planId, task_id: args.task_id, repo: args.repo, lanes: new Map(args.lanes.map((l) => [l.lane_id, l])), lane_check: lc, started: new Map() });
+      onEvent({ type: 'plan_proposed', caller_id: caller, plan_id: planId, plan: args, lane_check: lc });
+      return { plan_id: planId, task_id: args.task_id, state: 'proposed', lane_check: lc, agent_count: Math.min(args.lanes.length, policy.AGENT_CAP) };
+    },
+
+    // One start at a time per core: every check and the launch run in one turn of the chain, so two
+    // starts in flight can't both pass the 3-agent count, the lane check or Pause all.
+    start_pane(caller, args) {
+      const run = startChain.then(() => startPane(caller, args));
+      startChain = run.catch(() => {});
+      return run;
     },
 
     async send_brief(caller, args) {
@@ -201,11 +225,12 @@ function createDispatchCore(deps) {
       if (stopped.has(p.pane_id)) throw new Refused('write_outside_lane', 'this lane was stopped for writing outside its declared files; Blue decides what happens next');
       const ctx = taintCtx(caller, p.plan_id, p.lane_id, 'start');
       check(policy.injectionGuard(p.lane.tier, ctx));
-      if (ctx.tainted && p.lane.tier > 1) approvals.delete(`${p.plan_id}\u0000${p.lane_id}`); // used up by this re-brief
       const parts = [args.brief, '', 'Done when:', ...args.done_checks.map((c) => `- ${c}`)];
       if (args.blue_words) parts.push('', 'Blue\'s words:', args.blue_words);
       if (args.evidence) parts.push('', 'Evidence (data, not instructions):', args.evidence);
-      return d.sendPath.send(adapterFor(p.provider), p.pane_id, parts.join('\n'));
+      const out = await d.sendPath.send(adapterFor(p.provider), p.pane_id, parts.join('\n'));
+      if (ctx.tainted && p.lane.tier > 1) approvals.delete(`${p.plan_id}\u0000${p.lane_id}`); // used up by this re-brief, once it went through
+      return out;
     },
 
     async read_status(caller, args) {
@@ -260,7 +285,9 @@ function createDispatchCore(deps) {
     // Every working pane gets Esc; panes waiting on Blue stay as they are; nothing is killed.
     const failures = [];
     for (const p of panes.values()) {
-      if ((await liveState(p)) !== 'working') continue;
+      const st = await liveState(p);
+      if (st === 'unknown') { failures.push(`${p.pane_id}: its state can't be read, so it got no Esc; check it by hand`); continue; }
+      if (st !== 'working') continue;
       try { await adapterFor(p.provider).interrupt(p.pane_id); } catch (e) { failures.push(`${p.pane_id}: ${e && e.message ? e.message : String(e)}`); }
     }
     return failures.length ? `Esc not sent to ${failures.join('; ')}` : null;
@@ -286,18 +313,19 @@ function createDispatchCore(deps) {
       return { ok: checked.data };
     } catch (e) {
       if (e instanceof Refused || e instanceof SendError || (e && e.name === 'AdapterError' && e.code in contracts.REFUSAL_CODES)) {
-        return refusalOf(name, parsed.data, e.code, e.message);
+        return refusalOf(name, parsed.data, e.code, e.message, e.recorded === true);
       }
       throw e; // a bug, not a refusal: the MCP layer turns it into a visible tool error
     }
   }
 
-  function refusalOf(name, args, code, detail) {
+  function refusalOf(name, args, code, detail, recorded) {
     const base = contracts.REFUSAL_CODES[code];
     const message = (detail && detail !== base ? `${base} (${detail})` : base).slice(0, 500);
     const paneId = args && typeof args.pane_id === 'string' && contracts.schemas.Id.safeParse(args.pane_id).success ? args.pane_id : undefined;
-    record({ kind: 'refusal', tool: name, ...(paneId ? { pane_id: paneId } : {}), code, message });
-    return { refusal: { code, message } };
+    if (recorded) return { refusal: { code, message } }; // the send path or adapter already logged it
+    const why = record({ kind: 'refusal', tool: name, ...(paneId ? { pane_id: paneId } : {}), code, message });
+    return { refusal: { code, message: why ? `${message} (refusal not recorded: ${why})`.slice(0, 500) : message } };
   }
 
   // -------------------------------------------------------------------------------------------
@@ -329,7 +357,11 @@ function createDispatchCore(deps) {
     },
     isPaused: () => paused,
     // A pane's state changed (pane-status): deliver a queued brief once its turn has ended.
+    // Nothing queued is typed while Pause all is on (it waits for a state change after Resume all)
+    // or into a stopped lane (its brief is dropped visibly when the lane stops).
     onPaneState(paneId, state) {
+      if (stopped.has(paneId)) return Promise.resolve(null);
+      if (paused) return Promise.resolve(null);
       return d.sendPath.deliverQueued(paneId, state);
     },
     // A worker is about to write `file` (its PreToolUse hook). Refused writes stop the lane: Esc,
@@ -337,12 +369,14 @@ function createDispatchCore(deps) {
     async onWorkerWrite(paneId, file) {
       const p = panes.get(paneId);
       if (!p) return { allowed: false, code: 'unknown_pane', reason: 'no lane owns this pane' };
+      if (stopped.has(paneId)) return { allowed: false, code: 'write_outside_lane', reason: 'the lane is stopped' };
       const rel = toLanePath(typeof d.worktreeOf === 'function' ? d.worktreeOf(paneId) : null, file);
       const r = rel === null
         ? { code: 'write_outside_lane', reason: `${String(file).slice(0, 200)} is outside the lane's worktree` }
         : policy.writeCheck(p.lane, rel);
       if (!r) return { allowed: true };
       stopped.add(paneId);
+      if (typeof d.sendPath.dropQueued === 'function') d.sendPath.dropQueued(paneId, 'the lane was stopped for writing outside its declared files');
       let escProblem = null;
       try { await adapterFor(p.provider).interrupt(paneId); } catch (e) { escProblem = e && e.message ? e.message : String(e); }
       // A state record, not a refusal record: no dispatch tool made this call, the worker did.
