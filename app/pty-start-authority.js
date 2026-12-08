@@ -57,8 +57,8 @@ function createPtyStartAuthority(deps) {
     if (!fenced) {
       if (found.settingsArg) return refuse('resolve', 'resolve-unexpected-role-hooks');
       // #524: a read-only role whose deployed tools differ gets one visible line on the same Logs
-      // channel, and a copy that grants more (or can't be read) refuses: the pane would otherwise
-      // get that tool under the launch's authority flags while shown as read-only.
+      // channel, and a copy that grants more (or can't be read) refuses, so a pane shown as
+      // read-only never gains a tool.
       const drift = checkRoleTools(req.role, found.tools);
       if (drift) {
         logRefusal(drift.line);

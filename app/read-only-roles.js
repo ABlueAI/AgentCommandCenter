@@ -7,8 +7,8 @@
 // loads the deployed copy in `%USERPROFILE%\.claude\agents\` (copied there by
 // `scripts/sync-roles.ps1`), and only fenced roles had a policy check at launch. So main
 // compares the deployed copy's `tools:` list with the expected one each time such a pane starts:
-//   - a copy that grants any other tool REFUSES the launch: at Medium and High the pane's
-//     --allowedTools would pre-approve an edit tool it gained, while it is shown as read-only;
+//   - a copy that grants any other tool REFUSES the launch, so a pane shown as read-only never
+//     gains a tool;
 //   - a list that isn't an array also refuses (defensive: the resolver already refuses a file
 //     with no tools, so this only guards a future caller);
 //   - a copy that only lacks one of the three starts, with a line in Logs (fewer tools is safe).
