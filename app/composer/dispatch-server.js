@@ -288,7 +288,7 @@ function createDispatchCore(deps) {
       // Tier 1 starts or is re-briefed without his approval.
       noteInput(caller, 'receipt');
       if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
-      for (const sig of watch.onReceipt(p.pane_id, r)) signal(sig);
+      for (const sig of watch.onReceipt(p.pane_id, asWatched(r))) signal(sig);
       const { warnings, why, ...out } = r; // eslint-disable-line no-unused-vars
       return out;
     },
@@ -319,6 +319,9 @@ function createDispatchCore(deps) {
     if (!TAINT_SOURCES.includes(source)) throw new TypeError(`unknown input source ${source}`);
     c.taint = { source, tick: ++tick };
   }
+
+  // The adapter's receipt answer (receipt_state) as the lane watch reads it (state).
+  const asWatched = (r) => ({ state: r && r.receipt_state, receipt: r && r.receipt, reason: r && r.reason, why: r && r.why });
 
   // A lane-watch signal reaches Blue: the brain tab (onEvent), and, for a lane that failed twice,
   // a state record in the event log, so the red node survives a restart.
@@ -426,10 +429,10 @@ function createDispatchCore(deps) {
         if (!p) continue;
         let r;
         try { r = await adapterFor(p.provider).receipt(p.pane_id); } catch (e) {
-          r = { state: 'unreadable', reason: `the receipt could not be read (${e && e.message ? e.message : e})`.slice(0, 300) };
+          r = { receipt_state: 'unreadable', reason: `the receipt could not be read (${e && e.message ? e.message : e})`.slice(0, 300) };
         }
         if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
-        for (const s2 of watch.onReceipt(p.pane_id, r)) { signal(s2); out.push(s2); }
+        for (const s2 of watch.onReceipt(p.pane_id, asWatched(r))) { signal(s2); out.push(s2); }
       }
       return out;
     },
@@ -492,6 +495,8 @@ function toLanePath(worktree, file) {
 
 function createDispatchMcpServer(core, caller) {
   if (!caller || !contracts.schemas.Id.safeParse(caller.caller_id).success) throw new TypeError('a dispatch server needs a caller');
+  // S78: a worker's token is for its own "ask" server (worker-server.js), never the dispatch tools.
+  if (caller.role === 'worker') throw new TypeError('a worker token never reaches the dispatch server');
   const server = new McpServer({ name: SERVER_NAME, version: String(contracts.CONTRACT_VERSION) });
   for (const name of contracts.TOOL_NAMES) {
     const tool = contracts.TOOLS[name];

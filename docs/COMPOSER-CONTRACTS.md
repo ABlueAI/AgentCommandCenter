@@ -81,6 +81,7 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 | `launcher_guard_denied` | the launcher's guards (authority, worktree, fence, environment scrub) |
 | `write_outside_lane` | the lane wrote outside its declared files and was stopped |
 | `receipt_unreadable` | the receipt didn't fit its schema or size cap |
+| `rebrief_limit_reached` | (S78, V3a) the lane failed twice: no third brief |
 | `not_built` | the stand-in server doesn't do this; S77 will |
 
 ## Receipts (V4a, V4b)
@@ -111,7 +112,8 @@ is passed on as given (V4b). `parseReceiptMessage()` reads the Stop hook's
 - two or more blocks: the last one counts, and if a block opens after the last closed one (a
   cut-off receipt), the result is `unreadable`, never the older receipt.
 
-How the Stop hook's message reaches the app, and the "receipt not received" watch, are S78's.
+How the Stop hook's message reaches the app, and the "receipt not received" watch, are S78's
+(below, "Receipts, ask and the lane watch (S78)").
 
 ## The event log (V5)
 
@@ -253,6 +255,62 @@ Not wired into `app/main.js` yet: the Composer pane is its only client and S80 s
 S80 (its row says so since PR #490) starts the listener, mints the pane's token (kept out of files
 and other panes' environments), writes its `--mcp-config`, wires the adapters to the launcher and
 feeds the core Blue's approvals, pane states and workers' PreToolUse writes.
+
+## Receipts, ask and the lane watch (S78)
+
+Four files in `app/composer/`, plus small changes to the adapter and the dispatch core:
+
+- `receipt-hook.js`: the `Stop` hook a **worker** pane runs (its own `--settings` carry it;
+  `receiptHookSettings(command)` builds the entry). It takes exactly two fields out of the hook
+  payload, `hook_event_name` (only `Stop`) and `last_assistant_message`, and writes one record to the
+  file `MAKO_RECEIPT_FILE` names: an absolute path inside a `mako-receipts` folder, ending
+  `<pane>.receipt.json`; any other value writes nothing. The record is `{v: 1, at, state, ...}`
+  with `state` `text` (with the `message`), `missing`, `not_text` or `oversize` (with the byte count,
+  never the text, past 16 KiB); it is written to a temporary file and renamed over the target. It
+  always exits 0 and prints nothing. The pane-status reporter is unchanged: it still reads only
+  `hook_event_name`, for every pane, so Blue's own panes hand their last message to nothing.
+- `receipt-store.js`: the app's side. `read(pane, since)` reads the record (refused past six times
+  the cap plus 1 KiB, the most JSON escaping can make of a 16 KiB message), checks its exact fields
+  and checks the receipt with `parseReceiptMessage()`. It answers `ok` (certainty labels as given),
+  `unreadable` with the reason (a malformed record, a message that wasn't text or was too large, a
+  file that can't be read), or `none` with `why`: `no_receipt` (a final message with no block, or
+  none at all), `not_received` (no record: the hook never wrote) or `earlier_turn` (a record older
+  than this turn's brief, which never counts). The adapter's `receipt` call uses it as its
+  `readReceipt` dependency.
+- `lane-watch.js`: bookkeeping only; it types, starts and stops nothing. **V3a:** a receipt saying
+  `failed`, an unreadable receipt, or a turn that ended with no receipt (including "receipt not
+  received") is a failure. After the first, one re-brief may go in under the lane's own tier: Tier 1
+  by itself, Tier 2 after Blue's "start" (used up by it), Tier 3 after the phrase. After the second,
+  the node turns red (`lane_failed`, once, with the last reason, and a `state` record in the event
+  log) and `send_brief` answers `rebrief_limit_reached`. A turn that ends while the pane waits on
+  Blue, waits for a usage reset, is paused, or after Esc doesn't count. **V4a:** a briefed pane idle
+  (turn ended, or a status that can't be read) for 15 seconds without its receipt counted is due a
+  receipt read; no record is "receipt not received". **V4d:** 90 minutes since a lane's first brief
+  with no `done` receipt gives `long_run`, once. **V7:** 5 failed tool calls in a row give
+  `failed_tries`, once per run; a usage stop gives `waiting_for_reset` with "waiting for reset at
+  HH:MM", and while it waits neither warning fires. None of them stops anything.
+- `worker-server.js`: the workers' own tool server (V2b), exactly one tool, `ask` (`question` up to
+  1,000 characters, optional 2 to 4 `options`; answers `question_id`, `answered`, and the `answer`
+  exactly when answered). The question becomes a `worker_question` card; only `answer()`, an
+  app-only call from Blue's click, answers it (with buttons, only one of them); after 10 minutes the
+  worker hears `answered: false` and the card stays up. One open question per pane. The event log
+  gets a `state` record that the pane asked Blue, without the worker's text. It runs on the same
+  listener and shim as the dispatch server (`dispatch-pipe.js`, `dispatch-shim.js`), as a second
+  listener with its own token registry, minted with `role: "worker"`; the dispatch server refuses a
+  worker token and the worker server refuses any other.
+
+The dispatch core takes the watch as `watch` (or makes one on its clock), feeds it from
+`send_brief`, `read_receipt`, `interrupt`, Pause all and `onPaneState`, and adds app-only
+`tickWatch()` (on a timer), `onToolResult(pane, ok)`, `onUsageLimit(pane, resetAt)` and
+`laneView(pane)`. A receipt read still taints the Composer's turn (S77's injection guard), so a
+planted instruction in a receipt starts nothing above Tier 1.
+
+Not wired into `app/main.js` yet, as with S77: S80 sets `MAKO_RECEIPT_FILE` and the receipt hook
+in each worker's `--settings`, passes `readReceipt` to the Claude adapter, starts the workers'
+listener and mints their tokens, runs `tickWatch()` on a timer, and feeds `onToolResult` and
+`onUsageLimit`. Not verified: which hook reports a failed tool call (Claude Code's
+`PostToolUseFailure`, if it has one) and where a usage stop's reset time can be read; S80 checks
+both against the installed Claude Code before wiring them.
 
 ## The stand-in server
 
