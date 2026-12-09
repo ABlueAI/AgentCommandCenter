@@ -143,6 +143,24 @@ process.stdout.write('\nusage stop from the usage figures: waiting for reset, ne
   assert(/usageResetAt: window\.ccBrainStage\.usageResetAt\(\{ status: s \? s\.state : 'unknown', staleFrom: [^}]*lastOutputAt: t\.brain\.lastOutputAt \},\s*brainUsage, Date\.now\(\), window\.ccStallWatch\)/.test(input), 'brainInput passes the usage reset to the task model');
 }
 
+process.stdout.write('\nstored status: a stale unknown keeps the working history, another unknown drops it\n');
+{
+  const working = B.nextStatus(null, { paneId: 'p', state: 'working' });
+  eq(working, { state: 'working', reason: '', staleFrom: '' }, 'first view: stored');
+  eq(B.nextStatus(working, { state: 'working' }), null, 'same state: no change');
+  const stale = B.nextStatus(working, { state: 'unknown', reason: 'stale' });
+  eq(stale.staleFrom, 'working', 'working aged into a stale unknown remembers working');
+  eq(B.nextStatus(stale, { state: 'unknown', reason: 'stale' }), null, 'the same stale unknown again: no change');
+  const removed = B.nextStatus(stale, { state: 'unknown', reason: 'hook-removed' });
+  eq(removed, { state: 'unknown', reason: 'hook-removed', staleFrom: '' }, 'status reporting removed after a stale unknown: a new status that forgets working');
+  eq(B.buildTask(pane('pr1', 'unknown', { staleFrom: removed.staleFrom, lastOutputAt: NOW - 30 * MIN }), NOW).stalled, false, 'so a silent pane with reporting removed is not Stalled');
+  const attention = B.nextStatus(null, { state: 'attention', reason: 'permission' });
+  eq(B.nextStatus(attention, { state: 'attention', reason: 'other' }), null, 'a reason change outside unknown keeps the stored status (its wait time stands)');
+  const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+  const note = appSrc.slice(appSrc.indexOf('function brainNoteStatus('), appSrc.indexOf('function brainInput('));
+  assert(/window\.ccBrainStage\.nextStatus\(brainStatus\.get\(view\.paneId\), view\)/.test(note) && /if \(next\) \{/.test(note), 'app.js stores the pane status through nextStatus');
+}
+
 process.stdout.write('\nurgency order and layout: higher = more urgent\n');
 {
   const tasks = [
