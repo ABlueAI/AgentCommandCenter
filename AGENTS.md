@@ -543,7 +543,9 @@ something it can decide, such as whether one more push or review run may go in, 
 the run cap, an OSS verdict or a taste call (look and feel, naming) it has a recommendation for, a
 gap in Codex's pass, or what to do after 3 failed attempts at a blocker. It takes its recommended
 default, records it in the TLDR as a `🤖 Claude decided:` line, and goes on; Blue's merge approves
-it, or he says otherwise on the PR. Blue keeps merging and approving reviews (his GitHub approval).
+it, or he says otherwise on the PR. Every such line, the D-090 ones below and those docs/RUNNER.md
+and docs/SWEEPER.md ask for included, is a 🔴, 🟡 or 🟢 🤖 item in the form and place "The TLDR"
+gives its colour (D-123). Blue keeps merging and approving reviews (his GitHub approval).
 Besides the gates elsewhere in this file (such as an exception to the China-origin rule, and Medium
 authority's "ask before commands with side effects"), only these stop for Blue:
 

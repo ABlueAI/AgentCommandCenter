@@ -165,7 +165,8 @@ resume a fenced role, and `repo` says where a resume runs (Claude Code keeps ses
 state (`not_started`, `pane_gone`, `waiting_on_you` or `resumed`, from the live panes), its last
 state, and whether Restart is ready. Restart resumes the task's session (or starts it fresh if it
 never had one). Tier 1 restarts on Blue's click; Tier 2 asks for "start" again; Tier 3 asks for the
-safe phrase again, and is refused with `phrase_check_unavailable` until S79's check exists; nothing
+safe phrase again (S79: an approval typed for that restart, used up by it; a start approval for the
+same lane doesn't count), and is refused with `phrase_check_unavailable` while the check can't run; nothing
 restarts while Pause all is on; a fenced role is never restarted. Resume all restarts Tier 1 tasks
 by itself and lists the rest as waiting. Restart resumes a session only if a pane ever ran it; a
 Claude start killed before its launch starts fresh with the session id its intent minted. Drop
@@ -204,8 +205,8 @@ The real server, in the main process, on the same eight schemas as the stand-in.
 - `dispatch-policy.js`: the pure checks. Model rule: an allowlist (`opus-5.5` and `sonnet-5.5` for
   Claude, `gpt-*` for Codex); Haiku, Fable and anything unlisted are `model_not_allowed`; Opus 5.5 at
   `max` is `model_needs_ask` until Blue approves it. Tiers: 1 starts; 2 is `tier_needs_start` until
-  Blue's "start"; 3 is `phrase_check_unavailable` until S79 supplies the phrase check, then
-  `tier_needs_phrase`. Injection guard: once a worker, a receipt or a web page is the newest input
+  Blue's "start"; 3 is `phrase_check_unavailable` while S79's phrase check can't run (with its
+  reason), and `tier_needs_phrase` until Blue types the phrase for that lane. Injection guard: once a worker, a receipt or a web page is the newest input
   in the Composer's turn, anything above Tier 1 is `runtime_mode_escalation_denied` until Blue
   approves it again or speaks. Lane check (shared files with no `after` order between them; paths
   compared case-insensitively, either slash), the 3-agent count per task, and the sensitive paths,
@@ -338,6 +339,67 @@ listener and mints their tokens (`receiptReader` builds the adapter's `readRecei
 `onUsageLimit`. Not verified: which hook reports a failed tool call (Claude Code's
 `PostToolUseFailure`, if it has one) and where a usage stop's reset time can be read; S80 checks
 both against the installed Claude Code before wiring them.
+
+## The safe phrase (S79)
+
+Tier 3's approval (docs/COMPOSER-V1.md "The safe phrase"). Four files:
+
+- `app/composer/safe-phrase.js`: the core. Blue's phrase is kept only as a scrypt hash (Node's
+  crypto; N 2^15, r 8, p 1, a 16-byte salt) encrypted by Electron safeStorage, in
+  `mako-safe-phrase.json` under userData; the digest of what Mako last wrote is kept in
+  `secure.json` (`safePhraseDigest`). A phrase is 12 to 256 characters, compared after Unicode NFC
+  with runs of white space as one space, case kept. Nothing about the phrase is logged or returned:
+  every answer is a fixed code and reason.
+  - States: `not_set`, `ok`, and four that refuse Tier 3 with `phrase_check_unavailable` and their
+    reason: `unavailable` (safeStorage), `unreadable` (won't read, decrypt or parse), `missing` (a
+    digest on record but no file) and `changed` (a file Mako has no record of writing; Blue is
+    warned once, and it stays changed for the run even if the file is put back). The first phrase
+    is set without Windows Hello only in `not_set`; any other state, or changing a set phrase, needs
+    Windows Hello (`resetWithHello`). Nothing is ever stored in plain text.
+  - Approvals: `approve(scope, phrase)` with scope `{ kind: 'start', plan_id, lane_id }` or
+    `{ kind: 'restart', task_id, lane_id }`. A correct phrase gives that scope one approval for 10
+    minutes; `gate(scope)` looks, `use(scope)` uses it up. An approval for one lane never passes
+    another lane, or a restart of the same lane. Three wrong tries lock it for 15 minutes; the lock
+    and the count of wrong tries are kept in the file, so a restart of Mako clears neither. A reset
+    after Hello clears both and drops approvals given under the old phrase.
+  - `dispatchHooks(sp)` gives S77's `phraseGate` and `phraseUsed` (the dispatch core calls
+    `phraseUsed` once a Tier 3 start went through, and as a Tier 3 re-brief is sent, before the
+    send, so two re-briefs in flight can't share one approval) and S76's adapter hooks
+    `phraseCheckAvailable` and `usePhraseApproval` (a Tier 3 restart needs a restart approval for
+    that task's lane; the caller's word "phrase" alone is `tier_needs_phrase`). S80 wires both.
+  - `checkOutgoingText(text)`: the talk-box check. A message that is the phrase, or has it on a line
+    of its own, is refused with `phrase_in_talk_box` and never echoed. A phrase inside a longer line
+    is not caught (one scrypt run per word window would be too slow). S80's write path to the
+    Composer pane calls it on every talk-box message. `{ ok: true, checked: false }` means one of
+    two things. With `state`, no usable phrase is stored: on `not_set` (none was ever set) the
+    message goes; on any other state (`missing`, `changed`, `unreadable`, `unavailable`) a phrase
+    may exist but can't be compared, so S80 sends it with a visible notice that the talk-box check
+    is off (Tier 3 is refused in those states). With `capped: true`, more than 20 lines had the
+    phrase's word count, or the message was longer than 64 KiB, and the rest went unchecked, so S80
+    holds the message and tells Blue why.
+  - `PHRASE_DENY_RULES`: `Read(//**/mako-safe-phrase.json)` and `Edit(//**/mako-safe-phrase.json)`.
+    Every Claude pane the launcher starts carries them in its one `--disallowedTools` list (joined to
+    a fenced role's list or the authority level's, or before `--agent` when neither applies), and
+    `dispatch-policy.js workerDenyRules` gives them to every worker, Tier 3 included. The rule syntax
+    (`//` for an absolute path, a Windows path matched in its `/c/...` form) is the builder's reading
+    of Claude Code's permission docs, not verified against the installed Claude Code (S80 checks).
+    Codex and Gemini panes have no such per-path list.
+- `app/composer/windows-hello.js`: the reset's Windows Hello check through Windows' own consent API
+  (`UserConsentVerifier`) from Windows PowerShell 5.1, with a fixed script and message; only an
+  exact `result:Verified` passes; cancelled, failed, not available, a timeout (2 minutes), extra
+  output or a non-zero exit refuses. No new dependency (docs/decisions/OSS-windows-hello.md).
+- `app/safe-phrase-ipc.js`: `safe-phrase-status`, `safe-phrase-set`, `safe-phrase-reset`,
+  `safe-phrase-approve`, each behind the trusted-sender gate; inputs over 1,024 characters refused.
+- `app/renderer/safe-phrase-view.js`: the Settings page's "Safe phrase" box and the app's own
+  phrase window for one lane (`askForLane`, which S81's plan card calls). Phrase fields take typing
+  only: paste, drop, autofill and any insert not right after a real key press are refused, and a
+  field is cleared as soon as its value is sent.
+
+The limit, as docs/COMPOSER-V1.md says: any program running under Blue's Windows account could
+still read or replace the stored hash. The deny rules cover only Claude Code's own Read and Edit
+tools in Claude panes, not a shell (Bash, PowerShell) or a Codex or Gemini pane; the change warning
+catches a replaced hash file or lock, but not one rewritten together with the digest in
+secure.json. The main control is that the phrase is typed only in Mako's own window.
 
 ## The stand-in server
 
