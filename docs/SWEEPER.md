@@ -36,6 +36,11 @@ BLUE-CHECKLIST.md step 70 covers the notifications (its push-trigger part is wit
   so a schedule changed back without the window can't make fires skip work.
 - **Busy days: hourly**, at :37 Eastern (`CRON_TZ=America/New_York 37 * * * *`), only on a day Blue tells his main chat he is "busy". The main chat changes the routine's schedule
   (not its window) and changes it back to the default when that day ends or Blue says so.
+- **Full-tilt week: hourly until 2026-12-16** (Blue, D-114; docs/DECISIONS.md, 2026-12-08). The
+  routine runs hourly at :37 Eastern (read back 2026-12-08 about 21:35 UTC:
+  `CRON_TZ=America/New_York 37 * * * *`) through 2026-12-16 Eastern, whether or not Blue says
+  "busy"; then the daily main chat sets it back to the default above and records the read-back
+  here.
 - **No fire on a push to `main`.** Blue removed that trigger on 2026-11-28 ("that is truly
   overkill", 2026-11-27, about a sweep on every merge); nobody adds it back without his word.
 - **Many merges at once:** when Blue tells his main chat that 3 or more PRs merged, the main chat
@@ -188,7 +193,7 @@ For each open PR you didn't touch in Jobs A to C this fire, skip it if anyone pu
 - In FINISH, list each PR this job skipped (the 20-minute window or a live runner lock) or left for the next fire (the 2-PR cap) as "NOT READY: <next step> left for the next fire".
 
 BUILDS AHEAD (Blue, 2026-12-08, D-115; AGENTS.md "How work flows" step 2, "Build ahead"; wins over Job C and Job E for a PR labelled builds-ahead)
-- A builds-ahead PR names its base #X at the start of its TLDR's Summary ("Built ahead on #X"). If it names no single PR #X in this repository, change nothing on it and list it in FINISH as "NOT READY: builds-ahead with no readable base".
+- A builds-ahead PR names its base #X at the start of its TLDR's Summary ("Built ahead on #X"); only that first sentence names the base, and a level-two PR's next sentence ("#X builds ahead on #W.", D-116) is not read as a second base. If it names no single PR #X in this repository, change nothing on it and list it in FINISH as "NOT READY: builds-ahead with no readable base".
 - While #X is open, Jobs C and E do nothing on it: no review run, no Codex re-trigger, no mark-ready, and it is not stalled work. Job A may still merge main into it on a conflict, as for any draft. Never merge #X's head into it; that is its builder's step.
 - Once #X has merged, and Job E's 20-minute and runner-lock skips don't apply, its next due step is the rule's item 4: merge main (a conflict in that merge goes as Job A says), check that #X's last head is an ancestor of the PR's head (git merge-base --is-ancestor) and that the diff against main holds none of #X's changes, then remove the builds-ahead label and update the Summary's start to "Built ahead on #X (merged <date>)."; after that it is an ordinary draft for Job E (review run 1 once CI is green). If either check fails, leave the label on and list it in FINISH as "NOT READY: builds ahead on #X (its changes still in the diff)".
 - If #X was closed unmerged, change nothing on it and list it in FINISH as "NOT READY: builds ahead on #X, closed unmerged (its builder or the next runner fire moves or closes it; its session stays claimed until then)".

@@ -9,6 +9,9 @@
   discovers *.Tests.ps1. Running it here puts it on GitHub's Windows runner, where it starts the
   real hook script with a fake gh.exe (a copy of node) on PATH. No GitHub API, token or network.
 #>
+# The Node suite times its scans against fixed budgets (2,000 ms an input, 500 ms in its fuzz loop),
+# so when run-pester.ps1 runs suites in parallel it must have the processor to itself (issue #509).
+# run-pester: run alone
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $suite = Join-Path (Join-Path (Join-Path (Split-Path -Parent $here) '.claude') 'hooks') 'account-guard.test.js'
 

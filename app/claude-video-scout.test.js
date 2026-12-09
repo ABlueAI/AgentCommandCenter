@@ -68,6 +68,7 @@ async function fixture(t, opts = {}) {
     GH_TOKEN: 'discard-me', GITHUB_TOKEN: 'discard-me', HTTPS_PROXY: 'discard-me',
   };
   let claudeCalls = 0;
+  const fixtureLog = () => assert.fail('No helper stop is logged in a run that completes');
   const run = async (exe, args, options) => {
     calls.push({ exe, args, ...options });
     if (exe === 'claude') {
@@ -120,7 +121,7 @@ async function fixture(t, opts = {}) {
       if (name === opts.missing) return null;
       return opts.locations?.[name] ?? name;
     },
-    run,
+    run, log: fixtureLog,
     verifyPolicy: () => ({ ok: !opts.managed }),
     transcribe: async (pcm, { durationSeconds }) => {
       assert(!opts.noAudio, 'A silent video should not invoke Whisper');
@@ -137,7 +138,7 @@ async function fixture(t, opts = {}) {
   });
   const analysisCalls = () => calls.filter(({ exe, args }) => exe === 'claude' && !args.includes('auth'));
   const extractions = () => calls.filter(({ exe, args }) => exe === 'ffmpeg' && args.includes('-frames:v') && !args.includes('-fps_mode'));
-  return { analyze, calls, root, estimates, analysisCalls, extractions };
+  return { analyze, calls, root, estimates, analysisCalls, extractions, fixtureLog };
 }
 
 test('runs both downloader calls with a minimal environment and a dedicated output folder', async (t) => {
@@ -150,6 +151,13 @@ test('runs both downloader calls with a minimal environment and a dedicated outp
   assert.deepEqual(lookup.env, download.env);
   assert.deepEqual(download.env, { TEMP: download.cwd, TMP: download.cwd, TMPDIR: download.cwd });
   assert.equal(download.args[download.args.indexOf('-o') + 1], path.join(download.cwd, 'video.mp4'));
+});
+
+test('hands Mako\'s log to every helper run, so a stop after exit reaches the Logs tab (#494)', async (t) => {
+  const { analyze, calls, fixtureLog } = await fixture(t);
+  await analyze();
+  assert.ok(calls.some(({ exe }) => exe === 'yt-dlp') && calls.some(({ exe }) => exe === 'claude'), 'both run paths were used');
+  for (const call of calls) assert.equal(call.log, fixtureLog, call.exe + ' got Mako\'s log');
 });
 
 test('keeps its work folder under the OS temp folder by default, not the Video Scout Library', async (t) => {
@@ -824,6 +832,53 @@ test('the real process runner times out, caps output and reports a missing execu
   assert.equal(loud.stopped, 'produced too much output');
   const missing = await runProcess(path.join(os.tmpdir(), 'mako-no-such-tool-' + process.pid + (process.platform === 'win32' ? '.exe' : '')), [], { ...opts, timeoutMs: 5000 });
   assert.equal(missing.error?.code, 'ENOENT');
+});
+
+test('a Windows stop after the helper exited ends the run even while a descendant holds the pipes (#494)', async (t) => {
+  // The helper starts a grandchild that inherits stdout and stderr, then exits. 'close' can't fire
+  // until the grandchild lets go of the pipes (4 s), so a cancel must not wait for that. This proves
+  // with a real process that dropping our pipe ends lets 'close' fire while a holder is alive. On a
+  // real Windows runner a Node grandchild doesn't keep the helper's pipes (CI, 2026-12-08: 'close'
+  // came before the cancel), so the setup can't be built there; the Windows branch itself is covered
+  // by the fixture cases in claude-video-scout-process.test.js, which run on every platform.
+  if (process.platform === 'win32') {
+    t.skip('a Node grandchild does not hold the helper\'s pipes on Windows; see claude-video-scout-process.test.js');
+    return skipped;
+  }
+  const helpers = require('./helper-programs');
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const realSpawn = helpers.spawn;
+  let child;
+  helpers.spawn = (...args) => (child = realSpawn(...args));
+  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+  try {
+    const controller = new AbortController();
+    const kills = [];
+    const lines = [];
+    const running = runProcess(process.execPath, ['-e',
+      "require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 4000)'], { stdio: 'inherit' }).unref();"], {
+      env: process.env, cwd: os.tmpdir(), signal: controller.signal, timeoutMs: 20000,
+      killTree: (pid, done) => { kills.push(pid); done(); }, log: (line) => lines.push(line),
+    });
+    let settled = false;
+    running.then(() => { settled = true; }, () => { settled = true; });
+    await new Promise((resolve) => (child.exitCode !== null ? resolve() : child.once('exit', resolve)));
+    // Proves the setup: the helper has exited, yet the run hasn't ended because the grandchild
+    // still holds the pipes.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(settled, false, 'the grandchild holds the pipes, so the run is still waiting for close');
+    const stoppedAt = Date.now();
+    controller.abort();
+    const result = await running;
+    assert.equal(result.stopped, 'cancelled');
+    assert.ok(Date.now() - stoppedAt < 2500, 'the cancel did not wait for the descendant to release the pipes');
+    assert.deepEqual(kills, [], 'no tree kill on a PID that may have been reused');
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /^node(\.exe)? was stopped \(cancelled\) after it had exited, so its process tree was not killed: .*temporary folder/);
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+    helpers.spawn = realSpawn;
+  }
 });
 
 test('IPC refuses credentials, ports, bad pane IDs and over-long focus before any work', async () => {

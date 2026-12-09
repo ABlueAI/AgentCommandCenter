@@ -70,7 +70,10 @@ function findTool(name) {
   throw new ScoutError(`${name} could not be resolved (${result.reason}).`);
 }
 
-function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree }) {
+// Where a stop that couldn't reach the process tree is reported: main passes the Logs tab's log.
+const warnLine = (line) => console.warn('[claude-video-scout] ' + line);
+
+function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree, log = warnLine }) {
   if (signal.aborted) return Promise.resolve({ stopped: 'cancelled' });
   return new Promise((resolve, reject) => {
     const windows = process.platform === 'win32';
@@ -84,11 +87,28 @@ function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree })
     let error;
     let inputError;
     let stopped;
+    let exited = false;
     let terminating = Promise.resolve();
     const stop = (reason) => {
       if (stopped) return;
       stopped = reason;
       if (!child.pid) return;
+      // Exit-state check before kill (#270). 'exit' can fire well before 'close' (a descendant may
+      // still hold the pipes), and once the child has exited Windows may hand its PID to an unrelated
+      // process: `taskkill /T /F` on it would kill that process's whole tree. taskkill /T also finds
+      // descendants only through a live parent, so after exit it could never reach this run's tree
+      // anyway. Off Windows the group kill stays: a process group ID isn't reused while any member
+      // is alive, and a group with no members left answers ESRCH, which is already handled.
+      // 'close' waits for every holder of the pipes to let go, so a descendant still holding them
+      // would leave this stop unanswered (#494): drop our ends of the pipes so 'close' fires and
+      // the run ends as stopped, and say that the tree was not killed. Ending the descendant itself
+      // would need a Windows Job Object.
+      if (windows && exited) {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        log(`${path.basename(exe)} was stopped (${reason}) after it had exited, so its process tree was not killed: a child process it started may still be running, and may keep the run's temporary folder from being removed until it ends. Check Task Manager for it if the run seemed stuck.`);
+        return;
+      }
       terminating = new Promise((done) => {
         if (windows) {
           killTree(child.pid, () => {
@@ -115,6 +135,7 @@ function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree })
     };
     child.stdout.on('data', collect(stdout));
     child.stderr.on('data', collect(stderr));
+    child.on('exit', () => { exited = true; });
     child.on('error', (err) => { error = err; });
     child.stdin.on('error', (err) => { inputError = err; });
     child.on('close', (code) => {
@@ -473,7 +494,7 @@ async function readArtifact(file, maxBytes, reason) {
 }
 
 async function analyzeVideo({ url, focus, settings: rawSettings, signal, progress, transcribe, confirm, baseEnv, killTree,
-  verifyPolicy, locate = findTool, run = runProcess, tempRoot = os.tmpdir(),
+  verifyPolicy, locate = findTool, run = runProcess, tempRoot = os.tmpdir(), log = warnLine,
   removeDir = (dir) => fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }) {
   const checked = normalizeClaudeVideoSettings(rawSettings);
   if (!checked.ok) throw new ScoutError(checked.error);
@@ -492,7 +513,7 @@ async function analyzeVideo({ url, focus, settings: rawSettings, signal, progres
   const mediaEnv = { ...env, TEMP: dir, TMP: dir, TMPDIR: dir };
   const claudeEnv = { ...mediaEnv, CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
   const invoke = (exe, args, { input, timeoutMs = 60000, childEnv = mediaEnv } = {}) =>
-    run(exe, args, { cwd: dir, env: childEnv, signal, input, timeoutMs, killTree });
+    run(exe, args, { cwd: dir, env: childEnv, signal, input, timeoutMs, killTree, log });
   const askClaude = async (input) =>
     readReport(await invoke(claude, ANALYSIS_ARGS, { input, childEnv: claudeEnv, timeoutMs: 600000 }));
   const work = async () => {
@@ -513,7 +534,7 @@ async function analyzeVideo({ url, focus, settings: rawSettings, signal, progres
     const deno = await locate('deno', env);
     const invokeDownloader = (args, timeoutMs = 60000) => run(tools['yt-dlp'],
       path.isAbsolute(deno ?? '') ? ['--js-runtimes', `deno:${deno}`, ...args] : args,
-      { cwd: downloadDir, env: downloadEnv, signal, timeoutMs, killTree });
+      { cwd: downloadDir, env: downloadEnv, signal, timeoutMs, killTree, log });
     const video = path.join(downloadDir, 'video.mp4');
     progress('Checking video availability…');
     const metadata = await invokeDownloader(metadataArgs(url));

@@ -114,6 +114,35 @@ process.stdout.write('\ntasks: states, stall watch, usage stop\n');
   eq(hostile.title, '<img src=x onerror=1> bell', 'control characters are blanked; markup stays plain text');
 }
 
+process.stdout.write('\nusage stop from the usage figures: waiting for reset, never Stalled (Codex P2 on 06450b6)\n');
+{
+  const SW = require('./stall-watch');
+  const resetsAt = Math.floor((NOW + 90 * MIN) / 1000);
+  const full = { ok: true, fiveHour: { usedPercentage: 100, resetsAt }, sevenDay: { usedPercentage: 40, resetsAt: resetsAt + 86400 } };
+  const notFull = { ok: true, fiveHour: { usedPercentage: 99, resetsAt } };
+  const r = (status, silentMin, extra, usage) => B.usageResetAt(Object.assign({ status, lastOutputAt: NOW - silentMin * MIN }, extra || {}), usage === undefined ? full : usage, NOW, SW);
+  eq(r('working', 2), resetsAt * 1000, 'a working pane silent for a minute or more while the 5-hour window is full: its reset time');
+  eq(r('working', 0.5), null, 'silent under a minute: not a usage stop yet');
+  eq(r('unknown', 25, { staleFrom: 'working' }), resetsAt * 1000, 'a status aged from working into a stale unknown counts as working');
+  eq(r('unknown', 25), null, 'an unknown status that was not working: none');
+  eq(r('failed', 0), resetsAt * 1000, 'a failed pane in a usage stop: its reset time');
+  eq(r('idle', 30), null, 'an idle pane: none');
+  eq(r('attention', 30), null, 'a pane waiting on Blue: none (it still needs you)');
+  eq(r('working', 30, null, notFull), null, 'no window full: none');
+  eq(r('working', 30, null, null), null, 'no usage figures: none');
+  eq(B.usageResetAt({ status: 'working', lastOutputAt: NOW - 30 * MIN }, full, NOW, null), null, 'no stall-watch module: none');
+  const waiting = B.buildTask(pane('u', 'working', { lastOutputAt: NOW - 25 * MIN, usageResetAt: r('working', 25) }), NOW);
+  eq([waiting.state, waiting.stalled, /^Waiting for reset at \d{1,2}:\d\d/.test(waiting.word)], ['working', false, true], '25 silent minutes in a usage stop: Waiting for reset, not Stalled');
+  const stalled = B.buildTask(pane('u', 'working', { lastOutputAt: NOW - 25 * MIN, usageResetAt: r('working', 25, null, notFull) }), NOW);
+  eq([stalled.state, stalled.stalled], ['needs', true], 'the same pane with no window full is Stalled');
+  // The production path: app.js keeps the stall watch's usage read for the brain tab and passes the
+  // reset through brainInput (the brain harness drives brainInput itself in Electron).
+  const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+  assert(/usage = await cc\.usageRead\(\);[\s\S]{0,400}brainUsage = usage && usage\.ok !== false \? usage : null;[\s\S]{0,120}stallWatch\.setUsage\(usage\)/.test(appSrc), 'app.js keeps the stall watch\'s usage read for the brain tab');
+  const input = appSrc.slice(appSrc.indexOf('function brainInput('), appSrc.indexOf('function brainOutputParsed('));
+  assert(/usageResetAt: window\.ccBrainStage\.usageResetAt\(\{ status: s \? s\.state : 'unknown', staleFrom: [^}]*lastOutputAt: t\.brain\.lastOutputAt \},\s*brainUsage, Date\.now\(\), window\.ccStallWatch\)/.test(input), 'brainInput passes the usage reset to the task model');
+}
+
 process.stdout.write('\nurgency order and layout: higher = more urgent\n');
 {
   const tasks = [
@@ -471,6 +500,72 @@ process.stdout.write('\nS81 node marks: setMarks shows the Composer log\'s words
   let threw = '';
   try { B.screenLines([row('a')], {}); } catch (e) { threw = e.kind; }
   eq(threw, 'chrome-filter-missing', 'no noise filter: refuses instead of passing noise through');
+}
+
+process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 on 06450b6)\n');
+{
+  // A stub that tracks the focused element as a browser does: removing it (or a parent) from the
+  // page drops focus to nothing.
+  const fdoc = { activeElement: null };
+  class FNode extends Node {
+    focus() { super.focus(); fdoc.activeElement = this; }
+    removeChild(c) {
+      const a = fdoc.activeElement;
+      if (a && (a === c || c.all((n) => n === a).length)) fdoc.activeElement = null;
+      return super.removeChild(c);
+    }
+  }
+  fdoc.createElement = (tag) => new FNode(tag);
+  fdoc.createElementNS = (_ns, tag) => new FNode(tag);
+  const host = new FNode('div');
+  const live = {
+    pty1: pane('pty1', 'attention', { title: 'Run tests', lines: PERMISSION_LINES }),
+    pty2: pane('pty2', 'attention', { title: 'Pick a store', lines: QUESTION_LINES }),
+    pty3: pane('pty3', 'working', { title: 'Build the stage' }),
+  };
+  const logs = [];
+  const stage = B.createBrainStage({
+    doc: fdoc, host, log: (l) => logs.push(l), now: () => NOW, inFocus: F,
+    readPane: (id) => live[id] || null,
+    onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+  });
+  const push = () => stage.update(Object.values(live));
+  const nodeOf = (id) => host.all((n) => n.className.split(' ')[0] === 'mk-node' && n.attrs['data-task'] === id)[0];
+  const cardOf = (kind) => host.all((n) => n.tagName === 'ARTICLE' && n.attrs['data-kind'] === kind)[0];
+  push();
+
+  const node = nodeOf('pty3');
+  node.focus();
+  push();
+  assert(nodeOf('pty3') !== node && fdoc.activeElement === nodeOf('pty3'), 'a focused task node: the refresh rebuilds it and focus moves to the new node');
+
+  cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-2')[0].focus();
+  push();
+  const a = fdoc.activeElement;
+  assert(a && a.attrs['data-answer'] === 'opt-2' && a.parentNode && cardOf('question').all((n) => n === a).length === 1, 'a focused card answer: focus is on the same answer of the new card');
+
+  const side = () => byId(host, 'makoBrainRight').all((n) => n.className === 'mk-side-item' && n.attrs['data-task'] === 'pty1')[0];
+  side().focus();
+  push();
+  assert(fdoc.activeElement === side(), 'a focused "Waiting on you" item: focus stays on that item, not the node with the same task');
+
+  nodeOf('pty2').click();
+  const answers = () => byId(host, 'makoBrainRight').all((n) => n.attrs['data-action'] === 'answer');
+  eq(answers().length, 3, 'the In-focus card for the question has its three answers');
+  answers()[1].focus();
+  push();
+  assert(fdoc.activeElement === answers()[1], 'a focused In-focus answer: the same one of its like (the second) after the refresh');
+
+  const findBox = byId(host, 'makoStageFind');
+  findBox.focus();
+  push();
+  assert(fdoc.activeElement === findBox, 'focus outside the rebuilt parts (the find box) is left alone');
+
+  nodeOf('pty3').focus();
+  delete live.pty3;
+  push();
+  assert(fdoc.activeElement === null && !nodeOf('pty3'), 'a focused node whose task has gone: no focus is guessed');
+  eq(logs.filter((l) => /REFUSED/.test(l)), [], 'and nothing is refused along the way');
 }
 
 // Small sequential runner for the promise-based clicks.

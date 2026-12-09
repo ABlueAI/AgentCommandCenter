@@ -128,15 +128,17 @@ const ROLES = {
   builder:          { label: 'Builder',        glyph: '🔨', cli: 'claude', readOnly: false, needsWorktree: true,  newAgent: true },
   reviewer:         { label: 'Reviewer',       glyph: '🔎', cli: 'claude', readOnly: true,  needsWorktree: false, newAgent: false },
   'codebase-scout': { label: 'Codebase Scout', glyph: '🧭', cli: 'claude', readOnly: true,  needsWorktree: false, newAgent: false },
-  'web-scout':      { label: 'Web Scout',       glyph: '🌐', cli: 'claude', readOnly: false, needsWorktree: false, newAgent: true },
-  'source-scout':   { label: 'Source Scout',    glyph: '🔍', cli: 'claude', readOnly: false, needsWorktree: false, newAgent: true },
-  operator:         { label: 'Operator',        glyph: '📣', cli: 'claude', readOnly: false, needsWorktree: false, newAgent: true },
+  // `fenced: true` matches main's FENCED_ROLES (app/main.js; authority-launch-paths.test.js checks it):
+  // main gives a fenced role no permission mode at any level, so its header shows "fenced" (#503).
+  'web-scout':      { label: 'Web Scout',       glyph: '🌐', cli: 'claude', readOnly: false, needsWorktree: false, newAgent: true, fenced: true },
+  'source-scout':   { label: 'Source Scout',    glyph: '🔍', cli: 'claude', readOnly: false, needsWorktree: false, newAgent: true, fenced: true },
+  operator:         { label: 'Operator',        glyph: '📣', cli: 'claude', readOnly: false, needsWorktree: false, newAgent: true, fenced: true },
   // Gemini uses the videoScout
   // path, not claude --agent. Input is a URL, not a task name.
   'video-scout':    { label: 'Video Scout',     glyph: '🎥', cli: 'gemini', readOnly: false, needsWorktree: false, newAgent: true, video: true },
   // S15: reads one web page in Playwright's own browser and writes report.md in a fenced folder.
   // Input is a page URL, which MAIN checks and writes into that folder (page-reader-prepare).
-  'page-reader':    { label: 'Page Reader',     glyph: '📄', cli: 'claude', readOnly: false, needsWorktree: false, newAgent: true, page: true },
+  'page-reader':    { label: 'Page Reader',     glyph: '📄', cli: 'claude', readOnly: false, needsWorktree: false, newAgent: true, page: true, fenced: true },
 };
 
 // ---- in-app terminals (xterm.js front-end; real ConPTY lives in main) -------
@@ -572,11 +574,13 @@ async function openInAppTerminal(opts = {}) {
   const pane = agentDom.buildTermPane(document, { badge, label, worktreeTitle: worktree || '', openReport: role === 'video-scout' && !claudeVideoScout });
   // S19: the header's branch and authority tags (pane-header.js). The authority is the level this
   // launch sends to pty-start below; the branch is from the worktree list (text only).
+  let authorityNotice = null;
   if (window.ccPaneHeader) {
     const wt = worktree ? state.worktrees.find((w) => w.path === worktree) : null;
-    window.ccPaneHeader.mountTags(document, pane.querySelector('.term-head'), window.ccPaneHeader.describeTags({
-      cli, readOnly: role ? ROLES[role].readOnly === true : false, authority: state.authority, branch: wt && wt.branch ? wt.branch : '',
-    }));
+    const headerOpts = { cli, readOnly: role ? ROLES[role].readOnly === true : false, fenced: role ? ROLES[role].fenced === true : false, authority: state.authority, branch: wt && wt.branch ? wt.branch : '' };
+    window.ccPaneHeader.mountTags(document, pane.querySelector('.term-head'), window.ccPaneHeader.describeTags(headerOpts));
+    // #503: a High launch says in the Logs tab that Claude Code starts it in default mode.
+    authorityNotice = window.ccPaneHeader.launchNotice(headerOpts);
   } else {
     appendLog('[pane-header] pane-header.js is missing; the header shows no branch or authority\n');
   }
@@ -996,6 +1000,7 @@ async function openInAppTerminal(opts = {}) {
       if (res?.ok === false) { onStartFailed(res.error || 'refused', false); return; }
       if (res?.ok !== true || res.id !== id) { onStartFailed('unexpected-response', true); return; }
       acknowledgeStart({ ok: true, id });
+      if (authorityNotice) appendLog(authorityNotice);
       if (!terms.has(id)) return;
       if (paneData.ptyState !== 'exited') {
         paneData.ptyState = 'running';
@@ -1763,6 +1768,10 @@ function startShell(settings) {
 // ever produces a digit the menu offered or Esc.
 let brainStage = null;
 const brainStatus = new Map(); // paneId -> { state, since }
+// The latest usage figures (S11's usage read), kept by the control room's stall watch on its
+// 30-second read below, so a pane stopped by its usage window shows "Waiting for reset at hh:mm"
+// on the stage, never "Stalled" (brain-stage.js usageResetAt uses the stall watch's own rule).
+let brainUsage = null;
 // A pane's last output lines for the brain tab, read from its own terminal screen when asked (a
 // stage refresh, or a card click checking the prompt still on screen) rather than kept as they
 // arrive: xterm already holds the pane's output in its bounded scrollback, so the brain tab adds no
@@ -1817,6 +1826,8 @@ function brainInput(id) {
     id, title: t.brain.label, repo: t.brain.repo, branch: t.brain.branch, role: t.role || '', authority: t.brain.authority,
     status: s ? s.state : 'unknown', statusSince: s ? s.since : t.brain.openedAt, lastOutputAt: t.brain.lastOutputAt,
     staleFrom: s && s.staleFrom ? s.staleFrom : '',
+    usageResetAt: window.ccBrainStage.usageResetAt({ status: s ? s.state : 'unknown', staleFrom: s && s.staleFrom ? s.staleFrom : '', lastOutputAt: t.brain.lastOutputAt },
+      brainUsage, Date.now(), window.ccStallWatch),
     lines: screen.lines, linesTruncated: screen.truncated,
   };
 }
@@ -2407,6 +2418,7 @@ if (stallWatch) {
       let usage = null;
       try { usage = await cc.usageRead(); }
       catch { if (!usageFailLogged) { usageFailLogged = true; appendLog('[stall-watch] usage figures unreadable (usage-read-failed); a usage stop may show as stalled\n'); } }
+      brainUsage = usage && usage.ok !== false ? usage : null; // the brain tab's usage stop (S18)
       stallWatch.setUsage(usage);
       stallWatch.tick();
     } finally { stallBusy = false; }

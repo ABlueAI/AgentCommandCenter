@@ -267,6 +267,24 @@
     return task;
   }
 
+  /**
+   * When a pane is waiting for its usage window to reset, that reset time in ms; otherwise null.
+   * It uses the control room's own rule (stall-watch.js, passed in as `sw`): a 5-hour or weekly
+   * window full and not yet reset, and the pane working and silent for a minute, or failed. A
+   * status that aged from working into a stale unknown counts as working, as the stall check does.
+   * p: { status, staleFrom, lastOutputAt }; usage: S11's usage read (or null).
+   */
+  function usageResetAt(p, usage, now, sw) {
+    if (!p || !sw || typeof sw.usageResetMs !== 'function' || typeof sw.classify !== 'function') return null;
+    const t = num(now) || Date.now();
+    const resetMs = sw.usageResetMs(usage, t);
+    if (resetMs === null || resetMs === undefined) return null;
+    const state = p.status === 'unknown' && p.staleFrom === 'working' ? 'working' : p.status;
+    const last = num(p.lastOutputAt);
+    const shown = sw.classify({ state, lastOutputMs: last === null ? undefined : last, failedTries: 0 }, t, resetMs);
+    return shown && shown.kind === 'usage-wait' ? resetMs : null;
+  }
+
   // Most urgent first: by state, then oldest first (the longest wait on top).
   function orderTasks(tasks) {
     const live = (Array.isArray(tasks) ? tasks : []).filter((x) => x && x.state !== 'exited');
@@ -697,7 +715,62 @@
       right.appendChild(h(doc, 'p', 'mk-meta', 'Usage and its reset time are in the top bar. Merged-PR history and activity come with the history data (S62).'));
     }
 
+    // render() rebuilds the nodes, the cards and the right panel, and it runs every few seconds; a
+    // control that had keyboard focus goes with them. So it notes which control had focus (by its
+    // place and data attributes, and which of its like it was) and focuses the same control after.
+    const FOCUS_ATTRS = ['data-task', 'data-group', 'data-action', 'data-answer'];
+    function regionOf(el) {
+      for (let n = el; n; n = n.parentNode) {
+        if (n === field) return 'field';
+        if (n === cards) return 'cards';
+        if (n === right) return 'right';
+      }
+      return null;
+    }
+    function controlKey(el, region) {
+      let owner = '';
+      for (let n = el.parentNode; n && n !== region; n = n.parentNode) {
+        const v = typeof n.getAttribute === 'function' ? n.getAttribute('data-task') : null;
+        if (v) { owner = v; break; }
+      }
+      const cls = String(el.className || '').split(' ')[0];
+      return JSON.stringify([String(el.tagName || ''), cls, owner].concat(FOCUS_ATTRS.map((k) => el.getAttribute(k))));
+    }
+    function controlsIn(region, key) {
+      const out = [];
+      const walk = (n) => {
+        for (const c of Array.from(n.children || [])) {
+          if (typeof c.getAttribute === 'function' && typeof c.focus === 'function' && controlKey(c, region) === key) out.push(c);
+          walk(c);
+        }
+      };
+      walk(region);
+      return out;
+    }
+    const REGIONS = { field, cards, right };
+    function noteFocus() {
+      const a = doc.activeElement;
+      if (!a || typeof a.getAttribute !== 'function') return null;
+      const name = regionOf(a);
+      if (!name) return null;
+      const key = controlKey(a, REGIONS[name]);
+      return { name, key, index: controlsIn(REGIONS[name], key).indexOf(a) };
+    }
+    function restoreFocus(saved) {
+      if (!saved) return;
+      const a = doc.activeElement;
+      if (a && regionOf(a)) return; // focus is still on a live control
+      const like = controlsIn(REGIONS[saved.name], saved.key);
+      const target = like[Math.max(0, Math.min(saved.index, like.length - 1))];
+      if (target) target.focus();
+    }
+
     function render() {
+      const focused = noteFocus();
+      try { draw(); } finally { restoreFocus(focused); }
+    }
+
+    function draw() {
       const t = now();
       // Live line and counts
       if (st.paused) liveLine.textContent = `Paused · last updated ${st.frozenAt ? clock(st.frozenAt) : 'never'}`;
@@ -846,7 +919,7 @@
 
   return {
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, GROUP_MODES, FROM_PANE_STATUS,
-    readPrompt, screenLines, promptSignature, allowOnceOption, widens, keysForAction, buildTask, orderTasks, mostUrgent, stageItems, layoutItems,
+    readPrompt, screenLines, promptSignature, allowOnceOption, widens, keysForAction, buildTask, usageResetAt, orderTasks, mostUrgent, stageItems, layoutItems,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord,
   };
 });
