@@ -78,14 +78,18 @@ const build = vm.runInNewContext(builderSrc + '\nbuildAgentCommand;', {
   pageReaderMod: { ROLE: 'page-reader' },
   pageReaderMcpConfigPath: () => '',
   authorityArgs: () => '',
+  safePhraseMod: require('./composer/safe-phrase'),
   webScoutFenceLogPrefix: () => '',
   openingPromptArg,
 });
 const launch = { kind: 'role', role: 'reviewer', fenced: false };
-assert(build({ initialPrompt: 'Review the report.md file' }, launch) === 'claude --agent reviewer "Review the report.md file"',
+// S79: every Claude pane denies the safe-phrase hash file; with no authority level, that list comes
+// before --agent, so it can't swallow the opening prompt.
+const DENY = " --disallowedTools 'Read(//**/mako-safe-phrase.json),Edit(//**/mako-safe-phrase.json)'";
+assert(build({ initialPrompt: 'Review the report.md file' }, launch) === 'claude' + DENY + ' --agent reviewer "Review the report.md file"',
   'a safe prompt reaches the command as one quoted argument');
-assert(build({}, launch) === 'claude --agent reviewer', 'no prompt adds nothing');
-assert(build({ initialPrompt: '' }, launch) === 'claude --agent reviewer', 'an empty prompt adds nothing');
+assert(build({}, launch) === 'claude' + DENY + ' --agent reviewer', 'no prompt adds nothing');
+assert(build({ initialPrompt: '' }, launch) === 'claude' + DENY + ' --agent reviewer', 'an empty prompt adds nothing');
 for (const prompt of UNSAFE) {
   assert(throwsInvalid(() => build({ initialPrompt: prompt }, launch)),
     `the builder itself refuses ${JSON.stringify(prompt.slice(0, 40))} even without pty-start's check`);
