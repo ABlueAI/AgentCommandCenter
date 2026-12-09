@@ -11,6 +11,13 @@ room and S51's Composer take the commander over inside Mako later.
 This file holds its tick prompt and the reasons behind Blue's set-up steps (BLUE-CHECKLIST.md step
 80). Nothing private is in it.
 
+**The supervisor tick (D-118, 2026-12-08).** The lane supervisor moves from the laptop chat to H1
+as a second desktop scheduled task, "Mako supervisor tick", on this same design: a fresh session per
+tick, no GitHub login on H1, public API reads. It starts and messages the cloud lanes and obeys the
+build-mode file. Its instructions live on H1 at `D:/Mako/command-state/supervisor-prompt.md`, not
+in this repo, so a change to them gets no PR review. The laptop chat stops supervising once that
+task has ticked twice. The commander's own tick prompt below is unchanged.
+
 ## The design (Blue, 2026-11-25)
 
 Blue's answer on PR #289, after the review loop's cap: "Use the tested design instead: H1's

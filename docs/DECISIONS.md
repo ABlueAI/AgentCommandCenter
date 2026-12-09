@@ -2,6 +2,30 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+## 2026-12-08: Blue's answers of 2026-12-08 evening (D-118)
+
+Blue answered these on 2026-12-08 in his desktop main chat (Mako main), which relayed them to the
+lane session that wrote this PR on 2026-12-09 about 04:30 UTC; his words are quoted as that
+hand-off relayed them (not verified here: this cloud session can't see that chat). His answer to
+the list was "yes to all except F". The right-hand column is the hand-off's summary unless it is
+in quotes. How docs/COMMANDER.md carries item A is proposed in this PR; merging it approves that.
+🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-118 A to C: the supervisor moves to H1.** The supervisor (today Mako main, the laptop chat, which starts, messages and restarts the build lanes under D-116) becomes the H1 desktop scheduled task "Mako supervisor tick". It keeps the 2026-11-25 commander design (a fresh session per tick, no GitHub login or token on H1, reads through git fetch and the public API only); it starts and messages the cloud lanes and obeys the build-mode file. The laptop chat stops supervising once the H1 task has ticked twice. The tick's instructions live on H1 at `D:/Mako/command-state/supervisor-prompt.md`, outside the repo. | "yes to all except F" (items A, B and C) |
+| **D-118 D: Web Scout searches without asking** (issue #389). | "yes to all except F" (item D) |
+| **D-118 E: a session deletes its own fired one-off routines** (issue #422). | "yes to all except F" (item E) |
+| **D-118 G: the vault material comes from Mako main.** Mako main copies the Composer role prompt, its test set and the OSS stocktake rows from Blue's vault into the repo, after a check that nothing private goes with them. | "yes to all except F" (item G) |
+| **D-118 H: no night sweeper schedule.** PR #412's night schedule for the PR sweeper is dropped; the build modes set the sweeper's speed. | "yes to all except F" (item H) |
+| **D-118 I: PR #226 is closed,** replaced by the D-116 lanes and the PR sweeper. | "yes to all except F" (item I) |
+| **D-118 J: the private-file list for issue #280.** Mako main drafts it and Blue ticks it. | "yes to all except F" (item J) |
+| **Not decided: F** (issue #442, which programs run as the H1 agent user). Blue wants to talk it through first; #442 stays `needs-blue`. | "yes to all except F" |
+| **D-118 K: full tilt ends Saturday 2026-12-12 at 23:59 Eastern,** not 2026-12-16 (it shortens D-114's full-tilt week). | "Let's plan to change the full tilt schedule to end Saturday, December 12th" |
+| **🤖 Claude decided: where the supervisor's instructions live.** The tick prompt on H1 is outside the repo, so a change to it gets no PR review; docs/COMMANDER.md says so and keeps its own tick prompt (the commander's) unchanged. Read as Blue accepting that for the supervisor, as he did for the commander's state folder (D-084). | none (builder's reading) |
+| **🤖 Claude decided: the end date in the rule files.** docs/RUNNER.md and docs/SWEEPER.md still say 2026-12-16 (D-114), with tests that pin it. This PR doesn't change them: the supervisor applies the earlier end by hand on 2026-12-12, as D-114's own 🤖 line has the main chat do on its end date, and a follow-up moves the date in those files (or the build modes of PR #541 replace it). Agents follow this newer entry meanwhile. | none (builder's reading) |
+| **🤖 Claude decided: #226 is closed only after this merges.** #226 carries a `needs-blue` question, and AGENTS.md takes only Blue's own comment, or his words in a session, as his answer to one; the relayed answer doesn't count for that. So #226 is closed by the first session that sees this entry on `main`, with the note "Closed on Blue's answer (D-118, 2026-12-08): replaced by the D-116 lanes and the sweeper." | none (builder's reading) |
+
 ## 2026-12-08: self-running lanes (D-116) and full-tilt settings (D-114)
 
 Blue said these on 2026-12-08 in his desktop main chat (Mako main), which relayed them to the
