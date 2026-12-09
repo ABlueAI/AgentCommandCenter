@@ -47,17 +47,16 @@ BLUE-CHECKLIST.md step 70 covers the notifications (its push-trigger part is wit
 - **Many merges at once:** when Blue tells his main chat that 3 or more PRs merged, the main chat
   starts one fire by hand.
 - **What this slows down:** a `waits-for-merge` wait or a conflict after a merge can now stay up to
-  about 6 hours 20 minutes before a fire clears it, so AGENTS.md "How work flows" step 5's "an hour
-  after #X merged" sweeper check can fire while the sweeper is healthy. Aligning that line and
-  AGENTS.md "Merge order", "The sweeper" with this schedule is issue #383; for that check, AGENTS.md
-  wins until then.
+  about 6 hours 20 minutes before a fire clears it (about 1 hour 20 minutes while the routine runs
+  hourly). AGENTS.md "How work flows" step 5's sweeper check and "Merge order", "The sweeper" use
+  this timing (issue #383).
 - **The idle exit is Blue's exception to "The shared brain".** Blue decided on 2026-12-01 that an
   idle sweeper fire stops after the change-check without reading the rule files (the hand-off's
   wording of the proposal he approved: "without reading AGENTS.md or anything else"; his words:
   "lets proceed with your solution"; docs/DECISIONS.md, 2026-12-01). It is the one exception to
   AGENTS.md "The shared brain" and CLAUDE.md's "start every session by reading" for this routine,
   and only for a fire whose change-check finds nothing; any other fire reads them as before.
-  Writing the same exception into AGENTS.md and CLAUDE.md is issue #383; it doesn't wait for that.
+  AGENTS.md "The shared brain" and CLAUDE.md carry the same exception (issue #383).
 - Where this file or the routine's prompt still says the sweeper fires on every push to `main` or
   hourly, this section wins.
 
@@ -76,15 +75,24 @@ Blue asked: "if i need to pause for a night, how should i go about doing so?" Th
   ticks too, turn off the "Mako command tick" task in the desktop app on H1.
 
 **To resume:** tell Mako main "resume", which un-pauses both routines and reads them back (if
-either is still paused, "NOT READY: <routine> resume not applied (<what it read>)"); or
-un-pause both yourself on claude.ai/code/routines (and turn the "Mako command tick" task back on if
-you turned it off). Pausing doesn't stop a fire already running (docs/RUNNER.md "Pause and
+either is still paused, "NOT READY: <routine> resume not applied (<what it read>)"). It then starts
+one sweeper fire by hand with the line "Sweeper: full sweep after a resume" added to it, so the
+first fire after the pause does the full sweep (CHANGE-CHECK, issue #413), and reads that fire's
+report back once it has finished: if the report doesn't contain the line "Sweeper: full sweep after
+a resume" (anywhere: a rate-limit or schedule NOT READY line may come first), it tells Blue
+"NOT READY: resume full sweep not applied (<what the report says>)"; if the fire couldn't be
+started, or its report can't be read or never arrives, it tells Blue "NOT READY: resume full sweep
+not checked (<the start error, or why there is no report>)". Or un-pause both yourself on
+claude.ai/code/routines (and turn the "Mako command tick" task back on if you turned it off), and
+tell Mako main "full sweep", which starts that same fire and reads it back the same way. Pausing doesn't stop a fire already running (docs/RUNNER.md "Pause and
 resume"), and the "Mako evening digest" stays on: it only reads. **What a pause delays:** a merge made during the pause, or in the 6 hours 20 minutes before it,
-may wait for the next 01:37 full sweep, up to about a day. The first fire after a long pause looks
-back only 6 hours 20 minutes, so it can end "Sweeper: nothing to do" without having seen those
-merges, and a fire Mako main starts by hand does the same (CHANGE-CHECK). Builder's reading, not
-verified on a real pause. To avoid it, merge before the evening's last fire you keep, or resume in
-time for a 01:37 fire. A full sweep on the first fire after a resume is a follow-up issue.
+is swept by the resume's full-sweep fire above. Without that fire (a resume that skipped it), such
+a merge may wait for the next 01:37 full sweep, up to about a day: a scheduled fire after a long
+pause looks back only 6 hours 20 minutes, so it can end "Sweeper: nothing to do" without having
+seen those merges, and so can a fire Mako main starts by hand without the line (CHANGE-CHECK).
+Builder's reading, not verified on a real pause. Whether the main chat's way of starting a fire by
+hand can add a line to it is not verified either; the read-back above shows it the first time, and
+until it works, the 01:37 full sweep still catches everything within about a day.
 
 ## Instructions (the routine's prompt)
 
@@ -149,6 +157,7 @@ The status PR is the only PR that edits STATUS.md (AGENTS.md "The shared brain")
 ```text
 CHANGE-CHECK (Blue, 2026-12-01: "you already know the source of the issue, so lets proceed with your solution"; his exception to AGENTS.md "The shared brain" for an idle fire, "Schedule" in docs/SWEEPER.md; the first step after START step 1, before START step 2 and before reading AGENTS.md's shared-brain files, docs/SWEEPER.md or any other file yourself)
 - The window is always 380 minutes (6 hours 20 minutes), whatever the schedule; a prompt never makes it shorter.
+- Full sweep after a resume (issue #413; "Pause for a night" in docs/SWEEPER.md), checked first, before the daily full sweep below, so the line is written at any hour: if the session that started this fire by hand added, after the routine's prompt, a line that reads exactly "Sweeper: full sweep after a resume", skip the change-check, write that line first in your report, and do the full sweep. The routine's prompt and this file name that line too, and those mentions never count: a scheduled fire, or one started by hand without the added line, runs the change-check as usual. The line can only make this fire do the full sweep it would do anyway when something changed; it never skips a job, lifts a limit or changes any other rule, so whoever adds it can't steer the fire with it.
 - Daily full sweep: if `TZ=America/New_York date +%H` prints 01 (the 1:37 fire, on any schedule), skip the change-check and do the full sweep. This is what starts the new day's status PR (Job D) when the old one was already ready and later merges wait for it, and it retries anything an earlier fire stopped without writing.
 - Run exactly these five commands:
   W=$(date -u -d "-380 minutes" +%Y-%m-%dT%H:%M:%SZ)
@@ -160,7 +169,7 @@ CHANGE-CHECK (Blue, 2026-12-01: "you already know the source of the issue, so le
 - Nothing changed only when all five commands succeeded, W, P, A and R each look like 2026-12-01T13:37:00Z (four-digit year, ends in Z), P, A and R are all earlier than W (compare them as text: these UTC timestamps sort the same as times), and Q is 0. Then end with the single line "Sweeper: nothing to do (nothing changed since the last fire; earlier NOT READY lines still stand)" and stop: run no other command and write nothing. This is the one idle line allowed without every job running (FAILURES' FINISH rule otherwise holds), and it starts with "Sweeper: nothing to do", so it stays AGENTS.md step 5's idle-line exception.
 - In every other case something changed: carry on with START step 2 and every job as before. That includes your own pushes, comments and labels in the window (they update P or A), so work a previous fire left unfinished after writing something continues in this one. A fire that ends NOT READY without writing anything (a failed step, a pacing or rate-limit stop) is not retried until something changes or the next daily full sweep, which is why the idle line says earlier NOT READY lines still stand.
 - If a command fails or returns nothing, or W, P, A or R returns something that isn't such a timestamp, or Q isn't a whole number, fail open: write the line "Sweeper: change-check failed (<what failed>); doing the full sweep" first in your report, carry on as if something changed, and end with "NOT READY: sweeper change-check failed (<what failed>)" plus the usual lines, never with "Sweeper: nothing to do".
-- Many PRs updating at once is not a reason to skip work, and a fire Blue's main chat starts by hand runs the change-check like any other.
+- Many PRs updating at once is not a reason to skip work, and a fire Blue's main chat starts by hand runs the change-check like any other, unless that session added the resume line (above).
 
 SCHEDULE (Blue, 2026-11-27 and 2026-12-01; replaces the prompt's "You fire on every push to main of github.com/ABlueAI/AgentCommandCenter (right after Blue merges a PR) and once an hour as a backup.")
 You fire every 6 hours by default and hourly only on days Blue says are busy, never on a push to main, and once by hand when Blue tells his main chat that 3 or more PRs merged ("Schedule" in docs/SWEEPER.md). Finish your work in this fire as before; what you can't finish, the next fire continues.
@@ -266,7 +275,7 @@ Window: always 380 minutes (6 hours 20 minutes), whatever the schedule.
 
 2. Pacing (AGENTS.md "Agent-account pacing", a hard rule; always applies). At most 24 pushes and 120 GitHub writes an hour for the agent account across all sessions; count before writing as AGENTS.md says, and stop at 100 counted writes. On the first 403 or 429 that mentions a rate limit or abuse detection, stop every write, never retry, and report "NOT READY: GitHub rate limit".
 
-3. Change-check, before reading any file yourself. If `TZ=America/New_York date +%H` prints 01, skip it and go to step 4 (the daily full sweep). Otherwise run:
+3. Change-check, before reading any file yourself. If the session that started this fire by hand added, after this prompt, a line that reads exactly "Sweeper: full sweep after a resume", skip it, write that line first in your report and go to step 4 (issue #413; checked first, so the line is written at any hour); this prompt's own mention of the line never counts, and the line never skips a job or changes any other rule. If `TZ=America/New_York date +%H` prints 01, skip it and go to step 4 (the daily full sweep). Otherwise run:
    W=$(date -u -d "-380 minutes" +%Y-%m-%dT%H:%M:%SZ)
    P=$(gh api "repos/ABlueAI/AgentCommandCenter/pulls?state=all&sort=updated&direction=desc&per_page=5" --jq '[.[].updated_at] | max')
    A=$(gh api "repos/ABlueAI/AgentCommandCenter/activity?per_page=20" --jq '[.[].timestamp] | max')
