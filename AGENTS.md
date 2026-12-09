@@ -252,7 +252,7 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      (🤖 Claude decided: "required again" read as covering every unmerged PR).
 4. The builder fixes CI failures and review findings itself. After 3 failed fix rounds on the same
    CI problem, it writes its diagnosis and options in the PR, takes the best option and goes on,
-   recorded as a `🤖 Claude decided:` line in the TLDR (D-090); it stops for Blue only when that
+   recorded as a `🤖 Claude decided:` item in the TLDR (D-090), in "The TLDR"'s form; it stops for Blue only when that
    option needs something "Deciding without asking" keeps for him. The option never skips, loosens
    or removes a test, a check or a workflow step ("Tests are a gate"; that needs Blue). It gets one
    more round; if CI still fails, the PR stays a draft as `NOT READY: CI failing after 4 rounds
@@ -352,7 +352,7 @@ mostly low, findings. Every PR follows it, including the builder's own fixes.
   the PR neither spirals nor waits.
   - **One small last fix** (D-090; it replaces the 2026-11-24 proposal, D-084 to D-086): after the
     last run allowed, the builder chooses, without asking Blue, and marks its choice
-    `🤖 Claude decided:` in the TLDR. (a) One more small fix of the open findings (a few lines, in
+    `🤖 Claude decided:` in the TLDR, in "The TLDR"'s form. (a) One more small fix of the open findings (a few lines, in
     files the PR already changes) in one push, with one extra delta run on it. (b) Answer each open
     finding in the PR with its reasoning, file the rest as an issue, and go on to step 5. A high
     finding or a security finding is never shipped open, and a Codex finding is only fixed or
@@ -492,7 +492,10 @@ or "Decisions Blue must make" line below. Between them, the items name the most 
 (the most important first within each part), every decision in the PR, Blue's and the builder's,
 and what Blue should know before merging (what changes for him, what it starts or stops, anything
 hard to undo). Each decision the builder made itself is marked `🤖 Claude decided:` (on a Codex PR,
-`🤖 Codex decided:`); if the PR has no decisions, a 🟢 line says "Decisions: none".
+`🤖 Codex decided:`); if the PR has no decisions, a 🟢 line says "Decisions: none". This form and
+place hold wherever another rule in this file, docs/RUNNER.md, docs/SWEEPER.md or a routine's prompt
+says to add a `🤖 Claude decided` line to the TLDR (issue #562): a 🔴 or 🟡 one is never a bare
+one-line item.
 
 - **A 🔴 🤖 item** has the most detail of all: five labelled parts, each in plain, whole English
   sentences. **What I decided:** one sentence. **What it changes for you:** what starts, stops or
@@ -539,7 +542,8 @@ agents' job** (Blue, 2026-11-25; docs/DECISIONS.md, D-090): an agent never asks 
 something it can decide, such as whether one more push or review run may go in, how to finish after
 the run cap, an OSS verdict or a taste call (look and feel, naming) it has a recommendation for, a
 gap in Codex's pass, or what to do after 3 failed attempts at a blocker. It takes its recommended
-default, records it in the TLDR as a `🤖 Claude decided:` line, and goes on; Blue's merge approves
+default, records it in the TLDR as a `🤖 Claude decided:` line, and goes on (an item in "The TLDR"'s
+form); Blue's merge approves
 it, or he says otherwise on the PR. Blue keeps merging and approving reviews (his GitHub approval).
 Besides the gates elsewhere in this file (such as an exception to the China-origin rule, and Medium
 authority's "ask before commands with side effects"), only these stop for Blue:
@@ -562,7 +566,7 @@ words in the session) counts as his answer. A `@ABlueAI needs Blue:` question al
 about something this list doesn't keep is settled by the next session that works that PR, but
 only if the comment is from an agent login and no one else has edited it (if its edit history
 can't be checked, it doesn't count): the session applies the default the comment recommends,
-records it in the TLDR as a `🤖 Claude decided (D-090):` line, edits the comment's opening
+records it in the TLDR as a `🤖 Claude decided (D-090):` item in "The TLDR"'s form, edits the comment's opening
 `@ABlueAI needs Blue:` to `Decided under D-090:`, removes the `needs-blue` label and goes on. An
 ask with no recommendation, or one it can't place, stays for Blue, and the session lists it in its
 session-end message. Work as a whole pauses only when Blue pauses the routines (the runner and the
