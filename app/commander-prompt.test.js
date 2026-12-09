@@ -161,5 +161,15 @@ const setupLine = /`(Run one Mako command tick:[^`]*)`/.exec(doc);
 assert(Boolean(setupLine) && setupLine[1].includes('Tick prompt (verbatim)') && setupLine[1].includes('git show origin/main:docs/COMMANDER.md'),
   'the task prompt in "Set-up" points at the tick prompt on main');
 
+// Issue #502: the S67 row describes the commander as docs/COMMANDER.md "Stopping it" does.
+const s67 = (read('docs', 'PLAN-1.1.md').split('\n').find((l) => l.startsWith('| S67 |')) || '');
+assert(s67.includes('the desktop scheduled task "Mako command tick"') && !s67.includes('a local Claude chat'),
+  'S67 row: the commander is the "Mako command tick" task, not a local chat');
+assert(s67.includes('stops when Blue pauses the runner routine or turns off its tick task')
+  && !s67.includes('stops only when Blue tells it to') && !s67.includes('also pauses the routines'),
+  'S67 row: it stops on the runner routine or its tick task; "stop" typed to it pauses nothing');
+assert(!s67.includes('runs no daily build sessions') && s67.includes('starts and restarts the build lanes'),
+  'S67 row: the watcher starts the build lanes since D-116');
+
 process.stdout.write('\ncommander-prompt: ' + passed + ' passed, ' + failed + ' failed\n');
 process.exit(failed ? 1 : 0);
