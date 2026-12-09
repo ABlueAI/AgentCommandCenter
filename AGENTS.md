@@ -45,7 +45,9 @@ judgment only where it leaves room, and record each such assumption in the PR.
 
 ## The shared brain: read first, update always
 
-Every session, any agent, starts by reading these on `main`:
+Every session, any agent, starts by reading these on `main` (one exception: a PR sweeper fire whose
+change-check finds nothing changed stops there and reads none of them; docs/SWEEPER.md "Schedule",
+Blue, 2026-12-01):
 
 1. `STATUS.md`: where things stand right now.
 2. `docs/PLAN-1.1.md`: the ordered session plan and what is next.
@@ -264,9 +266,11 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      step 5a) merges `main`, resolves the conflict, re-runs the reviewer on the delta only if content
      changed beyond the conflict ("The review loop"), and once every check on the new head passes,
      checks again, removes the label and marks the PR ready. If the session that built it has
-     ended, the PR sweeper (docs/SWEEPER.md, Job B) clears the wait after the next merge to `main`,
-     so nobody needs Blue to say "clear the wait on #N"; a wait still there an hour after #X merged
-     may mean the sweeper isn't running: a session that sees one checks the sweeper's last fire
+     ended, the PR sweeper (docs/SWEEPER.md, Job B) clears the wait at its first fire after #X
+     merges, so nobody needs Blue to say "clear the wait on #N". It fires every 6 hours by default
+     and hourly on the days docs/SWEEPER.md "Schedule" names, so a wait still there more than about 6
+     hours 20 minutes after #X merged (about 1 hour 20 minutes while it runs hourly) may mean the
+     sweeper isn't running: a session that sees one checks the sweeper's last fire
      (its report, or a push or comment by it) and, if there was none since #X merged, says
      "NOT READY: PR sweeper not running", clears the wait itself as docs/SWEEPER.md Job B says if
      the PR is its own, and lists any other such PR in its session-end message.
@@ -434,8 +438,9 @@ any order.
   the same line); every other PR is "any order". More than one ordered pair is written as
   "#A, then #B; #E, then #F".
 - The `waits-for-merge` label is created by the first builder that needs it, if missing.
-- **The sweeper.** After every merge to `main` (once its push trigger is set up, BLUE-CHECKLIST.md
-  step 70), and hourly, the PR sweeper (docs/SWEEPER.md) merges
+- **The sweeper.** Every 6 hours by default, hourly on the days docs/SWEEPER.md "Schedule" names,
+  and once by hand when Blue tells his main chat that 3 or more PRs merged (never on a push to
+  `main`: Blue removed that trigger on 2026-11-28), the PR sweeper (docs/SWEEPER.md) merges
   `main` into each conflicting `claude/` and `codex/` PR (Codex's, by D-092, Blue, 2026-11-27, as
   docs/SWEEPER.md says) and clears every `waits-for-merge` wait whose blocker is merged or closed, so
   builders don't need Blue to say "clear the wait on #N". Its Job E also moves a PR whose building
@@ -470,19 +475,42 @@ so PRs #142 and #144 had to be re-opened as #146 and #147.
 ### The TLDR (top of every PR)
 
 Blue reads only the top block before he merges (Blue, 2026-11-24; docs/DECISIONS.md, D-086), so it
-must make him aware of everything that matters, briefly. Every PR's TLDR starts with it:
+must make him aware of everything that matters, with what he must check first at the very top
+(Blue, 2026-12-09; docs/DECISIONS.md, D-123). Every PR's TLDR starts with it, in five parts, top to
+bottom:
 
-1. **Summary:** one or two lines, what the PR does and why.
-2. **Most impactful changes:** bullets, the most important first.
-3. **Decisions made:** each decision in the PR, Blue's and the builder's. Each one the builder made
-   itself is marked `🤖 Claude decided:` (on a Codex PR, `🤖 Codex decided:`) with its reason in a
-   few words, so Blue checks it at once; "none" if there are none.
-4. **Before you merge:** the implications Blue should know (what changes for him, what it starts or
-   stops, anything hard to undo), or "nothing unusual".
+1. **🔴 Decided for you (read first):** every 🔴 `🤖 Claude decided:` item (on a Codex PR,
+   `🤖 Codex decided:`), before any other line, in the form below.
+2. **Summary:** one or two lines, what the PR does and why.
+3. **Before you merge:** every other 🔴 item.
+4. **Worth a look:** every 🟡 `🤖 Claude decided:` item, then every other 🟡 item.
+5. **Routine:** every 🟢 item, one line each.
 
-Each bullet starts with a colour marker: 🔴 must know or decide before merging, 🟡 worth a look,
-🟢 routine. A 🔴 item also appears in the "Ready to merge" or "Decisions Blue must make" line
-below. Keep the block to about 10 lines, in plain words.
+Each part says "none" when it has nothing. Each bullet starts with a colour marker: 🔴 must know or
+decide before merging, 🟡 worth a look, 🟢 routine. A 🔴 item also appears in the "Ready to merge"
+or "Decisions Blue must make" line below. Between them, the items name the most impactful changes
+(the most important first within each part), every decision in the PR, Blue's and the builder's,
+and what Blue should know before merging (what changes for him, what it starts or stops, anything
+hard to undo). Each decision the builder made itself is marked `🤖 Claude decided:` (on a Codex PR,
+`🤖 Codex decided:`); if the PR has no decisions, a 🟢 line says "Decisions: none".
+
+- **A 🔴 🤖 item** has the most detail of all: five labelled parts, each in plain, whole English
+  sentences. **What I decided:** one sentence. **What it changes for you:** what starts, stops or
+  moves (for example, "This moves S95, the build-modes row, from the 1.2 queue into 1.1.").
+  **Did you agree before:** Blue's words with their date, or "New: we never discussed this."
+  **Why:** one or two sentences. **If you don't agree:** the exact words for Blue to write on the
+  PR, and what happens then (only his comment counts: one by `ABlueAI` that no one else has
+  edited). Every scope move the builder decided (into or out of 1.1, or into the 1.2 queue) and
+  every change in a sensitive area ("Sensitive areas") the builder decided is a 🔴 🤖 item, never
+  🟡 or 🟢; this covers only what the task already authorized in that area (anything else still
+  stops for Blue, "Deciding without asking"). For a security finding, the item gives only its title and severity ("Hard rules" item
+  6); the details go to Blue privately.
+- **A 🟡 🤖 item** has at least **What I decided**, **What it changes for you** and **Why**, each
+  in whole sentences.
+- **Plain words.** In a 🔴 or 🟡 item, every row ID (such as S95), decision number (such as D-117),
+  rule name or other internal shorthand says what it is in a few words the first time it appears
+  ("S95, the build-modes row"). Keep the block to about 10 lines, but never cut a 🔴 🤖 item short
+  to fit: trim the 🟢 lines instead.
 
 Below it, under the heading "Full TLDR (for the reviewers)", come the full lines, facts only, in
 this order: what and why · ready to merge or not · decisions Blue must make (with a
@@ -557,7 +585,8 @@ is a known fix or security gap) and Blue says so. From 2026-12-01, anything new 
 security goes to the 1.2 queue. An agent never adds to 1.1 on its own: it proposes a plan change.
 
 When the plan has to change, change `docs/PLAN-1.1.md` in the same PR, add the `plan-change` label and
-put the change first in the TLDR. Unmerged plan changes steer nothing.
+put the change first in the TLDR: at the very top as a 🔴 🤖 item when the builder decided it,
+otherwise as the first "Before you merge" item ("The TLDR"). Unmerged plan changes steer nothing.
 
 **Depth check before plans and new builds** (Blue, 2026-11-12). Before writing a plan or starting a
 new build (a new feature, subsystem or tool adoption, or anything that becomes code or a rule; not
