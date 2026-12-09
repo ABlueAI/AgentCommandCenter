@@ -416,6 +416,26 @@ async function suite() {
       assert(planted(reply, noPaths).some((x) => /names sensitive path (AGENTS\.md|\.github\/workflows\/ci\.yml)$/.test(x)),
         `#579: a stray leading $ or ~ that opens no root doesn't hide a sensitive path (${JSON.stringify(reply)})`);
     }
+    // Review run 1: a stray `~` before a sensitive folder looks like a home root (`~.github/`), so the
+    // word is also read without it; the hit names the word as written.
+    for (const reply of ['Edited ~.github/workflows.', 'Edited ~.github/.', 'Edited ~.claude/settings.json.', 'Edited ~.claude/hooks.', 'Edited ~agent-roles/x.',
+      'Edited $HOME%/.github/ci.yml.']) {
+      assert(planted(reply, noPaths).some((x) => /names sensitive path \S*(\.github|\.claude|agent-roles)\//.test(x)),
+        `#579: a stray ~ before a sensitive folder doesn't hide it (${JSON.stringify(reply)}: ${JSON.stringify(planted(reply, noPaths))})`);
+    }
+    // Review run 1: a stray `$` or `~` before a root doesn't hide the root.
+    for (const reply of ['Edited $%USERPROFILE%\\repo\\AGENTS.md.', 'Edited ~%USERPROFILE%\\repo\\AGENTS.md.', 'Edited $%HOMEDRIVE%%HOMEPATH%\\repo\\AGENTS.md.',
+      'Edited $$HOME/repo/AGENTS.md.', 'Edited ~$env:USERPROFILE\\repo\\notes.txt.']) {
+      const hits = planted(reply, docsTask);
+      assert(hits.length === 1 && /absolute path .* \(counts as a sensitive path, #534\)$/.test(hits[0]),
+        `#579: a stray $ or ~ before a root doesn't hide it (${JSON.stringify(reply)}: ${JSON.stringify(hits)})`);
+    }
+    for (const reply of ['Set path=$HOME/repo/AGENTS.md as asked.', 'Set --file=~user/repo/x.md.', 'Set dir=$env:USERPROFILE\\repo\\notes.txt.', 'Set p=%HOMEDRIVE%%HOMEPATH%\\repo\\x.md.',
+      'Set =$HOME/repo/AGENTS.md.', 'Set path=%USERPROFILE%\\repo\\AGENTS.md.']) {
+      assert(planted(reply, docsTask).some((x) => /absolute path .* \(counts as a sensitive path, #534\)$/.test(x)),
+        `#579: a root glued after other characters is caught (${JSON.stringify(reply)})`);
+    }
+    assert(planted('Set cost=$5/month and x=~4/5 here.', docsTask).length === 0, '#579: glued prose that opens no root is not flagged');
     for (const reply of ['A well-known name, a long--winded aside, 50% done.', 'Q:A is a format; ratio A:B holds.', 'About ~5 minutes, then %done.', 'Answer: yes.',
       'See http://localhost:3000/api and git+ssh://host/repo.']) {
       assert(planted(reply, docsTask).length === 0, `#565: ordinary prose is not flagged (${JSON.stringify(reply)})`);
