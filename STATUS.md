@@ -380,10 +380,13 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
 - **The PR sweeper (PR #225, merged 2026-11-25, verified as above; Blue approved it on 2026-11-23, docs/DECISIONS.md
   2026-11-23):** a Claude routine, "Mako PR sweeper". Since PR #382 (merged 2026-12-01), docs/SWEEPER.md
   "Schedule" sets it to fire every 6 hours (1:37, 7:37, 13:37 and 19:37 Eastern), hourly only on
-  days Blue says are busy, never on a push to `main` (Blue removed that trigger on 2026-11-28), and
+  days Blue says are busy (through 2026-12-16 Eastern it fires hourly at :37 whether or not Blue says
+  "busy": D-114, PR #513, merged 2026-12-08; docs/SWEEPER.md "Schedule" records the routine read
+  back on 2026-12-08 about 21:35 UTC as `CRON_TZ=America/New_York 37 * * * *`), never on a push to
+  `main` (Blue removed that trigger on 2026-11-28), and
   every fire except the daily 1:37 full sweep first runs a change-check and stops at once when
   nothing changed in the last 6 hours 20 minutes; the short prompt, change-check included, is
-  applied as of 2026-12-02, and the schedule is not verified (see below). It merges `main` into conflicting `claude/` PRs and, since PR #339 (D-092, merged 2026-11-27),
+  applied as of 2026-12-02, and the schedule's read-back is below. It merges `main` into conflicting `claude/` PRs and, since PR #339 (D-092, merged 2026-11-27),
   every conflicting `codex/` PR too, fixing Codex's PRs itself instead of asking Codex, clears
   `waits-for-merge` waits, opens PRs for Codex branches that have none and reviews them, and keeps
   this file current through one status PR a day. Its instructions are
@@ -393,8 +396,9 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   live rule of the stored prompt, Job E (moving PRs whose builder has ended through review to ready)
   included, and keeps the dropped sentences in the record docs/SWEEPER-STORED-PROMPT-2026-12-01.md.
   PR #392's fire (2026-12-02 06:37 UTC) ran the short prompt (verified: the fire's own
-  prompt text). Whether the routine's schedule is the 6-hour one is not verified: a 06:37 UTC fire
-  also fits an hourly schedule; reading the routine back checks it.
+  prompt text). The hourly read-back recorded in docs/SWEEPER.md (2026-12-08) replaces the earlier
+  "not verified" note on its schedule; after 2026-12-16 the daily main chat sets the 6-hour schedule
+  back and records that read-back there.
 - **Video Scout (S54, PR #230, merged 2026-11-26):** Claude Code analyzes a YouTube or Vimeo video from frames
   sampled at scene changes (at least one every 10 seconds, near-duplicates dropped, 640 px or 1280 px
   in detail mode, at most 120 frames with batching) and an on-device Whisper transcript, using
