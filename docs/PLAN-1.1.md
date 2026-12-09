@@ -3,15 +3,15 @@
 Drafted 2026-10-17 by Claude for Blue. Approved when the PR that adds it is merged. Changes only through
 `plan-change` PRs (rules below).
 
-**Latest change (2026-12-09; PR #PRNUM, proposed, pending Blue):** build modes with a guaranteed end
+**Latest change (2026-12-09; PR #541, proposed, pending Blue):** build modes with a guaranteed end
 (docs/DECISIONS.md, 2026-12-08, D-117). One new row, S95 "Build mode switch": per-repository modes
 off, steady and full tilt, each setting how many lanes run, how far they build ahead, bundling, the
 PR sweeper's schedule and the usage target. Off and full tilt can't be set without an end date and
 drop to steady at it; a switch sits next to Pause all, and the Composer's dispatch reads the mode
 before starting any lane. Claude Squad's pattern, not its code (docs/decisions/OSS-build-mode.md,
 PATTERN-MINE). 🔴 🤖 Claude decided: in 1.1, a scope-freeze exception read from Blue's "As a
-permanent solution"; he moves it to the 1.2 queue on PR #PRNUM if he wants. Details: "S95 details".
-Merging PR #PRNUM approves it.
+permanent solution"; he moves it to the 1.2 queue on PR #541 if he wants. Details: "S95 details".
+Merging PR #541 approves it.
 
 **Earlier change (2026-12-06; PR #423, proposed, pending Blue):** automated testing joins 1.1
 after the scope freeze, on Blue's word ("we need that in 1.1 ... Manual testing is just not an
@@ -594,7 +594,7 @@ delivers (not verified: planning guesses); on 3 Claude lanes about 2 to 3 calend
   early lets what it finds reach S77 and S81 as follow-ups before they are built; its baseline is PR
   #424's own `pr-reviewer` findings.
 
-### S95 details: build modes (proposed, pending Blue: PR #PRNUM)
+### S95 details: build modes (proposed, pending Blue: PR #541)
 
 Blue's words and the builder's readings are in docs/DECISIONS.md, 2026-12-08 (D-117), relayed by
 Mako main and not verified by the session that wrote this. The settings table is the hand-off's.
@@ -1331,4 +1331,4 @@ does both) · Vibe Kanban (removed in 1.0).
 - 2026-12-06 (PR #423; proposed, pending Blue): new row S74 "Automated testing in 1.1" (`IN PROGRESS (#423)`), added after the scope freeze on Blue's word ("we need that in 1.1 ... Manual testing is just not an option at this point.", 2026-12-06; docs/DECISIONS.md, D-103): (a) the E2E job covers the cut PC checks as far as a runner can (issue #388), built in PR #423; (b) a sandboxed test lane on a disposable Windows machine, designed in "S74 details" and built next. The plan now counts 72 sessions, 70 active (S73, in PR #402, isn't merged).
 - 2026-12-06 (PR #439; proposed, pending Blue): Blue's later decisions of 2026-12-06 (docs/DECISIONS.md, D-105 to D-113). New rows: S87 (attack run) and S88 (CI scanner), the OSS stocktake's rows it had numbered S73 and S74, `NEEDS BLUE` until its row text is handed over; S89 (brain structure: one sorting pass by topic over about 3 months of notes) and S90 (brain memory engine: basic-memory's MCP server as its own process, local search by meaning on a US-made model), placed right after S48 because the brain is first over everything; S91 (the claim check: V4c, Codex cross-checks every claim that reaches Blue, a weekly sample of 20), in lane A after S83; S92 to S94 (CaMeL-style tags, LLM Guard, Spotlighting), lane A after S91, waiting on the OSS scout PR. Changed rows: S26's Codex lane and check-in run to 2026-12-31; S28 takes in S60 and is built from Blue's "Lessons learned (draft)" note, which a local session supplies (`HOLD (Blue)`, so the runner skips it); S60 is `DROPPED (folded into S28 by PR #439)`; S44 notes Blue's yes; S49 drops its VM trial, covered by S86; S55 is Blue's top priority; S86 is one working day of 8 to 10 hours after the Brain day (checklist step 104). "Mako 1.1 scope" lists the two scope-freeze exceptions; the 1.2 queue no longer says V4c and the cross-family check are No. New section "S87 to S94 details" holds the order, the OSS scout and the depth checks.
 - 2026-12-08 (PR #492; proposed, pending Blue): build ahead (D-115; docs/DECISIONS.md, 2026-12-08). "How this plan runs" and S04 item 5 say a session whose only unmet Need is one open PR may be built ahead on it, as AGENTS.md "How work flows" step 2 says; no row changes.
-- 2026-12-09 (PR #PRNUM; proposed, pending Blue): build modes with a guaranteed end (D-117; docs/DECISIONS.md, 2026-12-08). New row S95 "Build mode switch" (`READY`, Needs S77 and S78): per-repository modes off, steady and full tilt with their lanes, new work, build-ahead depth, bundling, sweeper schedule and usage target; off and full tilt need an end date and drop to steady at it. New record docs/decisions/OSS-build-mode.md (Claude Squad, PATTERN-MINE). In 1.1 as a scope-freeze exception (🤖 Claude decided). The plan now counts 93 sessions, 88 active.
+- 2026-12-09 (PR #541; proposed, pending Blue): build modes with a guaranteed end (D-117; docs/DECISIONS.md, 2026-12-08). New row S95 "Build mode switch" (`READY`, Needs S77 and S78): per-repository modes off, steady and full tilt with their lanes, new work, build-ahead depth, bundling, sweeper schedule and usage target; off and full tilt need an end date and drop to steady at it. New record docs/decisions/OSS-build-mode.md (Claude Squad, PATTERN-MINE). In 1.1 as a scope-freeze exception (🤖 Claude decided). The plan now counts 93 sessions, 88 active.
