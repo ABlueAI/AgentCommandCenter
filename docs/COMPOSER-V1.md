@@ -189,13 +189,18 @@ exact path list is written in the build and gets the second review.
   chat or any agent's sight.
 - The app stores only a scrypt hash (Node's built-in), in Windows-protected storage (Electron
   safeStorage). The app's own window asks for it when a lane needs it, never a pane; typed only, never
-  spoken. If typed into the talk box by mistake, the app refuses to send it to Mako.
-- The stored hash is on every pane's deny list, and the app warns if it changes.
+  spoken. If typed into the talk box by mistake, the app refuses to send it to Mako, unless the stored
+  hash can't be read: then the talk-box check is off, Tier 3 is refused with the reason named, and
+  the app says so.
+- The stored hash is on every Claude pane's deny list (Claude Code's Read and Edit tools only: not a
+  shell, a Codex pane or a Gemini pane), and the app warns if it changes.
 - One approval covers one lane. Three wrong tries lock it for 15 minutes.
 - **Forgot it:** set a new one in Settings after Windows Hello (PIN, face or fingerprint). Blue kept
   Hello for 1.1 (2026-11-18; re-scout item 13 was No). Not verified: Electron has no built-in Hello
-  call, and the re-scout found no maintained package; S79 needs a vetted native add-on (pin-and-scan)
-  or stops and records options.
+  call, and the re-scout found no maintained package. S79 took no native add-on: it calls Windows' own
+  consent API from Windows PowerShell 5.1 (`app/composer/windows-hello.js`;
+  docs/decisions/OSS-windows-hello.md), and a Hello check that fails, is cancelled or can't run
+  refuses the reset.
 - Limit, said plainly: any program running under Blue's Windows account could still read or replace
   the stored hash; the deny list and the change warning cover that.
 - Anyone running their own Mako sets their own phrase.
