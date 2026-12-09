@@ -186,8 +186,8 @@ it loses if the new version has more false findings or fewer regression hits. Fa
 **Check E is removed** from `security-reviewer.md` in the same PR, as the rule says.
 
 **The shipped file.** Checks A to D without E scored 13 regression hits against old's 14 and new's
-12 (14 by its own grader), with 0 false findings. It is better than the version with E on both
-counts, and within one hit of old: the gap is R2a, old's single out-of-scope LOW, and C1. The rule
+12 (14 by its own grader), with 0 false findings. It beats the version with E on regression hits by
+either count (13 or 14 against 12), ties it on false findings (0), and is within one hit of old: the gap is R2a, old's single out-of-scope LOW, and C1. The rule
 fixed beforehand judged A to D only on the planted items, so it says nothing more here; the builder
 keeps A to D (builder's reading, below).
 
