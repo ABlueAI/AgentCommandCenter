@@ -140,14 +140,36 @@ const deny = p.deny || [];
   assert(taskPrompt.length > 0, '#566: the task\'s one-line prompt is in "Set-up"');
   const HEADS = ['git', 'node', 'date', 'gh', 'curl', 'npm', 'npx', 'powershell', 'pwsh', 'cmd', 'bash', 'sh', 'python', 'py', 'wsl'];
   // Words that follow "run" or "then" in prose today ("run one tick", "Run the routine", "then read
-  // the block"). Any other word there fails, so a new command can't be skipped by the extractor.
+  // the block"). Only the word right after "run" or "then" (and "with", below) is checked: any other
+  // word there fails, so a command introduced that way whose tool isn't in HEADS fails here instead
+  // of being skipped. A command that starts with one of these prose words, or that no "run", "then"
+  // or "with" introduces, is not caught.
   const PROSE = ['one', 'it', 'on', 'the', 'get', 'go', 'fails', 'read'];
+  // Issue #575: words that follow "with" in prose today ("reply with that line", "each with
+  // used_percentage", "with RemoteTrigger run", a tool call, not a shell command). After "with", a
+  // HEADS word may only start `git show origin/main:`, the one command the extractor below finds
+  // there; any other command after "with" ("run it with npm ...") fails until the extractor and the
+  // allow list take it.
+  const WITH_PROSE = ['that', 'one', 'the', 'status', 'used_percentage', 'RemoteTrigger'];
+  const withHits = (text) => [...text.matchAll(/\bwith (\S+)/gi)].map((r) => {
+    const word = r[1].replace(/[,;.:]+$/, '');
+    const rest = text.slice(r.index + r[0].length - r[1].length);
+    return { hit: r[0], ok: HEADS.includes(word) ? rest.startsWith('git show origin/main:') : WITH_PROSE.some((w) => w.toLowerCase() === word.toLowerCase()) };
+  });
+  const bad = (t) => withHits(t).filter((h) => !h.ok).map((h) => h.hit);
+  assert(bad('reply with that line; read it with git show origin/main:docs/A.md.').length === 0
+    && bad('run it with npm ci.').join() === 'with npm' && bad('with git log -1').join() === 'with git'
+    && bad('With mystery here').join() === 'With mystery',
+    '#575: the "with" check passes known prose and git show origin/main:, and fails another command or an unknown word');
   const cmds = new Set();
   for (const text of [prompt, taskPrompt]) {
     for (const r of text.matchAll(/\b(?:run|then) (\S+)/gi)) {
       const word = r[1].replace(/[,;.:]+$/, '');
       assert(HEADS.includes(word) || PROSE.includes(word.toLowerCase()),
         `#566: "${r[0]}" starts a known command or is known prose (add a new command's tool to HEADS and the allow list)`);
+    }
+    for (const r of withHits(text)) {
+      assert(r.ok, `#575: "${r.hit}" is known prose or starts git show origin/main: (a new command after "with" needs the extractor and the allow list)`);
     }
     const re = new RegExp('\\b(?:run|then) ((?:' + HEADS.join('|') + ')\\b[^,;]*?)(?=[,;]|\\.\\s|\\.$|$)', 'gim');
     for (const r of text.matchAll(re)) cmds.add(r[1].trim());
