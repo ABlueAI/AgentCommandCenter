@@ -79,6 +79,7 @@ eq(S.unknownPaneId, ids[0], 'set-up: the page\'s first pane is the one main repo
 eq(S.unknownRow && S.unknownRow.state, 'unknown', 'the crew row carries data-state="unknown"');
 assert(S.unknownRow && /No signal yet/.test(S.unknownRow.text), `an unknown/no-signal row says "No signal yet" (got ${JSON.stringify(S.unknownRow && S.unknownRow.text)})`);
 eq(S.unknownCreature && S.unknownCreature.hollow, true, 'the unknown creature is drawn hollow');
+eq(S.unknownClear, true, 'set-up: no other fish, and no other fish\'s "?" bubble, is drawn over its body pixel when it is read (issue #555)');
 assert(typeof S.unknownPixel === 'string' && S.unknownPixel !== (S.tokens || {}).idle, `its body on the canvas is not idle grey (got ${S.unknownPixel}, idle ${(S.tokens || {}).idle})`);
 
 process.stdout.write('\nthe right colour within about 2 seconds (read from the canvas)\n');

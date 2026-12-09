@@ -54,6 +54,21 @@ const PRELUDE = `(() => {
       const d = document.getElementById('makoTank').getContext('2d').getImageData(c.body.x, c.body.y, 1, 1).data;
       return '#' + [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0')).join('');
     },
+    // Whether any OTHER creature is drawn over a creature's body pixel: its sprite box, or the "?"
+    // bubble a hollow (unknown) fish carries above its box, which is drawn in the unknown state's
+    // colour, idle grey (issue #555). The bubble's place is aquarium.js draw()'s.
+    coveredByOther(id) {
+      const all = aquarium.creatures();
+      const me = all.find((x) => x.agentId === id);
+      if (!me) return null;
+      const z = aquarium.state().zoom;
+      const q = window.ccAquarium.QUESTION_ROWS;
+      const inside = (r) => me.body.x >= r.x && me.body.x < r.x + r.w && me.body.y >= r.y && me.body.y < r.y + r.h;
+      return all.some((c) => c.agentId !== id && (inside(c.box) || (c.hollow && inside({
+        x: c.box.x + Math.round((c.box.w / z - q[0].length) / 2) * z, y: c.box.y - (q.length - 1) * z,
+        w: q[0].length * z, h: q.length * z,
+      }))));
+    },
     // Wait until the canvas shows a creature in a colour; resolves to the milliseconds it took, or -1.
     async colourTime(id, want, ms) {
       const t0 = performance.now();
@@ -144,6 +159,9 @@ async function tankSteps() {
   await sleep(200);
   out.unknownRow = await run(`window.__t.rows().find((r) => r.id === window.__t.paneId(0))`);
   out.unknownCreature = await run(`aquarium.creatures().find((c) => c.agentId === window.__t.paneId(0))`);
+  // The other two fish are unknown too, so they swim in the same band; one of them, or its "?"
+  // bubble, can be over this fish's body pixel. Sample only once nothing else is drawn there.
+  out.unknownClear = await run(`window.__t.waitFor(() => window.__t.coveredByOther(window.__t.paneId(0)) === false, 8000)`);
   out.unknownPixel = await run(`window.__t.pixel(window.__t.paneId(0))`);
 
   // Each state reaches the canvas within about 2 seconds of main reporting it.
