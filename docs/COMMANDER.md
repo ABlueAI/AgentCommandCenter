@@ -14,9 +14,13 @@ This file holds its tick prompt and the reasons behind Blue's set-up steps (BLUE
 **The supervisor tick (D-118, 2026-12-08).** The lane supervisor moves from the laptop chat to H1
 as a second desktop scheduled task, "Mako supervisor tick", on this same design: a fresh session per
 tick, no GitHub login on H1, public API reads. It starts and messages the cloud lanes and obeys the
-build-mode file. Its instructions live on H1 at `D:/Mako/command-state/supervisor-prompt.md`, not
-in this repo, so a change to them gets no PR review. The laptop chat stops supervising once that
-task has ticked twice. The commander's own tick prompt below is unchanged.
+build-mode file (D-117, PR #541, not merged yet). Like the commander, it starts nothing while the
+"Mako all-day runner" routine is paused, and it never changes a routine or a scheduled task. Its
+instructions live on H1, not in this repo, so a change to them gets no PR review; the file that
+holds them must sit outside every folder either tick may write to, and no tick's allow list may
+cover it (BLUE-CHECKLIST.md step 112). It logs one line per tick, as the commander does. The laptop
+chat stops supervising once that task has logged two ticks that each started or messaged what it
+should. The commander's own tick prompt below is unchanged.
 
 ## The design (Blue, 2026-11-25)
 
@@ -123,6 +127,8 @@ So:
   routine of its own: leave it on to keep getting the list while the build is paused.
 - **Or turn off the "Mako command tick" task** in the desktop app on H1, which stops only the
   commander.
+- **Or turn off the "Mako supervisor tick" task** (D-118) in the same app, which stops only the
+  supervisor: no lane is started or messaged by it until it is back on.
 - The commander never changes a routine or a scheduled task itself (agents never do; AGENTS.md
   "Never" and the runner's and sweeper's prompts), so "stop" typed to it would do nothing more.
 

@@ -2003,6 +2003,21 @@ Step 110 comes from PR #459.
   - *Done when:* the pane starts and you have posted the lines (or "zero lines") on issue #389; an
     agent ticks this with the date and a link to your comment.
 
+Step 112 comes from PR #544 (D-118).
+
+- [ ] **112. Set up the "Mako supervisor tick" task on H1.** **About 15 minutes**, once Mako main
+  has written the supervisor's instructions for H1 (D-118). It is the commander's design (step 80),
+  a second desktop scheduled task. This is a set-up step, not a PC check (D-095).
+  - In the Claude desktop app on H1, make the scheduled task "Mako supervisor tick" with the
+    instructions file Mako main gives you, on the schedule it gives you.
+  - Keep that instructions file outside `D:\Mako\command-state` and outside every folder either
+    tick may write to, and check that neither task's allow list (its `.claude/settings.local.json`)
+    has an Edit or Write rule that covers it (docs/COMMANDER.md, "The supervisor tick").
+  - Give it its own log file on H1, one line per tick, as the commander's `log.md`.
+  - *Done when:* the log shows two ticks that each started or messaged what they should, and you tell
+    Mako main so; from then on the laptop chat stops supervising. Mako main ticks this with the date
+    and the two log lines.
+
 ## From the Composer v1 sign-off (PR #424)
 
 Steps 102 and 103 come from your sign-off of the Composer v1 scope on 2026-12-06 (docs/DECISIONS.md,
