@@ -43,7 +43,9 @@ function realish(p) {
     catch (e) {
       // Only a path that doesn't exist yet walks up; any other error (access, a loop, a junction
       // that won't resolve) refuses, so the privacy guard never judges a path it couldn't read.
-      if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') throw new Error(`can't resolve ${cur} (${e.code || e.message})`);
+      if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') {
+        throw new Error(`can't resolve ${cur} (${e.code || e.message}), so the privacy guard can't tell whether it is inside the repository or a vault; move the file or fix that folder's permissions`);
+      }
       const parent = path.dirname(cur);
       if (parent === cur) return p;
       rest.push(path.basename(cur));
@@ -58,20 +60,27 @@ function isInside(child, parent) {
 }
 
 // The Obsidian vault a path sits in: the nearest folder at or above it that holds a `.obsidian`
-// folder, or null. A folder that can't be checked (access denied, a loop) refuses rather than
+// folder, or null. It walks up both the real path (a link out of the vault into it counts) and the
+// path as given (a link inside the vault that points out of it still counts, since Obsidian follows
+// it; issue #595). A folder that can't be checked (access denied, a loop) refuses rather than
 // passing, like realish.
-function vaultRoot(p) {
-  let cur = realish(p);
+function vaultAbove(start) {
+  let cur = start;
   for (;;) {
     const marker = path.join(cur, '.obsidian');
     try { if (fs.statSync(marker).isDirectory()) return cur; }
     catch (e) {
-      if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') throw new Error(`can't check ${marker} (${e.code || e.message})`);
+      if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') {
+        throw new Error(`can't check whether ${cur} is an Obsidian vault (${e.code || e.message}), so a private test set is refused until it can be checked; move it or fix that folder's permissions`);
+      }
     }
     const parent = path.dirname(cur);
     if (parent === cur) return null;
     cur = parent;
   }
+}
+function vaultRoot(p) {
+  return vaultAbove(realish(p)) || vaultAbove(path.resolve(p));
 }
 
 function privacyRefusal(set, opts, repoRoot = REPO_ROOT) {
