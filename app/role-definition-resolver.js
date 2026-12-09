@@ -163,7 +163,8 @@ function createRoleDefinitionResolver(deps) {
     // the role definition and its tool list, and the settings flag owns the hook.
     const settingsArg = events.length ? encodeRoleArg({ disableAllHooks: false, hooks: parsed.events }) : null;
     if (roleArg.length + (settingsArg?.length || 0) > MAX_ROLE_ARG_LENGTH) return refuse(REASON.ROLE_ARG_TOO_LONG);
-    return { ok: true, text, path: file, scope: 'user', roleArg, settingsArg, singlePreToolUse };
+    // `tools` lets main compare a read-only role's deployed list with the expected one (#524).
+    return { ok: true, text, path: file, scope: 'user', roleArg, settingsArg, singlePreToolUse, tools: parsed.tools.slice() };
   }
 
   return { resolve, assertNoManagedScope };
