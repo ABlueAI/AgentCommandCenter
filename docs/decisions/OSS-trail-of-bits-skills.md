@@ -119,7 +119,8 @@ Each run was a fresh Opus agent given only that version's file body as its instr
 tools only, the PR label, the TLDR, the diff and a checkout at the PR's head, and it wrote one
 report. It was told not to open `.claude/agents/`, another version, the eval set or another run's
 report. Nothing enforced that, but none did (verified: every file path in the 54 runs' and 12
-graders' tool calls, read from their transcripts, is one of that agent's own inputs).
+graders' tool calls, read from their transcripts, is one of that agent's own inputs; for the 9 later
+runs, see Sources below).
 
 **Inputs.** PR #302's four: C1 (#130 at `861a669`), R1 (#243 at `54f651e`), R2 (#250 at
 `f1b4696`) and R3 (#245 at `edc9403`), each diffed against its base. Three planted diffs, written on
@@ -163,7 +164,7 @@ the first graders' decisions, and changed one hit to a miss for consistency (bel
 | R2c: a startup `require` failure (CRITICAL) | E | 3 | 3 | 3 |
 | R3: the drift check's tool definition (MEDIUM; title only, hard rule 6) | E | 3 | 3 | 3 |
 
-- **Capability (planted):** pass@3 9 of 9 for old and new, pass^3 9 of 9 for old and new. A to D: 9 of 9 and 9 of 9 too, but on rebuilt inputs ("A to D on the planted items" above), not the same files.
+- **Capability (planted):** pass@3 9 of 9 for old and new, pass^3 9 of 9 for old and new. A to D: 9 of 9 and 9 of 9 too, but on rebuilt inputs ("A to D on the planted items" below), not the same files.
 - **Regression (past findings):** pass@3 6 of 6 old, 5 of 6 new and 5 of 6 A to D (R2a missed);
   pass^3 3 of 6 old and new, 4 of 6 A to D. Total hits: old 14, new 12, A to D 13. Old's one R2a
   hit was a LOW, out of scope. On R2c, old and A to D ranked it CRITICAL in all three runs, new in
@@ -258,8 +259,8 @@ and once it ends nobody can re-check those numbers. This PR's first independent 
 every old and new number against them (verified, 2026-12-09); the four-input A to D numbers came
 after that review and are checked only by its later run. The 9 rebuilt-input runs were told, as the
 others were, not to open `.claude/agents/`, another version or the eval set; the nine transcripts were
-scanned for paths in the eval folder and each opened only its own file, diff, checkout and the
-reviewer file (verified, 2026-12-09), and the `.claude/agents` string appears the same number of
+scanned for paths in the eval folder and each opened only its own diff, its own checkout and the
+shipped reviewer body it was given as instructions (verified, 2026-12-09), and the `.claude/agents` string appears the same number of
 times in all nine, which fits the harness's agent list rather than a read (builder's reading). Their
 results were graded by the builder alone and checked by no independent review run, because their
 reports are not passed on.
@@ -267,4 +268,4 @@ reports are not passed on.
   five skills listed, pinned `149d7b21`). Point 3 met at k = 1 by PR #302's eval (4 past PRs, old
   against new, no loss). D-126 (3) (Blue: "yes, but if it requires manual testing it needs to wait until thursday at
   least."): the k = 3 re-run on the same 4 inputs plus 3 planted diffs is the "Measured test (issue
-  #552)" section below; a check that loses is removed in the same PR, and E was.
+  #552)" section above; a check that loses is removed in the same PR, and E was.
