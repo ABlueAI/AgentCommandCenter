@@ -384,13 +384,15 @@ if (sharedBlocks.length > 0) {
   for (const [needle, label] of [
     ['Work as a whole pauses only when Blue pauses the routines (the runner and the PR sweeper, on the claude.ai routines page)', 'pausing the routines is the stop'],
     ['starts nothing while the runner routine is off, so that pause stops it too', 'a paused runner routine stops the commander'],
-    ['stops only the commander, which never pauses a routine itself', 'the tick task stops only the commander'],
+    ['turning off its "Mako command tick" task on H1 stops only the commander, which never pauses a routine itself', 'the tick task, named, stops only the commander (#502)'],
     ['A full stop is both routines paused; build lanes stop with them', 'a full stop is both routines, lanes included (D-116)'],
   ]) assert(flatSection.includes(needle), `AGENTS.md stop line: ${label}`);
   assert(!flatSection.includes('Until S67 links the two'), 'the stop line no longer waits for S67');
   assert(flat.includes('and stops when Blue pauses the runner routine or turns off its tick task')
     && !flat.includes('stops only when Blue tells it to'),
     'Who does what: the commander stops on the runner routine or its tick task');
+  assert(flat.includes('the desktop scheduled task "Mako command tick" on Blue\'s always-on H1 PC') && !flat.includes('a local Claude chat on Blue'),
+    'Who does what: the commander is the "Mako command tick" task, not a local chat (#502)');
 
   const fix = (/\*\*One small last fix\*\*([\s\S]*?)\n- \*\*/.exec(rules) || [])[1] || '';
   const flatFix = fix.replace(/\s+/g, ' ');
