@@ -9,7 +9,8 @@ that runs `git status` only on repos and worktrees under the projects folder tha
 itself; PR #559, 🔴 rules, D-123: every PR's TLDR now opens with the builder's red decisions, each
 in five labelled plain-sentence parts, then Summary, Before you merge, Worth a look and Routine; PR #564,
 fixes #441: the commander's files match D-108 and D-109 (hourly tick, a longer deny list), and
-Blue re-copies docs/COMMANDER.md to H1 (checklist step 80 says so); PR #570, fixes #566: a test
+Blue copies the permission file from docs/COMMANDER.md "Permissions" to H1 again (checklist step
+80 says so); PR #570, fixes #566: a test
 ties the commander tick's commands to its allow list; PR #549, fixes #383, and PR #553, fixes
 #550: AGENTS.md, CLAUDE.md, docs/COMMANDER.md, the runner prompt and step 70 follow the sweeper's
 real schedule (a wait is overdue after about 6 hours 20 minutes); PR #573, fixes #413: the first
