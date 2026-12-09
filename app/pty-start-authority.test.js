@@ -14,6 +14,7 @@
 const { createPtyStartAuthority } = require('./pty-start-authority');
 const { createTrustedSenderGate } = require('./trusted-ipc-sender');
 const { classifyPtyLaunch } = require('./pty-launch-classify');
+const { readOnlyToolsDrift } = require('./read-only-roles');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -43,14 +44,21 @@ function build(win, opts) {
     classify: (x) => { calls.classify++; return classifyPtyLaunch(x, { validRoles: VALID_ROLES, fencedRoles: FENCED_ROLES, validClis: VALID_CLIS }); },
     resolveDefinition: (req) => { calls.resolve++; return o.resolve ? o.resolve(req) : { ok: true, text: 'T', path: 'P', scope: 'user' }; },
     assertPolicy: (req) => { calls.policy++; return o.policy ? o.policy(req) : { ok: true, hookPath: 'H' }; },
+    checkRoleTools: (role, tools) => readOnlyToolsDrift(role, tools),
     logRefusal: (line) => calls.refusals.push(line),
   });
   return { authority, calls };
 }
 
 section('CONSTRUCTION IS FAIL-CLOSED');
-for (const missing of ['assessSender', 'classify', 'resolveDefinition', 'assertPolicy']) {
-  const deps = { assessSender: () => ({ ok: true }), classify: () => ({ ok: true }), resolveDefinition: () => ({ ok: true }), assertPolicy: () => ({ ok: true }) };
+{
+  const all = { assessSender: () => ({ ok: true }), classify: () => ({ ok: true }), resolveDefinition: () => ({ ok: true }), assertPolicy: () => ({ ok: true }), checkRoleTools: () => null, logRefusal: () => {} };
+  let built = false;
+  try { createPtyStartAuthority(all); built = true; } catch (e) { /* reported below */ }
+  assert(built, 'fixture: constructs with every dependency');
+}
+for (const missing of ['assessSender', 'classify', 'resolveDefinition', 'assertPolicy', 'checkRoleTools', 'logRefusal']) {
+  const deps = { assessSender: () => ({ ok: true }), classify: () => ({ ok: true }), resolveDefinition: () => ({ ok: true }), assertPolicy: () => ({ ok: true }), checkRoleTools: () => null, logRefusal: () => {} };
   delete deps[missing];
   let threw = false;
   try { createPtyStartAuthority(deps); } catch (e) { threw = true; }
@@ -179,6 +187,41 @@ section('ROLE HOOKS \u2014 only a fenced role may carry exactly one PreToolUse h
     'a fenced role with exactly one PreToolUse hook passes the fence policy and keeps its settings');
 }
 
+section('#524 \u2014 a read-only role whose deployed tools grant more refuses; one that lacks a tool reports');
+{
+  const definition = (tools) => ({ ok: true, text: 'T', path: 'P', scope: 'user', roleArg: 'A', settingsArg: null, tools });
+  const matching = build(makeWindow(), { resolve: () => definition(['Read', 'Grep', 'Glob']) });
+  const ok = matching.authority.authorizeRole({ role: 'reviewer' }, false);
+  assert(ok.ok === true && matching.calls.refusals.length === 0, 'a deployed reviewer with Read, Grep, Glob starts with no line');
+  const extra = build(makeWindow(), { resolve: () => definition(['Read', 'Grep', 'Glob', 'Edit', 'Bash']) });
+  const got = extra.authority.authorizeRole({ role: 'codebase-scout' }, false);
+  assert(got.ok === false && got.stage === 'role-tools' && got.reason === 'role-tools-not-read-only'
+    && extra.calls.refusals.length === 2
+    && extra.calls.refusals[0] === "role tools differ [codebase-scout]: the deployed codebase-scout file grants Edit, Bash beyond Read, Grep, Glob; Mako didn't start this read-only pane. Run scripts/sync-roles.ps1 to redeploy the role files."
+    && extra.calls.refusals[1] === 'pty-start refused [role-tools]: role-tools-not-read-only',
+  'a deployed codebase-scout that also grants Edit and Bash is refused: the line naming them and the fix, then the bounded refusal');
+  const fewer = build(makeWindow(), { resolve: () => definition(['Read', 'Glob']) });
+  const started = fewer.authority.authorizeRole({ role: 'reviewer' }, false);
+  assert(started.ok === true && fewer.calls.refusals.length === 1 && /lacks Grep; the pane started\./.test(fewer.calls.refusals[0]),
+    'a deployed reviewer that only lacks Grep starts, with one line');
+  const unread = build(makeWindow(), { resolve: () => definition(undefined) });
+  const none = unread.authority.authorizeRole({ role: 'reviewer' }, false);
+  assert(none.ok === false && none.reason === 'role-tools-not-read-only' && /couldn't read the deployed reviewer file's tools/.test(unread.calls.refusals[0]),
+    'a definition with no tool list is refused (defensive), with the line saying why');
+  const builder = build(makeWindow(), { resolve: () => definition(['Read', 'Edit', 'Bash']) });
+  const b = builder.authority.authorizeRole({ role: 'builder' }, false);
+  assert(b.ok === true && builder.calls.refusals.length === 0, 'a role that is not read-only starts with no line, whatever its tools');
+  const fenced = build(makeWindow(), { resolve: () => definition(['Read', 'Edit']) });
+  fenced.authority.authorizeRole({ role: 'reviewer' }, true);
+  assert(fenced.calls.refusals.every((l) => l.indexOf('role tools differ') === -1) && fenced.calls.policy === 1,
+    'on the fenced branch the fence policy decides, not this check (reviewer with Edit, passed as fenced)');
+  const missing = build(makeWindow(), { resolve: () => ({ ok: false, reason: 'role-not-deployed' }) });
+  const refused = missing.authority.authorizeRole({ role: 'reviewer' }, false);
+  assert(refused.ok === false && refused.reason === 'role-not-deployed' && missing.calls.refusals.length === 1
+    && missing.calls.refusals[0] === 'pty-start refused [resolve]: role-not-deployed',
+  'a missing deployed reviewer file still refuses the launch, as before (no tools line)');
+}
+
 {
   const logs = [];
   const deps = {
@@ -186,6 +229,7 @@ section('ROLE HOOKS \u2014 only a fenced role may carry exactly one PreToolUse h
     classify: () => ({ ok: true }),
     resolveDefinition: () => ({ ok: true }),
     assertPolicy: () => ({ ok: true }),
+    checkRoleTools: () => null,
     logRefusal: (line) => logs.push(line),
   };
   for (const [override, invoke, stage, reason] of [
