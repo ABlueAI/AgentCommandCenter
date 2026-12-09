@@ -12,7 +12,7 @@ a 🔴 🤖 item short: trim 🟢 lines instead. On a Codex PR, write "Codex dec
   - **What it changes for you:** (one sentence: what starts, stops or moves)
   - **Did you agree before:** (Blue's words and their date, or "New: we never discussed this.")
   - **Why:** (one or two sentences)
-  - **If you don't agree:** (the exact words to write on the PR, and what happens then)
+  - **If you don't agree:** (the exact words for Blue to write on the PR, and what happens then; only a comment by ABlueAI counts)
 
 **Summary:** (one or two lines: what this PR does and why)
 
@@ -20,7 +20,10 @@ a 🔴 🤖 item short: trim 🟢 lines instead. On a Codex PR, write "Codex dec
 - 🔴 (every other must-know item: a decision of Blue's this PR records, an implication that is hard to undo; or "none")
 
 **Worth a look**
-- 🟡 🤖 Claude decided: **What I decided:** (one sentence) **What it changes for you:** (one sentence) **Why:** (one or two sentences)
+- 🟡 🤖 Claude decided: (a few words naming the decision; one bullet like this per decision, or "none")
+  - **What I decided:** (one sentence)
+  - **What it changes for you:** (one sentence)
+  - **Why:** (one or two sentences)
 - 🟡 (other items worth a look, or "none")
 
 **Routine**

@@ -493,10 +493,13 @@ hard to undo). Each decision the builder made itself is marked `🤖 Claude deci
   sentences. **What I decided:** one sentence. **What it changes for you:** what starts, stops or
   moves (for example, "This moves S95, the build-modes row, from the 1.2 queue into 1.1.").
   **Did you agree before:** Blue's words with their date, or "New: we never discussed this."
-  **Why:** one or two sentences. **If you don't agree:** the exact words to write on the PR, and
-  what happens then. Every scope move the builder decided (into or out of 1.1, or into the 1.2
-  queue) and every change in a sensitive area ("Sensitive areas") the builder decided is a 🔴 🤖
-  item, never 🟡 or 🟢.
+  **Why:** one or two sentences. **If you don't agree:** the exact words for Blue to write on the
+  PR, and what happens then (only his comment counts: one by `ABlueAI` that no one else has
+  edited). Every scope move the builder decided (into or out of 1.1, or into the 1.2 queue) and
+  every change in a sensitive area ("Sensitive areas") the builder decided is a 🔴 🤖 item, never
+  🟡 or 🟢; this covers only what the task already authorized in that area (anything else still
+  stops for Blue, "Deciding without asking"). For a security finding, the item gives only its title and severity ("Hard rules" item
+  6); the details go to Blue privately.
 - **A 🟡 🤖 item** has at least **What I decided**, **What it changes for you** and **Why**, each
   in whole sentences.
 - **Plain words.** In a 🔴 or 🟡 item, every row ID (such as S95), decision number (such as D-117),

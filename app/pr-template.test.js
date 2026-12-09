@@ -100,6 +100,31 @@ assert(tldrRule.includes('never cut a 🔴 🤖 item short to fit: trim the 🟢
 assert(tldrRule.includes('**Plain words.**') && tldrRule.includes('says what it is in a few words the first time it appears'),
   'AGENTS.md asks for every ID and shorthand to be explained in 🔴 and 🟡 items');
 
+// The content the old "Most impactful changes" and "Decisions made" parts required is still
+// required, now under each item's colour; every part says "none" rather than being left out; and the
+// security-finding and Blue-only-answer guards hold inside a 🔴 🤖 item.
+[
+  'Each part says "none" when it has nothing.',
+  'the items name the most impactful changes',
+  "every decision in the PR, Blue's and the builder's",
+  'what Blue should know before merging',
+  'if the PR has no decisions, a 🟢 line says "Decisions: none"',
+  "the exact words for Blue to write on the PR, and what happens then (only his comment counts: one by `ABlueAI` that no one else has edited)",
+  'For a security finding, the item gives only its title and severity ("Hard rules" item 6)',
+  'this covers only what the task already authorized in that area (anything else still stops for Blue, "Deciding without asking")',
+].forEach((phrase) => assert(tldrRule.includes(phrase), `AGENTS.md's TLDR says "${phrase}"`));
+// docs/SWEEPER.md puts its 🔴 "Sweeper schedule:" line in "Before you merge", so that part keeps
+// its name (renaming it fails here until docs/SWEEPER.md follows).
+assert(topParts.includes('Before you merge:') && read('docs', 'SWEEPER.md').includes('as its first "Before you merge" bullet, marked 🔴'),
+  'AGENTS.md keeps the "Before you merge" part that docs/SWEEPER.md\'s 🔴 sweeper line goes in');
+// Where a plan change sits ("Deciding without asking"), and D-123's entry, newest, in the log.
+const flatAgents = agents.replace(/\s+/g, ' ');
+assert(flatAgents.includes('put the change first in the TLDR: at the very top as a 🔴 🤖 item when the builder decided it, otherwise as the first "Before you merge" item ("The TLDR")'),
+  'AGENTS.md puts a plan change at the top as a 🔴 🤖 item, or first under "Before you merge"');
+const decisions = read('docs', 'DECISIONS.md');
+const d123 = decisions.indexOf("## 2026-12-09: the TLDR puts the builder's red decisions first, in plain sentences (D-123)");
+assert(d123 >= 0 && d123 < decisions.indexOf('(D-117)\n'), 'docs/DECISIONS.md records D-123 above D-117');
+
 // The template: the same five parts, in order, before the "### Full TLDR (for the reviewers)"
 // heading, which comes before the nine lines; the 🔴 🤖 example carries the five labels in order and
 // the 🟡 🤖 example the three; each colour marker and the "Claude decided" mark appear.
@@ -122,6 +147,19 @@ assert(tYellow.includes('- 🟡 🤖 Claude decided:')
   && ['What I decided:', 'What it changes for you:', 'Why:'].every((label) => tYellow.includes(`**${label}**`))
   && tYellow.indexOf('- 🟡 🤖') < tYellow.indexOf('- 🟡 ('),
   "the template's 🟡 🤖 example comes first in its part and has What I decided, What it changes for you and Why");
+// Every bullet in a part carries that part's colour, and Routine shows the "Decisions: none" line.
+const partColours = ['🔴', null, '🔴', '🟡', '🟢'];
+partColours.forEach((colour, i) => {
+  if (!colour) return;
+  const part = tldr.slice(tPartAt[i], i + 1 < tPartAt.length ? tPartAt[i + 1] : fullAt);
+  const bullets = part.split('\n').filter((line) => line.startsWith('- '));
+  assert(bullets.length > 0 && bullets.every((line) => line.startsWith(`- ${colour}`)),
+    `every bullet in the template's "${templateParts[i]}" part starts with ${colour}`);
+});
+assert(tldr.slice(tPartAt[4], fullAt).includes('"Decisions: none"'), 'the template\'s Routine part shows the "Decisions: none" line');
+['never cut a 🔴 🤖 item short: trim 🟢 lines instead', 'On a Codex PR, write "Codex decided"', 'only a comment by ABlueAI counts'].forEach((phrase) => {
+  assert(tldr.replace(/\s+/g, ' ').includes(phrase), `the template says "${phrase}"`);
+});
 ['🔴', '🟡', '🟢', '🤖 Claude decided:'].forEach((mark) => {
   assert(tldr.includes(mark), `the template says "${mark}"`);
 });
