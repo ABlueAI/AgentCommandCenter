@@ -119,8 +119,9 @@ So:
 ## Stopping it
 
 - **Pause for a night:** tell Mako main "pause tonight", or pause both routines (the PR sweeper
-  and the all-day runner) yourself and tell the commander "stop"; "resume", or un-pausing both,
-  brings them back (docs/SWEEPER.md "Pause for a night"; Blue's question of 2026-12-03). For the
+  and the all-day runner) yourself and tell the commander "stop"; "resume", or un-pausing both
+  and then telling Mako main "full sweep", brings them back and sweeps the pause's merges
+  (docs/SWEEPER.md "Pause for a night"; Blue's question of 2026-12-03). For the
   commander, "stop" needs nothing more than the paused runner routine, as the next point says.
 - **Pause the routines** on claude.ai/code/routines. Each tick reads the routines with RemoteTrigger
   first, and starts nothing while the "Mako all-day runner" routine is off, so this one switch stops
