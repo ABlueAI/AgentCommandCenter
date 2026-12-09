@@ -3,7 +3,27 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-09 by the PR sweeper's first status PR of the day (covers main up to 4057640:
+Updated 2026-12-09 by the PR sweeper's second status PR of the day (covers main up to 68085e7:
+PR #518, fixes #517: the High launch notice no longer tells Reviewer and Codebase Scout panes to
+press Shift+Tab for auto mode, with an end-to-end launch test; PR #525, fixes #524: a Reviewer or
+Codebase Scout pane whose deployed role file grants a tool beyond `Read, Grep, Glob` is refused
+with a Logs line naming the tools and the fix (`scripts/sync-roles.ps1`); PR #527, fixes #526:
+`normalizeLauncherDir`'s doc comment back above it, comment and tests only; PR #533, fixes #532:
+the Composer replay harness catches sensitive paths hidden behind `..` or a curly apostrophe;
+PR #541, 🔴 plan change for D-117: build pacing becomes a per-repository mode (off, steady, full
+tilt) with a guaranteed end, new row S95 "Build mode switch" on Claude Squad's pattern; PR #542:
+Video Scout in the `setx` pane list, and SETUP-WINDOWS Phase 3 without Vibe Kanban; PR #543,
+fixes most of #539: S78's low follow-ups in the lane watch, the receipt hook and store and the
+workers' `ask` tool (the `dispatch-server.js` items wait for #512); PR #412, 🔴 rules: Blue's
+2026-12-03 answers (D-096 to D-101), a way to pause both routines for a night, and checklist
+step 80's `credential.helper` line fixed for Windows PowerShell 5.1. No plan row becomes `DONE`
+(summaries: builder's reading of each PR's TLDR; verified: GitHub's REST API, read 2026-12-09
+about 08:55 UTC, shows them merged on 2026-12-09 between 08:17 and 08:27 UTC).
+The sweeper found no wait to clear: #365 and #402, which the `waits-for-merge` PRs wait for, are
+still open (verified: GitHub's REST API, PR sweeper). #357 has nothing left to merge: #519
+carried its whole change (verified: a test merge of `main` into it leaves no diff).
+
+Before that: updated 2026-12-09 by the PR sweeper's first status PR of the day (covers main up to 4057640:
 PR #535, fixes #522: from 2026-12-17, a sweeper fire outside its four default hours says so first
 in its report and once a day in the status PR's TLDR, so a D-114 hourly schedule nobody set back
 shows; PR #499, S78, with a 🔴 plan change (S78's row describes the worker-only `Stop` hook, S80's
