@@ -141,7 +141,7 @@ for (const d of ['Bash(gh *)', 'Bash(curl *)', 'Bash(git push*)', 'Bash(git comm
 // Issue #441 (D-109's `auto` mode decides any call the file doesn't name): other shells, inline
 // node and package runners, and web search are denied, and no deny rule catches a command the
 // tick needs (a deny rule wins over an allow rule).
-for (const d of ['Bash(powershell*)', 'Bash(pwsh*)', 'Bash(cmd*)', 'Bash(node -e*)', 'Bash(node --eval*)', 'Bash(node -p*)', 'Bash(node --print*)',
+for (const d of ['Bash(powershell*)', 'Bash(pwsh*)', 'Bash(cmd*)', 'Bash(bash *)', 'Bash(sh *)', 'Bash(wsl*)', 'Bash(python*)', 'Bash(py *)', 'Bash(node -e*)', 'Bash(node --eval*)', 'Bash(node -p*)', 'Bash(node --print*)',
   'Bash(npm *)', 'Bash(npx *)', 'WebSearch']) {
   assert(deny.includes(d), '#441: deny list has ' + d);
 }
@@ -157,15 +157,19 @@ for (const d of ['Bash(powershell*)', 'Bash(pwsh*)', 'Bash(cmd*)', 'Bash(node -e
     assert(!deny.some((d) => denyMatches(d, cmd)), `#441: no deny rule catches the allowed command ${cmd}`);
   }
   assert(denyMatches('Bash(node -e*)', 'node -e "1"') && !denyMatches('Bash(node -e*)', 'node app/commander-read.js'),
-    '#441: the prefix check used above matches as a deny rule does');
+    '#441: the helper treats a trailing * as a prefix');
 }
 {
   const flat = doc.replace(/\s+/g, ' ');
   assert(flat.includes('hourly at about :10 since 2026-12-06 (D-108; every 30 minutes before)'), '#441: the heartbeat is hourly (D-108)');
   assert(flat.includes("**H1's active hours, 8 AM to 2 AM (D-108),** are Windows Update's") && flat.includes('The tick prompt keeps no hours window of its own'),
     '#441: H1\'s active hours are explained, and the tick adds no hours window');
-  assert(flat.includes('**Hardening done** (issue #441)') && !flat.includes('Hardening, not done here'), '#441: the hardening note says what is done and what is left');
-  assert(!/every 30 minutes, created|:10 and :40/.test(doc), '#441: no set-up text still places a tick every 30 minutes');
+  assert(flat.includes('**Hardening, partial** (issue #441)') && flat.includes('so they are a speed bump, not a boundary')
+    && !flat.includes('Hardening, not done here') && !flat.includes('Hardening done'), '#441: the hardening note says what is done and what is left');
+  assert(!flat.includes('the file below is unchanged.') && !flat.includes("`node -e`, `powershell -c`"),
+    '#441: no sentence still says the permission file is unchanged or that the deny list misses node -e and powershell');
+  assert(!/every 30 minutes, created|:10 and :40/.test(flat), '#441: no set-up text still places a tick every 30 minutes');
+  assert(!/active hours|hour is (?:not )?between|\b0?[28] ?(?:AM|:00)\b/i.test(prompt), '#441: the tick prompt itself has no hours window');
   const agents = read('AGENTS.md');
   assert(agents.includes('On an hourly heartbeat (D-108)') && !agents.includes('30-minute heartbeat'), '#441: AGENTS.md says the heartbeat is hourly');
 }
@@ -198,6 +202,8 @@ assert(s80.includes('switch it **on**'), 'step 80 switches the evening digest on
 assert(s80.includes('/permissions') && s80.includes('allows RemoteTrigger only for'), 'step 80 checks whether RemoteTrigger can be narrowed');
 assert(/:10/.test(s80), 'step 80 places the ticks inside the window');
 assert(s80.includes('Never set the task to bypass mode'), 'step 80 never allows bypass mode');
+assert(!s80.includes('a tick outside the window logged') && s80.includes('a tick that starts outside :07 to :25 logs "outside window"'),
+  '#441: step 80 expects no out-of-window tick from an hourly task');
 assert(s80.includes('`gh --version`') && s80.includes('it must be refused by the deny rule'),
   'step 80 checks the deny rules apply with one denied command, since Auto mode shows no prompt (D-109)');
 assert(s80.replace(/\s+/g, ' ').includes("If you copied it before issue #441's PR merged, copy it again"), '#441: step 80 asks for the permission file again');
@@ -214,6 +220,7 @@ assert(Boolean(setupLine) && setupLine[1].includes('Tick prompt (verbatim)') && 
 }
 // Issue #502: the S67 row describes the commander as docs/COMMANDER.md "Stopping it" does.
 const s67 = (read('docs', 'PLAN-1.1.md').split('\n').find((l) => l.startsWith('| S67 |')) || '');
+assert(s67.includes('an hourly heartbeat (D-108') && !s67.includes('a 30-minute heartbeat'), '#441: S67 row: the heartbeat is hourly (D-108)');
 assert(s67.includes('the desktop scheduled task "Mako command tick"') && !s67.includes('a local Claude chat'),
   'S67 row: the commander is the "Mako command tick" task, not a local chat');
 assert(s67.includes('stops when Blue pauses the runner routine or turns off its tick task')

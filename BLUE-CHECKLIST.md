@@ -1827,7 +1827,7 @@ open PRs (#253 and #254).
     agent: the deny rules aren't applying.
   - *Verify (5 minutes, after the first tick between :07 and :25):* the tick ran with no permission
     prompt; `D:\Mako\command-state\log.md` has its line ("started …", "at cap …", "nothing READY"
-    or "usage not readable …"); a tick outside the window logged "outside window". If the log
+    or "usage not readable …"); a tick that starts outside :07 to :25 logs "outside window". If the log
     says "stopped: runner routine off" while the routine is on, "read failed", or, after an hour,
     only "outside window", tell an agent.
   - *Verify the one guard left to the prompt (2 minutes):* in a Claude Code session in

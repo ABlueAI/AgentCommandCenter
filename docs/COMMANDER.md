@@ -30,8 +30,10 @@ So:
   taken its lock by then, and ends well before the PR sweeper's :37 fire; it also absorbs a late
   start). The hourly tick at about :10 lands inside it; the window stays as a guard against a tick
   the app starts late or twice.
-- **H1's active hours, 8 AM to 2 AM (D-108),** are Windows Update's: outside them Windows may
-  restart H1, and a tick missed during a restart is skipped; the next hourly tick acts. The tick
+- **H1's active hours, 8 AM to 2 AM (D-108),** are Windows Update's (builder's reading: D-099's
+  entry ties 3 AM to H1's Windows Update restarts): outside them Windows may restart H1, and a tick
+  missed during a restart is skipped. The next hourly tick acts once H1 is signed in and the
+  desktop app is open again (not verified that it starts by itself after a restart). The tick
   prompt keeps no hours window of its own, so the commander keeps starting work through the night
   while the runner routine is on (🤖 Claude decided, issue #441: D-108 names H1's active hours, not
   the commander's; a pause for a night is docs/SWEEPER.md "Pause for a night").
@@ -150,7 +152,8 @@ visibly (no log line) instead of doing something new.
 **From 2026-12-06 the "Mako command tick" task runs in `auto` mode.** Blue switched it after a
 tick hung on a permission prompt at 3:19 AM: "Looks to be fixed" (docs/DECISIONS.md, D-109;
 relayed, not verified here). AGENTS.md "Authority levels" counts Claude Code's auto mode on Blue's
-PC as High, which it allows. `bypassPermissions` stays disabled, and the file below is unchanged.
+PC as High, which it allows. `bypassPermissions` stays disabled. The switch didn't change the file below; issue #441's PR later
+added deny rules to it, and step 80 asks for it to be copied again.
 Not verified: that the desktop task's sessions read the file at all (step 80's `/permissions` and
 `gh --version` checks show it for a desktop-app session in that folder, not for the scheduled task
 itself); in default mode a missing file showed up as a prompt, in `auto`
@@ -160,9 +163,9 @@ mode it shows nothing.
 
 - **New with `auto`:** a call that is in neither the allow list nor the deny list no longer stalls
   at a prompt nobody answers; Claude Code's own auto-mode check alone decides it, unattended, on
-  Blue's account on H1. That covers, for example, a PowerShell tool call, `node -e`, `powershell
-  -c` or `Invoke-WebRequest` through the shell, and a write outside `D:\Mako\command-state`, none of
-  which the deny list names. The text that could steer such a call is text the tick reads that can
+  Blue's account on H1. That covers, for example, a PowerShell tool call, `node` running a file, a
+  shell command spelled in a way no deny rule matches, and a write outside `D:\Mako\command-state`,
+  none of which the deny list stops ("Hardening, partial" below). The text that could steer such a call is text the tick reads that can
   change outside a PR: the routines' stored prompts and run titles, which RemoteTrigger `get`
   returns ("No PR text reaches it" above).
 - **Not new:** the allow list allowed RemoteTrigger whole before 2026-12-06 too, so the tick
@@ -170,14 +173,17 @@ mode it shows nothing.
   between that text and a routine change (as the hand-off put it: text in a routine run's title
   could steer a routine create or change). Narrowing RemoteTrigger to get and run, which step 80
   asks Blue to try, would close it.
-- **Hardening done** (issue #441): the deny list below names the obvious shell routes (`powershell`,
-  `pwsh`, `cmd`, `node -e` and `-p` with their long forms, `npm`, `npx`) and `WebSearch`. Not
-  denied, so still left to `auto` mode's own check: a PowerShell tool (denying the whole tool would
+- **Hardening, partial** (issue #441): the deny list below names the common shell and interpreter
+  commands (`powershell`, `pwsh`, `cmd`, `bash`, `sh`, `wsl`, `python`, `py`, `node -e` and `-p`
+  with their long forms, `npm`, `npx`) and `WebSearch`. Those rules match a command by how it
+  starts, so they are a speed bump, not a boundary: a command spelled or wrapped differently gets
+  past them, and `node` itself can't be denied, because the reader needs it (a deny rule wins over
+  an allow rule). Not denied either, so also left to `auto` mode's own check: a PowerShell tool (denying the whole tool would
   stop every tick if the desktop task runs its commands through it, not verified either way), and
   writes outside `D:\Mako\command-state` (a deny rule wins over an allow rule in Claude Code, so a
   deny on every other path can't be written as one rule; not verified that a narrower form works).
   Claude Code's `dontAsk` mode, which refuses anything not pre-approved instead of waiting, would
-  close both; not verified that the desktop scheduled task offers it.
+  close all of these; not verified that the desktop scheduled task offers it.
 
 Step 80 puts the file below in
 `D:\Mako\command\.claude\settings.local.json` (a local file; the commander never commits):
@@ -214,6 +220,11 @@ Step 80 puts the file below in
       "Bash(powershell*)",
       "Bash(pwsh*)",
       "Bash(cmd*)",
+      "Bash(bash *)",
+      "Bash(sh *)",
+      "Bash(wsl*)",
+      "Bash(python*)",
+      "Bash(py *)",
       "Bash(node -e*)",
       "Bash(node --eval*)",
       "Bash(node -p*)",
