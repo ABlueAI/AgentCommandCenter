@@ -106,8 +106,10 @@ function liveTree(pid, opts) {
   } catch (e) {
     // A listing that exited non-zero may still have printed every process (PowerShell exits 1 after
     // a non-terminating error on one process): use what it printed, and say how it exited.
-    const rows = parseProcessRows(e && e.stdout);
-    if (rows.length) return { tree: descendants(rows, pid), note: `listing ${listingFailure(e)}` };
+    // Only when what it printed still holds the stuck tree: a cut-off listing that misses it must say
+    // the listing failed, never "nothing alive".
+    const tree = descendants(parseProcessRows(e && e.stdout), pid);
+    if (tree.length) return { tree, note: `listing ${listingFailure(e)}` };
     return { error: listingFailure(e) };
   }
 }

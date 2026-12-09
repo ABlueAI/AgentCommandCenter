@@ -125,6 +125,11 @@ test('a part that cannot be read says why, and describing never throws', () => {
   const p = diag.describeStuckClose({ platform: 'win32', helpers: HELPERS, pid: 100, exec: partial });
   assert.equal(p.summary, '5 process(es) alive: electron.exe, powershell.exe, node.exe, conhost.exe');
   assert.ok(p.lines.includes('process tree under 100: 5 alive (listing exit 1: one process failed)'));
+  // A listing cut off before it reached the stuck tree says it failed, never "no process left alive".
+  const cutOff = () => { throw Object.assign(new Error('spawnSync powershell.exe ETIMEDOUT'), { code: 'ETIMEDOUT', stdout: '1 0 init\n200 1 unrelated.exe\n' }); };
+  const c = diag.describeStuckClose({ platform: 'win32', helpers: HELPERS, pid: 100, exec: cutOff });
+  assert.equal(c.summary, 'process tree unavailable (ETIMEDOUT)');
+  assert.ok(!c.lines.some((l) => /nothing alive/.test(l)));
   const timedOut = () => { throw Object.assign(new Error('spawnSync powershell.exe ETIMEDOUT'), { code: 'ETIMEDOUT', stdout: '' }); };
   assert.equal(diag.describeStuckClose({ platform: 'win32', helpers: HELPERS, pid: 100, exec: timedOut }).summary, 'process tree unavailable (ETIMEDOUT)');
   assert.ok(r.lines.includes("main's last 0 log line(s):"));
