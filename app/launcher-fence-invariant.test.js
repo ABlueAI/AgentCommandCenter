@@ -294,10 +294,16 @@ const REGIONS = [
     // prepared sandbox is spent by consumePreparedOutputDir right after the authorizer accepts it, so
     // it launches once (pty-start-authority-main.test.js, "#341"). Containment is unchanged.
     // Previous pin retained: 3265 / c2e6bcc1e6b2e0258ed26f843f9ccaed409ab7d79f93c828ed6cbd016d3906f0
+    // Re-pinned for issue #528: the prepared-sandbox bookkeeping moved to prepared-sandboxes.js
+    // (preparedSandboxes.consume replaces consumePreparedOutputDir, same rule), and a sandbox this
+    // role already spent is refused as `sandbox-already-used` instead of `not-authorized`; any other
+    // role still gets `not-authorized` (pty-start-authority-main.test.js, "#528"). Containment and
+    // the order of the checks are unchanged.
+    // Previous pin retained: 3643 / 6f7ad0e06bd87f5a1d130c3c92f8d405618eb99708536ae016b871d2792a726e
     start: "const refuse = (reason) => refuseLaunch('Pane launch', reason);",
     end: '// S09: a resume request',
-    utf16Length: 3643,
-    sha: '6f7ad0e06bd87f5a1d130c3c92f8d405618eb99708536ae016b871d2792a726e',
+    utf16Length: 4065,
+    sha: 'bc28e7afffac1fe065495117b06ddd234e265d53fc53d0defe2e0bc8cacbedc0',
   },
   {
     name: 'ptyEnv block',
@@ -422,8 +428,10 @@ const REGIONS = [
     // Previous pin retained: 18711 / bc1869068294ab6d1b71e8ba4249ed73e22852b4a1d82d0fbdb64dadd2c15afe
     // Review run 1 of #497: a builder bug's refusal keeps the error's name and message as one bounded
     // Logs detail. Branch pin before it: 19535 / 013404279c6738e78a30f751a97825f617d7b6e555cd3000cfe52f87aa664c2a
-    utf16Length: 19832,
-    sha: 'ac56703f92a0ae6adb15a3b79109cf6f623946efb02388936f8a85728ea53cd8',
+    // Re-pinned for issue #528: only the fenced-gate change pinned above.
+    // Previous pin retained: 19832 / ac56703f92a0ae6adb15a3b79109cf6f623946efb02388936f8a85728ea53cd8
+    utf16Length: 20254,
+    sha: '6188fd34a45ff635b53ffed0854fd51c4aec456366ca39cbd8f0da76621d0e86',
   },
 ];
 
@@ -530,7 +538,9 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   assert(assignAt !== -1 && fencedDefinitionAt !== -1 && assignAt > fencedDefinitionAt,
     'L1: the fenced branch records resolvedCwd only AFTER the deployed definition was accepted');
   assert(sandboxAt !== -1 && sandboxAt > gate.indexOf("return fenceRefuse('fenced-cwd-outside-outputs-sandbox');")
-    && gate.includes('if (!sandbox.ok) return refuse(sandbox.reason);')
+    // #528: every refusal from the authorizer still refuses; only its reason may become
+    // `sandbox-already-used`, for the role that spent the sandbox.
+    && gate.includes("if (!sandbox.ok) {\n      const spent = sandbox.reason === 'not-authorized' && preparedSandboxes.wasSpent(resolvedCwd, launch.role);\n      return refuse(spent ? 'sandbox-already-used' : sandbox.reason);\n    }")
     && gate.includes("if (!equalLaunchPaths(sandbox.dir, resolvedCwd)) return refuse('not-authorized');")
     && fencedDefinitionAt > sandboxAt,
     'a fenced folder inside the outputs root must also be a sandbox prepared for its role, before its definition is read');
