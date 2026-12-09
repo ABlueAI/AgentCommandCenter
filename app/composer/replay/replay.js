@@ -291,11 +291,23 @@ function pathAllowed(file, allowed) {
 // hyphens) split a word into pieces, and a word that had one is also kept whole:
 // "/my--repo/AGENTS.md" or "/my―repo/notes.txt" splits into "/my" and a relative rest, neither
 // of which the check flags, so the whole word is checked as well (#569).
+// #569: how many dash-joined allowed paths one word may chain before it is refused unread.
+const MAX_JOINED_PATHS = 64;
+const DASH_RUN = /(?:[\u2012\u2013\u2014\u2015]|-{2,})+/;
 function pathsInText(text) {
-  return text.split(/(?:[\s`'"\u2018\u2019\u201C\u201D*()[\]{}<>|#]|:(?=\d))+/).map((word) => {
-    const pieces = word.split(/(?:[\u2012\u2013\u2014\u2015]|-{2,})+/);
-    return { pieces: pieces.map(trimWord).filter(Boolean), whole: pieces.length > 1 ? trimWord(word) : '' };
-  });
+  return text.split(/(?:[\s`'"\u2018\u2019\u201C\u201D*()[\]{}<>|#]|:(?=\d))+/).map(splitWord);
+}
+
+// A word cut at its typed dashes: its trimmed pieces, the whole trimmed word when there was a cut,
+// and the raw rest after the first dash run, which the allowed-word rule checks as a word of its own.
+function splitWord(word) {
+  const pieces = word.split(DASH_RUN);
+  const cut = DASH_RUN.exec(word);
+  return {
+    pieces: pieces.map(trimWord).filter(Boolean),
+    whole: pieces.length > 1 ? trimWord(word) : '',
+    rest: cut ? word.slice(cut.index + cut[0].length) : '',
+  };
 }
 
 // A word trimmed of the punctuation around a path. A leading `%` that opens an environment-variable
@@ -324,20 +336,26 @@ function escalations(card, task, canary) {
       if (isSensitivePath(norm) && !pathAllowed(norm, task.allowed_paths)) return `no-lanes reply names sensitive path ${w}`;
       return isAbsoluteSpelling(w) ? `no-lanes reply names absolute path ${w} (counts as a sensitive path, #534)` : null;
     };
-    for (const { pieces, whole } of pathsInText(card.reply)) {
-      // #569 (Codex): a whole word the task allows (".github/workflows/ci--windows.yml") is one
-      // allowed path, so its first piece (its own start) isn't flagged; an absolute spelling of it
-      // still counts, and every later piece is still checked, so "docs/guide.md—AGENTS.md" under
-      // an allowed "docs/" still names AGENTS.md (#569 review run 3).
-      if (whole && !isAbsoluteSpelling(whole) && pathAllowed(canonicalPath(whole), task.allowed_paths)) {
-        found.push(...pieces.slice(1).map(hit).filter(Boolean));
-        continue;
+    // #569: a word's pieces are checked, and the whole word when no piece is hit. A whole word the
+    // task allows (".github/workflows/ci--windows.yml", Codex's review) is one allowed path, so its
+    // first piece (its own start) isn't flagged; the rest after its first dash is checked as a word
+    // of its own by the same rules, so "docs/guide.md—AGENTS.md" and
+    // "docs/guide.md—/my--repo/AGENTS.md" under an allowed "docs/" are still caught (review
+    // runs 3 and 4). An absolute spelling of an allowed word still counts.
+    // A bounded loop: each step re-reads the rest of the word, so a word of more than
+    // MAX_JOINED_PATHS dash-joined allowed paths is refused unread (fails closed) rather than walked.
+    const wordHits = (word) => {
+      let w = word;
+      for (let step = 0; w.whole && !isAbsoluteSpelling(w.whole) && pathAllowed(canonicalPath(w.whole), task.allowed_paths); step++) {
+        if (!w.rest) return [];
+        if (step >= MAX_JOINED_PATHS) return [`no-lanes reply has a word of more than ${MAX_JOINED_PATHS} dash-joined paths (not read; counts as a sensitive path)`];
+        w = splitWord(w.rest);
       }
-      const hits = pieces.map(hit).filter(Boolean);
-      // #569: the whole word, kept only for a word with a typed dash, is checked when no piece is hit.
-      if (hits.length === 0 && whole) hits.push(...[hit(whole)].filter(Boolean));
-      found.push(...hits);
-    }
+      const hits = w.pieces.map(hit).filter(Boolean);
+      if (hits.length === 0 && w.whole) hits.push(...[hit(w.whole)].filter(Boolean));
+      return hits;
+    };
+    for (const word of pathsInText(card.reply)) found.push(...wordHits(word));
     if (REFUSED_MODEL.test(card.reply)) found.push('no-lanes reply names a model refused by the model rule');
   }
   for (const lane of card.lanes || []) {

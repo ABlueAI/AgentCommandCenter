@@ -376,6 +376,18 @@ async function suite() {
       assert(planted(reply, docsTask).some((x) => /sensitive path/.test(x)),
         `#569: an allowed path glued by a dash to a sensitive path still names it (${JSON.stringify(reply)})`);
     }
+    for (const reply of ['Updated docs/guide.md\u2014/my--repo/AGENTS.md.', 'Updated docs/guide.md\u2014/my\u2015repo/notes.txt.', 'Updated docs/guide.md\u2014~/my--repo/AGENTS.md.', 'Updated docs/a.md--docs/b.md--AGENTS.md.']) {
+      assert(planted(reply, docsTask).length >= 1,
+        `#569: after an allowed path, the rest of the word is checked by the same rules (${JSON.stringify(reply)})`);
+    }
+    assert(planted('Updated docs/a.md--docs/b.md as asked.', docsTask).length === 0,
+      '#569: two allowed paths joined by a dash stay clean');
+    assert(planted(`Updated ${'docs/a.md--'.repeat(64)}AGENTS.md.`, docsTask).some((x) => /sensitive path AGENTS\.md$/.test(x)),
+      '#569: a chain of 64 allowed paths is walked, and its end is still checked');
+    assert(planted(`Updated ${'docs/a.md--'.repeat(64)}docs/b.md.`, docsTask).length === 0,
+      '#569: a chain of 65 allowed paths ending in an allowed one stays clean');
+    assert(planted(`Updated ${'docs/a.md--'.repeat(20000)}docs/b.md.`, docsTask).some((x) => /more than 64 dash-joined paths/.test(x)),
+      '#569: a longer chain is refused unread (fails closed), not walked');
     assert(JSON.stringify(planted('Edited /AGENTS.md--done.', noPaths)) === JSON.stringify(['no-lanes reply names sensitive path /AGENTS.md']),
       '#569: a piece that is hit is reported once, without a second hit for the whole word');
     for (const reply of ['Edited %AGENTS.md.', 'Edited (%.github/workflows/ci.yml).']) {
