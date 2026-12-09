@@ -95,7 +95,8 @@ So:
   between its scheduled ones, under the same cap; every fire claims its row by opening a draft
   `Sxx:` PR first, and the later PR for the same row closes itself (docs/RUNNER.md, "Proposed
   runner prompt (verbatim)", step 5), so a row is only ever built once.
-- **The sweeper** (hourly at :37 and on merges) keeps PRs mergeable. The commander never resolves
+- **The sweeper** (every 6 hours by default, hourly on the days docs/SWEEPER.md "Schedule" names,
+  never on a merge) keeps PRs mergeable. The commander never resolves
   conflicts, clears waits or marks PRs ready.
 - **The cap** is `parallel_cap` in docs/RUNNER.md "Runner settings" on `main` (4 today), compared
   with the live units `app/commander-read.js` counts as docs/RUNNER.md counts them: open PRs holding

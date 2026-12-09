@@ -1497,8 +1497,9 @@ Step 69 comes from S37 (PR #218, issue #217), not from the decisions above.
   skip (a) and don't add it back (docs/SWEEPER.md "Schedule", PR #382)*); (b) turn on its push notifications, so a "NOT READY" fire reaches your phone (they were
   off). A push is sent when a run ends with something noteworthy (the scheduled-task tool's own
   description; not tested here); an idle fire ends "Sweeper: nothing to do", so expect few. If you
-  get one every hour, tell any agent and it will narrow the sweeper's idle line. Or tell any agent "set up the sweeper's trigger and notifications".
-  - *Done when:* an agent reads the routine back and finds both, and ticks this with the date.
+  get one on every fire, tell any agent and it will narrow the sweeper's idle line. Or tell any agent "set up the sweeper's trigger and notifications".
+  - *Done when:* an agent reads the routine back and finds its push notifications on ((a) stays
+    withdrawn), and ticks this with the date.
 
 ## From your decisions of 2026-11-23
 

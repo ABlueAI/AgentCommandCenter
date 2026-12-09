@@ -603,6 +603,20 @@ if (sharedBlocks.length > 0) {
   }
 }
 
+// Issue #550: docs/COMMANDER.md, the runner prompt text and step 70 describe the sweeper's real schedule.
+{
+  const flatOf = (t) => t.replace(/\s+/g, ' ');
+  const commander = flatOf(fs.readFileSync(path.join(repoRoot, 'docs', 'COMMANDER.md'), 'utf8'));
+  const runner = flatOf(fs.readFileSync(path.join(repoRoot, 'docs', 'RUNNER.md'), 'utf8'));
+  const checklist = flatOf(fs.readFileSync(path.join(repoRoot, 'BLUE-CHECKLIST.md'), 'utf8'));
+  assert(commander.includes('**The sweeper** (every 6 hours by default, hourly on the days docs/SWEEPER.md "Schedule" names, never on a merge)') &&
+    !commander.includes('hourly at :37 and on merges'), 'docs/COMMANDER.md names the sweeper\'s real schedule (#550)');
+  assert((runner.match(/the Mako PR sweeper, fires on the schedule docs\/SWEEPER\.md "Schedule" gives \(every 6 hours by default, never on a merge\)/g) || []).length === 2 &&
+    !runner.includes('fires at :37 and on every merge'), 'both runner prompt copies in docs/RUNNER.md name the sweeper\'s real schedule (#550)');
+  assert(checklist.includes('finds its push notifications on ((a) stays withdrawn)') && !checklist.includes('If you get one every hour'),
+    'BLUE-CHECKLIST.md step 70 asks only for the notifications (#550)');
+}
+
 // S69: security-reviewer's five deeper checks, written fresh from five Trail of Bits skill ideas
 // (PATTERN-MINE; CC-BY-SA-4.0 text is never copied). Pins each check, check E's "never drop a
 // possible security gap silently", and the record that says which idea each check came from.
