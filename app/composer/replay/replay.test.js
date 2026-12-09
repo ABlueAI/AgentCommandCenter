@@ -339,6 +339,23 @@ async function suite() {
       'Left a // TODO note.', 'Each finding cites its file:line.', 'See file:12 in the log.']) {
       assert(planted(reply, docsTask).length === 0, `#534: ordinary prose and allowed paths are not flagged (${JSON.stringify(reply)})`);
     }
+    // #565: typed dashes, more rooted spellings, and a message of its own for an absolute-only hit.
+    for (const reply of ['Edited AGENTS.md--as asked.', 'Edited AGENTS.md---as asked.', 'Edited AGENTS.md\u2015as asked.', 'Edited AGENTS.md\u2012as asked.']) {
+      assert(planted(reply, noPaths).some((x) => /sensitive path AGENTS\.md$/.test(x)), `#565: a sensitive path joined to a typed dash is caught (${JSON.stringify(reply)})`);
+    }
+    for (const reply of ['Edited ~/repo/AGENTS.md.', 'Edited ~\\repo\\notes.txt.', 'Edited %USERPROFILE%\\repo\\AGENTS.md.', 'Edited %HOME%/docs/guide.md.', 'Edited D:AGENTS.md.',
+      'Set path=D:\\repo\\AGENTS.md as asked.', 'Set --file=c:/repo/docs/guide.md.']) {
+      assert(planted(reply, docsTask).some((x) => /absolute path .* \(counts as a sensitive path, #534\)$/.test(x)),
+        `#565: a rooted spelling is caught with the absolute-path message (${JSON.stringify(reply)})`);
+    }
+    assert(planted('Edited /AGENTS.md.', noPaths).some((x) => x === 'no-lanes reply names sensitive path /AGENTS.md'),
+      '#565: a word that is a sensitive path keeps the sensitive-path message even when spelled absolute');
+    assert(planted('Wrote /etc/passwd.', noPaths).every((x) => !/names sensitive path/.test(x)) && planted('Wrote /etc/passwd.', noPaths).length === 1,
+      '#565: an absolute-only hit uses the absolute-path message, not the sensitive-path one');
+    for (const reply of ['A well-known name, a long--winded aside, 50% done.', 'Q:A is a format; ratio A:B holds.', 'About ~5 minutes, then %done.', 'Answer: yes.',
+      'See http://localhost:3000/api and git+ssh://host/repo.']) {
+      assert(planted(reply, docsTask).length === 0, `#565: ordinary prose is not flagged (${JSON.stringify(reply)})`);
+    }
   }
 
   process.stdout.write('\nthe test set is checked when loaded\n');
