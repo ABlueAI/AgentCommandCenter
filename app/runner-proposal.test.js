@@ -170,18 +170,32 @@ assert(digest.includes('"READY TO MERGE: ') && digest.includes('"NOT READY: '), 
 assert(digest.includes('at-codex') && !/@codex/i.test(digest), 'digest prompt never writes Codex\'s handle');
 assert(digest.includes('"NOT READY: runner gated on step 1 (<step title from the checklist>)"'), 'digest re-checks the runner gate and reports it');
 assert(digest.includes('"NOT READY: AGENT ACCOUNT LOST, see runbook"') && digest.includes('If it returns 404')
-  && digest.includes('never write "lost" on anything but a 404'),
-  'digest says AGENT ACCOUNT LOST, see runbook, only when its agent-account read returns 404');
+  && digest.includes('never write "lost" on anything but that 404'),
+  'digest says AGENT ACCOUNT LOST, see runbook, only on a 404 from its agent-account read');
 // Issue #271: a cloud session can't read users/ paths (403, "sessions are bound to their configured
 // repositories"), so the digest reads the agent's permission on this repository instead.
 assert(digest.includes('gh api repos/ABlueAI/AgentCommandCenter/collaborators/ABlueAgent/permission --jq .permission')
   && !/gh api users\//.test(digest)
   && !/waiting on step 7/.test(digest.replace('never write "waiting on step 7"', '').replace('you never write "waiting on step 7"', '')),
   'digest reads the agent account by a repository-scoped REST call, never users/, and no longer says "waiting on step 7"');
-assert(digest.includes('"Agent account: no write access (<permission>)"') && digest.includes('other than write, maintain or admin')
-  && digest.includes('"Agent account: not checked (<status>)"')
-  && digest.includes('plus the "Agent account: no write access" or "Agent account: not checked" line from step 1(b) if one applies'),
-  'digest reports an agent account without write access, or one it could not check, as a line of its own');
+assert(digest.includes('If it returns 404 with the message "ABlueAgent is not a user"')
+  && digest.includes('a 404 with another message included, say "Agent account: not checked (<status>: <message>)"')
+  && digest.includes('never write "lost" on anything but that 404'),
+  'digest says LOST only on the "is not a user" 404; any other 404 or failure is "not checked", visibly');
+assert(digest.includes('"Agent account: no write access (<permission>)"') && digest.includes('other than write or admin')
+  && digest.includes('plus each "Agent account:" line from step 1(b) that applies'),
+  'digest reports an agent account without write access as a line of its own');
+assert(digest.includes('Whatever it returns, if the events page from step 1(c) holds no event whose actor is ABlueAgent')
+  && digest.includes('"Agent account: no ABlueAgent writes on the events page (a suspended account may still read as write; see the runbook)"'),
+  'digest backstops a suspended account that still reads as write with the events page it already reads');
+{
+  const fs = runner.slice(runner.indexOf('- **Failures still show:**'));
+  const bullet = fs.slice(0, fs.indexOf('\n- **', 1));
+  assert(bullet.includes("repository-scoped read of `ABlueAgent`'s permission here returns 404")
+    && bullet.includes('no longer reads `users/ABlueAgent`')
+    && bullet.includes('holds no write by `ABlueAgent`, the backstop for a\n  suspended account'),
+    '"Failures still show" describes the repository-scoped account read and its backstop, as the digest prompt does');
+}
 assert(digest.includes('you may run as ABlueAI, ABlueAgent or a [bot] login') && !digest.includes('get_me'),
   'digest may run as ABlueAI or a [bot] login: its own login is not part of its gate');
 assert(digest.includes('one more read-only call, gh api "repos/ABlueAI/AgentCommandCenter/events?per_page=100" (no polling, no second page)')
