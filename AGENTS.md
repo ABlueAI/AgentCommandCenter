@@ -666,7 +666,8 @@ account stays clear of GitHub's abuse detection.
   in has such references removed. A scanner whose analysis stage would call such a model runs in
   static mode only (as SkillSpector did for S39, 2026-11-17). Only Blue makes an exception.
 - Never paste loose code fragments into security-sensitive paths (IPC, PTY, credentials, validators);
-  adopt whole, vetted libraries instead.
+  adopt whole, vetted libraries instead, or port a named part of one with its upstream tests, pinned
+  and credited, as the FORK the OSS-first rule above allows (D-121).
 
 ## Who does what
 

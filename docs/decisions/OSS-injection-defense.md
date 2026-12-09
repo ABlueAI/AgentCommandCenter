@@ -201,8 +201,10 @@ Total: 6.5 days without D4, 8 with it (builder's reading).
   `TestVariableReferenceContent`, `TestStoreUntrustedContent`, `TestTieredLabelPropagation`,
   `TestMaxAllowedConfidentiality`, `TestCheckConfidentialityAllowed`, and the decision cases of
   `TestPolicyEnforcementMiddleware`). The framework middleware, MCP proxy and quarantined-LLM client
-  are not taken, and the Python framework never runs. (D-120, D-121; replaces PATTERN-MINE,
-  2026-12-07.)
+  are not taken, and the Python framework never runs. The code and its tests are pinned at two
+  different commits, as the 2026-12-07 audit relayed them; S92's PR checks that the tests at
+  `9be7ded` match the code at `3ed5159` before porting either, and pins both at one commit if they
+  differ. (D-120, D-121; replaces PATTERN-MINE, 2026-12-07.)
 - **CaMeL and the design patterns** (Beurer-Kellner et al., Willison): **no verdict** (vocabulary
   for S92 to S94). CaMeL's code is an unmaintained research artifact (its README, at `f083b6b`).
   (D-120, D-121; replaces PATTERN-MINE, 2026-12-07.)

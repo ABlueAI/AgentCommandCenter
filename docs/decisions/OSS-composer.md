@@ -530,9 +530,11 @@ a scan and Blue's OK (docs/DECISIONS.md 2026-11-21 item 9); S18 (PR #311) vendor
 
 ### Sources (D-120, 2026-12-07 audit)
 
-Each Composer build row has one main source, named here with its pinned commit; every other project
-in this record is reference only (D-120, D-121; Blue, 2026-12-07: "Yes, add the rule"). Each row's
-PR lists the files it read at that commit.
+Each Composer build row listed below (S75 to S78 and S80) has one main source, named here with its
+pinned commit. The audit named no main source for S79 or S81 to S85: any outside source one of them
+takes is named in its own PR under D-120 (S81 and S85 read ECC named references,
+docs/decisions/OSS-ecc.md). Every other project in this record is reference only (D-120, D-121;
+Blue, 2026-12-07: "Yes, add the rule"). Each row's PR lists the files it read at that commit.
 
 - **S75 contracts.** Main source: the MCP TypeScript SDK and zod 4 (ADOPT, pinned in
   `app/composer/dependency-pins.json`). Borrowed parts, from T3 Code (pingdotgg/t3code, MIT) at

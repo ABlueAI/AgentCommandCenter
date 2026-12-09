@@ -503,7 +503,8 @@ order: S51a is S75, b S76, c S77, e S78, d S79, f S80, g S81, h S82, i S83, j S8
   in S79).
 - **Status:** `READY` where nothing but other rows blocks (the row still waits for its Needs);
   `NEEDS BLUE` only where Blue's own hands are needed: S80, whose session Blue starts himself to
-  hand over the Composer role prompt and the replay's private test set from his vault, and S86, his
+  hand over the Composer role prompt and the replay's private test set from his private folder,
+  outside the vault and the repo (D-119 rec 1), and S86, his
   working day (D-105), which may need the test set too. Both are handed over in the session, never on
   GitHub (BLUE-CHECKLIST.md, "Inputs only you can hand over").
 - **Failures refuse visibly** (AGENTS.md "Security rules"). A row is done only when the failure
