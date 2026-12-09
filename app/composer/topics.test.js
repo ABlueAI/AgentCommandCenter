@@ -1,0 +1,189 @@
+'use strict';
+// Run: node app/composer/topics.test.js
+// S82: Topics (V13) against a fixture vault on disk. "new topic" and "close topic" work by phrase;
+// each topic is one vault note and the index lists every open one; a topic survives a Composer pane
+// restart (a fresh store reads it back) and a ledger restore (S76's real recovery card gives each of
+// its sessions a true state); writes stay inside Mako/Topics, are atomic, and refuse a linked folder;
+// a note that can't be read is named, never dropped.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const T = require('./topics');
+const { createVaultKnows } = require('./vault-knows');
+const { createEventLog } = require('./event-log');
+const { recoveryCard } = require('./recovery');
+
+let passed = 0, failed = 0;
+function assert(condition, label) {
+  if (condition) { process.stdout.write(`  ✓ ${label}\n`); passed += 1; }
+  else { process.stderr.write(`  ✗ FAIL: ${label}\n`); failed += 1; }
+}
+const eq = (a, b, label) => assert(JSON.stringify(a) === JSON.stringify(b), `${label} (got ${JSON.stringify(a)})`);
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-topics-'));
+const VAULT = path.join(TMP, 'Mako-Vault');
+fs.mkdirSync(VAULT);
+const NOW = new Date(2026, 11, 9, 10, 0);
+const S1 = '11111111-1111-4111-8111-111111111111';
+const S2 = '22222222-2222-4222-8222-222222222222';
+const S3 = '33333333-3333-4333-8333-333333333333';
+
+function store(over) {
+  const o = over || {};
+  const fsx = o.fs || fs;
+  const knows = createVaultKnows({ fs: fsx, now: () => NOW, getVaultDir: o.getVaultDir || (() => VAULT), isWin: false });
+  return T.createTopics({ fs: fsx, now: o.now || (() => NOW), openVault: knows.openVault });
+}
+const read = (rel) => fs.readFileSync(path.join(VAULT, ...rel.split('/')), 'utf8');
+
+process.stdout.write('topics: phrases\n');
+{
+  eq(T.parsePhrase('new topic: Video Scout captions'), { action: 'new', name: 'Video Scout captions' }, '"new topic: ..."');
+  eq(T.parsePhrase('  New Topic Video Scout captions.'), { action: 'new', name: 'Video Scout captions' }, 'case, no colon, a trailing full stop');
+  eq(T.parsePhrase('close topic video scout captions'), { action: 'close', name: 'video scout captions' }, '"close topic ..."');
+  eq(T.parsePhrase('close the topic "Brain tab"'), { action: 'close', name: 'Brain tab' }, '"close the topic" with quotes');
+  eq(T.parsePhrase('new topic - HighLevel watcher'), { action: 'new', name: 'HighLevel watcher' }, 'a dash after "topic"');
+  eq(T.parsePhrase('new topic:'), { action: 'new', name: null }, 'no name: a topic phrase with an invalid name, so Blue is told why');
+  eq(T.parsePhrase('new topic: !!!'), { action: 'new', name: null }, 'a name with no letter or digit is named as invalid');
+  eq(T.parsePhrase('start'), null, '"start" (Tier 2) is never a topic phrase');
+  eq(T.parsePhrase('start topic X'), null, 'only "new" and "close" open and close topics');
+  eq(T.parsePhrase('please close topic X'), null, 'the phrase must start the message');
+  eq(T.parsePhrase(`new topic: ${'a'.repeat(90)}`), { action: 'new', name: null }, 'a name over 80 characters is refused');
+  eq(T.slugOf('Video Scout: captions & co.'), 'video-scout-captions-co', 'slug: a-z, 0-9 and dashes');
+  eq(T.slugOf('../../etc'), 'etc', 'a slug never carries a path');
+}
+
+process.stdout.write('topics: "new topic" and "close topic" by phrase write the note and the index\n');
+{
+  const s = store();
+  const listEmpty = s.list();
+  eq([listEmpty.ok, listEmpty.topics], [true, []], 'no Topics folder yet: an empty list, not an error');
+  const r = s.handlePhrase('new topic: Video Scout captions', { repo: 'AgentCommandCenter' });
+  eq([r.ok, r.action, r.topic.slug, r.topic.state, r.topic.repo, r.topic.opened], [true, 'new', 'video-scout-captions', 'working', 'AgentCommandCenter', '2026-12-09'], 'new topic is created, working');
+  const text = read('Mako/Topics/video-scout-captions.md');
+  assert(/^---\nmako-topic: video-scout-captions\nname: Video Scout captions\nrepo: AgentCommandCenter\nstate: working\n/.test(text), 'the note has its front matter');
+  assert(/## Decisions[\s\S]*## Next[\s\S]*## Unsure/.test(text), 'the note has Decisions, Next and Unsure sections');
+  assert(/\[\[Mako\/Topics\/video-scout-captions\|Video Scout captions\]\] · working · AgentCommandCenter/.test(read('Mako/Topics.md')), 'the index lists it');
+  eq(s.handlePhrase('new topic: video scout CAPTIONS').reason, T.REASON.EXISTS, 'the same topic twice is refused');
+  s.handlePhrase('new topic: Brain tab');
+  eq(s.list().topics.map((t) => t.name), ['Brain tab', 'Video Scout captions'], 'two open topics, by name');
+  const c = s.handlePhrase('close topic video scout captions');
+  eq([c.ok, c.action, c.topic.state, c.topic.closed], [true, 'close', 'done', '2026-12-09'], 'close topic marks it done with the date');
+  assert(!/video-scout-captions/.test(read('Mako/Topics.md')), 'the index no longer lists a closed topic');
+  assert(fs.existsSync(path.join(VAULT, 'Mako', 'Topics', 'video-scout-captions.md')), 'its note stays in the vault');
+  eq(s.handlePhrase('close topic video scout captions').reason, T.REASON.CLOSED, 'closing it again is refused');
+  eq(s.handlePhrase('close topic nothing like this').reason, T.REASON.NOT_FOUND, 'closing an unknown topic is refused');
+  eq(s.handlePhrase('what is going on?').reason, T.REASON.NOT_A_PHRASE, 'other text is not a topic phrase');
+  eq(s.handlePhrase('new topic: ???').reason, T.REASON.NAME, 'an invalid name is named');
+}
+
+process.stdout.write('topics: a reopened topic keeps its notes\n');
+{
+  const s = store();
+  const f = path.join(VAULT, 'Mako', 'Topics', 'video-scout-captions.md');
+  fs.writeFileSync(f, read('Mako/Topics/video-scout-captions.md').replace('## Decisions\n', '## Decisions\n\n- Keep captions as SRT\n'));
+  const r = s.handlePhrase('new topic: Video Scout captions');
+  eq([r.ok, r.reopened, r.topic.state, r.topic.closed], [true, true, 'working', ''], 'a closed topic opens again');
+  assert(read('Mako/Topics/video-scout-captions.md').includes('- Keep captions as SRT'), 'its Decisions are kept');
+}
+
+process.stdout.write('topics: a topic survives a Composer pane restart and a ledger restore\n');
+{
+  const s = store();
+  eq(s.update('Brain tab', { addSession: S1 }).ok, true, 'a session joins the topic');
+  eq(s.update('Brain tab', { addSession: S2, next: 'Wire the panel', holder: 'mako', state: 'needs_you' }).topic.sessions, [S1, S2], 'two sessions');
+  // The Composer pane restarts: nothing in memory survives, a fresh store reads the vault.
+  const after = store().list().topics.find((t) => t.slug === 'brain-tab');
+  eq([after.state, after.next, after.holder, after.sessions], ['needs_you', 'Wire the panel', 'mako', [S1, S2]], 'a fresh store reads the same topic back');
+  assert(/Brain tab\]\] · needs you · next: Wire the panel · held by mako · 2 sessions/.test(read('Mako/Topics.md')), 'the index the Composer reads on restart lists it');
+  // The PC restarts: S76's run ledger (the event log) brings the panes back.
+  const logDir = path.join(TMP, 'composer');
+  fs.mkdirSync(logDir);
+  let t0 = Date.parse('2026-12-09T09:00:00Z');
+  const log = createEventLog({ dir: logDir, fs, now: () => new Date((t0 += 1000)) });
+  eq(log.readBack().state, 'ok', 'a new event log reads back empty');
+  const intent = (lane, session) => ({ kind: 'intent', action: 'start', task_id: 'brain', lane_id: lane, provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1, session_id: session, repo: 'AgentCommandCenter' });
+  for (const r of [intent('lane-1', S1), { kind: 'state', pane_id: 'pane-1', to: 'working', task_id: 'brain', lane_id: 'lane-1' }, intent('lane-2', S2), { kind: 'state', pane_id: 'pane-2', to: 'working', task_id: 'brain', lane_id: 'lane-2' }]) {
+    const a = log.append(r);
+    assert(a.ok !== false, `fixture record appended (${r.kind}${a.ok === false ? `: ${a.reason}` : ''})`);
+  }
+  const card = recoveryCard(log.readBack(), new Map([['pane-1', { state: 'working' }]]), { fencedRoles: new Set(), phraseCheck: false });
+  eq(card.tasks.map((x) => [x.session_id, x.true_state]), [[S1, 'resumed'], [S2, 'pane_gone']], 'the recovery card, from the real fold');
+  eq(T.withLedger(after, card.tasks).map((x) => [x.session_id, x.state]), [[S1, 'resumed'], [S2, 'pane_gone']], "the topic's sessions take their true states from the ledger");
+  const s3 = store().update('Brain tab', { addSession: S3 });
+  eq(T.withLedger(s3.topic, card.tasks).map((x) => x.state), ['resumed', 'pane_gone', 'not_in_ledger'], 'a session the ledger never saw says so');
+  eq(store().update('Brain tab', { removeSession: S3 }).topic.sessions, [S1, S2], 'a session can leave the topic');
+}
+
+process.stdout.write('topics: field and name guards\n');
+{
+  const s = store();
+  eq(s.update('Brain tab', { state: 'merged' }).reason, T.REASON.FIELD, 'an unknown state is refused');
+  eq(s.update('Brain tab', { addSession: 'not-a-uuid' }).reason, T.REASON.FIELD, 'a session that is not a UUID is refused');
+  eq(s.update('Brain tab', { holder: 'x\ny' }).reason, T.REASON.FIELD, 'a holder with a newline is refused');
+  eq(s.update('Brain tab', { repo: '../x' }).reason, T.REASON.FIELD, 'a repo that is not a rail name is refused');
+  eq(s.create('Repo test', { repo: 'a/b' }).reason, T.REASON.FIELD, 'create refuses a bad repo');
+  const r = s.update('Brain tab', { next: 'line one\nstate: done\n---\n# heading' });
+  assert(r.ok && !/\n/.test(r.topic.next), 'next is kept on one line');
+  const text = read('Mako/Topics/brain-tab.md');
+  eq((text.match(/^state: /gm) || []).length, 1, 'a newline in "next" adds no field');
+  eq((text.match(/^---$/gm) || []).length, 2, 'and no front-matter fence');
+  eq(store().list().topics.find((t) => t.slug === 'brain-tab').state, 'needs_you', 'the state read back is unchanged');
+  const n = s.create('Name\nstate: done');
+  eq([n.ok, n.topic.name, n.topic.state], [true, 'Name state: done', 'working'], 'a newline in a name stays inside the name');
+}
+
+process.stdout.write('topics: a bad note is named, never dropped\n');
+{
+  const dir = path.join(VAULT, 'Mako', 'Topics');
+  fs.writeFileSync(path.join(dir, 'broken.md'), 'no front matter here\n');
+  fs.writeFileSync(path.join(dir, 'mismatch.md'), '---\nmako-topic: other\nstate: working\n---\n');
+  fs.writeFileSync(path.join(dir, 'badstate.md'), '---\nmako-topic: badstate\nstate: merged\n---\n');
+  fs.writeFileSync(path.join(dir, 'Not A Slug.md'), '---\nmako-topic: x\n---\n');
+  const l = store().list();
+  eq(l.problems.map((p) => [p.file, p.detail]).sort(), [
+    ['Mako/Topics/Not A Slug.md', 'file name is not a topic slug'],
+    ['Mako/Topics/badstate.md', 'unknown state "merged"'],
+    ['Mako/Topics/broken.md', 'no mako-topic field'],
+    ['Mako/Topics/mismatch.md', 'mako-topic does not match the file name'],
+  ], 'each bad note is listed with its reason');
+  assert(l.topics.some((t) => t.slug === 'brain-tab'), 'the good topics still show');
+  for (const f of ['broken.md', 'mismatch.md', 'badstate.md', 'Not A Slug.md']) fs.unlinkSync(path.join(dir, f));
+}
+
+process.stdout.write('topics: writes are atomic and refuse a linked folder\n');
+{
+  const failFs = Object.assign(Object.create(fs), { renameSync: () => { const e = new Error('locked'); e.code = 'EPERM'; throw e; } });
+  const before = read('Mako/Topics/brain-tab.md');
+  const r = store({ fs: failFs }).update('Brain tab', { next: 'changed' });
+  eq([r.ok, r.reason, r.detail], [false, T.REASON.WRITE, 'EPERM'], 'a failed rename is named');
+  eq(read('Mako/Topics/brain-tab.md'), before, 'the old note is untouched');
+  eq(fs.readdirSync(path.join(VAULT, 'Mako', 'Topics')).filter((f) => f.includes('.tmp-')), [], 'no temporary file is left behind');
+  const v2 = path.join(TMP, 'Vault2');
+  const elsewhere = path.join(TMP, 'elsewhere');
+  fs.mkdirSync(path.join(v2, 'Mako'), { recursive: true });
+  fs.mkdirSync(elsewhere);
+  let linked = true;
+  try { fs.symlinkSync(elsewhere, path.join(v2, 'Mako', 'Topics'), 'junction'); } catch { linked = false; }
+  if (linked) {
+    const lr = store({ getVaultDir: () => v2 }).create('Anything');
+    eq(lr.reason, T.REASON.FOLDER, 'Mako/Topics as a link is refused');
+    eq(fs.readdirSync(elsewhere), [], 'nothing was written through the link');
+  } else {
+    assert(true, 'symlink not creatable here');
+  }
+  const noVault = store({ getVaultDir: () => path.join(TMP, 'none') }).handlePhrase('new topic: X');
+  eq([noVault.ok, noVault.reason], [false, 'vault-not-readable'], 'a missing vault refuses the phrase visibly');
+}
+
+process.stdout.write('topics: the index\n');
+{
+  const idx = T.renderIndex([{ slug: 'a', name: 'A [x]|y', state: 'waiting', repo: '', next: '', holder: '', sessions: [] }]);
+  assert(idx.includes('[[Mako/Topics/a|A  x  y]] · waiting'), 'brackets and pipes in a name can not break the wiki link');
+  assert(T.renderIndex([]).includes('None.'), 'an empty index says so');
+}
+
+fs.rmSync(TMP, { recursive: true, force: true });
+process.stdout.write(`\ntopics: ${passed} passed, ${failed} failed\n`);
+if (failed) process.exit(1);
