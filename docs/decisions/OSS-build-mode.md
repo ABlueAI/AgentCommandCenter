@@ -34,3 +34,31 @@ agents each runs are the user's own choice.
 
 **PATTERN-MINE** Claude Squad (Blue's, above), and build the modes in Mako (🤖 builder's default,
 D-090; Blue's merge of the D-117 plan-change PR approves it). Vibe Kanban and Crystal: no.
+
+## Sources (D-125, 2026-12-09)
+
+Added after D-125, the pattern-mining rule (docs/DECISIONS.md, 2026-12-07; Blue: "Yes, add the rule").
+This record was written before it. The same section is in `OSS-composer.md` ("Sources (D-125, 2026-12-07
+audit)"); issue #561 asked for it here.
+
+- **Main source:** Claude Squad (`smtg-ai/claude-squad`, AGPL-3.0), the one skeleton. The release read
+  is v1.0.20, the latest on the project's GitHub page when this record was written (its date showed
+  "20 Aug", no year). **Design taken, not code:** its list of sessions with each session's state, pause
+  and resume per session that keeps the branch, and one switch for how freely sessions run. It names no
+  commit and none is read: no file, text or code from it goes into Mako (AGPL-3.0 can't go into MIT
+  Mako, and it needs tmux), so there is nothing to pin. If an S95 PR ever reads one of its files, that
+  PR pins the commit and lists the file, as D-125 item 2 says.
+- **Reference only, not borrowed:** Vibe Kanban and Crystal (the options table above). Neither has modes,
+  ends or pacing, and both are being shut down.
+- **Measured test (D-125 item 3).** The baseline is how Mako paces lanes today, with no mode in the
+  app: the settings D-114 and D-116 keep by hand in AGENTS.md, the runner's stored prompt and the
+  sweeper's schedule, and from 2026-12-17 the main chat's "steady by hand" (docs/PLAN-1.1.md, "S95
+  details", "Until S95 is built"). Nothing there refuses a lane over the limit, and an end date is
+  remembered by a person. S95 ships only if its tests beat that baseline on the points the S95 row's
+  "Done when" lists: a lane over the mode's limit, a build-ahead deeper than the mode allows and a
+  bundle outside full tilt are each refused at dispatch; off and full tilt are refused without a
+  future end date; the drop to steady at the end date holds, also when it passed while Mako was
+  closed; an unreadable stored mode shows steady with a notice, never full tilt. One full-tilt week
+  under S95 then shows the drop to steady in the evening merge lists on its end date (the baseline's
+  drop is by hand). **Builder's reading** of what D-125 means for a mode switch with no content to
+  compare; not verified with Blue.

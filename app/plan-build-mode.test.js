@@ -91,5 +91,12 @@ assert(/PATTERN-MINE: "adopt the pattern \.\.\. from Claude Squad"/.test(oss), "
 assert(/AGPL-3\.0/.test(oss) && /no code is taken/.test(oss), 'Claude Squad is AGPL-3.0, so no code is taken');
 for (const other of ['Vibe Kanban', 'Crystal']) assert(oss.includes(`**${other}**`), `the record weighs ${other}`);
 
+process.stdout.write('\nThe OSS record: D-125 sources note (issue #561)\n');
+const sources = oss.slice(oss.indexOf('## Sources (D-125, 2026-12-09)'));
+assert(sources.startsWith('## Sources (D-125'), 'the record has a "Sources (D-125" section');
+assert(/Main source:\*\* Claude Squad/.test(sources) && /v1\.0\.20/.test(sources), 'it names Claude Squad as the one main source and the release read');
+assert(/Design taken, not code/.test(sources) && /nothing to pin/.test(sources), 'it says the design is taken, not code, so nothing is pinned');
+assert(/Measured test \(D-125 item 3\)/.test(sources) && /baseline/.test(sources), "it gives S95's measured test and its baseline");
+
 process.stdout.write(`\nplan-build-mode: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
