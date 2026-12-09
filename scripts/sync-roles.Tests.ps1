@@ -117,7 +117,7 @@ function New-SrFixture {
 function Invoke-SrDeploy {
     # Runs the fixture's copy of sync-roles.ps1 in a real Windows PowerShell 5.1 child process with
     # USERPROFILE redirected (child only) to the guarded fixture profile.
-    param($Fixture, [switch]$WithProject)
+    param($Fixture, [switch]$WithProject, [hashtable]$ChildEnv = @{})
     $ErrorActionPreference = 'Continue'
     $profileFull = [System.IO.Path]::GetFullPath($Fixture.Profile).TrimEnd('\')
     $realFull = [System.IO.Path]::GetFullPath($script:SrRealProfile).TrimEnd('\')
@@ -127,12 +127,16 @@ function Invoke-SrDeploy {
     $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Fixture.Script)
     if ($WithProject) { $argv += @('-ProjectDir', $Fixture.Project) }
     $saved = $env:USERPROFILE
+    $savedExtra = @{}
+    foreach ($k in $ChildEnv.Keys) { $savedExtra[$k] = [Environment]::GetEnvironmentVariable($k, 'Process') }
     try {
         $env:USERPROFILE = $profileFull
+        foreach ($k in $ChildEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $ChildEnv[$k], 'Process') }
         $raw = & powershell.exe @argv 2>&1
         $code = $LASTEXITCODE
     } finally {
         $env:USERPROFILE = $saved
+        foreach ($k in $savedExtra.Keys) { [Environment]::SetEnvironmentVariable($k, $savedExtra[$k], 'Process') }
     }
     $lines = @()
     foreach ($i in @($raw)) { if ($null -ne $i) { $lines += [string]$i } }
@@ -167,7 +171,7 @@ function Get-SrExpectedDeployedBytes {
 $script:SrEmDash = [string][char]0x2014
 $script:SrNonAscii = 'Em dash ' + $script:SrEmDash + ' cafe' + [char]0x00E9 + ' na' + [char]0x00EF + 've ' +
     [char]0x65E5 + [char]0x672C + [char]0x8A9E + ' emoji ' + [char]::ConvertFromUtf32(0x1F600)
-$script:SrFencedText = "---`nname: fenced`ndescription: fixture fenced role $($script:SrEmDash) with hook`nhooks:`n  PreToolUse:`n    - matcher: `"Read|Write`"`n      hooks:`n        - type: command`n          command: node `"__CC_HOOK__`"`n---`nBody: $($script:SrNonAscii)`nSecond hook mention: __CC_HOOK__`n"
+$script:SrFencedText = "---`nname: fenced`ndescription: fixture fenced role $($script:SrEmDash) with hook`nhooks:`n  PreToolUse:`n    - matcher: `"Read|Write`"`n      hooks:`n        - type: command`n          command: `"__CC_NODE__`" `"__CC_HOOK__`"`n---`nBody: $($script:SrNonAscii)`nSecond hook mention: __CC_HOOK__`n"
 $script:SrPlainText = "---`nname: plain`ndescription: fixture plain role`n---`nPlain body line.`n"
 $script:SrGoodBytes = ConvertTo-SrBytes $script:SrPlainText
 $script:SrMarker = 'SECRET-CONTENT-MARKER-7F3A'
@@ -249,7 +253,7 @@ Describe 'sync-roles.ps1 node.exe lookup (#587)' {
         $t.Contains('"C:/Program Files/nodejs/node.exe" "C:/h/fence-write.js"') | Should Be $true
     }
 
-    It 'skips a root without node.exe and returns the next one's node.exe with forward slashes' {
+    It 'skips a root without node.exe and returns node.exe from the next root, with forward slashes' {
         $a = Join-Path ([System.IO.Path]::GetTempPath()) ('bh-sync-roles-test-node-' + [guid]::NewGuid().ToString('N'))
         try {
             New-Item -ItemType Directory -Force -Path (Join-Path $a 'two\nodejs') | Out-Null
@@ -294,13 +298,26 @@ Describe 'sync-roles.ps1 deployment in Windows PowerShell 5.1 child processes' {
             (Test-SrSameBytes $lfOut[$n] $crlfOut) | Should Be $true
         }
         $f = [System.IO.File]::ReadAllBytes((Join-Path $fx.UserAgents 'fenced.md'))
-        (Test-SrSameBytes $f (Get-SrExpectedDeployedBytes $script:SrFencedText $fx.HookPathForward)) | Should Be $true
+        (Test-SrSameBytes $f (Get-SrExpectedDeployedBytes $script:SrFencedText $fx.HookPathForward (Get-SyncRolesNodePath))) | Should Be $true
         ($f[0] -eq 0xEF -and $f[1] -eq 0xBB -and $f[2] -eq 0xBF) | Should Be $false
         $t = $script:SrStrict.GetString($f)
         $t.Contains($script:SrNonAscii) | Should Be $true
         ([regex]::Matches($t, "(?<!`r)`n")).Count | Should Be 0
         ([regex]::Matches($t, "`r(?!`n)")).Count | Should Be 0
         $t.EndsWith("`r`n") | Should Be $true
+    }
+
+    It 'refuses before writing anything when no fixed folder has node.exe (#587)' {
+        $fx = New-SrFixture -Roles @{ 'fenced.md' = (ConvertTo-SrBytes $script:SrFencedText); 'plain.md' = $script:SrGoodBytes }
+        $empty = Join-Path $fx.Root 'no-program-files'
+        New-Item -ItemType Directory -Force -Path $empty | Out-Null
+        Add-SrSeededDestinations $fx
+        $before = Get-SrDestinationSnapshot $fx
+        $r = Invoke-SrDeploy $fx -ChildEnv @{ 'ProgramW6432' = $empty; 'ProgramFiles' = $empty; 'ProgramFiles(x86)' = $empty }
+        $r.ExitCode | Should Not Be 0
+        $r.Text | Should Match 'node\.exe was not found'
+        $r.Text | Should Match 'No destination was changed'
+        (Get-SrDestinationSnapshot $fx) | Should BeExactly $before
     }
 
     It 'preserves the absence of a trailing newline' {
@@ -316,6 +333,8 @@ Describe 'sync-roles.ps1 deployment in Windows PowerShell 5.1 child processes' {
         $t = $script:SrStrict.GetString([System.IO.File]::ReadAllBytes((Join-Path $fx.UserAgents 'fenced.md')))
         ([regex]::Matches($t, [regex]::Escape($fx.HookPathForward))).Count | Should Be 2
         $t.Contains('__CC_HOOK__') | Should Be $false
+        $t.Contains('__CC_NODE__') | Should Be $false
+        ([regex]::Matches($t, [regex]::Escape((Get-SyncRolesNodePath)))).Count | Should Be 1
         $fx.HookPathForward.Contains('\') | Should Be $false
         $p = [System.IO.File]::ReadAllBytes((Join-Path $fx.UserAgents 'plain.md'))
         (Test-SrSameBytes $p (ConvertTo-SrBytes (ConvertTo-SrCrlf $script:SrPlainText))) | Should Be $true

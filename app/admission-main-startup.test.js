@@ -160,6 +160,8 @@ async function bootMain(admissionEnv, options) {
       return {
         ...helpers,
         path: (name) => name === 'powershell' && opt.powershell ? opt.powershell : helpers.path(name),
+        // #587: the interpreter main issues to the fence policy is this test's own node.
+        resolve: (name) => (name === 'node' ? { ok: true, exe: process.execPath } : helpers.resolve(name)),
       };
     }
     if (opt.childProcess && request === 'child_process' && parent?.filename === MAIN_PATH) return opt.childProcess;

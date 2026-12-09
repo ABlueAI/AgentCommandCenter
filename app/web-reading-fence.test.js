@@ -56,7 +56,7 @@ fs.copyFileSync(HOOK_SRC, hookPath);
 const sha = (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 const deploy = (text) => text.split('__CC_NODE__').join(NODE_FWD).split('__CC_HOOK__').join(hookPath.replace(/\\/g, '/'));
 const checkFenced = (role, text) => policy.assertFencedRoleDefinition({
-  role, text: deploy(text), canonicalHookPath: hookPath, trackedHookSha256: sha(HOOK_SRC), fsx: fs, hashFile: sha,
+  role, text: deploy(text), canonicalHookPath: hookPath, canonicalNodePath: process.execPath, trackedHookSha256: sha(HOOK_SRC), fsx: fs, hashFile: sha,
 });
 const problemsOf = (defs, fencedRoles) => policy.webReadingFenceProblems({ definitions: defs, fencedRoles, checkFenced });
 
@@ -185,6 +185,36 @@ section('4. The real guard hook refuses every tool outside the allowlist, visibl
   }
   assert(FENCED_ROLES && rolesChecked === FENCED_ROLES.size && toolsRun > 0,
     'every fenced role\'s matcher was checked (' + rolesChecked + ') and its declared tools were run through the hook (' + toolsRun + ')');
+}
+
+section('4b. #587: the deployed hook command string, run through a shell, still starts the hook');
+{
+  // Claude Code runs a role's hook `command` through a shell, so the string itself (a quoted node path,
+  // then a quoted hook path, both with forward slashes) must start the hook, not only parse. The shell
+  // used here is bash (Git Bash on Windows, derived from Git's fixed install folder, never PATH).
+  // Not covered: Claude Code's own hook runner, which a CI test can't drive.
+  let bash = 'bash';
+  if (process.platform === 'win32') {
+    const git = require('./helper-programs').resolve('git');
+    bash = git.ok ? path.win32.join(path.win32.dirname(git.exe), '..', 'bin', 'bash.exe') : null;
+  }
+  if (!bash || (process.platform === 'win32' && !fs.existsSync(bash))) {
+    process.stdout.write('  - skipped: no Git Bash found to run the command string\n');
+  } else {
+    for (const d of definitions(path.join(__dirname, '..', 'agent-roles'))) {
+      const parsed = parseRoleFrontmatter(deploy(d.text));
+      const entry = parsed.events && parsed.events.PreToolUse && parsed.events.PreToolUse[0];
+      if (!entry) continue;
+      const command = entry.hooks[0].command;
+      const run = (file) => spawnSync(bash, ['-c', command], {
+        input: JSON.stringify({ cwd: sandboxDir, tool_name: 'Write', tool_input: { file_path: file, content: 'x' } }), encoding: 'utf8',
+      });
+      const outside = run(path.join(os.tmpdir(), 'elsewhere-587.md'));
+      assert(outside.status === 2 && outside.stderr.indexOf('[fence-') !== -1,
+        d.file + ': the deployed command string starts the hook and it refuses a Write outside the sandbox (exit 2)');
+      assert(run(path.join(sandboxDir, 'report.md')).status === 0, d.file + ': the same command string lets a Write inside the sandbox through');
+    }
+  }
 }
 
 section('5. The hook carries the policy allowlist (drift tripwire)');

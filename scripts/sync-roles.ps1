@@ -46,13 +46,15 @@ function Get-SyncRolesNodePath {
        Throws, naming the folders it looked in, when none has it. #>
     param([string[]]$ProgramRoots = @($env:ProgramW6432, $env:ProgramFiles, ${env:ProgramFiles(x86)}))
     $tried = @()
+    $skipped = 0
     foreach ($root in $ProgramRoots) {
-        if ([string]::IsNullOrWhiteSpace($root) -or $root -notmatch '^[A-Za-z]:[\\/]') { continue }
+        if ([string]::IsNullOrWhiteSpace($root) -or $root -notmatch '^[A-Za-z]:[\\/]') { $skipped++; continue }
         $candidate = Join-Path (Join-Path $root 'nodejs') 'node.exe'
         $tried += $candidate
         if (Test-Path -LiteralPath $candidate -PathType Leaf) { return ($candidate -replace '\\', '/') }
     }
-    throw "sync-roles: refused - node.exe was not found in a fixed Node.js install folder ($($tried -join ', ')). Install Node.js with its Windows installer, then run this again. No destination was changed."
+    $where = if ($tried.Count -gt 0) { $tried -join ', ' } else { 'no usable Program Files folder is set' }
+    throw "sync-roles: refused - node.exe was not found in a fixed Node.js install folder ($where; $skipped Program Files setting(s) empty or not a drive path). Install Node.js with its Windows installer, then run this again. No destination was changed."
 }
 
 function ConvertTo-DeployedRoleBytes {

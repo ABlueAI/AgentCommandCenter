@@ -270,7 +270,12 @@ Module._load = function (request, parent) {
   }
   if (request === './helper-programs' && parent && parent.filename === MAIN_PATH) {
     const helpers = createHelperPrograms({ childProcess: cpWrapped });
-    return { ...helpers, path: (name) => (name === 'powershell' ? POWERSHELL : helpers.path(name)) };
+    return {
+      ...helpers,
+      path: (name) => (name === 'powershell' ? POWERSHELL : helpers.path(name)),
+      // #587: the interpreter main issues to the fence policy is this test's own node.
+      resolve: (name) => (name === 'node' ? { ok: true, exe: process.execPath } : helpers.resolve(name)),
+    };
   }
   if (request === 'node:child_process' || request === 'child_process') return cpWrapped;
   return realLoad.apply(this, arguments);

@@ -203,6 +203,7 @@ const REASON = Object.freeze({
   PLACEHOLDER: 'fence-policy-unsubstituted-hook-placeholder',
   NODE_NOT_ABSOLUTE: 'fence-policy-hook-interpreter-not-absolute-node',
   NODE_FILE_MISSING: 'fence-policy-hook-interpreter-file-missing',
+  NODE_NOT_CANONICAL: 'fence-policy-hook-interpreter-not-canonical',
   PARSE: 'fence-policy-declaration-unparseable',
   IDENTITY_MISMATCH: 'fence-policy-identity-mismatch',
   TOOLS_ABSENT: 'fence-policy-tools-not-declared',
@@ -240,10 +241,12 @@ const MATCHER_FORM = /^[A-Za-z0-9_]+(\|[A-Za-z0-9_]+)*$/;
 function refuse(reason) { return { ok: false, reason: reason }; }
 
 /**
- * assertFencedRoleDefinition({ role, text, canonicalHookPath, trackedHookSha256, fsx, hashFile, platform })
+ * assertFencedRoleDefinition({ role, text, canonicalHookPath, canonicalNodePath, trackedHookSha256, fsx, hashFile, platform })
  *   -> { ok:true, hookPath, tools, matcher } | { ok:false, reason }
  *
- * `canonicalHookPath` and `trackedHookSha256` are MAIN-ISSUED. The renderer supplies neither.
+ * `canonicalHookPath`, `canonicalNodePath` and `trackedHookSha256` are MAIN-ISSUED. The renderer supplies none of them.
+ * `canonicalNodePath` is the node.exe main finds in helper-programs' fixed install folders (#587), or
+ * null when it finds none; the deployed role file must name exactly that file.
  */
 function assertFencedRoleDefinition(input) {
   const inp = input || {};
@@ -321,12 +324,16 @@ function assertFencedRoleDefinition(input) {
     return refuse(sawBareNode ? REASON.NODE_NOT_ABSOLUTE : REASON.HOOK_NOT_IN_PRETOOLUSE);
   }
 
-  // #587: the program that runs the hook must be named by an absolute path that exists, so nothing
-  // placed earlier on PATH (or in a working folder) can stand in for it.
+  // #587: the program that runs the hook must be named by an absolute path, so nothing placed earlier
+  // on PATH (or in a working folder) can stand in for it; and it must be the very file main itself
+  // found in the fixed install folders, not any node.exe a role file happens to point at.
   if (!isAbsoluteNodePath(owningNodePath, platform)) return refuse(REASON.NODE_NOT_ABSOLUTE);
 
   if (!fsx.existsSync(owningHookPath)) return refuse(REASON.HOOK_FILE_MISSING);
   if (!fsx.existsSync(owningNodePath)) return refuse(REASON.NODE_FILE_MISSING);
+  if (typeof inp.canonicalNodePath !== 'string' || inp.canonicalNodePath === '') return refuse(REASON.NODE_NOT_CANONICAL);
+  const realOf = (p) => { try { return fsx.realpathSync(p); } catch (e) { return p; } };
+  if (fold(realOf(owningNodePath)) !== fold(realOf(inp.canonicalNodePath))) return refuse(REASON.NODE_NOT_CANONICAL);
 
   // CONTENT identity, not basename identity: the deployed hook must be byte-identical to the tracked
   // scripts/hooks/fence-write.js this build ships.

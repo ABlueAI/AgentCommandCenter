@@ -241,7 +241,7 @@ section('4. Fence policy: the MCP grant is page-reader only');
   const sha = (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
   const roleText = fs.readFileSync(ROLE_SRC, 'utf8').replace(/\r\n/g, '\n').replace('__CC_NODE__', NODE_FWD).replace('__CC_HOOK__', hookPath.replace(/\\/g, '/'));
   const check = (role, text) => policy.assertFencedRoleDefinition({
-    role, text, canonicalHookPath: hookPath, trackedHookSha256: sha(HOOK_SRC), fsx: fs, hashFile: sha,
+    role, text, canonicalHookPath: hookPath, canonicalNodePath: process.execPath, trackedHookSha256: sha(HOOK_SRC), fsx: fs, hashFile: sha,
   });
   const good = check('page-reader', roleText);
   assert(good.ok === true, 'the tracked page-reader role is accepted');

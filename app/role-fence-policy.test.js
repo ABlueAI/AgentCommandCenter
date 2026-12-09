@@ -57,7 +57,7 @@ function build(o) {
 
 const check = (text, role) => assertFencedRoleDefinition({
   role: role || 'web-scout', text,
-  canonicalHookPath: HOOK, trackedHookSha256: TRACKED_SHA,
+  canonicalHookPath: HOOK, canonicalNodePath: NODE, trackedHookSha256: TRACKED_SHA,
   fsx, hashFile, platform: 'win32',
 });
 
@@ -128,27 +128,52 @@ section('#587 \u2014 the hook runs through an absolute node path, never a bare p
 {
   const bare = check(build({ bareNode: true }));
   assert(!bare.ok && bare.reason === REASON.NODE_NOT_ABSOLUTE, 'REFUSES a bare `node "hook"`, which the shell finds through PATH');
-  for (const bad of ['node.exe', './node.exe', 'C:node.exe', 'C:/nodejs/../node.exe', 'C:/nodejs/./node.exe', 'C:/nodejs/node', 'C:/nodejs/nodemon.exe', 'C:/nodejs/other.exe', '/usr/bin/node', '\\\\server/share/node.exe']) {
+  for (const bad of ['node.exe', './node.exe', 'C:node.exe', 'C:/nodejs/../node.exe', 'C:/nodejs/./node.exe', 'C:/nodejs/node', 'C:/nodejs/nodemon.exe', 'C:/nodejs/other.exe', '/usr/bin/node', '\\\\\\\\server/share/node.exe']) {
     const r = check(build({ nodePath: bad }));
     assert(!r.ok && r.reason === REASON.NODE_NOT_ABSOLUTE, '#587 REFUSES an interpreter that is not an absolute node.exe path: ' + JSON.stringify(bad));
   }
   const absent = assertFencedRoleDefinition({
-    role: 'web-scout', text: build({ nodePath: 'C:/Elsewhere/node.exe' }), canonicalHookPath: HOOK, trackedHookSha256: TRACKED_SHA,
+    role: 'web-scout', text: build({ nodePath: 'C:/Elsewhere/node.exe' }), canonicalHookPath: HOOK, canonicalNodePath: NODE, trackedHookSha256: TRACKED_SHA,
     fsx, hashFile, platform: 'win32',
   });
   assert(!absent.ok && absent.reason === REASON.NODE_FILE_MISSING, '#587 REFUSES an absolute node path that is not there');
+  // The interpreter must be the very file main found, not any node.exe a role file points at.
+  const elsewhere = 'C:/Elsewhere/node.exe';
+  const fsxBoth = { existsSync: (p) => p === HOOK || p === NODE || p === elsewhere, realpathSync: (p) => p };
+  const impostor = assertFencedRoleDefinition({
+    role: 'web-scout', text: build({ nodePath: elsewhere }), canonicalHookPath: HOOK, canonicalNodePath: NODE,
+    trackedHookSha256: TRACKED_SHA, fsx: fsxBoth, hashFile, platform: 'win32',
+  });
+  assert(!impostor.ok && impostor.reason === REASON.NODE_NOT_CANONICAL, '#587 REFUSES an existing node.exe that is not the one main issued');
+  for (const none of [undefined, null, '']) {
+    const r = assertFencedRoleDefinition({
+      role: 'web-scout', text: build({}), canonicalHookPath: HOOK, canonicalNodePath: none,
+      trackedHookSha256: TRACKED_SHA, fsx, hashFile, platform: 'win32',
+    });
+    assert(!r.ok && r.reason === REASON.NODE_NOT_CANONICAL, '#587 REFUSES when main found no node.exe (' + String(none) + ')');
+  }
+  const folded = assertFencedRoleDefinition({
+    role: 'web-scout', text: build({}), canonicalHookPath: HOOK, canonicalNodePath: 'c:\\program files\\nodejs\\NODE.EXE',
+    trackedHookSha256: TRACKED_SHA, fsx: { existsSync: fsx.existsSync, realpathSync: (p) => p.replace(/\\/g, '/') }, hashFile, platform: 'win32',
+  });
+  assert(folded.ok === true, '#587 the comparison folds case and separators on Windows');
+  const bothMissing = assertFencedRoleDefinition({
+    role: 'web-scout', text: build({}), canonicalHookPath: HOOK, canonicalNodePath: NODE, trackedHookSha256: TRACKED_SHA,
+    fsx: { existsSync: () => false, realpathSync: (p) => p }, hashFile, platform: 'win32',
+  });
+  assert(!bothMissing.ok && bothMissing.reason === REASON.HOOK_FILE_MISSING, '#587 with the hook and node.exe both missing, the hook file is reported first');
   const withSpaces = check(build({ nodePath: 'C:/Program Files (x86)/nodejs/node.exe' }));
   assert(!withSpaces.ok && withSpaces.reason === REASON.NODE_FILE_MISSING, '#587 a path with spaces and parentheses parses, then fails only on existence');
   const posix = assertFencedRoleDefinition({
-    role: 'web-scout', text: build({ nodePath: '/usr/local/bin/node', hookPath: '/h/fence-write.js' }), canonicalHookPath: '/h/fence-write.js',
+    role: 'web-scout', text: build({ nodePath: '/usr/local/bin/node', hookPath: '/h/fence-write.js' }), canonicalHookPath: '/h/fence-write.js', canonicalNodePath: '/usr/local/bin/node',
     trackedHookSha256: TRACKED_SHA, fsx: { existsSync: () => true, realpathSync: (p) => p }, hashFile: () => TRACKED_SHA, platform: 'linux',
   });
   assert(posix.ok === true, '#587 a posix absolute node path is accepted on a posix platform');
   const posixBad = assertFencedRoleDefinition({
-    role: 'web-scout', text: build({ nodePath: 'node', hookPath: '/h/fence-write.js' }), canonicalHookPath: '/h/fence-write.js',
+    role: 'web-scout', text: build({ nodePath: 'node', hookPath: '/h/fence-write.js' }), canonicalHookPath: '/h/fence-write.js', canonicalNodePath: '/usr/local/bin/node',
     trackedHookSha256: TRACKED_SHA, fsx: { existsSync: () => true, realpathSync: (p) => p }, hashFile: () => TRACKED_SHA, platform: 'linux',
   });
-  assert(!posixBad.ok, '#587 a bare "node" with quotes is refused on a posix platform too');
+  assert(!posixBad.ok && posixBad.reason === REASON.NODE_NOT_ABSOLUTE, '#587 a bare "node" with quotes is refused on a posix platform too');
 }
 
 section('HOOK IDENTITY \u2014 basename proves nothing');
@@ -157,26 +182,26 @@ section('HOOK IDENTITY \u2014 basename proves nothing');
   assert(!decoy.ok && decoy.reason === REASON.HOOK_PATH_NOT_CANONICAL,
     'REFUSES a different file that merely happens to be named fence-write.js');
   const drifted = assertFencedRoleDefinition({
-    role: 'web-scout', text: build({}), canonicalHookPath: HOOK,
+    role: 'web-scout', text: build({}), canonicalHookPath: HOOK, canonicalNodePath: NODE,
     trackedHookSha256: OTHER_SHA, fsx, hashFile, platform: 'win32',
   });
   assert(!drifted.ok && drifted.reason === REASON.HOOK_CONTENT_MISMATCH,
     'REFUSES when the deployed hook is not byte-identical to the tracked fence-write.js');
   const noTracked = assertFencedRoleDefinition({
-    role: 'web-scout', text: build({}), canonicalHookPath: HOOK,
+    role: 'web-scout', text: build({}), canonicalHookPath: HOOK, canonicalNodePath: NODE,
     trackedHookSha256: null, fsx, hashFile, platform: 'win32',
   });
   assert(!noTracked.ok && noTracked.reason === REASON.HOOK_CONTENT_MISMATCH,
     'an unreadable TRACKED hook fails closed rather than accepting anything');
   const missing = assertFencedRoleDefinition({
-    role: 'web-scout', text: build({}), canonicalHookPath: HOOK, trackedHookSha256: TRACKED_SHA,
+    role: 'web-scout', text: build({}), canonicalHookPath: HOOK, canonicalNodePath: NODE, trackedHookSha256: TRACKED_SHA,
     fsx: { existsSync: () => false, realpathSync: (p) => p }, hashFile, platform: 'win32',
   });
   assert(!missing.ok && missing.reason === REASON.HOOK_FILE_MISSING, 'REFUSES when the hook file is absent');
   assert(check(build({}).replace(HOOK, '__CC_HOOK__')).reason === REASON.PLACEHOLDER,
     'REFUSES an undeployed role still carrying the __CC_HOOK__ placeholder');
-assert(check(build({}).replace(NODE, '__CC_NODE__')).reason === REASON.PLACEHOLDER,
-  'REFUSES an undeployed role still carrying the __CC_NODE__ placeholder (#587)');
+  assert(check(build({}).replace(NODE, '__CC_NODE__')).reason === REASON.PLACEHOLDER,
+    'REFUSES an undeployed role still carrying the __CC_NODE__ placeholder (#587)');
 }
 
 section('P4 \u2014 forbidden tools');
@@ -435,7 +460,7 @@ section('CONTROLLED WEBFETCH — the standalone hook carries the same literals (
   const rejected = assertFencedRoleDefinition({
     role: 'web-scout',
     text: build(),
-    canonicalHookPath: HOOK,
+    canonicalHookPath: HOOK, canonicalNodePath: NODE,
     trackedHookSha256: TRACKED_SHA,
     fsx,
     hashFile: () => { throw new Error('fixture hash failure'); },
