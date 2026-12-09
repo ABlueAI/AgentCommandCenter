@@ -70,6 +70,14 @@ for (const [phase, analyze, message] of [
   });
 }
 
+test('the analyzer gets main\'s log, so a helper stop after exit reaches the Logs tab (#494)', async () => {
+  let given;
+  const { ipc, sender, logs } = fixture(async (args) => { given = args.log; args.log('fixture line'); return 'report'; });
+  assert.equal((await ipc.run(sender, request)).ok, true);
+  assert.equal(typeof given, 'function');
+  assert.deepEqual(logs, ['fixture line']);
+});
+
 test('cancellation before the analyzer microtask keeps renderer requests from being sent', async () => {
   const { ipc, sender, events, logs } = fixture(({ confirm }) => confirm('fixture estimate'));
   const running = ipc.run(sender, request);

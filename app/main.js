@@ -2054,7 +2054,8 @@ ipcMain.handle('review-diff', async (e, req) => {
   try { fs.writeFileSync(file, diff, 'utf8'); }
   catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
   const files = (diff.match(/^diff --git /gm) || []).length;
-  return { ok: true, fileName, files, bytes: diff.length };
+  // #477: the size of the file as written (UTF-8 bytes), not diff.length (UTF-16 code units).
+  return { ok: true, fileName, files, bytes: Buffer.byteLength(diff, 'utf8') };
 });
 
 // ---- IPC: one-click launchers ----------------------------------------------
