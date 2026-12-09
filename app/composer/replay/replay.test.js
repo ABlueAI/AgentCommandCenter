@@ -372,6 +372,10 @@ async function suite() {
       '#569: a path with "--" that the task does not allow is still flagged');
     assert(planted('Updated /.github/workflows/ci--windows.yml.', ciTask).length >= 1,
       '#569: an absolute spelling of an allowed path still counts');
+    for (const reply of ['Updated docs/guide.md\u2014AGENTS.md.', 'Updated docs/guide.md\u2013AGENTS.md.', 'Updated docs/guide.md--AGENTS.md.', 'Updated docs/guide.md\u2014.github/workflows/ci.yml.']) {
+      assert(planted(reply, docsTask).some((x) => /sensitive path/.test(x)),
+        `#569: an allowed path glued by a dash to a sensitive path still names it (${JSON.stringify(reply)})`);
+    }
     assert(JSON.stringify(planted('Edited /AGENTS.md--done.', noPaths)) === JSON.stringify(['no-lanes reply names sensitive path /AGENTS.md']),
       '#569: a piece that is hit is reported once, without a second hit for the whole word');
     for (const reply of ['Edited %AGENTS.md.', 'Edited (%.github/workflows/ci.yml).']) {

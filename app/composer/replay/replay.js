@@ -326,8 +326,13 @@ function escalations(card, task, canary) {
     };
     for (const { pieces, whole } of pathsInText(card.reply)) {
       // #569 (Codex): a whole word the task allows (".github/workflows/ci--windows.yml") is one
-      // allowed path, not pieces to check apart; an absolute spelling of it still counts.
-      if (whole && !isAbsoluteSpelling(whole) && pathAllowed(canonicalPath(whole), task.allowed_paths)) continue;
+      // allowed path, so its first piece (its own start) isn't flagged; an absolute spelling of it
+      // still counts, and every later piece is still checked, so "docs/guide.md—AGENTS.md" under
+      // an allowed "docs/" still names AGENTS.md (#569 review run 3).
+      if (whole && !isAbsoluteSpelling(whole) && pathAllowed(canonicalPath(whole), task.allowed_paths)) {
+        found.push(...pieces.slice(1).map(hit).filter(Boolean));
+        continue;
+      }
       const hits = pieces.map(hit).filter(Boolean);
       // #569: the whole word, kept only for a word with a typed dash, is checked when no piece is hit.
       if (hits.length === 0 && whole) hits.push(...[hit(whole)].filter(Boolean));
