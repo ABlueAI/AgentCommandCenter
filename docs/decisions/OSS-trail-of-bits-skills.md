@@ -166,7 +166,7 @@ hand against the six reports.
 - **Decoys:** neither version reported any of the four at MEDIUM or higher.
 
 **Verdict per check, by the loss rule fixed beforehand.** Checks A to D: equal hits (3, 6, 9 and 9
-each), so "no gain". They pass, since D-125 asks for "at least as good", and they stay. Check E:
+each), so "no gain". They pass, since the aim is no loss, and they stay. Check E:
 it loses if the new version has more false findings or fewer regression hits. False findings were
 0 against 0, but regression hits were 12 new against 14 old (C1 1 against 2, R2a 0 against 1).
 **Check E is removed** from `security-reviewer.md` in the same PR, as the rule says.
@@ -189,7 +189,7 @@ it loses if the new version has more false findings or fewer regression hits. Fa
 about 196,000 and 203,000 on C1. These averages come from the 27 of 42 runs whose counts were
 recorded.
 
-**Sources** (D-127). Each number above comes from a run's report, named by input, version and run
+**Sources.** Each number above comes from a run's report, named by input, version and run
 (for example `c1-new-2`), and from its grader's verdict with the file and line it read. The reports
 and grades are not in this repository: they hold the full text of security findings, which stays
 out of public text (hard rule 6). They were kept in the build session, which ends with the PR.
