@@ -132,7 +132,8 @@ is up, as Blue did by hand:
   aren't switched: their tool lists already hold them, and plan mode would change how a Minimum pane
   works. Every pane launch path on `main` (New agent, the Agents list, Resume and Start fresh, the
   Reviewer, the role launchers) starts panes through the same `openInAppTerminal`, so each is asked
-  once and gets a switch only where the table above says (the Reviewer never does); a later path
+  once and gets a switch only where main's table (the first bullet here) says (never the Reviewer
+  or Codebase Scout); a later path
   that starts panes there (such as the Composer's dispatch, plan row S77) gets it too.
 - The renderer (`app/renderer/permission-mode-switch.js`) waits up to 120 s for Claude Code's input
   box, waits 0.8 s for it to settle, then sends Shift+Tab (`ESC [ Z`) through `pty-write`, the
