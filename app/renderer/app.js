@@ -2369,7 +2369,10 @@ async function refreshRepos() {
   sel.innerHTML = '';
   if (repos.length === 0) {
     const o = document.createElement('option');
-    o.textContent = '(no repos found — set projects root 📁)';
+    // Issue #568: a folder that is missing or can't be read says so, not "no repos".
+    o.textContent = response.error === 'unreadable' ? "(projects folder can't be read — see Logs)"
+      : response.error === 'missing' ? '(projects folder not found — set projects root 📁; see Logs)'
+        : '(no repos found — set projects root 📁)';
     o.value = '';
     sel.appendChild(o);
   }

@@ -1200,8 +1200,16 @@ function helperError(error) {
 // The helper's own words for a failure (Git's "fatal: ...", a script's throw), as one bounded line
 // with control characters removed, so a refusal says why and cannot forge a second log line.
 const HELPER_DETAIL_MAX = 300;
+function cleanLogLine(value) {
+  return String(value ?? '').replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+// Text cut to HELPER_DETAIL_MAX ends in "…" when it was cut, so a long folder doesn't read as whole.
+function boundedLogText(value) {
+  const text = cleanLogLine(value);
+  return text.length > HELPER_DETAIL_MAX ? `${text.slice(0, HELPER_DETAIL_MAX - 1)}…` : text;
+}
 function cleanHelperText(error) {
-  return String(error?.stderrExcerpt ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return cleanLogLine(error?.stderrExcerpt);
 }
 function helperDetail(error) {
   const text = cleanHelperText(error);
@@ -1376,6 +1384,7 @@ handleTrustedIpc('pick-folder', async () => {
 handleTrustedIpc('list-repos', async () => {
   const s = loadSettings();
   let repos = [];
+  let listError = null;
   try {
     repos = fs.readdirSync(s.projectsRoot, { withFileTypes: true })
       .filter(d => d.isDirectory() && fs.existsSync(path.join(s.projectsRoot, d.name, '.git')))
@@ -1383,12 +1392,19 @@ handleTrustedIpc('list-repos', async () => {
   } catch (error) {
     // Issue #520: the list stays empty so the window still opens, but the reason reaches Logs
     // (a missing folder, no permission, a disconnected drive), never a silent empty dropdown.
+    // Issue #568: the folder and an uncoded error's own words go in as one bounded line each, so a
+    // folder name cannot forge a second log line, and the window is told why the list is empty.
     const code = helperError(error);
+    const root = boundedLogText(s.projectsRoot);
+    const said = code === 'unknown-error' ? boundedLogText(error?.message ?? error) : '';
+    listError = code === 'ENOENT' ? 'missing' : 'unreadable';
     reportIpcRefusal('list-repos', code === 'ENOENT'
-      ? `the projects folder does not exist (${s.projectsRoot}); choose it with the folder button, so no repos are listed`
-      : `the projects folder could not be read (${code}: ${s.projectsRoot}), so no repos are listed`);
+      ? `the projects folder does not exist (${root}); choose it with the folder button, so no repos are listed`
+      : `the projects folder could not be read (${code}${said ? ` "${said}"` : ''}: ${root}), so no repos are listed`);
   }
-  return { root: s.projectsRoot, repos, selectedRepo: s.selectedRepo };
+  return listError
+    ? { root: s.projectsRoot, repos, selectedRepo: s.selectedRepo, error: listError }
+    : { root: s.projectsRoot, repos, selectedRepo: s.selectedRepo };
 });
 
 // Parse `git worktree list --porcelain` into [{path, branch}] — these are your live agents.
