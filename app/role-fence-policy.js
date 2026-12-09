@@ -132,6 +132,32 @@ function controlledWebFetchLaunch(input) {
   return { allowedToolsRule: null, mode: CONTROLLED_WEBFETCH.disabledMode };
 }
 
+// #389 WEB SCOUT SEARCH GRANT (D-118; Blue's answer relayed: "Web Scout searches without asking you
+// each time? Fetching pages stays behind its gate. Yes."). A fenced web-scout pane runs in the CLI's
+// default permission mode, where nothing pre-allowed WebSearch, so each search raised a terminal
+// prompt and a refused prompt cancelled every parallel search with it. MAIN-ISSUED, like
+// FORBIDDEN_TOOLS: no renderer field, role Markdown or prompt text reaches it. It names the bare
+// WebSearch tool only; WebFetch stays behind CONTROLLED_WEBFETCH and the fence hook's origin gate.
+const WEB_SCOUT_SEARCH_GRANT = Object.freeze({ role: 'web-scout', allowedTools: Object.freeze(['WebSearch']) });
+
+/**
+ * fencedAllowedTools({ fenced, role, webFetch }) -> string[]
+ *
+ * The one `--allowedTools` list for a fenced role launch other than the page reader (which carries its
+ * own MCP list). `fenced` and `role` are main-owned classification values (strict `true` only);
+ * `webFetch` is controlledWebFetchLaunch()'s result. The fenced web-scout pane gets WebSearch; the
+ * controlled WebFetch rule is added only when it is exactly CONTROLLED_WEBFETCH's rule. Every other
+ * launch gets an empty list, so no flag is emitted.
+ */
+function fencedAllowedTools(input) {
+  const i = input || {};
+  if (i.fenced !== true) return [];
+  const list = i.role === WEB_SCOUT_SEARCH_GRANT.role ? WEB_SCOUT_SEARCH_GRANT.allowedTools.slice() : [];
+  const rule = i.webFetch && i.webFetch.allowedToolsRule;
+  if (i.role === CONTROLLED_WEBFETCH.role && rule === CONTROLLED_WEBFETCH.allowedToolsRule) list.push(rule);
+  return list;
+}
+
 // S58 FENCED WEB-READING AGENTS. Every agent that reads the open web runs fenced: this tool
 // allowlist plus the fence hook, as S15's page reader does. Decided by ALLOWLIST, not by naming the
 // web tools: a tool counts as able to reach the web unless it is in NON_WEB_TOOLS. So `WebSearch`,
@@ -337,6 +363,8 @@ module.exports = {
   CONTROLLED_WEBFETCH: CONTROLLED_WEBFETCH,
   controlledWebFetchProblems: controlledWebFetchProblems,
   controlledWebFetchLaunch: controlledWebFetchLaunch,
+  fencedAllowedTools: fencedAllowedTools,
+  WEB_SCOUT_SEARCH_GRANT: WEB_SCOUT_SEARCH_GRANT,
   FORBIDDEN_TOOLS: FORBIDDEN_TOOLS,
   PATH_CAPABLE_TOOLS: PATH_CAPABLE_TOOLS,
   ROLE_MCP_TOOLS: ROLE_MCP_TOOLS,

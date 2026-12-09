@@ -56,7 +56,7 @@ const { classifyPtyLaunch, KIND: LAUNCH_KIND } = require('./pty-launch-classify'
 const { applyAuthority, authorityArgs } = require('./authority-level');
 const { channelFor } = require('./main-log-level');
 const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
-const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
+const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch, fencedAllowedTools } = require('./role-fence-policy');
 const { openFenceRefusalLog } = require('./fence-refusal-log');
 const { createPtyStartAuthority } = require('./pty-start-authority');
 // PRODUCTION PANE STATUS — docs/OSS-PROCUREMENT-pane-status.md,
@@ -345,12 +345,17 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     if (launch && launch.fenced === true) cmd += ' --disallowedTools ' + FORBIDDEN_TOOLS.concat(pageArgs ? pageArgs.deny : []).join(' ');
     // S15: the one pinned Playwright MCP server (`--strict-mcp-config` loads no other) and its two tools.
     if (pageArgs) cmd += pageArgs.options;
-    // CONTROLLED WEBFETCH GRANT. `webFetch` comes only from controlledWebFetchLaunch(), computed in
+    // #389 WEB SCOUT SEARCH + CONTROLLED WEBFETCH GRANT, one `--allowedTools` list from
+    // fencedAllowedTools() (role-fence-policy.js): WebSearch for the fenced web-scout pane, plus the
+    // controlled WebFetch rule. `webFetch` comes only from controlledWebFetchLaunch(), computed in
     // pty-start from main-owned values AFTER the admission claim; its rule is non-null for the
     // admission-controlled fenced web-scout pane alone. Single quotes keep the parentheses literal
     // inside the powershell -Command string. The fence hook's origin gate is the narrower layer.
-    if (launch && launch.fenced === true && webFetch && typeof webFetch.allowedToolsRule === 'string') {
-      cmd += " --allowedTools '" + webFetch.allowedToolsRule + "'";
+    if (launch && launch.fenced === true && !pageArgs) {
+      const allowedTools = fencedAllowedTools({
+        fenced: true, role: launch.kind === 'role' ? launch.role : null, webFetch,
+      });
+      if (allowedTools.length) cmd += " --allowedTools '" + allowedTools.join(',') + "'";
     }
     if (VALID_MODELS.has(model)) cmd += ' --model ' + model;
     if (VALID_EFFORTS.has(effort)) cmd += ' --effort ' + effort;

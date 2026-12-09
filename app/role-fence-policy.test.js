@@ -341,6 +341,37 @@ section('CONTROLLED WEBFETCH — the one main-issued destination, frozen and sel
   assert(same(L(undefined), NONE) && same(L(null), NONE), 'missing input gets nothing');
 }
 
+section('#389 WEB SCOUT SEARCH GRANT — WebSearch for the fenced web-scout launch alone');
+{
+  const policy = require('./role-fence-policy');
+  const F = policy.fencedAllowedTools;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const L = policy.controlledWebFetchLaunch;
+  assert(Object.isFrozen(policy.WEB_SCOUT_SEARCH_GRANT) && Object.isFrozen(policy.WEB_SCOUT_SEARCH_GRANT.allowedTools),
+    'the grant is frozen');
+  assert(same(policy.WEB_SCOUT_SEARCH_GRANT.allowedTools, ['WebSearch']), 'the grant names the bare WebSearch tool only');
+  assert(same(F({ fenced: true, role: 'web-scout', webFetch: L({ fenced: true, role: 'web-scout', controlled: false }) }), ['WebSearch']),
+    'an ordinary fenced web-scout pane gets WebSearch and no WebFetch rule');
+  assert(same(F({ fenced: true, role: 'web-scout', webFetch: L({ fenced: true, role: 'web-scout', controlled: true }) }),
+    ['WebSearch', 'WebFetch(domain:example.com)']), 'the controlled pane gets WebSearch plus the controlled rule');
+  for (const role of ['operator', 'source-scout', 'page-reader', 'builder', 'reviewer', 'Web-Scout', 'web-scout ', null, undefined]) {
+    assert(same(F({ fenced: true, role, webFetch: L({ fenced: true, role, controlled: true }) }), []),
+      'role ' + JSON.stringify(role) + ' gets no grant');
+  }
+  for (const truthy of [1, 'true', {}, [], 'yes', false]) {
+    assert(same(F({ fenced: truthy, role: 'web-scout', webFetch: L({ fenced: true, role: 'web-scout', controlled: true }) }), []),
+      'fenced=' + JSON.stringify(truthy) + ' is not strict true: nothing');
+  }
+  for (const rule of ['WebFetch(domain:evil.com)', 'WebFetch', 'WebFetch(domain:example.com),Bash', 42]) {
+    assert(same(F({ fenced: true, role: 'web-scout', webFetch: { allowedToolsRule: rule } }), ['WebSearch']),
+      'a webFetch rule other than the controlled one is not passed through: ' + JSON.stringify(rule));
+  }
+  assert(same(F(undefined), []) && same(F(null), []), 'missing input gets nothing');
+  const a = F({ fenced: true, role: 'web-scout' });
+  a.push('Bash');
+  assert(same(F({ fenced: true, role: 'web-scout' }), ['WebSearch']), 'a caller mutating the result cannot widen the grant');
+}
+
 section('CONTROLLED WEBFETCH — web-scout matcher widened, coverage rule intact');
 {
   const deployed = fs.readFileSync(path.join(ROLES_DIR, 'web-scout.md'), 'utf8').replace('__CC_HOOK__', HOOK);

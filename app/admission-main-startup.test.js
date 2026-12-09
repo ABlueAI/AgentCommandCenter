@@ -518,7 +518,10 @@ const LEDGER = 'admission-ledger.json';
       fs.writeFileSync(path.join(AGENTS, r + '.md'), src.replace('__CC_HOOK__', deployedHook.replace(/\\/g, '/')), 'utf8');
     }
     const MODE_KEY = 'BLUE_HELM_CONTROLLED_WEBFETCH_MODE';
-    const GRANT = "--allowedTools 'WebFetch(domain:example.com)'";
+    // #389: every fenced web-scout pane pre-allows WebSearch; the controlled one adds the WebFetch rule
+    // to the same single list.
+    const GRANT = "--allowedTools 'WebSearch,WebFetch(domain:example.com)'";
+    const SEARCH_ONLY = "--allowedTools 'WebSearch'";
     const DENIALS = '--disallowedTools Bash Glob NotebookEdit';
     const userProfileBefore = process.env.USERPROFILE;
     process.env.USERPROFILE = HOME;
@@ -571,8 +574,9 @@ const LEDGER = 'admission-ledger.json';
 
       const nt = await start(r1, { role: 'web-scout', cli: 'claude' });
       assert(!!nt.spawned, 'W1: a second web-scout in the same run launches as a non-target pane');
-      assert(nt.cmd.indexOf('--allowedTools') === -1 && nt.cmd.indexOf('WebFetch(') === -1,
-        'W1: the non-target web-scout gets NO CLI grant');
+      assert(nt.cmd.indexOf(DENIALS + ' ' + SEARCH_ONLY) !== -1 && nt.cmd.split('--allowedTools').length === 2
+        && nt.cmd.indexOf('WebFetch(') === -1,
+        'W1: the non-target web-scout gets only the WebSearch grant (#389), NO WebFetch grant');
       assert(nt.env[MODE_KEY] === 'disabled' && modeNames(nt.env).length === 1,
         'W1: and exactly the `disabled` mode');
       const op = await start(r1, { role: 'operator', cli: 'claude' });
@@ -587,8 +591,9 @@ const LEDGER = 'admission-ledger.json';
         assert(!spoof.spawned && spoof.res.error === 'unknown-launch-field',
           'W2: renderer-supplied policy and environment fields are visibly refused before spawn');
         const ws = await start(r2, { role: 'web-scout', cli: 'claude' });
-        assert(!!ws.spawned && ws.cmd.indexOf('--allowedTools') === -1 && ws.cmd.indexOf('WebFetch(') === -1,
-          'W2: with no admission run, web-scout gets NO CLI grant');
+        assert(!!ws.spawned && ws.cmd.indexOf(DENIALS + ' ' + SEARCH_ONLY) !== -1
+          && ws.cmd.split('--allowedTools').length === 2 && ws.cmd.indexOf('WebFetch(') === -1,
+          'W2: with no admission run, web-scout gets only the WebSearch grant (#389), NO WebFetch grant');
         assert(ws.env[MODE_KEY] === 'disabled' && modeNames(ws.env).length === 1,
           'W2: and exactly the `disabled` mode, whatever the ambient environment says');
         const b = await start(r2, { role: 'builder', cli: 'claude', cwd: repo });

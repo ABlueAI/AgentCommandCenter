@@ -75,6 +75,7 @@ const build = vm.runInNewContext(builderSrc + '\nbuildAgentCommand;', {
   VALID_MODELS: new Set(),
   VALID_EFFORTS: new Set(),
   FORBIDDEN_TOOLS: [],
+  fencedAllowedTools: require('./role-fence-policy').fencedAllowedTools,
   pageReaderMod: { ROLE: 'page-reader' },
   pageReaderMcpConfigPath: () => '',
   authorityArgs: () => '',
