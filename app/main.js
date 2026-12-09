@@ -1783,11 +1783,15 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
   // Issue #364: the exact Chromium build the MCP server's Playwright launches, not any chromium-* folder.
   const browser = pageReaderBrowser.checkPageReaderBrowser({ mcpCliPath: PAGE_READER_MCP_CLI });
   if (!browser.ok) return { ok: false, error: browser.error, hint: browser.hint };
+  // Issue #584: the MCP server starts from Node's full path (helper-programs' fixed install folders,
+  // never PATH), not a bare command name.
+  const node = pageReaderMod.mcpNodeCommand(helpers.resolve('node'));
+  if (!node.ok) return { ok: false, error: node.error, hint: node.hint };
   try {
     const cfgPath = pageReaderMcpConfigPath();
     fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
     fs.mkdirSync(pageReaderProfileDir(), { recursive: true });
-    const cfg = pageReaderMod.buildMcpConfig({ cliPath: PAGE_READER_MCP_CLI, profileDir: pageReaderProfileDir() });
+    const cfg = pageReaderMod.buildMcpConfig({ nodePath: node.nodePath, cliPath: PAGE_READER_MCP_CLI, profileDir: pageReaderProfileDir() });
     const tmp = `${cfgPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), 'utf8');
     fs.renameSync(tmp, cfgPath);
