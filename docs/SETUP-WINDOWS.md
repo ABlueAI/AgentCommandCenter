@@ -68,9 +68,10 @@ Mako is the control surface for the same workflow. Install and start it with
 [INSTALL-WINDOWS.md](INSTALL-WINDOWS.md). Then:
 1. Write the brief first: fill in `prompts/TASK-BRIEF-TEMPLATE.md`. The brief is the single
    biggest quality lever.
-2. Press **+ New**, pick a role and a task name: Mako creates an `agent/<task>` worktree (the
-   same `scripts/new-agent.ps1` as Phase 2) and opens the agent in its own terminal. Paste
-   the brief there.
+2. Press **+ New**, pick the **Builder** role (or **Plain** for a Codex or Gemini CLI) and a
+   task name: Mako creates an `agent/<task>` worktree (the same `scripts/new-agent.ps1` as
+   Phase 2) and opens the agent in its own terminal. Paste the brief there. The other roles
+   run in an existing checkout and make no worktree.
 3. Review the diff, send feedback in the agent's pane, and merge on GitHub when it is clean.
 
 It uses your existing Claude Code (and Codex once added), with no new model bill. Mako 1.0
