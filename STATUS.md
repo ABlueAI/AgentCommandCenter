@@ -3,7 +3,32 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-09 by the PR sweeper's second status PR of the day (covers main up to 68085e7:
+Updated 2026-12-09 by the PR sweeper's third status PR of the day (covers main up to 3e74690:
+PR #365, S47 piece 3 of 3: branch status per agent, through a new `worktree-branch-status` IPC
+that runs `git status` only on repos and worktrees under the projects folder that main checks
+itself; PR #559, 🔴 rules, D-123: every PR's TLDR now opens with the builder's red decisions, each
+in five labelled plain-sentence parts, then Summary, Before you merge, Worth a look and Routine; PR #564,
+fixes #441: the commander's files match D-108 and D-109 (hourly tick, a longer deny list), and
+Blue re-copies docs/COMMANDER.md to H1 (checklist step 80 says so); PR #570, fixes #566: a test
+ties the commander tick's commands to its allow list; PR #549, fixes #383, and PR #553, fixes
+#550: AGENTS.md, CLAUDE.md, docs/COMMANDER.md, the runner prompt and step 70 follow the sweeper's
+real schedule (a wait is overdue after about 6 hours 20 minutes); PR #573, fixes #413: the first
+sweeper fire after a resume does the full sweep; PR #554, part of #271: docs/RUNNER.md names PRs
+#83 and #171; PR #563, fixes #534: the Composer replay catches dashed, suffixed and absolute
+sensitive paths; PR #567, fixes #520: `list-repos` says why the projects folder can't be read;
+PR #572, fixes #571: the E2E suite says what was still running when a Mako copy doesn't close in
+time; PR #556, fixes #555: the aquarium check reads the unknown fish's pixel only when no other
+fish covers it; PR #558 and PR #576: wording fixes in docs/SETUP-WINDOWS.md and a code comment
+in `app/renderer/app.js`. No plan row becomes `DONE`: S47 (#365) stays `IN PROGRESS` until its
+"Done when" (each piece works on a real pane) is checked on evidence (summaries: builder's
+reading of each PR's TLDR; verified: GitHub's REST API, read 2026-12-09 about 16:50 UTC, shows
+them merged on 2026-12-09 between 16:14 and 16:26 UTC).
+The sweeper merged `main` 3e74690 into #530, #544, #500 and #540 (one conflict each, both sides
+kept) and cleared #530's wait for #365; build lanes were already clearing the waits on #402,
+#411, #547 and #512 (verified: `git merge-tree` against `main` 3e74690 and each open PR, PR
+sweeper).
+
+Before that: updated 2026-12-09 by the PR sweeper's second status PR of the day (covers main up to 68085e7:
 PR #518, fixes #517: the High launch notice no longer tells Reviewer and Codebase Scout panes to
 press Shift+Tab for auto mode, with an end-to-end launch test; PR #525, fixes #524: a Reviewer or
 Codebase Scout pane whose deployed role file grants a tool beyond `Read, Grep, Glob` is refused
