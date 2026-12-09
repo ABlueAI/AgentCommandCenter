@@ -1,19 +1,30 @@
 ## TLDR
 
-<!-- Blue reads only this block before he merges (AGENTS.md "The TLDR"). About 10 lines, plain
-words. Start each bullet with 🔴 must know or decide before merging, 🟡 worth a look, or 🟢 routine. -->
+<!-- Blue reads only this block before he merges (AGENTS.md "The TLDR"). Five parts, in this order;
+each says "none" when it has nothing. Start each bullet with 🔴 must know or decide before merging,
+🟡 worth a look, or 🟢 routine. Plain, whole English sentences; say what every row ID, decision
+number or shorthand is the first time it appears in a 🔴 or 🟡 item. About 10 lines, but never cut
+a 🔴 🤖 item short: trim 🟢 lines instead. On a Codex PR, write "Codex decided". -->
+
+**🔴 Decided for you (read first)**
+- 🔴 🤖 Claude decided: (a few words naming the decision; one bullet like this per decision, or "none")
+  - **What I decided:** (one sentence)
+  - **What it changes for you:** (one sentence: what starts, stops or moves)
+  - **Did you agree before:** (Blue's words and their date, or "New: we never discussed this.")
+  - **Why:** (one or two sentences)
+  - **If you don't agree:** (the exact words to write on the PR, and what happens then)
 
 **Summary:** (one or two lines: what this PR does and why)
 
-**Most impactful changes**
-- 🔴/🟡/🟢 (pick one) (the most important first)
-
-**Decisions made**
-- 🔴/🟡/🟢 🤖 Claude decided: (a decision the builder made itself, with its reason in a few words; "Codex decided" on a Codex PR)
-- 🔴/🟡/🟢 (a decision of Blue's this PR records, or "none")
-
 **Before you merge**
-- 🔴/🟡/🟢 (pick one) (the implications: what changes for Blue, what it starts or stops, anything hard to undo; or "nothing unusual")
+- 🔴 (every other must-know item: a decision of Blue's this PR records, an implication that is hard to undo; or "none")
+
+**Worth a look**
+- 🟡 🤖 Claude decided: **What I decided:** (one sentence) **What it changes for you:** (one sentence) **Why:** (one or two sentences)
+- 🟡 (other items worth a look, or "none")
+
+**Routine**
+- 🟢 (one line each; "Decisions: none" if the PR has no decisions)
 
 ### Full TLDR (for the reviewers)
 

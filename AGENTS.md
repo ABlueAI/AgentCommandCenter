@@ -470,19 +470,39 @@ so PRs #142 and #144 had to be re-opened as #146 and #147.
 ### The TLDR (top of every PR)
 
 Blue reads only the top block before he merges (Blue, 2026-11-24; docs/DECISIONS.md, D-086), so it
-must make him aware of everything that matters, briefly. Every PR's TLDR starts with it:
+must make him aware of everything that matters, with what he must check first at the very top
+(Blue, 2026-12-09; docs/DECISIONS.md, D-123). Every PR's TLDR starts with it, in five parts, top to
+bottom:
 
-1. **Summary:** one or two lines, what the PR does and why.
-2. **Most impactful changes:** bullets, the most important first.
-3. **Decisions made:** each decision in the PR, Blue's and the builder's. Each one the builder made
-   itself is marked `🤖 Claude decided:` (on a Codex PR, `🤖 Codex decided:`) with its reason in a
-   few words, so Blue checks it at once; "none" if there are none.
-4. **Before you merge:** the implications Blue should know (what changes for him, what it starts or
-   stops, anything hard to undo), or "nothing unusual".
+1. **🔴 Decided for you (read first):** every 🔴 `🤖 Claude decided:` item (on a Codex PR,
+   `🤖 Codex decided:`), before any other line, in the form below.
+2. **Summary:** one or two lines, what the PR does and why.
+3. **Before you merge:** every other 🔴 item.
+4. **Worth a look:** every 🟡 `🤖 Claude decided:` item, then every other 🟡 item.
+5. **Routine:** every 🟢 item, one line each.
 
-Each bullet starts with a colour marker: 🔴 must know or decide before merging, 🟡 worth a look,
-🟢 routine. A 🔴 item also appears in the "Ready to merge" or "Decisions Blue must make" line
-below. Keep the block to about 10 lines, in plain words.
+Each part says "none" when it has nothing. Each bullet starts with a colour marker: 🔴 must know or
+decide before merging, 🟡 worth a look, 🟢 routine. A 🔴 item also appears in the "Ready to merge"
+or "Decisions Blue must make" line below. Between them, the items name the most impactful changes
+(the most important first within each part), every decision in the PR, Blue's and the builder's,
+and what Blue should know before merging (what changes for him, what it starts or stops, anything
+hard to undo). Each decision the builder made itself is marked `🤖 Claude decided:` (on a Codex PR,
+`🤖 Codex decided:`); if the PR has no decisions, a 🟢 line says "Decisions: none".
+
+- **A 🔴 🤖 item** has the most detail of all: five labelled parts, each in plain, whole English
+  sentences. **What I decided:** one sentence. **What it changes for you:** what starts, stops or
+  moves (for example, "This moves S95, the build-modes row, from the 1.2 queue into 1.1.").
+  **Did you agree before:** Blue's words with their date, or "New: we never discussed this."
+  **Why:** one or two sentences. **If you don't agree:** the exact words to write on the PR, and
+  what happens then. Every scope move the builder decided (into or out of 1.1, or into the 1.2
+  queue) and every change in a sensitive area ("Sensitive areas") the builder decided is a 🔴 🤖
+  item, never 🟡 or 🟢.
+- **A 🟡 🤖 item** has at least **What I decided**, **What it changes for you** and **Why**, each
+  in whole sentences.
+- **Plain words.** In a 🔴 or 🟡 item, every row ID (such as S95), decision number (such as D-117),
+  rule name or other internal shorthand says what it is in a few words the first time it appears
+  ("S95, the build-modes row"). Keep the block to about 10 lines, but never cut a 🔴 🤖 item short
+  to fit: trim the 🟢 lines instead.
 
 Below it, under the heading "Full TLDR (for the reviewers)", come the full lines, facts only, in
 this order: what and why · ready to merge or not · decisions Blue must make (with a
@@ -557,7 +577,8 @@ is a known fix or security gap) and Blue says so. From 2026-12-01, anything new 
 security goes to the 1.2 queue. An agent never adds to 1.1 on its own: it proposes a plan change.
 
 When the plan has to change, change `docs/PLAN-1.1.md` in the same PR, add the `plan-change` label and
-put the change first in the TLDR. Unmerged plan changes steer nothing.
+put the change first in the TLDR: at the very top as a 🔴 🤖 item when the builder decided it,
+otherwise as the first "Before you merge" item ("The TLDR"). Unmerged plan changes steer nothing.
 
 **Depth check before plans and new builds** (Blue, 2026-11-12). Before writing a plan or starting a
 new build (a new feature, subsystem or tool adoption, or anything that becomes code or a rule; not
