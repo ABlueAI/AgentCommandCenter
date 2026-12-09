@@ -62,6 +62,20 @@ for (const role of rendererReadOnly) {
 }
 assert(/readOnly: role \? ROLES\[role\]\.readOnly === true : false/.test(app), 'the header options carry the readOnly flag the notice reads');
 
+process.stdout.write('\nrenderer: every role without a worktree is read-only, fenced or Video Scout (#558 follow-up)\n');
+// The comment over ROLES says where a needsWorktree=false role runs: a target checkout (read-only),
+// a fenced output sandbox (fenced) or Video Scout's own path (video). A new role outside all three
+// would run somewhere that comment, and the launch code in createAgent, don't describe.
+const roleLines = rolesBlock.split(/\r?\n/).filter((l) => /^\s*'?[\w-]+'?:\s*\{/.test(l));
+const noWorktree = roleLines.filter((l) => /\bneedsWorktree: false\b/.test(l));
+assert(roleLines.length >= 8 && noWorktree.length >= 7, `fixture: the ROLES table lists its roles (${roleLines.length}, ${noWorktree.length} without a worktree)`);
+for (const l of noWorktree) {
+  const name = (l.match(/^\s*'?([\w-]+)'?:/) || [, '?'])[1];
+  assert(/\breadOnly: true\b|\bfenced: true\b|\bvideo: true\b/.test(l), `${name} runs in a checkout, a sandbox or Video Scout's path`);
+}
+assert(/needsWorktree=false roles make no worktree: the read-only roles run against a\r?\n\/\/ target checkout, the fenced roles in a fenced output sandbox, and Video Scout on its own path\./.test(app),
+  'the comment over ROLES says where those roles run');
+
 process.stdout.write('\nrenderer: the toolbar selector tooltip (#503)\n');
 const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
 const selectTitle = (html.match(/<select id="authoritySelect" title="([^"]*)"/) || [, ''])[1];
