@@ -229,7 +229,6 @@ for (const [label, setup] of [
   ['waiting on Blue', (w) => { w.onState('p', 'needs_you'); }],
   ['stopped by Esc', (w) => { w.onInterrupt('p'); }],
   ['gone', (w) => { w.onState('p', 'gone'); }],
-  ['gone, then unreadable', (w) => { w.onState('p', 'gone'); w.onState('p', 'unknown'); }],
   ['paused by Pause all', (w) => { w.onState('p', 'paused'); }],
   ['stopped for a usage limit with no readable reset time', (w) => { w.onUsageLimit('p', 'garbage'); }],
 ]) {
@@ -260,6 +259,14 @@ for (const [label, setup] of [
   w.onBriefSent('p'); w.onState('p', 'working');
   const s = w.tick();
   assert(types(s) === 'long_run' && s[0].minutes === 90, 'once the re-brief has it working again, the long run since its first brief is told');
+}
+{
+  const { w, advance } = rig();
+  w.onBriefSent('p'); w.onState('p', 'working'); w.onState('p', 'gone');
+  advance(LONG_RUN_MS - 60000);
+  w.onState('p', 'unknown'); // a status read fails: that doesn't bring the pane back
+  advance(60000); // 90 minutes since the brief, 1 minute into the unreadable status
+  assert(w.tick().every((x) => x.type !== 'long_run'), 'a gone pane whose status then can\'t be read is still gone: no long-run warning');
 }
 {
   const { w, advance } = rig();
