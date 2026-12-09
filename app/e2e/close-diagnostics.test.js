@@ -22,6 +22,9 @@ function test(name, run) {
 after(() => process.stdout.write(`close-diagnostics: ${passed} passed, ${failed} failed\n`));
 
 const diag = require('./close-diagnostics');
+const PS = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+// A stand-in for the shared process boundary: it resolves PowerShell to System32's absolute path.
+const HELPERS = { path: (name) => { assert.equal(name, 'powershell'); return PS; }, execFileSync: () => { throw new Error('use exec'); } };
 
 const LISTING = [
   '1 0 init',
@@ -47,24 +50,43 @@ test('the tree is the root and everything under it, breadth first, and never an 
   const tree = diag.descendants(diag.parseProcessRows(LISTING), 100);
   assert.deepEqual(tree.map((r) => r.pid), [100, 101, 102, 103, 104]);
   assert.deepEqual(diag.descendants(diag.parseProcessRows(LISTING), 999), [], 'an unknown root has no tree');
+  // A root that already exited, whose children still name it as their parent (Windows keeps a dead
+  // parent's ParentProcessId): the children are still listed.
+  assert.deepEqual(diag.descendants(diag.parseProcessRows('300 77 conhost.exe\n301 300 node.exe\n9 1 other'), 77).map((r) => r.pid), [300, 301]);
   // A cycle in the listing (pid reuse) is taken once and ends.
   const cyclic = diag.parseProcessRows('5 6 a\n6 5 b');
   assert.deepEqual(diag.descendants(cyclic, 5).map((r) => r.pid), [5, 6]);
 });
 
-test('the process-list command is PowerShell CIM on Windows and ps elsewhere', () => {
-  const win = diag.processListCommand('win32');
-  assert.equal(win.file, 'powershell.exe');
+test('the process-list command is System32 PowerShell CIM on Windows and ps by absolute path elsewhere', () => {
+  const win = diag.processListCommand('win32', { helpers: HELPERS });
+  assert.equal(win.file, PS, 'the boundary\'s absolute path, never a bare name');
   assert.match(win.args.join(' '), /Get-CimInstance Win32_Process/);
-  assert.deepEqual(diag.processListCommand('linux'), { file: 'ps', args: ['-A', '-o', 'pid=,ppid=,comm='] });
+  assert.deepEqual(diag.processListCommand('linux', { exists: (p) => p === '/usr/bin/ps' }),
+    { file: '/usr/bin/ps', args: ['-A', '-o', 'pid=,ppid=,comm='] });
+  assert.equal(diag.processListCommand('linux', { exists: () => true }).file, '/bin/ps');
+  assert.throws(() => diag.processListCommand('linux', { exists: () => false }), { code: 'ps-not-found' });
+  const missing = { path: () => { throw Object.assign(new Error('powershell-not-found'), { code: 'powershell-not-found' }); } };
+  assert.equal(diag.describeStuckClose({ pid: 100, platform: 'win32', helpers: missing }).summary,
+    'process tree unavailable (powershell-not-found)', 'a missing PowerShell is reported, never looked up on PATH');
+  assert.equal(diag.describeStuckClose({ pid: 100, platform: 'linux', exists: () => false }).summary,
+    'process tree unavailable (ps-not-found)');
+});
+
+test('the real boundary refuses a bare name, so the listing can only run by absolute path', () => {
+  const helpers = require('../helper-programs.js');
+  assert.throws(() => helpers.execFileSync('powershell.exe', []), { code: 'helper-path-invalid' });
+  assert.throws(() => helpers.execFileSync('ps', []), { code: 'helper-path-invalid' });
+  const src = require('node:fs').readFileSync(path.join(__dirname, 'close-diagnostics.js'), 'utf8');
+  assert.ok(!/['"](?:node:)?child_process['"]/.test(src), 'close-diagnostics.js never imports child_process itself');
 });
 
 test('the report names what is alive, the windows and main\'s last lines, and a short summary', () => {
   let called = null;
   const exec = (file, args, opts) => { called = { file, args, opts }; return LISTING; };
   const mainOut = Array.from({ length: 30 }, (_, n) => `line ${n}`).join('\n') + '\n\n[process-tree] shutdown: ' + 'x'.repeat(500);
-  const r = diag.describeStuckClose({ pid: 100, windowUrls: ['file:///app/index.html'], mainOut, platform: 'win32', exec });
-  assert.equal(called.file, 'powershell.exe');
+  const r = diag.describeStuckClose({ pid: 100, windowUrls: ['file:///app/index.html'], mainOut, platform: 'win32', exec, helpers: HELPERS });
+  assert.equal(called.file, PS);
   assert.equal(called.opts.timeout, diag.PROCESS_LIST_TIMEOUT_MS, 'the listing itself is time-bounded');
   assert.equal(r.summary, '5 process(es) alive: electron.exe, powershell.exe, node.exe, conhost.exe');
   assert.ok(r.lines.includes('process tree under 100: 5 alive'));
@@ -81,23 +103,36 @@ test('the report names what is alive, the windows and main\'s last lines, and a 
 
 test('a long tree is capped, and says how many more there were', () => {
   const rows = ['1 0 root'].concat(Array.from({ length: 60 }, (_, n) => `${n + 2} 1 child${n}`)).join('\n');
-  const r = diag.describeStuckClose({ pid: 1, windowUrls: [], mainOut: '', exec: () => rows, platform: 'linux' });
+  const r = diag.describeStuckClose({ pid: 1, windowUrls: [], mainOut: '', exec: () => rows, platform: 'linux', exists: () => true });
   assert.ok(r.lines.includes('process tree under 1: 61 alive'));
   assert.ok(r.lines.includes(`  ... and ${61 - diag.MAX_PROCESSES} more`));
+  assert.equal(r.summary, `61 process(es) alive: root, ${Array.from({ length: diag.MAX_SUMMARY_NAMES - 1 }, (_, n) => `child${n}`).join(', ')} +${61 - diag.MAX_SUMMARY_NAMES} more`,
+    'the summary stays one short line');
   assert.ok(r.lines.includes('windows: 0 open'));
 });
 
 test('a part that cannot be read says why, and describing never throws', () => {
-  const failing = () => { throw new Error('spawn powershell.exe ENOENT\nmore'); };
-  const r = diag.describeStuckClose({ pid: 100, windowUrls: null, mainOut: undefined, exec: failing, platform: 'win32' });
-  assert.equal(r.summary, 'process tree unavailable (spawn powershell.exe ENOENT)');
-  assert.ok(r.lines.includes('windows: unavailable'));
+  const failing = () => { throw Object.assign(new Error('spawn powershell.exe ENOENT\nmore'), { code: 'ENOENT' }); };
+  const r = diag.describeStuckClose({ pid: 100, windowUrls: null, windowsError: 'Target closed\nstack', mainOut: undefined, exec: failing, platform: 'win32', helpers: HELPERS });
+  assert.equal(r.summary, 'process tree unavailable (ENOENT)');
+  assert.ok(r.lines.includes('windows: unavailable (Target closed)'), 'the windows failure says why');
+  assert.ok(diag.describeStuckClose({ platform: 'win32', helpers: HELPERS, pid: 100, exec: failing }).lines.includes('windows: unavailable'));
+  // A non-zero exit names its status and first stderr line, not execFileSync's command-line message.
+  const exited = () => { throw Object.assign(new Error('Command failed: powershell.exe -NoProfile ...\nAccess denied'), { status: 1, stderr: '\nAccess denied\nmore', stdout: '' }); };
+  assert.equal(diag.describeStuckClose({ platform: 'win32', helpers: HELPERS, pid: 100, exec: exited }).summary, 'process tree unavailable (exit 1: Access denied)');
+  // ...and if it still printed the listing, that listing is used, with how it exited.
+  const partial = () => { throw Object.assign(new Error('Command failed'), { status: 1, stderr: 'one process failed', stdout: LISTING }); };
+  const p = diag.describeStuckClose({ platform: 'win32', helpers: HELPERS, pid: 100, exec: partial });
+  assert.equal(p.summary, '5 process(es) alive: electron.exe, powershell.exe, node.exe, conhost.exe');
+  assert.ok(p.lines.includes('process tree under 100: 5 alive (listing exit 1: one process failed)'));
+  const timedOut = () => { throw Object.assign(new Error('spawnSync powershell.exe ETIMEDOUT'), { code: 'ETIMEDOUT', stdout: '' }); };
+  assert.equal(diag.describeStuckClose({ platform: 'win32', helpers: HELPERS, pid: 100, exec: timedOut }).summary, 'process tree unavailable (ETIMEDOUT)');
   assert.ok(r.lines.includes("main's last 0 log line(s):"));
   for (const pid of [undefined, 0, -1, 1.5, '100']) {
-    const n = diag.describeStuckClose({ pid, exec: () => LISTING });
+    const n = diag.describeStuckClose({ platform: 'win32', helpers: HELPERS, pid, exec: () => LISTING });
     assert.equal(n.summary, 'process tree unavailable (no process id)', 'pid ' + JSON.stringify(pid));
   }
-  const gone = diag.describeStuckClose({ pid: 999, windowUrls: [], exec: () => LISTING });
+  const gone = diag.describeStuckClose({ platform: 'win32', helpers: HELPERS, pid: 999, windowUrls: [], exec: () => LISTING });
   assert.equal(gone.summary, 'no process left alive');
 });
 
@@ -106,8 +141,9 @@ test('on this machine, the real process list finds a live child and its grandchi
   const script = "const c=require('child_process').spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{stdio:'ignore'});"
     + "process.stdout.write(String(c.pid)+'\\n');setTimeout(()=>{},60000);";
   const parent = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'ignore'] });
+  let grandchild = null;
   try {
-    const grandchild = await new Promise((resolve, reject) => {
+    grandchild = await new Promise((resolve, reject) => {
       const t = setTimeout(() => reject(new Error('the fixture never started its child')), 15000);
       parent.stdout.once('data', (b) => { clearTimeout(t); resolve(Number(String(b).trim())); });
     });
@@ -117,8 +153,9 @@ test('on this machine, the real process list finds a live child and its grandchi
     assert.ok(pids.includes(parent.pid), 'the root is listed: ' + r.lines.join(' | '));
     assert.ok(pids.includes(grandchild), 'its child is listed: ' + r.lines.join(' | '));
     assert.match(r.summary, new RegExp(path.basename(process.execPath, path.extname(process.execPath)), 'i'));
-    try { process.kill(grandchild); } catch { /* already gone */ }
   } finally {
+    // Both, whatever happened: killing the parent never kills its child on Windows.
+    if (grandchild) { try { process.kill(grandchild); } catch { /* already gone */ } }
     parent.kill();
   }
 });
@@ -127,10 +164,13 @@ test('cut-checks.js describes a stuck copy before it kills it, and puts the summ
   const src = require('node:fs').readFileSync(path.join(__dirname, 'cut-checks.js'), 'utf8');
   const close = src.slice(src.indexOf('m.close = async () => {'), src.indexOf('// Main\'s own console lines'));
   assert.ok(close.length > 0, 'the close helper is found');
-  const describeAt = close.indexOf('closeDiagnostics.describeStuckClose({ pid: proc.pid, windowUrls, mainOut: m.mainOut })');
+  const describeAt = close.indexOf('closeDiagnostics.describeStuckClose({ pid: proc.pid, windowUrls, windowsError, mainOut: m.mainOut })');
   const killAt = close.indexOf('proc.kill()');
   assert.ok(describeAt !== -1 && killAt !== -1 && describeAt < killAt, 'the report is taken before the kill');
-  assert.ok(close.indexOf('if (closed === null) return;') < describeAt, 'only when the close did not finish');
+  const guardAt = close.indexOf('if (closed === null) return;');
+  assert.ok(guardAt !== -1 && guardAt < describeAt, 'only when the close did not finish');
+  const catchAt = close.indexOf("diag = { summary: `close report failed: ${oneLine(e)}`, lines: [] };");
+  assert.ok(catchAt > describeAt && catchAt < killAt, 'a report that throws is caught before the kill, so the kill always runs');
   assert.match(close, /for \(const line of diag\.lines\) process\.stdout\.write/, 'the full report goes to the log');
   assert.match(close, /copy closed cleanly`, false, `\$\{closed\}; \$\{killed\}\$\{diag \? `; \$\{diag\.summary\}` : ''\}`/,
     'the failed check keeps the timeout and the kill first, then the summary');

@@ -7,25 +7,39 @@
 // module describes the stuck copy BEFORE it is killed: its process tree (pids and names, so a pane's
 // shell, conpty host or stub `claude` still running shows by name), the windows Playwright still
 // knows, and the last lines main wrote (Mako's tlog, which includes the shutdown tree-kill's own
-// `[process-tree]` result). Reading it never throws: a part that can't be read says why instead.
+// `[process-tree]` result on Windows when panes were open and shutdown reached the tree-kill).
+// Reading it never throws: a part that can't be read says why instead.
+//
+// The listing goes through Mako's shared process boundary (helper-programs.js: an absolute path, no
+// shell), as cut-checks.js's other helper programs do, never a bare name looked up on PATH.
 
-const { execFileSync } = require('child_process');
+const fs = require('fs');
+const helperPrograms = require('../helper-programs.js');
 
 const PROCESS_LIST_TIMEOUT_MS = 10000;
 const MAX_TAIL_LINES = 20;
 const MAX_LINE_CHARS = 200;
 const MAX_PROCESSES = 40;
+const MAX_SUMMARY_NAMES = 10;
 
-// Windows: every process as "<pid> <parent pid> <name>". Elsewhere: ps in the same shape.
-function processListCommand(platform) {
+const PS_PATHS = ['/bin/ps', '/usr/bin/ps'];
+
+// Windows: every process as "<pid> <parent pid> <name>", from System32's PowerShell as the boundary
+// resolves it. Elsewhere: ps, by absolute path, in the same shape. Throws a coded refusal when the
+// program isn't there (the caller reports it).
+function processListCommand(platform, deps) {
+  const d = deps || {};
   if (platform === 'win32') {
     return {
-      file: 'powershell.exe',
+      file: (d.helpers || helperPrograms).path('powershell'),
       args: ['-NoProfile', '-NonInteractive', '-Command',
         'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name)" }'],
     };
   }
-  return { file: 'ps', args: ['-A', '-o', 'pid=,ppid=,comm='] };
+  const exists = d.exists || fs.existsSync;
+  const file = PS_PATHS.find((p) => exists(p));
+  if (!file) throw Object.assign(new Error('ps-not-found'), { code: 'ps-not-found' });
+  return { file, args: ['-A', '-o', 'pid=,ppid=,comm='] };
 }
 
 // "<pid> <ppid> <name...>" lines into rows; lines that don't parse are skipped.
@@ -64,27 +78,50 @@ function oneLine(value) {
   return String(value === undefined || value === null ? '' : value).split(/\r?\n/)[0].slice(0, MAX_LINE_CHARS);
 }
 
+// Why the listing failed, in a few words: a spawn error's code (ETIMEDOUT, ENOENT), else the exit
+// status or signal and the first stderr line. execFileSync's own message starts with the whole command
+// line, which says nothing about the cause.
+function listingFailure(e) {
+  if (!e || typeof e !== 'object') return oneLine(e);
+  const stderr = String(e.stderr || '').split(/\r?\n/).find((l) => l.trim()) || '';
+  if (typeof e.code === 'string') return oneLine(e.code + (stderr ? ': ' + stderr : ''));
+  const how = e.signal ? `signal ${e.signal}` : (Number.isInteger(e.status) ? `exit ${e.status}` : '');
+  if (how) return oneLine(how + (stderr ? ': ' + stderr.trim() : ''));
+  return oneLine(e.message || e);
+}
+
 function liveTree(pid, opts) {
   if (!Number.isInteger(pid) || pid <= 0) return { error: 'no process id' };
   const o = opts || {};
-  const cmd = processListCommand(o.platform || process.platform);
+  const helpers = o.helpers || helperPrograms;
+  let cmd;
   try {
-    const text = (o.exec || execFileSync)(cmd.file, cmd.args, { encoding: 'utf8', timeout: PROCESS_LIST_TIMEOUT_MS, windowsHide: true });
+    cmd = processListCommand(o.platform || process.platform, { helpers, exists: o.exists });
+  } catch (e) {
+    return { error: listingFailure(e) };
+  }
+  try {
+    const text = (o.exec || helpers.execFileSync)(cmd.file, cmd.args, { encoding: 'utf8', timeout: PROCESS_LIST_TIMEOUT_MS, windowsHide: true });
     return { tree: descendants(parseProcessRows(text), pid) };
   } catch (e) {
-    return { error: oneLine((e && e.message) || e) };
+    // A listing that exited non-zero may still have printed every process (PowerShell exits 1 after
+    // a non-terminating error on one process): use what it printed, and say how it exited.
+    const rows = parseProcessRows(e && e.stdout);
+    if (rows.length) return { tree: descendants(rows, pid), note: `listing ${listingFailure(e)}` };
+    return { error: listingFailure(e) };
   }
 }
 
 /**
- * describeStuckClose({ pid, windowUrls, mainOut, platform, exec }) -> { summary, lines }
+ * describeStuckClose({ pid, windowUrls, windowsError, mainOut, platform, exec, helpers, exists })
+ *   -> { summary, lines }   (platform, exec, helpers and exists are for tests)
  *
  * `summary` is one short line for the failed check's detail; `lines` is the full report for the log.
  */
 function describeStuckClose(input) {
   const i = input || {};
   const lines = [];
-  const live = liveTree(i.pid, { platform: i.platform, exec: i.exec });
+  const live = liveTree(i.pid, { platform: i.platform, exec: i.exec, helpers: i.helpers, exists: i.exists });
   let summary;
   if (live.error) {
     lines.push(`process tree under ${i.pid}: unavailable (${live.error})`);
@@ -94,14 +131,15 @@ function describeStuckClose(input) {
     summary = 'no process left alive';
   } else {
     const shown = live.tree.slice(0, MAX_PROCESSES);
-    lines.push(`process tree under ${i.pid}: ${live.tree.length} alive`);
+    lines.push(`process tree under ${i.pid}: ${live.tree.length} alive${live.note ? ` (${live.note})` : ''}`);
     for (const r of shown) lines.push(`  ${r.pid} (parent ${r.ppid}) ${oneLine(r.name)}`);
     if (live.tree.length > shown.length) lines.push(`  ... and ${live.tree.length - shown.length} more`);
     const names = [...new Set(live.tree.map((r) => oneLine(r.name)))];
-    summary = `${live.tree.length} process(es) alive: ${names.join(', ')}`;
+    const more = names.length > MAX_SUMMARY_NAMES ? ` +${names.length - MAX_SUMMARY_NAMES} more` : '';
+    summary = `${live.tree.length} process(es) alive: ${names.slice(0, MAX_SUMMARY_NAMES).join(', ')}${more}`;
   }
   const urls = Array.isArray(i.windowUrls) ? i.windowUrls : null;
-  if (urls === null) lines.push('windows: unavailable');
+  if (urls === null) lines.push(`windows: unavailable${i.windowsError ? ` (${oneLine(i.windowsError)})` : ''}`);
   else {
     lines.push(`windows: ${urls.length} open`);
     for (const u of urls) lines.push(`  ${oneLine(u)}`);
@@ -113,6 +151,6 @@ function describeStuckClose(input) {
 }
 
 module.exports = {
-  describeStuckClose, descendants, parseProcessRows, processListCommand,
-  MAX_PROCESSES, MAX_TAIL_LINES, MAX_LINE_CHARS, PROCESS_LIST_TIMEOUT_MS,
+  describeStuckClose, descendants, parseProcessRows, processListCommand, PS_PATHS,
+  MAX_PROCESSES, MAX_SUMMARY_NAMES, MAX_TAIL_LINES, MAX_LINE_CHARS, PROCESS_LIST_TIMEOUT_MS,
 };

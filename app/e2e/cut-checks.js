@@ -206,13 +206,19 @@ function createContext(id, root, opts) {
         ]);
         if (closed === null) return;
         // #571: say what was still alive BEFORE the kill, so a one-off timeout names its cause.
+        // A report that fails must never stop the kill below: it says so and the kill still runs.
         let diag = null;
         if (proc && proc.exitCode === null) {
-          let windowUrls = null;
-          try { windowUrls = app.windows().map((w) => w.url()); } catch { /* reported as unavailable */ }
-          diag = closeDiagnostics.describeStuckClose({ pid: proc.pid, windowUrls, mainOut: m.mainOut });
-          process.stdout.write(`    ${instance} copy did not close (${closed}); what was still running:\n`);
-          for (const line of diag.lines) process.stdout.write(`      ${line}\n`);
+          try {
+            let windowUrls = null;
+            let windowsError = null;
+            try { windowUrls = app.windows().map((w) => w.url()); } catch (e) { windowsError = oneLine(e); }
+            diag = closeDiagnostics.describeStuckClose({ pid: proc.pid, windowUrls, windowsError, mainOut: m.mainOut });
+            process.stdout.write(`    ${instance} copy did not close (${closed}); what was still running:\n`);
+            for (const line of diag.lines) process.stdout.write(`      ${line}\n`);
+          } catch (e) {
+            diag = { summary: `close report failed: ${oneLine(e)}`, lines: [] };
+          }
         }
         let killed = 'it had already exited';
         if (proc && proc.exitCode === null) {
