@@ -285,6 +285,24 @@
     return shown && shown.kind === 'usage-wait' ? resetMs : null;
   }
 
+  /**
+   * The brain tab's stored status for a pane after a pane-status view arrives, or null when nothing
+   * changed. prev: the stored { state, reason, staleFrom } (or null); view: { state, reason }.
+   * A stale unknown remembers that the pane was working, so the stall watch keeps running on it
+   * (pane status ages a silent working pane into unknown after about 2 minutes). For an unknown
+   * state the reason counts too: a stale unknown that becomes another unknown (status reporting
+   * removed, for example) is a new status and forgets the working history, so the pane is never
+   * called Stalled once reporting is off.
+   */
+  function nextStatus(prev, view) {
+    const state = view && typeof view.state === 'string' ? view.state : 'unknown';
+    const reason = state === 'unknown' && view && typeof view.reason === 'string' ? view.reason : '';
+    if (prev && prev.state === state && (prev.reason || '') === reason) return null;
+    const staleFrom = state === 'unknown' && reason === 'stale' && prev
+      ? (prev.state === 'working' ? 'working' : (prev.staleFrom || '')) : '';
+    return { state, reason, staleFrom };
+  }
+
   // Most urgent first: by state, then oldest first (the longest wait on top).
   function orderTasks(tasks) {
     const live = (Array.isArray(tasks) ? tasks : []).filter((x) => x && x.state !== 'exited');
@@ -883,7 +901,7 @@
 
   return {
     STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, GROUP_MODES, FROM_PANE_STATUS,
-    readPrompt, screenLines, promptSignature, allowOnceOption, widens, keysForAction, buildTask, usageResetAt, orderTasks, mostUrgent, stageItems, layoutItems,
+    readPrompt, screenLines, promptSignature, allowOnceOption, widens, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems,
     findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord,
   };
 });

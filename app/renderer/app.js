@@ -1799,14 +1799,11 @@ function brainScreenLines(t) {
 }
 function brainNoteStatus(view) {
   if (!view || typeof view.paneId !== 'string' || !view.paneId) return;
-  const state = typeof view.state === 'string' ? view.state : 'unknown';
-  const prev = brainStatus.get(view.paneId);
-  if (!prev || prev.state !== state) {
-    // A stale unknown remembers that the pane was working, so the stall watch keeps running on it
-    // (pane status ages a silent working pane into unknown after about 2 minutes).
-    const staleFrom = state === 'unknown' && view.reason === 'stale' && prev
-      ? (prev.state === 'working' ? 'working' : (prev.staleFrom || '')) : '';
-    brainStatus.set(view.paneId, { state, since: Date.now(), staleFrom });
+  // A stale unknown keeps the working history; another unknown reason drops it (nextStatus).
+  const next = window.ccBrainStage.nextStatus(brainStatus.get(view.paneId), view);
+  if (next) {
+    const state = next.state;
+    brainStatus.set(view.paneId, { state, reason: next.reason, since: Date.now(), staleFrom: next.staleFrom });
     // Working again means any menu on screen was answered: from now on only rows from the cursor's
     // line down are read, so a later "needs you" never shows a card for a menu that is gone.
     const t = terms.get(view.paneId);
