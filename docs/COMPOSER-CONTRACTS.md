@@ -267,22 +267,26 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   file `MAKO_RECEIPT_FILE` names: an absolute path inside a `mako-receipts` folder, ending
   `<pane>.receipt.json`; any other value writes nothing. The record is `{v: 1, at, state, ...}`
   with `state` `text` (with the `message`), `missing`, `not_text` or `oversize` (with the byte count,
-  never the text, past 16 KiB); it is written to a temporary file and renamed over the target. It
-  always exits 0 and prints nothing. The pane-status reporter is unchanged: it still reads only
+  never the text, past 16 KiB); it is written to a temporary file and renamed over the target (a
+  rename Windows refuses for a moment, `EPERM`, `EACCES` or `EBUSY`, is tried up to 5 times, 50 ms
+  apart). It always exits 0 and prints nothing. The pane-status reporter is unchanged: it still reads only
   `hook_event_name`, for every pane, so Blue's own panes hand their last message to nothing.
 - `receipt-store.js`: the app's side. `read(pane, since)` reads the record (refused past six times
   the cap plus 1 KiB, the most JSON escaping can make of a 16 KiB message), checks its exact fields
   and checks the receipt with `parseReceiptMessage()`. It answers `ok` (certainty labels as given),
   `unreadable` with the reason (a malformed record, a message that wasn't text or was too large, a
   file that can't be read, which also carries `why: "read_error"`, Mako's own fault and never the
-  worker's), or `none` with `why`: `no_receipt` (a final message with no block, or none at all),
-  `not_received` (no record: the hook never wrote) or `earlier_turn` (a record older than this
-  turn's brief, which never counts). The adapter's `receipt` call uses it as its `readReceipt`
-  dependency, built with `receiptReader(store, watch)`, which passes the turn's start on every read
-  (a bare `store.read(pane)` would let an earlier turn's receipt count).
+  worker's; a receipts folder Mako can't look at is one too), or `none` with `why`: `no_receipt` (a
+  final message with no block, or none at all), `not_received` (no record: the hook never wrote),
+  `earlier_turn` (a record older than this turn's brief, which never counts),
+  `no_receipts_folder` (the receipts folder is missing, so the hook couldn't write),
+  `no_receipt_file` (the pane has no record file) or `no_turn` (the read named no turn start, so no
+  record is accepted). The adapter's `receipt` call uses it as its `readReceipt` dependency, built
+  with `receiptReader(store, watch)`, which passes the turn's start on every read.
 - `lane-watch.js`: bookkeeping only; it types, starts and stops nothing. **V3a:** a receipt saying
   `failed`, an unreadable receipt, or a turn that ended with no receipt (including "receipt not
-  received") is a failure. After the first, one re-brief may go in under the lane's own tier: Tier 1
+  received": no receipt record was written) is a failure. A missing receipt file or receipts folder
+  is Mako's wiring fault: Blue gets a warning and the turn counts with no failure. After the first, one re-brief may go in under the lane's own tier: Tier 1
   by itself, Tier 2 after Blue's "start" (used up by it), Tier 3 after the phrase. After the second,
   the node turns red (`lane_failed`, once, with the last reason, and a `state` record in the event
   log) and `send_brief` answers `rebrief_limit_reached`. A turn that ends while the pane waits on
@@ -290,7 +294,8 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   sent while it was still running doesn't count, whatever its record says (an Esc can cut a receipt
   off); an unreadable one is still shown to Blue. A state change that arrives while a brief's
   send waits for its confirmation belongs to the new turn, so a turn that starts and ends between
-  two polls is still counted. Every turn is counted before the next brief goes
+  two polls is still counted; so do a usage stop, and an Esc that follows the new turn's `working`
+  (an Esc with no `working` before it may have gone in before the paste, and excuses nothing). Every turn is counted before the next brief goes
   in: `send_brief` reads the receipt of a turn that ended and isn't counted yet (answering
   `receipt_pending` while it may still be landing), and a brief queued while the pane worked is
   delivered only after the turn before it is counted, and dropped visibly if that turn failed or
@@ -304,14 +309,17 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   end of a turn (it is also how a long model or tool call looks once the status goes stale): Blue
   gets a warning after 15 seconds, and it counts as a turn whose `Stop` never arrived after 30
   minutes. Mako's own read error is shown once per turn and not counted. **V4d:** 90 minutes since a lane's first brief
-  with no `done` receipt gives `long_run`, once. **V7:** 5 failed tool calls in a row give
+  with no `done` receipt gives `long_run`, once, and only while the lane works: never for a lane
+  that is idle, waits on Blue, is paused or stopped, is gone, or has failed twice. **V7:** 5 failed tool calls in a row give
   `failed_tries`, once per run; a usage stop gives `waiting_for_reset` with "waiting for reset at
   HH:MM", and while it waits neither warning fires. None of them stops anything.
 - `worker-server.js`: the workers' own tool server (V2b), exactly one tool, `ask` (`question` up to
   1,000 characters, optional 2 to 4 `options`; answers `question_id`, `answered`, and the `answer`
   exactly when answered). The question becomes a `worker_question` card; only `answer()`, an
   app-only call from Blue's click, answers it (with buttons, only one of them); after 10 minutes the
-  worker hears `answered: false` and the card stays up. One open question per pane. The event log
+  worker hears `answered: false` and the card stays up; a cancelled request stops waiting the same
+  way. One open question per pane, and at most 3 unanswered cards a pane (waited for or not): past
+  that, `ask` refuses until Blue answers one or the pane ends. The event log
   gets a `state` record that the pane asked Blue, without the worker's text, so a card that can't
   be shown refuses the `ask` with the reason rather than leaving the worker to wait. It runs on the same
   listener and shim as the dispatch server (`dispatch-pipe.js`, `dispatch-shim.js`), as a second

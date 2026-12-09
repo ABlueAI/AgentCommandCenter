@@ -51,14 +51,39 @@ BLUE-CHECKLIST.md step 70 covers the notifications (its push-trigger part is wit
   hourly). AGENTS.md "How work flows" step 5's sweeper check and "Merge order", "The sweeper" use
   this timing (issue #383).
 - **The idle exit is Blue's exception to "The shared brain".** Blue decided on 2026-12-01 that an
-  idle sweeper fire stops after the change-check without reading AGENTS.md or anything else (the
-  proposal's wording, which he approved: "you already know the source of the issue, so lets
-  proceed with your solution"; docs/DECISIONS.md, 2026-12-01). It is the one exception to
+  idle sweeper fire stops after the change-check without reading the rule files (the hand-off's
+  wording of the proposal he approved: "without reading AGENTS.md or anything else"; his words:
+  "lets proceed with your solution"; docs/DECISIONS.md, 2026-12-01). It is the one exception to
   AGENTS.md "The shared brain" and CLAUDE.md's "start every session by reading" for this routine,
   and only for a fire whose change-check finds nothing; any other fire reads them as before.
   AGENTS.md "The shared brain" and CLAUDE.md carry the same exception (issue #383).
 - Where this file or the routine's prompt still says the sweeper fires on every push to `main` or
   hourly, this section wins.
+
+### Pause for a night (Blue's question, 2026-12-03)
+
+Blue asked: "if i need to pause for a night, how should i go about doing so?" This answer is
+🤖 Claude decided (docs/DECISIONS.md, 2026-12-03, the "how Blue pauses for a night" line). Either:
+
+- **Tell Mako main "pause tonight".** It pauses both routines, the "Mako PR sweeper" and the "Mako
+  all-day runner", on claude.ai/code/routines, and reads them back paused; if either isn't paused,
+  it tells Blue at once with "NOT READY: <routine> pause not applied (<what it read>)". They stay
+  paused until Blue says "resume".
+- **Or do it yourself:** pause both routines on claude.ai/code/routines, and tell the commander
+  "stop". The commander is a scheduled task with no chat (docs/COMMANDER.md "Stopping it"): its next
+  tick sees the runner routine paused and starts nothing, so "stop" needs nothing more; to stop its
+  ticks too, turn off the "Mako command tick" task in the desktop app on H1.
+
+**To resume:** tell Mako main "resume", which un-pauses both routines and reads them back (if
+either is still paused, "NOT READY: <routine> resume not applied (<what it read>)"); or
+un-pause both yourself on claude.ai/code/routines (and turn the "Mako command tick" task back on if
+you turned it off). Pausing doesn't stop a fire already running (docs/RUNNER.md "Pause and
+resume"), and the "Mako evening digest" stays on: it only reads. **What a pause delays:** a merge made during the pause, or in the 6 hours 20 minutes before it,
+may wait for the next 01:37 full sweep, up to about a day. The first fire after a long pause looks
+back only 6 hours 20 minutes, so it can end "Sweeper: nothing to do" without having seen those
+merges, and a fire Mako main starts by hand does the same (CHANGE-CHECK). Builder's reading, not
+verified on a real pause. To avoid it, merge before the evening's last fire you keep, or resume in
+time for a 01:37 fire. A full sweep on the first fire after a resume is a follow-up issue.
 
 ## Instructions (the routine's prompt)
 

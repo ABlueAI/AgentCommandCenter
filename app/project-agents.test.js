@@ -661,7 +661,7 @@ if (sharedBlocks.length > 0) {
     'AGENTS.md "Merge order", "The sweeper" names the real schedule and no push trigger (#383)');
   assert(!sweeper.includes('AGENTS.md wins until then') && !sweeper.includes('it doesn\'t wait for that') &&
     sweeper.includes('AGENTS.md "The shared brain" and CLAUDE.md carry the same exception (issue #383).') &&
-    sweeper.includes('without reading AGENTS.md or anything else (the proposal\'s wording, which he approved: "you already know the source of the issue, so lets proceed with your solution";'),
+    sweeper.includes('without reading the rule files (the hand-off\'s wording of the proposal he approved: "without reading AGENTS.md or anything else"; his words: "lets proceed with your solution";'),
     'docs/SWEEPER.md "Schedule" drops the "until #383" notes and attributes the idle-exit wording (#383)');
 }
 
