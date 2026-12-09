@@ -22,7 +22,8 @@ JSON to `--out` and as text on the screen.
 **Blue's real test set stays private.** It holds his 10 tasks, the answer key, the role prompt and
 the 3 cards he scored, so it lives in a private folder on Blue's PC, outside the vault and the repo (D-124 rec 1), never in this public repository. Its file says
 `"private": true`, and the command refuses a private test set, its role prompt or its report inside
-the repository. It is handed over in S80's session (BLUE-CHECKLIST.md, "Inputs only you can hand
+the repository or inside an Obsidian vault (any folder above it that holds a `.obsidian` folder;
+issue #551), exiting 2 and writing nothing. It is handed over in S80's session (BLUE-CHECKLIST.md, "Inputs only you can hand
 over"); this PR ships only the synthetic fixture.
 
 ## The test set file
