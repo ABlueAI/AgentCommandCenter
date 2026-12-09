@@ -117,6 +117,18 @@ process.stdout.write('\nthe brain tab (S85)\n');
   assert(!smoke.verdict(wanted).ok, 'fails when the brain tab was never checked');
   assert(smoke.verdict(good).ok === true, 'the plain smoke run does not look at the brain tab');
   assert(smoke.parseArgs(['--brain-tab']).brainTab === true && smoke.parseArgs([]).brainTab === false, '--brain-tab parses');
+  // S81: on Mako itself the brain-tab run also checks the seeded conversation, the shark's Thinking
+  // word and Ctrl F; each must be seen to pass, so a check that never ran fails the run too.
+  const s81 = Object.assign({}, wanted, { brainTabSelected: true, brainPanel: true, backToControl: true, s81Wanted: true });
+  assert(smoke.verdict(Object.assign({}, s81, { convoDrawn: true, sharkThinking: true, ctrlFFind: true })).ok === true, 'S81: passes when all three brain-tab checks pass');
+  for (const k of ['convoDrawn', 'sharkThinking', 'ctrlFFind']) {
+    assert(!smoke.verdict(Object.assign({}, s81, { convoDrawn: true, sharkThinking: true, ctrlFFind: true }, { [k]: false })).ok, `S81: fails when ${k} failed`);
+    const missing = Object.assign({}, s81, { convoDrawn: true, sharkThinking: true, ctrlFFind: true });
+    delete missing[k];
+    assert(!smoke.verdict(missing).ok, `S81: fails when ${k} was never checked`);
+  }
+  const src = read('app', 'e2e', 'first-window-smoke.js');
+  assert(/from: 'blue', text: SEEDED_BLUE_TEXT/.test(src) && /seq: 2/.test(src), 'S81: the seeded log ends with a message from Blue (the Thinking check depends on it)');
 }
 
 process.stdout.write('\nthe arguments\n');
