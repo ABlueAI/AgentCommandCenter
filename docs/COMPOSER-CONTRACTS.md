@@ -382,7 +382,10 @@ Tier 3's approval (docs/COMPOSER-V1.md "The safe phrase"). Four files:
   field is cleared as soon as its value is sent.
 
 The limit, as docs/COMPOSER-V1.md says: any program running under Blue's Windows account could
-still read or replace the stored hash; the deny list and the change warning cover that.
+still read or replace the stored hash. The deny rules cover only Claude Code's own Read and Edit
+tools in Claude panes, not a shell (Bash, PowerShell) or a Codex or Gemini pane; the change warning
+catches a replaced hash file or lock, but not one rewritten together with the digest in
+secure.json. The main control is that the phrase is typed only in Mako's own window.
 
 ## The stand-in server
 

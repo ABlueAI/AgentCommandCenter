@@ -133,6 +133,18 @@ process.stdout.write('\nS31: EXPLICIT TOOL SETS\n');
   assert(authorityArgs(applyAuthority(roleBuilder, null)) === '', 'no level sent: nothing');
   assert(authorityArgs(Object.assign({}, roleBuilder, { permissionMode: 'bypassPermissions' })) === '', 'a mode outside the table: nothing');
   assert(authorityArgs(null) === '', 'no launch: nothing');
+  {
+    const { PHRASE_DENY_RULES } = require('./composer/safe-phrase');
+    const med = applyAuthority(roleBuilder, LEVEL.MEDIUM);
+    assert(authorityArgs(med, PHRASE_DENY_RULES).includes(` --disallowedTools '${PHRASE_DENY_RULES.join(',')}'`), 'the safe-phrase rules join the one deny list');
+    for (const bad of [["Read(//**/x'; calc)"], ['Read(a b)'], [42], 'Read(x)']) {
+      let threw = false;
+      try { authorityArgs(med, bad); } catch { threw = true; }
+      assert(threw, `an extra deny rule that isn't a plain constant is refused: ${JSON.stringify(bad)}`);
+    }
+    const docsText = fs.readFileSync(path.join(__dirname, '..', 'docs', 'AUTHORITY-LEVELS.md'), 'utf8');
+    assert(docsText.includes('`' + PHRASE_DENY_RULES.join(',') + '`'), 'the docs name the exact safe-phrase rules');
+  }
   // S79: extra deny rules join the level's one --disallowedTools list, never a second one.
   const extra = ['Read(//**/x.json)', 'Edit(//**/x.json)'];
   const minimum = authorityArgs(applyAuthority(roleBuilder, 'minimum'), extra);
@@ -176,9 +188,9 @@ process.stdout.write('\nDOCUMENTED PERMISSION BEHAVIOR\n');
   const codeList = (tools) => tools.map((tool) => '`' + tool + '`').join(', ');
   const extraMedium = ALLOWED_TOOLS.medium.filter((tool) => !ALLOWED_TOOLS.minimum.includes(tool));
   const toolRows = [
-    `| Minimum | ${codeList(ALLOWED_TOOLS.minimum)} | ${codeList(DISALLOWED_TOOLS.minimum)} |`,
-    `| Medium | Minimum's, plus ${codeList(extraMedium)} | None |`,
-    '| High | Same as Medium | None |',
+    `| Minimum | ${codeList(ALLOWED_TOOLS.minimum)} | ${codeList(DISALLOWED_TOOLS.minimum)}, plus the safe-phrase rules |`,
+    `| Medium | Minimum's, plus ${codeList(extraMedium)} | The safe-phrase rules only |`,
+    '| High | Same as Medium | The safe-phrase rules only |',
   ];
   assert(JSON.stringify(tableRows('| Level | Explicit allows | Explicit denies |')) === JSON.stringify(toolRows)
     && ALLOWED_TOOLS.minimum.every((tool) => ALLOWED_TOOLS.medium.includes(tool))

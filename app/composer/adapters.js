@@ -177,15 +177,6 @@ function common(deps, provider) {
     const gate = restartDecision(t, { fencedRoles: fenced, approval: a.approval || null,
       phraseCheck, auto: a.auto === true, paused: paused || a.paused === true });
     if (!gate.ok) throw new AdapterError(gate.code, gate.reason);
-    // S79: "phrase" is the caller's word; the app's own phrase check says whether Blue typed it for
-    // a restart of this very lane, and uses that approval up.
-    if (t.tier === 3) {
-      let used = false;
-      if (typeof deps.usePhraseApproval === 'function') {
-        try { used = deps.usePhraseApproval({ task_id: t.task_id, lane_id: t.lane_id }) === true; } catch { used = false; }
-      }
-      if (!used) throw new AdapterError('tier_needs_phrase', `lane ${t.lane_id} is Tier 3: a restart waits for the safe phrase, typed for this restart`);
-    }
     // A Codex task that no pane ever ran (Mako stopped between its intent and its launch, or the
     // launch was refused) has no session id, because Codex makes one only once it starts: it starts
     // fresh, as the recovery card's "start" says. A task whose pane ran but whose session id never
@@ -198,6 +189,18 @@ function common(deps, provider) {
     if (t.pane_id && book.pane(t.pane_id) === t) {
       const live = deps.status(t.pane_id);
       if (live && live.state !== 'gone') throw new AdapterError('launcher_guard_denied', 'the task\'s pane is still running');
+    }
+    // S79: "phrase" is the caller's word; the app's own phrase check says whether Blue typed it for
+    // a restart of this very lane, and uses that approval up. Checked after the refusals above, so a
+    // restart refused for another reason leaves Blue's typed approval unused.
+    if (t.tier === 3) {
+      let used = false;
+      if (typeof deps.usePhraseApproval === 'function') {
+        try { used = deps.usePhraseApproval({ task_id: t.task_id, lane_id: t.lane_id }) === true; } catch (e) {
+          throw new AdapterError('phrase_check_unavailable', `the safe-phrase check failed${e && typeof e.code === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(e.code) ? ` [${e.code}]` : ''}`);
+        }
+      }
+      if (!used) throw new AdapterError('tier_needs_phrase', `lane ${t.lane_id} is Tier 3: a restart waits for the safe phrase, typed for this restart`);
     }
     return once(t, async () => {
     // A session that no pane ever ran (a Claude start killed before its launch) is started with the

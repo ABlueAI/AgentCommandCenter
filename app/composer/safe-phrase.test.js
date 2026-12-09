@@ -70,6 +70,35 @@ function rig(o = {}) {
   r.make = () => sp.createSafePhrase(r.deps);
   return r;
 }
+// A real dispatch core (event log, Claude adapter, checked send path) with fake panes and the given
+// phrase hooks.
+function tier3Core(dir, hooks, events) {
+  const { createClaudeAdapter } = require('./adapters');
+  const { createSendPath } = require('./send-path');
+  const { createDispatchCore } = require('./dispatch-server');
+  const log = createEventLog({ dir });
+  log.readBack();
+  const launches = [];
+  let panes = 0, sids = 0, ids = 0;
+  const adapter = createClaudeAdapter({
+    log, records: [],
+    launch: async (req) => { launches.push(req); return { ok: true, pane_id: `pane-${++panes}` }; },
+    write: () => ({ ok: true }), status: () => null, lastMessage: () => undefined,
+    mintSessionId: () => `00000000-0000-4000-8000-${String(++sids).padStart(12, '0')}`,
+    isPaused: () => false,
+  });
+  let core;
+  const sendPath = createSendPath({ write: () => ({ ok: true }), sleep: async () => {}, log, confirmMs: 500, pollMs: 250, onNotDelivered: (i) => events.push(i), isPaused: () => core.isPaused() });
+  core = createDispatchCore({
+    log, adapters: { claude: adapter }, repos: () => ['AgentCommandCenter'], sendPath,
+    sleep: async () => {}, now: () => new Date(Date.parse('2026-12-08T08:00:00Z')), randomId: () => `id${++ids}`,
+    onEvent: (e) => events.push(e), worktreeOf: () => '/w/AgentCommandCenter',
+    phraseGate: hooks.phraseGate, phraseUsed: hooks.phraseUsed,
+  });
+  return { core, launches };
+}
+// The digest Mako keeps on record for a hash file: its ciphertext and its lock.
+const digest = (enc, lk) => require('crypto').createHash('sha256').update(`${enc}\u0000${lk.failures}\u0000${lk.until}`, 'utf8').digest('hex');
 const START = (plan, lane) => ({ kind: 'start', plan_id: plan, lane_id: lane });
 const RESTART = (task, lane) => ({ kind: 'restart', task_id: task, lane_id: lane });
 
@@ -239,8 +268,8 @@ async function main() {
     r2.decryptThrows = false;
     assert((await s2.resetWithHello(OTHER, OTHER)).ok === true, 'and works after Hello');
     // A record that decrypts but isn't a hash record, and a file that isn't JSON.
-    const r2b = rig({ file: JSON.stringify({ v: 1, enc: Buffer.from('ENC:' + Buffer.from('{"v":1}').toString('base64')).toString('base64'), lock: {} }) });
-    r2b.marker = require('crypto').createHash('sha256').update(JSON.parse(r2b.file).enc).digest('hex');
+    const r2b = rig({ file: JSON.stringify({ v: 1, enc: Buffer.from('ENC:' + Buffer.from('{"v":1}').toString('base64')).toString('base64'), lock: { failures: 0, until: 0 } }) });
+    r2b.marker = digest(JSON.parse(r2b.file).enc, { failures: 0, until: 0 });
     assert(r2b.make().status().state === 'unreadable', 'a decrypted record that isn\'t a scrypt hash is unreadable');
     const r2c = rig({ file: '{not json', marker: 'a'.repeat(64) });
     assert(r2c.make().status().state === 'unreadable', 'a file that isn\'t JSON is unreadable');
@@ -339,15 +368,24 @@ async function main() {
       answers.push(s.status());
       answers.push(await s.resetWithHello(OTHER, OTHER));
       for (let i = 0; i < 3; i++) answers.push(await s.approve(START('p1', 'l1'), PHRASE));
-      // The dispatch core's event log, with a Tier 3 lane approved by the phrase.
-      const log = createEventLog({ dir: path.join(dir, 'events') });
-      log.readBack();
-      const h = sp.dispatchHooks(s);
-      await s.approve(START('p2', 'l1'), OTHER);
-      log.append({ kind: 'intent', action: 'start', task_id: 'task-s79', lane_id: 'l1', tier: 3, provider: 'claude', model: 'opus', effort: 'high', at: new Date(0).toISOString() });
-      answers.push(h.phraseGate('p2', 'l1'));
+      // A real dispatch core with its own event log, its phrase hooks from this safe phrase: a Tier 3
+      // start refused without the phrase, then started after Blue typed it for that lane.
+      const coreEvents = [];
+      const core = tier3Core(path.join(dir, 'events'), sp.dispatchHooks(s), coreEvents);
+      const plan = await core.core.handle('c1', 'propose_plan', { task_id: 'task-s79', title: 'A Tier 3 task', repo: 'AgentCommandCenter',
+        lanes: [{ lane_id: 'l1', does: 'build the thing', provider: 'claude', model: 'opus-5.5', effort: 'high', model_reason: 'a build', files: ['app/a.js'], check: 'tests pass', tier: 3, context: 'the brief' }] });
+      const planId = plan.ok.plan_id;
+      const before = await core.core.handle('c1', 'start_pane', { plan_id: planId, lane_id: 'l1' });
+      assert(before.refusal && before.refusal.code === 'tier_needs_phrase' && core.launches.length === 0, 'the real core refuses the Tier 3 start before the phrase');
+      r.t += 15 * 60 * 1000; // the three wrong tries above locked it; the lock has ended
+      answers.push(await s.approve(START(planId, 'l1'), OTHER));
+      const started = await core.core.handle('c1', 'start_pane', { plan_id: planId, lane_id: 'l1' });
+      assert(started.ok && core.launches.length === 1 && s.gate(START(planId, 'l1')) === false, 'and starts it after the phrase, using the approval up');
+      answers.push(before, started);
+      const eventFiles = fs.readdirSync(path.join(dir, 'events'));
+      assert(eventFiles.length > 0 && eventFiles.some((f) => /tier_needs_phrase|"tier":3/.test(fs.readFileSync(path.join(dir, 'events', f), 'utf8'))), 'the core wrote its refusal and its Tier 3 start to its event log (what the grep below reads)');
       const texts = [
-        ...r.logs, ...r.warns, ...r.encrypted,
+        ...r.logs, ...r.warns, ...r.encrypted, JSON.stringify(coreEvents), JSON.stringify(core.launches),
         fs.readFileSync(hashFile, 'utf8'), fs.readFileSync(settingsFile, 'utf8'), fs.readFileSync(appSettings, 'utf8'),
         ...fs.readdirSync(path.join(dir, 'events')).map((f) => fs.readFileSync(path.join(dir, 'events', f), 'utf8')),
         JSON.stringify(answers),
@@ -429,6 +467,109 @@ async function main() {
     assert((await hello.createHelloVerifier({ platform: 'win32', spawn, env: {} })()).result === 'failed', 'too much output fails');
     spawn = () => { throw Object.assign(new Error('nope'), { code: 'EACCES' }); };
     assert((await hello.createHelloVerifier({ platform: 'win32', spawn, env: {} })()).result === 'failed', 'a spawn that throws fails');
+  }
+
+  process.stdout.write('\nreview run 1 fixes (#512)\n');
+  {
+    // Mako's own save fails part-way: the old digest is put back, nothing is blamed on an outside program.
+    const r = rig(); const s = r.make();
+    await s.setPhrase(PHRASE, PHRASE);
+    const goodMarker = r.marker;
+    r.writeThrows = true;
+    const w = await s.resetWithHello(OTHER, OTHER);
+    r.writeThrows = false;
+    assert(w.code === 'write_failed' && /EACCES/.test(w.reason), 'a reset whose file write fails is refused by name');
+    assert(r.marker === goodMarker && s.status().state === 'ok' && r.warns.length === 0, 'the old digest is put back: no "changed outside Mako" warning');
+    assert((await s.approve(START('p', 'l'), PHRASE)).ok, 'and the old phrase still works');
+  }
+  {
+    // ... and when the old digest can't be put back either, the state names Mako's own save.
+    const r = rig(); const s = r.make();
+    await s.setPhrase(PHRASE, PHRASE);
+    r.writeThrows = true;
+    const set = r.deps.marker.set;
+    let calls = 0;
+    r.deps.marker.set = (v) => { calls++; if (calls === 2) { const e = new Error('x'); e.code = 'EBUSY'; throw e; } set(v); };
+    await s.resetWithHello(OTHER, OTHER);
+    r.writeThrows = false;
+    const st = s.status();
+    assert(st.state === 'changed' && /Mako's own save of the safe phrase failed part-way \[EACCES\]/.test(st.reason), 'a digest that can\'t be put back: refused, naming Mako\'s own failed save');
+    assert(r.warns.length === 1 && /own save/.test(r.warns[0]) && !/outside Mako/.test(r.warns[0]), 'and the warning says so, not "changed outside Mako"');
+    assert(r.logs.some((l) => /could not put the previous digest back \[EBUSY\]/.test(l)), 'the failed put-back is logged with its code');
+  }
+  {
+    // A first set whose file write fails leaves "not set", not "missing" (which would need Hello).
+    const r = rig(); const s = r.make();
+    r.writeThrows = true;
+    await s.setPhrase(PHRASE, PHRASE);
+    r.writeThrows = false;
+    assert(s.status().state === 'not_set' && (await s.setPhrase(PHRASE, PHRASE)).ok, 'a failed first set can simply be tried again');
+  }
+  {
+    // The digest covers the lock: a lock rewritten outside Mako is a change.
+    const r = rig(); const s = r.make();
+    await s.setPhrase(PHRASE, PHRASE);
+    for (let i = 0; i < 3; i++) await s.approve(START('p', 'l'), OTHER);
+    const f = JSON.parse(r.file);
+    assert(f.lock.failures === 3 && r.marker === digest(f.enc, f.lock), 'a lock Mako writes goes on record with its digest');
+    r.file = JSON.stringify({ ...f, lock: { failures: 0, until: 0 } });
+    const s2 = r.make();
+    assert(s2.status().state === 'changed' && r.warns.length === 1, 'a lockout cleared outside Mako is a change: refused, and Blue is warned');
+  }
+  for (const [label, lock] of [['a count given as text', { failures: '3', until: 0 }], ['a time that isn\'t a number', { failures: 0, until: 'x' }], ['no lock', null], ['a count past 3', { failures: 9, until: 0 }]]) {
+    const r = rig(); const s = r.make();
+    await s.setPhrase(PHRASE, PHRASE);
+    const f = JSON.parse(r.file);
+    r.file = JSON.stringify({ ...f, lock });
+    r.marker = digest(f.enc, { failures: 0, until: 0 });
+    const s2 = r.make();
+    assert(s2.status().state === 'unreadable' && r.logs.some((l) => /lock record unreadable/.test(l)), `a malformed lock (${label}) is unreadable and logged, never read as "no lock"`);
+  }
+  {
+    // A lock that can't be saved still holds for this run, and the log names the error, not the phrase.
+    const r = rig(); const s = r.make();
+    await s.setPhrase(PHRASE, PHRASE);
+    r.writeThrows = true;
+    for (let i = 0; i < 3; i++) await s.approve(START('p', 'l'), OTHER);
+    assert((await s.approve(START('p', 'l'), PHRASE)).code === 'locked', 'a lock whose write fails still holds in this run');
+    const line = r.logs.find((l) => /could not save the lock/.test(l));
+    assert(line && /EACCES/.test(line) && !line.toLowerCase().includes('granite') && !line.toLowerCase().includes('lantern'), 'and the log line names the error code, without the phrase');
+  }
+  for (const [label, ans, want] of [
+    ['NotConfiguredForUser', { result: 'failed', detail: 'NotConfiguredForUser' }, /\(failed: NotConfiguredForUser\)/],
+    ['a timeout', { result: 'failed', detail: 'timed out' }, /\(failed: timed out\)/],
+    ['a script error', { result: 'failed', detail: 'script error RuntimeException' }, /\(failed: script error RuntimeException\)/],
+    ['DisabledByPolicy', { result: 'unavailable', detail: 'DisabledByPolicy' }, /\(Windows Hello is not available: DisabledByPolicy\)/],
+    ['a detail that isn\'t a plain word', { result: 'failed', detail: 'C:\\Users\\x <script>' }, /\(failed\)$/],
+  ]) {
+    const r = rig({ hello: async () => ans }); const s = r.make();
+    await s.setPhrase(PHRASE, PHRASE);
+    const res = await s.resetWithHello(OTHER, OTHER);
+    const line = r.logs.find((l) => /reset refused: Windows Hello/.test(l)) || '';
+    const plain = typeof ans.detail === 'string' && /^[A-Za-z ]+$/.test(ans.detail);
+    assert(want.test(res.reason) && (plain ? line.includes(ans.detail) : !/Users|script>/.test(line)), `a Hello refusal names its detail in the reason and the log (${label})`);
+  }
+  assert(hello.parseHelloOutput('error:MethodInvocationException\r\n', 3).detail === 'script error MethodInvocationException', 'a script error is named by its exception type');
+  assert(hello.parseHelloOutput('error:has spaces in it\n', 3).detail === 'exit 3' && hello.parseHelloOutput('', 3).detail === 'exit 3', 'anything else on exit 3 is only the exit code');
+  assert(hello.SCRIPT.includes("trap { [Console]::Out.WriteLine('error:' + $_.Exception.GetType().Name); exit 3 }") && hello.AVAILABILITY_SCRIPT.startsWith(hello.SCRIPT.split('\n')[0]) && !hello.AVAILABILITY_SCRIPT.includes('RequestVerificationAsync'), 'the script names its own errors; the availability script is the same without the prompt');
+  {
+    const r = rig(); const s = r.make();
+    await s.setPhrase(PHRASE, PHRASE);
+    const filler = Array.from({ length: 21 }, (_, i) => `line ${i} has five words`).join('\n');
+    const c = await s.checkOutgoingText(`${filler}\n${PHRASE}`);
+    assert(c.ok === true && c.checked === false && /first 20 lines/.test(c.reason), 'past 20 candidate lines, the talk-box check says it didn\'t check everything');
+    assert(s.gate({ kind: 'start', plan_id: ['p'], lane_id: 'l' }) === false && (await s.approve({ kind: 'start', plan_id: ['p'], lane_id: 'l' }, PHRASE)).code === 'invalid_scope', 'a scope whose ids aren\'t text is refused');
+  }
+  if (process.platform === 'win32') {
+    // The real script on Windows, without the prompt: it must load the Windows Runtime types and
+    // answer "available" or "unavailable:<reason>", never a script error.
+    const { spawnSync } = require('child_process');
+    const exe = hello.powershellPath(process.env);
+    const res = spawnSync(exe, hello.helloArgs(hello.AVAILABILITY_SCRIPT), { encoding: 'utf8', timeout: 60000, windowsHide: true });
+    const out = String(res.stdout || '').trim();
+    assert(res.status === 0 && /^(available|unavailable:[A-Za-z]{1,40})$/.test(out), `the Windows Hello script runs on Windows (exit ${res.status}, "${out.slice(0, 80)}")`);
+  } else {
+    process.stdout.write('  - skipped off Windows: the real Windows Hello script run\n');
   }
 }
 

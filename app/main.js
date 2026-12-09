@@ -751,7 +751,10 @@ app.whenReady().then(() => {
   // S79: the safe phrase reads its hash and checks it against the digest on record. A problem is
   // named in the log and refuses Tier 3; it never stops Mako.
   try { safePhrase = createAppSafePhrase(); }
-  catch { noteCredential('[safe-phrase] the safe phrase could not be opened; Tier 3 is refused'); }
+  catch (err) {
+    safePhraseOpenError = secureStoreReason(err);
+    noteCredential(`[safe-phrase] the safe phrase could not be opened (${safePhraseOpenError}); Tier 3 is refused`);
+  }
   sessionMemoryLease = sessionMemoryMod.acquireProfileLease(app.getPath('userData'));
   // S08: a record still open now was never closed (a crash or a forced kill): close it as `unknown`.
   // Only the profile's session memory owner can recover records left open by an interrupted run.
@@ -1382,6 +1385,14 @@ const geminiKeyIpc = createGeminiKeyIpc({
 // the digest of what Mako last wrote is kept in secure.json, so a file changed outside Mako is
 // noticed and warned about. Created after app ready (safeStorage and userData need it).
 let safePhrase = null;
+let safePhraseOpenError = null; // why it could not be opened at start-up (a bounded reason), or null
+// The safe phrase's lines go to Logs. Its first check runs at start-up, before the window exists,
+// when sendMainLog would drop them (a hash file changed while Mako was closed is found then):
+// noteCredential logs such a line at once and queues it for main-error once the page has loaded.
+function safePhraseLine(line) {
+  if (win && !win.isDestroyed()) tlog(line, 'error');
+  else noteCredential(line);
+}
 function safePhraseFile() { return path.join(app.getPath('userData'), safePhraseMod.PHRASE_FILE_NAME); }
 function createAppSafePhrase() {
   return safePhraseMod.createSafePhrase({
@@ -1416,14 +1427,20 @@ function createAppSafePhrase() {
     },
     verifyHello: createHelloVerifier({ spawn: helpers.spawn, exe: () => helpers.path('powershell'), platform: process.platform, env: process.env }),
     now: () => Date.now(),
-    log: (line) => tlog(line, 'error'),
-    warn: (line) => { sendMainLog(line, 'error'); tlog(line, 'error'); },
+    log: safePhraseLine,
+    warn: safePhraseLine,
   });
 }
 // S80 wires the dispatch core and adapters with safePhraseMod.dispatchHooks(safePhrase) (Tier 3's
 // gate, a start's and a restart's approval), and its write path to the Composer pane calls
 // safePhrase.checkOutgoingText() on every talk-box message (refused: phrase_in_talk_box).
-function getSafePhrase() { return safePhrase; }
+// A safe phrase that could not be opened at start-up is named as that, never as "still starting".
+function getSafePhrase() {
+  if (!safePhrase && safePhraseOpenError) {
+    throw Object.assign(new Error('the safe phrase could not be opened'), { code: 'SAFE_PHRASE_NOT_OPENED', reason: safePhraseOpenError });
+  }
+  return safePhrase;
+}
 const safePhraseIpc = createSafePhraseIpc({
   assessSender: (e) => launcherGate.assess(e),
   getSafePhrase,

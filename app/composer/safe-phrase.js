@@ -24,7 +24,10 @@
 //     fails, is cancelled or can't run refuses the reset.
 //
 // The limit, said plainly (docs/COMPOSER-V1.md): any program running under Blue's Windows account
-// could still read or replace the stored hash; the deny list and the change warning cover that.
+// could still read or replace the stored hash. The deny rules cover only Claude Code's own Read and
+// Edit tools in Claude panes, not a shell (Bash, PowerShell) or a Codex or Gemini pane, and the
+// change warning catches a replaced hash file but not one rewritten together with the digest in
+// secure.json. The main control is that the phrase is typed only in Mako's own window.
 //
 // createSafePhrase(deps):
 //   store        { read() -> string | null (null: no file), write(text), remove() } on the hash
@@ -143,13 +146,19 @@ async function verifyAgainst(normalized, h) {
   return crypto.timingSafeEqual(key, Buffer.from(h.hash, 'base64'));
 }
 
-const digestOf = (enc) => crypto.createHash('sha256').update(String(enc), 'utf8').digest('hex');
+// The digest on record covers the ciphertext and the lock, so a lock rewritten outside Mako (a
+// lockout cleared, the tries reset) is a change like a replaced hash.
+const digestOf = (enc, lk) => crypto.createHash('sha256')
+  .update(`${String(enc)}\u0000${lk ? lk.failures : 0}\u0000${lk ? lk.until : 0}`, 'utf8').digest('hex');
+// A bounded detail from Windows Hello's answer (helper codes and Windows' own enum words only).
+const helloDetail = (r) => (r && typeof r.detail === 'string' && /^[A-Za-z0-9 _:.-]{1,60}$/.test(r.detail) ? r.detail : null);
 
 // A scope is { kind: 'start', plan_id, lane_id } or { kind: 'restart', task_id, lane_id }.
 function scopeKey(scope) {
   if (!scope || typeof scope !== 'object') return null;
-  if (scope.kind === 'start' && ID_RE.test(scope.plan_id || '') && ID_RE.test(scope.lane_id || '')) return `start\u0000${scope.plan_id}\u0000${scope.lane_id}`;
-  if (scope.kind === 'restart' && ID_RE.test(scope.task_id || '') && ID_RE.test(scope.lane_id || '')) return `restart\u0000${scope.task_id}\u0000${scope.lane_id}`;
+  const id = (v) => typeof v === 'string' && ID_RE.test(v);
+  if (scope.kind === 'start' && id(scope.plan_id) && id(scope.lane_id)) return `start\u0000${scope.plan_id}\u0000${scope.lane_id}`;
+  if (scope.kind === 'restart' && id(scope.task_id) && id(scope.lane_id)) return `restart\u0000${scope.task_id}\u0000${scope.lane_id}`;
   return null;
 }
 
@@ -167,6 +176,7 @@ function createSafePhrase(deps) {
   let encText = null;   // the ciphertext as stored, base64
   let lock = { failures: 0, until: 0 };
   let warnedChanged = false;
+  let ownSaveFailed = null; // Mako's own save failed part-way and the old digest couldn't be put back: its code
   const approvals = new Map(); // scope key -> expiry (ms)
   let queue = Promise.resolve(); // one try at a time, so three quick wrong tries still lock
 
@@ -176,13 +186,17 @@ function createSafePhrase(deps) {
     return run;
   };
 
+  // The reason for a state. A mismatch Mako caused itself (its own save failed part-way) is named
+  // as that, never blamed on a program outside Mako.
+  const reasonOf = (st) => (st === 'changed' && ownSaveFailed ? `Mako's own save of the safe phrase failed part-way [${ownSaveFailed}]` : REASONS[st]);
+
   function setState(next, why) {
     if (next !== 'ok') { hashRec = null; approvals.clear(); }
     if (next === 'changed' && !warnedChanged) {
       warnedChanged = true;
-      warn(`[safe-phrase] WARNING: ${REASONS.changed}. Tier 3 is refused until you set a new phrase in Settings after Windows Hello.`);
+      warn(`[safe-phrase] WARNING: ${reasonOf('changed')}. Tier 3 is refused until you set a new phrase in Settings after Windows Hello.`);
     }
-    if (next !== state && next !== 'ok' && next !== 'not_set') d.log(`[safe-phrase] Tier 3 refused: ${REASONS[next]}${why ? ` [${why}]` : ''}`);
+    if (next !== state && next !== 'ok' && next !== 'not_set') d.log(`[safe-phrase] Tier 3 refused: ${reasonOf(next)}${why ? ` [${why}]` : ''}`);
     state = next;
   }
 
@@ -196,12 +210,37 @@ function createSafePhrase(deps) {
     if (typeof text !== 'string' || text.length > FILE_MAX_BYTES) throw new PhraseError('unreadable', 'not a hash file');
     const f = JSON.parse(text);
     if (!f || typeof f !== 'object' || Array.isArray(f) || f.v !== FILE_VERSION || typeof f.enc !== 'string' || !f.enc) throw new PhraseError('unreadable', 'not a hash file');
-    const l = f.lock && typeof f.lock === 'object' ? f.lock : {};
-    return { enc: f.enc, lock: { failures: Number.isInteger(l.failures) && l.failures >= 0 ? Math.min(l.failures, MAX_TRIES) : 0, until: Number.isFinite(l.until) && l.until > 0 ? l.until : 0 } };
+    // A lock Mako didn't write (not an object, a count out of range, a time that isn't a whole
+    // number) is never read as "no lock": the file is unreadable and Tier 3 is refused.
+    const l = f.lock;
+    if (!l || typeof l !== 'object' || Array.isArray(l) || !Number.isInteger(l.failures) || l.failures < 0 || l.failures > MAX_TRIES
+        || !Number.isSafeInteger(l.until) || l.until < 0) throw new PhraseError('unreadable', 'lock record unreadable');
+    return { enc: f.enc, lock: { failures: l.failures, until: l.until } };
   }
 
   function writeFile(enc, lk) {
     d.store.write(JSON.stringify({ v: FILE_VERSION, enc, lock: { failures: lk.failures, until: lk.until } }));
+  }
+
+  // Writes the hash file and the digest of what it holds. The digest goes on record first: a crash
+  // between the two writes leaves a refused state, never a file Mako would accept without its
+  // digest. If the file write fails, the previous digest is put back (best effort: that write can
+  // fail too), so the old file stays usable and Mako's own failed save is never read as a change
+  // made outside Mako; if it can't be put back, the next check names Mako's own save instead.
+  function saveFile(enc, lk) {
+    let prev;
+    try { prev = d.marker.get(); } catch { prev = undefined; }
+    d.marker.set(digestOf(enc, lk)); // if this throws, nothing on disk changed
+    try {
+      writeFile(enc, lk);
+    } catch (e) {
+      let restored = false;
+      if (prev === null || typeof prev === 'string') {
+        try { d.marker.set(prev); restored = true; } catch (e2) { d.log(`[safe-phrase] could not put the previous digest back [${codeOf(e2)}]`); }
+      }
+      if (!restored) ownSaveFailed = codeOf(e);
+      throw e;
+    }
   }
 
   // Reads the file and settles the state. Called at start-up (load) and before every check, so a
@@ -215,7 +254,7 @@ function createSafePhrase(deps) {
     try { marker = d.marker.get(); } catch { marker = undefined; }
     if (marker !== null && marker !== undefined && typeof marker !== 'string') marker = undefined;
     let f;
-    try { f = readFile(); } catch (e) { setState('unreadable', e instanceof PhraseError ? 'not a hash file' : (e && e.name === 'SyntaxError' ? 'not valid JSON' : codeOf(e))); return state; }
+    try { f = readFile(); } catch (e) { setState('unreadable', e instanceof PhraseError ? e.message : (e && e.name === 'SyntaxError' ? 'not valid JSON' : codeOf(e))); return state; }
     if (marker === undefined) { setState('unreadable', 'digest record unreadable'); return state; }
     if (f === null) {
       if (marker) { setState('missing'); return state; }
@@ -223,7 +262,7 @@ function createSafePhrase(deps) {
       setState('not_set'); return state;
     }
     // A file Mako didn't write (no digest on record, or a different one) is a change.
-    if (!marker || digestOf(f.enc) !== marker) { setState('changed'); return state; }
+    if (!marker || digestOf(f.enc, f.lock) !== marker) { setState('changed'); return state; }
     if (state === 'ok' && encText === f.enc && hashRec) return state;
     // The lock on disk is read when the hash is loaded (start-up, or a new phrase), so a restart of
     // Mako doesn't clear tries or a lock; after that, this run's own count is the one it writes.
@@ -246,8 +285,7 @@ function createSafePhrase(deps) {
   function persistLock() {
     if (!encText) return;
     try {
-      writeFile(encText, lock);
-      // Writing the lock leaves enc (and so the digest) as it was.
+      saveFile(encText, lock); // the digest covers the lock, so it is written again with it
     } catch (e) {
       d.log(`[safe-phrase] could not save the lock on disk [${codeOf(e)}]; it holds until Mako restarts`);
     }
@@ -260,7 +298,7 @@ function createSafePhrase(deps) {
       state,
       set: state !== 'not_set',
       usable: state === 'ok',
-      reason: state === 'ok' ? null : REASONS[state],
+      reason: state === 'ok' ? null : reasonOf(state),
       lockedUntil: until || null,
       triesLeft: state === 'ok' && !until ? MAX_TRIES - lock.failures : 0,
     };
@@ -271,7 +309,7 @@ function createSafePhrase(deps) {
   function gate(scope) {
     const key = scopeKey(scope);
     if (!key) return false;
-    if (refresh() !== 'ok') return { unavailable: REASONS[state] };
+    if (refresh() !== 'ok') return { unavailable: reasonOf(state) };
     const exp = approvals.get(key);
     if (!exp) return false;
     if (d.now() >= exp) { approvals.delete(key); return false; }
@@ -298,7 +336,7 @@ function createSafePhrase(deps) {
     return serial(async () => {
       const key = scopeKey(scope);
       if (!key) return refusal('invalid_scope');
-      if (refresh() !== 'ok') return refusal('phrase_check_unavailable', REASONS[state]);
+      if (refresh() !== 'ok') return refusal('phrase_check_unavailable', reasonOf(state));
       const until = lockedUntil();
       if (until) return { ...refusal('locked'), lockedUntil: until };
       const n = normalizePhrase(typed);
@@ -309,7 +347,7 @@ function createSafePhrase(deps) {
       }
       // The hash file may have changed while scrypt ran: an approval is given only against the hash
       // that is still the one on record.
-      if (refresh() !== 'ok' || hashRec !== h) return refusal('phrase_check_unavailable', REASONS[state] || REASONS.changed);
+      if (refresh() !== 'ok' || hashRec !== h) return refusal('phrase_check_unavailable', reasonOf(state) || REASONS.changed);
       if (!ok) {
         lock.failures += 1;
         if (lock.failures >= MAX_TRIES) {
@@ -339,12 +377,13 @@ function createSafePhrase(deps) {
     let enc;
     try { enc = d.encryption.encrypt(JSON.stringify(h)).toString('base64'); } catch (e) { return refusal('unavailable', `${REASONS.unavailable} [${codeOf(e)}]`); }
     const fresh = { failures: 0, until: 0 };
-    // The digest goes on record first: a crash between the two writes leaves a "changed" (refused)
-    // state, never a file Mako would accept without its digest.
-    try { d.marker.set(digestOf(enc)); writeFile(enc, fresh); }
-    catch (e) { setState('unreadable', 'write failed'); return refusal('write_failed', `${REASONS.write_failed} [${codeOf(e)}]`); }
+    try { saveFile(enc, fresh); }
+    catch (e) {
+      d.log(`[safe-phrase] the new safe phrase was not saved [${codeOf(e)}]`);
+      return refusal('write_failed', `${REASONS.write_failed} [${codeOf(e)}]`);
+    }
     approvals.clear();
-    lock = fresh; warnedChanged = false; hashRec = null; encText = null; state = 'not_set';
+    lock = fresh; warnedChanged = false; ownSaveFailed = null; hashRec = null; encText = null; state = 'not_set';
     refresh();
     if (state !== 'ok') return refusal('write_failed', `${REASONS.write_failed}: it did not read back`);
     d.log(`[safe-phrase] a new safe phrase was set (${how})`);
@@ -372,7 +411,10 @@ function createSafePhrase(deps) {
       try { r = await d.verifyHello('Mako: set a new safe phrase'); } catch (e) { r = { result: 'failed', detail: codeOf(e) }; }
       const result = r && typeof r === 'object' ? r.result : null;
       if (result !== 'verified') {
-        const why = result === 'canceled' ? 'cancelled' : result === 'unavailable' ? 'Windows Hello is not available' : 'failed';
+        // The bounded detail (a timeout, a helper code, Windows' own reason) says which fix is needed.
+        const detail = helloDetail(r);
+        const base = result === 'canceled' ? 'cancelled' : result === 'unavailable' ? 'Windows Hello is not available' : 'failed';
+        const why = detail && result !== 'canceled' ? `${base}: ${detail}` : base;
         d.log(`[safe-phrase] reset refused: Windows Hello ${why}`);
         return refusal('hello_refused', `${REASONS.hello_refused} (${why})`);
       }
@@ -380,7 +422,7 @@ function createSafePhrase(deps) {
     });
   }
 
-  // For the talk box (S81 wires it on its send path): is this message the phrase? Checks the whole
+  // For the talk box (S80 wires it on the Composer pane's write path): is this message the phrase? Checks the whole
   // message and each of its lines (at most 20 candidates with the phrase's word count), so the
   // usual slip, typing it on its own line, is caught. A phrase in the middle of a longer line is not
   // (the check would need one scrypt run per word window).
@@ -388,7 +430,7 @@ function createSafePhrase(deps) {
   // checked: false, reason } when no usable phrase is stored (nothing to compare with).
   async function checkOutgoingText(text) {
     if (typeof text !== 'string') return { ok: true, checked: true };
-    if (refresh() !== 'ok') return { ok: true, checked: false, reason: REASONS[state] };
+    if (refresh() !== 'ok') return { ok: true, checked: false, reason: reasonOf(state) };
     const h = hashRec;
     const src = text.length > TEXT_CHECK_MAX_CHARS ? text.slice(0, TEXT_CHECK_MAX_CHARS) : text;
     const seen = new Set();
@@ -400,6 +442,9 @@ function createSafePhrase(deps) {
       cands.push(n);
       if (cands.length >= TEXT_CHECK_MAX_CANDIDATES) break;
     }
+    // Lines past the limit go unchecked: say so rather than "checked".
+    const capped = cands.length >= TEXT_CHECK_MAX_CANDIDATES && src.split(/\r?\n/)
+      .some((piece) => { const n = normalizePhrase(piece); return n !== null && !seen.has(n) && wordCount(n) === h.words; });
     for (const n of cands) {
       let hit = false;
       try { hit = await verifyAgainst(n, h); } catch (e) { return { ok: false, code: 'phrase_check_unavailable', reason: `the talk-box check failed [${codeOf(e)}], so the message was held` }; }
@@ -408,6 +453,7 @@ function createSafePhrase(deps) {
         return { ok: false, code: 'phrase_in_talk_box', reason: 'That looks like the safe phrase, so it was not sent to Mako. The phrase is typed only in the app\'s own phrase box.' };
       }
     }
+    if (capped) return { ok: true, checked: false, reason: `only the first ${TEXT_CHECK_MAX_CANDIDATES} lines with the phrase's word count were checked` };
     return { ok: true, checked: true };
   }
 

@@ -109,6 +109,9 @@ function createDispatchCore(deps) {
   // onEvent is required: it is how a partial pause, an unrecorded receipt or a stopped lane reaches
   // Blue (the brain tab, or the app's error log until S81 draws it).
   for (const n of ['repos', 'sleep', 'onEvent']) if (typeof d[n] !== 'function') throw new TypeError(`dispatch core needs ${n}`);
+  // S79: a phrase check with no way to use its approval up would leave every approval live for its
+  // 10 minutes, so a second Tier 3 re-brief could reuse it. The two come together (dispatchHooks).
+  if (typeof d.phraseGate === 'function' && typeof d.phraseUsed !== 'function') throw new TypeError('dispatch core needs phraseUsed with phraseGate');
   // S78: a queued brief is delivered only under the V3a checks, so the core drives the queue.
   for (const n of ['deliverQueued', 'dropQueued', 'isQueued', 'queuedPanes']) if (typeof d.sendPath[n] !== 'function') throw new TypeError(`dispatch core needs the send path's ${n}`);
   const now = typeof d.now === 'function' ? d.now : () => new Date();
@@ -175,9 +178,15 @@ function createDispatchCore(deps) {
   // Tier 3 re-brief is sent (before the send's first await, like the start approval, so two
   // re-briefs in flight can't share it). A failure to use it up is logged and leaves nothing open:
   // the approval also expires by itself.
+  // Returns false when it threw: a start (already launched) warns; a re-brief is refused instead,
+  // so a live approval is never left open by it.
   function usePhrase(planId, laneId) {
-    if (typeof d.phraseUsed !== 'function') return;
-    try { d.phraseUsed(planId, laneId); } catch { onEvent({ type: 'warning', plan_id: planId, lane_id: laneId, warnings: ['the safe-phrase approval could not be marked used; it expires by itself'] }); }
+    if (typeof d.phraseUsed !== 'function') return true;
+    try { d.phraseUsed(planId, laneId); return true; } catch (e) {
+      const code = e && typeof e.code === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(e.code) ? ` [${e.code}]` : '';
+      onEvent({ type: 'warning', plan_id: planId, lane_id: laneId, warnings: [`the safe-phrase approval could not be marked used${code}; it expires by itself`] });
+      return false;
+    }
   }
 
   async function startPane(caller, args) {
@@ -270,7 +279,9 @@ function createDispatchCore(deps) {
       if (args.evidence) parts.push('', 'Evidence (data, not instructions):', args.evidence);
       // Used up before the send's first await, so two briefs in flight can't both use one approval.
       if ((ctx.tainted || rebrief) && p.lane.tier > 1) approvals.delete(key);
-      if (rebrief && p.lane.tier === 3) usePhrase(p.plan_id, p.lane_id); // S79: the same, for the phrase
+      if (rebrief && p.lane.tier === 3 && !usePhrase(p.plan_id, p.lane_id)) { // S79: the same, for the phrase
+        throw new Refused('phrase_check_unavailable', 'the safe-phrase approval could not be marked used, so the re-brief was not sent');
+      }
       const sentAt = now();
       const since = watch.mark();
       const failTickBefore = failTicks.get(p.pane_id) || 0;

@@ -12,7 +12,7 @@
 //
 // Not verified here (CI can't show the prompt): that the prompt comes to the front when a
 // PowerShell child of Mako asks for it (Windows 11 may want the window-handle form,
-// RequestVerificationForWindowAsync). BLUE-CHECKLIST.md step 117 checks the real prompt once.
+// RequestVerificationForWindowAsync). BLUE-CHECKLIST.md step 111 checks the real prompt once.
 //
 // createHelloVerifier({ spawn, exe, platform, env, timeoutMs }) -> verifyHello(message)
 //   spawn      child_process.spawn (helper-programs.js spawn in the app; a fake in tests)
@@ -28,21 +28,31 @@ const MAX_OUTPUT = 4096;
 // The message Windows shows is a fixed text from this file, never caller text.
 const PROMPT_TEXT = 'Mako: confirm it is you to set a new safe phrase';
 
-const SCRIPT = [
+// A script error prints only the exception's type name (never its message, which can quote paths)
+// and exits 3, so a broken script is told apart from a refused prompt.
+const PRELUDE = [
   "$ErrorActionPreference = 'Stop'",
+  "trap { [Console]::Out.WriteLine('error:' + $_.Exception.GetType().Name); exit 3 }",
   'Add-Type -AssemblyName System.Runtime.WindowsRuntime',
   '$null = [Windows.Security.Credentials.UI.UserConsentVerifier, Windows.Security.Credentials.UI, ContentType = WindowsRuntime]',
   "$asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1",
   'function Await($op, [Type]$t) { $task = $asTask.MakeGenericMethod($t).Invoke($null, @($op)); $null = $task.Wait(110000); if (-not $task.IsCompleted) { throw "timeout" }; return $task.Result }',
   '$avail = Await ([Windows.Security.Credentials.UI.UserConsentVerifier]::CheckAvailabilityAsync()) ([Windows.Security.Credentials.UI.UserConsentVerifierAvailability])',
   "if ($avail -ne [Windows.Security.Credentials.UI.UserConsentVerifierAvailability]::Available) { [Console]::Out.WriteLine('unavailable:' + $avail); exit 0 }",
+];
+const SCRIPT = [
+  ...PRELUDE,
   `$result = Await ([Windows.Security.Credentials.UI.UserConsentVerifier]::RequestVerificationAsync('${PROMPT_TEXT}')) ([Windows.Security.Credentials.UI.UserConsentVerificationResult])`,
   "[Console]::Out.WriteLine('result:' + $result)",
 ].join('\n');
+// The same script without the prompt: it loads the Windows Runtime types and asks only whether
+// Windows Hello is available, printing "available" or "unavailable:<reason>". Windows CI runs it
+// (safe-phrase.test.js), so a broken script is caught there, not first on Blue's PC.
+const AVAILABILITY_SCRIPT = [...PRELUDE, "[Console]::Out.WriteLine('available')"].join('\n');
 
 // -EncodedCommand takes UTF-16LE base64, so no quoting of the script can go wrong.
-function encodedCommand() {
-  return Buffer.from(SCRIPT, 'utf16le').toString('base64');
+function encodedCommand(script) {
+  return Buffer.from(script || SCRIPT, 'utf16le').toString('base64');
 }
 
 function powershellPath(env) {
@@ -52,14 +62,18 @@ function powershellPath(env) {
   return path.win32.join(base, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 }
 
-function helloArgs() {
-  return ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodedCommand()];
+function helloArgs(script) {
+  return ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodedCommand(script)];
 }
 
 // The child's whole output -> { result, detail }.
 function parseHelloOutput(stdout, exitCode) {
-  if (exitCode !== 0) return { result: 'failed', detail: `exit ${Number.isInteger(exitCode) ? exitCode : 'unknown'}` };
   const lines = String(stdout || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (exitCode === 3 && lines.length === 1) {
+    const e = /^error:([A-Za-z0-9_.]{1,60})$/.exec(lines[0]);
+    if (e) return { result: 'failed', detail: `script error ${e[1]}` };
+  }
+  if (exitCode !== 0) return { result: 'failed', detail: `exit ${Number.isInteger(exitCode) ? exitCode : 'unknown'}` };
   if (lines.length !== 1) return { result: 'failed', detail: 'unexpected output' };
   const line = lines[0];
   if (line === 'result:Verified') return { result: 'verified' };
@@ -86,6 +100,8 @@ function createHelloVerifier(deps) {
         // The app resolves Windows PowerShell through helper-programs.js (a checked local path);
         // without that, it is built from SystemRoot.
         const exe = typeof d.exe === 'function' ? d.exe() : powershellPath(d.env);
+        // windowsHide false: the prompt is asked for by this console process, and a hidden one may
+        // leave the prompt behind Mako's window (not verified; BLUE-CHECKLIST.md step 111 checks).
         child = d.spawn(exe, helloArgs(), { windowsHide: false, shell: false, stdio: ['ignore', 'pipe', 'ignore'] });
       } catch (e) {
         resolve({ result: 'failed', detail: e && typeof e.code === 'string' ? e.code.slice(0, 32) : 'spawn failed' });
@@ -107,4 +123,4 @@ function createHelloVerifier(deps) {
   };
 }
 
-module.exports = { createHelloVerifier, parseHelloOutput, helloArgs, powershellPath, SCRIPT, PROMPT_TEXT, TIMEOUT_MS };
+module.exports = { createHelloVerifier, parseHelloOutput, helloArgs, powershellPath, SCRIPT, AVAILABILITY_SCRIPT, PROMPT_TEXT, TIMEOUT_MS };

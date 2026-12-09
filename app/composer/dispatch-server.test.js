@@ -73,8 +73,8 @@ function rig(opts) {
     randomId: () => `id${++ids}`,
     onEvent: (e) => events.push(e),
     worktreeOf: () => (o.worktree || '/w/AgentCommandCenter'),
-    ...(o.phraseGate ? { phraseGate: o.phraseGate } : {}),
-    ...(o.phraseUsed ? { phraseUsed: o.phraseUsed } : {}),
+    ...(o.phraseGate ? { phraseGate: o.phraseGate, phraseUsed: o.phraseUsed || (() => {}) } : {}),
+    ...(o.phraseUsed && !o.phraseGate ? { phraseUsed: o.phraseUsed } : {}),
     ...(o.codex ? { adapters: { claude: adapter, codex: o.codex } } : {}),
   });
   const records = () => createEventLog({ dir }).readBack().records;

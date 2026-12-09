@@ -291,6 +291,18 @@ async function main() {
     const ok3 = await a2p.resume({ task_id: 'task-a', lane_id: 'lane-3' }, { approval: 'phrase' });
     assert(ok3.session_id === SID(3), 'and resumes after the phrase');
     assert(!restartApprovals.has('task-a/lane-3'), 'S79: the restart used its approval up');
+    restartApprovals.add('task-a/lane-3');
+    await rejects(a2p.resume({ task_id: 'task-a', lane_id: 'lane-3' }, { approval: 'phrase' }), /still running/, 'S79: a Tier 3 restart refused because its pane still runs...');
+    assert(restartApprovals.has('task-a/lane-3'), '...leaves Blue\'s typed approval unused');
+    for (const [label, hook, want] of [
+      ['throws', () => { throw Object.assign(new Error('x'), { code: 'EBUSY' }); }, /phrase_check_unavailable.*\[EBUSY\]/],
+      ['answers {} (truthy, not true)', () => ({}), /tier_needs_phrase/],
+      ['answers "yes"', () => 'yes', /tier_needs_phrase/],
+    ]) {
+      const rx = rig({ log: log2, records, phrase: () => true, usePhrase: hook });
+      await rejects(createClaudeAdapter(rx.deps).resume({ task_id: 'task-a', lane_id: 'lane-3' }, { approval: 'phrase' }), want, `S79: a restart whose phrase hook ${label} is refused by name`);
+      assert(!rx.calls.some((c) => c[0] === 'launch'), `and nothing is launched (${label})`);
+    }
     await rejects(a2p.resume({ task_id: 'task-a', lane_id: 'lane-4' }, { approval: 'phrase' }), /launcher_guard_denied.*fenced/, 'a fenced role is never resumed, whatever the approval');
     await rejects(a2.resume({ task_id: 'task-a', lane_id: 'lane-1' }), /still running/, 'a task whose pane runs is not resumed twice');
     await rejects(a2.resume({ task_id: 'task-zzz', lane_id: 'lane-1' }), /unknown_plan/, 'an unknown task is refused');

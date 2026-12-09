@@ -88,6 +88,11 @@ async function main() {
     assert(!JSON.stringify(all).includes('harbour') && !b.refusals.join('\n').includes('harbour'), 'and its error message (which could quote the phrase) reaches no answer and no log');
     const throwsGet = rig({ getSafePhrase: () => { throw new Error('boom'); } });
     assert(throwsGet.ipc.handleStatus(OK).ok === false, 'a safe phrase that can\'t be opened is a refusal');
+    const notOpened = rig({ getSafePhrase: () => { throw Object.assign(new Error('x'), { code: 'SAFE_PHRASE_NOT_OPENED', reason: 'EACCES' }); } });
+    const no = notOpened.ipc.handleStatus(OK);
+    assert(no.ok === false && /could not be opened at start-up \(EACCES\)/.test(no.reason) && !/still starting/.test(no.reason), 'a safe phrase that failed to open at start-up says so, with its code, never "still starting"');
+    const oddReason = rig({ getSafePhrase: () => { throw Object.assign(new Error('x'), { reason: 'D:\\odd\\place <b>' }); } });
+    assert(!/odd|place|<b>/.test(oddReason.ipc.handleStatus(OK).reason), 'a reason that isn\'t a plain code is left out');
   }
 
   process.stdout.write('\nthe app wiring\n');
@@ -100,6 +105,11 @@ async function main() {
     assert(main.indexOf('safePhrase = createAppSafePhrase()') > main.indexOf('loadStoredCredentials(); // decrypt stored credentials before any PTY can launch'), 'the safe phrase opens at start-up, after the credential store');
     assert(/decrypt: \(buf\) => safeStorage\.decryptString\(buf\)/.test(main) && /encrypt: \(text\) => safeStorage\.encryptString\(text\)/.test(main), 'the hash is encrypted with safeStorage');
     assert(/s\.safePhraseDigest = digest; saveSecure\(s\)/.test(main), 'the digest on record lives in secure.json');
+    // Start-up runs before the window exists: the safe phrase's lines go through noteCredential then
+    // (queued for main-error), so a hash changed while Mako was closed still reaches Logs.
+    assert(/function safePhraseLine\(line\) \{\s*if \(win && !win\.isDestroyed\(\)\) tlog\(line, 'error'\);\s*else noteCredential\(line\);\s*\}/.test(main), 'before the window exists, a safe-phrase line is queued through noteCredential');
+    assert(/log: safePhraseLine,\s*warn: safePhraseLine,/.test(main), 'both the log and the change warning use it');
+    assert(/catch \(err\) \{\s*safePhraseOpenError = secureStoreReason\(err\);/.test(main) && /if \(!safePhrase && safePhraseOpenError\)/.test(main), 'a failed open keeps its reason, and the channels report it');
     const preload = fs.readFileSync(path.join(__dirname, 'preload.js'), 'utf8');
     for (const ch of ['safe-phrase-status', 'safe-phrase-set', 'safe-phrase-reset', 'safe-phrase-approve']) {
       assert(preload.includes(`ipcRenderer.invoke('${ch}'`), `preload exposes ${ch}`);

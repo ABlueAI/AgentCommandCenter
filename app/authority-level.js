@@ -114,6 +114,10 @@ function psList(tools) {
 // S79: `extraDeny` (main-owned constants, the safe-phrase file's rules) joins the level's one
 // `--disallowedTools` list, so a launch never carries two.
 function authorityArgs(launch, extraDeny) {
+  // They go inside a single-quoted PowerShell literal: only plain constant rules, never a quote.
+  if (extraDeny !== undefined && (!Array.isArray(extraDeny) || !extraDeny.every((r) => typeof r === 'string' && /^[A-Za-z]+\([A-Za-z0-9/*._-]+\)$/.test(r)))) {
+    throw new Error('authorityArgs: an extra deny rule must be a plain constant');
+  }
   const modeArg = permissionModeArg(launch);
   if (!modeArg) return '';
   const level = MODE_LEVEL[launch.permissionMode];

@@ -33,8 +33,10 @@ function createSafePhraseIpc(deps) {
       const s = d.getSafePhrase();
       if (!s) return { refusal: refuse(what, 'the safe phrase is not ready yet (Mako is still starting)') };
       return { s };
-    } catch {
-      return { refusal: refuse(what, 'the safe phrase could not be opened') };
+    } catch (e) {
+      // A bounded reason only (an error code or a fixed phrase from main.js), never an error message.
+      const why = e && typeof e.reason === 'string' && /^[A-Za-z0-9 _-]{1,40}$/.test(e.reason) ? ` (${e.reason})` : '';
+      return { refusal: refuse(what, `the safe phrase could not be opened at start-up${why}; restart Mako, and see Logs`) };
     }
   }
 
