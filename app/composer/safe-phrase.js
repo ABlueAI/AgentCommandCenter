@@ -426,8 +426,10 @@ function createSafePhrase(deps) {
   // message and each of its lines (at most 20 candidates with the phrase's word count), so the
   // usual slip, typing it on its own line, is caught. A phrase in the middle of a longer line is not
   // (the check would need one scrypt run per word window).
-  // { ok: true } to send; { ok: false, code: 'phrase_in_talk_box' } to refuse; { ok: true,
-  // checked: false, reason } when no usable phrase is stored (nothing to compare with).
+  // { ok: true, checked: true } to send; { ok: false, code: 'phrase_in_talk_box' } to refuse.
+  // { ok: true, checked: false } has two meanings: no usable phrase is stored (nothing to compare
+  // with; the message may go), or, with capped: true, more lines had the phrase's word count than
+  // the limit, so some lines were never checked (S80 holds the message and says so).
   async function checkOutgoingText(text) {
     if (typeof text !== 'string') return { ok: true, checked: true };
     if (refresh() !== 'ok') return { ok: true, checked: false, reason: reasonOf(state) };
@@ -453,7 +455,7 @@ function createSafePhrase(deps) {
         return { ok: false, code: 'phrase_in_talk_box', reason: 'That looks like the safe phrase, so it was not sent to Mako. The phrase is typed only in the app\'s own phrase box.' };
       }
     }
-    if (capped) return { ok: true, checked: false, reason: `only the first ${TEXT_CHECK_MAX_CANDIDATES} lines with the phrase's word count were checked` };
+    if (capped) return { ok: true, checked: false, capped: true, reason: `only the first ${TEXT_CHECK_MAX_CANDIDATES} lines with the phrase's word count were checked` };
     return { ok: true, checked: true };
   }
 

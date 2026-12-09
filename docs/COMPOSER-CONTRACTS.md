@@ -362,7 +362,10 @@ Tier 3's approval (docs/COMPOSER-V1.md "The safe phrase"). Four files:
   - `checkOutgoingText(text)`: the talk-box check. A message that is the phrase, or has it on a line
     of its own, is refused with `phrase_in_talk_box` and never echoed. A phrase inside a longer line
     is not caught (one scrypt run per word window would be too slow). S80's write path to the
-    Composer pane calls it on every talk-box message.
+    Composer pane calls it on every talk-box message. `{ ok: true, checked: false }` means one of
+    two things: no usable phrase is stored (nothing to compare with, so the message may go), or,
+    with `capped: true`, more than 20 lines had the phrase's word count and the rest went
+    unchecked, so S80 holds the message and tells Blue why.
   - `PHRASE_DENY_RULES`: `Read(//**/mako-safe-phrase.json)` and `Edit(//**/mako-safe-phrase.json)`.
     Every Claude pane the launcher starts carries them in its one `--disallowedTools` list (joined to
     a fenced role's list or the authority level's, or before `--agent` when neither applies), and

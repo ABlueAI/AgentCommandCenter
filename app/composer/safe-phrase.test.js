@@ -327,7 +327,7 @@ async function main() {
     const r = rig();
     const s = r.make();
     let c = await s.checkOutgoingText(PHRASE);
-    assert(c.ok === true && c.checked === false && /no safe phrase is set/.test(c.reason), 'no phrase set: nothing to compare with, and it says so');
+    assert(c.ok === true && c.checked === false && c.capped === undefined && /no safe phrase is set/.test(c.reason), 'no phrase set: nothing to compare with, and it says so (not marked capped)');
     await s.setPhrase(PHRASE, PHRASE);
     c = await s.checkOutgoingText(PHRASE);
     assert(c.ok === false && c.code === 'phrase_in_talk_box' && !c.reason.includes(PHRASE), 'a phrase typed into the talk box is refused, without echoing it');
@@ -557,7 +557,7 @@ async function main() {
     await s.setPhrase(PHRASE, PHRASE);
     const filler = Array.from({ length: 21 }, (_, i) => `line ${i} has five words`).join('\n');
     const c = await s.checkOutgoingText(`${filler}\n${PHRASE}`);
-    assert(c.ok === true && c.checked === false && /first 20 lines/.test(c.reason), 'past 20 candidate lines, the talk-box check says it didn\'t check everything');
+    assert(c.ok === true && c.checked === false && c.capped === true && /first 20 lines/.test(c.reason), 'past 20 candidate lines, the talk-box check says it didn\'t check everything, marked capped');
     assert(s.gate({ kind: 'start', plan_id: ['p'], lane_id: 'l' }) === false && (await s.approve({ kind: 'start', plan_id: ['p'], lane_id: 'l' }, PHRASE)).code === 'invalid_scope', 'a scope whose ids aren\'t text is refused');
   }
   if (process.platform === 'win32') {
