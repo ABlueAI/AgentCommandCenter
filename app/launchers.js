@@ -31,11 +31,6 @@ const TERMINAL_FORBIDDEN_DIR_CHARS = [
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const MAX_DIR_LEN = 4096; // generous absolute ceiling; a real Windows path is far shorter
 
-// Pure pre-filter for a renderer-supplied launcher directory string. Returns { ok:true, dir } with the
-// string UNCHANGED (canonicalization + set-membership is launcher-authz.js's job, against real fs), or
-// { ok:false, reason } — a bounded reason CONSTANT, never the offending value, so a refusal log line
-// can never become an injection/spoofing sink. Order: type/empty -> blank -> length -> control chars
-// -> forbidden metacharacters -> absolute -> not a network or device path -> no `..` traversal segment.
 // Issue #394: true for a path that names another machine or a device rather than a local folder: two
 // leading separators (a network share "\\host\share" or "//host/share", a device path "\\?\..." or
 // "\\.\...") or, on Windows, an NT path "\??\...". Mako's repositories, worktrees and sandboxes are
@@ -46,6 +41,12 @@ function isNetworkOrDevicePath(p, isWin = IS_WIN) {
   return isWin && /^[\\/]\?\?[\\/]/.test(p);
 }
 
+// Pure pre-filter for a renderer-supplied launcher directory string. Returns { ok:true, dir } with the
+// string UNCHANGED (canonicalization + set-membership is launcher-authz.js's job, against real fs), or
+// { ok:false, reason } — a bounded reason CONSTANT, never the offending value, so a refusal log line
+// can never become an injection/spoofing sink. Order: type/empty -> blank -> length -> control chars
+// -> forbidden metacharacters -> absolute -> not a network or device path -> (Windows only) a
+// drive-letter path -> no `..` traversal segment.
 function normalizeLauncherDir(raw) {
   if (typeof raw !== 'string' || raw.length === 0) return { ok: false, reason: 'not-a-string' };
   if (raw.trim().length === 0) return { ok: false, reason: 'blank' };

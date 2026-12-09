@@ -218,10 +218,12 @@ starts the same application with `--classic-layout`.
 - The **Logs** tab is where failures surface. Startup, refusals, and launch
   decisions are written there instead of crashing the app.
 - The repo dropdown lists immediate sub-folders of the configured **projects
-  root** that contain a `.git` entry. If the root does not exist, the list is
-  simply **empty** — `list-repos` swallows the error and returns no repos
-  (`app/main.js`, `list-repos`). An empty dropdown on a new machine almost always means
-  the projects root is wrong, not that the app is broken.
+  root** that contain a `.git` entry. If the root does not exist or can't be read,
+  the dropdown shows "(projects folder not found …)" or "(projects folder can't be
+  read — see Logs)" and `list-repos` writes the reason to **Logs** ("the projects
+  folder does not exist", or "could not be read" with the error code, or the error's
+  own words when it has no code) (`app/main.js`, `list-repos`). An empty dropdown on a
+  new machine almost always means the projects root is wrong, not that the app is broken.
 - The **Quick Links** group renders its seeded destinations, exactly
   **Starboard Platform** and **Outlook Web** (`app/quick-links-policy.js`, `DEFAULT_LABELS`).
 - If `GEMINI_API_KEY` has never been stored, the key banner is available for
@@ -293,11 +295,13 @@ than falling back to plaintext.
   variable — for a provider credential. A value persisted that way is present in
   the **application's own ambient environment**, outside `safeStorage`, and
   `buildPtyEnv` (`app/pty-env.js`) passes that ambient environment on to **every
-  unfenced pane**: plain shells, Plain-CLI panes (Claude, Codex, Gemini) and the
-  unfenced agent roles. Only the fenced roles (which start from a short Windows
-  allowlist) don't inherit it; Video Scout's own `GEMINI_API_KEY` always comes
-  from `safeStorage`, never from the environment. In a plain shell, or a Codex or Gemini pane,
-  anything that runs there can read it. Mako sets
+  unfenced pane**: plain shells, Plain-CLI panes (Claude, Codex, Gemini), Video
+  Scout panes and the unfenced agent roles. Only the fenced roles (which start
+  from a short Windows allowlist) don't inherit it. A Video Scout pane's own
+  `GEMINI_API_KEY` always comes from `safeStorage` (Mako drops any ambient
+  `GEMINI_API_KEY` there), but every other persisted key still reaches it. In a
+  plain shell, or a Codex, Gemini or Video Scout pane, anything that runs there
+  can read it. Mako sets
   `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` on every PTY to limit what Claude Code
   forwards into the commands, hooks and MCP servers it starts itself
   (`app/pty-env.js`, `buildMainIssuedEnv`; `AGENTS.md` § Security rules), but
@@ -603,7 +607,7 @@ The full record is
 ## 11. Related documents
 
 - [SETUP-WINDOWS.md](SETUP-WINDOWS.md) — the six-phase parallel-agent workflow
-  setup (worktrees, Vibe Kanban, model routing). Complementary to this guide.
+  setup (worktrees, agents in Mako, model routing). Complementary to this guide.
 - [SMOKE-TEST.md](SMOKE-TEST.md) — the full manual hard-test checklist.
 - [SMART-APP-CONTROL-AND-DISTRIBUTION.md](SMART-APP-CONTROL-AND-DISTRIBUTION.md)
   — the signing/distribution investigation record.

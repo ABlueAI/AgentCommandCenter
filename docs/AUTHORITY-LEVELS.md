@@ -37,7 +37,10 @@ reported it on Blue's PC (checklist step 40), and issue #503 checked it again on
 
 So the levels hold through these lists, not through the mode. A High pane starts like Medium, and
 Mako then switches it to auto mode itself, with the scrub still on (issue #510; next section).
-Turning the scrub off for High panes would start them in auto, but would break the AGENTS.md
+Reviewer and Codebase Scout are not switched and get no Logs-tab line: they have only Read, Grep and
+Glob (main checks their deployed role files at each launch, `app/read-only-roles.js`), so they have
+no edits or commands for auto mode to let through (a read outside their folder may still ask)
+(#517). Turning the scrub off for High panes would start them in auto, but would break the AGENTS.md
 security rule, so Mako doesn't (issue #503's PR). Mako passes
 the rules below through
 `--allowedTools` and `--disallowedTools`. Claude Code applies both lists under the scrub
@@ -117,8 +120,9 @@ Since the scrub stays on, a High pane starts in default mode, and Mako moves it 
 is up, as Blue did by hand:
 
 - Main decides, from its own table: `pty-start` returns `switchMode: 'auto'` only for an unfenced
-  Claude pane (a bare `claude` pane or an unfenced role) at High, never for a fenced role, Video
-  Scout, a shell or another CLI (`modeToSwitchTo` in `app/authority-level.js`). Minimum and Medium
+  Claude pane (a bare `claude` pane or an unfenced role) at High, never for a fenced role, the
+  read-only Reviewer and Codebase Scout (#517: auto mode gains them nothing), Video Scout, a shell
+  or another CLI (`modeToSwitchTo` in `app/authority-level.js`). Minimum and Medium
   aren't switched: their tool lists already hold them, and plan mode would change how a Minimum pane
   works. Every pane launch path on `main` (New agent, the Agents list, Resume and Start fresh, the
   Reviewer, the role launchers) starts panes through the same `openInAppTerminal`, so they all get
@@ -136,8 +140,7 @@ is up, as Blue did by hand:
   Dictation isn't counted as input yet (a follow-up); it can only add to what the pane receives.
 - Every outcome is one Logs-tab line. A failure (no prompt, no answer to a press within 5 s, auto
   never came round, the screen couldn't be read, Blue's input first, the pane closed or exited) also
-  turns the pane's High tag to "High ⚠" (a read-only role's tag to "read-only ⚠") with the reason in
-  its tooltip.
+  turns the pane's High tag to "High ⚠" with the reason in its tooltip.
 - What 2.1.339 shows (**verified** 2026-12-08, Claude Code 2.1.339 on Blue's laptop, started with
   `--permission-mode auto` and the scrub on in node-pty, its output replayed into xterm.js): each
   Shift+Tab steps default, "accept edits on", "plan mode on", "auto mode on", then "manual mode on"

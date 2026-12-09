@@ -47,6 +47,39 @@ assert(mainFenced.length === 4, `main names four fenced roles (got ${mainFenced.
 assert(JSON.stringify(rendererFenced) === JSON.stringify(mainFenced), `the renderer's fenced roles are main's (got ${rendererFenced.join(', ')})`);
 assert(/fenced: role \? ROLES\[role\]\.fenced === true : false/.test(app), 'the header options carry the fenced flag');
 
+process.stdout.write('\nrenderer: read-only roles get no notice because they cannot edit or run commands (#517)\n');
+// launchNotice skips a read-only role: with only Read, Grep and Glob it has no edits or commands for
+// auto mode to let through. If a read-only role's agent file ever gains a tool that edits or runs
+// commands, the skip is wrong. This pins the repo copies in agent-roles/, not the deployed copies in
+// ~/.claude/agents/ that a pane loads (scripts/sync-roles.ps1 copies them there).
+const rendererReadOnly = rolesBlock.split(/\r?\n/).filter((l) => /\breadOnly: true\b/.test(l))
+  .map((l) => (l.match(/^\s*'?([\w-]+)'?:/) || [, ''])[1]).filter(Boolean).sort();
+assert(JSON.stringify(rendererReadOnly) === JSON.stringify(['codebase-scout', 'reviewer']), `the read-only roles are Codebase Scout and Reviewer (got ${rendererReadOnly.join(', ')})`);
+for (const role of rendererReadOnly) {
+  const file = fs.readFileSync(path.join(__dirname, '..', '..', 'agent-roles', role + '.md'), 'utf8');
+  const tools = ((file.match(/^tools:\s*(.*)$/m) || [, ''])[1]).split(',').map((s) => s.trim()).filter(Boolean).sort();
+  assert(JSON.stringify(tools) === JSON.stringify(['Glob', 'Grep', 'Read']), `${role}'s agent file grants only Read, Grep and Glob (got ${tools.join(', ')})`);
+}
+assert(/readOnly: role \? ROLES\[role\]\.readOnly === true : false/.test(app), 'the header options carry the readOnly flag the notice reads');
+
+process.stdout.write('\nrenderer: every role without a worktree is read-only, fenced or Video Scout (#558 follow-up)\n');
+// The comment over ROLES says where a role without a worktree runs: a target checkout (read-only),
+// a fenced output sandbox (fenced) or Video Scout's own launch (video). A new role outside all three
+// would run somewhere that comment, and the launch code in createAgent, don't describe. createAgent
+// makes a worktree only when needsWorktree is true, so a role that leaves the key out counts as one
+// without a worktree here too.
+const roleLines = rolesBlock.split(/\r?\n/).filter((l) => /^\s*'?[\w-]+'?:\s*\{/.test(l));
+const noWorktree = roleLines.filter((l) => !/\bneedsWorktree: true\b/.test(l));
+assert(roleLines.length >= 8 && noWorktree.length >= 7, `fixture: the ROLES table lists its roles (${roleLines.length}, ${noWorktree.length} without a worktree)`);
+const multiLine = roleLines.filter((l) => !/\}\s*,?\s*$/.test(l));
+assert(multiLine.length === 0, `each role is written on one line, so these checks see all its flags (not: ${multiLine.map((l) => l.trim().split(':')[0]).join(', ')})`);
+for (const l of noWorktree) {
+  const name = (l.match(/^\s*'?([\w-]+)'?:/) || [, '?'])[1];
+  assert(/\breadOnly: true\b|\bfenced: true\b|\bvideo: true\b/.test(l), `${name} runs in a checkout, a sandbox or Video Scout's own launch`);
+}
+assert(/needsWorktree=false roles make no worktree: the read-only roles run against a\r?\n\/\/ target checkout, the fenced roles in a fenced output sandbox, and Video Scout through its own\r?\n\/\/ launch \(launchVideoScout; main writes its output under VIDEO_SCOUT_RUN_ROOT\)\./.test(app),
+  'the comment over ROLES says where those roles run');
+
 process.stdout.write('\nrenderer: the toolbar selector tooltip (#503)\n');
 const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
 const selectTitle = (html.match(/<select id="authoritySelect" title="([^"]*)"/) || [, ''])[1];

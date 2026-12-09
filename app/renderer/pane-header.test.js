@@ -63,8 +63,9 @@ assert(/edit tools are denied/.test(titleOf('minimum')), 'the Minimum tooltip na
 eq(H.launchNotice({ cli: 'claude', authority: 'high' }), H.HIGH_LAUNCH_NOTICE, 'a Claude pane at High gets the notice');
 assert(/^\[authority\] High: [^\n]*default mode[^\n]*Mako presses Shift\+Tab[^\n]*auto mode[^\n]*says here whether that worked \(issues #503, #510\)\.\n$/.test(H.HIGH_LAUNCH_NOTICE), 'the notice is one Logs line naming default mode, the keystrokes Mako sends, that it reports the outcome, and the issues');
 assert(!/three times/.test(H.HIGH_LAUNCH_NOTICE) && !/three times/.test(titleOf('high')), 'neither tells Blue to press the keys himself any more (#510)');
-eq(H.launchNotice({ cli: 'claude', authority: 'high', readOnly: true }), H.HIGH_LAUNCH_NOTICE,
-  'a read-only, unfenced role at High (reviewer, codebase-scout) gets it too: main sends it auto as well');
+eq(H.launchNotice({ cli: 'claude', authority: 'high', readOnly: true }), null,
+  'a read-only role at High (reviewer, codebase-scout) gets none: with only Read, Grep and Glob, auto mode changes nothing for it (#517), and main does not switch it (#510)');
+eq(H.launchNotice({ cli: 'claude', authority: 'high', readOnly: false }), H.HIGH_LAUNCH_NOTICE, 'an explicit readOnly: false (Builder) still gets it');
 eq(H.launchNotice({ cli: 'claude', authority: 'high', fenced: true }), null, 'a fenced role at High gets none: main sends it no mode');
 eq(texts(H.describeTags({ cli: 'claude', authority: 'high', fenced: true, branch: 'b' })), ['b', 'fenced'], 'a fenced role shows "fenced", not a level');
 assert(/no permission mode at any level/.test(H.describeTags({ cli: 'claude', authority: 'high', fenced: true })[0].title), 'its tooltip says why');
@@ -86,7 +87,7 @@ function stubHead(tagClasses) {
   return {
     tag,
     querySelector(sel) {
-      const want = { '.auth-tag.auth-high': 'auth-high', '.auth-tag.auth-readonly': 'auth-readonly' }[sel];
+      const want = { '.auth-tag.auth-high': 'auth-high' }[sel];
       if (!want) throw new Error(`unexpected selector ${sel}`);
       return tag.classes.has('auth-tag') && tag.classes.has(want) ? tag : null;
     },
@@ -125,12 +126,8 @@ function stubHead(tagClasses) {
 {
   const head = stubHead(['pane-tag', 'auth-tag', 'auth-readonly']);
   head.tag.textContent = 'read-only';
-  head.tag.attrs.title = 'A read-only role: its fence holds at any authority';
-  eq(H.markModeSwitch(head, { ok: true, presses: 3 }), true, 'a read-only role at High (main switches it too): its tag is found');
-  eq([head.tag.textContent, head.tag.attrs.title], ['read-only', 'A read-only role: its fence holds at any authority'], 'a success leaves the read-only tag as it is');
-  eq(H.markModeSwitch(head, { ok: false, reason: 'the pane closed' }), true, 'a failed switch on a read-only role marks its tag too');
-  eq(head.tag.textContent, 'read-only ⚠', 'it shows the warning on the pane');
-  assert(head.tag.classes.has('auth-unconfirmed') && head.tag.attrs.title.startsWith(H.NOT_SWITCHED_PREFIX), 'with the unconfirmed style and the reason in its tooltip');
+  eq(H.markModeSwitch(head, { ok: false, reason: 'the pane closed' }), false, 'a read-only tag is never looked for: main never switches a read-only role (#517)');
+  eq(head.tag.textContent, 'read-only', 'its tag is left as it is');
 }
 eq(H.markModeSwitch(null, { ok: true }), false, 'no header: nothing to mark');
 eq(H.markModeSwitch({}, { ok: true }), false, 'a header without querySelector: nothing to mark');

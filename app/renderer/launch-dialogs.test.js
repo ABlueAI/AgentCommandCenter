@@ -124,6 +124,7 @@ function renderer(ipc = {}) {
     },
     cc: { tlogReset: async () => {}, ...ipc },
     agentDom: { buildTermPane: terminalPane },
+    branchStatusView: require('./branch-status-view'),
     analysisFocus: require('./analysis-focus'),
     videoModelPolicy: require('./video-model-policy'),
     videoRangeUi: require('./video-range-ui'),
@@ -510,6 +511,37 @@ for (const [name, settle, expected, expectedKills] of [
     await tick();
     assert.equal(app.run('JSON.stringify(acks)'), JSON.stringify([expected]));
     assert.deepEqual(kills, expectedKills, 'ptyKill is sent exactly when main may hold an unowned process');
+  });
+}
+
+// #503 and #517: the High launch notice, through the real openInAppTerminal and pane-header.js. It
+// reaches the Logs tab once main acknowledges the start, and only for a Claude pane that can edit or
+// run commands: never for a read-only role, another level, or a start main refused.
+const NOTICE = require('./pane-header').HIGH_LAUNCH_NOTICE.trim();
+for (const [name, authority, opts, answer, expected] of [
+  ['a High bare Claude pane, acknowledged', 'high', { cli: 'claude' }, { ok: true, id: 'pty1' }, 1],
+  ['a High Builder pane, acknowledged', 'high', { role: 'builder', cli: 'claude' }, { ok: true, id: 'pty1' }, 1],
+  ['a High Builder pane main refused', 'high', { role: 'builder', cli: 'claude' }, { ok: false, error: 'synthetic refusal' }, 0],
+  ['a High Reviewer pane (read-only), acknowledged', 'high', { role: 'reviewer', cli: 'claude' }, { ok: true, id: 'pty1' }, 0],
+  ['a High Codebase Scout pane (read-only), acknowledged', 'high', { role: 'codebase-scout', cli: 'claude' }, { ok: true, id: 'pty1' }, 0],
+  ['a High Web Scout pane (fenced), acknowledged', 'high', { role: 'web-scout', cli: 'claude' }, { ok: true, id: 'pty1' }, 0],
+  ['a Medium Builder pane, acknowledged', 'medium', { role: 'builder', cli: 'claude' }, { ok: true, id: 'pty1' }, 0],
+  ['a High Codex pane, acknowledged', 'high', { cli: 'codex' }, { ok: true, id: 'pty1' }, 0],
+]) {
+  test(`the High launch notice: ${expected ? 'logged' : 'not logged'} for ${name}`, async () => {
+    const starts = [];
+    const app = ptyRenderer(starts);
+    app.run('(header) => { window.ccPaneHeader = header; }')(require('./pane-header'));
+    app.run(`state.authority = ${JSON.stringify(authority)};`);
+    const id = await app.run(`openInAppTerminal(${JSON.stringify(opts)})`);
+    assert.equal(id, 'pty1');
+    assert.equal(starts[0].options.authority, authority, 'the start sends the level');
+    const count = () => app.control('#logView').textContent.split(NOTICE).length - 1;
+    assert.equal(count(), 0, 'nothing is logged before main answers');
+    starts[0].d.resolve(answer);
+    await tick();
+    await tick();
+    assert.equal(count(), expected);
   });
 }
 

@@ -160,6 +160,7 @@ function setup(overrides = {}) {
     window, document, cc, Terminal, sessionStorage, PtyParser: require('./pty-parser').PtyParser,
     crypto: require('node:crypto').webcrypto,
     agentDom: require('./agent-dom'),
+    branchStatusView: require('./branch-status-view'),
     videoModelPolicy: require('./video-model-policy'),
     FitAddon: { FitAddon: class { fit() {} } },
     WebLinksAddon: { WebLinksAddon: addon },
@@ -236,6 +237,22 @@ test('#234 a late repository list cannot switch back to the old repo', async () 
   slowList.resolve({ repos: ['A', 'B'], selectedRepo: 'A' });
   await refresh;
   assert.equal(env.evaluate('state.repo'), 'B', 'the repo picked during the scan stays selected');
+});
+
+test('#568 an empty repo list says when the projects folder is missing or unreadable', async () => {
+  const env = setup({ listRepos: async () => ({ repos: [], selectedRepo: '', error: 'unreadable' }) });
+  const select = env.document.querySelector('#repoSelect');
+  await env.evaluate('refreshRepos()');
+  assert.match(select.textContent, /projects folder can't be read — see Logs/);
+  assert.doesNotMatch(select.textContent, /no repos found/, 'an unreadable folder does not look like an empty one');
+
+  env.cc.listRepos = async () => ({ repos: [], selectedRepo: '', error: 'missing' });
+  await env.evaluate('refreshRepos()');
+  assert.match(select.textContent, /projects folder not found — set projects root 📁; see Logs/);
+
+  env.cc.listRepos = async () => ({ repos: [], selectedRepo: '' });
+  await env.evaluate('refreshRepos()');
+  assert.match(select.textContent, /no repos found — set projects root 📁/, 'a folder that reads but holds no repos says so');
 });
 
 test('#234 failed repository and agent refreshes are visible', async () => {

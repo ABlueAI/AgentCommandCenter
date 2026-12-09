@@ -76,34 +76,35 @@
   }
 
   /**
-   * The Logs-tab line for a launch, or null. opts as describeTags. Only an unfenced Claude pane
-   * started at High gets one, read-only roles included (main sends them auto too): High is the level
-   * whose mode the scrub takes away without its tool lists making up for it. A fenced role gets
-   * none, because main sends it no mode or tool lists at all.
+   * The Logs-tab line for a launch, or null. opts as describeTags. Only a Claude pane started at
+   * High that can edit or run commands gets one: High is the level whose mode the scrub takes away
+   * without its tool lists making up for it. A fenced role gets none, because main sends it no mode
+   * or tool lists at all. A read-only role (Reviewer, Codebase Scout) gets none either (#517): its
+   * agent file gives it only Read, Grep and Glob, so auto mode's gain (edits and commands without a
+   * prompt) doesn't apply; a read outside its folder may still ask in default mode.
    */
   function launchNotice(opts) {
     const o = opts || {};
-    return o.cli === 'claude' && !o.fenced && o.authority === 'high' ? HIGH_LAUNCH_NOTICE : null;
+    return o.cli === 'claude' && !o.fenced && !o.readOnly && o.authority === 'high' ? HIGH_LAUNCH_NOTICE : null;
   }
 
   /**
-   * #510: show the switch's outcome on the pane's authority tag. result as permission-mode-switch.js
-   * onDone gives it ({ ok, reason }). A failure turns the tag to "High ⚠" (on a read-only role at
-   * High, which main switches too, "read-only ⚠") with the reason in its tooltip, so it shows on the
-   * pane, not only in the Logs tab. A success updates a High tag's tooltip and leaves a read-only
-   * tag as it is. Returns true when a tag was found.
+   * #510: show the switch's outcome on the pane's High tag. result as permission-mode-switch.js
+   * onDone gives it ({ ok, reason }). A failure turns the tag to "High ⚠" with the reason in its
+   * tooltip, so it shows on the pane, not only in the Logs tab; a success updates its tooltip. Main
+   * switches only High panes (never a read-only role, #517), so only a High tag is looked for.
+   * Returns true when a tag was found.
    */
   function markModeSwitch(head, result) {
     if (!head || typeof head.querySelector !== 'function') return false;
-    const high = head.querySelector('.auth-tag.auth-high');
-    const tag = high || head.querySelector('.auth-tag.auth-readonly');
+    const tag = head.querySelector('.auth-tag.auth-high');
     if (!tag) return false;
     if (result && result.ok === true) {
-      if (high) tag.setAttribute('title', SWITCHED_TITLE);
+      tag.setAttribute('title', SWITCHED_TITLE);
       return true;
     }
     tag.classList.add('auth-unconfirmed');
-    tag.textContent = `${high ? AUTHORITY_TEXT.high : 'read-only'} ⚠`;
+    tag.textContent = `${AUTHORITY_TEXT.high} ⚠`;
     tag.setAttribute('title', `${NOT_SWITCHED_PREFIX}${clean(result && result.reason, 200) || 'unknown reason'}. Press Shift+Tab in the pane yourself.`);
     return true;
   }
