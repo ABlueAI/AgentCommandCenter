@@ -51,7 +51,9 @@ bracketed paste.
 
 A **pane status** is: `pane_id`, `state`, `since`, `model`, `effort`, `tier`, optional `reset_at`
 and `reason`. The states are `starting`, `working`, `needs_you`, `turn_ended`, `paused`, `stalled`,
-`waiting_for_reset` (with `reset_at`, V7) and `gone`. Times are UTC ISO 8601 with a `Z`.
+`waiting_for_reset` (with `reset_at`, V7) and `gone`. Times are UTC ISO 8601 with a `Z`. `since`
+is when the pane entered its current state: it moves only on a state event (pane-status's
+`lastEventAt`), never on a read or a refresh, because the send path uses it to confirm a submit.
 
 Ids (task, plan, lane, pane) are lower-case letters, digits, `_` and `-`, at most 64 characters. A
 repository is named as it is on the rail; S77 refuses names not on it (`unknown_repo`).
@@ -188,8 +190,69 @@ the logged one for `--resume` (S09; `codex resume` for Codex); `send` types one 
 Enter (S77 adds the checked send path on top); `interrupt` sends Esc only; `receipt` reads the
 Stop hook's message with `parseReceiptMessage()` and records the result. The adapter checks no tier,
 model or lane on `start`: those are S77's dispatch checks and the launcher's own guards, which run
-inside the launcher it is given. S77 wires the adapters to the app's launcher when it builds the
-dispatch server, their only caller.
+inside the launcher it is given. The dispatch server (S77) is their only caller; S80 wires both to
+the app's launcher when it starts the Composer pane.
+
+## The dispatch server (S77)
+
+The real server, in the main process, on the same eight schemas as the stand-in. Five files in
+`app/composer/`:
+
+- `dispatch-policy.js`: the pure checks. Model rule: an allowlist (`opus-5.5` and `sonnet-5.5` for
+  Claude, `gpt-*` for Codex); Haiku, Fable and anything unlisted are `model_not_allowed`; Opus 5.5 at
+  `max` is `model_needs_ask` until Blue approves it. Tiers: 1 starts; 2 is `tier_needs_start` until
+  Blue's "start"; 3 is `phrase_check_unavailable` until S79 supplies the phrase check, then
+  `tier_needs_phrase`. Injection guard: once a worker, a receipt or a web page is the newest input
+  in the Composer's turn, anything above Tier 1 is `runtime_mode_escalation_denied` until Blue
+  approves it again or speaks. Lane check (shared files with no `after` order between them; paths
+  compared case-insensitively, either slash), the 3-agent count per task, and the sensitive paths,
+  one list: folders at any depth (`.github`, `.claude`, `.codex`, `.git`, `.husky`, `.vscode`,
+  `agent-roles`, key folders), `app/composer/` and `app/pane-status/`, the app's credential,
+  launch-authority, process-control and IPC-policy files and its package manifests, AGENTS.md,
+  CLAUDE.md, CLAUDE.local.md and `.mcp.json` at any depth, key and credential files by name, and any
+  NTFS short name (`~1`). A Tier 1 or 2 lane can't declare one (`launcher_guard_denied` at the plan),
+  and its worker's write to one is refused even if declared. `workerDenyRules(tier)` builds the
+  Claude Code deny rules for a worker's `--settings` from the same list (a test checks every entry
+  has one and that no glob is broader than the check; the short-name rule is check-only; the rule
+  syntax is not verified against a live Claude Code, S80 checks it).
+- `send-path.js`: the checked send path. One send per pane at a time. A pane waiting on Blue or
+  still working gets nothing typed: the brief is `queued_waiting_on_you` and delivered once its turn
+  ends, but not while Pause all is on and never into a stopped lane (its queued brief is dropped
+  visibly). A pane that is gone, paused, stalled, waiting for a reset or whose status can't be read
+  is `thread_not_sendable`; a fresh pane (`starting`, no hook report yet) is sent to, because it
+  never reaches `turn_ended` before its first prompt. After the bracketed paste and Enter, the pane
+  must report `working` (or `needs_you`) within about 8 seconds, or a `turn_ended` whose `since` is
+  later than the status read just before the paste (the turn started and ended between two polls);
+  otherwise Enter is pressed again (never a second
+  paste), at most 2 times, and only while its turn is still ended and Pause all is off. Still unconfirmed: `submit_not_confirmed`, recorded in the
+  event log, the node turns red "brief not delivered" with Open pane, and the unsent paste is
+  flagged, not cleared (clearing it would type more keys into a pane in an unknown state).
+- `dispatch-server.js`: the core (every check, blocking, before anything happens; starts run one at
+  a time, so starts in flight can't pass the 3-agent count or Pause all together; a pane whose
+  status can't be read counts as running; a refusal is recorded in the event log with its tool and
+  code, and says so if it couldn't be; Resume all delivers the briefs held during the pause), the
+  per-pane token registry (revoking a token ends its live connection when the registry is created
+  with `onRevoke` pointing at the pipe's `dropCaller`, as S80 must wire it), and the MCP server for
+  one caller. Codex lanes are `not_built` at start until S83
+  builds Codex status. A caller reaches only the plans and panes it made. Blue's own actions have no tool:
+  `approve` ("start" for one lane or all, or "max"), `resumeAll`, `noteInput('blue')` and
+  `onWorkerWrite` (a worker's write, from its PreToolUse hook: a refused write sends Esc, records
+  the stop and turns the node red) are app-only methods.
+- `dispatch-pipe.js`: the listener. A named pipe `\\.\pipe\mako-dispatch-<hex>` on Windows (a
+  Unix socket file elsewhere, for the tests); never a port. The first line of a connection is
+  `{"token":"<64 hex>"}`; an unknown token, anything else in the handshake, a late or over-long
+  handshake, or a second live connection for the same caller is closed with no answer and logged.
+  At most 8 connections, of which at most 4 still in their handshake; `stop()` ends live
+  connections. Then the
+  connection carries MCP's newline-delimited JSON-RPC to the caller's own server.
+- `dispatch-shim.js`: Claude Code's stdio MCP server for the pane. It reads `MAKO_DISPATCH_PIPE` and
+  `MAKO_DISPATCH_TOKEN` (and removes the token from its environment), relays stdio to the pipe, and
+  exits non-zero with the reason if either is missing or the pipe closes on it.
+
+Not wired into `app/main.js` yet: the Composer pane is its only client and S80 starts that pane, so
+S80 (its row says so since PR #490) starts the listener, mints the pane's token (kept out of files
+and other panes' environments), writes its `--mcp-config`, wires the adapters to the launcher and
+feeds the core Blue's approvals, pane states and workers' PreToolUse writes.
 
 ## The stand-in server
 
@@ -213,6 +276,12 @@ from the SDK; a tool that doesn't exist is a tool error too.
 - `app/composer/stand-in-server.test.js`: starts the server as a child process and talks to it with
   the SDK's own client: exactly eight strict tools, every answer fits its contract, the refusal, and
   malformed and unknown calls as visible errors.
+- S77: `dispatch-policy.test.js` (each check, the sensitive-path guards), `send-path.test.js` (never
+  typed into a waiting pane, submit confirmation and the retry cap, "brief not delivered"),
+  `dispatch-server.test.js` (the core on the real adapter and event log: tiers, model rule, lane
+  check, 3-agent count, injection guard, pause all, interrupt as Esc, identity, the write check) and
+  `dispatch-pipe.test.js` (the real listener and shim with the SDK's client: token identity, forged
+  and revoked tokens, no port).
 
 ## Dependencies
 
