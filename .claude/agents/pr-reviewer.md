@@ -105,7 +105,8 @@ last fix ("One small last fix" there).
    - engineering rules: tests with every change; failures refuse visibly (no swallowed errors);
      Windows first; OSS first with an OSS record and its licence notice for anything adopted; the
      China-origin rule at the pin-and-scan step; no loose code fragments pasted into IPC, PTY,
-     credential or validator paths;
+     credential or validator paths (a pinned, credited FORK port of a named part with its upstream
+     tests is not a loose fragment: AGENTS.md "OSS first", D-126);
    - keys only through Mako's key setup, never `setx`, an environment variable or a `.env` file.
 6. **What the diff should have touched.** List the places the change implies but the diff leaves
    alone. Look for each of these, and only report one you can name:

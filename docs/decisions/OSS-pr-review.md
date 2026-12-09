@@ -19,6 +19,11 @@ Anthropic's two review plugins into it (the five changes under "Proposed changes
 `pr-reviewer.md`"), in a later PR after your verdict. Nothing here needs a key, account or
 spending. Adopting pr-agent as a running tool would need one (below), so it isn't proposed.
 
+D-125, D-126 (2026-12-07): no row builds the five changes, so this carries no build verdict. The
+parts that mattered came in through S39 (two toolkit agents, FORK) and S40. A row that later builds
+them names Mako's `pr-reviewer.md` as main source, the five changes as parts, and the
+docs/HARNESS-CHANGES.md eval as its test.
+
 ## What Mako has today
 
 The builder runs `.claude/agents/pr-reviewer.md` (Claude Opus, read-only: Read, Grep, Glob; no
