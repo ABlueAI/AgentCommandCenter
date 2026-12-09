@@ -762,7 +762,10 @@ process.exitCode = 1;
     assert(record.ptySpawns === before + 1, 'BUILDER IS UNAFFECTED: it launches from a non-sandbox cwd');
     const cmd = record.spawnArgs[record.spawnArgs.length - 1].args.join(' ');
     assert(cmd.indexOf('--agent builder') !== -1, 'as the builder agent');
-    assert(cmd.indexOf('--disallowedTools') === -1, 'and carries NO denials — it is deliberately unfenced');
+    // S79: its only denial is the safe-phrase hash file, which every Claude pane carries.
+    const denies = [...cmd.matchAll(/--disallowedTools (\S+)/g)].map((x) => x[1]);
+    assert(denies.length === 1 && denies[0] === "'Read(//**/mako-safe-phrase.json),Edit(//**/mako-safe-phrase.json)'",
+      'and carries NO fence denials — it is deliberately unfenced; only the safe-phrase file rules (S79)');
     assert(cmd.indexOf('--settings') === -1 && !('MAKO_LAUNCH_ROLE_SETTINGS' in record.spawnArgs.at(-1).env),
       'and gets no hook settings');
     const env = record.spawnArgs[record.spawnArgs.length - 1].env;
@@ -787,7 +790,7 @@ process.exitCode = 1;
     assert(!suppliedId.ok && record.ptySpawns === before, 'a renderer-supplied sessionId is refused');
     const started = await startPane(goodEvent, { role: 'builder', cli: 'claude', cwd: REPO });
     assert(started.ok && record.ptySpawns === before + 1, 'a builder pane launches');
-    const m = lastCmd().match(new RegExp('claude --agent builder --agents \\$env:MAKO_LAUNCH_ROLE_ARG --session-id (' + UUID + ')$'));
+    const m = lastCmd().match(new RegExp("claude --disallowedTools 'Read\\(//\\*\\*/mako-safe-phrase\\.json\\),Edit\\(//\\*\\*/mako-safe-phrase\\.json\\)' --agent builder --agents \\$env:MAKO_LAUNCH_ROLE_ARG --session-id (" + UUID + ')$'));
     assert(m !== null, 'its command ends with a main-minted --session-id UUID');
     const sid = m && m[1];
     let mem = readMem();
@@ -800,7 +803,7 @@ process.exitCode = 1;
     assert(rec && typeof rec.stoppedAt === 'string' && rec.stopReason === 'exited', 'the process exit closes the record as `exited`');
 
     await startPane(goodEvent, { role: null, cli: 'claude', cwd: REPO });
-    const m2 = lastCmd().match(new RegExp('-Command claude --session-id (' + UUID + ')$'));
+    const m2 = lastCmd().match(new RegExp("-Command claude --disallowedTools 'Read\\(//\\*\\*/mako-safe-phrase\\.json\\),Edit\\(//\\*\\*/mako-safe-phrase\\.json\\)' --session-id (" + UUID + ')$'));
     assert(m2 !== null && m2[1] !== sid, 'a bare claude CLI pane gets its own fresh session ID');
     rec = readMem().records.find((r) => r.sessionId === (m2 && m2[1]));
     assert(rec && rec.role === null && rec.cli === 'claude', 'and is recorded with no role');
@@ -1087,7 +1090,8 @@ process.exitCode = 1;
     });
     assert(record.ptySpawns === before + 1 && (!res || res.ok !== false), 'a reviewer launch with an opening prompt still spawns');
     const cmd = record.spawnArgs[record.spawnArgs.length - 1].args.join(' ');
-    assert(cmd.indexOf('claude --agent reviewer "Review the change set in ./x.diff"') !== -1,
+    // S79: the safe-phrase deny list goes before --agent, so it can't swallow the prompt.
+    assert(cmd.indexOf(`claude --disallowedTools ${require('./composer/safe-phrase').phraseDenyList()} --agent reviewer "Review the change set in ./x.diff"`) !== -1,
       'and its prompt is still passed as the single quoted argument');
   }
 
@@ -1098,7 +1102,9 @@ process.exitCode = 1;
     // A role pane also carries its checked definition, after the mode and any opening prompt.
     const roleSuffix = String.raw` --agents \$env:MAKO_LAUNCH_ROLE_ARG` + sessionSuffix;
     for (const [level, mode] of [['minimum', 'plan'], ['medium', 'acceptEdits'], ['high', 'auto']]) {
-      const toolArgs = " --allowedTools '[^']+'" + (level === 'minimum' ? " --disallowedTools 'Edit,Write,NotebookEdit'" : '');
+      // S79: the safe-phrase file's rules close the level's one deny list.
+      const phraseRules = String.raw`Read\(//\*\*/mako-safe-phrase\.json\),Edit\(//\*\*/mako-safe-phrase\.json\)`;
+      const toolArgs = " --allowedTools '[^']+' --disallowedTools '" + (level === 'minimum' ? 'Edit,Write,NotebookEdit,' : '') + phraseRules + "'";
       let before = record.ptySpawns;
       await startPane(goodEvent, { role: 'builder', cli: 'claude', cwd: REPO, authority: level });
       assert(record.ptySpawns === before + 1, `builder at ${level} spawns`);
@@ -1120,7 +1126,7 @@ process.exitCode = 1;
         initialPrompt: 'Review the change set in ./x.diff',
       });
       assert(record.ptySpawns === before + 1
-        && new RegExp(String.raw`claude --agent reviewer --allowedTools '[^']+' --disallowedTools 'Edit,Write,NotebookEdit' --permission-mode plan "Review the change set in \./x\.diff"`
+        && new RegExp(String.raw`claude --agent reviewer --allowedTools '[^']+' --disallowedTools 'Edit,Write,NotebookEdit,Read\(//\*\*/mako-safe-phrase\.json\),Edit\(//\*\*/mako-safe-phrase\.json\)' --permission-mode plan "Review the change set in \./x\.diff"`
           + roleSuffix).test(lastCmd()),
       'the tool lists and the mode sit before the reviewer\'s opening prompt, the mode last');
     }

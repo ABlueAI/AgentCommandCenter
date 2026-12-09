@@ -164,7 +164,7 @@ process.stdout.write('\nSettings page and the old layout\n');
 const s = S.settings || {};
 assert(s.view === 'settings' && s.settingsShown === true && s.controlShownInSettings === false, 'the Settings page opens in place of the tab');
 eq(s.focusInSettings, 'makoSettingsTitle', 'focus moves to the Settings title');
-eq(s.sections, ['Layout', 'Today\'s settings', 'Shortcuts', 'Shark', 'Quiet hours', 'Repos and emblems', 'Voice', 'Keys'], 'the Settings page has its sections');
+eq(s.sections, ['Layout', 'Today\'s settings', 'Shortcuts', 'Shark', 'Quiet hours', 'Repos and emblems', 'Voice', 'Keys', 'Safe phrase'], 'the Settings page has its sections');
 eq(s.shortcutRows, 7, 'the Shortcuts section shows the one shortcut list (S19 added F8)');
 assert(s.escPrevented === true && s.viewAfterEsc === 'tab', 'Esc closes the Settings page');
 eq(s.focusAfterEsc, 'makoTab-control', 'focus goes back to the selected tab');

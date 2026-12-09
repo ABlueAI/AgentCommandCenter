@@ -652,12 +652,13 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   'S10: classify runs first, and the level is applied only to an accepted classification');
   const bStart = mustFind(src, 'function buildAgentCommand(', 'buildAgentCommand');
   const builder = src.slice(bStart, mustFind(src, '// Video-scout: download a video', 'buildAgentCommand end'));
-  assert((builder.match(/authorityArgs\(launch\)/g) || []).length === 2 && !/permissionModeArg\(launch\)/.test(builder),
+  // S79: each call also passes the safe-phrase deny rules, which join the level's one deny list.
+  assert((builder.match(/authorityArgs\(launch, safePhraseMod\.PHRASE_DENY_RULES\)/g) || []).length === 2 && !/authorityArgs\(launch\)/.test(builder) && !/permissionModeArg\(launch\)/.test(builder),
     'S10/S31: buildAgentCommand adds the mode and tool lists only through authorityArgs (role and bare claude)');
   assert(!/\.authority\b/.test(builder) && !/\.permissionMode\b/.test(builder),
     'S10: buildAgentCommand never reads the renderer level or a raw mode field');
   const promptAt = builder.indexOf('cmd += openingPromptArg(initialPrompt);');
-  assert(builder.indexOf('cmd += authorityArgs(launch);') !== -1 && builder.indexOf('cmd += authorityArgs(launch);') < promptAt,
+  assert(builder.indexOf('const authority = authorityArgs(launch, safePhraseMod.PHRASE_DENY_RULES);') !== -1 && builder.indexOf('cmd += authority;') !== -1 && builder.indexOf('cmd += authority;') < promptAt,
     'S10/S31: in a role command the mode and tool lists come before the opening prompt');
 }
 

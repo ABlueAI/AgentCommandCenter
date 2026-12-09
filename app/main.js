@@ -170,6 +170,10 @@ const { buildDefaultConfig: buildQuickLinksDefaultConfig, validateUrl: validateQ
 // S06: the legacy open-external channel goes through the same URL policy (open-external-ipc.js).
 const { createOpenExternalIpc } = require('./open-external-ipc');
 const { createGeminiKeyIpc } = require('./gemini-key-ipc');
+// S79: the safe phrase (Tier 3's approval): scrypt hash in safeStorage, its Settings box and window.
+const safePhraseMod = require('./composer/safe-phrase');
+const { createHelloVerifier } = require('./composer/windows-hello');
+const { createSafePhraseIpc } = require('./safe-phrase-ipc');
 // S07: which copy this process is (stable or dev), decided once from argv (instance-profile.js).
 const { resolveInstanceProfile, createDevPaneStatusController, DEV_REFUSAL } = require('./instance-profile');
 
@@ -335,7 +339,13 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
   if (effectiveRole && VALID_ROLES.has(effectiveRole)) {
     // `--agent` is a Claude feature, so roles always launch on the Claude CLI regardless
     // of any cli hint (the Gemini video-scout path injects its brief differently — Phase C).
-    let cmd = AGENT_CMD.claude + ' --agent ' + effectiveRole;
+    // S79: every Claude pane denies reading or editing the safe-phrase hash file. The rules are
+    // main-owned constants (safePhraseMod.PHRASE_DENY_RULES) in one `--disallowedTools` list per
+    // launch: joined to a fenced role's list, to the authority level's, or, when neither applies,
+    // given before `--agent` so the variadic list can't swallow a later opening prompt.
+    const authority = authorityArgs(launch, safePhraseMod.PHRASE_DENY_RULES);
+    const phraseDeny = (launch && launch.fenced === true) || authority ? '' : ' --disallowedTools ' + safePhraseMod.phraseDenyList();
+    let cmd = AGENT_CMD.claude + phraseDeny + ' --agent ' + effectiveRole;
     // S15 PAGE READER. Its fixed opening line goes FIRST, before any option that takes several values
     // (`--disallowedTools`, `--mcp-config`, `--allowedTools`) and would swallow it. Every piece is a
     // main-owned constant or main-owned path from page-reader.js; no renderer field reaches it.
@@ -347,7 +357,7 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     // context and remain effective through the permission evaluation path. They are MAIN-ISSUED
     // constants — `FORBIDDEN_TOOLS` from role-fence-policy.js — and no renderer field reaches them.
     // The declaration checks are retained alongside as drift/refusal evidence, not replaced by this.
-    if (launch && launch.fenced === true) cmd += ' --disallowedTools ' + FORBIDDEN_TOOLS.concat(pageArgs ? pageArgs.deny : []).join(' ');
+    if (launch && launch.fenced === true) cmd += ' --disallowedTools ' + FORBIDDEN_TOOLS.concat(pageArgs ? pageArgs.deny : []).join(' ') + ' ' + safePhraseMod.phraseDenyList();
     // S15: the one pinned Playwright MCP server (`--strict-mcp-config` loads no other) and its two tools.
     if (pageArgs) cmd += pageArgs.options;
     // CONTROLLED WEBFETCH GRANT. `webFetch` comes only from controlledWebFetchLaunch(), computed in
@@ -362,7 +372,7 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     // S10: the authority level's permission mode, a main-owned constant chosen in the classify step
     // (authority-level.js). Never set for a fenced role; permissionModeArg re-checks both. S31: with
     // the level's explicit tool lists first, because the env scrub forces the mode to default.
-    cmd += authorityArgs(launch);
+    cmd += authority;
     // #341: the builder guards its own splice. openingPromptArg applies pty-start's allowlist again
     // and throws on anything else, so no caller can put a quote, `$` or backtick into -Command.
     cmd += openingPromptArg(initialPrompt);
@@ -374,9 +384,12 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     return prefix + cmd + sessionArg;
   }
   // S10: a bare `claude` pane carries the authority level's permission mode too; S08's session ID goes last.
-  if (launch && launch.kind === 'cli' && launch.cli === 'claude') return AGENT_CMD.claude + authorityArgs(launch) + sessionArg;
+  // S79: with the safe-phrase rules in its one deny list (the authority level's, or its own).
+  if (launch && launch.kind === 'cli' && launch.cli === 'claude') {
+    return AGENT_CMD.claude + (authorityArgs(launch, safePhraseMod.PHRASE_DENY_RULES) || ' --disallowedTools ' + safePhraseMod.phraseDenyList()) + sessionArg;
+  }
   const bare = AGENT_CMD[launch ? launch.cli : (cli || agent)]; // undefined when unknown/falsy -> plain shell
-  return bare === AGENT_CMD.claude ? bare + sessionArg : bare;
+  return bare === AGENT_CMD.claude ? bare + ' --disallowedTools ' + safePhraseMod.phraseDenyList() + sessionArg : bare;
 }
 
 // Video-scout: download a video and analyze it with Gemini (visual + spoken) via feed-gemini.ps1.
@@ -740,6 +753,13 @@ function createWindow() {
 
 app.whenReady().then(() => {
   loadStoredCredentials(); // decrypt stored credentials before any PTY can launch
+  // S79: the safe phrase reads its hash and checks it against the digest on record. A problem is
+  // named in the log and refuses Tier 3; it never stops Mako.
+  try { safePhrase = createAppSafePhrase(); }
+  catch (err) {
+    safePhraseOpenError = secureStoreReason(err);
+    noteCredential(`[safe-phrase] the safe phrase could not be opened (${safePhraseOpenError}); Tier 3 is refused`);
+  }
   sessionMemoryLease = sessionMemoryMod.acquireProfileLease(app.getPath('userData'));
   // S08: a record still open now was never closed (a crash or a forced kill): close it as `unknown`.
   // Only the profile's session memory owner can recover records left open by an interrupted run.
@@ -1372,6 +1392,78 @@ const geminiKeyIpc = createGeminiKeyIpc({
   setKey: (k) => { geminiKey = k; },
   logRefusal: (line) => tlog(line, 'error'),
 });
+// ---- S79: the safe phrase ------------------------------------------------------------------------
+// Tier 3 waits for it (composer/safe-phrase.js). The hash file sits in userData under its own name,
+// which every Claude pane's deny list names (safePhraseMod.PHRASE_DENY_RULES, buildAgentCommand);
+// the digest of what Mako last wrote is kept in secure.json, so a file changed outside Mako is
+// noticed and warned about. Created after app ready (safeStorage and userData need it).
+let safePhrase = null;
+let safePhraseOpenError = null; // why it could not be opened at start-up (a bounded reason), or null
+// The safe phrase's lines go to Logs. Its first check runs at start-up, before the window exists,
+// when sendMainLog would drop them (a hash file changed while Mako was closed is found then):
+// noteCredential logs such a line at once and queues it for main-error once the page has loaded.
+function safePhraseLine(line) {
+  if (win && !win.isDestroyed()) tlog(line, 'error');
+  else noteCredential(line);
+}
+function safePhraseFile() { return path.join(app.getPath('userData'), safePhraseMod.PHRASE_FILE_NAME); }
+function createAppSafePhrase() {
+  return safePhraseMod.createSafePhrase({
+    store: {
+      read: () => {
+        try { return fs.readFileSync(safePhraseFile(), 'utf8'); }
+        catch (err) { if (err?.code === 'ENOENT') return null; throw err; }
+      },
+      // Written as secure.json is: a staged file, flushed, then renamed over the old one.
+      write: (text) => {
+        const file = safePhraseFile();
+        const temp = `${file}.${crypto.randomUUID()}.tmp`;
+        const fd = fs.openSync(temp, 'wx', 0o600);
+        try {
+          try { fs.writeFileSync(fd, text, { encoding: 'utf8', flush: true }); }
+          finally { fs.closeSync(fd); }
+          fs.renameSync(temp, file);
+        } catch (err) {
+          try { fs.rmSync(temp, { force: true }); } catch { tlog('[safe-phrase] could not remove a temporary file', 'error'); }
+          throw err;
+        }
+      },
+    },
+    marker: {
+      get: () => { const v = loadSecure().safePhraseDigest; return typeof v === 'string' ? v : null; },
+      set: (digest) => { const s = loadSecure(); s.safePhraseDigest = digest; saveSecure(s); },
+    },
+    encryption: {
+      isAvailable: () => safeStorage.isEncryptionAvailable(),
+      encrypt: (text) => safeStorage.encryptString(text),
+      decrypt: (buf) => safeStorage.decryptString(buf),
+    },
+    verifyHello: createHelloVerifier({ spawn: helpers.spawn, exe: () => helpers.path('powershell'), platform: process.platform, env: process.env }),
+    now: () => Date.now(),
+    log: safePhraseLine,
+    warn: safePhraseLine,
+  });
+}
+// S80 wires the dispatch core and adapters with safePhraseMod.dispatchHooks(safePhrase) (Tier 3's
+// gate, a start's and a restart's approval), and its write path to the Composer pane calls
+// safePhrase.checkOutgoingText() on every talk-box message (refused: phrase_in_talk_box).
+// A safe phrase that could not be opened at start-up is named as that, never as "still starting".
+function getSafePhrase() {
+  if (!safePhrase && safePhraseOpenError) {
+    throw Object.assign(new Error('the safe phrase could not be opened'), { code: 'SAFE_PHRASE_NOT_OPENED', reason: safePhraseOpenError });
+  }
+  return safePhrase;
+}
+const safePhraseIpc = createSafePhraseIpc({
+  assessSender: (e) => launcherGate.assess(e),
+  getSafePhrase,
+  logRefusal: (line) => tlog(line, 'error'),
+});
+ipcMain.handle('safe-phrase-status', (e) => safePhraseIpc.handleStatus(e));
+ipcMain.handle('safe-phrase-set', (e, phrase, confirm) => safePhraseIpc.handleSet(e, phrase, confirm));
+ipcMain.handle('safe-phrase-reset', (e, phrase, confirm) => safePhraseIpc.handleReset(e, phrase, confirm));
+ipcMain.handle('safe-phrase-approve', (e, scope, phrase) => safePhraseIpc.handleApprove(e, scope, phrase));
+
 ipcMain.handle('get-gemini-key-status', (e) => geminiKeyIpc.handleStatus(e));
 ipcMain.handle('set-gemini-key', (e, key) => geminiKeyIpc.handleSet(e, key));
 ipcMain.handle('clear-gemini-key', (e) => geminiKeyIpc.handleClear(e));

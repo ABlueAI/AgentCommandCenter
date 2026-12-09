@@ -644,7 +644,8 @@ const LEDGER = 'admission-ledger.json';
       const c = await start(r1, { role: 'web-scout', cli: 'claude' });
       assert(!!c.spawned && (!c.res || c.res.ok !== false), 'W1: the controlled fenced web-scout pane spawns');
       assert(c.cmd.split(GRANT).length === 2, 'W1: its command carries the CLI grant exactly once');
-      assert(c.cmd.indexOf(DENIALS + ' ' + GRANT) !== -1, 'W1: directly after the main-issued denials');
+      // S79: the main-issued denials end with the safe-phrase file's rules.
+      assert(c.cmd.indexOf(DENIALS + ' ' + require('./composer/safe-phrase').phraseDenyList() + ' ' + GRANT) !== -1, 'W1: directly after the main-issued denials');
       assert(c.cmd.indexOf('evil.com') === -1 && (c.cmd.match(/WebFetch\(/g) || []).length === 1,
         'W1: renderer fields add no rule of their own');
       assert(c.env[MODE_KEY] === 'https://example.com' && modeNames(c.env).length === 1,

@@ -501,11 +501,13 @@ const SCENARIOS = [
       // Step 40: what each local level passes to the pane (AGENTS.md "Authority levels";
       // docs/AUTHORITY-LEVELS.md, whose table #457 changed to path-scoped rules), and step 39:
       // the session record each pane leaves. Written out here, not read from authority-level.js,
-      // so a change there has to change this check too.
+      // so a change there has to change this check too. Every level also denies the safe-phrase
+      // hash file (S79, docs/COMPOSER-CONTRACTS.md "The safe phrase"), in the pane's one list.
+      const PHRASE = 'Read(//**/mako-safe-phrase.json),Edit(//**/mako-safe-phrase.json)';
       const LOCAL = {
-        minimum: { mode: 'plan', allowed: 'Read(/**),TodoWrite', disallowed: 'Edit,Write,NotebookEdit' },
-        medium: { mode: 'acceptEdits', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: undefined },
-        high: { mode: 'auto', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: undefined },
+        minimum: { mode: 'plan', allowed: 'Read(/**),TodoWrite', disallowed: `Edit,Write,NotebookEdit,${PHRASE}` },
+        medium: { mode: 'acceptEdits', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: PHRASE },
+        high: { mode: 'auto', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: PHRASE },
       };
       for (const [level, want] of Object.entries(LOCAL)) {
         await setLevel(level);
@@ -516,8 +518,10 @@ const SCENARIOS = [
         const argv = call.argv;
         ctx.check(`${level}: --permission-mode ${want.mode}`, argAfter(argv, '--permission-mode') === want.mode, argv.join(' '));
         ctx.check(`${level}: --allowedTools ${want.allowed}`, argAfter(argv, '--allowedTools') === want.allowed, argv.join(' '));
-        ctx.check(`${level}: ${want.disallowed ? `--disallowedTools ${want.disallowed}` : 'no --disallowedTools'}`,
+        ctx.check(`${level}: --disallowedTools ${want.disallowed}`,
           argAfter(argv, '--disallowedTools') === want.disallowed, argv.join(' '));
+        ctx.check(`${level}: exactly one --disallowedTools`,
+          argv.filter((a) => a === '--disallowedTools').length === 1, argv.join(' '));
         ctx.check(`${level}: the pane runs in the agent's worktree`, samePath(call.cwd, repo), `${call.cwd} vs ${repo}`);
         const sid = argAfter(argv, '--session-id');
         ctx.check(`${level}: Mako gave the pane a --session-id`, UUID.test(sid || ''), argv.join(' '));
