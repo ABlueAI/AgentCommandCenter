@@ -60,6 +60,8 @@
     Object.freeze({ id: 'repos', title: 'Repos and emblems', pending: 'The emblem rail on the left switches repos. Uploading your own emblem image waits for Blue\'s go (design brief question 10).' }),
     Object.freeze({ id: 'voice', title: 'Voice', pending: 'Voice and speed are set in the control room\'s terminal bar for now.' }),
     Object.freeze({ id: 'keys', title: 'Keys', pending: 'Keys are stored from the banners at the top of the window for now.' }),
+    // S79: app.js fills it from safe-phrase-view.js.
+    Object.freeze({ id: 'phrase', title: 'Safe phrase' }),
   ]);
 
   // S81: the Shark section (design brief 7, COMPOSER-V1 S1). The frame rates are shark-shape.js's
@@ -433,6 +435,11 @@
         // app.js fills this with today's settings (theme, projects root); until it does, it says where they are.
         sec.appendChild(h(doc, 'div', { className: 'mk-settings-body', attrs: { id: 'makoSettings-general-body' } }, [
           h(doc, 'p', { className: 'mk-meta mk-pending', text: 'Theme and the projects folder are in the control room\'s top bar.' }),
+        ]));
+      } else if (section.id === 'phrase') {
+        // app.js fills this with the safe-phrase box (S79); until it does, it says so.
+        sec.appendChild(h(doc, 'div', { className: 'mk-settings-body', attrs: { id: 'makoSettings-phrase-body' } }, [
+          h(doc, 'p', { className: 'mk-meta mk-pending', text: 'The safe-phrase box is loading.' }),
         ]));
       } else if (section.id === 'shortcuts') {
         sec.appendChild(buildShortcutTable(doc));
