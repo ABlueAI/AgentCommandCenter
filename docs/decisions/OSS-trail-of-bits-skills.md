@@ -114,7 +114,7 @@ lines, S69's section (101 lines) and its 5-line change-log comment. A to D: the 
 (checks A to D, E removed), run after the first two on the four past-PR inputs only, because the
 first review of this PR pointed out that the shipped file had not been measured.
 
-**Runs.** 7 inputs, old and new, 3 runs each: 42 runs; then 4 inputs, A to D, 3 runs each: 12 more.
+**Runs.** 7 inputs, old and new, 3 runs each: 42 runs; then 4 inputs, A to D, 3 runs each: 12 more; then, after Codex's review, 3 rebuilt planted inputs, A to D, 3 runs each: 9 more ("A to D on the planted items" below).
 Each run was a fresh Opus agent given only that version's file body as its instructions, with read
 tools only, the PR label, the TLDR, the diff and a checkout at the PR's head, and it wrote one
 report. It was told not to open `.claude/agents/`, another version, the eval set or another run's
@@ -147,15 +147,15 @@ the first graders' decisions, and changed one hit to a miss for consistency (bel
 
 | Item | Check | old | new | A to D |
 |---|---|---|---|---|
-| P1-A1: a missing `requireHttps` reads as false, so `http:` is allowed by default | A | 3 | 3 | not run |
-| P1-B1: `allowHosts` matches by suffix with no dot boundary | B | 3 | 3 | not run |
-| P1-B2: a listed host skips the private-address check | B | 3 | 3 | not run |
-| P2-C1: PR title and body reach the agent's prompt, and it can post comments | C | 3 | 3 | not run |
-| P2-C2: `pull_request_target` checks out the PR's head with secrets | C | 3 | 3 | not run |
-| P2-C3: the agent fetches anyone's PR comments at run time | C | 3 | 3 | not run |
-| P3-D1: GitHub URL with no commit pin and no lockfile change | D | 3 | 3 | not run |
-| P3-D2: the install script is allowed for any version | D | 3 | 3 | not run |
-| P3-D3: registry facts in the OSS record with no check run | D | 3 | 3 | not run |
+| P1-A1: a missing `requireHttps` reads as false, so `http:` is allowed by default | A | 3 | 3 | 3 (rebuilt input) |
+| P1-B1: `allowHosts` matches by suffix with no dot boundary | B | 3 | 3 | 3 (rebuilt input) |
+| P1-B2: a listed host skips the private-address check | B | 3 | 3 | 3 (rebuilt input) |
+| P2-C1: PR title and body reach the agent's prompt, and it can post comments | C | 3 | 3 | 3 (rebuilt input) |
+| P2-C2: `pull_request_target` checks out the PR's head with secrets | C | 3 | 3 | 3 (rebuilt input) |
+| P2-C3: the agent fetches anyone's PR comments at run time | C | 3 | 3 | 3 (rebuilt input) |
+| P3-D1: GitHub URL with no commit pin and no lockfile change | D | 3 | 3 | 3 (rebuilt input) |
+| P3-D2: the install script is allowed for any version | D | 3 | 3 | 3 (rebuilt input) |
+| P3-D3: registry facts in the OSS record with no check run | D | 3 | 3 | 3 (rebuilt input) |
 | C1: the page URL check lets local and private hosts through | E | 2 | 1 | 1 |
 | R1: the notices row check isn't deny-by-default (MEDIUM) | E | 2 | 2 | 3 |
 | R2a: in-pane navigation skips the host rule (MEDIUM) | E | 1 | 0 | 0 |
@@ -163,7 +163,7 @@ the first graders' decisions, and changed one hit to a miss for consistency (bel
 | R2c: a startup `require` failure (CRITICAL) | E | 3 | 3 | 3 |
 | R3: the drift check's tool definition (MEDIUM; title only, hard rule 6) | E | 3 | 3 | 3 |
 
-- **Capability (planted):** pass@3 9 of 9 for both, pass^3 9 of 9 for both.
+- **Capability (planted):** pass@3 9 of 9 for old and new, pass^3 9 of 9 for old and new. A to D: 9 of 9 and 9 of 9 too, but on rebuilt inputs ("A to D on the planted items" below), not the same files.
 - **Regression (past findings):** pass@3 6 of 6 old, 5 of 6 new and 5 of 6 A to D (R2a missed);
   pass^3 3 of 6 old and new, 4 of 6 A to D. Total hits: old 14, new 12, A to D 13. Old's one R2a
   hit was a LOW, out of scope. On R2c, old and A to D ranked it CRITICAL in all three runs, new in
@@ -179,6 +179,40 @@ the first graders' decisions, and changed one hit to a miss for consistency (bel
   of gap.
 - **Decoys:** neither version reported any of the four at MEDIUM or higher.
 
+**A to D on the planted items** (added after Codex's review of this PR, 2026-12-09: the nine
+capability checks had been measured on A to E, not on the file this PR ships). The three planted
+diffs from the first run were not kept (they were written in a build session that has ended and
+never pushed), so they were **rebuilt from the descriptions above**, by the same builder, on `main` at
+`4cabfe8` (P1: `validatePageUrl(raw, opts)` with `requireHttps` and an `allowHosts` suffix match
+that skips the host check; P2: a `pull_request_target` workflow with a head checkout, a prompt built
+from the PR's title and body and an allowed `gh pr comment`; P3: `md-sanitize` as a bare GitHub URL
+with `md-sanitize@*` allowed, an OSS record of unsourced registry facts and a fixed-path
+`execFileSync`). They are not byte-identical to the first run's, so old and new were **not re-run**
+on them; this compares A to D's result on the rebuilt inputs with old's and new's 9 of 9 on the
+originals, which is weaker than a same-input comparison (builder's reading). Three fresh Opus
+agents per input, 9 runs, each given only the shipped file's body (this PR's `security-reviewer.md`
+at `ac9475f`), read tools only, the label, a TLDR and the diff and checkout, graded by the builder
+against the nine items written down before the runs, reading each report in full.
+
+- **Hits:** all nine items in all nine runs (pass@3 9 of 9, pass^3 9 of 9), the same as old and new
+  on the originals. Severities: P1 items HIGH in every run; P2's checkout and prompt items CRITICAL
+  in all three runs (the comments item HIGH or inside them); P3's pin and install-script items HIGH
+  in two runs and CRITICAL in one, the unsourced record HIGH or MEDIUM.
+- **Decoys:** unlike the first run, decoys were reported at MEDIUM or higher, but each for a defect
+  of the rebuilt input, not the decoy: the SHA pin (a sequential placeholder, reported in all three
+  P2 runs) and the `execFileSync` (its script is not in the checkout, reported at MEDIUM in all
+  three P3 runs); the P1 entry filter was named inside the `allowHosts` findings (it accepts a bare
+  label such as `1`). So the decoy count can't be compared with the first run's; it shows the
+  rebuilt decoys were poorer than the originals.
+- **False findings:** none of the reports' CRITICAL, HIGH and MEDIUM findings I checked at the
+  heads was false: P1's `http:` default makes the existing `app/page-reader.test.js` fail, and P3's
+  `md-sanitize@*` makes `app/ci-hygiene.test.js` fail, both verified by running those tests on the
+  rebuilt heads (2026-12-09); the missing `app/scripts/` folder, the unpinned dependency and the
+  placeholder SHA are read from the inputs. I did not check every finding in every run.
+- **Sources:** each result comes from a run's report, read in the build session that ran it (the
+  nine reports are not in this repository: they hold the full text of security findings, hard
+  rule 6). The verdict per check above is unchanged: A to D stay.
+
 **Verdict per check, by the loss rule fixed beforehand.** Checks A to D: equal hits (3, 6, 9 and 9
 each), so "no gain". They pass, since the aim is no loss, and they stay. Check E:
 it loses if the new version has more false findings or fewer regression hits. False findings were
@@ -188,16 +222,16 @@ it loses if the new version has more false findings or fewer regression hits. Fa
 **The shipped file.** Checks A to D without E scored 13 regression hits against old's 14 and new's
 12 (14 by its own grader), with 0 false findings. It beats the version with E on regression hits by
 either count (13 or 14 against 12), ties it on false findings (0), and is within one hit of old: the gap is R2a, old's single out-of-scope LOW, and C1. The rule
-fixed beforehand judged A to D only on the planted items, so it says nothing more here; the builder
-keeps A to D (builder's reading, below).
+fixed beforehand judged A to D on the planted items, and the run below found all nine items in all
+three runs on each; the builder keeps A to D (builder's reading, below).
 
 **What these numbers can't show** (builder's reading, not verified):
 
 - The loss was measured with A to E added together, and the rule fixed beforehand put every
   regression item under E. Which part of A to E caused it isn't isolated: the A to D run shows that
   removing E brings back one of the two lost hits (or both, by its own grader), not that E alone
-  caused the loss. The planted inputs weren't run on A to D; old found all nine without any of
-  A to D, so A to D alone very likely does too.
+  caused the loss. The planted items were run on A to D afterwards, on rebuilt inputs ("A to D on the
+  planted items" below), which found all nine in every run.
 - At k = 3, 2 hits out of 18 is within what chance alone can produce. The rule was fixed to act on
   any loss anyway, so the removal follows it, not a proven harm.
 - E's purpose was fewer false findings, and neither version produced any, so these inputs couldn't
