@@ -155,7 +155,9 @@ function createLaneWatch(deps) {
   function applyState(l, state, ms) {
     if (EXCUSING_STATES.has(state)) l.excused = true;
     if (state === 'working') { l.excused = false; l.resetAt = null; }
-    l.gone = state === 'gone'; // the pane or its process is no longer there (until a later state says otherwise)
+    // The pane or its process is no longer there, until a later state shows it again ('unknown'
+    // only says the status couldn't be read, so it doesn't bring the pane back).
+    if (state === 'gone') l.gone = true; else if (state !== 'unknown') l.gone = false;
     if (state === 'turn_ended') { if (l.idleSince === null) l.idleSince = ms; } else l.idleSince = null;
     if (state === 'unknown') { if (l.unknownSince === null) l.unknownSince = ms; } else l.unknownSince = null;
   }

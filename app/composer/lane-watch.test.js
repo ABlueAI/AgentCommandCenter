@@ -229,6 +229,7 @@ for (const [label, setup] of [
   ['waiting on Blue', (w) => { w.onState('p', 'needs_you'); }],
   ['stopped by Esc', (w) => { w.onInterrupt('p'); }],
   ['gone', (w) => { w.onState('p', 'gone'); }],
+  ['gone, then unreadable', (w) => { w.onState('p', 'gone'); w.onState('p', 'unknown'); }],
   ['paused by Pause all', (w) => { w.onState('p', 'paused'); }],
   ['stopped for a usage limit with no readable reset time', (w) => { w.onUsageLimit('p', 'garbage'); }],
 ]) {
