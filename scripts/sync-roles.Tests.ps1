@@ -250,7 +250,7 @@ Describe 'sync-roles.ps1 node.exe lookup (#587)' {
         $t = $script:SrStrict.GetString($out)
         $t.Contains('__CC_NODE__') | Should Be $false
         $t.Contains('__CC_HOOK__') | Should Be $false
-        $t.Contains('"C:/Program Files/nodejs/node.exe" "C:/h/fence-write.js"') | Should Be $true
+        $t.Contains('\"C:/Program Files/nodejs/node.exe\" \"C:/h/fence-write.js\"') | Should Be $true
     }
 
     It 'skips a root without node.exe and returns node.exe from the next root, with forward slashes' {
