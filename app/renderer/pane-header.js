@@ -13,15 +13,20 @@
   // rules"), and Claude Code then ignores --permission-mode and starts in default mode ("Permission
   // mode forced to default", seen on Claude Code 2.1.339). The level's tool lists still apply
   // (app/authority-level.js; verified on the same version), so a level holds through them, and High
-  // starts like Medium until Blue presses Shift+Tab (accept edits, plan, then auto). The tooltips say
-  // so rather than name a mode the pane isn't in. docs/AUTHORITY-LEVELS.md has the evidence.
+  // starts like Medium. #510: Mako then presses Shift+Tab itself until the pane shows auto mode
+  // (permission-mode-switch.js), and says in the Logs tab and on this tag whether it got there. The
+  // tooltips say so rather than name a mode the pane isn't in. docs/AUTHORITY-LEVELS.md has the evidence.
   const AUTHORITY_TITLE = Object.freeze({
     minimum: 'Started at Minimum: no edits (the edit tools are denied); commands ask',
     medium: 'Started at Medium: edits in this folder accepted, commands ask',
-    high: 'Started at High: Claude Code starts it like Medium while Mako\'s env scrub is on; press Shift+Tab three times for auto mode',
+    high: 'Started at High: Claude Code starts it in default mode while Mako\'s env scrub is on, then Mako presses Shift+Tab to switch it to auto mode',
   });
-  // The one Logs-tab line a High launch adds, so the difference shows where Blue looks.
-  const HIGH_LAUNCH_NOTICE = '[authority] High: Claude Code starts this pane in default mode (edits accepted, commands ask), because Mako runs every Claude pane with its env scrub on. Press Shift+Tab three times in the pane for auto mode (issue #503).\n';
+  // The one Logs-tab line a High launch adds, so the difference shows where Blue looks. A second line
+  // follows once the switch ends (permission-mode-switch.js describeResult).
+  const HIGH_LAUNCH_NOTICE = '[authority] High: Claude Code starts this pane in default mode, because Mako runs every Claude pane with its env scrub on. Mako presses Shift+Tab to switch it to auto mode once it is up, and says here whether that worked (issues #503, #510).\n';
+  // #510: what the High tag says once the switch ends. Fixed text plus the switch's own fixed reason.
+  const SWITCHED_TITLE = 'Started at High: Mako switched it to auto mode after start (the env scrub stays on)';
+  const NOT_SWITCHED_PREFIX = 'Started at High, but Mako could NOT switch it to auto mode: ';
   const MAX_BRANCH = 48;
 
   function clean(text, max) {
@@ -83,7 +88,28 @@
     return o.cli === 'claude' && !o.fenced && !o.readOnly && o.authority === 'high' ? HIGH_LAUNCH_NOTICE : null;
   }
 
-  const api = { AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, MAX_BRANCH, describeTags, mountTags, launchNotice };
+  /**
+   * #510: show the switch's outcome on the pane's High tag. result as permission-mode-switch.js
+   * onDone gives it ({ ok, reason }). A failure turns the tag to "High ⚠" with the reason in its
+   * tooltip, so it shows on the pane, not only in the Logs tab; a success updates its tooltip. Main
+   * switches only High panes (never a read-only role, #517), so only a High tag is looked for.
+   * Returns true when a tag was found.
+   */
+  function markModeSwitch(head, result) {
+    if (!head || typeof head.querySelector !== 'function') return false;
+    const tag = head.querySelector('.auth-tag.auth-high');
+    if (!tag) return false;
+    if (result && result.ok === true) {
+      tag.setAttribute('title', SWITCHED_TITLE);
+      return true;
+    }
+    tag.classList.add('auth-unconfirmed');
+    tag.textContent = `${AUTHORITY_TEXT.high} ⚠`;
+    tag.setAttribute('title', `${NOT_SWITCHED_PREFIX}${clean(result && result.reason, 200) || 'unknown reason'}. Press Shift+Tab in the pane yourself.`);
+    return true;
+  }
+
+  const api = { AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, SWITCHED_TITLE, NOT_SWITCHED_PREFIX, MAX_BRANCH, describeTags, mountTags, launchNotice, markModeSwitch };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccPaneHeader = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);

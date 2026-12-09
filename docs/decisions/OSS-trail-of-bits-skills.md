@@ -222,3 +222,8 @@ findings, which stays out of public text (hard rule 6). They were kept in the bu
 ends with the PR, so once it ends nobody can re-check these numbers. Before that, this PR's first
 independent review re-checked every old and new number against them (verified, 2026-12-09); the
 A to D numbers came after that review and are checked only by its later run.
+- **D-125 check (2026-12-07):** points 1 and 2 met (main source Mako's own `security-reviewer.md`;
+  five skills listed, pinned `149d7b21`). Point 3 met at k = 1 by PR #302's eval (4 past PRs, old
+  against new, no loss). D-126 (3) (Blue: "yes, but if it requires manual testing it needs to wait until thursday at
+  least."): the k = 3 re-run on the same 4 inputs plus 3 planted diffs is the "Measured test (issue
+  #552)" section below; a check that loses is removed in the same PR, and E was.
