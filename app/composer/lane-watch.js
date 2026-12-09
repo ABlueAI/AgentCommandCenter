@@ -25,7 +25,9 @@
 //        is not the end of a turn: Blue gets a warning after the grace time, and it counts as a
 //        turn whose Stop never arrived only after UNKNOWN_GRACE_MS (30 minutes).
 //   V4d  "long run": a lane working LONG_RUN_MS (90 minutes, a placeholder until real lanes are
-//        measured) since its first brief with no good receipt turns red, once. Nothing stops.
+//        measured) since its first brief with no good receipt turns red, once. Nothing stops. It
+//        fires only while the lane works (its turn is open, hasn't ended and isn't excused), never
+//        for a lane that is idle, waits on Blue, was stopped or already failed twice (lane_failed).
 //   V7   "failed tries": the same lane's tool calls failing FAILED_TRIES_LIMIT (5) times in a row
 //        turns the node red "stalled", once per run of failures. Nothing stops.
 //        "waiting for reset at HH:MM": a usage stop shows its reset time instead, so it never looks
@@ -40,6 +42,9 @@ const FAILED_TRIES_LIMIT = 5;
 const MAX_REBRIEFS = 1; // V3a: one new brief after a failure, never a third try
 
 const EXCUSING_STATES = new Set(['needs_you', 'paused', 'waiting_for_reset']);
+// Kept with the state events (never pane states), so a brief's start can replay them too.
+const INTERRUPT = Symbol('interrupt');
+const USAGE_STOP = Symbol('usage stop');
 
 function hhmm(date) {
   const p = (n) => String(n).padStart(2, '0');
@@ -65,7 +70,7 @@ function createLaneWatch(deps) {
         firstBriefAt: null, turnStart: null, turnOpen: false, turnHandled: false, excused: false,
         idleSince: null, unknownSince: null, unknownTold: false, readErrorTold: false,
         failures: 0, lastFailure: null, laneFailedTold: false,
-        goodReceipt: false, longRunTold: false, failedStreak: 0, streakTold: false, resetAt: null,
+        goodReceipt: false, longRunTold: false, failedStreak: 0, streakTold: false, resetAt: null, gone: false,
         recent: [], // the last state events: { seq, state, ms }
       });
     }
@@ -77,6 +82,9 @@ function createLaneWatch(deps) {
   const ended = (l, nowMs) => l.idleSince !== null || (l.unknownSince !== null && nowMs - l.unknownSince >= unknownGraceMs);
   const pastGrace = (l, nowMs) => (l.idleSince !== null && nowMs - l.idleSince >= graceMs)
     || (l.unknownSince !== null && nowMs - l.unknownSince >= unknownGraceMs);
+  // The lane is working: its pane is there, its turn is open, not counted, hasn't ended and isn't
+  // excused (Esc, Pause all, a usage stop, a wait on Blue), and it hasn't failed twice.
+  const working = (l, nowMs) => !l.gone && l.turnOpen && !l.turnHandled && !l.excused && !ended(l, nowMs) && l.failures <= MAX_REBRIEFS;
   // A turn that has ended and isn't counted yet: the core settles it before another brief goes in.
   function unsettled(paneId) {
     if (!lanes.has(paneId)) return false;
@@ -115,41 +123,69 @@ function createLaneWatch(deps) {
     l.unknownSince = null;
     l.unknownTold = false;
     l.readErrorTold = false;
-    if (Number.isInteger(since)) for (const e of l.recent) if (e.seq > since) applyState(l, e.state, e.ms);
+    if (Number.isInteger(since)) {
+      let started = false;
+      for (const e of l.recent) if (e.seq > since) { if (e.state === 'working') started = true; replay(l, e, started); }
+    }
+  }
+  // A state event, or an Esc or usage stop, that came while the brief's send waited for its
+  // confirmation: it belongs to the new turn, so it is applied again now that the turn is open.
+  // A replayed Esc excuses the turn only once a 'working' shows the paste had started it: an Esc
+  // that may have gone in before the paste (or whose 'working' fell between two polls) excuses
+  // nothing, so the turn is counted rather than silently let off.
+  function replay(l, e, started) {
+    if (e.state === INTERRUPT) { if (started && l.turnOpen && !l.turnHandled && !ended(l, e.ms)) l.excused = true; return; }
+    if (e.state === USAGE_STOP) { l.excused = true; return; }
+    applyState(l, e.state, e.ms);
+  }
+  function remember(l, state) {
+    const e = { seq: ++seq, state, ms: t() };
+    l.recent.push(e);
+    if (l.recent.length > RECENT_MAX) l.recent.shift();
+    return e;
   }
   const turnStart = (paneId) => (lanes.has(paneId) ? lanes.get(paneId).turnStart : null);
 
   // A state from pane-status (or 'unknown' when it can't be read).
   function onState(paneId, state) {
     const l = lane(paneId);
-    const ms = t();
-    l.recent.push({ seq: ++seq, state, ms });
-    if (l.recent.length > RECENT_MAX) l.recent.shift();
-    applyState(l, state, ms);
+    const e = remember(l, state);
+    applyState(l, state, e.ms);
   }
   function applyState(l, state, ms) {
     if (EXCUSING_STATES.has(state)) l.excused = true;
     if (state === 'working') { l.excused = false; l.resetAt = null; }
+    // The pane or its process is no longer there, until a later state shows it again ('unknown'
+    // only says the status couldn't be read, so it doesn't bring the pane back).
+    if (state === 'gone') l.gone = true; else if (state !== 'unknown') l.gone = false;
     if (state === 'turn_ended') { if (l.idleSince === null) l.idleSince = ms; } else l.idleSince = null;
     if (state === 'unknown') { if (l.unknownSince === null) l.unknownSince = ms; } else l.unknownSince = null;
   }
 
   // Interrupt (Esc) or Pause all is about to end the turn: it doesn't count as a failure. Only a
   // turn still running is excused; an Esc into a turn that has already ended changes nothing.
-  // Returns the previous value, for undoInterrupt when the Esc could not be sent.
+  // Returns the previous value, for undoInterrupt when the Esc could not be sent. An Esc that lands
+  // while a brief's send waits for its confirmation is kept and replayed into the new turn.
   function onInterrupt(paneId) {
     const l = lane(paneId);
     const was = l.excused;
     if (l.turnOpen && !l.turnHandled && !ended(l, t())) l.excused = true;
+    remember(l, INTERRUPT);
     return was;
   }
-  function undoInterrupt(paneId, was) { lane(paneId).excused = was === true; }
+  function undoInterrupt(paneId, was) {
+    const l = lane(paneId);
+    l.excused = was === true;
+    // The Esc never went in: it is not replayed into a turn either.
+    for (let i = l.recent.length - 1; i >= 0; i--) if (l.recent[i].state === INTERRUPT) { l.recent.splice(i, 1); break; }
+  }
 
   // A usage limit (V7): returns the signal to show, once per reset time.
   function onUsageLimit(paneId, resetAt) {
     const l = lane(paneId);
     const when = resetAt instanceof Date ? resetAt : new Date(resetAt);
     l.excused = true; // a usage stop is never a failed turn, whether or not its time can be read
+    remember(l, USAGE_STOP);
     if (Number.isNaN(when.getTime())) return { type: 'warning', pane_id: paneId, warnings: ['a usage stop came with no readable reset time'] };
     const same = l.resetAt !== null && l.resetAt === when.getTime();
     l.resetAt = when.getTime();
@@ -202,7 +238,8 @@ function createLaneWatch(deps) {
     let reason = null;
     let node = null;
     // A turn ended by Esc, Pause all, a usage stop or a wait on Blue never counts as a failure,
-    // whatever its record says (an Esc can cut a receipt off mid-block); Blue still sees why.
+    // whatever its record says (an Esc can cut a receipt off mid-block). An unreadable record
+    // still shows its node; an excused "failed" receipt or missing record gives no signal.
     if (r.state === 'ok') {
       if (r.receipt && r.receipt.outcome === 'failed' && !l.excused) reason = 'the receipt says failed';
     } else if (r.state === 'unreadable') {
@@ -212,11 +249,20 @@ function createLaneWatch(deps) {
     } else if (r.state === 'none') {
       // Only a turn that has ended counts: a read while the worker still works isn't a failure.
       if (!ended(l, nowMs)) return out;
+      // A briefed pane with no receipt file, or a missing receipts folder, is Mako's wiring fault,
+      // not the worker's missing receipt: Blue is told, and the turn is counted without a failure.
+      if (r.why === 'no_receipt_file' || r.why === 'no_receipts_folder') {
+        l.turnHandled = true;
+        out.push({ type: 'warning', pane_id: paneId, warnings: [r.why === 'no_receipt_file'
+          ? 'this pane has no receipt file set up (a wiring fault in Mako), so its receipt can\'t be checked'
+          : 'the receipts folder is missing, so no receipt record could be written (a wiring fault in Mako, not the worker\'s)'] });
+        return out;
+      }
       if (l.excused) { l.turnHandled = true; return out; }
       const notReceived = r.why === 'not_received' || r.why === 'earlier_turn';
       // The receipt hook may still be writing: a missing record counts only after the grace time.
       if (notReceived && !pastGrace(l, nowMs)) return out;
-      reason = notReceived ? 'receipt not received (the turn ended and no Stop record arrived)' : 'no receipt';
+      reason = notReceived ? 'receipt not received (the turn ended and no receipt record was written)' : 'no receipt';
       node = notReceived ? 'receipt_not_received' : 'no_receipt';
     }
     l.turnHandled = true;
@@ -239,7 +285,7 @@ function createLaneWatch(deps) {
         out.push({ type: 'warning', pane_id: paneId, warnings: [`the pane's status can't be read; its receipt is not checked until it can, or after ${Math.round(unknownGraceMs / 60000)} minutes`] });
       }
       if (l.firstBriefAt !== null && !l.goodReceipt && !l.longRunTold && !isWaitingForReset(paneId)
-          && nowMs - l.firstBriefAt >= longRunMs) {
+          && working(l, nowMs) && nowMs - l.firstBriefAt >= longRunMs) {
         l.longRunTold = true;
         out.push({ type: 'long_run', pane_id: paneId, minutes: Math.floor((nowMs - l.firstBriefAt) / 60000), label: 'long run: no receipt yet' });
       }

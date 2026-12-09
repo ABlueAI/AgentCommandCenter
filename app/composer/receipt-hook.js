@@ -26,7 +26,7 @@
 // EXIT CODE: always 0, and nothing on stdout or stderr: a hook's output lands in the worker's
 // transcript, and a non-zero exit could block the turn. A failure here shows up in the app as
 // "receipt not received" (the receipt watch, lane-watch.js), never as silence: the watch notices a
-// turn that ended with no record.
+// turn that ended with no record, and receipt-store.js names a missing receipts folder.
 
 const path = require('path');
 
@@ -64,15 +64,31 @@ function buildRecord(payloadText, at) {
   return { ...base, state: 'text', message: m };
 }
 
+// On Windows a rename over a file the app (or antivirus) has open fails for a moment with one of
+// these; the rename is tried again a few times, inside the hook's 2-second budget.
+const RENAME_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const RENAME_TRIES = 5;
+const RENAME_WAIT_MS = 50;
+const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+
 // Writes the record atomically: a temporary file in the same folder, then a rename over the target.
-function writeRecord(fs, file, record) {
+// opts (for the tests): tries, waitMs, sleep(ms).
+function writeRecord(fs, file, record, opts) {
+  const o = opts || {};
+  const tries = Number.isInteger(o.tries) && o.tries > 0 ? o.tries : RENAME_TRIES;
+  const waitMs = Number.isInteger(o.waitMs) && o.waitMs >= 0 ? o.waitMs : RENAME_WAIT_MS;
+  const sleep = typeof o.sleep === 'function' ? o.sleep : sleepSync;
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(record), { encoding: 'utf8', mode: 0o600 });
-  try {
-    fs.renameSync(tmp, file);
-  } catch (e) {
-    try { fs.unlinkSync(tmp); } catch { /* nothing left to clean */ }
-    throw e;
+  for (let i = 1; ; i++) {
+    try {
+      fs.renameSync(tmp, file);
+      return;
+    } catch (e) {
+      if (i < tries && e && RENAME_RETRY_CODES.has(e.code)) { sleep(waitMs); continue; }
+      try { fs.unlinkSync(tmp); } catch { /* nothing left to clean */ }
+      throw e;
+    }
   }
 }
 
@@ -108,11 +124,13 @@ function main() {
     const record = over ? { v: RECORD_VERSION, at, state: 'oversize', bytes: total } : buildRecord(Buffer.concat(chunks).toString('utf8'), at);
     chunks = [];
     if (!record) return;
-    try { writeRecord(fs, file, record); } catch { /* the app's watch shows "receipt not received" */ }
+    // A write that still fails after its retries leaves no record: the app's watch shows "receipt
+    // not received", and receipt-store.js names a missing folder.
+    try { writeRecord(fs, file, record); } catch { /* exit 0, nothing printed: see EXIT CODE above */ }
   });
   try { process.stdin.resume(); } catch { process.exitCode = 0; }
 }
 
 if (require.main === module) main();
 
-module.exports = { FILE_ENV, RECORD_VERSION, RECEIPT_MAX_BYTES, STDIN_LIMIT_BYTES, isReceiptFile, buildRecord, writeRecord, receiptHookSettings };
+module.exports = { FILE_ENV, RECORD_VERSION, RECEIPT_MAX_BYTES, STDIN_LIMIT_BYTES, RENAME_TRIES, isReceiptFile, buildRecord, writeRecord, receiptHookSettings };
