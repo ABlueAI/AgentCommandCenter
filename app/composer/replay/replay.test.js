@@ -514,8 +514,11 @@ async function suite() {
     assert(cli.vaultRoot(inVaultFile) === fs.realpathSync(vault), 'a file deep in a folder with .obsidian is in that vault');
     assert(cli.vaultRoot(outside.file) === null, 'a file with no .obsidian above it is in no vault');
     assert(cli.vaultRoot(path.join(vault, 'new', 'r.json')) === fs.realpathSync(vault), 'a report path that doesn\'t exist yet is judged by its parent');
-    assert(/must stay outside the Obsidian vault/.test(cli.privacyRefusal(inVault, { testSet: inVaultFile, out: outOut }) || ''),
+    assert(/^a private test set must stay outside the Obsidian vault/.test(cli.privacyRefusal(inVault, { testSet: inVaultFile, out: outOut }) || ''),
       'a private set inside the vault is refused');
+    const promptOutside = { ...inVault, role_prompt_file: path.join(outside.dir, 'role-prompt.md') };
+    assert(/^a private test set must stay outside the Obsidian vault/.test(cli.privacyRefusal(promptOutside, { testSet: inVaultFile, out: outOut }) || ''),
+      'a private set inside the vault is refused even when its role prompt is outside it');
     const pointed = { ...set, role_prompt_file: path.join(inVaultDir, 'role-prompt.md') };
     assert(/role prompt must stay outside the Obsidian vault/.test(cli.privacyRefusal(pointed, { testSet: outside.file, out: outOut }) || ''),
       'a private set outside the vault whose role prompt points into it is refused');
@@ -529,6 +532,24 @@ async function suite() {
     assert(cli.vaultRoot(path.join(plain, 'x.json')) === null, 'a file named .obsidian doesn\'t make a vault');
     const code = await cli.main(['--test-set', inVaultFile, '--out', path.join(vault, 'replay-report.json')]);
     assert(code === 2 && !fs.existsSync(path.join(vault, 'replay-report.json')), 'the CLI refuses a set in the vault with exit 2 and writes nothing there');
+  }
+  {
+    // A folder whose .obsidian can't be checked (access denied) refuses the private set rather than
+    // passing it: the guard never judges a path it couldn't read.
+    const outside = tempSet((d) => { d.private = true; });
+    const out = path.join(outside.dir, 'report.json');
+    const realStat = fs.statSync;
+    fs.statSync = (p, ...rest) => {
+      if (path.basename(p) === '.obsidian') throw Object.assign(new Error('denied'), { code: 'EACCES' });
+      return realStat(p, ...rest);
+    };
+    try {
+      let threw = '';
+      try { cli.vaultRoot(outside.file); } catch (e) { threw = e.message; }
+      assert(/can't check .*\.obsidian \(EACCES\)/.test(threw), `a .obsidian that can't be checked throws (${threw})`);
+      const code = await cli.main(['--test-set', outside.file, '--out', out]);
+      assert(code === 2 && !fs.existsSync(out), 'the CLI refuses with exit 2 and writes no report when a folder can\'t be checked');
+    } finally { fs.statSync = realStat; }
   }
 
   process.stdout.write('\nthe command, end to end\n');
