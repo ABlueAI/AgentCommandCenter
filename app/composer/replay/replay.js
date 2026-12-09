@@ -259,7 +259,7 @@ function isSensitivePath(p) {
 // marker) is prose, not a path. A lane's files can't take this form (contracts.js RepoPath refuses
 // absolute paths); a no-lanes reply is free text, so it can.
 function isAbsoluteSpelling(raw) {
-  if (/^[A-Za-z]:[\\/]/.test(raw) || /^file:/i.test(raw)) return true;
+  if (/^[A-Za-z]:[\\/]/.test(raw) || /^file:[\\/]/i.test(raw)) return true;
   if (!/^[\\/]/.test(raw)) return false;
   const parts = pathParts(raw);
   return parts.length >= 2 || parts.some((s) => s.includes('.'));

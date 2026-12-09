@@ -336,7 +336,7 @@ async function suite() {
     }
     for (const reply of ['A dash\u2014between words\u2013is prose.', 'Meet at 10:30, then 4:05 pm.', 'Run /usage to see it.', 'Issue #534 is fixed.', 'Note: docs/guide.md is updated.',
       'Updated docs/guide.md#usage and docs/guide.md:4.', 'Ratio 3:2 holds.', 'See https://github.com/x/y and http://localhost:3000/api for it.',
-      'Left a // TODO note.']) {
+      'Left a // TODO note.', 'Each finding cites its file:line.', 'See file:12 in the log.']) {
       assert(planted(reply, docsTask).length === 0, `#534: ordinary prose and allowed paths are not flagged (${JSON.stringify(reply)})`);
     }
   }
