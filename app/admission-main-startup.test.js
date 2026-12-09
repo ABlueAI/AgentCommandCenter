@@ -293,7 +293,17 @@ const LEDGER = 'admission-ledger.json';
     const writeRoot = (root) => fs.writeFileSync(path.join(userDataDir, 'settings.json'),
       JSON.stringify({ projectsRoot: root, selectedRepo: '' }));
     writeRoot(projects);
-    const r = await bootMain({}, { userDataDir });
+    // Issue #568: one folder's read can throw a chosen error (one with no code, as a stub or a
+    // native addon might give).
+    let readdirFails = null;
+    const mainFs = {
+      ...fs,
+      readdirSync(dir, ...args) {
+        if (readdirFails && dir === readdirFails.root) throw readdirFails.error;
+        return fs.readdirSync(dir, ...args);
+      },
+    };
+    const r = await bootMain({}, { userDataDir, mainFs });
     const { handled, webContents } = r.record;
     const trusted = { sender: webContents, senderFrame: webContents.mainFrame };
     const list = handled.get('list-repos');
@@ -319,6 +329,36 @@ const LEDGER = 'admission-ledger.json';
       'a projects root that is a file still returns an empty list');
     assert(refusals().length === 2 && /could not be read \(ENOTDIR: /.test(refusals()[1]),
       'any other read error is reported with its error code, not swallowed (issue #520)');
+
+    // Issue #568: the window is told why the list is empty, and only when it is.
+    assert(!('error' in ok) && none.error === 'missing' && notDir.error === 'unreadable',
+      'list-repos returns error "missing" or "unreadable" on a failed read and no error field otherwise');
+
+    // Issue #568: a folder name cannot forge a second log line or flood it.
+    const forged = path.join(userDataDir, 'gone\nlist-repos refused: forged\u2028\u0085' + 'x'.repeat(600));
+    writeRoot(forged);
+    const forgedList = await list(trusted);
+    const forgedLine = refusals()[2] || '';
+    assert(forgedList.error && forgedList.root === forged && refusals().length === 3,
+      'a projects folder with a line break in its name is still refused once, with its root returned unchanged');
+    assert(!/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(forgedLine) && forgedLine.includes('gone list-repos refused: forged')
+      && forgedLine.length < 600,
+      'the refusal line holds the folder as one cleaned line, cut to a bounded length (issue #568)');
+
+    // Issue #568: an error with no code keeps its own words, cleaned and bounded.
+    writeRoot(projects);
+    readdirFails = { root: projects, error: new Error('drive went away\nsecond line ' + 'y'.repeat(600)) };
+    const uncoded = await list(trusted);
+    readdirFails = null;
+    const uncodedLine = refusals()[3] || '';
+    assert(uncoded.error === 'unreadable' && uncoded.repos.length === 0,
+      'an error with no code still returns an empty list marked unreadable');
+    assert(/could not be read \(unknown-error "drive went away second line y+": /.test(uncodedLine)
+      && !/[\x00-\x1f]/.test(uncodedLine) && uncodedLine.length < 800,
+      'an error with no code is reported with its message on one bounded line, not only "unknown-error" (issue #568)');
+    const coded = await list(trusted);
+    assert(coded.repos.length === 1 && !('error' in coded) && refusals().length === 4,
+      'the folder reads again once the error is gone, with no new refusal');
   }
 
   // ---- (2) VALID configuration: THE REGRESSION ------------------------------------------------
