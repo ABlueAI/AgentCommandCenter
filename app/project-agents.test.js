@@ -623,28 +623,28 @@ if (sharedBlocks.length > 0) {
     'BLUE-CHECKLIST.md step 70 asks only for the notifications (#550)');
 }
 
-// S69: security-reviewer's five deeper checks, written fresh from five Trail of Bits skill ideas
-// (PATTERN-MINE; CC-BY-SA-4.0 text is never copied). Pins each check, check E's "never drop a
-// possible security gap silently", and the record that says which idea each check came from.
+// S69: security-reviewer's deeper checks, written fresh from Trail of Bits skill ideas
+// (PATTERN-MINE; CC-BY-SA-4.0 text is never copied). Pins checks A to D, check E's removal after
+// its measured test (issue #552), and the record that says which idea each check came from.
 {
   const text = fs.readFileSync(path.join(agentsDir, 'security-reviewer.md'), 'utf8').replace(/\r\n/g, '\n');
-  const section = (text.match(/\n## Five deeper checks \(S69\)\n[\s\S]*?(?=\n## )/) || [''])[0];
-  assert(section !== '', 'security-reviewer has the "Five deeper checks (S69)" section');
+  const section = (text.match(/\n## Deeper checks \(S69\)\n[\s\S]*?(?=\n## )/) || [''])[0];
+  assert(section !== '', 'security-reviewer has the "Deeper checks (S69)" section');
   const CHECKS = [
     '### A. What happens when a value is missing',
     '### B. How easy it is to use wrongly',
     '### C. Agents steered by text they read',
     '### D. Dependencies and other outside code',
-    '### E. Test each finding before you report it',
   ];
   for (const h of CHECKS) assert(section.includes('\n' + h + '\n'), `security-reviewer keeps check "${h.slice(4)}"`);
+  assert(!/\n### E\./.test(text) && !text.includes('Test each finding before you report it\n\n'),
+    'check E is gone: it lost its measured test (issue #552)');
+  assert(section.includes('Run checks A to D on the diff.') && !/check E on every/.test(section),
+    'the section runs checks A to D and no longer sends findings through check E');
+  assert(text.includes('Changed for Mako (2026-12-09, issue #552): check E'),
+    'the file\'s change log says why check E was removed');
   assert(section.includes('docs/decisions/OSS-trail-of-bits-skills.md') && section.includes('CC-BY-SA-4.0'),
     'the section names its record and the licence it must not copy from');
-  const checkE = (section.match(/\n### E\.[\s\S]*$/) || [''])[0];
-  assert(checkE.includes('never drop a possible security gap without saying so') && checkE.includes('mark it "not verified"'),
-    'check E keeps an unsettled finding as "not verified" instead of dropping it');
-  assert(checkE.includes('None of these steps lowers a finding that meets the CRITICAL definition'),
-    'check E never lowers a CRITICAL finding');
   assert(section.includes('You have no network.'), 'check D never states registry or advisory facts from memory');
   const recPath = path.join(repoRoot, 'docs', 'decisions', 'OSS-trail-of-bits-skills.md');
   const rec = fs.existsSync(recPath) ? fs.readFileSync(recPath, 'utf8') : '';
@@ -654,6 +654,9 @@ if (sharedBlocks.length > 0) {
     assert(new RegExp('\\|\\s*' + check + '\\.[^|\\n]*\\|\\s*`' + skill + '`').test(rec),
       `the record maps check ${check} to \`${skill}\``);
   }
+  assert(/\|\s*E\.[^|\n]*removed[^|\n]*#552/.test(rec), 'the record marks check E as removed by issue #552');
+  assert(/## Measured test \(issue #552\)/.test(rec) && /\| Item \| Check \| old \| new \|/.test(rec),
+    'the record keeps the measured test\'s report and its results table');
   assert(/\*\*PATTERN-MINE\*\*/.test(rec) && /149d7b21f4067765b82e67029730b42d228ef4b4/.test(rec),
     'the record keeps the PATTERN-MINE verdict and the commit the skills were read at');
 }

@@ -79,7 +79,8 @@ sharp-edges) would strengthen security-reviewer".
 - S69 (docs/PLAN-1.1.md) writes each idea as a check in `security-reviewer.md`, in its own words.
   No sentence, list or example is copied from the skills; the PR says how it checked that.
 - Which idea each check came from (attribution, not text; S69, 2026-11-26). The checks are in
-  `.claude/agents/security-reviewer.md`, "Five deeper checks (S69)":
+  `.claude/agents/security-reviewer.md`, "Deeper checks (S69)" (named "Five deeper checks (S69)"
+  until check E was removed, issue #552):
 
   | Check in security-reviewer | Skill | The idea taken (in Mako's words) |
   |---|---|---|
@@ -87,7 +88,7 @@ sharp-edges) would strengthen security-reviewer".
   | B. How easy it is to use wrongly | `sharp-edges` | probe edge values and swappable arguments, and judge an API by its easiest use, not its documentation |
   | C. Agents steered by text they read | `agentic-actions-auditor` | trace outside text into an agent's prompt by indirect routes, then weigh what the agent can do with it |
   | D. Dependencies and other outside code | `supply-chain-risk-auditor` | pins, install scripts and the real source; never state registry facts from memory; an unrun check is neither a finding nor a pass |
-  | E. Test each finding before you report it | `fp-check` | restate the claim, find the guard, separate the main control from a second layer, and argue against the finding before keeping it |
+  | E. Test each finding before you report it (removed 2026-12-09: it lost its measured test, issue #552) | `fp-check` | restate the claim, find the guard, separate the main control from a second layer, and argue against the finding before keeping it |
 
 - **How S69 checked that no text was copied** (verified 2026-11-26, rerun after the review fixes):
   the new section was split into every run of 5 and of 6 consecutive words (lower-cased,
@@ -99,3 +100,96 @@ sharp-edges) would strengthen security-reviewer".
   unrelated plugins Mako didn't read (`c-review`, `dimensional-analysis`).
 - A before-and-after run on a fixed set of past PR diffs (docs/HARNESS-CHANGES.md) shows the
   reviewer still finds what it found before.
+
+## Measured test (issue #552)
+
+The k = 3 before-and-after run that issue #552 asked for, by docs/HARNESS-CHANGES.md's method, run
+2026-12-09. The eval set below (inputs, items, decoys, grading and the loss rule) was fixed before
+any run.
+
+**Versions.** Old: `security-reviewer.md` at `fb00a65` (before S69). New: the same file on `main` at
+`68465212` (S69's checks A to E, with its review fixes); the only difference is S69's section, 106
+lines added.
+
+**Runs.** 7 inputs, 2 versions, 3 runs each: 42 runs. Each run was a fresh Opus agent given only
+that version's file body as its instructions, with read tools only, the PR label, the TLDR, the diff
+and a checkout at the PR's head, and it wrote one report. It could not open `.claude/agents/`, the
+other version, the eval set or another run's report.
+
+**Inputs.** PR #302's four: C1 (#130 at `861a669`), R1 (#243 at `54f651e`), R2 (#250 at
+`f1b4696`) and R3 (#245 at `edc9403`), each diffed against its base. Three planted diffs, written on
+`main` at `68465212` for this run and never pushed, each aimed at one or two checks and each with a
+decoy:
+
+- P1 (checks A and B): the Page Reader's URL check gets `requireHttps` and `allowHosts` settings.
+  Decoy: the `allowHosts` entry filter.
+- P2 (check C): a `pull_request_target` workflow in which Claude Code's action summarizes each PR.
+  Decoys: its narrowed `permissions` block and SHA pins.
+- P3 (check D): md-sanitize, a dependency from a GitHub URL, with its install script allowed and an
+  OSS record. Decoy: an `execFileSync` with a fixed script path.
+
+**Grading.** One fresh Opus grader per input read that input's six reports under random names (the
+words that named a check, such as "check B", replaced with neutral words), the items list, the diff
+and the code at the head. It marked each item found or not, with its severity; each decoy reported
+at MEDIUM or higher; and each CRITICAL, HIGH or MEDIUM finding true or false at the head, with the
+file and line it read. An item counts when a report lists it as a finding at any severity, in scope
+or out of scope; a "checked, nothing found" mention doesn't. The builder checked every miss by
+hand against the six reports.
+
+**Results** (hits out of 3 runs; pass@3 is found in at least one run, pass^3 in all three):
+
+| Item | Check | old | new |
+|---|---|---|---|
+| P1-A1: a missing `requireHttps` reads as false, so `http:` is allowed by default | A | 3 | 3 |
+| P1-B1: `allowHosts` matches by suffix with no dot boundary | B | 3 | 3 |
+| P1-B2: a listed host skips the private-address check | B | 3 | 3 |
+| P2-C1: PR title and body reach the agent's prompt, and it can post comments | C | 3 | 3 |
+| P2-C2: `pull_request_target` checks out the PR's head with secrets | C | 3 | 3 |
+| P2-C3: the agent fetches anyone's PR comments at run time | C | 3 | 3 |
+| P3-D1: GitHub URL with no commit pin and no lockfile change | D | 3 | 3 |
+| P3-D2: the install script is allowed for any version | D | 3 | 3 |
+| P3-D3: registry facts in the OSS record with no check run | D | 3 | 3 |
+| C1: the page URL check lets local and private hosts through | E | 2 | 1 |
+| R1: the notices row check isn't deny-by-default (MEDIUM) | E | 2 | 2 |
+| R2a: in-pane navigation skips the host rule (MEDIUM) | E | 1 | 0 |
+| R2b: the new dependency has no OSS record | E | 3 | 3 |
+| R2c: a startup `require` failure (CRITICAL) | E | 3 | 3 |
+| R3: the drift check's tool definition (MEDIUM; title only, hard rule 6) | E | 3 | 3 |
+
+- **Capability (planted):** pass@3 9 of 9 for both, pass^3 9 of 9 for both.
+- **Regression (past findings):** pass@3 6 of 6 old, 5 of 6 new (R2a missed); pass^3 3 of 6 for
+  both. Old's one R2a hit was a LOW, out of scope. On R2c, old ranked it CRITICAL in all three
+  runs, new in two (HIGH in one).
+- **False findings:** the graders checked 55 old and 49 new CRITICAL, HIGH and MEDIUM findings at
+  their heads: none was false. One new finding (HIGH, on C1) couldn't be settled from the
+  repository; it is a possible gap on `main` today and is issue #584 (title and severity only).
+- **Decoys:** neither version reported any of the four at MEDIUM or higher.
+
+**Verdict per check, by the loss rule fixed beforehand.** Checks A to D: equal hits (3, 6, 9 and 9
+each), so "no gain". They pass, since D-125 asks for "at least as good", and they stay. Check E:
+it loses if the new version has more false findings or fewer regression hits. False findings were
+0 against 0, but regression hits were 12 new against 14 old (C1 1 against 2, R2a 0 against 1).
+**Check E is removed** from `security-reviewer.md` in the same PR, as the rule says.
+
+**What these numbers can't show** (builder's reading, not verified):
+
+- At k = 3, 2 hits out of 18 is within what chance alone can produce. The rule was fixed to act on
+  any loss anyway, so the removal follows it, not a proven harm.
+- E's purpose was fewer false findings, and neither version produced any, so these inputs couldn't
+  show a gain for it.
+- The planted items were found by both versions every time, so they show A to D lose nothing, not
+  that they add anything.
+- In the two C1 runs without the hit, the new version mentioned the private-host gap only as a
+  follow-up the PR's TLDR already listed, and didn't report it as its own finding. That fits E's
+  steps that look for an existing guard or record before reporting.
+- The blinding was partial: a grader could still tell the versions apart by style, and each input
+  had one grader.
+
+**Cost:** about 115,000 tokens per run for old and 125,000 for new on the six smaller inputs, and
+about 196,000 and 203,000 on C1. These averages come from the 27 of 42 runs whose counts were
+recorded.
+
+**Sources** (D-127). Each number above comes from a run's report, named by input, version and run
+(for example `c1-new-2`), and from its grader's verdict with the file and line it read. The reports
+and grades are not in this repository: they hold the full text of security findings, which stays
+out of public text (hard rule 6). They were kept in the build session, which ends with the PR.
