@@ -1,20 +1,21 @@
 # Mako (desktop app)
 
 A one-click **dark launcher** that ties your agentic dev tools into a single window:
-parallel **Claude / Codex / Gemini** agents running in **embedded terminals**, the
-**Vibe Kanban** board, **VSCode**, and **GitHub** — each agent isolated in its own
+parallel **Claude / Codex / Gemini** agents running in **embedded terminals**,
+**VSCode**, and **GitHub** — each agent isolated in its own
 git worktree. A BridgeSpace-style ADE built on proven tools.
 
 ## Run it
 ```powershell
 cd D:\Workspace\agent-command-center\app
-npm install      # first time only (pulls Electron + node-pty + xterm)
+npm ci           # first time, and again after a pull that changes package-lock.json (Electron + node-pty + xterm)
 npm start
 ```
 (Or double-click the **Mako** desktop shortcut.)
 
 ## What it does
-- **Repo picker** — scans your projects root (default `D:\Workspace`, change with 📁) for git repos.
+- **Repo picker** — scans your projects root (default `D:\Workspace`; change it with 📁 in the top bar,
+  or in **Settings** → **Today's settings** → **Change projects folder**) for git repos.
 - **Embedded terminals** — agents run *inside* the app: "+ New" creates an `agent/<id>`
   worktree in `%LOCALAPPDATA%\Mako\worktrees` (a short generated id; the optional name you type is
   only shown; via `../scripts/new-agent.ps1`) and opens a real ConPTY terminal running your
@@ -22,9 +23,6 @@ npm start
   Agent cards also re-open a terminal, open VSCode, or remove the worktree.
 - **Themes** — 5 dark themes (Obsidian, Void, Dracula, Nord, Synthwave) via the top-bar
   switcher; persists and re-themes live terminals.
-- **Vibe Kanban** — the board button launches the installed standalone desktop app
-  (resolved via saved path / Start Menu shortcut / common dirs, with a Locate fallback).
-  *Not* embedded: vibe-kanban's hosted download server shut down with Bloop in 2026.
 - **Quick launchers** — open the active repo in VSCode, its GitHub page, or a terminal.
 
 ## Architecture

@@ -663,8 +663,9 @@ account stays clear of GitHub's abuse detection.
   agent needs him to check on a PC goes in BLUE-CHECKLIST.md for the next of those evenings, and
   only if "PC checks" under "The shared brain" allows it (D-095).
 - **The commander and the watcher** (Blue, 2026-11-24; docs/DECISIONS.md, D-084): "Mako command",
-  a local Claude chat on Blue's always-on H1 PC (plan row S67, which Blue sets up there,
-  BLUE-CHECKLIST.md step 80), runs the build. On a 30-minute heartbeat it starts and resumes cloud
+  the desktop scheduled task "Mako command tick" on Blue's always-on H1 PC (plan row S67, which
+  Blue sets up there, BLUE-CHECKLIST.md step 80; the task replaced D-084's "local Claude chat" by
+  Blue's 2026-11-25 design decision, docs/DECISIONS.md), runs the build. On a 30-minute heartbeat it starts and resumes cloud
   work sessions on `READY` work, paces usage to about 95% of each 5-hour window, and stops when
   Blue pauses the runner routine or turns off its tick task ("Deciding without asking"). It works as the agent account, never `ABlueAI`,
   under every rule in this file (it never merges, counts GitHub writes against "Agent-account
