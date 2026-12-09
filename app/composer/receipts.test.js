@@ -13,7 +13,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const hook = require('./receipt-hook');
-const { createReceiptStore, RECORD_MAX_BYTES } = require('./receipt-store');
+const { createReceiptStore, receiptReader, RECORD_MAX_BYTES } = require('./receipt-store');
 const contracts = require('./contracts');
 
 let passed = 0, failed = 0;
@@ -141,6 +141,15 @@ process.stdout.write('The store (receipt-store.js)\n');
   const broken = createReceiptStore({ fs: { statSync: () => { const e = new Error('EACCES'); e.code = 'EACCES'; throw e; }, readFileSync: () => '' }, fileFor: fileOf });
   r = broken.read('p-ok');
   assert(r.state === 'unreadable' && /EACCES/.test(r.reason), 'a record that can\'t be read is unreadable with the reason, never "no receipt"');
+  assert(r.why === 'read_error', 'and marked as Mako\'s own read error, so the lane watch doesn\'t charge it to the worker');
+  assert(store.read('p-ok').why !== 'read_error' && store.read('p-malformed').why !== 'read_error', 'a record the worker got wrong is not a read error');
+  const asked = [];
+  const reader = receiptReader({ read: (pane, since) => { asked.push([pane, since]); return { state: 'none', why: 'not_received' }; } }, { turnStart: () => '2026-12-08T10:01:00.000Z' });
+  reader('pane-1');
+  assert(asked.length === 1 && asked[0][1] === '2026-12-08T10:01:00.000Z', 'receiptReader passes the turn\'s start on every read, so an earlier turn\'s record never counts');
+  let readerErr = null;
+  try { receiptReader({ read() {} }, {}); } catch (e) { readerErr = e; }
+  assert(readerErr instanceof TypeError, 'receiptReader refuses to be built without a lane watch');
 }
 
 try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* temp */ }

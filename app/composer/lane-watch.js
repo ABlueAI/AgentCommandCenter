@@ -10,10 +10,20 @@
 //        tier); after the second the node turns red, Blue is told once with the last reason, and
 //        mayBrief() refuses every further brief with rebrief_limit_reached. A turn that ends because
 //        the pane waits on Blue, waits for a usage reset, is paused or is interrupted doesn't count.
+//        Every turn is counted before the next brief goes in: unsettled() names a turn that has
+//        ended and isn't counted yet, and the core reads its receipt (or holds the brief) first.
+//        A done receipt ends the episode: the failure count goes back to 0.
+//        Reasons kept here (lastFailure, and the refusal mayBrief gives the Composer) are fixed
+//        categories, never the worker's or the parser's words; the details go to Blue only.
 //   V4a  "receipt not received": the pane-status reporter fails silently by design, so a Stop that
-//        never arrives must still be noticed. Once a briefed pane has been idle (turn ended, or a
-//        status that can't be read) for RECEIPT_GRACE_MS, tick() asks the core to read the receipt
-//        (receipt_due); a missing record is "receipt not received", a failure like "no receipt".
+//        never arrives must still be noticed. Once a briefed pane's turn has ended for
+//        RECEIPT_GRACE_MS, tick() asks the core to read the receipt (receipt_due); a missing record
+//        is "receipt not received", a failure like "no receipt". Within the grace time a missing
+//        record is not counted: the receipt hook and the status reporter are separate Stop hooks,
+//        so the record can land a moment after the state. A status that can't be read ('unknown',
+//        which is also what a long model call or tool call looks like once the status goes stale)
+//        is not the end of a turn: Blue gets a warning after the grace time, and it counts as a
+//        turn whose Stop never arrived only after UNKNOWN_GRACE_MS (30 minutes).
 //   V4d  "long run": a lane working LONG_RUN_MS (90 minutes, a placeholder until real lanes are
 //        measured) since its first brief with no good receipt turns red, once. Nothing stops.
 //   V7   "failed tries": the same lane's tool calls failing FAILED_TRIES_LIMIT (5) times in a row
@@ -25,10 +35,10 @@
 
 const LONG_RUN_MS = 90 * 60 * 1000;
 const RECEIPT_GRACE_MS = 15 * 1000;
+const UNKNOWN_GRACE_MS = 30 * 60 * 1000;
 const FAILED_TRIES_LIMIT = 5;
 const MAX_REBRIEFS = 1; // V3a: one new brief after a failure, never a third try
 
-const IDLE_STATES = new Set(['turn_ended', 'unknown']);
 const EXCUSING_STATES = new Set(['needs_you', 'paused', 'waiting_for_reset']);
 
 function hhmm(date) {
@@ -41,20 +51,37 @@ function createLaneWatch(deps) {
   const now = typeof d.now === 'function' ? d.now : () => new Date();
   const longRunMs = Number.isInteger(d.longRunMs) ? d.longRunMs : LONG_RUN_MS;
   const graceMs = Number.isInteger(d.receiptGraceMs) ? d.receiptGraceMs : RECEIPT_GRACE_MS;
+  const unknownGraceMs = Number.isInteger(d.unknownGraceMs) ? d.unknownGraceMs : UNKNOWN_GRACE_MS;
   const triesLimit = Number.isInteger(d.failedTriesLimit) ? d.failedTriesLimit : FAILED_TRIES_LIMIT;
   const formatTime = typeof d.formatTime === 'function' ? d.formatTime : hhmm;
   const lanes = new Map();
   const t = () => now().getTime();
+  let seq = 0; // orders state events, so a brief's start can replay those that came during its send
+  const RECENT_MAX = 20;
 
   function lane(paneId) {
     if (!lanes.has(paneId)) {
       lanes.set(paneId, {
         firstBriefAt: null, turnStart: null, turnOpen: false, turnHandled: false, excused: false,
-        idleSince: null, failures: 0, lastFailure: null, laneFailedTold: false,
+        idleSince: null, unknownSince: null, unknownTold: false, readErrorTold: false,
+        failures: 0, lastFailure: null, laneFailedTold: false,
         goodReceipt: false, longRunTold: false, failedStreak: 0, streakTold: false, resetAt: null,
+        recent: [], // the last state events: { seq, state, ms }
       });
     }
     return lanes.get(paneId);
+  }
+
+  // The turn has ended: its state says so, or its status has been unreadable past UNKNOWN_GRACE_MS
+  // (a Stop that never arrived). pastGrace: and the receipt hook has had its grace time to write.
+  const ended = (l, nowMs) => l.idleSince !== null || (l.unknownSince !== null && nowMs - l.unknownSince >= unknownGraceMs);
+  const pastGrace = (l, nowMs) => (l.idleSince !== null && nowMs - l.idleSince >= graceMs)
+    || (l.unknownSince !== null && nowMs - l.unknownSince >= unknownGraceMs);
+  // A turn that has ended and isn't counted yet: the core settles it before another brief goes in.
+  function unsettled(paneId) {
+    if (!lanes.has(paneId)) return false;
+    const l = lanes.get(paneId);
+    return l.turnOpen && !l.turnHandled && ended(l, t());
   }
 
   // Before a brief goes in: null when it may, or a refusal { code, reason }. `rebrief` says this
@@ -62,42 +89,68 @@ function createLaneWatch(deps) {
   function mayBrief(paneId) {
     const l = lane(paneId);
     if (l.failures > MAX_REBRIEFS) {
-      return { code: 'rebrief_limit_reached', reason: `the lane failed ${l.failures} times; last: ${l.lastFailure || 'no reason recorded'}`.slice(0, 300) };
+      return { code: 'rebrief_limit_reached', reason: `the lane failed ${l.failures} times; last: ${l.lastFailure || 'no reason recorded'}` };
     }
     return null;
   }
   const isRebrief = (paneId) => lane(paneId).failures === MAX_REBRIEFS;
+  const failuresOf = (paneId) => (lanes.has(paneId) ? lanes.get(paneId).failures : 0);
 
-  // A brief was delivered (or queued and then delivered): a new turn starts now.
-  function onBriefSent(paneId) {
+  // Taken just before a brief's paste: the state events after it belong to the new turn.
+  const mark = () => seq;
+
+  // A brief was delivered (or queued and then delivered): a new turn starts. `at` is the time taken
+  // just before the paste, so a record the turn writes is never older than its start. `since`, the
+  // mark() taken then, replays the state events that arrived while the send waited for its
+  // confirmation: a turn that started and ended between two polls is still seen to have ended.
+  function onBriefSent(paneId, at0, since) {
     const l = lane(paneId);
-    const at = now();
+    const at = at0 instanceof Date ? at0 : now();
     if (l.firstBriefAt === null) l.firstBriefAt = at.getTime();
     l.turnStart = at.toISOString();
     l.turnOpen = true;
     l.turnHandled = false;
     l.excused = false;
     l.idleSince = null;
+    l.unknownSince = null;
+    l.unknownTold = false;
+    l.readErrorTold = false;
+    if (Number.isInteger(since)) for (const e of l.recent) if (e.seq > since) applyState(l, e.state, e.ms);
   }
   const turnStart = (paneId) => (lanes.has(paneId) ? lanes.get(paneId).turnStart : null);
 
   // A state from pane-status (or 'unknown' when it can't be read).
   function onState(paneId, state) {
     const l = lane(paneId);
+    const ms = t();
+    l.recent.push({ seq: ++seq, state, ms });
+    if (l.recent.length > RECENT_MAX) l.recent.shift();
+    applyState(l, state, ms);
+  }
+  function applyState(l, state, ms) {
     if (EXCUSING_STATES.has(state)) l.excused = true;
     if (state === 'working') { l.excused = false; l.resetAt = null; }
-    if (IDLE_STATES.has(state)) { if (l.idleSince === null) l.idleSince = t(); } else l.idleSince = null;
+    if (state === 'turn_ended') { if (l.idleSince === null) l.idleSince = ms; } else l.idleSince = null;
+    if (state === 'unknown') { if (l.unknownSince === null) l.unknownSince = ms; } else l.unknownSince = null;
   }
 
-  // Interrupt (Esc) or Pause all ended the turn: it doesn't count as a failure.
-  function onInterrupt(paneId) { lane(paneId).excused = true; }
+  // Interrupt (Esc) or Pause all is about to end the turn: it doesn't count as a failure. Only a
+  // turn still running is excused; an Esc into a turn that has already ended changes nothing.
+  // Returns the previous value, for undoInterrupt when the Esc could not be sent.
+  function onInterrupt(paneId) {
+    const l = lane(paneId);
+    const was = l.excused;
+    if (l.turnOpen && !l.turnHandled && !ended(l, t())) l.excused = true;
+    return was;
+  }
+  function undoInterrupt(paneId, was) { lane(paneId).excused = was === true; }
 
   // A usage limit (V7): returns the signal to show, once per reset time.
   function onUsageLimit(paneId, resetAt) {
     const l = lane(paneId);
     const when = resetAt instanceof Date ? resetAt : new Date(resetAt);
+    l.excused = true; // a usage stop is never a failed turn, whether or not its time can be read
     if (Number.isNaN(when.getTime())) return { type: 'warning', pane_id: paneId, warnings: ['a usage stop came with no readable reset time'] };
-    l.excused = true;
     const same = l.resetAt !== null && l.resetAt === when.getTime();
     l.resetAt = when.getTime();
     return same ? null : { type: 'waiting_for_reset', pane_id: paneId, reset_at: when.toISOString().replace(/\.\d{3}Z$/, 'Z'), label: `waiting for reset at ${formatTime(when)}` };
@@ -130,29 +183,45 @@ function createLaneWatch(deps) {
   }
 
   // The checked receipt for this pane's current turn (receipt-store.js read via the adapter).
-  // Returns the signals it causes. Counted once per turn.
+  // Returns the signals it causes. Counted once per turn, and only once the turn has ended.
   function onReceipt(paneId, r) {
     const l = lane(paneId);
     const out = [];
     if (!r || typeof r.state !== 'string') return [{ type: 'warning', pane_id: paneId, warnings: ['a receipt read gave no state'] }];
-    if (r.state === 'ok') {
-      if (r.receipt && r.receipt.outcome === 'done') l.goodReceipt = true;
-    }
+    const done = r.state === 'ok' && r.receipt && r.receipt.outcome === 'done';
+    if (done) l.goodReceipt = true;
     if (!l.turnOpen || l.turnHandled) return out; // a re-read of a turn already counted
+    const nowMs = t();
+    const detail = r.reason ? { reason: String(r.reason).slice(0, 300) } : {};
+    // Mako couldn't read the file (a busy or locked file, or the read threw): not the worker's
+    // failure. Blue is told once per turn and the next read counts the turn.
+    if (r.state === 'unreadable' && r.why === 'read_error') {
+      if (!l.readErrorTold) { l.readErrorTold = true; out.push({ type: 'receipt_unreadable', pane_id: paneId, ...detail }); }
+      return out;
+    }
     let reason = null;
     let node = null;
-    if (r.state === 'ok' && r.receipt && r.receipt.outcome === 'failed') reason = 'the receipt says failed';
-    else if (r.state === 'unreadable') { reason = `receipt unreadable: ${r.reason || 'no reason'}`; node = 'receipt_unreadable'; }
-    else if (r.state === 'none') {
+    // A turn ended by Esc, Pause all, a usage stop or a wait on Blue never counts as a failure,
+    // whatever its record says (an Esc can cut a receipt off mid-block); Blue still sees why.
+    if (r.state === 'ok') {
+      if (r.receipt && r.receipt.outcome === 'failed' && !l.excused) reason = 'the receipt says failed';
+    } else if (r.state === 'unreadable') {
+      if (!ended(l, nowMs)) return out; // the turn hasn't ended: this isn't its record yet
+      node = 'receipt_unreadable';
+      if (!l.excused) reason = 'receipt unreadable';
+    } else if (r.state === 'none') {
       // Only a turn that has ended counts: a read while the worker still works isn't a failure.
-      if (l.idleSince === null) return out;
+      if (!ended(l, nowMs)) return out;
       if (l.excused) { l.turnHandled = true; return out; }
       const notReceived = r.why === 'not_received' || r.why === 'earlier_turn';
+      // The receipt hook may still be writing: a missing record counts only after the grace time.
+      if (notReceived && !pastGrace(l, nowMs)) return out;
       reason = notReceived ? 'receipt not received (the turn ended and no Stop record arrived)' : 'no receipt';
       node = notReceived ? 'receipt_not_received' : 'no_receipt';
     }
     l.turnHandled = true;
-    if (node) out.push({ type: node, pane_id: paneId, ...(r.reason ? { reason: String(r.reason).slice(0, 300) } : {}) });
+    if (done && l.failures <= MAX_REBRIEFS) { l.failures = 0; l.lastFailure = null; } // the episode ended well
+    if (node) out.push({ type: node, pane_id: paneId, ...detail });
     if (reason) { const s = fail(paneId, reason); if (s) out.push(s); }
     return out;
   }
@@ -163,8 +232,11 @@ function createLaneWatch(deps) {
     const out = [];
     const nowMs = t();
     for (const [paneId, l] of lanes) {
-      if (l.turnOpen && !l.turnHandled && l.idleSince !== null && nowMs - l.idleSince >= graceMs) {
+      if (l.turnOpen && !l.turnHandled && pastGrace(l, nowMs)) {
         out.push({ type: 'receipt_due', pane_id: paneId });
+      } else if (l.turnOpen && !l.turnHandled && l.unknownSince !== null && !l.unknownTold && nowMs - l.unknownSince >= graceMs) {
+        l.unknownTold = true;
+        out.push({ type: 'warning', pane_id: paneId, warnings: [`the pane's status can't be read; its receipt is not checked until it can, or after ${Math.round(unknownGraceMs / 60000)} minutes`] });
       }
       if (l.firstBriefAt !== null && !l.goodReceipt && !l.longRunTold && !isWaitingForReset(paneId)
           && nowMs - l.firstBriefAt >= longRunMs) {
@@ -181,7 +253,7 @@ function createLaneWatch(deps) {
     return { failures: l.failures, last_failure: l.lastFailure, long_run: l.longRunTold, failed_tries: l.streakTold, waiting_for_reset: isWaitingForReset(paneId) };
   };
 
-  return { mayBrief, isRebrief, onBriefSent, turnStart, onState, onInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
+  return { mayBrief, isRebrief, failuresOf, unsettled, mark, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
 }
 
-module.exports = { createLaneWatch, LONG_RUN_MS, RECEIPT_GRACE_MS, FAILED_TRIES_LIMIT, MAX_REBRIEFS };
+module.exports = { createLaneWatch, LONG_RUN_MS, RECEIPT_GRACE_MS, UNKNOWN_GRACE_MS, FAILED_TRIES_LIMIT, MAX_REBRIEFS };

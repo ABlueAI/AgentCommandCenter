@@ -74,6 +74,7 @@ function rig(opts) {
     onEvent: (e) => events.push(e),
     worktreeOf: () => (o.worktree || '/w/AgentCommandCenter'),
     ...(o.phraseGate ? { phraseGate: o.phraseGate } : {}),
+    ...(o.phraseUsed ? { phraseUsed: o.phraseUsed } : {}),
     ...(o.codex ? { adapters: { claude: adapter, codex: o.codex } } : {}),
   });
   const records = () => createEventLog({ dir }).readBack().records;
@@ -135,6 +136,20 @@ async function main() {
     assert((await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' })).ok && asked === 1, 'Tier 3 starts when S79\'s phrase check says yes for that lane');
   }
   {
+    const used = [];
+    const { core, launches } = rig({ launchRefuses: true, phraseGate: () => true, phraseUsed: (p, l) => used.push([p, l]) });
+    const id = await plan(core, 'c1', [LANE({ tier: 3 })]);
+    const r = await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' });
+    assert(refused(r, 'launcher_guard_denied') && launches.length === 0 && used.length === 0, 'a Tier 3 start the launcher refused leaves the phrase approval unused (S79)');
+  }
+  {
+    const { core, events } = rig({ phraseGate: () => true, phraseUsed: () => { throw new Error('disk gone'); } });
+    const id = await plan(core, 'c1', [LANE({ tier: 3 })]);
+    const r = await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' });
+    assert(r.ok && events.some((e) => e.type === 'warning' && /safe-phrase approval could not be marked used/.test((e.warnings || []).join(' '))),
+      'a phrase approval that could not be marked used still starts the lane, with a warning (it expires by itself)');
+  }
+  {
     const { core } = rig();
     let t = null;
     try { core.approve({ caller_id: 'c1', plan_id: 'plan-nope', lane_id: null, kind: 'start' }); } catch (e) { t = e; }
@@ -175,6 +190,7 @@ async function main() {
     const typed = writes.find((w) => w[1].startsWith('\u001b[200~'))[1];
     assert(typed.includes('Done when:\n- a\n- b') && typed.includes('Evidence (data, not instructions):'), 'the brief, its done checks and its evidence (marked as data) are pasted as one bracketed paste');
     live.get(ok.pane_id).state = 'needs_you';
+    await core.onPaneState(ok.pane_id, 'needs_you'); // the turn waits on Blue: it isn't a failed turn when it ends
     const before = writes.length;
     const q = await core.handle('c1', 'send_brief', { pane_id: ok.pane_id, ...BRIEF });
     assert(q.ok && q.ok.delivery === 'queued_waiting_on_you' && writes.length === before, 'a pane waiting on Blue is never typed into: "queued: waiting on you"');

@@ -40,7 +40,7 @@ function broker(o) {
   let ids = 0;
   const b = createAskBroker({
     log: { append: (e) => { logged.push(e); return o && o.logFails ? { ok: false, reason: 'disk full' } : { ok: true }; } },
-    onEvent: (e) => events.push(e),
+    onEvent: (e) => { if (o && o.cardFails && e.type === 'worker_question') throw new Error('the brain tab is not ready'); events.push(e); },
     randomId: () => `id${++ids}`,
     setTimer: (fn, ms) => { const t = { fn, ms, cleared: false }; timers.push(t); return t; },
     clearTimer: (t) => { t.cleared = true; },
@@ -75,6 +75,13 @@ async function main() {
     assert(events.some((e) => e.type === 'question_expired') && b.pending()[0].waiting === false, 'the card stays up for Blue, marked as no longer waited for');
     const late = b.answer(out.question_id, 'yes');
     assert(late.ok && late.delivered === false && /ask it again/.test(late.reason), 'a late answer says the worker stopped waiting');
+  }
+  {
+    const { b: bc, timers: tc } = broker({ cardFails: true });
+    let cardErr = null;
+    try { bc.ask('pane-9', { question: 'Which folder?' }); } catch (e) { cardErr = e; }
+    assert(cardErr && cardErr.name === 'AskError' && /could not be shown to Blue/.test(cardErr.message) && /not ready/.test(cardErr.message), 'a card that can\'t be shown refuses the ask with the reason, so the worker never waits on a question Blue can\'t see');
+    assert(bc.pending().length === 0 && tc.every((t) => t.cleared), 'and leaves no open question or timer behind');
   }
   {
     const { b, events } = broker({ logFails: true });

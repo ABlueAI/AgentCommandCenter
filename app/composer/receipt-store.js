@@ -10,7 +10,8 @@
 // Every answer is one of the contract's three states, and every problem is named:
 //   ok          a receipt that fits its schema; certainty labels exactly as the worker gave them (V4b)
 //   unreadable  with the reason: the record or the receipt didn't fit, was too large, wasn't text,
-//               or the file couldn't be read (never read as "no receipt")
+//               or the file couldn't be read (never read as "no receipt"; that last one, Mako's own
+//               read error, also carries why: 'read_error')
 //   none        no receipt this turn: no record at all, a record from an earlier turn, or a final
 //               message with no receipt block. `why` says which, so the watch can tell "no receipt"
 //               from "receipt not received" (the hook never wrote).
@@ -32,6 +33,9 @@ const RECORD_KEYS = { text: ['v', 'at', 'state', 'message'], missing: ['v', 'at'
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 
 const unreadable = (reason, at) => ({ state: 'unreadable', reason: String(reason).slice(0, 300), ...(at ? { at } : {}) });
+// Mako itself couldn't read the file (a busy or locked file, often antivirus on Windows): why says
+// so, and the lane watch doesn't charge it to the worker (lane-watch.js).
+const readError = (reason) => ({ ...unreadable(reason), why: 'read_error' });
 
 function createReceiptStore(deps) {
   const d = deps || {};
@@ -43,19 +47,19 @@ function createReceiptStore(deps) {
   //   turn's and doesn't count (absent: any record counts).
   function read(paneId, since) {
     let file;
-    try { file = d.fileFor(paneId); } catch (e) { return unreadable(`the receipt file for ${paneId} can't be named (${e && e.message ? e.message : e})`); }
+    try { file = d.fileFor(paneId); } catch (e) { return readError(`the receipt file for ${paneId} can't be named (${e && e.message ? e.message : e})`); }
     if (file === null || file === undefined) return { state: 'none', why: 'no_receipt_file' };
     if (!isReceiptFile(file)) return unreadable('the receipt file is not in the app\'s receipts folder');
     let size;
     try { size = d.fs.statSync(file).size; } catch (e) {
       if (e && e.code === 'ENOENT') return { state: 'none', why: 'not_received' };
-      return unreadable(`the receipt record can't be read (${(e && e.code) || 'error'})`);
+      return readError(`the receipt record can't be read (${(e && e.code) || 'error'})`);
     }
     if (size > RECORD_MAX_BYTES) return unreadable(`the receipt record is larger than ${RECORD_MAX_BYTES} bytes`);
     let text;
     try { text = d.fs.readFileSync(file, 'utf8'); } catch (e) {
       if (e && e.code === 'ENOENT') return { state: 'none', why: 'not_received' };
-      return unreadable(`the receipt record can't be read (${(e && e.code) || 'error'})`);
+      return readError(`the receipt record can't be read (${(e && e.code) || 'error'})`);
     }
     if (Buffer.byteLength(text, 'utf8') > RECORD_MAX_BYTES) return unreadable(`the receipt record is larger than ${RECORD_MAX_BYTES} bytes`);
     let rec;
@@ -85,4 +89,11 @@ function createReceiptStore(deps) {
   return { read };
 }
 
-module.exports = { createReceiptStore, RECORD_MAX_BYTES };
+// The adapter's readReceipt for a store and a lane watch (S80 wires it the same way): every read
+// passes the turn's start, so an earlier turn's record never counts for this one.
+function receiptReader(store, watch) {
+  if (!store || typeof store.read !== 'function' || !watch || typeof watch.turnStart !== 'function') throw new TypeError('receiptReader needs a receipt store and a lane watch');
+  return (paneId) => store.read(paneId, watch.turnStart(paneId));
+}
+
+module.exports = { createReceiptStore, receiptReader, RECORD_MAX_BYTES };

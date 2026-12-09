@@ -109,6 +109,7 @@ const REFUSAL_CODES = {
   receipt_unreadable: 'The receipt did not fit its schema or its size cap.',
   // S78 (V3a): a failed lane gets one new brief; after a second failure it gets none.
   rebrief_limit_reached: 'The lane failed twice: it gets no third brief; Blue decides what happens next.',
+  receipt_pending: 'The lane\'s last turn has just ended and its receipt is not in yet: it is counted before another brief goes in.',
   not_built: 'The stand-in server does not do this; the real dispatch server (S77) will.',
 };
 const RefusalCode = z.enum(Object.keys(REFUSAL_CODES));

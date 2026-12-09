@@ -55,18 +55,26 @@ function createAskBroker(deps) {
     // The question text is the worker's: it goes to Blue's card and the log's reason as data only.
     const res = d.log.append({ kind: 'state', pane_id: paneId, to: 'needs_you', reason: `asked Blue a question (${questionId})` });
     const problems = res && res.ok === true ? [] : [`question not recorded: ${(res && res.reason) || 'no answer from the event log'}`];
-    return new Promise((resolve) => {
-      const q = { pane_id: paneId, question: parsed.data.question, options: parsed.data.options || null, resolve, timer: null, expired: false };
-      q.timer = setTimer(() => {
-        if (!open.has(questionId)) return;
-        // The card stays up for Blue; the worker is told it isn't answered yet, never given a guess.
-        q.expired = true;
-        onEvent({ type: 'question_expired', pane_id: paneId, question_id: questionId });
-        resolve({ question_id: questionId, answered: false });
-      }, waitMs);
-      open.set(questionId, q);
-      onEvent({ type: 'worker_question', pane_id: paneId, question_id: questionId, question: q.question, ...(q.options ? { options: q.options } : {}), ...(problems.length ? { problems } : {}) });
-    });
+    const q = { pane_id: paneId, question: parsed.data.question, options: parsed.data.options || null, resolve: null, timer: null, expired: false };
+    const answered = new Promise((resolve) => { q.resolve = resolve; });
+    q.timer = setTimer(() => {
+      if (!open.has(questionId)) return;
+      // The card stays up for Blue; the worker is told it isn't answered yet, never given a guess.
+      q.expired = true;
+      onEvent({ type: 'question_expired', pane_id: paneId, question_id: questionId });
+      q.resolve({ question_id: questionId, answered: false });
+    }, waitMs);
+    open.set(questionId, q);
+    // The card is the only place the question reaches Blue (the log holds only its id), so a card
+    // that can't be shown is the worker's refusal, never a silent 10-minute wait.
+    try {
+      d.onEvent({ type: 'worker_question', pane_id: paneId, question_id: questionId, question: q.question, ...(q.options ? { options: q.options } : {}), ...(problems.length ? { problems } : {}) });
+    } catch (e) {
+      open.delete(questionId);
+      clearTimer(q.timer);
+      throw new AskError(`the question could not be shown to Blue: ${e && e.message ? e.message : String(e)}`.slice(0, 300));
+    }
+    return answered;
   }
 
   // Blue's own click (app-only; no tool reaches it). With options, the answer must be one of them.
