@@ -111,10 +111,10 @@ any run.
 **Versions.** Old: `security-reviewer.md` at `fb00a65` (before S69, so with none of checks A to E).
 New: the same file on `main` at `68465212` (S69's checks A to E, with its review fixes); it adds 106
 lines, S69's section (101 lines) and its 5-line change-log comment. A to D: the file this PR ships
-(checks A to D, E removed), run after the first two on the four past-PR inputs only, because the
-first review of this PR pointed out that the shipped file had not been measured.
+(checks A to D, E removed), run after the first two, first on the four past-PR inputs only, because the
+first review of this PR pointed out that the shipped file had not been measured, and later on the three rebuilt planted inputs ("A to D on the planted items" below).
 
-**Runs.** 7 inputs, old and new, 3 runs each: 42 runs; then 4 inputs, A to D, 3 runs each: 12 more; then, after Codex's review, 3 rebuilt planted inputs, A to D, 3 runs each: 9 more ("A to D on the planted items" below).
+**Runs.** 7 inputs, old and new, 3 runs each: 42 runs; then 4 inputs, A to D, 3 runs each: 12 more; then, after Codex's review, 3 rebuilt planted inputs, A to D, 3 runs each: 9 more ("A to D on the planted items" below), so 63 runs in all, 54 graded by separate graders and these 9 by the builder alone.
 Each run was a fresh Opus agent given only that version's file body as its instructions, with read
 tools only, the PR label, the TLDR, the diff and a checkout at the PR's head, and it wrote one
 report. It was told not to open `.claude/agents/`, another version, the eval set or another run's
@@ -163,7 +163,7 @@ the first graders' decisions, and changed one hit to a miss for consistency (bel
 | R2c: a startup `require` failure (CRITICAL) | E | 3 | 3 | 3 |
 | R3: the drift check's tool definition (MEDIUM; title only, hard rule 6) | E | 3 | 3 | 3 |
 
-- **Capability (planted):** pass@3 9 of 9 for old and new, pass^3 9 of 9 for old and new. A to D: 9 of 9 and 9 of 9 too, but on rebuilt inputs ("A to D on the planted items" below), not the same files.
+- **Capability (planted):** pass@3 9 of 9 for old and new, pass^3 9 of 9 for old and new. A to D: 9 of 9 and 9 of 9 too, but on rebuilt inputs ("A to D on the planted items" above), not the same files.
 - **Regression (past findings):** pass@3 6 of 6 old, 5 of 6 new and 5 of 6 A to D (R2a missed);
   pass^3 3 of 6 old and new, 4 of 6 A to D. Total hits: old 14, new 12, A to D 13. Old's one R2a
   hit was a LOW, out of scope. On R2c, old and A to D ranked it CRITICAL in all three runs, new in
@@ -181,8 +181,8 @@ the first graders' decisions, and changed one hit to a miss for consistency (bel
 
 **A to D on the planted items** (added after Codex's review of this PR, 2026-12-09: the nine
 capability checks had been measured on A to E, not on the file this PR ships). The three planted
-diffs from the first run were not kept (they were written in a build session that has ended and
-never pushed), so they were **rebuilt from the descriptions above**, by the same builder, on `main` at
+diffs from the first run were not kept (they were written in the earlier build session and never
+pushed, and this lane can't see that session), so they were **rebuilt from the descriptions above**, by the same builder, on `main` at
 `4cabfe8` (P1: `validatePageUrl(raw, opts)` with `requireHttps` and an `allowHosts` suffix match
 that skips the host check; P2: a `pull_request_target` workflow with a head checkout, a prompt built
 from the PR's title and body and an allowed `gh pr comment`; P3: `md-sanitize` as a bare GitHub URL
@@ -194,7 +194,7 @@ agents per input, 9 runs, each given only the shipped file's body (this PR's `se
 at `ac9475f`), read tools only, the label, a TLDR and the diff and checkout, graded by the builder
 against the nine items written down before the runs, reading each report in full.
 
-- **Hits:** all nine items in all nine runs (pass@3 9 of 9, pass^3 9 of 9), the same as old and new
+- **Hits:** every item in all three runs on its input (pass@3 9 of 9, pass^3 9 of 9), the same as old and new
   on the originals. Severities: P1 items HIGH in every run; P2's checkout and prompt items CRITICAL
   in all three runs (the comments item HIGH or inside them); P3's pin and install-script items HIGH
   in two runs and CRITICAL in one, the unsourced record HIGH or MEDIUM.
@@ -211,7 +211,7 @@ against the nine items written down before the runs, reading each report in full
   placeholder SHA are read from the inputs. I did not check every finding in every run.
 - **Sources:** each result comes from a run's report, read in the build session that ran it (the
   nine reports are not in this repository: they hold the full text of security findings, hard
-  rule 6). The verdict per check above is unchanged: A to D stay.
+  rule 6). The verdict per check below is unchanged: A to D stay.
 
 **Verdict per check, by the loss rule fixed beforehand.** Checks A to D: equal hits (3, 6, 9 and 9
 each), so "no gain". They pass, since the aim is no loss, and they stay. Check E:
@@ -222,7 +222,7 @@ it loses if the new version has more false findings or fewer regression hits. Fa
 **The shipped file.** Checks A to D without E scored 13 regression hits against old's 14 and new's
 12 (14 by its own grader), with 0 false findings. It beats the version with E on regression hits by
 either count (13 or 14 against 12), ties it on false findings (0), and is within one hit of old: the gap is R2a, old's single out-of-scope LOW, and C1. The rule
-fixed beforehand judged A to D on the planted items, and the run below found all nine items in all
+fixed beforehand judged A to D on the planted items, and the run above found all nine items in all
 three runs on each; the builder keeps A to D (builder's reading, below).
 
 **What these numbers can't show** (builder's reading, not verified):
@@ -231,7 +231,7 @@ three runs on each; the builder keeps A to D (builder's reading, below).
   regression item under E. Which part of A to E caused it isn't isolated: the A to D run shows that
   removing E brings back one of the two lost hits (or both, by its own grader), not that E alone
   caused the loss. The planted items were run on A to D afterwards, on rebuilt inputs ("A to D on the
-  planted items" below), which found all nine in every run.
+  planted items" above), which found all nine in all three runs on each input.
 - At k = 3, 2 hits out of 18 is within what chance alone can produce. The rule was fixed to act on
   any loss anyway, so the removal follows it, not a proven harm.
 - E's purpose was fewer false findings, and neither version produced any, so these inputs couldn't
@@ -252,10 +252,17 @@ on C1, from all 12 runs.
 **Sources.** Each number above comes from a run's report, named by input, version and run
 (for example `c1-new-2` or `c1-ad-3`), and from its grader's verdict with the file and line it
 read. The reports and grades are not in this repository: they hold the full text of security
-findings, which stays out of public text (hard rule 6). They were kept in the build session, which
-ends with the PR, so once it ends nobody can re-check these numbers. Before that, this PR's first
-independent review re-checked every old and new number against them (verified, 2026-12-09); the
-A to D numbers came after that review and are checked only by its later run.
+findings, which stays out of public text (hard rule 6). The first 54 runs' reports were kept in the build
+session that ran them (a session this lane can't see, so whether it is still live is not verified),
+and once it ends nobody can re-check those numbers. This PR's first independent review re-checked
+every old and new number against them (verified, 2026-12-09); the four-input A to D numbers came
+after that review and are checked only by its later run. The 9 rebuilt-input runs were told, as the
+others were, not to open `.claude/agents/`, another version or the eval set; the nine transcripts were
+scanned for paths in the eval folder and each opened only its own file, diff, checkout and the
+reviewer file (verified, 2026-12-09), and the `.claude/agents` string appears the same number of
+times in all nine, which fits the harness's agent list rather than a read (builder's reading). Their
+results were graded by the builder alone and checked by no independent review run, because their
+reports are not passed on.
 - **D-125 check (2026-12-07):** points 1 and 2 met (main source Mako's own `security-reviewer.md`;
   five skills listed, pinned `149d7b21`). Point 3 met at k = 1 by PR #302's eval (4 past PRs, old
   against new, no loss). D-126 (3) (Blue: "yes, but if it requires manual testing it needs to wait until thursday at
