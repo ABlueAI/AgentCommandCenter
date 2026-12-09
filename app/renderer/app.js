@@ -123,7 +123,9 @@ if (window.ccCspViolationLog) {
 
 // Blue Helm role metadata (UI + flow only — the tools allowlist that ENFORCES read-only
 // lives in agent-roles/*.md / ~/.claude/agents). Keep colors in sync with styles.css and
-// the build spec. needsWorktree=false roles run against an existing checkout or repo root.
+// the build spec. needsWorktree=false roles make no worktree: the read-only roles run against a
+// target checkout, the fenced roles in a fenced output sandbox, and Video Scout through its own
+// launch (launchVideoScout; main writes its output under VIDEO_SCOUT_RUN_ROOT).
 const ROLES = {
   builder:          { label: 'Builder',        glyph: '🔨', cli: 'claude', readOnly: false, needsWorktree: true,  newAgent: true },
   reviewer:         { label: 'Reviewer',       glyph: '🔎', cli: 'claude', readOnly: true,  needsWorktree: false, newAgent: false },
