@@ -3,8 +3,8 @@
 //
 // Pins what the D-117 plan change adds (docs/DECISIONS.md, 2026-12-08, D-117), so a later edit can't
 // silently drop what the plan relies on: S95 "Build mode switch" is a sensitive READY row that waits
-// for S77 and S78; its row and "S95 details" keep the three modes' settings, the end-date rule and the
-// safe fallback; D-117 is logged with Blue's words and marks the hand-off's numbers as not his; and
+// for S77, S78 and S94 (last in lane A); its row and "S95 details" keep the three modes' settings,
+// the end-date rule and the safe fallback; D-117 is logged with Blue's words and marks the hand-off's numbers as not his; and
 // docs/decisions/OSS-build-mode.md records Claude Squad as PATTERN-MINE, with its AGPL-3.0 licence as
 // the reason no code is taken.
 
