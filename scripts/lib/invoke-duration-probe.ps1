@@ -19,6 +19,29 @@
 . (Join-Path $PSScriptRoot 'get-duration-guard.ps1')
 . (Join-Path $PSScriptRoot 'invoke-video-scout-process.ps1')
 
+# yt-dlp's own words when a video needs a signed-in account. Its extractors call
+# raise_login_required, which appends a hint naming --cookies (yt-dlp 2026.12.06,
+# yt_dlp/extractor/common.py _login_hint); its X extractor also words two cases itself
+# ("NSFW tweet requires authentication", "You are not authorized to view this protected tweet").
+# Video Scout never passes cookies or credentials, so such a video is refused, not retried.
+# YouTube's bot check also names --cookies, but there the fix is updating yt-dlp (the Claude route
+# says so, claude-video-scout.js ytDlpRefusal), so it is not reported as a sign-in.
+function Test-YtDlpSignInRequired {
+    param([AllowNull()][AllowEmptyString()][string]$StandardError)
+    if (-not $StandardError) { return $false }
+    if ($StandardError -match '(?i)confirm you.?re not a bot') { return $false }
+    return ($StandardError -match '(?i)--cookies|requires authentication|not authorized to view')
+}
+
+# The one line the probe job prints instead of throwing when yt-dlp says the video needs a sign-in.
+function Get-VideoScoutSignInMarker { 'MAKO-PROBE:SIGN-IN-REQUIRED' }
+
+function Get-SignInRefusalMessage {
+    "Refusing: this video can only be watched when signed in (for example an X post marked as " +
+    "sensitive, or one from a protected account). Video Scout never signs in or passes cookies, so " +
+    "it cannot read it. Use a video anyone can watch without signing in."
+}
+
 function Get-YtDlpPath {
     $p = (Get-Command yt-dlp -CommandType Application -ErrorAction SilentlyContinue).Source
     if (-not $p) { throw "yt-dlp not found on PATH. Restart your terminal after install, or run: winget install yt-dlp.yt-dlp" }
@@ -28,15 +51,18 @@ function Get-YtDlpPath {
 # Match the normal download environment for the metadata-only child as well.
 function Invoke-VideoScoutDownload {
     param([string]$Executable, [string]$WorkingDirectory, [string[]]$Arguments, [ref]$ExitCode,
-        [datetime]$Deadline = [datetime]::MaxValue, [switch]$DiscardStandardError)
+        [datetime]$Deadline = [datetime]::MaxValue, [switch]$DiscardStandardError, [ref]$StandardErrorTail)
     $flags = @('--ignore-config', '--no-plugin-dirs', '--no-cache-dir')
     $deno = (Get-Command deno.exe -CommandType Application -ErrorAction SilentlyContinue).Source
     if ($deno) { $flags += @('--js-runtimes', "deno:$deno") }
     $ffmpeg = (Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue).Source
     if ($ffmpeg) { $flags += @('--ffmpeg-location', $ffmpeg) }
+    # Passed on only when given: a [ref] parameter can't be bound to $null.
+    $tail = @{}
+    if ($null -ne $StandardErrorTail) { $tail.StandardErrorTail = $StandardErrorTail }
     Invoke-VideoScoutProcess -Executable $Executable -WorkingDirectory $WorkingDirectory `
         -Arguments ($flags + $Arguments) -Environment (Get-VideoScoutProcessEnvironment $WorkingDirectory) -ExitCode $ExitCode -Deadline $Deadline `
-        -DiscardStandardError:$DiscardStandardError
+        -DiscardStandardError:$DiscardStandardError @tail
 }
 
 # Metadata-only probe (NO download): returns duration (int or $null) + is_live, bounded by a hard
@@ -56,18 +82,24 @@ function Invoke-DurationProbe {
             $ErrorActionPreference = 'Stop'
             . $library
             $code = 0
+            $stderrTail = ''
             $probeArgs = @('--no-playlist', '--simulate', '--no-warnings', '--print', '%(duration)s|%(is_live)s', '--', $u)
-            Invoke-VideoScoutDownload -Executable $exe -WorkingDirectory $cwd -Arguments $probeArgs -ExitCode ([ref]$code) -Deadline $deadline -DiscardStandardError
-            if ($code -ne 0) { throw "yt-dlp metadata lookup exited with code $code." }
+            Invoke-VideoScoutDownload -Executable $exe -WorkingDirectory $cwd -Arguments $probeArgs -ExitCode ([ref]$code) -Deadline $deadline -DiscardStandardError -StandardErrorTail ([ref]$stderrTail)
+            if ($code -ne 0) {
+                # A video that needs a sign-in gets its own refusal; yt-dlp's text itself is never shown.
+                if (Test-YtDlpSignInRequired $stderrTail) { Get-VideoScoutSignInMarker; return }
+                throw "yt-dlp metadata lookup exited with code $code."
+            }
         } -ArgumentList $probeLibrary, $YtDlp, $Url, $WorkingDirectory, $deadline
         $finished = Wait-Job $job -Timeout $TimeoutSec
         if (-not $finished) {
             try { Stop-Job $job -ErrorAction Stop }
             finally { Remove-Job $job -Force -ErrorAction Stop }
-            return [PSCustomObject]@{ TimedOut = $true; Duration = $null; IsLive = $false }
+            return [PSCustomObject]@{ TimedOut = $true; Duration = $null; IsLive = $false; SignInRequired = $false }
         }
         try { $out = Receive-Job $job -ErrorAction Stop }
         finally { Remove-Job $job -Force }
+        $signIn = @($out | Where-Object { [string]$_ -eq (Get-VideoScoutSignInMarker) }).Count -gt 0
         $line = ($out | Where-Object { $_ -match '\|' } | Select-Object -First 1)
         $dur = $null; $isLive = $false
         if ($line) {
@@ -81,7 +113,7 @@ function Invoke-DurationProbe {
             }
             $isLive = ($parts.Count -gt 1 -and $parts[1].Trim() -eq 'True')
         }
-        return [PSCustomObject]@{ TimedOut = $false; Duration = $dur; IsLive = $isLive }
+        return [PSCustomObject]@{ TimedOut = $false; Duration = $dur; IsLive = $isLive; SignInRequired = $signIn }
     }
     catch {
         # ANY probe fault (job spawn failure, Receive-Job error, an unexpected parse throw) surfaces
@@ -94,7 +126,7 @@ function Invoke-DurationProbe {
         $reason = ('' + $_.Exception.Message) -replace '[\x00-\x1f\x7f]+', ' '
         if ($reason.Length -gt 200) { $reason = $reason.Substring(0, 200) + '...(truncated)' }
         Write-Host "Duration guard: the duration probe itself failed (refusing fail-closed): $reason" -ForegroundColor Yellow
-        return [PSCustomObject]@{ TimedOut = $false; Duration = $null; IsLive = $false }
+        return [PSCustomObject]@{ TimedOut = $false; Duration = $null; IsLive = $false; SignInRequired = $false }
     }
 }
 
@@ -113,6 +145,11 @@ function Assert-DurationGuard {
     $ytdlpProbe = Get-YtDlpPath
     Write-Host "Duration guard: probing metadata (timeout ${ProbeTimeoutSec}s)..." -ForegroundColor DarkCyan
     $probe = Invoke-DurationProbe -YtDlp $ytdlpProbe -Url $Url -TimeoutSec $ProbeTimeoutSec -WorkingDirectory $WorkingDirectory
+    # Before the duration decision: "unknown duration" would be true but would not say why.
+    if ($probe.PSObject.Properties['SignInRequired'] -and $probe.SignInRequired) {
+        Write-Host 'Duration guard: yt-dlp says this video needs a signed-in account -> REFUSED' -ForegroundColor DarkCyan
+        throw (Get-SignInRefusalMessage)
+    }
     $override = if ($MaxDurationSeconds -gt 0) { [Nullable[int]]$MaxDurationSeconds } else { $null }
     $guard = Resolve-DurationGuard -Mode $GuardMode -HasRange:$HasRange -StartOffset $RangeStart -EndOffset $RangeEnd `
         -DurationSeconds $probe.Duration -IsLive:$probe.IsLive -ProbeTimedOut:$probe.TimedOut -MaxDurationOverride $override `

@@ -156,7 +156,9 @@ const AMBIENT = {
   let save;
   let encrypted;
   let normalized;
-  vm.runInNewContext(handler, {
+  const secureStoreReason = src.match(/function secureStoreReason\(err\) \{[\s\S]*?\n\}/)[0];
+  const logs = [];
+  const context = {
     ipcMain: { handle: (_channel, fn) => { save = fn; } },
     launcherGate: { assess: () => ({ ok: true }) },
     normalizeAgentToken: (input) => { normalized = input; return normalizeAgentToken(input); },
@@ -165,12 +167,43 @@ const AMBIENT = {
       isEncryptionAvailable: () => true,
       encryptString: (token) => { encrypted = token; return Buffer.from('ciphertext'); },
     },
-    loadSecure: () => ({}), saveSecure: () => {}, agentGitToken: null, tlog: () => {},
-  });
+    loadSecure: () => ({}), saveSecure: () => {}, agentGitToken: null, agentGitTokenLoadIssue: null,
+    tlog: (line) => logs.push(line),
+  };
+  vm.runInNewContext(secureStoreReason + '\n' + handler, context);
   const pasted = '\u200B' + TOKEN + '\r\n';
   const saved = save({}, pasted);
   assert(normalized === pasted && saved.ok && encrypted === TOKEN,
     'set-agent-token uses normalizeAgentToken before encrypting a paste');
+  for (const [stage, overrides, reason] of [
+    ['read', { loadSecure: () => { throw new SyntaxError(TOKEN); } }, 'could not read secure.json (not valid JSON)'],
+    ['encrypt', { safeStorage: { ...context.safeStorage, encryptString: () => { throw new Error(TOKEN); } } },
+      'could not encrypt the token (safeStorage error)'],
+    ['encrypt with a code', { safeStorage: { ...context.safeStorage, encryptString: () => {
+      throw Object.assign(new Error(TOKEN), { code: 'ERR_ENCRYPTION_FAILED' });
+    } } }, 'could not encrypt the token (ERR_ENCRYPTION_FAILED)'],
+    ['encrypt with a TypeError', { safeStorage: { ...context.safeStorage, encryptString: () => {
+      throw Object.assign(new TypeError(TOKEN), { code: TOKEN });
+    } } }, 'could not encrypt the token (invalid encryption input)'],
+    ['save', { saveSecure: () => { throw Object.assign(new Error(TOKEN), { code: 'EACCES' }); } },
+      'could not save secure.json (EACCES)'],
+    ['save with a TypeError', { saveSecure: () => { throw new TypeError(TOKEN); } },
+      'could not save secure.json (invalid write input)'],
+    ['save with an unexpected code', { saveSecure: () => { throw Object.assign(new Error(TOKEN), { code: TOKEN }); } },
+      'could not save secure.json (unknown error)'],
+  ]) {
+    logs.length = 0;
+    const previousToken = 'stored-token-fixture';
+    const previousIssue = 'unreadable';
+    const refusalContext = { ...context, ...overrides, agentGitToken: previousToken, agentGitTokenLoadIssue: previousIssue };
+    vm.runInNewContext(secureStoreReason + '\n' + handler, refusalContext);
+    const r = save({}, pasted);
+    assert(!r.ok && r.error === reason, `set-agent-token ${stage} refusal returns only its safe category`);
+    assert(logs.length === 0, `set-agent-token ${stage} leaves the single Logs line to the renderer`);
+    assert(!JSON.stringify({ r, logs }).includes(TOKEN), `set-agent-token ${stage} refusal never exposes the token`);
+    assert(refusalContext.agentGitToken === previousToken && refusalContext.agentGitTokenLoadIssue === previousIssue,
+      `set-agent-token ${stage} refusal preserves the previous credential state`);
+  }
   assert(!/tlog\([^)]*agentGitToken\b(?!\s*\?)/.test(src), 'the token is never logged');
   {
     const load = src.match(/function loadAgentGitToken\(s\) \{[\s\S]*?\n\}/)[0];

@@ -117,13 +117,16 @@ function renderer(ipc = {}) {
       ccClipboardConsumer: require('./clipboard-consumer'),
       ccReportFollowup: { createReportFollowup: noop },
       ccSessionResumeView: require('./session-resume-view'),
+      ccTaskName: { validateTask: require('../task-name').validateTask },
       ccTTSSelection: { createSelectionMemory: noop, installMouseTrackingSelectionFallback: noop },
+      ccVideoScoutUsage: require('./video-scout-usage-line'),
     },
     cc: { tlogReset: async () => {}, ...ipc },
     agentDom: { buildTermPane: terminalPane },
     analysisFocus: require('./analysis-focus'),
     videoModelPolicy: require('./video-model-policy'),
     videoRangeUi: require('./video-range-ui'),
+    videoUrlCheck: require('./video-url-check'),
   });
   // Run the renderer with synthetic controls and IPC, without starting unrelated boot work.
   vm.runInContext(source.replace(/\nboot\(\);\s*$/, ''), context, { filename: 'app.js' });
@@ -211,6 +214,122 @@ for (const provider of ['gemini', 'claude']) {
     assert.equal(keyChecks, 0);
   });
 }
+
+// Blue, 2026-12-05: an x.com link "just disappeared entirely". A site main.js would refuse is now
+// refused in the dialog, under the URL field, before any pane or key check. (X itself is supported
+// since his "Add it in 1.1" the same day; an unknown site still gets this refusal.)
+for (const provider of ['gemini', 'claude']) {
+  test(provider + ' refuses a link on an unsupported site in the dialog, naming the supported sites', async () => {
+    let keyChecks = 0;
+    const app = renderer({ getGeminiKeyStatus: async () => { keyChecks++; return { ok: true, hasKey: true }; } });
+    app.control('#videoProviderSelect').value = provider;
+    const input = app.control('#taskName');
+    input.value = 'https://www.tiktok.com/@someone/video/1234567890';
+    await app.run('createAgent()');
+    assert.equal(app.control('#modal').classList.contains('hidden'), false, 'the dialog stays open');
+    assert.equal(input.focused, true);
+    const error = app.control('#videoUrlError');
+    assert.equal(error.classList.contains('hidden'), false);
+    assert.match(error.textContent, /www\.tiktok\.com/);
+    assert.match(error.textContent, /YouTube, Vimeo or X/);
+    assert.equal(input['aria-invalid'], 'true');
+    assert.equal(app.launches.length, 0, 'no pane is created');
+    assert.equal(keyChecks, 0);
+    assert.equal(app.control('#modalCreate').disabled, false, 'a corrected link can be submitted');
+    input.value = 'https://vimeo.com/123456';
+    await app.run('createAgent()');
+    assert.equal(app.launches.length, 1);
+    assert.equal(error.classList.contains('hidden'), true, 'the error clears on a good launch');
+  });
+}
+
+for (const provider of ['gemini', 'claude']) {
+  test(provider + ' launches an X video post from the dialog (Blue, 2026-12-05: "Add it in 1.1")', async () => {
+    const app = renderer({ getGeminiKeyStatus: async () => ({ ok: true, hasKey: true }) });
+    app.control('#videoProviderSelect').value = provider;
+    app.control('#taskName').value = 'https://x.com/someone/status/1234567890';
+    await app.run('createAgent()');
+    assert.equal(app.control('#videoUrlError').classList.contains('hidden'), true, 'no field error');
+    assert.equal(app.launches.length, 1);
+    assert.equal(app.launches[0].videoUrl, 'https://x.com/someone/status/1234567890');
+    assert.match(app.launches[0].title, /· x\.com$/);
+    assert.equal(app.launches[0][provider === 'claude' ? 'claudeVideoScout' : 'videoScout'], true);
+  });
+}
+
+test('the Video URL field names the supported sites', () => {
+  const app = renderer();
+  app.run("setTaskInputMode('video')");
+  assert.match(app.control('#taskNameLabel').textContent, /Video URL.*\(YouTube, Vimeo or X\)/);
+  assert.match(app.control('#taskName').placeholder, /youtu.*vimeo.*x\.com/i);
+  app.run('setTaskInputMode(false)');
+  assert.equal(app.control('#taskName').placeholder, 'e.g. search-bar');
+});
+
+// If main still refuses a Gemini launch (a renderer bypassed, or a check only main makes), the
+// refusal is shown at the launch, not only in the Logs tab, even though the pane closes.
+for (const [name, reason, expected] of [
+  ['an unsupported site', 'invalid video URL', /YouTube, Vimeo or X/],
+  ['another reason', 'Invalid media resolution "X"', /did not start: Invalid media resolution "X"/],
+]) {
+  test('a Gemini Video Scout start main refuses for ' + name + ' is shown in an alert', async () => {
+    const starts = [];
+    const app = ptyRenderer(starts, { getGeminiKeyStatus: async () => ({ ok: true, hasKey: true }) });
+    await app.run('createAgent()');
+    for (let i = 0; i < 4 && !starts.length; i++) await tick();
+    assert.equal(starts.length, 1, 'the launch reached main');
+    assert.equal(starts[0].options.videoScout, true);
+    assert.equal(app.alerts.length, 0, 'nothing is shown before main answers');
+    starts[0].d.resolve({ ok: false, error: reason });
+    await tick();
+    await tick();
+    assert.equal(app.alerts.length, 1);
+    assert.match(app.alerts[0], expected);
+    assert.match(app.control('#logView').textContent, /\[video-scout\] did not start/);
+  });
+}
+
+test('the alert for a rejected start waits until the pane has cancelled the start', async () => {
+  const starts = [];
+  const kills = [];
+  const app = ptyRenderer(starts, { getGeminiKeyStatus: async () => ({ ok: true, hasKey: true }) }, kills);
+  // Record what main had been sent at the moment the alert came up.
+  const seen = [];
+  app.run('globalThis').alert = (message) => seen.push({ message, kills: [...kills] });
+  await app.run('createAgent()');
+  for (let i = 0; i < 4 && !starts.length; i++) await tick();
+  starts[0].d.reject(new Error('synthetic IPC rejection'));
+  await tick();
+  await tick();
+  assert.equal(seen.length, 1);
+  assert.deepEqual(seen[0].kills, ['pty1'], 'the cancel reached main before the alert blocked the window');
+  assert.match(seen[0].message, /could not confirm the start\. Try again/);
+});
+
+test('a Gemini Video Scout launch that gets no pane at all is shown in an alert', async () => {
+  const starts = [];
+  const app = ptyRenderer(starts, {
+    getGeminiKeyStatus: async () => ({ ok: true, hasKey: true }),
+    ptyReserve: async () => ({ ok: false, error: 'pane-id-limit' }),
+  });
+  await app.run('createAgent()');
+  assert.equal(starts.length, 0, 'no start was requested');
+  assert.equal(app.alerts.length, 1);
+  assert.match(app.alerts[0], /could not open a pane for it\. Try again/);
+  assert.match(app.control('#logView').textContent, /Pane reservation refused: pane-id-limit/);
+  assert.match(app.control('#logView').textContent, /\[video-scout\] did not start: no pane could be opened/);
+});
+
+test('an accepted Gemini Video Scout start shows no alert', async () => {
+  const starts = [];
+  const app = ptyRenderer(starts, { getGeminiKeyStatus: async () => ({ ok: true, hasKey: true }) });
+  await app.run('createAgent()');
+  for (let i = 0; i < 4 && !starts.length; i++) await tick();
+  starts[0].d.resolve({ ok: true, id: starts[0].id });
+  await tick();
+  await tick();
+  assert.equal(app.alerts.length, 0);
+});
 
 for (const role of ['plain', 'builder']) {
   test('pending ' + role + ' worktree launch uses the submitted options', async () => {
@@ -451,4 +570,198 @@ test('a recovery launch with no pane keeps the offer without waiting for an ackn
   assert.ok(host.button('Resume'), 'the offer is still available');
   assert.equal(host.button('Resume').disabled, false);
   assert.deepEqual(dismissals, []);
+});
+
+// S19 (PR #321, merged with #353's launch dialogs): Pause all holds new panes back on every launch
+// and resume path main now has. openInAppTerminal is the one funnel (New agent's launches, + Shell,
+// the Agents list, the Reviewer, Video Scout and the Dockview host's createTerminalPane); Resume and
+// Start fresh refuse in their own launch() first, so the recovery offer stays; and createAgent
+// refuses before any launch step runs.
+function pauseOn(app) {
+  app.run('globalThis.refused = []; pauseAll = { refuseStart: (what) => { refused.push(what); return true; } };');
+}
+
+test('S19: while Pause all is on, openInAppTerminal refuses before a pane id is reserved', async () => {
+  const starts = [];
+  let reserves = 0;
+  const app = ptyRenderer(starts, { ptyReserve: async () => { reserves += 1; return { ok: true, id: 'pty' + reserves }; } });
+  pauseOn(app);
+  app.run('globalThis.acks = [];');
+  for (const [opts, label] of [
+    ['{}', 'a shell'],
+    ["{ worktree: '/synthetic/wt', cli: 'codex' }", 'a shell'],
+    ["{ worktree: '/synthetic/wt', role: 'builder', cli: 'claude' }", 'Builder'],
+    ["{ worktree: '/synthetic/wt', role: 'reviewer', cli: 'claude', initialPrompt: 'x' }", 'Reviewer'],
+    ["{ role: 'video-scout', videoScout: true, videoUrl: 'https://www.youtube.com/watch?v=synthetic' }", 'Video Scout'],
+    ["{ role: 'video-scout', claudeVideoScout: true, videoUrl: 'https://www.youtube.com/watch?v=synthetic' }", 'Video Scout'],
+    ["{ worktree: '/synthetic/wt', role: 'builder', cli: 'claude', resumeSessionId: 'synthetic-session', onStarted: (r) => acks.push(r) }", 'Builder'],
+  ]) {
+    const id = await app.run(`openInAppTerminal(${opts})`);
+    assert.equal(id, null, `refused launch returns no pane id: ${opts}`);
+    assert.equal(app.run('refused[refused.length - 1]'), app.run(`(ROLES[(${opts}).role] || {}).label`) || label);
+  }
+  assert.equal(reserves, 0, 'no pane id is reserved while paused');
+  assert.equal(starts.length, 0, 'no PTY is requested while paused');
+  await tick();
+  assert.equal(app.run('acks.length'), 0, 'a refused launch is never acknowledged');
+  // The Dockview host's new pane goes through the same funnel, so it is refused the same way.
+  assert.match(source, /createTerminalPane: \(\) => openInAppTerminal\(\{\}\),/);
+  // The gate is the first statement, above the Maximum cloud route and the reservation.
+  const body = source.slice(source.indexOf('async function openInAppTerminal('));
+  const gate = body.indexOf('pauseAll.refuseStart(');
+  assert.ok(gate > -1 && gate < body.indexOf('routeLaunch(') && gate < body.indexOf('cc.ptyReserve('));
+  // Resume all: the same call now reserves and starts.
+  app.run('pauseAll = null;');
+  assert.equal(await app.run('openInAppTerminal({})'), 'pty1');
+  assert.equal(starts.length, 1);
+});
+
+test('S19: Pause all turned on while the pane id is being reserved refuses and releases the id', async () => {
+  const starts = [];
+  const released = [];
+  const reservation = deferred();
+  const app = ptyRenderer(starts, { ptyReserve: () => reservation.promise, ptyRelease: (id) => released.push(id) });
+  app.run('globalThis.acks = [];');
+  const pending = app.run("openInAppTerminal({ worktree: '/synthetic/wt', role: 'builder', cli: 'claude', onStarted: (r) => acks.push(r) })");
+  await tick();
+  pauseOn(app); // Blue presses Pause all while main is still answering pty-reserve.
+  reservation.resolve({ ok: true, id: 'pty7' });
+  assert.equal(await pending, null, 'no pane id is returned');
+  assert.deepEqual(JSON.parse(app.run('JSON.stringify(refused)')), ['Builder']);
+  assert.equal(starts.length, 0, 'no PTY is requested');
+  assert.deepEqual(released, ['pty7'], 'the reserved id goes back to main');
+  assert.equal(app.run('terms.has("pty7")'), false, 'no pane is built');
+  await tick();
+  assert.equal(app.run('acks.length'), 0, 'a refused launch is never acknowledged');
+});
+
+for (const action of ['Resume', 'Start fresh']) {
+  test('S19: ' + action + ' while Pause all is on starts nothing and keeps the offer', async () => {
+    const starts = [];
+    const dismissals = [];
+    let reserves = 0;
+    const row = { sessionId: 'synthetic-session', worktree: '/synthetic/recovery' };
+    const app = ptyRenderer(starts, {
+      ptyReserve: async () => { reserves += 1; return { ok: true, id: 'pty' + reserves }; },
+      sessionResumeOffer: async () => ({ ok: true, rows: [row] }),
+      sessionResumeDismiss: async (id) => { dismissals.push(id); return { ok: true }; },
+    });
+    pauseOn(app);
+    await app.run('offerResume()');
+    const host = app.control('#resumeHost');
+    await host.button(action).onclick();
+    assert.deepEqual(JSON.parse(app.run('JSON.stringify(refused)')), [action === 'Resume' ? 'a resumed pane' : 'a fresh pane']);
+    assert.equal(reserves, 0);
+    assert.equal(starts.length, 0);
+    assert.deepEqual(dismissals, [], 'the session is not dismissed');
+    assert.ok(host.button(action), 'the row stays on offer');
+    assert.equal(host.button(action).disabled, false);
+    // After Resume all, the same row starts and (for Start fresh) is dismissed once started.
+    app.run('pauseAll = null;');
+    const started = host.button(action).onclick();
+    await tick();
+    assert.equal(starts.length, 1);
+    assert.equal(starts[0].options.resumeSessionId, action === 'Resume' ? row.sessionId : undefined);
+    starts[0].d.resolve({ ok: true, id: starts[0].id });
+    await started;
+    assert.deepEqual(dismissals, action === 'Start fresh' ? [row.sessionId] : []);
+  });
+
+  test('S19: ' + action + ' at Maximum starts nothing and keeps the offer', async () => {
+    const starts = [];
+    const dismissals = [];
+    let reserves = 0;
+    const row = { sessionId: 'synthetic-session', worktree: '/synthetic/recovery' };
+    const app = ptyRenderer(starts, {
+      ptyReserve: async () => { reserves += 1; return { ok: true, id: 'pty' + reserves }; },
+      sessionResumeOffer: async () => ({ ok: true, rows: [row] }),
+      sessionResumeDismiss: async (id) => { dismissals.push(id); return { ok: true }; },
+      openExternal: async () => { throw new Error('a recovery launch must not open a cloud session'); },
+    });
+    app.run("state.authority = 'maximum'; globalThis.logs = []; appendLog = (line) => logs.push(line);");
+    await app.run('offerResume()');
+    const host = app.control('#resumeHost');
+    await host.button(action).onclick();
+    assert.equal(reserves, 0);
+    assert.equal(starts.length, 0);
+    assert.deepEqual(dismissals, []);
+    assert.ok(host.button(action), 'the row stays on offer');
+    assert.match(app.run("logs.join('')"), /Maximum starts no local Claude pane/);
+  });
+}
+
+for (const role of ['builder', 'plain', 'reviewer', 'codebase-scout', 'web-scout', 'page-reader', 'video-scout']) {
+  test('S19: New agent (' + role + ') while Pause all is on refuses before any launch step', async () => {
+    const calls = [];
+    const record = (name) => async () => { calls.push(name); return { ok: false, error: 'must not be called' }; };
+    const app = renderer({
+      tlogReset: record('tlogReset'), newAgent: record('newAgent'), verifyFence: record('verifyFence'),
+      ensureOutputDir: record('ensureOutputDir'), pageReaderPrepare: record('pageReaderPrepare'),
+      getGeminiKeyStatus: record('getGeminiKeyStatus'), reviewerPrepare: record('reviewerPrepare'),
+    });
+    app.control('#taskName').value = role === 'page-reader' ? 'https://example.com/page' : (role === 'video-scout' ? 'https://www.youtube.com/watch?v=synthetic' : 'synthetic-task');
+    app.run(`state.chosenRole = ${JSON.stringify(role)};`);
+    pauseOn(app);
+    await app.run('createAgent()');
+    assert.deepEqual(JSON.parse(app.run('JSON.stringify(refused)')), ['a new agent']);
+    assert.deepEqual(calls, [], 'no IPC call runs: no log reset, worktree, fence, sandbox, page or key check');
+    assert.equal(app.launches.length, 0, 'nothing is launched');
+    assert.equal(app.run('videoSubmission'), null, 'no Video Scout submission is held');
+  });
+}
+
+// Codex on 270eeef: a pause saved from the last run must hold before any launch control works. boot()
+// builds Pause all and restores the saved pause (connectPauseAll) right after startShell(), with no
+// await in between, so wireUi(), offerResume() and every later await come after it. Removing the move
+// fails this test.
+test('S19: a saved pause is restored before boot wires a launch control or awaits anything', () => {
+  const boot = source.slice(source.indexOf('async function boot('));
+  const shellAt = boot.indexOf('startShell(s);');
+  const createAt = boot.indexOf('pauseAll = window.ccPauseAll');
+  const connectAt = boot.indexOf('connectPauseAll();');
+  assert.ok(shellAt > -1 && createAt > shellAt && connectAt > createAt, 'Pause all is built and connected after the shell starts');
+  const firstAwaitAfterShell = boot.indexOf('await ', shellAt);
+  assert.ok(connectAt < firstAwaitAfterShell, 'and before the first await after startShell()');
+  assert.ok(connectAt < boot.indexOf('wireUi();'), 'before the launch controls are wired');
+  assert.ok(connectAt < boot.indexOf('await offerResume();'), 'and before the Resume offer');
+  assert.equal(source.split('pauseAll = window.ccPauseAll').length, 2, 'Pause all is built in one place only');
+  assert.equal(source.split('connectPauseAll();').length, 2, 'and connected once');
+});
+
+// Codex on 270eeef: in the classic grid, another pane maximized keeps the jump's pane at display:none,
+// so the Needs you chip and F8 give the grid back before focusing it.
+function stripRenderer() {
+  const app = renderer({});
+  app.run(`
+    globalThis.restores = []; globalThis.focused = [];
+    paneMaximizer.maximizedId = null;
+    paneMaximizer.restore = (why) => { restores.push(why); paneMaximizer.maximizedId = null; return true; };
+    for (const id of ['pty1', 'pty2']) terms.set(id, { term: { focus: () => focused.push(id) }, pane: null });
+  `);
+  // focusPaneFromStrip lives inside boot(), which this harness doesn't run: load the real function.
+  const start = source.indexOf('function focusPaneFromStrip(');
+  app.run(source.slice(start, source.indexOf('\nconst needsYouHost', start)));
+  const tab = app.control('.tab[data-tab="terminals"]');
+  tab.onclick = noop;
+  tab.click = noop;
+  return app;
+}
+
+test('S19: the Needs you jump restores a classic grid maximized on another pane', () => {
+  const app = stripRenderer();
+  app.run("paneMaximizer.maximizedId = 'pty1';");
+  assert.equal(app.run("focusPaneFromStrip('pty2')"), true);
+  assert.deepEqual(JSON.parse(app.run('JSON.stringify(restores)')), ['needs-you-jump'], 'the grid comes back');
+  assert.deepEqual(JSON.parse(app.run('JSON.stringify(focused)')), ['pty2'], 'and the pane is focused');
+  assert.equal(app.run('activeTermId'), 'pty2');
+});
+
+test('S19: the Needs you jump keeps a maximize on the same pane, and nothing when none is maximized', () => {
+  const app = stripRenderer();
+  app.run("paneMaximizer.maximizedId = 'pty2';");
+  assert.equal(app.run("focusPaneFromStrip('pty2')"), true);
+  app.run('paneMaximizer.maximizedId = null;');
+  assert.equal(app.run("focusPaneFromStrip('pty1')"), true);
+  assert.deepEqual(JSON.parse(app.run('JSON.stringify(restores)')), [], 'nothing is restored');
+  assert.deepEqual(JSON.parse(app.run('JSON.stringify(focused)')), ['pty2', 'pty1']);
 });

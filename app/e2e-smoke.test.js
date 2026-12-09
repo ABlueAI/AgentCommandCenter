@@ -7,7 +7,8 @@
 //      --expect-fail before the real check, and runs the real check without it;
 //   3. Playwright is pinned to one exact version, in package.json and the lockfile, with the
 //      integrity recorded in docs/decisions/OSS-e2e-playwright.md;
-//   4. the two broken fixture apps exist.
+//   4. the two broken fixture apps exist;
+//   5. its speech-runtime step (#274) checks the same folders and files the renderer uses.
 // The smoke run itself launches Electron, so it runs in its own CI job, not here.
 
 const fs = require('fs');
@@ -26,7 +27,7 @@ const read = (...parts) => fs.readFileSync(path.join(repoRoot, ...parts), 'utf8'
 process.stdout.write('\nthe verdict\n');
 const url = smoke.entryUrlFor(__dirname);
 const good = {
-  expectedUrl: url, url, windowOpened: true, bridge: true, repoPicker: true, pageErrors: [],
+  expectedUrl: url, url, windowOpened: true, bridge: true, repoPicker: true, speechRuntime: true, pageErrors: [],
   title: 'Mako (dev) 1.0.0 · main@abc1234',
 };
 assert(smoke.verdict(good).ok === true, 'a fully booted first window passes');
@@ -42,7 +43,10 @@ const broken = {
   'no repo picker': { repoPicker: false },
   'an uncaught page error': { pageErrors: ['TypeError: x is undefined'] },
   'the hard timeout': { hardTimeout: true },
+  'the local speech runtime blocked': { speechRuntime: '../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.mjs did not import: blocked' },
+  'the speech runtime step never ran': { speechRuntime: undefined },
   'a step that threw (with every check otherwise passing)': { stepErrors: [{ step: 'checking window.cc', error: 'Target page closed' }] },
+  'an unhandled rejection (with every check otherwise passing)': { unhandled: ['Process failed to launch!'] },
 };
 for (const [name, change] of Object.entries(broken)) {
   const v = smoke.verdict(Object.assign({}, good, change));
@@ -51,12 +55,69 @@ for (const [name, change] of Object.entries(broken)) {
 assert(smoke.titleShowsBoot('Mako (dev) · abc1234') && smoke.titleShowsBoot('Mako (dev) 1.0.0 · commit unknown'),
   'the boot title matches build-info.js labels with or without a version');
 {
+  // #443: an unhandled rejection (Playwright's launch when the app exits at once) is recorded and
+  // reported by the verdict, and the script keeps running to its own exit code: it neither crashes
+  // nor passes.
+  const v = smoke.verdict(Object.assign({}, good, { unhandled: ['Process failed to launch!'] }));
+  assert(v.failures.includes('unhandled rejection: Process failed to launch!'), 'an unhandled rejection is reported by name');
+  const src = read('app', 'e2e', 'first-window-smoke.js');
+  const mainBlock = src.slice(src.indexOf('if (require.main === module) {'));
+  assert(mainBlock.indexOf("process.on('unhandledRejection', recordUnhandledRejection);") !== -1
+    && mainBlock.indexOf("process.on('unhandledRejection'") < mainBlock.indexOf('main()'),
+    'the script records unhandled rejections before main() runs');
+  assert(src.indexOf('obs.unhandled = unhandledRejections.slice();') !== -1
+    && src.indexOf('obs.unhandled = unhandledRejections.slice();') < src.indexOf('const result = verdict(obs);'),
+    'the rejections recorded during the run reach the verdict');
+  // A rejection recorded after the verdict (screenshot, close, or one Node reports after run()
+  // returned) still fails the run; main() applies this after one more turn of the event loop.
+  const passed = { ok: true, failures: [], unhandledSeen: 0 };
+  assert(smoke.withLateRejections(passed, [], 0) === passed, 'no late rejection: the report is unchanged');
+  const lateRun = smoke.withLateRejections(passed, ['closing failed'], 0);
+  assert(lateRun.ok === false && lateRun.failures.includes('unhandled rejection after the verdict: closing failed'),
+    'a rejection after the verdict turns a pass into a named failure');
+  const counted = smoke.withLateRejections({ ok: false, failures: ['unhandled rejection: a'], unhandledSeen: 1 }, ['a'], 1);
+  assert(counted.failures.length === 1, 'a rejection the verdict already counted is not counted twice');
+  assert(/const ran = await run\(opts\);\s*\n\s*await new Promise\(\(r\) => setImmediate\(r\)\);\s*\n\s*const report = withLateRejections\(ran, unhandledRejections, ran\.unhandledSeen\);/
+    .test(src.replace(/\r\n/g, '\n')), 'main() waits one turn, then adds late rejections before printing and exiting');
+  // The exit code: the #443 case (the only failure is an unhandled rejection) is the expected result
+  // under --expect-fail, and a failure otherwise.
+  const onlyRejection = { ok: false, failures: ['unhandled rejection: Process failed to launch!'] };
+  assert(smoke.exitCodeFor(onlyRejection, true) === 0 && smoke.exitCodeFor(onlyRejection, false) === 1,
+    'an unhandled rejection alone: exit 0 under --expect-fail, 1 otherwise');
+  assert(smoke.exitCodeFor({ ok: true, failures: [] }, true) === 1 && smoke.exitCodeFor({ ok: true, failures: [] }, false) === 0,
+    'a passing run: exit 1 under --expect-fail (the negative control caught nothing), 0 otherwise');
+  const { spawnSync } = require('child_process');
+  const child = spawnSync(process.execPath, ['-e', [
+    `const s = require(${JSON.stringify(path.join(__dirname, 'e2e', 'first-window-smoke.js'))});`,
+    "process.on('unhandledRejection', s.recordUnhandledRejection);",
+    "Promise.reject(new Error('Process failed to launch!\\nstack line'));",
+    "setTimeout(() => { process.stdout.write(JSON.stringify(s.unhandledRejections)); process.exit(7); }, 50);",
+  ].join('\n')], { encoding: 'utf8', timeout: 20000 });
+  assert(child.status === 7 && child.stdout === '["Process failed to launch!"]',
+    `a real unhandled rejection is recorded as one line and the process runs on to its own exit (status ${child.status}, ${child.stdout || child.stderr})`);
+}
+{
   const v = smoke.verdict(Object.assign({}, good, { bridge: undefined, stepErrors: [{ step: 'checking window.cc', error: 'Target page closed' }] }));
   assert(v.failures.some((f) => f === 'checking window.cc threw: Target page closed'),
     'a step that threw is reported with its own error, not only as the check it broke');
 }
 assert(!smoke.titleShowsBoot(undefined) && !smoke.titleShowsBoot(''), 'a missing title is not booted');
 assert(url.startsWith('file://') && url.endsWith('/renderer/index.html'), `the entry URL is the renderer page (${url})`);
+
+process.stdout.write('\nthe brain tab (S85)\n');
+{
+  const wanted = Object.assign({}, good, { brainTabWanted: true });
+  assert(smoke.verdict(Object.assign({}, wanted, { brainTabSelected: true, brainPanel: true, backToControl: true })).ok === true,
+    'a boot whose Brain tab opens, shows its panel and hands back to the control room passes');
+  assert(!smoke.verdict(Object.assign({}, wanted, { brainTabSelected: true, brainPanel: true, backToControl: false })).ok,
+    'fails when the run leaves the dev copy on the Brain tab');
+  const notSel = smoke.verdict(Object.assign({}, wanted, { brainTabSelected: false, brainTabError: 'Timeout 10000ms', brainPanel: true, backToControl: true }));
+  assert(!notSel.ok && notSel.failures.some((f) => /not selected.*Timeout/.test(f)), 'fails when the Brain tab is not selected, with the reason');
+  assert(!smoke.verdict(Object.assign({}, wanted, { brainTabSelected: true, brainPanel: false, backToControl: true })).ok, 'fails when the brain panel is not visible');
+  assert(!smoke.verdict(wanted).ok, 'fails when the brain tab was never checked');
+  assert(smoke.verdict(good).ok === true, 'the plain smoke run does not look at the brain tab');
+  assert(smoke.parseArgs(['--brain-tab']).brainTab === true && smoke.parseArgs([]).brainTab === false, '--brain-tab parses');
+}
 
 process.stdout.write('\nthe arguments\n');
 assert(smoke.parseArgs([]).expectFail === false && smoke.parseArgs([]).appDir === __dirname,
@@ -87,10 +148,18 @@ const controls = smokeRuns.filter((r) => r.includes('--expect-fail'));
 assert(controls.some((r) => r.includes('e2e/fixtures/exits-on-start')) && controls.some((r) => r.includes('e2e/fixtures/never-boots')),
   'both negative controls run with --expect-fail');
 const real = smokeRuns.filter((r) => !r.includes('--expect-fail'));
-assert(real.length === 1 && !real[0].includes('--app'), 'the real check runs once, on Mako itself, without --expect-fail');
-assert(smokeRuns.indexOf(real[0]) === smokeRuns.length - 1, 'the negative controls run before the real check');
+const plain = real.filter((r) => !r.includes('--brain-tab'));
+const brain = real.filter((r) => r.includes('--brain-tab'));
+assert(plain.length === 1 && !plain[0].includes('--app'), 'the real check runs once, on Mako itself, without --expect-fail');
+assert(brain.length === 1 && !brain[0].includes('--app'), 'S85: the brain-tab check runs once, on Mako itself, without --expect-fail');
+assert(real.every((r) => smokeRuns.indexOf(r) > Math.max(...controls.map((c) => smokeRuns.indexOf(c)))),
+  'the negative controls run before the real checks');
+assert(plain.length === 1 && brain.length === 1 && smokeRuns.indexOf(plain[0]) < smokeRuns.indexOf(brain[0]),
+  'the plain check runs before the brain-tab check (the brain-tab click is remembered by the dev copy)');
 const stepTimeouts = [...job.matchAll(/^        timeout-minutes: (\d+)$/gm)];
-assert(stepTimeouts.length === smokeRuns.length, 'every smoke step has its own timeout');
+// S74 adds its cut-check step (app/e2e-cut-checks.test.js pins it); it needs its own timeout too.
+const cutRuns = runs.filter((r) => r.includes('e2e/cut-checks.js'));
+assert(stepTimeouts.length === smokeRuns.length + cutRuns.length, 'every smoke step has its own timeout');
 
 process.stdout.write('\nthe Playwright pin\n');
 const pkg = JSON.parse(read('app', 'package.json'));
@@ -108,6 +177,23 @@ process.stdout.write('\nthe fixtures\n');
 for (const f of ['exits-on-start/main.js', 'exits-on-start/package.json', 'never-boots/main.js',
   'never-boots/package.json', 'never-boots/renderer/index.html', 'never-boots/renderer/boot.js']) {
   assert(fs.existsSync(path.join(__dirname, 'e2e', 'fixtures', f)), `fixture ${f} exists`);
+}
+
+process.stdout.write('\nthe speech runtime step (#274)\n');
+{
+  const v = smoke.verdict(Object.assign({}, good, { speechRuntime: 'x.wasm is not WebAssembly (status 404)' }));
+  assert(v.failures.includes('speech runtime: x.wasm is not WebAssembly (status 404)'),
+    'a blocked speech runtime is reported with what the window saw');
+  const src = read('app', 'renderer', 'speech-runtime-paths.js');
+  const files = /ORT_WASM_FILES = Object\.freeze\(\[([^\]]*)\]/.exec(src);
+  const listed = files ? [...files[1].matchAll(/'([^']+)'/g)].map((m) => m[1]) : [];
+  assert(listed.length === 2 && JSON.stringify(listed) === JSON.stringify(smoke.SPEECH_RUNTIME_FILES),
+    `the smoke loads the same file pair as ORT_WASM_FILES (${JSON.stringify(listed)})`);
+  for (const dir of smoke.SPEECH_RUNTIME_DIRS) {
+    assert(src.includes(`new URL('${dir}', import.meta.url)`), `the renderer points a speech engine at ${dir}`);
+  }
+  assert(smoke.SPEECH_RUNTIME_DIRS.length === (src.match(/new URL\('\.\.\/node_modules\//g) || []).length,
+    'the smoke checks every folder the renderer points at, and no other');
 }
 
 process.stdout.write(`\ne2e-smoke: ${passed} passed, ${failed} failed\n`);

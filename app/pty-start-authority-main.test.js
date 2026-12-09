@@ -37,6 +37,8 @@ function makeElectronStub(userDataDir, record) {
     send(ch, payload) {
       if (ch === 'main-error') record.mainErrors.push(String(payload));
       if (ch === 'pty-data' || ch === 'pty-exit') record.ptyEvents.push({ ch, payload });
+      if (ch === 'pane-status-view') record.paneViews.push(payload);
+      if (ch === 'main-info') record.mainInfo.push(String(payload));
     },
     setWindowOpenHandler() {}, openDevTools() {},
     session: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} },
@@ -72,7 +74,7 @@ function makeElectronStub(userDataDir, record) {
     dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
     session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
     safeStorage: {
-      isEncryptionAvailable: () => false,
+      isEncryptionAvailable: () => true,
       encryptString: (s) => Buffer.from(s, 'utf8'),
       decryptString: (b) => Buffer.from(b).toString('utf8'),
     },
@@ -101,9 +103,13 @@ const HOME = path.join(FIX, 'home');
 const PROJECTS = path.join(FIX, 'projects');
 const OUTPUTS = path.join(PROJECTS, '.command-center', 'outputs');
 const AGENTS = path.join(HOME, '.claude', 'agents');
+const REPO = path.join(PROJECTS, 'repo');
 const HOOKS = path.join(HOME, '.claude', 'hooks');
-for (const d of [USER_DATA, AGENTS, HOOKS, OUTPUTS]) fs.mkdirSync(d, { recursive: true });
+for (const d of [USER_DATA, AGENTS, HOOKS, OUTPUTS, REPO]) fs.mkdirSync(d, { recursive: true });
 fs.writeFileSync(path.join(USER_DATA, 'settings.json'), JSON.stringify({ projectsRoot: PROJECTS, selectedRepo: '' }));
+
+fs.writeFileSync(path.join(USER_DATA, 'secure.json'),
+  JSON.stringify({ geminiKeyEnc: Buffer.from('fixture').toString('base64') }));
 
 const TRACKED_HOOK = path.join(__dirname, '..', 'scripts', 'hooks', 'fence-write.js');
 const DEPLOYED_HOOK = path.join(HOOKS, 'fence-write.js');
@@ -111,17 +117,14 @@ fs.copyFileSync(TRACKED_HOOK, DEPLOYED_HOOK);
 // Deploy the roles exactly as sync-roles.ps1 does: substitute __CC_HOOK__ with the absolute path,
 // using forward slashes (Node accepts them on Windows).
 const HOOK_FWD = DEPLOYED_HOOK.replace(/\\/g, '/');
-for (const r of ['web-scout', 'operator', 'source-scout', 'builder']) {
+for (const r of ['web-scout', 'operator', 'source-scout', 'builder', 'reviewer', 'page-reader']) {
   const src = fs.readFileSync(path.join(__dirname, '..', 'agent-roles', r + '.md'), 'utf8');
   fs.writeFileSync(path.join(AGENTS, r + '.md'), src.replace('__CC_HOOK__', HOOK_FWD), 'utf8');
 }
-const SANDBOX = fs.mkdtempSync(path.join(OUTPUTS, 'web-scout-fixture-'));
-const REPO = path.join(PROJECTS, 'repo');
+let SANDBOX;
 const OTHER_REPO = path.join(PROJECTS, 'other');
-for (const dir of [REPO, OTHER_REPO]) {
-  fs.mkdirSync(dir);
-  require('child_process').execFileSync('git', ['init', '--quiet', dir]);
-}
+fs.mkdirSync(OTHER_REPO);
+require('child_process').execFileSync('git', ['init', '--quiet', OTHER_REPO]);
 
 function removeFixtureLink(link) {
   if (process.platform === 'win32') fs.rmdirSync(link);
@@ -130,6 +133,8 @@ function removeFixtureLink(link) {
 
 const record = { handled: new Map(), on: new Map(), windowsCreated: 0, ptySpawns: 0, spawnArgs: [], exitHandlers: [], dataHandlers: [], killed: [], writes: [], resizes: [], ptyEvents: [], windowEvents: new Map(), mainErrors: [], webContents: null };
 record.appEvents = new Map();
+record.paneViews = [];
+record.mainInfo = [];
 record.ptyKills = [];
 record.treeKills = [];
 let finishTreeKill;
@@ -159,6 +164,9 @@ const ptyStub = {
 // The simulated modes return a fabricated parent listing or throw a fabricated failure — the real
 // registry is never written in any mode, and only the `query` verb is ever issued (asserted below).
 const realCp = require('child_process');
+realCp.execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: REPO });
+realCp.execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com',
+  '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Fixture', '--allow-empty'], { cwd: REPO });
 record.regMode = 'real';
 record.regCalls = [];
 record.realRegListings = [];
@@ -199,8 +207,34 @@ function fakeReg(mode, args) {
     default: throw new Error('test: unknown regMode ' + mode);
   }
 }
+// main.js starts PowerShell and Git by full path through helper-programs (#323). main gets its own
+// helper set over the child-process stub below; on Linux, which has no Windows PowerShell, Node's own
+// path stands in for it (as in admission-main-startup.test.js), so the new-agent stub still answers.
+const { createHelperPrograms } = require('./helper-programs');
+const GIT = createHelperPrograms().path('git');
+const POWERSHELL = process.platform === 'win32' ? createHelperPrograms().path('powershell') : process.execPath;
 const cpWrapped = Object.assign({}, realCp, {
-  execFileSync(file, args) {
+  execFile(file, args, options, callback) {
+    if (file !== POWERSHELL || !args.includes(path.join(__dirname, '..', 'scripts', 'new-agent.ps1'))) {
+      return realCp.execFile.apply(realCp, arguments);
+    }
+    const task = args[args.indexOf('-Task') + 1];
+    record.newAgentCalls ??= [];
+    record.newAgentCalls.push({ task, cwd: options.cwd, gitExe: args[args.indexOf('-GitExe') + 1] });
+    if (task === 'script-failure') {
+      return callback(new Error('fixture failure'), '', '\n\u001b[31mfatal: a branch named agent/script-failure already exists\u001b[0m\nsecond line\n');
+    }
+    if (task === 'registered') {
+      const worktree = path.join(path.dirname(REPO), 'repo-registered');
+      realCp.execFileSync('git', ['worktree', 'add', '-q', '-b', 'agent/registered', worktree, 'main'], { cwd: REPO });
+    }
+    return callback(null, '');
+  },
+  execFileSync(file, args, options) {
+    if (file === GIT && args && args[0] === 'worktree' && args[1] === 'list') {
+      record.worktreeLists ??= [];
+      record.worktreeLists.push(options && options.cwd);
+    }
     if (process.platform === 'win32' && file === path.win32.join(process.env.SystemRoot, 'System32', 'reg.exe')) {
       record.regCalls.push((args || []).slice());
       if (record.regMode !== 'real') return fakeReg(record.regMode, args || []);
@@ -222,7 +256,7 @@ const admissionEnvBefore = {};
 for (const k of Object.keys(process.env)) {
   if (/^BLUE_HELM_ADMISSION_/i.test(k)) { admissionEnvBefore[k] = process.env[k]; delete process.env[k]; }
 }
-Module._load = function (request) {
+Module._load = function (request, parent) {
   if (request === 'electron') return makeElectronStub(USER_DATA, record);
   if (request === '@lydell/node-pty') return ptyStub;
   if (request === './process-tree') {
@@ -233,10 +267,17 @@ Module._load = function (request) {
       }),
     };
   }
+  if (request === './helper-programs' && parent && parent.filename === MAIN_PATH) {
+    const helpers = createHelperPrograms({ childProcess: cpWrapped });
+    return { ...helpers, path: (name) => (name === 'powershell' ? POWERSHELL : helpers.path(name)) };
+  }
   if (request === 'node:child_process' || request === 'child_process') return cpWrapped;
   return realLoad.apply(this, arguments);
 };
 
+// main.js installs an uncaughtException handler that logs and carries on, so a section that throws
+// would otherwise end the run with exit code 0 and no summary. The run fails unless it reaches the end.
+process.exitCode = 1;
 (async () => {
   require(MAIN_PATH);
   await new Promise((r) => setImmediate(r));
@@ -248,6 +289,10 @@ Module._load = function (request) {
   const ensureOutputDir = record.handled.get('ensure-output-dir');
   const wc = record.webContents;
   const goodEvent = { sender: wc, senderFrame: wc.mainFrame };
+  SANDBOX = (await ensureOutputDir(goodEvent, { role: 'web-scout' })).dir;
+  // #341: a prepared sandbox launches once, so every fenced launch below prepares its own, as the
+  // renderer does. SANDBOX itself stays the fixture folder for the hook checks further down.
+  const freshSandbox = async () => (await ensureOutputDir(goodEvent, { role: 'web-scout' })).dir;
 
   section('PTY start-up options, pane IDs and input checks');
   const reserve = () => record.handled.get('pty-reserve')(goodEvent);
@@ -259,6 +304,19 @@ Module._load = function (request) {
   const shell = await startShell();
   assert(shell.ok && JSON.stringify(record.spawnArgs.at(-1).args) === JSON.stringify(['-NoLogo', '-NoProfile']),
     '#262: PowerShell receives only the fixed default start-up options');
+
+  section('pane status off: said at startup, and a refused pane says why (BLUE-CHECKLIST.md step 55)');
+  {
+    // This fixture never set up the hooks, so pane status starts in its `disabled` state.
+    const statusOff = [...record.mainInfo, ...record.mainErrors].filter((l) => /\[pane-status\] Claude status is off/.test(l));
+    assert(statusOff.length === 1 && /Terminals toolbar/.test(statusOff[0]) && /open fresh panes/.test(statusOff[0]),
+      'startup with status off logs one line saying so and where to turn it on (got ' + JSON.stringify(statusOff) + ')');
+    assert(record.mainInfo.some((l) => /Claude status is off/.test(l)),
+      'it is a notice in the Logs tab, not an error');
+    const refused = record.paneViews.filter((v) => v && v.paneId === shell.id);
+    assert(JSON.stringify(refused) === JSON.stringify([{ paneId: shell.id, state: 'unknown', reason: 'not-enrolled' }]),
+      'a pane started while status is off gets one view: unknown, not-enrolled (got ' + JSON.stringify(refused) + ')');
+  }
   const foreign = await startShell({ cwd: HOME });
   assert(!foreign.ok && foreign.error === 'cwd-not-authorized', '#262: an existing but unauthorized directory is refused');
   assert(typeof shell.id === 'string' && shell.id !== (await startShell()).id,
@@ -363,6 +421,14 @@ Module._load = function (request) {
     const inputRefusals = [
       ['a relative cwd', { cwd: 'repo' }, 'invalid-working-directory'],
       ['a cwd with a control character', { cwd: REPO + '\x07' }, 'invalid-working-directory'],
+      // #394: refused at classification, before any route (fenced or not) resolves the folder.
+      ['a network-share cwd', { cwd: '//host/share/repo' }, 'network-path'],
+      ['a network-share cwd for a fenced role', { role: 'web-scout', cli: 'claude', cwd: '//host/share/repo' }, 'network-path'],
+      ...(process.platform === 'win32' ? [
+        ['a UNC cwd', { cwd: '\\\\host\\share\\repo' }, 'network-path'],
+        ['a UNC cwd for a fenced role', { role: 'web-scout', cli: 'claude', cwd: '\\\\host\\share\\repo' }, 'network-path'],
+        ['an NT-path cwd', { cwd: '\\??\\UNC\\host\\share' }, 'network-path'],
+      ] : []),
       ['an unknown model', { cli: 'claude', model: 'not-a-model' }, 'invalid-launch-model'],
       ['an unknown effort', { cli: 'claude', effort: 'not-an-effort' }, 'invalid-launch-effort'],
       ['an opening prompt on a non-role launch', { cli: 'claude', initialPrompt: 'hello' }, 'invalid-initial-prompt'],
@@ -400,10 +466,240 @@ Module._load = function (request) {
     assert(present.length === 0, 'no managed ClaudeCode scope is deployed on this machine');
   }
 
+  section('LAUNCH INPUTS AND ROLE SOURCE');
+  {
+    const before = record.ptySpawns;
+    const errors = record.mainErrors.length;
+    const builderFile = path.join(AGENTS, 'builder.md');
+    const deployed = fs.readFileSync(builderFile);
+    fs.unlinkSync(builderFile);
+    try {
+      const result = await startPane(goodEvent, { role: 'builder', cwd: REPO });
+      assert(result?.error === 'resolve-role-not-deployed', 'a missing deployed role refuses a builder launch');
+      assert(record.ptySpawns === before && record.mainErrors.length > errors,
+        'a missing definition is visible and spawns nothing');
+    } finally {
+      fs.writeFileSync(builderFile, deployed);
+    }
+
+    const badFolder = await startPane(goodEvent, { cli: 'codex', cwd: 42 });
+    assert(badFolder?.ok === false && badFolder.error === 'invalid-working-directory', 'a non-string launcher folder refuses instead of using the profile');
+    const inputCases = [
+      // Main's own launch-field checks (#325) answer these first, with its reasons.
+      // A missing folder. On Windows "/unknown-folder" is root-relative, refused earlier since #394
+      // (its own case below), so the missing folder there is a drive-letter path.
+      [{ cwd: process.platform === 'win32' ? 'C:\\mako-unknown-folder-394' : '/unknown-folder' }, 'cwd-unresolved-path'],
+      ...(process.platform === 'win32' ? [[{ cwd: '/unknown-folder' }, 'cwd-not-absolute']] : []),
+      [{ cols: '80' }, 'invalid-terminal-size'],
+      [{ rows: 0 }, 'invalid-terminal-size'], [{ id: 'x'.repeat(65) }, 'unknown-launch-field'],
+      [{ role: 'builder', model: 'other' }, 'invalid-launch-model'], [{ role: 'builder', effort: {} }, 'invalid-launch-effort'],
+      [{ role: 'builder', initialPrompt: 'x'.repeat(4097) }, 'invalid-initial-prompt'],
+    ];
+    // Opening prompts are spliced into the PowerShell -Command string, so shell metacharacters must
+    // refuse for every unfenced role before anything is built.
+    for (const role of ['reviewer', 'builder']) {
+      for (const prompt of ['x" ; calc ; "', '$(whoami)', 'a`b', 'a ; b', 'a\nb', 'a\rb', '"quoted"', 'a & b', 'a | b']) {
+        inputCases.push([{ role, cli: 'claude', initialPrompt: prompt }, 'invalid-opening-prompt']);
+      }
+    }
+    for (const [overrides, reason] of inputCases) {
+      const spawns = record.ptySpawns;
+      const notices = record.mainErrors.length;
+      const result = await startPane(goodEvent, { cli: 'codex', cwd: REPO, ...overrides });
+      assert(result?.ok === false && result.error === reason && spawns === record.ptySpawns && record.mainErrors.length > notices,
+        `invalid pane input ${JSON.stringify(overrides).slice(0, 60)} refuses visibly with ${reason} and no spawn (got ${result?.error})`);
+    }
+    {
+      const spawns = record.ptySpawns;
+      const baseline = await startPane(goodEvent, { cli: 'codex', cwd: REPO });
+      assert(baseline?.ok === true && record.ptySpawns === spawns + 1, 'the same request without the bad field launches');
+    }
+    // The reviewer's two real opening prompts from app/renderer/app.js (launchReviewer) pass.
+    const appSrc = fs.readFileSync(path.join(__dirname, 'renderer', 'app.js'), 'utf8');
+    const emptyPrompt = 'There are no changes versus main to review in this checkout. Say so, and ask which branch or files to review.';
+    const diffPrompt = 'Review the change set in ./.agent-review.diff (this branch vs main, 3 file(s)). Read that file, then report findings per your role instructions.';
+    assert(appSrc.includes("initialPrompt = '" + emptyPrompt + "';")
+      && appSrc.includes('initialPrompt = `Review the change set in ./${r.fileName} (this branch vs main, ${r.files} file(s)). Read that file, then report findings per your role instructions.`;'),
+    'fixture: the two reviewer prompts match app.js');
+    for (const [i, prompt] of [emptyPrompt, diffPrompt].entries()) {
+      const spawns = record.ptySpawns;
+      const launched = await startPane(goodEvent, { role: 'reviewer', cli: 'claude', cwd: REPO, initialPrompt: prompt });
+      assert(launched?.ok === true && record.ptySpawns === spawns + 1
+        && record.spawnArgs.at(-1).args.join(' ').includes('"' + prompt + '"'),
+      'the reviewer launches with app.js\'s ' + (i ? 'diff' : 'no-changes') + ' prompt');
+    }
+    const diff = record.handled.get('review-diff');
+    const badBranch = await diff(goodEvent, { worktree: REPO, base: 'topic..draft' });
+    assert(badBranch?.error === 'invalid-branch-name', 'review diff requires a branch name');
+    const prepare = record.handled.get('page-reader-prepare');
+    const badPage = await prepare(goodEvent, { url: 'https://example.com/', extra: true });
+    assert(badPage?.error === 'invalid-request', 'page-reader refuses an unexpected request field');
+    const stray = fs.mkdtempSync(path.join(OUTPUTS, 'web-scout-2026-08-28T12-34-56-'));
+    const unprepared = await startPane(goodEvent, { role: 'web-scout', cwd: stray });
+    assert(unprepared?.error === 'not-authorized', 'a sandbox that main did not prepare refuses');
+    const output = await ensureOutputDir(goodEvent, { role: 'other-role' });
+    assert(output?.ok === false, 'sandbox preparation refuses unknown roles');
+    try {
+      const newAgent = record.handled.get('new-agent');
+      const malformed = await newAgent(goodEvent, null);
+      assert(malformed?.ok === false, 'new-agent refuses a malformed request');
+    } catch {
+      assert(false, 'new-agent refuses a malformed request without throwing');
+    }
+    // The four request handlers that create or prepare something refuse an untrusted sender and a
+    // request with an extra field, and create nothing.
+    const untrusted = { sender: { other: 1 }, senderFrame: wc.mainFrame };
+    const outputsBefore = JSON.stringify(fs.readdirSync(OUTPUTS).sort());
+    const calls = (record.newAgentCalls || []).length;
+    const handlers = [
+      ['new-agent', { repo: REPO, task: 'untrusted-task' }],
+      ['ensure-output-dir', { role: 'web-scout' }],
+      ['verify-fence', { role: 'web-scout' }],
+      ['review-diff', { worktree: REPO, base: 'main' }],
+    ];
+    for (const [channel, req] of handlers) {
+      const res = await record.handled.get(channel)(untrusted, req);
+      assert(res?.ok === false && res.error === 'untrusted-sender', channel + ' refuses an untrusted sender');
+    }
+    for (const [channel, req, reason] of [
+      ['ensure-output-dir', { role: 'web-scout', dir: OUTPUTS }, 'invalid-sandbox-role'],
+      ['verify-fence', { role: 'web-scout', hookPath: 'x' }, 'unknown-role'],
+      ['new-agent', { repo: REPO, task: 'extra-task', branch: 'x' }, 'invalid-request'],
+      ['review-diff', { worktree: REPO, base: 'main', file: 'x' }, 'invalid-request'],
+    ]) {
+      const res = await record.handled.get(channel)(goodEvent, req);
+      assert(res?.ok === false && res.error === reason, channel + ' refuses a request with an extra field (' + reason + ')');
+    }
+    assert(JSON.stringify(fs.readdirSync(OUTPUTS).sort()) === outputsBefore, 'no refused request created a sandbox folder');
+    assert((record.newAgentCalls || []).length === calls, 'no refused request ran the new-agent script');
+    assert(!fs.existsSync(path.join(REPO, '.agent-review.diff')), 'no refused request wrote a review diff');
+  }
+
+  section('Repository launcher authorization');
+  {
+    const newAgent = record.handled.get('new-agent');
+    for (const [req, reason] of [[{ repo: FIX, task: 'task' }, /^not-authorized$/], [{ repo: 42, task: 'task' }, /^not-a-string$/],
+      [{ repo: REPO, task: 'invalid task' }, /^Task name may contain only/], [{ repo: REPO, task: 't'.repeat(65) }, /^Task name is too long/]]) {
+      const res = await newAgent(goodEvent, req);
+      assert(res?.ok === false && reason.test(res.error), 'invalid repository or task refuses with ' + reason + ' (got ' + res?.error + ')');
+    }
+    assert(!(record.newAgentCalls || []).some((c) => c.task !== 'untrusted-task' && c.task !== 'extra-task'), 'none of the refused inputs ran the launcher script');
+    const errorsBefore = record.mainErrors.length;
+    const childError = await newAgent(goodEvent, { repo: REPO, task: 'script-failure' });
+    assert(childError?.error === 'worktree-creation-failed', 'a script failure is reported');
+    const scriptLine = record.mainErrors.slice(errorsBefore).join('\n');
+    assert(scriptLine.includes('worktree-creation-failed (fatal: a branch named agent/script-failure already exists)'),
+      'the script\'s own first error line reaches the Logs tab next to the reason');
+    assert(!/[\x00-\x1f]/.test(scriptLine.replace(/\n/g, '')) && !scriptLine.includes('second line'),
+      'only one line of it, with its control characters removed');
+    assert((await newAgent(goodEvent, { repo: REPO, task: 'missing-folder' }))?.error === 'worktree-folder-missing',
+      'a script that reports success without creating the folder gets its own reason');
+    fs.mkdirSync(path.join(PROJECTS, 'repo-unregistered'));
+    assert((await newAgent(goodEvent, { repo: REPO, task: 'unregistered' }))?.error === 'worktree-not-registered',
+      'an existing folder alone is insufficient to report success');
+    const good = await newAgent(goodEvent, { repo: REPO, task: 'registered' });
+    assert(good?.ok === true && good.branch === 'agent/registered'
+      && good.worktree === fs.realpathSync.native(path.join(PROJECTS, 'repo-registered')), 'a registered worktree succeeds');
+    const diff = record.handled.get('review-diff');
+    const valid = await diff(goodEvent, { worktree: good.worktree, base: 'main' });
+    assert(valid?.ok === true && valid.empty, 'a valid base branch and worktree produce a clean diff');
+    const missing = await diff(goodEvent, { worktree: good.worktree, base: 'missing-branch' });
+    assert(missing?.error === 'git-diff-failed', 'a valid branch name without a ref refuses visibly');
+
+    // pty-start lists worktrees only where the folder can be one: a repository root needs no git call,
+    // and a worktree is found through the repository whose name its folder carries. (A folder under
+    // the projects root that holds a .git entry counts as a root itself, so these worktrees live
+    // outside it.)
+    const other = path.join(PROJECTS, 'zz-other');
+    fs.mkdirSync(other);
+    realCp.execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: other });
+    record.worktreeLists = [];
+    const atRoot = await startPane(goodEvent, { cli: 'codex', cwd: REPO });
+    assert(atRoot?.ok === true && record.worktreeLists.length === 0, 'a launch at a repository root runs no git worktree list');
+    const named = path.join(FIX, 'repo-outside');
+    realCp.execFileSync('git', ['worktree', 'add', '-q', '-b', 'outside', named, 'main'], { cwd: REPO });
+    record.worktreeLists = [];
+    const atTree = await startPane(goodEvent, { cli: 'codex', cwd: named });
+    assert(atTree?.ok === true && record.worktreeLists.length === 1 && record.worktreeLists[0] === REPO,
+      'a launch in a worktree lists only its own repository\'s worktrees');
+    const elsewhere = path.join(FIX, 'hand-made-tree');
+    realCp.execFileSync('git', ['worktree', 'add', '-q', '-b', 'hand-made', elsewhere, 'main'], { cwd: REPO });
+    record.worktreeLists = [];
+    const handMade = await startPane(goodEvent, { cli: 'codex', cwd: elsewhere });
+    assert(handMade?.ok === true && record.worktreeLists.includes(REPO),
+      'a worktree whose folder name carries no repository name still launches (the other repositories are listed)');
+    const stranger = await startPane(goodEvent, { cli: 'codex', cwd: FIX });
+    assert(stranger?.ok === false && stranger.error === 'cwd-not-authorized', 'a folder that is no repository or worktree still refuses');
+    fs.rmSync(other, { recursive: true, force: true });
+  }
+
+  section('Gemini Video Scout launcher arguments');
+  {
+    const opts = { role: 'video-scout', videoScout: true, cwd: REPO,
+      videoUrl: 'https://www.youtube.com/watch?v=fixture', mediaResolution: 'HIGH', videoModel: 'gemini-2.5-pro' };
+    for (const [override, reason] of [
+      [{ videoUrl: 24 }, /^invalid video URL$/], [{ videoUrl: 'https://www.youtube.com/' + 'x'.repeat(2048) }, /^invalid video URL$/],
+      [{ videoUrl: 'https://example.com/video' }, /^invalid video URL$/], [{ videoUrl: 'https://www.youtube.com:8443/watch' }, /^invalid video URL$/],
+      [{ mediaResolution: 'UNKNOWN' }, /^Invalid media resolution/], [{ startOffset: 1n, endOffset: 12 }, /^Time range must be whole seconds/],
+      [{ cwd: FIX }, /^cwd-not-authorized$/],
+    ]) {
+      const before = record.ptySpawns;
+      const errors = record.mainErrors.length;
+      const result = await startPane(goodEvent, { ...opts, ...override });
+      assert(result?.ok === false && reason.test(result.error) && record.ptySpawns === before && record.mainErrors.length > errors,
+        'invalid Video Scout input ' + Object.keys(override).join() + ' refuses visibly with ' + reason + ' before spawning');
+    }
+    const result = await startPane(goodEvent, opts);
+    const args = record.spawnArgs.at(-1)?.args;
+    assert(result?.ok === true && args?.[args.indexOf('-Url') + 1] === opts.videoUrl
+      && args?.[args.indexOf('-MediaResolution') + 1] === 'HIGH', 'valid Video Scout inputs reach their discrete arguments');
+    // The launch dialog's host list (renderer/video-url-check.js) and main's VIDEO_HOSTS agree in
+    // both directions: every host the dialog lets through launches here, and a host it refuses
+    // (such as tiktok.com or mobile.x.com) is refused here too.
+    const videoUrlCheck = require('./renderer/video-url-check');
+    const AT = '@'; // a sign-in part, written so repo-sanitizer.test.js doesn't read it as an email address
+    for (const host of videoUrlCheck.VIDEO_HOSTS) {
+      const url = `https://${host}/watch?v=fixture`;
+      const launched = await startPane(goodEvent, { ...opts, videoUrl: url });
+      const hostArgs = record.spawnArgs.at(-1)?.args;
+      assert(videoUrlCheck.checkVideoUrl(url).ok === true && launched?.ok === true
+        && hostArgs?.[hostArgs.indexOf('-Url') + 1] === url, `main launches ${host}, which the dialog accepts`);
+    }
+    // The dialog's other limits give main's verdict too, link by link.
+    for (const url of [
+      'https://www.tiktok.com/@a/video/1', 'https://mobile.x.com/someone/status/1', 'https://t.co/abc',
+      'https://youtube.com.example.com/watch?v=a', 'https://localhost/video', 'https://127.0.0.1/video',
+      'HTTPS://www.youtube.com/watch?v=a', 'ftp://youtube.com/x', 'https://[invalid', 'https://www.youtube.com/watch?v=$a',
+      'https://youtu.be/a`b', 'https://www.youtube.com:8443/watch?v=a', `https://user:pass${AT}vimeo.com/1`, `https://user${AT}youtu.be/a`,
+      'https://www.youtube.com/' + 'x'.repeat(2048), 'https://youtu.be/' + '\u00e9'.repeat(400),
+    ]) {
+      const before = record.ptySpawns;
+      const refused = await startPane(goodEvent, { ...opts, videoUrl: url });
+      assert(videoUrlCheck.checkVideoUrl(url).ok === false && refused?.ok === false
+        && refused.error === 'invalid video URL' && record.ptySpawns === before,
+      `main refuses ${url.slice(0, 60)}, which the dialog refuses first`);
+    }
+    for (const url of ['https://WWW.YouTube.com/watch?v=a', 'http://m.youtube.com/watch?v=a', 'https://youtu.be/' + 'a'.repeat(2000),
+      // Blue, 2026-12-05 ("Add it in 1.1"): X video posts pass validateVideoUrl.
+      'https://x.com/someone/status/1234567890', 'https://www.twitter.com/i/web/status/1234567890']) {
+      const launched = await startPane(goodEvent, { ...opts, videoUrl: url });
+      assert(videoUrlCheck.checkVideoUrl(url).ok === true && launched?.ok === true,
+        `main launches ${url.slice(0, 60)}, which the dialog accepts`);
+    }
+    // An X post takes the download + CLI-attach route, so main refuses a time range on it.
+    {
+      const before = record.ptySpawns;
+      const ranged = await startPane(goodEvent, { ...opts, videoUrl: 'https://x.com/someone/status/1234567890', analysisMode: 'video', startOffset: 0, endOffset: 30 });
+      assert(ranged?.ok === false && /only works for YouTube URLs/.test(ranged.error) && record.ptySpawns === before,
+        'main refuses a time range on an X post (the CLI route cannot apply one)');
+    }
+  }
+
   section('POSITIVE CONTROL — a fenced role launches and carries the main-issued denials');
   {
     const before = record.ptySpawns;
-    const r = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX, cols: 80, rows: 24 });
+    const positiveDir = await freshSandbox();
+    const r = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: positiveDir, cols: 80, rows: 24 });
     assert(!r || r.ok !== false, 'a correctly formed fenced launch is NOT refused');
     assert(record.ptySpawns === before + 1, 'and it spawns exactly one PTY');
     const cmd = record.spawnArgs[record.spawnArgs.length - 1].args.join(' ');
@@ -411,7 +707,7 @@ Module._load = function (request) {
       'P4 DIRECT ENFORCEMENT: the exact main-issued bare-name denials are in the constructed command');
     // MOVED (L1): fenced launches now spawn from the validated CANONICAL cwd, so compare against the
     // sandbox's real path. For this fixture the two are the same directory.
-    assert(record.spawnArgs[record.spawnArgs.length - 1].cwd === fs.realpathSync.native(SANDBOX),
+    assert(record.spawnArgs[record.spawnArgs.length - 1].cwd === fs.realpathSync.native(positiveDir),
       'and the cwd is the sandbox (its canonical real path)');
     // CONTROLLED WEBFETCH: no admission run is configured here, so this pane is ordinary. It gets the
     // `disabled` mode (WebFetch keeps its ordinary permission flow) and NO CLI grant.
@@ -419,13 +715,30 @@ Module._load = function (request) {
     const env = record.spawnArgs[record.spawnArgs.length - 1].env;
     assert(env.BLUE_HELM_CONTROLLED_WEBFETCH_MODE === 'disabled',
       'and receives the main-issued WebFetch mode `disabled`');
+    // The fence hook reaches a fenced pane only through --settings, so the command must name both
+    // main-issued variables and the settings must carry the deployed hook as its one PreToolUse hook.
+    assert(cmd.includes('--agents $env:MAKO_LAUNCH_ROLE_ARG --settings $env:MAKO_LAUNCH_ROLE_SETTINGS'),
+      'the fenced command passes the checked role and its hook settings');
+    // Undo encodeRoleArg's Windows argv quoting (backslashes doubled before a quote, then an escaped quote).
+    const decode = (v) => JSON.parse(String(v).replace(/(\\+)"/g, (m, bs) => '\\'.repeat((bs.length - 1) / 2) + '"'));
+    let settings = null;
+    try { settings = decode(env.MAKO_LAUNCH_ROLE_SETTINGS); } catch { settings = null; }
+    const pre = settings && settings.hooks && settings.hooks.PreToolUse;
+    assert(Array.isArray(pre) && pre.length === 1 && pre[0].hooks.length === 1
+      && typeof pre[0].hooks[0].command === 'string' && pre[0].hooks[0].command.includes(HOOK_FWD)
+      && Object.keys(settings.hooks).join() === 'PreToolUse',
+    'the settings carry exactly one PreToolUse hook, the deployed fence hook');
+    let roleDef = null;
+    try { roleDef = decode(env.MAKO_LAUNCH_ROLE_ARG); } catch { roleDef = null; }
+    assert(roleDef && roleDef['web-scout'] && typeof roleDef['web-scout'].prompt === 'string' && Array.isArray(roleDef['web-scout'].tools),
+      'and the role argument decodes to the checked web-scout definition');
   }
   {
     // The denials are MAIN-OWNED constants: no renderer field may add, remove, or reorder them.
       const before = record.ptySpawns;
     const spawnArgsBefore = record.spawnArgs.length;
     const refused = await startPane(goodEvent, {
-      role: 'web-scout', cli: 'claude', cwd: SANDBOX,
+      role: 'web-scout', cli: 'claude', cwd: await freshSandbox(),
       disallowedTools: 'nothing', allowedTools: 'Bash',
       // Controlled-WebFetch spoofs: none of these is read by main.
       webFetch: { allowedToolsRule: 'WebFetch(domain:evil.com)', mode: 'https://example.com' },
@@ -441,12 +754,21 @@ Module._load = function (request) {
   }
   {
     const before = record.ptySpawns;
+    const projectRoles = path.join(REPO, '.claude', 'agents');
+    fs.mkdirSync(projectRoles, { recursive: true });
+    const builderText = fs.readFileSync(path.join(AGENTS, 'builder.md'), 'utf8');
+    fs.writeFileSync(path.join(projectRoles, 'builder.md'), builderText.replace('model: sonnet', 'model: opus'));
     await startPane(goodEvent, { role: 'builder', cli: 'claude', cwd: REPO });
     assert(record.ptySpawns === before + 1, 'BUILDER IS UNAFFECTED: it launches from a non-sandbox cwd');
     const cmd = record.spawnArgs[record.spawnArgs.length - 1].args.join(' ');
     assert(cmd.indexOf('--agent builder') !== -1, 'as the builder agent');
     assert(cmd.indexOf('--disallowedTools') === -1, 'and carries NO denials — it is deliberately unfenced');
+    assert(cmd.indexOf('--settings') === -1 && !('MAKO_LAUNCH_ROLE_SETTINGS' in record.spawnArgs.at(-1).env),
+      'and gets no hook settings');
     const env = record.spawnArgs[record.spawnArgs.length - 1].env;
+    assert(cmd.includes('--agents $env:MAKO_LAUNCH_ROLE_ARG')
+      && env.MAKO_LAUNCH_ROLE_ARG.includes('sonnet') && !env.MAKO_LAUNCH_ROLE_ARG.includes('opus'),
+      'the command receives the checked user role even with a valid project definition present');
     assert(cmd.indexOf('--allowedTools') === -1
       && !Object.keys(env).some((k) => k.toUpperCase() === 'BLUE_HELM_CONTROLLED_WEBFETCH_MODE'),
     'and gets no WebFetch grant and no WebFetch mode');
@@ -465,7 +787,7 @@ Module._load = function (request) {
     assert(!suppliedId.ok && record.ptySpawns === before, 'a renderer-supplied sessionId is refused');
     const started = await startPane(goodEvent, { role: 'builder', cli: 'claude', cwd: REPO });
     assert(started.ok && record.ptySpawns === before + 1, 'a builder pane launches');
-    const m = lastCmd().match(new RegExp('claude --agent builder --session-id (' + UUID + ')$'));
+    const m = lastCmd().match(new RegExp('claude --agent builder --agents \\$env:MAKO_LAUNCH_ROLE_ARG --session-id (' + UUID + ')$'));
     assert(m !== null, 'its command ends with a main-minted --session-id UUID');
     const sid = m && m[1];
     let mem = readMem();
@@ -543,7 +865,7 @@ Module._load = function (request) {
     const before = record.ptySpawns;
     const res = await startPane(goodEvent, { role: 'builder', cli: 'claude', cwd: REPO, resumeSessionId: SID });
     assert(res && res.ok === true && record.ptySpawns === before + 1, 'an offered builder session resumes in its folder');
-    assert(new RegExp('claude --agent builder --resume ' + SID + '$').test(lastCmd()) && lastCmd().indexOf('--session-id') === -1,
+    assert(lastCmd().endsWith('--agents $env:MAKO_LAUNCH_ROLE_ARG --resume ' + SID) && lastCmd().indexOf('--session-id') === -1,
       'its command ends with --resume <the recorded ID>, and mints no new --session-id');
     let r = readMem().records.find((x) => x.sessionId === SID);
     assert(r && r.paneId === res.id && r.stoppedAt === null && r.stopReason === null && r.startedAt === stopped.startedAt,
@@ -624,13 +946,13 @@ Module._load = function (request) {
 
   section('REFUSALS — every one must spawn ZERO PTYs in main');
   const refusals = [
-    ['untrusted sender', { sender: { other: 1 }, senderFrame: wc.mainFrame }, { role: 'web-scout', cwd: SANDBOX }],
-    ['subframe sender', { sender: wc, senderFrame: { url: ENTRY_URL } }, { role: 'web-scout', cwd: SANDBOX }],
+    ['untrusted sender', { sender: { other: 1 }, senderFrame: wc.mainFrame }, { role: 'web-scout', cwd: await freshSandbox() }],
+    ['subframe sender', { sender: wc, senderFrame: { url: ENTRY_URL } }, { role: 'web-scout', cwd: await freshSandbox() }],
     ['malformed opts (null)', goodEvent, null],
     ['malformed opts (string)', goodEvent, 'pwn'],
     ['malformed opts (array)', goodEvent, []],
-    ['unknown role', goodEvent, { role: 'Web-Scout', cwd: SANDBOX }],
-    ['hostile videoScout truthiness', goodEvent, { role: 'web-scout', videoScout: 1, cwd: SANDBOX }],
+    ['unknown role', goodEvent, { role: 'Web-Scout', cwd: await freshSandbox() }],
+    ['hostile videoScout truthiness', goodEvent, { role: 'web-scout', videoScout: 1, cwd: await freshSandbox() }],
     ['videoScout flag without identity', goodEvent, { role: null, videoScout: true }],
     ['video-scout identity without flag', goodEvent, { role: 'video-scout' }],
     ['fenced cwd unset', goodEvent, { role: 'web-scout' }],
@@ -666,7 +988,7 @@ Module._load = function (request) {
       fs.writeFileSync(file, clean.replace('tools: WebSearch, WebFetch, Read, Write',
         'tools: WebSearch, WebFetch, Read, Write, ' + bad), 'utf8');
       const before = record.ptySpawns;
-      const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+      const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
       assert(res && res.ok === false && res.error === 'fence-policy-forbidden-tool-declared',
         'REFUSES a fenced role that gained ' + bad);
       assert(record.ptySpawns === before, 'and spawns nothing');
@@ -675,7 +997,7 @@ Module._load = function (request) {
       // A policy-stage refusal comes after main has taken the reservation, so the id is used up
       // and cannot pile up toward the pending-pane limit.
       const held = reserve();
-      const res = await ptyStart(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX }, held.id);
+      const res = await ptyStart(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() }, held.id);
       assert(res && res.error === 'fence-policy-forbidden-tool-declared', 'the drifted role is refused at the policy stage');
       const replay = await ptyStart(goodEvent, { cwd: REPO }, held.id);
       assert(replay.ok === false && replay.error === 'unknown-reservation',
@@ -684,18 +1006,32 @@ Module._load = function (request) {
     // Hook removed entirely: a safe-looking tools list must not be enough.
     fs.writeFileSync(file, clean.replace(/hooks:[\s\S]*?---/, '---'), 'utf8');
     const before = record.ptySpawns;
-    const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+    const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
     assert(res && res.ok === false && record.ptySpawns === before,
       'REFUSES a fenced role whose PreToolUse fence hook is gone, even with a clean tools list');
     // Deployed hook content drifts from the tracked hook.
     fs.writeFileSync(file, clean, 'utf8');
     fs.appendFileSync(DEPLOYED_HOOK, '\n// tampered\n');
     const b2 = record.ptySpawns;
-    const r2 = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+    const r2 = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
     assert(r2 && r2.ok === false && r2.error === 'fence-policy-hook-content-not-tracked-identity',
       'REFUSES when the deployed hook is not byte-identical to the tracked fence-write.js');
     assert(record.ptySpawns === b2, 'and spawns nothing');
     fs.copyFileSync(TRACKED_HOOK, DEPLOYED_HOOK);
+    // #341: a launch refused after the folder check (here, at the role policy) still spends the
+    // sandbox. Its next launch needs a fresh one, even once the role is restored.
+    {
+      fs.writeFileSync(file, clean.replace('tools: WebSearch, WebFetch, Read, Write',
+        'tools: WebSearch, WebFetch, Read, Write, Bash'), 'utf8');
+      const spentByRefusal = await freshSandbox();
+      const refused = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: spentByRefusal });
+      assert(refused && refused.error === 'fence-policy-forbidden-tool-declared', 'fixture: refused at the policy stage');
+      fs.writeFileSync(file, clean, 'utf8');
+      const b3 = record.ptySpawns;
+      const again = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: spentByRefusal });
+      assert(again && again.ok === false && again.error === 'not-authorized' && record.ptySpawns === b3,
+        '#341: a sandbox whose launch was refused after the folder check is spent (not-authorized, zero PTYs)');
+    }
   }
 
   section('M1 DRIFT — a deployed fenced role that gains any unsupported tool refuses at spawn');
@@ -708,14 +1044,14 @@ Module._load = function (request) {
       fs.writeFileSync(file, clean.replace('tools: WebSearch, WebFetch, Read, Write',
         'tools: WebSearch, WebFetch, Read, Write, ' + bad), 'utf8');
       const before = record.ptySpawns;
-      const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+      const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
       assert(res && res.ok === false && res.error === 'fence-policy-tool-not-allowed',
         'REFUSES a fenced role that gained ' + bad);
       assert(record.ptySpawns === before, 'and spawns nothing');
     }
     fs.writeFileSync(file, clean, 'utf8');
     const before = record.ptySpawns;
-    const ok = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+    const ok = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
     assert(record.ptySpawns === before + 1 && (!ok || ok.ok !== false), 'the restored tracked role launches again');
   }
 
@@ -726,7 +1062,7 @@ Module._load = function (request) {
       const before = record.ptySpawns;
       const errBefore = record.mainErrors.length;
       let res = null, threw = false;
-      try { res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX, initialPrompt: prompt }); }
+      try { res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox(), initialPrompt: prompt }); }
       catch (e) { threw = true; }
       const lines = record.mainErrors.slice(errBefore);
       assert(!threw && res && res.ok === false && res.error === 'classify-fenced-initial-prompt-refused',
@@ -759,6 +1095,8 @@ Module._load = function (request) {
   {
     const lastCmd = () => record.spawnArgs[record.spawnArgs.length - 1].args.join(' ');
     const sessionSuffix = ' --session-id [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$';
+    // A role pane also carries its checked definition, after the mode and any opening prompt.
+    const roleSuffix = String.raw` --agents \$env:MAKO_LAUNCH_ROLE_ARG` + sessionSuffix;
     for (const [level, mode] of [['minimum', 'plan'], ['medium', 'acceptEdits'], ['high', 'auto']]) {
       const toolArgs = " --allowedTools '[^']+'" + (level === 'minimum' ? " --disallowedTools 'Edit,Write,NotebookEdit'" : '');
       let before = record.ptySpawns;
@@ -766,7 +1104,7 @@ Module._load = function (request) {
       assert(record.ptySpawns === before + 1, `builder at ${level} spawns`);
       assert(lastCmd().indexOf('claude --agent builder --allowedTools ') !== -1 && lastCmd().indexOf('--permission-mode ' + mode) !== -1,
         `and launches with its explicit tool set and --permission-mode ${mode}`);
-      assert(new RegExp('claude --agent builder' + toolArgs + ' --permission-mode ' + mode + sessionSuffix).test(lastCmd()),
+      assert(new RegExp('claude --agent builder' + toolArgs + ' --permission-mode ' + mode + roleSuffix).test(lastCmd()),
         'builder mode ' + mode + ' precedes the final session ID');
       before = record.ptySpawns;
       await startPane(goodEvent, { role: null, cli: 'claude', cwd: REPO, authority: level });
@@ -783,7 +1121,7 @@ Module._load = function (request) {
       });
       assert(record.ptySpawns === before + 1
         && new RegExp(String.raw`claude --agent reviewer --allowedTools '[^']+' --disallowedTools 'Edit,Write,NotebookEdit' --permission-mode plan "Review the change set in \./x\.diff"`
-          + sessionSuffix).test(lastCmd()),
+          + roleSuffix).test(lastCmd()),
       'the tool lists and the mode sit before the reviewer\'s opening prompt, the mode last');
     }
     {
@@ -794,7 +1132,7 @@ Module._load = function (request) {
     }
     {
       const before = record.ptySpawns;
-      await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX, authority: 'high' });
+      await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox(), authority: 'high' });
       assert(record.ptySpawns === before + 1 && lastCmd().indexOf('--permission-mode') === -1
         && lastCmd().indexOf('--disallowedTools Bash Glob NotebookEdit') !== -1,
       'a fenced role at High keeps its fence and gets no permission mode');
@@ -808,7 +1146,7 @@ Module._load = function (request) {
     const auth = [
       ['builder at maximum', { role: 'builder', cli: 'claude', cwd: REPO, authority: 'maximum' }, 'authority-maximum-runs-in-cloud'],
       ['bare claude at maximum', { role: null, cli: 'claude', cwd: REPO, authority: 'maximum' }, 'authority-maximum-runs-in-cloud'],
-      ['web-scout at maximum', { role: 'web-scout', cli: 'claude', cwd: SANDBOX, authority: 'maximum' }, 'authority-maximum-runs-in-cloud'],
+      ['web-scout at maximum', { role: 'web-scout', cli: 'claude', cwd: await freshSandbox(), authority: 'maximum' }, 'authority-maximum-runs-in-cloud'],
       ['a mode name as the level', { role: 'builder', cli: 'claude', cwd: REPO, authority: 'bypassPermissions' }, 'authority-unknown-level'],
       ['an injected level', { role: 'builder', cli: 'claude', cwd: REPO, authority: 'high --dangerously-skip-permissions' }, 'authority-unknown-level'],
       ['a non-string level', { role: 'builder', cli: 'claude', cwd: REPO, authority: { level: 'high' } }, 'authority-unknown-level'],
@@ -825,38 +1163,24 @@ Module._load = function (request) {
     }
   }
 
-  section('L1 — definition resolution and process launch use the SAME canonical cwd');
+  section('The launcher uses the canonical sandbox folder');
   {
     // A junction OUTSIDE outputs/ that points INTO the sandbox. Containment accepts it (its real path
     // is inside), so before this correction the resolver scanned from the real path while the spawn
     // used the declared junction path.
     const junction = path.join(FIX, 'declared-junction');
+    const junctionTarget = await freshSandbox();
     let made = false;
-    try { fs.symlinkSync(SANDBOX, junction, 'junction'); made = true; } catch (e) { made = false; }
+    try { fs.symlinkSync(junctionTarget, junction, 'junction'); made = true; } catch (e) { made = false; }
     assert(made, 'fixture: a directory junction into the sandbox was created (no elevation needed)');
     if (made) {
-      const canonical = fs.realpathSync.native(SANDBOX);
-      const agentsSuffix = path.sep + path.join('.claude', 'agents');
-      const probes = [];
-      const realExists = fs.existsSync;
-      fs.existsSync = function (p) {
-        // Project/user-scope probes only; the managed-scope check also ends in .claude\agents.
-        if (typeof p === 'string' && p.endsWith(agentsSuffix) && DEFAULT_MANAGED_PATHS.indexOf(p) === -1) probes.push(p);
-        return realExists.apply(fs, arguments);
-      };
+      const canonical = fs.realpathSync.native(junctionTarget);
       const before = record.ptySpawns;
-      let res = null;
-      try { res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: junction }); }
-      finally { fs.existsSync = realExists; }
+      const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: junction });
       assert(record.ptySpawns === before + 1 && (!res || res.ok !== false), 'the contained junction launch is accepted');
       const spawnCwd = record.spawnArgs[record.spawnArgs.length - 1].cwd;
       assert(spawnCwd === canonical, 'the spawn receives the canonical sandbox path');
       assert(spawnCwd !== junction, 'NOT the declared junction path');
-      assert(probes.length > 0 && probes[0] === path.join(spawnCwd, '.claude', 'agents'),
-        "the resolver's first project-scope probe is <spawn cwd>\\.claude\\agents — the same path");
-      const fold = (p) => p.toLowerCase();
-      assert(probes.every((p) => fold(p).indexOf(fold(junction)) !== 0),
-        'and the resolver never probed under the declared junction path');
     }
     removeFixtureLink(junction);
   }
@@ -891,7 +1215,7 @@ Module._load = function (request) {
       record.regCalls = [];
       const before = record.ptySpawns;
       let res = null, threw = false;
-      try { res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX }); }
+      try { res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() }); }
       catch (e) { threw = true; }
       assert(!threw, mode + ': no throw escapes the handler');
       if (launches) {
@@ -959,43 +1283,41 @@ Module._load = function (request) {
       fs.writeFileSync(file, clean.replace(TRACKED_TOOLS, line), 'utf8');
       const before = record.ptySpawns;
       const errBefore = record.mainErrors.length;
-      const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+      const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
       const lines = record.mainErrors.slice(errBefore);
-      assert(res && res.ok === false && res.error === 'fence-policy-tools-declared-empty',
-        JSON.stringify(line) + ': REFUSED with the bounded empty-tools reason');
+      assert(res && res.ok === false && res.error === 'resolve-role-tools-empty',
+        JSON.stringify(line) + ': REFUSED with the specific empty-tools reason');
       assert(record.ptySpawns === before, JSON.stringify(line) + ': ZERO PTYs spawned');
       assert(lines.every((l) => l.indexOf('[admission]') === -1),
         JSON.stringify(line) + ': no admission line (refused before any admission claim)');
     }
     fs.writeFileSync(file, clean, 'utf8');
     const before = record.ptySpawns;
-    const ok = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+    const ok = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
     assert(record.ptySpawns === before + 1 && (!ok || ok.ok !== false), 'the restored tracked role launches again');
   }
 
-  section('N3 — a REAL junction inside the fixture ~/.claude/agents refuses; it is never followed or skipped');
+  section('Only the exact deployed filename may supply the role');
   {
-    // Real Node Dirent types from a real NTFS junction (no elevation needed). Only the disposable
-    // fixture's agents tree is touched; no deployed role tree is.
     const target = path.join(FIX, 'linked-target');
-    fs.mkdirSync(target, { recursive: true });
-    for (const name of ['linked-roles', 'linked.md']) {
-      const link = path.join(AGENTS, name);
-      let made = false;
-      try { fs.symlinkSync(target, link, 'junction'); made = true; } catch (e) { made = false; }
-      assert(made, 'fixture: junction ' + JSON.stringify(name) + ' created inside the fixture agents tree');
-      if (!made) continue;
+    fs.mkdirSync(target);
+    const filename = path.join(AGENTS, 'web-scout.md');
+    const saved = filename + '.saved';
+    fs.renameSync(filename, saved);
+    fs.symlinkSync(target, filename, 'junction');
+    try {
       const before = record.ptySpawns;
-      let res = null;
-      try { res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX }); }
-      finally { removeFixtureLink(link); }
-      assert(res && res.ok === false && res.error === 'resolve-agent-tree-linked-entry',
-        JSON.stringify(name) + ': REFUSED as a linked agent-tree entry');
-      assert(record.ptySpawns === before, JSON.stringify(name) + ': ZERO PTYs spawned');
+      const result = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
+      assert(result?.error === 'resolve-agent-tree-linked-entry' && record.ptySpawns === before,
+        'a linked requested definition refuses without a spawn');
+    } finally {
+      fs.rmSync(filename, { force: true });
+      fs.renameSync(saved, filename);
     }
+    fs.symlinkSync(target, path.join(AGENTS, 'unrelated'), 'junction');
     const before = record.ptySpawns;
-    const ok = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
-    assert(record.ptySpawns === before + 1 && (!ok || ok.ok !== false), 'with the junctions removed the clean tree launches again');
+    const ok = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
+    assert(record.ptySpawns === before + 1 && ok?.ok !== false, 'unrelated directory entries do not affect the requested role');
   }
 
   section('verify-fence delegates to the SAME policy (early feedback, not enforcement)');
@@ -1020,11 +1342,48 @@ Module._load = function (request) {
     assert(noWebFetch && noWebFetch.ok === false && noWebFetch.error === 'fence-policy-matcher-does-not-cover-declared-tools',
       'a deployed web-scout whose matcher omits only WebFetch REFUSES (the grant would bypass the origin gate)');
     const before = record.ptySpawns;
-    const spawnRes = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+    const spawnRes = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
     assert(record.ptySpawns === before && spawnRes && spawnRes.ok === false
       && spawnRes.error === 'fence-policy-matcher-does-not-cover-declared-tools',
     'and its launch is refused at spawn with zero PTYs');
     fs.writeFileSync(file, clean, 'utf8');
+  }
+
+  section('#341 — a prepared sandbox launches one fenced pane, then never again this session');
+  {
+    // Two sandboxes prepared before either launches, as parallel New agent launches do.
+    const dir = await freshSandbox();
+    const sibling = await freshSandbox();
+    const before = record.ptySpawns;
+    const first = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: dir });
+    assert(record.ptySpawns === before + 1 && (!first || first.ok !== false), 'the first launch in a fresh sandbox starts');
+    const parallel = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: sibling });
+    assert(record.ptySpawns === before + 2 && (!parallel || parallel.ok !== false),
+      'spending one sandbox leaves another prepared sandbox of the same role able to launch');
+    const sentBefore = record.mainErrors.length;
+    const second = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: dir });
+    assert(second && second.ok === false && second.error === 'not-authorized', 'a second launch in the same sandbox is refused (not-authorized)');
+    assert(record.ptySpawns === before + 2, 'and spawns zero PTYs');
+    assert(record.mainErrors.slice(sentBefore).some((l) => l.indexOf('Pane launch refused: not-authorized') !== -1), 'and the refusal is visible');
+    // Spent by the first launch even after that pane exits: the exit handler gives nothing back.
+    const exit = record.exitHandlers[record.exitHandlers.length - 2];
+    assert(typeof exit === 'function', 'fixture: the first pane registered an exit handler');
+    exit({ exitCode: 0 });
+    const third = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: dir });
+    assert(third && third.ok === false && third.error === 'not-authorized' && record.ptySpawns === before + 2,
+      'after the first pane exits, the sandbox still refuses a new launch');
+    // A launch refused before the folder check (here, at classification) leaves the sandbox unspent.
+    const early = await freshSandbox();
+    const refusedEarly = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: early, model: 'not-a-model' });
+    assert(refusedEarly && refusedEarly.ok === false && refusedEarly.error !== 'not-authorized', 'fixture: a launch refused before the folder check');
+    const afterEarly = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: early });
+    assert(afterEarly && afterEarly.ok !== false, 'and that sandbox still starts its one pane');
+    // Another fenced role can never take a sandbox prepared for web-scout, spent or not.
+    const other = await freshSandbox();
+    const cross = await startPane(goodEvent, { role: 'operator', cli: 'claude', cwd: other });
+    assert(cross && cross.ok === false && cross.error === 'not-authorized', 'a web-scout sandbox refuses an operator launch');
+    const owner = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: other });
+    assert(owner && owner.ok !== false, 'and the refused cross-role attempt did not spend it for its own role');
   }
 
   section('ensure-output-dir returns a sandbox the fenced gate accepts');

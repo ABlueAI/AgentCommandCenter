@@ -57,15 +57,36 @@ async function statusCheckTest() {
     respond({ ok: true, hasToken: true });
     await pending;
     assert(statuses.length === 3 && statuses[2] === changed, 'a late boot response cannot overwrite an interactive change');
-    // A stored token main refused at start-up reaches the Logs tab through the status reply: main's
-    // own start-up log line goes out before the window exists, so it would never be seen.
+    // Main queues stored-token notices for the Logs tab. The status reply should render the banner.
+    const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+    const noticeCode = main.slice(main.indexOf('const credentialNotices ='), main.indexOf('// A bounded reason'));
+    const loadCode = main.slice(main.indexOf('let agentGitToken ='), main.indexOf('function loadGeminiKey('));
     for (const issue of ['invalid-shape', 'unreadable']) {
       const lines = [];
       const seen = [];
+      const syntheticValue = 'fixture-invalid-token';
+      const status = vm.runInNewContext(noticeCode + loadCode + `
+        loadAgentGitToken({ agentGitTokenEnc: 'YQ==' });
+        flushCredentialNotices(receive);
+        flushCredentialNotices(receive);
+        ({ ok: true, hasToken: agentGitToken !== null, loadIssue: agentGitTokenLoadIssue });
+      `, {
+        Buffer,
+        isAgentToken: () => false,
+        safeStorage: { decryptString: () => {
+          if (issue === 'unreadable') throw new Error(syntheticValue);
+          return syntheticValue;
+        } },
+        tlog() {},
+        receive: (line) => lines.push(line),
+      });
       const boot = createStatusCheck((result) => seen.push(result), (line) => lines.push(line));
-      await boot.read(async () => ({ ok: true, hasToken: false, available: true, loadIssue: issue }));
-      assert(seen.length === 1 && lines.length === 1 && lines[0].includes(issue) && /save it again/i.test(lines[0]),
-        `a stored token refused at start-up (${issue}) is logged with its reason and what to do`);
+      await boot.read(async () => status);
+      const reason = issue === 'invalid-shape' ? 'invalid shape' : issue;
+      assert(seen.length === 1 && seen[0].hasToken === false && seen[0].loadIssue === issue
+        && lines.length === 1 && lines[0].includes(reason) && /save it again/i.test(lines[0])
+        && !lines[0].includes(syntheticValue),
+      `a stored token refused at start-up (${issue}) renders the banner and logs one actionable notice`);
     }
     {
       const lines = [];
@@ -106,6 +127,11 @@ async function saveHandlerTest() {
   assert(!status.textContent.includes(input.value) && !logs.join('').includes(input.value),
     'the failure message and Logs do not expose the submitted token');
   assert(input.value === 'synthetic token input' && focused, 'a rejected save keeps and focuses the token input for retry');
+  logs.length = 0;
+  request = Promise.resolve({ ok: false, error: 'could not encrypt the token (ERR_ENCRYPTION_FAILED)' });
+  await button.onclick();
+  assert(logs.length === 1 && logs[0].includes('ERR_ENCRYPTION_FAILED') && flagged && !button.disabled &&
+    status.textContent.includes('ERR_ENCRYPTION_FAILED'), 'a main-process refusal appears once in Logs and shows its cause in the banner');
   request = Promise.resolve({ ok: true });
   await button.onclick();
   assert(!button.disabled && !flagged && !input.value && saved, 'the next save can succeed');

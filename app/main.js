@@ -3,11 +3,12 @@
 // (git worktrees, VSCode, Windows Terminal, the browser). The renderer
 // never touches Node directly — everything goes through the IPC handlers below.
 
-const { app, BrowserWindow, ipcMain, shell, dialog, session, safeStorage, clipboard, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, session, safeStorage, clipboard, Notification, nativeImage } = require('electron');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
 const helpers = require('./helper-programs');
+const gitHardening = require('./git-hardening');
 const crypto = require('crypto');
 const pty = require('@lydell/node-pty'); // prebuilt ConPTY — powers in-app terminals
 // Video-scout's Gemini model/media-resolution options are untrusted IPC input, same posture as
@@ -22,7 +23,7 @@ const { createClaudeVideoScoutIpc } = require('./claude-video-scout-ipc');
 const { generateRunId, createRunIdRegistry } = require('./video-scout-run-id');
 // Untrusted IPC `task` names flow into a filesystem path and a git branch name; validate them here
 // (the enforcement boundary) before any fs/git/spawn call. See app/task-name.js / finding #4.
-const { validateTask } = require('./task-name');
+const { validBranchName, validateTask } = require('./task-name');
 const { readBuildInfo } = require('./build-info');
 // Navigation-lockdown decisions (deny window.open / off-app navigation) and the shell-free launcher
 // arg builders. Both dependency-free + unit-tested (nav-guard.test.js / launchers.test.js).
@@ -33,6 +34,7 @@ const { createNavGuards } = require('./nav-guard');
 // (launchers.test.js / launcher-authz.test.js); the byte-invariance of the fenced-role gate + the
 // whole pty-start handler is asserted by launcher-fence-invariant.test.js.
 const { createLauncherAuthorizer } = require('./launcher-authz');
+const { isNetworkOrDevicePath } = require('./launchers');
 // The launcher IPC boundary: gate -> authorize -> resolve exe -> shell-free spawn. Pure + unit-tested
 // (launcher-ipc.test.js); an untrusted sender or unauthorized dir spawns zero children.
 const { createLauncherIpc } = require('./launcher-ipc');
@@ -40,6 +42,7 @@ const { createLauncherIpc } = require('./launcher-ipc');
 // P12 adds the two launcher handlers as callers so they, too, refuse any non-trusted-window sender.
 const { createTrustedSenderGate } = require('./trusted-ipc-sender');
 const pageReaderMod = require('./page-reader');
+const pageReaderBrowser = require('./page-reader-browser');
 const { createUsageIpc } = require('./usage-ipc');
 const { defaultUsageFilePath } = require('./usage/usage-file');
 // FENCE COMPLETION — main-owned launch authority for `pty-start`. Classification happens ONCE here
@@ -52,8 +55,9 @@ const { classifyPtyLaunch, KIND: LAUNCH_KIND } = require('./pty-launch-classify'
 // S10: the authority level Blue picks maps to a main-owned Claude permission mode (authority-level.js).
 const { applyAuthority, authorityArgs } = require('./authority-level');
 const { channelFor } = require('./main-log-level');
-const { createRoleDefinitionResolver } = require('./role-definition-resolver');
+const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
 const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
+const { openFenceRefusalLog } = require('./fence-refusal-log');
 const { createPtyStartAuthority } = require('./pty-start-authority');
 // PRODUCTION PANE STATUS — docs/OSS-PROCUREMENT-pane-status.md,
 // "BLUE SUBSYSTEM VERDICT: BUILD FRESH". Advisory, pane-ID-bound Claude Code lifecycle status with
@@ -67,6 +71,8 @@ const { createPtyStartAuthority } = require('./pty-start-authority');
 const { createPaneStatusController } = require('./pane-status/pane-status-controller');
 const { registerPaneStatusIpc, createPublishers } = require('./pane-status/pane-status-ipc');
 const { createPaneStatusNotifications } = require('./pane-status/pane-status-notifications');
+const { createNeedsYouTaskbar } = require('./needs-you-taskbar');
+const { isQuietSince } = require('./quiet-hours');
 const paneStatusDoc = require('./pane-status/pane-status-settings-doc');
 const paneStatusShim = require('./pane-status/pane-status-runtime-shim');
 // The pane-equivalent version resolver (dependency A) and the bounded absolute PowerShell used by the
@@ -109,6 +115,8 @@ const {
   createAdmissionPtyBoundary,
 } = require('./admission-pty-boundary');
 const { prepareAdmissionPaneLaunch, closeAfterFailedSpawn } = require('./admission-pane-launch');
+// #341: one opening-prompt rule for pty-start's check and the command builder's own splice.
+const { isSafeOpeningPrompt, openingPromptArg, INVALID_OPENING_PROMPT } = require('./opening-prompt');
 // K8 media-permission boundary: both session permission handlers come from this pure,
 // dependency-free, unit-tested module (media-permission-policy.test.js). A grant requires
 // the trusted window's main frame + the exact entry document + audio-only proof; every
@@ -148,6 +156,8 @@ const { createLayoutStore } = require('./dockview-layout-store');
 const { createQuickLinksPresets } = require('./quick-links-presets');
 const { createQuickLinksStore } = require('./quick-links-store');
 const sessionMemoryMod = require('./session-memory');
+// S76: the Composer's event log, read back at start-up into the restart-recovery card's data.
+const { composerStartup } = require('./composer/startup');
 const sessionResume = require('./session-resume');
 const sessionHygiene = require('./session-hygiene');
 const { createQuickLinksIpc } = require('./quick-links-ipc');
@@ -285,11 +295,22 @@ const FENCED_ROLES = new Set(['web-scout', 'operator', 'source-scout', 'page-rea
 const VALID_MODELS = new Set(['sonnet', 'opus', 'haiku', 'fable']);
 const VALID_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
+let webScoutFenceLog;
+function webScoutFenceLogPrefix() {
+  try {
+    webScoutFenceLog ??= openFenceRefusalLog(app.getPath('temp'), (line) => sendMainLog(line, 'error'));
+    return webScoutFenceLog.commandPrefix;
+  } catch {
+    sendMainLog('Web Scout fence: could not start refusal diagnostics [fence-log-setup-failed]', 'error');
+    return '';
+  }
+}
+
 // Resolve a launch spec to the command run inside the PTY. Three cases:
 //   role set    -> `claude --agent <role> [--model x] [--effort y] [--permission-mode m]` (roles are a Claude feature)
 //   cli only    -> bare CLI (claude/codex/gemini); `claude` may carry `--permission-mode m`
 //   neither     -> undefined => plain PowerShell shell
-function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, launch, webFetch, sessionId, resume) {
+function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, launch, webFetch, sessionId, resume, definition) {
   // S08: `sessionId` is MAIN-MINTED (crypto.randomUUID in pty-start) and re-checked as a UUID before
   // it is spliced in, so only hex digits and hyphens can reach the -Command string. It goes last,
   // after any opening prompt, which leaves every earlier argument in place.
@@ -337,19 +358,19 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     // (authority-level.js). Never set for a fenced role; permissionModeArg re-checks both. S31: with
     // the level's explicit tool lists first, because the env scrub forces the mode to default.
     cmd += authorityArgs(launch);
-    // Optional opening prompt (e.g. the reviewer's "review this diff"). Strip shell-significant
-    // characters so it stays a single safe quoted argument inside the powershell -Command string.
-    // A FENCED command never carries one: the classifier already refuses a supplied fenced prompt
-    // (it could be parsed as a CLI option), and this second check keeps that true here as well.
-    if (!(launch && launch.fenced === true) && initialPrompt && typeof initialPrompt === 'string') {
-      const clean = initialPrompt.replace(/["`$\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
-      if (clean) cmd += ' "' + clean + '"';
+    // #341: the builder guards its own splice. openingPromptArg applies pty-start's allowlist again
+    // and throws on anything else, so no caller can put a quote, `$` or backtick into -Command.
+    cmd += openingPromptArg(initialPrompt);
+    if (definition) {
+      cmd += ' --agents $env:' + ROLE_ARG_ENV;
+      if (definition.settingsArg) cmd += ' --settings $env:' + ROLE_SETTINGS_ENV;
     }
-    return cmd + sessionArg;
+    const prefix = launch?.fenced === true && launch.role === 'web-scout' ? webScoutFenceLogPrefix() : '';
+    return prefix + cmd + sessionArg;
   }
   // S10: a bare `claude` pane carries the authority level's permission mode too; S08's session ID goes last.
   if (launch && launch.kind === 'cli' && launch.cli === 'claude') return AGENT_CMD.claude + authorityArgs(launch) + sessionArg;
-  const bare = AGENT_CMD[cli || agent]; // undefined when unknown/falsy -> plain shell
+  const bare = AGENT_CMD[launch ? launch.cli : (cli || agent)]; // undefined when unknown/falsy -> plain shell
   return bare === AGENT_CMD.claude ? bare + sessionArg : bare;
 }
 
@@ -360,25 +381,30 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
 //
 // Beyond "is it a URL", yt-dlp can be steered at internal targets (SSRF-shaped: file://, localhost,
 // link-local 169.254 cloud-metadata) or at huge playlists. So we allow only known video hosts and
-// reject anything private/local. Extend VIDEO_HOSTS (?) to taste; the download size/playlist caps
-// live in feed-gemini.ps1 (--no-playlist / --max-filesize / duration match-filter).
+// reject anything private/local. Extend VIDEO_HOSTS (?) to taste, together with the launch dialog's
+// copy in renderer/video-url-check.js and scripts/feed-gemini.ps1 $videoHosts (the SDK keeps the YouTube
+// hosts; renderer/video-url-check.test.js fails if any copy differs); the download size/playlist
+// caps live in feed-gemini.ps1 (--no-playlist / --max-filesize / duration match-filter).
 const VIDEO_HOSTS = new Set([                 // (?) hosts the video-scout is allowed to fetch
   'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be',
   'vimeo.com', 'www.vimeo.com', 'player.vimeo.com',
+  // X video posts (Blue, 2026-12-05: "Add it in 1.1"): yt-dlp download + Gemini CLI attach, like Vimeo.
+  'x.com', 'www.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com',
 ]);
 function validateVideoUrl(url) {
   if (typeof url !== 'string' || url.length > 2048) return null;
   // Cheap belt-and-suspenders: no quotes/$/backtick even though we no longer shell-splice it.
-  if (!/^https?:\/\/[^\s"$\x60]+$/.test(url)) return null;
+  if (!/^https?:\/\/[^\s"\\$\x00-\x1f\x60\x7f]+$/.test(url)) return null;
   let u;
   try { u = new URL(url); } catch { return null; }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;  // reject file:, etc.
+  if (u.username || u.password || u.port || u.href.length > 2048) return null;
   const host = u.hostname.toLowerCase();
   // Reject obvious internal targets (localhost / private + link-local IPs / GCP metadata).
   if (/^(localhost|127\.|0\.|10\.|192\.168\.|169\.254\.|::1|metadata\.google\.internal)/.test(host)) return null;
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return null;
   if (!VIDEO_HOSTS.has(host)) return null;     // allowlist: only known video platforms
-  return url;
+  return u.href;
 }
 
 // ---- tiny settings store (userData/settings.json) ---------------------------
@@ -450,7 +476,9 @@ function saveSecure(s) {
     fs.renameSync(temp, file);
   } catch (err) {
     try { fs.rmSync(temp, { force: true }); }
-    catch { tlog('[secure] could not remove the temporary secure.json file'); }
+    catch (cleanupError) {
+      tlog(`[secure] could not remove the temporary secure.json file [${secureStoreReason(cleanupError)}]`, 'error');
+    }
     throw err;
   }
 }
@@ -475,8 +503,8 @@ let geminiKey = null; // decrypted GEMINI_API_KEY; null = not configured
 // S06: decrypted ABlueAgent GitHub token (checklist step 14); null = not configured. Same store and
 // rules as the Gemini key: ciphertext on disk, plaintext only in main memory and agent pane envs.
 let agentGitToken = null;
-// Why a stored token was refused at start-up ('invalid-shape' | 'unreadable'), or null. Start-up log
-// lines go out before the window exists, so the status reply carries this to the Logs tab.
+// Why a stored token was refused at start-up ('invalid-shape' | 'unreadable'), or null.
+// The credential notice queue delivers the recovery message to Logs once the window loads.
 let agentGitTokenLoadIssue = null;
 function loadAgentGitToken(s) {
   if (!s.agentGitTokenEnc) return;
@@ -485,11 +513,11 @@ function loadAgentGitToken(s) {
     agentGitToken = isAgentToken(t) ? t : null;
     if (agentGitToken === null) {
       agentGitTokenLoadIssue = 'invalid-shape';
-      noteCredential('[agent-git] stored ABlueAgent token refused: invalid shape');
+      noteCredential('[agent-git] stored ABlueAgent token refused: invalid shape; save it again in Mako');
     }
   } catch {
     agentGitTokenLoadIssue = 'unreadable';
-    noteCredential('[agent-git] stored ABlueAgent token unreadable (different OS user?); agent panes use your own git login');
+    noteCredential('[agent-git] stored ABlueAgent token unreadable; save it again in Mako');
   }
 }
 
@@ -522,6 +550,13 @@ let win = null;
 const paneStatusNotifications = createPaneStatusNotifications({
   Notification, platform: process.platform, getWindow: () => win,
   log: (line) => tlog(line),
+  // S19: quiet hours (S66's switch, saved as uiQuietSince) hold the toast; the badge still shows.
+  // The same reading as the renderer's (quiet-hours.js), so main never holds toasts the UI shows as on.
+  isQuiet: () => isQuietSince(loadSettings().uiQuietSince),
+});
+// S19: the taskbar badge (a red overlay dot while any pane needs you). Quiet hours never hold it.
+const needsYouTaskbar = createNeedsYouTaskbar({
+  platform: process.platform, getWindow: () => win, nativeImage, log: (line) => tlog(line),
 });
 // Canonical trusted entry document — the ONE definition shared by win.loadFile(), the
 // navigation lockdown, and the media-permission policy, so the three trust anchors can
@@ -540,6 +575,7 @@ const pendingPaneKills = new Set(); // closed panes whose process-tree cleanup h
 // generic IPC can never manufacture that capability from renderer-controlled data.
 const admissionPtyBoundary = createAdmissionPtyBoundary({
   getPty: (paneId) => ptys.get(paneId),
+  onAdmittedWrite: touchPaneSession,
   isDirectInputBlocked: (paneId) => admissionBudget.isDirectInputBlocked(paneId),
   onDirectRefusal: (paneId) => {
     if (admissionIpc) admissionIpc.refuseDirectWrite(paneId);
@@ -705,6 +741,17 @@ app.whenReady().then(() => {
   sessionMemoryCall(() => sessionMemory().closeOpen(sessionMemoryMod.STOP_REASON.UNKNOWN));
   // S46: finished sessions archive themselves.
   sessionMemoryCall(() => sessionMemory().archiveFinished());
+  // S76: read the Composer's event log back (only the profile's lease holder writes it) and keep the
+  // "this was running when Mako stopped" card's data. Problems go to the error log; none stops Mako.
+  composerRecovery = composerStartup({
+    userDataDir: app.getPath('userData'),
+    leaseOk: sessionMemoryLease?.ok === true,
+    leaseReason: sessionMemoryLease?.reason,
+    fencedRoles: FENCED_ROLES,
+    // Start-up runs before the window exists: noteCredential logs the line at once and queues it,
+    // and createWindow sends the queue on main-error once the page has loaded.
+    report: (line) => { console.error(line); noteCredential(line); },
+  });
   // K8 media-permission hardening: grant ONLY a microphone-only request ('media' with
   // mediaTypes exactly ['audio']) coming from this window's main frame at the exact
   // entry document with the trusted file: origin — the in-app Whisper dictation path.
@@ -843,6 +890,7 @@ app.whenReady().then(() => {
     publishView: (view) => {
       const delivered = paneStatusPublishers.publishView(view);
       paneStatusNotifications.observe(view);
+      needsYouTaskbar.observe(view);
       return delivered; // Keep renderer-delivery accounting independent of OS toast delivery.
     },
     publishSetupState: paneStatusPublishers.publishSetupState,
@@ -881,7 +929,14 @@ app.whenReady().then(() => {
       tlog('[pane-status] dev instance: Claude Code hooks are left to the stable copy; panes show no status.');
       return;
     }
-    if (res && res.setupState && res.setupState !== 'ready' && res.setupState !== 'disabled') {
+    if (res && res.setupState === 'disabled') {
+      // Status off is the out-of-the-box state, so it is a notice, not an error, but it is never
+      // silent: without it a grey tank and "unknown" badges look like a fault (Blue's step 55 on H1).
+      // A fixed line: reconcile's detail (such as descriptor-missing) would read as an error here.
+      tlog(`[pane-status] Claude status is off: panes and the aquarium show "Status off". Turn it on with Set up beside "Claude status: off" in the control room's Terminals toolbar, then open fresh panes.`);
+      return;
+    }
+    if (res && res.setupState && res.setupState !== 'ready') {
       // A non-ready installed state is a VISIBLE outcome, not a silent one. The detail is a bounded
       // constant: no path, no environment value, no command output, no token.
       const msg = `[pane-status] setup state: ${res.setupState}${res.detail ? ` (${res.detail})` : ''} — panes show "unknown".`;
@@ -1108,10 +1163,12 @@ app.on('before-quit', () => { killPaneTreesOnShutdown(); });
 app.on('before-quit', () => { closeControlledRunOnShutdown(); });
 app.on('will-quit', () => {
   paneStatusNotifications.dispose();
+  needsYouTaskbar.dispose();
   if (sessionMemoryLease?.ok) {
     sessionMemoryLease.release();
     sessionMemoryLease = null;
   }
+  webScoutFenceLog?.close();
 });
 app.on('window-all-closed', () => {
   paneStatusNotifications.dispose();
@@ -1138,9 +1195,28 @@ function helperError(error) {
 
 // The helper's own words for a failure (Git's "fatal: ...", a script's throw), as one bounded line
 // with control characters removed, so a refusal says why and cannot forge a second log line.
+const HELPER_DETAIL_MAX = 300;
+function cleanHelperText(error) {
+  return String(error?.stderrExcerpt ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
 function helperDetail(error) {
-  const text = String(error?.stderrExcerpt ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
-  return text ? `: ${text.slice(0, 300)}` : '';
+  const text = cleanHelperText(error);
+  return text ? `: ${text.slice(0, HELPER_DETAIL_MAX)}` : '';
+}
+
+// remove-agent.ps1 exits 3 when the worktree holds work that removal would lose; its stderr is
+// then one plain-words reason (the counts of files and commits), shown without the exit code.
+// Any other failure keeps the usual code-plus-detail form.
+const REMOVE_AGENT_WORK_AT_RISK_EXIT = 3;
+const REMOVE_AGENT_REASON_MAX = 400;   // the reason ends with the worktree path, which can be long
+function removeAgentRefusalReason(error) {
+  if (error?.code === REMOVE_AGENT_WORK_AT_RISK_EXIT) {
+    // A Git warning printed before the reason is skipped.
+    const text = cleanHelperText(error);
+    const at = text.indexOf('Not removed: ');
+    if (at >= 0) return text.slice(at, at + REMOVE_AGENT_REASON_MAX);
+  }
+  return helperError(error) + helperDetail(error);
 }
 
 function runHelper(name, args, options) {
@@ -1244,16 +1320,25 @@ handleTrustedIpc('save-settings', async (partial) => {
   if (!partial || typeof partial !== 'object' || Array.isArray(partial)) {
     throw new Error(reportIpcRefusal('save-settings', 'invalid-settings-patch'));
   }
-  if (Object.keys(partial).some((key) => !SETTING_KEYS.has(key))) {
-    throw new Error(reportIpcRefusal('save-settings', 'unknown-setting'));
+  const unknownKey = Object.keys(partial).find((key) => !SETTING_KEYS.has(key));
+  if (unknownKey !== undefined) {
+    const name = JSON.stringify(unknownKey.slice(0, 80)).replace(/[^\x20-\x7e]/g,
+      (char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'));
+    const suffix = unknownKey.length > 80 ? ' (truncated)' : '';
+    throw new Error(reportIpcRefusal('save-settings', `unknown-setting ${name}${suffix}`));
   }
   const file = settingsPath();
   const current = readSettings(file);
-  const settings = { ...(current ?? defaultSettings()), ...partial };
+  const before = current ?? defaultSettings();
+  const settings = { ...before, ...partial };
   if (!validSettingsShape(settings)) throw new Error(reportIpcRefusal('save-settings', 'invalid-setting-value'));
   // A concurrent first save must not replace a file that appeared after our missing-file check.
   try { fs.writeFileSync(file, JSON.stringify(settings, null, 2), { flag: current ? 'w' : 'wx' }); }
   catch { throw settingsError('Cannot save settings.json. Check access to the file and try again.'); }
+  // S19: quiet hours just ended, so show the toasts they held (each only if its pane still waits).
+  if (Object.hasOwn(partial, 'uiQuietSince') && !isQuietSince(partial.uiQuietSince) && isQuietSince(before.uiQuietSince)) {
+    paneStatusNotifications.releaseHeld();
+  }
   return settings;
 });
 
@@ -1272,7 +1357,7 @@ const geminiKeyIpc = createGeminiKeyIpc({
   saveSecure,
   getKey: () => geminiKey,
   setKey: (k) => { geminiKey = k; },
-  logRefusal: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
+  logRefusal: (line) => tlog(line, 'error'),
 });
 ipcMain.handle('get-gemini-key-status', (e) => geminiKeyIpc.handleStatus(e));
 ipcMain.handle('set-gemini-key', (e, key) => geminiKeyIpc.handleSet(e, key));
@@ -1325,33 +1410,71 @@ handleTrustedIpc('repo-github-url', async (repo) => {
 });
 
 // ---- IPC: agents ------------------------------------------------------------
-// Create a worktree (via the repo's own new-agent.ps1) and launch the chosen agent in a WT tab.
-handleTrustedIpc('new-agent', async ({ repo, task }) => {
-  // Refuse a malformed task BEFORE building any path or spawning powershell (finding #4). A
-  // bypassed renderer can send anything; never silently sanitize — surface the reason and stop.
-  const taskCheck = validateTask(task);
-  if (!taskCheck.ok) {
-    tlog(`new-agent: REFUSED invalid task: ${taskCheck.error}`);
-    if (win && !win.isDestroyed()) win.webContents.send('main-error', `New agent refused: ${taskCheck.error}`);
-    return { ok: false, error: taskCheck.error };
-  }
-  tlog(`new-agent: START task="${task}"`);
+// `detail` is a bounded diagnostic for the Logs tab only (an error code or one cleaned line of a
+// script's error output); the renderer still receives only the reason constant.
+function refuseLaunch(launcher, reason, detail) {
+  const line = `${launcher} refused: ${reason}${detail ? ` (${detail})` : ''}`;
+  tlog(line);
+  sendMainLog(line, 'error');
+  return { ok: false, error: reason };
+}
+
+// One line of external error text, safe for the Logs tab: first non-empty line, terminal colour
+// sequences and control characters removed, at most 200 characters.
+function boundedDetail(text) {
+  const line = String(text || '').split(/\r?\n/)
+    .map((l) => l.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/[\x00-\x1f\x7f-\x9f]/g, '').trim()).find(Boolean);
+  return line ? line.slice(0, 200) : '';
+}
+
+function isLaunchRequest(req, fields) {
+  return req !== null && typeof req === 'object' && !Array.isArray(req)
+    && Object.keys(req).every((key) => fields.includes(key));
+}
+
+// Create a worktree with the app's own script and verify the result against git.
+ipcMain.handle('new-agent', async (e, req) => {
+  const refuse = (reason, detail) => refuseLaunch('New agent', reason, detail);
+  const sender = launcherGate.assess(e);
+  if (!sender.ok) return refuse(sender.reason);
+  if (!isLaunchRequest(req, ['repo', 'task'])) return refuse('invalid-request');
+  const taskCheck = validateTask(req.task);
+  if (!taskCheck.ok) return refuse(taskCheck.error);
+  const repo = launcherAuthorizer.authorize(req.repo, { repoRootsOnly: true });
+  if (!repo.ok) return refuse(repo.reason);
+
+  const task = taskCheck.task;
   const script = path.join(SCRIPTS_DIR, 'new-agent.ps1');
-  // Worktree path follows the <repo>-<task> sibling convention the scripts use.
-  const wt = path.join(path.dirname(repo), `${path.basename(repo)}-${task}`);
+  const worktree = path.join(path.dirname(repo.dir), `${path.basename(repo.dir)}-${task}`);
   const branch = `agent/${task}`;
+  // The script's own error line (for example a branch that already exists) goes to the Logs tab.
+  // #323: PowerShell and Git are started by their resolved full paths, without a shell.
   try {
     await runHelper('powershell', [
       '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', task, '-GitExe', helpers.path('git'),
-    ], { cwd: repo, windowsHide: true });
+    ], { cwd: repo.dir, windowsHide: true });
   } catch (error) {
-    return { ok: false, error: reportIpcRefusal('new-agent', helperError(error) + helperDetail(error)), worktree: wt, branch };
+    return refuse('worktree-creation-failed',
+      boundedDetail(error && error.stderrExcerpt) || boundedDetail(error && error.message) || helperError(error));
   }
-  if (!fs.existsSync(wt)) {
-    return { ok: false, error: reportIpcRefusal('new-agent', 'worktree was not created'), worktree: wt, branch };
+  let tree;
+  try { tree = fs.realpathSync.native(worktree); }
+  catch (error) {
+    return error && error.code === 'ENOENT'
+      ? refuse('worktree-folder-missing')
+      : refuse('worktree-verification-failed', (error && error.code) || 'error');
   }
-  tlog('new-agent: END ok');
-  return { ok: true, worktree: wt, branch };
+  let entries;
+  try { entries = listGitWorktrees(repo.dir); }
+  catch (error) { return refuse('worktree-enumeration-failed', helperError(error)); }
+  const registered = entries.find((entry) =>
+    entry.branch === `refs/heads/${branch}` && equalLaunchPaths(entry.path, tree));
+  try {
+    if (registered && fs.statSync(tree).isDirectory()) return { ok: true, worktree: tree, branch };
+  } catch (error) {
+    return refuse('worktree-verification-failed', (error && error.code) || 'error');
+  }
+  return refuse('worktree-not-registered');
 });
 
 // Tear down an agent's worktree (branch is preserved by the script).
@@ -1361,8 +1484,8 @@ handleTrustedIpc('remove-agent', async ({ repo, task }) => {
   // possibly-hostile state: `task` is taskOf(wt), derived from a worktree folder/branch that may
   // have been planted BEFORE this validation existed (an older build, manual git, or a pre-fix
   // bypassed renderer). A create-time gate cannot retroactively sanitize what is already on disk,
-  // and the name then flows into a filesystem path + `git worktree remove --force`
-  // (remove-agent.ps1), so it must be re-checked here, at the layer that actually runs git.
+  // and the name then flows into a filesystem path + `git worktree remove` (remove-agent.ps1), so
+  // it must be re-checked here, at the layer that actually runs git.
   // (finding #4). Do NOT "simplify" this by trusting the create gate — they guard different inputs.
   const taskCheck = validateTask(task);
   if (!taskCheck.ok) {
@@ -1380,13 +1503,17 @@ handleTrustedIpc('remove-agent', async ({ repo, task }) => {
     if (win && !win.isDestroyed()) win.webContents.send('main-error', msg);
     return { ok: false, error: msg };
   }
+  // Never forced. remove-agent.ps1 removes a worktree only when that loses nothing (no uncommitted
+  // or untracked file, no commit missing from every remote branch); otherwise it removes nothing and
+  // exits 3 with a plain-words reason naming the counts, which is shown to the user as is. The
+  // branch is never deleted. There is deliberately no "remove anyway" path (see the PR's TLDR).
   const script = path.join(SCRIPTS_DIR, 'remove-agent.ps1');
   try {
     await runHelper('powershell', [
-      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', task, '-Force', '-GitExe', helpers.path('git'),
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', task, '-GitExe', helpers.path('git'),
     ], { cwd: repo, windowsHide: true });
   } catch (error) {
-    return { ok: false, error: reportIpcRefusal('remove-agent', helperError(error) + helperDetail(error)) };
+    return { ok: false, error: reportIpcRefusal('remove-agent', removeAgentRefusalReason(error)) };
   }
   return { ok: true };
 });
@@ -1394,11 +1521,19 @@ handleTrustedIpc('remove-agent', async ({ repo, task }) => {
 // Create a dedicated, fenced outputs sandbox for a research role (web-scout/operator) so it
 // runs OUTSIDE any repo. The role launches with cwd = this dir, and its PreToolUse write-fence
 // confines writes to here — it cannot touch a repo even though it has the Write tool.
-handleTrustedIpc('ensure-output-dir', async ({ role }) => createOutputSandbox(role));
+ipcMain.handle('ensure-output-dir', async (e, req) => {
+  const sender = launcherGate.assess(e);
+  if (!sender.ok) return refuseLaunch('Output sandbox', sender.reason);
+  if (!isLaunchRequest(req, ['role']) || !FENCED_ROLES.has(req.role) || req.role === pageReaderMod.ROLE) {
+    return refuseLaunch('Output sandbox', 'invalid-sandbox-role');
+  }
+  const sandbox = await createOutputSandbox(req.role);
+  if (sandbox.ok) preparedOutputDirs.set(sandbox.dir, req.role);
+  return sandbox;
+});
 
 async function createOutputSandbox(role) {
   tlog(`ensure-output-dir: START role="${role}"`);
-  const safeRole = String(role || 'output').replace(/[^a-z0-9-]/gi, '') || 'output';
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   // WO-7 UNIQUENESS. The stamp has SECOND precision, so concurrent launches of the SAME role in the
   // same second previously produced the SAME directory: `mkdirSync(..., {recursive:true})` succeeds
@@ -1406,22 +1541,26 @@ async function createOutputSandbox(role) {
   // Two fenced agents sharing a sandbox is a fence-isolation defect, not a naming nuisance.
   // `mkdtempSync` creates the directory ATOMICALLY AND EXCLUSIVELY — a random suffix followed by a
   // recursive mkdir would leave the same hole open under a different name.
-  const outputsRoot = path.join(loadSettings().projectsRoot, '.command-center', 'outputs');
   let dir;
   try {
-    fs.mkdirSync(outputsRoot, { recursive: true });   // the PARENT only; never the sandbox itself
-    dir = fs.mkdtempSync(path.join(outputsRoot, `${safeRole}-${stamp}-`));
+    const outputs = outputSandboxRoot(loadSettings().projectsRoot, true);
+    // The hook requires a native drive-absolute root on Windows. A mapped share can resolve to UNC.
+    if (process.platform === 'win32' && !/^[a-z]:\\/i.test(fs.realpathSync.native(outputs))) {
+      return refuseLaunch('Output sandbox', 'sandbox-unsupported-drive');
+    }
+    dir = fs.mkdtempSync(path.join(outputs, `${role}-${stamp}-`));
   }
-  catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+  catch (error) {
+    // A control or outputs folder that is not a plain directory has its own reason; any other
+    // failure carries its error code (EACCES, ENOSPC, ...) to the Logs tab.
+    if (error && error.message === 'invalid-outputs-root') return refuseLaunch('Output sandbox', 'invalid-outputs-root');
+    return refuseLaunch('Output sandbox', 'sandbox-create-failed', (error && error.code) || 'error');
+  }
   tlog('ensure-output-dir: mkdirSync done');
 
   // Pre-trust this sandbox in ~/.claude.json so Claude Code's workspace-trust prompt never
   // fires. Trust state is keyed by exact path — there is no wildcard config — so we must
   // write the entry before the PTY spawns (Claude Code reads it at session start).
-  //
-  // BEST-EFFORT: a failure here (permissions, disk full, corrupt JSON) must NOT block the
-  // sandbox launch. The worst outcome is a one-time trust dialog in the agent pane — the
-  // outer catch swallows and continues; the return { ok: true, dir } below is unconditional.
   //
   // CONCURRENCY: Blue Helm's normal mode is parallel sandbox launches. Without serialization,
   // concurrent calls each read a stale snapshot and the last writer silently wins, dropping
@@ -1436,6 +1575,7 @@ async function createOutputSandbox(role) {
   let release;
   const prev = claudeJsonLock;
   claudeJsonLock = new Promise(res => { release = res; }); // synchronous — no interleaving
+  let tmp;
   try {
     await prev; // wait for any concurrent cycle to finish
     tlog(`ensure-output-dir: acquired .claude.json lock, reading (${fs.existsSync(claudeJsonPath) ? fs.statSync(claudeJsonPath).size + 'B' : 'missing'})`);
@@ -1443,7 +1583,9 @@ async function createOutputSandbox(role) {
     // not a snapshot taken before a sibling call's write landed.
     let claudeData = {};
     if (fs.existsSync(claudeJsonPath)) {
-      claudeData = JSON.parse(fs.readFileSync(claudeJsonPath, 'utf8'));
+      const raw = fs.readFileSync(claudeJsonPath, 'utf8');
+      try { claudeData = JSON.parse(raw); }
+      catch { throw Object.assign(new Error('trust file unparseable'), { code: 'UNPARSEABLE' }); }
     }
     if (!claudeData.projects) claudeData.projects = {};
     const projectKey = dir.replace(/\\/g, '/'); // Claude Code stores paths with forward slashes
@@ -1459,13 +1601,22 @@ async function createOutputSandbox(role) {
       hasClaudeMdExternalIncludesWarningShown: false,
       hasUnseenTeamArtifacts: false,
     };
-    const tmp = `${claudeJsonPath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+    tmp = `${claudeJsonPath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(claudeData, null, 2), 'utf8');
     fs.renameSync(tmp, claudeJsonPath);
     tlog('ensure-output-dir: .claude.json write+rename done');
-  } catch (e) {
-    tlog(`ensure-output-dir: .claude.json write FAILED (best-effort, launch continues): ${(e && e.message) || e}`);
-    console.warn('[ensure-output-dir] could not pre-trust sandbox in .claude.json:', (e && e.message) || e);
+  } catch (error) {
+    try {
+      if (tmp) fs.rmSync(tmp, { force: true });
+      fs.rmdirSync(dir);
+    } catch {
+      sendMainLog(`Output sandbox: could not remove incomplete launch files in ${path.basename(dir)}`, 'error');
+      tlog('Output sandbox: could not remove incomplete launch files');
+    }
+    // ~/.claude.json that is not valid JSON (Claude Code rewrites it often) is told apart from a
+    // failed read, write or rename, which carries its error code.
+    if (error && error.code === 'UNPARSEABLE') return refuseLaunch('Output sandbox', 'sandbox-trust-file-unparseable');
+    return refuseLaunch('Output sandbox', 'sandbox-trust-write-failed', (error && error.code) || 'error');
   } finally {
     release(); // always release — a throw must never deadlock the chain
   }
@@ -1480,15 +1631,6 @@ function pageReaderMcpConfigPath() { return path.join(app.getPath('userData'), '
 function pageReaderProfileDir() { return path.join(app.getPath('userData'), 'page-reader', 'browser-profile'); }
 const PAGE_READER_MCP_CLI = path.join(__dirname, 'node_modules', '@playwright', 'mcp', 'cli.js');
 
-// Playwright installs its browsers under %LOCALAPPDATA%\ms-playwright on Windows unless
-// PLAYWRIGHT_BROWSERS_PATH says otherwise. Returns true when a chromium-* folder is there.
-function pageReaderBrowserInstalled() {
-  const custom = process.env.PLAYWRIGHT_BROWSERS_PATH;
-  const root = custom && custom !== '0' ? custom
-    : (process.platform === 'win32' && process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'ms-playwright') : null);
-  if (!root) return true; // not Windows and no override: let Playwright report it in the pane
-  try { return fs.readdirSync(root).some((n) => /^chromium-\d+$/.test(n)); } catch (e) { return false; }
-}
 
 // S15: "Send a page to Reviewer". Checks the URL Blue gave, writes the MCP config, creates a fresh
 // fenced outputs folder and writes the URL into it as page-request.json. The renderer then launches
@@ -1498,11 +1640,13 @@ const pageReaderGate = createTrustedSenderGate({ entryUrl: ENTRY_URL, getTrusted
 // The folder of the last page-reader this main process prepared. MAIN-OWNED: the renderer never names a
 // folder for the report hand-off below.
 let lastPageReaderDir = null;
+const preparedOutputDirs = new Map();
 const preparedReviewerDirs = new Set();
 ipcMain.handle('page-reader-prepare', async (e, req) => {
   const sender = pageReaderGate.assess(e);
   if (!sender.ok) return { ok: false, error: sender.reason };
-  const checked = pageReaderMod.validatePageUrl(req && typeof req === 'object' ? req.url : undefined);
+  if (!isLaunchRequest(req, ['url'])) return refuseLaunch('Page Reader', 'invalid-request');
+  const checked = pageReaderMod.validatePageUrl(req.url);
   if (!checked.ok) {
     // Issue #162: say plainly why a local or private address is refused.
     const local = checked.reason === pageReaderMod.REASON.NOT_PUBLIC_ADDRESS || checked.reason === pageReaderMod.REASON.LOCAL_NAME;
@@ -1515,9 +1659,9 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
   if (!fs.existsSync(PAGE_READER_MCP_CLI)) {
     return { ok: false, error: 'page-reader-mcp-missing', hint: 'Playwright MCP is not installed: run npm ci in the app folder, then restart Mako.' };
   }
-  if (!pageReaderBrowserInstalled()) {
-    return { ok: false, error: 'page-reader-browser-missing', hint: 'Playwright\'s Chromium is not installed: run npx playwright install chromium in the app folder.' };
-  }
+  // Issue #364: the exact Chromium build the MCP server's Playwright launches, not any chromium-* folder.
+  const browser = pageReaderBrowser.checkPageReaderBrowser({ mcpCliPath: PAGE_READER_MCP_CLI });
+  if (!browser.ok) return { ok: false, error: browser.error, hint: browser.hint };
   try {
     const cfgPath = pageReaderMcpConfigPath();
     fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
@@ -1538,6 +1682,7 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
     tlog('page-reader-prepare: request file write FAILED');
     return { ok: false, error: 'page-reader-request-write-failed' };
   }
+  preparedOutputDirs.set(sandbox.dir, pageReaderMod.ROLE);
   lastPageReaderDir = sandbox.dir;
   tlog('page-reader-prepare: ready');
   return { ok: true, dir: sandbox.dir };
@@ -1564,7 +1709,12 @@ ipcMain.handle('page-report-to-reviewer', async (e) => {
       text = fs.readFileSync(fd, 'utf8');
     } finally { fs.closeSync(fd); }
   } catch (err) {
-    return { ok: false, error: 'page-report-missing', hint: 'The Page Reader has not written report.md yet.' };
+    if (err.code === 'ENOENT') {
+      return { ok: false, error: 'page-report-missing', hint: 'The Page Reader has not written report.md yet.' };
+    }
+    const reason = helperError(err);
+    reportIpcRefusal('page-report-to-reviewer read', reason);
+    return { ok: false, error: 'page-report-read-failed', hint: `Could not read the Page Reader report (${reason}).` };
   }
   const sandbox = await createOutputSandbox('page-report');
   if (!sandbox || !sandbox.ok) return { ok: false, error: 'page-report-sandbox-failed' };
@@ -1586,9 +1736,13 @@ ipcMain.handle('page-report-to-reviewer', async (e) => {
 // sense of containment is worse than none. So before launching a fenced role we verify the
 // fence is really installed AND actually gates Read (not just Write/Edit — Blue Helm
 // checklist P1), and refuse to launch if either is missing (renderer shows the reason).
-handleTrustedIpc('verify-fence', async ({ role }) => {
-  tlog(`verify-fence: START role="${role}"`);
-  if (!VALID_ROLES.has(role)) return { ok: false, error: 'unknown role' };
+ipcMain.handle('verify-fence', async (e, req) => {
+  const sender = launcherGate.assess(e);
+  if (!sender.ok) return refuseLaunch('Fence check', sender.reason);
+  if (!isLaunchRequest(req, ['role']) || !VALID_ROLES.has(req.role)) {
+    return refuseLaunch('Fence check', 'unknown-role');
+  }
+  const { role } = req;
   // NOT AN ENFORCEMENT POINT — EARLY RENDERER FEEDBACK ONLY. `pty-start` never calls this handler,
   // so a bypassed renderer can skip it entirely and still reach a spawn. Enforcement lives in the
   // main-owned authority inside `pty-start`. This exists so the operator sees a clear reason in the
@@ -1600,8 +1754,7 @@ handleTrustedIpc('verify-fence', async ({ role }) => {
   // still declared `Write`, and for a role with an EMPTY PreToolUse list whose fence command sat
   // under `PostToolUse`.
   if (!FENCED_ROLES.has(role)) return { ok: false, error: 'role-not-fenced' };
-  const outputsRoot = path.join(loadSettings().projectsRoot, '.command-center', 'outputs');
-  const check = ptyStartAuthority.authorizeFencedRole({ role, cwd: outputsRoot });
+  const check = ptyStartAuthority.authorizeRole({ role }, true);
   if (!check.ok) return { ok: false, error: check.reason };
   tlog('verify-fence: END ok');
   return { ok: true, hookPath: check.hookPath };
@@ -1610,62 +1763,164 @@ handleTrustedIpc('verify-fence', async ({ role }) => {
 // Build a review diff for a worktree (this branch vs main, including uncommitted work) and
 // write it to .agent-review.diff in that worktree so the read-only Reviewer can Read it —
 // the Reviewer has no shell, so the launcher produces the diff for it (Blue Helm spec §2).
-handleTrustedIpc('review-diff', async (request) => {
-  const { worktree, base = 'main' } = request || {};
-  if (typeof base !== 'string' || !base || base.startsWith('-') || base.includes('\0')) {
-    return { ok: false, error: 'invalid-base-ref' };
-  }
-  // Let Git check the complete ref grammar, including slash-separated names and single names.
-  try { await runHelper('git', ['check-ref-format', '--allow-onelevel', base], { windowsHide: true }); }
+ipcMain.handle('review-diff', async (e, req) => {
+  const refuse = (reason, detail) => refuseLaunch('Reviewer diff', reason, detail);
+  const sender = launcherGate.assess(e);
+  if (!sender.ok) return refuse(sender.reason);
+  if (!isLaunchRequest(req, ['worktree', 'base'])) return refuse('invalid-request');
+  const base = req.base === undefined ? 'main' : req.base;
+  if (!validBranchName(base)) return refuse('invalid-branch-name');
+  // Every git run here gets a minimal environment and config that stops git starting programs the
+  // worktree's own config or attributes name (issue #366; app/git-hardening.js).
+  const baseGitEnv = gitHardening.gitEnv(process.env);
+  // Git checks the complete ref grammar too (main's #316 guard), on top of the branch-name rule.
+  try { await runHelper('git', ['check-ref-format', '--allow-onelevel', base], { env: baseGitEnv, windowsHide: true }); }
   catch (error) {
-    if (error.code === 1) return { ok: false, error: 'invalid-base-ref' };
-    reportIpcRefusal('review-diff ref check', helperError(error));
-    return { ok: false, error: 'git-ref-check-failed' };
+    if (error && error.code === 1) return refuse('invalid-branch-name');
+    return refuse('git-ref-check-failed', helperError(error));
   }
-  const authorized = launcherAuthorizer.authorize(worktree);
-  if (!authorized.ok) return { ok: false, error: authorized.reason };
+  const dir = launcherAuthorizer.authorize(req.worktree);
+  if (!dir.ok) return refuse(dir.reason);
+  // The worktree's filter and diff drivers, so each one's command can be emptied for the runs below.
+  let gitEnv;
+  try {
+    const names = await runHelper('git', ['-C', dir.dir, ...gitHardening.CONFIG_LIST_ARGS],
+      { env: baseGitEnv, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+    // A git older than 2.31 ignores the command-scope config without a word: refuse instead.
+    if (!gitHardening.commandScopeApplied(names)) {
+      return refuse('git-config-check-failed', 'git ignored its command-line config; git 2.31 or later is needed');
+    }
+    gitEnv = gitHardening.worktreeGitEnv(process.env, names);
+  } catch (error) {
+    return refuse('git-config-check-failed', helperError(error) + helperDetail(error));
+  }
+  // A review diff covers tracked files only, so untracked additions would be left out silently:
+  // refuse and name them (up to five) so the operator can stage them and retry.
+  const fileName = '.agent-review.diff';
+  let untracked;
+  try {
+    const listing = await runHelper('git', ['-C', dir.dir, 'ls-files', '--others', '--exclude-standard', '-z'],
+      { env: gitEnv, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+    untracked = listing.split('\0').filter((name) => name && name !== fileName);
+  } catch (error) {
+    return refuse('git-untracked-check-failed', helperError(error));
+  }
+  if (untracked.length) {
+    const names = untracked.slice(0, 5).map((name) =>
+      JSON.stringify(name.length > 120 ? name.slice(0, 120) + '…' : name)).join(', ');
+    return { ok: false, error: `Untracked files outside the review diff (${untracked.length}): ${names}. Stage them to include them, then retry.` };
+  }
   let diff;
   try {
-    diff = await runHelper('git', ['-C', authorized.dir, 'diff', '--end-of-options', base, '--'],
-      { maxBuffer: 1024 * 1024 * 32, windowsHide: true });
+    diff = await runHelper('git', ['-C', dir.dir, 'diff', ...gitHardening.DIFF_SAFETY_ARGS, '--end-of-options',
+      `refs/heads/${base}`, '--'], { env: gitEnv, maxBuffer: 32 * 1024 * 1024, windowsHide: true });
   } catch (error) {
-    reportIpcRefusal('review-diff', helperError(error));
-    return { ok: false, error: 'git-diff-failed' };
+    return refuse('git-diff-failed', helperError(error));
   }
-  const fileName = '.agent-review.diff';
-  const file = path.join(authorized.dir, fileName);
+  const file = path.join(dir.dir, fileName);
   if (!diff.trim()) return { ok: true, empty: true, fileName };
   try { fs.writeFileSync(file, diff, 'utf8'); }
   catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
   const files = (diff.match(/^diff --git /gm) || []).length;
-  return { ok: true, fileName, files, bytes: diff.length };
+  // #477: the size of the file as written (UTF-8 bytes), not diff.length (UTF-16 code units).
+  return { ok: true, fileName, files, bytes: Buffer.byteLength(diff, 'utf8') };
 });
 
 // ---- IPC: one-click launchers ----------------------------------------------
-// P12: the MAIN-owned set of directories the one-click launchers may open — every git repository under
-// the configured projectsRoot (the exact `list-repos` rule) plus each of that repo's live git
-// worktrees (the exact `list-worktrees` source). Re-derived from the filesystem + git on EVERY launch;
-// the renderer's string is only membership-tested against it (launcher-authz.js), never trusted. Any
-// enumeration failure degrades to a smaller/empty set, so the launch refuses rather than opens.
-function listLauncherAuthorizedDirs() {
-  const dirs = [];
-  const root = loadSettings().projectsRoot;
-  let repos = [];
-  try {
-    repos = fs.readdirSync(root, { withFileTypes: true })
-      .filter((d) => d.isDirectory() && fs.existsSync(path.join(root, d.name, '.git')))
-      .map((d) => path.join(root, d.name));
-  } catch { return dirs; }
-  for (const repo of repos) {
-    dirs.push(repo); // the repo root itself (also git's first worktree entry — kept if git fails)
-    let out = '';
-    try {
-      out = helpers.execFileSync(helpers.path('git'), ['-C', repo, 'worktree', 'list', '--porcelain'],
-        { encoding: 'utf8', timeout: 10000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }) || '';
-    } catch (error) { reportIpcRefusal('launcher worktree enumeration', helperError(error)); }
-    for (const line of out.split('\n')) {
-      if (line.startsWith('worktree ')) { const wp = line.slice(9).trim(); if (wp) dirs.push(wp); }
+function equalLaunchPaths(a, b) {
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function listGitWorktrees(repo) {
+  // #323: Git by its resolved full path, without a shell.
+  const text = helpers.execFileSync(helpers.path('git'), ['worktree', 'list', '--porcelain', '-z'], {
+    cwd: repo, encoding: 'utf8', timeout: 10000, windowsHide: true, maxBuffer: 4 * 1024 * 1024,
+  });
+  return text.split('\0\0').flatMap((record) => {
+    const fields = record.split('\0');
+    if (!fields[0].startsWith('worktree ') || fields.some((field) => field.startsWith('prunable'))) return [];
+    return [{ path: path.normalize(fields[0].slice(9)), branch: fields.find((field) => field.startsWith('branch '))?.slice(7) }];
+  });
+}
+
+function outputSandboxRoot(root, create) {
+  const outputs = path.join(root, '.command-center', 'outputs');
+  const controlDir = path.dirname(outputs);
+  if (create) fs.mkdirSync(root, { recursive: true });
+  for (const dir of [controlDir, outputs]) {
+    if (create) {
+      try { fs.mkdirSync(dir); }
+      catch (error) { if (error.code !== 'EEXIST') throw error; }
     }
+    if (!fs.lstatSync(dir).isDirectory()) throw new Error('invalid-outputs-root');
+  }
+  return outputs;
+}
+
+// #341: spend a prepared sandbox's one launch. `realDir` is the authorizer's resolved folder; each
+// key is resolved the same way, as the authorizer matched it. Returns false if no key for this role
+// resolves to it (already spent, or never prepared), so the caller refuses.
+function consumePreparedOutputDir(realDir, role) {
+  for (const [key, owner] of preparedOutputDirs) {
+    if (owner !== role) continue;
+    let real;
+    // A key that no longer resolves (deleted, unreadable) can't match; the launch then refuses.
+    try { real = fs.realpathSync.native(key); } catch { continue; }
+    if (equalLaunchPaths(real, realDir)) {
+      preparedOutputDirs.delete(key);
+      return true;
+    }
+  }
+  return false;
+}
+
+function listOutputSandboxes(root, role) {
+  try {
+    const outputs = outputSandboxRoot(root, false);
+    return fs.readdirSync(outputs, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(outputs, entry.name))
+      .filter((dir) => preparedOutputDirs.get(dir) === role);
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
+// The scope is chosen in main. Directory membership is re-derived for each launch.
+// `candidate` is the launch folder's canonical path (launcher-authz.js). `git worktree list` runs
+// synchronously, so it is spared where it can't matter: a repository root needs no git call, and the
+// repository whose name the folder carries (new-agent's `<repo>-<task>` sibling) is listed first;
+// the other repositories are listed only if that finds nothing, so a hand-made worktree elsewhere
+// still launches.
+// A Reviewer's page-report folder is checked in pty-start (resolvePtyWorkingDirectory, #325), not here.
+function listLauncherAuthorizedDirs({ repoRootsOnly = false, sandboxRole = null } = {}, candidate = null) {
+  const root = loadSettings().projectsRoot;
+  if (sandboxRole) return listOutputSandboxes(root, sandboxRole);
+  const dirs = [];
+  const repos = fs.readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(root, entry.name, '.git')))
+    .map((entry) => path.join(root, entry.name));
+  dirs.push(...repos);
+  if (repoRootsOnly) return dirs;
+  const isCandidate = (dir) => {
+    if (typeof candidate !== 'string') return false;
+    try { return equalLaunchPaths(fs.realpathSync.native(dir), candidate); } catch { return false; }
+  };
+  if (repos.some(isCandidate)) return dirs;
+  const fold = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const folder = typeof candidate === 'string' ? fold(path.basename(candidate)) : '';
+  const likely = repos.filter((repo) => folder.startsWith(fold(path.basename(repo)) + '-'));
+  for (const repo of [...likely, ...repos.filter((r) => !likely.includes(r))]) {
+    let trees;
+    try { trees = listGitWorktrees(repo).map((entry) => entry.path); }
+    catch (error) {
+      // Only the independently enumerated repository root is authorized; say why its worktrees refuse.
+      sendMainLog(`Launcher: git worktree list failed for one repository (${helperError(error)}); its worktrees cannot launch`, 'error');
+      continue;
+    }
+    dirs.push(...trees);
+    if (trees.some(isCandidate)) return dirs;
   }
   return dirs;
 }
@@ -1754,11 +2009,7 @@ function probeManagedRegistryKey(key) {
 }
 
 const roleDefinitionResolver = createRoleDefinitionResolver({
-  fsx: {
-    existsSync: (p) => fs.existsSync(p),
-    readdirSync: (p, o) => fs.readdirSync(p, o),
-    readFileSync: (p, e) => fs.readFileSync(p, e),
-  },
+  fsx: fs,
   homeDir: process.env.USERPROFILE || app.getPath('home'),
   probeRegistryKey: probeManagedRegistryKey,
 });
@@ -1880,13 +2131,22 @@ ipcMain.handle('set-agent-token', (e, token) => {
   const t = norm.token;
   if (!isAgentToken(t)) return { ok: false, error: 'not a GitHub token' };
   if (!safeStorage.isEncryptionAvailable()) return { ok: false, error: 'safeStorage encryption not available on this system' };
+  // The renderer shows and logs the returned refusal once.
+  const refuse = (action, category) => ({ ok: false, error: `could not ${action} (${category})` });
   let s;
   try { s = loadSecure(); }
-  catch { return { ok: false, error: 'could not read secure.json' }; }
+  catch (err) { return refuse('read secure.json', secureStoreReason(err)); }
   try { s.agentGitTokenEnc = safeStorage.encryptString(t).toString('base64'); }
-  catch { return { ok: false, error: 'could not encrypt the token' }; }
+  catch (err) {
+    const code = secureStoreReason({ code: err?.code });
+    const fallback = err?.name === 'TypeError' ? 'invalid encryption input' : 'safeStorage error';
+    return refuse('encrypt the token', code === 'unknown error' ? fallback : code);
+  }
   try { saveSecure(s); }
-  catch { return { ok: false, error: 'could not save secure.json' }; }
+  catch (err) {
+    const category = secureStoreReason(err);
+    return refuse('save secure.json', category === 'not a JSON object' ? 'invalid write input' : category);
+  }
   agentGitToken = t;
   agentGitTokenLoadIssue = null;
   tlog(`[agent-git] ABlueAgent token stored; new agent panes push as ABlueAgent${norm.removed ? ` (${norm.removed} invisible or space character(s) removed)` : ''}`);
@@ -1895,12 +2155,20 @@ ipcMain.handle('set-agent-token', (e, token) => {
 ipcMain.handle('clear-agent-token', (e) => {
   const g = launcherGate.assess(e);
   if (!g.ok) return { ok: false, error: g.reason };
+  const refuse = (action, category) => {
+    const error = `could not ${action} (${category})`;
+    tlog(`[agent-git] token clear refused: ${error}`, 'error');
+    return { ok: false, error };
+  };
   let s;
   try { s = loadSecure(); }
-  catch { return { ok: false, error: 'could not read secure.json' }; }
+  catch (err) { return refuse('read secure.json', secureStoreReason(err)); }
   delete s.agentGitTokenEnc;
   try { saveSecure(s); }
-  catch { return { ok: false, error: 'could not save secure.json' }; }
+  catch (err) {
+    const category = secureStoreReason(err);
+    return refuse('save secure.json', category === 'not a JSON object' ? 'invalid write input' : category);
+  }
   agentGitToken = null;
   agentGitTokenLoadIssue = null;
   tlog('[agent-git] ABlueAgent token cleared; new agent panes use your own git login');
@@ -1914,6 +2182,8 @@ let agentTokenMissingNoticeSent = false;
 // visible error channel, and the pane still starts.
 let sessionMemoryStore = null;
 let sessionMemoryLease = null;
+// S76: { log, readBack, card } from composerStartup; S77 builds its adapters on `log`, S81 draws `card`.
+let composerRecovery = null;
 function sessionMemory() {
   if (!sessionMemoryStore) sessionMemoryStore = sessionMemoryMod.createSessionMemoryStore({ userDataDir: app.getPath('userData') });
   return sessionMemoryStore;
@@ -2064,6 +2334,9 @@ function ptyLaunchInputRefusal(opts, launch) {
   if (!validPtySize(cols, rows)) return 'invalid-terminal-size';
   if (cwd !== undefined && (typeof cwd !== 'string' || cwd.length > 4096
     || !path.isAbsolute(cwd) || /[\x00-\x1f\x7f]/.test(cwd))) return 'invalid-working-directory';
+  // Issue #394: refused at classification, so no pty-start route (the fenced-role check included)
+  // resolves a network or device path.
+  if (cwd !== undefined && isNetworkOrDevicePath(cwd)) return 'network-path';
   if (model !== undefined && !VALID_MODELS.has(model)) return 'invalid-launch-model';
   if (effort !== undefined && !VALID_EFFORTS.has(effort)) return 'invalid-launch-effort';
   if (initialPrompt !== undefined && (typeof initialPrompt !== 'string' || initialPrompt.length > 4096
@@ -2153,9 +2426,17 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   // a successful spawn (below), so a refused/failed launch leaves no mapping.
   let acceptedRunId = null;
 
+  // #330's checks on top of #325's: classify (ptyLaunchInputRefusal) has already checked the payload's
+  // fields, size, model, effort and the opening prompt's type and length. The opening prompt is put
+  // into the -Command string as one quoted argument (buildAgentCommand), so only plain characters pass.
+  const refuse = (reason) => refuseLaunch('Pane launch', reason);
+  if (ptys.has(id)) return refuse('pane-already-running');
+  if (!isSafeOpeningPrompt(opts.initialPrompt)) return refuse(INVALID_OPENING_PROMPT);
+
   // The main process requires fenced roles to launch inside the ensure-output-dir sandbox.
   // That working directory is the sandbox root for the tool hook's separate file checks.
   let fencedCwd = null;
+  let definition;
   if (launch.fenced) {
     const fenceRefuse = (reason) => {
       const line = `Fenced launch refused [${reason}]`;
@@ -2179,24 +2460,40 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     if (!within) {
       return fenceRefuse('fenced-cwd-outside-outputs-sandbox');
     }
+    // #330: inside the outputs root is not enough. The folder must be a sandbox this Mako session
+    // prepared for this role (ensure-output-dir or page-reader-prepare).
+    const sandbox = launcherAuthorizer.authorize(declaredCwd, { sandboxRole: launch.role });
+    if (!sandbox.ok) return refuse(sandbox.reason);
+    if (!equalLaunchPaths(sandbox.dir, resolvedCwd)) return refuse('not-authorized');
+    // #341: a prepared sandbox is single-use. Its authorization is spent here, before anything else
+    // can run (pty-start is synchronous), so a second pane can never start in a folder an earlier
+    // fenced agent has already written to, for the rest of the session. A launch refused after this
+    // point prepares a fresh sandbox, as every new launch from the renderer already does.
+    if (!consumePreparedOutputDir(sandbox.dir, launch.role)) return refuse('not-authorized');
     tlog('pty-start: fenced-role cwd check PASSED');
 
-    // PHASE 2, AND ONLY NOW. Containment is established, so the resolver walks from a cwd main has
-    // already proven. No role directory is scanned for a launch whose cwd was never validated.
-    const fencePolicy = ptyStartAuthority.authorizeFencedRole({ role: launch.role, cwd: resolvedCwd });
-    if (!fencePolicy.ok) return { ok: false, error: fencePolicy.reason };
-    tlog(`pty-start: fenced-role declaration ACCEPTED (scope=${fencePolicy.scope})`);
-    // The process launches from the SAME canonical path the definition was resolved from. Spawning
-    // from the declared path instead would let the CLI discover project agents along ancestors of a
-    // junction/symlink that the resolver never scanned.
+    // PHASE 2, AND ONLY NOW. Containment is established. The role's deployed definition is read and
+    // its fence policy checked; the pane is then given that exact definition (`--agents`/`--settings`).
+    definition = ptyStartAuthority.authorizeRole({ role: launch.role }, true);
+    if (!definition.ok) return { ok: false, error: definition.reason };
+    tlog('pty-start: fenced-role declaration ACCEPTED');
     fencedCwd = resolvedCwd;
   }
 
   // Never spawn into a missing directory or substitute home for an explicit working directory.
+  // #330: a role pane always names its folder; only a plain shell or CLI pane may start in home.
+  if (fencedCwd === null && opts.cwd === undefined && launch.kind === LAUNCH_KIND.ROLE) {
+    return refuse('role-folder-missing');
+  }
   const workingDir = fencedCwd !== null ? { ok: true, dir: fencedCwd }
     : resolvePtyWorkingDirectory(opts.cwd, launch);
   if (!workingDir.ok) return refusePty('pty-start', 'cwd-' + workingDir.reason);
   const cwd = workingDir.dir;
+  if (launch.kind === LAUNCH_KIND.ROLE && !launch.fenced) {
+    definition = ptyStartAuthority.authorizeRole({ role: launch.role }, false);
+    if (!definition.ok) return { ok: false, error: definition.reason };
+  }
+
   // S09: a resume request is checked here, before the admission claim and the spawn, against main's
   // own offer (session-resume.js). A refusal is visible and starts nothing; no silent fresh start.
   const resumeCheck = sessionResume.checkResume({
@@ -2227,7 +2524,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     const url = validateVideoUrl(opts.videoUrl);
     if (!url) {
       if (win && !win.isDestroyed()) win.webContents.send('main-error',
-        'Invalid or disallowed video URL — must be an http(s) link on an allowed video host (YouTube/Vimeo).');
+        'Invalid or disallowed video URL — must be an http(s) link on an allowed video host (YouTube, Vimeo or X).');
       return { ok: false, error: 'invalid video URL' };
     }
     // Pass the URL via `-File` as a discrete argv element: PowerShell binds it to the script's
@@ -2244,19 +2541,9 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     // launch behavior is unchanged — but passing it explicitly makes main the single owner of the
     // directory the Library later lists and reads from, so launch and read can never diverge.
     args.push('-File', script, '-Url', url, '-VideoScout', '-RunId', runId, '-OutDir', VIDEO_SCOUT_RUN_ROOT);
-    // Gemini model / media-resolution / analysis mode / time range: validate against the
-    // allowlists in video-scout-args.js. videoModel and mediaResolution push only what passes —
-    // an invalid or missing value there is omitted so feed-gemini.ps1's own default applies. An
-    // EXPLICIT invalid analysisMode is NOT omitted-to-default: it REFUSES the launch (see
-    // video-scout-args.js) rather than silently falling through to the costliest full-video pass.
-    // Log the POST-VALIDATION outcome for every field (sent / omitted / rejected) so the Logs tab
-    // never implies a choice was honored when it was silently dropped.
+    // Validate explicit provider settings before passing arguments to PowerShell.
     const { args: geminiArgs, notes: geminiNotes, error: geminiError } = buildVideoScoutArgs(opts);
     for (const note of geminiNotes) tlog(`pty-start: video-scout ${note}`);
-    // A user-requested time range, or an explicit invalid analysisMode, that fails validation
-    // REFUSES the launch (visible error) rather than silently downgrading to a whole-video run.
-    // Same refusal pattern as the two checks above; enforced here in main so a bypassed/modified
-    // renderer can't skip it. See video-scout-args.js.
     if (geminiError) {
       if (win && !win.isDestroyed()) win.webContents.send('main-error', `Video Scout launch refused: ${geminiError}`);
       return { ok: false, error: geminiError };
@@ -2286,7 +2573,19 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === 'claude'))
       ? crypto.randomUUID() : null);
   if (!launch.videoScout) {
-    const run = buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null); // role / bare CLI / undefined => plain shell
+    let run;
+    try {
+      run = buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition); // role / bare CLI / undefined => plain shell
+    } catch (error) {
+      // #341: the builder refused its own input. The pre-claim check makes this unreachable today; if
+      // it ever fires, hand back the admission claim taken above and refuse visibly, never a plain shell.
+      closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
+      if (error && error.message === INVALID_OPENING_PROMPT) return refuse(INVALID_OPENING_PROMPT);
+      // Any other throw is a builder bug: keep its name and message (one bounded line, no prompt text)
+      // so the Logs tab says what broke.
+      return refuseLaunch('Pane launch', 'command-build-failed',
+        boundedDetail(`${(error && error.name) || 'Error'}: ${(error && error.message) || 'no message'}`));
+    }
     if (run) args.push('-Command', run);
   }
 
@@ -2328,6 +2627,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     pageReaderPolicy: fencedRole && launch.role === pageReaderMod.ROLE ? require.resolve('./page-reader') : undefined,
     agentGit: agentPane,
     agentGitToken,
+    roleDefinition: definition,
   });
   let p;
   const envMode = fencedRole ? 'fenced-tier-1' : 'unfenced-current';
@@ -2462,6 +2762,8 @@ ipcMain.on('pty-resize', (e, payload) => {
   catch { refusePty('pty-resize', 'terminal-resize-failed'); }
 });
 function finishPendingPaneKill(pane) {
+  // Windows node-pty removes the native PTY entry before emitting exit. If exit already removed
+  // this pane from the set, kill() cannot close that entry and can still look up the old PID.
   if (!pendingPaneKills.delete(pane)) return;
   try { pane.kill(); }
   catch { refusePty('pty-kill', 'terminal-kill-failed'); }

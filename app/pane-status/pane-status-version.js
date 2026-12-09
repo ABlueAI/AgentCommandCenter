@@ -125,6 +125,8 @@ const VERSION_REFUSAL = Object.freeze({
   UNPARSEABLE: 'version-unparseable',
   UNSUPPORTED: 'version-unsupported',
   RESOLVER_FAILED: 'version-resolver-failed',
+  RESOLVER_MISSING: 'version-resolver-missing',
+  RESOLVER_THREW: 'version-resolver-threw',
 });
 
 // THE EXACT VERSION GRAMMAR. This parser accepts TWO forms and nothing else:
@@ -212,7 +214,7 @@ function isVersionSupported(version, supportedVersions, minimumVersion) {
  *                       child-process dependency in the whole subsystem's version path.
  *   supportedVersions -> optional override (tests pin their own list)
  *   minimumVersion    -> optional override of MINIMUM_CLAUDE_VERSION (tests pin their own floor)
- *   log(line)         -> bounded logger. Receives version strings, never payloads or tokens.
+ *   log(line, kind)   -> bounded logger. Receives version strings, never payloads or tokens.
  */
 function createVersionGate(deps) {
   const d = deps || {};
@@ -227,27 +229,26 @@ function createVersionGate(deps) {
   let lastReason = VERSION_REFUSAL.NOT_PROBED;
   let lastExecutable = null;
 
+  function refuseResolver(reason, result) {
+    observed = null;
+    lastRaw = typeof result?.raw === 'string' ? result.raw : null;
+    lastExecutable = typeof result?.executable === 'string' ? result.executable : null;
+    lastReason = reason;
+    log(`[pane-status] version probe failed (${reason})`, 'error');
+    return { ok: false, reason };
+  }
+
   /**
    * Run the injected resolver. Permitted ONLY from explicit setup, installed-startup discovery, or an
    * explicitly ordered acceptance re-probe — the controller enforces which of those is calling.
    */
   async function probe() {
-    if (!resolveVersion) {
-      lastReason = VERSION_REFUSAL.RESOLVER_FAILED;
-      return { ok: false, reason: lastReason };
-    }
+    if (!resolveVersion) return refuseResolver(VERSION_REFUSAL.RESOLVER_MISSING);
     let result;
     try { result = await resolveVersion(); }
-    catch { result = null; }
+    catch { return refuseResolver(VERSION_REFUSAL.RESOLVER_THREW); }
 
-    if (!result || result.ok !== true) {
-      observed = null;
-      lastRaw = result && typeof result.raw === 'string' ? result.raw : null;
-      lastExecutable = result && typeof result.executable === 'string' ? result.executable : null;
-      lastReason = VERSION_REFUSAL.RESOLVER_FAILED;
-      log('[pane-status] version probe failed: resolver did not return a result');
-      return { ok: false, reason: lastReason };
-    }
+    if (result?.ok !== true) return refuseResolver(VERSION_REFUSAL.RESOLVER_FAILED, result);
 
     lastRaw = typeof result.raw === 'string' ? result.raw : null;
     lastExecutable = typeof result.executable === 'string' ? result.executable : null;
@@ -255,7 +256,7 @@ function createVersionGate(deps) {
     if (!parsed) {
       observed = null;
       lastReason = VERSION_REFUSAL.UNPARSEABLE;
-      log('[pane-status] version probe returned output that does not parse as an exact version');
+      log('[pane-status] version probe returned output that does not parse as an exact version', 'error');
       return { ok: false, reason: lastReason };
     }
 
@@ -460,7 +461,7 @@ function createClaudeVersionResolver(deps) {
           log(`[pane-status] provider resolved via ${RESOLUTION_METHOD} (version ${outcome.version})`);
         } else {
           log(`[pane-status] provider version NOT established via ${RESOLUTION_METHOD} `
-            + `(${outcome.reason}) — panes stay "unknown"`);
+            + `(${outcome.reason}) — panes stay "unknown"`, 'error');
         }
         // `executable` is the gate's field name for the same fact `source` names here. It stays on the
         // returned object because the acceptance record needs it, and it reaches no sink: nothing

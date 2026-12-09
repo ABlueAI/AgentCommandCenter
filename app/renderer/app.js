@@ -111,6 +111,15 @@ window.addEventListener('unhandledrejection', (event) => {
   const kind = audioModuleFromFailure('', detail);
   if (kind) reportAudioModuleFailure(kind, detail);
 });
+// A content security policy block otherwise shows only as a generic fetch failure
+// (issue #269): name the directive and the blocked origin in the Logs tab.
+// A missing helper must not stop the app from starting, so it is reported, not thrown.
+if (window.ccCspViolationLog) {
+  window.addEventListener('securitypolicyviolation',
+    window.ccCspViolationLog.createCspViolationReporter((line) => appendLog(line)));
+} else {
+  console.error('[csp] csp-violation-log.js did not load: policy blocks will not reach the Logs tab');
+}
 
 // Blue Helm role metadata (UI + flow only — the tools allowlist that ENFORCES read-only
 // lives in agent-roles/*.md / ~/.claude/agents). Keep colors in sync with styles.css and
@@ -119,15 +128,17 @@ const ROLES = {
   builder:          { label: 'Builder',        glyph: '🔨', cli: 'claude', readOnly: false, needsWorktree: true,  newAgent: true },
   reviewer:         { label: 'Reviewer',       glyph: '🔎', cli: 'claude', readOnly: true,  needsWorktree: false, newAgent: false },
   'codebase-scout': { label: 'Codebase Scout', glyph: '🧭', cli: 'claude', readOnly: true,  needsWorktree: false, newAgent: false },
-  'web-scout':      { label: 'Web Scout',       glyph: '🌐', cli: 'claude', readOnly: false, needsWorktree: false, newAgent: true },
-  'source-scout':   { label: 'Source Scout',    glyph: '🔍', cli: 'claude', readOnly: false, needsWorktree: false, newAgent: true },
-  operator:         { label: 'Operator',        glyph: '📣', cli: 'claude', readOnly: false, needsWorktree: false, newAgent: true },
+  // `fenced: true` matches main's FENCED_ROLES (app/main.js; authority-launch-paths.test.js checks it):
+  // main gives a fenced role no permission mode at any level, so its header shows "fenced" (#503).
+  'web-scout':      { label: 'Web Scout',       glyph: '🌐', cli: 'claude', readOnly: false, needsWorktree: false, newAgent: true, fenced: true },
+  'source-scout':   { label: 'Source Scout',    glyph: '🔍', cli: 'claude', readOnly: false, needsWorktree: false, newAgent: true, fenced: true },
+  operator:         { label: 'Operator',        glyph: '📣', cli: 'claude', readOnly: false, needsWorktree: false, newAgent: true, fenced: true },
   // Gemini uses the videoScout
   // path, not claude --agent. Input is a URL, not a task name.
   'video-scout':    { label: 'Video Scout',     glyph: '🎥', cli: 'gemini', readOnly: false, needsWorktree: false, newAgent: true, video: true },
   // S15: reads one web page in Playwright's own browser and writes report.md in a fenced folder.
   // Input is a page URL, which MAIN checks and writes into that folder (page-reader-prepare).
-  'page-reader':    { label: 'Page Reader',     glyph: '📄', cli: 'claude', readOnly: false, needsWorktree: false, newAgent: true, page: true },
+  'page-reader':    { label: 'Page Reader',     glyph: '📄', cli: 'claude', readOnly: false, needsWorktree: false, newAgent: true, page: true, fenced: true },
 };
 
 // ---- in-app terminals (xterm.js front-end; real ConPTY lives in main) -------
@@ -502,6 +513,12 @@ function ptyWriteChunked(id, data) {
 }
 
 async function openInAppTerminal(opts = {}) {
+  // S19: nothing new starts while Pause all is on (pause-all.js says so in Logs and the banner).
+  // Every launch and resume path funnels through here (New agent, Resume and Start fresh, the
+  // Agents list, + Shell, the Dockview prototype's new pane, the Reviewer and Video Scout). Refused
+  // before a pane id is reserved, so it returns null: no pane was made and no PTY was requested.
+  const pauseLabel = opts.role ? (ROLES[opts.role] ? ROLES[opts.role].label : 'an agent') : 'a shell';
+  if (pauseAll && pauseAll.refuseStart(pauseLabel)) return null;
   // S10: Maximum never runs a Claude agent on this PC (authority-choice.js). No pane is created and
   // no PTY is requested: the task goes to a cloud session instead, through the vetted open-external
   // path. Main refuses a Claude pane at Maximum as well (app/authority-level.js).
@@ -537,6 +554,13 @@ async function openInAppTerminal(opts = {}) {
     return null;
   }
   const { id } = reservation;
+  // S19: Pause all may have been turned on while main reserved the id (the one wait above). Refuse
+  // again and hand the id back, before any pane is built or a PTY requested: a pane started now
+  // would also miss the pause's one Esc, since it was not open when the pause began.
+  if (pauseAll && pauseAll.refuseStart(pauseLabel)) {
+    cc.ptyRelease(id);
+    return null;
+  }
   switchTab('terminals');
   const empty = $('#termEmpty'); if (empty) empty.remove();
   const wtName = worktree ? worktree.split(/[\\/]/).pop() : 'shell';
@@ -548,6 +572,18 @@ async function openInAppTerminal(opts = {}) {
   // Build the pane with safe DOM APIs (agent-dom.js): `label` and `worktree` derive from git
   // worktree metadata and must never be interpolated into innerHTML (AUDIT-REPORT.md finding #1).
   const pane = agentDom.buildTermPane(document, { badge, label, worktreeTitle: worktree || '', openReport: role === 'video-scout' && !claudeVideoScout });
+  // S19: the header's branch and authority tags (pane-header.js). The authority is the level this
+  // launch sends to pty-start below; the branch is from the worktree list (text only).
+  let authorityNotice = null;
+  if (window.ccPaneHeader) {
+    const wt = worktree ? state.worktrees.find((w) => w.path === worktree) : null;
+    const headerOpts = { cli, readOnly: role ? ROLES[role].readOnly === true : false, fenced: role ? ROLES[role].fenced === true : false, authority: state.authority, branch: wt && wt.branch ? wt.branch : '' };
+    window.ccPaneHeader.mountTags(document, pane.querySelector('.term-head'), window.ccPaneHeader.describeTags(headerOpts));
+    // #503: a High launch says in the Logs tab that Claude Code starts it in default mode.
+    authorityNotice = window.ccPaneHeader.launchNotice(headerOpts);
+  } else {
+    appendLog('[pane-header] pane-header.js is missing; the header shows no branch or authority\n');
+  }
   $('#terminalGrid').appendChild(pane);
   const termBody = pane.querySelector('.term-body');
   const openTerminalLink = async (_event, uri) => {
@@ -856,6 +892,10 @@ async function openInAppTerminal(opts = {}) {
     }
     else cancelPty();
     term.dispose(); pane.remove(); terms.delete(id);
+    if (needsYouStrip) needsYouStrip.remove(id);
+    if (pauseAll) pauseAll.forget(id);
+    if (stallWatch) stallWatch.forget(id);
+    if (controlFocus) controlFocus.forget(id);
     if (terms.size === 0) showTermEmpty();
     aquariumRefresh();
   };
@@ -871,6 +911,10 @@ async function openInAppTerminal(opts = {}) {
     try { mouseSelectionFallback.dispose(); } catch {}
     if (copyFlashTimer) { clearTimeout(copyFlashTimer); copyFlashTimer = null; }
     term.dispose(); pane.remove(); terms.delete(id);
+    if (needsYouStrip) needsYouStrip.remove(id);
+    if (pauseAll) pauseAll.forget(id);
+    if (stallWatch) stallWatch.forget(id);
+    if (controlFocus) controlFocus.forget(id);
     if (terms.size === 0) showTermEmpty();
     aquariumRefresh();
   };
@@ -879,8 +923,9 @@ async function openInAppTerminal(opts = {}) {
   pane.addEventListener('mousedown', (event) => {
     if (event.target.closest('.spk, .copy-out, .max')) return;
     activeTermId = id; term.focus();
+    if (controlFocus) controlFocus.select(id);
   });
-  term.textarea && term.textarea.addEventListener('focus', () => { activeTermId = id; });
+  term.textarea && term.textarea.addEventListener('focus', () => { activeTermId = id; if (controlFocus) controlFocus.select(id); });
   terms.set(id, paneData);
   aquariumRefresh();
 
@@ -947,6 +992,7 @@ async function openInAppTerminal(opts = {}) {
       if (res?.ok === false) { onStartFailed(res.error || 'refused', false); return; }
       if (res?.ok !== true || res.id !== id) { onStartFailed('unexpected-response', true); return; }
       acknowledgeStart({ ok: true, id });
+      if (authorityNotice) appendLog(authorityNotice);
       if (!terms.has(id)) return;
       if (paneData.ptyState !== 'exited') {
         paneData.ptyState = 'running';
@@ -1373,6 +1419,17 @@ async function startLayoutEngine() {
 // its own scope — has to reach it to re-attach badges after a Dockview layout change. It stays `null`
 // until boot() runs, and every call site tolerates null rather than assuming construction succeeded.
 let paneStatusBadge = null;
+// S19: the "Needs you" strip, at module scope for the same reason: the pane close paths reach it.
+let needsYouStrip = null;
+// S19: what Pause all does to the panes (pause-all.js). Same reason: the close paths and
+// openInAppTerminal reach it.
+let pauseAll = null;
+// S19: the cheat sheet (cheat-sheet.js); the palette command reaches it.
+let cheatSheet = null;
+// S19: the stall watch in the pane headers (stall-watch.js); the PTY data and close paths reach it.
+let stallWatch = null;
+// S19: the control room's right panel (control-focus.js); pane focus, views and closes reach it.
+let controlFocus = null;
 
 // The controlled surface the adapter is allowed to use. Everything privileged stays on this side:
 // the adapter never sees cc.*, a path, a role, a prompt, or report content.
@@ -1415,6 +1472,7 @@ function buildDockviewHost(container) {
     focusPane: (paneId) => {
       const t = terms.get(paneId);
       if (t) { activeTermId = paneId; try { t.term.focus(); } catch {} }
+      if (t && controlFocus) controlFocus.select(paneId);
     },
     // PANE STATUS re-attachment after a Dockview layout change. Dockview reparents pane elements,
     // which can drop the badge NODE; the STATE lives in the badge module keyed by pane id and is
@@ -1468,6 +1526,9 @@ async function offerResume() {
       appendLog('[resume] Maximum starts no local Claude pane. Pick another authority level and try again.\n');
       return false;
     }
+    // S19: while Pause all is on nothing starts, and the row stays on offer (Start fresh dismisses
+    // the session only after its pane started, so a refused one is still offered later).
+    if (pauseAll && pauseAll.refuseStart(resume ? 'a resumed pane' : 'a fresh pane')) return false;
     if (resume) appendLog(`[resume] resuming a ${row.role || 'claude'} pane with claude --resume\n`);
     try {
       // openInAppTerminal returns the pane id; main's acknowledgement arrives through onStarted,
@@ -1569,6 +1630,10 @@ const VIEWS = [['agents', 'Agents'], ['terminals', 'Terminals'], ['library', 'Li
 function shellCommands() {
   const cmds = [];
   for (const [tab, label] of VIEWS) cmds.push({ id: `view:${tab}`, label: `Open ${label}`, group: 'Control room', run: () => goToView(tab, label) });
+  cmds.push({ id: 'cheat-sheet', label: 'Show the cheat sheet (keys and phrases)', group: 'Control room', run: () => {
+    if (!cheatSheet) { appendLog('[cheat-sheet] not available (see the line above)\n'); if (shell) shell.showNotice('The cheat sheet is not available. The keys are on the Settings page.', 6000); return; }
+    cheatSheet.open();
+  } });
   cmds.push({ id: 'agent:new', label: 'New agent', group: 'Control room', run: () => {
     if (shell) { shell.closeSettings(); if (shell.getState().layout === 'tabs') shell.setTab('control'); }
     const btn = $('#newAgent');
@@ -1685,13 +1750,26 @@ function startShell(settings) {
   });
 }
 
+// S19: give the shell's Pause all button its effect. A pause restored from the last run sends no
+// Esc (the panes are new) but still holds new panes back; later changes come from the shell's event.
+function connectPauseAll() {
+  if (!pauseAll || !shell) return;
+  pauseAll.setPaused(shell.getState().pausedSince, { restored: true });
+  window.addEventListener('mako-shell-change', (e) => {
+    const d = e.detail || {};
+    pauseAll.setPaused(d.pausedSince || null);
+  });
+  shell.enableSwitch('pause');
+}
+
 // ---- S20: the aquarium tab (aquarium.js, on aquarium-engine.js) -----------------------------------
 // One creature per live pane, in its pane-status colour; a click on a creature or its crew row opens
 // that pane in the control room. The aquarium reads each pane's id, title, repo, role and
-// pane-status state, and never writes to a pane. The tank draws only while the aquarium tab shows
-// and the window is visible.
+// pane-status state (with its reason when unknown), and never writes to a pane. The tank draws only
+// while the aquarium tab shows and the window is visible.
 let aquarium = null;
-const aquariumStatus = new Map(); // paneId -> pane-status state word
+const aquariumStatus = new Map(); // paneId -> { state, reason } from main's pane-status view
+let aquariumSetupState = null; // the Claude status toolbar's setup state word, once known
 function aquariumRepoLabel() {
   const sel = $('#repoSelect');
   const o = sel && sel.selectedOptions && sel.selectedOptions[0];
@@ -1701,7 +1779,8 @@ function aquariumPanes() {
   const out = [];
   for (const [id, t] of terms) {
     const a = t.aquarium || {};
-    out.push({ id, title: a.label || id, repo: a.repo || '', role: t.role || '', status: aquariumStatus.get(id) || 'unknown' });
+    const s = aquariumStatus.get(id);
+    out.push({ id, title: a.label || id, repo: a.repo || '', role: t.role || '', status: s ? s.state : 'unknown', reason: s ? s.reason : null });
   }
   return out;
 }
@@ -1728,8 +1807,21 @@ function aquariumRefresh() {
 }
 function aquariumNoteStatus(view) {
   if (!aquarium || !view || typeof view.paneId !== 'string' || !view.paneId) return;
-  aquariumStatus.set(view.paneId, typeof view.state === 'string' ? view.state : 'unknown');
+  // The reason says why a pane is unknown (status off, no signal yet, opened before status was on);
+  // aquarium.js keeps only the reasons it has words for.
+  aquariumStatus.set(view.paneId, {
+    state: typeof view.state === 'string' ? view.state : 'unknown',
+    reason: typeof view.reason === 'string' ? view.reason : null,
+  });
   aquariumRefresh();
+}
+// Whether Claude status is on: the toolbar's setup state word, from main's pane-status-setup-state
+// and the startup read. With status off the tank says so and where to turn it on.
+function aquariumNoteSetup(state) {
+  aquariumSetupState = typeof state === 'string' ? state : null;
+  if (!aquarium) return;
+  try { aquarium.setStatusSetup(aquariumSetupState); }
+  catch (e) { appendLog(`[aquarium] REFUSED: the tank could not show the Claude status setting (${aquariumKind(e, 'setup-failed')})\n`); }
 }
 // Bring a pane into view in the control room: switch it to its Terminals view, un-maximize another
 // pane or bring a docked pane's tab forward, then focus it. Throws a refusal with a kind if the pane can't be shown.
@@ -1790,6 +1882,7 @@ function startAquarium() {
   }
   const frameNote = host.querySelector('.mk-frame-note');
   if (frameNote) frameNote.remove();
+  aquariumNoteSetup(aquariumSetupState);
   // A failure here is logged, never thrown into boot() or an event listener.
   aquariumSync = () => {
     if (!aquarium) return;
@@ -1828,6 +1921,22 @@ async function boot() {
   }
   applyTheme((s && s.theme) || 'obsidian');
   startShell(s);
+  // S19: Pause all. Process control (a sensitive area): one Esc to each WORKING pane when Pause all
+  // turns on, through the same cc.ptyWrite every keystroke uses; nothing is killed, and nothing new
+  // starts while paused. The shell's button turns on only once this exists (connectPauseAll).
+  pauseAll = window.ccPauseAll
+    ? window.ccPauseAll.createPauseAll({
+        write: (paneId, data) => cc.ptyWrite(paneId, data),
+        livePanes: () => [...terms.keys()],
+        log: appendLog,
+        notify: (text, ms) => { if (shell) shell.showNotice(text, ms); },
+      })
+    : null;
+  if (!pauseAll) appendLog('[pause-all] pause-all.js is missing; the Pause all button stays off\n');
+  // This runs right after startShell(), before anything in boot() is awaited and before wireUi() or
+  // offerResume(), so a pause saved from the last run holds before any launch control can be used
+  // (Codex, 270eeef).
+  connectPauseAll();
   bindPushToTalk();
   if (s && s.ttsVoice) state.ttsVoice = s.ttsVoice;
   if (s && s.ttsSpeed) state.ttsSpeed = s.ttsSpeed;
@@ -1871,6 +1980,7 @@ async function boot() {
   cc.onPtyData(({ id, data }) => {
     const t = terms.get(id);
     if (t) { t.term.write(data); t.usageParser?.feed(data); }
+    if (stallWatch) stallWatch.noteOutput(id);
   });
   cc.onClaudeVideoScoutEvent(handleClaudeVideoEvent);
   // S09: the main-error listener (top of boot) is up, so a session-memory refusal or a refused Resume is shown.
@@ -1923,9 +2033,118 @@ const paneStatusSetup = (window.ccPaneStatus && window.ccPaneStatusBadge)
       // integration work by supplying an element the real page does not have.
     })
   : null;
+// S19: the control room's "Needs you" strip (needs-you-strip.js). It reads the same token-free
+// pane-status views as the badge, keyed by pane id, and its chips and the F8 jump key only focus a
+// pane: nothing here sends anything to a PTY.
+function focusPaneFromStrip(paneId) {
+  const t = terms.get(paneId);
+  if (!t) return false;
+  if (!goToView('terminals', 'Terminals')) return false;
+  if (layoutInstance) {
+    try {
+      const panel = layoutInstance.api().getPanel(paneId);
+      if (panel && panel.api && typeof panel.api.setActive === 'function') panel.api.setActive();
+    } catch {
+      appendLog(`[needs-you] could not bring ${paneId} to the front (activate-failed)\n`);
+    }
+  }
+  // Classic grid: another pane maximized keeps this one at display:none, so give the grid back first
+  // (as the aquarium's openPaneFromAquarium does).
+  if (!paneIsDocked(paneId) && paneMaximizer.maximizedId && paneMaximizer.maximizedId !== paneId) {
+    paneMaximizer.restore('needs-you-jump');
+  }
+  activeTermId = paneId;
+  try { t.term.focus(); } catch { return false; }
+  return true;
+}
+const needsYouHost = document.getElementById('needsYouStrip');
+needsYouStrip = (window.ccNeedsYouStrip && needsYouHost)
+  ? window.ccNeedsYouStrip.createNeedsYouStrip({
+      doc: document,
+      host: needsYouHost,
+      log: appendLog,
+      getLabel: (paneId) => {
+        const t = terms.get(paneId);
+        const name = t && t.pane ? t.pane.querySelector('.name') : null;
+        return name ? name.textContent : paneId;
+      },
+      onFocus: focusPaneFromStrip,
+    })
+  : null;
+// S19: the stall watch. Every 30 seconds it reads S11's usage figures (a usage stop is never
+// "stalled") and repaints the pane headers.
+try {
+  stallWatch = window.ccStallWatch.createStallWatch({
+    doc: document, log: appendLog,
+    getHead: (paneId) => { const t = terms.get(paneId); return t && t.pane ? t.pane.querySelector('.term-head') : null; },
+  });
+} catch {
+  stallWatch = null;
+  appendLog('[stall-watch] REFUSED: the stall watch did not start (start-failed); pane headers show no stall\n');
+}
+if (stallWatch) {
+  let stallBusy = false;
+  let usageFailLogged = false;
+  setInterval(async () => {
+    if (stallBusy) return;
+    stallBusy = true;
+    try {
+      let usage = null;
+      try { usage = await cc.usageRead(); }
+      catch { if (!usageFailLogged) { usageFailLogged = true; appendLog('[stall-watch] usage figures unreadable (usage-read-failed); a usage stop may show as stalled\n'); } }
+      stallWatch.setUsage(usage);
+      stallWatch.tick();
+    } finally { stallBusy = false; }
+  }, 30000);
+}
+// S19: the right panel: S66's In-focus card for the selected pane. Open pane and Terminal focus it;
+// Interrupt sends one Esc to that pane through cc.ptyWrite (process control); nothing is killed.
+try {
+  controlFocus = window.ccControlFocus.createControlFocus({
+    doc: document, host: $('#controlFocus'), log: appendLog,
+    buildCard: (d, task, hs) => window.ccInFocusCard.buildInFocusCard(d, task, hs),
+    getPane: (paneId) => {
+      const t = terms.get(paneId);
+      if (!t || !t.pane) return null;
+      const text = (sel) => { const n = t.pane.querySelector(sel); return n ? n.textContent : ''; };
+      return { title: text('.term-head .name'), branch: text('.term-head .branch-tag'), authority: text('.term-head .auth-tag'), role: t.role && ROLES[t.role] ? ROLES[t.role].label : '' };
+    },
+    focusPane: focusPaneFromStrip,
+    write: (paneId, data) => cc.ptyWrite(paneId, data),
+  });
+} catch {
+  controlFocus = null;
+  appendLog('[control-focus] REFUSED: the right panel did not start (start-failed); panes work as before\n');
+}
+// S19: the cheat sheet, read from S66's one shortcut list each time it opens.
+try {
+  cheatSheet = window.ccCheatSheet.createCheatSheet({
+    doc: document, buttonHost: $('#cheatSheetHost'), dialogHost: document.body,
+    getShortcuts: () => (window.ccShellNav ? window.ccShellNav.SHORTCUTS : null),
+    log: appendLog,
+  });
+} catch {
+  cheatSheet = null;
+  appendLog('[cheat-sheet] REFUSED: the cheat sheet did not start (start-failed); the keys are on the Settings page\n');
+}
+if (!needsYouStrip) appendLog('[needs-you] the strip is missing (needs-you-strip.js or #needsYouStrip); panes that need you show only on their badges\n');
+if (needsYouStrip) {
+  // F8 on window in the capture phase, so the terminal never sees it.
+  window.addEventListener('keydown', (e) => {
+    if (!window.ccNeedsYouStrip.isJumpKey(e)) return;
+    e.preventDefault(); e.stopPropagation();
+    needsYouStrip.jumpNext();
+  }, true);
+  // Keep the waiting minutes current.
+  setInterval(() => needsYouStrip.render(), 30000);
+}
 if (paneStatusBadge) {
   window.ccPaneStatus.onView((view) => {
     aquariumNoteStatus(view);
+    if (needsYouStrip) needsYouStrip.update(view);
+    if (pauseAll) pauseAll.noteView(view);
+    if (stallWatch) stallWatch.noteView(view);
+    if (controlFocus) controlFocus.noteView(view);
     const shown = paneStatusBadge.update(view);
     if (shown && view && view.paneId) {
       appendLog(`[pane-status] ${view.paneId} -> ${shown.label}${view.reason ? ` (${view.reason})` : ''}\n`);
@@ -1933,9 +2152,16 @@ if (paneStatusBadge) {
   });
 }
 if (paneStatusSetup) {
-  window.ccPaneStatus.onSetupState((setup) => { paneStatusSetup.render(setup); });
+  window.ccPaneStatus.onSetupState((setup) => {
+    const shown = paneStatusSetup.render(setup);
+    aquariumNoteSetup(shown && shown.state);
+  });
   // Ask once at startup so the control is honest before main pushes anything.
-  Promise.resolve(paneStatusSetup.refresh()).catch(() => {
+  Promise.resolve(paneStatusSetup.refresh()).then((shown) => {
+    if (shown) aquariumNoteSetup(shown.state);
+    // An ok:false answer (or no bridge) resolves null: say so, as a rejection does below.
+    else appendLog('[pane-status] could not read setup state at startup; the control shows "off" until it can.\n');
+  }).catch(() => {
     // A failed first read must be VISIBLE, not silent: the control stays at its "off" default and the
     // Logs tab says why. Fixed constant — no path, no settings content, no token.
     appendLog('[pane-status] could not read setup state at startup; the control shows "off" until it can.\n');
@@ -2324,7 +2550,8 @@ async function launchReviewer(worktree) {
     initialPrompt = `Review the change set in ./${r.fileName} (this branch vs main, ${r.files} file(s)). Read that file, then report findings per your role instructions.`;
   } else {
     appendLog(`[reviewer] could not build diff for ${name}: ${(r && r.error) || 'unknown error'}\n`);
-    initialPrompt = 'The diff could not be generated automatically. Ask the human to paste the diff you should review.';
+    alert('Could not start Reviewer. ' + ((r && r.error) || 'The diff could not be generated.'));
+    return;
   }
   openInAppTerminal({ worktree, role: 'reviewer', cli: 'claude', initialPrompt, title: `Reviewer · ${name}` });
 }
@@ -2627,17 +2854,15 @@ function wireUi() {
   if (focusInput) focusInput.oninput = updateAnalysisFocusCounter;
 }
 
-// Update the "N / 2000" analysis-focus counter from the current textarea value. Uses the shared
-// normalizer so the count matches exactly what will be validated (trim + CRLF/CR/LF/tab -> space).
+// Update the "N / 2,000" analysis-focus counter from the current textarea value. The shared module
+// counts the normalized length (trim + CRLF/CR/LF/tab -> space), exactly what will be validated. The
+// box has no maxlength (nothing is ever cut): past the limit the counter turns red and says by how much.
 function updateAnalysisFocusCounter() {
   const el = $('#analysisFocusInput'); const counter = $('#analysisFocusCounter');
   if (!el || !counter) return;
-  const res = analysisFocus.normalizeAnalysisFocus(el.value);
-  // chars is populated for a valid value (provided) and for the too-long case; blank -> 0. For the
-  // (textarea-unreachable) non-string / control-char cases, fall back to the raw length.
-  const len = (typeof res.chars === 'number') ? res.chars : el.value.length;
-  counter.textContent = `${len} / ${analysisFocus.MAX_ANALYSIS_FOCUS_CHARS}`;
-  counter.classList.toggle('over', len > analysisFocus.MAX_ANALYSIS_FOCUS_CHARS);
+  const state = analysisFocus.analysisFocusCounterState(el.value);
+  counter.textContent = state.text;
+  counter.classList.toggle('over', state.over);
 }
 
 // The task field doubles as the URL field for video-scout and page-reader — relabel it accordingly.
@@ -2646,8 +2871,14 @@ function setTaskInputMode(mode) {
   const lbl = $('#taskNameLabel'); const inp = $('#taskName');
   showVideoUrlError('');
   if (mode === true || mode === 'video') {
-    if (lbl) lbl.innerHTML = 'Video URL';
-    if (inp) inp.placeholder = 'https://youtu.be/…';
+    if (lbl) {
+      lbl.textContent = 'Video URL ';
+      const sites = document.createElement('span');
+      sites.className = 'muted';
+      sites.textContent = `(${videoUrlCheck.SUPPORTED_SITES_TEXT})`;
+      lbl.append(sites);
+    }
+    if (inp) inp.placeholder = 'https://youtu.be/…, https://vimeo.com/… or https://x.com/…/status/…';
   } else if (mode === 'page') {
     if (lbl) lbl.innerHTML = 'Page URL <span class="muted">(https)</span>';
     if (inp) inp.placeholder = 'https://www.reddit.com/r/…/comments/…';
@@ -3071,13 +3302,15 @@ async function handleClaudeVideoEvent({ id, token, status, estimate, pcm }) {
 async function launchVideoScout(role, url, submission) {
   const taskInput = $('#taskName');
   showVideoUrlError('');
-  const parsed = /^https?:\/\/\S+$/.test(url) ? URL.parse(url) : null;
-  if (!parsed?.hostname) {
-    showVideoUrlError('Enter a valid video URL starting with http:// or https://.');
+  // Refuse here, under the URL field, any link main.js would refuse (video-url-check.js mirrors its
+  // VIDEO_HOSTS), so an unsupported site never becomes a pane that main closes again.
+  const checked = videoUrlCheck.checkVideoUrl(url);
+  if (!checked.ok) {
+    showVideoUrlError(checked.message);
     taskInput.focus();
     return;
   }
-  const host = parsed.hostname;
+  const { host } = checked;
   const provider = $('#videoProviderSelect').value;
   if (provider !== 'claude' && provider !== 'gemini') {
     alert('Choose Gemini or Claude Code for Video Scout.');
@@ -3167,11 +3400,25 @@ async function launchVideoScout(role, url, submission) {
 
   closeModal();
   appendLog(`\n[video-scout] downloading + analyzing ${url}… (mode: ${analysisMode}, model: ${videoModel}, media resolution: ${mediaResolution}${rangeLogSuffix}${focusLogSuffix})\n`);
-  openInAppTerminal({
+  // The dialog is closed by now and a refused pane is removed, so a launch that fails from here on
+  // (main's main-error line goes only to the Logs tab) is also shown where Blue launched it.
+  const paneId = await openInAppTerminal({
     worktree: repo || undefined, role, videoScout: true, videoUrl: url,
     videoModel, mediaResolution, analysisMode, ...rangeOpts, ...focusOpt,
     title: `Video Scout · ${host}`,
+    onStarted: (res) => {
+      if (res.ok) return;
+      appendLog(`[video-scout] did not start: ${res.error}\n`);
+      // openInAppTerminal tears the refused pane down right after this call; a microtask lets that
+      // (and any cancel it sends main) finish before the alert blocks the window.
+      Promise.resolve().then(() => alert(videoUrlCheck.refusedStartMessage(res.error)));
+    },
   });
+  if (paneId === null) {
+    // No pane was reserved or docked (openInAppTerminal logged why), so onStarted never runs.
+    appendLog('[video-scout] did not start: no pane could be opened\n');
+    alert(videoUrlCheck.refusedStartMessage('pane-not-opened'));
+  }
 }
 
 async function resetCreateAgentTiming() {
@@ -3181,6 +3428,9 @@ async function resetCreateAgentTiming() {
 
 async function createAgent() {
   if (videoSubmission) return;
+  // S19: while Pause all is on, refuse before any worktree, branch, sandbox or Video Scout check is
+  // made (the dialog stays open). openInAppTerminal refuses again if a pause starts mid-launch.
+  if (pauseAll && pauseAll.refuseStart('a new agent')) return;
   const { chosenRole: role, chosenCli, hardTask, repo } = state;
   const meta = role !== 'plain' ? ROLES[role] : null;
   const input = $('#taskName').value.trim();
@@ -3201,9 +3451,13 @@ async function createAgent() {
   }
 
   const needsWorktree = role === 'plain' || meta?.needsWorktree;
-  const task = input.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '');
+  // Task names become worktree folders and agent/<task> refs: refuse a bad name with its reason
+  // instead of rewriting it (main checks it again before using it).
+  const taskCheck = window.ccTaskName.validateTask($('#taskName').value);
+  const task = taskCheck.ok ? taskCheck.task : '';
+  const refuseTask = () => { alert(taskCheck.error); $('#taskName').focus(); };
   if (needsWorktree) {
-    if (!task) { $('#taskName').focus(); return; }
+    if (!taskCheck.ok) { refuseTask(); return; }
     closeModal();
   }
   try {
@@ -3284,7 +3538,7 @@ async function createAgent() {
     appendLog('[TIMING] createAgent: openInAppTerminal (builder)\n');
     openInAppTerminal({ worktree: res.worktree, role, cli: 'claude', model, effort, title: `${meta.label} · ${task}` });
   } else {
-    if (!task) { $('#taskName').focus(); return; }
+    if (!taskCheck.ok) { refuseTask(); return; }
     closeModal();
     // Web-Scout / Operator: run in a dedicated fenced sandbox outside any repo. Its
     // PreToolUse write-fence confines writes to this dir — it can't touch a repo.

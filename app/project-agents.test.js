@@ -198,6 +198,14 @@ if (sharedBlocks.length > 0) {
   assert(lane.includes("Blue's desktop login (`ABlueAI`) is read-only and never posts one") &&
     lane.includes("never from Blue's desktop login") && !lane.includes('by `ABlueAI`, or by `ABlueAgent` with a "Run by:" line'),
     'docs/CODEX-BUILDER-LANE.md items 5 and 7 match: reviews come from a Claude cloud session only');
+  // Issue #473: agents lock claim issues themselves, and no hand-off goes out unless the lock reads back.
+  const checklistFlat = fs.readFileSync(path.join(repoRoot, 'BLUE-CHECKLIST.md'), 'utf8').replace(/\s+/g, ' ');
+  assert(lane.includes('issues/<n>/lock') && lane.includes('posts it only if `locked` is `true`') &&
+    lane.includes('it posts no hand-off') && !lane.includes('Blue locks each claim issue (one click)'),
+    'docs/CODEX-BUILDER-LANE.md item 4: the agent locks the claim issue and posts no hand-off unless it reads back locked');
+  assert(checklistFlat.includes('each open `agent-claimed` claim issue shows "locked"') &&
+    !checklistFlat.includes("since agents can't (docs/CODEX-BUILDER-LANE.md item 4)"),
+    'BLUE-CHECKLIST.md: the merge-sitting lock step is a spot check, matching CODEX-BUILDER-LANE.md item 4');
   // Codex's lane (Blue, docs/DECISIONS.md 2026-11-25, "Codex's lane, reworded"): Codex builds any
   // row or issue, sensitive ones included; Claude keeps the UI, the dispatch tools and the rules and
   // checks that judge Codex's own PRs; security findings on a Codex PR are fixed by Claude.
@@ -370,7 +378,21 @@ if (sharedBlocks.length > 0) {
     && ['the hard rules', "the review loop's run cap and its finish", 'the diagnosis after 3 failed fix rounds', 'the scope freeze', 'the plan-change rule', 'the sensitive-area flags']
       .every((kept) => flatSection.includes(kept)),
     'default go and D-090 keep the hard rules, the run cap, the fix-round diagnosis, scope freeze, plan-change rule and sensitive flags');
-  assert(flatSection.includes('a full stop is both'), 'until S67, a full stop is the commander and the routines');
+  // Issue #290: S67 made pausing the runner routine stop the commander too (docs/COMMANDER.md,
+  // "Stopping it"), so the stop line names the routines as the one switch and the tick task as
+  // the commander-only stop, and no longer waits for S67 to link the two.
+  for (const [needle, label] of [
+    ['Work as a whole pauses only when Blue pauses the routines (the runner and the PR sweeper, on the claude.ai routines page)', 'pausing the routines is the stop'],
+    ['starts nothing while the runner routine is off, so that pause stops it too', 'a paused runner routine stops the commander'],
+    ['turning off its "Mako command tick" task on H1 stops only the commander, which never pauses a routine itself', 'the tick task, named, stops only the commander (#502)'],
+    ['A full stop is both routines paused; build lanes stop with them', 'a full stop is both routines, lanes included (D-116)'],
+  ]) assert(flatSection.includes(needle), `AGENTS.md stop line: ${label}`);
+  assert(!flatSection.includes('Until S67 links the two'), 'the stop line no longer waits for S67');
+  assert(flat.includes('and stops when Blue pauses the runner routine or turns off its tick task')
+    && !flat.includes('stops only when Blue tells it to'),
+    'Who does what: the commander stops on the runner routine or its tick task');
+  assert(flat.includes('the desktop scheduled task "Mako command tick" on Blue\'s always-on H1 PC') && !flat.includes('a local Claude chat on Blue'),
+    'Who does what: the commander is the "Mako command tick" task, not a local chat (#502)');
 
   const fix = (/\*\*One small last fix\*\*([\s\S]*?)\n- \*\*/.exec(rules) || [])[1] || '';
   const flatFix = fix.replace(/\s+/g, ' ');

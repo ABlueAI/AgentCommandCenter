@@ -42,6 +42,7 @@ const pulls = [
   pr({ number: 19, title: 'S71: outsider', user: { login: 'someone' } }), // not a claim
   pr({ number: 20, title: 'S72: by Blue', user: { login: 'ABlueAI' } }), // Blue's claim counts
   pr({ number: 21, labels: L('runner'), user: { login: 'someone' } }), // runner label, not agent: not stalled
+  pr({ number: 22, title: 'S78: built ahead', labels: L('runner', 'builds-ahead') }), // builds ahead (D-115): a claim, held, not stalled
 ];
 const claimIssues = [
   { title: 'S26: codex claim', user: { login: 'ABlueAgent' } },
@@ -58,8 +59,8 @@ const events = [
 const s = summarize({ pulls, claimIssues, events, eventsReachedHourBack: true, now });
 assert(JSON.stringify(s.livePRs) === '[10]', 'live units: only PRs holding a live lock, as docs/RUNNER.md counts (got ' + JSON.stringify(s.livePRs) + ')');
 assert(s.liveUnits === 1, 'liveUnits is their count');
-assert(JSON.stringify(s.stalledRunnerPRs) === '[11,17]', 'stalled runner PRs: agent, runner label, draft, unheld, no live lock (got ' + JSON.stringify(s.stalledRunnerPRs) + ')');
-assert(JSON.stringify(s.claimedSessions) === '["S26","S54","S66","S72"]', 'claims: agent or Blue PRs and agent-claimed issues, never forks or others (got ' + JSON.stringify(s.claimedSessions) + ')');
+assert(JSON.stringify(s.stalledRunnerPRs) === '[11,17]', 'stalled runner PRs: agent, runner label, draft, unheld (no needs-blue, waits-for-merge or builds-ahead), no live lock (got ' + JSON.stringify(s.stalledRunnerPRs) + ')');
+assert(JSON.stringify(s.claimedSessions) === '["S26","S54","S66","S72","S78"]', 'claims: agent or Blue PRs (a builds-ahead draft too) and agent-claimed issues, never forks or others (got ' + JSON.stringify(s.claimedSessions) + ')');
 assert(s.pushesLastHour === 2 && s.writesLastHour === 3, 'counts the agent logins\' pushes and writes in the last hour only');
 assert(s.pacingCountable === true, 'pacing is countable once the listing reached an hour back');
 assert(summarize({ pulls: [], claimIssues: [], events: [], eventsReachedHourBack: false, now }).pacingCountable === false,
@@ -148,6 +149,35 @@ async function run() {
   };
   await read(page2Fails, now).then(() => assert(false, 'a failed later page throws'),
     (e) => assert(e.code === 'http-error' && e.status === 502, 'a failure on a later page fails the whole read, never a partial count'));
+
+  // A full events page can end before the countable window, even after all three pages.
+  for (const cutoff of [false, true]) {
+    const eventPages = [];
+    const eventsOnly = async (url) => {
+      const parsed = new URL(url);
+      if (!parsed.pathname.endsWith('/events')) return ok([]);
+      const page = Number(parsed.searchParams.get('page'));
+      eventPages.push(page);
+      const batch = Array.from({ length: 100 }, () => events[0]);
+      if (cutoff && page === 2) batch[99] = events[4];
+      return ok(batch);
+    };
+    const tally = await read(eventsOnly, now);
+    assert(JSON.stringify(eventPages) === (cutoff ? '[1,2]' : '[1,2,3]'),
+      'events paging stops past the hour or at GitHub’s three-page limit');
+    assert(tally.pacingCountable === cutoff && tally.pushesLastHour === (cutoff ? 199 : 300),
+      'an incomplete events window cannot be treated as countable');
+  }
+
+  for (const [response, code, status] of [
+    [{ ok: true, status: 200, json: async () => { throw new SyntaxError('fixture JSON'); } }, 'bad-response', 200],
+    [{ ok: false, status: 403, text: async () => { throw new Error('fixture body read'); } }, 'http-error', 403],
+  ]) {
+    let refused = false;
+    try { await read(async () => response, now); }
+    catch (error) { refused = error.code === code && error.status === status; }
+    assert(refused, 'an unreadable response body reports ' + code + ' with status ' + status);
+  }
 
   process.stdout.write('\ncommander-read: ' + passed + ' passed, ' + failed + ' failed\n');
   process.exit(failed ? 1 : 0);

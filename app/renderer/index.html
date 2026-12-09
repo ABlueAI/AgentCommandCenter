@@ -2,8 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <!-- connect-src names only the hosts the voice models download from: huggingface.co and the
+       CDN hosts its downloads redirect to (*.huggingface.co, *.hf.co). The ONNX runtime files load
+       from node_modules ('self'; issue #274), so no CDN is allowed. The renderer has no frames, plugins or forms,
+       so frame-src, object-src, base-uri and form-action are 'none'. app/renderer-csp.test.js
+       checks this policy. -->
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https:; worker-src 'self' blob:; frame-src http://localhost:* http://127.0.0.1:*;" />
+        content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';" />
   <title>Mako</title>
   <link rel="stylesheet" href="vendor/xterm.css" />
   <link rel="stylesheet" href="styles.css" />
@@ -166,12 +171,14 @@
           <!-- S10 one-click authority: the level new Claude panes start at (authority-choice.js). Main maps
                it to a permission mode (app/authority-level.js); Maximum opens a cloud session instead. -->
           <label class="muted small" for="authoritySelect">Authority</label>
-          <select id="authoritySelect" title="Authority for Claude panes you start next. Minimum: plan mode, no edits. Medium: edits accepted, commands ask. High: auto mode. Maximum: the task goes to a cloud session (claude.ai/code), never this PC. Fenced roles keep their own fence.">
+          <select id="authoritySelect" title="Authority for Claude panes you start next. Mako asks for the mode in each name, but with its env scrub on Claude Code starts every pane in default mode (issue #503). Minimum: no edits (the edit tools are denied). Medium: edits in the pane's folder accepted, commands ask. High: starts like Medium; press Shift+Tab three times in the pane for auto mode. Maximum: the task goes to a cloud session (claude.ai/code), never this PC. Fenced roles keep their own fence.">
             <option value="minimum">Minimum · plan</option>
             <option value="medium">Medium · accept edits</option>
             <option value="high">High · auto</option>
             <option value="maximum">Maximum · cloud</option>
           </select>
+          <!-- S19: the cheat sheet's "?" button (cheat-sheet.js builds it here). -->
+          <span id="cheatSheetHost" class="cheat-sheet-host"></span>
           <button id="newTermShell" class="mini accent">+ Shell</button>
         </div>
         <!-- MAIN-OWNED TURN ADMISSION BUDGET host. EMPTY IN MARKUP, and it stays empty unless a
@@ -180,27 +187,36 @@
              controlled-run token to `additionalArguments`. With no run configured there is no field,
              no button and no status text — the surface is ABSENT, not merely disabled. -->
         <div id="admissionHost" class="admission-host"></div>
-        <!-- S09: the Resume or Start fresh offer (session-resume-view.js). Empty and hidden unless Mako
-             last closed with Claude panes open. -->
-        <div id="resumeHost" class="resume-host hidden"></div>
-        <!-- S46: the daily list of Claude sessions idle 3 days or more (session-hygiene-view.js). Empty
-             and hidden unless one is idle; shown once a day. -->
-        <div id="hygieneHost" class="hygiene-host hidden"></div>
-        <div id="terminalGrid" class="term-grid">
-          <div class="empty muted" id="termEmpty">No terminals open. Open an agent from the <b>Agents</b> tab, or click <b>+ Shell</b>.</div>
+        <!-- S19: the panes and, in the three-tab layout, the right panel (control-focus.js) beside them. -->
+        <div class="term-split">
+          <div class="term-main">
+            <!-- S19: the "Needs you" strip (needs-you-strip.js): one chip per pane waiting on you, oldest
+                 first, above the panes; a click or F8 focuses the pane. Empty and hidden while nothing waits. -->
+            <div id="needsYouStrip" class="mk-needs" hidden></div>
+            <!-- S09: the Resume or Start fresh offer (session-resume-view.js). Empty and hidden unless Mako
+                 last closed with Claude panes open. -->
+            <div id="resumeHost" class="resume-host hidden"></div>
+            <!-- S46: the daily list of Claude sessions idle 3 days or more (session-hygiene-view.js). Empty
+                 and hidden unless one is idle; shown once a day. -->
+            <div id="hygieneHost" class="hygiene-host hidden"></div>
+            <div id="terminalGrid" class="term-grid">
+              <div class="empty muted" id="termEmpty">No terminals open. Open an agent from the <b>Agents</b> tab, or click <b>+ Shell</b>.</div>
+            </div>
+            <!-- Production Dockview surface. EMBEDDED here as a sibling of the grid, inside the same
+                 Terminals tab and BELOW the toolbar above — never fixed-position and never full-screen,
+                 so Agents / Logs, the navigation, the terminal toolbar and the `.tts-controls`
+                 element in it all stay exactly where they are.
+
+                 Both containers exist at all times and exactly one is visible. That is what lets a
+                 failed Dockview bootstrap fall back to a usable classic grid IN THE SAME PROCESS: the
+                 grid was never removed, only hidden, and only after Dockview had already activated.
+
+                 Empty and hidden in markup. Classic recovery mode (`npm run start:classic`) never
+                 unhides it, never loads a Dockview script, and leaves the grid as the live surface. -->
+            <div id="terminalDock" class="term-dock" hidden></div>
+          </div>
+          <aside id="controlFocus" class="mk-focus-panel"></aside>
         </div>
-        <!-- Production Dockview surface. EMBEDDED here as a sibling of the grid, inside the same
-             Terminals tab and BELOW the toolbar above — never fixed-position and never full-screen,
-             so Agents / Logs, the navigation, the terminal toolbar and the `.tts-controls`
-             element in it all stay exactly where they are.
-
-             Both containers exist at all times and exactly one is visible. That is what lets a
-             failed Dockview bootstrap fall back to a usable classic grid IN THE SAME PROCESS: the
-             grid was never removed, only hidden, and only after Dockview had already activated.
-
-             Empty and hidden in markup. Classic recovery mode (`npm run start:classic`) never
-             unhides it, never loads a Dockview script, and leaves the grid as the live surface. -->
-        <div id="terminalDock" class="term-dock" hidden></div>
       </section>
 
       <!-- `id` is an inert stable identity for the Dockview prototype seam (branch
@@ -361,10 +377,10 @@
           <p class="muted small caveat">Media resolution is enforced for YouTube URLs in video mode (sent to the API directly — LOW cuts video tokens ~65%). For non-YouTube/local files the CLI fallback applies and the choice is recorded in the run log only (the installed Gemini CLI has no flag for it).</p>
         </div>
         <label for="analysisFocusInput">Analysis focus / instructions <span class="muted">(optional)</span></label>
-        <textarea id="analysisFocusInput" rows="3" maxlength="4000" placeholder="e.g. Prioritize pricing objections, onboarding friction, and concrete UI patterns."></textarea>
+        <textarea id="analysisFocusInput" rows="3" placeholder="e.g. Prioritize pricing objections, onboarding friction, and concrete UI patterns."></textarea>
         <p id="analysisFocusError" class="range-error hidden"></p>
         <p class="muted small">Steers the analysis toward what you care about while preserving the required report format and every section. Leave blank for the standard analysis.</p>
-        <p class="muted small" id="analysisFocusCounter">0 / 2000</p>
+        <p class="muted small" id="analysisFocusCounter">0 / 2,000</p>
       </div>
       <div id="pageReaderOpts" class="modal-opt hidden">
         <p class="muted small">Opens the page in Playwright's own Chromium window (no sign-in) and writes what it says to <code>report.md</code>. Read only: it can't click or type. If a robot check appears, complete it yourself in that window.</p>
@@ -386,10 +402,12 @@
   <script src="pty-parser.js"></script>
   <script src="video-scout-usage-line.js"></script>
   <script src="video-range-ui.js"></script>
+  <script src="video-url-check.js"></script>
   <!-- V4Q Phase B: must load BEFORE app.js — app.js reads window.videoModelPolicy at module scope
        to seed the per-modal-session policy, so a later <script> would leave it undefined. -->
   <script src="video-model-policy.js"></script>
   <script src="analysis-focus.js"></script>
+  <script src="../task-name.js"></script>
   <script src="claude-video-settings.js"></script>
   <script src="agent-dom.js"></script>
   <script src="authority-choice.js"></script>
@@ -410,6 +428,7 @@
   <script src="admission-view.js"></script>
   <script src="tts-selection.js"></script>
   <script src="audio-module-health.js"></script>
+  <script src="csp-violation-log.js"></script>
   <script src="stt-target-lock.js"></script>
   <!-- EXPERIMENT A prototype badge (Claude only, one pane). docs/OSS-PROCUREMENT-pane-status.md,
        "BLUE SUBSYSTEM VERDICT: PROTOTYPE". Loading it is inert: main never sends on the
@@ -424,6 +443,18 @@
   <script src="in-focus-card.js"></script>
   <!-- S66: the repo emblem rail; builds only when app.js creates it. -->
   <script src="emblem-rail.js"></script>
+  <!-- S19: the control room's "Needs you" strip and jump key; app.js creates it. -->
+  <script src="needs-you-strip.js"></script>
+  <!-- S19: what Pause all does to the panes (process control); app.js creates it. -->
+  <script src="pause-all.js"></script>
+  <!-- S19: the cheat sheet (keys from S66's one shortcut list); app.js creates it. -->
+  <script src="cheat-sheet.js"></script>
+  <!-- S19: the stall watch in the pane headers; app.js creates it. -->
+  <script src="stall-watch.js"></script>
+  <!-- S19: the pane header's branch and authority tags. -->
+  <script src="pane-header.js"></script>
+  <!-- S19: the right panel (the In-focus card for the selected pane). -->
+  <script src="control-focus.js"></script>
   <!-- S20: the aquarium tab, on the engine forked from Pixel Agents; builds only when app.js creates it. -->
   <script src="aquarium-engine.js"></script>
   <script src="aquarium.js"></script>

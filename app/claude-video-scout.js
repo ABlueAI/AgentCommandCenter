@@ -70,7 +70,14 @@ function findTool(name) {
   throw new ScoutError(`${name} could not be resolved (${result.reason}).`);
 }
 
-function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree }) {
+// Where a stop that couldn't reach the process tree is reported: main passes the Logs tab's log.
+const warnLine = (line) => console.warn('[claude-video-scout] ' + line);
+
+// After a Windows stop has killed the helper's tree, how long 'close' may take once the helper
+// has exited before the run stops waiting for it (#521).
+const CLOSE_GRACE_MS = 2000;
+
+function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree, log = warnLine, closeGraceMs = CLOSE_GRACE_MS }) {
   if (signal.aborted) return Promise.resolve({ stopped: 'cancelled' });
   return new Promise((resolve, reject) => {
     const windows = process.platform === 'win32';
@@ -84,17 +91,55 @@ function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree })
     let error;
     let inputError;
     let stopped;
+    let exited = false;
+    let closed = false;
+    let killed = false;
+    let graceTimer = null;
     let terminating = Promise.resolve();
+    const name = path.basename(exe);
+    // 'close' waits for every holder of the pipes to let go, so a descendant still holding them
+    // would leave a stop unanswered (#494, #521): drop our ends of the pipes so 'close' fires and
+    // the run ends as stopped. Ending the descendant itself would need a Windows Job Object.
+    const releasePipes = () => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
+    // #521: taskkill /T finds descendants only through a live parent, so one can survive the
+    // kill. Once the killed helper has exited, give 'close' a short grace, then stop waiting and
+    // say so. Output after a stop is not collected, so nothing is lost by dropping the pipes.
+    const armCloseGrace = () => {
+      if (!windows || !killed || !exited || closed || graceTimer) return;
+      graceTimer = setTimeout(() => {
+        if (closed) return;
+        releasePipes();
+        log(`${name} was stopped (${stopped}) and Mako tried to kill its process tree, but a child process it started still held its output ${Math.round(closeGraceMs / 1000)} s after it had exited and the kill had finished, so the run stopped waiting for it: that child may still be running, and may keep the run's temporary folder from being removed until it ends. Check Task Manager for it if the run seemed stuck.`);
+      }, closeGraceMs);
+    };
     const stop = (reason) => {
       if (stopped) return;
       stopped = reason;
       if (!child.pid) return;
+      // Exit-state check before kill (#270). 'exit' can fire well before 'close' (a descendant may
+      // still hold the pipes), and once the child has exited Windows may hand its PID to an unrelated
+      // process: `taskkill /T /F` on it would kill that process's whole tree. taskkill /T also finds
+      // descendants only through a live parent, so after exit it could never reach this run's tree
+      // anyway. Off Windows the group kill stays: a process group ID isn't reused while any member
+      // is alive, and a group with no members left answers ESRCH, which is already handled.
+      // After exit, the tree can't be killed, so the pipes are dropped at once (#494; see
+      // releasePipes), and the log says that the tree was not killed.
+      if (windows && exited) {
+        releasePipes();
+        log(`${name} was stopped (${reason}) after it had exited, so its process tree was not killed: a child process it started may still be running, and may keep the run's temporary folder from being removed until it ends. Check Task Manager for it if the run seemed stuck.`);
+        return;
+      }
       terminating = new Promise((done) => {
         if (windows) {
           killTree(child.pid, () => {
             // taskkill may report an already-exited process or fail. Try the direct
             // child too and wait for its close event before removing the run folder.
             child.kill('SIGKILL');
+            killed = true;
+            armCloseGrace();
             done();
           });
         } else {
@@ -115,10 +160,13 @@ function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree })
     };
     child.stdout.on('data', collect(stdout));
     child.stderr.on('data', collect(stderr));
+    child.on('exit', () => { exited = true; armCloseGrace(); });
     child.on('error', (err) => { error = err; });
     child.stdin.on('error', (err) => { inputError = err; });
     child.on('close', (code) => {
+      closed = true;
       clearTimeout(timer);
+      clearTimeout(graceTimer);
       signal.removeEventListener('abort', abort);
       terminating.then(() => resolve({
         code, error: error || (input !== undefined && code === 0 ? inputError : undefined), stopped,
@@ -149,6 +197,9 @@ function processRefusal(result, label) {
 
 // yt-dlp's stderr on a public URL is safe to read locally. Map the failures with a next step Blue
 // can take to a fixed message; anything else keeps the generic one. The text itself is never shown.
+const DOWNLOAD_FILTER_REFUSAL = 'Video could not be read: it is a livestream or longer than the longest-video setting.';
+const DOWNLOAD_FILTER_MESSAGE = /does not pass filter/i;
+
 function ytDlpRefusal(result, fallback) {
   const text = result.stderr || '';
   if (/confirm you.?re not a bot|nsig|signature extraction|HTTP Error 403/i.test(text)) {
@@ -160,8 +211,14 @@ function ytDlpRefusal(result, fallback) {
   if (/Private video|Video unavailable|This video is not available|members-only|Sign in to confirm your age/i.test(text)) {
     return new ScoutError('Video could not be read: it is private, age-restricted or unavailable.');
   }
-  if (/does not pass filter/i.test(text)) {
-    return new ScoutError('Video could not be read: it is a livestream or longer than the longest-video setting.');
+  // Any other video only a signed-in account can watch: yt-dlp's login hint names --cookies (it
+  // follows YouTube's private and age errors too, so those are matched first), and its X extractor
+  // words two cases itself. Video Scout never signs in or passes cookies.
+  if (/--cookies|requires authentication|not authorized to view/i.test(text)) {
+    return new ScoutError('Video could not be read: it can only be watched when signed in (for example a sensitive X post or a protected account). Video Scout never signs in or passes cookies.');
+  }
+  if (DOWNLOAD_FILTER_MESSAGE.test(text) || DOWNLOAD_FILTER_MESSAGE.test(result.stdout)) {
+    return new ScoutError(DOWNLOAD_FILTER_REFUSAL);
   }
   return new ScoutError(fallback);
 }
@@ -188,9 +245,11 @@ function requireSubscription(result) {
 
 // ---- FFmpeg, FFprobe and yt-dlp argument arrays (no shell, ever) ----------------------------
 
+// --use-extractors full-matches yt-dlp's extractor names (yt-dlp 2026.12.06), so each site's main
+// extractor only: 'twitter' reads X video posts (Blue, 2026-12-05: "Add it in 1.1").
 const downloadOptions = [
   '--ignore-config', '--no-plugin-dirs', '--no-cache-dir', '--no-playlist',
-  '--use-extractors', 'youtube,vimeo', '--no-progress', '--no-warnings',
+  '--use-extractors', 'youtube,vimeo,twitter', '--no-progress', '--no-warnings',
 ];
 function metadataArgs(url) {
   return [...downloadOptions, '--simulate', '--print', '%(.{duration,live_status,is_live,is_upcoming})j', '--', url];
@@ -462,7 +521,7 @@ async function readArtifact(file, maxBytes, reason) {
 }
 
 async function analyzeVideo({ url, focus, settings: rawSettings, signal, progress, transcribe, confirm, baseEnv, killTree,
-  verifyPolicy, locate = findTool, run = runProcess, tempRoot = os.tmpdir(),
+  verifyPolicy, locate = findTool, run = runProcess, tempRoot = os.tmpdir(), log = warnLine,
   removeDir = (dir) => fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }) {
   const checked = normalizeClaudeVideoSettings(rawSettings);
   if (!checked.ok) throw new ScoutError(checked.error);
@@ -481,7 +540,7 @@ async function analyzeVideo({ url, focus, settings: rawSettings, signal, progres
   const mediaEnv = { ...env, TEMP: dir, TMP: dir, TMPDIR: dir };
   const claudeEnv = { ...mediaEnv, CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
   const invoke = (exe, args, { input, timeoutMs = 60000, childEnv = mediaEnv } = {}) =>
-    run(exe, args, { cwd: dir, env: childEnv, signal, input, timeoutMs, killTree });
+    run(exe, args, { cwd: dir, env: childEnv, signal, input, timeoutMs, killTree, log });
   const askClaude = async (input) =>
     readReport(await invoke(claude, ANALYSIS_ARGS, { input, childEnv: claudeEnv, timeoutMs: 600000 }));
   const work = async () => {
@@ -502,7 +561,7 @@ async function analyzeVideo({ url, focus, settings: rawSettings, signal, progres
     const deno = await locate('deno', env);
     const invokeDownloader = (args, timeoutMs = 60000) => run(tools['yt-dlp'],
       path.isAbsolute(deno ?? '') ? ['--js-runtimes', `deno:${deno}`, ...args] : args,
-      { cwd: downloadDir, env: downloadEnv, signal, timeoutMs, killTree });
+      { cwd: downloadDir, env: downloadEnv, signal, timeoutMs, killTree, log });
     const video = path.join(downloadDir, 'video.mp4');
     progress('Checking video availability…');
     const metadata = await invokeDownloader(metadataArgs(url));
@@ -521,7 +580,9 @@ async function analyzeVideo({ url, focus, settings: rawSettings, signal, progres
     processRefusal(downloaded, 'Video download with yt-dlp');
     if (downloaded.code !== 0) throw ytDlpRefusal(downloaded, 'Video could not be read: yt-dlp could not download an MP4.');
     const videoStat = await fs.stat(video).catch((err) => {
-      if (err.code === 'ENOENT') throw new ScoutError('Video could not be read: the downloader produced no MP4.');
+      if (err.code === 'ENOENT') {
+        throw ytDlpRefusal(downloaded, 'Video could not be read: the downloader produced no MP4.');
+      }
       throw err;
     });
     if (!videoStat.isFile() || videoStat.size <= 0 || videoStat.size > MAX_VIDEO_BYTES) {

@@ -71,6 +71,36 @@ try {
   assert(reasonOf(authz.authorize(proj + '&calc')) === 'forbidden-char', 'refuses a cmd-metacharacter path (forbidden-char)');
   assert(reasonOf(authz.authorize(proj + '\x01')) === 'control-char', 'refuses a control character (control-char)');
 
+  // --- refused before any file system call: network and device paths (#394) ---------------------
+  {
+    const touched = [];
+    const watch = createLauncherAuthorizer({
+      realpath: (p) => { touched.push(p); return realFn(p); },
+      isDirectory: (p) => { touched.push(p); return isDirFn(p); },
+      listAuthorizedDirs: () => { touched.push('list'); return [proj, wt]; },
+    });
+    const network = IS_WIN
+      ? ['\\\\host\\share\\repo', '//host/share/repo', '\\\\?\\UNC\\host\\share', '\\\\.\\pipe\\x', '\\??\\UNC\\host\\share']
+      : ['//host/share/repo'];
+    for (const p of network) {
+      assert(reasonOf(watch.authorize(p)) === 'network-path', `refuses ${JSON.stringify(p)} (network-path)`);
+    }
+    assert(touched.length === 0, 'a network or device path never reaches realpath, isDirectory or the listing');
+    // A local folder that resolves to a network path is refused too, by the check on the canonical path.
+    // POSIX path.isAbsolute doesn't take a leading backslash, so off Windows the canonical fixture
+    // uses the forward-slash form, as the cases above do.
+    const share = IS_WIN ? '\\\\host\\share\\repo' : '//host/share/repo';
+    const toShare = createLauncherAuthorizer({ realpath: () => share, isDirectory: () => true, listAuthorizedDirs: () => [share] });
+    assert(reasonOf(toShare.authorize(proj)) === 'network-path', 'a folder whose real path is a network path is refused (network-path)');
+    if (IS_WIN) {
+      // A mapped network drive: realpath gives its UNC form, so it is refused by the canonical check
+      // (the TLDR's decision: Mako opens local folders only).
+      const mapped = createLauncherAuthorizer({ realpath: (p) => p.replace(/^Z:/i, '\\\\server\\share'), isDirectory: () => true,
+        listAuthorizedDirs: () => ['Z:\\repo'] });
+      assert(reasonOf(mapped.authorize('Z:\\repo')) === 'network-path', 'a folder on a mapped network drive is refused (network-path)');
+    }
+  }
+
   // --- enumeration failure degrades to a refusal, never a throw ----------------------------------
   {
     const bad = createLauncherAuthorizer({
@@ -176,6 +206,22 @@ try {
   }
 } finally {
   try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
+}
+
+// The canonical candidate is handed to the directory listing, so main can skip git calls that
+// cannot matter (pty-start-authority-main.test.js proves main does).
+{
+  const ALIAS = IS_WIN ? 'C:\\alias' : '/alias';
+  const REAL = IS_WIN ? 'C:\\real' : '/real';
+  const seen = [];
+  const authz = createLauncherAuthorizer({
+    realpath: (p) => (p === ALIAS ? REAL : p), isDirectory: () => true,
+    listAuthorizedDirs: (scope, candidate) => { seen.push([scope, candidate]); return [REAL]; },
+  });
+  const scope = { includeReport: true };
+  const res = authz.authorize(ALIAS, scope);
+  assert(res.ok === true && seen.length === 1 && seen[0][0] === scope && seen[0][1] === REAL,
+    'the listing receives the scope and the canonical real path of the candidate');
 }
 
 process.stdout.write(`\nlauncher-authz: ${passed} passed, ${failed} failed\n`);

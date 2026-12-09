@@ -7,7 +7,9 @@ const { test } = require('node:test');
 
 const benchmarkPath = path.join(__dirname, 'pane-status-chain-perf.js');
 
-function runBenchmark(before, after) {
+function runBenchmark(before, after, {
+  hook = { status: 0, stdout: '', stderr: '' }, helperRefusal,
+} = {}) {
   // Run the CLI in a child so its real exit status is observable. Stub the Windows-only
   // dependencies in that child, and let the benchmark create and clean its own temp files.
   const fixture = String.raw`
@@ -22,17 +24,19 @@ function runBenchmark(before, after) {
     shim.resolveCmdExe = () => 'fixture-cmd';
     shim.buildHookArgs = () => [];
     const helpers = requireFromScript('../app/helper-programs');
-    helpers.resolve = () => ({ ok: true, exe: 'fixture-powershell' });
-    const censuses = JSON.parse(fixtures);
+    const { censuses, hook, helperRefusal } = JSON.parse(fixtures);
+    helpers.resolve = () => helperRefusal
+      ? { ok: false, reason: helperRefusal }
+      : { ok: true, exe: 'fixture-powershell' };
     require('node:child_process').spawnSync = (file) => {
       if (file === 'fixture-powershell') return censuses.shift();
       if (file !== 'fixture-cmd') throw new Error('Unexpected child process');
-      return { status: 0, stdout: '', stderr: '' };
+      return hook;
     };
     process.argv[2] = '1';
     require(scriptPath);
   `;
-  const result = spawnSync(process.execPath, ['-e', fixture, benchmarkPath, JSON.stringify([before, after])], {
+  const result = spawnSync(process.execPath, ['-e', fixture, benchmarkPath, JSON.stringify({ censuses: [before, after], hook, helperRefusal })], {
     encoding: 'utf8', timeout: 10000,
   });
   assert.ifError(result.error);
@@ -64,3 +68,24 @@ test('succeeds when both censuses and the hook run succeed', () => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /electron procs\s*:\s*0 before -> 0 after/);
 });
+
+test('fails visibly when the census helper cannot be resolved', () => {
+  const result = runBenchmark(valid, valid, { helperRefusal: 'powershell-not-found' });
+  assert.equal(result.status, 1, result.stderr || result.stdout);
+  assert.match(result.stdout, /UNAVAILABLE \(before: powershell-not-found\)/);
+  assert.match(result.stdout, /UNAVAILABLE \(after: powershell-not-found\)/);
+});
+
+for (const [name, hook, message] of [
+  ['exits unsuccessfully', { status: 7, stdout: '', stderr: '' }, /exit codes\s*:\s*\{"7":1\}/],
+  ['does not produce an exit status', { status: null, stdout: '', stderr: '' }, /exit codes\s*:\s*\{"null":1\}/],
+  ['writes stdout', { status: 0, stdout: 'fixture', stderr: '' }, /stdout escaped\s*:\s*1 of 1/],
+  ['writes stderr', { status: 0, stdout: '', stderr: 'fixture' }, /stderr escaped\s*:\s*1 of 1/],
+]) {
+  test('fails even with valid censuses when the hook ' + name, () => {
+    const result = runBenchmark(valid, valid, { hook });
+    assert.equal(result.status, 1, result.stderr || result.stdout);
+    assert.match(result.stdout, /electron procs\s*:\s*0 before -> 0 after/);
+    assert.match(result.stdout, message);
+  });
+}

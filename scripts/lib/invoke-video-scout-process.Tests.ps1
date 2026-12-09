@@ -35,6 +35,41 @@ Describe 'Invoke-VideoScoutProcess: launch refusals (no process starts)' {
     }
 }
 
+# Pure: each stub launch costs about 20 seconds on CI's runners, so the bound is tested without one.
+# The probe test 'turns yt-dlp''s sign-in error into SignInRequired' below shows a real child's
+# stderr reaching the job through -StandardErrorTail.
+Describe 'Get-VideoScoutStandardErrorTail: only the last 4,000 characters' {
+    It 'keeps the last 4,000 characters of a longer stderr, none of its start' {
+        $tail = Get-VideoScoutStandardErrorTail (('A' * 1000) + ('B' * 5000) + 'END')
+        $tail.Length | Should Be 4000
+        $tail.EndsWith('BEND') | Should Be $true
+        $tail.Contains('A') | Should Be $false
+    }
+    It 'keeps a short stderr whole, line breaks included' {
+        Get-VideoScoutStandardErrorTail ("ERROR: short`r`n") | Should Be "ERROR: short`r`n"
+    }
+    It 'gives an empty string for no stderr' {
+        Get-VideoScoutStandardErrorTail $null | Should Be ''
+        Get-VideoScoutStandardErrorTail '' | Should Be ''
+    }
+}
+
+Describe 'Format-VideoScoutStandardErrorTail: what the pane is told about stderr' {
+    It 'says when the start of a long stderr was cut' {
+        $shown = Format-VideoScoutStandardErrorTail -Text (('A' * 1000) + ('B' * 5000) + 'END') -ReadFinished $true
+        $shown.StartsWith('(stderr cut to its last 4000 characters) ') | Should Be $true
+        $shown.EndsWith('BEND') | Should Be $true
+        $shown.Contains('A') | Should Be $false
+    }
+    It 'keeps a short stderr whole, with no note' {
+        Format-VideoScoutStandardErrorTail -Text "ERROR: short" -ReadFinished $true | Should Be 'ERROR: short'
+        Format-VideoScoutStandardErrorTail -Text '' -ReadFinished $true | Should Be ''
+    }
+    It 'gives a fixed note when the read did not finish, never an empty tail' {
+        Format-VideoScoutStandardErrorTail -Text '' -ReadFinished $false | Should Be '(its stderr could not be read within 2 seconds of exit)'
+    }
+}
+
 Describe 'Invoke-DurationProbe: the real probe job against a native yt-dlp stub' {
     It 'runs with the real job cmdlets (no shadow left by another suite)' {
         (Get-Command Start-Job).CommandType | Should Be 'Cmdlet'
@@ -51,6 +86,11 @@ $record = [PSCustomObject]@{ Cwd = (Get-Location).ProviderPath; Temp = $env:TEMP
 $record | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path (Get-Location).ProviderPath 'probe-launch.json')
 switch ($env:VS_PROBE_STUB) {
     'fail' { [Console]::Error.WriteLine('ERROR: fixture failure'); exit 1 }
+    # yt-dlp 2026.12.06's words for a sensitive X post (raise_login_required plus its --cookies hint).
+    'signin' {
+        [Console]::Error.WriteLine('ERROR: [twitter] 1234567890: NSFW tweet requires authentication. Use --cookies-from-browser or --cookies for the authentication.')
+        exit 1
+    }
     'hang' { Start-Sleep -Seconds 30; '100|NA'; exit 0 }
     # Like real yt-dlp.exe inside a background job: nothing is printed until stdin reaches its end.
     'stdin' {
@@ -108,6 +148,16 @@ switch ($env:VS_PROBE_STUB) {
         $r.Result.Duration | Should BeNullOrEmpty
         $r.Diagnostic | Should Match 'exited with code 1'
         $r.Result.TimedOut | Should Be $false
+        # Any other failure is not read as a sign-in.
+        $r.Result.SignInRequired | Should Be $false
+    }
+
+    It 'turns yt-dlp''s sign-in error into SignInRequired, without the "probe itself failed" line' {
+        $r = Invoke-StubProbe -Behavior 'signin' -TimeoutSec 120
+        $r.Result.SignInRequired | Should Be $true
+        $r.Result.Duration | Should BeNullOrEmpty
+        $r.Result.TimedOut | Should Be $false
+        $r.Diagnostic | Should BeNullOrEmpty
     }
 
     # Blue's PC, 2026-12-02 (BLUE-CHECKLIST.md step 100): inside the probe's background job the child

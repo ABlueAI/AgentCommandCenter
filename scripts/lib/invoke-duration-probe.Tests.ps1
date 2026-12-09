@@ -44,6 +44,24 @@ Describe 'Invoke-DurationProbe: output parsing (stubbed job IO -- no process, no
         $r.IsLive   | Should Be $false
         $r.TimedOut | Should Be $false
     }
+    It 'chooses the first delimited metadata line and trims the live flag' {
+        Reset-Stub
+        $global:StubReceive = @('fixture status', '31.1| True ', '99|False')
+        $r = Invoke-DurationProbe -YtDlp 'x' -Url $U -TimeoutSec 30
+        $r.Duration | Should Be 32
+        $r.IsLive | Should Be $true
+    }
+
+    It 'refuses an unrepresentable duration with the probe diagnostic' {
+        Reset-Stub
+        $global:StubReceive = '9999999999999999999|False'
+        Mock Write-Host {}
+        $r = Invoke-DurationProbe -YtDlp 'x' -Url $U -TimeoutSec 30
+        $r.Duration | Should Be $null
+        $r.TimedOut | Should Be $false
+        Assert-MockCalled Write-Host -Exactly 1 -Scope It -ParameterFilter { $Object -match 'duration probe itself failed' }
+    }
+
     It 'reports is_live=True' {
         Reset-Stub; $global:StubReceive = '3600|True'
         (Invoke-DurationProbe -YtDlp 'x' -Url $U -TimeoutSec 30).IsLive | Should Be $true
@@ -71,6 +89,41 @@ Describe 'Invoke-DurationProbe: output parsing (stubbed job IO -- no process, no
     It 'maps empty probe output to UNKNOWN ($null), fail-closed' {
         Reset-Stub; $global:StubReceive = $null
         (Invoke-DurationProbe -YtDlp 'x' -Url $U -TimeoutSec 30).Duration | Should Be $null
+    }
+}
+
+Describe 'Invoke-DurationProbe: a video that needs a sign-in (X, 2026-12-06)' {
+    It 'reports SignInRequired when the job prints the sign-in marker, with no duration' {
+        Reset-Stub; $global:StubReceive = (Get-VideoScoutSignInMarker)
+        $r = Invoke-DurationProbe -YtDlp 'x' -Url $U -TimeoutSec 30
+        $r.SignInRequired | Should Be $true
+        $r.Duration | Should Be $null
+        $r.TimedOut | Should Be $false
+    }
+    It 'reports SignInRequired=$false for an ordinary probe' {
+        Reset-Stub; $global:StubReceive = '212|False'
+        (Invoke-DurationProbe -YtDlp 'x' -Url $U -TimeoutSec 30).SignInRequired | Should Be $false
+    }
+}
+
+Describe 'Test-YtDlpSignInRequired: yt-dlp 2026.12.06 wording' {
+    $hint = 'Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies'
+    $cases = @(
+        @{ Name = 'a sensitive X post'; Text = "ERROR: [twitter] 1234567890: NSFW tweet requires authentication. $hint"; Expected = $true },
+        @{ Name = 'a protected X account'; Text = "ERROR: [twitter] 1234567890: You are not authorized to view this protected tweet. $hint"; Expected = $true },
+        @{ Name = 'any extractor''s login hint'; Text = "ERROR: [vimeo] 1: This video is only available for registered users. $hint"; Expected = $true },
+        @{ Name = 'YouTube''s bot check (update yt-dlp instead)'; Text = "ERROR: [youtube] x: Sign in to confirm you're not a bot. $hint"; Expected = $false },
+        @{ Name = 'a deleted post'; Text = 'ERROR: [twitter] 1234567890: Requested tweet is unavailable'; Expected = $false },
+        @{ Name = 'a post with no video'; Text = 'ERROR: [twitter] 1234567890: No video could be found in this tweet'; Expected = $false },
+        @{ Name = 'empty stderr'; Text = ''; Expected = $false }
+    )
+    foreach ($case in $cases) {
+        It "is $($case.Expected) for $($case.Name)" {
+            Test-YtDlpSignInRequired $case.Text | Should Be $case.Expected
+        }
+    }
+    It 'is $false for $null' {
+        Test-YtDlpSignInRequired $null | Should Be $false
     }
 }
 
@@ -171,6 +224,17 @@ Describe 'Assert-DurationGuard: explicit parameters, override logging, refuse-on
         $guard = Assert-DurationGuard -Url $U -GuardMode 'video' -ProbeTimeoutSec 60 -MaxDurationSeconds 0
         $guard.Allowed | Should Be $true
         $guard.OverrideUsed | Should Be $false
+    }
+    It 'refuses a video that needs a sign-in with its own message, as a refusal (Refusing:)' {
+        Mock Get-YtDlpPath { 'C:\stub\yt-dlp.exe' }
+        Mock Invoke-DurationProbe { [PSCustomObject]@{ TimedOut = $false; Duration = $null; IsLive = $false; SignInRequired = $true } }
+        Mock Write-Host {}
+        $failure = $null
+        try { [void](Assert-DurationGuard -Url $U -GuardMode 'audio' -ProbeTimeoutSec 60 -MaxDurationSeconds 0) }
+        catch { $failure = $_.Exception.Message }
+        $failure | Should Be (Get-SignInRefusalMessage)
+        $failure | Should Match '^Refusing: this video can only be watched when signed in'
+        $failure | Should Match 'never signs in or passes cookies'
     }
     It 'refuses a range outside video mode END TO END through Assert (decision-layer defense)' {
         Mock Get-YtDlpPath { 'C:\stub\yt-dlp.exe' }

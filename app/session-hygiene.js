@@ -10,7 +10,7 @@
 //
 // Pure: no Electron, filesystem, process or logging. Every dependency is passed in.
 
-const { isFinished, RESUMABLE_STOPS, DEFAULT_OWNER } = require('./session-memory');
+const { isFinished, RESUMABLE_STOPS, STOP_REASON, DEFAULT_OWNER } = require('./session-memory');
 
 const IDLE_DAYS = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -33,9 +33,10 @@ function stateOf(r) {
   return STATE.FINISHED;
 }
 
-// The last time anything happened to the session: its last input, its stop, or its start.
+// Count input, start, and observed stops. The startup recovery timestamp only closes the ledger record.
 function lastActivity(r) {
-  const ts = [time(r.lastActiveAt), time(r.stoppedAt), time(r.startedAt)].filter((t) => t !== null);
+  const stoppedAt = r.stopReason === STOP_REASON.UNKNOWN ? null : r.stoppedAt;
+  const ts = [time(r.lastActiveAt), time(stoppedAt), time(r.startedAt)].filter((t) => t !== null);
   return ts.length ? Math.max(...ts) : null;
 }
 

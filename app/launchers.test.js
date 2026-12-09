@@ -16,7 +16,10 @@ const os = require('os');
 const path = require('path');
 const {
   IS_WIN,
+  isNetworkOrDevicePath,
+  TERMINAL_FORBIDDEN_DIR_CHARS,
   normalizeLauncherDir,
+  checkTerminalDir,
   openVscodeSpec,
   openTerminalSpec,
 } = require('./launchers');
@@ -40,6 +43,35 @@ for (const ch of ['%', '&', '|', '^', '<', '>', '(', ')', '"', "'", '`']) {
   assert(r.ok === false && r.reason === 'forbidden-char', `refuses metacharacter ${JSON.stringify(ch)} (forbidden-char)`);
 }
 
+// --- Open Terminal's extra check (#281 L7) -------------------------------------------------------
+// Each shell-significant character is refused there, naming its code point, while
+// normalizeLauncherDir (pane cwd, new-agent, review diff, fenced sandbox) still accepts it. Windows
+// drive letters, separators, spaces and ordinary Unicode names stay usable in both.
+const launcherRoot = IS_WIN ? 'X:\\Projects\\' : '/projects/';
+const terminalChars = ['!', '$', ';', '#', '@', '{', '}', '[', ']', '*', '?', ',', '=',
+  '\u2018', '\u2019', '\u201a', '\u201b', '\u201c', '\u201d', '\u201e'];
+assert(JSON.stringify(TERMINAL_FORBIDDEN_DIR_CHARS) === JSON.stringify(terminalChars),
+  'the Open Terminal list is exactly the 20 #281 L7 characters');
+for (const ch of terminalChars) {
+  const dir = `${launcherRoot}a${ch}b`;
+  const cp = ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
+  const result = checkTerminalDir(dir);
+  assert(result.ok === false && result.reason === `terminal-forbidden-char U+${cp}`,
+    `Open Terminal refuses ${JSON.stringify(ch)} and names U+${cp}`);
+  const norm = normalizeLauncherDir(dir);
+  assert(norm.ok === true && norm.dir === dir,
+    `normalizeLauncherDir still accepts ${JSON.stringify(ch)} (pane cwd and repo checks unchanged)`);
+}
+const ordinaryDir = `${launcherRoot}Project caf\u00e9 2.0`;
+assert(normalizeLauncherDir(ordinaryDir).dir === ordinaryDir,
+  'preserves a folder with spaces, dots and ordinary Unicode letters');
+assert(checkTerminalDir(ordinaryDir).ok === true && checkTerminalDir(ordinaryDir).dir === ordinaryDir,
+  'Open Terminal accepts a folder with spaces, dots and ordinary Unicode letters');
+const makoNames = `${launcherRoot}my_repo-task-2024-01-01T00-00-00-AbC123~1+x`;
+assert(normalizeLauncherDir(makoNames).dir === makoNames && checkTerminalDir(makoNames).ok === true,
+  "Mako's own worktree and sandbox names (- _ ~ + digits) pass both checks");
+assert(checkTerminalDir(undefined).reason === 'not-a-string', 'the Open Terminal check refuses a non-string');
+
 // --- normalizeLauncherDir: control chars, quotes-only, whitespace, type, relative, traversal ----
 {
   assert(normalizeLauncherDir('C:\\repox').reason === 'control-char', 'refuses a control character');
@@ -51,6 +83,31 @@ for (const ch of ['%', '&', '|', '^', '<', '>', '(', ')', '"', "'", '`']) {
   assert(normalizeLauncherDir('relative\\path').reason === 'not-absolute', 'refuses a relative path');
   assert(normalizeLauncherDir(IS_WIN ? 'X:\\Repo\\..\\Other' : '/repo/../other').reason === 'traversal', 'refuses a `..` traversal segment');
   assert(normalizeLauncherDir('C:\\' + 'x'.repeat(5000)).reason === 'too-long', 'refuses an over-length path');
+}
+
+// --- normalizeLauncherDir: network and device paths are refused before any file system call (#394) --
+{
+  // Backslash forms are only absolute (and only network paths) on Windows.
+  const network = IS_WIN
+    ? ['\\\\host\\share\\repo', '//host/share/repo', '\\/host\\share', '/\\host/share', '\\\\?\\C:\\Workspace\\repo',
+      '\\\\?\\UNC\\host\\share\\repo', '\\\\.\\C:\\Workspace\\repo', '\\\\host\\share', '\\??\\UNC\\host\\share\\repo', '/??/UNC/host/share']
+    : ['//host/share/repo', '//host'];
+  for (const p of network) {
+    assert(normalizeLauncherDir(p).reason === 'network-path', `refuses ${JSON.stringify(p)} (network-path)`);
+    assert(isNetworkOrDevicePath(p) === true, `isNetworkOrDevicePath(${JSON.stringify(p)}) is true`);
+  }
+  assert(isNetworkOrDevicePath('\\??\\UNC\\host\\share', true) === true && isNetworkOrDevicePath('/??/x', false) === false,
+    'the NT-path prefix counts only on Windows');
+  assert(isNetworkOrDevicePath(undefined) === false && isNetworkOrDevicePath('C:\\repo', true) === false,
+    'a non-string or a drive-letter path is not a network path');
+  if (IS_WIN) {
+    assert(normalizeLauncherDir('\\Workspace\\repo').reason === 'not-absolute', 'a root-relative "\\foo" (current drive) is refused (not-absolute)');
+    assert(normalizeLauncherDir('/Workspace/repo').reason === 'not-absolute', 'a root-relative "/foo" is refused on Windows (not-absolute)');
+  }
+  const local = normalizeLauncherDir(IS_WIN ? 'D:\\Workspace\\repo' : '/home/blue/repo');
+  assert(local.ok === true, 'a local absolute path still passes');
+  if (!IS_WIN) assert(normalizeLauncherDir('/srv//repo').ok === true, 'a doubled separator after the root is not a network path');
+  else assert(normalizeLauncherDir('D:\\\\Workspace\\repo').ok === true, 'a doubled separator after the drive is not a network path');
 }
 
 // --- Windows launcher installs are resolved in order and fail visibly ----------------------

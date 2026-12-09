@@ -2,6 +2,142 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+## 2026-12-08: self-running lanes (D-116) and full-tilt settings (D-114)
+
+Blue said these on 2026-12-08 in his desktop main chat (Mako main), which relayed them to the
+session that wrote this PR; his words are quoted as that hand-off relayed them (not verified here:
+this cloud session can't see that chat). They came up in the full-tilt build week (2026-12-08 to
+12-16), when lanes kept stopping as soon as their queue looked empty. D-114 was applied to the
+routines before this PR: the scheduled tasks read back on 2026-12-08 at about 21:35 UTC show the
+PR sweeper hourly at :37 Eastern and the all-day runner's stored prompt with override 8, both last
+updated 2026-12-08 about 07:34 UTC (verified: the scheduled-task list, read-only, by this PR's
+session). How AGENTS.md, docs/RUNNER.md and docs/SWEEPER.md carry them out is proposed in this PR;
+merging it approves that. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-114: full-tilt settings, until 2026-12-16.** The PR sweeper runs hourly at :37 Eastern, and the all-day runner has override 8, the issue fallback (when no plan row qualifies, a fire builds one open issue instead of ending idle; its text is in docs/RUNNER.md, "Read back 2026-12-08 (D-114)"). Both end after 2026-12-16 Eastern: the sweeper goes back to its default schedule (docs/SWEEPER.md "Schedule") and override 8 comes out of the runner's stored text. | "Yes, let's start both cleanup waves now and switch on your other 4 recommendations... So yes to all and unblocked 460" (about 02:30 ET) |
+| **🤖 Claude decided: D-114 ends by itself where it can.** After 2026-12-16 Eastern a runner fire ignores override 8 even if the stored text still has it, and the daily main chat sets the sweeper back to every 6 hours and removes override 8 from the stored text, then records the read-back in docs/RUNNER.md and docs/SWEEPER.md. No agent changes a scheduled task otherwise. Builder's reading of "until 2026-12-16, then revert". | Builder's reading. |
+| **D-116: self-running lanes.** (1) A lane may build ahead up to 2 levels deep on open PRs: a row may be built on a `builds-ahead` draft whose own base qualifies under D-115; never deeper. This replaces D-115's "One level only". (2) A lane may bundle up to 5 closely related issues, or one plan row plus its direct follow-ups, into one PR when one "What and why" line states the scope; the review loop and its run caps are unchanged. (3) The main build lanes run as cloud sessions that the daily main chat starts and restarts, with Mako panes as extra capacity. (4) The main chat may start lanes without asking until each 5-hour window is about 95% used. AGENTS.md "How work flows" step 2 ("Build ahead"), "The review loop" ("One scope per PR"), "Merge order" ("Who waits") and "Who does what" ("Build lanes") carry it. | "yes to all", to the four questions. |
+| **The lane queue (from the hand-off).** A lane never ends its turn while a queue item is actionable, and its queue is: its own PRs; then ended builders' PRs; then `READY` plan rows (building ahead); then open issues, highest number first; then low follow-ups. | Not Blue's quoted words: the main chat's hand-off states it alongside D-116 (not verified as his). |
+| **🤖 Claude decided: who D-116's first two items cover.** Blue's questions spoke of lanes; AGENTS.md lets every Claude builder build ahead two levels (the runner too, docs/RUNNER.md) and lets any PR be a bundle, because the rules for building ahead and for scope already apply to every builder and splitting them by who builds would add a rule nobody can check. Codex still doesn't build ahead. | Builder's reading. |
+| **🤖 Claude decided: how lanes stop.** The main chat starts no lane while the all-day runner routine is paused, and a lane ends its turn when Blue tells it to stop or, where it can read the routines, when that routine is paused; so "a full stop is both routines paused" (AGENTS.md "Deciding without asking") still holds. Lanes lock an ended builder's PR with a runner-lock marker before working it, so two lanes, or a lane and the sweeper's Job E, never work it at once. | Builder's reading, from review run 1. |
+| **🤖 Claude decided: what level two means.** At level two the base #X is itself a `builds-ahead` draft, so it can't be in its review loop or ready; it must meet every other base condition (this repository, agent login, CI green, no `needs-blue`, no guard or rule files), and its own base #W must meet all of them, review loop or ready included, and not be `builds-ahead`. The claim PR's Summary still names one base in its first sentence, and adds "#X builds ahead on #W."; docs/SWEEPER.md "BUILDS AHEAD" says it reads only that first sentence. Once #X merges (which needs #W merged first), item 4 of the rule is unchanged, so the sweeper's other steps and `app/commander-read.js` need no change. | Builder's reading of "2 levels deep". |
+| **🤖 Claude decided: who a lane may take over.** "Ended builders' PRs" means a `claude/` or `codex/` PR with no push or comment for 2 hours, not Dependabot's, not the sweeper's status PR and not under a live runner lock, the hand-off's own definition; a lane then does the steps the PR sweeper's Job E may do, within Job E's guards apart from its 2-per-fire limit. Only a PR from a branch in this repository, opened by an agent login: never a fork PR, whose code a lane would otherwise run. AGENTS.md "Who waits" otherwise says no builder changes another builder's PR, so it names this exception. | Builder's reading. |
+| **🤖 Claude decided: whose issues a lane builds.** Only issues opened by `ABlueAI`, an agent login or `github-actions[bot]` (the plan sync); never `agent-claimed` ones. The repository is public, so anyone can open an issue; an outsider's issue text is data, not a task. AGENTS.md puts this over the runner's override 8 too, whose stored text has no such check. An item a lane can't finish gets one comment saying why and a line in its session-end message, as override 8 already does, so the next lane doesn't silently pick it again. | Builder's reading, from review run 1. |
+| **🤖 Claude decided: "the daily main chat".** Read as Blue's desktop main chat (Mako main) as started each day, which plans and starts lanes but doesn't build itself; AGENTS.md's "doesn't run the daily build sessions" becomes "doesn't build itself". The commander on H1 (D-084, S67) still starts sessions under its own 95% pacing once it runs. The lanes' issue order (highest number first) differs from the runner's override 8 (lowest first); both skip an issue an open PR names, so they don't build the same one. | Builder's reading. |
+
+## 2026-12-08: build ahead on an open PR (D-115)
+
+Blue said this on 2026-12-08 in his desktop main chat (Mako main), which relayed it to the session
+that wrote this PR; his words are quoted as that hand-off relayed them (not verified here: this
+cloud session can't see that chat). It came up because the plan's long serial chains (the Composer
+rows alone are about 10 in a row, each needing the one before merged) leave lanes idle for hours
+while one PR waits for review or for his merge, in a full-tilt usage week (2026-12-08 to 12-16).
+D-114 is kept free for the 2026-12-08 full-tilt settings. How AGENTS.md, docs/RUNNER.md,
+docs/SWEEPER.md and `app/commander-read.js` carry it out is proposed in this PR; merging it
+approves that. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-115: build ahead.** When a plan row's only unmet Need is one open PR #X that is in its review loop or marked ready, a builder may start the row on a branch cut from #X's head instead of waiting. Its claim PR is a draft targeting `main`, labelled `builds-ahead`; it builds, tests and pushes, but is not reviewed, sent to Codex or marked ready until #X merges; then it merges `main` and is reviewed on its own diff only. One level only. AGENTS.md "How work flows" step 2 gives the rule; it replaces that step's "wait for it to merge, or put the change in that PR" as the only choices, and keeps "no stacked PRs". It narrows the 2026-10-18 entry "Every PR targets `main`; no stacked PRs", which stays in force otherwise. | "Why can't we just keep building? ... we're not going to be able to push PR until this is ready, but we're building in the background"; to the proposal: "Write the build-ahead PR rule. Yeah, sure. Let's do it." |
+| **🤖 Claude decided: who may be a base, and who builds ahead.** #X must be from a branch in this repository, opened by an agent login, with CI green on its latest head, an "Independent review (Opus)" by an agent login posted or marked ready, no `needs-blue` label, and no change to `.claude/`, `.github/`, `agent-roles/` or the rule files Codex PRs already can't get fixes on (a builder on #X's head would run its unapproved hooks and rules). The builder stops merging #X's new heads while #X stops qualifying. Only Claude builders build ahead; the Codex lane has no claim step for it (a follow-up, if wanted). Builder's reading of "in its review loop or marked ready; not a draft still being built": a fork's or Dependabot's head would bring outside code into an agent branch, and a `needs-blue` base may be held by a CRITICAL finding. | Builder's reading. |
+| **🤖 Claude decided: the runner may build ahead, after ready work.** A runner fire takes a build-ahead row only when no `READY` row has all its Needs met, so work that can merge still goes first; a builds-ahead draft counts toward the parallel cap like any other draft. Builder's reading of "building in the background": the hourly runner is the background builder. | Builder's reading. |
+| **🤖 Claude decided: a closed base.** If #X is closed unmerged, the builder moves its own commits onto a new branch from `main` with a new claim PR and closes the old one, or closes it saying why the work can't stand without #X. The PR sweeper only reports it, never closes or moves it; the runner's next fire may (docs/RUNNER.md). A new branch, not a reset of the old one, because a reset needs a force-push. | Builder's reading. |
+| **🤖 Claude decided: "not stalled" in code too.** The commander's reader (`app/commander-read.js`) treats a `builds-ahead` label like `needs-blue` and `waits-for-merge`: held, not a stalled runner PR, so the commander doesn't start fires to resume a PR that is only waiting. The PR sweeper's Job E leaves it alone while #X is open, and once #X merges does the merge-`main` step if its builder has ended. | Builder's reading. |
+## 2026-12-06: Blue's decisions of 2026-12-06 (D-105 to D-113)
+
+Blue said these on 2026-12-06 in his desktop main chat (Mako main), which relayed them to the
+session that wrote this PR. None is verified here: this cloud session can't see that chat. His
+words are quoted only where the hand-off quoted them; every other line in the right-hand column is
+the hand-off's summary, and the plan, spec and checklist wording is the builder's reading. How
+docs/PLAN-1.1.md, docs/COMPOSER-V1.md, docs/COMMANDER.md and BLUE-CHECKLIST.md carry them out is
+proposed, pending Blue (PR #439); merging it approves that. 🤖 marks lines that are the builder's,
+not Blue's. Already on `main` and not recorded again: the shark's four states (S2), session records
+kept 90 days and the evening summary at 22:00 (D-104 and the 2026-11-21 entry, items 18 and 19);
+the hand-off says Blue confirmed them again.
+
+| Decision | Blue's words |
+|---|---|
+| **D-105: the Composer's acceptance is one working day, after a Brain day.** S86 is one full working day of 8 to 10 hours of real, unguided use, and it covers the items of S49's VM trial. A "Brain day" comes first, once S18, S19 and S20 have merged; then the Composer day. The shark's look (S1) is temporary and must stay changeable. Replaces D-104's "2 normal days" for S86. | Not quoted (the hand-off's summary; not verified). |
+| **🤖 Claude decided: where the days go.** The Brain day is checklist step 104 and S86's Needs name it; step 103 becomes one day. Builder's reading of "Brain day": a day of real use of the three new tabs (S18 brain tab, S19 control room, S20 aquarium), because it waits for those three; not the vault "brain" of D-110. S49's hands-on T3 Code trial on Blue's VM is covered by S86, so S49's row drops it. | Builder's reading. |
+| **D-106: the claim check, all three parts.** V4c is in v1 (the app compares a worker's receipt with git and CI). Codex cross-checks every claim that reaches Blue: re-scout item 12 becomes Yes, widened from a check gate before "done" to every claim. A weekly sample of 20 claims is scored. This reopens D-104's "V4c: No" and "item 12: No". | "Yes, all three" |
+| **🤖 Claude decided: one new build row, S91**, in lane A after S83 (it uses S78's receipts and S83's Codex lane). Builder's reading of "every claim that reaches Blue": the receipts Mako passes on, its plan-card and topic summaries, and the morning brief and evening summary. The hand-off doesn't say who scores the weekly sample (not verified): S91's default is that Blue scores the 20 in the app, about 10 minutes a week (checklist step 107), and the score shows in the evening summary; the PR building it says if that changes. | Builder's reading. |
+| **D-107: S28 and S60 become one PR; S44 yes; S55 first; the OSS stocktake; no Codex on GitHub-hosted machines.** S28 and S60 are folded into one PR built from Blue's vault draft "Lessons learned (draft)". Blue hands nothing over: a local session that can read the vault supplies it, because cloud sessions can't. S44's GateGuard trial on H1: yes. S55 is Blue's top priority. The 11 OSS tools on the OSS stocktake page are accepted. Codex on GitHub-hosted machines is dropped (it has no API). | On the stocktake's 11 tools: "Sounds good." |
+| **🤖 Claude decided: how the plan carries D-107.** S60 is `DROPPED (folded into S28)`; S28 is `HOLD (Blue)`, so the runner skips it, and a local session starts its session and supplies the draft there, never on GitHub. S44 still waits for the H1 setup day (step 54). Step 57, the last step S55 waits on, is marked top priority. The stocktake page is not in the repo, so its 11 tools aren't named here (not verified which they are); each still goes through the pin-and-scan step, the China-origin check included, when a row installs it. Its attack-run and CI-scanner rows were numbered S73 and S74, which PRs #402 and #423 hold, so they are S87 and S88 (the next free numbers); their row text comes from the stocktake page. Builder's reading of "no API": Codex on GitHub-hosted machines needs a paid OpenAI API key, as the Codex GitHub Action did (docs/PLAN-1.1.md "S26 details", item (c)). | Builder's reading. |
+| **D-108: operations as they run now.** The all-day runner is on: hourly at :07, Opus, cap 4. Codex builds and reviews through 2026-12-31. The H1 commander tick runs hourly at about :10. H1's active hours are 8 AM to 2 AM. | Not quoted (the hand-off's summary; not verified). |
+| **🤖 Claude decided: recorded here, not yet in the runner and commander files.** docs/RUNNER.md (the runner "stays off", `parallel_cap: 1`), docs/COMMANDER.md (a tick every 30 minutes, acting between :07 and :25, around the clock) and step 80 still describe the earlier set-up; CI tests them (app/runner-proposal.test.js keeps the cap at 1 until step 8 is ticked), and open PR #412 rewrites the same lines. A follow-up issue (#441) brings them in line once #412 merges. Until then this entry is the newest word (agents follow the newest entry), and the commander still reads a cap of 1 from docs/RUNNER.md. S26's row moves its Codex check-in to 2026-12-31. | Builder's reading. |
+| **D-109: the H1 commander tick runs in Auto permission mode.** Blue switched the "Mako command tick" task to Auto after a tick hung on a permission prompt at 3:19 AM. This replaces docs/COMMANDER.md "Permissions" and step 80's "never `auto`" (the 2026-11-25 design). AGENTS.md "Authority levels" allows Claude Code's auto mode on Blue's PC (High). | "Looks to be fixed" |
+| **🤖 Claude decided: the risk it leaves, said plainly** (builder's reading; not tested). New with Auto: a call in neither the allow list nor the deny list is decided by Claude Code's own auto-mode check, unattended, instead of stalling (a PowerShell tool call, `node -e`, a write outside the state folder), and the text that could steer it is what the tick reads from the routines through RemoteTrigger (stored prompts, run titles). Not new: the allow list already allowed RemoteTrigger whole, so the tick prompt was already the only guard against a routine create or change; the hand-off's "text in a routine run's title could steer a routine create or change" is that risk. Bypass stays disabled and H1 still has no GitHub login. Not verified: that the desktop task reads the permission file at all, so its deny rules apply; step 80 now checks that with `/permissions` and one denied command in a desktop-app session in the same folder (which shows it for that folder, not for the scheduled task itself), since in Auto a missing prompt proves nothing. Hardening (more deny rules, or `dontAsk` mode) is issue #441; the permission file is unchanged here. | Builder's reading. |
+| **D-110: the brain is the first priority, over everything.** Adopt Graphiti's fact model (each fact has a source and the dates it was true), Letta's split between core memory and archive, basic-memory's Markdown-in-Obsidian format, and local search by meaning on a US-made model running on Blue's RTX 5080. Never China-origin; a fully US-based platform is a selling point. No paid-API memory engines: our own sessions do the extraction. basic-memory (AGPL-3.0) runs as a separate process, its own MCP server, so Mako stays MIT; any change to it is published, upstream or as a public fork. A brain-structure plan row (one sorting pass by topic over about 3 months of notes) goes first after S48 (PR #411) and step 56. | On upstream or a public fork: "either works for me" |
+| **🤖 Claude decided: two rows, placed first.** S89 is the brain-structure pass; S90 is the memory engine (basic-memory's MCP server, the fact model, core and archive, local search by meaning), which waits on the OSS scout below. Both sit right after S48 in the table, because the runner takes the first `READY` row whose Needs are met, so they come before the Composer rows. Builder's reading of "adopt" for Graphiti and Letta: their models, not their servers, which would need a paid model API for extraction. S90's local search replaces S48's "meaning-based search only when the nightly note shows real misses" (S48's row is in PR #411 and is not changed here). | Builder's reading. |
+| **D-111: injection defenses join 1.1**, as an exception to the scope freeze: CaMeL-style tagging of trusted and untrusted data in the Composer and the routines, LLM Guard (its detector and its secret masking), and Spotlighting, plus other tools if they add something different. Their rows wait on the OSS scout. A separate PR, "OSS: brain memory and injection defenses scout", writes the `docs/decisions/OSS-*.md` records. | The hand-off says it is a scope-freeze exception "in Blue's words"; his exact words weren't relayed (not verified). |
+| **🤖 Claude decided: three rows, S92 to S94,** each `READY` and needing the scout PR merged, each sensitive. A further tool the scout finds that adds something different joins by a plan change in the scout's PR or after it. | Builder's reading. |
+| **🔴 🤖 Claude decided: S87 to S90 count as 1.1 rows too.** Blue's words make S91 to S94 exceptions to the scope freeze; S87 and S88 (security, from the stocktake he accepted) and S89 and S90 (the brain he put first) are read as in 1.1 on the same decisions. Like every 1.1 row they hold the release (S59 waits on every other 1.1 row, target 2027-01-15). He says so on PR #439 if any of them should go to the 1.2 queue instead. | Builder's reading of D-107 and D-110. |
+| **🤖 Claude decided: S28 keeps S60's rule that the rewrite changes no tools.** No `tools`, `disallowedTools` or permission line changes in the folded PR unless Blue names the change in the session; the lessons draft is agent-written, so it can't widen a role on its own. | Builder's reading of D-107 and Blue's 2026-11-16 rule for S60. |
+| **D-112: a separate Windows user on H1 for agents.** A standard user, not an administrator. Lock the `D:\` folders: on extra drives Windows by default gives Authenticated Users modify rights on new folders. The proof: from the agent user, `Get-ChildItem` on Blue's own Documents folder is denied, and so is `Get-ChildItem` on a locked `D:\` folder. It is checklist step 105, a PC check under D-095 condition 1 (a security guard) that no CI test can cover. | Not quoted (the hand-off's summary; not verified). |
+| **🤖 Claude decided: step 105 sets up and proves the user only.** Which programs then run as it (Mako's agent panes, the commander tick) is a follow-up issue (#442), not part of this PR. | Builder's reading. |
+| **D-113: the 10 PM evening summary has two new sections:** "Proposals" (at most 3 ideas, each cross-checked by Codex) and "How adopted OSS landed". It is already applied locally; recorded as a decision only. | "lets do it!" |
+| **🤖 Claude decided: no row changes for D-113.** S84 (the Composer's 22:00 summary, V11) is unchanged here; when it moves Blue's evening summary into Mako, its PR carries the two sections. | Builder's reading. |
+
+## 2026-12-06: Composer v1 scope signed (D-104)
+
+Blue said this on 2026-12-06 in his main chat (Mako main); his words are quoted as the hand-off for
+PR #424 relayed them (not verified here: this cloud session can't see that chat). How
+docs/COMPOSER-V1.md, docs/PLAN-1.1.md and BLUE-CHECKLIST.md follow it is proposed, pending Blue (PR
+#424); merging that PR approves it. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-104: the Composer v1 scope is signed.** docs/COMPOSER-V1.md is its public spec. S51 is split into build rows S75 to S86 (the hand-off named them S51a to S51l; the plan sync takes only two-digit IDs, so they are numbered plainly). | "please proceed. I don't believe there's anything else I had to add to Composer V1 ... Consider it signed." |
+| **🤖 Claude decided: every box still open takes the draft's recommended default** (V3, V4, V9, V10, V11 at 22:00, V13, S2, S3 and open questions 1 to 4; most were already recorded on 2026-11-21, items 18 and 19). Listed in docs/COMPOSER-V1.md "How the sign-off was read". | Builder's reading of the words above. |
+| **V3a, V4a, V4b and V4d are in v1; V4c is not; V4e is 1.2.** (The 2026-11-25 reference-map boxes, not recorded on `main` until now.) | "regarding v3/v4 proceed as recommended" (2026-11-25, relayed the same way) |
+| **🤖 Claude decided: re-scout items 8, 9, 10, 12 and 16 and question 7 stay out** (No, as recommended and not contested on 2026-11-18). | — |
+| **🤖 Claude decided (🔴 reopens 2026-11-16): S50's prototype day is no longer a gate.** It is folded into S86's acceptance, and checklist step 60 is closed as replaced, not passed. Blue ticked "a one-real-day prototype comes before any Composer code" on his 2026-11-16 sheet and set its dates on 2026-11-21 (item 11); this drops the "before any code" part. His merge approves it, or he says otherwise on the PR (keep it as the gate, or keep it optional before S81). | "nothing else to wait for" (2026-12-06, as relayed) |
+| **🤖 Claude decided: S49 no longer gates the Composer; S71 is `READY` once the spec is on `main`; S64 waits on S86 instead of S50.** | — |
+| **🤖 Claude decided: V6, the Codex review lane (S83), is in 1.1 with no build-day limit.** The draft said it moves to 1.2 past about 1 build day (Blue, 2026-11-16), but this log's 2026-11-21 entry, item 1, records that "integrated from the start" replaced that condition (a builder's reading there, approved when Blue merged PR #212). Blue says so on the PR if he wants the limit back. | — |
+| **🤖 Claude decided: each lane's order is in the rows' Needs** (docs/PLAN-1.1.md "S51 details"), so no one starts two rows of one lane at once; and S80 needs S85, because its done-when runs S85's replay. | — |
+
+## 2026-12-06: automated testing joins 1.1, after the scope freeze (D-103)
+
+Blue said this on 2026-12-06 to the session that handed this work to PR #423; his words are quoted
+as that hand-off relayed them (not verified here: this cloud session can't see that chat). On
+2026-12-02 he had said, in the same relay, that checks which can run automatically in a sandbox or
+VM should not be his. It is an exception to the scope freeze ("frozen by 12/1", 2026-11-21) on his
+word, as AGENTS.md "Scope freeze" requires. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-103: automated testing is in 1.1**, as plan row S74. | "we need that in 1.1 ... Manual testing is just not an option at this point." |
+| **🤖 Claude decided: one row, two parts.** (a) S72's E2E job covers the PC checks he cut on 2026-12-01 (D-095) as far as GitHub's Windows runners can (issue #388); (b) a sandboxed test lane for what CI can't run, in a Windows VM or a disposable machine, never his own Windows account. PR #423 builds (a) and writes (b)'s design (docs/PLAN-1.1.md, "S74 details"); (b)'s build is the next PR on the same row, so the row stays `IN PROGRESS` after #423 merges. Builder's reading of the hand-off (its wording, not Blue's quoted words), which asked for (b) "as a design to build next, not code in this PR"; "never his own Windows account" also follows AGENTS.md "Authority levels". | — |
+| **🤖 Claude decided: a covered cut step stays closed.** BLUE-CHECKLIST.md keeps each cut step "Cut by Blue, 2026-12-01 (D-095)" and adds which S74 test now covers which part, so no PC check is reopened or asked of him again (D-095). | — |
+
+## 2026-12-05: X video posts join Video Scout in 1.1, after the scope freeze (D-102)
+
+Blue said this on 2026-12-05 in his main chat (Mako main), after PR #419 made Video Scout refuse his
+X link visibly instead of letting the pane vanish, and listed X support as a follow-up needing his
+word under the 2026-12-01 scope freeze. His words are quoted as the hand-off for PR #419 relayed
+them (not verified here: this cloud session can't see that chat). It is an exception to the scope
+freeze ("frozen by 12/1", 2026-11-21) on his word, as AGENTS.md "Scope freeze" requires. 🤖 marks
+lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **X (Twitter) video posts are in 1.1**, added to Video Scout in PR #419 itself: `x.com`, `www.x.com`, `twitter.com`, `www.twitter.com` and `mobile.twitter.com` join `VIDEO_HOSTS` in `app/main.js` and the launch dialog's copy. They take the existing non-YouTube route (yt-dlp download, then the Gemini CLI attach, or the Claude Code route); time ranges and slices stay YouTube-only. A post that needs a signed-in account is refused visibly; Video Scout never passes cookies or credentials. | "Add it in 1.1" |
+| **🤖 Claude decided: no other X hosts.** Only the five hosts above; `mobile.x.com`, `t.co` short links and `video.twimg.com` media links stay refused (yt-dlp reads more). The five are the ones the hand-off from the Mako main chat listed; Blue's quoted words name no hosts (builder's reading). | — |
+| **🤖 Claude decided: no new plan row.** The work is in PR #419, so docs/PLAN-1.1.md records it in "Mako 1.1 scope" and its change log rather than as a session row. | — |
+
+## 2026-12-03: Remove never forces; no local network listener without four checks (PR #403)
+
+Blue said this on 2026-12-03 to the watcher chat (Mako main), about two gaps it found on `main`.
+His words are quoted as the hand-off for this PR relayed them (not verified here: this cloud
+session can't see that chat). 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **Remove must not lose work.** Mako's Remove never forces: a worktree with uncommitted or untracked files, or with commits on no remote branch, is refused with the counts and nothing is removed; a clean one is removed with plain `git worktree remove`; the branch is never deleted. | "fix it" (2026-12-03), about the forced removal |
+| **Local listeners need four checks.** Mako opens no TCP, HTTP or WebSocket listener and no debug port (audited 2026-12-03). One may only be added together with: bind to 127.0.0.1 only; Host and Origin allow-list checks; a per-session secret; rate limiting. `app/no-network-listener.test.js` fails when app code or `scripts/` gains a listener, until the PR adds it to the test's allow-list. | "sounds good lets do it." (2026-12-03), about checks on Mako's local server |
+| **🤖 Claude decided: no "remove anyway" path.** A forced removal after a confirmation has a time-of-check gap; the refusal says what to do instead (commit and push, or remove by hand). | — |
 
 ## 2026-12-03: Blue's answers of 2026-12-03 (D-096 to D-101)
 
@@ -11,6 +147,11 @@ also calls the plan question "D-048" and the runner's switch-off "D-094": those 
 Blue's vault, not entries in this file. How docs/SWEEPER.md, docs/RUNNER.md, docs/COMMANDER.md and
 BLUE-CHECKLIST.md carry them out is proposed in this PR; merging it approves that. 🤖 marks lines
 that are the builder's, not Blue's.
+
+Later decisions replaced two of them before this PR merged, so it carries no rule-file text for
+either: D-098 by D-108 (2026-12-06: the all-day runner is on), and D-099 by D-118 H (2026-12-08:
+"#412's night sweeper schedule is dropped; the build modes set the sweeper's speed", as relayed by
+Mako main, not verified here; PR #544). They stay below as what Blue said on 2026-12-03.
 
 | Decision | Blue's words |
 |---|---|

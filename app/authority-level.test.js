@@ -103,8 +103,8 @@ assert(permissionModeArg(null) === '' && permissionModeArg(undefined) === '', 'n
 
 process.stdout.write('\nS31: EXPLICIT TOOL SETS\n');
 {
-  const readTools = 'Read,Glob,Grep,TodoWrite';
-  const editingTools = readTools + ',Edit,Write,NotebookEdit';
+  const readTools = 'Read(/**),TodoWrite';
+  const editingTools = readTools + ',Edit(/**)';
   const expectedAllows = { minimum: readTools, medium: editingTools, high: editingTools };
   assert(!(LEVEL.MAXIMUM in ALLOWED_TOOLS), 'Maximum has none (it never runs locally)');
   assert(DISALLOWED_TOOLS.minimum.join(',') === 'Edit,Write,NotebookEdit', 'Minimum denies the edit tools');
@@ -115,7 +115,8 @@ process.stdout.write('\nS31: EXPLICIT TOOL SETS\n');
   const all = [].concat(...Object.values(ALLOWED_TOOLS));
   assert(!all.some((t) => /push|^Bash$|^Bash\(\*|node:|npm install|rm |curl|powershell/i.test(t)),
     'no level allows git push, all of Bash, a general interpreter, installs, deletes or downloads');
-  assert(all.every((t) => /^[A-Za-z]+(\([a-z ]+:\*\))?$/.test(t)), 'every rule is a plain constant (no quotes or shell characters)');
+  assert(all.every((t) => /^(TodoWrite|(?:Read|Edit)\(\/\*\*\))$/.test(t)),
+    'every file allow is anchored to the primary working directory and no bare file tools are granted');
   assert(Object.isFrozen(ALLOWED_TOOLS) && Object.values(ALLOWED_TOOLS).every(Object.isFrozen), 'the sets are frozen');
   for (const [level, allowed] of Object.entries(expectedAllows)) {
     const r = applyAuthority(roleBuilder, level);
@@ -145,10 +146,41 @@ process.stdout.write('\nS31: EXPLICIT TOOL SETS\n');
 process.stdout.write('\nDOCUMENTED PERMISSION BEHAVIOR\n');
 {
   const docs = fs.readFileSync(path.join(__dirname, '..', 'docs', 'AUTHORITY-LEVELS.md'), 'utf8');
-  assert(docs.includes('| High | Same as Medium | None |'), 'the docs match High\'s explicit tool sets');
+  const lines = docs.split(/\r?\n/);
+  function tableRows(heading) {
+    const start = lines.indexOf(heading);
+    const rows = [];
+    for (let i = start + 2; start >= 0 && lines[i]?.startsWith('|'); i++) rows.push(lines[i]);
+    return rows;
+  }
+  const mode = (level) => '`' + PERMISSION_MODE[level] + '`';
+  const cloud = new URL(CLOUD_SESSION_URL);
+  const modeRows = [
+    `| Minimum | ${mode(LEVEL.MINIMUM)} | Read, research and plan. No edits. |`,
+    `| Medium (default) | ${mode(LEVEL.MEDIUM)} | Edits are accepted; commands with side effects still ask. |`,
+    `| High | ${mode(LEVEL.HIGH)} | Multi-step work with few interruptions. |`,
+    `| Maximum | none on this PC | The task goes to a cloud session: Mako opens ${cloud.host}${cloud.pathname} instead of a pane. |`,
+  ];
+  assert(JSON.stringify(tableRows('| Level | Claude Code mode | What it means |')) === JSON.stringify(modeRows),
+    'the docs match all four modes and the Maximum cloud destination');
+
+  const codeList = (tools) => tools.map((tool) => '`' + tool + '`').join(', ');
+  const extraMedium = ALLOWED_TOOLS.medium.filter((tool) => !ALLOWED_TOOLS.minimum.includes(tool));
+  const toolRows = [
+    `| Minimum | ${codeList(ALLOWED_TOOLS.minimum)} | ${codeList(DISALLOWED_TOOLS.minimum)} |`,
+    `| Medium | Minimum's, plus ${codeList(extraMedium)} | None |`,
+    '| High | Same as Medium | None |',
+  ];
+  assert(JSON.stringify(tableRows('| Level | Explicit allows | Explicit denies |')) === JSON.stringify(toolRows)
+    && ALLOWED_TOOLS.minimum.every((tool) => ALLOWED_TOOLS.medium.includes(tool))
+    && ALLOWED_TOOLS.high.join(',') === ALLOWED_TOOLS.medium.join(',')
+    && !DISALLOWED_TOOLS.medium && !DISALLOWED_TOOLS.high,
+    'the docs match all three local allow and deny sets');
   assert(/tracked hooks or `core\.hooksPath`/.test(docs), 'the docs cover repositories with configured hooks');
-  assert(/Whether Claude Code applies `--allowedTools` under the scrub is\s+\*\*unverified\*\*/.test(docs),
-    'the docs mark allow-rule behavior under the scrub as unverified');
+  // #503 checked it: the docs now record both lists as verified under the scrub, with the date, the
+  // Claude Code version and what was seen for Minimum and High.
+  assert(/Claude Code applies both lists under the scrub\s+\(\*\*verified\*\* 2026-12-08, Claude Code 2\.1\.339,[\s\S]*?Minimum's lists the Write tool wasn't there[\s\S]*?High's lists the file was written/.test(docs),
+    'the docs record allow- and deny-rule behavior under the scrub as verified, with how it was checked');
 }
 
 process.stdout.write(`\nauthority-level: ${passed} passed, ${failed} failed\n`);

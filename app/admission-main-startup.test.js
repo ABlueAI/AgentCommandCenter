@@ -501,30 +501,22 @@ const LEDGER = 'admission-ledger.json';
   // ---- (7) controlled WebFetch grant: only the admission-controlled fenced web-scout pane ----------
   section('(7) the WebFetch grant reaches only the admission-controlled fenced web-scout pane');
   {
-    // A disposable fixture home: the tracked roles deployed as sync-roles.ps1 does, the tracked hook at
-    // the canonical path main checks byte-for-byte, and a sandbox under the configured outputs root.
-    // Nothing here touches the real ~/.claude, launches Claude, or runs the hook. The fixture sits at
-    // the drive root (as in pty-start-authority-main.test.js): role resolution walks the sandbox's
-    // ancestors, and a fixture under the user profile would find the REAL ~/.claude/agents there.
-    const FIX = (() => {
-      for (const base of [path.parse(__dirname).root, os.tmpdir()]) {
-        try { return fs.mkdtempSync(path.join(base, 'bh-webfetch-grant-')); } catch (e) { /* try next */ }
-      }
-      throw new Error('no writable fixture root');
-    })();
+    // Deploy the roles and fence into a disposable profile. All launches use
+    // either a registered repository or a sandbox allocated by main.
+    const FIX = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-webfetch-grant-'));
     const HOME = path.join(FIX, 'home');
     const PROJECTS = path.join(FIX, 'projects');
     const AGENTS = path.join(HOME, '.claude', 'agents');
     const HOOKS = path.join(HOME, '.claude', 'hooks');
-    const OUTPUTS = path.join(PROJECTS, '.command-center', 'outputs');
-    for (const d of [AGENTS, HOOKS, OUTPUTS]) fs.mkdirSync(d, { recursive: true });
+    const repo = path.join(PROJECTS, 'checkout');
+    for (const d of [AGENTS, HOOKS, repo]) fs.mkdirSync(d, { recursive: true });
+    require('child_process').execFileSync('git', ['init', '-q'], { cwd: repo });
     const deployedHook = path.join(HOOKS, 'fence-write.js');
     fs.copyFileSync(path.join(__dirname, '..', 'scripts', 'hooks', 'fence-write.js'), deployedHook);
     for (const r of ['web-scout', 'operator', 'source-scout', 'builder']) {
       const src = fs.readFileSync(path.join(__dirname, '..', 'agent-roles', r + '.md'), 'utf8');
       fs.writeFileSync(path.join(AGENTS, r + '.md'), src.replace('__CC_HOOK__', deployedHook.replace(/\\/g, '/')), 'utf8');
     }
-    const SANDBOX = fs.mkdtempSync(path.join(OUTPUTS, 'web-scout-fixture-'));
     const MODE_KEY = 'BLUE_HELM_CONTROLLED_WEBFETCH_MODE';
     const GRANT = "--allowedTools 'WebFetch(domain:example.com)'";
     const DENIALS = '--disallowedTools Bash Glob NotebookEdit';
@@ -539,8 +531,15 @@ const LEDGER = 'admission-ledger.json';
     async function start(r, opts) {
       const ev = { sender: r.record.webContents, senderFrame: r.record.webContents.mainFrame };
       const before = r.record.spawns.length;
+      const launch = { cols: 80, rows: 24, ...opts };
+      // A fenced role starts only in a sandbox main prepared for it this session (#330).
+      if (opts.role === 'web-scout' || opts.role === 'operator') {
+        const sandbox = await r.record.handled.get('ensure-output-dir')(ev, { role: opts.role });
+        if (!sandbox.ok) throw new Error('fixture sandbox was not prepared: ' + sandbox.error);
+        launch.cwd = sandbox.dir;
+      }
       const { id } = r.record.handled.get('pty-reserve')(ev);
-      const res = await r.record.handled.get('pty-start')(ev, { cols: 80, rows: 24, ...opts }, id);
+      const res = await r.record.handled.get('pty-start')(ev, launch, id);
       const spawned = r.record.spawns.length === before + 1 ? r.record.spawns[r.record.spawns.length - 1] : null;
       return { res, spawned, cmd: spawned ? spawned.args.join(' ') : '', env: spawned ? spawned.env : {} };
     }
@@ -559,7 +558,7 @@ const LEDGER = 'admission-ledger.json';
       // W1 — the controlled pane, then a non-target web-scout and a non-target operator in the same run.
       const r1 = await boot(ENV);
       assert(r1.loadError === null, 'W1: main.js evaluates under a valid controlled run');
-      const c = await start(r1, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+      const c = await start(r1, { role: 'web-scout', cli: 'claude' });
       assert(!!c.spawned && (!c.res || c.res.ok !== false), 'W1: the controlled fenced web-scout pane spawns');
       assert(c.cmd.split(GRANT).length === 2, 'W1: its command carries the CLI grant exactly once');
       assert(c.cmd.indexOf(DENIALS + ' ' + GRANT) !== -1, 'W1: directly after the main-issued denials');
@@ -570,13 +569,13 @@ const LEDGER = 'admission-ledger.json';
       const ledger = JSON.parse(fs.readFileSync(path.join(r1.userDataDir, LEDGER), 'utf8'));
       assert(ledger.runs['webfetch-probe-run'].paneId === 'pty1', 'W1: the ledger binds the run to that pane');
 
-      const nt = await start(r1, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+      const nt = await start(r1, { role: 'web-scout', cli: 'claude' });
       assert(!!nt.spawned, 'W1: a second web-scout in the same run launches as a non-target pane');
       assert(nt.cmd.indexOf('--allowedTools') === -1 && nt.cmd.indexOf('WebFetch(') === -1,
         'W1: the non-target web-scout gets NO CLI grant');
       assert(nt.env[MODE_KEY] === 'disabled' && modeNames(nt.env).length === 1,
         'W1: and exactly the `disabled` mode');
-      const op = await start(r1, { role: 'operator', cli: 'claude', cwd: SANDBOX });
+      const op = await start(r1, { role: 'operator', cli: 'claude' });
       assert(!!op.spawned && noWebFetch(op), 'W1: a non-target operator gets no grant and no mode');
 
       // W2 — admission absent: an ordinary web-scout, with an ambient mode variant in process.env.
@@ -584,15 +583,15 @@ const LEDGER = 'admission-ledger.json';
       let r2;
       try {
         r2 = await boot({});
-        const spoof = await start(r2, { role: 'web-scout', cli: 'claude', cwd: SANDBOX, ...SPOOF });
+        const spoof = await start(r2, { role: 'web-scout', cli: 'claude', ...SPOOF });
         assert(!spoof.spawned && spoof.res.error === 'unknown-launch-field',
           'W2: renderer-supplied policy and environment fields are visibly refused before spawn');
-        const ws = await start(r2, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+        const ws = await start(r2, { role: 'web-scout', cli: 'claude' });
         assert(!!ws.spawned && ws.cmd.indexOf('--allowedTools') === -1 && ws.cmd.indexOf('WebFetch(') === -1,
           'W2: with no admission run, web-scout gets NO CLI grant');
         assert(ws.env[MODE_KEY] === 'disabled' && modeNames(ws.env).length === 1,
           'W2: and exactly the `disabled` mode, whatever the ambient environment says');
-        const b = await start(r2, { role: 'builder', cli: 'claude' });
+        const b = await start(r2, { role: 'builder', cli: 'claude', cwd: repo });
         assert(!!b.spawned && noWebFetch(b), 'W2: an unfenced builder receives neither grant nor any mode variant');
         const bare = await start(r2, { cli: 'claude' });
         assert(!!bare.spawned && noWebFetch(bare), 'W2: a bare Claude pane receives neither grant nor any mode variant');
@@ -603,13 +602,13 @@ const LEDGER = 'admission-ledger.json';
 
       // W3 / W4 — a CONTROLLED pane of another role never gets the WebFetch grant.
       const r3 = await boot(Object.assign({}, ENV, { BLUE_HELM_ADMISSION_RUN_ID: 'webfetch-probe-operator' }));
-      const cop = await start(r3, { role: 'operator', cli: 'claude', cwd: SANDBOX });
+      const cop = await start(r3, { role: 'operator', cli: 'claude' });
       const l3 = JSON.parse(fs.readFileSync(path.join(r3.userDataDir, LEDGER), 'utf8'));
       assert(!!cop.spawned && l3.runs['webfetch-probe-operator'].paneId === 'pty1',
         'W3: a fenced operator can be the controlled pane');
       assert(cop.cmd.indexOf(DENIALS) !== -1 && noWebFetch(cop), 'W3: and it gets its denials but no WebFetch grant or mode');
       const r4 = await boot(Object.assign({}, ENV, { BLUE_HELM_ADMISSION_RUN_ID: 'webfetch-probe-builder' }));
-      const cb = await start(r4, { role: 'builder', cli: 'claude' });
+      const cb = await start(r4, { role: 'builder', cli: 'claude', cwd: repo });
       const l4 = JSON.parse(fs.readFileSync(path.join(r4.userDataDir, LEDGER), 'utf8'));
       assert(!!cb.spawned && l4.runs['webfetch-probe-builder'].paneId === 'pty1' && noWebFetch(cb),
         'W4: a controlled unfenced builder gets no WebFetch grant or mode');
@@ -626,7 +625,7 @@ const LEDGER = 'admission-ledger.json';
       try {
         const r5 = await boot(Object.assign({}, ENV, { BLUE_HELM_ADMISSION_RUN_ID: 'webfetch-probe-drift' }));
         const before5 = r5.record.ptySpawns;
-        const d = await start(r5, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+        const d = await start(r5, { role: 'web-scout', cli: 'claude' });
         assert(!!d.res && d.res.ok === false && d.res.error === 'fence-policy-matcher-does-not-cover-declared-tools',
           'W5: the controlled web-scout start is REFUSED for missing WebFetch matcher coverage');
         assert(r5.record.ptySpawns === before5 && d.spawned === null,
@@ -819,9 +818,10 @@ const LEDGER = 'admission-ledger.json';
           if (allowReviewGit && file === gitExe) return childProcess.execFile(file, args, options, callback);
           callback(new Error('Unexpected subprocess in the IPC sweep'), '');
         },
-        execFileSync(file, args) {
+        execFileSync(file, args, options) {
           gitCalls.push(args);
-          if (allowReviewGit && file === gitExe) return realGit(args);
+          // Keep the caller's options (its cwd names the repository for `git worktree list`).
+          if (allowReviewGit && file === gitExe) return childProcess.execFileSync(file, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
           throw new Error('Unexpected subprocess in the IPC sweep');
         },
       } });
@@ -864,11 +864,16 @@ const LEDGER = 'admission-ledger.json';
       const trusted = { sender, senderFrame: sender.mainFrame };
       fs.mkdirSync(path.join(projects, 'repo-review'));
       const failedWorktree = { repo, task: 'review' };
-      for (const channel of ['new-agent', 'remove-agent']) {
-        const result = await r.record.handled.get(channel)(trusted, failedWorktree);
-        assert(result.ok === false && result.error === `${channel} refused: exit-1: fatal: fixture [31m reason second line`,
-          `${channel} reports a failed helper, with its reason on one line, instead of accepting an existing worktree as success (got ${JSON.stringify(result.error)})`);
-      }
+      // new-agent (#330) returns a reason constant and puts the helper's first error line, cleaned of
+      // colour codes and control characters, in the Logs tab; remove-agent returns the line itself.
+      const logsBefore = r.record.mainErrors.length;
+      const created = await r.record.handled.get('new-agent')(trusted, failedWorktree);
+      assert(created.ok === false && created.error === 'worktree-creation-failed'
+        && r.record.mainErrors.slice(logsBefore).includes('New agent refused: worktree-creation-failed (fatal: fixture reason)'),
+      `new-agent reports a failed helper, with its reason on one line, instead of accepting an existing worktree as success (got ${JSON.stringify(created.error)})`);
+      const removed = await r.record.handled.get('remove-agent')(trusted, failedWorktree);
+      assert(removed.ok === false && removed.error === 'remove-agent refused: exit-1: fatal: fixture [31m reason second line',
+        `remove-agent reports a failed helper, with its reason on one line, instead of accepting an existing worktree as success (got ${JSON.stringify(removed.error)})`);
       assert(powershellCalls.length === 2 && powershellCalls.every(({ args, options }) =>
         args.includes('-File') && args[args.indexOf('-GitExe') + 1] === gitExe && options.shell === false),
       'both worktree scripts receive the resolved Git executable as one argument');
@@ -907,8 +912,9 @@ const LEDGER = 'admission-ledger.json';
       allowReviewGit = true;
       const reviewDiff = r.record.handled.get('review-diff');
       for (const [base, dir, reason] of [
-        ['-main', worktree, 'invalid-base-ref'],
-        ['bad ref', worktree, 'invalid-base-ref'],
+        ['-main', worktree, 'invalid-branch-name'],
+        ['bad ref', worktree, 'invalid-branch-name'],
+        ['@', worktree, 'invalid-branch-name'],
         ['main', outside, 'not-authorized'],
       ]) {
         const from = gitCalls.length;
@@ -916,12 +922,17 @@ const LEDGER = 'admission-ledger.json';
         assert(result?.ok === false && result.error === reason, `review-diff visibly refuses ${reason} (${base})`);
         assert(!gitCalls.slice(from).some((args) => args[2] === 'diff') && !fs.existsSync(path.join(dir, '.agent-review.diff')),
           `review-diff refusal (${base}, ${reason}) runs no diff and writes no review file`);
+        if (base === '@') {
+          assert(gitCalls.slice(from).some((args) => args[0] === 'check-ref-format' && args.includes('@')),
+            'a name the branch rule accepts but Git refuses (@) is refused by git check-ref-format');
+        }
       }
       const result = await reviewDiff(trusted, { worktree });
       assert(result?.ok === true && result.files === 1 && fs.readFileSync(diffFile, 'utf8').includes('review fixture'),
         'an authorized linked worktree gets a real diff against the default base');
       const diffArgs = gitCalls.findLast((args) => args[2] === 'diff');
-      assert(diffArgs?.slice(3).join(' ') === '--end-of-options main --', 'git receives the ref after the end of options');
+      assert(diffArgs?.slice(3).join(' ') === '--no-ext-diff --no-textconv --ignore-submodules=dirty --submodule=short --end-of-options refs/heads/main --',
+        'git receives the ref after the end of options, and no external diff, textconv or submodule run (#366)');
       const before = fs.readFileSync(diffFile, 'utf8');
       const missing = await reviewDiff(trusted, { worktree, base: 'missing-ref' });
       assert(missing?.ok === false && missing.error === 'git-diff-failed', 'Git failure is visible instead of an empty success');
@@ -932,6 +943,52 @@ const LEDGER = 'admission-ledger.json';
     } finally {
       fs.rmSync(fixture, { recursive: true, force: true });
     }
+  }
+
+  // ---- (10) Remove never forces, and a refusal names what would be lost ----------------------
+  section('(10) remove-agent runs remove-agent.ps1 without -Force and shows its plain-words refusal');
+  {
+    const calls = [];
+    let nextResult = { error: null, stderr: '' };
+    // A fixed PowerShell path stands in on every platform; nothing is started (execFile is stubbed).
+    const powershell = process.platform === 'win32'
+      ? 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' : '/usr/bin/pwsh';
+    const r = await bootMain({}, { powershell, execFile(command, args, options, callback) {
+      calls.push({ command, args: args.slice(), cwd: options.cwd });
+      const { error, stderr } = nextResult;
+      callback(error, '', stderr);
+    } });
+    const { handled, webContents } = r.record;
+    const trusted = { sender: webContents, senderFrame: webContents.mainFrame };
+    const remove = handled.get('remove-agent');
+    const exitError = (code) => Object.assign(new Error('Command failed'), { code });
+
+    const ok = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    const scriptCall = calls.find((c) => c.args.includes('-File'));
+    assert(ok?.ok === true, 'a removal the script completes reports success');
+    assert(scriptCall && path.basename(scriptCall.args[scriptCall.args.indexOf('-File') + 1]) === 'remove-agent.ps1',
+      'the handler runs scripts/remove-agent.ps1');
+    assert(scriptCall && !scriptCall.args.some((a) => /^-{1,2}force$/i.test(a)), 'the handler never passes -Force');
+    assert(scriptCall?.args[scriptCall.args.indexOf('-Task') + 1] === 'sample-task' && scriptCall.cwd === r.userDataDir,
+      'the task and the repository reach the script');
+
+    const reason = 'Not removed: the worktree has 2 uncommitted or untracked files and 1 commit not on any '
+      + 'remote branch. Commit and push that work, then remove it again. Worktree: C:\\x\\repo-sample-task';
+    nextResult = { error: exitError(3), stderr: 'warning: a Git warning first\r\n' + reason + '\r\n' };
+    const refused = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    assert(refused?.ok === false && refused.error === 'remove-agent refused: ' + reason,
+      'exit 3 is shown as the script\'s own reason, with the counts and without the exit code');
+    assert(r.record.mainErrors.includes(refused.error), 'the refusal also reaches the window');
+
+    nextResult = { error: exitError(1), stderr: 'Could not remove the worktree.\r\n' };
+    const failed = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    assert(failed?.ok === false && failed.error === 'remove-agent refused: exit-1: Could not remove the worktree.',
+      'any other failure keeps the exit code and the helper\'s words');
+
+    nextResult = { error: exitError(3), stderr: 'no reason line\r\n' };
+    const noReason = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    assert(noReason?.ok === false && noReason.error === 'remove-agent refused: exit-3: no reason line',
+      'exit 3 without the reason line is still a visible refusal');
   }
 
   process.stdout.write('\nadmission-main-startup: ' + passed + ' passed, ' + failed + ' failed\n');

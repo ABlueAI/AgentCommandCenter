@@ -4,7 +4,7 @@
 // validator (the enforcement boundary) REFUSES traversal / injection / malformed names before any
 // fs/git/spawn call, and still accepts every legitimate name unchanged (AUDIT-REPORT.md finding #4).
 
-const { validateTask, MAX_TASK_LEN } = require('./task-name');
+const { validBranchName, validateTask, MAX_TASK_LEN, TASK_RE } = require('./task-name');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -56,9 +56,9 @@ refused('_'.repeat(0) || '', 'empty (guard)');
 accepted('x'.repeat(MAX_TASK_LEN), `exactly MAX_TASK_LEN (${MAX_TASK_LEN}) chars`);
 refused('x'.repeat(MAX_TASK_LEN + 1), 'one over MAX_TASK_LEN');
 
-// --- case rule (M2): lowercase-only, mirroring what the renderer canonicalizes to. REFUSE mixed
+// --- case rule (M2): lowercase-only. Refuse mixed
 //     case, never silently lowercase. -------------------------------------------------------------
-refused('Task-1', 'mixed case (uppercase T) — renderer canonicalizes to lowercase, so this is refused not folded');
+refused('Task-1', 'mixed case (uppercase T) refuses');
 refused('MixedCase', 'interior uppercase');
 refused('ALLCAPS', 'all uppercase');
 refused('CON', 'uppercase reserved name — refused by the lowercase rule (before the device-name check even runs)');
@@ -89,5 +89,73 @@ accepted('feature_x', 'underscore allowed');
 accepted('9lives', 'leading digit allowed');
 accepted('_scratch', 'leading underscore allowed');
 
-process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
-process.exit(failed ? 1 : 0);
+for (const branch of ['main', 'feature/topic.v2', 'release/1.0', '@', 'fix/part_name']) {
+  assert(validBranchName(branch), 'accepts branch ' + branch);
+}
+for (const branch of ['HEAD', '-topic', 'topic..draft', 'topic//draft', '/topic', 'topic/', 'topic.',
+  'topic/.draft', 'topic.lock/draft', 'topic@{draft}', 'topic draft', 'topic:draft', 'x'.repeat(256), [], null]) {
+  assert(!validBranchName(branch), 'refuses invalid branch input ' + JSON.stringify(branch));
+}
+
+async function testRendererLaunch() {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const js = fs.readFileSync(path.join(__dirname, 'renderer', 'app.js'), 'utf8');
+  const start = js.indexOf('async function createAgent()');
+  const source = js.slice(start, js.lastIndexOf('boot();'));
+  const calls = [];
+  const alerts = [];
+  const input = { value: 'Two words', focus() {} };
+  const context = vm.createContext({
+    window: {}, $: () => input, state: { chosenRole: 'plain', chosenCli: 'codex', repo: 'fixture' },
+    // Declared above createAgent in app.js, so the sliced source needs them here.
+    videoSubmission: null, resetCreateAgentTiming: async () => {},
+    // S19: createAgent's Pause all gate; off here, as when nothing is paused.
+    pauseAll: null,
+    cc: { tlogReset() {}, newAgent(req) { calls.push(req); return { ok: false }; } },
+    alert(message) { alerts.push(message); }, closeModal() {}, appendLog() {}, refreshAgents() {},
+    worktreeOk: (result) => result.ok,
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'task-name.js'), 'utf8'), context);
+  vm.runInContext(source, context);
+  await vm.runInContext('createAgent()', context);
+  assert(calls.length === 0 && alerts.length === 1, 'renderer refuses an invalid task instead of changing the name');
+  input.value = 'two_words';
+  await vm.runInContext('createAgent()', context);
+  assert(calls.length === 1 && calls[0].task === input.value, 'renderer passes the accepted task name unchanged');
+}
+
+// #281 L6: the worktree scripts can be run by hand, so each applies the same task-name rule itself.
+// Pin their copies of the rule to TASK_RE and MAX_TASK_LEN, so the two can't drift apart.
+{
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const scriptsDir = path.join(__dirname, '..', 'scripts');
+  for (const name of ['new-agent.ps1', 'remove-agent.ps1']) {
+    const text = fs.readFileSync(path.join(scriptsDir, name), 'utf8');
+    // .NET's `$` also matches before a final newline, so the scripts end the pattern with `\z`.
+    const psPattern = TASK_RE.source.replace(/\$$/, '\\z');
+    assert(TASK_RE.source.endsWith('$') && text.includes(`$Task.Length -gt ${MAX_TASK_LEN} -or $Task -cnotmatch '${psPattern}'`),
+      `${name} checks the task with TASK_RE (anchored with \\z) and MAX_TASK_LEN, case-sensitive, before Git runs`);
+    assert(text.includes("$Task -cmatch '^(con|prn|aux|nul|com[0-9]|lpt[0-9])\\z'"),
+      `${name} refuses the Windows device names validateTask refuses`);
+  }
+  for (const name of ['new-agent.sh', 'remove-agent.sh']) {
+    const text = fs.readFileSync(path.join(scriptsDir, name), 'utf8');
+    const chars = /task_chars='([^']*)'/.exec(text);
+    const expected = 'abcdefghijklmnopqrstuvwxyz0123456789_';
+    assert(chars && chars[1] === expected && TASK_RE.source === '^[a-z0-9_][a-z0-9_-]*$'
+      && text.includes('"${#task}" -gt ' + MAX_TASK_LEN)
+      && text.includes('[[ "$task" =~ ^[${task_chars}][${task_chars}-]*$ ]]')
+      && text.includes('con|prn|aux|nul|com[0-9]|lpt[0-9])'),
+    `${name} checks the task with the same characters, length and device names as validateTask`);
+  }
+}
+
+testRendererLaunch().catch((error) => {
+  assert(false, 'renderer launch validation failed: ' + error.message);
+}).finally(() => {
+  process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+  process.exitCode = failed ? 1 : 0;
+});

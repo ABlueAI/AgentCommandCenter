@@ -110,10 +110,17 @@ assert(versionMod.SUPPORTED_CLAUDE_VERSIONS.every((v) => /^\d+\.\d+\.\d+$/.test(
       'the unsupported Claude version is shown as a failure');
   }
   {
-    const gate = versionMod.createVersionGate({ resolveVersion: async () => ({ ok: true, raw: 'garbage' }), supportedVersions: ['9.9.9'] });
+    const logs = [];
+    const gate = versionMod.createVersionGate({
+      resolveVersion: async () => ({ ok: true, raw: 'garbage' }),
+      supportedVersions: ['9.9.9'],
+      log: (line, kind = 'routine') => logs.push({ line, channel: channelFor(line, kind) }),
+    });
     await gate.probe();
     assert(gate.supported() === false && gate.reason() === versionMod.VERSION_REFUSAL.UNPARSEABLE,
       'unparseable output leaves the gate closed');
+    assert(logs.length === 1 && logs[0].line.includes('does not parse as an exact version') && logs[0].channel === CHANNEL.ERROR,
+      'an unparseable version goes to the error channel');
   }
   {
     const gate = versionMod.createVersionGate({ resolveVersion: async () => ({ ok: false }), supportedVersions: ['9.9.9'] });
@@ -122,14 +129,39 @@ assert(versionMod.SUPPORTED_CLAUDE_VERSIONS.every((v) => /^\d+\.\d+\.\d+$/.test(
       'a failed resolver leaves the gate closed');
   }
   {
-    const gate = versionMod.createVersionGate({ resolveVersion: async () => { throw new Error('boom'); }, supportedVersions: ['9.9.9'] });
+    const logs = [];
+    let throws = false;
+    const gate = versionMod.createVersionGate({
+      resolveVersion: async () => {
+        if (throws) throw new Error('fixture-private-resolver-detail');
+        return { ok: true, raw: '9.9.9', executable: 'fixture-claude' };
+      },
+      supportedVersions: ['9.9.9'],
+      log: (line, kind) => logs.push({ line, kind }),
+    });
     await gate.probe();
-    assert(gate.supported() === false, 'a THROWING resolver leaves the gate closed rather than crashing startup');
+    assert(gate.supported(), 'the resolver can open the gate before a subsequent failure');
+    throws = true;
+    logs.length = 0;
+    const r = await gate.probe();
+    assert(r.ok === false && r.reason === 'version-resolver-threw' && gate.reason() === r.reason,
+      'a throwing resolver exposes the same bounded reason in the probe and gate');
+    assert(gate.supported() === false && gate.record().raw === null && gate.record().executable === null,
+      'a throwing resolver closes the gate and discards the previous observation');
+    assert(logs.length === 1 && logs[0].kind === 'error' && logs[0].line.includes(r.reason) &&
+      !logs[0].line.includes('fixture-private-resolver-detail'), 'a throwing resolver logs only the bounded cause on the error channel');
+    throws = false;
+    await gate.probe();
+    assert(gate.supported() && gate.reason() === null, 'a successful retry clears the resolver refusal');
   }
   {
-    const gate = versionMod.createVersionGate({ supportedVersions: ['9.9.9'] });     // no resolver at all
+    const logs = [];
+    const gate = versionMod.createVersionGate({ supportedVersions: ['9.9.9'], log: (line, kind) => logs.push({ line, kind }) });
     const r = await gate.probe();
-    assert(r.ok === false && gate.supported() === false, 'no resolver at all leaves the gate closed');
+    assert(r.ok === false && gate.supported() === false && r.reason === 'version-resolver-missing' && gate.reason() === r.reason,
+      'a missing resolver closes the gate with its own bounded reason');
+    assert(logs.length === 1 && logs[0].kind === 'error' && logs[0].line.includes(r.reason),
+      'a missing resolver logs the bounded cause once on the error channel');
   }
 
   // ---------------------------------------------------------------- the acceptance record
@@ -231,11 +263,12 @@ assert(versionMod.SUPPORTED_CLAUDE_VERSIONS.every((v) => /^\d+\.\d+\.\d+$/.test(
   const tagged = (versionText) =>
     versionMod.SOURCE_TAG + 'C:\\Users\\acceptance\\.local\\bin\\claude.exe\r\n'
     + versionMod.VERSION_TAG + versionText + '\r\n';
-  const resolverFor = (versionText) => versionMod.createClaudeVersionResolver({
+  const resolverFor = (versionText, log) => versionMod.createClaudeVersionResolver({
     resolvePowerShell: () => process.execPath,
     execFile: (_exe, _args, _opts, cb) => cb(null, tagged(versionText)),
     env: {},
     commandName: 'claude',
+    log,
   });
   {
     const res = await resolverFor('2.1.241 (Claude Code)').discover();
@@ -251,9 +284,12 @@ assert(versionMod.SUPPORTED_CLAUDE_VERSIONS.every((v) => /^\d+\.\d+\.\d+$/.test(
       'the full resolver -> gate -> allowlist chain admits the real observed output');
   }
   for (const bad of ['2.1.241-beta', '2.1.241+build', '2.1.241.1']) {
-    const res = await resolverFor(bad).discover();
+    const logs = [];
+    const res = await resolverFor(bad, (line, kind = 'routine') => logs.push({ line, channel: channelFor(line, kind) })).discover();
     assert(res.ok === false && res.version === null && res.reason === 'version-unparseable',
       `the resolver refuses tagged output ${JSON.stringify(bad)} as version-unparseable`);
+    assert(logs.length === 1 && logs[0].line.includes('provider version NOT established') && logs[0].channel === CHANNEL.ERROR,
+      `an unestablished provider version goes to the error channel for ${JSON.stringify(bad)}`);
     const gate = versionMod.createVersionGate({
       resolveVersion: () => resolverFor(bad).discover(),
       supportedVersions: SHIPPED,
