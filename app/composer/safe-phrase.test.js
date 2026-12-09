@@ -284,6 +284,8 @@ async function main() {
     // The hash file deleted while Mako runs.
     const r4 = rig(); const s4 = r4.make(); await s4.setPhrase(PHRASE, PHRASE); r4.file = null;
     assert(s4.status().state === 'missing', 'a hash file deleted while Mako runs is noticed at the next check');
+    const c4 = await s4.checkOutgoingText(PHRASE);
+    assert(c4.ok === true && c4.checked === false && c4.state === 'missing' && !c4.reason.includes(PHRASE), 'the talk-box check names a missing hash (a phrase may exist), so S80 can say the check is off');
     // A save that fails is named and leaves Tier 3 refused.
     const r5 = rig(); r5.writeThrows = true; const s5 = r5.make();
     const w = await s5.setPhrase(PHRASE, PHRASE);
@@ -327,7 +329,7 @@ async function main() {
     const r = rig();
     const s = r.make();
     let c = await s.checkOutgoingText(PHRASE);
-    assert(c.ok === true && c.checked === false && c.capped === undefined && /no safe phrase is set/.test(c.reason), 'no phrase set: nothing to compare with, and it says so (not marked capped)');
+    assert(c.ok === true && c.checked === false && c.capped === undefined && c.state === 'not_set' && /no safe phrase is set/.test(c.reason), 'no phrase set: nothing to compare with, and it says so (state not_set, not marked capped)');
     await s.setPhrase(PHRASE, PHRASE);
     c = await s.checkOutgoingText(PHRASE);
     assert(c.ok === false && c.code === 'phrase_in_talk_box' && !c.reason.includes(PHRASE), 'a phrase typed into the talk box is refused, without echoing it');

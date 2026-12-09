@@ -427,12 +427,15 @@ function createSafePhrase(deps) {
   // usual slip, typing it on its own line, is caught. A phrase in the middle of a longer line is not
   // (the check would need one scrypt run per word window).
   // { ok: true, checked: true } to send; { ok: false, code: 'phrase_in_talk_box' } to refuse.
-  // { ok: true, checked: false } has two meanings: no usable phrase is stored (nothing to compare
-  // with; the message may go), or, with capped: true, more lines had the phrase's word count than
-  // the limit, so some lines were never checked (S80 holds the message and says so).
+  // { ok: true, checked: false } has two meanings. With state: no usable phrase is stored, so
+  // there is nothing to compare with: on 'not_set' (none was ever set) the message goes; on any
+  // other state a phrase may exist but can't be read, so S80 sends it with a visible notice that
+  // the talk-box check is off (Tier 3 is refused in those states). With capped: true, more lines
+  // had the phrase's word count than the limit and some were never checked: S80 holds the
+  // message and says so.
   async function checkOutgoingText(text) {
     if (typeof text !== 'string') return { ok: true, checked: true };
-    if (refresh() !== 'ok') return { ok: true, checked: false, reason: reasonOf(state) };
+    if (refresh() !== 'ok') return { ok: true, checked: false, state, reason: reasonOf(state) };
     const h = hashRec;
     const src = text.length > TEXT_CHECK_MAX_CHARS ? text.slice(0, TEXT_CHECK_MAX_CHARS) : text;
     const seen = new Set();
