@@ -235,7 +235,7 @@ Describe 'sync-roles.ps1 pure preparation (dot-sourced ConvertTo-DeployedRoleByt
 
     It 'replaces every placeholder exactly and matches the independent oracle' {
         $out = ConvertTo-DeployedRoleBytes -SourceBytes (ConvertTo-SrBytes $script:SrFencedText) -HookPathForward 'C:/x y/.claude/hooks/fence-write.js' -NodePathForward $script:SrQualifiedNodePath -Name 'f.md'
-        (Test-SrSameBytes $out (Get-SrExpectedDeployedBytes $script:SrFencedText 'C:/x y/.claude/hooks/fence-write.js')) | Should Be $true
+        (Test-SrSameBytes $out (Get-SrExpectedDeployedBytes $script:SrFencedText 'C:/x y/.claude/hooks/fence-write.js' $script:SrQualifiedNodePath)) | Should Be $true
         $t = $script:SrStrict.GetString($out)
         ([regex]::Matches($t, [regex]::Escape('C:/x y/.claude/hooks/fence-write.js'))).Count | Should Be 2
         $t.Contains('__CC_HOOK__') | Should Be $false
