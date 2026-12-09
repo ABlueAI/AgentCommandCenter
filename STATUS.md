@@ -3,7 +3,29 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-09 by the PR sweeper's third status PR of the day (covers main up to 3e74690:
+Updated 2026-12-09 by the PR sweeper's fourth status PR of the day (covers main up to 6846521:
+PR #512, S79, the safe phrase (issue #429): Tier 3 lanes wait for a phrase Blue sets in Settings,
+kept only as a scrypt hash in Windows-protected storage, typed only in Mako's own window, one
+approval per lane, 3 wrong tries lock it for 15 minutes, and a reset goes through Windows Hello
+by Windows' own consent API (no native add-on); PR #530, fixes #528: a second launch in a fenced
+sandbox already used is refused as `sandbox-already-used`, from a new prepared-sandboxes module
+with its own tests; PR #569, fixes #565: the Composer replay also catches a sensitive path joined
+to a typed dash and the rooted spellings (`%USERPROFILE%`, `D:AGENTS.md`, `path=D:`), with its
+own message for an absolute spelling; PR #574, fixes #568: the `list-repos` refusal is one
+bounded line and the repo picker says when the projects folder is missing or can't be read;
+PR #577, fixes #575: the commander test also checks the word after "with"; PR #578, fixes #562:
+the rule files' Claude-decided lines point to AGENTS.md "The TLDR" for their colour, form and
+place. No plan row becomes `DONE`: S79 (#512) stays `IN PROGRESS` until checklist step 111 (the
+Windows Hello prompt for a new safe phrase, a PC check) is done (summaries: builder's reading of
+each PR's TLDR; verified: GitHub's REST API, read 2026-12-09 about 19:45 UTC, shows them merged
+on 2026-12-09 between 16:56 and 19:01 UTC; step 111 verified open in BLUE-CHECKLIST.md on `main`
+6846521).
+The sweeper merged `main` 6846521 into #311, #402 and #545 (each a test-file conflict, both sides
+kept); #357 got no merge: its other changes are already on `main`, and `main`'s newer text wins
+where they conflict, so a merge would leave it no diff (verified: `git merge-tree` against `main`
+6846521 and each open PR, and a test merge of #357, PR sweeper).
+
+Before that: updated 2026-12-09 by the PR sweeper's third status PR of the day (covers main up to 3e74690:
 PR #365, S47 piece 3 of 3: branch status per agent, through a new `worktree-branch-status` IPC
 that runs `git status` only on repos and worktrees under the projects folder that main checks
 itself; PR #559, 🔴 rules, D-123: every PR's TLDR now opens with the builder's red decisions, each
