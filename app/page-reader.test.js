@@ -474,12 +474,14 @@ if (process.platform === 'win32') {
     if (process.platform === 'win32') assert(cmd0 === FIXTURE_NODE, 'on Windows that is the fixture install under the test\'s Program Files root');
     assert(!fs.existsSync(path.join(r.dir, 'mcp.json')), 'the MCP config is not in the pane\'s writable folder');
 
+    // #587: the role must name the node main itself issues to the fence policy (the fixture on Windows).
+    const mainNode = () => require('./helper-programs').resolve('node').exe.replace(/\\/g, '/');
     const agents = path.join(HOME, '.claude', 'agents');
     const hooks = path.join(HOME, '.claude', 'hooks');
     fs.mkdirSync(agents, { recursive: true }); fs.mkdirSync(hooks, { recursive: true });
     fs.copyFileSync(HOOK_SRC, path.join(hooks, 'fence-write.js'));
     fs.writeFileSync(path.join(agents, 'page-reader.md'),
-      fs.readFileSync(ROLE_SRC, 'utf8').replace('__CC_NODE__', NODE_FWD).replace('__CC_HOOK__', path.join(hooks, 'fence-write.js').replace(/\\/g, '/')));
+      fs.readFileSync(ROLE_SRC, 'utf8').replace('__CC_NODE__', mainNode()).replace('__CC_HOOK__', path.join(hooks, 'fence-write.js').replace(/\\/g, '/')));
     const ptyStart = record.handled.get('pty-start');
     const start = async (opts) => {
       const { id } = await record.handled.get('pty-reserve')(good);
@@ -505,7 +507,7 @@ if (process.platform === 'win32') {
     const withPrompt = await start({ role: 'page-reader', cwd: r.dir, initialPrompt: '--settings=x' });
     assert(withPrompt.ok === false, 'a renderer-supplied opening prompt for page-reader is still refused');
     fs.writeFileSync(path.join(agents, 'web-scout.md'),
-      fs.readFileSync(path.join(REPO, 'agent-roles', 'web-scout.md'), 'utf8').replace('__CC_NODE__', NODE_FWD).replace('__CC_HOOK__', path.join(hooks, 'fence-write.js').replace(/\\/g, '/')));
+      fs.readFileSync(path.join(REPO, 'agent-roles', 'web-scout.md'), 'utf8').replace('__CC_NODE__', mainNode()).replace('__CC_HOOK__', path.join(hooks, 'fence-write.js').replace(/\\/g, '/')));
     const wrongSandbox = await start({ role: 'web-scout', cwd: r.dir });
     assert(wrongSandbox?.error === 'not-authorized', 'a web-scout cannot use a page-reader sandbox');
     const webSandbox = await record.handled.get('ensure-output-dir')(good, { role: 'web-scout' });

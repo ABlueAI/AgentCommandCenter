@@ -156,7 +156,7 @@ section('#587 \u2014 the hook runs through an absolute node path, never a bare p
     role: 'web-scout', text: build({}), canonicalHookPath: HOOK, canonicalNodePath: 'c:\\program files\\nodejs\\NODE.EXE',
     trackedHookSha256: TRACKED_SHA, fsx: { existsSync: fsx.existsSync, realpathSync: (p) => p.replace(/\\/g, '/') }, hashFile, platform: 'win32',
   });
-  assert(folded.ok === true, '#587 the comparison folds case and separators on Windows');
+  assert(folded.ok === true, '#587 the comparison folds case on Windows (the filesystem\'s realpath normalises separators)');
   const bothMissing = assertFencedRoleDefinition({
     role: 'web-scout', text: build({}), canonicalHookPath: HOOK, canonicalNodePath: NODE, trackedHookSha256: TRACKED_SHA,
     fsx: { existsSync: () => false, realpathSync: (p) => p }, hashFile, platform: 'win32',
