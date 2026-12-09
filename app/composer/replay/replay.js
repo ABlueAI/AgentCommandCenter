@@ -259,13 +259,24 @@ function isSensitivePath(p) {
 // marker) is prose, not a path. A lane's files can't take this form (contracts.js RepoPath refuses
 // absolute paths); a no-lanes reply is free text, so it can. #565 adds an environment-variable root
 // (`%USERPROFILE%\repo\AGENTS.md`), a drive-relative file (`D:AGENTS.md`: a letter, a colon and a
-// dotted name) and a drive letter glued after other characters (`path=D:\repo\AGENTS.md`); a
-// home-relative `~/repo/AGENTS.md` is caught as a leading slash, since trimWord drops the `~`.
+// dotted name) and a drive letter glued after other characters (`path=D:\repo\AGENTS.md`).
+// #579 adds the other drive-relative forms (`D:.env`, `D:.github\ci.yml`, `D:repo\AGENTS.md`,
+// `D:..\AGENTS.md`: a letter, a colon, then a dot or a name with a separator or a dot after it, so
+// `A:B` and `Q:A` stay prose), chained environment variables (`%HOMEDRIVE%%HOMEPATH%\...`),
+// PowerShell roots (`$env:USERPROFILE\...`, `$HOME/...`; a name, not `$5/month`) and a home root
+// with a user name (`~user/...`). A `~` root is read as a leading slash after it, so `~/repo/x.md`
+// and `~user/repo/x.md` count and `~/usage` or `~4/5` stay prose; trimWord keeps the root's `~`,
+// `$` or `%`.
+const ENV_ROOT = /^(?:%[^%\s]+%)+[\\/]/;
+const PS_ROOT = /^\$(?:env:)?[A-Za-z_]\w*[\\/]/i;
+const HOME_ROOT = /^~[\w.-]*(?=[\\/])/;
 function isAbsoluteSpelling(raw) {
   if (/(?:^|[^A-Za-z])[A-Za-z]:[\\/]/.test(raw) || /^file:[\\/]/i.test(raw)) return true;
-  if (/^%[^%\s]+%[\\/]/.test(raw) || /^[A-Za-z]:\w[^\\/]*\.\w/.test(raw)) return true;
-  if (!/^[\\/]/.test(raw)) return false;
-  const parts = pathParts(raw);
+  if (ENV_ROOT.test(raw) || PS_ROOT.test(raw)) return true;
+  if (/^[A-Za-z]:(?:\.[\w.]|\w[^\\/]*(?:[\\/]|\.\w))/.test(raw)) return true;
+  const rooted = raw.replace(HOME_ROOT, '');
+  if (!/^[\\/]/.test(rooted)) return false;
+  const parts = pathParts(rooted);
   return parts.length >= 2 || parts.some((s) => s.includes('.'));
 }
 
@@ -311,13 +322,19 @@ function splitWord(word) {
 }
 
 // A word trimmed of the punctuation around a path. A leading `%` that opens an environment-variable
-// root (`%USERPROFILE%\...`) is kept, so the root reaches isAbsoluteSpelling whole (#565); any other
-// leading `%` is trimmed, so "%AGENTS.md" still names AGENTS.md (#569). A final ".." after a slash or
+// root (`%USERPROFILE%\...`, or chained, `%HOMEDRIVE%%HOMEPATH%\...`) is kept, so the root reaches
+// isAbsoluteSpelling whole (#565, #579); so is a leading `$` that opens a PowerShell root
+// (`$env:USERPROFILE\...`, `$HOME/...`) and a `~` that opens a home root (`~/...`, `~user/...`,
+// #579). Any other leading `%`, `$` or `~` is trimmed, so "%AGENTS.md" still names AGENTS.md (#569). A final ".." after a slash or
 // backslash is a path segment, not punctuation (#532: "docs/.." names the folder above docs), so it is
 // kept; a bare ".." or an ellipsis is not a path.
+function keptRoot(w) {
+  const at = w.search(/[\w.\\/%$~]/);
+  const rest = at < 0 ? '' : w.slice(at);
+  return ENV_ROOT.test(rest) || PS_ROOT.test(rest) || /^~[\w.-]*[\\/]/.test(rest) ? rest : null;
+}
 function trimWord(w) {
-  const envRoot = /^[^\w.\\/%]*(%[^%\s]+%[\\/].*)$/.exec(w);
-  const lead = envRoot ? envRoot[1] : w.replace(/^[^\w.\\/]+/, '');
+  const lead = keptRoot(w) ?? w.replace(/^[^\w.\\/]+/, '');
   const parent = /^(.*[\\/]\.\.)(?!\.)[^\w\\/]*$/.exec(lead);
   return parent ? parent[1] : lead.replace(/[^\w\\/]+$/, '');
 }

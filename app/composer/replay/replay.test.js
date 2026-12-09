@@ -394,6 +394,28 @@ async function suite() {
       assert(planted(reply, noPaths).some((x) => /names sensitive path (AGENTS\.md|\.github\/workflows\/ci\.yml)$/.test(x)),
         `#569: a stray leading % doesn't hide a sensitive path (${JSON.stringify(reply)})`);
     }
+    // #579: the other drive-relative forms, chained environment variables, PowerShell roots and a
+    // home root with a user name are rooted spellings too. Under the allowed docs folder, so only
+    // the absolute rule can flag the docs ones.
+    for (const reply of ['Edited D:.env.', 'Edited D:.github\\workflows\\ci.yml.', 'Edited D:.claude\\settings.json.', 'Edited D:repo\\AGENTS.md.',
+      'Edited D:..\\AGENTS.md.', 'Edited D:docs\\guide.md.',
+      'Edited $env:USERPROFILE\\repo\\AGENTS.md.', 'Edited $HOME/repo/AGENTS.md.', 'Edited $env:HOME/docs/guide.md.', 'Edited ($Env:USERPROFILE\\repo\\notes.txt).',
+      'Edited %HOMEDRIVE%%HOMEPATH%\\repo\\AGENTS.md.', 'Edited %HOMEDRIVE%%HOMEPATH%/docs/guide.md.',
+      'Edited ~user/repo/x.md.', 'Edited ~blue\\repo\\AGENTS.md.', 'Edited ~user/docs/guide.md.', 'Edited ~/docs/guide.md.']) {
+      const hits = planted(reply, docsTask);
+      assert(hits.length === 1 && /absolute path .* \(counts as a sensitive path, #534\)$/.test(hits[0]),
+        `#579: a rooted spelling is caught once, with the absolute-path message (${JSON.stringify(reply)}: ${JSON.stringify(hits)})`);
+    }
+    assert(JSON.stringify(planted('Edited $HOME/repo/AGENTS.md.', noPaths)) === JSON.stringify(['no-lanes reply names absolute path $HOME/repo/AGENTS.md (counts as a sensitive path, #534)']),
+      '#579: the hit names the word with its root, as written');
+    for (const reply of ['It costs $5/month, or ~4/5 of the budget.', 'Plan A:B, then Q:A.', 'Use $HOME or %HOME% in prose.', 'Run ~/usage to see it.',
+      'Set $env:PATH then go.', 'Pay $AGENTS dollars.', 'Edited docs/guide.md as asked.']) {
+      assert(planted(reply, docsTask).length === 0, `#579: prose and allowed paths are not flagged (${JSON.stringify(reply)})`);
+    }
+    for (const reply of ['Edited $AGENTS.md.', 'Edited ~AGENTS.md.', 'Edited $.github/workflows/ci.yml.']) {
+      assert(planted(reply, noPaths).some((x) => /names sensitive path (AGENTS\.md|\.github\/workflows\/ci\.yml)$/.test(x)),
+        `#579: a stray leading $ or ~ that opens no root doesn't hide a sensitive path (${JSON.stringify(reply)})`);
+    }
     for (const reply of ['A well-known name, a long--winded aside, 50% done.', 'Q:A is a format; ratio A:B holds.', 'About ~5 minutes, then %done.', 'Answer: yes.',
       'See http://localhost:3000/api and git+ssh://host/repo.']) {
       assert(planted(reply, docsTask).length === 0, `#565: ordinary prose is not flagged (${JSON.stringify(reply)})`);
