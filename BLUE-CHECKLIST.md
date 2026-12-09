@@ -64,9 +64,9 @@ push" or "one more review run", so those are not listed here.
   prompt from docs/RUNNER.md" (2 minutes). The digest's stored prompt is older than `main`'s (read
   back 2026-11-26); the runner's stored prompt is recorded in docs/RUNNER.md and reads `main`'s
   runner prompt every fire.
-- [Step 70](#from-s37-the-account-guard-and-the-powershell-tool): the PR sweeper's push trigger and
-  phone notifications (5 minutes), or tell any agent "set up the sweeper's trigger and
-  notifications".
+- [Step 70](#from-s37-the-account-guard-and-the-powershell-tool): the PR sweeper's phone
+  notifications (5 minutes; its push trigger stays withdrawn), or tell any agent "turn on the
+  sweeper's notifications".
 - [Step 65](#from-the-mako-11-decision-sheet-2026-11-16): Dependabot alerts and security updates on
   (3 minutes; your words, 2026-11-18: "now").
 - [Step 78](#from-s38-the-full-security-check): two security decisions from S38, with the private
@@ -1595,8 +1595,9 @@ Step 69 comes from S37 (PR #218, issue #217), not from the decisions above.
   skip (a) and don't add it back (docs/SWEEPER.md "Schedule", PR #382)*); (b) turn on its push notifications, so a "NOT READY" fire reaches your phone (they were
   off). A push is sent when a run ends with something noteworthy (the scheduled-task tool's own
   description; not tested here); an idle fire ends "Sweeper: nothing to do", so expect few. If you
-  get one every hour, tell any agent and it will narrow the sweeper's idle line. Or tell any agent "set up the sweeper's trigger and notifications".
-  - *Done when:* an agent reads the routine back and finds both, and ticks this with the date.
+  get one on every fire, tell any agent and it will narrow the sweeper's idle line. Or tell any agent "turn on the sweeper's notifications".
+  - *Done when:* an agent reads the routine back and finds its push notifications on ((a) stays
+    withdrawn), and ticks this with the date.
 
 ## From your decisions of 2026-11-23
 
@@ -1883,15 +1884,21 @@ open PRs (#253 and #254).
   S67's PR is merged. docs/COMMANDER.md has the tick prompt and why each step is there (your
   design of 2026-11-25: a desktop scheduled task, RemoteTrigger, no GitHub login on H1).
   - Clone the repository to `D:\Mako\command` and stay on `main`; in it, run
-    `cmd /c git config --local credential.helper ""` (so a failed fetch can never ask you to
-    sign in to GitHub; `git config --local --get credential.helper` then prints an empty line);
-    make an empty folder `D:\Mako\command-state`.
+    `cmd /c 'git config --local credential.helper ""'` (so a failed fetch can never ask you to
+    sign in to GitHub). Keep the single quotes: without them, Windows PowerShell 5.1 drops the
+    empty `""`, so the command exits 1 and sets nothing (checked 2026-12-03 in a test repository;
+    CI checks it on every run, `scripts/credential-helper-quoting.Tests.ps1`). Then
+    `git config --local --list` must show the line `credential.helper=` (nothing after the `=`);
+    if it doesn't, stop and tell an agent. Make an empty folder `D:\Mako\command-state`.
   - Check H1 has no GitHub login: in PowerShell, `gh auth status` must say you are not logged in
     (or `gh` isn't installed), and Windows Credential Manager > Windows Credentials must list no
     `git:https://github.com` entry. If either has one, stop and ask an agent; don't remove a login
     another tool on H1 needs without deciding that first.
   - Copy the permission file from docs/COMMANDER.md "Permissions" to
-    `D:\Mako\command\.claude\settings.local.json`. Never set the task to bypass mode. (You
+    `D:\Mako\command\.claude\settings.local.json`. If you copied it before issue #441's PR
+    merged, copy it again: that PR added deny rules for other shells, `node -e`, `npm`, `npx` and
+    web search (D-109's `auto` mode decides anything the file doesn't name).
+    Never set the task to bypass mode. (You
     switched it to `auto` on 2026-12-06 after a 3:19 AM permission-prompt hang, D-109;
     docs/COMMANDER.md "Permissions" says what that leaves open.)
   - Set Mako's usage status line on H1. Open `%USERPROFILE%\.claude\settings.json` (create it with
@@ -1904,9 +1911,9 @@ open PRs (#253 and #254).
     step 27 already says, so the evening list doesn't depend on H1.
   - In Windows power settings, set H1 never to sleep while plugged in, and keep the Claude desktop
     app open.
-  - In the Claude desktop app, add a scheduled task named "Mako command tick": every 30 minutes,
-    created or started at about :10 past the hour (or set to :10 and :40 if the app asks for a
-    time), so one tick an hour lands between :07 and :25, folder `D:\Mako\command`, model Sonnet 5.5, permission mode Auto (your choice, 2026-12-06, D-109; it was default), with the one-line prompt
+  - In the Claude desktop app, add a scheduled task named "Mako command tick": hourly, created or
+    started at about :10 past the hour (or set to :10 if the app asks for a time; D-108, the way it
+    runs since 2026-12-06), so each tick lands between :07 and :25, folder `D:\Mako\command`, model Sonnet 5.5, permission mode Auto (your choice, 2026-12-06, D-109; it was default), with the one-line prompt
     in docs/COMMANDER.md "Set-up".
   - To stop everything: pause the routines on claude.ai/code/routines; the next tick sees the runner
     routine is off and starts nothing. Turning the "Mako command tick" task off stops only the
@@ -1919,7 +1926,7 @@ open PRs (#253 and #254).
     agent: the deny rules aren't applying.
   - *Verify (5 minutes, after the first tick between :07 and :25):* the tick ran with no permission
     prompt; `D:\Mako\command-state\log.md` has its line ("started …", "at cap …", "nothing READY"
-    or "usage not readable …"); a tick outside the window logged "outside window". If the log
+    or "usage not readable …"); a tick that starts outside :07 to :25 logs "outside window". If the log
     says "stopped: runner routine off" while the routine is on, "read failed", or, after an hour,
     only "outside window", tell an agent.
   - *Verify the one guard left to the prompt (2 minutes):* in a Claude Code session in

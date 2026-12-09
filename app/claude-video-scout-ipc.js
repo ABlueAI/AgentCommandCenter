@@ -78,7 +78,7 @@ function createClaudeVideoScoutIpc({
     };
     job.done = Promise.resolve().then(() => analyze({
       url: parsed.href, focus: focus.provided ? focus.value : '', settings: settings.settings,
-      baseEnv, killTree, verifyPolicy, signal: job.controller.signal,
+      baseEnv, killTree, verifyPolicy, log, signal: job.controller.signal,
       progress: (status) => send({ status }),
       transcribe: (pcm, { durationSeconds }) => askRenderer(job, 'transcript', { pcm: new Uint8Array(pcm) },
         transcriptTimeoutMs(durationSeconds), 'Local Whisper transcription timed out.', send),

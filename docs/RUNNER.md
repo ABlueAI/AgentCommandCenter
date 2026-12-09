@@ -17,13 +17,20 @@ proposed prompts are not rewritten here; aligning them is a follow-up.
 Since 2026-12-08 (Blue, D-115; docs/DECISIONS.md), building ahead wins over the prompts below
 (AGENTS.md "How work flows" step 2, "Build ahead"). When no `READY` row has all its Needs met and
 unclaimed, a fire may start the first `READY`, unclaimed row whose only unmet Need is one open PR
-that qualifies as that rule's #X, under the usual lock and parallel cap. A `builds-ahead` PR counts
+that qualifies as that rule's #X (at level one or two, D-116), under the usual lock and parallel cap. A `builds-ahead` PR counts
 as a live unit only as any other draft does. Step 5a resumes one only to keep building, to merge
 #X's head again while #X still qualifies, to move or close it if #X was closed unmerged (that
 rule's item 3), or, once #X has merged, to do that rule's item 4 and then the review loop; while #X
 is open, no review step, Codex request or mark-ready on it is due. The commander's reader
 (`app/commander-read.js`) leaves it out of its stalled runner PRs while it carries the label. The
 stored and proposed prompts are not rewritten here.
+
+Since 2026-12-08 (Blue, D-114; docs/DECISIONS.md), for the full-tilt week only: the all-day runner
+is on (D-108), and its stored prompt carries override 8, the issue fallback, recorded word for word
+in "Read back 2026-12-08 (D-114)" below. Override 8 ends after 2026-12-16 Eastern: from 2026-12-17
+a fire doesn't use it even while the stored text still has it, and the daily main chat removes it
+from the stored text and records the read-back here. Item 1 of the 2026-12-01 rules below ("stays
+off") no longer holds while D-108 has the runner on.
 
 Since 2026-12-01 (Blue: "yes i meant claude routines"; docs/DECISIONS.md, 2026-12-01), two usage
 rules win over everything below:
@@ -97,7 +104,7 @@ any READY session already claimed by an open PR titled with its ID (`Sxx:`), and
 early with that title (AGENTS.md "How work flows" step 1). The scheduled task keeps the PR #52
 prompt until an interactive session applies this one after Blue merges PR #83
 (BLUE-CHECKLIST.md step 26). Until then the old text runs; the runner reads AGENTS.md, which has
-the same rule once this PR merges, but whether it follows it without the prompt saying so is not
+the same rule once PR #83 merges, but whether it follows it without the prompt saying so is not
 verified.
 
 **Superseded on the live tasks (read 2026-10-23):** the prompt below is the PR #83 text. Since 05:48 UTC that
@@ -302,7 +309,7 @@ agent_logins: ABlueAgent, mako-agents[bot]
   draft with the `waits-for-merge` label and "waits for #X" in its TLDR (AGENTS.md "Merge order").
   It adds no new lock rule: step 5a clears the runner's own PRs under the usual lock and cap, and
   step 3 clears a waiting status PR without a lock, as it already runs step 8.
-- **Agent identity (this PR, 2026-11-11):** the runner and the digest recognise every login in
+- **Agent identity (PR #171, 2026-11-11):** the runner and the digest recognise every login in
   `agent_logins`, not only `ABlueAgent`. The runner's gate still needs a login other than `ABlueAI`
   (a `[bot]` login passes; so does a refusal of `get_me` that says the token is a GitHub App
   installation token, which has no user: not verified against a live App token). The digest only
@@ -338,6 +345,10 @@ agent_logins: ABlueAgent, mako-agents[bot]
   claude.ai/code and stop any runner session still working (a paused task doesn't stop a run
   already going). Its PRs keep their locks, which expire on their own.
 - **Resume:** switch it back on. The next :07 fire picks up where things stopped.
+- **Pause for a night** (the runner and the PR sweeper together): docs/SWEEPER.md "Pause for a
+  night" (Blue tells Mako main "pause tonight", or pauses both routines himself; "resume", or
+  un-pausing both and then telling Mako main "full sweep", brings them back and sweeps the pause's
+  merges).
 - Leave **Mako evening digest** on; it only reads. Mako's own Pause and Resume buttons come in S11.
 - Agents never pause, resume, edit or create these tasks on their own; the main chat applies
   changes when Blue asks.
@@ -395,14 +406,14 @@ PR that records it; agents never change scheduled tasks on their own.
 - Changes in PR #166 (merge order, 2026-11-05): both prompts below add the merge-order check, the
   `waits-for-merge` label and the "Merge order:" line (runner steps 3, 5a, 5b, 6, 8 and 10; digest
   steps 1 to 3). The live tasks keep their older text until BLUE-CHECKLIST.md step 50 applies them.
-- Changes in the agent-identity PR (2026-11-11): both prompts below name every login in
+- Changes in PR #171 (agent identity, 2026-11-11): both prompts below name every login in
   `agent_logins`; the runner's gate accepts a `[bot]` login; the `agent-running` label is gone and
   the `runner` label is set at creation; the digest may run as `ABlueAI`, says `AGENT ACCOUNT LOST,
   see runbook` instead of "waiting on step 7", and adds an agent-writes line. **The live tasks keep
   their older text until a BLUE-CHECKLIST.md step applies these prompts.** Step 50 applies whatever
   "Proposed runner prompt" and "Proposed digest prompt" say on `main` at that moment, so if Blue merges
-  this PR before doing step 50, step 50 covers it; if step 50 is already ticked, a new step is
-  needed (BLUE-CHECKLIST.md is owned by PR #169, so this PR adds none).
+  PR #171 before doing step 50, step 50 covers it; if step 50 is already ticked, a new step is
+  needed (BLUE-CHECKLIST.md is owned by PR #169, so PR #171 adds none).
 
 ### Read back 2026-11-26 (issue #304): the live tasks and the runner's stored prompt
 
@@ -487,11 +498,32 @@ issue #313 tracks aligning them):
   `chatgpt-codex-connector[bot]` and edited by no one else. The wrapper's first paragraph puts
   AGENTS.md over everything, so hard rule 9 wins. "Proposed stored text (issue #313)" below aligns
   overrides 3, 4 and 6.
+- **Override 4** says the PR sweeper "fires at :37 and on every merge". Blue removed the
+  push-to-`main` trigger on 2026-11-28, and docs/SWEEPER.md "Schedule" sets every 6 hours by
+  default (hourly only on the days it names); that section is the sweeper's schedule, so it wins
+  (builder's reading of docs/SWEEPER.md "Schedule"). "Proposed stored text (issue #313)" below
+  aligns it (issue #550).
+
+### Read back 2026-12-08 (D-114): override 8
+
+Read with `list_triggers` (read-only) on 2026-12-08 at about 21:35 UTC by the PR that records
+D-114; not changed by it. The "Mako all-day runner" (`trig_01LPKxs49xvwN7mcuGLGwyN8`) is on,
+`CRON_TZ=America/New_York 7 * * * *`, Opus 5.5, its stored prompt last updated 2026-12-08 at about
+07:34 UTC. Its text is the read-back of 2026-11-26 above with one item added before the closing
+paragraph, and that paragraph's "no READY row" now reads "no READY row and no qualifying issue".
+Override 8, as read:
+
+```text
+8. Issue fallback (Blue, 2026-12-08: "yes to all", for the full-tilt week through 2026-12-16). When no plan row qualifies this fire and you are under the cap, build one open issue instead of ending idle: the lowest-numbered open issue that (a) has none of the labels hold, lane: blue, lane: windows, needs-blue, agent-claimed, or any label starting "status:" (those are plan-row sync issues); (b) is not named as #N in the title or body of any open PR; (c) is not one of Codex's queued issues #196, #363, #366, #388, #395, #405, #406 or #477; and (d) needs no change to AGENTS.md, CLAUDE.md, `.claude/`, `.github/`, `agent-roles/`, docs/RUNNER.md or docs/SWEEPER.md, and nothing only Blue can do (a PC step, a credential, spending, a deletion outside the PR). Claim it at once with a draft PR titled `Fix #N: <short title>` from a `claude/` branch, then build it as override 5 says; an issue in a sensitive area gets security-reviewer on run 1 and the sensitive label, as AGENTS.md says. One issue per fire; it counts toward the cap. Skip an issue you find you can't fix in scope, with one comment on it saying why, and try the next.
+```
+
+"Proposed stored text (issue #313)" below doesn't carry override 8, because override 8 ends after
+2026-12-16: a session that applies that text before then keeps override 8 in it.
 
 ### Proposed stored text (issue #313)
 
 The all-day runner's stored prompt with its OVERRIDES aligned to `main` (issue #313). It is the
-read-back above with three changes and nothing else:
+read-back above with four changes and nothing else:
 
 - **Override 6** states Codex's pass as AGENTS.md "Hard rules" item 9 does (the 👍 after the latest
   head, a comment only by `chatgpt-codex-connector[bot]` and edited by no one else, no other
@@ -502,6 +534,10 @@ read-back above with three changes and nothing else:
 - **Override 4** cites docs/DECISIONS.md's 2026-11-24 entry "Blue's go on the UI" instead of
   "D-077", and override 6 cites the 2026-11-23 entry "hard rules, Codex's pass before ready"
   instead of "D-046"; docs/DECISIONS.md has neither number.
+- **Override 4** also says the PR sweeper "fires on the schedule docs/SWEEPER.md "Schedule" gives
+  (every 6 hours by default, never on a merge)" instead of "fires at :37 and on every merge"
+  (issue #550): Blue removed the push-to-`main` trigger on 2026-11-28, and docs/SWEEPER.md
+  "Schedule" sets every 6 hours by default.
 
 Not applied yet. After Blue merges this, an interactive Claude session (never the runner, whose
 stored text forbids changing any scheduled task) compares the task's stored prompt with the
@@ -520,7 +556,7 @@ YOUR INSTRUCTIONS live in the repository: read docs/RUNNER.md on main and follow
 
 3. parallel_cap is 4, whatever Runner settings says. Blue, 2026-11-24, before the weekly usage reset: "we need to prioritize maxing out here"; the cap of 4 is recorded as D-108 (docs/DECISIONS.md, 2026-12-06), and Runner settings says 4 too. The pacing limits in override 2 still bind first. Count as a live unit every open PR from a `claude/` branch that is a draft, has no needs-blue or waits-for-merge label, and was pushed to in the last 3 hours (cloud sessions Mako main starts don't carry lock markers, so they count this way), plus every live runner-lock marker on any other PR.
 
-4. Split with the PR sweeper. A second routine, the Mako PR sweeper, fires at :37 and on every merge, and does PR upkeep: merge conflicts, waits-for-merge, Codex PRs (opening, review, fixes), Codex review follow-up, review follow-through and marking PRs ready. So skip the prompt's step 5b (Codex PRs), skip the conflict and waits-for-merge parts of step 5a, and skip step 8 (the status PR). Your job is to BUILD: step 5a only to resume your own runner PRs that stopped mid-build (resume from "Where I stopped"), otherwise step 5c, a new session. Claude builds the UI rows (S14, S66, S18, S19, S20; Blue's decision sheet of 2026-11-16, and his go on the UI on 2026-11-24, docs/DECISIONS.md "Blue's go on the UI"): build them like any other row once docs/PLAN-1.1.md on main marks them READY and their Needs are met. Skip rows Codex builds (any row the plan or docs/SCHEDULE-1.1.md gives Codex, such as S54 and S63), rows whose Needs aren't met, rows waiting on Blue, and rows claimed by an open PR whose title starts with the session ID and a colon. Among READY rows, start the UI rows first (S66, then S18, S19 and S20 in parallel), then the rest in table order.
+4. Split with the PR sweeper. A second routine, the Mako PR sweeper, fires on the schedule docs/SWEEPER.md "Schedule" gives (every 6 hours by default, never on a merge), and does PR upkeep: merge conflicts, waits-for-merge, Codex PRs (opening, review, fixes), Codex review follow-up, review follow-through and marking PRs ready. So skip the prompt's step 5b (Codex PRs), skip the conflict and waits-for-merge parts of step 5a, and skip step 8 (the status PR). Your job is to BUILD: step 5a only to resume your own runner PRs that stopped mid-build (resume from "Where I stopped"), otherwise step 5c, a new session. Claude builds the UI rows (S14, S66, S18, S19, S20; Blue's decision sheet of 2026-11-16, and his go on the UI on 2026-11-24, docs/DECISIONS.md "Blue's go on the UI"): build them like any other row once docs/PLAN-1.1.md on main marks them READY and their Needs are met. Skip rows Codex builds (any row the plan or docs/SCHEDULE-1.1.md gives Codex, such as S54 and S63), rows whose Needs aren't met, rows waiting on Blue, and rows claimed by an open PR whose title starts with the session ID and a colon. Among READY rows, start the UI rows first (S66, then S18, S19 and S20 in parallel), then the rest in table order.
 
 5. Build to the end in this fire if you can: tests, CI, the full review loop from AGENTS.md (run 1 with the pre-ready reviewers), fixes, and mark ready when AGENTS.md step 5 is met. If the fire must end first, push, keep "Where I stopped" current and leave the lock to expire; the next fire or the sweeper continues.
 
