@@ -36,11 +36,12 @@ reported it on Blue's PC (checklist step 40), and issue #503 checked it again on
   ([env-vars](https://code.claude.com/docs/en/env-vars)); they don't mention the mode.
 
 So the levels hold through these lists, not through the mode. A High pane starts like Medium, and
-Mako says so: its header tooltip, and one Logs-tab line at each High launch, tell you to press
-Shift+Tab three times for auto mode. Reviewer and Codebase Scout get no such line: they have only
-Read, Grep and Glob, so they have no edits or commands for auto mode to let through (a read outside
-their folder may still ask) (#517). Turning the scrub off for High panes would start them in auto,
-but would break the AGENTS.md security rule; that is Blue's decision (issue #503's PR). Mako passes
+Mako then switches it to auto mode itself, with the scrub still on (issue #510; next section).
+Reviewer and Codebase Scout are not switched and get no Logs-tab line: they have only Read, Grep and
+Glob (main checks their deployed role files at each launch, `app/read-only-roles.js`), so they have
+no edits or commands for auto mode to let through (a read outside their folder may still ask)
+(#517). Turning the scrub off for High panes would start them in auto, but would break the AGENTS.md
+security rule, so Mako doesn't (issue #503's PR). Mako passes
 the rules below through
 `--allowedTools` and `--disallowedTools`. Claude Code applies both lists under the scrub
 (**verified** 2026-12-08, Claude Code 2.1.339, in print mode with the scrub on, asking the agent to
@@ -114,6 +115,45 @@ several values and would otherwise swallow the opening prompt. Mako also passes 
 - Changing the level doesn't change panes that are already running. Inside a pane, Claude Code's own
   Shift+Tab still cycles modes; Mako doesn't block that.
 - `auto` is available on Blue's plan: a pane reaches it with Shift+Tab, and starts in it with the
-  scrub off (**verified** 2026-12-08, Claude Code 2.1.339, issue #503).
+  scrub off (**verified** 2026-12-08, Claude Code 2.1.339, issue #503). Mako presses Shift+Tab for a
+  High pane itself (issue #510, below).
 - At every local level the pane starts in `default` mode while the scrub is on (see "The env scrub"
   above), so Minimum isn't in plan mode either: what holds there is the denied edit tools.
+
+## High panes switch to auto after start (issue #510)
+
+Since the scrub stays on, a High pane starts in default mode, and Mako moves it to auto mode once it
+is up, as Blue did by hand:
+
+- Main decides, from its own table: `pty-start` returns `switchMode: 'auto'` only for an unfenced
+  Claude pane (a bare `claude` pane or an unfenced role) at High, never for a fenced role, the
+  read-only Reviewer and Codebase Scout (#517: auto mode gains them nothing), Video Scout, a shell
+  or another CLI (`modeToSwitchTo` in `app/authority-level.js`). Minimum and Medium
+  aren't switched: their tool lists already hold them, and plan mode would change how a Minimum pane
+  works. Every pane launch path on `main` (New agent, the Agents list, Resume and Start fresh, the
+  Reviewer, the role launchers) starts panes through the same `openInAppTerminal`, so they all get
+  it; a later path that starts panes there (such as the Composer's dispatch, plan row S77) gets it too.
+- The renderer (`app/renderer/permission-mode-switch.js`) waits up to 120 s for Claude Code's input
+  box, waits 0.8 s for it to settle, then sends Shift+Tab (`ESC [ Z`) through `pty-write`, the
+  same checked path as typing, one press at a time. After each press it reads the status line just
+  under the input box on the pane's live screen and stops as soon as it shows "auto mode on".
+- It never presses while a dialog is on screen: a start-up dialog (trust this folder, a numbered
+  choice) is waited out, and the key Blue answers it with doesn't stop the switch; a dialog that
+  opens mid-switch (a tool permission) gets no key, and the switch ends as a failure. It never sends
+  more than 4 presses (one full cycle) and stops at "bypass permissions" if that ever shows.
+  In a resumed pane, the conversation down to its last entry (a `●` or `⎿` line) above the input
+  box is history and isn't read as a dialog; everything after that entry still is, so a reply's
+  own later lines that read like a dialog leave the tag at "High ⚠" rather than risk a press.
+- Once the prompt is up, Blue's own input stops it at once: a key, Shift+Enter, a paste (Ctrl+V,
+  right-click or native), Pause all or Interrupt. So does the pane closing or its process exiting.
+  Dictation isn't counted as input yet (a follow-up); it can only add to what the pane receives.
+- Every outcome is one Logs-tab line. A failure (no prompt, no answer to a press within 5 s, auto
+  never came round, the screen couldn't be read, Blue's input first, the pane closed or exited) also
+  turns the pane's High tag to "High ⚠" with the reason in its tooltip.
+- What 2.1.339 shows (**verified** 2026-12-08, Claude Code 2.1.339 on Blue's laptop, started with
+  `--permission-mode auto` and the scrub on in node-pty, its output replayed into xterm.js): each
+  Shift+Tab steps default, "accept edits on", "plan mode on", "auto mode on", then "manual mode on"
+  (default again). The switch, run against that real Claude Code, reached auto in 3 presses, accept
+  edits in 1 and plan in 2, about 2 s after the prompt showed.
+- If a later Claude Code changes that text, the switch says it couldn't confirm auto mode rather
+  than guess; its tests pin the 2.1.339 screens (`app/renderer/permission-mode-switch.test.js`).

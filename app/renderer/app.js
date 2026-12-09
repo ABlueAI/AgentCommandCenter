@@ -503,6 +503,13 @@ function resizeLivePty(id, cols, rows) {
 // UTF-8 (3 bytes per unit; a surrogate pair is 4 bytes for 2 units), and a chunk never ends between
 // the two halves of a surrogate pair.
 const PTY_WRITE_CHUNK_UNITS = 16384;
+// #510: Blue's Pause all or Interrupt reaches a pane: stop its switch to auto mode first, so Mako
+// presses no key into a pane he just paused or interrupted.
+function stopModeSwitch(id) {
+  const t = terms.get(id);
+  if (t && t.modeSwitch) t.modeSwitch.noteUserInput();
+}
+
 function ptyWriteChunked(id, data) {
   if (typeof data !== 'string' || data.length <= PTY_WRITE_CHUNK_UNITS) { cc.ptyWrite(id, data); return; }
   for (let at = 0; at < data.length;) {
@@ -617,6 +624,13 @@ async function openInAppTerminal(opts = {}) {
   } catch { /* no WebGL here — xterm keeps its DOM renderer */ }
   fit.fit();
   if (!claudeVideoScout) term.onData((d) => ptyWriteChunked(id, d));
+  // #510: the switch to auto mode for a High pane (created once main accepts the start, below). Blue's
+  // own input in the pane stops it, so his keys win over Mako's: a key (onKey), and the inputs the
+  // custom key handler and paste listeners below take before xterm sees them (Shift+Enter, Ctrl+V,
+  // right-click and native paste). Pause all and Interrupt stop it through stopModeSwitch (boot).
+  let modeSwitch = null;
+  const noteBlueInput = () => { if (modeSwitch) modeSwitch.noteUserInput(); };
+  term.onKey(noteBlueInput);
   term.onResize(({ cols, rows }) => resizeLivePty(id, cols, rows));
   // Clipboard, mirroring Windows Terminal / VS Code (not the purist xterm convention):
   //   Ctrl+V (or Ctrl+Shift+V)  -> paste
@@ -643,12 +657,14 @@ async function openInAppTerminal(opts = {}) {
     paneId: id,
   });
   const clipboardFailed = () => appendLog(`[clipboard ${id}] Clipboard operation failed\n`);
-  const pasteFromClipboard = () => { clip.pasteIntoPty().catch(clipboardFailed); };
+  // #510: a paste is Blue's input, so it stops the switch to auto mode (Ctrl+V and right-click).
+  const pasteFromClipboard = () => { noteBlueInput(); clip.pasteIntoPty().catch(clipboardFailed); };
   term.attachCustomKeyEventHandler((e) => {
     // Shift+Enter -> newline in Claude Code panes (term-keys.js). preventDefault stops the browser
     // keypress that would otherwise make xterm also send a submitting CR.
     const remap = window.ccTermKeys.resolveKey(e, paneCli);
     if (remap.handled) {
+      noteBlueInput();
       if (remap.send) {
         e.preventDefault();
         if (!term.options.disableStdin) ptyWriteChunked(id, remap.send);
@@ -679,6 +695,7 @@ async function openInAppTerminal(opts = {}) {
   termBody.addEventListener('paste', (e) => {
     e.preventDefault();
     e.stopImmediatePropagation();
+    noteBlueInput();
     try { clip.pasteText(e.clipboardData?.getData('text/plain')); }
     catch { clipboardFailed(); }
   }, true);
@@ -893,6 +910,7 @@ async function openInAppTerminal(opts = {}) {
       cc.claudeVideoScoutCancel(id);
     }
     else cancelPty();
+    if (modeSwitch) modeSwitch.noteExit('the pane closed');
     term.dispose(); pane.remove(); terms.delete(id);
     if (needsYouStrip) needsYouStrip.remove(id);
     if (pauseAll) pauseAll.forget(id);
@@ -965,6 +983,42 @@ async function openInAppTerminal(opts = {}) {
     return id;
   }
 
+  // #510: switch this pane to the mode main named, once Claude Code's prompt is up. Reads the live
+  // screen (not scrolled history) from xterm's buffer; never fails silently: a missing module, or any
+  // outcome, is one Logs line, and a failure also marks the pane's High tag.
+  function startModeSwitch(mode) {
+    const switcher = window.ccPermissionModeSwitch;
+    const head = pane.querySelector('.term-head');
+    if (!switcher) {
+      const r = { ok: false, target: mode, mode: null, presses: 0, reason: 'permission-mode-switch.js is missing' };
+      appendLog(`[authority] Mako could NOT put the pane in ${mode} mode: ${r.reason}. Press Shift+Tab in the pane yourself.\n`);
+      if (window.ccPaneHeader) window.ccPaneHeader.markModeSwitch(head, r);
+      return;
+    }
+    const s = switcher.createPermissionModeSwitch({
+      target: mode,
+      readLines: () => {
+        const buf = term.buffer.active;
+        const lines = [];
+        for (let i = 0; i < term.rows; i += 1) {
+          const line = buf.getLine(buf.baseY + i);
+          lines.push(line ? line.translateToString(true) : '');
+        }
+        return lines;
+      },
+      write: (data) => cc.ptyWrite(id, data),
+      onDone: (r) => {
+        modeSwitch = null;
+        paneData.modeSwitch = null;
+        appendLog(`[terminal ${id}] ${switcher.describeResult(r)}`);
+        if (window.ccPaneHeader) window.ccPaneHeader.markModeSwitch(head, r);
+      },
+    });
+    modeSwitch = s;
+    paneData.modeSwitch = s;
+    s.start();
+  }
+
   // Exactly one ptyStart for shell or agent launches, after the pane is visible and owned.
   // S09: `resumeSessionId` comes only from main's own offer (offerResume, above boot); main checks it again.
   ptyRequested = true;
@@ -1000,6 +1054,10 @@ async function openInAppTerminal(opts = {}) {
         paneData.ptyState = 'running';
         term.options.disableStdin = false;
         resizeLivePty(id, term.cols, term.rows);
+        // #510: main names the mode to switch to (only 'auto', only for an unfenced Claude pane at
+        // High); the renderer never picks one. It reads the pane's live screen and presses Shift+Tab
+        // through the same pty-write path as typing. Its outcome goes to Logs and the High tag.
+        if (res.switchMode) startModeSwitch(res.switchMode);
       }
       // `ptyStart` is the operation that lets main bind an eligible pane. Boot's earlier snapshot can
       // therefore be legitimately unbound; pull main's post-start truth before Blue uses the bar.
@@ -1936,7 +1994,7 @@ async function boot() {
   // starts while paused. The shell's button turns on only once this exists (connectPauseAll).
   pauseAll = window.ccPauseAll
     ? window.ccPauseAll.createPauseAll({
-        write: (paneId, data) => cc.ptyWrite(paneId, data),
+        write: (paneId, data) => { stopModeSwitch(paneId); cc.ptyWrite(paneId, data); },
         livePanes: () => [...terms.keys()],
         log: appendLog,
         notify: (text, ms) => { if (shell) shell.showNotice(text, ms); },
@@ -1967,6 +2025,7 @@ async function boot() {
     const t = terms.get(id);
     if (t && !closed) {
       t.ptyState = 'exited';
+      if (t.modeSwitch) t.modeSwitch.noteExit('its process exited');
       t.term.options.disableStdin = true;
       t.usageParser?.flush();
       t.term.write('\r\n\x1b[90m[process exited — close this pane]\x1b[0m\r\n');
@@ -2122,7 +2181,7 @@ try {
       return { title: text('.term-head .name'), branch: text('.term-head .branch-tag'), authority: text('.term-head .auth-tag'), role: t.role && ROLES[t.role] ? ROLES[t.role].label : '' };
     },
     focusPane: focusPaneFromStrip,
-    write: (paneId, data) => cc.ptyWrite(paneId, data),
+    write: (paneId, data) => { stopModeSwitch(paneId); cc.ptyWrite(paneId, data); },
   });
 } catch {
   controlFocus = null;

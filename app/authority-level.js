@@ -17,6 +17,9 @@
 // shell panes have no Claude permission mode. For those, a level other than Maximum is recorded as
 // not applied (`applied: false`, shown in the Logs tab by the caller), never silently changed.
 
+// #510 / #517: the read-only roles (pure, no I/O), never switched to auto mode.
+const { READ_ONLY_ROLES } = require('./read-only-roles');
+
 const LEVEL = Object.freeze({
   MINIMUM: 'minimum',
   MEDIUM: 'medium',
@@ -127,7 +130,23 @@ function authorityArgs(launch, extraDeny) {
   return out + modeArg;
 }
 
+// #510: the mode the renderer switches this pane to after it starts, or null. With Mako's env scrub
+// on (CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1), Claude Code ignores --permission-mode and starts in
+// default mode, so a High pane has to be moved to auto with Shift+Tab once it is up
+// (renderer/permission-mode-switch.js). Only High's auto: Minimum and Medium already hold through
+// their tool lists (#503), and plan mode would change how a Minimum pane works. Never a fenced role
+// (no mode at all), never a Video Scout pane, which runs no Claude Code, and never a read-only role
+// (Reviewer, Codebase Scout): main has checked that its deployed file grants only Read, Grep and
+// Glob (read-only-roles.js), so auto mode lets nothing more through and the keystrokes would gain
+// nothing (#517; the #515 merge with #518, decided under D-090).
+function modeToSwitchTo(launch) {
+  if (!launch || launch.videoScout === true) return null;
+  if (READ_ONLY_ROLES.includes(launch.role)) return null;
+  if (!permissionModeArg(launch)) return null;
+  return launch.permissionMode === PERMISSION_MODE[LEVEL.HIGH] ? launch.permissionMode : null;
+}
+
 module.exports = {
   LEVEL, LEVELS, PERMISSION_MODE, ALLOWED_TOOLS, DISALLOWED_TOOLS, CLOUD_SESSION_URL, REASON,
-  applyAuthority, permissionModeArg, authorityArgs,
+  applyAuthority, permissionModeArg, authorityArgs, modeToSwitchTo,
 };
