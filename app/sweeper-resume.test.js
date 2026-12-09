@@ -59,13 +59,17 @@ const checkAt = changes.indexOf('CHANGE-CHECK (Blue, 2026-12-01');
 const dailyAt = changes.indexOf('- Daily full sweep:');
 const resumeAt = changes.indexOf('- Full sweep after a resume');
 const commandsAt = changes.indexOf('- Run exactly these five commands:');
-assert(checkAt >= 0 && dailyAt > checkAt && resumeAt > dailyAt && commandsAt > resumeAt,
-  'CHANGE-CHECK: the resume bullet sits with the daily full sweep, before the five commands run');
+assert(checkAt >= 0 && resumeAt > checkAt && dailyAt > resumeAt && commandsAt > dailyAt,
+  'CHANGE-CHECK: the resume bullet comes before the daily full sweep, so a resume at 1 AM still writes its line');
+assert(bullet.includes('checked first, before the daily full sweep below, so the line is written at any hour'),
+  'CHANGE-CHECK: the resume bullet says it is checked before the daily full sweep');
 
 // The short prompt decides before any file is read, so it must carry the same skip.
 const stepThree = shortPrompt.split('\n').find((l) => l.startsWith('3. Change-check')) || '';
-assert(stepThree.includes(`If the session that started this fire by hand added, after this prompt, a line that reads exactly ${LINE}, skip it too, write that line first in your report and go to step 4`),
+assert(stepThree.includes(`If the session that started this fire by hand added, after this prompt, a line that reads exactly ${LINE}, skip it, write that line first in your report and go to step 4`),
   'short prompt step 3: only a line added by hand after the prompt skips to the full sweep');
+assert(stepThree.indexOf(LINE) >= 0 && stepThree.indexOf(LINE) < stepThree.indexOf('prints 01'),
+  'short prompt step 3: the resume line is checked before the 1 AM daily full sweep, so a resume at 1 AM still writes it');
 assert(stepThree.includes('this prompt\'s own mention of the line never counts'),
   'short prompt step 3: its own mention of the line never triggers it');
 // The prompt quotes the line inside a sentence; no line of the prompt is the bare trigger line itself.
