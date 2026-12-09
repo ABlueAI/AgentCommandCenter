@@ -1380,7 +1380,14 @@ handleTrustedIpc('list-repos', async () => {
     repos = fs.readdirSync(s.projectsRoot, { withFileTypes: true })
       .filter(d => d.isDirectory() && fs.existsSync(path.join(s.projectsRoot, d.name, '.git')))
       .map(d => path.join(s.projectsRoot, d.name));
-  } catch { /* projectsRoot missing — return empty */ }
+  } catch (error) {
+    // Issue #520: the list stays empty so the window still opens, but the reason reaches Logs
+    // (a missing folder, no permission, a disconnected drive), never a silent empty dropdown.
+    const code = helperError(error);
+    reportIpcRefusal('list-repos', code === 'ENOENT'
+      ? `the projects folder does not exist (${s.projectsRoot}); choose it with the folder button, so no repos are listed`
+      : `the projects folder could not be read (${code}: ${s.projectsRoot}), so no repos are listed`);
+  }
   return { root: s.projectsRoot, repos, selectedRepo: s.selectedRepo };
 });
 
