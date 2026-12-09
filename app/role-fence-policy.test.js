@@ -162,6 +162,17 @@ section('#587 \u2014 the hook runs through an absolute node path, never a bare p
     fsx: { existsSync: () => false, realpathSync: (p) => p }, hashFile, platform: 'win32',
   });
   assert(!bothMissing.ok && bothMissing.reason === REASON.HOOK_FILE_MISSING, '#587 with the hook and node.exe both missing, the hook file is reported first');
+  {
+    // CodeQL: a long hostile interpreter path must refuse quickly (no regex backtracking), on both forms.
+    const t0 = Date.now();
+    const hostile = '/' + 'a!/'.repeat(40000) + 'x';
+    const rPosix = assertFencedRoleDefinition({
+      role: 'web-scout', text: build({ nodePath: hostile, hookPath: '/h/fence-write.js' }), canonicalHookPath: '/h/fence-write.js',
+      canonicalNodePath: '/usr/local/bin/node', trackedHookSha256: TRACKED_SHA, fsx, hashFile, platform: 'linux',
+    });
+    const rWin = check(build({ nodePath: 'C:/' + 'a!/'.repeat(40000) + 'x' }));
+    assert(!rPosix.ok && !rWin.ok && Date.now() - t0 < 2000, '#587 a very long hostile interpreter path is refused quickly');
+  }
   const withSpaces = check(build({ nodePath: 'C:/Program Files (x86)/nodejs/node.exe' }));
   assert(!withSpaces.ok && withSpaces.reason === REASON.NODE_FILE_MISSING, '#587 a path with spaces and parentheses parses, then fails only on existence');
   const posix = assertFencedRoleDefinition({

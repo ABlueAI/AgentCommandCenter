@@ -229,7 +229,7 @@ const BARE_NODE_FORM = /^node\s+"(.+)"$/;
 // An absolute local path to node.exe (Windows) or node (elsewhere): a drive letter or a leading slash,
 // forward or back slashes, no dot segment, no character a path can't hold.
 const NODE_PATH_WIN = /^[A-Za-z]:[\\/](?:[^"\\/:*?<>|]+[\\/])*node\.exe$/i;
-const NODE_PATH_POSIX = /^\/(?:[^"\\:*?<>|]+\/)*node$/;
+const NODE_PATH_POSIX = /^\/(?:[^"\\:*?<>|/]+\/)*node$/;   // a segment never holds a slash: no ambiguity to backtrack on
 function isAbsoluteNodePath(p, platform) {
   const form = platform === 'win32' ? NODE_PATH_WIN : NODE_PATH_POSIX;
   return form.test(p) && !p.split(/[\\/]/).some((seg) => seg === '.' || seg === '..');
