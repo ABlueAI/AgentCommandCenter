@@ -1787,9 +1787,12 @@ open PRs (#253 and #254).
   S67's PR is merged. docs/COMMANDER.md has the tick prompt and why each step is there (your
   design of 2026-11-25: a desktop scheduled task, RemoteTrigger, no GitHub login on H1).
   - Clone the repository to `D:\Mako\command` and stay on `main`; in it, run
-    `cmd /c git config --local credential.helper ""` (so a failed fetch can never ask you to
-    sign in to GitHub; `git config --local --get credential.helper` then prints an empty line);
-    make an empty folder `D:\Mako\command-state`.
+    `cmd /c 'git config --local credential.helper ""'` (so a failed fetch can never ask you to
+    sign in to GitHub). Keep the single quotes: without them, Windows PowerShell 5.1 drops the
+    empty `""`, so the command exits 1 and sets nothing (checked 2026-12-03 in a test repository;
+    CI checks it on every run, `scripts/credential-helper-quoting.Tests.ps1`). Then
+    `git config --local --list` must show the line `credential.helper=` (nothing after the `=`);
+    if it doesn't, stop and tell an agent. Make an empty folder `D:\Mako\command-state`.
   - Check H1 has no GitHub login: in PowerShell, `gh auth status` must say you are not logged in
     (or `gh` isn't installed), and Windows Credential Manager > Windows Credentials must list no
     `git:https://github.com` entry. If either has one, stop and ask an agent; don't remove a login

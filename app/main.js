@@ -59,6 +59,7 @@ const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = requir
 const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
 const { openFenceRefusalLog } = require('./fence-refusal-log');
 const { createPtyStartAuthority } = require('./pty-start-authority');
+const { readOnlyToolsDrift } = require('./read-only-roles');
 // PRODUCTION PANE STATUS — docs/OSS-PROCUREMENT-pane-status.md,
 // "BLUE SUBSYSTEM VERDICT: BUILD FRESH". Advisory, pane-ID-bound Claude Code lifecycle status with
 // reversible setup and removal. Requiring these modules is inert: the controller listens on nothing,
@@ -2034,6 +2035,7 @@ const ptyStartAuthority = createPtyStartAuthority({
     return withAuthority;
   },
   resolveDefinition: (req) => roleDefinitionResolver.resolve(req),
+  checkRoleTools: (role, tools) => readOnlyToolsDrift(role, tools),
   assertPolicy: (req) => assertFencedRoleDefinition({
     role: req.role,
     text: req.text,
@@ -2044,7 +2046,9 @@ const ptyStartAuthority = createPtyStartAuthority({
     platform: process.platform,
   }),
   // Bounded visible refusal on the same main-error channel the launcher/nav refusals use — reason
-  // CONSTANT only, never a path, prompt, environment value, or other renderer payload.
+  // CONSTANT only, never a path, prompt, environment value, or other renderer payload. It also
+  // carries #524's role-tools line: main's role name and only plain tool names from the deployed
+  // file (read-only-roles.js), never other file text.
   logRefusal: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
 });
 // Both launchers check the sender and authorize the directory before resolving or spawning an

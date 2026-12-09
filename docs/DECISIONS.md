@@ -2,6 +2,28 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+## 2026-12-08: build modes with a guaranteed end (D-117)
+
+Blue said these on 2026-12-08 at about 22:35 ET in his desktop main chat (Mako main), which relayed
+them to the session that wrote this PR; his words are quoted as that hand-off relayed them (not
+verified here: this cloud session can't see that chat). They came up in the full-tilt build week
+(D-114 and D-116), whose settings are spread over the runner's stored prompt, the sweeper's schedule
+and AGENTS.md, with an end date kept by hand. The new row S95 builds them into Mako
+(docs/PLAN-1.1.md, "S95 details"); merging this PR approves that row and the readings below. 🤖
+marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-117: build modes, per repository, each with a guaranteed end.** Build pacing becomes a mode, not a set of one-off settings: three modes, set per repository, each setting how many lanes run, how far they build ahead, the PR sweeper's speed and the usage target. It is permanent and built into Mako, driven by the Composer. | "make it a mode with a guaranteed end, Each mode sets how many lanes run, how far they build ahead, the sweeper's speed and the usage target. YES ... As a permanent solution"; "three modes set per repo"; "something into Mako that's driven by the composer" |
+| **D-117: Claude Squad's pattern.** Mako takes Claude Squad's pattern (its session list with each session's status, and pause and resume per session), not its code; its auto-yes is not taken as a mode setting (the 🤖 line below). Record: docs/decisions/OSS-build-mode.md, PATTERN-MINE. | "adopt the pattern ... from Claude Squad" |
+| **D-117: full tilt ends on 2026-12-16.** The current full-tilt week (D-114's settings and D-116's lanes) is the first full-tilt mode, and it ends on 2026-12-16, as D-114 already says. | full tilt "should end on 12/16" |
+| **The three modes' settings (from the hand-off).** Off, steady and full tilt. Lanes: 0, up to 2, up to 6. Build-ahead depth: 0, 1, 2 levels. Bundling: no, no, up to 5 issues. PR sweeper: every 6 hours, every 6 hours, hourly. Usage target per 5-hour window: none, under about 50%, about 95%. A switch next to Pause all in the control room, with the mode and its end shown in the top bar; tests for each mode's limits and the automatic drop to steady at the end date. | Not Blue's quoted words: the main chat's hand-off gives these numbers with D-117 (not verified as his). |
+| **🤖 Claude decided: which modes need an end date.** Off and full tilt can't be set without an end date, and each drops to steady at its end, so neither can be left on by mistake. Steady is the default and runs until it is changed: its "end" would only drop it to steady again. The hand-off asked for an end date on each mode; dropping steady to steady would do nothing, so steady takes none. | Builder's reading of "a mode with a guaranteed end". |
+| **🤖 Claude decided: auto-yes is not a mode setting.** Claude Squad's auto-yes accepts every prompt; in Mako a pane's authority level (S10) and the safe phrase (S79) decide what it may do on its own, and no mode widens them. | Builder's reading of "adopt the pattern". |
+| **🤖 Claude decided: S95's place.** Lane A, last (after S94): it changes the same main-process and dispatch files, and lane A builds one row at a time. Blue can move it earlier on the PR. | Builder's reading. |
+| **🤖 Claude decided: S95 is proposed for 1.1.** The freeze's default for a new non-security item is the 1.2 queue, and only Blue's word moves one into 1.1. The builder reads "As a permanent solution" and "something into Mako" as wanting it now (it lets sessions run unattended without a by-hand end date, one of 1.1's tests), so it is proposed for 1.1, and Blue's merge of this PR is his word; he moves it to the 1.2 queue on this PR if he wants. | Builder's reading. |
+| **🤖 Claude decided: until S95 is built.** Today's settings (D-114's and D-116's) are the first full tilt. D-114 still ends after 2026-12-16 Eastern as it says. From 2026-12-17 the main chat runs steady by hand: at most 2 lanes and a usage target under about 50%, and its evening merge list says which mode is running, so the drop is seen, not remembered. This narrows D-116 item (4) (lanes until about 95% of each window) for that time; AGENTS.md "Build lanes" and D-116's build-ahead and bundling rules stay as written until S95 makes them follow the mode. Nothing in this PR changes a routine, a scheduled task or AGENTS.md. | Builder's reading. |
+
 ## 2026-12-08: self-running lanes (D-116) and full-tilt settings (D-114)
 
 Blue said these on 2026-12-08 in his desktop main chat (Mako main), which relayed them to the
@@ -160,6 +182,31 @@ session can't see that chat). 🤖 marks lines that are the builder's, not Blue'
 | **Remove must not lose work.** Mako's Remove never forces: a worktree with uncommitted or untracked files, or with commits on no remote branch, is refused with the counts and nothing is removed; a clean one is removed with plain `git worktree remove`; the branch is never deleted. | "fix it" (2026-12-03), about the forced removal |
 | **Local listeners need four checks.** Mako opens no TCP, HTTP or WebSocket listener and no debug port (audited 2026-12-03). One may only be added together with: bind to 127.0.0.1 only; Host and Origin allow-list checks; a per-session secret; rate limiting. `app/no-network-listener.test.js` fails when app code or `scripts/` gains a listener, until the PR adds it to the test's allow-list. | "sounds good lets do it." (2026-12-03), about checks on Mako's local server |
 | **🤖 Claude decided: no "remove anyway" path.** A forced removal after a confirmation has a time-of-check gap; the refusal says what to do instead (commit and push, or remove by hand). | — |
+
+## 2026-12-03: Blue's answers of 2026-12-03 (D-096 to D-101)
+
+Blue said these on 2026-12-03 in his main chat (Mako main); his words are quoted as the hand-off
+for this PR relayed them (not verified here: this cloud session can't see that chat). The hand-off
+also calls the plan question "D-048" and the runner's switch-off "D-094": those are numbers from
+Blue's vault, not entries in this file. How docs/SWEEPER.md, docs/RUNNER.md, docs/COMMANDER.md and
+BLUE-CHECKLIST.md carry them out is proposed in this PR; merging it approves that. 🤖 marks lines
+that are the builder's, not Blue's.
+
+Later decisions replaced two of them before this PR merged, so it carries no rule-file text for
+either: D-098 by D-108 (2026-12-06: the all-day runner is on), and D-099 by D-118 H (2026-12-08:
+"#412's night sweeper schedule is dropped; the build modes set the sweeper's speed", as relayed by
+Mako main, not verified here; PR #544). They stay below as what Blue said on 2026-12-03.
+
+| Decision | Blue's words |
+|---|---|
+| **D-096: S48's vault reaches a cloud agent through Git**, the vault's private repository that checklist step 56 syncs to, not another sync route. Builder's reading of the question ("vault route for S48", as the hand-off names it); S48's row and step 56 are unchanged here, and S48's PR builds on it. | "Git, 100%" |
+| **D-097: the plan stays Claude Max 5x for now** (the question was Max 5x or 20x); Blue upgrades if it isn't enough. Builder's reading: an upgrade is new spending, so it stays Blue's call ("Deciding without asking"); no agent changes anything for it, and `parallel_cap` in docs/RUNNER.md is unchanged. | "sticking with the 5x for now will upgrade to (10x?) if its not enough" |
+| **D-098: the all-day runner goes back on when the commander is set up on H1.** It has been off since 2026-11-27 and stayed off on 2026-12-01 (the 2026-12-01 entry below). Blue's main chat (Mako main) switches the "Mako all-day runner" routine on once Blue tells it the commander runs on H1 (checklist step 80); until then it stays off (docs/RUNNER.md, docs/COMMANDER.md). Replaces the 2026-12-01 entry's "stays off until a plan row is due for it". | "yes - we will turn it back on when the commander is set up. the H1 is needed for that to be useful." |
+| **D-099: the PR sweeper runs hourly at night.** From the first night the commander runs on H1: hourly at :37 from 21:37 to 02:37 Eastern, and by day at 07:37, 13:37 and 19:37 (`CRON_TZ=America/New_York 37 0-2,7,13,19,21-23 * * *`); the daily 01:37 full sweep and the change-check that stops early stay. Until that night the 6-hour schedule stays. Mako main applies the cron to the routine. Replaces the 2026-12-01 entry's 6-hour default from that night on; the busy-day hourly schedule stays. | Asked "hourly from 10 PM to 7 AM, every 6 hours by day, starting the night the commander runs?": "yes, i think this will work fine. if i need to pause for a night, how should i go about doing so?" Later: "some buidling through the day then 9pm to 3am is sweeper every hour and constantly moving PRs." |
+| **🤖 Claude decided: the night ends at 02:37, not 7 AM.** Blue's later words ("9pm to 3am") replace the first proposal's "10 PM to 7 AM"; the last hourly fire, 02:37, ends before 3 AM, when H1's Windows Update restarts begin (relayed by the hand-off). The day fires keep 07:37, 13:37 and 19:37 from the 6-hour schedule, so no gap is longer than 6 hours and the change-check's 380-minute window still covers every gap. | Builder's reading of "9pm to 3am" (2026-12-03). |
+| **🤖 Claude decided: how Blue pauses for a night** (his question "if i need to pause for a night, how should i go about doing so?"). He tells Mako main "pause tonight", which pauses both routines, the PR sweeper and the all-day runner, on claude.ai/code/routines; or he pauses both there himself and tells the commander "stop", which, for a scheduled task with no chat, needs nothing more: a paused runner routine makes every tick start nothing; to stop its ticks too, he turns off the "Mako command tick" task on H1. To resume: "resume" to Mako main, or un-pause both (and turn the tick task back on if he turned it off). Merges made in the 6 hours 20 minutes before the pause or during it may wait for the next 01:37 full sweep, and fires before it end "nothing to do" without having seen them (a follow-up issue gives the first fire after a resume a full sweep). Wording: docs/SWEEPER.md "Pause for a night". | Builder's reading, answering Blue's question (2026-12-03). |
+| **D-100: rail favourites and sorting go inside S73**, the agent-list redesign in PR #402: Blue can favourite and sort projects so his chosen ones always stay on the rail. Blue's exception to the 2026-12-01 scope freeze (AGENTS.md "Scope freeze": from 2026-12-01, anything new that isn't vital to security goes to the 1.2 queue, and an agent never adds to 1.1 on its own). | "yes, inside S73 (the agent-list redesign in #402" |
+| **D-101: the account guard in PR #345 fails closed.** PR #345 sets the hook's `onFailure: "block"` and makes unreadable hook input refuse, so a guard that can't run refuses visibly. It replaces, for the guard's failure mode only, the 2026-11-04 entry's "everything else goes ahead" (on `main`, `.claude/settings.json` leaves `onFailure` unset). PR #345 records the details in its own 2026-12-03 entry; this line gives the decision its number. | "a - yes block" |
 
 ## 2026-12-02: plan rows that waited only on a cut PC check are done (follows D-095)
 
