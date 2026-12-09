@@ -87,18 +87,22 @@
   // A line that starts a conversation entry: an assistant reply or tool call (●) or a tool's result (⎿).
   const CONVERSATION = /^\s*[●⎿]/;
 
-  // The input box is up and no dialog shows. Claude Code draws its live dialog or input box at the
-  // bottom, under the conversation, so once a conversation entry shows above the input box (a resumed
-  // pane), the lines above the box are history: a numbered message there ("❯ 1. Fix the tests") or a
-  // reply that says "Esc to cancel" must not hold the switch back (#515, Codex's finding). Only the box
-  // and what is under it are checked then. With no conversation above it (a first start), the whole
-  // screen is checked, so a start-up dialog drawn above the box still holds it.
+  // The input box is up and no dialog shows. In a resumed pane, the lines down to the last conversation
+  // entry above the input box are history: a numbered message there ("❯ 1. Fix the tests") or a reply
+  // line that says "Esc to cancel" must not hold the switch back (#515, Codex's finding). Everything
+  // after that entry is checked, the input box and what is under it included, because a live dialog
+  // (a tool-permission prompt, for one) is drawn after the conversation, and whether Claude Code keeps
+  // the input box on screen under it is not verified. So a reply's own later lines still hold the switch
+  // when they read like a dialog; that ends in a visible "High ⚠", never a key pressed into a dialog.
+  // With no conversation entry above the box (a first start), the whole screen is checked.
   function promptReady(lines) {
     const at = promptLine(lines);
     if (at < 0) return false;
-    const history = lines.slice(0, at - 1).some((l) => CONVERSATION.test(l));
-    const live = history ? lines.slice(at - 1) : lines;
-    return !live.some((l) => DIALOG.test(l));
+    let lastEntry = -1;
+    for (let i = at - 2; i >= 0; i -= 1) {
+      if (CONVERSATION.test(lines[i])) { lastEntry = i; break; }
+    }
+    return !lines.slice(lastEntry + 1).some((l) => DIALOG.test(l));
   }
 
   /**

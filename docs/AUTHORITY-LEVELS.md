@@ -141,6 +141,9 @@ is up, as Blue did by hand:
   choice) is waited out, and the key Blue answers it with doesn't stop the switch; a dialog that
   opens mid-switch (a tool permission) gets no key, and the switch ends as a failure. It never sends
   more than 4 presses (one full cycle) and stops at "bypass permissions" if that ever shows.
+  In a resumed pane, the conversation down to its last entry (a `●` or `⎿` line) above the input
+  box is history and isn't read as a dialog; everything after that entry still is, so a reply's
+  own later lines that read like a dialog leave the tag at "High ⚠" rather than risk a press.
 - Once the prompt is up, Blue's own input stops it at once: a key, Shift+Enter, a paste (Ctrl+V,
   right-click or native), Pause all or Interrupt. So does the pane closing or its process exiting.
   Dictation isn't counted as input yet (a follow-up); it can only add to what the pane receives.

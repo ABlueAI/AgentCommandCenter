@@ -74,8 +74,12 @@ assert(!S.promptReady(spoof), 'a permission dialog whose agent-printed text spoo
 const history = ['❯ 1. Fix the tests', '   2. Then trust this folder', '', '● Done. In the picker, Esc to cancel and Enter to confirm.',
   '  ⎿  ❯ 1. Yes', ''];
 assert(S.promptReady(screen(STATUS.initial, history)), 'a resumed pane is ready: dialog-like text in the conversation above the box is history');
-assert(S.promptReady(screen(STATUS.initial, ['● Earlier reply', '', ' Do you trust the files in this folder?', ' ❯ 1. Yes, proceed', ''])),
-  'once a conversation entry shows, nothing above the input box holds the switch');
+assert(!S.promptReady(screen(STATUS.initial, ['● Earlier reply', '', ' Do you trust the files in this folder?', ' ❯ 1. Yes, proceed', ''])),
+  'a dialog drawn after the last conversation entry still holds the switch, even above the input box');
+assert(!S.promptReady(screen(STATUS.initial, ['● Done. In the picker,', '  press Esc to cancel.', ''])),
+  'a reply\'s own later lines are not taken as history: they could be a live dialog (a visible High ⚠ at worst)');
+assert(!S.promptReady([...BANNER, '● Bash(x)', RULE, ' ❯ 1. Yes', '   2. No', RULE, '❯ x', RULE, '  ⏵⏵ accept edits on (shift+tab to cycle)']),
+  'with history above, a dialog whose agent-printed text draws a fake input box under it still holds the switch');
 assert(!S.promptReady([...BANNER, '● Earlier reply', RULE, '❯ 1. Yes', RULE]), 'with history above it, a numbered choice in the box itself is still a dialog');
 assert(!S.promptReady([...screen(STATUS.default, history), ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No']),
   'with history above it, a dialog under the box still holds the switch');
