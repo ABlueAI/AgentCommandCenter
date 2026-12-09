@@ -33,14 +33,14 @@ other tools for patterns.
 | **Dodaios** (formerly Personal Jarvis) | Python "agent OS": coding-agent panes with call-signs, voice fan-out, a lead agent, persistent agents, background missions | Apache-2.0 (MIT up to 1.6.0) · 4.0.1 on 2026-10-20, one maintainer, very fast releases · Windows installer and docs | **PROTOTYPE, aimed at ADOPT** (keeps Blue's ADOPT/FORK default) |
 | **Claude Code subagents, agent view, cross-session messaging** | Built into the Claude Code CLI Blue already runs | Anthropic product (no extra install or cost) · subagents and cross-session messaging work on native Windows; agent view (research preview) on Windows not verified | **ADOPT** as the Composer's building blocks |
 | **Claude Code Agent Teams** | A lead session that spawns teammates, shared task list, mailbox | Experimental, off by default · split panes not supported in Windows Terminal | **PROTOTYPE** |
-| **Claude desktop's linked sessions** (cross-session access) **and Claude Code Projects** | Desktop sessions that list and message each other; Projects: one conversation that starts and tracks parallel threads | Anthropic product · Projects is a public beta on Pro and Max, rolling out gradually | Linked sessions: **PATTERN-MINE** · Projects: **PROTOTYPE** |
-| **Microsoft Conductor** | YAML multi-agent workflows with deterministic routing and human gates | MIT · 0.1.42 on 2026-10-06 · Windows install script | **PATTERN-MINE** |
-| **parallel-code** | Electron app: tasks in parallel worktrees, diff review, phone access | MIT · active (2026-10-18) · macOS and Linux only | **PATTERN-MINE** |
-| **crystal** | Was a multi-session Claude Code manager | MIT · deprecated February 2026, replaced by Nimbalyst | **PATTERN-MINE** (history only) |
-| **Emdash** | Electron app: parallel agents in worktrees, issue intake, PRs | Apache-2.0 · active (2026-10-19) · Windows installer · PostHog telemetry on unless turned off | **PATTERN-MINE** |
-| **Cloudroom** (core and GUI) | Agents on your Mac or a Linux box, "Teleport" between them | Apache-2.0 · active (2026-10-21) · **no Windows** (macOS, Linux alpha) | **PATTERN-MINE** |
-| **Gumloop** | Closed, paid workflow-automation SaaS | Proprietary · no adoption without Blue's spending OK | **PATTERN-MINE** (UX template only) |
-| **n8n** | Workflow automation, self-hosted or cloud | Sustainable Use License (source-available, not open source) · telemetry on by default | **PATTERN-MINE** |
+| **Claude desktop's linked sessions** (cross-session access) **and Claude Code Projects** | Desktop sessions that list and message each other; Projects: one conversation that starts and tracks parallel threads | Anthropic product · Projects is a public beta on Pro and Max, rolling out gradually | Linked sessions: **No verdict** (studied for S16; COMPOSER-V1's design names none of them as a source; D-125, D-126, 2026-12-07; proposed PATTERN-MINE on 2026-10-21) · Projects: **PROTOTYPE** |
+| **Microsoft Conductor** | YAML multi-agent workflows with deterministic routing and human gates | MIT · 0.1.42 on 2026-10-06 · Windows install script | **No verdict** (studied for S16; COMPOSER-V1's design names none of them as a source; D-125, D-126, 2026-12-07; proposed PATTERN-MINE on 2026-10-21) |
+| **parallel-code** | Electron app: tasks in parallel worktrees, diff review, phone access | MIT · active (2026-10-18) · macOS and Linux only | **No verdict** (studied for S16; COMPOSER-V1's design names none of them as a source; D-125, D-126, 2026-12-07; proposed PATTERN-MINE on 2026-10-21) |
+| **crystal** | Was a multi-session Claude Code manager | MIT · deprecated February 2026, replaced by Nimbalyst | **No verdict** (studied for S16; COMPOSER-V1's design names none of them as a source; D-125, D-126, 2026-12-07; proposed PATTERN-MINE on 2026-10-21) |
+| **Emdash** | Electron app: parallel agents in worktrees, issue intake, PRs | Apache-2.0 · active (2026-10-19) · Windows installer · PostHog telemetry on unless turned off | **No verdict** (studied for S16; COMPOSER-V1's design names none of them as a source; D-125, D-126, 2026-12-07; proposed PATTERN-MINE on 2026-10-21) |
+| **Cloudroom** (core and GUI) | Agents on your Mac or a Linux box, "Teleport" between them | Apache-2.0 · active (2026-10-21) · **no Windows** (macOS, Linux alpha) | **No verdict** (studied for S16; COMPOSER-V1's design names none of them as a source; D-125, D-126, 2026-12-07; proposed PATTERN-MINE on 2026-10-21) |
+| **Gumloop** | Closed, paid workflow-automation SaaS | Proprietary · no adoption without Blue's spending OK | **No verdict** (studied for S16; COMPOSER-V1's design names none of them as a source; D-125, D-126, 2026-12-07; proposed PATTERN-MINE on 2026-10-21; 1.2 workflow automation may look again) |
+| **n8n** | Workflow automation, self-hosted or cloud | Sustainable Use License (source-available, not open source) · telemetry on by default | **No verdict** (studied for S16; COMPOSER-V1's design names none of them as a source; D-125, D-126, 2026-12-07; proposed PATTERN-MINE on 2026-10-21; 1.2 workflow automation may look again) |
 | **Activepieces** | Open-source workflow automation; its integrations double as MCP servers | MIT (Community Edition) · active · Docker | **PROTOTYPE** (for the later workflow-automation session) |
 
 **Model rule (requirement):** the Composer picks the model and effort for each task itself, prefers
@@ -297,7 +297,7 @@ read `.claude/settings.json` may have the same opening today, and nothing record
 the ruleset limiting who can merge (not verified; issue #85). It needs closing on GitHub's side
 before a Projects trial. No voice in Projects; it lives outside Mako.
 
-**Proposed verdicts.** Linked sessions: **PATTERN-MINE**. Projects: **PROTOTYPE**: one small project on
+**Proposed verdicts.** Linked sessions: **No verdict** (studied for S16; COMPOSER-V1's design names none of them as a source; D-125, D-126, 2026-12-07; proposed PATTERN-MINE on 2026-10-21). Projects: **PROTOTYPE**: one small project on
 a throwaway repo once it reaches Blue's account and the merge gap is closed, to compare its
 coordinator and summaries with the Composer.
 
@@ -324,9 +324,9 @@ once a day (`CONDUCTOR_NO_UPDATE_CHECK=1` turns it off); OpenTelemetry export on
 talk to": workflows are written ahead of time. The stable Claude path needs an API key, which means new
 spending (AGENTS.md: ask Blue). Copilot is its default provider and Blue doesn't use it. No voice.
 
-**Proposed verdict: PATTERN-MINE** (deterministic routing, human gates, iteration limits and per-agent
-effort in a file under version control; revisit for workflow automation if Blue wants workflows as
-code).
+**Verdict:** **No verdict** (studied for S16; COMPOSER-V1's design names none of them as a source; D-125, D-126, 2026-12-07; proposed PATTERN-MINE on 2026-10-21). It was proposed for deterministic routing, human gates, iteration limits and
+per-agent effort in a file under version control; revisit for workflow automation if Blue wants
+workflows as code.
 
 Blue's verdict, word for word: see "Blue's verdict" at the top (2026-10-21, both of his messages).
 
@@ -357,8 +357,7 @@ From BLUE-HELM-MASTER-STATUS.md R15 (study-only through the core build).
 Useful patterns: per-task worktree setup and teardown (R9), Arena-style comparison of agents on the same
 task, issue intake. None adds a voice coordinator.
 
-**Proposed verdicts:** parallel-code **PATTERN-MINE** · crystal **PATTERN-MINE** (history only;
-deprecated) · Emdash **PATTERN-MINE**.
+**Verdicts:** parallel-code, crystal (deprecated) and Emdash: **No verdict** (studied for S16; COMPOSER-V1's design names none of them as a source; D-125, D-126, 2026-12-07; proposed PATTERN-MINE on 2026-10-21).
 
 Blue's verdict, word for word (parallel-code): see "Blue's verdict" at the top (2026-10-21, both of his messages).
 
@@ -386,7 +385,7 @@ builder (`electron-builder-squirrel-windows` set to `"-"`). The core's install g
 approval prompts", as a separate Linux user without sudo; the API needs a token and listens on
 localhost only. Hosted cloud is invite-only.
 
-**Proposed verdict: PATTERN-MINE** (Teleport is the same idea as Mako's Maximum level, which sends a
+**Verdict:** **No verdict** (studied for S16; COMPOSER-V1's design names none of them as a source; D-125, D-126, 2026-12-07; proposed PATTERN-MINE on 2026-10-21). (Teleport is the same idea as Mako's Maximum level, which sends a
 task to a cloud session; the agent-as-separate-OS-user model is worth noting for S10).
 
 Blue's verdict, word for word: see "Blue's verdict" at the top (2026-10-21, both of his messages).
@@ -422,8 +421,8 @@ Workflow automations get their own plan change after S16.
 on schedules, so any of them is a sensitive area under AGENTS.md. None should get Blue's business
 credentials by default. Voice: none of them speaks; the Composer could start a workflow on request.
 
-**Proposed verdicts:** Gumloop **PATTERN-MINE** (UX template from its public pages; no account or
-spending without Blue's OK) · n8n **PATTERN-MINE** (licence and default telemetry) · Activepieces
+**Verdicts:** Gumloop **No verdict** (studied for S16; COMPOSER-V1's design names none of them as a source; D-125, D-126, 2026-12-07; proposed PATTERN-MINE on 2026-10-21; 1.2 workflow automation may look again) (no account or spending without Blue's OK) · n8n **No verdict** (studied for S16; COMPOSER-V1's design names none of them as a source; D-125, D-126, 2026-12-07; proposed PATTERN-MINE on 2026-10-21; 1.2 workflow automation may look again) (licence and default
+telemetry) · Activepieces
 **PROTOTYPE** (in the later workflow-automation session, sandboxed, no real credentials).
 
 Blue's verdict, word for word (Gumloop): see "Blue's verdict" at the top (2026-10-21, both of his messages).
@@ -502,7 +501,7 @@ its own sensitive plan row runs the one-day credentialed Dodaios prototype in a 
 its defaults can be pinned to Mako's guardrails, the build adopts it behind a Mako pane instead of
 building the coordinator; if not, its patterns are mined with Blue's OK. Agent Teams and Projects get
 small trials for comparison, Projects only after the merge gap (issue #85) is closed. Conductor, parallel-code,
-crystal, Emdash, Cloudroom, Gumloop and n8n are pattern sources only, and Activepieces is the
+crystal, Emdash, Cloudroom, Gumloop and n8n have no verdict (D-125, D-126, 2026-12-07; they were pattern sources only), and Activepieces is the
 prototype candidate for the later workflow-automation session.
 
 ## S75 (2026-12-06): the re-scout's verdicts and the MCP TypeScript SDK
@@ -528,6 +527,44 @@ repo, so items `main` doesn't record are marked so (not verified here; check aga
 
 Three.js as the shark's engine (scope item S8) was agreed with the re-scout's changes, behind a pin,
 a scan and Blue's OK (docs/DECISIONS.md 2026-11-21 item 9); S18 (PR #311) vendored it.
+
+### Sources (D-125, 2026-12-07 audit)
+
+Each Composer build row listed below (S75 to S78 and S80) has one main source, named here with its
+pinned commit. The audit named no main source for S79 or S81 to S85: any outside source one of them
+takes is named in its own PR under D-125 (S81 and S85 read ECC named references,
+docs/decisions/OSS-ecc.md). Every other project in this record is reference only (D-125, D-126;
+Blue, 2026-12-07: "Yes, add the rule"). Each row's PR lists the files it read at that commit.
+
+- **S75 contracts.** Main source: the MCP TypeScript SDK and zod 4 (ADOPT, pinned in
+  `app/composer/dependency-pins.json`). Design taken (not code), from T3 Code (pingdotgg/t3code, MIT) at
+  `1c2056c2e16238570ed01827b522ff7d8e714424`: the closed refusal-code list, the six-call provider
+  adapter, and the valid and malformed replay fixtures. Measured gate: S85's replay pass bar and
+  S77's model-free tests.
+- **S76 event log and adapter.** Main source: T3 Code at the same commit.
+- **S77 send path.** Main source: AWS CLI Agent Orchestrator (Apache-2.0) at
+  `b3908d0b7ef180317a7f16362e8ae36fe3d310a8`: its delivery rules, the submit confirmation, and never
+  pasting into a pane that waits on a person.
+- **S78 receipts and "ask".** Main source: Orca (its commit not verified; S78's PR pins it).
+- **S80 role prompt.** Main source: Anthropic's research lead agent prompt,
+  anthropics/claude-cookbooks `patterns/agents/prompts/research_lead_agent.md` (MIT) at
+  `66ab04adc6725c887aa1bafe5cd1fc75e98a47e4`, adapted, no file vendored. Listed parts: Magentic-One's
+  facts pre-survey and root-cause replanning (microsoft/autogen `_magentic_one/_prompts.py`, MIT, at
+  `b0c800255a601ea41f55f2d02373b0058d4cb2c7`), and AWS CAO's `code_supervisor.md` section order (at
+  `11f164dabc57ddfa2db19ecd8a403c1660316bac`). Measured test: S85's replay of role prompt v3 against
+  the 2026-11-23 prompt on the same frozen snapshot; v3 ships only if it scores at least as well
+  (D-124). Blue, 2026-12-07: "double check your work for any mistakes then consider this approved,
+  go with v3 and the 4 recs."
+- **Reference only:** Anthropic's and OpenAI's posts and the MAST paper.
+
+S75 to S78 are in the Composer's dispatch checks, a security path (D-126). What they took from
+T3 Code, AWS CAO and Orca is design (shapes, rules and fixture formats written fresh in Mako's
+code), not upstream code, so none is a borrowed part in a security path. A row that ports upstream
+code into those checks takes it as a FORK with its upstream tests and says so in its PR (builder's
+reading of D-126; S77 and S78's PRs confirm what they read).
+
+These commits are as relayed from the 2026-12-07 audit (not verified in this session; each row's
+PR checks its own at the depth check).
 
 ### The MCP TypeScript SDK: ADOPT (🤖 builder's default, D-090)
 
