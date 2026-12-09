@@ -659,7 +659,7 @@ const LEDGER = 'admission-ledger.json';
 
       const nt = await start(r1, { role: 'web-scout', cli: 'claude' });
       assert(!!nt.spawned, 'W1: a second web-scout in the same run launches as a non-target pane');
-      assert(nt.cmd.indexOf(DENIALS + ' ' + SEARCH_ONLY) !== -1 && nt.cmd.split('--allowedTools').length === 2
+      assert(nt.cmd.indexOf(DENIALS + ' ' + require('./composer/safe-phrase').phraseDenyList() + ' ' + SEARCH_ONLY) !== -1 && nt.cmd.split('--allowedTools').length === 2
         && nt.cmd.indexOf('WebFetch(') === -1,
         'W1: the non-target web-scout gets only the WebSearch grant (#389), NO WebFetch grant');
       assert(nt.env[MODE_KEY] === 'disabled' && modeNames(nt.env).length === 1,
@@ -676,7 +676,7 @@ const LEDGER = 'admission-ledger.json';
         assert(!spoof.spawned && spoof.res.error === 'unknown-launch-field',
           'W2: renderer-supplied policy and environment fields are visibly refused before spawn');
         const ws = await start(r2, { role: 'web-scout', cli: 'claude' });
-        assert(!!ws.spawned && ws.cmd.indexOf(DENIALS + ' ' + SEARCH_ONLY) !== -1
+        assert(!!ws.spawned && ws.cmd.indexOf(DENIALS + ' ' + require('./composer/safe-phrase').phraseDenyList() + ' ' + SEARCH_ONLY) !== -1
           && ws.cmd.split('--allowedTools').length === 2 && ws.cmd.indexOf('WebFetch(') === -1,
           'W2: with no admission run, web-scout gets only the WebSearch grant (#389), NO WebFetch grant');
         assert(ws.env[MODE_KEY] === 'disabled' && modeNames(ws.env).length === 1,
