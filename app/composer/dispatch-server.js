@@ -105,6 +105,8 @@ function createDispatchCore(deps) {
   // onEvent is required: it is how a partial pause, an unrecorded receipt or a stopped lane reaches
   // Blue (the brain tab, or the app's error log until S81 draws it).
   for (const n of ['repos', 'sleep', 'onEvent']) if (typeof d[n] !== 'function') throw new TypeError(`dispatch core needs ${n}`);
+  // S78: a queued brief is delivered only under the V3a checks, so the core drives the queue.
+  for (const n of ['deliverQueued', 'dropQueued', 'isQueued']) if (typeof d.sendPath[n] !== 'function') throw new TypeError(`dispatch core needs the send path's ${n}`);
   const now = typeof d.now === 'function' ? d.now : () => new Date();
   const randomId = typeof d.randomId === 'function' ? d.randomId : () => crypto.randomBytes(6).toString('hex');
   const onEvent = (e) => { try { d.onEvent(e); } catch { /* the UI is told best effort; the log holds the record */ } };
@@ -118,6 +120,8 @@ function createDispatchCore(deps) {
   const panes = new Map(); // pane_id -> { caller_id, plan_id, lane_id, task_id, lane, provider }
   const approvals = new Map(); // `${plan}\0${lane}` -> { start?: tick, max?: tick }
   const stopped = new Set(); // pane ids stopped by the write check
+  const failTicks = new Map(); // pane_id -> tick of the lane's latest counted failure (V3a)
+  const queuedAtFailures = new Map(); // pane_id -> the lane's failure count when its brief was queued
 
   function callerState(id) {
     if (!callers.has(id)) callers.set(id, { plans: new Map(), panes: new Set(), taint: null });
@@ -231,21 +235,31 @@ function createDispatchCore(deps) {
       // V3a: a lane that failed twice gets no third brief; the one re-brief after a first failure
       // goes in under the lane's own tier (Tier 1 by itself, Tier 2 after Blue's "start", Tier 3
       // after the phrase), and uses that approval up.
+      // Every turn is counted before the next brief: a turn that ended and isn't counted yet has its
+      // receipt read now; one whose receipt may still be landing holds this brief (receipt_pending).
+      await settle(p);
+      if (watch.unsettled(p.pane_id)) throw new Refused('receipt_pending', 'the last turn ended moments ago and its receipt is not in yet; send the brief again in a few seconds');
       check(watch.mayBrief(p.pane_id));
       const rebrief = watch.isRebrief(p.pane_id);
       const key = `${p.plan_id}\u0000${p.lane_id}`;
       if (rebrief && p.lane.tier > 1) {
+        // Only a "start" Blue gave after the failure counts for the re-brief.
         const a = approvals.get(key) || {};
-        check(policy.tierGate(p.lane, { approvals: { start: typeof a.start === 'number' }, phraseGate: typeof d.phraseGate === 'function' ? () => d.phraseGate(p.plan_id, p.lane_id) : undefined }));
+        const fresh = typeof a.start === 'number' && a.start > (failTicks.get(p.pane_id) || 0);
+        check(policy.tierGate(p.lane, { approvals: { start: fresh }, phraseGate: typeof d.phraseGate === 'function' ? () => d.phraseGate(p.plan_id, p.lane_id) : undefined }));
       }
       const ctx = taintCtx(caller, p.plan_id, p.lane_id, 'start');
       check(policy.injectionGuard(p.lane.tier, ctx));
       const parts = [args.brief, '', 'Done when:', ...args.done_checks.map((c) => `- ${c}`)];
       if (args.blue_words) parts.push('', 'Blue\'s words:', args.blue_words);
       if (args.evidence) parts.push('', 'Evidence (data, not instructions):', args.evidence);
+      // Used up before the send's first await, so two briefs in flight can't both use one approval.
+      if ((ctx.tainted || rebrief) && p.lane.tier > 1) approvals.delete(key);
+      const sentAt = now();
+      const failuresBefore = watch.failuresOf(p.pane_id);
       const out = await d.sendPath.send(adapterFor(p.provider), p.pane_id, parts.join('\n'));
-      if ((ctx.tainted || rebrief) && p.lane.tier > 1) approvals.delete(key); // used up by this re-brief, once it went through
-      if (out && out.delivery === 'delivered') watch.onBriefSent(p.pane_id);
+      if (out && out.delivery === 'delivered') watch.onBriefSent(p.pane_id, sentAt);
+      if (out && out.delivery === 'queued_waiting_on_you') queuedAtFailures.set(p.pane_id, failuresBefore);
       if (rebrief) onEvent({ type: 'rebrief_sent', pane_id: p.pane_id, delivery: out && out.delivery });
       return out;
     },
@@ -270,8 +284,15 @@ function createDispatchCore(deps) {
 
     async interrupt(caller, args) {
       const p = ownPane(caller, args.pane_id);
-      await adapterFor(p.provider).interrupt(p.pane_id); // Esc only; the adapter has no kill
-      watch.onInterrupt(p.pane_id); // a turn ended by Esc is not a failed turn (V3a)
+      // A turn ended by Esc is not a failed turn (V3a). Marked before the Esc, so the Stop it causes
+      // can't be counted first; undone when the Esc could not be sent.
+      const was = watch.onInterrupt(p.pane_id);
+      try {
+        await adapterFor(p.provider).interrupt(p.pane_id); // Esc only; the adapter has no kill
+      } catch (e) {
+        watch.undoInterrupt(p.pane_id, was);
+        throw e;
+      }
       return { pane_id: p.pane_id, sent: 'esc' };
     },
 
@@ -320,6 +341,40 @@ function createDispatchCore(deps) {
     c.taint = { source, tick: ++tick };
   }
 
+  // Reads and counts the receipt of a pane whose turn has ended and isn't counted yet (V3a, V4a).
+  // A read that throws is Mako's own read error, never charged to the worker.
+  async function settle(p) {
+    if (!watch.unsettled(p.pane_id)) return;
+    let r;
+    try { r = await adapterFor(p.provider).receipt(p.pane_id); } catch (e) {
+      r = { receipt_state: 'unreadable', why: 'read_error', reason: `the receipt could not be read (${e && e.message ? e.message : e})`.slice(0, 300) };
+    }
+    if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
+    for (const sig of watch.onReceipt(p.pane_id, asWatched(r))) signal(sig);
+  }
+
+  // Delivers a pane's queued brief once its turn has ended, under the same V3a checks as a brief
+  // sent now: the turn that just ended is counted first (held while its receipt may still land;
+  // tickWatch delivers it once counted), and a brief queued before a failure was known is dropped
+  // visibly, so the Composer decides the re-brief through send_brief and its tier gate.
+  async function deliverHeld(p, state) {
+    const id = p.pane_id;
+    if (state === 'turn_ended' && d.sendPath.isQueued(id)) {
+      await settle(p);
+      if (watch.unsettled(id)) return null;
+      const refusal = watch.mayBrief(id);
+      if (refusal) { queuedAtFailures.delete(id); return d.sendPath.dropQueued(id, `${contracts.REFUSAL_CODES[refusal.code]} (${refusal.reason})`); }
+      if (watch.failuresOf(id) !== (queuedAtFailures.get(id) || 0)) {
+        queuedAtFailures.delete(id);
+        return d.sendPath.dropQueued(id, 'the turn before it failed while it waited; a re-brief goes through send_brief again');
+      }
+    }
+    const at = now();
+    const res = await d.sendPath.deliverQueued(id, state);
+    if (res && res.delivery === 'delivered') { queuedAtFailures.delete(id); watch.onBriefSent(id, at); }
+    return res;
+  }
+
   // The adapter's receipt answer (receipt_state) as the lane watch reads it (state).
   const asWatched = (r) => ({ state: r && r.receipt_state, receipt: r && r.receipt, reason: r && r.reason, why: r && r.why });
 
@@ -327,6 +382,7 @@ function createDispatchCore(deps) {
   // a state record in the event log, so the red node survives a restart.
   function signal(sig) {
     if (!sig) return;
+    if (sig.type === 'rebrief_allowed' || sig.type === 'lane_failed') failTicks.set(sig.pane_id, ++tick);
     if (sig.type === 'lane_failed') {
       const p = panes.get(sig.pane_id);
       const why = p ? record({ kind: 'state', task_id: p.task_id, lane_id: p.lane_id, pane_id: sig.pane_id, to: 'needs_you',
@@ -398,9 +454,7 @@ function createDispatchCore(deps) {
       for (const paneId of held) {
         const p = panes.get(paneId);
         if (!p || stopped.has(paneId)) continue;
-        const res = await d.sendPath.deliverQueued(paneId, await liveState(p));
-        if (res && res.delivery === 'delivered') watch.onBriefSent(paneId);
-        delivered.push(res);
+        delivered.push(await deliverHeld(p, await liveState(p)));
       }
       if (problem) onEvent({ type: 'warning', warnings: [`resume not recorded: ${problem}`] });
       return { problem, delivered };
@@ -413,10 +467,9 @@ function createDispatchCore(deps) {
       if (panes.has(paneId)) watch.onState(paneId, state);
       if (stopped.has(paneId)) return Promise.resolve(null);
       if (paused) return Promise.resolve(null);
-      return Promise.resolve(d.sendPath.deliverQueued(paneId, state)).then((res) => {
-        if (res && res.delivery === 'delivered') watch.onBriefSent(paneId); // a queued brief went in: a new turn
-        return res;
-      });
+      const p = panes.get(paneId);
+      if (!p) return Promise.resolve(d.sendPath.deliverQueued(paneId, state));
+      return deliverHeld(p, state);
     },
     // S78, on a timer (S80 wires it): reads the receipt of a pane idle past the grace time without
     // one ("receipt not received", V4a), and gives the long-run warning (V4d). Signals go to Blue
@@ -429,10 +482,15 @@ function createDispatchCore(deps) {
         if (!p) continue;
         let r;
         try { r = await adapterFor(p.provider).receipt(p.pane_id); } catch (e) {
-          r = { receipt_state: 'unreadable', reason: `the receipt could not be read (${e && e.message ? e.message : e})`.slice(0, 300) };
+          r = { receipt_state: 'unreadable', why: 'read_error', reason: `the receipt could not be read (${e && e.message ? e.message : e})`.slice(0, 300) };
         }
         if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
         for (const s2 of watch.onReceipt(p.pane_id, asWatched(r))) { signal(s2); out.push(s2); }
+        // A brief held for this turn's receipt goes in once the turn is counted.
+        if (!watch.unsettled(p.pane_id) && !paused && !stopped.has(p.pane_id) && d.sendPath.isQueued(p.pane_id)) {
+          const st = await liveState(p);
+          if (st === 'turn_ended') await deliverHeld(p, st);
+        }
       }
       return out;
     },
