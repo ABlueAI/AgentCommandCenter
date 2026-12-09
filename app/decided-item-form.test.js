@@ -31,7 +31,9 @@ const general = 'records it in the TLDR as a `🤖 Claude decided:` line, and go
 assert(section.includes(general), 'the D-090 rule says every such line follows "The TLDR"\'s form and place');
 assert(section.indexOf(general) < section.indexOf('records it in the TLDR as a `🤖 Claude decided (D-090):` line'),
   'it comes before the D-090 settle paragraph it covers');
-const tldr = agents.slice(agents.indexOf('### The TLDR (top of every PR)'), agents.indexOf('**Certainty labels**'));
+const tldrStart = agents.indexOf('### The TLDR (top of every PR)');
+const tldrEnd = agents.indexOf('**Certainty labels**', tldrStart);
+const tldr = tldrStart >= 0 && tldrEnd > tldrStart ? agents.slice(tldrStart, tldrEnd) : '';
 assert(tldr.includes('**A 🔴 🤖 item** has the most detail of all: five labelled parts')
   && tldr.includes('**A 🟡 🤖 item** has at least **What I decided**, **What it changes for you** and **Why**'),
   'fixture: "The TLDR" still gives the red and yellow forms it points to');
@@ -43,12 +45,18 @@ assert(runner.includes('add a "🤖 Claude decided (D-090):" line to the TLDR ' 
 assert(runner.includes('and a "🤖 Claude decided:" line in the TLDR (D-090), ' + POINTER + '. After 3 failed rounds'),
   'step 6\'s finish after run 5 points to the form');
 
-process.stdout.write('\ndocs/SWEEPER.md, Job E\n');
+process.stdout.write('\ndocs/SWEEPER.md, PROCEDURAL ASKS (applies in every job)\n');
 const sweeper = flat(read('docs/SWEEPER.md'));
-const jobE = sweeper.slice(sweeper.indexOf('JOB E: MOVE EVERY PR FORWARD'), sweeper.indexOf('## The routine\'s short prompt'));
-assert(jobE.length > 0, 'fixture: Job E is found');
-assert(jobE.includes('add a "🤖 Claude decided (D-090):" line to the TLDR, ' + POINTER + ', and go on.'),
-  'Job E\'s D-090 default points to the form');
+const askStart = sweeper.indexOf('PROCEDURAL ASKS (Blue, 2026-11-25, D-090');
+const askEnd = sweeper.indexOf('TELLING BLUE', askStart);
+const asks = askStart >= 0 && askEnd > askStart ? sweeper.slice(askStart, askEnd) : '';
+assert(asks.length > 0, 'fixture: the PROCEDURAL ASKS block is found');
+assert(asks.includes('add a "🤖 Claude decided (D-090):" line to the TLDR, ' + POINTER + ', and go on.'),
+  'a D-090 default points to the form');
+assert(asks.includes('take the resolution you recommend, say so in a 🔴 🤖 item of the TLDR ' + POINTER + ', and run a delta review'),
+  'a conflict resolution the sweeper chose is a red 🤖 item in that form');
+assert(asks.includes('add the 🤖 line to the TLDR ' + POINTER + ', edit the comment\'s opening "@ABlueAI needs Blue:" to "Decided under D-090:"'),
+  'settling an open needs-Blue ask points to the form');
 
 process.stdout.write(`\ndecided-item-form: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);
