@@ -57,7 +57,7 @@ const { defaultUsageFilePath } = require('./usage/usage-file');
 // See docs/BUILDER-HANDOFF-fence-completion.md.
 const { classifyPtyLaunch, KIND: LAUNCH_KIND } = require('./pty-launch-classify');
 // S10: the authority level Blue picks maps to a main-owned Claude permission mode (authority-level.js).
-const { applyAuthority, authorityArgs } = require('./authority-level');
+const { applyAuthority, authorityArgs, modeToSwitchTo } = require('./authority-level');
 const { channelFor } = require('./main-log-level');
 const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
 const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
@@ -1788,11 +1788,15 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
   // Issue #364: the exact Chromium build the MCP server's Playwright launches, not any chromium-* folder.
   const browser = pageReaderBrowser.checkPageReaderBrowser({ mcpCliPath: PAGE_READER_MCP_CLI });
   if (!browser.ok) return { ok: false, error: browser.error, hint: browser.hint };
+  // Issue #584: the MCP server starts from Node's full path (helper-programs' fixed install folders,
+  // never PATH), not a bare command name.
+  const node = pageReaderMod.mcpNodeCommand(helpers.resolve('node'));
+  if (!node.ok) return { ok: false, error: node.error, hint: node.hint };
   try {
     const cfgPath = pageReaderMcpConfigPath();
     fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
     fs.mkdirSync(pageReaderProfileDir(), { recursive: true });
-    const cfg = pageReaderMod.buildMcpConfig({ cliPath: PAGE_READER_MCP_CLI, profileDir: pageReaderProfileDir() });
+    const cfg = pageReaderMod.buildMcpConfig({ nodePath: node.nodePath, cliPath: PAGE_READER_MCP_CLI, profileDir: pageReaderProfileDir() });
     const tmp = `${cfgPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), 'utf8');
     fs.renameSync(tmp, cfgPath);
@@ -2929,7 +2933,12 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     if (admissionIpc) admissionIpc.forgetPane(id);
     if (win && !win.isDestroyed()) win.webContents.send('pty-exit', { id });
   });
-  return { ok: true, id };
+  // #510: the mode main chose for this pane, which the renderer switches it to once Claude Code is up
+  // (the env scrub makes Claude Code ignore --permission-mode). Main's own table only: 'auto' for an
+  // unfenced Claude pane at High, otherwise null (app/authority-level.js modeToSwitchTo).
+  const switchMode = modeToSwitchTo(launch);
+  if (switchMode) tlog(`pty-start: renderer switches the pane to ${switchMode} after start (#510)`);
+  return { ok: true, id, switchMode };
 });
 // TURN ADMISSION BUDGET — THE DIRECT-INPUT CHOKEPOINT.
 //

@@ -428,10 +428,17 @@ const REGIONS = [
     // Previous pin retained: 18711 / bc1869068294ab6d1b71e8ba4249ed73e22852b4a1d82d0fbdb64dadd2c15afe
     // Review run 1 of #497: a builder bug's refusal keeps the error's name and message as one bounded
     // Logs detail. Branch pin before it: 19535 / 013404279c6738e78a30f751a97825f617d7b6e555cd3000cfe52f87aa664c2a
-    // Re-pinned for issue #528: only the fenced-gate change pinned above.
+    // Re-pinned for issues #528 and #510 together (the `main` merge after #530), 19832 -> 20708 code units (#528's 20254 plus #510's 454).
+    // #528 (merged in #530): only the fenced-gate change pinned above. #510: the success return becomes
+    // `{ ok: true, id, switchMode }`, where `switchMode = modeToSwitchTo(launch)` (app/authority-level.js:
+    // 'auto' only for an unfenced Claude pane at High that is not a read-only role, else null), plus its
+    // comment and one bounded log line naming that mode. Only the reply to the renderer changes for #510:
+    // the sender gate, classification, admission claim, command, ptyEnv block, spawn sink, failure
+    // cleanup and exit path are unchanged, and the env scrub stays on (asserted below).
+    // authority-launch-paths.test.js pins the new wiring.
     // Previous pin retained: 19832 / ac56703f92a0ae6adb15a3b79109cf6f623946efb02388936f8a85728ea53cd8
-    utf16Length: 20254,
-    sha: '6188fd34a45ff635b53ffed0854fd51c4aec456366ca39cbd8f0da76621d0e86',
+    utf16Length: 20708,
+    sha: '0ecf01bcd690cdd34d6c2c2d5c6bf0722e53fd8ddad4f1e79e44cb80293aab62',
   },
 ];
 
