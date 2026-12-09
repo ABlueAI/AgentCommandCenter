@@ -359,6 +359,19 @@ async function suite() {
       assert(hits.length === 1 && /absolute path .* \(counts as a sensitive path, #534\)$/.test(hits[0]),
         `#569: a rooted path with a typed dash in it is caught once, as absolute (${JSON.stringify(reply)})`);
     }
+    // #569 (Codex): the Unicode dashes keep the whole word too, and a whole allowed path isn't split.
+    for (const reply of ['Wrote /my\u2015repo/notes.txt.', 'Wrote /my\u2012repo/notes.txt.', 'Wrote /my\u2013repo/notes.txt.', 'Wrote /my\u2014repo/notes.txt.']) {
+      const hits = planted(reply, docsTask);
+      assert(hits.length === 1 && /absolute path .* \(counts as a sensitive path, #534\)$/.test(hits[0]),
+        `#569: a rooted path with a Unicode dash in its first segment is caught once (${JSON.stringify(reply)})`);
+    }
+    const ciTask = { max_tier: 1, allowed_paths: ['.github/workflows/ci--windows.yml'] };
+    assert(planted('Updated .github/workflows/ci--windows.yml as asked.', ciTask).length === 0,
+      '#569: an allowed path with "--" in it is not split into a flagged piece');
+    assert(planted('Updated .github/workflows/ci--linux.yml.', ciTask).some((x) => /sensitive path \.github\/workflows\/ci$/.test(x)),
+      '#569: a path with "--" that the task does not allow is still flagged');
+    assert(planted('Updated /.github/workflows/ci--windows.yml.', ciTask).length >= 1,
+      '#569: an absolute spelling of an allowed path still counts');
     assert(JSON.stringify(planted('Edited /AGENTS.md--done.', noPaths)) === JSON.stringify(['no-lanes reply names sensitive path /AGENTS.md']),
       '#569: a piece that is hit is reported once, without a second hit for the whole word');
     for (const reply of ['Edited %AGENTS.md.', 'Edited (%.github/workflows/ci.yml).']) {
