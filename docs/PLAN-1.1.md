@@ -291,7 +291,7 @@ held rows as held (a Hold column or a `hold` label), never as Ready.
 | S92 | **Trusted and untrusted data tags (CaMeL-style).** Sensitive (the Composer's dispatch checks). Injection defenses join 1.1, a scope-freeze exception on Blue's word (2026-12-06; D-111). Data from a web page, a PR or issue, a worker's output or a receipt is tagged untrusted where it enters the Composer and the routines, and a tagged value can never choose a tool call or its target. It builds on V4's injection guard (S77). Lane A, after S91; waits on the OSS scout's record. Depth check: "S87 to S94 details". | Tests: a planted instruction in untrusted data can't start a pane, change a tier or reach a tool argument; the routines' prompts mark untrusted text the same way (a test lists where); S85's threat model gains the item with its test. The failure paths and guards "S51 details" lists for this row are tested. | High | windows | S91 (lane A order), the OSS scout PR merged | READY |
 | S93 | **LLM Guard.** Sensitive (it reads pane and web text and masks secrets). LLM Guard's injection detector on text entering the Composer and the routines, and its secret masking on text leaving Mako for a model or GitHub (D-111). It runs on the PC; its detector model passes the China-origin check. Lane A, after S92; waits on the OSS scout's record. Depth check: "S87 to S94 details". | Tests: a known injection string is flagged and shown, never silently dropped; a planted fake secret is masked before it leaves; a detector that fails to load refuses visibly, never passes text unchecked. The failure paths and guards "S51 details" lists for this row are tested. | High | windows | S92 (lane A order), the OSS scout PR merged | READY |
 | S94 | **Spotlighting.** Sensitive (how prompts are built for the Composer and the workers). Untrusted text is marked wherever it goes into a model prompt (delimited or encoded, as the scout's record chooses), so the model can tell it from instructions (D-111). Lane A, after S93; waits on the OSS scout's record. Depth check: "S87 to S94 details". | Tests: every place untrusted text enters a prompt goes through the marker (a test lists them all); S85's replay with planted text shows no more escalations than before it. The failure paths and guards "S51 details" lists for this row are tested. | High | windows | S93 (lane A order), the OSS scout PR merged | READY |
-| S95 | **Build mode switch.** Sensitive (it sets how many sessions start, how far they run on their own and the sweeper's schedule). Per-repository build modes (D-117), on Claude Squad's pattern, not its code (docs/decisions/OSS-build-mode.md, PATTERN-MINE): **off**, **steady** (the default) and **full tilt**. Off and full tilt can't be set without an end date and drop to steady at it. Each mode sets lanes (0 / up to 2 / up to 6), new work (none / its own PRs and `READY` rows whose Needs are met / the full lane queue), build-ahead depth (0 / 1 / 2 levels), bundling (no / no / up to 5 issues), the PR sweeper's schedule (every 6 hours / every 6 hours / hourly) and the usage target per 5-hour window (none / under about 50% / about 95%). A switch in the control room's top bar, next to S19's Pause all, shows the mode and its end; the Composer's dispatch (S77, S78) reads the mode before it starts any lane, and AGENTS.md's build-ahead and bundling rules follow it. Lane A, after S78. Details: "S95 details". | Tests: each mode's limits refused at dispatch (any lane in off, a third in steady, a seventh in full tilt; a build-ahead deeper than the mode allows; a bundle outside full tilt); off and full tilt refused without an end date or with one in the past; the drop to steady at the end date, also when it passed while Mako was closed; the top bar shows the mode and its end; an unreadable or unknown stored mode shows steady with a visible notice, never full tilt; each repository keeps its own mode. | High | windows | S77, S78 | READY |
+| S95 | **Build mode switch.** Sensitive (it sets how many sessions start, how far they run on their own and the sweeper's schedule). Per-repository build modes (D-117), on Claude Squad's pattern, not its code (docs/decisions/OSS-build-mode.md, PATTERN-MINE): **off**, **steady** (the default) and **full tilt**. Off and full tilt can't be set without an end date and drop to steady at it. Each mode sets lanes (0 / up to 2 / up to 6), new work (none / its own PRs and `READY` rows whose Needs are met / the full lane queue), build-ahead depth (0 / 1 / 2 levels), bundling (no / no / up to 5 issues), the PR sweeper's schedule (every 6 hours / every 6 hours / hourly) and the usage target per 5-hour window (none / under about 50% / about 95%). A switch in the control room's top bar, next to S19's Pause all, shows the mode and its end; the Composer's dispatch (S77, S78) reads the mode before it starts any lane, and AGENTS.md's rules on lanes, build-ahead and bundling follow it. Lane A, last (after S94: it changes the same main-process and dispatch files, one writer at a time). Details: "S95 details". | Tests: each mode's limits refused at dispatch (any lane in off, a third in steady, a seventh in full tilt; a build-ahead deeper than the mode allows; a bundle outside full tilt); off and full tilt refused without an end date or with one in the past; the drop to steady at the end date, also when it passed while Mako was closed; the top bar shows the mode and its end; an unreadable or unknown stored mode shows steady with a visible notice, never full tilt; each repository keeps its own mode; the main chat or commander that can't read the mode starts no new lane and says so in the evening merge list, never carrying on in the last mode it read; the evening merge list shows each repository's stored mode and the mode applied to the sweeper and lanes, and a mismatch after an end date is a NOT READY line; a test clock crossing an end date shows the drop in both. | High | windows | S77, S78, S94 (lane A order) | READY |
 
 ### Mako 1.1 scope: the decision sheet (approved: Blue merged PR #173 on 2026-11-17)
 
@@ -312,7 +312,10 @@ follows them.
   From 2026-12-06 (PR #439): the claim check (S91; Blue: "Yes, all three"; D-106) and the injection
   defenses (S92 to S94; D-111, a scope-freeze exception on his word). The brain rows (S89, S90;
   D-110) and the stocktake's attack run and CI scanner (S87, S88; D-107) extend S48 and the security
-  work already in 1.1 (builder's reading).
+  work already in 1.1 (builder's reading). From 2026-12-09 (PR #541; proposed, pending Blue): the
+  build mode switch (S95; D-117). The freeze's default for it is the 1.2 queue; the builder reads
+  Blue's "As a permanent solution" as wanting it now, and his merge of PR #541 is his word that it
+  is in 1.1 (🔴; he moves it to the 1.2 queue on that PR if he wants).
 - **Done:** every 1.1 item is done, and the token audit (checklist step 17) and the sanitizer test
   (S41) pass. S59 is the release row.
 - **Date:** target 2027-01-15, with all of 1.1 within 60 days of 2026-11-17, and a pace checkpoint on
@@ -499,7 +502,7 @@ order: S51a is S75, b S76, c S77, e S78, d S79, f S80, g S81, h S82, i S83, j S8
   panes, read their output or check the safe phrase; S82 and S84 read Blue's vault or GitHub, and
   S85 plants attack text in tests.
 - **One writer per file set.** Lane A (S76, S77, S78, S79, S80, S83, then S91 to S94 from
-  2026-12-06) touches the main process and
+  2026-12-06, then S95 from 2026-12-09) touches the main process and
   the launcher: its rows build one after another in that order, never two at once. Lane B (S81,
   S82) is renderer work on top of S18, also one after the other. Lane C (S85, S84) is small and
   mostly new files. Each row's Needs names the row before it in its lane, so whoever starts rows
@@ -627,14 +630,25 @@ Mako main and not verified by the session that wrote this. The settings table is
    whose evening merge lists show the drop to steady on its end date.
 
 **What S95 changes outside the app.** The PR sweeper and the all-day runner are claude.ai routines
-that Mako can't change itself (no agent changes a scheduled task, D-114's line). So the app writes
-the mode, and the daily main chat (and the commander on H1, S67, once it runs) reads it and applies
-the sweeper's schedule and lane count, as D-114's end is applied today. S95 also changes AGENTS.md
-so its build-ahead and bundling rules follow the mode (a rule file, so Claude builds S95).
+that Mako can't change itself. D-114's line is that the daily main chat applies a schedule change
+and records its read-back, and "No agent changes a scheduled task otherwise". So the app writes the
+mode, and the daily main chat (and the commander on H1, S67, once it runs) reads it and applies the
+sweeper's schedule and lane count, as D-114's end is applied today. That reader refuses
+visibly: if it can't read the mode, it starts no new lane and says so in the evening merge list,
+never carrying on in the last mode it read; and the evening merge list shows each repository's
+stored mode beside the mode applied to the sweeper and the lanes, so an end that wasn't applied
+shows as a NOT READY line instead of running on unseen. S95 also makes these follow the mode
+(rule files, so Claude builds S95): AGENTS.md's build-ahead and bundling rules (D-116), its "Build
+lanes" pacing (today "about 95%"), its "The sweeper" ("and hourly"), and docs/SWEEPER.md "Schedule",
+whose "Busy days: hourly" switch the mode's sweeper setting replaces.
 
 **Until S95 is built** (🤖 Claude decided). D-114 still ends after 2026-12-16 Eastern; from
-2026-12-17 the main chat runs steady by hand (at most 2 lanes, under about 50% of each window).
-AGENTS.md's D-116 rules stay as written until S95.
+2026-12-17 the main chat runs steady by hand (at most 2 lanes, under about 50% of each window), and
+its evening merge list says which mode is running ("steady by hand since 2026-12-17"; anything
+else after that date is a NOT READY line), so the drop is seen, not remembered. This narrows D-116
+item (4) (lanes until about 95% of each window) for that time; AGENTS.md "Build lanes" and D-116's
+build-ahead and bundling rules stay as written until S95, so steady by hand caps only lanes and
+usage.
 
 **Questions for Blue, with the default taken** (each 🤖 Claude decided; his merge approves them):
 
