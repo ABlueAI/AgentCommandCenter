@@ -537,7 +537,7 @@ docs/decisions/OSS-ecc.md). Every other project in this record is reference only
 Blue, 2026-12-07: "Yes, add the rule"). Each row's PR lists the files it read at that commit.
 
 - **S75 contracts.** Main source: the MCP TypeScript SDK and zod 4 (ADOPT, pinned in
-  `app/composer/dependency-pins.json`). Borrowed parts, from T3 Code (pingdotgg/t3code, MIT) at
+  `app/composer/dependency-pins.json`). Design taken (not code), from T3 Code (pingdotgg/t3code, MIT) at
   `1c2056c2e16238570ed01827b522ff7d8e714424`: the closed refusal-code list, the six-call provider
   adapter, and the valid and malformed replay fixtures. Measured gate: S85's replay pass bar and
   S77's model-free tests.

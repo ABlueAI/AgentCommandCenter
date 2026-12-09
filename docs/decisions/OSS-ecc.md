@@ -292,7 +292,7 @@ proposed (Blue: yes)" for the rest. Where the work goes (docs/PLAN-1.1.md, build
 Blue said yes to, `team-agent-orchestration` and `operator-approval-loop` are now named references
 for S19 and S81, and `loop-design-check`, which no 1.1 row reads, has no verdict until a 1.2 row
 reads it (D-120, D-121, below). Every other former PATTERN-MINE row is a named reference or has no
-verdict; none is ever an install.
+verdict, apart from `agent-security-hardening` (SKIP); none is ever an install.
 
 D-120, D-121 (2026-12-07): re-checked against ECC's head `4adeee6732a12d1540f49a4d50a38ce8c97f9a53`
 (as relayed from the 2026-12-07 audit; not verified in this session). 19 of the 21 PATTERN-MINE

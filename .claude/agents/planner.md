@@ -121,7 +121,8 @@ speakers (AGENTS.md "PC checks"); the sensitive-area line would say "none (no cr
 - A step that needs a new paid service, account, key or spending (Blue decides).
 - Anything that merges, pushes to `main` or changes repository settings.
 - A new subsystem with no OSS-first check.
-- Loose code fragments pasted into IPC, PTY, credential or validator paths.
+- Loose code fragments pasted into IPC, PTY, credential or validator paths (a pinned, credited FORK
+  port of a named part with its upstream tests is not one: AGENTS.md "OSS first", D-121).
 - A phase that can't merge on its own.
 
 A good plan is specific, small enough to review, and honest about what it doesn't know: mark each

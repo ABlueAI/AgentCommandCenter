@@ -742,6 +742,8 @@ if (sharedBlocks.length > 0) {
     'BLUE-CHECKLIST.md "Inputs only you can hand over" names the private folder');
   assert(flatOf(read('.claude', 'agents', 'pr-reviewer.md')).includes('a pinned, credited FORK port of a named part with its upstream tests is not a loose fragment'),
     'pr-reviewer.md matches the D-121 FORK carve-out');
+  assert(flatOf(read('.claude', 'agents', 'planner.md')).includes('a pinned, credited FORK port of a named part with its upstream tests is not one'),
+    'planner.md\'s red flag matches the D-121 FORK carve-out');
   assert(!/S92 to S94: CaMeL-style tags/.test(plan) && flatOf(plan).includes('FIDES\'s label core as the one main source'),
     'docs/PLAN-1.1.md no longer calls S92 CaMeL-style tags without the FIDES port');
   assert(flatOf(read('docs', 'COMPOSER-REPLAY.md')).includes('so it lives ' + PRIV), 'docs/COMPOSER-REPLAY.md names the private folder');
