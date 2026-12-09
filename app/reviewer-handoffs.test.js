@@ -37,7 +37,8 @@ function loadHandler(registrar, channel, dependencies) {
   let handler;
   const capture = (name, fn) => { handler = fn; };
   const registration = registrar === 'ipcMain.handle' ? { ipcMain: { handle: capture } } : { [registrar]: capture };
-  vm.runInNewContext(main.slice(start, end + 4), { fs, path, ...registration, ...dependencies });
+  // Buffer is a global in Electron's main process; review-diff uses it to report the saved size (#477).
+  vm.runInNewContext(main.slice(start, end + 4), { fs, path, Buffer, ...registration, ...dependencies });
   return handler;
 }
 
