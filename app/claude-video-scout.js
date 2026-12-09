@@ -73,7 +73,11 @@ function findTool(name) {
 // Where a stop that couldn't reach the process tree is reported: main passes the Logs tab's log.
 const warnLine = (line) => console.warn('[claude-video-scout] ' + line);
 
-function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree, log = warnLine }) {
+// After a Windows stop has killed the helper's tree, how long 'close' may take once the helper
+// has exited before the run stops waiting for it (#521).
+const CLOSE_GRACE_MS = 2000;
+
+function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree, log = warnLine, closeGraceMs = CLOSE_GRACE_MS }) {
   if (signal.aborted) return Promise.resolve({ stopped: 'cancelled' });
   return new Promise((resolve, reject) => {
     const windows = process.platform === 'win32';
@@ -88,7 +92,29 @@ function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree, l
     let inputError;
     let stopped;
     let exited = false;
+    let closed = false;
+    let killed = false;
+    let graceTimer = null;
     let terminating = Promise.resolve();
+    const name = path.basename(exe);
+    // 'close' waits for every holder of the pipes to let go, so a descendant still holding them
+    // would leave a stop unanswered (#494, #521): drop our ends of the pipes so 'close' fires and
+    // the run ends as stopped. Ending the descendant itself would need a Windows Job Object.
+    const releasePipes = () => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
+    // #521: taskkill /T finds descendants only through a live parent, so one can survive the
+    // kill. Once the killed helper has exited, give 'close' a short grace, then stop waiting and
+    // say so. Output after a stop is not collected, so nothing is lost by dropping the pipes.
+    const armCloseGrace = () => {
+      if (!windows || !killed || !exited || closed || graceTimer) return;
+      graceTimer = setTimeout(() => {
+        if (closed) return;
+        releasePipes();
+        log(`${name} was stopped (${stopped}) and its process tree was killed, but a child process it started still held its output ${Math.round(closeGraceMs / 1000)} s after it exited, so the run stopped waiting for it: that child may still be running, and may keep the run's temporary folder from being removed until it ends. Check Task Manager for it if the run seemed stuck.`);
+      }, closeGraceMs);
+    };
     const stop = (reason) => {
       if (stopped) return;
       stopped = reason;
@@ -99,14 +125,11 @@ function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree, l
       // descendants only through a live parent, so after exit it could never reach this run's tree
       // anyway. Off Windows the group kill stays: a process group ID isn't reused while any member
       // is alive, and a group with no members left answers ESRCH, which is already handled.
-      // 'close' waits for every holder of the pipes to let go, so a descendant still holding them
-      // would leave this stop unanswered (#494): drop our ends of the pipes so 'close' fires and
-      // the run ends as stopped, and say that the tree was not killed. Ending the descendant itself
-      // would need a Windows Job Object.
+      // After exit, the tree can't be killed, so the pipes are dropped at once (#494; see
+      // releasePipes), and the log says that the tree was not killed.
       if (windows && exited) {
-        child.stdout.destroy();
-        child.stderr.destroy();
-        log(`${path.basename(exe)} was stopped (${reason}) after it had exited, so its process tree was not killed: a child process it started may still be running, and may keep the run's temporary folder from being removed until it ends. Check Task Manager for it if the run seemed stuck.`);
+        releasePipes();
+        log(`${name} was stopped (${reason}) after it had exited, so its process tree was not killed: a child process it started may still be running, and may keep the run's temporary folder from being removed until it ends. Check Task Manager for it if the run seemed stuck.`);
         return;
       }
       terminating = new Promise((done) => {
@@ -115,6 +138,8 @@ function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree, l
             // taskkill may report an already-exited process or fail. Try the direct
             // child too and wait for its close event before removing the run folder.
             child.kill('SIGKILL');
+            killed = true;
+            armCloseGrace();
             done();
           });
         } else {
@@ -135,11 +160,13 @@ function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree, l
     };
     child.stdout.on('data', collect(stdout));
     child.stderr.on('data', collect(stderr));
-    child.on('exit', () => { exited = true; });
+    child.on('exit', () => { exited = true; armCloseGrace(); });
     child.on('error', (err) => { error = err; });
     child.stdin.on('error', (err) => { inputError = err; });
     child.on('close', (code) => {
+      closed = true;
       clearTimeout(timer);
+      clearTimeout(graceTimer);
       signal.removeEventListener('abort', abort);
       terminating.then(() => resolve({
         code, error: error || (input !== undefined && code === 0 ? inputError : undefined), stopped,
