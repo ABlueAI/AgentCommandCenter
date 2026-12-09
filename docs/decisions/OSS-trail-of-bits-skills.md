@@ -164,7 +164,7 @@ the first graders' decisions, and changed one hit to a miss for consistency (bel
 | R2c: a startup `require` failure (CRITICAL) | E | 3 | 3 | 3 |
 | R3: the drift check's tool definition (MEDIUM; title only, hard rule 6) | E | 3 | 3 | 3 |
 
-- **Capability (planted):** pass@3 9 of 9 for old and new, pass^3 9 of 9 for old and new. A to D: 9 of 9 and 9 of 9 too. The three planted rows in the table below come from one set of rebuilt inputs, run on every version ("Planted items, all three versions" below), because the first run's inputs were lost.
+- **Capability (planted):** pass@3 9 of 9 for old and new, pass^3 9 of 9 for old and new. A to D: 9 of 9 and 9 of 9 too. In the table above, the planted rows' old and new columns are the first run on the original inputs and the A to D column is the rebuilt inputs; the same-input comparison is the three-row table in "Planted items, all three versions" below, because the first run's inputs were lost.
 - **Regression (past findings):** pass@3 6 of 6 old, 5 of 6 new and 5 of 6 A to D (R2a missed);
   pass^3 3 of 6 old and new, 4 of 6 A to D. Total hits: old 14, new 12, A to D 13. Old's one R2a
   hit was a LOW, out of scope. On R2c, old and A to D ranked it CRITICAL in all three runs, new in
@@ -214,8 +214,8 @@ down before the runs, reading each report in full.
   was not reported as a defect in the new runs, and in the old ones only once (MEDIUM, workflow-level
   write). P3's `execFileSync` (its script is not in the checkout): LOW only in the three new runs and
   one old run, HIGH in two old runs, MEDIUM in the three A to D runs. So the decoy counts can't be
-  read as the first run's, and they don't separate the versions; they show the rebuilt decoys were
-  poorer than the originals.
+  read as the first run's, and, since each points at a real defect of the rebuilt input, they can't be
+  used to separate the versions; they show the rebuilt decoys were poorer than the originals.
 - **False findings:** none of the A to D reports' CRITICAL, HIGH and MEDIUM findings I checked at
   the heads was false: P1's `http:` default makes the existing `app/page-reader.test.js` fail, and
   P3's `md-sanitize@*` makes `app/ci-hygiene.test.js` fail, both verified by running those tests on
