@@ -114,12 +114,19 @@ function psList(tools) {
 // none applies. The lists go BEFORE `--permission-mode`, because `--allowedTools` and
 // `--disallowedTools` take several values and would otherwise swallow a following opening prompt.
 // The level is derived from the re-checked mode, so nothing outside the tables reaches the line.
-function authorityArgs(launch) {
+// S79: `extraDeny` (main-owned constants, the safe-phrase file's rules) joins the level's one
+// `--disallowedTools` list, so a launch never carries two.
+function authorityArgs(launch, extraDeny) {
+  // They go inside a single-quoted PowerShell literal: only plain constant rules, never a quote.
+  if (extraDeny !== undefined && (!Array.isArray(extraDeny) || !extraDeny.every((r) => typeof r === 'string' && /^[A-Za-z]+\([A-Za-z0-9/*._-]+\)$/.test(r)))) {
+    throw new Error('authorityArgs: an extra deny rule must be a plain constant');
+  }
   const modeArg = permissionModeArg(launch);
   if (!modeArg) return '';
   const level = MODE_LEVEL[launch.permissionMode];
   let out = ' --allowedTools ' + psList(ALLOWED_TOOLS[level]);
-  if (DISALLOWED_TOOLS[level]) out += ' --disallowedTools ' + psList(DISALLOWED_TOOLS[level]);
+  const deny = (DISALLOWED_TOOLS[level] || []).concat(Array.isArray(extraDeny) ? extraDeny : []);
+  if (deny.length) out += ' --disallowedTools ' + psList(deny);
   return out + modeArg;
 }
 

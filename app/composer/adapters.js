@@ -28,6 +28,10 @@
 //                         answer but false counts as paused, so a broken check holds work
 //   phraseCheckAvailable() optional: true once S79's safe-phrase check exists and works; missing,
 //                         a throw or any answer but true refuses every Tier 3 resume
+//   usePhraseApproval({ task_id, lane_id })  S79's: true, once, when Blue typed the phrase for a
+//                         restart of this task's lane (used up by this call); missing, a throw or
+//                         any answer but true refuses the Tier 3 resume. An approval for a start, or
+//                         for another lane, never passes it.
 
 const { schemas, describeIssues, parseReceiptMessage, assertAdapter, REFUSAL_CODES } = require('./contracts');
 const { foldTasks, restartDecision } = require('./recovery');
@@ -185,6 +189,18 @@ function common(deps, provider) {
     if (t.pane_id && book.pane(t.pane_id) === t) {
       const live = deps.status(t.pane_id);
       if (live && live.state !== 'gone') throw new AdapterError('launcher_guard_denied', 'the task\'s pane is still running');
+    }
+    // S79: "phrase" is the caller's word; the app's own phrase check says whether Blue typed it for
+    // a restart of this very lane, and uses that approval up. Checked after the refusals above, so a
+    // restart refused for another reason leaves Blue's typed approval unused.
+    if (t.tier === 3) {
+      let used = false;
+      if (typeof deps.usePhraseApproval === 'function') {
+        try { used = deps.usePhraseApproval({ task_id: t.task_id, lane_id: t.lane_id }) === true; } catch (e) {
+          throw new AdapterError('phrase_check_unavailable', `the safe-phrase check failed${e && typeof e.code === 'string' && /^[A-Za-z0-9_]{1,32}$/.test(e.code) ? ` [${e.code}]` : ''}`);
+        }
+      }
+      if (!used) throw new AdapterError('tier_needs_phrase', `lane ${t.lane_id} is Tier 3: a restart waits for the safe phrase, typed for this restart`);
     }
     return once(t, async () => {
     // A session that no pane ever ran (a Claude start killed before its launch) is started with the
