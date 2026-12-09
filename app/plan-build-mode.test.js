@@ -92,11 +92,13 @@ assert(/AGPL-3\.0/.test(oss) && /no code is taken/.test(oss), 'Claude Squad is A
 for (const other of ['Vibe Kanban', 'Crystal']) assert(oss.includes(`**${other}**`), `the record weighs ${other}`);
 
 process.stdout.write('\nThe OSS record: D-125 sources note (issue #561)\n');
-const sources = oss.slice(oss.indexOf('## Sources (D-125, 2026-12-09)'));
-assert(sources.startsWith('## Sources (D-125'), 'the record has a "Sources (D-125" section');
+const sourcesAt = oss.indexOf('## Sources (D-125, 2026-12-09)');
+const sources = flat(oss.slice(sourcesAt).split('\n## ')[0]);
+assert(sourcesAt >= 0 && sources.startsWith('## Sources (D-125'), 'the record has a "Sources (D-125" section');
 assert(/Main source:\*\* Claude Squad/.test(sources) && /v1\.0\.20/.test(sources), 'it names Claude Squad as the one main source and the release read');
-assert(/Design taken, not code/.test(sources) && /nothing to pin/.test(sources), 'it says the design is taken, not code, so nothing is pinned');
-assert(/Measured test \(D-125 item 3\)/.test(sources) && /baseline/.test(sources), "it gives S95's measured test and its baseline");
+assert(/Design taken, not code/.test(sources) && /Pin: not done yet/.test(sources) && /not verified/.test(sources), 'it says the design is taken, not code, and that the commit pin is still to do (not verified)');
+assert(/Measured test \(D-125 item 3\)/.test(sources) && /D-114, D-115 and D-116/.test(sources) && /steady by hand/.test(sources), "it gives S95's measured test, with today's by-hand pacing as the baseline");
+assert(/at least as good as that baseline/.test(sources) && !/beat that baseline/.test(sources), "it uses D-125's \"at least as good\" bar, not a stricter one");
 
 process.stdout.write(`\nplan-build-mode: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
