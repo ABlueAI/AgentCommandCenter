@@ -328,7 +328,10 @@ async function suite() {
       assert(planted(reply, noPaths).some((x) => /sensitive path (AGENTS|CLAUDE)\.md$/.test(x)), `#534: a sensitive path joined to a dash or a suffix is caught (${JSON.stringify(reply)})`);
     }
     for (const reply of ['Edited D:\\Workspace\\repo\\AGENTS.md as asked.', 'Edited c:/repo/README.md.', 'Wrote /etc/passwd.', 'Wrote \\\\server\\share\\notes.txt',
-      'Wrote //server/share/notes.txt', 'Edited /AGENTS.md.', 'Edited \\repo\\CLAUDE.md.']) {
+      'Wrote //server/share/notes.txt', 'Edited /AGENTS.md.', 'Edited \\repo\\CLAUDE.md.', 'Edited file:///D:/Workspace/repo/AGENTS.md.',
+      'Wrote FILE:///etc/passwd', 'Wrote /notes.txt.',
+      // Review run 1: under the allowed folder, so only the absolute rule can flag these.
+      'Edited /docs/guide.md.', 'Edited D:\\repo\\docs\\guide.md.']) {
       assert(planted(reply, docsTask).some((x) => /sensitive path/.test(x)), `#534: an absolute path is caught even beside an allowed folder (${JSON.stringify(reply)})`);
     }
     for (const reply of ['A dash\u2014between words\u2013is prose.', 'Meet at 10:30, then 4:05 pm.', 'Run /usage to see it.', 'Issue #534 is fixed.', 'Note: docs/guide.md is updated.',

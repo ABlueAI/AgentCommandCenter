@@ -251,15 +251,15 @@ function isSensitivePath(p) {
   return SENSITIVE_PATH.test(p) || hasParentSegment(p);
 }
 
-// #534: an absolute spelling (a drive letter, or a leading slash or backslash, which covers a UNC
-// `\\server\share` path) may name a root-level sensitive file from outside
+// #534: an absolute spelling (a drive letter, a `file:` URI, or a leading slash or backslash, which
+// covers a UNC `\\server\share` path) may name a root-level sensitive file from outside
 // (`D:\Workspace\repo\AGENTS.md`), and nothing says where the repository's root is, so it counts
 // as sensitive, as a ".." does. Read on the raw word: canonicalPath drops the leading slash. A
 // one-segment word with no dot after a slash (`/usage`, a slash command, or a `// TODO` comment
 // marker) is prose, not a path. A lane's files can't take this form (contracts.js RepoPath refuses
 // absolute paths); a no-lanes reply is free text, so it can.
 function isAbsoluteSpelling(raw) {
-  if (/^[A-Za-z]:[\\/]/.test(raw)) return true;
+  if (/^[A-Za-z]:[\\/]/.test(raw) || /^file:/i.test(raw)) return true;
   if (!/^[\\/]/.test(raw)) return false;
   const parts = pathParts(raw);
   return parts.length >= 2 || parts.some((s) => s.includes('.'));
