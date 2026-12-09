@@ -146,7 +146,7 @@ for (const order of ['exit after the kill', 'exit before the kill finishes']) {
     const lines = [];
     let completeTreeKill;
     const running = runProcess('fixture.exe', [], {
-      signal: controller.signal, timeoutMs: 100000, closeGraceMs: 2000, log: (line) => lines.push(line),
+      signal: controller.signal, timeoutMs: 100000, log: (line) => lines.push(line), // default CLOSE_GRACE_MS (2000)
       killTree(pid, done) { completeTreeKill = done; },
     });
     controller.abort();
@@ -159,7 +159,7 @@ for (const order of ['exit after the kill', 'exit before the kill finishes']) {
     context.mock.timers.tick(1);
     assert.deepEqual(destroyed, ['stdout', 'stderr'], 'after the grace our ends of the pipes are dropped');
     assert.equal(lines.length, 1);
-    assert.match(lines[0], /^fixture\.exe was stopped \(cancelled\) and its process tree was killed, but a child process it started still held its output 2 s after it exited/);
+    assert.match(lines[0], /^fixture\.exe was stopped \(cancelled\) and Mako tried to kill its process tree, but a child process it started still held its output 2 s after it had exited and the kill had finished/);
     assert.match(lines[0], /temporary folder/);
     child.emit('close', null);
     assert.equal((await running).stopped, 'cancelled');

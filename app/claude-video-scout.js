@@ -112,7 +112,7 @@ function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree, l
       graceTimer = setTimeout(() => {
         if (closed) return;
         releasePipes();
-        log(`${name} was stopped (${stopped}) and its process tree was killed, but a child process it started still held its output ${Math.round(closeGraceMs / 1000)} s after it exited, so the run stopped waiting for it: that child may still be running, and may keep the run's temporary folder from being removed until it ends. Check Task Manager for it if the run seemed stuck.`);
+        log(`${name} was stopped (${stopped}) and Mako tried to kill its process tree, but a child process it started still held its output ${Math.round(closeGraceMs / 1000)} s after it had exited and the kill had finished, so the run stopped waiting for it: that child may still be running, and may keep the run's temporary folder from being removed until it ends. Check Task Manager for it if the run seemed stuck.`);
       }, closeGraceMs);
     };
     const stop = (reason) => {
