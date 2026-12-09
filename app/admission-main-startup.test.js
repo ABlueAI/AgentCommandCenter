@@ -283,6 +283,89 @@ const LEDGER = 'admission-ledger.json';
     assert(listed.length === 2, 'worktree IPC parses named and detached entries, including a path with spaces');
   }
 
+  // Issue #520: an unreadable projects folder still gives an empty list (the window opens), but the
+  // reason reaches the window and Logs instead of being swallowed.
+  {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-main-startup-'));
+    const projects = path.join(userDataDir, 'projects');
+    fs.mkdirSync(path.join(projects, 'alpha', '.git'), { recursive: true });
+    fs.mkdirSync(path.join(projects, 'not-a-repo'));
+    const writeRoot = (root) => fs.writeFileSync(path.join(userDataDir, 'settings.json'),
+      JSON.stringify({ projectsRoot: root, selectedRepo: '' }));
+    writeRoot(projects);
+    // Issue #568: one folder's read can throw a chosen error (one with no code, as a stub or a
+    // native addon might give).
+    let readdirFails = null;
+    const mainFs = {
+      ...fs,
+      readdirSync(dir, ...args) {
+        if (readdirFails && dir === readdirFails.root) throw readdirFails.error;
+        return fs.readdirSync(dir, ...args);
+      },
+    };
+    const r = await bootMain({}, { userDataDir, mainFs });
+    const { handled, webContents } = r.record;
+    const trusted = { sender: webContents, senderFrame: webContents.mainFrame };
+    const list = handled.get('list-repos');
+    const refusals = () => r.record.mainErrors.filter((line) => line.startsWith('list-repos refused:'));
+
+    const ok = await list(trusted);
+    assert(ok.repos.length === 1 && ok.repos[0] === path.join(projects, 'alpha') && refusals().length === 0,
+      'list-repos lists only the folders with .git and reports nothing when the projects folder reads');
+
+    const missing = path.join(userDataDir, 'no-such-folder');
+    writeRoot(missing);
+    const none = await list(trusted);
+    assert(Array.isArray(none.repos) && none.repos.length === 0 && none.root === missing,
+      'a missing projects folder still returns an empty list with its root');
+    assert(refusals().length === 1 && /does not exist/.test(refusals()[0]) && refusals()[0].includes(missing),
+      'a missing projects folder says so, naming the folder (issue #520)');
+
+    const aFile = path.join(userDataDir, 'a-file.txt');
+    fs.writeFileSync(aFile, 'not a folder');
+    writeRoot(aFile);
+    const notDir = await list(trusted);
+    assert(Array.isArray(notDir.repos) && notDir.repos.length === 0,
+      'a projects root that is a file still returns an empty list');
+    assert(refusals().length === 2 && /could not be read \(ENOTDIR: /.test(refusals()[1]),
+      'any other read error is reported with its error code, not swallowed (issue #520)');
+
+    // Issue #568: the window is told why the list is empty, and only when it is.
+    assert(!('error' in ok) && none.error === 'missing' && notDir.error === 'unreadable',
+      'list-repos returns error "missing" or "unreadable" on a failed read and no error field otherwise');
+
+    // Issue #568: a folder name cannot forge a second log line or flood it.
+    const forged = path.join(userDataDir, 'gone\nlist-repos refused: forged\u2028\u0085' + 'x'.repeat(600));
+    writeRoot(forged);
+    const forgedList = await list(trusted);
+    const forgedLine = refusals()[2] || '';
+    assert(forgedList.error && forgedList.root === forged && refusals().length === 3,
+      'a projects folder with a line break in its name is still refused once, with its root returned unchanged');
+    assert(!/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(forgedLine) && forgedLine.includes('gone list-repos refused: forged')
+      && forgedLine.length < 600 && /x… *\)?/.test(forgedLine),
+      'the refusal line holds the folder as one cleaned line, cut to a bounded length (issue #568)');
+
+    // Issue #568: an error with no code keeps its own words, cleaned and bounded.
+    writeRoot(projects);
+    readdirFails = { root: projects, error: new Error('drive went away\nsecond line ' + 'y'.repeat(600)) };
+    const uncoded = await list(trusted);
+    readdirFails = null;
+    const uncodedLine = refusals()[3] || '';
+    assert(uncoded.error === 'unreadable' && uncoded.repos.length === 0,
+      'an error with no code still returns an empty list marked unreadable');
+    const said = /unknown-error "([^"]*)": /.exec(uncodedLine);
+    assert(said && /^drive went away second line y+…$/.test(said[1]) && said[1].length === 300 && !/[\x00-\x1f]/.test(uncodedLine),
+      'an error with no code is reported with its message on one line, cut to 300 characters with "…" (issue #568)');
+    readdirFails = { root: projects, error: 'a thrown string, not an Error' };
+    await list(trusted);
+    readdirFails = null;
+    assert(/unknown-error "a thrown string, not an Error": /.test(refusals()[4] || ''),
+      'a thrown value that is not an Error is reported in its own words');
+    const coded = await list(trusted);
+    assert(coded.repos.length === 1 && !('error' in coded) && refusals().length === 5,
+      'the folder reads again once the error is gone, with no new refusal');
+  }
+
   // ---- (2) VALID configuration: THE REGRESSION ------------------------------------------------
   section('(2) admission configuration VALID -- the crash this suite exists to catch');
   {
@@ -561,7 +644,8 @@ const LEDGER = 'admission-ledger.json';
       const c = await start(r1, { role: 'web-scout', cli: 'claude' });
       assert(!!c.spawned && (!c.res || c.res.ok !== false), 'W1: the controlled fenced web-scout pane spawns');
       assert(c.cmd.split(GRANT).length === 2, 'W1: its command carries the CLI grant exactly once');
-      assert(c.cmd.indexOf(DENIALS + ' ' + GRANT) !== -1, 'W1: directly after the main-issued denials');
+      // S79: the main-issued denials end with the safe-phrase file's rules.
+      assert(c.cmd.indexOf(DENIALS + ' ' + require('./composer/safe-phrase').phraseDenyList() + ' ' + GRANT) !== -1, 'W1: directly after the main-issued denials');
       assert(c.cmd.indexOf('evil.com') === -1 && (c.cmd.match(/WebFetch\(/g) || []).length === 1,
         'W1: renderer fields add no rule of their own');
       assert(c.env[MODE_KEY] === 'https://example.com' && modeNames(c.env).length === 1,
@@ -811,7 +895,7 @@ const LEDGER = 'admission-ledger.json';
           }
           if (file === powershell) {
             powershellCalls.push({ args, options });
-            callback(Object.assign(new Error('worktree script failed'), { code: 1 }), '', 'fatal: fixture\x1b[31m reason\r\nsecond line');
+            callback(Object.assign(new Error('worktree script failed'), { code: 1 }), '', 'fatal: fixture\x1b[31m reason\u0085\r\nsecond line');  // U+0085 (NEL) is a C1 control: removed (#574)
             return;
           }
           gitCalls.push(args);

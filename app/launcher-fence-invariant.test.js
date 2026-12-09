@@ -294,10 +294,16 @@ const REGIONS = [
     // prepared sandbox is spent by consumePreparedOutputDir right after the authorizer accepts it, so
     // it launches once (pty-start-authority-main.test.js, "#341"). Containment is unchanged.
     // Previous pin retained: 3265 / c2e6bcc1e6b2e0258ed26f843f9ccaed409ab7d79f93c828ed6cbd016d3906f0
+    // Re-pinned for issue #528: the prepared-sandbox bookkeeping moved to prepared-sandboxes.js
+    // (preparedSandboxes.consume replaces consumePreparedOutputDir, same rule), and a sandbox this
+    // role already spent is refused as `sandbox-already-used` instead of `not-authorized`; any other
+    // role still gets `not-authorized` (pty-start-authority-main.test.js, "#528"). Containment and
+    // the order of the checks are unchanged.
+    // Previous pin retained: 3643 / 6f7ad0e06bd87f5a1d130c3c92f8d405618eb99708536ae016b871d2792a726e
     start: "const refuse = (reason) => refuseLaunch('Pane launch', reason);",
     end: '// S09: a resume request',
-    utf16Length: 3643,
-    sha: '6f7ad0e06bd87f5a1d130c3c92f8d405618eb99708536ae016b871d2792a726e',
+    utf16Length: 4065,
+    sha: 'bc28e7afffac1fe065495117b06ddd234e265d53fc53d0defe2e0bc8cacbedc0',
   },
   {
     name: 'ptyEnv block',
@@ -469,12 +475,23 @@ const REGIONS = [
     // Previous pin retained: 18711 / bc1869068294ab6d1b71e8ba4249ed73e22852b4a1d82d0fbdb64dadd2c15afe
     // Review run 1 of #497: a builder bug's refusal keeps the error's name and message as one bounded
     // Logs detail. Branch pin before it: 19535 / 013404279c6738e78a30f751a97825f617d7b6e555cd3000cfe52f87aa664c2a
-    // Previous pin retained (S35 before the 2026-12-09 merge): 19064 / e2d3058ae936b7ad93ea48537008374763148da7a00e8f447bdb29d5d49679ef
-    // RE-PINNED (S35 merged with main after #497, 2026-12-09, by the PR sweeper), 19832 -> 20185 code
-    // units (+353, exactly S35's additions described above: the agentAppPrep line and its refusal, the
-    // ptyEnv argument, the `github-app` log word and the skipped token notice); main's region is unchanged.
-    utf16Length: 20185,
-    sha: '73b1e9d0304a4b355db869d8d66259e575fec4c9a9f7fc035bb846ab32c202da',
+    // Re-pinned for issues #528 and #510 together (the `main` merge after #530), 19832 -> 20708 code units (#528's 20254 plus #510's 454).
+    // #528 (merged in #530): only the fenced-gate change pinned above. #510: the success return becomes
+    // `{ ok: true, id, switchMode }`, where `switchMode = modeToSwitchTo(launch)` (app/authority-level.js:
+    // 'auto' only for an unfenced Claude pane at High that is not a read-only role, else null), plus its
+    // comment and one bounded log line naming that mode. Only the reply to the renderer changes for #510:
+    // the sender gate, classification, admission claim, command, ptyEnv block, spawn sink, failure
+    // cleanup and exit path are unchanged, and the env scrub stays on (asserted below).
+    // authority-launch-paths.test.js pins the new wiring.
+    // Previous pin retained: 19832 / ac56703f92a0ae6adb15a3b79109cf6f623946efb02388936f8a85728ea53cd8
+    // Previous pin retained (main after #510): 20708 / 0ecf01bcd690cdd34d6c2c2d5c6bf0722e53fd8ddad4f1e79e44cb80293aab62
+    // Previous pin retained (S35 before the 2026-12-09 merges): 19064 / e2d3058ae936b7ad93ea48537008374763148da7a00e8f447bdb29d5d49679ef
+    // Previous pin retained (S35 after its first 2026-12-09 merge): 20185 / 73b1e9d0304a4b355db869d8d66259e575fec4c9a9f7fc035bb846ab32c202da
+    // RE-PINNED (S35 merged with main 4cabfe8, 2026-12-09, by the PR sweeper), 20708 -> 21061 code
+    // units (+353, exactly S35's additions described above, the same +353 as its 19832 -> 20185 re-pin);
+    // main's region is unchanged.
+    utf16Length: 21061,
+    sha: '253201258d5fb21a0beecd1dbe3022514bfaa6c707e6e1080f64366fcb7f204f',
   },
 ];
 
@@ -581,7 +598,9 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   assert(assignAt !== -1 && fencedDefinitionAt !== -1 && assignAt > fencedDefinitionAt,
     'L1: the fenced branch records resolvedCwd only AFTER the deployed definition was accepted');
   assert(sandboxAt !== -1 && sandboxAt > gate.indexOf("return fenceRefuse('fenced-cwd-outside-outputs-sandbox');")
-    && gate.includes('if (!sandbox.ok) return refuse(sandbox.reason);')
+    // #528: every refusal from the authorizer still refuses; only its reason may become
+    // `sandbox-already-used`, for the role that spent the sandbox.
+    && gate.includes("if (!sandbox.ok) {\n      const spent = sandbox.reason === 'not-authorized' && preparedSandboxes.wasSpent(resolvedCwd, launch.role);\n      return refuse(spent ? 'sandbox-already-used' : sandbox.reason);\n    }")
     && gate.includes("if (!equalLaunchPaths(sandbox.dir, resolvedCwd)) return refuse('not-authorized');")
     && fencedDefinitionAt > sandboxAt,
     'a fenced folder inside the outputs root must also be a sandbox prepared for its role, before its definition is read');
@@ -693,12 +712,13 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   'S10: classify runs first, and the level is applied only to an accepted classification');
   const bStart = mustFind(src, 'function buildAgentCommand(', 'buildAgentCommand');
   const builder = src.slice(bStart, mustFind(src, '// Video-scout: download a video', 'buildAgentCommand end'));
-  assert((builder.match(/authorityArgs\(launch\)/g) || []).length === 2 && !/permissionModeArg\(launch\)/.test(builder),
+  // S79: each call also passes the safe-phrase deny rules, which join the level's one deny list.
+  assert((builder.match(/authorityArgs\(launch, safePhraseMod\.PHRASE_DENY_RULES\)/g) || []).length === 2 && !/authorityArgs\(launch\)/.test(builder) && !/permissionModeArg\(launch\)/.test(builder),
     'S10/S31: buildAgentCommand adds the mode and tool lists only through authorityArgs (role and bare claude)');
   assert(!/\.authority\b/.test(builder) && !/\.permissionMode\b/.test(builder),
     'S10: buildAgentCommand never reads the renderer level or a raw mode field');
   const promptAt = builder.indexOf('cmd += openingPromptArg(initialPrompt);');
-  assert(builder.indexOf('cmd += authorityArgs(launch);') !== -1 && builder.indexOf('cmd += authorityArgs(launch);') < promptAt,
+  assert(builder.indexOf('const authority = authorityArgs(launch, safePhraseMod.PHRASE_DENY_RULES);') !== -1 && builder.indexOf('cmd += authority;') !== -1 && builder.indexOf('cmd += authority;') < promptAt,
     'S10/S31: in a role command the mode and tool lists come before the opening prompt');
 }
 

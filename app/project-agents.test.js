@@ -603,6 +603,26 @@ if (sharedBlocks.length > 0) {
   }
 }
 
+// Issue #550: docs/COMMANDER.md, the runner prompt text and step 70 describe the sweeper's real schedule.
+{
+  const flatOf = (t) => t.replace(/\s+/g, ' ');
+  const commander = flatOf(fs.readFileSync(path.join(repoRoot, 'docs', 'COMMANDER.md'), 'utf8'));
+  const runner = flatOf(fs.readFileSync(path.join(repoRoot, 'docs', 'RUNNER.md'), 'utf8'));
+  const checklist = flatOf(fs.readFileSync(path.join(repoRoot, 'BLUE-CHECKLIST.md'), 'utf8'));
+  assert(commander.includes('**The sweeper** (every 6 hours by default, hourly on the days docs/SWEEPER.md "Schedule" names, never on a merge)') &&
+    !commander.includes('hourly at :37 and on merges'), 'docs/COMMANDER.md names the sweeper\'s real schedule (#550)');
+  // The 2026-11-26 read-back is a record of the stored prompt, so it keeps the old wording; only
+  // the proposed stored text (issue #313) carries the new one.
+  assert((runner.match(/the Mako PR sweeper, fires on the schedule docs\/SWEEPER\.md "Schedule" gives \(every 6 hours by default, never on a merge\)/g) || []).length === 1 &&
+    (runner.match(/the Mako PR sweeper, fires at :37 and on every merge/g) || []).length === 1 &&
+    runner.indexOf('fires at :37 and on every merge') < runner.indexOf('### Proposed stored text (issue #313)') &&
+    runner.indexOf('fires on the schedule docs/SWEEPER.md "Schedule" gives') > runner.indexOf('### Proposed stored text (issue #313)'),
+    'docs/RUNNER.md\'s proposed runner prompt names the sweeper\'s real schedule and the read-back record keeps the stored wording (#550)');
+  assert(checklist.includes('finds its push notifications on ((a) stays withdrawn)') && !checklist.includes('If you get one every hour') &&
+    !checklist.includes("set up the sweeper's trigger"),
+    'BLUE-CHECKLIST.md step 70 asks only for the notifications (#550)');
+}
+
 // S69: security-reviewer's five deeper checks, written fresh from five Trail of Bits skill ideas
 // (PATTERN-MINE; CC-BY-SA-4.0 text is never copied). Pins each check, check E's "never drop a
 // possible security gap silently", and the record that says which idea each check came from.
@@ -638,6 +658,33 @@ if (sharedBlocks.length > 0) {
     'the record keeps the PATTERN-MINE verdict and the commit the skills were read at');
 }
 
+// Issue #383: AGENTS.md and CLAUDE.md follow the sweeper's real schedule and its idle exit (Blue, 2026-11-27 and 2026-12-01).
+{
+  const flatOf = (t) => t.replace(/\s+/g, ' ');
+  const agents = flatOf(fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8'));
+  const claude = flatOf(fs.readFileSync(path.join(repoRoot, 'CLAUDE.md'), 'utf8'));
+  const sweeper = flatOf(fs.readFileSync(path.join(repoRoot, 'docs', 'SWEEPER.md'), 'utf8'));
+  assert(agents.includes('starts by reading these on `main` (one exception: a PR sweeper fire whose change-check finds nothing changed stops there and reads none of them; docs/SWEEPER.md "Schedule", Blue, 2026-12-01):'),
+    'AGENTS.md "The shared brain" names the sweeper\'s idle exit (#383)');
+  assert(claude.includes('except a PR sweeper fire whose change-check finds nothing changed, which stops there (AGENTS.md "The shared brain")'),
+    'CLAUDE.md carries the same idle-exit exception (#383)');
+  assert(agents.includes('It fires every 6 hours by default and hourly on the days docs/SWEEPER.md "Schedule" names, so') &&
+    sweeper.includes('The window is always 380 minutes (6 hours 20 minutes)'),
+    'AGENTS.md step 5 names the schedule docs/SWEEPER.md gives, and its 6 h 20 min matches the 380-minute window (#383)');
+  assert(agents.includes('clears the wait at its first fire after #X merges') &&
+    agents.includes('a wait still there more than about 6 hours 20 minutes after #X merged (about 1 hour 20 minutes while it runs hourly) may mean the sweeper isn\'t running') &&
+    !agents.includes('a wait still there an hour after #X merged'),
+    'AGENTS.md step 5\'s sweeper check uses the 6-hour schedule (#383)');
+  assert(agents.includes('**The sweeper.** Every 6 hours by default, hourly on the days docs/SWEEPER.md "Schedule" names,') &&
+    agents.includes('never on a push to `main`: Blue removed that trigger on 2026-11-28') &&
+    !agents.includes('once its push trigger is set up'),
+    'AGENTS.md "Merge order", "The sweeper" names the real schedule and no push trigger (#383)');
+  assert(!sweeper.includes('AGENTS.md wins until then') && !sweeper.includes('it doesn\'t wait for that') &&
+    sweeper.includes('AGENTS.md "The shared brain" and CLAUDE.md carry the same exception (issue #383).') &&
+    sweeper.includes('without reading the rule files (the hand-off\'s wording of the proposal he approved: "without reading AGENTS.md or anything else"; his words: "lets proceed with your solution";'),
+    'docs/SWEEPER.md "Schedule" drops the "until #383" notes and attributes the idle-exit wording (#383)');
+}
+
 // D-095 (Blue, 2026-12-01, "make it a rule and lets cut the slop"): the PC-check rule.
 {
   const flat = fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8').replace(/\s+/g, ' ');
@@ -652,6 +699,101 @@ if (sharedBlocks.length > 0) {
   assert(decisions.includes('## 2026-12-01: PC checks, the rule and the cut list (D-095)') &&
     decisions.includes('"Keep, 6 checks cut the rest. dictation and tts work as they always have."'),
     'docs/DECISIONS.md records D-095 with Blue\'s words');
+}
+
+// D-124 to D-127 (Blue, 2026-12-07): the pattern-mining rule, its audit and sourced numbers.
+{
+  const read = (...p) => fs.readFileSync(path.join(repoRoot, ...p), 'utf8');
+  const flatOf = (t) => t.replace(/\s+/g, ' ');
+  const flat = flatOf(read('AGENTS.md'));
+  for (const piece of [
+    'A PATTERN-MINE verdict names one main source and lists every borrowed part with its reason and source, pinned to a commit SHA, and ships only after a measured test against the current version shows it is at least as good (D-125).',
+    'Code with a maintained project is ADOPT or FORK, never mined.',
+    'a borrowed part is a FORK: upstream code ported with its own tests and pinned',
+    'never mined (D-126)',
+    'it never installs or runs it, and never copies it into a security path. A project no row reads gets no verdict.',
+    'adopt whole, vetted libraries instead, or port a named part of one with its upstream tests, pinned and credited, as the FORK the OSS-first rule above allows (D-126).',
+  ]) assert(flat.includes(piece), 'AGENTS.md carries the D-125 and D-126 rule: ' + piece.slice(0, 50));
+  assert(flat.includes('A number or metric given to Blue names its source') &&
+    flat.includes('without one it is written "Low: guess", or left out (D-127;'),
+    'AGENTS.md "Certainty labels" carries the D-127 sentence');
+  const dec = read('docs', 'DECISIONS.md');
+  const start = dec.indexOf('## 2026-12-07: the Composer\'s input, pattern mining and sourced numbers (D-124 to D-127)');
+  assert(start >= 0, 'docs/DECISIONS.md has the D-124 to D-127 entry');
+  const end = dec.indexOf('\n## ', start + 5);
+  const entry = flatOf(dec.slice(start, end < 0 ? undefined : end));
+  for (const q of ['"double check your work for any mistakes then consider this approved, go with v3 and the 4 recs."',
+    '"Yes, add the rule"', '"double check your work and observations for mistakes, then yes, proceed."',
+    '"yes, but if it requires manual testing it needs to wait until thursday at least."',
+    '"No number without a source. Every estimate must point to a row in that file.']) {
+    assert(entry.includes(q), 'the D-124 to D-127 entry quotes Blue: ' + q.slice(0, 40));
+  }
+  assert(!/[A-Za-z]:[\\/]|\\\\[^\\\s]+\\|claude\.ai/.test(entry), 'the D-124 to D-127 entry holds no local path and no claude.ai link');
+  // Every PATTERN-MINE left in the Composer record is history ("proposed PATTERN-MINE"), not a verdict.
+  const composer = read('docs', 'decisions', 'OSS-composer.md');
+  assert(!/PATTERN-MINE/.test(composer.replace(/proposed PATTERN-MINE/g, '')),
+    'docs/decisions/OSS-composer.md has no live PATTERN-MINE verdict (D-125)');
+  for (const sha of ['1c2056c2e16238570ed01827b522ff7d8e714424', 'b3908d0b7ef180317a7f16362e8ae36fe3d310a8',
+    '66ab04adc6725c887aa1bafe5cd1fc75e98a47e4', 'b0c800255a601ea41f55f2d02373b0058d4cb2c7', '11f164dabc57ddfa2db19ecd8a403c1660316bac']) {
+    assert(composer.includes('### Sources (D-125, 2026-12-07 audit)') && composer.includes('`' + sha + '`'),
+      'the Composer record\'s Sources section pins ' + sha.slice(0, 7));
+  }
+  // The ECC S45 table: 22 relabelled rows, each named reference tied to the plan row that reads it.
+  const ecc = read('docs', 'decisions', 'OSS-ecc.md');
+  const rows = ecc.split('\n').filter((l) => /^\| `[^`]+` \|/.test(l) && /proposed PATTERN-MINE\)/.test(l));
+  assert(rows.length === 22, 'docs/decisions/OSS-ecc.md relabels all 22 S45 PATTERN-MINE skills (found ' + rows.length + ')');
+  assert(rows.filter((l) => /\*\*No verdict\*\*/.test(l)).length === 13, 'OSS-ecc.md: 13 skills have no verdict');
+  assert(rows.filter((l) => /^\| `agent-security-hardening` \|.*\*\*SKIP\*\* \(Blue, 2026-11-25/.test(l)).length === 1,
+    'OSS-ecc.md: agent-security-hardening is SKIP (Blue, 2026-11-25)');
+  assert(!/\| \*\*PATTERN-MINE\*\* \|/.test(ecc), 'OSS-ecc.md has no live PATTERN-MINE cell');
+  const plan = read('docs', 'PLAN-1.1.md');
+  const row = (id) => (plan.split('\n').find((l) => l.startsWith('| ' + id + ' | ')) || '');
+  const refs = { accessibility: ['S18'], 'team-agent-orchestration': ['S19'], 'enterprise-agent-ops': ['S19'],
+    'growth-log': ['S28'], 'agent-architecture-audit': ['S65'], 'agent-harness-construction': ['S78', 'S91'],
+    'operator-approval-loop': ['S81'], 'eval-harness': ['S85'] };
+  assert(rows.filter((l) => /\*\*Named reference: /.test(l)).length === Object.keys(refs).length,
+    'OSS-ecc.md: exactly ' + Object.keys(refs).length + ' named references');
+  for (const [skill, ids] of Object.entries(refs)) {
+    const r = rows.find((l) => l.startsWith('| `' + skill + '` |')) || '';
+    assert(r.includes('**Named reference: ' + ids.join(' and ') + '**'), 'OSS-ecc.md names `' + skill + '` for ' + ids.join(' and '));
+    for (const id of ids) {
+      assert(new RegExp('Named reference: ECC [^.]*`' + skill + '`[^.]* at 4adeee6 \\(docs/decisions/OSS-ecc\\.md, D-126\\)').test(row(id)),
+        id + ' names ECC `' + skill + '` as its named reference (D-126)');
+    }
+  }
+  // Security paths take ports: FIDES and LlamaFirewall are pinned FORKs; ralph-loop's hook too.
+  const inj = read('docs', 'decisions', 'OSS-injection-defense.md');
+  for (const piece of ['**FIDES: FORK (a port of a named core).**', '`3ed51591a9646c47822003546e7d618495e74a27`',
+    '`9be7dedadc1506aeb6425546926e4459f7439f49`', '**LlamaFirewall: FORK (a port)**', '`55ff24c1baa317094bdde042c77bf5aac01eec84`']) {
+    assert(inj.includes(piece), 'OSS-injection-defense.md pins ' + piece.slice(0, 40));
+  }
+  assert(!/\*\*(CaMeL|FIDES|LlamaFirewall): PATTERN-MINE\*\*/.test(inj), 'OSS-injection-defense.md keeps no PATTERN-MINE verdict for CaMeL, FIDES or LlamaFirewall');
+  assert(read('docs', 'decisions', 'OSS-symvibe.md').includes('`30202c767cfaf325212b3921ab484f83adaec850`') &&
+    read('docs', 'decisions', 'OSS-symvibe.md').includes('(FORK, D-125)'), 'OSS-symvibe.md pins ralph-loop\'s stop hook as a FORK port');
+  const brain = read('docs', 'decisions', 'OSS-brain-memory.md');
+  for (const pin of ['`736cc2a`', '`8816d3a`', '`af096d47f4e93cebd622a8d2aca139ccc058caca`']) {
+    assert(brain.includes(pin), 'OSS-brain-memory.md pins the brain\'s listed part at ' + pin);
+  }
+  // The plan rows carry it.
+  for (const [id, piece] of [['S92', '(a FIDES port)'], ['S92', "FIDES's ported test cases pass"], ['S94', 'ported whole with its 2 tests'],
+    ['S47', 'pinned FORK port'], ['S89', '20-question recall test'], ['S48', "basic-memory's layout is the main source"],
+    ['S80', "S85's replay scores v3 at least as well as the 11-23 prompt on the same snapshot (D-125)"],
+    ['S80', "outside the vault and the repo (D-124 rec 1)"]]) {
+    assert(row(id).includes(piece), id + ' carries: ' + piece.slice(0, 50));
+  }
+  // D-124 rec 1: the private test set lives outside the vault, wherever it is named.
+  const PRIV = "in a private folder on Blue's PC, outside the vault and the repo (D-124 rec 1)";
+  assert(!/test set[^.|]*(from his vault|in (Blue's|your|his) vault)/.test(flatOf(plan)), 'docs/PLAN-1.1.md never places the private test set in the vault');
+  assert(flatOf(plan).includes('from his private folder, outside the vault and the repo (D-124 rec 1)'), 'the "S51 details" status line names the private folder');
+  assert(flatOf(read('BLUE-CHECKLIST.md')).includes("in a private folder on your PC, outside the vault and the repo (D-124 rec 1)"),
+    'BLUE-CHECKLIST.md "Inputs only you can hand over" names the private folder');
+  assert(flatOf(read('.claude', 'agents', 'pr-reviewer.md')).includes('a pinned, credited FORK port of a named part with its upstream tests is not a loose fragment'),
+    'pr-reviewer.md matches the D-126 FORK carve-out');
+  assert(flatOf(read('.claude', 'agents', 'planner.md')).includes('a pinned, credited FORK port of a named part with its upstream tests is not one'),
+    'planner.md\'s red flag matches the D-126 FORK carve-out');
+  assert(!/S92 to S94: CaMeL-style tags/.test(plan) && flatOf(plan).includes('FIDES\'s label core as the one main source'),
+    'docs/PLAN-1.1.md no longer calls S92 CaMeL-style tags without the FIDES port');
+  assert(flatOf(read('docs', 'COMPOSER-REPLAY.md')).includes('so it lives ' + PRIV), 'docs/COMPOSER-REPLAY.md names the private folder');
 }
 
 process.stdout.write(`\nproject-agents: ${passed} passed, ${failed} failed\n`);

@@ -171,7 +171,7 @@
           <!-- S10 one-click authority: the level new Claude panes start at (authority-choice.js). Main maps
                it to a permission mode (app/authority-level.js); Maximum opens a cloud session instead. -->
           <label class="muted small" for="authoritySelect">Authority</label>
-          <select id="authoritySelect" title="Authority for Claude panes you start next. Mako asks for the mode in each name, but with its env scrub on Claude Code starts every pane in default mode (issue #503). Minimum: no edits (the edit tools are denied). Medium: edits in the pane's folder accepted, commands ask. High: starts like Medium; press Shift+Tab three times in the pane for auto mode. Maximum: the task goes to a cloud session (claude.ai/code), never this PC. Fenced roles keep their own fence.">
+          <select id="authoritySelect" title="Authority for Claude panes you start next. Mako asks for the mode in each name, but with its env scrub on Claude Code starts every pane in default mode (issue #503). Minimum: no edits (the edit tools are denied). Medium: edits in the pane's folder accepted, commands ask. High: starts like Medium, then Mako presses Shift+Tab in the pane until it shows auto mode, and says in the Logs tab and on the pane's High tag if it couldn't (issue #510). Maximum: the task goes to a cloud session (claude.ai/code), never this PC. Fenced roles keep their own fence.">
             <option value="minimum">Minimum · plan</option>
             <option value="medium">Medium · accept edits</option>
             <option value="high">High · auto</option>
@@ -410,12 +410,14 @@
   <script src="../task-name.js"></script>
   <script src="claude-video-settings.js"></script>
   <script src="agent-dom.js"></script>
+  <script src="branch-status-view.js"></script>
   <script src="authority-choice.js"></script>
   <script src="session-resume-view.js"></script>
   <script src="session-hygiene-view.js"></script>
   <script src="term-copy.js"></script>
   <script src="term-keys.js"></script>
   <script src="agent-token-view.js"></script>
+  <script src="safe-phrase-view.js"></script>
   <script src="pane-maximize.js"></script>
   <script src="clipboard-consumer.js"></script>
   <script src="library-view.js"></script>
@@ -453,6 +455,8 @@
   <script src="stall-watch.js"></script>
   <!-- S19: the pane header's branch and authority tags. -->
   <script src="pane-header.js"></script>
+  <!-- #510: switches a High pane to auto mode after start; app.js creates one per pane. -->
+  <script src="permission-mode-switch.js"></script>
   <!-- S19: the right panel (the In-focus card for the selected pane). -->
   <script src="control-focus.js"></script>
   <!-- S20: the aquarium tab, on the engine forked from Pixel Agents; builds only when app.js creates it. -->

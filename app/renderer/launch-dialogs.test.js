@@ -64,6 +64,7 @@ class Terminal {
   loadAddon() {}
   open() {}
   onData() {}
+  onKey() { return { dispose: noop }; } // #510: the pane listens for Blue's keys to stop the mode switch
   onResize() {}
   attachCustomKeyEventHandler() {}
   onSelectionChange() { return { dispose: noop }; }
@@ -123,6 +124,7 @@ function renderer(ipc = {}) {
     },
     cc: { tlogReset: async () => {}, ...ipc },
     agentDom: { buildTermPane: terminalPane },
+    branchStatusView: require('./branch-status-view'),
     analysisFocus: require('./analysis-focus'),
     videoModelPolicy: require('./video-model-policy'),
     videoRangeUi: require('./video-range-ui'),

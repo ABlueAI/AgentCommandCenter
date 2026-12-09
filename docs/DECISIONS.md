@@ -2,6 +2,22 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+## 2026-12-09: the TLDR puts the builder's red decisions first, in plain sentences (D-123)
+
+Blue said these on 2026-12-09 in his desktop main chat (Mako main), by speech-to-text, after merging
+nine PRs; the main chat relayed them to the session that wrote this PR, so they are quoted as that
+hand-off relayed them (not verified here: this cloud session can't see that chat). He said the red
+"Claude decided" items were hard to read and sometimes buried, which made him hesitant to merge,
+most of all sensitive PRs and scope moves (PR #541's red item moved a plan row into 1.1 in one
+clause, below another red item). AGENTS.md "The TLDR (top of every PR)", the PR template and
+app/pr-template.test.js carry it. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-123: red 🤖 items first and in full.** The top block of every PR's TLDR runs by colour: every 🔴 `🤖 Claude decided:` item first, before any other line; then the other 🔴 items; then the 🟡 🤖 items; then the other 🟡 items; 🟢 last, one line each. A 🔴 🤖 item has the most detail: What I decided, What it changes for you, Did you agree before, Why, and If you don't agree, in plain, whole English sentences. A 🟡 🤖 item has at least What I decided, What it changes for you and Why. | "the red Claude decided items need to have the most detail by far. The yellow ones follow second. But sometimes I read them and it doesn't even really sound like English or coherent sentences. which makes me very hesitant to merge" ... "putting the red items at top, especially the red Claude decided items. Seems like sometimes they're scattered or towards the bottom. I think it'd be better if those were higher towards the top, because the green ones I'm ignoring." |
+| **The format's details (from the hand-off).** The five labels and their order; a scope move (into or out of 1.1, or into the 1.2 queue) or a sensitive-area change that the builder decided is always 🔴 🤖; no unexplained row IDs, decision numbers or shorthand in red or yellow items; the block's about-10-line limit never cuts a red 🤖 item short, and green lines are trimmed instead. | Not Blue's quoted words: the main chat proposed this format and Blue answered "Let's create a small TLDR PR now" (as relayed). |
+| **🤖 Claude decided: five named parts.** The top block's parts become 🔴 Decided for you (read first), Summary, Before you merge (the other 🔴 items), Worth a look (🟡) and Routine (🟢). They replace D-086's Most impactful changes and Decisions made headings, whose content is still required but now sits under its colour. "Before you merge" keeps its name, so docs/SWEEPER.md's 🔴 "Sweeper schedule:" line, which is that part's first bullet, needs no change. | Builder's reading of "putting the red items at top". |
+
 ## 2026-12-08: build modes with a guaranteed end (D-117)
 
 Blue said these on 2026-12-08 at about 22:35 ET in his desktop main chat (Mako main), which relayed
@@ -67,6 +83,30 @@ approves that. 🤖 marks lines that are the builder's, not Blue's.
 | **🤖 Claude decided: the runner may build ahead, after ready work.** A runner fire takes a build-ahead row only when no `READY` row has all its Needs met, so work that can merge still goes first; a builds-ahead draft counts toward the parallel cap like any other draft. Builder's reading of "building in the background": the hourly runner is the background builder. | Builder's reading. |
 | **🤖 Claude decided: a closed base.** If #X is closed unmerged, the builder moves its own commits onto a new branch from `main` with a new claim PR and closes the old one, or closes it saying why the work can't stand without #X. The PR sweeper only reports it, never closes or moves it; the runner's next fire may (docs/RUNNER.md). A new branch, not a reset of the old one, because a reset needs a force-push. | Builder's reading. |
 | **🤖 Claude decided: "not stalled" in code too.** The commander's reader (`app/commander-read.js`) treats a `builds-ahead` label like `needs-blue` and `waits-for-merge`: held, not a stalled runner PR, so the commander doesn't start fires to resume a PR that is only waiting. The PR sweeper's Job E leaves it alone while #X is open, and once #X merges does the merge-`main` step if its builder has ended. | Builder's reading. |
+## 2026-12-07: the Composer's input, pattern mining and sourced numbers (D-124 to D-127)
+
+Numbered D-124 to D-127, after D-123, though dated earlier: this PR first numbered them D-119 to D-122, and Mako main asked on 2026-12-09 for the next free numbers, because Blue's vault already uses D-119 for another decision (relayed; not verified here).
+
+Blue said these on 2026-12-07 in his desktop main chat (Mako main). Mako main relayed them on
+2026-12-09 to the lane session that wrote this PR, from his vault, after its own check for private
+material; his words are quoted as relayed (not verified here: this cloud session can't see that chat
+or the vault). Mako main's notes number them D-096 to D-099, but PR #412 already uses those numbers
+for Blue's 2026-12-03 answers, and #541 and #544 hold D-117 and D-118, so they are D-124 to D-127
+here. A Tuesday PR meant to record them was never opened (Mako main's check, 2026-12-08). How
+AGENTS.md, docs/PLAN-1.1.md, docs/COMPOSER-V1.md, docs/COMPOSER-REPLAY.md, BLUE-CHECKLIST.md and the
+OSS records in docs/decisions/ carry them out is proposed in this PR; merging it approves that. 🤖
+marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-124: S80's Composer input is approved.** Role prompt v3 and the 10-task test set are approved, with four recommendations. (1) The private test set and its answer key stay out of the vault and the repo, in a private folder on Blue's PC. (2) The test set is re-based on a frozen snapshot on S80's day; Blue confirms the swaps (about 10 minutes), and the 2026-11-23 prompt is re-run there as the baseline. (3) Blue scores 3 calibration cards (about 10 minutes) after the first replay. (4) Approving the page is the hand-over; Blue still starts S80 as a Mako agent pane once S79 and S85 merge. Sources: Anthropic's cookbook `research_lead_agent.md` (MIT) is the skeleton; Magentic-One (MIT) and AWS CAO's `code_supervisor` (Apache-2.0) are listed parts. | "double check your work for any mistakes then consider this approved, go with v3 and the 4 recs." |
+| **D-125: the pattern-mining rule.** Every PATTERN-MINE verdict has (1) one main source, the skeleton, never a blend of equals; (2) every borrowed part listed with its reason and source, pinned to a commit SHA; (3) a measured test against the current version (a baseline) before it ships, and it ships only if it is at least as good. Code with a maintained project stays ADOPT or FORK, never mined. Older PATTERN-MINE verdicts without a main source or test are re-checked when next touched. | "Yes, add the rule" (his question before it: "is pattern mining a good process or is it a little sloppy with mixed outcomes ... something tells me it is not that simple") |
+| **D-126 (1): the brain has one skeleton.** basic-memory's format is the main source for S48, S89 and S90; Graphiti's fact fields and Letta's core and archive split are listed parts; ai-memory and GBrain are reference only (GBrain also gives S89 one listed part, its per-fact trust tier, docs/decisions/OSS-brain-memory.md). | "is there essentially nothing more to gain from Gbrain in this case. fine by me just want to be sure we are gathering all that we can." |
+| **D-126 (2): security paths take ports, not ideas.** In a security path (IPC, PTY, credentials, validators, sanitizers, the Composer's dispatch checks) a borrowed part is a FORK, never mined. This applies to FIDES (S92) and LlamaFirewall's scanner (S94). | "double check your work and observations for mistakes, then yes, proceed." |
+| **D-126 (3): test the shipped mines now.** | "yes, but if it requires manual testing it needs to wait until thursday at least." |
+| **D-127: no number without a source.** Every number or metric given to Blue points to its source (a measured-rates record, a measurement made in that answer, or a primary source); anything else is written "Low: guess", or left out. AGENTS.md "Certainty labels" gets one sentence for it. | "No number without a source. Every estimate must point to a row in that file. Otherwise it's labelled "Low: guess" and says so plainly. - this should go for numbers or any metric really that hasnt had any thought put into it. if youre guessing, youre just misleading me." |
+| **🤖 Claude decided: the numbers and a PR of their own.** D-124 to D-127, not the D-096 to D-099 of Mako main's notes (taken by PR #412). Mako main asked for these in the same PR as D-118 (#544); they are in their own PR because #544 has used 3 of its 5 review runs and waits for Blue's answer on a security question, which would hold these up too. | none (builder's reading) |
+
 ## 2026-12-06: Blue's decisions of 2026-12-06 (D-105 to D-113)
 
 Blue said these on 2026-12-06 in his desktop main chat (Mako main), which relayed them to the

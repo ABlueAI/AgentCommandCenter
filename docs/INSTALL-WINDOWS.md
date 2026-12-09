@@ -218,10 +218,12 @@ starts the same application with `--classic-layout`.
 - The **Logs** tab is where failures surface. Startup, refusals, and launch
   decisions are written there instead of crashing the app.
 - The repo dropdown lists immediate sub-folders of the configured **projects
-  root** that contain a `.git` entry. If the root does not exist, the list is
-  simply **empty** — `list-repos` swallows the error and returns no repos
-  (`app/main.js`, `list-repos`). An empty dropdown on a new machine almost always means
-  the projects root is wrong, not that the app is broken.
+  root** that contain a `.git` entry. If the root does not exist or can't be read,
+  the dropdown shows "(projects folder not found …)" or "(projects folder can't be
+  read — see Logs)" and `list-repos` writes the reason to **Logs** ("the projects
+  folder does not exist", or "could not be read" with the error code, or the error's
+  own words when it has no code) (`app/main.js`, `list-repos`). An empty dropdown on a
+  new machine almost always means the projects root is wrong, not that the app is broken.
 - The **Quick Links** group renders its seeded destinations, exactly
   **Starboard Platform** and **Outlook Web** (`app/quick-links-policy.js`, `DEFAULT_LABELS`).
 - If `GEMINI_API_KEY` has never been stored, the key banner is available for

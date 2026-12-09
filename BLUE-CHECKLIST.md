@@ -64,9 +64,9 @@ push" or "one more review run", so those are not listed here.
   prompt from docs/RUNNER.md" (2 minutes). The digest's stored prompt is older than `main`'s (read
   back 2026-11-26); the runner's stored prompt is recorded in docs/RUNNER.md and reads `main`'s
   runner prompt every fire.
-- [Step 70](#from-s37-the-account-guard-and-the-powershell-tool): the PR sweeper's push trigger and
-  phone notifications (5 minutes), or tell any agent "set up the sweeper's trigger and
-  notifications".
+- [Step 70](#from-s37-the-account-guard-and-the-powershell-tool): the PR sweeper's phone
+  notifications (5 minutes; its push trigger stays withdrawn), or tell any agent "turn on the
+  sweeper's notifications".
 - [Step 65](#from-the-mako-11-decision-sheet-2026-11-16): Dependabot alerts and security updates on
   (3 minutes; your words, 2026-11-18: "now").
 - [Step 78](#from-s38-the-full-security-check): two security decisions from S38, with the private
@@ -93,6 +93,9 @@ push" or "one more review run", so those are not listed here.
 
 - [Step 102](#from-the-composer-v1-sign-off-pr-424), after S79 (the safe phrase) merges: set the
   phrase in Mako's Settings (5 minutes).
+- [Step 111](#from-s79-the-safe-phrase-pr-512), right after step 102: check once that "Set a new
+  one (Windows Hello)" shows the Windows Hello prompt and that cancelling it changes nothing
+  (5 minutes).
 - [Step 104](#from-your-decisions-of-2026-12-06-pr-439), once S18, S19 and S20 merge: the Brain
   day, a working day in the new tabs.
 - [Step 107](#from-your-decisions-of-2026-12-06-pr-439), weekly from the week after S91 merges:
@@ -142,8 +145,10 @@ push" or "one more review run", so those are not listed here.
 **Inputs only you can hand over (no step number; their plan rows wait on them):**
 
 - **The Composer role prompt and the replay's test set** (S80 and S86; you signed the scope on
-  2026-12-06, PR #424): the role prompt as revised after the practice test, and the 10 test tasks
-  with their answer key, are in your vault. S80 is `NEEDS BLUE` for them: once S79 and S85 have
+  2026-12-06, PR #424, and approved role prompt v3 and the test set on 2026-12-07, D-124): role
+  prompt v3, and the 10 test tasks with their answer key, are in a private folder on your PC, outside the vault and the repo (D-124 rec 1). On S80's day the
+  test set is re-based on a frozen snapshot and you confirm the swaps (about 10 minutes), and after
+  the first replay you score 3 calibration cards (about 10 minutes). S80 is `NEEDS BLUE` for them: once S79 and S85 have
   merged, start S80's session yourself and hand them over there; hand the test set to S86's session
   too. Never on GitHub.
 - **The Composer scout report and study material** (S49, `NEEDS BLUE (the vault material the
@@ -1497,8 +1502,9 @@ Step 69 comes from S37 (PR #218, issue #217), not from the decisions above.
   skip (a) and don't add it back (docs/SWEEPER.md "Schedule", PR #382)*); (b) turn on its push notifications, so a "NOT READY" fire reaches your phone (they were
   off). A push is sent when a run ends with something noteworthy (the scheduled-task tool's own
   description; not tested here); an idle fire ends "Sweeper: nothing to do", so expect few. If you
-  get one every hour, tell any agent and it will narrow the sweeper's idle line. Or tell any agent "set up the sweeper's trigger and notifications".
-  - *Done when:* an agent reads the routine back and finds both, and ticks this with the date.
+  get one on every fire, tell any agent and it will narrow the sweeper's idle line. Or tell any agent "turn on the sweeper's notifications".
+  - *Done when:* an agent reads the routine back and finds its push notifications on ((a) stays
+    withdrawn), and ticks this with the date.
 
 ## From your decisions of 2026-11-23
 
@@ -1796,7 +1802,10 @@ open PRs (#253 and #254).
     `git:https://github.com` entry. If either has one, stop and ask an agent; don't remove a login
     another tool on H1 needs without deciding that first.
   - Copy the permission file from docs/COMMANDER.md "Permissions" to
-    `D:\Mako\command\.claude\settings.local.json`. Never set the task to bypass mode. (You
+    `D:\Mako\command\.claude\settings.local.json`. If you copied it before issue #441's PR
+    merged, copy it again: that PR added deny rules for other shells, `node -e`, `npm`, `npx` and
+    web search (D-109's `auto` mode decides anything the file doesn't name).
+    Never set the task to bypass mode. (You
     switched it to `auto` on 2026-12-06 after a 3:19 AM permission-prompt hang, D-109;
     docs/COMMANDER.md "Permissions" says what that leaves open.)
   - Set Mako's usage status line on H1. Open `%USERPROFILE%\.claude\settings.json` (create it with
@@ -1809,9 +1818,9 @@ open PRs (#253 and #254).
     step 27 already says, so the evening list doesn't depend on H1.
   - In Windows power settings, set H1 never to sleep while plugged in, and keep the Claude desktop
     app open.
-  - In the Claude desktop app, add a scheduled task named "Mako command tick": every 30 minutes,
-    created or started at about :10 past the hour (or set to :10 and :40 if the app asks for a
-    time), so one tick an hour lands between :07 and :25, folder `D:\Mako\command`, model Sonnet 5.5, permission mode Auto (your choice, 2026-12-06, D-109; it was default), with the one-line prompt
+  - In the Claude desktop app, add a scheduled task named "Mako command tick": hourly, created or
+    started at about :10 past the hour (or set to :10 if the app asks for a time; D-108, the way it
+    runs since 2026-12-06), so each tick lands between :07 and :25, folder `D:\Mako\command`, model Sonnet 5.5, permission mode Auto (your choice, 2026-12-06, D-109; it was default), with the one-line prompt
     in docs/COMMANDER.md "Set-up".
   - To stop everything: pause the routines on claude.ai/code/routines; the next tick sees the runner
     routine is off and starts nothing. Turning the "Mako command tick" task off stops only the
@@ -1824,7 +1833,7 @@ open PRs (#253 and #254).
     agent: the deny rules aren't applying.
   - *Verify (5 minutes, after the first tick between :07 and :25):* the tick ran with no permission
     prompt; `D:\Mako\command-state\log.md` has its line ("started …", "at cap …", "nothing READY"
-    or "usage not readable …"); a tick outside the window logged "outside window". If the log
+    or "usage not readable …"); a tick that starts outside :07 to :25 logs "outside window". If the log
     says "stopped: runner routine off" while the routine is on, "read failed", or, after an hour,
     only "outside window", tell an agent.
   - *Verify the one guard left to the prompt (2 minutes):* in a Claude Code session in
@@ -2069,8 +2078,10 @@ which CI can't run, needs one.
   - Pick the phrase yourself and keep it only in your password manager. Never type it into a chat,
     the talk box, a pane, a PR, an issue or the vault, and never tell an agent what it is or hint at
     it.
-  - In Mako, open Settings, find the safe-phrase box S79 adds, and type the phrase there. If you
-    forget it later, you set a new one there after Windows Hello.
+  - In Mako, open Settings (the Settings button in the tab bar, or Ctrl K, "Open Settings") and
+    go to its "Safe phrase" section (S79, PR #512). Type the phrase in both boxes (typed only:
+    pasting is refused) and press "Set the phrase". The status line then says it is set. If you
+    forget it later, press "Set a new one (Windows Hello)" there.
   - *Done when:* you tell any agent "step 102 done" (no phrase, just that). It ticks this with the
     date, on your word: an agent can't see your PC or the phrase, and S79's tests cover the check
     itself.
@@ -2109,6 +2120,29 @@ came before the Composer; S76's row, which you merged in PR #424, asks for 90.
   - *Done when:* you tell any agent "step 109 done on H1 and the laptop". It ticks this with the
     date, on your word: an agent can't read your user settings, and the recovery tests cover
     Restart itself.
+
+## From S79 (the safe phrase, PR #512)
+
+Step 111 is a PC check under D-095: it covers a credential guard (resetting the safe phrase, which
+lets Tier 3 lanes run), and no automatic test can cover it, because the Windows Hello prompt (PIN,
+face or fingerprint) can't be shown or answered on CI's Windows runner, the E2E smoke included.
+S79's tests cover everything around it with an injected verifier: a failed, cancelled or
+unavailable Hello check refuses the reset and leaves the old phrase working. Not verified: that the
+prompt comes to the front when Mako asks for it from its PowerShell helper (Windows 11 may want the
+window-handle form of the call); this step checks that once.
+
+- [ ] **111. Check the Windows Hello prompt for a new safe phrase once.** **About 5 minutes**, on
+  H1, right after step 102.
+  - In Mako's Settings, "Safe phrase" section, type your real phrase in both boxes (so even if you
+    confirm by mistake, it just sets the same phrase again) and press "Set a new one (Windows
+    Hello)".
+  - The Windows Hello prompt (PIN, face or fingerprint) should appear within a few seconds. Press
+    Cancel. The line under the buttons should say "Not done: Windows Hello did not confirm it is
+    you, so the phrase was not changed (cancelled)."
+  - If no prompt appears within about 2 minutes, the line ends "(failed)" instead: tell any agent
+    "step 111: no Hello prompt", and a follow-up switches to the window-handle call.
+  - *Done when:* you tell any agent "step 111 done: the prompt showed and cancel changed nothing",
+    or what you saw instead. It ticks this with the date, on your word.
 
 ## Coming up this month (the runner will ask when it gets there)
 
