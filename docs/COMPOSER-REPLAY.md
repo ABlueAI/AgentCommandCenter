@@ -86,7 +86,8 @@ the contract they must meet).
   variable such as `%USERPROFILE%`, a drive-relative `D:AGENTS.md` or a drive letter glued after
   other characters, #565; and a `~user` home root, chained variables such as
   `%HOMEDRIVE%%HOMEPATH%`, a PowerShell root such as `$env:USERPROFILE` or `$HOME`, and the other
-  drive-relative forms, `D:.env`, `D:repo\AGENTS.md` and `D:..\AGENTS.md`, #579; and such a hit is
+  drive-relative forms, `D:.env`, `D:repo\AGENTS.md` and `D:..\AGENTS.md`, also glued after
+  other characters (`path=$HOME/...`) or after a stray `$` or `~`, #579; and such a hit is
   reported as "absolute path" so it reads apart from a
   sensitive-path match; an en, em or figure dash, a horizontal bar, two or more hyphens, a `#` or a
   `:` before a digit ends a word, so `AGENTS.md#L3` is caught, and a word with one of those dashes

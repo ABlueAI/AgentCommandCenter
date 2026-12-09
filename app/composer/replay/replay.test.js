@@ -419,7 +419,7 @@ async function suite() {
     // Review run 1: a stray `~` before a sensitive folder looks like a home root (`~.github/`), so the
     // word is also read without it; the hit names the word as written.
     for (const reply of ['Edited ~.github/workflows.', 'Edited ~.github/.', 'Edited ~.claude/settings.json.', 'Edited ~.claude/hooks.', 'Edited ~agent-roles/x.',
-      'Edited $HOME%/.github/ci.yml.']) {
+      'Edited $HOME%/.github/ci.yml.', 'Edited ~-.github/workflows.', 'Edited ~-agent-roles/.', 'Edited ~-.claude/hooks.']) {
       assert(planted(reply, noPaths).some((x) => /names sensitive path \S*(\.github|\.claude|agent-roles)\//.test(x)),
         `#579: a stray ~ before a sensitive folder doesn't hide it (${JSON.stringify(reply)}: ${JSON.stringify(planted(reply, noPaths))})`);
     }
