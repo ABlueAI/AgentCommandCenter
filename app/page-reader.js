@@ -9,9 +9,9 @@
 // stay refused for every fenced role (pty-launch-classify.js).
 //
 // Pure apart from the `path` module and ipaddr.js: no Electron, filesystem, network, process or
-// spawning.
+// spawning. (The one read of the process is `process.platform`, the default for isNodeExecutablePath;
+// main resolves Node's path through helper-programs and passes the result in, issue #584.)
 
-const fs = require('fs');
 const path = require('path');
 // Issue #162: IP range classification from ipaddr.js (MIT, pinned in package.json; the choice is in
 // docs/decisions/OSS-ip-ranges.md), rather than a hand-written list of CIDR ranges. Loaded on first
@@ -224,44 +224,36 @@ function buildPageRequest(url) {
   return JSON.stringify({ url: url }, null, 2) + '\n';
 }
 
-// A full path: a drive letter or a UNC share on Windows, a leading slash elsewhere. Root-relative
-// (`\\tools`) and drive-relative (`C:tools`) Windows paths depend on the current drive or folder.
-function isFullPath(p, platform) {
-  if (typeof p !== 'string' || p === '') return false;
-  if (platform === 'win32') return /^[A-Za-z]:[\\/]/.test(p) || /^[\\/]{2}[^\\/]/.test(p);
-  return p.charAt(0) === '/';
-}
-
-function defaultIsFile(p) {
-  try { return fs.statSync(p).isFile(); } catch (_) { return false; }
+/**
+ * isNodeExecutablePath(p, platform) -> true for a full, local path to Node.js itself: on Windows a
+ * drive-letter path ending in `node.exe` (never a UNC share, a root- or drive-relative path, or a
+ * `node.cmd` shim), elsewhere a path from `/` ending in `node`.
+ */
+function isNodeExecutablePath(p, platform) {
+  if (typeof p !== 'string' || p.includes('\0')) return false;
+  if ((platform || process.platform) === 'win32') {
+    return /^[A-Za-z]:[\\/]/.test(p) && path.win32.basename(p).toLowerCase() === 'node.exe';
+  }
+  return p.charAt(0) === '/' && path.posix.basename(p) === 'node';
 }
 
 /**
- * findNodeOnPath({ env, platform, isFile }) -> the full path of the Node.js executable, or null.
+ * mcpNodeCommand(resolved, platform) -> { ok: true, nodePath } or { ok: false, error, hint }.
  *
- * Issue #584: the MCP config names the interpreter by full path, so starting the server looks
- * nothing up. Only full PATH entries are searched, in order; an empty, `.` or other relative entry
- * (which would mean the current folder) is skipped. On Windows only `node.exe` counts, never a
- * `node.cmd` or `node.bat`. All defaults are the real process's.
+ * Issue #584: the MCP server starts from Node's full path, never a bare `node` looked up when the
+ * server starts. `resolved` is helper-programs' `resolve('node')`, which checks fixed install folders
+ * only (on Windows, `nodejs\node.exe` under Program Files), never PATH or the pane's folder.
  */
-function findNodeOnPath(input) {
-  const i = input || {};
-  const platform = i.platform || process.platform;
-  const env = i.env || process.env;
-  const isFile = typeof i.isFile === 'function' ? i.isFile : defaultIsFile;
-  const win = platform === 'win32';
-  // Windows names the variable Path, PATH or any case; a plain object copy is case-sensitive.
-  const key = Object.keys(env).find((k) => (win ? k.toUpperCase() === 'PATH' : k === 'PATH'));
-  const raw = key === undefined ? undefined : env[key];
-  if (typeof raw !== 'string') return null;
-  const join = win ? path.win32.join : path.posix.join;
-  for (const entry of raw.split(win ? ';' : ':')) {
-    const dir = win ? entry.trim().replace(/^"(.*)"$/, '$1') : entry;
-    if (!isFullPath(dir, platform)) continue;
-    const candidate = join(dir, win ? 'node.exe' : 'node');
-    if (isFile(candidate)) return candidate;
+function mcpNodeCommand(resolved, platform) {
+  const r = resolved || {};
+  if (r.ok === true) {
+    if (isNodeExecutablePath(r.exe, platform)) return { ok: true, nodePath: r.exe };
+    return { ok: false, error: 'page-reader-node-path-invalid', hint: 'Mako found Node.js at a path it can\'t use for the Page Reader. Reinstall Node.js from nodejs.org, then restart Mako.' };
   }
-  return null;
+  if (r.reason === 'node-executable-unreadable') {
+    return { ok: false, error: 'page-reader-node-unreadable', hint: 'Node.js is installed, but Mako could not read node.exe (check its permissions or antivirus), then restart Mako.' };
+  }
+  return { ok: false, error: 'page-reader-node-missing', hint: 'Node.js was not found in its standard install folder (C:\\Program Files\\nodejs): install it from nodejs.org, then restart Mako.' };
 }
 
 /**
@@ -270,11 +262,11 @@ function findNodeOnPath(input) {
  * Arguments are fixed: Chromium, one persistent profile, visible (no --headless), stdio only (no
  * --port or --host, so no network listener), and no --allow-unrestricted-file-access (file:// pages
  * stay blocked and Playwright's own file access stays in the workspace, the outputs folder). The
- * interpreter is a full path (findNodeOnPath, issue #584), never a bare command name.
+ * interpreter is Node's full path (mcpNodeCommand, issue #584), never a bare command name.
  */
 function buildMcpConfig(input) {
   const i = input || {};
-  if (typeof i.nodePath !== 'string' || !path.isAbsolute(i.nodePath)) throw new Error('page-reader: nodePath must be absolute');
+  if (!isNodeExecutablePath(i.nodePath)) throw new Error('page-reader: nodePath must be the full path of node');
   if (typeof i.cliPath !== 'string' || !path.isAbsolute(i.cliPath)) throw new Error('page-reader: cliPath must be absolute');
   if (typeof i.profileDir !== 'string' || !path.isAbsolute(i.profileDir)) throw new Error('page-reader: profileDir must be absolute');
   return {
@@ -329,7 +321,8 @@ module.exports = {
   REASON,
   validatePageUrl,
   buildPageRequest,
-  findNodeOnPath,
+  isNodeExecutablePath,
+  mcpNodeCommand,
   buildMcpConfig,
   psQuote,
   pageReaderCliArgs,
