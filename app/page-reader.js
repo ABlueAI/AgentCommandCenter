@@ -11,6 +11,7 @@
 // Pure apart from the `path` module and ipaddr.js: no Electron, filesystem, network, process or
 // spawning.
 
+const fs = require('fs');
 const path = require('path');
 // Issue #162: IP range classification from ipaddr.js (MIT, pinned in package.json; the choice is in
 // docs/decisions/OSS-ip-ranges.md), rather than a hand-written list of CIDR ranges. Loaded on first
@@ -223,22 +224,64 @@ function buildPageRequest(url) {
   return JSON.stringify({ url: url }, null, 2) + '\n';
 }
 
+// A full path: a drive letter or a UNC share on Windows, a leading slash elsewhere. Root-relative
+// (`\\tools`) and drive-relative (`C:tools`) Windows paths depend on the current drive or folder.
+function isFullPath(p, platform) {
+  if (typeof p !== 'string' || p === '') return false;
+  if (platform === 'win32') return /^[A-Za-z]:[\\/]/.test(p) || /^[\\/]{2}[^\\/]/.test(p);
+  return p.charAt(0) === '/';
+}
+
+function defaultIsFile(p) {
+  try { return fs.statSync(p).isFile(); } catch (_) { return false; }
+}
+
 /**
- * buildMcpConfig({ cliPath, profileDir }) -> the MCP config object for `--mcp-config`.
+ * findNodeOnPath({ env, platform, isFile }) -> the full path of the Node.js executable, or null.
+ *
+ * Issue #584: the MCP config names the interpreter by full path, so starting the server looks
+ * nothing up. Only full PATH entries are searched, in order; an empty, `.` or other relative entry
+ * (which would mean the current folder) is skipped. On Windows only `node.exe` counts, never a
+ * `node.cmd` or `node.bat`. All defaults are the real process's.
+ */
+function findNodeOnPath(input) {
+  const i = input || {};
+  const platform = i.platform || process.platform;
+  const env = i.env || process.env;
+  const isFile = typeof i.isFile === 'function' ? i.isFile : defaultIsFile;
+  const win = platform === 'win32';
+  // Windows names the variable Path, PATH or any case; a plain object copy is case-sensitive.
+  const key = Object.keys(env).find((k) => (win ? k.toUpperCase() === 'PATH' : k === 'PATH'));
+  const raw = key === undefined ? undefined : env[key];
+  if (typeof raw !== 'string') return null;
+  const join = win ? path.win32.join : path.posix.join;
+  for (const entry of raw.split(win ? ';' : ':')) {
+    const dir = win ? entry.trim().replace(/^"(.*)"$/, '$1') : entry;
+    if (!isFullPath(dir, platform)) continue;
+    const candidate = join(dir, win ? 'node.exe' : 'node');
+    if (isFile(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * buildMcpConfig({ nodePath, cliPath, profileDir }) -> the MCP config object for `--mcp-config`.
  *
  * Arguments are fixed: Chromium, one persistent profile, visible (no --headless), stdio only (no
  * --port or --host, so no network listener), and no --allow-unrestricted-file-access (file:// pages
- * stay blocked and Playwright's own file access stays in the workspace, the outputs folder).
+ * stay blocked and Playwright's own file access stays in the workspace, the outputs folder). The
+ * interpreter is a full path (findNodeOnPath, issue #584), never a bare command name.
  */
 function buildMcpConfig(input) {
   const i = input || {};
+  if (typeof i.nodePath !== 'string' || !path.isAbsolute(i.nodePath)) throw new Error('page-reader: nodePath must be absolute');
   if (typeof i.cliPath !== 'string' || !path.isAbsolute(i.cliPath)) throw new Error('page-reader: cliPath must be absolute');
   if (typeof i.profileDir !== 'string' || !path.isAbsolute(i.profileDir)) throw new Error('page-reader: profileDir must be absolute');
   return {
     mcpServers: {
       [MCP_SERVER]: {
         type: 'stdio',
-        command: 'node',
+        command: i.nodePath,
         args: [i.cliPath, '--browser', 'chromium', '--user-data-dir', i.profileDir],
       },
     },
@@ -286,6 +329,7 @@ module.exports = {
   REASON,
   validatePageUrl,
   buildPageRequest,
+  findNodeOnPath,
   buildMcpConfig,
   psQuote,
   pageReaderCliArgs,

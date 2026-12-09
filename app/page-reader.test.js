@@ -138,17 +138,50 @@ section('2. MCP config and CLI arguments');
 {
   const abs = path.resolve('/opt/mako/app/node_modules/@playwright/mcp/cli.js');
   const prof = path.resolve('/opt/mako/userData/page-reader/browser-profile');
-  const cfg = pr.buildMcpConfig({ cliPath: abs, profileDir: prof });
+  const nodeAbs = path.resolve('/opt/node/bin/node');
+  const cfg = pr.buildMcpConfig({ nodePath: nodeAbs, cliPath: abs, profileDir: prof });
   assert(Object.keys(cfg.mcpServers).length === 1 && cfg.mcpServers.playwright, 'exactly one MCP server, named playwright');
   const s = cfg.mcpServers.playwright;
-  assert(s.type === 'stdio' && s.command === 'node', 'stdio, started with node (no npx download at launch)');
+  assert(s.type === 'stdio' && s.command === nodeAbs, 'stdio, started by Node\'s full path (no npx download, no command lookup at launch; #584)');
   assert(JSON.stringify(s.args) === JSON.stringify([abs, '--browser', 'chromium', '--user-data-dir', prof]), 'fixed arguments: chromium and the one persistent profile');
   for (const bad of ['--port', '--host', '--headless', '--allow-unrestricted-file-access', '--caps', '--isolated', '--extension']) {
     assert(s.args.indexOf(bad) === -1, 'no ' + bad);
   }
   let threw = false;
-  try { pr.buildMcpConfig({ cliPath: 'cli.js', profileDir: prof }); } catch (e) { threw = true; }
+  try { pr.buildMcpConfig({ nodePath: nodeAbs, cliPath: 'cli.js', profileDir: prof }); } catch (e) { threw = true; }
   assert(threw, 'a relative cli path is refused');
+  for (const bad of [undefined, 'node', 'node.exe', './node', 'bin/node']) {
+    let refused = false;
+    try { pr.buildMcpConfig({ nodePath: bad, cliPath: abs, profileDir: prof }); } catch (e) { refused = /nodePath must be absolute/.test(e.message); }
+    assert(refused, 'a bare or relative interpreter is refused: ' + bad);
+  }
+
+  // Issue #584: findNodeOnPath searches only full PATH entries, in order, for node.exe or node.
+  const tried = [];
+  const fakeFile = (hits) => (p) => { tried.push(p); return hits.includes(p); };
+  const WIN_NODE = 'C:\\Program Files\\nodejs\\node.exe';
+  tried.length = 0;
+  assert(pr.findNodeOnPath({ platform: 'win32', env: { Path: '.;relative;C:tools;\\tools;;"C:\\Program Files\\nodejs"' }, isFile: fakeFile([WIN_NODE]) }) === WIN_NODE,
+    'Windows: a quoted full entry is found under any case of the variable\'s name');
+  assert(JSON.stringify(tried) === JSON.stringify([WIN_NODE]),
+    'Windows: the current-folder, relative, drive-relative and root-relative entries are never tried');
+  tried.length = 0;
+  assert(pr.findNodeOnPath({ platform: 'win32', env: { PATH: 'C:\\a;C:\\b' }, isFile: fakeFile(['C:\\a\\node.cmd', 'C:\\b\\node.exe']) }) === 'C:\\b\\node.exe',
+    'Windows: only node.exe counts; a node.cmd earlier on PATH is passed over');
+  assert(pr.findNodeOnPath({ platform: 'win32', env: { PATH: '\\\\server\\share\\node' }, isFile: fakeFile(['\\\\server\\share\\node\\node.exe']) }) === '\\\\server\\share\\node\\node.exe',
+    'Windows: a UNC entry is a full path');
+  tried.length = 0;
+  assert(pr.findNodeOnPath({ platform: 'linux', env: { PATH: ':.:bin:/usr/local/bin:/usr/bin' }, isFile: fakeFile(['/usr/bin/node']) }) === '/usr/bin/node',
+    'elsewhere: the first full entry holding node wins');
+  assert(JSON.stringify(tried) === JSON.stringify(['/usr/local/bin/node', '/usr/bin/node']),
+    'elsewhere: the empty, dot and relative entries are never tried');
+  assert(pr.findNodeOnPath({ platform: 'linux', env: { Path: '/usr/bin' }, isFile: fakeFile(['/usr/bin/node']) }) === null,
+    'elsewhere: the variable is PATH exactly');
+  assert(pr.findNodeOnPath({ platform: 'win32', env: {}, isFile: fakeFile([WIN_NODE]) }) === null
+    && pr.findNodeOnPath({ platform: 'win32', env: { PATH: 'C:\\none' }, isFile: fakeFile([]) }) === null,
+    'no PATH, or no node on it, gives null (main refuses the launch visibly)');
+  const real = pr.findNodeOnPath();
+  assert(real === null || (path.isAbsolute(real) && /^node(\.exe)?$/i.test(path.basename(real))), 'the real lookup gives a full node path or null');
 
   const a = pr.pageReaderCliArgs(path.resolve('/opt/mako/userData/page-reader/mcp.json'));
   assert(a.prompt === ' "' + pr.OPENING_PROMPT + '"', 'the opening line is the fixed constant');
@@ -295,8 +328,9 @@ section('6. End to end through the real main.js');
 {
   const { throws } = require('node:assert/strict');
   const pageReader = require('./page-reader');
-  throws(() => pageReader.buildMcpConfig(), /cliPath must be absolute/);
-  throws(() => pageReader.buildMcpConfig({ cliPath: process.execPath, profileDir: 'relative-profile' }),
+  throws(() => pageReader.buildMcpConfig(), /nodePath must be absolute/);
+  throws(() => pageReader.buildMcpConfig({ nodePath: process.execPath }), /cliPath must be absolute/);
+  throws(() => pageReader.buildMcpConfig({ nodePath: process.execPath, cliPath: process.execPath, profileDir: 'relative-profile' }),
     /profileDir must be absolute/);
   throws(() => pageReader.pageReaderCliArgs('relative-config.json'), /mcpConfigPath must be absolute/);
 }
@@ -401,6 +435,14 @@ Module._load = function (request) {
     'a stale Chromium build is refused visibly, naming the build Playwright needs');
     fs.mkdirSync(path.join(BROWSERS, `chromium-${wantRevision}`), { recursive: true });
     fs.writeFileSync(path.join(BROWSERS, `chromium-${wantRevision}`, 'INSTALLATION_COMPLETE'), '');
+    // Issue #584: with no Node.js on PATH, the launch refuses visibly and writes no MCP config.
+    const prevPath = process.env.PATH;
+    process.env.PATH = FIX;
+    const noNode = await prepare(good, { url: URL_OK });
+    process.env.PATH = prevPath;
+    assert(noNode.ok === false && noNode.error === 'page-reader-node-missing' && /Node\.js was not found on PATH/.test(noNode.hint),
+      'without Node.js on PATH the launch refuses visibly with the fix');
+    assert(!fs.existsSync(path.join(USER_DATA, 'page-reader', 'mcp.json')), 'nothing names an interpreter when none was found');
     const r = await prepare(good, { url: URL_OK });
     assert(r.ok === true && typeof r.dir === 'string', 'a good URL prepares a folder');
     const rel = path.relative(OUTPUTS, r.dir);
@@ -410,6 +452,9 @@ Module._load = function (request) {
     const cfgPath = path.join(USER_DATA, 'page-reader', 'mcp.json');
     const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
     assert(cfg.mcpServers.playwright.args[0] === path.join(__dirname, 'node_modules', '@playwright', 'mcp', 'cli.js'), 'the MCP config starts the locked app dependency');
+    const cmd0 = cfg.mcpServers.playwright.command;
+    assert(cmd0 === pr.findNodeOnPath() && path.isAbsolute(cmd0) && fs.statSync(cmd0).isFile(),
+      'the MCP config starts the server from Node\'s full path, found on PATH (#584)');
     assert(!fs.existsSync(path.join(r.dir, 'mcp.json')), 'the MCP config is not in the pane\'s writable folder');
 
     const agents = path.join(HOME, '.claude', 'agents');
