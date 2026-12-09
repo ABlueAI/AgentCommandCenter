@@ -130,6 +130,41 @@ assert(p.defaultMode === 'default', "the permission file's defaultMode stays def
 assert(p.disableBypassPermissionsMode === 'disable', 'bypass mode is disabled');
 const allow = p.allow || [];
 const deny = p.deny || [];
+
+// Issue #566: every shell command the tick prompt (and the task's one-line prompt in "Set-up") tells
+// the tick to run is in the allow list exactly and matched by no deny rule, so a prompt edit that
+// runs anything else fails here instead of stalling or being refused on H1.
+{
+  const setupLine = (/`(Run one Mako command tick:[^`]*)`/.exec(doc) || [])[1] || '';
+  assert(setupLine.length > 0, '#566: the task\'s one-line prompt is in "Set-up"');
+  const texts = [prompt, setupLine];
+  const cmds = new Set();
+  for (const text of texts) {
+    const re = /\b(?:[Rr]un|then) ((?:git|node|date|gh|curl|npm|npx|powershell|pwsh|cmd|bash|sh|python|py|wsl)\b[^,;]*?)(?=[,;]|\.\s|\.$|$)/gm;
+    for (let r; (r = re.exec(text));) cmds.add(r[1].trim());
+    // "Read docs/A.md, docs/B.md ... with git show origin/main:<path>" names each path once.
+    for (const s of text.split(/(?<=\.)\s/)) {
+      if (!s.includes('git show origin/main:<path>')) continue;
+      for (const d of s.match(/docs\/[\w.-]+\.md/g) || []) cmds.add('git show origin/main:' + d);
+    }
+    for (const g of text.match(/git show origin\/main:docs\/[\w.-]+\.md/g) || []) cmds.add(g);
+  }
+  cmds.delete('git show origin/main:<path>');
+  const list = [...cmds];
+  assert(list.length >= 8, `#566: the prompts' commands are found (got ${list.length}: ${list.join(' | ')})`);
+  for (const must of ['date "+%Y-%m-%d %H:%M"', 'git fetch --quiet origin main', 'git merge --ff-only --quiet origin/main', 'node app/commander-read.js',
+    'git show origin/main:docs/COMMANDER.md', 'git show origin/main:docs/RUNNER.md']) {
+    assert(list.includes(must), `#566: the extractor finds ${must}`);
+  }
+  const prefixDenies = (rule, cmd) => {
+    const r = /^Bash\((.*)\)$/.exec(rule);
+    return Boolean(r) && (r[1].endsWith('*') ? cmd.startsWith(r[1].slice(0, -1)) : cmd === r[1]);
+  };
+  for (const c of list) {
+    assert(allow.includes('Bash(' + c + ')'), `#566: the tick's command is in the allow list exactly: ${c}`);
+    assert(!deny.some((d) => prefixDenies(d, c)), `#566: no deny rule catches the tick's command: ${c}`);
+  }
+}
 assert(allow.length > 0 && !allow.some((r) => r === 'Bash' || (r.startsWith('Bash(') && r.includes('*'))),
   'every shell allow rule is an exact command, with no wildcard');
 assert(!allow.some((r) => /gh |curl|git push|git commit|WebFetch/.test(r)), 'nothing in the allow list can reach GitHub except the reader and git fetch');
