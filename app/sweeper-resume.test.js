@@ -19,7 +19,8 @@ function assert(cond, label) {
 }
 
 // Windows checkouts get CRLF line endings (git autocrlf), so normalise before matching on "\n".
-const sweeper = fs.readFileSync(path.join(__dirname, '..', 'docs', 'SWEEPER.md'), 'utf8').replace(/\r\n/g, '\n');
+const readDoc = (name) => fs.readFileSync(path.join(__dirname, '..', 'docs', name), 'utf8').replace(/\r\n/g, '\n');
+const sweeper = readDoc('SWEEPER.md');
 const flat = (t) => t.replace(/\s+/g, ' ');
 
 function textBlock(heading) {
@@ -46,8 +47,12 @@ assert(changes.length > 0 && shortPrompt.length > 0 && pause.length > 0,
 // The change-check skips to the full sweep on the line, in the file's block.
 const bullet = changes.split('\n').find((l) => l.startsWith('- Full sweep after a resume')) || '';
 assert(bullet !== '', 'CHANGE-CHECK has a "Full sweep after a resume" bullet');
-assert(bullet.includes(`contains the line ${LINE}, skip the change-check, write that line first in your report, and do the full sweep`),
-  'CHANGE-CHECK: the line skips the change-check, opens the report and does the full sweep');
+assert(bullet.includes(`if the session that started this fire by hand added, after the routine's prompt, a line that reads exactly ${LINE}, skip the change-check, write that line first in your report, and do the full sweep`),
+  'CHANGE-CHECK: only a line added by hand after the prompt skips the change-check and does the full sweep');
+assert(bullet.includes('The routine\'s prompt and this file name that line too, and those mentions never count: a scheduled fire, or one started by hand without the added line, runs the change-check as usual.'),
+  'CHANGE-CHECK: the prompt\'s and this file\'s own mentions of the line never trigger it, so the idle exit stays');
+assert(changes.includes('a fire Blue\'s main chat starts by hand runs the change-check like any other, unless that session added the resume line (above).'),
+  'CHANGE-CHECK: the by-hand rule names the resume line as its one exception');
 assert(bullet.includes('it never skips a job, lifts a limit or changes any other rule'),
   'CHANGE-CHECK: the line can only add work, never skip a job or loosen a rule');
 const checkAt = changes.indexOf('CHANGE-CHECK (Blue, 2026-12-01');
@@ -59,8 +64,14 @@ assert(checkAt >= 0 && dailyAt > checkAt && resumeAt > dailyAt && commandsAt > r
 
 // The short prompt decides before any file is read, so it must carry the same skip.
 const stepThree = shortPrompt.split('\n').find((l) => l.startsWith('3. Change-check')) || '';
-assert(stepThree.includes(`If the text that started this fire contains the line ${LINE}, skip it too, write that line first in your report and go to step 4`),
-  'short prompt step 3: the line skips the change-check and goes to the full sweep');
+assert(stepThree.includes(`If the session that started this fire by hand added, after this prompt, a line that reads exactly ${LINE}, skip it too, write that line first in your report and go to step 4`),
+  'short prompt step 3: only a line added by hand after the prompt skips to the full sweep');
+assert(stepThree.includes('this prompt\'s own mention of the line never counts'),
+  'short prompt step 3: its own mention of the line never triggers it');
+// The prompt quotes the line inside a sentence; no line of the prompt is the bare trigger line itself.
+const bare = LINE.slice(1, -1);
+assert(!shortPrompt.split('\n').some((l) => l.trim() === bare) && !changes.split('\n').some((l) => l.trim() === bare),
+  'neither the short prompt nor the CHANGE-CHECK block holds the trigger as a line on its own');
 assert(stepThree.indexOf(LINE) >= 0 && stepThree.indexOf(LINE) < stepThree.indexOf('Otherwise run:'),
   'short prompt step 3: the resume skip comes before the commands');
 assert(stepThree.includes('the line never skips a job or changes any other rule'),
@@ -69,13 +80,21 @@ assert(stepThree.includes('the line never skips a job or changes any other rule'
 // The resume starts that fire and reads it back, so a line that never arrived is visible.
 assert(pause.includes(`It then starts one sweeper fire by hand with the line ${LINE} added to it`),
   '"Pause for a night": the main chat\'s resume starts one fire with the line');
-assert(pause.includes(`if its first line isn't ${LINE}, it tells Blue "NOT READY: resume full sweep not applied (<what the report says>)"`),
-  '"Pause for a night": the resume reads the fire back and says NOT READY if the line had no effect');
+assert(pause.includes(`reads that fire's report back once it has finished: if the report doesn't contain the line ${LINE} (anywhere: a rate-limit or schedule NOT READY line may come first), it tells Blue "NOT READY: resume full sweep not applied (<what the report says>)"`),
+  '"Pause for a night": the resume reads the finished fire back and says NOT READY if the line had no effect');
+assert(pause.includes('if the fire couldn\'t be started, or its report can\'t be read or never arrives, it tells Blue "NOT READY: resume full sweep not checked (<the start error, or why there is no report>)"'),
+  '"Pause for a night": a fire that never starts or never reports is NOT READY too, never silent');
 assert(pause.includes('tell Mako main "full sweep", which starts that same fire and reads it back the same way'),
   '"Pause for a night": a resume Blue does himself gets the same fire on "full sweep"');
 assert(!pause.includes('is a follow-up issue'), '"Pause for a night" no longer calls the resume sweep a follow-up');
 assert(pause.includes('until it works, the 01:37 full sweep still catches everything within about a day'),
   '"Pause for a night": the unverified part and its fallback are stated');
+
+// The short pause summaries elsewhere point at the same step, so a by-hand resume isn't missed.
+for (const [name, text] of [['COMMANDER.md', 'un-pausing both\n  and then telling Mako main "full sweep", brings them back and sweeps the pause\'s merges'],
+  ['RUNNER.md', 'un-pausing both and then telling Mako main "full sweep", brings them back and sweeps the pause\'s']]) {
+  assert(flat(readDoc(name)).includes(flat(text)), `docs/${name}'s pause summary names the "full sweep" step`);
+}
 
 process.stdout.write(`\nsweeper-resume: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
