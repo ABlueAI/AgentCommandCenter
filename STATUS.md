@@ -3,7 +3,25 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-09 by the PR sweeper's fourth status PR of the day (covers main up to 6846521:
+Updated 2026-12-09 by the PR sweeper's fifth status PR of the day (covers main up to 4cabfe8:
+PR #515, fixes #510: a High Claude pane now ends up in auto mode with the env scrub still on (once
+its prompt is up, Mako presses Shift+Tab until the status line reads "auto mode on", and says so in
+Logs and on the High tag if it couldn't); PR #547: Blue's 2026-12-07 answers recorded as D-124 to
+D-127 (S80's Composer input approved, the pattern-mining rule, the pattern-mine audit answers, no
+number without a source), carried into AGENTS.md, docs/PLAN-1.1.md and 10 OSS records; PR #582,
+fixes #579: the Composer replay also catches drive-relative, PowerShell, chained environment
+variable and `~user` roots; PR #585, fixes #584: the Page Reader's MCP config names Node.js by its
+full path from Mako's helper-programs lookup, and refuses visibly if Node isn't found. No plan row
+becomes `DONE`: none of these is a plan session's PR (summaries: builder's reading of each PR's
+TLDR; verified: GitHub's REST API, read 2026-12-09 about 22:55 UTC, shows them merged on
+2026-12-09 between 20:53 and 21:00 UTC).
+The sweeper merged `main` 4cabfe8 into #311, #402, #500, #540 and #170 (test-pin and plan-row
+conflicts, both sides kept; #170's `pty-start` pin is main's plus S35's same +353 code units) and
+marked #588 ready; #357 again got no merge, since a merge would leave it no diff (verified:
+`git merge-tree` against `main` 4cabfe8 and each open PR, a test merge of #357, and each merged
+branch's own tests, PR sweeper).
+
+Before that: updated 2026-12-09 by the PR sweeper's fourth status PR of the day (covers main up to 6846521:
 PR #512, S79, the safe phrase (issue #429): Tier 3 lanes wait for a phrase Blue sets in Settings,
 kept only as a scrypt hash in Windows-protected storage, typed only in Mako's own window, one
 approval per lane, 3 wrong tries lock it for 15 minutes, and a reset goes through Windows Hello
