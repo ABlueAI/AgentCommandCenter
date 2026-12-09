@@ -57,6 +57,7 @@ function rig(o = {}) {
       const p = live.get(id);
       if (!p) return { ok: false, reason: 'gone' };
       if (data.startsWith('\u001b[200~')) { p.state = 'working'; p.since = now().toISOString().replace(/\.\d{3}Z$/, 'Z'); }
+      if (data.startsWith('\u001b[200~') && o.duringPaste) o.duringPaste(id, p);
       return { ok: true };
     },
     status: (id) => live.get(id) || null,
@@ -322,6 +323,29 @@ async function main() {
     r.clock.t += RECEIPT_GRACE_MS;
     const sigs = await r.core.tickWatch();
     assert(sigs.some((x) => x.type === 'receipt_not_received') && sigs.some((x) => x.type === 'rebrief_allowed'), 'an earlier turn\'s done receipt never counts for this one');
+  }
+  {
+    let core = null;
+    let fast = false;
+    const r = rig({ duringPaste: (id, p) => {
+      if (!fast) return;
+      // The worker starts and finishes between the send's confirmation polls: both states reach the
+      // core before send_brief returns, and the hook never writes.
+      p.state = 'turn_ended'; p.since = '2026-12-08T09:00:00Z';
+      core.onPaneState(id, 'working'); core.onPaneState(id, 'turn_ended');
+    } });
+    core = r.core;
+    const { pane_id: pane } = await started(r, [LANE()]);
+    await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(pane, fenced(RECEIPT()));
+    r.clock.t += 1000;
+    fast = true;
+    const sent = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    assert(sent.ok && sent.ok.delivery === 'delivered' && r.watch.unsettled(pane), 'a turn that ended while the send waited for its confirmation is still seen to have ended');
+    r.clock.t += RECEIPT_GRACE_MS;
+    const sigs = await r.core.tickWatch();
+    assert(sigs.some((x) => x.type === 'receipt_not_received') && sigs.some((x) => x.type === 'rebrief_allowed'), 'and its missing receipt is counted');
   }
   {
     const r = rig();

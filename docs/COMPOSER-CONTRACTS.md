@@ -287,7 +287,10 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   the node turns red (`lane_failed`, once, with the last reason, and a `state` record in the event
   log) and `send_brief` answers `rebrief_limit_reached`. A turn that ends while the pane waits on
   Blue, waits for a usage reset (with or without a readable reset time), is paused, or after an Esc
-  sent while it was still running doesn't count. Every turn is counted before the next brief goes
+  sent while it was still running doesn't count, whatever its record says (an Esc can cut a receipt
+  off); an unreadable one is still shown to Blue. A state change that arrives while a brief's
+  send waits for its confirmation belongs to the new turn, so a turn that starts and ends between
+  two polls is still counted. Every turn is counted before the next brief goes
   in: `send_brief` reads the receipt of a turn that ended and isn't counted yet (answering
   `receipt_pending` while it may still be landing), and a brief queued while the pane worked is
   delivered only after the turn before it is counted, and dropped visibly if that turn failed or

@@ -257,9 +257,10 @@ function createDispatchCore(deps) {
       // Used up before the send's first await, so two briefs in flight can't both use one approval.
       if ((ctx.tainted || rebrief) && p.lane.tier > 1) approvals.delete(key);
       const sentAt = now();
+      const since = watch.mark();
       const failTickBefore = failTicks.get(p.pane_id) || 0;
       const out = await d.sendPath.send(adapterFor(p.provider), p.pane_id, parts.join('\n'));
-      if (out && out.delivery === 'delivered') watch.onBriefSent(p.pane_id, sentAt);
+      if (out && out.delivery === 'delivered') watch.onBriefSent(p.pane_id, sentAt, since);
       if (out && out.delivery === 'queued_waiting_on_you') queuedAtFailTick.set(p.pane_id, failTickBefore);
       if (rebrief) onEvent({ type: 'rebrief_sent', pane_id: p.pane_id, delivery: out && out.delivery });
       return out;
@@ -377,8 +378,9 @@ function createDispatchCore(deps) {
       }
     }
     const at = now();
+    const since = watch.mark();
     const res = await d.sendPath.deliverQueued(id, state);
-    if (res && res.delivery === 'delivered') { queuedAtFailTick.delete(id); watch.onBriefSent(id, at); }
+    if (res && res.delivery === 'delivered') { queuedAtFailTick.delete(id); watch.onBriefSent(id, at, since); }
     return res;
   }
 

@@ -76,6 +76,29 @@ for (const [label, excuse] of [
   assert(types(w.onReceipt('p', NONE)) === 'no_receipt,rebrief_allowed', 'once Blue answered and the worker went on, a turn with no receipt counts again');
 }
 
+{
+  const { w } = rig();
+  w.onBriefSent('p'); w.onState('p', 'working');
+  w.onInterrupt('p'); // Esc while the worker was writing its receipt
+  w.onState('p', 'turn_ended');
+  const s = w.onReceipt('p', { state: 'unreadable', reason: 'the receipt block is cut off' });
+  assert(types(s) === 'receipt_unreadable' && !w.isRebrief('p') && !w.unsettled('p'), 'an interrupted turn\'s cut-off receipt is shown to Blue but is not a failure');
+  w.onBriefSent('p'); w.onState('p', 'working'); w.onState('p', 'needs_you'); w.onState('p', 'turn_ended');
+  assert(w.onReceipt('p', FAILED).length === 0 && !w.isRebrief('p'), 'nor is a "failed" receipt from a turn that ended waiting on Blue');
+}
+{
+  const { w } = rig();
+  w.onBriefSent('p'); w.onState('p', 'working'); w.onState('p', 'turn_ended');
+  w.onReceipt('p', OK);
+  const since = w.mark();
+  w.onState('p', 'working'); w.onState('p', 'turn_ended'); // the next turn starts and ends while its send is confirmed
+  w.onBriefSent('p', undefined, since);
+  assert(w.unsettled('p'), 'state events that came during the send are replayed for the new turn');
+  const before = w.mark();
+  w.onBriefSent('p', undefined, before);
+  assert(!w.unsettled('p'), 'events from before the mark are not');
+}
+
 process.stdout.write('V4a: receipt not received\n');
 {
   const { w, advance } = rig();

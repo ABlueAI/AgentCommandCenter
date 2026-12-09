@@ -56,6 +56,8 @@ function createLaneWatch(deps) {
   const formatTime = typeof d.formatTime === 'function' ? d.formatTime : hhmm;
   const lanes = new Map();
   const t = () => now().getTime();
+  let seq = 0; // orders state events, so a brief's start can replay those that came during its send
+  const RECENT_MAX = 20;
 
   function lane(paneId) {
     if (!lanes.has(paneId)) {
@@ -64,6 +66,7 @@ function createLaneWatch(deps) {
         idleSince: null, unknownSince: null, unknownTold: false, readErrorTold: false,
         failures: 0, lastFailure: null, laneFailedTold: false,
         goodReceipt: false, longRunTold: false, failedStreak: 0, streakTold: false, resetAt: null,
+        recent: [], // the last state events: { seq, state, ms }
       });
     }
     return lanes.get(paneId);
@@ -93,9 +96,14 @@ function createLaneWatch(deps) {
   const isRebrief = (paneId) => lane(paneId).failures === MAX_REBRIEFS;
   const failuresOf = (paneId) => (lanes.has(paneId) ? lanes.get(paneId).failures : 0);
 
+  // Taken just before a brief's paste: the state events after it belong to the new turn.
+  const mark = () => seq;
+
   // A brief was delivered (or queued and then delivered): a new turn starts. `at` is the time taken
-  // just before the paste, so a record the turn writes is never older than its start.
-  function onBriefSent(paneId, at0) {
+  // just before the paste, so a record the turn writes is never older than its start. `since`, the
+  // mark() taken then, replays the state events that arrived while the send waited for its
+  // confirmation: a turn that started and ended between two polls is still seen to have ended.
+  function onBriefSent(paneId, at0, since) {
     const l = lane(paneId);
     const at = at0 instanceof Date ? at0 : now();
     if (l.firstBriefAt === null) l.firstBriefAt = at.getTime();
@@ -107,16 +115,23 @@ function createLaneWatch(deps) {
     l.unknownSince = null;
     l.unknownTold = false;
     l.readErrorTold = false;
+    if (Number.isInteger(since)) for (const e of l.recent) if (e.seq > since) applyState(l, e.state, e.ms);
   }
   const turnStart = (paneId) => (lanes.has(paneId) ? lanes.get(paneId).turnStart : null);
 
   // A state from pane-status (or 'unknown' when it can't be read).
   function onState(paneId, state) {
     const l = lane(paneId);
+    const ms = t();
+    l.recent.push({ seq: ++seq, state, ms });
+    if (l.recent.length > RECENT_MAX) l.recent.shift();
+    applyState(l, state, ms);
+  }
+  function applyState(l, state, ms) {
     if (EXCUSING_STATES.has(state)) l.excused = true;
     if (state === 'working') { l.excused = false; l.resetAt = null; }
-    if (state === 'turn_ended') { if (l.idleSince === null) l.idleSince = t(); } else l.idleSince = null;
-    if (state === 'unknown') { if (l.unknownSince === null) l.unknownSince = t(); } else l.unknownSince = null;
+    if (state === 'turn_ended') { if (l.idleSince === null) l.idleSince = ms; } else l.idleSince = null;
+    if (state === 'unknown') { if (l.unknownSince === null) l.unknownSince = ms; } else l.unknownSince = null;
   }
 
   // Interrupt (Esc) or Pause all is about to end the turn: it doesn't count as a failure. Only a
@@ -186,12 +201,14 @@ function createLaneWatch(deps) {
     }
     let reason = null;
     let node = null;
+    // A turn ended by Esc, Pause all, a usage stop or a wait on Blue never counts as a failure,
+    // whatever its record says (an Esc can cut a receipt off mid-block); Blue still sees why.
     if (r.state === 'ok') {
-      if (r.receipt && r.receipt.outcome === 'failed') reason = 'the receipt says failed';
+      if (r.receipt && r.receipt.outcome === 'failed' && !l.excused) reason = 'the receipt says failed';
     } else if (r.state === 'unreadable') {
       if (!ended(l, nowMs)) return out; // the turn hasn't ended: this isn't its record yet
-      reason = 'receipt unreadable';
       node = 'receipt_unreadable';
+      if (!l.excused) reason = 'receipt unreadable';
     } else if (r.state === 'none') {
       // Only a turn that has ended counts: a read while the worker still works isn't a failure.
       if (!ended(l, nowMs)) return out;
@@ -236,7 +253,7 @@ function createLaneWatch(deps) {
     return { failures: l.failures, last_failure: l.lastFailure, long_run: l.longRunTold, failed_tries: l.streakTold, waiting_for_reset: isWaitingForReset(paneId) };
   };
 
-  return { mayBrief, isRebrief, failuresOf, unsettled, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
+  return { mayBrief, isRebrief, failuresOf, unsettled, mark, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
 }
 
 module.exports = { createLaneWatch, LONG_RUN_MS, RECEIPT_GRACE_MS, UNKNOWN_GRACE_MS, FAILED_TRIES_LIMIT, MAX_REBRIEFS };
