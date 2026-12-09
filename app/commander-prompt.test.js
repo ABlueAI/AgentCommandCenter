@@ -151,7 +151,7 @@ const deny = p.deny || [];
   // there; any other command after "with" ("run it with npm ...") fails until the extractor and the
   // allow list take it.
   const WITH_PROSE = ['that', 'one', 'the', 'status', 'used_percentage', 'RemoteTrigger'];
-  const withHits = (text) => [...text.matchAll(/\bwith (\S+)/gi)].map((r) => {
+  const withHits = (text) => [...text.matchAll(/\bwith\s+(\S+)/gi)].map((r) => {
     const word = r[1].replace(/[,;.:]+$/, '');
     const rest = text.slice(r.index + r[0].length - r[1].length);
     return { hit: r[0], ok: HEADS.includes(word) ? rest.startsWith('git show origin/main:') : WITH_PROSE.some((w) => w.toLowerCase() === word.toLowerCase()) };
@@ -161,17 +161,26 @@ const deny = p.deny || [];
     && bad('run it with npm ci.').join() === 'with npm' && bad('with git log -1').join() === 'with git'
     && bad('With mystery here').join() === 'With mystery',
     '#575: the "with" check passes known prose and git show origin/main:, and fails another command or an unknown word');
+  // Issue #598: more than one space, or a line break, after "with", "run" or "then" is still checked
+  // (it used to be skipped), and a command chained after `git show origin/main:` is refused.
+  assert(bad('run it with  npm ci.').join() === 'with  npm' && bad('run it with\nnpm ci.').join() === 'with\nnpm'
+    && bad('read it with  git show origin/main:docs/A.md.').length === 0,
+    '#598: the "with" check sees a double space or a line break after "with"');
+  const chained = (t) => /&&|\|\||\|/.test(t);
+  assert(chained('read it with git show origin/main:docs/A.md && npm ci') && chained('git show origin/main:docs/A.md | sh') && !chained('read it with git show origin/main:docs/A.md.'),
+    '#598: the chain check finds a command chained or piped after git show origin/main:');
   const cmds = new Set();
   for (const text of [prompt, taskPrompt]) {
-    for (const r of text.matchAll(/\b(?:run|then) (\S+)/gi)) {
+    for (const r of text.matchAll(/\b(?:run|then)\s+(\S+)/gi)) {
       const word = r[1].replace(/[,;.:]+$/, '');
       assert(HEADS.includes(word) || PROSE.includes(word.toLowerCase()),
         `#566: "${r[0]}" starts a known command or is known prose (add a new command's tool to HEADS and the allow list)`);
     }
+    assert(!chained(text), '#598: a tick prompt chains or pipes no command ("&&", "||" or "|"): the extractor and the allow list read one command at a time');
     for (const r of withHits(text)) {
       assert(r.ok, `#575: "${r.hit}" is known prose or starts git show origin/main: (a new command after "with" needs the extractor and the allow list)`);
     }
-    const re = new RegExp('\\b(?:run|then) ((?:' + HEADS.join('|') + ')\\b[^,;]*?)(?=[,;]|\\.\\s|\\.$|$)', 'gim');
+    const re = new RegExp('\\b(?:run|then)\\s+((?:' + HEADS.join('|') + ')\\b[^,;]*?)(?=[,;]|\\.\\s|\\.$|$)', 'gim');
     for (const r of text.matchAll(re)) cmds.add(r[1].trim());
     // "Read docs/A.md, docs/B.md ... with git show origin/main:<path>" names each path once.
     for (const s of text.split(/(?<=\.)\s/)) {
