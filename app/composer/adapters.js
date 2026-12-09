@@ -19,8 +19,9 @@
 //                 `--resume` when `resume` is true), the S08/S09 path.
 //   write(pane_id, data)  the PTY write path; returns { ok: true } or { ok: false, reason }
 //   status(pane_id)       the pane's PaneStatus from pane-status, or null when no such pane runs
-//   lastMessage(pane_id)  the Stop hook's last_assistant_message for the pane, or undefined (S78
-//                         wires the hook; until then it answers undefined, which reads "no receipt")
+//   lastMessage(pane_id)  the Stop hook's last_assistant_message for the pane, or undefined
+//   readReceipt(pane_id)  optional (S78): receipt-store.js read(), already checked; when given it is
+//                         used instead of lastMessage
 //   mintSessionId()       a new lower-case UUID (crypto.randomUUID in the app)
 //   fencedRoles           Set of fenced role names (main.js FENCED_ROLES)
 //   isPaused()            true while Pause all is on (then nothing is resumed); a throw or any
@@ -207,7 +208,8 @@ function common(deps, provider) {
 /** createClaudeAdapter(deps) -> the six calls for Claude Code panes. */
 function createClaudeAdapter(deps) {
   const c = common(deps, 'claude');
-  need(deps, ['write', 'lastMessage', 'mintSessionId']);
+  need(deps, ['write', 'mintSessionId']);
+  if (typeof deps.readReceipt !== 'function') need(deps, ['lastMessage']);
 
   function taskFor(paneId) {
     if (!schemas.Id.safeParse(paneId).success) throw new AdapterError('invalid_arguments', 'not a pane id');
@@ -267,13 +269,15 @@ function createClaudeAdapter(deps) {
 
     async receipt(paneId) {
       taskFor(paneId);
-      const r = parseReceiptMessage(deps.lastMessage(paneId));
+      // S78: readReceipt (receipt-store.js) reads the worker's Stop-hook record and checks it;
+      // without it, lastMessage is the hook's message as text.
+      const r = typeof deps.readReceipt === 'function' ? deps.readReceipt(paneId) : parseReceiptMessage(deps.lastMessage(paneId));
       const event = { kind: 'receipt', pane_id: paneId, receipt_state: r.state,
         ...(r.state === 'ok' ? { receipt: r.receipt } : {}), ...(r.state === 'unreadable' ? { reason: String(r.reason).slice(0, 300) } : {}) };
       const warnings = [];
       c.logAfter(event, (reason) => warnings.push(`receipt not recorded: ${reason}`));
       return { pane_id: paneId, receipt_state: r.state, ...(r.state === 'ok' ? { receipt: r.receipt } : {}),
-        ...(r.state === 'unreadable' ? { reason: r.reason } : {}), ...(warnings.length ? { warnings } : {}) };
+        ...(r.state === 'unreadable' ? { reason: r.reason } : {}), ...(r.why ? { why: r.why } : {}), ...(warnings.length ? { warnings } : {}) };
     },
 
     resume: c.resume,
