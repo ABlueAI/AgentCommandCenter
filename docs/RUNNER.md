@@ -497,6 +497,11 @@ issue #313 tracks aligning them):
   `chatgpt-codex-connector[bot]` and edited by no one else. The wrapper's first paragraph puts
   AGENTS.md over everything, so hard rule 9 wins. "Proposed stored text (issue #313)" below aligns
   overrides 3, 4 and 6.
+- **Override 4** says the PR sweeper "fires at :37 and on every merge". Blue removed the
+  push-to-`main` trigger on 2026-11-28, and docs/SWEEPER.md "Schedule" sets every 6 hours by
+  default (hourly only on the days it names); that section is the sweeper's schedule, so it wins
+  (builder's reading of docs/SWEEPER.md "Schedule"). "Proposed stored text (issue #313)" below
+  aligns it (issue #550).
 
 ### Read back 2026-12-08 (D-114): override 8
 
@@ -517,7 +522,7 @@ Override 8, as read:
 ### Proposed stored text (issue #313)
 
 The all-day runner's stored prompt with its OVERRIDES aligned to `main` (issue #313). It is the
-read-back above with three changes and nothing else:
+read-back above with four changes and nothing else:
 
 - **Override 6** states Codex's pass as AGENTS.md "Hard rules" item 9 does (the 👍 after the latest
   head, a comment only by `chatgpt-codex-connector[bot]` and edited by no one else, no other
@@ -528,6 +533,10 @@ read-back above with three changes and nothing else:
 - **Override 4** cites docs/DECISIONS.md's 2026-11-24 entry "Blue's go on the UI" instead of
   "D-077", and override 6 cites the 2026-11-23 entry "hard rules, Codex's pass before ready"
   instead of "D-046"; docs/DECISIONS.md has neither number.
+- **Override 4** also says the PR sweeper "fires on the schedule docs/SWEEPER.md "Schedule" gives
+  (every 6 hours by default, never on a merge)" instead of "fires at :37 and on every merge"
+  (issue #550): Blue removed the push-to-`main` trigger on 2026-11-28, and docs/SWEEPER.md
+  "Schedule" sets every 6 hours by default.
 
 Not applied yet. After Blue merges this, an interactive Claude session (never the runner, whose
 stored text forbids changing any scheduled task) compares the task's stored prompt with the
@@ -546,7 +555,7 @@ YOUR INSTRUCTIONS live in the repository: read docs/RUNNER.md on main and follow
 
 3. parallel_cap is 4, whatever Runner settings says. Blue, 2026-11-24, before the weekly usage reset: "we need to prioritize maxing out here"; the cap of 4 is recorded as D-108 (docs/DECISIONS.md, 2026-12-06), and Runner settings says 4 too. The pacing limits in override 2 still bind first. Count as a live unit every open PR from a `claude/` branch that is a draft, has no needs-blue or waits-for-merge label, and was pushed to in the last 3 hours (cloud sessions Mako main starts don't carry lock markers, so they count this way), plus every live runner-lock marker on any other PR.
 
-4. Split with the PR sweeper. A second routine, the Mako PR sweeper, fires at :37 and on every merge, and does PR upkeep: merge conflicts, waits-for-merge, Codex PRs (opening, review, fixes), Codex review follow-up, review follow-through and marking PRs ready. So skip the prompt's step 5b (Codex PRs), skip the conflict and waits-for-merge parts of step 5a, and skip step 8 (the status PR). Your job is to BUILD: step 5a only to resume your own runner PRs that stopped mid-build (resume from "Where I stopped"), otherwise step 5c, a new session. Claude builds the UI rows (S14, S66, S18, S19, S20; Blue's decision sheet of 2026-11-16, and his go on the UI on 2026-11-24, docs/DECISIONS.md "Blue's go on the UI"): build them like any other row once docs/PLAN-1.1.md on main marks them READY and their Needs are met. Skip rows Codex builds (any row the plan or docs/SCHEDULE-1.1.md gives Codex, such as S54 and S63), rows whose Needs aren't met, rows waiting on Blue, and rows claimed by an open PR whose title starts with the session ID and a colon. Among READY rows, start the UI rows first (S66, then S18, S19 and S20 in parallel), then the rest in table order.
+4. Split with the PR sweeper. A second routine, the Mako PR sweeper, fires on the schedule docs/SWEEPER.md "Schedule" gives (every 6 hours by default, never on a merge), and does PR upkeep: merge conflicts, waits-for-merge, Codex PRs (opening, review, fixes), Codex review follow-up, review follow-through and marking PRs ready. So skip the prompt's step 5b (Codex PRs), skip the conflict and waits-for-merge parts of step 5a, and skip step 8 (the status PR). Your job is to BUILD: step 5a only to resume your own runner PRs that stopped mid-build (resume from "Where I stopped"), otherwise step 5c, a new session. Claude builds the UI rows (S14, S66, S18, S19, S20; Blue's decision sheet of 2026-11-16, and his go on the UI on 2026-11-24, docs/DECISIONS.md "Blue's go on the UI"): build them like any other row once docs/PLAN-1.1.md on main marks them READY and their Needs are met. Skip rows Codex builds (any row the plan or docs/SCHEDULE-1.1.md gives Codex, such as S54 and S63), rows whose Needs aren't met, rows waiting on Blue, and rows claimed by an open PR whose title starts with the session ID and a colon. Among READY rows, start the UI rows first (S66, then S18, S19 and S20 in parallel), then the rest in table order.
 
 5. Build to the end in this fire if you can: tests, CI, the full review loop from AGENTS.md (run 1 with the pre-ready reviewers), fixes, and mark ready when AGENTS.md step 5 is met. If the fire must end first, push, keep "Where I stopped" current and leave the lock to expire; the next fire or the sweeper continues.
 

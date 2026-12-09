@@ -625,9 +625,15 @@ assert(!/[@＠]codex/i.test(stored), 'recorded runner prompt never writes Codex\
     ['3. ', '"we need to prioritize maxing out here" (D-077).', '"we need to prioritize maxing out here"; the cap of 4 is recorded as D-108 (docs/DECISIONS.md, 2026-12-06), and Runner settings says 4 too.'],
     ['4. ', 'and his go on the UI on 2026-11-24, D-077)', 'and his go on the UI on 2026-11-24, docs/DECISIONS.md "Blue\'s go on the UI")'],
   ]) {
-    const before = lineOf(stored, prefix);
+    let before = lineOf(stored, prefix);
+    // Override 4 also takes the sweeper's schedule from docs/SWEEPER.md "Schedule" (issue #550).
+    if (prefix === '4. ') {
+      const [oldSchedule, newSchedule] = ['fires at :37 and on every merge', 'fires on the schedule docs/SWEEPER.md "Schedule" gives (every 6 hours by default, never on a merge)'];
+      assert(before.includes(oldSchedule), 'the read-back override 4 keeps the stored schedule wording (a record, not an instruction)');
+      before = before.replace(oldSchedule, newSchedule);
+    }
     assert(before.includes(from) && lineOf(proposed, prefix) === before.replace(from, to),
-      `proposed override ${prefix.trim().replace('.', '')} is the read-back line with only its citation changed`);
+      `proposed override ${prefix.trim().replace('.', '')} is the read-back line with only its citation changed (and, for override 4, the sweeper's schedule)`);
   }
   const overrideSix = lineOf(proposed, '6. Codex\'s pass');
   assert(overrideSix, 'proposed stored text has an override 6 line starting "6. Codex\'s pass"');
