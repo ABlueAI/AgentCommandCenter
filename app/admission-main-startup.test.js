@@ -155,12 +155,14 @@ async function bootMain(admissionEnv, options) {
     // stub, or its `execFile` alone, is handed to that boundary.
     const helperProcess = opt.childProcess
       || (opt.execFile ? { ...realLoad.call(this, 'child_process', parent, false), execFile: opt.execFile } : null);
-    if (helperProcess && request === './helper-programs' && parent?.filename === MAIN_PATH) {
-      const helpers = realLoad.apply(this, arguments).createHelperPrograms({ childProcess: helperProcess });
+    if (request === './helper-programs' && parent?.filename === MAIN_PATH) {
+      const real = realLoad.apply(this, arguments);
+      const helpers = helperProcess ? real.createHelperPrograms({ childProcess: helperProcess }) : real;
       return {
         ...helpers,
         path: (name) => name === 'powershell' && opt.powershell ? opt.powershell : helpers.path(name),
-        // #587: the interpreter main issues to the fence policy is this test's own node.
+        // #587: the interpreter main issues to the fence policy is this test's own node, so the deployed
+        // roles (which name process.execPath) match on any machine, whatever the CI image installed.
         resolve: (name) => (name === 'node' ? { ok: true, exe: process.execPath } : helpers.resolve(name)),
       };
     }
