@@ -701,41 +701,41 @@ if (sharedBlocks.length > 0) {
     'docs/DECISIONS.md records D-095 with Blue\'s words');
 }
 
-// D-119 to D-122 (Blue, 2026-12-07): the pattern-mining rule, its audit and sourced numbers.
+// D-124 to D-127 (Blue, 2026-12-07): the pattern-mining rule, its audit and sourced numbers.
 {
   const read = (...p) => fs.readFileSync(path.join(repoRoot, ...p), 'utf8');
   const flatOf = (t) => t.replace(/\s+/g, ' ');
   const flat = flatOf(read('AGENTS.md'));
   for (const piece of [
-    'A PATTERN-MINE verdict names one main source and lists every borrowed part with its reason and source, pinned to a commit SHA, and ships only after a measured test against the current version shows it is at least as good (D-120).',
+    'A PATTERN-MINE verdict names one main source and lists every borrowed part with its reason and source, pinned to a commit SHA, and ships only after a measured test against the current version shows it is at least as good (D-125).',
     'Code with a maintained project is ADOPT or FORK, never mined.',
     'a borrowed part is a FORK: upstream code ported with its own tests and pinned',
-    'never mined (D-121)',
+    'never mined (D-126)',
     'it never installs or runs it, and never copies it into a security path. A project no row reads gets no verdict.',
-    'adopt whole, vetted libraries instead, or port a named part of one with its upstream tests, pinned and credited, as the FORK the OSS-first rule above allows (D-121).',
-  ]) assert(flat.includes(piece), 'AGENTS.md carries the D-120 and D-121 rule: ' + piece.slice(0, 50));
+    'adopt whole, vetted libraries instead, or port a named part of one with its upstream tests, pinned and credited, as the FORK the OSS-first rule above allows (D-126).',
+  ]) assert(flat.includes(piece), 'AGENTS.md carries the D-125 and D-126 rule: ' + piece.slice(0, 50));
   assert(flat.includes('A number or metric given to Blue names its source') &&
-    flat.includes('without one it is written "Low: guess", or left out (D-122;'),
-    'AGENTS.md "Certainty labels" carries the D-122 sentence');
+    flat.includes('without one it is written "Low: guess", or left out (D-127;'),
+    'AGENTS.md "Certainty labels" carries the D-127 sentence');
   const dec = read('docs', 'DECISIONS.md');
-  const start = dec.indexOf('## 2026-12-07: the Composer\'s input, pattern mining and sourced numbers (D-119 to D-122)');
-  assert(start >= 0, 'docs/DECISIONS.md has the D-119 to D-122 entry');
+  const start = dec.indexOf('## 2026-12-07: the Composer\'s input, pattern mining and sourced numbers (D-124 to D-127)');
+  assert(start >= 0, 'docs/DECISIONS.md has the D-124 to D-127 entry');
   const end = dec.indexOf('\n## ', start + 5);
   const entry = flatOf(dec.slice(start, end < 0 ? undefined : end));
   for (const q of ['"double check your work for any mistakes then consider this approved, go with v3 and the 4 recs."',
     '"Yes, add the rule"', '"double check your work and observations for mistakes, then yes, proceed."',
     '"yes, but if it requires manual testing it needs to wait until thursday at least."',
     '"No number without a source. Every estimate must point to a row in that file.']) {
-    assert(entry.includes(q), 'the D-119 to D-122 entry quotes Blue: ' + q.slice(0, 40));
+    assert(entry.includes(q), 'the D-124 to D-127 entry quotes Blue: ' + q.slice(0, 40));
   }
-  assert(!/[A-Za-z]:[\\/]|\\\\[^\\\s]+\\|claude\.ai/.test(entry), 'the D-119 to D-122 entry holds no local path and no claude.ai link');
+  assert(!/[A-Za-z]:[\\/]|\\\\[^\\\s]+\\|claude\.ai/.test(entry), 'the D-124 to D-127 entry holds no local path and no claude.ai link');
   // Every PATTERN-MINE left in the Composer record is history ("proposed PATTERN-MINE"), not a verdict.
   const composer = read('docs', 'decisions', 'OSS-composer.md');
   assert(!/PATTERN-MINE/.test(composer.replace(/proposed PATTERN-MINE/g, '')),
-    'docs/decisions/OSS-composer.md has no live PATTERN-MINE verdict (D-120)');
+    'docs/decisions/OSS-composer.md has no live PATTERN-MINE verdict (D-125)');
   for (const sha of ['1c2056c2e16238570ed01827b522ff7d8e714424', 'b3908d0b7ef180317a7f16362e8ae36fe3d310a8',
     '66ab04adc6725c887aa1bafe5cd1fc75e98a47e4', 'b0c800255a601ea41f55f2d02373b0058d4cb2c7', '11f164dabc57ddfa2db19ecd8a403c1660316bac']) {
-    assert(composer.includes('### Sources (D-120, 2026-12-07 audit)') && composer.includes('`' + sha + '`'),
+    assert(composer.includes('### Sources (D-125, 2026-12-07 audit)') && composer.includes('`' + sha + '`'),
       'the Composer record\'s Sources section pins ' + sha.slice(0, 7));
   }
   // The ECC S45 table: 22 relabelled rows, each named reference tied to the plan row that reads it.
@@ -757,8 +757,8 @@ if (sharedBlocks.length > 0) {
     const r = rows.find((l) => l.startsWith('| `' + skill + '` |')) || '';
     assert(r.includes('**Named reference: ' + ids.join(' and ') + '**'), 'OSS-ecc.md names `' + skill + '` for ' + ids.join(' and '));
     for (const id of ids) {
-      assert(new RegExp('Named reference: ECC [^.]*`' + skill + '`[^.]* at 4adeee6 \\(docs/decisions/OSS-ecc\\.md, D-121\\)').test(row(id)),
-        id + ' names ECC `' + skill + '` as its named reference (D-121)');
+      assert(new RegExp('Named reference: ECC [^.]*`' + skill + '`[^.]* at 4adeee6 \\(docs/decisions/OSS-ecc\\.md, D-126\\)').test(row(id)),
+        id + ' names ECC `' + skill + '` as its named reference (D-126)');
     }
   }
   // Security paths take ports: FIDES and LlamaFirewall are pinned FORKs; ralph-loop's hook too.
@@ -769,7 +769,7 @@ if (sharedBlocks.length > 0) {
   }
   assert(!/\*\*(CaMeL|FIDES|LlamaFirewall): PATTERN-MINE\*\*/.test(inj), 'OSS-injection-defense.md keeps no PATTERN-MINE verdict for CaMeL, FIDES or LlamaFirewall');
   assert(read('docs', 'decisions', 'OSS-symvibe.md').includes('`30202c767cfaf325212b3921ab484f83adaec850`') &&
-    read('docs', 'decisions', 'OSS-symvibe.md').includes('(FORK, D-120)'), 'OSS-symvibe.md pins ralph-loop\'s stop hook as a FORK port');
+    read('docs', 'decisions', 'OSS-symvibe.md').includes('(FORK, D-125)'), 'OSS-symvibe.md pins ralph-loop\'s stop hook as a FORK port');
   const brain = read('docs', 'decisions', 'OSS-brain-memory.md');
   for (const pin of ['`736cc2a`', '`8816d3a`', '`af096d47f4e93cebd622a8d2aca139ccc058caca`']) {
     assert(brain.includes(pin), 'OSS-brain-memory.md pins the brain\'s listed part at ' + pin);
@@ -777,20 +777,20 @@ if (sharedBlocks.length > 0) {
   // The plan rows carry it.
   for (const [id, piece] of [['S92', '(a FIDES port)'], ['S92', "FIDES's ported test cases pass"], ['S94', 'ported whole with its 2 tests'],
     ['S47', 'pinned FORK port'], ['S89', '20-question recall test'], ['S48', "basic-memory's layout is the main source"],
-    ['S80', "S85's replay scores v3 at least as well as the 11-23 prompt on the same snapshot (D-120)"],
-    ['S80', "outside the vault and the repo (D-119 rec 1)"]]) {
+    ['S80', "S85's replay scores v3 at least as well as the 11-23 prompt on the same snapshot (D-125)"],
+    ['S80', "outside the vault and the repo (D-124 rec 1)"]]) {
     assert(row(id).includes(piece), id + ' carries: ' + piece.slice(0, 50));
   }
-  // D-119 rec 1: the private test set lives outside the vault, wherever it is named.
-  const PRIV = "in a private folder on Blue's PC, outside the vault and the repo (D-119 rec 1)";
+  // D-124 rec 1: the private test set lives outside the vault, wherever it is named.
+  const PRIV = "in a private folder on Blue's PC, outside the vault and the repo (D-124 rec 1)";
   assert(!/test set[^.|]*(from his vault|in (Blue's|your|his) vault)/.test(flatOf(plan)), 'docs/PLAN-1.1.md never places the private test set in the vault');
-  assert(flatOf(plan).includes('from his private folder, outside the vault and the repo (D-119 rec 1)'), 'the "S51 details" status line names the private folder');
-  assert(flatOf(read('BLUE-CHECKLIST.md')).includes("in a private folder on your PC, outside the vault and the repo (D-119 rec 1)"),
+  assert(flatOf(plan).includes('from his private folder, outside the vault and the repo (D-124 rec 1)'), 'the "S51 details" status line names the private folder');
+  assert(flatOf(read('BLUE-CHECKLIST.md')).includes("in a private folder on your PC, outside the vault and the repo (D-124 rec 1)"),
     'BLUE-CHECKLIST.md "Inputs only you can hand over" names the private folder');
   assert(flatOf(read('.claude', 'agents', 'pr-reviewer.md')).includes('a pinned, credited FORK port of a named part with its upstream tests is not a loose fragment'),
-    'pr-reviewer.md matches the D-121 FORK carve-out');
+    'pr-reviewer.md matches the D-126 FORK carve-out');
   assert(flatOf(read('.claude', 'agents', 'planner.md')).includes('a pinned, credited FORK port of a named part with its upstream tests is not one'),
-    'planner.md\'s red flag matches the D-121 FORK carve-out');
+    'planner.md\'s red flag matches the D-126 FORK carve-out');
   assert(!/S92 to S94: CaMeL-style tags/.test(plan) && flatOf(plan).includes('FIDES\'s label core as the one main source'),
     'docs/PLAN-1.1.md no longer calls S92 CaMeL-style tags without the FIDES port');
   assert(flatOf(read('docs', 'COMPOSER-REPLAY.md')).includes('so it lives ' + PRIV), 'docs/COMPOSER-REPLAY.md names the private folder');

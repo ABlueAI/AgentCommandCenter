@@ -525,7 +525,7 @@ and STATUS.md, a claim that a reader can't check from the diff itself carries on
 date), **builder's reading** (inferred from Blue's words or the repo, not said by him), or **not
 verified** (and how to check it). Blue's own quoted words need no label. A number or metric given
 to Blue names its source (a measured-rates record, a measurement made in that answer, or a primary
-source); without one it is written "Low: guess", or left out (D-122; Blue, 2026-12-07: "No number
+source); without one it is written "Low: guess", or left out (D-127; Blue, 2026-12-07: "No number
 without a source.").
 
 ## Deciding without asking
@@ -680,10 +680,10 @@ account stays clear of GitHub's abuse detection.
   "study it and rebuild". Existing records in `docs/OSS-PROCUREMENT-*.md` stay valid.
   A PATTERN-MINE verdict names one main source and lists every borrowed part with its reason and
   source, pinned to a commit SHA, and ships only after a measured test against the current version
-  shows it is at least as good (D-120). Code with a maintained project is ADOPT or FORK, never
+  shows it is at least as good (D-125). Code with a maintained project is ADOPT or FORK, never
   mined. In a security path (IPC, PTY, credentials, validators, sanitizers, the Composer's dispatch
   checks) a borrowed part is a FORK: upstream code ported with its own tests and pinned, either a
-  whole file or a named part of it with the tests for that part, never mined (D-121). A project
+  whole file or a named part of it with the tests for that part, never mined (D-126). A project
   kept for ideas is a "named reference" for one plan row: that row's builder reads it at its pinned
   commit during the depth check, as data, and may take an idea only as a listed part under the
   row's main source, covered by the row's measured test; it never installs or runs it, and never
@@ -696,7 +696,7 @@ account stays clear of GitHub's abuse detection.
   static mode only (as SkillSpector did for S39, 2026-11-17). Only Blue makes an exception.
 - Never paste loose code fragments into security-sensitive paths (IPC, PTY, credentials, validators);
   adopt whole, vetted libraries instead, or port a named part of one with its upstream tests, pinned
-  and credited, as the FORK the OSS-first rule above allows (D-121).
+  and credited, as the FORK the OSS-first rule above allows (D-126).
 
 ## Who does what
 

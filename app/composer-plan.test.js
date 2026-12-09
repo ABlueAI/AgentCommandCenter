@@ -36,7 +36,7 @@ for (const id of BUILD_ROWS) {
   assert(byId.has(id) && byId.get(id).sensitive, `${id} is a plan row marked sensitive`);
 }
 assert(byId.has('S86') && !byId.get('S86').sensitive, 'S86 (Blue\'s acceptance) is a plan row and not sensitive');
-for (const [id, why] of [['S80', 'the role prompt and test set from his private folder (D-119 rec 1)'], ['S86', 'his working day (D-105)']]) {
+for (const [id, why] of [['S80', 'the role prompt and test set from his private folder (D-124 rec 1)'], ['S86', 'his working day (D-105)']]) {
   assert(byId.has(id) && byId.get(id).status.kind !== 'ready', `${id} is never READY, so nothing starts it before Blue (${why})`);
 }
 for (const id of ['S50', 'S51']) {

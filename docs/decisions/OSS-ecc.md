@@ -188,7 +188,7 @@ ERNIE, MiniMax, Hunyuan and Baichuan in them and in Mako's files finds nothing. 
 | `planner` | FORK (an edited copy) | `.claude/agents/planner.md`, read-only, on demand |
 | `code-reviewer` | FORK, folded in ("Yes, fold it", 2026-11-12) | Parts of it in `.claude/agents/pr-reviewer.md`: the pre-report gate, proof for CRITICAL and HIGH, zero findings is valid, the false positives that fit plain JavaScript and Electron, the AI-written-code checks |
 | `agent-evaluator` | FORK (an edited copy) | `.claude/agents/agent-evaluator.md`, read-only, on demand |
-| `harness-optimizer` | PATTERN-MINE (its method as text) | docs/HARNESS-CHANGES.md; no agent, no Bash or Edit, no ECC scripts; D-120 met (one source, pinned d2ef268; a method text, so no ship test) |
+| `harness-optimizer` | PATTERN-MINE (its method as text) | docs/HARNESS-CHANGES.md; no agent, no Bash or Edit, no ECC scripts; D-125 met (one source, pinned d2ef268; a method text, so no ship test) |
 
 Also in S40: `pr-reviewer` gains `effort: high` (a documented subagent field: Claude Code's
 subagents page, code.claude.com/docs/en/sub-agents, checked 2026-11-24), a rule-compliance check and
@@ -291,17 +291,17 @@ proposed (Blue: yes)" for the rest. Where the work goes (docs/PLAN-1.1.md, build
 `skill-comply` wait for a 1.2 plan row ("Month two and later"). Of the three PATTERN-MINE top picks
 Blue said yes to, `team-agent-orchestration` and `operator-approval-loop` are now named references
 for S19 and S81, and `loop-design-check`, which no 1.1 row reads, has no verdict until a 1.2 row
-reads it (D-120, D-121, below). Every other former PATTERN-MINE row is a named reference or has no
+reads it (D-125, D-126, below). Every other former PATTERN-MINE row is a named reference or has no
 verdict, apart from `agent-security-hardening` (SKIP); none is ever an install.
 
-D-120, D-121 (2026-12-07): re-checked against ECC's head `4adeee6732a12d1540f49a4d50a38ce8c97f9a53`
+D-125, D-126 (2026-12-07): re-checked against ECC's head `4adeee6732a12d1540f49a4d50a38ce8c97f9a53`
 (as relayed from the 2026-12-07 audit; not verified in this session). 19 of the 21 PATTERN-MINE
 skills are unchanged since `d2ef268`; `accessibility` changed only in SwiftUI examples, and
 `agent-harness-construction` gained a "Verify the work product" section, which S78 and S91 read. 8
 skills are named references for a 1.1 row (S18, S19, S28, S65, S78, S81, S85, S91), read at
 `4adeee6` during that row's depth check and taken only as listed parts under the row's main source;
 the other 13 get no verdict. `agent-security-hardening` is SKIP (Blue, 2026-11-25). The named
-reference and no-verdict labels come from the AGENTS.md rule D-120 and D-121 add ("A project no row
+reference and no-verdict labels come from the AGENTS.md rule D-125 and D-126 add ("A project no row
 reads gets no verdict"), and the 8 and 13 split from the 2026-12-07 audit as Mako main relayed it. Which skill goes
 with which row is the builder's reading of each skill's "Fits" cell below, and docs/PLAN-1.1.md
 names it in each row: `accessibility` (S18), `team-agent-orchestration` and `enterprise-agent-ops`
@@ -324,14 +324,14 @@ S91), `operator-approval-loop` (S81) and `eval-harness` (S85).
    example uses Haiku to generate scenarios (verified in its `SKILL.md`), so Mako would pass Opus
    or Sonnet, and the prototype checks which model actually ran and refuses visibly if it isn't
    one of them; run in a cloud session.
-5. **`team-agent-orchestration`, PATTERN-MINE** (now a named reference for S19, D-121). Its control-pane list (owner, branch, worktree,
+5. **`team-agent-orchestration`, PATTERN-MINE** (now a named reference for S19, D-126). Its control-pane list (owner, branch, worktree,
    heartbeat, blockers, merge readiness by gate) matches what the control room and 1.2's queue
    tracker show.
-6. **`loop-design-check`, PATTERN-MINE** (now no verdict: no 1.1 row reads it, D-121). A review checklist for the runner, the PR sweeper and
+6. **`loop-design-check`, PATTERN-MINE** (now no verdict: no 1.1 row reads it, D-126). A review checklist for the runner, the PR sweeper and
    the Composer, all of which are loops.
 7. **`agent-security-hardening`, PATTERN-MINE** (SKIP, Blue, 2026-11-25). A checklist for agents that read untrusted
    content, for 1.2's daily security upkeep and the fenced web readers.
-8. **`operator-approval-loop`, PATTERN-MINE** (now a named reference for S81, D-121). The draft, decide and receipt shape fits approvals
+8. **`operator-approval-loop`, PATTERN-MINE** (now a named reference for S81, D-126). The draft, decide and receipt shape fits approvals
    (A2); its time-boxed auto-approval stays out, because Blue approves.
 9. **`security-scan`, PROTOTYPE (the riskiest proposal).** Scans `.claude/` (CLAUDE.md, settings,
    hooks, MCP servers, agents) with the AgentShield npm tool, for 1.2's daily security upkeep. Its
@@ -363,10 +363,10 @@ verdicts AGENTS.md's OSS-first rule lists for a subsystem.
 
 | Skill | What it does | Fits Mako 1.2? Why | Proposed | Licence | Sensitive | Blue's verdict |
 |---|---|---|---|---|---|---|
-| `agent-architecture-audit` | Audits an agent app's 12-layer stack for regressions, memory pollution and hidden repair loops | Low: could audit the Composer once built; overlaps S65 | **Named reference: S65** (D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo); origin: oh-my-agent-check | no | as proposed (Blue: yes) |
-| `agent-eval` | Head-to-head comparison of coding agents on custom tasks (pass rate, cost, time) | Yes for 1.2's racing lanes and Codex as a builder target; S40 takes the agent-evaluator agent, this is the skill | **No verdict** (D-120, D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (skill's own header) | no | as proposed (Blue: yes) |
-| `agent-harness-construction` | Designing agent tool sets, action spaces and observation formats | Partly: input for the Composer's tool design; text only | **Named reference: S78 and S91** (D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
-| `agent-introspection-debugging` | Structured self-debugging after an agent failure: capture, diagnose, contained recovery, report | Yes: a shape for the runner's failure notes and 1.2's daily upkeep; text only | **No verdict** (D-120, D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
+| `agent-architecture-audit` | Audits an agent app's 12-layer stack for regressions, memory pollution and hidden repair loops | Low: could audit the Composer once built; overlaps S65 | **Named reference: S65** (D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo); origin: oh-my-agent-check | no | as proposed (Blue: yes) |
+| `agent-eval` | Head-to-head comparison of coding agents on custom tasks (pass rate, cost, time) | Yes for 1.2's racing lanes and Codex as a builder target; S40 takes the agent-evaluator agent, this is the skill | **No verdict** (D-125, D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (skill's own header) | no | as proposed (Blue: yes) |
+| `agent-harness-construction` | Designing agent tool sets, action spaces and observation formats | Partly: input for the Composer's tool design; text only | **Named reference: S78 and S91** (D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
+| `agent-introspection-debugging` | Structured self-debugging after an agent failure: capture, diagnose, contained recovery, report | Yes: a shape for the runner's failure notes and 1.2's daily upkeep; text only | **No verdict** (D-125, D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `agent-runtime-gateway-smoke-test` | Checks a local agent API, a gateway tunnel and a sandbox callback | No: Mako opens no tunnels | SKIP | MIT (ECC repo) | network listeners | as proposed (Blue: yes) |
 | `agent-self-evaluation` | The agent rates its own output on five axes (ships a Python script) | No: Mako relies on independent review, not self-rating | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `agentic-engineering` | Eval-first execution, decomposition and model routing for agent work | No: AGENTS.md already sets the model rule and the flow | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
@@ -374,7 +374,7 @@ verdicts AGENTS.md's OSS-first rule lists for a subsystem.
 | `ai-first-engineering` | Team process for code mostly written by agents | No: AGENTS.md is Mako's process | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `autonomous-agent-harness` | Turns Claude Code into an autonomous agent with memory, schedules, computer use and queues | No: autonomous loops are out of scope without guardrails Blue approves | SKIP | MIT (ECC repo) | process control, credentials | as proposed (Blue: yes) |
 | `autonomous-loops` | Patterns for autonomous Claude Code loops up to multi-agent DAGs (kept for compatibility) | No: same out-of-scope rule; upstream marks it legacy | SKIP | MIT (ECC repo) | process control | as proposed (Blue: yes) |
-| `blueprint` | Turns a one-line goal into one-PR-sized steps with context briefs and a dependency graph | Partly: close to what the Composer hands its panes; S40's planner takes planning | **No verdict** (D-120, D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo); origin: community | no | as proposed (Blue: yes) |
+| `blueprint` | Turns a one-line goal into one-PR-sized steps with context briefs and a dependency graph | Partly: close to what the Composer hands its panes; S40's planner takes planning | **No verdict** (D-125, D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo); origin: community | no | as proposed (Blue: yes) |
 | `claude-devfleet` | Dispatches parallel coding agents in worktrees through the Claude DevFleet service | No: Mako is this; it needs an outside service | SKIP | MIT (ECC repo); origin: community | credentials | as proposed (Blue: yes) |
 | `continuous-agent-loop` | Continuous agent loops with quality gates and recovery | No: same out-of-scope rule | SKIP | MIT (ECC repo) | process control | as proposed (Blue: yes) |
 | `council` | Four-voice council for ambiguous decisions | Low: Blue decides; the depth check covers pre-build thinking | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
@@ -382,27 +382,27 @@ verdicts AGENTS.md's OSS-first rule lists for a subsystem.
 | `dev-team` | Simulated PM, architect, developer and QA personas in one session | No: role-play, not independent review | SKIP | MIT (ECC repo); origin: community | no | as proposed (Blue: yes) |
 | `dmux-workflows` | Multi-agent work in tmux panes across harnesses | Low: Mako does this natively on Windows; tmux is Unix. Names Qwen's CLI as a harness (not shipped, so not a China-origin fail) | SKIP | MIT (ECC repo) | process control | as proposed (Blue: yes) |
 | `dynamic-workflow-mode` | Task-local harnesses and eval gates for adaptive agent workflows | Low: overlaps eval-harness | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
-| `enterprise-agent-ops` | Operating controls for long-lived agents: start, pause, stop, restart, observability, kill switches | Partly: its kill-switch and pause rules can check S19's "pause all" and 1.2's ghost mode; the rest is cloud-ops | **Named reference: S19** (D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | process control | as proposed (Blue: yes) |
-| `eval-harness` | Eval-driven development: define capability and regression evals first, grade, track pass@k | Partly: a method for the Composer's test sheet and later Composer versions | **Named reference: S85** (D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
+| `enterprise-agent-ops` | Operating controls for long-lived agents: start, pause, stop, restart, observability, kill switches | Partly: its kill-switch and pause rules can check S19's "pause all" and 1.2's ghost mode; the rest is cloud-ops | **Named reference: S19** (D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | process control | as proposed (Blue: yes) |
+| `eval-harness` | Eval-driven development: define capability and regression evals first, grade, track pass@k | Partly: a method for the Composer's test sheet and later Composer versions | **Named reference: S85** (D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `gan-style-harness` | Generator and evaluator agents that build an app autonomously | No: autonomous build loop | SKIP | MIT (ECC repo); origin: ECC-community | process control | as proposed (Blue: yes) |
 | `iterative-retrieval` | Refines a subagent's context over several passes | Low: Claude Code handles this | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
-| `loop-design-check` | Checklist to design or review an agent loop: machine-decidable goal, damping, staged rollout, five failure modes | Yes: a review lens for the runner, the PR sweeper and the Composer, all loops; text only | **No verdict** (D-120, D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | PATTERN-MINE (Blue: yes) |
+| `loop-design-check` | Checklist to design or review an agent loop: machine-decidable goal, damping, staged rollout, five failure modes | Yes: a review lens for the runner, the PR sweeper and the Composer, all loops; text only | **No verdict** (D-125, D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | PATTERN-MINE (Blue: yes) |
 | `nanoclaw-repl` | ECC's own session-aware REPL | No: a separate tool | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `nasiko-control-plane` | Installs and checks the experimental Nasiko CLI | No: an outside experimental tool | SKIP | MIT (ECC repo) | process control | as proposed (Blue: yes) |
-| `operator-approval-loop` | Approval contract for agent-drafted outbound messages: hashed drafts, decisions, delivery receipts | Partly: the draft, decide and receipt shape fits approvals (A2); its time-boxed auto-approval must not come over, since Blue approves | **Named reference: S81** (D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | client data (outbound messages) | PATTERN-MINE (Blue: yes) |
+| `operator-approval-loop` | Approval contract for agent-drafted outbound messages: hashed drafts, decisions, delivery receipts | Partly: the draft, decide and receipt shape fits approvals (A2); its time-boxed auto-approval must not come over, since Blue approves | **Named reference: S81** (D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | client data (outbound messages) | PATTERN-MINE (Blue: yes) |
 | `orch-add-feature` | orch-pipeline for a new feature | No: as orch-pipeline | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `orch-build-mvp` | orch-pipeline for an MVP from a spec | No: as orch-pipeline | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `orch-change-feature` | orch-pipeline for changing a working feature | No: as orch-pipeline | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `orch-fix-defect` | orch-pipeline for a bug fix | No: as orch-pipeline | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `orch-pipeline` | ECC's research, plan, TDD, review and commit pipeline behind the orch-* skills | No: relies on ECC's agents and commands; Mako has its own flow | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `orch-refine-code` | orch-pipeline for a refactor | No: as orch-pipeline | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
-| `parallel-execution-optimizer` | Turns a task into a dependency graph of parallel lanes with isolated write surfaces and a final check | Yes for 1.2's racing lanes; text only | **No verdict** (D-120, D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (skill's own header) | no | as proposed (Blue: yes) |
+| `parallel-execution-optimizer` | Turns a task into a dependency graph of parallel lanes with isolated write surfaces and a final check | Yes for 1.2's racing lanes; text only | **No verdict** (D-125, D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (skill's own header) | no | as proposed (Blue: yes) |
 | `plan-orchestrate` | Turns a plan into ECC slash commands per step | No: emits ECC commands Mako doesn't have | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `ralphinho-rfc-pipeline` | Splits an RFC into a multi-agent DAG and merges through a queue | No: merge queues conflict with "Blue alone merges" | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `recursive-decision-ledger` | Repeated rollouts with an append-only decision ledger | No: no Mako need | SKIP | MIT (skill's own header) | no | as proposed (Blue: yes) |
-| `team-agent-orchestration` | Work items with owners, an agent Kanban, branch isolation, a control pane and merge gates for agent squads | Yes: its control-pane list (owner, branch, worktree, heartbeat, blockers, merge readiness by gate) is close to what S19's control room and 1.2's queue tracker show | **Named reference: S19** (D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | PATTERN-MINE (Blue: yes) |
+| `team-agent-orchestration` | Work items with owners, an agent Kanban, branch isolation, a control pane and merge gates for agent squads | Yes: its control-pane list (owner, branch, worktree, heartbeat, blockers, merge readiness by gate) is close to what S19's control room and 1.2's queue tracker show | **Named reference: S19** (D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | PATTERN-MINE (Blue: yes) |
 | `team-builder` | Picker that dispatches up to five agent personas in parallel on one task | No: Mako's roles and the Composer cover it | SKIP | MIT (ECC repo); origin: community | no | as proposed (Blue: yes) |
-| `terminal-opener` | Opens a program and its argument array in a visible terminal, shell-free (ships a Node script) | Partly: its argv-array, no-shell launch matches Mako's launcher rules; Mako's PTY code stays its own (no loose code in PTY paths) | **No verdict** (D-120, D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | process control | as proposed (Blue: yes) |
+| `terminal-opener` | Opens a program and its argument array in a visible terminal, shell-free (ships a Node script) | Partly: its argv-array, no-shell launch matches Mako's launcher rules; Mako's PTY code stays its own (no loose code in PTY paths) | **No verdict** (D-125, D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | process control | as proposed (Blue: yes) |
 
 #### Review, testing and verification (20)
 
@@ -413,12 +413,12 @@ verdicts AGENTS.md's OSS-first rule lists for a subsystem.
 | `benchmark-optimization-loop` | Bounded measure-and-improve loop for speed requests | Low: no current speed work | SKIP | MIT (skill's own header) | no | as proposed (Blue: yes) |
 | `browser-qa` | Post-deploy UI checks through a browser automation MCP | No: Mako isn't deployed to the web, and agents never drive the Mako Firefox profile | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `canary-watch` | Watches a deployed URL after releases | No: no web deploys | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
-| `change-impact` | Impact analysis before a change, then planned against actual diff afterwards | Partly: input for S40's "what the diff should have touched" check after it merges | **No verdict** (D-120, D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
+| `change-impact` | Impact analysis before a change, then planned against actual diff afterwards | Partly: input for S40's "what the diff should have touched" check after it merges | **No verdict** (D-125, D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `click-path-audit` | Traces each button through its state changes to find flows that cancel each other out | Yes: a read-only trial on the renderer, as S43 did with spec-miner, would test the new tabs | **PROTOTYPE** | MIT (ECC repo); origin: community | no | PROTOTYPE (Blue: yes) |
 | `codehealth-mcp` | Code-health scores through CodeScene's MCP | No: a paid outside service | SKIP | MIT (ECC repo); origin: community | credentials | as proposed (Blue: yes) |
 | `conventional-commit-review` | Drafts Conventional Commits messages | No: Mako doesn't use that format | SKIP | MIT (ECC repo); origin: personal | no | as proposed (Blue: yes) |
 | `e2e-testing` | Playwright end-to-end tests: page objects, config, flaky-test handling, artifacts | Yes: Mako has no end-to-end tests; Playwright has an Electron API (not verified on Mako), which could move some PC checks into CI | **PROTOTYPE** | MIT (ECC repo) | CI workflows | PROTOTYPE (Blue: yes) |
-| `issue-review` | Reviews a GitHub issue against the code, finds duplicates, scores it | Partly: a shape for triaging issue #164's pick-up list; any gh writes would follow agent-account pacing | **No verdict** (D-120, D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
+| `issue-review` | Reviews a GitHub issue against the code, finds duplicates, scores it | Partly: a shape for triaging issue #164's pick-up list; any gh writes would follow agent-account pacing | **No verdict** (D-125, D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `module-regression` | A REGRESSION.md ledger of each module's consumers and acceptance command | Low: Mako's single test script runs everything | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `plankton-code-quality` | Formats, lints and has Claude auto-fix on every edit through hooks | No: hooks on every edit, and auto-fix spends usage | SKIP | MIT (ECC repo); origin: community | .claude/ hooks | as proposed (Blue: yes) |
 | `production-audit` | Local-evidence production-readiness audit | Low: S59 and S65 cover the release | SKIP | MIT (ECC repo); origin: community | no | as proposed (Blue: yes) |
@@ -460,7 +460,7 @@ verdicts AGENTS.md's OSS-first rule lists for a subsystem.
 | `error-handling` | Typed errors, retries and circuit breakers in TS, Python and Go | Low: silent-failure-hunter covers Mako's error paths | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `git-workflow` | Branching, rebase, history tidying and conflict patterns | No: its rebase and history-rewrite advice conflicts with Mako's no force-push rule | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `github-ops` | Issue, PR, CI and release work with the gh CLI | No: AGENTS.md and agent-account pacing govern this | SKIP | MIT (ECC repo) | CI workflows, repo settings | as proposed (Blue: yes) |
-| `growth-log` | Lessons entries as root cause, rule and signal | Partly: a format for the lessons file that feeds S28 and S60 | **Named reference: S28** (D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
+| `growth-log` | Lessons entries as root cause, rule and signal | Partly: a format for the lessons file that feeds S28 and S60 | **Named reference: S28** (D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `hexagonal-architecture` | Ports and adapters design | No: no need | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `inherit-legacy-style` | Writes a style-rules file from a legacy codebase | No: AGENTS.md has the rules | SKIP | MIT (ECC repo); origin: community | no | as proposed (Blue: yes) |
 | `intent-driven-development` | Turns vague changes into acceptance criteria | Low: the plan's "done when" column does this | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
@@ -477,7 +477,7 @@ verdicts AGENTS.md's OSS-first rule lists for a subsystem.
 
 | Skill | What it does | Fits Mako 1.2? Why | Proposed | Licence | Sensitive | Blue's verdict |
 |---|---|---|---|---|---|---|
-| `accessibility` | Designs and audits UI to WCAG 2.2 AA (web, iOS, Android) | Yes: a checklist for the three tabs and 1.2's aquarium | **Named reference: S18** (D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
+| `accessibility` | Designs and audits UI to WCAG 2.2 AA (web, iOS, Android) | Yes: a checklist for the three tabs and 1.2's aquarium | **Named reference: S18** (D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `design-system` | Extracts or audits design tokens | No: S14 chose UI UX Pro Max for this | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `frontend-a11y` | Accessibility for React and Next.js | No: Mako has no React; see accessibility | SKIP | MIT (ECC repo); origin: community | no | as proposed (Blue: yes) |
 | `frontend-design-direction` | ECC's own UI design direction (ships a script) | No: S14's brief sets Mako's look | SKIP | MIT (ECC repo); origin: community | no | as proposed (Blue: yes) |
@@ -486,7 +486,7 @@ verdicts AGENTS.md's OSS-first rule lists for a subsystem.
 | `i18n-sync` | Syncs JSON locale files | No: Mako is English only | SKIP | MIT (ECC repo); origin: community | no | as proposed (Blue: yes) |
 | `ios-icon-gen` | iOS app icon sets (ships shell and Swift) | No: iOS | SKIP | MIT (ECC repo); origin: community | no | as proposed (Blue: yes) |
 | `liquid-glass-design` | iOS 26 Liquid Glass UI | No: iOS | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
-| `make-interfaces-feel-better` | Concrete polish details: spacing, type, borders, motion, hit areas | Partly: polish checklist for 1.2 UI work; S14's design brief leads | **No verdict** (D-120, D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo); origin: community | no | as proposed (Blue: yes) |
+| `make-interfaces-feel-better` | Concrete polish details: spacing, type, borders, motion, hit areas | Partly: polish checklist for 1.2 UI work; S14's design brief leads | **No verdict** (D-125, D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo); origin: community | no | as proposed (Blue: yes) |
 | `motion-advanced` | Advanced gestures and drag for React's motion library | No: no React | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `motion-foundations` | Motion tokens for React's motion library | No: no React | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `motion-patterns` | Animation patterns for React's motion library | No: no React | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
@@ -497,7 +497,7 @@ verdicts AGENTS.md's OSS-first rule lists for a subsystem.
 
 | Skill | What it does | Fits Mako 1.2? Why | Proposed | Licence | Sensitive | Blue's verdict |
 |---|---|---|---|---|---|---|
-| `content-hash-cache-pattern` | Caches file-processing results by content hash | Partly: could stop Video Scout re-analysing the same file (not verified that it does) | **No verdict** (D-120, D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
+| `content-hash-cache-pattern` | Caches file-processing results by content hash | Partly: could stop Video Scout re-analysing the same file (not verified that it does) | **No verdict** (D-125, D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `data-scraper-agent` | Scheduled scraper that enriches data with Gemini Flash | No: scheduled web reading outside the fence | SKIP | MIT (ECC repo); origin: community | credentials | as proposed (Blue: yes) |
 | `deep-research` | Cited research reports through the firecrawl and exa MCPs | No: paid outside services; web readers run fenced (S58) | SKIP | MIT (ECC repo) | credentials | as proposed (Blue: yes) |
 | `documentation-lookup` | Current library docs through the Context7 MCP | Low: an outside MCP service for what web fetch does | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
@@ -526,9 +526,9 @@ verdicts AGENTS.md's OSS-first rule lists for a subsystem.
 
 | Skill | What it does | Fits Mako 1.2? Why | Proposed | Licence | Sensitive | Blue's verdict |
 |---|---|---|---|---|---|---|
-| `context-budget` | Routes context checks to Claude Code's and Codex's own meters | Partly: the usage panel could show both meters the same way | **No verdict** (D-120, D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
+| `context-budget` | Routes context checks to Claude Code's and Codex's own meters | Partly: the usage panel could show both meters the same way | **No verdict** (D-125, D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `cost-aware-llm-pipeline` | Model routing and budgets for LLM API use | No: no API credits | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
-| `cost-tracking` | Reports Claude Code usage and spend from ECC's cost log | Partly: 1.2's cost reporting beyond the usage panel; it reads a log written by an ECC hook Mako doesn't run, so only the report shape | **No verdict** (D-120, D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo); origin: community | no | as proposed (Blue: yes) |
+| `cost-tracking` | Reports Claude Code usage and spend from ECC's cost log | Partly: 1.2's cost reporting beyond the usage panel; it reads a log written by an ECC hook Mako doesn't run, so only the report shape | **No verdict** (D-125, D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo); origin: community | no | as proposed (Blue: yes) |
 | `prompt-caching-strategy` | Raises prompt-cache hit rates to cut API cost | No: Mako uses no API credits | SKIP | MIT (ECC repo); origin: community | no | as proposed (Blue: yes) |
 | `prompt-optimizer` | Rewrites draft prompts against ECC's commands | No: ECC-specific | SKIP | MIT (ECC repo); origin: community | no | as proposed (Blue: yes) |
 | `strategic-compact` | Suggests manual compaction at task boundaries | Low: S46 session hygiene and Claude Code's own compaction | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
@@ -552,7 +552,7 @@ verdicts AGENTS.md's OSS-first rule lists for a subsystem.
 | `mcp-server-patterns` | Building MCP servers in Node or TypeScript | Low: no Mako MCP server is planned | SKIP | MIT (ECC repo) | network listeners | as proposed (Blue: yes) |
 | `terminal-ops` | ECC's evidence-first command and CI-fix workflow | No: AGENTS.md covers it | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
 | `unified-memory` | Shared memory vault across Claude, Codex and other agents | No: S48 covers memory | SKIP | MIT (ECC repo) | no | as proposed (Blue: yes) |
-| `unified-notifications-ops` | One flow for alerts across GitHub, Linear, desktop and chat | Partly: 1.2's phone updates from Mako; dedupe and escalation rules | **No verdict** (D-120, D-121, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | credentials | as proposed (Blue: yes) |
+| `unified-notifications-ops` | One flow for alerts across GitHub, Linear, desktop and chat | Partly: 1.2's phone updates from Mako; dedupe and escalation rules | **No verdict** (D-125, D-126, 2026-12-07; proposed PATTERN-MINE) | MIT (ECC repo) | credentials | as proposed (Blue: yes) |
 | `workspace-surface-audit` | Audits repo, MCP, plugins and env and recommends ECC skills | No: ECC-centric | SKIP | MIT (ECC repo) | credentials | as proposed (Blue: yes) |
 
 #### ECC's own tooling (12)
