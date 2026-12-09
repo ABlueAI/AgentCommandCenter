@@ -637,5 +637,16 @@ assert(!/[@＠]codex/i.test(stored), 'recorded runner prompt never writes Codex\
     'S31 still waits on steps 23 and 24, so it stays open, and no longer asks for cut step 40');
 }
 
+// Issue #271: docs/RUNNER.md's history notes name the PR they came from (#83, #171), not "this PR",
+// which reads as whatever PR the reader has open.
+{
+  const runnerDoc = read('docs', 'RUNNER.md').replace(/\s+/g, ' ');
+  assert(!/\bthis PR\b/.test(runnerDoc) && !runnerDoc.includes('the agent-identity PR'),
+    'docs/RUNNER.md never says "this PR" or "the agent-identity PR" (issue #271)');
+  for (const text of ['the same rule once PR #83 merges', '**Agent identity (PR #171, 2026-11-11):**',
+    'Changes in PR #171 (agent identity, 2026-11-11):', 'so PR #171 adds none'])
+    assert(runnerDoc.includes(text), `docs/RUNNER.md names its source PR: "${text}" (issue #271)`);
+}
+
 process.stdout.write(`\nrunner-proposal: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
