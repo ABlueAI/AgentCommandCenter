@@ -1203,6 +1203,11 @@ const HELPER_DETAIL_MAX = 300;
 function cleanLogLine(value) {
   return String(value ?? '').replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
+// Text cut to HELPER_DETAIL_MAX ends in "…" when it was cut, so a long folder doesn't read as whole.
+function boundedLogText(value) {
+  const text = cleanLogLine(value);
+  return text.length > HELPER_DETAIL_MAX ? `${text.slice(0, HELPER_DETAIL_MAX - 1)}…` : text;
+}
 function cleanHelperText(error) {
   return cleanLogLine(error?.stderrExcerpt);
 }
@@ -1390,8 +1395,8 @@ handleTrustedIpc('list-repos', async () => {
     // Issue #568: the folder and an uncoded error's own words go in as one bounded line each, so a
     // folder name cannot forge a second log line, and the window is told why the list is empty.
     const code = helperError(error);
-    const root = cleanLogLine(s.projectsRoot).slice(0, HELPER_DETAIL_MAX);
-    const said = code === 'unknown-error' ? cleanLogLine(error?.message).slice(0, HELPER_DETAIL_MAX) : '';
+    const root = boundedLogText(s.projectsRoot);
+    const said = code === 'unknown-error' ? boundedLogText(error?.message ?? error) : '';
     listError = code === 'ENOENT' ? 'missing' : 'unreadable';
     reportIpcRefusal('list-repos', code === 'ENOENT'
       ? `the projects folder does not exist (${root}); choose it with the folder button, so no repos are listed`

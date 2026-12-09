@@ -342,7 +342,7 @@ const LEDGER = 'admission-ledger.json';
     assert(forgedList.error && forgedList.root === forged && refusals().length === 3,
       'a projects folder with a line break in its name is still refused once, with its root returned unchanged');
     assert(!/[\x00-\x1f\x7f-\x9f\u2028\u2029]/.test(forgedLine) && forgedLine.includes('gone list-repos refused: forged')
-      && forgedLine.length < 600,
+      && forgedLine.length < 600 && /x… *\)?/.test(forgedLine),
       'the refusal line holds the folder as one cleaned line, cut to a bounded length (issue #568)');
 
     // Issue #568: an error with no code keeps its own words, cleaned and bounded.
@@ -353,11 +353,16 @@ const LEDGER = 'admission-ledger.json';
     const uncodedLine = refusals()[3] || '';
     assert(uncoded.error === 'unreadable' && uncoded.repos.length === 0,
       'an error with no code still returns an empty list marked unreadable');
-    assert(/could not be read \(unknown-error "drive went away second line y+": /.test(uncodedLine)
-      && !/[\x00-\x1f]/.test(uncodedLine) && uncodedLine.length < 800,
-      'an error with no code is reported with its message on one bounded line, not only "unknown-error" (issue #568)');
+    const said = /unknown-error "([^"]*)": /.exec(uncodedLine);
+    assert(said && /^drive went away second line y+…$/.test(said[1]) && said[1].length === 300 && !/[\x00-\x1f]/.test(uncodedLine),
+      'an error with no code is reported with its message on one line, cut to 300 characters with "…" (issue #568)');
+    readdirFails = { root: projects, error: 'a thrown string, not an Error' };
+    await list(trusted);
+    readdirFails = null;
+    assert(/unknown-error "a thrown string, not an Error": /.test(refusals()[4] || ''),
+      'a thrown value that is not an Error is reported in its own words');
     const coded = await list(trusted);
-    assert(coded.repos.length === 1 && !('error' in coded) && refusals().length === 4,
+    assert(coded.repos.length === 1 && !('error' in coded) && refusals().length === 5,
       'the folder reads again once the error is gone, with no new refusal');
   }
 
@@ -889,7 +894,7 @@ const LEDGER = 'admission-ledger.json';
           }
           if (file === powershell) {
             powershellCalls.push({ args, options });
-            callback(Object.assign(new Error('worktree script failed'), { code: 1 }), '', 'fatal: fixture\x1b[31m reason\r\nsecond line');
+            callback(Object.assign(new Error('worktree script failed'), { code: 1 }), '', 'fatal: fixture\x1b[31m reason\u0085\r\nsecond line');  // U+0085 (NEL) is a C1 control: removed (#574)
             return;
           }
           gitCalls.push(args);
