@@ -149,8 +149,8 @@ is up, as Blue did by hand:
 - Once the prompt is up, Blue's own input stops it at once: a key, Shift+Enter, a paste (Ctrl+V,
   right-click or native), Pause all or Interrupt. So does the pane closing or its process exiting.
   Dictation isn't counted as input yet (a follow-up); it can only add to what the pane receives.
-- Every outcome is one Logs-tab line. A failure (no prompt, or dialog-like text that stayed on
-  screen for 120 s with no key pressed, no answer to a press within 5 s, auto never came round, the
+- Every outcome is one Logs-tab line. A failure (no prompt, or dialog-like text still on
+  screen when the 120 s wait ran out, with no key pressed, no answer to a press within 5 s, auto never came round, the
   screen couldn't be read, Blue's input first, the pane closed or exited) also turns the pane's
   High tag to "High ⚠" with the reason in its tooltip.
 - What 2.1.339 shows (**verified** 2026-12-08, Claude Code 2.1.339 on Blue's laptop, started with

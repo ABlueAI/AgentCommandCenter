@@ -95,14 +95,21 @@
   // the input box on screen under it is not verified. So a reply's own later lines still hold the switch
   // when they read like a dialog; that ends in a visible "High ⚠", never a key pressed into a dialog.
   // With no conversation entry above the box (a first start), the whole screen is checked.
-  function promptReady(lines) {
+  // The lines that are not resumed-pane history: everything after the last conversation entry above the
+  // input box (or, with no input box on screen, after the last entry anywhere). With no entry at all
+  // (a first start), the whole screen.
+  function liveLines(lines) {
     const at = promptLine(lines);
-    if (at < 0) return false;
     let lastEntry = -1;
-    for (let i = at - 2; i >= 0; i -= 1) {
+    for (let i = at >= 0 ? at - 2 : lines.length - 1; i >= 0; i -= 1) {
       if (CONVERSATION.test(lines[i])) { lastEntry = i; break; }
     }
-    return !lines.slice(lastEntry + 1).some((l) => DIALOG.test(l));
+    return lines.slice(lastEntry + 1);
+  }
+
+  function promptReady(lines) {
+    if (promptLine(lines) < 0) return false;
+    return !liveLines(lines).some((l) => DIALOG.test(l));
   }
 
   /**
@@ -163,11 +170,12 @@
       if (phase === 'waiting') {
         if (promptReady(lines)) { phase = 'settling'; since = t; return; }
         if (t - startedAt >= limits.readyMs) {
-          // #596: dialog-like text still on screen (a real dialog, or a reply's later lines) is the likelier
+          // #596: dialog-like text still on screen when the wait runs out (a real dialog, or a reply's later lines;
+          // resumed-pane history is not counted, as promptReady doesn't) is the likelier
           // cause than a prompt that never came, and the reason says which, so Blue knows what to look at.
           const secs = Math.round(limits.readyMs / 1000);
-          finish(false, null, lines.some((l) => DIALOG.test(l))
-            ? `Claude Code's prompt didn't appear within ${secs} s: dialog-like text stayed on screen (a dialog may be open), so no key was pressed`
+          finish(false, null, liveLines(lines).some((l) => DIALOG.test(l))
+            ? `Claude Code's prompt didn't appear within ${secs} s: dialog-like text was still on screen (a dialog may be open), so no key was pressed`
             : `Claude Code's prompt didn't appear within ${secs} s`);
         }
         return;
