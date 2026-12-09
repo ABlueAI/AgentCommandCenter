@@ -87,14 +87,6 @@
   // A line that starts a conversation entry: an assistant reply or tool call (●) or a tool's result (⎿).
   const CONVERSATION = /^\s*[●⎿]/;
 
-  // The input box is up and no dialog shows. In a resumed pane, the lines down to the last conversation
-  // entry above the input box are history: a numbered message there ("❯ 1. Fix the tests") or a reply
-  // line that says "Esc to cancel" must not hold the switch back (#515, Codex's finding). Everything
-  // after that entry is checked, the input box and what is under it included, because a live dialog
-  // (a tool-permission prompt, for one) is drawn after the conversation, and whether Claude Code keeps
-  // the input box on screen under it is not verified. So a reply's own later lines still hold the switch
-  // when they read like a dialog; that ends in a visible "High ⚠", never a key pressed into a dialog.
-  // With no conversation entry above the box (a first start), the whole screen is checked.
   // The lines that are not resumed-pane history: everything after the last conversation entry above the
   // input box (or, with no input box on screen, after the last entry anywhere). With no entry at all
   // (a first start), the whole screen.
@@ -107,6 +99,14 @@
     return lines.slice(lastEntry + 1);
   }
 
+  // The input box is up and no dialog shows. In a resumed pane, the lines down to the last conversation
+  // entry above the input box are history: a numbered message there ("❯ 1. Fix the tests") or a reply
+  // line that says "Esc to cancel" must not hold the switch back (#515, Codex's finding). Everything
+  // after that entry is checked, the input box and what is under it included, because a live dialog
+  // (a tool-permission prompt, for one) is drawn after the conversation, and whether Claude Code keeps
+  // the input box on screen under it is not verified. So a reply's own later lines still hold the switch
+  // when they read like a dialog; that ends in a visible "High ⚠", never a key pressed into a dialog.
+  // With no conversation entry above the box (a first start), the whole screen is checked.
   function promptReady(lines) {
     if (promptLine(lines) < 0) return false;
     return !liveLines(lines).some((l) => DIALOG.test(l));
