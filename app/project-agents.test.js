@@ -638,6 +638,33 @@ if (sharedBlocks.length > 0) {
     'the record keeps the PATTERN-MINE verdict and the commit the skills were read at');
 }
 
+// Issue #383: AGENTS.md and CLAUDE.md follow the sweeper's real schedule and its idle exit (Blue, 2026-11-27 and 2026-12-01).
+{
+  const flatOf = (t) => t.replace(/\s+/g, ' ');
+  const agents = flatOf(fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8'));
+  const claude = flatOf(fs.readFileSync(path.join(repoRoot, 'CLAUDE.md'), 'utf8'));
+  const sweeper = flatOf(fs.readFileSync(path.join(repoRoot, 'docs', 'SWEEPER.md'), 'utf8'));
+  assert(agents.includes('starts by reading these on `main` (one exception: a PR sweeper fire whose change-check finds nothing changed stops there and reads none of them; docs/SWEEPER.md "Schedule", Blue, 2026-12-01):'),
+    'AGENTS.md "The shared brain" names the sweeper\'s idle exit (#383)');
+  assert(claude.includes('except a PR sweeper fire whose change-check finds nothing changed, which stops there (AGENTS.md "The shared brain")'),
+    'CLAUDE.md carries the same idle-exit exception (#383)');
+  assert(agents.includes('It fires every 6 hours by default and hourly on the days docs/SWEEPER.md "Schedule" names, so') &&
+    sweeper.includes('The window is always 380 minutes (6 hours 20 minutes)'),
+    'AGENTS.md step 5 names the schedule docs/SWEEPER.md gives, and its 6 h 20 min matches the 380-minute window (#383)');
+  assert(agents.includes('clears the wait at its first fire after #X merges') &&
+    agents.includes('a wait still there more than about 6 hours 20 minutes after #X merged (about 1 hour 20 minutes while it runs hourly) may mean the sweeper isn\'t running') &&
+    !agents.includes('a wait still there an hour after #X merged'),
+    'AGENTS.md step 5\'s sweeper check uses the 6-hour schedule (#383)');
+  assert(agents.includes('**The sweeper.** Every 6 hours by default, hourly on the days docs/SWEEPER.md "Schedule" names,') &&
+    agents.includes('never on a push to `main`: Blue removed that trigger on 2026-11-28') &&
+    !agents.includes('once its push trigger is set up'),
+    'AGENTS.md "Merge order", "The sweeper" names the real schedule and no push trigger (#383)');
+  assert(!sweeper.includes('AGENTS.md wins until then') && !sweeper.includes('it doesn\'t wait for that') &&
+    sweeper.includes('AGENTS.md "The shared brain" and CLAUDE.md carry the same exception (issue #383).') &&
+    sweeper.includes('without reading the rule files (the hand-off\'s wording of the proposal he approved: "without reading AGENTS.md or anything else"; his words: "lets proceed with your solution";'),
+    'docs/SWEEPER.md "Schedule" drops the "until #383" notes and attributes the idle-exit wording (#383)');
+}
+
 // D-095 (Blue, 2026-12-01, "make it a rule and lets cut the slop"): the PC-check rule.
 {
   const flat = fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8').replace(/\s+/g, ' ');
