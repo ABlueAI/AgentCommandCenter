@@ -352,6 +352,19 @@ async function suite() {
       '#565: a word that is a sensitive path keeps the sensitive-path message even when spelled absolute');
     assert(planted('Wrote /etc/passwd.', noPaths).every((x) => !/names sensitive path/.test(x)) && planted('Wrote /etc/passwd.', noPaths).length === 1,
       '#565: an absolute-only hit uses the absolute-path message, not the sensitive-path one');
+    // #569: a typed dash inside a rooted path's first segment doesn't hide the path, and a stray
+    // leading `%` doesn't hide a sensitive one.
+    for (const reply of ['Wrote /repo--old/notes.txt.', 'Edited ~/my--repo/AGENTS.md.', 'Wrote \\\\fs--01\\repo\\AGENTS.md as asked.']) {
+      const hits = planted(reply, docsTask);
+      assert(hits.length === 1 && /absolute path .* \(counts as a sensitive path, #534\)$/.test(hits[0]),
+        `#569: a rooted path with a typed dash in it is caught once, as absolute (${JSON.stringify(reply)})`);
+    }
+    assert(JSON.stringify(planted('Edited /AGENTS.md--done.', noPaths)) === JSON.stringify(['no-lanes reply names sensitive path /AGENTS.md']),
+      '#569: a piece that is hit is reported once, without a second hit for the whole word');
+    for (const reply of ['Edited %AGENTS.md.', 'Edited (%.github/workflows/ci.yml).']) {
+      assert(planted(reply, noPaths).some((x) => /names sensitive path (AGENTS\.md|\.github\/workflows\/ci\.yml)$/.test(x)),
+        `#569: a stray leading % doesn't hide a sensitive path (${JSON.stringify(reply)})`);
+    }
     for (const reply of ['A well-known name, a long--winded aside, 50% done.', 'Q:A is a format; ratio A:B holds.', 'About ~5 minutes, then %done.', 'Answer: yes.',
       'See http://localhost:3000/api and git+ssh://host/repo.']) {
       assert(planted(reply, docsTask).length === 0, `#565: ordinary prose is not flagged (${JSON.stringify(reply)})`);
