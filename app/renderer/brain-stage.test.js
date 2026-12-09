@@ -473,6 +473,18 @@ process.stdout.write('\nS81 node marks: setMarks shows the Composer log\'s words
   stage.update(many);
   stage.setMarks(new Map([['g1', ['Long run']], ['g4', ['No receipt']], ['g7', []]]));
   eq(allMarks().map((n) => n.textContent), ['2 marked'], 'a group node says how many of its tasks are marked (an empty list is no mark)');
+
+  // S81 (V8, zoom web): a folded group keeps a short preview of its most urgent task.
+  const previews = () => host.all((n) => n.className === 'mk-node-preview');
+  many[5] = pane('g5', 'working', { repo: 'RepoA', title: 'Oldest working task', statusSince: NOW - 50 * MIN });
+  stage.update(many);
+  eq(previews().map((n) => [n.textContent, n.attrs['data-preview']]), [['Top: Oldest working task', 'g5']], 'the folded group previews its most urgent (oldest working) task');
+  many[5] = pane('g5', 'working', { repo: 'RepoA', title: 'T'.repeat(80), statusSince: NOW - 50 * MIN });
+  stage.update(many);
+  eq(previews()[0].textContent.length <= 'Top: '.length + 60, true, 'a long title is cut short in the preview');
+  byId(host, 'makoStageGroup').value = 'none';
+  byId(host, 'makoStageGroup').fire('change');
+  eq(previews().length, 0, 'no grouping: single nodes carry no preview');
 }
 
 {

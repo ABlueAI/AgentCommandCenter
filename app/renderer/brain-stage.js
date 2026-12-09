@@ -619,6 +619,9 @@
         b.appendChild(h(doc, 'span', 'mk-node-dot', null, { 'aria-hidden': 'true' }));
         b.appendChild(h(doc, 'span', 'mk-node-label', `${str(label, 40)} · ${item.count}`));
         b.appendChild(h(doc, 'span', 'mk-node-sub', STATE_INFO[item.state].word));
+        // S81 (V8, zoom web): a folded level keeps a short preview, its most urgent task's title,
+        // so nothing in it is out of sight before it is fanned out.
+        if (item.top && item.top.title) b.appendChild(h(doc, 'span', 'mk-node-preview', `Top: ${str(item.top.title, 60)}`, { 'data-preview': item.top.id }));
         // A folded group still says that a task inside it carries a mark, so none is hidden.
         const marked = (item.ids || []).filter((id) => (st.marks.get(id) || []).length).length;
         if (marked) b.appendChild(h(doc, 'span', 'mk-node-mark', `${marked} marked`, { 'data-marks': String(marked) }));
