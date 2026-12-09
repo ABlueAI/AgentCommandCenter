@@ -22,12 +22,19 @@ which closes both open findings. Rewrite docs/COMMANDER.md and step 80 to match.
 So:
 
 - **The heartbeat** is a scheduled task in the Claude desktop app on H1, named "Mako command tick",
-  every 30 minutes. Each run is a fresh local session that does one tick and ends; nothing has to
-  stay open, nothing expires after 30 days, and no chat context carries over between ticks.
+  hourly at about :10 since 2026-12-06 (D-108; every 30 minutes before). Each run is a fresh local
+  session that does one tick and ends; nothing has to stay open, nothing expires after 30 days, and
+  no chat context carries over between ticks.
 - **"Firing only between :07 and :25":** a tick that starts outside :07 to :25 past the hour does
   nothing and ends (builder's reading: the window sits after the runner's own :07 fire, which has
   taken its lock by then, and ends well before the PR sweeper's :37 fire; it also absorbs a late
-  start). Builder's reading: step 80 places the ticks at :10 and :40, so one tick an hour acts.
+  start). The hourly tick at about :10 lands inside it; the window stays as a guard against a tick
+  the app starts late or twice.
+- **H1's active hours, 8 AM to 2 AM (D-108),** are Windows Update's: outside them Windows may
+  restart H1, and a tick missed during a restart is skipped; the next hourly tick acts. The tick
+  prompt keeps no hours window of its own, so the commander keeps starting work through the night
+  while the runner routine is on (🤖 Claude decided, issue #441: D-108 names H1's active hours, not
+  the commander's; a pause for a night is docs/SWEEPER.md "Pause for a night").
 - **Starting work** is RemoteTrigger, Claude Code's tool for routines: the tick runs the existing
   "Mako all-day runner" routine on demand (and the "Mako evening digest", but only on an evening
   when that routine is switched off; step 80 switches it on, so its own 8:03 PM schedule sends it). Each such
@@ -69,14 +76,14 @@ So:
 - **Verified (by test):** what `app/commander-read.js` counts and prints, and that it sends no
   `Authorization` header; the tick prompt's guardrails.
 - **Builder's reading, from Blue's comment ("the tested design"):** that a desktop scheduled task
-  on H1 can run every 30 minutes and that its sessions have RemoteTrigger. Step 80 checks both on
+  on H1 can run on a schedule (hourly since D-108) and that its sessions have RemoteTrigger. Step 80 checks both on
   the first tick.
 - **Not verified (step 80 checks each on H1):** that the desktop task's sessions read the clone's
   `.claude\settings.local.json` (from 2026-12-06, in `auto` mode, by `/permissions` and one denied
   command, not by the absence of a prompt); that RemoteTrigger can
   run a routine that is switched off (the evening digest is off today, docs/RUNNER.md "Applied so
   far"; it matters only if Blue switches the digest off); that `%LOCALAPPDATA%\Mako\usage.json`
-  stays fresh on H1; where the desktop app places a 30-minute task's ticks; and that a permission
+  stays fresh on H1; where the desktop app places an hourly task's ticks; and that a permission
   rule can limit RemoteTrigger to its get and run actions. Step 80 checks that last one with
   `/permissions`; if it can't, the prompt is the only thing that keeps the commander from changing
   a routine, which is why no GitHub text reaches it. The routines' own stored prompts do reach it
@@ -163,10 +170,14 @@ mode it shows nothing.
   between that text and a routine change (as the hand-off put it: text in a routine run's title
   could steer a routine create or change). Narrowing RemoteTrigger to get and run, which step 80
   asks Blue to try, would close it.
-- **Hardening, not done here** (issue #441): deny rules for the obvious paths (a PowerShell tool,
-  `powershell`, `pwsh`, `cmd`, `node -e`, writes outside the state folder), or Claude Code's
-  `dontAsk` mode, which refuses anything not pre-approved instead of waiting (not verified that
-  the desktop scheduled task offers it).
+- **Hardening done** (issue #441): the deny list below names the obvious shell routes (`powershell`,
+  `pwsh`, `cmd`, `node -e` and `-p` with their long forms, `npm`, `npx`) and `WebSearch`. Not
+  denied, so still left to `auto` mode's own check: a PowerShell tool (denying the whole tool would
+  stop every tick if the desktop task runs its commands through it, not verified either way), and
+  writes outside `D:\Mako\command-state` (a deny rule wins over an allow rule in Claude Code, so a
+  deny on every other path can't be written as one rule; not verified that a narrower form works).
+  Claude Code's `dontAsk` mode, which refuses anything not pre-approved instead of waiting, would
+  close both; not verified that the desktop scheduled task offers it.
 
 Step 80 puts the file below in
 `D:\Mako\command\.claude\settings.local.json` (a local file; the commander never commits):
@@ -200,7 +211,17 @@ Step 80 puts the file below in
       "Bash(git reset*)",
       "Bash(git pull*)",
       "Bash(git config*)",
-      "WebFetch"
+      "Bash(powershell*)",
+      "Bash(pwsh*)",
+      "Bash(cmd*)",
+      "Bash(node -e*)",
+      "Bash(node --eval*)",
+      "Bash(node -p*)",
+      "Bash(node --print*)",
+      "Bash(npm *)",
+      "Bash(npx *)",
+      "WebFetch",
+      "WebSearch"
     ]
   }
 }
@@ -283,9 +304,9 @@ Step 80 holds the steps; this is what they do and why.
   41 did on Blue's PC, writes the usage numbers to `%LOCALAPPDATA%\Mako\usage.json` after each local
   Claude Code reply. Whether the desktop task's sessions refresh it is not verified; if they don't,
   each tick starts at most one runner fire (tick step 5), and the runner fires keep to the cap.
-- **The task:** a desktop scheduled task named "Mako command tick", every 30 minutes, created or
-  started at :10 past the hour (or set to :10 and :40 if the app takes a time), so one tick an hour
-  lands in the :07 to :25 window, in the folder
+- **The task:** a desktop scheduled task named "Mako command tick", hourly, created or started at
+  about :10 past the hour (or set to :10 if the app takes a time; D-108), so each tick lands in the
+  :07 to :25 window, in the folder
   `D:\Mako\command`, model Sonnet 5.5 (it only reads, counts and starts; AGENTS.md model rule:
   "Sonnet 5.5 for triage, chores and summaries"; the runner fires it starts build on the routine's
   own model), permission mode Auto (Blue, 2026-12-06, D-109; it was default), with this prompt:

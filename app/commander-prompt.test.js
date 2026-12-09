@@ -138,6 +138,37 @@ assert(!deny.some((r) => /git merge/.test(r)) && allow.includes('Bash(git merge 
 for (const d of ['Bash(gh *)', 'Bash(curl *)', 'Bash(git push*)', 'Bash(git commit*)', 'Bash(git config*)', 'WebFetch']) {
   assert(deny.includes(d), 'deny list has ' + d);
 }
+// Issue #441 (D-109's `auto` mode decides any call the file doesn't name): other shells, inline
+// node and package runners, and web search are denied, and no deny rule catches a command the
+// tick needs (a deny rule wins over an allow rule).
+for (const d of ['Bash(powershell*)', 'Bash(pwsh*)', 'Bash(cmd*)', 'Bash(node -e*)', 'Bash(node --eval*)', 'Bash(node -p*)', 'Bash(node --print*)',
+  'Bash(npm *)', 'Bash(npx *)', 'WebSearch']) {
+  assert(deny.includes(d), '#441: deny list has ' + d);
+}
+{
+  const denyMatches = (rule, cmd) => {
+    const m = /^Bash\((.*)\)$/.exec(rule);
+    if (!m) return false;
+    const pat = m[1];
+    return pat.endsWith('*') ? cmd.startsWith(pat.slice(0, -1)) : cmd === pat;
+  };
+  for (const a of allow.filter((r) => r.startsWith('Bash('))) {
+    const cmd = a.slice(5, -1);
+    assert(!deny.some((d) => denyMatches(d, cmd)), `#441: no deny rule catches the allowed command ${cmd}`);
+  }
+  assert(denyMatches('Bash(node -e*)', 'node -e "1"') && !denyMatches('Bash(node -e*)', 'node app/commander-read.js'),
+    '#441: the prefix check used above matches as a deny rule does');
+}
+{
+  const flat = doc.replace(/\s+/g, ' ');
+  assert(flat.includes('hourly at about :10 since 2026-12-06 (D-108; every 30 minutes before)'), '#441: the heartbeat is hourly (D-108)');
+  assert(flat.includes("**H1's active hours, 8 AM to 2 AM (D-108),** are Windows Update's") && flat.includes('The tick prompt keeps no hours window of its own'),
+    '#441: H1\'s active hours are explained, and the tick adds no hours window');
+  assert(flat.includes('**Hardening done** (issue #441)') && !flat.includes('Hardening, not done here'), '#441: the hardening note says what is done and what is left');
+  assert(!/every 30 minutes, created|:10 and :40/.test(doc), '#441: no set-up text still places a tick every 30 minutes');
+  const agents = read('AGENTS.md');
+  assert(agents.includes('On an hourly heartbeat (D-108)') && !agents.includes('30-minute heartbeat'), '#441: AGENTS.md says the heartbeat is hourly');
+}
 
 // The checklist step that sets it up.
 const checklist = read('BLUE-CHECKLIST.md');
@@ -146,7 +177,8 @@ const s80 = step80 ? step80[0] : '';
 assert(s80.replace(/\s+/g, ' ').includes('only for getting and running a routine'), 'step 80 narrows RemoteTrigger to get and run, the two actions each tick needs');
 assert(s80.includes('"runner routine not found" or "digest routine not found"'), 'step 80 tells Blue a "routine not found" log line needs an agent');
 assert(s80.includes('docs/COMMANDER.md'), 'checklist step 80 points at docs/COMMANDER.md');
-assert(s80.includes('"Mako command tick"') && s80.includes('every 30 minutes'), 'step 80 sets up the desktop scheduled task');
+assert(s80.includes('"Mako command tick"') && s80.includes('hourly, created or') && !s80.includes('every 30 minutes'),
+  'step 80 sets up the desktop scheduled task, hourly since D-108 (issue #441)');
 assert(s80.includes('`gh auth status` must say you are not logged in'), 'step 80 checks H1 has no GitHub login');
 assert(!/token|GH_CONFIG_DIR|\/loop|--remote-control/.test(s80), 'step 80 makes no GitHub token and drops the CLI design');
 assert(/pause the routines/.test(s80), 'step 80 says how to stop everything');
@@ -168,6 +200,7 @@ assert(/:10/.test(s80), 'step 80 places the ticks inside the window');
 assert(s80.includes('Never set the task to bypass mode'), 'step 80 never allows bypass mode');
 assert(s80.includes('`gh --version`') && s80.includes('it must be refused by the deny rule'),
   'step 80 checks the deny rules apply with one denied command, since Auto mode shows no prompt (D-109)');
+assert(s80.replace(/\s+/g, ' ').includes("If you copied it before issue #441's PR merged, copy it again"), '#441: step 80 asks for the permission file again');
 const setupLine = /`(Run one Mako command tick:[^`]*)`/.exec(doc);
 assert(Boolean(setupLine) && setupLine[1].includes('Tick prompt (verbatim)') && setupLine[1].includes('git show origin/main:docs/COMMANDER.md'),
   'the task prompt in "Set-up" points at the tick prompt on main');
