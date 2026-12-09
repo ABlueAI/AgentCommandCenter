@@ -271,6 +271,33 @@ async function main() {
     const r = rig();
     const { pane_id: pane } = await started(r, [LANE()]);
     await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    const pasted = pastes(r.writes);
+    r.clock.t += 1000;
+    await r.endTurn(pane); // held: the receipt may still land
+    fs.writeFileSync(r.receiptFile(pane), JSON.stringify({ v: 1, at: r.now().toISOString(), state: 'text', message: fenced(RECEIPT()) }));
+    const rr = await r.core.handle('c1', 'read_receipt', { pane_id: pane }); // the Composer's own read counts the turn
+    assert(rr.ok.receipt_state === 'ok' && pastes(r.writes) === pasted + 1, 'a held brief goes in when read_receipt counts the turn, not only when the timer does');
+  }
+  {
+    const r = rig();
+    const { pane_id: pane } = await started(r, [LANE()]);
+    await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(pane, fenced(RECEIPT({ outcome: 'failed' })));
+    await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }); // the re-brief
+    const q = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }); // a follow-up, queued while it works
+    const pasted = pastes(r.writes);
+    r.clock.t += 1000;
+    const d = await r.endTurn(pane, fenced(RECEIPT()));
+    assert(q.ok.delivery === 'queued_waiting_on_you' && d && d.delivery === 'delivered' && pastes(r.writes) === pasted + 1 && !r.events.some((e) => e.type === 'not_delivered'),
+      'a brief queued during a re-brief that ends done goes in (the episode ended well; nothing failed while it waited)');
+  }
+  {
+    const r = rig();
+    const { pane_id: pane } = await started(r, [LANE()]);
+    await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
     r.clock.t += 1000;
     await r.endTurn(pane); // turn ended; the receipt hook hasn't written yet
     const pasted = pastes(r.writes);

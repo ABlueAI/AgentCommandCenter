@@ -106,7 +106,7 @@ function createDispatchCore(deps) {
   // Blue (the brain tab, or the app's error log until S81 draws it).
   for (const n of ['repos', 'sleep', 'onEvent']) if (typeof d[n] !== 'function') throw new TypeError(`dispatch core needs ${n}`);
   // S78: a queued brief is delivered only under the V3a checks, so the core drives the queue.
-  for (const n of ['deliverQueued', 'dropQueued', 'isQueued']) if (typeof d.sendPath[n] !== 'function') throw new TypeError(`dispatch core needs the send path's ${n}`);
+  for (const n of ['deliverQueued', 'dropQueued', 'isQueued', 'queuedPanes']) if (typeof d.sendPath[n] !== 'function') throw new TypeError(`dispatch core needs the send path's ${n}`);
   const now = typeof d.now === 'function' ? d.now : () => new Date();
   const randomId = typeof d.randomId === 'function' ? d.randomId : () => crypto.randomBytes(6).toString('hex');
   const onEvent = (e) => { try { d.onEvent(e); } catch { /* the UI is told best effort; the log holds the record */ } };
@@ -121,7 +121,7 @@ function createDispatchCore(deps) {
   const approvals = new Map(); // `${plan}\0${lane}` -> { start?: tick, max?: tick }
   const stopped = new Set(); // pane ids stopped by the write check
   const failTicks = new Map(); // pane_id -> tick of the lane's latest counted failure (V3a)
-  const queuedAtFailures = new Map(); // pane_id -> the lane's failure count when its brief was queued
+  const queuedAtFailTick = new Map(); // pane_id -> the lane's latest failure tick when its brief was queued
 
   function callerState(id) {
     if (!callers.has(id)) callers.set(id, { plans: new Map(), panes: new Set(), taint: null });
@@ -238,6 +238,7 @@ function createDispatchCore(deps) {
       // Every turn is counted before the next brief: a turn that ended and isn't counted yet has its
       // receipt read now; one whose receipt may still be landing holds this brief (receipt_pending).
       await settle(p);
+      await deliverCounted(p); // a brief held for that turn goes in first, in order
       if (watch.unsettled(p.pane_id)) throw new Refused('receipt_pending', 'the last turn ended moments ago and its receipt is not in yet; send the brief again in a few seconds');
       check(watch.mayBrief(p.pane_id));
       const rebrief = watch.isRebrief(p.pane_id);
@@ -256,10 +257,10 @@ function createDispatchCore(deps) {
       // Used up before the send's first await, so two briefs in flight can't both use one approval.
       if ((ctx.tainted || rebrief) && p.lane.tier > 1) approvals.delete(key);
       const sentAt = now();
-      const failuresBefore = watch.failuresOf(p.pane_id);
+      const failTickBefore = failTicks.get(p.pane_id) || 0;
       const out = await d.sendPath.send(adapterFor(p.provider), p.pane_id, parts.join('\n'));
       if (out && out.delivery === 'delivered') watch.onBriefSent(p.pane_id, sentAt);
-      if (out && out.delivery === 'queued_waiting_on_you') queuedAtFailures.set(p.pane_id, failuresBefore);
+      if (out && out.delivery === 'queued_waiting_on_you') queuedAtFailTick.set(p.pane_id, failTickBefore);
       if (rebrief) onEvent({ type: 'rebrief_sent', pane_id: p.pane_id, delivery: out && out.delivery });
       return out;
     },
@@ -310,6 +311,7 @@ function createDispatchCore(deps) {
       noteInput(caller, 'receipt');
       if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
       for (const sig of watch.onReceipt(p.pane_id, asWatched(r))) signal(sig);
+      await deliverCounted(p); // this read may have counted the turn a queued brief was held for
       const { warnings, why, ...out } = r; // eslint-disable-line no-unused-vars
       return out;
     },
@@ -328,8 +330,11 @@ function createDispatchCore(deps) {
       const st = await liveState(p);
       if (st === 'unknown') { failures.push(`${p.pane_id}: its state can't be read, so it got no Esc; check it by hand`); continue; }
       if (st !== 'working') continue;
-      watch.onInterrupt(p.pane_id); // a turn Pause all ends is not a failed turn (V3a)
-      try { await adapterFor(p.provider).interrupt(p.pane_id); } catch (e) { failures.push(`${p.pane_id}: ${e && e.message ? e.message : String(e)}`); }
+      const was = watch.onInterrupt(p.pane_id); // a turn Pause all ends is not a failed turn (V3a)
+      try { await adapterFor(p.provider).interrupt(p.pane_id); } catch (e) {
+        watch.undoInterrupt(p.pane_id, was); // no Esc went in: the turn runs on and still counts
+        failures.push(`${p.pane_id}: ${e && e.message ? e.message : String(e)}`);
+      }
     }
     return failures.length ? `Esc not sent to ${failures.join('; ')}` : null;
   }
@@ -363,16 +368,26 @@ function createDispatchCore(deps) {
       await settle(p);
       if (watch.unsettled(id)) return null;
       const refusal = watch.mayBrief(id);
-      if (refusal) { queuedAtFailures.delete(id); return d.sendPath.dropQueued(id, `${contracts.REFUSAL_CODES[refusal.code]} (${refusal.reason})`); }
-      if (watch.failuresOf(id) !== (queuedAtFailures.get(id) || 0)) {
-        queuedAtFailures.delete(id);
+      if (refusal) { queuedAtFailTick.delete(id); return d.sendPath.dropQueued(id, `${contracts.REFUSAL_CODES[refusal.code]} (${refusal.reason})`); }
+      // A failure counted since it was queued (the tick only grows, so a done receipt that ends the
+      // episode doesn't look like one).
+      if ((failTicks.get(id) || 0) !== (queuedAtFailTick.get(id) || 0)) {
+        queuedAtFailTick.delete(id);
         return d.sendPath.dropQueued(id, 'the turn before it failed while it waited; a re-brief goes through send_brief again');
       }
     }
     const at = now();
     const res = await d.sendPath.deliverQueued(id, state);
-    if (res && res.delivery === 'delivered') { queuedAtFailures.delete(id); watch.onBriefSent(id, at); }
+    if (res && res.delivery === 'delivered') { queuedAtFailTick.delete(id); watch.onBriefSent(id, at); }
     return res;
+  }
+
+  // A brief held for a turn that is now counted goes in, whichever path counted it (read_receipt,
+  // send_brief or the timer), as long as the pane's turn is still over.
+  async function deliverCounted(p) {
+    if (watch.unsettled(p.pane_id) || paused || stopped.has(p.pane_id) || !d.sendPath.isQueued(p.pane_id)) return null;
+    const st = await liveState(p);
+    return st === 'turn_ended' ? deliverHeld(p, st) : null;
   }
 
   // The adapter's receipt answer (receipt_state) as the lane watch reads it (state).
@@ -486,11 +501,11 @@ function createDispatchCore(deps) {
         }
         if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
         for (const s2 of watch.onReceipt(p.pane_id, asWatched(r))) { signal(s2); out.push(s2); }
-        // A brief held for this turn's receipt goes in once the turn is counted.
-        if (!watch.unsettled(p.pane_id) && !paused && !stopped.has(p.pane_id) && d.sendPath.isQueued(p.pane_id)) {
-          const st = await liveState(p);
-          if (st === 'turn_ended') await deliverHeld(p, st);
-        }
+      }
+      // Any brief still held for a turn that is now counted goes in (a safety net for every path).
+      for (const id of d.sendPath.queuedPanes()) {
+        const p = panes.get(id);
+        if (p) await deliverCounted(p);
       }
       return out;
     },
