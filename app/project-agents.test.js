@@ -611,9 +611,15 @@ if (sharedBlocks.length > 0) {
   const checklist = flatOf(fs.readFileSync(path.join(repoRoot, 'BLUE-CHECKLIST.md'), 'utf8'));
   assert(commander.includes('**The sweeper** (every 6 hours by default, hourly on the days docs/SWEEPER.md "Schedule" names, never on a merge)') &&
     !commander.includes('hourly at :37 and on merges'), 'docs/COMMANDER.md names the sweeper\'s real schedule (#550)');
-  assert((runner.match(/the Mako PR sweeper, fires on the schedule docs\/SWEEPER\.md "Schedule" gives \(every 6 hours by default, never on a merge\)/g) || []).length === 2 &&
-    !runner.includes('fires at :37 and on every merge'), 'both runner prompt copies in docs/RUNNER.md name the sweeper\'s real schedule (#550)');
-  assert(checklist.includes('finds its push notifications on ((a) stays withdrawn)') && !checklist.includes('If you get one every hour'),
+  // The 2026-11-26 read-back is a record of the stored prompt, so it keeps the old wording; only
+  // the proposed stored text (issue #313) carries the new one.
+  assert((runner.match(/the Mako PR sweeper, fires on the schedule docs\/SWEEPER\.md "Schedule" gives \(every 6 hours by default, never on a merge\)/g) || []).length === 1 &&
+    (runner.match(/the Mako PR sweeper, fires at :37 and on every merge/g) || []).length === 1 &&
+    runner.indexOf('fires at :37 and on every merge') < runner.indexOf('### Proposed stored text (issue #313)') &&
+    runner.indexOf('fires on the schedule docs/SWEEPER.md "Schedule" gives') > runner.indexOf('### Proposed stored text (issue #313)'),
+    'docs/RUNNER.md\'s proposed runner prompt names the sweeper\'s real schedule and the read-back record keeps the stored wording (#550)');
+  assert(checklist.includes('finds its push notifications on ((a) stays withdrawn)') && !checklist.includes('If you get one every hour') &&
+    !checklist.includes("set up the sweeper's trigger"),
     'BLUE-CHECKLIST.md step 70 asks only for the notifications (#550)');
 }
 

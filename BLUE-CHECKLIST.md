@@ -64,9 +64,9 @@ push" or "one more review run", so those are not listed here.
   prompt from docs/RUNNER.md" (2 minutes). The digest's stored prompt is older than `main`'s (read
   back 2026-11-26); the runner's stored prompt is recorded in docs/RUNNER.md and reads `main`'s
   runner prompt every fire.
-- [Step 70](#from-s37-the-account-guard-and-the-powershell-tool): the PR sweeper's push trigger and
-  phone notifications (5 minutes), or tell any agent "set up the sweeper's trigger and
-  notifications".
+- [Step 70](#from-s37-the-account-guard-and-the-powershell-tool): the PR sweeper's phone
+  notifications (5 minutes; its push trigger stays withdrawn), or tell any agent "turn on the
+  sweeper's notifications".
 - [Step 65](#from-the-mako-11-decision-sheet-2026-11-16): Dependabot alerts and security updates on
   (3 minutes; your words, 2026-11-18: "now").
 - [Step 78](#from-s38-the-full-security-check): two security decisions from S38, with the private
@@ -1497,7 +1497,7 @@ Step 69 comes from S37 (PR #218, issue #217), not from the decisions above.
   skip (a) and don't add it back (docs/SWEEPER.md "Schedule", PR #382)*); (b) turn on its push notifications, so a "NOT READY" fire reaches your phone (they were
   off). A push is sent when a run ends with something noteworthy (the scheduled-task tool's own
   description; not tested here); an idle fire ends "Sweeper: nothing to do", so expect few. If you
-  get one on every fire, tell any agent and it will narrow the sweeper's idle line. Or tell any agent "set up the sweeper's trigger and notifications".
+  get one on every fire, tell any agent and it will narrow the sweeper's idle line. Or tell any agent "turn on the sweeper's notifications".
   - *Done when:* an agent reads the routine back and finds its push notifications on ((a) stays
     withdrawn), and ticks this with the date.
 
