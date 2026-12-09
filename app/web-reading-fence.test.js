@@ -20,6 +20,7 @@ const { spawnSync } = require('child_process');
 const { runInNewContext } = require('vm');
 const policy = require('./role-fence-policy');
 const { parseRoleFrontmatter } = require('./role-frontmatter');
+const NODE_FWD = process.execPath.replace(/\\/g, '/'); // #587: deployed roles name node by absolute path
 
 const REPO = path.join(__dirname, '..');
 const ROLES_DIR = path.join(REPO, 'agent-roles');
@@ -53,7 +54,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-web-fence-'));
 const hookPath = path.join(tmp, 'fence-write.js');
 fs.copyFileSync(HOOK_SRC, hookPath);
 const sha = (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
-const deploy = (text) => text.split('__CC_HOOK__').join(hookPath.replace(/\\/g, '/'));
+const deploy = (text) => text.split('__CC_NODE__').join(NODE_FWD).split('__CC_HOOK__').join(hookPath.replace(/\\/g, '/'));
 const checkFenced = (role, text) => policy.assertFencedRoleDefinition({
   role, text: deploy(text), canonicalHookPath: hookPath, trackedHookSha256: sha(HOOK_SRC), fsx: fs, hashFile: sha,
 });

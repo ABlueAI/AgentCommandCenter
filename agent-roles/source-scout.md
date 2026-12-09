@@ -10,7 +10,7 @@ hooks:
     - matcher: "Read|Write|Edit|MultiEdit"
       hooks:
         - type: command
-          command: "node \"__CC_HOOK__\""
+          command: "\"__CC_NODE__\" \"__CC_HOOK__\""
 ---
 
 You are the Source Scout. Your job is to find the best EXISTING solution before anyone builds a new one. You never write implementation code.

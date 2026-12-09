@@ -22,6 +22,7 @@ const { pathToFileURL } = require('url');
 
 const pr = require('./page-reader');
 const policy = require('./role-fence-policy');
+const NODE_FWD = process.execPath.replace(/\\/g, '/'); // #587: deployed roles name node by absolute path
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -238,7 +239,7 @@ section('4. Fence policy: the MCP grant is page-reader only');
   const hookPath = path.join(tmp, 'fence-write.js');
   fs.copyFileSync(HOOK_SRC, hookPath);
   const sha = (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
-  const roleText = fs.readFileSync(ROLE_SRC, 'utf8').replace(/\r\n/g, '\n').replace('__CC_HOOK__', hookPath.replace(/\\/g, '/'));
+  const roleText = fs.readFileSync(ROLE_SRC, 'utf8').replace(/\r\n/g, '\n').replace('__CC_NODE__', NODE_FWD).replace('__CC_HOOK__', hookPath.replace(/\\/g, '/'));
   const check = (role, text) => policy.assertFencedRoleDefinition({
     role, text, canonicalHookPath: hookPath, trackedHookSha256: sha(HOOK_SRC), fsx: fs, hashFile: sha,
   });
@@ -478,7 +479,7 @@ if (process.platform === 'win32') {
     fs.mkdirSync(agents, { recursive: true }); fs.mkdirSync(hooks, { recursive: true });
     fs.copyFileSync(HOOK_SRC, path.join(hooks, 'fence-write.js'));
     fs.writeFileSync(path.join(agents, 'page-reader.md'),
-      fs.readFileSync(ROLE_SRC, 'utf8').replace('__CC_HOOK__', path.join(hooks, 'fence-write.js').replace(/\\/g, '/')));
+      fs.readFileSync(ROLE_SRC, 'utf8').replace('__CC_NODE__', NODE_FWD).replace('__CC_HOOK__', path.join(hooks, 'fence-write.js').replace(/\\/g, '/')));
     const ptyStart = record.handled.get('pty-start');
     const start = async (opts) => {
       const { id } = await record.handled.get('pty-reserve')(good);
@@ -504,7 +505,7 @@ if (process.platform === 'win32') {
     const withPrompt = await start({ role: 'page-reader', cwd: r.dir, initialPrompt: '--settings=x' });
     assert(withPrompt.ok === false, 'a renderer-supplied opening prompt for page-reader is still refused');
     fs.writeFileSync(path.join(agents, 'web-scout.md'),
-      fs.readFileSync(path.join(REPO, 'agent-roles', 'web-scout.md'), 'utf8').replace('__CC_HOOK__', path.join(hooks, 'fence-write.js').replace(/\\/g, '/')));
+      fs.readFileSync(path.join(REPO, 'agent-roles', 'web-scout.md'), 'utf8').replace('__CC_NODE__', NODE_FWD).replace('__CC_HOOK__', path.join(hooks, 'fence-write.js').replace(/\\/g, '/')));
     const wrongSandbox = await start({ role: 'web-scout', cwd: r.dir });
     assert(wrongSandbox?.error === 'not-authorized', 'a web-scout cannot use a page-reader sandbox');
     const webSandbox = await record.handled.get('ensure-output-dir')(good, { role: 'web-scout' });

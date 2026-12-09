@@ -28,6 +28,7 @@ $script:SrStrict = New-Object System.Text.UTF8Encoding($false, $true)
 # The installed hook path the qualified identities were produced with (an INPUT to the pure function,
 # so these pins hold on any machine).
 $script:SrQualifiedHookPath = 'C:/Users/sampleuser/.claude/hooks/fence-write.js'
+$script:SrQualifiedNodePath = 'C:/Program Files/nodejs/node.exe'
 
 # --------------------------------------------------------------------------------------------
 # Helpers
@@ -158,8 +159,8 @@ function Get-SrDestinationSnapshot {
 
 function Get-SrExpectedDeployedBytes {
     # Independent oracle: strict UTF-8 text -> CRLF -> placeholder -> UTF-8 without BOM.
-    param([string]$Text, [string]$HookPathForward)
-    return (ConvertTo-SrBytes ((ConvertTo-SrCrlf $Text).Replace('__CC_HOOK__', $HookPathForward)))
+    param([string]$Text, [string]$HookPathForward, [string]$NodePathForward = '')
+    return (ConvertTo-SrBytes ((ConvertTo-SrCrlf $Text).Replace('__CC_NODE__', $NodePathForward).Replace('__CC_HOOK__', $HookPathForward)))
 }
 
 # Shared fixture text (non-ASCII built from code points).
@@ -182,10 +183,10 @@ Describe 'sync-roles.ps1 pure preparation (dot-sourced ConvertTo-DeployedRoleByt
         'builder'        = @(1495, 'F1961DE06C43F3A47FE04E82551B31DB479D7C9F9907436CFD9DE14BD75D2BC7')
         'reviewer'       = @(1221, '0BAF2B5391D9AD9E828A76CE92375118210A8ECE803EE9B8C7CC369938212580')
         'codebase-scout' = @(755,  '2A15AD0BD8C8BAD38767FA51E27BB3C44FDE76645C4FF1B35CC480427913FD12')
-        'web-scout'      = @(1778, '903F108F2EC81B3F6FA5E65774DF6910EB694B567302474967198CEF9225D410')
-        'operator'       = @(1481, '1F1D106340B70C36206B09C5AD0B5AB67A2F2FEEF25D4F3DE56E46BB394C1693')
-        'source-scout'   = @(1632, '3F696E003C5852BEB851A11152E9B9EE20CA67684A2A6BBAA9A2BC02EF956386')
-        'page-reader'    = @(2169, '66204F80F4C0CC856CEB8FC958A0995C329CDFEDFD9716A914ED2CD20CD1F675')
+        'web-scout'      = @(1810, 'EE9334F940752FAEA7B13D13CF51FD067452FBF07327FB5416D93E0E89EC824E')
+        'operator'       = @(1513, '06419ADB1FA1C8937B5BF27DA2A692A9C70C0CC63AFB63DAE849CC491583623A')
+        'source-scout'   = @(1664, '7D4987B20E17CDDC2E29678760895B0427F1F8D2565AFEA62CA6D1B14BEB849E')
+        'page-reader'    = @(2201, '09F7F0524E50FFE2CD8EDCA1C6B82D8683EA23D62A73A8BAC5A039762130A9B7')
     }
     foreach ($role in $expected.Keys) {
         It "real role $role produces its pinned identity from working-tree, LF and CRLF sources" {
@@ -197,7 +198,7 @@ Describe 'sync-roles.ps1 pure preparation (dot-sourced ConvertTo-DeployedRoleByt
                 , (ConvertTo-SrBytes (ConvertTo-SrCrlf $text))
             )
             foreach ($v in $variants) {
-                $out = ConvertTo-DeployedRoleBytes -SourceBytes $v -HookPathForward $script:SrQualifiedHookPath -Name "$role.md"
+                $out = ConvertTo-DeployedRoleBytes -SourceBytes $v -HookPathForward $script:SrQualifiedHookPath -NodePathForward $script:SrQualifiedNodePath -Name "$role.md"
                 $out.Length | Should Be $expected[$role][0]
                 (Get-SrSha256 $out) | Should BeExactly $expected[$role][1]
             }
@@ -206,7 +207,7 @@ Describe 'sync-roles.ps1 pure preparation (dot-sourced ConvertTo-DeployedRoleByt
 
     It 'refuses a UTF-8 BOM, naming the file and not echoing content' {
         $msg = $null
-        try { [void](ConvertTo-DeployedRoleBytes -SourceBytes $script:SrBomBytes -HookPathForward 'C:/h.js' -Name 'm-bom.md') } catch { $msg = $_.Exception.Message }
+        try { [void](ConvertTo-DeployedRoleBytes -SourceBytes $script:SrBomBytes -HookPathForward 'C:/h.js' -NodePathForward $script:SrQualifiedNodePath -Name 'm-bom.md') } catch { $msg = $_.Exception.Message }
         $msg | Should Match 'm-bom\.md'
         $msg | Should Match 'byte-order mark'
         $msg | Should Not Match $script:SrMarker
@@ -214,7 +215,7 @@ Describe 'sync-roles.ps1 pure preparation (dot-sourced ConvertTo-DeployedRoleByt
 
     It 'refuses malformed UTF-8, naming the file and not echoing content' {
         $msg = $null
-        try { [void](ConvertTo-DeployedRoleBytes -SourceBytes $script:SrMalformedBytes -HookPathForward 'C:/h.js' -Name 'a-bad.md') } catch { $msg = $_.Exception.Message }
+        try { [void](ConvertTo-DeployedRoleBytes -SourceBytes $script:SrMalformedBytes -HookPathForward 'C:/h.js' -NodePathForward $script:SrQualifiedNodePath -Name 'a-bad.md') } catch { $msg = $_.Exception.Message }
         $msg | Should Match 'a-bad\.md'
         $msg | Should Match 'not valid UTF-8'
         $msg | Should Not Match $script:SrMarker
@@ -222,18 +223,56 @@ Describe 'sync-roles.ps1 pure preparation (dot-sourced ConvertTo-DeployedRoleByt
 
     It 'refuses a lone CR, naming the file and not echoing content' {
         $msg = $null
-        try { [void](ConvertTo-DeployedRoleBytes -SourceBytes $script:SrLoneCrBytes -HookPathForward 'C:/h.js' -Name 'm-cr.md') } catch { $msg = $_.Exception.Message }
+        try { [void](ConvertTo-DeployedRoleBytes -SourceBytes $script:SrLoneCrBytes -HookPathForward 'C:/h.js' -NodePathForward $script:SrQualifiedNodePath -Name 'm-cr.md') } catch { $msg = $_.Exception.Message }
         $msg | Should Match 'm-cr\.md'
         $msg | Should Match 'lone CR'
         $msg | Should Not Match $script:SrMarker
     }
 
     It 'replaces every placeholder exactly and matches the independent oracle' {
-        $out = ConvertTo-DeployedRoleBytes -SourceBytes (ConvertTo-SrBytes $script:SrFencedText) -HookPathForward 'C:/x y/.claude/hooks/fence-write.js' -Name 'f.md'
+        $out = ConvertTo-DeployedRoleBytes -SourceBytes (ConvertTo-SrBytes $script:SrFencedText) -HookPathForward 'C:/x y/.claude/hooks/fence-write.js' -NodePathForward $script:SrQualifiedNodePath -Name 'f.md'
         (Test-SrSameBytes $out (Get-SrExpectedDeployedBytes $script:SrFencedText 'C:/x y/.claude/hooks/fence-write.js')) | Should Be $true
         $t = $script:SrStrict.GetString($out)
         ([regex]::Matches($t, [regex]::Escape('C:/x y/.claude/hooks/fence-write.js'))).Count | Should Be 2
         $t.Contains('__CC_HOOK__') | Should Be $false
+    }
+}
+
+Describe 'sync-roles.ps1 node.exe lookup (#587)' {
+
+    It 'puts the absolute node path where __CC_NODE__ stands, and no placeholder is left' {
+        $src = (@('---', 'name: f', 'hooks:', '  PreToolUse:', '    - hooks:', '        - command: "\"__CC_NODE__\" \"__CC_HOOK__\""', '---', 'Body', '') -join "`n")
+        $out = ConvertTo-DeployedRoleBytes -SourceBytes (ConvertTo-SrBytes $src) -HookPathForward 'C:/h/fence-write.js' -NodePathForward $script:SrQualifiedNodePath -Name 'n.md'
+        $t = $script:SrStrict.GetString($out)
+        $t.Contains('__CC_NODE__') | Should Be $false
+        $t.Contains('__CC_HOOK__') | Should Be $false
+        $t.Contains('"C:/Program Files/nodejs/node.exe" "C:/h/fence-write.js"') | Should Be $true
+    }
+
+    It 'skips a root without node.exe and returns the next one's node.exe with forward slashes' {
+        $a = Join-Path ([System.IO.Path]::GetTempPath()) ('bh-sync-roles-test-node-' + [guid]::NewGuid().ToString('N'))
+        try {
+            New-Item -ItemType Directory -Force -Path (Join-Path $a 'two\nodejs') | Out-Null
+            New-Item -ItemType Directory -Force -Path (Join-Path $a 'one\nodejs') | Out-Null
+            [System.IO.File]::WriteAllBytes((Join-Path $a 'two\nodejs\node.exe'), [byte[]](0))
+            $found = Get-SyncRolesNodePath -ProgramRoots @((Join-Path $a 'one'), (Join-Path $a 'two'), '')
+            $found | Should BeExactly (((Join-Path $a 'two\nodejs\node.exe')) -replace '\\', '/')
+            $found.Contains('\') | Should Be $false
+        } finally { Remove-Item -LiteralPath $a -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'refuses when no fixed folder has node.exe, never searching PATH, and says no destination changed' {
+        $a = Join-Path ([System.IO.Path]::GetTempPath()) ('bh-sync-roles-test-node-' + [guid]::NewGuid().ToString('N'))
+        $msg = $null
+        $savedPath = $env:PATH
+        try {
+            New-Item -ItemType Directory -Force -Path (Join-Path $a 'nodejs') | Out-Null
+            [System.IO.File]::WriteAllBytes((Join-Path $a 'nodejs\node.exe'), [byte[]](0))
+            $env:PATH = (Join-Path $a 'nodejs') + ';' + $savedPath
+            try { [void](Get-SyncRolesNodePath -ProgramRoots @((Join-Path $a 'empty'), 'relative\root', '')) } catch { $msg = $_.Exception.Message }
+        } finally { $env:PATH = $savedPath; Remove-Item -LiteralPath $a -Recurse -Force -ErrorAction SilentlyContinue }
+        $msg | Should Match 'node\.exe was not found'
+        $msg | Should Match 'No destination was changed'
     }
 }
 

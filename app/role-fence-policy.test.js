@@ -24,13 +24,14 @@ function section(t) { process.stdout.write('\n' + t + '\n'); }
 
 const ROLES_DIR = path.join(__dirname, '..', 'agent-roles');
 const HOOK = 'C:/hooks/fence-write.js';
+const NODE = 'C:/Program Files/nodejs/node.exe';   // #587: the interpreter sync-roles.ps1 writes in
 const DECOY = 'C:/elsewhere/fence-write.js';        // same BASENAME, different file
 const TRACKED_SHA = 'a'.repeat(64);
 const OTHER_SHA = 'b'.repeat(64);
 
 // Filesystem stub: both hook paths exist, but only the canonical one hashes to the tracked identity.
 const fsx = {
-  existsSync: (p) => p === HOOK || p === DECOY,
+  existsSync: (p) => p === HOOK || p === DECOY || p === NODE,
   realpathSync: (p) => p,
 };
 const hashes = {}; hashes[HOOK] = TRACKED_SHA; hashes[DECOY] = OTHER_SHA;
@@ -48,7 +49,7 @@ function build(o) {
     '    - matcher: "' + (opt.matcher || 'Read|Write|Edit|MultiEdit|WebFetch') + '"',
     '      hooks:',
     '        - type: ' + (opt.type || 'command'),
-    '          command: "node \\"' + (opt.hookPath || HOOK) + '\\""',
+    '          command: ' + (opt.bareNode ? '"node \\"' + (opt.hookPath || HOOK) + '\\""' : '"\\"' + (opt.nodePath || NODE) + '\\" \\"' + (opt.hookPath || HOOK) + '\\""'),
   ].join('\n') : opt.hooks);
   lines.push('---', '', 'Body.');
   return lines.join('\n');
@@ -63,7 +64,7 @@ const check = (text, role) => assertFencedRoleDefinition({
 section('POSITIVE CONTROLS \u2014 every real fenced role passes');
 for (const r of ['web-scout', 'operator', 'source-scout']) {
   // Deployed form: sync-roles.ps1 substitutes __CC_HOOK__ with the absolute hook path.
-  const deployed = fs.readFileSync(path.join(ROLES_DIR, r + '.md'), 'utf8').replace('__CC_HOOK__', HOOK);
+  const deployed = fs.readFileSync(path.join(ROLES_DIR, r + '.md'), 'utf8').replace('__CC_NODE__', NODE).replace('__CC_HOOK__', HOOK);
   const res = check(deployed, r);
   assert(res.ok === true, r + ' passes the fence policy as actually deployed');
   assert(res.ok && res.hookPath === HOOK, r + ' binds to the canonical hook path');
@@ -91,7 +92,7 @@ section('N2 \u2014 empty PreToolUse with the fence command under PostToolUse (pr
     '    - matcher: "Read|Write"',
     '      hooks:',
     '        - type: command',
-    '          command: "node \\"' + HOOK + '\\""',
+    '          command: "\\"' + NODE + '\\" \\"' + HOOK + '\\""',
   ].join('\n') }));
   assert(r.ok === false && r.reason === REASON.PRETOOLUSE_MISSING,
     'REFUSES: the command existing SOMEWHERE in the file proves nothing');
@@ -108,11 +109,11 @@ section('N3\u2013N5 \u2014 the remaining structural holes');
     '    - matcher: "Read|Write"',
     '      hooks:',
     '        - type: command',
-    '          command: "node \\"C:/unrelated.js\\""',
+    '          command: "\\"' + NODE + '\\" \\"C:/unrelated.js\\""',
     '    - matcher: "Bash"',
     '      hooks:',
     '        - type: command',
-    '          command: "node \\"' + HOOK + '\\""',
+    '          command: "\\"' + NODE + '\\" \\"' + HOOK + '\\""',
   ].join('\n') }));
   assert(!splitEntry.ok && splitEntry.reason === REASON.MATCHER_COVERAGE,
     'N4 REFUSES: a covering matcher on a DIFFERENT entry cannot vouch for the fence entry');
@@ -121,6 +122,33 @@ section('N3\u2013N5 \u2014 the remaining structural holes');
     assert(!r.ok && (r.reason === REASON.MATCHER_UNSUPPORTED || r.reason === REASON.MATCHER_COVERAGE),
       'N5 REFUSES unsupported matcher form: ' + JSON.stringify(bad));
   }
+}
+
+section('#587 \u2014 the hook runs through an absolute node path, never a bare program name');
+{
+  const bare = check(build({ bareNode: true }));
+  assert(!bare.ok && bare.reason === REASON.NODE_NOT_ABSOLUTE, 'REFUSES a bare `node "hook"`, which the shell finds through PATH');
+  for (const bad of ['node.exe', './node.exe', 'C:node.exe', 'C:/nodejs/../node.exe', 'C:/nodejs/./node.exe', 'C:/nodejs/node', 'C:/nodejs/nodemon.exe', 'C:/nodejs/other.exe', '/usr/bin/node', '\\\\server/share/node.exe']) {
+    const r = check(build({ nodePath: bad }));
+    assert(!r.ok && r.reason === REASON.NODE_NOT_ABSOLUTE, '#587 REFUSES an interpreter that is not an absolute node.exe path: ' + JSON.stringify(bad));
+  }
+  const absent = assertFencedRoleDefinition({
+    role: 'web-scout', text: build({ nodePath: 'C:/Elsewhere/node.exe' }), canonicalHookPath: HOOK, trackedHookSha256: TRACKED_SHA,
+    fsx, hashFile, platform: 'win32',
+  });
+  assert(!absent.ok && absent.reason === REASON.NODE_FILE_MISSING, '#587 REFUSES an absolute node path that is not there');
+  const withSpaces = check(build({ nodePath: 'C:/Program Files (x86)/nodejs/node.exe' }));
+  assert(!withSpaces.ok && withSpaces.reason === REASON.NODE_FILE_MISSING, '#587 a path with spaces and parentheses parses, then fails only on existence');
+  const posix = assertFencedRoleDefinition({
+    role: 'web-scout', text: build({ nodePath: '/usr/local/bin/node', hookPath: '/h/fence-write.js' }), canonicalHookPath: '/h/fence-write.js',
+    trackedHookSha256: TRACKED_SHA, fsx: { existsSync: () => true, realpathSync: (p) => p }, hashFile: () => TRACKED_SHA, platform: 'linux',
+  });
+  assert(posix.ok === true, '#587 a posix absolute node path is accepted on a posix platform');
+  const posixBad = assertFencedRoleDefinition({
+    role: 'web-scout', text: build({ nodePath: 'node', hookPath: '/h/fence-write.js' }), canonicalHookPath: '/h/fence-write.js',
+    trackedHookSha256: TRACKED_SHA, fsx: { existsSync: () => true, realpathSync: (p) => p }, hashFile: () => TRACKED_SHA, platform: 'linux',
+  });
+  assert(!posixBad.ok, '#587 a bare "node" with quotes is refused on a posix platform too');
 }
 
 section('HOOK IDENTITY \u2014 basename proves nothing');
@@ -147,6 +175,8 @@ section('HOOK IDENTITY \u2014 basename proves nothing');
   assert(!missing.ok && missing.reason === REASON.HOOK_FILE_MISSING, 'REFUSES when the hook file is absent');
   assert(check(build({}).replace(HOOK, '__CC_HOOK__')).reason === REASON.PLACEHOLDER,
     'REFUSES an undeployed role still carrying the __CC_HOOK__ placeholder');
+assert(check(build({}).replace(NODE, '__CC_NODE__')).reason === REASON.PLACEHOLDER,
+  'REFUSES an undeployed role still carrying the __CC_NODE__ placeholder (#587)');
 }
 
 section('P4 \u2014 forbidden tools');
@@ -343,7 +373,7 @@ section('CONTROLLED WEBFETCH — the one main-issued destination, frozen and sel
 
 section('CONTROLLED WEBFETCH — web-scout matcher widened, coverage rule intact');
 {
-  const deployed = fs.readFileSync(path.join(ROLES_DIR, 'web-scout.md'), 'utf8').replace('__CC_HOOK__', HOOK);
+  const deployed = fs.readFileSync(path.join(ROLES_DIR, 'web-scout.md'), 'utf8').replace('__CC_NODE__', NODE).replace('__CC_HOOK__', HOOK);
   const res = check(deployed, 'web-scout');
   assert(res.ok === true && res.matcher === 'Read|Write|Edit|MultiEdit|WebFetch',
     'the tracked web-scout carries the widened single matcher and still passes');
@@ -382,7 +412,7 @@ section('CONTROLLED WEBFETCH — web-scout matcher widened, coverage rule intact
   assert(undeclaredCovered.ok === true, 'and passes once its matcher covers WebFetch');
   // operator and source-scout behaviour is preserved: no WebFetch coverage is required of them.
   for (const r of ['operator', 'source-scout']) {
-    const dep = fs.readFileSync(path.join(ROLES_DIR, r + '.md'), 'utf8').replace('__CC_HOOK__', HOOK);
+    const dep = fs.readFileSync(path.join(ROLES_DIR, r + '.md'), 'utf8').replace('__CC_NODE__', NODE).replace('__CC_HOOK__', HOOK);
     assert(check(dep, r).ok === true, r + ' as tracked (old matcher, declares WebFetch) still passes');
     const synth = check(build({ name: r, matcher: 'Read|Write|Edit|MultiEdit' }), r);
     assert(synth.ok === true, r + ' declaring WebFetch without WebFetch coverage still passes (no grant is issued to it)');
