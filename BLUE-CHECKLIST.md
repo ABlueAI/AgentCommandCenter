@@ -2010,9 +2010,12 @@ Step 112 comes from PR #544 (D-118).
   a second desktop scheduled task. This is a set-up step, not a PC check (D-095).
   - In the Claude desktop app on H1, make the scheduled task "Mako supervisor tick" with the
     instructions file Mako main gives you, on the schedule it gives you.
-  - Keep that instructions file outside `D:\Mako\command-state` and outside every folder either
-    tick may write to, and check that neither task's allow list (its `.claude/settings.local.json`)
-    has an Edit or Write rule that covers it (docs/COMMANDER.md, "The supervisor tick").
+  - Unless you chose to keep the instructions in the repo (the question on PR #544): keep that file
+    outside `D:\Mako\command-state` and outside every folder either tick may write to; check that
+    neither task's allow list (its `.claude/settings.local.json`) has an Edit or Write rule that
+    covers it; and add `Edit(...)` and `Write(...)` deny rules for its folder to both tasks, checked
+    with `/permissions`. In `auto` mode those still don't stop a write through the shell
+    (docs/COMMANDER.md, "The supervisor tick").
   - Give it its own log file on H1, one line per tick, as the commander's `log.md`.
   - *Done when:* the log shows two ticks that each started or messaged what they should, and you tell
     Mako main so; from then on the laptop chat stops supervising. Mako main ticks this with the date

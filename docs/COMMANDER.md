@@ -16,9 +16,12 @@ as a second desktop scheduled task, "Mako supervisor tick", on this same design:
 tick, no GitHub login on H1, public API reads. It starts and messages the cloud lanes and obeys the
 build-mode file (D-117, PR #541, not merged yet). Like the commander, it starts nothing while the
 "Mako all-day runner" routine is paused, and it never changes a routine or a scheduled task. Its
-instructions live on H1, not in this repo, so a change to them gets no PR review; the file that
-holds them must sit outside every folder either tick may write to, and no tick's allow list may
-cover it (BLUE-CHECKLIST.md step 112). It logs one line per tick, as the commander does. The laptop
+instructions live on H1, not in this repo, so a change to them gets no PR review. The file that
+holds them must sit outside every folder either tick may write to, with deny rules for it in both
+ticks' settings (BLUE-CHECKLIST.md step 112). That is not enough on its own: in `auto` mode a tick
+can still write outside its allow list, through the shell too ("What `auto` leaves open" below),
+so only instructions kept in this repo and read from `origin/main` each tick, as the commander's
+are, close that gap. It logs one line per tick, as the commander does. The laptop
 chat stops supervising once that task has logged two ticks that each started or messaged what it
 should. The commander's own tick prompt below is unchanged.
 
