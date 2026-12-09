@@ -30,6 +30,7 @@ const path = require('path');
 // own launches do (helper-programs.test.js).
 const helpers = require('../helper-programs.js');
 const smoke = require('./first-window-smoke.js');
+const closeDiagnostics = require('./close-diagnostics.js');
 
 const APP_DIR = path.resolve(__dirname, '..');
 const PRELOAD = path.join(__dirname, 'isolated-profile.js');
@@ -204,11 +205,26 @@ function createContext(id, root, opts) {
           new Promise((r) => setTimeout(() => r('close timed out'), CLOSE_TIMEOUT_MS)),
         ]);
         if (closed === null) return;
+        // #571: say what was still alive BEFORE the kill, so a one-off timeout names its cause.
+        // A report that fails must never stop the kill below: it says so and the kill still runs.
+        let diag = null;
+        if (proc && proc.exitCode === null) {
+          try {
+            let windowUrls = null;
+            let windowsError = null;
+            try { windowUrls = app.windows().map((w) => w.url()); } catch (e) { windowsError = oneLine(e); }
+            diag = closeDiagnostics.describeStuckClose({ pid: proc.pid, windowUrls, windowsError, mainOut: m.mainOut });
+            process.stdout.write(`    ${instance} copy did not close (${closed}); what was still running:\n`);
+            for (const line of diag.lines) process.stdout.write(`      ${line}\n`);
+          } catch (e) {
+            diag = { summary: `close report failed: ${oneLine(e)}`, lines: [] };
+          }
+        }
         let killed = 'it had already exited';
         if (proc && proc.exitCode === null) {
           try { proc.kill(); killed = 'killed it'; } catch (e) { killed = `could not kill it: ${oneLine(e)}`; }
         }
-        ctx.check(`${instance} copy closed cleanly`, false, `${closed}; ${killed}`);
+        ctx.check(`${instance} copy closed cleanly`, false, `${closed}; ${killed}${diag ? `; ${diag.summary}` : ''}`);
       };
       // Main's own console lines (tlog), for checks that need main's word rather than the screen's.
       const out = app.process() && app.process().stdout;

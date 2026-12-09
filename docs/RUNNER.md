@@ -104,7 +104,7 @@ any READY session already claimed by an open PR titled with its ID (`Sxx:`), and
 early with that title (AGENTS.md "How work flows" step 1). The scheduled task keeps the PR #52
 prompt until an interactive session applies this one after Blue merges PR #83
 (BLUE-CHECKLIST.md step 26). Until then the old text runs; the runner reads AGENTS.md, which has
-the same rule once this PR merges, but whether it follows it without the prompt saying so is not
+the same rule once PR #83 merges, but whether it follows it without the prompt saying so is not
 verified.
 
 **Superseded on the live tasks (read 2026-10-23):** the prompt below is the PR #83 text. Since 05:48 UTC that
@@ -309,7 +309,7 @@ agent_logins: ABlueAgent, mako-agents[bot]
   draft with the `waits-for-merge` label and "waits for #X" in its TLDR (AGENTS.md "Merge order").
   It adds no new lock rule: step 5a clears the runner's own PRs under the usual lock and cap, and
   step 3 clears a waiting status PR without a lock, as it already runs step 8.
-- **Agent identity (this PR, 2026-11-11):** the runner and the digest recognise every login in
+- **Agent identity (PR #171, 2026-11-11):** the runner and the digest recognise every login in
   `agent_logins`, not only `ABlueAgent`. The runner's gate still needs a login other than `ABlueAI`
   (a `[bot]` login passes; so does a refusal of `get_me` that says the token is a GitHub App
   installation token, which has no user: not verified against a live App token). The digest only
@@ -346,8 +346,9 @@ agent_logins: ABlueAgent, mako-agents[bot]
   already going). Its PRs keep their locks, which expire on their own.
 - **Resume:** switch it back on. The next :07 fire picks up where things stopped.
 - **Pause for a night** (the runner and the PR sweeper together): docs/SWEEPER.md "Pause for a
-  night" (Blue tells Mako main "pause tonight", or pauses both routines himself; "resume" or
-  un-pausing both brings them back).
+  night" (Blue tells Mako main "pause tonight", or pauses both routines himself; "resume", or
+  un-pausing both and then telling Mako main "full sweep", brings them back and sweeps the pause's
+  merges).
 - Leave **Mako evening digest** on; it only reads. Mako's own Pause and Resume buttons come in S11.
 - Agents never pause, resume, edit or create these tasks on their own; the main chat applies
   changes when Blue asks.
@@ -405,14 +406,14 @@ PR that records it; agents never change scheduled tasks on their own.
 - Changes in PR #166 (merge order, 2026-11-05): both prompts below add the merge-order check, the
   `waits-for-merge` label and the "Merge order:" line (runner steps 3, 5a, 5b, 6, 8 and 10; digest
   steps 1 to 3). The live tasks keep their older text until BLUE-CHECKLIST.md step 50 applies them.
-- Changes in the agent-identity PR (2026-11-11): both prompts below name every login in
+- Changes in PR #171 (agent identity, 2026-11-11): both prompts below name every login in
   `agent_logins`; the runner's gate accepts a `[bot]` login; the `agent-running` label is gone and
   the `runner` label is set at creation; the digest may run as `ABlueAI`, says `AGENT ACCOUNT LOST,
   see runbook` instead of "waiting on step 7", and adds an agent-writes line. **The live tasks keep
   their older text until a BLUE-CHECKLIST.md step applies these prompts.** Step 50 applies whatever
   "Proposed runner prompt" and "Proposed digest prompt" say on `main` at that moment, so if Blue merges
-  this PR before doing step 50, step 50 covers it; if step 50 is already ticked, a new step is
-  needed (BLUE-CHECKLIST.md is owned by PR #169, so this PR adds none).
+  PR #171 before doing step 50, step 50 covers it; if step 50 is already ticked, a new step is
+  needed (BLUE-CHECKLIST.md is owned by PR #169, so PR #171 adds none).
 
 ### Read back 2026-11-26 (issue #304): the live tasks and the runner's stored prompt
 

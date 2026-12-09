@@ -1799,7 +1799,10 @@ open PRs (#253 and #254).
     `git:https://github.com` entry. If either has one, stop and ask an agent; don't remove a login
     another tool on H1 needs without deciding that first.
   - Copy the permission file from docs/COMMANDER.md "Permissions" to
-    `D:\Mako\command\.claude\settings.local.json`. Never set the task to bypass mode. (You
+    `D:\Mako\command\.claude\settings.local.json`. If you copied it before issue #441's PR
+    merged, copy it again: that PR added deny rules for other shells, `node -e`, `npm`, `npx` and
+    web search (D-109's `auto` mode decides anything the file doesn't name).
+    Never set the task to bypass mode. (You
     switched it to `auto` on 2026-12-06 after a 3:19 AM permission-prompt hang, D-109;
     docs/COMMANDER.md "Permissions" says what that leaves open.)
   - Set Mako's usage status line on H1. Open `%USERPROFILE%\.claude\settings.json` (create it with
@@ -1812,9 +1815,9 @@ open PRs (#253 and #254).
     step 27 already says, so the evening list doesn't depend on H1.
   - In Windows power settings, set H1 never to sleep while plugged in, and keep the Claude desktop
     app open.
-  - In the Claude desktop app, add a scheduled task named "Mako command tick": every 30 minutes,
-    created or started at about :10 past the hour (or set to :10 and :40 if the app asks for a
-    time), so one tick an hour lands between :07 and :25, folder `D:\Mako\command`, model Sonnet 5.5, permission mode Auto (your choice, 2026-12-06, D-109; it was default), with the one-line prompt
+  - In the Claude desktop app, add a scheduled task named "Mako command tick": hourly, created or
+    started at about :10 past the hour (or set to :10 if the app asks for a time; D-108, the way it
+    runs since 2026-12-06), so each tick lands between :07 and :25, folder `D:\Mako\command`, model Sonnet 5.5, permission mode Auto (your choice, 2026-12-06, D-109; it was default), with the one-line prompt
     in docs/COMMANDER.md "Set-up".
   - To stop everything: pause the routines on claude.ai/code/routines; the next tick sees the runner
     routine is off and starts nothing. Turning the "Mako command tick" task off stops only the
@@ -1827,7 +1830,7 @@ open PRs (#253 and #254).
     agent: the deny rules aren't applying.
   - *Verify (5 minutes, after the first tick between :07 and :25):* the tick ran with no permission
     prompt; `D:\Mako\command-state\log.md` has its line ("started …", "at cap …", "nothing READY"
-    or "usage not readable …"); a tick outside the window logged "outside window". If the log
+    or "usage not readable …"); a tick that starts outside :07 to :25 logs "outside window". If the log
     says "stopped: runner routine off" while the routine is on, "read failed", or, after an hour,
     only "outside window", tell an agent.
   - *Verify the one guard left to the prompt (2 minutes):* in a Claude Code session in

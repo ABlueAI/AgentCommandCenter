@@ -2,6 +2,22 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+## 2026-12-09: the TLDR puts the builder's red decisions first, in plain sentences (D-123)
+
+Blue said these on 2026-12-09 in his desktop main chat (Mako main), by speech-to-text, after merging
+nine PRs; the main chat relayed them to the session that wrote this PR, so they are quoted as that
+hand-off relayed them (not verified here: this cloud session can't see that chat). He said the red
+"Claude decided" items were hard to read and sometimes buried, which made him hesitant to merge,
+most of all sensitive PRs and scope moves (PR #541's red item moved a plan row into 1.1 in one
+clause, below another red item). AGENTS.md "The TLDR (top of every PR)", the PR template and
+app/pr-template.test.js carry it. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-123: red 🤖 items first and in full.** The top block of every PR's TLDR runs by colour: every 🔴 `🤖 Claude decided:` item first, before any other line; then the other 🔴 items; then the 🟡 🤖 items; then the other 🟡 items; 🟢 last, one line each. A 🔴 🤖 item has the most detail: What I decided, What it changes for you, Did you agree before, Why, and If you don't agree, in plain, whole English sentences. A 🟡 🤖 item has at least What I decided, What it changes for you and Why. | "the red Claude decided items need to have the most detail by far. The yellow ones follow second. But sometimes I read them and it doesn't even really sound like English or coherent sentences. which makes me very hesitant to merge" ... "putting the red items at top, especially the red Claude decided items. Seems like sometimes they're scattered or towards the bottom. I think it'd be better if those were higher towards the top, because the green ones I'm ignoring." |
+| **The format's details (from the hand-off).** The five labels and their order; a scope move (into or out of 1.1, or into the 1.2 queue) or a sensitive-area change that the builder decided is always 🔴 🤖; no unexplained row IDs, decision numbers or shorthand in red or yellow items; the block's about-10-line limit never cuts a red 🤖 item short, and green lines are trimmed instead. | Not Blue's quoted words: the main chat proposed this format and Blue answered "Let's create a small TLDR PR now" (as relayed). |
+| **🤖 Claude decided: five named parts.** The top block's parts become 🔴 Decided for you (read first), Summary, Before you merge (the other 🔴 items), Worth a look (🟡) and Routine (🟢). They replace D-086's Most impactful changes and Decisions made headings, whose content is still required but now sits under its colour. "Before you merge" keeps its name, so docs/SWEEPER.md's 🔴 "Sweeper schedule:" line, which is that part's first bullet, needs no change. | Builder's reading of "putting the red items at top". |
+
 ## 2026-12-08: build modes with a guaranteed end (D-117)
 
 Blue said these on 2026-12-08 at about 22:35 ET in his desktop main chat (Mako main), which relayed
