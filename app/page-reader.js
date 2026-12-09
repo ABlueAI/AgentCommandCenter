@@ -9,7 +9,8 @@
 // stay refused for every fenced role (pty-launch-classify.js).
 //
 // Pure apart from the `path` module and ipaddr.js: no Electron, filesystem, network, process or
-// spawning.
+// spawning. (The one read of the process is `process.platform`, the default for isNodeExecutablePath;
+// main resolves Node's path through helper-programs and passes the result in, issue #584.)
 
 const path = require('path');
 // Issue #162: IP range classification from ipaddr.js (MIT, pinned in package.json; the choice is in
@@ -224,21 +225,55 @@ function buildPageRequest(url) {
 }
 
 /**
- * buildMcpConfig({ cliPath, profileDir }) -> the MCP config object for `--mcp-config`.
+ * isNodeExecutablePath(p, platform) -> true for a full, local path to Node.js itself: on Windows a
+ * drive-letter path ending in `node.exe` (never a UNC share, a root- or drive-relative path, or a
+ * `node.cmd` shim), elsewhere a path from `/` ending in `node`.
+ */
+function isNodeExecutablePath(p, platform) {
+  if (typeof p !== 'string' || p.includes('\0')) return false;
+  if ((platform || process.platform) === 'win32') {
+    return /^[A-Za-z]:[\\/]/.test(p) && path.win32.basename(p).toLowerCase() === 'node.exe';
+  }
+  return p.charAt(0) === '/' && path.posix.basename(p) === 'node';
+}
+
+/**
+ * mcpNodeCommand(resolved, platform) -> { ok: true, nodePath } or { ok: false, error, hint }.
+ *
+ * Issue #584: the MCP server starts from Node's full path, never a bare `node` looked up when the
+ * server starts. `resolved` is helper-programs' `resolve('node')`, which checks fixed install folders
+ * only (on Windows, `nodejs\node.exe` under Program Files), never PATH or the pane's folder.
+ */
+function mcpNodeCommand(resolved, platform) {
+  const r = resolved || {};
+  if (r.ok === true) {
+    if (isNodeExecutablePath(r.exe, platform)) return { ok: true, nodePath: r.exe };
+    return { ok: false, error: 'page-reader-node-path-invalid', hint: 'Mako found Node.js at a path it can\'t use for the Page Reader. Reinstall Node.js from nodejs.org, then restart Mako.' };
+  }
+  if (r.reason === 'node-executable-unreadable') {
+    return { ok: false, error: 'page-reader-node-unreadable', hint: 'Node.js is installed, but Mako could not read node.exe (check its permissions or antivirus), then restart Mako.' };
+  }
+  return { ok: false, error: 'page-reader-node-missing', hint: 'Node.js was not found in its standard install folder (C:\\Program Files\\nodejs): install it from nodejs.org, then restart Mako.' };
+}
+
+/**
+ * buildMcpConfig({ nodePath, cliPath, profileDir }) -> the MCP config object for `--mcp-config`.
  *
  * Arguments are fixed: Chromium, one persistent profile, visible (no --headless), stdio only (no
  * --port or --host, so no network listener), and no --allow-unrestricted-file-access (file:// pages
- * stay blocked and Playwright's own file access stays in the workspace, the outputs folder).
+ * stay blocked and Playwright's own file access stays in the workspace, the outputs folder). The
+ * interpreter is Node's full path (mcpNodeCommand, issue #584), never a bare command name.
  */
 function buildMcpConfig(input) {
   const i = input || {};
+  if (!isNodeExecutablePath(i.nodePath)) throw new Error('page-reader: nodePath must be the full path of node');
   if (typeof i.cliPath !== 'string' || !path.isAbsolute(i.cliPath)) throw new Error('page-reader: cliPath must be absolute');
   if (typeof i.profileDir !== 'string' || !path.isAbsolute(i.profileDir)) throw new Error('page-reader: profileDir must be absolute');
   return {
     mcpServers: {
       [MCP_SERVER]: {
         type: 'stdio',
-        command: 'node',
+        command: i.nodePath,
         args: [i.cliPath, '--browser', 'chromium', '--user-data-dir', i.profileDir],
       },
     },
@@ -286,6 +321,8 @@ module.exports = {
   REASON,
   validatePageUrl,
   buildPageRequest,
+  isNodeExecutablePath,
+  mcpNodeCommand,
   buildMcpConfig,
   psQuote,
   pageReaderCliArgs,

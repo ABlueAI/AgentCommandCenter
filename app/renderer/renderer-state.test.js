@@ -72,6 +72,9 @@ class Terminal {
   loadAddon() {}
   open() {}
   onData() {}
+  // #510: xterm's key event, which the pane subscribes to. The custom key handler below is stored on
+  // the instance as `onKey` too, which shadows this once it is attached (the tests call that one).
+  onKey() { return { dispose: noop }; }
   onResize() {}
   write(data) { this.writes.push(data); }
   onSelectionChange(handler) { this.onSelect = handler; return { dispose: noop }; }

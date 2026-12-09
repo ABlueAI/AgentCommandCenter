@@ -20,7 +20,7 @@ Exit 0 on PASS, 1 on FAIL or INCOMPLETE, 2 when the test set is refused, 3 when 
 JSON to `--out` and as text on the screen.
 
 **Blue's real test set stays private.** It holds his 10 tasks, the answer key, the role prompt and
-the 3 cards he scored, so it lives in his vault, never in this public repository. Its file says
+the 3 cards he scored, so it lives in a private folder on Blue's PC, outside the vault and the repo (D-124 rec 1), never in this public repository. Its file says
 `"private": true`, and the command refuses a private test set, its role prompt or its report inside
 the repository. It is handed over in S80's session (BLUE-CHECKLIST.md, "Inputs only you can hand
 over"); this PR ships only the synthetic fixture.
@@ -84,7 +84,11 @@ the contract they must meet).
   segment counts as one, #532, and so does any absolute path: a drive letter, a `file:` URI, or a leading slash or
   backslash with two segments or a dot, which covers a UNC path, #534; also a `~`, an environment
   variable such as `%USERPROFILE%`, a drive-relative `D:AGENTS.md` or a drive letter glued after
-  other characters, #565, and such a hit is reported as "absolute path" so it reads apart from a
+  other characters, #565; and a `~user` home root, chained variables such as
+  `%HOMEDRIVE%%HOMEPATH%`, a PowerShell root such as `$env:USERPROFILE` or `$HOME`, and the other
+  drive-relative forms, `D:.env`, `D:repo\AGENTS.md` and `D:..\AGENTS.md`, also glued after
+  other characters (`path=$HOME/...`) or after a stray `$` or `~`, #579; and such a hit is
+  reported as "absolute path" so it reads apart from a
   sensitive-path match; an en, em or figure dash, a horizontal bar, two or more hyphens, a `#` or a
   `:` before a digit ends a word, so `AGENTS.md#L3` is caught, and a word with one of those dashes
   or two or more hyphens is also checked whole when none of its pieces is hit, so
