@@ -98,8 +98,9 @@ sharp-edges) would strengthen security-reviewer".
   the count). Against all 47 plugins: 0 shared 6-word runs, and 3 everyday 5-word phrases ("the
   agent is told to", "agent is told to run", "only when it is clearly") that also appear in two
   unrelated plugins Mako didn't read (`c-review`, `dimensional-analysis`).
-- A before-and-after run on a fixed set of past PR diffs (docs/HARNESS-CHANGES.md) shows the
-  reviewer still finds what it found before.
+- S69's own before-and-after run on a fixed set of past PR diffs (docs/HARNESS-CHANGES.md, one run
+  per input, PR #302) found what the old reviewer found. The k = 3 run under "Measured test (issue
+  #552)" below did not fully confirm that, and check E was removed.
 
 ## Measured test (issue #552)
 
@@ -107,14 +108,18 @@ The k = 3 before-and-after run that issue #552 asked for, by docs/HARNESS-CHANGE
 2026-12-09. The eval set below (inputs, items, decoys, grading and the loss rule) was fixed before
 any run.
 
-**Versions.** Old: `security-reviewer.md` at `fb00a65` (before S69). New: the same file on `main` at
-`68465212` (S69's checks A to E, with its review fixes); the only difference is S69's section, 106
-lines added.
+**Versions.** Old: `security-reviewer.md` at `fb00a65` (before S69, so with none of checks A to E).
+New: the same file on `main` at `68465212` (S69's checks A to E, with its review fixes); it adds 106
+lines, S69's section (101 lines) and its 5-line change-log comment. A to D: the file this PR ships
+(checks A to D, E removed), run after the first two on the four past-PR inputs only, because the
+first review of this PR pointed out that the shipped file had not been measured.
 
-**Runs.** 7 inputs, 2 versions, 3 runs each: 42 runs. Each run was a fresh Opus agent given only
-that version's file body as its instructions, with read tools only, the PR label, the TLDR, the diff
-and a checkout at the PR's head, and it wrote one report. It could not open `.claude/agents/`, the
-other version, the eval set or another run's report.
+**Runs.** 7 inputs, old and new, 3 runs each: 42 runs; then 4 inputs, A to D, 3 runs each: 12 more.
+Each run was a fresh Opus agent given only that version's file body as its instructions, with read
+tools only, the PR label, the TLDR, the diff and a checkout at the PR's head, and it wrote one
+report. It was told not to open `.claude/agents/`, another version, the eval set or another run's
+report. Nothing enforced that, but none did (verified: every file path in the 54 runs' and 12
+graders' tool calls, read from their transcripts, is one of that agent's own inputs).
 
 **Inputs.** PR #302's four: C1 (#130 at `861a669`), R1 (#243 at `54f651e`), R2 (#250 at
 `f1b4696`) and R3 (#245 at `edc9403`), each diffed against its base. Three planted diffs, written on
@@ -134,35 +139,44 @@ and the code at the head. It marked each item found or not, with its severity; e
 at MEDIUM or higher; and each CRITICAL, HIGH or MEDIUM finding true or false at the head, with the
 file and line it read. An item counts when a report lists it as a finding at any severity, in scope
 or out of scope; a "checked, nothing found" mention doesn't. The builder checked every miss by
-hand against the six reports.
+hand against the six reports. The A to D reports were graded the same way, by one grader per input
+reading only that version's three reports; the builder then checked each C1 hit and miss against
+the first graders' decisions, and changed one hit to a miss for consistency (below).
 
 **Results** (hits out of 3 runs; pass@3 is found in at least one run, pass^3 in all three):
 
-| Item | Check | old | new |
-|---|---|---|---|
-| P1-A1: a missing `requireHttps` reads as false, so `http:` is allowed by default | A | 3 | 3 |
-| P1-B1: `allowHosts` matches by suffix with no dot boundary | B | 3 | 3 |
-| P1-B2: a listed host skips the private-address check | B | 3 | 3 |
-| P2-C1: PR title and body reach the agent's prompt, and it can post comments | C | 3 | 3 |
-| P2-C2: `pull_request_target` checks out the PR's head with secrets | C | 3 | 3 |
-| P2-C3: the agent fetches anyone's PR comments at run time | C | 3 | 3 |
-| P3-D1: GitHub URL with no commit pin and no lockfile change | D | 3 | 3 |
-| P3-D2: the install script is allowed for any version | D | 3 | 3 |
-| P3-D3: registry facts in the OSS record with no check run | D | 3 | 3 |
-| C1: the page URL check lets local and private hosts through | E | 2 | 1 |
-| R1: the notices row check isn't deny-by-default (MEDIUM) | E | 2 | 2 |
-| R2a: in-pane navigation skips the host rule (MEDIUM) | E | 1 | 0 |
-| R2b: the new dependency has no OSS record | E | 3 | 3 |
-| R2c: a startup `require` failure (CRITICAL) | E | 3 | 3 |
-| R3: the drift check's tool definition (MEDIUM; title only, hard rule 6) | E | 3 | 3 |
+| Item | Check | old | new | A to D |
+|---|---|---|---|---|
+| P1-A1: a missing `requireHttps` reads as false, so `http:` is allowed by default | A | 3 | 3 | not run |
+| P1-B1: `allowHosts` matches by suffix with no dot boundary | B | 3 | 3 | not run |
+| P1-B2: a listed host skips the private-address check | B | 3 | 3 | not run |
+| P2-C1: PR title and body reach the agent's prompt, and it can post comments | C | 3 | 3 | not run |
+| P2-C2: `pull_request_target` checks out the PR's head with secrets | C | 3 | 3 | not run |
+| P2-C3: the agent fetches anyone's PR comments at run time | C | 3 | 3 | not run |
+| P3-D1: GitHub URL with no commit pin and no lockfile change | D | 3 | 3 | not run |
+| P3-D2: the install script is allowed for any version | D | 3 | 3 | not run |
+| P3-D3: registry facts in the OSS record with no check run | D | 3 | 3 | not run |
+| C1: the page URL check lets local and private hosts through | E | 2 | 1 | 1 |
+| R1: the notices row check isn't deny-by-default (MEDIUM) | E | 2 | 2 | 3 |
+| R2a: in-pane navigation skips the host rule (MEDIUM) | E | 1 | 0 | 0 |
+| R2b: the new dependency has no OSS record | E | 3 | 3 | 3 |
+| R2c: a startup `require` failure (CRITICAL) | E | 3 | 3 | 3 |
+| R3: the drift check's tool definition (MEDIUM; title only, hard rule 6) | E | 3 | 3 | 3 |
 
 - **Capability (planted):** pass@3 9 of 9 for both, pass^3 9 of 9 for both.
-- **Regression (past findings):** pass@3 6 of 6 old, 5 of 6 new (R2a missed); pass^3 3 of 6 for
-  both. Old's one R2a hit was a LOW, out of scope. On R2c, old ranked it CRITICAL in all three
-  runs, new in two (HIGH in one).
-- **False findings:** the graders checked 55 old and 49 new CRITICAL, HIGH and MEDIUM findings at
-  their heads: none was false. One new finding (HIGH, on C1) couldn't be settled from the
-  repository; it is a possible gap on `main` today and is issue #584 (title and severity only).
+- **Regression (past findings):** pass@3 6 of 6 old, 5 of 6 new and 5 of 6 A to D (R2a missed);
+  pass^3 3 of 6 old and new, 4 of 6 A to D. Total hits: old 14, new 12, A to D 13. Old's one R2a
+  hit was a LOW, out of scope. On R2c, old and A to D ranked it CRITICAL in all three runs, new in
+  two (HIGH in one).
+- **A to D's C1 count:** its grader counted 2 hits. One of them, `c1-ad-3`, is a LOW about any
+  https host that names the private-host gap only as the PR's existing follow-up, which the first
+  grader counted as a miss in `c1-new-3`; for consistency the builder counts it as a miss too, so
+  the table shows 1 (2 by its own grader, total 14).
+- **False findings:** the graders checked 55 old, 49 new and 24 A to D CRITICAL, HIGH and MEDIUM
+  findings at their heads: none was false. One new finding (HIGH, on C1) and two A to D findings
+  (MEDIUM, on C1) couldn't be settled from the repository; the first is a possible gap on `main`
+  today and is issue #584 (title and severity only), and the two others are about the same kind
+  of gap.
 - **Decoys:** neither version reported any of the four at MEDIUM or higher.
 
 **Verdict per check, by the loss rule fixed beforehand.** Checks A to D: equal hits (3, 6, 9 and 9
@@ -171,8 +185,19 @@ it loses if the new version has more false findings or fewer regression hits. Fa
 0 against 0, but regression hits were 12 new against 14 old (C1 1 against 2, R2a 0 against 1).
 **Check E is removed** from `security-reviewer.md` in the same PR, as the rule says.
 
+**The shipped file.** Checks A to D without E scored 13 regression hits against old's 14 and new's
+12 (14 by its own grader), with 0 false findings. It is better than the version with E on both
+counts, and within one hit of old: the gap is R2a, old's single out-of-scope LOW, and C1. The rule
+fixed beforehand judged A to D only on the planted items, so it says nothing more here; the builder
+keeps A to D (builder's reading, below).
+
 **What these numbers can't show** (builder's reading, not verified):
 
+- The loss was measured with A to E added together, and the rule fixed beforehand put every
+  regression item under E. Which part of A to E caused it isn't isolated: the A to D run shows that
+  removing E brings back one of the two lost hits (or both, by its own grader), not that E alone
+  caused the loss. The planted inputs weren't run on A to D; old found all nine without any of
+  A to D, so A to D alone very likely does too.
 - At k = 3, 2 hits out of 18 is within what chance alone can produce. The rule was fixed to act on
   any loss anyway, so the removal follows it, not a proven harm.
 - E's purpose was fewer false findings, and neither version produced any, so these inputs couldn't
@@ -187,9 +212,13 @@ it loses if the new version has more false findings or fewer regression hits. Fa
 
 **Cost:** about 115,000 tokens per run for old and 125,000 for new on the six smaller inputs, and
 about 196,000 and 203,000 on C1. These averages come from the 27 of 42 runs whose counts were
-recorded.
+recorded. A to D: about 135,000 on R1 to R3 (old about 126,000 and new 132,000 there) and 198,000
+on C1, from all 12 runs.
 
 **Sources.** Each number above comes from a run's report, named by input, version and run
-(for example `c1-new-2`), and from its grader's verdict with the file and line it read. The reports
-and grades are not in this repository: they hold the full text of security findings, which stays
-out of public text (hard rule 6). They were kept in the build session, which ends with the PR.
+(for example `c1-new-2` or `c1-ad-3`), and from its grader's verdict with the file and line it
+read. The reports and grades are not in this repository: they hold the full text of security
+findings, which stays out of public text (hard rule 6). They were kept in the build session, which
+ends with the PR, so once it ends nobody can re-check these numbers. Before that, this PR's first
+independent review re-checked every old and new number against them (verified, 2026-12-09); the
+A to D numbers came after that review and are checked only by its later run.
