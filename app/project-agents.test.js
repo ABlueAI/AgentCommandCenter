@@ -648,6 +648,9 @@ if (sharedBlocks.length > 0) {
     'AGENTS.md "The shared brain" names the sweeper\'s idle exit (#383)');
   assert(claude.includes('except a PR sweeper fire whose change-check finds nothing changed, which stops there (AGENTS.md "The shared brain")'),
     'CLAUDE.md carries the same idle-exit exception (#383)');
+  assert(agents.includes('It fires every 6 hours by default and hourly on the days docs/SWEEPER.md "Schedule" names, so') &&
+    sweeper.includes('The window is always 380 minutes (6 hours 20 minutes)'),
+    'AGENTS.md step 5 names the schedule docs/SWEEPER.md gives, and its 6 h 20 min matches the 380-minute window (#383)');
   assert(agents.includes('clears the wait at its first fire after #X merges') &&
     agents.includes('a wait still there more than about 6 hours 20 minutes after #X merged (about 1 hour 20 minutes while it runs hourly) may mean the sweeper isn\'t running') &&
     !agents.includes('a wait still there an hour after #X merged'),

@@ -268,7 +268,7 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      checks again, removes the label and marks the PR ready. If the session that built it has
      ended, the PR sweeper (docs/SWEEPER.md, Job B) clears the wait at its first fire after #X
      merges, so nobody needs Blue to say "clear the wait on #N". It fires every 6 hours by default
-     and hourly on busy days (docs/SWEEPER.md "Schedule"), so a wait still there more than about 6
+     and hourly on the days docs/SWEEPER.md "Schedule" names, so a wait still there more than about 6
      hours 20 minutes after #X merged (about 1 hour 20 minutes while it runs hourly) may mean the
      sweeper isn't running: a session that sees one checks the sweeper's last fire
      (its report, or a push or comment by it) and, if there was none since #X merged, says
