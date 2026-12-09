@@ -189,9 +189,12 @@ exact path list is written in the build and gets the second review.
   chat or any agent's sight.
 - The app stores only a scrypt hash (Node's built-in), in Windows-protected storage (Electron
   safeStorage). The app's own window asks for it when a lane needs it, never a pane; typed only, never
-  spoken. If typed into the talk box by mistake, the app refuses to send it to Mako, unless the stored
-  hash can't be read: then the talk-box check is off, Tier 3 is refused with the reason named, and
-  the app says so.
+  spoken. If typed into the talk box by mistake, the app refuses to send it to Mako, unless no usable
+  stored hash can be checked (safeStorage unavailable, or the hash missing, unreadable or changed
+  outside Mako): then the talk-box check is off and Tier 3 is refused with the reason named. A phrase
+  in the middle of a longer line isn't caught, and a message over 64 KiB, or with more than 20
+  candidate lines, is only partly checked and is held; the notice and the hold are S80's to wire
+  (`checkOutgoingText`, `app/composer/safe-phrase.js`).
 - The stored hash is on every Claude pane's deny list (Claude Code's Read and Edit tools only: not a
   shell, a Codex pane or a Gemini pane), and the app warns if it changes.
 - One approval covers one lane. Three wrong tries lock it for 15 minutes.
@@ -202,7 +205,9 @@ exact path list is written in the build and gets the second review.
   docs/decisions/OSS-windows-hello.md), and a Hello check that fails, is cancelled or can't run
   refuses the reset.
 - Limit, said plainly: any program running under Blue's Windows account could still read or replace
-  the stored hash; the deny list and the change warning cover that.
+  the stored hash. The deny rules cover only Claude Code's Read and Edit tools in Claude panes, and
+  the change warning misses a hash rewritten together with its digest in `secure.json`; the main
+  control is that the phrase is typed only in Mako's own window.
 - Anyone running their own Mako sets their own phrase.
 
 **Receipts (V4a, V4b, V4d):**
