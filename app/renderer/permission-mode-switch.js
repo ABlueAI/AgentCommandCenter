@@ -162,7 +162,14 @@
       const t = now();
       if (phase === 'waiting') {
         if (promptReady(lines)) { phase = 'settling'; since = t; return; }
-        if (t - startedAt >= limits.readyMs) finish(false, null, `Claude Code's prompt didn't appear within ${Math.round(limits.readyMs / 1000)} s`);
+        if (t - startedAt >= limits.readyMs) {
+          // #596: dialog-like text still on screen (a real dialog, or a reply's later lines) is the likelier
+          // cause than a prompt that never came, and the reason says which, so Blue knows what to look at.
+          const secs = Math.round(limits.readyMs / 1000);
+          finish(false, null, lines.some((l) => DIALOG.test(l))
+            ? `Claude Code's prompt didn't appear within ${secs} s: dialog-like text stayed on screen (a dialog may be open), so no key was pressed`
+            : `Claude Code's prompt didn't appear within ${secs} s`);
+        }
         return;
       }
       if (phase === 'settling') {

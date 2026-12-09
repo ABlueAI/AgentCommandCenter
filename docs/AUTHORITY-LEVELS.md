@@ -131,8 +131,9 @@ is up, as Blue did by hand:
   or another CLI (`modeToSwitchTo` in `app/authority-level.js`). Minimum and Medium
   aren't switched: their tool lists already hold them, and plan mode would change how a Minimum pane
   works. Every pane launch path on `main` (New agent, the Agents list, Resume and Start fresh, the
-  Reviewer, the role launchers) starts panes through the same `openInAppTerminal`, so they all get
-  it; a later path that starts panes there (such as the Composer's dispatch, plan row S77) gets it too.
+  Reviewer, the role launchers) starts panes through the same `openInAppTerminal`, so each is asked
+  once and gets a switch only where the table above says (the Reviewer never does); a later path
+  that starts panes there (such as the Composer's dispatch, plan row S77) gets it too.
 - The renderer (`app/renderer/permission-mode-switch.js`) waits up to 120 s for Claude Code's input
   box, waits 0.8 s for it to settle, then sends Shift+Tab (`ESC [ Z`) through `pty-write`, the
   same checked path as typing, one press at a time. After each press it reads the status line just
@@ -140,16 +141,18 @@ is up, as Blue did by hand:
 - It never presses while a dialog is on screen: a start-up dialog (trust this folder, a numbered
   choice) is waited out, and the key Blue answers it with doesn't stop the switch; a dialog that
   opens mid-switch (a tool permission) gets no key, and the switch ends as a failure. It never sends
-  more than 4 presses (one full cycle) and stops at "bypass permissions" if that ever shows.
+  more than 4 presses (one full cycle) and stops at "bypass permissions" if that ever shows, which
+  leaves the pane in that mode (Mako passes no flag that adds bypass to the cycle, so it should not show).
   In a resumed pane, the conversation down to its last entry (a `●` or `⎿` line) above the input
   box is history and isn't read as a dialog; everything after that entry still is, so a reply's
   own later lines that read like a dialog leave the tag at "High ⚠" rather than risk a press.
 - Once the prompt is up, Blue's own input stops it at once: a key, Shift+Enter, a paste (Ctrl+V,
   right-click or native), Pause all or Interrupt. So does the pane closing or its process exiting.
   Dictation isn't counted as input yet (a follow-up); it can only add to what the pane receives.
-- Every outcome is one Logs-tab line. A failure (no prompt, no answer to a press within 5 s, auto
-  never came round, the screen couldn't be read, Blue's input first, the pane closed or exited) also
-  turns the pane's High tag to "High ⚠" with the reason in its tooltip.
+- Every outcome is one Logs-tab line. A failure (no prompt, or dialog-like text that stayed on
+  screen for 120 s with no key pressed, no answer to a press within 5 s, auto never came round, the
+  screen couldn't be read, Blue's input first, the pane closed or exited) also turns the pane's
+  High tag to "High ⚠" with the reason in its tooltip.
 - What 2.1.339 shows (**verified** 2026-12-08, Claude Code 2.1.339 on Blue's laptop, started with
   `--permission-mode auto` and the scrub on in node-pty, its output replayed into xterm.js): each
   Shift+Tab steps default, "accept edits on", "plan mode on", "auto mode on", then "manual mode on"

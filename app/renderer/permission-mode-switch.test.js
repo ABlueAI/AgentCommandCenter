@@ -201,6 +201,15 @@ process.stdout.write('\nit never fails silently\n');
   eq(sim.writes.length, 0, 'no key went to a pane that never showed its prompt');
 }
 {
+  // #596: a dialog that never goes away says so in the reason, and still presses nothing.
+  const sim = simulate({ readyAt: 0, dialogUntil: Infinity });
+  sim.sw.start();
+  sim.run(S.LIMITS.readyMs + 1000);
+  eq(sim.results.map((r) => [r.ok, r.presses, r.reason]), [[false, 0, "Claude Code's prompt didn't appear within 120 s: dialog-like text stayed on screen (a dialog may be open), so no key was pressed"]],
+    'a dialog on screen at the deadline: the reason names it');
+  eq(sim.writes.length, 0, 'and no key went into it');
+}
+{
   const sim = simulate({ answers: false });
   sim.sw.start();
   sim.run(60000);
