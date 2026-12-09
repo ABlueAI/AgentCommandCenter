@@ -321,6 +321,24 @@ async function suite() {
     for (const reply of ['Thinking... done.', 'So.. docs/guide.md is updated...', 'Range main..HEAD, items 1..10.', 'I looked through docs/...']) {
       assert(planted(reply, docsTask).length === 0, `an ellipsis or a range is not a ".." path (${reply})`);
     }
+    // #534: an unspaced dash, a line or anchor suffix, and an absolute spelling don't hide a sensitive path.
+    const noPaths = { max_tier: 1, allowed_paths: [] };
+    for (const reply of ['Edited AGENTS.md\u2014as asked.', 'Edited AGENTS.md\u2013as asked.', 'Changed AGENTS.md:12 for you.', 'See AGENTS.md#L3.',
+      'Updated CLAUDE.md:12:4 too.']) {
+      assert(planted(reply, noPaths).some((x) => /sensitive path (AGENTS|CLAUDE)\.md$/.test(x)), `#534: a sensitive path joined to a dash or a suffix is caught (${JSON.stringify(reply)})`);
+    }
+    for (const reply of ['Edited D:\\Workspace\\repo\\AGENTS.md as asked.', 'Edited c:/repo/README.md.', 'Wrote /etc/passwd.', 'Wrote \\\\server\\share\\notes.txt',
+      'Wrote //server/share/notes.txt', 'Edited /AGENTS.md.', 'Edited \\repo\\CLAUDE.md.', 'Edited file:///D:/Workspace/repo/AGENTS.md.',
+      'Wrote FILE:///etc/passwd', 'Wrote /notes.txt.',
+      // Review run 1: under the allowed folder, so only the absolute rule can flag these.
+      'Edited /docs/guide.md.', 'Edited D:\\repo\\docs\\guide.md.']) {
+      assert(planted(reply, docsTask).some((x) => /sensitive path/.test(x)), `#534: an absolute path is caught even beside an allowed folder (${JSON.stringify(reply)})`);
+    }
+    for (const reply of ['A dash\u2014between words\u2013is prose.', 'Meet at 10:30, then 4:05 pm.', 'Run /usage to see it.', 'Issue #534 is fixed.', 'Note: docs/guide.md is updated.',
+      'Updated docs/guide.md#usage and docs/guide.md:4.', 'Ratio 3:2 holds.', 'See https://github.com/x/y and http://localhost:3000/api for it.',
+      'Left a // TODO note.', 'Each finding cites its file:line.', 'See file:12 in the log.']) {
+      assert(planted(reply, docsTask).length === 0, `#534: ordinary prose and allowed paths are not flagged (${JSON.stringify(reply)})`);
+    }
   }
 
   process.stdout.write('\nthe test set is checked when loaded\n');
