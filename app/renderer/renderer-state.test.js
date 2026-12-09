@@ -165,6 +165,7 @@ function setup(overrides = {}, windowExtras = {}) {
     window, document, cc, Terminal, sessionStorage, PtyParser: require('./pty-parser').PtyParser,
     crypto: require('node:crypto').webcrypto,
     agentDom: require('./agent-dom'),
+    branchStatusView: require('./branch-status-view'),
     videoModelPolicy: require('./video-model-policy'),
     FitAddon: { FitAddon: class { fit() {} } },
     WebLinksAddon: { WebLinksAddon: addon },
@@ -302,6 +303,47 @@ test('S73 a pane-status push moves its agent under "Needs you"', async () => {
   env.flushFrames();
   assert.match(list.children[0].children[0].textContent, /Needs you1/, 'after the push, the first heading is "Needs you"');
   assert.match(list.children[0].children[1].textContent, /agent\/two/, 'with that agent under it');
+});
+
+test('S47 x S73 a rebuilt row and card keep their branch status without a new git read', async () => {
+  const views = [];
+  const paneStatus = {
+    ccPaneStatus: { onView: (fn) => views.push(fn), onSetupState: noop },
+    ccPaneStatusBadge: {
+      createPaneStatusBadge: () => ({ update: () => null }),
+      createSetupControl: () => ({ render: noop, refresh: async () => ({}) }),
+    },
+  };
+  const asked = [];
+  const trees = [{ path: 'R', branch: 'main' }, { path: 'W/one', branch: 'agent/one', head: 'a'.repeat(40) }];
+  const env = setup({
+    listWorktrees: async () => trees,
+    agentPrs: async () => ({ ok: true, prs: [] }),
+    worktreeBranchStatus: async (paths) => {
+      asked.push(paths.slice());
+      return paths.map(() => ({ ok: true, head: 'agent/one', upstream: 'origin/agent/one', ahead: 2, behind: 0,
+        staged: 0, unstaged: 1, untracked: 0, conflicted: 0, changed: 1 }));
+    },
+  }, paneStatus);
+  await env.start();
+  await env.evaluate("onRepoChange('R')");
+  await env.evaluate("openInAppTerminal({ worktree: 'W/one', cli: 'claude' })");
+  for (let i = 0; i < 5; i++) await nextTurn();
+  env.flushFrames();
+  const statusText = () => [
+    env.document.querySelector('#agentList').querySelector('.branch-status'),
+    env.document.querySelector('#agentGrid').querySelector('.branch-status'),
+  ].map((node) => (node ? node.textContent : null));
+  const before = statusText();
+  assert.ok(before.every((text) => /↑2/.test(text)), `the row and the card show the branch status (${before})`);
+  const reads = asked.length;
+  views[0]({ paneId: 'pty1', state: 'attention' });
+  env.flushFrames();
+  const after = statusText();
+  assert.match(env.document.querySelector('#agentList').children[0].children[0].textContent, /Needs you1/,
+    'the push rebuilt the list');
+  assert.ok(after.every((text) => /↑2/.test(text)), `the rebuilt row and card still show it (${after})`);
+  assert.equal(asked.length, reads, 'a status rebuild asks git nothing new');
 });
 
 test('S73 a repeated pane-status view rebuilds nothing, and a real change keeps keyboard focus', async () => {

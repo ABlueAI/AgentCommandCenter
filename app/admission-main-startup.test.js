@@ -308,6 +308,44 @@ const LEDGER = 'admission-ledger.json';
     assert(listed.length === 2, 'worktree IPC parses named and detached entries, including a path with spaces');
   }
 
+  // Issue #520: an unreadable projects folder still gives an empty list (the window opens), but the
+  // reason reaches the window and Logs instead of being swallowed.
+  {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-main-startup-'));
+    const projects = path.join(userDataDir, 'projects');
+    fs.mkdirSync(path.join(projects, 'alpha', '.git'), { recursive: true });
+    fs.mkdirSync(path.join(projects, 'not-a-repo'));
+    const writeRoot = (root) => fs.writeFileSync(path.join(userDataDir, 'settings.json'),
+      JSON.stringify({ projectsRoot: root, selectedRepo: '' }));
+    writeRoot(projects);
+    const r = await bootMain({}, { userDataDir });
+    const { handled, webContents } = r.record;
+    const trusted = { sender: webContents, senderFrame: webContents.mainFrame };
+    const list = handled.get('list-repos');
+    const refusals = () => r.record.mainErrors.filter((line) => line.startsWith('list-repos refused:'));
+
+    const ok = await list(trusted);
+    assert(ok.repos.length === 1 && ok.repos[0] === path.join(projects, 'alpha') && refusals().length === 0,
+      'list-repos lists only the folders with .git and reports nothing when the projects folder reads');
+
+    const missing = path.join(userDataDir, 'no-such-folder');
+    writeRoot(missing);
+    const none = await list(trusted);
+    assert(Array.isArray(none.repos) && none.repos.length === 0 && none.root === missing,
+      'a missing projects folder still returns an empty list with its root');
+    assert(refusals().length === 1 && /does not exist/.test(refusals()[0]) && refusals()[0].includes(missing),
+      'a missing projects folder says so, naming the folder (issue #520)');
+
+    const aFile = path.join(userDataDir, 'a-file.txt');
+    fs.writeFileSync(aFile, 'not a folder');
+    writeRoot(aFile);
+    const notDir = await list(trusted);
+    assert(Array.isArray(notDir.repos) && notDir.repos.length === 0,
+      'a projects root that is a file still returns an empty list');
+    assert(refusals().length === 2 && /could not be read \(ENOTDIR: /.test(refusals()[1]),
+      'any other read error is reported with its error code, not swallowed (issue #520)');
+  }
+
   // ---- (2) VALID configuration: THE REGRESSION ------------------------------------------------
   section('(2) admission configuration VALID -- the crash this suite exists to catch');
   {

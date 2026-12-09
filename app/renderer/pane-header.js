@@ -71,14 +71,16 @@
   }
 
   /**
-   * The Logs-tab line for a launch, or null. opts as describeTags. Only an unfenced Claude pane
-   * started at High gets one, read-only roles included (main sends them auto too): High is the level
-   * whose mode the scrub takes away without its tool lists making up for it. A fenced role gets
-   * none, because main sends it no mode or tool lists at all.
+   * The Logs-tab line for a launch, or null. opts as describeTags. Only a Claude pane started at
+   * High that can edit or run commands gets one: High is the level whose mode the scrub takes away
+   * without its tool lists making up for it. A fenced role gets none, because main sends it no mode
+   * or tool lists at all. A read-only role (Reviewer, Codebase Scout) gets none either (#517): its
+   * agent file gives it only Read, Grep and Glob, so auto mode's gain (edits and commands without a
+   * prompt) doesn't apply; a read outside its folder may still ask in default mode.
    */
   function launchNotice(opts) {
     const o = opts || {};
-    return o.cli === 'claude' && !o.fenced && o.authority === 'high' ? HIGH_LAUNCH_NOTICE : null;
+    return o.cli === 'claude' && !o.fenced && !o.readOnly && o.authority === 'high' ? HIGH_LAUNCH_NOTICE : null;
   }
 
   const api = { AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, MAX_BRANCH, describeTags, mountTags, launchNotice };
