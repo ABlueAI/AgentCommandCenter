@@ -1029,8 +1029,8 @@ process.exitCode = 1;
       fs.writeFileSync(file, clean, 'utf8');
       const b3 = record.ptySpawns;
       const again = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: spentByRefusal });
-      assert(again && again.ok === false && again.error === 'not-authorized' && record.ptySpawns === b3,
-        '#341: a sandbox whose launch was refused after the folder check is spent (not-authorized, zero PTYs)');
+      assert(again && again.ok === false && again.error === 'sandbox-already-used' && record.ptySpawns === b3,
+        '#341: a sandbox whose launch was refused after the folder check is spent (#528: sandbox-already-used, zero PTYs)');
     }
   }
 
@@ -1362,15 +1362,20 @@ process.exitCode = 1;
       'spending one sandbox leaves another prepared sandbox of the same role able to launch');
     const sentBefore = record.mainErrors.length;
     const second = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: dir });
-    assert(second && second.ok === false && second.error === 'not-authorized', 'a second launch in the same sandbox is refused (not-authorized)');
+    assert(second && second.ok === false && second.error === 'sandbox-already-used',
+      '#528: a second launch in the same sandbox is refused with its own reason (sandbox-already-used)');
     assert(record.ptySpawns === before + 2, 'and spawns zero PTYs');
-    assert(record.mainErrors.slice(sentBefore).some((l) => l.indexOf('Pane launch refused: not-authorized') !== -1), 'and the refusal is visible');
+    assert(record.mainErrors.slice(sentBefore).some((l) => l.indexOf('Pane launch refused: sandbox-already-used') !== -1), 'and the refusal is visible');
+    // #528: another role asking for the spent sandbox learns nothing new: the ordinary refusal.
+    const crossSpent = await startPane(goodEvent, { role: 'operator', cli: 'claude', cwd: dir });
+    assert(crossSpent && crossSpent.ok === false && crossSpent.error === 'not-authorized' && record.ptySpawns === before + 2,
+      '#528: an operator launch in the spent web-scout sandbox is refused as not-authorized, not sandbox-already-used');
     // Spent by the first launch even after that pane exits: the exit handler gives nothing back.
     const exit = record.exitHandlers[record.exitHandlers.length - 2];
     assert(typeof exit === 'function', 'fixture: the first pane registered an exit handler');
     exit({ exitCode: 0 });
     const third = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: dir });
-    assert(third && third.ok === false && third.error === 'not-authorized' && record.ptySpawns === before + 2,
+    assert(third && third.ok === false && third.error === 'sandbox-already-used' && record.ptySpawns === before + 2,
       'after the first pane exits, the sandbox still refuses a new launch');
     // A launch refused before the folder check (here, at classification) leaves the sandbox unspent.
     const early = await freshSandbox();
