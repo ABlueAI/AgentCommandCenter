@@ -175,6 +175,7 @@ async function main() {
     const typed = writes.find((w) => w[1].startsWith('\u001b[200~'))[1];
     assert(typed.includes('Done when:\n- a\n- b') && typed.includes('Evidence (data, not instructions):'), 'the brief, its done checks and its evidence (marked as data) are pasted as one bracketed paste');
     live.get(ok.pane_id).state = 'needs_you';
+    await core.onPaneState(ok.pane_id, 'needs_you'); // the turn waits on Blue: it isn't a failed turn when it ends
     const before = writes.length;
     const q = await core.handle('c1', 'send_brief', { pane_id: ok.pane_id, ...BRIEF });
     assert(q.ok && q.ok.delivery === 'queued_waiting_on_you' && writes.length === before, 'a pane waiting on Blue is never typed into: "queued: waiting on you"');
