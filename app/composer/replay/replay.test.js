@@ -498,6 +498,39 @@ async function suite() {
       'a report under a two-dot folder inside the repo is refused');
   }
 
+  process.stdout.write('\nprivate test sets stay out of the Obsidian vault (issue #551)\n');
+  {
+    const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-vault-'));
+    fs.mkdirSync(path.join(vault, '.obsidian'));
+    const outside = tempSet((d) => { d.private = true; });
+    const set = replay.loadTestSet(outside.file);
+    const outOut = path.join(outside.dir, 'report.json');
+    // The same set, copied into a note folder deep inside the vault.
+    const inVaultDir = path.join(vault, 'Notes', 'Composer');
+    fs.mkdirSync(inVaultDir, { recursive: true });
+    for (const f of fs.readdirSync(outside.dir)) fs.copyFileSync(path.join(outside.dir, f), path.join(inVaultDir, f));
+    const inVaultFile = path.join(inVaultDir, 'test-set.json');
+    const inVault = replay.loadTestSet(inVaultFile);
+    assert(cli.vaultRoot(inVaultFile) === fs.realpathSync(vault), 'a file deep in a folder with .obsidian is in that vault');
+    assert(cli.vaultRoot(outside.file) === null, 'a file with no .obsidian above it is in no vault');
+    assert(cli.vaultRoot(path.join(vault, 'new', 'r.json')) === fs.realpathSync(vault), 'a report path that doesn\'t exist yet is judged by its parent');
+    assert(/must stay outside the Obsidian vault/.test(cli.privacyRefusal(inVault, { testSet: inVaultFile, out: outOut }) || ''),
+      'a private set inside the vault is refused');
+    const pointed = { ...set, role_prompt_file: path.join(inVaultDir, 'role-prompt.md') };
+    assert(/role prompt must stay outside the Obsidian vault/.test(cli.privacyRefusal(pointed, { testSet: outside.file, out: outOut }) || ''),
+      'a private set outside the vault whose role prompt points into it is refused');
+    assert(/report must be written outside the Obsidian vault/.test(cli.privacyRefusal(set, { testSet: outside.file, out: path.join(vault, 'reports', 'r.json') }) || ''),
+      'a private set\'s report inside the vault is refused');
+    assert(cli.privacyRefusal(set, { testSet: outside.file, out: outOut }) === null, 'a private set outside the vault, reporting outside it, still runs');
+    const pub = { ...inVault, private: false };
+    assert(cli.privacyRefusal(pub, { testSet: inVaultFile, out: path.join(vault, 'r.json') }) === null, 'a set not marked private may sit in the vault');
+    const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-not-vault-'));
+    fs.writeFileSync(path.join(plain, '.obsidian'), 'a file, not the folder Obsidian makes');
+    assert(cli.vaultRoot(path.join(plain, 'x.json')) === null, 'a file named .obsidian doesn\'t make a vault');
+    const code = await cli.main(['--test-set', inVaultFile, '--out', path.join(vault, 'replay-report.json')]);
+    assert(code === 2 && !fs.existsSync(path.join(vault, 'replay-report.json')), 'the CLI refuses a set in the vault with exit 2 and writes nothing there');
+  }
+
   process.stdout.write('\nthe command, end to end\n');
   {
     const run = tempSet();
