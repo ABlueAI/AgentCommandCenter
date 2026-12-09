@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   LEVEL, LEVELS, PERMISSION_MODE, ALLOWED_TOOLS, DISALLOWED_TOOLS, CLOUD_SESSION_URL, REASON,
-  applyAuthority, permissionModeArg, authorityArgs,
+  applyAuthority, permissionModeArg, authorityArgs, modeToSwitchTo,
 } = require('./authority-level');
 
 let passed = 0, failed = 0;
@@ -19,6 +19,7 @@ function assert(cond, label) {
 
 const roleBuilder = { ok: true, kind: 'role', role: 'builder', cli: null, fenced: false, videoScout: false };
 const roleReviewer = { ok: true, kind: 'role', role: 'reviewer', cli: null, fenced: false, videoScout: false };
+const roleScout = { ok: true, kind: 'role', role: 'codebase-scout', cli: null, fenced: false, videoScout: false };
 const roleWebScout = { ok: true, kind: 'role', role: 'web-scout', cli: null, fenced: true, videoScout: false };
 const cliClaude = { ok: true, kind: 'cli', role: null, cli: 'claude', fenced: false, videoScout: false };
 const cliCodex = { ok: true, kind: 'cli', role: null, cli: 'codex', fenced: false, videoScout: false };
@@ -133,6 +134,27 @@ process.stdout.write('\nS31: EXPLICIT TOOL SETS\n');
   assert(authorityArgs(applyAuthority(roleBuilder, null)) === '', 'no level sent: nothing');
   assert(authorityArgs(Object.assign({}, roleBuilder, { permissionMode: 'bypassPermissions' })) === '', 'a mode outside the table: nothing');
   assert(authorityArgs(null) === '', 'no launch: nothing');
+  {
+    const { PHRASE_DENY_RULES } = require('./composer/safe-phrase');
+    const med = applyAuthority(roleBuilder, LEVEL.MEDIUM);
+    assert(authorityArgs(med, PHRASE_DENY_RULES).includes(` --disallowedTools '${PHRASE_DENY_RULES.join(',')}'`), 'the safe-phrase rules join the one deny list');
+    for (const bad of [["Read(//**/x'; calc)"], ['Read(a b)'], [42], 'Read(x)']) {
+      let threw = false;
+      try { authorityArgs(med, bad); } catch { threw = true; }
+      assert(threw, `an extra deny rule that isn't a plain constant is refused: ${JSON.stringify(bad)}`);
+    }
+    const docsText = fs.readFileSync(path.join(__dirname, '..', 'docs', 'AUTHORITY-LEVELS.md'), 'utf8');
+    assert(docsText.includes('`' + PHRASE_DENY_RULES.join(',') + '`'), 'the docs name the exact safe-phrase rules');
+  }
+  // S79: extra deny rules join the level's one --disallowedTools list, never a second one.
+  const extra = ['Read(//**/x.json)', 'Edit(//**/x.json)'];
+  const minimum = authorityArgs(applyAuthority(roleBuilder, 'minimum'), extra);
+  assert(minimum.includes(" --disallowedTools 'Edit,Write,NotebookEdit,Read(//**/x.json),Edit(//**/x.json)' --permission-mode plan")
+    && (minimum.match(/--disallowedTools/g) || []).length === 1, 'S79: at Minimum the extra rules join the edit denials in one list');
+  const high = authorityArgs(applyAuthority(roleBuilder, 'high'), extra);
+  assert(high.endsWith(" --disallowedTools 'Read(//**/x.json),Edit(//**/x.json)' --permission-mode auto"), 'S79: at High the extra rules are the list, before the mode');
+  assert(authorityArgs(applyAuthority(roleWebScout, 'high'), extra) === '' && authorityArgs(applyAuthority(roleBuilder, null), extra) === '',
+    'S79: no mode applies: nothing (the builder adds the rules itself)');
 }
 
 {
@@ -167,9 +189,9 @@ process.stdout.write('\nDOCUMENTED PERMISSION BEHAVIOR\n');
   const codeList = (tools) => tools.map((tool) => '`' + tool + '`').join(', ');
   const extraMedium = ALLOWED_TOOLS.medium.filter((tool) => !ALLOWED_TOOLS.minimum.includes(tool));
   const toolRows = [
-    `| Minimum | ${codeList(ALLOWED_TOOLS.minimum)} | ${codeList(DISALLOWED_TOOLS.minimum)} |`,
-    `| Medium | Minimum's, plus ${codeList(extraMedium)} | None |`,
-    '| High | Same as Medium | None |',
+    `| Minimum | ${codeList(ALLOWED_TOOLS.minimum)} | ${codeList(DISALLOWED_TOOLS.minimum)}, plus the safe-phrase rules |`,
+    `| Medium | Minimum's, plus ${codeList(extraMedium)} | The safe-phrase rules only |`,
+    '| High | Same as Medium | The safe-phrase rules only |',
   ];
   assert(JSON.stringify(tableRows('| Level | Explicit allows | Explicit denies |')) === JSON.stringify(toolRows)
     && ALLOWED_TOOLS.minimum.every((tool) => ALLOWED_TOOLS.medium.includes(tool))
@@ -181,6 +203,36 @@ process.stdout.write('\nDOCUMENTED PERMISSION BEHAVIOR\n');
   // Claude Code version and what was seen for Minimum and High.
   assert(/Claude Code applies both lists under the scrub\s+\(\*\*verified\*\* 2026-12-08, Claude Code 2\.1\.339,[\s\S]*?Minimum's lists the Write tool wasn't there[\s\S]*?High's lists the file was written/.test(docs),
     'the docs record allow- and deny-rule behavior under the scrub as verified, with how it was checked');
+}
+
+process.stdout.write('\n#510: THE MODE THE RENDERER SWITCHES A PANE TO AFTER START\n');
+{
+  const at = (launch, level) => applyAuthority(launch, level);
+  for (const launch of [roleReviewer, roleScout]) {
+    const applied = at(launch, 'high');
+    assert(applied.permissionMode === 'auto' && modeToSwitchTo(applied) === null,
+      `${launch.role} at High: launched with High's mode but never switched (read-only, #517)`);
+  }
+  for (const launch of [cliClaude, roleBuilder, roleReviewer, roleScout]) {
+    const name = launch.cli || launch.role;
+    const readOnly = launch === roleReviewer || launch === roleScout;
+    assert(modeToSwitchTo(at(launch, 'high')) === (readOnly ? null : 'auto'), `${name} at High: ${readOnly ? 'no switch (read-only)' : 'switched to auto'}`);
+    assert(modeToSwitchTo(at(launch, 'medium')) === null, `${name} at Medium: no switch (its tool lists hold, #503)`);
+    assert(modeToSwitchTo(at(launch, 'minimum')) === null, `${name} at Minimum: no switch (plan mode would change how it works)`);
+    assert(modeToSwitchTo(at(launch, null)) === null, `${name} with no level sent: no switch`);
+  }
+  for (const [name, launch] of [['a fenced role', roleWebScout], ['codex', cliCodex], ['gemini', cliGemini], ['a shell', shell], ['Video Scout', video]]) {
+    const applied = at(launch, 'high');
+    assert(applied.ok !== false && modeToSwitchTo(applied) === null, `${name} at High: no switch`);
+  }
+  // Built by hand, past applyAuthority: the re-checks still hold.
+  assert(modeToSwitchTo(Object.assign({}, cliClaude, { permissionMode: 'auto', fenced: true })) === null, 'a fenced launch carrying auto anyway: no switch');
+  assert(modeToSwitchTo(Object.assign({}, cliClaude, { permissionMode: 'auto', videoScout: true })) === null, 'a Video Scout launch carrying auto anyway: no switch');
+  assert(modeToSwitchTo(Object.assign({}, cliClaude, { permissionMode: 'bypassPermissions' })) === null, 'a mode outside the table: no switch');
+  assert(modeToSwitchTo(Object.assign({}, cliClaude, { permissionMode: 'plan' })) === null, 'plan: no switch');
+  assert(modeToSwitchTo(null) === null && modeToSwitchTo(undefined) === null, 'no launch: no switch');
+  assert(modeToSwitchTo(Object.assign({}, roleReviewer, { permissionMode: 'auto' })) === null, 'a reviewer launch carrying auto by hand: still no switch');
+  assert(modeToSwitchTo(Object.assign({}, roleBuilder, { permissionMode: 'auto' })) === 'auto', 'a builder launch carrying auto: switched (only the read-only roles are skipped)');
 }
 
 process.stdout.write(`\nauthority-level: ${passed} passed, ${failed} failed\n`);

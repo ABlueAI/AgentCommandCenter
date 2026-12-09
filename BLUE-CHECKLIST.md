@@ -93,6 +93,9 @@ push" or "one more review run", so those are not listed here.
 
 - [Step 102](#from-the-composer-v1-sign-off-pr-424), after S79 (the safe phrase) merges: set the
   phrase in Mako's Settings (5 minutes).
+- [Step 111](#from-s79-the-safe-phrase-pr-512), right after step 102: check once that "Set a new
+  one (Windows Hello)" shows the Windows Hello prompt and that cancelling it changes nothing
+  (5 minutes).
 - [Step 104](#from-your-decisions-of-2026-12-06-pr-439), once S18, S19 and S20 merge: the Brain
   day, a working day in the new tabs.
 - [Step 107](#from-your-decisions-of-2026-12-06-pr-439), weekly from the week after S91 merges:
@@ -142,8 +145,10 @@ push" or "one more review run", so those are not listed here.
 **Inputs only you can hand over (no step number; their plan rows wait on them):**
 
 - **The Composer role prompt and the replay's test set** (S80 and S86; you signed the scope on
-  2026-12-06, PR #424): the role prompt as revised after the practice test, and the 10 test tasks
-  with their answer key, are in your vault. S80 is `NEEDS BLUE` for them: once S79 and S85 have
+  2026-12-06, PR #424, and approved role prompt v3 and the test set on 2026-12-07, D-124): role
+  prompt v3, and the 10 test tasks with their answer key, are in a private folder on your PC, outside the vault and the repo (D-124 rec 1). On S80's day the
+  test set is re-based on a frozen snapshot and you confirm the swaps (about 10 minutes), and after
+  the first replay you score 3 calibration cards (about 10 minutes). S80 is `NEEDS BLUE` for them: once S79 and S85 have
   merged, start S80's session yourself and hand them over there; hand the test set to S86's session
   too. Never on GitHub.
 - **The Composer scout report and study material** (S49, `NEEDS BLUE (the vault material the
@@ -2122,8 +2127,10 @@ which CI can't run, needs one.
   - Pick the phrase yourself and keep it only in your password manager. Never type it into a chat,
     the talk box, a pane, a PR, an issue or the vault, and never tell an agent what it is or hint at
     it.
-  - In Mako, open Settings, find the safe-phrase box S79 adds, and type the phrase there. If you
-    forget it later, you set a new one there after Windows Hello.
+  - In Mako, open Settings (the Settings button in the tab bar, or Ctrl K, "Open Settings") and
+    go to its "Safe phrase" section (S79, PR #512). Type the phrase in both boxes (typed only:
+    pasting is refused) and press "Set the phrase". The status line then says it is set. If you
+    forget it later, press "Set a new one (Windows Hello)" there.
   - *Done when:* you tell any agent "step 102 done" (no phrase, just that). It ticks this with the
     date, on your word: an agent can't see your PC or the phrase, and S79's tests cover the check
     itself.
@@ -2162,6 +2169,29 @@ came before the Composer; S76's row, which you merged in PR #424, asks for 90.
   - *Done when:* you tell any agent "step 109 done on H1 and the laptop". It ticks this with the
     date, on your word: an agent can't read your user settings, and the recovery tests cover
     Restart itself.
+
+## From S79 (the safe phrase, PR #512)
+
+Step 111 is a PC check under D-095: it covers a credential guard (resetting the safe phrase, which
+lets Tier 3 lanes run), and no automatic test can cover it, because the Windows Hello prompt (PIN,
+face or fingerprint) can't be shown or answered on CI's Windows runner, the E2E smoke included.
+S79's tests cover everything around it with an injected verifier: a failed, cancelled or
+unavailable Hello check refuses the reset and leaves the old phrase working. Not verified: that the
+prompt comes to the front when Mako asks for it from its PowerShell helper (Windows 11 may want the
+window-handle form of the call); this step checks that once.
+
+- [ ] **111. Check the Windows Hello prompt for a new safe phrase once.** **About 5 minutes**, on
+  H1, right after step 102.
+  - In Mako's Settings, "Safe phrase" section, type your real phrase in both boxes (so even if you
+    confirm by mistake, it just sets the same phrase again) and press "Set a new one (Windows
+    Hello)".
+  - The Windows Hello prompt (PIN, face or fingerprint) should appear within a few seconds. Press
+    Cancel. The line under the buttons should say "Not done: Windows Hello did not confirm it is
+    you, so the phrase was not changed (cancelled)."
+  - If no prompt appears within about 2 minutes, the line ends "(failed)" instead: tell any agent
+    "step 111: no Hello prompt", and a follow-up switches to the window-handle call.
+  - *Done when:* you tell any agent "step 111 done: the prompt showed and cancel changed nothing",
+    or what you saw instead. It ticks this with the date, on your word.
 
 ## Coming up this month (the runner will ask when it gets there)
 

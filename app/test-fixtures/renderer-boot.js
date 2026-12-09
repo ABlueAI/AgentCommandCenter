@@ -56,6 +56,7 @@ class Terminal {
   loadAddon() {}
   open() {}
   onData() {}
+  onKey() { return { dispose() {} }; } // #510: the pane listens for Blue's keys to stop the mode switch
   onResize() {}
   attachCustomKeyEventHandler() {}
   onSelectionChange() { return { dispose: noop }; }

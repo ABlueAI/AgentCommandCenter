@@ -444,6 +444,13 @@ The recommendation he accepted:
 - **PROTOTYPE** for an isolated Open Second Brain subset;
 - **PATTERN-MINE** for ai-memory and GBrain.
 
+D-125, D-126 (2026-12-07): ai-memory is no verdict (nothing a 1.1 row takes). GBrain gives one
+listed part to S89, its per-fact trust tier (docs/decisions/OSS-brain-memory.md), and S89's measured
+test follows its grep-and-read baseline; nothing else is taken, and GBrain is never installed or
+run. The brain's one main source is basic-memory. Blue, 2026-12-07: "yes. is there essentially
+nothing more to gain from Gbrain in this case. fine by me just want to be sure we are gathering all
+that we can."
+
 Whether any of the three candidates was among the memory tools dropped on 2026-11-16: not answered.
 His verdict doesn't address it, and nothing on `main` names any of the three as dropped
 ([2026-11-16 sign-off](../DECISIONS.md#2026-11-16-the-mako-11-decision-sheet)). The rule under

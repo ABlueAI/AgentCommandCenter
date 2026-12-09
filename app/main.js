@@ -34,6 +34,7 @@ const { createNavGuards } = require('./nav-guard');
 // (launchers.test.js / launcher-authz.test.js); the byte-invariance of the fenced-role gate + the
 // whole pty-start handler is asserted by launcher-fence-invariant.test.js.
 const { createLauncherAuthorizer } = require('./launcher-authz');
+const { createPreparedSandboxes } = require('./prepared-sandboxes');
 const {
   answerBranchStatus, listAuthorizedDirs: listBranchStatusDirs, gitEnv: branchStatusGitEnv, MAX_PATHS: BRANCH_STATUS_MAX_PATHS,
 } = require('./branch-status');
@@ -56,7 +57,7 @@ const { defaultUsageFilePath } = require('./usage/usage-file');
 // See docs/BUILDER-HANDOFF-fence-completion.md.
 const { classifyPtyLaunch, KIND: LAUNCH_KIND } = require('./pty-launch-classify');
 // S10: the authority level Blue picks maps to a main-owned Claude permission mode (authority-level.js).
-const { applyAuthority, authorityArgs } = require('./authority-level');
+const { applyAuthority, authorityArgs, modeToSwitchTo } = require('./authority-level');
 const { channelFor } = require('./main-log-level');
 const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
 const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
@@ -169,6 +170,10 @@ const { buildDefaultConfig: buildQuickLinksDefaultConfig, validateUrl: validateQ
 // S06: the legacy open-external channel goes through the same URL policy (open-external-ipc.js).
 const { createOpenExternalIpc } = require('./open-external-ipc');
 const { createGeminiKeyIpc } = require('./gemini-key-ipc');
+// S79: the safe phrase (Tier 3's approval): scrypt hash in safeStorage, its Settings box and window.
+const safePhraseMod = require('./composer/safe-phrase');
+const { createHelloVerifier } = require('./composer/windows-hello');
+const { createSafePhraseIpc } = require('./safe-phrase-ipc');
 // S07: which copy this process is (stable or dev), decided once from argv (instance-profile.js).
 const { resolveInstanceProfile, createDevPaneStatusController, DEV_REFUSAL } = require('./instance-profile');
 
@@ -334,7 +339,13 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
   if (effectiveRole && VALID_ROLES.has(effectiveRole)) {
     // `--agent` is a Claude feature, so roles always launch on the Claude CLI regardless
     // of any cli hint (the Gemini video-scout path injects its brief differently — Phase C).
-    let cmd = AGENT_CMD.claude + ' --agent ' + effectiveRole;
+    // S79: every Claude pane denies reading or editing the safe-phrase hash file. The rules are
+    // main-owned constants (safePhraseMod.PHRASE_DENY_RULES) in one `--disallowedTools` list per
+    // launch: joined to a fenced role's list, to the authority level's, or, when neither applies,
+    // given before `--agent` so the variadic list can't swallow a later opening prompt.
+    const authority = authorityArgs(launch, safePhraseMod.PHRASE_DENY_RULES);
+    const phraseDeny = (launch && launch.fenced === true) || authority ? '' : ' --disallowedTools ' + safePhraseMod.phraseDenyList();
+    let cmd = AGENT_CMD.claude + phraseDeny + ' --agent ' + effectiveRole;
     // S15 PAGE READER. Its fixed opening line goes FIRST, before any option that takes several values
     // (`--disallowedTools`, `--mcp-config`, `--allowedTools`) and would swallow it. Every piece is a
     // main-owned constant or main-owned path from page-reader.js; no renderer field reaches it.
@@ -346,7 +357,7 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     // context and remain effective through the permission evaluation path. They are MAIN-ISSUED
     // constants — `FORBIDDEN_TOOLS` from role-fence-policy.js — and no renderer field reaches them.
     // The declaration checks are retained alongside as drift/refusal evidence, not replaced by this.
-    if (launch && launch.fenced === true) cmd += ' --disallowedTools ' + FORBIDDEN_TOOLS.concat(pageArgs ? pageArgs.deny : []).join(' ');
+    if (launch && launch.fenced === true) cmd += ' --disallowedTools ' + FORBIDDEN_TOOLS.concat(pageArgs ? pageArgs.deny : []).join(' ') + ' ' + safePhraseMod.phraseDenyList();
     // S15: the one pinned Playwright MCP server (`--strict-mcp-config` loads no other) and its two tools.
     if (pageArgs) cmd += pageArgs.options;
     // CONTROLLED WEBFETCH GRANT. `webFetch` comes only from controlledWebFetchLaunch(), computed in
@@ -361,7 +372,7 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     // S10: the authority level's permission mode, a main-owned constant chosen in the classify step
     // (authority-level.js). Never set for a fenced role; permissionModeArg re-checks both. S31: with
     // the level's explicit tool lists first, because the env scrub forces the mode to default.
-    cmd += authorityArgs(launch);
+    cmd += authority;
     // #341: the builder guards its own splice. openingPromptArg applies pty-start's allowlist again
     // and throws on anything else, so no caller can put a quote, `$` or backtick into -Command.
     cmd += openingPromptArg(initialPrompt);
@@ -373,9 +384,12 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     return prefix + cmd + sessionArg;
   }
   // S10: a bare `claude` pane carries the authority level's permission mode too; S08's session ID goes last.
-  if (launch && launch.kind === 'cli' && launch.cli === 'claude') return AGENT_CMD.claude + authorityArgs(launch) + sessionArg;
+  // S79: with the safe-phrase rules in its one deny list (the authority level's, or its own).
+  if (launch && launch.kind === 'cli' && launch.cli === 'claude') {
+    return AGENT_CMD.claude + (authorityArgs(launch, safePhraseMod.PHRASE_DENY_RULES) || ' --disallowedTools ' + safePhraseMod.phraseDenyList()) + sessionArg;
+  }
   const bare = AGENT_CMD[launch ? launch.cli : (cli || agent)]; // undefined when unknown/falsy -> plain shell
-  return bare === AGENT_CMD.claude ? bare + sessionArg : bare;
+  return bare === AGENT_CMD.claude ? bare + ' --disallowedTools ' + safePhraseMod.phraseDenyList() + sessionArg : bare;
 }
 
 // Video-scout: download a video and analyze it with Gemini (visual + spoken) via feed-gemini.ps1.
@@ -739,6 +753,13 @@ function createWindow() {
 
 app.whenReady().then(() => {
   loadStoredCredentials(); // decrypt stored credentials before any PTY can launch
+  // S79: the safe phrase reads its hash and checks it against the digest on record. A problem is
+  // named in the log and refuses Tier 3; it never stops Mako.
+  try { safePhrase = createAppSafePhrase(); }
+  catch (err) {
+    safePhraseOpenError = secureStoreReason(err);
+    noteCredential(`[safe-phrase] the safe phrase could not be opened (${safePhraseOpenError}); Tier 3 is refused`);
+  }
   sessionMemoryLease = sessionMemoryMod.acquireProfileLease(app.getPath('userData'));
   // S08: a record still open now was never closed (a crash or a forced kill): close it as `unknown`.
   // Only the profile's session memory owner can recover records left open by an interrupted run.
@@ -1200,8 +1221,16 @@ function helperError(error) {
 // The helper's own words for a failure (Git's "fatal: ...", a script's throw), as one bounded line
 // with control characters removed, so a refusal says why and cannot forge a second log line.
 const HELPER_DETAIL_MAX = 300;
+function cleanLogLine(value) {
+  return String(value ?? '').replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+// Text cut to HELPER_DETAIL_MAX ends in "…" when it was cut, so a long folder doesn't read as whole.
+function boundedLogText(value) {
+  const text = cleanLogLine(value);
+  return text.length > HELPER_DETAIL_MAX ? `${text.slice(0, HELPER_DETAIL_MAX - 1)}…` : text;
+}
 function cleanHelperText(error) {
-  return String(error?.stderrExcerpt ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return cleanLogLine(error?.stderrExcerpt);
 }
 function helperDetail(error) {
   const text = cleanHelperText(error);
@@ -1363,6 +1392,78 @@ const geminiKeyIpc = createGeminiKeyIpc({
   setKey: (k) => { geminiKey = k; },
   logRefusal: (line) => tlog(line, 'error'),
 });
+// ---- S79: the safe phrase ------------------------------------------------------------------------
+// Tier 3 waits for it (composer/safe-phrase.js). The hash file sits in userData under its own name,
+// which every Claude pane's deny list names (safePhraseMod.PHRASE_DENY_RULES, buildAgentCommand);
+// the digest of what Mako last wrote is kept in secure.json, so a file changed outside Mako is
+// noticed and warned about. Created after app ready (safeStorage and userData need it).
+let safePhrase = null;
+let safePhraseOpenError = null; // why it could not be opened at start-up (a bounded reason), or null
+// The safe phrase's lines go to Logs. Its first check runs at start-up, before the window exists,
+// when sendMainLog would drop them (a hash file changed while Mako was closed is found then):
+// noteCredential logs such a line at once and queues it for main-error once the page has loaded.
+function safePhraseLine(line) {
+  if (win && !win.isDestroyed()) tlog(line, 'error');
+  else noteCredential(line);
+}
+function safePhraseFile() { return path.join(app.getPath('userData'), safePhraseMod.PHRASE_FILE_NAME); }
+function createAppSafePhrase() {
+  return safePhraseMod.createSafePhrase({
+    store: {
+      read: () => {
+        try { return fs.readFileSync(safePhraseFile(), 'utf8'); }
+        catch (err) { if (err?.code === 'ENOENT') return null; throw err; }
+      },
+      // Written as secure.json is: a staged file, flushed, then renamed over the old one.
+      write: (text) => {
+        const file = safePhraseFile();
+        const temp = `${file}.${crypto.randomUUID()}.tmp`;
+        const fd = fs.openSync(temp, 'wx', 0o600);
+        try {
+          try { fs.writeFileSync(fd, text, { encoding: 'utf8', flush: true }); }
+          finally { fs.closeSync(fd); }
+          fs.renameSync(temp, file);
+        } catch (err) {
+          try { fs.rmSync(temp, { force: true }); } catch { tlog('[safe-phrase] could not remove a temporary file', 'error'); }
+          throw err;
+        }
+      },
+    },
+    marker: {
+      get: () => { const v = loadSecure().safePhraseDigest; return typeof v === 'string' ? v : null; },
+      set: (digest) => { const s = loadSecure(); s.safePhraseDigest = digest; saveSecure(s); },
+    },
+    encryption: {
+      isAvailable: () => safeStorage.isEncryptionAvailable(),
+      encrypt: (text) => safeStorage.encryptString(text),
+      decrypt: (buf) => safeStorage.decryptString(buf),
+    },
+    verifyHello: createHelloVerifier({ spawn: helpers.spawn, exe: () => helpers.path('powershell'), platform: process.platform, env: process.env }),
+    now: () => Date.now(),
+    log: safePhraseLine,
+    warn: safePhraseLine,
+  });
+}
+// S80 wires the dispatch core and adapters with safePhraseMod.dispatchHooks(safePhrase) (Tier 3's
+// gate, a start's and a restart's approval), and its write path to the Composer pane calls
+// safePhrase.checkOutgoingText() on every talk-box message (refused: phrase_in_talk_box).
+// A safe phrase that could not be opened at start-up is named as that, never as "still starting".
+function getSafePhrase() {
+  if (!safePhrase && safePhraseOpenError) {
+    throw Object.assign(new Error('the safe phrase could not be opened'), { code: 'SAFE_PHRASE_NOT_OPENED', reason: safePhraseOpenError });
+  }
+  return safePhrase;
+}
+const safePhraseIpc = createSafePhraseIpc({
+  assessSender: (e) => launcherGate.assess(e),
+  getSafePhrase,
+  logRefusal: (line) => tlog(line, 'error'),
+});
+ipcMain.handle('safe-phrase-status', (e) => safePhraseIpc.handleStatus(e));
+ipcMain.handle('safe-phrase-set', (e, phrase, confirm) => safePhraseIpc.handleSet(e, phrase, confirm));
+ipcMain.handle('safe-phrase-reset', (e, phrase, confirm) => safePhraseIpc.handleReset(e, phrase, confirm));
+ipcMain.handle('safe-phrase-approve', (e, scope, phrase) => safePhraseIpc.handleApprove(e, scope, phrase));
+
 ipcMain.handle('get-gemini-key-status', (e) => geminiKeyIpc.handleStatus(e));
 ipcMain.handle('set-gemini-key', (e, key) => geminiKeyIpc.handleSet(e, key));
 ipcMain.handle('clear-gemini-key', (e) => geminiKeyIpc.handleClear(e));
@@ -1376,6 +1477,7 @@ handleTrustedIpc('pick-folder', async () => {
 handleTrustedIpc('list-repos', async () => {
   const s = loadSettings();
   let repos = [];
+  let listError = null;
   try {
     repos = fs.readdirSync(s.projectsRoot, { withFileTypes: true })
       .filter(d => d.isDirectory() && fs.existsSync(path.join(s.projectsRoot, d.name, '.git')))
@@ -1383,12 +1485,19 @@ handleTrustedIpc('list-repos', async () => {
   } catch (error) {
     // Issue #520: the list stays empty so the window still opens, but the reason reaches Logs
     // (a missing folder, no permission, a disconnected drive), never a silent empty dropdown.
+    // Issue #568: the folder and an uncoded error's own words go in as one bounded line each, so a
+    // folder name cannot forge a second log line, and the window is told why the list is empty.
     const code = helperError(error);
+    const root = boundedLogText(s.projectsRoot);
+    const said = code === 'unknown-error' ? boundedLogText(error?.message ?? error) : '';
+    listError = code === 'ENOENT' ? 'missing' : 'unreadable';
     reportIpcRefusal('list-repos', code === 'ENOENT'
-      ? `the projects folder does not exist (${s.projectsRoot}); choose it with the folder button, so no repos are listed`
-      : `the projects folder could not be read (${code}: ${s.projectsRoot}), so no repos are listed`);
+      ? `the projects folder does not exist (${root}); choose it with the folder button, so no repos are listed`
+      : `the projects folder could not be read (${code}${said ? ` "${said}"` : ''}: ${root}), so no repos are listed`);
   }
-  return { root: s.projectsRoot, repos, selectedRepo: s.selectedRepo };
+  return listError
+    ? { root: s.projectsRoot, repos, selectedRepo: s.selectedRepo, error: listError }
+    : { root: s.projectsRoot, repos, selectedRepo: s.selectedRepo };
 });
 
 // Parse `git worktree list --porcelain` into [{path, branch}] — these are your live agents.
@@ -1539,7 +1648,7 @@ ipcMain.handle('ensure-output-dir', async (e, req) => {
     return refuseLaunch('Output sandbox', 'invalid-sandbox-role');
   }
   const sandbox = await createOutputSandbox(req.role);
-  if (sandbox.ok) preparedOutputDirs.set(sandbox.dir, req.role);
+  if (sandbox.ok) preparedSandboxes.prepare(sandbox.dir, req.role);
   return sandbox;
 });
 
@@ -1651,7 +1760,8 @@ const pageReaderGate = createTrustedSenderGate({ entryUrl: ENTRY_URL, getTrusted
 // The folder of the last page-reader this main process prepared. MAIN-OWNED: the renderer never names a
 // folder for the report hand-off below.
 let lastPageReaderDir = null;
-const preparedOutputDirs = new Map();
+// #330, #341, #528: the fenced sandboxes this session prepared, each usable once (prepared-sandboxes.js).
+const preparedSandboxes = createPreparedSandboxes({ realpath: (p) => fs.realpathSync.native(p), samePath: equalLaunchPaths });
 const preparedReviewerDirs = new Set();
 ipcMain.handle('page-reader-prepare', async (e, req) => {
   const sender = pageReaderGate.assess(e);
@@ -1673,11 +1783,15 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
   // Issue #364: the exact Chromium build the MCP server's Playwright launches, not any chromium-* folder.
   const browser = pageReaderBrowser.checkPageReaderBrowser({ mcpCliPath: PAGE_READER_MCP_CLI });
   if (!browser.ok) return { ok: false, error: browser.error, hint: browser.hint };
+  // Issue #584: the MCP server starts from Node's full path (helper-programs' fixed install folders,
+  // never PATH), not a bare command name.
+  const node = pageReaderMod.mcpNodeCommand(helpers.resolve('node'));
+  if (!node.ok) return { ok: false, error: node.error, hint: node.hint };
   try {
     const cfgPath = pageReaderMcpConfigPath();
     fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
     fs.mkdirSync(pageReaderProfileDir(), { recursive: true });
-    const cfg = pageReaderMod.buildMcpConfig({ cliPath: PAGE_READER_MCP_CLI, profileDir: pageReaderProfileDir() });
+    const cfg = pageReaderMod.buildMcpConfig({ nodePath: node.nodePath, cliPath: PAGE_READER_MCP_CLI, profileDir: pageReaderProfileDir() });
     const tmp = `${cfgPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), 'utf8');
     fs.renameSync(tmp, cfgPath);
@@ -1693,7 +1807,7 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
     tlog('page-reader-prepare: request file write FAILED');
     return { ok: false, error: 'page-reader-request-write-failed' };
   }
-  preparedOutputDirs.set(sandbox.dir, pageReaderMod.ROLE);
+  preparedSandboxes.prepare(sandbox.dir, pageReaderMod.ROLE);
   lastPageReaderDir = sandbox.dir;
   tlog('page-reader-prepare: ready');
   return { ok: true, dir: sandbox.dir };
@@ -1901,30 +2015,13 @@ function outputSandboxRoot(root, create) {
   return outputs;
 }
 
-// #341: spend a prepared sandbox's one launch. `realDir` is the authorizer's resolved folder; each
-// key is resolved the same way, as the authorizer matched it. Returns false if no key for this role
-// resolves to it (already spent, or never prepared), so the caller refuses.
-function consumePreparedOutputDir(realDir, role) {
-  for (const [key, owner] of preparedOutputDirs) {
-    if (owner !== role) continue;
-    let real;
-    // A key that no longer resolves (deleted, unreadable) can't match; the launch then refuses.
-    try { real = fs.realpathSync.native(key); } catch { continue; }
-    if (equalLaunchPaths(real, realDir)) {
-      preparedOutputDirs.delete(key);
-      return true;
-    }
-  }
-  return false;
-}
-
 function listOutputSandboxes(root, role) {
   try {
     const outputs = outputSandboxRoot(root, false);
     return fs.readdirSync(outputs, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
       .map((entry) => path.join(outputs, entry.name))
-      .filter((dir) => preparedOutputDirs.get(dir) === role);
+      .filter((dir) => preparedSandboxes.roleOf(dir) === role);
   } catch (error) {
     if (error.code === 'ENOENT') return [];
     throw error;
@@ -2510,13 +2607,19 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     // #330: inside the outputs root is not enough. The folder must be a sandbox this Mako session
     // prepared for this role (ensure-output-dir or page-reader-prepare).
     const sandbox = launcherAuthorizer.authorize(declaredCwd, { sandboxRole: launch.role });
-    if (!sandbox.ok) return refuse(sandbox.reason);
+    // #528: a sandbox this role's launch has already spent (it passed the folder check, whether or not
+    // its pane then started) is refused with its own reason, so the Logs line says what happened. Any
+    // other role gets the ordinary `not-authorized`.
+    if (!sandbox.ok) {
+      const spent = sandbox.reason === 'not-authorized' && preparedSandboxes.wasSpent(resolvedCwd, launch.role);
+      return refuse(spent ? 'sandbox-already-used' : sandbox.reason);
+    }
     if (!equalLaunchPaths(sandbox.dir, resolvedCwd)) return refuse('not-authorized');
     // #341: a prepared sandbox is single-use. Its authorization is spent here, before anything else
     // can run (pty-start is synchronous), so a second pane can never start in a folder an earlier
     // fenced agent has already written to, for the rest of the session. A launch refused after this
     // point prepares a fresh sandbox, as every new launch from the renderer already does.
-    if (!consumePreparedOutputDir(sandbox.dir, launch.role)) return refuse('not-authorized');
+    if (!preparedSandboxes.consume(sandbox.dir, launch.role)) return refuse('not-authorized');
     tlog('pty-start: fenced-role cwd check PASSED');
 
     // PHASE 2, AND ONLY NOW. Containment is established. The role's deployed definition is read and
@@ -2760,7 +2863,12 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     if (admissionIpc) admissionIpc.forgetPane(id);
     if (win && !win.isDestroyed()) win.webContents.send('pty-exit', { id });
   });
-  return { ok: true, id };
+  // #510: the mode main chose for this pane, which the renderer switches it to once Claude Code is up
+  // (the env scrub makes Claude Code ignore --permission-mode). Main's own table only: 'auto' for an
+  // unfenced Claude pane at High, otherwise null (app/authority-level.js modeToSwitchTo).
+  const switchMode = modeToSwitchTo(launch);
+  if (switchMode) tlog(`pty-start: renderer switches the pane to ${switchMode} after start (#510)`);
+  return { ok: true, id, switchMode };
 });
 // TURN ADMISSION BUDGET — THE DIRECT-INPUT CHOKEPOINT.
 //

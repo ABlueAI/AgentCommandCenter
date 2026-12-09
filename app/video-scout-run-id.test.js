@@ -118,7 +118,7 @@ const mainSrc = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8').replace
   assert(!/parse.*stdout|stdout.*parse/i.test(mainSrc.replace(/\/\/[^\n]*/g, '')), 'main.js introduces no terminal-output parser for the run ID');
   // Registry lifecycle: set after spawn, NOT removed on onExit, removed on pty-kill + cleared on shutdown.
   assert(/videoScoutRunIds\.set\(id, acceptedRunId\)/.test(mainSrc), 'main.js registers pane->runId after a successful spawn');
-  const onExit = mainSrc.slice(mainSrc.indexOf('p.onExit(('), mainSrc.indexOf('return { ok: true, id }', mainSrc.indexOf('p.onExit((')));
+  const onExit = mainSrc.slice(mainSrc.indexOf('p.onExit(('), mainSrc.indexOf('return { ok: true, id, switchMode }', mainSrc.indexOf('p.onExit((')));
   assert(!/videoScoutRunIds\.(remove|delete|clear)/.test(onExit), 'onExit does NOT remove the run-ID mapping (it survives PTY exit)');
   const retire = mainSrc.slice(mainSrc.indexOf('function retirePtyPane('), mainSrc.indexOf("ipcMain.on('pty-kill'"));
   const kill = mainSrc.slice(mainSrc.indexOf("ipcMain.on('pty-kill'")).split('\n});')[0];

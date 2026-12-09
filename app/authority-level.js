@@ -17,6 +17,9 @@
 // shell panes have no Claude permission mode. For those, a level other than Maximum is recorded as
 // not applied (`applied: false`, shown in the Logs tab by the caller), never silently changed.
 
+// #510 / #517: the read-only roles (pure, no I/O), never switched to auto mode.
+const { READ_ONLY_ROLES } = require('./read-only-roles');
+
 const LEVEL = Object.freeze({
   MINIMUM: 'minimum',
   MEDIUM: 'medium',
@@ -111,16 +114,39 @@ function psList(tools) {
 // none applies. The lists go BEFORE `--permission-mode`, because `--allowedTools` and
 // `--disallowedTools` take several values and would otherwise swallow a following opening prompt.
 // The level is derived from the re-checked mode, so nothing outside the tables reaches the line.
-function authorityArgs(launch) {
+// S79: `extraDeny` (main-owned constants, the safe-phrase file's rules) joins the level's one
+// `--disallowedTools` list, so a launch never carries two.
+function authorityArgs(launch, extraDeny) {
+  // They go inside a single-quoted PowerShell literal: only plain constant rules, never a quote.
+  if (extraDeny !== undefined && (!Array.isArray(extraDeny) || !extraDeny.every((r) => typeof r === 'string' && /^[A-Za-z]+\([A-Za-z0-9/*._-]+\)$/.test(r)))) {
+    throw new Error('authorityArgs: an extra deny rule must be a plain constant');
+  }
   const modeArg = permissionModeArg(launch);
   if (!modeArg) return '';
   const level = MODE_LEVEL[launch.permissionMode];
   let out = ' --allowedTools ' + psList(ALLOWED_TOOLS[level]);
-  if (DISALLOWED_TOOLS[level]) out += ' --disallowedTools ' + psList(DISALLOWED_TOOLS[level]);
+  const deny = (DISALLOWED_TOOLS[level] || []).concat(Array.isArray(extraDeny) ? extraDeny : []);
+  if (deny.length) out += ' --disallowedTools ' + psList(deny);
   return out + modeArg;
+}
+
+// #510: the mode the renderer switches this pane to after it starts, or null. With Mako's env scrub
+// on (CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1), Claude Code ignores --permission-mode and starts in
+// default mode, so a High pane has to be moved to auto with Shift+Tab once it is up
+// (renderer/permission-mode-switch.js). Only High's auto: Minimum and Medium already hold through
+// their tool lists (#503), and plan mode would change how a Minimum pane works. Never a fenced role
+// (no mode at all), never a Video Scout pane, which runs no Claude Code, and never a read-only role
+// (Reviewer, Codebase Scout): main has checked that its deployed file grants only Read, Grep and
+// Glob (read-only-roles.js), so auto mode lets nothing more through and the keystrokes would gain
+// nothing (#517; the #515 merge with #518, decided under D-090).
+function modeToSwitchTo(launch) {
+  if (!launch || launch.videoScout === true) return null;
+  if (READ_ONLY_ROLES.includes(launch.role)) return null;
+  if (!permissionModeArg(launch)) return null;
+  return launch.permissionMode === PERMISSION_MODE[LEVEL.HIGH] ? launch.permissionMode : null;
 }
 
 module.exports = {
   LEVEL, LEVELS, PERMISSION_MODE, ALLOWED_TOOLS, DISALLOWED_TOOLS, CLOUD_SESSION_URL, REASON,
-  applyAuthority, permissionModeArg, authorityArgs,
+  applyAuthority, permissionModeArg, authorityArgs, modeToSwitchTo,
 };
