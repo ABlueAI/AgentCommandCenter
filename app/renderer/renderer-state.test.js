@@ -157,6 +157,7 @@ function setup(overrides = {}) {
     window, document, cc, Terminal, sessionStorage, PtyParser: require('./pty-parser').PtyParser,
     crypto: require('node:crypto').webcrypto,
     agentDom: require('./agent-dom'),
+    branchStatusView: require('./branch-status-view'),
     videoModelPolicy: require('./video-model-policy'),
     FitAddon: { FitAddon: class { fit() {} } },
     WebLinksAddon: { WebLinksAddon: addon },
