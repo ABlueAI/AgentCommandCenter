@@ -185,15 +185,15 @@ assert(digest.includes('If it returns 404 with the message "ABlueAgent is not a 
 assert(digest.includes('"Agent account: no write access (<permission>)"') && digest.includes('other than write or admin')
   && digest.includes('plus each "Agent account:" line from step 1(b) that applies'),
   'digest reports an agent account without write access as a line of its own');
-assert(digest.includes('Whatever it returns, if the events page from step 1(c) holds no event whose actor is ABlueAgent')
-  && digest.includes('"Agent account: no ABlueAgent writes on the events page (a suspended account may still read as write; see the runbook)"'),
+assert(digest.includes('Whatever it returns, if the events page from step 1(c) holds no event whose actor is ABlueAgent and whose created_at is in the last 24 hours')
+  && digest.includes('"Agent account: no ABlueAgent writes in the last 24 hours (a suspended account may still read as write; see the runbook)"'),
   'digest backstops a suspended account that still reads as write with the events page it already reads');
 {
   const fs = runner.slice(runner.indexOf('- **Failures still show:**'));
-  const bullet = fs.slice(0, fs.indexOf('\n- **', 1));
+  const bullet = fs.slice(0, fs.indexOf('\n- **', 1)).replace(/\s+/g, ' ');
   assert(bullet.includes("repository-scoped read of `ABlueAgent`'s permission here returns 404")
     && bullet.includes('no longer reads `users/ABlueAgent`')
-    && bullet.includes('holds no write by `ABlueAgent`, the backstop for a\n  suspended account'),
+    && bullet.includes('holds no write by `ABlueAgent` in the last 24 hours, the backstop for a suspended account'),
     '"Failures still show" describes the repository-scoped account read and its backstop, as the digest prompt does');
 }
 assert(digest.includes('you may run as ABlueAI, ABlueAgent or a [bot] login') && !digest.includes('get_me'),
