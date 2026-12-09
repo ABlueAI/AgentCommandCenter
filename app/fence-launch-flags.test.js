@@ -34,16 +34,18 @@ const fencedRoles = /const FENCED_ROLES = new Set\(\[([^\]]+)\]\)/.exec(main);
 assert.ok(fencedRoles, 'main declares fenced roles');
 const roles = [...fencedRoles[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
 assert.ok(roles.includes('web-scout') && roles.includes(pageReaderMod.ROLE));
+const VALID_ROLE_NAMES = new Set([...roles, 'builder', 'reviewer']);
 const build = vm.runInNewContext(main.slice(start, end) + '\nbuildAgentCommand;', {
   sessionMemoryMod: require('./session-memory'),
-  AGENT_CMD: { claude: 'claude' },
-  VALID_ROLES: new Set(roles),
+  AGENT_CMD: { claude: 'claude', codex: 'codex' },
+  VALID_ROLES: VALID_ROLE_NAMES,
   VALID_MODELS: new Set(),
   VALID_EFFORTS: new Set(),
   FORBIDDEN_TOOLS,
   pageReaderMod,
   pageReaderMcpConfigPath: () => path.join(__dirname, 'fixture-mcp.json'),
   authorityArgs,
+  safePhraseMod: require('./composer/safe-phrase'),
   webScoutFenceLogPrefix: () => '',
   openingPromptArg: require('./opening-prompt').openingPromptArg,
 });
@@ -63,14 +65,44 @@ test('fenced role CLI permission flags exactly match the launch policies', () =>
       const pageReader = role === pageReaderMod.ROLE;
       const webFetch = controlledWebFetchLaunch({ fenced: true, role, controlled });
       const command = build({}, launch, webFetch);
+      // S79: the safe-phrase hash file's rules close the list, as one single-quoted argument.
+      const phrase = require('./composer/safe-phrase').phraseDenyList();
       assert.deepEqual(rules(command, 'disallowedTools'), pageReader
-        ? [...FORBIDDEN_TOOLS, ...DENIED_MCP_TOOLS] : [...FORBIDDEN_TOOLS]);
+        ? [...FORBIDDEN_TOOLS, ...DENIED_MCP_TOOLS, phrase] : [...FORBIDDEN_TOOLS, phrase]);
       const expectedAllowed = pageReader ? [...MCP_TOOLS]
         : role === 'web-scout' && controlled ? [CONTROLLED_WEBFETCH.allowedToolsRule] : [];
       assert.deepEqual(rules(command, 'allowedTools'), expectedAllowed);
       assert.equal(command.includes(' --permission-mode '), false);
     }
   }
+});
+
+test('S79: every Claude pane carries the safe-phrase deny rules in its one --disallowedTools list', () => {
+  const phrase = require('./composer/safe-phrase').phraseDenyList();
+  const roleList = [...VALID_ROLE_NAMES];
+  const cases = [];
+  for (const role of roleList) {
+    const fenced = roles.includes(role);
+    cases.push([`role ${role}, no level`, build({}, { kind: 'role', role, fenced })]);
+    if (!fenced) {
+      for (const permissionMode of ['plan', 'acceptEdits', 'auto']) {
+        cases.push([`role ${role}, ${permissionMode}`, build({ initialPrompt: 'Read the plan' }, { kind: 'role', role, fenced, permissionMode })]);
+      }
+    }
+  }
+  cases.push(['bare claude, no level', build({}, { kind: 'cli', cli: 'claude' })]);
+  for (const permissionMode of ['plan', 'acceptEdits', 'auto']) cases.push([`bare claude, ${permissionMode}`, build({}, { kind: 'cli', cli: 'claude', permissionMode })]);
+  cases.push(['legacy bare claude', build({ cli: 'claude' }, null)]);
+  for (const [label, command] of cases) {
+    const lists = [...command.matchAll(/ --disallowedTools /g)].length;
+    assert.equal(lists, 1, `${label}: exactly one --disallowedTools list (${command})`);
+    const value = / --disallowedTools ([\s\S]*?)(?= --|$)/.exec(command)[1];
+    assert.ok(value.includes(phrase.slice(1, -1)), `${label}: the list names the safe-phrase file (${command})`);
+  }
+  // An opening prompt is never swallowed by the list.
+  const withPrompt = build({ initialPrompt: 'Read the plan' }, { kind: 'role', role: 'builder', fenced: false });
+  assert.ok(/ --disallowedTools '[^']+' --agent builder "Read the plan"$/.test(withPrompt), withPrompt);
+  assert.equal(build({ cli: 'codex' }, { kind: 'cli', cli: 'codex' }).includes('disallowedTools'), false, 'a Codex pane has no Claude deny list');
 });
 
 test('current fence docs point to the implemented navigation and path checks', () => {

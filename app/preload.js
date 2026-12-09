@@ -34,6 +34,12 @@ contextBridge.exposeInMainWorld('cc', {
   getAgentTokenStatus: () => ipcRenderer.invoke('get-agent-token-status'),
   setAgentToken: (token) => ipcRenderer.invoke('set-agent-token', token),
   clearAgentToken: () => ipcRenderer.invoke('clear-agent-token'),
+  // S79: the safe phrase (Tier 3). Status, the first set, a reset after Windows Hello, and one
+  // lane's approval from the app's own phrase window. The phrase goes in; it never comes back.
+  safePhraseStatus: () => ipcRenderer.invoke('safe-phrase-status'),
+  safePhraseSet: (phrase, confirm) => ipcRenderer.invoke('safe-phrase-set', phrase, confirm),
+  safePhraseReset: (phrase, confirm) => ipcRenderer.invoke('safe-phrase-reset', phrase, confirm),
+  safePhraseApprove: (scope, phrase) => ipcRenderer.invoke('safe-phrase-approve', scope, phrase),
 
   // one-click launchers
   openVscode: (p) => ipcRenderer.invoke('open-vscode', p),

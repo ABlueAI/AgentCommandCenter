@@ -791,7 +791,10 @@ process.exitCode = 1;
     assert(record.ptySpawns === before + 1, 'BUILDER IS UNAFFECTED: it launches from a non-sandbox cwd');
     const cmd = record.spawnArgs[record.spawnArgs.length - 1].args.join(' ');
     assert(cmd.indexOf('--agent builder') !== -1, 'as the builder agent');
-    assert(cmd.indexOf('--disallowedTools') === -1, 'and carries NO denials — it is deliberately unfenced');
+    // S79: its only denial is the safe-phrase hash file, which every Claude pane carries.
+    const denies = [...cmd.matchAll(/--disallowedTools (\S+)/g)].map((x) => x[1]);
+    assert(denies.length === 1 && denies[0] === "'Read(//**/mako-safe-phrase.json),Edit(//**/mako-safe-phrase.json)'",
+      'and carries NO fence denials — it is deliberately unfenced; only the safe-phrase file rules (S79)');
     assert(cmd.indexOf('--settings') === -1 && !('MAKO_LAUNCH_ROLE_SETTINGS' in record.spawnArgs.at(-1).env),
       'and gets no hook settings');
     const env = record.spawnArgs[record.spawnArgs.length - 1].env;
@@ -816,7 +819,7 @@ process.exitCode = 1;
     assert(!suppliedId.ok && record.ptySpawns === before, 'a renderer-supplied sessionId is refused');
     const started = await startPane(goodEvent, { role: 'builder', cli: 'claude', cwd: REPO });
     assert(started.ok && record.ptySpawns === before + 1, 'a builder pane launches');
-    const m = lastCmd().match(new RegExp('claude --agent builder --agents \\$env:MAKO_LAUNCH_ROLE_ARG --session-id (' + UUID + ')$'));
+    const m = lastCmd().match(new RegExp("claude --disallowedTools 'Read\\(//\\*\\*/mako-safe-phrase\\.json\\),Edit\\(//\\*\\*/mako-safe-phrase\\.json\\)' --agent builder --agents \\$env:MAKO_LAUNCH_ROLE_ARG --session-id (" + UUID + ')$'));
     assert(m !== null, 'its command ends with a main-minted --session-id UUID');
     const sid = m && m[1];
     let mem = readMem();
@@ -829,7 +832,7 @@ process.exitCode = 1;
     assert(rec && typeof rec.stoppedAt === 'string' && rec.stopReason === 'exited', 'the process exit closes the record as `exited`');
 
     await startPane(goodEvent, { role: null, cli: 'claude', cwd: REPO });
-    const m2 = lastCmd().match(new RegExp('-Command claude --session-id (' + UUID + ')$'));
+    const m2 = lastCmd().match(new RegExp("-Command claude --disallowedTools 'Read\\(//\\*\\*/mako-safe-phrase\\.json\\),Edit\\(//\\*\\*/mako-safe-phrase\\.json\\)' --session-id (" + UUID + ')$'));
     assert(m2 !== null && m2[1] !== sid, 'a bare claude CLI pane gets its own fresh session ID');
     rec = readMem().records.find((r) => r.sessionId === (m2 && m2[1]));
     assert(rec && rec.role === null && rec.cli === 'claude', 'and is recorded with no role');
@@ -1058,8 +1061,8 @@ process.exitCode = 1;
       fs.writeFileSync(file, clean, 'utf8');
       const b3 = record.ptySpawns;
       const again = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: spentByRefusal });
-      assert(again && again.ok === false && again.error === 'not-authorized' && record.ptySpawns === b3,
-        '#341: a sandbox whose launch was refused after the folder check is spent (not-authorized, zero PTYs)');
+      assert(again && again.ok === false && again.error === 'sandbox-already-used' && record.ptySpawns === b3,
+        '#341: a sandbox whose launch was refused after the folder check is spent (#528: sandbox-already-used, zero PTYs)');
     }
   }
 
@@ -1116,7 +1119,8 @@ process.exitCode = 1;
     });
     assert(record.ptySpawns === before + 1 && (!res || res.ok !== false), 'a reviewer launch with an opening prompt still spawns');
     const cmd = record.spawnArgs[record.spawnArgs.length - 1].args.join(' ');
-    assert(cmd.indexOf('claude --agent reviewer "Review the change set in ./x.diff"') !== -1,
+    // S79: the safe-phrase deny list goes before --agent, so it can't swallow the prompt.
+    assert(cmd.indexOf(`claude --disallowedTools ${require('./composer/safe-phrase').phraseDenyList()} --agent reviewer "Review the change set in ./x.diff"`) !== -1,
       'and its prompt is still passed as the single quoted argument');
   }
 
@@ -1127,7 +1131,9 @@ process.exitCode = 1;
     // A role pane also carries its checked definition, after the mode and any opening prompt.
     const roleSuffix = String.raw` --agents \$env:MAKO_LAUNCH_ROLE_ARG` + sessionSuffix;
     for (const [level, mode] of [['minimum', 'plan'], ['medium', 'acceptEdits'], ['high', 'auto']]) {
-      const toolArgs = " --allowedTools '[^']+'" + (level === 'minimum' ? " --disallowedTools 'Edit,Write,NotebookEdit'" : '');
+      // S79: the safe-phrase file's rules close the level's one deny list.
+      const phraseRules = String.raw`Read\(//\*\*/mako-safe-phrase\.json\),Edit\(//\*\*/mako-safe-phrase\.json\)`;
+      const toolArgs = " --allowedTools '[^']+' --disallowedTools '" + (level === 'minimum' ? 'Edit,Write,NotebookEdit,' : '') + phraseRules + "'";
       let before = record.ptySpawns;
       await startPane(goodEvent, { role: 'builder', cli: 'claude', cwd: REPO, authority: level });
       assert(record.ptySpawns === before + 1, `builder at ${level} spawns`);
@@ -1149,7 +1155,7 @@ process.exitCode = 1;
         initialPrompt: 'Review the change set in ./x.diff',
       });
       assert(record.ptySpawns === before + 1
-        && new RegExp(String.raw`claude --agent reviewer --allowedTools '[^']+' --disallowedTools 'Edit,Write,NotebookEdit' --permission-mode plan "Review the change set in \./x\.diff"`
+        && new RegExp(String.raw`claude --agent reviewer --allowedTools '[^']+' --disallowedTools 'Edit,Write,NotebookEdit,Read\(//\*\*/mako-safe-phrase\.json\),Edit\(//\*\*/mako-safe-phrase\.json\)' --permission-mode plan "Review the change set in \./x\.diff"`
           + roleSuffix).test(lastCmd()),
       'the tool lists and the mode sit before the reviewer\'s opening prompt, the mode last');
     }
@@ -1391,15 +1397,20 @@ process.exitCode = 1;
       'spending one sandbox leaves another prepared sandbox of the same role able to launch');
     const sentBefore = record.mainErrors.length;
     const second = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: dir });
-    assert(second && second.ok === false && second.error === 'not-authorized', 'a second launch in the same sandbox is refused (not-authorized)');
+    assert(second && second.ok === false && second.error === 'sandbox-already-used',
+      '#528: a second launch in the same sandbox is refused with its own reason (sandbox-already-used)');
     assert(record.ptySpawns === before + 2, 'and spawns zero PTYs');
-    assert(record.mainErrors.slice(sentBefore).some((l) => l.indexOf('Pane launch refused: not-authorized') !== -1), 'and the refusal is visible');
+    assert(record.mainErrors.slice(sentBefore).some((l) => l.indexOf('Pane launch refused: sandbox-already-used') !== -1), 'and the refusal is visible');
+    // #528: another role asking for the spent sandbox learns nothing new: the ordinary refusal.
+    const crossSpent = await startPane(goodEvent, { role: 'operator', cli: 'claude', cwd: dir });
+    assert(crossSpent && crossSpent.ok === false && crossSpent.error === 'not-authorized' && record.ptySpawns === before + 2,
+      '#528: an operator launch in the spent web-scout sandbox is refused as not-authorized, not sandbox-already-used');
     // Spent by the first launch even after that pane exits: the exit handler gives nothing back.
     const exit = record.exitHandlers[record.exitHandlers.length - 2];
     assert(typeof exit === 'function', 'fixture: the first pane registered an exit handler');
     exit({ exitCode: 0 });
     const third = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: dir });
-    assert(third && third.ok === false && third.error === 'not-authorized' && record.ptySpawns === before + 2,
+    assert(third && third.ok === false && third.error === 'sandbox-already-used' && record.ptySpawns === before + 2,
       'after the first pane exits, the sandbox still refuses a new launch');
     // A launch refused before the folder check (here, at classification) leaves the sandbox unspent.
     const early = await freshSandbox();
