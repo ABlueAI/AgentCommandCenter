@@ -226,5 +226,22 @@ if (IS_WIN) {
     'an empty Windows install environment returns a visible refusal');
 }
 
+// Issue #526: normalizeLauncherDir's doc comment sits directly above it (not above
+// isNetworkOrDevicePath) and lists every check in the order the function runs them.
+{
+  const src = fs.readFileSync(path.join(__dirname, 'launchers.js'), 'utf8').replace(/\r\n/g, '\n');
+  const fnAt = src.indexOf('\nfunction normalizeLauncherDir(');
+  const docAt = src.lastIndexOf('\n// Pure pre-filter for a renderer-supplied launcher directory string.', fnAt);
+  const between = docAt === -1 ? null : src.slice(docAt + 1, fnAt + 1);
+  assert(fnAt !== -1 && between !== null && between.split('\n').filter(Boolean).every((l) => l.startsWith('//')),
+    "normalizeLauncherDir's doc comment sits directly above it, with no code between (#526)");
+  const order = between ? between.replace(/\n\/\/ ?/g, ' ') : '';
+  const steps = ['type/empty', 'blank', 'length', 'control chars', 'forbidden metacharacters', 'absolute',
+    'not a network or device path', 'drive-letter path', 'no `..` traversal segment'];
+  let at = order.indexOf('Order:');
+  const inOrder = at !== -1 && steps.every((s) => { const i = order.indexOf(s, at); if (i === -1) return false; at = i; return true; });
+  assert(inOrder, "the doc comment's order list names every check in order, the Windows drive-letter step included (#526)");
+}
+
 process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

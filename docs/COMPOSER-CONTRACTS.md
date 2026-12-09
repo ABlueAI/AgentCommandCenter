@@ -81,6 +81,8 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 | `launcher_guard_denied` | the launcher's guards (authority, worktree, fence, environment scrub) |
 | `write_outside_lane` | the lane wrote outside its declared files and was stopped |
 | `receipt_unreadable` | the receipt didn't fit its schema or size cap |
+| `rebrief_limit_reached` | (S78, V3a) the lane failed twice: no third brief |
+| `receipt_pending` | (S78, V3a) the lane's last turn has just ended and its receipt isn't in yet: it is counted before another brief goes in |
 | `not_built` | the stand-in server doesn't do this; S77 will |
 
 ## Receipts (V4a, V4b)
@@ -111,7 +113,8 @@ is passed on as given (V4b). `parseReceiptMessage()` reads the Stop hook's
 - two or more blocks: the last one counts, and if a block opens after the last closed one (a
   cut-off receipt), the result is `unreadable`, never the older receipt.
 
-How the Stop hook's message reaches the app, and the "receipt not received" watch, are S78's.
+How the Stop hook's message reaches the app, and the "receipt not received" watch, are S78's
+(below, "Receipts, ask and the lane watch (S78)").
 
 ## The event log (V5)
 
@@ -253,6 +256,88 @@ Not wired into `app/main.js` yet: the Composer pane is its only client and S80 s
 S80 (its row says so since PR #490) starts the listener, mints the pane's token (kept out of files
 and other panes' environments), writes its `--mcp-config`, wires the adapters to the launcher and
 feeds the core Blue's approvals, pane states and workers' PreToolUse writes.
+
+## Receipts, ask and the lane watch (S78)
+
+Four files in `app/composer/`, plus small changes to the adapter and the dispatch core:
+
+- `receipt-hook.js`: the `Stop` hook a **worker** pane runs (its own `--settings` carry it;
+  `receiptHookSettings(command)` builds the entry). It takes exactly two fields out of the hook
+  payload, `hook_event_name` (only `Stop`) and `last_assistant_message`, and writes one record to the
+  file `MAKO_RECEIPT_FILE` names: an absolute path inside a `mako-receipts` folder, ending
+  `<pane>.receipt.json`; any other value writes nothing. The record is `{v: 1, at, state, ...}`
+  with `state` `text` (with the `message`), `missing`, `not_text` or `oversize` (with the byte count,
+  never the text, past 16 KiB); it is written to a temporary file and renamed over the target (a
+  rename Windows refuses for a moment, `EPERM`, `EACCES` or `EBUSY`, is tried up to 5 times, 50 ms
+  apart). It always exits 0 and prints nothing. The pane-status reporter is unchanged: it still reads only
+  `hook_event_name`, for every pane, so Blue's own panes hand their last message to nothing.
+- `receipt-store.js`: the app's side. `read(pane, since)` reads the record (refused past six times
+  the cap plus 1 KiB, the most JSON escaping can make of a 16 KiB message), checks its exact fields
+  and checks the receipt with `parseReceiptMessage()`. It answers `ok` (certainty labels as given),
+  `unreadable` with the reason (a malformed record, a message that wasn't text or was too large, a
+  file that can't be read, which also carries `why: "read_error"`, Mako's own fault and never the
+  worker's; a receipts folder Mako can't look at is one too), or `none` with `why`: `no_receipt` (a
+  final message with no block, or none at all), `not_received` (no record: the hook never wrote),
+  `earlier_turn` (a record older than this turn's brief, which never counts),
+  `no_receipts_folder` (the receipts folder is missing, so the hook couldn't write),
+  `no_receipt_file` (the pane has no record file) or `no_turn` (the read named no turn start, so no
+  record is accepted). The adapter's `receipt` call uses it as its `readReceipt` dependency, built
+  with `receiptReader(store, watch)`, which passes the turn's start on every read.
+- `lane-watch.js`: bookkeeping only; it types, starts and stops nothing. **V3a:** a receipt saying
+  `failed`, an unreadable receipt, or a turn that ended with no receipt (including "receipt not
+  received": no receipt record was written) is a failure. A missing receipt file or receipts folder
+  is Mako's wiring fault: Blue gets a warning and the turn counts with no failure. After the first, one re-brief may go in under the lane's own tier: Tier 1
+  by itself, Tier 2 after Blue's "start" (used up by it), Tier 3 after the phrase. After the second,
+  the node turns red (`lane_failed`, once, with the last reason, and a `state` record in the event
+  log) and `send_brief` answers `rebrief_limit_reached`. A turn that ends while the pane waits on
+  Blue, waits for a usage reset (with or without a readable reset time), is paused, or after an Esc
+  sent while it was still running doesn't count, whatever its record says (an Esc can cut a receipt
+  off); an unreadable one is still shown to Blue. A state change that arrives while a brief's
+  send waits for its confirmation belongs to the new turn, so a turn that starts and ends between
+  two polls is still counted; so do a usage stop, and an Esc that follows the new turn's `working`
+  (an Esc with no `working` before it may have gone in before the paste, and excuses nothing). Every turn is counted before the next brief goes
+  in: `send_brief` reads the receipt of a turn that ended and isn't counted yet (answering
+  `receipt_pending` while it may still be landing), and a brief queued while the pane worked is
+  delivered only after the turn before it is counted, and dropped visibly if that turn failed or
+  the lane is red, so the Composer decides the re-brief through `send_brief`. A Tier 2 re-brief
+  needs a "start" Blue gave after the failure. A done receipt ends the episode (the failure count
+  goes back to 0). The reasons the watch keeps, and the refusal the Composer gets, are fixed
+  categories; the parser's words and the worker's go only to Blue. **V4a:** a briefed pane whose
+  turn ended 15 seconds ago without its receipt counted is due a receipt read; no record is
+  "receipt not received", and within those 15 seconds a missing record isn't counted (the receipt
+  hook and the status reporter are separate `Stop` hooks). A status that can't be read is not the
+  end of a turn (it is also how a long model or tool call looks once the status goes stale): Blue
+  gets a warning after 15 seconds, and it counts as a turn whose `Stop` never arrived after 30
+  minutes. Mako's own read error is shown once per turn and not counted. **V4d:** 90 minutes since a lane's first brief
+  with no `done` receipt gives `long_run`, once, and only while the lane works: never for a lane
+  that is idle, waits on Blue, is paused or stopped, is gone, or has failed twice. **V7:** 5 failed tool calls in a row give
+  `failed_tries`, once per run; a usage stop gives `waiting_for_reset` with "waiting for reset at
+  HH:MM", and while it waits neither warning fires. None of them stops anything.
+- `worker-server.js`: the workers' own tool server (V2b), exactly one tool, `ask` (`question` up to
+  1,000 characters, optional 2 to 4 `options`; answers `question_id`, `answered`, and the `answer`
+  exactly when answered). The question becomes a `worker_question` card; only `answer()`, an
+  app-only call from Blue's click, answers it (with buttons, only one of them); after 10 minutes the
+  worker hears `answered: false` and the card stays up; a cancelled request stops waiting the same
+  way. One open question per pane, and at most 3 unanswered cards a pane (waited for or not): past
+  that, `ask` refuses until Blue answers one or the pane ends. The event log
+  gets a `state` record that the pane asked Blue, without the worker's text, so a card that can't
+  be shown refuses the `ask` with the reason rather than leaving the worker to wait. It runs on the same
+  listener and shim as the dispatch server (`dispatch-pipe.js`, `dispatch-shim.js`), as a second
+  listener with its own token registry, minted with `role: "worker"`; the dispatch server refuses a
+  worker token and the worker server refuses any other.
+
+The dispatch core takes the watch as `watch` (or makes one on its clock), feeds it from
+`send_brief`, `read_receipt`, `interrupt`, Pause all and `onPaneState`, and adds app-only
+`tickWatch()` (on a timer), `onToolResult(pane, ok)`, `onUsageLimit(pane, resetAt)` and
+`laneView(pane)`. A receipt read still taints the Composer's turn (S77's injection guard), so a
+planted instruction in a receipt starts nothing above Tier 1.
+
+Not wired into `app/main.js` yet, as with S77: S80 sets `MAKO_RECEIPT_FILE` and the receipt hook
+in each worker's `--settings`, passes `readReceipt` to the Claude adapter, starts the workers'
+listener and mints their tokens (`receiptReader` builds the adapter's `readReceipt`), runs `tickWatch()` on a timer, and feeds `onToolResult` and
+`onUsageLimit`. Not verified: which hook reports a failed tool call (Claude Code's
+`PostToolUseFailure`, if it has one) and where a usage stop's reset time can be read; S80 checks
+both against the installed Claude Code before wiring them.
 
 ## The stand-in server
 
