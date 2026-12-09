@@ -130,6 +130,61 @@ assert(p.defaultMode === 'default', "the permission file's defaultMode stays def
 assert(p.disableBypassPermissionsMode === 'disable', 'bypass mode is disabled');
 const allow = p.allow || [];
 const deny = p.deny || [];
+
+// Issue #566: every shell command the tick prompt (and the task's one-line prompt in "Set-up") tells
+// the tick to run is in the allow list exactly and matched by no deny rule, and every shell allow
+// rule is still used, so a prompt edit that runs anything else fails here instead of stalling, or
+// being decided unattended in `auto` mode (D-109), on H1.
+{
+  const taskPrompt = (/`(Run one Mako command tick:[^`]*)`/.exec(doc) || [])[1] || '';
+  assert(taskPrompt.length > 0, '#566: the task\'s one-line prompt is in "Set-up"');
+  const HEADS = ['git', 'node', 'date', 'gh', 'curl', 'npm', 'npx', 'powershell', 'pwsh', 'cmd', 'bash', 'sh', 'python', 'py', 'wsl'];
+  // Words that follow "run" or "then" in prose today ("run one tick", "Run the routine", "then read
+  // the block"). Any other word there fails, so a new command can't be skipped by the extractor.
+  const PROSE = ['one', 'it', 'on', 'the', 'get', 'go', 'fails', 'read'];
+  const cmds = new Set();
+  for (const text of [prompt, taskPrompt]) {
+    for (const r of text.matchAll(/\b(?:run|then) (\S+)/gi)) {
+      const word = r[1].replace(/[,;.:]+$/, '');
+      assert(HEADS.includes(word) || PROSE.includes(word.toLowerCase()),
+        `#566: "${r[0]}" starts a known command or is known prose (add a new command's tool to HEADS and the allow list)`);
+    }
+    const re = new RegExp('\\b(?:run|then) ((?:' + HEADS.join('|') + ')\\b[^,;]*?)(?=[,;]|\\.\\s|\\.$|$)', 'gim');
+    for (const r of text.matchAll(re)) cmds.add(r[1].trim());
+    // "Read docs/A.md, docs/B.md ... with git show origin/main:<path>" names each path once.
+    for (const s of text.split(/(?<=\.)\s/)) {
+      if (!s.includes('git show origin/main:<path>')) continue;
+      for (const d of s.replace('origin/main:<path>', '').match(/(?:[\w.-]+\/)*[\w.-]+\.[A-Za-z]\w*/g) || []) cmds.add('git show origin/main:' + d);
+    }
+    for (const g of text.matchAll(/git show origin\/main:(\S+?)(?=[\s,;]|\.\s|\.$|$)/g)) if (g[1] !== '<path>') cmds.add('git show origin/main:' + g[1]);
+  }
+  const list = [...cmds];
+  assert(list.length >= 8, `#566: the prompts' commands are found (got ${list.length}: ${list.join(' | ')})`);
+  for (const must of ['date "+%Y-%m-%d %H:%M"', 'git fetch --quiet origin main', 'git merge --ff-only --quiet origin/main', 'node app/commander-read.js',
+    'git show origin/main:docs/COMMANDER.md', 'git show origin/main:docs/RUNNER.md']) {
+    assert(list.includes(must), `#566: the extractor finds ${must}`);
+  }
+  // A deny rule as Claude Code reads it (builder's reading of its permissions docs): a bare `Bash`
+  // denies every command, a trailing `*` or `:*` is a prefix, and any other `*` matches anything.
+  const denies = (rule, cmd) => {
+    if (rule === 'Bash') return true;
+    const r = /^Bash\((.*)\)$/.exec(rule);
+    if (!r) return false;
+    const pat = r[1].replace(/:\*$/, '*');
+    const rx = '^' + pat.split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$';
+    return new RegExp(rx).test(cmd);
+  };
+  assert(denies('Bash', 'date') && denies('Bash(git fetch:*)', 'git fetch --quiet origin main') && denies('Bash(git * main)', 'git fetch --quiet origin main')
+    && denies('Bash(node -e*)', 'node -e 1') && !denies('Bash(node -e*)', 'node app/commander-read.js') && !denies('Bash(gh *)', 'git fetch'),
+    '#566: the deny matcher reads a bare Bash, a :* prefix and a mid-rule * as Claude Code does');
+  for (const c of list) {
+    assert(allow.includes('Bash(' + c + ')'), `#566: the tick's command is in the allow list exactly: ${c}`);
+    assert(!deny.some((d) => denies(d, c)), `#566: no deny rule catches the tick's command: ${c}`);
+  }
+  for (const a of allow.filter((x) => x.startsWith('Bash('))) {
+    assert(list.includes(a.slice(5, -1)), `#566: every shell allow rule is used by the tick: ${a}`);
+  }
+}
 assert(allow.length > 0 && !allow.some((r) => r === 'Bash' || (r.startsWith('Bash(') && r.includes('*'))),
   'every shell allow rule is an exact command, with no wildcard');
 assert(!allow.some((r) => /gh |curl|git push|git commit|WebFetch/.test(r)), 'nothing in the allow list can reach GitHub except the reader and git fetch');
