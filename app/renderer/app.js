@@ -1683,6 +1683,13 @@ function shellSidebarItems() {
 }
 // Today's settings on the Settings page: the theme (the same select's options and handler) and the
 // projects folder (today's 📁 button).
+// S79: the safe phrase's box on the Settings page (safe-phrase-view.js). The phrase window for a
+// Tier 3 lane is window.ccSafePhraseView.askForLane, which S81's plan card calls.
+function fillSafePhraseSettings() {
+  const body = $('#makoSettings-phrase-body');
+  if (!body || !window.ccSafePhraseView) { appendLog('[safe-phrase] the Settings box could not be placed; Tier 3 stays refused until a phrase is set\n'); return; }
+  window.ccSafePhraseView.mountSettingsBox(document, body, cc, appendLog);
+}
 function fillGeneralSettings() {
   const body = $('#makoSettings-general-body');
   const theme = $('#themeSelect');
@@ -1737,6 +1744,7 @@ function startShell(settings) {
   const settingsBtn = $('#makoSettingsTopbar');
   if (settingsBtn) settingsBtn.onclick = () => shell.openSettings();
   fillGeneralSettings();
+  fillSafePhraseSettings();
   try {
     emblemRail = window.ccEmblemRail.createEmblemRail({
       doc: document, host: $('#makoRail'), log: (line) => appendLog(line),
@@ -2604,7 +2612,10 @@ async function refreshRepos() {
   sel.innerHTML = '';
   if (repos.length === 0) {
     const o = document.createElement('option');
-    o.textContent = '(no repos found — set projects root 📁)';
+    // Issue #568: a folder that is missing or can't be read says so, not "no repos".
+    o.textContent = response.error === 'unreadable' ? "(projects folder can't be read — see Logs)"
+      : response.error === 'missing' ? '(projects folder not found — set projects root 📁; see Logs)'
+        : '(no repos found — set projects root 📁)';
     o.value = '';
     sel.appendChild(o);
   }

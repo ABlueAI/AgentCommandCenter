@@ -122,7 +122,9 @@ process.stdout.write('Worker deny rules\n');
     assert(rules.includes(r), `Tier 1 settings deny ${r}`);
   }
   assert(JSON.stringify(p.workerDenyRules(2)) === JSON.stringify(rules), 'Tier 2 gets the same deny rules');
-  assert(p.workerDenyRules(3).length === 0, 'Tier 3 (phrase-approved) gets none from this list');
+  const { PHRASE_DENY_RULES } = require('./safe-phrase');
+  assert(JSON.stringify(p.workerDenyRules(3)) === JSON.stringify(PHRASE_DENY_RULES), 'Tier 3 (phrase-approved) gets only the safe-phrase rules from this list');
+  assert(PHRASE_DENY_RULES.every((r) => rules.includes(r)), '[T14] S79: every worker\'s settings deny reading or editing the safe-phrase hash file');
   // One list: every entry the write check refuses has a deny rule, so the two can't drift apart.
   const edits = new Set(rules.filter((r) => r.startsWith('Edit(')).map((r) => r.slice(5, -1)));
   assert(p.SENSITIVE_DIRS.every((d) => edits.has(`**/${d}/**`)), 'every sensitive folder has a deny rule');
