@@ -520,7 +520,14 @@ authority's "ask before commands with side effects"), only these stop for Blue:
 - credentials: creating, changing, revoking or handing over a key, token or login;
 - deleting something outside the PR's own diff, or that git can't bring back (branches others use,
   issues, releases, data, files on Blue's PCs, accounts); a file the PR removes is approved by the
-  merge like any other change;
+  merge like any other change. One exception, **a session's own one-off routines** (D-118 E, issue
+  #422; Blue, 2026-12-08, as relayed: "Sessions delete their own one-off routines once those have
+  run? Only routines the same session made. Yes."): a cloud session deletes a one-off routine it
+  made itself (a `send_later` reminder, or a one-shot scheduled task that fires into that same
+  session) once it has fired and its work is done, and makes none when a PR subscription already
+  wakes it for the same thing. It never deletes a recurring routine, one that another session or
+  Blue made, or one that starts a new session when it fires (deleting that one also deletes the
+  sessions it started); those stay for Blue on the routines page;
 - a step on Blue's PCs (BLUE-CHECKLIST.md);
 - anything in a sensitive area ("Sensitive areas" below) that the task did not already authorize;
 - a hard rule that seems to conflict with the task ("Hard rules");
