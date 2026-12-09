@@ -375,7 +375,8 @@ Tier 3's approval (docs/COMPOSER-V1.md "The safe phrase"). Four files:
     message goes; on any other state (`missing`, `changed`, `unreadable`, `unavailable`) a phrase
     may exist but can't be compared, so S80 sends it with a visible notice that the talk-box check
     is off (Tier 3 is refused in those states). With `capped: true`, more than 20 lines had the
-    phrase's word count and the rest went unchecked, so S80 holds the message and tells Blue why.
+    phrase's word count, or the message was longer than 64 KiB, and the rest went unchecked, so S80
+    holds the message and tells Blue why.
   - `PHRASE_DENY_RULES`: `Read(//**/mako-safe-phrase.json)` and `Edit(//**/mako-safe-phrase.json)`.
     Every Claude pane the launcher starts carries them in its one `--disallowedTools` list (joined to
     a fenced role's list or the authority level's, or before `--agent` when neither applies), and

@@ -431,13 +431,15 @@ function createSafePhrase(deps) {
   // there is nothing to compare with: on 'not_set' (none was ever set) the message goes; on any
   // other state a phrase may exist but can't be read, so S80 sends it with a visible notice that
   // the talk-box check is off (Tier 3 is refused in those states). With capped: true, more lines
-  // had the phrase's word count than the limit and some were never checked: S80 holds the
-  // message and says so.
+  // had the phrase's word count than the limit, or the message was longer than 64 KiB, and some
+  // of it was never checked: S80 holds the message and says so.
   async function checkOutgoingText(text) {
     if (typeof text !== 'string') return { ok: true, checked: true };
     if (refresh() !== 'ok') return { ok: true, checked: false, state, reason: reasonOf(state) };
     const h = hashRec;
-    const src = text.length > TEXT_CHECK_MAX_CHARS ? text.slice(0, TEXT_CHECK_MAX_CHARS) : text;
+    // A message longer than the cap is checked only up to it, so it can't be marked checked (#512).
+    const cut = text.length > TEXT_CHECK_MAX_CHARS;
+    const src = cut ? text.slice(0, TEXT_CHECK_MAX_CHARS) : text;
     const seen = new Set();
     const cands = [];
     for (const piece of [src, ...src.split(/\r?\n/)]) {
@@ -448,7 +450,7 @@ function createSafePhrase(deps) {
       if (cands.length >= TEXT_CHECK_MAX_CANDIDATES) break;
     }
     // Lines past the limit go unchecked: say so rather than "checked".
-    const capped = cands.length >= TEXT_CHECK_MAX_CANDIDATES && src.split(/\r?\n/)
+    const linesCapped = cands.length >= TEXT_CHECK_MAX_CANDIDATES && src.split(/\r?\n/)
       .some((piece) => { const n = normalizePhrase(piece); return n !== null && !seen.has(n) && wordCount(n) === h.words; });
     for (const n of cands) {
       let hit = false;
@@ -458,7 +460,8 @@ function createSafePhrase(deps) {
         return { ok: false, code: 'phrase_in_talk_box', reason: 'That looks like the safe phrase, so it was not sent to Mako. The phrase is typed only in the app\'s own phrase box.' };
       }
     }
-    if (capped) return { ok: true, checked: false, capped: true, reason: `only the first ${TEXT_CHECK_MAX_CANDIDATES} lines with the phrase's word count were checked` };
+    if (cut) return { ok: true, checked: false, capped: true, reason: `only the first ${TEXT_CHECK_MAX_CHARS / 1024} KiB of the message were checked` };
+    if (linesCapped) return { ok: true, checked: false, capped: true, reason: `only the first ${TEXT_CHECK_MAX_CANDIDATES} lines with the phrase's word count were checked` };
     return { ok: true, checked: true };
   }
 

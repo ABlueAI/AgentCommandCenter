@@ -560,6 +560,14 @@ async function main() {
     const filler = Array.from({ length: 21 }, (_, i) => `line ${i} has five words`).join('\n');
     const c = await s.checkOutgoingText(`${filler}\n${PHRASE}`);
     assert(c.ok === true && c.checked === false && c.capped === true && /first 20 lines/.test(c.reason), 'past 20 candidate lines, the talk-box check says it didn\'t check everything, marked capped');
+    // #512 (Codex review): a message past the 64 KiB cap is checked only up to it, so it is marked capped, not checked.
+    const long = 'x'.repeat(64 * 1024 + 10);
+    const past = await s.checkOutgoingText(`${long}\n${PHRASE}`);
+    assert(past.ok === true && past.checked === false && past.capped === true && /first 64 KiB/.test(past.reason), 'a message longer than 64 KiB is marked capped with the reason, not checked');
+    const atCap = await s.checkOutgoingText('y'.repeat(64 * 1024));
+    assert(atCap.ok === true && atCap.checked === true && atCap.capped === undefined, 'a message of exactly 64 KiB is checked whole');
+    const early = await s.checkOutgoingText(`${PHRASE}\n${long}`);
+    assert(early.ok === false && early.code === 'phrase_in_talk_box', 'the phrase inside the checked part of a long message is still refused');
     assert(s.gate({ kind: 'start', plan_id: ['p'], lane_id: 'l' }) === false && (await s.approve({ kind: 'start', plan_id: ['p'], lane_id: 'l' }, PHRASE)).code === 'invalid_scope', 'a scope whose ids aren\'t text is refused');
   }
   if (process.platform === 'win32') {
