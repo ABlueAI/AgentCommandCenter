@@ -28,7 +28,8 @@
 //                       'unavailable' or { unavailable: reason } when the check can't run; absent
 //                       means Tier 3 is refused. It only looks: the approval is used up by
 //   phraseUsed(plan_id, lane_id)  S79's, called once a Tier 3 start went through, or as a Tier 3
-//                       re-brief is sent (one approval covers one lane, once). safe-phrase.js dispatchHooks() makes both.
+//                       re-brief is sent (one approval covers one lane, once).
+//                       safe-phrase.js dispatchHooks() makes both.
 //   worktreeOf(pane_id) optional: the pane's worktree folder, to read a worker's absolute write path
 //   sleep(ms), now()    the clock (setTimeout and Date in the app; fakes in the tests)
 //   randomId()          a short lower-case hex id (crypto in the app)
