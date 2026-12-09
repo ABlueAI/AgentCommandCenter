@@ -59,6 +59,7 @@ const check = (r) => { if (r) refuseWith(r); };
 // Tokens
 
 const TOKEN_RE = /^[0-9a-f]{64}$/;
+const TOKEN_ROLES = ['composer', 'worker'];
 
 function createTokenRegistry(options) {
   const randomBytes = (options && options.randomBytes) || crypto.randomBytes;
@@ -69,11 +70,14 @@ function createTokenRegistry(options) {
   const byHash = new Map(); // sha256(token) -> identity
   const hash = (t) => crypto.createHash('sha256').update(t, 'utf8').digest('hex');
   return {
-    // identity: { caller_id, role } — the caller_id is an Id the app chose (the Composer pane's id)
+    // identity: { caller_id, role } — the caller_id is an Id the app chose (the Composer pane's id);
+    // role is 'composer' (the default) or 'worker', nothing else
     mint(identity) {
       if (!identity || !contracts.schemas.Id.safeParse(identity.caller_id).success) throw new TypeError('a token needs a caller_id');
+      const role = identity.role === undefined ? 'composer' : identity.role;
+      if (!TOKEN_ROLES.includes(role)) throw new TypeError(`a token's role is one of ${TOKEN_ROLES.join(', ')}`);
       const token = randomBytes(32).toString('hex');
-      byHash.set(hash(token), Object.freeze({ caller_id: identity.caller_id, role: identity.role || 'composer' }));
+      byHash.set(hash(token), Object.freeze({ caller_id: identity.caller_id, role }));
       return token;
     },
     resolve(token) {
@@ -239,7 +243,13 @@ function createDispatchCore(deps) {
       // receipt read now; one whose receipt may still be landing holds this brief (receipt_pending).
       await settle(p);
       await deliverCounted(p); // a brief held for that turn goes in first, in order
-      if (watch.unsettled(p.pane_id)) throw new Refused('receipt_pending', 'the last turn ended moments ago and its receipt is not in yet; send the brief again in a few seconds');
+      if (watch.unsettled(p.pane_id)) {
+        // Mako can't read the last turn's receipt (a locked file, a missing folder): say so, since
+        // waiting a few seconds won't help; Blue has been told (lane-watch.js, V3a).
+        const readError = watch.readErrorOf(p.pane_id);
+        if (readError) throw new Refused('receipt_pending', `the last turn's receipt can't be read, so its turn isn't counted yet: ${readError}`.slice(0, 300));
+        throw new Refused('receipt_pending', 'the last turn ended moments ago and its receipt is not in yet; send the brief again in a few seconds');
+      }
       check(watch.mayBrief(p.pane_id));
       const rebrief = watch.isRebrief(p.pane_id);
       const key = `${p.plan_id}\u0000${p.lane_id}`;
@@ -570,8 +580,9 @@ function toLanePath(worktree, file) {
 
 function createDispatchMcpServer(core, caller) {
   if (!caller || !contracts.schemas.Id.safeParse(caller.caller_id).success) throw new TypeError('a dispatch server needs a caller');
-  // S78: a worker's token is for its own "ask" server (worker-server.js), never the dispatch tools.
-  if (caller.role === 'worker') throw new TypeError('a worker token never reaches the dispatch server');
+  // S78: only a Composer's token reaches the dispatch tools; a worker's is for its own "ask" server
+  // (worker-server.js). An allowlist, so a role added later is refused until it is named here.
+  if (caller.role !== 'composer') throw new TypeError('only a Composer token reaches the dispatch server');
   const server = new McpServer({ name: SERVER_NAME, version: String(contracts.CONTRACT_VERSION) });
   for (const name of contracts.TOOL_NAMES) {
     const tool = contracts.TOOLS[name];

@@ -18,7 +18,7 @@ const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio
 const contracts = require('./contracts');
 const { buildPipeName, createDispatchPipe } = require('./dispatch-pipe');
 const { createTokenRegistry, createDispatchMcpServer } = require('./dispatch-server');
-const { createAskBroker, createWorkerMcpServer, SERVER_NAME } = require('./worker-server');
+const { createAskBroker, createWorkerMcpServer, SERVER_NAME, MAX_CARDS_PER_PANE } = require('./worker-server');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -99,6 +99,56 @@ async function main() {
     }
   }
 
+  process.stdout.write('#539: a cancelled ask, and the cards a pane may have up\n');
+  {
+    const { b, events, timers } = broker();
+    const ac = new AbortController();
+    const p = b.ask('pane-5', { question: 'Which test runner?' }, { signal: ac.signal });
+    ac.abort();
+    const out = await withTimeout(p, 2000, 'the cancelled ask').catch((e) => ({ error: e.message }));
+    assert(out.answered === false && !('answer' in out), 'a cancelled ask tells the worker "not answered"');
+    assert(events.filter((e) => e.type === 'question_expired').length === 1 && b.pending()[0].waiting === false, 'its question is marked expired, and the card stays up for Blue');
+    assert(timers[0].cleared, 'and its wait timer is cleared');
+    timers[0].fn();
+    assert(events.filter((e) => e.type === 'question_expired').length === 1, 'the timer firing later expires nothing twice');
+    const late = b.answer(out.question_id, 'node');
+    assert(late.ok && late.delivered === false, 'Blue\'s later answer says the worker stopped waiting');
+  }
+  {
+    const { b, events } = broker();
+    const ac = new AbortController();
+    ac.abort();
+    let threw = null;
+    try { b.ask('pane-5', { question: 'x' }, { signal: ac.signal }); } catch (e) { threw = e; }
+    assert(threw && threw.name === 'AskError' && /cancelled/.test(threw.message) && events.length === 0, 'an ask already cancelled is refused and shows no card');
+  }
+  {
+    const { b, events } = broker();
+    const ac = new AbortController();
+    const p = b.ask('pane-5', { question: 'Keep it?', options: ['yes', 'no'] }, { signal: ac.signal });
+    b.answer('q-id1', 'yes');
+    ac.abort();
+    assert((await p).answer === 'yes' && !events.some((e) => e.type === 'question_expired'), 'a cancel after Blue answered changes nothing');
+  }
+  {
+    const { b, timers } = broker();
+    const first = b.ask('pane-6', { question: 'First?' });
+    timers[0].fn();
+    await first;
+    const second = b.ask('pane-6', { question: 'Second?' });
+    assert(b.pending().length === 2 && b.pending()[0].waiting === false && b.pending()[1].waiting === true, 'once a question expires the worker may ask again: a second card goes up while the first stays');
+    timers[1].fn();
+    await second;
+    b.ask('pane-6', { question: 'Third?' });
+    timers[2].fn();
+    let threw = null;
+    try { b.ask('pane-6', { question: 'Fourth?' }); } catch (e) { threw = e; }
+    assert(MAX_CARDS_PER_PANE === 3 && threw && threw.name === 'AskError' && /3 questions up for Blue/.test(threw.message), 'expired cards count: a pane has at most 3 cards up for Blue');
+    b.answer('q-id1', 'ok');
+    assert(b.ask('pane-6', { question: 'Fourth, after an answer?' }) instanceof Promise, 'once Blue answers one, the pane may ask again');
+    assert(b.ask('pane-8', { question: 'Another pane?' }) instanceof Promise, 'the cap is per pane');
+  }
+
   process.stdout.write('End to end: exactly one tool\n');
   const suffix = crypto.randomBytes(8).toString('hex');
   const pipeName = process.platform === 'win32' ? buildPipeName(suffix, { platform: 'win32' }) : buildPipeName(suffix, { platform: 'linux', socketDir: dir });
@@ -127,6 +177,15 @@ async function main() {
     b.answer(q.question_id, 'drop');
     const res = await withTimeout(call, 5000, 'ask');
     assert(!res.isError && res.structuredContent.answered === true && res.structuredContent.answer === 'drop', 'the worker gets Blue\'s answer through the tool');
+    // The worker's client cancels its call: the request's abort signal reaches the broker.
+    const ac = new AbortController();
+    const cancelled = client.callTool({ name: 'ask', arguments: { question: 'Cancel me?' } }, undefined, { signal: ac.signal }).catch((e) => e);
+    for (let i = 0; i < 50 && events.filter((e) => e.type === 'worker_question').length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+    ac.abort();
+    await withTimeout(cancelled, 5000, 'cancelled ask');
+    for (let i = 0; i < 50 && !events.some((e) => e.type === 'question_expired'); i++) await new Promise((r) => setTimeout(r, 20));
+    const exp = events.find((e) => e.type === 'question_expired');
+    assert(exp && exp.pane_id === 'pane-7' && b.pending().some((x) => x.question_id === exp.question_id && x.waiting === false), 'a call the worker cancels expires its question; the card stays up for Blue');
   } finally {
     try { await client.close(); } catch { /* closed */ }
     await pipe.stop();
@@ -140,8 +199,33 @@ async function main() {
     threw = null;
     try { createDispatchMcpServer({ handle: async () => ({}) }, { caller_id: 'pane-7', role: 'worker' }); } catch (e) { threw = e; }
     assert(threw !== null, 'the dispatch server refuses a worker\'s token');
-    const composerTokens = createTokenRegistry();
-    assert(composerTokens.resolve(token) === null, 'the workers\' registry is separate: a worker token means nothing to the Composer\'s');
+    threw = null;
+    try { createDispatchMcpServer({ handle: async () => ({}) }, { caller_id: 'pane-7', role: 'web-scout' }); } catch (e) { threw = e; }
+    assert(threw !== null, 'the dispatch server refuses any role but a Composer\'s (an allowlist)');
+    threw = null;
+    try { createTokenRegistry().mint({ caller_id: 'pane-7', role: 'admin' }); } catch (e) { threw = e; }
+    assert(threw instanceof TypeError, 'a token is minted only for a Composer or a worker');
+  }
+  {
+    // End to end: a worker-role token on the Composer's own listener gets no dispatch tools.
+    const suffix2 = crypto.randomBytes(8).toString('hex');
+    const pipeName2 = process.platform === 'win32' ? buildPipeName(suffix2, { platform: 'win32' }) : buildPipeName(suffix2, { platform: 'linux', socketDir: dir });
+    const tokens2 = createTokenRegistry();
+    const handled = [];
+    const core = { handle: async (...a) => { handled.push(a); return { ok: {} }; } };
+    const pipe2 = createDispatchPipe({ net, pipeName: pipeName2, tokens: tokens2, serve: (id) => createDispatchMcpServer(core, id), log: () => {}, handshakeMs: 500 });
+    assert((await pipe2.start()).ok, 'the Composer\'s listener starts');
+    const wtok = tokens2.mint({ caller_id: 'pane-7', role: 'worker' });
+    const t2 = new StdioClientTransport({ command: process.execPath, args: [SHIM], env: { PATH: process.env.PATH || '', MAKO_DISPATCH_PIPE: pipeName2, MAKO_DISPATCH_TOKEN: wtok }, stderr: 'pipe' });
+    const c2 = new Client({ name: 'worker-on-dispatch', version: '1' });
+    let tools2 = null;
+    try {
+      await withTimeout(c2.connect(t2), 5000, 'connect');
+      tools2 = (await withTimeout(c2.listTools(), 3000, 'listTools')).tools;
+    } catch { tools2 = null; }
+    try { await c2.close(); } catch { /* closed */ }
+    await pipe2.stop();
+    assert((tools2 === null || tools2.length === 0) && handled.length === 0, 'a worker token on the Composer\'s listener can\'t connect or lists no tools, and reaches no dispatch call');
   }
 }
 

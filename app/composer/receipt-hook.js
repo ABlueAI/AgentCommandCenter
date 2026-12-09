@@ -25,8 +25,9 @@
 //
 // EXIT CODE: always 0, and nothing on stdout or stderr: a hook's output lands in the worker's
 // transcript, and a non-zero exit could block the turn. A failure here shows up in the app as
-// "receipt not received" (the receipt watch, lane-watch.js), never as silence: the watch notices a
-// turn that ended with no record.
+// "receipt not received (no receipt record was written)", or, when the receipts folder is missing,
+// as a read error naming the folder (receipt-store.js; the watch, lane-watch.js), never as silence:
+// the watch notices a turn that ended with no record.
 
 const path = require('path');
 
@@ -64,15 +65,32 @@ function buildRecord(payloadText, at) {
   return { ...base, state: 'text', message: m };
 }
 
+// On Windows a rename over a file the app (or antivirus) has open fails for a moment with one of
+// these; it is tried again a few times, well inside the hook's 2-second budget.
+const RENAME_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const RENAME_RETRY_DELAYS_MS = [25, 50, 100, 200, 400]; // 775 ms at most
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 // Writes the record atomically: a temporary file in the same folder, then a rename over the target.
-function writeRecord(fs, file, record) {
+// opts.sleep (tests): how to wait between rename tries.
+function writeRecord(fs, file, record, opts) {
+  const sleep = opts && typeof opts.sleep === 'function' ? opts.sleep : sleepSync;
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(record), { encoding: 'utf8', mode: 0o600 });
-  try {
-    fs.renameSync(tmp, file);
-  } catch (e) {
-    try { fs.unlinkSync(tmp); } catch { /* nothing left to clean */ }
-    throw e;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(tmp, file);
+      return;
+    } catch (e) {
+      if (e && RENAME_RETRY_CODES.has(e.code) && attempt < RENAME_RETRY_DELAYS_MS.length) {
+        sleep(RENAME_RETRY_DELAYS_MS[attempt]);
+        continue;
+      }
+      try { fs.unlinkSync(tmp); } catch { /* nothing left to clean */ }
+      throw e;
+    }
   }
 }
 
@@ -115,4 +133,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { FILE_ENV, RECORD_VERSION, RECEIPT_MAX_BYTES, STDIN_LIMIT_BYTES, isReceiptFile, buildRecord, writeRecord, receiptHookSettings };
+module.exports = { FILE_ENV, RECORD_VERSION, RECEIPT_MAX_BYTES, STDIN_LIMIT_BYTES, RENAME_RETRY_DELAYS_MS, isReceiptFile, buildRecord, writeRecord, receiptHookSettings };

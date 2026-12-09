@@ -14,13 +14,17 @@
 //               read error, also carries why: 'read_error')
 //   none        no receipt this turn: no record at all, a record from an earlier turn, or a final
 //               message with no receipt block. `why` says which, so the watch can tell "no receipt"
-//               from "receipt not received" (the hook never wrote).
+//               from "receipt not received" (no record was written). A read with no turn start
+//               (`since`) answers none with why 'no_turn': with no turn, no record can be its.
+//               A missing receipts folder is Mako's own fault (the hook had nowhere to write), so
+//               it is a read error that names the folder, not the worker's "not received".
 //
 // deps:
 //   fs              node's fs (readFileSync, statSync)
 //   fileFor(pane)   the pane's record file (an absolute path receipt-hook.isReceiptFile accepts), or
 //                   null when the pane has none (not a worker the app started)
 
+const path = require('path');
 const { parseReceiptMessage, RECEIPT_MAX_BYTES } = require('./contracts');
 const { isReceiptFile, RECORD_VERSION, RECEIPT_MAX_BYTES: HOOK_MAX } = require('./receipt-hook');
 
@@ -42,23 +46,37 @@ function createReceiptStore(deps) {
   if (!d.fs || typeof d.fs.readFileSync !== 'function' || typeof d.fs.statSync !== 'function') throw new TypeError('receipt store needs fs');
   if (typeof d.fileFor !== 'function') throw new TypeError('receipt store needs fileFor');
 
+  // No record: "not received" when the receipts folder is there (the hook didn't write), or a read
+  // error naming the folder when it is missing (the hook had nowhere to write; Mako's fault).
+  function missing(file) {
+    const dir = /[\\]/.test(file) ? path.win32.dirname(file) : path.posix.dirname(file);
+    try {
+      if (!d.fs.statSync(dir).isDirectory()) return readError('the receipts folder is not a folder, so no receipt record could be written');
+    } catch (e) {
+      if (e && e.code === 'ENOENT') return readError('the receipts folder is missing, so no receipt record could be written');
+      return readError(`the receipts folder can't be checked (${(e && e.code) || 'error'})`);
+    }
+    return { state: 'none', why: 'not_received' };
+  }
+
   // read(paneId, since) -> { state, receipt?, reason?, at?, why? }
   //   since: the ISO time this turn's brief went in; a record written before it is an earlier
-  //   turn's and doesn't count (absent: any record counts).
+  //   turn's and doesn't count. Absent or unreadable: no turn has started, so none, why 'no_turn'.
   function read(paneId, since) {
+    if (typeof since !== 'string' || Number.isNaN(Date.parse(since))) return { state: 'none', why: 'no_turn' };
     let file;
     try { file = d.fileFor(paneId); } catch (e) { return readError(`the receipt file for ${paneId} can't be named (${e && e.message ? e.message : e})`); }
     if (file === null || file === undefined) return { state: 'none', why: 'no_receipt_file' };
     if (!isReceiptFile(file)) return unreadable('the receipt file is not in the app\'s receipts folder');
     let size;
     try { size = d.fs.statSync(file).size; } catch (e) {
-      if (e && e.code === 'ENOENT') return { state: 'none', why: 'not_received' };
+      if (e && e.code === 'ENOENT') return missing(file);
       return readError(`the receipt record can't be read (${(e && e.code) || 'error'})`);
     }
     if (size > RECORD_MAX_BYTES) return unreadable(`the receipt record is larger than ${RECORD_MAX_BYTES} bytes`);
     let text;
     try { text = d.fs.readFileSync(file, 'utf8'); } catch (e) {
-      if (e && e.code === 'ENOENT') return { state: 'none', why: 'not_received' };
+      if (e && e.code === 'ENOENT') return missing(file);
       return readError(`the receipt record can't be read (${(e && e.code) || 'error'})`);
     }
     if (Buffer.byteLength(text, 'utf8') > RECORD_MAX_BYTES) return unreadable(`the receipt record is larger than ${RECORD_MAX_BYTES} bytes`);

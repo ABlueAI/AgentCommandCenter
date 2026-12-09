@@ -276,10 +276,13 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   `unreadable` with the reason (a malformed record, a message that wasn't text or was too large, a
   file that can't be read, which also carries `why: "read_error"`, Mako's own fault and never the
   worker's), or `none` with `why`: `no_receipt` (a final message with no block, or none at all),
-  `not_received` (no record: the hook never wrote) or `earlier_turn` (a record older than this
-  turn's brief, which never counts). The adapter's `receipt` call uses it as its `readReceipt`
-  dependency, built with `receiptReader(store, watch)`, which passes the turn's start on every read
-  (a bare `store.read(pane)` would let an earlier turn's receipt count).
+  `not_received` (no record was written), `earlier_turn` (a record older than this turn's brief,
+  which never counts), `no_turn` (a read with no turn start: no record counts) or
+  `no_receipt_file` (a pane with no record file). A missing receipts folder is a read error that
+  names the folder (the hook had nowhere to write), not `not_received`. The adapter's `receipt`
+  call uses it as its `readReceipt` dependency, built with `receiptReader(store, watch)`, which
+  passes the turn's start on every read. The hook tries its rename again a few times on Windows'
+  `EPERM`, `EACCES` and `EBUSY`, within its 2-second budget.
 - `lane-watch.js`: bookkeeping only; it types, starts and stops nothing. **V3a:** a receipt saying
   `failed`, an unreadable receipt, or a turn that ended with no receipt (including "receipt not
   received") is a failure. After the first, one re-brief may go in under the lane's own tier: Tier 1
@@ -288,9 +291,11 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   log) and `send_brief` answers `rebrief_limit_reached`. A turn that ends while the pane waits on
   Blue, waits for a usage reset (with or without a readable reset time), is paused, or after an Esc
   sent while it was still running doesn't count, whatever its record says (an Esc can cut a receipt
-  off); an unreadable one is still shown to Blue. A state change that arrives while a brief's
-  send waits for its confirmation belongs to the new turn, so a turn that starts and ends between
-  two polls is still counted. Every turn is counted before the next brief goes
+  off); an unreadable one is still shown to Blue, and a `failed` one from such a turn gives no
+  signal. A state change that arrives while a brief's send waits for its confirmation belongs to
+  the new turn, so a turn that starts and ends between two polls is still counted; an Esc, Pause
+  all or usage stop that arrives then excuses the new turn (`onInterrupt` returns a token that
+  `undoInterrupt` takes back when the Esc can't be sent). Every turn is counted before the next brief goes
   in: `send_brief` reads the receipt of a turn that ended and isn't counted yet (answering
   `receipt_pending` while it may still be landing), and a brief queued while the pane worked is
   delivered only after the turn before it is counted, and dropped visibly if that turn failed or
@@ -303,20 +308,27 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   hook and the status reporter are separate `Stop` hooks). A status that can't be read is not the
   end of a turn (it is also how a long model or tool call looks once the status goes stale): Blue
   gets a warning after 15 seconds, and it counts as a turn whose `Stop` never arrived after 30
-  minutes. Mako's own read error is shown once per turn and not counted. **V4d:** 90 minutes since a lane's first brief
-  with no `done` receipt gives `long_run`, once. **V7:** 5 failed tool calls in a row give
+  minutes. Mako's own read error is not counted: it is shown at once and again every 10 minutes
+  while it lasts, and `send_brief`'s `receipt_pending` names it. A pane the core owns with no
+  receipt file is a wiring fault: a warning, and the turn counts with no failure. **V4d:** 90
+  minutes since a lane's first brief with no `done` receipt gives `long_run`, once, and only while
+  the lane is working (its turn open and not ended, not waiting on Blue, paused, waiting for a
+  reset or gone, and not failed twice). **V7:** 5 failed tool calls in a row give
   `failed_tries`, once per run; a usage stop gives `waiting_for_reset` with "waiting for reset at
   HH:MM", and while it waits neither warning fires. None of them stops anything.
 - `worker-server.js`: the workers' own tool server (V2b), exactly one tool, `ask` (`question` up to
   1,000 characters, optional 2 to 4 `options`; answers `question_id`, `answered`, and the `answer`
   exactly when answered). The question becomes a `worker_question` card; only `answer()`, an
   app-only call from Blue's click, answers it (with buttons, only one of them); after 10 minutes the
-  worker hears `answered: false` and the card stays up. One open question per pane. The event log
+  worker hears `answered: false` and the card stays up; a call the worker cancels (the MCP
+  request's abort signal) ends its wait the same way. One open question per pane, and at most 3
+  cards up per pane, expired ones included, until Blue answers one. The event log
   gets a `state` record that the pane asked Blue, without the worker's text, so a card that can't
   be shown refuses the `ask` with the reason rather than leaving the worker to wait. It runs on the same
   listener and shim as the dispatch server (`dispatch-pipe.js`, `dispatch-shim.js`), as a second
-  listener with its own token registry, minted with `role: "worker"`; the dispatch server refuses a
-  worker token and the worker server refuses any other.
+  listener with its own token registry, minted with `role: "worker"`. A token's role is
+  `composer` or `worker`, nothing else; the dispatch server takes only a `composer` token (an
+  allowlist) and the worker server only a `worker` one.
 
 The dispatch core takes the watch as `watch` (or makes one on its clock), feeds it from
 `send_brief`, `read_receipt`, `interrupt`, Pause all and `onPaneState`, and adds app-only

@@ -7,7 +7,7 @@
 // not received"). V4d: the long-run warning fires once and stops nothing. V7: five failed tries in a
 // row fire once per run; a usage stop shows "waiting for reset at HH:MM" and holds the warnings.
 
-const { createLaneWatch, LONG_RUN_MS, RECEIPT_GRACE_MS, UNKNOWN_GRACE_MS, FAILED_TRIES_LIMIT } = require('./lane-watch');
+const { createLaneWatch, LONG_RUN_MS, RECEIPT_GRACE_MS, UNKNOWN_GRACE_MS, FAILED_TRIES_LIMIT, READ_ERROR_RETELL_MS } = require('./lane-watch');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -161,7 +161,7 @@ process.stdout.write('V3a: every turn is counted, an Esc only excuses a running 
   w.onState('p', 'turn_ended');
   assert(w.unsettled('p'), 'a turn that ended and isn\'t counted is unsettled (the core reads its receipt before the next brief)');
   const was = w.onInterrupt('p'); // Esc into a turn that already ended
-  assert(was === false, 'onInterrupt gives the previous value');
+  assert(was.was === false && Number.isInteger(was.seq), 'onInterrupt gives the previous value and its excuse, for undoInterrupt');
   assert(types(w.onReceipt('p', NONE)) === 'no_receipt,rebrief_allowed', 'an Esc into a turn that already ended doesn\'t excuse it');
 }
 {
@@ -249,6 +249,116 @@ process.stdout.write('V7: failed tries and waiting for reset\n');
   assert(w.onUsageLimit('p', 'soon').type === 'warning', 'a usage stop with no readable time is a named warning');
   advance(4 * 60 * 60 * 1000);
   assert(!w.isWaitingForReset('p'), 'after the reset time it no longer waits');
+}
+
+process.stdout.write('#539: the long-run warning only for a lane that is working\n');
+for (const [label, setup] of [
+  ['idle (its turn ended)', (w) => { w.onState('p', 'working'); w.onState('p', 'turn_ended'); }],
+  ['waiting on Blue', (w) => w.onState('p', 'needs_you')],
+  ['paused', (w) => w.onState('p', 'paused')],
+  ['gone', (w) => w.onState('p', 'gone')],
+  ['red (it failed twice)', (w) => {
+    for (let i = 0; i < 2; i++) { w.onState('p', 'turn_ended'); w.onReceipt('p', FAILED); w.onBriefSent('p'); }
+    w.onState('p', 'working');
+  }],
+]) {
+  const { w, advance } = rig();
+  w.onBriefSent('p');
+  setup(w);
+  advance(LONG_RUN_MS * 2);
+  assert(w.tick().every((x) => x.type !== 'long_run') && !w.view('p').long_run, `no long-run warning for a lane that is ${label}`);
+}
+{
+  const { w, advance } = rig();
+  w.onBriefSent('p'); w.onState('p', 'needs_you');
+  advance(LONG_RUN_MS);
+  assert(w.tick().every((x) => x.type !== 'long_run'), 'none while it waits on Blue past 90 minutes');
+  w.onState('p', 'working');
+  assert(types(w.tick()) === 'long_run', 'and it fires once the lane is working again');
+}
+{
+  const { w, advance } = rig();
+  w.onBriefSent('p'); w.onState('p', 'working');
+  advance(LONG_RUN_MS - 10 * 60 * 1000);
+  w.onState('p', 'unknown'); // a long tool call: the status went stale
+  advance(10 * 60 * 1000);
+  assert(w.tick().some((x) => x.type === 'long_run'), 'a status unreadable for less than 30 minutes still counts as working');
+}
+{
+  const { w, advance } = rig();
+  w.onBriefSent('p'); w.onState('p', 'working');
+  advance(LONG_RUN_MS - UNKNOWN_GRACE_MS);
+  w.onState('p', 'unknown');
+  advance(UNKNOWN_GRACE_MS);
+  assert(w.tick().every((x) => x.type !== 'long_run'), 'one unreadable for 30 minutes is a turn whose Stop never arrived, not a working lane');
+}
+
+process.stdout.write('#539: a read error that lasts\n');
+{
+  const { w, advance } = rig();
+  w.onBriefSent('p'); w.onState('p', 'turn_ended');
+  const err = { state: 'unreadable', why: 'read_error', reason: 'the receipt record can\'t be read (EACCES)' };
+  assert(types(w.onReceipt('p', err)) === 'receipt_unreadable' && w.unsettled('p'), 'the first read error is told and the turn stays uncounted');
+  assert(w.readErrorOf('p') === err.reason, 'the read error is named for the core\'s refusal');
+  advance(READ_ERROR_RETELL_MS - 1);
+  assert(w.onReceipt('p', err).length === 0, 'not told again within the retell time');
+  advance(1);
+  const again = w.onReceipt('p', err);
+  assert(types(again) === 'receipt_unreadable' && again[0].again === true, 'told again once the read error has lasted the retell time');
+  assert(w.failuresOf('p') === 0 && w.unsettled('p'), 'never charged to the worker');
+  assert(w.onReceipt('p', OK).length === 0 && !w.unsettled('p') && w.readErrorOf('p') === null, 'the next good read counts the turn and clears the read error');
+}
+{
+  const { w } = rig();
+  w.onBriefSent('p'); w.onState('p', 'turn_ended');
+  w.onReceipt('p', { state: 'unreadable', why: 'read_error', reason: 'EBUSY' });
+  w.onBriefSent('p');
+  assert(w.readErrorOf('p') === null, 'a new turn starts with no read error');
+}
+
+process.stdout.write('#539: a pane with no receipt file is a wiring fault\n');
+{
+  const { w } = rig();
+  w.onBriefSent('p'); w.onState('p', 'working');
+  assert(w.onReceipt('p', { state: 'none', why: 'no_receipt_file' }).length === 0, 'nothing while the turn runs');
+  w.onState('p', 'turn_ended');
+  const s = w.onReceipt('p', { state: 'none', why: 'no_receipt_file' });
+  assert(types(s) === 'warning' && /wiring fault/.test(s[0].warnings[0]), 'a named warning, not "no receipt"');
+  assert(w.failuresOf('p') === 0 && !w.unsettled('p') && w.mayBrief('p') === null, 'not a failure, and the turn is counted so briefs go on');
+}
+
+process.stdout.write('#539: an Esc or usage stop during a send is kept\n');
+for (const [label, excuse] of [
+  ['an Esc', (w) => w.onInterrupt('p')],
+  ['Pause all\'s Esc', (w) => w.onInterrupt('p')],
+  ['a usage stop', (w) => w.onUsageLimit('p', '2026-12-08T14:00:00Z')],
+]) {
+  const { w } = rig();
+  w.onBriefSent('p'); w.onState('p', 'turn_ended'); w.onReceipt('p', OK); // the last turn is counted
+  const since = w.mark(); // the next brief's paste starts
+  excuse(w); // lands while the send waits for its confirmation
+  w.onState('p', 'working'); w.onState('p', 'turn_ended');
+  w.onBriefSent('p', undefined, since);
+  assert(w.onReceipt('p', FAILED).length === 0 && w.failuresOf('p') === 0, `${label} that came during the send excuses the new turn`);
+}
+{
+  const { w } = rig();
+  w.onBriefSent('p'); w.onState('p', 'turn_ended'); w.onReceipt('p', OK);
+  const since = w.mark();
+  const tok = w.onInterrupt('p');
+  w.undoInterrupt('p', tok); // the Esc couldn't be sent
+  w.onState('p', 'working'); w.onState('p', 'turn_ended');
+  w.onBriefSent('p', undefined, since);
+  assert(types(w.onReceipt('p', FAILED)) === 'rebrief_allowed', 'an Esc that was undone excuses nothing');
+}
+{
+  const { w } = rig();
+  w.onBriefSent('p'); w.onState('p', 'turn_ended'); w.onReceipt('p', OK);
+  w.onInterrupt('p');
+  const since = w.mark(); // an Esc before this paste belongs to the turn before
+  w.onState('p', 'working'); w.onState('p', 'turn_ended');
+  w.onBriefSent('p', undefined, since);
+  assert(types(w.onReceipt('p', FAILED)) === 'rebrief_allowed', 'an Esc from before the paste doesn\'t excuse the new turn');
 }
 
 process.stdout.write(`\ncomposer-lane-watch: ${passed} passed, ${failed} failed\n`);

@@ -24,8 +24,16 @@
 //        which is also what a long model call or tool call looks like once the status goes stale)
 //        is not the end of a turn: Blue gets a warning after the grace time, and it counts as a
 //        turn whose Stop never arrived only after UNKNOWN_GRACE_MS (30 minutes).
+//        A receipt Mako itself can't read (why 'read_error': a busy or locked file, a missing
+//        receipts folder, a file that can't be named) is not the worker's failure and doesn't count
+//        the turn: the brief waits (the refusal names the read error), and Blue is told at the first
+//        one and again every READ_ERROR_RETELL_MS while it lasts. A pane the core owns with no
+//        receipt file at all (why 'no_receipt_file') is Mako's wiring fault: Blue gets a warning,
+//        the turn is counted with no failure, and briefs go on.
 //   V4d  "long run": a lane working LONG_RUN_MS (90 minutes, a placeholder until real lanes are
-//        measured) since its first brief with no good receipt turns red, once. Nothing stops.
+//        measured) since its first brief with no good receipt turns red, once. Nothing stops. Only
+//        a lane that is working counts: a turn still open that hasn't ended, isn't waiting on Blue,
+//        paused or waiting for a reset, whose pane isn't gone, on a lane that hasn't failed twice.
 //   V7   "failed tries": the same lane's tool calls failing FAILED_TRIES_LIMIT (5) times in a row
 //        turns the node red "stalled", once per run of failures. Nothing stops.
 //        "waiting for reset at HH:MM": a usage stop shows its reset time instead, so it never looks
@@ -38,8 +46,11 @@ const RECEIPT_GRACE_MS = 15 * 1000;
 const UNKNOWN_GRACE_MS = 30 * 60 * 1000;
 const FAILED_TRIES_LIMIT = 5;
 const MAX_REBRIEFS = 1; // V3a: one new brief after a failure, never a third try
+const READ_ERROR_RETELL_MS = 10 * 60 * 1000; // a read error that lasts is told to Blue again
 
 const EXCUSING_STATES = new Set(['needs_you', 'paused', 'waiting_for_reset']);
+// States in which a lane isn't working, for the long-run warning (turn_ended is ended()).
+const NOT_WORKING = new Set([...EXCUSING_STATES, 'turn_ended', 'gone']);
 
 function hhmm(date) {
   const p = (n) => String(n).padStart(2, '0');
@@ -53,20 +64,23 @@ function createLaneWatch(deps) {
   const graceMs = Number.isInteger(d.receiptGraceMs) ? d.receiptGraceMs : RECEIPT_GRACE_MS;
   const unknownGraceMs = Number.isInteger(d.unknownGraceMs) ? d.unknownGraceMs : UNKNOWN_GRACE_MS;
   const triesLimit = Number.isInteger(d.failedTriesLimit) ? d.failedTriesLimit : FAILED_TRIES_LIMIT;
+  const retellMs = Number.isInteger(d.readErrorRetellMs) ? d.readErrorRetellMs : READ_ERROR_RETELL_MS;
   const formatTime = typeof d.formatTime === 'function' ? d.formatTime : hhmm;
   const lanes = new Map();
   const t = () => now().getTime();
-  let seq = 0; // orders state events, so a brief's start can replay those that came during its send
+  let seq = 0; // orders state events (and excuses), so a brief's start can replay those that came during its send
   const RECENT_MAX = 20;
 
   function lane(paneId) {
     if (!lanes.has(paneId)) {
       lanes.set(paneId, {
         firstBriefAt: null, turnStart: null, turnOpen: false, turnHandled: false, excused: false,
-        idleSince: null, unknownSince: null, unknownTold: false, readErrorTold: false,
-        failures: 0, lastFailure: null, laneFailedTold: false,
+        idleSince: null, unknownSince: null, unknownTold: false, readError: null, readErrorToldAt: null,
+        lastState: null, failures: 0, lastFailure: null, laneFailedTold: false,
         goodReceipt: false, longRunTold: false, failedStreak: 0, streakTold: false, resetAt: null,
-        recent: [], // the last state events: { seq, state, ms }
+        // The last state events, { seq, state, ms }, and excuses, { seq, excuse: true, undone }:
+        // an Esc, Pause all or a usage stop.
+        recent: [],
       });
     }
     return lanes.get(paneId);
@@ -95,6 +109,9 @@ function createLaneWatch(deps) {
   }
   const isRebrief = (paneId) => lane(paneId).failures === MAX_REBRIEFS;
   const failuresOf = (paneId) => (lanes.has(paneId) ? lanes.get(paneId).failures : 0);
+  // The read error that keeps this pane's ended turn uncounted, or null: the core names it when it
+  // holds a brief, so the refusal never says "moments ago" about a receipt Mako can't read.
+  const readErrorOf = (paneId) => (lanes.has(paneId) ? lanes.get(paneId).readError : null);
 
   // Taken just before a brief's paste: the state events after it belong to the new turn.
   const mark = () => seq;
@@ -102,7 +119,9 @@ function createLaneWatch(deps) {
   // A brief was delivered (or queued and then delivered): a new turn starts. `at` is the time taken
   // just before the paste, so a record the turn writes is never older than its start. `since`, the
   // mark() taken then, replays the state events that arrived while the send waited for its
-  // confirmation: a turn that started and ended between two polls is still seen to have ended.
+  // confirmation: a turn that started and ended between two polls is still seen to have ended. An
+  // Esc, Pause all or usage stop that came in that time was aimed at this turn: it stays excused,
+  // whatever states the replay shows around it.
   function onBriefSent(paneId, at0, since) {
     const l = lane(paneId);
     const at = at0 instanceof Date ? at0 : now();
@@ -114,20 +133,34 @@ function createLaneWatch(deps) {
     l.idleSince = null;
     l.unknownSince = null;
     l.unknownTold = false;
-    l.readErrorTold = false;
-    if (Number.isInteger(since)) for (const e of l.recent) if (e.seq > since) applyState(l, e.state, e.ms);
+    l.readError = null;
+    l.readErrorToldAt = null;
+    l.lastState = null;
+    let excusedDuringSend = false;
+    if (Number.isInteger(since)) {
+      for (const e of l.recent) {
+        if (e.seq <= since) continue;
+        if (e.excuse) { if (!e.undone) excusedDuringSend = true; } else applyState(l, e.state, e.ms);
+      }
+    }
+    if (excusedDuringSend) l.excused = true;
   }
   const turnStart = (paneId) => (lanes.has(paneId) ? lanes.get(paneId).turnStart : null);
 
   // A state from pane-status (or 'unknown' when it can't be read).
+  function remember(l, e) {
+    l.recent.push({ seq: ++seq, ...e });
+    if (l.recent.length > RECENT_MAX) l.recent.shift();
+    return seq;
+  }
   function onState(paneId, state) {
     const l = lane(paneId);
     const ms = t();
-    l.recent.push({ seq: ++seq, state, ms });
-    if (l.recent.length > RECENT_MAX) l.recent.shift();
+    remember(l, { state, ms });
     applyState(l, state, ms);
   }
   function applyState(l, state, ms) {
+    l.lastState = state;
     if (EXCUSING_STATES.has(state)) l.excused = true;
     if (state === 'working') { l.excused = false; l.resetAt = null; }
     if (state === 'turn_ended') { if (l.idleSince === null) l.idleSince = ms; } else l.idleSince = null;
@@ -135,21 +168,30 @@ function createLaneWatch(deps) {
   }
 
   // Interrupt (Esc) or Pause all is about to end the turn: it doesn't count as a failure. Only a
-  // turn still running is excused; an Esc into a turn that has already ended changes nothing.
-  // Returns the previous value, for undoInterrupt when the Esc could not be sent.
+  // turn still running is excused; an Esc into a turn that has already ended changes nothing. The
+  // excuse is also remembered, so a brief whose send was waiting for its confirmation (onBriefSent)
+  // keeps it. Returns a token for undoInterrupt, when the Esc could not be sent.
   function onInterrupt(paneId) {
     const l = lane(paneId);
     const was = l.excused;
     if (l.turnOpen && !l.turnHandled && !ended(l, t())) l.excused = true;
-    return was;
+    const at = remember(l, { excuse: true, undone: false });
+    return { was, seq: at };
   }
-  function undoInterrupt(paneId, was) { lane(paneId).excused = was === true; }
+  function undoInterrupt(paneId, token) {
+    const l = lane(paneId);
+    const tk = token && typeof token === 'object' ? token : { was: token === true, seq: null };
+    const e = l.recent.find((x) => x.excuse && x.seq === tk.seq);
+    if (e) e.undone = true;
+    l.excused = tk.was === true;
+  }
 
   // A usage limit (V7): returns the signal to show, once per reset time.
   function onUsageLimit(paneId, resetAt) {
     const l = lane(paneId);
     const when = resetAt instanceof Date ? resetAt : new Date(resetAt);
     l.excused = true; // a usage stop is never a failed turn, whether or not its time can be read
+    remember(l, { excuse: true, undone: false }); // kept by a brief whose send was in flight
     if (Number.isNaN(when.getTime())) return { type: 'warning', pane_id: paneId, warnings: ['a usage stop came with no readable reset time'] };
     const same = l.resetAt !== null && l.resetAt === when.getTime();
     l.resetAt = when.getTime();
@@ -193,16 +235,32 @@ function createLaneWatch(deps) {
     if (!l.turnOpen || l.turnHandled) return out; // a re-read of a turn already counted
     const nowMs = t();
     const detail = r.reason ? { reason: String(r.reason).slice(0, 300) } : {};
-    // Mako couldn't read the file (a busy or locked file, or the read threw): not the worker's
-    // failure. Blue is told once per turn and the next read counts the turn.
+    // Mako couldn't read the file (a busy or locked file, a missing receipts folder, or the read
+    // threw): not the worker's failure, and the turn isn't counted. Blue is told at the first one
+    // and again every READ_ERROR_RETELL_MS while it lasts; the next good read counts the turn.
     if (r.state === 'unreadable' && r.why === 'read_error') {
-      if (!l.readErrorTold) { l.readErrorTold = true; out.push({ type: 'receipt_unreadable', pane_id: paneId, ...detail }); }
+      l.readError = detail.reason || 'the receipt could not be read';
+      if (l.readErrorToldAt === null || nowMs - l.readErrorToldAt >= retellMs) {
+        const again = l.readErrorToldAt !== null;
+        l.readErrorToldAt = nowMs;
+        out.push({ type: 'receipt_unreadable', pane_id: paneId, ...detail, ...(again ? { again: true } : {}) });
+      }
       return out;
+    }
+    l.readError = null;
+    // A pane the core owns has no receipt file: Mako's wiring, never the worker's missing receipt.
+    // Blue is warned, and the turn is counted with no failure, so briefs aren't held for good.
+    if (r.state === 'none' && r.why === 'no_receipt_file') {
+      if (!ended(l, nowMs)) return out;
+      l.turnHandled = true;
+      return [{ type: 'warning', pane_id: paneId, warnings: ['this pane has no receipt file, so its turn can\'t be checked (a wiring fault in Mako, not the worker\'s missing receipt)'] }];
     }
     let reason = null;
     let node = null;
     // A turn ended by Esc, Pause all, a usage stop or a wait on Blue never counts as a failure,
-    // whatever its record says (an Esc can cut a receipt off mid-block); Blue still sees why.
+    // whatever its record says (an Esc can cut a receipt off mid-block). Such a turn gives no failure
+    // signal of its own: a "failed" receipt from it shows nothing, and the node shows only the
+    // pane's state (interrupted, paused, waiting).
     if (r.state === 'ok') {
       if (r.receipt && r.receipt.outcome === 'failed' && !l.excused) reason = 'the receipt says failed';
     } else if (r.state === 'unreadable') {
@@ -216,7 +274,7 @@ function createLaneWatch(deps) {
       const notReceived = r.why === 'not_received' || r.why === 'earlier_turn';
       // The receipt hook may still be writing: a missing record counts only after the grace time.
       if (notReceived && !pastGrace(l, nowMs)) return out;
-      reason = notReceived ? 'receipt not received (the turn ended and no Stop record arrived)' : 'no receipt';
+      reason = notReceived ? 'receipt not received (the turn ended and no receipt record was written)' : 'no receipt';
       node = notReceived ? 'receipt_not_received' : 'no_receipt';
     }
     l.turnHandled = true;
@@ -225,6 +283,11 @@ function createLaneWatch(deps) {
     if (reason) { const s = fail(paneId, reason); if (s) out.push(s); }
     return out;
   }
+
+  // V4d: the lane is working now: its turn is open and hasn't ended, it isn't waiting on Blue,
+  // paused, waiting for a reset or gone, and it hasn't failed twice.
+  const working = (l, nowMs) => l.turnOpen && !l.turnHandled && !ended(l, nowMs) && !l.excused
+    && !NOT_WORKING.has(l.lastState) && l.failures <= MAX_REBRIEFS;
 
   // Called on a timer by the core. Returns signals; receipt_due asks the core to read the receipt
   // of a pane that has been idle past the grace time without one.
@@ -239,7 +302,7 @@ function createLaneWatch(deps) {
         out.push({ type: 'warning', pane_id: paneId, warnings: [`the pane's status can't be read; its receipt is not checked until it can, or after ${Math.round(unknownGraceMs / 60000)} minutes`] });
       }
       if (l.firstBriefAt !== null && !l.goodReceipt && !l.longRunTold && !isWaitingForReset(paneId)
-          && nowMs - l.firstBriefAt >= longRunMs) {
+          && working(l, nowMs) && nowMs - l.firstBriefAt >= longRunMs) {
         l.longRunTold = true;
         out.push({ type: 'long_run', pane_id: paneId, minutes: Math.floor((nowMs - l.firstBriefAt) / 60000), label: 'long run: no receipt yet' });
       }
@@ -253,7 +316,7 @@ function createLaneWatch(deps) {
     return { failures: l.failures, last_failure: l.lastFailure, long_run: l.longRunTold, failed_tries: l.streakTold, waiting_for_reset: isWaitingForReset(paneId) };
   };
 
-  return { mayBrief, isRebrief, failuresOf, unsettled, mark, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
+  return { mayBrief, isRebrief, failuresOf, readErrorOf, unsettled, mark, onBriefSent, turnStart, onState, onInterrupt, undoInterrupt, onUsageLimit, isWaitingForReset, onToolResult, onReceipt, tick, view, forget: (id) => lanes.delete(id) };
 }
 
-module.exports = { createLaneWatch, LONG_RUN_MS, RECEIPT_GRACE_MS, UNKNOWN_GRACE_MS, FAILED_TRIES_LIMIT, MAX_REBRIEFS };
+module.exports = { createLaneWatch, LONG_RUN_MS, RECEIPT_GRACE_MS, UNKNOWN_GRACE_MS, FAILED_TRIES_LIMIT, MAX_REBRIEFS, READ_ERROR_RETELL_MS };
