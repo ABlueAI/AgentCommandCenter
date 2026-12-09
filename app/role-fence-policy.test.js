@@ -353,7 +353,7 @@ section('#389 WEB SCOUT SEARCH GRANT — WebSearch for the fenced web-scout laun
   assert(same(F({ fenced: true, role: 'web-scout', webFetch: L({ fenced: true, role: 'web-scout', controlled: false }) }), ['WebSearch']),
     'an ordinary fenced web-scout pane gets WebSearch and no WebFetch rule');
   assert(same(F({ fenced: true, role: 'web-scout', webFetch: L({ fenced: true, role: 'web-scout', controlled: true }) }),
-    ['WebSearch', 'WebFetch(domain:example.com)']), 'the controlled pane gets WebSearch plus the controlled rule');
+    ['WebFetch(domain:example.com)']), 'the admission-controlled pane keeps exactly its controlled rule, no WebSearch');
   for (const role of ['operator', 'source-scout', 'page-reader', 'builder', 'reviewer', 'Web-Scout', 'web-scout ', null, undefined]) {
     assert(same(F({ fenced: true, role, webFetch: L({ fenced: true, role, controlled: true }) }), []),
       'role ' + JSON.stringify(role) + ' gets no grant');
@@ -362,10 +362,19 @@ section('#389 WEB SCOUT SEARCH GRANT — WebSearch for the fenced web-scout laun
     assert(same(F({ fenced: truthy, role: 'web-scout', webFetch: L({ fenced: true, role: 'web-scout', controlled: true }) }), []),
       'fenced=' + JSON.stringify(truthy) + ' is not strict true: nothing');
   }
-  for (const rule of ['WebFetch(domain:evil.com)', 'WebFetch', 'WebFetch(domain:example.com),Bash', 42]) {
-    assert(same(F({ fenced: true, role: 'web-scout', webFetch: { allowedToolsRule: rule } }), ['WebSearch']),
-      'a webFetch rule other than the controlled one is not passed through: ' + JSON.stringify(rule));
+  const refuses = (input) => {
+    try { F(input); return false; } catch (e) { return e.message === policy.FENCED_ALLOWED_TOOLS_UNEXPECTED_RULE; }
+  };
+  for (const rule of ['WebFetch(domain:evil.com)', 'WebFetch', 'WebFetch(domain:example.com),Bash', 42, '']) {
+    assert(refuses({ fenced: true, role: 'web-scout', webFetch: { allowedToolsRule: rule } }),
+      'a webFetch rule other than the controlled one is refused visibly, never passed through or dropped: ' + JSON.stringify(rule));
   }
+  for (const role of ['operator', 'source-scout', 'page-reader', null]) {
+    assert(refuses({ fenced: true, role, webFetch: { allowedToolsRule: policy.CONTROLLED_WEBFETCH.allowedToolsRule } }),
+      'the exact controlled rule on role ' + JSON.stringify(role) + ' is refused, not granted');
+  }
+  assert(same(F({ fenced: false, role: 'operator', webFetch: { allowedToolsRule: 'WebFetch(domain:evil.com)' } }), []),
+    'an unfenced launch emits nothing whatever webFetch says');
   assert(same(F(undefined), []) && same(F(null), []), 'missing input gets nothing');
   const a = F({ fenced: true, role: 'web-scout' });
   a.push('Bash');

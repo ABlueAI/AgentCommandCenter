@@ -345,13 +345,15 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     if (launch && launch.fenced === true) cmd += ' --disallowedTools ' + FORBIDDEN_TOOLS.concat(pageArgs ? pageArgs.deny : []).join(' ');
     // S15: the one pinned Playwright MCP server (`--strict-mcp-config` loads no other) and its two tools.
     if (pageArgs) cmd += pageArgs.options;
-    // #389 WEB SCOUT SEARCH + CONTROLLED WEBFETCH GRANT, one `--allowedTools` list from
-    // fencedAllowedTools() (role-fence-policy.js): WebSearch for the fenced web-scout pane, plus the
-    // controlled WebFetch rule. `webFetch` comes only from controlledWebFetchLaunch(), computed in
+    // #389 WEB SCOUT SEARCH / CONTROLLED WEBFETCH GRANT, one `--allowedTools` list from
+    // fencedAllowedTools() (role-fence-policy.js): WebSearch for an ordinary fenced web-scout pane, or
+    // the controlled WebFetch rule alone for the admission-controlled one. `webFetch` comes only from controlledWebFetchLaunch(), computed in
     // pty-start from main-owned values AFTER the admission claim; its rule is non-null for the
     // admission-controlled fenced web-scout pane alone. Single quotes keep the parentheses literal
     // inside the powershell -Command string. The fence hook's origin gate is the narrower layer.
-    if (launch && launch.fenced === true && !pageArgs) {
+    // The page reader carries its own MCP list (pageArgs.options) and gets [] here; a non-null WebFetch
+    // rule on any launch other than the fenced web-scout throws, refused visibly by pty-start.
+    if (launch && launch.fenced === true) {
       const allowedTools = fencedAllowedTools({
         fenced: true, role: launch.kind === 'role' ? launch.role : null, webFetch,
       });

@@ -67,7 +67,7 @@ test('fenced role CLI permission flags exactly match the launch policies', () =>
       assert.deepEqual(rules(command, 'disallowedTools'), pageReader
         ? [...FORBIDDEN_TOOLS, ...DENIED_MCP_TOOLS] : [...FORBIDDEN_TOOLS]);
       const expectedAllowed = pageReader ? [...MCP_TOOLS]
-        : role === 'web-scout' ? (controlled ? ['WebSearch', CONTROLLED_WEBFETCH.allowedToolsRule] : ['WebSearch'])
+        : role === 'web-scout' ? (controlled ? [CONTROLLED_WEBFETCH.allowedToolsRule] : ['WebSearch'])
           : [];
       assert.deepEqual(rules(command, 'allowedTools'), expectedAllowed);
       assert.equal(command.includes(' --permission-mode '), false);
@@ -75,7 +75,7 @@ test('fenced role CLI permission flags exactly match the launch policies', () =>
   }
 });
 
-test('#389: WebSearch is pre-allowed for the fenced web-scout launch alone', () => {
+test('#389: WebSearch is pre-allowed for the ordinary fenced web-scout launch alone', () => {
   for (const role of roles) {
     for (const fenced of [true, false]) {
       const launch = { kind: 'role', role, fenced, permissionMode: 'auto' };
@@ -87,10 +87,15 @@ test('#389: WebSearch is pre-allowed for the fenced web-scout launch alone', () 
   // A bare CLI launch and an unclassified call get nothing.
   assert.deepEqual(rules(build({}, { kind: 'cli', cli: 'claude', fenced: true }, null), 'allowedTools'), []);
   assert.deepEqual(rules(build({ role: 'web-scout' }, null, null), 'allowedTools'), []);
-  // A renderer-shaped webFetch object naming another host or a bare WebFetch adds nothing.
+  // A webFetch object naming another host, a bare WebFetch, or the controlled rule on another fenced
+  // role makes the builder throw (pty-start refuses visibly), never a launch with a dropped grant.
   for (const allowedToolsRule of ['WebFetch(domain:evil.com)', 'WebFetch', 'Bash']) {
-    const command = build({}, { kind: 'role', role: 'web-scout', fenced: true }, { allowedToolsRule, mode: 'x' });
-    assert.deepEqual(rules(command, 'allowedTools'), ['WebSearch'], allowedToolsRule + ' is not passed through');
+    assert.throws(() => build({}, { kind: 'role', role: 'web-scout', fenced: true }, { allowedToolsRule, mode: 'x' }),
+      /unexpected webFetch rule/, allowedToolsRule + ' is refused');
+  }
+  for (const role of roles.filter((r) => r !== 'web-scout')) {
+    assert.throws(() => build({}, { kind: 'role', role, fenced: true }, { allowedToolsRule: CONTROLLED_WEBFETCH.allowedToolsRule }),
+      /unexpected webFetch rule/, 'the controlled rule on ' + role + ' is refused');
   }
 });
 

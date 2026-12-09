@@ -138,6 +138,7 @@ function controlledWebFetchLaunch(input) {
 // prompt and a refused prompt cancelled every parallel search with it. MAIN-ISSUED, like
 // FORBIDDEN_TOOLS: no renderer field, role Markdown or prompt text reaches it. It names the bare
 // WebSearch tool only; WebFetch stays behind CONTROLLED_WEBFETCH and the fence hook's origin gate.
+// The admission-controlled pane does not get it: its reviewed live-run tool set stays as it was.
 const WEB_SCOUT_SEARCH_GRANT = Object.freeze({ role: 'web-scout', allowedTools: Object.freeze(['WebSearch']) });
 
 /**
@@ -145,17 +146,25 @@ const WEB_SCOUT_SEARCH_GRANT = Object.freeze({ role: 'web-scout', allowedTools: 
  *
  * The one `--allowedTools` list for a fenced role launch other than the page reader (which carries its
  * own MCP list). `fenced` and `role` are main-owned classification values (strict `true` only);
- * `webFetch` is controlledWebFetchLaunch()'s result. The fenced web-scout pane gets WebSearch; the
- * controlled WebFetch rule is added only when it is exactly CONTROLLED_WEBFETCH's rule. Every other
- * launch gets an empty list, so no flag is emitted.
+ * `webFetch` is controlledWebFetchLaunch()'s result. An ordinary fenced web-scout pane gets WebSearch.
+ * The admission-controlled pane keeps its reviewed tool set unchanged: exactly CONTROLLED_WEBFETCH's
+ * rule and no WebSearch (its live-run limits treat WebSearch as unauthorized there). Any other non-null
+ * rule, or the controlled rule on another launch, THROWS (FENCED_ALLOWED_TOOLS_UNEXPECTED_RULE), which
+ * pty-start turns into a visible `command-build-failed` refusal, never a pane launched without the
+ * grant its admission run expects. Every other launch gets an empty list, so no flag is emitted.
  */
+const FENCED_ALLOWED_TOOLS_UNEXPECTED_RULE = 'fenced-allowed-tools: unexpected webFetch rule';
 function fencedAllowedTools(input) {
   const i = input || {};
   if (i.fenced !== true) return [];
-  const list = i.role === WEB_SCOUT_SEARCH_GRANT.role ? WEB_SCOUT_SEARCH_GRANT.allowedTools.slice() : [];
-  const rule = i.webFetch && i.webFetch.allowedToolsRule;
-  if (i.role === CONTROLLED_WEBFETCH.role && rule === CONTROLLED_WEBFETCH.allowedToolsRule) list.push(rule);
-  return list;
+  const rule = i.webFetch ? i.webFetch.allowedToolsRule : null;
+  if (rule === null || rule === undefined) {
+    return i.role === WEB_SCOUT_SEARCH_GRANT.role ? WEB_SCOUT_SEARCH_GRANT.allowedTools.slice() : [];
+  }
+  if (i.role !== CONTROLLED_WEBFETCH.role || rule !== CONTROLLED_WEBFETCH.allowedToolsRule) {
+    throw new Error(FENCED_ALLOWED_TOOLS_UNEXPECTED_RULE);
+  }
+  return [rule];
 }
 
 // S58 FENCED WEB-READING AGENTS. Every agent that reads the open web runs fenced: this tool
@@ -364,6 +373,7 @@ module.exports = {
   controlledWebFetchProblems: controlledWebFetchProblems,
   controlledWebFetchLaunch: controlledWebFetchLaunch,
   fencedAllowedTools: fencedAllowedTools,
+  FENCED_ALLOWED_TOOLS_UNEXPECTED_RULE: FENCED_ALLOWED_TOOLS_UNEXPECTED_RULE,
   WEB_SCOUT_SEARCH_GRANT: WEB_SCOUT_SEARCH_GRANT,
   FORBIDDEN_TOOLS: FORBIDDEN_TOOLS,
   PATH_CAPABLE_TOOLS: PATH_CAPABLE_TOOLS,

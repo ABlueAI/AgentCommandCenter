@@ -518,9 +518,9 @@ const LEDGER = 'admission-ledger.json';
       fs.writeFileSync(path.join(AGENTS, r + '.md'), src.replace('__CC_HOOK__', deployedHook.replace(/\\/g, '/')), 'utf8');
     }
     const MODE_KEY = 'BLUE_HELM_CONTROLLED_WEBFETCH_MODE';
-    // #389: every fenced web-scout pane pre-allows WebSearch; the controlled one adds the WebFetch rule
-    // to the same single list.
-    const GRANT = "--allowedTools 'WebSearch,WebFetch(domain:example.com)'";
+    // #389: an ordinary fenced web-scout pane pre-allows WebSearch; the admission-controlled one keeps
+    // exactly its WebFetch rule and gets no WebSearch.
+    const GRANT = "--allowedTools 'WebFetch(domain:example.com)'";
     const SEARCH_ONLY = "--allowedTools 'WebSearch'";
     const DENIALS = '--disallowedTools Bash Glob NotebookEdit';
     const userProfileBefore = process.env.USERPROFILE;
@@ -563,7 +563,8 @@ const LEDGER = 'admission-ledger.json';
       assert(r1.loadError === null, 'W1: main.js evaluates under a valid controlled run');
       const c = await start(r1, { role: 'web-scout', cli: 'claude' });
       assert(!!c.spawned && (!c.res || c.res.ok !== false), 'W1: the controlled fenced web-scout pane spawns');
-      assert(c.cmd.split(GRANT).length === 2, 'W1: its command carries the CLI grant exactly once');
+      assert(c.cmd.split(GRANT).length === 2 && c.cmd.split('--allowedTools').length === 2 && c.cmd.indexOf('WebSearch') === -1,
+        'W1: its command carries the CLI grant exactly once, and no WebSearch grant (#389)');
       assert(c.cmd.indexOf(DENIALS + ' ' + GRANT) !== -1, 'W1: directly after the main-issued denials');
       assert(c.cmd.indexOf('evil.com') === -1 && (c.cmd.match(/WebFetch\(/g) || []).length === 1,
         'W1: renderer fields add no rule of their own');
