@@ -70,6 +70,17 @@ eq(S.modeOnScreen([]), null, 'an empty screen: no mode');
 const spoof = [...BANNER, ' Bash command', '   echo "' + RULE + '"', RULE, '❯ x', RULE, '  ⏵⏵ accept edits on (shift+tab to cycle)',
   ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'];
 assert(!S.promptReady(spoof), 'a permission dialog whose agent-printed text spoofs a rule, a prompt and a mode line is not the ready prompt');
+// A resumed pane: the conversation above the input box may hold dialog-like text (#515, Codex's finding).
+const history = ['❯ 1. Fix the tests', '   2. Then trust this folder', '', '● Done. In the picker, Esc to cancel and Enter to confirm.',
+  '  ⎿  ❯ 1. Yes', ''];
+assert(S.promptReady(screen(STATUS.initial, history)), 'a resumed pane is ready: dialog-like text in the conversation above the box is history');
+assert(S.promptReady(screen(STATUS.initial, ['● Earlier reply', '', ' Do you trust the files in this folder?', ' ❯ 1. Yes, proceed', ''])),
+  'once a conversation entry shows, nothing above the input box holds the switch');
+assert(!S.promptReady([...BANNER, '● Earlier reply', RULE, '❯ 1. Yes', RULE]), 'with history above it, a numbered choice in the box itself is still a dialog');
+assert(!S.promptReady([...screen(STATUS.default, history), ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No']),
+  'with history above it, a dialog under the box still holds the switch');
+assert(!S.promptReady([...BANNER, ...history, RULE, ' ❯ No, exit', '   Yes, I trust this folder', ' Enter to confirm · Esc to cancel']),
+  'with history above it, the trust dialog drawn under a rule still holds the switch');
 eq(S.modeOnScreen([...BANNER, RULE, '❯ ', RULE, '  usage', '', '', '', '  ⏵⏵ auto mode on']), null,
   'mode text further down than the status lines under the input box is not read');
 eq(S.modeOnScreen([...BANNER, RULE, '❯ ', '  ⏵⏵ auto mode on']), null, 'an input box with no closing rule: no mode read');
@@ -78,7 +89,7 @@ eq(S.modeOnScreen([...BANNER, RULE, '❯ first line', '  second line of what Blu
 
 // A simulated Claude Code: Shift+Tab steps through `cycle`; the screen shows the prompt from `readyAt`.
 function simulate(opts = {}) {
-  const o = Object.assign({ cycle: ['default', 'acceptEdits', 'plan', 'auto'], start: 0, readyAt: 1000, answers: true, firstStatus: 'initial', dialogUntil: 0 }, opts);
+  const o = Object.assign({ cycle: ['default', 'acceptEdits', 'plan', 'auto'], start: 0, readyAt: 1000, answers: true, firstStatus: 'initial', dialogUntil: 0, history: [] }, opts);
   const sim = { t: 0, at: o.start, cycled: false, writes: [], results: [], timers: [], cleared: [], dropped: 0 };
   sim.lines = () => {
     if (sim.t < o.readyAt) return [...BANNER];
@@ -86,7 +97,7 @@ function simulate(opts = {}) {
     if (o.dialogAfterPress && sim.writes.length >= o.dialogAfterPress) return spoof;
     if (o.dropStatusReads && sim.writes.length === 1 && sim.dropped < o.dropStatusReads) { sim.dropped += 1; return screen(''); }
     const mode = o.cycle[sim.at];
-    return screen(!sim.cycled && o.firstStatus === 'initial' && mode === 'default' ? STATUS.initial : STATUS[mode]);
+    return screen(!sim.cycled && o.firstStatus === 'initial' && mode === 'default' ? STATUS.initial : STATUS[mode], o.history);
   };
   sim.sw = S.createPermissionModeSwitch(Object.assign({
     target: 'auto',
@@ -136,6 +147,12 @@ for (const [target, presses] of [['acceptEdits', 1], ['plan', 2]]) {
   sim.run(30000);
   eq(sim.results.map((r) => [r.ok, r.presses]), [[true, 0]], 'a pane already in auto: no key pressed');
   eq(sim.writes.length, 0, 'nothing written');
+}
+{
+  const sim = simulate({ history });
+  sim.sw.start();
+  sim.run(30000);
+  eq(sim.results.map((r) => [r.ok, r.mode, r.presses]), [[true, 'auto', 3]], 'a resumed pane whose conversation holds dialog-like text still switches');
 }
 {
   const sim = simulate({ readyAt: 500, dialogUntil: 8000 });

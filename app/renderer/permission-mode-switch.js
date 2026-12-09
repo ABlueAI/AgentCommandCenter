@@ -84,9 +84,21 @@
     return null;
   }
 
+  // A line that starts a conversation entry: an assistant reply or tool call (●) or a tool's result (⎿).
+  const CONVERSATION = /^\s*[●⎿]/;
+
+  // The input box is up and no dialog shows. Claude Code draws its live dialog or input box at the
+  // bottom, under the conversation, so once a conversation entry shows above the input box (a resumed
+  // pane), the lines above the box are history: a numbered message there ("❯ 1. Fix the tests") or a
+  // reply that says "Esc to cancel" must not hold the switch back (#515, Codex's finding). Only the box
+  // and what is under it are checked then. With no conversation above it (a first start), the whole
+  // screen is checked, so a start-up dialog drawn above the box still holds it.
   function promptReady(lines) {
-    if (promptLine(lines) < 0) return false;
-    return !lines.some((l) => DIALOG.test(l));
+    const at = promptLine(lines);
+    if (at < 0) return false;
+    const history = lines.slice(0, at - 1).some((l) => CONVERSATION.test(l));
+    const live = history ? lines.slice(at - 1) : lines;
+    return !live.some((l) => DIALOG.test(l));
   }
 
   /**
