@@ -95,7 +95,8 @@ So:
   between its scheduled ones, under the same cap; every fire claims its row by opening a draft
   `Sxx:` PR first, and the later PR for the same row closes itself (docs/RUNNER.md, "Proposed
   runner prompt (verbatim)", step 5), so a row is only ever built once.
-- **The sweeper** (hourly at :37 and on merges) keeps PRs mergeable. The commander never resolves
+- **The sweeper** (every 6 hours by default, hourly on the days docs/SWEEPER.md "Schedule" names,
+  never on a merge) keeps PRs mergeable. The commander never resolves
   conflicts, clears waits or marks PRs ready.
 - **The cap** is `parallel_cap` in docs/RUNNER.md "Runner settings" on `main` (4 today), compared
   with the live units `app/commander-read.js` counts as docs/RUNNER.md counts them: open PRs holding
@@ -108,6 +109,10 @@ So:
 
 ## Stopping it
 
+- **Pause for a night:** tell Mako main "pause tonight", or pause both routines (the PR sweeper
+  and the all-day runner) yourself and tell the commander "stop"; "resume", or un-pausing both,
+  brings them back (docs/SWEEPER.md "Pause for a night"; Blue's question of 2026-12-03). For the
+  commander, "stop" needs nothing more than the paused runner routine, as the next point says.
 - **Pause the routines** on claude.ai/code/routines. Each tick reads the routines with RemoteTrigger
   first, and starts nothing while the "Mako all-day runner" routine is off, so this one switch stops
   the runner, the sweeper (if paused too) and the commander together; the build lanes stop with
@@ -207,7 +212,7 @@ Code's own; before 2026-12-06, a prompt nobody answered). The deny rules keep
 the tick to its one reader: no `gh`, no `curl` and no web fetch (with no credential they couldn't
 write anyway, but they'd let outside text in), and no git command that changes the clone beyond
 the one fast-forward. Step 80 also empties the clone's credential helper (`git config
-credential.helper ""` in the clone), so a failed fetch can't pop up a GitHub sign-in that would
+credential.helper ""` in the clone, typed in PowerShell in the quoted form step 80 gives), so a failed fetch can't pop up a GitHub sign-in that would
 hand the tick a credential. The project's `.claude/settings.json` deny rules and
 `.claude/hooks/account-guard.js` still apply on top. The rule syntax (`//D:/…` for an absolute
 path, a bare tool name for RemoteTrigger) is the builder's reading of the Claude Code permissions

@@ -542,6 +542,38 @@ assert(!/[@＠]codex/i.test(storedRecord), 'the stored-prompt record never write
 assert(runnerFlat.includes('**The all-day runner stays off.**') && runnerFlat.includes('Turning it on needs Blue\'s word') &&
   runnerFlat.includes('one session handles 5 to 7 PRs (all of them when fewer need work), never one session per PR'),
   'docs/RUNNER.md keeps the stays-off rule (suspended while D-108 has the runner on) and batches fix and review waves');
+// Blue's answers of 2026-12-03 (docs/DECISIONS.md, D-096 to D-101) are recorded word for word, and
+// Blue has one way to pause both routines for a night. D-098 and D-099 were replaced before this
+// merged (D-108; D-118 H), so their rule-file text is gone.
+{
+  const decisions = read('docs', 'DECISIONS.md');
+  for (const n of ['D-096', 'D-097', 'D-098', 'D-099', 'D-100', 'D-101']) {
+    assert(decisions.split(`**${n}: `).length === 2, `docs/DECISIONS.md records ${n} exactly once`);
+  }
+  for (const quote of ['"Git, 100%"', '"sticking with the 5x for now will upgrade to (10x?) if its not enough"',
+    '"yes - we will turn it back on when the commander is set up. the H1 is needed for that to be useful."',
+    '"some buidling through the day then 9pm to 3am is sweeper every hour and constantly moving PRs."',
+    '"yes, inside S73 (the agent-list redesign in #402"', '"a - yes block"']) {
+    assert(decisions.includes(quote), `docs/DECISIONS.md quotes Blue word for word: ${quote.slice(0, 30)}`);
+  }
+
+  const pauseAt = sweeper.indexOf('### Pause for a night');
+  const pauseEnd = pauseAt < 0 ? -1 : sweeper.indexOf('\n## ', pauseAt);
+  const pause = pauseAt < 0 || pauseEnd < 0 ? '' : sweeper.slice(pauseAt, pauseEnd).replace(/\s+/g, ' ');
+  assert(pause.includes('Tell Mako main "pause tonight".') && pause.includes('It pauses both routines, the "Mako PR sweeper" and the "Mako all-day runner"')
+    && pause.includes('pause both routines on claude.ai/code/routines, and tell the commander "stop"')
+    && pause.includes('**To resume:** tell Mako main "resume"') && pause.includes('un-pause both yourself'),
+    'docs/SWEEPER.md "Pause for a night" gives both ways to pause and to resume');
+  assert(pause.includes('may wait for the next 01:37 full sweep') && pause.includes('it can end "Sweeper: nothing to do" without having seen those merges')
+    && !pause.includes('tell Mako main when you say "resume"'), 'the pause section says plainly what a pause can delay, with no remedy that does nothing');
+  assert(pause.includes('"NOT READY: <routine> pause not applied (<what it read>)"')
+    && pause.includes('"NOT READY: <routine> resume not applied (<what it read>)"'),
+    'a pause or resume whose read-back differs reaches Blue as NOT READY');
+  assert(runnerFlat.includes('docs/SWEEPER.md "Pause for a night"'), 'docs/RUNNER.md points to the night pause');
+  // D-118 H (2026-12-08): the night schedule (D-099) is dropped; main's "Schedule" stands.
+  assert(!sweeper.includes('37 0-2,7,13,19,21-23') && !sweeperFlat.includes('From the first night the commander runs on H1'),
+    'docs/SWEEPER.md carries no night schedule (D-118 H)');
+}
 const planSyncYml = read('.github', 'workflows', 'plan-sync.yml');
 const crons = [...planSyncYml.matchAll(/^\s*- cron: '([^']+)'/gm)].map((m) => m[1]);
 assert(crons.length === 1 && crons[0] === '17 5,17 * * *', `plan sync runs twice a day, not hourly (got ${crons.join(', ') || 'none'})`);
@@ -593,9 +625,15 @@ assert(!/[@＠]codex/i.test(stored), 'recorded runner prompt never writes Codex\
     ['3. ', '"we need to prioritize maxing out here" (D-077).', '"we need to prioritize maxing out here"; the cap of 4 is recorded as D-108 (docs/DECISIONS.md, 2026-12-06), and Runner settings says 4 too.'],
     ['4. ', 'and his go on the UI on 2026-11-24, D-077)', 'and his go on the UI on 2026-11-24, docs/DECISIONS.md "Blue\'s go on the UI")'],
   ]) {
-    const before = lineOf(stored, prefix);
+    let before = lineOf(stored, prefix);
+    // Override 4 also takes the sweeper's schedule from docs/SWEEPER.md "Schedule" (issue #550).
+    if (prefix === '4. ') {
+      const [oldSchedule, newSchedule] = ['fires at :37 and on every merge', 'fires on the schedule docs/SWEEPER.md "Schedule" gives (every 6 hours by default, never on a merge)'];
+      assert(before.includes(oldSchedule), 'the read-back override 4 keeps the stored schedule wording (a record, not an instruction)');
+      before = before.replace(oldSchedule, newSchedule);
+    }
     assert(before.includes(from) && lineOf(proposed, prefix) === before.replace(from, to),
-      `proposed override ${prefix.trim().replace('.', '')} is the read-back line with only its citation changed`);
+      `proposed override ${prefix.trim().replace('.', '')} is the read-back line with only its citation changed (and, for override 4, the sweeper's schedule)`);
   }
   const overrideSix = lineOf(proposed, '6. Codex\'s pass');
   assert(overrideSix, 'proposed stored text has an override 6 line starting "6. Codex\'s pass"');

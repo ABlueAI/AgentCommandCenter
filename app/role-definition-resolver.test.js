@@ -42,6 +42,7 @@ section('Exact deployed role files');
     fs.renameSync(path.join(agents, 'Web-Scout.md'), deployed);
     const result = resolve();
     assert(result.ok && result.path === deployed && result.text === roleDoc('web-scout'), 'uses the exact deployed file');
+    assert(Array.isArray(result.tools) && result.tools.join(',') === 'Read,Write', 'returns the deployed file\'s tool list (#524)');
     const unreadable = Object.assign({}, fs, {
       openSync(file, ...args) {
         if (file === deployed) throw Object.assign(new Error('denied'), { code: 'EACCES' });

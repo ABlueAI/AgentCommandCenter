@@ -1,9 +1,19 @@
-# Mako 1.1: plan (92 sessions, 87 active)
+# Mako 1.1: plan (93 sessions, 88 active)
 
 Drafted 2026-10-17 by Claude for Blue. Approved when the PR that adds it is merged. Changes only through
 `plan-change` PRs (rules below).
 
-**Latest change (2026-12-06; PR #423, proposed, pending Blue):** automated testing joins 1.1
+**Latest change (2026-12-09; PR #541, proposed, pending Blue):** build modes with a guaranteed end
+(docs/DECISIONS.md, 2026-12-08, D-117). One new row, S95 "Build mode switch": per-repository modes
+off, steady and full tilt, each setting how many lanes run, how far they build ahead, bundling, the
+PR sweeper's schedule and the usage target. Off and full tilt can't be set without an end date and
+drop to steady at it; a switch sits next to Pause all, and the Composer's dispatch reads the mode
+before starting any lane. Claude Squad's pattern, not its code (docs/decisions/OSS-build-mode.md,
+PATTERN-MINE). 🔴 Proposed for 1.1, last in lane A (Needs S77, S78 and S94): the freeze's default
+is the 1.2 queue, so merging PR #541 is Blue's word that it is in 1.1. Details: "S95 details".
+Merging PR #541 approves it.
+
+**Earlier change (2026-12-06; PR #423, proposed, pending Blue):** automated testing joins 1.1
 after the scope freeze, on Blue's word ("we need that in 1.1 ... Manual testing is just not an
 option at this point."; docs/DECISIONS.md, 2026-12-06, D-103). One new row, S74: (a) S72's E2E job
 on GitHub's Windows runners covers the PC checks Blue cut on 2026-12-01 (D-095, issue #388) as far
@@ -235,7 +245,7 @@ held rows as held (a Hold column or a `hold` label), never as Ready.
 | S44 | **GateGuard edit-gate trial.** Sensitive (`.claude/` hooks on builder panes). Trial GateGuard's edit gate on H1 builder panes; drop it if it finds nothing. Blue, 2026-12-06: yes, the trial runs on H1 (D-107). | The trial ran on H1 for the agreed span; the write-up lists what the gate caught, and Blue's keep-or-drop is recorded. | Medium | blue | checklist step 54 (H1 setup day) | NEEDS BLUE (H1 setup day) |
 | S45 | **Mine the other ECC skills.** Research only: read the rest of ECC's skills and list, in the OSS record, which are worth taking in 1.2 and why. Nothing installed. | The list is in `docs/decisions/OSS-ecc.md` with a proposed verdict per skill and a blank for Blue's. | Minimum | cloud | S39 | DONE (#255) |
 | S46 | **Session hygiene.** Every session has an owner, a state and a "done when"; finished sessions archive themselves; a daily list shows sessions idle 3 days or more. | Covered by tests; the daily idle list is in the Terminals tab. PC check cut by Blue, 2026-12-01 (D-095; checklist step 83): not tested; fixed if it shows up in use. | High | windows | S14 | DONE (#286) |
-| S47 | **Symvibe's three pieces.** A launch-crew preset, goal-stopping loops and branch status per agent. OSS first: an OSS record with Blue's verdict before any code (`docs/decisions/OSS-symvibe.md`); agentplay is a design reference only. | The record carries Blue's verdict; then each piece works on a real pane and is covered by tests. | High | windows | S14 | READY |
+| S47 | **Symvibe's three pieces.** A launch-crew preset, goal-stopping loops and branch status per agent. OSS first: an OSS record with Blue's verdict before any code (`docs/decisions/OSS-symvibe.md`); agentplay is a design reference only. | The record carries Blue's verdict; then each piece works on a real pane and is covered by tests. | High | windows | S14 | IN PROGRESS (#365) |
 | S48 | **Vault memory.** Memory in Blue's private vault with an automatic nightly tidy that runs as a local scheduled task on H1; each finished task writes one vault note. Meaning-based search only when the nightly note shows real misses. Nothing from the vault goes in this public repo. Its OSS record is PR #209's (`docs/decisions/OSS-memory.md`) once Blue gives his verdict on it (checklist step 68; Blue, 2026-11-21). Split from "Tree, history and memory" on 2026-11-18 so it can start after the H1 setup day instead of waiting on the schedule; the tree and merged-work history are S62. | Each finished task writes a vault note; a cloud agent can read the vault; the nightly tidy runs unattended for 3 nights. Blue's memory setup is checklist step 56, asked for by this row's PR. | High | blue | checklist step 54 (H1 setup day) | NEEDS BLUE (H1 setup day) |
 | S89 | **Brain structure.** The brain is Mako's first priority, over everything (Blue, 2026-12-06; D-110), so this row comes first once its Needs are met. One sorting pass by topic over about 3 months of Blue's notes in his private vault: each note filed under a topic in basic-memory's Markdown-in-Obsidian format, each fact with its source and the dates it was true (Graphiti's fact model), core memory kept apart from the archive (Letta's split). Our own sessions do the sorting and extraction: no paid-API memory engine, no China-origin model. It reads the vault the way S48 sets up; nothing from the vault goes in this repo, only the format note and the pass's counts. Depth check: "S87 to S94 details". | Every note from the last 3 months is filed under a topic in the new format, or listed as "unfiled: <reason>" (a note it can't date or source is never dropped); the PR gives the counts read, filed and unfiled, no content; a sample of 20 facts each carries a source and dates; core and archive are separate; Blue says the topics read right (checklist step 108). | High | blue | S48, checklist step 56 | READY |
 | S90 | **Brain memory engine.** Sensitive (a new local process over Blue's private notes). basic-memory (AGPL-3.0) runs as its own process, its MCP server, so Mako stays MIT and talks to it only over MCP; any change to it is published, upstream or as a public fork (Blue: "either works for me"). Local search by meaning on a US-made model on Blue's RTX 5080: never China-origin, no paid API. It keeps S89's facts (source and dates) and the core and archive split. It replaces S48's "meaning-based search only when the nightly note shows real misses" (D-110). The OSS scout PR picks the model and pins basic-memory; this row builds on its records. Depth check: "S87 to S94 details". | basic-memory and the model are pinned and scanned (licence and China-origin checks in their OSS records); a Mako pane searches the vault by meaning through the MCP server with no network call off the PC (tested); the licence check finds no AGPL code in Mako; a missing or stopped server shows a visible error, never empty results. | High | windows | S89, the OSS scout PR ("OSS: brain memory and injection defenses scout") merged | READY |
@@ -281,6 +291,7 @@ held rows as held (a Hold column or a `hold` label), never as Ready.
 | S92 | **Trusted and untrusted data tags (CaMeL-style).** Sensitive (the Composer's dispatch checks). Injection defenses join 1.1, a scope-freeze exception on Blue's word (2026-12-06; D-111). Data from a web page, a PR or issue, a worker's output or a receipt is tagged untrusted where it enters the Composer and the routines, and a tagged value can never choose a tool call or its target. It builds on V4's injection guard (S77). Lane A, after S91; waits on the OSS scout's record. Depth check: "S87 to S94 details". | Tests: a planted instruction in untrusted data can't start a pane, change a tier or reach a tool argument; the routines' prompts mark untrusted text the same way (a test lists where); S85's threat model gains the item with its test. The failure paths and guards "S51 details" lists for this row are tested. | High | windows | S91 (lane A order), the OSS scout PR merged | READY |
 | S93 | **LLM Guard.** Sensitive (it reads pane and web text and masks secrets). LLM Guard's injection detector on text entering the Composer and the routines, and its secret masking on text leaving Mako for a model or GitHub (D-111). It runs on the PC; its detector model passes the China-origin check. Lane A, after S92; waits on the OSS scout's record. Depth check: "S87 to S94 details". | Tests: a known injection string is flagged and shown, never silently dropped; a planted fake secret is masked before it leaves; a detector that fails to load refuses visibly, never passes text unchecked. The failure paths and guards "S51 details" lists for this row are tested. | High | windows | S92 (lane A order), the OSS scout PR merged | READY |
 | S94 | **Spotlighting.** Sensitive (how prompts are built for the Composer and the workers). Untrusted text is marked wherever it goes into a model prompt (delimited or encoded, as the scout's record chooses), so the model can tell it from instructions (D-111). Lane A, after S93; waits on the OSS scout's record. Depth check: "S87 to S94 details". | Tests: every place untrusted text enters a prompt goes through the marker (a test lists them all); S85's replay with planted text shows no more escalations than before it. The failure paths and guards "S51 details" lists for this row are tested. | High | windows | S93 (lane A order), the OSS scout PR merged | READY |
+| S95 | **Build mode switch.** Sensitive (it sets how many sessions start, how far they run on their own and the sweeper's schedule). Per-repository build modes (D-117), on Claude Squad's pattern, not its code (docs/decisions/OSS-build-mode.md, PATTERN-MINE): **off**, **steady** (the default) and **full tilt**. Off and full tilt can't be set without an end date and drop to steady at it. Each mode sets lanes (0 / up to 2 / up to 6), new work (none / its own PRs and `READY` rows whose Needs are met / the full lane queue), build-ahead depth (0 / 1 / 2 levels), bundling (no / no / up to 5 issues), the PR sweeper's schedule (every 6 hours / every 6 hours / hourly) and the usage target per 5-hour window (none / under about 50% / about 95%). A switch in the control room's top bar, next to S19's Pause all, shows the mode and its end; the Composer's dispatch (S77, S78) reads the mode before it starts any lane, and AGENTS.md's rules on lanes, build-ahead and bundling follow it. Lane A, last (after S94: it changes the same main-process and dispatch files, one writer at a time). Details: "S95 details". | Tests: each mode's limits refused at dispatch (any lane in off, a third in steady, a seventh in full tilt; a build-ahead deeper than the mode allows; a bundle outside full tilt); off and full tilt refused without an end date or with one in the past; the drop to steady at the end date, also when it passed while Mako was closed; the top bar shows the mode and its end; an unreadable or unknown stored mode shows steady with a visible notice, never full tilt; each repository keeps its own mode; the main chat or commander that can't read the mode starts no new lane and says so in the evening merge list, never carrying on in the last mode it read; the evening merge list shows each repository's stored mode and the mode applied to the sweeper and lanes, and a mismatch after an end date is a NOT READY line; a test clock crossing an end date shows the drop in both. | High | windows | S77, S78, S94 (lane A order) | READY |
 
 ### Mako 1.1 scope: the decision sheet (approved: Blue merged PR #173 on 2026-11-17)
 
@@ -301,7 +312,10 @@ follows them.
   From 2026-12-06 (PR #439): the claim check (S91; Blue: "Yes, all three"; D-106) and the injection
   defenses (S92 to S94; D-111, a scope-freeze exception on his word). The brain rows (S89, S90;
   D-110) and the stocktake's attack run and CI scanner (S87, S88; D-107) extend S48 and the security
-  work already in 1.1 (builder's reading).
+  work already in 1.1 (builder's reading). From 2026-12-09 (PR #541; proposed, pending Blue): the
+  build mode switch (S95; D-117). The freeze's default for it is the 1.2 queue; the builder reads
+  Blue's "As a permanent solution" as wanting it now, and his merge of PR #541 is his word that it
+  is in 1.1 (🔴; he moves it to the 1.2 queue on that PR if he wants).
 - **Done:** every 1.1 item is done, and the token audit (checklist step 17) and the sanitizer test
   (S41) pass. S59 is the release row.
 - **Date:** target 2027-01-15, with all of 1.1 within 60 days of 2026-11-17, and a pace checkpoint on
@@ -488,7 +502,7 @@ order: S51a is S75, b S76, c S77, e S78, d S79, f S80, g S81, h S82, i S83, j S8
   panes, read their output or check the safe phrase; S82 and S84 read Blue's vault or GitHub, and
   S85 plants attack text in tests.
 - **One writer per file set.** Lane A (S76, S77, S78, S79, S80, S83, then S91 to S94 from
-  2026-12-06) touches the main process and
+  2026-12-06, then S95 from 2026-12-09) touches the main process and
   the launcher: its rows build one after another in that order, never two at once. Lane B (S81,
   S82) is renderer work on top of S18, also one after the other. Lane C (S85, S84) is small and
   mostly new files. Each row's Needs names the row before it in its lane, so whoever starts rows
@@ -582,6 +596,69 @@ delivers (not verified: planning guesses); on 3 Claude lanes about 2 to 3 calend
 - **S71** is `READY`: its spec is in the repo. It is read-only and runs in the cloud, so running it
   early lets what it finds reach S77 and S81 as follow-ups before they are built; its baseline is PR
   #424's own `pr-reviewer` findings.
+
+### S95 details: build modes (proposed, pending Blue: PR #541)
+
+Blue's words and the builder's readings are in docs/DECISIONS.md, 2026-12-08 (D-117), relayed by
+Mako main and not verified by the session that wrote this. The settings table is the hand-off's.
+
+| Setting | Off | Steady (default) | Full tilt |
+| --- | --- | --- | --- |
+| End date | required; then steady | none (runs until changed) | required; then steady |
+| Lanes running | 0 | up to 2 | up to 6 |
+| New work a lane takes | none (open PRs wait) | its own PRs, then `READY` rows whose Needs are met | the full lane queue (AGENTS.md "Build lanes") |
+| Build-ahead depth | 0 | 1 level | 2 levels |
+| Bundling | no | no | up to 5 issues |
+| PR sweeper | every 6 hours | every 6 hours | hourly |
+| Usage target per 5-hour window | none | under about 50% | about 95% |
+
+**Depth check** (AGENTS.md "Depth check before plans and new builds").
+
+1. *What a top professional would add:* the end as part of the mode, kept by the app rather than by
+   anyone's memory, and checked again at start-up, so an end that passed while Mako was closed still
+   applies. One place that says what is running and until when. Limits enforced where work starts
+   (the Composer's dispatch), not only shown. A fallback that is never the most expensive mode.
+2. *Raw material:* D-114, D-115 and D-116 (today's full tilt, spread over the runner's stored prompt,
+   the sweeper's schedule and AGENTS.md); S19's Pause all and its top bar; S77's dispatch checks
+   and S78's status; Claude Squad's session list, pause and resume (docs/decisions/OSS-build-mode.md).
+3. *Methods and tools:* a small pure module for the mode (read, check, expire) with plain node
+   tests; the mode stored per repository in Mako's settings through the existing trusted-sender
+   IPC; dispatch checks at S77's policy layer; the switch tested in the Electron harness and the
+   Playwright smoke (S72, S74).
+4. *Outside evidence:* tests at the dispatch boundary that refuse a lane over the limit; a test
+   clock that crosses the end date with Mako closed and open; one full-tilt week run under S95
+   whose evening merge lists show the drop to steady on its end date.
+
+**What S95 changes outside the app.** The PR sweeper and the all-day runner are claude.ai routines
+that Mako can't change itself. D-114's line is that the daily main chat applies a schedule change
+and records its read-back, and "No agent changes a scheduled task otherwise". So the app writes the
+mode, and the daily main chat (and the commander on H1, S67, once it runs) reads it and applies the
+sweeper's schedule and lane count, as D-114's end is applied today. That reader refuses
+visibly: if it can't read the mode, it starts no new lane and says so in the evening merge list,
+never carrying on in the last mode it read; and the evening merge list shows each repository's
+stored mode beside the mode applied to the sweeper and the lanes, so an end that wasn't applied
+shows as a NOT READY line instead of running on unseen. S95 also makes these follow the mode
+(rule files, so Claude builds S95): AGENTS.md's build-ahead and bundling rules (D-116), its "Build
+lanes" pacing (today "about 95%"), its "The sweeper" ("and hourly"), and docs/SWEEPER.md "Schedule",
+whose "Busy days: hourly" switch the mode's sweeper setting replaces.
+
+**Until S95 is built** (🤖 Claude decided). D-114 still ends after 2026-12-16 Eastern; from
+2026-12-17 the main chat runs steady by hand (at most 2 lanes, under about 50% of each window), and
+its evening merge list says which mode is running ("steady by hand since 2026-12-17"; anything
+else after that date is a NOT READY line), so the drop is seen, not remembered. This narrows D-116
+item (4) (lanes until about 95% of each window) for that time; AGENTS.md "Build lanes" and D-116's
+build-ahead and bundling rules stay as written until S95, so steady by hand caps only lanes and
+usage.
+
+**Questions for Blue, with the default taken** (each 🤖 Claude decided; his merge approves them):
+
+- Steady takes no end date (the hand-off asked for one on each mode; its end would only drop it to
+  steady again).
+- An unreadable or unknown stored mode shows steady with a visible notice, never full tilt or off.
+- The usage target counts the whole account, so with two repositories in different modes the
+  higher target is the one the main chat paces to; lanes count per repository.
+- Auto-yes from Claude Squad is not a mode setting: a pane's authority level (S10) and the safe
+  phrase (S79) decide what it may do on its own, and no mode widens them.
 
 ### S87 to S94 details: Blue's 2026-12-06 decisions (proposed, pending Blue: PR #439)
 
@@ -1268,3 +1345,4 @@ does both) · Vibe Kanban (removed in 1.0).
 - 2026-12-06 (PR #423; proposed, pending Blue): new row S74 "Automated testing in 1.1" (`IN PROGRESS (#423)`), added after the scope freeze on Blue's word ("we need that in 1.1 ... Manual testing is just not an option at this point.", 2026-12-06; docs/DECISIONS.md, D-103): (a) the E2E job covers the cut PC checks as far as a runner can (issue #388), built in PR #423; (b) a sandboxed test lane on a disposable Windows machine, designed in "S74 details" and built next. The plan now counts 72 sessions, 70 active (S73, in PR #402, isn't merged).
 - 2026-12-06 (PR #439; proposed, pending Blue): Blue's later decisions of 2026-12-06 (docs/DECISIONS.md, D-105 to D-113). New rows: S87 (attack run) and S88 (CI scanner), the OSS stocktake's rows it had numbered S73 and S74, `NEEDS BLUE` until its row text is handed over; S89 (brain structure: one sorting pass by topic over about 3 months of notes) and S90 (brain memory engine: basic-memory's MCP server as its own process, local search by meaning on a US-made model), placed right after S48 because the brain is first over everything; S91 (the claim check: V4c, Codex cross-checks every claim that reaches Blue, a weekly sample of 20), in lane A after S83; S92 to S94 (CaMeL-style tags, LLM Guard, Spotlighting), lane A after S91, waiting on the OSS scout PR. Changed rows: S26's Codex lane and check-in run to 2026-12-31; S28 takes in S60 and is built from Blue's "Lessons learned (draft)" note, which a local session supplies (`HOLD (Blue)`, so the runner skips it); S60 is `DROPPED (folded into S28 by PR #439)`; S44 notes Blue's yes; S49 drops its VM trial, covered by S86; S55 is Blue's top priority; S86 is one working day of 8 to 10 hours after the Brain day (checklist step 104). "Mako 1.1 scope" lists the two scope-freeze exceptions; the 1.2 queue no longer says V4c and the cross-family check are No. New section "S87 to S94 details" holds the order, the OSS scout and the depth checks.
 - 2026-12-08 (PR #492; proposed, pending Blue): build ahead (D-115; docs/DECISIONS.md, 2026-12-08). "How this plan runs" and S04 item 5 say a session whose only unmet Need is one open PR may be built ahead on it, as AGENTS.md "How work flows" step 2 says; no row changes.
+- 2026-12-09 (PR #541; proposed, pending Blue): build modes with a guaranteed end (D-117; docs/DECISIONS.md, 2026-12-08). New row S95 "Build mode switch" (`READY`, Needs S77, S78 and S94, last in lane A): per-repository modes off, steady and full tilt with their lanes, new work, build-ahead depth, bundling, sweeper schedule and usage target; off and full tilt need an end date and drop to steady at it. New record docs/decisions/OSS-build-mode.md (Claude Squad, PATTERN-MINE). Proposed for 1.1: the freeze's default is the 1.2 queue, so merging is Blue's word that it is in 1.1. The plan now counts 93 sessions, 88 active.
