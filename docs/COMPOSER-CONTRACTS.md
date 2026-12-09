@@ -51,7 +51,9 @@ bracketed paste.
 
 A **pane status** is: `pane_id`, `state`, `since`, `model`, `effort`, `tier`, optional `reset_at`
 and `reason`. The states are `starting`, `working`, `needs_you`, `turn_ended`, `paused`, `stalled`,
-`waiting_for_reset` (with `reset_at`, V7) and `gone`. Times are UTC ISO 8601 with a `Z`.
+`waiting_for_reset` (with `reset_at`, V7) and `gone`. Times are UTC ISO 8601 with a `Z`. `since`
+is when the pane entered its current state: it moves only on a state event (pane-status's
+`lastEventAt`), never on a read or a refresh, because the send path uses it to confirm a submit.
 
 Ids (task, plan, lane, pane) are lower-case letters, digits, `_` and `-`, at most 64 characters. A
 repository is named as it is on the rail; S77 refuses names not on it (`unknown_repo`).
@@ -79,6 +81,8 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 | `launcher_guard_denied` | the launcher's guards (authority, worktree, fence, environment scrub) |
 | `write_outside_lane` | the lane wrote outside its declared files and was stopped |
 | `receipt_unreadable` | the receipt didn't fit its schema or size cap |
+| `rebrief_limit_reached` | (S78, V3a) the lane failed twice: no third brief |
+| `receipt_pending` | (S78, V3a) the lane's last turn has just ended and its receipt isn't in yet: it is counted before another brief goes in |
 | `not_built` | the stand-in server doesn't do this; S77 will |
 
 ## Receipts (V4a, V4b)
@@ -109,7 +113,8 @@ is passed on as given (V4b). `parseReceiptMessage()` reads the Stop hook's
 - two or more blocks: the last one counts, and if a block opens after the last closed one (a
   cut-off receipt), the result is `unreadable`, never the older receipt.
 
-How the Stop hook's message reaches the app, and the "receipt not received" watch, are S78's.
+How the Stop hook's message reaches the app, and the "receipt not received" watch, are S78's
+(below, "Receipts, ask and the lane watch (S78)").
 
 ## The event log (V5)
 
@@ -188,8 +193,143 @@ the logged one for `--resume` (S09; `codex resume` for Codex); `send` types one 
 Enter (S77 adds the checked send path on top); `interrupt` sends Esc only; `receipt` reads the
 Stop hook's message with `parseReceiptMessage()` and records the result. The adapter checks no tier,
 model or lane on `start`: those are S77's dispatch checks and the launcher's own guards, which run
-inside the launcher it is given. S77 wires the adapters to the app's launcher when it builds the
-dispatch server, their only caller.
+inside the launcher it is given. The dispatch server (S77) is their only caller; S80 wires both to
+the app's launcher when it starts the Composer pane.
+
+## The dispatch server (S77)
+
+The real server, in the main process, on the same eight schemas as the stand-in. Five files in
+`app/composer/`:
+
+- `dispatch-policy.js`: the pure checks. Model rule: an allowlist (`opus-5.5` and `sonnet-5.5` for
+  Claude, `gpt-*` for Codex); Haiku, Fable and anything unlisted are `model_not_allowed`; Opus 5.5 at
+  `max` is `model_needs_ask` until Blue approves it. Tiers: 1 starts; 2 is `tier_needs_start` until
+  Blue's "start"; 3 is `phrase_check_unavailable` until S79 supplies the phrase check, then
+  `tier_needs_phrase`. Injection guard: once a worker, a receipt or a web page is the newest input
+  in the Composer's turn, anything above Tier 1 is `runtime_mode_escalation_denied` until Blue
+  approves it again or speaks. Lane check (shared files with no `after` order between them; paths
+  compared case-insensitively, either slash), the 3-agent count per task, and the sensitive paths,
+  one list: folders at any depth (`.github`, `.claude`, `.codex`, `.git`, `.husky`, `.vscode`,
+  `agent-roles`, key folders), `app/composer/` and `app/pane-status/`, the app's credential,
+  launch-authority, process-control and IPC-policy files and its package manifests, AGENTS.md,
+  CLAUDE.md, CLAUDE.local.md and `.mcp.json` at any depth, key and credential files by name, and any
+  NTFS short name (`~1`). A Tier 1 or 2 lane can't declare one (`launcher_guard_denied` at the plan),
+  and its worker's write to one is refused even if declared. `workerDenyRules(tier)` builds the
+  Claude Code deny rules for a worker's `--settings` from the same list (a test checks every entry
+  has one and that no glob is broader than the check; the short-name rule is check-only; the rule
+  syntax is not verified against a live Claude Code, S80 checks it).
+- `send-path.js`: the checked send path. One send per pane at a time. A pane waiting on Blue or
+  still working gets nothing typed: the brief is `queued_waiting_on_you` and delivered once its turn
+  ends, but not while Pause all is on and never into a stopped lane (its queued brief is dropped
+  visibly). A pane that is gone, paused, stalled, waiting for a reset or whose status can't be read
+  is `thread_not_sendable`; a fresh pane (`starting`, no hook report yet) is sent to, because it
+  never reaches `turn_ended` before its first prompt. After the bracketed paste and Enter, the pane
+  must report `working` (or `needs_you`) within about 8 seconds, or a `turn_ended` whose `since` is
+  later than the status read just before the paste (the turn started and ended between two polls);
+  otherwise Enter is pressed again (never a second
+  paste), at most 2 times, and only while its turn is still ended and Pause all is off. Still unconfirmed: `submit_not_confirmed`, recorded in the
+  event log, the node turns red "brief not delivered" with Open pane, and the unsent paste is
+  flagged, not cleared (clearing it would type more keys into a pane in an unknown state).
+- `dispatch-server.js`: the core (every check, blocking, before anything happens; starts run one at
+  a time, so starts in flight can't pass the 3-agent count or Pause all together; a pane whose
+  status can't be read counts as running; a refusal is recorded in the event log with its tool and
+  code, and says so if it couldn't be; Resume all delivers the briefs held during the pause), the
+  per-pane token registry (revoking a token ends its live connection when the registry is created
+  with `onRevoke` pointing at the pipe's `dropCaller`, as S80 must wire it), and the MCP server for
+  one caller. Codex lanes are `not_built` at start until S83
+  builds Codex status. A caller reaches only the plans and panes it made. Blue's own actions have no tool:
+  `approve` ("start" for one lane or all, or "max"), `resumeAll`, `noteInput('blue')` and
+  `onWorkerWrite` (a worker's write, from its PreToolUse hook: a refused write sends Esc, records
+  the stop and turns the node red) are app-only methods.
+- `dispatch-pipe.js`: the listener. A named pipe `\\.\pipe\mako-dispatch-<hex>` on Windows (a
+  Unix socket file elsewhere, for the tests); never a port. The first line of a connection is
+  `{"token":"<64 hex>"}`; an unknown token, anything else in the handshake, a late or over-long
+  handshake, or a second live connection for the same caller is closed with no answer and logged.
+  At most 8 connections, of which at most 4 still in their handshake; `stop()` ends live
+  connections. Then the
+  connection carries MCP's newline-delimited JSON-RPC to the caller's own server.
+- `dispatch-shim.js`: Claude Code's stdio MCP server for the pane. It reads `MAKO_DISPATCH_PIPE` and
+  `MAKO_DISPATCH_TOKEN` (and removes the token from its environment), relays stdio to the pipe, and
+  exits non-zero with the reason if either is missing or the pipe closes on it.
+
+Not wired into `app/main.js` yet: the Composer pane is its only client and S80 starts that pane, so
+S80 (its row says so since PR #490) starts the listener, mints the pane's token (kept out of files
+and other panes' environments), writes its `--mcp-config`, wires the adapters to the launcher and
+feeds the core Blue's approvals, pane states and workers' PreToolUse writes.
+
+## Receipts, ask and the lane watch (S78)
+
+Four files in `app/composer/`, plus small changes to the adapter and the dispatch core:
+
+- `receipt-hook.js`: the `Stop` hook a **worker** pane runs (its own `--settings` carry it;
+  `receiptHookSettings(command)` builds the entry). It takes exactly two fields out of the hook
+  payload, `hook_event_name` (only `Stop`) and `last_assistant_message`, and writes one record to the
+  file `MAKO_RECEIPT_FILE` names: an absolute path inside a `mako-receipts` folder, ending
+  `<pane>.receipt.json`; any other value writes nothing. The record is `{v: 1, at, state, ...}`
+  with `state` `text` (with the `message`), `missing`, `not_text` or `oversize` (with the byte count,
+  never the text, past 16 KiB); it is written to a temporary file and renamed over the target. It
+  always exits 0 and prints nothing. The pane-status reporter is unchanged: it still reads only
+  `hook_event_name`, for every pane, so Blue's own panes hand their last message to nothing.
+- `receipt-store.js`: the app's side. `read(pane, since)` reads the record (refused past six times
+  the cap plus 1 KiB, the most JSON escaping can make of a 16 KiB message), checks its exact fields
+  and checks the receipt with `parseReceiptMessage()`. It answers `ok` (certainty labels as given),
+  `unreadable` with the reason (a malformed record, a message that wasn't text or was too large, a
+  file that can't be read, which also carries `why: "read_error"`, Mako's own fault and never the
+  worker's), or `none` with `why`: `no_receipt` (a final message with no block, or none at all),
+  `not_received` (no record: the hook never wrote) or `earlier_turn` (a record older than this
+  turn's brief, which never counts). The adapter's `receipt` call uses it as its `readReceipt`
+  dependency, built with `receiptReader(store, watch)`, which passes the turn's start on every read
+  (a bare `store.read(pane)` would let an earlier turn's receipt count).
+- `lane-watch.js`: bookkeeping only; it types, starts and stops nothing. **V3a:** a receipt saying
+  `failed`, an unreadable receipt, or a turn that ended with no receipt (including "receipt not
+  received") is a failure. After the first, one re-brief may go in under the lane's own tier: Tier 1
+  by itself, Tier 2 after Blue's "start" (used up by it), Tier 3 after the phrase. After the second,
+  the node turns red (`lane_failed`, once, with the last reason, and a `state` record in the event
+  log) and `send_brief` answers `rebrief_limit_reached`. A turn that ends while the pane waits on
+  Blue, waits for a usage reset (with or without a readable reset time), is paused, or after an Esc
+  sent while it was still running doesn't count, whatever its record says (an Esc can cut a receipt
+  off); an unreadable one is still shown to Blue. A state change that arrives while a brief's
+  send waits for its confirmation belongs to the new turn, so a turn that starts and ends between
+  two polls is still counted. Every turn is counted before the next brief goes
+  in: `send_brief` reads the receipt of a turn that ended and isn't counted yet (answering
+  `receipt_pending` while it may still be landing), and a brief queued while the pane worked is
+  delivered only after the turn before it is counted, and dropped visibly if that turn failed or
+  the lane is red, so the Composer decides the re-brief through `send_brief`. A Tier 2 re-brief
+  needs a "start" Blue gave after the failure. A done receipt ends the episode (the failure count
+  goes back to 0). The reasons the watch keeps, and the refusal the Composer gets, are fixed
+  categories; the parser's words and the worker's go only to Blue. **V4a:** a briefed pane whose
+  turn ended 15 seconds ago without its receipt counted is due a receipt read; no record is
+  "receipt not received", and within those 15 seconds a missing record isn't counted (the receipt
+  hook and the status reporter are separate `Stop` hooks). A status that can't be read is not the
+  end of a turn (it is also how a long model or tool call looks once the status goes stale): Blue
+  gets a warning after 15 seconds, and it counts as a turn whose `Stop` never arrived after 30
+  minutes. Mako's own read error is shown once per turn and not counted. **V4d:** 90 minutes since a lane's first brief
+  with no `done` receipt gives `long_run`, once. **V7:** 5 failed tool calls in a row give
+  `failed_tries`, once per run; a usage stop gives `waiting_for_reset` with "waiting for reset at
+  HH:MM", and while it waits neither warning fires. None of them stops anything.
+- `worker-server.js`: the workers' own tool server (V2b), exactly one tool, `ask` (`question` up to
+  1,000 characters, optional 2 to 4 `options`; answers `question_id`, `answered`, and the `answer`
+  exactly when answered). The question becomes a `worker_question` card; only `answer()`, an
+  app-only call from Blue's click, answers it (with buttons, only one of them); after 10 minutes the
+  worker hears `answered: false` and the card stays up. One open question per pane. The event log
+  gets a `state` record that the pane asked Blue, without the worker's text, so a card that can't
+  be shown refuses the `ask` with the reason rather than leaving the worker to wait. It runs on the same
+  listener and shim as the dispatch server (`dispatch-pipe.js`, `dispatch-shim.js`), as a second
+  listener with its own token registry, minted with `role: "worker"`; the dispatch server refuses a
+  worker token and the worker server refuses any other.
+
+The dispatch core takes the watch as `watch` (or makes one on its clock), feeds it from
+`send_brief`, `read_receipt`, `interrupt`, Pause all and `onPaneState`, and adds app-only
+`tickWatch()` (on a timer), `onToolResult(pane, ok)`, `onUsageLimit(pane, resetAt)` and
+`laneView(pane)`. A receipt read still taints the Composer's turn (S77's injection guard), so a
+planted instruction in a receipt starts nothing above Tier 1.
+
+Not wired into `app/main.js` yet, as with S77: S80 sets `MAKO_RECEIPT_FILE` and the receipt hook
+in each worker's `--settings`, passes `readReceipt` to the Claude adapter, starts the workers'
+listener and mints their tokens (`receiptReader` builds the adapter's `readReceipt`), runs `tickWatch()` on a timer, and feeds `onToolResult` and
+`onUsageLimit`. Not verified: which hook reports a failed tool call (Claude Code's
+`PostToolUseFailure`, if it has one) and where a usage stop's reset time can be read; S80 checks
+both against the installed Claude Code before wiring them.
 
 ## The stand-in server
 
@@ -213,6 +353,12 @@ from the SDK; a tool that doesn't exist is a tool error too.
 - `app/composer/stand-in-server.test.js`: starts the server as a child process and talks to it with
   the SDK's own client: exactly eight strict tools, every answer fits its contract, the refusal, and
   malformed and unknown calls as visible errors.
+- S77: `dispatch-policy.test.js` (each check, the sensitive-path guards), `send-path.test.js` (never
+  typed into a waiting pane, submit confirmation and the retry cap, "brief not delivered"),
+  `dispatch-server.test.js` (the core on the real adapter and event log: tiers, model rule, lane
+  check, 3-agent count, injection guard, pause all, interrupt as Esc, identity, the write check) and
+  `dispatch-pipe.test.js` (the real listener and shim with the SDK's client: token identity, forged
+  and revoked tokens, no port).
 
 ## Dependencies
 
