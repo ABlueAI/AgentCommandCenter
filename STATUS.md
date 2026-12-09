@@ -3,7 +3,26 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-08 by the PR sweeper's third status PR of the day, second update (covers main up to a210e63:
+Updated 2026-12-09 (2026-12-08 Eastern) by the PR sweeper's fourth status PR of 2026-12-08 (covers main up to 297df6f:
+PR #506, fixes #491: `cross-spawn` goes from 7.0.6 to 7.1.2 with its S75 pin (Dependabot's #445 was
+closed as superseded); PR #490, S77, with a 🟡 small plan change: the Composer's real dispatch
+server, with every call checked in the main process (tiers, model rule, lane check, 3-agent count,
+injection guard, pause all, sensitive paths) and reached only through a per-pane token on a named
+pipe; it is built and tested but not yet wired into the app, which S80's row now carries; PR #514,
+fixes #494: a Video Scout stop on Windows after the helper exited ends the run at once; PR #513,
+🔴 rules: D-116 (self-running build lanes, building ahead two levels, bundles of up to 5 issues)
+and D-114 (the sweeper hourly and runner override 8 until 2026-12-16) written into AGENTS.md,
+docs/RUNNER.md and docs/SWEEPER.md; PR #507, fixes #477: the Reviewer's "diff ready" line reports
+the saved file's real UTF-8 size; PR #511, fixes #509: CI runs the PowerShell suites four at a
+time on GitHub Actions, every suite still runs and the 30-minute limit stays. No plan row becomes
+`DONE`: S77 (#490) stays `IN PROGRESS` until its "Done when" is checked on evidence (summaries:
+builder's reading of each PR's TLDR; verified: GitHub's REST API, read 2026-12-09 about 02:45 UTC,
+shows them merged on 2026-12-08 between 22:46 and 22:54 UTC).
+The sweeper found no wait to clear: #365, #402, #519 and #531, the PRs that others wait for, are
+still open; it asked Blue on #412 about its new `main` conflict in docs/SWEEPER.md "Schedule"
+(verified: `git merge-tree` against `main` 297df6f and each open PR, PR sweeper).
+
+Before that: updated 2026-12-08 by the PR sweeper's third status PR of the day, second update (covers main up to a210e63:
 PR #478, fixes #394 (LOW security finding): working and launcher folders must be local drive-letter
 folders, and network and device paths are refused before the file system is read; PR #493, from
 #270: Video Scout sends no process-tree kill to a helper that has already exited; PR #501, fixes
