@@ -130,6 +130,61 @@ assert(p.defaultMode === 'default', "the permission file's defaultMode stays def
 assert(p.disableBypassPermissionsMode === 'disable', 'bypass mode is disabled');
 const allow = p.allow || [];
 const deny = p.deny || [];
+
+// Issue #566: every shell command the tick prompt (and the task's one-line prompt in "Set-up") tells
+// the tick to run is in the allow list exactly and matched by no deny rule, and every shell allow
+// rule is still used, so a prompt edit that runs anything else fails here instead of stalling, or
+// being decided unattended in `auto` mode (D-109), on H1.
+{
+  const taskPrompt = (/`(Run one Mako command tick:[^`]*)`/.exec(doc) || [])[1] || '';
+  assert(taskPrompt.length > 0, '#566: the task\'s one-line prompt is in "Set-up"');
+  const HEADS = ['git', 'node', 'date', 'gh', 'curl', 'npm', 'npx', 'powershell', 'pwsh', 'cmd', 'bash', 'sh', 'python', 'py', 'wsl'];
+  // Words that follow "run" or "then" in prose today ("run one tick", "Run the routine", "then read
+  // the block"). Any other word there fails, so a new command can't be skipped by the extractor.
+  const PROSE = ['one', 'it', 'on', 'the', 'get', 'go', 'fails', 'read'];
+  const cmds = new Set();
+  for (const text of [prompt, taskPrompt]) {
+    for (const r of text.matchAll(/\b(?:run|then) (\S+)/gi)) {
+      const word = r[1].replace(/[,;.:]+$/, '');
+      assert(HEADS.includes(word) || PROSE.includes(word.toLowerCase()),
+        `#566: "${r[0]}" starts a known command or is known prose (add a new command's tool to HEADS and the allow list)`);
+    }
+    const re = new RegExp('\\b(?:run|then) ((?:' + HEADS.join('|') + ')\\b[^,;]*?)(?=[,;]|\\.\\s|\\.$|$)', 'gim');
+    for (const r of text.matchAll(re)) cmds.add(r[1].trim());
+    // "Read docs/A.md, docs/B.md ... with git show origin/main:<path>" names each path once.
+    for (const s of text.split(/(?<=\.)\s/)) {
+      if (!s.includes('git show origin/main:<path>')) continue;
+      for (const d of s.replace('origin/main:<path>', '').match(/(?:[\w.-]+\/)*[\w.-]+\.[A-Za-z]\w*/g) || []) cmds.add('git show origin/main:' + d);
+    }
+    for (const g of text.matchAll(/git show origin\/main:(\S+?)(?=[\s,;]|\.\s|\.$|$)/g)) if (g[1] !== '<path>') cmds.add('git show origin/main:' + g[1]);
+  }
+  const list = [...cmds];
+  assert(list.length >= 8, `#566: the prompts' commands are found (got ${list.length}: ${list.join(' | ')})`);
+  for (const must of ['date "+%Y-%m-%d %H:%M"', 'git fetch --quiet origin main', 'git merge --ff-only --quiet origin/main', 'node app/commander-read.js',
+    'git show origin/main:docs/COMMANDER.md', 'git show origin/main:docs/RUNNER.md']) {
+    assert(list.includes(must), `#566: the extractor finds ${must}`);
+  }
+  // A deny rule as Claude Code reads it (builder's reading of its permissions docs): a bare `Bash`
+  // denies every command, a trailing `*` or `:*` is a prefix, and any other `*` matches anything.
+  const denies = (rule, cmd) => {
+    if (rule === 'Bash') return true;
+    const r = /^Bash\((.*)\)$/.exec(rule);
+    if (!r) return false;
+    const pat = r[1].replace(/:\*$/, '*');
+    const rx = '^' + pat.split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$';
+    return new RegExp(rx).test(cmd);
+  };
+  assert(denies('Bash', 'date') && denies('Bash(git fetch:*)', 'git fetch --quiet origin main') && denies('Bash(git * main)', 'git fetch --quiet origin main')
+    && denies('Bash(node -e*)', 'node -e 1') && !denies('Bash(node -e*)', 'node app/commander-read.js') && !denies('Bash(gh *)', 'git fetch'),
+    '#566: the deny matcher reads a bare Bash, a :* prefix and a mid-rule * as Claude Code does');
+  for (const c of list) {
+    assert(allow.includes('Bash(' + c + ')'), `#566: the tick's command is in the allow list exactly: ${c}`);
+    assert(!deny.some((d) => denies(d, c)), `#566: no deny rule catches the tick's command: ${c}`);
+  }
+  for (const a of allow.filter((x) => x.startsWith('Bash('))) {
+    assert(list.includes(a.slice(5, -1)), `#566: every shell allow rule is used by the tick: ${a}`);
+  }
+}
 assert(allow.length > 0 && !allow.some((r) => r === 'Bash' || (r.startsWith('Bash(') && r.includes('*'))),
   'every shell allow rule is an exact command, with no wildcard');
 assert(!allow.some((r) => /gh |curl|git push|git commit|WebFetch/.test(r)), 'nothing in the allow list can reach GitHub except the reader and git fetch');
@@ -137,6 +192,41 @@ assert(allow.includes('Bash(node app/commander-read.js)'), 'the reader is allowe
 assert(!deny.some((r) => /git merge/.test(r)) && allow.includes('Bash(git merge --ff-only --quiet origin/main)'), 'the one fast-forward is allowed and not denied');
 for (const d of ['Bash(gh *)', 'Bash(curl *)', 'Bash(git push*)', 'Bash(git commit*)', 'Bash(git config*)', 'WebFetch']) {
   assert(deny.includes(d), 'deny list has ' + d);
+}
+// Issue #441 (D-109's `auto` mode decides any call the file doesn't name): other shells, inline
+// node and package runners, and web search are denied, and no deny rule catches a command the
+// tick needs (a deny rule wins over an allow rule).
+for (const d of ['Bash(powershell*)', 'Bash(pwsh*)', 'Bash(cmd*)', 'Bash(bash *)', 'Bash(sh *)', 'Bash(wsl*)', 'Bash(python*)', 'Bash(py *)', 'Bash(node -e*)', 'Bash(node --eval*)', 'Bash(node -p*)', 'Bash(node --print*)',
+  'Bash(npm *)', 'Bash(npx *)', 'WebSearch']) {
+  assert(deny.includes(d), '#441: deny list has ' + d);
+}
+{
+  const denyMatches = (rule, cmd) => {
+    const m = /^Bash\((.*)\)$/.exec(rule);
+    if (!m) return false;
+    const pat = m[1];
+    return pat.endsWith('*') ? cmd.startsWith(pat.slice(0, -1)) : cmd === pat;
+  };
+  for (const a of allow.filter((r) => r.startsWith('Bash('))) {
+    const cmd = a.slice(5, -1);
+    assert(!deny.some((d) => denyMatches(d, cmd)), `#441: no deny rule catches the allowed command ${cmd}`);
+  }
+  assert(denyMatches('Bash(node -e*)', 'node -e "1"') && !denyMatches('Bash(node -e*)', 'node app/commander-read.js'),
+    '#441: the helper treats a trailing * as a prefix');
+}
+{
+  const flat = doc.replace(/\s+/g, ' ');
+  assert(flat.includes('hourly at about :10 since 2026-12-06 (D-108; every 30 minutes before)'), '#441: the heartbeat is hourly (D-108)');
+  assert(flat.includes("**H1's active hours, 8 AM to 2 AM (D-108),** are Windows Update's") && flat.includes('The tick prompt keeps no hours window of its own'),
+    '#441: H1\'s active hours are explained, and the tick adds no hours window');
+  assert(flat.includes('**Hardening, partial** (issue #441)') && flat.includes('so they are a speed bump, not a boundary')
+    && !flat.includes('Hardening, not done here') && !flat.includes('Hardening done'), '#441: the hardening note says what is done and what is left');
+  assert(!flat.includes('the file below is unchanged.') && !flat.includes("`node -e`, `powershell -c`"),
+    '#441: no sentence still says the permission file is unchanged or that the deny list misses node -e and powershell');
+  assert(!/every 30 minutes, created|:10 and :40/.test(flat), '#441: no set-up text still places a tick every 30 minutes');
+  assert(!/active hours|hour is (?:not )?between|\b0?[28] ?(?:AM|:00)\b/i.test(prompt), '#441: the tick prompt itself has no hours window');
+  const agents = read('AGENTS.md');
+  assert(agents.includes('On an hourly heartbeat (D-108)') && !agents.includes('30-minute heartbeat'), '#441: AGENTS.md says the heartbeat is hourly');
 }
 
 // The checklist step that sets it up.
@@ -146,23 +236,46 @@ const s80 = step80 ? step80[0] : '';
 assert(s80.replace(/\s+/g, ' ').includes('only for getting and running a routine'), 'step 80 narrows RemoteTrigger to get and run, the two actions each tick needs');
 assert(s80.includes('"runner routine not found" or "digest routine not found"'), 'step 80 tells Blue a "routine not found" log line needs an agent');
 assert(s80.includes('docs/COMMANDER.md'), 'checklist step 80 points at docs/COMMANDER.md');
-assert(s80.includes('"Mako command tick"') && s80.includes('every 30 minutes'), 'step 80 sets up the desktop scheduled task');
+assert(s80.includes('"Mako command tick"') && s80.includes('hourly, created or') && !s80.includes('every 30 minutes'),
+  'step 80 sets up the desktop scheduled task, hourly since D-108 (issue #441)');
 assert(s80.includes('`gh auth status` must say you are not logged in'), 'step 80 checks H1 has no GitHub login');
 assert(!/token|GH_CONFIG_DIR|\/loop|--remote-control/.test(s80), 'step 80 makes no GitHub token and drops the CLI design');
 assert(/pause the routines/.test(s80), 'step 80 says how to stop everything');
 assert(s80.includes('credential.helper ""'), 'step 80 empties the clone\'s credential helper');
+// Windows PowerShell 5.1 drops an empty "" argument to a native command, so the unquoted form exits
+// 1 and sets nothing; the whole git command goes to cmd in single quotes (2026-12-03).
+assert(s80.includes('`cmd /c \'git config --local credential.helper ""\'`'), 'step 80 quotes the whole credential.helper command for PowerShell 5.1');
+assert(!s80.includes('`cmd /c git config --local credential.helper ""`'), 'step 80 no longer gives the unquoted form that sets nothing on PowerShell 5.1');
+assert(s80.includes('`git config --local --list` must show the line `credential.helper=`') && !s80.includes('--get credential.helper` then prints an empty line'),
+  'step 80\'s check tells an empty helper from an unset one');
+// D-098 and D-099 were replaced before #412 merged (D-108: the runner is on; D-118 H: no night
+// schedule), so step 80 asks Blue for no switch-on hand-off.
+assert(!s80.includes('the commander runs\n    on H1"') && !s80.includes('(D-099)'),
+  'step 80 has no runner switch-on or night-schedule hand-off (D-108, D-118 H)');
+assert(fs.existsSync(path.join(repoRoot, 'scripts', 'credential-helper-quoting.Tests.ps1')), 'a Pester suite checks the quoted form on Windows PowerShell 5.1');
 assert(s80.includes('switch it **on**'), 'step 80 switches the evening digest on');
 assert(s80.includes('/permissions') && s80.includes('allows RemoteTrigger only for'), 'step 80 checks whether RemoteTrigger can be narrowed');
 assert(/:10/.test(s80), 'step 80 places the ticks inside the window');
 assert(s80.includes('Never set the task to bypass mode'), 'step 80 never allows bypass mode');
+assert(!s80.includes('a tick outside the window logged') && s80.includes('a tick that starts outside :07 to :25 logs "outside window"'),
+  '#441: step 80 expects no out-of-window tick from an hourly task');
 assert(s80.includes('`gh --version`') && s80.includes('it must be refused by the deny rule'),
   'step 80 checks the deny rules apply with one denied command, since Auto mode shows no prompt (D-109)');
+assert(s80.replace(/\s+/g, ' ').includes("If you copied it before issue #441's PR merged, copy it again"), '#441: step 80 asks for the permission file again');
 const setupLine = /`(Run one Mako command tick:[^`]*)`/.exec(doc);
 assert(Boolean(setupLine) && setupLine[1].includes('Tick prompt (verbatim)') && setupLine[1].includes('git show origin/main:docs/COMMANDER.md'),
   'the task prompt in "Set-up" points at the tick prompt on main');
 
+// Blue's night pause (2026-12-03): docs/COMMANDER.md "Stopping it" points to it. D-098 and D-099
+// were replaced before #412 merged (D-108, D-118 H), so their rule text isn't pinned here.
+{
+  const docFlat = doc.replace(/\s+/g, ' ');
+  assert(docFlat.includes('**Pause for a night:** tell Mako main "pause tonight"') && docFlat.includes('docs/SWEEPER.md "Pause for a night"'),
+    'docs/COMMANDER.md "Stopping it" points to the night pause');
+}
 // Issue #502: the S67 row describes the commander as docs/COMMANDER.md "Stopping it" does.
 const s67 = (read('docs', 'PLAN-1.1.md').split('\n').find((l) => l.startsWith('| S67 |')) || '');
+assert(s67.includes('an hourly heartbeat (D-108') && !s67.includes('a 30-minute heartbeat'), '#441: S67 row: the heartbeat is hourly (D-108)');
 assert(s67.includes('the desktop scheduled task "Mako command tick"') && !s67.includes('a local Claude chat'),
   'S67 row: the commander is the "Mako command tick" task, not a local chat');
 assert(s67.includes('stops when Blue pauses the runner routine or turns off its tick task')

@@ -34,6 +34,9 @@ const { createNavGuards } = require('./nav-guard');
 // (launchers.test.js / launcher-authz.test.js); the byte-invariance of the fenced-role gate + the
 // whole pty-start handler is asserted by launcher-fence-invariant.test.js.
 const { createLauncherAuthorizer } = require('./launcher-authz');
+const {
+  answerBranchStatus, listAuthorizedDirs: listBranchStatusDirs, gitEnv: branchStatusGitEnv, MAX_PATHS: BRANCH_STATUS_MAX_PATHS,
+} = require('./branch-status');
 const { isNetworkOrDevicePath } = require('./launchers');
 // The launcher IPC boundary: gate -> authorize -> resolve exe -> shell-free spawn. Pure + unit-tested
 // (launcher-ipc.test.js); an untrusted sender or unauthorized dir spawns zero children.
@@ -59,6 +62,7 @@ const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = requir
 const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
 const { openFenceRefusalLog } = require('./fence-refusal-log');
 const { createPtyStartAuthority } = require('./pty-start-authority');
+const { readOnlyToolsDrift } = require('./read-only-roles');
 // PRODUCTION PANE STATUS — docs/OSS-PROCUREMENT-pane-status.md,
 // "BLUE SUBSYSTEM VERDICT: BUILD FRESH". Advisory, pane-ID-bound Claude Code lifecycle status with
 // reversible setup and removal. Requiring these modules is inert: the controller listens on nothing,
@@ -1381,7 +1385,14 @@ handleTrustedIpc('list-repos', async () => {
     repos = fs.readdirSync(s.projectsRoot, { withFileTypes: true })
       .filter(d => d.isDirectory() && fs.existsSync(path.join(s.projectsRoot, d.name, '.git')))
       .map(d => path.join(s.projectsRoot, d.name));
-  } catch { /* projectsRoot missing — return empty */ }
+  } catch (error) {
+    // Issue #520: the list stays empty so the window still opens, but the reason reaches Logs
+    // (a missing folder, no permission, a disconnected drive), never a silent empty dropdown.
+    const code = helperError(error);
+    reportIpcRefusal('list-repos', code === 'ENOENT'
+      ? `the projects folder does not exist (${s.projectsRoot}); choose it with the folder button, so no repos are listed`
+      : `the projects folder could not be read (${code}: ${s.projectsRoot}), so no repos are listed`);
+  }
   return { root: s.projectsRoot, repos, selectedRepo: s.selectedRepo };
 });
 
@@ -1765,6 +1776,39 @@ ipcMain.handle('verify-fence', async (e, req) => {
   return { ok: true, hookPath: check.hookPath };
 });
 
+// S47 piece 3: the branch status (branch, upstream, ahead/behind, changed files) of every agent the
+// renderer shows, in one call. Each path is membership-checked against the repo roots and live
+// worktrees under projectsRoot, the rule the one-click launchers use (launcher-authz.js), so the
+// renderer can't point git at an arbitrary folder. The set is listed asynchronously, once per call
+// (this runs on a 20-second poll, so it never blocks main), and each folder's real path is resolved
+// once per call. git runs with a minimal environment and no fsmonitor (branch-status.js). Every
+// refusal and failure comes back as { ok: false, error, detail? } in that path's slot and the card
+// says "status unavailable"; none is reported as clean.
+handleTrustedIpc('worktree-branch-status', async (worktrees) => {
+  if (!Array.isArray(worktrees) || worktrees.length > BRANCH_STATUS_MAX_PATHS) {
+    throw new Error(reportIpcRefusal('worktree-branch-status', `invalid-worktree-list (an array of at most ${BRANCH_STATUS_MAX_PATHS} paths)`));
+  }
+  const env = branchStatusGitEnv(process.env);
+  return answerBranchStatus({
+    listAuthorizedDirs: () => {
+      let projectsRoot = null;
+      try { projectsRoot = loadSettings().projectsRoot; }
+      catch (e) { return { dirs: [], failures: [{ step: 'settings', detail: String((e && e.message) || e).slice(0, 300) }] }; }
+      return listBranchStatusDirs({ projectsRoot, readdir: fs.promises.readdir, exists: fs.existsSync, execFile, env });
+    },
+    createAuthorizer: (listFn) => {
+      const real = new Map();
+      return createLauncherAuthorizer({
+        realpath: (p) => { if (!real.has(p)) { try { real.set(p, fs.realpathSync.native(p)); } catch (e) { real.set(p, e); } } const r = real.get(p); if (r instanceof Error) throw r; return r; },
+        isDirectory: (p) => fs.statSync(p).isDirectory(),
+        listAuthorizedDirs: listFn,
+      });
+    },
+    execFile,
+    env,
+  }, worktrees);
+});
+
 // Build a review diff for a worktree (this branch vs main, including uncommitted work) and
 // write it to .agent-review.diff in that worktree so the read-only Reviewer can Read it —
 // the Reviewer has no shell, so the launcher produces the diff for it (Blue Helm spec §2).
@@ -2039,6 +2083,7 @@ const ptyStartAuthority = createPtyStartAuthority({
     return withAuthority;
   },
   resolveDefinition: (req) => roleDefinitionResolver.resolve(req),
+  checkRoleTools: (role, tools) => readOnlyToolsDrift(role, tools),
   assertPolicy: (req) => assertFencedRoleDefinition({
     role: req.role,
     text: req.text,
@@ -2049,7 +2094,9 @@ const ptyStartAuthority = createPtyStartAuthority({
     platform: process.platform,
   }),
   // Bounded visible refusal on the same main-error channel the launcher/nav refusals use — reason
-  // CONSTANT only, never a path, prompt, environment value, or other renderer payload.
+  // CONSTANT only, never a path, prompt, environment value, or other renderer payload. It also
+  // carries #524's role-tools line: main's role name and only plain tool names from the deployed
+  // file (read-only-roles.js), never other file text.
   logRefusal: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
 });
 // Both launchers check the sender and authorize the directory before resolving or spawning an
