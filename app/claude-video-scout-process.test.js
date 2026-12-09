@@ -166,6 +166,24 @@ for (const order of ['exit after the kill', 'exit before the kill finishes']) {
   });
 }
 
+test('Windows stop before exit: a timeout names its reason in the grace line (#521)', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const { runProcess, child, destroyed } = fixture();
+  const lines = [];
+  const running = runProcess('fixture.exe', [], {
+    signal: new AbortController().signal, timeoutMs: 10, closeGraceMs: 2000, log: (line) => lines.push(line),
+    killTree(pid, done) { done(); },
+  });
+  context.mock.timers.tick(10);
+  child.emit('exit', null, 'SIGKILL');
+  context.mock.timers.tick(2000);
+  assert.deepEqual(destroyed, ['stdout', 'stderr']);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^fixture\.exe was stopped \(timed out\) and Mako tried to kill its process tree/);
+  child.emit('close', null);
+  assert.equal((await running).stopped, 'timed out');
+});
+
 test('Windows stop before exit: a close within the grace drops nothing and logs nothing (#521)', async (context) => {
   context.mock.timers.enable({ apis: ['setTimeout'] });
   const { runProcess, child, destroyed } = fixture();
