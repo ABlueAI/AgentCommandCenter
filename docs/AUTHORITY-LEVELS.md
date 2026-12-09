@@ -37,7 +37,9 @@ reported it on Blue's PC (checklist step 40), and issue #503 checked it again on
 
 So the levels hold through these lists, not through the mode. A High pane starts like Medium, and
 Mako says so: its header tooltip, and one Logs-tab line at each High launch, tell you to press
-Shift+Tab three times for auto mode. Turning the scrub off for High panes would start them in auto,
+Shift+Tab three times for auto mode. Reviewer and Codebase Scout get no such line: they have only
+Read, Grep and Glob, so they have no edits or commands for auto mode to let through (a read outside
+their folder may still ask) (#517). Turning the scrub off for High panes would start them in auto,
 but would break the AGENTS.md security rule; that is Blue's decision (issue #503's PR). Mako passes
 the rules below through
 `--allowedTools` and `--disallowedTools`. Claude Code applies both lists under the scrub
@@ -47,9 +49,14 @@ High's lists the file was written without a prompt). The sets live in `app/autho
 
 | Level | Explicit allows | Explicit denies |
 |---|---|---|
-| Minimum | `Read(/**)`, `TodoWrite` | `Edit`, `Write`, `NotebookEdit` |
-| Medium | Minimum's, plus `Edit(/**)` | None |
-| High | Same as Medium | None |
+| Minimum | `Read(/**)`, `TodoWrite` | `Edit`, `Write`, `NotebookEdit`, plus the safe-phrase rules |
+| Medium | Minimum's, plus `Edit(/**)` | The safe-phrase rules only |
+| High | Same as Medium | The safe-phrase rules only |
+
+The safe-phrase rules (S79) are `Read(//**/mako-safe-phrase.json),Edit(//**/mako-safe-phrase.json)`:
+every Claude pane Mako launches carries them, with or without a level, in its one
+`--disallowedTools` list (`PHRASE_DENY_RULES` in `app/composer/safe-phrase.js`). They cover Claude
+Code's own Read and Edit tools only, not a shell; see docs/COMPOSER-CONTRACTS.md, "The safe phrase".
 
 The leading `/` in these CLI rules anchors them to the pane's primary working directory, and `**`
 includes nested paths. `Edit(/**)` also covers `Write` and `NotebookEdit`. Searches use Claude Code's
@@ -64,8 +71,9 @@ normal permission checks. See [Claude Code's path rules](https://code.claude.com
   and all other shell commands to Claude Code's permission checks, which include its built-in
   read-only command handling.
 
-The command is `claude [--agent <role>] --allowedTools '<set>' [--disallowedTools '<set>']
---permission-mode <mode> ["<opening prompt>"]`: the lists come before the mode because they take
+The command is `claude [--agent <role>] --allowedTools '<set>' --disallowedTools '<set>'
+--permission-mode <mode> ["<opening prompt>"]` (the deny list is always there, since it holds the
+safe-phrase rules at every level): the lists come before the mode because they take
 several values and would otherwise swallow the opening prompt. Mako also passes the selected
 `--permission-mode`. When the scrub forces default mode, High uses default mode's permission checks.
 

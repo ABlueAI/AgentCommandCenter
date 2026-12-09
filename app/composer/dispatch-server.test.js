@@ -73,7 +73,8 @@ function rig(opts) {
     randomId: () => `id${++ids}`,
     onEvent: (e) => events.push(e),
     worktreeOf: () => (o.worktree || '/w/AgentCommandCenter'),
-    ...(o.phraseGate ? { phraseGate: o.phraseGate } : {}),
+    ...(o.phraseGate ? { phraseGate: o.phraseGate, phraseUsed: o.phraseUsed || (() => {}) } : {}),
+    ...(o.phraseUsed && !o.phraseGate ? { phraseUsed: o.phraseUsed } : {}),
     ...(o.codex ? { adapters: { claude: adapter, codex: o.codex } } : {}),
   });
   const records = () => createEventLog({ dir }).readBack().records;
@@ -133,6 +134,20 @@ async function main() {
     const { core } = rig({ phraseGate: (p, l) => { asked++; return l === 'l1'; } });
     const id = await plan(core, 'c1', [LANE({ tier: 3 })]);
     assert((await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' })).ok && asked === 1, 'Tier 3 starts when S79\'s phrase check says yes for that lane');
+  }
+  {
+    const used = [];
+    const { core, launches } = rig({ launchRefuses: true, phraseGate: () => true, phraseUsed: (p, l) => used.push([p, l]) });
+    const id = await plan(core, 'c1', [LANE({ tier: 3 })]);
+    const r = await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' });
+    assert(refused(r, 'launcher_guard_denied') && launches.length === 0 && used.length === 0, 'a Tier 3 start the launcher refused leaves the phrase approval unused (S79)');
+  }
+  {
+    const { core, events } = rig({ phraseGate: () => true, phraseUsed: () => { throw new Error('disk gone'); } });
+    const id = await plan(core, 'c1', [LANE({ tier: 3 })]);
+    const r = await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' });
+    assert(r.ok && events.some((e) => e.type === 'warning' && /safe-phrase approval could not be marked used/.test((e.warnings || []).join(' '))),
+      'a phrase approval that could not be marked used still starts the lane, with a warning (it expires by itself)');
   }
   {
     const { core } = rig();

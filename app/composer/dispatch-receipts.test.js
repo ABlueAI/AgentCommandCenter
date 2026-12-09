@@ -82,7 +82,8 @@ function rig(o = {}) {
     log, adapters: { claude: adapter }, repos: () => ['AgentCommandCenter'], sendPath,
     sleep: async (ms) => { clock.t += ms; }, now, randomId: () => `id${++ids}`,
     onEvent: (e) => events.push(e), worktreeOf: () => '/w/AgentCommandCenter', watch,
-    ...(o.phraseGate ? { phraseGate: o.phraseGate } : {}),
+    ...(o.phraseGate ? { phraseGate: o.phraseGate, phraseUsed: o.phraseUsed || (() => {}) } : {}),
+    ...(o.phraseUsed && !o.phraseGate ? { phraseUsed: o.phraseUsed } : {}),
   });
   const endTurn = (id, message) => {
     if (message !== undefined) {
@@ -197,6 +198,62 @@ async function main() {
     assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }), 'phrase_check_unavailable') && pastes(r.writes) === pasted, 'a phrase check that throws refuses the re-brief');
     phrase = true;
     assert((await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF })).ok && pastes(r.writes) === pasted + 1, 'with the phrase the re-brief goes in');
+  }
+  {
+    // S79: one phrase approval covers one lane once. The start uses it up after the launch went
+    // through; a re-brief uses it up before its paste, so two re-briefs in flight can't share it.
+    const approved = new Set();
+    const used = [];
+    let r;
+    r = rig({
+      phraseGate: (plan, lane) => approved.has(`${plan}/${lane}`),
+      phraseUsed: (plan, lane) => { used.push([`${plan}/${lane}`, pastes(r.writes)]); approved.delete(`${plan}/${lane}`); },
+    });
+    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE({ tier: 3 })]));
+    const key = `${p.ok.plan_id}/l1`;
+    approved.add(key);
+    const pane = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+    assert(used.length === 1 && used[0][0] === key && !approved.has(key), 'a Tier 3 start uses the lane\'s phrase approval up, once');
+    assert((await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF })).ok && used.length === 1, 'the first brief needs no phrase and uses nothing');
+    r.clock.t += 1000;
+    await r.endTurn(pane, fenced(RECEIPT({ outcome: 'failed' })));
+    await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    r.core.noteInput('c1', 'blue');
+    approved.add(key);
+    const pasted = pastes(r.writes);
+    const both = await Promise.all([
+      r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }),
+      r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }),
+    ]);
+    assert(both.filter((x) => x.ok).length === 1 && pastes(r.writes) === pasted + 1, 'two re-briefs in flight on one phrase approval: only one goes in');
+    assert(used.length === 2 && used[1][0] === key && used[1][1] === pasted, 'the re-brief used the approval up before its paste');
+    assert(both.some((x) => refused(x, 'tier_needs_phrase')), 'the other is refused tier_needs_phrase');
+  }
+  {
+    // S79: a Tier 3 re-brief whose phrase approval can't be marked used is refused, never sent with
+    // the approval left live.
+    let throwNow = false;
+    const r = rig({ phraseGate: () => true, phraseUsed: () => { if (throwNow) throw Object.assign(new Error('x'), { code: 'EBUSY' }); } });
+    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE({ tier: 3 })]));
+    const pane = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+    await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(pane, fenced(RECEIPT({ outcome: 'failed' })));
+    await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    r.core.noteInput('c1', 'blue');
+    throwNow = true;
+    const pasted = pastes(r.writes);
+    const rb = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    assert(refused(rb, 'phrase_check_unavailable') && pastes(r.writes) === pasted, 'a re-brief whose phrase approval can\'t be used up is refused and nothing is typed');
+    assert(r.events.some((e) => e.type === 'warning' && /could not be marked used \[EBUSY\]/.test(e.warnings[0])), 'with a warning that names the error code');
+  }
+  {
+    let threw = null;
+    try {
+      const { createDispatchCore } = require('./dispatch-server');
+      createDispatchCore({ log: { append: () => ({ ok: true }) }, adapters: { claude: {} }, sendPath: { send() {}, deliverQueued() {}, dropQueued() {}, isQueued() {}, queuedPanes() { return []; } }, repos: () => [], sleep: async () => {}, onEvent: () => {}, phraseGate: () => true });
+    } catch (e) { threw = e; }
+    assert(threw instanceof TypeError && /phraseUsed/.test(threw.message), 'S79: a phrase check wired without phraseUsed is refused when the core is built');
   }
   {
     const r = rig();

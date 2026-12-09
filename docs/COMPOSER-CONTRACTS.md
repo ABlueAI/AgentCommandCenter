@@ -165,7 +165,8 @@ resume a fenced role, and `repo` says where a resume runs (Claude Code keeps ses
 state (`not_started`, `pane_gone`, `waiting_on_you` or `resumed`, from the live panes), its last
 state, and whether Restart is ready. Restart resumes the task's session (or starts it fresh if it
 never had one). Tier 1 restarts on Blue's click; Tier 2 asks for "start" again; Tier 3 asks for the
-safe phrase again, and is refused with `phrase_check_unavailable` until S79's check exists; nothing
+safe phrase again (S79: an approval typed for that restart, used up by it; a start approval for the
+same lane doesn't count), and is refused with `phrase_check_unavailable` while the check can't run; nothing
 restarts while Pause all is on; a fenced role is never restarted. Resume all restarts Tier 1 tasks
 by itself and lists the rest as waiting. Restart resumes a session only if a pane ever ran it; a
 Claude start killed before its launch starts fresh with the session id its intent minted. Drop
@@ -204,8 +205,8 @@ The real server, in the main process, on the same eight schemas as the stand-in.
 - `dispatch-policy.js`: the pure checks. Model rule: an allowlist (`opus-5.5` and `sonnet-5.5` for
   Claude, `gpt-*` for Codex); Haiku, Fable and anything unlisted are `model_not_allowed`; Opus 5.5 at
   `max` is `model_needs_ask` until Blue approves it. Tiers: 1 starts; 2 is `tier_needs_start` until
-  Blue's "start"; 3 is `phrase_check_unavailable` until S79 supplies the phrase check, then
-  `tier_needs_phrase`. Injection guard: once a worker, a receipt or a web page is the newest input
+  Blue's "start"; 3 is `phrase_check_unavailable` while S79's phrase check can't run (with its
+  reason), and `tier_needs_phrase` until Blue types the phrase for that lane. Injection guard: once a worker, a receipt or a web page is the newest input
   in the Composer's turn, anything above Tier 1 is `runtime_mode_escalation_denied` until Blue
   approves it again or speaks. Lane check (shared files with no `after` order between them; paths
   compared case-insensitively, either slash), the 3-agent count per task, and the sensitive paths,
@@ -267,22 +268,26 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   file `MAKO_RECEIPT_FILE` names: an absolute path inside a `mako-receipts` folder, ending
   `<pane>.receipt.json`; any other value writes nothing. The record is `{v: 1, at, state, ...}`
   with `state` `text` (with the `message`), `missing`, `not_text` or `oversize` (with the byte count,
-  never the text, past 16 KiB); it is written to a temporary file and renamed over the target. It
-  always exits 0 and prints nothing. The pane-status reporter is unchanged: it still reads only
+  never the text, past 16 KiB); it is written to a temporary file and renamed over the target (a
+  rename Windows refuses for a moment, `EPERM`, `EACCES` or `EBUSY`, is tried up to 5 times, 50 ms
+  apart). It always exits 0 and prints nothing. The pane-status reporter is unchanged: it still reads only
   `hook_event_name`, for every pane, so Blue's own panes hand their last message to nothing.
 - `receipt-store.js`: the app's side. `read(pane, since)` reads the record (refused past six times
   the cap plus 1 KiB, the most JSON escaping can make of a 16 KiB message), checks its exact fields
   and checks the receipt with `parseReceiptMessage()`. It answers `ok` (certainty labels as given),
   `unreadable` with the reason (a malformed record, a message that wasn't text or was too large, a
   file that can't be read, which also carries `why: "read_error"`, Mako's own fault and never the
-  worker's), or `none` with `why`: `no_receipt` (a final message with no block, or none at all),
-  `not_received` (no record: the hook never wrote) or `earlier_turn` (a record older than this
-  turn's brief, which never counts). The adapter's `receipt` call uses it as its `readReceipt`
-  dependency, built with `receiptReader(store, watch)`, which passes the turn's start on every read
-  (a bare `store.read(pane)` would let an earlier turn's receipt count).
+  worker's; a receipts folder Mako can't look at is one too), or `none` with `why`: `no_receipt` (a
+  final message with no block, or none at all), `not_received` (no record: the hook never wrote),
+  `earlier_turn` (a record older than this turn's brief, which never counts),
+  `no_receipts_folder` (the receipts folder is missing, so the hook couldn't write),
+  `no_receipt_file` (the pane has no record file) or `no_turn` (the read named no turn start, so no
+  record is accepted). The adapter's `receipt` call uses it as its `readReceipt` dependency, built
+  with `receiptReader(store, watch)`, which passes the turn's start on every read.
 - `lane-watch.js`: bookkeeping only; it types, starts and stops nothing. **V3a:** a receipt saying
   `failed`, an unreadable receipt, or a turn that ended with no receipt (including "receipt not
-  received") is a failure. After the first, one re-brief may go in under the lane's own tier: Tier 1
+  received": no receipt record was written) is a failure. A missing receipt file or receipts folder
+  is Mako's wiring fault: Blue gets a warning and the turn counts with no failure. After the first, one re-brief may go in under the lane's own tier: Tier 1
   by itself, Tier 2 after Blue's "start" (used up by it), Tier 3 after the phrase. After the second,
   the node turns red (`lane_failed`, once, with the last reason, and a `state` record in the event
   log) and `send_brief` answers `rebrief_limit_reached`. A turn that ends while the pane waits on
@@ -290,7 +295,8 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   sent while it was still running doesn't count, whatever its record says (an Esc can cut a receipt
   off); an unreadable one is still shown to Blue. A state change that arrives while a brief's
   send waits for its confirmation belongs to the new turn, so a turn that starts and ends between
-  two polls is still counted. Every turn is counted before the next brief goes
+  two polls is still counted; so do a usage stop, and an Esc that follows the new turn's `working`
+  (an Esc with no `working` before it may have gone in before the paste, and excuses nothing). Every turn is counted before the next brief goes
   in: `send_brief` reads the receipt of a turn that ended and isn't counted yet (answering
   `receipt_pending` while it may still be landing), and a brief queued while the pane worked is
   delivered only after the turn before it is counted, and dropped visibly if that turn failed or
@@ -304,14 +310,17 @@ Four files in `app/composer/`, plus small changes to the adapter and the dispatc
   end of a turn (it is also how a long model or tool call looks once the status goes stale): Blue
   gets a warning after 15 seconds, and it counts as a turn whose `Stop` never arrived after 30
   minutes. Mako's own read error is shown once per turn and not counted. **V4d:** 90 minutes since a lane's first brief
-  with no `done` receipt gives `long_run`, once. **V7:** 5 failed tool calls in a row give
+  with no `done` receipt gives `long_run`, once, and only while the lane works: never for a lane
+  that is idle, waits on Blue, is paused or stopped, is gone, or has failed twice. **V7:** 5 failed tool calls in a row give
   `failed_tries`, once per run; a usage stop gives `waiting_for_reset` with "waiting for reset at
   HH:MM", and while it waits neither warning fires. None of them stops anything.
 - `worker-server.js`: the workers' own tool server (V2b), exactly one tool, `ask` (`question` up to
   1,000 characters, optional 2 to 4 `options`; answers `question_id`, `answered`, and the `answer`
   exactly when answered). The question becomes a `worker_question` card; only `answer()`, an
   app-only call from Blue's click, answers it (with buttons, only one of them); after 10 minutes the
-  worker hears `answered: false` and the card stays up. One open question per pane. The event log
+  worker hears `answered: false` and the card stays up; a cancelled request stops waiting the same
+  way. One open question per pane, and at most 3 unanswered cards a pane (waited for or not): past
+  that, `ask` refuses until Blue answers one or the pane ends. The event log
   gets a `state` record that the pane asked Blue, without the worker's text, so a card that can't
   be shown refuses the `ask` with the reason rather than leaving the worker to wait. It runs on the same
   listener and shim as the dispatch server (`dispatch-pipe.js`, `dispatch-shim.js`), as a second
@@ -330,6 +339,67 @@ listener and mints their tokens (`receiptReader` builds the adapter's `readRecei
 `onUsageLimit`. Not verified: which hook reports a failed tool call (Claude Code's
 `PostToolUseFailure`, if it has one) and where a usage stop's reset time can be read; S80 checks
 both against the installed Claude Code before wiring them.
+
+## The safe phrase (S79)
+
+Tier 3's approval (docs/COMPOSER-V1.md "The safe phrase"). Four files:
+
+- `app/composer/safe-phrase.js`: the core. Blue's phrase is kept only as a scrypt hash (Node's
+  crypto; N 2^15, r 8, p 1, a 16-byte salt) encrypted by Electron safeStorage, in
+  `mako-safe-phrase.json` under userData; the digest of what Mako last wrote is kept in
+  `secure.json` (`safePhraseDigest`). A phrase is 12 to 256 characters, compared after Unicode NFC
+  with runs of white space as one space, case kept. Nothing about the phrase is logged or returned:
+  every answer is a fixed code and reason.
+  - States: `not_set`, `ok`, and four that refuse Tier 3 with `phrase_check_unavailable` and their
+    reason: `unavailable` (safeStorage), `unreadable` (won't read, decrypt or parse), `missing` (a
+    digest on record but no file) and `changed` (a file Mako has no record of writing; Blue is
+    warned once, and it stays changed for the run even if the file is put back). The first phrase
+    is set without Windows Hello only in `not_set`; any other state, or changing a set phrase, needs
+    Windows Hello (`resetWithHello`). Nothing is ever stored in plain text.
+  - Approvals: `approve(scope, phrase)` with scope `{ kind: 'start', plan_id, lane_id }` or
+    `{ kind: 'restart', task_id, lane_id }`. A correct phrase gives that scope one approval for 10
+    minutes; `gate(scope)` looks, `use(scope)` uses it up. An approval for one lane never passes
+    another lane, or a restart of the same lane. Three wrong tries lock it for 15 minutes; the lock
+    and the count of wrong tries are kept in the file, so a restart of Mako clears neither. A reset
+    after Hello clears both and drops approvals given under the old phrase.
+  - `dispatchHooks(sp)` gives S77's `phraseGate` and `phraseUsed` (the dispatch core calls
+    `phraseUsed` once a Tier 3 start went through, and as a Tier 3 re-brief is sent, before the
+    send, so two re-briefs in flight can't share one approval) and S76's adapter hooks
+    `phraseCheckAvailable` and `usePhraseApproval` (a Tier 3 restart needs a restart approval for
+    that task's lane; the caller's word "phrase" alone is `tier_needs_phrase`). S80 wires both.
+  - `checkOutgoingText(text)`: the talk-box check. A message that is the phrase, or has it on a line
+    of its own, is refused with `phrase_in_talk_box` and never echoed. A phrase inside a longer line
+    is not caught (one scrypt run per word window would be too slow). S80's write path to the
+    Composer pane calls it on every talk-box message. `{ ok: true, checked: false }` means one of
+    two things. With `state`, no usable phrase is stored: on `not_set` (none was ever set) the
+    message goes; on any other state (`missing`, `changed`, `unreadable`, `unavailable`) a phrase
+    may exist but can't be compared, so S80 sends it with a visible notice that the talk-box check
+    is off (Tier 3 is refused in those states). With `capped: true`, more than 20 lines had the
+    phrase's word count, or the message was longer than 64 KiB, and the rest went unchecked, so S80
+    holds the message and tells Blue why.
+  - `PHRASE_DENY_RULES`: `Read(//**/mako-safe-phrase.json)` and `Edit(//**/mako-safe-phrase.json)`.
+    Every Claude pane the launcher starts carries them in its one `--disallowedTools` list (joined to
+    a fenced role's list or the authority level's, or before `--agent` when neither applies), and
+    `dispatch-policy.js workerDenyRules` gives them to every worker, Tier 3 included. The rule syntax
+    (`//` for an absolute path, a Windows path matched in its `/c/...` form) is the builder's reading
+    of Claude Code's permission docs, not verified against the installed Claude Code (S80 checks).
+    Codex and Gemini panes have no such per-path list.
+- `app/composer/windows-hello.js`: the reset's Windows Hello check through Windows' own consent API
+  (`UserConsentVerifier`) from Windows PowerShell 5.1, with a fixed script and message; only an
+  exact `result:Verified` passes; cancelled, failed, not available, a timeout (2 minutes), extra
+  output or a non-zero exit refuses. No new dependency (docs/decisions/OSS-windows-hello.md).
+- `app/safe-phrase-ipc.js`: `safe-phrase-status`, `safe-phrase-set`, `safe-phrase-reset`,
+  `safe-phrase-approve`, each behind the trusted-sender gate; inputs over 1,024 characters refused.
+- `app/renderer/safe-phrase-view.js`: the Settings page's "Safe phrase" box and the app's own
+  phrase window for one lane (`askForLane`, which S81's plan card calls). Phrase fields take typing
+  only: paste, drop, autofill and any insert not right after a real key press are refused, and a
+  field is cleared as soon as its value is sent.
+
+The limit, as docs/COMPOSER-V1.md says: any program running under Blue's Windows account could
+still read or replace the stored hash. The deny rules cover only Claude Code's own Read and Edit
+tools in Claude panes, not a shell (Bash, PowerShell) or a Codex or Gemini pane; the change warning
+catches a replaced hash file or lock, but not one rewritten together with the digest in
+secure.json. The main control is that the phrase is typed only in Mako's own window.
 
 ## The stand-in server
 

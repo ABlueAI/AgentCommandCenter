@@ -16,6 +16,9 @@ contextBridge.exposeInMainWorld('cc', {
   newAgent: (a) => ipcRenderer.invoke('new-agent', a),
   removeAgent: (a) => ipcRenderer.invoke('remove-agent', a),
   reviewDiff: (a) => ipcRenderer.invoke('review-diff', a),
+  // S47: the branch status (ahead/behind, changed files) of a list of worktrees, in the same order;
+  // main checks every path.
+  worktreeBranchStatus: (worktrees) => ipcRenderer.invoke('worktree-branch-status', worktrees),
   ensureOutputDir: (a) => ipcRenderer.invoke('ensure-output-dir', a),
   // S15: check a page URL and prepare the fenced page-reader folder (main writes the URL into it).
   pageReaderPrepare: (a) => ipcRenderer.invoke('page-reader-prepare', a),
@@ -29,6 +32,12 @@ contextBridge.exposeInMainWorld('cc', {
   getAgentTokenStatus: () => ipcRenderer.invoke('get-agent-token-status'),
   setAgentToken: (token) => ipcRenderer.invoke('set-agent-token', token),
   clearAgentToken: () => ipcRenderer.invoke('clear-agent-token'),
+  // S79: the safe phrase (Tier 3). Status, the first set, a reset after Windows Hello, and one
+  // lane's approval from the app's own phrase window. The phrase goes in; it never comes back.
+  safePhraseStatus: () => ipcRenderer.invoke('safe-phrase-status'),
+  safePhraseSet: (phrase, confirm) => ipcRenderer.invoke('safe-phrase-set', phrase, confirm),
+  safePhraseReset: (phrase, confirm) => ipcRenderer.invoke('safe-phrase-reset', phrase, confirm),
+  safePhraseApprove: (scope, phrase) => ipcRenderer.invoke('safe-phrase-approve', scope, phrase),
 
   // one-click launchers
   openVscode: (p) => ipcRenderer.invoke('open-vscode', p),

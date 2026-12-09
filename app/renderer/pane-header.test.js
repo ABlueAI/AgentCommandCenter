@@ -62,8 +62,9 @@ assert(/Shift\+Tab three times for auto mode$/.test(titleOf('high')), 'the High 
 assert(/edit tools are denied/.test(titleOf('minimum')), 'the Minimum tooltip names what holds: the edit tools are denied');
 eq(H.launchNotice({ cli: 'claude', authority: 'high' }), H.HIGH_LAUNCH_NOTICE, 'a Claude pane at High gets the notice');
 assert(/^\[authority\] High: .*default mode.*Shift\+Tab three times.*#503\)\.\n$/.test(H.HIGH_LAUNCH_NOTICE), 'the notice is one Logs line naming default mode, the keystrokes and the issue');
-eq(H.launchNotice({ cli: 'claude', authority: 'high', readOnly: true }), H.HIGH_LAUNCH_NOTICE,
-  'a read-only, unfenced role at High (reviewer, codebase-scout) gets it too: main sends it auto as well');
+eq(H.launchNotice({ cli: 'claude', authority: 'high', readOnly: true }), null,
+  'a read-only role at High (reviewer, codebase-scout) gets none: with only Read, Grep and Glob, auto mode changes nothing for it (#517)');
+eq(H.launchNotice({ cli: 'claude', authority: 'high', readOnly: false }), H.HIGH_LAUNCH_NOTICE, 'an explicit readOnly: false (Builder) still gets it');
 eq(H.launchNotice({ cli: 'claude', authority: 'high', fenced: true }), null, 'a fenced role at High gets none: main sends it no mode');
 eq(texts(H.describeTags({ cli: 'claude', authority: 'high', fenced: true, branch: 'b' })), ['b', 'fenced'], 'a fenced role shows "fenced", not a level');
 assert(/no permission mode at any level/.test(H.describeTags({ cli: 'claude', authority: 'high', fenced: true })[0].title), 'its tooltip says why');
