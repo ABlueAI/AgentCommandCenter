@@ -2,6 +2,26 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+## 2026-12-08: build modes with a guaranteed end (D-117)
+
+Blue said these on 2026-12-08 at about 22:35 ET in his desktop main chat (Mako main), which relayed
+them to the session that wrote this PR; his words are quoted as that hand-off relayed them (not
+verified here: this cloud session can't see that chat). They came up in the full-tilt build week
+(D-114 and D-116), whose settings are spread over the runner's stored prompt, the sweeper's schedule
+and AGENTS.md, with an end date kept by hand. The new row S95 builds them into Mako
+(docs/PLAN-1.1.md, "S95 details"); merging this PR approves that row and the readings below. 🤖
+marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-117: build modes, per repository, each with a guaranteed end.** Build pacing becomes a mode, not a set of one-off settings: three modes, set per repository, each setting how many lanes run, how far they build ahead, the PR sweeper's speed and the usage target. It is permanent and built into Mako, driven by the Composer. | "make it a mode with a guaranteed end, Each mode sets how many lanes run, how far they build ahead, the sweeper's speed and the usage target. YES ... As a permanent solution"; "three modes set per repo"; "something into Mako that's driven by the composer" |
+| **D-117: Claude Squad's pattern.** Mako takes Claude Squad's pattern (its session list with each session's status, auto-yes, pause and resume per session), not its code. Record: docs/decisions/OSS-build-mode.md, PATTERN-MINE. | "adopt the pattern ... from Claude Squad" |
+| **D-117: full tilt ends on 2026-12-16.** The current full-tilt week (D-114's settings and D-116's lanes) is the first full-tilt mode, and it ends on 2026-12-16, as D-114 already says. | full tilt "should end on 12/16" |
+| **The three modes' settings (from the hand-off).** Off, steady and full tilt. Lanes: 0, up to 2, up to 6. Build-ahead depth: 0, 1, 2 levels. Bundling: no, no, up to 5 issues. PR sweeper: every 6 hours, every 6 hours, hourly. Usage target per 5-hour window: none, under about 50%, about 95%. A switch next to Pause all in the control room, with the mode and its end shown in the top bar; tests for each mode's limits and the automatic drop to steady at the end date. | Not Blue's quoted words: the main chat's hand-off gives these numbers with D-117 (not verified as his). |
+| **🤖 Claude decided: which modes need an end date.** Off and full tilt can't be set without an end date, and each drops to steady at its end, so neither can be left on by mistake. Steady is the default and runs until it is changed: its "end" would only drop it to steady again. The hand-off asked for an end date on each mode; dropping steady to steady would do nothing, so steady takes none. | Builder's reading of "a mode with a guaranteed end". |
+| **🤖 Claude decided: S95 is in 1.1.** A scope-freeze exception read from "As a permanent solution" and "something into Mako": it lets sessions run unattended without a by-hand end date, one of 1.1's tests. Blue moves it to the 1.2 queue on this PR if he wants. | Builder's reading. |
+| **🤖 Claude decided: until S95 is built.** Today's settings (D-114's and D-116's) are the first full tilt. D-114 still ends after 2026-12-16 Eastern as it says. From 2026-12-17 the main chat runs steady by hand: at most 2 lanes and a usage target under about 50%. AGENTS.md's build-ahead and bundling rules (D-116) stay as written until S95 makes them follow the mode. Nothing in this PR changes a routine, a scheduled task or AGENTS.md. | Builder's reading. |
+
 ## 2026-12-08: self-running lanes (D-116) and full-tilt settings (D-114)
 
 Blue said these on 2026-12-08 in his desktop main chat (Mako main), which relayed them to the
