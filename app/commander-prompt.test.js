@@ -151,6 +151,17 @@ assert(s80.includes('`gh auth status` must say you are not logged in'), 'step 80
 assert(!/token|GH_CONFIG_DIR|\/loop|--remote-control/.test(s80), 'step 80 makes no GitHub token and drops the CLI design');
 assert(/pause the routines/.test(s80), 'step 80 says how to stop everything');
 assert(s80.includes('credential.helper ""'), 'step 80 empties the clone\'s credential helper');
+// Windows PowerShell 5.1 drops an empty "" argument to a native command, so the unquoted form exits
+// 1 and sets nothing; the whole git command goes to cmd in single quotes (2026-12-03).
+assert(s80.includes('`cmd /c \'git config --local credential.helper ""\'`'), 'step 80 quotes the whole credential.helper command for PowerShell 5.1');
+assert(!s80.includes('`cmd /c git config --local credential.helper ""`'), 'step 80 no longer gives the unquoted form that sets nothing on PowerShell 5.1');
+assert(s80.includes('`git config --local --list` must show the line `credential.helper=`') && !s80.includes('--get credential.helper` then prints an empty line'),
+  'step 80\'s check tells an empty helper from an unset one');
+// D-098 and D-099 were replaced before #412 merged (D-108: the runner is on; D-118 H: no night
+// schedule), so step 80 asks Blue for no switch-on hand-off.
+assert(!s80.includes('the commander runs\n    on H1"') && !s80.includes('(D-099)'),
+  'step 80 has no runner switch-on or night-schedule hand-off (D-108, D-118 H)');
+assert(fs.existsSync(path.join(repoRoot, 'scripts', 'credential-helper-quoting.Tests.ps1')), 'a Pester suite checks the quoted form on Windows PowerShell 5.1');
 assert(s80.includes('switch it **on**'), 'step 80 switches the evening digest on');
 assert(s80.includes('/permissions') && s80.includes('allows RemoteTrigger only for'), 'step 80 checks whether RemoteTrigger can be narrowed');
 assert(/:10/.test(s80), 'step 80 places the ticks inside the window');
@@ -161,6 +172,13 @@ const setupLine = /`(Run one Mako command tick:[^`]*)`/.exec(doc);
 assert(Boolean(setupLine) && setupLine[1].includes('Tick prompt (verbatim)') && setupLine[1].includes('git show origin/main:docs/COMMANDER.md'),
   'the task prompt in "Set-up" points at the tick prompt on main');
 
+// Blue's night pause (2026-12-03): docs/COMMANDER.md "Stopping it" points to it. D-098 and D-099
+// were replaced before #412 merged (D-108, D-118 H), so their rule text isn't pinned here.
+{
+  const docFlat = doc.replace(/\s+/g, ' ');
+  assert(docFlat.includes('**Pause for a night:** tell Mako main "pause tonight"') && docFlat.includes('docs/SWEEPER.md "Pause for a night"'),
+    'docs/COMMANDER.md "Stopping it" points to the night pause');
+}
 // Issue #502: the S67 row describes the commander as docs/COMMANDER.md "Stopping it" does.
 const s67 = (read('docs', 'PLAN-1.1.md').split('\n').find((l) => l.startsWith('| S67 |')) || '');
 assert(s67.includes('the desktop scheduled task "Mako command tick"') && !s67.includes('a local Claude chat'),

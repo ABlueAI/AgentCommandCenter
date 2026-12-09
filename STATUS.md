@@ -3,7 +3,46 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-08 by the PR sweeper's third status PR of the day, second update (covers main up to a210e63:
+Updated 2026-12-09 by the PR sweeper's first status PR of the day (covers main up to 4057640:
+PR #535, fixes #522: from 2026-12-17, a sweeper fire outside its four default hours says so first
+in its report and once a day in the status PR's TLDR, so a D-114 hourly schedule nobody set back
+shows; PR #499, S78, with a 🔴 plan change (S78's row describes the worker-only `Stop` hook, S80's
+row lists the wiring it adds): worker receipts reach the app through a worker-only `Stop` hook and
+are checked before Mako sees them, workers get their own tool server with only `ask`, and a lane
+watch counts every failed turn (one re-brief, never a third) and warns on long runs, failed tries
+and usage resets without stopping anything; PR #529, fixes #502: AGENTS.md and the S67 row
+describe the commander as the "Mako command tick" task on H1, wording only; PR #537, fixes #521: a
+Video Scout stop on Windows that comes before the helper exits no longer hangs on a descendant
+`taskkill /T` missed (2 s grace, then the pipes are dropped and the Logs tab says so); PR #531:
+app/README.md brought up to date (no Vibe Kanban, `npm ci`, where the projects folder is changed);
+PR #519, replacing Codex's #357: the user docs (README and seven guides) brought up to date with
+`main`. No plan row becomes `DONE`: S78 (#499) stays `IN PROGRESS` until its "Done when" is checked
+on evidence (summaries: builder's reading of each PR's TLDR; verified: GitHub's REST API, read
+2026-12-09 about 07:45 UTC, shows them merged on 2026-12-09 between 03:31 and 03:36 UTC).
+The sweeper found no wait to clear: every PR the `waits-for-merge` PRs wait for (#365, #518, #402)
+is still open, and #357 now conflicts with `main` because #519 carried its content (verified:
+`git merge-tree` against `main` 4057640 and each open PR, PR sweeper).
+
+Before that: updated 2026-12-09 (2026-12-08 Eastern) by the PR sweeper's fourth status PR of 2026-12-08 (covers main up to 297df6f:
+PR #506, fixes #491: `cross-spawn` goes from 7.0.6 to 7.1.2 with its S75 pin (Dependabot's #445 was
+closed as superseded); PR #490, S77, with a 🟡 small plan change: the Composer's real dispatch
+server, with every call checked in the main process (tiers, model rule, lane check, 3-agent count,
+injection guard, pause all, sensitive paths) and reached only through a per-pane token on a named
+pipe; it is built and tested but not yet wired into the app, which S80's row now carries; PR #514,
+fixes #494: a Video Scout stop on Windows after the helper exited ends the run at once; PR #513,
+🔴 rules: D-116 (self-running build lanes, building ahead two levels, bundles of up to 5 issues)
+and D-114 (the sweeper hourly and runner override 8 until 2026-12-16) written into AGENTS.md,
+docs/RUNNER.md and docs/SWEEPER.md; PR #507, fixes #477: the Reviewer's "diff ready" line reports
+the saved file's real UTF-8 size; PR #511, fixes #509: CI runs the PowerShell suites four at a
+time on GitHub Actions, every suite still runs and the 30-minute limit stays. No plan row becomes
+`DONE`: S77 (#490) stays `IN PROGRESS` until its "Done when" is checked on evidence (summaries:
+builder's reading of each PR's TLDR; verified: GitHub's REST API, read 2026-12-09 about 02:45 UTC,
+shows them merged on 2026-12-08 between 22:46 and 22:54 UTC).
+The sweeper found no wait to clear: #365, #402, #519 and #531, the PRs that others wait for, are
+still open; it asked Blue on #412 about its new `main` conflict in docs/SWEEPER.md "Schedule"
+(verified: `git merge-tree` against `main` 297df6f and each open PR, PR sweeper).
+
+Before that: updated 2026-12-08 by the PR sweeper's third status PR of the day, second update (covers main up to a210e63:
 PR #478, fixes #394 (LOW security finding): working and launcher folders must be local drive-letter
 folders, and network and device paths are refused before the file system is read; PR #493, from
 #270: Video Scout sends no process-tree kill to a helper that has already exited; PR #501, fixes
@@ -361,10 +400,13 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
 - **The PR sweeper (PR #225, merged 2026-11-25, verified as above; Blue approved it on 2026-11-23, docs/DECISIONS.md
   2026-11-23):** a Claude routine, "Mako PR sweeper". Since PR #382 (merged 2026-12-01), docs/SWEEPER.md
   "Schedule" sets it to fire every 6 hours (1:37, 7:37, 13:37 and 19:37 Eastern), hourly only on
-  days Blue says are busy, never on a push to `main` (Blue removed that trigger on 2026-11-28), and
+  days Blue says are busy (through 2026-12-16 Eastern it fires hourly at :37 whether or not Blue says
+  "busy": D-114, PR #513, merged 2026-12-08; docs/SWEEPER.md "Schedule" records the routine read
+  back on 2026-12-08 about 21:35 UTC as `CRON_TZ=America/New_York 37 * * * *`), never on a push to
+  `main` (Blue removed that trigger on 2026-11-28), and
   every fire except the daily 1:37 full sweep first runs a change-check and stops at once when
   nothing changed in the last 6 hours 20 minutes; the short prompt, change-check included, is
-  applied as of 2026-12-02, and the schedule is not verified (see below). It merges `main` into conflicting `claude/` PRs and, since PR #339 (D-092, merged 2026-11-27),
+  applied as of 2026-12-02, and the schedule's read-back is below. It merges `main` into conflicting `claude/` PRs and, since PR #339 (D-092, merged 2026-11-27),
   every conflicting `codex/` PR too, fixing Codex's PRs itself instead of asking Codex, clears
   `waits-for-merge` waits, opens PRs for Codex branches that have none and reviews them, and keeps
   this file current through one status PR a day. Its instructions are
@@ -374,8 +416,9 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   live rule of the stored prompt, Job E (moving PRs whose builder has ended through review to ready)
   included, and keeps the dropped sentences in the record docs/SWEEPER-STORED-PROMPT-2026-12-01.md.
   PR #392's fire (2026-12-02 06:37 UTC) ran the short prompt (verified: the fire's own
-  prompt text). Whether the routine's schedule is the 6-hour one is not verified: a 06:37 UTC fire
-  also fits an hourly schedule; reading the routine back checks it.
+  prompt text). The hourly read-back recorded in docs/SWEEPER.md (2026-12-08) replaces the earlier
+  "not verified" note on its schedule; after 2026-12-16 the daily main chat sets the 6-hour schedule
+  back and records that read-back there.
 - **Video Scout (S54, PR #230, merged 2026-11-26):** Claude Code analyzes a YouTube or Vimeo video from frames
   sampled at scene changes (at least one every 10 seconds, near-duplicates dropped, 640 px or 1280 px
   in detail mode, at most 120 frames with batching) and an on-device Whisper transcript, using
