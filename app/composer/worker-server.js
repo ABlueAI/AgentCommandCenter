@@ -80,7 +80,7 @@ function createAskBroker(deps) {
       q.resolve({ question_id: questionId, answered: false });
     };
     q.timer = setTimer(stopWaiting, waitMs);
-    if (signal && typeof signal.addEventListener === 'function') {
+    if (signal && typeof signal.addEventListener === 'function' && typeof signal.removeEventListener === 'function') {
       q.signal = signal;
       q.onAbort = stopWaiting;
       signal.addEventListener('abort', stopWaiting, { once: true });

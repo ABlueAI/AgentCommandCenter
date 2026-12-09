@@ -118,6 +118,9 @@ async function main() {
     assert(listeners.length === 1, 'the ask listens for its request being cancelled');
     b.answer(b.pending()[0].question_id, 'yes');
     assert((await withTimeout(p, 2000, 'an answered ask')).answered === true && listeners.length === 0, 'once answered, it stops listening');
+    const half = { aborted: false, addEventListener: () => {} }; // no removeEventListener: not a usable signal
+    const p2 = b.ask('pane-6', { question: 'Again?' }, half);
+    assert(b.answer(b.pending()[0].question_id, 'no').ok === true && (await withTimeout(p2, 2000, 'an ask with a half signal')).answered === true, 'a signal without removeEventListener is not listened to, so answering still works');
   }
   {
     const { b, timers } = broker();
@@ -131,6 +134,10 @@ async function main() {
     try { b.ask('pane-8', { question: 'One more?' }); } catch (e) { threw = e; }
     assert(threw && threw.name === 'AskError' && /hasn't answered yet/.test(threw.message), `a pane with ${MAX_CARDS_PER_PANE} unanswered cards can't add another: questions Blue hasn't answered count, waited for or not`);
     assert(b.pending().length === MAX_CARDS_PER_PANE, 'and no card is added');
+    const other = b.ask('pane-9', { question: 'A different pane?' });
+    assert(b.pending().filter((q) => q.pane_id === 'pane-9').length === 1, 'the cap is per pane: another pane can still ask');
+    b.dropPane('pane-9');
+    await withTimeout(other, 2000, 'the other pane\'s ask');
     b.answer(b.pending()[0].question_id, 'ok');
     const p = b.ask('pane-8', { question: 'Now?' });
     assert(b.pending().length === MAX_CARDS_PER_PANE, 'once Blue answers one, the pane may ask again');
@@ -200,19 +207,31 @@ async function main() {
     assert(threw !== null, 'the dispatch server refuses a worker\'s token');
     // End to end: the Composer's own listener, with its own registry, refuses the worker's token.
     const composerTokens = createTokenRegistry();
-    composerTokens.mint({ caller_id: 'composer-1', role: 'composer' });
+    const composerToken = composerTokens.mint({ caller_id: 'composer-1', role: 'composer' });
     const suffix2 = crypto.randomBytes(8).toString('hex');
     const pipe2Name = process.platform === 'win32' ? buildPipeName(suffix2, { platform: 'win32' }) : buildPipeName(suffix2, { platform: 'linux', socketDir: dir });
+    assert(composerTokens.resolve(token) === null, 'the workers\' registry is separate: a worker token means nothing to the Composer\'s');
     let served = 0;
-    const pipe2 = createDispatchPipe({ net, pipeName: pipe2Name, tokens: composerTokens, serve: (id) => { served++; return createDispatchMcpServer({ handle: async () => ({}) }, id); }, log: () => {}, handshakeMs: 500 });
+    const logs2 = [];
+    const pipe2 = createDispatchPipe({ net, pipeName: pipe2Name, tokens: composerTokens, serve: (id) => { served++; return createDispatchMcpServer({ handle: async () => ({}) }, id); }, log: (l) => logs2.push(l), handshakeMs: 2000 });
     assert((await pipe2.start()).ok, 'the Composer\'s listener starts');
+    // The control: the Composer's own token gets through this listener and sees the dispatch tools.
+    const t1 = new StdioClientTransport({ command: process.execPath, args: [SHIM], env: { PATH: process.env.PATH || '', MAKO_DISPATCH_PIPE: pipe2Name, MAKO_DISPATCH_TOKEN: composerToken }, stderr: 'pipe' });
+    const c1 = new Client({ name: 'composer-at-dispatch', version: '1' });
+    await withTimeout(c1.connect(t1), 8000, 'connect composer');
+    const dispatchTools = (await withTimeout(c1.listTools(), 4000, 'composer listTools')).tools.map((x) => x.name).sort();
+    assert(served === 1 && JSON.stringify(dispatchTools) === JSON.stringify([...contracts.TOOL_NAMES].sort()), 'the control: the Composer\'s token is served and lists the dispatch tools');
+    try { await c1.close(); } catch { /* closed */ }
     const t2 = new StdioClientTransport({ command: process.execPath, args: [SHIM], env: { PATH: process.env.PATH || '', MAKO_DISPATCH_PIPE: pipe2Name, MAKO_DISPATCH_TOKEN: token }, stderr: 'pipe' });
     const c2 = new Client({ name: 'worker-at-dispatch', version: '1' });
     let connected = false;
-    try { await withTimeout(c2.connect(t2), 4000, 'connect'); connected = true; } catch { /* refused */ }
+    try { await withTimeout(c2.connect(t2), 4000, 'connect'); connected = true; } catch { /* refused: the log below says why */ }
     let listed = null;
-    if (connected) { try { listed = (await withTimeout(c2.listTools(), 2000, 'listTools')).tools; } catch { /* refused */ } }
-    assert(served === 0 && listed === null, 'the Composer\'s listener refuses a worker\'s token: no dispatch server is made for it and no tool is listed');
+    if (connected) { try { listed = (await withTimeout(c2.listTools(), 2000, 'listTools')).tools; } catch { /* refused: the log below says why */ } }
+    // The shim did reach the listener: its refusal is in the log (a shim that never connected leaves none).
+    for (let i = 0; i < 50 && !logs2.some((l) => /unknown token/.test(l)); i++) await new Promise((r) => setTimeout(r, 20));
+    assert(logs2.some((l) => /connection refused: unknown token/.test(l)), 'the Composer\'s listener saw the worker\'s token and refused it as unknown');
+    assert(served === 1 && listed === null, 'no dispatch server is made for it and no tool is listed');
     try { await c2.close(); } catch { /* closed */ }
     await pipe2.stop();
   }

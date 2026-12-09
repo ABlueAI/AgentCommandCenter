@@ -123,12 +123,18 @@ function createLaneWatch(deps) {
     l.unknownSince = null;
     l.unknownTold = false;
     l.readErrorTold = false;
-    if (Number.isInteger(since)) for (const e of l.recent) if (e.seq > since) replay(l, e);
+    if (Number.isInteger(since)) {
+      let started = false;
+      for (const e of l.recent) if (e.seq > since) { if (e.state === 'working') started = true; replay(l, e, started); }
+    }
   }
   // A state event, or an Esc or usage stop, that came while the brief's send waited for its
   // confirmation: it belongs to the new turn, so it is applied again now that the turn is open.
-  function replay(l, e) {
-    if (e.state === INTERRUPT) { if (l.turnOpen && !l.turnHandled && !ended(l, e.ms)) l.excused = true; return; }
+  // A replayed Esc excuses the turn only once a 'working' shows the paste had started it: an Esc
+  // that may have gone in before the paste (or whose 'working' fell between two polls) excuses
+  // nothing, so the turn is counted rather than silently let off.
+  function replay(l, e, started) {
+    if (e.state === INTERRUPT) { if (started && l.turnOpen && !l.turnHandled && !ended(l, e.ms)) l.excused = true; return; }
     if (e.state === USAGE_STOP) { l.excused = true; return; }
     applyState(l, e.state, e.ms);
   }
@@ -149,7 +155,7 @@ function createLaneWatch(deps) {
   function applyState(l, state, ms) {
     if (EXCUSING_STATES.has(state)) l.excused = true;
     if (state === 'working') { l.excused = false; l.resetAt = null; }
-    if (state === 'gone') l.gone = true; // the pane or its process is no longer there
+    l.gone = state === 'gone'; // the pane or its process is no longer there (until a later state says otherwise)
     if (state === 'turn_ended') { if (l.idleSince === null) l.idleSince = ms; } else l.idleSince = null;
     if (state === 'unknown') { if (l.unknownSince === null) l.unknownSince = ms; } else l.unknownSince = null;
   }

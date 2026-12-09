@@ -50,6 +50,8 @@ function createReceiptStore(deps) {
   function notReceived(file) {
     try { d.fs.statSync(path.dirname(file)); } catch (e) {
       if (e && e.code === 'ENOENT') return { state: 'none', why: 'no_receipts_folder' };
+      // Mako can't look at its own folder: a read error, never charged to the worker.
+      return readError(`the receipts folder can't be read (${(e && e.code) || 'error'})`);
     }
     return { state: 'none', why: 'not_received' };
   }
