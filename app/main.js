@@ -159,6 +159,9 @@ const sessionMemoryMod = require('./session-memory');
 // S76: the Composer's event log, read back at start-up into the restart-recovery card's data.
 const { composerStartup } = require('./composer/startup');
 const { createComposerLogIpc } = require('./composer/log-ipc');
+const { createVaultKnows } = require('./composer/vault-knows');
+const { createTopics } = require('./composer/topics');
+const { createKnowsIpc } = require('./composer/knows-ipc');
 const sessionResume = require('./session-resume');
 const sessionHygiene = require('./session-hygiene');
 const { createQuickLinksIpc } = require('./quick-links-ipc');
@@ -440,7 +443,8 @@ function readSettings(file) {
 function validSettingsShape(settings) {
   return !!settings && typeof settings === 'object' && !Array.isArray(settings)
     && typeof settings.projectsRoot === 'string' && !!settings.projectsRoot
-    && (settings.selectedRepo === undefined || typeof settings.selectedRepo === 'string');
+    && (settings.selectedRepo === undefined || typeof settings.selectedRepo === 'string')
+    && (settings.vaultDir === undefined || typeof settings.vaultDir === 'string');
 }
 function loadSettings() { return readSettings(settingsPath()) ?? defaultSettings(); }
 
@@ -2138,6 +2142,46 @@ const composerLogIpc = createComposerLogIpc({
   logRefusal: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
 });
 ipcMain.handle('composer-log-read', (e) => composerLogIpc.handleRead(e));
+
+// ---- IPC: S82, "What Mako knows" (V9) and Topics (V13) ----------------------------------------
+// Trusted sender only. Reads Blue's vault folder (the `vaultDir` setting, chosen only through the
+// folder picker below: it is not in SETTING_KEYS, so save-settings can't set it) and writes only
+// Mako/Topics/ and Mako/Topics.md in it. Links open only if vault-knows.js served them.
+// app/composer/vault-knows.js, topics.js and knows-ipc.js.
+const vaultKnows = createVaultKnows({
+  fs,
+  now: () => new Date(),
+  getVaultDir: () => loadSettings().vaultDir || '',
+  getRepoDecisionsFile: () => path.join(__dirname, '..', 'docs', 'DECISIONS.md'),
+});
+const vaultTopics = createTopics({ fs, now: () => new Date(), openVault: () => vaultKnows.openVault() });
+function saveVaultDir(dir) {
+  const file = settingsPath();
+  const current = readSettings(file);
+  const settings = { ...(current ?? defaultSettings()), vaultDir: dir };
+  if (!validSettingsShape(settings)) throw settingsError('Invalid settings.json. Recover the file and try again.');
+  try { fs.writeFileSync(file, JSON.stringify(settings, null, 2), { flag: current ? 'w' : 'wx' }); }
+  catch { throw settingsError('Cannot save settings.json. Check access to the file and try again.'); }
+}
+const knowsIpc = createKnowsIpc({
+  assessSender: (e) => launcherGate.assess(e),
+  knows: vaultKnows,
+  topics: vaultTopics,
+  // Policy-checked in knows-ipc.js (isKnowsUrl): an obsidian://open?path= link to a served note, or
+  // the fixed docs/DECISIONS.md URL; nothing else reaches the OS.
+  openExternal: (url) => shell.openExternal(url),
+  saveVaultDir,
+  chooseFolder: async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Choose your Mako vault folder', properties: ['openDirectory'] });
+    return r.canceled ? null : r.filePaths[0];
+  },
+  logRefusal: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
+});
+ipcMain.handle('knows-read', (e) => knowsIpc.handleRead(e));
+ipcMain.handle('knows-search', (e, query) => knowsIpc.handleSearch(e, query));
+ipcMain.handle('knows-open', (e, link) => knowsIpc.handleOpen(e, link));
+ipcMain.handle('knows-choose-vault', (e) => knowsIpc.handleChooseVault(e));
+ipcMain.handle('topics-phrase', (e, text) => knowsIpc.handlePhrase(e, text));
 
 // ---- IPC: ABlueAgent GitHub token (S06; safeStorage, same rules as the Gemini key) ---------------
 // Trusted sender only. The renderer can learn whether a token is stored and save or clear one; the

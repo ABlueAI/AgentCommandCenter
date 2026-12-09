@@ -284,6 +284,13 @@
       </section>
 
       <section class="tabpane" data-pane="logs">
+        <!-- S82: the Topics list (V13) and the dispatch log (V5); app.js fills them. -->
+        <div id="controlDispatch" class="mk-control-dispatch">
+          <h3 class="mk-overline">Topics</h3>
+          <div id="controlTopics"></div>
+          <h3 class="mk-overline">Dispatch log</h3>
+          <ol id="controlDispatchLog" class="mk-dispatch-list"></ol>
+        </div>
         <pre id="logView" class="logs"></pre>
       </section>
     </main>
@@ -444,6 +451,8 @@
   <script src="brain-stage.js"></script>
   <!-- S81: the brain tab's conversation and plan card model; publishes window.ccBrainConversation only. -->
   <script src="brain-conversation.js"></script>
+  <script src="knows-panel.js"></script>
+  <script src="dispatch-log.js"></script>
   <script src="shark-shape.js"></script>
   <!-- S66: the repo emblem rail; builds only when app.js creates it. -->
   <script src="emblem-rail.js"></script>

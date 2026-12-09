@@ -584,6 +584,30 @@ process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 o
 function await_(...fns) { steps.push(...fns); }
 (async () => {
   for (const fn of steps) { await new Promise((r) => setImmediate(r)); fn(); }
+  // S82: the shark opens "What Mako knows" on Blue's own click only.
+  {
+    const hostA = new Node('div');
+    B.createBrainStage({ doc, host: hostA, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {} });
+    const sharkA = byId(hostA, 'makoShark');
+    assert(sharkA.disabled === true, 'without an onShark handler the shark stays disabled');
+    const knowsA = byId(hostA, 'makoKnows');
+    assert(knowsA && knowsA.hidden === true && knowsA.tagName === 'ASIDE', 'the "What Mako knows" host is mounted, hidden');
+    const hostB = new Node('div');
+    let opened = 0;
+    const sB = B.createBrainStage({ doc, host: hostB, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {}, onShark: () => { opened += 1; } });
+    const sharkB = byId(hostB, 'makoShark');
+    assert(sharkB.disabled === false && sharkB.getAttribute('title') === 'What Mako knows', 'with onShark the shark is a live button titled "What Mako knows"');
+    sharkB.click();
+    assert(opened === 0, 'a click from code does not open it');
+    sharkB.userClick();
+    assert(opened === 1, "Blue's click opens it");
+    assert(sB.knowsHost === byId(hostB, 'makoKnows'), 'the stage hands app.js the panel host');
+    const hostC = new Node('div');
+    const logged = [];
+    B.createBrainStage({ doc, host: hostC, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {}, log: (l) => logged.push(l), onShark: () => { throw new Error('x'); } });
+    byId(hostC, 'makoShark').userClick();
+    assert(logged.some((l) => /knows-open-failed/.test(l)), 'a handler that throws is logged, not lost');
+  }
   await new Promise((r) => setImmediate(r));
   process.stdout.write(`\nbrain-stage: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);

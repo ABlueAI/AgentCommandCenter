@@ -433,7 +433,7 @@
    * deps: { doc, host (the frame's main area), log(line), now(), inFocus (ccInFocusCard),
    *         onKeys(paneId, keys) -> Promise<{ok, reason?}> (the only path to a pane),
    *         readPane(paneId) -> the pane's input for buildTask now (checked at every click),
-   *         onOpenPane(paneId), onViewPaused(paused) }
+   *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows") }
    * Returns { update(inputs), find(query), focusFind(), focusTask(id), state() }.
    */
   function refusal(kind) { const e = new Error(`brain-stage: ${kind}`); e.kind = kind; return e; }
@@ -512,6 +512,16 @@
     const sharkNote = h(doc, 'span', 'mk-meta mk-shark-note', 'Loading the shark\'s shape', { id: 'makoSharkNote', role: 'status' });
     shark.appendChild(sharkNote);
     shark.disabled = true;
+    // S82: with an onShark handler, the shark opens "What Mako knows" (V9), on Blue's own click only.
+    if (typeof d.onShark === 'function') {
+      shark.disabled = false;
+      shark.setAttribute('title', 'What Mako knows');
+      shark.setAttribute('aria-controls', 'makoKnows');
+      shark.addEventListener('click', (e) => {
+        if (!isBlueClick(e)) return;
+        try { d.onShark(e); } catch { log('[brain] REFUSED: "What Mako knows" did not open (knows-open-failed)\n'); }
+      });
+    }
     field.appendChild(shark);
     const countsLine = h(doc, 'p', 'mk-meta mk-stage-counts', '', { id: 'makoStageCounts' });
     const voiceLine = h(doc, 'p', 'mk-meta mk-stage-voice', 'Hold Ctrl Space to talk. The mic is off until you do.');
@@ -562,6 +572,10 @@
     left.appendChild(convo);
     root.appendChild(left);
     root.appendChild(right);
+    // S82: "What Mako knows" opens over the right side (V9); app.js fills it (knows-panel.js).
+    const knowsHost = h(doc, 'aside', 'mk-knows', null, { id: 'makoKnows', 'aria-label': 'What Mako knows' });
+    knowsHost.hidden = true;
+    root.appendChild(knowsHost);
     d.host.appendChild(root);
 
     function notice(text) {
@@ -911,7 +925,7 @@
         return valid;
       },
       state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks) }),
-      root, sharkHost, convoLogHost,
+      root, sharkHost, convoLogHost, knowsHost,
     };
   }
 

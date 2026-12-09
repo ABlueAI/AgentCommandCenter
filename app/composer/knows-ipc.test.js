@@ -1,0 +1,144 @@
+'use strict';
+// Run: node app/composer/knows-ipc.test.js
+// S82: the IPC behind "What Mako knows" and Topics. Trusted sender first on every channel; a
+// missing vault comes back named, never as an empty panel; links open only if they were served,
+// and only as Obsidian's open-by-path or the one fixed GitHub URL; the vault folder is chosen in
+// main's picker and saved there; a typed topic phrase writes the note. Also pins the main.js and
+// preload wiring, and that save-settings can't set `vaultDir`.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { createKnowsIpc, isKnowsUrl, REPO_DECISIONS_URL } = require('./knows-ipc');
+const { createVaultKnows } = require('./vault-knows');
+const { createTopics } = require('./topics');
+
+let passed = 0, failed = 0;
+function assert(condition, label) {
+  if (condition) { process.stdout.write(`  ✓ ${label}\n`); passed += 1; }
+  else { process.stderr.write(`  ✗ FAIL: ${label}\n`); failed += 1; }
+}
+const eq = (a, b, label) => assert(JSON.stringify(a) === JSON.stringify(b), `${label} (got ${JSON.stringify(a)})`);
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-knows-ipc-'));
+const VAULT = path.join(TMP, 'Vault');
+fs.mkdirSync(path.join(VAULT, 'Notes'), { recursive: true });
+fs.writeFileSync(path.join(VAULT, 'Notes', 'Planted.md'), 'the quokka ledger\n');
+const DEC = path.join(TMP, 'DECISIONS.md');
+fs.writeFileSync(DEC, '## 2026-12-08: a decision\n');
+
+function rig(over) {
+  const o = over || {};
+  const state = { vault: o.vault === undefined ? VAULT : o.vault, opened: [], saved: [], logs: [] };
+  const knows = createVaultKnows({ fs, now: () => new Date(2026, 11, 9), getVaultDir: () => state.vault, getRepoDecisionsFile: () => DEC, isWin: false });
+  const topics = createTopics({ fs, now: () => new Date(2026, 11, 9), openVault: knows.openVault });
+  const ipc = createKnowsIpc({
+    assessSender: (e) => (e && e.trusted ? { ok: true } : { ok: false, reason: 'untrusted-sender' }),
+    knows: o.knows || knows,
+    topics,
+    chooseFolder: o.chooseFolder || (async () => path.join(TMP, 'Vault')),
+    saveVaultDir: o.saveVaultDir || ((dir) => { state.saved.push(dir); state.vault = dir; }),
+    openExternal: o.openExternal || (async (url) => { state.opened.push(url); }),
+    logRefusal: (line) => state.logs.push(line),
+  });
+  return { ipc, state };
+}
+const BLUE = { trusted: true };
+const OTHER = { trusted: false };
+
+(async () => {
+  process.stdout.write('knows-ipc: trusted sender first\n');
+  {
+    const { ipc, state } = rig();
+    eq(ipc.handleRead(OTHER).reason, 'untrusted-sender', 'knows-read');
+    eq(ipc.handleSearch(OTHER, 'quokka').reason, 'untrusted-sender', 'knows-search');
+    eq((await ipc.handleOpen(OTHER, 'Notes/Planted.md')).reason, 'untrusted-sender', 'knows-open');
+    eq((await ipc.handleChooseVault(OTHER)).reason, 'untrusted-sender', 'knows-choose-vault');
+    eq(ipc.handlePhrase(OTHER, 'new topic: X').reason, 'untrusted-sender', 'topics-phrase');
+    eq([state.opened, state.saved], [[], []], 'nothing opened or saved for an untrusted sender');
+    assert(!fs.existsSync(path.join(VAULT, 'Mako')), 'nothing written to the vault');
+    eq(state.logs.length, 5, 'each refusal is logged');
+    ipc.handleRead(OTHER);
+    eq(state.logs.length, 5, 'a repeated refusal is logged once (the panel polls)');
+  }
+
+  process.stdout.write('knows-ipc: the panel data, or the vault named\n');
+  {
+    const { ipc } = rig();
+    const r = ipc.handleRead(BLUE);
+    eq([r.ok, r.knows.ok, r.topics.ok, r.topics.topics], [true, true, true, []], 'knows and topics together');
+    const none = rig({ vault: '' }).ipc.handleRead(BLUE);
+    eq([none.ok, none.reason], [false, 'vault-not-set'], 'no vault chosen yet is named');
+    const gone = rig({ vault: path.join(TMP, 'missing') }).ipc.handleRead(BLUE);
+    eq([gone.ok, gone.reason, gone.detail], [false, 'vault-not-readable', 'ENOENT'], 'a missing vault is named with its reason');
+    assert(gone.path.endsWith('missing'), 'and its path');
+    const boom = rig({ knows: { overview: () => { throw new Error('kaboom'); } } });
+    const b = boom.ipc.handleRead(BLUE);
+    eq([b.ok, b.reason, b.detail], [false, 'internal-error', 'kaboom'], 'a throw inside is returned named, not thrown at the page');
+    eq(boom.state.logs.length, 1, 'and logged');
+  }
+
+  process.stdout.write('knows-ipc: search and open\n');
+  {
+    const { ipc, state } = rig();
+    eq((await ipc.handleOpen(BLUE, 'Notes/Planted.md')).reason, 'link-not-served', 'a link not yet shown is refused');
+    const s = ipc.handleSearch(BLUE, 'quokka');
+    eq(s.results.map((x) => x.link), ['Notes/Planted.md'], 'search finds the planted note');
+    eq(await ipc.handleOpen(BLUE, 'Notes/Planted.md'), { ok: true }, 'a served link opens');
+    eq(state.opened, [`obsidian://open?path=${encodeURIComponent(path.join(fs.realpathSync(VAULT), 'Notes', 'Planted.md'))}`], 'in Obsidian, by its real path');
+    ipc.handleRead(BLUE);
+    eq(await ipc.handleOpen(BLUE, 'repo:docs/DECISIONS.md'), { ok: true }, 'the repo decisions log opens');
+    eq(state.opened[1], REPO_DECISIONS_URL, 'on GitHub, at the fixed URL');
+    eq((await ipc.handleOpen(BLUE, { toString: () => 'Notes/Planted.md' })).reason, 'link-not-served', 'a non-string link is refused');
+    const failing = rig({ openExternal: async () => { throw new Error('no handler for obsidian:'); } });
+    failing.ipc.handleSearch(BLUE, 'quokka');
+    const f = await failing.ipc.handleOpen(BLUE, 'Notes/Planted.md');
+    eq([f.ok, f.reason, f.detail], [false, 'open-failed', 'no handler for obsidian:'], 'a failed open is named (Obsidian not installed)');
+    eq(ipc.handleSearch(BLUE, 'q').reason, 'search-query-invalid', 'a bad query is refused');
+    assert(isKnowsUrl('obsidian://open?path=%2Fa%2Fb.md') && !isKnowsUrl('obsidian://open?path=a&vault=b') && !isKnowsUrl('file:///etc/passwd') && !isKnowsUrl('https://example.com'), 'isKnowsUrl: open-by-path or the fixed URL only');
+  }
+
+  process.stdout.write('knows-ipc: choosing the vault folder\n');
+  {
+    const { ipc, state } = rig({ vault: '' });
+    eq(await ipc.handleChooseVault(BLUE), { ok: true }, 'a readable folder is saved');
+    eq(state.saved, [path.join(TMP, 'Vault')], 'saved through main, from main\'s own picker');
+    eq((await rig({ chooseFolder: async () => null }).ipc.handleChooseVault(BLUE)).reason, 'cancelled', 'a cancelled picker changes nothing');
+    eq((await rig({ chooseFolder: async () => { throw new Error('no window'); } }).ipc.handleChooseVault(BLUE)).reason, 'picker-failed', 'a picker that fails is named');
+    eq((await rig({ saveVaultDir: () => { throw new Error('Cannot save settings.json.'); } }).ipc.handleChooseVault(BLUE)).reason, 'settings-write-failed', 'a failed save is named');
+    const bad = await rig({ chooseFolder: async () => path.join(TMP, 'nope') }).ipc.handleChooseVault(BLUE);
+    eq([bad.ok, bad.reason], [false, 'vault-not-readable'], 'a folder that can not be read is named at once');
+  }
+
+  process.stdout.write('knows-ipc: topic phrases\n');
+  {
+    const { ipc } = rig();
+    const r = ipc.handlePhrase(BLUE, 'new topic: Quokka ledger');
+    eq([r.ok, r.action, r.topic.slug], [true, 'new', 'quokka-ledger'], 'new topic by phrase');
+    eq(ipc.handleRead(BLUE).topics.topics.map((t) => t.name), ['Quokka ledger'], 'the list shows it');
+    eq(ipc.handlePhrase(BLUE, 'close topic quokka ledger').topic.state, 'done', 'close topic by phrase');
+    eq(ipc.handlePhrase(BLUE, 42).reason, 'not-a-topic-phrase', 'a non-string is refused');
+    eq(ipc.handlePhrase(BLUE, 'x'.repeat(401)).reason, 'not-a-topic-phrase', 'an over-long text is refused');
+  }
+
+  process.stdout.write('knows-ipc: main.js and preload wiring\n');
+  {
+    const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+    for (const [ch, h] of [['knows-read', 'handleRead(e)'], ['knows-search', 'handleSearch(e, query)'], ['knows-open', 'handleOpen(e, link)'], ['knows-choose-vault', 'handleChooseVault(e)'], ['topics-phrase', 'handlePhrase(e, text)']]) {
+      assert(main.includes(`ipcMain.handle('${ch}', (e${h.includes(',') ? `, ${h.split(', ')[1].slice(0, -1)}` : ''}) => knowsIpc.${h});`), `main.js wires ${ch}`);
+    }
+    assert(/createKnowsIpc\(\{\s*assessSender: \(e\) => launcherGate\.assess\(e\),/.test(main), 'the trusted-sender gate is the launcher gate');
+    const keys = /const SETTING_KEYS = new Set\(\[([\s\S]*?)\]\);/.exec(main);
+    assert(keys && !keys[1].includes('vaultDir'), 'vaultDir is not a key save-settings accepts');
+    assert(/settings\.vaultDir === undefined \|\| typeof settings\.vaultDir === 'string'/.test(main), 'the settings shape check covers vaultDir');
+    assert(/getVaultDir: \(\) => loadSettings\(\)\.vaultDir \|\| ''/.test(main), 'the vault folder comes from the settings file only');
+    const pre = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
+    assert(pre.includes("knowsRead: () => ipcRenderer.invoke('knows-read'),"), 'preload: knowsRead takes nothing');
+    assert(pre.includes("knowsChooseVault: () => ipcRenderer.invoke('knows-choose-vault'),"), 'preload: knowsChooseVault takes no path');
+    assert(pre.includes("knowsOpen: (link) => ipcRenderer.invoke('knows-open', link),"), 'preload: knowsOpen takes a served link');
+  }
+
+  fs.rmSync(TMP, { recursive: true, force: true });
+  process.stdout.write(`\nknows-ipc: ${passed} passed, ${failed} failed\n`);
+  if (failed) process.exit(1);
+})().catch((e) => { process.stderr.write(`knows-ipc test crashed: ${e && e.stack}\n`); process.exit(1); });

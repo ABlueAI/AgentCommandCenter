@@ -16,7 +16,10 @@
 // The shark runs on software WebGL here (SwiftShader, harness only). Its state timing, reduced
 // motion and the 30 fps rule are unit-tested in renderer/shark-shape.test.js; the 30 fps frame
 // time full screen and a real Claude Code permission prompt are Blue's batched PC check
-// (BLUE-CHECKLIST.md). Not built yet: "What Mako knows".
+// (BLUE-CHECKLIST.md). S82: the shark opens "What Mako knows" on Blue's real click (not a click
+// from code) with every section from a fixture vault; search finds a planted note; a line opens as
+// Obsidian's open-by-path; "new topic" by phrase writes the note and the index; the control room
+// shows the Topics list and the dispatch log; a missing vault is named with its path and reason.
 
 const { spawnSync } = require('child_process');
 const path = require('path');
@@ -140,6 +143,26 @@ if (windowLive) {
   eq(S.stillRunningAfterResize, false, 'and the clock stops again after that one frame');
 } else {
   process.stdout.write('  (window hidden on this runner: the still-frame redraw after a resize is not observable here)\n');
+}
+
+process.stdout.write('\nS82: "What Mako knows", Topics and the dispatch log\n');
+{
+  const K = (report.scenarios || {}).knows || {};
+  eq(K.sharkTitle, 'What Mako knows', 'the shark is a live button titled "What Mako knows"');
+  eq(K.hiddenAfterCodeClick, true, 'a click from code does not open the panel');
+  eq(K.sections, ['brief', 'decisions', 'sessions', 'unsure', 'topics', 'search'], "Blue's click opens it with every section");
+  const text = K.panelText || '';
+  assert(text.includes('First: the harness brief line'), "today's brief from the fixture vault");
+  assert(text.includes('2026-12-07 · The harness decision line'), 'a decision with its date');
+  assert(text.includes('Harness task note'), 'a session note');
+  assert(text.includes('The harness unsure line'), '"What Mako is unsure of"');
+  assert((K.links || []).includes('Mako/Tasks/2026-12/2026-12-08 A-1 Harness task.md'), 'lines link their real files');
+  assert(/Notes\/Planted: the axolotl almanac/.test(K.searchText || ''), 'search finds the planted note');
+  eq(K.opened, [`obsidian://open?path=${encodeURIComponent(K.plantedPath || '')}`], 'Open reaches main as Obsidian open-by-path for that file');
+  eq([K.topicNote, K.topicIndex], [true, true], '"new topic" by phrase writes the topic note and the index');
+  assert((K.dispatchRows || []).length === 1 && /Started video \/ lane-a in AgentCommandCenter/.test(K.dispatchRows[0]) && /claude opus-5\.5, high/.test(K.dispatchRows[0]) && /Why: Add captions to Video Scout/.test(K.dispatchRows[0]) && /Tier 2/.test(K.dispatchRows[0]) && /Now: working/.test(K.dispatchRows[0]), 'the dispatch log lists the start with its model, who and why');
+  assert(/Harness topic · working/.test(K.controlTopics || ''), 'the control room lists the topic');
+  assert(/Vault not readable\./.test(K.refusedText || '') && (K.refusedText || '').includes(`Folder: ${K.missingPath}`) && /Reason: ENOENT/.test(K.refusedText || ''), 'a missing vault: "Vault not readable" with its path and reason');
 }
 
 process.stdout.write('\nnothing reached the network, and no renderer errors\n');

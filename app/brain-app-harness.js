@@ -11,6 +11,13 @@
 
 const { app, BrowserWindow, ipcMain, session } = require('electron');
 const path = require('path');
+const fs = require('fs');
+const os = require('os');
+// S82: "What Mako knows" runs on the REAL main-side modules over a fixture vault on disk; only the
+// sender gate (always trusted here), the folder picker and the OS opener are stand-ins.
+const { createVaultKnows } = require('./composer/vault-knows');
+const { createTopics } = require('./composer/topics');
+const { createKnowsIpc } = require('./composer/knows-ipc');
 
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -271,6 +278,78 @@ async function scenarioStage() {
   return out;
 }
 
+// S82: a fixture vault with a brief for today, a decision, a session note with an Unsure line and a
+// planted note for search. Removed when the harness ends.
+const knowsFixture = { root: null, dir: '', opened: [] };
+function makeKnowsVault() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-brain-knows-'));
+  const vault = path.join(root, 'Vault');
+  const put = (rel, text) => { const f = path.join(vault, ...rel.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+  const d = new Date();
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  put(`Mako/Briefs/${today}.md`, '# Morning brief\n- First: the harness brief line\n');
+  put('Mako/Decisions.md', '- 2026-12-07 · The harness decision line\n');
+  put('Mako/Tasks/2026-12/2026-12-08 A-1 Harness task.md', '---\ntitle: Harness task note\ndate: 2026-12-08\n---\n\n## Unsure\n- The harness unsure line\n');
+  put('Notes/Planted.md', 'the axolotl almanac\n');
+  knowsFixture.root = root;
+  knowsFixture.dir = vault;
+}
+const DISPATCH_BRIEF = `Add captions to Video Scout\n${'Context for the worker, long enough for the brief schema. '.repeat(5)}`;
+
+async function scenarioKnows() {
+  makeKnowsVault();
+  control.logRecords = [
+    { v: 1, seq: 1, at: '2026-12-09T09:00:00Z', kind: 'intent', action: 'start', task_id: 'video', lane_id: 'lane-a', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 2, brief: DISPATCH_BRIEF, repo: 'AgentCommandCenter' },
+    { v: 1, seq: 2, at: '2026-12-09T09:00:05Z', kind: 'state', task_id: 'video', lane_id: 'lane-a', pane_id: 'pane-a', to: 'working' },
+  ];
+  await open('knows', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain' });
+  const out = {};
+  await run(`document.getElementById('makoTab-brain').click(); window.__t.waitFor(() => !document.getElementById('makoShark').disabled)`);
+  out.sharkTitle = await run(`document.getElementById('makoShark').getAttribute('title')`);
+  // A click from code must not open it; Blue's real click does.
+  await run(`document.getElementById('makoShark').click(); true`);
+  await sleep(150);
+  out.hiddenAfterCodeClick = await run(`document.getElementById('makoKnows').hidden`);
+  await realClick('#makoShark');
+  await run(`window.__t.waitFor(() => !document.getElementById('makoKnows').hidden && document.querySelectorAll('#makoKnows [data-section]').length >= 6)`);
+  out.sections = await run(`[...document.querySelectorAll('#makoKnows [data-section]')].map((n) => n.getAttribute('data-section'))`);
+  out.panelText = await run(`document.getElementById('makoKnows').textContent`);
+  out.links = await run(`[...document.querySelectorAll('#makoKnows [data-link]')].map((n) => n.getAttribute('data-link'))`);
+  // Search finds the planted note (typed value, then Blue's click on Search).
+  await run(`document.querySelector('#makoKnows .mk-knows-query').value = 'axolotl'; true`);
+  await realClick('#makoKnows .mk-knows-search button[type=submit]');
+  await run(`window.__t.waitFor(() => /axolotl/.test(document.querySelector('#makoKnows .mk-knows-results-host').textContent))`);
+  out.searchText = await run(`document.querySelector('#makoKnows .mk-knows-results-host').textContent`);
+  // Open a line: it reaches main as Obsidian's open-by-path for that file.
+  await realClick('#makoKnows .mk-knows-results-host [data-link]');
+  const until = Date.now() + 5000;
+  while (!knowsFixture.opened.length && Date.now() < until) await sleep(25);
+  out.opened = knowsFixture.opened.slice();
+  out.plantedPath = path.join(fs.realpathSync(knowsFixture.dir), 'Notes', 'Planted.md');
+  // "new topic" by phrase, typed in the panel's box.
+  await run(`document.querySelector('#makoKnows .mk-topic-input').value = 'new topic: Harness topic'; true`);
+  await realClick('#makoKnows .mk-topic-phrase button[type=submit]');
+  await run(`window.__t.waitFor(() => /Harness topic/.test(document.getElementById('makoKnows').textContent) && document.querySelector('#makoKnows [data-topic="harness-topic"]'))`);
+  out.topicNote = fs.existsSync(path.join(knowsFixture.dir, 'Mako', 'Topics', 'harness-topic.md'));
+  out.topicIndex = fs.readFileSync(path.join(knowsFixture.dir, 'Mako', 'Topics.md'), 'utf8').includes('Harness topic');
+  // The control room: Topics and the dispatch log in its Logs view.
+  await run(`document.getElementById('makoTab-control').click(); switchTab('logs'); controlDispatchRefresh(); true`);
+  await run(`window.__t.waitFor(() => document.querySelectorAll('#controlDispatchLog .mk-dispatch-row').length >= 1 && /Harness topic/.test(document.getElementById('controlTopics').textContent))`);
+  out.dispatchRows = await run(`[...document.querySelectorAll('#controlDispatchLog .mk-dispatch-row')].map((n) => n.textContent)`);
+  out.controlTopics = await run(`document.getElementById('controlTopics').textContent`);
+  // A vault that is missing: "Vault not readable" with the path and reason, never an empty panel.
+  knowsFixture.dir = path.join(knowsFixture.root, 'gone');
+  await run(`document.getElementById('makoTab-brain').click(); knowsToggle(false); true`);
+  await realClick('#makoShark');
+  await run(`window.__t.waitFor(() => document.querySelector('#makoKnows [data-knows=refused]'))`);
+  out.refusedText = await run(`document.querySelector('#makoKnows [data-knows=refused]').textContent`);
+  out.missingPath = knowsFixture.dir;
+  control.logRecords = null;
+  await park();
+  try { fs.rmSync(knowsFixture.root, { recursive: true, force: true }); } catch { /* temp folder; the OS clears it */ }
+  return out;
+}
+
 app.whenReady().then(async () => {
   const ses = session.fromPartition('brain-app-harness', { cache: false });
   ses.webRequest.onBeforeRequest((details, callback) => {
@@ -304,7 +383,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('open-external', () => ({ ok: true }));
   // S81: the Composer's event log as main's composer-log-read answers it (app/composer/log-ipc.js).
   // The Composer's reply carries markup, which must be drawn as text; one line could not be read.
-  ipcMain.handle('composer-log-read', () => ({
+  ipcMain.handle('composer-log-read', () => (control.logRecords ? { ok: true, unreadable: 0, truncated: false, records: control.logRecords } : {
     ok: true,
     unreadable: 1,
     truncated: false,
@@ -314,6 +393,22 @@ app.whenReady().then(async () => {
       { v: 1, seq: 3, at: '2026-12-08T12:00:09Z', kind: 'receipt', pane_id: 'pane-a', receipt_state: 'none' },
     ],
   }));
+  // S82: the knows-* and topics-phrase channels, as main.js wires them (knows-ipc.js).
+  const knows = createVaultKnows({ fs, now: () => new Date(), getVaultDir: () => knowsFixture.dir, getRepoDecisionsFile: () => path.join(__dirname, '..', 'docs', 'DECISIONS.md') });
+  const topics = createTopics({ fs, now: () => new Date(), openVault: () => knows.openVault() });
+  const knowsIpc = createKnowsIpc({
+    assessSender: () => ({ ok: true }),
+    knows,
+    topics,
+    openExternal: async (url) => { knowsFixture.opened.push(url); },
+    saveVaultDir: () => {},
+    chooseFolder: async () => null,
+  });
+  ipcMain.handle('knows-read', (e) => knowsIpc.handleRead(e));
+  ipcMain.handle('knows-search', (e, query) => knowsIpc.handleSearch(e, query));
+  ipcMain.handle('knows-open', (e, link) => knowsIpc.handleOpen(e, link));
+  ipcMain.handle('knows-choose-vault', (e) => knowsIpc.handleChooseVault(e));
+  ipcMain.handle('topics-phrase', (e, text) => knowsIpc.handlePhrase(e, text));
 
   win = new BrowserWindow({
     show: false, width: 1440, height: 900,
@@ -330,7 +425,7 @@ app.whenReady().then(async () => {
     process.stdout.write(JSON.stringify({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' }, scenarios }) + '\n');
     app.exit(1);
   }, 3 * 60 * 1000);
-  for (const [name, fn] of [['stage', scenarioStage]]) {
+  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows]]) {
     try { scenarios[name] = await fn(); progress(`${name}: done`); }
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
   }

@@ -1,0 +1,231 @@
+'use strict';
+// S82: the "What Mako knows" panel (docs/COMPOSER-V1.md "V9") and the Topics list (V13), drawn from
+// `cc.knowsRead()` (main's app/composer/knows-ipc.js). Clicking the shark opens it over the right
+// side of the brain tab; the control room shows the same Topics list (renderTopics).
+//
+// Sections: today's brief, recent decisions with dates, recent session notes, a plain-text vault
+// search, "What Mako is unsure of" (so a guess is never mistaken for a fact), and Topics with a
+// box for "new topic: ..." and "close topic ...". Every line that has a file opens it (Obsidian for
+// a vault note), and only on Blue's own click (isBlueClick: a real input event), never from code.
+//
+// A refusal is never an empty panel (docs/PLAN-1.1.md "S51 details", S82): "Vault not readable"
+// with the path and the reason, and a button to choose the vault folder.
+//
+// Every value is untrusted text (it comes from Blue's notes and the agents' notes), so it reaches the
+// DOM only through textContent and setAttribute on fixed attribute names, never as HTML.
+//
+// Dual browser-<script> / CommonJS module; tested in plain node (knows-panel.test.js).
+
+(function publish(root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.ccKnowsPanel = api;
+})(typeof window !== 'undefined' ? window : globalThis, function factory() {
+  const REASON_WORDS = Object.freeze({
+    'vault-not-set': 'No vault folder is chosen yet.',
+    'vault-not-readable': 'Vault not readable.',
+    'vault-network-path': 'Vault not readable: it is a network or device path.',
+    'vault-not-absolute': 'Vault not readable: the saved folder is not a full path.',
+    'untrusted-sender': 'Refused: this page is not Mako\'s own.',
+    'internal-error': 'Mako hit an error reading the vault.',
+  });
+  const STATE_WORDS = Object.freeze({ working: 'working', needs_you: 'needs you', waiting: 'waiting', done: 'done' });
+  const PHRASE_WORDS = Object.freeze({
+    'not-a-topic-phrase': 'Type "new topic: <name>" or "close topic <name>".',
+    'topic-name-invalid': 'That topic name needs a letter or digit, and at most 80 characters.',
+    'topic-exists': 'That topic is already open.',
+    'topic-not-found': 'No topic has that name.',
+    'topic-already-closed': 'That topic is already closed.',
+    'topic-write-failed': 'The topic note could not be written.',
+    'topic-folder-refused': 'Mako/Topics in the vault is a link or not a folder, so Mako will not write there.',
+    'too-many-topics': 'There are too many topics; close some first.',
+  });
+
+  function isBlueClick(e) {
+    return !!e && e.isTrusted === true;
+  }
+
+  function str(v, max) {
+    const s = String(v == null ? '' : v);
+    return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+  }
+
+  function h(doc, tag, cls, txt, attrs) {
+    const el = doc.createElement(tag);
+    if (cls) el.className = cls;
+    if (txt !== undefined && txt !== null) el.textContent = txt;
+    if (attrs) for (const k of Object.keys(attrs)) el.setAttribute(k, attrs[k]);
+    return el;
+  }
+
+  function reasonWords(r) {
+    const words = REASON_WORDS[r && r.reason] || `Refused (${str(r && r.reason, 60)}).`;
+    return words;
+  }
+
+  // One line: its text, and an Open button when it has a link. The button acts only on Blue's click.
+  function line(doc, cls, text, link, handlers) {
+    const li = h(doc, 'li', cls);
+    li.appendChild(h(doc, 'span', 'mk-knows-text', text));
+    if (typeof link === 'string' && link) {
+      const b = h(doc, 'button', 'mk-btn mk-btn-ghost mk-knows-open', 'Open', { type: 'button', 'data-link': str(link, 1000), title: str(link, 300) });
+      b.addEventListener('click', (e) => { if (isBlueClick(e) && handlers && typeof handlers.onOpen === 'function') handlers.onOpen(link, e); });
+      li.appendChild(b);
+    }
+    return li;
+  }
+
+  function section(doc, title, id) {
+    const s = h(doc, 'section', 'mk-knows-section', null, { 'data-section': id });
+    s.appendChild(h(doc, 'h3', 'mk-overline', title));
+    return s;
+  }
+
+  function list(doc, items, empty) {
+    const ul = h(doc, 'ul', 'mk-knows-list');
+    if (!items.length) ul.appendChild(h(doc, 'li', 'mk-meta', empty));
+    for (const it of items) ul.appendChild(it);
+    return ul;
+  }
+
+  // The Topics list, shared by the panel and the control room. `res` is topics.js list()'s result.
+  function renderTopics(doc, res, handlers) {
+    const wrap = h(doc, 'div', 'mk-topics');
+    if (!res || res.ok !== true) {
+      wrap.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Topics can't be read: ${reasonWords(res)}${res && res.detail ? ` (${str(res.detail, 160)})` : ''}`, { 'data-topics': 'refused' }));
+    } else {
+      const open = res.topics.filter((t) => t.state !== 'done');
+      const items = open.map((t) => {
+        const parts = [t.name, STATE_WORDS[t.state] || t.state];
+        if (t.repo) parts.push(t.repo);
+        if (t.next) parts.push(`next: ${t.next}`);
+        if (t.holder) parts.push(`held by ${t.holder}`);
+        parts.push(`${t.sessions.length} open session${t.sessions.length === 1 ? '' : 's'}`);
+        const li = line(doc, 'mk-topic', parts.join(' · '), t.link, handlers);
+        li.setAttribute('data-topic', str(t.slug, 80));
+        return li;
+      });
+      wrap.appendChild(list(doc, items, 'No open topics.'));
+      const closed = res.topics.length - open.length;
+      if (closed) wrap.appendChild(h(doc, 'p', 'mk-meta', `${closed} closed topic${closed === 1 ? '' : 's'} kept in the vault.`));
+      for (const p of (res.problems || []).slice(0, 10)) wrap.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Couldn't read ${str(p.file, 200)}: ${str(p.detail, 160)}`, { 'data-problem': 'topic' }));
+    }
+    // "new topic: ..." and "close topic ...", typed. The box acts only on Blue's own submit.
+    const form = h(doc, 'form', 'mk-topic-phrase', null, { 'aria-label': 'New or close a topic' });
+    const input = h(doc, 'input', 'mk-topic-input', null, { type: 'text', maxlength: '400', placeholder: 'new topic: … or close topic …', 'aria-label': 'Topic phrase' });
+    const go = h(doc, 'button', 'mk-btn', 'Go', { type: 'submit' });
+    const note = h(doc, 'p', 'mk-meta mk-topic-note', '', { 'aria-live': 'polite' });
+    form.appendChild(input);
+    form.appendChild(go);
+    form.appendChild(note);
+    form.addEventListener('submit', (e) => {
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
+      if (!isBlueClick(e) || !handlers || typeof handlers.onPhrase !== 'function') return;
+      handlers.onPhrase(String(input.value || ''), e, (r) => { note.textContent = phraseWords(r); if (r && r.ok) input.value = ''; });
+    });
+    wrap.appendChild(form);
+    return wrap;
+  }
+
+  function phraseWords(r) {
+    if (r && r.ok) {
+      const name = r.topic && r.topic.name ? r.topic.name : 'the topic';
+      if (r.action === 'close') return `Closed "${str(name, 80)}".`;
+      return r.reopened ? `Opened "${str(name, 80)}" again.` : `New topic "${str(name, 80)}".`;
+    }
+    if (r && REASON_WORDS[r.reason]) return `${REASON_WORDS[r.reason]}${r.detail ? ` (${str(r.detail, 160)})` : ''}`;
+    const w = PHRASE_WORDS[r && r.reason] || `Refused (${str(r && r.reason, 60)}).`;
+    return r && r.detail && r.reason !== 'topic-name-invalid' ? `${w} (${str(r.detail, 160)})` : w;
+  }
+
+  function renderSearch(doc, res, handlers) {
+    const wrap = h(doc, 'div', 'mk-knows-results');
+    if (!res || res.ok !== true) {
+      const words = res && res.reason === 'search-query-invalid' ? 'Type at least 2 characters.' : `Search refused: ${reasonWords(res)}`;
+      wrap.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `${words}${res && res.detail && res.reason !== 'search-query-invalid' ? ` (${str(res.detail, 160)})` : ''}`));
+      return wrap;
+    }
+    const items = res.results.map((r) => line(doc, 'mk-knows-hit', `${r.folder ? `${r.folder}/` : ''}${r.title}${r.snippet ? `: ${r.snippet}` : ''}`, r.link, handlers));
+    wrap.appendChild(list(doc, items, `Nothing found for "${str(res.query, 80)}".`));
+    if (res.partial) wrap.appendChild(h(doc, 'p', 'mk-meta', `Search stopped early (${str(res.partial, 40)}); ${res.searched} notes searched.`));
+    for (const p of (res.problems || []).slice(0, 5)) wrap.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Couldn't read ${str(p.file, 200)}: ${str(p.detail, 160)}`));
+    return wrap;
+  }
+
+  // The whole panel. `res` is knows-read's result: { ok, knows, topics } or a refusal.
+  function renderKnows(doc, res, handlers) {
+    const panel = h(doc, 'div', 'mk-knows-panel');
+    const head = h(doc, 'div', 'mk-knows-head');
+    head.appendChild(h(doc, 'h2', 'mk-title', 'What Mako knows'));
+    const close = h(doc, 'button', 'mk-btn mk-btn-ghost', 'Close', { type: 'button', 'aria-label': 'Close "What Mako knows"' });
+    close.addEventListener('click', (e) => { if (handlers && typeof handlers.onClose === 'function') handlers.onClose(e); });
+    head.appendChild(close);
+    panel.appendChild(head);
+    const choose = () => {
+      const b = h(doc, 'button', 'mk-btn', 'Choose vault folder', { type: 'button' });
+      b.addEventListener('click', (e) => { if (isBlueClick(e) && handlers && typeof handlers.onChooseVault === 'function') handlers.onChooseVault(e); });
+      return b;
+    };
+    if (!res || res.ok !== true) {
+      const r = res || { reason: 'internal-error' };
+      const box = h(doc, 'div', 'mk-knows-refused', null, { 'data-knows': 'refused', role: 'alert' });
+      box.appendChild(h(doc, 'p', 'mk-shark-error', reasonWords(r)));
+      if (r.path) box.appendChild(h(doc, 'p', 'mk-meta', `Folder: ${str(r.path, 500)}`, { 'data-knows-path': '' }));
+      if (r.detail) box.appendChild(h(doc, 'p', 'mk-meta', `Reason: ${str(r.detail, 200)}`, { 'data-knows-reason': '' }));
+      box.appendChild(choose());
+      panel.appendChild(box);
+      return panel;
+    }
+    const k = res.knows;
+    // Today's brief
+    const brief = section(doc, 'Today\'s brief', 'brief');
+    if (k.brief.state === 'ok') {
+      brief.appendChild(list(doc, k.brief.lines.map((l, i) => line(doc, 'mk-knows-line', l, i === 0 ? k.brief.link : null, handlers)), 'The brief is empty.'));
+    } else if (k.brief.state === 'error') {
+      brief.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Today's brief can't be read (${str(k.brief.detail, 160)}).`));
+    } else {
+      brief.appendChild(h(doc, 'p', 'mk-meta', `No brief yet today (${str(k.brief.date, 10)}). The 7:30 brief comes with S84.`));
+    }
+    panel.appendChild(brief);
+    // Recent decisions
+    const dec = section(doc, 'Recent decisions', 'decisions');
+    dec.appendChild(list(doc, k.decisions.map((x) => line(doc, 'mk-knows-line', `${x.date} · ${x.text}`, x.link, handlers)), 'No decisions found.'));
+    panel.appendChild(dec);
+    // Recent session notes
+    const ses = section(doc, 'Recent session notes', 'sessions');
+    ses.appendChild(list(doc, k.sessions.map((x) => line(doc, 'mk-knows-line', `${x.date ? `${x.date} · ` : ''}${x.title}${x.status ? ` · ${x.status}` : ''}`, x.link, handlers)), 'No session notes yet.'));
+    panel.appendChild(ses);
+    // What Mako is unsure of
+    const uns = section(doc, 'What Mako is unsure of', 'unsure');
+    uns.appendChild(list(doc, k.unsure.map((x) => line(doc, 'mk-knows-line mk-knows-unsure', x.text, x.link, handlers)), 'Nothing marked unsure.'));
+    panel.appendChild(uns);
+    // Topics
+    const top = section(doc, 'Topics', 'topics');
+    top.appendChild(renderTopics(doc, res.topics, handlers));
+    panel.appendChild(top);
+    // Search
+    const srch = section(doc, 'Search the vault', 'search');
+    const form = h(doc, 'form', 'mk-knows-search', null, { role: 'search', 'aria-label': 'Search the vault' });
+    const input = h(doc, 'input', 'mk-knows-query', null, { type: 'search', maxlength: '200', placeholder: 'Plain text', 'aria-label': 'Search text' });
+    form.appendChild(input);
+    form.appendChild(h(doc, 'button', 'mk-btn', 'Search', { type: 'submit' }));
+    const results = h(doc, 'div', 'mk-knows-results-host', null, { 'aria-live': 'polite' });
+    form.addEventListener('submit', (e) => {
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
+      if (!isBlueClick(e) || !handlers || typeof handlers.onSearch !== 'function') return;
+      handlers.onSearch(String(input.value || ''), e, (r) => { results.replaceChildren(renderSearch(doc, r, handlers)); });
+    });
+    srch.appendChild(form);
+    srch.appendChild(results);
+    panel.appendChild(srch);
+    // Problems and limits, never hidden
+    for (const p of (k.problems || []).slice(0, 10)) panel.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Couldn't read ${str(p.file, 200)}: ${str(p.detail, 160)}`, { 'data-problem': 'knows' }));
+    if (k.partial) panel.appendChild(h(doc, 'p', 'mk-meta', `The session notes list stopped early (${str(k.partial, 40)}).`));
+    const foot = h(doc, 'p', 'mk-meta mk-knows-foot', 'Read from your vault folder. ');
+    foot.appendChild(choose()).textContent = 'Change vault folder';
+    panel.appendChild(foot);
+    return panel;
+  }
+
+  return { REASON_WORDS, PHRASE_WORDS, isBlueClick, renderKnows, renderTopics, renderSearch, phraseWords, reasonWords };
+});
