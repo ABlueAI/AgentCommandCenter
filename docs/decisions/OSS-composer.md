@@ -557,6 +557,12 @@ Blue, 2026-12-07: "Yes, add the rule"). Each row's PR lists the files it read at
   go with v3 and the 4 recs."
 - **Reference only:** Anthropic's and OpenAI's posts and the MAST paper.
 
+S75 to S78 are in the Composer's dispatch checks, a security path (D-121). What they took from
+T3 Code, AWS CAO and Orca is design (shapes, rules and fixture formats written fresh in Mako's
+code), not upstream code, so none is a borrowed part in a security path. A row that ports upstream
+code into those checks takes it as a FORK with its upstream tests and says so in its PR (builder's
+reading of D-121; S77 and S78's PRs confirm what they read).
+
 These commits are as relayed from the 2026-12-07 audit (not verified in this session; each row's
 PR checks its own at the depth check).
 

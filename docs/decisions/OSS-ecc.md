@@ -287,9 +287,12 @@ the proposals in this record, and Blue's words accept that list.
 
 In the tables below, the last column says "(Blue: yes)" or "(Blue: no ...)" for a top pick and "as
 proposed (Blue: yes)" for the rest. Where the work goes (docs/PLAN-1.1.md, builder's reading):
-`e2e-testing` is taken up by S72, the e2e smoke test on Windows runners; `click-path-audit`, the
-three PATTERN-MINE picks and `skill-comply` wait for a 1.2 plan row ("Month two and later"); every other PATTERN-MINE
-row is input a later row may read, never an install.
+`e2e-testing` is taken up by S72, the e2e smoke test on Windows runners; `click-path-audit` and
+`skill-comply` wait for a 1.2 plan row ("Month two and later"). Of the three PATTERN-MINE top picks
+Blue said yes to, `team-agent-orchestration` and `operator-approval-loop` are now named references
+for S19 and S81, and `loop-design-check`, which no 1.1 row reads, has no verdict until a 1.2 row
+reads it (D-120, D-121, below). Every other former PATTERN-MINE row is a named reference or has no
+verdict; none is ever an install.
 
 D-120, D-121 (2026-12-07): re-checked against ECC's head `4adeee6732a12d1540f49a4d50a38ce8c97f9a53`
 (as relayed from the 2026-12-07 audit; not verified in this session). 19 of the 21 PATTERN-MINE
@@ -297,7 +300,9 @@ skills are unchanged since `d2ef268`; `accessibility` changed only in SwiftUI ex
 `agent-harness-construction` gained a "Verify the work product" section, which S78 and S91 read. 8
 skills are named references for a 1.1 row (S18, S19, S28, S65, S78, S81, S85, S91), read at
 `4adeee6` during that row's depth check and taken only as listed parts under the row's main source;
-the other 13 get no verdict. `agent-security-hardening` is SKIP (Blue, 2026-11-25). Which skill goes
+the other 13 get no verdict. `agent-security-hardening` is SKIP (Blue, 2026-11-25). The named
+reference and no-verdict labels come from the AGENTS.md rule D-120 and D-121 add ("A project no row
+reads gets no verdict"), and the 8 and 13 split from the 2026-12-07 audit as Mako main relayed it. Which skill goes
 with which row is the builder's reading of each skill's "Fits" cell below, and docs/PLAN-1.1.md
 names it in each row: `accessibility` (S18), `team-agent-orchestration` and `enterprise-agent-ops`
 (S19), `growth-log` (S28), `agent-architecture-audit` (S65), `agent-harness-construction` (S78 and
@@ -319,14 +324,14 @@ S91), `operator-approval-loop` (S81) and `eval-harness` (S85).
    example uses Haiku to generate scenarios (verified in its `SKILL.md`), so Mako would pass Opus
    or Sonnet, and the prototype checks which model actually ran and refuses visibly if it isn't
    one of them; run in a cloud session.
-5. **`team-agent-orchestration`, PATTERN-MINE.** Its control-pane list (owner, branch, worktree,
+5. **`team-agent-orchestration`, PATTERN-MINE** (now a named reference for S19, D-121). Its control-pane list (owner, branch, worktree,
    heartbeat, blockers, merge readiness by gate) matches what the control room and 1.2's queue
    tracker show.
-6. **`loop-design-check`, PATTERN-MINE.** A review checklist for the runner, the PR sweeper and
+6. **`loop-design-check`, PATTERN-MINE** (now no verdict: no 1.1 row reads it, D-121). A review checklist for the runner, the PR sweeper and
    the Composer, all of which are loops.
-7. **`agent-security-hardening`, PATTERN-MINE.** A checklist for agents that read untrusted
+7. **`agent-security-hardening`, PATTERN-MINE** (SKIP, Blue, 2026-11-25). A checklist for agents that read untrusted
    content, for 1.2's daily security upkeep and the fenced web readers.
-8. **`operator-approval-loop`, PATTERN-MINE.** The draft, decide and receipt shape fits approvals
+8. **`operator-approval-loop`, PATTERN-MINE** (now a named reference for S81, D-121). The draft, decide and receipt shape fits approvals
    (A2); its time-boxed auto-approval stays out, because Blue approves.
 9. **`security-scan`, PROTOTYPE (the riskiest proposal).** Scans `.claude/` (CLAUDE.md, settings,
    hooks, MCP servers, agents) with the AgentShield npm tool, for 1.2's daily security upkeep. Its

@@ -17,7 +17,7 @@ S89 (one sorting pass by topic over about 3 months of notes, first after S48 and
 (basic-memory's MCP server and local search by meaning on a US-made model), placed right after S48.
 🔴 Two scope-freeze exceptions on his word: the claim check (S91: V4c, Codex cross-checks every claim
 that reaches Blue, a weekly sample of 20; it reopens D-104's "No" for V4c and re-scout item 12) and
-injection defenses (S92 to S94: CaMeL-style tags, LLM Guard, Spotlighting; they wait on the OSS
+injection defenses (S92 to S94: trusted and untrusted data tags, a FIDES port since D-121; LLM Guard; Spotlighting; they wait on the OSS
 scout PR). The OSS stocktake's attack-run and CI-scanner rows become S87 and S88. S86 is one working
 day of 8 to 10 hours after a Brain day (checklist step 104), and covers S49's VM trial. S60 is
 folded into S28, built from Blue's "Lessons learned (draft)" note, which a local session supplies.
@@ -608,7 +608,7 @@ relayed by Mako main and not verified by the session that wrote this.
 
 **The OSS scout.** A separate PR, titled "OSS: brain memory and injection defenses scout", writes
 the `docs/decisions/OSS-*.md` records for basic-memory, the search-by-meaning model, LLM Guard, the
-CaMeL-style tags and Spotlighting, and anything else it finds that adds something different (D-111).
+CaMeL-style tags (a FIDES port since D-121) and Spotlighting, and anything else it finds that adds something different (D-111).
 S90 and S92 to S94 wait for it to merge. This PR writes none of those records.
 
 **Depth check** (AGENTS.md), for the new build rows, at the scope Blue set:
@@ -620,8 +620,8 @@ S90 and S92 to S94 wait for it to merge. This PR writes none of those records.
   and Letta's published designs. Methods and tools: our own sessions extract the facts (no paid API),
   a local model on the RTX 5080 searches by meaning, basic-memory runs as its own MCP process.
   Outside evidence: the question set's hit rate before and after; the licence check finding no AGPL
-  code in Mako; the China-origin check in the OSS records. Flagged, not added (it would grow S89):
-  the question set; S90's PR proposes it.
+  code in Mako; the China-origin check in the OSS records. The question set was flagged here as
+  growing S89; D-120 has since added a 20-question recall test to S89's done-when (S89 row).
 - **Claim check (S91).** A top professional would add a measured false-alarm rate (how often a right
   claim is marked wrong), read from the weekly sample, and Codex's cross-check calibrated against
   Blue's scores, as V12's replay is. Raw material: V4a's receipt fields, git, GitHub's checks and S83's
@@ -629,7 +629,8 @@ S90 and S92 to S94 wait for it to merge. This PR writes none of those records.
 - **Injection defenses (S92 to S94).** A top professional would add an attack suite that runs in CI
   against every defense (S85's threat model and S87's attack run feed it), and a count of what each
   defense stops that the others don't, so one that adds nothing can be dropped. Raw material: the
-  CaMeL design (data tagged by where it came from, checked before every tool call), LLM Guard's
+  CaMeL design as vocabulary and FIDES's label core as the one main source, ported with its tests
+  (data tagged by where it came from, checked before every tool call; D-121), LLM Guard's
   scanners, the Spotlighting method (marking untrusted text inside the prompt). Outside evidence:
   planted-instruction tests in CI, and the replay's escalation count before and after.
 - **Attack run and CI scanner (S87, S88).** Their tools come from the stocktake; each row's PR runs

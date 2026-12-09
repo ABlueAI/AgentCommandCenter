@@ -70,8 +70,8 @@ fixtures), AWS CLI Agent Orchestrator (delivery rules, submit confirmation, neve
 waiting on a person), Orca (task states, `ask`), ECC's plan-orchestrate (briefs, fail closed),
 Paperclip (budgets as warnings), Claude Code itself (hooks, `--restricted`, subagents), Anthropic's
 "Building effective agents" and multi-agent research posts, OpenAI's Agents SDK guardrails, and the
-MAST failure study (arXiv 2503.13657). Each build row has one main source among these, named with its
-pinned commit in docs/decisions/OSS-composer.md "Sources (D-120)"; the rest are reference only. The
+MAST failure study (arXiv 2503.13657). Each build row has one main source, named with its pinned commit in
+docs/decisions/OSS-composer.md "Sources (D-120)"; the rest are reference only. The
 OSS record is docs/decisions/OSS-composer.md; S75 adds the
 re-scout's verdicts to it.
 

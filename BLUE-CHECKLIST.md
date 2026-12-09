@@ -143,7 +143,7 @@ push" or "one more review run", so those are not listed here.
 
 - **The Composer role prompt and the replay's test set** (S80 and S86; you signed the scope on
   2026-12-06, PR #424, and approved role prompt v3 and the test set on 2026-12-07, D-119): role
-  prompt v3, and the 10 test tasks with their answer key, are in a private folder on Blue's PC, outside the vault and the repo (D-119 rec 1). On S80's day the
+  prompt v3, and the 10 test tasks with their answer key, are in a private folder on your PC, outside the vault and the repo (D-119 rec 1). On S80's day the
   test set is re-based on a frozen snapshot and you confirm the swaps (about 10 minutes), and after
   the first replay you score 3 calibration cards (about 10 minutes). S80 is `NEEDS BLUE` for them: once S79 and S85 have
   merged, start S80's session yourself and hand them over there; hand the test set to S86's session

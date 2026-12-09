@@ -738,7 +738,12 @@ if (sharedBlocks.length > 0) {
   const PRIV = "in a private folder on Blue's PC, outside the vault and the repo (D-119 rec 1)";
   assert(!/test set[^.|]*(from his vault|in (Blue's|your|his) vault)/.test(flatOf(plan)), 'docs/PLAN-1.1.md never places the private test set in the vault');
   assert(flatOf(plan).includes('from his private folder, outside the vault and the repo (D-119 rec 1)'), 'the "S51 details" status line names the private folder');
-  assert(flatOf(read('BLUE-CHECKLIST.md')).includes(PRIV), 'BLUE-CHECKLIST.md "Inputs only you can hand over" names the private folder');
+  assert(flatOf(read('BLUE-CHECKLIST.md')).includes("in a private folder on your PC, outside the vault and the repo (D-119 rec 1)"),
+    'BLUE-CHECKLIST.md "Inputs only you can hand over" names the private folder');
+  assert(flatOf(read('.claude', 'agents', 'pr-reviewer.md')).includes('a pinned, credited FORK port of a named part with its upstream tests is not a loose fragment'),
+    'pr-reviewer.md matches the D-121 FORK carve-out');
+  assert(!/S92 to S94: CaMeL-style tags/.test(plan) && flatOf(plan).includes('FIDES\'s label core as the one main source'),
+    'docs/PLAN-1.1.md no longer calls S92 CaMeL-style tags without the FIDES port');
   assert(flatOf(read('docs', 'COMPOSER-REPLAY.md')).includes('so it lives ' + PRIV), 'docs/COMPOSER-REPLAY.md names the private folder');
 }
 
