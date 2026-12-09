@@ -116,7 +116,9 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      (D-116; Blue, 2026-12-08: "yes to all"): #X may instead be a `builds-ahead` draft whose own
      base #W meets every level-one condition above, if #X itself meets all of them except the
      review loop, being ready and not being `builds-ahead`; never deeper (#W itself must not be
-     `builds-ahead`). The builder:
+     `builds-ahead`). Level two also needs #X's own changes (its diff against #W's head) to touch no
+     sensitive area ("Sensitive areas" below): they have had no review of any kind, the
+     security-reviewer included, so a builder may not build on them (issue #523). The builder:
      1. Opens its claim PR at once, as step 1 says: a draft targeting `main`, titled `Sxx:` as usual,
         labelled `builds-ahead` (created by the first builder that needs it, if missing). The
         TLDR's Summary starts "Built ahead on #X: until #X merges, this diff includes #X's
