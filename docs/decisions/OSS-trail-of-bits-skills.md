@@ -99,3 +99,7 @@ sharp-edges) would strengthen security-reviewer".
   unrelated plugins Mako didn't read (`c-review`, `dimensional-analysis`).
 - A before-and-after run on a fixed set of past PR diffs (docs/HARNESS-CHANGES.md) shows the
   reviewer still finds what it found before.
+- **D-120 check (2026-12-07):** points 1 and 2 met (main source Mako's own `security-reviewer.md`;
+  five skills listed, pinned `149d7b21`). Point 3 met at k = 1 by PR #302's eval (4 past PRs, old
+  against new, no loss). D-121 (Blue: "yes"): a k = 3 re-run on the same 4 inputs plus 3 planted
+  diffs; its report goes below this line, and a check that loses is removed in the same PR.

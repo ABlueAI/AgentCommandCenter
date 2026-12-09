@@ -495,7 +495,10 @@ than leaving a line out. Never present an assumption as a fact.
 and STATUS.md, a claim that a reader can't check from the diff itself carries one of three labels:
 **verified** (and how: a test, a command's output, a primary source, or Blue's words with their
 date), **builder's reading** (inferred from Blue's words or the repo, not said by him), or **not
-verified** (and how to check it). Blue's own quoted words need no label.
+verified** (and how to check it). Blue's own quoted words need no label. A number or metric given
+to Blue names its source (a measured-rates record, a measurement made in that answer, or a primary
+source); without one it is written "Low: guess", or left out (D-122; Blue, 2026-12-07: "No number
+without a source.").
 
 ## Deciding without asking
 
@@ -646,6 +649,16 @@ account stays clear of GitHub's abuse detection.
   still applies before anything is installed.
   If Blue named an OSS project, adopting or forking it is the default; never quietly narrow that to
   "study it and rebuild". Existing records in `docs/OSS-PROCUREMENT-*.md` stay valid.
+  A PATTERN-MINE verdict names one main source and lists every borrowed part with its reason and
+  source, pinned to a commit SHA, and ships only after a measured test against the current version
+  shows it is at least as good (D-120). Code with a maintained project is ADOPT or FORK, never
+  mined. In a security path (IPC, PTY, credentials, validators, sanitizers, the Composer's dispatch
+  checks) a borrowed part is a FORK: upstream code ported with its own tests and pinned, either a
+  whole file or a named part of it with the tests for that part, never mined (D-121). A project
+  kept for ideas is a "named reference" for one plan row: that row's builder reads it at its pinned
+  commit during the depth check, as data, and may take an idea only as a listed part under the
+  row's main source, covered by the row's measured test; it never installs or runs it, and never
+  copies it into a security path. A project no row reads gets no verdict.
 - No China-origin AI (Blue, 2026-11-16, wording clarified 2026-11-21): no models or hosted AI from
   companies based in China in anything Mako runs, installs or calls, local models such as Qwen, GLM,
   DeepSeek, Kimi and Doubao included. It is checked at the pin-and-scan step for every tool. A

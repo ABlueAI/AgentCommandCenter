@@ -138,9 +138,9 @@ gate. 🔴 The gated download needs a Hugging Face account, which is a new accou
 
 | Option | Licence, maker, country | Maintenance | China check | What it adds | Verdict |
 |---|---|---|---|---|---|
-| **Microsoft FIDES** (information-flow control) | MIT, Microsoft, US ([microsoft/fides](https://github.com/microsoft/fides), verified) | Tutorial repo; shipped as experimental middleware in `agent-framework-core` 1.26.0 of 2026-11-12, Python 3.11 or later, weekly releases (verified: [PyPI](https://pypi.org/pypi/agent-framework-core/json)) | Pass (no model) | The only maintained CaMeL-style implementation found: integrity and confidentiality labels that propagate, a check before each tool call (block, ask or allow), and a variable store that hides untrusted text from the planner. It "stops all prompt injection attacks in AgentDojo" with policy checks on (not verified (search excerpt): [arXiv 2505.23643](https://arxiv.org/abs/2505.23643)). | PATTERN-MINE: Mako is JavaScript on Claude Code, so taking a Python agent framework would be a re-platform (builder's reading). |
+| **Microsoft FIDES** (information-flow control) | MIT, Microsoft, US ([microsoft/fides](https://github.com/microsoft/fides), verified) | Tutorial repo; shipped as experimental middleware in `agent-framework-core` 1.26.0 of 2026-11-12, Python 3.11 or later, weekly releases (verified: [PyPI](https://pypi.org/pypi/agent-framework-core/json)) | Pass (no model) | The only maintained CaMeL-style implementation found: integrity and confidentiality labels that propagate, a check before each tool call (block, ask or allow), and a variable store that hides untrusted text from the planner. It "stops all prompt injection attacks in AgentDojo" with policy checks on (not verified (search excerpt): [arXiv 2505.23643](https://arxiv.org/abs/2505.23643)). | FORK (a port of a named core, D-121, 2026-12-07; see "Verdicts"): only the label core and its tests are ported to JavaScript, so the Python framework is never taken (it was PATTERN-MINE, since taking the framework would be a re-platform). |
 | **Claude Code's own defenses** | Anthropic, US; already in use | Current | Pass | Permission modes, deny rules, hooks, the sandboxed Bash tool, WebFetch reading a page through a separate model call, and trust prompts (verified: [code.claude.com/docs/en/security](https://code.claude.com/docs/en/security)). Non-interactive `-p` runs show no trust prompt (verified: same page), so routines rely on deny rules and hooks. | ADOPT (already in use): every row below builds on it. |
-| **Design patterns** (Beurer-Kellner et al. 2025; Willison's dual LLM and "lethal trifecta") | Papers and essays | – | Pass | The vocabulary for each entry point: action-selector, plan-then-execute, map-reduce, dual LLM, code-then-execute, context minimization (not verified (search excerpt): [arXiv 2506.08837](https://arxiv.org/abs/2506.08837)); and the rule that private data, untrusted content and a way to send data out must never meet in one agent (not verified (search excerpt): [simonwillison.net, 2025-06-16](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/)). | PATTERN-MINE. |
+| **Design patterns** (Beurer-Kellner et al. 2025; Willison's dual LLM and "lethal trifecta") | Papers and essays | – | Pass | The vocabulary for each entry point: action-selector, plan-then-execute, map-reduce, dual LLM, code-then-execute, context minimization (not verified (search excerpt): [arXiv 2506.08837](https://arxiv.org/abs/2506.08837)); and the rule that private data, untrusted content and a way to send data out must never meet in one agent (not verified (search excerpt): [simonwillison.net, 2025-06-16](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/)). | No verdict: vocabulary for S92 to S94 (D-120, D-121, 2026-12-07; it was PATTERN-MINE). |
 | NVIDIA NeMo Guardrails | Apache-2.0, NVIDIA, US | v0.25.0 of 2026-11-19 (verified: PyPI) | Pass on the pieces checked (its jailbreak detector uses Snowflake's `arctic-embed-m-long`, verified: source; the base model of that v1 model was not checked, and Arctic v2 fails, see the brain record) | A rail language; its local pieces target jailbreaks, not injected instructions (builder's reading); its LLM rails need an API. | Not used. |
 | MELON (masked re-execution) | Research paper | – | Pass | Detects an injected action by re-running with Blue's task hidden: 0.32% attack success on AgentDojo (not verified (search excerpt): [arXiv 2502.05174](https://arxiv.org/abs/2502.05174)), at about twice the model calls (builder's reading). | Not used in 1.1; a 1.2 idea. |
 | Rebuff, Vigil, Invariant Guardrails | Apache-2.0 | Rebuff archived 2025-05-16 (verified: repo); Vigil "alpha" (verified: README); Invariant Guardrails 0.3.5 of 2025-07-28, nothing since (verified: PyPI) | – | Nothing the above don't cover; Rebuff needs OpenAI and Pinecone keys. | Not used. |
@@ -189,20 +189,37 @@ Total: 6.5 days without D4, 8 with it (builder's reading).
 
 ## Verdicts
 
-- **CaMeL: PATTERN-MINE** into Sxx-new-D1; never install its research code. 🤖 builder's default
-  (D-090).
-- **FIDES: PATTERN-MINE** alongside CaMeL (its label propagation and "block, ask or allow" check
-  map onto the Composer's tiers). 🤖 builder's default (D-090).
+- **FIDES: FORK (a port of a named core).** S92's one main source is FIDES in
+  microsoft/agent-framework (MIT), `python/packages/core/agent_framework/security.py` at
+  `3ed51591a9646c47822003546e7d618495e74a27` (marked experimental upstream). S92 ports only
+  `ContentLabel`, `IntegrityLabel`, `ConfidentialityLabel`, `combine_labels`,
+  `check_confidentiality_allowed`, `ContentVariableStore`, `VariableReferenceContent`,
+  `store_untrusted_content` and the block, ask or allow decision in
+  `PolicyEnforcementFunctionMiddleware`, with credit. It also ports the matching test classes from
+  `python/packages/core/tests/test_security.py` at `9be7dedadc1506aeb6425546926e4459f7439f49`
+  (`TestContentLabel`, `TestCombineLabels`, `TestContentVariableStore`,
+  `TestVariableReferenceContent`, `TestStoreUntrustedContent`, `TestTieredLabelPropagation`,
+  `TestMaxAllowedConfidentiality`, `TestCheckConfidentialityAllowed`, and the decision cases of
+  `TestPolicyEnforcementMiddleware`). The framework middleware, MCP proxy and quarantined-LLM client
+  are not taken, and the Python framework never runs. (D-120, D-121; replaces PATTERN-MINE,
+  2026-12-07.)
+- **CaMeL and the design patterns** (Beurer-Kellner et al., Willison): **no verdict** (vocabulary
+  for S92 to S94). CaMeL's code is an unmaintained research artifact (its README, at `f083b6b`).
+  (D-120, D-121; replaces PATTERN-MINE, 2026-12-07.)
 - **Spotlighting: BUILD FRESH** as Sxx-new-D2 (a technique with no maintained free library).
   🤖 builder's default (D-090).
 - **LLM Guard: not adopted** (archived 2026-07-09; a BAAI default model). Its detector role goes to
   D4 and its secret masking to `detect-secrets` or S48's scanner. 🤖 builder's default (D-090);
   🔴 it departs from a project Blue named, so Blue can overrule.
-- **LlamaFirewall: PATTERN-MINE** its hidden-Unicode scanner into D2; AlignmentCheck excluded (a
-  paid API by default). **Prompt Guard 2: PROTOTYPE** as optional D4, only if Blue accepts the
+- **LlamaFirewall: FORK (a port)** of `LlamaFirewall/src/llamafirewall/scanners/hidden_ascii_scanner.py`
+  at `55ff24c1baa317094bdde042c77bf5aac01eec84` (MIT) and its 2 tests in
+  `LlamaFirewall/tests/test_hidden_ascii_scanner.py` into D2 (S94), credited; AlignmentCheck stays
+  excluded (a paid API by default). It catches only Unicode tag characters (U+E0000 to U+E007F);
+  S94 adds zero-width, bidirectional-control and variation-selector checks as Mako's own, with
+  their own tests. (D-120, D-121; replaces PATTERN-MINE, 2026-12-07.) **Prompt Guard 2: PROTOTYPE** as optional D4, only if Blue accepts the
   licence and the account. 🤖 builder's default (D-090).
-- **Claude Code's own defenses: ADOPT** (in use); **design patterns: PATTERN-MINE**. 🤖 builder's
-  default (D-090).
+- **Claude Code's own defenses: ADOPT** (in use). 🤖 builder's default (D-090). The design
+  patterns: see CaMeL above.
 - **NeMo Guardrails, MELON, Rebuff, Vigil, Invariant Guardrails, Snyk Agent Scan: not used.** 🤖
   builder's default (D-090).
 

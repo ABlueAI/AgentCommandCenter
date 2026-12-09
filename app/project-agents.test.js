@@ -654,5 +654,66 @@ if (sharedBlocks.length > 0) {
     'docs/DECISIONS.md records D-095 with Blue\'s words');
 }
 
+// D-119 to D-122 (Blue, 2026-12-07): the pattern-mining rule, its audit and sourced numbers.
+{
+  const read = (...p) => fs.readFileSync(path.join(repoRoot, ...p), 'utf8');
+  const flat = read('AGENTS.md').replace(/\s+/g, ' ');
+  assert(flat.includes('A PATTERN-MINE verdict names one main source and lists every borrowed part with its reason and source, pinned to a commit SHA, and ships only after a measured test against the current version shows it is at least as good (D-120).') &&
+    flat.includes('Code with a maintained project is ADOPT or FORK, never mined.') &&
+    flat.includes('a borrowed part is a FORK: upstream code ported with its own tests and pinned') &&
+    flat.includes('never mined (D-121)') &&
+    flat.includes('it never installs or runs it, and never copies it into a security path. A project no row reads gets no verdict.'),
+    'AGENTS.md "OSS first" carries the D-120 and D-121 pattern-mining rule');
+  assert(flat.includes('A number or metric given to Blue names its source') &&
+    flat.includes('without one it is written "Low: guess", or left out (D-122;'),
+    'AGENTS.md "Certainty labels" carries the D-122 sentence');
+  const dec = read('docs', 'DECISIONS.md');
+  const start = dec.indexOf('## 2026-12-07: the Composer\'s input, pattern mining and sourced numbers (D-119 to D-122)');
+  assert(start >= 0, 'docs/DECISIONS.md has the D-119 to D-122 entry');
+  const end = dec.indexOf('\n## ', start + 5);
+  const entry = dec.slice(start, end < 0 ? undefined : end).replace(/\s+/g, ' ');
+  for (const q of ['"double check your work for any mistakes then consider this approved, go with v3 and the 4 recs."',
+    '"Yes, add the rule"', '"double check your work and observations for mistakes, then yes, proceed."',
+    '"yes, but if it requires manual testing it needs to wait until thursday at least."',
+    '"No number without a source. Every estimate must point to a row in that file.']) {
+    assert(entry.includes(q), 'the D-119 to D-122 entry quotes Blue: ' + q.slice(0, 40));
+  }
+  assert(!/[A-Z]:\\|claude\.ai/.test(entry), 'the D-119 to D-122 entry holds no local path and no claude.ai link');
+  // Every PATTERN-MINE left in the Composer record is history ("proposed PATTERN-MINE"), not a verdict.
+  const composer = read('docs', 'decisions', 'OSS-composer.md');
+  const live = composer.split('\n').filter((l) => /PATTERN-MINE/.test(l) && !/proposed PATTERN-MINE/.test(l));
+  assert(live.length === 0, 'docs/decisions/OSS-composer.md has no live PATTERN-MINE verdict (D-120): ' + live.join(' / ').slice(0, 120));
+  assert(composer.includes('### Sources (D-120, 2026-12-07 audit)') &&
+    composer.includes('`66ab04adc6725c887aa1bafe5cd1fc75e98a47e4`') && composer.includes('`1c2056c2e16238570ed01827b522ff7d8e714424`'),
+    'the Composer record names each build row\'s main source with its pinned commit');
+  // The ECC S45 table: 8 named references, 13 no verdict, agent-security-hardening SKIP, none still PATTERN-MINE.
+  const ecc = read('docs', 'decisions', 'OSS-ecc.md');
+  const rows = ecc.split('\n').filter((l) => /^\| `[^`]+` \|/.test(l) && /proposed PATTERN-MINE\)/.test(l));
+  assert(rows.filter((l) => /\*\*Named reference: S\d\d( and S\d\d)?\*\*/.test(l)).length === 8 &&
+    rows.filter((l) => /\*\*No verdict\*\*/.test(l)).length === 13 &&
+    rows.filter((l) => /^\| `agent-security-hardening` \|.*\*\*SKIP\*\* \(Blue, 2026-11-25/.test(l)).length === 1 &&
+    !/\| \*\*PATTERN-MINE\*\* \|/.test(ecc),
+    'docs/decisions/OSS-ecc.md relabels the 22 S45 PATTERN-MINE skills (8 named references, 13 no verdict, 1 SKIP)');
+  // Security paths take ports: FIDES and LlamaFirewall are pinned FORKs.
+  const inj = read('docs', 'decisions', 'OSS-injection-defense.md');
+  assert(inj.includes('**FIDES: FORK (a port of a named core).**') && inj.includes('`3ed51591a9646c47822003546e7d618495e74a27`') &&
+    inj.includes('**LlamaFirewall: FORK (a port)**') && inj.includes('`55ff24c1baa317094bdde042c77bf5aac01eec84`') &&
+    !/\*\*(CaMeL|FIDES|LlamaFirewall): PATTERN-MINE\*\*/.test(inj),
+    'docs/decisions/OSS-injection-defense.md makes FIDES and LlamaFirewall pinned FORK ports (D-121)');
+  // The plan rows carry it.
+  const plan = read('docs', 'PLAN-1.1.md');
+  const row = (id) => (plan.split('\n').find((l) => l.startsWith('| ' + id + ' | ')) || '');
+  for (const id of ['S18', 'S19', 'S28', 'S65', 'S78', 'S81', 'S85', 'S91']) {
+    assert(/Named reference: ECC `[a-z-]+`( and `[a-z-]+`)? at 4adeee6 \(docs\/decisions\/OSS-ecc\.md, D-121\)/.test(row(id)),
+      id + ' names its ECC named reference (D-121)');
+  }
+  assert(row('S92').includes('(a FIDES port)') && row('S92').includes("FIDES's ported test cases pass") &&
+    row('S94').includes('ported whole with its 2 tests') && row('S47').includes('pinned FORK port') &&
+    row('S89').includes('20-question recall test') && row('S48').includes("basic-memory's layout is the main source") &&
+    row('S80').includes("S85's replay scores v3 at least as well as the 11-23 prompt on the same snapshot (D-120)") &&
+    !row('S80').includes("in Blue's vault"),
+    'docs/PLAN-1.1.md rows S47, S48, S80, S89, S92 and S94 carry D-119 to D-121');
+}
+
 process.stdout.write(`\nproject-agents: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

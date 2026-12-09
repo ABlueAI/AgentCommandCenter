@@ -70,7 +70,9 @@ fixtures), AWS CLI Agent Orchestrator (delivery rules, submit confirmation, neve
 waiting on a person), Orca (task states, `ask`), ECC's plan-orchestrate (briefs, fail closed),
 Paperclip (budgets as warnings), Claude Code itself (hooks, `--restricted`, subagents), Anthropic's
 "Building effective agents" and multi-agent research posts, OpenAI's Agents SDK guardrails, and the
-MAST failure study (arXiv 2503.13657). The OSS record is docs/decisions/OSS-composer.md; S75 adds the
+MAST failure study (arXiv 2503.13657). Each build row has one main source among these, named with its
+pinned commit in docs/decisions/OSS-composer.md "Sources (D-120)"; the rest are reference only. The
+OSS record is docs/decisions/OSS-composer.md; S75 adds the
 re-scout's verdicts to it.
 
 ---
@@ -91,8 +93,9 @@ re-scout's verdicts to it.
   first (which repo, question or task, how urgent). It answers small questions itself and splits only
   work that needs a worker. Long-term memory lives in the vault, not the chat; compaction is Claude
   Code's own.
-- Role file `composer.md`, from the prototype role prompt as revised after the 2026-11-23 practice
-  test (builder's reading: Blue's private notes; S80 carries it into the repo with nothing private).
+- Role file `composer.md`, from role prompt v3 (approved by Blue on 2026-12-07, D-119; S80 carries it
+  into the repo with nothing private). Its baseline is the 2026-11-23 practice-test prompt re-run on the
+  same frozen snapshot of the test set on S80's day, not that test's old scores (D-119 rec 2).
 - The raw terminal is one click away under the conversation.
 
 ## V2. The drawn conversation on the brain tab

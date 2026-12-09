@@ -282,6 +282,18 @@ Total: about 4 build days (builder's reading).
 - **Graphiti: PATTERN-MINE** the `EntityEdge` fields into frontmatter; never run Graphiti or its
   databases. 🤖 builder's default (D-090).
 - **Letta: PATTERN-MINE** the core, archive and recall split. 🤖 builder's default (D-090).
+- **D-120, D-121 (2026-12-07):** basic-memory's Markdown format is the one main source for the brain
+  (S48, S89, S90). Its borrowed parts: Graphiti's `EntityEdge` fields (fact, episodes as the source,
+  `valid_at`, `invalid_at`, `expired_at`) at `736cc2a`; Letta's core, archive and recall split at
+  `8816d3a`; and GBrain's trust tier per fact (where a fact came from: "confirmed by you", "your
+  notes", "tool data" or untrusted outside text) and its flag on text that reads like instructions
+  to an agent, from `docs/guides/memory-trust.md` in garrytan/gbrain (MIT) at
+  `af096d47f4e93cebd622a8d2aca139ccc058caca`. Measured test before S89 ships, GBrain's own baseline
+  idea (`docs/guides/what-youd-build.md` at `29663f43`: "try those on your own questions first"):
+  the same 20 questions from Blue's past chats answered by a plain search of the vault (grep and
+  read) and from the vault after the pass; it ships only if answers that are right and cite a
+  source are at least as many. (These commits are as relayed from the 2026-12-07 audit, not
+  verified in this session; S89's PR checks them at its depth check.)
 - **IBM granite-embedding-english-r2: ADOPT** as the default model, **EmbeddingGemma-300m:
   PROTOTYPE** as the alternative candidate in Sxx-new-M2's recall test. 🤖 builder's default (D-090).
 - **Nomic, Snowflake Arctic v2, Harrier: not used** (China-origin lineage or unclear). 🤖 builder's
