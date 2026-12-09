@@ -45,7 +45,9 @@ judgment only where it leaves room, and record each such assumption in the PR.
 
 ## The shared brain: read first, update always
 
-Every session, any agent, starts by reading these on `main`:
+Every session, any agent, starts by reading these on `main` (one exception: a PR sweeper fire whose
+change-check finds nothing changed stops there and reads none of them; docs/SWEEPER.md "Schedule",
+Blue, 2026-12-01):
 
 1. `STATUS.md`: where things stand right now.
 2. `docs/PLAN-1.1.md`: the ordered session plan and what is next.
@@ -264,9 +266,11 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      step 5a) merges `main`, resolves the conflict, re-runs the reviewer on the delta only if content
      changed beyond the conflict ("The review loop"), and once every check on the new head passes,
      checks again, removes the label and marks the PR ready. If the session that built it has
-     ended, the PR sweeper (docs/SWEEPER.md, Job B) clears the wait after the next merge to `main`,
-     so nobody needs Blue to say "clear the wait on #N"; a wait still there an hour after #X merged
-     may mean the sweeper isn't running: a session that sees one checks the sweeper's last fire
+     ended, the PR sweeper (docs/SWEEPER.md, Job B) clears the wait at its first fire after #X
+     merges, so nobody needs Blue to say "clear the wait on #N". It fires every 6 hours by default
+     and hourly on busy days (docs/SWEEPER.md "Schedule"), so a wait still there more than about 6
+     hours 20 minutes after #X merged (about 1 hour 20 minutes while it runs hourly) may mean the
+     sweeper isn't running: a session that sees one checks the sweeper's last fire
      (its report, or a push or comment by it) and, if there was none since #X merged, says
      "NOT READY: PR sweeper not running", clears the wait itself as docs/SWEEPER.md Job B says if
      the PR is its own, and lists any other such PR in its session-end message.
@@ -434,8 +438,9 @@ any order.
   the same line); every other PR is "any order". More than one ordered pair is written as
   "#A, then #B; #E, then #F".
 - The `waits-for-merge` label is created by the first builder that needs it, if missing.
-- **The sweeper.** After every merge to `main` (once its push trigger is set up, BLUE-CHECKLIST.md
-  step 70), and hourly, the PR sweeper (docs/SWEEPER.md) merges
+- **The sweeper.** Every 6 hours by default, hourly on the days docs/SWEEPER.md "Schedule" names,
+  and once by hand when Blue tells his main chat that 3 or more PRs merged (never on a push to
+  `main`: Blue removed that trigger on 2026-11-28), the PR sweeper (docs/SWEEPER.md) merges
   `main` into each conflicting `claude/` and `codex/` PR (Codex's, by D-092, Blue, 2026-11-27, as
   docs/SWEEPER.md says) and clears every `waits-for-merge` wait whose blocker is merged or closed, so
   builders don't need Blue to say "clear the wait on #N". Its Job E also moves a PR whose building

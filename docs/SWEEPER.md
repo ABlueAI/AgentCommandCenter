@@ -47,16 +47,16 @@ BLUE-CHECKLIST.md step 70 covers the notifications (its push-trigger part is wit
 - **Many merges at once:** when Blue tells his main chat that 3 or more PRs merged, the main chat
   starts one fire by hand.
 - **What this slows down:** a `waits-for-merge` wait or a conflict after a merge can now stay up to
-  about 6 hours 20 minutes before a fire clears it, so AGENTS.md "How work flows" step 5's "an hour
-  after #X merged" sweeper check can fire while the sweeper is healthy. Aligning that line and
-  AGENTS.md "Merge order", "The sweeper" with this schedule is issue #383; for that check, AGENTS.md
-  wins until then.
+  about 6 hours 20 minutes before a fire clears it (about 1 hour 20 minutes while the routine runs
+  hourly). AGENTS.md "How work flows" step 5's sweeper check and "Merge order", "The sweeper" use
+  this timing (issue #383).
 - **The idle exit is Blue's exception to "The shared brain".** Blue decided on 2026-12-01 that an
-  idle sweeper fire stops after the change-check "without reading AGENTS.md or anything else"
-  (docs/DECISIONS.md, 2026-12-01, the newest entry, which agents follow). It is the one exception to
+  idle sweeper fire stops after the change-check without reading AGENTS.md or anything else (the
+  proposal's wording, which he approved: "you already know the source of the issue, so lets
+  proceed with your solution"; docs/DECISIONS.md, 2026-12-01). It is the one exception to
   AGENTS.md "The shared brain" and CLAUDE.md's "start every session by reading" for this routine,
   and only for a fire whose change-check finds nothing; any other fire reads them as before.
-  Writing the same exception into AGENTS.md and CLAUDE.md is issue #383; it doesn't wait for that.
+  AGENTS.md "The shared brain" and CLAUDE.md carry the same exception (issue #383).
 - Where this file or the routine's prompt still says the sweeper fires on every push to `main` or
   hourly, this section wins.
 
