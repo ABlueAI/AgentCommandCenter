@@ -14,6 +14,24 @@ below posts fix requests or conflict comments for Codex, or leaves fixes to Code
 (docs/CODEX-BUILDER-LANE.md item 6; docs/SWEEPER.md, "CODEX PRS: CLAUDE FIXES"). The stored and
 proposed prompts are not rewritten here; aligning them is a follow-up.
 
+Since 2026-12-08 (Blue, D-115; docs/DECISIONS.md), building ahead wins over the prompts below
+(AGENTS.md "How work flows" step 2, "Build ahead"). When no `READY` row has all its Needs met and
+unclaimed, a fire may start the first `READY`, unclaimed row whose only unmet Need is one open PR
+that qualifies as that rule's #X (at level one or two, D-116), under the usual lock and parallel cap. A `builds-ahead` PR counts
+as a live unit only as any other draft does. Step 5a resumes one only to keep building, to merge
+#X's head again while #X still qualifies, to move or close it if #X was closed unmerged (that
+rule's item 3), or, once #X has merged, to do that rule's item 4 and then the review loop; while #X
+is open, no review step, Codex request or mark-ready on it is due. The commander's reader
+(`app/commander-read.js`) leaves it out of its stalled runner PRs while it carries the label. The
+stored and proposed prompts are not rewritten here.
+
+Since 2026-12-08 (Blue, D-114; docs/DECISIONS.md), for the full-tilt week only: the all-day runner
+is on (D-108), and its stored prompt carries override 8, the issue fallback, recorded word for word
+in "Read back 2026-12-08 (D-114)" below. Override 8 ends after 2026-12-16 Eastern: from 2026-12-17
+a fire doesn't use it even while the stored text still has it, and the daily main chat removes it
+from the stored text and records the read-back here. Item 1 of the 2026-12-01 rules below ("stays
+off") no longer holds while D-108 has the runner on.
+
 Since 2026-12-01 (Blue: "yes i meant claude routines"; docs/DECISIONS.md, 2026-12-01), two usage
 rules win over everything below:
 
@@ -327,6 +345,9 @@ agent_logins: ABlueAgent, mako-agents[bot]
   claude.ai/code and stop any runner session still working (a paused task doesn't stop a run
   already going). Its PRs keep their locks, which expire on their own.
 - **Resume:** switch it back on. The next :07 fire picks up where things stopped.
+- **Pause for a night** (the runner and the PR sweeper together): docs/SWEEPER.md "Pause for a
+  night" (Blue tells Mako main "pause tonight", or pauses both routines himself; "resume" or
+  un-pausing both brings them back).
 - Leave **Mako evening digest** on; it only reads. Mako's own Pause and Resume buttons come in S11.
 - Agents never pause, resume, edit or create these tasks on their own; the main chat applies
   changes when Blue asks.
@@ -476,6 +497,22 @@ issue #313 tracks aligning them):
   `chatgpt-codex-connector[bot]` and edited by no one else. The wrapper's first paragraph puts
   AGENTS.md over everything, so hard rule 9 wins. "Proposed stored text (issue #313)" below aligns
   overrides 3, 4 and 6.
+
+### Read back 2026-12-08 (D-114): override 8
+
+Read with `list_triggers` (read-only) on 2026-12-08 at about 21:35 UTC by the PR that records
+D-114; not changed by it. The "Mako all-day runner" (`trig_01LPKxs49xvwN7mcuGLGwyN8`) is on,
+`CRON_TZ=America/New_York 7 * * * *`, Opus 5.5, its stored prompt last updated 2026-12-08 at about
+07:34 UTC. Its text is the read-back of 2026-11-26 above with one item added before the closing
+paragraph, and that paragraph's "no READY row" now reads "no READY row and no qualifying issue".
+Override 8, as read:
+
+```text
+8. Issue fallback (Blue, 2026-12-08: "yes to all", for the full-tilt week through 2026-12-16). When no plan row qualifies this fire and you are under the cap, build one open issue instead of ending idle: the lowest-numbered open issue that (a) has none of the labels hold, lane: blue, lane: windows, needs-blue, agent-claimed, or any label starting "status:" (those are plan-row sync issues); (b) is not named as #N in the title or body of any open PR; (c) is not one of Codex's queued issues #196, #363, #366, #388, #395, #405, #406 or #477; and (d) needs no change to AGENTS.md, CLAUDE.md, `.claude/`, `.github/`, `agent-roles/`, docs/RUNNER.md or docs/SWEEPER.md, and nothing only Blue can do (a PC step, a credential, spending, a deletion outside the PR). Claim it at once with a draft PR titled `Fix #N: <short title>` from a `claude/` branch, then build it as override 5 says; an issue in a sensitive area gets security-reviewer on run 1 and the sensitive label, as AGENTS.md says. One issue per fire; it counts toward the cap. Skip an issue you find you can't fix in scope, with one comment on it saying why, and try the next.
+```
+
+"Proposed stored text (issue #313)" below doesn't carry override 8, because override 8 ends after
+2026-12-16: a session that applies that text before then keeps override 8 in it.
 
 ### Proposed stored text (issue #313)
 

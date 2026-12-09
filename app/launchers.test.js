@@ -16,6 +16,7 @@ const os = require('os');
 const path = require('path');
 const {
   IS_WIN,
+  isNetworkOrDevicePath,
   TERMINAL_FORBIDDEN_DIR_CHARS,
   normalizeLauncherDir,
   checkTerminalDir,
@@ -82,6 +83,31 @@ assert(checkTerminalDir(undefined).reason === 'not-a-string', 'the Open Terminal
   assert(normalizeLauncherDir('relative\\path').reason === 'not-absolute', 'refuses a relative path');
   assert(normalizeLauncherDir(IS_WIN ? 'X:\\Repo\\..\\Other' : '/repo/../other').reason === 'traversal', 'refuses a `..` traversal segment');
   assert(normalizeLauncherDir('C:\\' + 'x'.repeat(5000)).reason === 'too-long', 'refuses an over-length path');
+}
+
+// --- normalizeLauncherDir: network and device paths are refused before any file system call (#394) --
+{
+  // Backslash forms are only absolute (and only network paths) on Windows.
+  const network = IS_WIN
+    ? ['\\\\host\\share\\repo', '//host/share/repo', '\\/host\\share', '/\\host/share', '\\\\?\\C:\\Workspace\\repo',
+      '\\\\?\\UNC\\host\\share\\repo', '\\\\.\\C:\\Workspace\\repo', '\\\\host\\share', '\\??\\UNC\\host\\share\\repo', '/??/UNC/host/share']
+    : ['//host/share/repo', '//host'];
+  for (const p of network) {
+    assert(normalizeLauncherDir(p).reason === 'network-path', `refuses ${JSON.stringify(p)} (network-path)`);
+    assert(isNetworkOrDevicePath(p) === true, `isNetworkOrDevicePath(${JSON.stringify(p)}) is true`);
+  }
+  assert(isNetworkOrDevicePath('\\??\\UNC\\host\\share', true) === true && isNetworkOrDevicePath('/??/x', false) === false,
+    'the NT-path prefix counts only on Windows');
+  assert(isNetworkOrDevicePath(undefined) === false && isNetworkOrDevicePath('C:\\repo', true) === false,
+    'a non-string or a drive-letter path is not a network path');
+  if (IS_WIN) {
+    assert(normalizeLauncherDir('\\Workspace\\repo').reason === 'not-absolute', 'a root-relative "\\foo" (current drive) is refused (not-absolute)');
+    assert(normalizeLauncherDir('/Workspace/repo').reason === 'not-absolute', 'a root-relative "/foo" is refused on Windows (not-absolute)');
+  }
+  const local = normalizeLauncherDir(IS_WIN ? 'D:\\Workspace\\repo' : '/home/blue/repo');
+  assert(local.ok === true, 'a local absolute path still passes');
+  if (!IS_WIN) assert(normalizeLauncherDir('/srv//repo').ok === true, 'a doubled separator after the root is not a network path');
+  else assert(normalizeLauncherDir('D:\\\\Workspace\\repo').ok === true, 'a doubled separator after the drive is not a network path');
 }
 
 // --- Windows launcher installs are resolved in order and fail visibly ----------------------
@@ -198,6 +224,23 @@ if (IS_WIN) {
   const missing = createHelperPrograms({ platform: 'win32', env: {}, isExecutable: () => true }).resolve('code');
   assert(missing.ok === false && missing.reason === 'code-not-found',
     'an empty Windows install environment returns a visible refusal');
+}
+
+// Issue #526: normalizeLauncherDir's doc comment sits directly above it (not above
+// isNetworkOrDevicePath) and lists every check in the order the function runs them.
+{
+  const src = fs.readFileSync(path.join(__dirname, 'launchers.js'), 'utf8').replace(/\r\n/g, '\n');
+  const fnAt = src.indexOf('\nfunction normalizeLauncherDir(');
+  const docAt = src.lastIndexOf('\n// Pure pre-filter for a renderer-supplied launcher directory string.', fnAt);
+  const between = docAt === -1 ? null : src.slice(docAt + 1, fnAt + 1);
+  assert(fnAt !== -1 && between !== null && between.split('\n').filter(Boolean).every((l) => l.startsWith('//')),
+    "normalizeLauncherDir's doc comment sits directly above it, with no code between (#526)");
+  const order = between ? between.replace(/\n\/\/ ?/g, ' ') : '';
+  const steps = ['type/empty', 'blank', 'length', 'control chars', 'forbidden metacharacters', 'absolute',
+    'not a network or device path', 'drive-letter path', 'no `..` traversal segment'];
+  let at = order.indexOf('Order:');
+  const inOrder = at !== -1 && steps.every((s) => { const i = order.indexOf(s, at); if (i === -1) return false; at = i; return true; });
+  assert(inOrder, "the doc comment's order list names every check in order, the Windows drive-letter step included (#526)");
 }
 
 process.stdout.write(`\n${passed} passed, ${failed} failed\n`);

@@ -45,6 +45,7 @@ const build = vm.runInNewContext(main.slice(start, end) + '\nbuildAgentCommand;'
   pageReaderMcpConfigPath: () => path.join(__dirname, 'fixture-mcp.json'),
   authorityArgs,
   webScoutFenceLogPrefix: () => '',
+  openingPromptArg: require('./opening-prompt').openingPromptArg,
 });
 
 function rules(command, flag) {

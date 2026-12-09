@@ -290,6 +290,9 @@ process.exitCode = 1;
   const wc = record.webContents;
   const goodEvent = { sender: wc, senderFrame: wc.mainFrame };
   SANDBOX = (await ensureOutputDir(goodEvent, { role: 'web-scout' })).dir;
+  // #341: a prepared sandbox launches once, so every fenced launch below prepares its own, as the
+  // renderer does. SANDBOX itself stays the fixture folder for the hook checks further down.
+  const freshSandbox = async () => (await ensureOutputDir(goodEvent, { role: 'web-scout' })).dir;
 
   section('PTY start-up options, pane IDs and input checks');
   const reserve = () => record.handled.get('pty-reserve')(goodEvent);
@@ -418,6 +421,14 @@ process.exitCode = 1;
     const inputRefusals = [
       ['a relative cwd', { cwd: 'repo' }, 'invalid-working-directory'],
       ['a cwd with a control character', { cwd: REPO + '\x07' }, 'invalid-working-directory'],
+      // #394: refused at classification, before any route (fenced or not) resolves the folder.
+      ['a network-share cwd', { cwd: '//host/share/repo' }, 'network-path'],
+      ['a network-share cwd for a fenced role', { role: 'web-scout', cli: 'claude', cwd: '//host/share/repo' }, 'network-path'],
+      ...(process.platform === 'win32' ? [
+        ['a UNC cwd', { cwd: '\\\\host\\share\\repo' }, 'network-path'],
+        ['a UNC cwd for a fenced role', { role: 'web-scout', cli: 'claude', cwd: '\\\\host\\share\\repo' }, 'network-path'],
+        ['an NT-path cwd', { cwd: '\\??\\UNC\\host\\share' }, 'network-path'],
+      ] : []),
       ['an unknown model', { cli: 'claude', model: 'not-a-model' }, 'invalid-launch-model'],
       ['an unknown effort', { cli: 'claude', effort: 'not-an-effort' }, 'invalid-launch-effort'],
       ['an opening prompt on a non-role launch', { cli: 'claude', initialPrompt: 'hello' }, 'invalid-initial-prompt'],
@@ -475,7 +486,11 @@ process.exitCode = 1;
     assert(badFolder?.ok === false && badFolder.error === 'invalid-working-directory', 'a non-string launcher folder refuses instead of using the profile');
     const inputCases = [
       // Main's own launch-field checks (#325) answer these first, with its reasons.
-      [{ cwd: '/unknown-folder' }, 'cwd-unresolved-path'], [{ cols: '80' }, 'invalid-terminal-size'],
+      // A missing folder. On Windows "/unknown-folder" is root-relative, refused earlier since #394
+      // (its own case below), so the missing folder there is a drive-letter path.
+      [{ cwd: process.platform === 'win32' ? 'C:\\mako-unknown-folder-394' : '/unknown-folder' }, 'cwd-unresolved-path'],
+      ...(process.platform === 'win32' ? [[{ cwd: '/unknown-folder' }, 'cwd-not-absolute']] : []),
+      [{ cols: '80' }, 'invalid-terminal-size'],
       [{ rows: 0 }, 'invalid-terminal-size'], [{ id: 'x'.repeat(65) }, 'unknown-launch-field'],
       [{ role: 'builder', model: 'other' }, 'invalid-launch-model'], [{ role: 'builder', effort: {} }, 'invalid-launch-effort'],
       [{ role: 'builder', initialPrompt: 'x'.repeat(4097) }, 'invalid-initial-prompt'],
@@ -683,7 +698,8 @@ process.exitCode = 1;
   section('POSITIVE CONTROL — a fenced role launches and carries the main-issued denials');
   {
     const before = record.ptySpawns;
-    const r = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX, cols: 80, rows: 24 });
+    const positiveDir = await freshSandbox();
+    const r = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: positiveDir, cols: 80, rows: 24 });
     assert(!r || r.ok !== false, 'a correctly formed fenced launch is NOT refused');
     assert(record.ptySpawns === before + 1, 'and it spawns exactly one PTY');
     const cmd = record.spawnArgs[record.spawnArgs.length - 1].args.join(' ');
@@ -691,7 +707,7 @@ process.exitCode = 1;
       'P4 DIRECT ENFORCEMENT: the exact main-issued bare-name denials are in the constructed command');
     // MOVED (L1): fenced launches now spawn from the validated CANONICAL cwd, so compare against the
     // sandbox's real path. For this fixture the two are the same directory.
-    assert(record.spawnArgs[record.spawnArgs.length - 1].cwd === fs.realpathSync.native(SANDBOX),
+    assert(record.spawnArgs[record.spawnArgs.length - 1].cwd === fs.realpathSync.native(positiveDir),
       'and the cwd is the sandbox (its canonical real path)');
     // CONTROLLED WEBFETCH: no admission run is configured here, so this pane is ordinary. It gets the
     // `disabled` mode (WebFetch keeps its ordinary permission flow) and NO CLI grant.
@@ -722,7 +738,7 @@ process.exitCode = 1;
       const before = record.ptySpawns;
     const spawnArgsBefore = record.spawnArgs.length;
     const refused = await startPane(goodEvent, {
-      role: 'web-scout', cli: 'claude', cwd: SANDBOX,
+      role: 'web-scout', cli: 'claude', cwd: await freshSandbox(),
       disallowedTools: 'nothing', allowedTools: 'Bash',
       // Controlled-WebFetch spoofs: none of these is read by main.
       webFetch: { allowedToolsRule: 'WebFetch(domain:evil.com)', mode: 'https://example.com' },
@@ -930,13 +946,13 @@ process.exitCode = 1;
 
   section('REFUSALS — every one must spawn ZERO PTYs in main');
   const refusals = [
-    ['untrusted sender', { sender: { other: 1 }, senderFrame: wc.mainFrame }, { role: 'web-scout', cwd: SANDBOX }],
-    ['subframe sender', { sender: wc, senderFrame: { url: ENTRY_URL } }, { role: 'web-scout', cwd: SANDBOX }],
+    ['untrusted sender', { sender: { other: 1 }, senderFrame: wc.mainFrame }, { role: 'web-scout', cwd: await freshSandbox() }],
+    ['subframe sender', { sender: wc, senderFrame: { url: ENTRY_URL } }, { role: 'web-scout', cwd: await freshSandbox() }],
     ['malformed opts (null)', goodEvent, null],
     ['malformed opts (string)', goodEvent, 'pwn'],
     ['malformed opts (array)', goodEvent, []],
-    ['unknown role', goodEvent, { role: 'Web-Scout', cwd: SANDBOX }],
-    ['hostile videoScout truthiness', goodEvent, { role: 'web-scout', videoScout: 1, cwd: SANDBOX }],
+    ['unknown role', goodEvent, { role: 'Web-Scout', cwd: await freshSandbox() }],
+    ['hostile videoScout truthiness', goodEvent, { role: 'web-scout', videoScout: 1, cwd: await freshSandbox() }],
     ['videoScout flag without identity', goodEvent, { role: null, videoScout: true }],
     ['video-scout identity without flag', goodEvent, { role: 'video-scout' }],
     ['fenced cwd unset', goodEvent, { role: 'web-scout' }],
@@ -972,7 +988,7 @@ process.exitCode = 1;
       fs.writeFileSync(file, clean.replace('tools: WebSearch, WebFetch, Read, Write',
         'tools: WebSearch, WebFetch, Read, Write, ' + bad), 'utf8');
       const before = record.ptySpawns;
-      const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+      const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
       assert(res && res.ok === false && res.error === 'fence-policy-forbidden-tool-declared',
         'REFUSES a fenced role that gained ' + bad);
       assert(record.ptySpawns === before, 'and spawns nothing');
@@ -981,7 +997,7 @@ process.exitCode = 1;
       // A policy-stage refusal comes after main has taken the reservation, so the id is used up
       // and cannot pile up toward the pending-pane limit.
       const held = reserve();
-      const res = await ptyStart(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX }, held.id);
+      const res = await ptyStart(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() }, held.id);
       assert(res && res.error === 'fence-policy-forbidden-tool-declared', 'the drifted role is refused at the policy stage');
       const replay = await ptyStart(goodEvent, { cwd: REPO }, held.id);
       assert(replay.ok === false && replay.error === 'unknown-reservation',
@@ -990,18 +1006,32 @@ process.exitCode = 1;
     // Hook removed entirely: a safe-looking tools list must not be enough.
     fs.writeFileSync(file, clean.replace(/hooks:[\s\S]*?---/, '---'), 'utf8');
     const before = record.ptySpawns;
-    const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+    const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
     assert(res && res.ok === false && record.ptySpawns === before,
       'REFUSES a fenced role whose PreToolUse fence hook is gone, even with a clean tools list');
     // Deployed hook content drifts from the tracked hook.
     fs.writeFileSync(file, clean, 'utf8');
     fs.appendFileSync(DEPLOYED_HOOK, '\n// tampered\n');
     const b2 = record.ptySpawns;
-    const r2 = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+    const r2 = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
     assert(r2 && r2.ok === false && r2.error === 'fence-policy-hook-content-not-tracked-identity',
       'REFUSES when the deployed hook is not byte-identical to the tracked fence-write.js');
     assert(record.ptySpawns === b2, 'and spawns nothing');
     fs.copyFileSync(TRACKED_HOOK, DEPLOYED_HOOK);
+    // #341: a launch refused after the folder check (here, at the role policy) still spends the
+    // sandbox. Its next launch needs a fresh one, even once the role is restored.
+    {
+      fs.writeFileSync(file, clean.replace('tools: WebSearch, WebFetch, Read, Write',
+        'tools: WebSearch, WebFetch, Read, Write, Bash'), 'utf8');
+      const spentByRefusal = await freshSandbox();
+      const refused = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: spentByRefusal });
+      assert(refused && refused.error === 'fence-policy-forbidden-tool-declared', 'fixture: refused at the policy stage');
+      fs.writeFileSync(file, clean, 'utf8');
+      const b3 = record.ptySpawns;
+      const again = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: spentByRefusal });
+      assert(again && again.ok === false && again.error === 'not-authorized' && record.ptySpawns === b3,
+        '#341: a sandbox whose launch was refused after the folder check is spent (not-authorized, zero PTYs)');
+    }
   }
 
   section('M1 DRIFT — a deployed fenced role that gains any unsupported tool refuses at spawn');
@@ -1014,14 +1044,14 @@ process.exitCode = 1;
       fs.writeFileSync(file, clean.replace('tools: WebSearch, WebFetch, Read, Write',
         'tools: WebSearch, WebFetch, Read, Write, ' + bad), 'utf8');
       const before = record.ptySpawns;
-      const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+      const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
       assert(res && res.ok === false && res.error === 'fence-policy-tool-not-allowed',
         'REFUSES a fenced role that gained ' + bad);
       assert(record.ptySpawns === before, 'and spawns nothing');
     }
     fs.writeFileSync(file, clean, 'utf8');
     const before = record.ptySpawns;
-    const ok = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+    const ok = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
     assert(record.ptySpawns === before + 1 && (!ok || ok.ok !== false), 'the restored tracked role launches again');
   }
 
@@ -1032,7 +1062,7 @@ process.exitCode = 1;
       const before = record.ptySpawns;
       const errBefore = record.mainErrors.length;
       let res = null, threw = false;
-      try { res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX, initialPrompt: prompt }); }
+      try { res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox(), initialPrompt: prompt }); }
       catch (e) { threw = true; }
       const lines = record.mainErrors.slice(errBefore);
       assert(!threw && res && res.ok === false && res.error === 'classify-fenced-initial-prompt-refused',
@@ -1102,7 +1132,7 @@ process.exitCode = 1;
     }
     {
       const before = record.ptySpawns;
-      await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX, authority: 'high' });
+      await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox(), authority: 'high' });
       assert(record.ptySpawns === before + 1 && lastCmd().indexOf('--permission-mode') === -1
         && lastCmd().indexOf('--disallowedTools Bash Glob NotebookEdit') !== -1,
       'a fenced role at High keeps its fence and gets no permission mode');
@@ -1116,7 +1146,7 @@ process.exitCode = 1;
     const auth = [
       ['builder at maximum', { role: 'builder', cli: 'claude', cwd: REPO, authority: 'maximum' }, 'authority-maximum-runs-in-cloud'],
       ['bare claude at maximum', { role: null, cli: 'claude', cwd: REPO, authority: 'maximum' }, 'authority-maximum-runs-in-cloud'],
-      ['web-scout at maximum', { role: 'web-scout', cli: 'claude', cwd: SANDBOX, authority: 'maximum' }, 'authority-maximum-runs-in-cloud'],
+      ['web-scout at maximum', { role: 'web-scout', cli: 'claude', cwd: await freshSandbox(), authority: 'maximum' }, 'authority-maximum-runs-in-cloud'],
       ['a mode name as the level', { role: 'builder', cli: 'claude', cwd: REPO, authority: 'bypassPermissions' }, 'authority-unknown-level'],
       ['an injected level', { role: 'builder', cli: 'claude', cwd: REPO, authority: 'high --dangerously-skip-permissions' }, 'authority-unknown-level'],
       ['a non-string level', { role: 'builder', cli: 'claude', cwd: REPO, authority: { level: 'high' } }, 'authority-unknown-level'],
@@ -1139,11 +1169,12 @@ process.exitCode = 1;
     // is inside), so before this correction the resolver scanned from the real path while the spawn
     // used the declared junction path.
     const junction = path.join(FIX, 'declared-junction');
+    const junctionTarget = await freshSandbox();
     let made = false;
-    try { fs.symlinkSync(SANDBOX, junction, 'junction'); made = true; } catch (e) { made = false; }
+    try { fs.symlinkSync(junctionTarget, junction, 'junction'); made = true; } catch (e) { made = false; }
     assert(made, 'fixture: a directory junction into the sandbox was created (no elevation needed)');
     if (made) {
-      const canonical = fs.realpathSync.native(SANDBOX);
+      const canonical = fs.realpathSync.native(junctionTarget);
       const before = record.ptySpawns;
       const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: junction });
       assert(record.ptySpawns === before + 1 && (!res || res.ok !== false), 'the contained junction launch is accepted');
@@ -1184,7 +1215,7 @@ process.exitCode = 1;
       record.regCalls = [];
       const before = record.ptySpawns;
       let res = null, threw = false;
-      try { res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX }); }
+      try { res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() }); }
       catch (e) { threw = true; }
       assert(!threw, mode + ': no throw escapes the handler');
       if (launches) {
@@ -1252,7 +1283,7 @@ process.exitCode = 1;
       fs.writeFileSync(file, clean.replace(TRACKED_TOOLS, line), 'utf8');
       const before = record.ptySpawns;
       const errBefore = record.mainErrors.length;
-      const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+      const res = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
       const lines = record.mainErrors.slice(errBefore);
       assert(res && res.ok === false && res.error === 'resolve-role-tools-empty',
         JSON.stringify(line) + ': REFUSED with the specific empty-tools reason');
@@ -1262,7 +1293,7 @@ process.exitCode = 1;
     }
     fs.writeFileSync(file, clean, 'utf8');
     const before = record.ptySpawns;
-    const ok = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+    const ok = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
     assert(record.ptySpawns === before + 1 && (!ok || ok.ok !== false), 'the restored tracked role launches again');
   }
 
@@ -1276,7 +1307,7 @@ process.exitCode = 1;
     fs.symlinkSync(target, filename, 'junction');
     try {
       const before = record.ptySpawns;
-      const result = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+      const result = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
       assert(result?.error === 'resolve-agent-tree-linked-entry' && record.ptySpawns === before,
         'a linked requested definition refuses without a spawn');
     } finally {
@@ -1285,7 +1316,7 @@ process.exitCode = 1;
     }
     fs.symlinkSync(target, path.join(AGENTS, 'unrelated'), 'junction');
     const before = record.ptySpawns;
-    const ok = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+    const ok = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
     assert(record.ptySpawns === before + 1 && ok?.ok !== false, 'unrelated directory entries do not affect the requested role');
   }
 
@@ -1311,11 +1342,48 @@ process.exitCode = 1;
     assert(noWebFetch && noWebFetch.ok === false && noWebFetch.error === 'fence-policy-matcher-does-not-cover-declared-tools',
       'a deployed web-scout whose matcher omits only WebFetch REFUSES (the grant would bypass the origin gate)');
     const before = record.ptySpawns;
-    const spawnRes = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: SANDBOX });
+    const spawnRes = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox() });
     assert(record.ptySpawns === before && spawnRes && spawnRes.ok === false
       && spawnRes.error === 'fence-policy-matcher-does-not-cover-declared-tools',
     'and its launch is refused at spawn with zero PTYs');
     fs.writeFileSync(file, clean, 'utf8');
+  }
+
+  section('#341 — a prepared sandbox launches one fenced pane, then never again this session');
+  {
+    // Two sandboxes prepared before either launches, as parallel New agent launches do.
+    const dir = await freshSandbox();
+    const sibling = await freshSandbox();
+    const before = record.ptySpawns;
+    const first = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: dir });
+    assert(record.ptySpawns === before + 1 && (!first || first.ok !== false), 'the first launch in a fresh sandbox starts');
+    const parallel = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: sibling });
+    assert(record.ptySpawns === before + 2 && (!parallel || parallel.ok !== false),
+      'spending one sandbox leaves another prepared sandbox of the same role able to launch');
+    const sentBefore = record.mainErrors.length;
+    const second = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: dir });
+    assert(second && second.ok === false && second.error === 'not-authorized', 'a second launch in the same sandbox is refused (not-authorized)');
+    assert(record.ptySpawns === before + 2, 'and spawns zero PTYs');
+    assert(record.mainErrors.slice(sentBefore).some((l) => l.indexOf('Pane launch refused: not-authorized') !== -1), 'and the refusal is visible');
+    // Spent by the first launch even after that pane exits: the exit handler gives nothing back.
+    const exit = record.exitHandlers[record.exitHandlers.length - 2];
+    assert(typeof exit === 'function', 'fixture: the first pane registered an exit handler');
+    exit({ exitCode: 0 });
+    const third = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: dir });
+    assert(third && third.ok === false && third.error === 'not-authorized' && record.ptySpawns === before + 2,
+      'after the first pane exits, the sandbox still refuses a new launch');
+    // A launch refused before the folder check (here, at classification) leaves the sandbox unspent.
+    const early = await freshSandbox();
+    const refusedEarly = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: early, model: 'not-a-model' });
+    assert(refusedEarly && refusedEarly.ok === false && refusedEarly.error !== 'not-authorized', 'fixture: a launch refused before the folder check');
+    const afterEarly = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: early });
+    assert(afterEarly && afterEarly.ok !== false, 'and that sandbox still starts its one pane');
+    // Another fenced role can never take a sandbox prepared for web-scout, spent or not.
+    const other = await freshSandbox();
+    const cross = await startPane(goodEvent, { role: 'operator', cli: 'claude', cwd: other });
+    assert(cross && cross.ok === false && cross.error === 'not-authorized', 'a web-scout sandbox refuses an operator launch');
+    const owner = await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: other });
+    assert(owner && owner.ok !== false, 'and the refused cross-role attempt did not spend it for its own role');
   }
 
   section('ensure-output-dir returns a sandbox the fenced gate accepts');

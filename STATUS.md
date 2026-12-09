@@ -3,7 +3,124 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-07 by the PR sweeper's second status PR of the day (covers main up to be78dd4:
+Updated 2026-12-09 by the PR sweeper's first status PR of the day (covers main up to 4057640:
+PR #535, fixes #522: from 2026-12-17, a sweeper fire outside its four default hours says so first
+in its report and once a day in the status PR's TLDR, so a D-114 hourly schedule nobody set back
+shows; PR #499, S78, with a 🔴 plan change (S78's row describes the worker-only `Stop` hook, S80's
+row lists the wiring it adds): worker receipts reach the app through a worker-only `Stop` hook and
+are checked before Mako sees them, workers get their own tool server with only `ask`, and a lane
+watch counts every failed turn (one re-brief, never a third) and warns on long runs, failed tries
+and usage resets without stopping anything; PR #529, fixes #502: AGENTS.md and the S67 row
+describe the commander as the "Mako command tick" task on H1, wording only; PR #537, fixes #521: a
+Video Scout stop on Windows that comes before the helper exits no longer hangs on a descendant
+`taskkill /T` missed (2 s grace, then the pipes are dropped and the Logs tab says so); PR #531:
+app/README.md brought up to date (no Vibe Kanban, `npm ci`, where the projects folder is changed);
+PR #519, replacing Codex's #357: the user docs (README and seven guides) brought up to date with
+`main`. No plan row becomes `DONE`: S78 (#499) stays `IN PROGRESS` until its "Done when" is checked
+on evidence (summaries: builder's reading of each PR's TLDR; verified: GitHub's REST API, read
+2026-12-09 about 07:45 UTC, shows them merged on 2026-12-09 between 03:31 and 03:36 UTC).
+The sweeper found no wait to clear: every PR the `waits-for-merge` PRs wait for (#365, #518, #402)
+is still open, and #357 now conflicts with `main` because #519 carried its content (verified:
+`git merge-tree` against `main` 4057640 and each open PR, PR sweeper).
+
+Before that: updated 2026-12-09 (2026-12-08 Eastern) by the PR sweeper's fourth status PR of 2026-12-08 (covers main up to 297df6f:
+PR #506, fixes #491: `cross-spawn` goes from 7.0.6 to 7.1.2 with its S75 pin (Dependabot's #445 was
+closed as superseded); PR #490, S77, with a 🟡 small plan change: the Composer's real dispatch
+server, with every call checked in the main process (tiers, model rule, lane check, 3-agent count,
+injection guard, pause all, sensitive paths) and reached only through a per-pane token on a named
+pipe; it is built and tested but not yet wired into the app, which S80's row now carries; PR #514,
+fixes #494: a Video Scout stop on Windows after the helper exited ends the run at once; PR #513,
+🔴 rules: D-116 (self-running build lanes, building ahead two levels, bundles of up to 5 issues)
+and D-114 (the sweeper hourly and runner override 8 until 2026-12-16) written into AGENTS.md,
+docs/RUNNER.md and docs/SWEEPER.md; PR #507, fixes #477: the Reviewer's "diff ready" line reports
+the saved file's real UTF-8 size; PR #511, fixes #509: CI runs the PowerShell suites four at a
+time on GitHub Actions, every suite still runs and the 30-minute limit stays. No plan row becomes
+`DONE`: S77 (#490) stays `IN PROGRESS` until its "Done when" is checked on evidence (summaries:
+builder's reading of each PR's TLDR; verified: GitHub's REST API, read 2026-12-09 about 02:45 UTC,
+shows them merged on 2026-12-08 between 22:46 and 22:54 UTC).
+The sweeper found no wait to clear: #365, #402, #519 and #531, the PRs that others wait for, are
+still open; it asked Blue on #412 about its new `main` conflict in docs/SWEEPER.md "Schedule"
+(verified: `git merge-tree` against `main` 297df6f and each open PR, PR sweeper).
+
+Before that: updated 2026-12-08 by the PR sweeper's third status PR of the day, second update (covers main up to a210e63:
+PR #478, fixes #394 (LOW security finding): working and launcher folders must be local drive-letter
+folders, and network and device paths are refused before the file system is read; PR #493, from
+#270: Video Scout sends no process-tree kill to a helper that has already exited; PR #501, fixes
+#290: AGENTS.md's stop lines now say how stopping works (pausing the routines is the stop; the
+commander's tick task stops only the commander); PR #504, fixes #503: Mako says when a High pane
+starts without Claude Code's auto mode (Claude Code drops it while the env scrub is on) and how to
+reach it, the scrub stays; PR #505, part of #366 (MEDIUM security issue): the review-diff half,
+git runs behind the Reviewer's review diff are hardened (#366 stays open for the branch-status
+half). No plan row changes (summaries: builder's reading of each PR's TLDR; verified: GitHub's
+REST API, read 2026-12-08 about 20:40 UTC, shows them merged on 2026-12-08 between 19:59 and 20:12
+UTC).
+The sweeper merged `main` a210e63 into #365 on 2026-12-08 about 20:35 UTC (one conflict, two
+adjacent `require` lines in `app/main.js`, both kept) and cleared its wait for #478 (verified:
+`git merge-tree` against `main` a210e63 and each open non-draft PR, #445 and #506, PR sweeper).
+
+Before that: updated 2026-12-08 by the PR sweeper's third status PR of the day (covers main up to 9403e80:
+PR #496, fixes #281 (its L6 item): the worktree scripts (`new-agent` and `remove-agent`, PowerShell
+and Bash) check their own inputs, and `new-agent.ps1` reuses a folder only when Git lists it as this
+repository's worktree on `agent/<task>`; PR #497, fixes #341: the launch command builder guards its
+own opening-prompt input, a prepared fenced sandbox launches only once, and a builder failure hands
+back the admission claim and shows in the Logs tab; PR #469, fixes #269: the renderer's content
+security policy allows only what the app uses (connections only to the voice-model download hosts;
+frames, plugins, `<base>` and form posts refused), and a blocked host is named in the Logs tab;
+PR #495, fixes #473: the agent that opens a Codex claim issue locks it and checks the lock before the
+hand-off, and Blue's lock step becomes a spot check; PR #486, fixes #196: token save and clear
+refusals name their failed step once in the Logs tab, and the version gate says why it stayed
+closed. No plan row changes (summaries: builder's reading of each PR's TLDR; verified: GitHub's
+REST API, read 2026-12-08 about 19:45 UTC, shows them merged on 2026-12-08 between 14:15 and 18:55
+UTC).
+The sweeper merged `main` 9403e80 into #311, #365, #402 and #500 on 2026-12-08 about 19:40 UTC
+(one conflict each, the script count in `app/dockview-default-path.test.js`, both sides kept: each
+PR's count plus #269's CSP block logger) and cleared #402's wait for #469; #365 now waits for #478
+only (conflict in `app/main.js`) (verified: `git merge-tree` against `main` 9403e80 and each open
+non-draft PR, and local runs of the two affected test files, PR sweeper).
+
+Before that: updated 2026-12-08 by the PR sweeper's second status PR of the day (covers main up to 7fb6b2d:
+PR #455, S76: the Composer's append-only event log (intent written and synced before any side
+effect; a torn or unreadable log is named and refuses new entries), the Claude half of the six-call
+adapter plus Codex start and resume, and the data for the "this was running when Mako stopped"
+card; no pane is started by this code yet; PR #321, S19: the control room (tab 2): a "needs you"
+strip, F8 and a taskbar dot, silent toasts held in quiet hours, Pause all and Interrupt acting on
+panes (one Esc each, nothing killed), stall watch in the pane header, and a cheat sheet; PR #403,
+fixes #329: Remove refuses to delete a worktree with uncommitted, untracked or unpushed work, and a
+test fails if Mako's code gains a local network listener not on its allow-list; PR #487: the
+remaining licence-policy, Gemini IPC, navigation-guard and authority-documentation audit rows;
+PR #460, S85, with a 🔴 small plan change (a row whose defence the threat model names swaps that
+item's test in the same PR): the Composer's threat model with one test per item, model-free attack
+tests, the offline replay with its pass-bar report, and a brain-tab smoke step in CI's E2E job;
+PR #492, 🔴 rulebook and plan change, D-115: a Claude builder may "build ahead" on an open PR's head
+as a `builds-ahead` draft, reviewed only on its own diff once that PR is on `main`. No plan row
+becomes `DONE`: S19 (#321), S76 (#455) and S85 (#460) stay `IN PROGRESS` until their "Done when" is
+checked on evidence (summaries: builder's reading of each PR's TLDR; verified: GitHub's REST API,
+read 2026-12-08 about 10:50 UTC, shows them merged on 2026-12-08 between 07:15 and 10:09 UTC).
+The sweeper marked #469 (fixes #269, renderer CSP) ready on 2026-12-08 about 10:45 UTC: its blocker
+#311 went back to draft (review cap reached), so the wait was cleared; #402 and #365 now wait for
+#469 (verified: `git merge-tree` against `main` 7fb6b2d and each open non-draft PR, PR sweeper).
+
+Before that: updated 2026-12-08 by the PR sweeper's status PR of the day, PR #489 (covers main up to b89c631:
+PR #484, Dictate follow-ups: Dictate recovers from a recorder that stops on its own or never sends
+its stop event, shows an empty recording, empty transcript or decode failure as a visible refusal,
+the Whisper and Kokoro downloads get a revision setting (still unset), and a test keeps new
+China-origin model names out of the speech code; PR #483, Video Scout follow-ups from #270 and #281:
+model text is cleaned before it reaches a pane, standalone arguments are checked before any download
+or paid call, downloader filter refusals and the two IPC timeouts are reported plainly, and long
+videos keep speech at Whisper's 2-minute window boundaries; PR #485, fixes #475: the cross-process
+admission race test races only the submissions and fails visibly if the race didn't happen (test
+only); PR #481, refs #408: text boxes and drop-downs get a visible edge and a readable placeholder
+in every theme (the label-colour part of #408 is left for the UI overhaul); PR #482, fixes #443: the
+E2E smoke counts an unhandled rejection as a failure of the run, so its negative control no longer
+crashes CI for the wrong reason. No plan row becomes `DONE` (summaries: builder's reading of each
+PR's TLDR; verified: GitHub's REST API, read 2026-12-08 about 06:50 UTC, shows them merged on
+2026-12-08 between 02:04 and 02:10 UTC).
+The sweeper merged `main` b89c631 into #460 (conflict in `app/e2e/first-window-smoke.js` with #482;
+both sides kept: #482's late-rejection handling and #460's brain-tab run name) and pushed a fix for
+at-codex's P2 on #478 (an off-Windows test fixture; review run 3: no findings), on 2026-12-08 about
+06:45 UTC (verified: `git merge-tree` against `main` b89c631 and local test runs, PR sweeper).
+
+Before that: updated 2026-12-07 by the PR sweeper's second status PR of the day (covers main up to be78dd4:
 PR #457, authority levels and log levels: Claude Code's explicit file grants are scoped, and the
 Logs tab shows closed version gates and token-save failures (its TLDR reports, 🔴, that an
 integration session pushed and opened a draft PR without being able to count its writes, a
@@ -283,10 +400,13 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
 - **The PR sweeper (PR #225, merged 2026-11-25, verified as above; Blue approved it on 2026-11-23, docs/DECISIONS.md
   2026-11-23):** a Claude routine, "Mako PR sweeper". Since PR #382 (merged 2026-12-01), docs/SWEEPER.md
   "Schedule" sets it to fire every 6 hours (1:37, 7:37, 13:37 and 19:37 Eastern), hourly only on
-  days Blue says are busy, never on a push to `main` (Blue removed that trigger on 2026-11-28), and
+  days Blue says are busy (through 2026-12-16 Eastern it fires hourly at :37 whether or not Blue says
+  "busy": D-114, PR #513, merged 2026-12-08; docs/SWEEPER.md "Schedule" records the routine read
+  back on 2026-12-08 about 21:35 UTC as `CRON_TZ=America/New_York 37 * * * *`), never on a push to
+  `main` (Blue removed that trigger on 2026-11-28), and
   every fire except the daily 1:37 full sweep first runs a change-check and stops at once when
   nothing changed in the last 6 hours 20 minutes; the short prompt, change-check included, is
-  applied as of 2026-12-02, and the schedule is not verified (see below). It merges `main` into conflicting `claude/` PRs and, since PR #339 (D-092, merged 2026-11-27),
+  applied as of 2026-12-02, and the schedule's read-back is below. It merges `main` into conflicting `claude/` PRs and, since PR #339 (D-092, merged 2026-11-27),
   every conflicting `codex/` PR too, fixing Codex's PRs itself instead of asking Codex, clears
   `waits-for-merge` waits, opens PRs for Codex branches that have none and reviews them, and keeps
   this file current through one status PR a day. Its instructions are
@@ -296,8 +416,9 @@ Only the PR sweeper's status PR edits this file (AGENTS.md "The shared brain";
   live rule of the stored prompt, Job E (moving PRs whose builder has ended through review to ready)
   included, and keeps the dropped sentences in the record docs/SWEEPER-STORED-PROMPT-2026-12-01.md.
   PR #392's fire (2026-12-02 06:37 UTC) ran the short prompt (verified: the fire's own
-  prompt text). Whether the routine's schedule is the 6-hour one is not verified: a 06:37 UTC fire
-  also fits an hourly schedule; reading the routine back checks it.
+  prompt text). The hourly read-back recorded in docs/SWEEPER.md (2026-12-08) replaces the earlier
+  "not verified" note on its schedule; after 2026-12-16 the daily main chat sets the 6-hour schedule
+  back and records that read-back there.
 - **Video Scout (S54, PR #230, merged 2026-11-26):** Claude Code analyzes a YouTube or Vimeo video from frames
   sampled at scene changes (at least one every 10 seconds, near-duplicates dropped, 640 px or 1280 px
   in detail mode, at most 120 frames with batching) and an on-device Whisper transcript, using

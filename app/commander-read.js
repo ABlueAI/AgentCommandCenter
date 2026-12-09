@@ -62,7 +62,10 @@ function summarize({ pulls, claimIssues, events, eventsReachedHourBack, now }) {
     if (labels.includes('runner-status')) continue; // status PRs never count as units
     const hasLiveLock = lockExpiries(pr.body).some((t) => t > now);
     const updated = time(pr.updated_at);
-    const held = labels.includes('needs-blue') || labels.includes('waits-for-merge');
+    // A builds-ahead draft waits on its base PR by design (AGENTS.md "How work flows" step 2,
+    // "Build ahead", D-115), so it is held, not stalled.
+    const held = labels.includes('needs-blue') || labels.includes('waits-for-merge')
+      || labels.includes('builds-ahead');
     // Live units as docs/RUNNER.md counts them: open PRs holding a live runner-lock marker.
     if (hasLiveLock) { livePRs.push(n); continue; }
     if (pr.draft === true && ref.startsWith('claude/') && labels.includes('runner') && !held

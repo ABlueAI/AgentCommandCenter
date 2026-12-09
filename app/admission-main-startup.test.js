@@ -931,7 +931,8 @@ const LEDGER = 'admission-ledger.json';
       assert(result?.ok === true && result.files === 1 && fs.readFileSync(diffFile, 'utf8').includes('review fixture'),
         'an authorized linked worktree gets a real diff against the default base');
       const diffArgs = gitCalls.findLast((args) => args[2] === 'diff');
-      assert(diffArgs?.slice(3).join(' ') === '--end-of-options refs/heads/main --', 'git receives the ref after the end of options');
+      assert(diffArgs?.slice(3).join(' ') === '--no-ext-diff --no-textconv --ignore-submodules=dirty --submodule=short --end-of-options refs/heads/main --',
+        'git receives the ref after the end of options, and no external diff, textconv or submodule run (#366)');
       const before = fs.readFileSync(diffFile, 'utf8');
       const missing = await reviewDiff(trusted, { worktree, base: 'missing-ref' });
       assert(missing?.ok === false && missing.error === 'git-diff-failed', 'Git failure is visible instead of an empty success');
@@ -942,6 +943,52 @@ const LEDGER = 'admission-ledger.json';
     } finally {
       fs.rmSync(fixture, { recursive: true, force: true });
     }
+  }
+
+  // ---- (10) Remove never forces, and a refusal names what would be lost ----------------------
+  section('(10) remove-agent runs remove-agent.ps1 without -Force and shows its plain-words refusal');
+  {
+    const calls = [];
+    let nextResult = { error: null, stderr: '' };
+    // A fixed PowerShell path stands in on every platform; nothing is started (execFile is stubbed).
+    const powershell = process.platform === 'win32'
+      ? 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' : '/usr/bin/pwsh';
+    const r = await bootMain({}, { powershell, execFile(command, args, options, callback) {
+      calls.push({ command, args: args.slice(), cwd: options.cwd });
+      const { error, stderr } = nextResult;
+      callback(error, '', stderr);
+    } });
+    const { handled, webContents } = r.record;
+    const trusted = { sender: webContents, senderFrame: webContents.mainFrame };
+    const remove = handled.get('remove-agent');
+    const exitError = (code) => Object.assign(new Error('Command failed'), { code });
+
+    const ok = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    const scriptCall = calls.find((c) => c.args.includes('-File'));
+    assert(ok?.ok === true, 'a removal the script completes reports success');
+    assert(scriptCall && path.basename(scriptCall.args[scriptCall.args.indexOf('-File') + 1]) === 'remove-agent.ps1',
+      'the handler runs scripts/remove-agent.ps1');
+    assert(scriptCall && !scriptCall.args.some((a) => /^-{1,2}force$/i.test(a)), 'the handler never passes -Force');
+    assert(scriptCall?.args[scriptCall.args.indexOf('-Task') + 1] === 'sample-task' && scriptCall.cwd === r.userDataDir,
+      'the task and the repository reach the script');
+
+    const reason = 'Not removed: the worktree has 2 uncommitted or untracked files and 1 commit not on any '
+      + 'remote branch. Commit and push that work, then remove it again. Worktree: C:\\x\\repo-sample-task';
+    nextResult = { error: exitError(3), stderr: 'warning: a Git warning first\r\n' + reason + '\r\n' };
+    const refused = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    assert(refused?.ok === false && refused.error === 'remove-agent refused: ' + reason,
+      'exit 3 is shown as the script\'s own reason, with the counts and without the exit code');
+    assert(r.record.mainErrors.includes(refused.error), 'the refusal also reaches the window');
+
+    nextResult = { error: exitError(1), stderr: 'Could not remove the worktree.\r\n' };
+    const failed = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    assert(failed?.ok === false && failed.error === 'remove-agent refused: exit-1: Could not remove the worktree.',
+      'any other failure keeps the exit code and the helper\'s words');
+
+    nextResult = { error: exitError(3), stderr: 'no reason line\r\n' };
+    const noReason = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    assert(noReason?.ok === false && noReason.error === 'remove-agent refused: exit-3: no reason line',
+      'exit 3 without the reason line is still a visible refusal');
   }
 
   process.stdout.write('\nadmission-main-startup: ' + passed + ' passed, ' + failed + ' failed\n');

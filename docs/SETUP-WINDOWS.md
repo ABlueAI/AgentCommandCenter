@@ -3,7 +3,7 @@
 A step-by-step build of a parallel-agent workflow using tools you already own. ~90 min
 total, but each phase stands alone — you have a useful setup after Phase 2.
 
-Prereqs: Git, Node.js 18+, and Claude Code installed and connected to GitHub.
+Prereqs: Git, Node.js 22.12.0+ for Mako, and Claude Code installed and connected to GitHub.
 Default shell is **PowerShell**; fall back to **WSL2** if you hit path/shell friction.
 
 ---
@@ -63,23 +63,21 @@ here you'd already have the core workflow.** Everything below is a nicer control
 
 ---
 
-## Phase 3 — Add the visual board: Vibe Kanban (20 min)
-The closest free analog to a paid board: each card becomes an agent in its own worktree.
+## Phase 3 — Run the agents from Mako (20 min)
+Mako is the control surface for the same workflow. Install and start it with
+[INSTALL-WINDOWS.md](INSTALL-WINDOWS.md). Then:
+1. Write the brief first: fill in `prompts/TASK-BRIEF-TEMPLATE.md`. The brief is the single
+   biggest quality lever.
+2. Press **+ New**, pick the **Builder** role (or **Plain** for a Codex or Gemini CLI) and a
+   task name: Mako creates an `agent/<task>` worktree (the same `scripts/new-agent.ps1` as
+   Phase 2) and opens the agent in its own terminal. Paste the brief there. The other roles
+   run in an existing checkout and make no worktree.
+3. Review the diff, send feedback in the agent's pane, and merge on GitHub when it is clean.
 
-```powershell
-npx vibe-kanban
-```
-
-Point it at your repo when prompted. Then:
-1. Create a task card — paste a filled-in `prompts/TASK-BRIEF-TEMPLATE.md`. The brief is
-   the single biggest quality lever.
-2. Drag to **In Progress** → it spins up an agent in its own worktree automatically.
-3. Review the diff in the board, send feedback to the running agent, merge when clean.
-
-Bring-your-own-key: it uses your existing Claude Code (and Codex once added), no new model
-bill. **Heads-up:** the company behind Vibe Kanban (Bloop) shut down in April 2026; it's
-now community-maintained open source. Still free and works well — just don't make anything
-mission-critical depend on it. Phase 2's manual flow is your dependency-free bedrock.
+It uses your existing Claude Code (and Codex once added), with no new model bill. Mako 1.0
+removed the Vibe Kanban board this phase used to set up (its maker shut down in April 2026;
+[RELEASE-NOTES-1.0.md](RELEASE-NOTES-1.0.md)). Phase 2's manual flow stays your
+dependency-free bedrock.
 
 ---
 
@@ -89,23 +87,23 @@ agents against, add a `CLAUDE.md` describing *that* project + these conventions,
 agent boots already knowing the project, your plan→review→test→human-merge discipline,
 and what's out of scope. You stop re-explaining the project every session.
 
-> Tip: copy the "How I work / Model routing / Out of scope" sections from this repo's
-> `CLAUDE.md` into each project's `CLAUDE.md`, and rewrite only the "What this project is"
-> part to match that project.
+> Tip: use "How work flows" and "Out of scope unless Blue explicitly approves the guardrails first"
+> in this repo's `AGENTS.md` as references for each project's `CLAUDE.md`, and write its
+> "What this project is" section to match that project.
 
 ---
 
 ## Phase 5 — Optional: add a second model (Codex CLI) (15 min)
 Route work across models — Claude for deep reasoning, Codex for a second opinion. Install
-the Codex CLI, sign in with your OpenAI account, and Vibe Kanban can then assign some cards
-to Codex instead of Claude (one agent builds, another reviews). Skip for day one — it's a
+the Codex CLI, sign in with your OpenAI account, and start a Codex pane in Mako next to the
+Claude panes (one agent builds, another reviews). Skip for day one — it's a
 bolt-on, not a dependency.
 
 ---
 
 ## Phase 6 — One real run, end to end (10 min)
 Prove the whole loop on something small and real:
-1. Create a card/brief for a tiny, low-risk change (a copy tweak, a small helper, a test).
+1. Write a brief for a tiny, low-risk change (a copy tweak, a small helper, a test).
 2. Let the agent build it in its worktree.
 3. Make sure tests run and pass.
 4. Review the diff yourself.
