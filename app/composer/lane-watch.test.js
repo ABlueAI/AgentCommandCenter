@@ -4,7 +4,8 @@
 // S78: the lane watch (lane-watch.js) on a fake clock. V3a: a failed lane gets one re-brief, a second
 // failure turns the node red once and no third brief is allowed; turns ended by Blue, a usage reset,
 // Pause all or Esc don't count. V4a: a pane idle past the grace time is due a receipt read ("receipt
-// not received"). V4d: the long-run warning fires once and stops nothing. V7: five failed tries in a
+// not received"). V4d: the long-run warning fires once, only while the lane works, and stops
+// nothing. Mako's own wiring faults are warnings, never the worker's failure. V7: five failed tries in a
 // row fire once per run; a usage stop shows "waiting for reset at HH:MM" and holds the warnings.
 
 const { createLaneWatch, LONG_RUN_MS, RECEIPT_GRACE_MS, UNKNOWN_GRACE_MS, FAILED_TRIES_LIMIT } = require('./lane-watch');
@@ -220,6 +221,102 @@ process.stdout.write('V4d: long run\n');
   w.onBriefSent('p'); w.onState('p', 'turn_ended'); w.onReceipt('p', OK);
   advance(LONG_RUN_MS * 2);
   assert(w.tick().length === 0, 'a lane with a done receipt gets no long-run warning');
+}
+
+process.stdout.write('V4d: long run only while the lane works (#539)\n');
+for (const [label, setup] of [
+  ['idle (its turn ended)', (w) => { w.onState('p', 'turn_ended'); }],
+  ['waiting on Blue', (w) => { w.onState('p', 'needs_you'); }],
+  ['stopped by Esc', (w) => { w.onInterrupt('p'); }],
+  ['gone', (w) => { w.onState('p', 'gone'); }],
+]) {
+  const { w, advance } = rig();
+  w.onBriefSent('p'); w.onState('p', 'working');
+  setup(w);
+  advance(LONG_RUN_MS * 2);
+  assert(w.tick().every((x) => x.type !== 'long_run'), `no long-run warning for a lane that is ${label}`);
+}
+{
+  const { w, advance } = rig();
+  w.onBriefSent('p'); w.onState('p', 'working'); w.onState('p', 'turn_ended');
+  w.onReceipt('p', FAILED);
+  w.onBriefSent('p'); w.onState('p', 'working'); w.onState('p', 'turn_ended');
+  const red = w.onReceipt('p', FAILED);
+  assert(types(red) === 'lane_failed', 'the lane failed twice');
+  w.onState('p', 'working'); // a red lane's pane can still show "working" (Blue typed in it)
+  advance(LONG_RUN_MS * 2);
+  assert(w.tick().every((x) => x.type !== 'long_run'), 'no long-run warning after lane_failed');
+}
+{
+  const { w, advance } = rig();
+  w.onBriefSent('p'); w.onState('p', 'working'); w.onState('p', 'turn_ended');
+  advance(LONG_RUN_MS);
+  assert(w.tick().every((x) => x.type !== 'long_run'), 'idle at 90 minutes: no warning');
+  w.onReceipt('p', FAILED);
+  w.onBriefSent('p'); w.onState('p', 'working');
+  const s = w.tick();
+  assert(types(s) === 'long_run' && s[0].minutes === 90, 'once the re-brief has it working again, the long run since its first brief is told');
+}
+
+process.stdout.write('V3a: an Esc or usage stop during a brief\'s send is kept (#539)\n');
+{
+  const { w } = rig();
+  w.onBriefSent('p'); w.onState('p', 'working'); w.onState('p', 'turn_ended'); w.onReceipt('p', OK);
+  const since = w.mark();
+  w.onState('p', 'working'); // the paste started the turn
+  w.onInterrupt('p'); // Esc lands while the new brief still waits for its confirmation
+  w.onState('p', 'turn_ended');
+  w.onBriefSent('p', undefined, since);
+  assert(w.onReceipt('p', FAILED).length === 0, 'an Esc that landed during the send excuses the new turn: its "failed" receipt is not a failure');
+  assert(w.failuresOf('p') === 0, 'and nothing is counted');
+}
+{
+  const { w } = rig();
+  w.onBriefSent('p'); w.onState('p', 'working'); w.onState('p', 'turn_ended'); w.onReceipt('p', OK);
+  const since = w.mark();
+  w.onState('p', 'working');
+  const was = w.onInterrupt('p');
+  w.undoInterrupt('p', was); // the Esc could not be sent
+  w.onState('p', 'turn_ended');
+  w.onBriefSent('p', undefined, since);
+  assert(types(w.onReceipt('p', FAILED)) === 'rebrief_allowed', 'an Esc that never went in is not replayed: the failed turn counts');
+}
+{
+  const { w } = rig();
+  w.onBriefSent('p'); w.onState('p', 'working'); w.onState('p', 'turn_ended'); w.onReceipt('p', OK);
+  const since = w.mark();
+  w.onState('p', 'working');
+  w.onUsageLimit('p', '2026-12-08T13:05:00Z'); // a usage stop during the send
+  w.onState('p', 'turn_ended');
+  w.onBriefSent('p', undefined, since);
+  assert(w.onReceipt('p', NONE).length === 0 && w.failuresOf('p') === 0, 'a usage stop that landed during the send excuses the new turn');
+}
+{
+  const { w } = rig();
+  w.onBriefSent('p'); w.onState('p', 'working'); w.onState('p', 'turn_ended'); w.onReceipt('p', OK);
+  const since = w.mark();
+  w.onInterrupt('p');
+  w.onState('p', 'working'); // the worker started on the new brief after the Esc
+  w.onState('p', 'turn_ended');
+  w.onBriefSent('p', undefined, since);
+  assert(types(w.onReceipt('p', FAILED)) === 'rebrief_allowed', 'a "working" after the Esc ends its excuse, in the replay as live');
+}
+
+process.stdout.write('Mako\'s own wiring faults are named, not charged to the worker (#539)\n');
+for (const [why, re] of [['no_receipt_file', /no receipt file set up/], ['no_receipts_folder', /receipts folder is missing/]]) {
+  const { w } = rig();
+  w.onBriefSent('p'); w.onState('p', 'working'); w.onState('p', 'turn_ended');
+  const s = w.onReceipt('p', { state: 'none', why });
+  assert(types(s) === 'warning' && re.test(s[0].warnings[0]) && /wiring fault/.test(s[0].warnings[0]), `${why}: a warning naming Mako's wiring fault`);
+  assert(w.failuresOf('p') === 0 && !w.unsettled('p'), `${why}: the turn is counted, with no failure`);
+  assert(w.onReceipt('p', { state: 'none', why }).length === 0, `${why}: told once per turn`);
+}
+{
+  const { w, advance } = rig();
+  w.onBriefSent('p'); w.onState('p', 'working'); w.onState('p', 'turn_ended');
+  advance(RECEIPT_GRACE_MS);
+  const s = w.onReceipt('p', { state: 'none', why: 'not_received' });
+  assert(/no receipt record was written/.test(s.find((x) => x.type === 'rebrief_allowed').reason), '"receipt not received" says no receipt record was written');
 }
 
 process.stdout.write('V7: failed tries and waiting for reset\n');

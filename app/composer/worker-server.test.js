@@ -18,7 +18,7 @@ const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio
 const contracts = require('./contracts');
 const { buildPipeName, createDispatchPipe } = require('./dispatch-pipe');
 const { createTokenRegistry, createDispatchMcpServer } = require('./dispatch-server');
-const { createAskBroker, createWorkerMcpServer, SERVER_NAME } = require('./worker-server');
+const { createAskBroker, createWorkerMcpServer, SERVER_NAME, MAX_CARDS_PER_PANE } = require('./worker-server');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -90,6 +90,54 @@ async function main() {
     b.dropPane('pane-3');
     assert((await p).answered === false && b.pending().length === 0, 'a pane that is gone closes its question');
   }
+  process.stdout.write('A cancelled ask, and the card cap (#539)\n');
+  {
+    const { b, events, timers } = broker();
+    const ac = new AbortController();
+    const p = b.ask('pane-5', { question: 'Which port?' }, ac.signal);
+    ac.abort();
+    const out = await withTimeout(p, 2000, 'a cancelled ask');
+    assert(out.answered === false && !('answer' in out), 'a cancelled ask stops waiting: the worker hears "not answered"');
+    assert(events.filter((e) => e.type === 'question_expired').length === 1 && b.pending()[0].waiting === false, 'its card stays up for Blue, marked as no longer waited for');
+    assert(timers[0].cleared, 'and its wait timer is cleared');
+    timers[0].fn();
+    assert(events.filter((e) => e.type === 'question_expired').length === 1, 'the timer firing later changes nothing');
+    const late = b.answer(out.question_id, '8080');
+    assert(late.ok && late.delivered === false, 'Blue\'s later answer says the worker stopped waiting');
+    const ac2 = new AbortController();
+    ac2.abort();
+    let threw = null;
+    try { b.ask('pane-5', { question: 'Again?' }, ac2.signal); } catch (e) { threw = e; }
+    assert(threw && /cancelled/.test(threw.message) && b.pending().length === 0, 'an ask already cancelled is refused and leaves no card');
+  }
+  {
+    const { b } = broker();
+    const listeners = [];
+    const signal = { aborted: false, addEventListener: (t, fn) => listeners.push(fn), removeEventListener: (t, fn) => { const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); } };
+    const p = b.ask('pane-6', { question: 'Done?' }, signal);
+    assert(listeners.length === 1, 'the ask listens for its request being cancelled');
+    b.answer(b.pending()[0].question_id, 'yes');
+    assert((await withTimeout(p, 2000, 'an answered ask')).answered === true && listeners.length === 0, 'once answered, it stops listening');
+  }
+  {
+    const { b, timers } = broker();
+    for (let i = 0; i < MAX_CARDS_PER_PANE; i++) {
+      const p = b.ask('pane-8', { question: `Question ${i}?` });
+      timers[timers.length - 1].fn(); // the worker stopped waiting; the card stays up
+      await withTimeout(p, 2000, 'a timed-out ask');
+    }
+    assert(b.pending().filter((q) => q.pane_id === 'pane-8').length === MAX_CARDS_PER_PANE, `${MAX_CARDS_PER_PANE} unanswered cards stay up for Blue`);
+    let threw = null;
+    try { b.ask('pane-8', { question: 'One more?' }); } catch (e) { threw = e; }
+    assert(threw && threw.name === 'AskError' && /hasn't answered yet/.test(threw.message), `a pane with ${MAX_CARDS_PER_PANE} unanswered cards can't add another: questions Blue hasn't answered count, waited for or not`);
+    assert(b.pending().length === MAX_CARDS_PER_PANE, 'and no card is added');
+    b.answer(b.pending()[0].question_id, 'ok');
+    const p = b.ask('pane-8', { question: 'Now?' });
+    assert(b.pending().length === MAX_CARDS_PER_PANE, 'once Blue answers one, the pane may ask again');
+    b.dropPane('pane-8');
+    await withTimeout(p, 2000, 'an ask closed by its pane ending');
+    assert(b.pending().length === 0, 'a pane that ends closes all its cards');
+  }
   {
     const { b } = broker();
     for (const [args, why] of [[{}, 'no question'], [{ question: 'x', options: ['only one'] }, 'one button'], [{ question: 'x', run: 'rm -rf' }, 'an extra field'], [{ question: 'x\u001b[201~' }, 'a control character']]) {
@@ -127,6 +175,16 @@ async function main() {
     b.answer(q.question_id, 'drop');
     const res = await withTimeout(call, 5000, 'ask');
     assert(!res.isError && res.structuredContent.answered === true && res.structuredContent.answer === 'drop', 'the worker gets Blue\'s answer through the tool');
+    // #539: the worker cancels its ask (the MCP cancel notification): the question stops waiting
+    const ac = new AbortController();
+    const cancelled = client.callTool({ name: 'ask', arguments: { question: 'Still need this?' } }, undefined, { signal: ac.signal });
+    cancelled.catch(() => {}); // the client rejects its own call; the server side is what is checked
+    for (let i = 0; i < 50 && events.filter((e) => e.type === 'worker_question').length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+    const q2 = events.filter((e) => e.type === 'worker_question')[1];
+    ac.abort();
+    for (let i = 0; i < 100 && !events.some((e) => e.type === 'question_expired' && q2 && e.question_id === q2.question_id); i++) await new Promise((r) => setTimeout(r, 20));
+    assert(q2 && events.some((e) => e.type === 'question_expired' && e.question_id === q2.question_id), 'a cancelled tool call marks its question as no longer waited for');
+    assert(b.pending().some((x) => x.question_id === q2.question_id && x.waiting === false), 'and its card stays up for Blue');
   } finally {
     try { await client.close(); } catch { /* closed */ }
     await pipe.stop();
@@ -140,13 +198,32 @@ async function main() {
     threw = null;
     try { createDispatchMcpServer({ handle: async () => ({}) }, { caller_id: 'pane-7', role: 'worker' }); } catch (e) { threw = e; }
     assert(threw !== null, 'the dispatch server refuses a worker\'s token');
+    // End to end: the Composer's own listener, with its own registry, refuses the worker's token.
     const composerTokens = createTokenRegistry();
-    assert(composerTokens.resolve(token) === null, 'the workers\' registry is separate: a worker token means nothing to the Composer\'s');
+    composerTokens.mint({ caller_id: 'composer-1', role: 'composer' });
+    const suffix2 = crypto.randomBytes(8).toString('hex');
+    const pipe2Name = process.platform === 'win32' ? buildPipeName(suffix2, { platform: 'win32' }) : buildPipeName(suffix2, { platform: 'linux', socketDir: dir });
+    let served = 0;
+    const pipe2 = createDispatchPipe({ net, pipeName: pipe2Name, tokens: composerTokens, serve: (id) => { served++; return createDispatchMcpServer({ handle: async () => ({}) }, id); }, log: () => {}, handshakeMs: 500 });
+    assert((await pipe2.start()).ok, 'the Composer\'s listener starts');
+    const t2 = new StdioClientTransport({ command: process.execPath, args: [SHIM], env: { PATH: process.env.PATH || '', MAKO_DISPATCH_PIPE: pipe2Name, MAKO_DISPATCH_TOKEN: token }, stderr: 'pipe' });
+    const c2 = new Client({ name: 'worker-at-dispatch', version: '1' });
+    let connected = false;
+    try { await withTimeout(c2.connect(t2), 4000, 'connect'); connected = true; } catch { /* refused */ }
+    let listed = null;
+    if (connected) { try { listed = (await withTimeout(c2.listTools(), 2000, 'listTools')).tools; } catch { /* refused */ } }
+    assert(served === 0 && listed === null, 'the Composer\'s listener refuses a worker\'s token: no dispatch server is made for it and no tool is listed');
+    try { await c2.close(); } catch { /* closed */ }
+    await pipe2.stop();
   }
 }
 
+// A promise that never settles would let node exit with code 0 before the summary: refuse that.
+let finished = false;
+process.on('exit', (code) => { if (!finished && code === 0) { process.stderr.write('  x FAIL: the run ended before its summary (a promise never settled)\n'); process.exitCode = 1; } });
 main().then(() => {
+  finished = true;
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* temp */ }
   process.stdout.write(`\ncomposer-worker-server: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exitCode = 1;
-}, (e) => { process.stderr.write(`crashed: ${e && e.stack ? e.stack : e}\n`); process.exitCode = 1; });
+}, (e) => { finished = true; process.stderr.write(`crashed: ${e && e.stack ? e.stack : e}\n`); process.exitCode = 1; });
