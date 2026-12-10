@@ -11,7 +11,7 @@ hooks:
     - matcher: "Read|Write|Edit|MultiEdit"
       hooks:
         - type: command
-          command: "node \"__CC_HOOK__\""
+          command: "\"__CC_NODE__\" \"__CC_HOOK__\""
 ---
 
 You are the Operator. You do what a sharp marketing hire would do in the first 48 hours after a launch - for the current cycle only.

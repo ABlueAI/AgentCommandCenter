@@ -38,6 +38,7 @@ function section(t) { process.stdout.write('\n' + t + '\n'); }
 
 const MAIN_PATH = path.join(__dirname, 'main.js');
 const ENTRY_URL = require('url').pathToFileURL(path.join(__dirname, 'renderer', 'index.html')).toString();
+const NODE_FWD = process.execPath.replace(/\\/g, '/'); // #587: deployed roles name node by absolute path
 
 // ---- the Electron stub ------------------------------------------------------------------------
 // Only the surface main.js actually touches: app.{whenReady,getPath,setAppUserModelId,on,quit}, BrowserWindow,
@@ -154,11 +155,15 @@ async function bootMain(admissionEnv, options) {
     // stub, or its `execFile` alone, is handed to that boundary.
     const helperProcess = opt.childProcess
       || (opt.execFile ? { ...realLoad.call(this, 'child_process', parent, false), execFile: opt.execFile } : null);
-    if (helperProcess && request === './helper-programs' && parent?.filename === MAIN_PATH) {
-      const helpers = realLoad.apply(this, arguments).createHelperPrograms({ childProcess: helperProcess });
+    if (request === './helper-programs' && parent?.filename === MAIN_PATH) {
+      const real = realLoad.apply(this, arguments);
+      const helpers = helperProcess ? real.createHelperPrograms({ childProcess: helperProcess }) : real;
       return {
         ...helpers,
         path: (name) => name === 'powershell' && opt.powershell ? opt.powershell : helpers.path(name),
+        // #587: the interpreter main issues to the fence policy is this test's own node, so the deployed
+        // roles (which name process.execPath) match on any machine, whatever the CI image installed.
+        resolve: (name) => (name === 'node' ? { ok: true, exe: process.execPath } : helpers.resolve(name)),
       };
     }
     if (opt.childProcess && request === 'child_process' && parent?.filename === MAIN_PATH) return opt.childProcess;
@@ -598,7 +603,7 @@ const LEDGER = 'admission-ledger.json';
     fs.copyFileSync(path.join(__dirname, '..', 'scripts', 'hooks', 'fence-write.js'), deployedHook);
     for (const r of ['web-scout', 'operator', 'source-scout', 'builder']) {
       const src = fs.readFileSync(path.join(__dirname, '..', 'agent-roles', r + '.md'), 'utf8');
-      fs.writeFileSync(path.join(AGENTS, r + '.md'), src.replace('__CC_HOOK__', deployedHook.replace(/\\/g, '/')), 'utf8');
+      fs.writeFileSync(path.join(AGENTS, r + '.md'), src.replace('__CC_NODE__', NODE_FWD).replace('__CC_HOOK__', deployedHook.replace(/\\/g, '/')), 'utf8');
     }
     const MODE_KEY = 'BLUE_HELM_CONTROLLED_WEBFETCH_MODE';
     const GRANT = "--allowedTools 'WebFetch(domain:example.com)'";

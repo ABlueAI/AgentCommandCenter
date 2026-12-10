@@ -20,7 +20,7 @@
  *   hooks:
  *     PreToolUse:
  *       - matcher: "Read|Write|Edit|MultiEdit"
- *         hooks: [ { type: command, command: "node \"<abs path to this file>\"" } ]
+ *         hooks: [ { type: command, command: "\"<abs path to node.exe>\" \"<abs path to this file>\"" } ]
  * (web-scout's matcher also carries `WebFetch`, for the controlled-WebFetch gate below.)
  *
  * Contract (verified against Claude Code docs): reads a JSON object on stdin with

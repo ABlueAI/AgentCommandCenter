@@ -170,10 +170,35 @@ assert(digest.includes('"READY TO MERGE: ') && digest.includes('"NOT READY: '), 
 assert(digest.includes('at-codex') && !/@codex/i.test(digest), 'digest prompt never writes Codex\'s handle');
 assert(digest.includes('"NOT READY: runner gated on step 1 (<step title from the checklist>)"'), 'digest re-checks the runner gate and reports it');
 assert(digest.includes('"NOT READY: AGENT ACCOUNT LOST, see runbook"') && digest.includes('If it returns 404')
-  && digest.includes('never write "lost" on anything but a 404'),
-  'digest says AGENT ACCOUNT LOST, see runbook, only when users/ABlueAgent returns 404');
-assert(digest.includes('gh api users/ABlueAgent') && !/waiting on step 7/.test(digest.replace('never write "waiting on step 7"', '').replace('you never write "waiting on step 7"', '')),
-  'digest reads users/ABlueAgent by REST and no longer says "waiting on step 7"');
+  && digest.includes('never write "lost" on anything but that 404'),
+  'digest says AGENT ACCOUNT LOST, see runbook, only on a 404 from its agent-account read');
+// Issue #271: a cloud session can't read users/ paths (403, "sessions are bound to their configured
+// repositories"), so the digest reads the agent's permission on this repository instead.
+assert(digest.includes('gh api repos/ABlueAI/AgentCommandCenter/collaborators/ABlueAgent/permission --jq .permission')
+  && !/gh api users\//.test(digest)
+  && !/waiting on step 7/.test(digest.replace('never write "waiting on step 7"', '').replace('you never write "waiting on step 7"', '')),
+  'digest reads the agent account by a repository-scoped REST call, never users/, and no longer says "waiting on step 7"');
+assert(digest.includes('If it returns 404 with the message "ABlueAgent is not a user"')
+  && digest.includes('a 404 with another message included, say "Agent account: not checked (<status>: <message>)"')
+  && digest.includes('never write "lost" on anything but that 404'),
+  'digest says LOST only on the "is not a user" 404; any other 404 or failure is "not checked", visibly');
+assert(digest.includes('"NOT READY: AGENT ACCOUNT LOST, see runbook" if step 1(b) found the 404 with the message "ABlueAgent is not a user" (any other failure there is only an "Agent account: not checked" line), otherwise the gate line')
+  && !digest.includes('if step 1(b) found a 404,'),
+  'digest step 3 leads with AGENT ACCOUNT LOST only on the "is not a user" 404, the same condition as step 1(b) (Codex finding on #588)');
+assert(digest.includes('"Agent account: no write access (<permission>)"') && digest.includes('other than write or admin')
+  && digest.includes('plus each "Agent account:" line from step 1(b) that applies'),
+  'digest reports an agent account without write access as a line of its own');
+assert(digest.includes('Whatever it returns, if the events page from step 1(c) holds no event whose actor is ABlueAgent and whose created_at is in the last 24 hours')
+  && digest.includes('"Agent account: no ABlueAgent writes in the last 24 hours (a suspended account may still read as write; see the runbook)"'),
+  'digest backstops a suspended account that still reads as write with the events page it already reads');
+{
+  const fs = runner.slice(runner.indexOf('- **Failures still show:**'));
+  const bullet = fs.slice(0, fs.indexOf('\n- **', 1)).replace(/\s+/g, ' ');
+  assert(bullet.includes("repository-scoped read of `ABlueAgent`'s permission here returns 404")
+    && bullet.includes('no longer reads `users/ABlueAgent`')
+    && bullet.includes('holds no write by `ABlueAgent` in the last 24 hours, the backstop for a suspended account'),
+    '"Failures still show" describes the repository-scoped account read and its backstop, as the digest prompt does');
+}
 assert(digest.includes('you may run as ABlueAI, ABlueAgent or a [bot] login') && !digest.includes('get_me'),
   'digest may run as ABlueAI or a [bot] login: its own login is not part of its gate');
 assert(digest.includes('one more read-only call, gh api "repos/ABlueAI/AgentCommandCenter/events?per_page=100" (no polling, no second page)')
@@ -307,6 +332,7 @@ const buildAhead = [
   ['a Claude builder may start the row on a branch cut from #X\'s head instead of waiting (Codex doesn\'t build ahead', 'only Claude builders build ahead'],
   ['#X must be from a branch in this repository, opened by an agent login, with CI green on its latest head, in its review loop (an "Independent review (Opus)" comment by an agent login, edited by no one else, is posted on it) or marked ready, with no `needs-blue` label, not itself `builds-ahead` (level one)', 'base: this repository, agent login, CI green, reviewed or ready, not needs-blue, not builds-ahead at level one'],
   ['**Level two** (D-116; Blue, 2026-12-08: "yes to all"): #X may instead be a `builds-ahead` draft whose own base #W meets every level-one condition above, if #X itself meets all of them except the review loop, being ready and not being `builds-ahead`; never deeper (#W itself must not be `builds-ahead`).', 'level two (D-116): the base\'s own base qualifies at level one, the base meets every other condition, never deeper'],
+  ['never deeper (#W itself must not be `builds-ahead`). Level two also needs #X\'s own changes (its diff against #W\'s head) to touch no sensitive area ("Sensitive areas" below): they have had no review of any kind, the security-reviewer included, so a builder may not build on them (issue #523). The builder:', 'level two, inside its own paragraph, refuses a base whose own unreviewed changes touch a sensitive area (issue #523)'],
   ['that first sentence naming exactly one PR, the base; at level two the next sentence is "#X builds ahead on #W."', 'a level-two claim names one base first, then its base\'s base'],
   ['changing nothing under `.claude/`, `.github/` or `agent-roles/` and none of AGENTS.md, CLAUDE.md, docs/RUNNER.md, docs/SWEEPER.md or docs/CODEX-BUILDER-LANE.md', 'base never changes the guards or rule files'],
   ['A draft still being built is never a base, except at level two.', 'never on a draft still being built, apart from a level-two builds-ahead base'],
