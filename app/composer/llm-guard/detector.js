@@ -172,7 +172,8 @@ function createInjectionDetector(deps) {
   }
 
   function reload() {
-    if (state === 'failed') { state = 'idle'; reason = null; }
+    // A failed load is over (its promise may still be held here, e.g. after a spawn that threw): start fresh.
+    if (state === 'failed') { state = 'idle'; reason = null; loading = null; }
     return load();
   }
 

@@ -107,6 +107,9 @@ process.on('exit', () => { if (!finished) { console.error('detector.test.js exit
   await test('a spawn that throws refuses', async () => {
     const det = createInjectionDetector({ scriptPath: '/s', cacheDir: '/c', spawnImpl: () => { throw new Error('helper-path-invalid'); } });
     await assert.rejects(det.load(), notLoaded(/could not be started \(helper-path-invalid\)/));
+    // reload() after it starts a fresh load (here: a spawn that throws again), not the stale promise.
+    await assert.rejects(det.reload(), notLoaded(/could not be started \(helper-path-invalid\)/));
+    assert.equal(det.status().state, 'failed');
   });
 
   await test('a load that takes too long refuses', async () => {
@@ -225,6 +228,19 @@ process.on('exit', () => { if (!finished) { console.error('detector.test.js exit
     c2.say({ ready: true });
     await p2;
     assert.equal(h.det.status().state, 'ready');
+  });
+
+  await test('a spawn that threw once, then a reload, starts a new child', async () => {
+    let n = 0;
+    const children = [];
+    const det = createInjectionDetector({ scriptPath: '/s', cacheDir: '/c', getBaseEnv: () => ({}),
+      spawnImpl: () => { if (++n === 1) throw new Error('EPERM'); const c = fakeChild(); children.push(c); return c; } });
+    await assert.rejects(det.load(), notLoaded(/EPERM/));
+    const p = det.reload();
+    assert.equal(children.length, 1, 'a new child was started');
+    children[0].say({ ready: true });
+    await p;
+    assert.equal(det.status().state, 'ready');
   });
 
   await test('a line split across two reads, and answers out of order, reach the right request', async () => {

@@ -199,7 +199,8 @@ function createSendPath(deps) {
       // The adapter refused before or during the paste (a failed PTY write, for one).
       // LLM Guard's refusal (S93) is recorded under its own code; other adapter failures as before.
       const code = e && e.code === 'llm_guard_refused' ? e.code : 'thread_not_sendable';
-      notDelivered(paneId, code, `brief not delivered: ${e && e.message ? e.message : String(e)}`, 'unknown');
+      // LLM Guard refuses before the adapter pastes anything, so nothing is in the input box.
+      notDelivered(paneId, code, `brief not delivered: ${e && e.message ? e.message : String(e)}`, code === 'llm_guard_refused' ? 'none' : 'unknown');
       return { pane_id: paneId, delivery: 'not_delivered', code: (e && e.code) || 'thread_not_sendable' };
     } finally {
       sending.delete(paneId);

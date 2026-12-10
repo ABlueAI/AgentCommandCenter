@@ -168,7 +168,7 @@ const warningsOf = (events) => events.filter((e) => e.type === 'warning').flatMa
     assert.equal(d.code, 'llm_guard_refused');
     assert.equal(r.writes.length, before, 'nothing is typed');
     assert.ok(r.records().some((x) => x.kind === 'refusal' && x.code === 'llm_guard_refused'), 'the event log records it under its own code');
-    assert.ok(r.events.some((e) => e.type === 'not_delivered' && e.code === 'llm_guard_refused'), 'Blue sees "brief not delivered"');
+    assert.ok(r.events.some((e) => e.type === 'not_delivered' && e.code === 'llm_guard_refused' && e.unsent_paste === 'none'), 'Blue sees "brief not delivered", with nothing left in the input box');
   });
 
   await test('read_receipt: a known injection string is flagged to Blue, and the receipt is shown', async () => {
