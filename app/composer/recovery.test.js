@@ -273,6 +273,16 @@ async function main() {
     const rowR = card.tasks.find((t) => t.task_id === 'r');
     assert(rowR && rowR.true_state === 'resumed', 'on the card the resumed task reads as running on its new pane, not pane_gone');
     assert(!r.resumeAllPlan(card, { fencedRoles: FENCED }).restart.some((x) => x.task_id === 'r'), 'Resume all leaves the running resumed task alone');
+    // Issue #629: a task that moved to a new pane gives up its old pane id, so a late receipt or a state
+    // with no lane for that id (an older writer) no longer reaches it.
+    const moved = [...recs.slice(0, 4),
+      rec({ kind: 'receipt', pane_id: 'pty1', receipt_state: 'unreadable', reason: 'late record for the old pane' }, 5),
+      rec({ kind: 'state', task_id: 'r', pane_id: 'pty1', to: 'gone' }, 6)];
+    const mr = r.foldTasks(moved).tasks.get('r\u0000l1');
+    assert(mr.receipt_state === undefined, 'a receipt for the old pane id is not applied to the task that moved away');
+    assert(mr.pane_id === 'pty9' && mr.last_state === 'working', 'and a lane-less state for the old pane id does not move it back or change its state');
+    const fresh = r.foldTasks(recs.slice(0, 4).concat(rec({ kind: 'receipt', pane_id: 'pty9', receipt_state: 'none' }, 5))).tasks.get('r\u0000l1');
+    assert(fresh.receipt_state === 'none', 'a receipt for the pane it now holds still reaches it');
     // A task that really still holds the id does lose it when a newer task takes it (the earlier case).
     const held = r.foldTasks(recs.filter((x) => x.seq !== 3 && x.seq !== 4)).tasks;
     assert(held.get('r\u0000l1').pane_lost === true && held.get('r\u0000l1').pane_id === 'pty1',

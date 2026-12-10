@@ -107,6 +107,10 @@ function foldTasks(records) {
       // nothing about the resumed task's new pane (issue #618).
       const prev = byPane.get(r.pane_id);
       if (prev && prev !== t && prev.pane_id === r.pane_id) prev.pane_lost = true;
+      // A task that moves to a new pane gives up its old pane ids: a resume intent that names no pane
+      // leaves its old entry behind, and a receipt or a lane-less state for that old pane id would
+      // otherwise still reach this task (issue #629).
+      for (const [paneId, holder] of byPane) if (holder === t && paneId !== r.pane_id) byPane.delete(paneId);
       t.pane_id = r.pane_id;
       t.pane_lost = false;
       byPane.set(r.pane_id, t); // the newest binding of a (possibly reused) pane id wins
