@@ -327,6 +327,12 @@ assert(s67.includes('stops when Blue pauses the runner routine or turns off its 
   'S67 row: it stops on the runner routine or its tick task; "stop" typed to it pauses nothing');
 assert(!s67.includes('runs no daily build sessions') && s67.includes('starts and restarts the build lanes'),
   'S67 row: the watcher starts the build lanes since D-116');
+// Issue #622 (follow-up from PR #529, pr-test-analyzer): the done-when's stop sentence is pinned by
+// what it says, not only by what it leaves out.
+const s67DoneWhen = s67.split(' | ')[2] || '';
+assert(s67DoneWhen.includes('A runner-routine pause stops its heartbeat'), 'S67 done-when: a runner-routine pause stops its heartbeat');
+assert(s67DoneWhen.includes('turning off its tick task stops only the commander'), 'S67 done-when: turning off its tick task stops only the commander');
+assert(s67DoneWhen.includes('"stop" typed to it changes no routine'), 'S67 done-when: "stop" typed to it changes no routine');
 
 process.stdout.write('\ncommander-prompt: ' + passed + ' passed, ' + failed + ' failed\n');
 process.exit(failed ? 1 : 0);
