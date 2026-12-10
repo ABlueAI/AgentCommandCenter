@@ -69,10 +69,15 @@ const TRUSTED_HELPER = /^handleTrustedIpc\('([^']+)',/gm;
 // registration, and a gate named only in a comment never counts. Block comments become spaces (their
 // line breaks kept), a `//` comment is cut to the end of its line, and a line left blank becomes ''.
 // The source is scanned left to right, so a `/*` or `//` inside a string, a template literal or a
-// regex literal (a glob like 'logs/*') is code, not a comment, and can't blank the code after it
-// (#626). A `/` starts a regex literal only where an operand is expected (after an operator, an
-// opening bracket, a comma or a keyword such as `return`), and only if it closes on the same line;
-// otherwise it is division. An unclosed string or regex ends at its line break.
+// regex literal (a glob like 'logs/*') is code, not a comment (#626). A `/` starts a regex literal
+// only where an operand is expected (after an operator, an opening bracket, a comma or a keyword
+// such as `return`), and only if it closes on the same line; otherwise it is division. An unclosed
+// string or regex ends at its line break. The known limit: a regex after `)`, `]` or a name (such as
+// `if (p) /[/*]/.test(p)`) is read as division, so a `/*` in its character class, or a quote in it,
+// is read as code and can hide code up to the next `*/`. Two guards make that visible: a source
+// that ends inside a block comment or a template refuses, naming the line, and audit() and
+// registeringFiles() report any line that starts with an IPC registration and is gone after the
+// strip (blankedRegistrations below).
 const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void',
   'throw', 'case', 'do', 'else', 'yield', 'await']);
 function stripComments(src) {
@@ -87,6 +92,7 @@ function stripComments(src) {
   let gap = false; // a space or comment since prev
   const n = src.length;
   const isWordChar = (c) => /[\w$]/.test(c);
+  const lineAt = (at) => src.slice(0, at).split('\n').length;
   // Copy a string or template body from i (just after its opening quote); returns where it stopped.
   function quoted(quote) {
     while (i < n) {
@@ -104,6 +110,8 @@ function stripComments(src) {
         return 'expr';
       }
     }
+    // Valid JavaScript never ends inside a template literal (a string ends at its line break above).
+    if (quote === '`') throw new Error(`stripComments: template literal not closed at the end (line ${lineAt(n)})`);
   }
   // At a template's closing brace: go back into its text.
   function resumeTemplate() {
@@ -114,9 +122,23 @@ function stripComments(src) {
   while (i < n) {
     const c = src[i];
     const next = src[i + 1];
+    // Outside a literal a backslash only starts an identifier escape; copying it with the next
+    // character keeps an escaped slash in a regex read as division (`if (p) /a\/*/`) from opening a
+    // comment.
+    if (c === '\\') {
+      out += src.slice(i, i + 2);
+      i += 2;
+      prev = src[i - 1] || '';
+      prevWord = '';
+      gap = false;
+      continue;
+    }
     if (c === '/' && next === '*') {
       const end = src.indexOf('*/', i + 2);
-      const stop = end === -1 ? n : end + 2;
+      // Valid JavaScript never ends inside a block comment, so reaching the end means a literal was
+      // misread: refuse visibly instead of blanking the rest of the file.
+      if (end === -1) throw new Error(`stripComments: unclosed /* at line ${lineAt(i)}`);
+      const stop = end + 2;
       out += src.slice(i, stop).replace(/[^\n]/g, ' ');
       i = stop;
       gap = true;
@@ -182,7 +204,27 @@ function stripComments(src) {
       gap = false;
     }
   }
+  // Nor inside a template's `${` expression.
+  if (templates.length) throw new Error(`stripComments: template expression not closed at the end (line ${lineAt(n)})`);
   return out.split('\n').map((line) => (line.trim() === '' ? '' : line)).join('\n');
+}
+
+// A line that starts with an IPC registration in the raw source (not inside a `//` comment) and is
+// gone after the strip: a misread literal blanked it. Returns those lines' numbers, so the check can
+// refuse visibly instead of auditing a file with a handler missing (#626).
+const REGISTRATION_LINE = /^\s*(?:ipcMain|[A-Za-z_$][\w$]*\.ipc)\.(?:handle|on|once|handleOnce|addListener|prependListener|prependOnceListener)\(/;
+function blankedRegistrations(raw, stripped) {
+  const rawLines = raw.split('\n');
+  const outLines = stripped.split('\n');
+  const lost = [];
+  rawLines.forEach((line, k) => {
+    if (REGISTRATION_LINE.test(line) && !(outLines[k] || '').includes(line.trim())) lost.push(k + 1);
+  });
+  return lost;
+}
+// stripComments with the file named in its refusal.
+function stripFile(file, raw) {
+  try { return stripComments(raw); } catch (e) { throw new Error(`${file}: ${e.message}`); }
 }
 
 // Escape a name for use inside a RegExp (every special character, backslash included).
@@ -382,7 +424,7 @@ function registrations(src) {
 function audit(sources) {
   const problems = [];
   const channels = [];
-  const main = stripComments(sources['main.js']);
+  const main = stripFile('main.js', sources['main.js']);
   const ctx = mainContext(main);
   const readModule = (file) => {
     if (!(file in sources)) sources[file] = read(file);
@@ -405,7 +447,10 @@ function audit(sources) {
   }
 
   for (const file of Object.keys(sources).filter((f) => REGISTERING_FILES.includes(f))) {
-    const src = file === 'main.js' ? main : stripComments(sources[file]);
+    const src = file === 'main.js' ? main : stripFile(file, sources[file]);
+    for (const line of blankedRegistrations(sources[file], src)) {
+      problems.push(`${file}:${line}: an IPC registration on this line was blanked by the comment strip (a misread literal?)`);
+    }
     const parsed = registrations(src).length;
     const all = (src.match(ANY_REGISTRATION) || []).length;
     if (all !== parsed) {
@@ -462,7 +507,12 @@ function productionSources() {
 }
 
 function registeringFiles(readFile, files = productionSources()) {
-  return files.filter((f) => new RegExp(ANY_REGISTRATION.source).test(stripComments(readFile(f)))).sort();
+  // A file also counts when a registration line was blanked by the strip, so it can't drop out unseen.
+  return files.filter((f) => {
+    const raw = readFile(f);
+    const stripped = stripFile(f, raw);
+    return new RegExp(ANY_REGISTRATION.source).test(stripped) || blankedRegistrations(raw, stripped).length > 0;
+  }).sort();
 }
 
 test('only the listed files register IPC handlers in Mako', () => {
@@ -669,8 +719,8 @@ test('planted break: a gate whose .ok is never read, or a refusal the wrong way 
   assert.ok(wrongWay.some((p) => p.includes('admission-ipc.js')), wrongWay.join('\n'));
 });
 
-// The plain-regex comment strip this file used before #626, kept only to show that the planted
-// cases below really hide a handler from it.
+// The block-comment part of the plain-regex strip this file used before #626 (the part that hid a
+// handler), kept only to show that the planted cases below really hide one from it.
 function regexStrip(src) {
   return src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
 }
@@ -684,6 +734,11 @@ test('comment strip: a /* or // inside a string, template or regex literal is co
     `const re = /logs\\/*/;\n${reg}\n/* a real comment */`,
     `function f(s) { return /\\/*/.test(s); }\n${reg}\n/* a real comment */`,
     `const t = \`\${ { k: '/*' }.k }\`;\n${reg}\n/* a real comment */`,
+    `if (p) /logs\\/*/.test(p);\n${reg}\n/* a real comment */`,
+    // An escaped slash and a character class inside a regex: ending the regex at either would leave
+    // the `/*` in its later class to open a comment.
+    `const re = /a\\/[/*]/;\n${reg}\n/* a real comment */`,
+    `const re = /[/][/*]/;\n${reg}\n/* a real comment */`,
   ];
   for (const src of cases) {
     assert.doesNotMatch(regexStrip(src), /ipcMain\.handle/, `the plain regex hides the handler in: ${src}`);
@@ -703,6 +758,16 @@ test('comment strip: real comments go, code around them stays', () => {
   assert.equal(stripComments('const s = `${a /* c */}` + "//";'), 'const s = `${a        }` + "//";');
   assert.equal(stripComments("const s = 'it\\'s /* not */ a comment';"), "const s = 'it\\'s /* not */ a comment';");
   assert.equal(stripComments('const r = /[/*]/g; /* c */'), 'const r = /[/*]/g;        ');
+  // Braces inside a template's `${}` are counted, so the expression ends at its own `}`.
+  assert.equal(stripComments('const s = `${ {a: 1}.a /* c */ }`;'), 'const s = `${ {a: 1}.a         }`;');
+  // A template inside a template's expression.
+  assert.equal(stripComments('const s = `${`${a /* c */}`}`;'), 'const s = `${`${a        }`}`;');
+  // An unclosed string ends at its line break, so the next line is code again.
+  assert.equal(stripComments("const s = 'abc\nf(); /* c */"), "const s = 'abc\nf();        ");
+  // A `/` where a regex may start that doesn't close on its line is division.
+  assert.equal(stripComments('x = (a\n/ b) /* c */'), 'x = (a\n/ b)        ');
+  // A keyword other than `return` before a regex.
+  assert.equal(stripComments("typeof /'/ ; f('/*'); /* c */"), "typeof /'/ ; f('/*');        ");
 });
 
 test('planted break: an ungated handler after a "logs/*" string and before a real block comment is caught (#626)', () => {
@@ -717,4 +782,23 @@ test('planted break: an ungated handler after a "logs/*" string and before a rea
     s['admission-ipc.js'] += "\nconst plantedRe = /logs\\/*/;\nipcMain.handle('planted-module', (e) => {\n  doThing(e);\n});\n/* end */\n";
   });
   assert.ok(inModule.some((p) => p.includes("'planted-module'")), inModule.join('\n'));
+});
+
+test('comment strip: an unclosed block comment or template refuses, naming the line, instead of blanking the rest', () => {
+  assert.throws(() => stripComments("f();\nconst a = 1; /* never closed\nipcMain.handle('x', (e) => 1);"), /unclosed \/\* at line 2/);
+  assert.throws(() => stripComments('const t = `open\nipcMain.handle(\'x\', (e) => 1);'), /template literal not closed/);
+  assert.throws(() => stripComments('const t = `${ f(\nipcMain.handle(\'x\', (e) => 1);'), /template expression not closed/);
+});
+
+test('planted break: a regex misread as division that blanks a handler up to a later */ is caught', () => {
+  // After `)` the scanner reads `/` as division, so the unescaped `/*` in this regex's character class
+  // opens a block comment that runs to the real `*/` below and blanks the handler: the raw-line check
+  // reports it.
+  const misread = "\nif (ok) /[/*]/.test(p);\nipcMain.handle('planted-misread', (e, p) => {\n  fs.writeFileSync(p, 'x');\n});\n/* end */\n";
+  const problems = plantedAudit((s) => { s['main.js'] += misread; });
+  assert.ok(problems.some((p) => /^main\.js:\d+: an IPC registration on this line was blanked/.test(p)), problems.join('\n'));
+  const planted = 'planted-misread.js';
+  const readFile = (f) => (f === planted ? misread : read(f));
+  assert.ok(registeringFiles(readFile, [...productionSources(), planted]).includes(planted),
+    'an unlisted file whose registration the strip blanked still counts as registering, so the list check fails');
 });
