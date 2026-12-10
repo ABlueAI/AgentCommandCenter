@@ -21,7 +21,8 @@
 // after a side effect or runs the wrong way round, a module given no real gate by main.js, a
 // registration written in a form it can't read, a channel registered twice, and a file that starts
 // registering IPC without being listed here. Sources are read with CRLF normalised to LF, as Windows
-// checks them out with CRLF.
+// checks them out with CRLF. Out of scope: a registration through an alias (`const ipc = ipcMain`),
+// which no file uses; write `ipcMain.` or `.ipc.` directly so the count above sees it.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -123,6 +124,8 @@ function refusesOnFailure(stmt1, stmt2, helper = false) {
   if (!assigned) {
     const cond = /^if \((!?)([A-Za-z_$][\w$.]*)\(/.exec(stmt1);
     if (!cond || (cond[1] === '!') === /Refusal$/.test(cond[2])) return false;
+    // A gate returns an object, so `!gate.assess(e)` is never true: its `.ok` must be read.
+    if (/(^|\.)assess(Sender)?$/.test(cond[2]) && !/^if \(![\w$.]+\([^()]*\)\.ok\b/.test(stmt1)) return false;
     return /\b(return|throw)\b/.test(stmt1);
   }
   const name = reEscape(assigned[1]);
@@ -130,7 +133,7 @@ function refusesOnFailure(stmt1, stmt2, helper = false) {
   // A helper that returns its refusal or null (quick-links' `assess`): `if (denied) return denied;`.
   if (new RegExp(`^if \\(${name}\\) return ${name};$`).test(stmt2 || '')) return true;
   // Otherwise only the refusing direction counts: `if (!g.ok`, `if (!g ||`, never `if (g.ok) return`.
-  return new RegExp(`^if \\(!${name}(\\.ok\\b| \\|\\| ${name}\\.ok\\b)`).test(stmt2 || '')
+  return new RegExp(`^if \\(!${name}(\\.ok\\b| \\|\\| (!${name}\\.ok\\b|${name}\\.ok !== true))`).test(stmt2 || '')
     && /\b(return|throw)\b/.test(stmt2);
 }
 
@@ -344,8 +347,8 @@ function productionSources() {
   return found;
 }
 
-function registeringFiles(readFile) {
-  return productionSources().filter((f) => new RegExp(ANY_REGISTRATION.source).test(stripComments(readFile(f)))).sort();
+function registeringFiles(readFile, files = productionSources()) {
+  return files.filter((f) => new RegExp(ANY_REGISTRATION.source).test(stripComments(readFile(f)))).sort();
 }
 
 test('only the listed files register IPC handlers in Mako', () => {
@@ -501,12 +504,9 @@ test('planted break: a channel registered twice is caught', () => {
 test('planted break: a new file that registers IPC without being listed is caught', () => {
   const planted = 'planted-ipc.js';
   const readFile = (f) => (f === planted ? "ipcMain.handle('x', (e) => 1);\n" : read(f));
-  const files = productionSources;
-  const found = registeringFiles(readFile);
-  assert.deepEqual(found, [...REGISTERING_FILES].sort(), 'baseline: only the listed files');
-  // Present the planted file to the same filter the real check uses.
-  const withPlanted = [...files(), planted].filter((f) => new RegExp(ANY_REGISTRATION.source).test(stripComments(readFile(f)))).sort();
-  assert.notDeepEqual(withPlanted, [...REGISTERING_FILES].sort(), 'an unlisted registering file changes the list, so the check fails');
+  assert.deepEqual(registeringFiles(readFile), [...REGISTERING_FILES].sort(), 'baseline: only the listed files');
+  assert.notDeepEqual(registeringFiles(readFile, [...productionSources(), planted]), [...REGISTERING_FILES].sort(),
+    'an unlisted registering file changes the list, so the real check fails');
 });
 
 test('planted break: a module that registers its own channels but gets no real gate from main is caught', () => {
@@ -540,4 +540,17 @@ test('planted break: an inverted sender refusal, a test that never reads .ok, or
       "ipcMain.handle('get-agent-token-status', (e) => {\n  const g = clearStore() && launcherGate.assess(e);");
   });
   assert.ok(before.some((p) => p.includes("'get-agent-token-status'")), before.join('\n'));
+});
+
+test('planted break: a gate whose .ok is never read, or a refusal the wrong way round, is caught', () => {
+  const noOk = plantedAudit((s) => {
+    s['claude-video-scout-ipc.js'] = replaceOnce(read('claude-video-scout-ipc.js'),
+      'if (!trustedSenderGate.assess(event).ok ||', 'if (!trustedSenderGate.assess(event) ||');
+  });
+  assert.ok(noOk.some((p) => p.includes("'claude-video-scout-run'")), noOk.join('\n'));
+  const wrongWay = plantedAudit((s) => {
+    s['admission-ipc.js'] = replaceOnce(read('admission-ipc.js'),
+      'const trust = assessSender(event);\n    if (!trust || trust.ok !== true) {', 'const trust = assessSender(event);\n    if (!trust || trust.ok) {');
+  });
+  assert.ok(wrongWay.some((p) => p.includes('admission-ipc.js')), wrongWay.join('\n'));
 });
