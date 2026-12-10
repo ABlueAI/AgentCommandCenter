@@ -19,8 +19,8 @@
 // It is a static check by design: main.js can't run outside Electron. Its planted-break cases at the
 // end show it fails on an ungated handler, a gate on the wrong event or channel, a check that comes
 // after a side effect or runs the wrong way round, a module given no real gate by main.js, a
-// registration written in a form it can't read, a channel registered twice, and a file that starts
-// registering IPC without being listed here. Sources are read with CRLF normalised to LF, as Windows
+// registration written in a form it can't read, a channel registered twice, a handler hidden after a
+// `/*` inside a string (#626), and a file that starts registering IPC without being listed here. Sources are read with CRLF normalised to LF, as Windows
 // checks them out with CRLF. Out of scope: a registration through an alias (`const ipc = ipcMain`),
 // which no file uses; write `ipcMain.` or `.ipc.` directly so the count above sees it.
 
@@ -65,10 +65,100 @@ const ANY_REGISTRATION = /\b(?:ipcMain|\.ipc)\.(?:handle|on|once|handleOnce|addL
 const TRUSTED_HELPER = /^handleTrustedIpc\('([^']+)',/gm;
 
 // Drop comment lines so a channel named in a comment ("main's `ipcMain.on('pty-write')`") is not a
-// registration, and a gate named only in a comment never counts.
+// registration, and a gate named only in a comment never counts. A block comment is blanked to
+// spaces (its line breaks kept) and a line that is only a `//` comment becomes empty; a `//` comment
+// after code on the same line is kept as it was. Strings, templates and regex literals are read as
+// code, so a `/*` or `//` inside one ('logs/*', /[/*]/, `a/*${b}`) is never taken for a comment
+// and can't blank the registrations after it (#626). A `/` starts a regex literal after a
+// punctuator or a keyword such as `return`, and is a division after a name, a number, a literal,
+// `)` or `]`; a `/` with no closing `/` on its line is read as a division.
+const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void',
+  'throw', 'case', 'do', 'else', 'yield', 'await']);
+const WORD = /[\w$]+/y;
+
+// The index just past a '...' or "..." literal that starts at i (at its line's end if unclosed).
+function quotedEnd(src, i) {
+  for (let j = i + 1; j < src.length; j++) {
+    if (src[j] === '\\') j++;
+    else if (src[j] === src[i]) return j + 1;
+    else if (src[j] === '\n') return j;
+  }
+  return src.length;
+}
+
+// The index just past a regex literal (with its flags) that starts at i, or -1 if none closes on
+// this line.
+function regexEnd(src, i) {
+  let inClass = false;
+  for (let j = i + 1; j < src.length; j++) {
+    const c = src[j];
+    if (c === '\\') j++;
+    else if (c === '\n') return -1;
+    else if (inClass) inClass = c !== ']';
+    else if (c === '[') inClass = true;
+    else if (c === '/') {
+      WORD.lastIndex = j + 1;
+      const flags = WORD.exec(src);
+      return j + 1 + (flags ? flags[0].length : 0);
+    }
+  }
+  return -1;
+}
+
 function stripComments(src) {
-  return src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
-    .split('\n').map((line) => (/^\s*\/\//.test(line) ? '' : line)).join('\n');
+  let out = '';
+  let prev = '';            // the last code token: a word, one punctuator, or 'x' for a literal
+  const modes = [{ template: false, braces: 0 }];  // innermost last; each template's `${` adds a code mode
+  let i = 0;
+  while (i < src.length) {
+    const mode = modes[modes.length - 1];
+    const c = src[i];
+    const n = src[i + 1];
+    if (mode.template) {
+      if (c === '\\') { out += src.slice(i, i + 2); i += 2; continue; }
+      if (c === '`') { modes.pop(); prev = 'x'; }
+      else if (c === '$' && n === '{') { modes.push({ template: false, braces: 0 }); prev = '{'; out += '${'; i += 2; continue; }
+      out += c; i++;
+      continue;
+    }
+    if (c === '/' && n === '*') {
+      const close = src.indexOf('*/', i + 2);
+      const end = close < 0 ? src.length : close + 2;
+      out += src.slice(i, end).replace(/[^\n]/g, ' ');
+      i = end;
+      continue;
+    }
+    if (c === '/' && n === '/') {
+      let end = src.indexOf('\n', i);
+      if (end < 0) end = src.length;
+      const lineStart = out.lastIndexOf('\n') + 1;
+      if (/^\s*$/.test(out.slice(lineStart))) out = out.slice(0, lineStart);
+      else out += src.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      const end = quotedEnd(src, i);
+      out += src.slice(i, end); i = end; prev = 'x';
+      continue;
+    }
+    if (c === '`') { modes.push({ template: true }); out += c; i++; continue; }
+    if (c === '/' && (prev === '' || REGEX_AFTER_WORD.has(prev) || /^[(,=:[!&|?{};+\-*%<>~^]$/.test(prev))) {
+      const end = regexEnd(src, i);
+      if (end > 0) { out += src.slice(i, end); i = end; prev = 'x'; continue; }
+    }
+    WORD.lastIndex = i;
+    const word = WORD.exec(src);
+    if (word) { out += word[0]; i += word[0].length; prev = word[0]; continue; }
+    if (c === '{') mode.braces++;
+    else if (c === '}') {
+      if (modes.length > 1 && mode.braces === 0) { modes.pop(); out += c; i++; prev = 'x'; continue; }
+      mode.braces--;
+    }
+    if (!/\s/.test(c)) prev = c;
+    out += c; i++;
+  }
+  return out;
 }
 
 // Escape a name for use inside a RegExp (every special character, backslash included).
@@ -402,6 +492,37 @@ test('planted break: a new ungated handler is caught', () => {
     s['main.js'] += "\nipcMain.handle('planted-ungated', (e, p) => {\n  fs.writeFileSync(p, 'x');\n});\n";
   });
   assert.ok(problems.some((p) => p.includes("'planted-ungated'")), problems.join('\n'));
+});
+
+test('planted break: an ungated handler after a /* inside a string is still caught (#626)', () => {
+  // Before #626 the comment stripper blanked from the /* in 'logs/*' to main.js's first real */,
+  // hiding this handler and every registration in between from the audit.
+  const sources = {};
+  for (const f of REGISTERING_FILES) sources[f] = read(f);
+  const baseline = audit({ ...sources }).channels.length;
+  const planted = { ...sources };
+  planted['main.js'] = "const plantedGlob = 'logs/*';\n" +
+    "ipcMain.handle('planted-after-glob', (e, p) => {\n  fs.writeFileSync(p, 'x');\n});\n" + sources['main.js'];
+  const { problems, channels } = audit(planted);
+  assert.ok(problems.some((p) => p.includes("'planted-after-glob'")), problems.join('\n'));
+  assert.equal(channels.length, baseline + 1, 'every real registration after the planted string is still counted');
+});
+
+test('the comment stripper reads strings, templates and regex literals as code (#626)', () => {
+  const same = (src) => assert.equal(stripComments(src), src, `stripped code that is not a comment: ${src}`);
+  same("const glob = 'logs/*'; ipcMain.handle('a', (e) => g(e)); const end = '*/';");
+  same('const q = "a/*b"; f(); const r = "*/";');
+  same('const re = /[/*]/; f(); const s = /x*\\//g; g(); const t = "*/";');
+  same('const u = `a/*${b ? "}" : {c: 1}.c}*/`; f();');
+  same('const v = `line\n// not a comment\n${w}`; f();');
+  same("if (ok) return /a*/.test(x); const y = '*/';");
+  same('a = b / c; d = e / f; // a trailing comment is kept, as before');
+  assert.equal(stripComments('x = 1; /* block\nstill block */ y = 2;'), `x = 1; ${' '.repeat(8)}\n${' '.repeat(14)} y = 2;`,
+    'a block comment is blanked and keeps its line breaks');
+  assert.equal(stripComments("f();\n  // don't hide this\ng(); /* gone */"), `f();\n\ng(); ${' '.repeat(10)}`,
+    'a whole-line comment empties its line, and an apostrophe in it opens no string');
+  assert.equal(stripComments('n = a / 2; /* c */ m = 3;'), `n = a / 2; ${' '.repeat(7)} m = 3;`, 'a division is not a regex');
+  assert.equal(stripComments('n = i / 2\n/* c */ m;'), `n = i / 2\n${' '.repeat(7)} m;`, 'a / with no closing / on its line is a division');
 });
 
 test('planted break: a gate check after a side effect is caught', () => {
