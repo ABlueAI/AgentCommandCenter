@@ -53,6 +53,58 @@ process.stdout.write('\nWithout the lease, or with a broken folder\n');
   assert(r2.log && r2.log.append({ kind: 'pause', by: 'button' }).ok === false, 'and the log refuses appends');
 }
 
+process.stdout.write('\nA log that has grown to the archive size (issue #618)\n');
+{
+  const START = { kind: 'intent', action: 'start', task_id: 't', lane_id: 'l', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1,
+    session_id: '00000000-0000-4000-8000-000000000001', repo: 'AgentCommandCenter' };
+  const composerDir = (ud) => path.join(ud, COMPOSER_DIR);
+  const archives = (ud) => fs.readdirSync(composerDir(ud)).filter((f) => /^event-log\.\d{4}-.*\.jsonl$/.test(f));
+  // A finished task: nothing on the card, so the log may move aside.
+  {
+    const ud = path.join(tmp, 'ud-rotate');
+    const a = composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, report: () => {} });
+    a.log.append(START);
+    a.log.append({ kind: 'state', task_id: 't', lane_id: 'l', pane_id: 'p1', to: 'turn_ended' });
+    const lines = [];
+    const b = composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, rotateAtBytes: 100, report: (l) => lines.push(l) });
+    assert(b.card.show === false && b.card.tasks.length === 0, 'the finished task needs no card');
+    assert(archives(ud).length === 1 && b.readBack.records.length === 0, 'the big log is archived and the new one starts empty');
+    assert(lines.some((l) => /was \d+\.\d MiB and was moved to .*event-log\.\d{4}-/.test(l)), 'the move is named in the error log');
+    assert(b.log.append({ kind: 'pause', by: 'button' }).ok, 'the app can append to the new log');
+    const kept = fs.readFileSync(path.join(composerDir(ud), archives(ud)[0]), 'utf8').trim().split('\n');
+    assert(kept.length === 2 && JSON.parse(kept[0]).kind === 'intent', 'the archive keeps both old records');
+    const small = composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, report: (l) => lines.push(l) });
+    assert(archives(ud).length === 1 && small.readBack.records.length === 1, 'a log under the size is left alone');
+  }
+  // A task still on the card: the log stays, and the error log says why.
+  {
+    const ud = path.join(tmp, 'ud-keep');
+    const a = composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, report: () => {} });
+    a.log.append(START);
+    a.log.append({ kind: 'state', task_id: 't', lane_id: 'l', pane_id: 'p1', to: 'working' });
+    const lines = [];
+    const b = composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, rotateAtBytes: 100, report: (l) => lines.push(l) });
+    assert(b.card.tasks.length === 1 && archives(ud).length === 0, 'with a task on the card, nothing is archived');
+    assert(b.readBack.records.length === 2, 'and the task\'s records are still read back for the card');
+    assert(lines.some((l) => /was not archived: 1 task\(s\) are still on the recovery card/.test(l)), 'the error log says why it was not archived');
+  }
+  // An archive that fails: reported, and the log stays usable.
+  {
+    const ud = path.join(tmp, 'ud-fail');
+    const a = composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, report: () => {} });
+    a.log.append(START);
+    a.log.append({ kind: 'state', task_id: 't', lane_id: 'l', pane_id: 'p1', to: 'turn_ended' });
+    const lines = [];
+    const failing = { ...fs, renameSync() { throw Object.assign(new Error('file is in use'), { code: 'EBUSY' }); } };
+    const b = composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, fs: failing, rotateAtBytes: 100, report: (l) => lines.push(l) });
+    assert(lines.some((l) => /could not be archived.*EBUSY/.test(l)) && lines.some((l) => /archive_failed/.test(l)), 'a failed archive is named twice in the error log: the log\'s problem and the start-up line');
+    assert(b.readBack.state === 'ok' && b.readBack.records.length === 2 && b.log.append({ kind: 'pause', by: 'button' }).ok, 'the log is untouched and still usable');
+  }
+  // The size threshold's default sits below the read limit.
+  const { ROTATE_AT_BYTES, MAX_LOG_BYTES } = require('./event-log');
+  assert(ROTATE_AT_BYTES > 0 && ROTATE_AT_BYTES < MAX_LOG_BYTES, 'the default archive size is below the read limit');
+}
+
 process.stdout.write('\nmain.js wiring\n');
 {
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');

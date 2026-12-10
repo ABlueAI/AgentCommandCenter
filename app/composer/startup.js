@@ -9,9 +9,14 @@
 // so two Makos on one profile never interleave records. Without the lease the log is not opened for
 // writing and the card says why. Every problem goes to the app's error log through `report`, and
 // nothing here stops Mako from starting.
+//
+// A log that has grown to ROTATE_AT_BYTES is moved aside (event-log.<time>.jsonl, never deleted) when
+// the card has nothing to restart, so it never reaches the read limit that would refuse Restart
+// recovery. While a task is still on the card the log is left alone, because recovery folds the
+// current file only, and the error log says so (issue #618).
 
 const path = require('path');
-const { createEventLog } = require('./event-log');
+const { createEventLog, ROTATE_AT_BYTES } = require('./event-log');
 const { recoveryCard } = require('./recovery');
 
 const COMPOSER_DIR = 'composer';
@@ -42,8 +47,25 @@ function composerStartup(options) {
     rb = { state: 'unreadable', reason, records: [], problems: [{ kind: 'unreadable', reason }] };
     log = null;
   }
-  const card = recoveryCard(rb, o.livePanes instanceof Map ? o.livePanes : new Map(), ctx);
+  const live = o.livePanes instanceof Map ? o.livePanes : new Map();
+  let card = recoveryCard(rb, live, ctx);
   if (card.tasks.length) say(`[composer] ${card.tasks.length} task(s) were running when Mako stopped`);
+  const rotateAt = Number.isInteger(o.rotateAtBytes) && o.rotateAtBytes > 0 ? o.rotateAtBytes : ROTATE_AT_BYTES;
+  if (log && rb.state === 'ok' && rb.size >= rotateAt) {
+    const mib = (rb.size / (1024 * 1024)).toFixed(1);
+    if (card.tasks.length) {
+      say(`[composer] the event log is ${mib} MiB and was not archived: ${card.tasks.length} task(s) are still on the recovery card (it will be archived at a start-up with none)`);
+    } else {
+      const done = log.archive();
+      if (done.ok) {
+        say(`[composer] the event log was ${mib} MiB and was moved to ${done.archivedTo}; a new log starts empty`);
+        rb = log.readBack();
+        card = recoveryCard(rb, live, ctx);
+      } else {
+        say(`[composer] the event log is ${mib} MiB and could not be archived: ${done.reason}`);
+      }
+    }
+  }
   return { log, readBack: rb, card };
 }
 

@@ -17,6 +17,12 @@
 // never rewritten or truncated: before the next append after a torn line, a newline closes it off,
 // so the fragment stays in the file (as evidence) on a line of its own.
 //
+// A log that keeps growing is moved aside before it reaches the read limit, never deleted or rewritten:
+// archive() renames the whole file to event-log.<UTC time>.jsonl in the same folder and the next
+// append starts a new file at seq 1 ("seq" rises within one file). The app calls it at start-up, and
+// only when the recovery card shows nothing to restart (app/composer/startup.js), because restart
+// recovery folds the records of the current file and an archived task would vanish from the card.
+//
 // Dependencies are passed in (fs, clock), so the tests can simulate kills and failing disks.
 
 const path = require('path');
@@ -25,12 +31,14 @@ const { CONTRACT_VERSION, schemas, describeIssues } = require('./contracts');
 const LOG_FILE = 'event-log.jsonl';
 const MAX_LINE_BYTES = 64 * 1024; // far above any record the schema allows; a longer line is corrupt
 const MAX_LOG_BYTES = 64 * 1024 * 1024; // read back at most this much; a larger log is refused visibly
+const ROTATE_AT_BYTES = 48 * 1024 * 1024; // the app archives a log this big at start-up, well before the limit
 
 const PROBLEM = Object.freeze({
   TORN: 'torn_last_record',
   CORRUPT: 'corrupt_record',
   UNREADABLE: 'unreadable',
   WRITE_FAILED: 'write_failed',
+  ARCHIVE_FAILED: 'archive_failed',
 });
 
 function errText(e) {
@@ -93,6 +101,7 @@ function createEventLog(options) {
   const file = path.join(o.dir, LOG_FILE);
 
   let ready = false; // readBack ran and the log is usable
+  let lastSize = 0; // the size of the file when readBack last looked
   let refusedReason = 'the event log was not read back yet';
   let lastSeq = 0;
   let needsNewline = false; // the file ends in a torn line that the next append must close off
@@ -108,6 +117,7 @@ function createEventLog(options) {
   function readBack() {
     problems.length = 0;
     ready = false;
+    lastSize = 0;
     let text;
     try {
       fs.mkdirSync(o.dir, { recursive: true });
@@ -116,7 +126,7 @@ function createEventLog(options) {
       catch (e) { if (e && e.code === 'ENOENT') size = -1; else throw e; }
       if (size === -1) text = ''; // first run: no log yet, which is an empty log, not an error
       else if (size > MAX_LOG_BYTES) throw new Error(`the log is ${size} bytes, over the ${MAX_LOG_BYTES}-byte read limit`);
-      else text = fs.readFileSync(file, 'utf8');
+      else { lastSize = size; text = fs.readFileSync(file, 'utf8'); }
     } catch (e) {
       refusedReason = `the event log could not be read (${errText(e)})`;
       const problem = { kind: PROBLEM.UNREADABLE, reason: refusedReason, file };
@@ -129,7 +139,30 @@ function createEventLog(options) {
     needsNewline = !parsed.endsWithNewline;
     ready = true;
     refusedReason = null;
-    return { state: 'ok', file, records: parsed.records, problems: problems.slice() };
+    return { state: 'ok', file, size: lastSize, records: parsed.records, problems: problems.slice() };
+  }
+
+  // Moves the whole log file aside as event-log.<UTC time>.jsonl and starts the next file empty.
+  // Nothing is deleted, rewritten or truncated. Returns { ok: true, archivedTo } or { ok: false,
+  // reason }: a failure is reported (kind archive_failed) and leaves the log exactly as it was, still
+  // usable. It refuses before readBack, on an unreadable log, and when the archive name is taken.
+  function archive() {
+    if (!ready) return { ok: false, reason: refusedReason || 'the event log is not open' };
+    const to = path.join(o.dir, `event-log.${now().toISOString().replace(/[:.]/g, '-')}.jsonl`);
+    try {
+      let taken = true;
+      try { fs.statSync(to); } catch (e) { if (e && e.code === 'ENOENT') taken = false; else throw e; }
+      if (taken) throw new Error(`${to} already exists`);
+      fs.renameSync(file, to);
+    } catch (e) {
+      const reason = `the event log could not be archived (${errText(e)})`;
+      report({ kind: PROBLEM.ARCHIVE_FAILED, reason, file });
+      return { ok: false, reason };
+    }
+    lastSeq = 0;
+    needsNewline = false;
+    lastSize = 0;
+    return { ok: true, archivedTo: to };
   }
 
   // Appends one record. `event` is the record without v, seq and at, which are filled in here.
@@ -178,9 +211,10 @@ function createEventLog(options) {
     file,
     readBack,
     append,
+    archive,
     problems: () => problems.slice(),
     isReady: () => ready,
   };
 }
 
-module.exports = { LOG_FILE, MAX_LINE_BYTES, MAX_LOG_BYTES, PROBLEM, parseLogText, createEventLog };
+module.exports = { LOG_FILE, MAX_LINE_BYTES, MAX_LOG_BYTES, ROTATE_AT_BYTES, PROBLEM, parseLogText, createEventLog };
