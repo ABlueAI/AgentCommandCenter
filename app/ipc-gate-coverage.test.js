@@ -218,7 +218,9 @@ function blankedRegistrations(raw, stripped) {
   const outLines = stripped.split('\n');
   const lost = [];
   rawLines.forEach((line, k) => {
-    if (REGISTRATION_LINE.test(line) && !(outLines[k] || '').includes(line.trim())) lost.push(k + 1);
+    // The registration call itself must survive; a trailing or inline comment after it may go.
+    const call = REGISTRATION_LINE.exec(line);
+    if (call && !(outLines[k] || '').includes(call[0].trim())) lost.push(k + 1);
   });
   return lost;
 }
@@ -449,7 +451,7 @@ function audit(sources) {
   for (const file of Object.keys(sources).filter((f) => REGISTERING_FILES.includes(f))) {
     const src = file === 'main.js' ? main : stripFile(file, sources[file]);
     for (const line of blankedRegistrations(sources[file], src)) {
-      problems.push(`${file}:${line}: an IPC registration on this line was blanked by the comment strip (a misread literal?)`);
+      problems.push(`${file}:${line}: an IPC registration on this line was blanked by the comment strip (a misread literal, or a registration written inside a block comment: reword the comment)`);
     }
     const parsed = registrations(src).length;
     const all = (src.match(ANY_REGISTRATION) || []).length;
@@ -764,8 +766,10 @@ test('comment strip: real comments go, code around them stays', () => {
   assert.equal(stripComments('const s = `${`${a /* c */}`}`;'), 'const s = `${`${a        }`}`;');
   // An unclosed string ends at its line break, so the next line is code again.
   assert.equal(stripComments("const s = 'abc\nf(); /* c */"), "const s = 'abc\nf();        ");
-  // A `/` where a regex may start that doesn't close on its line is division.
-  assert.equal(stripComments('x = (a\n/ b) /* c */'), 'x = (a\n/ b)        ');
+  // A `/` where a regex may start that doesn't close on its line is division, so the backtick after
+  // it still opens a template and the `/*` inside that template is text.
+  const noClose = 'f(/ 2 + `a\n/* c */ b`);';
+  assert.equal(stripComments(noClose), noClose);
   // A keyword other than `return` before a regex.
   assert.equal(stripComments("typeof /'/ ; f('/*'); /* c */"), "typeof /'/ ; f('/*');        ");
 });
@@ -788,6 +792,13 @@ test('comment strip: an unclosed block comment or template refuses, naming the l
   assert.throws(() => stripComments("f();\nconst a = 1; /* never closed\nipcMain.handle('x', (e) => 1);"), /unclosed \/\* at line 2/);
   assert.throws(() => stripComments('const t = `open\nipcMain.handle(\'x\', (e) => 1);'), /template literal not closed/);
   assert.throws(() => stripComments('const t = `${ f(\nipcMain.handle(\'x\', (e) => 1);'), /template expression not closed/);
+});
+
+test('raw-line check: a registration whose own comment was cut is not reported', () => {
+  const raw = "ipcMain.handle('x', (e) => 1); // note\nipcMain.on('y', /* c */ (e) => 1);\nf();";
+  assert.deepEqual(blankedRegistrations(raw, stripComments(raw)), []);
+  const hidden = "if (ok) /[/*]/.test(p);\nipcMain.handle('x', (e) => 1);\n/* c */";
+  assert.deepEqual(blankedRegistrations(hidden, stripComments(hidden)), [2]);
 });
 
 test('planted break: a regex misread as division that blanks a handler up to a later */ is caught', () => {
