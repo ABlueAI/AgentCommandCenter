@@ -17,6 +17,7 @@ const path = require('path');
 const Module = require('module');
 const { pathToFileURL } = require('url');
 const { DEFAULT_MANAGED_PATHS } = require('./role-definition-resolver');
+const NODE_FWD = process.execPath.replace(/\\/g, '/'); // #587: deployed roles name node by absolute path
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -119,7 +120,7 @@ fs.copyFileSync(TRACKED_HOOK, DEPLOYED_HOOK);
 const HOOK_FWD = DEPLOYED_HOOK.replace(/\\/g, '/');
 for (const r of ['web-scout', 'operator', 'source-scout', 'builder', 'reviewer', 'page-reader']) {
   const src = fs.readFileSync(path.join(__dirname, '..', 'agent-roles', r + '.md'), 'utf8');
-  fs.writeFileSync(path.join(AGENTS, r + '.md'), src.replace('__CC_HOOK__', HOOK_FWD), 'utf8');
+  fs.writeFileSync(path.join(AGENTS, r + '.md'), src.replace('__CC_NODE__', NODE_FWD).replace('__CC_HOOK__', HOOK_FWD), 'utf8');
 }
 let SANDBOX;
 const OTHER_REPO = path.join(PROJECTS, 'other');
@@ -269,7 +270,12 @@ Module._load = function (request, parent) {
   }
   if (request === './helper-programs' && parent && parent.filename === MAIN_PATH) {
     const helpers = createHelperPrograms({ childProcess: cpWrapped });
-    return { ...helpers, path: (name) => (name === 'powershell' ? POWERSHELL : helpers.path(name)) };
+    return {
+      ...helpers,
+      path: (name) => (name === 'powershell' ? POWERSHELL : helpers.path(name)),
+      // #587: the interpreter main issues to the fence policy is this test's own node.
+      resolve: (name) => (name === 'node' ? { ok: true, exe: process.execPath } : helpers.resolve(name)),
+    };
   }
   if (request === 'node:child_process' || request === 'child_process') return cpWrapped;
   return realLoad.apply(this, arguments);
