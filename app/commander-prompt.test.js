@@ -329,7 +329,10 @@ assert(!s67.includes('runs no daily build sessions') && s67.includes('starts and
   'S67 row: the watcher starts the build lanes since D-116');
 // Issue #622 (follow-up from PR #529, pr-test-analyzer): the done-when's stop sentence is pinned by
 // what it says, not only by what it leaves out.
-const s67DoneWhen = s67.split(' | ')[2] || '';
+// Read through the plan sync's own parser, as the other plan tests do (issue #641).
+const { parsePlan } = require(path.join(repoRoot, '.github', 'scripts', 'plan-sync.js'));
+const s67DoneWhen = (parsePlan(read('docs', 'PLAN-1.1.md')).find((s) => s.id === 'S67') || {}).doneWhen || '';
+assert(s67DoneWhen !== '' && s67DoneWhen !== s67, 'S67 done-when: parsePlan finds the row and its done-when cell');
 assert(s67DoneWhen.includes('A runner-routine pause stops its heartbeat'), 'S67 done-when: a runner-routine pause stops its heartbeat');
 assert(s67DoneWhen.includes('turning off its tick task stops only the commander'), 'S67 done-when: turning off its tick task stops only the commander');
 assert(s67DoneWhen.includes('"stop" typed to it changes no routine'), 'S67 done-when: "stop" typed to it changes no routine');
