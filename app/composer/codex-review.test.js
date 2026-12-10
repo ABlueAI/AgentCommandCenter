@@ -472,6 +472,42 @@ async function main() {
     assert(lr.events.some((e) => e.type === 'long_run' && e.pane_id === 'pane-1'), 'a review still running 90 minutes after Pause all gets the long-run warning');
   }
 
+  process.stdout.write('\nThe launch line in powershell.exe (Windows only)\n');
+  if (process.platform !== 'win32') {
+    process.stdout.write('  - skipped: powershell.exe runs the launch line only on Windows (CI runs it)\n');
+  } else {
+    const { spawnSync } = require('child_process');
+    const sys32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+    const ps = path.join(sys32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const runLine = (dir, pathVar) => {
+      const rv = cr.createReviewFiles({ root: path.join(dir, 'review') });
+      const files = rv.prepare({ task_id: 'task-ps', lane_id: 'review', brief: 'Review the branch.' });
+      const { command } = cr.reviewCommand({ model: 'gpt-5.5', effort: 'high', briefFile: files.brief_file, outputFile: files.output_file, exitFile: files.exit_file });
+      const env = { ...process.env, PATH: pathVar };
+      delete env.Path;
+      const res = spawnSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], { env, encoding: 'utf8', timeout: 60000 });
+      return { rv, files, res };
+    };
+    // A stub codex.cmd (as npm installs Codex) that records its arguments and exits 3.
+    const stubDir = fresh();
+    fs.mkdirSync(stubDir, { recursive: true });
+    fs.writeFileSync(path.join(stubDir, 'stub.js'), "require('fs').writeFileSync(require('path').join(__dirname, 'args.json'), JSON.stringify(process.argv.slice(2))); process.exit(3);\n");
+    fs.writeFileSync(path.join(stubDir, 'codex.cmd'), `@echo off\r\n"${process.execPath}" "%~dp0stub.js" %*\r\nexit /b %ERRORLEVEL%\r\n`);
+    const a = runLine(fresh(), `${stubDir};${sys32}`);
+    const args = JSON.parse(fs.readFileSync(path.join(stubDir, 'args.json'), 'utf8'));
+    const want = ['exec', '--sandbox', 'read-only', '--model', 'gpt-5.5', '--config', 'model_reasoning_effort=high', '--output-last-message', a.files.output_file,
+      `Read the review brief in the file ${a.files.brief_file} and follow it. It is your whole task: review only, change nothing.`];
+    assert(JSON.stringify(args) === JSON.stringify(want), `codex gets the flags and one intact prompt argument (got ${JSON.stringify(args)})`);
+    assert(fs.readFileSync(a.files.exit_file, 'utf8').trim() === '3' && !fs.existsSync(a.files.exit_file + '.tmp'), 'the exit file holds codex\'s exit code 3, moved into place');
+    const ra = cr.reviewResult(a.rv.read(a.files), { paneGone: false });
+    assert(ra.receipt_state === 'unreadable' && /exit code 3|code 3/.test(ra.reason), `the review names code 3 (got ${ra.reason})`);
+    // No codex on PATH: the line still writes an exit file, and the review says it may not have started.
+    const b = runLine(fresh(), sys32);
+    assert(fs.existsSync(b.files.exit_file), `with no codex on PATH the exit file is still written (powershell exit ${b.res.status})`);
+    const rb = cr.reviewResult(b.rv.read(b.files), { paneGone: false });
+    assert(rb.receipt_state === 'unreadable' && /may not have started/.test(rb.reason), `with no codex on PATH the review says it may not have started (got ${rb.reason})`);
+  }
+
   finish();
 }
 
