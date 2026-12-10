@@ -79,8 +79,9 @@ assert(/\bBuild rows: S75 to S86 in docs\/PLAN-1\.1\.md/.test(spec), 'docs/COMPO
 // the one the shipped view exports, so a rename can't leave the row pointing at nothing.
 assert(/`window\.ccSafePhraseView\.askForLane`/.test(planText.split('\n').find((l) => l.startsWith('| S81 |')) || ''),
   'S81 row names window.ccSafePhraseView.askForLane (issue #597)');
-assert(/\baskForLane\b/.test(read('app', 'renderer', 'safe-phrase-view.js')) && /askForLane,/.test(read('app', 'renderer', 'safe-phrase-view.js')),
-  'safe-phrase-view.js exports askForLane, the call S81\'s row names');
+const phraseView = require(path.join(repoRoot, 'app', 'renderer', 'safe-phrase-view.js'));
+assert(typeof phraseView.askForLane === 'function' && globalThis.ccSafePhraseView === phraseView,
+  'safe-phrase-view.js sets global ccSafePhraseView with an askForLane function, the call S81\'s row names');
 
 // Checklist step 60 (the prototype day) is closed as replaced by S86, never ticked as passed.
 const checklist = read('BLUE-CHECKLIST.md');
