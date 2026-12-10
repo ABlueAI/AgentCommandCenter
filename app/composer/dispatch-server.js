@@ -129,7 +129,7 @@ function createDispatchCore(deps) {
   const approvals = new Map(); // `${plan}\0${lane}` -> { start?: tick, max?: tick }
   const stopped = new Set(); // pane ids stopped by the write check
   const failTicks = new Map(); // pane_id -> tick of the lane's latest counted failure (V3a)
-  const codexSeen = new Map(); // S83: Codex review pane -> { state, final }: tickWatch polls its state
+  const codexSeen = new Map(); // S83: Codex review pane -> { state, final, retry, card }: tickWatch polls it
   const queuedAtFailTick = new Map(); // pane_id -> the lane's latest failure tick when its brief was queued
 
   function callerState(id) {
@@ -238,7 +238,7 @@ function createDispatchCore(deps) {
         // once the process ends. The node shows the review card from the start, with what Interrupt
         // and Pause all do to a `codex exec` lane.
         watch.onBriefSent(res.pane_id, startedAt, since);
-        codexSeen.set(res.pane_id, { state: null, final: false });
+        codexSeen.set(res.pane_id, { state: null, final: false, retry: false, card: 'running' });
         onEvent({ type: 'codex_review', pane_id: res.pane_id, plan_id: plan.plan_id, lane_id: lane.lane_id, card: codexReview.reviewCard({ lane_id: lane.lane_id, result: null }) });
       }
       return { pane_id: res.pane_id, lane_id: lane.lane_id, state: 'starting', model: lane.model, effort: lane.effort, tier: lane.tier };
@@ -335,11 +335,14 @@ function createDispatchCore(deps) {
       const p = ownPane(caller, args.pane_id);
       // A turn ended by Esc is not a failed turn (V3a). Marked before the Esc, so the Stop it causes
       // can't be counted first; undone when the Esc could not be sent.
-      const was = watch.onInterrupt(p.pane_id);
+      // S83: a `codex exec` review may ignore the Esc and run on, so its turn is not excused: the
+      // long-run warning and its receipt still count (the card says what Esc does to it).
+      const codex = p.provider === 'codex';
+      const was = codex ? null : watch.onInterrupt(p.pane_id);
       try {
         await adapterFor(p.provider).interrupt(p.pane_id); // Esc only; the adapter has no kill
       } catch (e) {
-        watch.undoInterrupt(p.pane_id, was);
+        if (!codex) watch.undoInterrupt(p.pane_id, was);
         throw e;
       }
       return { pane_id: p.pane_id, sent: 'esc' };
@@ -357,6 +360,7 @@ function createDispatchCore(deps) {
       // What a worker wrote now enters the Composer's turn: until Blue speaks again, nothing above
       // Tier 1 starts or is re-briefed without his approval.
       noteInput(caller, 'receipt');
+      if (p.provider === 'codex') await syncCodex(p); // the lane watch sees the end before it counts the receipt
       afterReceipt(p, r);
       await deliverCounted(p); // this read may have counted the turn a queued brief was held for
       const { warnings, why, review_card, ...out } = r; // eslint-disable-line no-unused-vars
@@ -377,9 +381,11 @@ function createDispatchCore(deps) {
       const st = await liveState(p);
       if (st === 'unknown') { failures.push(`${p.pane_id}: its state can't be read, so it got no Esc; check it by hand`); continue; }
       if (st !== 'working') continue;
-      const was = watch.onInterrupt(p.pane_id); // a turn Pause all ends is not a failed turn (V3a)
+      // A turn Pause all ends is not a failed turn (V3a); a Codex review's isn't excused (see interrupt).
+      const codex = p.provider === 'codex';
+      const was = codex ? null : watch.onInterrupt(p.pane_id);
       try { await adapterFor(p.provider).interrupt(p.pane_id); } catch (e) {
-        watch.undoInterrupt(p.pane_id, was); // no Esc went in: the turn runs on and still counts
+        if (!codex) watch.undoInterrupt(p.pane_id, was); // no Esc went in: the turn runs on and still counts
         failures.push(`${p.pane_id}: ${e && e.message ? e.message : String(e)}`);
       }
     }
@@ -412,11 +418,29 @@ function createDispatchCore(deps) {
     const sigs = watch.onReceipt(p.pane_id, asWatched(r));
     for (const sig of sigs) signal(sig);
     if (p.provider === 'codex' && r.review_card) {
+      // The card goes to Blue when it changes, not on every read; a read error leaves it running and
+      // is read again at the next tick.
       const seen = codexSeen.get(p.pane_id);
-      if (seen && r.review_card.state !== 'running') seen.final = true;
-      onEvent({ type: 'codex_review', pane_id: p.pane_id, plan_id: p.plan_id, lane_id: p.lane_id, card: r.review_card });
+      const state = r.review_card.state;
+      if (seen) seen.retry = r.why === 'read_error';
+      if (seen && state !== 'running') seen.final = true;
+      if (!seen || seen.card !== state) {
+        if (seen) seen.card = state;
+        onEvent({ type: 'codex_review', pane_id: p.pane_id, plan_id: p.plan_id, lane_id: p.lane_id, card: r.review_card });
+      }
     }
     return sigs;
+  }
+
+  // Feeds the lane watch a Codex review pane's state when it changed (Codex has no pane-status hooks).
+  async function syncCodex(p) {
+    const seen = codexSeen.get(p.pane_id);
+    if (!seen) return { changed: false, state: null };
+    const st = await liveState(p);
+    if (st === seen.state) return { changed: false, state: st };
+    seen.state = st;
+    watch.onState(p.pane_id, st);
+    return { changed: true, state: st };
   }
 
   // S83: Codex has no pane-status hooks, so tickWatch reads each review pane's state (from its exit
@@ -425,13 +449,14 @@ function createDispatchCore(deps) {
   async function pollCodex() {
     const out = [];
     for (const [paneId, seen] of codexSeen) {
-      if (seen.final) continue;
+      if (seen.final && (seen.state === 'turn_ended' || seen.state === 'gone')) continue;
       const p = panes.get(paneId);
       if (!p) continue;
-      const st = await liveState(p);
-      if (st === seen.state) continue;
-      seen.state = st;
-      watch.onState(paneId, st);
+      // The state is fed to the lane watch even once the card is final (read_receipt may have read it
+      // first), so the turn's end is seen; the receipt is read again only on a change or a read error.
+      const { changed, state: st } = await syncCodex(p);
+      if (seen.final) continue;
+      if (!changed && !seen.retry) continue;
       if (st !== 'turn_ended' && st !== 'gone') continue;
       let r;
       try { r = await adapterFor(p.provider).receipt(paneId); } catch (e) {
@@ -483,6 +508,8 @@ function createDispatchCore(deps) {
   function signal(sig) {
     if (!sig) return;
     if (sig.type === 'rebrief_allowed' || sig.type === 'lane_failed') failTicks.set(sig.pane_id, ++tick);
+    // S83: a Codex review lane is never re-briefed (lane_runs_once); its red card already says what failed.
+    if (sig.type === 'rebrief_allowed' && panes.has(sig.pane_id) && panes.get(sig.pane_id).provider === 'codex') return;
     if (sig.type === 'lane_failed') {
       const p = panes.get(sig.pane_id);
       const why = p ? record({ kind: 'state', task_id: p.task_id, lane_id: p.lane_id, pane_id: sig.pane_id, to: 'needs_you',

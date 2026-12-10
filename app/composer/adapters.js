@@ -6,7 +6,8 @@
 // Every call that has a side effect writes its intent to the event log FIRST and does nothing if that
 // write fails (docs/COMPOSER-V1.md "V5": intent first). The adapter decides nothing about tiers,
 // models, lanes or authority: those are the dispatch server's checks (S77) and the launcher's
-// existing guards, which run inside `launch`. It never kills a process: `interrupt` sends Esc only,
+// existing guards, which run inside `launch` (except the Codex review lane's own launch-line checks,
+// S83: its model, effort and paths, below). It never kills a process: `interrupt` sends Esc only,
 // and there is no other call (assertAdapter refuses an adapter with a `kill`).
 //
 // Its dependencies are passed in, so the tests drive it without Electron or a real pane:
@@ -109,7 +110,8 @@ function common(deps, provider) {
     if (!res || res.ok !== true) onFail((res && res.reason) || 'no answer from the event log');
   }
 
-  async function launchAndRecord(t, req) {
+  // accept(res): optional (S83); a reason when the launcher's answer doesn't confirm what was asked.
+  async function launchAndRecord(t, req, accept) {
     let res;
     try { res = await deps.launch(req); }
     catch (e) { res = { ok: false, reason: `the launcher threw: ${e && e.message ? e.message : String(e)}` }; }
@@ -122,6 +124,16 @@ function common(deps, provider) {
       let detail = reason;
       logAfter({ kind: 'refusal', tool: 'start_pane', code: 'launcher_guard_denied', message: `${REFUSAL_CODES.launcher_guard_denied} (${reason})`.slice(0, 500) },
         (why) => { detail = `${reason}; refusal not recorded: ${why}`; });
+      throw new AdapterError('launcher_guard_denied', detail);
+    }
+    const notAccepted = typeof accept === 'function' ? accept(res) : null;
+    if (notAccepted) {
+      // A pane runs, but not what was asked: recorded (so recovery and the card see it) and refused.
+      Object.assign(t, { pane_id: res.pane_id, session_id: null, last_state: 'starting', ever_ran: true, review: null });
+      book.put(t);
+      let detail = `pane ${res.pane_id} started, but ${notAccepted}; a pane may be running that is not the read-only review: check the open panes`;
+      logAfter({ kind: 'state', task_id: t.task_id, lane_id: t.lane_id, pane_id: res.pane_id, to: 'starting', reason: String(notAccepted).slice(0, 300) },
+        (why) => { detail += `; state not recorded: ${why}`; });
       throw new AdapterError('launcher_guard_denied', detail);
     }
     const warnings = [];
@@ -316,7 +328,10 @@ function createClaudeAdapter(deps) {
 // when the process ends. Besides the common dependencies it takes:
 //   write(pane_id, data)   the PTY write path (Esc for interrupt)
 //   review                 codex-review.js createReviewFiles({ root }): prepare(), ended(), read()
-//   codexVersion()         the installed Codex CLI's version ("0.142.3"); the lane is pinned to it
+//   codexVersion()         the installed Codex CLI's version ("0.142.3"), or a promise of it (it may
+//                          be read once and cached); the lane is pinned to it
+//   launch(req)            as for Claude, and for a review lane it must run req.codex_review.command
+//                          and answer codex_review: true; any other answer is refused (fail closed)
 //   now()                  optional clock
 // `status(pane_id)` here only says whether the pane is still open (null when it is gone): Codex has
 // no pane-status hooks, so the state comes from the exit file the launch line writes.
@@ -345,6 +360,8 @@ function createCodexAdapter(deps) {
     throw new AdapterError('launcher_guard_denied', detail);
   }
   const err = (e) => (e && e.message ? e.message : String(e)).slice(0, 200);
+  // The pane is closed: no answer, or a status that says gone.
+  const isGone = (live) => live === null || live === undefined || (typeof live === 'object' && live.state === 'gone');
 
   const adapter = {
     // opts.brief: the review brief (codex-review.js buildReviewBrief), built by the dispatch core
@@ -358,7 +375,7 @@ function createCodexAdapter(deps) {
       }
       // The pin (V6) and the launch line's own checks run before anything is recorded or written.
       let version;
-      try { version = deps.codexVersion(); } catch (e) { throw new AdapterError('launcher_guard_denied', `the Codex CLI's version could not be read: ${err(e)}`); }
+      try { version = await deps.codexVersion(); } catch (e) { throw new AdapterError('launcher_guard_denied', `the Codex CLI's version could not be read: ${err(e)}`); }
       const pin = codexReview.checkPin(version);
       if (pin) throw new AdapterError('launcher_guard_denied', pin);
       return c.once(s, async () => {
@@ -371,7 +388,8 @@ function createCodexAdapter(deps) {
         const t = { ...s, pane_id: null, session_id: null, last_state: null, ever_ran: false, review: files, since: iso() };
         c.book.put(t);
         return c.launchAndRecord(t, { ...s, role: s.role || null, session_id: null, resume: false,
-          codex_review: { command: line.command, brief_file: files.brief_file, output_file: files.output_file, exit_file: files.exit_file } });
+          codex_review: { command: line.command, brief_file: files.brief_file, output_file: files.output_file, exit_file: files.exit_file } },
+        (res) => (res.codex_review === true ? null : 'the launcher did not confirm it ran the review lane\'s command'));
       });
     },
 
@@ -390,7 +408,7 @@ function createCodexAdapter(deps) {
       try { live = deps.status(paneId); } catch (e) { throw new AdapterError('unknown_pane', `the pane's state could not be read: ${err(e)}`); }
       let state;
       let reason;
-      if (live === null || live === undefined) { state = 'gone'; reason = 'the pane is closed'; }
+      if (isGone(live)) { state = 'gone'; reason = 'the pane is closed'; }
       else if (!t.review) { state = 'working'; reason = 'a resumed Codex pane: Mako has no exit file for it, so read the pane'; }
       else {
         let ended;
@@ -398,7 +416,18 @@ function createCodexAdapter(deps) {
         state = ended ? 'turn_ended' : 'working';
         if (ended) reason = 'codex exec has ended';
       }
-      if (t.last_state !== state) { t.last_state = state; t.since = iso(); }
+      const warnings = [];
+      if (t.last_state !== state) {
+        t.last_state = state;
+        t.since = iso();
+        // The end is recorded, so after a restart recovery folds a finished review as ended, not
+        // as running (Codex has no pane-status hooks to record it).
+        if (state === 'turn_ended' || state === 'gone') {
+          c.logAfter({ kind: 'state', task_id: t.task_id, lane_id: t.lane_id, pane_id: paneId, to: state, ...(reason ? { reason } : {}) },
+            (why) => warnings.push(`state not recorded: ${why}`));
+        }
+      }
+      if (warnings.length) reason = `${reason || state}; ${warnings.join('; ')}`.slice(0, 300);
       return { ...base, state, since: t.since || iso(), ...(reason ? { reason } : {}) };
     },
 
@@ -410,30 +439,38 @@ function createCodexAdapter(deps) {
       if (!t.review) {
         r = { receipt_state: 'unreadable', reason: 'no review output on record for this pane (a resumed Codex pane writes none); read the pane' };
       } else {
+        // Mako's own read failures are never charged to Codex (the lane watch's read_error).
+        // The card stays running and the dispatch core reads it again at the next tick.
         let read;
         let live;
-        try { read = rv.read(t.review); live = deps.status(paneId); } catch (e) {
-          // Mako's own read failed: never charged to Codex (the lane watch's read_error).
-          return { pane_id: paneId, receipt_state: 'unreadable', reason: `the review's files could not be read: ${err(e)}`, why: 'read_error' };
+        let failed = null;
+        try { read = rv.read(t.review); } catch (e) { failed = `the review's files could not be read: ${err(e)}`; }
+        if (!failed) { try { live = deps.status(paneId); } catch (e) { failed = `the pane's state could not be read: ${err(e)}`; } }
+        if (failed) {
+          r = { receipt_state: 'unreadable', reason: failed, why: 'read_error' };
+          return { pane_id: paneId, receipt_state: 'unreadable', reason: failed, why: 'read_error',
+            review_card: codexReview.reviewCard({ lane_id: t.lane_id, result: r }) };
         }
-        r = codexReview.reviewResult(read, { paneGone: live === null || live === undefined });
+        r = codexReview.reviewResult(read, { paneGone: isGone(live) });
       }
       const event = { kind: 'receipt', pane_id: paneId, receipt_state: r.receipt_state,
         ...(r.receipt_state === 'ok' ? { receipt: r.receipt } : {}), ...(r.receipt_state === 'unreadable' ? { reason: r.reason } : {}) };
       const warnings = [];
       c.logAfter(event, (reason) => warnings.push(`receipt not recorded: ${reason}`));
       return { pane_id: paneId, receipt_state: r.receipt_state, ...(r.receipt_state === 'ok' ? { receipt: r.receipt } : {}),
-        ...(r.receipt_state === 'unreadable' ? { reason: r.reason } : {}),
+        ...(r.receipt_state === 'unreadable' ? { reason: r.reason } : {}), ...(r.why ? { why: r.why } : {}),
         review_card: codexReview.reviewCard({ lane_id: t.lane_id, result: r }), ...(warnings.length ? { warnings } : {}) };
     },
 
-    // S76's resume (`codex resume` with the session Codex reported). A resumed pane is an ordinary
-    // Codex session, not the exec review: it has no output file, so its receipt says so.
-    async resume(target, approval) {
-      const res = await c.resume(target, approval);
-      const t = c.book.pane(res.pane_id);
-      if (t) t.review = null;
-      return res;
+    // A review lane is never restarted: S76's restart (`codex resume`, or a fresh `codex` for a lane
+    // that never ran) would start an ordinary Codex session, not the read-only review. Blue drops it
+    // and starts a new review from the plan card.
+    async resume(target) {
+      if (!target || typeof target !== 'object') throw new AdapterError('invalid_arguments', 'resume needs a task_id and lane_id');
+      const t = c.book.lane(target.task_id, target.lane_id);
+      if (!t) throw new AdapterError('unknown_plan', 'no such task in the event log');
+      if (t.provider !== 'codex') throw new AdapterError('invalid_arguments', `the task runs on ${t.provider}`);
+      throw new AdapterError('launcher_guard_denied', 'a Codex review lane is not restarted (a restart would not be the read-only review); Drop it and start a new review from the plan card');
     },
 
     // Esc only, as for Claude. `codex exec` may ignore it (the card says so); Mako never ends it.
