@@ -65,7 +65,20 @@ test('detect-secrets\' own plugin tests pass on the port (should_flag cases)', (
   for (const c of fixture.upstream_cases) {
     const masker = createSecretMasker({ detectors: [byClass.get(c.class)], entropy: false });
     const text = dec(c.text);
-    assert.equal(masker.find(text).length > 0, c.should_flag, `${c.file}: ${c.should_flag ? 'missed' : 'flagged'} ${JSON.stringify(text)}`);
+    const spans = masker.find(text);
+    assert.equal(spans.length > 0, c.should_flag, `${c.file}: ${c.should_flag ? 'missed' : 'flagged'} ${JSON.stringify(text)}`);
+    if (!c.should_flag || c.class === 'JwtTokenDetector') continue; // upstream yields only formally valid JWTs
+    // The whole secret is masked, not a part of it: every span upstream would yield (each non-empty
+    // group, or the whole match) lies inside a masked span. verify-patterns.js checks the same on
+    // generated samples when the patterns are converted; this keeps it checked in CI.
+    for (const p of byClass.get(c.class).patterns) {
+      for (const m of text.matchAll(new RegExp(p.source, `${p.flags}dg`))) {
+        const want = m.length === 1 ? [m.indices[0]] : m.indices.slice(1).filter((x, i) => x && m[i + 1]);
+        for (const [a, b] of want) {
+          assert.ok(spans.some((sp) => sp.start <= a && sp.end >= b), `${c.file}: characters ${a} to ${b} of ${JSON.stringify(text)} not masked`);
+        }
+      }
+    }
   }
 });
 
@@ -112,6 +125,22 @@ test('a match whose groups don\'t hold the secret masks the whole match (Slack a
   assert.ok(rt.text.startsWith('hook [secret masked: '), rt.text);
 });
 
+test('a private key is masked whole, from its header line to its END line, not only the header', () => {
+  const masker = createSecretMasker();
+  const body = ['MIIEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE', 'FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE'];
+  // Built at run time from plainly fake lines, as the other fake keys here are.
+  const line = (word, kind) => `-----${word} ${kind} PRIVATE KEY-----`;
+  const pem = [line('BEGIN', 'RSA'), ...body, line('END', 'RSA')].join('\n');
+  const r = masker.mask(`Here is the key:\n${pem}\nThat is all.`);
+  assert.equal(r.text, 'Here is the key:\n[secret masked: Private Key]\nThat is all.');
+  // No END line: everything from the header on is masked (fails safe).
+  const cut = masker.mask(`key:\n${line('BEGIN', 'OPENSSH')}\n${body[0]}\nmore text`);
+  assert.equal(cut.text, 'key:\n[secret masked: Private Key]');
+  // Two keys: each block is masked, and the text between them is kept.
+  const two = masker.mask(`${pem}\nbetween\n${pem}`);
+  assert.equal(two.text, '[secret masked: Private Key]\nbetween\n[secret masked: Private Key]');
+});
+
 test('Mako\'s own detectors mask Anthropic keys and OpenAI project keys, which upstream misses', () => {
   const ant = `sk-ant-api03-${'A'.repeat(93)}AA`;
   const oai = `sk-proj-${'A'.repeat(40)}`;
@@ -122,8 +151,16 @@ test('Mako\'s own detectors mask Anthropic keys and OpenAI project keys, which u
   assert.equal(masker.mask(`use ${ant} please`).text, 'use [secret masked: Anthropic API Key] please');
   assert.equal(masker.mask(`use ${oai}`).text, 'use [secret masked: OpenAI API Key]');
   assert.deepEqual(MAKO_DETECTORS.map((d) => d.class), ['MakoAnthropicKeyDetector', 'MakoOpenAIProjectKeyDetector']);
-  // Words that only start the same way are left alone.
+  // The other key forms, and a key right after an underscore (an env-style name).
+  for (const k of [`sk-ant-admin01-${'B'.repeat(40)}`, `sk-svcacct-${'C'.repeat(40)}`, `sk-admin-${'D'.repeat(40)}`]) {
+    assert.equal(masker.mask(`k ${k}`).valid, false, `${k.slice(0, 12)} is masked`);
+  }
+  assert.equal(masker.mask(`KEY_${ant}`).text, 'KEY_[secret masked: Anthropic API Key]');
+  // Words that only start the same way are left alone, and so is one inside a longer word.
   assert.equal(masker.mask('the sk-ant- prefix and sk-proj- prefix').valid, true);
+  assert.equal(masker.mask(`task-ant-api03-${'A'.repeat(30)}`).valid, true);
+  // An empty detector list is refused, never a masker that masks almost nothing.
+  assert.throws(() => createSecretMasker({ detectors: [] }), (e) => e instanceof MaskerError && /no detectors/.test(e.message));
 });
 
 test('overlapping finds merge into one placeholder naming every type', () => {
@@ -141,7 +178,7 @@ test('the high-entropy checks follow detect-secrets\' own tests', () => {
     ['Base64 High Entropy String', 'c3VwZXIgc2VjcmV0IHZhbHVl', 'c3VwZXIgbG9uZyBzdHJpbmcgc2hvdWxkIGNhdXNlIGVub3VnaCBlbnRyb3B5'],
     ['Base64 High Entropy String', 'Zrm-ySTAq7D2sHk=', 'I6FwzQZFL9l-44nviI1F04OTmorMaVQf9GS4Oe07qxL_vNkW6CRas4Lo42vqJMT0M6riJfma_f-pTAuoX2U='],
   ];
-  const masker = createSecretMasker({ detectors: [] });
+  const masker = createSecretMasker({ detectors: [], entropyOnly: true });
   for (const [type, non, secret] of cases) {
     const has = (line) => masker.find(line).some((f) => f.type === type);
     assert.equal(has(`'${non}'`), false, `${type} '${non}'`);

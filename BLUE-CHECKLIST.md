@@ -2144,9 +2144,12 @@ refusal until it is done.
     new role file. It ticks this with the date.
 
 Step 114 is a PC check (D-095): it covers a security guard, LLM Guard's injection detector, and no
-automatic test can run it yet, because the detector's model can't be downloaded in CI or in a cloud
-session (huggingface.co is refused there; verified in the S93 session, 2026-12-10). Issue
-#654 tracks running it in CI instead.
+automatic test runs it yet. A cloud session can't download the model (huggingface.co is refused
+there; verified in the S93 session, 2026-12-10). Whether CI's Windows runners can reach it is not
+verified; a CI test would download the model on every run unless the CI workflow caches it, and
+the workflow is a sensitive area (`.github/`) S93 did not change (builder's reading of D-095's
+"no automatic test can cover it"). Issue #654 tracks running it in CI; once it does, this step is
+cut.
 
 - [ ] **114. Run LLM Guard's real-model check once after the "S93: LLM Guard" PR merges.** On H1,
   any evening (Tuesday or Friday PC checks); the one-time model download takes as long as it takes
@@ -2156,12 +2159,15 @@ session (huggingface.co is refused there; verified in the S93 session, 2026-12-1
   - It downloads LLM Guard's detector model (protectai/deberta-v3-base-prompt-injection-v2, at the
     revision LLM Guard pinned) into that folder once, then runs LLM Guard's own 60 test prompts
     through the same check the Composer uses. The prompts are never printed.
-  - Pass: the last line starts `60 of 60 cases agree` and the command ends without `FAIL`. Copy
-    that last line to any agent.
-  - If it says `FAIL: the detector did not load`, copy the whole line to any agent: the Composer
-    would refuse every receipt the same way, visibly, until it is fixed.
-  - *Done when:* you send any agent the last line, and it agrees on all 60; the agent ticks this
-    with the date and the line.
+  - Then run the same command again without `--download`: it must load the model from that folder
+    alone, as the Composer does once the model is there.
+  - Pass: both runs' last line starts `60 of 60 cases agree` and neither prints `FAIL`.
+  - Otherwise, copy everything both runs printed to any agent. A `case N (...)` line names a
+    disagreement by number, length and chunk count (the prompts are never printed); a
+    `FAIL: the detector did not load` line means the Composer would refuse every receipt the same
+    way, visibly, until it is fixed.
+  - *Done when:* you send any agent both runs' output and both agree on all 60 (or the agent
+    explains each disagreement in a PR); the agent ticks this with the date and the lines.
 
 ## Coming up this month (the runner will ask when it gets there)
 

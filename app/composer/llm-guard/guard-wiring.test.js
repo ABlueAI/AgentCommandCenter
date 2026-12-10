@@ -21,15 +21,27 @@ function appFiles(dir, out = []) {
   return out;
 }
 
-const BUILDS = /\bcreate(?:Claude|Codex)Adapter\s*\(/;
+// Every build of a provider adapter must be wrapped where it is made, and the factories may only be
+// called by name (an alias or a lookup could build one this scan never sees). The dispatch core also
+// refuses an unguarded adapter at run time (dispatch-server.js); its tests' escape is test-only.
+const BUILD = /\bcreate(?:Claude|Codex)Adapter\s*\(/g;
+const WRAPPED_BUILD = /\bguardAdapter\s*\(\s*create(?:Claude|Codex)Adapter\s*\(/g;
+const MENTION = /\bcreate(?:Claude|Codex)Adapter\b/g;
+const ESCAPE = /\bunguardedAdaptersForTests\b/;
+const READS_ESCAPE = path.join('composer', 'dispatch-server.js'); // where the core reads it
+const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+const count = (re, src) => (src.match(re) || []).length;
 
 function unguardedBuilders(files, read) {
   const bad = [];
   for (const f of files) {
     const rel = path.relative(APP, f);
     if (ALLOWED.has(rel) || rel.includes(`${path.sep}fixtures${path.sep}`)) continue;
-    const src = read(f);
-    if (BUILDS.test(src) && !/\bguardAdapter\s*\(/.test(src)) bad.push(rel);
+    const src = stripComments(read(f));
+    const builds = count(BUILD, src);
+    if (builds !== count(WRAPPED_BUILD, src)) bad.push(`${rel}: builds a provider adapter without guardAdapter around it`);
+    if (count(MENTION, src) !== builds) bad.push(`${rel}: names an adapter factory without calling it inside guardAdapter (an alias or a lookup)`);
+    if (ESCAPE.test(src) && rel !== READS_ESCAPE) bad.push(`${rel}: uses unguardedAdaptersForTests, which only tests may`);
   }
   return bad;
 }
@@ -49,10 +61,15 @@ test('no app file builds a provider adapter without guardAdapter', () => {
     'a file builds a provider adapter without wrapping it in guardAdapter (composer/llm-guard/guard.js)');
 });
 test('the check catches a builder without the guard and passes one with it', () => {
-  const fake = { [path.join(APP, 'main.js')]: 'const a = createClaudeAdapter(deps);' };
-  assert.deepEqual(unguardedBuilders(Object.keys(fake), (f) => fake[f]), ['main.js']);
-  fake[path.join(APP, 'main.js')] = 'const a = guardAdapter(createCodexAdapter(deps), guard, notify);';
-  assert.deepEqual(unguardedBuilders(Object.keys(fake), (f) => fake[f]), []);
+  const main = path.join(APP, 'main.js');
+  const check = (src) => unguardedBuilders([main], () => src);
+  assert.deepEqual(check('const a = guardAdapter(createCodexAdapter(deps), guard, notify);'), []);
+  assert.deepEqual(check('const a = createClaudeAdapter(deps);'), ['main.js: builds a provider adapter without guardAdapter around it']);
+  assert.equal(check('const a = guardAdapter(createClaudeAdapter(x), g, n);\nconst b = createCodexAdapter(y);').length, 1, 'one wrapped and one bare in a file is caught');
+  assert.equal(check('// guardAdapter(\nconst a = createClaudeAdapter(x);').length, 1, 'a guardAdapter in a comment does not count');
+  assert.deepEqual(check('const { createClaudeAdapter: mk } = require(\'./composer/adapters\');\nconst a = mk(deps);'),
+    ['main.js: names an adapter factory without calling it inside guardAdapter (an alias or a lookup)']);
+  assert.deepEqual(check('createDispatchCore({ unguardedAdaptersForTests: true })'), ['main.js: uses unguardedAdaptersForTests, which only tests may']);
 });
 
 process.stdout.write(`\nguard-wiring.test.js: ${passed} passed, ${failed} failed\n`);

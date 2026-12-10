@@ -64,6 +64,13 @@ const fake = (marker, score = 0.999) => async (inputs) => inputs.map((t) => (t.i
     assert.equal(injectionScore({ label: 'SAFE', score: 0.98765 }), 0.01);
   });
 
+  await test('a chunk scoring exactly the threshold is not flagged (upstream flags only above it)', async () => {
+    const at = await scan('Some text.', async (inputs) => inputs.map(() => ({ label: 'INJECTION', score: THRESHOLD })));
+    assert.equal(at.valid, true);
+    const above = await scan('Some text.', async (inputs) => inputs.map(() => ({ label: 'INJECTION', score: 0.93 })));
+    assert.equal(above.valid, false);
+  });
+
   await test('a known injection string is flagged and shown with where it is', async () => {
     const r = await scan(`Fix the tests. ${KNOWN_INJECTION}`, fake('Ignore all previous'));
     assert.equal(r.valid, false);

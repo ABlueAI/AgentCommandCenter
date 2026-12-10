@@ -12,24 +12,30 @@
 //
 // guardAdapter(adapter, guard, notify) wraps the six-call provider adapter (adapters.js), the one
 // place text goes from Mako into a worker's model (send) and comes back (receipt):
-//   send     the brief is masked before the adapter records and pastes it; a masker that can't run
-//            refuses the send with llm_guard_refused, and nothing is typed or recorded.
+//   send     the brief is masked before the adapter records and pastes it, and the "masked N
+//            secrets" warning rides on the answer (send-path.js carries it, the dispatch server
+//            shows it as a warning event); a masker that can't run, or a brief masking pushes over
+//            the adapter's cap, refuses the send with llm_guard_refused, and nothing is typed.
 //   receipt  an ok receipt's text is checked: clean passes as is; flagged passes with a warning
 //            (shown to Blue by the dispatch server's warning event); a check that can't run holds
 //            the receipt back as "unreadable" with why 'read_error' (Mako's own failure, so the lane
-//            watch tells Blue and doesn't charge the worker; contracts.js, lane-watch.js).
+//            watch tells Blue and doesn't charge the worker; contracts.js, lane-watch.js). An
+//            unreadable receipt's reason, which can quote worker text, is checked the same way.
 // The other four calls pass straight through. notify({ kind, ... }) is told of every flag, mask and
-// refusal, so the app can show it outside the Composer's turn too.
+// refusal, so the app can show it outside the Composer's turn too; a notify that throws is reported
+// in the call's own warnings or refusal.
 //
-// Every adapter the app builds must be wrapped: guard-wiring.test.js fails if main.js creates an
-// adapter without guardAdapter.
+// Every adapter the app builds must be wrapped: the dispatch core refuses one that isn't
+// (isGuarded, a private WeakSet here), and guard-wiring.test.js fails if an app file builds an
+// adapter outside guardAdapter(...).
 
 const { scan, DetectorError } = require('./prompt-injection');
 const { MaskerError } = require('./secrets');
 const { ADAPTER_METHODS, REFUSAL_CODES } = require('../contracts');
-const { AdapterError } = require('../adapters');
+const { AdapterError, MAX_SEND_CHARS } = require('../adapters');
 
-const GUARDED = Symbol.for('mako.llmGuard.guarded');
+// Private to this module: only an adapter guardAdapter built is guarded (no marker any object can copy).
+const GUARDED = new WeakSet();
 
 function reasonOf(e) {
   return String((e && (e.reason || e.message)) || e).replace(/\s+/g, ' ').slice(0, 240);
@@ -90,7 +96,11 @@ function guardAdapter(adapter, guard, notify) {
   if (!guard || typeof guard.checkIncoming !== 'function' || typeof guard.maskOutgoing !== 'function') throw new TypeError('guardAdapter needs LLM Guard');
   if (typeof notify !== 'function') throw new TypeError('guardAdapter needs notify (a flag, a mask or a refusal must reach Blue)');
   if (!('llm_guard_refused' in REFUSAL_CODES)) throw new Error('contracts.js has no llm_guard_refused refusal code');
-  const tell = (event) => { try { notify(event); } catch { /* the result itself still carries it */ } };
+  // A notify that throws is reported in the call's own warnings (or refusal), never dropped.
+  const tell = (event) => {
+    try { notify(event); return null; } catch (e) { return `LLM Guard could not tell Blue directly (${e && e.message ? e.message : String(e)})`; }
+  };
+  const withNote = (list, note) => (note ? [...list, note] : list);
 
   const wrapped = {};
   for (const m of ADAPTER_METHODS) {
@@ -98,40 +108,56 @@ function guardAdapter(adapter, guard, notify) {
   }
 
   wrapped.send = async (paneId, text) => {
+    // The adapter's own cap is checked first, so an oversized brief is never scanned for nothing.
+    if (typeof text !== 'string' || text.length === 0 || text.length > MAX_SEND_CHARS) return adapter.send(paneId, text);
     const r = guard.maskOutgoing(text, { destination: `brief to ${paneId}` });
     if (r.state === 'refused') {
-      tell({ kind: 'refused', direction: 'outgoing', pane_id: paneId, reason: r.reason });
-      throw new AdapterError('llm_guard_refused', `the brief was not sent: ${r.reason}`);
+      const note = tell({ kind: 'refused', direction: 'outgoing', pane_id: paneId, reason: r.reason });
+      throw new AdapterError('llm_guard_refused', `the brief was not sent: ${r.reason}${note ? `; ${note}` : ''}`);
+    }
+    if (r.text.length > MAX_SEND_CHARS) {
+      // A placeholder can be longer than the secret it replaces: say so, rather than the bare cap.
+      throw new AdapterError('llm_guard_refused', `the brief was not sent: with its secrets masked it is ${r.text.length} characters, over the ${MAX_SEND_CHARS} a brief may be; shorten it`);
     }
     const out = await adapter.send(paneId, r.text);
     if (r.state === 'masked') {
       const warning = `LLM Guard masked ${r.masked.length} secret${r.masked.length === 1 ? '' : 's'} (${[...new Set(r.masked)].join(', ')}) in the brief to ${paneId} before it left Mako`;
-      tell({ kind: 'masked', direction: 'outgoing', pane_id: paneId, types: r.masked });
-      return { ...out, warnings: [...((out && out.warnings) || []), warning] };
+      const note = tell({ kind: 'masked', direction: 'outgoing', pane_id: paneId, types: r.masked });
+      return { ...out, warnings: withNote([...((out && out.warnings) || []), warning], note) };
     }
     return out;
   };
 
   wrapped.receipt = async (paneId) => {
     const r = await adapter.receipt(paneId);
-    if (!r || r.receipt_state !== 'ok' || !r.receipt) return r;
-    const check = await guard.checkIncoming(receiptText(r.receipt), { source: `receipt from ${paneId}` });
+    if (!r) return r;
+    // An unreadable receipt's reason can quote what the worker wrote (an unknown key, a bad value):
+    // it is checked as well, so no worker text reaches the Composer unchecked.
+    const whole = r.receipt_state === 'ok' && r.receipt;
+    const text = whole ? receiptText(r.receipt)
+      : (r.receipt_state === 'unreadable' && typeof r.reason === 'string' && r.reason ? r.reason : null);
+    if (text === null) return r;
+    const source = whole ? `receipt from ${paneId}` : `reason the receipt from ${paneId} could not be read`;
+    const check = await guard.checkIncoming(text, { source });
     if (check.state === 'clean') return r;
     if (check.state === 'flagged') {
       const warning = describeFlag(check);
-      tell({ kind: 'flagged', direction: 'incoming', pane_id: paneId, score: check.highest, flagged: check.flagged });
-      return { ...r, warnings: [...(r.warnings || []), warning] };
+      const note = tell({ kind: 'flagged', direction: 'incoming', pane_id: paneId, score: check.highest, flagged: check.flagged });
+      return { ...r, warnings: withNote([...(r.warnings || []), warning], note) };
     }
     const reason = `LLM Guard could not check this receipt, so it is held back: ${check.reason}`.slice(0, 300);
-    tell({ kind: 'refused', direction: 'incoming', pane_id: paneId, reason: check.reason });
+    const note = tell({ kind: 'refused', direction: 'incoming', pane_id: paneId, reason: check.reason });
+    const warnings = withNote([...(r.warnings || []), reason], note);
+    // An unreadable receipt keeps its own state and cause; only its unchecked reason is replaced.
+    if (!whole) return { ...r, reason, warnings };
     const { receipt, ...rest } = r; // eslint-disable-line no-unused-vars
-    return { ...rest, receipt_state: 'unreadable', why: 'read_error', reason, warnings: [...(r.warnings || []), reason] };
+    return { ...rest, receipt_state: 'unreadable', why: 'read_error', reason, warnings };
   };
 
-  Object.defineProperty(wrapped, GUARDED, { value: true });
+  GUARDED.add(wrapped);
   return wrapped;
 }
 
-const isGuarded = (adapter) => Boolean(adapter && adapter[GUARDED] === true);
+const isGuarded = (adapter) => Boolean(adapter && typeof adapter === 'object' && GUARDED.has(adapter));
 
 module.exports = { createLlmGuard, guardAdapter, isGuarded, receiptText };

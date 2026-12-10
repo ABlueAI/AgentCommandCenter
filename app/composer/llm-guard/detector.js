@@ -94,28 +94,39 @@ function createInjectionDetector(deps) {
         settle(`the detector could not be started (${e && e.message ? e.message : String(e)})`);
         return;
       }
+      // Every handler is tied to the child it was attached to: a child that was killed (a failure,
+      // close()) and is still reporting never fails or readies the one a reload() started.
+      const me = child;
+      const mine = () => child === me;
+      const failMine = (w) => { settle(w); if (mine()) fail(w); };
       let buf = '';
       let stderr = '';
-      child.on('error', (e) => { const w = `the detector could not be started (${e && e.message ? e.message : String(e)})`; settle(w); fail(w); });
-      child.stderr.on('data', (c) => { if (stderr.length < STDERR_MAX) stderr += String(c).slice(0, STDERR_MAX - stderr.length); });
-      child.on('exit', (code, signal) => {
+      me.on('error', (e) => failMine(`the detector could not be started (${e && e.message ? e.message : String(e)})`));
+      // A write to a child that has just died reports EPIPE here, later, not as a throw from write().
+      me.stdin.on('error', (e) => failMine(`the detector could not be sent the text (${e && e.message ? e.message : String(e)})`));
+      me.stdout.on('error', (e) => failMine(`the detector's answers could not be read (${e && e.message ? e.message : String(e)})`));
+      me.stderr.on('error', () => { /* only the reason's tail is read from stderr; stdout and close still report */ });
+      me.stderr.on('data', (c) => { if (stderr.length < STDERR_MAX) stderr += String(c).slice(0, STDERR_MAX - stderr.length); });
+      // 'close', not 'exit': it comes after stdout has ended, so a fatal line the child wrote just
+      // before it exited is read first and its reason is the one reported.
+      me.on('close', (code, signal) => {
+        if (!mine()) { settle(reason || 'the detector was stopped'); return; }
         const tail = stderr.trim().split(/\r?\n/).slice(-1)[0];
-        const w = `the detector stopped (${signal ? `signal ${signal}` : `exit ${code}`})${tail ? `: ${tail.slice(0, 200)}` : ''}`;
-        settle(w);
-        fail(w);
+        failMine(`the detector stopped (${signal ? `signal ${signal}` : `exit ${code}`})${tail ? `: ${tail.slice(0, 200)}` : ''}`);
       });
-      child.stdout.on('data', (c) => {
+      me.stdout.on('data', (c) => {
+        if (!mine()) return;
         buf += String(c);
-        if (buf.length > LINE_MAX && !buf.includes('\n')) { const w = 'the detector wrote a line over the size cap'; settle(w); fail(w); return; }
+        if (buf.length > LINE_MAX && !buf.includes('\n')) { failMine('the detector wrote a line over the size cap'); return; }
         let nl;
         while ((nl = buf.indexOf('\n')) >= 0) {
           const line = buf.slice(0, nl);
           buf = buf.slice(nl + 1);
           let msg;
-          try { msg = JSON.parse(line); } catch { const w = 'the detector wrote a line that is not JSON'; settle(w); fail(w); return; }
+          try { msg = JSON.parse(line); } catch { failMine('the detector wrote a line that is not JSON'); return; }
           if (!settled) {
             if (msg && msg.ready === true) { state = 'ready'; settle(null); continue; }
-            settle(msg && typeof msg.fatal === 'string' ? msg.fatal.slice(0, 300) : 'the detector answered before it was ready');
+            failMine(msg && typeof msg.fatal === 'string' ? msg.fatal.slice(0, 300) : 'the detector answered before it was ready');
             return;
           }
           const p = msg && Number.isInteger(msg.id) ? pending.get(msg.id) : undefined;

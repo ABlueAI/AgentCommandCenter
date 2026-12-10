@@ -25,7 +25,9 @@ function fakeChild() {
   c.stderr = new EventEmitter();
   c.written = [];
   c.killed = false;
-  c.stdin = { write: (s) => { if (c.stdinBroken) throw new Error('EPIPE'); c.written.push(JSON.parse(s)); } };
+  c.stdin = new EventEmitter();
+  // A real pipe to a dead child reports EPIPE later, as an 'error' event, never as a throw.
+  c.stdin.write = (s) => { if (c.stdinBroken) setImmediate(() => c.stdin.emit('error', new Error('write EPIPE'))); else c.written.push(JSON.parse(s)); return true; };
   c.kill = () => { c.killed = true; };
   c.say = (obj) => c.stdout.emit('data', Buffer.from(`${typeof obj === 'string' ? obj : JSON.stringify(obj)}\n`));
   return c;
@@ -87,7 +89,7 @@ process.on('exit', () => { if (!finished) { console.error('detector.test.js exit
       [(c) => c.say({ fatal: 'the detector model did not load: fetch failed' }), /did not load: fetch failed/],
       [(c) => c.say('not json'), /not JSON/],
       [(c) => c.say({ id: 1, results: [] }), /answered before it was ready/],
-      [(c) => { c.stderr.emit('data', 'onnxruntime: DLL load failed\n'); c.emit('exit', 1, null); }, /stopped \(exit 1\): onnxruntime: DLL load failed/],
+      [(c) => { c.stderr.emit('data', 'onnxruntime: DLL load failed\n'); c.emit('close', 1, null); }, /stopped \(exit 1\): onnxruntime: DLL load failed/],
       [(c) => c.emit('error', new Error('ENOENT')), /could not be started \(ENOENT\)/],
       [(c) => c.stdout.emit('data', Buffer.from('x'.repeat(1024 * 1024 + 1))), /over the size cap/],
     ];
@@ -129,7 +131,7 @@ process.on('exit', () => { if (!finished) { console.error('detector.test.js exit
 
     h = await ready();
     q = h.det.classify(['x']);
-    h.child().emit('exit', null, 'SIGKILL');
+    h.child().emit('close', null, 'SIGKILL');
     await assert.rejects(q, notLoaded(/stopped \(signal SIGKILL\)/));
     assert.equal(h.det.status().state, 'failed');
 
@@ -145,7 +147,7 @@ process.on('exit', () => { if (!finished) { console.error('detector.test.js exit
 
     h = await ready();
     h.child().stdinBroken = true;
-    await assert.rejects(h.det.classify(['x']), notLoaded(/could not be sent the text \(EPIPE\)/));
+    await assert.rejects(h.det.classify(['x']), notLoaded(/could not be sent the text \(write EPIPE\)/));
   });
 
   await test('reload() starts again after a failure, and only then', async () => {
@@ -178,6 +180,52 @@ process.on('exit', () => { if (!finished) { console.error('detector.test.js exit
     const r = childProcess.spawnSync(process.execPath, [path.join(__dirname, 'detector-child.js')], { encoding: 'utf8' });
     assert.equal(r.status, 2);
     assert.match(r.stdout, /"fatal":"started without a cache folder and a download mode"/);
+  });
+
+  await test('a killed child that reports late never fails or readies the one a reload started', async () => {
+    const h = harness();
+    const p1 = h.det.load();
+    const c1 = h.child();
+    c1.say({ fatal: 'the detector model did not load: fetch failed' });
+    await assert.rejects(p1, notLoaded(/fetch failed/));
+    const p2 = h.det.reload();
+    const c2 = h.child();
+    assert.notEqual(c1, c2);
+    c1.say({ ready: true }); // a stale line: ignored
+    c1.emit('close', null, 'SIGTERM'); // the old child's late exit: ignored
+    assert.equal(h.det.status().state, 'loading');
+    assert.equal(c2.killed, false);
+    c2.say({ ready: true, model: 'm', revision: 'r' });
+    await p2;
+    assert.equal(h.det.status().state, 'ready');
+  });
+
+  await test('close() during a load rejects the load and never leaves it ready', async () => {
+    const h = harness();
+    const p = h.det.load();
+    const c = h.child();
+    h.det.close();
+    c.say({ ready: true }); // already buffered when close() ran: ignored
+    c.emit('close', null, 'SIGTERM');
+    await assert.rejects(p, notLoaded(/closed/));
+    assert.equal(h.det.status().state, 'failed');
+    assert.equal(c.killed, true);
+  });
+
+  await test('a line split across two reads, and answers out of order, reach the right request', async () => {
+    const h = harness();
+    const p = h.det.load();
+    h.child().say({ ready: true });
+    await p;
+    const a = h.det.classify(['a']);
+    const b = h.det.classify(['b']);
+    const [ra, rb] = h.child().written.map((w) => w.id);
+    const line = `${JSON.stringify({ id: rb, results: [{ label: 'SAFE', score: 0.5 }] })}\n`;
+    h.child().stdout.emit('data', Buffer.from(line.slice(0, 7)));
+    h.child().stdout.emit('data', Buffer.from(line.slice(7)));
+    h.child().say({ id: ra, results: [{ label: 'INJECTION', score: 0.99 }] });
+    assert.deepEqual(await a, [{ label: 'INJECTION', score: 0.99 }]);
+    assert.deepEqual(await b, [{ label: 'SAFE', score: 0.5 }]);
   });
 
   process.stdout.write(`\ndetector.test.js: ${passed} passed, ${failed} failed\n`);

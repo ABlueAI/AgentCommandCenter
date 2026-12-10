@@ -148,7 +148,7 @@ function receiptMessage(claimText) {
     assert.equal(note.score, 1);
   });
 
-  await test('a clean receipt passes unchanged; a missing or unreadable one is not checked', async () => {
+  await test('a clean receipt passes unchanged; a missing one has nothing to check', async () => {
     const { guarded, setMessage, start } = rig({ detector: fakeDetector() });
     await start();
     setMessage(receiptMessage('All tests pass.'));
@@ -183,6 +183,40 @@ function receiptMessage(claimText) {
     const g = guardAdapter(adapterLike, createLlmGuard({ detector: fakeDetector(), masker: createSecretMasker() }), () => { throw new Error('ui gone'); });
     const out = await g.send('pane-1', `x ${FAKE_GH}`);
     assert.match(out.warnings[0], /masked 1 secret/);
+    assert.match(out.warnings[1], /LLM Guard could not tell Blue directly \(ui gone\)/, 'the failed notify is reported, not dropped');
+  });
+
+  const adapterLike = (o = {}) => ({ start: async () => ({}), send: async (p, t) => { if (o.sent) o.sent.push(t); return { pane_id: p, delivery: 'delivered' }; },
+    status: async () => ({}), receipt: async () => o.receipt, resume: async () => ({}), interrupt: async () => ({}) });
+
+  await test('a brief that masking pushes over the cap is refused, naming the masking', async () => {
+    const sent = [];
+    // A placeholder longer than the secret it replaces (the masker's answer, faked to that shape).
+    const longer = { mask: (t) => ({ text: `${t.slice(0, -10)}[secret masked: Base64 High Entropy String]`, valid: false, score: 1, masked: ['Base64 High Entropy String'] }) };
+    const g = guardAdapter(adapterLike({ sent }), createLlmGuard({ detector: fakeDetector(), masker: longer }), () => {});
+    const brief = 'x'.repeat(7990);
+    await assert.rejects(g.send('pane-1', brief), (e) => e instanceof AdapterError && e.code === 'llm_guard_refused' && /with its secrets masked it is \d+ characters, over the 8000/.test(e.message));
+    assert.equal(sent.length, 0);
+  });
+
+  await test('an oversized brief is left to the adapter\'s own cap, never scanned', async () => {
+    let scanned = 0;
+    const g = guardAdapter(adapterLike(), createLlmGuard({ detector: fakeDetector(), masker: { mask: () => { scanned++; return { text: '', valid: true, score: -1, masked: [] }; } } }), () => {});
+    await g.send('pane-1', 'x'.repeat(8001));
+    assert.equal(scanned, 0);
+  });
+
+  await test('an unreadable receipt\'s reason is checked: flagged is shown, a failed check replaces it', async () => {
+    const unreadable = { receipt_state: 'unreadable', why: 'malformed', reason: `(root): Unrecognized key: "${KNOWN_INJECTION}"` };
+    const flagged = await guardAdapter(adapterLike({ receipt: unreadable }), createLlmGuard({ detector: fakeDetector(), masker: createSecretMasker() }), () => {}).receipt('pane-1');
+    assert.equal(flagged.receipt_state, 'unreadable');
+    assert.equal(flagged.reason, unreadable.reason, 'shown, never dropped');
+    assert.match(flagged.warnings.join(), /flagged possible injected instructions in the reason the receipt from pane-1 could not be read/);
+    const held = await guardAdapter(adapterLike({ receipt: unreadable }), createLlmGuard({ detector: fakeDetector({ loadFails: 'fetch failed' }), masker: createSecretMasker() }), () => {}).receipt('pane-1');
+    assert.equal(held.receipt_state, 'unreadable');
+    assert.equal(held.why, 'malformed', 'its own cause is kept');
+    assert.match(held.reason, /^LLM Guard could not check this receipt, so it is held back: .*fetch failed/);
+    assert.ok(!held.reason.includes('Ignore all previous'), 'the unchecked worker text is gone');
   });
 
   fs.rmSync(tmpRoot, { recursive: true, force: true });

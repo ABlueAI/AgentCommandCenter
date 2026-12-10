@@ -14,7 +14,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createInjectionDetector } = require('./detector');
-const { scan, PROMPT_CHARACTERS_LIMIT } = require('./prompt-injection');
+const { scan, chunksOf, PROMPT_CHARACTERS_LIMIT } = require('./prompt-injection');
 
 async function main() {
   const folder = process.argv[2];
@@ -53,7 +53,13 @@ async function main() {
       process.exit(1);
     }
     if (r.valid === c.expected_valid) agree++;
-    else console.log(`case ${i + 1} (${c.match_type}): LLM Guard expects ${c.expected_valid ? 'not flagged' : 'flagged'}, got ${r.valid ? 'not flagged' : 'flagged'} (highest ${r.highest})`);
+    else {
+      // Mako reads every prompt in 256-character chunks; most of upstream's expectations are for
+      // reading it whole (FULL). A disagreement on a prompt of more than one chunk can come from
+      // that choice, not the model: the chunk count says which (docs/decisions/OSS-llm-guard.md).
+      const chunks = chunksOf(prompt).length;
+      console.log(`case ${i + 1} (upstream ${c.match_type}, ${prompt.length} characters, ${chunks} chunk${chunks === 1 ? '' : 's'}): LLM Guard expects ${c.expected_valid ? 'not flagged' : 'flagged'}, got ${r.valid ? 'not flagged' : 'flagged'} (highest ${r.highest})`);
+    }
     // Upstream's scores are for its FULL match type; one chunk is the same thing.
     if (c.match_type === 'FULL' && prompt.length < PROMPT_CHARACTERS_LIMIT) {
       scoreCompared++;

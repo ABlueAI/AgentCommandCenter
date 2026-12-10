@@ -23,6 +23,12 @@ function out(obj) {
   process.stdout.write(`${JSON.stringify(obj)}\n`);
 }
 
+// The fatal line is written before the exit, not cut off by it (a pipe write can be asynchronous
+// on Windows): the parent reports this reason, and BLUE-CHECKLIST step 114 asks Blue to copy it.
+function quit(reason) {
+  process.stdout.write(`${JSON.stringify({ fatal: reason })}\n`, () => process.exit(2));
+}
+
 function reasonOf(e) {
   return String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 300);
 }
@@ -31,8 +37,8 @@ async function main() {
   const cacheDir = process.argv[2];
   const mode = process.argv[3];
   if (typeof cacheDir !== 'string' || !cacheDir || (mode !== 'download' && mode !== 'local-only')) {
-    out({ fatal: 'started without a cache folder and a download mode' });
-    process.exit(2);
+    quit('started without a cache folder and a download mode');
+    return;
   }
   let classifier;
   try {
@@ -51,8 +57,8 @@ async function main() {
     }
     classifier = await pipeline('text-classification', MODEL.id, { revision: MODEL.revision, dtype: MODEL.dtype, device: 'cpu' });
   } catch (e) {
-    out({ fatal: `the detector model did not load: ${reasonOf(e)}` });
-    process.exit(2);
+    quit(`the detector model did not load: ${reasonOf(e)}`);
+    return;
   }
   out({ ready: true, model: MODEL.id, revision: MODEL.revision });
 
@@ -79,7 +85,4 @@ async function main() {
   }
 }
 
-main().catch((e) => {
-  out({ fatal: `the detector stopped: ${reasonOf(e)}` });
-  process.exit(2);
-});
+main().catch((e) => quit(`the detector stopped: ${reasonOf(e)}`));

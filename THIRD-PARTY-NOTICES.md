@@ -39,6 +39,22 @@ file's header comment names what was taken and what Mako changed. Record:
 | `app/renderer/aquarium-engine.js` | Pixel Agents 1.6.0: `webview-ui/src/office/sprites/spriteCache.ts`, `webview-ui/src/office/engine/gameLoop.ts`, `webview-ui/src/office/engine/blink.ts` and their constants, ported to JavaScript (S20) | MIT ([text](LICENSES/MIT-pixel-agents.txt)) | Copyright (c) 2026 Pablo De Lucca | [pixel-agents-hq/pixel-agents@4dd14d6 (tag v1.6.0)](https://github.com/pixel-agents-hq/pixel-agents/tree/4dd14d612fd37d89ffbbc977959f572395c4eec8) |
 | `app/renderer/aquarium.js` | The permission bubble only: Pixel Agents 1.6.0 `webview-ui/src/office/sprites/bubble-permission.json`, recoloured (S20); the fish and the rest of the file are Mako's own | MIT ([text](LICENSES/MIT-pixel-agents.txt)) | Copyright (c) 2026 Pablo De Lucca | [pixel-agents-hq/pixel-agents@4dd14d6 (tag v1.6.0)](https://github.com/pixel-agents-hq/pixel-agents/tree/4dd14d612fd37d89ffbbc977959f572395c4eec8) |
 
+## Adapted code (`app/composer/llm-guard/`)
+
+S93 ports named parts of LLM Guard and of the detect-secrets plugins it enables into Mako's own
+files (a FORK of named parts, D-126). Each file's header comment names what was taken and what Mako
+changed. Record: [docs/decisions/OSS-llm-guard.md](docs/decisions/OSS-llm-guard.md). detect-secrets
+has no `NOTICE` file upstream; its LICENSE ends "Copyright 2017-2018 Yelp Inc."
+
+| File | Upstream files | Licence | Copyright | Source (pinned) |
+|---|---|---|---|---|
+| `app/composer/llm-guard/secrets.js` | LLM Guard `llm_guard/input_scanners/secrets.py` (the scan, the risk score and the redaction, reworked to mask every occurrence by position) | MIT ([text](LICENSES/MIT-llm-guard.txt)) | Copyright (c) Protect AI | [protectai/llm-guard@168c103](https://github.com/protectai/llm-guard/tree/168c1034ffdb33837e7ae6fd6a16b80567c1be03) |
+| `app/composer/llm-guard/secret-patterns.js` | LLM Guard's 94 plugins in `llm_guard/input_scanners/secrets_plugins/`, converted to JavaScript patterns | MIT ([text](LICENSES/MIT-llm-guard.txt)) | Copyright (c) Protect AI | [protectai/llm-guard@168c103](https://github.com/protectai/llm-guard/tree/168c1034ffdb33837e7ae6fd6a16b80567c1be03) |
+| `app/composer/llm-guard/secret-patterns.js` | The 16 detect-secrets plugins LLM Guard enables, in `detect_secrets/plugins/`, converted to JavaScript patterns | Apache-2.0 ([text](LICENSES/Apache-2.0.txt)) | Copyright 2017-2018 Yelp Inc. | [Yelp/detect-secrets@5e14193](https://github.com/Yelp/detect-secrets/tree/5e141933554a0b74e7341841f318be21e895339c) |
+| `app/composer/llm-guard/prompt-injection.js` | LLM Guard `llm_guard/input_scanners/prompt_injection.py` and `llm_guard/util.py` (chunking and the risk score) | MIT ([text](LICENSES/MIT-llm-guard.txt)) | Copyright (c) Protect AI | [protectai/llm-guard@168c103](https://github.com/protectai/llm-guard/tree/168c1034ffdb33837e7ae6fd6a16b80567c1be03) |
+| `app/composer/llm-guard/fixtures/secret-upstream-cases.json` | Test cases from detect-secrets `tests/plugins/` and LLM Guard `tests/input_scanners/test_secrets.py` | Apache-2.0 ([text](LICENSES/Apache-2.0.txt)); MIT ([text](LICENSES/MIT-llm-guard.txt)) | Copyright 2017-2018 Yelp Inc.; Copyright (c) Protect AI | [Yelp/detect-secrets@5e14193](https://github.com/Yelp/detect-secrets/tree/5e141933554a0b74e7341841f318be21e895339c); [protectai/llm-guard@168c103](https://github.com/protectai/llm-guard/tree/168c1034ffdb33837e7ae6fd6a16b80567c1be03) |
+| `app/composer/llm-guard/fixtures/prompt-injection-cases.json` | Test cases from LLM Guard `tests/input_scanners/test_prompt_injection.py` | MIT ([text](LICENSES/MIT-llm-guard.txt)) | Copyright (c) Protect AI | [protectai/llm-guard@168c103](https://github.com/protectai/llm-guard/tree/168c1034ffdb33837e7ae6fd6a16b80567c1be03) |
+
 ## Adapted agent files (`.claude/agents/`)
 
 These project agents (S39 and S40) are edited copies of other projects' agent prompts, or, for
@@ -126,10 +142,15 @@ The full LGPL-3.0 text isn't in `LICENSES/` yet; each package ships its own lice
 
 ## Downloaded at runtime, not in this repository
 
-Read-aloud downloads these when it first runs; none of them is stored in the repository:
+Read-aloud and the Composer's injection detector download these when they first run; none of them is stored in the repository:
 
 - The Kokoro model weights and voice files, from Hugging Face
   (`onnx-community/Kokoro-82M-v1.0-ONNX`), under the terms that repository states.
+- LLM Guard's injection detector model, from Hugging Face
+  (`protectai/deberta-v3-base-prompt-injection-v2` at revision
+  `89b085cd330414d3e7d9dd787870f315957e1e9f`, `onnx/model.onnx`), downloaded by the Composer's
+  detector (S93) into Mako's own folder, under the terms that repository states (Apache-2.0 by its
+  model card; not verified from the session that wrote this row).
 
 The ONNX Runtime WebAssembly binaries are no longer downloaded: read-aloud and Dictate load them
 from the `onnxruntime-web` (MIT) and `@huggingface/transformers` (Apache-2.0) packages that `npm ci`
@@ -173,6 +194,7 @@ The test treats CRLF as LF for JavaScript, CSS and plain text; it hashes binary 
 | `LICENSES/GPL-3.0.txt` | `3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986` |
 | `LICENSES/MIT-ECC.txt` | `326146379f01bb137c0a5d3c54770c1aa31076705c8b88a7f6b26a460f6221b2` |
 | `LICENSES/MIT-kokoro-bundle.txt` | `01fa396390f296fc111c9c6d4e88b0719d6fe0cbeaa3bb1dc276d49feba9e64e` |
+| `LICENSES/MIT-llm-guard.txt` | `31dcbe8e380febbbe677c74631d0d84108bb48fc9de5f8ac2cac5c9862741822` |
 | `LICENSES/MIT-pixel-agents.txt` | `20729e3cb9d06d64cdf78d43070ead3eae96e67a5b35b1aa35b5520906cb8ab5` |
 | `LICENSES/MIT-xterm.js.txt` | `647680a4785240f888d42260bf7b7b6c121fca920712ca84d5d80e698d806e7a` |
 | `LICENSES/OFL-1.1-CascadiaCode.txt` | `82c05d6c53dfa0c9025985c19e371810020b74ed2c61d51d370f2a8ab2506d52` |

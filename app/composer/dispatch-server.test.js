@@ -63,7 +63,7 @@ function rig(opts) {
   const sendPath = createSendPath({ write: (id, d) => adapter && writesRaw(id, d), sleep: async () => {}, log, confirmMs: 500, pollMs: 250, onNotDelivered: (i) => events.push({ type: 'not_delivered', ...i }), isPaused: () => core.isPaused() });
   function writesRaw(id, d) { writes.push([id, d]); return live.has(id) ? { ok: true } : { ok: false, reason: 'gone' }; }
   let clock = Date.parse('2026-12-08T08:00:00Z');
-  const core = createDispatchCore({
+  const core = createDispatchCore({ unguardedAdaptersForTests: true,
     log,
     adapters: { claude: adapter },
     repos: () => ['AgentCommandCenter'],

@@ -29,9 +29,9 @@ const { DETECTORS } = require('./secret-patterns');
 // project, service-account and admin keys (sk-proj-..., sk-svcacct-..., sk-admin-...).
 const MAKO_DETECTORS = [
   { class: 'MakoAnthropicKeyDetector', type: 'Anthropic API Key', source: 'Mako (S93)',
-    patterns: [{ source: '\\bsk-ant-[a-z]{2,10}[0-9]{2}-[A-Za-z0-9_\\-]{20,}', flags: '', groups: 0 }] },
+    patterns: [{ source: '(?<![A-Za-z0-9])sk-ant-[a-z]{2,10}[0-9]{2}-[A-Za-z0-9_\\-]{20,}', flags: '', groups: 0 }] },
   { class: 'MakoOpenAIProjectKeyDetector', type: 'OpenAI API Key', source: 'Mako (S93)',
-    patterns: [{ source: '\\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_\\-]{20,}', flags: '', groups: 0 }] },
+    patterns: [{ source: '(?<![A-Za-z0-9])sk-(?:proj|svcacct|admin)-[A-Za-z0-9_\\-]{20,}', flags: '', groups: 0 }] },
 ];
 
 const MAX_MASK_CHARS = 256 * 1024;
@@ -113,7 +113,7 @@ function compileDetectors(detectors, withEntropy) {
         throw new MaskerError(`the ${det.class} pattern ${i} does not compile (${e.message})`);
       }
     });
-    out.push({ class: det.class, type: det.type, patterns, jwt: det.class === 'JwtTokenDetector' });
+    out.push({ class: det.class, type: det.type, patterns, jwt: det.class === 'JwtTokenDetector', block: det.class === 'PrivateKeyDetector' });
   }
   const entropy = (withEntropy ? ENTROPY : []).map((e) => ({ ...e, rx: new RegExp(`(['"])([${escapeForClass(e.charset)}]+)(\\1)`, 'gd') }));
   return { regex: out, entropy };
@@ -136,6 +136,23 @@ function spanOf(m) {
   return [gs, ge];
 }
 
+// Upstream's private-key patterns match only the header (BEGIN RSA PRIVATE KEY and the like), and
+// the scan reads one line at a time, so the key's own lines would go out untouched. Mako masks the
+// whole block instead: from the header's line to the end of its END line, or, with no END line (or
+// a PuTTY key file, which has none), to the end of the text. Masking too much fails safe.
+function keyBlockOf(text, offset, m) {
+  const start = offset;
+  const header = m[0];
+  if (header.startsWith('BEGIN ')) {
+    const endAt = text.indexOf(`END ${header.slice(6)}`, offset + m.index + header.length);
+    if (endAt >= 0) {
+      const nl = text.slice(endAt).search(/\r\n|\r|\n/);
+      return [start, nl < 0 ? text.length : endAt + nl];
+    }
+  }
+  return [start, text.length];
+}
+
 // Lines as detect-secrets reads them (universal newlines), with their offsets.
 function linesOf(text) {
   const out = [];
@@ -152,6 +169,10 @@ function linesOf(text) {
 
 function createSecretMasker(options) {
   const o = options || {};
+  // Only an explicit entropyOnly (the entropy checks' own tests) runs without pattern detectors.
+  if (o.detectors !== undefined && (!Array.isArray(o.detectors) || (o.detectors.length === 0 && o.entropyOnly !== true))) {
+    throw new MaskerError('the masker was given no detectors, so it would mask almost nothing');
+  }
   const compiled = compileDetectors(o.detectors || [...DETECTORS, ...MAKO_DETECTORS], o.entropy !== false);
 
   // find(text) -> [{ type, start, end }], unmerged, in the order found.
@@ -165,8 +186,8 @@ function createSecretMasker(options) {
           for (const m of line.matchAll(rx)) {
             if (m[0] === '') continue;
             if (det.jwt && !isFormallyValidJwt(m[0])) continue;
-            const [a, b] = spanOf(m);
-            found.push({ type: det.type, start: offset + a, end: offset + b });
+            const [a, b] = det.block ? keyBlockOf(text, offset, m) : spanOf(m).map((x) => x + offset);
+            found.push({ type: det.type, start: a, end: b });
           }
         }
       }

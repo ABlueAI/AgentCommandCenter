@@ -9,6 +9,8 @@ and the secret masking ("taken from Yelp's `detect-secrets`"). Certainty labels 
 
 ## Verdict: FORK (a port of named parts, D-126)
 
+🤖 builder's default (D-090): Blue gave no verdict of his own for S93; his merge approves this one.
+
 S93 is a sanitizer and a validator, a security path, so each borrowed part is ported with its
 upstream tests and pinned (D-126 (2)); nothing is mined. The Python package is never installed or
 run: Mako runs the ported JavaScript, and the detector's model runs through
@@ -48,9 +50,17 @@ run: Mako runs the ported JavaScript, and the detector's model runs through
   which upstream's OpenAI pattern misses. They have their own tests.
 - detect-secrets' heuristic filters (UUIDs, sequential strings, templates) are not ported: for
   masking, a false positive costs a readable word, a false negative leaks a key.
+- A private key is masked whole, from its `BEGIN ... PRIVATE KEY` line to the end of its `END`
+  line (or to the end of the text when there is none). Upstream's patterns match only the header
+  and its scan reads one line at a time, so the key's own lines would have gone out.
 - The detector reads text in LLM Guard's CHUNKS mode (256 characters, 25 overlapping), not its
   default FULL, which truncates to the model's 512 tokens and so would never read an instruction at
   the end of a 16 KiB receipt. Every chunk is scored, and the flagged ones are named by position.
+  Most of upstream's 60 prompt-injection expectations are for FULL, so the real-model check
+  (`real-model-check.js`, BLUE-CHECKLIST step 114) prints each disagreeing case's length and chunk
+  count: a disagreement on a prompt of one chunk points at the model or the port; one on a prompt
+  of several chunks may come from reading it in chunks, and is judged case by case (builder's
+  reading).
 - A detector that can't load, errors or answers out of shape refuses the text with the reason
   (S51 details, S93), where LLM Guard raises; nothing passes unchecked.
 
@@ -63,7 +73,17 @@ checks that each JavaScript pattern finds exactly what Python finds in its sampl
 and with the same number of groups, and that the masker masks at least that (180 of 180 pass,
 verified: the stamp in `secret-patterns.js`). The samples are key-shaped by design, so they are
 never committed: GitHub's push protection rightly refuses them. CI checks that the patterns still
-hash to the stamp, so a hand edit fails.
+hash to the stamp, so a hand edit fails, and runs detect-secrets' own test cases (committed, from
+upstream's tests) with the same span check: every span upstream would yield lies inside a masked
+span, so a change to the masker that masks part of a key fails CI.
+
+## Where the guard sits
+
+`guardAdapter` wraps each worker adapter, the one place a brief leaves Mako for a worker's model and
+a receipt comes back. The dispatch core refuses, when it is built, any adapter that isn't wrapped
+(a private `WeakSet` in `guard.js` marks the wrapped ones), and `guard-wiring.test.js` fails if an
+app file builds an adapter outside `guardAdapter(...)`, names a factory without calling it there,
+or uses the core's test-only escape.
 
 ## Not adopted
 
