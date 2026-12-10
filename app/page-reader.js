@@ -280,9 +280,13 @@ function buildMcpConfig(input) {
   };
 }
 
-// Single-quoted PowerShell literal: only `'` is special, and it is escaped by doubling.
+// Single-quoted PowerShell literal. PowerShell treats five characters as a single quote: the ASCII
+// `'` and the typographic U+2018, U+2019, U+201A and U+201B. Any one of them ends the literal, and each
+// is escaped by doubling it (#281 L2). The path is main-owned, but it holds the Windows user name, and
+// a name such as O’Brien (with U+2019) must not end the literal early.
+const PS_SINGLE_QUOTES = /['\u2018\u2019\u201a\u201b]/g;
 function psQuote(s) {
-  return "'" + String(s).replace(/'/g, "''") + "'";
+  return "'" + String(s).replace(PS_SINGLE_QUOTES, (q) => q + q) + "'";
 }
 
 /**

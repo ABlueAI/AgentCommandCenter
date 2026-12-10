@@ -222,6 +222,8 @@ const cpWrapped = Object.assign({}, realCp, {
     const task = args[args.indexOf('-Task') + 1];
     record.newAgentCalls ??= [];
     record.newAgentCalls.push({ task, cwd: options.cwd, gitExe: args[args.indexOf('-GitExe') + 1] });
+    // Issue #616: the script's first error line is cut at 200 code units inside an emoji.
+    if (task === 'emoji-cut') return callback(new Error('fixture failure'), '', 'f'.repeat(199) + '\u{1F988}tail\n');
     if (task === 'script-failure') {
       return callback(new Error('fixture failure'), '', '\n\u001b[31mfatal: a branch named agent/script-failure already exists\u001b[0m\nsecond line\n');
     }
@@ -598,6 +600,12 @@ process.exitCode = 1;
       'the script\'s own first error line reaches the Logs tab next to the reason');
     assert(!/[\x00-\x1f]/.test(scriptLine.replace(/\n/g, '')) && !scriptLine.includes('second line'),
       'only one line of it, with its control characters removed');
+    const cutBefore = record.mainErrors.length;
+    const cutError = await newAgent(goodEvent, { repo: REPO, task: 'emoji-cut' });
+    const cutLine = record.mainErrors.slice(cutBefore).join('\n');
+    assert(cutError?.error === 'worktree-creation-failed' && cutLine.includes('(' + 'f'.repeat(199) + ')')
+      && !/[\ud800-\udfff]/.test(cutLine),
+      'a script error line cut at 200 code units drops an emoji it would split (issue #616)');
     assert((await newAgent(goodEvent, { repo: REPO, task: 'missing-folder' }))?.error === 'worktree-folder-missing',
       'a script that reports success without creating the folder gets its own reason');
     fs.mkdirSync(path.join(PROJECTS, 'repo-unregistered'));
