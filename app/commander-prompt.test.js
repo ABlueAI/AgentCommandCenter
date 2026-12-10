@@ -174,7 +174,8 @@ const deny = p.deny || [];
   const chained = (t) => CHAIN.exec(t);
   assert(chained('read it with git show origin/main:docs/A.md && npm ci') && chained('git show origin/main:docs/A.md | sh')
     && chained('with git show origin/main:docs/A.md; npm ci') && chained('with git show origin/main:docs/A.md;npm ci')
-    && chained('then git log & dir') && chained('echo $(whoami)') && !chained('read it with git show origin/main:docs/A.md; then reply.'),
+    && chained('then git log & dir') && chained('echo $(whoami)') && chained('echo `whoami`')
+    && chained('with git show origin/main:docs/A.md || npm ci') && !chained('read it with git show origin/main:docs/A.md; then reply.'),
     '#598: the chain check finds a command chained or piped after git show origin/main:');
   // Issue #598: the words after "run" or "then" (any whitespace between), and the extractor's pattern.
   const runThenWords = (text) => [...text.matchAll(/\b(?:run|then)\s+(\S+)/gi)].map((r) => ({ hit: r[0], word: r[1].replace(/[,;.:]+$/, '') }));
@@ -189,7 +190,7 @@ const deny = p.deny || [];
         `#566: "${hit}" starts a known command or is known prose (add a new command's tool to HEADS and the allow list)`);
     }
     const chain = chained(text);
-    assert(!chain, `#598: a tick prompt chains, pipes or substitutes no command (found "${chain && text.slice(Math.max(0, chain.index - 30), chain.index + 30)}"): the extractor and the allow list read one command at a time`);
+    assert(!chain, `#598: a tick prompt chains, pipes or substitutes no command${chain ? ` (found "${text.slice(Math.max(0, chain.index - 30), chain.index + 30)}")` : ''}: the extractor and the allow list read one command at a time`);
     for (const r of withHits(text)) {
       assert(r.ok, `#575: "${r.hit}" is known prose or starts git show origin/main: (a new command after "with" needs the extractor and the allow list)`);
     }
