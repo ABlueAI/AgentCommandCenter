@@ -191,9 +191,10 @@ exact path list is written in the build and gets the second review.
   safeStorage). The app's own window asks for it when a lane needs it, never a pane; typed only, never
   spoken. If typed into the talk box by mistake, the app refuses to send it to Mako, unless no usable
   stored hash can be checked (safeStorage unavailable, or the hash missing, unreadable or changed
-  outside Mako): then the talk-box check is off and Tier 3 is refused with the reason named. A phrase
-  in the middle of a longer line isn't caught, and a message over 64 KiB, or with more than 20
-  candidate lines, is only partly checked and is held; the notice and the hold are S80's to wire
+  outside Mako): then the talk-box check is off, S80 shows a notice that it is off (the check returns
+  its reason), and Tier 3 is refused with the reason named. A phrase in the middle of a longer line
+  isn't caught, and a message over 64 KiB, or with more than 20 candidate lines, is only partly
+  checked and is held; the notice and the hold are S80's to wire
   (`checkOutgoingText`, `app/composer/safe-phrase.js`).
 - The stored hash is on every Claude pane's deny list (Claude Code's Read and Edit tools only: not a
   shell, a Codex pane or a Gemini pane), and the app warns if it changes.
