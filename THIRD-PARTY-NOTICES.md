@@ -39,6 +39,17 @@ file's header comment names what was taken and what Mako changed. Record:
 | `app/renderer/aquarium-engine.js` | Pixel Agents 1.6.0: `webview-ui/src/office/sprites/spriteCache.ts`, `webview-ui/src/office/engine/gameLoop.ts`, `webview-ui/src/office/engine/blink.ts` and their constants, ported to JavaScript (S20) | MIT ([text](LICENSES/MIT-pixel-agents.txt)) | Copyright (c) 2026 Pablo De Lucca | [pixel-agents-hq/pixel-agents@4dd14d6 (tag v1.6.0)](https://github.com/pixel-agents-hq/pixel-agents/tree/4dd14d612fd37d89ffbbc977959f572395c4eec8) |
 | `app/renderer/aquarium.js` | The permission bubble only: Pixel Agents 1.6.0 `webview-ui/src/office/sprites/bubble-permission.json`, recoloured (S20); the fish and the rest of the file are Mako's own | MIT ([text](LICENSES/MIT-pixel-agents.txt)) | Copyright (c) 2026 Pablo De Lucca | [pixel-agents-hq/pixel-agents@4dd14d6 (tag v1.6.0)](https://github.com/pixel-agents-hq/pixel-agents/tree/4dd14d612fd37d89ffbbc977959f572395c4eec8) |
 
+## Adapted code (`app/composer/`)
+
+Code ported from another project into one of Mako's own files. The file's header comment names what
+was taken and what Mako changed. Record:
+[docs/decisions/OSS-injection-defense.md](docs/decisions/OSS-injection-defense.md) (S92).
+
+| File | Upstream files | Licence | Copyright | Source (pinned) |
+|---|---|---|---|---|
+| `app/composer/trust-labels.js` | FIDES's label core in Microsoft Agent Framework: `python/packages/core/agent_framework/security.py` (the label classes, `combine_labels`, `check_confidentiality_allowed`, the variable store and reference, `store_untrusted_content`, the tool-policy parse, the policy decision and the tiered result label), ported to JavaScript (S92) | MIT ([text](LICENSES/MIT-agent-framework.txt)) | Copyright (c) Microsoft Corporation | [microsoft/agent-framework@3ed5159](https://github.com/microsoft/agent-framework/tree/3ed51591a9646c47822003546e7d618495e74a27) |
+| `app/composer/trust-labels.test.js` | The matching test cases of `python/packages/core/tests/test_security.py`, ported to plain node tests (S92) | MIT ([text](LICENSES/MIT-agent-framework.txt)) | Copyright (c) Microsoft Corporation | [microsoft/agent-framework@3ed5159](https://github.com/microsoft/agent-framework/tree/3ed51591a9646c47822003546e7d618495e74a27) |
+
 ## Adapted agent files (`.claude/agents/`)
 
 These project agents (S39 and S40) are edited copies of other projects' agent prompts, or, for
@@ -171,6 +182,7 @@ The test treats CRLF as LF for JavaScript, CSS and plain text; it hashes binary 
 | `app/renderer/vendor/xterm.js` | `14903579ff54664cd72f8e8699e6961a6272c21863ec1c3b118cdc8af5d4a972` |
 | `LICENSES/Apache-2.0.txt` | `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` |
 | `LICENSES/GPL-3.0.txt` | `3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986` |
+| `LICENSES/MIT-agent-framework.txt` | `646f8936b8ddcd14e13e578ff6857e368780b0d1a4f6066bee89211923a373e2` |
 | `LICENSES/MIT-ECC.txt` | `326146379f01bb137c0a5d3c54770c1aa31076705c8b88a7f6b26a460f6221b2` |
 | `LICENSES/MIT-kokoro-bundle.txt` | `01fa396390f296fc111c9c6d4e88b0719d6fe0cbeaa3bb1dc276d49feba9e64e` |
 | `LICENSES/MIT-pixel-agents.txt` | `20729e3cb9d06d64cdf78d43070ead3eae96e67a5b35b1aa35b5520906cb8ab5` |

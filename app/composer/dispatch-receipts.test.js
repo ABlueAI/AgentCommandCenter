@@ -140,14 +140,18 @@ async function main() {
   process.stdout.write('V3a: one re-brief, then red, never a third brief\n');
   {
     const r = rig();
-    const { pane_id: pane } = await started(r, [LANE()]);
+    const { pane_id: pane, plan_id: planId } = await started(r, [LANE()]);
     assert((await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF })).ok, 'the first brief goes in');
     r.clock.t += 1000;
     await r.endTurn(pane, fenced(RECEIPT({ outcome: 'failed' })));
     await r.core.handle('c1', 'read_receipt', { pane_id: pane });
     assert(r.events.some((e) => e.type === 'rebrief_allowed' && e.pane_id === pane), 'a failed receipt allows one re-brief');
+    // S92: the Composer read the receipt, so a brief it writes now is untrusted at any tier.
+    const held = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    assert(refused(held, 'untrusted_needs_blue') && !r.events.some((e) => e.type === 'rebrief_sent'), 'Tier 1: a re-brief written after the Composer read the receipt waits for Blue (S92)');
+    r.core.approve({ caller_id: 'c1', plan_id: planId, lane_id: 'l1', kind: 'start' });
     const re = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
-    assert(re.ok && re.ok.delivery === 'delivered' && r.events.some((e) => e.type === 'rebrief_sent'), 'Tier 1: the re-brief goes in by itself');
+    assert(re.ok && re.ok.delivery === 'delivered' && r.events.some((e) => e.type === 'rebrief_sent'), 'Tier 1: after Blue\'s "start" the re-brief goes in; with no receipt read, it would go in by itself');
     r.clock.t += 1000;
     await r.endTurn(pane, null); // the turn ended with no receipt
     await r.core.handle('c1', 'read_receipt', { pane_id: pane });
@@ -282,6 +286,7 @@ async function main() {
     r.clock.t += 1000;
     await r.endTurn(pane, fenced(RECEIPT({ outcome: 'failed' })));
     await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    r.core.noteInput('c1', 'blue'); // S92: Blue spoke, so the next brief isn't written in an untrusted context
     assert((await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF })).ok.delivery === 'delivered', 'the re-brief goes in');
     const q = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
     assert(q.ok && q.ok.delivery === 'queued_waiting_on_you', 'a brief sent while the re-brief works is queued');
@@ -344,6 +349,7 @@ async function main() {
     r.clock.t += 1000;
     await r.endTurn(pane, fenced(RECEIPT({ outcome: 'failed' })));
     await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    r.core.noteInput('c1', 'blue'); // S92: Blue spoke, so the next brief isn't written in an untrusted context
     await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }); // the re-brief
     const q = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }); // a follow-up, queued while it works
     const pasted = pastes(r.writes);
@@ -365,6 +371,7 @@ async function main() {
     r.clock.t += RECEIPT_GRACE_MS;
     await r.core.tickWatch();
     assert(r.events.some((e) => e.type === 'receipt_not_received') && r.events.some((e) => e.type === 'rebrief_allowed'), 'after the grace time the turn is counted as "receipt not received"');
+    r.core.noteInput('c1', 'blue'); // S92: even an empty receipt read leaves the context untrusted until Blue speaks
     assert((await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF })).ok, 'then the re-brief goes in');
   }
   {
@@ -485,6 +492,7 @@ async function main() {
     r.clock.t += 1000;
     await r.endTurn(pane, null);
     await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    r.core.noteInput('c1', 'blue'); // S92: Blue spoke, so the next brief isn't written in an untrusted context
     assert(!r.events.some((e) => e.type === 'rebrief_allowed' || e.type === 'no_receipt'), 'a turn ended by Esc with no receipt is not a failure');
   }
   {
