@@ -219,7 +219,7 @@ process.stdout.write('\nwiring\n');
   const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
   assert(/const usageIpc = createUsageIpc\(\{\s*assessSender: \(e\) => launcherGate\.assess\(e\),/.test(main), 'main builds the handler on the shared trusted-sender gate');
   assert(/scriptPath: path\.join\(__dirname, 'usage', 'usage-statusline\.js'\)/.test(main), 'the setup line points at this copy\'s status-line script');
-  assert(/const usageNode = helpers\.resolve\('node'\);\nconst usageIpc = createUsageIpc\(/.test(main)
+  assert(/const usageNode = helpers\.resolve\('node'\);\r?\nconst usageIpc = createUsageIpc\(/.test(main)
     && /nodePath: usageNode && usageNode\.ok === true \? usageNode\.exe : null,/.test(main)
     && /nodeProblem: usageNode && usageNode\.ok === true \? null : \(usageNode && usageNode\.reason\) \|\| null,/.test(main),
     'the setup line\'s node is the one helper-programs finds in its fixed install folders (#593), or null with its reason');
