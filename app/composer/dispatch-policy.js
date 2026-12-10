@@ -19,6 +19,7 @@
 //   workerDenyRules(tier)             the deny rules a worker's settings carry (S79's phrase-file
 //                                      rules for every tier; sensitive paths for Tier 1 and 2)
 
+const { sliceWhole } = require('../slice-whole');
 const { REFUSAL_CODES } = require('./contracts');
 const { PHRASE_DENY_RULES } = require('./safe-phrase');
 
@@ -26,7 +27,7 @@ const AGENT_CAP = 3; // docs/COMPOSER-V1.md "Fan-out": at most 3 agents at once 
 
 function refuse(code, reason) {
   if (!(code in REFUSAL_CODES)) throw new Error(`dispatch-policy: unknown refusal code ${code}`);
-  return { code, reason: String(reason || REFUSAL_CODES[code]).slice(0, 300) };
+  return { code, reason: sliceWhole(String(reason || REFUSAL_CODES[code]), 300) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -225,7 +226,7 @@ function agentCap(runningInTask) {
 function writeCheck(lane, file) {
   const n = normPath(file);
   if (!n || n.split('/').includes('..') || /^[a-z]:/.test(n) || /^[\\/]/.test(String(file))) {
-    return refuse('write_outside_lane', `${String(file).slice(0, 200)} is not a path inside the lane's repository`);
+    return refuse('write_outside_lane', `${sliceWhole(String(file), 200)} is not a path inside the lane's repository`);
   }
   if (lane.tier !== 3 && isSensitivePath(n)) return refuse('write_outside_lane', `${file} is a sensitive path, denied for a Tier ${lane.tier} worker`);
   const declared = new Set((lane.files || []).map(normPath));
