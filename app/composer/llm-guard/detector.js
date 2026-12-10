@@ -25,6 +25,10 @@
 const { spawn } = require('../../helper-programs');
 const { DetectorError } = require('./prompt-injection');
 
+// The model folder's name under Mako's userData folder (%APPDATA%\\command-center on Blue's PCs).
+// The Composer's wiring (S80) passes path.join(userData, MODEL_FOLDER) as cacheDir, and
+// BLUE-CHECKLIST.md step 114 fills the same folder.
+const MODEL_FOLDER = 'llm-guard-model';
 const LOAD_TIMEOUT_MS = 30 * 60 * 1000; // the first load may include the one-time download
 const REQUEST_TIMEOUT_MS = 120 * 1000;
 const LINE_MAX = 1024 * 1024;
@@ -164,4 +168,4 @@ function createInjectionDetector(deps) {
   return { load, reload, classify, close, status: () => ({ state, reason }) };
 }
 
-module.exports = { createInjectionDetector, buildDetectorChildEnv, LOAD_TIMEOUT_MS, REQUEST_TIMEOUT_MS };
+module.exports = { createInjectionDetector, buildDetectorChildEnv, MODEL_FOLDER, LOAD_TIMEOUT_MS, REQUEST_TIMEOUT_MS };

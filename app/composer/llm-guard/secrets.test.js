@@ -19,8 +19,9 @@ const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'sec
 const dec = (b) => Buffer.from(b, 'base64').toString('utf8');
 const byClass = new Map(DETECTORS.map((d) => [d.class, d]));
 let passed = 0;
+let failed = 0;
 function test(name, fn) {
-  try { fn(); passed++; } catch (e) { console.error(`FAIL ${name}`); throw e; }
+  try { fn(); passed++; } catch (e) { failed++; console.error(`FAIL ${name}`); console.error(e); }
 }
 
 test('the generated patterns name the pinned upstream commits and cover every plugin LLM Guard enables', () => {
@@ -187,4 +188,5 @@ test('a large adversarial brief is masked in bounded time', () => {
   assert.ok(Date.now() - t0 < 5000, `took ${Date.now() - t0} ms`);
 });
 
-console.log(`secrets.test.js: ${passed} passed`);
+process.stdout.write(`\nsecrets.test.js: ${passed} passed, ${failed} failed\n`);
+if (failed) process.exitCode = 1;

@@ -2143,6 +2143,26 @@ refusal until it is done.
   - *Done when:* you tell any agent "step 113 done", or an agent finds a fenced pane running with the
     new role file. It ticks this with the date.
 
+Step 114 is a PC check (D-095): it covers a security guard, LLM Guard's injection detector, and no
+automatic test can run it yet, because the detector's model can't be downloaded in CI or in a cloud
+session (huggingface.co is refused there; verified in the S93 session, 2026-12-10). Issue
+#654 tracks running it in CI instead.
+
+- [ ] **114. Run LLM Guard's real-model check once after the "S93: LLM Guard" PR merges.** On H1,
+  any evening (Tuesday or Friday PC checks); the one-time model download takes as long as it takes
+  (its size is not verified; Low: guess, a few minutes), then the check about a minute (Low: guess).
+  - Pull `main`, then in PowerShell in the repo folder run:
+    `node app\composer\llm-guard\real-model-check.js "$env:APPDATA\command-center\llm-guard-model" --download`
+  - It downloads LLM Guard's detector model (protectai/deberta-v3-base-prompt-injection-v2, at the
+    revision LLM Guard pinned) into that folder once, then runs LLM Guard's own 60 test prompts
+    through the same check the Composer uses. The prompts are never printed.
+  - Pass: the last line starts `60 of 60 cases agree` and the command ends without `FAIL`. Copy
+    that last line to any agent.
+  - If it says `FAIL: the detector did not load`, copy the whole line to any agent: the Composer
+    would refuse every receipt the same way, visibly, until it is fixed.
+  - *Done when:* you send any agent the last line, and it agrees on all 60; the agent ticks this
+    with the date and the line.
+
 ## Coming up this month (the runner will ask when it gets there)
 
 You can start on the first one now, which saves time later.

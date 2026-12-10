@@ -16,9 +16,9 @@ run: Mako runs the ported JavaScript, and the detector's model runs through
 
 | Part | Source, pinned | Licence (verified: its `LICENSE` at the pin) | What Mako takes |
 |---|---|---|---|
-| **Main source:** the Secrets scanner | protectai/llm-guard `llm_guard/input_scanners/secrets.py` at `168c1034ffdb33837e7ae6fd6a16b80567c1be03` | MIT, Protect AI | The plugin list it enables, the redact modes (`all`, `partial`, `hash`) and the scan-then-replace logic; its test cases (`tests/input_scanners/test_secrets.py`). |
+| **Main source:** the Secrets scanner | protectai/llm-guard `llm_guard/input_scanners/secrets.py` at `168c1034ffdb33837e7ae6fd6a16b80567c1be03` | MIT, Protect AI | The plugin list it enables and the scan-then-replace logic (its `all` mode only, with a named placeholder); its test cases (`tests/input_scanners/test_secrets.py`), run in CI. |
 | The scanner's own plugins | the same commit, `llm_guard/input_scanners/secrets_plugins/*.py` (all 94 files, each enabled by `secrets.py`) | MIT, Protect AI | Each plugin's secret type and regular expressions, converted to JavaScript by a checked script, not by hand. |
-| The detect-secrets plugins it enables | Yelp/detect-secrets `detect_secrets/plugins/*.py` at `5e141933554a0b74e7341841f318be21e895339c` (16 regex plugins and the two high-entropy plugins, with the limits `secrets.py` sets: 4.5 and 3.0) | Apache-2.0, Yelp | The same, plus the JWT validity check and the Shannon entropy check. |
+| The detect-secrets plugins it enables | Yelp/detect-secrets `detect_secrets/plugins/*.py` at `5e141933554a0b74e7341841f318be21e895339c` (16 regex plugins and the two high-entropy plugins, with the limits `secrets.py` sets: 4.5 and 3.0) | Apache-2.0, Yelp | The same, plus the JWT validity check and the Shannon entropy check; the plugin tests for those 16 (`tests/plugins/*_test.py`, 213 cases read statically, 1 skipped) and the high-entropy tests, run in CI. |
 | The PromptInjection scanner | protectai/llm-guard `llm_guard/input_scanners/prompt_injection.py` and `llm_guard/util.py` at `168c103` | MIT, Protect AI | The V2 model and its pinned revision, the 0.92 threshold, the INJECTION-label score, `calculate_risk_score`, and the chunk split (`split_text_to_word_chunks`, 256 characters with 25 overlapping); its test cases (`tests/input_scanners/test_prompt_injection.py`) as the real-model check. |
 | The detector model | `protectai/deberta-v3-base-prompt-injection-v2` at revision `89b085cd330414d3e7d9dd787870f315957e1e9f`, file `onnx/model.onnx` (the revision and file `prompt_injection.py` pins) | Apache-2.0 (not verified (search excerpt): its model card; huggingface.co is refused from this session's network) | Downloaded once on Blue's PC into Mako's own folder, by revision, never a moving branch. |
 
@@ -43,10 +43,27 @@ run: Mako runs the ported JavaScript, and the detector's model runs through
 - A pattern whose capture groups don't hold the secret (upstream yields the groups, so for example
   the Slack webhook pattern would mask `https://` and `services`, not the webhook) masks the whole
   match instead. The conversion script lists these patterns and the test checks each one.
+- Two detectors are Mako's own, not upstream's: Anthropic keys (`sk-ant-...`), which no upstream
+  plugin finds, and OpenAI project, service-account and admin keys (`sk-proj-...` and the like),
+  which upstream's OpenAI pattern misses. They have their own tests.
 - detect-secrets' heuristic filters (UUIDs, sequential strings, templates) are not ported: for
   masking, a false positive costs a readable word, a false negative leaks a key.
+- The detector reads text in LLM Guard's CHUNKS mode (256 characters, 25 overlapping), not its
+  default FULL, which truncates to the model's 512 tokens and so would never read an instruction at
+  the end of a 16 KiB receipt. Every chunk is scored, and the flagged ones are named by position.
 - A detector that can't load, errors or answers out of shape refuses the text with the reason
   (S51 details, S93), where LLM Guard raises; nothing passes unchecked.
+
+## How the conversion is checked
+
+`scripts/llm-guard/convert-secret-plugins.py` reads the pinned files with Python's `ast` (nothing
+upstream is imported or run), converts each pattern, and generates one sample per pattern that
+Python's `re` matches. Before it stamps `secret-patterns.js` as verified, `verify-patterns.js`
+checks that each JavaScript pattern finds exactly what Python finds in its sample, at the same span
+and with the same number of groups, and that the masker masks at least that (180 of 180 pass,
+verified: the stamp in `secret-patterns.js`). The samples are key-shaped by design, so they are
+never committed: GitHub's push protection rightly refuses them. CI checks that the patterns still
+hash to the stamp, so a hand edit fails.
 
 ## Not adopted
 

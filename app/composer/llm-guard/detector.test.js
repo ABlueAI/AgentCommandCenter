@@ -13,8 +13,9 @@ const { createInjectionDetector, buildDetectorChildEnv } = require('./detector')
 const { DetectorError } = require('./prompt-injection');
 
 let passed = 0;
+let failed = 0;
 async function test(name, fn) {
-  try { await fn(); passed++; } catch (e) { console.error(`FAIL ${name}`); throw e; }
+  try { await fn(); passed++; } catch (e) { failed++; console.error(`FAIL ${name}`); console.error(e); }
 }
 
 // A fake child: tests drive its stdout, stderr and exit; written requests are recorded.
@@ -179,7 +180,8 @@ process.on('exit', () => { if (!finished) { console.error('detector.test.js exit
     assert.match(r.stdout, /"fatal":"started without a cache folder and a download mode"/);
   });
 
-  console.log(`detector.test.js: ${passed} passed`);
+  process.stdout.write(`\ndetector.test.js: ${passed} passed, ${failed} failed\n`);
+  if (failed) process.exitCode = 1;
   finished = true;
   clearInterval(keepAlive);
 })().catch((e) => { console.error(e); process.exit(1); });
