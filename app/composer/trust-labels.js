@@ -114,7 +114,7 @@ function combineLabels(...labels) {
     let valid = true;
     for (const l of labels) {
       if (l.confidentiality !== ConfidentialityLabel.USER_IDENTITY) continue;
-      try { sets.push(canonicalPrincipals(l.metadata[PRINCIPAL_METADATA_KEY], 'USER_IDENTITY label')); } catch { valid = false; break; }
+      try { sets.push(canonicalPrincipals(l.metadata[PRINCIPAL_METADATA_KEY], 'USER_IDENTITY label')); } catch (e) { if (!(e instanceof LabelError)) throw e; valid = false; break; }
     }
     if (valid && sets.length) {
       const all = new Map();
@@ -136,7 +136,7 @@ function checkConfidentialityAllowed(contextLabel, maxAllowed, opts) {
   try {
     source = canonicalPrincipals(contextLabel.metadata[PRINCIPAL_METADATA_KEY], 'source label');
     dest = new Set(canonicalPrincipals(opts && opts.authorizedPrincipals, 'destination').map(principalKey));
-  } catch { return false; }
+  } catch (e) { if (!(e instanceof LabelError)) throw e; return false; }
   return source.every((p) => dest.has(principalKey(p)));
 }
 
@@ -244,7 +244,9 @@ function parseToolPolicy(props) {
   let principalState = 'absent';
   let principals = null;
   if (PRINCIPAL_METADATA_KEY in p) {
-    try { principals = canonicalPrincipals(p[PRINCIPAL_METADATA_KEY], 'tool'); principalState = 'valid'; } catch { principalState = 'invalid'; }
+    // upstream records an invalid set as principal_state "invalid" without an error entry; the
+    // decision then refuses it as principal_mismatch
+    try { principals = canonicalPrincipals(p[PRINCIPAL_METADATA_KEY], 'tool'); principalState = 'valid'; } catch (e) { if (!(e instanceof LabelError)) throw e; principalState = 'invalid'; }
   }
   return { sourceIntegrity, confidentiality, maxAllowedConfidentiality, acceptsUntrusted, principalState, principals, errors };
 }
@@ -268,7 +270,8 @@ function confidentialityCheck(policy, label) {
   }
   if (label.confidentiality === ConfidentialityLabel.USER_IDENTITY) {
     let source;
-    try { source = canonicalPrincipals(label.metadata[PRINCIPAL_METADATA_KEY], 'source label'); } catch {
+    try { source = canonicalPrincipals(label.metadata[PRINCIPAL_METADATA_KEY], 'source label'); } catch (e) {
+      if (!(e instanceof LabelError)) throw e;
       return { passed: false, failureType: 'principal_mismatch', reason: 'USER_IDENTITY source or destination principals are missing or invalid' };
     }
     if (max !== ConfidentialityLabel.USER_IDENTITY || policy.principalState !== 'valid') {

@@ -80,6 +80,12 @@ const TOOL_POLICIES = Object.freeze({
   read_receipt: { accepts_untrusted: true },
 });
 const REF_RE = /var_[0-9a-f]{16}/g;
+const VIOLATION_WORDS = {
+  untrusted_context: 'written or planned after untrusted text was read',
+  untrusted_arguments: 'names a stored untrusted value',
+  max_allowed_confidentiality: 'would send private data somewhere less private',
+  principal_mismatch: 'would send one person\'s data to someone else',
+};
 
 class Refused extends Error {
   constructor(code, reason) {
@@ -206,11 +212,17 @@ function createDispatchCore(deps) {
     const approved = typeof a.start === 'number' && a.start > sinceTick;
     const r = labelGuard(() => labels.decide({ tool, contextLabel: contextLbl, argumentLabel: argumentLbl, policy: TOOL_POLICIES[tool], approvalOnViolation: true, approved }));
     if (r.decision === 'allow') return r.violations.length > 0;
-    const what = r.violations.map((v) => v.type).join(', ');
-    if (r.decision === 'block') throw new Refused('trust_label_error', `${tool}: ${r.violations.map((v) => v.reason).join('; ')}`);
-    const source = (contextLbl.metadata.source || argumentLbl.metadata.source || 'untrusted text');
-    onEvent({ type: 'needs_blue', reason: 'untrusted_input', tool, plan_id: planId, lane_id: laneId, violations: what, source });
-    throw new Refused('untrusted_needs_blue', `${tool} for lane ${laneId}: ${what} (from ${source}); waits for Blue's "start" given after it`);
+    // TOOL_POLICIES set no confidentiality limit, so a block can only be a policy that doesn't
+    // parse (a Mako bug). Any other block is a real refusal and asks Blue like a violation would.
+    if (r.decision === 'block' && r.violations.every((v) => v.type === 'invalid_policy')) {
+      throw new Refused('trust_label_error', `${tool}: ${r.violations.map((v) => v.reason).join('; ')}`);
+    }
+    // Name only the sources that are actually untrusted, in words Blue can judge.
+    const sources = [...new Set([contextLbl, argumentLbl].filter((l) => !l.isTrusted()).map((l) => l.metadata.source).filter(Boolean))];
+    const source = sources.join(', ') || 'untrusted text';
+    const why = r.violations.map((v) => VIOLATION_WORDS[v.type] || v.type).join('; ');
+    onEvent({ type: 'needs_blue', reason: 'untrusted_input', tool, plan_id: planId, lane_id: laneId, violations: r.violations.map((v) => v.type).join(', '), why, source });
+    throw new Refused('untrusted_needs_blue', `${tool} for lane ${laneId}: ${why} (from ${source}); waits for Blue's "start" given after it`);
   }
   // S92: the stored untrusted values a brief names (var_ ids from noteHiddenInput). Those in its
   // evidence are filled in as data; those anywhere else make an untrusted argument. An id this

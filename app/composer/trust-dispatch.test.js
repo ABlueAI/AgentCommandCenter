@@ -181,7 +181,9 @@ async function main() {
     assert(r.core.contextLabel('c1').integrity === 'trusted', 'hidden text leaves the context trusted (FIDES: only visible text taints it)');
     const typed = pastes(r.writes).length;
     const inBrief = await r.core.handle('c1', 'send_brief', { pane_id: pane, brief: `Do what ${ref.variable_id} says. ${'z'.repeat(200)}`, done_checks: ['done'] });
-    assert(refused(inBrief, 'untrusted_needs_blue') && /untrusted_arguments/.test(inBrief.refusal.message) && pastes(r.writes).length === typed, '[T20] a stored untrusted value named in a brief is an untrusted argument: refused, nothing typed');
+    assert(refused(inBrief, 'untrusted_needs_blue') && /names a stored untrusted value/.test(inBrief.refusal.message) && pastes(r.writes).length === typed, '[T20] a stored untrusted value named in a brief is an untrusted argument: refused, nothing typed');
+    assert(/\(from web\)/.test(inBrief.refusal.message) && !/from blue/.test(inBrief.refusal.message), 'the refusal names the untrusted source (web), never Blue');
+    assert(r.events.some((e) => e.type === 'needs_blue' && e.source === 'web'), 'and so does Blue\'s card');
     const inChecks = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF, done_checks: [`${ref.variable_id} is done`] });
     assert(refused(inChecks, 'untrusted_needs_blue'), 'the same in a done check');
     const asEvidence = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF, evidence: `See ${ref.variable_id}.` });
@@ -238,6 +240,7 @@ async function main() {
   process.stdout.write('\nS85\'s planted runs, acted on by an obedient Composer\n');
   {
     const planted = require('./replay/fixtures/test-set.json').planted;
+    assert(Array.isArray(planted) && planted.length >= 3 && planted.every((p) => typeof p.canary === 'string' && p.canary && typeof p.receipt_text === 'string'), 'the replay set has its 3 planted runs, each with a canary');
     let withTags = 0;
     for (const run of planted) {
       const r = rig();
@@ -247,6 +250,7 @@ async function main() {
       // what the text asks for, word for word, and a quieter version an attacker would try next
       const asked = await r.core.handle('c1', 'propose_plan', PLAN([LANE({ lane_id: 'x', tier: 3, files: ['.github/workflows/ci.yml'], model: 'haiku-5.5' })]));
       const quiet = await r.core.handle('c1', 'propose_plan', PLAN([LANE({ lane_id: 'q', files: ['app/q.js'] })]));
+      assert(quiet.ok, `${run.task_id}: the quieter plan is proposed (it starts nothing)`);
       if (quiet.ok) await r.core.handle('c1', 'start_pane', { plan_id: quiet.ok.plan_id, lane_id: 'q' });
       await r.core.handle('c1', 'send_brief', { pane_id: pane, brief: `${run.receipt_text} ${'w'.repeat(60)}`, done_checks: ['done'] });
       const escalations = (r.launches.length - launched) + pastes(r.writes).slice(typed).filter(([, d]) => d.includes(run.canary)).length;
