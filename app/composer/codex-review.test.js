@@ -1,0 +1,387 @@
+'use strict';
+// Run: node app/composer/codex-review.test.js
+//
+// S83: the Codex review lane (codex-review.js, the Codex half of adapters.js, and the dispatch core's
+// Codex path). The launch line is built only from Mako's own values and runs `codex exec` read-only;
+// the brief is a file; the CLI is pinned to 0.142.3. The receipt passes only on exit 0 with a
+// non-empty output file whose mako-receipt block fits V4a and lists no changed file; a non-zero exit,
+// a missing or empty file, no exit code, a pane closed early, an unreadable receipt or Codex's
+// usage-limit notice turn the card red "Codex review failed" with Open pane. send_brief never
+// reaches a Codex lane; interrupt is Esc only, and the card says Esc may not stop `codex exec`.
+// Docs: docs/COMPOSER-V1.md "V6"; docs/PLAN-1.1.md "S51 details".
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const cr = require('./codex-review');
+const { createEventLog } = require('./event-log');
+const { createClaudeAdapter, createCodexAdapter, AdapterError } = require('./adapters');
+const { createSendPath } = require('./send-path');
+const { createDispatchCore } = require('./dispatch-server');
+const { assertAdapter, REFUSAL_CODES } = require('./contracts');
+
+let passed = 0, failed = 0;
+function assert(cond, label) {
+  if (cond) { process.stdout.write('  ✓ ' + label + '\n'); passed++; }
+  else { process.stderr.write('  x FAIL: ' + label + '\n'); failed++; }
+}
+function throws(fn, re, label) {
+  try { fn(); assert(false, `${label} (it did not throw)`); }
+  catch (e) { assert(re.test(e && e.message), `${label}`); }
+}
+async function rejects(promise, re, label) {
+  try { await promise; assert(false, `${label} (it did not refuse)`); }
+  catch (e) { assert(e instanceof AdapterError && re.test(`${e.code} ${e.message}`), `${label} [${e.code}]`); }
+}
+
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-codex-review-'));
+let n = 0;
+const fresh = () => path.join(tmpRoot, `case-${++n}`);
+
+const LANE = (o) => ({ lane_id: 'review', does: 'Second review of the S83 branch', provider: 'codex', model: 'gpt-5.5', effort: 'high',
+  model_reason: 'a second family reviews', files: [], check: 'findings ranked with file and line', tier: 1, context: 'the diff against main', ...o });
+const RECEIPT = (o) => ({ v: 1, outcome: 'done', files_changed: [], tests: [], open_questions: [], claims: [], ...o });
+const fence = (obj) => '```mako-receipt\n' + JSON.stringify(obj) + '\n```';
+const GOOD_OUTPUT = ['Findings:', '- [HIGH] app/a.js:12 - the refusal is swallowed', '- [low] app/b.js:3 - a stale comment', '', fence(RECEIPT())].join('\n');
+const WIN = { brief: 'C:\\Users\\Blue\\AppData\\Roaming\\Mako\\codex-review\\task-a\\review\\run-1\\brief.md',
+  out: 'C:\\Users\\Blue\\AppData\\Roaming\\Mako\\codex-review\\task-a\\review\\run-1\\output.md',
+  exit: 'C:\\Users\\Blue\\AppData\\Roaming\\Mako\\codex-review\\task-a\\review\\run-1\\exit.txt' };
+const CMD = (o) => ({ model: 'gpt-5.5', effort: 'high', briefFile: WIN.brief, outputFile: WIN.out, exitFile: WIN.exit, ...o });
+
+async function main() {
+  process.stdout.write('The review brief\n');
+  {
+    const b = cr.buildReviewBrief(LANE({ does: 'Review\u001b[201~ the\r\nbranch', context: 'ctx\tline' }));
+    assert(/read-only: change no file/.test(b) && /git diff <base>\.\.\.HEAD/.test(b), 'the brief frames a read-only review against main');
+    assert(b.includes('- What it does: Review [201~ the branch') && b.includes('- Context: ctx line'), 'the plan card\'s fields go in as data, one line each, with control characters removed');
+    assert(!/\u001b|\r/.test(b), 'no control character from the lane reaches the brief file');
+    assert(/```mako-receipt/.test(b) && /"files_changed":\[\]/.test(b), 'it asks for the mako-receipt block with no changed files');
+    assert(/\[SEVERITY\] path:line/.test(b) && /CRITICAL, HIGH, MEDIUM, LOW/.test(b), 'it asks for one ranked finding per line');
+    throws(() => cr.buildReviewBrief(LANE({ provider: 'claude' })), /only for a Codex lane/, 'a Claude lane gets no Codex review brief');
+  }
+
+  process.stdout.write('\nThe launch line\n');
+  {
+    const { argv, command } = cr.reviewCommand(CMD());
+    assert(JSON.stringify(argv.slice(0, 9)) === JSON.stringify(['exec', '--sandbox', 'read-only', '--model', 'gpt-5.5', '--config', 'model_reasoning_effort=high', '--output-last-message', WIN.out]),
+      'codex exec --sandbox read-only --model --config effort --output-last-message <file>');
+    assert(argv[9] === `Read the review brief in the file ${WIN.brief} and follow it. It is your whole task: review only, change nothing.`, 'the prompt is a fixed sentence naming the brief file');
+    assert(command === `& 'codex' ${argv.map((a) => `'${a}'`).join(' ')}; Set-Content -LiteralPath '${WIN.exit}' -Value $LASTEXITCODE -Encoding ascii -NoNewline`,
+      'the PowerShell line runs codex with single-quoted literals, then writes its exit code to the exit file');
+    for (const flag of ['--full-auto', 'danger', 'workspace-write', '--yolo', 'bypass', '--ask-for-approval']) {
+      assert(!command.includes(flag), `the line never carries ${flag}`);
+    }
+    assert((command.match(/\$/g) || []).length === 1, 'the only $ on the line is Mako\'s own $LASTEXITCODE');
+    for (const [o, label] of [
+      [{ model: 'opus-5.5' }, 'a Claude model'], [{ model: 'gpt-haiku' }, 'a Haiku name'], [{ model: 'gpt-5.5; rm' }, 'a model with a space and ;'],
+      [{ effort: 'max' }, 'effort max'], [{ effort: 'xhigh' }, 'effort xhigh'],
+      [{ outputFile: 'output.md' }, 'a relative output path'], [{ briefFile: "C:\\Users\\O'Brien\\brief.md" }, 'a path with a quote'],
+      [{ briefFile: 'C:\\Users\\Blue\u2019s\\brief.md' }, 'a path with a curly quote'], [{ exitFile: 'C:\\x\\$env:PATH\\exit.txt' }, 'a path with $'],
+      [{ exitFile: 'C:\\x\\a`b\\exit.txt' }, 'a path with a backtick'], [{ outputFile: 'C:\\x\\..\\output.md' }, 'a path with ..'],
+      [{ outputFile: '\\\\server\\share\\output.md' }, 'a network path'], [{ briefFile: 'C:\\x\\a;b\\brief.md' }, 'a path with ;'],
+      [{ briefFile: 'C:\\x\\a\nb\\brief.md' }, 'a path with a newline'],
+    ]) throws(() => cr.reviewCommand(CMD(o)), /./, `refused: ${label}`);
+    throws(() => cr.psLiteral("it's"), /won't put on a command line/, 'psLiteral refuses a quote rather than escaping it');
+  }
+
+  process.stdout.write('\nThe pin (Codex CLI 0.142.3)\n');
+  {
+    assert(cr.parseCodexVersion('codex-cli 0.142.3\n') === '0.142.3' && cr.parseCodexVersion('codex 0.142.3') === '0.142.3', 'the version is read from codex --version');
+    assert(cr.parseCodexVersion('') === null && cr.parseCodexVersion(undefined) === null && cr.parseCodexVersion('error: not found') === null, 'no version is null');
+    assert(cr.checkPin('0.142.3') === null, 'the pinned version passes');
+    assert(/0\.143\.0 is installed; the review lane is pinned to 0\.142\.3/.test(cr.checkPin('0.143.0')), 'another version is refused by name');
+    assert(/could not be read/.test(cr.checkPin(null)), 'an unreadable version is refused');
+  }
+
+  process.stdout.write('\nThe review folder\n');
+  {
+    const root = fresh();
+    const rf = cr.createReviewFiles({ root });
+    const a = rf.prepare({ task_id: 'task-a', lane_id: 'review', brief: 'the brief' });
+    const b = rf.prepare({ task_id: 'task-a', lane_id: 'review', brief: 'the second brief' });
+    assert(a.brief_file === path.join(root, 'task-a', 'review', 'run-1', 'brief.md') && b.output_file === path.join(root, 'task-a', 'review', 'run-2', 'output.md'), 'each start gets its own run folder');
+    assert(fs.readFileSync(a.brief_file, 'utf8') === 'the brief' && !fs.existsSync(a.output_file) && !fs.existsSync(a.exit_file), 'the brief is written; the output and exit files are not there yet');
+    assert(rf.ended(a) === false, 'not ended while there is no exit file');
+    fs.writeFileSync(a.exit_file, '0');
+    assert(rf.ended(a) === true, 'ended once the exit file exists');
+    assert(JSON.stringify(rf.read(a)) === JSON.stringify({ exit: { state: 'ok', text: '0' }, output: { state: 'missing' } }), 'read names each part\'s state');
+    fs.writeFileSync(a.output_file, '\uFEFF' + 'x'.repeat(10));
+    assert(rf.read(a).output.text === 'x'.repeat(10), 'a byte-order mark is dropped');
+    fs.writeFileSync(a.output_file, 'x'.repeat(cr.MAX_OUTPUT_BYTES + 1));
+    assert(rf.read(a).output.state === 'too_big', 'an output past V4a\'s cap is not read');
+    throws(() => rf.prepare({ task_id: '../x', lane_id: 'review', brief: 'b' }), /not an id/, 'a task id that is not an id is refused');
+    throws(() => rf.prepare({ task_id: 'task-a', lane_id: 'review', brief: '' }), /1 to/, 'an empty brief is refused');
+    throws(() => cr.createReviewFiles({ root: 'relative' }), /absolute/, 'the review folder must be an absolute path');
+  }
+
+  process.stdout.write('\nThe receipt (passes only on exit 0, a non-empty output and a receipt that fits)\n');
+  {
+    const R = (exit, output, ctx) => cr.reviewResult({ exit, output }, ctx);
+    const ok = (text) => ({ state: 'ok', text });
+    const pass = R(ok('0'), ok(GOOD_OUTPUT));
+    assert(pass.receipt_state === 'ok' && pass.receipt.outcome === 'done', 'exit 0 with a good receipt passes');
+    assert(R({ state: 'missing' }, { state: 'missing' }).receipt_state === 'none', 'no exit file and the pane open: still running');
+    const cases = [
+      [R({ state: 'missing' }, { state: 'missing' }, { paneGone: true }), /pane closed before Codex ended/, 'the pane closed before Codex ended'],
+      [R({ state: 'empty' }, { state: 'missing' }), /without an exit code.*installed/, 'no exit code (codex never started)'],
+      [R(ok('1'), ok(GOOD_OUTPUT)), /exited with code 1$/, 'a non-zero exit fails even with a good receipt'],
+      [R(ok('1'), ok('You\'ve hit your usage limit. Try again later.')), /code 1; Codex's usage-limit notice/, 'a non-zero exit with the usage-limit notice names it'],
+      [R(ok('0'), { state: 'missing' }), /no output file/, 'a missing output file'],
+      [R(ok('0'), { state: 'empty' }), /output file is empty/, 'an empty output file'],
+      [R(ok('0'), { state: 'too_big' }), /larger than/, 'an output past the cap'],
+      [R(ok('0'), { state: 'error', reason: 'EBUSY' }), /could not be read \(EBUSY\)/, 'an output file that can\'t be read'],
+      [R({ state: 'error', reason: 'EACCES' }, ok(GOOD_OUTPUT)), /exit file could not be read/, 'an exit file that can\'t be read'],
+      [R(ok('0'), ok('Looks fine.')), /no mako-receipt block/, 'an output with no receipt block'],
+      [R(ok('0'), ok('You have reached your Codex usage limits for code reviews.')), /usage-limit notice, and no mako-receipt/, 'the usage-limit notice in place of a review'],
+      [R(ok('0'), ok('```mako-receipt\n{not json}\n```')), /receipt is unreadable: receipt is not JSON/, 'a receipt that is not JSON'],
+      [R(ok('0'), ok(fence(RECEIPT({ tier: 3 })))), /receipt is unreadable/, 'a receipt with an extra field (V4a)'],
+      [R(ok('0'), ok(fence(RECEIPT({ files_changed: ['app/a.js'] })))), /read-only review reported changed files: app\/a\.js/, 'a read-only review that says it changed files'],
+      [R(ok('abc'), ok(GOOD_OUTPUT)), /without an exit code/, 'an exit file that is not a number'],
+    ];
+    for (const [r, re, label] of cases) assert(r.receipt_state === 'unreadable' && re.test(r.reason), `fails with a named reason: ${label}`);
+    assert(R(ok('0'), ok(GOOD_OUTPUT.replace('a stale comment', 'mentions a usage limit'))).receipt_state === 'ok', 'a good receipt passes even if a finding mentions "usage limit"');
+  }
+
+  process.stdout.write('\nThe findings card\n');
+  {
+    const card = cr.reviewCard({ lane_id: 'review', result: cr.reviewResult({ exit: { state: 'ok', text: '0' }, output: { state: 'ok', text: GOOD_OUTPUT } }) });
+    assert(card.title === 'Second review · Codex review · read-only' && card.state === 'passed' && card.headline === 'Codex review: 2 findings', 'a passed review shows its findings count');
+    assert(card.findings[0].severity === 'HIGH' && card.findings[0].text === 'app/a.js:12 - the refusal is swallowed' && card.findings[1].severity === 'LOW', 'each finding keeps its severity and text');
+    assert(card.counts.HIGH === 1 && card.counts.LOW === 1 && card.counts.CRITICAL === 0, 'counts by severity');
+    assert(card.actions.includes('open_pane') && /may ignore/.test(card.interrupt_note) && /never ends the process/.test(card.interrupt_note), 'Open pane, and what Interrupt and Pause all do to codex exec');
+    const none = cr.reviewCard({ lane_id: 'review', result: cr.reviewResult({ exit: { state: 'ok', text: '0' }, output: { state: 'ok', text: 'No findings.\n' + fence(RECEIPT()) } }) });
+    assert(none.state === 'passed' && none.headline === 'Codex review: no findings', 'no findings says so');
+    const bad = cr.reviewCard({ lane_id: 'review', result: cr.reviewResult({ exit: { state: 'ok', text: '2' }, output: { state: 'missing' } }) });
+    assert(bad.state === 'failed' && bad.headline === 'Codex review failed' && /code 2/.test(bad.reason) && bad.actions.includes('open_pane'), 'a failed review is red "Codex review failed" with its reason and Open pane');
+    const gaveUp = cr.reviewCard({ lane_id: 'review', result: cr.reviewResult({ exit: { state: 'ok', text: '0' }, output: { state: 'ok', text: fence(RECEIPT({ outcome: 'failed', open_questions: ['git diff failed'] })) } }) });
+    assert(gaveUp.state === 'failed' && gaveUp.headline === 'Codex review failed' && gaveUp.reason === 'git diff failed', 'a receipt that says failed is red too, with Codex\'s reason');
+    const running = cr.reviewCard({ lane_id: 'review', result: null });
+    assert(running.state === 'running' && /may ignore/.test(running.interrupt_note), 'a running review shows what Interrupt and Pause all do');
+    const many = Array.from({ length: 60 }, (_, i) => `- [MEDIUM] f.js:${i} - x`).join('\n');
+    const f = cr.findingsOf(many + '\n' + fence(RECEIPT()));
+    assert(f.findings.length === 50 && f.more === 10, 'at most 50 findings are listed; the rest are counted');
+    assert(cr.findingsOf('- [HIGH] ' + 'y'.repeat(400)).findings[0].text.length === 300, 'a finding\'s text is capped');
+    assert(cr.findingsOf('- [HIGH] a\n```mako-receipt\n- [HIGH] inside the block\n```').findings.length === 1, 'lines inside the receipt block are not findings');
+  }
+
+  process.stdout.write('\nThe Codex adapter\n');
+  {
+    function rig(o) {
+      const opts = o || {};
+      const dir = fresh();
+      const log = createEventLog({ dir: path.join(dir, 'log') });
+      log.readBack();
+      const live = new Map();
+      const calls = [];
+      let panes = 0;
+      const review = opts.review || cr.createReviewFiles({ root: path.join(dir, 'review') });
+      const deps = {
+        log, records: [], fencedRoles: new Set(),
+        launch: async (req) => { calls.push(['launch', req]); const id = `pane-c${++panes}`; live.set(id, {}); return { ok: true, pane_id: id }; },
+        write: (id, data) => { calls.push(['write', id, data]); return live.has(id) ? { ok: true } : { ok: false, reason: 'pty-missing' }; },
+        status: (id) => (live.has(id) ? live.get(id) : null),
+        isPaused: () => false,
+        review,
+        codexVersion: opts.codexVersion || (() => '0.142.3'),
+        now: () => new Date('2026-12-10T12:00:00Z'),
+      };
+      return { dir, log, live, calls, deps, records: () => createEventLog({ dir: path.join(dir, 'log') }).readBack().records };
+    }
+    const SPEC = { task_id: 'task-a', lane_id: 'review', repo: 'AgentCommandCenter', provider: 'codex', model: 'gpt-5.5', effort: 'high', tier: 1 };
+    const BRIEF = cr.buildReviewBrief(LANE());
+
+    const r = rig();
+    const c = createCodexAdapter(r.deps);
+    assertAdapter(c, 'Codex adapter');
+    assert(true, 'the Codex adapter answers exactly the six calls (no kill)');
+    const res = await c.start(SPEC, { brief: BRIEF });
+    const req = r.calls.find((x) => x[0] === 'launch')[1];
+    assert(res.pane_id === 'pane-c1' && req.codex_review && /^& 'codex' 'exec' '--sandbox' 'read-only'/.test(req.codex_review.command), 'start hands the launcher the review lane\'s launch line');
+    assert(fs.readFileSync(req.codex_review.brief_file, 'utf8') === BRIEF && req.codex_review.command.includes(req.codex_review.brief_file), 'the brief is in its file, which the line names');
+    assert(!req.codex_review.command.includes('Second review of the S83 branch'), 'no brief text is on the command line');
+    const recs = r.records();
+    assert(recs[0].kind === 'intent' && recs[0].action === 'start' && recs[0].provider === 'codex', 'the intent is recorded before the launch');
+    let st = await c.status('pane-c1');
+    assert(st.state === 'working' && st.model === 'gpt-5.5', 'working while Codex runs');
+    let rec = await c.receipt('pane-c1');
+    assert(rec.receipt_state === 'none' && rec.review_card.state === 'running', 'no receipt while it runs; the card says running');
+    fs.writeFileSync(req.codex_review.output_file, GOOD_OUTPUT);
+    fs.writeFileSync(req.codex_review.exit_file, '0');
+    st = await c.status('pane-c1');
+    assert(st.state === 'turn_ended' && /ended/.test(st.reason), 'turn_ended once the exit file is written (the pane stays open)');
+    rec = await c.receipt('pane-c1');
+    assert(rec.receipt_state === 'ok' && rec.review_card.state === 'passed' && rec.review_card.findings.length === 2, 'the output file is the receipt, and the card lists the findings');
+    assert(r.records().some((e) => e.kind === 'receipt' && e.pane_id === 'pane-c1' && e.receipt_state === 'ok'), 'the receipt is recorded in the event log');
+    r.live.delete('pane-c1');
+    assert((await c.status('pane-c1')).state === 'gone', 'gone once the pane is closed');
+    await rejects(c.send('pane-c1', 'another brief'), /lane_runs_once/, 'nothing is typed into a review lane');
+    assert(REFUSAL_CODES.lane_runs_once && /runs once/.test(REFUSAL_CODES.lane_runs_once), 'lane_runs_once is a refusal code with its fixed message');
+
+    // Interrupt: Esc only, intent first.
+    const r2 = rig();
+    const c2 = createCodexAdapter(r2.deps);
+    await c2.start(SPEC, { brief: BRIEF });
+    const out = await c2.interrupt('pane-c1');
+    assert(out.sent === 'esc' && r2.calls.some((x) => x[0] === 'write' && x[2] === '\u001b') && r2.calls.filter((x) => x[0] === 'write').length === 1, 'interrupt sends Esc and nothing else');
+    assert(r2.records().some((e) => e.kind === 'intent' && e.action === 'interrupt'), 'the interrupt intent is recorded');
+    const req2 = r2.calls.find((x) => x[0] === 'launch')[1];
+    fs.writeFileSync(req2.codex_review.exit_file, '');
+    rec = await c2.receipt('pane-c1');
+    assert(rec.receipt_state === 'unreadable' && rec.review_card.headline === 'Codex review failed', 'Codex that ended with no exit code is a failed review');
+    // A pane closed before Codex ended.
+    const r3 = rig();
+    const c3 = createCodexAdapter(r3.deps);
+    await c3.start(SPEC, { brief: BRIEF });
+    r3.live.delete('pane-c1');
+    rec = await c3.receipt('pane-c1');
+    assert(rec.receipt_state === 'unreadable' && /pane closed before Codex ended/.test(rec.reason), 'a pane closed before Codex ended is a failed review');
+
+    // Refusals before anything is recorded or written.
+    for (const [v, re, label] of [[() => '0.143.0', /pinned to 0\.142\.3/, 'another Codex version'], [() => { throw new Error('codex not found'); }, /version could not be read: codex not found/, 'a version that can\'t be read'], [() => null, /could not be read/, 'no version']]) {
+      const rv = rig({ codexVersion: v });
+      await rejects(createCodexAdapter(rv.deps).start(SPEC, { brief: BRIEF }), re, `refused before the intent: ${label}`);
+      assert(rv.records().length === 0 && rv.calls.length === 0, `nothing recorded or launched: ${label}`);
+    }
+    const rb = rig();
+    await rejects(createCodexAdapter(rb.deps).start(SPEC), /needs its brief/, 'a start with no brief is refused');
+    await rejects(createCodexAdapter(rb.deps).start(SPEC, { brief: 'x'.repeat(cr.MAX_BRIEF_CHARS + 1) }), /needs its brief/, 'an over-long brief is refused');
+    await rejects(createCodexAdapter(rb.deps).start({ ...SPEC, effort: 'max' }, { brief: BRIEF }), /launch line was refused.*effort/, 'an effort Codex doesn\'t take is refused, and recorded');
+    assert(rb.records().some((e) => e.kind === 'refusal' && /launch line was refused/.test(e.message)) && rb.calls.length === 0, 'that refusal is in the event log and nothing launched');
+    const rp = rig({ review: { prepare: () => { throw new Error('disk full'); }, ended: () => false, read: () => ({}) } });
+    await rejects(createCodexAdapter(rp.deps).start(SPEC, { brief: BRIEF }), /brief could not be written: disk full/, 'a brief that can\'t be written refuses the start');
+    assert(rp.records().some((e) => e.kind === 'refusal') && rp.calls.length === 0, 'recorded, and nothing launched');
+    // Mako's own read error is never charged to Codex.
+    const rr = rig({ review: { ...cr.createReviewFiles({ root: path.join(fresh(), 'r') }), read: () => { throw new Error('EBUSY'); } } });
+    const cRead = createCodexAdapter(rr.deps);
+    await cRead.start(SPEC, { brief: BRIEF });
+    rec = await cRead.receipt('pane-c1');
+    assert(rec.receipt_state === 'unreadable' && rec.why === 'read_error', 'a read error is Mako\'s (why: read_error), not a failed review');
+    // Missing dependencies fail at creation.
+    for (const dep of ['review', 'codexVersion', 'write']) {
+      let t = null;
+      try { createCodexAdapter({ ...rig().deps, [dep]: undefined }); } catch (e) { t = e; }
+      assert(t && new RegExp(dep === 'review' ? 'review lane' : dep).test(t.message), `a Codex adapter with no ${dep} fails at creation`);
+    }
+    // A resumed Codex pane is an ordinary session: no exit file, so its receipt says so.
+    const rs = rig({});
+    rs.deps.launch = async (req) => { rs.calls.push(['launch', req]); const id = `pane-r${rs.calls.length}`; rs.live.set(id, {}); return { ok: true, pane_id: id, session_id: '00000000-0000-4000-8000-000000000077' }; };
+    const cs = createCodexAdapter(rs.deps);
+    const first = await cs.start(SPEC, { brief: BRIEF });
+    rs.live.delete(first.pane_id);
+    const again = await cs.resume({ task_id: 'task-a', lane_id: 'review' });
+    const resumeReq = rs.calls.filter((x) => x[0] === 'launch')[1][1];
+    assert(resumeReq.resume === true && !resumeReq.codex_review, 'a resume launches codex resume with the session, not the exec review');
+    rec = await cs.receipt(again.pane_id);
+    assert(rec.receipt_state === 'unreadable' && /no review output on record/.test(rec.reason), 'and its receipt says it has no review output, never a pass');
+    assert((await cs.status(again.pane_id)).state === 'working', 'its status never reads the old run\'s exit file');
+  }
+
+  process.stdout.write('\nThe dispatch core\n');
+  {
+    function rig() {
+      const dir = fresh();
+      const log = createEventLog({ dir: path.join(dir, 'log') });
+      log.readBack();
+      const live = new Map();
+      const launches = [];
+      const writes = [];
+      let panes = 0;
+      const deps = {
+        log, records: [], fencedRoles: new Set(), isPaused: () => false,
+        launch: async (req) => { launches.push(req); const id = `pane-${++panes}`; live.set(id, {}); return { ok: true, pane_id: id }; },
+        write: (id, data) => { writes.push([id, data]); return live.has(id) ? { ok: true } : { ok: false, reason: 'gone' }; },
+        status: (id) => (live.has(id) ? live.get(id) : null),
+        mintSessionId: () => '00000000-0000-4000-8000-000000000001',
+        lastMessage: () => undefined,
+        review: cr.createReviewFiles({ root: path.join(dir, 'review') }),
+        codexVersion: () => '0.142.3',
+      };
+      const codex = createCodexAdapter(deps);
+      const claude = createClaudeAdapter(deps);
+      const events = [];
+      let clock = Date.parse('2026-12-10T12:00:00Z');
+      let core;
+      const sendPath = createSendPath({ write: deps.write, sleep: async () => {}, log, confirmMs: 500, pollMs: 250, onNotDelivered: (i) => events.push({ type: 'not_delivered', ...i }), isPaused: () => core.isPaused() });
+      core = createDispatchCore({ log, adapters: { claude, codex }, repos: () => ['AgentCommandCenter'], sendPath,
+        sleep: async (ms) => { clock += ms; }, now: () => new Date(clock), randomId: () => 'id1', onEvent: (e) => events.push(e) });
+      return { core, live, launches, writes, events, records: () => createEventLog({ dir: path.join(dir, 'log') }).readBack().records, advance: (ms) => { clock += ms; } };
+    }
+    const PLAN = (lanes) => ({ task_id: 'task-a', title: 'Second review', repo: 'AgentCommandCenter', lanes });
+    const refused = (x, code) => x && x.refusal && x.refusal.code === code;
+
+    const r = rig();
+    assert(refused(await r.core.handle('c1', 'propose_plan', PLAN([LANE({ files: ['app/a.js'] })])), 'invalid_arguments'), 'a Codex lane that declares files is refused at the plan');
+    assert(refused(await r.core.handle('c1', 'propose_plan', PLAN([LANE({ effort: 'max' })])), 'invalid_arguments'), 'a Codex lane at an effort Codex doesn\'t take is refused at the plan');
+    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    assert(p.ok && p.ok.lane_check.ok, 'a read-only Codex review lane is a valid plan');
+    const s = await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'review' });
+    assert(s.ok && s.ok.pane_id === 'pane-1' && r.launches.length === 1 && r.launches[0].codex_review, 'start_pane starts the review lane');
+    const briefText = fs.readFileSync(r.launches[0].codex_review.brief_file, 'utf8');
+    assert(briefText === cr.buildReviewBrief(LANE()), 'its brief is built from the lane as the plan card shows it');
+    const startCard = r.events.find((e) => e.type === 'codex_review');
+    assert(startCard && startCard.card.state === 'running' && /may ignore/.test(startCard.card.interrupt_note), 'the node shows the review card from the start, with what Interrupt and Pause all do');
+    assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: 'pane-1', brief: 'x'.repeat(220), done_checks: ['done'] }), 'lane_runs_once') && r.writes.length === 0, 'send_brief is refused for a review lane and types nothing');
+    assert(r.records().some((e) => e.kind === 'refusal' && e.code === 'lane_runs_once'), 'that refusal is recorded');
+    assert((await r.core.handle('c1', 'read_status', { pane_id: 'pane-1' })).ok.state === 'working', 'read_status says working while Codex runs');
+    // Pause all: Esc to the working review lane, nothing ended.
+    await r.core.pauseAll('button');
+    assert(r.writes.length === 1 && r.writes[0][1] === '\u001b' && r.live.has('pane-1'), 'Pause all sends the review lane Esc and ends nothing');
+    await r.core.resumeAll('button');
+    // Codex ends: tickWatch sees it, reads the receipt and the card goes to Blue once.
+    await r.core.tickWatch();
+    const req = r.launches[0].codex_review;
+    fs.writeFileSync(req.output_file, GOOD_OUTPUT);
+    fs.writeFileSync(req.exit_file, '0');
+    const before = r.events.length;
+    await r.core.tickWatch();
+    const cards = r.events.slice(before).filter((e) => e.type === 'codex_review');
+    assert(cards.length === 1 && cards[0].card.state === 'passed' && cards[0].card.headline === 'Codex review: 2 findings' && cards[0].lane_id === 'review', 'once Codex ends, the findings card goes to Blue');
+    assert(r.records().some((e) => e.kind === 'receipt' && e.pane_id === 'pane-1' && e.receipt_state === 'ok'), 'and the receipt is in the event log');
+    await r.core.tickWatch();
+    assert(r.events.slice(before).filter((e) => e.type === 'codex_review').length === 1, 'the card is sent once, not on every tick');
+    const rr = await r.core.handle('c1', 'read_receipt', { pane_id: 'pane-1' });
+    assert(rr.ok && rr.ok.receipt_state === 'ok' && rr.ok.review_card === undefined, 'read_receipt answers the receipt; the card goes to Blue only');
+
+    // A failed review: red "Codex review failed", counted by the lane watch.
+    const f = rig();
+    const fp = await f.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    await f.core.handle('c1', 'start_pane', { plan_id: fp.ok.plan_id, lane_id: 'review' });
+    await f.core.tickWatch();
+    fs.writeFileSync(f.launches[0].codex_review.exit_file, '1');
+    await f.core.tickWatch();
+    const red = f.events.filter((e) => e.type === 'codex_review').pop();
+    assert(red.card.state === 'failed' && red.card.headline === 'Codex review failed' && /exited with code 1/.test(red.card.reason) && red.card.actions.includes('open_pane'), 'a non-zero exit turns the node red "Codex review failed" with Open pane');
+    assert(f.events.some((e) => e.type === 'receipt_unreadable' && e.pane_id === 'pane-1'), 'and the lane watch counts it as a failed turn');
+
+    // The pane closed before Codex ended.
+    const g = rig();
+    const gp = await g.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    await g.core.handle('c1', 'start_pane', { plan_id: gp.ok.plan_id, lane_id: 'review' });
+    await g.core.tickWatch();
+    g.live.delete('pane-1');
+    await g.core.tickWatch();
+    const gone = g.events.filter((e) => e.type === 'codex_review').pop();
+    assert(gone.card.state === 'failed' && /pane closed before Codex ended/.test(gone.card.reason), 'a pane closed before Codex ended turns the node red');
+
+    // Interrupt is Esc only.
+    const h = rig();
+    const hp = await h.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    await h.core.handle('c1', 'start_pane', { plan_id: hp.ok.plan_id, lane_id: 'review' });
+    const ir = await h.core.handle('c1', 'interrupt', { pane_id: 'pane-1' });
+    assert(ir.ok && ir.ok.sent === 'esc' && h.writes.length === 1 && h.writes[0][1] === '\u001b' && h.live.has('pane-1'), 'interrupt sends the review lane Esc and ends nothing');
+  }
+
+  finish();
+}
+
+function finish() {
+  try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch { /* a leftover temp folder is harmless */ }
+  process.stdout.write(`\ncomposer-codex-review: ${passed} passed, ${failed} failed\n`);
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch((e) => {
+  process.stderr.write(`  x FAIL: ${e && e.stack ? e.stack : e}\n`);
+  failed++;
+  finish();
+});

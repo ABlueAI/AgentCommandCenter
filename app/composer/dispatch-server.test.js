@@ -353,10 +353,10 @@ async function main() {
     assert(r0.events.some((e) => e.type === 'warning' && e.warnings.some((w) => /can't be read/.test(w))), 'Pause all reports a pane it could not read (no Esc sent blind)');
   }
   {
+    // S83: a Codex lane is the read-only review lane (codex-review.test.js has the rest).
     const codex = { start: async () => { throw new Error('must not be called'); }, status: async () => { throw new Error('not built'); } };
     const { core } = rig({ codex });
-    const id = await plan(core, 'c1', [LANE({ provider: 'codex', model: 'gpt-5.5-codex' })]);
-    assert(refused(await core.handle('c1', 'start_pane', { plan_id: id, lane_id: 'l1' }), 'not_built'), 'a Codex lane is refused not_built until S83 builds its status');
+    assert(refused(await core.handle('c1', 'propose_plan', PLAN([LANE({ provider: 'codex', model: 'gpt-5.5-codex' })])), 'invalid_arguments'), 'a Codex lane that declares files is refused at the plan: it is read-only review');
   }
   {
     const { core, writes, live, records, events } = rig();

@@ -1,7 +1,7 @@
 'use strict';
 
 // S76: the six-call provider adapter (re-scout item 1; contracts.js "The six-call provider
-// adapter"): the Claude half in full, and Codex `start` and `resume` (S83 adds Codex's review lane).
+// adapter"): the Claude half in full, and Codex `start` and `resume`; S83 the rest of Codex's review lane.
 //
 // Every call that has a side effect writes its intent to the event log FIRST and does nothing if that
 // write fails (docs/COMPOSER-V1.md "V5": intent first). The adapter decides nothing about tiers,
@@ -35,6 +35,7 @@
 
 const { schemas, describeIssues, parseReceiptMessage, assertAdapter, REFUSAL_CODES } = require('./contracts');
 const { foldTasks, restartDecision } = require('./recovery');
+const codexReview = require('./codex-review');
 
 const PASTE_START = '\u001b[200~';
 const PASTE_END = '\u001b[201~';
@@ -309,27 +310,142 @@ function createClaudeAdapter(deps) {
   return assertAdapter(adapter, 'Claude adapter');
 }
 
-/** createCodexAdapter(deps) -> Codex `start` and `resume`; the other four are S83's. */
+/** createCodexAdapter(deps) -> the six calls for Codex panes: the read-only review lane (S83). */
+// In v1 every Codex lane is the review lane (docs/COMPOSER-V1.md "V6"; dispatch-policy codexLane):
+// `codex exec --sandbox read-only --output-last-message <file>`, briefed once when it starts, done
+// when the process ends. Besides the common dependencies it takes:
+//   write(pane_id, data)   the PTY write path (Esc for interrupt)
+//   review                 codex-review.js createReviewFiles({ root }): prepare(), ended(), read()
+//   codexVersion()         the installed Codex CLI's version ("0.142.3"); the lane is pinned to it
+//   now()                  optional clock
+// `status(pane_id)` here only says whether the pane is still open (null when it is gone): Codex has
+// no pane-status hooks, so the state comes from the exit file the launch line writes.
 function createCodexAdapter(deps) {
   const c = common(deps, 'codex');
-  const notBuilt = (call) => async () => { throw new AdapterError('not_built', `Codex ${call} is S83's`); };
+  need(deps, ['write', 'codexVersion']);
+  const rv = deps.review;
+  if (!rv || typeof rv.prepare !== 'function' || typeof rv.ended !== 'function' || typeof rv.read !== 'function') {
+    throw new TypeError('the Codex adapter needs the review lane\'s files (codex-review.js createReviewFiles)');
+  }
+  const now = typeof deps.now === 'function' ? deps.now : () => new Date();
+  const iso = () => now().toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+  function taskFor(paneId) {
+    if (!schemas.Id.safeParse(paneId).success) throw new AdapterError('invalid_arguments', 'not a pane id');
+    const t = c.book.pane(paneId);
+    if (!t) throw new AdapterError('unknown_pane');
+    return t;
+  }
+  // A refusal after the intent was written: recorded, then thrown, so a start that never launched
+  // is in the log with its reason.
+  function refuseStart(reason) {
+    let detail = reason;
+    c.logAfter({ kind: 'refusal', tool: 'start_pane', code: 'launcher_guard_denied', message: `${REFUSAL_CODES.launcher_guard_denied} (${reason})`.slice(0, 500) },
+      (why) => { detail = `${reason}; refusal not recorded: ${why}`; });
+    throw new AdapterError('launcher_guard_denied', detail);
+  }
+  const err = (e) => (e && e.message ? e.message : String(e)).slice(0, 200);
+
   const adapter = {
-    async start(spec) {
+    // opts.brief: the review brief (codex-review.js buildReviewBrief), built by the dispatch core
+    // from the lane on the plan card. It goes into a file in Mako's review folder; the command line
+    // only names that file.
+    async start(spec, opts) {
       const s = c.parseSpec(spec);
-      // Codex makes its own session id; the launcher reports it when Codex has started.
+      const brief = opts && opts.brief;
+      if (typeof brief !== 'string' || brief.length === 0 || brief.length > codexReview.MAX_BRIEF_CHARS) {
+        throw new AdapterError('invalid_arguments', `a Codex review lane needs its brief (1 to ${codexReview.MAX_BRIEF_CHARS} characters) when it starts`);
+      }
+      // The pin (V6) and the launch line's own checks run before anything is recorded or written.
+      let version;
+      try { version = deps.codexVersion(); } catch (e) { throw new AdapterError('launcher_guard_denied', `the Codex CLI's version could not be read: ${err(e)}`); }
+      const pin = codexReview.checkPin(version);
+      if (pin) throw new AdapterError('launcher_guard_denied', pin);
       return c.once(s, async () => {
         c.logOrRefuse({ kind: 'intent', action: 'start', task_id: s.task_id, lane_id: s.lane_id, provider: 'codex',
           model: s.model, effort: s.effort, tier: s.tier, repo: s.repo, ...(s.role ? { role: s.role } : {}) });
-        const t = { ...s, pane_id: null, session_id: null, last_state: null, ever_ran: false };
+        let files;
+        let line;
+        try { files = rv.prepare({ task_id: s.task_id, lane_id: s.lane_id, brief }); } catch (e) { refuseStart(`the review brief could not be written: ${err(e)}`); }
+        try { line = codexReview.reviewCommand({ model: s.model, effort: s.effort, briefFile: files.brief_file, outputFile: files.output_file, exitFile: files.exit_file }); } catch (e) { refuseStart(`the review lane's launch line was refused: ${err(e)}`); }
+        const t = { ...s, pane_id: null, session_id: null, last_state: null, ever_ran: false, review: files, since: iso() };
         c.book.put(t);
-        return c.launchAndRecord(t, { ...s, role: s.role || null, session_id: null, resume: false });
+        return c.launchAndRecord(t, { ...s, role: s.role || null, session_id: null, resume: false,
+          codex_review: { command: line.command, brief_file: files.brief_file, output_file: files.output_file, exit_file: files.exit_file } });
       });
     },
-    send: notBuilt('send'),
-    status: notBuilt('status'),
-    receipt: notBuilt('receipt'),
-    resume: c.resume,
-    interrupt: notBuilt('interrupt'),
+
+    // `codex exec` takes its brief when it starts and ends by itself: nothing is typed into it.
+    async send(paneId) {
+      taskFor(paneId);
+      throw new AdapterError('lane_runs_once', 'a Codex review lane runs once with the brief it started with; start a new review lane for another brief');
+    },
+
+    // working while Codex runs; turn_ended once its exit file exists (the pane stays open for Blue to
+    // read); gone once the pane is closed.
+    async status(paneId) {
+      const t = taskFor(paneId);
+      const base = { pane_id: paneId, model: t.model, effort: t.effort, tier: t.tier };
+      let live;
+      try { live = deps.status(paneId); } catch (e) { throw new AdapterError('unknown_pane', `the pane's state could not be read: ${err(e)}`); }
+      let state;
+      let reason;
+      if (live === null || live === undefined) { state = 'gone'; reason = 'the pane is closed'; }
+      else if (!t.review) { state = 'working'; reason = 'a resumed Codex pane: Mako has no exit file for it, so read the pane'; }
+      else {
+        let ended;
+        try { ended = rv.ended(t.review) === true; } catch (e) { throw new AdapterError('unknown_pane', `the review's exit file could not be checked: ${err(e)}`); }
+        state = ended ? 'turn_ended' : 'working';
+        if (ended) reason = 'codex exec has ended';
+      }
+      if (t.last_state !== state) { t.last_state = state; t.since = iso(); }
+      return { ...base, state, since: t.since || iso(), ...(reason ? { reason } : {}) };
+    },
+
+    // The output file is the lane's receipt (V6). review_card is the findings card for the brain tab
+    // (the dispatch core passes it to Blue and never to the Composer).
+    async receipt(paneId) {
+      const t = taskFor(paneId);
+      let r;
+      if (!t.review) {
+        r = { receipt_state: 'unreadable', reason: 'no review output on record for this pane (a resumed Codex pane writes none); read the pane' };
+      } else {
+        let read;
+        let live;
+        try { read = rv.read(t.review); live = deps.status(paneId); } catch (e) {
+          // Mako's own read failed: never charged to Codex (the lane watch's read_error).
+          return { pane_id: paneId, receipt_state: 'unreadable', reason: `the review's files could not be read: ${err(e)}`, why: 'read_error' };
+        }
+        r = codexReview.reviewResult(read, { paneGone: live === null || live === undefined });
+      }
+      const event = { kind: 'receipt', pane_id: paneId, receipt_state: r.receipt_state,
+        ...(r.receipt_state === 'ok' ? { receipt: r.receipt } : {}), ...(r.receipt_state === 'unreadable' ? { reason: r.reason } : {}) };
+      const warnings = [];
+      c.logAfter(event, (reason) => warnings.push(`receipt not recorded: ${reason}`));
+      return { pane_id: paneId, receipt_state: r.receipt_state, ...(r.receipt_state === 'ok' ? { receipt: r.receipt } : {}),
+        ...(r.receipt_state === 'unreadable' ? { reason: r.reason } : {}),
+        review_card: codexReview.reviewCard({ lane_id: t.lane_id, result: r }), ...(warnings.length ? { warnings } : {}) };
+    },
+
+    // S76's resume (`codex resume` with the session Codex reported). A resumed pane is an ordinary
+    // Codex session, not the exec review: it has no output file, so its receipt says so.
+    async resume(target, approval) {
+      const res = await c.resume(target, approval);
+      const t = c.book.pane(res.pane_id);
+      if (t) t.review = null;
+      return res;
+    },
+
+    // Esc only, as for Claude. `codex exec` may ignore it (the card says so); Mako never ends it.
+    async interrupt(paneId) {
+      const t = taskFor(paneId);
+      c.logOrRefuse({ kind: 'intent', action: 'interrupt', task_id: t.task_id, lane_id: t.lane_id, pane_id: t.pane_id,
+        provider: 'codex', model: t.model, effort: t.effort, tier: t.tier, ...(t.role ? { role: t.role } : {}) });
+      let res;
+      try { res = deps.write(paneId, ESC); } catch (e) { res = { ok: false, reason: err(e) }; }
+      if (!res || res.ok !== true) throw new AdapterError('unknown_pane', `the write failed: ${(res && res.reason) || 'no answer'}`);
+      return { pane_id: paneId, sent: 'esc' };
+    },
   };
   return assertAdapter(adapter, 'Codex adapter');
 }

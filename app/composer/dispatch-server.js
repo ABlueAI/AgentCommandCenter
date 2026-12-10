@@ -45,6 +45,7 @@ const contracts = require('./contracts');
 const policy = require('./dispatch-policy');
 const { SendError } = require('./send-path');
 const { createLaneWatch } = require('./lane-watch');
+const codexReview = require('./codex-review');
 
 const SERVER_NAME = 'mako-dispatch';
 const WAIT_POLL_MS = 500;
@@ -128,6 +129,7 @@ function createDispatchCore(deps) {
   const approvals = new Map(); // `${plan}\0${lane}` -> { start?: tick, max?: tick }
   const stopped = new Set(); // pane ids stopped by the write check
   const failTicks = new Map(); // pane_id -> tick of the lane's latest counted failure (V3a)
+  const codexSeen = new Map(); // S83: Codex review pane -> { state, final }: tickWatch polls its state
   const queuedAtFailTick = new Map(); // pane_id -> the lane's latest failure tick when its brief was queued
 
   function callerState(id) {
@@ -212,16 +214,33 @@ function createDispatchCore(deps) {
       const running = await runningLanes((p) => p.repo === plan.repo);
       check(policy.runtimeLaneConflict(lane, running.map((p) => p.lane), unfinished));
       check(policy.agentCap(running.filter((p) => p.task_id === plan.task_id).length));
-      if (lane.provider !== 'claude') throw new Refused('not_built', 'Codex lanes start once S83 builds Codex status, send and receipt; until then the dispatch server could not watch them');
       const adapter = adapterFor(lane.provider);
+      // S83 (V6): a Codex lane is the read-only review lane. Its brief is built here from the lane as
+      // Blue saw it on the plan card, and goes in when it starts; send_brief never reaches it.
+      const codex = lane.provider === 'codex';
+      let startOpts;
+      if (codex) {
+        check(policy.codexLane(lane));
+        try { startOpts = { brief: codexReview.buildReviewBrief(lane) }; } catch (e) { throw new Refused('invalid_arguments', e && e.message ? e.message : String(e)); }
+      }
       if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
-      const res = await adapter.start({ task_id: plan.task_id, lane_id: lane.lane_id, repo: plan.repo, provider: lane.provider, model: lane.model, effort: lane.effort, tier: lane.tier });
+      const startedAt = now();
+      const since = watch.mark();
+      const res = await adapter.start({ task_id: plan.task_id, lane_id: lane.lane_id, repo: plan.repo, provider: lane.provider, model: lane.model, effort: lane.effort, tier: lane.tier }, startOpts);
       approvals.delete(key); // one approval covers one lane, once
       if (lane.tier === 3) usePhrase(plan.plan_id, lane.lane_id);
       plan.started.set(lane.lane_id, res.pane_id);
       panes.set(res.pane_id, { pane_id: res.pane_id, caller_id: caller, plan_id: plan.plan_id, lane_id: lane.lane_id, task_id: plan.task_id, repo: plan.repo, lane, provider: lane.provider });
       callerState(caller).panes.add(res.pane_id);
       if (res.warnings) onEvent({ type: 'warning', pane_id: res.pane_id, warnings: res.warnings });
+      if (codex) {
+        // The brief went in with the start: its turn is open, so the lane watch counts its receipt
+        // once the process ends. The node shows the review card from the start, with what Interrupt
+        // and Pause all do to a `codex exec` lane.
+        watch.onBriefSent(res.pane_id, startedAt, since);
+        codexSeen.set(res.pane_id, { state: null, final: false });
+        onEvent({ type: 'codex_review', pane_id: res.pane_id, plan_id: plan.plan_id, lane_id: lane.lane_id, card: codexReview.reviewCard({ lane_id: lane.lane_id, result: null }) });
+      }
       return { pane_id: res.pane_id, lane_id: lane.lane_id, state: 'starting', model: lane.model, effort: lane.effort, tier: lane.tier };
     }
 
@@ -235,6 +254,7 @@ function createDispatchCore(deps) {
       for (const lane of args.lanes) {
         check(policy.modelRule(lane, { max: true })); // refuse Haiku, Fable and unknown models now; max asks at start
         check(policy.sensitivePathTier(lane));
+        check(policy.codexLane(lane)); // S83: a Codex lane is read-only review: no files
       }
       const lc = policy.laneCheck(args.lanes);
       const planId = `plan-${randomId()}`;
@@ -253,6 +273,7 @@ function createDispatchCore(deps) {
 
     async send_brief(caller, args) {
       const p = ownPane(caller, args.pane_id);
+      if (p.provider === 'codex') throw new Refused('lane_runs_once', 'a Codex review lane runs once with the brief it started with; propose a new review lane for another brief');
       if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
       if (stopped.has(p.pane_id)) throw new Refused('write_outside_lane', 'this lane was stopped for writing outside its declared files; Blue decides what happens next');
       // V3a: a lane that failed twice gets no third brief; the one re-brief after a first failure
@@ -336,10 +357,9 @@ function createDispatchCore(deps) {
       // What a worker wrote now enters the Composer's turn: until Blue speaks again, nothing above
       // Tier 1 starts or is re-briefed without his approval.
       noteInput(caller, 'receipt');
-      if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
-      for (const sig of watch.onReceipt(p.pane_id, asWatched(r))) signal(sig);
+      afterReceipt(p, r);
       await deliverCounted(p); // this read may have counted the turn a queued brief was held for
-      const { warnings, why, ...out } = r; // eslint-disable-line no-unused-vars
+      const { warnings, why, review_card, ...out } = r; // eslint-disable-line no-unused-vars
       return out;
     },
   };
@@ -381,8 +401,45 @@ function createDispatchCore(deps) {
     try { r = await adapterFor(p.provider).receipt(p.pane_id); } catch (e) {
       r = { receipt_state: 'unreadable', why: 'read_error', reason: `the receipt could not be read (${e && e.message ? e.message : e})`.slice(0, 300) };
     }
+    afterReceipt(p, r);
+  }
+
+  // A receipt read, whichever path read it: warnings and lane-watch signals reach Blue, and a Codex
+  // review lane's findings card goes to the brain tab (Blue's screen, never the Composer's turn).
+  // Returns the signals.
+  function afterReceipt(p, r) {
     if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
-    for (const sig of watch.onReceipt(p.pane_id, asWatched(r))) signal(sig);
+    const sigs = watch.onReceipt(p.pane_id, asWatched(r));
+    for (const sig of sigs) signal(sig);
+    if (p.provider === 'codex' && r.review_card) {
+      const seen = codexSeen.get(p.pane_id);
+      if (seen && r.review_card.state !== 'running') seen.final = true;
+      onEvent({ type: 'codex_review', pane_id: p.pane_id, plan_id: p.plan_id, lane_id: p.lane_id, card: r.review_card });
+    }
+    return sigs;
+  }
+
+  // S83: Codex has no pane-status hooks, so tickWatch reads each review pane's state (from its exit
+  // file) and feeds the lane watch; once the process has ended or the pane is gone, the receipt is
+  // read and the card goes to Blue once. Returns the signals.
+  async function pollCodex() {
+    const out = [];
+    for (const [paneId, seen] of codexSeen) {
+      if (seen.final) continue;
+      const p = panes.get(paneId);
+      if (!p) continue;
+      const st = await liveState(p);
+      if (st === seen.state) continue;
+      seen.state = st;
+      watch.onState(paneId, st);
+      if (st !== 'turn_ended' && st !== 'gone') continue;
+      let r;
+      try { r = await adapterFor(p.provider).receipt(paneId); } catch (e) {
+        r = { receipt_state: 'unreadable', why: 'read_error', reason: `the receipt could not be read (${e && e.message ? e.message : e})`.slice(0, 300) };
+      }
+      out.push(...afterReceipt(p, r));
+    }
+    return out;
   }
 
   // Delivers a pane's queued brief once its turn has ended, under the same V3a checks as a brief
@@ -527,9 +584,9 @@ function createDispatchCore(deps) {
         try { r = await adapterFor(p.provider).receipt(p.pane_id); } catch (e) {
           r = { receipt_state: 'unreadable', why: 'read_error', reason: `the receipt could not be read (${e && e.message ? e.message : e})`.slice(0, 300) };
         }
-        if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
-        for (const s2 of watch.onReceipt(p.pane_id, asWatched(r))) { signal(s2); out.push(s2); }
+        out.push(...afterReceipt(p, r));
       }
+      out.push(...await pollCodex());
       // Any brief still held for a turn that is now counted goes in (a safety net for every path).
       for (const id of d.sendPath.queuedPanes()) {
         const p = panes.get(id);

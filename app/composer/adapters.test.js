@@ -8,8 +8,8 @@
 // resumed; resume goes through the S09 --resume path with the session from the log, re-checks the
 // tier rules (Tier 2 asks for "start", Tier 3 for the phrase), never resumes a fenced role and
 // refuses while paused. send types one bracketed paste and Enter; interrupt sends Esc only. A
-// launcher refusal is recorded and refused visibly. Codex answers start and resume, and refuses the
-// other four by name until S83.
+// launcher refusal is recorded and refused visibly. Codex answers start and resume here; S83's
+// review-lane calls (send, status, receipt, interrupt) are tested in codex-review.test.js.
 
 const fs = require('fs');
 const os = require('os');
@@ -18,6 +18,7 @@ const { createEventLog } = require('./event-log');
 const { foldTasks, recoveryCard } = require('./recovery');
 const { assertAdapter, ADAPTER_METHODS } = require('./contracts');
 const { createClaudeAdapter, createCodexAdapter, AdapterError, PASTE_START, PASTE_END } = require('./adapters');
+const { createReviewFiles, CODEX_PIN } = require('./codex-review');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -34,6 +35,7 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-adapters-'));
 let n = 0;
 const SID = (k) => `00000000-0000-4000-8000-${String(k).padStart(12, '0')}`;
 const SPEC = { task_id: 'task-a', lane_id: 'lane-1', repo: 'AgentCommandCenter', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1 };
+const CODEX_OPTS = { brief: 'Mako review brief: review the branch against main (S83 builds the real one).' };
 
 function rig(opts) {
   const o = opts || {};
@@ -59,6 +61,9 @@ function rig(opts) {
     lastMessage: (id) => (o.lastMessage ? o.lastMessage(id) : undefined),
     mintSessionId: () => (o.mint ? o.mint() : SID(++sids)),
     isPaused: o.isPaused || (() => false),
+    // S83: the Codex review lane's files and the pinned CLI version.
+    review: createReviewFiles({ root: path.join(dir, 'review') }),
+    codexVersion: () => CODEX_PIN,
     ...(o.phrase ? { phraseCheckAvailable: o.phrase } : {}),
     ...(o.usePhrase ? { usePhraseApproval: o.usePhrase } : {}),
   };
@@ -331,12 +336,12 @@ async function main() {
   {
     const base = rig({ launch: async (req) => ({ ok: true, pane_id: 'pane-c1', session_id: SID(77) }) });
     const c = createCodexAdapter(base.deps);
-    const res = await c.start({ ...SPEC, provider: 'codex', model: 'gpt-5.5' });
+    const res = await c.start({ ...SPEC, provider: 'codex', model: 'gpt-5.5' }, CODEX_OPTS);
     assert(res.pane_id === 'pane-c1' && res.session_id === SID(77), 'Codex start answers the pane and the session id Codex reported');
     const recs = base.readAll();
     assert(recs[0].kind === 'intent' && recs[0].provider === 'codex' && recs[0].session_id === undefined, 'the Codex intent is recorded first, with no session id yet');
     assert(recs[1].kind === 'state' && recs[1].session_id === SID(77), 'the session id Codex reports is recorded with its first state');
-    for (const m of ['send', 'status', 'receipt', 'interrupt']) await rejects(c[m]('pane-c1'), /not_built.*S83/, `Codex ${m} is refused by name until S83`);
+    await rejects(c.send('pane-c1', 'more'), /lane_runs_once/, 'Codex send is refused by name: the review lane runs once (S83, codex-review.test.js has the rest)');
     const log2 = createEventLog({ dir: base.dir }); log2.readBack();
     const r2 = rig({ log: log2, records: log2.readBack().records });
     const c2 = createCodexAdapter(r2.deps);
@@ -347,7 +352,7 @@ async function main() {
   }
   {
     const base = rig({ launch: async () => ({ ok: true, pane_id: 'pane-c1' }) });
-    await createCodexAdapter(base.deps).start({ ...SPEC, provider: 'codex', model: 'gpt-5.5' });
+    await createCodexAdapter(base.deps).start({ ...SPEC, provider: 'codex', model: 'gpt-5.5' }, CODEX_OPTS);
     const log2 = createEventLog({ dir: base.dir }); log2.readBack();
     const r2 = rig({ log: log2, records: log2.readBack().records });
     await rejects(createCodexAdapter(r2.deps).resume({ task_id: 'task-a', lane_id: 'lane-1' }), /no session on record/, 'a Codex task whose session id never arrived is refused, not resumed blind');
@@ -357,7 +362,7 @@ async function main() {
   // between the intent and the launch, and within the same run.
   {
     const base = rig({ launch: async () => ({ ok: false, reason: 'authority-not-allowed' }) });
-    await rejects(createCodexAdapter(base.deps).start({ ...SPEC, provider: 'codex', model: 'gpt-5.5' }), /authority-not-allowed/, 'a refused Codex launch is refused visibly');
+    await rejects(createCodexAdapter(base.deps).start({ ...SPEC, provider: 'codex', model: 'gpt-5.5' }, CODEX_OPTS), /authority-not-allowed/, 'a refused Codex launch is refused visibly');
     const log2 = createEventLog({ dir: base.dir }); log2.readBack();
     const records = log2.readBack().records;
     const card = recoveryCard({ state: 'ok', records, problems: [] }, new Map(), { fencedRoles: FENCED, paused: false });
@@ -387,7 +392,7 @@ async function main() {
     let k = 0;
     const r = rig({ launch: async () => (++k === 1 ? { ok: false, reason: 'busy' } : { ok: true, pane_id: 'pane-c3', session_id: SID(79) }) });
     const c = createCodexAdapter(r.deps);
-    await rejects(c.start({ ...SPEC, provider: 'codex', model: 'gpt-5.5' }), /busy/, 'a refused Codex launch in this run');
+    await rejects(c.start({ ...SPEC, provider: 'codex', model: 'gpt-5.5' }, CODEX_OPTS), /busy/, 'a refused Codex launch in this run');
     const res = await c.resume({ task_id: 'task-a', lane_id: 'lane-1' });
     assert(res.pane_id === 'pane-c3' && r.calls.filter((x) => x[0] === 'launch')[1][1].resume === false, 'restarts fresh in the same run');
   }
@@ -396,7 +401,7 @@ async function main() {
     // as after a restart (the fold sees its state record), never started fresh.
     const r = rig({ launch: async () => ({ ok: true, pane_id: 'pane-c4', session_id: 'bad' }) });
     const c = createCodexAdapter(r.deps);
-    await rejects(c.start({ ...SPEC, provider: 'codex', model: 'gpt-5.5' }), /malformed session id/, 'a malformed Codex session id is refused');
+    await rejects(c.start({ ...SPEC, provider: 'codex', model: 'gpt-5.5' }, CODEX_OPTS), /malformed session id/, 'a malformed Codex session id is refused');
     r.live.delete('pane-c4');
     await rejects(c.resume({ task_id: 'task-a', lane_id: 'lane-1' }), /no session on record/, 'and a restart of that ran-but-unnamed session is refused in the same run');
     const log2 = createEventLog({ dir: r.dir }); log2.readBack();

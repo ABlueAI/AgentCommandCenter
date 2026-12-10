@@ -2,6 +2,16 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+## 2026-12-10: S83 is built before S80 (proposed, pending Blue; PR #646)
+
+The cloud lane that took S83 (the Codex review lane, V6) found its plan row waiting on S80 (the
+Composer pane) only for lane A's order, "one writer per file set", while S80 itself waits for Blue
+to start it (D-124, item 4). 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **🤖 Claude decided: S83 goes ahead of S80 in lane A.** Lane A's order exists so two rows never write the same files at once (docs/PLAN-1.1.md "S51 details"). S80 has no PR and starts only when Blue starts it, and S83 writes only `app/composer/` files that S80 doesn't wire (`codex-review.js`, the Codex half of `adapters.js`, the dispatch core's Codex path) plus the contracts doc; S80 wires the adapters into `app/main.js` when it starts the Composer pane, as it does S77's. S83's row now needs S76 and S77 only. If S80 starts while PR #646 is open, the one that merges second merges `main`. | Builder's reading (dispatched to S83 by the main chat on 2026-12-10, during Blue's full-tilt week: "full speed... just max it out", as relayed). |
+
 ## 2026-12-09: the TLDR puts the builder's red decisions first, in plain sentences (D-123)
 
 Blue said these on 2026-12-09 in his desktop main chat (Mako main), by speech-to-text, after merging

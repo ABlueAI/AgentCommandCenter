@@ -111,6 +111,8 @@ const REFUSAL_CODES = {
   rebrief_limit_reached: 'The lane failed twice: it gets no third brief; Blue decides what happens next.',
   receipt_pending: 'The lane\'s last turn has just ended and its receipt is not in yet: it is counted before another brief goes in.',
   not_built: 'The stand-in server does not do this; the real dispatch server (S77) will.',
+  // S83 (V6): `codex exec` takes its brief when it starts and ends by itself.
+  lane_runs_once: 'A Codex review lane takes its brief from the plan card when it starts and runs once; nothing is typed into it.',
 };
 const RefusalCode = z.enum(Object.keys(REFUSAL_CODES));
 const Refusal = z.strictObject({
