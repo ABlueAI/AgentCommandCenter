@@ -75,6 +75,14 @@ assert(title && Number(title[1]) === sessions.length && Number(title[2]) === act
 const spec = read('docs', 'COMPOSER-V1.md').replace(/\s+/g, ' ');
 assert(/\bBuild rows: S75 to S86 in docs\/PLAN-1\.1\.md/.test(spec), 'docs/COMPOSER-V1.md names its build rows S75 to S86');
 
+// Issue #597 item 2: S81's row says its plan card calls S79's phrase window, and the name it gives is
+// the one the shipped view exports, so a rename can't leave the row pointing at nothing.
+assert(/`window\.ccSafePhraseView\.askForLane`/.test(planText.split('\n').find((l) => l.startsWith('| S81 |')) || ''),
+  'S81 row names window.ccSafePhraseView.askForLane (issue #597)');
+const phraseView = require(path.join(repoRoot, 'app', 'renderer', 'safe-phrase-view.js'));
+assert(typeof phraseView.askForLane === 'function' && globalThis.ccSafePhraseView === phraseView,
+  'safe-phrase-view.js sets global ccSafePhraseView with an askForLane function, the call S81\'s row names');
+
 // Checklist step 60 (the prototype day) is closed as replaced by S86, never ticked as passed.
 const checklist = read('BLUE-CHECKLIST.md');
 // A step is its first line plus its indented continuation lines, joined so a wrap can't break a match.
