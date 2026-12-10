@@ -18,7 +18,10 @@
 //
 // It is a static check by design: main.js can't run outside Electron. Its planted-break cases at the
 // end show it fails on an ungated handler, a gate on the wrong event or channel, a check that comes
-// after a side effect, and a file that starts registering IPC without being listed here.
+// after a side effect or runs the wrong way round, a module given no real gate by main.js, a
+// registration written in a form it can't read, a channel registered twice, and a file that starts
+// registering IPC without being listed here. Sources are read with CRLF normalised to LF, as Windows
+// checks them out with CRLF.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -42,7 +45,9 @@ function test(name, run) {
 after(() => process.stdout.write(`ipc-gate-coverage: ${passed} passed, ${failed} failed\n`));
 
 const APP = __dirname;
-const read = (rel) => fs.readFileSync(path.join(APP, rel), 'utf8');
+// Windows checks the sources out with CRLF line endings (.gitattributes `text=auto`), and the
+// patterns below expect `\n`, so every read is normalised first.
+const read = (rel) => fs.readFileSync(path.join(APP, rel), 'utf8').replace(/\r\n/g, '\n');
 
 // The production files that may register IPC handlers. A new one must be added here, so its
 // handlers are checked too (the "unlisted file" check below fails until it is).
@@ -52,6 +57,10 @@ const HARNESS = /-app-harness\.js$/;
 const SKIP_DIRS = new Set(['node_modules', 'vendor', 'dist', '.git', '.worktrees', 'source-material', 'e2e']);
 
 const REGISTRATION = /\bipcMain\.(handle|on|once|handleOnce)\(\s*(?:'([^']+)'|([A-Za-z_$][\w$.]*))\s*,\s*(async\s+)?\(([^)]*)\)\s*=>\s*/g;
+// Every way a file can register an IPC handler, in any form. Each one found must also be read by
+// REGISTRATION, so a form the parser doesn't know (`ipcMain.handle('x', fn)`, `e => ...`) fails
+// visibly instead of going unchecked.
+const ANY_REGISTRATION = /\b(?:ipcMain|\.ipc)\.(?:handle|on|once|handleOnce|addListener|prependListener|prependOnceListener)\(/g;
 const TRUSTED_HELPER = /^handleTrustedIpc\('([^']+)',/gm;
 
 // Drop comment lines so a channel named in a comment ("main's `ipcMain.on('pty-write')`") is not a
@@ -60,6 +69,9 @@ function stripComments(src) {
   return src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
     .split('\n').map((line) => (/^\s*\/\//.test(line) ? '' : line)).join('\n');
 }
+
+// Escape a name for use inside a RegExp (every special character, backslash included).
+const reEscape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function params(list) {
   return list.split(',').map((p) => p.trim().replace(/^\.\.\./, '').replace(/\s*=.*$/, '')).filter(Boolean);
@@ -90,9 +102,12 @@ function firstStatements(bodyAfterBrace) {
 function firstCallWith(text, ev) {
   const call = /([A-Za-z_$][\w$.]*)\(([^()]*)\)/g;
   let m;
+  // Only the statement's first call counts: a call before the gate (`doBad(p) && gate.assess(e)`)
+  // would run before any sender check. Keywords such as `if (` are not calls.
   while ((m = call.exec(text))) {
+    if (/^(if|return|await|typeof|new)$/.test(m[1])) { call.lastIndex = m.index + m[1].length + 1; continue; }
     const args = m[2].split(',').map((a) => a.trim());
-    if (args.includes(ev)) return { callee: m[1], args };
+    return args.includes(ev) ? { callee: m[1], args } : null;
   }
   return null;
 }
@@ -102,15 +117,25 @@ function firstCallWith(text, ev) {
 // its caller's own refusal is then checked one level up.
 function refusesOnFailure(stmt1, stmt2, helper = false) {
   const assigned = /^(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=/.exec(stmt1);
-  if (!assigned) return /^if \(/.test(stmt1) && /\b(return|throw)\b/.test(stmt1 + ' ' + (stmt2 || ''));
-  const name = assigned[1].replace(/\$/g, '\\$');
+  // `if (<gate>(e)) return ...`: the return or throw must be inside that same `if`.
+  // `ipcSenderRefusal` returns a refusal, so it is tested as is; a gate or predicate returns ok, so it
+  // is tested negated. Either other polarity lets a refused sender through.
+  if (!assigned) {
+    const cond = /^if \((!?)([A-Za-z_$][\w$.]*)\(/.exec(stmt1);
+    if (!cond || (cond[1] === '!') === /Refusal$/.test(cond[2])) return false;
+    return /\b(return|throw)\b/.test(stmt1);
+  }
+  const name = reEscape(assigned[1]);
   if (helper && new RegExp(`^return ${name}\\.ok \\? null : `).test(stmt2 || '')) return true;
-  return new RegExp(`^if \\(!?${name}\\b`).test(stmt2 || '')
+  // A helper that returns its refusal or null (quick-links' `assess`): `if (denied) return denied;`.
+  if (new RegExp(`^if \\(${name}\\) return ${name};$`).test(stmt2 || '')) return true;
+  // Otherwise only the refusing direction counts: `if (!g.ok`, `if (!g ||`, never `if (g.ok) return`.
+  return new RegExp(`^if \\(!${name}(\\.ok\\b| \\|\\| ${name}\\.ok\\b)`).test(stmt2 || '')
     && /\b(return|throw)\b/.test(stmt2);
 }
 
 function functionIn(src, name) {
-  const re = new RegExp(`(?:async\\s+)?function\\s+${name.replace(/\$/g, '\\$')}\\s*\\(([^)]*)\\)\\s*\\{`);
+  const re = new RegExp(`(?:async\\s+)?function\\s+${reEscape(name)}\\s*\\(([^)]*)\\)\\s*\\{`);
   const m = re.exec(src);
   if (!m) return null;
   return { params: params(m[1]), body: src.slice(m.index + m[0].length) };
@@ -121,6 +146,8 @@ function functionIn(src, name) {
 const MODULE_GATE_CALL = /^(gate\.assess|trustedSenderGate\.assess|assessSender|d\.assessSender)$/;
 
 function moduleGateSource(src) {
+  // A fallback gate that lets every sender through (`: () => ({ ok: true })`) is no gate.
+  if (/\bassessSender\b[^;\n]*=>\s*\(\{\s*ok:\s*true\b/.test(src)) return false;
   return /createTrustedSenderGate\(\{\s*entryUrl\b[^}]*\bgetTrustedWindow\b/.test(src)
     || /\bd\.trustedSenderGate\b/.test(src)
     || /\bd\.assessSender\b/.test(src)
@@ -139,7 +166,7 @@ function moduleFunctionGated(src, name, evIndex, depth = 0) {
   if (!call) return `${name}'s first statement does not use its event (${s1 || 'empty'})`;
   if (MODULE_GATE_CALL.test(call.callee)) {
     // A predicate helper (`return gate.assess(event).ok && ...`): its caller must refuse on false.
-    if (depth > 0 && new RegExp(`^return ${call.callee.replace(/[.$]/g, '\\$&')}\\(${ev}\\)\\.ok\\b`).test(s1)) return null;
+    if (depth > 0 && new RegExp(`^return ${reEscape(call.callee)}\\(${reEscape(ev)}\\)\\.ok\\b`).test(s1)) return null;
     return refusesOnFailure(s1, s2, depth > 0) ? null : `${name} assesses its event but does not refuse at once`;
   }
   if (depth < 2 && /^[A-Za-z_$][\w$]*$/.test(call.callee)) {
@@ -148,6 +175,17 @@ function moduleFunctionGated(src, name, evIndex, depth = 0) {
     return refusesOnFailure(s1, s2) ? null : `${name} calls ${call.callee} but does not refuse at once`;
   }
   return `${name}'s first call with its event is ${call.callee}, not a sender gate`;
+}
+
+// The modules that register their own channels, and the main.js call that sets each one up.
+const MODULE_REGISTRARS = { 'admission-ipc.js': 'createAdmissionIpc', 'pane-status/pane-status-ipc.js': 'registerPaneStatusIpc' };
+
+// Does a module's set-up call in main.js pass it a gate main.js built from createTrustedSenderGate?
+function argsGated(args, gates) {
+  const gateArg = /assessSender: \(e\) => ([A-Za-z_$][\w$]*)\.assess\(e\)/.exec(args);
+  return Boolean((gateArg && gates.has(gateArg[1]))
+    || /trustedSenderGate: createTrustedSenderGate\(\{ entryUrl: ENTRY_URL, getTrustedWindow: \(\) => win \}\)/.test(args)
+    || (/\bentryUrl: ENTRY_URL\b/.test(args) && /\bgetTrustedWindow: \(\) => win\b/.test(args)));
 }
 
 // main.js context: what each object a handler calls is, and whether it was built with a real gate.
@@ -164,11 +202,7 @@ function mainContext(main) {
   for (const m of main.matchAll(/(?:const|let)?\s*([A-Za-z_$][\w$]*) = (create[A-Za-z]+)\(\{([\s\S]*?)\n\s*\}\);/g)) {
     const file = requires.get(m[2]);
     if (!file) continue;
-    const args = m[3];
-    const gateArg = /assessSender: \(e\) => ([A-Za-z_$][\w$]*)\.assess\(e\)/.exec(args);
-    const gated = (gateArg && gates.has(gateArg[1]))
-      || /trustedSenderGate: createTrustedSenderGate\(\{ entryUrl: ENTRY_URL, getTrustedWindow: \(\) => win \}\)/.test(args)
-      || (/\bentryUrl: ENTRY_URL\b/.test(args) && /\bgetTrustedWindow: \(\) => win\b/.test(args));
+    const gated = argsGated(m[3], gates);
     objects.set(m[1], { file: file.endsWith('.js') ? file : `${file}.js`, gated });
   }
   return { gates, objects };
@@ -247,8 +281,20 @@ function audit(sources) {
   }
   for (const m of main.matchAll(TRUSTED_HELPER)) channels.push(`main.js ${m[1]}`);
 
+  // A module that registers its own channels must get a gate main.js built itself.
+  for (const [file, call] of Object.entries(MODULE_REGISTRARS)) {
+    const m = new RegExp(`\\b${call}\\(\\{([\\s\\S]*?)\\n\\s*\\}\\);`).exec(main);
+    if (!m || !argsGated(m[1], ctx.gates)) problems.push(`main.js: ${call} (${file}) is not given a trusted-sender gate main.js built`);
+  }
+
   for (const file of Object.keys(sources).filter((f) => REGISTERING_FILES.includes(f))) {
     const src = file === 'main.js' ? main : stripComments(sources[file]);
+    const parsed = registrations(src).length;
+    const all = (src.match(ANY_REGISTRATION) || []).length;
+    if (all !== parsed) {
+      problems.push(`${file}: ${all - parsed} IPC registration(s) in a form this check can't read; write each as ` +
+        "ipcMain.handle('name', (e, ...) => ...)");
+    }
     for (const reg of registrations(src)) {
       if (file === 'main.js' && helper && reg.index === helper.index + helper[0].indexOf('ipcMain.handle')) continue;
       if (!reg.literal && file === 'main.js') {
@@ -298,9 +344,12 @@ function productionSources() {
   return found;
 }
 
+function registeringFiles(readFile) {
+  return productionSources().filter((f) => new RegExp(ANY_REGISTRATION.source).test(stripComments(readFile(f)))).sort();
+}
+
 test('only the listed files register IPC handlers in Mako', () => {
-  const registering = productionSources().filter((f) => /\bipcMain\.(handle|on|once|handleOnce)\(/.test(stripComments(read(f))));
-  assert.deepEqual(registering.sort(), [...REGISTERING_FILES].sort(),
+  assert.deepEqual(registeringFiles(read), [...REGISTERING_FILES].sort(),
     'a file that registers IPC handlers must be listed in REGISTERING_FILES so its handlers are checked');
 });
 
@@ -413,4 +462,82 @@ test('planted break: handleTrustedIpc calling its handler before the sender chec
       '    const result = handler(...args);\n    const refusal = ipcSenderRefusal(channel, event);\n    if (refusal) throw new Error(refusal);\n    return result;');
   });
   assert.ok(problems.some((p) => p.includes('handleTrustedIpc')), problems.join('\n'));
+});
+
+test('planted break: a handler registered in a form the parser cannot read is caught', () => {
+  const problems = plantedAudit((s) => { s['main.js'] += "\nipcMain.handle('planted-bare', plantedHandler);\n"; });
+  assert.ok(problems.some((p) => p.startsWith('main.js: 1 IPC registration(s) in a form')), problems.join('\n'));
+  const arrow = plantedAudit((s) => { s['main.js'] += "\nipcMain.on('planted-arrow', e => doThing(e));\n"; });
+  assert.ok(arrow.some((p) => p.startsWith('main.js: 1 IPC registration(s) in a form')), arrow.join('\n'));
+});
+
+test('planted break: a gate on something other than the handler\'s own event is caught', () => {
+  const problems = plantedAudit((s) => {
+    s['main.js'] = replaceOnce(s['main.js'], "ipcMain.handle('get-agent-token-status', (e) => {\n  const g = launcherGate.assess(e);",
+      "ipcMain.handle('get-agent-token-status', (e) => {\n  const g = launcherGate.assess(lastEvent);");
+  });
+  assert.ok(problems.some((p) => p.includes("'get-agent-token-status'")), problems.join('\n'));
+});
+
+test('planted break: a refusal in the wrong direction, or outside the if, is caught', () => {
+  const flipped = plantedAudit((s) => {
+    s['main.js'] = replaceOnce(s['main.js'], "  const g = launcherGate.assess(e);\n  if (!g.ok) return { ok: false, error: g.reason };\n  const offer",
+      "  const g = launcherGate.assess(e);\n  if (g.ok) return { ok: false, error: 'x' };\n  const offer");
+  });
+  assert.ok(flipped.some((p) => p.includes("'session-resume-offer'")), flipped.join('\n'));
+  const outside = plantedAudit((s) => {
+    s['main.js'] = replaceOnce(s['main.js'], "if (ipcSenderRefusal('pty-kill', e)) return;", "if (ipcSenderRefusal('pty-kill', e)) tlog('refused');");
+  });
+  assert.ok(outside.some((p) => p.includes("'pty-kill'")), outside.join('\n'));
+});
+
+test('planted break: a channel registered twice is caught', () => {
+  const problems = plantedAudit((s) => {
+    s['main.js'] += "\nipcMain.on('pty-kill', (e, id) => {\n  if (ipcSenderRefusal('pty-kill', e)) return;\n  doThing(id);\n});\n";
+  });
+  assert.ok(problems.includes('channel pty-kill is registered twice'), problems.join('\n'));
+});
+
+test('planted break: a new file that registers IPC without being listed is caught', () => {
+  const planted = 'planted-ipc.js';
+  const readFile = (f) => (f === planted ? "ipcMain.handle('x', (e) => 1);\n" : read(f));
+  const files = productionSources;
+  const found = registeringFiles(readFile);
+  assert.deepEqual(found, [...REGISTERING_FILES].sort(), 'baseline: only the listed files');
+  // Present the planted file to the same filter the real check uses.
+  const withPlanted = [...files(), planted].filter((f) => new RegExp(ANY_REGISTRATION.source).test(stripComments(readFile(f)))).sort();
+  assert.notDeepEqual(withPlanted, [...REGISTERING_FILES].sort(), 'an unlisted registering file changes the list, so the check fails');
+});
+
+test('planted break: a module that registers its own channels but gets no real gate from main is caught', () => {
+  const pane = plantedAudit((s) => {
+    s['main.js'] = replaceOnce(s['main.js'], 'registerPaneStatusIpc({\n    ipcMain,\n    trustedSenderGate: createTrustedSenderGate({ entryUrl: ENTRY_URL, getTrustedWindow: () => win }),',
+      'registerPaneStatusIpc({\n    ipcMain,\n    trustedSenderGate: { assess: () => ({ ok: true }) },');
+  });
+  assert.ok(pane.some((p) => p.includes('registerPaneStatusIpc')), pane.join('\n'));
+  const adm = plantedAudit((s) => {
+    s['main.js'] = replaceOnce(s['main.js'], 'assessSender: (e) => admissionGate.assess(e),', 'assessSender: () => ({ ok: true }),');
+  });
+  assert.ok(adm.some((p) => p.includes('createAdmissionIpc')), adm.join('\n'));
+  const fallback = plantedAudit((s) => {
+    s['admission-ipc.js'] = replaceOnce(s['admission-ipc.js'], ": () => ({ ok: false, reason: IPC_REASON.UNTRUSTED });", ': () => ({ ok: true });');
+  });
+  assert.ok(fallback.some((p) => p.includes('admission-ipc.js')), fallback.join('\n'));
+});
+
+test('planted break: an inverted sender refusal, a test that never reads .ok, or a call before the gate is caught', () => {
+  const inverted = plantedAudit((s) => {
+    s['main.js'] = replaceOnce(s['main.js'], "if (ipcSenderRefusal('pty-kill', e)) return;", "if (!ipcSenderRefusal('pty-kill', e)) return;");
+  });
+  assert.ok(inverted.some((p) => p.includes("'pty-kill'")), inverted.join('\n'));
+  const noOk = plantedAudit((s) => {
+    s['main.js'] = replaceOnce(s['main.js'], "  const g = launcherGate.assess(e);\n  if (!g.ok) return { ok: false, error: g.reason };\n  const offer",
+      "  const g = launcherGate.assess(e);\n  if (!g) return { ok: false, error: 'x' };\n  const offer");
+  });
+  assert.ok(noOk.some((p) => p.includes("'session-resume-offer'")), noOk.join('\n'));
+  const before = plantedAudit((s) => {
+    s['main.js'] = replaceOnce(s['main.js'], "ipcMain.handle('get-agent-token-status', (e) => {\n  const g = launcherGate.assess(e);",
+      "ipcMain.handle('get-agent-token-status', (e) => {\n  const g = clearStore() && launcherGate.assess(e);");
+  });
+  assert.ok(before.some((p) => p.includes("'get-agent-token-status'")), before.join('\n'));
 });

@@ -233,7 +233,8 @@ section('2. MCP config and CLI arguments');
     const lines = String(run.stdout || '').split(/\r?\n/).filter((l) => l !== '');
     assert(run.status === 0 && JSON.stringify(lines) === JSON.stringify(samples),
       'PowerShell reads every psQuote literal back unchanged, and a typographic quote cannot end it (got ' +
-      JSON.stringify(lines).slice(0, 300) + (run.error ? ', ' + run.error.message : '') + ')');
+      JSON.stringify(lines).slice(0, 300) + (run.error ? ', ' + run.error.message : '') +
+      ', stderr: ' + String(run.stderr || '').slice(0, 300) + ')');
   } else {
     process.stdout.write('  (skipped on ' + process.platform + ': the PowerShell read-back needs powershell.exe; CI runs it on Windows)\n');
   }
