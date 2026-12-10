@@ -68,7 +68,8 @@ test('the Composer and voice renderer files cut text only through sliceWhole (#6
   const plain = [];
   let users = 0;
   for (const rel of CUT_FILES) {
-    const src = fs.readFileSync(path.join(__dirname, rel), 'utf8');
+    // A Windows checkout is CRLF (.gitattributes text=auto), so line ends are made LF before matching.
+    const src = fs.readFileSync(path.join(__dirname, rel), 'utf8').replace(/\r\n/g, '\n');
     const found = [...src.matchAll(CUT_RE)].map((m) => m[0]);
     const pinned = PLAIN_CUTS[rel] || [];
     for (const cut of found) if (!pinned.includes(cut)) plain.push(`${rel}: ${cut}`);
@@ -84,6 +85,7 @@ test('the Composer and voice renderer files cut text only through sliceWhole (#6
   assert.deepEqual(plain, [], 'no plain cut of text is left');
   assert.ok(users >= 13, `the cut sites use sliceWhole (${users} files)`);
   const sample = '`a${b}`.slice(0, 9); \'q\'.slice(0, 2); "q".slice(0, 2); name.slice(0, MAX); x.substring(0, 4); String(y).slice(0, 9); arr.slice(1)';
+  assert.deepEqual(['issues\r\n    .slice(0, 5)'.replace(/\r\n/g, '\n')], PLAIN_CUTS['composer/contracts.js'], 'a CRLF copy of the pinned multi-line cut matches its pin once made LF');
   assert.equal([...sample.matchAll(CUT_RE)].length, 6, 'the scan sees a template literal, both quotes, a constant bound, substring and a call, and not a slice from 1');
 });
 
