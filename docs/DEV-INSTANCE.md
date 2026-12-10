@@ -45,8 +45,9 @@ keys are never read by the dev copy.
 
 **Save the `ABlueAgent` token in the dev copy too** (its 🐙 banner, as in checklist step 35).
 Without it, agent panes in the dev copy use **your own** git and gh login, which S06 exists to
-avoid: an agent running as `ABlueAI` could approve its own PRs. Store a Gemini key there only if the
-change you are testing needs it.
+avoid: an agent running as `ABlueAI` acts as you. It could approve `ABlueAgent`'s PRs as the code
+owner, and push or open PRs under your name, which you then can't approve. Store a Gemini key there
+only if the change you are testing needs it.
 
 ## What the two copies still share
 

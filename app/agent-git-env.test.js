@@ -95,6 +95,15 @@ const FINE = 'github_pat_' + '11ABCDEFG0123456789abc_' + 'x'.repeat(59);
   assert(env.GIT_AUTHOR_NAME === 'ABlueAgent' && env.GIT_COMMITTER_NAME === 'ABlueAgent', 'commits are attributed to ABlueAgent');
   assert(env.GIT_AUTHOR_EMAIL === AGENT_NOREPLY_EMAIL && env.GIT_COMMITTER_EMAIL === AGENT_NOREPLY_EMAIL &&
     /^\d+\+ABlueAgent@users\.noreply\.github\.com$/.test(AGENT_NOREPLY_EMAIL), 'with ABlueAgent\'s noreply address');
+  {
+    // #164 (PR #121 follow-up): the user ID in the noreply address names its source next to it, and
+    // the two stay in step, so a changed ID can't keep an old source note.
+    const src = fs.readFileSync(path.join(__dirname, 'agent-git-env.js'), 'utf8');
+    const id = AGENT_NOREPLY_EMAIL.split('+')[0];
+    const note = /\/\/ (\d+) is ABlueAgent's numeric GitHub user ID[^]*?Source: GitHub's REST API, [^]*?read \d{4}-\d{2}-\d{2}/.exec(src);
+    assert(note !== null && note[1] === id && id === '344505663',
+      `the noreply address's user ID (${id}) is the one its source comment names (got ${note && note[1]})`);
+  }
   assert(Object.keys(env).every((k) => AGENT_GIT_ENV_KEYS.includes(k)), 'every emitted name is a reserved identity name');
   assert(!('GITHUB_TOKEN' in env), 'only GH_TOKEN is emitted (GITHUB_TOKEN is reserved, not set)');
   assert(JSON.stringify(buildAgentGitEnv('nope')) === '{}', 'an invalid token emits nothing');
