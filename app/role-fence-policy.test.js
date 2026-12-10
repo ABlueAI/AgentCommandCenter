@@ -271,7 +271,8 @@ section('M1 — explicit allowlist: only supported tools may be declared');
   assert(CLI_DENIED_TOOLS.every((t) => ALLOWED_TOOLS.indexOf(t) === -1), 'no CLI-denied tool is on the allowlist');
   for (const t of CLI_DENIED_TOOLS) {
     const r = check(build({ tools: 'WebSearch, WebFetch, Read, Write, ' + t }));
-    assert(!r.ok, 'the declaration check also refuses the CLI-denied tool ' + t);
+    assert(!r.ok && r.reason === (FORBIDDEN_TOOLS.indexOf(t) !== -1 ? REASON.FORBIDDEN_TOOL : REASON.TOOL_NOT_ALLOWED),
+      'the declaration check also refuses the CLI-denied tool ' + t + ', with its own reason');
   }
   assert(Object.isFrozen(CLI_DENIED_TOOLS), 'CLI_DENIED_TOOLS is frozen');
   {

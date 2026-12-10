@@ -23,8 +23,9 @@ const { parseRoleFrontmatter } = require('./role-frontmatter');
 
 // The dormant-but-catastrophic set. `Bash` gives a shell the path fence cannot gate (its input is a
 // command string, not a file path); `Glob` and `NotebookEdit` reach paths the matcher does not cover.
-// Kept as its own list for two reasons: it is the main-issued `--disallowedTools` denial (defense in
-// depth at the CLI), and it keeps its specific refusal reason. ALLOWED_TOOLS below already excludes it.
+// Kept as its own list for two reasons: it heads the main-issued `--disallowedTools` denial
+// (CLI_DENIED_TOOLS below, defense in depth at the CLI), and it keeps its specific refusal reason.
+// ALLOWED_TOOLS below already excludes it.
 const FORBIDDEN_TOOLS = Object.freeze(['Bash', 'Glob', 'NotebookEdit']);
 
 // Tools whose invocation carries a filesystem path and therefore MUST be covered by the fence
