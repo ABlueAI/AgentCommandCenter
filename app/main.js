@@ -38,6 +38,8 @@ const { createPreparedSandboxes } = require('./prepared-sandboxes');
 const {
   answerBranchStatus, listAuthorizedDirs: listBranchStatusDirs, gitEnv: branchStatusGitEnv, MAX_PATHS: BRANCH_STATUS_MAX_PATHS,
 } = require('./branch-status');
+// A cut of text bound for Logs that never splits a surrogate pair (issues #616 and #621).
+const { sliceWhole } = require('./slice-whole');
 const { isNetworkOrDevicePath } = require('./launchers');
 // The launcher IPC boundary: gate -> authorize -> resolve exe -> shell-free spawn. Pure + unit-tested
 // (launcher-ipc.test.js); an untrusted sender or unauthorized dir spawns zero children.
@@ -1224,12 +1226,6 @@ const HELPER_DETAIL_MAX = 300;
 function cleanLogLine(value) {
   return String(value ?? '').replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
-// The first `max` code units of text, one fewer if the cut would split a surrogate pair (issue
-// #616), so a cut emoji never leaves a lone half that shows as U+FFFD in Logs.
-function sliceWhole(text, max) {
-  const cut = text.slice(0, max);
-  return /[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut;
-}
 // Text cut to HELPER_DETAIL_MAX ends in "…" when it was cut, so a long folder doesn't read as whole.
 function boundedLogText(value) {
   const text = cleanLogLine(value);
@@ -1908,7 +1904,7 @@ handleTrustedIpc('worktree-branch-status', async (worktrees) => {
     listAuthorizedDirs: () => {
       let projectsRoot = null;
       try { projectsRoot = loadSettings().projectsRoot; }
-      catch (e) { return { dirs: [], failures: [{ step: 'settings', detail: String((e && e.message) || e).slice(0, 300) }] }; }
+      catch (e) { return { dirs: [], failures: [{ step: 'settings', detail: sliceWhole(String((e && e.message) || e), 300) }] }; }
       return listBranchStatusDirs({ projectsRoot, readdir: fs.promises.readdir, exists: fs.existsSync, execFile, env });
     },
     createAuthorizer: (listFn) => {
