@@ -2868,7 +2868,8 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   });
   // #510: the mode main chose for this pane, which the renderer switches it to once Claude Code is up
   // (the env scrub makes Claude Code ignore --permission-mode). Main's own table only: 'auto' for an
-  // unfenced Claude pane at High, otherwise null (app/authority-level.js modeToSwitchTo).
+  // unfenced Claude pane at High that is neither a read-only role (READ_ONLY_ROLES) nor Video Scout,
+  // otherwise null (app/authority-level.js modeToSwitchTo).
   const switchMode = modeToSwitchTo(launch);
   if (switchMode) tlog(`pty-start: renderer switches the pane to ${switchMode} after start (#510)`);
   return { ok: true, id, switchMode };
