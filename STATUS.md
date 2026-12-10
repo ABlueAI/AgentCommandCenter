@@ -3,7 +3,18 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-10 by the PR sweeper's first status PR of the day (covers main up to 1dcc0c8:
+Updated 2026-12-10 by the PR sweeper's second status PR of the day (covers main up to 7479169:
+PR #611, a #602 follow-up: a test checks that the Composer replay's privacy guard names the role
+prompt or the report path, not the test set, when it can't finish a check on one of them; PR #613,
+part of #597: S81's plan row (the Brain tab's conversation and plan card) names S79's phrase window
+call, `window.ccSafePhraseView.askForLane`, checked by a test against the shipped view's export.
+No plan row becomes `DONE`: neither is a plan session's PR (summaries: builder's reading of each
+PR's TLDR; verified: GitHub's REST API, read 2026-12-10 about 18:45 UTC, shows them merged on
+2026-12-10 at 17:56 and 17:57 UTC). This fire merged `main` into no open PR: every active PR
+merges cleanly with `main` 7479169, and the ones that conflict are stale or wait on Blue
+(verified: `git merge-tree` against `main` 7479169, PR sweeper).
+
+Before that: updated 2026-12-10 by the PR sweeper's first status PR of the day (covers main up to 1dcc0c8:
 PR #586, fixes #552: a measured test (54 runs, graded blind) of the Trail of Bits checks in
 `security-reviewer.md` keeps checks A to D and removes check E, recorded in
 docs/decisions/OSS-trail-of-bits-skills.md; PR #588, part of #271: the proposed evening-digest
