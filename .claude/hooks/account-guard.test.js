@@ -167,6 +167,9 @@ for (const [cmd, want] of GUARDED) {
 
 process.stdout.write('\ncommand matching: everything else is left alone\n');
 const NOT_GUARDED = [
+  // Reads with gh's own options before `api` stay allowed (issue #271).
+  'gh -R o/r api repos/o/r/pulls/5/reviews',
+  'gh --hostname github.com api -X GET repos/o/r/pulls/5/merge',
   'git status',
   'git commit -m "then git push later"',
   'git commit -m "fix; git push; gh pr create"',
@@ -328,6 +331,10 @@ process.stdout.write('\ndecide(): App identities (mako-agents[bot])\n');
 process.stdout.write('\ncommand matching: the PowerShell tool\n');
 const ps = (cmd) => guard.findGuardedCommand(cmd, 0, 'ps');
 const GUARDED_PS = [
+  // gh's own options before `api` (issue #271).
+  ['gh -R o/r api repos/o/r/pulls/5/merge -X PUT', 'gh api merge'],
+  ['gh --repo=o/r api -X PUT repos/o/r/pulls/5/merge', 'gh api merge'],
+  ['gh --hostname github.com -Ro/r api repos/o/r/pulls/5/reviews -f event=APPROVE', 'gh api review'],
   // The program, however it is named or called.
   ['gh pr create --fill', 'gh pr create'],
   ['gh pr new --title x', 'gh pr create'],
@@ -1769,7 +1776,7 @@ assert(fs.existsSync(path.join(REPO_ROOT, '.claude', 'hooks', 'account-guard.js'
   assert(/Known gaps/.test(header) && /gh api/.test(header.slice(header.indexOf('Known gaps'))), "the header's known-gaps list covers the gh api review and merge cases");
   assert(/Bash\|PowerShell/.test(header) && !/tools other than Bash \(Claude Code's PowerShell tool/.test(header),
     "the header says the hook runs for the PowerShell tool and no longer lists it as a gap (S37)");
-  const gaps = header.slice(header.indexOf('Known gaps')).replace(/\n\/\/ ?/g, ' ');
+  const gaps = header.slice(header.indexOf('Known gaps')).replace(/\r?\n\/\/ ?/g, ' ');
   assert(!/`gh -R x api` with other global options/.test(gaps) && /`gh -R x api` is guarded/.test(gaps),
     "the known-gaps list doesn't name `gh -R x api`, which the hook reads (issue #271)");
 }
