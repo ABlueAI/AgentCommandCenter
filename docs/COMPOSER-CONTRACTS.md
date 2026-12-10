@@ -238,7 +238,9 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
   `status(pane_id)` only says whether the pane is open: no answer or `gone`). The adapter records
   `turn_ended` and `gone` in the event log, so recovery folds a finished review as ended. The core's
   `tickWatch` reads each review pane's state, feeds the lane watch, and once Codex has ended or the
-  pane is gone reads the receipt (again at the next tick after a read error). Interrupt and Pause
+  pane is gone reads the receipt: again on the next tick after a read error, while the card still
+  says running, or while the lane watch hasn't counted the ended turn (a final card never goes back
+  to running). Interrupt and Pause
   all don't excuse a review's turn, since `codex exec` may run on after the Esc.
 - **The receipt** is the output file: it passes only on exit 0 with a non-empty output file (at most
   `RECEIPT_MAX_BYTES`) whose `mako-receipt` block passes `parseReceiptMessage` and lists no changed

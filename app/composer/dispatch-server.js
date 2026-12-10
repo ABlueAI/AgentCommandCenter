@@ -426,7 +426,8 @@ function createDispatchCore(deps) {
       const state = r.review_card.state;
       if (seen) seen.retry = r.why === 'read_error';
       if (seen && state !== 'running') seen.final = true;
-      if (!seen || seen.card !== state) {
+      // A final card never goes back to running (a read error on a re-read keeps the result shown).
+      if (!seen || (seen.card !== state && !(seen.final && state === 'running'))) {
         if (seen) seen.card = state;
         onEvent({ type: 'codex_review', pane_id: p.pane_id, plan_id: p.plan_id, lane_id: p.lane_id, card: r.review_card });
       }
@@ -455,7 +456,8 @@ function createDispatchCore(deps) {
       const p = panes.get(paneId);
       if (!p) continue;
       // The state is fed to the lane watch even once the card is final (read_receipt may have read it
-      // first), so the turn's end is seen; the receipt is read again only on a change or a read error.
+      // first), so the turn's end is seen. Once ended, the receipt is read on a change, after a read
+      // error, while the card still says running, or while the lane watch hasn't counted the turn.
       const { changed, state: st } = await syncCodex(p);
       if (st !== 'turn_ended' && st !== 'gone') continue;
       // An ended turn the lane watch hasn't counted (the receipt was read while it still said working)

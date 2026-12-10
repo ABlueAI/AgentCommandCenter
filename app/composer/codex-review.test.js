@@ -458,8 +458,26 @@ async function main() {
       await x.core.handle('c1', 'read_receipt', { pane_id: 'pane-1' });
       await x.core.tickWatch();
       await x.core.tickWatch();
+      assert(cardsOf(x).filter((e) => e.card.state === want).length === 1, `Codex ending mid-read_receipt (exit ${code}): the ${want} card is sent once`);
       assert(cardsOf(x).pop().card.state === want && x.core.laneView('pane-1').failures === fails,
         `Codex ending mid-read_receipt (exit ${code}): the card is ${want} and ${fails} failure counted (got ${cardsOf(x).pop().card.state}, ${x.core.laneView('pane-1').failures})`);
+    }
+
+    // A read error on the re-read of an uncounted turn never sends the final card back to running.
+    {
+      let files = null; let failNext = false;
+      const y = rig({ onRead: (f) => { if (files && !fs.existsSync(f.exit_file)) { fs.writeFileSync(f.output_file, 'crashed'); fs.writeFileSync(f.exit_file, '1'); failNext = true; } },
+        readFails: () => { if (failNext && files === 'tick') { failNext = false; return true; } return false; } });
+      await startReview(y);
+      files = true;
+      await y.core.handle('c1', 'read_receipt', { pane_id: 'pane-1' });
+      files = 'tick';
+      await y.core.tickWatch();
+      await y.core.tickWatch();
+      const states = cardsOf(y).map((e) => e.card.state);
+      assert(y.events.some((e) => e.type === 'receipt_unreadable'), 'the re-read hit the read error (the case is exercised)');
+      assert(JSON.stringify(states) === JSON.stringify(['running', 'failed']) && y.core.laneView('pane-1').failures === 1,
+        `a read error after the failed card keeps it failed, sent once, and the failure is counted (got ${states.join(', ')})`);
     }
 
     // Repeated reads while Codex runs send the card once.

@@ -190,9 +190,10 @@ function common(deps, provider) {
     const gate = restartDecision(t, { fencedRoles: fenced, approval: a.approval || null,
       phraseCheck, auto: a.auto === true, paused: paused || a.paused === true });
     if (!gate.ok) throw new AdapterError(gate.code, gate.reason);
-    // A Codex task that no pane ever ran (Mako stopped between its intent and its launch, or the
-    // launch was refused) has no session id, because Codex makes one only once it starts: it starts
-    // fresh, as the recovery card's "start" says. A task whose pane ran but whose session id never
+    // Not reached for Codex since S83: its adapter refuses every restart of a review lane before this
+    // (the only Codex lane in v1); kept for a later Codex lane that may be restarted. There, a Codex
+    // task that no pane ever ran has no session id, because Codex makes one only once it starts: it
+    // would start fresh. A task whose pane ran but whose session id never
     // arrived is refused: starting it fresh would drop that session's work without saying so.
     const freshCodex = provider === 'codex' && t.ever_ran !== true;
     if (!t.session_id && !freshCodex) throw new AdapterError('launcher_guard_denied', 'no session on record to resume');
