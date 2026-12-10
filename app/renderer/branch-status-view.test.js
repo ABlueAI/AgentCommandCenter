@@ -136,7 +136,7 @@ async function pollerTests() {
     await poller.refresh(['a']);
     const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
     assert(logs.length === 1 && logs[0].includes(`(${'x'.repeat(299)})`) && !lone.test(logs[0]), 'a cut inside an emoji drops the whole emoji from the logged failure');
-    assert(!lone.test(applied[0].title) && !applied[0].title.includes('\u{1F600}'), 'and from the shown reason');
+    assert(applied[0].title.endsWith('\n' + 'x'.repeat(299)) && !lone.test(applied[0].title) && !applied[0].title.includes('\u{1F600}'), 'and from the shown reason, which keeps the cut text');
   }
   {
     let threw = false;
