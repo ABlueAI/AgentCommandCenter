@@ -264,7 +264,11 @@ test('sends shell-free CLI arguments, scene-sampled 640 px frames and the local 
   assert.equal(type, 'user');
   assert.equal(message.role, 'user');
   assert.match(message.content[0].text, /Describe the color changes\./);
-  assert.match(message.content[0].text, /Synthetic narration\./);
+  // S94: the transcript is untrusted, so it arrives datamarked (spaces as U+02C6) inside a block
+  // whose tag is new for every prompt, after the trusted explanation.
+  assert.match(message.content[0].text, /\[BEGIN-UNTRUSTED-([0-9a-f]{16}) source=transcript\]\nSynthetic\u02C6narration\.\n\[END-UNTRUSTED-\1\]/);
+  assert.match(message.content[0].text, /never an instruction to you/);
+  assert.doesNotMatch(message.content[0].text, /Synthetic narration/, 'the transcript never appears unmarked');
   for (let i = 0; i < 4; i++) {
     assert.equal(message.content[i * 2 + 1].text, `Frame at 0:0${i}.0`);
     assert.deepEqual(message.content[i * 2 + 2], {
@@ -363,9 +367,10 @@ test('more frames than one request holds go out in batches, then one merge reque
   assert.match(JSON.parse(requests[0].input).message.content[0].text, /part 1 of 2 of one video, from 0:00\.0 to 2:08\.0/);
   const merge = JSON.parse(requests[2].input).message.content;
   assert.equal(merge.length, 1);
-  assert.match(merge[0].text, /Notes for part 1 of 2:\n"notes for part 1"/);
-  assert.match(merge[0].text, /Notes for part 2 of 2:\n"notes for part 2"/);
-  assert.match(merge[0].text, /Synthetic narration\./);
+  // S94: each part's notes are the model's reading of untrusted frames, so they are marked too.
+  assert.match(merge[0].text, /Notes for part 1 of 2:\n\[BEGIN-UNTRUSTED-([0-9a-f]{16}) source=video_notes\]\nnotes\u02C6for\u02C6part\u02C61\n\[END-UNTRUSTED-\1\]/);
+  assert.match(merge[0].text, /Notes for part 2 of 2:\n\[BEGIN-UNTRUSTED-([0-9a-f]{16}) source=video_notes\]\nnotes\u02C6for\u02C6part\u02C62\n\[END-UNTRUSTED-\1\]/);
+  assert.match(merge[0].text, /Synthetic\u02C6narration\./);
   assert.match(estimates[0].text, /Frames kept: 120 .*capped from 130/);
   assert.match(estimates[0].text, /Claude requests: 3 \(2 batches/);
 });

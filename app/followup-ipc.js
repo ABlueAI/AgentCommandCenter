@@ -26,6 +26,7 @@
 // report reader, and the child runner — fully unit-testable (followup-ipc.test.js).
 
 const { createTrustedSenderGate } = require('./trusted-ipc-sender');
+const spotlight = require('./spotlight');
 
 const FOLLOWUP_QUESTION_MAX = 2000;          // UTF-16 units, after normalization
 const FOLLOWUP_REPORT_CONTEXT_MAX = 200000;  // UTF-16 units — narrower than the Library's 1M read
@@ -138,6 +139,14 @@ function createFollowupIpc(deps) {
       }
       const report = read.text;
       if (report.length > FOLLOWUP_REPORT_CONTEXT_MAX) return refuse('report-too-large-for-follow-up');
+
+      // S94: the child marks the report through the Spotlighting marker (app/spotlight.js) and
+      // strips its hidden characters; their count is shown here, in Logs, never dropped silently.
+      // Counts and the source's name only: never the report text or what hidden characters spelled.
+      let hidden;
+      try { hidden = spotlight.hiddenNotice(report, 'video_report'); }
+      catch { return refuse('report-unavailable'); }
+      if (hidden) logUsage(`[followup] spotlighting: ${hidden}`);
 
       // The runner's contract is resolve-never-reject, but a defect there must still fail closed
       // as a visible refusal — never an unhandled rejection crossing the IPC boundary.

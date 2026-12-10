@@ -1843,18 +1843,29 @@ ipcMain.handle('page-report-to-reviewer', async (e) => {
     reportIpcRefusal('page-report-to-reviewer read', reason);
     return { ok: false, error: 'page-report-read-failed', hint: `Could not read the Page Reader report (${reason}).` };
   }
+  // S94: the Reviewer reads a Spotlighting-marked copy (page-reader.js markReportForReviewer), never
+  // the page's text as it came; a hidden-character notice is shown in Logs.
+  let handoff;
+  try {
+    handoff = pageReaderMod.markReportForReviewer(text);
+  } catch (err) {
+    const reason = helperError(err);
+    reportIpcRefusal('page-report-to-reviewer spotlight', reason);
+    return { ok: false, error: 'page-report-mark-failed', hint: `Could not mark the Page Reader report as untrusted (${reason}).` };
+  }
   const sandbox = await createOutputSandbox('page-report');
   if (!sandbox || !sandbox.ok) return { ok: false, error: 'page-report-sandbox-failed' };
   let dir;
   try {
     dir = fs.realpathSync.native(sandbox.dir);
-    fs.writeFileSync(path.join(dir, pageReaderMod.REPORT_FILE), text, { encoding: 'utf8', flag: 'wx' });
+    fs.writeFileSync(path.join(dir, pageReaderMod.REPORT_FILE), handoff.fileText, { encoding: 'utf8', flag: 'wx' });
   } catch (err) {
     return { ok: false, error: 'page-report-copy-failed' };
   }
   preparedReviewerDirs.add(dir);
+  for (const notice of handoff.notices) tlog(`page-report-to-reviewer: spotlighting: ${notice}`);
   tlog('page-report-to-reviewer: report copied');
-  return { ok: true, dir: sandbox.dir, initialPrompt: pageReaderMod.REVIEWER_PROMPT };
+  return { ok: true, dir: sandbox.dir, initialPrompt: handoff.initialPrompt };
 });
 
 // FAIL-CLOSED fence check. The path-fence that confines web-scout/operator lives in the

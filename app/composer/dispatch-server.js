@@ -45,6 +45,7 @@ const contracts = require('./contracts');
 const policy = require('./dispatch-policy');
 const { SendError } = require('./send-path');
 const { createLaneWatch } = require('./lane-watch');
+const spotlight = require('../spotlight');
 
 const SERVER_NAME = 'mako-dispatch';
 const WAIT_POLL_MS = 500;
@@ -594,6 +595,43 @@ function toLanePath(worktree, file) {
 // ---------------------------------------------------------------------------------------------
 // The MCP layer: one server per connection, answering for the caller its token named.
 
+// S94: the text the Composer model reads for read_receipt goes through the Spotlighting marker
+// (app/spotlight.js). A receipt's own text (test commands and summaries, open questions, claims, and
+// an unreadable receipt's reason, which can quote it) is a worker's, so it sits datamarked inside a
+// tagged block; the pane id and receipt state are Mako's own. Which of the text and
+// structuredContent Claude Code puts in the model's context isn't documented (not verified), so
+// structuredContent's worker text is marked too, as far as its schema allows: hidden characters
+// stripped and datamarked (both keep or shorten the length, so every field still fits; a field left
+// empty says so). Every other tool's answer is Mako's own state and is sent as plain JSON.
+function resultText(name, ok) {
+  if (name !== 'read_receipt') return JSON.stringify(ok);
+  const { pane_id, receipt_state, ...rest } = ok;
+  const parts = [`read_receipt for pane ${pane_id}: receipt_state ${receipt_state}.`];
+  if (Object.keys(rest).length) {
+    parts.push('The receipt as the worker wrote it, checked against its fixed fields (JSON):', { untrusted: JSON.stringify(rest), source: 'receipt' });
+  }
+  return spotlight.buildPrompt(parts).text;
+}
+function markText(text) {
+  const out = spotlight.datamark(spotlight.stripHidden(text).text);
+  return out === '' ? '[only hidden characters]' : out;
+}
+function resultStructured(name, ok) {
+  if (name !== 'read_receipt') return ok;
+  const marked = { ...ok };
+  if (typeof ok.reason === 'string') marked.reason = markText(ok.reason);
+  if (ok.receipt) {
+    const r = ok.receipt;
+    marked.receipt = {
+      ...r,
+      tests: r.tests.map((t) => ({ ...t, command: markText(t.command), ...(t.summary === undefined ? {} : { summary: markText(t.summary) }) })),
+      open_questions: r.open_questions.map(markText),
+      claims: r.claims.map((c) => ({ ...c, text: markText(c.text) })),
+    };
+  }
+  return marked;
+}
+
 function createDispatchMcpServer(core, caller) {
   if (!caller || !contracts.schemas.Id.safeParse(caller.caller_id).success) throw new TypeError('a dispatch server needs a caller');
   // S78: a worker's token is for its own "ask" server (worker-server.js), never the dispatch tools.
@@ -612,10 +650,10 @@ function createDispatchMcpServer(core, caller) {
         const body = contracts.schemas.Refusal.parse(res.refusal);
         return { isError: true, content: [{ type: 'text', text: JSON.stringify({ refusal: body }) }] };
       }
-      return { content: [{ type: 'text', text: JSON.stringify(res.ok) }], structuredContent: res.ok };
+      return { content: [{ type: 'text', text: resultText(name, res.ok) }], structuredContent: resultStructured(name, res.ok) };
     });
   }
   return server;
 }
 
-module.exports = { SERVER_NAME, createTokenRegistry, createDispatchCore, createDispatchMcpServer, toLanePath };
+module.exports = { SERVER_NAME, createTokenRegistry, createDispatchCore, createDispatchMcpServer, toLanePath, resultText, resultStructured };

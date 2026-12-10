@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { copyAllowedWindowsEnv } = require('./pty-env');
 const { normalizeClaudeVideoSettings } = require('./renderer/claude-video-settings');
+const spotlight = require('./spotlight');
 
 // S54, Blue's approved design (D-065): sample by scene change plus a maximum gap, downscale
 // (640 px by default, 1280 px in detail mode), drop near-duplicates, cap frames per video and per
@@ -448,38 +449,55 @@ function frameContent(frames) {
   }
   return content;
 }
+// S94: every prompt that carries the transcript or a part's notes is built through the Spotlighting
+// marker (app/spotlight.js): the untrusted text is stripped of hidden characters, datamarked and
+// delimited by a random tag. Blue's focus and Mako's own placeholders ("no audio track") are
+// trusted lines. Each builder returns { message, notices }; the caller shows every notice.
+const TRANSCRIPT_NO_AUDIO = '[The video has no audio track.]';
+const TRANSCRIPT_NO_SPEECH = '[Whisper detected no speech.]';
+function transcriptPart(transcript) {
+  return transcript === TRANSCRIPT_NO_AUDIO || transcript === TRANSCRIPT_NO_SPEECH
+    ? transcript : { untrusted: transcript, source: 'transcript' };
+}
+function marked(parts) {
+  const built = spotlight.buildPrompt(parts);
+  return { text: built.text, notices: built.notices };
+}
 function buildMessage(frames, transcript, focus) {
-  return userMessage([{ type: 'text', text: [
+  const p = marked([
     REPORT_BRIEF,
     'The frames were sampled at scene changes and at regular intervals, so the gaps between them vary.',
     'Use the timestamp labels for visual evidence and distinguish it from speech. Do not invent speech timecodes.',
     ...focusLines(focus),
-    'Speech transcript follows as JSON-quoted source material:',
-    JSON.stringify(transcript),
-  ].join('\n') }, ...frameContent(frames)]);
+    'Speech transcript:',
+    transcriptPart(transcript),
+  ]);
+  return { message: userMessage([{ type: 'text', text: p.text }, ...frameContent(frames)]), notices: p.notices };
 }
 function buildBatchMessage(frames, part, parts, transcript, focus) {
-  return userMessage([{ type: 'text', text: [
+  const p = marked([
     `These are frames from part ${part} of ${parts} of one video, from ${formatTime(frames[0].time)} to ${formatTime(frames.at(-1).time)}.`,
     'Write detailed, timecoded notes in Markdown on what is visible in this part and how it relates to the speech.',
     'A later step merges every part into one report, so describe only this part and do not summarize the whole video.',
     'The frames were sampled at scene changes and at regular intervals, so the gaps between them vary.',
     'Use the timestamp labels for visual evidence and distinguish it from speech. Do not invent speech timecodes.',
     ...focusLines(focus),
-    'Speech transcript of the whole video follows as JSON-quoted source material:',
-    JSON.stringify(transcript),
-  ].join('\n') }, ...frameContent(frames)]);
+    'Speech transcript of the whole video:',
+    transcriptPart(transcript),
+  ]);
+  return { message: userMessage([{ type: 'text', text: p.text }, ...frameContent(frames)]), notices: p.notices };
 }
 function buildMergeMessage(notes, transcript, focus) {
-  return userMessage([{ type: 'text', text: [
+  const p = marked([
     REPORT_BRIEF,
-    `The video was analysed in ${notes.length} parts. Each part's visual notes and the speech transcript follow as JSON-quoted source material.`,
+    `The video was analysed in ${notes.length} parts. Each part's visual notes and the speech transcript follow.`,
     'Keep the timecodes from the notes. Do not invent speech timecodes.',
     ...focusLines(focus),
-    ...notes.map((text, i) => `Notes for part ${i + 1} of ${notes.length}:\n${JSON.stringify(text)}`),
+    ...notes.flatMap((text, i) => [`Notes for part ${i + 1} of ${notes.length}:`, { untrusted: text, source: 'video_notes' }]),
     'Speech transcript:',
-    JSON.stringify(transcript),
-  ].join('\n') }]);
+    transcriptPart(transcript),
+  ]);
+  return { message: userMessage([{ type: 'text', text: p.text }]), notices: p.notices };
 }
 
 function readReport(result) {
@@ -631,7 +649,7 @@ async function analyzeVideo({ url, focus, settings: rawSettings, signal, progres
       frames.push({ time: frame.time, bytes });
     }
 
-    let transcript = '[The video has no audio track.]';
+    let transcript = TRANSCRIPT_NO_AUDIO;
     if (streams.streams.some((stream) => stream.codec_type === 'audio')) {
       const pcmPath = path.join(dir, 'speech.pcm');
       const decoded = await invoke(tools.ffmpeg, pcmArgs(video, pcmPath, maxSeconds), { timeoutMs: 60000 + durationSeconds * 500 });
@@ -644,7 +662,7 @@ async function analyzeVideo({ url, focus, settings: rawSettings, signal, progres
       if (typeof speech !== 'string' || speech.length > MAX_TRANSCRIPT_CHARS) {
         throw new ScoutError('Whisper returned an invalid or oversized transcript.');
       }
-      transcript = speech.trim() || '[Whisper detected no speech.]';
+      transcript = speech.trim() || TRANSCRIPT_NO_SPEECH;
       if (!speech.trim()) progress('Whisper detected no speech in the audio.');
     } else {
       progress('This video has no audio track.');
@@ -659,17 +677,22 @@ async function analyzeVideo({ url, focus, settings: rawSettings, signal, progres
       throw new ScoutError(ESTIMATE_CANCELLED);
     }
 
+    // S94: a hidden-character notice is shown in the pane's progress, never dropped silently.
+    const send = (built) => {
+      for (const notice of built.notices) progress(`Spotlighting: ${notice}.`);
+      return askClaude(built.message);
+    };
     if (batches.length === 1) {
       progress(`Sending ${frames.length} frames and the transcript to Claude Code…`);
-      return await askClaude(buildMessage(frames, transcript, focus));
+      return await send(buildMessage(frames, transcript, focus));
     }
     const notes = [];
     for (const [i, batch] of batches.entries()) {
       progress(`Sending part ${i + 1} of ${batches.length} (${batch.length} frames) to Claude Code…`);
-      notes.push(await askClaude(buildBatchMessage(batch, i + 1, batches.length, transcript, focus)));
+      notes.push(await send(buildBatchMessage(batch, i + 1, batches.length, transcript, focus)));
     }
     progress(`Merging ${batches.length} parts into one report with Claude Code…`);
-    return await askClaude(buildMergeMessage(notes, transcript, focus));
+    return await send(buildMergeMessage(notes, transcript, focus));
   };
   let report;
   let failure;
