@@ -606,7 +606,10 @@ const LEDGER = 'admission-ledger.json';
       fs.writeFileSync(path.join(AGENTS, r + '.md'), src.replace('__CC_NODE__', NODE_FWD).replace('__CC_HOOK__', deployedHook.replace(/\\/g, '/')), 'utf8');
     }
     const MODE_KEY = 'BLUE_HELM_CONTROLLED_WEBFETCH_MODE';
+    // #389: an ordinary fenced web-scout pane pre-allows WebSearch; the admission-controlled one keeps
+    // exactly its WebFetch rule and gets no WebSearch.
     const GRANT = "--allowedTools 'WebFetch(domain:example.com)'";
+    const SEARCH_ONLY = "--allowedTools 'WebSearch'";
     const DENIALS = '--disallowedTools Bash Glob NotebookEdit';
     const userProfileBefore = process.env.USERPROFILE;
     process.env.USERPROFILE = HOME;
@@ -648,7 +651,8 @@ const LEDGER = 'admission-ledger.json';
       assert(r1.loadError === null, 'W1: main.js evaluates under a valid controlled run');
       const c = await start(r1, { role: 'web-scout', cli: 'claude' });
       assert(!!c.spawned && (!c.res || c.res.ok !== false), 'W1: the controlled fenced web-scout pane spawns');
-      assert(c.cmd.split(GRANT).length === 2, 'W1: its command carries the CLI grant exactly once');
+      assert(c.cmd.split(GRANT).length === 2 && c.cmd.split('--allowedTools').length === 2 && c.cmd.indexOf('WebSearch') === -1,
+        'W1: its command carries the CLI grant exactly once, and no WebSearch grant (#389)');
       // S79: the main-issued denials end with the safe-phrase file's rules.
       assert(c.cmd.indexOf(DENIALS + ' ' + require('./composer/safe-phrase').phraseDenyList() + ' ' + GRANT) !== -1, 'W1: directly after the main-issued denials');
       assert(c.cmd.indexOf('evil.com') === -1 && (c.cmd.match(/WebFetch\(/g) || []).length === 1,
@@ -660,8 +664,9 @@ const LEDGER = 'admission-ledger.json';
 
       const nt = await start(r1, { role: 'web-scout', cli: 'claude' });
       assert(!!nt.spawned, 'W1: a second web-scout in the same run launches as a non-target pane');
-      assert(nt.cmd.indexOf('--allowedTools') === -1 && nt.cmd.indexOf('WebFetch(') === -1,
-        'W1: the non-target web-scout gets NO CLI grant');
+      assert(nt.cmd.indexOf(DENIALS + ' ' + require('./composer/safe-phrase').phraseDenyList() + ' ' + SEARCH_ONLY) !== -1 && nt.cmd.split('--allowedTools').length === 2
+        && nt.cmd.indexOf('WebFetch(') === -1,
+        'W1: the non-target web-scout gets only the WebSearch grant (#389), NO WebFetch grant');
       assert(nt.env[MODE_KEY] === 'disabled' && modeNames(nt.env).length === 1,
         'W1: and exactly the `disabled` mode');
       const op = await start(r1, { role: 'operator', cli: 'claude' });
@@ -676,8 +681,9 @@ const LEDGER = 'admission-ledger.json';
         assert(!spoof.spawned && spoof.res.error === 'unknown-launch-field',
           'W2: renderer-supplied policy and environment fields are visibly refused before spawn');
         const ws = await start(r2, { role: 'web-scout', cli: 'claude' });
-        assert(!!ws.spawned && ws.cmd.indexOf('--allowedTools') === -1 && ws.cmd.indexOf('WebFetch(') === -1,
-          'W2: with no admission run, web-scout gets NO CLI grant');
+        assert(!!ws.spawned && ws.cmd.indexOf(DENIALS + ' ' + require('./composer/safe-phrase').phraseDenyList() + ' ' + SEARCH_ONLY) !== -1
+          && ws.cmd.split('--allowedTools').length === 2 && ws.cmd.indexOf('WebFetch(') === -1,
+          'W2: with no admission run, web-scout gets only the WebSearch grant (#389), NO WebFetch grant');
         assert(ws.env[MODE_KEY] === 'disabled' && modeNames(ws.env).length === 1,
           'W2: and exactly the `disabled` mode, whatever the ambient environment says');
         const b = await start(r2, { role: 'builder', cli: 'claude', cwd: repo });

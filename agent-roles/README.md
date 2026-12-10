@@ -89,6 +89,13 @@ line and Mako's `--disallowedTools`; only the tools a role's matcher names reach
 hook, run `sync-roles.ps1` again: until the deployed hook matches the tracked one, Mako refuses to
 launch the fenced roles (`fence-policy-hook-content-not-tracked-identity`), visibly.
 
+**Web Scout searches without a prompt (#389, D-118).** Mako starts an ordinary fenced `web-scout`
+pane with `--allowedTools 'WebSearch'` (`WEB_SCOUT_SEARCH_GRANT` in `app/role-fence-policy.js`, a
+main-owned constant), so its searches no longer stop at a terminal prompt; before this, one refused
+prompt cancelled every parallel search with it. No other role gets it. Fetching pages is unchanged:
+WebFetch keeps its permission prompt and the fence hook's origin gate. The admission-controlled pane
+keeps its reviewed tool set: exactly its one `WebFetch(domain:example.com)` rule, and no WebSearch.
+
 ## Open items (still to verify when building)
 
 - Precedence when both frontmatter `effort` and a launch-time `--effort` flag are set

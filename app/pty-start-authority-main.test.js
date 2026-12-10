@@ -716,8 +716,10 @@ process.exitCode = 1;
     assert(record.spawnArgs[record.spawnArgs.length - 1].cwd === fs.realpathSync.native(positiveDir),
       'and the cwd is the sandbox (its canonical real path)');
     // CONTROLLED WEBFETCH: no admission run is configured here, so this pane is ordinary. It gets the
-    // `disabled` mode (WebFetch keeps its ordinary permission flow) and NO CLI grant.
-    assert(cmd.indexOf('--allowedTools') === -1, 'an ordinary fenced web-scout carries no --allowedTools grant');
+    // `disabled` mode (WebFetch keeps its ordinary permission flow) and NO WebFetch CLI grant; #389
+    // pre-allows WebSearch alone.
+    assert(cmd.split('--allowedTools').length === 2 && cmd.indexOf(" --allowedTools 'WebSearch'") !== -1
+      && cmd.indexOf('WebFetch(') === -1, 'an ordinary fenced web-scout carries only the WebSearch grant, no WebFetch grant');
     const env = record.spawnArgs[record.spawnArgs.length - 1].env;
     assert(env.BLUE_HELM_CONTROLLED_WEBFETCH_MODE === 'disabled',
       'and receives the main-issued WebFetch mode `disabled`');
