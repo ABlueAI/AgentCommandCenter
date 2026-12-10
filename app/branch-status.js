@@ -18,6 +18,10 @@
 // Failures refuse visibly (AGENTS.md "Security rules"): a failed or unreadable status returns
 // { ok: false, error } with a fixed reason; it never comes back as "clean".
 
+// Failure details reach Logs through the branch-status view, so each fixed-length cut keeps a
+// surrogate pair whole (issue #621).
+const { sliceWhole } = require('./slice-whole');
+
 const STATUS_ARGS = Object.freeze([
   '--no-optional-locks', '-c', 'core.fsmonitor=false', 'status', '--porcelain=v2', '--branch', '-z',
   '--untracked-files=all', '--ignore-submodules=all', // all: each file in a new folder counts
@@ -116,7 +120,7 @@ function readBranchStatus(deps, dir) {
             let error = REASON.GIT_FAILED;
             if (err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') error = REASON.TOO_LARGE;
             else if (err.killed && err.signal) error = REASON.TIMED_OUT;
-            const detail = String(stderr || err.message || '').trim().split(/\r?\n/)[0].slice(0, 300);
+            const detail = sliceWhole(String(stderr || err.message || '').trim().split(/\r?\n/)[0], 300);
             done({ ok: false, error, detail });
             return;
           }
@@ -124,7 +128,7 @@ function readBranchStatus(deps, dir) {
           done(st ? Object.assign({ ok: true }, st) : { ok: false, error: REASON.UNPARSEABLE });
         });
     } catch (e) {
-      done({ ok: false, error: REASON.GIT_FAILED, detail: String((e && e.message) || e).slice(0, 300) });
+      done({ ok: false, error: REASON.GIT_FAILED, detail: sliceWhole(String((e && e.message) || e), 300) });
     }
   });
 }
@@ -146,7 +150,7 @@ async function readBranchStatuses(deps, paths) {
       const i = next++;
       let auth;
       try { auth = authorize(paths[i]); }
-      catch (e) { auth = { ok: false, reason: 'enumeration-failed', detail: String((e && e.message) || e).slice(0, 300) }; }
+      catch (e) { auth = { ok: false, reason: 'enumeration-failed', detail: sliceWhole(String((e && e.message) || e), 300) }; }
       if (auth && auth.ok === true) results[i] = await readBranchStatus(deps, auth.dir);
       else {
         results[i] = { ok: false, error: (auth && auth.reason) || 'not-authorized' };
@@ -169,7 +173,7 @@ async function listAuthorizedDirs(deps) {
   if (typeof root !== 'string' || !root) return { dirs: [], failures: [{ step: 'settings', detail: 'no projects folder is set' }] };
   let entries;
   try { entries = await deps.readdir(root, { withFileTypes: true }); }
-  catch (e) { return { dirs: [], failures: [{ step: 'projects-folder', detail: String((e && e.message) || e).slice(0, 300) }] }; }
+  catch (e) { return { dirs: [], failures: [{ step: 'projects-folder', detail: sliceWhole(String((e && e.message) || e), 300) }] }; }
   // The root's own separator style; a root that already ends in one (such as a drive root, C:\)
   // gets none added before the repo name, but `.git` is always joined with its own separator.
   const endsInSep = root.endsWith('/') || root.endsWith('\\');
@@ -195,7 +199,7 @@ async function listAuthorizedDirs(deps) {
         catch (e) { resolve({ err: e, stdout: '', stderr: '' }); }
       });
       if (r.err) {
-        failures.push({ step: 'git-worktree-list', repo, detail: String(r.stderr || r.err.message || r.err).trim().split(/\r?\n/)[0].slice(0, 300) });
+        failures.push({ step: 'git-worktree-list', repo, detail: sliceWhole(String(r.stderr || r.err.message || r.err).trim().split(/\r?\n/)[0], 300) });
         continue;
       }
       for (const line of String(r.stdout || '').split('\n')) {
@@ -217,11 +221,11 @@ async function answerBranchStatus(deps, paths) {
   if (!Array.isArray(paths) || paths.length > MAX_PATHS) throw new Error(REASON.INVALID_INPUT);
   let listing;
   try { listing = await deps.listAuthorizedDirs(); }
-  catch (e) { listing = { dirs: [], failures: [{ step: 'list', detail: String((e && e.message) || e).slice(0, 300) }] }; }
+  catch (e) { listing = { dirs: [], failures: [{ step: 'list', detail: sliceWhole(String((e && e.message) || e), 300) }] }; }
   const dirs = (listing && Array.isArray(listing.dirs)) ? listing.dirs : [];
   const failures = (listing && Array.isArray(listing.failures)) ? listing.failures : [];
   const authorizer = deps.createAuthorizer(() => dirs);
-  const failNote = failures.map((f) => `${f.step}${f.repo ? ` ${f.repo}` : ''}: ${f.detail}`).join('; ').slice(0, 300);
+  const failNote = sliceWhole(failures.map((f) => `${f.step}${f.repo ? ` ${f.repo}` : ''}: ${f.detail}`).join('; '), 300);
   return readBranchStatuses({
     execFile: deps.execFile,
     env: deps.env,

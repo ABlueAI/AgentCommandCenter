@@ -38,6 +38,8 @@ const { createPreparedSandboxes } = require('./prepared-sandboxes');
 const {
   answerBranchStatus, listAuthorizedDirs: listBranchStatusDirs, gitEnv: branchStatusGitEnv, MAX_PATHS: BRANCH_STATUS_MAX_PATHS,
 } = require('./branch-status');
+// A cut of text bound for Logs that never splits a surrogate pair (issues #616 and #621).
+const { sliceWhole } = require('./slice-whole');
 const { isNetworkOrDevicePath } = require('./launchers');
 // The launcher IPC boundary: gate -> authorize -> resolve exe -> shell-free spawn. Pure + unit-tested
 // (launcher-ipc.test.js); an untrusted sender or unauthorized dir spawns zero children.
@@ -1228,14 +1230,14 @@ function cleanLogLine(value) {
 // Text cut to HELPER_DETAIL_MAX ends in "…" when it was cut, so a long folder doesn't read as whole.
 function boundedLogText(value) {
   const text = cleanLogLine(value);
-  return text.length > HELPER_DETAIL_MAX ? `${text.slice(0, HELPER_DETAIL_MAX - 1)}…` : text;
+  return text.length > HELPER_DETAIL_MAX ? `${sliceWhole(text, HELPER_DETAIL_MAX - 1)}…` : text;
 }
 function cleanHelperText(error) {
   return cleanLogLine(error?.stderrExcerpt);
 }
 function helperDetail(error) {
   const text = cleanHelperText(error);
-  return text ? `: ${text.slice(0, HELPER_DETAIL_MAX)}` : '';
+  return text ? `: ${sliceWhole(text, HELPER_DETAIL_MAX)}` : '';
 }
 
 // remove-agent.ps1 exits 3 when the worktree holds work that removal would lose; its stderr is
@@ -1248,7 +1250,7 @@ function removeAgentRefusalReason(error) {
     // A Git warning printed before the reason is skipped.
     const text = cleanHelperText(error);
     const at = text.indexOf('Not removed: ');
-    if (at >= 0) return text.slice(at, at + REMOVE_AGENT_REASON_MAX);
+    if (at >= 0) return sliceWhole(text.slice(at), REMOVE_AGENT_REASON_MAX);
   }
   return helperError(error) + helperDetail(error);
 }
@@ -1545,7 +1547,7 @@ function refuseLaunch(launcher, reason, detail) {
 function boundedDetail(text) {
   const line = String(text || '').split(/\r?\n/)
     .map((l) => l.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/[\x00-\x1f\x7f-\x9f]/g, '').trim()).find(Boolean);
-  return line ? line.slice(0, 200) : '';
+  return line ? sliceWhole(line, 200) : '';
 }
 
 function isLaunchRequest(req, fields) {
@@ -1903,7 +1905,7 @@ handleTrustedIpc('worktree-branch-status', async (worktrees) => {
     listAuthorizedDirs: () => {
       let projectsRoot = null;
       try { projectsRoot = loadSettings().projectsRoot; }
-      catch (e) { return { dirs: [], failures: [{ step: 'settings', detail: String((e && e.message) || e).slice(0, 300) }] }; }
+      catch (e) { return { dirs: [], failures: [{ step: 'settings', detail: sliceWhole(String((e && e.message) || e), 300) }] }; }
       return listBranchStatusDirs({ projectsRoot, readdir: fs.promises.readdir, exists: fs.existsSync, execFile, env });
     },
     createAuthorizer: (listFn) => {
