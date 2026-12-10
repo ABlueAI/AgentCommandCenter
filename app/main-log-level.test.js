@@ -133,8 +133,14 @@ for (const l of spErrors) {
 assert(safePhraseKind(undefined) === 'error' && safePhraseKind(null) === 'error', 'a missing line is an error');
 // A lane id with an error word still shows as an error (channelFor's own word check applies).
 assert(channelFor('[safe-phrase] approved: start of lane failed', safePhraseKind('[safe-phrase] approved: start of lane failed')) === CHANNEL.ERROR, 'a routine safe-phrase line that names an error word is still an error');
-const mainSrc = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
-assert(/tlog\(line, safePhraseKind\(line\)\)/.test(mainSrc), "main.js sends the safe phrase's lines through safePhraseKind");
+// The routine examples above are typed here, so also pin them to the module that writes them: if
+// app/composer/safe-phrase.js rewords either line or one of its `how` values, this fails instead of
+// the label quietly going back to "[main error]".
+const spSrc = fs.readFileSync(path.join(__dirname, 'composer', 'safe-phrase.js'), 'utf8');
+assert(spSrc.includes('d.log(`[safe-phrase] approved: ${scope.kind} of lane ${scope.lane_id}`);'), "safe-phrase.js still writes the approval line this label matches");
+assert(spSrc.includes('d.log(`[safe-phrase] a new safe phrase was set (${how})`);'), "safe-phrase.js still writes the new-phrase line this label matches");
+assert(spSrc.includes("store(typed, confirm, 'first set')") && spSrc.includes("store(typed, confirm, 'after Windows Hello')"), "safe-phrase.js still passes only the two `how` values this label matches");
+// Where the label is applied is pinned by safe-phrase-ipc.test.js (the whole safePhraseLine body).
 
 process.stdout.write(`\nmain-log-level: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
