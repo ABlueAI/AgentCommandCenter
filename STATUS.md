@@ -3,7 +3,31 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-09 by the PR sweeper's sixth status PR of the day (covers main up to b9e8f66:
+Updated 2026-12-10 by the PR sweeper's first status PR of the day (covers main up to 1dcc0c8:
+PR #586, fixes #552: a measured test (54 runs, graded blind) of the Trail of Bits checks in
+`security-reviewer.md` keeps checks A to D and removes check E, recorded in
+docs/decisions/OSS-trail-of-bits-skills.md; PR #588, part of #271: the proposed evening-digest
+prompt checks the agent account through its permission on this repository, a call a cloud session
+can make, instead of `users/ABlueAgent`; PR #600, part of #597: docs/COMPOSER-V1.md's safe-phrase
+section matches what S79 ships; PR #601, part of #596: a High pane's switch to auto that times out
+with a dialog still on screen names it in its reason, and docs/AUTHORITY-LEVELS.md is corrected in
+three places; PR #602, fixes #595: the Composer replay's privacy guard counts a path through a link
+inside the vault as in the vault and names the path when a refusal can't finish; PR #604, fixes
+#603: docs/decisions/OSS-build-mode.md no longer names auto-yes as its part 3 source; PR #605, part
+of #597: the safe phrase's two routine log lines show as `[main]`, not `[main error]`; PR #606, part
+of #593: the usage panel's Set up line names node.exe by its full path (the account-guard half of
+#593 waits on Blue's call there); PR #607, part of #596: `pty-start`'s switch-mode comment names
+the read-only-role exception; PR #610, fixes #609: the commander tick-prompt chain check prints a
+pass cleanly and covers a backtick and a lone `||`. No plan row becomes `DONE`: none of these is a
+plan session's PR (summaries: builder's reading of each PR's TLDR; verified: GitHub's REST API,
+read 2026-12-10 about 09:40 UTC, shows them merged on 2026-12-10 between 09:25 and 09:31 UTC).
+This fire merged `main` 1dcc0c8 into #170 (S35): the one conflict was the `pty-start` pin, re-pinned
+to main's 20780 plus S35's same +353 code units (verified: launcher-fence-invariant passes on the
+merge, PR sweeper). #357 again got no merge, since a merge would leave it no diff, and #169's
+AGENTS.md conflict still waits on Blue (verified: `git merge-tree` against `main` 1dcc0c8, PR
+sweeper).
+
+Before that: updated 2026-12-09 by the PR sweeper's sixth status PR of the day (covers main up to b9e8f66:
 PR #589, fixes #523: AGENTS.md's level-two build-ahead refuses a base whose own changes touch a
 sensitive area, pinned by a test; PR #590, fixes #561: docs/decisions/OSS-build-mode.md gets its
 "Sources (D-125)" section (Claude Squad as S95's one main source, its commit to be pinned in S95's
