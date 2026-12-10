@@ -315,9 +315,9 @@ test('every IPC handler checks its sender before doing anything else', () => {
   for (const f of REGISTERING_FILES) sources[f] = read(f);
   const { problems, channels } = audit(sources);
   assert.deepEqual(problems, []);
-  // A floor, so a parser that silently stops finding registrations fails here: main.js registers
-  // about 70 channels today (counted 2026-12-10).
-  assert.ok(channels.length >= 65, `found only ${channels.length} IPC channels; the parser may have broken`);
+  // A floor, so a parser that silently stops finding registrations fails here: the three files
+  // register 66 channels today (counted 2026-12-10), so a few can be removed before it trips.
+  assert.ok(channels.length >= 60, `found only ${channels.length} IPC channels; the parser may have broken`);
   for (const known of ['pty-start', 'pty-write', 'set-agent-token', 'open-external', 'safe-phrase-approve',
     'get-settings', 'claude-video-scout-cancel', 'library-accept-list']) {
     assert.ok(channels.some((c) => c.endsWith(` ${known}`)), `${known} must be among the checked channels`);
