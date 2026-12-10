@@ -76,9 +76,10 @@ const TRUSTED_HELPER = /^handleTrustedIpc\('([^']+)',/gm;
 // `if (p) /[//]/.test(p)`) can't be told apart from division this way, so it is read as division.
 // If a regex starting there would close on the same line, the line reads two ways, and the strip
 // refuses, naming the line, wherever the two readings could differ on what is a comment: a `//` or
-// `/*` inside that regex, a quote inside it followed by a comment opener anywhere later on the
-// line (the quote flips which text reads as a string), or a backtick inside it (a template could
-// run on for lines). Write each `/`, quote or backtick inside such a regex escaped (`\/`). Two
+// `/*` inside that regex; a quote inside it whose string runs past where the regex would close (the
+// two readings then disagree on which text is a string) when the rest of the line holds `//`, `/*`
+// or a backtick, inside a string or not; or a backtick inside it (a template could run on for
+// lines). Write each `/`, quote or backtick inside such a regex escaped (`\/`). Two
 // more guards: a source that ends inside a block comment or a template refuses, naming the line,
 // and audit() and registeringFiles() report any line that starts with an IPC registration and is
 // gone after the strip (blankedRegistrations below).
@@ -136,17 +137,15 @@ function stripComments(src) {
     }
     return -1;
   }
-  // Set at a `/` read as division: where it would close if it started a regex literal instead. A
-  // quote inside that span moves it to the end of the line: past the quote, which text reads as a
-  // string depends on the reading.
+  // Set at a `/` read as division: where it would close if it started a regex literal instead.
   let divisionClose = -1;
+  const ambiguous = (at) => new Error(`stripComments: line ${lineAt(at)} can be read two ways: a "/" after ")", ` +
+    '"]" or a name may start a regex literal, and the comment opener or quote after it is only real if it ' +
+    'does not; escape each "/", quote or backtick inside the regex (\\/), or, if the line has no regex, ' +
+    'move the comment to its own line');
   // A comment opener (or a backtick) before divisionClose is real in one reading only, so refuse.
   function refuseIfAmbiguous() {
-    if (i < divisionClose) {
-      throw new Error(`stripComments: line ${lineAt(i)} can be read two ways: a "/" after ")", "]" or a name ` +
-        'may start a regex literal, and the comment opener or quote after it is only real if it does not; ' +
-        'escape each "/", quote or backtick inside the regex (\\/)');
-    }
+    if (i < divisionClose) throw ambiguous(i);
   }
   // At a template's closing brace: go back into its text.
   function resumeTemplate() {
@@ -188,13 +187,17 @@ function stripComments(src) {
     }
     if (c === '\'' || c === '"' || c === '`') {
       if (c === '`') refuseIfAmbiguous();
-      if (i < divisionClose) {
-        const eol = src.indexOf('\n', i);
-        divisionClose = eol === -1 ? n : eol;
-      }
+      const start = i;
       out += c;
       i++;
       if (quoted(c) === 'expr') { prev = '{'; prevWord = ''; continue; }
+      // A string that opened inside a possible regex and runs past its close leaves the two readings
+      // out of step on which text is a string for the rest of the line, so a comment opener or a
+      // backtick anywhere there, in a string or not, could hide code in one of them.
+      if (start < divisionClose && i > divisionClose) {
+        const eol = src.indexOf('\n', start);
+        if (/\/\/|\/\*|`/.test(src.slice(start, eol === -1 ? n : eol))) throw ambiguous(start);
+      }
       prev = c;
       prevWord = '';
       continue;
@@ -872,19 +875,27 @@ test('comment strip: a "/" after ")", "]" or a name that may start a regex holdi
   // A backtick inside it would open a template that could run on for lines.
   assert.throws(() => stripComments("if (ok) /`/.test(p);\nipcMain.handle('x', (e) => 1);\nconst t = `a`;"),
     /line 1 can be read two ways/);
-  // With no comment opener after it, a quote in such a regex is not refused: nothing is cut.
+  // A backtick on the rest of such a line refuses even inside what one reading calls a string: in
+  // the other it opens a template that could hide the lines after it.
+  assert.throws(() => stripComments("if (ok) /'/.test(p); g('a'); const t = `x\n/* y`\nipcMain.handle('h', (e) => 1);\n/* c */"),
+    /line 1 can be read two ways/);
+  // With no comment opener or backtick after it, a quote in such a regex is not refused: nothing is cut.
   const quoteOnly = "if (ok) /'/.test(p); g('a');";
   assert.equal(stripComments(quoteOnly), quoteOnly);
+  // Nor is a whole string inside the span of a plain division: both readings agree after it.
+  assert.equal(stripComments("if (elapsed / 1000 > limit) throw new Error('timeout'); // seconds"),
+    "if (elapsed / 1000 > limit) throw new Error('timeout'); ");
   // Division followed by a real comment is not refused: the regex it could start closes at the
   // comment's own first `/`.
   assert.equal(stripComments('const h = a / b // half'), 'const h = a / b ');
   assert.equal(stripComments('x /= 2; // c'), 'x /= 2; ');
   assert.equal(stripComments('const r = arr[i] / n; // per [item] /x/'), 'const r = arr[i] / n; ');
-  // Division then a string holding `/` is kept when no comment follows on the line...
-  assert.equal(stripComments("const q = (a) / 2 + 'x//y/';"), "const q = (a) / 2 + 'x//y/';");
+  // Division then a string holding `/` is kept when no comment opener follows on the line...
+  assert.equal(stripComments("const q = (a) / 2 + 'x/y';"), "const q = (a) / 2 + 'x/y';");
   // ...but with one, the quote could be inside a regex (`/ 2 + 'x/`), so the line reads two ways and
   // refuses: the price of never cutting a handler silently (no source under app/ has such a line).
-  assert.throws(() => stripComments("const q = (a) / 2 + 'x//y/'; /* c */"), /line 1 can be read two ways/);
+  assert.throws(() => stripComments("const q = (a) / 2 + 'x/y'; /* c */"), /line 1 can be read two ways/);
+  assert.throws(() => stripComments("const q = (a) / 2 + 'x//y/';"), /line 1 can be read two ways/);
   // Written with each `/` escaped, the same regex is kept whole and the handler after it stays.
   const escaped = "if (ok) /[\\/\\/]/.test(p); ipcMain.handle('x', (e) => 1);";
   assert.equal(stripComments(escaped), escaped);
