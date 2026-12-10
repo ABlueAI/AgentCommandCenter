@@ -300,13 +300,44 @@ async function main() {
       try { createCodexAdapter({ ...rig().deps, [dep]: undefined }); } catch (e) { t = e; }
       assert(t && new RegExp(dep === 'review' ? 'review lane' : dep).test(t.message), `a Codex adapter with no ${dep} fails at creation`);
     }
-    // A review lane is never restarted: a restart would be an ordinary Codex session, not the review.
+    // #656: a restart is a fresh run of the same read-only review, with the brief Blue approved.
     const rs = rig({});
     const cs = createCodexAdapter(rs.deps);
     const first = await cs.start(SPEC, { brief: BRIEF });
+    await rejects(cs.resume({ task_id: 'task-a', lane_id: 'review' }), /still running/, 'a review whose pane still runs is not restarted');
     rs.live.delete(first.pane_id);
-    await rejects(cs.resume({ task_id: 'task-a', lane_id: 'review' }), /launcher_guard_denied.*not restarted.*plan card/, 'a restart of a review lane is refused by name');
-    assert(rs.calls.filter((x) => x[0] === 'launch').length === 1, 'and nothing more is launched');
+    const again = await cs.resume({ task_id: 'task-a', lane_id: 'review' });
+    const launches = rs.calls.filter((x) => x[0] === 'launch').map((x) => x[1]);
+    const rerun = launches[1];
+    assert(launches.length === 2 && rerun.resume === false && rerun.session_id === null && /run-2/.test(rerun.codex_review.brief_file)
+      && /^try \{ & 'codex' 'exec' '--sandbox' 'read-only'/.test(rerun.codex_review.command) && !/resume/.test(rerun.codex_review.command),
+      'a restart launches a fresh run (run-2) of the read-only review line, never codex resume');
+    assert(fs.readFileSync(rerun.codex_review.brief_file, 'utf8') === BRIEF, 'with the brief of the lane\'s last run');
+    const intents = rs.records().filter((r) => r.kind === 'intent').map((r) => r.action);
+    assert(JSON.stringify(intents) === JSON.stringify(['start', 'resume']), 'the restart\'s intent is written first, as a resume');
+    fs.writeFileSync(rerun.codex_review.output_file, GOOD_OUTPUT);
+    fs.writeFileSync(rerun.codex_review.exit_file, '0');
+    assert((await cs.status(again.pane_id)).state === 'turn_ended' && (await cs.receipt(again.pane_id)).review_card.state === 'passed', 'the restarted run is watched and read like the first');
+    // #657: the recovery card's Restart for a review lane is the re-run above, not a refusal.
+    const { recoveryCard } = require('./recovery');
+    const card = recoveryCard({ state: 'ok', records: rs.records().filter((r) => r.pane_id !== again.pane_id && !(r.kind === 'intent' && r.action === 'resume')), problems: [] }, new Map(), {});
+    const row = card.tasks.find((t) => t.lane_id === 'review');
+    assert(row && row.provider === 'codex' && row.restart.ready === true && row.restart.action === 'start' && row.actions.includes('restart'),
+      'the recovery card offers Restart for a review lane whose pane is gone, as a fresh start');
+    // Refused restarts launch nothing.
+    const rpin = rig({});
+    const cp = createCodexAdapter(rpin.deps);
+    const p1 = await cp.start(SPEC, { brief: BRIEF });
+    rpin.live.delete(p1.pane_id);
+    rpin.deps.codexVersion = () => '0.150.0';
+    await rejects(cp.resume({ task_id: 'task-a', lane_id: 'review' }), /pinned to 0\.142\.3/, 'a restart checks the pin first');
+    const rn = rig({});
+    const cn = createCodexAdapter(rn.deps);
+    const p2 = await cn.start(SPEC, { brief: BRIEF });
+    rn.live.delete(p2.pane_id);
+    fs.rmSync(path.dirname(rn.calls.find((x) => x[0] === 'launch')[1].codex_review.brief_file), { recursive: true });
+    await rejects(cn.resume({ task_id: 'task-a', lane_id: 'review' }), /no review brief on record.*plan card/, 'a lane whose brief is gone is not restarted');
+    assert(rpin.calls.filter((x) => x[0] === 'launch').length === 1 && rn.calls.filter((x) => x[0] === 'launch').length === 1, 'refused restarts launch nothing');
     // The launcher must confirm it ran the review's command (fail closed).
     const ru = rig({});
     ru.deps.launch = async (req) => { ru.calls.push(['launch', req]); ru.live.set('pane-u1', {}); return { ok: true, pane_id: 'pane-u1' }; };

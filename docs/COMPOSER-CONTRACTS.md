@@ -205,7 +205,7 @@ Enter (S77 adds the checked send path on top); `interrupt` sends Esc only; `rece
 Stop hook's message with `parseReceiptMessage()` and records the result. The adapter checks no tier,
 model or lane on `start`: those are S77's dispatch checks and the launcher's own guards, which run
 inside the launcher it is given. The Codex review lane is the exception on both counts (S83, below):
-its `start` checks the launch line's model, effort and paths, and its `send` and `resume` always refuse. The dispatch server (S77) is their only caller; S80 wires both to
+its `start` checks the launch line's model, effort and paths, its `send` always refuses, and its `resume` runs the review again from its stored brief (#656). The dispatch server (S77) is their only caller; S80 wires both to
 the app's launcher when it starts the Composer pane.
 
 ## The Codex review lane (S83, V6)
@@ -256,9 +256,16 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
   recognised". A first failure gives no re-brief signal (the lane never takes one). Every card has Open pane and says what Interrupt and Pause all do: they send Esc,
   which `codex exec` may ignore; Mako never ends the process.
 - **Briefs and restarts:** `send_brief` to a review lane is `lane_runs_once` and types nothing. A
-  review lane is never restarted: the adapter's `resume` is `launcher_guard_denied` ("Drop it and
-  start a new review from the plan card"), because S76's restart (`codex resume`, or a fresh
-  `codex`) would start an ordinary Codex session, not the read-only review.
+  restart (the recovery card's Restart, #656 and #657) is a fresh run of the same read-only review:
+  behind S76's restart gates (tier, Pause all, fenced role, a pane still running) and the pin, it
+  reads the lane's last brief back from Mako's review folder, writes it to a new run folder, and
+  launches the same `codex exec --sandbox read-only` line, with the launcher's confirmation; never
+  `codex resume`, which would be an ordinary Codex session. A lane with no brief on record is
+  refused ("Drop it and start a new review from the plan card").
+- **Findings Mako can't read** (#659): a finished review with no finding lines and no "No
+  findings." line, or with finding lines mixed with tagged lines in another format (`[P1]`,
+  `[Major]`), is `unreadable` with "findings not recognised", so the card, the lane watch and the
+  Composer all see the same failure. Checkboxes and links are not taken for findings.
 
 ## The dispatch server (S77)
 

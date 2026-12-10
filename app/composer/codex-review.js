@@ -14,7 +14,8 @@
 //                              Mako's review folder. No text from the Composer or a worker reaches
 //                              the command line; the brief is a file Codex reads.
 //   parseCodexVersion(text), checkPin(version)   Codex CLI stays pinned at 0.142.3 (V6)
-//   createReviewFiles({ root })  prepare() writes the brief and names a fresh output and exit file
+//   createReviewFiles({ root })  prepare() writes the brief and names a fresh output and exit file;
+//                                lastBrief() reads the latest run's brief back for a restart (#656)
 //                              for one run; ended() and read() read them back, size-capped
 //   reviewResult(files, ctx)   the lane's receipt: passes only on exit 0 with a non-empty output
 //                              file whose mako-receipt block passes V4a's checks (parseReceiptMessage)
@@ -206,7 +207,25 @@ function createReviewFiles(options) {
     return { exit: readPart(files.exit_file, 64), output: readPart(files.output_file, MAX_OUTPUT_BYTES) };
   }
 
-  return { root, prepare, ended, read };
+  // The brief of the lane's latest run (a restart runs the same review again, #656), or null when
+  // the lane has none. Read back from Mako's own review folder, with the same size check.
+  function lastBrief({ task_id: taskId, lane_id: laneId }) {
+    if (!schemas.Id.safeParse(taskId).success || !schemas.Id.safeParse(laneId).success) throw new ReviewError('the task or lane id is not an id');
+    const laneDir = path.join(root, taskId, laneId);
+    let names;
+    try { names = fsi.readdirSync(laneDir); } catch (e) { if (e && e.code === 'ENOENT') return null; throw e; }
+    const runs = names.map((n) => /^run-(\d{1,4})$/.exec(n)).filter(Boolean).map((m) => Number(m[1])).sort((a, b) => b - a);
+    for (const n of runs) {
+      const file = path.join(laneDir, `run-${n}`, BRIEF_NAME);
+      let text;
+      try { text = fsi.readFileSync(file, 'utf8'); } catch (e) { if (e && e.code === 'ENOENT') continue; throw e; }
+      if (text.length === 0 || text.length > MAX_BRIEF_CHARS) throw new ReviewError(`the stored brief in run-${n} is not 1 to ${MAX_BRIEF_CHARS} characters`);
+      return text;
+    }
+    return null;
+  }
+
+  return { root, prepare, ended, read, lastBrief };
 }
 
 // ---------------------------------------------------------------------------------------------
