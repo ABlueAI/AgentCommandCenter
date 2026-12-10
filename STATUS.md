@@ -3,7 +3,22 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-09 by the PR sweeper's fifth status PR of the day (covers main up to 4cabfe8:
+Updated 2026-12-09 by the PR sweeper's sixth status PR of the day (covers main up to b9e8f66:
+PR #589, fixes #523: AGENTS.md's level-two build-ahead refuses a base whose own changes touch a
+sensitive area, pinned by a test; PR #590, fixes #561: docs/decisions/OSS-build-mode.md gets its
+"Sources (D-125)" section (Claude Squad as S95's one main source, its commit to be pinned in S95's
+depth check, and the baseline for S95's measured test); PR #591, fixes #551: the Composer replay
+command refuses a private test set, its role prompt or its report kept inside an Obsidian vault;
+PR #592, fixes #587 (security, MEDIUM; title and severity only): the four fenced role files name
+`node.exe` by its full path in their hook line; PR #599, fixes #598: the commander tick test also
+catches extra spaces, line breaks and chained commands after "with", "run" or "then". No plan row
+becomes `DONE`: none of these is a plan session's PR (summaries: builder's reading of each PR's
+TLDR; verified: GitHub's REST API, read 2026-12-10 about 03:45 UTC, shows them merged between
+2026-12-09 23:11 and 2026-12-10 02:48 UTC). This fire merged `main` into no open PR: #357 still
+conflicts only where `main` already has its change, and the other conflicting PRs are stale or
+wait on Blue (verified: `git merge-tree` against `main` b9e8f66, PR sweeper).
+
+Before that: updated 2026-12-09 by the PR sweeper's fifth status PR of the day (covers main up to 4cabfe8:
 PR #515, fixes #510: a High Claude pane now ends up in auto mode with the env scrub still on (once
 its prompt is up, Mako presses Shift+Tab until the status line reads "auto mode on", and says so in
 Logs and on the High tag if it couldn't); PR #547: Blue's 2026-12-07 answers recorded as D-124 to
