@@ -2095,6 +2095,23 @@ window-handle form of the call); this step checks that once.
   - *Done when:* you tell any agent "step 111 done: the prompt showed and cancel changed nothing",
     or what you saw instead. It ticks this with the date, on your word.
 
+## From issue #587 (the fence hook's program path)
+
+Step 113 is a set-up step, not a PC check (D-095): it is one command, and Mako shows its own
+refusal until it is done.
+
+- [ ] **113. Re-run `scripts\sync-roles.ps1` once after the "Fix #587" PR merges.** **About 2
+  minutes**, on every PC Mako runs on (H1 and the laptop), before the next Web Scout, Operator,
+  Source Scout or Page Reader pane.
+  - Pull `main`, run `scripts\sync-roles.ps1` in PowerShell, and restart Mako fully (close every
+    window). The script now writes the full path of `node.exe` into those four roles' hook line
+    (it looks in `Program Files\nodejs`, never at PATH). If Node.js isn't installed there it stops
+    before changing anything and says so; install Node.js with its Windows installer and run it again.
+  - Until you do, those four panes refuse to start, and the Logs line says
+    `fence-policy-hook-interpreter-not-absolute-node`.
+  - *Done when:* you tell any agent "step 113 done", or an agent finds a fenced pane running with the
+    new role file. It ticks this with the date.
+
 ## Coming up this month (the runner will ask when it gets there)
 
 You can start on the first one now, which saves time later.

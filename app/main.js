@@ -2180,6 +2180,9 @@ const ptyStartAuthority = createPtyStartAuthority({
     role: req.role,
     text: req.text,
     canonicalHookPath: CANONICAL_FENCE_HOOK,
+    // #587: the interpreter the deployed role must name is the one helper-programs finds in its fixed
+    // install folders, never PATH; null (not found) makes every fenced role refuse visibly.
+    canonicalNodePath: (() => { const n = helpers.resolve('node'); return n && n.ok === true ? n.exe : null; })(),
     trackedHookSha256: trackedFenceHookSha,
     fsx: { existsSync: (p) => fs.existsSync(p), realpathSync: (p) => fs.realpathSync.native(p) },
     hashFile: sha256File,
