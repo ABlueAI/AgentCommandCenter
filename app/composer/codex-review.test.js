@@ -68,7 +68,7 @@ async function main() {
       'codex exec --sandbox read-only --model --config effort --output-last-message <file>');
     assert(argv[9] === `Read the review brief in the file ${WIN.brief} and follow it. It is your whole task: review only, change nothing.`, 'the prompt is a fixed sentence naming the brief file');
     assert(command === `try { & 'codex' ${argv.map((a) => `'${a}'`).join(' ')} } finally { Set-Content -LiteralPath '${WIN.exit}.tmp' -Value $LASTEXITCODE -Encoding ascii -NoNewline; Move-Item -LiteralPath '${WIN.exit}.tmp' -Destination '${WIN.exit}' -Force }`,
-      'the PowerShell line runs codex with single-quoted literals, then (even after Ctrl+C) writes its exit code to a temporary file and moves it into place');
+      'the PowerShell line runs codex with single-quoted literals, then, in finally, writes its exit code to a temporary file and moves it into place');
     const short = 'C:\\PROGRA~2\\Mako\\r\\run-1\\';
     assert(cr.reviewCommand(CMD({ briefFile: short + 'brief.md', outputFile: short + 'output.md', exitFile: short + 'exit.txt' })).command.includes("'C:\\PROGRA~2\\Mako\\"), 'a Windows 8.3 short name (PROGRA~2; as on the CI runner) is a path Mako puts on the line');
     for (const flag of ['--full-auto', 'danger', 'workspace-write', '--yolo', 'bypass', '--ask-for-approval']) {
@@ -341,6 +341,7 @@ async function main() {
         review: cr.createReviewFiles({ root: path.join(dir, 'review') }),
         codexVersion: () => '0.142.3',
       };
+      if (opts.onRead) { const real = deps.review.read; deps.review = { ...deps.review, read: (f) => { opts.onRead(f); return real(f); } }; }
       if (opts.readFails) { const real = deps.review.read; deps.review = { ...deps.review, read: (f) => { if (opts.readFails()) throw new Error('EBUSY: held by a scan'); return real(f); } }; }
       const codex = createCodexAdapter(deps);
       const claude = createClaudeAdapter(deps);
@@ -446,6 +447,20 @@ async function main() {
     await m.core.tickWatch();
     assert(m.core.laneView('pane-1').failures === 1 && cardsOf(m).filter((e) => e.card.state === 'failed').length === 1, 'and a later tick counts it and sends its card no second time');
     assert(!m.events.some((e) => e.type === 'rebrief_allowed'), 'a failed review offers no re-brief (it never takes one)');
+
+    // Codex ends between read_receipt's state read and its receipt read: the result still reaches
+    // Blue, and a failed review is counted once.
+    for (const [code, out, want, fails] of [['0', GOOD_OUTPUT, 'passed', 0], ['1', 'crashed', 'failed', 1]]) {
+      let files = null;
+      const x = rig({ onRead: (f) => { if (files && !fs.existsSync(f.exit_file)) { fs.writeFileSync(f.output_file, out); fs.writeFileSync(f.exit_file, code); } } });
+      await startReview(x);
+      files = true;
+      await x.core.handle('c1', 'read_receipt', { pane_id: 'pane-1' });
+      await x.core.tickWatch();
+      await x.core.tickWatch();
+      assert(cardsOf(x).pop().card.state === want && x.core.laneView('pane-1').failures === fails,
+        `Codex ending mid-read_receipt (exit ${code}): the card is ${want} and ${fails} failure counted (got ${cardsOf(x).pop().card.state}, ${x.core.laneView('pane-1').failures})`);
+    }
 
     // Repeated reads while Codex runs send the card once.
     const q = rig();

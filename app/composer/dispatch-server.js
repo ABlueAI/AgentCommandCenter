@@ -356,11 +356,13 @@ function createDispatchCore(deps) {
 
     async read_receipt(caller, args) {
       const p = ownPane(caller, args.pane_id);
+      // A Codex pane's state is read first: once it has ended its exit file is whole, so the receipt
+      // read after it sees the end, and the lane watch never counts a 'none' on an ended turn.
+      if (p.provider === 'codex') await syncCodex(p);
       const r = await adapterFor(p.provider).receipt(p.pane_id);
       // What a worker wrote now enters the Composer's turn: until Blue speaks again, nothing above
       // Tier 1 starts or is re-briefed without his approval.
       noteInput(caller, 'receipt');
-      if (p.provider === 'codex') await syncCodex(p); // the lane watch sees the end before it counts the receipt
       afterReceipt(p, r);
       await deliverCounted(p); // this read may have counted the turn a queued brief was held for
       const { warnings, why, review_card, ...out } = r; // eslint-disable-line no-unused-vars
@@ -449,15 +451,19 @@ function createDispatchCore(deps) {
   async function pollCodex() {
     const out = [];
     for (const [paneId, seen] of codexSeen) {
-      if (seen.final && (seen.state === 'turn_ended' || seen.state === 'gone')) continue;
+      if (seen.final && (seen.state === 'turn_ended' || seen.state === 'gone') && !watch.unsettled(paneId)) continue;
       const p = panes.get(paneId);
       if (!p) continue;
       // The state is fed to the lane watch even once the card is final (read_receipt may have read it
       // first), so the turn's end is seen; the receipt is read again only on a change or a read error.
       const { changed, state: st } = await syncCodex(p);
-      if (seen.final) continue;
-      if (!changed && !seen.retry) continue;
       if (st !== 'turn_ended' && st !== 'gone') continue;
+      // An ended turn the lane watch hasn't counted (the receipt was read while it still said working)
+      // is read again, so a failed review is always counted; the card isn't sent twice.
+      const uncounted = watch.unsettled(paneId);
+      if (seen.final && !uncounted) continue;
+      // Otherwise read again on a change, after a read error, or while the card still says running.
+      if (!changed && !seen.retry && seen.card !== 'running' && !uncounted) continue;
       let r;
       try { r = await adapterFor(p.provider).receipt(paneId); } catch (e) {
         r = { receipt_state: 'unreadable', why: 'read_error', reason: `the receipt could not be read (${e && e.message ? e.message : e})`.slice(0, 300) };

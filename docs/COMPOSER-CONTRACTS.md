@@ -194,18 +194,18 @@ Claude and Codex plug into the same six async calls (re-scout item 1): `start`, 
 or has another function, its own or inherited from its class (a `kill`, for example), so a
 half-built adapter fails at start-up. `start`
 takes `AdapterStartSpec`: `task_id`, `lane_id`, `repo`, `provider`, `model`, `effort`, `tier`, and
-(S76) optional `role`. S76 builds the Claude half and Codex `start` and `resume`
+(S76) optional `role`. S76 builds the Claude half and Codex `start`
 (`app/composer/adapters.js`); S83 the Codex review lane (below).
 
 Every call with a side effect writes its intent first and does nothing if that write fails. The
 adapter takes the launcher, the PTY write path, pane status and the Stop hook's last message as
 dependencies: `start` hands the launcher the minted session id for `--session-id` (S08) and `resume`
-the logged one for `--resume` (S09; `codex resume` for Codex); `send` types one bracketed paste and
+the logged one for `--resume` (S09); `send` types one bracketed paste and
 Enter (S77 adds the checked send path on top); `interrupt` sends Esc only; `receipt` reads the
 Stop hook's message with `parseReceiptMessage()` and records the result. The adapter checks no tier,
 model or lane on `start`: those are S77's dispatch checks and the launcher's own guards, which run
 inside the launcher it is given. The Codex review lane is the exception on both counts (S83, below):
-its `start` checks the launch line's model, effort and paths, and its `send` always refuses. The dispatch server (S77) is their only caller; S80 wires both to
+its `start` checks the launch line's model, effort and paths, and its `send` and `resume` always refuse. The dispatch server (S77) is their only caller; S80 wires both to
 the app's launcher when it starts the Composer pane.
 
 ## The Codex review lane (S83, V6)
@@ -231,7 +231,7 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
   '--output-last-message' '<output.md>' 'Read the review brief in the file <brief.md> and follow it. ...' }
   finally { Set-Content -LiteralPath '<exit.txt>.tmp' -Value $LASTEXITCODE -Encoding ascii -NoNewline;
   Move-Item -LiteralPath '<exit.txt>.tmp' -Destination '<exit.txt>' -Force }`. The exit file appears
-  whole (written, then moved), also after Ctrl+C. No brief text reaches the command line. The pane
+  whole (written, then moved); after Ctrl+C too, by the builder's reading that PowerShell runs `finally` when Ctrl+C stops the command (not verified on the PC). No brief text reaches the command line. The pane
   stays open for Blue to read when Codex ends.
 - **Done is the process ending:** `status` is `working` until the exit file exists, then
   `turn_ended`, and `gone` once the pane is closed (Codex has no pane-status hooks; the app's

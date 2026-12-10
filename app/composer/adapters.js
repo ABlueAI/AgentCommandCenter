@@ -1,7 +1,7 @@
 'use strict';
 
 // S76: the six-call provider adapter (re-scout item 1; contracts.js "The six-call provider
-// adapter"): the Claude half in full, and Codex `start` and `resume`; S83 the rest of Codex's review lane.
+// adapter"): the Claude half in full, and Codex `start`; S83 the rest of Codex's review lane (which is never resumed).
 //
 // Every call that has a side effect writes its intent to the event log FIRST and does nothing if that
 // write fails (docs/COMPOSER-V1.md "V5": intent first). The adapter decides nothing about tiers,
@@ -409,7 +409,7 @@ function createCodexAdapter(deps) {
       let state;
       let reason;
       if (isGone(live)) { state = 'gone'; reason = 'the pane is closed'; }
-      else if (!t.review) { state = 'working'; reason = 'a resumed Codex pane: Mako has no exit file for it, so read the pane'; }
+      else if (!t.review) { state = 'working'; reason = 'not a confirmed review pane: Mako has no exit file for it, so read the pane'; }
       else {
         let ended;
         try { ended = rv.ended(t.review) === true; } catch (e) { throw new AdapterError('unknown_pane', `the review's exit file could not be checked: ${err(e)}`); }
@@ -437,7 +437,7 @@ function createCodexAdapter(deps) {
       const t = taskFor(paneId);
       let r;
       if (!t.review) {
-        r = { receipt_state: 'unreadable', reason: 'no review output on record for this pane (a resumed Codex pane writes none); read the pane' };
+        r = { receipt_state: 'unreadable', reason: 'no review output on record for this pane (it is not a confirmed review pane); read the pane' };
       } else {
         // Mako's own read failures are never charged to Codex (the lane watch's read_error).
         // The card stays running and the dispatch core reads it again at the next tick.
@@ -456,7 +456,9 @@ function createCodexAdapter(deps) {
       const event = { kind: 'receipt', pane_id: paneId, receipt_state: r.receipt_state,
         ...(r.receipt_state === 'ok' ? { receipt: r.receipt } : {}), ...(r.receipt_state === 'unreadable' ? { reason: r.reason } : {}) };
       const warnings = [];
-      c.logAfter(event, (reason) => warnings.push(`receipt not recorded: ${reason}`));
+      // Mako's own read error isn't a result: it is read again at the next tick, so it is not logged
+      // (one record per tick would fill the event log while an error lasts).
+      if (r.why !== 'read_error') c.logAfter(event, (reason) => warnings.push(`receipt not recorded: ${reason}`));
       return { pane_id: paneId, receipt_state: r.receipt_state, ...(r.receipt_state === 'ok' ? { receipt: r.receipt } : {}),
         ...(r.receipt_state === 'unreadable' ? { reason: r.reason } : {}), ...(r.why ? { why: r.why } : {}),
         review_card: codexReview.reviewCard({ lane_id: t.lane_id, result: r }), ...(warnings.length ? { warnings } : {}) };
