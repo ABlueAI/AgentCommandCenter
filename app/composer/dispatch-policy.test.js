@@ -107,6 +107,14 @@ process.stdout.write('Write check (a write outside the lane stops it)\n');
   assert(code(p.writeCheck(l, '../other/app/a.js')) === 'write_outside_lane', 'a path climbing out stops the lane');
   assert(code(p.writeCheck(l, 'C:\\Users\\blue\\x')) === 'write_outside_lane', 'a drive path stops the lane');
   assert(code(p.writeCheck(l, '/etc/passwd')) === 'write_outside_lane', 'an absolute path stops the lane');
+  // #648: a cut never leaves half of an emoji in a refusal reason.
+  const SHARK = '\u{1F988}';
+  const loneHalf = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+  const outside = p.writeCheck(l, '/' + 'b'.repeat(198) + SHARK + 'tail');
+  assert(outside.reason === '/' + 'b'.repeat(198) + " is not a path inside the lane's repository" && !loneHalf.test(outside.reason),
+    'a path cut at 200 code units drops an emoji that would split there (#648)');
+  const undeclared = p.writeCheck(l, 'c'.repeat(299) + SHARK + '.js');
+  assert(undeclared.reason === 'c'.repeat(299) && !loneHalf.test(undeclared.reason), 'a refusal reason cut at 300 code units drops an emoji that would split there (#648)');
   const declaredSensitive = lane({ tier: 2, files: ['.claude/settings.json', '.github/x.yml', 'secrets/prod.key'] });
   for (const f of declaredSensitive.files) {
     assert(code(p.writeCheck(declaredSensitive, f)) === 'write_outside_lane', `a Tier 2 worker writing ${f} is denied even if declared`);

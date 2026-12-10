@@ -205,5 +205,9 @@ assert(c.schemas.AdapterStartSpec.safeParse({ task_id: 't', lane_id: 'l', repo: 
 assert(!c.schemas.AdapterStartSpec.safeParse({ task_id: 't', lane_id: 'l', repo: 'AgentCommandCenter', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1, role: 'Web Scout' }).success,
   'an adapter start spec whose role is not an id is refused (S76)');
 
+// #648: describeIssues cuts at 300 code units without leaving half of an emoji.
+assert(c.describeIssues({ issues: [{ path: [], message: 'm'.repeat(291) + '\u{1F988}' + 'tail' }] }) === '(root): ' + 'm'.repeat(291),
+  'describeIssues drops an emoji that would split at its 300-code-unit cut (#648)');
+
 process.stdout.write(`\ncomposer-contracts: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

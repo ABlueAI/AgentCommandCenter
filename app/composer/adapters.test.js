@@ -171,6 +171,15 @@ async function main() {
     assert(recs.map((r) => r.kind).join() === 'intent,refusal' && /authority-not-allowed/.test(recs[1].message), 'the intent and the refusal are both in the log');
   }
   {
+    // #648: a long launcher reason is cut at 500 code units in the log without leaving half of an emoji.
+    const prefix = `${require('./contracts').REFUSAL_CODES.launcher_guard_denied} (`;
+    const kept = 'r'.repeat(499 - prefix.length);
+    const { deps, readAll } = rig({ launch: async () => ({ ok: false, reason: kept + '\u{1F988}' + 'tail' }) });
+    await rejects(createClaudeAdapter(deps).start(SPEC), /launcher_guard_denied/, 'a launcher refusal with a long reason is refused');
+    const refusal = readAll().find((r) => r.kind === 'refusal');
+    assert(refusal && refusal.message === prefix + kept, 'the logged refusal drops an emoji that would split at 500 code units (#648)');
+  }
+  {
     const { deps } = rig({ launch: async () => { throw new Error('spawn EPERM'); } });
     await rejects(createClaudeAdapter(deps).start(SPEC), /launcher threw: spawn EPERM/, 'a launcher that throws is refused with its message');
   }

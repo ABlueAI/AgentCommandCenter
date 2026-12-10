@@ -472,6 +472,13 @@ async function main() {
     assert(records().some((x) => x.kind === 'refusal' && x.tool === 'read_status' && x.code === 'unknown_pane'), 'a refusal is in the event log with its tool and code');
   }
 
+  process.stdout.write('A cut never leaves half of an emoji (#648)\n');
+  {
+    const { core } = rig();
+    const r = await core.handle('c1', 'n'.repeat(59) + '\u{1F988}' + 'x', {});
+    assert(refused(r, 'invalid_arguments') && r.refusal.message === 'no tool ' + 'n'.repeat(59), 'an unknown tool name is cut at 60 code units without splitting an emoji');
+  }
+
   process.stdout.write(`\ncomposer-dispatch-server: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);
 }
