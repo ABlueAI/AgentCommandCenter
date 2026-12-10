@@ -1967,7 +1967,7 @@ ipcMain.handle('review-diff', async (e, req) => {
   }
   if (untracked.length) {
     const names = untracked.slice(0, 5).map((name) =>
-      JSON.stringify(name.length > 120 ? name.slice(0, 120) + '…' : name)).join(', ');
+      JSON.stringify(name.length > 120 ? sliceWhole(name, 120) + '…' : name)).join(', ');
     return { ok: false, error: `Untracked files outside the review diff (${untracked.length}): ${names}. Stage them to include them, then retry.` };
   }
   let diff;
