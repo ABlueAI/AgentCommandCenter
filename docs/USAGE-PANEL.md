@@ -14,8 +14,10 @@ response in the session" (https://code.claude.com/docs/en/statusline). They are 
 step 41 was the check that they match `/usage` (cut untested by Blue on 2026-12-01, D-095; its `statusLine` set-up stays).
 
 1. Blue sets `statusLine` in `%USERPROFILE%\.claude\settings.json` once (BLUE-CHECKLIST.md step 41),
-   from his usual (stable) copy, to run `node "<Mako>/app/usage/usage-statusline.js"`. The panel's **Set up** button copies the
-   exact line, with this copy's path.
+   from his usual (stable) copy, to run `"<node.exe>" "<Mako>/app/usage/usage-statusline.js"`. The panel's **Set up** button copies the
+   exact line, with this copy's path and node.exe by its absolute path: the one Mako finds in
+   `Program Files\nodejs`, never a bare `node` looked up on PATH, where a program placed earlier
+   could stand in for it (#593). If Mako finds no node.exe there, it offers no line and says why.
 2. After each Claude reply, in any local Claude Code session (in Mako or not), Claude Code runs that
    script. It reads the two windows and nothing else from the session data (no session ID, folder,
    transcript path, model or cost), and writes them to `%LOCALAPPDATA%\Mako\usage.json` with an

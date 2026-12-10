@@ -19,8 +19,9 @@ const NOW = 1792850000000;
 const GOOD = JSON.stringify({ v: 1, captured_at: NOW, five_hour: { used_percentage: 42.3, resets_at: 1792860000 }, seven_day: { used_percentage: 18, resets_at: 1793300000 } });
 const FILE = 'C:\\Users\\blue\\AppData\\Local\\Mako\\usage.json';
 const SCRIPT = 'C:\\Mako\\AgentCommandCenter\\app\\usage\\usage-statusline.js';
+const NODE = 'C:\\Program Files\\nodejs\\node.exe';
 
-function make({ trusted = true, stat, read, offerSetup = true } = {}) {
+function make({ trusted = true, stat, read, offerSetup = true, nodePath = NODE } = {}) {
   const logs = [];
   const calls = { stat: 0, read: 0 };
   const ipc = createUsageIpc({
@@ -30,6 +31,7 @@ function make({ trusted = true, stat, read, offerSetup = true } = {}) {
     filePath: FILE,
     scriptPath: SCRIPT,
     offerSetup,
+    nodePath,
     logRefusal: (line) => logs.push(line),
   });
   return { ipc, logs, calls };
@@ -38,10 +40,39 @@ const enoent = () => { const e = new Error(`ENOENT ${FILE}`); e.code = 'ENOENT';
 
 process.stdout.write('\nsetup line\n');
 {
-  const line = buildSetupLine(SCRIPT);
-  eq(line, '"statusLine": {"type":"command","command":"node \\"C:/Mako/AgentCommandCenter/app/usage/usage-statusline.js\\""}', 'forward slashes, quoted path, valid JSON value');
+  const line = buildSetupLine(SCRIPT, NODE);
+  eq(line, '"statusLine": {"type":"command","command":"\\"C:/Program Files/nodejs/node.exe\\" \\"C:/Mako/AgentCommandCenter/app/usage/usage-statusline.js\\""}', 'forward slashes, both paths quoted, valid JSON value');
   const parsed = JSON.parse('{' + line + '}');
-  eq(parsed.statusLine.command, 'node "C:/Mako/AgentCommandCenter/app/usage/usage-statusline.js"', 'pastes as a valid settings.json member');
+  eq(parsed.statusLine.command, '"C:/Program Files/nodejs/node.exe" "C:/Mako/AgentCommandCenter/app/usage/usage-statusline.js"', 'pastes as a valid settings.json member');
+  // #593: node is named by its absolute path, never as a bare program name the shell looks up on PATH.
+  assert(!/^node\s/.test(parsed.statusLine.command), 'the command doesn\'t start with a bare `node`');
+  const { throws } = require('node:assert/strict');
+  for (const [bad, label] of [[null, 'no node path'], ['node', 'a bare program name'], ['nodejs\\node.exe', 'a relative path'],
+    ['C:\\Program Files\\nodejs\\no"de.exe', 'a path with a quote']]) {
+    throws(() => buildSetupLine(SCRIPT, bad), /nodePath must be an absolute path/, `refuses ${label}`);
+    assert(true, `buildSetupLine refuses ${label} as the node path`);
+  }
+  throws(() => buildSetupLine('usage-statusline.js', NODE), /scriptPath must be an absolute path/);
+  assert(true, 'buildSetupLine refuses a relative script path');
+  assert(buildSetupLine('/opt/mako/app/usage/usage-statusline.js', '/usr/bin/node').includes('"\\"/usr/bin/node\\" \\"/opt/mako/app/usage/usage-statusline.js\\""'),
+    'POSIX absolute paths work too');
+}
+{
+  // No node.exe in its install folders: no setup line at all (not one that names node through PATH),
+  // and the first read says why, once; the figures still show.
+  const { ipc, logs } = make({ nodePath: null });
+  eq(ipc.setupLine, undefined, 'no node found: no setup line built');
+  const r = ipc.handleRead({});
+  assert(r.ok && r.state === 'ok' && !('setupLine' in r), 'no node found: figures shown, no setup line offered');
+  ipc.handleRead({});
+  eq(logs.length, 1, 'no node found: said once, not on every poll');
+  assert(/no Set up line, because node\.exe wasn't found/.test(logs[0] || ''), `no node found: the reason is visible (${logs[0]})`);
+  const untrusted = make({ nodePath: null, trusted: false });
+  untrusted.ipc.handleRead({});
+  assert(!untrusted.logs.some((l) => /node\.exe/.test(l)), 'an untrusted sender learns nothing about the setup line');
+  const dev = make({ nodePath: null, offerSetup: false });
+  dev.ipc.handleRead({});
+  eq(dev.logs.length, 0, 'the dev copy, which offers no setup line, says nothing about node');
 }
 
 {
@@ -143,6 +174,8 @@ process.stdout.write('\nwiring\n');
   const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
   assert(/const usageIpc = createUsageIpc\(\{\s*assessSender: \(e\) => launcherGate\.assess\(e\),/.test(main), 'main builds the handler on the shared trusted-sender gate');
   assert(/scriptPath: path\.join\(__dirname, 'usage', 'usage-statusline\.js'\)/.test(main), 'the setup line points at this copy\'s status-line script');
+  assert(/nodePath: \(\(\) => \{ const n = helpers\.resolve\('node'\); return n && n\.ok === true \? n\.exe : null; \}\)\(\),/.test(main),
+    'the setup line\'s node is the one helper-programs finds in its fixed install folders (#593), or null');
   assert(/offerSetup: instanceProfile\.claudeHooks === true,/.test(main), 'only the copy that may change Claude hooks (stable) offers the setup line');
   assert(/ipcMain\.handle\('usage-read', \(e\) => usageIpc\.handleRead\(e\)\);/.test(main), 'usage-read passes only the event (no renderer payload)');
   const preload = fs.readFileSync(path.join(__dirname, 'preload.js'), 'utf8');

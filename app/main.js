@@ -2254,6 +2254,9 @@ const usageIpc = createUsageIpc({
   readFile: (p) => fs.readFileSync(p, 'utf8'),
   filePath: defaultUsageFilePath({ env: process.env, homedir: app.getPath('home'), platform: process.platform }),
   scriptPath: path.join(__dirname, 'usage', 'usage-statusline.js'),
+  // #593: the setup line names node by the absolute path helper-programs finds in its fixed install
+  // folders, never PATH; null (not found) offers no line and says why.
+  nodePath: (() => { const n = helpers.resolve('node'); return n && n.ok === true ? n.exe : null; })(),
   // The dev copy never offers the statusLine setting (instance-profile.js: no Claude hooks).
   offerSetup: instanceProfile.claudeHooks === true,
   logRefusal: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
