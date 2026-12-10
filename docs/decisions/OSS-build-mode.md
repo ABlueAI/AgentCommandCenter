@@ -48,8 +48,9 @@ This record was written before D-125 was recorded in the repo (PR #547). The sam
      the mode's end date needs to be seen against.
   2. *Pause and resume per session, keeping the branch:* so a mode that drops to steady at its end
      date can park lanes without losing work.
-  3. *One switch for how freely sessions run (its auto-yes):* the shape of a single mode setting only;
-     the auto-yes behaviour itself is not taken (D-117).
+  3. *One switch for how freely sessions run:* the shape of a single mode setting only. This part is
+     the builder's reading beyond D-117's two listed parts (session list, pause and resume), taken
+     from the README's options table; Claude Squad's auto-yes is not taken as a mode setting (D-117).
   No file, text or code from it goes into Mako (AGPL-3.0 can't go into MIT Mako, and it needs tmux).
 - **Pin: not done yet.** The three parts above come from the README and licence read on 2026-12-09
   (Options table above), which this record did not pin to a commit; the commit read is **not
