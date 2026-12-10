@@ -247,6 +247,21 @@ process.stdout.write('\nArchiving a log that has grown (issue #618)\n');
   assert(log.append(STATE).ok, 'and the log is still usable after the refused archive');
 }
 {
+  // A log that ends in a torn line: the torn fragment goes to the archive with the rest, and the new file starts clean.
+  const dir = freshDir();
+  const log = createEventLog({ dir, now: clock });
+  log.readBack();
+  log.append(START);
+  fs.appendFileSync(path.join(dir, LOG_FILE), '{"v":1,"seq":3');
+  const torn = log.readBack();
+  assert(torn.problems.length === 1 && torn.problems[0].kind === PROBLEM.TORN, 'the log ends in a torn fragment before the archive');
+  const done = log.archive();
+  assert(done.ok && fs.readFileSync(done.archivedTo, 'utf8').endsWith('{"v":1,"seq":3'), 'the archive keeps the torn fragment as evidence');
+  assert(log.append(STATE).ok, 'the first append after the archive works');
+  const fresh = createEventLog({ dir, now: clock }).readBack();
+  assert(fresh.records.length === 1 && fresh.problems.length === 0, 'the new file has exactly that record and no problem: the fragment did not leak into it');
+}
+{
   // A rename that fails leaves the log as it was, usable, with the reason reported.
   const dir = freshDir();
   const seen = [];

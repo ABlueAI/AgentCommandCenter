@@ -150,6 +150,9 @@ function createEventLog(options) {
     if (!ready) return { ok: false, reason: refusedReason || 'the event log is not open' };
     const to = path.join(o.dir, `event-log.${now().toISOString().replace(/[:.]/g, '-')}.jsonl`);
     try {
+      // Best effort: the name check and the rename are two steps, and a rename replaces an existing file
+      // on every platform. Only the Mako that holds the profile lease writes this folder, and the name
+      // has millisecond precision, so a file taking the name in between is not expected.
       let taken = true;
       try { fs.statSync(to); } catch (e) { if (e && e.code === 'ENOENT') taken = false; else throw e; }
       if (taken) throw new Error(`${to} already exists`);

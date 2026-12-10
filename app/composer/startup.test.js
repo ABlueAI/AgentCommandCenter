@@ -88,6 +88,44 @@ process.stdout.write('\nA log that has grown to the archive size (issue #618)\n'
     assert(b.readBack.records.length === 2, 'and the task\'s records are still read back for the card');
     assert(lines.some((l) => /was not archived: 1 task\(s\) are still on the recovery card/.test(l)), 'the error log says why it was not archived');
   }
+  // Pause all is recorded in the current file only, so a log that holds it is not archived.
+  {
+    const ud = path.join(tmp, 'ud-paused');
+    const a = composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, report: () => {} });
+    a.log.append(START);
+    a.log.append({ kind: 'state', task_id: 't', lane_id: 'l', pane_id: 'p1', to: 'turn_ended' });
+    a.log.append({ kind: 'pause', by: 'button' });
+    const lines = [];
+    const b = composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, rotateAtBytes: 100, report: (l) => lines.push(l) });
+    assert(b.card.tasks.length === 0 && b.card.paused, 'the card says Pause all is on, with no task to restart');
+    assert(archives(ud).length === 0 && b.card.paused, 'so the log is not archived and the pause is not lost');
+    assert(lines.some((l) => /was not archived: Pause all is on and is recorded in this log/.test(l)), 'and the error log says why');
+  }
+  // The threshold itself: a log of exactly that size is archived, one byte under is not.
+  {
+    const ud = path.join(tmp, 'ud-edge');
+    const a = composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, report: () => {} });
+    a.log.append(START);
+    a.log.append({ kind: 'state', task_id: 't', lane_id: 'l', pane_id: 'p1', to: 'turn_ended' });
+    const size = fs.statSync(path.join(composerDir(ud), LOG_FILE)).size;
+    composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, rotateAtBytes: size + 1, report: () => {} });
+    assert(archives(ud).length === 0, 'a log one byte under the size is not archived');
+    composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, rotateAtBytes: size, report: () => {} });
+    assert(archives(ud).length === 1, 'a log of exactly the size is archived');
+  }
+  // A big log with a corrupt line and no readable task: the card still names the damage, so nothing moves.
+  {
+    const ud = path.join(tmp, 'ud-damaged');
+    const a = composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, report: () => {} });
+    a.log.append(START);
+    a.log.append({ kind: 'state', task_id: 't', lane_id: 'l', pane_id: 'p1', to: 'turn_ended' });
+    fs.appendFileSync(path.join(composerDir(ud), LOG_FILE), '{not json\n');
+    const lines = [];
+    const b = composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, rotateAtBytes: 100, report: (l) => lines.push(l) });
+    assert(b.card.tasks.length === 0 && b.card.show && b.card.log.problems.some((p) => p.kind === 'corrupt_record'), 'the damaged log shows on the card with no task to restart');
+    assert(archives(ud).length === 0 && b.readBack.records.length === 2, 'so it is not archived');
+    assert(lines.some((l) => /was not archived: 1 log problem\(s\) are named on it/.test(l)), 'and the error log says why');
+  }
   // An archive that fails: reported, and the log stays usable.
   {
     const ud = path.join(tmp, 'ud-fail');
@@ -99,6 +137,7 @@ process.stdout.write('\nA log that has grown to the archive size (issue #618)\n'
     const b = composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, fs: failing, rotateAtBytes: 100, report: (l) => lines.push(l) });
     assert(lines.some((l) => /could not be archived.*EBUSY/.test(l)) && lines.some((l) => /archive_failed/.test(l)), 'a failed archive is named twice in the error log: the log\'s problem and the start-up line');
     assert(b.readBack.state === 'ok' && b.readBack.records.length === 2 && b.log.append({ kind: 'pause', by: 'button' }).ok, 'the log is untouched and still usable');
+    assert(b.card.show && b.card.log.problems.some((p) => p.kind === 'archive_failed' && /EBUSY/.test(p.reason)), 'and the card names the failed archive too, not only the error log');
   }
   // The size threshold's default sits below the read limit.
   const { ROTATE_AT_BYTES, MAX_LOG_BYTES } = require('./event-log');

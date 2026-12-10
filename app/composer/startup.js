@@ -11,9 +11,10 @@
 // nothing here stops Mako from starting.
 //
 // A log that has grown to ROTATE_AT_BYTES is moved aside (event-log.<time>.jsonl, never deleted) when
-// the card has nothing to restart, so it never reaches the read limit that would refuse Restart
-// recovery. While a task is still on the card the log is left alone, because recovery folds the
-// current file only, and the error log says so (issue #618).
+// the card shows nothing (no task to restart and no torn or corrupt record) and Pause all is off, so it
+// never reaches the read limit that would refuse Restart recovery. While the card shows anything, or a
+// pause is recorded, the log is left alone, because the card and the pause are built from the current
+// file only, and the error log says so (issue #618).
 
 const path = require('path');
 const { createEventLog, ROTATE_AT_BYTES } = require('./event-log');
@@ -53,8 +54,13 @@ function composerStartup(options) {
   const rotateAt = Number.isInteger(o.rotateAtBytes) && o.rotateAtBytes > 0 ? o.rotateAtBytes : ROTATE_AT_BYTES;
   if (log && rb.state === 'ok' && rb.size >= rotateAt) {
     const mib = (rb.size / (1024 * 1024)).toFixed(1);
-    if (card.tasks.length) {
-      say(`[composer] the event log is ${mib} MiB and was not archived: ${card.tasks.length} task(s) are still on the recovery card (it will be archived at a start-up with none)`);
+    if (card.show || card.paused) {
+      // The card shows for a task to restart and for a torn or corrupt record alike. Either way the
+      // current file is what the card is built from, and a read-back of a new file would clear it.
+      const why = [card.tasks.length ? `${card.tasks.length} task(s) are still on the recovery card` : null,
+        card.log.problems.length ? `${card.log.problems.length} log problem(s) are named on it` : null,
+        card.paused ? 'Pause all is on and is recorded in this log' : null].filter(Boolean).join(' and ');
+      say(`[composer] the event log is ${mib} MiB and was not archived: ${why} (it will be archived at a start-up where the card shows nothing)`);
     } else {
       const done = log.archive();
       if (done.ok) {
@@ -63,6 +69,9 @@ function composerStartup(options) {
         card = recoveryCard(rb, live, ctx);
       } else {
         say(`[composer] the event log is ${mib} MiB and could not be archived: ${done.reason}`);
+        // Name it on the card too, so the warning does not live only in the error log.
+        rb = { ...rb, problems: [...rb.problems, { kind: 'archive_failed', reason: done.reason }] };
+        card = recoveryCard(rb, live, ctx);
       }
     }
   }
