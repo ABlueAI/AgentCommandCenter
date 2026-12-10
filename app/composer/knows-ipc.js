@@ -41,10 +41,15 @@ function createKnowsIpc(deps) {
     try { logRefusal(`[knows] ${channel} refused: ${r.reason}${r.detail ? ` (${r.detail})` : ''}`); }
     catch { /* the error log failed; the result still names the reason */ }
   }
+  // The sender check comes first, in the form app/ipc-gate-coverage.test.js reads. main.js passes the
+  // launcher gate (trusted-ipc-sender.js), whose assess never throws; if a gate ever did, the invoke
+  // rejects, so the page still gets no data.
   function gate(channel, event) {
-    let g;
-    try { g = d.assessSender(event); } catch { g = null; }
-    if (g && g.ok === true) return null;
+    const g = d.assessSender(event);
+    if (!g || g.ok !== true) return refuseSender(channel, g);
+    return null;
+  }
+  function refuseSender(channel, g) {
     const r = { ok: false, reason: (g && g.reason) || 'untrusted-sender' };
     note(channel, r);
     return r;

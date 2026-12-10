@@ -2308,7 +2308,11 @@ const vaultKnows = createVaultKnows({
   getVaultDir: () => loadSettings().vaultDir || '',
   getRepoDecisionsFile: () => path.join(__dirname, '..', 'docs', 'DECISIONS.md'),
 });
-const vaultTopics = createTopics({ fs, now: () => new Date(), openVault: () => vaultKnows.openVault() });
+const vaultTopics = createTopics({
+  fs,
+  now: () => new Date(),
+  openVault: () => vaultKnows.openVault(),
+});
 function saveVaultDir(dir) {
   const file = settingsPath();
   const current = readSettings(file);

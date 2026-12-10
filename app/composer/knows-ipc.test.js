@@ -60,6 +60,17 @@ const OTHER = { trusted: false };
     eq(state.logs.length, 5, 'each refusal is logged');
     ipc.handleRead(OTHER);
     eq(state.logs.length, 5, 'a repeated refusal is logged once (the panel polls)');
+    // A gate that returns nothing, or one that throws, never lets the vault be read.
+    let read = 0;
+    const counting = { overview: () => { read++; return { ok: true }; }, search: () => { read++; return { ok: true }; } };
+    const rest = { knows: counting, topics: {}, chooseFolder: async () => null, saveVaultDir: () => {}, openExternal: async () => {} };
+    const blank = createKnowsIpc({ ...rest, assessSender: () => undefined });
+    eq(blank.handleRead(BLUE).reason, 'untrusted-sender', 'a gate that returns nothing refuses');
+    const thrower = createKnowsIpc({ ...rest, assessSender: () => { throw new Error('gate broke'); } });
+    let threw = false;
+    try { thrower.handleSearch(BLUE, 'quokka'); } catch { threw = true; }
+    assert(threw, 'a gate that throws rejects the call instead of answering it');
+    eq(read, 0, 'neither gate let the vault be read');
   }
 
   process.stdout.write('knows-ipc: the panel data, or the vault named\n');
