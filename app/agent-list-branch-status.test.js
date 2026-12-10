@@ -9,6 +9,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { runAsyncSuite } = require('./test-helpers/run-async-suite');
 
 let passed = 0;
 let failed = 0;
@@ -19,13 +20,14 @@ function assert(cond, label) {
 
 const APP_JS = fs.readFileSync(path.join(__dirname, 'renderer', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
 
-// A part of app.js between two markers, each found exactly once, so a move or rename fails here
-// with its name instead of testing the wrong code.
+// A part of app.js between two markers, each found exactly once and in that order, so a move or
+// rename fails here with its name instead of testing the wrong (or a cut-short) part of the code.
+const once = (marker) => APP_JS.indexOf(marker) >= 0 && APP_JS.indexOf(marker) === APP_JS.lastIndexOf(marker);
 function slice(from, to) {
   const start = APP_JS.indexOf(from);
-  const end = APP_JS.indexOf(to, start);
-  if (start < 0 || APP_JS.indexOf(from, start + 1) >= 0 || end < 0) {
-    throw new Error(`app.js no longer has one "${from}" followed by "${to}"; update this test's slice`);
+  const end = APP_JS.indexOf(to);
+  if (!once(from) || !once(to) || end < start) {
+    throw new Error(`app.js no longer has one "${from}" followed by one "${to}"; update this test's slice`);
   }
   return APP_JS.slice(start, end);
 }
@@ -43,9 +45,10 @@ function fakeElement() {
 }
 
 // An agent row or card: its own .branch-status node, which the test can find again by worktree.
-function fakeAgentNode(kind, wtPath) {
+function fakeAgentNode(kind, wtPath, built) {
   const node = fakeElement();
   const status = { kind, wtPath, applied: [] };
+  built.push(status);
   node.querySelector = (sel) => (sel === '.branch-status' ? status : fakeElement());
   return node;
 }
@@ -54,6 +57,7 @@ function makeApp(worktreesByRepo) {
   const asked = [];             // each poll's list of worktree paths, in order
   const listing = { ...worktreesByRepo };
   const elements = new Map();
+  const built = [];             // every row's and card's .branch-status stand-in, on screen or not
   const context = vm.createContext({
     console, setTimeout, Promise, Map, Set, Array, String, JSON, Error,
     state: { repo: '', githubUrl: '', worktrees: [] },
@@ -64,15 +68,15 @@ function makeApp(worktreesByRepo) {
     document: { createElement: () => fakeElement() },
     taskOf: (wt) => wt.path.split('/').pop(), displayNameOf: (wt) => wt.path, agentColorOf: () => 'c0',
     agentDom: {
-      buildAgentRow: (doc, o) => fakeAgentNode('row', o.path),
-      buildAgentCard: (doc, o) => fakeAgentNode('card', o.path),
+      buildAgentRow: (doc, o) => fakeAgentNode('row', o.path, built),
+      buildAgentCard: (doc, o) => fakeAgentNode('card', o.path, built),
       applyBranchStatus: (node, view) => node.applied.push(view),
     },
     branchStatusView: require('./renderer/branch-status-view.js'),
     cc: {
       repoGithubUrl: async () => '',
       listWorktrees: async (repo) => {
-        const result = listing[repo];
+        const result = await listing[repo];   // a promise stands for a refresh still running
         if (result instanceof Error) throw result;
         return result.map((p) => ({ path: p }));
       },
@@ -83,7 +87,10 @@ function makeApp(worktreesByRepo) {
   vm.runInContext(slice('function agentRefreshFailedNote(className) {', 'async function removeAgent(task) {'), context);
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   return {
-    asked, listing, settle,
+    asked, listing, settle, built,
+    // The .branch-status stand-ins of the rows and cards now in the sidebar and the Agents view.
+    onScreen: () => ['#agentList', '#agentGrid'].flatMap((sel) => elements.get(sel).children)
+      .map((node) => node.querySelector('.branch-status')),
     run: (code) => vm.runInContext(code, context),
     // The 20-second tick in app.js calls refreshBranchStatuses(); the test calls it directly.
     tick: async () => { await vm.runInContext('refreshBranchStatuses()', context); await settle(); },
@@ -139,15 +146,63 @@ async function main() {
     assert(counts.size === 2 && counts.get('C:/p/one-a') === 2 && counts.get('C:/p/one-b') === 2,
       `after two failed refreshes each worktree tracks only its current row and card (tracked: ${JSON.stringify(app.tracked())})`);
     app.asked.length = 0;
+    const before = new Map(app.built.map((st) => [st, st.applied.length]));
     await app.tick();
     assert(JSON.stringify(app.asked) === JSON.stringify([['C:/p/one-a', 'C:/p/one-b']]),
       'the shown agents are still polled after a failed refresh');
+    const shown = new Set(app.onScreen());
+    const gained = (st) => st.applied.length - before.get(st);
+    assert(shown.size === 4 && [...shown].every((st) => gained(st) === 1),
+      'each row and card on screen gets the poll\'s answer');
+    assert(app.built.filter((st) => !shown.has(st)).every((st) => gained(st) === 0),
+      'no row or card from an earlier redraw gets it');
+  }
+
+  // 4. A successful refresh of the same repo (as after Remove or New agent) tracks only what it
+  //    redraws: the removed worktree is dropped and the others keep only their new row and card.
+  {
+    const app = makeApp({ 'C:/p/one': ONE });
+    await app.run("onRepoChange('C:/p/one')");
+    await app.settle();
+    app.listing['C:/p/one'] = ['C:/p/one', 'C:/p/one-a'];
+    await app.run('refreshAgents()');
+    await app.settle();
+    assert(JSON.stringify(app.tracked()) === JSON.stringify([['C:/p/one-a', 2]]),
+      `after a refresh that drops a worktree, only the remaining one is tracked, once per row and card (tracked: ${JSON.stringify(app.tracked())})`);
+    app.asked.length = 0;
+    await app.tick();
+    assert(JSON.stringify(app.asked) === JSON.stringify([['C:/p/one-a']]),
+      `a tick then polls only the remaining worktree (polled: ${JSON.stringify(app.asked)})`);
+  }
+
+  // 5. While the new repo's agent list is still loading, a tick polls nothing of the old repo.
+  {
+    let release;
+    const loading = new Promise((resolve) => { release = resolve; });
+    const app = makeApp({ 'C:/p/one': ONE, 'C:/p/two': loading });
+    await app.run("onRepoChange('C:/p/one')");
+    await app.settle();
+    const switching = app.run("onRepoChange('C:/p/two')");
+    await app.settle();
+    app.asked.length = 0;
+    await app.tick();
+    assert(app.asked.flat().length === 0 && app.tracked().length === 0,
+      `during the switch, before the new list arrives, nothing is tracked or polled (polled: ${JSON.stringify(app.asked)})`);
+    release(TWO);
+    await switching;
+    await app.settle();
+    app.asked.length = 0;
+    await app.tick();
+    assert(JSON.stringify(app.asked) === JSON.stringify([['C:/p/two-a']]),
+      'once it arrives, only the new repo is polled');
   }
 }
 
-main().catch((error) => {
-  assert(false, `agent-list branch status test crashed: ${error && error.stack ? error.stack : error}`);
-}).finally(() => {
+// runAsyncSuite fails the run if a step never settles or no assertion ran, instead of Node exiting
+// 0 with no summary line.
+runAsyncSuite('agent-list-branch-status', async () => {
+  try { await main(); }
+  catch (error) { assert(false, `agent-list branch status test crashed: ${error && error.stack ? error.stack : error}`); }
   process.stdout.write(`\nagent-list-branch-status: ${passed} passed, ${failed} failed\n`);
-  process.exitCode = failed ? 1 : 0;
+  return { passed, failed };
 });
