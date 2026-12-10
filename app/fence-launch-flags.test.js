@@ -24,7 +24,7 @@ after(() => process.stdout.write(`fence-launch-flags: ${passed} passed, ${failed
 const { authorityArgs } = require('./authority-level');
 const pageReaderMod = require('./page-reader');
 const { DENIED_MCP_TOOLS, MCP_TOOLS } = pageReaderMod;
-const { CONTROLLED_WEBFETCH, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
+const { CLI_DENIED_TOOLS, CONTROLLED_WEBFETCH, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
 
 const main = readFileSync(path.join(__dirname, 'main.js'), 'utf8');
 const start = main.indexOf('function buildAgentCommand(');
@@ -41,7 +41,7 @@ const build = vm.runInNewContext(main.slice(start, end) + '\nbuildAgentCommand;'
   VALID_ROLES: VALID_ROLE_NAMES,
   VALID_MODELS: new Set(),
   VALID_EFFORTS: new Set(),
-  FORBIDDEN_TOOLS,
+  CLI_DENIED_TOOLS,
   pageReaderMod,
   pageReaderMcpConfigPath: () => path.join(__dirname, 'fixture-mcp.json'),
   authorityArgs,
@@ -68,7 +68,11 @@ test('fenced role CLI permission flags exactly match the launch policies', () =>
       // S79: the safe-phrase hash file's rules close the list, as one single-quoted argument.
       const phrase = require('./composer/safe-phrase').phraseDenyList();
       assert.deepEqual(rules(command, 'disallowedTools'), pageReader
-        ? [...FORBIDDEN_TOOLS, ...DENIED_MCP_TOOLS, phrase] : [...FORBIDDEN_TOOLS, phrase]);
+        ? [...CLI_DENIED_TOOLS, ...DENIED_MCP_TOOLS, phrase] : [...CLI_DENIED_TOOLS, phrase]);
+      // #270: the CLI denial covers the forbidden set and the shell, search and delegation tools.
+      for (const t of [...FORBIDDEN_TOOLS, 'PowerShell', 'Grep', 'Agent', 'Task']) {
+        assert.ok(rules(command, 'disallowedTools').includes(t), role + ' launches with ' + t + ' denied at the CLI');
+      }
       const expectedAllowed = pageReader ? [...MCP_TOOLS]
         : role === 'web-scout' && controlled ? [CONTROLLED_WEBFETCH.allowedToolsRule] : [];
       assert.deepEqual(rules(command, 'allowedTools'), expectedAllowed);
