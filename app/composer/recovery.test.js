@@ -267,6 +267,12 @@ async function main() {
     const ts = f.get('s\u0000l1');
     assert(tr.pane_id === 'pty9' && tr.pane_lost === false, 'a resumed task whose old pane id a newer task took is not marked lost');
     assert(ts.pane_id === 'pty1' && ts.pane_lost === false, 'the newer task owns the reused pane id');
+    // What Blue sees: with both panes live, the resumed task reads as running and Resume all leaves it alone.
+    const live = new Map([['pty9', { pane_id: 'pty9', state: 'working' }], ['pty1', { pane_id: 'pty1', state: 'working' }]]);
+    const card = r.recoveryCard({ state: 'ok', records: recs, problems: [] }, live, { fencedRoles: FENCED });
+    const rowR = card.tasks.find((t) => t.task_id === 'r');
+    assert(rowR && rowR.true_state === 'resumed', 'on the card the resumed task reads as running on its new pane, not pane_gone');
+    assert(!r.resumeAllPlan(card, { fencedRoles: FENCED }).restart.some((x) => x.task_id === 'r'), 'Resume all leaves the running resumed task alone');
     // A task that really still holds the id does lose it when a newer task takes it (the earlier case).
     const held = r.foldTasks(recs.filter((x) => x.seq !== 3 && x.seq !== 4)).tasks;
     assert(held.get('r\u0000l1').pane_lost === true && held.get('r\u0000l1').pane_id === 'pty1',
