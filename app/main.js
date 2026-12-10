@@ -58,7 +58,7 @@ const { defaultUsageFilePath } = require('./usage/usage-file');
 const { classifyPtyLaunch, KIND: LAUNCH_KIND } = require('./pty-launch-classify');
 // S10: the authority level Blue picks maps to a main-owned Claude permission mode (authority-level.js).
 const { applyAuthority, authorityArgs, modeToSwitchTo } = require('./authority-level');
-const { channelFor } = require('./main-log-level');
+const { channelFor, safePhraseKind } = require('./main-log-level');
 const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
 const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
 const { openFenceRefusalLog } = require('./fence-refusal-log');
@@ -1403,7 +1403,7 @@ let safePhraseOpenError = null; // why it could not be opened at start-up (a bou
 // when sendMainLog would drop them (a hash file changed while Mako was closed is found then):
 // noteCredential logs such a line at once and queues it for main-error once the page has loaded.
 function safePhraseLine(line) {
-  if (win && !win.isDestroyed()) tlog(line, 'error');
+  if (win && !win.isDestroyed()) tlog(line, safePhraseKind(line));
   else noteCredential(line);
 }
 function safePhraseFile() { return path.join(app.getPath('userData'), safePhraseMod.PHRASE_FILE_NAME); }
