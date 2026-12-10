@@ -294,9 +294,12 @@ async function main() {
     });
     assert(listing.failures[0].step === 'git-worktree-list' && whole(listing.failures[0].detail), 'a worktree-list stderr line cut at 300 drops an emoji it would split (#621)');
     const authorizer = (listFn) => createLauncherAuthorizer({ realpath: (p) => p, isDirectory: () => true, listAuthorizedDirs: listFn, isWin: false });
+    // A listing that throws: its own 300 cut (the `step: 'list'` detail) can't show here, because the
+    // joined note's "list: " prefix pushes that cut past the note's own bound; the static check below
+    // guards it. This case checks the refusal and the bounded note.
     const listThrows = await answerBranchStatus({ listAuthorizedDirs: async () => { throw new Error(long); }, createAuthorizer: authorizer, execFile: () => {} }, [D + '/a']);
     assert(listThrows[0].error === 'enumeration-failed' && listThrows[0].detail === 'list: ' + 'f'.repeat(294) && !loneHalf.test(listThrows[0].detail),
-      'a listing that throws: its detail and the joined failure note are cut whole (#621)');
+      'a listing that throws: refused as enumeration-failed with a bounded note and no lone half (#621)');
     const note = await answerBranchStatus({
       listAuthorizedDirs: async () => ({ dirs: [], failures: [{ step: 'settings', detail: 'g'.repeat(289) + '\u{1F988}' }] }),
       createAuthorizer: authorizer, execFile: () => {},
