@@ -131,6 +131,13 @@ const GUARDED = [
   ['gh api repos/o/r/merges -f base=main -f head=topic', 'gh api merge'],
   ['gh api -X PUT repos/o/r/pulls/5/ccr/auto_merge', 'gh api merge'],
   ['gh api -X POST repos/o/r/pulls/5/ccr/auto_merge', 'gh api merge'],
+  // gh's own options before `api` are read, in any order and spelling (issue #271: the header's
+  // "Known gaps" no longer lists `gh -R x api`).
+  ['gh -R o/r api repos/o/r/pulls/5/merge -X PUT', 'gh api merge'],
+  ['gh --repo=o/r api -X PUT repos/o/r/pulls/5/merge', 'gh api merge'],
+  ['gh -Ro/r api repos/o/r/pulls/5/merge -X PUT', 'gh api merge'],
+  ['gh --hostname github.com -R o/r api repos/o/r/pulls/5/reviews -f event=APPROVE', 'gh api review'],
+  ['gh -R o/r --hostname github.com api --method PUT repos/o/r/pulls/5/merge', 'gh api merge'],
   ["gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'", 'gh api merge'],
   ["gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'", 'gh api merge'],
   ["gh api graphql -f query='mutation { addPullRequestReview(input: {pullRequestId: \"x\", event: APPROVE}) { clientMutationId } }'", 'gh api review'],
@@ -1762,6 +1769,9 @@ assert(fs.existsSync(path.join(REPO_ROOT, '.claude', 'hooks', 'account-guard.js'
   assert(/Known gaps/.test(header) && /gh api/.test(header.slice(header.indexOf('Known gaps'))), "the header's known-gaps list covers the gh api review and merge cases");
   assert(/Bash\|PowerShell/.test(header) && !/tools other than Bash \(Claude Code's PowerShell tool/.test(header),
     "the header says the hook runs for the PowerShell tool and no longer lists it as a gap (S37)");
+  const gaps = header.slice(header.indexOf('Known gaps')).replace(/\n\/\/ ?/g, ' ');
+  assert(!/`gh -R x api` with other global options/.test(gaps) && /`gh -R x api` is guarded/.test(gaps),
+    "the known-gaps list doesn't name `gh -R x api`, which the hook reads (issue #271)");
 }
 
 process.stdout.write(`\naccount-guard: ${passed} passed, ${failed} failed\n`);
