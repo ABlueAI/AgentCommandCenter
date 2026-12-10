@@ -54,6 +54,11 @@ async function stubOpenExternal(m) {
 // Chromium's page-load permission probes, which media-permission-policy.js denies by design. A
 // policy-error (the policy itself threw) is never excused.
 const EXPECTED_MAIN_ERRORS = [/^\[main error\] \[audio-permission\] denied check: (?!policy-error\b)[a-z-]+( \([a-z-]+\))?$/];
+// S73: the agent list asks `gh` for pull-request data in the background whenever a repository is
+// selected. A test profile has no gh sign-in, so Mako says so once per repository by design (the
+// failure is cached for 5 minutes) and the list works without it. Only that exact line is excused,
+// and only once per repository: a repeat is reported by mainErrors() like any other line.
+const NO_PR_DATA = /^\[main error\] \[TIMING \+\d+ms\] agent-prs: GitHub PR data unavailable for ([^\s()]+) \([^\r\n]*\); the agent list shows branches and marks nothing finished or ready for review$/;
 // Wait until at least `count` links were handed to the stub (or 5 seconds pass), and return them all.
 async function waitForOpened(opened, count) {
   const end = Date.now() + 5000;
@@ -65,7 +70,13 @@ async function waitForOpened(opened, count) {
 async function mainErrors(m, alsoExpected) {
   const log = await m.log();
   const ok = EXPECTED_MAIN_ERRORS.concat(alsoExpected || []);
-  return log.split(/\r?\n/).filter((l) => l.startsWith('[main error]') && !ok.some((re) => re.test(l)));
+  const prDataSaid = new Set();
+  return log.split(/\r?\n/).filter((l) => {
+    if (!l.startsWith('[main error]') || ok.some((re) => re.test(l))) return false;
+    const noPrData = NO_PR_DATA.exec(l);
+    if (noPrData && !prDataSaid.has(noPrData[1])) { prDataSaid.add(noPrData[1]); return false; }
+    return true;
+  });
 }
 
 function sessionRecord(sessionId, worktree, ageMs, extra) {
@@ -611,4 +622,4 @@ const SCENARIOS = [
   },
 ];
 
-module.exports = { SCENARIOS, EXPECTED_MAIN_ERRORS, EXPECTED_BUNDLE, EXPECTED_ROUTINES_URL, sessionRecord, stubOpenExternal, openView, mainErrors };
+module.exports = { SCENARIOS, EXPECTED_MAIN_ERRORS, NO_PR_DATA, EXPECTED_BUNDLE, EXPECTED_ROUTINES_URL, sessionRecord, stubOpenExternal, openView, mainErrors };

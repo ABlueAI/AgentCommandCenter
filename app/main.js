@@ -10,6 +10,7 @@ const fs = require('fs');
 const helpers = require('./helper-programs');
 const gitHardening = require('./git-hardening');
 const crypto = require('crypto');
+const os = require('os');
 const pty = require('@lydell/node-pty'); // prebuilt ConPTY — powers in-app terminals
 // Video-scout's Gemini model/media-resolution options are untrusted IPC input, same posture as
 // every other renderer-supplied field. The allowlists + arg-building logic live in this small,
@@ -23,7 +24,10 @@ const { createClaudeVideoScoutIpc } = require('./claude-video-scout-ipc');
 const { generateRunId, createRunIdRegistry } = require('./video-scout-run-id');
 // Untrusted IPC `task` names flow into a filesystem path and a git branch name; validate them here
 // (the enforcement boundary) before any fs/git/spawn call. See app/task-name.js / finding #4.
-const { validBranchName, validateTask } = require('./task-name');
+const { validBranchName, validateTask, validateDisplayName, validateTaskText, hasControlOrBidi } = require('./task-name');
+// S73: where a new agent's worktree goes (outside the workspace, never temp) and main's record of it.
+const agentStorage = require('./agent-storage');
+const agentRecordsMod = require('./agent-records');
 const { readBuildInfo } = require('./build-info');
 // Navigation-lockdown decisions (deny window.open / off-app navigation) and the shell-free launcher
 // arg builders. Both dependency-free + unit-tested (nav-guard.test.js / launchers.test.js).
@@ -430,8 +434,14 @@ function validateVideoUrl(url) {
 // ---- tiny settings store (userData/settings.json) ---------------------------
 const SETTING_KEYS = new Set([
   'projectsRoot', 'selectedRepo', 'theme', 'ttsVoice', 'ttsSpeed', 'authority',
-  'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince',
+  'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince', 'agentGroupsOpen',
 ]);
+// S73: which collapsed groups of the agent list are open (app/renderer/agent-list.js GROUP_ORDER).
+const AGENT_LIST_GROUPS = ['automatic', 'other', 'finished'];
+function validAgentGroupsOpen(v) {
+  return Array.isArray(v) && v.length <= AGENT_LIST_GROUPS.length
+    && v.every((g) => AGENT_LIST_GROUPS.includes(g)) && new Set(v).size === v.length;
+}
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 const defaultSettings = () => ({ projectsRoot: DEFAULT_PROJECTS_ROOT, selectedRepo: '' });
 function settingsError(message) {
@@ -459,7 +469,8 @@ function readSettings(file) {
 function validSettingsShape(settings) {
   return !!settings && typeof settings === 'object' && !Array.isArray(settings)
     && typeof settings.projectsRoot === 'string' && !!settings.projectsRoot
-    && (settings.selectedRepo === undefined || typeof settings.selectedRepo === 'string');
+    && (settings.selectedRepo === undefined || typeof settings.selectedRepo === 'string')
+    && (settings.agentGroupsOpen === undefined || validAgentGroupsOpen(settings.agentGroupsOpen));
 }
 function loadSettings() { return readSettings(settingsPath()) ?? defaultSettings(); }
 
@@ -1475,15 +1486,41 @@ handleTrustedIpc('pick-folder', async () => {
   return r.canceled ? null : r.filePaths[0];
 });
 
+// Immediate sub-folders of `root` that are real repositories: their `.git` is a FOLDER. A linked
+// worktree (an agent's `<repo>-<task>` sibling) has a `.git` FILE, so it is not listed as a repo and
+// leaves the repo rail (S73) without being moved; it still shows as a worktree of its repository.
+// A gitfile repository (a submodule checkout, or one made with --separate-git-dir) also has a `.git`
+// FILE and is excluded the same way. A folder with no `.git` is simply not a repo; any other stat
+// error (EACCES, EPERM, ...) skips the folder and says so once in Logs.
+// Throws when `root` can't be read; callers decide what an unreadable root means.
+const repoStatSkipsSaid = new Set();
+function listRealRepos(root) {
+  return fs.readdirSync(root, { withFileTypes: true })
+    .filter((d) => {
+      if (!d.isDirectory()) return false;
+      try { return fs.statSync(path.join(root, d.name, '.git')).isDirectory(); }
+      catch (error) {
+        const code = (error && error.code) || 'error';
+        if (code !== 'ENOENT') {
+          const key = `${path.join(root, d.name)}|${code}`;
+          if (!repoStatSkipsSaid.has(key)) {
+            repoStatSkipsSaid.add(key);
+            tlog(`list-repos: skipped folder ${d.name} (its .git could not be read: ${code})`, 'error');
+          }
+        }
+        return false;
+      }
+    })
+    .map((d) => path.join(root, d.name));
+}
+
 // List immediate sub-folders of projectsRoot that are git repos.
 handleTrustedIpc('list-repos', async () => {
   const s = loadSettings();
   let repos = [];
   let listError = null;
   try {
-    repos = fs.readdirSync(s.projectsRoot, { withFileTypes: true })
-      .filter(d => d.isDirectory() && fs.existsSync(path.join(s.projectsRoot, d.name, '.git')))
-      .map(d => path.join(s.projectsRoot, d.name));
+    repos = listRealRepos(s.projectsRoot);
   } catch (error) {
     // Issue #520: the list stays empty so the window still opens, but the reason reaches Logs
     // (a missing folder, no permission, a disconnected drive), never a silent empty dropdown.
@@ -1502,6 +1539,59 @@ handleTrustedIpc('list-repos', async () => {
     : { root: s.projectsRoot, repos, selectedRepo: s.selectedRepo };
 });
 
+// S73: a renderer-supplied repo is used only if it is one of the real repositories list-repos shows.
+// Returns { ok: true, repo } with that repo's path as main listed it, or { ok: false, code, error }:
+// settings unreadable, the projects folder unreadable (with the error code), or not a repository in
+// the projects folder; each is a different problem for Blue to fix, so each says which.
+const NOT_A_KNOWN_REPO = 'the repository is not one of the repositories in your projects folder.';
+function knownRepo(repo) {
+  if (typeof repo !== 'string' || !repo || repo.includes('\0') || !path.isAbsolute(repo)) {
+    return { ok: false, code: 'unknown-repo', error: NOT_A_KNOWN_REPO };
+  }
+  let settings;
+  try { settings = loadSettings(); }
+  catch (e) { return { ok: false, code: 'settings-unreadable', error: `settings could not be read (${(e && e.message) || 'error'})` }; }
+  let repos;
+  try { repos = listRealRepos(settings.projectsRoot); }
+  catch (e) { return { ok: false, code: 'projects-folder-unreadable', error: `the projects folder could not be read (${(e && e.code) || 'error'}).` }; }
+  const found = repos.find((r) => sameResumeFolder(r, repo));
+  return found ? { ok: true, repo: found } : { ok: false, code: 'unknown-repo', error: NOT_A_KNOWN_REPO };
+}
+
+// S73 agent records (app/agent-records.js), joined to `git worktree list` by folder. A store that
+// refuses (malformed or unreadable file, kept as it is) is said once per reason in Logs, and the list
+// works without names or stored badges.
+let agentRecordStore = null;
+function agentRecords() {
+  if (!agentRecordStore) agentRecordStore = agentRecordsMod.createAgentRecordStore({ userDataDir: app.getPath('userData') });
+  return agentRecordStore;
+}
+let agentRecordsRefusal = '';
+function agentRecordsByFolder() {
+  const byFolder = new Map();
+  let res;
+  try { res = agentRecords().list(); }
+  catch (e) { res = { ok: false, reason: `agent-records-list-threw: ${String((e && e.message) || e).slice(0, 200)}` }; }
+  if (!res.ok) {
+    const reason = res.code ? `${res.reason} (${res.code})` : res.reason;
+    if (agentRecordsRefusal !== reason) {
+      agentRecordsRefusal = reason;
+      reportIpcRefusal('agent records', `${reason}; agent names and stored badges are not shown (the file is kept as it is)`);
+    }
+    return byFolder;
+  }
+  agentRecordsRefusal = '';
+  // Records store the worktree's real path (new-agent below), so no file-system call per record.
+  for (const r of res.records) byFolder.set(agentStorage.folderKey(r.worktree), r);
+  return byFolder;
+}
+// One key for every name of a folder: git prints C:/x and the long form of a path, main and the
+// renderer may hold C:\x or an 8.3 short form (such as C:\PROGRA~1, or a short TEMP). The real path,
+// case-folded on Windows; one file-system call per path (agent-storage.js folderKey).
+function folderKey(p) {
+  return agentStorage.folderKey(p, { realpath: (x) => fs.realpathSync.native(x) });
+}
+
 // Parse `git worktree list --porcelain` into [{path, branch}] — these are your live agents.
 handleTrustedIpc('list-worktrees', async (repo) => {
   if (!repo) return [];
@@ -1517,10 +1607,97 @@ handleTrustedIpc('list-worktrees', async (repo) => {
     if (line.startsWith('worktree ')) { if (cur.path) items.push(cur); cur = { path: line.slice(9) }; }
     else if (line.startsWith('branch ')) cur.branch = line.slice(7).replace('refs/heads/', '');
     else if (line === 'detached') cur.branch = '(detached)';
+    // S73: the worktree's HEAD commit, which "Finished" matches against merged PR heads.
+    else if (/^HEAD [0-9a-f]{40}$/.test(line)) cur.head = line.slice(5);
   }
   if (cur.path) items.push(cur);
+  // S73: Mako's own record of each agent it created (name, task text, CLI, date). One file read,
+  // no git: a refresh still runs exactly one git command.
+  if (items.length > 1) {
+    const records = agentRecordsByFolder();
+    for (const it of items) {
+      const r = records.get(folderKey(it.path));
+      if (r) it.record = { id: r.id, name: r.name, taskText: r.taskText, provider: r.provider, createdAt: r.createdAt, automatic: r.automatic };
+    }
+  }
   tlog(`list-worktrees: returning ${items.length} items`);
   return items;
+});
+
+// ---- S73: pull-request data for the agent list ---------------------------------------------------
+// At most one `gh pr list` per repo every AGENT_PR_TTL_MS, shared by every caller while it runs. The
+// renderer never awaits it in a refresh: it re-renders when this lands. With no gh, no sign-in or a
+// failed call, one line says so in Logs and the list works without PR data (titles fall back to the
+// branch; nothing is marked finished or ready for review from it). A failure is cached for the same
+// time, so it is not retried (or logged) on every refresh.
+const AGENT_PR_TTL_MS = 5 * 60 * 1000;
+// The newest 1000 PRs (this repository is past #400); at that limit one line says older merged work
+// is not marked Finished. 16 MiB holds 1000 entries with titles at GitHub's 256-character maximum
+// many times over.
+const AGENT_PR_LIMIT = 1000;
+const AGENT_PR_MAX_BUFFER = 16 * 1024 * 1024;
+const agentPrCache = new Map(); // folderKey(repo) -> { at, promise }
+const AGENT_PR_FIELDS = 'number,title,state,isDraft,headRefName,headRefOid,isCrossRepository';
+// The first field of a gh entry that is not as expected, or null when the entry is well formed.
+function prEntryProblem(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return 'entry';
+  if (!Number.isInteger(p.number) || p.number <= 0) return 'number';
+  if (typeof p.title !== 'string' || p.title.length > 1024) return 'title';
+  if (!['OPEN', 'CLOSED', 'MERGED'].includes(p.state)) return 'state';
+  if (typeof p.isDraft !== 'boolean') return 'isDraft';
+  if (typeof p.headRefName !== 'string' || p.headRefName.length === 0 || p.headRefName.length > 255) return 'headRefName';
+  if (typeof p.headRefOid !== 'string' || !/^[0-9a-f]{40}$/.test(p.headRefOid)) return 'headRefOid';
+  if (typeof p.isCrossRepository !== 'boolean') return 'isCrossRepository';
+  return null;
+}
+async function fetchAgentPrs(repo) {
+  let out;
+  try {
+    out = await runHelper('gh', ['pr', 'list', '--state', 'all', '--limit', String(AGENT_PR_LIMIT),
+      '--json', AGENT_PR_FIELDS],
+    { cwd: repo, windowsHide: true, timeout: 30000, maxBuffer: AGENT_PR_MAX_BUFFER });
+  } catch (error) {
+    tlog(`agent-prs: GitHub PR data unavailable for ${path.basename(repo)} (${helperError(error)}${helperDetail(error)}); the agent list shows branches and marks nothing finished or ready for review`, 'error');
+    return { ok: false, error: 'gh-failed' };
+  }
+  const refuseShape = (what) => {
+    tlog(`agent-prs: GitHub PR data for ${path.basename(repo)} was refused (${what}); the agent list works without it`, 'error');
+    return { ok: false, error: 'gh-invalid-output' };
+  };
+  let list;
+  try { list = JSON.parse(out); } catch { return refuseShape('the output is not JSON'); }
+  if (!Array.isArray(list)) return refuseShape('the output is not a list');
+  if (list.length > AGENT_PR_LIMIT) return refuseShape(`more than ${AGENT_PR_LIMIT} entries`);
+  for (let i = 0; i < list.length; i++) {
+    const problem = prEntryProblem(list[i]);
+    if (problem) return refuseShape(`entry ${i}: field ${problem} is not as expected`);
+  }
+  if (list.length === AGENT_PR_LIMIT) {
+    tlog(`agent-prs: only the newest ${AGENT_PR_LIMIT} PRs of ${path.basename(repo)} were read; older merged work is not marked Finished`, 'error');
+  }
+  // A PR from a fork is never used: its branch name is the fork owner's choice and must not label or
+  // move one of Blue's rows. A title with control or direction characters is kept without its title,
+  // so one hostile title can't take down all PR data.
+  let hiddenTitles = 0;
+  const prs = list.filter((p) => !p.isCrossRepository).map((p) => {
+    const bad = hasControlOrBidi(p.title);
+    if (bad) hiddenTitles += 1;
+    return { number: p.number, title: bad ? null : p.title, state: p.state, isDraft: p.isDraft, headRefName: p.headRefName, headRefOid: p.headRefOid };
+  });
+  if (hiddenTitles) {
+    tlog(`agent-prs: ${hiddenTitles} PR title(s) of ${path.basename(repo)} hold control or text-direction characters and are not shown`, 'error');
+  }
+  return { ok: true, prs, fetchedAt: new Date().toISOString() };
+}
+handleTrustedIpc('agent-prs', async (repo) => {
+  const known = knownRepo(repo);
+  if (!known.ok) return { ok: false, error: reportIpcRefusal('agent-prs', `${known.code}: ${known.error}`) };
+  const key = folderKey(known.repo);
+  const hit = agentPrCache.get(key);
+  if (hit && Date.now() - hit.at < AGENT_PR_TTL_MS) return hit.promise;
+  const entry = { at: Date.now(), promise: fetchAgentPrs(known.repo) };
+  agentPrCache.set(key, entry);
+  return entry.promise;
 });
 
 handleTrustedIpc('repo-github-url', async (repo) => {
@@ -1554,26 +1731,69 @@ function isLaunchRequest(req, fields) {
     && Object.keys(req).every((key) => fields.includes(key));
 }
 
-// Create a worktree with the app's own script and verify the result against git.
+// Create a worktree with the app's own script and verify the result against git (#330).
+// S73: the request is { repo, name?, taskText?, provider? }. The folder and branch use a short id
+// main generates (agent-storage.js), never the display name, and go in Mako's own worktree folder
+// outside the workspace. The name and task text are only stored and shown, as text.
+const NEW_AGENT_KEYS = ['repo', 'name', 'taskText', 'provider'];
 ipcMain.handle('new-agent', async (e, req) => {
   const refuse = (reason, detail) => refuseLaunch('New agent', reason, detail);
   const sender = launcherGate.assess(e);
   if (!sender.ok) return refuse(sender.reason);
-  if (!isLaunchRequest(req, ['repo', 'task'])) return refuse('invalid-request');
-  const taskCheck = validateTask(req.task);
-  if (!taskCheck.ok) return refuse(taskCheck.error);
-  const repo = launcherAuthorizer.authorize(req.repo, { repoRootsOnly: true });
+  // Refuse a malformed request BEFORE building any path or spawning powershell (finding #4). A
+  // bypassed renderer can send anything; never silently sanitize: surface the reason and stop.
+  if (!isLaunchRequest(req, NEW_AGENT_KEYS)) return refuse('invalid-request');
+  let name = null;
+  if (req.name !== undefined) {
+    const check = validateDisplayName(req.name);
+    if (!check.ok) return refuse(check.error);
+    name = check.name;
+  }
+  let taskText = null;
+  if (req.taskText !== undefined) {
+    const check = validateTaskText(req.taskText);
+    if (!check.ok) return refuse(check.error);
+    taskText = check.taskText;
+  }
+  let provider = null;
+  if (req.provider !== undefined) {
+    if (!agentRecordsMod.PROVIDERS.includes(req.provider)) return refuse('unknown agent CLI.');
+    provider = req.provider;
+  }
+  const id = agentStorage.makeAgentId();
+  const taskCheck = validateTask(id);
+  if (!taskCheck.ok || !agentStorage.isAgentId(id)) return refuse(`internal error: generated id refused (${taskCheck.error || 'bad id'}).`);
+  // S73's own message for each reason a repository is not known (settings, projects folder, not a
+  // repository), then #330's canonical repository-root authorization, whose real path is used.
+  const known = knownRepo(req.repo);
+  if (!known.ok) return refuse(known.error);
+  const repo = launcherAuthorizer.authorize(known.repo, { repoRootsOnly: true });
   if (!repo.ok) return refuse(repo.reason);
-
-  const task = taskCheck.task;
+  let settings;
+  try { settings = loadSettings(); } catch (error) { return refuse((error && error.message) || 'settings unreadable.'); }
+  const rootRes = agentStorage.resolveWorktreeRoot({
+    platform: process.platform,
+    env: process.env,
+    userDataDir: app.getPath('userData'),
+    tmpDir: os.tmpdir(),
+    extraTempDirs: [process.env.TEMP, process.env.TMP].filter((t) => typeof t === 'string' && t),
+    projectsRoot: settings.projectsRoot,
+    appDirName: instanceProfile.kind === 'dev' ? 'Mako-dev' : 'Mako',
+  });
+  if (!rootRes.ok) return refuse(agentStorage.REASON_TEXT[rootRes.reason] || rootRes.reason);
+  const target = agentStorage.worktreePathFor(rootRes.root, repo.dir, id);
+  if (!target.ok) return refuse(agentStorage.REASON_TEXT[target.reason] || target.reason);
+  const worktree = target.dir;
+  const branch = target.branch;
+  tlog(`new-agent: START id=${id}`);
+  try { fs.mkdirSync(path.dirname(worktree), { recursive: true }); }
+  catch (error) { return refuse('worktree-folder-creation-failed', helperError(error)); }
   const script = path.join(SCRIPTS_DIR, 'new-agent.ps1');
-  const worktree = path.join(path.dirname(repo.dir), `${path.basename(repo.dir)}-${task}`);
-  const branch = `agent/${task}`;
   // The script's own error line (for example a branch that already exists) goes to the Logs tab.
   // #323: PowerShell and Git are started by their resolved full paths, without a shell.
   try {
     await runHelper('powershell', [
-      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', task, '-GitExe', helpers.path('git'),
+      '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Task', id, '-WorktreePath', worktree, '-GitExe', helpers.path('git'),
     ], { cwd: repo.dir, windowsHide: true });
   } catch (error) {
     return refuse('worktree-creation-failed',
@@ -1586,17 +1806,31 @@ ipcMain.handle('new-agent', async (e, req) => {
       ? refuse('worktree-folder-missing')
       : refuse('worktree-verification-failed', (error && error.code) || 'error');
   }
+  // The worktree must be registered with git, on its new branch, at that real path (#330).
   let entries;
   try { entries = listGitWorktrees(repo.dir); }
   catch (error) { return refuse('worktree-enumeration-failed', helperError(error)); }
   const registered = entries.find((entry) =>
     entry.branch === `refs/heads/${branch}` && equalLaunchPaths(entry.path, tree));
   try {
-    if (registered && fs.statSync(tree).isDirectory()) return { ok: true, worktree: tree, branch };
+    if (!registered || !fs.statSync(tree).isDirectory()) return refuse('worktree-not-registered');
   } catch (error) {
     return refuse('worktree-verification-failed', (error && error.code) || 'error');
   }
-  return refuse('worktree-not-registered');
+  // The worktree exists: a record that can't be written costs the name and badge, not the agent. The
+  // record stores the real path, so it, the pane's folder and `git worktree list` name it the same way.
+  const made = agentRecordsMod.makeRecord({ id, repo: repo.dir, worktree: tree, name, taskText, provider, createdAt: new Date().toISOString() });
+  let saved;
+  try { saved = made.ok ? agentRecords().add(made.record) : made; }
+  catch (error) { saved = { ok: false, reason: `agent-records-add-threw: ${String((error && error.message) || error).slice(0, 200)}` }; }
+  let warning;
+  if (!saved.ok) {
+    const reason = saved.code ? `${saved.reason} (${saved.code})` : saved.reason;
+    warning = `The agent was created, but its record could not be saved (${reason}), so its name and badge are not shown.`;
+    reportIpcRefusal('new-agent record', `${reason}; the agent was created but its name and badge are not stored`);
+  }
+  tlog('new-agent: END ok');
+  return warning ? { ok: true, worktree: tree, branch, id, warning } : { ok: true, worktree: tree, branch, id };
 });
 
 // Tear down an agent's worktree (branch is preserved by the script).
@@ -2033,7 +2267,8 @@ function listOutputSandboxes(root, role) {
 // The scope is chosen in main. Directory membership is re-derived for each launch.
 // `candidate` is the launch folder's canonical path (launcher-authz.js). `git worktree list` runs
 // synchronously, so it is spared where it can't matter: a repository root needs no git call, and the
-// repository whose name the folder carries (new-agent's `<repo>-<task>` sibling) is listed first;
+// repository whose name the folder or its parent carries (an old `<repo>-<task>` sibling, or an S73
+// worktree under `<repo>-<hash>`) is listed first;
 // the other repositories are listed only if that finds nothing, so a hand-made worktree elsewhere
 // still launches.
 // A Reviewer's page-report folder is checked in pty-start (resolvePtyWorkingDirectory, #325), not here.
@@ -2041,9 +2276,9 @@ function listLauncherAuthorizedDirs({ repoRootsOnly = false, sandboxRole = null 
   const root = loadSettings().projectsRoot;
   if (sandboxRole) return listOutputSandboxes(root, sandboxRole);
   const dirs = [];
-  const repos = fs.readdirSync(root, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(root, entry.name, '.git')))
-    .map((entry) => path.join(root, entry.name));
+  // S73: real repositories only (their `.git` is a folder), the same rule as list-repos, so a linked
+  // worktree sibling is never a repository root here; it is still authorized as its repo's worktree.
+  const repos = listRealRepos(root);
   dirs.push(...repos);
   if (repoRootsOnly) return dirs;
   const isCandidate = (dir) => {
@@ -2052,8 +2287,13 @@ function listLauncherAuthorizedDirs({ repoRootsOnly = false, sandboxRole = null 
   };
   if (repos.some(isCandidate)) return dirs;
   const fold = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  // An old sibling `<repo>-<task>` carries the repo's name in its own folder name; an S73 worktree
+  // (`<worktrees>/<repoKey>/<id>`, agent-storage.js) carries the repo's key as its parent's name.
+  // Either only orders the git calls; membership is still decided by `git worktree list`.
   const folder = typeof candidate === 'string' ? fold(path.basename(candidate)) : '';
-  const likely = repos.filter((repo) => folder.startsWith(fold(path.basename(repo)) + '-'));
+  const parent = typeof candidate === 'string' ? fold(path.basename(path.dirname(candidate))) : '';
+  const likely = repos.filter((repo) => folder.startsWith(fold(path.basename(repo)) + '-')
+    || parent === fold(agentStorage.repoKey(repo) || ''));
   for (const repo of [...likely, ...repos.filter((r) => !likely.includes(r))]) {
     let trees;
     try { trees = listGitWorktrees(repo).map((entry) => entry.path); }

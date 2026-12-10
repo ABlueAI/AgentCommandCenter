@@ -58,6 +58,48 @@ function validateTask(task) {
   return { ok: true, task };
 }
 
+// S73: the optional display NAME and one-line TASK text a user may give a new agent. Neither is ever
+// used in a path, a branch or a command: the folder and branch use a short id main generates (and
+// checks with validateTask). They are stored in main's agent record and shown as text only. Still
+// checked here, at the IPC boundary, so a bypassed renderer cannot store text that would spoof a row
+// or the Logs tab: refused, never trimmed or cleaned and then accepted.
+const MAX_DISPLAY_NAME_LEN = 80;
+const MAX_TASK_TEXT_LEN = 200;
+// C0 and C1 controls (newlines included), DEL, and the Unicode line and paragraph separators.
+// eslint-disable-next-line no-control-regex
+const TEXT_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+// Bidirectional controls (the same property quick-links-policy.js refuses in labels), which can make
+// a row read differently from what it holds.
+const TEXT_BIDI_RE = /\p{Bidi_Control}/u;
+
+function validateOneLine(value, what, max) {
+  if (typeof value !== 'string') return { ok: false, error: `${what} must be text.` };
+  if (value.trim().length === 0) return { ok: false, error: `${what} is empty. Leave it out instead.` };
+  if (value !== value.trim()) return { ok: false, error: `${what} starts or ends with a space.` };
+  if (value.length > max) return { ok: false, error: `${what} is too long (max ${max} characters, got ${value.length}).` };
+  if (TEXT_CONTROL_RE.test(value)) return { ok: false, error: `${what} contains a line break or a control character.` };
+  if (TEXT_BIDI_RE.test(value)) return { ok: false, error: `${what} contains a text-direction control character.` };
+  return { ok: true, value };
+}
+
+// True when text holds a character validateOneLine refuses as a control or direction character
+// (used for text main only shows, such as pull-request titles from GitHub).
+function hasControlOrBidi(text) {
+  return typeof text === 'string' && (TEXT_CONTROL_RE.test(text) || TEXT_BIDI_RE.test(text));
+}
+
+// Returns { ok: true, name } or { ok: false, error }. Only call it when a name was given.
+function validateDisplayName(name) {
+  const r = validateOneLine(name, 'Name', MAX_DISPLAY_NAME_LEN);
+  return r.ok ? { ok: true, name: r.value } : r;
+}
+
+// Returns { ok: true, taskText } or { ok: false, error }. Only call it when task text was given.
+function validateTaskText(text) {
+  const r = validateOneLine(text, 'Task', MAX_TASK_TEXT_LEN);
+  return r.ok ? { ok: true, taskText: r.value } : r;
+}
+
 // Branch-only subset of git check-ref-format. The full refs/heads/ prefix is
 // supplied by the caller so revision selectors and filenames cannot match.
 function validBranchName(branch) {
@@ -69,7 +111,10 @@ function validBranchName(branch) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { validateTask, validBranchName, MAX_TASK_LEN, TASK_RE };
+  module.exports = {
+    validateTask, validBranchName, MAX_TASK_LEN, TASK_RE,
+    validateDisplayName, validateTaskText, MAX_DISPLAY_NAME_LEN, MAX_TASK_TEXT_LEN, hasControlOrBidi,
+  };
 } else {
   window.ccTaskName = { validateTask };
 }

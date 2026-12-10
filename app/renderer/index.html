@@ -296,9 +296,13 @@
   <div id="modal" class="modal-backdrop hidden">
     <div class="modal">
       <h3>New Agent</h3>
-      <label id="taskNameLabel" for="taskName">Task name <span class="muted">(kebab-case)</span></label>
-      <input id="taskName" placeholder="e.g. search-bar" aria-describedby="videoUrlError" />
+      <label id="taskNameLabel" for="taskName">Name <span class="muted">(optional, shown in quotation marks)</span></label>
+      <input id="taskName" placeholder="e.g. Search bar" aria-describedby="videoUrlError" />
       <p id="videoUrlError" class="range-error hidden" role="alert"></p>
+      <div id="agentTaskRow" class="modal-opt">
+        <label for="agentTaskText">Task <span class="muted">(optional, one line; titles the agent until it has a PR)</span></label>
+        <input id="agentTaskText" placeholder="e.g. Add a search bar to the Library" />
+      </div>
       <label>Role</label>
       <div class="agent-choices role-choices">
         <button class="choice active" data-role="builder">🔨 Builder</button>
@@ -410,6 +414,7 @@
   <script src="../task-name.js"></script>
   <script src="claude-video-settings.js"></script>
   <script src="agent-dom.js"></script>
+  <script src="agent-list.js"></script>
   <script src="branch-status-view.js"></script>
   <script src="authority-choice.js"></script>
   <script src="session-resume-view.js"></script>

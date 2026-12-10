@@ -374,16 +374,18 @@ process.stdout.write('\nindex.html ships the EMBEDDED dock and loads no Dockview
   // `window.ccVideoScoutUsage` and touches no DOM.
   // S20 adds the aquarium engine and the aquarium view: 36 -> 38. Both publish a window global
   // (`ccAquariumEngine`, `ccAquarium`) and build nothing until app.js creates the aquarium.
-  // The shared task-name validator (`../task-name.js`) loads before app.js: 38 -> 39.
+  // The shared task-name validator (`../task-name.js`, #330) loads before app.js, and S73 adds its
+  // agent-list model: 38 -> 40.
   // S19 adds the needs-you strip, Pause all, the cheat sheet, the stall watch, the pane header and
-  // the right panel: 39 -> 45.
-  // The Video Scout link check (`video-url-check.js`, #419): 45 -> 46.
-  // S47 adds the branch status view: 46 -> 47. `branch-status-view.js` publishes
+  // the right panel: 40 -> 46.
+  // The Video Scout link check (`video-url-check.js`, #419): 46 -> 47.
+  // S47 adds the branch status view: 47 -> 48. `branch-status-view.js` publishes
   // `window.branchStatusView` (pure text, no DOM) for the agent cards and sidebar rows.
   // The CSP block logger (`csp-violation-log.js`, #269), before app.js: +1 on the count above.
-  // S79's safe-phrase view (`safe-phrase-view.js`), before app.js: 48 -> 49.
-  // The High pane's switch to auto mode (`permission-mode-switch.js`, #510), before app.js: 49 -> 50.
-  assert(scriptTags === 50, `index.html loads exactly 50 <script src> tags — the original 21 plus the CSP block logger (#269), the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view, the shared task-name validator, S19's needs-you strip, Pause all, cheat sheet, stall watch, pane header and right panel, the Video Scout link check, the branch status view (S47), S79's safe-phrase view and the High pane's switch to auto mode (#510) (found ${scriptTags})`);
+  // S79's safe-phrase view (`safe-phrase-view.js`), before app.js: +1 on the count above.
+  // The High pane's switch to auto mode (`permission-mode-switch.js`, #510), before app.js: +1 on the count above.
+  assert(scriptTags === 51, `index.html loads exactly 51 <script src> tags — the original 21 plus the CSP block logger (#269), the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view, the shared task-name validator, S73's agent-list model, S19's needs-you strip, Pause all, cheat sheet, stall watch, pane header and right panel, the Video Scout link check and the branch status view (S47) and S79's safe-phrase view, the High pane's switch to auto mode (#510) (found ${scriptTags})`);
+  assert(/<script src="agent-list\.js"><\/script>/.test(indexSrc), 'S73: the added script is exactly the agent-list model');
   assert(/<script src="video-scout-usage-line\.js"><\/script>/.test(indexSrc),
     'the #358 Video Scout usage-line gate is loaded');
   const taskValidator = '<script src="../task-name.js"></script>';

@@ -342,7 +342,8 @@ for (const role of ['plain', 'builder']) {
     app.control('#taskName').value = 'first-task';
     const first = app.run('createAgent()');
     await tick();
-    assert.equal(requests[0].task, 'first-task');
+    // S73: the typed text is the optional display name; main makes the folder and branch id.
+    assert.deepEqual({ ...requests[0] }, { repo: requests[0].repo, provider: role === 'plain' ? 'codex' : 'claude', name: 'first-task' });
     app.run("openModal(); state.chosenCli = 'claude';");
     app.control('#taskName').value = 'second-task';
     worktree.resolve({ ok: true, worktree: '/synthetic/first-task' });
@@ -357,6 +358,33 @@ for (const role of ['plain', 'builder']) {
     }
   });
 }
+
+test('S73: a worktree agent sends its optional name and task text as typed, and neither when blank', async () => {
+  const requests = [];
+  const app = renderer({ newAgent: async (request) => { requests.push({ ...request }); return { ok: true, worktree: '/synthetic/abcdefgh', id: 'abcdefgh' }; } });
+  app.run("Object.assign(state, { chosenRole: 'builder', repo: '/synthetic/repo' });");
+  app.control('#taskName').value = '  Search bar "v2"  ';
+  app.control('#agentTaskText').value = ' Add a search bar to the Library ';
+  await app.run('createAgent()');
+  assert.deepEqual(requests[0], { repo: '/synthetic/repo', provider: 'claude', name: 'Search bar "v2"', taskText: 'Add a search bar to the Library' });
+  app.run('openModal()');
+  app.control('#taskName').value = '';
+  app.control('#agentTaskText').value = '';
+  await app.run('createAgent()');
+  assert.deepEqual(requests[1], { repo: '/synthetic/repo', provider: 'claude' }, 'blank fields are left out, never sent empty');
+  assert.equal(app.launches.length, 2, 'both launch a pane in the new worktree');
+  assert.equal(app.launches[1].worktree, '/synthetic/abcdefgh');
+});
+
+test('S73: a created agent whose record could not be saved shows main\'s warning in Logs and still starts', async () => {
+  const warning = 'The agent was created, but its record could not be saved (agent-records-invalid), so its name and badge are not shown.';
+  const app = renderer({ newAgent: async () => ({ ok: true, worktree: '/synthetic/abcdefgh', id: 'abcdefgh', warning }) });
+  app.run("Object.assign(state, { chosenRole: 'builder', repo: '/synthetic/repo' });");
+  app.control('#taskName').value = 'Warned';
+  await app.run('createAgent()');
+  assert.equal(app.launches.length, 1, 'the agent still starts');
+  assert.match(app.control('#logView').textContent, /\[agent\] WARNING: The agent was created, but its record could not be saved \(agent-records-invalid\)/);
+});
 
 test('a rejected worktree request is logged with its reason and starts nothing', async () => {
   const app = renderer({ newAgent: async () => { throw new Error('synthetic IPC rejection'); } });

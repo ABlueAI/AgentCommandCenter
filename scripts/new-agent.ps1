@@ -4,6 +4,8 @@
 .DESCRIPTION
   Run from inside the repo you want to work on. Creates a sibling folder
   ..\<repo>-<task> checked out to a new branch agent/<task>, branched off <Base>.
+  -WorktreePath puts the worktree in that folder instead (Mako passes its own worktree
+  folder outside the workspace, S73); the branch is still agent/<task>.
 .EXAMPLE
   .\new-agent.ps1 -Task search-bar
 .EXAMPLE
@@ -12,7 +14,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$Task,
     [string]$Base = "main",
-    [string]$GitExe = "git"
+    [string]$GitExe = "git",
+    [string]$WorktreePath = ""
 )
 $ErrorActionPreference = "Stop"
 
@@ -37,7 +40,7 @@ if ($LASTEXITCODE -ne 0 -or -not $repoRoot) { throw "Not inside a git repository
 
 $repoName     = Split-Path $repoRoot -Leaf
 $branch       = "agent/$Task"
-$worktreePath = Join-Path (Split-Path $repoRoot -Parent) "$repoName-$Task"
+$worktreePath = if ($WorktreePath) { $WorktreePath } else { Join-Path (Split-Path $repoRoot -Parent) "$repoName-$Task" }
 
 # Idempotent: if the worktree folder is already there, reuse it (the app just reopens a terminal),
 # but only when Git lists it as a worktree of this repository on the branch agent/<task>. A plain

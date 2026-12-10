@@ -3,6 +3,9 @@
 
 const $ = (sel) => document.querySelector(sel);
 const state = { repo: '', githubUrl: '', worktrees: [], chosenRole: 'builder', chosenCli: 'claude', hardTask: false, theme: 'obsidian', ttsVoice: '', ttsSpeed: 1, videoModel: 'gemini-2.5-flash-lite', mediaResolution: 'MEDIUM', analysisMode: 'transcript', authority: window.ccAuthorityChoice.DEFAULT_LEVEL };
+// S73: the selected repo's cached pull-request data, and which agent-list groups are open.
+state.agentPrs = null;
+state.agentGroupsOpen = new Set();
 const pendingPreferenceSaves = new Map();
 const preferenceSaveErrors = new Map();
 
@@ -876,6 +879,9 @@ async function openInAppTerminal(opts = {}) {
       }, { completedLinesOnly: true, maxPendingChars: 4096 })
     : null;
   const paneData = { term, fit, pane, ro, roConnected: true, role, usageParser };
+  // S73: which worktree and CLI this pane runs, for the agent list's status and badge.
+  paneData.worktree = worktree || null;
+  paneData.cli = paneCli || null;
   // S20: what the aquarium's creature and crew row show for this pane (text only).
   paneData.aquarium = { label, repo: aquariumRepoLabel() };
   // The ONE close path for this pane. Extracted from the close button's handler (behaviour and
@@ -912,12 +918,14 @@ async function openInAppTerminal(opts = {}) {
     else cancelPty();
     if (modeSwitch) modeSwitch.noteExit('the pane closed');
     term.dispose(); pane.remove(); terms.delete(id);
+    agentPaneStatus.delete(id);
     if (needsYouStrip) needsYouStrip.remove(id);
     if (pauseAll) pauseAll.forget(id);
     if (stallWatch) stallWatch.forget(id);
     if (controlFocus) controlFocus.forget(id);
     if (terms.size === 0) showTermEmpty();
     aquariumRefresh();
+    scheduleAgentRender();
   };
   // ---- LOCAL ROLLBACK (pre-PTY only) ----------------------------------------------------------
   // Undo everything this function built in the RENDERER, for the window in which no PTY exists yet.
@@ -931,12 +939,14 @@ async function openInAppTerminal(opts = {}) {
     try { mouseSelectionFallback.dispose(); } catch {}
     if (copyFlashTimer) { clearTimeout(copyFlashTimer); copyFlashTimer = null; }
     term.dispose(); pane.remove(); terms.delete(id);
+    agentPaneStatus.delete(id);
     if (needsYouStrip) needsYouStrip.remove(id);
     if (pauseAll) pauseAll.forget(id);
     if (stallWatch) stallWatch.forget(id);
     if (controlFocus) controlFocus.forget(id);
     if (terms.size === 0) showTermEmpty();
     aquariumRefresh();
+    scheduleAgentRender();
   };
   paneData.closePane = closeThisPane;
   pane.querySelector('.x').onclick = closeThisPane;
@@ -948,6 +958,7 @@ async function openInAppTerminal(opts = {}) {
   term.textarea && term.textarea.addEventListener('focus', () => { activeTermId = id; if (controlFocus) controlFocus.select(id); });
   terms.set(id, paneData);
   aquariumRefresh();
+  scheduleAgentRender();
 
   // ---- TERMINAL LAUNCH TRANSACTION -------------------------------------------------------------
   // ORDER IS LOAD-BEARING: dock FIRST, start the PTY only once the dock has succeeded.
@@ -1700,13 +1711,14 @@ function shellCommands() {
     if (typeof btn.onclick !== 'function') { appendLog('[shell] New agent is still starting\n'); if (shell) shell.showNotice('New agent is still starting. Try again in a moment.', 6000); return; }
     btn.click();
   } });
-  // Agents (worktrees) of the repo in use: the Agents view, with that agent's card focused.
+  // Agents (worktrees) of the repo in use: the Agents view, with that agent's card focused. S73: live
+  // agents have a card, and so do the worktrees of each group open in the sidebar.
   state.worktrees.forEach((wt, i) => {
     cmds.push({ id: `agent:${i}`, label: `Agent: ${displayNameOf(wt)}`, group: 'Agents', run: () => {
       if (!goToView('agents', 'Agents')) return;
-      const card = $('#agentGrid').children[i];
+      const card = agentCards.get(wt.path);
       const target = card && card.querySelector('button');
-      if (target) target.focus(); else appendLog('[shell] that agent is no longer listed\n');
+      if (target) target.focus(); else appendLog('[shell] that agent has no card on the Agents view (its sidebar group is closed, or it is no longer listed)\n');
     } });
   });
   // Repos, from the repo picker's own options (text only; the picker's change handler switches).
@@ -2014,6 +2026,11 @@ async function boot() {
     state.authority = a.level;
     if (a.fellBack) appendLog(`[authority] stored level not recognised; using ${a.level}\n`);
   }
+  // S73: the agent-list groups left open last time (main checked the shape when it read settings).
+  if (s && s.agentGroupsOpen !== undefined) {
+    if (window.ccAgentList.validOpenGroups(s.agentGroupsOpen)) state.agentGroupsOpen = new Set(s.agentGroupsOpen);
+    else appendLog('[settings] agentGroupsOpen not recognised; every agent group starts closed\n');
+  }
   // Issue #161: a refused status check says why (the reply carries the reason, so it doesn't depend
   // on main's main-error line) and shows the key banner, never a silent "no key".
   updateKeyBanner(await geminiKeyStatusOrLog());
@@ -2026,6 +2043,7 @@ async function boot() {
     if (t && !closed) {
       t.ptyState = 'exited';
       if (t.modeSwitch) t.modeSwitch.noteExit('its process exited');
+      scheduleAgentRender();
       t.term.options.disableStdin = true;
       t.usageParser?.flush();
       t.term.write('\r\n\x1b[90m[process exited — close this pane]\x1b[0m\r\n');
@@ -2056,6 +2074,7 @@ async function boot() {
   await offerResume();
   await checkSessionHygiene();
   setInterval(() => { checkSessionHygiene(); }, HYGIENE_CHECK_MS);
+  setInterval(refreshAgentPrsOnTimer, AGENT_PR_REFRESH_MS);
   // S47: keep each agent's branch status current while the window is in view.
   setInterval(() => { if (!document.hidden) refreshBranchStatuses(); }, BRANCH_STATUS_POLL_MS);
 
@@ -2212,6 +2231,15 @@ if (needsYouStrip) {
 if (paneStatusBadge) {
   window.ccPaneStatus.onView((view) => {
     aquariumNoteStatus(view);
+    if (view && typeof view.paneId === 'string' && view.paneId) {
+      // The heartbeat republishes every pane's view every few seconds: rebuild the agent list only
+      // when a pane's state really changed (a rebuild replaces its controls).
+      const nextState = typeof view.state === 'string' ? view.state : '';
+      if (agentPaneStatus.get(view.paneId) !== nextState) {
+        agentPaneStatus.set(view.paneId, nextState);
+        scheduleAgentRender();
+      }
+    }
     if (needsYouStrip) needsYouStrip.update(view);
     if (pauseAll) pauseAll.noteView(view);
     if (stallWatch) stallWatch.noteView(view);
@@ -2461,6 +2489,7 @@ async function onRepoChange(repo) {
     state.repo = repo;
     state.githubUrl = '';
     state.worktrees = [];
+    state.agentPrs = null;
     agentRefreshFailedFor = '';
     renderAgentList();
     renderAgentGrid();
@@ -2514,6 +2543,7 @@ async function refreshAgents() {
   branchStatusNodes = new Map();
   renderAgentList();
   renderAgentGrid();
+  requestAgentPrs(repo);
   refreshBranchStatuses();
 }
 
@@ -2524,10 +2554,17 @@ async function refreshAgents() {
 // failure logged once per reason) is createBranchStatusPoller in branch-status-view.js.
 const BRANCH_STATUS_POLL_MS = 20000;
 let branchStatusNodes = new Map();          // worktree path -> [.branch-status nodes]
+// S73 rebuilds the list and the cards on every pane-status change and group toggle, not only on a
+// worktree refresh, so each new node gets its path's last view at once instead of staying empty
+// until the next poll (BRANCH_STATUS_POLL_MS).
+const branchStatusLast = new Map();         // worktree path -> last view from the poller
 const branchStatusPoller = branchStatusView.createBranchStatusPoller({
   ask: (paths) => cc.worktreeBranchStatus(paths),
   // Look the nodes up when the answer arrives: a re-render meanwhile replaced them.
-  apply: (wtPath, view) => { for (const node of branchStatusNodes.get(wtPath) || []) agentDom.applyBranchStatus(node, view); },
+  apply: (wtPath, view) => {
+    branchStatusLast.set(wtPath, view);
+    for (const node of branchStatusNodes.get(wtPath) || []) agentDom.applyBranchStatus(node, view);
+  },
   log: (line) => appendLog(line + '\n'),
   maxBatch: 64,
 });
@@ -2538,10 +2575,111 @@ function trackBranchStatusNode(wtPath, root) {
   const list = branchStatusNodes.get(wtPath) || [];
   list.push(node);
   branchStatusNodes.set(wtPath, list);
+  const last = branchStatusLast.get(wtPath);
+  if (last) agentDom.applyBranchStatus(node, last);
 }
 
 function refreshBranchStatuses() {
   return branchStatusPoller.refresh([...branchStatusNodes.keys()]);
+}
+
+// S73: pull-request data (titles, ready for review, merged) for the selected repo. Main runs at most
+// one `gh pr list` per repo every few minutes and caches it; this is never awaited by a refresh, and
+// the list re-renders when it lands. Without it (no gh, not signed in) main logs one line and the list
+// shows branches.
+// The list asks again on its own just past main's 5-minute cache (AGENT_PR_TTL_MS in main.js), so a
+// PR that becomes ready for review or merges reaches the list without a repository switch or a
+// worktree change. Main's cache keeps it to one `gh pr list` per repository per 5 minutes; the 15
+// seconds over the cache's life keep a tick from landing just inside it. A hidden window doesn't ask,
+// and neither does the timer for a repository that has never had PR data this session (no gh, not
+// signed in): main logs that once per ask, so the timer would repeat the line every 5 minutes. A
+// repository that had PR data once is asked again on every tick, so a passing failure (no network
+// after sleep, a GitHub outage) heals on its own. A repository change or a new or removed agent
+// still asks again, as before.
+const AGENT_PR_REFRESH_MS = 5 * 60 * 1000 + 15000;
+let agentPrsUnavailableFor = '';
+const agentPrsSeen = new Set(); // repositories that returned PR data this session
+function refreshAgentPrsOnTimer() {
+  if (document.hidden || !state.repo) return;
+  if (agentPrsUnavailableFor === state.repo && !agentPrsSeen.has(state.repo)) return;
+  requestAgentPrs(state.repo);
+}
+function requestAgentPrs(repo) {
+  if (!repo || typeof cc.agentPrs !== 'function') return;
+  Promise.resolve(cc.agentPrs(repo)).then((res) => {
+    const prs = res && res.ok === true && Array.isArray(res.prs) ? res.prs : null;
+    if (prs) { agentPrsSeen.add(repo); if (agentPrsUnavailableFor === repo) agentPrsUnavailableFor = ''; }
+    else agentPrsUnavailableFor = repo;
+    if (repo !== state.repo) return;
+    if (prs === state.agentPrs || (!prs && !state.agentPrs)) return;
+    state.agentPrs = prs;
+    scheduleAgentRender();
+  }).catch((e) => {
+    agentPrsUnavailableFor = repo;
+    appendLog(`[repositories] pull-request data refused: ${e?.message || e}\n`);
+  });
+}
+
+// Pane status words by pane id, for the agent list's "Needs you" (pane-status pushes below).
+const agentPaneStatus = new Map();
+let agentRenderPending = false;
+// Pane status pushes, pane open and close, and PR data arrive at any time: one re-render per frame.
+function scheduleAgentRender() {
+  if (agentRenderPending) return;
+  agentRenderPending = true;
+  requestAnimationFrame(() => {
+    agentRenderPending = false;
+    // A status change rebuilds the list and the cards; keyboard focus on a group header or a card's
+    // button moves to the same control in the new ones.
+    const focused = agentFocusKey();
+    renderAgentList();
+    renderAgentGrid();
+    restoreAgentFocus(focused);
+  });
+}
+
+// Which agent-list control has keyboard focus, as a key that survives a rebuild: a group header by
+// its group id, or a card's button by the card's folder and the button's action. Null otherwise.
+function agentFocusKey() {
+  const active = document.activeElement;
+  if (!active) return null;
+  const list = $('#agentList');
+  if (list && Array.from(list.querySelectorAll('.agent-group-head')).some((head) => head === active)) {
+    return { group: active.getAttribute('data-group') };
+  }
+  for (const [folder, card] of agentCards) {
+    if (Array.from(card.querySelectorAll('[data-act]')).some((button) => button === active)) {
+      return { folder, act: active.getAttribute('data-act') };
+    }
+  }
+  return null;
+}
+
+function restoreAgentFocus(key) {
+  if (!key) return;
+  let target = null;
+  if (key.group) {
+    target = Array.from($('#agentList').querySelectorAll('.agent-group-head')).find((head) => head.getAttribute('data-group') === key.group) || null;
+  } else {
+    const card = agentCards.get(key.folder);
+    if (card) target = Array.from(card.querySelectorAll('[data-act]')).find((button) => button.getAttribute('data-act') === key.act) || null;
+  }
+  if (target && typeof target.focus === 'function') target.focus();
+}
+
+// The live panes on each worktree, for agent-list.js: folder, CLI, status word, and whether its
+// process is still running.
+function agentPanes() {
+  const out = [];
+  for (const [id, t] of terms) {
+    if (!t.worktree) continue;
+    out.push({ worktree: t.worktree, cli: t.cli || null, status: agentPaneStatus.get(id) || '', live: t.ptyState !== 'exited' });
+  }
+  return out;
+}
+
+function agentListModel() {
+  return window.ccAgentList.buildModel(state.worktrees, { prs: state.agentPrs, panes: agentPanes(), now: new Date() });
 }
 
 // The task slug for an app-created worktree, whose folder is named "<repo>-<task>". Returns null
@@ -2561,10 +2699,6 @@ function taskOf(wt) {
 function displayNameOf(wt) {
   return wt.branch || taskOf(wt) || wt.path.split(/[\\/]/).pop();
 }
-function agentColorOf(wt) {
-  // best-effort: we can't know which CLI is running, so tag by branch convention
-  return 'claude';
-}
 
 // The repo path comes from disk, so it is set as text, never as HTML.
 function agentRefreshFailedNote(className) {
@@ -2574,59 +2708,181 @@ function agentRefreshFailedNote(className) {
   return note;
 }
 
+// S73: live rows by status ("Needs you", "Working", "Idle"), at most MAX_VISIBLE_LIVE showing and the
+// rest scrolling inside the list; then the collapsed groups ("Automatic", "Other apps", "Finished"),
+// whose open state is remembered. A closed group renders no rows.
+function agentRowFor(item) {
+  const wt = item.wt;
+  const task = taskOf(wt);
+  // wt.branch / wt.path / the label are git- or user-derived — built with safe DOM APIs, never
+  // innerHTML (finding #1). removable=false (a folder that isn't a <repo>-<task> sibling, including
+  // Mako's own worktree folder) disables Remove rather than sending an unvalidatable name (finding M1).
+  const row = agentDom.buildAgentRow(document, {
+    status: item.status, colorClass: 'idle', label: item.label, name: item.label.text, path: wt.path,
+    provider: item.provider, removable: !!task,
+  });
+  if (task) row.querySelector('.x').onclick = () => removeAgent(task);
+  trackBranchStatusNode(wt.path, row);
+  return row;
+}
+
+// The live box's height cap (styles.css .agent-live): MAX_VISIBLE_LIVE rows plus only the status
+// headings that sit above the last of them, so exactly that many rows are in view whatever the mix
+// of statuses; a heading after the cap scrolls with the rows below it.
+function setAgentLiveCap(box, headingsInView) {
+  box.style.setProperty('--agent-live-max', String(window.ccAgentList.MAX_VISIBLE_LIVE));
+  box.style.setProperty('--agent-live-heads', String(headingsInView));
+}
+
 function renderAgentList() {
   const list = $('#agentList');
+  // Every rebuild starts a fresh node map: renderAgentList always runs before renderAgentGrid, so
+  // the map ends up holding exactly the rows and cards on screen (S47 x S73).
+  branchStatusNodes = new Map();
   if (state.worktrees.length === 0) {
     if (agentRefreshFailedFor) { list.innerHTML = ''; list.appendChild(agentRefreshFailedNote('empty')); return; }
     list.innerHTML = '<div class="empty">No agents yet. Click <b>+ New</b>.</div>';
     return;
   }
+  // A re-render (status pushes, panes opening) keeps the live box where Blue scrolled it.
+  const oldLive = list.querySelector('.agent-live');
+  const keepScroll = oldLive ? oldLive.scrollTop : 0;
   list.innerHTML = '';
-  for (const wt of state.worktrees) {
-    const task = taskOf(wt);
-    // wt.branch / wt.path are git-derived — build with safe DOM APIs, never innerHTML (finding #1).
-    // removable=false (non-<repo>-<task> folder) disables Remove rather than sending an
-    // unvalidatable name to the main process (finding M1).
-    const row = agentDom.buildAgentRow(document, {
-      colorClass: agentColorOf(wt), name: displayNameOf(wt), path: wt.path, removable: !!task,
-    });
-    if (task) row.querySelector('.x').onclick = () => removeAgent(task);
-    trackBranchStatusNode(wt.path, row);
-    list.appendChild(row);
+  const AL = window.ccAgentList;
+  const model = agentListModel();
+  const live = document.createElement('div');
+  live.className = 'agent-live';
+  let headingsInView = 0;
+  let rowsSoFar = 0;
+  for (const status of AL.STATUS_ORDER) {
+    const rows = model.live.filter((it) => it.status === status);
+    if (!rows.length) continue;
+    if (rowsSoFar < AL.MAX_VISIBLE_LIVE) headingsInView += 1;
+    live.appendChild(agentDom.buildListHeading(document, { status, label: AL.STATUS_LABEL[status], count: rows.length }));
+    for (const it of rows) live.appendChild(agentRowFor(it));
+    rowsSoFar += rows.length;
   }
+  if (model.live.length === 0) {
+    const none = document.createElement('div');
+    none.className = 'empty';
+    none.textContent = 'No live agents. Older ones are in the groups below.';
+    live.appendChild(none);
+  }
+  setAgentLiveCap(live, headingsInView);
+  list.appendChild(live);
+  if (keepScroll) live.scrollTop = keepScroll;
+  for (const id of AL.GROUP_ORDER) {
+    const count = AL.groupCount(model, id);
+    if (!count) continue;
+    const open = state.agentGroupsOpen.has(id);
+    const group = document.createElement('div');
+    group.className = 'agent-group';
+    const head = agentDom.buildGroupHeader(document, { id, label: AL.GROUP_LABEL[id], count, open });
+    head.onclick = () => toggleAgentGroup(id);
+    group.appendChild(head);
+    if (open) {
+      const body = document.createElement('div');
+      body.className = 'agent-group-body';
+      if (id === AL.GROUP.OTHER) {
+        for (const sub of ['codex', 'claude']) {
+          const rows = model.groups.other[sub];
+          if (!rows.length) continue;
+          body.appendChild(agentDom.buildListHeading(document, { label: AL.OTHER_SUB_LABEL[sub], count: rows.length }));
+          for (const it of rows) body.appendChild(agentRowFor(it));
+        }
+      } else {
+        for (const it of model.groups[id]) body.appendChild(agentRowFor(it));
+      }
+      group.appendChild(body);
+    }
+    list.appendChild(group);
+  }
+}
+
+function toggleAgentGroup(id) {
+  if (state.agentGroupsOpen.has(id)) state.agentGroupsOpen.delete(id);
+  else state.agentGroupsOpen.add(id);
+  renderAgentList();
+  renderAgentGrid();
+  const head = $('#agentList').querySelector(`.agent-group-head[data-group="${id}"]`);
+  if (head && typeof head.focus === 'function') head.focus();
+  const order = window.ccAgentList.GROUP_ORDER.filter((g) => state.agentGroupsOpen.has(g));
+  void savePreference('agentGroupsOpen', order, 'which agent groups are open');
+}
+
+// The main screen shows the live agents first, then the worktrees of each group open in the
+// sidebar (under the group's name; Codex and Claude under Other apps), so a grouped worktree keeps
+// every launch and open action. A closed group shows nothing here. At most MAX_VISIBLE_LIVE cards
+// are in view; the rest scroll inside the grid.
+function agentCardFor(item, group) {
+  const wt = item.wt;
+  const task = taskOf(wt);
+  // wt.branch / wt.path are git-derived — build with safe DOM APIs, never innerHTML (finding #1).
+  // removable=false disables the card's Remove button for non-<repo>-<task> folders (finding M1).
+  const card = agentDom.buildAgentCard(document, {
+    status: item.status, colorClass: 'idle', label: item.label, branchText: item.label.text, path: wt.path,
+    provider: item.provider, removable: !!task,
+  });
+  if (group) card.setAttribute('data-group', group);
+  card.querySelectorAll('[data-act]').forEach((b) => {
+    b.onclick = () => {
+      const act = b.dataset.act;
+      if (['claude', 'codex', 'gemini'].includes(act)) openInAppTerminal({ worktree: wt.path, cli: act });
+      // read-only roles operate on the existing checkout — no new worktree
+      else if (act === 'review') launchReviewer(wt.path);
+      else if (act === 'scout') openInAppTerminal({ worktree: wt.path, role: 'codebase-scout', cli: 'claude' });
+      else if (act === 'code') cc.openVscode(wt.path);
+      else if (act === 'term') cc.openTerminal(wt.path);
+      else if (act === 'rm') { if (task) removeAgent(task); } // disabled button won't fire; guard anyway
+    };
+  });
+  agentCards.set(wt.path, card);
+  trackBranchStatusNode(wt.path, card);
+  return card;
+}
+
+function agentGridHeading(label, count) {
+  const head = agentDom.buildListHeading(document, { label, count });
+  head.classList.add('agent-grid-heading');
+  return head;
 }
 
 function renderAgentGrid() {
   const grid = $('#agentGrid');
   grid.innerHTML = '';
+  agentCards.clear();
   if (state.worktrees.length === 0) {
     if (agentRefreshFailedFor) { grid.appendChild(agentRefreshFailedNote('empty muted')); return; }
     grid.innerHTML = '<div class="empty muted">No active agents. Use <b>+ New</b> in the sidebar.</div>';
     return;
   }
-  for (const wt of state.worktrees) {
-    const task = taskOf(wt);
-    // wt.branch / wt.path are git-derived — build with safe DOM APIs, never innerHTML (finding #1).
-    // removable=false disables the card's Remove button for non-<repo>-<task> folders (finding M1).
-    const card = agentDom.buildAgentCard(document, {
-      colorClass: agentColorOf(wt), branchText: displayNameOf(wt), path: wt.path, removable: !!task,
-    });
-    card.querySelectorAll('[data-act]').forEach((b) => {
-      b.onclick = () => {
-        const act = b.dataset.act;
-        if (['claude', 'codex', 'gemini'].includes(act)) openInAppTerminal({ worktree: wt.path, cli: act });
-        // read-only roles operate on the existing checkout — no new worktree
-        else if (act === 'review') launchReviewer(wt.path);
-        else if (act === 'scout') openInAppTerminal({ worktree: wt.path, role: 'codebase-scout', cli: 'claude' });
-        else if (act === 'code') cc.openVscode(wt.path);
-        else if (act === 'term') cc.openTerminal(wt.path);
-        else if (act === 'rm') { if (task) removeAgent(task); } // disabled button won't fire; guard anyway
-      };
-    });
-    trackBranchStatusNode(wt.path, card);
-    grid.appendChild(card);
+  const AL = window.ccAgentList;
+  const model = agentListModel();
+  grid.style.setProperty('--agent-live-max', String(window.ccAgentList.MAX_VISIBLE_LIVE));
+  if (model.live.length === 0) {
+    const none = document.createElement('div');
+    none.className = 'empty muted';
+    none.textContent = 'No live agents. Finished, automatic and other apps\u2019 worktrees are grouped in the sidebar; open a group to see its cards here.';
+    grid.appendChild(none);
+  }
+  for (const item of model.live) grid.appendChild(agentCardFor(item, null));
+  for (const id of AL.GROUP_ORDER) {
+    if (!state.agentGroupsOpen.has(id) || AL.groupCount(model, id) === 0) continue;
+    grid.appendChild(agentGridHeading(AL.GROUP_LABEL[id], AL.groupCount(model, id)));
+    if (id === AL.GROUP.OTHER) {
+      for (const sub of ['codex', 'claude']) {
+        const items = model.groups.other[sub];
+        if (!items.length) continue;
+        grid.appendChild(agentGridHeading(AL.OTHER_SUB_LABEL[sub], items.length));
+        for (const item of items) grid.appendChild(agentCardFor(item, id));
+      }
+    } else {
+      for (const item of model.groups[id]) grid.appendChild(agentCardFor(item, id));
+    }
   }
 }
+// The cards on screen by worktree path, for the command palette's "Agent:" commands.
+const agentCards = new Map();
 
 async function removeAgent(task) {
   // Normalized contract: remove-agent returns { ok, error? }. On refusal (e.g. a bypassed renderer
@@ -2987,11 +3243,18 @@ function setTaskInputMode(mode) {
   } else if (mode === 'page') {
     if (lbl) lbl.innerHTML = 'Page URL <span class="muted">(https)</span>';
     if (inp) inp.placeholder = 'https://www.reddit.com/r/…/comments/…';
+  } else if (agentRoleMakesWorktree(state.chosenRole)) {
+    // S73: a worktree agent's name is optional and shown as typed; the folder and branch use an id.
+    if (lbl) lbl.innerHTML = 'Name <span class="muted">(optional, shown in quotation marks)</span>';
+    if (inp) inp.placeholder = 'e.g. Search bar';
   } else {
     if (lbl) lbl.innerHTML = 'Task name <span class="muted">(kebab-case)</span>';
     if (inp) inp.placeholder = 'e.g. search-bar';
   }
+  const taskRow = $('#agentTaskRow');
+  if (taskRow) taskRow.classList.toggle('hidden', !(mode !== true && mode !== 'video' && mode !== 'page' && agentRoleMakesWorktree(state.chosenRole)));
 }
+function agentRoleMakesWorktree(role) { return role === 'plain' || !!(ROLES[role] && ROLES[role].needsWorktree); }
 
 // V4 slice rows: the DOM row list lives here; ALL decision logic lives in video-range-ui.js
 // (classifySliceRows / computeSliceAggregate / detectStaleSliceRows). Each entry is one visible
@@ -3171,6 +3434,8 @@ function openModal() {
   if (!state.repo) { alert('Pick a repo first (set your projects root with 📁).'); return; }
   releaseVideoSubmission();
   $('#taskName').value = '';
+  const agentTaskText = $('#agentTaskText');
+  if (agentTaskText) agentTaskText.value = '';
   // reset to Builder default
   state.chosenRole = 'builder'; state.hardTask = false;
   $('#hardTask').checked = false;
@@ -3230,7 +3495,7 @@ function worktreeOk(res, task) {
   if (res && res.ok) return true;
   const why = (res && res.error) || 'unknown error';
   appendLog(`[agent] could not create worktree for "${task}": ${why}\n`);
-  alert(`Could not create the worktree for "${task}":\n\n${why}\n\nThat branch or folder may already exist — try a different task name, or Remove the old agent first.`);
+  alert(`Could not create the worktree for "${task}":\n\n${why}`);
   return false;
 }
 
@@ -3556,15 +3821,16 @@ async function createAgent() {
   }
 
   const needsWorktree = role === 'plain' || meta?.needsWorktree;
-  // Task names become worktree folders and agent/<task> refs: refuse a bad name with its reason
-  // instead of rewriting it (main checks it again before using it).
+  // S73: a worktree agent takes an optional name and one line of task text, both shown as typed;
+  // main checks them and names the folder and branch with an id it generates.
+  const agentTaskEl = $('#agentTaskText');
+  const agentTaskText = agentTaskEl && typeof agentTaskEl.value === 'string' ? agentTaskEl.value.trim() : '';
+  // A fenced-sandbox role still takes a task name: refuse a bad one with its reason instead of
+  // rewriting it (#330; main checks it again before using it).
   const taskCheck = window.ccTaskName.validateTask($('#taskName').value);
   const task = taskCheck.ok ? taskCheck.task : '';
   const refuseTask = () => { alert(taskCheck.error); $('#taskName').focus(); };
-  if (needsWorktree) {
-    if (!taskCheck.ok) { refuseTask(); return; }
-    closeModal();
-  }
+  if (needsWorktree) closeModal();
   try {
     await resetCreateAgentTiming();
   } catch {
@@ -3612,27 +3878,33 @@ async function createAgent() {
 
   if (needsWorktree) {
     const description = role === 'plain' ? `plain ${chosenCli}` : `${role}${hardTask ? ', opus/xhigh' : ''}`;
-    appendLog(`\n[agent] worktree agent/${task} (${description})…\n`);
+    const request = { repo, provider: role === 'plain' ? chosenCli : (meta ? meta.cli : 'claude') };
+    if (input) request.name = input;
+    if (agentTaskText) request.taskText = agentTaskText;
+    const shown = input || agentTaskText || 'new agent';
+    appendLog(`\n[agent] new worktree agent (${description})…\n`);
     let res;
     try {
       appendLog('[TIMING] createAgent: newAgent START\n');
-      res = await cc.newAgent({ repo, task });
+      res = await cc.newAgent(request);
       appendLog('[TIMING] createAgent: newAgent END\n');
+      // S73: the worktree exists but main could not save its record (name, badge): say so now.
+      if (res && res.ok === true && typeof res.warning === 'string') appendLog(`[agent] WARNING: ${res.warning}\n`);
       appendLog('[TIMING] createAgent: refreshAgents START\n');
       await refreshAgents();
       appendLog('[TIMING] createAgent: refreshAgents END\n');
     } catch (error) {
       const why = (error && error.message) || String(error);
       if (!res) {
-        appendLog(`[agent] could not create worktree for "${task}": ${why}\n`);
+        appendLog(`[agent] could not create worktree for "${shown}": ${why}\n`);
         alert('Could not create the worktree. See Logs for details, then try again.');
-      } else if (worktreeOk(res, task)) {
+      } else if (worktreeOk(res, shown)) {
         appendLog(`[agent] could not refresh the worktree list; the terminal was not started: ${why}\n`);
         alert('The worktree was created, but Mako could not refresh the Agents list to open it. See Logs for details.');
       }
       return;
     }
-    if (!worktreeOk(res, task)) return;
+    if (!worktreeOk(res, shown)) return;
     if (role === 'plain') {
       appendLog('[TIMING] createAgent: openInAppTerminal (plain)\n');
       openInAppTerminal({ worktree: res.worktree, cli: chosenCli });
@@ -3641,7 +3913,7 @@ async function createAgent() {
     const model = hardTask ? 'opus' : undefined;
     const effort = hardTask ? 'xhigh' : undefined;
     appendLog('[TIMING] createAgent: openInAppTerminal (builder)\n');
-    openInAppTerminal({ worktree: res.worktree, role, cli: 'claude', model, effort, title: `${meta.label} · ${task}` });
+    openInAppTerminal({ worktree: res.worktree, role, cli: 'claude', model, effort, title: `${meta.label} · ${input || agentTaskText || res.id || 'agent'}` });
   } else {
     if (!taskCheck.ok) { refuseTask(); return; }
     closeModal();

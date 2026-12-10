@@ -20,7 +20,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 const cut = require('./e2e/cut-checks.js');
-const { SCENARIOS, EXPECTED_MAIN_ERRORS, EXPECTED_BUNDLE, EXPECTED_ROUTINES_URL } = require('./e2e/cut-check-scenarios.js');
+const { SCENARIOS, EXPECTED_MAIN_ERRORS, EXPECTED_BUNDLE, EXPECTED_ROUTINES_URL, mainErrors } = require('./e2e/cut-check-scenarios.js');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -130,6 +130,17 @@ assert(SCENARIOS.every((s) => typeof s.run === 'function' && Array.isArray(s.ste
     'every launch asks Mako for its folders and stops if one is outside the scenario folder');
   assert(/copy showed no unexpected dialog/.test(runner), 'an alert() no scenario expected fails the scenario');
 }
+
+// S73: the agent list's one "no GitHub PR data" line per repository (a test profile has no gh
+// sign-in) is excused once per repository; a repeat, or any other agent-prs line, is not.
+const mainErrorsChecked = (async () => {
+  const noPrData = (repo) => `[main error] [TIMING +575ms] agent-prs: GitHub PR data unavailable for ${repo} (exit-4: gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable.); the agent list shows branches and marks nothing finished or ready for review`;
+  const errorsIn = (lines) => mainErrors({ log: async () => lines.join('\r\n') });
+  assert((await errorsIn([noPrData('alpha'), noPrData('beta')])).length === 0, 'the "no GitHub PR data" line is excused once per repository');
+  assert((await errorsIn([noPrData('alpha'), noPrData('alpha')])).length === 1, 'a second "no GitHub PR data" line for the same repository is reported');
+  assert((await errorsIn(['[main error] [TIMING +5ms] agent-prs: GitHub PR data for alpha was refused (the output is not JSON); the agent list works without it'])).length === 1,
+    'any other agent-prs line is still reported');
+})();
 const covered = new Set(SCENARIOS.flatMap((s) => s.steps));
 // Issue #388: every "Yes" and "Mostly" row (74 is a CI step, pinned below), and the "Part" or
 // "Little" rows S74 took on, plus the step-89 candidate.
@@ -213,5 +224,7 @@ process.stdout.write('\nthe window icon (step 45)\n');
   assert(crypto.createHash('sha256').update(ico).digest('hex') === ICO_SHA256, 'assets/mako.ico is the icon on main when S74 pinned it (SHA-256); a new icon updates this pin on purpose');
 }
 
-process.stdout.write(`\ne2e-cut-checks: ${passed} passed, ${failed} failed\n`);
-process.exit(failed ? 1 : 0);
+mainErrorsChecked.catch((error) => assert(false, `mainErrors threw: ${error && error.message}`)).finally(() => {
+  process.stdout.write(`\ne2e-cut-checks: ${passed} passed, ${failed} failed\n`);
+  process.exit(failed ? 1 : 0);
+});
