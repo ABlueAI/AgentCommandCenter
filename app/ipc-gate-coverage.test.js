@@ -20,7 +20,8 @@
 // end show it fails on an ungated handler, a gate on the wrong event or channel, a check that comes
 // after a side effect or runs the wrong way round, a module given no real gate by main.js, a
 // registration written in a form it can't read, a channel registered twice, and a file that starts
-// registering IPC without being listed here. Sources are read with CRLF normalised to LF, as Windows
+// registering IPC without being listed here, or that hides a handler behind a `/*` inside a string,
+// template or regex literal. Sources are read with CRLF normalised to LF, as Windows
 // checks them out with CRLF. Out of scope: a registration through an alias (`const ipc = ipcMain`),
 // which no file uses; write `ipcMain.` or `.ipc.` directly so the count above sees it.
 
@@ -64,11 +65,124 @@ const REGISTRATION = /\bipcMain\.(handle|on|once|handleOnce)\(\s*(?:'([^']+)'|([
 const ANY_REGISTRATION = /\b(?:ipcMain|\.ipc)\.(?:handle|on|once|handleOnce|addListener|prependListener|prependOnceListener)\(/g;
 const TRUSTED_HELPER = /^handleTrustedIpc\('([^']+)',/gm;
 
-// Drop comment lines so a channel named in a comment ("main's `ipcMain.on('pty-write')`") is not a
-// registration, and a gate named only in a comment never counts.
+// Drop comments so a channel named in a comment ("main's `ipcMain.on('pty-write')`") is not a
+// registration, and a gate named only in a comment never counts. Block comments become spaces (their
+// line breaks kept), a `//` comment is cut to the end of its line, and a line left blank becomes ''.
+// The source is scanned left to right, so a `/*` or `//` inside a string, a template literal or a
+// regex literal (a glob like 'logs/*') is code, not a comment, and can't blank the code after it
+// (#626). A `/` starts a regex literal only where an operand is expected (after an operator, an
+// opening bracket, a comma or a keyword such as `return`), and only if it closes on the same line;
+// otherwise it is division. An unclosed string or regex ends at its line break.
+const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void',
+  'throw', 'case', 'do', 'else', 'yield', 'await']);
 function stripComments(src) {
-  return src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
-    .split('\n').map((line) => (/^\s*\/\//.test(line) ? '' : line)).join('\n');
+  let out = '';
+  let i = 0;
+  // Each entry is a `${` of a template literal whose expression is open: the brace depth inside it.
+  const templates = [];
+  let depth = 0;
+  // The last character of code that is not a space, and the word that ends there (for `return /x/`).
+  let prev = '';
+  let prevWord = '';
+  let gap = false; // a space or comment since prev
+  const n = src.length;
+  const isWordChar = (c) => /[\w$]/.test(c);
+  // Copy a string or template body from i (just after its opening quote); returns where it stopped.
+  function quoted(quote) {
+    while (i < n) {
+      const c = src[i];
+      if (c === '\\') { out += src.slice(i, i + 2); i += 2; continue; }
+      if (quote !== '`' && c === '\n') return; // an unclosed string ends at its line break
+      out += c;
+      i++;
+      if (c === quote) return;
+      if (quote === '`' && c === '$' && src[i] === '{') {
+        out += '{';
+        i++;
+        templates.push(depth);
+        depth = 0;
+        return 'expr';
+      }
+    }
+  }
+  // At a template's closing brace: go back into its text.
+  function resumeTemplate() {
+    depth = templates.pop();
+    prev = quoted('`') === 'expr' ? '{' : '`';
+    prevWord = '';
+  }
+  while (i < n) {
+    const c = src[i];
+    const next = src[i + 1];
+    if (c === '/' && next === '*') {
+      const end = src.indexOf('*/', i + 2);
+      const stop = end === -1 ? n : end + 2;
+      out += src.slice(i, stop).replace(/[^\n]/g, ' ');
+      i = stop;
+      gap = true;
+      continue;
+    }
+    if (c === '/' && next === '/') {
+      const end = src.indexOf('\n', i);
+      i = end === -1 ? n : end;
+      continue;
+    }
+    if (c === '\'' || c === '"' || c === '`') {
+      out += c;
+      i++;
+      if (quoted(c) === 'expr') { prev = '{'; prevWord = ''; continue; }
+      prev = c;
+      prevWord = '';
+      continue;
+    }
+    if (c === '/' && (prev === '' || /[(,=:[!&|?{};+\-*%<>~^]/.test(prev) || REGEX_AFTER_WORD.has(prevWord))) {
+      // A regex literal: up to its closing `/` outside a character class, on this line.
+      let j = i + 1;
+      let inClass = false;
+      let closed = false;
+      while (j < n && src[j] !== '\n') {
+        const r = src[j];
+        if (r === '\\') {
+          if (src[j + 1] === '\n') break;
+          j += 2;
+          continue;
+        }
+        if (r === '[') inClass = true;
+        else if (r === ']') inClass = false;
+        else if (r === '/' && !inClass) { closed = true; break; }
+        j++;
+      }
+      if (closed) {
+        j++;
+        while (j < n && /[a-z]/i.test(src[j])) j++;
+        out += src.slice(i, j);
+        i = j;
+        prev = '/';
+        prevWord = '';
+        continue;
+      }
+    }
+    if (c === '{') depth++;
+    if (c === '}') {
+      if (templates.length && depth === 0) {
+        out += c;
+        i++;
+        resumeTemplate();
+        continue;
+      }
+      depth--;
+    }
+    out += c;
+    i++;
+    if (/\s/.test(c)) {
+      gap = true;
+    } else {
+      prevWord = isWordChar(c) ? (isWordChar(prev) && !gap ? prevWord + c : c) : '';
+      prev = c;
+      gap = false;
+    }
+  }
+  return out.split('\n').map((line) => (line.trim() === '' ? '' : line)).join('\n');
 }
 
 // Escape a name for use inside a RegExp (every special character, backslash included).
@@ -553,4 +667,54 @@ test('planted break: a gate whose .ok is never read, or a refusal the wrong way 
       'const trust = assessSender(event);\n    if (!trust || trust.ok !== true) {', 'const trust = assessSender(event);\n    if (!trust || trust.ok) {');
   });
   assert.ok(wrongWay.some((p) => p.includes('admission-ipc.js')), wrongWay.join('\n'));
+});
+
+// The plain-regex comment strip this file used before #626, kept only to show that the planted
+// cases below really hide a handler from it.
+function regexStrip(src) {
+  return src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
+}
+
+test('comment strip: a /* or // inside a string, template or regex literal is code (#626)', () => {
+  const reg = "ipcMain.handle('x', (e) => 1);";
+  const cases = [
+    `const glob = 'logs/*';\n${reg}\n/* a real comment */`,
+    `const glob = "logs/*";\n${reg}\n/* a real comment */`,
+    `const glob = \`logs/*\${dir}\`;\n${reg}\n/* a real comment */`,
+    `const re = /logs\\/*/;\n${reg}\n/* a real comment */`,
+    `function f(s) { return /\\/*/.test(s); }\n${reg}\n/* a real comment */`,
+    `const t = \`\${ { k: '/*' }.k }\`;\n${reg}\n/* a real comment */`,
+  ];
+  for (const src of cases) {
+    assert.doesNotMatch(regexStrip(src), /ipcMain\.handle/, `the plain regex hides the handler in: ${src}`);
+    const out = stripComments(src);
+    assert.match(out, /ipcMain\.handle\('x'/, `the handler must stay in: ${src}`);
+    assert.doesNotMatch(out, /a real comment/, `the real comment must go in: ${src}`);
+    assert.equal(out.split('\n').length, src.split('\n').length, 'line breaks are kept');
+  }
+});
+
+test('comment strip: real comments go, code around them stays', () => {
+  assert.equal(stripComments("const u = 'http://x/*y'; // gate: launcherGate.assess(e)\nf();"),
+    "const u = 'http://x/*y'; \nf();");
+  assert.equal(stripComments("// ipcMain.on('pty-write', (e) => 1);\nf();"), '\nf();');
+  assert.equal(stripComments("/* ipcMain.on('a', (e) => 1);\n   more */\nf();"), '\n\nf();');
+  assert.equal(stripComments('const q = a / b /* c */ / d;'), 'const q = a / b         / d;');
+  assert.equal(stripComments('const s = `${a /* c */}` + "//";'), 'const s = `${a        }` + "//";');
+  assert.equal(stripComments("const s = 'it\\'s /* not */ a comment';"), "const s = 'it\\'s /* not */ a comment';");
+  assert.equal(stripComments('const r = /[/*]/g; /* c */'), 'const r = /[/*]/g;        ');
+});
+
+test('planted break: an ungated handler after a "logs/*" string and before a real block comment is caught (#626)', () => {
+  const planted = "\nconst plantedGlob = 'logs/*';\nipcMain.handle('planted-after-glob', (e, p) => {\n  fs.writeFileSync(p, 'x');\n});\n/* end */\n";
+  const sources = {};
+  for (const f of REGISTERING_FILES) sources[f] = read(f);
+  sources['main.js'] += planted;
+  assert.doesNotMatch(regexStrip(sources['main.js']), /planted-after-glob/, 'the plain regex would hide this handler');
+  const problems = audit(sources).problems;
+  assert.ok(problems.some((p) => p.includes("'planted-after-glob'")), problems.join('\n'));
+  const inModule = plantedAudit((s) => {
+    s['admission-ipc.js'] += "\nconst plantedRe = /logs\\/*/;\nipcMain.handle('planted-module', (e) => {\n  doThing(e);\n});\n/* end */\n";
+  });
+  assert.ok(inModule.some((p) => p.includes("'planted-module'")), inModule.join('\n'));
 });
