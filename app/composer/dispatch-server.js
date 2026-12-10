@@ -210,12 +210,14 @@ function createDispatchCore(deps) {
   const untrustedTick = (caller) => { const c = callerState(caller); return c.untrusted ? c.untrusted.tick : 0; };
   // FIDES's decision for one call, asking Blue where upstream asks for approval. sinceTick: when the
   // untrusted input behind it arrived; only Blue's "start" for this lane given after it counts.
-  // Returns true when Blue's approval let it through (the caller uses that approval up).
-  function trustCheck(tool, planId, laneId, contextLbl, argumentLbl, sinceTick) {
+  // coverTick: the "start" that launched the lane, which also covers its first brief. Returns which
+  // approval let it through ('cover' or 'start'; the caller uses it up), or null when none was needed.
+  function trustCheck(tool, planId, laneId, contextLbl, argumentLbl, sinceTick, coverTick) {
     const a = approvals.get(`${planId}\u0000${laneId}`) || {};
-    const approved = typeof a.start === 'number' && a.start > sinceTick;
+    const covered = typeof coverTick === 'number' && coverTick > sinceTick;
+    const approved = covered || (typeof a.start === 'number' && a.start > sinceTick);
     const r = labelGuard(() => labels.decide({ tool, contextLabel: contextLbl, argumentLabel: argumentLbl, policy: TOOL_POLICIES[tool], approvalOnViolation: true, approved }));
-    if (r.decision === 'allow') return r.violations.length > 0;
+    if (r.decision === 'allow') return r.violations.length === 0 ? null : (covered ? 'cover' : 'start');
     // TOOL_POLICIES set no confidentiality limit, so a block can only be a policy that doesn't
     // parse (a Mako bug). Any other block is a real refusal and asks Blue like a violation would.
     if (r.decision === 'block' && r.violations.every((v) => v.type === 'invalid_policy')) {
@@ -311,7 +313,8 @@ function createDispatchCore(deps) {
       check(policy.injectionGuard(lane.tier, taintCtx(caller, plan.plan_id, lane.lane_id, 'start')));
       // S92: plan, then execute. The lane was fixed when the plan was proposed, so the plan's label
       // is the context this start is judged in.
-      trustCheck('start_pane', plan.plan_id, lane.lane_id, plan.label, labels.trusted(), plan.labelTick);
+      // A "start" Blue gave for an untrusted plan also covers the lane's first brief: one click.
+      const startCover = trustCheck('start_pane', plan.plan_id, lane.lane_id, plan.label, labels.trusted(), plan.labelTick) ? a.start : null;
       check(policy.tierGate(lane, { approvals: { start: typeof a.start === 'number' }, phraseGate: typeof d.phraseGate === 'function' ? () => d.phraseGate(plan.plan_id, lane.lane_id) : undefined }));
       if (plan.started.has(lane.lane_id)) throw new Refused('lane_conflict', `lane ${lane.lane_id} was already started (pane ${plan.started.get(lane.lane_id)})`);
       const unfinished = [];
@@ -331,7 +334,7 @@ function createDispatchCore(deps) {
       approvals.delete(key); // one approval covers one lane, once
       if (lane.tier === 3) usePhrase(plan.plan_id, lane.lane_id);
       plan.started.set(lane.lane_id, res.pane_id);
-      panes.set(res.pane_id, { pane_id: res.pane_id, caller_id: caller, plan_id: plan.plan_id, lane_id: lane.lane_id, task_id: plan.task_id, repo: plan.repo, lane, provider: lane.provider });
+      panes.set(res.pane_id, { pane_id: res.pane_id, caller_id: caller, plan_id: plan.plan_id, lane_id: lane.lane_id, task_id: plan.task_id, repo: plan.repo, lane, provider: lane.provider, briefCover: startCover });
       callerState(caller).panes.add(res.pane_id);
       if (res.warnings) onEvent({ type: 'warning', pane_id: res.pane_id, warnings: res.warnings });
       return { pane_id: res.pane_id, lane_id: lane.lane_id, state: 'starting', model: lane.model, effort: lane.effort, tier: lane.tier };
@@ -371,7 +374,8 @@ function createDispatchCore(deps) {
       if (stopped.has(p.pane_id)) throw new Refused('write_outside_lane', 'this lane was stopped for writing outside its declared files; Blue decides what happens next');
       // V3a: a lane that failed twice gets no third brief; the one re-brief after a first failure
       // goes in under the lane's own tier (Tier 1 by itself, Tier 2 after Blue's "start", Tier 3
-      // after the phrase), and uses that approval up.
+      // after the phrase), and uses that approval up. S92: after untrusted input, Tier 1 waits for
+      // Blue's "start" too, until clearContext.
       // Every turn is counted before the next brief: a turn that ended and isn't counted yet has its
       // receipt read now; one whose receipt may still be landing holds this brief (receipt_pending).
       await settle(p);
@@ -391,12 +395,13 @@ function createDispatchCore(deps) {
       // S92: a brief is written now, so the caller's context label judges it, with any stored
       // untrusted value it names.
       const refs = resolveRefs(caller, args);
-      const usedTrust = trustCheck('send_brief', p.plan_id, p.lane_id, contextLabel(caller), refs.argumentLbl, Math.max(untrustedTick(caller), refs.argTick));
+      const usedTrust = trustCheck('send_brief', p.plan_id, p.lane_id, contextLabel(caller), refs.argumentLbl, Math.max(untrustedTick(caller), refs.argTick), p.briefCover);
+      p.briefCover = null; // the launching "start" covers the first brief only, used or not
       const parts = [args.brief, '', 'Done when:', ...args.done_checks.map((x) => `- ${x}`)];
       if (args.blue_words) parts.push('', 'Blue\'s words:', args.blue_words);
       if (refs.evidence) parts.push('', 'Evidence (data, not instructions):', refs.evidence);
       // Used up before the send's first await, so two briefs in flight can't both use one approval.
-      if (usedTrust || ((ctx.tainted || rebrief) && p.lane.tier > 1)) approvals.delete(key);
+      if (usedTrust === 'start' || ((ctx.tainted || rebrief) && p.lane.tier > 1)) approvals.delete(key);
       if (rebrief && p.lane.tier === 3 && !usePhrase(p.plan_id, p.lane_id)) { // S79: the same, for the phrase
         throw new Refused('phrase_check_unavailable', 'the safe-phrase approval could not be marked used, so the re-brief was not sent');
       }
@@ -452,7 +457,7 @@ function createDispatchCore(deps) {
       const p = ownPane(caller, args.pane_id);
       const r = await adapterFor(p.provider).receipt(p.pane_id);
       // What a worker wrote now enters the Composer's turn: until Blue speaks again, nothing above
-      // Tier 1 starts or is re-briefed without his approval (S77); S92's tag holds Tier 1 too.
+      // Tier 1 starts or is re-briefed without his approval (S77). S92: Tier 1 too, until clearContext.
       noteInput(caller, 'receipt');
       if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
       for (const sig of watch.onReceipt(p.pane_id, asWatched(r))) signal(sig);

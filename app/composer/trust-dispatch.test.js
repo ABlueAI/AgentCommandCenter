@@ -132,7 +132,13 @@ async function main() {
     assert(refused(await r.core.handle('c1', 'start_pane', { plan_id: p3.ok.plan_id, lane_id: 'after' }), 'untrusted_needs_blue') && r.launches.length === before,
       '[T20] so a plan proposed after Blue speaks still waits for his "start"');
     r.core.approve({ caller_id: 'c1', plan_id: p2.ok.plan_id, lane_id: 'evil', kind: 'start' });
-    assert((await r.core.handle('c1', 'start_pane', { plan_id: p2.ok.plan_id, lane_id: 'evil' })).ok && r.launches.length === before + 1, 'only Blue\'s own "start" for that lane, given after the plan, starts it');
+    const evil = await r.core.handle('c1', 'start_pane', { plan_id: p2.ok.plan_id, lane_id: 'evil' });
+    assert(evil.ok && r.launches.length === before + 1, 'only Blue\'s own "start" for that lane, given after the plan, starts it');
+    const typedEvil = pastes(r.writes).length;
+    assert((await r.core.handle('c1', 'send_brief', { pane_id: evil.ok.pane_id, ...BRIEF })).ok && pastes(r.writes).length === typedEvil + 1,
+      'the "start" that launched the lane also covers its first brief: one click, not two');
+    assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: evil.ok.pane_id, ...BRIEF }), 'untrusted_needs_blue') && pastes(r.writes).length === typedEvil + 1,
+      '[T20] the first brief only: the next one waits for a new "start"');
     r.core.clearContext('c1');
     assert(r.core.contextLabel('c1').integrity === 'trusted', 'clearing the Composer\'s conversation makes its context trusted again');
     const p4 = await r.core.handle('c1', 'propose_plan', PLAN([LANE({ lane_id: 'fresh', files: ['app/d.js'] })]));
@@ -145,6 +151,17 @@ async function main() {
     await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' });
     r.core.noteInput('c1', 'web');
     assert((await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l2' })).ok, 'plan, then execute: a Tier 1 lane of a plan proposed before the web page was read still starts by itself');
+  }
+  {
+    // untrusted text that arrives after the launching "start" isn't covered by it
+    const r = rig();
+    r.core.noteInput('c1', 'web');
+    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'l1', kind: 'start' });
+    const st = await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' });
+    r.core.noteInput('c1', 'github');
+    assert(st.ok && refused(await r.core.handle('c1', 'send_brief', { pane_id: st.ok.pane_id, ...BRIEF }), 'untrusted_needs_blue') && pastes(r.writes).length === 0,
+      '[T20] the launching "start" doesn\'t cover a first brief written after newer untrusted text');
   }
   for (const source of ['worker', 'web', 'github']) {
     const r = rig();

@@ -252,7 +252,8 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   builds Codex status. A caller reaches only the plans and panes it made. Blue's own actions have no tool:
   `approve` ("start" for one lane or all, or "max"), `resumeAll`, `noteInput(source)` (`'blue'`, or
   an untrusted source: `worker`, `receipt`, `web`, `github`; S80 calls it for each), S92's
-  `noteHiddenInput`, `clearContext` (a new Composer chat) and `contextLabel`, and
+  `noteHiddenInput`, `clearContext` (S80 calls it only when Blue starts a new Composer chat, never on
+  a compaction or summary, which keep the untrusted words) and `contextLabel`, and
   `onWorkerWrite` (a worker's write, from its PreToolUse hook: a refused write sends Esc, records
   the stop and turns the node red) are app-only methods.
 - `dispatch-pipe.js`: the listener. A named pipe `\\.\pipe\mako-dispatch-<hex>` on Windows (a

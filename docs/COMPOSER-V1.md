@@ -175,7 +175,8 @@ from a tool argument; no open localhost port.
   clears it (a new chat, `clearContext`): Blue speaking doesn't clear it, since the untrusted words
   are still in the model's context. A plan carries the tag of the turn it was proposed in, so a lane
   of a plan proposed after untrusted input waits for Blue's "start" at any tier, while a lane of a
-  plan proposed before it still starts by itself under its tier (plan, then execute). Each brief
+  plan proposed before it still starts by itself under its tier (plan, then execute); Blue's "start"
+  for such a lane also covers its first brief, so it is one click, not two. Each brief
   written after untrusted input waits for its own "start" from Blue, given after that input, at any
   tier, the Tier 1 re-brief of V3a included. Untrusted text the app hands over as a stored reference
   leaves the conversation trusted; a brief that names it waits for Blue the same way, and the value
