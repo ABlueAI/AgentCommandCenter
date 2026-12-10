@@ -248,6 +248,31 @@ async function main() {
       'Resume all restarts the old task and leaves the newer, running one alone');
   }
 
+  process.stdout.write('\nA stale pane binding never marks a resumed task lost (issue #618)\n');
+  {
+    const cl = { provider: 'claude', model: 'opus-5.5', effort: 'high', repo: 'AgentCommandCenter' };
+    const sid = '00000000-0000-4000-8000-000000000007';
+    const recs = [
+      // run 1: task R on pty1, then resumed onto pty9 by an intent that names no pane (so byPane still maps pty1 to R)
+      rec({ kind: 'intent', action: 'start', task_id: 'r', lane_id: 'l1', tier: 1, session_id: sid, ...cl }, 1),
+      rec({ kind: 'state', task_id: 'r', lane_id: 'l1', pane_id: 'pty1', to: 'working' }, 2),
+      rec({ kind: 'intent', action: 'resume', task_id: 'r', lane_id: 'l1', tier: 1, session_id: sid, ...cl }, 3), // no pane_id: the old binding is not dropped
+      rec({ kind: 'state', task_id: 'r', lane_id: 'l1', pane_id: 'pty9', to: 'working' }, 4),
+      // run 2: pane ids start again and task S takes pty1, recorded after R's own state
+      rec({ kind: 'intent', action: 'start', task_id: 's', lane_id: 'l1', tier: 1, session_id: '00000000-0000-4000-8000-000000000008', ...cl }, 5),
+      rec({ kind: 'state', task_id: 's', lane_id: 'l1', pane_id: 'pty1', to: 'working' }, 6),
+    ];
+    const f = r.foldTasks(recs).tasks;
+    const tr = f.get('r\u0000l1');
+    const ts = f.get('s\u0000l1');
+    assert(tr.pane_id === 'pty9' && tr.pane_lost === false, 'a resumed task whose old pane id a newer task took is not marked lost');
+    assert(ts.pane_id === 'pty1' && ts.pane_lost === false, 'the newer task owns the reused pane id');
+    // A task that really still holds the id does lose it when a newer task takes it (the earlier case).
+    const held = r.foldTasks(recs.filter((x) => x.seq !== 3 && x.seq !== 4)).tasks;
+    assert(held.get('r\u0000l1').pane_lost === true && held.get('r\u0000l1').pane_id === 'pty1',
+      'a task that still holds the pane id is still marked lost when a newer task takes it');
+  }
+
   process.stdout.write('\nA damaged log is named on the card\n');
   const dmg = path.join(tmpRoot, 'damaged');
   fs.mkdirSync(dmg, { recursive: true });

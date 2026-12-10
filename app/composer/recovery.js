@@ -102,8 +102,11 @@ function foldTasks(records) {
       if (!t) continue;
       // Pane ids restart at each Mako launch, so a pane id that a newer task binds no longer speaks
       // for the older task that held it: that task's pane is gone, whatever runs under the id now.
+      // Only a task that still holds this pane id loses it: a task a resume has since moved to another
+      // pane keeps a stale byPane entry for its old pane id, and a newer task taking that id says
+      // nothing about the resumed task's new pane (issue #618).
       const prev = byPane.get(r.pane_id);
-      if (prev && prev !== t) prev.pane_lost = true;
+      if (prev && prev !== t && prev.pane_id === r.pane_id) prev.pane_lost = true;
       t.pane_id = r.pane_id;
       t.pane_lost = false;
       byPane.set(r.pane_id, t); // the newest binding of a (possibly reused) pane id wins
