@@ -213,6 +213,30 @@ section('2. MCP config and CLI arguments');
       'the deny list is every tool the installed @playwright/mcp README documents, minus the two');
   }
   assert(pr.psQuote("C:\\Users\\O'Neil\\x.json") === "'C:\\Users\\O''Neil\\x.json'", 'a single quote in a path is doubled');
+  // #281 L2: PowerShell reads U+2018, U+2019, U+201A and U+201B as single quotes too.
+  for (const q of ['\u2018', '\u2019', '\u201a', '\u201b']) {
+    const code = 'U+' + q.charCodeAt(0).toString(16).toUpperCase();
+    assert(pr.psQuote('C:\\Users\\O' + q + 'Brien\\x.json') === "'C:\\Users\\O" + q + q + "Brien\\x.json'",
+      'a typographic single quote (' + code + ') in a path is doubled');
+  }
+  assert(pr.psQuote("a'\u2019b") === "'a''\u2019\u2019b'", 'mixed quotes are each doubled with themselves');
+  assert(pr.psQuote('C:\\Users\\Zo\u00eb \u201cQ\u201d\\x.json') === "'C:\\Users\\Zo\u00eb \u201cQ\u201d\\x.json'",
+    'double quotes and other letters are left alone (inside single quotes PowerShell reads them literally)');
+  // The real parser: PowerShell reads each quoted path back unchanged. Windows only (CI's runners).
+  if (process.platform === 'win32') {
+    const helpers = require('./helper-programs.js');
+    const samples = ["C:\\Users\\O'Neil\\x.json", 'C:\\Users\\O\u2019Brien\\x.json', 'C:\\a\u2018b\u201ac\u201bd\\x.json',
+      "C:\\a\u2019; Write-Output pwned; '\\x.json"];
+    const script = '[Console]::OutputEncoding = [Text.Encoding]::UTF8; ' + samples.map((v) => 'Write-Output ' + pr.psQuote(v)).join('; ');
+    const run = spawnSync(helpers.path('powershell'), ['-NoProfile', '-NonInteractive', '-Command', script],
+      { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+    const lines = String(run.stdout || '').split(/\r?\n/).filter((l) => l !== '');
+    assert(run.status === 0 && JSON.stringify(lines) === JSON.stringify(samples),
+      'PowerShell reads every psQuote literal back unchanged, and a typographic quote cannot end it (got ' +
+      JSON.stringify(lines).slice(0, 300) + (run.error ? ', ' + run.error.message : '') + ')');
+  } else {
+    process.stdout.write('  (skipped on ' + process.platform + ': the PowerShell read-back needs powershell.exe; CI runs it on Windows)\n');
+  }
 }
 
 section('3. Tripwire: the same literals everywhere');
