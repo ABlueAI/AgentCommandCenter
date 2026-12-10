@@ -25,7 +25,17 @@ function appFiles(dir, out = []) {
 // called by name (an alias or a lookup could build one this scan never sees). The dispatch core also
 // refuses an unguarded adapter at run time (dispatch-server.js); its tests' escape is test-only.
 const BUILD = /\bcreate(?:Claude|Codex)Adapter\s*\(/g;
-const WRAPPED_BUILD = /\bguardAdapter\s*\(\s*create(?:Claude|Codex)Adapter\s*\(/g;
+const WRAPPED_BUILD = /\bguardAdapter\s*\(\s*(?:[A-Za-z_$][\w$]*\s*\.\s*)?create(?:Claude|Codex)Adapter\s*\(/g;
+// A plain import names a factory without calling it: `const { createClaudeAdapter } = require(...)`
+// or `const createClaudeAdapter = require(...).createClaudeAdapter`. Those don't count as mentions;
+// a renaming one (`{ createClaudeAdapter: mk }`, `const mk = require(...).createClaudeAdapter`) does.
+const PLAIN_DESTRUCTURE = /\{([^{}]*)\}\s*=\s*require\s*\(/g;
+const PLAIN_MEMBER = /\b(?:const|let|var)\s+(create(?:Claude|Codex)Adapter)\s*=\s*require\s*\([^)]*\)\s*\.\s*\1\b/g;
+function withoutPlainImports(src) {
+  return src
+    .replace(PLAIN_MEMBER, '')
+    .replace(PLAIN_DESTRUCTURE, (all, names) => all.replace(names, names.replace(/\bcreate(?:Claude|Codex)Adapter\b(?!\s*:)/g, '')));
+}
 const MENTION = /\bcreate(?:Claude|Codex)Adapter\b/g;
 const ESCAPE = /\bunguardedAdaptersForTests\b/;
 const READS_ESCAPE = path.join('composer', 'dispatch-server.js'); // where the core reads it
@@ -40,7 +50,7 @@ function unguardedBuilders(files, read) {
     const src = stripComments(read(f));
     const builds = count(BUILD, src);
     if (builds !== count(WRAPPED_BUILD, src)) bad.push(`${rel}: builds a provider adapter without guardAdapter around it`);
-    if (count(MENTION, src) !== builds) bad.push(`${rel}: names an adapter factory without calling it inside guardAdapter (an alias or a lookup)`);
+    if (count(MENTION, withoutPlainImports(src)) !== builds) bad.push(`${rel}: names an adapter factory without calling it inside guardAdapter (an alias or a lookup)`);
     if (ESCAPE.test(src) && rel !== READS_ESCAPE) bad.push(`${rel}: uses unguardedAdaptersForTests, which only tests may`);
   }
   return bad;
@@ -70,6 +80,13 @@ test('the check catches a builder without the guard and passes one with it', () 
   assert.deepEqual(check('const { createClaudeAdapter: mk } = require(\'./composer/adapters\');\nconst a = mk(deps);'),
     ['main.js: names an adapter factory without calling it inside guardAdapter (an alias or a lookup)']);
   assert.deepEqual(check('createDispatchCore({ unguardedAdaptersForTests: true })'), ['main.js: uses unguardedAdaptersForTests, which only tests may']);
+  // The ways S80 may really wire it all pass.
+  assert.deepEqual(check("const { createClaudeAdapter, createCodexAdapter } = require('./composer/adapters');\nconst a = guardAdapter(createClaudeAdapter(d), g, n);\nconst b = guardAdapter(createCodexAdapter(d), g, n);"), []);
+  assert.deepEqual(check("const createClaudeAdapter = require('./composer/adapters').createClaudeAdapter;\nconst a = guardAdapter(createClaudeAdapter(d), g, n);"), []);
+  assert.deepEqual(check("const adapters = require('./composer/adapters');\nconst a = guardAdapter(adapters.createClaudeAdapter(d), g, n);"), []);
+  // A bare build through the module object, or a renaming import, is still caught.
+  assert.equal(check("const adapters = require('./composer/adapters');\nconst a = adapters.createClaudeAdapter(d);").length, 1);
+  assert.equal(check("const mk = require('./composer/adapters').createClaudeAdapter;\nconst a = guardAdapter(mk(d), g, n);").length, 1);
 });
 
 process.stdout.write(`\nguard-wiring.test.js: ${passed} passed, ${failed} failed\n`);

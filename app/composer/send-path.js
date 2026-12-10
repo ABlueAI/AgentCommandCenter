@@ -118,8 +118,9 @@ function createSendPath(deps) {
     if (!SENDABLE.has(before.state)) return { hold: 'not_sendable', state: before.state };
     if (isPaused()) return { hold: 'paused', state: before.state };
     const sent = await adapter.send(paneId, text); // bracketed paste + Enter, intent recorded first
-    // Warnings the adapter returns (LLM Guard's "masked N secrets", S93) ride on the answer, so the
-    // dispatch server shows them; they are never dropped here.
+    // Warnings the adapter returns (LLM Guard's "masked N secrets", S93) ride on a delivered answer,
+    // so the dispatch server shows them. A brief whose submit isn't confirmed is refused below; its
+    // masking reached Blue through the guard's own notify.
     const carried = sent && Array.isArray(sent.warnings) && sent.warnings.length ? { warnings: sent.warnings } : {};
     if (await confirm(adapter, paneId, before)) return { pane_id: paneId, delivery: 'delivered', ...carried };
     let why = `the submit was not confirmed after ${MAX_RETRIES} retries`;
@@ -196,7 +197,9 @@ function createSendPath(deps) {
     } catch (e) {
       if (e instanceof SendError) return { pane_id: paneId, delivery: 'not_delivered', code: e.code };
       // The adapter refused before or during the paste (a failed PTY write, for one).
-      notDelivered(paneId, 'thread_not_sendable', `brief not delivered: ${e && e.message ? e.message : String(e)}`, 'unknown');
+      // LLM Guard's refusal (S93) is recorded under its own code; other adapter failures as before.
+      const code = e && e.code === 'llm_guard_refused' ? e.code : 'thread_not_sendable';
+      notDelivered(paneId, code, `brief not delivered: ${e && e.message ? e.message : String(e)}`, 'unknown');
       return { pane_id: paneId, delivery: 'not_delivered', code: (e && e.code) || 'thread_not_sendable' };
     } finally {
       sending.delete(paneId);

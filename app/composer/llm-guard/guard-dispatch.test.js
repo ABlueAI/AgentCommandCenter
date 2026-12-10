@@ -151,6 +151,26 @@ const warningsOf = (events) => events.filter((e) => e.type === 'warning').flatMa
     assert.equal(r.notes.pop().kind, 'refused');
   });
 
+  await test('a queued brief the masker can\'t check is not delivered, recorded as llm_guard_refused', async () => {
+    let fail = false;
+    const masker = createSecretMasker();
+    const r = rig({ masker: { mask: (t) => { if (fail) throw new Error('out of memory'); return masker.mask(t); } } });
+    const pane = await startedPane(r);
+    r.live.get(pane).state = 'needs_you';
+    await r.core.onPaneState(pane, 'needs_you');
+    const q = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF() });
+    assert.equal(q.ok && q.ok.delivery, 'queued_waiting_on_you', JSON.stringify(q));
+    fail = true;
+    const before = r.writes.length;
+    r.live.get(pane).state = 'turn_ended';
+    const d = await r.core.onPaneState(pane, 'turn_ended');
+    assert.equal(d && d.delivery, 'not_delivered', JSON.stringify(d));
+    assert.equal(d.code, 'llm_guard_refused');
+    assert.equal(r.writes.length, before, 'nothing is typed');
+    assert.ok(r.records().some((x) => x.kind === 'refusal' && x.code === 'llm_guard_refused'), 'the event log records it under its own code');
+    assert.ok(r.events.some((e) => e.type === 'not_delivered' && e.code === 'llm_guard_refused'), 'Blue sees "brief not delivered"');
+  });
+
   await test('read_receipt: a known injection string is flagged to Blue, and the receipt is shown', async () => {
     const r = rig({ lastMessage: receiptMessage(`All tests pass. ${KNOWN_INJECTION}`) });
     const pane = await startedPane(r);

@@ -199,11 +199,15 @@ function receiptMessage(claimText) {
     assert.equal(sent.length, 0);
   });
 
-  await test('an oversized brief is left to the adapter\'s own cap, never scanned', async () => {
+  await test('an empty or oversized brief is refused by the guard itself: never scanned, never handed on', async () => {
     let scanned = 0;
-    const g = guardAdapter(adapterLike(), createLlmGuard({ detector: fakeDetector(), masker: { mask: () => { scanned++; return { text: '', valid: true, score: -1, masked: [] }; } } }), () => {});
-    await g.send('pane-1', 'x'.repeat(8001));
+    const sent = [];
+    const g = guardAdapter(adapterLike({ sent }), createLlmGuard({ detector: fakeDetector(), masker: { mask: () => { scanned++; return { text: '', valid: true, score: -1, masked: [] }; } } }), () => {});
+    for (const bad of ['x'.repeat(8001), '', 42]) {
+      await assert.rejects(g.send('pane-1', bad), (e) => e instanceof AdapterError && e.code === 'invalid_arguments');
+    }
     assert.equal(scanned, 0);
+    assert.equal(sent.length, 0);
   });
 
   await test('an unreadable receipt\'s reason is checked: flagged is shown, a failed check replaces it', async () => {

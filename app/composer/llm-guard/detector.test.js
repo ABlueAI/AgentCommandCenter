@@ -212,6 +212,21 @@ process.on('exit', () => { if (!finished) { console.error('detector.test.js exit
     assert.equal(c.killed, true);
   });
 
+  await test('reload() right after close() during a load starts a fresh load, not the stale one', async () => {
+    const h = harness();
+    const p1 = h.det.load();
+    const c1 = h.child();
+    h.det.close();
+    await assert.rejects(p1, notLoaded(/closed/));
+    const p2 = h.det.reload();
+    const c2 = h.child();
+    assert.notEqual(c1, c2, 'a new child is started');
+    c1.emit('close', null, 'SIGTERM'); // the closed child's late exit: ignored
+    c2.say({ ready: true });
+    await p2;
+    assert.equal(h.det.status().state, 'ready');
+  });
+
   await test('a line split across two reads, and answers out of order, reach the right request', async () => {
     const h = harness();
     const p = h.det.load();

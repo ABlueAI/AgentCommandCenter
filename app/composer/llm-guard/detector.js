@@ -57,6 +57,7 @@ function createInjectionDetector(deps) {
   let reason = null;
   let child = null;
   let loading = null;
+  let endLoad = null; // settles the load in progress, if any (fail() ends it, so reload() starts fresh)
   let nextId = 1;
   const pending = new Map(); // id -> { resolve, reject, timer }
 
@@ -68,6 +69,7 @@ function createInjectionDetector(deps) {
     pending.clear();
     if (child) { try { child.kill(); } catch { /* already gone */ } }
     child = null;
+    if (endLoad) endLoad(why);
   }
 
   function load() {
@@ -82,8 +84,10 @@ function createInjectionDetector(deps) {
         settled = true;
         clearTimeout(timer);
         loading = null;
+        endLoad = null;
         if (err) { fail(err); reject(new DetectorError('detector_not_loaded', err)); } else resolve();
       };
+      endLoad = settle;
       const timer = setTimeout(() => settle(`the detector model did not load within ${Math.round(loadTimeoutMs / 1000)} s`), loadTimeoutMs);
       if (typeof timer.unref === 'function') timer.unref(); // never keeps Mako (or a test) running by itself
       try {

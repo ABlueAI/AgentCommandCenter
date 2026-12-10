@@ -108,8 +108,11 @@ function guardAdapter(adapter, guard, notify) {
   }
 
   wrapped.send = async (paneId, text) => {
-    // The adapter's own cap is checked first, so an oversized brief is never scanned for nothing.
-    if (typeof text !== 'string' || text.length === 0 || text.length > MAX_SEND_CHARS) return adapter.send(paneId, text);
+    // Checked here, not left to the adapter: an oversized brief is never scanned for nothing, and
+    // never handed on unmasked to an adapter whose own cap might differ.
+    if (typeof text !== 'string' || text.length === 0 || text.length > MAX_SEND_CHARS) {
+      throw new AdapterError('invalid_arguments', `text must be 1 to ${MAX_SEND_CHARS} characters`);
+    }
     const r = guard.maskOutgoing(text, { destination: `brief to ${paneId}` });
     if (r.state === 'refused') {
       const note = tell({ kind: 'refused', direction: 'outgoing', pane_id: paneId, reason: r.reason });
