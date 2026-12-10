@@ -23,7 +23,10 @@ JSON to `--out` and as text on the screen.
 the 3 cards he scored, so it lives in a private folder on Blue's PC, outside the vault and the repo (D-124 rec 1), never in this public repository. Its file says
 `"private": true`, and the command refuses a private test set, its role prompt or its report inside
 the repository or inside an Obsidian vault (any folder above it that holds a `.obsidian` folder;
-issue #551), exiting 2 and writing nothing. It is handed over in S80's session (BLUE-CHECKLIST.md, "Inputs only you can hand
+issue #551; a path through a link inside the vault counts as in it, issue #595), exiting 2 and
+writing nothing. If it can't check a folder, it refuses and says which path and folder. It can't
+see a vault link that points at the set's folder when the set is given by its real path, so don't
+link the private folder into the vault. It is handed over in S80's session (BLUE-CHECKLIST.md, "Inputs only you can hand
 over"); this PR ships only the synthetic fixture.
 
 ## The test set file
