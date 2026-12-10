@@ -2248,12 +2248,17 @@ ipcMain.handle('open-terminal-link', (e, url) => openExternalIpc.handleOpenTermi
 
 // S11 usage panel: plan usage saved by Claude Code's status line (usage/usage-statusline.js), read
 // back as validated numbers only. One file per Windows user, shared by stable and dev copies.
+// #593: the setup line names node by the absolute path helper-programs finds in its fixed install
+// folders, never PATH; none found offers no line, and the panel and Logs say why (its reason).
+const usageNode = helpers.resolve('node');
 const usageIpc = createUsageIpc({
   assessSender: (e) => launcherGate.assess(e),
   statFile: (p) => fs.statSync(p),
   readFile: (p) => fs.readFileSync(p, 'utf8'),
   filePath: defaultUsageFilePath({ env: process.env, homedir: app.getPath('home'), platform: process.platform }),
   scriptPath: path.join(__dirname, 'usage', 'usage-statusline.js'),
+  nodePath: usageNode && usageNode.ok === true ? usageNode.exe : null,
+  nodeProblem: usageNode && usageNode.ok === true ? null : (usageNode && usageNode.reason) || null,
   // The dev copy never offers the statusLine setting (instance-profile.js: no Claude hooks).
   offerSetup: instanceProfile.claudeHooks === true,
   logRefusal: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
