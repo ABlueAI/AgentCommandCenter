@@ -2,7 +2,7 @@
 // Run: node app/main-log-level.test.js
 // S31 item 5: routine main-process lines show as "[main]", refusals and failures as "[main error]".
 
-const { CHANNEL, channelFor } = require('./main-log-level');
+const { CHANNEL, channelFor, safePhraseKind } = require('./main-log-level');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -104,6 +104,37 @@ assert(logView.textContent.length <= maxLogChars + trimNotice.length &&
   logView.textContent.indexOf(trimNotice) === 0 && logView.textContent.lastIndexOf(trimNotice) === 0 &&
   logView.textContent.endsWith(latest + '[main] retried\n'),
   'continued appends stay bounded with one notice and retain the latest lines');
+
+// #597 item 3: only the safe phrase's two routine lines are routine.
+const spRoutine = [
+  '[safe-phrase] approved: start of lane lane-1',
+  '[safe-phrase] approved: restart of lane L2',
+  '[safe-phrase] a new safe phrase was set (first set)',
+  '[safe-phrase] a new safe phrase was set (after Windows Hello)',
+];
+for (const l of spRoutine) {
+  assert(safePhraseKind(l) === 'routine' && channelFor(l, safePhraseKind(l)) === CHANNEL.INFO, `safe phrase, routine: ${l}`);
+}
+const spErrors = [
+  '[safe-phrase] wrong phrase (2 tries left)',
+  '[safe-phrase] the safe phrase is locked for 15 minutes',
+  '[safe-phrase] Tier 3 refused: the check is off [x]',
+  '[safe-phrase] the new safe phrase was not saved [EACCES]',
+  '[safe-phrase] reset refused: Windows Hello unavailable',
+  '[safe-phrase] a message for Mako that was the safe phrase was refused (talk box)',
+  '[safe-phrase] approved: start of lane L1 but the write failed',
+  '[safe-phrase] a new safe phrase was set (first set) and then lost',
+  'approved: start of lane L1',
+  '[safe-phrase] approved: other of lane L1',
+];
+for (const l of spErrors) {
+  assert(safePhraseKind(l) === 'error' && channelFor(l, safePhraseKind(l)) === CHANNEL.ERROR, `safe phrase, stays an error: ${l}`);
+}
+assert(safePhraseKind(undefined) === 'error' && safePhraseKind(null) === 'error', 'a missing line is an error');
+// A lane id with an error word still shows as an error (channelFor's own word check applies).
+assert(channelFor('[safe-phrase] approved: start of lane failed', safePhraseKind('[safe-phrase] approved: start of lane failed')) === CHANNEL.ERROR, 'a routine safe-phrase line that names an error word is still an error');
+const mainSrc = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+assert(/tlog\(line, safePhraseKind\(line\)\)/.test(mainSrc), "main.js sends the safe phrase's lines through safePhraseKind");
 
 process.stdout.write(`\nmain-log-level: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
