@@ -43,7 +43,7 @@ const SITES = [
   { file: 'scripts/gemini-followup.js', sources: ['video_report'], uses: ["spotlight.markDocument({ untrusted: report, source: 'video_report' }"],
     gone: [/REPORT BEGIN/, /REPORT END/] },
   { file: 'app/page-reader.js', sources: ['page_report'], uses: ["spotlight.markDocument({ untrusted: text, source: 'page_report' }"], gone: [] },
-  { file: 'app/main.js', sources: ['page_report', 'code'], uses: ['pageReaderMod.markReportForReviewer(text)', 'initialPrompt: handoff.initialPrompt', "spotlight.markDocument({ untrusted: diff, source: 'code' })"],
+  { file: 'app/main.js', sources: ['page_report', 'code'], uses: ['pageReaderMod.markReportForReviewer(text)', 'initialPrompt: handoff.initialPrompt', "spotlight.buildPrompt([spotlight.CODE_HIDDEN_LINE, { untrusted: diff, source: 'code' }])"],
     gone: [/initialPrompt:\s*pageReaderMod\.REVIEWER_PROMPT/] },
   { file: 'app/composer/dispatch-server.js', sources: ['receipt', 'brief_evidence'], uses: ['text: resultText(name, res.ok)', 'structuredContent: resultStructured(name, res.ok)', "source: 'receipt'",
     "{ untrusted: args.evidence, source: 'brief_evidence' }", 'spotlight.buildPrompt(parts)'],

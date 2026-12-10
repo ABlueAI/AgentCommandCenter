@@ -99,12 +99,17 @@ test('review diff names untracked additions before claiming the checkout is empt
   assert.equal(fs.readFileSync(artifact, 'utf8'), 'previous review');
 
   failListing = false;
+  fs.writeFileSync(path.join(dir, 'tracked.txt'), 'is\u200BAdmin \u202Eupdated\n');
   const staged = await review({ worktree: dir });
   assert.equal(staged.ok, true);
   assert.equal(staged.files, 2);
   assert.match(fs.readFileSync(artifact, 'utf8'), /new content/);
-  // S94: the saved diff is one Spotlighting block (code: hidden characters stripped, not datamarked),
-  // whose tag the Reviewer's opening prompt names.
+  // S94: the saved diff is one Spotlighting block (code: delimited, not datamarked), whose tag the
+  // Reviewer's opening prompt names.
+  const saved = fs.readFileSync(artifact, 'utf8');
+  assert.ok(saved.includes('+is<U+200B>Admin <U+202E>updated') && !/[\u200B\u202E]/.test(saved) && saved.includes(require('./spotlight').CODE_HIDDEN_LINE),
+    'a hidden character in the diff is shown as its code point, with the line that asks the Reviewer to report it');
+  assert.deepEqual(staged.notices, ['showed 2 hidden characters (1 zero-width, 1 bidirectional) as <U+XXXX> in code or a diff'], 'and it is named for Logs');
   assert.match(fs.readFileSync(artifact, 'utf8'), new RegExp(`^Untrusted data follows[\\s\\S]*\\[BEGIN-UNTRUSTED-${staged.tag} source=code\\]\\n[\\s\\S]*\\[END-UNTRUSTED-${staged.tag}\\]\\n$`));
 
   // The message gives the total, names at most five files and cuts each name at 120 characters.

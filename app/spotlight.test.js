@@ -67,6 +67,19 @@ process.stdout.write('\nbuildPrompt\n');
 
   const code = s.buildPrompt([{ untrusted: 'if (a  &&  b) {\n  run();\n}', source: 'code' }], fixed);
   assert(code.text.endsWith(`[BEGIN-UNTRUSTED-${TAG} source=code]\nif (a  &&  b) {\n  run();\n}\n[END-UNTRUSTED-${TAG}]`), 'code is delimited only, never datamarked');
+  // In code, a hidden character is shown, not deleted: a reviewer must see `is<ZWSP>Admin` and a
+  // Trojan Source bidi control, since the committed code still holds them.
+  const trojan = s.buildPrompt([s.CODE_HIDDEN_LINE, { untrusted: 'const is\u200BAdmin = 1; // \u202Eend\u{E0041}', source: 'code' }], fixed);
+  assert(trojan.text.includes('\nconst is<U+200B>Admin = 1; // <U+202E>end<U+E0041>\n') && !/[\u200B\u202E\u{E0041}]/u.test(trojan.text),
+    'code shows each hidden character as its <U+XXXX> code point, tag characters included');
+  assert(trojan.notices.length === 1 && trojan.notices[0] === 'showed 3 hidden characters (1 tag, 1 zero-width, 1 bidirectional) as <U+XXXX> in code or a diff',
+    `code's notice says the characters were shown, with their classes (${trojan.notices[0]})`);
+  assert(trojan.text.indexOf(s.CODE_HIDDEN_LINE) > trojan.text.indexOf(s.explanation(TAG)) && trojan.text.indexOf(s.CODE_HIDDEN_LINE) < trojan.text.indexOf(`[BEGIN-UNTRUSTED-${TAG} source=code]`),
+    'the trusted line that asks for each one to be reported sits after the explanation and before the block');
+  assert(s.hiddenNotice('a\u200Bb', 'code') === 'showed 1 hidden character (1 zero-width) as <U+XXXX> in code or a diff'
+    && s.hiddenNotice('a\u200Bb', 'receipt') === 'stripped 1 hidden character (1 zero-width) from a worker\'s receipt', 'hiddenNotice words each kind as its block does');
+  const shown = s.showHidden('x\u{1D173}y\uFE0F');
+  assert(shown.text === 'x<U+1D173>y<U+FE0F>' && shown.total === 2 && s.showHidden('plain').text === 'plain', 'showHidden pads to 4 digits and leaves clean text alone');
   const forced = s.buildPrompt([{ untrusted: 'two words', source: 'page_report', kind: 'code' }], fixed);
   assert(forced.text.includes('\ntwo words\n'), 'a piece may ask for delimiting only with kind "code"');
 

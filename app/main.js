@@ -1993,10 +1993,12 @@ ipcMain.handle('review-diff', async (e, req) => {
   const file = path.join(dir.dir, fileName);
   if (!diff.trim()) return { ok: true, empty: true, fileName };
   // S94: the diff is a worker's output, so the Reviewer reads it through the Spotlighting marker:
-  // hidden characters stripped and counted, the diff delimited (never datamarked: it is code) by a
-  // tag the opening prompt names. The notices go back for the renderer to show in Logs.
+  // delimited (never datamarked: it is code) by a tag the opening prompt names, each hidden character
+  // shown as <U+XXXX> (not deleted: the committed code still holds it, so the Reviewer must see it),
+  // with a trusted line before the block that tells the Reviewer to report each one. The notices go
+  // back for the renderer to show in Logs.
   let marked;
-  try { marked = spotlight.markDocument({ untrusted: diff, source: 'code' }); }
+  try { marked = spotlight.buildPrompt([spotlight.CODE_HIDDEN_LINE, { untrusted: diff, source: 'code' }]); }
   catch (e) { return { ok: false, error: `Could not mark the review diff as untrusted: ${String((e && e.message) || e)}` }; }
   const saved = marked.text + '\n';
   try { fs.writeFileSync(file, saved, 'utf8'); }

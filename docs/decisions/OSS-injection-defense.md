@@ -234,4 +234,7 @@ Total: 6.5 days without D4, 8 with it (builder's reading).
 - The current Llama 4 Community License text and whether a Hugging Face account counts as a new
   account for Blue (D4 only).
 - Whether datamarking helps or hurts Claude Opus 5.5 and Gemini on Mako's real prompts: D2's tests
-  measure it on planted text before it is turned on everywhere.
+  measure it on planted text before it is turned on everywhere. S94 (PR #649) turned it on with the
+  fixture replay only (a stand-in planner, no model): the replay's unmarked baseline runs and its
+  Spotlighting bar are there for Blue's real replay set to measure it on Claude (S80, S86); Gemini
+  is not measured yet.
