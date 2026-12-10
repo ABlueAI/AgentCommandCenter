@@ -160,8 +160,10 @@ resume a fenced role, and `repo` says where a resume runs (Claude Code keeps ses
 - **Archived before it is too big** (issue #618). At start-up, a log of 48 MiB or more is moved whole
   to `event-log.<UTC time>.jsonl` in the same folder, when the recovery card has nothing to restart;
   nothing is deleted or rewritten, and the next append starts a new file at `seq` 1. While a task is
-  still on the card the log stays, because recovery folds the current file only, and the error log
-  says so. A failed archive is reported as `archive_failed` and leaves the log as it was. A log that
+  still on the card, a torn or corrupt record is named on it, or Pause all is on, the log stays,
+  because the card and the pause are built from the current file only. The error log and the card
+  then both name `log_near_limit`: a task that stays on the card across start-ups keeps the log
+  growing, so Drop or restart it before the log reaches 64 MiB. A failed archive is reported as `archive_failed` and leaves the log as it was. A log that
   is already over 64 MiB when Mako starts is still refused as `unreadable`, since it can't be read
   to tell that the card is empty.
 

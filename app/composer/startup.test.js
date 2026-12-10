@@ -87,6 +87,10 @@ process.stdout.write('\nA log that has grown to the archive size (issue #618)\n'
     assert(b.card.tasks.length === 1 && archives(ud).length === 0, 'with a task on the card, nothing is archived');
     assert(b.readBack.records.length === 2, 'and the task\'s records are still read back for the card');
     assert(lines.some((l) => /was not archived: 1 task\(s\) are still on the recovery card/.test(l)), 'the error log says why it was not archived');
+    assert(b.card.log.problems.some((p) => p.kind === 'log_near_limit' && /refused at 64 MiB/.test(p.reason)), 'and the card names the big log too, so a task that stays on it does not let the log grow unseen');
+    const again = composerStartup({ userDataDir: ud, leaseOk: true, fencedRoles: FENCED, rotateAtBytes: 100, report: () => {} });
+    assert(again.card.log.problems.filter((p) => p.kind === 'log_near_limit').length === 1 && again.readBack.records.length === 2,
+      'at the next start-up it is named once, not stacked, and the log itself is unchanged');
   }
   // Pause all is recorded in the current file only, so a log that holds it is not archived.
   {

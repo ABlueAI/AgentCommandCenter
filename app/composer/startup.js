@@ -60,7 +60,12 @@ function composerStartup(options) {
       const why = [card.tasks.length ? `${card.tasks.length} task(s) are still on the recovery card` : null,
         card.log.problems.length ? `${card.log.problems.length} log problem(s) are named on it` : null,
         card.paused ? 'Pause all is on and is recorded in this log' : null].filter(Boolean).join(' and ');
-      say(`[composer] the event log is ${mib} MiB and was not archived: ${why} (it will be archived at a start-up where the card shows nothing)`);
+      const reason = `the event log is ${mib} MiB and was not archived: ${why}; it is archived at a start-up where the card shows nothing, and is refused at 64 MiB`;
+      say(`[composer] ${reason}`);
+      // Name it on the card too: a task that stays on the card across start-ups keeps the log growing,
+      // and an error-log line alone would not be seen.
+      rb = { ...rb, problems: [...rb.problems, { kind: 'log_near_limit', reason }] };
+      card = recoveryCard(rb, live, ctx);
     } else {
       const done = log.archive();
       if (done.ok) {
