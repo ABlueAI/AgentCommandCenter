@@ -17,7 +17,9 @@ step 41 was the check that they match `/usage` (cut untested by Blue on 2026-12-
    from his usual (stable) copy, to run `"<node.exe>" "<Mako>/app/usage/usage-statusline.js"`. The panel's **Set up** button copies the
    exact line, with this copy's path and node.exe by its absolute path: the one Mako finds in
    `Program Files\nodejs`, never a bare `node` looked up on PATH, where a program placed earlier
-   could stand in for it (#593). If Mako finds no node.exe there, it offers no line and says why.
+   could stand in for it (#593). If Mako finds no node.exe there (or can't read it, or a path has a
+   character a command line can't quote safely), it offers no line and says why, in the panel and
+   once in Logs.
 2. After each Claude reply, in any local Claude Code session (in Mako or not), Claude Code runs that
    script. It reads the two windows and nothing else from the session data (no session ID, folder,
    transcript path, model or cost), and writes them to `%LOCALAPPDATA%\Mako\usage.json` with an
@@ -40,6 +42,10 @@ One file per Windows user: usage belongs to the claude.ai account, so the stable
   has had a reply since. Click **Set up** and follow step 41, or wait for a reply.
 - `No usage yet (dev copy: ...)`: the dev copy (S07) never offers the setup line, since that would
   make every Claude session run the dev copy's code; set it up from your usual copy.
+- `No usage yet: Set up unavailable (<reason>; see Logs)`: your usual copy couldn't build a safe
+  line. `node-not-found`: install Node.js in `Program Files\nodejs`. `node-executable-unreadable`:
+  node.exe is there but Mako can't read it. `script-path-unquotable` or `node-path-unquotable`: run
+  Mako from a plain drive-letter folder with none of `` " $ ` % ! `` in its path. Restart Mako after.
 - `Usage unavailable (<reason>)`: the file couldn't be read or isn't valid; the Logs tab has the
   reason once.
 - Red with `⚠ 90%+ used: pause the runner`: either window is at 90% or more. The Logs tab records it

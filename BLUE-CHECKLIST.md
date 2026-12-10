@@ -1186,8 +1186,11 @@ you upgrade (step 8).
     shows `5h –`, `Week –`, "No usage yet" and a **Set up** button. Click **Set up** (it copies one
     line), then close Mako.
   - If you already set this up and your `"statusLine"` command starts with `node ` (before #593's
-    fix), click **Set up** again and replace that one line with the new one, which names node.exe
-    by its full path. Otherwise:
+    fix), the **Set up** button won't show, since the panel already has figures. Instead, open
+    `%USERPROFILE%\.claude\settings.json` in Notepad and, in that `"command"`, replace the leading
+    `node ` with `\"C:/Program Files/nodejs/node.exe\" ` (backslashes, quotes and the space exactly
+    as here; if Node.js is installed elsewhere, its node.exe path with forward slashes). Save, and run
+    the PowerShell check in the next bullet. Otherwise:
   - Open `%USERPROFILE%\.claude\settings.json` in Notepad. If it already has a `"statusLine"`, stop
     and tell an agent (this would replace it); likewise if the file doesn't exist or is just `{}`.
     Otherwise paste the copied line on a new line right
