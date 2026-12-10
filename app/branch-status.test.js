@@ -272,6 +272,40 @@ async function main() {
     try { await answerBranchStatus({}, 'x'); } catch (e) { threw = e.message === REASON.INVALID_INPUT; }
     assert(threw, 'a list that is not an array is refused');
   }
+  {
+    // Issue #621: every fixed-length cut of a failure detail that reaches Logs keeps a surrogate pair
+    // (an emoji) whole: the cut at 300 code units lands between the pair's halves in each case.
+    const loneHalf = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+    const long = 'f'.repeat(299) + '\u{1F988}tail';
+    const whole = (s) => s === 'f'.repeat(299) && !loneHalf.test(s);
+    const gitFail = await readBranchStatus({ execFile: (c, a, o, cb) => { const e = new Error('Command failed'); e.code = 128; cb(e, '', long + '\nmore'); } }, 'D:\\x');
+    assert(gitFail.error === REASON.GIT_FAILED && whole(gitFail.detail), 'git\'s first stderr line cut at 300 drops an emoji it would split (#621)');
+    const thrown = await readBranchStatus({ execFile: () => { throw new Error(long); } }, 'D:\\x');
+    assert(thrown.error === REASON.GIT_FAILED && whole(thrown.detail), 'a thrown spawn error cut at 300 drops an emoji it would split (#621)');
+    const authThrows = await readBranchStatuses({ authorize: () => { throw new Error(long); }, execFile: () => {} }, ['a']);
+    assert(authThrows[0].error === 'enumeration-failed' && whole(authThrows[0].detail), 'an authorize error cut at 300 drops an emoji it would split (#621)');
+    const folder = await listAuthorizedDirs({ projectsRoot: '/p', readdir: async () => { throw new Error(long); } });
+    assert(folder.failures[0].step === 'projects-folder' && whole(folder.failures[0].detail), 'a projects-folder error cut at 300 drops an emoji it would split (#621)');
+    const listing = await listAuthorizedDirs({
+      projectsRoot: '/p',
+      readdir: async () => [{ name: 'repo', isDirectory: () => true }],
+      exists: () => true,
+      execFile: (c, a, o, cb) => cb(new Error('Command failed'), '', long + '\nmore'),
+    });
+    assert(listing.failures[0].step === 'git-worktree-list' && whole(listing.failures[0].detail), 'a worktree-list stderr line cut at 300 drops an emoji it would split (#621)');
+    const authorizer = (listFn) => createLauncherAuthorizer({ realpath: (p) => p, isDirectory: () => true, listAuthorizedDirs: listFn, isWin: false });
+    // A listing that throws: its own 300 cut (the `step: 'list'` detail) can't show here, because the
+    // joined note's "list: " prefix pushes that cut past the note's own bound; the static check below
+    // guards it. This case checks the refusal and the bounded note.
+    const listThrows = await answerBranchStatus({ listAuthorizedDirs: async () => { throw new Error(long); }, createAuthorizer: authorizer, execFile: () => {} }, [D + '/a']);
+    assert(listThrows[0].error === 'enumeration-failed' && listThrows[0].detail === 'list: ' + 'f'.repeat(294) && !loneHalf.test(listThrows[0].detail),
+      'a listing that throws: refused as enumeration-failed with a bounded note and no lone half (#621)');
+    const note = await answerBranchStatus({
+      listAuthorizedDirs: async () => ({ dirs: [], failures: [{ step: 'settings', detail: 'g'.repeat(289) + '\u{1F988}' }] }),
+      createAuthorizer: authorizer, execFile: () => {},
+    }, [D + '/a']);
+    assert(note[0].detail === 'settings: ' + 'g'.repeat(289) && !loneHalf.test(note[0].detail), 'the joined failure note cut at 300 drops an emoji it would split (#621)');
+  }
 
   section('main.js and preload.js wire it through the trusted-sender gate');
   {
@@ -286,6 +320,11 @@ async function main() {
     assert(/branchStatusGitEnv\(process\.env\)/.test(handler) && /env,?\s*\n/.test(handler), 'git gets the minimal environment');
     assert(/BRANCH_STATUS_MAX_PATHS/.test(handler) && /reportIpcRefusal\('worktree-branch-status'/.test(handler), 'a bad list is refused visibly');
     assert(/worktreeBranchStatus: \(worktrees\) => ipcRenderer\.invoke\('worktree-branch-status', worktrees\)/.test(preloadSrc), 'preload exposes cc.worktreeBranchStatus(worktrees)');
+    // Issue #621: the handler's own settings failure is cut whole too, from the one shared helper.
+    assert(/step: 'settings', detail: sliceWhole\(/.test(handler) && !/\.slice\(0, \d+\)/.test(handler), 'the settings failure detail is cut with sliceWhole, never a fixed slice (#621)');
+    assert(/const \{ sliceWhole \} = require\('\.\/slice-whole'\);/.test(mainSrc) && !/function sliceWhole\(/.test(mainSrc), 'main.js takes sliceWhole from slice-whole.js, no copy of its own (#621)');
+    const moduleSrc = fs.readFileSync(path.join(__dirname, 'branch-status.js'), 'utf8');
+    assert(!/\.slice\(0, 300\)/.test(moduleSrc) && (moduleSrc.match(/sliceWhole\(/g) || []).length === 7, 'branch-status.js cuts each of its 7 failure details with sliceWhole (#621)');
   }
 
   section('readBranchStatus: real git');

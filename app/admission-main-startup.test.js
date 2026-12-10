@@ -44,6 +44,7 @@ function section(t) { process.stdout.write('\n' + t + '\n'); }
 
 const MAIN_PATH = path.join(__dirname, 'main.js');
 const ENTRY_URL = require('url').pathToFileURL(path.join(__dirname, 'renderer', 'index.html')).toString();
+const NODE_FWD = process.execPath.replace(/\\/g, '/'); // #587: deployed roles name node by absolute path
 
 // ---- the Electron stub ------------------------------------------------------------------------
 // Only the surface main.js actually touches: app.{whenReady,getPath,setAppUserModelId,on,quit}, BrowserWindow,
@@ -160,11 +161,15 @@ async function bootMain(admissionEnv, options) {
     // stub, or its `execFile` alone, is handed to that boundary.
     const helperProcess = opt.childProcess
       || (opt.execFile ? { ...realLoad.call(this, 'child_process', parent, false), execFile: opt.execFile } : null);
-    if (helperProcess && request === './helper-programs' && parent?.filename === MAIN_PATH) {
-      const helpers = realLoad.apply(this, arguments).createHelperPrograms({ childProcess: helperProcess });
+    if (request === './helper-programs' && parent?.filename === MAIN_PATH) {
+      const real = realLoad.apply(this, arguments);
+      const helpers = helperProcess ? real.createHelperPrograms({ childProcess: helperProcess }) : real;
       return {
         ...helpers,
         path: (name) => name === 'powershell' && opt.powershell ? opt.powershell : helpers.path(name),
+        // #587: the interpreter main issues to the fence policy is this test's own node, so the deployed
+        // roles (which name process.execPath) match on any machine, whatever the CI image installed.
+        resolve: (name) => (name === 'node' ? { ok: true, exe: process.execPath } : helpers.resolve(name)),
       };
     }
     if (opt.childProcess && request === 'child_process' && parent?.filename === MAIN_PATH) return opt.childProcess;
@@ -381,13 +386,22 @@ const LEDGER = 'admission-ledger.json';
     const said = /unknown-error "([^"]*)": /.exec(uncodedLine);
     assert(said && /^drive went away second line y+…$/.test(said[1]) && said[1].length === 300 && !/[\x00-\x1f]/.test(uncodedLine),
       'an error with no code is reported with its message on one line, cut to 300 characters with "…" (issue #568)');
+    // Issue #616: the cut at 299 code units lands inside an emoji's surrogate pair; the whole emoji
+    // is dropped before the "…", so no lone half reaches the log as U+FFFD.
+    readdirFails = { root: projects, error: new Error('e'.repeat(298) + '\u{1F988}' + 'z'.repeat(20)) };
+    await list(trusted);
+    readdirFails = null;
+    const emojiSaid = /unknown-error "([^"]*)": /.exec(refusals()[4] || '');
+    assert(emojiSaid && emojiSaid[1] === 'e'.repeat(298) + '…'
+      && !/[\ud800-\udfff]/.test(emojiSaid[1]),
+      'a message cut inside a surrogate pair drops the whole character before the "…" (issue #616)');
     readdirFails = { root: projects, error: 'a thrown string, not an Error' };
     await list(trusted);
     readdirFails = null;
-    assert(/unknown-error "a thrown string, not an Error": /.test(refusals()[4] || ''),
+    assert(/unknown-error "a thrown string, not an Error": /.test(refusals()[5] || ''),
       'a thrown value that is not an Error is reported in its own words');
     const coded = await list(trusted);
-    assert(coded.repos.length === 1 && !('error' in coded) && refusals().length === 5,
+    assert(coded.repos.length === 1 && !('error' in coded) && refusals().length === 6,
       'the folder reads again once the error is gone, with no new refusal');
   }
 
@@ -623,7 +637,7 @@ const LEDGER = 'admission-ledger.json';
     fs.copyFileSync(path.join(__dirname, '..', 'scripts', 'hooks', 'fence-write.js'), deployedHook);
     for (const r of ['web-scout', 'operator', 'source-scout', 'builder']) {
       const src = fs.readFileSync(path.join(__dirname, '..', 'agent-roles', r + '.md'), 'utf8');
-      fs.writeFileSync(path.join(AGENTS, r + '.md'), src.replace('__CC_HOOK__', deployedHook.replace(/\\/g, '/')), 'utf8');
+      fs.writeFileSync(path.join(AGENTS, r + '.md'), src.replace('__CC_NODE__', NODE_FWD).replace('__CC_HOOK__', deployedHook.replace(/\\/g, '/')), 'utf8');
     }
     const MODE_KEY = 'BLUE_HELM_CONTROLLED_WEBFETCH_MODE';
     const GRANT = "--allowedTools 'WebFetch(domain:example.com)'";
@@ -1385,6 +1399,25 @@ const LEDGER = 'admission-ledger.json';
     const noReason = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
     assert(noReason?.ok === false && noReason.error === 'remove-agent refused: exit-3: no reason line',
       'exit 3 without the reason line is still a visible refusal');
+
+    // Issue #616: a cut that falls inside a surrogate pair (an emoji) drops the whole character, so
+    // no lone half reaches the log as U+FFFD. Each cut point below lands between the pair's halves.
+    const loneHalf = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+    nextResult = { error: exitError(1), stderr: 'h'.repeat(299) + '\u{1F988}tail\r\n' };
+    const cutDetail = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    assert(cutDetail?.ok === false && cutDetail.error === 'remove-agent refused: exit-1: ' + 'h'.repeat(299)
+      && !loneHalf.test(cutDetail.error),
+      'a helper\'s detail cut at 300 code units drops an emoji it would split (issue #616)');
+    const cutReasonText = 'Not removed: ' + 'r'.repeat(386) + '\u{1F988}tail';
+    nextResult = { error: exitError(3), stderr: cutReasonText + '\r\n' };
+    const cutReason = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    assert(cutReason?.ok === false && cutReason.error === 'remove-agent refused: ' + cutReasonText.slice(0, 399)
+      && !loneHalf.test(cutReason.error),
+      'the exit-3 reason cut at 400 code units drops an emoji it would split (issue #616)');
+    nextResult = { error: exitError(1), stderr: 'h'.repeat(298) + '\u{1F988}\r\n' };
+    const wholeEmoji = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    assert(wholeEmoji?.ok === false && wholeEmoji.error.endsWith('h'.repeat(298) + '\u{1F988}'),
+      'an emoji that fits whole inside the bound is kept (issue #616)');
   }
 
   process.stdout.write('\nadmission-main-startup: ' + passed + ' passed, ' + failed + ' failed\n');

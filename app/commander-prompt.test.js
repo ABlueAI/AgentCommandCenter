@@ -151,7 +151,7 @@ const deny = p.deny || [];
   // there; any other command after "with" ("run it with npm ...") fails until the extractor and the
   // allow list take it.
   const WITH_PROSE = ['that', 'one', 'the', 'status', 'used_percentage', 'RemoteTrigger'];
-  const withHits = (text) => [...text.matchAll(/\bwith (\S+)/gi)].map((r) => {
+  const withHits = (text) => [...text.matchAll(/\bwith\s+(\S+)/gi)].map((r) => {
     const word = r[1].replace(/[,;.:]+$/, '');
     const rest = text.slice(r.index + r[0].length - r[1].length);
     return { hit: r[0], ok: HEADS.includes(word) ? rest.startsWith('git show origin/main:') : WITH_PROSE.some((w) => w.toLowerCase() === word.toLowerCase()) };
@@ -161,18 +161,40 @@ const deny = p.deny || [];
     && bad('run it with npm ci.').join() === 'with npm' && bad('with git log -1').join() === 'with git'
     && bad('With mystery here').join() === 'With mystery',
     '#575: the "with" check passes known prose and git show origin/main:, and fails another command or an unknown word');
+  // Issue #598: more than one space, or a line break, after "with", "run" or "then" is still checked
+  // (it used to be skipped), and a command chained after `git show origin/main:` is refused.
+  assert(bad('run it with  npm ci.').join() === 'with  npm' && bad('run it with\nnpm ci.').join() === 'with\nnpm'
+    && bad('read it with  git show origin/main:docs/A.md.').length === 0,
+    '#598: the "with" check sees a double space or a line break after "with"');
+  // No tick prompt chains, pipes, substitutes or redirects: "&" (cmd.exe and bash), "|", "$(", a backtick,
+  // or ";" followed by one of the tools in HEADS. A ";" in prose is fine. A ">" is not checked
+  // (the prompts write "<path>"), and a newline before a command is not caught (Claude Code's own
+  // permission check on H1 still sees the whole command).
+  const CHAIN = new RegExp('&|\\||\\$\\(|`|;\\s*(?:' + HEADS.join('|') + ')\\b');
+  const chained = (t) => CHAIN.exec(t);
+  assert(chained('read it with git show origin/main:docs/A.md && npm ci') && chained('git show origin/main:docs/A.md | sh')
+    && chained('with git show origin/main:docs/A.md; npm ci') && chained('with git show origin/main:docs/A.md;npm ci')
+    && chained('then git log & dir') && chained('echo $(whoami)') && chained('echo `whoami`')
+    && chained('with git show origin/main:docs/A.md || npm ci') && !chained('read it with git show origin/main:docs/A.md; then reply.'),
+    '#598: the chain check finds a command chained or piped after git show origin/main:');
+  // Issue #598: the words after "run" or "then" (any whitespace between), and the extractor's pattern.
+  const runThenWords = (text) => [...text.matchAll(/\b(?:run|then)\s+(\S+)/gi)].map((r) => ({ hit: r[0], word: r[1].replace(/[,;.:]+$/, '') }));
+  const cmdRe = () => new RegExp('\\b(?:run|then)\\s+((?:' + HEADS.join('|') + ')\\b[^,;]*?)(?=[,;]|\\.\\s|\\.$|$)', 'gim');
+  assert(runThenWords('then  npm ci').map((w) => w.word).join() === 'npm' && runThenWords('run\nnpm ci').map((w) => w.word).join() === 'npm'
+    && [...'then  git log -1.'.matchAll(cmdRe())].map((m) => m[1].trim()).join() === 'git log -1',
+    '#598: "run" and "then" see a double space or a line break before the next word, and the extractor finds that command');
   const cmds = new Set();
   for (const text of [prompt, taskPrompt]) {
-    for (const r of text.matchAll(/\b(?:run|then) (\S+)/gi)) {
-      const word = r[1].replace(/[,;.:]+$/, '');
+    for (const { hit, word } of runThenWords(text)) {
       assert(HEADS.includes(word) || PROSE.includes(word.toLowerCase()),
-        `#566: "${r[0]}" starts a known command or is known prose (add a new command's tool to HEADS and the allow list)`);
+        `#566: "${hit}" starts a known command or is known prose (add a new command's tool to HEADS and the allow list)`);
     }
+    const chain = chained(text);
+    assert(!chain, `#598: a tick prompt chains, pipes or substitutes no command${chain ? ` (found "${text.slice(Math.max(0, chain.index - 30), chain.index + 30)}")` : ''}: the extractor and the allow list read one command at a time`);
     for (const r of withHits(text)) {
       assert(r.ok, `#575: "${r.hit}" is known prose or starts git show origin/main: (a new command after "with" needs the extractor and the allow list)`);
     }
-    const re = new RegExp('\\b(?:run|then) ((?:' + HEADS.join('|') + ')\\b[^,;]*?)(?=[,;]|\\.\\s|\\.$|$)', 'gim');
-    for (const r of text.matchAll(re)) cmds.add(r[1].trim());
+    for (const r of text.matchAll(cmdRe())) cmds.add(r[1].trim());
     // "Read docs/A.md, docs/B.md ... with git show origin/main:<path>" names each path once.
     for (const s of text.split(/(?<=\.)\s/)) {
       if (!s.includes('git show origin/main:<path>')) continue;
@@ -305,6 +327,12 @@ assert(s67.includes('stops when Blue pauses the runner routine or turns off its 
   'S67 row: it stops on the runner routine or its tick task; "stop" typed to it pauses nothing');
 assert(!s67.includes('runs no daily build sessions') && s67.includes('starts and restarts the build lanes'),
   'S67 row: the watcher starts the build lanes since D-116');
+// Issue #622 (follow-up from PR #529, pr-test-analyzer): the done-when's stop sentence is pinned by
+// what it says, not only by what it leaves out.
+const s67DoneWhen = s67.split(' | ')[2] || '';
+assert(s67DoneWhen.includes('A runner-routine pause stops its heartbeat'), 'S67 done-when: a runner-routine pause stops its heartbeat');
+assert(s67DoneWhen.includes('turning off its tick task stops only the commander'), 'S67 done-when: turning off its tick task stops only the commander');
+assert(s67DoneWhen.includes('"stop" typed to it changes no routine'), 'S67 done-when: "stop" typed to it changes no routine');
 
 process.stdout.write('\ncommander-prompt: ' + passed + ' passed, ' + failed + ' failed\n');
 process.exit(failed ? 1 : 0);

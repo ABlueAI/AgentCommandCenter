@@ -73,6 +73,9 @@ push" or "one more review run", so those are not listed here.
   report open (10 minutes).
 - [Step 61](#from-the-mako-11-decision-sheet-2026-11-16): tell a local agent on your PC "do step 61"
   (2 minutes; you approved the delete on 2026-11-16).
+- [Step 95](#from-issue-85-merge-permissions): verify who can merge to `main` after approval,
+  before merging the issue #85 fix (about 5 minutes once a test PR has green CI), then, after
+  merging it, check that shell calls still run with the guard's fail-closed setting (5 minutes).
 
 **On a date:**
 
@@ -1185,6 +1188,12 @@ you upgrade (step 8).
   - Pull `main` in your usual (stable) copy, not the dev copy, and restart Mako fully. The top bar
     shows `5h –`, `Week –`, "No usage yet" and a **Set up** button. Click **Set up** (it copies one
     line), then close Mako.
+  - If you already set this up and your `"statusLine"` command starts with `node ` (before #593's
+    fix), the **Set up** button won't show, since the panel already has figures. Instead, open
+    `%USERPROFILE%\.claude\settings.json` in Notepad and, in that `"command"`, replace the leading
+    `node ` with `\"C:/Program Files/nodejs/node.exe\" ` (backslashes, quotes and the space exactly
+    as here; if Node.js is installed elsewhere, its node.exe path with forward slashes). Save, and run
+    the PowerShell check in the next bullet. Otherwise:
   - Open `%USERPROFILE%\.claude\settings.json` in Notepad. If it already has a `"statusLine"`, stop
     and tell an agent (this would replace it); likewise if the file doesn't exist or is just `{}`.
     Otherwise paste the copied line on a new line right
@@ -1810,7 +1819,9 @@ open PRs (#253 and #254).
     docs/COMMANDER.md "Permissions" says what that leaves open.)
   - Set Mako's usage status line on H1. Open `%USERPROFILE%\.claude\settings.json` (create it with
     `{}` if missing). If it already has a `statusLine`, stop and ask an agent. Otherwise add
-    `"statusLine": { "type": "command", "command": "node \"D:/Mako/command/app/usage/usage-statusline.js\"" }`,
+    `"statusLine": { "type": "command", "command": "\"C:/Program Files/nodejs/node.exe\" \"D:/Mako/command/app/usage/usage-statusline.js\"" }`
+    (node.exe by its full path, never a bare `node`, #593; if Node.js is installed somewhere else on
+    H1, use that node.exe's full path, with forward slashes),
     then check the file still parses: `node -e "JSON.parse(require('fs').readFileSync(process.env.USERPROFILE+'/.claude/settings.json','utf8'));console.log('ok')"`
     must print `ok`.
   - On claude.ai/code/routines, open "Mako evening digest" and remove its connectors (it only reads
@@ -1920,6 +1931,26 @@ Step 88 comes from PR #315 (issue #219). Step numbers 86 and 87 belong to open P
     the `PowerShell(...)` rules next to the `Bash(...)` ones (for example `PowerShell(gh pr merge:*)`).
   - *Done when:* you've told any agent what you saw (no warning, rules listed, or what differed);
     it ticks this with the date and how it checked.
+
+## From issue #85 (merge permissions)
+
+- [ ] **95. Verify who can merge to `main` after approval (issue #85).** **About 5 minutes** once a
+  test PR has green CI, before merging the issue #85 fix. In GitHub's rulesets, confirm or configure
+  the merge restriction using [Part C of the guardrail setup](docs/SETUP-GUARDRAILS.md#part-c-restrict-who-can-merge-issue-85).
+  - *Done when:* you've confirmed that the agent account's merge control is disabled on an
+    approved, green test PR, yours is available, and `protect-main` still requires code-owner
+    approval and both Windows checks. Tell an agent what you verified so it can date and tick this.
+  - **Then, the guard's fail-closed setting** (this PR sets `onFailure: "block"`; Blue, 2026-12-03:
+    "yes block"). **About 5 more minutes**, after merging this PR. Kept under D-095: it checks a
+    merge and account guard, and CI can't run Claude Code on your PC. On your PC, pull `main` in
+    your Mako checkout and fully restart Claude Code (and Mako) there.
+    - Ask Claude to run an ordinary shell call, such as `git status`. It must run normally.
+    - Then rename `.claude\hooks\account-guard.js` to `account-guard.js.off`, start a new Claude
+      Code session in the checkout, and ask it to run `git status` again. It must be refused with a
+      line saying the hook failed and `onFailure` is "block". Rename the file back (in File
+      Explorer: Claude's own shell is refused until you do), restart, and check `git status` runs
+      again.
+    - *Done when:* you've told an agent both results (ran, refused, ran again, or what differed).
 
 ## From PR #310 (npm install-script approvals, issue #210)
 
@@ -2094,6 +2125,23 @@ window-handle form of the call); this step checks that once.
     "step 111: no Hello prompt", and a follow-up switches to the window-handle call.
   - *Done when:* you tell any agent "step 111 done: the prompt showed and cancel changed nothing",
     or what you saw instead. It ticks this with the date, on your word.
+
+## From issue #587 (the fence hook's program path)
+
+Step 113 is a set-up step, not a PC check (D-095): it is one command, and Mako shows its own
+refusal until it is done.
+
+- [ ] **113. Re-run `scripts\sync-roles.ps1` once after the "Fix #587" PR merges.** **About 2
+  minutes**, on every PC Mako runs on (H1 and the laptop), before the next Web Scout, Operator,
+  Source Scout or Page Reader pane.
+  - Pull `main`, run `scripts\sync-roles.ps1` in PowerShell, and restart Mako fully (close every
+    window). The script now writes the full path of `node.exe` into those four roles' hook line
+    (it looks in `Program Files\nodejs`, never at PATH). If Node.js isn't installed there it stops
+    before changing anything and says so; install Node.js with its Windows installer and run it again.
+  - Until you do, those four panes refuse to start, and the Logs line says
+    `fence-policy-hook-interpreter-not-absolute-node`.
+  - *Done when:* you tell any agent "step 113 done", or an agent finds a fenced pane running with the
+    new role file. It ticks this with the date.
 
 ## Coming up this month (the runner will ask when it gets there)
 

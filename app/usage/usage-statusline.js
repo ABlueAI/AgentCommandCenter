@@ -2,7 +2,8 @@
 // S11 usage panel: Claude Code's status-line command (docs/USAGE-PANEL.md).
 //
 // Blue points `statusLine` in ~/.claude/settings.json at this file once (BLUE-CHECKLIST.md step 41):
-//   "statusLine": { "type": "command", "command": "node \"C:/.../app/usage/usage-statusline.js\"" }
+//   "statusLine": { "type": "command", "command": "\"C:/Program Files/nodejs/node.exe\" \"C:/.../app/usage/usage-statusline.js\"" }
+// (node by its absolute path, never a bare `node` looked up on PATH; #593)
 // Claude Code then runs it after each reply and writes its session JSON to stdin. That payload holds
 // the cwd, transcript path, session ID, model and cost as well as the plan usage. This process reads
 // ONLY `rate_limits.five_hour` and `rate_limits.seven_day` (a percentage and a reset time each),

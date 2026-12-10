@@ -17,6 +17,7 @@ const path = require('path');
 const Module = require('module');
 const { pathToFileURL } = require('url');
 const { DEFAULT_MANAGED_PATHS } = require('./role-definition-resolver');
+const NODE_FWD = process.execPath.replace(/\\/g, '/'); // #587: deployed roles name node by absolute path
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -119,7 +120,7 @@ fs.copyFileSync(TRACKED_HOOK, DEPLOYED_HOOK);
 const HOOK_FWD = DEPLOYED_HOOK.replace(/\\/g, '/');
 for (const r of ['web-scout', 'operator', 'source-scout', 'builder', 'reviewer', 'page-reader']) {
   const src = fs.readFileSync(path.join(__dirname, '..', 'agent-roles', r + '.md'), 'utf8');
-  fs.writeFileSync(path.join(AGENTS, r + '.md'), src.replace('__CC_HOOK__', HOOK_FWD), 'utf8');
+  fs.writeFileSync(path.join(AGENTS, r + '.md'), src.replace('__CC_NODE__', NODE_FWD).replace('__CC_HOOK__', HOOK_FWD), 'utf8');
 }
 let SANDBOX;
 const OTHER_REPO = path.join(PROJECTS, 'other');
@@ -224,6 +225,8 @@ const cpWrapped = Object.assign({}, realCp, {
     const worktree = args[args.indexOf('-WorktreePath') + 1];
     record.newAgentCalls ??= [];
     record.newAgentCalls.push({ task, worktree, cwd: options.cwd, gitExe: args[args.indexOf('-GitExe') + 1] });
+    // Issue #616: the script's first error line is cut at 200 code units inside an emoji.
+    if (record.newAgentMode === 'emoji-cut') return callback(new Error('fixture failure'), '', 'f'.repeat(199) + '\u{1F988}tail\n');
     if (record.newAgentMode === 'script-failure') {
       return callback(new Error('fixture failure'), '', `\n\u001b[31mfatal: a branch named agent/${task} already exists\u001b[0m\nsecond line\n`);
     }
@@ -272,7 +275,12 @@ Module._load = function (request, parent) {
   }
   if (request === './helper-programs' && parent && parent.filename === MAIN_PATH) {
     const helpers = createHelperPrograms({ childProcess: cpWrapped });
-    return { ...helpers, path: (name) => (name === 'powershell' ? POWERSHELL : helpers.path(name)) };
+    return {
+      ...helpers,
+      path: (name) => (name === 'powershell' ? POWERSHELL : helpers.path(name)),
+      // #587: the interpreter main issues to the fence policy is this test's own node.
+      resolve: (name) => (name === 'node' ? { ok: true, exe: process.execPath } : helpers.resolve(name)),
+    };
   }
   if (request === 'node:child_process' || request === 'child_process') return cpWrapped;
   return realLoad.apply(this, arguments);
@@ -607,6 +615,13 @@ process.exitCode = 1;
         'the script\'s own first error line reaches the Logs tab next to the reason');
       assert(!/[\x00-\x1f]/.test(scriptLine.replace(/\n/g, '')) && !scriptLine.includes('second line'),
         'only one line of it, with its control characters removed');
+      const cutBefore = record.mainErrors.length;
+      record.newAgentMode = 'emoji-cut';
+      const cutError = await newAgent(goodEvent, { repo: REPO });
+      const cutLine = record.mainErrors.slice(cutBefore).join('\n');
+      assert(cutError?.error === 'worktree-creation-failed' && cutLine.includes('(' + 'f'.repeat(199) + ')')
+        && !/[\ud800-\udfff]/.test(cutLine),
+        'a script error line cut at 200 code units drops an emoji it would split (issue #616)');
       record.newAgentMode = 'missing-folder';
       assert((await newAgent(goodEvent, { repo: REPO }))?.error === 'worktree-folder-missing',
         'a script that reports success without creating the folder gets its own reason');

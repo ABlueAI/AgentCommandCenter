@@ -402,10 +402,17 @@ async function run(opts) {
     screenshotError: result.screenshotError || null, artifactsError: result.artifactsError || null,
     killError: result.killError || null, unhandledSeen: obs.unhandled.length,
   };
-  if (opts.artifactsDir && !result.artifactsError) {
-    try { fs.writeFileSync(path.join(opts.artifactsDir, opts.brainTab ? 'brain-tab-report.json' : 'smoke-report.json'), JSON.stringify(report, null, 2) + '\n'); }
-    catch (e) { report.artifactsError = oneLine(e); }
-  }
+  return report;
+}
+
+// The report file is written once, from main(), after withLateRejections, so it always holds the
+// final verdict, late rejections included (issue #624). It records the app's verdict, not the exit
+// code: under --expect-fail a passing app is "ok": true and exits 1. A failed write is kept as
+// artifactsError and printed.
+function writeReport(opts, report) {
+  if (!opts.artifactsDir || report.artifactsError) return report;
+  try { fs.writeFileSync(path.join(opts.artifactsDir, opts.brainTab ? 'brain-tab-report.json' : 'smoke-report.json'), JSON.stringify(report, null, 2) + '\n'); }
+  catch (e) { return Object.assign({}, report, { artifactsError: oneLine(e) }); }
   return report;
 }
 
@@ -416,7 +423,7 @@ async function main() {
   // One turn of the event loop lets Node report any rejection left from the run before it is judged.
   const ran = await run(opts);
   await new Promise((r) => setImmediate(r));
-  const report = withLateRejections(ran, unhandledRejections, ran.unhandledSeen);
+  const report = writeReport(opts, withLateRejections(ran, unhandledRejections, ran.unhandledSeen));
   const name = path.basename(opts.appDir) + (opts.brainTab ? ', brain tab' : '');
   if (report.ok) process.stdout.write(`first-window smoke (${name}): PASS in ${report.durationMs} ms, title "${report.title}"\n`);
   else {
@@ -440,6 +447,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  parseArgs, verdict, titleShowsBoot, entryUrlFor, BOOTED_TITLE, HARD_TIMEOUT_MS, recordUnhandledRejection, unhandledRejections, withLateRejections, exitCodeFor, runPcChecks,
+  parseArgs, verdict, titleShowsBoot, entryUrlFor, BOOTED_TITLE, HARD_TIMEOUT_MS, recordUnhandledRejection, unhandledRejections, withLateRejections, writeReport, exitCodeFor, runPcChecks,
   SPEECH_RUNTIME_DIRS, SPEECH_RUNTIME_FILES,
 };

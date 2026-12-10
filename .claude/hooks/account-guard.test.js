@@ -1054,10 +1054,48 @@ process.stdout.write('\npush destinations (review run 1 on #324)\n');
   let psCalls = 0;
   for (const cmd of NOT_GUARDED_PS) guard.decide(pwsh(cmd), () => { psCalls++; return { login: 'ABlueAI' }; });
   assert(psCalls === 0, `no gh call for any non-matching PowerShell command (${psCalls} calls)`);
-  // Review run 1: a PowerShell call with no command says so instead of allowing in silence.
-  const missing = guard.decide({ tool_name: 'PowerShell', tool_input: {} }, () => ({ login: 'ABlueAI' }));
-  assert(missing.exitCode === 0 && /couldn't read the PowerShell tool's command/.test(missing.systemMessage) && !/\n/.test(missing.systemMessage),
-    'PowerShell with no tool_input.command: exit 0 with a one-line notice');
+  for (const toolName of ['Bash', 'PowerShell']) {
+    const missing = guard.decide({ tool_name: toolName, tool_input: {} }, never);
+    assert(missing.exitCode === 2 && missing.stderr?.includes(`couldn't read the ${toolName} tool's command`) && !/\n/.test(missing.stderr),
+      `${toolName} with no tool_input.command: exit 2 with a one-line refusal`);
+  }
+  assert(asked === 0, 'an unreadable shell command never starts gh');
+  // Issue #85 review run 1 (pr-test-analyzer): the shapes the refusals above don't reach.
+  for (const [input, label] of [
+    [{ tool_name: 'Bash' }, 'Bash with no tool_input'],
+    [{ tool_name: 'PowerShell', tool_input: null }, 'PowerShell with tool_input null'],
+    [{ tool_name: 'Bash', tool_input: { command: 42 } }, 'Bash with a non-string command'],
+  ]) {
+    const r = guard.decide(input, never);
+    assert(r.exitCode === 2 && /couldn't read the (Bash|PowerShell) tool's command/.test(r.stderr ?? ''), `${label}: exit 2 with a refusal`);
+  }
+  for (const [input, label] of [[null, 'null input'], [{}, 'no tool name'], [{ tool_name: '   ' }, 'a whitespace tool name'], [{ tool_name: 7 }, 'a number as tool name']]) {
+    const r = guard.decide(input, never);
+    assert(r.exitCode === 2 && /couldn't read the hook input \(no tool name\)/.test(r.stderr ?? ''), `${label}: exit 2 with a refusal`);
+  }
+  // Object.hasOwn: a name inherited from Object.prototype is not one of the two guarded tools.
+  for (const name of ['constructor', '__proto__', 'toString', 'bash']) {
+    const r = guard.decide({ tool_name: name, tool_input: { command: 'git push origin main' } }, never);
+    assert(r.exitCode === 0 && !r.stderr, `tool_name "${name}" is not checked (exact own names only)`);
+  }
+  assert(asked === 0, 'none of those shapes starts gh');
+  // The internal-error path (issue #85): an error thrown while deciding refuses the call, naming only
+  // the error's class and code, never its message (which could hold part of the command).
+  {
+    const boom = () => { const e = new TypeError('secret-ish detail /home/x'); e.code = 'E_TEST'; throw e; };
+    const r = guard.verdictFor(JSON.stringify(pwsh('git status')), undefined, boom);
+    assert(r.exitCode === 2 && /internal error while checking the tool command \(TypeError, E_TEST\)\./.test(r.stderr) && !/secret-ish/.test(r.stderr),
+      'verdictFor: a decide that throws refuses with exit 2, naming the class and code only');
+    const bare = guard.verdictFor('{}', undefined, () => { throw 'not an Error'; });
+    assert(bare.exitCode === 2 && /internal error while checking the tool command\.$/.test(bare.stderr), 'verdictFor: a thrown non-Error also refuses');
+    for (const raw of ['not json', '', '{"tool_name":']) {
+      const bad = guard.verdictFor(raw, undefined, never);
+      assert(bad.exitCode === 2 && /couldn't read the hook input \(expected JSON on stdin\)/.test(bad.stderr), `verdictFor: ${JSON.stringify(raw)} is refused`);
+    }
+    const ok = guard.verdictFor(JSON.stringify(pwsh('Get-ChildItem')), undefined, (input) => guard.decide(input, never));
+    assert(ok.exitCode === 0, 'verdictFor: an ordinary command still goes ahead');
+    assert(asked === 0, 'verdictFor never starts gh for these');
+  }
   // Codex's review of 004b8cd: printing an array that spells a merge is checked again and, as a merge
   // command, blocked under any login without a gh call (fails closed; Blue, 2026-11-24). Giving one to
   // the call operator is blocked the same way.
@@ -1210,7 +1248,7 @@ process.stdout.write('\npush destinations (review run 1 on #324)\n');
   }
   // Review run 9: a guarded statement next to a long nested chain that holds no guarded command is
   // classified in about the same time as on b047805. The second pass from a later word (review run 8)
-  // doubled the work at every nesting level and ran past the hook's 30-second timeout (fails open).
+  // doubled the work at every nesting level and ran past the hook's 30-second timeout (which `onFailure: "block"` now refuses).
   for (const [label, cmd, limit] of [
     ['git push; 10 nested pwsh -c, 10 KB', 'git push; ' + 'pwsh -c '.repeat(10) + 'x '.repeat(5000), 4000],
     ['git push; 10 nested iex, 100 KB', 'git push; ' + 'iex '.repeat(10) + 'x '.repeat(50000), 4000],
@@ -1280,8 +1318,6 @@ process.stdout.write('\npush destinations (review run 1 on #324)\n');
   assert(fuzzThrew === 0 && fuzzSlow === 0, `fuzz: 6,000 PowerShell inputs, no throw, none over 500 ms (slowest ${fuzzWorst} ms)`);
   assert(fuzzMissed === 0, `fuzz: every input holding the words git and push is guarded (${fuzzMissed} missed)`);
   assert(fuzzLimited === 0, `fuzz: every input finishes its scan, none stops at the work budget (${fuzzLimited} stopped)`);
-  const bashMissing = guard.decide({ tool_name: 'Bash', tool_input: {} }, () => ({ login: 'ABlueAI' }));
-  assert(bashMissing.exitCode === 0 && !bashMissing.systemMessage, 'Bash with no command: unchanged (exit 0, silent)');
   // Only the two tools' exact names are checked (the names hooks see: docs, tools reference).
   assert(guard.decide({ tool_name: 'Read', tool_input: { command: 'git push' } }, () => ({ login: 'ABlueAI' })).exitCode === 0,
     'a tool other than Bash or PowerShell is not checked');
@@ -1395,9 +1431,16 @@ const ghCalls = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8')
   fs.unlinkSync(planted);
 }
 {
-  const env = { ...process.env, PATH: binDir, FAKE_GH_MODE: 'ABlueAI', FAKE_GH_LOG: logFile };
-  const r = spawnSync(process.execPath, [HOOK], { cwd: workDir, env, input: 'not json', encoding: 'utf8' });
-  assert(r.status === 0 && /couldn't read the hook input/.test(r.stdout), 'unreadable input: exit 0 with a notice');
+  for (const [input, label] of [['not json', 'invalid JSON'], ['', 'empty stdin'], ['{}', 'missing tool name'], ['null', 'null hook input']]) {
+    const r = spawnSync(process.execPath, [HOOK], { cwd: workDir, input, encoding: 'utf8' });
+    assert(r.status === 2 && r.stdout === '' && /couldn't read the hook input/.test(r.stderr),
+      `${label}: exit 2 with a refusal on stderr`);
+  }
+  for (const toolName of ['Bash', 'PowerShell']) {
+    const r = runHook(42, { toolName });
+    assert(r.status === 2 && r.stdout === '' && r.stderr.includes(`couldn't read the ${toolName} tool's command`),
+      `${toolName} with a non-string command: exit 2 with a refusal on stderr`);
+  }
 }
 {
   // App identities, end to end.
@@ -1708,7 +1751,7 @@ assert(!!hook, 'a PreToolUse hook with matcher "Bash|PowerShell" runs account-gu
 assert(hook && hook.type === 'command' && hook.command === 'node', 'exec form: command "node"');
 assert(hook && JSON.stringify(hook.args) === JSON.stringify(['${CLAUDE_PROJECT_DIR}/.claude/hooks/account-guard.js']),
   'args point at the script through ${CLAUDE_PROJECT_DIR}');
-assert(hook && !('onFailure' in hook), 'onFailure unset: in exec form a hook that fails to run never blocks (docs default)');
+assert(hook && hook.onFailure === 'block', 'onFailure blocks shell calls if the guard crashes, times out or cannot start');
 assert(hook && !('shell' in hook), 'no shell field (ignored in exec form anyway)');
 assert(hook && typeof hook.timeout === 'number' && hook.timeout * 1000 > 10000,
   'timeout is longer than the 10-second gh call');

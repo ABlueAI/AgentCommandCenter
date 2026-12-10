@@ -175,8 +175,10 @@ What the script deploys (`scripts/sync-roles.ps1`):
   deploys to that project's `.claude\agents\`.
 - Copies `scripts\hooks\fence-write.js` to `%USERPROFILE%\.claude\hooks\`.
 - Substitutes the `__CC_HOOK__` placeholder in each deployed role file with the
-  hook's absolute path, so the committed source stays portable while the deployed
-  copies are machine-correct.
+  hook's absolute path, and `__CC_NODE__` with the absolute path of `node.exe` from
+  `Program Files\nodejs` (never found through PATH; it stops before changing anything
+  if Node.js isn't installed there), so the committed source stays portable while the
+  deployed copies are machine-correct.
 
 It deploys **role definitions and a hook script only**. It reads no credential,
 writes no credential, and asks for none.

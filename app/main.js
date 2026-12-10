@@ -42,6 +42,8 @@ const { createPreparedSandboxes } = require('./prepared-sandboxes');
 const {
   answerBranchStatus, listAuthorizedDirs: listBranchStatusDirs, gitEnv: branchStatusGitEnv, MAX_PATHS: BRANCH_STATUS_MAX_PATHS,
 } = require('./branch-status');
+// A cut of text bound for Logs that never splits a surrogate pair (issues #616 and #621).
+const { sliceWhole } = require('./slice-whole');
 const { isNetworkOrDevicePath } = require('./launchers');
 // The launcher IPC boundary: gate -> authorize -> resolve exe -> shell-free spawn. Pure + unit-tested
 // (launcher-ipc.test.js); an untrusted sender or unauthorized dir spawns zero children.
@@ -62,7 +64,7 @@ const { defaultUsageFilePath } = require('./usage/usage-file');
 const { classifyPtyLaunch, KIND: LAUNCH_KIND } = require('./pty-launch-classify');
 // S10: the authority level Blue picks maps to a main-owned Claude permission mode (authority-level.js).
 const { applyAuthority, authorityArgs, modeToSwitchTo } = require('./authority-level');
-const { channelFor } = require('./main-log-level');
+const { channelFor, safePhraseKind } = require('./main-log-level');
 const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
 const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
 const { openFenceRefusalLog } = require('./fence-refusal-log');
@@ -1238,14 +1240,14 @@ function cleanLogLine(value) {
 // Text cut to HELPER_DETAIL_MAX ends in "…" when it was cut, so a long folder doesn't read as whole.
 function boundedLogText(value) {
   const text = cleanLogLine(value);
-  return text.length > HELPER_DETAIL_MAX ? `${text.slice(0, HELPER_DETAIL_MAX - 1)}…` : text;
+  return text.length > HELPER_DETAIL_MAX ? `${sliceWhole(text, HELPER_DETAIL_MAX - 1)}…` : text;
 }
 function cleanHelperText(error) {
   return cleanLogLine(error?.stderrExcerpt);
 }
 function helperDetail(error) {
   const text = cleanHelperText(error);
-  return text ? `: ${text.slice(0, HELPER_DETAIL_MAX)}` : '';
+  return text ? `: ${sliceWhole(text, HELPER_DETAIL_MAX)}` : '';
 }
 
 // remove-agent.ps1 exits 3 when the worktree holds work that removal would lose; its stderr is
@@ -1258,7 +1260,7 @@ function removeAgentRefusalReason(error) {
     // A Git warning printed before the reason is skipped.
     const text = cleanHelperText(error);
     const at = text.indexOf('Not removed: ');
-    if (at >= 0) return text.slice(at, at + REMOVE_AGENT_REASON_MAX);
+    if (at >= 0) return sliceWhole(text.slice(at), REMOVE_AGENT_REASON_MAX);
   }
   return helperError(error) + helperDetail(error);
 }
@@ -1414,7 +1416,7 @@ let safePhraseOpenError = null; // why it could not be opened at start-up (a bou
 // when sendMainLog would drop them (a hash file changed while Mako was closed is found then):
 // noteCredential logs such a line at once and queues it for main-error once the page has loaded.
 function safePhraseLine(line) {
-  if (win && !win.isDestroyed()) tlog(line, 'error');
+  if (win && !win.isDestroyed()) tlog(line, safePhraseKind(line));
   else noteCredential(line);
 }
 function safePhraseFile() { return path.join(app.getPath('userData'), safePhraseMod.PHRASE_FILE_NAME); }
@@ -1721,7 +1723,7 @@ function refuseLaunch(launcher, reason, detail) {
 function boundedDetail(text) {
   const line = String(text || '').split(/\r?\n/)
     .map((l) => l.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/[\x00-\x1f\x7f-\x9f]/g, '').trim()).find(Boolean);
-  return line ? line.slice(0, 200) : '';
+  return line ? sliceWhole(line, 200) : '';
 }
 
 function isLaunchRequest(req, fields) {
@@ -2136,7 +2138,7 @@ handleTrustedIpc('worktree-branch-status', async (worktrees) => {
     listAuthorizedDirs: () => {
       let projectsRoot = null;
       try { projectsRoot = loadSettings().projectsRoot; }
-      catch (e) { return { dirs: [], failures: [{ step: 'settings', detail: String((e && e.message) || e).slice(0, 300) }] }; }
+      catch (e) { return { dirs: [], failures: [{ step: 'settings', detail: sliceWhole(String((e && e.message) || e), 300) }] }; }
       return listBranchStatusDirs({ projectsRoot, readdir: fs.promises.readdir, exists: fs.existsSync, execFile, env });
     },
     createAuthorizer: (listFn) => {
@@ -2420,6 +2422,9 @@ const ptyStartAuthority = createPtyStartAuthority({
     role: req.role,
     text: req.text,
     canonicalHookPath: CANONICAL_FENCE_HOOK,
+    // #587: the interpreter the deployed role must name is the one helper-programs finds in its fixed
+    // install folders, never PATH; null (not found) makes every fenced role refuse visibly.
+    canonicalNodePath: (() => { const n = helpers.resolve('node'); return n && n.ok === true ? n.exe : null; })(),
     trackedHookSha256: trackedFenceHookSha,
     fsx: { existsSync: (p) => fs.existsSync(p), realpathSync: (p) => fs.realpathSync.native(p) },
     hashFile: sha256File,
@@ -2485,12 +2490,17 @@ ipcMain.handle('open-terminal-link', (e, url) => openExternalIpc.handleOpenTermi
 
 // S11 usage panel: plan usage saved by Claude Code's status line (usage/usage-statusline.js), read
 // back as validated numbers only. One file per Windows user, shared by stable and dev copies.
+// #593: the setup line names node by the absolute path helper-programs finds in its fixed install
+// folders, never PATH; none found offers no line, and the panel and Logs say why (its reason).
+const usageNode = helpers.resolve('node');
 const usageIpc = createUsageIpc({
   assessSender: (e) => launcherGate.assess(e),
   statFile: (p) => fs.statSync(p),
   readFile: (p) => fs.readFileSync(p, 'utf8'),
   filePath: defaultUsageFilePath({ env: process.env, homedir: app.getPath('home'), platform: process.platform }),
   scriptPath: path.join(__dirname, 'usage', 'usage-statusline.js'),
+  nodePath: usageNode && usageNode.ok === true ? usageNode.exe : null,
+  nodeProblem: usageNode && usageNode.ok === true ? null : (usageNode && usageNode.reason) || null,
   // The dev copy never offers the statusLine setting (instance-profile.js: no Claude hooks).
   offerSetup: instanceProfile.claudeHooks === true,
   logRefusal: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
@@ -3105,7 +3115,8 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   });
   // #510: the mode main chose for this pane, which the renderer switches it to once Claude Code is up
   // (the env scrub makes Claude Code ignore --permission-mode). Main's own table only: 'auto' for an
-  // unfenced Claude pane at High, otherwise null (app/authority-level.js modeToSwitchTo).
+  // unfenced Claude pane at High that is neither a read-only role (READ_ONLY_ROLES) nor Video Scout,
+  // otherwise null (app/authority-level.js modeToSwitchTo).
   const switchMode = modeToSwitchTo(launch);
   if (switchMode) tlog(`pty-start: renderer switches the pane to ${switchMode} after start (#510)`);
   return { ok: true, id, switchMode };

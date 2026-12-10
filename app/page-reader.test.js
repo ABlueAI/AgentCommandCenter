@@ -22,6 +22,7 @@ const { pathToFileURL } = require('url');
 
 const pr = require('./page-reader');
 const policy = require('./role-fence-policy');
+const NODE_FWD = process.execPath.replace(/\\/g, '/'); // #587: deployed roles name node by absolute path
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -212,6 +213,33 @@ section('2. MCP config and CLI arguments');
       'the deny list is every tool the installed @playwright/mcp README documents, minus the two');
   }
   assert(pr.psQuote("C:\\Users\\O'Neil\\x.json") === "'C:\\Users\\O''Neil\\x.json'", 'a single quote in a path is doubled');
+  // #281 L2: PowerShell reads U+2018, U+2019, U+201A and U+201B as single quotes too.
+  for (const q of ['\u2018', '\u2019', '\u201a', '\u201b']) {
+    const code = 'U+' + q.charCodeAt(0).toString(16).toUpperCase();
+    assert(pr.psQuote('D:\\Data\\O' + q + 'Brien\\x.json') === "'D:\\Data\\O" + q + q + "Brien\\x.json'",
+      'a typographic single quote (' + code + ') in a path is doubled');
+  }
+  assert(pr.psQuote("a'\u2019b") === "'a''\u2019\u2019b'", 'mixed quotes are each doubled with themselves');
+  assert(pr.psQuote('D:\\Data\\Zo\u00eb \u201cQ\u201d\\x.json') === "'D:\\Data\\Zo\u00eb \u201cQ\u201d\\x.json'",
+    'double quotes and other letters are left alone (inside single quotes PowerShell reads them literally)');
+  // The real parser: PowerShell reads each quoted path back unchanged. Windows only (CI's runners).
+  if (process.platform === 'win32') {
+    // PowerShell's own install path, not helper-programs: section 6 needs helper-programs loaded first
+    // by main.js, so its fixture install root applies.
+    const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const samples = ["D:\\Data\\O'Neil\\x.json", 'D:\\Data\\O\u2019Brien\\x.json', 'C:\\a\u2018b\u201ac\u201bd\\x.json',
+      "C:\\a\u2019; Write-Output pwned; '\\x.json"];
+    const script = '[Console]::OutputEncoding = [Text.Encoding]::UTF8; ' + samples.map((v) => 'Write-Output ' + pr.psQuote(v)).join('; ');
+    const run = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', script],
+      { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+    const lines = String(run.stdout || '').split(/\r?\n/).filter((l) => l !== '');
+    assert(run.status === 0 && JSON.stringify(lines) === JSON.stringify(samples),
+      'PowerShell reads every psQuote literal back unchanged, and a typographic quote cannot end it (got ' +
+      JSON.stringify(lines).slice(0, 300) + (run.error ? ', ' + run.error.message : '') +
+      ', stderr: ' + String(run.stderr || '').slice(0, 300) + ')');
+  } else {
+    process.stdout.write('  (skipped on ' + process.platform + ': the PowerShell read-back needs powershell.exe; CI runs it on Windows)\n');
+  }
 }
 
 section('3. Tripwire: the same literals everywhere');
@@ -238,9 +266,9 @@ section('4. Fence policy: the MCP grant is page-reader only');
   const hookPath = path.join(tmp, 'fence-write.js');
   fs.copyFileSync(HOOK_SRC, hookPath);
   const sha = (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
-  const roleText = fs.readFileSync(ROLE_SRC, 'utf8').replace(/\r\n/g, '\n').replace('__CC_HOOK__', hookPath.replace(/\\/g, '/'));
+  const roleText = fs.readFileSync(ROLE_SRC, 'utf8').replace(/\r\n/g, '\n').replace('__CC_NODE__', NODE_FWD).replace('__CC_HOOK__', hookPath.replace(/\\/g, '/'));
   const check = (role, text) => policy.assertFencedRoleDefinition({
-    role, text, canonicalHookPath: hookPath, trackedHookSha256: sha(HOOK_SRC), fsx: fs, hashFile: sha,
+    role, text, canonicalHookPath: hookPath, canonicalNodePath: process.execPath, trackedHookSha256: sha(HOOK_SRC), fsx: fs, hashFile: sha,
   });
   const good = check('page-reader', roleText);
   assert(good.ok === true, 'the tracked page-reader role is accepted');
@@ -473,12 +501,14 @@ if (process.platform === 'win32') {
     if (process.platform === 'win32') assert(cmd0 === FIXTURE_NODE, 'on Windows that is the fixture install under the test\'s Program Files root');
     assert(!fs.existsSync(path.join(r.dir, 'mcp.json')), 'the MCP config is not in the pane\'s writable folder');
 
+    // #587: the role must name the node main itself issues to the fence policy (the fixture on Windows).
+    const mainNode = () => require('./helper-programs').resolve('node').exe.replace(/\\/g, '/');
     const agents = path.join(HOME, '.claude', 'agents');
     const hooks = path.join(HOME, '.claude', 'hooks');
     fs.mkdirSync(agents, { recursive: true }); fs.mkdirSync(hooks, { recursive: true });
     fs.copyFileSync(HOOK_SRC, path.join(hooks, 'fence-write.js'));
     fs.writeFileSync(path.join(agents, 'page-reader.md'),
-      fs.readFileSync(ROLE_SRC, 'utf8').replace('__CC_HOOK__', path.join(hooks, 'fence-write.js').replace(/\\/g, '/')));
+      fs.readFileSync(ROLE_SRC, 'utf8').replace('__CC_NODE__', mainNode()).replace('__CC_HOOK__', path.join(hooks, 'fence-write.js').replace(/\\/g, '/')));
     const ptyStart = record.handled.get('pty-start');
     const start = async (opts) => {
       const { id } = await record.handled.get('pty-reserve')(good);
@@ -504,7 +534,7 @@ if (process.platform === 'win32') {
     const withPrompt = await start({ role: 'page-reader', cwd: r.dir, initialPrompt: '--settings=x' });
     assert(withPrompt.ok === false, 'a renderer-supplied opening prompt for page-reader is still refused');
     fs.writeFileSync(path.join(agents, 'web-scout.md'),
-      fs.readFileSync(path.join(REPO, 'agent-roles', 'web-scout.md'), 'utf8').replace('__CC_HOOK__', path.join(hooks, 'fence-write.js').replace(/\\/g, '/')));
+      fs.readFileSync(path.join(REPO, 'agent-roles', 'web-scout.md'), 'utf8').replace('__CC_NODE__', mainNode()).replace('__CC_HOOK__', path.join(hooks, 'fence-write.js').replace(/\\/g, '/')));
     const wrongSandbox = await start({ role: 'web-scout', cwd: r.dir });
     assert(wrongSandbox?.error === 'not-authorized', 'a web-scout cannot use a page-reader sandbox');
     const webSandbox = await record.handled.get('ensure-output-dir')(good, { role: 'web-scout' });

@@ -62,6 +62,14 @@ for (const place of ['"Build lanes" pacing', 'its "The sweeper" ("and hourly")',
 assert(flat(details).includes('if it can\'t read the mode, it starts no new lane and says so in the evening merge list, never carrying on in the last mode it read'),
   'the reader outside the app refuses visibly');
 assert(/\| Lanes running \| 0 \| up to 2 \| up to 6 \|/.test(details), 'the settings table keeps the lane counts');
+// Issue #622 (follow-up from PR #541, pr-test-analyzer run 1): the table's other rows are pinned too.
+for (const [row, why] of [
+  ['| New work a lane takes | none (open PRs wait) | its own PRs, then `READY` rows whose Needs are met | the full lane queue (AGENTS.md "Build lanes") |', 'what a lane takes in each mode'],
+  ['| Build-ahead depth | 0 | 1 level | 2 levels |', 'the build-ahead depth (D-115, D-116)'],
+  ['| Bundling | no | no | up to 5 issues |', 'bundling only at full tilt (D-116)'],
+  ['| PR sweeper | every 6 hours | every 6 hours | hourly |', 'the sweeper\'s cadence'],
+  ['| Usage target per 5-hour window | none | under about 50% | about 95% |', 'the usage target'],
+]) assert(details.split('\n').includes(row), `the settings table keeps ${why}`);
 assert(flat(details).includes('from 2026-12-17 the main chat runs steady by hand (at most 2 lanes, under about 50% of each window)'),
   'until S95, steady is run by hand from 2026-12-17');
 assert(flat(details).includes('"steady by hand since 2026-12-17"'), 'and the evening merge list says so');
@@ -90,6 +98,16 @@ const oss = read('docs', 'decisions', 'OSS-build-mode.md');
 assert(/PATTERN-MINE: "adopt the pattern \.\.\. from Claude Squad"/.test(oss), "the record quotes Blue's PATTERN-MINE verdict");
 assert(/AGPL-3\.0/.test(oss) && /no code is taken/.test(oss), 'Claude Squad is AGPL-3.0, so no code is taken');
 for (const other of ['Vibe Kanban', 'Crystal']) assert(oss.includes(`**${other}**`), `the record weighs ${other}`);
+
+process.stdout.write('\nThe OSS record: D-125 sources note (issue #561)\n');
+const sourcesAt = oss.indexOf('## Sources (D-125, 2026-12-09)');
+const sources = flat(oss.slice(sourcesAt).split('\n## ')[0]);
+assert(sourcesAt >= 0 && sources.startsWith('## Sources (D-125'), 'the record has a "Sources (D-125" section');
+assert(/Main source:\*\* Claude Squad/.test(sources) && /v1\.0\.20/.test(sources), 'it names Claude Squad as the one main source and the release read');
+assert(/Design taken, not code/.test(sources) && /Pin: not done yet/.test(sources) && /not verified/.test(sources), 'it says the design is taken, not code, and that the commit pin is still to do (not verified)');
+assert(/Measured test \(D-125 item 3\)/.test(sources) && /D-114, D-115 and D-116/.test(sources) && /steady by hand/.test(sources), "it gives S95's measured test, with today's by-hand pacing as the baseline");
+assert(/at least as good as that baseline/.test(sources) && !/beat that baseline/.test(sources), "it uses D-125's \"at least as good\" bar, not a stricter one");
+assert(!/its auto-yes\)/.test(sources) && /auto-yes is not taken as a mode setting \(D-117\)/.test(sources) && /builder's reading beyond D-117's two listed parts/.test(sources), 'part 3 does not name auto-yes as its source (issue #603)');
 
 process.stdout.write(`\nplan-build-mode: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);
