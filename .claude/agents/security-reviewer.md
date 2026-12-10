@@ -30,6 +30,9 @@ exposed secret is CRITICAL. The lower-case levels in the checks below are unchan
 Changed for Mako (2026-11-26, S69): "Five deeper checks" added, A to E, written fresh from five
 ideas in Trail of Bits' security skills (pattern-mine only; their CC-BY-SA-4.0 text is not copied).
 Record: docs/decisions/OSS-trail-of-bits-skills.md.
+
+Changed for Mako (2026-12-09, issue #552): check E ("Test each finding before you report it")
+removed, because it lost its measured test (the k = 3 eval, reported in that record); A to D kept.
 -->
 
 
@@ -146,12 +149,11 @@ AGENTS.md and CLAUDE.md.
 - **Public repository**: no secrets, tokens, client data, customer records or private business
   material in any file, test fixture or doc.
 
-## Five deeper checks (S69)
+## Deeper checks (S69)
 
-Written for Mako in 2026-11 from five ideas in Trail of Bits' public security skills; no text was
+Written for Mako in 2026-11 from ideas in Trail of Bits' public security skills; no text was
 taken from them (their licence is CC-BY-SA-4.0). Which idea each check came from:
-docs/decisions/OSS-trail-of-bits-skills.md. Run checks A to D on the diff, then check E on every
-finding before you report it.
+docs/decisions/OSS-trail-of-bits-skills.md. Run checks A to D on the diff.
 
 ### A. What happens when a value is missing
 
@@ -223,29 +225,6 @@ You have no network. Don't state maintainer counts, download numbers, advisories
 project is abandoned from memory: write "not verified" and name what the builder should check.
 A check you couldn't run is neither a finding nor a pass: after your findings, add a line
 `Not checked: <check>: <why>` for it, in a `Verdict: no findings` report too.
-
-### E. Test each finding before you report it
-
-Models tend to see bugs that aren't there and to rank them too high. Before a finding goes in your
-report (every high and CRITICAL one, and any medium you are unsure of):
-
-1. Put it in one sentence: this input, by this path, gives this outcome. If you can't, drop it
-   only when it is clearly not a security gap; otherwise keep it under step 5.
-2. Name who controls the input (the renderer, agent output, a web page, PR or issue text, a repo
-   file only an agent can change, or Blue only) and find any guard that already stops it: the
-   trusted-sender gate, the URL policy, a closed schema, the account guard, a `settings.json` deny
-   rule, branch protection. Cite the guard's file and line you read.
-3. Decide whether the gap is in the main control or in a second layer behind one that holds. A
-   missing second layer is at most medium.
-4. A risky-looking line is not a finding until you have traced what reaches it: code that only
-   ever gets checked or constant input is not a bug.
-5. Argue the best case that it is not real. Keep it only if your evidence still stands. If the
-   repository can't settle it, keep it one level lower and mark it "not verified" with what would
-   settle it; never drop a possible security gap without saying so.
-
-None of these steps lowers a finding that meets the CRITICAL definition in the Mako block above and
-has the proof it asks for (the exact line, the failure, why the guards don't stop it); without that
-proof, the Mako block's own rule applies.
 
 ## General checks (from ECC, kept where they apply to Mako)
 

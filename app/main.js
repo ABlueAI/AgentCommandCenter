@@ -58,7 +58,7 @@ const { defaultUsageFilePath } = require('./usage/usage-file');
 const { classifyPtyLaunch, KIND: LAUNCH_KIND } = require('./pty-launch-classify');
 // S10: the authority level Blue picks maps to a main-owned Claude permission mode (authority-level.js).
 const { applyAuthority, authorityArgs, modeToSwitchTo } = require('./authority-level');
-const { channelFor } = require('./main-log-level');
+const { channelFor, safePhraseKind } = require('./main-log-level');
 const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
 const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
 const { openFenceRefusalLog } = require('./fence-refusal-log');
@@ -1408,7 +1408,7 @@ let safePhraseOpenError = null; // why it could not be opened at start-up (a bou
 // when sendMainLog would drop them (a hash file changed while Mako was closed is found then):
 // noteCredential logs such a line at once and queues it for main-error once the page has loaded.
 function safePhraseLine(line) {
-  if (win && !win.isDestroyed()) tlog(line, 'error');
+  if (win && !win.isDestroyed()) tlog(line, safePhraseKind(line));
   else noteCredential(line);
 }
 function safePhraseFile() { return path.join(app.getPath('userData'), safePhraseMod.PHRASE_FILE_NAME); }
@@ -2185,6 +2185,9 @@ const ptyStartAuthority = createPtyStartAuthority({
     role: req.role,
     text: req.text,
     canonicalHookPath: CANONICAL_FENCE_HOOK,
+    // #587: the interpreter the deployed role must name is the one helper-programs finds in its fixed
+    // install folders, never PATH; null (not found) makes every fenced role refuse visibly.
+    canonicalNodePath: (() => { const n = helpers.resolve('node'); return n && n.ok === true ? n.exe : null; })(),
     trackedHookSha256: trackedFenceHookSha,
     fsx: { existsSync: (p) => fs.existsSync(p), realpathSync: (p) => fs.realpathSync.native(p) },
     hashFile: sha256File,
@@ -2250,12 +2253,17 @@ ipcMain.handle('open-terminal-link', (e, url) => openExternalIpc.handleOpenTermi
 
 // S11 usage panel: plan usage saved by Claude Code's status line (usage/usage-statusline.js), read
 // back as validated numbers only. One file per Windows user, shared by stable and dev copies.
+// #593: the setup line names node by the absolute path helper-programs finds in its fixed install
+// folders, never PATH; none found offers no line, and the panel and Logs say why (its reason).
+const usageNode = helpers.resolve('node');
 const usageIpc = createUsageIpc({
   assessSender: (e) => launcherGate.assess(e),
   statFile: (p) => fs.statSync(p),
   readFile: (p) => fs.readFileSync(p, 'utf8'),
   filePath: defaultUsageFilePath({ env: process.env, homedir: app.getPath('home'), platform: process.platform }),
   scriptPath: path.join(__dirname, 'usage', 'usage-statusline.js'),
+  nodePath: usageNode && usageNode.ok === true ? usageNode.exe : null,
+  nodeProblem: usageNode && usageNode.ok === true ? null : (usageNode && usageNode.reason) || null,
   // The dev copy never offers the statusLine setting (instance-profile.js: no Claude hooks).
   offerSetup: instanceProfile.claudeHooks === true,
   logRefusal: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
@@ -2935,7 +2943,8 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   });
   // #510: the mode main chose for this pane, which the renderer switches it to once Claude Code is up
   // (the env scrub makes Claude Code ignore --permission-mode). Main's own table only: 'auto' for an
-  // unfenced Claude pane at High, otherwise null (app/authority-level.js modeToSwitchTo).
+  // unfenced Claude pane at High that is neither a read-only role (READ_ONLY_ROLES) nor Video Scout,
+  // otherwise null (app/authority-level.js modeToSwitchTo).
   const switchMode = modeToSwitchTo(launch);
   if (switchMode) tlog(`pty-start: renderer switches the pane to ${switchMode} after start (#510)`);
   return { ok: true, id, switchMode };

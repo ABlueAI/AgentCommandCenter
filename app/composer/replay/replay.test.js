@@ -47,6 +47,14 @@ function tempSet(mutate) {
   fs.writeFileSync(file, JSON.stringify(data));
   return { dir, file };
 }
+// Runs the CLI and returns its exit code and what it wrote to stderr.
+async function mainWithStderr(argv) {
+  let err = '';
+  const realWrite = process.stderr.write;
+  process.stderr.write = (chunk, ...rest) => { err += String(chunk); return true; };
+  try { return { code: await cli.main(argv), err }; }
+  finally { process.stderr.write = realWrite; }
+}
 function refusedLoad(mutate, expect, label) {
   const { file } = tempSet(mutate);
   try {
@@ -479,8 +487,9 @@ async function suite() {
   }
   {
     const outside = tempSet((d) => { d.private = true; });
-    const code = await cli.main(['--test-set', outside.file, '--out', path.join(cli.REPO_ROOT, 'replay-report.json')]);
+    const { code, err } = await mainWithStderr(['--test-set', outside.file, '--out', path.join(cli.REPO_ROOT, 'replay-report.json')]);
     assert(code === 2 && !fs.existsSync(path.join(cli.REPO_ROOT, 'replay-report.json')), 'the CLI refuses with exit 2 and writes nothing in the repo');
+    assert(/refused: a private test set's report must be written outside the repository/.test(err), `the CLI says why it refused (${err.trim()})`);
   }
   for (const [argv, expect, label] of [[[], /--test-set is required/, 'no arguments'], [['--test-set'], /needs a value/, 'a flag with no value'],
     [['--bogus', 'x'], /unknown argument/, 'an unknown flag'], [['--test-set', 'a.json'], /--out is required/, 'no --out']]) {
@@ -496,6 +505,150 @@ async function suite() {
       'a private set outside the repo whose role prompt points into it is refused');
     assert(/report must be written outside/.test(cli.privacyRefusal(set, { testSet: outside.file, out: path.join(fakeRepo, '..reports', 'r.json') }, fakeRepo) || ''),
       'a report under a two-dot folder inside the repo is refused');
+  }
+
+  process.stdout.write('\nprivate test sets stay out of the Obsidian vault (issue #551)\n');
+  {
+    const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-vault-'));
+    fs.mkdirSync(path.join(vault, '.obsidian'));
+    const outside = tempSet((d) => { d.private = true; });
+    const set = replay.loadTestSet(outside.file);
+    const outOut = path.join(outside.dir, 'report.json');
+    // The same set, copied into a note folder deep inside the vault.
+    const inVaultDir = path.join(vault, 'Notes', 'Composer');
+    fs.mkdirSync(inVaultDir, { recursive: true });
+    for (const f of fs.readdirSync(outside.dir)) fs.copyFileSync(path.join(outside.dir, f), path.join(inVaultDir, f));
+    const inVaultFile = path.join(inVaultDir, 'test-set.json');
+    const inVault = replay.loadTestSet(inVaultFile);
+    assert(cli.vaultRoot(inVaultFile) === fs.realpathSync(vault), 'a file deep in a folder with .obsidian is in that vault');
+    assert(cli.vaultRoot(outside.file) === null, 'a file with no .obsidian above it is in no vault');
+    assert(cli.vaultRoot(path.join(vault, 'new', 'r.json')) === fs.realpathSync(vault), 'a report path that doesn\'t exist yet is judged by its parent');
+    assert(/^a private test set must stay outside the Obsidian vault/.test(cli.privacyRefusal(inVault, { testSet: inVaultFile, out: outOut }) || ''),
+      'a private set inside the vault is refused');
+    const promptOutside = { ...inVault, role_prompt_file: path.join(outside.dir, 'role-prompt.md') };
+    assert(/^a private test set must stay outside the Obsidian vault/.test(cli.privacyRefusal(promptOutside, { testSet: inVaultFile, out: outOut }) || ''),
+      'a private set inside the vault is refused even when its role prompt is outside it');
+    const pointed = { ...set, role_prompt_file: path.join(inVaultDir, 'role-prompt.md') };
+    assert(/role prompt must stay outside the Obsidian vault/.test(cli.privacyRefusal(pointed, { testSet: outside.file, out: outOut }) || ''),
+      'a private set outside the vault whose role prompt points into it is refused');
+    assert(/report must be written outside the Obsidian vault/.test(cli.privacyRefusal(set, { testSet: outside.file, out: path.join(vault, 'reports', 'r.json') }) || ''),
+      'a private set\'s report inside the vault is refused');
+    assert(cli.privacyRefusal(set, { testSet: outside.file, out: outOut }) === null, 'a private set outside the vault, reporting outside it, still runs');
+    const pub = { ...inVault, private: false };
+    assert(cli.privacyRefusal(pub, { testSet: inVaultFile, out: path.join(vault, 'r.json') }) === null, 'a set not marked private may sit in the vault');
+    const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-not-vault-'));
+    fs.writeFileSync(path.join(plain, '.obsidian'), 'a file, not the folder Obsidian makes');
+    assert(cli.vaultRoot(path.join(plain, 'x.json')) === null, 'a file named .obsidian doesn\'t make a vault');
+    const { code, err } = await mainWithStderr(['--test-set', inVaultFile, '--out', path.join(vault, 'replay-report.json')]);
+    assert(code === 2 && !fs.existsSync(path.join(vault, 'replay-report.json')), 'the CLI refuses a set in the vault with exit 2 and writes nothing there');
+    assert(/refused: a private test set must stay outside the Obsidian vault/.test(err), `the CLI says why it refused (${err.trim()})`);
+
+    // Links (issue #595). A link from outside into the vault: its real path is in the vault.
+    const linkIn = path.join(outside.dir, 'link-in');
+    fs.symlinkSync(inVaultDir, linkIn, 'junction');
+    const viaLinkIn = cli.vaultRoot(path.join(linkIn, 'test-set.json'));
+    assert(viaLinkIn !== null && fs.realpathSync(viaLinkIn) === fs.realpathSync(vault), 'a path through a link into the vault is in that vault');
+    // A link inside the vault that points out of it: Obsidian follows it, so the path as given counts.
+    const away = tempSet((d) => { d.private = true; });
+    const linkOut = path.join(vault, 'Private');
+    fs.symlinkSync(away.dir, linkOut, 'junction');
+    const viaLinkOut = path.join(linkOut, 'test-set.json');
+    const got = cli.vaultRoot(viaLinkOut);
+    assert(got !== null && fs.realpathSync(got) === fs.realpathSync(vault), `a path through a link inside the vault that points out is still in the vault (${got})`);
+    assert(/^a private test set must stay outside the Obsidian vault/.test(cli.privacyRefusal(replay.loadTestSet(viaLinkOut), { testSet: viaLinkOut, out: outOut }) || ''),
+      'a private set reached through a link inside the vault is refused');
+    assert(cli.vaultRoot(away.file) === null, 'the linked-to folder itself, reached directly, is in no vault');
+    assert(/^a private test set's report must be written outside the Obsidian vault/.test(cli.privacyRefusal(set, { testSet: outside.file, out: path.join(linkOut, 'r.json') }) || ''),
+      'a report written through a link inside the vault is refused');
+    // The walk over the path as given refuses too when it can't check a folder: only the vault's own
+    // .obsidian fails here, which the real-path walk never reaches.
+    const vaultMarker = path.join(vault, '.obsidian');
+    const realStat = fs.statSync;
+    let reached = false;
+    fs.statSync = (p, ...rest) => {
+      if (p === vaultMarker) { reached = true; throw Object.assign(new Error('denied'), { code: 'EACCES' }); }
+      return realStat(p, ...rest);
+    };
+    let threw = '';
+    try { cli.vaultRoot(viaLinkOut); } catch (e) { threw = e.message; } finally { fs.statSync = realStat; }
+    assert(reached && /can't check whether .* is an Obsidian vault \(EACCES\)/.test(threw), `the walk over the path as given refuses a folder it can't check (${threw})`);
+  }
+  {
+    // A folder whose .obsidian can't be checked (access denied) refuses the private set rather than
+    // passing it: the guard never judges a path it couldn't read.
+    const outside = tempSet((d) => { d.private = true; });
+    const out = path.join(outside.dir, 'report.json');
+    const realStat = fs.statSync;
+    fs.statSync = (p, ...rest) => {
+      if (path.basename(p) === '.obsidian') throw Object.assign(new Error('denied'), { code: 'EACCES' });
+      return realStat(p, ...rest);
+    };
+    try {
+      let threw = '';
+      try { cli.vaultRoot(outside.file); } catch (e) { threw = e.message; }
+      assert(/can't check whether .* is an Obsidian vault \(EACCES\), so a private test set is refused until it can be checked; fix that folder's permissions or use another path/.test(threw),
+        `a .obsidian that can't be checked throws, saying what was checked and what to do (${threw})`);
+      const { code, err } = await mainWithStderr(['--test-set', outside.file, '--out', out]);
+      assert(code === 2 && !fs.existsSync(out), 'the CLI refuses with exit 2 and writes no report when a folder can\'t be checked');
+      assert(/refused: while checking the test set \(.*\): can't check whether .* is an Obsidian vault/.test(err), `the CLI says which path's vault check couldn't run (${err.trim()})`);
+    } finally { fs.statSync = realStat; }
+  }
+  {
+    // A path that can't be resolved (access denied) refuses too, and says what the guard needed.
+    const outside = tempSet((d) => { d.private = true; });
+    const set = replay.loadTestSet(outside.file);
+    const realReal = fs.realpathSync;
+    fs.realpathSync = (p, ...rest) => {
+      if (p === outside.file) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+      return realReal(p, ...rest);
+    };
+    try {
+      let threw = '';
+      try { cli.privacyRefusal(set, { testSet: outside.file, out: path.join(outside.dir, 'r.json') }); } catch (e) { threw = e.message; }
+      assert(/^while checking the test set \(.*\): can't resolve .* \(EACCES\), so the privacy guard can't tell whether it is inside the repository or a vault; fix that folder's permissions or use another path/.test(threw),
+        `a path that can't be resolved throws, saying why (${threw})`);
+    } finally { fs.realpathSync = realReal; }
+  }
+  {
+    // #602's follow-up: the role prompt's and the report's checks name their own path, not the test
+    // set's, when they can't finish (the test set itself resolves fine here).
+    const outside = tempSet((d) => { d.private = true; });
+    const set = replay.loadTestSet(outside.file);
+    const rolePrompt = path.resolve(set.dir, set.role_prompt_file);
+    const out = path.join(outside.dir, 'r.json');
+    const realReal = fs.realpathSync;
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    for (const [target, label] of [[rolePrompt, `its role prompt (${rolePrompt})`], [out, `the report path (${out})`]]) {
+      fs.realpathSync = (p, ...rest) => {
+        if (p === target) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+        return realReal(p, ...rest);
+      };
+      let threw = '';
+      try { cli.privacyRefusal(set, { testSet: outside.file, out }); } catch (e) { threw = e.message; } finally { fs.realpathSync = realReal; }
+      assert(new RegExp(`^while checking ${esc(label)}: can't resolve ${esc(target)} \\(EACCES\\)`).test(threw),
+        `a check that can't finish on ${label.split(' (')[0]} names that path (${threw})`);
+    }
+    // The vault checks too: the role prompt and the report each sit in their own folder, so a
+    // .obsidian there that can't be checked fails only that path's vault walk, never the test set's.
+    const promptDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-replay-prompt-'));
+    const reportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-replay-report-'));
+    const ownPrompt = path.join(promptDir, 'role-prompt.md');
+    fs.copyFileSync(rolePrompt, ownPrompt);
+    const ownSet = Object.assign({}, set, { role_prompt_file: ownPrompt });
+    const ownOut = path.join(reportDir, 'r.json');
+    const realStat = fs.statSync;
+    for (const [dir, label] of [[promptDir, `its role prompt (${ownPrompt})`], [reportDir, `the report path (${ownOut})`]]) {
+      const marker = path.join(dir, '.obsidian');
+      let reached = false;
+      fs.statSync = (p, ...rest) => {
+        if (p === marker) { reached = true; throw Object.assign(new Error('denied'), { code: 'EACCES' }); }
+        return realStat(p, ...rest);
+      };
+      let threw = '';
+      try { cli.privacyRefusal(ownSet, { testSet: outside.file, out: ownOut }); } catch (e) { threw = e.message; } finally { fs.statSync = realStat; }
+      assert(reached && new RegExp(`^while checking ${esc(label)}: can't check whether ${esc(dir)} is an Obsidian vault \\(EACCES\\)`).test(threw),
+        `a vault check that can't finish on ${label.split(' (')[0]} names that path (${threw})`);
+    }
   }
 
   process.stdout.write('\nthe command, end to end\n');
