@@ -405,8 +405,10 @@ async function run(opts) {
   return report;
 }
 
-// The report file is written once, from main(), after withLateRejections, so it never says
-// "ok": true on a run that exits 1 (issue #624). A failed write is kept as artifactsError and printed.
+// The report file is written once, from main(), after withLateRejections, so it always holds the
+// final verdict, late rejections included (issue #624). It records the app's verdict, not the exit
+// code: under --expect-fail a passing app is "ok": true and exits 1. A failed write is kept as
+// artifactsError and printed.
 function writeReport(opts, report) {
   if (!opts.artifactsDir || report.artifactsError) return report;
   try { fs.writeFileSync(path.join(opts.artifactsDir, opts.brainTab ? 'brain-tab-report.json' : 'smoke-report.json'), JSON.stringify(report, null, 2) + '\n'); }
