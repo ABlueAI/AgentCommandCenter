@@ -109,9 +109,8 @@ function foldTasks(records) {
       // its old ids (below and at its resume intent), so this check is now a backstop.
       const prev = byPane.get(r.pane_id);
       if (prev && prev !== t && prev.pane_id === r.pane_id) prev.pane_lost = true;
-      // A task that moves to a new pane gives up its old pane ids: a resume intent that names no pane
-      // leaves its old entry behind, and a receipt or a lane-less state for that old pane id would
-      // otherwise still reach this task (issue #629).
+      // A task that moves to a new pane gives up its old pane ids. Its start or resume intent already
+      // dropped them; this is a backstop for a move with no intent (issue #629).
       for (const [paneId, holder] of byPane) if (holder === t && paneId !== r.pane_id) byPane.delete(paneId);
       t.pane_id = r.pane_id;
       t.pane_lost = false;
