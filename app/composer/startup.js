@@ -17,7 +17,7 @@
 // file only, and the error log says so (issue #618).
 
 const path = require('path');
-const { createEventLog, ROTATE_AT_BYTES } = require('./event-log');
+const { createEventLog, ROTATE_AT_BYTES, PROBLEM } = require('./event-log');
 const { recoveryCard } = require('./recovery');
 
 const COMPOSER_DIR = 'composer';
@@ -61,10 +61,10 @@ function composerStartup(options) {
         card.log.problems.length ? `${card.log.problems.length} log problem(s) are named on it` : null,
         card.paused ? 'Pause all is on and is recorded in this log' : null].filter(Boolean).join(' and ');
       const reason = `the event log is ${mib} MiB and was not archived: ${why}; it is archived at a start-up where the card shows nothing, and is refused at 64 MiB`;
-      say(`[composer] ${reason}`);
+      say(`[composer] event log ${PROBLEM.NEAR_LIMIT}: ${reason}`);
       // Name it on the card too: a task that stays on the card across start-ups keeps the log growing,
       // and an error-log line alone would not be seen.
-      rb = { ...rb, problems: [...rb.problems, { kind: 'log_near_limit', reason }] };
+      rb = { ...rb, problems: [...rb.problems, { kind: PROBLEM.NEAR_LIMIT, reason }] };
       card = recoveryCard(rb, live, ctx);
     } else {
       const done = log.archive();

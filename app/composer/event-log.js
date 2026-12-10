@@ -39,6 +39,7 @@ const PROBLEM = Object.freeze({
   UNREADABLE: 'unreadable',
   WRITE_FAILED: 'write_failed',
   ARCHIVE_FAILED: 'archive_failed',
+  NEAR_LIMIT: 'log_near_limit', // set by the start-up step when a big log was not archived
 });
 
 function errText(e) {
