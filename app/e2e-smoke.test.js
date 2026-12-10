@@ -97,8 +97,7 @@ assert(smoke.titleShowsBoot('Mako (dev) · abc1234') && smoke.titleShowsBoot('Ma
       const blocked = smoke.writeReport({ artifactsDir: path.join(dir, 'smoke-report.json') }, passed);
       assert(typeof blocked.artifactsError === 'string' && blocked.artifactsError !== '' && passed.artifactsError === undefined,
         'a failed write is kept as artifactsError on a copy of the report, not swallowed');
-      assert(blocked.artifactsError === smoke.writeReport({ artifactsDir: path.join(dir, 'smoke-report.json') }, passed).artifactsError
-        && !/removing the earlier report/.test(blocked.artifactsError),
+      assert(!/could not remove/.test(blocked.artifactsError),
         'a "folder" that is a file has no earlier report under it to remove, so only the write failure is kept');
       // Issue #637: when no report is written, an earlier run's report in the same folder is removed,
       // so an old "ok": true is never left standing for this run.
@@ -108,6 +107,7 @@ assert(smoke.titleShowsBoot('Mako (dev) · abc1234') && smoke.titleShowsBoot('Ma
       const skipped = smoke.writeReport({ artifactsDir: dir }, earlier);
       assert(skipped === earlier && !fs.existsSync(path.join(dir, 'smoke-report.json')),
         'a run whose artifacts folder already failed writes no report and removes the earlier run\'s (issue #637)');
+      assert(fs.existsSync(path.join(dir, 'brain-tab-report.json')), 'the other run\'s report in the same folder is left alone');
       assert(smoke.writeReport({ artifactsDir: dir }, earlier) === earlier, 'with no earlier report there, the skip is unchanged');
       fs.writeFileSync(path.join(dir, 'smoke-report.json'), stale);
       const unwritable = { ok: true, failures: [], unhandledSeen: 1n };
@@ -117,9 +117,13 @@ assert(smoke.titleShowsBoot('Mako (dev) · abc1234') && smoke.titleShowsBoot('Ma
       fs.rmSync(path.join(dir, 'brain-tab-report.json'), { force: true });
       fs.mkdirSync(path.join(dir, 'brain-tab-report.json')); // a folder where the report would go: removing it fails
       const stuck = smoke.writeReport({ artifactsDir: dir, brainTab: true }, earlier);
-      assert(stuck !== earlier && /^earlier; removing the earlier report: /.test(stuck.artifactsError) && earlier.artifactsError === 'earlier'
+      assert(stuck !== earlier && stuck.artifactsError.startsWith(`earlier; could not remove ${path.join(dir, 'brain-tab-report.json')}, so whatever is there is NOT this run's report: `) && earlier.artifactsError === 'earlier'
         && fs.existsSync(path.join(dir, 'brain-tab-report.json')),
-        'a removal that fails is added to artifactsError on a copy, and nothing else is removed');
+        'a removal that fails is added to artifactsError on a copy, naming the file and saying it is not this run\'s report, and nothing else is removed');
+      const bothFail = smoke.writeReport({ artifactsDir: dir, brainTab: true }, passed);
+      assert(typeof bothFail.artifactsError === 'string' && !bothFail.artifactsError.startsWith('null')
+        && /^[^;]+; could not remove .*NOT this run's report: /.test(bothFail.artifactsError) && passed.artifactsError === undefined,
+        'a failed write followed by a failed removal keeps the write\'s own error first, then the removal\'s');
       const runAt = src.indexOf('async function run('), writeAt = src.indexOf('function writeReport(');
       assert(runAt >= 0 && writeAt > runAt && !/report\.json/.test(src.slice(runAt, writeAt)),
         'run() itself names no report file; only writeReport, after it, does');
