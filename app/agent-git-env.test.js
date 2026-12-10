@@ -100,9 +100,10 @@ const FINE = 'github_pat_' + '11ABCDEFG0123456789abc_' + 'x'.repeat(59);
     // the two stay in step, so a changed ID can't keep an old source note.
     const src = fs.readFileSync(path.join(__dirname, 'agent-git-env.js'), 'utf8');
     const id = AGENT_NOREPLY_EMAIL.split('+')[0];
-    const note = /\/\/ (\d+) is ABlueAgent's numeric GitHub user ID[^]*?Source: GitHub's REST API, [^]*?read \d{4}-\d{2}-\d{2}/.exec(src);
-    assert(note !== null && note[1] === id && id === '344505663',
-      `the noreply address's user ID (${id}) is the one its source comment names (got ${note && note[1]})`);
+    const note = /\/\/ (\d+) is ABlueAgent's numeric GitHub user ID[^]*?Source: GitHub's REST API, read \d{4}-\d{2}-\d{2}[^]*?\/\/ {3}gh api \S+ --jq \S+\r?\n/.exec(src);
+    assert(note !== null && note[1] === id,
+      `the noreply address's user ID (${id}) is the one its source comment names, with the command on one line (got ${note && note[1]})`);
+    assert(id === '344505663', `the noreply address's user ID is ABlueAgent's, 344505663 (GitHub REST API, 2026-12-10; got ${id})`);
   }
   assert(Object.keys(env).every((k) => AGENT_GIT_ENV_KEYS.includes(k)), 'every emitted name is a reserved identity name');
   assert(!('GITHUB_TOKEN' in env), 'only GH_TOKEN is emitted (GITHUB_TOKEN is reserved, not set)');
