@@ -609,6 +609,26 @@ async function suite() {
         `a path that can't be resolved throws, saying why (${threw})`);
     } finally { fs.realpathSync = realReal; }
   }
+  {
+    // #602's follow-up: the role prompt's and the report's checks name their own path, not the test
+    // set's, when they can't finish (the test set itself resolves fine here).
+    const outside = tempSet((d) => { d.private = true; });
+    const set = replay.loadTestSet(outside.file);
+    const rolePrompt = path.resolve(set.dir, set.role_prompt_file);
+    const out = path.join(outside.dir, 'r.json');
+    const realReal = fs.realpathSync;
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    for (const [target, label] of [[rolePrompt, `its role prompt (${rolePrompt})`], [out, `the report path (${out})`]]) {
+      fs.realpathSync = (p, ...rest) => {
+        if (p === target) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+        return realReal(p, ...rest);
+      };
+      let threw = '';
+      try { cli.privacyRefusal(set, { testSet: outside.file, out }); } catch (e) { threw = e.message; } finally { fs.realpathSync = realReal; }
+      assert(new RegExp(`^while checking ${esc(label)}: can't resolve ${esc(target)} \\(EACCES\\)`).test(threw),
+        `a check that can't finish on ${label.split(' (')[0]} names that path (${threw})`);
+    }
+  }
 
   process.stdout.write('\nthe command, end to end\n');
   {
