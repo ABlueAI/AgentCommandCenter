@@ -151,16 +151,20 @@ process.stdout.write('\nS31: EXPLICIT TOOL SETS\n');
     // level here fails npm test, not only the E2E job.
     const { EXPECTED_LEVEL_ARGS } = require('./e2e/cut-check-scenarios');
     const expectedText = (want) => ` --allowedTools '${want.allowed}' --disallowedTools '${want.disallowed}' --permission-mode ${want.mode}`;
+    const builtFor = (level) => authorityArgs(applyAuthority(roleBuilder, level), PHRASE_DENY_RULES);
+    // The one comparison: the loop below and the planted drifts both go through it.
+    const tableMatches = (level, want) => builtFor(level) === expectedText(want);
     assert(Object.keys(EXPECTED_LEVEL_ARGS).sort().join() === [LEVEL.MINIMUM, LEVEL.MEDIUM, LEVEL.HIGH].sort().join(),
       'the E2E step-40 table names exactly the three local levels');
     for (const [level, want] of Object.entries(EXPECTED_LEVEL_ARGS)) {
-      const built = authorityArgs(applyAuthority(roleBuilder, level), PHRASE_DENY_RULES);
-      assert(built === expectedText(want), `${level}: the E2E step-40 table expects what authorityArgs builds (built ${JSON.stringify(built)})`);
+      assert(tableMatches(level, want), `${level}: the E2E step-40 table expects what authorityArgs builds (built ${JSON.stringify(builtFor(level))})`);
     }
-    // A drift the check must catch: High losing Edit in the table only.
-    const drifted = Object.assign({}, EXPECTED_LEVEL_ARGS.high, { allowed: 'Read(/**),TodoWrite' });
-    assert(authorityArgs(applyAuthority(roleBuilder, LEVEL.HIGH), PHRASE_DENY_RULES) !== expectedText(drifted),
-      'planted drift: a table entry that no longer matches authorityArgs is caught');
+    // Drifts the check must catch, one per field: a table entry that no longer matches authorityArgs.
+    const highRow = EXPECTED_LEVEL_ARGS[LEVEL.HIGH];
+    for (const [field, value] of [['mode', 'acceptEdits'], ['allowed', 'Read(/**),TodoWrite'], ['disallowed', `Edit,${highRow.disallowed}`]]) {
+      assert(!tableMatches(LEVEL.HIGH, Object.assign({}, highRow, { [field]: value })), `planted drift: High's ${field} changed in the table only is caught`);
+    }
+    assert(Object.values(EXPECTED_LEVEL_ARGS).every(Object.isFrozen), 'every row of the E2E step-40 table is frozen, so no suite can change what another reads');
   }
   // S79: extra deny rules join the level's one --disallowedTools list, never a second one.
   const extra = ['Read(//**/x.json)', 'Edit(//**/x.json)'];

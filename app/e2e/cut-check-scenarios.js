@@ -87,9 +87,9 @@ function sessionRecord(sessionId, worktree, ageMs, extra) {
 // ordinary suite, so a drift fails `npm test` and not only the Windows E2E job (#643).
 const PHRASE = 'Read(//**/mako-safe-phrase.json),Edit(//**/mako-safe-phrase.json)';
 const EXPECTED_LEVEL_ARGS = Object.freeze({
-  minimum: { mode: 'plan', allowed: 'Read(/**),TodoWrite', disallowed: `Edit,Write,NotebookEdit,${PHRASE}` },
-  medium: { mode: 'acceptEdits', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: PHRASE },
-  high: { mode: 'auto', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: PHRASE },
+  minimum: Object.freeze({ mode: 'plan', allowed: 'Read(/**),TodoWrite', disallowed: `Edit,Write,NotebookEdit,${PHRASE}` }),
+  medium: Object.freeze({ mode: 'acceptEdits', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: PHRASE }),
+  high: Object.freeze({ mode: 'auto', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: PHRASE }),
 });
 
 const SCENARIOS = [
