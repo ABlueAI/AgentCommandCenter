@@ -145,6 +145,22 @@ process.stdout.write('\nS31: EXPLICIT TOOL SETS\n');
     }
     const docsText = fs.readFileSync(path.join(__dirname, '..', 'docs', 'AUTHORITY-LEVELS.md'), 'utf8');
     assert(docsText.includes('`' + PHRASE_DENY_RULES.join(',') + '`'), 'the docs name the exact safe-phrase rules');
+
+    // #643: the Windows E2E check for checklist step 40 writes out what each level passes to a
+    // Claude pane (EXPECTED_LEVEL_ARGS). It must match what authorityArgs builds, so a change to a
+    // level here fails npm test, not only the E2E job.
+    const { EXPECTED_LEVEL_ARGS } = require('./e2e/cut-check-scenarios');
+    const expectedText = (want) => ` --allowedTools '${want.allowed}' --disallowedTools '${want.disallowed}' --permission-mode ${want.mode}`;
+    assert(Object.keys(EXPECTED_LEVEL_ARGS).sort().join() === [LEVEL.MINIMUM, LEVEL.MEDIUM, LEVEL.HIGH].sort().join(),
+      'the E2E step-40 table names exactly the three local levels');
+    for (const [level, want] of Object.entries(EXPECTED_LEVEL_ARGS)) {
+      const built = authorityArgs(applyAuthority(roleBuilder, level), PHRASE_DENY_RULES);
+      assert(built === expectedText(want), `${level}: the E2E step-40 table expects what authorityArgs builds (built ${JSON.stringify(built)})`);
+    }
+    // A drift the check must catch: High losing Edit in the table only.
+    const drifted = Object.assign({}, EXPECTED_LEVEL_ARGS.high, { allowed: 'Read(/**),TodoWrite' });
+    assert(authorityArgs(applyAuthority(roleBuilder, LEVEL.HIGH), PHRASE_DENY_RULES) !== expectedText(drifted),
+      'planted drift: a table entry that no longer matches authorityArgs is caught');
   }
   // S79: extra deny rules join the level's one --disallowedTools list, never a second one.
   const extra = ['Read(//**/x.json)', 'Edit(//**/x.json)'];
