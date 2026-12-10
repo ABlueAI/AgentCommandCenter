@@ -182,6 +182,9 @@ assert(digest.includes('If it returns 404 with the message "ABlueAgent is not a 
   && digest.includes('a 404 with another message included, say "Agent account: not checked (<status>: <message>)"')
   && digest.includes('never write "lost" on anything but that 404'),
   'digest says LOST only on the "is not a user" 404; any other 404 or failure is "not checked", visibly');
+assert(digest.includes('"NOT READY: AGENT ACCOUNT LOST, see runbook" if step 1(b) found the 404 with the message "ABlueAgent is not a user" (any other failure there is only an "Agent account: not checked" line), otherwise the gate line')
+  && !digest.includes('if step 1(b) found a 404,'),
+  'digest step 3 leads with AGENT ACCOUNT LOST only on the "is not a user" 404, the same condition as step 1(b) (Codex finding on #588)');
 assert(digest.includes('"Agent account: no write access (<permission>)"') && digest.includes('other than write or admin')
   && digest.includes('plus each "Agent account:" line from step 1(b) that applies'),
   'digest reports an agent account without write access as a line of its own');
