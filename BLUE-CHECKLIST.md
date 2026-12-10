@@ -1185,6 +1185,12 @@ you upgrade (step 8).
   - Pull `main` in your usual (stable) copy, not the dev copy, and restart Mako fully. The top bar
     shows `5h –`, `Week –`, "No usage yet" and a **Set up** button. Click **Set up** (it copies one
     line), then close Mako.
+  - If you already set this up and your `"statusLine"` command starts with `node ` (before #593's
+    fix), the **Set up** button won't show, since the panel already has figures. Instead, open
+    `%USERPROFILE%\.claude\settings.json` in Notepad and, in that `"command"`, replace the leading
+    `node ` with `\"C:/Program Files/nodejs/node.exe\" ` (backslashes, quotes and the space exactly
+    as here; if Node.js is installed elsewhere, its node.exe path with forward slashes). Save, and run
+    the PowerShell check in the next bullet. Otherwise:
   - Open `%USERPROFILE%\.claude\settings.json` in Notepad. If it already has a `"statusLine"`, stop
     and tell an agent (this would replace it); likewise if the file doesn't exist or is just `{}`.
     Otherwise paste the copied line on a new line right
@@ -1810,7 +1816,9 @@ open PRs (#253 and #254).
     docs/COMMANDER.md "Permissions" says what that leaves open.)
   - Set Mako's usage status line on H1. Open `%USERPROFILE%\.claude\settings.json` (create it with
     `{}` if missing). If it already has a `statusLine`, stop and ask an agent. Otherwise add
-    `"statusLine": { "type": "command", "command": "node \"D:/Mako/command/app/usage/usage-statusline.js\"" }`,
+    `"statusLine": { "type": "command", "command": "\"C:/Program Files/nodejs/node.exe\" \"D:/Mako/command/app/usage/usage-statusline.js\"" }`
+    (node.exe by its full path, never a bare `node`, #593; if Node.js is installed somewhere else on
+    H1, use that node.exe's full path, with forward slashes),
     then check the file still parses: `node -e "JSON.parse(require('fs').readFileSync(process.env.USERPROFILE+'/.claude/settings.json','utf8'));console.log('ok')"`
     must print `ok`.
   - On claude.ai/code/routines, open "Mako evening digest" and remove its connectors (it only reads
@@ -2112,6 +2120,23 @@ window-handle form of the call); this step checks that once.
     "step 111: no Hello prompt", and a follow-up switches to the window-handle call.
   - *Done when:* you tell any agent "step 111 done: the prompt showed and cancel changed nothing",
     or what you saw instead. It ticks this with the date, on your word.
+
+## From issue #587 (the fence hook's program path)
+
+Step 113 is a set-up step, not a PC check (D-095): it is one command, and Mako shows its own
+refusal until it is done.
+
+- [ ] **113. Re-run `scripts\sync-roles.ps1` once after the "Fix #587" PR merges.** **About 2
+  minutes**, on every PC Mako runs on (H1 and the laptop), before the next Web Scout, Operator,
+  Source Scout or Page Reader pane.
+  - Pull `main`, run `scripts\sync-roles.ps1` in PowerShell, and restart Mako fully (close every
+    window). The script now writes the full path of `node.exe` into those four roles' hook line
+    (it looks in `Program Files\nodejs`, never at PATH). If Node.js isn't installed there it stops
+    before changing anything and says so; install Node.js with its Windows installer and run it again.
+  - Until you do, those four panes refuse to start, and the Logs line says
+    `fence-policy-hook-interpreter-not-absolute-node`.
+  - *Done when:* you tell any agent "step 113 done", or an agent finds a fenced pane running with the
+    new role file. It ticks this with the date.
 
 ## Coming up this month (the runner will ask when it gets there)
 

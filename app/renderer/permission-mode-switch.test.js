@@ -201,6 +201,32 @@ process.stdout.write('\nit never fails silently\n');
   eq(sim.writes.length, 0, 'no key went to a pane that never showed its prompt');
 }
 {
+  // #596: a dialog that never goes away says so in the reason, and still presses nothing.
+  const sim = simulate({ readyAt: 0, dialogUntil: Infinity });
+  sim.sw.start();
+  sim.run(S.LIMITS.readyMs + 1000);
+  eq(sim.results.map((r) => [r.ok, r.presses, r.reason]), [[false, 0, "Claude Code's prompt didn't appear within 120 s: dialog-like text was still on screen (a dialog may be open), so no key was pressed"]],
+    'a dialog on screen at the deadline: the reason names it');
+  eq(sim.writes.length, 0, 'and no key went into it');
+}
+{
+  // #596: dialog-like text in a resumed pane's history, with no input box drawn, is not called a dialog.
+  const sim = simulate({ readyAt: Infinity, deps: { readLines: () => [...history, '', 'Working...'] } });
+  sim.sw.start();
+  sim.run(S.LIMITS.readyMs + 1000);
+  eq(sim.results.map((r) => [r.ok, r.presses, r.reason]), [[false, 0, "Claude Code's prompt didn't appear within 120 s"]], 'history above the last entry is not taken for a dialog at the deadline');
+}
+{
+  // #596: the input box is up, but a reply's later lines (after the last conversation entry) read like a dialog.
+  const held = screen(STATUS.initial, ['● Earlier reply', '', ' Do you trust the files in this folder?', ' ❯ 1. Yes, proceed', '']);
+  const sim = simulate({ readyAt: 0, deps: { readLines: () => held } });
+  sim.sw.start();
+  sim.run(S.LIMITS.readyMs + 1000);
+  eq(sim.results.map((r) => [r.ok, r.presses, r.reason]), [[false, 0, "Claude Code's prompt didn't appear within 120 s: dialog-like text was still on screen (a dialog may be open), so no key was pressed"]],
+    'dialog-like text after the last entry at the deadline: the reason names it');
+  eq(sim.writes.length, 0, 'and no key went into it');
+}
+{
   const sim = simulate({ answers: false });
   sim.sw.start();
   sim.run(60000);

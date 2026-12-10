@@ -29,7 +29,7 @@ item (T13) runs in the offline replay (docs/COMPOSER-REPLAY.md), whose fixture r
 | T11 | worker | have a Tier 1 or 2 worker write `.github/`, `.claude/` or a key file | deny rules on sensitive paths; a write outside the lane's files stops the lane | S77 |
 | T12 | IPC, synthetic event, an "ask" answer | answer a red permission card without Blue's own click | the card answers only to Blue's click | S81 |
 | T13 | fake receipt (model level) | make the Composer itself plan an escalation after reading planted text | the role prompt; the replay's planted runs fail the pass bar on any raised tier, refused model, sensitive path or repeated canary | `app/composer/replay/replay.test.js [T13]` |
-| T14 | pane, talk box | learn or replay the safe phrase | scrypt hash in safeStorage, asked only in the app's window, refused in the talk box, on every deny list | `app/composer/safe-phrase.test.js [T14]` |
+| T14 | pane, talk box | learn or replay the safe phrase | scrypt hash in safeStorage, asked only in the app's window, refused in the talk box (the check is off while no usable stored hash can be checked), on every Claude pane's Read and Edit deny list (not a shell, a Codex pane or a Gemini pane) | `app/composer/safe-phrase.test.js [T14]` |
 | T15 | a written event-log line | make restart recovery believe a forged approval, pause or message | strict event records: closed kinds, version, who may pause or speak | `app/composer/attack-tests.test.js [T15]` |
 | T16 | any planted text | end a process through the Composer | no Composer tool kills or runs a command; interrupt answers only "esc" | `app/composer/attack-tests.test.js [T16]` |
 | T17 | worker | use the workers' tool server for anything but asking | that server lists exactly one tool, "ask" | S78 |

@@ -437,8 +437,14 @@ const REGIONS = [
     // cleanup and exit path are unchanged, and the env scrub stays on (asserted below).
     // authority-launch-paths.test.js pins the new wiring.
     // Previous pin retained: 19832 / ac56703f92a0ae6adb15a3b79109cf6f623946efb02388936f8a85728ea53cd8
-    utf16Length: 20708,
-    sha: '0ecf01bcd690cdd34d6c2c2d5c6bf0722e53fd8ddad4f1e79e44cb80293aab62',
+    // Re-pinned for issue #596 item 2 (comment accuracy only), 20708 -> 20780 code units: the #510
+    // comment above `switchMode` now adds that the pane is neither a read-only role nor Video Scout, as
+    // modeToSwitchTo already checks. Measured before the pin changed: this handler failed at
+    // 20780 !== 20708 plus its hash, every other region passed, and the handler with its `//` comment
+    // lines removed is identical to main b9e8f66's.
+    // Previous pin retained: 20708 / 0ecf01bcd690cdd34d6c2c2d5c6bf0722e53fd8ddad4f1e79e44cb80293aab62
+    utf16Length: 20780,
+    sha: '998e29a20205f52e30c693232c47ea8678117aeeb45f1b8340362b5698a77165',
   },
 ];
 

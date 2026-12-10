@@ -3,7 +3,40 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-09 by the PR sweeper's fourth status PR of the day (covers main up to 6846521:
+Updated 2026-12-09 by the PR sweeper's sixth status PR of the day (covers main up to b9e8f66:
+PR #589, fixes #523: AGENTS.md's level-two build-ahead refuses a base whose own changes touch a
+sensitive area, pinned by a test; PR #590, fixes #561: docs/decisions/OSS-build-mode.md gets its
+"Sources (D-125)" section (Claude Squad as S95's one main source, its commit to be pinned in S95's
+depth check, and the baseline for S95's measured test); PR #591, fixes #551: the Composer replay
+command refuses a private test set, its role prompt or its report kept inside an Obsidian vault;
+PR #592, fixes #587 (security, MEDIUM; title and severity only): the four fenced role files name
+`node.exe` by its full path in their hook line; PR #599, fixes #598: the commander tick test also
+catches extra spaces, line breaks and chained commands after "with", "run" or "then". No plan row
+becomes `DONE`: none of these is a plan session's PR (summaries: builder's reading of each PR's
+TLDR; verified: GitHub's REST API, read 2026-12-10 about 03:45 UTC, shows them merged between
+2026-12-09 23:11 and 2026-12-10 02:48 UTC). This fire merged `main` into no open PR: #357 still
+conflicts only where `main` already has its change, and the other conflicting PRs are stale or
+wait on Blue (verified: `git merge-tree` against `main` b9e8f66, PR sweeper).
+
+Before that: updated 2026-12-09 by the PR sweeper's fifth status PR of the day (covers main up to 4cabfe8:
+PR #515, fixes #510: a High Claude pane now ends up in auto mode with the env scrub still on (once
+its prompt is up, Mako presses Shift+Tab until the status line reads "auto mode on", and says so in
+Logs and on the High tag if it couldn't); PR #547: Blue's 2026-12-07 answers recorded as D-124 to
+D-127 (S80's Composer input approved, the pattern-mining rule, the pattern-mine audit answers, no
+number without a source), carried into AGENTS.md, docs/PLAN-1.1.md and 10 OSS records; PR #582,
+fixes #579: the Composer replay also catches drive-relative, PowerShell, chained environment
+variable and `~user` roots; PR #585, fixes #584: the Page Reader's MCP config names Node.js by its
+full path from Mako's helper-programs lookup, and refuses visibly if Node isn't found. No plan row
+becomes `DONE`: none of these is a plan session's PR (summaries: builder's reading of each PR's
+TLDR; verified: GitHub's REST API, read 2026-12-09 about 22:55 UTC, shows them merged on
+2026-12-09 between 20:53 and 21:00 UTC).
+The sweeper merged `main` 4cabfe8 into #311, #402, #500, #540 and #170 (test-pin and plan-row
+conflicts, both sides kept; #170's `pty-start` pin is main's plus S35's same +353 code units) and
+marked #588 ready; #357 again got no merge, since a merge would leave it no diff (verified:
+`git merge-tree` against `main` 4cabfe8 and each open PR, a test merge of #357, and each merged
+branch's own tests, PR sweeper).
+
+Before that: updated 2026-12-09 by the PR sweeper's fourth status PR of the day (covers main up to 6846521:
 PR #512, S79, the safe phrase (issue #429): Tier 3 lanes wait for a phrase Blue sets in Settings,
 kept only as a scrypt hash in Windows-protected storage, typed only in Mako's own window, one
 approval per lane, 3 wrong tries lock it for 15 minutes, and a reset goes through Windows Hello
