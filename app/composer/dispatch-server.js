@@ -608,7 +608,7 @@ function resultText(name, ok) {
   const { pane_id, receipt_state, ...rest } = ok;
   const parts = [`read_receipt for pane ${pane_id}: receipt_state ${receipt_state}.`];
   if (Object.keys(rest).length) {
-    parts.push('The receipt as the worker wrote it, checked against its fixed fields (JSON):', { untrusted: JSON.stringify(rest), source: 'receipt' });
+    parts.push('The worker\'s text in this answer, as JSON:', { untrusted: JSON.stringify(rest), source: 'receipt' });
   }
   return spotlight.buildPrompt(parts).text;
 }

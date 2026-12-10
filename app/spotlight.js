@@ -11,12 +11,12 @@
 //      Mako's own checks, zero-width characters, bidirectional controls and variation selectors.
 //      Each count comes back as a notice ("stripped 3 hidden characters (...) from <source>") that
 //      the caller shows to Blue.
-//   2. Prose is datamarked: every run of spaces and tabs becomes the marker U+02C6 (ˆ), so text that
+//   2. Prose is datamarked: every run of spaces and tabs becomes the marker U+02C6 (a modifier circumflex), so text that
 //      reads as an instruction is visibly part of the data. Newlines are kept, so Markdown and
 //      timecodes keep their lines. Code is delimited only (datamarking may hurt code; the record).
 //   3. The piece is delimited by a BEGIN and an END line that carry a random tag, new for every
 //      prompt, so text inside can't close the block early: it can't know the tag.
-// At the top of the prompt, three trusted lines say what the blocks are and what ˆ means.
+// At the top of the prompt, three trusted lines say what the blocks are and what U+02C6 means.
 //
 // Failures refuse visibly: anything that isn't a string, an unknown source or kind, or a tag that
 // shows up inside the text throws a SpotlightError; nothing is passed on unmarked.
@@ -30,7 +30,7 @@ class SpotlightError extends Error {
   constructor(message) { super(`spotlight: ${message}`); this.name = 'SpotlightError'; }
 }
 
-const DATAMARK = 'ˆ';
+const DATAMARK = '\u02C6';
 // Every untrusted source a prompt may carry, with the words a notice uses for it, and how it is
 // marked. A new source is added here, so its name and its kind are reviewed with it.
 const SOURCES = Object.freeze({
@@ -49,12 +49,12 @@ const KINDS = Object.freeze(['prose', 'code']);
 const HIDDEN_CLASSES = Object.freeze([
   // U+00AD soft hyphen, U+180E Mongolian vowel separator, U+200B to U+200D zero-width space,
   // non-joiner and joiner, U+2060 to U+2064 word joiner and invisible operators, U+FEFF BOM.
-  { key: 'zero_width', words: 'zero-width', re: /[­᠎​-‍⁠-⁤﻿]/gu },
+  { key: 'zero_width', words: 'zero-width', re: /[\u00AD\u180E\u200B-\u200D\u2060-\u2064\uFEFF]/gu },
   // U+061C Arabic letter mark, U+200E and U+200F LRM and RLM, U+202A to U+202E embeddings and
   // overrides, U+2066 to U+2069 isolates (the "Trojan Source" characters).
-  { key: 'bidi', words: 'bidirectional', re: /[؜‎‏‪-‮⁦-⁩]/gu },
+  { key: 'bidi', words: 'bidirectional', re: /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu },
   // U+FE00 to U+FE0F and U+E0100 to U+E01EF: variation selectors, which can carry hidden bytes.
-  { key: 'variation', words: 'variation-selector', re: /[︀-️\u{E0100}-\u{E01EF}]/gu },
+  { key: 'variation', words: 'variation-selector', re: /[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu },
 ]);
 const TAG_RE = /[\u{E0000}-\u{E007F}]/gu;
 const hiddenAscii = new HiddenASCIIScanner();
