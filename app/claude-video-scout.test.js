@@ -74,7 +74,7 @@ async function fixture(t, opts = {}) {
     if (exe === 'claude') {
       if (args.includes('auth')) return opts.authResult ?? stdout(opts.auth ?? auth);
       assert.equal(await fs.readFile(path.join(options.cwd, 'transcript.txt'), 'utf8'), opts.noAudio
-        ? '[The video has no audio track.]' : 'Synthetic narration.');
+        ? '[The video has no audio track.]' : ('transcript' in opts ? opts.transcript : 'Synthetic narration.'));
       claudeCalls++;
       if (opts.claudeResult) return opts.claudeResult;
       return claudeOk(opts.claudeText ? opts.claudeText(claudeCalls) : report);
@@ -116,7 +116,7 @@ async function fixture(t, opts = {}) {
     url, focus: 'Describe the color changes.', baseEnv: isolateEnv, settings: opts.settings,
     ...(opts.defaultTempRoot ? {} : { tempRoot: root }),
     ...(opts.removeDir ? { removeDir: opts.removeDir } : {}),
-    signal: new AbortController().signal, progress: () => {},
+    signal: new AbortController().signal, progress: opts.progress || (() => {}),
     locate: async (name) => {
       if (name === opts.missing) return null;
       return opts.locations?.[name] ?? name;
@@ -351,6 +351,31 @@ test('the frame cap spreads kept frames over the whole video, and batching split
   assert.deepEqual(planBatches(frames(7), 60).map((batch) => batch.length), [7]);
   // A request also stays under the image byte budget (18 MB raw), whatever the frame count.
   assert.deepEqual(planBatches(frames(10, 4 * 1024 * 1024), 60).map((batch) => batch.length), [4, 4, 2]);
+});
+
+test('S94: hidden characters in the transcript are stripped and named once in the progress lines', async (t) => {
+  const lines = [];
+  const { analyze, analysisCalls } = await fixture(t, {
+    candidates: candidatesOf(130), duration: 300, metadata: stdout({ duration: 300, live_status: 'not_live' }),
+    claudeText: (n) => (n <= 2 ? `notes for part ${n}` : report),
+    transcript: 'Synthetic\u200B narration.', progress: (line) => lines.push(line),
+  });
+  assert.equal(await analyze(), report);
+  assert.equal(analysisCalls().length, 3, 'the transcript went into both parts and the merge');
+  for (const { input } of analysisCalls()) assert.doesNotMatch(input, /\\u200b|\u200B/i, 'no prompt carries the hidden character');
+  const spot = lines.filter((line) => line.startsWith('Spotlighting:'));
+  assert.deepEqual(spot, ['Spotlighting: stripped 1 hidden character (1 zero-width) from the speech transcript.'],
+    'the notice is shown once per run, not once per prompt');
+});
+
+test('S94: a refusal from the Spotlighting marker ends the run with its reason, before anything is sent', async (t) => {
+  const spotlight = require('./spotlight');
+  const original = spotlight.buildPrompt;
+  spotlight.buildPrompt = () => { throw new spotlight.SpotlightError('fixture refusal'); };
+  t.after(() => { spotlight.buildPrompt = original; });
+  const { analyze, analysisCalls } = await fixture(t);
+  await assert.rejects(analyze(), (err) => err instanceof ScoutError && err.message === 'Spotlighting refused the prompt: spotlight: fixture refusal');
+  assert.equal(analysisCalls().length, 0, 'no prompt went to Claude');
 });
 
 test('more frames than one request holds go out in batches, then one merge request writes the report', async (t) => {

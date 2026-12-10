@@ -460,7 +460,14 @@ function transcriptPart(transcript) {
     ? transcript : { untrusted: transcript, source: 'transcript' };
 }
 function marked(parts) {
-  const built = spotlight.buildPrompt(parts);
+  let built;
+  try {
+    built = spotlight.buildPrompt(parts);
+  } catch (err) {
+    // A marker refusal (such as text that forges the block's end line) ends the run with its reason.
+    if (err instanceof spotlight.SpotlightError) throw new ScoutError(`Spotlighting refused the prompt: ${err.message}`);
+    throw err;
+  }
   return { text: built.text, notices: built.notices };
 }
 function buildMessage(frames, transcript, focus) {
@@ -677,9 +684,15 @@ async function analyzeVideo({ url, focus, settings: rawSettings, signal, progres
       throw new ScoutError(ESTIMATE_CANCELLED);
     }
 
-    // S94: a hidden-character notice is shown in the pane's progress, never dropped silently.
+    // S94: a hidden-character notice is shown in the pane's progress, never dropped silently, and
+    // once per run: the transcript goes into every part's prompt, so its notice would repeat.
+    const shown = new Set();
     const send = (built) => {
-      for (const notice of built.notices) progress(`Spotlighting: ${notice}.`);
+      for (const notice of built.notices) {
+        if (shown.has(notice)) continue;
+        shown.add(notice);
+        progress(`Spotlighting: ${notice}.`);
+      }
       return askClaude(built.message);
     };
     if (batches.length === 1) {

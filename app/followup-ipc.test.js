@@ -278,6 +278,20 @@ runAsyncSuite('followup-ipc', async () => {
     await ipc.handleAsk(ev, LIB_REQ('SECRET-QUESTION about facts'));
     assert(!counters.logs.some((l) => l.includes('spotlighting')), 'a clean report logs no spotlighting notice');
   }
+  {
+    const spotlight = require('./spotlight');
+    const original = spotlight.hiddenNotice;
+    spotlight.hiddenNotice = () => { throw new spotlight.SpotlightError('fixture'); };
+    try {
+      const { ipc, counters, ev } = makeIpc();
+      const r = await ipc.handleAsk(ev, LIB_REQ('SECRET-QUESTION about facts'));
+      assert(r.ok === false && r.error === 'report-mark-failed' && counters.logs.some((l) => l.includes('denied: report-mark-failed')),
+        'a marker failure is its own refusal, not "report unavailable"');
+    } finally { spotlight.hiddenNotice = original; }
+    const { followupErrorMessage } = require('./renderer/report-followup.js');
+    assert(/Spotlighting/.test(followupErrorMessage('report-mark-failed')),
+      'the renderer has words for the new refusal');
+  }
 
   // ── INTEGRATION: the REAL library-ipc handle table (superseded-List invalidation) ──────────
   {

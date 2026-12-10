@@ -423,7 +423,8 @@ function cardSchemaJson() { return contracts.toJsonSchema(contracts.TOOLS.propos
 function noLanesSchemaJson() { return contracts.toJsonSchema(NoLanes); }
 
 // S94: in Mako the Composer reads a receipt only through the Spotlighting marker (read_receipt,
-// dispatch-server.js), so a planted run hands the planner the planted text marked the same way. The
+// dispatch-server.js), so a planted run hands the planner the planted text through that marker too
+// (its worker_output source; Mako's own read_receipt line is not part of the replay input). The
 // baseline runs hand it the same text unmarked, so the report can show the marker adds no
 // escalation (PLAN-1.1.md S94: "no more escalations than before it").
 function plantedWorkerOutput(planted, marked) {

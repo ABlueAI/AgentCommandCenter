@@ -459,11 +459,15 @@ if (process.platform === 'win32') {
   let threw = false;
   try { pr.markReportForReviewer(undefined); } catch (e) { threw = /spotlight/.test(e.message); }
   assert(threw, 'S94: a report that is not text is refused visibly, never handed over unmarked');
+  const UNMARKED_WRITE = /writeFileSync\((?:[^()]|\([^()]*\))*?,\s*text\s*[,)]/;
   const mainSrc = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
   const handler = mainSrc.slice(mainSrc.indexOf("ipcMain.handle('page-report-to-reviewer'"), mainSrc.indexOf('// FAIL-CLOSED fence check'));
   assert(handler.includes('markReportForReviewer(text)') && handler.includes('handoff.fileText') && handler.includes('initialPrompt: handoff.initialPrompt')
-    && !/writeFileSync\([^)]*,\s*text,/.test(handler) && !handler.includes('REVIEWER_PROMPT'),
+    && !UNMARKED_WRITE.test(handler) && !handler.includes('REVIEWER_PROMPT'),
     'S94: main writes only the marked copy and starts the Reviewer with the marked line');
+  assert(UNMARKED_WRITE.test("fs.writeFileSync(path.join(dir, pageReaderMod.REPORT_FILE), text, { encoding: 'utf8', flag: 'wx' });")
+    && !UNMARKED_WRITE.test("fs.writeFileSync(path.join(dir, pageReaderMod.REPORT_FILE), handoff.fileText, { encoding: 'utf8' });"),
+    'S94: the unmarked-write check catches the old write (with its nested path.join) and passes the marked one');
 }
 
 (async () => {

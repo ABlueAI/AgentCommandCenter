@@ -39,6 +39,7 @@ const SOURCES = Object.freeze({
   video_report: { label: 'the video report', kind: 'prose' },
   page_report: { label: 'the Page Reader report', kind: 'prose' },
   receipt: { label: 'a worker\'s receipt', kind: 'prose' },
+  brief_evidence: { label: 'the evidence in a Composer brief', kind: 'prose' },
   worker_output: { label: 'a worker\'s output', kind: 'prose' },
   code: { label: 'code or a diff', kind: 'code' },
 });
@@ -55,6 +56,10 @@ const HIDDEN_CLASSES = Object.freeze([
   { key: 'bidi', words: 'bidirectional', re: /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu },
   // U+FE00 to U+FE0F and U+E0100 to U+E01EF: variation selectors, which can carry hidden bytes.
   { key: 'variation', words: 'variation-selector', re: /[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu },
+  // Characters that show as nothing or as a blank but are not whitespace, so datamarking would keep
+  // them: U+034F combining grapheme joiner, U+115F, U+1160, U+3164 and U+FFA0 Hangul fillers, U+2800
+  // braille blank, U+FFF9 to U+FFFB interlinear annotation, U+1D173 to U+1D17A musical format marks.
+  { key: 'blank', words: 'invisible or blank', re: /[\u034F\u115F\u1160\u3164\uFFA0\u2800\uFFF9-\uFFFB\u{1D173}-\u{1D17A}]/gu },
 ]);
 const TAG_RE = /[\u{E0000}-\u{E007F}]/gu;
 const hiddenAscii = new HiddenASCIIScanner();
@@ -68,7 +73,7 @@ function requireString(text, what) {
 // there was any (what the invisible characters spelled), for the caller to show, never to obey.
 function stripHidden(text) {
   requireString(text, 'the text to strip');
-  const counts = { tag: 0, zero_width: 0, bidi: 0, variation: 0 };
+  const counts = { tag: 0, zero_width: 0, bidi: 0, variation: 0, blank: 0 };
   let hidden_ascii = null;
   let out = text;
   if (hiddenAscii.scan(out).decision === 'block') {
@@ -81,7 +86,7 @@ function stripHidden(text) {
     const found = out.match(c.re);
     if (found) { counts[c.key] = found.length; out = out.replace(c.re, ''); }
   }
-  const total = counts.tag + counts.zero_width + counts.bidi + counts.variation;
+  const total = counts.tag + counts.zero_width + counts.bidi + counts.variation + counts.blank;
   return { text: out, counts, total, hidden_ascii };
 }
 
@@ -95,8 +100,9 @@ function noticeFor(source, stripped) {
 }
 
 // Datamarking: every run of horizontal whitespace becomes one marker. \s in JavaScript includes
-// the Unicode spaces (no-break, em, ideographic and the rest), so an attacker can't keep a real
-// space by spelling it differently. Line breaks stay.
+// the Unicode spaces (no-break, em, ideographic and the rest), and the blank characters that are not
+// whitespace are stripped first (the "blank" class above), so a space can't be kept by spelling it
+// another way that this code knows of. Line breaks stay.
 function datamark(text) {
   return requireString(text, 'the text to datamark').replace(/[^\S\r\n]+/g, DATAMARK);
 }

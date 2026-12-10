@@ -145,7 +145,7 @@ function createFollowupIpc(deps) {
       // Counts and the source's name only: never the report text or what hidden characters spelled.
       let hidden;
       try { hidden = spotlight.hiddenNotice(report, 'video_report'); }
-      catch { return refuse('report-unavailable'); }
+      catch { return refuse('report-mark-failed'); }
       if (hidden) logUsage(`[followup] spotlighting: ${hidden}`);
 
       // The runner's contract is resolve-never-reject, but a defect there must still fail closed

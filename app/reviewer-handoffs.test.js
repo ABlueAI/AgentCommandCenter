@@ -57,6 +57,7 @@ test('review diff names untracked additions before claiming the checkout is empt
   const refusals = [];
   const handler = loadHandler('ipcMain.handle', 'review-diff', {
     gitHardening: require('./git-hardening'),
+    spotlight: require('./spotlight'),
     process,
     launcherGate: { assess: () => ({ ok: true }) },
     isLaunchRequest: (req, fields) => Object.keys(req).every((key) => fields.includes(key)),
@@ -102,6 +103,9 @@ test('review diff names untracked additions before claiming the checkout is empt
   assert.equal(staged.ok, true);
   assert.equal(staged.files, 2);
   assert.match(fs.readFileSync(artifact, 'utf8'), /new content/);
+  // S94: the saved diff is one Spotlighting block (code: hidden characters stripped, not datamarked),
+  // whose tag the Reviewer's opening prompt names.
+  assert.match(fs.readFileSync(artifact, 'utf8'), new RegExp(`^Untrusted data follows[\\s\\S]*\\[BEGIN-UNTRUSTED-${staged.tag} source=code\\]\\n[\\s\\S]*\\[END-UNTRUSTED-${staged.tag}\\]\\n$`));
 
   // The message gives the total, names at most five files and cuts each name at 120 characters.
   const long = 'L'.repeat(130) + '.txt';

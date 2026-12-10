@@ -48,6 +48,7 @@ const { createLauncherIpc } = require('./launcher-ipc');
 // P12 adds the two launcher handlers as callers so they, too, refuse any non-trusted-window sender.
 const { createTrustedSenderGate } = require('./trusted-ipc-sender');
 const pageReaderMod = require('./page-reader');
+const spotlight = require('./spotlight');
 const pageReaderBrowser = require('./page-reader-browser');
 const { createUsageIpc } = require('./usage-ipc');
 const { defaultUsageFilePath } = require('./usage/usage-file');
@@ -1849,7 +1850,8 @@ ipcMain.handle('page-report-to-reviewer', async (e) => {
   try {
     handoff = pageReaderMod.markReportForReviewer(text);
   } catch (err) {
-    const reason = helperError(err);
+    // The marker's own refusals are fixed sentences (no page text); anything else is a bounded code.
+    const reason = err instanceof spotlight.SpotlightError ? err.message : helperError(err);
     reportIpcRefusal('page-report-to-reviewer spotlight', reason);
     return { ok: false, error: 'page-report-mark-failed', hint: `Could not mark the Page Reader report as untrusted (${reason}).` };
   }
@@ -1990,11 +1992,18 @@ ipcMain.handle('review-diff', async (e, req) => {
   }
   const file = path.join(dir.dir, fileName);
   if (!diff.trim()) return { ok: true, empty: true, fileName };
-  try { fs.writeFileSync(file, diff, 'utf8'); }
+  // S94: the diff is a worker's output, so the Reviewer reads it through the Spotlighting marker:
+  // hidden characters stripped and counted, the diff delimited (never datamarked: it is code) by a
+  // tag the opening prompt names. The notices go back for the renderer to show in Logs.
+  let marked;
+  try { marked = spotlight.markDocument({ untrusted: diff, source: 'code' }); }
+  catch (e) { return { ok: false, error: `Could not mark the review diff as untrusted: ${String((e && e.message) || e)}` }; }
+  const saved = marked.text + '\n';
+  try { fs.writeFileSync(file, saved, 'utf8'); }
   catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
   const files = (diff.match(/^diff --git /gm) || []).length;
-  // #477: the size of the file as written (UTF-8 bytes), not diff.length (UTF-16 code units).
-  return { ok: true, fileName, files, bytes: Buffer.byteLength(diff, 'utf8') };
+  // #477: the size of the file as written (UTF-8 bytes), not its length in UTF-16 code units.
+  return { ok: true, fileName, files, bytes: Buffer.byteLength(saved, 'utf8'), tag: marked.tag, notices: marked.notices };
 });
 
 // ---- IPC: one-click launchers ----------------------------------------------
