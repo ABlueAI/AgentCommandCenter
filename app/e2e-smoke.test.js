@@ -97,10 +97,29 @@ assert(smoke.titleShowsBoot('Mako (dev) · abc1234') && smoke.titleShowsBoot('Ma
       const blocked = smoke.writeReport({ artifactsDir: path.join(dir, 'smoke-report.json') }, passed);
       assert(typeof blocked.artifactsError === 'string' && blocked.artifactsError !== '' && passed.artifactsError === undefined,
         'a failed write is kept as artifactsError on a copy of the report, not swallowed');
-      const earlier = { ok: true, failures: [], artifactsError: 'earlier' };
+      assert(blocked.artifactsError === smoke.writeReport({ artifactsDir: path.join(dir, 'smoke-report.json') }, passed).artifactsError
+        && !/removing the earlier report/.test(blocked.artifactsError),
+        'a "folder" that is a file has no earlier report under it to remove, so only the write failure is kept');
+      // Issue #637: when no report is written, an earlier run's report in the same folder is removed,
+      // so an old "ok": true is never left standing for this run.
+      const stale = JSON.stringify({ ok: true, failures: [] });
+      fs.writeFileSync(path.join(dir, 'smoke-report.json'), stale);
+      const earlier = { ok: false, failures: ['x'], artifactsError: 'earlier' };
       const skipped = smoke.writeReport({ artifactsDir: dir }, earlier);
-      assert(skipped === earlier && JSON.parse(fs.readFileSync(path.join(dir, 'smoke-report.json'), 'utf8')).ok === false,
-        'a run whose artifacts folder already failed writes no report (the file from the late-rejection write is untouched)');
+      assert(skipped === earlier && !fs.existsSync(path.join(dir, 'smoke-report.json')),
+        'a run whose artifacts folder already failed writes no report and removes the earlier run\'s (issue #637)');
+      assert(smoke.writeReport({ artifactsDir: dir }, earlier) === earlier, 'with no earlier report there, the skip is unchanged');
+      fs.writeFileSync(path.join(dir, 'smoke-report.json'), stale);
+      const unwritable = { ok: true, failures: [], unhandledSeen: 1n };
+      const failedWrite = smoke.writeReport({ artifactsDir: dir }, unwritable);
+      assert(typeof failedWrite.artifactsError === 'string' && failedWrite.artifactsError !== '' && !fs.existsSync(path.join(dir, 'smoke-report.json')),
+        'a write that fails keeps its error and removes the earlier run\'s report (issue #637)');
+      fs.rmSync(path.join(dir, 'brain-tab-report.json'), { force: true });
+      fs.mkdirSync(path.join(dir, 'brain-tab-report.json')); // a folder where the report would go: removing it fails
+      const stuck = smoke.writeReport({ artifactsDir: dir, brainTab: true }, earlier);
+      assert(stuck !== earlier && /^earlier; removing the earlier report: /.test(stuck.artifactsError) && earlier.artifactsError === 'earlier'
+        && fs.existsSync(path.join(dir, 'brain-tab-report.json')),
+        'a removal that fails is added to artifactsError on a copy, and nothing else is removed');
       const runAt = src.indexOf('async function run('), writeAt = src.indexOf('function writeReport(');
       assert(runAt >= 0 && writeAt > runAt && !/report\.json/.test(src.slice(runAt, writeAt)),
         'run() itself names no report file; only writeReport, after it, does');

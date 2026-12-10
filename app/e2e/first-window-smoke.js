@@ -409,11 +409,21 @@ async function run(opts) {
 // final verdict, late rejections included (issue #624). It records the app's verdict, not the exit
 // code: under --expect-fail a passing app is "ok": true and exits 1. A failed write is kept as
 // artifactsError and printed.
+// When no report is written (the artifacts folder already failed, or the write did), a report left
+// by an earlier run in the same folder is removed, so the folder never shows an old verdict as this
+// run's (issue #637). A missing file is fine, and so is a "folder" that is a file (ENOTDIR: nothing
+// can be under it); any other failed removal joins artifactsError. Only that one file, never recursive.
 function writeReport(opts, report) {
-  if (!opts.artifactsDir || report.artifactsError) return report;
-  try { fs.writeFileSync(path.join(opts.artifactsDir, opts.brainTab ? 'brain-tab-report.json' : 'smoke-report.json'), JSON.stringify(report, null, 2) + '\n'); }
-  catch (e) { return Object.assign({}, report, { artifactsError: oneLine(e) }); }
-  return report;
+  if (!opts.artifactsDir) return report;
+  const file = path.join(opts.artifactsDir, opts.brainTab ? 'brain-tab-report.json' : 'smoke-report.json');
+  let error = report.artifactsError || null;
+  if (!error) {
+    try { fs.writeFileSync(file, JSON.stringify(report, null, 2) + '\n'); return report; }
+    catch (e) { error = oneLine(e); }
+  }
+  try { fs.rmSync(file, { force: true }); }
+  catch (e) { if (e.code !== 'ENOTDIR') error = `${error}; removing the earlier report: ${oneLine(e)}`; }
+  return error === report.artifactsError ? report : Object.assign({}, report, { artifactsError: error });
 }
 
 async function main() {
