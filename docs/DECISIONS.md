@@ -226,6 +226,20 @@ Mako main, not verified here; PR #544). They stay below as what Blue said on 202
 | **D-100: rail favourites and sorting go inside S73**, the agent-list redesign in PR #402: Blue can favourite and sort projects so his chosen ones always stay on the rail. Blue's exception to the 2026-12-01 scope freeze (AGENTS.md "Scope freeze": from 2026-12-01, anything new that isn't vital to security goes to the 1.2 queue, and an agent never adds to 1.1 on its own). | "yes, inside S73 (the agent-list redesign in #402" |
 | **D-101: the account guard in PR #345 fails closed.** PR #345 sets the hook's `onFailure: "block"` and makes unreadable hook input refuse, so a guard that can't run refuses visibly. It replaces, for the guard's failure mode only, the 2026-11-04 entry's "everything else goes ahead" (on `main`, `.claude/settings.json` leaves `onFailure` unset). PR #345 records the details in its own 2026-12-03 entry; this line gives the decision its number. | "a - yes block" |
 
+## 2026-12-03: the account guard fails closed; Claude may push to PR #345 (issue #85)
+
+Blue answered PR #345's two `@ABlueAI needs Blue:` questions on 2026-12-03 in his main chat; his
+words are quoted as the hand-off for this session relayed them (not verified here: this cloud
+session can't see that chat). It replaces, for the account guard's failure mode only, the
+2026-11-04 entry's "everything else goes ahead" (No PR work under Blue's own GitHub login). 🤖 marks
+lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **The account guard fails closed.** `.claude/settings.json` sets `onFailure: "block"` on the hook, so Claude Code refuses a Bash or PowerShell call when the hook can't start, crashes or times out, and the hook itself refuses input it can't read (not JSON, no tool name, no string command) and any internal error. Unchanged: when gh can't say who is logged in, `gh pr create` and `gh pr ready` still go ahead with a notice (2026-11-04). Checklist step 95 gets the PC check that ordinary shell calls still run after a full restart. | "yes block" (asked: keep `onFailure: "block"`, reversing the 2026-11-04 fail-open choice?) |
+| **A Claude session may push to PR #345,** a Codex PR that changes `.claude/`: merge `main` into it and push the review fixes, each followed by an Opus delta run (docs/CODEX-BUILDER-LANE.md item 6 held it for Blue). Blue merges it himself. | "yes so long as i approve the merge" |
+| **🤖 Claude decided: a broken guard file locks the shell.** Seen in this session (verified, 2026-12-03, Claude Code 2.1.335 in a cloud session): mid-merge, the guard script held conflict markers, and every shell call was refused (Claude Code's message: blocking because onFailure is "block"), until the file was fixed with Claude's file-editing tools, which the hook doesn't cover. Anyone resolving a conflict in `.claude/hooks/account-guard.js` fixes that file first, with an editor or the file tools. | — |
+
 ## 2026-12-02: plan rows that waited only on a cut PC check are done (follows D-095)
 
 Blue said this on 2026-12-02 in his main chat (Mako main), answering its recommendation, from PR
