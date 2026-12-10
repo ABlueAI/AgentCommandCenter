@@ -185,7 +185,7 @@ export function boundedFileName(file) {
   const base = String(file == null ? '' : file).split(/[\\/]/).pop() || '';
   const clean = base.replace(/[\x00-\x1F\x7F]/g, '').trim();
   if (!clean) return 'model file';
-  return clean.length > FILE_NAME_MAX ? `${clean.slice(0, FILE_NAME_MAX)}…` : clean;
+  return clean.length > FILE_NAME_MAX ? `${sliceWhole(clean, FILE_NAME_MAX)}…` : clean;
 }
 
 // Turn transformers.js progress_callback events into a small stream of human status
