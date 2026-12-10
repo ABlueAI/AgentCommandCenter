@@ -313,7 +313,8 @@ function createDispatchCore(deps) {
       check(policy.injectionGuard(lane.tier, taintCtx(caller, plan.plan_id, lane.lane_id, 'start')));
       // S92: plan, then execute. The lane was fixed when the plan was proposed, so the plan's label
       // is the context this start is judged in.
-      // A "start" Blue gave for an untrusted plan also covers the lane's first brief: one click.
+      // A "start" Blue gave for an untrusted plan also covers the lane's first brief: one click at
+      // Tier 1. Above it, S77's injectionGuard still asks for a new "start" until Blue speaks.
       const startCover = trustCheck('start_pane', plan.plan_id, lane.lane_id, plan.label, labels.trusted(), plan.labelTick) ? a.start : null;
       check(policy.tierGate(lane, { approvals: { start: typeof a.start === 'number' }, phraseGate: typeof d.phraseGate === 'function' ? () => d.phraseGate(plan.plan_id, lane.lane_id) : undefined }));
       if (plan.started.has(lane.lane_id)) throw new Refused('lane_conflict', `lane ${lane.lane_id} was already started (pane ${plan.started.get(lane.lane_id)})`);

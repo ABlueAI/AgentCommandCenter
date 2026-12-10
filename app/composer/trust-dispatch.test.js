@@ -163,6 +163,18 @@ async function main() {
     assert(st.ok && refused(await r.core.handle('c1', 'send_brief', { pane_id: st.ok.pane_id, ...BRIEF }), 'untrusted_needs_blue') && pastes(r.writes).length === 0,
       '[T20] the launching "start" doesn\'t cover a first brief written after newer untrusted text');
   }
+  {
+    // Above Tier 1 the cover doesn't replace S77's guard: the first brief still needs a new "start".
+    const r = rig();
+    r.core.noteInput('c1', 'receipt');
+    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE({ tier: 2 })]));
+    r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'l1', kind: 'start' });
+    const st = await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' });
+    const b1 = st.ok && await r.core.handle('c1', 'send_brief', { pane_id: st.ok.pane_id, ...BRIEF });
+    assert(st.ok && refused(b1, 'runtime_mode_escalation_denied') && pastes(r.writes).length === 0, 'Tier 2: S77\'s guard still asks for a new "start" for the first brief (two clicks above Tier 1)');
+    r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'l1', kind: 'start' });
+    assert((await r.core.handle('c1', 'send_brief', { pane_id: st.ok.pane_id, ...BRIEF })).ok, 'and goes in after it');
+  }
   for (const source of ['worker', 'web', 'github']) {
     const r = rig();
     r.core.noteInput('c1', source);
