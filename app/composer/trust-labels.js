@@ -129,7 +129,7 @@ function combineLabels(...labels) {
 // most maxAllowed? USER_IDENTITY also needs the source's principals inside the destination's.
 function checkConfidentialityAllowed(contextLabel, maxAllowed, opts) {
   if (!(contextLabel instanceof ContentLabel)) throw new LabelError('checkConfidentialityAllowed needs a ContentLabel');
-  if (!(maxAllowed in CONF_RANK)) throw new LabelError(`unknown confidentiality label ${JSON.stringify(maxAllowed)}`);
+  if (!CONFIDENTIALITY_VALUES.includes(maxAllowed)) throw new LabelError(`unknown confidentiality label ${JSON.stringify(maxAllowed)}`);
   if (CONF_RANK[contextLabel.confidentiality] > CONF_RANK[maxAllowed]) return false;
   if (contextLabel.confidentiality !== ConfidentialityLabel.USER_IDENTITY) return true;
   let source; let dest;

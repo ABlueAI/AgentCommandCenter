@@ -217,6 +217,10 @@ process.stdout.write('\nMako\'s fail-closed changes\n');
 {
   assert(ContentLabel.fromDict({}).integrity === I.UNTRUSTED && ContentLabel.fromDict({}).confidentiality === C.PRIVATE, '[Mako] a tag with no integrity or confidentiality reads as untrusted and private');
   assert(ContentLabel.fromDict({ integrity: 'TRUSTED', confidentiality: 'nope' }).integrity === I.UNTRUSTED, '[Mako] an unknown integrity value reads as untrusted, never trusted');
+  assert(ContentLabel.fromDict({ integrity: 'trusted', confidentiality: 'nope' }).confidentiality === C.PRIVATE, '[Mako] an unknown confidentiality value reads as private');
+  assert(['toString', 'constructor', 'nope'].every((v) => throws(() => checkConfidentialityAllowed(new ContentLabel(), v), (e) => e instanceof LabelError)),
+    '[Mako] a limit outside the closed list (a prototype name included) is a LabelError, never an allow');
+  assert(throws(() => combineLabels(new ContentLabel(), { integrity: 'trusted' }), (e) => e instanceof LabelError), '[Mako] combining something that is not a label is a LabelError');
   assert(ContentLabel.fromDict(null).integrity === I.UNTRUSTED && ContentLabel.fromDict('trusted').integrity === I.UNTRUSTED, '[Mako] a tag that is not an object reads as untrusted');
   assert(VariableReferenceContent.fromDict({ variable_id: 'var_x' }).label.integrity === I.UNTRUSTED, '[Mako] a variable reference with no label is untrusted');
   assert(t.labelOf('plain text').integrity === I.UNTRUSTED && t.labelOf({ text: 'x' }).integrity === I.UNTRUSTED, '[Mako] a value with no tag is untrusted');

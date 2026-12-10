@@ -250,7 +250,9 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   with `onRevoke` pointing at the pipe's `dropCaller`, as S80 must wire it), and the MCP server for
   one caller. Codex lanes are `not_built` at start until S83
   builds Codex status. A caller reaches only the plans and panes it made. Blue's own actions have no tool:
-  `approve` ("start" for one lane or all, or "max"), `resumeAll`, `noteInput('blue')` and
+  `approve` ("start" for one lane or all, or "max"), `resumeAll`, `noteInput(source)` (`'blue'`, or
+  an untrusted source: `worker`, `receipt`, `web`, `github`; S80 calls it for each), S92's
+  `noteHiddenInput`, `clearContext` (a new Composer chat) and `contextLabel`, and
   `onWorkerWrite` (a worker's write, from its PreToolUse hook: a refused write sends Esc, records
   the stop and turns the node red) are app-only methods.
 - `dispatch-pipe.js`: the listener. A named pipe `\\.\pipe\mako-dispatch-<hex>` on Windows (a
@@ -342,7 +344,8 @@ The dispatch core takes the watch as `watch` (or makes one on its clock), feeds 
 `send_brief`, `read_receipt`, `interrupt`, Pause all and `onPaneState`, and adds app-only
 `tickWatch()` (on a timer), `onToolResult(pane, ok)`, `onUsageLimit(pane, resetAt)` and
 `laneView(pane)`. A receipt read still taints the Composer's turn (S77's injection guard), so a
-planted instruction in a receipt starts nothing above Tier 1.
+planted instruction in a receipt starts nothing above Tier 1; since S92 it also tags the
+conversation untrusted, so a plan or brief made after it waits for Blue at Tier 1 too.
 
 Not wired into `app/main.js` yet, as with S77: S80 sets `MAKO_RECEIPT_FILE` and the receipt hook
 in each worker's `--settings`, passes `readReceipt` to the Claude adapter, starts the workers'

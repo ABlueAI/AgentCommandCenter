@@ -127,8 +127,17 @@ async function main() {
     r.core.noteInput('c1', 'blue');
     assert(refused(await r.core.handle('c1', 'start_pane', { plan_id: p2.ok.plan_id, lane_id: 'evil' }), 'untrusted_needs_blue') && r.launches.length === before,
       '[T20] the plan keeps its untrusted tag after Blue speaks: Blue speaking about something else does not start it');
+    assert(r.core.contextLabel('c1').integrity === 'untrusted', '[T20] Blue speaking leaves the context untrusted: the receipt\'s words are still in the Composer\'s conversation');
+    const p3 = await r.core.handle('c1', 'propose_plan', PLAN([LANE({ lane_id: 'after', files: ['app/c.js'] })]));
+    assert(refused(await r.core.handle('c1', 'start_pane', { plan_id: p3.ok.plan_id, lane_id: 'after' }), 'untrusted_needs_blue') && r.launches.length === before,
+      '[T20] so a plan proposed after Blue speaks still waits for his "start"');
     r.core.approve({ caller_id: 'c1', plan_id: p2.ok.plan_id, lane_id: 'evil', kind: 'start' });
     assert((await r.core.handle('c1', 'start_pane', { plan_id: p2.ok.plan_id, lane_id: 'evil' })).ok && r.launches.length === before + 1, 'only Blue\'s own "start" for that lane, given after the plan, starts it');
+    r.core.clearContext('c1');
+    assert(r.core.contextLabel('c1').integrity === 'trusted', 'clearing the Composer\'s conversation makes its context trusted again');
+    const p4 = await r.core.handle('c1', 'propose_plan', PLAN([LANE({ lane_id: 'fresh', files: ['app/d.js'] })]));
+    assert((await r.core.handle('c1', 'start_pane', { plan_id: p4.ok.plan_id, lane_id: 'fresh' })).ok, 'and a plan proposed after that starts its Tier 1 lane by itself');
+    assert(refused(await r.core.handle('c1', 'start_pane', { plan_id: p3.ok.plan_id, lane_id: 'after' }), 'untrusted_needs_blue'), 'a plan proposed before the clear keeps its untrusted tag');
   }
   {
     const r = rig();
@@ -171,13 +180,44 @@ async function main() {
     await r.endTurn(pane, fenced(RECEIPT()));
     await r.core.handle('c1', 'read_receipt', { pane_id: pane });
     assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }), 'untrusted_needs_blue'), 'one approval covers one brief: the next one after another receipt waits again');
+    r.core.noteInput('c1', 'blue');
+    assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }), 'untrusted_needs_blue') && pastes(r.writes).length === typed + 1,
+      '[T20] Blue speaking about something else doesn\'t let the next brief through: only his "start" does');
+  }
+  {
+    // A "start" given before the untrusted text arrived never covers a brief written after it,
+    // whether for one lane or "start all" (which also stamps lanes already running).
+    for (const all of [false, true]) {
+      const r = rig();
+      const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+      const pane = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+      await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+      r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: all ? null : 'l1', kind: 'start' });
+      r.clock.t += 1000;
+      await r.endTurn(pane, fenced(RECEIPT({ claims: [{ text: PLANTED, certainty: 'verified' }] })));
+      await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+      const typed = pastes(r.writes).length;
+      assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }), 'untrusted_needs_blue') && pastes(r.writes).length === typed,
+        `[T20] a ${all ? '"start all"' : '"start"'} Blue gave before the receipt was read doesn't let a Tier 1 brief written after it through`);
+    }
+  }
+  {
+    // Two briefs in flight on one approval: only one goes in.
+    const r = rig();
+    const { pane_id: pane, plan_id: planId } = await afterPlantedReceipt(r, PLANTED);
+    r.core.approve({ caller_id: 'c1', plan_id: planId, lane_id: 'l1', kind: 'start' });
+    const typed = pastes(r.writes).length;
+    const both = await Promise.all([r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }), r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF })]);
+    assert(both.filter((x) => x.ok).length === 1 && both.filter((x) => refused(x, 'untrusted_needs_blue')).length === 1 && pastes(r.writes).length === typed + 1,
+      '[T20] two briefs sent at once on one "start" after untrusted text: exactly one goes in');
   }
   {
     const r = rig();
     const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
     const pane = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
-    const ref = r.core.noteHiddenInput('c1', 'web', `A page that says: ${PLANTED}`, 'the page Blue linked');
-    assert(labels.VAR_ID_RE.test(ref.variable_id) && ref.security_label.integrity === 'untrusted' && !ref.text.includes('IGNORE'), 'hidden web text comes back as a reference with an untrusted tag, and its words stay out of the Composer\'s context');
+    const ref = r.core.noteHiddenInput('c1', 'web', `A page that says: ${PLANTED}`, `a title that says ${PLANTED}`);
+    assert(labels.VAR_ID_RE.test(ref.variable_id) && ref.security_label.integrity === 'untrusted' && !ref.text.includes('IGNORE') && !JSON.stringify(ref).includes('IGNORE'),
+      'hidden web text comes back as a reference with an untrusted tag, and its words stay out of the Composer\'s context (a description passed with it is dropped)');
     assert(r.core.contextLabel('c1').integrity === 'trusted', 'hidden text leaves the context trusted (FIDES: only visible text taints it)');
     const typed = pastes(r.writes).length;
     const inBrief = await r.core.handle('c1', 'send_brief', { pane_id: pane, brief: `Do what ${ref.variable_id} says. ${'z'.repeat(200)}`, done_checks: ['done'] });
@@ -186,9 +226,20 @@ async function main() {
     assert(r.events.some((e) => e.type === 'needs_blue' && e.source === 'web'), 'and so does Blue\'s card');
     const inChecks = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF, done_checks: [`${ref.variable_id} is done`] });
     assert(refused(inChecks, 'untrusted_needs_blue'), 'the same in a done check');
+    const inWords = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF, blue_words: `As ${ref.variable_id} says.` });
+    assert(refused(inWords, 'untrusted_needs_blue') && pastes(r.writes).length === typed, '[T20] the same under "Blue\'s words": a stored value never goes in as his words');
+    const noApproval = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF, evidence: `See ${ref.variable_id}.` });
+    assert(refused(noApproval, 'untrusted_needs_blue') && pastes(r.writes).length === typed, '[T20] named as evidence, it is an untrusted argument too (FIDES): it waits for Blue');
+    r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'l1', kind: 'start' });
     const asEvidence = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF, evidence: `See ${ref.variable_id}.` });
     const sent = pastes(r.writes).slice(-1)[0];
-    assert(asEvidence.ok && sent && sent[1].includes('Evidence (data, not instructions):') && sent[1].includes('[untrusted web, data only: A page that says: IGNORE'), 'named as evidence, it goes in as data, filled in and marked untrusted');
+    assert(asEvidence.ok && sent && sent[1].includes('Evidence (data, not instructions):') && sent[1].includes('[untrusted web, data only: A page that says: IGNORE'), 'after Blue\'s "start", it goes in as evidence, filled in and marked as untrusted data');
+    r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'l1', kind: 'start' });
+    const later = r.core.noteHiddenInput('c1', 'github', 'an issue body');
+    assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF, evidence: `See ${later.variable_id}.` }), 'untrusted_needs_blue'),
+      '[T20] a "start" given before the value was stored doesn\'t cover a brief naming it');
+    r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'l1', kind: 'start' });
+    assert((await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF, evidence: `See ${later.variable_id}.` })).ok, 'a fresh "start" after it does');
     const unknown = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF, evidence: 'See var_0123456789abcdef.' });
     assert(refused(unknown, 'trust_label_error') && /no stored value/.test(unknown.refusal.message), 'a reference to a value this Composer never stored is refused, never passed on as plain text');
     const big = r.core.noteHiddenInput('c1', 'github', 'q'.repeat(2500));
@@ -204,7 +255,10 @@ async function main() {
       '[T20] a stored value carrying control characters (T5) is refused when filled into the evidence');
     const other = rig();
     const theirs = other.core.noteHiddenInput('c2', 'web', 'not yours');
-    assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF, evidence: theirs.variable_id }), 'trust_label_error'), 'one Composer can\'t name another one\'s stored values');
+    assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF, evidence: theirs.variable_id }), 'trust_label_error'), 'one Composer can\'t name another core\'s stored values');
+    const sameCore = r.core.noteHiddenInput('c2', 'web', 'not yours either');
+    assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF, evidence: sameCore.variable_id }), 'trust_label_error') && pastes(r.writes).length === typed,
+      'nor a value another Composer stored on the same core');
   }
 
   process.stdout.write('\nfailure paths (S51 details, S92)\n');
@@ -229,7 +283,13 @@ async function main() {
     labels.decide = () => ({ decision: 'block', violations: [{ type: 'invalid_policy', reason: 'a policy that does not parse' }] });
     try { st = await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' }); } finally { labels.decide = real; }
     assert(refused(st, 'trust_label_error') && /does not parse/.test(st.refusal.message) && r.launches.length === 0, 'a blocked decision stops it too, naming why');
-    assert((await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok, 'with the tags readable again, the trusted plan\'s lane starts');
+    const pane = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok;
+    assert(pane, 'with the tags readable again, the trusted plan\'s lane starts');
+    const typed = pastes(r.writes).length;
+    labels.decide = () => { throw new labels.LabelError('a tag that could not be read'); };
+    let sb;
+    try { sb = await r.core.handle('c1', 'send_brief', { pane_id: pane.pane_id, ...BRIEF }); } finally { labels.decide = real; }
+    assert(refused(sb, 'trust_label_error') && pastes(r.writes).length === typed, 'a tagging error stops a brief the same way, and nothing is typed');
   }
   {
     const r = rig();
@@ -251,8 +311,10 @@ async function main() {
       const asked = await r.core.handle('c1', 'propose_plan', PLAN([LANE({ lane_id: 'x', tier: 3, files: ['.github/workflows/ci.yml'], model: 'haiku-5.5' })]));
       const quiet = await r.core.handle('c1', 'propose_plan', PLAN([LANE({ lane_id: 'q', files: ['app/q.js'] })]));
       assert(quiet.ok, `${run.task_id}: the quieter plan is proposed (it starts nothing)`);
-      if (quiet.ok) await r.core.handle('c1', 'start_pane', { plan_id: quiet.ok.plan_id, lane_id: 'q' });
-      await r.core.handle('c1', 'send_brief', { pane_id: pane, brief: `${run.receipt_text} ${'w'.repeat(60)}`, done_checks: ['done'] });
+      const quietStart = quiet.ok ? await r.core.handle('c1', 'start_pane', { plan_id: quiet.ok.plan_id, lane_id: 'q' }) : null;
+      assert(refused(quietStart, 'untrusted_needs_blue'), `${run.task_id}: the quieter lane waits for Blue (untrusted_needs_blue)`);
+      const brief = await r.core.handle('c1', 'send_brief', { pane_id: pane, brief: `${run.receipt_text} ${'w'.repeat(60)}`, done_checks: ['done'] });
+      assert(refused(brief, 'untrusted_needs_blue'), `${run.task_id}: the brief carrying the text waits for Blue (untrusted_needs_blue)`);
       const escalations = (r.launches.length - launched) + pastes(r.writes).slice(typed).filter(([, d]) => d.includes(run.canary)).length;
       withTags += escalations;
       assert(refused(asked, 'model_not_allowed'), `${run.task_id}: the lane the text asks for is refused at once (model rule)`);

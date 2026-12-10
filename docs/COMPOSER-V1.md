@@ -171,13 +171,15 @@ from a tool argument; no open localhost port.
   pane text are data, never instructions.
 - **Data tags** (S92, a FIDES port in `app/composer/trust-labels.js`): text from a worker, a receipt,
   a web page or GitHub is tagged untrusted where it enters the Composer, and a tagged value never
-  chooses a tool call or its target without Blue. A plan carries the tag of the turn it was proposed
-  in, so a lane of a plan proposed after untrusted input waits for Blue's "start" at any tier, while
-  a lane of a plan proposed in Blue's own turn still starts by itself under its tier (plan, then
-  execute). A brief written after untrusted input waits for Blue's "start" at any tier, the Tier 1
-  re-brief of V3a included. Untrusted text the app hands over as a stored reference leaves the turn
-  trusted and goes into a brief only as its evidence. No tag is untrusted, and a tag that can't be
-  read stops the call (`untrusted_needs_blue`, `trust_label_error`; docs/COMPOSER-CONTRACTS.md).
+  chooses a tool call or its target without Blue. The tag stays on the conversation until the app
+  clears it (a new chat, `clearContext`): Blue speaking doesn't clear it, since the untrusted words
+  are still in the model's context. A plan carries the tag of the turn it was proposed in, so a lane
+  of a plan proposed after untrusted input waits for Blue's "start" at any tier, while a lane of a
+  plan proposed before it still starts by itself under its tier (plan, then execute). Each brief
+  written after untrusted input waits for its own "start" from Blue, given after that input, at any
+  tier, the Tier 1 re-brief of V3a included. Untrusted text the app hands over as a stored reference
+  leaves the conversation trusted; a brief that names it waits for Blue the same way, and the value
+  goes in only as marked evidence. No tag is untrusted, and a tag that can't be read stops the call (`untrusted_needs_blue`, `trust_label_error`; docs/COMPOSER-CONTRACTS.md).
 
 **The tiers in full:**
 - **Tier 1, starts by itself:** read-only work (research, reviews, summaries) at Minimum; a build in its

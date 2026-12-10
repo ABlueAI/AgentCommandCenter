@@ -189,7 +189,7 @@ async function main() {
   {
     let phrase = true;
     const r = rig({ phraseGate: () => { if (phrase === 'throw') throw new Error('the check broke'); return phrase; } });
-    const { pane_id: pane } = await started(r, [LANE({ tier: 3 })]);
+    const { pane_id: pane, plan_id: phrasePlan } = await started(r, [LANE({ tier: 3 })]);
     assert((await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF })).ok, 'Tier 3 with the phrase: the first brief goes in');
     r.clock.t += 1000;
     await r.endTurn(pane, fenced(RECEIPT({ outcome: 'failed' })));
@@ -201,7 +201,9 @@ async function main() {
     phrase = 'throw';
     assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }), 'phrase_check_unavailable') && pastes(r.writes) === pasted, 'a phrase check that throws refuses the re-brief');
     phrase = true;
-    assert((await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF })).ok && pastes(r.writes) === pasted + 1, 'with the phrase the re-brief goes in');
+    assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }), 'untrusted_needs_blue') && pastes(r.writes) === pasted, 'S92: the phrase alone doesn\'t cover a brief written after the receipt was read');
+    r.core.approve({ caller_id: 'c1', plan_id: phrasePlan, lane_id: 'l1', kind: 'start' });
+    assert((await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF })).ok && pastes(r.writes) === pasted + 1, 'with the phrase and Blue\'s "start" the re-brief goes in');
   }
   {
     // S79: one phrase approval covers one lane once. The start uses it up after the launch went
@@ -223,6 +225,7 @@ async function main() {
     await r.endTurn(pane, fenced(RECEIPT({ outcome: 'failed' })));
     await r.core.handle('c1', 'read_receipt', { pane_id: pane });
     r.core.noteInput('c1', 'blue');
+    r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'l1', kind: 'start' }); // S92: and his "start"
     approved.add(key);
     const pasted = pastes(r.writes);
     const both = await Promise.all([
@@ -245,6 +248,7 @@ async function main() {
     await r.endTurn(pane, fenced(RECEIPT({ outcome: 'failed' })));
     await r.core.handle('c1', 'read_receipt', { pane_id: pane });
     r.core.noteInput('c1', 'blue');
+    r.core.approve({ caller_id: 'c1', plan_id: p.ok.plan_id, lane_id: 'l1', kind: 'start' }); // S92: and his "start"
     throwNow = true;
     const pasted = pastes(r.writes);
     const rb = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
@@ -286,7 +290,7 @@ async function main() {
     r.clock.t += 1000;
     await r.endTurn(pane, fenced(RECEIPT({ outcome: 'failed' })));
     await r.core.handle('c1', 'read_receipt', { pane_id: pane });
-    r.core.noteInput('c1', 'blue'); // S92: Blue spoke, so the next brief isn't written in an untrusted context
+    r.core.clearContext('c1'); // S92: a fresh conversation, so the next brief isn't written in an untrusted context
     assert((await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF })).ok.delivery === 'delivered', 'the re-brief goes in');
     const q = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
     assert(q.ok && q.ok.delivery === 'queued_waiting_on_you', 'a brief sent while the re-brief works is queued');
@@ -349,7 +353,7 @@ async function main() {
     r.clock.t += 1000;
     await r.endTurn(pane, fenced(RECEIPT({ outcome: 'failed' })));
     await r.core.handle('c1', 'read_receipt', { pane_id: pane });
-    r.core.noteInput('c1', 'blue'); // S92: Blue spoke, so the next brief isn't written in an untrusted context
+    r.core.clearContext('c1'); // S92: a fresh conversation, so the next brief isn't written in an untrusted context
     await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }); // the re-brief
     const q = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }); // a follow-up, queued while it works
     const pasted = pastes(r.writes);
@@ -371,7 +375,7 @@ async function main() {
     r.clock.t += RECEIPT_GRACE_MS;
     await r.core.tickWatch();
     assert(r.events.some((e) => e.type === 'receipt_not_received') && r.events.some((e) => e.type === 'rebrief_allowed'), 'after the grace time the turn is counted as "receipt not received"');
-    r.core.noteInput('c1', 'blue'); // S92: even an empty receipt read leaves the context untrusted until Blue speaks
+    r.core.clearContext('c1'); // S92: even an empty receipt read leaves the context untrusted until the conversation is cleared
     assert((await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF })).ok, 'then the re-brief goes in');
   }
   {
@@ -492,7 +496,7 @@ async function main() {
     r.clock.t += 1000;
     await r.endTurn(pane, null);
     await r.core.handle('c1', 'read_receipt', { pane_id: pane });
-    r.core.noteInput('c1', 'blue'); // S92: Blue spoke, so the next brief isn't written in an untrusted context
+    r.core.clearContext('c1'); // S92: a fresh conversation, so the next brief isn't written in an untrusted context
     assert(!r.events.some((e) => e.type === 'rebrief_allowed' || e.type === 'no_receipt'), 'a turn ended by Esc with no receipt is not a failure');
   }
   {
