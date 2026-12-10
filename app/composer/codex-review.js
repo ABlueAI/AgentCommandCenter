@@ -247,6 +247,12 @@ function reviewResult(read, ctx) {
   if (parsed.receipt.files_changed.length > 0) {
     return withText(bad(`a read-only review reported changed files: ${parsed.receipt.files_changed.slice(0, 5).join(', ')}`));
   }
+  // A finished review whose findings Mako can't read is unreadable, not a pass: the card, the lane
+  // watch and the Composer then all see the same failure (#659).
+  if (parsed.receipt.outcome === 'done') {
+    const unread = unrecognised(findingsOf(text));
+    if (unread) return withText(bad(unread));
+  }
   return { receipt_state: 'ok', receipt: parsed.receipt, text };
 }
 
@@ -257,19 +263,34 @@ function reviewResult(read, ctx) {
 // read as "no findings": reviewCard turns it red (findings not recognised).
 const FINDING_LINE = /^\s*(?:[-*]|\d{1,3}[.)])\s*\**\[(CRITICAL|HIGH|MEDIUM|LOW)\]\**\s*(.+)$/i;
 const NO_FINDINGS = /^\s*(?:[-*]\s*)?\**No findings\.?\**\s*$/im;
+// A line that starts with a bracketed tag, as a finding in another format would ([P1], [Major],
+// [SEV-2]); FINDING_LINE's own lines match it too and are told apart by FINDING_LINE.
+// A checkbox ([ ], [x]) and a link ([text](url)) are not tags.
+const TAG_LINE = /^\s*(?:(?:[-*]|\d{1,3}[.)])\s*)?\**\[[A-Za-z0-9 _-]{2,20}\](?!\()/;
 
 // The finding lines above the receipt block. Their text is Codex's: data for Blue to read, shown as
 // text, never markup and never an instruction to Mako.
 function findingsOf(text) {
-  if (typeof text !== 'string') return { findings: [], more: 0, saysNone: false };
+  if (typeof text !== 'string') return { findings: [], more: 0, saysNone: false, other: 0 };
   const cut = text.lastIndexOf('```' + RECEIPT_FENCE);
   const body = cut === -1 ? text : text.slice(0, cut);
   const all = [];
+  let other = 0;
   for (const line of body.split(/\r?\n/)) {
     const m = FINDING_LINE.exec(line);
     if (m) all.push({ severity: m[1].toUpperCase(), text: oneLine(m[2]).slice(0, FINDING_MAX_CHARS) });
+    else if (TAG_LINE.test(line)) other++;
   }
-  return { findings: all.slice(0, MAX_FINDINGS), more: Math.max(0, all.length - MAX_FINDINGS), saysNone: NO_FINDINGS.test(body) };
+  return { findings: all.slice(0, MAX_FINDINGS), more: Math.max(0, all.length - MAX_FINDINGS), saysNone: NO_FINDINGS.test(body), other };
+}
+
+// Why a finished review's findings can't be read, or null. No finding lines and no "No findings."
+// line, or finding lines mixed with tagged lines in another format, would otherwise show only part
+// of the review, or none of it, as a pass.
+function unrecognised({ findings, more, saysNone, other }) {
+  if (other > 0) return `Codex review: findings not recognised (${other} line${other === 1 ? '' : 's'} in another finding format); open the pane`;
+  if (findings.length + more === 0 && !saysNone) return 'Codex review: findings not recognised (no finding lines and no "No findings." line); open the pane';
+  return null;
 }
 
 // result: reviewResult()'s answer, or null while the lane hasn't ended.
@@ -286,9 +307,8 @@ function reviewCard({ lane_id: laneId, result }) {
   const n = findings.length + more;
   // A pass with no finding lines counts only when Codex wrote the "No findings." line the brief asks
   // for: findings in a form Mako doesn't read must never show as a clean review.
-  if (n === 0 && !saysNone) {
-    return { ...base, state: 'failed', headline: FAILED_HEADLINE, reason: 'Codex review: findings not recognised (no finding lines and no "No findings." line); open the pane', findings, more, counts };
-  }
+  const unread = unrecognised({ findings, more, saysNone, other: findingsOf(result.text).other });
+  if (unread) return { ...base, state: 'failed', headline: FAILED_HEADLINE, reason: unread, findings, more, counts };
   const headline = n === 0 ? 'Codex review: no findings' : `Codex review: ${n} finding${n === 1 ? '' : 's'}`;
   return { ...base, state: 'passed', headline, findings, more, counts };
 }

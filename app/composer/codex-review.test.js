@@ -173,6 +173,24 @@ async function main() {
       const c = card2(text);
       assert(c.state === 'failed' && /findings not recognised/.test(c.reason), `a review with no finding lines and no "No findings." line is red, never a clean pass: ${label}`);
     }
+    // #659: the result itself is unreadable, so the lane watch and the Composer see the failure too.
+    const res2 = (text) => cr.reviewResult({ exit: { state: 'ok', text: '0' }, output: { state: 'ok', text: text + '\n' + fence(RECEIPT()) } });
+    for (const [text, label] of [['[P1] app/a.js:3 - swallowed error', 'only [P1] lines'], ['Looks mostly fine.', 'prose'],
+      ['- [HIGH] app/a.js:3 - swallowed\n- [P1] app/b.js:9 - a second finding in another format', 'a mixed list'],
+      ['1. **[Major]** app/a.js:3 - x\n- [LOW] app/b.js:1 - y', 'a numbered tag in another format']]) {
+      const r = res2(text);
+      assert(r.receipt_state === 'unreadable' && /findings not recognised/.test(r.reason) && typeof r.text === 'string', `the receipt is unreadable, not ok: ${label} (got ${r.receipt_state})`);
+    }
+    assert(/1 line in another finding format/.test(res2('- [HIGH] a.js:1 - x\n[P2] b.js:2 - y').reason), 'a mixed list says how many lines were not read');
+    const mixedCard = card2('- [HIGH] app/a.js:3 - swallowed\n- [P1] app/b.js:9 - other');
+    assert(mixedCard.state === 'failed' && mixedCard.findings.length === 1, 'a mixed list is red and still shows the finding it could read');
+    for (const [text, label] of [['- [HIGH] a.js:1 - x\n- [ ] follow up\n- [x] done', 'checkboxes'], ['- [HIGH] a.js:1 - x\n- [the docs](https://example.invalid/d) say so', 'a link']]) {
+      assert(res2(text).receipt_state === 'ok', `${label} are not findings in another format`);
+    }
+    const sayNone = res2('No findings.');
+    assert(sayNone.receipt_state === 'ok', '"No findings." with nothing else is still a clean receipt');
+    const gaveUpUnread = cr.reviewResult({ exit: { state: 'ok', text: '0' }, output: { state: 'ok', text: 'Could not run.\n' + fence(RECEIPT({ outcome: 'failed', open_questions: ['no diff'] })) } });
+    assert(gaveUpUnread.receipt_state === 'ok' && gaveUpUnread.receipt.outcome === 'failed', 'a receipt that says failed keeps its own outcome (it is already red)');
     const numbered = card2('1. [HIGH] app/a.js:3 - swallowed error\n2) **[MEDIUM]** app/b.js:9 - stale');
     assert(numbered.state === 'passed' && numbered.findings.length === 2 && numbered.findings[1].severity === 'MEDIUM', 'numbered and bold finding lines are read');
     const running = cr.reviewCard({ lane_id: 'review', result: null });
@@ -534,6 +552,17 @@ async function main() {
     assert(fs.readFileSync(a.files.exit_file, 'utf8').trim() === '3' && !fs.existsSync(a.files.exit_file + '.tmp'), 'the exit file holds codex\'s exit code 3, moved into place');
     const ra = cr.reviewResult(a.rv.read(a.files), { paneGone: false });
     assert(ra.receipt_state === 'unreadable' && /exit code 3|code 3/.test(ra.reason), `the review names code 3 (got ${ra.reason})`);
+    // An npm install also writes codex.ps1, which PowerShell runs in place of codex.cmd: its exit code
+    // reaches the exit file the same way (#659).
+    const psDir = fresh();
+    fs.mkdirSync(psDir, { recursive: true });
+    fs.writeFileSync(path.join(psDir, 'stub.js'), "require('fs').writeFileSync(require('path').join(__dirname, 'args.json'), JSON.stringify(process.argv.slice(2))); process.exit(4);\n");
+    fs.writeFileSync(path.join(psDir, 'codex.ps1'), `& "${process.execPath}" "$PSScriptRoot\\stub.js" @args\r\nexit $LASTEXITCODE\r\n`);
+    const c = runLine(fresh(), `${psDir};${sys32}`);
+    const psArgs = fs.existsSync(path.join(psDir, 'args.json')) ? JSON.parse(fs.readFileSync(path.join(psDir, 'args.json'), 'utf8')) : null;
+    assert(psArgs && psArgs.length === 10 && psArgs[9].startsWith('Read the review brief in the file '), `a codex.ps1 shim gets the flags and one intact prompt argument (got ${JSON.stringify(psArgs)}; powershell said ${String(c.res.stderr).slice(0, 200)})`);
+    assert(fs.existsSync(c.files.exit_file) && fs.readFileSync(c.files.exit_file, 'utf8').trim() === '4', 'a codex.ps1 shim\'s exit code 4 reaches the exit file');
+
     // No codex on PATH: the line still writes an exit file, and the review says it may not have started.
     const b = runLine(fresh(), sys32);
     assert(fs.existsSync(b.files.exit_file), `with no codex on PATH the exit file is still written (powershell exit ${b.res.status})`);
