@@ -77,8 +77,35 @@ assert(smoke.titleShowsBoot('Mako (dev) · abc1234') && smoke.titleShowsBoot('Ma
     'a rejection after the verdict turns a pass into a named failure');
   const counted = smoke.withLateRejections({ ok: false, failures: ['unhandled rejection: a'], unhandledSeen: 1 }, ['a'], 1);
   assert(counted.failures.length === 1, 'a rejection the verdict already counted is not counted twice');
-  assert(/const ran = await run\(opts\);\s*\n\s*await new Promise\(\(r\) => setImmediate\(r\)\);\s*\n\s*const report = withLateRejections\(ran, unhandledRejections, ran\.unhandledSeen\);/
-    .test(src.replace(/\r\n/g, '\n')), 'main() waits one turn, then adds late rejections before printing and exiting');
+  assert(/const ran = await run\(opts\);\s*\n\s*await new Promise\(\(r\) => setImmediate\(r\)\);\s*\n\s*const report = writeReport\(opts, withLateRejections\(ran, unhandledRejections, ran\.unhandledSeen\)\);/
+    .test(src.replace(/\r\n/g, '\n')), 'main() waits one turn, then adds late rejections and writes the report file before printing and exiting');
+  // Issue #624: the report file holds the final verdict, written once after the late rejections.
+  {
+    const os = require('os');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'smoke-report-'));
+    try {
+      const final = smoke.writeReport({ artifactsDir: dir }, lateRun);
+      const written = JSON.parse(fs.readFileSync(path.join(dir, 'smoke-report.json'), 'utf8'));
+      assert(final === lateRun && written.ok === false
+        && written.failures.includes('unhandled rejection after the verdict: closing failed'),
+      'the written report carries the late rejection and "ok": false');
+      smoke.writeReport({ artifactsDir: dir, brainTab: true }, passed);
+      assert(JSON.parse(fs.readFileSync(path.join(dir, 'brain-tab-report.json'), 'utf8')).ok === true,
+        'the brain-tab run writes its own report file');
+      const noDir = smoke.writeReport({ artifactsDir: null }, passed);
+      assert(noDir === passed, 'without --artifacts nothing is written and the report is unchanged');
+      const blocked = smoke.writeReport({ artifactsDir: path.join(dir, 'smoke-report.json') }, passed);
+      assert(typeof blocked.artifactsError === 'string' && blocked.artifactsError !== '' && passed.artifactsError === undefined,
+        'a failed write is kept as artifactsError on a copy of the report, not swallowed');
+      const earlier = { ok: true, failures: [], artifactsError: 'earlier' };
+      const skipped = smoke.writeReport({ artifactsDir: dir }, earlier);
+      assert(skipped === earlier && JSON.parse(fs.readFileSync(path.join(dir, 'smoke-report.json'), 'utf8')).ok === false,
+        'a run whose artifacts folder already failed writes no report (the file from the late-rejection write is untouched)');
+      const runAt = src.indexOf('async function run('), writeAt = src.indexOf('function writeReport(');
+      assert(runAt >= 0 && writeAt > runAt && !/report\.json/.test(src.slice(runAt, writeAt)),
+        'run() itself names no report file; only writeReport, after it, does');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
   // The exit code: the #443 case (the only failure is an unhandled rejection) is the expected result
   // under --expect-fail, and a failure otherwise.
   const onlyRejection = { ok: false, failures: ['unhandled rejection: Process failed to launch!'] };
