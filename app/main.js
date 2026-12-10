@@ -1224,17 +1224,23 @@ const HELPER_DETAIL_MAX = 300;
 function cleanLogLine(value) {
   return String(value ?? '').replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
+// The first `max` code units of text, one fewer if the cut would split a surrogate pair (issue
+// #616), so a cut emoji never leaves a lone half that shows as U+FFFD in Logs.
+function sliceWhole(text, max) {
+  const cut = text.slice(0, max);
+  return /[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
 // Text cut to HELPER_DETAIL_MAX ends in "…" when it was cut, so a long folder doesn't read as whole.
 function boundedLogText(value) {
   const text = cleanLogLine(value);
-  return text.length > HELPER_DETAIL_MAX ? `${text.slice(0, HELPER_DETAIL_MAX - 1)}…` : text;
+  return text.length > HELPER_DETAIL_MAX ? `${sliceWhole(text, HELPER_DETAIL_MAX - 1)}…` : text;
 }
 function cleanHelperText(error) {
   return cleanLogLine(error?.stderrExcerpt);
 }
 function helperDetail(error) {
   const text = cleanHelperText(error);
-  return text ? `: ${text.slice(0, HELPER_DETAIL_MAX)}` : '';
+  return text ? `: ${sliceWhole(text, HELPER_DETAIL_MAX)}` : '';
 }
 
 // remove-agent.ps1 exits 3 when the worktree holds work that removal would lose; its stderr is
@@ -1247,7 +1253,7 @@ function removeAgentRefusalReason(error) {
     // A Git warning printed before the reason is skipped.
     const text = cleanHelperText(error);
     const at = text.indexOf('Not removed: ');
-    if (at >= 0) return text.slice(at, at + REMOVE_AGENT_REASON_MAX);
+    if (at >= 0) return sliceWhole(text.slice(at), REMOVE_AGENT_REASON_MAX);
   }
   return helperError(error) + helperDetail(error);
 }
@@ -1544,7 +1550,7 @@ function refuseLaunch(launcher, reason, detail) {
 function boundedDetail(text) {
   const line = String(text || '').split(/\r?\n/)
     .map((l) => l.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/[\x00-\x1f\x7f-\x9f]/g, '').trim()).find(Boolean);
-  return line ? line.slice(0, 200) : '';
+  return line ? sliceWhole(line, 200) : '';
 }
 
 function isLaunchRequest(req, fields) {
