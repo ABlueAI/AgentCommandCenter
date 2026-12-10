@@ -23,4 +23,14 @@ function channelFor(line, kind) {
   return ERROR_WORDS.test(String(line)) ? CHANNEL.ERROR : CHANNEL.INFO;
 }
 
-module.exports = { CHANNEL, channelFor };
+// #597 item 3: the safe phrase's two routine lines (an approval, a new phrase saved) go out as
+// 'routine' so the Logs tab shows them as "[main]"; every other safe-phrase line (a wrong phrase,
+// a lock, a refusal, a changed hash file) stays an error. Matches only the exact lines the module
+// writes (app/composer/safe-phrase.js); anything else, including a line that merely starts the same
+// way with other text after it, is an error, so a failure is never shown as routine.
+const SAFE_PHRASE_ROUTINE = /^\[safe-phrase\] (?:approved: (?:start|restart) of lane \S+|a new safe phrase was set \((?:first set|after Windows Hello)\))$/;
+function safePhraseKind(line) {
+  return SAFE_PHRASE_ROUTINE.test(String(line)) ? 'routine' : 'error';
+}
+
+module.exports = { CHANNEL, channelFor, safePhraseKind };

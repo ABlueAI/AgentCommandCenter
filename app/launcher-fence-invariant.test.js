@@ -484,14 +484,21 @@ const REGIONS = [
     // cleanup and exit path are unchanged, and the env scrub stays on (asserted below).
     // authority-launch-paths.test.js pins the new wiring.
     // Previous pin retained: 19832 / ac56703f92a0ae6adb15a3b79109cf6f623946efb02388936f8a85728ea53cd8
+    // Re-pinned for issue #596 item 2 (comment accuracy only), 20708 -> 20780 code units: the #510
+    // comment above `switchMode` now adds that the pane is neither a read-only role nor Video Scout, as
+    // modeToSwitchTo already checks. Measured before the pin changed: this handler failed at
+    // 20780 !== 20708 plus its hash, every other region passed, and the handler with its `//` comment
+    // lines removed is identical to main b9e8f66's.
     // Previous pin retained (main after #510): 20708 / 0ecf01bcd690cdd34d6c2c2d5c6bf0722e53fd8ddad4f1e79e44cb80293aab62
     // Previous pin retained (S35 before the 2026-12-09 merges): 19064 / e2d3058ae936b7ad93ea48537008374763148da7a00e8f447bdb29d5d49679ef
     // Previous pin retained (S35 after its first 2026-12-09 merge): 20185 / 73b1e9d0304a4b355db869d8d66259e575fec4c9a9f7fc035bb846ab32c202da
     // RE-PINNED (S35 merged with main 4cabfe8, 2026-12-09, by the PR sweeper), 20708 -> 21061 code
     // units (+353, exactly S35's additions described above, the same +353 as its 19832 -> 20185 re-pin);
     // main's region is unchanged.
-    utf16Length: 21061,
-    sha: '253201258d5fb21a0beecd1dbe3022514bfaa6c707e6e1080f64366fcb7f204f',
+    // RE-PINNED (S35 merged with main 1dcc0c8, 2026-12-10, by the PR sweeper), 20780 -> 21133 code
+    // units (+353, the same S35 additions as both re-pins above); main's region is unchanged.
+    utf16Length: 21133,
+    sha: '735f1b043503d7a84b1d90cc097adfe0438de5ffc284aafe7db18887cb9c8fc8',
   },
 ];
 

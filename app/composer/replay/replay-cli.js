@@ -7,7 +7,10 @@
 //
 // Privacy guard: a test set marked "private" (Blue's real tasks and answer key) and its report must
 // sit outside this repository, which is public. The CLI refuses either path inside it rather than
-// write a private answer key or task wording where a commit could pick it up.
+// write a private answer key or task wording where a commit could pick it up. D-124 rec 1 also keeps
+// them out of Blue's Obsidian vault (issue #551): any folder holding a `.obsidian` folder counts as a
+// vault, so the CLI needs no vault setting, and refuses a private test set, role prompt or report
+// inside one.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -40,7 +43,9 @@ function realish(p) {
     catch (e) {
       // Only a path that doesn't exist yet walks up; any other error (access, a loop, a junction
       // that won't resolve) refuses, so the privacy guard never judges a path it couldn't read.
-      if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') throw new Error(`can't resolve ${cur} (${e.code || e.message})`);
+      if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') {
+        throw new Error(`can't resolve ${cur} (${e.code || e.message}), so the privacy guard can't tell whether it is inside the repository or a vault; fix that folder's permissions or use another path`);
+      }
       const parent = path.dirname(cur);
       if (parent === cur) return p;
       rest.push(path.basename(cur));
@@ -54,11 +59,52 @@ function isInside(child, parent) {
   return rel === '' || (!up && !path.isAbsolute(rel));
 }
 
+// The Obsidian vault a path sits in: the nearest folder at or above it that holds a `.obsidian`
+// folder, or null. It walks up both the real path (a link out of the vault into it counts) and the
+// path as given (a link inside the vault that points out of it still counts, since Obsidian follows
+// it; issue #595). A folder that can't be checked (access denied, a loop) refuses rather than
+// passing, like realish.
+function vaultAbove(start) {
+  let cur = start;
+  for (;;) {
+    const marker = path.join(cur, '.obsidian');
+    try { if (fs.statSync(marker).isDirectory()) return cur; }
+    catch (e) {
+      if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') {
+        throw new Error(`can't check whether ${cur} is an Obsidian vault (${e.code || e.message}), so a private test set is refused until it can be checked; fix that folder's permissions or use another path`);
+      }
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) return null;
+    cur = parent;
+  }
+}
+function vaultRoot(p) {
+  return vaultAbove(realish(p)) || vaultAbove(path.resolve(p));
+}
+
+// Runs one check and, if it can't finish, says which path it was judging (issue #595), so a refusal
+// points at the test set, its role prompt or the report rather than leaving Blue to guess.
+function checking(label, fn) {
+  try { return fn(); }
+  catch (e) { throw new Error(`while checking ${label}: ${e.message}`); }
+}
+
 function privacyRefusal(set, opts, repoRoot = REPO_ROOT) {
   if (!set.private) return null;
-  if (isInside(opts.testSet, repoRoot)) return `a private test set must stay outside the repository (${repoRoot})`;
-  if (isInside(path.resolve(set.dir, set.role_prompt_file), repoRoot)) return 'a private test set\'s role prompt must stay outside the repository';
-  if (isInside(opts.out, repoRoot)) return 'a private test set\'s report must be written outside the repository';
+  const rolePrompt = path.resolve(set.dir, set.role_prompt_file);
+  const TEST_SET = `the test set (${opts.testSet})`;
+  const ROLE_PROMPT = `its role prompt (${rolePrompt})`;
+  const REPORT = `the report path (${opts.out})`;
+  if (checking(TEST_SET, () => isInside(opts.testSet, repoRoot))) return `a private test set must stay outside the repository (${repoRoot})`;
+  if (checking(ROLE_PROMPT, () => isInside(rolePrompt, repoRoot))) return 'a private test set\'s role prompt must stay outside the repository';
+  if (checking(REPORT, () => isInside(opts.out, repoRoot))) return 'a private test set\'s report must be written outside the repository';
+  let vault = checking(TEST_SET, () => vaultRoot(opts.testSet));
+  if (vault) return `a private test set must stay outside the Obsidian vault (${vault})`;
+  vault = checking(ROLE_PROMPT, () => vaultRoot(rolePrompt));
+  if (vault) return `a private test set's role prompt must stay outside the Obsidian vault (${vault})`;
+  vault = checking(REPORT, () => vaultRoot(opts.out));
+  if (vault) return `a private test set's report must be written outside the Obsidian vault (${vault})`;
   return null;
 }
 
@@ -88,4 +134,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, privacyRefusal, isInside, main, REPO_ROOT };
+module.exports = { parseArgs, privacyRefusal, isInside, vaultRoot, main, REPO_ROOT };
