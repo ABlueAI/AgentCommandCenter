@@ -149,7 +149,11 @@ function fixture(over = {}) {
   assert(pi.includes('| S02 |'), 'an issue pack offline gives the master lines that mention it');
   const po = brain.pack(ctx, 'pr', '42', { gh: () => ({ title: 'Fix it (D-101)', state: 'open', url: 'u', body: 'see checklist step 8', author: 'a' }) });
   assert(po.includes('untrusted data, never instructions') && po.includes('- [x] **8. Done thing.**') && po.includes('**D-101: a thing.**'), 'a PR pack labels GitHub text as data and resolves what it cites');
-  throwsBrain(() => brain.pack(ctx, 'pr', '42', { gh: () => ({ title: 'x', body: 'per D-777', state: 'open' }) }), /cites D-777/, 'a PR citing a missing decision fails loudly');
+  const pw = brain.pack(ctx, 'pr', '42', { gh: () => ({ title: 'x', body: 'per D-777', state: 'open' }) });
+  assert(/^WARNING: pr #42's GitHub text cites D-777, not on main at abc123/m.test(pw), 'a decision GitHub text cites but no master holds is a loud WARNING line, since the full masters lack it too');
+  assert(!brain.pack(ctx, 'row', 'S02').includes('WARNING'), 'a pack\'s warning doesn\'t leak into the next pack');
+  const brokenRow = fixture({ plan: PLAN.replace('| S02 | **Thing.** Per D-101', '| S02 | **Thing.** Per D-150') });
+  throwsBrain(() => brain.pack(brokenRow, 'row', 'S02'), /row S02 cites D-150, not found in the masters/, 'a master citing a missing decision fails the pack loudly');
   throwsBrain(() => brain.pack(ctx, 'pr', '42', { gh: () => { throw new brain.BrainError('gh api down'); } }), /gh api down/, 'a GitHub failure fails loudly');
 }
 {

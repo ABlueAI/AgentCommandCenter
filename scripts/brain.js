@@ -477,12 +477,21 @@ function pack(ctx, kind, rawId, { offline = false, gh = ghItem } = {}) {
   } else {
     fail(`unknown pack kind "${kind}" (row, issue, pr, decision or step)`);
   }
-  citeText += '\n' + main.map((s) => s.body).join('\n');
-  const { slices, unresolved, missingRows, external } = resolveCitations(ctx, citeText, { skip });
-  if (unresolved.length) fail(`${header} cites ${unresolved.join(', ')}, not found in the masters at ${ctx.commit}; read the full masters`);
+  // Citations in the masters must resolve (CI checks them). GitHub text often cites a decision or
+  // step that an open PR proposes, which no master on main holds, so reading the full masters would
+  // not find it either: those are named in a WARNING line at the top of the pack instead.
+  const masterText = main.map((s) => s.body).join('\n');
+  const fromMasters = resolveCitations(ctx, masterText, { skip });
+  if (fromMasters.unresolved.length) fail(`${header} cites ${fromMasters.unresolved.join(', ')}, not found in the masters at ${ctx.commit}; read the full masters`);
+  const fromGitHub = resolveCitations(ctx, citeText, { skip });
+  const warnings = [...ctx.warnings];
+  if (fromGitHub.unresolved.length) warnings.push(`${header}'s GitHub text cites ${fromGitHub.unresolved.join(', ')}, not on main at ${ctx.commit} (an open PR may propose it; read it there if the task needs it)`);
+  const slices = [...fromMasters.slices, ...fromGitHub.slices];
+  const missingRows = [...new Set([...fromMasters.missingRows, ...fromGitHub.missingRows])];
+  const external = [...new Set([...fromMasters.external, ...fromGitHub.external])].sort((a, b) => a - b);
   const all = dedupe([...main, ...slices]);
   const out = [`# Pack for ${header} (scripts/brain.js pack) @ ${ctx.commit}`];
-  for (const w of ctx.warnings) out.push(`WARNING: ${w}`);
+  for (const w of warnings) out.push(`WARNING: ${w}`);
   out.push('Word-for-word slices of the masters; each is labelled with its file, section, lines and commit.', '');
   out.push(...parts);
   for (const s of all) out.push(renderSlice(s, ctx.commit));
