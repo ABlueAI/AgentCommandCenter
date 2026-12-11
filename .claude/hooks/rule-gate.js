@@ -596,8 +596,10 @@ function checkAdded(added, notices) {
 
 // The repository a hit writes to: its own -R or route, else the `origin` of the directory it
 // runs in, never the hook's own folder (Codex, PR #676: pacing read repository A for a push to B).
+// A `gh api repos/{owner}/{repo}/...` route names no repository: gh fills the placeholders from
+// the directory it runs in, so it is read from there too.
 function hitRepo(hit, env) {
-  if (hit.repo) return hit.repo;
+  if (hit.repo && !/[{}]/.test(hit.repo)) return hit.repo;
   if (hit.dirUnknown) refuse('the gate can\'t tell which repository this GitHub write goes to (a directory change to a variable path). Run it from the repository\'s own directory, or name the repository with -R.');
   return env.facts.repo(hit.dir);
 }
@@ -736,13 +738,13 @@ function decideHit(hit, env, notices) {
       head = env.facts.head(hit.dir, hit.src);
     }
   }
-  if (hit.action === 'pr-ready') head = env.facts.head(env.cwd);
+  if (hit.action === 'pr-ready') head = env.facts.head(hit.dir || env.cwd);
   checkText(texts, notices, hit.action === 'comment');
   checkPacing(hit, env);
   if (hit.action === 'comment' || hit.action === 'pr-create' || hit.action === 'write') checkReadyClaim(hit, texts, env);
   if (hit.action !== 'write') {
     let target = hit.target;
-    if (hit.action === 'pr-create' && !target) target = env.facts.branch(env.cwd);
+    if (hit.action === 'pr-create' && !target) target = env.facts.branch(hit.dir || env.cwd);
     const n = checkAck(hit.action, target, env, head); if (n) notices.push(n);
   }
   recordWrite(hit, env);

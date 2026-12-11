@@ -216,13 +216,17 @@ function acked(over = {}) {
       writeCount: (login, repo) => (repo === 'o/b' ? 100 : 0),
     };
     const envA = () => { const e = acked({ facts }); e.cwd = repoA; return e; };
-    let r3 = gate.decide(bash(`cd ${repoB} && git push origin claude/test-branch`), envA());
+    let r3 = gate.decide(bash(`cd "${repoB}" && git push origin claude/test-branch`), envA());
     assert(r3.code === 2 && r3.stderr.includes('HR-4') && r3.stderr.includes('o/b'), 'HR-4: a push from repository B is counted against B, not the hook\'s repository A');
     assert(seen.includes('o/b') && !seen.includes('o/a'), 'HR-4: the push count is read for B only');
     r3 = gate.decide(bash('git push origin claude/test-branch'), envA());
     assert(r3.code === 0, 'HR-4: a push from quiet repository A is not stopped by busy B');
-    r3 = gate.decide(bash(`cd ${repoB} && gh issue comment 5 --body hi`), envA());
+    r3 = gate.decide(bash(`cd "${repoB}" && gh issue comment 5 --body hi`), envA());
     assert(r3.code === 2 && r3.stderr.includes('HR-4') && r3.stderr.includes('o/b'), 'HR-4: a gh write after changing into B is counted against B');
+    r3 = gate.decide(bash(`cd "${repoB}" && gh api repos/{owner}/{repo}/issues/5/comments -f body=hi`), envA());
+    assert(r3.code === 2 && r3.stderr.includes('HR-4') && r3.stderr.includes('o/b'), 'HR-4: a gh api write with {owner}/{repo} placeholders is counted against the directory\'s repository');
+    r3 = gate.decide(bash('gh api repos/{owner}/{repo}/issues/5/comments -f body=hi'), envA());
+    assert(r3.code === 0, 'HR-4: the same placeholder write from quiet repository A passes');
     r3 = gate.decide(bash('cd "$OTHER" && gh issue comment 5 --body hi'), envA());
     assert(r3.code === 2 && r3.stderr.includes('which repository'), 'HR-4: a gh write after a change to a variable directory is refused');
     r3 = gate.decide(bash('cd "$OTHER" && gh issue comment 5 -R o/a --body hi'), envA());
