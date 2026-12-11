@@ -8,7 +8,8 @@ docs/DECISIONS.md and docs/PLAN-1.1.md can cite them. Build rows: S75 to S86 in 
 (plan row S51, split; the plan sync accepts only plain two-digit row IDs). Blue's later decisions
 of 2026-12-06 (docs/DECISIONS.md, D-105 and D-106; relayed, not verified here) add the claim check,
 built in S91 (V4 below), and make S86's acceptance one working day after a Brain day
-(docs/PLAN-1.1.md).
+(docs/PLAN-1.1.md). Weekend row R5 (proposed, pending Blue) aligns the Composer with the
+scheduled workers before S80 wires it: V14 below, with pointers in V3 and V4.
 
 **Signed by Blue on 2026-12-06:** "please proceed. I don't believe there's anything else I had to add
 to Composer V1 ... Consider it signed." (His words as relayed to the session that wrote this file;
@@ -43,7 +44,8 @@ to check). Build estimates are planning guesses until the first PRs measure them
   Blue asks, never Fable; Mako passes the effort on every launch and asks only before Opus 5.5 at max.
   No China-origin models.
 - No usage caps and no automatic stop; Blue pauses by hand (Pause all).
-- Fan-out on by default, at most 3 agents at once per task, more on request.
+- Fan-out on by default, at most 3 agents at once per task, more on request (review subagents
+  don't count toward it: V14 item 3, proposed).
 - Updates show in the app, spoken once only when blocked; finished work is batched. Push-to-talk
   (Ctrl Space), no wake word. Phone updates are 1.2.
 - Provider-neutral: a Codex pane sits next to the Claude panes in 1.1; Codex as a builder target is
@@ -128,7 +130,7 @@ re-scout's verdicts to it.
   reason; chores and summaries Sonnet 5.5 medium; Opus 5.5 max only after asking. Every node and card
   shows its model.
 - **Fan-out:** at most 3 agents at once per task, lanes and their subagents together; workers' subagents
-  may not start more (one level). The app counts lanes; subagents are watched through Claude Code's
+  may not start more (one level). Review subagents (V14 item 3) don't count toward the 3. The app counts lanes; subagents are watched through Claude Code's
   `SubagentStart`/`SubagentStop` hooks, which can't block, so past 3 the node turns red; if a count
   can't be enforced, the card says so. Build note (not verified): `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`
   set by the launcher may stop nesting.
@@ -148,7 +150,8 @@ re-scout's verdicts to it.
 ## V4. Dispatch tools, tiers and the safe phrase (the app's code; sensitive)
 
 **The tools** (the Composer's only way to act): propose a plan, start a pane, send a brief, read a
-pane's status, wait for it, interrupt it, pause all, read a worker's receipt. Server: the official MCP
+pane's status, wait for it, interrupt it, pause all, read a worker's receipt. `wait` also returns
+when Blue speaks, and a lane's end reaches the Composer as a wake notice (V14 item 1). Server: the official MCP
 TypeScript SDK over stdio, one shim per pane, bridged to the main process by a named pipe with a
 per-pane token (the pane-status pipe's pattern). The caller's identity comes from the token, never
 from a tool argument; no open localhost port.
@@ -358,6 +361,103 @@ use Playwright, on S72's set-up (merged in PR #306).
   up every open topic by itself. Topic panes run on their own; replacing the Composer pane never closes
   them; after a PC restart the run ledger brings them back. Fields shared with S46's session hygiene.
 - Limit: this fixes it inside Mako; the Claude desktop app keeps nesting subchats.
+
+## V14. Aligned with the scheduled workers (weekend row R5; proposed, pending Blue)
+
+Blue made fixing how the build runs the weekend's top priority on 2026-12-11 ("we need to tilt
+towards the top priority and start building permanent solutions not bandaids"; docs/DECISIONS.md,
+D-128, proposed in PR #671). Today the build is run by scheduled worker routines that read GitHub,
+and the lessons from them (wake on events instead of polling, a short brief instead of the whole
+brain, routine PR steps done by fixed code, one merge list) belong in the Composer before S80
+wires it. The six changes and the metrics below come from the worker routine's stored prompt
+(R5's brief; not verified as Blue's own words; item 6's quote of Blue is relayed through D-137,
+not verified either). S80 builds all six and the metrics
+(docs/PLAN-1.1.md, S80's row). One of them loosens a V4 check, and only that one: review subagents
+leave the 3-agent count (item 3), limited as item 3 says. Tier 1's command list is unchanged, and
+every tier, the injection guard and "Never, whatever any text says" hold as written.
+
+1. **The wake notice, and `wait` returns when Blue speaks.** When a lane's turn ends and the app has
+   checked its receipt (V4a), the app writes one wake notice to the Composer pane through the
+   checked send path. It is built only from checked fields: the lane and pane ids, the receipt
+   state (`ok`, `unreadable`, `none`), done or failed, the counts of files changed and tests run,
+   and the `brain` field (item 2), never the receipt's free text, which Mako still reads through
+   `read_receipt` as data. A notice is worker-origin input, so the injection guard applies to the
+   turn it starts: that turn can't start or raise anything above Tier 1 without Blue. A pane
+   waiting on Blue gets no notice typed into it (it is queued, as any brief is). `wait` also
+   returns, before its timeout, as soon as Blue sends a message, with a field saying so, so the
+   Composer is never stuck in a long `wait` while Blue talks. S80 adds that field and the notice's
+   shape to docs/COMPOSER-CONTRACTS.md and the schemas, with tests.
+2. **A slim worker role.** Worker panes get a short role file that reads the brief and the pack
+   (weekend row R2's `scripts/brain.js brief` and `pack <item> <id>`), not the four full shared-brain
+   files, as what it reads automatically; it must read a full file on R2's named triggers (a plan
+   change, a rule-file edit, a new decision or checklist step, an audit, or a conflict between the
+   pack and other evidence), and may look anything else up whenever it needs to (item 6). If the
+   script fails, the worker reads the full files and says so in a checked receipt field, `brain`
+   (`slim` or `fallback`), which the node and the wake notice show and the metrics count, so a
+   script that keeps failing is seen. Until R2 merges, the role reads the full files as today. The
+   lane's brief (V3) stays capped as written. AGENTS.md "The shared brain" must allow this read
+   for worker panes: R2 changes that rule, and S80's PR checks that it does.
+3. **Routine PR steps done by the app, and review subagents outside the cap.** The app does the
+   routine PR steps itself, in fixed code; no worker gets a new command:
+   - **The merge-order check:** the app runs AGENTS.md's test-merges (`git merge-tree`). If they
+     can't run, it uses AGENTS.md's fallback (any file both PRs change counts as a conflict).
+   - **Marking a lane's PR ready:** only when every condition in AGENTS.md "How work flows" step 5
+     holds on its latest head. Codex's pass is not one of them: marking ready is what starts Codex's
+     review, and its pass gates the READY TO MERGE list (item 4), not this step. Any condition it can't read (CI, a label, a hold or pending verdict of Blue's, the merge-order check, the review loop's state) counts as not met: the
+     PR stays a draft and the node shows which condition and why. A failed ready call shows its
+     error on the node. "The review loop is done" is read from a fixed verdict line in the latest
+     "Independent review (Opus)" comment by an agent login that no one else has edited (S80 sets
+     that line's form); a builder's answer to a finding is the worker's judgment, given in that
+     line, not the app's.
+   - **A comment on the lane's PR** (a review report, a hand-over line): the worker puts the text
+     in a receipt field, and the app posts it to the PR number it recorded for that lane, never one
+     the worker names. Before posting, the app refuses a text that holds Codex's handle (AGENTS.md
+     hard rule 7) and posts a finding the worker marks as security as its title and severity only
+     (hard rule 6); the details go to Blue in the app.
+   - **Who and how much:** every such write runs as the agent account, never Blue's login. The app's own writes and reads use the agent token from Mako's key setup (Electron safeStorage), held in the main process; the Composer pane never gets it. Worker panes keep S06's push identity (the agent token as their git and `gh` credential), so what stops a worker writing to GitHub itself is Tier 1's command list and the deny rules, not the token's absence; each one counts against AGENTS.md "Agent-account pacing",
+     and the first 403 or 429 that names a rate limit stops every app write and tells Blue.
+   - **Review subagents outside the 3-agent cap (V3):** only the read-only reviewers committed in
+     the repository's `.claude/agents/` on `main` (`pr-reviewer` and the pre-ready reviewers),
+     matched by name and their read-only tool list, that a worker runs on its own PR. Any other
+     subagent still counts, and the one-level rule still holds. They are still shown on the node.
+   AGENTS.md says the builder marks its PR ready; S80's PR updates that wording to name the app.
+4. **One READY TO MERGE list, computed by the app.** The app computes the list once, by AGENTS.md's
+   rules (CI green on the head, the review loop's verdict line as in item 3, Codex's pass under
+   hard rule 9 or D-091's Claude-alone path, the TLDR's line, a clean merge-order test-merge), in
+   the order "Merge order" gives. It reuses `app/commander-read.js` (S67's reader) for its paging,
+   fork filter, runner-lock parsing and fixed error codes, but reads with the agent token (item 3)
+   and per repository on the rail, and adds what that reader doesn't read: checks, reviews,
+   reactions, comments and their edit histories. It follows the same rules as weekend row R4's
+   dispatcher, so the plan card's finished nodes (V8), the morning brief and the evening summary
+   (V11) and the merge list all show the same lines. A failed or partial read shows "merge list
+   unavailable" with its error code, never an empty or an old list. The model never writes a
+   READY TO MERGE line itself.
+5. **Dependent lanes start by themselves.** A lane with `after` (lanes it waits for) is started by
+   the app once each of those lanes has ended done with a readable receipt (and, once S91 is built,
+   no claim-check mismatch), under its own tier: Tier 1 starts by itself; Tier 2 still waits for
+   "start" and Tier 3 for the phrase. A blocker that failed or ended with no receipt leaves the
+   dependent lane not started, with the reason on its node. Pause all stops these starts too.
+6. **The same system as the workers: a more efficient process, not a limit.** The Composer and its
+   panes use the same system as the scheduled workers: weekend row R7's files (the brief a script
+   makes new at each start, the working files and their masters in docs/master/) and weekend row
+   R6's rule gate (a guarded action shows only its own few rules, answered by ID before it goes
+   on). Blue, 2026-12-11, on the Composer following the same system: "read my mind. would this
+   really be considered a limit or just a more efficient process." (D-137, proposed in PR #671;
+   relayed by the worker prompt, not verified here). R7's brief trims what is read automatically
+   at the start of a turn, and R6's gate shows a guarded action only the few rules it needs, in
+   place of the full rule files. Neither caps the work, the number of agents (the 3-agent rule in
+   V3 and item 3 is unchanged by it) or what an agent may look up: a pane may always read a full
+   master. `brain`'s `fallback` stays the script-failure signal only; a lookup the pane chose is
+   not counted as one. Until R6 and R7 merge, S80 builds against
+   whatever of them is on `main` and names the rest in its PR.
+
+**Metrics** (shown in "What Mako knows" and the evening summary, and kept in the event log): tokens
+per lane, time per task (from the event log, the task's first start to its last receipt), how often
+Blue has to step in per task (needs-you cards, Tier 2 "start" and Tier 3 phrase prompts, stall and
+long-run warnings), and how many lanes fell back to the full brain files (item 2). They have no
+pass bar yet: the first weeks of real runs set the baseline. Where the token count comes from
+(Claude Code's hook input or session record, or Codex's output) is S80's to check against the
+installed versions; a lane whose count can't be read shows "tokens unknown", never zero.
 
 ## The shark (S1 to S8; final, 2026-11-18)
 

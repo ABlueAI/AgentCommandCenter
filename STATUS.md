@@ -1,9 +1,41 @@
 # Mako status
 
+## Now
+
+Written by the PR sweeper's Job D (docs/SWEEPER.md) on every status PR, at most 3K tokens; the
+history below stays the record. Seeded 2026-12-11 by R2's PR (context diet, stage 1); the Log below
+is the coverage record Job D reads, not this section.
+
+- **Weekend priority (Blue, 2026-12-11):** the Mako 1.1 build is paused this weekend; scheduled
+  workers take only R1 to R5 and open PRs (worker prompt, quoting Blue: "we can resume the 1.1
+  build once this is settled"). R1 (record the decisions and the plan change) is PR #671; R2
+  (context diet: this brief), R3 (reviewer diet), R4 (dispatcher) and R5 (align the Composer spec)
+  follow. A scoped audit runs 2026-12-16 to 2026-12-19 (builder's reading of the worker prompt; R1
+  records it).
+- **Full tilt** ends 2026-12-12 23:59 ET (Blue, 2026-12-11: "12-12 is correct"; `main` still says
+  12-16 until R1 merges).
+- **The PR sweeper and the evening digest keep running** (Blue, 2026-12-11: "I think keeping the
+  sweeper running is fine").
+- **Open PRs:** read the live list with `gh api repos/ABlueAI/AgentCommandCenter/pulls`; this
+  section names only what changes the next step for most sessions.
+- **How to read the brain:** `node scripts/brain.js brief`, then `node scripts/brain.js pack <kind>
+  <id>` for the task; the full masters only on AGENTS.md "The shared brain" triggers.
+
+## Log (newest first)
+
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-11 by the PR sweeper's first status PR of the day (covers main up to bcb9848:
+Updated 2026-12-11 by the PR sweeper's second status PR of the day (covers main up to d23d219:
+PR #669, fixes #668: the slice-whole scan's CRLF self-check runs the scan's own line-ending
+helper, so it fails on any checkout if the scan stops turning Windows line ends into LF (test file
+only). No plan row becomes `DONE`: it isn't a plan session's PR (summary: builder's reading of its
+TLDR; verified: GitHub's REST API, read 2026-12-11 about 08:40 UTC, shows it merged at 07:48 UTC).
+This fire merged `main` into no open PR: the five that conflict with `main` d23d219 (#545, #402,
+#226, #169 and the stale #134) already wait on Blue, and #669 changed none of their files
+(verified: `git merge-tree` against `main` d23d219, PR sweeper).
+
+Before that: updated 2026-12-11 by the PR sweeper's first status PR of the day (covers main up to bcb9848:
 PR #625, fixes #624: the E2E smoke check writes its report once, with the final verdict, so a
 failed run can't leave a file saying it passed; PR #619, part of #281 (L1, L2): a test proves every
 IPC channel checks its sender first, and the PowerShell quoting helper handles curly quotes; PR
