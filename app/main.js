@@ -62,7 +62,7 @@ const { classifyPtyLaunch, KIND: LAUNCH_KIND } = require('./pty-launch-classify'
 const { applyAuthority, authorityArgs, modeToSwitchTo } = require('./authority-level');
 const { channelFor, safePhraseKind } = require('./main-log-level');
 const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
-const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
+const { assertFencedRoleDefinition, CLI_DENIED_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
 const { openFenceRefusalLog } = require('./fence-refusal-log');
 const { createPtyStartAuthority } = require('./pty-start-authority');
 const { readOnlyToolsDrift } = require('./read-only-roles');
@@ -357,9 +357,10 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     // P4 DIRECT ENFORCEMENT. Inspecting the role declaration proves what the file SAYS; these
     // arguments change what the launched CLI can DO. Bare-name denials remove the tools from model
     // context and remain effective through the permission evaluation path. They are MAIN-ISSUED
-    // constants — `FORBIDDEN_TOOLS` from role-fence-policy.js — and no renderer field reaches them.
+    // constants — `CLI_DENIED_TOOLS` from role-fence-policy.js (FORBIDDEN_TOOLS and the other tools the
+    // policy refuses by name, #270) — and no renderer field reaches them.
     // The declaration checks are retained alongside as drift/refusal evidence, not replaced by this.
-    if (launch && launch.fenced === true) cmd += ' --disallowedTools ' + FORBIDDEN_TOOLS.concat(pageArgs ? pageArgs.deny : []).join(' ') + ' ' + safePhraseMod.phraseDenyList();
+    if (launch && launch.fenced === true) cmd += ' --disallowedTools ' + CLI_DENIED_TOOLS.concat(pageArgs ? pageArgs.deny : []).join(' ') + ' ' + safePhraseMod.phraseDenyList();
     // S15: the one pinned Playwright MCP server (`--strict-mcp-config` loads no other) and its two tools.
     if (pageArgs) cmd += pageArgs.options;
     // CONTROLLED WEBFETCH GRANT. `webFetch` comes only from controlledWebFetchLaunch(), computed in
