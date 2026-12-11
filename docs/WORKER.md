@@ -49,7 +49,7 @@ none." Do this first, before reading any other file.
    this is settled"). Take no plan rows and no issues other than R1 to R5, until a merged PR says
    the pause has ended.
 
-`scripts/dispatch.js` applies these same rules in CI (`.github/workflows/dispatch.yml`); when the
+`.github/scripts/dispatch.js` applies these same rules in CI (`.github/workflows/dispatch.yml`); when the
 two disagree, this file wins and the script is fixed.
 
 ## Step 1: there is work

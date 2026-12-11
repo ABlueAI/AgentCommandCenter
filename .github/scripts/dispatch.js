@@ -1,0 +1,336 @@
+'use strict';
+// R4, the dispatcher (version 1): decision logic for .github/workflows/dispatch.yml, kept here so it
+// runs on fixtures (dispatch.test.js). It spends no Claude tokens: it applies docs/WORKER.md step 0's
+// rules to GitHub's state and says what a worker would take, keeps one "Merge list" issue, raises a
+// dead-man alert there, and (only where the workflow gives it a fire token) starts a worker run.
+//
+// docs/WORKER.md step 0 is the source of truth; when this file and it disagree, it wins and this
+// file is fixed. Every reading of GitHub data that only approximates a step-0 rule says so below.
+//
+// Trust: PR titles, bodies and comments are data. This file only matches them against fixed
+// patterns (an R-item title, the TLDR's "Ready to merge" line, a lock marker); it never runs them,
+// and the only text it sends to a worker is an item ID it built itself (`R2` or `PR #672`).
+
+const { lockExpiries } = require('../../app/commander-read.js');
+
+const AGENT = 'ABlueAgent';
+const CODEX_BOT = 'chatgpt-codex-connector[bot]';
+const BOT = 'github-actions[bot]';
+const R_ITEMS = ['R1', 'R2', 'R3', 'R4', 'R5'];
+const QUIET_MINUTES = 20; // step 0 e: skip a PR pushed to or commented on in the last 20 minutes
+const DEAD_MAN_MINUTES = 60; // work waiting this long with no worker activity raises an alert
+const FIRE_LIMIT_PER_HOUR = 30; // the /fire limit per routine (worker prompt)
+const FIRE_BUDGET_PER_HOUR = 6; // ours: at most one fire per 10-minute tick, well under the limit
+const MERGE_LIST_TITLE = 'Merge list';
+const MARKER = '<!-- mako-dispatch:merge-list -->';
+const ALERT_MARKER = '<!-- mako-dispatch:dead-man -->';
+const FIRE_LOG = /<!-- mako-dispatch:fires=([0-9TZ:,.-]*) -->/;
+
+const t = (iso) => (iso ? Date.parse(iso) : NaN);
+const minutesAgo = (iso, now) => (now - t(iso)) / 60000;
+const noMentions = (text) => String(text).replace(/@(?=[A-Za-z0-9])/g, 'at-');
+
+// ---------- per-PR facts (pure) ----------
+
+// pr: GET /pulls/{n} plus what the API layer adds: checks (check runs on the head), headDate (the
+// head commit's committer date: GitHub gives no push time over REST, so this stands in for it),
+// comments (issue comments), reviews, reviewComments, reactions (on the PR), blockers ({ n: state }
+// for the PRs a waits-for-merge line names).
+function facts(pr, now) {
+  const labels = (pr.labels || []).map((l) => (typeof l === 'string' ? l : l.name));
+  const head = t(pr.headDate);
+  const checks = pr.checks || [];
+  const done = checks.filter((c) => c.status === 'completed');
+  const failedCheck = done.some((c) => ['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure'].includes(c.conclusion));
+  const ciGreen = checks.length > 0 && done.length === checks.length && !failedCheck;
+  const codexThumb = (pr.reactions || []).some((r) => r.user && r.user.login === CODEX_BOT && r.content === '+1' && t(r.created_at) > head);
+  const agentTimes = [head, ...(pr.comments || []).filter((c) => c.user && c.user.login === AGENT).map((c) => t(c.created_at)),
+    ...(pr.reviewComments || []).filter((c) => c.user && c.user.login === AGENT).map((c) => t(c.created_at))];
+  const lastAgent = Math.max(...agentTimes.filter(Number.isFinite));
+  // "Codex left a review or an inline finding that nobody has answered": a review with a body or an
+  // inline comment by Codex's bot newer than the agent's last push or comment on the PR.
+  const codexItems = [...(pr.reviews || []).filter((r) => r.user && r.user.login === CODEX_BOT && (r.body || '').trim()).map((r) => t(r.submitted_at)),
+    ...(pr.reviewComments || []).filter((c) => c.user && c.user.login === CODEX_BOT).map((c) => t(c.created_at))];
+  const codexUnanswered = codexItems.some((x) => x > lastAgent);
+  const body = pr.body || '';
+  const readyLine = (/^[-*]\s*\*\*Ready to merge:?\*\*:?\s*(.*)$/mi.exec(body) || [])[1] || '';
+  const saysReady = /READY TO MERGE|^yes\b/i.test(readyLine.trim());
+  const reviews = (pr.comments || []).filter((c) => c.user && c.user.login === AGENT && /^#{1,3}\s*Independent review \(Opus\)/m.test(c.body || ''));
+  const reviewedHead = reviews.some((c) => t(c.created_at) > head);
+  const lastActivity = Math.max(head, ...[...(pr.comments || []), ...(pr.reviewComments || [])].map((c) => t(c.created_at)).filter(Number.isFinite));
+  const liveLock = lockExpiries(body).some((e) => e > now);
+  const waitsOn = [...readyLine.matchAll(/waits for #(\d+)/gi)].map((m) => Number(m[1]));
+  const blockersDone = waitsOn.length > 0 && waitsOn.every((n) => ['merged', 'closed'].includes((pr.blockers || {})[n]));
+  return { labels, ciGreen, failedCheck, codexThumb, codexUnanswered, saysReady, reviewedHead, lastActivity, liveLock, waitsOn, blockersDone };
+}
+
+// docs/WORKER.md step 0 d: the builder steps a PR needs. Empty means none.
+function builderSteps(pr, f) {
+  const steps = [];
+  if (f.failedCheck) steps.push('a check failed');
+  if (f.codexUnanswered) steps.push('Codex left a review or finding nobody answered');
+  if (!pr.draft && f.ciGreen && f.codexThumb && !f.saysReady) steps.push('CI green and Codex passed, but the TLDR is not READY TO MERGE');
+  if (pr.mergeable === false || pr.mergeable_state === 'dirty') steps.push('conflicts with main');
+  // "the review loop not finished": no "Independent review (Opus)" comment since the head commit
+  // (builder's reading; a builds-ahead draft starts no review, AGENTS.md step 2, so it is left out).
+  if (pr.draft && f.ciGreen && !f.reviewedHead && !f.labels.includes('builds-ahead')) steps.push('draft, CI green, review loop not finished');
+  if (f.labels.includes('waits-for-merge') && f.blockersDone) steps.push(`its blocker ${f.waitsOn.map((n) => `#${n}`).join(', ')} merged or closed`);
+  return steps;
+}
+
+const isAgentPr = (pr, repo) => pr.user && pr.user.login === AGENT && pr.head && pr.head.repo && pr.head.repo.full_name === repo;
+const isSkippedKind = (pr) => /^Sweeper status /.test(pr.title || '') || (pr.user && /dependabot/i.test(pr.user.login));
+
+// The work list: a (R-item PRs needing a step), b (R-items with no PR, open or merged), c (other
+// agent PRs needing a step). allPrs: every PR, open and closed, for b; open: the open ones with facts.
+function workList({ open, allPrs, repo, now }) {
+  const out = { a: [], b: [], c: [], skipped: [] };
+  for (const pr of open) {
+    const f = facts(pr, now);
+    const rItem = R_ITEMS.find((id) => (pr.title || '').startsWith(`${id}:`));
+    if (!rItem && (!isAgentPr(pr, repo) || isSkippedKind(pr) || f.labels.includes('needs-blue') || f.labels.includes('hold'))) continue;
+    const steps = builderSteps(pr, f);
+    if (!steps.length) continue;
+    if (minutesAgo(new Date(f.lastActivity).toISOString(), now) < QUIET_MINUTES) { out.skipped.push({ n: pr.number, why: 'active in the last 20 minutes' }); continue; }
+    if (f.liveLock) { out.skipped.push({ n: pr.number, why: 'under a runner lock' }); continue; }
+    (rItem ? out.a : out.c).push({ id: `PR #${pr.number}`, n: pr.number, title: pr.title, steps, waitingSince: f.lastActivity });
+  }
+  for (const id of R_ITEMS) {
+    const claimed = allPrs.some((p) => (p.title || '').startsWith(`${id}:`) && (p.state === 'open' || p.merged_at));
+    if (!claimed) out.b.push({ id, steps: ['no PR yet'] });
+  }
+  out.a.sort((x, y) => x.title.localeCompare(y.title));
+  out.c.sort((x, y) => x.n - y.n);
+  return out;
+}
+
+const firstItem = (w) => w.a[0] || w.b[0] || w.c[0] || null;
+const hasWork = (w) => Boolean(firstItem(w));
+
+// The merge list: CI green on the head, Codex's 👍 after the head, the TLDR says READY TO MERGE, and
+// the merge-order test-merge clean (conflicts: { n: [other PR numbers it conflicts with] }).
+function mergeList({ open, now, conflicts = {} }) {
+  const ready = [];
+  for (const pr of open) {
+    if (pr.draft) continue;
+    const f = facts(pr, now);
+    if (f.ciGreen && f.codexThumb && f.saysReady && !(conflicts[pr.number] || []).length) ready.push(pr);
+  }
+  return ready.sort((a, b) => a.number - b.number);
+}
+
+// ---------- dead-man alert and fire budget (pure) ----------
+
+// lastWorkerActivity: the newest push or comment by the agent account in the repository (ISO).
+function deadMan({ work, lastWorkerActivity, lastAlertAt, now }) {
+  if (!hasWork(work)) return null;
+  const idle = Number.isFinite(t(lastWorkerActivity)) ? minutesAgo(lastWorkerActivity, now) : Infinity;
+  if (idle <= DEAD_MAN_MINUTES) return null;
+  if (Number.isFinite(t(lastAlertAt)) && minutesAgo(lastAlertAt, now) <= DEAD_MAN_MINUTES) return null; // one alert an hour
+  const items = [...work.a, ...work.b, ...work.c].map((i) => i.id).join(', ');
+  const since = Number.isFinite(idle) ? `${Math.round(idle)} minutes` : 'longer than the events list reaches';
+  return `${ALERT_MARKER}\nNOT READY: workers idle. Work is waiting (${items}) and the agent account has pushed or commented nothing for ${since}. Check that the worker routines are on (claude.ai routines page) and that a run isn't failing at its start.`;
+}
+
+function parseFires(body) {
+  const m = FIRE_LOG.exec(body || '');
+  return m && m[1] ? m[1].split(',').filter((x) => Number.isFinite(t(x))) : [];
+}
+
+// Whether to fire now: work exists, no worker was active in the last 15 minutes (a scheduled run is
+// probably on it), and fewer than FIRE_BUDGET_PER_HOUR fires in the last hour.
+function shouldFire({ work, lastWorkerActivity, fires, now }) {
+  if (!hasWork(work)) return { fire: false, why: 'no work' };
+  if (Number.isFinite(t(lastWorkerActivity)) && minutesAgo(lastWorkerActivity, now) < 15) return { fire: false, why: 'a worker was active in the last 15 minutes' };
+  const lastHour = fires.filter((x) => minutesAgo(x, now) < 60);
+  if (lastHour.length >= FIRE_BUDGET_PER_HOUR) return { fire: false, why: `fire budget used (${lastHour.length} of ${FIRE_BUDGET_PER_HOUR} this hour)` };
+  return { fire: true, item: firstItem(work).id, fires: [...lastHour, new Date(now).toISOString()] };
+}
+
+// ---------- rendering ----------
+
+function renderMergeList({ ready, work, mergeOrderNote, now, fires }) {
+  const lines = [MARKER, `Updated ${new Date(now).toISOString()} by the dispatcher (.github/workflows/dispatch.yml). It lists, never merges.`, ''];
+  lines.push('## READY TO MERGE');
+  if (!ready.length) lines.push('none');
+  for (const pr of ready) lines.push(`- READY TO MERGE: #${pr.number} ${noMentions(pr.title)}`);
+  lines.push('', `Merge order: ${mergeOrderNote || (ready.length ? `any order: ${ready.map((p) => `#${p.number}`).join(', ')}` : 'none')}`, '');
+  lines.push('## Waiting for a worker');
+  const all = [...work.a, ...work.b, ...work.c];
+  if (!all.length) lines.push('none');
+  for (const i of all) lines.push(`- ${i.id}${i.title ? ` ${noMentions(i.title)}` : ''}: ${i.steps.join('; ')}`);
+  lines.push('', `<!-- mako-dispatch:fires=${(fires || []).join(',')} -->`);
+  return lines.join('\n') + '\n';
+}
+
+function renderSummary({ work, ready, fireResult }) {
+  const all = [...work.a, ...work.b, ...work.c];
+  const rows = all.map((i) => `| ${i.id} | ${noMentions(i.title || '')} | ${i.steps.join('; ')} |`);
+  return [
+    '## Dispatcher',
+    `Work a worker would take first: ${firstItem(work) ? firstItem(work).id : 'none (idle)'}`,
+    '',
+    '| Item | Title | Needs |', '|---|---|---|', ...(rows.length ? rows : ['| none | | |']),
+    '',
+    `Skipped: ${work.skipped.map((s) => `#${s.n} (${s.why})`).join(', ') || 'none'}`,
+    `READY TO MERGE: ${ready.map((p) => `#${p.number}`).join(', ') || 'none'}`,
+    `Fire: ${fireResult}`,
+  ].join('\n') + '\n';
+}
+
+// ---------- merge-order test-merge (AGENTS.md "Merge order", "The check") ----------
+
+// git: (args) => stdout string, throwing with .status on a non-zero exit. Fetches main and each PR
+// head (refs/pull/N/head, which works for this repository's branches without checking them out),
+// then for each candidate: test-merge with main alone, and with main plus each other open non-draft
+// PR. Returns { n: [conflicts] }, 'main' meaning a conflict with main alone. A PR that conflicts
+// with anything is left off the merge list (stricter than AGENTS.md, which orders two ready PRs that
+// conflict: the list only names what merges cleanly in any order).
+function gitConflicts({ candidates, others, git }) {
+  const nums = [...new Set([...candidates, ...others].map((p) => p.number))];
+  git(['fetch', '--quiet', '--no-tags', 'origin', '+refs/heads/main:refs/dispatch/main', ...nums.map((n) => `+refs/pull/${n}/head:refs/dispatch/pr/${n}`)]);
+  const tree = (a, b) => {
+    try { return { ok: true, tree: git(['merge-tree', '--write-tree', '--name-only', '--no-messages', a, b]).split('\n')[0].trim() }; } catch (e) {
+      if (e.status === 1) return { ok: false };
+      throw e;
+    }
+  };
+  const out = {};
+  for (const c of candidates) {
+    const mine = `refs/dispatch/pr/${c.number}`;
+    out[c.number] = [];
+    if (!tree('refs/dispatch/main', mine).ok) { out[c.number].push('main'); continue; }
+    for (const o of others) {
+      if (o.number === c.number) continue;
+      const withMain = tree('refs/dispatch/main', `refs/dispatch/pr/${o.number}`);
+      if (!withMain.ok) continue; // it needs its own main merge first; it can't block this one
+      const commit = git(['-c', 'user.name=merge-check', '-c', 'user.email=merge-check@invalid', 'commit-tree', withMain.tree,
+        '-p', 'refs/dispatch/main', '-p', `refs/dispatch/pr/${o.number}`, '-m', 'test']).trim();
+      if (!tree(commit, mine).ok) out[c.number].push(o.number);
+    }
+  }
+  return out;
+}
+
+// ---------- the worker routine's /fire endpoint ----------
+
+// POSTs only the item ID (`R2` or `PR #672`), which the run receives wrapped as untrusted data; the
+// worker treats it as a hint and decides from GitHub itself (docs/WORKER.md). url must be the
+// routine's /fire URL; anything else is refused before the token is sent.
+const FIRE_URL = /^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/trig_[A-Za-z0-9]{8,64}\/fire$/;
+function fireRequest({ url, token, item }) {
+  if (!FIRE_URL.test(url || '')) throw new Error('FIRE_URL is not a routine /fire URL (https://api.anthropic.com/v1/claude_code/routines/trig_.../fire)');
+  if (!/^(R[1-5]|PR #\d{1,6})$/.test(item)) throw new Error(`refusing to fire with item "${item}"`);
+  if (!token) throw new Error('no FIRE_TOKEN');
+  return {
+    url,
+    init: {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: `Dispatcher item: ${item}` }),
+    },
+  };
+}
+
+async function fireWorker({ url, token, item, fetchImpl = fetch }) {
+  const { init } = fireRequest({ url, token, item });
+  const res = await fetchImpl(url, init);
+  if (res.status === 429) throw new Error(`/fire rate limit reached (Retry-After: ${res.headers.get('retry-after') || 'not given'}); no retry`);
+  if (!res.ok) throw new Error(`/fire returned ${res.status}; no retry (the endpoint has no idempotency key)`);
+  return true;
+}
+
+// ---------- GitHub layer (github-script's octokit) ----------
+
+function githubApi(github, { owner, repo }) {
+  const r = github.rest;
+  const all = (fn, params) => github.paginate(fn, { owner, repo, per_page: 100, ...params });
+  return {
+    openPulls: () => all(r.pulls.list, { state: 'open' }),
+    allPullTitles: () => all(r.pulls.list, { state: 'all', sort: 'created', direction: 'desc' }).then((ps) => ps.map((p) => ({ title: p.title, state: p.state, merged_at: p.merged_at, number: p.number }))),
+    pull: (n) => r.pulls.get({ owner, repo, pull_number: n }).then((x) => x.data),
+    checks: (sha) => all(r.checks.listForRef, { ref: sha }).then((x) => (Array.isArray(x) ? x : x.check_runs || [])),
+    commit: (sha) => r.repos.getCommit({ owner, repo, ref: sha }).then((x) => x.data),
+    comments: (n) => all(r.issues.listComments, { issue_number: n }),
+    reviews: (n) => all(r.pulls.listReviews, { pull_number: n }),
+    reviewComments: (n) => all(r.pulls.listReviewComments, { pull_number: n }),
+    reactions: (n) => all(r.reactions.listForIssue, { issue_number: n }),
+    events: () => r.activity.listRepoEvents({ owner, repo, per_page: 100 }).then((x) => x.data),
+    findIssue: async () => (await all(r.issues.listForRepo, { state: 'open', creator: BOT }))
+      .find((i) => !i.pull_request && i.title === MERGE_LIST_TITLE && (i.body || '').includes(MARKER)) || null,
+    createIssue: (body) => r.issues.create({ owner, repo, title: MERGE_LIST_TITLE, body }).then((x) => x.data),
+    updateIssue: (n, body) => r.issues.update({ owner, repo, issue_number: n, body }),
+    comment: (n, body) => r.issues.createComment({ owner, repo, issue_number: n, body }),
+    pin: (nodeId) => github.graphql('mutation($id: ID!) { pinIssue(input: { issueId: $id }) { issue { number } } }', { id: nodeId }),
+  };
+}
+
+// Adds the facts each open PR needs (only for agent PRs and R-item PRs; others are never read).
+async function enrich(api, pulls, repo) {
+  const out = [];
+  for (const p of pulls) {
+    const rItem = R_ITEMS.some((id) => (p.title || '').startsWith(`${id}:`));
+    if (!rItem && !isAgentPr(p, repo)) continue;
+    const [full, checks, commit, comments, reviews, reviewComments, reactions] = await Promise.all([
+      api.pull(p.number), api.checks(p.head.sha), api.commit(p.head.sha), api.comments(p.number),
+      api.reviews(p.number), api.reviewComments(p.number), api.reactions(p.number),
+    ]);
+    const pr = { ...full, checks, headDate: commit.commit.committer.date, comments, reviews, reviewComments, reactions, blockers: {} };
+    const f = facts(pr, Date.now());
+    for (const n of f.waitsOn) {
+      const b = await api.pull(n).catch((e) => { throw new Error(`reading blocker #${n} of #${p.number}: ${e.message}`); });
+      pr.blockers[n] = b.merged_at ? 'merged' : b.state;
+    }
+    out.push(pr);
+  }
+  return out;
+}
+
+function lastAgentActivity(events) {
+  const mine = (events || []).filter((e) => e.actor && e.actor.login === AGENT && ['PushEvent', 'IssueCommentEvent', 'PullRequestEvent', 'PullRequestReviewCommentEvent', 'PullRequestReviewEvent'].includes(e.type));
+  return mine.length ? mine.map((e) => e.created_at).sort().pop() : null;
+}
+
+// fire: async (itemId) => void, or null when no token (the workflow logs that it skipped).
+// writes: false on events that run a PR branch's copy of the workflow (read-only there).
+async function run({ api, repo, now = Date.now(), conflictsFor = async () => ({}), fire = null, writes = true, log = () => {} }) {
+  const pulls = await api.openPulls();
+  const open = await enrich(api, pulls, repo);
+  const allPrs = await api.allPullTitles();
+  const work = workList({ open, allPrs, repo, now });
+  const candidates = open.filter((p) => !p.draft && facts(p, now).ciGreen && facts(p, now).codexThumb && facts(p, now).saysReady);
+  const others = pulls.filter((p) => !p.draft && p.head && p.head.repo && p.head.repo.full_name === repo && !(p.user && /dependabot/i.test(p.user.login)));
+  const conflicts = candidates.length ? await conflictsFor(candidates, others) : {};
+  const ready = mergeList({ open, now, conflicts });
+  const events = await api.events();
+  const lastWorker = lastAgentActivity(events);
+  let fireResult = 'skipped: this event runs read-only';
+  let fires = [];
+  if (writes) {
+    let issue = await api.findIssue();
+    fires = issue ? parseFires(issue.body) : [];
+    const decision = shouldFire({ work, lastWorkerActivity: lastWorker, fires, now });
+    if (!decision.fire) fireResult = `not fired: ${decision.why}`;
+    else if (!fire) fireResult = `skipped: no FIRE_TOKEN secret yet (would have fired ${decision.item})`;
+    else { await fire(decision.item); fires = decision.fires; fireResult = `fired ${decision.item}`; }
+    const body = renderMergeList({ ready, work, now, fires });
+    if (!issue) {
+      issue = await api.createIssue(body);
+      try { await api.pin(issue.node_id); } catch (e) { log(`could not pin the Merge list issue (#${issue.number}): ${e.message}; pin it by hand`); }
+    } else if (issue.body !== body) {
+      await api.updateIssue(issue.number, body);
+    }
+    const comments = await api.comments(issue.number);
+    const lastAlert = comments.filter((c) => c.user && c.user.login === BOT && (c.body || '').includes(ALERT_MARKER)).map((c) => c.created_at).sort().pop();
+    const alert = deadMan({ work, lastWorkerActivity: lastWorker, lastAlertAt: lastAlert, now });
+    if (alert) { await api.comment(issue.number, alert); log('dead-man alert posted'); }
+  }
+  log(fireResult);
+  return { work, ready, fireResult, summary: renderSummary({ work, ready, fireResult }) };
+}
+
+module.exports = {
+  facts, builderSteps, workList, mergeList, deadMan, shouldFire, parseFires, renderMergeList, renderSummary,
+  lastAgentActivity, githubApi, run, firstItem, gitConflicts, fireRequest, fireWorker,
+  AGENT, CODEX_BOT, MERGE_LIST_TITLE, MARKER, ALERT_MARKER, FIRE_LIMIT_PER_HOUR, FIRE_BUDGET_PER_HOUR, QUIET_MINUTES, DEAD_MAN_MINUTES,
+};
