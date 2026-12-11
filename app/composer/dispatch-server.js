@@ -46,6 +46,7 @@ const policy = require('./dispatch-policy');
 const { SendError } = require('./send-path');
 const { createLaneWatch } = require('./lane-watch');
 const codexReview = require('./codex-review');
+const { receiptMark } = require('./claim-check');
 
 const SERVER_NAME = 'mako-dispatch';
 const WAIT_POLL_MS = 500;
@@ -130,6 +131,7 @@ function createDispatchCore(deps) {
   const stopped = new Set(); // pane ids stopped by the write check
   const failTicks = new Map(); // pane_id -> tick of the lane's latest counted failure (V3a)
   const codexSeen = new Map(); // S83: Codex review pane -> { state, final, retry, card }: tickWatch polls it
+  const claimMarks = new Map(); // S91: pane -> the last claim-check mark sent, so each change is told once
   const queuedAtFailTick = new Map(); // pane_id -> the lane's latest failure tick when its brief was queued
 
   function callerState(id) {
@@ -419,6 +421,16 @@ function createDispatchCore(deps) {
     if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
     const sigs = watch.onReceipt(p.pane_id, asWatched(r));
     for (const sig of sigs) signal(sig);
+    // S91 (V4c): the receipt's check against git and CI marks the node (red on a mismatch, amber
+    // when a part couldn't be checked, with the reason), told to the brain tab when it changes.
+    if (r.claim_check) {
+      const mark = receiptMark(r.claim_check);
+      const key = `${mark.tone}|${mark.text}`;
+      if (claimMarks.get(p.pane_id) !== key) {
+        claimMarks.set(p.pane_id, key);
+        onEvent({ type: 'claim_check', pane_id: p.pane_id, plan_id: p.plan_id, lane_id: p.lane_id, mark, claim_check: r.claim_check });
+      }
+    }
     if (p.provider === 'codex' && r.review_card) {
       // The card goes to Blue when it changes, not on every read; a read error leaves it running and
       // is read again at the next tick.

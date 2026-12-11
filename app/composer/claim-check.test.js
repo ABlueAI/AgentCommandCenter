@@ -14,7 +14,7 @@ const os = require('os');
 const path = require('path');
 const cc = require('./claim-check');
 const cr = require('./codex-review');
-const { parseReceiptMessage } = require('./contracts');
+const { parseReceiptMessage, schemas } = require('./contracts');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -125,6 +125,12 @@ function fakeRun(answers, calls) {
     assert(both.state === 'mismatch' && both.not_checked.length === 1 && cc.receiptMark(both).tone === 'red', 'a mismatch still shows when another part couldn\'t be checked');
     assert(cc.receiptMark(null).tone === 'amber' && /not cross-checked/.test(cc.receiptMark(null).text), 'no check result is never green');
     throws(() => cc.compareReceipt(null, git([]), ci('pass')), /checked receipt/, 'compareReceipt refuses a missing receipt');
+    const big = cc.compareReceipt(receipt({ files_changed: [] }), git(Array.from({ length: 4000 }, (_, i) => `f${i}.js`)), ci('pass'));
+    assert(big.mismatches.length === 101 && /and 3900 more like it/.test(big.mismatches[100].detail), 'thousands of unlisted files are named up to 100, then counted');
+    const answers = [m, extra, missing, red, doneRed, honest, noGit, noCi, nothing, pend, noRuns, both, big];
+    assert(answers.every((a) => schemas.ClaimCheck.safeParse(a).success), 'every compareReceipt answer fits the read_receipt contract (contracts.ClaimCheck)');
+    assert(!schemas.ClaimCheck.safeParse({ state: 'not_checked', mismatches: [], not_checked: [] }).success, 'the contract refuses "not checked" with no reason');
+    assert(!schemas.ClaimCheck.safeParse({ state: 'match', mismatches: [{ kind: 'ci_failed', detail: 'x' }], not_checked: [] }).success, 'the contract refuses a "match" that lists a mismatch');
   }
 
   console.log('4. Codex cross-check: briefs');

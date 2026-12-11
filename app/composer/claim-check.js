@@ -25,13 +25,14 @@ const crypto = require('crypto');
 const path = require('path');
 const gitHardening = require('../git-hardening');
 const cr = require('./codex-review');
-const { RECEIPT_FENCE, CERTAINTY_LABELS } = require('./contracts');
+const { RECEIPT_FENCE, CERTAINTY_LABELS, CLAIM_CHECK_STATES: CHECK_STATES } = require('./contracts');
 
 const SAMPLE_SIZE = 20;
 const CLAIM_MAX_CHARS = 500;
 const REASON_MAX_CHARS = 300;
 const MAX_CLAIMS = 2000; // claims in one cross-check or one week's pool; more is a wiring fault
 const MAX_FILES = 5000; // changed files git may list before the check refuses as unreadable
+const MAX_LISTED = 100; // mismatched files named per kind; the rest are counted
 const SOURCES = ['receipt', 'plan_card', 'topic', 'morning_brief', 'evening_summary'];
 const CHECKS = ['confirmed', 'disputed', 'not_cross_checked', 'pending'];
 const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
@@ -126,8 +127,13 @@ function compareReceipt(receipt, git, ci) {
   } else {
     const inGit = new Set(git.files.map(normPath));
     const claimed = new Set(receipt.files_changed.map(normPath));
-    for (const f of claimed) if (!inGit.has(f)) mismatches.push({ kind: 'file_not_in_git', detail: `the receipt lists ${f}; git shows no change to it` });
-    for (const f of inGit) if (!claimed.has(f)) mismatches.push({ kind: 'file_not_in_receipt', detail: `git shows ${f} changed; the receipt doesn't list it` });
+    // At most MAX_LISTED per kind, then one line counting the rest, so the answer fits its contract.
+    const listed = (kind, files, say) => {
+      files.slice(0, MAX_LISTED).forEach((f) => mismatches.push({ kind, detail: say(oneLine(f, 200)) }));
+      if (files.length > MAX_LISTED) mismatches.push({ kind, detail: `and ${files.length - MAX_LISTED} more like it` });
+    };
+    listed('file_not_in_git', [...claimed].filter((f) => !inGit.has(f)), (f) => `the receipt lists ${f}; git shows no change to it`);
+    listed('file_not_in_receipt', [...inGit].filter((f) => !claimed.has(f)), (f) => `git shows ${f} changed; the receipt doesn't list it`);
   }
   // Tests run.
   const saysPass = receipt.tests.some((t) => t.result === 'pass');
@@ -157,7 +163,6 @@ function receiptMark(result) {
   if (result.state === 'not_checked') return { tone: 'amber', text: `not cross-checked (${oneLine(result.not_checked.join('; '), 250)})` };
   return { tone: 'green', text: 'matches git and CI' };
 }
-const CHECK_STATES = ['match', 'mismatch', 'not_checked'];
 
 // ---------------------------------------------------------------------------------------------
 // 2. Codex cross-checks every claim that reaches Blue

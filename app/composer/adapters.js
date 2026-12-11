@@ -23,6 +23,10 @@
 //   lastMessage(pane_id)  the Stop hook's last_assistant_message for the pane, or undefined
 //   readReceipt(pane_id)  optional (S78): receipt-store.js read(), already checked; when given it is
 //                         used instead of lastMessage
+//   claimCheck(pane_id, receipt)  optional (S91, V4c): the receipt against git and CI
+//                         (claim-check.js compareReceipt); when given, every "ok" receipt carries its
+//                         answer as claim_check. A throw or a malformed answer is "not_checked" with
+//                         the reason, never a match.
 //   mintSessionId()       a new lower-case UUID (crypto.randomUUID in the app)
 //   fencedRoles           Set of fenced role names (main.js FENCED_ROLES)
 //   isPaused()            true while Pause all is on (then nothing is resumed); a throw or any
@@ -235,6 +239,19 @@ function common(deps, provider) {
   return { book, fenced, logOrRefuse, logAfter, launchAndRecord, parseSpec, resume, once };
 }
 
+// S91: the claim check's answer for a receipt, checked against its contract. A throw or an answer
+// that doesn't fit is "not_checked" with the reason: never read as a match.
+async function claimCheckOf(check, paneId, receipt) {
+  const notChecked = (why) => ({ state: 'not_checked', mismatches: [], not_checked: [String(why).slice(0, 300)] });
+  let answer;
+  try { answer = await check(paneId, receipt); } catch (e) {
+    return notChecked(`claim check failed: ${e && e.message ? e.message : String(e)}`);
+  }
+  const parsed = schemas.ClaimCheck.safeParse(answer);
+  if (!parsed.success) return notChecked(`claim check gave a malformed answer: ${describeIssues(parsed.error)}`);
+  return parsed.data;
+}
+
 /** createClaudeAdapter(deps) -> the six calls for Claude Code panes. */
 function createClaudeAdapter(deps) {
   const c = common(deps, 'claude');
@@ -306,8 +323,10 @@ function createClaudeAdapter(deps) {
         ...(r.state === 'ok' ? { receipt: r.receipt } : {}), ...(r.state === 'unreadable' ? { reason: String(r.reason).slice(0, 300) } : {}) };
       const warnings = [];
       c.logAfter(event, (reason) => warnings.push(`receipt not recorded: ${reason}`));
+      const check = r.state === 'ok' && typeof deps.claimCheck === 'function' ? await claimCheckOf(deps.claimCheck, paneId, r.receipt) : null;
       return { pane_id: paneId, receipt_state: r.state, ...(r.state === 'ok' ? { receipt: r.receipt } : {}),
-        ...(r.state === 'unreadable' ? { reason: r.reason } : {}), ...(r.why ? { why: r.why } : {}), ...(warnings.length ? { warnings } : {}) };
+        ...(r.state === 'unreadable' ? { reason: r.reason } : {}), ...(check ? { claim_check: check } : {}),
+        ...(r.why ? { why: r.why } : {}), ...(warnings.length ? { warnings } : {}) };
     },
 
     resume: c.resume,
