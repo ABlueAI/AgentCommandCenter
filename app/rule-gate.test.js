@@ -246,6 +246,23 @@ function acked(over = {}) {
   }
   r = gate.decide(comment(5, 'hi'), acked({ facts: { writeCount: () => { throw new Error('offline'); } } }));
   assert(r.code === 2 && r.stderr.includes('offline'), 'HR-4: a write is refused when the count can\'t be made');
+  {
+    // Codex, PR #676: a rate-limit reply to the gate's own API call stops every later write too.
+    let calls = 0;
+    const limited = () => { calls++; if (calls === 1) { const e = new Error('Command failed: gh api'); e.stderr = 'gh: API rate limit exceeded for user ID 1. (HTTP 403)'; throw e; } return 0; };
+    const lenv = acked({ facts: { writeCount: limited } });
+    const r1 = gate.decide(comment(5, 'hi'), lenv);
+    assert(r1.code === 2 && /rate limit/i.test(r1.stderr) && r1.stderr.includes('HR-4'), 'HR-4: a rate-limit reply to the gate\'s own count is refused and says so');
+    assert(fs.existsSync(path.join(gate.sessionDir(lenv), 'STOP-rate-limit')), 'HR-4: a rate-limit reply to the gate\'s own count saves the session stop');
+    const r2 = gate.decide(comment(5, 'hi'), lenv);
+    assert(r2.code === 2 && r2.stderr.includes('rate limit'), 'HR-4: the next write is refused after the gate\'s own call hit a rate limit');
+    const msgOnly = acked({ facts: { pushCount: () => { throw new Error('gh: API rate limit exceeded (HTTP 403)'); } } });
+    gate.decide(bash('git push origin claude/test-branch'), msgOnly);
+    assert(fs.existsSync(path.join(gate.sessionDir(msgOnly), 'STOP-rate-limit')), 'HR-4: a rate-limit error message from the gate\'s own call saves the stop');
+    const off = acked({ facts: { writeCount: () => { throw new Error('offline'); } } });
+    gate.decide(comment(5, 'hi'), off);
+    assert(!fs.existsSync(path.join(gate.sessionDir(off), 'STOP-rate-limit')), 'an ordinary failure of the gate\'s own call sets no rate-limit stop');
+  }
   const env = acked();
   const msg = gate.postCheck({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'gh api repos/o/r/issues/5/comments -f body=x' },
     tool_response: { stdout: '', stderr: 'gh: You have exceeded a secondary rate limit. (HTTP 403)' } }, env);
@@ -406,6 +423,17 @@ console.log('rule gate: login, counts and PR facts');
   const act = [{ actor: { login: 'ABlueAgent' }, timestamp: at(5) }, { actor: { login: 'ablueagent' }, timestamp: at(59) },
     { actor: { login: 'ABlueAgent' }, timestamp: at(61) }, { actor: { login: 'someone' }, timestamp: at(1) }];
   assert(gate.countPushes(act, 'ABlueAgent', now) === 2, 'pushes are counted for the login (any case) within the hour only');
+  {
+    // Codex, PR #676: a full activity page that stays inside the hour may leave pushes out.
+    const recent = Array.from({ length: 100 }, (_, i) => ({ actor: { login: i % 2 ? 'x' : 'ABlueAgent' }, timestamp: at(i % 50) }));
+    let unknown = false;
+    try { gate.countPushes(recent, 'ABlueAgent', now); } catch (e) { unknown = /push count is unknown/.test(e.message); }
+    assert(unknown, 'HR-4: a full activity page with nothing an hour old makes the push count unknown (refused)');
+    const reached = [...recent.slice(0, 99), { actor: { login: 'x' }, timestamp: at(70) }];
+    assert(gate.countPushes(reached, 'ABlueAgent', now) === 50, 'a full activity page that reaches an hour back is a complete count');
+    const r2 = gate.decide(bash('git push origin claude/test-branch'), acked({ facts: { pushCount: (l, repo, t) => gate.countPushes(recent, l, t) } }));
+    assert(r2.code === 2 && /push count is unknown/.test(r2.stderr), 'HR-4: a push is refused when the activity list can\'t reach an hour back');
+  }
   const ev = (min, login = 'ABlueAgent') => ({ actor: { login }, created_at: at(min) });
   const full = Array.from({ length: 100 }, (_, i) => ev(i % 50));
   assert(gate.countWrites((p) => (p === 1 ? full : [ev(30), ev(70)]), 'ABlueAgent', now) === 101, 'writes are counted across pages until the list ends past an hour back');

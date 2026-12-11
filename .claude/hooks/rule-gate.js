@@ -381,7 +381,15 @@ function classifyMcp(tool, input) {
 
 const sameLogin = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
 
+// activity: one page (up to 100) of the repository's activity, newest first. A full page whose
+// oldest entry is still inside the hour may leave pushes out, so the count is unknown and the push
+// is refused (AGENTS.md "Count before writing": "If you can't count (a call fails, or the listing
+// runs out before reaching an hour back), write nothing more"; Codex, PR #676).
 function countPushes(activity, login, now) {
+  if (!Array.isArray(activity)) throw new Error('the activity list is not a list, so the push count is unknown');
+  if (activity.length >= 100 && activity.every((e) => now - Date.parse(e.timestamp) < HOUR_MS)) {
+    throw new Error('the activity list holds 100 entries from the last hour, so the push count is unknown');
+  }
   return activity.filter((e) => e.actor && sameLogin(e.actor.login, login) && now - Date.parse(e.timestamp) < HOUR_MS).length;
 }
 
@@ -514,7 +522,7 @@ function realFacts(cwd) {
       }
       return { messages, added };
     },
-    pushCount(login, repo, now) { return countPushes(api(`repos/${repo}/activity?time_period=day&per_page=100`), login, now); },
+    pushCount(login, repo, now) { return countPushes(api(`repos/${repo}/activity?time_period=day&direction=desc&per_page=100`), login, now); },
     writeCount(login, repo, now) { return countWrites((page) => api(`repos/${repo}/events?per_page=100&page=${page}`), login, now); },
     prFacts(repo, n) {
       const pr = api(`repos/${repo}/pulls/${n}`);
@@ -778,7 +786,13 @@ function decide(input, env) {
     savePending(env);
     return { code: 0, notices };
   } catch (err) {
-    const reason = err instanceof Refusal ? err.message : `it could not finish its checks, so it refuses (${err.message})`;
+    let reason = err instanceof Refusal ? err.message : `it could not finish its checks, so it refuses (${err.message})`;
+    if (!(err instanceof Refusal) && gateCallRateLimited(err)) {
+      try {
+        setRateLimitStop(env, `rule-gate (${input.tool_name})`);
+        reason += ' HR-4: that was a GitHub rate-limit or abuse-detection reply, so every GitHub write is now refused for this session. Tell Blue ("NOT READY: GitHub rate limit"); never retry in a loop.';
+      } catch (e) { reason += ` HR-4: it was a rate-limit reply, and the stop could not be saved (${e.message}); stop every GitHub write yourself and tell Blue.`; }
+    }
     try { log(env, { event: 'refuse', tool: input.tool_name, reason: reason.split('\n')[0].slice(0, 300) }); } catch { /* the refusal below still stands */ }
     return { code: 2, stderr: `${PREFIX} ${reason}`, notices };
   }
@@ -787,6 +801,18 @@ function decide(input, env) {
 // PostToolUse and PostToolUseFailure: a 403 or 429 reply that names a rate limit or abuse
 // detection stops GitHub writes for the rest of the session.
 const RATE_LIMIT = /(secondary rate limit|rate limit exceeded|abuse detection|API rate limit)/i;
+const RATE_LIMIT_LINE = (l) => RATE_LIMIT.test(l) && /\b(403|429)\b/.test(l);
+function setRateLimitStop(env, source) {
+  const dir = sessionDir(env);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'STOP-rate-limit'), new Date(env.now).toISOString() + '\n');
+  log(env, { event: 'rate-limit-stop', tool: source });
+}
+// The gate's own GitHub calls (login, counts, PR facts) can get the rate-limit reply too: that stops
+// GitHub writes for the session as well (AGENTS.md "Stop at the first signal"; Codex, PR #676).
+function gateCallRateLimited(err) {
+  return String((err && err.stderr) || '').split('\n').concat(String((err && err.message) || '').split('\n')).some(RATE_LIMIT_LINE);
+}
 function postCheck(input, env) {
   const tool = input.tool_name || '';
   const ti = input.tool_input || {};
@@ -799,7 +825,7 @@ function postCheck(input, env) {
   // repo's own rules), so there only gh's own error shape counts: "gh: ... (HTTP 403)" or an API
   // error body with "message" and "status": "403".
   const lines = (t) => String(t || '').split('\n');
-  const anyShape = (l) => RATE_LIMIT.test(l) && /\b(403|429)\b/.test(l);
+  const anyShape = RATE_LIMIT_LINE;
   const ghShape = (l) => RATE_LIMIT.test(l) && (/^\s*gh: .*\(HTTP (403|429)\)/.test(l) || (/"message"/.test(l) && /"status"\s*:\s*"?(403|429)/.test(l)));
   let hitLine = lines(input.error).some(ghShape);
   if (resp && typeof resp === 'object' && (typeof resp.stderr === 'string' || typeof resp.stdout === 'string')) {
@@ -808,10 +834,7 @@ function postCheck(input, env) {
     hitLine = hitLine || lines(typeof resp === 'string' ? resp : JSON.stringify(resp)).some(anyShape);
   }
   if (!hitLine) return null;
-  const dir = sessionDir(env);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'STOP-rate-limit'), new Date(env.now).toISOString() + '\n');
-  log(env, { event: 'rate-limit-stop', tool });
+  setRateLimitStop(env, tool);
   return 'Rule gate (HR-4): GitHub answered with a rate-limit or abuse-detection error. Every GitHub write is now refused for this session. Tell Blue: "NOT READY: GitHub rate limit". Never retry in a loop.';
 }
 
