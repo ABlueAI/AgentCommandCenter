@@ -75,6 +75,26 @@ assert(title && Number(title[1]) === sessions.length && Number(title[2]) === act
 const spec = read('docs', 'COMPOSER-V1.md').replace(/\s+/g, ' ');
 assert(/\bBuild rows: S75 to S86 in docs\/PLAN-1\.1\.md/.test(spec), 'docs/COMPOSER-V1.md names its build rows S75 to S86');
 
+// Weekend row R5: the spec's V14 aligns the Composer with the scheduled workers before S80 wires it,
+// and S80's row carries it, so S80's builder can't miss one of the five changes or the metrics.
+const v14 = (spec.match(/## V14\. Aligned with the scheduled workers.*?(?= ## )/) || [''])[0];
+for (const [what, re] of [
+  ['the wake notice from checked receipt fields', /wake notice[^.]*checked send path\. It is built only from checked fields/],
+  ['wait returning when Blue speaks', /`wait` also returns, before its timeout, as soon as Blue sends a message/],
+  ['the slim worker role reading the brief and the pack', /slim worker role\.\*\* Worker panes get a short role file that reads the brief and the pack/],
+  ['the app running the merge-order check and marking ready', /The app does the steps that need no judgment: it runs AGENTS\.md's merge-order check/],
+  ['review subagents outside the 3-agent cap', /don't count toward the 3-agent cap/],
+  ['one READY TO MERGE list reusing commander-read.js', /One READY TO MERGE list, computed by the app\.\*\*.*reuses `app\/commander-read\.js`/],
+  ['dependent lanes started by the app under their own tier', /Dependent lanes start by themselves\.\*\*.*under its own tier/],
+  ['the three metrics', /tokens per lane, time per task .*how often Blue has to step in/],
+  ['no guard loosened', /None of them loosens a guard in V4/],
+]) assert(re.test(v14), `docs/COMPOSER-V1.md V14 states ${what} (R5)`);
+assert(/Review subagents \(V14 item 3\) don't count toward the 3\./.test(spec), 'V3\'s fan-out rule points at V14 item 3 (R5)');
+assert(/a comment on its own lane's PR \(V14 item 3/.test(spec), 'V4\'s Tier 1 command list names the lane-PR comment (R5)');
+const s80 = planText.split('\n').find((l) => l.startsWith('| S80 |')) || '';
+assert(/Weekend row R5 \(plan change, proposed, pending Blue\) adds docs\/COMPOSER-V1\.md "V14"/.test(s80), 'S80\'s row carries V14 (R5)');
+assert(/V14's wake notice carries only checked receipt fields/.test(s80), 'S80\'s done-when tests V14 (R5)');
+
 // Issue #597 item 2: S81's row says its plan card calls S79's phrase window, and the name it gives is
 // the one the shipped view exports, so a rename can't leave the row pointing at nothing.
 assert(/`window\.ccSafePhraseView\.askForLane`/.test(planText.split('\n').find((l) => l.startsWith('| S81 |')) || ''),
