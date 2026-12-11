@@ -37,7 +37,9 @@ register these same schemas with the MCP SDK, so a tool can't drift from its con
 A **lane** (V3) is: `lane_id`, `does`, `provider` (`claude` or `codex`), `model`, `effort` (`low`,
 `medium`, `high`, `xhigh`, `max`), `model_reason`, up to 50 `files` it writes (none for a
 read-only lane, such as a review), `check`, `tier` (1, 2 or 3), `context`, and optional `after`
-(lanes it waits for). A file path is relative to the lane's repository: no leading slash or
+(lanes it waits for), `build_ahead_depth` (0 to 9: how many levels it builds ahead on unmerged
+work) and `issues` (up to 20 issue numbers it bundles); the build mode (S95) decides how far those
+two may go. A file path is relative to the lane's repository: no leading slash or
 backslash, no colon (so no drive letter or Windows alternate data stream), no `..`, no segment
 ending in a dot or a space (Windows trims those, so `.. ` could act as `..`), no control
 characters; either slash direction (Windows first). **This is a shape check only:** S77 must still
@@ -84,6 +86,8 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 | `rebrief_limit_reached` | (S78, V3a) the lane failed twice: no third brief |
 | `receipt_pending` | (S78, V3a) the lane's last turn has just ended and its receipt isn't in yet: it is counted before another brief goes in |
 | `not_built` | the stand-in server doesn't do this; S77 will |
+| `build_mode_limit` | (S95) the repository's build mode doesn't allow it: one lane more than its count (off 0, steady 2, full tilt 6, in that repository), a build-ahead deeper than it allows (0, 1, 2 levels), or a bundle (only full tilt, up to 5 issues) |
+| `build_mode_unreadable` | (S95) the build mode couldn't be read, so no new lane starts (never the last mode read) |
 
 ## Receipts (V4a, V4b)
 

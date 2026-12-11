@@ -29,7 +29,8 @@ const row = parsePlan(planText).find((s) => s.id === 'S95') || {};
 process.stdout.write('\nS95: the build mode switch (D-117)\n');
 assert(row.title === 'Build mode switch', 'S95 is the "Build mode switch" row');
 assert(row.sensitive === true, 'S95 is marked sensitive');
-assert(row.status && row.status.kind === 'ready', 'S95 is READY');
+// READY until a builder claims it; then IN PROGRESS with its PR (PR #667 builds it).
+assert(row.status && (row.status.kind === 'ready' || row.status.kind === 'running'), 'S95 is READY, or IN PROGRESS once built');
 assert(row.needs === 'S77, S78, S94 (lane A order)', 'S95 needs S77 and S78, and comes last in lane A, after S94 (one writer per file set)');
 assert(/Lane A \(S76, S77, S78, S79, S80, S83, then S91 to S94 from\s+2026-12-06, then S95 from 2026-12-09\)/.test(planText), 'the lane A order lists S95 last');
 const session = flat(row.session || '');
