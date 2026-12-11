@@ -45,7 +45,7 @@ link goes to the section that holds the step. Under D-090 (your words, 2026-11-2
 PR #301 merged on 2026-11-26) agents decide procedural PR questions themselves, such as "one more
 push" or "one more review run", so those are not listed here.
 
-**This weekend (your decisions of 2026-12-11, D-128 to D-134):**
+**This weekend (your decisions of 2026-12-11, D-128 to D-137):**
 
 - [Step 115](#from-your-decisions-of-2026-12-11-the-weekend-priority): once PR #671 merges, turn off the routines
   and H1 tasks the scheduled workers replace (about 10 minutes).
