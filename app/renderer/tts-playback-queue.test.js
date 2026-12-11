@@ -147,6 +147,14 @@ section('play() rejection: one visible failure, terminal, cleaned up');
     'both the failed chunk and the never-played chunk are revoked exactly once');
 }
 {
+  // #648: an emoji across the 120-character cut is dropped whole, never split.
+  const h = harness({ playImpl: () => Promise.reject(new Error('x'.repeat(119) + '\u{1F988}' + 'tail')) });
+  h.q.enqueue(bytes(1)); h.q.end();
+  await tick(); await tick();
+  assert(h.errors.length === 1 && h.errors[0] === 'play-rejected: ' + 'x'.repeat(119) && !/[\ud800-\udfff]/.test(h.errors[0]),
+    'a play() failure reason with an emoji at the cut keeps no half of it');
+}
+{
   const h = harness({ playImpl: () => { throw new Error('sync throw'); } });
   const settles = trackDone(h.q);
   h.q.enqueue(bytes(1)); h.q.end();

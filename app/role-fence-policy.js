@@ -23,8 +23,9 @@ const { parseRoleFrontmatter } = require('./role-frontmatter');
 
 // The dormant-but-catastrophic set. `Bash` gives a shell the path fence cannot gate (its input is a
 // command string, not a file path); `Glob` and `NotebookEdit` reach paths the matcher does not cover.
-// Kept as its own list for two reasons: it is the main-issued `--disallowedTools` denial (defense in
-// depth at the CLI), and it keeps its specific refusal reason. ALLOWED_TOOLS below already excludes it.
+// Kept as its own list for two reasons: it heads the main-issued `--disallowedTools` denial
+// (CLI_DENIED_TOOLS below, defense in depth at the CLI), and it keeps its specific refusal reason.
+// ALLOWED_TOOLS below already excludes it.
 const FORBIDDEN_TOOLS = Object.freeze(['Bash', 'Glob', 'NotebookEdit']);
 
 // Tools whose invocation carries a filesystem path and therefore MUST be covered by the fence
@@ -43,6 +44,14 @@ const PATH_CAPABLE_TOOLS = Object.freeze(['Read', 'Write', 'Edit', 'MultiEdit'])
 // below requires coverage for, and the only non-filesystem entries are the two web tools. Adding a
 // tool here is a policy change that needs its own review.
 const ALLOWED_TOOLS = Object.freeze(['Read', 'Write', 'Edit', 'MultiEdit', 'WebSearch', 'WebFetch']);
+
+// THE FENCED LAUNCH'S CLI DENIAL (#270). main.js passes this list as `--disallowedTools` to every fenced
+// role launch, so the CLI itself refuses the tools this file refuses at declaration and names above:
+// FORBIDDEN_TOOLS, the Windows shell (`PowerShell`), content search (`Grep`) and delegation (`Agent`,
+// and its older name `Task`). A declaration check alone proves only what the role file says; this list
+// holds even if a deployed role file drifts after the check. A tool name the CLI doesn't know is an
+// inert rule. Kept separate from FORBIDDEN_TOOLS so each declared tool keeps its own refusal reason.
+const CLI_DENIED_TOOLS = Object.freeze(FORBIDDEN_TOOLS.concat(['PowerShell', 'Grep', 'Agent', 'Task']));
 
 // S15 PAGE READER (Blue's verdict 2026-11-03: ADOPT Playwright MCP). The ONLY MCP tools any fenced
 // role may declare, granted to `page-reader` by role IDENTITY and to no other role. The same role must
@@ -367,6 +376,7 @@ function assertFencedRoleDefinition(input) {
 
 module.exports = {
   ALLOWED_TOOLS: ALLOWED_TOOLS,
+  CLI_DENIED_TOOLS: CLI_DENIED_TOOLS,
   CONTROLLED_WEBFETCH: CONTROLLED_WEBFETCH,
   controlledWebFetchProblems: controlledWebFetchProblems,
   controlledWebFetchLaunch: controlledWebFetchLaunch,

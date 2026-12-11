@@ -20,6 +20,7 @@
 //   platform   process.platform
 //   env        process.env (for SystemRoot)
 
+const { sliceWhole } = require('../slice-whole');
 const path = require('path');
 
 const TIMEOUT_MS = 2 * 60 * 1000;
@@ -104,14 +105,14 @@ function createHelloVerifier(deps) {
         // leave the prompt behind Mako's window (not verified; BLUE-CHECKLIST.md step 111 checks).
         child = d.spawn(exe, helloArgs(), { windowsHide: false, shell: false, stdio: ['ignore', 'pipe', 'ignore'] });
       } catch (e) {
-        resolve({ result: 'failed', detail: e && typeof e.code === 'string' ? e.code.slice(0, 32) : 'spawn failed' });
+        resolve({ result: 'failed', detail: e && typeof e.code === 'string' ? sliceWhole(e.code, 32) : 'spawn failed' });
         return;
       }
       const timer = setTimeout(() => {
         try { child.kill(); } catch { /* the timeout is the answer either way */ }
         finish({ result: 'failed', detail: 'timed out' });
       }, timeoutMs);
-      child.on('error', (e) => finish({ result: 'failed', detail: e && typeof e.code === 'string' ? e.code.slice(0, 32) : 'spawn failed' }));
+      child.on('error', (e) => finish({ result: 'failed', detail: e && typeof e.code === 'string' ? sliceWhole(e.code, 32) : 'spawn failed' }));
       if (child.stdout) {
         child.stdout.on('data', (b) => {
           out += String(b);

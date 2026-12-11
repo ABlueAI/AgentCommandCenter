@@ -38,6 +38,7 @@
 //                       clock when absent. It counts failed turns (V3a), notices a receipt that never
 //                       arrived (V4a), the long run (V4d), failed tries and a usage stop (V7)
 
+const { sliceWhole } = require('../slice-whole');
 const crypto = require('crypto');
 const path = require('path');
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
@@ -388,7 +389,7 @@ function createDispatchCore(deps) {
     if (!watch.unsettled(p.pane_id)) return;
     let r;
     try { r = await adapterFor(p.provider).receipt(p.pane_id); } catch (e) {
-      r = { receipt_state: 'unreadable', why: 'read_error', reason: `the receipt could not be read (${e && e.message ? e.message : e})`.slice(0, 300) };
+      r = { receipt_state: 'unreadable', why: 'read_error', reason: sliceWhole(`the receipt could not be read (${e && e.message ? e.message : e})`, 300) };
     }
     if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
     for (const sig of watch.onReceipt(p.pane_id, asWatched(r))) signal(sig);
@@ -447,7 +448,7 @@ function createDispatchCore(deps) {
     if (sig.type === 'lane_failed') {
       const p = panes.get(sig.pane_id);
       const why = p ? record({ kind: 'state', task_id: p.task_id, lane_id: p.lane_id, pane_id: sig.pane_id, to: 'needs_you',
-        reason: `lane failed twice, no third brief: ${sig.reason}`.slice(0, 300) }) : 'no lane owns this pane';
+        reason: sliceWhole(`lane failed twice, no third brief: ${sig.reason}`, 300) }) : 'no lane owns this pane';
       if (why) sig = { ...sig, problems: [`lane failure not recorded: ${why}`] };
     }
     onEvent(sig);
@@ -456,7 +457,7 @@ function createDispatchCore(deps) {
   // handle(caller, name, args) -> { ok: output } | { refusal: { code, message } }
   async function handle(caller, name, args) {
     const tool = contracts.TOOLS[name];
-    if (!tool || !tools[name]) return { refusal: { code: 'invalid_arguments', message: `no tool ${String(name).slice(0, 60)}` } };
+    if (!tool || !tools[name]) return { refusal: { code: 'invalid_arguments', message: `no tool ${sliceWhole(String(name), 60)}` } };
     const parsed = tool.input.safeParse(args === undefined ? {} : args);
     if (!parsed.success) return refusalOf(name, args, 'invalid_arguments', contracts.describeIssues(parsed.error));
     try {
@@ -474,11 +475,11 @@ function createDispatchCore(deps) {
 
   function refusalOf(name, args, code, detail, recorded) {
     const base = contracts.REFUSAL_CODES[code];
-    const message = (detail && detail !== base ? `${base} (${detail})` : base).slice(0, 500);
+    const message = sliceWhole(detail && detail !== base ? `${base} (${detail})` : base, 500);
     const paneId = args && typeof args.pane_id === 'string' && contracts.schemas.Id.safeParse(args.pane_id).success ? args.pane_id : undefined;
     if (recorded) return { refusal: { code, message } }; // the send path or adapter already logged it
     const why = record({ kind: 'refusal', tool: name, ...(paneId ? { pane_id: paneId } : {}), code, message });
-    return { refusal: { code, message: why ? `${message} (refusal not recorded: ${why})`.slice(0, 500) : message } };
+    return { refusal: { code, message: why ? sliceWhole(`${message} (refusal not recorded: ${why})`, 500) : message } };
   }
 
   // -------------------------------------------------------------------------------------------
@@ -543,7 +544,7 @@ function createDispatchCore(deps) {
         if (!p) continue;
         let r;
         try { r = await adapterFor(p.provider).receipt(p.pane_id); } catch (e) {
-          r = { receipt_state: 'unreadable', why: 'read_error', reason: `the receipt could not be read (${e && e.message ? e.message : e})`.slice(0, 300) };
+          r = { receipt_state: 'unreadable', why: 'read_error', reason: sliceWhole(`the receipt could not be read (${e && e.message ? e.message : e})`, 300) };
         }
         if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
         for (const s2 of watch.onReceipt(p.pane_id, asWatched(r))) { signal(s2); out.push(s2); }
@@ -578,7 +579,7 @@ function createDispatchCore(deps) {
       if (stopped.has(paneId)) return { allowed: false, code: 'write_outside_lane', reason: 'the lane is stopped' };
       const rel = toLanePath(typeof d.worktreeOf === 'function' ? d.worktreeOf(paneId) : null, file);
       const r = rel === null
-        ? { code: 'write_outside_lane', reason: `${String(file).slice(0, 200)} is outside the lane's worktree` }
+        ? { code: 'write_outside_lane', reason: `${sliceWhole(String(file), 200)} is outside the lane's worktree` }
         : policy.writeCheck(p.lane, rel);
       if (!r) return { allowed: true };
       stopped.add(paneId);
@@ -587,7 +588,7 @@ function createDispatchCore(deps) {
       try { await adapterFor(p.provider).interrupt(paneId); } catch (e) { escProblem = e && e.message ? e.message : String(e); }
       // A state record, not a refusal record: no dispatch tool made this call, the worker did.
       const problems = [record({ kind: 'state', task_id: p.task_id, lane_id: p.lane_id, pane_id: paneId, to: 'needs_you',
-        reason: `lane stopped (${r.code}): ${r.reason}`.slice(0, 300) })].filter((x) => x).map((x) => `stop not recorded: ${x}`);
+        reason: sliceWhole(`lane stopped (${r.code}): ${r.reason}`, 300) })].filter((x) => x).map((x) => `stop not recorded: ${x}`);
       if (escProblem) problems.push(`Esc not sent: ${escProblem}`);
       onEvent({ type: 'lane_stopped', pane_id: paneId, code: r.code, reason: r.reason, problems });
       return { allowed: false, code: r.code, reason: r.reason, ...(problems.length ? { problems } : {}) };
@@ -624,7 +625,7 @@ function createDispatchMcpServer(core, caller) {
       try {
         res = await core.handle(caller.caller_id, name, args);
       } catch (e) {
-        return { isError: true, content: [{ type: 'text', text: `dispatch server error in ${name}: ${e && e.message ? e.message : String(e)}`.slice(0, 1000) }] };
+        return { isError: true, content: [{ type: 'text', text: sliceWhole(`dispatch server error in ${name}: ${e && e.message ? e.message : String(e)}`, 1000) }] };
       }
       if (res.refusal) {
         const body = contracts.schemas.Refusal.parse(res.refusal);
