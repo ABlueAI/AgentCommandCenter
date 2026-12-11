@@ -34,6 +34,7 @@
 //                         any answer but true refuses the Tier 3 resume. An approval for a start, or
 //                         for another lane, never passes it.
 
+const { sliceWhole } = require('../slice-whole');
 const { schemas, describeIssues, parseReceiptMessage, assertAdapter, REFUSAL_CODES } = require('./contracts');
 const { foldTasks, restartDecision } = require('./recovery');
 const codexReview = require('./codex-review');
@@ -122,7 +123,7 @@ function common(deps, provider) {
         ? 'the launcher answered ok without a valid pane id: a pane may be running that Mako does not track; check the open panes'
         : (res && res.reason) || 'the launcher gave no pane';
       let detail = reason;
-      logAfter({ kind: 'refusal', tool: 'start_pane', code: 'launcher_guard_denied', message: `${REFUSAL_CODES.launcher_guard_denied} (${reason})`.slice(0, 500) },
+      logAfter({ kind: 'refusal', tool: 'start_pane', code: 'launcher_guard_denied', message: sliceWhole(`${REFUSAL_CODES.launcher_guard_denied} (${reason})`, 500) },
         (why) => { detail = `${reason}; refusal not recorded: ${why}`; });
       throw new AdapterError('launcher_guard_denied', detail);
     }
@@ -303,7 +304,7 @@ function createClaudeAdapter(deps) {
       // without it, lastMessage is the hook's message as text.
       const r = typeof deps.readReceipt === 'function' ? deps.readReceipt(paneId) : parseReceiptMessage(deps.lastMessage(paneId));
       const event = { kind: 'receipt', pane_id: paneId, receipt_state: r.state,
-        ...(r.state === 'ok' ? { receipt: r.receipt } : {}), ...(r.state === 'unreadable' ? { reason: String(r.reason).slice(0, 300) } : {}) };
+        ...(r.state === 'ok' ? { receipt: r.receipt } : {}), ...(r.state === 'unreadable' ? { reason: sliceWhole(String(r.reason), 300) } : {}) };
       const warnings = [];
       c.logAfter(event, (reason) => warnings.push(`receipt not recorded: ${reason}`));
       return { pane_id: paneId, receipt_state: r.state, ...(r.state === 'ok' ? { receipt: r.receipt } : {}),

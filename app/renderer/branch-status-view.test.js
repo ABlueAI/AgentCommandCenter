@@ -3,7 +3,8 @@
 //
 // S47 piece 3: what an agent's branch status line and tooltip say for each answer from main.
 
-const { describeBranchStatus, loadingView, errorView, createBranchStatusPoller, STATE, ERROR_WORDS } = require('./branch-status-view');
+const { describeBranchStatus, loadingView, errorView, createBranchStatusPoller, sliceWhole, STATE, ERROR_WORDS } = require('./branch-status-view');
+const mainSliceWhole = require('../slice-whole').sliceWhole;
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -125,11 +126,35 @@ async function pollerTests() {
     assert(logs.length === 4, 'after a good answer, the same failure is logged again');
   }
   {
+    // Issue #639: a failure message cut at 300 code units inside an emoji keeps no lone half.
+    const applied = [], logs = [];
+    const message = 'x'.repeat(299) + '\u{1F600}' + 'tail';
+    const poller = createBranchStatusPoller({
+      ask: async () => { throw new Error(message); },
+      apply: (p, v) => applied.push(v), log: (l) => logs.push(l),
+    });
+    await poller.refresh(['a']);
+    const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+    assert(logs.length === 1 && logs[0].includes(`(${'x'.repeat(299)})`) && !lone.test(logs[0]), 'a cut inside an emoji drops the whole emoji from the logged failure');
+    assert(applied[0].title.endsWith('\n' + 'x'.repeat(299)) && !lone.test(applied[0].title) && !applied[0].title.includes('\u{1F600}'), 'and from the shown reason, which keeps the cut text');
+  }
+  {
     let threw = false;
     const poller = createBranchStatusPoller({ ask: async () => [], apply: () => { throw new Error('dom'); }, log: () => {} });
     try { await poller.refresh(['a']); } catch { threw = true; }
     assert(threw && !poller.isRunning(), 'a throwing apply propagates (to the unhandledrejection listener) and the poller is not left stuck');
   }
+}
+
+{
+  // Issue #639: the renderer's copy of sliceWhole gives what app/slice-whole.js gives.
+  const samples = ['', 'abc', 'ab\u{1F600}', 'a\u{1F600}b', '\u{1F600}\u{1F600}', 'é😀日本'];
+  let same = true;
+  for (const text of samples) for (let max = 0; max <= text.length + 1; max++) {
+    if (sliceWhole(text, max) !== mainSliceWhole(text, max)) same = false;
+  }
+  assert(same, 'the view\'s sliceWhole agrees with app/slice-whole.js at every cut');
+  assert(sliceWhole('a\u{1F600}', 2) === 'a', 'a cut after a high surrogate drops it');
 }
 
 pollerTests().then(() => {
