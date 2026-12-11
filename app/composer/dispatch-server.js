@@ -240,6 +240,13 @@ function createDispatchCore(deps) {
         watch.onBriefSent(res.pane_id, startedAt, since);
         codexSeen.set(res.pane_id, { state: null, final: false, retry: false, card: 'running' });
         onEvent({ type: 'codex_review', pane_id: res.pane_id, plan_id: plan.plan_id, lane_id: lane.lane_id, card: codexReview.reviewCard({ lane_id: lane.lane_id, result: null }) });
+        // Pause all that came on while the launcher made the pane never reached it, and the review runs
+        // from its start: it gets Pause all's Esc now, and Blue is told either way.
+        if (paused) {
+          let sent = 'it got Pause all\'s Esc';
+          try { await adapter.interrupt(res.pane_id); } catch (e) { sent = `Esc not sent (${e && e.message ? e.message : String(e)}); check it by hand`; }
+          onEvent({ type: 'warning', pane_id: res.pane_id, warnings: [`${res.pane_id}: the Codex review started while Pause all came on; ${sent}`] });
+        }
       }
       return { pane_id: res.pane_id, lane_id: lane.lane_id, state: 'starting', model: lane.model, effort: lane.effort, tier: lane.tier };
     }

@@ -219,7 +219,8 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
 - **The start:** the core builds the review brief from the lane as the plan card shows it (a fixed
   read-only review frame against `main`, with `does`, `check` and `context` as data, control
   characters removed) and passes it to the adapter's `start(spec, { brief })`. The adapter refuses,
-  before anything is recorded, a Codex CLI that isn't 0.142.3 (`codexVersion()`, `checkPin`); then it
+  before anything is recorded, a Codex CLI that isn't 0.142.3 (`codexVersion()`, `checkPin`), and a start while Pause all is on
+  (checked again after the version lookup, which may wait); then it
   writes the intent, writes the brief to `<review folder>/<task>/<lane>/run-<n>/brief.md` and hands
   the launcher `codex_review: { command, brief_file, output_file, exit_file }`. The launcher must run
   that command and answer `codex_review: true`; any other answer is refused and recorded (a pane may

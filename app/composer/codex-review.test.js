@@ -361,6 +361,16 @@ async function main() {
     // An async version reader is awaited.
     const ra = rig({ codexVersion: async () => '0.142.3' });
     assert((await createCodexAdapter(ra.deps).start(SPEC, { brief: BRIEF })).pane_id === 'pane-c1', 'an asynchronous (cached) version reader is accepted');
+    // Pause all pressed while the version lookup waits: nothing is recorded or launched (Codex's
+    // finding on PR #646). A pause check that throws or gives no clear answer holds the start too.
+    for (const [isPaused, label] of [[() => true, 'Pause all pressed during the version lookup'], [() => { throw new Error('store gone'); }, 'a pause check that throws'], [() => undefined, 'a pause check with no clear answer']]) {
+      let pausedNow = false;
+      const rq = rig({ codexVersion: async () => { pausedNow = true; return '0.142.3'; } });
+      const real = isPaused;
+      rq.deps.isPaused = () => (pausedNow ? real() : false);
+      await rejects(createCodexAdapter(rq.deps).start(SPEC, { brief: BRIEF }), /paused/, `${label} stops the start`);
+      assert(!rq.calls.some((x) => x[0] === 'launch') && rq.records().length === 0, `${label}: nothing launched or recorded`);
+    }
     // Interrupt on a closed pane is refused by name.
     const rc = rig({});
     const cc = createCodexAdapter(rc.deps);
@@ -390,6 +400,7 @@ async function main() {
         review: cr.createReviewFiles({ root: path.join(dir, 'review') }),
         codexVersion: () => '0.142.3',
       };
+      if (opts.duringLaunch) { const real = deps.launch; deps.launch = async (req) => { await opts.duringLaunch(); return real(req); }; }
       if (opts.onRead) { const real = deps.review.read; deps.review = { ...deps.review, read: (f) => { opts.onRead(f); return real(f); } }; }
       if (opts.readFails) { const real = deps.review.read; deps.review = { ...deps.review, read: (f) => { if (opts.readFails()) throw new Error('EBUSY: held by a scan'); return real(f); } }; }
       const codex = createCodexAdapter(deps);
@@ -528,6 +539,22 @@ async function main() {
       assert(JSON.stringify(states) === JSON.stringify(['running', 'failed']) && y.core.laneView('pane-1').failures === 1,
         `a read error after the failed card keeps it failed, sent once, and the failure is counted (got ${states.join(', ')})`);
     }
+
+    // Pause all that comes on while the launcher makes the pane (Opus run 5): the review gets Esc and
+    // Blue is told.
+    {
+      const pz = rig({ duringLaunch: async () => { await pz.core.pauseAll('button'); } });
+      const pp = await pz.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+      const sp = await pz.core.handle('c1', 'start_pane', { plan_id: pp.ok.plan_id, lane_id: 'review' });
+      assert(sp.ok && pz.writes.length === 1 && pz.writes[0][1] === '\u001b', 'a review whose pane appears after Pause all came on gets its Esc');
+      assert(pz.events.some((e) => e.type === 'warning' && /started while Pause all came on; it got Pause all's Esc/.test(e.warnings[0])), 'and Blue is told');
+    }
+    const pf = rig({ duringLaunch: async () => { await pf.core.pauseAll('button'); } });
+    const pfw = pf.core;
+    const ppf = await pfw.handle('c1', 'propose_plan', PLAN([LANE()]));
+    pf.live.has = () => false; // the pane is gone before the Esc: the write fails
+    await pfw.handle('c1', 'start_pane', { plan_id: ppf.ok.plan_id, lane_id: 'review' });
+    assert(pf.events.some((e) => e.type === 'warning' && /started while Pause all came on; Esc not sent/.test(e.warnings[0])), 'an Esc that fails is named, never silent');
 
     // Repeated reads while Codex runs send the card once.
     const q = rig();
