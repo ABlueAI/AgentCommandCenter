@@ -98,6 +98,7 @@ for (const [name, licence] of Object.entries(PRE_READY)) {
     `${name} declares only name, description, tools, model and omitClaudeMd (got ${JSON.stringify(keys)}), so no permissionMode, mcpServers or skills`);
   // R3 (Blue, 2026-12-11): the four start without CLAUDE.md and AGENTS.md; the shared block restates what they need.
   assert(parsed.scalars.omitClaudeMd === 'true', `${name} sets omitClaudeMd: true (R3)`);
+  assert(!/@codex/i.test(text), `${name} never writes Codex's handle anywhere in the file (it no longer reads AGENTS.md's rule)`);
   const desc = parsed.scalars.description || '';
   assert(desc.includes('Run by the builder before marking a PR ready') && desc.includes('Not for automatic use.')
     && !/proactively|must be used/i.test(desc),
