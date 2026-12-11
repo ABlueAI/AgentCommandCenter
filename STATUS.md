@@ -1,5 +1,28 @@
 # Mako status
 
+## Now
+
+Written by the PR sweeper's Job D (docs/SWEEPER.md) on every status PR, at most 3K tokens; the
+history below stays the record. Seeded 2026-12-11 by R2's PR (context diet, stage 1), covering
+`main` up to bcb9848.
+
+- **Weekend priority (Blue, 2026-12-11):** the Mako 1.1 build is paused this weekend; scheduled
+  workers take only R1 to R5 and open PRs (worker prompt, quoting Blue: "we can resume the 1.1
+  build once this is settled"). R1 (record the decisions and the plan change) is PR #671; R2
+  (context diet: this brief), R3 (reviewer diet), R4 (dispatcher) and R5 (align the Composer spec)
+  follow. A scoped audit runs 2026-12-16 to 2026-12-19 (builder's reading of the worker prompt; R1
+  records it).
+- **Full tilt** ends 2026-12-12 23:59 ET (Blue, 2026-12-11: "12-12 is correct"; `main` still says
+  12-16 until R1 merges).
+- **The PR sweeper and the evening digest keep running** (Blue, 2026-12-11: "I think keeping the
+  sweeper running is fine").
+- **Open PRs:** read the live list with `gh api repos/ABlueAI/AgentCommandCenter/pulls`; this
+  section names only what changes the next step for most sessions.
+- **How to read the brain:** `node scripts/brain.js brief`, then `node scripts/brain.js pack <kind>
+  <id>` for the task; the full masters only on AGENTS.md "The shared brain" triggers.
+
+## Log (newest first)
+
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 

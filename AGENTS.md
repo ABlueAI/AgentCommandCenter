@@ -45,14 +45,35 @@ judgment only where it leaves room, and record each such assumption in the PR.
 
 ## The shared brain: read first, update always
 
-Every session, any agent, starts by reading these on `main` (one exception: a PR sweeper fire whose
-change-check finds nothing changed stops there and reads none of them; docs/SWEEPER.md "Schedule",
-Blue, 2026-12-01):
+The shared brain is four master files on `main`, and they stay the record:
 
 1. `STATUS.md`: where things stand right now.
 2. `docs/PLAN-1.1.md`: the ordered session plan and what is next.
 3. `docs/DECISIONS.md`: what Blue has decided, with dates and his words.
 4. `BLUE-CHECKLIST.md`: everything Blue has to do, in order.
+
+Every session, any agent, starts by reading them in tiers on `main` (one exception: a PR sweeper fire
+whose change-check finds nothing changed stops there and reads none of them; docs/SWEEPER.md
+"Schedule", Blue, 2026-12-01). The tiers are R2, the context diet (Blue, 2026-12-11: "these files
+still need to exist as master files, but them being read every single time is just a waste."; "I
+don't want to lose context right away"):
+
+- **Always, the brief:** `node scripts/brain.js brief`, built from the masters on `main` at read
+  time: STATUS.md's "## Now", one line per active plan row, "Status values", the checklist steps
+  open for Blue, the next free step number, the steps Blue cut (D-095) and one line per decision.
+- **The pack for the task:** `node scripts/brain.js pack <row|issue|pr|decision|step> <id>`,
+  word-for-word slices of everything the item cites, each labelled with its file, section, lines
+  and commit.
+- **The full masters only on these triggers:** a plan change; an edit to a rule file (this file,
+  `CLAUDE.md`, `.claude/`, `agent-roles/`, docs/RUNNER.md, docs/SWEEPER.md,
+  docs/CODEX-BUILDER-LANE.md); a new decision or checklist step; the sweeper's Job D; an audit; or
+  any conflict between the pack and other evidence (a PR, an issue, Blue's words, the code).
+- **If the script fails** (a master it can't parse, a citation it can't find, git or GitHub not
+  reachable), read the full masters and say so in the PR or session-end message.
+
+The brief and the pack are views of the masters, never a replacement: a rule or decision lives in a
+master or a rule file, never only in the brief. `app/brain.test.js` fails CI when a master can't be
+parsed or a reference doesn't resolve.
 
 Anything Blue must do goes into `BLUE-CHECKLIST.md` in order, with when, how long and how you will
 verify it, never only in a chat message or a PR. Tick a box only after verifying it, with the date

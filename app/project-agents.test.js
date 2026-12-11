@@ -667,9 +667,9 @@ if (sharedBlocks.length > 0) {
   const agents = flatOf(fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8'));
   const claude = flatOf(fs.readFileSync(path.join(repoRoot, 'CLAUDE.md'), 'utf8'));
   const sweeper = flatOf(fs.readFileSync(path.join(repoRoot, 'docs', 'SWEEPER.md'), 'utf8'));
-  assert(agents.includes('starts by reading these on `main` (one exception: a PR sweeper fire whose change-check finds nothing changed stops there and reads none of them; docs/SWEEPER.md "Schedule", Blue, 2026-12-01):'),
+  assert(agents.includes('starts by reading them in tiers on `main` (one exception: a PR sweeper fire whose change-check finds nothing changed stops there and reads none of them; docs/SWEEPER.md "Schedule", Blue, 2026-12-01).'),
     'AGENTS.md "The shared brain" names the sweeper\'s idle exit (#383)');
-  assert(claude.includes('except a PR sweeper fire whose change-check finds nothing changed, which stops there (AGENTS.md "The shared brain")'),
+  assert(claude.includes('a PR sweeper fire whose change-check finds nothing changed, which stops there (AGENTS.md "The shared brain")'),
     'CLAUDE.md carries the same idle-exit exception (#383)');
   assert(agents.includes('It fires every 6 hours by default and hourly on the days docs/SWEEPER.md "Schedule" names, so') &&
     sweeper.includes('The window is always 380 minutes (6 hours 20 minutes)'),
@@ -797,6 +797,34 @@ if (sharedBlocks.length > 0) {
   assert(!/S92 to S94: CaMeL-style tags/.test(plan) && flatOf(plan).includes('FIDES\'s label core as the one main source'),
     'docs/PLAN-1.1.md no longer calls S92 CaMeL-style tags without the FIDES port');
   assert(flatOf(read('docs', 'COMPOSER-REPLAY.md')).includes('so it lives ' + PRIV), 'docs/COMPOSER-REPLAY.md names the private folder');
+}
+
+// R2, context diet stage 1 (Blue, 2026-12-11): the read rule is tiered (brief, pack, full masters on
+// named triggers), the masters stay the record, and a script failure falls back to the full read.
+{
+  const flatOf = (t) => t.replace(/\s+/g, ' ');
+  const agents = flatOf(fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8'));
+  const claude = flatOf(fs.readFileSync(path.join(repoRoot, 'CLAUDE.md'), 'utf8'));
+  const sweeper = flatOf(fs.readFileSync(path.join(repoRoot, 'docs', 'SWEEPER.md'), 'utf8'));
+  assert(agents.includes('The shared brain is four master files on `main`, and they stay the record:') &&
+    agents.includes('"these files still need to exist as master files, but them being read every single time is just a waste."; "I don\'t want to lose context right away"'),
+    'AGENTS.md keeps the four masters as the record and quotes Blue (R2)');
+  assert(agents.includes('**Always, the brief:** `node scripts/brain.js brief`') &&
+    agents.includes('**The pack for the task:** `node scripts/brain.js pack <row|issue|pr|decision|step> <id>`') &&
+    agents.includes('**The full masters only on these triggers:** a plan change; an edit to a rule file') &&
+    agents.includes('a new decision or checklist step; the sweeper\'s Job D; an audit; or any conflict between the pack and other evidence') &&
+    agents.includes('**If the script fails** (a master it can\'t parse, a citation it can\'t find, git or GitHub not reachable), read the full masters and say so'),
+    'AGENTS.md "The shared brain" has the three tiers, the triggers and the fallback (R2)');
+  assert(agents.includes('never a replacement: a rule or decision lives in a master or a rule file, never only in the brief'),
+    'AGENTS.md says the brief never replaces the masters (R2)');
+  assert(claude.includes('Start every session with the brief (`node scripts/brain.js brief`) and the pack for your task') &&
+    claude.includes('read those masters in full only on the triggers AGENTS.md "The shared brain" lists, or when the script fails (then say so)'),
+    'CLAUDE.md carries the tiered read rule (R2)');
+  assert(sweeper.includes('Every update also rewrites STATUS.md\'s "## Now" section') &&
+    sweeper.includes('at most 3K tokens (12,000 characters); run `node scripts/brain.js check --worktree` before pushing'),
+    'docs/SWEEPER.md Job D writes "## Now" within its budget (R2)');
+  assert(fs.existsSync(path.join(repoRoot, 'scripts', 'brain.js')) && fs.existsSync(path.join(repoRoot, 'app', 'brain.test.js')),
+    'scripts/brain.js and its CI test exist (R2)');
 }
 
 process.stdout.write(`\nproject-agents: ${passed} passed, ${failed} failed\n`);
