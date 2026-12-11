@@ -13,6 +13,8 @@
 //   laneCheck(lanes)                  no two lanes write the same file unless one waits for the other
 //   runtimeLaneConflict(lane, running) a lane can't start while a running lane writes its files
 //   agentCap(running)                 at most 3 agents at once per task
+//   codexLane(lane)                   a Codex lane is the read-only review lane (S83): no files,
+//                                      effort low, medium or high
 //   sensitivePathTier(lane)           a lane declaring a sensitive path must be Tier 3
 //   writeCheck(lane, file)            a worker's write: sensitive paths for Tier 1 and 2, and
 //                                      anything outside the lane's declared files, stop the lane
@@ -217,6 +219,16 @@ function runtimeLaneConflict(lane, running, unfinishedAfter) {
   return null;
 }
 
+// S83 (V6): in v1 a Codex lane is the read-only review lane. It declares no files (its sandbox is
+// read-only and its receipt must list none), and its effort is one Codex takes (low, medium, high).
+const CODEX_LANE_EFFORTS = ['low', 'medium', 'high'];
+function codexLane(lane) {
+  if (!lane || lane.provider !== 'codex') return null;
+  if ((lane.files || []).length > 0) return refuse('invalid_arguments', `lane ${lane.lane_id} is a Codex review lane, which is read-only: it declares no files`);
+  if (!CODEX_LANE_EFFORTS.includes(lane.effort)) return refuse('invalid_arguments', `lane ${lane.lane_id} is a Codex review lane: its effort is ${CODEX_LANE_EFFORTS.join(', ')}, not ${lane.effort}`);
+  return null;
+}
+
 function agentCap(runningInTask) {
   return runningInTask >= AGENT_CAP ? refuse('agent_cap_reached', `the task already has ${runningInTask} agents running (at most ${AGENT_CAP})`) : null;
 }
@@ -259,6 +271,8 @@ module.exports = {
   normPath,
   isSensitivePath,
   sensitivePathTier,
+  codexLane,
+  CODEX_LANE_EFFORTS,
   laneCheck,
   planShape,
   runtimeLaneConflict,

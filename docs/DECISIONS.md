@@ -30,6 +30,16 @@ the readings below. 🤖 marks lines that are the builder's, not Blue's.
 | **🤖 Claude decided: the sweeper's schedule is not shortened.** D-131 moves full tilt's end to 2026-12-12, but the sweeper's hourly schedule keeps D-114's own date, after 2026-12-16 Eastern, so it keeps the weekend's PRs moving ("leave the PR sweeper as it is", D-133). D-116's lanes end with full tilt. Runner override 8 is written into docs/RUNNER.md and the runner's stored prompt with "after 2026-12-16"; this docs PR leaves both as they are, and R4 updates them (docs/PLAN-1.1.md, "Rule files still to follow"). Until then the paused 1.1 build and checklist step 115 leave override 8 nothing to build. | Builder's reading. |
 | **🤖 Claude decided: when the pause ends.** The 1.1 build stays paused until a merged PR records that R2 to R7 are settled (merged, or closed by Blue) and says the pause has ended; this PR doesn't end it. The scoped audit (A1) starts 2026-12-16 whether or not the pause has ended. | Builder's reading of "once this is settled". |
 
+## 2026-12-10: S83 is built ahead of S80 (proposed, pending Blue; PR #646)
+
+The cloud lane that took S83 (the Codex review lane, V6) found its plan row waiting on S80 (the
+Composer pane) only for lane A's order, "one writer per file set", while S80 itself waits for Blue
+to start it (D-124, item 4). 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **🤖 Claude decided: S83 is built ahead of S80 in lane A.** Lane A's order exists so two rows never write the same files at once (docs/PLAN-1.1.md "S51 details"). S80 has no PR and starts only when Blue starts it, and S83 writes only `app/composer/` files that S80 doesn't wire (`codex-review.js`, the Codex half of `adapters.js`, the dispatch core's Codex path) plus the contracts doc; S80 wires the adapters into `app/main.js` when it starts the Composer pane, as it does S77's. S83's row keeps S80 in its Needs (app/composer-plan.test.js pins lane A's order), so no runner or commander starts a lane A row out of order by itself; this one was started by the main chat's dispatch. If S80 starts while PR #646 is open, the one that merges second merges `main`. | Builder's reading (dispatched to S83 by the main chat on 2026-12-10, during Blue's full-tilt week: "full speed... just max it out"; not verified: relayed by the main chat, not Blue's own text). |
+
 ## 2026-12-09: the TLDR puts the builder's red decisions first, in plain sentences (D-123)
 
 Blue said these on 2026-12-09 in his desktop main chat (Mako main), by speech-to-text, after merging

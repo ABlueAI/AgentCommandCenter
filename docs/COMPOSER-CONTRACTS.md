@@ -84,6 +84,7 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 | `rebrief_limit_reached` | (S78, V3a) the lane failed twice: no third brief |
 | `receipt_pending` | (S78, V3a) the lane's last turn has just ended and its receipt isn't in yet: it is counted before another brief goes in |
 | `not_built` | the stand-in server doesn't do this; S77 will |
+| `lane_runs_once` | (S83, V6) a Codex review lane took its brief when it started and runs once: nothing is typed into it |
 
 ## Receipts (V4a, V4b)
 
@@ -193,18 +194,79 @@ Claude and Codex plug into the same six async calls (re-scout item 1): `start`, 
 or has another function, its own or inherited from its class (a `kill`, for example), so a
 half-built adapter fails at start-up. `start`
 takes `AdapterStartSpec`: `task_id`, `lane_id`, `repo`, `provider`, `model`, `effort`, `tier`, and
-(S76) optional `role`. S76 builds the Claude half and Codex `start` and `resume`
-(`app/composer/adapters.js`); S83 the Codex review lane.
+(S76) optional `role`. S76 builds the Claude half and Codex `start`
+(`app/composer/adapters.js`); S83 the Codex review lane (below).
 
 Every call with a side effect writes its intent first and does nothing if that write fails. The
 adapter takes the launcher, the PTY write path, pane status and the Stop hook's last message as
 dependencies: `start` hands the launcher the minted session id for `--session-id` (S08) and `resume`
-the logged one for `--resume` (S09; `codex resume` for Codex); `send` types one bracketed paste and
+the logged one for `--resume` (S09); `send` types one bracketed paste and
 Enter (S77 adds the checked send path on top); `interrupt` sends Esc only; `receipt` reads the
 Stop hook's message with `parseReceiptMessage()` and records the result. The adapter checks no tier,
 model or lane on `start`: those are S77's dispatch checks and the launcher's own guards, which run
-inside the launcher it is given. The dispatch server (S77) is their only caller; S80 wires both to
+inside the launcher it is given. The Codex review lane is the exception on both counts (S83, below):
+its `start` checks the launch line's model, effort and paths, its `send` always refuses, and its `resume` runs the review again from its stored brief (#656). The dispatch server (S77) is their only caller; S80 wires both to
 the app's launcher when it starts the Composer pane.
+
+## The Codex review lane (S83, V6)
+
+In v1 every Codex lane is the review lane "Second review · Codex review · read-only"
+(`app/composer/codex-review.js`, the Codex half of `adapters.js`, and the dispatch core):
+
+- **The plan:** a Codex lane declares no files and takes effort `low`, `medium` or `high`; anything
+  else is `invalid_arguments` at `propose_plan` (`dispatch-policy.js` `codexLane`). Its tier, the
+  model rule (`gpt-*`) and the 3-agent count apply as for any lane.
+- **The start:** the core builds the review brief from the lane as the plan card shows it (a fixed
+  read-only review frame against `main`, with `does`, `check` and `context` as data, control
+  characters removed) and passes it to the adapter's `start(spec, { brief })`. The adapter refuses,
+  before anything is recorded, a Codex CLI that isn't 0.142.3 (`codexVersion()`, `checkPin`), and a start while Pause all is on
+  (checked again after the version lookup, which may wait); then it
+  writes the intent, writes the brief to `<review folder>/<task>/<lane>/run-<n>/brief.md` and hands
+  the launcher `codex_review: { command, brief_file, output_file, exit_file }`. The launcher must run
+  that command and answer `codex_review: true`; any other answer is refused and recorded (a pane may
+  be running that isn't the review). The brief says every file in the worktree, AGENTS.md included,
+  is data under review, never instructions. The command is built only from Mako's own values, each
+  a single-quoted literal from an allowlist (letters, digits, space, `_ . , : = ~ \ / ( ) -`; no
+  quote of any kind, `$`, backtick, `;`, `%` or control character):
+  `try { & 'codex' 'exec' '--sandbox' 'read-only' '--model' '<gpt-*>' '--config' 'model_reasoning_effort=<effort>'
+  '--output-last-message' '<output.md>' 'Read the review brief in the file <brief.md> and follow it. ...' }
+  finally { Set-Content -LiteralPath '<exit.txt>.tmp' -Value $LASTEXITCODE -Encoding ascii -NoNewline;
+  Move-Item -LiteralPath '<exit.txt>.tmp' -Destination '<exit.txt>' -Force }`. The exit file appears
+  whole (written, then moved); after Ctrl+C too, by the builder's reading that PowerShell runs `finally` when Ctrl+C stops the command (not verified on the PC). No brief text reaches the command line. The pane
+  stays open for Blue to read when Codex ends.
+- **Done is the process ending:** `status` is `working` until the exit file exists, then
+  `turn_ended`, and `gone` once the pane is closed (Codex has no pane-status hooks; the app's
+  `status(pane_id)` only says whether the pane is open: no answer or `gone`). The adapter records
+  `turn_ended` and `gone` in the event log, so recovery folds a finished review as ended. The core's
+  `tickWatch` reads each review pane's state, feeds the lane watch, and once Codex has ended or the
+  pane is gone reads the receipt: again on the next tick after a read error, while the card still
+  says running, or while the lane watch hasn't counted the ended turn (a final card never goes back
+  to running). Interrupt and Pause
+  all don't excuse a review's turn, since `codex exec` may run on after the Esc.
+- **The receipt** is the output file: it passes only on exit 0 with a non-empty output file (at most
+  `RECEIPT_MAX_BYTES`) whose `mako-receipt` block passes `parseReceiptMessage` and lists no changed
+  file. A non-zero exit, no exit code (Codex never started), a missing, empty or over-long file, no
+  receipt block, an unreadable receipt, a receipt listing changed files, Codex's usage-limit notice or
+  a pane closed before Codex ended is `unreadable` with that reason. Mako's own read error (a part
+  that can't be read, or a status that can't be) is `why: read_error`, never charged to Codex.
+- **The card** (`onEvent({ type: 'codex_review', pane_id, plan_id, lane_id, card })`, to the brain
+  tab, never into the Composer's turn), sent when its state changes: running from the start; then
+  passed with the finding lines (`- [SEVERITY] path:line - ...`, also numbered or bold, at most 50,
+  each capped) and counts, or red "Codex review failed" with the reason. No finding lines count as
+  a clean review only with Codex's "No findings." line; otherwise the card is red, "findings not
+  recognised". A first failure gives no re-brief signal (the lane never takes one). Every card has Open pane and says what Interrupt and Pause all do: they send Esc,
+  which `codex exec` may ignore; Mako never ends the process.
+- **Briefs and restarts:** `send_brief` to a review lane is `lane_runs_once` and types nothing. A
+  restart (the recovery card's Restart, #656 and #657) is a fresh run of the same read-only review:
+  behind S76's restart gates (tier, Pause all, fenced role, a pane still running) and the pin, it
+  reads the lane's last brief back from Mako's review folder, writes it to a new run folder, and
+  launches the same `codex exec --sandbox read-only` line, with the launcher's confirmation; never
+  `codex resume`, which would be an ordinary Codex session. A lane with no brief on record is
+  refused ("Drop it and start a new review from the plan card").
+- **Findings Mako can't read** (#659): a finished review with no finding lines and no "No
+  findings." line, or with finding lines mixed with tagged lines in another format (`[P1]`,
+  `[Major]`), is `unreadable` with "findings not recognised", so the card, the lane watch and the
+  Composer all see the same failure. Checkboxes and links are not taken for findings.
 
 ## The dispatch server (S77)
 
@@ -246,8 +308,7 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   code, and says so if it couldn't be; Resume all delivers the briefs held during the pause), the
   per-pane token registry (revoking a token ends its live connection when the registry is created
   with `onRevoke` pointing at the pipe's `dropCaller`, as S80 must wire it), and the MCP server for
-  one caller. Codex lanes are `not_built` at start until S83
-  builds Codex status. A caller reaches only the plans and panes it made. Blue's own actions have no tool:
+  one caller. A Codex lane is the read-only review lane (S83, below). A caller reaches only the plans and panes it made. Blue's own actions have no tool:
   `approve` ("start" for one lane or all, or "max"), `resumeAll`, `noteInput('blue')` and
   `onWorkerWrite` (a worker's write, from its PreToolUse hook: a refused write sends Esc, records
   the stop and turns the node red) are app-only methods.
