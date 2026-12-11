@@ -399,6 +399,21 @@ function countWrites(fetchPage, login, now, maxPages = 3) {
   throw new Error(`the events list did not reach an hour back in ${maxPages} pages, so the write count is unknown`);
 }
 
+// The commit a pass must postdate: the PR's latest commit that isn't a merge of `main`. AGENTS.md
+// lets a pass survive later commits that only merge `main` (step 3, Codex's pass; "Merging `main`"
+// needs no new review). A merge commit counts as one here when it has two parents and git's own
+// message names `main` as what was merged; whether it changed anything beyond a conflict is the
+// reviewer's to check (docs/RULE-REGISTER.md, HR-9). commits: the PR's commits, oldest first.
+const MAIN_MERGE = /^Merge (?:branch '?main'?|remote-tracking branch '?origin\/main'?|.*\b(?:origin\/)?main\b.* into )/i;
+function reviewedHeadDate(commits) {
+  for (let i = commits.length - 1; i >= 0; i--) {
+    const c = commits[i];
+    const merge = (c.parents || []).length === 2 && MAIN_MERGE.test((c.commit && c.commit.message) || '');
+    if (!merge || i === 0) return c.commit.committer.date;
+  }
+  throw new Error('the PR has no commits');
+}
+
 function prFactsFrom({ pr, runs, comments, reactions, headDate }) {
   const since = Date.parse(headDate);
   if (!Number.isFinite(since)) throw new Error('could not read the head commit\'s date');
@@ -481,13 +496,13 @@ function realFacts(cwd) {
     writeCount(login, repo, now) { return countWrites((page) => api(`repos/${repo}/events?per_page=100&page=${page}`), login, now); },
     prFacts(repo, n) {
       const pr = api(`repos/${repo}/pulls/${n}`);
-      const commit = api(`repos/${repo}/commits/${pr.head.sha}`);
+      const commits = pages((p) => api(`repos/${repo}/pulls/${n}/commits?per_page=100&page=${p}`), 3);
       return prFactsFrom({
         pr,
         runs: pages((p) => api(`repos/${repo}/commits/${pr.head.sha}/check-runs?per_page=100&page=${p}`).check_runs, 5),
         comments: pages((p) => api(`repos/${repo}/issues/${n}/comments?per_page=100&page=${p}`), 10),
         reactions: pages((p) => api(`repos/${repo}/issues/${n}/reactions?per_page=100&page=${p}`), 5),
-        headDate: commit.commit.committer.date,
+        headDate: reviewedHeadDate(commits),
       });
     },
   };
@@ -773,6 +788,6 @@ if (require.main === module) main();
 
 module.exports = {
   decide, postCheck, realFacts, classify, classifyShell, classifyGhApi, classifyMcp, fileGroup, checkText, ackKey, sessionDir,
-  countPushes, countEventsPage, countWrites, prFactsFrom, firstPositional, APP_TOKEN,
+  countPushes, countEventsPage, countWrites, prFactsFrom, reviewedHeadDate, firstPositional, APP_TOKEN,
   HANDLE, SECRET_PATTERNS, READY_CLAIM, PUSH_CAP, WRITE_STOP, STATE_DIR, LANE_SENTENCE,
 };

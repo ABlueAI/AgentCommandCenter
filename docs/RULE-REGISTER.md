@@ -45,7 +45,7 @@ own text, found by "Section" and "Anchor (word for word)", is the rule.
 | HR-6 security findings private | No: a program can't tell a finding's details from its title | pr-reviewer checklist. |
 | HR-7 Codex's handle | Yes: rule-gate refuses it in comments, PR titles and bodies, commit messages and branch names (repo files may keep it, AGENTS.md "Security rules") | The exceptions' conditions (who asked, which issue): pr-reviewer checklist. |
 | HR-8 Mako Firefox profile | Partly: rule-gate refuses Firefox started with a Mako profile | Driving it another way (a script, a GUI tool). pr-reviewer checklist. |
-| HR-9 READY TO MERGE | Partly: rule-gate refuses the claim in GitHub text unless every check run on the head passed, an Opus review by an agent login and Codex's pass (its bot's 👍 or no-major-issues comment) came after the head commit, or the TLDR's D-091 line is there | Whether the review loop finished with nothing high or medium open, and the D-091 conditions. Phone notifications aren't checked. pr-reviewer checklist. |
+| HR-9 READY TO MERGE | Partly: rule-gate refuses the claim in GitHub text unless every check run on the head passed, an Opus review by an agent login and Codex's pass (its bot's 👍 or no-major-issues comment) came after the PR's latest commit that isn't a merge of `main`, or the TLDR's D-091 line is there | Whether the review loop finished with nothing high or medium open, and the D-091 conditions. Phone notifications aren't checked. pr-reviewer checklist. |
 
 ## Gate cards
 
