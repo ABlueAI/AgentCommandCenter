@@ -22,7 +22,10 @@
 //       `gh`, `gh api` or a GitHub MCP tool) under the ABlueAI login is refused.
 //     - HR-4: before a push, the account's pushes in the last hour are counted (refused at 24);
 //       before any other GitHub write, its events in the last hour are counted (refused at 100, the
-//       rule's stop point). If the count can't be made, or the login can't be named (an App
+//       rule's stop point). This session's own writes in the last hour (kept in writes.json in its
+//       state folder) are added to both counts, since the lists lag and never show labels or
+//       reactions; a write the lists already show is then counted twice, which only stops earlier.
+//       If the count can't be made, or the login can't be named (an App
 //       installation token), the write is refused. After a tool reply that reports a 403 or 429
 //       rate limit or abuse detection, every later GitHub write in the session is refused.
 //     - HR-5 and HR-7: GitHub text going out is refused if it holds a token pattern or Codex's
@@ -590,14 +593,30 @@ function checkReadyClaim(hit, texts, env) {
   if (problems.length) refuse(`HR-9: this text says READY TO MERGE for #${n}, but ${problems.join('; ')}. Write NOT READY: <reason> instead.`);
 }
 
+// This session's GitHub writes in the last hour, as the gate let them through (Codex, PR #676:
+// the events list lags and never shows labels or reactions, AGENTS.md "Count before writing").
+function sessionWrites(env) {
+  const list = readJson(path.join(sessionDir(env), 'writes.json'), []);
+  if (!Array.isArray(list)) throw new Error('writes.json is not a list');
+  return list.filter((w) => w && env.now - Date.parse(w.at) < 3600 * 1000);
+}
+
+function recordWrite(hit, env) {
+  const dir = sessionDir(env);
+  const list = [...sessionWrites(env), { at: new Date(env.now).toISOString(), action: hit.action }];
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'writes.json'), JSON.stringify(list));
+}
+
 function checkPacing(hit, env) {
   const repo = hit.repo || env.facts.repo();
   const login = env.login;
+  const own = sessionWrites(env);
   if (hit.action === 'push') {
-    const pushes = env.facts.pushCount(login, repo, env.now);
+    const pushes = env.facts.pushCount(login, repo, env.now) + own.filter((w) => w.action === 'push').length;
     if (pushes >= PUSH_CAP) refuse(`HR-4: ${login} has ${pushes} pushes to ${repo} in the last hour (cap ${PUSH_CAP}). Wait for the hour to roll over or stop.`);
   } else {
-    const writes = env.facts.writeCount(login, repo, env.now);
+    const writes = env.facts.writeCount(login, repo, env.now) + own.length;
     if (writes >= WRITE_STOP) refuse(`HR-4: ${login} has ${writes} counted GitHub events in ${repo} in the last hour (stop at ${WRITE_STOP} of 120). Wait or stop.`);
   }
 }
@@ -692,6 +711,7 @@ function decideHit(hit, env, notices) {
     if (hit.action === 'pr-create' && !target) target = env.facts.branch(env.cwd);
     const n = checkAck(hit.action, target, env, head); if (n) notices.push(n);
   }
+  recordWrite(hit, env);
 }
 
 function classify(input, env) {

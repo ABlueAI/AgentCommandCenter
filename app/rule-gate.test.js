@@ -177,6 +177,19 @@ function acked(over = {}) {
   assert(r.code === 0, 'HR-4: the 24th push in an hour passes');
   r = gate.decide(comment(5, 'hi'), acked({ facts: { writeCount: () => 100 } }));
   assert(r.code === 2 && r.stderr.includes('HR-4'), 'HR-4: a write at 100 counted events is refused');
+  {
+    // Codex, PR #676: a feed stuck at 99 must not let 121 label writes through.
+    const env = acked({ facts: { writeCount: () => 99 } });
+    const label = bash('gh api -X POST repos/o/r/issues/5/labels -f labels[]=x');
+    const first = gate.decide(label, env);
+    const second = gate.decide(label, env);
+    assert(first.code === 0 && second.code === 2 && second.stderr.includes('HR-4'), 'HR-4: this session\'s own writes the events list doesn\'t show are added to the count');
+    const penv = acked({ facts: { pushCount: () => 23 } });
+    const push = bash('git push origin claude/test-branch');
+    assert(gate.decide(push, penv).code === 0 && gate.decide(push, penv).code === 2, 'HR-4: this session\'s own pushes are added to the push count');
+    const later = { ...env, now: env.now + 3601 * 1000 };
+    assert(gate.decide(label, later).code === 0, 'HR-4: a session write older than an hour no longer counts');
+  }
   r = gate.decide(comment(5, 'hi'), acked({ facts: { writeCount: () => { throw new Error('offline'); } } }));
   assert(r.code === 2 && r.stderr.includes('offline'), 'HR-4: a write is refused when the count can\'t be made');
   const env = acked();
