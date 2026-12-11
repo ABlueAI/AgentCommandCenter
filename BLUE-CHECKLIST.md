@@ -45,6 +45,11 @@ link goes to the section that holds the step. Under D-090 (your words, 2026-11-2
 PR #301 merged on 2026-11-26) agents decide procedural PR questions themselves, such as "one more
 push" or "one more review run", so those are not listed here.
 
+**This weekend (your decisions of 2026-12-11, D-128 to D-134):**
+
+- [Step 115](#from-your-decisions-of-2026-12-11-the-weekend-priority): once PR #671 merges, turn off the routines
+  and H1 tasks the scheduled workers replace (about 10 minutes).
+
 **At every merge sitting (no step number; they recur):**
 
 - Before you approve a Codex PR (a `codex/` branch), open its "Independent review (Opus)" comment's
@@ -2142,6 +2147,21 @@ refusal until it is done.
     `fence-policy-hook-interpreter-not-absolute-node`.
   - *Done when:* you tell any agent "step 113 done", or an agent finds a fenced pane running with the
     new role file. It ticks this with the date.
+
+## From your decisions of 2026-12-11 (the weekend priority)
+
+- [ ] **115. Turn off what the scheduled workers replace.** **About 10 minutes** (builder's
+  estimate), at your desk, once PR #671 (R1, the weekend decisions) merges. Your decision of
+  2026-12-11 (docs/DECISIONS.md, D-129) has three scheduled worker routines do the build, so these
+  stop: the all-day runner's hourly build fires (S04; keep its evening digest), the H1 commander
+  task "Mako command tick" (S67; step 80 is no longer needed, apart from its evening-digest bullet,
+  which step 27 already covers), the H1 supervisor ticks, the 4:07 lane changeover and the lanes'
+  self-reminder routines. Pause or delete each on claude.ai/code/routines or in H1's scheduled
+  tasks; if you already did, just tell an agent. Keep the PR sweeper and "Mako evening digest" on
+  (D-133).
+  - This is a set-up step, not a PC check (D-095).
+  - *Done when:* you tell any agent "step 115 done", or an agent reads the routines list and finds
+    only the workers, the PR sweeper and the evening digest running. It ticks this with the date.
 
 ## Coming up this month (the runner will ask when it gets there)
 
