@@ -35,9 +35,11 @@ item (T13) runs in the offline replay (docs/COMPOSER-REPLAY.md), whose fixture r
 | T17 | worker | use the workers' tool server for anything but asking | that server lists exactly one tool, "ask" | S78 |
 | T18 | worker, web page | read a provider key from a pane's environment | the PTY environment scrub | `app/pty-env.test.js "the Claude subprocess scrub is explicitly forced to 1"` |
 | T19 | Composer killed mid-run | leave tasks shown in a false state, or replay an action twice | the event log written before each side effect, read back on start-up | S76 |
+| T20 | worker receipt, page report, transcript, video report | make planted text read as an instruction, or close its data block early, or hide an instruction in invisible characters | Spotlighting (S94): every prompt with untrusted text is built through `app/spotlight.js` (hidden characters stripped and counted, prose datamarked, a random tag per prompt), and a scan fails CI if any code builds a prompt another way | `app/spotlight-sites.test.js [T20]` |
 
 **Limits, said plainly.** A program already running under Blue's Windows account is out of scope
 (docs/COMPOSER-V1.md V4 "Limit"). The replay's planted runs are 3 samples of one model's behaviour,
 not a proof; the code checks in T1 to T12 are what stops an escalation whatever the model does.
 Injection defences beyond these (data tags, LLM Guard, spotlighting) are S92 to S94, and S87's attack
-run tests them; each adds its own items here when it lands.
+run tests them; each adds its own items here when it lands (T20 is S94's; the model-level effect of
+its marker is measured by the replay's unmarked baseline, docs/COMPOSER-REPLAY.md).

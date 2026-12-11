@@ -35,6 +35,7 @@
     'no-run-for-pane': 'This pane no longer has an associated run.',
     'gemini-key-missing': 'GEMINI_API_KEY is not configured — enter it in the key setup banner first.',
     'report-unavailable': 'The stored report could not be re-read, so nothing was asked.',
+    'report-mark-failed': 'The stored report could not be marked as untrusted text (Spotlighting), so nothing was asked.',
     'report-too-large-for-follow-up': 'This report exceeds the 200,000-character follow-up limit, so nothing was asked.',
     'provider-unavailable': 'Gemini reported it is overloaded and the bounded retries were exhausted — try again in a moment.',
     'provider-terminal': 'Gemini refused the request.',

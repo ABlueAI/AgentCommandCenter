@@ -262,6 +262,37 @@ runAsyncSuite('followup-ipc', async () => {
     assert(all.indexOf('denied: unknown-handle') !== -1, 'refusals log the bounded constant only');
   }
 
+  // ── S94: hidden characters in the report are counted in Logs, never dropped silently ───────
+  {
+    const hiddenReport = 'SECRET-REPORT\u200B text\u202E with \u{E005A}\u{E0051}\u{E0058} hidden';
+    const { ipc, counters, ev } = makeIpc({ readReport: async () => ({ ok: true, status: 'available', text: hiddenReport }) });
+    const r = await ipc.handleAsk(ev, LIB_REQ('SECRET-QUESTION about facts'));
+    const all = counters.logs.join('\n');
+    assert(r.ok === true, 'a report with hidden characters still gets its answer');
+    assert(all.includes('[followup] spotlighting: stripped 5 hidden characters (3 tag, 1 zero-width, 1 bidirectional) from the video report'),
+      'the hidden-character count is logged with its classes and source');
+    assert(all.indexOf('SECRET-REPORT') === -1 && all.indexOf('ZQX') === -1, 'the notice carries no report text and not what the tags spelled');
+  }
+  {
+    const { ipc, counters, ev } = makeIpc();
+    await ipc.handleAsk(ev, LIB_REQ('SECRET-QUESTION about facts'));
+    assert(!counters.logs.some((l) => l.includes('spotlighting')), 'a clean report logs no spotlighting notice');
+  }
+  {
+    const spotlight = require('./spotlight');
+    const original = spotlight.hiddenNotice;
+    spotlight.hiddenNotice = () => { throw new spotlight.SpotlightError('fixture'); };
+    try {
+      const { ipc, counters, ev } = makeIpc();
+      const r = await ipc.handleAsk(ev, LIB_REQ('SECRET-QUESTION about facts'));
+      assert(r.ok === false && r.error === 'report-mark-failed' && counters.logs.some((l) => l.includes('denied: report-mark-failed')),
+        'a marker failure is its own refusal, not "report unavailable"');
+    } finally { spotlight.hiddenNotice = original; }
+    const { followupErrorMessage } = require('./renderer/report-followup.js');
+    assert(/Spotlighting/.test(followupErrorMessage('report-mark-failed')),
+      'the renderer has words for the new refusal');
+  }
+
   // ── INTEGRATION: the REAL library-ipc handle table (superseded-List invalidation) ──────────
   {
     const w = makeWindow();

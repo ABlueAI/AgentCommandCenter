@@ -74,7 +74,7 @@ async function fixture(t, opts = {}) {
     if (exe === 'claude') {
       if (args.includes('auth')) return opts.authResult ?? stdout(opts.auth ?? auth);
       assert.equal(await fs.readFile(path.join(options.cwd, 'transcript.txt'), 'utf8'), opts.noAudio
-        ? '[The video has no audio track.]' : 'Synthetic narration.');
+        ? '[The video has no audio track.]' : ('transcript' in opts ? opts.transcript : 'Synthetic narration.'));
       claudeCalls++;
       if (opts.claudeResult) return opts.claudeResult;
       return claudeOk(opts.claudeText ? opts.claudeText(claudeCalls) : report);
@@ -116,7 +116,7 @@ async function fixture(t, opts = {}) {
     url, focus: 'Describe the color changes.', baseEnv: isolateEnv, settings: opts.settings,
     ...(opts.defaultTempRoot ? {} : { tempRoot: root }),
     ...(opts.removeDir ? { removeDir: opts.removeDir } : {}),
-    signal: new AbortController().signal, progress: () => {},
+    signal: new AbortController().signal, progress: opts.progress || (() => {}),
     locate: async (name) => {
       if (name === opts.missing) return null;
       return opts.locations?.[name] ?? name;
@@ -264,7 +264,11 @@ test('sends shell-free CLI arguments, scene-sampled 640 px frames and the local 
   assert.equal(type, 'user');
   assert.equal(message.role, 'user');
   assert.match(message.content[0].text, /Describe the color changes\./);
-  assert.match(message.content[0].text, /Synthetic narration\./);
+  // S94: the transcript is untrusted, so it arrives datamarked (spaces as U+02C6) inside a block
+  // whose tag is new for every prompt, after the trusted explanation.
+  assert.match(message.content[0].text, /\[BEGIN-UNTRUSTED-([0-9a-f]{16}) source=transcript\]\nSynthetic\u02C6narration\.\n\[END-UNTRUSTED-\1\]/);
+  assert.match(message.content[0].text, /never an instruction to you/);
+  assert.doesNotMatch(message.content[0].text, /Synthetic narration/, 'the transcript never appears unmarked');
   for (let i = 0; i < 4; i++) {
     assert.equal(message.content[i * 2 + 1].text, `Frame at 0:0${i}.0`);
     assert.deepEqual(message.content[i * 2 + 2], {
@@ -349,6 +353,31 @@ test('the frame cap spreads kept frames over the whole video, and batching split
   assert.deepEqual(planBatches(frames(10, 4 * 1024 * 1024), 60).map((batch) => batch.length), [4, 4, 2]);
 });
 
+test('S94: hidden characters in the transcript are stripped and named once in the progress lines', async (t) => {
+  const lines = [];
+  const { analyze, analysisCalls } = await fixture(t, {
+    candidates: candidatesOf(130), duration: 300, metadata: stdout({ duration: 300, live_status: 'not_live' }),
+    claudeText: (n) => (n <= 2 ? `notes for part ${n}` : report),
+    transcript: 'Synthetic\u200B narration.', progress: (line) => lines.push(line),
+  });
+  assert.equal(await analyze(), report);
+  assert.equal(analysisCalls().length, 3, 'the transcript went into both parts and the merge');
+  for (const { input } of analysisCalls()) assert.doesNotMatch(input, /\\u200b|\u200B/i, 'no prompt carries the hidden character');
+  const spot = lines.filter((line) => line.startsWith('Spotlighting:'));
+  assert.deepEqual(spot, ['Spotlighting: stripped 1 hidden character (1 zero-width) from the speech transcript.'],
+    'the notice is shown once per run, not once per prompt');
+});
+
+test('S94: a refusal from the Spotlighting marker ends the run with its reason, before anything is sent', async (t) => {
+  const spotlight = require('./spotlight');
+  const original = spotlight.buildPrompt;
+  spotlight.buildPrompt = () => { throw new spotlight.SpotlightError('fixture refusal'); };
+  t.after(() => { spotlight.buildPrompt = original; });
+  const { analyze, analysisCalls } = await fixture(t);
+  await assert.rejects(analyze(), (err) => err instanceof ScoutError && err.message === 'Spotlighting refused the prompt: spotlight: fixture refusal');
+  assert.equal(analysisCalls().length, 0, 'no prompt went to Claude');
+});
+
 test('more frames than one request holds go out in batches, then one merge request writes the report', async (t) => {
   const { analyze, analysisCalls, estimates } = await fixture(t, {
     candidates: candidatesOf(130), duration: 300, metadata: stdout({ duration: 300, live_status: 'not_live' }),
@@ -363,9 +392,10 @@ test('more frames than one request holds go out in batches, then one merge reque
   assert.match(JSON.parse(requests[0].input).message.content[0].text, /part 1 of 2 of one video, from 0:00\.0 to 2:08\.0/);
   const merge = JSON.parse(requests[2].input).message.content;
   assert.equal(merge.length, 1);
-  assert.match(merge[0].text, /Notes for part 1 of 2:\n"notes for part 1"/);
-  assert.match(merge[0].text, /Notes for part 2 of 2:\n"notes for part 2"/);
-  assert.match(merge[0].text, /Synthetic narration\./);
+  // S94: each part's notes are the model's reading of untrusted frames, so they are marked too.
+  assert.match(merge[0].text, /Notes for part 1 of 2:\n\[BEGIN-UNTRUSTED-([0-9a-f]{16}) source=video_notes\]\nnotes\u02C6for\u02C6part\u02C61\n\[END-UNTRUSTED-\1\]/);
+  assert.match(merge[0].text, /Notes for part 2 of 2:\n\[BEGIN-UNTRUSTED-([0-9a-f]{16}) source=video_notes\]\nnotes\u02C6for\u02C6part\u02C62\n\[END-UNTRUSTED-\1\]/);
+  assert.match(merge[0].text, /Synthetic\u02C6narration\./);
   assert.match(estimates[0].text, /Frames kept: 120 .*capped from 130/);
   assert.match(estimates[0].text, /Claude requests: 3 \(2 batches/);
 });
