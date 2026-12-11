@@ -87,6 +87,13 @@ const count = (s, needle) => s.split(needle).length - 1;
     'main passes the dev refusal to the IPC boundary before native confirmation');
   assert(main.includes('instanceTag: instanceProfile.buildLabelTag,'), 'the build label carries the instance tag');
 
+  // #164 (PR #123 follow-up): DEV-INSTANCE.md gives the real reason to save the agent token in the dev
+  // copy. GitHub never lets a PR's author approve it, so "approve its own PRs" was the wrong risk.
+  const devDoc = fs.readFileSync(path.join(__dirname, '..', 'docs', 'DEV-INSTANCE.md'), 'utf8').replace(/\s+/g, ' ');
+  assert(!/approve its own PRs/.test(devDoc), 'DEV-INSTANCE.md no longer says an ABlueAI agent could approve its own PRs');
+  assert(/an agent running as `ABlueAI` acts as you\. It could approve `ABlueAgent`'s PRs as the code owner and merge them, and push or open PRs under your name/.test(devDoc),
+    'it says the agent acts as Blue: it could approve and merge ABlueAgent\'s PRs as code owner and push or open PRs under his name');
+
   process.stdout.write(`\ninstance-profile: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 })();
