@@ -372,8 +372,26 @@ console.log('rule gate: login, counts and PR facts');
   assert(gate.countPushes(act, 'ABlueAgent', now) === 2, 'pushes are counted for the login (any case) within the hour only');
   const ev = (min, login = 'ABlueAgent') => ({ actor: { login }, created_at: at(min) });
   const full = Array.from({ length: 100 }, (_, i) => ev(i % 50));
-  assert(gate.countWrites((p) => (p === 1 ? full : [ev(30), ev(70)]), 'ABlueAgent', now) === 101, 'writes are counted across pages until an event is an hour old');
-  assert(gate.countWrites(() => [ev(10), ev(10, 'x')], 'ABlueAgent', now) === 1, 'a short page ends the count');
+  assert(gate.countWrites((p) => (p === 1 ? full : [ev(30), ev(70)]), 'ABlueAgent', now) === 101, 'writes are counted across pages until the list ends past an hour back');
+  {
+    // The events list is in delivery order: a late push with an old created_at can sit above newer
+    // events, so an old event must not end the count (found live on PR #676: the count read 0).
+    const late = [ev(10), ev(300), ev(20), ev(30, 'x'), ...Array.from({ length: 96 }, () => ev(40))];
+    const oldPage = Array.from({ length: 100 }, () => ev(90));
+    assert(gate.countWrites((p) => (p === 1 ? late : oldPage), 'ABlueAgent', now) === 98, 'an old event delivered late doesn\'t end the count; it ends at a page with nothing from the last hour');
+    const mixed = [ev(10), ...Array.from({ length: 99 }, (_, i) => ev(i % 2 ? 5 : 120))];
+    assert(gate.countWrites((p) => (p === 1 ? mixed : oldPage), 'ABlueAgent', now) === 50, 'a full page with old and recent events goes on to the next page');
+  }
+  assert(gate.countWrites(() => [ev(10), ev(10, 'x'), ev(61)], 'ABlueAgent', now) === 1, 'a short page that reaches an hour back ends the count');
+  {
+    // Codex, PR #676: a list that runs out inside the hour is an unknown count, not a known one.
+    const unknown = (fetch) => { try { gate.countWrites(fetch, 'ABlueAgent', now); return false; } catch (e) { return /ran out/.test(e.message); } };
+    assert(unknown(() => [ev(10), ev(10, 'x')]), 'a short page that never reaches an hour back makes the count unknown (refused)');
+    assert(unknown(() => []), 'an empty events list makes the count unknown (refused)');
+    assert(unknown((p) => (p === 1 ? full : [])), 'a full page followed by an empty one makes the count unknown (refused)');
+    const r2 = gate.decide(comment(5, 'hi'), acked({ facts: { writeCount: (l, repo, t) => gate.countWrites(() => [ev(10)], l, t) } }));
+    assert(r2.code === 2 && /ran out/.test(r2.stderr), 'HR-4: a write is refused when the events list ends inside the hour');
+  }
   let threw = false;
   try { gate.countWrites(() => full, 'ABlueAgent', now); } catch { threw = true; }
   assert(threw, 'three full pages inside the hour make the count unknown (refused)');

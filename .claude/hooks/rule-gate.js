@@ -383,22 +383,34 @@ function countPushes(activity, login, now) {
   return activity.filter((e) => e.actor && sameLogin(e.actor.login, login) && now - Date.parse(e.timestamp) < HOUR_MS).length;
 }
 
-// One page of repository events, newest first: { count, done } (done once an event is an hour old).
+// One page of repository events: { count, done, short }. GitHub's list is in delivery order, not
+// creation order (a push can show up hours after its created_at), so the page is read in full: every
+// event of the login created in the last hour counts, and the count is only complete at a page with
+// no such event from anyone, or at the list's last page once it holds an event an hour old (done).
+// short: fewer than 100 events, so the list ends there.
 function countEventsPage(events, login, now) {
-  let count = 0;
+  let count = 0; let recent = 0;
   for (const e of events) {
-    if (now - Date.parse(e.created_at) >= HOUR_MS) return { count, done: true };
+    if (now - Date.parse(e.created_at) >= HOUR_MS) continue;
+    recent++;
     if (e.actor && sameLogin(e.actor.login, login)) count++;
   }
-  return { count, done: events.length < 100 };
+  const short = events.length < 100;
+  const old = events.length - recent;
+  return { count, done: (events.length > 0 && recent === 0) || (short && old > 0), short };
 }
 
+// Only a page with no event from the last hour proves the count complete. A list that runs out
+// before that leaves the count unknown, so the write is refused (AGENTS.md "Count before writing":
+// "If you can't count (a call fails, or the listing runs out before reaching an hour back), write
+// nothing more"; Codex, PR #676).
 function countWrites(fetchPage, login, now, maxPages = 3) {
   let count = 0;
   for (let page = 1; page <= maxPages; page++) {
     const r = countEventsPage(fetchPage(page), login, now);
     count += r.count;
     if (r.done) return count;
+    if (r.short) throw new Error(`the events list ran out on page ${page} before reaching an hour back, so the write count is unknown`);
   }
   throw new Error(`the events list did not reach an hour back in ${maxPages} pages, so the write count is unknown`);
 }
