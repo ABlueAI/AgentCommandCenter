@@ -345,6 +345,8 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
       if (c > 0 && w.length > c + 1) hits.push(...classifyShell(w.slice(c + 1).join(' '), 'bash', ctx.dir, depth + 1, ctx));
     }
     if (hit) {
+      // gh reads the repository from the directory it runs in, like git push (Codex, PR #676).
+      if (prog === 'gh' && !hit.dir) { hit.dir = ctx.dir; hit.dirUnknown = ctx.unplaced; }
       if (ctx.stdinBody && hit.text) { hit.text.push(...stdinTexts(command)); hit.stdinBody = true; ctx.stdinBody = false; }
       hits.push(hit);
     }
@@ -486,8 +488,10 @@ function realFacts(cwd) {
     },
     branch(dir = cwd) { return run('git', ['rev-parse', '--abbrev-ref', 'HEAD'], dir).trim(); },
     head(dir = cwd, ref = 'HEAD') { return run('git', ['rev-parse', '--verify', `${ref}^{commit}`], dir).trim(); },
-    repo() {
-      const url = run('git', ['remote', 'get-url', 'origin'], cwd).trim().replace(/\.git$/, '');
+    // The repository whose `origin` is in `dir`: a call that changes into another repository
+    // before pushing or writing is counted against that one (Codex, PR #676).
+    repo(dir = cwd) {
+      const url = run('git', ['remote', 'get-url', 'origin'], dir).trim().replace(/\.git$/, '');
       const m = /[/:]([^/:]+)\/([^/]+)$/.exec(url);
       if (!m) throw new Error(`could not read the repository from origin (${url})`);
       return `${m[1]}/${m[2]}`;
@@ -590,11 +594,19 @@ function checkAdded(added, notices) {
   }
 }
 
+// The repository a hit writes to: its own -R or route, else the `origin` of the directory it
+// runs in, never the hook's own folder (Codex, PR #676: pacing read repository A for a push to B).
+function hitRepo(hit, env) {
+  if (hit.repo) return hit.repo;
+  if (hit.dirUnknown) refuse('the gate can\'t tell which repository this GitHub write goes to (a directory change to a variable path). Run it from the repository\'s own directory, or name the repository with -R.');
+  return env.facts.repo(hit.dir);
+}
+
 function checkReadyClaim(hit, texts, env) {
   if (!texts.some((t) => typeof t === 'string' && READY_CLAIM.test(t))) return;
   const n = hit.pr;
   if (!n || !/^\d+$/.test(String(n))) refuse('HR-9: this text says READY TO MERGE, but the gate cannot tell which PR it is about, so it cannot check the passes. Post it on the PR itself.');
-  const repo = hit.repo || env.facts.repo();
+  const repo = hitRepo(hit, env);
   const f = env.facts.prFacts(repo, n);
   const problems = [];
   if (sameLogin(f.author, BLOCKED_LOGIN)) problems.push('AB-3: its author is ABlueAI');
@@ -631,7 +643,7 @@ function savePending(env) {
 }
 
 function checkPacing(hit, env) {
-  const repo = hit.repo || env.facts.repo();
+  const repo = hitRepo(hit, env);
   const login = env.login;
   const own = [...sessionWrites(env), ...(env.pending || [])];
   if (hit.action === 'push') {

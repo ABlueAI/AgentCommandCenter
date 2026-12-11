@@ -198,6 +198,38 @@ function acked(over = {}) {
     assert(r2.code === 2 && r2.stderr.includes('HR-4') && r2.stderr.includes('counted GitHub events'), 'HR-4: a push at 100 counted writes is refused even with no pushes');
   }
   {
+    // Codex, PR #676: pacing counts the repository the push or write goes to, read from the
+    // directory the call changes into, not the hook's own folder.
+    const two = path.join(os.tmpdir(), `rule-gate-two-${process.pid}`);
+    const repoA = path.join(two, 'a'); const repoB = path.join(two, 'b');
+    for (const [d, url] of [[repoA, 'https://github.com/o/a.git'], [repoB, 'git@github.com:o/b.git']]) {
+      fs.mkdirSync(d, { recursive: true });
+      execFileSync('git', ['init', '-q', d]);
+      execFileSync('git', ['remote', 'add', 'origin', url], { cwd: d });
+    }
+    const real = gate.realFacts(repoA);
+    assert(real.repo() === 'o/a' && real.repo(repoB) === 'o/b', 'HR-4: the repository is read from the directory asked for');
+    const seen = [];
+    const facts = {
+      repo: (dir) => real.repo(dir),
+      pushCount: (login, repo) => { seen.push(repo); return repo === 'o/b' ? 24 : 0; },
+      writeCount: (login, repo) => (repo === 'o/b' ? 100 : 0),
+    };
+    const envA = () => { const e = acked({ facts }); e.cwd = repoA; return e; };
+    let r3 = gate.decide(bash(`cd ${repoB} && git push origin claude/test-branch`), envA());
+    assert(r3.code === 2 && r3.stderr.includes('HR-4') && r3.stderr.includes('o/b'), 'HR-4: a push from repository B is counted against B, not the hook\'s repository A');
+    assert(seen.includes('o/b') && !seen.includes('o/a'), 'HR-4: the push count is read for B only');
+    r3 = gate.decide(bash('git push origin claude/test-branch'), envA());
+    assert(r3.code === 0, 'HR-4: a push from quiet repository A is not stopped by busy B');
+    r3 = gate.decide(bash(`cd ${repoB} && gh issue comment 5 --body hi`), envA());
+    assert(r3.code === 2 && r3.stderr.includes('HR-4') && r3.stderr.includes('o/b'), 'HR-4: a gh write after changing into B is counted against B');
+    r3 = gate.decide(bash('cd "$OTHER" && gh issue comment 5 --body hi'), envA());
+    assert(r3.code === 2 && r3.stderr.includes('which repository'), 'HR-4: a gh write after a change to a variable directory is refused');
+    r3 = gate.decide(bash('cd "$OTHER" && gh issue comment 5 -R o/a --body hi'), envA());
+    assert(r3.code === 0, 'HR-4: naming the repository with -R still works after a variable directory change');
+    fs.rmSync(two, { recursive: true, force: true });
+  }
+  {
     // Codex, PR #676: a refused call keeps no write reservation, and a call's own earlier writes count.
     const env = acked({ facts: { writeCount: () => 99 } });
     const two = bash('gh api -X POST repos/o/r/issues/5/labels -f labels[]=x && gh api -X POST repos/o/r/issues/5/labels -f labels[]=y');
