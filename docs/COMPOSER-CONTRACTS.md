@@ -83,6 +83,8 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 | `receipt_unreadable` | the receipt didn't fit its schema or size cap |
 | `rebrief_limit_reached` | (S78, V3a) the lane failed twice: no third brief |
 | `receipt_pending` | (S78, V3a) the lane's last turn has just ended and its receipt isn't in yet: it is counted before another brief goes in |
+| `untrusted_needs_blue` | (S92) untrusted data shaped the call: a lane of a plan proposed after untrusted input, a brief written after it at any tier, or an argument naming a stored untrusted value; it waits for Blue's "start" given after that input |
+| `trust_label_error` | (S92) a trust label couldn't be read or made, so the call stopped with the reason, never passed as trusted |
 | `not_built` | the stand-in server doesn't do this; S77 will |
 
 ## Receipts (V4a, V4b)
@@ -248,7 +250,10 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   with `onRevoke` pointing at the pipe's `dropCaller`, as S80 must wire it), and the MCP server for
   one caller. Codex lanes are `not_built` at start until S83
   builds Codex status. A caller reaches only the plans and panes it made. Blue's own actions have no tool:
-  `approve` ("start" for one lane or all, or "max"), `resumeAll`, `noteInput('blue')` and
+  `approve` ("start" for one lane or all, or "max"), `resumeAll`, `noteInput(source)` (`'blue'`, or
+  an untrusted source: `worker`, `receipt`, `web`, `github`; S80 calls it for each), S92's
+  `noteHiddenInput`, `clearContext` (S80 calls it only when Blue starts a new Composer chat, never on
+  a compaction or summary, which keep the untrusted words) and `contextLabel`, and
   `onWorkerWrite` (a worker's write, from its PreToolUse hook: a refused write sends Esc, records
   the stop and turns the node red) are app-only methods.
 - `dispatch-pipe.js`: the listener. A named pipe `\\.\pipe\mako-dispatch-<hex>` on Windows (a
@@ -340,7 +345,8 @@ The dispatch core takes the watch as `watch` (or makes one on its clock), feeds 
 `send_brief`, `read_receipt`, `interrupt`, Pause all and `onPaneState`, and adds app-only
 `tickWatch()` (on a timer), `onToolResult(pane, ok)`, `onUsageLimit(pane, resetAt)` and
 `laneView(pane)`. A receipt read still taints the Composer's turn (S77's injection guard), so a
-planted instruction in a receipt starts nothing above Tier 1.
+planted instruction in a receipt starts nothing above Tier 1; since S92 it also tags the
+conversation untrusted, so a plan or brief made after it waits for Blue at Tier 1 too.
 
 Not wired into `app/main.js` yet, as with S77: S80 sets `MAKO_RECEIPT_FILE` and the receipt hook
 in each worker's `--settings`, passes `readReceipt` to the Claude adapter, starts the workers'

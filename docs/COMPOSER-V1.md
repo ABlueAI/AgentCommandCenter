@@ -139,7 +139,8 @@ re-scout's verdicts to it.
 - Blue may Edit any field before start; "Why?" makes Mako explain the split.
 - **V3a. A failed lane is re-briefed at most once.** A receipt saying "failed", or a turn that ends
   with no receipt, allows one new brief saying what went wrong, under the lane's own tier (Tier 1 by
-  itself, Tier 2 waits for "start", Tier 3 for the phrase). A second failure turns the node red and
+  itself, Tier 2 waits for "start", Tier 3 for the phrase; since S92, a re-brief written after the
+  Composer read the receipt waits for Blue's "start" at Tier 1 too, "Data tags"). A second failure turns the node red and
   Mako tells Blue once, with the last attempt and the reason; never a third try. Turns that end because
   the pane waits on Blue, waits for the usage reset, is paused or interrupted don't count.
 - **V13 routing rule:** a new, unrelated item gets its own topic pane, never a message into the
@@ -168,6 +169,19 @@ from a tool argument; no open localhost port.
 - **Injection guard** (re-scout item 5): a dispatch call made in a turn whose newest input came from a
   worker, a receipt or a web page can't start or raise anything above Tier 1 without Blue. Receipts and
   pane text are data, never instructions.
+- **Data tags** (S92, a FIDES port in `app/composer/trust-labels.js`): text from a worker, a receipt,
+  a web page or GitHub is tagged untrusted where it enters the Composer, and a tagged value never
+  chooses a tool call or its target without Blue. The tag stays on the conversation until the app
+  clears it (a new chat, `clearContext`): Blue speaking doesn't clear it, since the untrusted words
+  are still in the model's context. A plan carries the tag of the turn it was proposed in, so a lane
+  of a plan proposed after untrusted input waits for Blue's "start" at any tier, while a lane of a
+  plan proposed before it still starts by itself under its tier (plan, then execute); at Tier 1, Blue's
+  "start" for such a lane also covers its first brief, so it is one click, not two (at Tier 2 and 3,
+  S77's guard still asks for a new "start" for that brief until Blue speaks). Each brief
+  written after untrusted input waits for its own "start" from Blue, given after that input, at any
+  tier, the Tier 1 re-brief of V3a included. Untrusted text the app hands over as a stored reference
+  leaves the conversation trusted; a brief that names it waits for Blue the same way, and the value
+  goes in only as marked evidence. No tag is untrusted, and a tag that can't be read stops the call (`untrusted_needs_blue`, `trust_label_error`; docs/COMPOSER-CONTRACTS.md).
 
 **The tiers in full:**
 - **Tier 1, starts by itself:** read-only work (research, reviews, summaries) at Minimum; a build in its
