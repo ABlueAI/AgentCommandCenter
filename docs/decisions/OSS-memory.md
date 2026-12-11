@@ -456,3 +456,72 @@ His verdict doesn't address it, and nothing on `main` names any of the three as 
 ([2026-11-16 sign-off](../DECISIONS.md#2026-11-16-the-mako-11-decision-sheet)). The rule under
 "Options considered" still applies: if one turns out to have been dropped, the S48 builder waits
 for Blue to revisit it.
+
+## Build (S48, PR #411)
+
+Built 2026-12-03, before the H1 setup day, on Blue's go ("yes, lets start building") and with the
+Git route he chose for the vault ("Git, 100%"; docs/DECISIONS.md, 2026-12-03). It ships zero
+upstream files. The code is fresh, small local glue (`scripts/vault-memory.js`,
+`scripts/lib/vault-memory-core.js` and three PowerShell wrappers), as the "BUILD FRESH" row above
+allows where a vetted upstream piece doesn't fit. The design is in docs/VAULT-MEMORY.md.
+
+### The Open Second Brain prototype: isolation check
+
+The PROTOTYPE verdict's first step is to isolate the proposed files and re-scan them. That was
+run on the pinned commit `d21cdb75f27799c9d7666054070213c782049d6f`. The method was a static
+walk of relative imports (including `export … from` and dynamic `import()`), resolving `.ts` and
+`index.ts`; nothing was installed or run (2026-12-03, a cloud session; verified by the walk's
+output):
+
+| Entry file | Import closure | What it pulls in |
+|---|---|---|
+| `src/core/brain/dream.ts` (the dream pass) | 529 files, 155,821 lines | The whole search and AI-provider stack: 149 files under `src/core/search/`, 20 under `src/core/decision-model/`, and the embeddings, rerank and decision-model providers (6 files call `fetch(`). `bun:sqlite` in 27 files, and Bun-only runtime calls. |
+| `src/core/brain/truth/store.ts` (claims) | 48 files, 20,644 lines | No search, provider or network code. `proper-lockfile`, and Bun's `Bun.sleepSync` on its lock-retry path, which Node lacks. |
+
+The dream pass can't be isolated: its closure is the product, with its provider code and the
+China-origin presets listed above. The claims store is about 20,000 lines for a format S48 needs
+in a few lines of front matter. So, as the record's PROTOTYPE row says for this case ("Fall back
+to the dream and claim formats if the trial cannot isolate the needed functionality"), S48
+pattern-mines both. 🤖 builder's default (D-090): no synthetic-vault trial of the upstream code
+was run, because there is no isolated subset to trial.
+
+### What was pattern-mined
+
+- **Open Second Brain.**
+  - A nightly report Blue can read, and a run that changes nothing on unchanged input (a second
+    tidy the same night makes no commit; tested).
+  - Corrections as an explicit `supersedes` list: the older task's decisions are struck through,
+    with a link to the newer note, never deleted.
+- **ai-memory.**
+  - The sequence capture → consolidate → recall → handoff: the task note and the tidy's PR
+    harvest, then the rollups, then keyword recall, then `Handoff.md`.
+  - Explicit task scope: one key per task, so one note per task.
+  - A handoff with a next step and an expiry (14 days).
+- **GBrain.**
+  - `Decisions.md` as a dated rollup with the source note linked on every line.
+  - A precedence rule: an agent's own note outranks the PR harvest, and harvested PR text is
+    quoted as data.
+  - Semantic retrieval kept out until the nightly reports show real recall misses.
+
+### Obsidian Git (the Obsidian sync plug-in): pin-and-scan
+
+Checked 2026-12-03 for step 56, by a cloud session. Nothing was installed or run from it.
+
+| Item | Finding |
+|---|---|
+| Pin | [Vinzent03/obsidian-git](https://github.com/Vinzent03/obsidian-git) tag `2.44.0`, an annotated tag peeled to [`b8a21a2bc289e5ce76c8f3e439d040f48ef97cfd`](https://github.com/Vinzent03/obsidian-git/tree/b8a21a2bc289e5ce76c8f3e439d040f48ef97cfd) (2026-11-23). It is the newest tag, and the default branch's `manifest.json` also says 2.44.0. Not verified (GitHub's API was unavailable to the session): the release's prerelease flag and publish date. |
+| Release files | `main.js` SHA-256 `9551342c59faeae3b9b991227e5cbcf6c3e3bc8ddb8f6576fb54c9603af57d74` (853,722 bytes); `manifest.json` `5e00a9693bb8d5b8d4f8f16f86192fdff82cb79f862db34615e59d1fe2bcb069` (356 bytes); `styles.css` `0cfd2d250ce97b289bc57cd58debceef4aaa8dd69a71ac9a6d6bf9b05362e81d` (24,346 bytes), from `https://github.com/Vinzent03/obsidian-git/releases/download/2.44.0/<file>`. `main.js` is a bundle; that it matches the source was not verified. |
+| Licence | MIT (LICENSE at the pin). |
+| Maintenance | 40 commits in the last 60 days. In the last year, 217 commits from 24 people (not counting Dependabot), 157 of them Vinzent's. He tags every release, so the bus factor is about 1. |
+| Outbound | Desktop runs the system `git` through simple-git. Mobile uses isomorphic-git through Obsidian's `requestUrl`, to the configured remote only. No telemetry, analytics or update check in `src/`. The settings page loads a Ko-fi image. |
+| Listener | On desktop, a token-protected HTTP listener on `127.0.0.1` (`src/gitManager/askpassServer.ts`) passes git's password prompts to an Obsidian dialog. A network listener is a sensitive area here. |
+| Other risk | simple-git's safety switches are all turned off (`src/gitManager/simpleGit.ts:132-145`), so the vault's git config and hooks can run programs, as with plain git. As a community plug-in it runs with full access to the vault. |
+| China-origin check | **Pass.** An individual's project, with nothing pointing to China. Zero hits for openai, anthropic, qwen, deepseek, glm, kimi, moonshot, zhipu, minimax, doubao, baichuan or llm in `src/`, `package.json`, the lockfile or the release `main.js`; "model" occurs only as an internal module name. Its dependencies have no install scripts. |
+| Credentials | Desktop stores none: it uses git's own credential helper or SSH. Mobile keeps a token in Obsidian's secret storage. |
+| SkillSpector 2.13.7, `--no-llm` | Score 100, DO_NOT_INSTALL, partial coverage (82.5%; OSV.dev unreachable). 86 flags: 41 high, 6 medium, 39 low. The high flags are svelte-ignore comments read as "hidden instructions" and docs that mention "keychain" and "access token", which are rules written for agent skills misfiring on a plug-in. A partial scan never counts as a pass. |
+
+**Verdict: not adopted** (🤖 builder's default, D-090). S48 already needs a tested Git sync of its
+own (`scripts/vault-memory.js sync`, the "Mako vault sync" task every 15 minutes), which opens no
+listener and adds no third-party code inside Obsidian. If Blue prefers to sync inside Obsidian,
+the pin above is the version to use, installed from those three files after checking their
+SHA-256. Then he skips the sync task on that PC; docs/VAULT-MEMORY.md says so.

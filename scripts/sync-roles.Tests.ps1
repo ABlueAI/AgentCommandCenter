@@ -184,7 +184,7 @@ $script:SrLoneCrBytes = ConvertTo-SrBytes "---`nname: cr`n---`n$($script:SrMarke
 Describe 'sync-roles.ps1 pure preparation (dot-sourced ConvertTo-DeployedRoleBytes)' {
 
     $expected = [ordered]@{
-        'builder'        = @(1495, 'F1961DE06C43F3A47FE04E82551B31DB479D7C9F9907436CFD9DE14BD75D2BC7')
+        'builder'        = @(1929, 'AF93B7AD0BE9CD428984A76BDA46E9635772CB0B7E4471910EA846FDF93E9729')
         'reviewer'       = @(1221, '0BAF2B5391D9AD9E828A76CE92375118210A8ECE803EE9B8C7CC369938212580')
         'codebase-scout' = @(755,  '2A15AD0BD8C8BAD38767FA51E27BB3C44FDE76645C4FF1B35CC480427913FD12')
         'web-scout'      = @(1810, 'EE9334F940752FAEA7B13D13CF51FD067452FBF07327FB5416D93E0E89EC824E')

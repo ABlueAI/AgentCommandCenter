@@ -217,6 +217,22 @@ lines that are the builder's, not Blue's.
 | **🤖 Claude decided: no other X hosts.** Only the five hosts above; `mobile.x.com`, `t.co` short links and `video.twimg.com` media links stay refused (yt-dlp reads more). The five are the ones the hand-off from the Mako main chat listed; Blue's quoted words name no hosts (builder's reading). | — |
 | **🤖 Claude decided: no new plan row.** The work is in PR #419, so docs/PLAN-1.1.md records it in "Mako 1.1 scope" and its change log rather than as a session row. | — |
 
+## 2026-12-03: S48 (vault memory) is built now, and the vault syncs through Git
+
+Blue said these on 2026-12-03 in his main chat (Mako main); his words are quoted as the hand-off
+for PR #411 relayed them (not verified here: this cloud session can't see that chat). 🤖 marks
+lines that are the builder's, not Blue's; PR #411's merge approves them.
+
+| Decision | Blue's words |
+|---|---|
+| **Build S48 now, before the H1 setup day.** The code, tests and set-up steps go in PR #411; only S48's done-when (3 unattended nights on H1, a cloud agent reading the vault) waits for steps 54 and 56. | "yes, lets start building" |
+| **The vault syncs through Git:** his private `mako-vault` repository, not OneDrive. That is what lets a cloud agent read it. | "Git, 100%" |
+| **🤖 Claude decided: what a "finished task" is.** A task note is written by the agent that finished the task (`node scripts/vault-memory.js note`). The nightly tidy on H1 also writes one for every merged PR that has none, read from GitHub's public API with no token, so cloud-built work, which can't write to the vault, gets its note too. One key per task (its PR, or a task id), so one note per task. | Builder's reading of the S48 row ("each finished task writes one vault note"). |
+| **🤖 Claude decided: no Obsidian sync plug-in.** Obsidian Git 2.44.0 was pinned and scanned (China-origin check passed). But it opens a local HTTP listener and runs as a community plug-in with full vault access, and S48 needs a tested Git sync anyway. So the PC Blue edits on runs Mako's own sync every 15 minutes. The pinned plug-in stays an option (docs/decisions/OSS-memory.md). | Builder's default (D-090). |
+| **🤖 Claude decided: the Open Second Brain prototype falls back to pattern-mining.** The dream pass's import closure is 529 files and 155,821 lines, including the AI-provider stack, so it can't be isolated. The OSS record's PROTOTYPE row says to fall back to its formats in that case. | Builder's reading of Blue's verdict of 2026-11-24 ("sounds correct, go with that"). |
+| **🤖 Claude decided: how Blue is told of a failure.** A Windows toast with fixed text (a failed note, tidy or sync, a missing or failed night, Node missing). The nightly report lists every problem. A 07:43 check catches a night that never ran. Not built: a line in the commander's evening list, which is S67's prompt (follow-up). | Builder's reading of OSS-memory.md ("Blue must be visibly notified…"). |
+| **🤖 Claude decided: access.** One deploy key per PC with write access to `mako-vault` only, its passphrase held by Windows' ssh-agent service (H1 keeps no GitHub login, docs/COMMANDER.md). Cloud agents read through the Claude GitHub App only, never by adding `ABlueAgent` as a collaborator (that gives write access on a personal repository). Read-only is a rule, not a technical limit, so every pull refuses incoming changes to `.obsidian/`, Git's own files and the vault's `AGENTS.md` and `CLAUDE.md` until Blue pulls them by hand, and `.obsidian/` isn't committed. Creating keys and granting access stay Blue's step 56. | Builder's default (D-090), after review run 1 of PR #411. |
+
 ## 2026-12-03: Remove never forces; no local network listener without four checks (PR #403)
 
 Blue said this on 2026-12-03 to the watcher chat (Mako main), about two gaps it found on `main`.
