@@ -79,6 +79,19 @@ function sessionRecord(sessionId, worktree, ageMs, extra) {
 
 // ---- the scenarios ----------------------------------------------------------------------------------
 
+// Step 40: what each local authority level passes to a Claude pane (AGENTS.md "Authority levels";
+// docs/AUTHORITY-LEVELS.md, whose table #457 changed to path-scoped rules). Written out here, not
+// read from authority-level.js, so a change there has to change this check too. Every level also
+// denies the safe-phrase hash file (S79, docs/COMPOSER-CONTRACTS.md "The safe phrase"), in the
+// pane's one list. app/authority-level.test.js checks this table against authorityArgs() in the
+// ordinary suite, so a drift fails `npm test` and not only the Windows E2E job (#643).
+const PHRASE = 'Read(//**/mako-safe-phrase.json),Edit(//**/mako-safe-phrase.json)';
+const EXPECTED_LEVEL_ARGS = Object.freeze({
+  minimum: Object.freeze({ mode: 'plan', allowed: 'Read(/**),TodoWrite', disallowed: `Edit,Write,NotebookEdit,${PHRASE}` }),
+  medium: Object.freeze({ mode: 'acceptEdits', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: PHRASE }),
+  high: Object.freeze({ mode: 'auto', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: PHRASE }),
+});
+
 const SCENARIOS = [
   {
     id: 'window-and-dictation',
@@ -498,18 +511,9 @@ const SCENARIOS = [
         await m.page.click('#agentGrid [data-act="claude"]');
       };
 
-      // Step 40: what each local level passes to the pane (AGENTS.md "Authority levels";
-      // docs/AUTHORITY-LEVELS.md, whose table #457 changed to path-scoped rules), and step 39:
-      // the session record each pane leaves. Written out here, not read from authority-level.js,
-      // so a change there has to change this check too. Every level also denies the safe-phrase
-      // hash file (S79, docs/COMPOSER-CONTRACTS.md "The safe phrase"), in the pane's one list.
-      const PHRASE = 'Read(//**/mako-safe-phrase.json),Edit(//**/mako-safe-phrase.json)';
-      const LOCAL = {
-        minimum: { mode: 'plan', allowed: 'Read(/**),TodoWrite', disallowed: `Edit,Write,NotebookEdit,${PHRASE}` },
-        medium: { mode: 'acceptEdits', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: PHRASE },
-        high: { mode: 'auto', allowed: 'Read(/**),TodoWrite,Edit(/**)', disallowed: PHRASE },
-      };
-      for (const [level, want] of Object.entries(LOCAL)) {
+      // Step 40: what each local level passes to the pane (EXPECTED_LEVEL_ARGS above), and step
+      // 39: the session record each pane leaves.
+      for (const [level, want] of Object.entries(EXPECTED_LEVEL_ARGS)) {
         await setLevel(level);
         const before = calls().length;
         await openClaude();
@@ -611,4 +615,4 @@ const SCENARIOS = [
   },
 ];
 
-module.exports = { SCENARIOS, EXPECTED_MAIN_ERRORS, EXPECTED_BUNDLE, EXPECTED_ROUTINES_URL, sessionRecord, stubOpenExternal, openView, mainErrors };
+module.exports = { SCENARIOS, EXPECTED_LEVEL_ARGS, EXPECTED_MAIN_ERRORS, EXPECTED_BUNDLE, EXPECTED_ROUTINES_URL, sessionRecord, stubOpenExternal, openView, mainErrors };

@@ -74,7 +74,7 @@ const build = vm.runInNewContext(builderSrc + '\nbuildAgentCommand;', {
   VALID_ROLES: new Set(['reviewer', 'builder', 'web-scout']),
   VALID_MODELS: new Set(),
   VALID_EFFORTS: new Set(),
-  FORBIDDEN_TOOLS: [],
+  CLI_DENIED_TOOLS: [],
   pageReaderMod: { ROLE: 'page-reader' },
   pageReaderMcpConfigPath: () => '',
   authorityArgs: () => '',

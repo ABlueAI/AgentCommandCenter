@@ -145,6 +145,26 @@ process.stdout.write('\nS31: EXPLICIT TOOL SETS\n');
     }
     const docsText = fs.readFileSync(path.join(__dirname, '..', 'docs', 'AUTHORITY-LEVELS.md'), 'utf8');
     assert(docsText.includes('`' + PHRASE_DENY_RULES.join(',') + '`'), 'the docs name the exact safe-phrase rules');
+
+    // #643: the Windows E2E check for checklist step 40 writes out what each level passes to a
+    // Claude pane (EXPECTED_LEVEL_ARGS). It must match what authorityArgs builds, so a change to a
+    // level here fails npm test, not only the E2E job.
+    const { EXPECTED_LEVEL_ARGS } = require('./e2e/cut-check-scenarios');
+    const expectedText = (want) => ` --allowedTools '${want.allowed}' --disallowedTools '${want.disallowed}' --permission-mode ${want.mode}`;
+    const builtFor = (level) => authorityArgs(applyAuthority(roleBuilder, level), PHRASE_DENY_RULES);
+    // The one comparison: the loop below and the planted drifts both go through it.
+    const tableMatches = (level, want) => builtFor(level) === expectedText(want);
+    assert(Object.keys(EXPECTED_LEVEL_ARGS).sort().join() === [LEVEL.MINIMUM, LEVEL.MEDIUM, LEVEL.HIGH].sort().join(),
+      'the E2E step-40 table names exactly the three local levels');
+    for (const [level, want] of Object.entries(EXPECTED_LEVEL_ARGS)) {
+      assert(tableMatches(level, want), `${level}: the E2E step-40 table expects what authorityArgs builds (built ${JSON.stringify(builtFor(level))})`);
+    }
+    // Drifts the check must catch, one per field: a table entry that no longer matches authorityArgs.
+    const highRow = EXPECTED_LEVEL_ARGS[LEVEL.HIGH];
+    for (const [field, value] of [['mode', 'acceptEdits'], ['allowed', 'Read(/**),TodoWrite'], ['disallowed', `Edit,${highRow.disallowed}`]]) {
+      assert(!tableMatches(LEVEL.HIGH, Object.assign({}, highRow, { [field]: value })), `planted drift: High's ${field} changed in the table only is caught`);
+    }
+    assert(Object.values(EXPECTED_LEVEL_ARGS).every(Object.isFrozen), 'every row of the E2E step-40 table is frozen, so no suite can change what another reads');
   }
   // S79: extra deny rules join the level's one --disallowedTools list, never a second one.
   const extra = ['Read(//**/x.json)', 'Edit(//**/x.json)'];

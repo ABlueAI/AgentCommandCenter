@@ -21,6 +21,7 @@
 //   setTimer(fn, ms), clearTimer(t)   optional (setTimeout and clearTimeout by default)
 //   waitMs         optional: how long an ask waits for Blue before answering { answered: false }
 
+const { sliceWhole } = require('../slice-whole');
 const crypto = require('crypto');
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const contracts = require('./contracts');
@@ -94,7 +95,7 @@ function createAskBroker(deps) {
       open.delete(questionId);
       clearTimer(q.timer);
       unlisten(q);
-      throw new AskError(`the question could not be shown to Blue: ${e && e.message ? e.message : String(e)}`.slice(0, 300));
+      throw new AskError(sliceWhole(`the question could not be shown to Blue: ${e && e.message ? e.message : String(e)}`, 300));
     }
     return answered;
   }
@@ -142,7 +143,7 @@ function createWorkerMcpServer(broker, caller) {
     try {
       out = await broker.ask(caller.caller_id, args, extra && extra.signal);
     } catch (e) {
-      return { isError: true, content: [{ type: 'text', text: `ask refused: ${e && e.message ? e.message : String(e)}`.slice(0, 500) }] };
+      return { isError: true, content: [{ type: 'text', text: sliceWhole(`ask refused: ${e && e.message ? e.message : String(e)}`, 500) }] };
     }
     const checked = tool.output.parse(out);
     return { content: [{ type: 'text', text: JSON.stringify(checked) }], structuredContent: checked };
