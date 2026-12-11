@@ -2,6 +2,31 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+## 2026-12-11: the weekend top priority, scheduled workers and the context diet (D-128 to D-134)
+
+Blue said these on 2026-12-11 in his desktop main chat (Mako main). They reached this PR through the
+stored prompt of the "Mako worker A" scheduled routine, written that day by the session that set the
+workers up, so they are quoted as that prompt relays them (not verified here: this cloud session
+can't see that chat). Each is quoted word for word, never paraphrased. Builder's reading of the
+context: every session reads the whole shared brain on start (Blue's "173K" below), and the build
+was run by several overlapping routines and H1 tasks. The
+plan's side is in docs/PLAN-1.1.md, "Weekend priority (R1 to R6)"; merging this PR approves it and
+the readings below. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-128: the weekend's top priority, and the 1.1 build paused.** Fixing how the build runs comes first this weekend: a temporary bridge now (D-129), built toward the permanent fix (R2 to R5), and current or past items updated to point the same way. The Mako 1.1 build (plan rows and issues) pauses until that is settled, and resumes after. | "yes to this to build the temporary solution in order to permanently fix this all together. but switch onto this for the weekend being the top priority and updating current or past items to align in the correct direction. we can resume the 1.1 build once this is settled" |
+| **D-129: the bridge, three scheduled workers.** Three worker routines on staggered hourly clocks check GitHub for work first and exit before reading any repository file when there is none. Blue approved it by pasting the proposal's text. | "Three worker routines on staggered hourly clocks (:07, :27, :47). Each checks GitHub for work first and exits before reading anything if there's none." |
+| **D-130: an inventory now, a scoped audit later.** An inventory now; a scoped audit from 2026-12-16 to 2026-12-19 (plan row R6). What the inventory covers is not in the quoted words (not verified; the main chat's proposal says). | "i agree An inventory now, then a scoped audit from 12-16 to 12-19." |
+| **D-131: full tilt ends on 2026-12-12; permanent solutions, not bandaids.** The full-tilt week (D-114's settings and D-116's lanes) ends on 2026-12-12 at 23:59 Eastern, not 2026-12-16. This replaces the end date in D-114 and D-117 ("D-117: full tilt ends on 2026-12-16"), apart from the sweeper's schedule (the 🤖 line below). New work builds permanent fixes, not stopgaps. | "12-12 is correct. but we need to tilt towards the top priority and start building permanent solutions not bandaids." |
+| **D-132: the master files stay; agents stop reading all of them every time.** STATUS.md, docs/PLAN-1.1.md, docs/DECISIONS.md and BLUE-CHECKLIST.md stay the full record. A session reads a short brief and the slices its task cites, not the whole set, without losing context (R2). | "these files still need to exist as master files, but them being read every single time is just a waste." · "I'll take 17K over 173K." · "I don't want to lose context right away" |
+| **D-133: the PR sweeper keeps running.** The PR sweeper (docs/SWEEPER.md) keeps running until the new setup runs as planned, and is retired then. | "I think keeping the sweeper running is fine, and then we can retire it once we have everything moving as planned." |
+| **D-134: cost doesn't limit the top priority.** | "If I have a top priority, I don't care what it costs." |
+| **The bridge's details (from the worker prompt).** Worker A at :07, B at :27 and C at :47 Eastern each hour. A run lists open R-item PRs that need a builder step, R-items with no PR, and other agent PRs that need a builder step, and ends before reading any file when all three are empty; otherwise it reads the shared brain and works one step at a time, at most 8 pushes a run. It takes no plan rows and no issues other than R1 to R5 until a merged R1 says the pause has ended. | Not Blue's quoted words: the worker prompt's own text (not verified as his). |
+| **🤖 Claude decided: what the workers replace.** Citing D-129, these are marked replaced by the scheduled workers: the all-day runner's hourly build role (S04; its evening digest stays), the H1 commander (S67, marked dropped), the H1 supervisor ticks, the 4:07 lane changeover and the lanes' self-reminder routines. The PR sweeper and the evening digest stay as they are until the dispatcher (R4) has run for a week (D-133). The worker prompt lists these; turning the routines and H1 tasks off is Blue's step, not this PR's. | Builder's reading of D-129, from the worker prompt. |
+| **🤖 Claude decided: the sweeper's schedule is not shortened.** D-131 moves full tilt's end to 2026-12-12, but the sweeper's hourly schedule keeps D-114's own date, after 2026-12-16 Eastern, so it keeps the weekend's PRs moving ("leave the PR sweeper as it is", D-133). Runner override 8 and D-116's lanes end with full tilt; the paused 1.1 build means neither has work before then anyway. | Builder's reading. |
+| **🤖 Claude decided: when the pause ends.** The 1.1 build stays paused until a merged PR records that R2 to R5 are settled (merged, or closed by Blue) and says the pause has ended; this PR doesn't end it. The scoped audit (R6) starts 2026-12-16 whether or not the pause has ended. | Builder's reading of "once this is settled". |
+
 ## 2026-12-09: the TLDR puts the builder's red decisions first, in plain sentences (D-123)
 
 Blue said these on 2026-12-09 in his desktop main chat (Mako main), by speech-to-text, after merging
