@@ -330,10 +330,24 @@ const REGIONS = [
     // classified fenced page-reader role. page-reader.test.js checks the deployed hook and its launch.
     // Re-pinned after merging main: main's page-reader pin (421) plus the role-definition line (+32).
     // Previous pins: 302 / fc8deeab...; branch 334 / def093a0...; main 421 / 0341bc5c...
+    // Previous pin retained (main after #330): 453 / ef7d4bf80686b6cb4e08a968ca6536b97a6bc18131840790a27c011b26afa40d
+    //
+    // RE-PINNED (S35, GitHub App mode, merged with main's page-reader pin on 2026-12-02), 421 -> 458
+    // code units. Exactly ONE added line, +37: `    agentApp: agentAppPrep.agentApp,` as a new
+    // buildPtyEnv argument. `agentAppPrep` is main's own result of `agentAppForPane(launch)` (a helper
+    // ABOVE the handler): `agentApp` is set only for an agent pane whose App config and key are in
+    // place, and buildPtyEnv applies it only to an unfenced, non-Video-Scout agent pane (agent-git-env
+    // tests prove it). Every other argument, the scrub and P1 are byte-identical.
+    // Previous pin retained (S35 before #330): 458 / abbb0212ac9f1dbf4642437b4c8595ce334b3f5a4e0f06996ad62406f480f072
+    // Previous pin retained: 421 / 0341bc5cc23ed5060a8d25e459c9415dcd3c36343896f45c21609f1f3fdc7ea2
+    //
+    // RE-PINNED (S35 merged with main after #330, 2026-12-06), 453 -> 490 code units: main's region
+    // plus the same one S35 line (+37), placed after `agentGitToken,` and before main's
+    // `roleDefinition: definition,`. Both arguments are kept; nothing else differs from main.
     start: 'const fencedRole = launch.fenced;',
     end: 'let p;',
-    utf16Length: 453,
-    sha: 'ef7d4bf80686b6cb4e08a968ca6536b97a6bc18131840790a27c011b26afa40d',
+    utf16Length: 490,
+    sha: '22e1ac6e1480986c89725a436c2895bd272a350acc876e381b4868befc5bef45',
   },
   {
     name: 'pty-start handler',
@@ -419,9 +433,42 @@ const REGIONS = [
     // Re-pinned after merging main (#325, #323) on 2026-12-03: main's pane-ID reservation, its input
     // checks, cwd resolution, shell -NoProfile start, refusal paths and exit guard, plus this PR's
     // launch-folder, role-definition and opening-prompt checks (the region above).
-    // Re-pinned for PR #419 (X video posts, Blue 2026-12-05: "Add it in 1.1"): the one change in this
-    // region is the invalid-video-URL Logs text, "(YouTube/Vimeo)" -> "(YouTube, Vimeo or X)".
-    // Previous pin retained: 18705 / 473d10b267be261da8f29acc1f7ca5961c70172b4891ad8bde6da1231412fd8f
+    // Previous pin retained (main after #330): 18705 / 473d10b267be261da8f29acc1f7ca5961c70172b4891ad8bde6da1231412fd8f
+    //
+    // Page-reader navigation adds the argument pinned above. Comments describe its environment
+    // scope and the separate responsibilities of the launcher's cwd check and the tool hook.
+    // Previous pin: 18861 / 790e4fa29a245a5064c1d1da05940f73f8a7b0c250747150bb601d378ef313f6
+    // #262, #263 and #268 add cwd authorization, main-issued pane IDs, and input checks.
+    // Previous pin: 18239 / f9c0afb3aba2d2df09a9f87aa605dbe8e5147244b2575c049ad94386807b409a
+    // Merged with main's #164 pin (18753 / 57a73db9...): PTY exit removes its handle from pending
+    // tree cleanup first, so shutdown never targets a PID that has already exited.
+    // Previous pin retained: 18369 / b1ff82542f9fe24146cff123dac641dc10f561768d09e13d73384d90070e469c
+    //
+    // RE-PINNED (S35, GitHub App mode, merged with main's pane-reservation pin on 2026-12-03), 18369 ->
+    // 18722 code units (+353, the same additions as S35's earlier pin 18721 -> 19074, which is
+    // retained below). Changes inside this region, all additions: right after main's `const { cols =
+    // 80, rows = 24 } = opts;`, `const agentAppPrep = agentAppForPane(launch);` and a refusal `if
+    // (agentAppPrep.mode === 'refused') return { ok: false, error: 'github-app' };` (after the pane-ID
+    // reservation is consumed, before any admission claim, enrolment or spawn, so there is nothing to
+    // undo; the logging, the visible banner and the once-per-run `mako-token status` check live in the
+    // helper above the handler); the ptyEnv block's one added argument (pinned above); the `env built`
+    // log's agent-git word becomes `github-app` for an App pane (a constant, never a token); and the
+    // once-per-run "started WITHOUT the ABlueAgent token" notice is skipped for an App pane. The sender
+    // gate, classification, reservation check, fenced-role cwd gate, admission claim, WebFetch
+    // decision, spawn sink and failure cleanup are main's, unchanged.
+    // Previous pin retained (S35 before the 2026-12-03 merge): 19074 / 5e6b413c458c4f76fdba0d76d2ba1cd18a71ed7d45e7feec1025f374e5cce9d0
+    // Previous pin retained (S35's base): 18721 / 3376aed51170cb667c3030155985b52c949d3af3e9d6fc88396270cde0677121
+    //
+    // Previous pin retained (S35 before #330): 18722 / 7d3920f35b732a1971b069298fa782d696a8c9a6574dc377d55a27fbc93adaa3
+    // RE-PINNED (S35 merged with main after #330, 2026-12-06), 18705 -> 19058 code units (+353, exactly
+    // S35's additions described above: the agentAppPrep line and its refusal, the ptyEnv argument, the
+    // `github-app` log word and the skipped token notice). main's #330 launcher and role checks are
+    // byte-identical to main's pin.
+    // Previous pin retained (S35 before PR #419's merge): 19058 / 785a4389b80355428ac583b5bd8849951fbf6866cfacbdac88a9582c61642106
+    // RE-PINNED (S35 merged with main after #419, 2026-12-06, by the PR sweeper), 19058 -> 19064 code
+    // units (+6): the one change in this region is #419's invalid-video-URL Logs text,
+    // "(YouTube/Vimeo)" -> "(YouTube, Vimeo or X)" (main's own re-pin, 18705 -> 18711, is the same +6).
+    // main's own re-pins since (issue #341 and #497), carried by the 2026-12-09 merge of main:
     // Re-pinned for issue #341: the fenced-gate changes pinned above, and buildAgentCommand's call is
     // wrapped so a builder refusal hands back the admission claim (closeAfterFailedSpawn) and refuses
     // visibly instead of throwing out of the handler (opening-prompt.test.js checks the wiring).
@@ -442,9 +489,16 @@ const REGIONS = [
     // modeToSwitchTo already checks. Measured before the pin changed: this handler failed at
     // 20780 !== 20708 plus its hash, every other region passed, and the handler with its `//` comment
     // lines removed is identical to main b9e8f66's.
-    // Previous pin retained: 20708 / 0ecf01bcd690cdd34d6c2c2d5c6bf0722e53fd8ddad4f1e79e44cb80293aab62
-    utf16Length: 20780,
-    sha: '998e29a20205f52e30c693232c47ea8678117aeeb45f1b8340362b5698a77165',
+    // Previous pin retained (main after #510): 20708 / 0ecf01bcd690cdd34d6c2c2d5c6bf0722e53fd8ddad4f1e79e44cb80293aab62
+    // Previous pin retained (S35 before the 2026-12-09 merges): 19064 / e2d3058ae936b7ad93ea48537008374763148da7a00e8f447bdb29d5d49679ef
+    // Previous pin retained (S35 after its first 2026-12-09 merge): 20185 / 73b1e9d0304a4b355db869d8d66259e575fec4c9a9f7fc035bb846ab32c202da
+    // RE-PINNED (S35 merged with main 4cabfe8, 2026-12-09, by the PR sweeper), 20708 -> 21061 code
+    // units (+353, exactly S35's additions described above, the same +353 as its 19832 -> 20185 re-pin);
+    // main's region is unchanged.
+    // RE-PINNED (S35 merged with main 1dcc0c8, 2026-12-10, by the PR sweeper), 20780 -> 21133 code
+    // units (+353, the same S35 additions as both re-pins above); main's region is unchanged.
+    utf16Length: 21133,
+    sha: '735f1b043503d7a84b1d90cc097adfe0438de5ffc284aafe7db18887cb9c8fc8',
   },
 ];
 

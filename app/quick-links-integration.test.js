@@ -139,6 +139,12 @@ assert(currentPkg.dependencies[S15_DEPENDENCY[0]] === S15_DEPENDENCY[1],
 // Issue #162 adds ipaddr.js (MIT), pinned exactly, for the page reader's host check.
 const IP_DEPENDENCY = ['ipaddr.js', '2.5.0'];
 assert(currentPkg.dependencies[IP_DEPENDENCY[0]] === IP_DEPENDENCY[1], '#162: ipaddr.js is pinned exactly to 2.5.0');
+// S35 (PR #170, Blue's 2026-11-10/11 decision: a GitHub App is the primary local identity, and the
+// instructions say to use the official MIT @octokit/auth-app whole) adds exactly one more runtime
+// dependency, pinned exactly, with its 16 MIT/ISC transitive packages (S35_LOCK below). Set aside the
+// same way; any other change still fails.
+const S35_DEPENDENCY = ['@octokit/auth-app', '8.3.1'];
+assert(currentPkg.dependencies[S35_DEPENDENCY[0]] === S35_DEPENDENCY[1], 'S35: @octokit/auth-app is pinned exactly to 8.3.1');
 // S75 (PR #437, docs/decisions/OSS-composer.md) adds the MCP TypeScript SDK and its schema library
 // zod, both pinned exactly, for the Composer's contracts and stand-in server.
 const S75_DEPENDENCIES = [['@modelcontextprotocol/sdk', '1.32.2'], ['zod', '4.6.7']];
@@ -148,8 +154,9 @@ for (const [name, version] of S75_DEPENDENCIES) {
 const depsWithoutS15 = Object.assign({}, currentPkg.dependencies);
 delete depsWithoutS15[S15_DEPENDENCY[0]];
 delete depsWithoutS15[IP_DEPENDENCY[0]];
+delete depsWithoutS15[S35_DEPENDENCY[0]];
 for (const [name] of S75_DEPENDENCIES) delete depsWithoutS15[name];
-assert(JSON.stringify(depsWithoutS15) === JSON.stringify(basePkg.dependencies), 'runtime dependencies unchanged from base apart from S15\'s and #162\'s one addition each and S75\'s two');
+assert(JSON.stringify(depsWithoutS15) === JSON.stringify(basePkg.dependencies), 'runtime dependencies unchanged from base apart from S15\'s, #162\'s and S35\'s one addition each and S75\'s two');
 // S36 pins Electron's certificate-advisory fix; S72 (the e2e smoke test, docs/decisions/OSS-e2e-playwright.md)
 // adds playwright-core, pinned exactly, as a dev dependency. Every other dev dependency stays unchanged.
 const S72_DEV_DEPENDENCY = ['playwright-core', '1.65.1'];
@@ -191,7 +198,43 @@ const S72_LOCK = {
 const IP_LOCK = {
   'node_modules/ipaddr.js': ['2.5.0', 'sha512-aq+t5NAc+cS6rZQQVWC2x98CPqGtKKTMDd4Gaodv0wShnItdKg/51djkGJ1hqH+Oy0ivDftCbSLCQob8zso01w=='],
 };
+// S35's new lockfile entries (@octokit/auth-app and what it depends on). Each must match this version,
+// registry tarball and integrity exactly, and is then set aside.
+const S35_LOCK = {
+  'node_modules/@octokit/auth-app': ['8.3.1', 'sha512-XHWxZsF4mvGTQCv7AOxgby9t9OjVO19FBuKq+QmyBxFrf+B2hR/P5j/MTF8g95bITf8cRtR17KIXThpFNqiKbg=='],
+  'node_modules/@octokit/auth-oauth-app': ['9.0.5', 'sha512-Hn2yAlIDjFLGjAz7t+CRu7e9VYoFW1W3LLyOLyahFoJGlCf4PtDkHKtRET8w/2CJpsrC0FxIF5g5Xtx9E4O78w=='],
+  'node_modules/@octokit/auth-oauth-device': ['8.0.5', 'sha512-kdJtjRhykMLJrMdcoC56XUBDfoUAuWEFKpkDxwYim+bNwYw1MreLolk+PLnwEYT8djm589YepeMuJ8+ECAIzVQ=='],
+  'node_modules/@octokit/auth-oauth-user': ['6.0.4', 'sha512-eya2pMJ9pCBq1jrm1Rf6J3NI+NemEpzDMLo9J/GpRoK0KgdxIVXWX4LESIfwJ+GYeoq6QFIlUJNi1lVp5FBgmw=='],
+  'node_modules/@octokit/endpoint': ['11.0.5', 'sha512-iXa654H3yFafF/ieHkukfbgWo2rmXD2ceD0ZOtrPhw1bc3FDch1d9N/TNs0FQ1/cIbwb7kspUX8jzIs8nzb9DQ=='],
+  'node_modules/@octokit/oauth-authorization-url': ['8.0.0', 'sha512-7QoLPRh/ssEA/HuHBHdVdSgF8xNLz/Bc5m9fZkArJE5bb6NmVkDm3anKxXPmN1zh6b5WKZPRr3697xKT/yM3qQ=='],
+  'node_modules/@octokit/oauth-methods': ['6.0.5', 'sha512-/mAz7taDZD7DcV4zcG6TDw3Kr6TOldmYBRpvA62C3WIxRMmcgX8XxsTvVQomqKE7VEk/BgYhUao1aR2tYGyIKg=='],
+  'node_modules/@octokit/openapi-types': ['29.0.1', 'sha512-9qWOMFNxxLokERcms42rU0PTLqQmVs7g5E41TI4mCOxmpFayD1rfC7XxOL55cG9MBZLFlC31BrR37myMKardwg=='],
+  'node_modules/@octokit/request': ['10.0.16', 'sha512-A0zWGjHzISIb+9ccG8s0dq7LKO5zVpJLRICjgUb+sJxEWqn8RUHB1rD3AE51+PECvXHIxqZ1VVvs4fHTSD9nUQ=='],
+  'node_modules/@octokit/request-error': ['7.1.2', 'sha512-XZRuT3xZ84D3gYErI1DZvhJ33dCWVV6uzBtWkaBB4TvA/L6eOeTZodxLFVB44bBEEo3vEx7y00UfX1tBLrtLRg=='],
+  'node_modules/@octokit/types': ['18.0.0', 'sha512-l6bAF43PNxkJp6g+W4PjoUSSkxHomXw2nOum5CTftJz1NlV3vu93NImgOYtLf6CbBUb5j+fiuzW0PPQ5JTSvZA=='],
+  // content-type 3.1.1 (needed by @octokit/request) is nested: main's top-level content-type is 1.0.5 (S75).
+  'node_modules/@octokit/request/node_modules/content-type': ['3.1.1', 'sha512-GW4qUsfFo59d0HbUibDlWv5wPz+vAAcaTWbKIuKCf0JkC7wWkSyf8f13IpXn5JkeMlB2P8iTSSIjwXljorg2vA=='],
+  'node_modules/json-with-bigint': ['3.5.12', 'sha512-uwbF/wSSuOgC7qqlq27Xp5B6a2MHVug3t0idZdTqu0JnlFvgJuH7ju+KAk/J06C7GfhoYy2gnb9wz2INqcne7w=='],
+  'node_modules/toad-cache': ['3.7.4', 'sha512-m1TdR/rvT7kgGJZhspNtXdsdYk0fddFpJJFlG5s+UkPFo6lkLoZ3YLOaovPYjq1R75NP5JfeTlSHaOsE09peCg=='],
+  'node_modules/universal-github-app-jwt': ['2.2.2', 'sha512-dcmbeSrOdTnsjGjUfAlqNDJrhxXizjAz94ija9Qw8YkZ1uu0d+GoZzyH+Jb9tIIqvGsadUfwg+22k5aDqqwzbw=='],
+  'node_modules/universal-user-agent': ['7.0.3', 'sha512-TmnEAEAsBJVZM/AADELsK76llnwcf9vMKuPz8JflO1frO8Lchitr0fNaN9d+Ap0BjKtqWqd/J17qeDnXh8CL2A=='],
+};
 const currentLock = JSON.parse(read('package-lock.json'));
+for (const [key, [version, integrity]] of Object.entries(S35_LOCK)) {
+  const entry = currentLock.packages[key] || {};
+  // The package name is what follows the last node_modules/ (a nested key keeps its parent's path).
+  const name = key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length);
+  const file = name.split('/').pop();
+  assert(entry.version === version && entry.integrity === integrity
+    && entry.resolved === `https://registry.npmjs.org/${name}/-/${file}-${version}.tgz`,
+  `S35: ${name} is ${version} from registry.npmjs.org with the pinned integrity`);
+}
+// S35's OSS record (AGENTS.md "Engineering rules": OSS first) exists and names the same pinned integrity.
+{
+  const record = read('../docs/decisions/OSS-mako-token.md');
+  assert(record.includes('`@octokit/auth-app` 8.3.1') && record.includes(S35_LOCK['node_modules/@octokit/auth-app'][1]),
+    'S35: docs/decisions/OSS-mako-token.md records @octokit/auth-app 8.3.1 with the pinned integrity');
+}
 assert(currentLock.packages[''].devDependencies.electron === currentPkg.devDependencies.electron,
   'S36: lockfile root and manifest agree on the exact Electron pin');
 for (const [key, [version, integrity]] of Object.entries(IP_LOCK)) {
@@ -250,6 +293,7 @@ const withoutOwnVersion = (lockText) => {
     delete lock.packages[''].hasInstallScript;
     if (lock.packages[''].dependencies) delete lock.packages[''].dependencies[S15_DEPENDENCY[0]];
     if (lock.packages[''].dependencies) delete lock.packages[''].dependencies[IP_DEPENDENCY[0]];
+    if (lock.packages[''].dependencies) delete lock.packages[''].dependencies[S35_DEPENDENCY[0]];
     if (lock.packages[''].devDependencies) lock.packages[''].devDependencies.electron = basePkg.devDependencies.electron;
     if (lock.packages[''].devDependencies) delete lock.packages[''].devDependencies[S72_DEV_DEPENDENCY[0]];
     if (lock.packages[''].dependencies) for (const [name] of S75_DEPENDENCIES) delete lock.packages[''].dependencies[name];
@@ -260,6 +304,7 @@ const withoutOwnVersion = (lockText) => {
   // aside, so this comparison holds against a base on either side of S72.
   for (const key of [...Object.keys(S15_LOCK), ...Object.keys(S72_LOCK)]) if (lock.packages) delete lock.packages[key];
   for (const key of Object.keys(IP_LOCK)) if (lock.packages) delete lock.packages[key];
+  for (const key of Object.keys(S35_LOCK)) if (lock.packages) delete lock.packages[key];
   for (const key of Object.keys(AUDIT_FIX)) {
     if (lock.packages && lock.packages[key]) {
       delete lock.packages[key].version;
@@ -270,7 +315,7 @@ const withoutOwnVersion = (lockText) => {
   return JSON.stringify(lock);
 };
 assert(withoutOwnVersion(read('package-lock.json')) === withoutOwnVersion(fromBase('package-lock.json')),
-  'package-lock.json has no dependency delta from base beyond the S02 audit fix, S15\'s three entries, S36\'s Electron pin, #162\'s ipaddr.js, S72\'s playwright-core and S75\'s MCP SDK');
+  'package-lock.json has no dependency delta from base beyond the S02 audit fix, S15\'s three entries, S36\'s Electron pin, #162\'s ipaddr.js, S72\'s playwright-core, S35\'s pinned entries and S75\'s MCP SDK');
 const requiredTests = [
   'quick-links-policy.test.js', 'quick-links-store.test.js', 'quick-links-ipc.test.js',
   'quick-links-integration.test.js', 'renderer/quick-links-view.test.js',

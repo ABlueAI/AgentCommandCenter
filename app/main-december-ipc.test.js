@@ -305,6 +305,8 @@ test('PTY spawn failure releases status enrollment, closes the failed launch, an
       releasePane(id) { operations.push(['release', id]); },
     },
     isAgentPane: () => false,
+    // S35 (PR #170): pty-start asks agentAppForPane first; a non-agent pane gets mode 'none', as main.js's helper returns.
+    agentAppForPane: () => ({ mode: 'none' }),
     process: { env: {} }, geminiKey: null, agentGitToken: null,
     buildPtyEnv: () => env,
     tlog: (line) => logs.push(line),
@@ -350,6 +352,8 @@ test('#341: a command-builder refusal hands back the admission claim and refuses
       },
       isSafeOpeningPrompt: () => true,
       INVALID_OPENING_PROMPT: 'invalid-opening-prompt',
+      // S35 (PR #170), added when the PR sweeper merged main's #341 test in: a non-agent pane gets mode 'none'.
+      agentAppForPane: () => ({ mode: 'none' }),
       refuseLaunch: (launcher, why, more) => { refusals.push([launcher, why, more]); return { ok: false, error: why }; },
       boundedDetail: (text) => `bounded(${text})`,
       pendingPaneIds, startedPaneIds, ptys,
