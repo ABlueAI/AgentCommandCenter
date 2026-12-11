@@ -87,7 +87,8 @@ assert(/^\| R1 \|.*\| (IN PROGRESS|DONE) \(#671\) \|$/m.test(section), 'R1 is bu
 assert(/^\| R6 \| \*\*Rule guards\.\*\*/m.test(section), 'R6 is the rule guards row');
 assert(/^\| R7 \| \*\*Files that trim themselves\*\* \(D-135\)\..*\| R2, R6 \| READY \|$/m.test(section), 'R7 is the files row and waits for R2 and R6');
 assert(/^\| A1 \| \*\*Scoped audit, 2026-12-16 to 2026-12-19\*\* \(D-130\)\./m.test(section), 'A1 is the scoped audit from 2026-12-16 to 2026-12-19');
-assert(!/plan row R6\b|audit \(R6\)|audit, R6,/.test(flat(entry + planText)), 'no text still calls the audit R6');
+assert(!/audit,? \(?R6\b|plan row R6\b/.test(flat(entry + planText)), 'no text still calls the audit R6');
+assert(flat(planText).includes('fixes the scoped audit (A1) finds go into 1.1 (Blue: "Yes, fix in 1.1"; D-130)'), '"Mako 1.1 scope" records the audit\'s scope-freeze exception');
 const replaced = flat(section.slice(section.indexOf('**Replaced by the scheduled workers**')));
 for (const item of ["the all-day runner's hourly build role (S04; its evening digest stays)", 'the H1 commander (S67,', 'the H1 supervisor ticks',
   'the 4:07 lane changeover', "the lanes' self-reminder routines", 'The PR sweeper and the evening digest stay as they are until the dispatcher (R4) has run for a week']) {
