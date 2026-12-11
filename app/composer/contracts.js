@@ -15,6 +15,7 @@
 // checks are S77's (the dispatch server) and S78's (receipts), and they return the refusal codes
 // listed here.
 
+const { sliceWhole } = require('../slice-whole');
 const { z } = require('zod');
 
 const CONTRACT_VERSION = 1;
@@ -305,7 +306,7 @@ function parseReceiptMessage(message) {
   try {
     data = JSON.parse(last[1]);
   } catch (err) {
-    return { state: 'unreadable', reason: `receipt is not JSON (${err.message.slice(0, 200)})` };
+    return { state: 'unreadable', reason: `receipt is not JSON (${sliceWhole(err.message, 200)})` };
   }
   const parsed = Receipt.safeParse(data);
   if (!parsed.success) {
@@ -506,11 +507,10 @@ if (JSON.stringify(TOOL_NAMES) !== JSON.stringify(TOOL_NAME_LIST)) {
 // Helpers
 
 function describeIssues(error) {
-  return error.issues
+  return sliceWhole(error.issues
     .slice(0, 5)
     .map((i) => `${i.path.length ? i.path.join('.') : '(root)'}: ${i.message}`)
-    .join('; ')
-    .slice(0, 300);
+    .join('; '), 300);
 }
 
 // Reads a refusal back from a tool result: a tool error whose one text block is the JSON
