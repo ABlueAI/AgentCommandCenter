@@ -242,13 +242,19 @@ function fixture(over = {}) {
   const pn = brain.pack(named, 'issue', '9', { gh: () => ({ title: 'Bare node in `usage-statusline.js`', state: 'open', url: 'u', body: '', author: 'a' }) });
   assert(pn.includes('- [ ] **7. Do a thing.**') && pn.includes('found by name, not number: `usage-statusline.js`'), 'a pack finds a step by a code name its issue gives, not only by number');
 
+  // A common name given first never hides a rare one in the same passage (run 2).
+  const commonSteps = Array.from({ length: 14 }, (_, k) => `- [ ] **${20 + k}. Common ${k}.** Edit \`AGENTS.md\` here.`).join('\n');
+  const both = fixture({ checklist: CHECKLIST.replace('  More about it.', '  Edit `AGENTS.md` and run `node usage-statusline.js`.') + commonSteps + '\n' });
+  const pb = brain.pack(both, 'issue', '9', { gh: () => ({ title: 'Fix `AGENTS.md` and `usage-statusline.js`', state: 'open', url: 'u', body: '', author: 'a' }) });
+  assert(pb.includes('- [ ] **7. Do a thing.**') && /too common to pick passages by[^\n]*`AGENTS\.md`/.test(pb) && !pb.includes('**20. Common 0.**'),
+    'a passage holding a rare name is packed even when a too-common name comes first; the common name is reported, not packed');
+
   // The brief's budget line is in its own text.
-  const manyRows = Array.from({ length: 400 }, (_, i) => `| S${String(i % 90 + 10).padStart(2, '0')} | **${'Long title '.repeat(12)}** | x | Medium | cloud | - | READY |`);
-  const seen = new Set();
-  const rowsText = manyRows.filter((r) => { const id = r.slice(2, 5); if (seen.has(id)) return false; seen.add(id); return true; });
-  const big = fixture({ plan: PLAN.replace('| S03 |', rowsText.join('\n') + '\n| S03 |').replace(/\| S(1[0-9]|[2-9][0-9]) \| \*\*Long/g, (m) => m) });
+  const longRows = Array.from({ length: 89 }, (_, k) => `| S${String(k + 10).padStart(2, '0')} | **${'A very long row title. '.repeat(25)}** | x | Medium | cloud | - | READY |`);
+  const big = fixture({ plan: PLAN.replace('| S03 |', longRows.join('\n') + '\n| S03 |') });
   const bb = brain.brief(big);
-  assert(bb.length < brain.BRIEF_MAX_CHARS || /^WARNING: the brief is over its 40000-character/m.test(bb), 'an over-budget brief says so in its own text');
+  assert(bb.length > brain.BRIEF_MAX_CHARS && /^WARNING: the brief is over its 40000-character/m.test(bb), `an over-budget brief says so in its own text (${bb.length} characters)`);
+  assert(brain.check(big).some((x) => /the brief is .* over/.test(x)), 'check fails an over-budget brief');
 }
 
 process.stdout.write(`\nbrain: ${passed} passed, ${failed} failed\n`);

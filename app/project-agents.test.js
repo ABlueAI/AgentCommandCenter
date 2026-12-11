@@ -830,8 +830,10 @@ if (sharedBlocks.length > 0) {
     agents.includes('docs/CODEX-BUILDER-LANE.md or `scripts/brain.js` (a builder working on #X\'s head') &&
     agents.includes('docs/CODEX-BUILDER-LANE.md or `scripts/brain.js`, goes to Blue instead of getting a fix push') &&
     lane.includes('`scripts/brain.js` with its check `app/brain.test.js` (the brief and packs every session reads first, R2)') &&
-    lane.includes('docs/RUNNER.md, `scripts/brain.js` or this file (sensitive'),
-    'scripts/brain.js, which every session runs first, is a rule file: full-read trigger, no build-ahead base, Claude keeps it, no fix push on a Codex PR (R2 run 1, security MEDIUM)');
+    lane.includes('docs/RUNNER.md, `scripts/brain.js` or this file (sensitive') &&
+    sweeper.includes('docs/CODEX-BUILDER-LANE.md or scripts/brain.js, goes to NEEDS BLUE instead of getting a push') &&
+    sweeper.includes('docs/CODEX-BUILDER-LANE.md or scripts/brain.js, gets no fix push from this job'),
+    'scripts/brain.js, which every session runs first, is a rule file: full-read trigger, no build-ahead base, Claude keeps it, no fix push on a Codex PR or from the sweeper (R2 runs 1 and 2, security MEDIUM)');
 }
 
 process.stdout.write(`\nproject-agents: ${passed} passed, ${failed} failed\n`);

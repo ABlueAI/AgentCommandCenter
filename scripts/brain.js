@@ -444,31 +444,24 @@ function topicTerms(text) {
 
 function topicSlices(ctx, text) {
   const terms = topicTerms(text);
+  if (!terms.length) return { hits: [], terms, common: [], more: 0 };
+  const passages = [];
+  for (const s of ctx.steps.values()) passages.push({ text: ctx.lines.checklist.slice(s.start, s.end).join('\n'), slice: () => slice(ctx, 'checklist', s.start, s.end) });
+  for (const r of ctx.rows.values()) passages.push({ text: ctx.lines.plan[r.line], slice: () => slice(ctx, 'plan', r.line, r.line + 1) });
+  for (const e of ctx.decisions) for (const row of e.rows) passages.push({ text: ctx.lines.decisions[row.line], slice: () => slice(ctx, 'decisions', row.line, row.line + 1) });
+  // Count each term over every passage first. A passage is matched by the rarest term it holds, so a
+  // common name an issue gives first never hides a rare one in the same passage. A term found in
+  // more than TOPIC_MAX passages is too common to pick passages by; a passage holding only such
+  // terms is reported, not packed.
+  const count = new Map(terms.map((x) => [x, passages.filter((p) => p.text.includes(x)).length]));
+  const common = terms.filter((x) => count.get(x) > TOPIC_MAX);
   const hits = [];
-  if (!terms.length) return { hits, terms, common: [], more: 0 };
-  const has = (t) => terms.find((x) => t.includes(x));
-  for (const s of ctx.steps.values()) {
-    const block = ctx.lines.checklist.slice(s.start, s.end).join('\n');
-    const term = has(block);
-    if (term) hits.push({ slice: slice(ctx, 'checklist', s.start, s.end), term });
+  for (const p of passages) {
+    const held = terms.filter((x) => p.text.includes(x) && !common.includes(x)).sort((a, b) => count.get(a) - count.get(b));
+    if (held.length) hits.push({ slice: p.slice(), term: held[0], rank: count.get(held[0]) });
   }
-  for (const r of ctx.rows.values()) {
-    const term = has(ctx.lines.plan[r.line]);
-    if (term) hits.push({ slice: slice(ctx, 'plan', r.line, r.line + 1), term });
-  }
-  for (const e of ctx.decisions) {
-    for (const row of e.rows) {
-      const term = has(ctx.lines.decisions[row.line]);
-      if (term) hits.push({ slice: slice(ctx, 'decisions', row.line, row.line + 1), term });
-    }
-  }
-  // Rarer names first: a term that 2 passages name says more than one that 20 do. A term named in
-  // more than TOPIC_MAX passages is too common to pick passages by; it is reported, not packed.
-  const count = new Map();
-  for (const h of hits) count.set(h.term, (count.get(h.term) || 0) + 1);
-  const common = [...count].filter(([, c]) => c > TOPIC_MAX).map(([t]) => t);
-  const kept = hits.filter((h) => !common.includes(h.term)).sort((a, b) => count.get(a.term) - count.get(b.term));
-  return { hits: kept.slice(0, TOPIC_MAX), terms, common, more: Math.max(0, kept.length - TOPIC_MAX) };
+  hits.sort((a, b) => a.rank - b.rank);
+  return { hits: hits.slice(0, TOPIC_MAX), terms, common: common.filter((x) => count.get(x) > 0), more: Math.max(0, hits.length - TOPIC_MAX) };
 }
 
 function ghItem(kind, n, run = execFileSync) {
