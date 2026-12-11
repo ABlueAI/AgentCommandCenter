@@ -21,7 +21,8 @@ const links = new Map([
 ]);
 
 async function runWith({ preferences = { sandbox: true, webviewTag: false },
-  icon = path.join(__dirname, 'assets', 'mako.ico'), appDir = __dirname, missing, wrongTarget } = {}) {
+  icon = path.join(__dirname, 'assets', 'mako.ico'), appDir = __dirname, missing, wrongTarget,
+  buildMode = { visible: true, text: 'Build mode: not readable', disabled: true, dialogs: 1 } } = {}) {
   const visited = [];
   const clicked = [];
   const steps = [];
@@ -41,6 +42,17 @@ async function runWith({ preferences = { sandbox: true, webviewTag: false },
   const electronApp = { evaluate: async (callback, args) => callback({ app, BrowserWindow }, args) };
   const page = {
     locator(id) {
+      if (id === '#makoStatusSlot #makoBuildMode') {
+        return {
+          waitFor: async ({ state }) => {
+            assert.equal(state, 'visible');
+            if (!buildMode.visible) throw new Error('Timeout 10000ms exceeded waiting for #makoBuildMode');
+          },
+          textContent: async () => buildMode.text,
+          isDisabled: async () => buildMode.disabled,
+        };
+      }
+      if (id === '#makoBuildModeDialog') return { count: async () => buildMode.dialogs };
       return {
         click: async () => clicked.push(id),
         waitFor: async () => assert.equal(id, '#quickLinksEditor'),
@@ -68,7 +80,7 @@ async function runWith({ preferences = { sandbox: true, webviewTag: false },
 
 test('runs the numbered PC checks in the requested order', async () => {
   const { steps, failures, clicked, visited } = await runWith();
-  assert.deepEqual(steps.map((name) => name.split(' ')[1]), ['97', '29', '45']);
+  assert.deepEqual(steps.map((name) => name.split(' ')[1]), ['97', '29', '45', 'S95']);
   assert.deepEqual(failures, []);
   assert.deepEqual(clicked, ['#quickLinksManage', '#quickLinksAddBundle', '#quickLinksSave']);
   assert.deepEqual(visited, [...links.values()]);
@@ -110,6 +122,26 @@ test('step 45 refuses changed icon bytes at the expected path', async () => {
     assert.match(failures[0], /^Step 45 .*SHA-256/);
   } finally {
     fs.rmSync(appDir, { recursive: true });
+  }
+});
+
+// S95: the build mode switch in the top bar. With no repository selected it must say it can't read
+// a mode and stay disabled; each regression below fails only that step, with the reason.
+test('step S95 refuses a missing, enabled, mislabelled or doubled build mode switch', async () => {
+  const good = { visible: true, text: 'Build mode: not readable', disabled: true, dialogs: 1 };
+  for (const [change, why] of [
+    [{ visible: false }, /Timeout/],
+    [{ text: 'Full tilt until 2026-12-16' }, /must read "Build mode: not readable", saw "Full tilt until 2026-12-16"/],
+    [{ text: 'Steady' }, /saw "Steady"/],
+    [{ text: null }, /saw ""/],
+    [{ disabled: false }, /must be disabled/],
+    [{ dialogs: 0 }, /one build mode dialog, found 0/],
+    [{ dialogs: 2 }, /found 2/],
+  ]) {
+    const { failures } = await runWith({ buildMode: Object.assign({}, good, change) });
+    assert.equal(failures.length, 1, JSON.stringify(change));
+    assert.match(failures[0], /^Step S95 /);
+    assert.match(failures[0], why);
   }
 });
 
