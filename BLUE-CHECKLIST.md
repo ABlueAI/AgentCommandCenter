@@ -136,7 +136,8 @@ push" or "one more review run", so those are not listed here.
 
 - [Step 54](#from-the-mako-11-decision-sheet-2026-11-16), the H1 setup day (1.5 to 3 hours; it
   includes step 25's tick). No record shows it done.
-- [Step 80](#from-the-h1-commander-pr-282), the commander, once S67's PR (#289) merges.
+- ~~[Step 80](#from-the-h1-commander-pr-282), the commander, once S67's PR (#289) merges.~~ Replaced by
+  the scheduled workers (D-129, PR #671); step 115 turns it off.
 - [Step 105](#from-your-decisions-of-2026-12-06-pr-439), a separate Windows user for agents and
   locked `D:\` folders (about 30 minutes, any time).
 - [Step 55](#from-the-mako-11-decision-sheet-2026-11-16) when S20's PR asks, and

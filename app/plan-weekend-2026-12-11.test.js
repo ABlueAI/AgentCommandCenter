@@ -93,6 +93,7 @@ assert(step115.length === 1, 'checklist step 115 exists once');
 assert((step115[0] || '').includes('Keep the PR sweeper and "Mako evening digest" on (D-133).'), 'step 115 keeps the sweeper and the evening digest on');
 const step80 = /- \[[ x]\] \*\*80\. [^\n]*\n[^\n]*/.exec(checklist);
 assert(step80 && flat(step80[0]).includes("**Replaced: don't do this step** (your decision of 2026-12-11, D-129, PR #671"), 'checklist step 80 says it is replaced');
+assert(!checklist.includes("\n- [Step 80](#from-the-h1-commander-pr-282)"), 'the "Open for Blue" list no longer lists step 80 as open');
 assert(!checklist.includes('- **Once the commander runs on H1 (step 80):**'), 'the evening sitting no longer waits on step 80');
 assert(checklist.includes('[Step 115](#from-your-decisions-of-2026-12-11-the-weekend-priority)') &&
   checklist.includes('\n## From your decisions of 2026-12-11 (the weekend priority)\n'), 'the "Open for Blue" list links step 115 to its section');
