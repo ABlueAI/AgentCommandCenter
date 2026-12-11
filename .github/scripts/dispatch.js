@@ -104,13 +104,16 @@ function workList({ open, allPrs, repo, now }) {
     (rItem ? out.a : out.c).push({ id: `PR #${pr.number}`, n: pr.number, title: pr.title, steps, waitingSince: f.lastActivity });
   }
   for (const id of R_ITEMS) {
-    const claimed = allPrs.some((p) => (p.title || '').startsWith(`${id}:`) && (p.state === 'open' || p.merged_at) && isAgentPr(p, repo));
-    if (!claimed) out.b.push({ id, steps: ['no PR yet'] });
+    if (!claimFor(id, allPrs, repo)) out.b.push({ id, steps: ['no PR yet'] });
   }
   out.a.sort((x, y) => x.title.localeCompare(y.title));
   out.c.sort((x, y) => x.n - y.n);
   return out;
 }
+
+// True once every R-item has a claim: an agent PR from this repository, open or merged, titled with its ID.
+const claimFor = (id, prs, repo) => prs.some((p) => (p.title || '').startsWith(`${id}:`) && (p.state === 'open' || p.merged_at) && isAgentPr(p, repo));
+const allClaimed = (prs, repo) => R_ITEMS.every((id) => claimFor(id, prs, repo));
 
 const firstItem = (w) => w.a[0] || w.b[0] || w.c[0] || null;
 const hasWork = (w) => Boolean(firstItem(w));
@@ -173,8 +176,9 @@ function shouldFire({ work, lastWorkerActivity, fires, now }) {
 
 // ---------- rendering ----------
 
-// Titles are outside text: no mentions, links, images or markup reach the pinned issue.
-const plain = (text) => noMentions(text).replace(/[[\]()!<>`*_|#]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+// Titles are outside text: no mentions, links, images or markup reach the pinned issue. A bare URL's
+// "://" is broken too, so GitHub doesn't autolink it (run 2 finding).
+const plain = (text) => noMentions(text).replace(/:\/\//g, ': / / ').replace(/[[\]()!<>`*_|#]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
 
 function renderMergeList({ ready, work, mergeOrderNote, now, fires, fireNote = '' }) {
   const lines = [MARKER, `Updated ${new Date(now).toISOString()} by the dispatcher (.github/workflows/dispatch.yml). It lists, never merges.`, ''];
@@ -276,12 +280,17 @@ async function fireWorker({ url, token, item, fetchImpl = fetch }) {
 function githubApi(github, { owner, repo }) {
   const r = github.rest;
   const all = (fn, params) => github.paginate(fn, { owner, repo, per_page: 100, ...params });
+  const seen = [];
   return {
     openPulls: () => all(r.pulls.list, { state: 'open' }),
-    // The newest 100 PRs only (one call): the R-items are days old, and paging every PR ever
-    // opened would cost a call per 100 on every run.
-    allPullTitles: () => r.pulls.list({ owner, repo, state: 'all', sort: 'created', direction: 'desc', per_page: 100 })
-      .then((x) => x.data.map((p) => ({ title: p.title, state: p.state, merged_at: p.merged_at, number: p.number, user: p.user, head: p.head }))),
+    // Newest first, paging only until every R-item has an agent PR (open or merged), so an
+    // R-item's PR older than the newest 100 still counts as its claim (run 2 finding).
+    allPullTitles: () => github.paginate(r.pulls.list, { owner, repo, state: 'all', sort: 'created', direction: 'desc', per_page: 100 }, (resp, done) => {
+      const page = resp.data.map((p) => ({ title: p.title, state: p.state, merged_at: p.merged_at, number: p.number, user: p.user, head: p.head }));
+      seen.push(...page);
+      if (allClaimed(seen, `${owner}/${repo}`)) done();
+      return page;
+    }),
     pull: (n) => r.pulls.get({ owner, repo, pull_number: n }).then((x) => x.data),
     checks: (sha) => all(r.checks.listForRef, { ref: sha }).then((x) => (Array.isArray(x) ? x : x.check_runs || [])),
     commit: (sha) => r.repos.getCommit({ owner, repo, ref: sha }).then((x) => x.data),
@@ -382,6 +391,6 @@ async function run({ api, repo, now = Date.now(), conflictsFor = async () => ({}
 
 module.exports = {
   facts, builderSteps, workList, mergeList, deadMan, shouldFire, parseFires, renderMergeList, renderSummary,
-  lastAgentActivity, githubApi, run, firstItem, gitConflicts, fireRequest, fireWorker,
+  lastAgentActivity, githubApi, run, firstItem, allClaimed, plain, gitConflicts, fireRequest, fireWorker,
   AGENT, CODEX_BOT, MERGE_LIST_TITLE, MARKER, ALERT_MARKER, FIRE_LIMIT_PER_HOUR, FIRE_BUDGET_PER_HOUR, QUIET_MINUTES, DEAD_MAN_MINUTES, FIRE_GAP_MINUTES,
 };

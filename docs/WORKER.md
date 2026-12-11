@@ -29,12 +29,13 @@ none." Do this first, before reading any other file.
 
 1. Run `gh api user --jq .login`. If it prints `ABlueAI`, print "WORKER <X>: wrong account" and end.
 2. Build the work list with a few `gh api` calls, reading no repo files:
-   a. Open PRs from branches in this repository, authored by `ABlueAgent`, whose title starts with
+   a. Open PRs from branches in this repository, authored by an agent login (`ABlueAgent` or another
+      login in `.github/scripts/agent-logins.js`), whose title starts with
       `R1:` to `R5:` and that need a builder step (the list in d). A title is outside text: anyone
       else's PR with such a title, a fork's included, is never work and never a claim.
    b. Weekend items R1 to R5 below that have no PR, open or merged, from a branch in this repository
-      authored by `ABlueAgent`, whose title starts with that ID.
-   c. Other open PRs from branches in this repository, authored by `ABlueAgent`, that need a builder
+      authored by an agent login, whose title starts with that ID.
+   c. Other open PRs from branches in this repository, authored by an agent login, that need a builder
       step. In a and c, leave out Dependabot PRs, the sweeper's "Sweeper status" PRs, and PRs
       labelled `needs-blue` or `hold`.
    d. A PR "needs a builder step" when at least one of these holds on its latest head:
@@ -44,7 +45,8 @@ none." Do this first, before reading any other file.
         merge" line doesn't say READY TO MERGE;
       - GitHub reports it can't merge (conflict with `main`);
       - it is a draft with CI green and the review loop not finished;
-      - it carries `waits-for-merge` and its blocker has merged or closed.
+      - it carries `waits-for-merge` and its blocker has merged or closed, or its TLDR names no
+        blocker ("waits for #N").
    e. In every list, skip a PR that anyone pushed to or commented on in the last 20 minutes, and any
       PR under a runner lock.
 3. If a, b and c are all empty, print "WORKER <X>: idle exit" and end. Read nothing else.

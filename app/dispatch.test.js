@@ -274,6 +274,30 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(worker.includes('Each checks GitHub for work first and exits before reading anything if there\'s none.') && worker.includes('print "WORKER <X>: idle exit" and end. Read nothing else.') && worker.includes('`.github/scripts/dispatch.js` applies these same rules in CI'),
     'docs/WORKER.md holds step 0 and names the dispatcher as its CI copy');
 
+  // Run 2 findings: claims older than the newest 100 PRs, bare URLs, WORKER.md in step with the script.
+  {
+    const repo = 'ABlueAI/AgentCommandCenter';
+    const agentPr = (n, title, extra = {}) => ({ number: n, title, state: 'closed', merged_at: '2026-12-12T00:00:00Z', user: { login: 'ABlueAgent' }, head: { repo: { full_name: repo } }, ...extra });
+    const newer = Array.from({ length: 100 }, (_, i) => agentPr(800 + i, `S9${i}: other`, { merged_at: null, state: 'open' }));
+    const older = ['R1', 'R2', 'R3', 'R4', 'R5'].map((id, i) => agentPr(671 + i, `${id}: item`));
+    const pages = [newer, older, Array.from({ length: 100 }, (_, i) => agentPr(100 + i, `S${i}: old`))];
+    let calls = 0;
+    const fake = { rest: { pulls: { list: 'list' } }, paginate: async (fn, params, map) => {
+      const out = []; let stop = false;
+      for (const page of pages) { calls++; out.push(...map({ data: page }, () => { stop = true; })); if (stop) break; }
+      return out;
+    } };
+    const prs = await d.githubApi(fake, { owner: 'ABlueAI', repo: 'AgentCommandCenter' }).allPullTitles();
+    const w = d.workList({ open: [], allPrs: prs, repo, now: Date.now() });
+    assert(w.b.length === 0, 'an R-item PR older than the newest 100 still counts as its claim');
+    assert(calls === 2, 'paging stops once every R-item has a claim');
+    assert(!d.allClaimed(newer, repo), 'without the older page the R-items are unclaimed');
+    assert(!d.plain('see https://evil.example/x').includes('://'), 'a bare URL in a title is broken so GitHub does not autolink it');
+    const worker = fs.readFileSync(path.join(__dirname, '..', 'docs', 'WORKER.md'), 'utf8').replace(/\s+/g, ' ');
+    assert(worker.includes('authored by an agent login (`ABlueAgent` or another login in `.github/scripts/agent-logins.js`)'), 'docs/WORKER.md step 0 takes every agent login, as the script does');
+    assert(worker.includes('or its TLDR names no blocker ("waits for #N")'), 'docs/WORKER.md step 0 d has the waits-for-merge-with-no-blocker step the script has');
+  }
+
   process.stdout.write(`\ndispatch: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });
