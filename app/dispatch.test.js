@@ -50,6 +50,10 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(steps(pr(1, { reviewComments: [finding(5, 30), finding(6, 30), reply(5, 10)] })).some((s) => /Codex/.test(s)), 'answering one finding leaves the other open');
   assert(steps(pr(1, { reviewComments: [finding(5, 30), reply(5, 10, 'someone-else')] })).some((s) => /Codex/.test(s)), 'a reply by anyone but an agent login answers nothing');
   assert(steps(pr(1, { reviewComments: [finding(5, 30), { ...reply(5, 40) }] })).some((s) => /Codex/.test(s)), 'a reply older than the finding answers nothing');
+  assert(steps(pr(1, { reviewComments: [finding(5, 150)], headDate: ago(60) })).some((s) => /Codex/.test(s)), 'a later push alone, with no reply in the thread, does not answer a Codex finding (docs/WORKER.md step 1 asks for the reply)');
+  assert(!d.facts(pr(1, { reviewComments: [finding(5, 150)], headDate: ago(60), reactions: [thumb(20)] }), NOW).codexUnanswered, 'a Codex 👍 after the finding and after the head answers it');
+  assert(d.facts(pr(1, { reviewComments: [finding(5, 150)], headDate: ago(60), reactions: [thumb(100)] }), NOW).codexUnanswered, 'a Codex 👍 from before the head answers nothing');
+  assert(d.facts(pr(1, { reviewComments: [finding(5, 10)], headDate: ago(60), reactions: [thumb(20)] }), NOW).codexUnanswered, 'a finding posted after the 👍 stays open');
   assert(steps(pr(1, { reviewComments: [finding(5, 30, 77), reply(5, 10)], reviews: [{ id: 77, user: { login: d.CODEX_BOT }, submitted_at: ago(30), body: 'Here are some suggestions' }] })).length === 0, 'a Codex review with inline findings is answered once each of them is');
   assert(steps(pr(1, { reviewComments: [finding(5, 30, 77)], reviews: [{ id: 77, user: { login: d.CODEX_BOT }, submitted_at: ago(30), body: 'Here are some suggestions' }] })).some((s) => /Codex/.test(s)), 'its inline finding still open keeps it open');
   assert(steps(pr(1, { reactions: [thumb(30)] })).some((s) => /not READY TO MERGE/.test(s)), 'CI green, Codex passed, TLDR not ready: needs a step');

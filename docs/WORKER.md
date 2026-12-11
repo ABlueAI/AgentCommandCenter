@@ -41,9 +41,9 @@ none." Do this first, before reading any other file.
    d. A PR "needs a builder step" when at least one of these holds on its latest head:
       - a check failed;
       - Codex left a review or an inline finding that nobody has answered (each one on its own: an
-        inline finding is answered only by an agent reply in its own thread; a review with no
-        inline findings by a later push or an agent comment linking it; a handover comment
-        elsewhere answers nothing);
+        inline finding is answered only by an agent reply in its own thread or a Codex 👍 after
+        it and after the head; a review with no inline findings by a later push or an agent
+        comment linking it; a handover comment elsewhere answers nothing);
       - it is out of draft, CI is green, Codex gave a 👍 after the head, and the TLDR's "Ready to
         merge" line doesn't say READY TO MERGE;
       - GitHub reports it can't merge (conflict with `main`);
@@ -71,6 +71,9 @@ two disagree, this file wins and the script is fixed.
   PRs again: if another worker opened one meanwhile, leave the item to it. To work on someone else's
   PR, post one comment, "Worker <X> takes this run", just before your first push.
 - Finish one step at a time.
+- After fixing or answering a Codex inline finding, reply in its own thread ("Fixed in <sha>", or the
+  evidence that it is wrong): step 0 d counts it as answered only then, or once Codex gives a 👍
+  after the head that holds the fix.
 - If an item is waiting on a gate (CI or Codex), go to the next item. Never wait idle in a run for
   more than 10 minutes.
 - When nothing more is actionable in this run:

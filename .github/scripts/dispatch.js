@@ -49,15 +49,18 @@ function facts(pr, now) {
   const codexThumb = (pr.reactions || []).some((r) => r.user && r.user.login === CODEX_BOT && r.content === '+1' && t(r.created_at) > head);
   // "Codex left a review or an inline finding that nobody has answered", tracked per finding (Codex
   // finding on d3b54ef: an agent's handover comment elsewhere on the PR answers nothing):
-  // - an inline finding (a Codex review comment that starts a thread) is answered only by an agent
-  //   reply in its own thread (`in_reply_to_id`) posted after it;
+  // - an inline finding (a Codex review comment that starts a thread) is answered by an agent reply
+  //   in its own thread (`in_reply_to_id`) posted after it, or by a Codex 👍 given after it and after
+  //   the head (Codex passed a head that holds the fix; run 6 finding: a fix with no reply);
   // - a Codex review with a body is answered through its inline findings when it has any (each one
   //   answered as above); with none, by a push after it (the head commit's date) or an agent comment
   //   after it that links that review (`#pullrequestreview-<id>`).
   const reviewComments = pr.reviewComments || [];
   const agentReplied = (c) => reviewComments.some((r) => r.in_reply_to_id === c.id && r.user && isAgentLogin(r.user.login) && t(r.created_at) > t(c.created_at));
   const codexInline = reviewComments.filter((c) => c.user && c.user.login === CODEX_BOT && !c.in_reply_to_id);
-  const inlineOpen = codexInline.some((c) => !agentReplied(c));
+  const codexThumbs = (pr.reactions || []).filter((r) => r.user && r.user.login === CODEX_BOT && r.content === '+1' && t(r.created_at) > head).map((r) => t(r.created_at));
+  const passedSince = (c) => codexThumbs.some((x) => x > t(c.created_at));
+  const inlineOpen = codexInline.some((c) => !agentReplied(c) && !passedSince(c));
   const bodyOpen = (pr.reviews || []).filter((r) => r.user && r.user.login === CODEX_BOT && (r.body || '').trim()).some((r) => {
     if (codexInline.some((c) => c.pull_request_review_id === r.id)) return false; // judged by its inline findings
     const at = t(r.submitted_at);
