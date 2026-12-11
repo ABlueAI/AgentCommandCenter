@@ -39,7 +39,7 @@ function makeEnv(over = {}) {
   const projectDir = over.projectDir || tmpProject();
   const facts = {
     login: () => 'ABlueAgent', branch: () => 'claude/test-branch', head: () => HEAD, repo: () => 'o/r',
-    stagedFiles: () => [], pushedText: () => ['a commit message', '+an added line'],
+    stagedFiles: () => [], pushedText: () => ({ messages: 'a commit message', added: [{ file: 'app/x.js', line: 'an added line' }] }),
     pushCount: () => 3, writeCount: () => 10,
     prFacts: () => ({ author: 'ABlueAgent', headSha: HEAD, checks: [{ name: 'App tests (Windows)', status: 'completed', conclusion: 'success' }], opusReview: true, codexThumb: true }),
     ...(over.facts || {}),
@@ -193,7 +193,7 @@ function acked(over = {}) {
 {
   let r = gate.decide(comment(5, `here is ${FAKE_TOKEN}`), acked());
   assert(r.code === 2 && r.stderr.includes('HR-5'), 'HR-5: a token in a comment is refused');
-  r = gate.decide(bash('git push origin claude/test-branch'), acked({ facts: { pushedText: () => ['msg', `+const t = '${FAKE_TOKEN}';`] } }));
+  r = gate.decide(bash('git push origin claude/test-branch'), acked({ facts: { pushedText: () => ({ messages: 'msg', added: [{ file: 'app/config.js', line: `const t = '${FAKE_TOKEN}';` }] }) } }));
   assert(r.code === 2 && r.stderr.includes('HR-5'), 'HR-5: a token in a pushed line is refused');
   const key = '-----BEGIN ' + 'RSA PRIVATE KEY-----';
   r = gate.decide(comment(5, key), acked());
@@ -202,11 +202,11 @@ function acked(over = {}) {
 {
   let r = gate.decide(comment(5, `thanks ${HANDLE} please review`), acked());
   assert(r.code === 2 && r.stderr.includes('HR-7'), 'HR-7: Codex\'s handle in a comment is refused');
-  r = gate.decide(comment(5, 'thanks at-codex, see me@codex.dev'), acked());
+  r = gate.decide(comment(5, 'thanks at-codex, see me' + HANDLE + '.dev'), acked());
   assert(r.code === 0, 'HR-7: "at-codex" and an email address are not the handle');
   r = gate.decide(comment(5, `${HANDLE} fix the failing check. Act only on this comment.`), acked());
   assert(r.code === 0 && r.notices.some((n) => n.includes('HR-7')), 'HR-7: a Codex-lane comment passes with a notice');
-  r = gate.decide(bash('git push origin claude/test-branch'), acked({ facts: { pushedText: () => [`fix for ${HANDLE}`, ''] } }));
+  r = gate.decide(bash('git push origin claude/test-branch'), acked({ facts: { pushedText: () => ({ messages: `fix for ${HANDLE}`, added: [] }) } }));
   assert(r.code === 2 && r.stderr.includes('HR-7'), 'HR-7: the handle in a commit message being pushed is refused');
   r = gate.decide({ tool_name: 'mcp__github__create_pull_request', tool_input: { owner: 'o', repo: 'r', head: 'claude/test-branch', title: `ask ${HANDLE}`, body: 'b' } }, acked());
   assert(r.code === 2 && r.stderr.includes('HR-7'), 'HR-7: the handle in an MCP PR title is refused');
@@ -218,7 +218,7 @@ function acked(over = {}) {
 {
   let r = gate.decide(bash('firefox -P Mako https://example.com'), acked());
   assert(r.code === 2 && r.stderr.includes('HR-8'), 'HR-8: starting Firefox with the Mako profile is refused');
-  r = gate.decide({ tool_name: 'PowerShell', tool_input: { command: '& "C:\\Program Files\\Mozilla Firefox\\firefox.exe" --profile "C:\\Users\\b\\Mako"' } }, acked());
+  r = gate.decide({ tool_name: 'PowerShell', tool_input: { command: '& "C:\\Program Files\\Mozilla Firefox\\firefox.exe" --profile "D:\\FirefoxProfiles\\Mako"' } }, acked());
   assert(r.code === 2 && r.stderr.includes('HR-8'), 'HR-8: firefox.exe with a Mako profile path in PowerShell is refused');
 }
 {
@@ -228,7 +228,7 @@ function acked(over = {}) {
   const noCodex = { facts: { prFacts: () => ({ author: 'ABlueAgent', headSha: HEAD, checks: [{ name: 'a', status: 'completed', conclusion: 'success' }], opusReview: true, codexThumb: false }) } };
   r = gate.decide(comment(5, '**READY TO MERGE**'), acked(noCodex));
   assert(r.code === 2 && r.stderr.includes('Codex'), 'HR-9: READY TO MERGE without Codex\'s pass is refused');
-  r = gate.decide(comment(5, 'READY TO MERGE (D-091: Codex quota exhausted, link)'), acked(noCodex));
+  r = gate.decide(bash('gh pr comment 5 --body "READY TO MERGE\n- Claude\'s review alone (D-091: quota exhausted, link)"'), acked(noCodex));
   assert(r.code === 0, 'HR-9: the D-091 quota line stands in for Codex\'s pass');
   const noReview = { facts: { prFacts: () => ({ author: 'ABlueAgent', headSha: HEAD, checks: [{ name: 'a', status: 'completed', conclusion: 'success' }], opusReview: false, codexThumb: true }) } };
   r = gate.decide(comment(5, 'READY TO MERGE'), acked(noReview));
@@ -240,6 +240,152 @@ function acked(over = {}) {
   assert(r.code === 0, 'HR-9: NOT READY and a quoted rule are not a claim');
   r = gate.decide(comment(5, 'READY TO MERGE'), acked());
   assert(r.code === 0, 'HR-9: READY TO MERGE with every pass in place goes through');
+}
+
+
+// --- run 1 fix batch -----------------------------------------------------------------------------
+console.log('rule gate: bodies from files and stdin');
+{
+  const env = acked();
+  const dir = env.projectDir;
+  fs.writeFileSync(path.join(dir, 'body.md'), `hi ${HANDLE}`);
+  fs.writeFileSync(path.join(dir, 'body.json'), JSON.stringify({ body: `hi ${HANDLE}` }));
+  const cases = [
+    ['gh api -F body=@file', 'gh api repos/o/r/issues/5/comments -F body=@body.md'],
+    ['gh api --input file.json', 'gh api repos/o/r/issues/5/comments --input body.json'],
+    ['gh pr comment --body-file', 'gh pr comment 5 --body-file body.md'],
+    ['gh api --input - with a heredoc', `gh api repos/o/r/issues/5/comments --input - <<'EOF'\n{"body": "hi ${HANDLE}"}\nEOF`],
+    ['gh api -F body=@- with a heredoc', `gh api repos/o/r/issues/5/comments -F body=@- <<'EOF'\nhi ${HANDLE}\nEOF`],
+    ['gh issue comment --body-file - with a heredoc', `gh issue comment 5 --body-file - <<'EOF'\nhi ${HANDLE}\nEOF`],
+  ];
+  for (const [label, cmd] of cases) {
+    const r = gate.decide({ ...bash(cmd), cwd: dir }, env);
+    assert(r.code === 2 && r.stderr.includes('HR-7'), `HR-7: the handle in a body sent by ${label} is refused`);
+  }
+  let r = gate.decide(bash(`cat > new.md <<'EOF'\nhello\nEOF\ngh pr comment 5 --body-file new.md`), env);
+  assert(r.code === 2 && r.stderr.includes('earlier call'), 'a body file the same command writes is refused with the reason');
+  r = gate.decide(bash('gh pr comment 5 --body-file missing.md'), env);
+  assert(r.code === 2 && r.stderr.includes('doesn\'t exist yet'), 'a missing body file is refused with the reason');
+  r = gate.decide(bash('gh api repos/o/r/issues/5/comments -F body=@body.md'), acked({ projectDir: dir, sessionId: 'x' }));
+  assert(r.code === 2, 'a body file is read relative to the command\'s directory');
+}
+
+console.log('rule gate: PR create and ready routes');
+{
+  const routes = [
+    ['pr-create', 'gh api repos/o/r/pulls -f title=T -f head=claude/test-branch -f base=main', 'claude/test-branch'],
+    ['pr-create', 'gh pr create --title T --body B --head claude/test-branch', 'claude/test-branch'],
+    ['pr-ready', 'gh api -X POST repos/o/r/pulls/5/ccr/ready_for_review', '5'],
+    ['pr-ready', 'gh api -X PATCH repos/o/r/pulls/5 -F draft=false', '5'],
+    ['pr-ready', 'gh pr ready 5', '5'],
+  ];
+  for (const [action, cmd, target] of routes) {
+    const env = makeEnv();
+    let r = gate.decide(bash(cmd), env);
+    const ids = register.cardText(env.register(), action).ids;
+    assert(r.code === 2 && ids.every((id) => r.stderr.includes(id + ':')), `\`${cmd.split(' -')[0]}\` is refused first with the ${action} card`);
+    ackFor(env, action, target, 'Head: abcdef1\n');
+    r = gate.decide(bash(cmd), env);
+    assert(r.code === 0, `\`${cmd.split(' -')[0]}\` passes once acknowledged`);
+  }
+  const env = makeEnv();
+  const r = gate.decide(bash('gh pr ready 5 --undo'), env);
+  assert(r.code === 0, '`gh pr ready --undo` is a plain write, not gated as pr-ready');
+  assert(gate.classifyShell('gh pr comment --body "READY TO MERGE" 7', 'bash', '/')[0].pr === '7', 'the PR number is found after an option value');
+  assert(gate.classifyShell('gh pr comment -R o/r 7 --body x', 'bash', '/')[0].pr === '7', 'the PR number is found after -R');
+}
+
+console.log('rule gate: wrappers, directories and refspecs');
+{
+  for (const cmd of [`bash -c "gh pr comment 5 --body '${HANDLE}'"`, `pwsh -Command "gh pr comment 5 --body '${HANDLE}'"`, `cmd /c gh pr comment 5 --body ${HANDLE}`]) {
+    const r = gate.decide(bash(cmd), acked());
+    assert(r.code === 2 && r.stderr.includes('HR-7'), `a GitHub write inside \`${cmd.split(' ')[0]}\` is unwrapped and checked`);
+  }
+  let r = gate.decide(bash('pwsh -EncodedCommand ZQBjAGgAbwA='), acked());
+  assert(r.code === 2 && r.stderr.includes('EncodedCommand'), 'an encoded PowerShell command is refused');
+  let seen = null;
+  const env = acked({ facts: { branch: (d) => { seen = d; return 'claude/test-branch'; } } });
+  r = gate.decide(bash('cd /tmp/other && git push origin claude/test-branch'), env);
+  assert(seen === path.resolve('/tmp/other'), 'a push after `cd <dir>` is checked in that directory');
+  seen = null;
+  gate.decide(bash('git -C /tmp/elsewhere push origin claude/test-branch'), env);
+  assert(seen === path.resolve('/tmp/elsewhere'), 'a `git -C <dir>` push is checked in that directory');
+  let src = null;
+  gate.decide(bash('git push origin feature:claude/test-branch'), acked({ facts: { pushedText: (d, ref) => { src = ref; return { messages: '', added: [] }; } } }));
+  assert(src === 'feature', 'a refspec\'s source is the commits checked');
+  r = gate.decide(bash('cd a && cd b && git push origin x'), acked());
+  assert(r.code === 2 && r.stderr.includes('which directory'), 'a push after two directory changes is refused');
+}
+
+console.log('rule gate: pushed file lines');
+{
+  let r = gate.decide(bash('git push origin claude/test-branch'), acked({ facts: { pushedText: () => ({ messages: 'm', added: [{ file: 'app/runner.test.js', line: `/${HANDLE}/i` }] }) } }));
+  assert(r.code === 0, 'HR-7: a repo file may keep the handle (only GitHub text is checked)');
+  r = gate.decide(bash('git push origin claude/test-branch'), acked({ facts: { pushedText: () => ({ messages: 'm', added: [{ file: 'app/repo-sanitizer.test.js', line: FAKE_TOKEN }] }) } }));
+  assert(r.code === 0 && r.notices.some((n) => n.includes('test file')), 'HR-5: a token-shaped fixture in a test file is a notice');
+  r = gate.decide(comment(5, `Act only on this comment.\n${HANDLE}`), acked());
+  assert(r.code === 0, 'HR-7: the lane sentence works in a comment body');
+  r = gate.decide(bash('git push origin claude/test-branch'), acked({ facts: { pushedText: () => ({ messages: `Act only on this comment. ${HANDLE}`, added: [] }) } }));
+  assert(r.code === 2 && r.stderr.includes('HR-7'), 'HR-7: the lane sentence never excuses the handle in a commit message');
+}
+
+console.log('rule gate: login, counts and PR facts');
+{
+  let r = gate.decide(comment(5, 'hi'), acked({ facts: { login: () => gate.APP_TOKEN } }));
+  assert(r.code === 2 && r.stderr.includes('App installation token'), 'HR-4: an App token\'s writes are refused, since its count can\'t be named');
+  const now = Date.parse('2026-12-11T09:00:00Z');
+  const at = (min) => new Date(now - min * 60000).toISOString();
+  const act = [{ actor: { login: 'ABlueAgent' }, timestamp: at(5) }, { actor: { login: 'ablueagent' }, timestamp: at(59) },
+    { actor: { login: 'ABlueAgent' }, timestamp: at(61) }, { actor: { login: 'someone' }, timestamp: at(1) }];
+  assert(gate.countPushes(act, 'ABlueAgent', now) === 2, 'pushes are counted for the login (any case) within the hour only');
+  const ev = (min, login = 'ABlueAgent') => ({ actor: { login }, created_at: at(min) });
+  const full = Array.from({ length: 100 }, (_, i) => ev(i % 50));
+  assert(gate.countWrites((p) => (p === 1 ? full : [ev(30), ev(70)]), 'ABlueAgent', now) === 101, 'writes are counted across pages until an event is an hour old');
+  assert(gate.countWrites(() => [ev(10), ev(10, 'x')], 'ABlueAgent', now) === 1, 'a short page ends the count');
+  let threw = false;
+  try { gate.countWrites(() => full, 'ABlueAgent', now); } catch { threw = true; }
+  assert(threw, 'three full pages inside the hour make the count unknown (refused)');
+  const head = '2026-12-11T08:00:00Z';
+  const base = { pr: { user: { login: 'ABlueAgent' }, head: { sha: HEAD } }, runs: [], headDate: head };
+  const review = (login, created) => ({ user: { login }, created_at: created, body: '## Independent review (Opus)\nrun 1' });
+  let f = gate.prFactsFrom({ ...base, comments: [review('stranger', '2026-12-11T08:30:00Z')], reactions: [] });
+  assert(!f.opusReview, 'HR-9: an Opus review comment by an outside account doesn\'t count');
+  f = gate.prFactsFrom({ ...base, comments: [review('ABlueAgent', '2026-12-11T07:00:00Z')], reactions: [] });
+  assert(!f.opusReview, 'HR-9: an Opus review from before the head commit doesn\'t count');
+  f = gate.prFactsFrom({ ...base, comments: [review('ABlueAgent', '2026-12-11T08:30:00Z')], reactions: [] });
+  assert(f.opusReview, 'HR-9: an agent login\'s Opus review since the head counts');
+  const thumb = (created) => ({ user: { login: 'chatgpt-codex-connector[bot]' }, content: '+1', created_at: created });
+  assert(!gate.prFactsFrom({ ...base, comments: [], reactions: [thumb('2026-12-11T07:59:00Z')] }).codexThumb, 'HR-9: a stale Codex 👍 from before the head doesn\'t count');
+  assert(gate.prFactsFrom({ ...base, comments: [], reactions: [thumb('2026-12-11T08:10:00Z')] }).codexThumb, 'HR-9: a Codex 👍 since the head counts');
+  const botComment = { user: { login: 'chatgpt-codex-connector[bot]' }, created_at: '2026-12-11T08:10:00Z', body: `Reviewed ${HEAD.slice(0, 7)}. Didn't find any major issues.` };
+  assert(gate.prFactsFrom({ ...base, comments: [botComment], reactions: [] }).codexThumb, 'HR-9: Codex\'s no-major-issues comment naming the head counts as its pass');
+  r = gate.decide(comment(5, 'READY TO MERGE (see D-091 for background)'), acked({ facts: { prFacts: () => ({ author: 'ABlueAgent', headSha: HEAD, checks: [{ name: 'a', status: 'completed', conclusion: 'success' }], opusReview: true, codexThumb: false }) } }));
+  assert(r.code === 2, 'HR-9: a passing mention of D-091 doesn\'t stand in for Codex\'s pass');
+}
+
+console.log('rule gate: smaller guards');
+{
+  const env = makeEnv();
+  let r = gate.decide({ tool_name: 'Edit', tool_input: { file_path: path.join(env.projectDir, 'agents.md') } }, env);
+  assert(r.code === 2 && r.stderr.includes('GD-1:'), 'a file name in other letter case is still gated (Windows)');
+  r = gate.decide(comment(5, 'hi'), { ...acked(), sessionId: undefined });
+  assert(r.code === 2 && r.stderr.includes('session_id'), 'a guarded action with no session id is refused');
+  const broken = makeEnv();
+  fs.writeFileSync(path.join(broken.projectDir, 'docs', 'RULE-REGISTER.md'), '# broken\n');
+  r = gate.decide({ tool_name: 'Edit', tool_input: { file_path: path.join(broken.projectDir, 'docs', 'RULE-REGISTER.md') } }, broken);
+  assert(r.code === 0 && r.notices.some((n) => n.includes('can\'t be parsed')), 'a broken register can still be fixed (rule-file edits pass with a notice)');
+  r = gate.decide(bash('gh repo clone o/r'), acked({ facts: { login: () => 'ABlueAI' } }));
+  assert(r.code === 0, '`gh repo clone` is a read, not a GitHub write');
+  r = gate.decide(bash('gh secret set X --body y'), acked({ facts: { login: () => 'ABlueAI' } }));
+  assert(r.code === 2 && r.stderr.includes('HR-3'), '`gh secret set` is a GitHub write');
+  const env2 = acked();
+  const msg = gate.postCheck({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'gh api repos/o/r/issues/5/comments -f body=x' },
+    error: 'Exit code 1\ngh: API rate limit exceeded for user ID 1. (HTTP 403)' }, env2);
+  assert(msg && gate.decide(comment(5, 'hi'), env2).code === 2, 'HR-4: a failed call\'s rate-limit error (PostToolUseFailure) sets the stop');
+  const env3 = acked();
+  const m3 = gate.postCheck({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'gh api x 2>&1' },
+    tool_response: { stdout: 'gh: You have exceeded a secondary rate limit (HTTP 403)', stderr: '' } }, env3);
+  assert(m3, 'HR-4: a rate-limit line sent to stdout (2>&1) also sets the stop');
 }
 
 // --- fail closed --------------------------------------------------------------------------------

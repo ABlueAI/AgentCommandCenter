@@ -87,8 +87,8 @@ console.log('rule register: gate cards');
       `the ${action} card exists and is at most 6 rules and 150 words${err ? ` (${err.message})` : ''}`);
   }
   for (const [action, ids] of cards) {
-    assert(ids.every((id) => rules.get(id).applies.some((a) => a === action || a === 'any' || (action === 'pr-create' && a === 'edit-rules'))
-      || ['HR-0', 'SA-1', 'EN-2', 'NV-2', 'TL-10', 'DA-14', 'BR-10', 'DA-13'].includes(id)), `the ${action} card names rules that apply to it`);
+    const off = ids.filter((id) => !rules.get(id).applies.some((a) => a === action || a === 'any'));
+    assert(!off.length, `the ${action} card names only rules whose "Applies to" includes it${off.length ? ` (not: ${off.join(', ')})` : ''}`);
   }
 }
 
@@ -104,6 +104,16 @@ console.log('rule register: breaks visibly');
   const items = reg.listItems(cut);
   const have = new Set([...rules.values()].map((r) => `${r.section}::${r.anchor}`));
   assert(items.some((it) => !have.has(`${it.section}::${it.anchor}`)), 'a rule reworded in AGENTS.md without its row is caught');
+}
+
+console.log('rule register: Windows line endings');
+{
+  const crlf = (t) => t.replace(/\r?\n/g, '\r\n');
+  let parsed = null;
+  try { parsed = reg.parseRegister(crlf(registerText)); } catch { parsed = null; }
+  assert(parsed && parsed.rules.size === rules.size && parsed.cards.size === cards.size, 'the register parses the same with CRLF line endings');
+  assert(reg.listItems(crlf(agents)).length === reg.listItems(agents).length, 'AGENTS.md\'s items are found the same with CRLF line endings');
+  assert(reg.sections(crlf(agents)).size === sections.size, 'AGENTS.md\'s sections are found the same with CRLF line endings');
 }
 
 console.log(`rule-register: ${passed} passed, ${failed} failed`);

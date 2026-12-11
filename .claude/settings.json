@@ -92,6 +92,21 @@
           }
         ]
       }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash|PowerShell|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/rule-gate.js"
+            ],
+            "timeout": 30
+          }
+        ]
+      }
     ]
   }
 }

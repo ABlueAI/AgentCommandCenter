@@ -18,6 +18,8 @@ const MAX_CARD_RULES = 6;
 const MAX_CARD_WORDS = 150;
 
 const norm = (s) => s.replace(/\s+/g, ' ').trim();
+// Windows checkouts get CRLF line endings (.gitattributes text=auto), so every reader splits on this.
+const lf = (text) => String(text).replace(/\r\n?/g, '\n');
 const words = (s) => norm(s).split(' ').filter(Boolean);
 
 function headingText(line) {
@@ -29,7 +31,7 @@ function headingText(line) {
 function sections(text) {
   const out = new Map();
   let current = null;
-  for (const line of text.split('\n')) {
+  for (const line of lf(text).split('\n')) {
     const h = headingText(line);
     if (h !== null) {
       if (out.has(h)) throw new Error(`AGENTS.md has two headings named "${h}"`);
@@ -55,7 +57,7 @@ function itemAnchor(lines, idx) {
 
 // Every list item and bold-led paragraph in a rule section of AGENTS.md (code fences skipped).
 function listItems(text) {
-  const lines = text.split('\n');
+  const lines = lf(text).split('\n');
   const items = [];
   let fenced = false;
   for (let i = 0; i < lines.length; i++) {
@@ -83,7 +85,7 @@ function splitRow(line) {
 
 // The first table after a "## <name>" heading, as arrays of cells (header and divider removed).
 function tableAfter(text, name) {
-  const lines = text.split('\n');
+  const lines = lf(text).split('\n');
   const start = lines.findIndex((l) => headingText(l) === name);
   if (start === -1) throw new Error(`${REGISTER_PATH} has no "${name}" heading`);
   const rows = [];
@@ -141,5 +143,5 @@ function cardText(register, action) {
 
 module.exports = {
   REGISTER_PATH, MAX_CARD_RULES, MAX_CARD_WORDS, RULE_COLUMNS,
-  norm, words, sections, itemAnchor, listItems, parseRegister, readRegister, cardText,
+  norm, lf, words, sections, itemAnchor, listItems, parseRegister, readRegister, cardText,
 };
