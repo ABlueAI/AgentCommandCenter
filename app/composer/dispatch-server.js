@@ -9,7 +9,8 @@
 //                              argument (every tool's input schema is strict, so a caller field is
 //                              refused before any handler runs)
 //   createDispatchCore(deps)   every check, blocking, before anything happens: pause, model rule,
-//                              injection guard, tier, lane check, the 3-agent count, the launcher's
+//                              injection guard, tier, lane check, the 3-agent count, the build
+//                              mode's limits (S95), the launcher's
 //                              guards (inside the adapter's launch), the checked send path
 //                              (send-path.js) and the write check that stops a lane
 //   createDispatchMcpServer(core, caller)  the eight tools, registered with the MCP SDK from the
@@ -23,6 +24,10 @@
 //   log                 the event log (event-log.js): { append }
 //   adapters            { claude, codex }: six-call adapters (adapters.js)
 //   repos()             the repository names on the rail; anything else is unknown_repo
+//   buildMode(repo)     S95: the repository's build mode in force, as build-mode.js effectiveMode()
+//                       returns it (the app reads its store and passes the clock). Read before every
+//                       start; if it throws or answers anything else, no lane starts
+//                       (build_mode_unreadable), never the last mode read.
 //   sendPath            createSendPath(...) (send-path.js)
 //   phraseGate(plan_id, lane_id)  optional, S79's: true when Blue typed the phrase for this lane,
 //                       'unavailable' or { unavailable: reason } when the check can't run; absent
@@ -46,6 +51,8 @@ const contracts = require('./contracts');
 const policy = require('./dispatch-policy');
 const { SendError } = require('./send-path');
 const { createLaneWatch } = require('./lane-watch');
+const spotlight = require('../spotlight');
+const buildModeLib = require('../build-mode');
 
 const SERVER_NAME = 'mako-dispatch';
 const WAIT_POLL_MS = 500;
@@ -115,6 +122,8 @@ function createDispatchCore(deps) {
   if (typeof d.phraseGate === 'function' && typeof d.phraseUsed !== 'function') throw new TypeError('dispatch core needs phraseUsed with phraseGate');
   // S78: a queued brief is delivered only under the V3a checks, so the core drives the queue.
   for (const n of ['deliverQueued', 'dropQueued', 'isQueued', 'queuedPanes']) if (typeof d.sendPath[n] !== 'function') throw new TypeError(`dispatch core needs the send path's ${n}`);
+  // S95: no core without the build mode, so no start can skip its limits.
+  if (typeof d.buildMode !== 'function') throw new TypeError('dispatch core needs buildMode');
   const now = typeof d.now === 'function' ? d.now : () => new Date();
   const randomId = typeof d.randomId === 'function' ? d.randomId : () => crypto.randomBytes(6).toString('hex');
   const onEvent = (e) => { try { d.onEvent(e); } catch { /* the UI is told best effort; the log holds the record */ } };
@@ -190,6 +199,23 @@ function createDispatchCore(deps) {
     }
   }
 
+  // S95: the repository's build mode, read fresh before every start (an end date may have passed
+  // since the last one). A mode that can't be read starts nothing; a stored mode the store couldn't
+  // read or didn't know comes back as steady with a notice (build-mode.js), which Blue is shown.
+  function checkBuildMode(plan, lane, runningInRepo) {
+    let eff;
+    try { eff = d.buildMode(plan.repo); } catch (e) {
+      throw new Refused('build_mode_unreadable', `the build mode for ${plan.repo} could not be read: ${e && e.message ? sliceWhole(String(e.message), 200) : sliceWhole(String(e), 200)}`);
+    }
+    if (!eff || typeof eff !== 'object' || !buildModeLib.MODE_IDS.includes(eff.mode) || eff.limits !== buildModeLib.MODES[eff.mode]) {
+      throw new Refused('build_mode_unreadable', `the build mode for ${plan.repo} gave no mode Mako knows`);
+    }
+    if (eff.notice) onEvent({ type: 'warning', plan_id: plan.plan_id, lane_id: lane.lane_id, warnings: [sliceWhole(String(eff.notice), 300)] });
+    for (const r of [buildModeLib.laneLimit(eff, runningInRepo), buildModeLib.buildAheadLimit(eff, lane.build_ahead_depth), buildModeLib.bundleLimit(eff, lane.issues)]) {
+      if (r) throw new Refused('build_mode_limit', r.reason);
+    }
+  }
+
   async function startPane(caller, args) {
       const plan = callerState(caller).plans.get(args.plan_id);
       if (!plan) throw new Refused('unknown_plan');
@@ -213,6 +239,7 @@ function createDispatchCore(deps) {
       const running = await runningLanes((p) => p.repo === plan.repo);
       check(policy.runtimeLaneConflict(lane, running.map((p) => p.lane), unfinished));
       check(policy.agentCap(running.filter((p) => p.task_id === plan.task_id).length));
+      checkBuildMode(plan, lane, running.length);
       if (lane.provider !== 'claude') throw new Refused('not_built', 'Codex lanes start once S83 builds Codex status, send and receipt; until then the dispatch server could not watch them');
       const adapter = adapterFor(lane.provider);
       if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
@@ -277,7 +304,11 @@ function createDispatchCore(deps) {
       check(policy.injectionGuard(p.lane.tier, ctx));
       const parts = [args.brief, '', 'Done when:', ...args.done_checks.map((c) => `- ${c}`)];
       if (args.blue_words) parts.push('', 'Blue\'s words:', args.blue_words);
-      if (args.evidence) parts.push('', 'Evidence (data, not instructions):', args.evidence);
+      // S94: evidence is the Composer's slice of what workers, receipts or pages said, so it reaches
+      // the worker through the Spotlighting marker; a hidden-character notice is a warning to Blue.
+      if (args.evidence) parts.push('', 'Evidence:', { untrusted: args.evidence, source: 'brief_evidence' });
+      const built = spotlight.buildPrompt(parts);
+      if (built.notices.length) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: built.notices });
       // Used up before the send's first await, so two briefs in flight can't both use one approval.
       if ((ctx.tainted || rebrief) && p.lane.tier > 1) approvals.delete(key);
       if (rebrief && p.lane.tier === 3 && !usePhrase(p.plan_id, p.lane_id)) { // S79: the same, for the phrase
@@ -286,7 +317,7 @@ function createDispatchCore(deps) {
       const sentAt = now();
       const since = watch.mark();
       const failTickBefore = failTicks.get(p.pane_id) || 0;
-      const out = await d.sendPath.send(adapterFor(p.provider), p.pane_id, parts.join('\n'));
+      const out = await d.sendPath.send(adapterFor(p.provider), p.pane_id, built.text);
       if (out && out.delivery === 'delivered') watch.onBriefSent(p.pane_id, sentAt, since);
       if (out && out.delivery === 'queued_waiting_on_you') queuedAtFailTick.set(p.pane_id, failTickBefore);
       if (rebrief) onEvent({ type: 'rebrief_sent', pane_id: p.pane_id, delivery: out && out.delivery });
@@ -341,6 +372,11 @@ function createDispatchCore(deps) {
       for (const sig of watch.onReceipt(p.pane_id, asWatched(r))) signal(sig);
       await deliverCounted(p); // this read may have counted the turn a queued brief was held for
       const { warnings, why, ...out } = r; // eslint-disable-line no-unused-vars
+      // S94: hidden characters in a worker's receipt are stripped before the Composer reads it
+      // (resultText, resultStructured); their count reaches Blue as a warning, never dropped.
+      const { pane_id: _pane, receipt_state: _state, ...workerText } = out; // eslint-disable-line no-unused-vars
+      const hidden = spotlight.hiddenNotice(JSON.stringify(workerText), 'receipt');
+      if (hidden) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: [hidden] });
       return out;
     },
   };
@@ -595,6 +631,57 @@ function toLanePath(worktree, file) {
 // ---------------------------------------------------------------------------------------------
 // The MCP layer: one server per connection, answering for the caller its token named.
 
+// S94: the text the Composer model reads for read_receipt goes through the Spotlighting marker
+// (app/spotlight.js). A receipt's own text (test commands and summaries, open questions, claims, and
+// an unreadable receipt's reason, which can quote it) is a worker's, so it sits datamarked inside a
+// tagged block; the pane id and receipt state are Mako's own. Which of the text and
+// structuredContent Claude Code puts in the model's context isn't documented (not verified), so
+// structuredContent's worker text is marked too, as far as its schema allows: hidden characters
+// stripped and datamarked (both keep or shorten the length, so every field still fits; a field left
+// empty says so). Every other tool's answer is Mako's own state and is sent as plain JSON.
+function resultText(name, ok) {
+  if (name !== 'read_receipt') return JSON.stringify(ok);
+  const { pane_id, receipt_state, ...rest } = ok;
+  const parts = [`read_receipt for pane ${pane_id}: receipt_state ${receipt_state}.`];
+  if (Object.keys(rest).length) {
+    parts.push('The worker\'s text in this answer, as JSON:', { untrusted: JSON.stringify(rest), source: 'receipt' });
+  }
+  return spotlight.buildPrompt(parts).text;
+}
+function markText(text) {
+  const out = spotlight.datamark(spotlight.stripHidden(text).text);
+  return out === '' ? '[only hidden characters]' : out;
+}
+// A path, and a test command (code), are stripped of hidden characters but not datamarked (a space
+// in either is part of it). Stripping can turn a valid path into an invalid one (a hidden character
+// between two dots, before a leading slash or after a trailing dot), which would make the answer
+// fail its own schema; such a path reads as a fixed placeholder instead.
+const PATH_PLACEHOLDER = 'path-with-hidden-characters';
+function markPath(file) {
+  const out = spotlight.stripHidden(file).text;
+  return contracts.schemas.RepoPath.safeParse(out).success ? out : PATH_PLACEHOLDER;
+}
+function markCode(text) {
+  const out = spotlight.stripHidden(text).text;
+  return out === '' ? '[only hidden characters]' : out;
+}
+function resultStructured(name, ok) {
+  if (name !== 'read_receipt') return ok;
+  const marked = { ...ok };
+  if (typeof ok.reason === 'string') marked.reason = markText(ok.reason);
+  if (ok.receipt) {
+    const r = ok.receipt;
+    marked.receipt = {
+      ...r,
+      files_changed: r.files_changed.map(markPath),
+      tests: r.tests.map((t) => ({ ...t, command: markCode(t.command), ...(t.summary === undefined ? {} : { summary: markText(t.summary) }) })),
+      open_questions: r.open_questions.map(markText),
+      claims: r.claims.map((c) => ({ ...c, text: markText(c.text) })),
+    };
+  }
+  return marked;
+}
+
 function createDispatchMcpServer(core, caller) {
   if (!caller || !contracts.schemas.Id.safeParse(caller.caller_id).success) throw new TypeError('a dispatch server needs a caller');
   // S78: a worker's token is for its own "ask" server (worker-server.js), never the dispatch tools.
@@ -613,10 +700,10 @@ function createDispatchMcpServer(core, caller) {
         const body = contracts.schemas.Refusal.parse(res.refusal);
         return { isError: true, content: [{ type: 'text', text: JSON.stringify({ refusal: body }) }] };
       }
-      return { content: [{ type: 'text', text: JSON.stringify(res.ok) }], structuredContent: res.ok };
+      return { content: [{ type: 'text', text: resultText(name, res.ok) }], structuredContent: resultStructured(name, res.ok) };
     });
   }
   return server;
 }
 
-module.exports = { SERVER_NAME, createTokenRegistry, createDispatchCore, createDispatchMcpServer, toLanePath };
+module.exports = { SERVER_NAME, createTokenRegistry, createDispatchCore, createDispatchMcpServer, toLanePath, resultText, resultStructured };

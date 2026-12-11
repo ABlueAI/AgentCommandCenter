@@ -42,6 +42,12 @@ BLUE-CHECKLIST.md step 70 covers the notifications (its push-trigger part is wit
   "busy"; then the daily main chat sets it back to the default above and records the read-back
   here. From 2026-12-17, a fire outside the default hours says so in its report, so a schedule
   never set back shows (SCHEDULE CHECK in "Changes to the instructions", issue #522).
+- **Build modes (S95; AGENTS.md "Build modes").** Once S95 is merged, this schedule follows the
+  build mode of this repository: hourly at :37 Eastern in full tilt, the default above in off and
+  steady. The daily main chat reads the mode (`node app/build-mode-read.js`), sets the routine's
+  schedule to match (not its window), and records the read-back here, as it does for the full-tilt
+  week above, which is the first full tilt. A main chat that can't read the mode leaves the
+  schedule as it is and reports the script's `NOT READY` line in the evening merge list.
 - **No fire on a push to `main`.** Blue removed that trigger on 2026-11-28 ("that is truly
   overkill", 2026-11-27, about a sweep on every merge); nobody adds it back without his word.
 - **Many merges at once:** when Blue tells his main chat that 3 or more PRs merged, the main chat

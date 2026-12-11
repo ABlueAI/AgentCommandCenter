@@ -27,6 +27,10 @@
 // exists) and a JSON report are written to that folder on the machine that ran it; CI doesn't upload
 // them yet (an S72 follow-up), so in CI the log's failure lines are the record.
 //
+// On Mako itself (not the broken fixtures) it also runs the numbered PC checks in runPcChecks: the
+// window's security preferences, the Quick Links bundle, the window icon, and (S95) the build mode
+// switch drawn in the top bar, disabled and reading "Build mode: not readable" with no repository.
+//
 // `--brain-tab` (S85, the brain tab's Playwright set-up for S81 and S82 to build on) also opens the
 // Brain tab from the shared navigation (S66) after boot and checks that it is selected and its panel
 // shows, with no uncaught error, then clicks back to the control room, which the dev copy remembers.
@@ -207,6 +211,20 @@ async function runPcChecks({ electronApp, page, appDir, step }) {
     if (icon !== expectedIcon) throw new Error('main window must use app/assets/mako.ico');
     const actualHash = createHash('sha256').update(fs.readFileSync(expectedIcon)).digest('hex');
     if (actualHash !== MAKO_ICON_SHA256) throw new Error('app/assets/mako.ico SHA-256 differs from the approved icon');
+  });
+
+  // S95: the build mode switch is drawn in the control room's top bar (#makoStatusSlot, next to
+  // Pause all). The smoke profile selects no repository, so the switch must show that it can't read
+  // a mode and stay disabled: never a mode it didn't read, and never full tilt.
+  await step('Step S95 — build mode switch in the top bar', async () => {
+    const timeout = UI_TIMEOUT_MS;
+    const chip = page.locator('#makoStatusSlot #makoBuildMode');
+    await chip.waitFor({ state: 'visible', timeout });
+    const text = String(await chip.textContent({ timeout }) || '').trim();
+    if (text !== 'Build mode: not readable') throw new Error(`with no repository selected the switch must read "Build mode: not readable", saw "${text.slice(0, 80)}"`);
+    if (!await chip.isDisabled({ timeout })) throw new Error('with no repository selected the switch must be disabled');
+    const dialogs = await page.locator('#makoBuildModeDialog').count();
+    if (dialogs !== 1) throw new Error(`expected one build mode dialog, found ${dialogs}`);
   });
 }
 

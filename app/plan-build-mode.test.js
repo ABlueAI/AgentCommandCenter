@@ -29,7 +29,8 @@ const row = parsePlan(planText).find((s) => s.id === 'S95') || {};
 process.stdout.write('\nS95: the build mode switch (D-117)\n');
 assert(row.title === 'Build mode switch', 'S95 is the "Build mode switch" row');
 assert(row.sensitive === true, 'S95 is marked sensitive');
-assert(row.status && row.status.kind === 'ready', 'S95 is READY');
+// READY until a builder claims it; then IN PROGRESS with its PR (PR #667 builds it).
+assert(row.status && (row.status.kind === 'ready' || row.status.kind === 'running'), 'S95 is READY, or IN PROGRESS once built');
 assert(row.needs === 'S77, S78, S94 (lane A order)', 'S95 needs S77 and S78, and comes last in lane A, after S94 (one writer per file set)');
 assert(/Lane A \(S76, S77, S78, S79, S80, S83, then S91 to S94 from\s+2026-12-06, then S95 from 2026-12-09\)/.test(planText), 'the lane A order lists S95 last');
 const session = flat(row.session || '');
@@ -104,7 +105,9 @@ const sourcesAt = oss.indexOf('## Sources (D-125, 2026-12-09)');
 const sources = flat(oss.slice(sourcesAt).split('\n## ')[0]);
 assert(sourcesAt >= 0 && sources.startsWith('## Sources (D-125'), 'the record has a "Sources (D-125" section');
 assert(/Main source:\*\* Claude Squad/.test(sources) && /v1\.0\.20/.test(sources), 'it names Claude Squad as the one main source and the release read');
-assert(/Design taken, not code/.test(sources) && /Pin: not done yet/.test(sources) && /not verified/.test(sources), 'it says the design is taken, not code, and that the commit pin is still to do (not verified)');
+assert(/Design taken, not code/.test(sources) && /not verified/.test(sources), 'it says the design is taken, not code');
+// S95's depth check pinned the commit (PR #667): the tag and its full commit SHA, and how it was checked.
+assert(/Pin \(S95, PR #667/.test(sources) && /`v1\.0\.20`, commit `[0-9a-f]{40}`/.test(sources) && /\*\*verified\*\*: `git ls-remote/.test(sources), 'S95 pinned Claude Squad to a full commit SHA and says how it checked it');
 assert(/Measured test \(D-125 item 3\)/.test(sources) && /D-114, D-115 and D-116/.test(sources) && /steady by hand/.test(sources), "it gives S95's measured test, with today's by-hand pacing as the baseline");
 assert(/at least as good as that baseline/.test(sources) && !/beat that baseline/.test(sources), "it uses D-125's \"at least as good\" bar, not a stricter one");
 assert(!/its auto-yes\)/.test(sources) && /auto-yes is not taken as a mode setting \(D-117\)/.test(sources) && /builder's reading beyond D-117's two listed parts/.test(sources), 'part 3 does not name auto-yes as its source (issue #603)');

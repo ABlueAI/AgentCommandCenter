@@ -171,7 +171,9 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      doesn't count it as a stalled runner PR, and the runner and the PR sweeper start no review on
      it (docs/RUNNER.md; docs/SWEEPER.md "BUILDS AHEAD", which also clears the label once #X
      merges). It never gets `waits-for-merge`, and, as a draft, it never counts in the merge-order
-     check or makes a ready PR wait ("Merge order").
+     check or makes a ready PR wait ("Merge order"). How deep a build-ahead may go also follows the
+     repository's build mode ("Build modes" under "Who does what"): level two only in full tilt,
+     level one in steady, none in off.
 3. CI runs on Windows. Before marking the PR ready, the builder runs the `pr-reviewer` subagent
    (`.claude/agents/pr-reviewer.md`, Claude Opus, read-only, no shell) on its own PR. On the first
    run it gives the reviewer only the PR number, the TLDR and the diff saved to a file; on a later
@@ -328,7 +330,8 @@ mostly low, findings. Every PR follows it, including the builder's own fixes.
   Problems outside it become follow-ups, never more commits in that PR. A PR may bundle up to 5
   closely related issues, or one plan row plus its direct follow-ups, when its one "What and why"
   line states that bundle as its scope (D-116; Blue, 2026-12-08: "yes to all"); a bundle is one
-  scope for this loop, and the run caps below are unchanged.
+  scope for this loop, and the run caps below are unchanged. Bundles of issues are made only while
+  the repository's build mode is full tilt ("Build modes" under "Who does what").
 - **Run 1 is a complete audit.** The reviewer reads the whole diff once, finds every problem at
   once, judges each against the PR's stated scope, and ranks each CRITICAL, HIGH, MEDIUM or LOW
   (`.claude/agents/pr-reviewer.md`).
@@ -747,7 +750,8 @@ account stays clear of GitHub's abuse detection.
   5), before and after S67.
 - **Build lanes** (D-116; Blue, 2026-12-08: "yes to all"). The main build lanes run as cloud
   sessions that the daily main chat starts and restarts, with Mako panes as extra capacity; the
-  main chat may start lanes without asking until each 5-hour window is about 95% used. A lane works
+  main chat may start lanes without asking up to the build mode's lane count and usage target
+  ("Build modes" below; in full tilt, up to 6 lanes until each 5-hour window is about 95% used). A lane works
   as the agent account under every rule in this file. The main chat starts no lane while the
   all-day runner routine is paused, and tells its running lanes to stop when it is; a lane ends
   its turn when Blue or the main chat tells it to stop or, where it can read the routines, before
@@ -770,6 +774,24 @@ account stays clear of GitHub's abuse detection.
   draft PR (step 1). An item that needs Blue ("Deciding without asking") is asked on its PR, or on
   the issue if it has no PR, and skipped, never waited on. An item it can't finish in scope gets
   one comment on it saying why, a line in its session-end message, and is skipped.
+- **Build modes** (S95; D-117, Blue, 2026-12-08: "make it a mode with a guaranteed end"). Each
+  repository has a build mode, which Blue sets with the switch in Mako's top bar (kept in
+  `build-modes.json` in Mako's userData folder). **Off**: no lane starts and open PRs wait; no
+  build-ahead; no bundles. **Steady**, the default: up to 2 lanes; its own PRs, then `READY` rows
+  whose Needs are met; build-ahead one level; no bundles; usage under about 50% of each 5-hour
+  window. **Full tilt**: up to 6 lanes; the full lane queue ("Build lanes" above); build-ahead two
+  levels; bundles of up to 5 issues; usage about 95%. Off and full tilt always carry an end date and
+  drop to steady once that day ends, Eastern. The PR sweeper runs every 6 hours in off and steady
+  and hourly in full tilt (docs/SWEEPER.md "Schedule"). Before it starts a lane, and for each
+  evening merge list, the daily main chat (and the commander, S67) reads the mode with
+  `node app/build-mode-read.js --file <build-modes.json> --repo <name> --applied <name>=<mode it
+  applied>`, applies the mode in force, and puts the line the script prints for each repository in
+  the merge list. A reader that can't read the mode starts no new lane and gives the script's
+  `NOT READY` line, never carrying on in the last mode it read; a mode in force that differs from the
+  one applied is also a `NOT READY` line until it is applied. A lane or builder that can't read the
+  mode itself works in the mode the main chat named when it started it, and as steady if none was
+  named. Where another rule in this file gives a number of lanes, a build-ahead level or a bundle
+  size, the mode in force caps it.
 - **Claude Code**: primary builder, and the builder of the UI sessions (S66 and S18 to S20; Blue,
   2026-11-16 and 2026-11-21). Model rule (Blue, 2026-11-16): Opus 5.5 for building and planning,
   and for the reviewer subagents; Sonnet 5.5 for triage, chores and summaries; never Haiku unless

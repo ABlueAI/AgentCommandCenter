@@ -48,6 +48,7 @@ const { createLauncherIpc } = require('./launcher-ipc');
 // P12 adds the two launcher handlers as callers so they, too, refuse any non-trusted-window sender.
 const { createTrustedSenderGate } = require('./trusted-ipc-sender');
 const pageReaderMod = require('./page-reader');
+const spotlight = require('./spotlight');
 const pageReaderBrowser = require('./page-reader-browser');
 const { createUsageIpc } = require('./usage-ipc');
 const { defaultUsageFilePath } = require('./usage/usage-file');
@@ -176,6 +177,9 @@ const { createGeminiKeyIpc } = require('./gemini-key-ipc');
 const safePhraseMod = require('./composer/safe-phrase');
 const { createHelloVerifier } = require('./composer/windows-hello');
 const { createSafePhraseIpc } = require('./safe-phrase-ipc');
+// S95: the build mode switch (per-repository mode, its store and its two IPC channels).
+const { createBuildModeStore } = require('./build-mode-store');
+const { createBuildModeIpcHandlers } = require('./build-mode-ipc');
 // S07: which copy this process is (stable or dev), decided once from argv (instance-profile.js).
 const { resolveInstanceProfile, createDevPaneStatusController, DEV_REFUSAL } = require('./instance-profile');
 
@@ -1467,6 +1471,43 @@ ipcMain.handle('safe-phrase-set', (e, phrase, confirm) => safePhraseIpc.handleSe
 ipcMain.handle('safe-phrase-reset', (e, phrase, confirm) => safePhraseIpc.handleReset(e, phrase, confirm));
 ipcMain.handle('safe-phrase-approve', (e, scope, phrase) => safePhraseIpc.handleApprove(e, scope, phrase));
 
+// ---- S95: the build mode switch -----------------------------------------------------------------
+// Each repository's mode (off, steady, full tilt) lives in userData/build-modes.json, its own file so
+// a damaged one never blocks settings.json (build-mode-store.js). The store opens on first use,
+// after app ready. The top bar reads and sets it through two trusted-window channels
+// (build-mode-ipc.js); a repository must be on the rail (a git folder under projectsRoot).
+// S80 builds the dispatch core with buildMode: (repo) => getBuildModeStore().effective(repo), so
+// every lane start checks the mode in force (composer/dispatch-server.js).
+let buildModeStore = null;
+function getBuildModeStore() {
+  if (!buildModeStore) {
+    buildModeStore = createBuildModeStore({
+      file: path.join(app.getPath('userData'), 'build-modes.json'),
+    });
+  }
+  return buildModeStore;
+}
+function railRepoNames() {
+  const root = loadSettings().projectsRoot;
+  try {
+    return fs.readdirSync(root, { withFileTypes: true })
+      .filter(d => d.isDirectory() && fs.existsSync(path.join(root, d.name, '.git')))
+      .map(d => d.name);
+  } catch (error) {
+    tlog(`[build-mode] the projects folder could not be read (${helperError(error)}: ${boundedLogText(root)}), so no repository is on the rail`, 'error');
+    throw error;
+  }
+}
+const buildModeIpc = createBuildModeIpcHandlers({
+  store: { effective: (repo) => getBuildModeStore().effective(repo), set: (repo, req) => getBuildModeStore().set(repo, req) },
+  repos: railRepoNames,
+  entryUrl: ENTRY_URL,
+  getTrustedWindow: () => win,
+  log: (line) => tlog(line, line.startsWith('[build-mode] refused') ? 'error' : 'routine'),
+});
+ipcMain.handle('build-mode-get', (e, repo) => buildModeIpc.handleGet(e, repo));
+ipcMain.handle('build-mode-set', (e, payload) => buildModeIpc.handleSet(e, payload));
+
 ipcMain.handle('get-gemini-key-status', (e) => geminiKeyIpc.handleStatus(e));
 ipcMain.handle('set-gemini-key', (e, key) => geminiKeyIpc.handleSet(e, key));
 ipcMain.handle('clear-gemini-key', (e) => geminiKeyIpc.handleClear(e));
@@ -1844,18 +1885,30 @@ ipcMain.handle('page-report-to-reviewer', async (e) => {
     reportIpcRefusal('page-report-to-reviewer read', reason);
     return { ok: false, error: 'page-report-read-failed', hint: `Could not read the Page Reader report (${reason}).` };
   }
+  // S94: the Reviewer reads a Spotlighting-marked copy (page-reader.js markReportForReviewer), never
+  // the page's text as it came; a hidden-character notice is shown in Logs.
+  let handoff;
+  try {
+    handoff = pageReaderMod.markReportForReviewer(text);
+  } catch (err) {
+    // The marker's own refusals are fixed sentences (no page text); anything else is a bounded code.
+    const reason = err instanceof spotlight.SpotlightError ? err.message : helperError(err);
+    reportIpcRefusal('page-report-to-reviewer spotlight', reason);
+    return { ok: false, error: 'page-report-mark-failed', hint: `Could not mark the Page Reader report as untrusted (${reason}).` };
+  }
   const sandbox = await createOutputSandbox('page-report');
   if (!sandbox || !sandbox.ok) return { ok: false, error: 'page-report-sandbox-failed' };
   let dir;
   try {
     dir = fs.realpathSync.native(sandbox.dir);
-    fs.writeFileSync(path.join(dir, pageReaderMod.REPORT_FILE), text, { encoding: 'utf8', flag: 'wx' });
+    fs.writeFileSync(path.join(dir, pageReaderMod.REPORT_FILE), handoff.fileText, { encoding: 'utf8', flag: 'wx' });
   } catch (err) {
     return { ok: false, error: 'page-report-copy-failed' };
   }
   preparedReviewerDirs.add(dir);
+  for (const notice of handoff.notices) tlog(`page-report-to-reviewer: spotlighting: ${notice}`);
   tlog('page-report-to-reviewer: report copied');
-  return { ok: true, dir: sandbox.dir, initialPrompt: pageReaderMod.REVIEWER_PROMPT };
+  return { ok: true, dir: sandbox.dir, initialPrompt: handoff.initialPrompt };
 });
 
 // FAIL-CLOSED fence check. The path-fence that confines web-scout/operator lives in the
@@ -1980,11 +2033,20 @@ ipcMain.handle('review-diff', async (e, req) => {
   }
   const file = path.join(dir.dir, fileName);
   if (!diff.trim()) return { ok: true, empty: true, fileName };
-  try { fs.writeFileSync(file, diff, 'utf8'); }
+  // S94: the diff is a worker's output, so the Reviewer reads it through the Spotlighting marker:
+  // delimited (never datamarked: it is code) by a tag the opening prompt names, each hidden character
+  // shown as <U+XXXX> (not deleted: the committed code still holds it, so the Reviewer must see it),
+  // with a trusted line before the block that tells the Reviewer to report each one. The notices go
+  // back for the renderer to show in Logs.
+  let marked;
+  try { marked = spotlight.buildPrompt([spotlight.CODE_HIDDEN_LINE, { untrusted: diff, source: 'code' }]); }
+  catch (e) { return { ok: false, error: `Could not mark the review diff as untrusted: ${String((e && e.message) || e)}` }; }
+  const saved = marked.text + '\n';
+  try { fs.writeFileSync(file, saved, 'utf8'); }
   catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
   const files = (diff.match(/^diff --git /gm) || []).length;
-  // #477: the size of the file as written (UTF-8 bytes), not diff.length (UTF-16 code units).
-  return { ok: true, fileName, files, bytes: Buffer.byteLength(diff, 'utf8') };
+  // #477: the size of the file as written (UTF-8 bytes), not its length in UTF-16 code units.
+  return { ok: true, fileName, files, bytes: Buffer.byteLength(saved, 'utf8'), tag: marked.tag, notices: marked.notices };
 });
 
 // ---- IPC: one-click launchers ----------------------------------------------

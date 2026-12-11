@@ -112,6 +112,9 @@ const REFUSAL_CODES = {
   rebrief_limit_reached: 'The lane failed twice: it gets no third brief; Blue decides what happens next.',
   receipt_pending: 'The lane\'s last turn has just ended and its receipt is not in yet: it is counted before another brief goes in.',
   not_built: 'The stand-in server does not do this; the real dispatch server (S77) will.',
+  // S95: the repository's build mode (off, steady, full tilt; app/build-mode.js).
+  build_mode_limit: 'The repository\'s build mode does not allow this: too many lanes, a build-ahead too deep, or a bundle it does not allow.',
+  build_mode_unreadable: 'The repository\'s build mode could not be read, so no new lane starts.',
 };
 const RefusalCode = z.enum(Object.keys(REFUSAL_CODES));
 const Refusal = z.strictObject({
@@ -137,6 +140,11 @@ const Lane = z.strictObject({
   tier: Tier,
   context: Text(600), // what context the lane gets
   after: z.array(Id).max(MAX_LANES).optional(), // lanes it waits for (lane check: shared files)
+  // S95: how many levels this lane builds ahead on unmerged work (AGENTS.md "Build ahead"), and the
+  // issues it bundles. The build mode decides how far each may go (build_mode_limit at start);
+  // the schema only caps the shape, so a value over the mode's limit gets its named refusal.
+  build_ahead_depth: z.number().int().min(0).max(9).optional(),
+  issues: z.array(z.number().int().min(1).max(9999999)).max(20).optional(),
 });
 
 const ProposePlanInput = z.strictObject({

@@ -82,6 +82,7 @@ function rig(o = {}) {
     log, adapters: { claude: adapter }, repos: () => ['AgentCommandCenter'], sendPath,
     sleep: async (ms) => { clock.t += ms; }, now, randomId: () => `id${++ids}`,
     onEvent: (e) => events.push(e), worktreeOf: () => '/w/AgentCommandCenter', watch,
+    buildMode: () => require('../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, Date.parse('2026-12-08T08:00:00Z')),
     ...(o.phraseGate ? { phraseGate: o.phraseGate, phraseUsed: o.phraseUsed || (() => {}) } : {}),
     ...(o.phraseUsed && !o.phraseGate ? { phraseUsed: o.phraseUsed } : {}),
   });
