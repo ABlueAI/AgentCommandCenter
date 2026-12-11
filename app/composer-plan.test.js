@@ -95,7 +95,8 @@ for (const [what, re] of [
   ['a failed merge-list read shown, never empty', /A failed or partial read shows "merge list unavailable" with its error code, never an empty or an old list/],
   ['dependent lanes started by the app under their own tier', /Dependent lanes start by themselves\.\*\*.*under its own tier: Tier 1 starts by itself; Tier 2 still waits for "start" and Tier 3 for the phrase/],
   ['Pause all stopping dependent starts', /Pause all stops these starts too/],
-  ['the same system as the workers, not a limit', /The same system as the workers: a more efficient process, not a limit\.\*\*.*?weekend row R7's files.*?weekend row\s+R6's rule gate.*?"read my mind\. would this\s+really be considered a limit or just a more efficient process\.".*?never caps the work, the number of agents/s],
+  ['the same system as the workers, not a limit', /The same system as the workers: a more efficient process, not a limit\.\*\*.*?weekend row R7's files.*?weekend row\s+R6's rule gate.*?"read my mind\. would this\s+really be considered a limit or just a more efficient process\.".*?Neither caps the work, the number of agents/s],
+  ['fallback kept as the script-failure signal only', /`brain`'s `fallback` stays the script-failure signal only; a lookup the pane chose is not counted as one/],
   ['the metrics', /tokens per lane, time per task .*how often Blue has to step in .*fell back to the full brain files/],
   ['the one loosening named, Tier 1 unchanged', /One of them loosens a V4 check, and only that one: review subagents leave the 3-agent count \(item 3\).*?Tier 1's command list is unchanged/],
 ]) assert(re.test(v14), `docs/COMPOSER-V1.md V14 states ${what} (R5)`);

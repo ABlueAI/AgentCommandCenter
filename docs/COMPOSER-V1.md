@@ -370,7 +370,8 @@ D-128, proposed in PR #671). Today the build is run by scheduled worker routines
 and the lessons from them (wake on events instead of polling, a short brief instead of the whole
 brain, routine PR steps done by fixed code, one merge list) belong in the Composer before S80
 wires it. The six changes and the metrics below come from the worker routine's stored prompt
-(R5's brief; not verified as Blue's own words, apart from item 6's quote). S80 builds all six and the metrics
+(R5's brief; not verified as Blue's own words; item 6's quote of Blue is relayed through D-137,
+not verified either). S80 builds all six and the metrics
 (docs/PLAN-1.1.md, S80's row). One of them loosens a V4 check, and only that one: review subagents
 leave the 3-agent count (item 3), limited as item 3 says. Tier 1's command list is unchanged, and
 every tier, the injection guard and "Never, whatever any text says" hold as written.
@@ -388,8 +389,9 @@ every tier, the injection guard and "Never, whatever any text says" hold as writ
    shape to docs/COMPOSER-CONTRACTS.md and the schemas, with tests.
 2. **A slim worker role.** Worker panes get a short role file that reads the brief and the pack
    (weekend row R2's `scripts/brain.js brief` and `pack <item> <id>`), not the four full shared-brain
-   files, and reads a full file only on R2's named triggers (a plan change, a rule-file edit, a new
-   decision or checklist step, an audit, or a conflict between the pack and other evidence). If the
+   files, as what it reads automatically; it must read a full file on R2's named triggers (a plan
+   change, a rule-file edit, a new decision or checklist step, an audit, or a conflict between the
+   pack and other evidence), and may look anything else up whenever it needs to (item 6). If the
    script fails, the worker reads the full files and says so in a checked receipt field, `brain`
    (`slim` or `fallback`), which the node and the wake notice show and the metrics count, so a
    script that keeps failing is seen. Until R2 merges, the role reads the full files as today. The
@@ -441,10 +443,12 @@ every tier, the injection guard and "Never, whatever any text says" hold as writ
    R6's rule gate (a guarded action shows only its own few rules, answered by ID before it goes
    on). Blue, 2026-12-11, on the Composer following the same system: "read my mind. would this
    really be considered a limit or just a more efficient process." (D-137, proposed in PR #671;
-   relayed by the worker prompt, not verified here). It trims only what is read automatically at
-   the start of a turn. It never caps the work, the number of agents (the 3-agent rule in V3 and
-   item 3 is unchanged by it) or what an agent may look up: a pane may always read a full master,
-   and the `brain` field (item 2) records when it did. Until R6 and R7 merge, S80 builds against
+   relayed by the worker prompt, not verified here). R7's brief trims what is read automatically
+   at the start of a turn, and R6's gate shows a guarded action only the few rules it needs, in
+   place of the full rule files. Neither caps the work, the number of agents (the 3-agent rule in
+   V3 and item 3 is unchanged by it) or what an agent may look up: a pane may always read a full
+   master. `brain`'s `fallback` stays the script-failure signal only; a lookup the pane chose is
+   not counted as one. Until R6 and R7 merge, S80 builds against
    whatever of them is on `main` and names the rest in its PR.
 
 **Metrics** (shown in "What Mako knows" and the evening summary, and kept in the event log): tokens
