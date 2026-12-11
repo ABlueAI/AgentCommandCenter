@@ -43,6 +43,17 @@ judgment only where it leaves room, and record each such assumption in the PR.
    code-review quota is exhausted, as "How work flows" step 3 ("Codex's quota") defines it, Claude's
    pass alone is enough; Codex's pass is required again once its quota returns.
 
+**Guards** (R6; Blue, 2026-12-11: "A guard for every hard rule - yes"). docs/RULE-REGISTER.md lists
+every rule in this file with what enforces it; a PR that adds, moves or changes a rule here updates
+it in the same PR, and app/rule-register.test.js fails when a rule has no entry. The rule gate
+(`.claude/hooks/rule-gate.js`) refuses the first try at a push, opening a PR, marking one ready, a
+comment, or an edit to a rule, plan, decision or checklist file, and shows that action's rules; the
+agent answers each by ID in the file the refusal names ("<ID>: what I did; evidence: ..."), then
+retries. On every try it also refuses what a program can check: the `ABlueAI` login, the pacing
+budget, Codex's handle, token patterns, a merge tool, the Mako Firefox profile, and a
+`READY TO MERGE` claim without green CI, the Opus review and Codex's pass. Never work around it; if
+it refuses wrongly, say so in the PR and tell Blue.
+
 ## The shared brain: read first, update always
 
 Every session, any agent, starts by reading these on `main` (one exception: a PR sweeper fire whose
