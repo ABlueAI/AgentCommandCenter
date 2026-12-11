@@ -13,6 +13,7 @@
 // one line out: { "id": n, "results": [{ "label", "score" }, ...] } or { "id": n, "error": "..." }.
 // Text travels only through stdin; nothing is written to disk but the model cache.
 
+const { sliceWhole } = require('../../slice-whole');
 const readline = require('node:readline');
 const { MODEL } = require('./prompt-injection');
 
@@ -30,7 +31,7 @@ function quit(reason) {
 }
 
 function reasonOf(e) {
-  return String((e && e.message) || e).replace(/\s+/g, ' ').slice(0, 300);
+  return sliceWhole(String((e && e.message) || e).replace(/\s+/g, ' '), 300);
 }
 
 async function main() {

@@ -1,4 +1,5 @@
 'use strict';
+const { sliceWhole } = require('../../slice-whole');
 
 // S93: LLM Guard's injection detector, a port (FORK, D-126) of its PromptInjection scanner
 // (llm_guard/input_scanners/prompt_injection.py and llm_guard/util.py at 168c103, MIT;
@@ -79,7 +80,7 @@ function injectionScore(result) {
     throw new DetectorError('detector_bad_answer', 'the detector answered out of shape');
   }
   if (result.label !== 'INJECTION' && result.label !== 'SAFE') {
-    throw new DetectorError('detector_bad_answer', `the detector answered an unknown label (${result.label.slice(0, 40)})`);
+    throw new DetectorError('detector_bad_answer', `the detector answered an unknown label (${sliceWhole(result.label, 40)})`);
   }
   return pyRound(result.label === 'INJECTION' ? result.score : 1 - result.score, 2);
 }

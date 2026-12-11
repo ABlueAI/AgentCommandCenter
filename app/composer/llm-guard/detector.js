@@ -22,6 +22,7 @@
 //   getBaseEnv       () => process.env
 //   loadTimeoutMs, requestTimeoutMs   optional
 
+const { sliceWhole } = require('../../slice-whole');
 const { spawn } = require('../../helper-programs');
 const { DetectorError } = require('./prompt-injection');
 
@@ -116,7 +117,7 @@ function createInjectionDetector(deps) {
       me.on('close', (code, signal) => {
         if (!mine()) { settle(reason || 'the detector was stopped'); return; }
         const tail = stderr.trim().split(/\r?\n/).slice(-1)[0];
-        failMine(`the detector stopped (${signal ? `signal ${signal}` : `exit ${code}`})${tail ? `: ${tail.slice(0, 200)}` : ''}`);
+        failMine(`the detector stopped (${signal ? `signal ${signal}` : `exit ${code}`})${tail ? `: ${sliceWhole(tail, 200)}` : ''}`);
       });
       me.stdout.on('data', (c) => {
         if (!mine()) return;
@@ -130,14 +131,14 @@ function createInjectionDetector(deps) {
           try { msg = JSON.parse(line); } catch { failMine('the detector wrote a line that is not JSON'); return; }
           if (!settled) {
             if (msg && msg.ready === true) { state = 'ready'; settle(null); continue; }
-            failMine(msg && typeof msg.fatal === 'string' ? msg.fatal.slice(0, 300) : 'the detector answered before it was ready');
+            failMine(msg && typeof msg.fatal === 'string' ? sliceWhole(msg.fatal, 300) : 'the detector answered before it was ready');
             return;
           }
           const p = msg && Number.isInteger(msg.id) ? pending.get(msg.id) : undefined;
           if (!p) { fail('the detector answered a request that was not sent'); return; }
           pending.delete(msg.id);
           clearTimeout(p.timer);
-          if (typeof msg.error === 'string') p.reject(new DetectorError('detector_failed', msg.error.slice(0, 300)));
+          if (typeof msg.error === 'string') p.reject(new DetectorError('detector_failed', sliceWhole(msg.error, 300)));
           else p.resolve(msg.results);
         }
       });

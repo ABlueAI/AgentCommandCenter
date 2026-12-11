@@ -29,6 +29,7 @@
 // (isGuarded, a private WeakSet here), and guard-wiring.test.js fails if an app file builds an
 // adapter outside guardAdapter(...).
 
+const { sliceWhole } = require('../../slice-whole');
 const { scan, DetectorError } = require('./prompt-injection');
 const { MaskerError } = require('./secrets');
 const { ADAPTER_METHODS, REFUSAL_CODES } = require('../contracts');
@@ -38,7 +39,7 @@ const { AdapterError, MAX_SEND_CHARS } = require('../adapters');
 const GUARDED = new WeakSet();
 
 function reasonOf(e) {
-  return String((e && (e.reason || e.message)) || e).replace(/\s+/g, ' ').slice(0, 240);
+  return sliceWhole(String((e && (e.reason || e.message)) || e).replace(/\s+/g, ' '), 240);
 }
 
 function createLlmGuard(deps) {
@@ -49,7 +50,7 @@ function createLlmGuard(deps) {
   if (!d.masker || typeof d.masker.mask !== 'function') throw new TypeError('LLM Guard needs the secret masker');
 
   async function checkIncoming(text, opts) {
-    const source = String((opts && opts.source) || 'unnamed source').slice(0, 120);
+    const source = sliceWhole((opts && opts.source) || 'unnamed source', 120);
     try {
       await d.detector.load();
       const r = await scan(text, (inputs) => d.detector.classify(inputs));
@@ -62,7 +63,7 @@ function createLlmGuard(deps) {
   }
 
   function maskOutgoing(text, opts) {
-    const destination = String((opts && opts.destination) || 'unnamed destination').slice(0, 120);
+    const destination = sliceWhole((opts && opts.destination) || 'unnamed destination', 120);
     try {
       const r = d.masker.mask(text);
       if (r.valid) return { state: 'clean', destination, text: r.text, masked: [] };
@@ -148,7 +149,7 @@ function guardAdapter(adapter, guard, notify) {
       const note = tell({ kind: 'flagged', direction: 'incoming', pane_id: paneId, score: check.highest, flagged: check.flagged });
       return { ...r, warnings: withNote([...(r.warnings || []), warning], note) };
     }
-    const reason = `LLM Guard could not check this receipt, so it is held back: ${check.reason}`.slice(0, 300);
+    const reason = sliceWhole(`LLM Guard could not check this receipt, so it is held back: ${check.reason}`, 300);
     const note = tell({ kind: 'refused', direction: 'incoming', pane_id: paneId, reason: check.reason });
     const warnings = withNote([...(r.warnings || []), reason], note);
     // An unreadable receipt keeps its own state and cause; only its unchecked reason is replaced.
