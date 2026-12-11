@@ -400,8 +400,8 @@ every tier, the injection guard and "Never, whatever any text says" hold as writ
    - **The merge-order check:** the app runs AGENTS.md's test-merges (`git merge-tree`). If they
      can't run, it uses AGENTS.md's fallback (any file both PRs change counts as a conflict).
    - **Marking a lane's PR ready:** only when every condition in AGENTS.md "How work flows" step 5
-     holds on its latest head. Any condition it can't read (CI, Codex's pass and its edit history,
-     a label, a hold or pending verdict of Blue's, the review loop's state) counts as not met: the
+     holds on its latest head. Codex's pass is not one of them: marking ready is what starts Codex's
+     review, and its pass gates the READY TO MERGE list (item 4), not this step. Any condition it can't read (CI, a label, a hold or pending verdict of Blue's, the merge-order check, the review loop's state) counts as not met: the
      PR stays a draft and the node shows which condition and why. A failed ready call shows its
      error on the node. "The review loop is done" is read from a fixed verdict line in the latest
      "Independent review (Opus)" comment by an agent login that no one else has edited (S80 sets
@@ -412,9 +412,7 @@ every tier, the injection guard and "Never, whatever any text says" hold as writ
      the worker names. Before posting, the app refuses a text that holds Codex's handle (AGENTS.md
      hard rule 7) and posts a finding the worker marks as security as its title and severity only
      (hard rule 6); the details go to Blue in the app.
-   - **Who and how much:** every such write runs as the agent account, with the agent token from
-     Mako's key setup (Electron safeStorage, decrypted in the main process only, never in a pane's
-     environment), never Blue's login; each one counts against AGENTS.md "Agent-account pacing",
+   - **Who and how much:** every such write runs as the agent account, never Blue's login. The app's own writes and reads use the agent token from Mako's key setup (Electron safeStorage), held in the main process; the Composer pane never gets it. Worker panes keep S06's push identity (the agent token as their git and `gh` credential), so what stops a worker writing to GitHub itself is Tier 1's command list and the deny rules, not the token's absence; each one counts against AGENTS.md "Agent-account pacing",
      and the first 403 or 429 that names a rate limit stops every app write and tells Blue.
    - **Review subagents outside the 3-agent cap (V3):** only the read-only reviewers committed in
      the repository's `.claude/agents/` on `main` (`pr-reviewer` and the pre-ready reviewers),
