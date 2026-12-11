@@ -70,9 +70,9 @@ for (const [line, why] of [
   ['| PR sweeper | every 6 hours | every 6 hours | hourly |', 'the sweeper\'s cadence'],
   ['| Usage target per 5-hour window | none | under about 50% | about 95% |', 'the usage target'],
 ]) assert(details.split('\n').includes(line), `the settings table keeps ${why}`);
-assert(flat(details).includes('from 2026-12-17 the main chat runs steady by hand (at most 2 lanes, under about 50% of each window)'),
-  'until S95, steady is run by hand from 2026-12-17');
-assert(flat(details).includes('"steady by hand since 2026-12-17"'), 'and the evening merge list says so');
+assert(flat(details).includes('from 2026-12-13 the main chat runs steady by hand (at most 2 lanes, under about 50% of each window)'),
+  'until S95, steady is run by hand from 2026-12-13 (D-131)');
+assert(flat(details).includes('"steady by hand since 2026-12-13"'), 'and the evening merge list says so');
 assert(flat(details).includes('Auto-yes from Claude Squad is not a mode setting') && flat(details).includes('no mode widens them'),
   'no mode widens what a pane may do on its own (S10, S79)');
 assert(flat(planText).includes('From 2026-12-09 (PR #541; proposed, pending Blue): the build mode switch (S95; D-117). The freeze\'s default for it is the 1.2 queue'), '"Mako 1.1 scope" lists S95, pending Blue, and says the default is 1.2');

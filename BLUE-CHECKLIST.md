@@ -45,6 +45,11 @@ link goes to the section that holds the step. Under D-090 (your words, 2026-11-2
 PR #301 merged on 2026-11-26) agents decide procedural PR questions themselves, such as "one more
 push" or "one more review run", so those are not listed here.
 
+**This weekend (your decisions of 2026-12-11, D-128 to D-137):**
+
+- [Step 115](#from-your-decisions-of-2026-12-11-the-weekend-priority): once PR #671 merges, turn off the routines
+  and H1 tasks the scheduled workers replace (about 10 minutes).
+
 **At every merge sitting (no step number; they recur):**
 
 - Before you approve a Codex PR (a `codex/` branch), open its "Independent review (Opus)" comment's
@@ -131,7 +136,8 @@ push" or "one more review run", so those are not listed here.
 
 - [Step 54](#from-the-mako-11-decision-sheet-2026-11-16), the H1 setup day (1.5 to 3 hours; it
   includes step 25's tick). No record shows it done.
-- [Step 80](#from-the-h1-commander-pr-282), the commander, once S67's PR (#289) merges.
+- ~~[Step 80](#from-the-h1-commander-pr-282), the commander, once S67's PR (#289) merges.~~ Replaced by
+  the scheduled workers (D-129, PR #671); step 115 turns it off.
 - [Step 105](#from-your-decisions-of-2026-12-06-pr-439), a separate Windows user for agents and
   locked `D:\` folders (about 30 minutes, any time).
 - [Step 55](#from-the-mako-11-decision-sheet-2026-11-16) when S20's PR asks, and
@@ -185,7 +191,9 @@ On 2026-11-21 steps 27 and 50 left the top (your decision: the runner they check
 your go (only spending, new accounts, credentials, deleting things, taste calls, sensitive work the
 task didn't cover and blockers after 3 tries still come to you, with a default; AGENTS.md
 "Deciding without asking"); **step 80**, setting up the commander on H1, once S67's PR is merged: it is what
-starts the build sessions and sends you the merge order each evening.
+starts the build sessions and sends you the merge order each evening. Replaced on 2026-12-11 (D-129, PR
+#671): the scheduled workers start the build, the "Mako evening digest" routine sends the list, and
+step 115 turns the commander off.
 
 1. ~~**Step 60**, the Composer practice test on **2026-11-22**, then prototype day on **2026-11-23**
    (3 to 5 real tasks).~~ Replaced by S86, step 103 (2026-12-06, PR #424).
@@ -1719,12 +1727,11 @@ Once S04 is applied (step 27), the runner works all day and you do one sitting i
   each "needs Blue" question in its PR. For each PR the digest marks `READY TO MERGE`, read its
   TLDR, then Files changed > Review changes > Approve > Submit review, then Merge pull request >
   Confirm merge. Merge only on `READY TO MERGE`.
-- **Once the commander runs on H1 (step 80):** the "Mako evening digest" routine (switched on in
-  step 80) sends the list at 8:03 PM; it is the list you read at the sitting. Merge the `READY TO MERGE` PRs in the order it gives,
+- **Each evening (step 27; the commander of step 80 is replaced, D-129):** the "Mako evening digest" routine (switched on in
+  step 27) sends the list at 8:03 PM; it is the list you read at the sitting. Merge the `READY TO MERGE` PRs in the order it gives,
   and until the digest prompt checks Codex's pass (a follow-up to S67), check each one's 👍 from
   Codex too. To pause the build, pause
-  the routines on the routines page; the commander sees the runner routine is off and starts
-  nothing.
+  the routines on the routines page (the scheduled workers and the PR sweeper are routines too).
 - **During the day: nothing.** A question for you also arrives as a GitHub notification (a PR
   comment starting "@ABlueAI needs Blue:"); it can wait for the evening.
 - **Tuesday and Friday evenings:** the PC checks, batched, until H1 automates them ("Do next" item
@@ -1796,7 +1803,9 @@ Step 94 comes from PR #330 (issues #259 and #264). Step numbers 86, 87 and 90 to
 Step 80 comes from PR #282 (docs/DECISIONS.md, 2026-11-24, D-084). Step numbers 77 to 79 belong to
 open PRs (#253 and #254).
 
-- [ ] **80. Set up the commander on H1.** **About 20 minutes** (builder's estimate), at H1, once
+- [ ] **80. Set up the commander on H1.** **Replaced: don't do this step** (your decision of
+  2026-12-11, D-129, PR #671: the scheduled workers replace the commander; step 115 turns it off,
+  and this step's evening-digest bullet is covered by step 27). How it stood before: **About 20 minutes** (builder's estimate), at H1, once
   S67's PR is merged. docs/COMMANDER.md has the tick prompt and why each step is there (your
   design of 2026-11-25: a desktop scheduled task, RemoteTrigger, no GitHub login on H1).
   - Clone the repository to `D:\Mako\command` and stay on `main`; in it, run
@@ -2142,6 +2151,21 @@ refusal until it is done.
     `fence-policy-hook-interpreter-not-absolute-node`.
   - *Done when:* you tell any agent "step 113 done", or an agent finds a fenced pane running with the
     new role file. It ticks this with the date.
+
+## From your decisions of 2026-12-11 (the weekend priority)
+
+- [ ] **115. Turn off what the scheduled workers replace.** **About 10 minutes** (builder's
+  estimate), at your desk, once PR #671 (R1, the weekend decisions) merges. Your decision of
+  2026-12-11 (docs/DECISIONS.md, D-129) has three scheduled worker routines do the build, so these
+  stop: the all-day runner's hourly build fires (S04; keep its evening digest), the H1 commander
+  task "Mako command tick" (S67; step 80 is no longer needed, apart from its evening-digest bullet,
+  which step 27 already covers), the H1 supervisor ticks, the 4:07 lane changeover and the lanes'
+  self-reminder routines. Pause or delete each on claude.ai/code/routines or in H1's scheduled
+  tasks; if you already did, just tell an agent. Keep the PR sweeper and "Mako evening digest" on
+  (D-133).
+  - This is a set-up step, not a PC check (D-095).
+  - *Done when:* you tell any agent "step 115 done", or an agent reads the routines list and finds
+    only the workers, the PR sweeper and the evening digest running. It ticks this with the date.
 
 ## From R4 (the dispatcher, PR #674)
 
