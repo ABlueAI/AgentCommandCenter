@@ -379,6 +379,12 @@ function createCodexAdapter(deps) {
       try { version = await deps.codexVersion(); } catch (e) { throw new AdapterError('launcher_guard_denied', `the Codex CLI's version could not be read: ${err(e)}`); }
       const pin = codexReview.checkPin(version);
       if (pin) throw new AdapterError('launcher_guard_denied', pin);
+      // The version lookup may wait: Pause all pressed meanwhile stops the start before anything is
+      // recorded or launched (the dispatch core checked it before this call; its pane isn't known yet,
+      // so Pause all couldn't reach it). A check that throws or gives no clear answer holds it.
+      let paused;
+      try { paused = deps.isPaused() !== false; } catch { paused = true; }
+      if (paused) throw new AdapterError('paused', 'Pause all is on: the Codex review lane was not started');
       return c.once(s, async () => {
         c.logOrRefuse({ kind: 'intent', action: 'start', task_id: s.task_id, lane_id: s.lane_id, provider: 'codex',
           model: s.model, effort: s.effort, tier: s.tier, repo: s.repo, ...(s.role ? { role: s.role } : {}) });

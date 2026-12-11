@@ -312,6 +312,16 @@ async function main() {
     // An async version reader is awaited.
     const ra = rig({ codexVersion: async () => '0.142.3' });
     assert((await createCodexAdapter(ra.deps).start(SPEC, { brief: BRIEF })).pane_id === 'pane-c1', 'an asynchronous (cached) version reader is accepted');
+    // Pause all pressed while the version lookup waits: nothing is recorded or launched (Codex's
+    // finding on PR #646). A pause check that throws or gives no clear answer holds the start too.
+    for (const [isPaused, label] of [[() => true, 'Pause all pressed during the version lookup'], [() => { throw new Error('store gone'); }, 'a pause check that throws'], [() => undefined, 'a pause check with no clear answer']]) {
+      let pausedNow = false;
+      const rq = rig({ codexVersion: async () => { pausedNow = true; return '0.142.3'; } });
+      const real = isPaused;
+      rq.deps.isPaused = () => (pausedNow ? real() : false);
+      await rejects(createCodexAdapter(rq.deps).start(SPEC, { brief: BRIEF }), /paused/, `${label} stops the start`);
+      assert(!rq.calls.some((x) => x[0] === 'launch') && rq.records().length === 0, `${label}: nothing launched or recorded`);
+    }
     // Interrupt on a closed pane is refused by name.
     const rc = rig({});
     const cc = createCodexAdapter(rc.deps);
