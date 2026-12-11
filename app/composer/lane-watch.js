@@ -35,6 +35,7 @@
 //
 // deps: now() -> Date (fake in the tests); options to shorten the times in tests.
 
+const { sliceWhole } = require('../slice-whole');
 const LONG_RUN_MS = 90 * 60 * 1000;
 const RECEIPT_GRACE_MS = 15 * 1000;
 const UNKNOWN_GRACE_MS = 30 * 60 * 1000;
@@ -228,7 +229,7 @@ function createLaneWatch(deps) {
     if (done) l.goodReceipt = true;
     if (!l.turnOpen || l.turnHandled) return out; // a re-read of a turn already counted
     const nowMs = t();
-    const detail = r.reason ? { reason: String(r.reason).slice(0, 300) } : {};
+    const detail = r.reason ? { reason: sliceWhole(String(r.reason), 300) } : {};
     // Mako couldn't read the file (a busy or locked file, or the read threw): not the worker's
     // failure. Blue is told once per turn and the next read counts the turn.
     if (r.state === 'unreadable' && r.why === 'read_error') {
