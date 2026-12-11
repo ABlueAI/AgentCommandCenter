@@ -1740,6 +1740,15 @@ function fillSafePhraseSettings() {
   if (!body || !window.ccSafePhraseView) { appendLog('[safe-phrase] the Settings box could not be placed; Tier 3 stays refused until a phrase is set\n'); return; }
   window.ccSafePhraseView.mountSettingsBox(document, body, cc, appendLog);
 }
+// S95: the build mode switch in the top bar, next to Pause all (build-mode-switch.js). It names the
+// rail repository by its folder name, as main's build-mode channels take it.
+let buildModeSwitch = null;
+function buildModeRepo() { return state.repo ? String(state.repo).split(/[\\/]/).pop() : ''; }
+function mountBuildModeSwitch() {
+  const slot = $('#makoStatusSlot');
+  if (!slot || !window.ccBuildModeSwitch) { appendLog('[build-mode] the top-bar switch could not be placed; the mode in force still applies to every lane start\n'); return; }
+  buildModeSwitch = window.ccBuildModeSwitch.mount(document, slot, cc, buildModeRepo, appendLog);
+}
 function fillGeneralSettings() {
   const body = $('#makoSettings-general-body');
   const theme = $('#themeSelect');
@@ -1795,6 +1804,7 @@ function startShell(settings) {
   if (settingsBtn) settingsBtn.onclick = () => shell.openSettings();
   fillGeneralSettings();
   fillSafePhraseSettings();
+  mountBuildModeSwitch();
   try {
     emblemRail = window.ccEmblemRail.createEmblemRail({
       doc: document, host: $('#makoRail'), log: (line) => appendLog(line),
@@ -2466,6 +2476,7 @@ async function onRepoChange(repo) {
     renderAgentGrid();
   }
   if (shell) shell.refreshScope();   // S66: the scope stripe names the repo in use
+  if (buildModeSwitch) buildModeSwitch.refresh(); // S95: the switch shows this repo's mode
   refreshEmblemRail();
   aquariumSync();                     // S20: the tank is named after the repo in use
   github.disabled = !state.githubUrl;
