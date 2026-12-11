@@ -21,8 +21,8 @@
 //     - HR-3: a GitHub write (push, PR, ready, comment, PR text, labels and other writes through
 //       `gh`, `gh api` or a GitHub MCP tool) under the ABlueAI login is refused.
 //     - HR-4: before a push, the account's pushes in the last hour are counted (refused at 24);
-//       before any other GitHub write, its events in the last hour are counted (refused at 100, the
-//       rule's stop point). This session's own writes in the last hour (kept in writes.json in its
+//       before every GitHub write, pushes included, its events in the last hour are counted (refused
+//       at 100, the rule's stop point); a refused call reserves no write. This session's own writes in the last hour (kept in writes.json in its
 //       state folder) are added to both counts, since the lists lag and never show labels or
 //       reactions; a write the lists already show is then counted twice, which only stops earlier.
 //       If the count can't be made, or the login can't be named (an App
