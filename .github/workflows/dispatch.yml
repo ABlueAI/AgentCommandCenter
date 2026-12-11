@@ -23,7 +23,9 @@ on:
     workflows: [CI]
     types: [completed]
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, labeled, unlabeled, closed]
+    # No synchronize or label events: CI's completion (workflow_run) follows every push, and the
+    # 10-minute schedule catches labels, which keeps the API calls under GITHUB_TOKEN's hourly limit.
+    types: [opened, reopened, ready_for_review, converted_to_draft, closed]
   pull_request_review:
     types: [submitted]
   issues:
@@ -37,12 +39,9 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: dispatcher-${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_review' }}
-  cancel-in-progress: false
-
 jobs:
   scan:
+    name: dispatcher-scan
     if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -60,12 +59,18 @@ jobs:
           script: |
             const { run, githubApi } = require('./.github/scripts/dispatch.js');
             const { owner, repo } = context.repo;
-            const result = await run({ api: githubApi(github, { owner, repo }), repo: `${owner}/${repo}`, writes: false, log: (l) => core.info(l) });
+            const result = await run({ api: githubApi(github, { owner, repo }), repo: `${owner}/${repo}`, writes: false, log: (l) => core.info(l), warn: (l) => core.warning(l) });
             await core.summary.addRaw(result.summary).write();
 
   dispatch:
+    name: dispatcher-dispatch
     if: github.event_name != 'pull_request' && github.event_name != 'pull_request_review'
     runs-on: ubuntu-latest
+    # One dispatch at a time, so two runs never write the issue or fire together; the read-only
+    # scan has no group, so a cancelled scan never shows on a PR.
+    concurrency:
+      group: dispatcher-dispatch
+      cancel-in-progress: false
     environment: worker-fire
     timeout-minutes: 10
     permissions:
@@ -95,11 +100,19 @@ jobs:
             if (Boolean(token) !== Boolean(url)) { core.setFailed('Only one of the FIRE_TOKEN secret and the FIRE_URL variable is set; set both in the worker-fire environment (BLUE-CHECKLIST.md).'); return; }
             const fire = token ? (item) => fireWorker({ url, token, item }) : null;
             if (!fire) core.notice('No FIRE_TOKEN yet: the dispatcher lists work and keeps the Merge list, but starts no worker (BLUE-CHECKLIST.md).');
-            const result = await run({
-              api: githubApi(github, { owner, repo }),
-              repo: `${owner}/${repo}`,
-              conflictsFor: async (candidates, others) => gitConflicts({ candidates, others, git }),
-              fire,
-              log: (l) => core.info(l),
-            });
-            await core.summary.addRaw(result.summary).write();
+            try {
+              const result = await run({
+                api: githubApi(github, { owner, repo }),
+                repo: `${owner}/${repo}`,
+                conflictsFor: async (candidates, others) => gitConflicts({ candidates, others, git }),
+                fire,
+                log: (l) => core.info(l),
+                warn: (l) => core.warning(l),
+              });
+              await core.summary.addRaw(result.summary).write();
+            } catch (e) {
+              // A failed fire still updated the Merge list and the alert (dispatch.js run());
+              // the job fails so the failure shows.
+              if (e.summary) await core.summary.addRaw(e.summary).write();
+              core.setFailed(e.message);
+            }

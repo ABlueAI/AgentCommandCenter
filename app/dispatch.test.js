@@ -54,6 +54,12 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   const waits = { labels: [{ name: 'waits-for-merge' }], draft: true, comments: [review(30)], body: '- **Ready to merge:** no (waits for #9; conflicts in a.js)' };
   assert(steps(pr(1, { ...waits, blockers: { 9: 'merged' } })).some((s) => /blocker #9 merged/.test(s)), 'a wait whose blocker merged needs a step');
   assert(steps(pr(1, { ...waits, blockers: { 9: 'open' } })).length === 0, 'a wait whose blocker is open needs none');
+  assert(steps(pr(1, { ...waits, body: '- **Ready to merge:** no' })).some((s) => /names no blocker/.test(s)), 'a waits-for-merge label with no blocker named needs a step');
+  assert(steps(pr(1, { reviews: [{ user: { login: d.CODEX_BOT }, submitted_at: ago(30), body: 'One finding' }] })).some((s) => /Codex/.test(s)), 'an unanswered Codex review with a body needs a step');
+  assert(steps(pr(1, { reviews: [{ user: { login: d.CODEX_BOT }, submitted_at: ago(30), body: '' }] })).length === 0, 'a Codex review with no body is not a finding');
+  assert(steps(pr(1, { checks: [...green, { name: 'dispatcher-scan', status: 'completed', conclusion: 'failure' }] })).length === 0 &&
+    d.facts(pr(1, { checks: [...green, { name: 'dispatcher-scan', status: 'in_progress' }] }), NOW).ciGreen, 'the dispatcher\'s own check runs are not the PR\'s CI');
+  assert(d.facts(pr(1, { headDate: undefined }), NOW).lastActivity === 0, 'a missing head date does not break the run');
 }
 
 // ---------- step 0 a, b, c and e: the work list ----------
@@ -71,29 +77,47 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     pr(18, { ...failing, body: `<!-- runner-lock: expires=${new Date(NOW + 3600000).toISOString().slice(0, 16)}Z session=s -->` }),
     pr(19, { ...failing, body: `<!-- runner-lock: expires=${new Date(NOW - 3600000).toISOString().slice(0, 16)}Z session=s -->` }),
     pr(20, { ...failing, headDate: ago(10) }),
+    pr(21, { ...failing, title: 'R2: from a fork', head: { sha: 'f', repo: { full_name: 'someone/fork' } } }),
+    pr(22, { ...failing, title: 'R3: someone else', user: { login: 'someone' } }),
+    pr(23, { ...failing, title: 'R1: on hold', labels: [{ name: 'hold' }] }),
+    pr(24, { ...failing, reviews: [{ user: { login: d.CODEX_BOT }, submitted_at: ago(5), body: '' }] }),
   ];
-  const allPrs = [{ title: 'R1: decisions', state: 'open' }, { title: 'R2: Context diet', state: 'open' }, { title: 'R3: old', state: 'closed', merged_at: null }, { title: 'R4: merged', state: 'closed', merged_at: ago(9) }];
+  const mine = { user: { login: d.AGENT }, head: { repo: { full_name: REPO } } };
+  const allPrs = [{ ...mine, title: 'R1: decisions', state: 'open' }, { ...mine, title: 'R2: Context diet', state: 'open' }, { ...mine, title: 'R3: old', state: 'closed', merged_at: null },
+    { ...mine, title: 'R4: merged', state: 'closed', merged_at: ago(9) }, { title: 'R5: a fork claims it', state: 'open', user: { login: 'someone' }, head: { repo: { full_name: 'someone/fork' } } }];
   const w = d.workList({ open, allPrs, repo: REPO, now: NOW });
-  assert(w.a.map((i) => i.id).join() === 'PR #10', 'a: the R-item PR that needs a step');
-  assert(w.b.map((i) => i.id).join() === 'R3,R5', 'b: R-items with no open or merged PR (a closed, unmerged one does not count)');
+  assert(w.a.map((i) => i.id).join() === 'PR #10', 'a: the agent\'s R-item PR that needs a step; a fork\'s, someone else\'s and a held one are never work');
+  assert(w.b.map((i) => i.id).join() === 'R3,R5', 'b: R-items with no open or merged agent PR (a closed, unmerged one does not count, nor a fork\'s PR with the title)');
   assert(w.c.map((i) => i.n).join() === '11,19', 'c: agent PRs needing a step, without needs-blue, hold, the status PR, Dependabot, forks, recent activity or a live lock (a stale lock does not count)');
-  assert(w.skipped.map((s) => s.n).sort().join() === '17,18,20', 'skipped: comment or push in the last 20 minutes, and a live runner lock');
+  assert(w.skipped.map((s) => s.n).sort().join() === '17,18,20,24', 'skipped: comment, review or push in the last 20 minutes, and a live runner lock');
   assert(d.firstItem(w).id === 'PR #10', 'a worker takes a before b before c');
-  const idle = d.workList({ open: [pr(30)], allPrs: ['R1', 'R2', 'R3', 'R4', 'R5'].map((r) => ({ title: `${r}: x`, state: 'open' })), repo: REPO, now: NOW });
+  const idle = d.workList({ open: [pr(30)], allPrs: ['R1', 'R2', 'R3', 'R4', 'R5'].map((r) => ({ title: `${r}: x`, state: 'open', user: { login: d.AGENT }, head: { repo: { full_name: REPO } } })), repo: REPO, now: NOW });
   assert(!d.firstItem(idle), 'no work: idle');
 }
 
 // ---------- merge list, dead-man and fire budget ----------
 {
-  const ready = pr(40, { reactions: [thumb(30)], body: '- **Ready to merge:** READY TO MERGE' });
-  const open = [ready, pr(41, { reactions: [thumb(30)] }), pr(42, { draft: true, reactions: [thumb(30)], body: '- **Ready to merge:** READY TO MERGE' }), pr(43, { reactions: [thumb(30)], body: '- **Ready to merge:** READY TO MERGE' })];
-  const list = d.mergeList({ open, now: NOW, conflicts: { 43: [40] } });
-  assert(list.map((p) => p.number).join() === '40', 'the merge list: CI green, Codex thumb after head, TLDR ready, out of draft, test-merge clean');
+  const R = '- **Ready to merge:** READY TO MERGE';
+  const ok = { reactions: [thumb(30)], body: R, comments: [review(40)] };
+  const ready = pr(40, ok);
+  const open = [ready, pr(41, { ...ok, body: '- **Ready to merge:** no (draft)' }), pr(42, { ...ok, draft: true }), pr(43, ok),
+    pr(44, { ...ok, reactions: [] }), pr(45, { ...ok, comments: [] }), pr(46, { ...ok, head: { sha: 'f', repo: { full_name: 'someone/fork' } } }),
+    pr(47, { ...ok, user: { login: 'someone' } }), pr(48, { ...ok, labels: [{ name: 'needs-blue' }] }),
+    pr(49, { ...ok, body: '- **Ready to merge:** no (draft; READY TO MERGE once #12 merges)' }), pr(50, { ...ok, body: '- **Ready to merge:** no (not ready to merge until Codex passes)' }),
+    pr(51, { ...ok, body: '- **Ready to merge:** NOT READY: no Codex pass' }), pr(52, { ...ok, body: '- **Ready to merge:** yes' })];
+  const list = d.mergeList({ open, now: NOW, conflicts: { 43: [40] }, repo: REPO });
+  assert(list.map((p) => p.number).join() === '40,52', 'the merge list: agent PR from this repo, CI green, Codex thumb after head, reviewed since head, TLDR line starts READY TO MERGE or yes, out of draft, no hold label, test-merge clean');
+  assert(list.leftOff.map((l) => l.n).join() === '43,44,45' && /conflicts with #40/.test(list.leftOff[0].why.join()) && /no Codex 👍/.test(list.leftOff[1].why.join()) && /Independent review/.test(list.leftOff[2].why.join()),
+    'a PR whose TLDR says READY TO MERGE but is left off is named with the reason');
   const text = d.renderMergeList({ ready: list, work: { a: [], b: [{ id: 'R5', steps: ['no PR yet'] }], c: [] }, now: NOW, fires: [] });
-  assert(text.startsWith(d.MARKER) && text.includes('- READY TO MERGE: #40') && text.includes('- R5: no PR yet') && text.includes('Merge order: any order: #40'), 'the Merge list issue body');
-  assert(!d.renderMergeList({ ready: [pr(1, { title: 'thanks @someone' })], work: { a: [], b: [], c: [] }, now: NOW }).includes('@someone'), 'the Merge list mentions nobody');
+  assert(text.startsWith(d.MARKER) && text.includes('- READY TO MERGE: #40') && text.includes('- Left off: #43') && text.includes('- R5: no PR yet') && text.includes('Merge order: any order: #40'), 'the Merge list issue body');
+  const hostile = d.renderMergeList({ ready: [pr(1, { title: 'thanks @someone ![x](https://e.vil/i.png) [link](https://e.vil) <b>' })], work: { a: [], b: [], c: [] }, now: NOW });
+  assert(!hostile.includes('@someone') && !/\]\(|<b>/.test(hostile), 'the Merge list carries no mention, link, image or markup from a title');
 
   const work = { a: [], b: [{ id: 'R5', steps: [] }], c: [], skipped: [] };
+  const fresh = { a: [{ id: 'PR #9', steps: [], waitingSince: NOW - 10 * 60000 }], b: [], c: [], skipped: [] };
+  assert(d.deadMan({ work: fresh, lastWorkerActivity: ago(500), now: NOW }) === null, 'no alert for work that has waited under 60 minutes, however long the workers were idle');
+  assert(d.deadMan({ work: { ...fresh, a: [{ ...fresh.a[0], waitingSince: NOW - 70 * 60000 }] }, lastWorkerActivity: ago(500), now: NOW }), 'an alert once a PR item waited over 60 minutes with idle workers');
   const none = { a: [], b: [], c: [], skipped: [] };
   assert(d.deadMan({ work: none, lastWorkerActivity: ago(500), now: NOW }) === null, 'no alert without work');
   assert(d.deadMan({ work, lastWorkerActivity: ago(30), now: NOW }) === null, 'no alert when a worker was active within 60 minutes');
@@ -106,7 +130,8 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(d.shouldFire({ work, lastWorkerActivity: ago(5), fires: [], now: NOW }).fire === false, 'no fire while a worker was active in the last 15 minutes');
   const f = d.shouldFire({ work, lastWorkerActivity: ago(40), fires: [ago(70)], now: NOW });
   assert(f.fire && f.item === 'R5' && f.fires.length === 1, 'fires the first item and keeps only the last hour\'s fires');
-  const six = Array.from({ length: d.FIRE_BUDGET_PER_HOUR }, (_, k) => ago(5 + k));
+  assert(/under 10 minutes/.test(d.shouldFire({ work, lastWorkerActivity: ago(40), fires: [ago(4)], now: NOW }).why), 'never two fires within 10 minutes, whatever event runs it');
+  const six = Array.from({ length: d.FIRE_BUDGET_PER_HOUR }, (_, k) => ago(12 + k));
   assert(/budget/.test(d.shouldFire({ work, lastWorkerActivity: ago(40), fires: six, now: NOW }).why), `at most ${d.FIRE_BUDGET_PER_HOUR} fires an hour, under the 30-an-hour /fire limit`);
   assert(d.FIRE_BUDGET_PER_HOUR < d.FIRE_LIMIT_PER_HOUR, 'the fire budget stays under the routine limit');
   assert(d.parseFires(d.renderMergeList({ ready: [], work: none, now: NOW, fires: [ago(1), ago(2)] })).length === 2, 'the fire log round-trips through the issue body');
@@ -157,7 +182,7 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
         commit: async () => ({ commit: { committer: { date: ago(120) } } }),
         comments: async () => [], reviews: async () => [], reviewComments: async () => [], reactions: async () => [],
         events: async () => [{ type: 'PushEvent', actor: { login: d.AGENT }, created_at: ago(90) }],
-        findIssue: async () => null,
+        findIssues: async () => [],
         createIssue: async (body) => { log.push(['create', body]); return { number: 1, node_id: 'N', body }; },
         updateIssue: async (n, body) => log.push(['update', n, body]),
         comment: async (n, body) => log.push(['comment', n, body]),
@@ -173,25 +198,70 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   const fired = [];
   const r2 = await d.run({ api: rw.api, repo: REPO, now: NOW, fire: async (i) => fired.push(i) });
   assert(rw.log[0][0] === 'create' && rw.log[1][0] === 'pin', 'a main event creates and pins the Merge list issue');
+  const src = fs.readFileSync(path.join(__dirname, '..', '.github', 'scripts', 'dispatch.js'), 'utf8');
+  assert(/issues\.create\(\{ owner, repo, title: MERGE_LIST_TITLE, body, labels: \['hold'\] \}\)/.test(src), 'the Merge list issue is labelled hold, so no lane takes it as a task');
+  assert(d.facts(pr(1, { user: { login: 'mako-agents[bot]' }, comments: [{ user: { login: 'mako-agents[bot]' }, created_at: ago(30), body: '## Independent review (Opus)' }] }), NOW).reviewedHead, 'every agent login counts (agent-logins.js)');
   assert(rw.log.some((x) => x[0] === 'comment' && x[2].includes('NOT READY: workers idle')), 'and posts the dead-man alert when work waited 90 idle minutes');
   assert(fired.join() === 'PR #60' && r2.fireResult === 'fired PR #60', 'and fires the first item');
   const nofire = fake();
   const r3 = await d.run({ api: nofire.api, repo: REPO, now: NOW, fire: null });
   assert(/skipped: no FIRE_TOKEN secret yet \(would have fired PR #60\)/.test(r3.fireResult), 'without the token it logs that it skipped');
   const pinFails = fake({ pin: async () => { throw new Error('no GraphQL'); } });
-  const notes = [];
-  await d.run({ api: pinFails.api, repo: REPO, now: NOW, log: (l) => notes.push(l) });
-  assert(notes.some((l) => /could not pin the Merge list issue \(#1\)/.test(l)), 'a failed pin is logged, not dropped');
+  const warns = [];
+  await d.run({ api: pinFails.api, repo: REPO, now: NOW, warn: (l) => warns.push(l) });
+  assert(warns.some((l) => /could not pin the Merge list issue \(#1\)/.test(l)), 'a failed pin is a warning, not dropped');
+
+  // Steady state: the issue exists, its fire log and the alert throttle are read back from it.
+  const existing = (fires, comments = []) => fake({
+    findIssues: async () => [{ number: 7, user: { login: 'github-actions[bot]' }, body: d.renderMergeList({ ready: [], work: { a: [], b: [], c: [] }, now: NOW, fires }) }],
+    comments: async (n) => (n === 7 ? comments : []),
+  });
+  const full = existing(Array.from({ length: d.FIRE_BUDGET_PER_HOUR }, (_, k) => ago(12 + k)));
+  const calledFull = [];
+  const r4 = await d.run({ api: full.api, repo: REPO, now: NOW, fire: async (i) => calledFull.push(i) });
+  assert(calledFull.length === 0 && /budget/.test(r4.fireResult) && full.log.some((x) => x[0] === 'update' && x[1] === 7) && !full.log.some((x) => x[0] === 'create'),
+    'the fire budget is read back from the existing issue, which is updated, not recreated');
+  const throttled = existing([], [{ user: { login: 'github-actions[bot]' }, created_at: ago(20), body: `${d.ALERT_MARKER}\nold alert` }]);
+  await d.run({ api: throttled.api, repo: REPO, now: NOW, fire: async () => {} });
+  assert(!throttled.log.some((x) => x[0] === 'comment'), 'an alert posted 20 minutes ago is not posted again');
+  const two = fake({ findIssues: async () => [{ number: 3, body: '' }, { number: 8, body: '' }] });
+  const w2 = [];
+  await d.run({ api: two.api, repo: REPO, now: NOW, warn: (l) => w2.push(l) });
+  assert(w2.some((l) => /2 open "Merge list" issues \(#3, #8\); using #3/.test(l)) && !two.log.some((x) => x[0] === 'create'), 'two Merge list issues: warns and uses the oldest, never adds a third');
+
+  // A failed fire still updates the issue and the alert, counts toward the budget, then fails the run.
+  const failing = fake();
+  let thrown = null;
+  try { await d.run({ api: failing.api, repo: REPO, now: NOW, fire: async () => { throw new Error('/fire returned 500; no retry'); } }); } catch (e) { thrown = e; }
+  const body = (failing.log.find((x) => x[0] === 'create') || [])[1] || '';
+  assert(thrown && /FIRE FAILED for PR #60/.test(thrown.message) && thrown.summary && d.parseFires(body).length === 1 && body.includes('NOT READY: the last worker start failed') && failing.log.some((x) => x[0] === 'comment'),
+    'a failed fire is recorded, shown in the issue, the alert still runs, and the run fails visibly');
+
+  // Read-only runs never fire; blockers are looked up.
+  const roFire = [];
+  await d.run({ api: fake().api, repo: REPO, now: NOW, writes: false, fire: async (i) => roFire.push(i) });
+  assert(roFire.length === 0, 'a read-only run never fires, even with a fire function');
+  const blocked = fake({
+    openPulls: async () => [{ number: 61, title: 'Fix #1: x', draft: true, user: { login: d.AGENT }, head: { sha: 's', repo: { full_name: REPO } }, labels: [{ name: 'waits-for-merge' }] }],
+    pull: async (n) => (n === 9 ? { number: 9, state: 'closed', merged_at: ago(5) } : pr(n, { draft: true, labels: [{ name: 'waits-for-merge' }], body: '- **Ready to merge:** no (waits for #9; conflicts in a.js)' })),
+    comments: async () => [review(30)],
+  });
+  const rb = await d.run({ api: blocked.api, repo: REPO, now: NOW, writes: false });
+  assert(rb.work.c.some((i) => i.n === 61 && i.steps.some((x) => /blocker #9 merged/.test(x))), 'a blocker read as merged makes its wait a builder step');
 
   // ---------- the workflow ----------
-  const yml = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'dispatch.yml'), 'utf8');
-  const job = (name) => { const i = yml.indexOf(`\n  ${name}:\n`); const j = yml.indexOf('\n  ', i + 3 + name.length) ; const rest = yml.slice(i + 1); const next = rest.slice(1).search(/\n  [a-z]+:\n/); return next < 0 ? rest : rest.slice(0, next + 1); };
+  const yml = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'dispatch.yml'), 'utf8').replace(/\r\n/g, '\n'); // Windows checkouts are CRLF
+  const job = (name) => { const i = yml.indexOf(`\n  ${name}:\n`); if (i < 0) return ''; const rest = yml.slice(i + 1); const next = rest.slice(1).search(/\n  [a-z]+:\n/); return next < 0 ? rest : rest.slice(0, next + 1); };
   const scan = job('scan');
   const dispatch = job('dispatch');
   assert(!/pull_request_target/.test(yml.replace(/^#.*$/gm, '')), 'no pull_request_target trigger');
   for (const ev of ['workflow_run:', 'pull_request:', 'pull_request_review:', 'issues:', 'push:', "cron: '*/10 * * * *'"]) assert(yml.includes(ev), `triggers on ${ev}`);
-  assert(/workflows: \[CI\]/.test(yml) && /^name: CI$/m.test(fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ci.yml'), 'utf8')), 'workflow_run names the CI workflow');
+  assert(/workflows: \[CI\]/.test(yml) && /^name: CI\r?$/m.test(fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ci.yml'), 'utf8')), 'workflow_run names the CI workflow');
   assert(/^permissions:\n  contents: read\n/m.test(yml), 'the default token is read-only');
+  assert(!/^concurrency:/m.test(yml) && /concurrency:\n      group: dispatcher-dispatch/.test(dispatch), 'only the writing job has a concurrency group');
+  assert(/name: dispatcher-scan/.test(scan) && /name: dispatcher-dispatch/.test(dispatch), 'the jobs carry the dispatcher- names facts() leaves out of CI');
+  const prTypes = (/\n  pull_request:\n(?:\s*#.*\n)*\s*types: \[([^\]]*)\]/.exec(yml) || [])[1] || '';
+  assert(prTypes && !/synchronize|labeled/.test(prTypes), `no synchronize or label PR events, for the API budget (${prTypes})`);
   assert(/if: github\.event_name == 'pull_request' \|\| github\.event_name == 'pull_request_review'/.test(scan) && !/issues: write/.test(scan) && !/secrets\./.test(scan) && !/environment:/.test(scan) && /writes: false/.test(scan),
     'the PR-event job is read-only: no issues write, no secrets, no environment');
   assert(/if: github\.event_name != 'pull_request' && github\.event_name != 'pull_request_review'/.test(dispatch) && /environment: worker-fire/.test(dispatch) && /issues: write/.test(dispatch),
@@ -200,6 +270,7 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert((yml.match(/^\s+persist-credentials: false$/gm) || []).length === 2 && (yml.match(/uses: actions\/checkout@/g) || []).length === 2, 'no checkout keeps credentials');
 
   const worker = fs.readFileSync(path.join(__dirname, '..', 'docs', 'WORKER.md'), 'utf8').replace(/\s+/g, ' ');
+  assert(worker.includes('anyone else\'s PR with such a title, a fork\'s included, is never work and never a claim'), 'docs/WORKER.md step 0 takes only the agent\'s own R-item PRs');
   assert(worker.includes('Each checks GitHub for work first and exits before reading anything if there\'s none.') && worker.includes('print "WORKER <X>: idle exit" and end. Read nothing else.') && worker.includes('`.github/scripts/dispatch.js` applies these same rules in CI'),
     'docs/WORKER.md holds step 0 and names the dispatcher as its CI copy');
 
