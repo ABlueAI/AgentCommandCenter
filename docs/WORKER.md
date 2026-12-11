@@ -45,8 +45,8 @@ none." Do this first, before reading any other file.
         merge" line doesn't say READY TO MERGE;
       - GitHub reports it can't merge (conflict with `main`);
       - it is a draft with CI green and the review loop not finished;
-      - it carries `waits-for-merge` and its blocker has merged or closed, or its TLDR names no
-        blocker ("waits for #N").
+      - it carries `waits-for-merge` and either its blocker has merged or closed, or its TLDR names
+        no blocker ("waits for #N").
    e. In every list, skip a PR that anyone pushed to or commented on in the last 20 minutes, and any
       PR under a runner lock.
 3. If a, b and c are all empty, print "WORKER <X>: idle exit" and end. Read nothing else.

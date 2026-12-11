@@ -177,8 +177,8 @@ function shouldFire({ work, lastWorkerActivity, fires, now }) {
 // ---------- rendering ----------
 
 // Titles are outside text: no mentions, links, images or markup reach the pinned issue. A bare URL's
-// "://" is broken too, so GitHub doesn't autolink it (run 2 finding).
-const plain = (text) => noMentions(text).replace(/:\/\//g, ': / / ').replace(/[[\]()!<>`*_|#]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+// "://" and a bare "www." are broken too, so GitHub doesn't autolink them (run 2 and run 3 findings).
+const plain = (text) => noMentions(text).replace(/:\/\//g, ': / / ').replace(/\bwww\./gi, 'www .').replace(/[[\]()!<>`*_|#]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
 
 function renderMergeList({ ready, work, mergeOrderNote, now, fires, fireNote = '' }) {
   const lines = [MARKER, `Updated ${new Date(now).toISOString()} by the dispatcher (.github/workflows/dispatch.yml). It lists, never merges.`, ''];

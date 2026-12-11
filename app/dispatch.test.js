@@ -293,9 +293,10 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     assert(calls === 2, 'paging stops once every R-item has a claim');
     assert(!d.allClaimed(newer, repo), 'without the older page the R-items are unclaimed');
     assert(!d.plain('see https://evil.example/x').includes('://'), 'a bare URL in a title is broken so GitHub does not autolink it');
+    assert(!/www\./i.test(d.plain('see www.evil.example and WWW.other.example')), 'a bare www. address in a title is broken so GitHub does not autolink it');
     const worker = fs.readFileSync(path.join(__dirname, '..', 'docs', 'WORKER.md'), 'utf8').replace(/\s+/g, ' ');
     assert(worker.includes('authored by an agent login (`ABlueAgent` or another login in `.github/scripts/agent-logins.js`)'), 'docs/WORKER.md step 0 takes every agent login, as the script does');
-    assert(worker.includes('or its TLDR names no blocker ("waits for #N")'), 'docs/WORKER.md step 0 d has the waits-for-merge-with-no-blocker step the script has');
+    assert(worker.includes('it carries `waits-for-merge` and either its blocker has merged or closed, or its TLDR names no blocker ("waits for #N")'), 'docs/WORKER.md step 0 d has the waits-for-merge-with-no-blocker step the script has');
   }
 
   process.stdout.write(`\ndispatch: ${passed} passed, ${failed} failed\n`);
