@@ -146,6 +146,7 @@ function fixture(over = {}) {
   assert(p3.includes('no row on main') && p3.includes('S09'), 'a row ID with no row on main is listed, not failed');
 
   throwsBrain(() => brain.pack(ctx, 'row', 'S77'), /plan row S77 not found/, 'an unknown row fails loudly');
+  throwsBrain(() => brain.pack(ctx, 'row', 'S0(2|.*)+$'), /bad row id/, 'a row ID that is not an ID is refused before any matching (CodeQL)');
   throwsBrain(() => brain.pack(ctx, 'decision', 'D-150'), /D-150 not found/, 'an unknown decision fails loudly');
   throwsBrain(() => brain.pack(ctx, 'step', '99'), /step 99 not found/, 'an unknown step fails loudly');
   throwsBrain(() => brain.pack(ctx, 'colour', '1'), /unknown pack kind/, 'an unknown kind fails loudly');

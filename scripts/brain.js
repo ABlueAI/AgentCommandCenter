@@ -369,7 +369,9 @@ function rowSlices(ctx, id) {
   const num = /^[A-Z]+(\d+)$/.exec(id);
   for (const h of ctx.heads.plan) {
     if (!/details/i.test(h.text)) continue;
-    let hit = new RegExp(`\\b${id}\\b`).test(h.text);
+    // Word match without building a regex from the caller's ID (CodeQL: regular expression
+    // injection): the heading's own ID tokens are compared as strings.
+    let hit = (h.text.match(/\b[A-Z]{1,2}\d{1,3}\b/g) || []).includes(id);
     for (const m of h.text.matchAll(/\b([A-Z])(\d{2})\s+to\s+\1(\d{2})\b/g)) {
       if (num && id.startsWith(m[1]) && +num[1] >= +m[2] && +num[1] <= +m[3]) hit = true;
     }
@@ -485,6 +487,7 @@ function pack(ctx, kind, rawId, { offline = false, gh = ghItem } = {}) {
   let header;
   if (kind === 'row') {
     const id = String(rawId).toUpperCase();
+    if (!/^[A-Z]{1,2}\d{1,3}$/.test(id)) fail(`bad row id "${rawId}" (expected S95 or R2)`);
     main = rowSlices(ctx, id);
     if (!main.length) fail(`plan row ${id} not found in docs/PLAN-1.1.md`);
     skip.row = id;
