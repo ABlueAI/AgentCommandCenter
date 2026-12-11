@@ -616,7 +616,7 @@ const LEDGER = 'admission-ledger.json';
     }
     const MODE_KEY = 'BLUE_HELM_CONTROLLED_WEBFETCH_MODE';
     const GRANT = "--allowedTools 'WebFetch(domain:example.com)'";
-    const DENIALS = '--disallowedTools Bash Glob NotebookEdit';
+    const DENIALS = '--disallowedTools Bash Glob NotebookEdit PowerShell Grep Agent Task';
     const userProfileBefore = process.env.USERPROFILE;
     process.env.USERPROFILE = HOME;
 

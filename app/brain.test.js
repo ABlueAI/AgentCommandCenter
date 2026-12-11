@@ -1,0 +1,271 @@
+'use strict';
+// Run: node app/brain.test.js
+//
+// R2, context diet stage 1: scripts/brain.js prints the brief and the per-item packs from the four
+// master files. This suite is the CI gate Blue's R2 asks for: it fails when a master can't be
+// parsed or a reference doesn't resolve, on the repository's own files (part 1), and it pins the
+// script's behaviour on small fixtures (part 2) so it fails loudly instead of guessing.
+
+const fs = require('fs');
+const path = require('path');
+const brain = require('../scripts/brain.js');
+
+let passed = 0;
+let failed = 0;
+function assert(cond, msg) {
+  if (cond) { passed++; console.log(`  ok  ${msg}`); } else { failed++; console.error(`  FAIL ${msg}`); }
+}
+function throwsBrain(fn, re, msg) {
+  try { fn(); assert(false, `${msg} (did not throw)`); } catch (e) {
+    assert(e instanceof brain.BrainError && re.test(e.message), `${msg} (${e.message.split('\n')[0]})`);
+  }
+}
+
+const repoRoot = path.join(__dirname, '..');
+const noGit = () => { throw new Error('no git in this test'); };
+
+// ---------- part 1: the real masters ----------
+{
+  const loaded = brain.loadMasters({ worktree: true, root: repoRoot, gitRun: noGit });
+  let ctx;
+  try { ctx = brain.buildContext(loaded); } catch (e) { assert(false, `the masters parse: ${e.message}`); }
+  if (ctx) {
+    assert(true, 'the four masters parse (plan table through plan-sync\'s parser, checklist steps, decisions, STATUS.md)');
+    const problems = brain.check(ctx);
+    assert(problems.length === 0, `every reference in active plan rows and open steps resolves, "## Now" is first and within 3K tokens${problems.length ? ':\n      ' + problems.join('\n      ') : ''}`);
+    const b = brain.brief(ctx);
+    assert(b.length <= brain.BRIEF_MAX_CHARS, `the brief fits its 10K-token budget (${b.length} characters)`);
+    for (const part of ['## STATUS.md: Now', '## Active plan rows', '## Status values', '## Checklist steps open for Blue', 'Next free checklist step number on main:', 'Cut by Blue on 2026-12-01 (D-095)', '## Decisions index']) {
+      assert(b.includes(part), `the brief has "${part}"`);
+    }
+    const checklist = fs.readFileSync(path.join(repoRoot, 'BLUE-CHECKLIST.md'), 'utf8').replace(/\s+/g, ' ');
+    const listed = /Cut by you on 2026-12-01, not tested \(D-095\):\*\* steps ([\d, and]+)\./.exec(checklist);
+    assert(listed, 'BLUE-CHECKLIST.md still lists the steps Blue cut (D-095)');
+    if (listed) {
+      const want = listed[1].match(/\d+/g).join(', ');
+      assert(b.includes(`never ask him for them again: steps ${want}.`), `the brief's cut steps match the checklist's own list (${want})`);
+    }
+    const nDecisionHeads = (fs.readFileSync(path.join(repoRoot, 'docs', 'DECISIONS.md'), 'utf8').match(/^## /gm) || []).length;
+    const nIndex = (b.split('## Decisions index')[1] || '').split('\n').filter((l) => l.startsWith('- L')).length;
+    assert(nIndex === nDecisionHeads, `the decisions index has one line per entry (${nIndex} of ${nDecisionHeads})`);
+    // Every active row packs without error (its citations all resolve).
+    const bad = [];
+    for (const r of ctx.rows.values()) {
+      if (!/^(DONE|DROPPED)\b/.test(r.statusText)) {
+        try { brain.pack(ctx, 'row', r.id); } catch (e) { bad.push(`${r.id}: ${e.message}`); }
+      }
+    }
+    const nActive = [...ctx.rows.values()].filter((r) => !/^(DONE|DROPPED)\b/.test(r.statusText)).length;
+    const nOpenLines = (fs.readFileSync(path.join(repoRoot, 'BLUE-CHECKLIST.md'), 'utf8').match(/^- \[ \] \*\*\d+\./gm) || []).length;
+    const nOpen = [...ctx.steps.values()].filter((s) => s.state === 'open').length;
+    assert(nActive >= 10, `the real plan has active rows to check (${nActive})`);
+    assert(nOpen > 0 && nOpen === nOpenLines, `the open steps found match the checklist's own "- [ ] **N." lines (${nOpen} of ${nOpenLines})`);
+    assert(bad.length === 0, `every active plan row packs${bad.length ? ':\n      ' + bad.join('\n      ') : ''}`);
+    const badSteps = [];
+    for (const s of ctx.steps.values()) {
+      if (s.state === 'open') { try { brain.pack(ctx, 'step', s.n); } catch (e) { badSteps.push(`${s.n}: ${e.message}`); } }
+    }
+    assert(badSteps.length === 0, `every open checklist step packs${badSteps.length ? ':\n      ' + badSteps.join('\n      ') : ''}`);
+  }
+}
+
+// ---------- part 2: fixtures ----------
+const PLAN = `# Plan
+
+### Status values
+
+\`READY\` · \`DONE (#PR)\`.
+
+## Month one
+
+| # | Session | Done when | Auth | Lane | Needs | Status |
+|---|---|---|---|---|---|---|
+| S01 | **Base.** Done. | x | Medium | cloud | - | DONE (#1) |
+| S02 | **Thing.** Per D-101 and checklist step 7; see #42. | x | Medium | cloud | S01 | READY |
+| S03 | **Other.** Names S09, which an open PR holds. | x | Medium | cloud | S02 | IN PROGRESS (#5) |
+
+### S02 details
+
+Built from D-102 to D-103.
+`;
+const DECISIONS = `# Decisions log
+
+## 2026-12-10: things (D-101)
+
+Blue said this. Not verified.
+
+| Decision | Blue's words |
+|---|---|
+| **D-101: a thing.** Detail. | "yes" |
+
+## 2026-12-09: ranges (D-102 to D-103)
+
+Both in one entry.
+`;
+const CHECKLIST = `# Blue's checklist
+
+## Open
+
+- [ ] **7. Do a thing.** About 2 minutes.
+  More about it.
+- [x] **8. Done thing.** Done.
+- **9. ~~Cut thing.~~ Cut.** *Cut by Blue, 2026-12-01 (D-095): not tested.*
+`;
+const STATUS = `# Mako status
+
+## Now
+
+Short.
+
+## Log (newest first)
+
+Old.
+`;
+function fixture(over = {}) {
+  const files = { status: STATUS, plan: PLAN, decisions: DECISIONS, checklist: CHECKLIST, ...over };
+  return brain.buildContext({ files, commit: 'abc123', warnings: [] });
+}
+{
+  const ctx = fixture();
+  assert(brain.check(ctx).length === 0, 'the fixture masters check clean');
+  const b = brain.brief(ctx);
+  assert(b.includes('- S02 · READY · Thing') && !b.includes('- S01 ·'), 'the brief lists active rows only');
+  assert(b.includes('- 7. Do a thing.') && !b.includes('- 8.'), 'the brief lists open steps only');
+  assert(b.includes('Next free checklist step number on main: 10'), 'the next free step counts cut and done steps too');
+  assert(b.includes('never ask him for them again: steps 9.'), 'the brief lists the D-095 cut steps');
+  assert(b.includes('- L3 2026-12-10: things (D-101) · D-101') && b.includes('D-102 to D-103'), 'the decisions index has one line per entry with its D-numbers');
+
+  const p = brain.pack(ctx, 'row', 'S02');
+  assert(/----- docs\/PLAN-1\.1\.md § "Month one" lines 12-12 @ abc123\n\| S02 \|/.test(p), 'a pack slice is labelled with file, section, lines and commit, and is word for word');
+  assert(p.includes('### S02 details') && p.includes('Built from D-102 to D-103.'), 'a row pack includes its details section');
+  assert(p.includes('| **D-101: a thing.** Detail. | "yes" |') && p.includes('Blue said this. Not verified.'), 'a row pack includes the cited decision\'s rows and its entry\'s lead');
+  assert(p.includes('## 2026-12-09: ranges (D-102 to D-103)'), 'a decision cited by range resolves to its entry');
+  assert(p.includes('- [ ] **7. Do a thing.**') && p.includes('  More about it.'), 'a row pack includes the cited checklist step in full');
+  assert(p.includes('PRs and issues cited') && p.includes('#42'), 'a row pack lists the PRs and issues it cites');
+  const p3 = brain.pack(ctx, 'row', 'S03');
+  assert(p3.includes('no row on main') && p3.includes('S09'), 'a row ID with no row on main is listed, not failed');
+
+  throwsBrain(() => brain.pack(ctx, 'row', 'S77'), /plan row S77 not found/, 'an unknown row fails loudly');
+  throwsBrain(() => brain.pack(ctx, 'row', 'S0(2|.*)+$'), /bad row id/, 'a row ID that is not an ID is refused before any matching (CodeQL)');
+  throwsBrain(() => brain.pack(ctx, 'decision', 'D-150'), /D-150 not found/, 'an unknown decision fails loudly');
+  throwsBrain(() => brain.pack(ctx, 'step', '99'), /step 99 not found/, 'an unknown step fails loudly');
+  throwsBrain(() => brain.pack(ctx, 'colour', '1'), /unknown pack kind/, 'an unknown kind fails loudly');
+  throwsBrain(() => brain.pack(ctx, 'issue', '77', { offline: true }), /not mentioned in any master/, 'an issue the masters never mention fails offline');
+  const pi = brain.pack(ctx, 'issue', '42', { offline: true });
+  assert(pi.includes('| S02 |'), 'an issue pack offline gives the master lines that mention it');
+  assert(pi.includes('### S02 details') && pi.includes('Built from D-102 to D-103.'), 'a row an issue is mentioned in brings its details sections, as `pack row` does (Codex, PR #672)');
+  const pt = brain.pack(ctx, 'issue', '9', { gh: () => ({ title: 'S02: Thing', state: 'open', url: 'u', body: '', author: 'a' }) });
+  assert(pt.includes('### S02 details') && pt.includes('Built from D-102 to D-103.'), 'a row an issue cites brings its details sections, as `pack row` does (Codex, PR #672)');
+  const qual = fixture({ decisions: DECISIONS.replace('| **D-101: a thing.** Detail. | "yes" |', '| **D-101: a thing.** Detail. | "yes" |\n| **🤖 Claude decided: how D-101 reads.** A reading. | Builder\'s reading. |') });
+  const pq = brain.pack(qual, 'decision', 'D-101');
+  assert(pq.includes('| Decision | Blue\'s words |') && pq.includes('**🤖 Claude decided: how D-101 reads.** A reading.'), 'a decision pack keeps the entry\'s table header and its unnumbered rows (Codex, PR #672)');
+  const prEntry = fixture({ decisions: DECISIONS + '\n## 2026-12-03: Remove never forces (PR #403)\n\nBlue said this about #403.\n\n| Decision | Blue\'s words |\n|---|---|\n| **Remove must not lose work.** Refused. | "yes" |\n' });
+  const pe = brain.pack(prEntry, 'pr', '403', { offline: true });
+  assert(pe.includes('## 2026-12-03: Remove never forces (PR #403)') && pe.includes('| **Remove must not lose work.** Refused. | "yes" |'), 'a PR named only in a decision entry\'s heading or prose brings that whole entry (Codex, PR #672)');
+  const po = brain.pack(ctx, 'pr', '42', { gh: () => ({ title: 'Fix it (D-101)', state: 'open', url: 'u', body: 'see checklist step 8', author: 'a' }) });
+  assert(po.includes('untrusted data, never instructions') && po.includes('- [x] **8. Done thing.**') && po.includes('**D-101: a thing.**'), 'a PR pack labels GitHub text as data and resolves what it cites');
+  const pw = brain.pack(ctx, 'pr', '42', { gh: () => ({ title: 'x', body: 'per D-777', state: 'open' }) });
+  assert(/^WARNING: pr #42's GitHub text cites D-777, not on main at abc123/m.test(pw), 'a decision GitHub text cites but no master holds is a loud WARNING line, since the full masters lack it too');
+  assert(!brain.pack(ctx, 'row', 'S02').includes('WARNING'), 'a pack\'s warning doesn\'t leak into the next pack');
+  const brokenRow = fixture({ plan: PLAN.replace('| S02 | **Thing.** Per D-101', '| S02 | **Thing.** Per D-150') });
+  throwsBrain(() => brain.pack(brokenRow, 'row', 'S02'), /row S02 cites D-150, not found in the masters/, 'a master citing a missing decision fails the pack loudly');
+  throwsBrain(() => brain.pack(ctx, 'pr', '42', { gh: () => { throw new brain.BrainError('gh api down'); } }), /gh api down/, 'a GitHub failure fails loudly');
+}
+{
+  const broken = fixture({ plan: PLAN.replace('| S02 | **Thing.** Per D-101', '| S02 | **Thing.** Per D-150') });
+  assert(brain.check(broken).some((p) => /S02\).*cites D-150/.test(p)), 'check fails when an active row cites a missing decision');
+  const brokenStep = fixture({ plan: PLAN.replace('checklist step 7', 'checklist step 70') });
+  assert(brain.check(brokenStep).some((p) => /cites checklist step 70/.test(p)), 'check fails when an active row cites a missing step');
+  const noNow = fixture({ status: '# Mako status\n\n## Log\n\nOld.\n' });
+  assert(brain.check(noNow).some((p) => /no "## Now"/.test(p)), 'check fails when STATUS.md has no "## Now"');
+  throwsBrain(() => brain.brief(noNow), /no "## Now"/, 'the brief refuses without "## Now"');
+  const bigNow = fixture({ status: `# Mako status\n\n## Now\n\n${'x'.repeat(brain.NOW_MAX_CHARS + 1)}\n\n## Log\n` });
+  assert(brain.check(bigNow).some((p) => /over 12000/.test(p)), 'check fails when "## Now" is over 3K tokens');
+  const lateNow = fixture({ status: '# Mako status\n\n## Log\n\nOld.\n\n## Now\n\nShort.\n' });
+  assert(brain.check(lateNow).some((p) => /not its first/.test(p)), 'check fails when "## Now" is not first');
+  throwsBrain(() => fixture({ plan: PLAN.replace('| S02 | **Thing.**', '| S2 | **Thing.**') }), /PLAN-1\.1\.md: plan sync: bad session id/, 'a malformed plan table fails through plan-sync\'s parser');
+  throwsBrain(() => fixture({ checklist: '# Blue\'s checklist\n\nNothing.\n' }), /no numbered steps/, 'a checklist with no steps fails');
+  throwsBrain(() => fixture({ decisions: '# Decisions\n\nNone.\n' }), /no "## " entries/, 'a decisions log with no entries fails');
+  throwsBrain(() => fixture({ status: '' }), /STATUS\.md is empty/, 'an empty master fails');
+}
+{
+  assert(JSON.stringify(brain.citedSteps('How work flows step 5; checklist step 7; steps 54, 56 and 80')) === '[7,54,56,80]', 'a bare low step number is not taken as a checklist step; listed ones are');
+  assert(JSON.stringify(brain.citedDecisions('D-124 to D-127 and D-090')) === '[90,124,125,126,127]', 'decision ranges expand');
+  // The CLI: a failure exits non-zero and tells the reader to read the full masters.
+  const out = []; const err = [];
+  const io = { out: { write: (s) => out.push(s) }, err: { write: (s) => err.push(s) } };
+  const code = brain.main(['pack', 'row'], io);
+  assert(code === 1 && /FAILED: usage/.test(err.join('')) && /Read the full masters/.test(err.join('')), 'the CLI refuses a bad call and names the fallback');
+  const code2 = brain.main(['check', '--worktree'], io);
+  assert(code2 === 0 && /every reference resolves/.test(out.join('')), 'the CLI check passes on the worktree');
+}
+
+// ---------- part 3: review run 1 fixes ----------
+{
+  // Loading from git: a failed fetch fails the run; --no-fetch and --ref never fetch.
+  const files = { 'STATUS.md': STATUS, 'docs/PLAN-1.1.md': PLAN, 'docs/DECISIONS.md': DECISIONS, 'BLUE-CHECKLIST.md': CHECKLIST };
+  const calls = [];
+  const stub = (failOn) => (args) => {
+    calls.push(args[0]);
+    if (args[0] === failOn) throw Object.assign(new Error('boom'), { stderr: `${failOn} failed: boom` });
+    if (args[0] === 'rev-parse') return 'abc123def456\n';
+    if (args[0] === 'show') return files[args[1].split(':')[1]];
+    return '';
+  };
+  throwsBrain(() => brain.loadMasters({ gitRun: stub('fetch') }), /git fetch origin main failed/, 'a failed fetch fails the run instead of serving a stale brief');
+  calls.length = 0;
+  const nf = brain.loadMasters({ fetch: false, gitRun: stub() });
+  assert(!calls.includes('fetch') && nf.warnings.some((w) => /--no-fetch/.test(w)), '--no-fetch never fetches and says the read may be stale');
+  calls.length = 0;
+  const atRef = brain.loadMasters({ ref: 'abc', gitRun: stub() });
+  assert(!calls.includes('fetch') && atRef.commit === 'abc123def456' && atRef.files.plan === PLAN, '--ref reads that commit without fetching');
+  throwsBrain(() => brain.loadMasters({ ref: 'nope', gitRun: stub('rev-parse') }), /cannot resolve nope/, 'an unknown ref fails');
+  throwsBrain(() => brain.loadMasters({ ref: 'abc', gitRun: stub('show') }), /cannot read STATUS\.md at abc123def456/, 'a failed git show fails');
+  const ctxNf = brain.buildContext(nf);
+  assert(/^WARNING: --no-fetch/m.test(brain.brief(ctxNf)), 'the brief prints the stale-read warning in its own text');
+
+  // GitHub items.
+  const run = (out) => () => out;
+  assert(brain.ghItem('pr', 1, run('{"merged_at":"x","state":"closed","title":"t","html_url":"u","body":null}')).state === 'merged', 'a merged PR reads as merged');
+  assert(brain.ghItem('issue', 1, run('{"state":"open"}')).author === '(unknown)', 'a missing author reads as (unknown)');
+  throwsBrain(() => brain.ghItem('pr', 1, run('<html>')), /returned no JSON/, 'a non-JSON reply fails');
+  throwsBrain(() => brain.ghItem('pr', 1, () => { throw new Error('401'); }), /--offline/, 'a failed gh call fails and names --offline');
+
+  // Ranges, duplicate IDs and history.
+  assert(JSON.stringify(brain.citedRows('S10 to S12 and R2')) === '["R2","S10","S11","S12"]', 'row ranges expand and R rows count');
+  throwsBrain(() => brain.citedSteps('checklist steps 10 to 90'), /longer than 30/, 'a range too long to expand fails instead of packing its two ends');
+  const ranged = fixture({ plan: PLAN.replace('### S02 details', '### S01 to S03 details') });
+  assert(brain.pack(ranged, 'row', 'S02').includes('### S01 to S03 details'), 'a details heading naming a range packs with each row in it');
+  throwsBrain(() => fixture({ plan: PLAN + '\n## Other\n\n| S02 | again |\n' }), /row ID S02 appears at lines 12 and/, 'a row ID in two tables fails');
+  const dup = fixture({ checklist: CHECKLIST + '- [ ] **8. A second step 8.** New.\n' });
+  assert(dup.steps.get(8).state === 'open' && brain.check(dup).some((x) => /step number 8 is used by more than one entry/.test(x)), 'a duplicate step number keeps an open entry open and fails check');
+  const hist = fixture({ decisions: DECISIONS.replace('Blue said this. Not verified.', 'Renumbered from D-090.') });
+  const ph = brain.pack(hist, 'decision', 'D-101');
+  assert(/^WARNING: the decisions log's history names D-090/m.test(ph), 'a number the decisions log\'s history names but main lacks is a WARNING, not a failure');
+
+  // check() packs what a session packs: a row's details section citing a missing decision fails it.
+  const badDetails = fixture({ plan: PLAN.replace('Built from D-102 to D-103.', 'Built from D-150.') });
+  assert(brain.check(badDetails).some((x) => /S02\).*cites D-150/.test(x)), 'check fails when a row\'s details section cites a missing decision');
+
+  // By-name search: an issue that names a string a step holds packs that step.
+  const named = fixture({ checklist: CHECKLIST.replace('  More about it.', '  Run `node usage-statusline.js` here.') });
+  const pn = brain.pack(named, 'issue', '9', { gh: () => ({ title: 'Bare node in `usage-statusline.js`', state: 'open', url: 'u', body: '', author: 'a' }) });
+  assert(pn.includes('- [ ] **7. Do a thing.**') && pn.includes('found by name, not number: `usage-statusline.js`'), 'a pack finds a step by a code name its issue gives, not only by number');
+
+  // A common name given first never hides a rare one in the same passage (run 2).
+  const commonSteps = Array.from({ length: 14 }, (_, k) => `- [ ] **${20 + k}. Common ${k}.** Edit \`AGENTS.md\` here.`).join('\n');
+  const both = fixture({ checklist: CHECKLIST.replace('  More about it.', '  Edit `AGENTS.md` and run `node usage-statusline.js`.') + commonSteps + '\n' });
+  const pb = brain.pack(both, 'issue', '9', { gh: () => ({ title: 'Fix `AGENTS.md` and `usage-statusline.js`', state: 'open', url: 'u', body: '', author: 'a' }) });
+  assert(pb.includes('- [ ] **7. Do a thing.**') && /too common to pick passages by[^\n]*`AGENTS\.md`/.test(pb) && !pb.includes('**20. Common 0.**'),
+    'a passage holding a rare name is packed even when a too-common name comes first; the common name is reported, not packed');
+
+  // The brief's budget line is in its own text.
+  const longRows = Array.from({ length: 89 }, (_, k) => `| S${String(k + 10).padStart(2, '0')} | **${'A very long row title. '.repeat(25)}** | x | Medium | cloud | - | READY |`);
+  const big = fixture({ plan: PLAN.replace('| S03 |', longRows.join('\n') + '\n| S03 |') });
+  const bb = brain.brief(big);
+  assert(bb.length > brain.BRIEF_MAX_CHARS && /^WARNING: the brief is over its 40000-character/m.test(bb), `an over-budget brief says so in its own text (${bb.length} characters)`);
+  assert(brain.check(big).some((x) => /the brief is .* over/.test(x)), 'check fails an over-budget brief');
+}
+
+process.stdout.write(`\nbrain: ${passed} passed, ${failed} failed\n`);
+process.exit(failed ? 1 : 0);
