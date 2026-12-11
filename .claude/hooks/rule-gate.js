@@ -101,7 +101,8 @@ function fileGroup(relPath) {
   const rel = relPath.toLowerCase();
   if (rel.startsWith(STATE_DIR + '/')) return null;
   if (/^(agents\.md|claude\.md)$/.test(rel) || /^(\.claude|\.github|agent-roles)\//.test(rel)
-    || /^docs\/(runner|sweeper|codex-builder-lane|worker|rule-register)\.md$/.test(rel)) return 'edit-rules';
+    || /^docs\/(runner|sweeper|codex-builder-lane|worker|rule-register)\.md$/.test(rel)
+    || /^(scripts\/brain\.js|app\/brain\.test\.js)$/.test(rel)) return 'edit-rules';
   if (/^(status\.md|docs\/plan-1\.1\.md)$/.test(rel)) return 'edit-plan';
   if (rel === 'docs/decisions.md') return 'edit-decisions';
   if (rel === 'blue-checklist.md') return 'edit-checklist';

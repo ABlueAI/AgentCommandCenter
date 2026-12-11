@@ -134,6 +134,8 @@ console.log('rule gate: acknowledgement');
   assert(r.code === 2 && r.stderr.includes('GD-1:'), 'git add and git commit in one call still meet the rule-file gate (real git)');
   assert(gate.fileGroup('.claude/hooks/rule-gate.js') === 'edit-rules' && gate.fileGroup('.github/workflows/ci.yml') === 'edit-rules',
     'the gate\'s own hook and CI workflows are rule files');
+  assert(gate.fileGroup('scripts/brain.js') === 'edit-rules' && gate.fileGroup('app/brain.test.js') === 'edit-rules' && gate.fileGroup('app/brain.js') === null,
+    'the brief script and its check are rule files, as AGENTS.md "The shared brain" lists them');
 }
 
 // --- standing guards: each hard rule's break-it test -------------------------------------------
