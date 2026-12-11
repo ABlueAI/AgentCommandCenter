@@ -3,30 +3,47 @@
 ## Now
 
 Written by the PR sweeper's Job D (docs/SWEEPER.md) on every status PR, at most 3K tokens; the
-history below stays the record. Seeded 2026-12-11 by R2's PR (context diet, stage 1); the Log below
-is the coverage record Job D reads, not this section.
+history below stays the record. The Log below is the coverage record Job D reads, not this section.
 
-- **Weekend priority (Blue, 2026-12-11):** the Mako 1.1 build is paused this weekend; scheduled
-  workers take only R1 to R5 and open PRs (worker prompt, quoting Blue: "we can resume the 1.1
-  build once this is settled"). R1 (record the decisions and the plan change) is PR #671; R2
-  (context diet: this brief), R3 (reviewer diet), R4 (dispatcher) and R5 (align the Composer spec)
-  follow. A scoped audit runs 2026-12-16 to 2026-12-19 (builder's reading of the worker prompt; R1
-  records it).
-- **Full tilt** ends 2026-12-12 23:59 ET (Blue, 2026-12-11: "12-12 is correct"; `main` still says
-  12-16 until R1 merges).
-- **The PR sweeper and the evening digest keep running** (Blue, 2026-12-11: "I think keeping the
-  sweeper running is fine").
-- **Open PRs:** read the live list with `gh api repos/ABlueAI/AgentCommandCenter/pulls`; this
-  section names only what changes the next step for most sessions.
+- **Weekend priority (Blue, 2026-12-11; docs/DECISIONS.md, D-128 to D-137):** the Mako 1.1 build is
+  paused this weekend ("Weekend pause" in docs/PLAN-1.1.md); the scheduled workers take the weekend
+  rows (docs/PLAN-1.1.md "Weekend priority (R1 to R7)") and open PRs. Merged on 2026-12-11: R1
+  (decisions and plan change, #671), R2 (context diet: the brief and packs, #672), R3 (reviewer
+  diet, #673) and R5 (the Composer spec aligned with the workers, #675). Open: R4 (dispatcher,
+  #674) and R6 (rule guards, #676), both drafts. Next: R7 (files that trim themselves), then the
+  scoped audit A1, 2026-12-16 to 2026-12-19 (verified: docs/PLAN-1.1.md on `main` 833943c).
+- **The pause holds** until a merged PR records that R2 to R7 are settled and says it has ended
+  (builder's reading recorded by R1 in docs/DECISIONS.md, 2026-12-11).
+- **Full tilt** ends 2026-12-12 at 23:59 Eastern (D-131, on `main` since #671); the PR sweeper
+  keeps its hourly schedule through 2026-12-16 (R1's 🤖 line, docs/DECISIONS.md 2026-12-11).
+- **The PR sweeper and the evening digest keep running** (D-133; Blue, 2026-12-11: "I think keeping
+  the sweeper running is fine").
 - **How to read the brain:** `node scripts/brain.js brief`, then `node scripts/brain.js pack <kind>
-  <id>` for the task; the full masters only on AGENTS.md "The shared brain" triggers.
+  <id>` for the task; the full masters only on AGENTS.md "The shared brain" triggers (R2, merged).
+- **Open PRs:** read the live list with `gh api repos/ABlueAI/AgentCommandCenter/pulls`; every open
+  PR is a draft at this update (verified: GitHub's REST API, 2026-12-11 about 17:40 UTC).
 
 ## Log (newest first)
 
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-11 by the PR sweeper's second status PR of the day (covers main up to d23d219:
+Updated 2026-12-11 by the PR sweeper's third status PR of the day (covers main up to 833943c:
+PR #671, R1: Blue's 2026-12-11 decisions (D-128 to D-137) and the plan change (the weekend pause,
+rows R1 to R7 and the audit A1, S67 dropped); PR #672, R2: the context diet's `scripts/brain.js`
+brief and packs and the tiered read rule; PR #673, R3: the four pre-ready reviewers start without
+CLAUDE.md; PR #675, R5: docs/COMPOSER-V1.md "V14" aligns the Composer with the scheduled workers.
+R1, R2, R3 and R5 become `DONE`: each merged with CI green on its head (7 of 7 checks), R1's
+"Done when" is its merge, R2's and R3's before-and-after evals are in their TLDRs, and R5's spec
+and S80's row are pinned by `app/composer-plan.test.js` (verified: GitHub's REST API, read
+2026-12-11 about 17:45 UTC, shows them merged by ABlueAI between 16:43 and 17:21 UTC; summaries:
+builder's reading of each PR's TLDR). This fire merged `main` into five drafts whose only
+conflicts were in the shared docs: #665 and #662 (docs/DECISIONS.md, docs/PLAN-1.1.md), #500,
+#540 and #170 (docs/PLAN-1.1.md); the other conflicting PRs (#545, #402, #226, #169 and the stale
+#134) conflict in code or rule files and wait on Blue (verified: `git merge-tree` against `main`
+833943c, PR sweeper).
+
+Before that: updated 2026-12-11 by the PR sweeper's second status PR of the day (covers main up to d23d219:
 PR #669, fixes #668: the slice-whole scan's CRLF self-check runs the scan's own line-ending
 helper, so it fails on any checkout if the scan stops turning Windows line ends into LF (test file
 only). No plan row becomes `DONE`: it isn't a plan session's PR (summary: builder's reading of its
