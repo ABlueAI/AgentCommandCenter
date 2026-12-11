@@ -42,7 +42,16 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(steps(pr(1, { checks: [{ status: 'completed', conclusion: 'failure' }] })).includes('a check failed'), 'a failed check needs a step');
   assert(steps(pr(1)).length === 0, 'a ready PR with nothing new needs no step');
   assert(steps(pr(1, { reviewComments: [{ user: { login: d.CODEX_BOT }, created_at: ago(30) }] })).some((s) => /Codex/.test(s)), 'an unanswered Codex inline finding needs a step');
-  assert(steps(pr(1, { reviewComments: [{ user: { login: d.CODEX_BOT }, created_at: ago(30) }], comments: [{ user: { login: d.AGENT }, created_at: ago(10), body: 'Fixed' }] })).length === 0, 'a Codex finding the agent answered later needs no step');
+  // Codex finding on d3b54ef: each finding is answered on its own, never by an agent comment elsewhere.
+  const finding = (id, min, rid) => ({ id, pull_request_review_id: rid, user: { login: d.CODEX_BOT }, created_at: ago(min) });
+  const reply = (to, min, login = d.AGENT) => ({ id: to * 10 + min, in_reply_to_id: to, user: { login }, created_at: ago(min) });
+  assert(steps(pr(1, { reviewComments: [finding(5, 30)], comments: [{ user: { login: d.AGENT }, created_at: ago(10), body: 'Handed over: fix the Codex findings next run' }] })).some((s) => /Codex/.test(s)), 'a handover comment elsewhere on the PR answers no Codex finding');
+  assert(steps(pr(1, { reviewComments: [finding(5, 30), reply(5, 10)] })).length === 0, 'an agent reply in the finding\'s own thread answers it');
+  assert(steps(pr(1, { reviewComments: [finding(5, 30), finding(6, 30), reply(5, 10)] })).some((s) => /Codex/.test(s)), 'answering one finding leaves the other open');
+  assert(steps(pr(1, { reviewComments: [finding(5, 30), reply(5, 10, 'someone-else')] })).some((s) => /Codex/.test(s)), 'a reply by anyone but an agent login answers nothing');
+  assert(steps(pr(1, { reviewComments: [finding(5, 30), { ...reply(5, 40) }] })).some((s) => /Codex/.test(s)), 'a reply older than the finding answers nothing');
+  assert(steps(pr(1, { reviewComments: [finding(5, 30, 77), reply(5, 10)], reviews: [{ id: 77, user: { login: d.CODEX_BOT }, submitted_at: ago(30), body: 'Here are some suggestions' }] })).length === 0, 'a Codex review with inline findings is answered once each of them is');
+  assert(steps(pr(1, { reviewComments: [finding(5, 30, 77)], reviews: [{ id: 77, user: { login: d.CODEX_BOT }, submitted_at: ago(30), body: 'Here are some suggestions' }] })).some((s) => /Codex/.test(s)), 'its inline finding still open keeps it open');
   assert(steps(pr(1, { reactions: [thumb(30)] })).some((s) => /not READY TO MERGE/.test(s)), 'CI green, Codex passed, TLDR not ready: needs a step');
   assert(steps(pr(1, { reactions: [thumb(30)], body: '- **Ready to merge:** READY TO MERGE' })).length === 0, 'the same PR whose TLDR says READY TO MERGE needs none');
   assert(steps(pr(1, { reactions: [thumb(200)] })).length === 0, 'a thumb from before the head does not count as Codex passing it');
@@ -69,6 +78,10 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(steps(pr(1, { ...waits, body: '- **Ready to merge:** no' })).some((s) => /names no blocker/.test(s)), 'a waits-for-merge label with no blocker named needs a step');
   assert(steps(pr(1, { reviews: [{ user: { login: d.CODEX_BOT }, submitted_at: ago(30), body: 'One finding' }] })).some((s) => /Codex/.test(s)), 'an unanswered Codex review with a body needs a step');
   assert(steps(pr(1, { reviews: [{ user: { login: d.CODEX_BOT }, submitted_at: ago(30), body: '' }] })).length === 0, 'a Codex review with no body is not a finding');
+  const bodyOnly = { id: 88, user: { login: d.CODEX_BOT }, submitted_at: ago(30), body: 'One finding' };
+  assert(steps(pr(1, { reviews: [bodyOnly], comments: [{ user: { login: d.AGENT }, created_at: ago(10), body: 'Handed over' }] })).some((s) => /Codex/.test(s)), 'an agent comment that does not link a body-only Codex review does not answer it');
+  assert(steps(pr(1, { reviews: [bodyOnly], comments: [{ user: { login: d.AGENT }, created_at: ago(10), body: 'Answer to https://github.com/x/y/pull/1#pullrequestreview-88: wrong, because' }] })).length === 0, 'an agent comment linking the review answers it');
+  assert(steps(pr(1, { reviews: [bodyOnly], headDate: ago(10) })).length === 0, 'a push after a body-only Codex review answers it');
   assert(steps(pr(1, { checks: [...green, { name: 'dispatcher-scan', status: 'completed', conclusion: 'failure' }] })).length === 0 &&
     d.facts(pr(1, { checks: [...green, { name: 'dispatcher-scan', status: 'in_progress' }] }), NOW).ciGreen, 'the dispatcher\'s own check runs are not the PR\'s CI');
   assert(d.facts(pr(1, { headDate: undefined }), NOW).lastActivity === 0, 'a missing head date does not break the run');

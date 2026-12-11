@@ -40,7 +40,10 @@ none." Do this first, before reading any other file.
       labelled `needs-blue` or `hold`.
    d. A PR "needs a builder step" when at least one of these holds on its latest head:
       - a check failed;
-      - Codex left a review or an inline finding that nobody has answered;
+      - Codex left a review or an inline finding that nobody has answered (each one on its own: an
+        inline finding is answered only by an agent reply in its own thread; a review with no
+        inline findings by a later push or an agent comment linking it; a handover comment
+        elsewhere answers nothing);
       - it is out of draft, CI is green, Codex gave a 👍 after the head, and the TLDR's "Ready to
         merge" line doesn't say READY TO MERGE;
       - GitHub reports it can't merge (conflict with `main`);

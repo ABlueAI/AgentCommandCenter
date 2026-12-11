@@ -47,14 +47,24 @@ function facts(pr, now) {
   const failedCheck = done.some((c) => ['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure'].includes(c.conclusion));
   const ciGreen = checks.length > 0 && done.length === checks.length && !failedCheck;
   const codexThumb = (pr.reactions || []).some((r) => r.user && r.user.login === CODEX_BOT && r.content === '+1' && t(r.created_at) > head);
-  const agentTimes = [head, ...(pr.comments || []).filter((c) => c.user && isAgentLogin(c.user.login)).map((c) => t(c.created_at)),
-    ...(pr.reviewComments || []).filter((c) => c.user && isAgentLogin(c.user.login)).map((c) => t(c.created_at))];
-  const lastAgent = Math.max(...agentTimes.filter(Number.isFinite));
-  // "Codex left a review or an inline finding that nobody has answered": a review with a body or an
-  // inline comment by Codex's bot newer than the agent's last push or comment on the PR.
-  const codexItems = [...(pr.reviews || []).filter((r) => r.user && r.user.login === CODEX_BOT && (r.body || '').trim()).map((r) => t(r.submitted_at)),
-    ...(pr.reviewComments || []).filter((c) => c.user && c.user.login === CODEX_BOT).map((c) => t(c.created_at))];
-  const codexUnanswered = codexItems.some((x) => x > lastAgent);
+  // "Codex left a review or an inline finding that nobody has answered", tracked per finding (Codex
+  // finding on d3b54ef: an agent's handover comment elsewhere on the PR answers nothing):
+  // - an inline finding (a Codex review comment that starts a thread) is answered only by an agent
+  //   reply in its own thread (`in_reply_to_id`) posted after it;
+  // - a Codex review with a body is answered through its inline findings when it has any (each one
+  //   answered as above); with none, by a push after it (the head commit's date) or an agent comment
+  //   after it that links that review (`#pullrequestreview-<id>`).
+  const reviewComments = pr.reviewComments || [];
+  const agentReplied = (c) => reviewComments.some((r) => r.in_reply_to_id === c.id && r.user && isAgentLogin(r.user.login) && t(r.created_at) > t(c.created_at));
+  const codexInline = reviewComments.filter((c) => c.user && c.user.login === CODEX_BOT && !c.in_reply_to_id);
+  const inlineOpen = codexInline.some((c) => !agentReplied(c));
+  const bodyOpen = (pr.reviews || []).filter((r) => r.user && r.user.login === CODEX_BOT && (r.body || '').trim()).some((r) => {
+    if (codexInline.some((c) => c.pull_request_review_id === r.id)) return false; // judged by its inline findings
+    const at = t(r.submitted_at);
+    if (head > at) return false;
+    return !(pr.comments || []).some((c) => c.user && isAgentLogin(c.user.login) && t(c.created_at) > at && (c.body || '').includes(`#pullrequestreview-${r.id}`));
+  });
+  const codexUnanswered = inlineOpen || bodyOpen;
   const body = pr.body || '';
   const readyLine = (/^[-*]\s*\*\*Ready to merge:?\*\*:?\s*(.*)$/mi.exec(body) || [])[1] || '';
   // Only a line whose value starts with it: "no (... READY TO MERGE once #12 merges)" is not ready.
