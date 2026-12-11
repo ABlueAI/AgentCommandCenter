@@ -63,13 +63,13 @@ assert(flat(details).includes('if it can\'t read the mode, it starts no new lane
   'the reader outside the app refuses visibly');
 assert(/\| Lanes running \| 0 \| up to 2 \| up to 6 \|/.test(details), 'the settings table keeps the lane counts');
 // Issue #622 (follow-up from PR #541, pr-test-analyzer run 1): the table's other rows are pinned too.
-for (const [row, why] of [
+for (const [line, why] of [
   ['| New work a lane takes | none (open PRs wait) | its own PRs, then `READY` rows whose Needs are met | the full lane queue (AGENTS.md "Build lanes") |', 'what a lane takes in each mode'],
   ['| Build-ahead depth | 0 | 1 level | 2 levels |', 'the build-ahead depth (D-115, D-116)'],
   ['| Bundling | no | no | up to 5 issues |', 'bundling only at full tilt (D-116)'],
   ['| PR sweeper | every 6 hours | every 6 hours | hourly |', 'the sweeper\'s cadence'],
   ['| Usage target per 5-hour window | none | under about 50% | about 95% |', 'the usage target'],
-]) assert(details.split('\n').includes(row), `the settings table keeps ${why}`);
+]) assert(details.split('\n').includes(line), `the settings table keeps ${why}`);
 assert(flat(details).includes('from 2026-12-17 the main chat runs steady by hand (at most 2 lanes, under about 50% of each window)'),
   'until S95, steady is run by hand from 2026-12-17');
 assert(flat(details).includes('"steady by hand since 2026-12-17"'), 'and the evening merge list says so');
