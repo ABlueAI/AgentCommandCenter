@@ -61,12 +61,28 @@ function facts(pr, now) {
   const saysReady = /^(READY TO MERGE|yes)\b/.test(readyLine.trim());
   const reviews = (pr.comments || []).filter((c) => c.user && isAgentLogin(c.user.login) && /^#{1,3}\s*Independent review \(Opus\)/m.test(c.body || ''));
   const reviewedHead = reviews.some((c) => t(c.created_at) > head);
+  // The loop is finished only when the newest review since the head leaves no high or medium finding
+  // open: every "Verdict:" line counts 0 critical, 0 high and 0 medium (or says "no findings"), or
+  // the comment states "No high or medium finding is open" (the builder answered the rest). A review
+  // that found some and was never followed by a fix push or that line keeps the PR on the work list
+  // (Codex finding on b9a0da0).
+  const newestReview = reviews.filter((c) => t(c.created_at) > head).sort((x, y) => t(y.created_at) - t(x.created_at))[0];
+  const reviewDone = Boolean(newestReview) && reviewLeavesNothingOpen(newestReview.body || '');
   const lastActivity = Math.max(0, ...[head, ...[...(pr.comments || []), ...(pr.reviewComments || [])].map((c) => t(c.created_at)),
     ...(pr.reviews || []).map((r) => t(r.submitted_at))].filter(Number.isFinite));
   const liveLock = lockExpiries(body).some((e) => e > now);
   const waitsOn = [...readyLine.matchAll(/waits for #(\d+)/gi)].map((m) => Number(m[1]));
   const blockersDone = waitsOn.length > 0 && waitsOn.every((n) => ['merged', 'closed'].includes((pr.blockers || {})[n]));
-  return { labels, ciGreen, failedCheck, codexThumb, codexUnanswered, saysReady, reviewedHead, lastActivity, liveLock, waitsOn, blockersDone };
+  return { labels, ciGreen, failedCheck, codexThumb, codexUnanswered, saysReady, reviewedHead, reviewDone, lastActivity, liveLock, waitsOn, blockersDone };
+}
+
+// True when a review comment leaves no high or medium finding open (see reviewDone above).
+function reviewLeavesNothingOpen(body) {
+  if (/\bno (critical, )?high or medium findings? (is |are )?(still )?open\b/i.test(body)) return true;
+  const verdicts = [...body.matchAll(/Verdict:\s*([^\n]*)/gi)].map((m) => m[1]);
+  if (!verdicts.length) return false;
+  return verdicts.every((v) => /^\s*no findings\b/i.test(v)
+    || ['critical', 'high', 'medium'].every((sev) => { const m = new RegExp(`(\\d+)\\s+${sev}\\b`, 'i').exec(v); return m && Number(m[1]) === 0; }));
 }
 
 // docs/WORKER.md step 0 d: the builder steps a PR needs. Empty means none.
@@ -76,9 +92,10 @@ function builderSteps(pr, f) {
   if (f.codexUnanswered) steps.push('Codex left a review or finding nobody answered');
   if (!pr.draft && f.ciGreen && f.codexThumb && !f.saysReady) steps.push('CI green and Codex passed, but the TLDR is not READY TO MERGE');
   if (pr.mergeable === false || pr.mergeable_state === 'dirty') steps.push('conflicts with main');
-  // "the review loop not finished": no "Independent review (Opus)" comment since the head commit
-  // (builder's reading; a builds-ahead draft starts no review, AGENTS.md step 2, so it is left out).
-  if (pr.draft && f.ciGreen && !f.reviewedHead && !f.labels.includes('builds-ahead')) steps.push('draft, CI green, review loop not finished');
+  // "the review loop not finished": no "Independent review (Opus)" comment since the head commit, or
+  // the newest one leaves a high or medium finding open (builder's reading; a builds-ahead draft
+  // starts no review, AGENTS.md step 2, so it is left out).
+  if (pr.draft && f.ciGreen && !f.reviewDone && !f.labels.includes('builds-ahead')) steps.push('draft, CI green, review loop not finished');
   if (f.labels.includes('waits-for-merge') && !f.waitsOn.length) steps.push('waits-for-merge, but the TLDR names no blocker ("waits for #N")');
   if (f.labels.includes('waits-for-merge') && f.blockersDone) steps.push(`its blocker ${f.waitsOn.map((n) => `#${n}`).join(', ')} merged or closed`);
   return steps;
@@ -131,6 +148,7 @@ function mergeList({ open, now, conflicts = {}, repo }) {
     if (!f.ciGreen) why.push('CI not green on the head');
     if (!f.codexThumb) why.push('no Codex 👍 after the head (under D-091, Codex\'s exhausted quota, Blue reads the PR\'s own TLDR)');
     if (!f.reviewedHead) why.push('no "Independent review (Opus)" comment since the head');
+    else if (!f.reviewDone) why.push('the newest "Independent review (Opus)" comment leaves a high or medium finding open');
     const c = conflicts[pr.number] || [];
     if (c.length) why.push(`conflicts with ${c.map((x) => (x === 'main' ? 'main' : `#${x}`)).join(', ')}`);
     if (why.length) leftOff.push({ n: pr.number, title: pr.title, why }); else ready.push(pr);
@@ -345,7 +363,7 @@ async function run({ api, repo, now = Date.now(), conflictsFor = async () => ({}
   const open = await enrich(api, pulls, repo);
   const allPrs = await api.allPullTitles();
   const work = workList({ open, allPrs, repo, now });
-  const candidates = open.filter((p) => { const f = facts(p, now); return !p.draft && f.ciGreen && f.codexThumb && f.saysReady && f.reviewedHead; });
+  const candidates = open.filter((p) => { const f = facts(p, now); return !p.draft && f.ciGreen && f.codexThumb && f.saysReady && f.reviewDone; });
   const others = pulls.filter((p) => !p.draft && p.head && p.head.repo && p.head.repo.full_name === repo && !(p.user && /dependabot/i.test(p.user.login))
     && !(p.labels || []).some((l) => l.name === 'waits-for-merge'));
   const conflicts = candidates.length ? await conflictsFor(candidates, others) : {};
@@ -363,21 +381,27 @@ async function run({ api, repo, now = Date.now(), conflictsFor = async () => ({}
     const decision = shouldFire({ work, lastWorkerActivity: lastWorker, fires, now });
     if (!decision.fire) fireResult = `not fired: ${decision.why}`;
     else if (!fire) fireResult = `skipped: no FIRE_TOKEN secret yet (would have fired ${decision.item})`;
-    else {
+    const save = async (body) => {
+      if (!issue) {
+        issue = await api.createIssue(body);
+        try { await api.pin(issue.node_id); } catch (e) { warn(`could not pin the Merge list issue (#${issue.number}): ${e.message}; pin it by hand`); }
+      } else if (issue.body !== body) {
+        await api.updateIssue(issue.number, body);
+        issue = { ...issue, body };
+      }
+    };
+    if (decision.fire && fire) {
       // The attempt counts toward the budget whether or not it worked: a 5xx may still have started
-      // a run, and the endpoint has no idempotency key. A failure still updates the issue and the
-      // alert below, then fails the job at the end so it stays visible.
+      // a run, and the endpoint has no idempotency key. So the reservation is written to the issue's
+      // fire log BEFORE the endpoint is called, and nothing fires if that write fails (Codex finding
+      // on b9a0da0): a later run always sees this attempt. A failed fire still updates the issue and
+      // the alert below, then fails the job at the end so it stays visible.
       fires = decision.fires;
+      await save(renderMergeList({ ready, work, now, fires, fireNote: `A worker start for ${decision.item} is in progress.` }));
       try { await fire(decision.item); fireResult = `fired ${decision.item}`; } catch (e) { fireError = e; fireResult = `FIRE FAILED for ${decision.item}: ${e.message}`; }
     }
     const fireNote = fireError ? `NOT READY: the last worker start failed (${noMentions(fireError.message)}); see the Dispatcher run's log.` : '';
-    const body = renderMergeList({ ready, work, now, fires, fireNote });
-    if (!issue) {
-      issue = await api.createIssue(body);
-      try { await api.pin(issue.node_id); } catch (e) { warn(`could not pin the Merge list issue (#${issue.number}): ${e.message}; pin it by hand`); }
-    } else if (issue.body !== body) {
-      await api.updateIssue(issue.number, body);
-    }
+    await save(renderMergeList({ ready, work, now, fires, fireNote }));
     const comments = await api.comments(issue.number);
     const lastAlert = comments.filter((c) => c.user && c.user.login === BOT && (c.body || '').includes(ALERT_MARKER)).map((c) => c.created_at).sort().pop();
     const alert = deadMan({ work, lastWorkerActivity: lastWorker, lastAlertAt: lastAlert, now });
@@ -390,7 +414,7 @@ async function run({ api, repo, now = Date.now(), conflictsFor = async () => ({}
 }
 
 module.exports = {
-  facts, builderSteps, workList, mergeList, deadMan, shouldFire, parseFires, renderMergeList, renderSummary,
+  facts, reviewLeavesNothingOpen, builderSteps, workList, mergeList, deadMan, shouldFire, parseFires, renderMergeList, renderSummary,
   lastAgentActivity, githubApi, run, firstItem, allClaimed, plain, gitConflicts, fireRequest, fireWorker,
   AGENT, CODEX_BOT, MERGE_LIST_TITLE, MARKER, ALERT_MARKER, FIRE_LIMIT_PER_HOUR, FIRE_BUDGET_PER_HOUR, QUIET_MINUTES, DEAD_MAN_MINUTES, FIRE_GAP_MINUTES,
 };

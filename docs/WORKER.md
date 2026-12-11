@@ -44,7 +44,9 @@ none." Do this first, before reading any other file.
       - it is out of draft, CI is green, Codex gave a 👍 after the head, and the TLDR's "Ready to
         merge" line doesn't say READY TO MERGE;
       - GitHub reports it can't merge (conflict with `main`);
-      - it is a draft with CI green and the review loop not finished;
+      - it is a draft with CI green and the review loop not finished (no "Independent review (Opus)"
+        comment since its head, or the newest one leaves a high or medium finding open: a
+        "Verdict:" line counting one, with no line "No high or medium finding is open");
       - it carries `waits-for-merge` and either its blocker has merged or closed, or its TLDR names
         no blocker ("waits for #N").
    e. In every list, skip a PR that anyone pushed to or commented on in the last 20 minutes, and any

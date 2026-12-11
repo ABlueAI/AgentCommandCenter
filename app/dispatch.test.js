@@ -33,7 +33,7 @@ function pr(n, over = {}) {
     comments: [], reviews: [], reviewComments: [], reactions: [], blockers: {}, ...over,
   };
 }
-const review = (min) => ({ user: { login: d.AGENT }, created_at: ago(min), body: '## Independent review (Opus)\n\nRun 1' });
+const review = (min, verdict = 'Verdict: no findings') => ({ user: { login: d.AGENT }, created_at: ago(min), body: `## Independent review (Opus)\n\nRun 1\n\n### pr-reviewer: ${verdict}` });
 const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_at: ago(min) });
 
 // ---------- step 0 d: builder steps ----------
@@ -49,6 +49,15 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(steps(pr(1, { mergeable: false, mergeable_state: 'dirty' })).includes('conflicts with main'), 'a conflict with main needs a step');
   assert(steps(pr(1, { draft: true })).some((s) => /review loop/.test(s)), 'a green draft with no review since its head needs a step');
   assert(steps(pr(1, { draft: true, comments: [review(30)] })).length === 0, 'a green draft reviewed since its head needs none');
+  // Codex finding on b9a0da0: a review that leaves a high or medium finding open does not finish the loop.
+  const openFinding = review(30, 'Verdict: 3 findings (0 critical, 1 high, 1 medium, 1 low)');
+  assert(steps(pr(1, { draft: true, comments: [openFinding] })).some((s) => /review loop/.test(s)), 'a green draft whose newest review leaves a high or medium open still needs a step');
+  assert(steps(pr(1, { draft: true, comments: [review(30, 'Verdict: 1 finding (0 critical, 0 high, 0 medium, 1 low)')] })).length === 0, 'a review with only low findings finishes the loop');
+  assert(steps(pr(1, { draft: true, comments: [{ ...openFinding, body: `${openFinding.body}\n\n### Builder's response\n\nNo high or medium finding is open.` }] })).length === 0, 'a review whose builder answered every high and medium ("No high or medium finding is open") finishes the loop');
+  assert(steps(pr(1, { draft: true, comments: [review(40), openFinding] })).some((s) => /review loop/.test(s)), 'the newest review since the head decides, not an older clean one');
+  assert(steps(pr(1, { draft: true, comments: [review(30, 'Verdict: 2 findings (0 critical, 0 high, 0 medium, 2 low)\n### security-reviewer: Verdict: 1 finding (0 critical, 0 high, 1 medium, 0 low)')] })).some((s) => /review loop/.test(s)), 'every verdict line in the comment counts, the pre-ready reviewers included');
+  assert(steps(pr(1, { draft: true, comments: [{ user: { login: d.AGENT }, created_at: ago(30), body: '## Independent review (Opus)\n\nRun 1' }] })).some((s) => /review loop/.test(s)), 'a review comment with no verdict line does not finish the loop');
+  assert(d.reviewLeavesNothingOpen('Verdict: 2 findings (0 critical, 0 high, 0 medium, 2 low)') && !d.reviewLeavesNothingOpen('Verdict: 2 findings (0 critical, 0 high, 2 low)'), 'a verdict that does not state the medium count is not read as clean');
   assert(steps(pr(1, { draft: true, labels: [{ name: 'builds-ahead' }] })).length === 0, 'a builds-ahead draft starts no review');
   assert(steps(pr(1, { draft: true, checks: [{ status: 'in_progress' }] })).length === 0, 'a draft with CI running waits');
   const waits = { labels: [{ name: 'waits-for-merge' }], draft: true, comments: [review(30)], body: '- **Ready to merge:** no (waits for #9; conflicts in a.js)' };
@@ -233,9 +242,31 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   const failing = fake();
   let thrown = null;
   try { await d.run({ api: failing.api, repo: REPO, now: NOW, fire: async () => { throw new Error('/fire returned 500; no retry'); } }); } catch (e) { thrown = e; }
-  const body = (failing.log.find((x) => x[0] === 'create') || [])[1] || '';
+  const writesOf = (l) => l.filter((x) => x[0] === 'create' || x[0] === 'update').map((x) => (x[0] === 'create' ? x[1] : x[2]));
+  const body = writesOf(failing.log).pop() || '';
   assert(thrown && /FIRE FAILED for PR #60/.test(thrown.message) && thrown.summary && d.parseFires(body).length === 1 && body.includes('NOT READY: the last worker start failed') && failing.log.some((x) => x[0] === 'comment'),
     'a failed fire is recorded, shown in the issue, the alert still runs, and the run fails visibly');
+
+  // Codex finding on b9a0da0: the reservation is written before /fire is called, and nothing fires if that write fails.
+  const order = fake();
+  await d.run({ api: order.api, repo: REPO, now: NOW, fire: async (i) => order.log.push(['fire', i]) });
+  const fireAt = order.log.findIndex((x) => x[0] === 'fire');
+  const firstWrite = order.log.findIndex((x) => x[0] === 'create');
+  assert(fireAt > firstWrite && firstWrite >= 0 && d.parseFires(order.log[firstWrite][1]).length === 1, 'the fire log holds the attempt before the endpoint is called');
+  const noReserve = existing([]);
+  noReserve.api.updateIssue = async () => { throw new Error('issue update 502'); };
+  const notCalled = [];
+  await rejects(d.run({ api: noReserve.api, repo: REPO, now: NOW, fire: async (i) => notCalled.push(i) }), /issue update 502/, 'a failed reservation write fails the run');
+  assert(notCalled.length === 0, 'and nothing is fired when the reservation could not be written');
+  const noCreate = fake({ createIssue: async () => { throw new Error('issue create 502'); } });
+  const notCalled2 = [];
+  await rejects(d.run({ api: noCreate.api, repo: REPO, now: NOW, fire: async (i) => notCalled2.push(i) }), /issue create 502/, 'on first setup, a failed issue create fails the run');
+  assert(notCalled2.length === 0, 'and nothing is fired before the Merge list issue exists');
+  const afterFails = existing([]);
+  let updates = 0;
+  afterFails.api.updateIssue = async (n, b) => { updates++; if (updates === 2) throw new Error('second update 502'); afterFails.log.push(['update', n, b]); };
+  await rejects(d.run({ api: afterFails.api, repo: REPO, now: NOW, fire: async () => {} }), /second update 502/, 'a failed write after the fire fails the run');
+  assert(d.parseFires(writesOf(afterFails.log)[0]).length === 1, 'but the attempt was already saved, so the next run counts it');
 
   // Read-only runs never fire; blockers are looked up.
   const roFire = [];
