@@ -3,7 +3,38 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-10 by the PR sweeper's second status PR of the day (covers main up to 7479169:
+Updated 2026-12-11 by the PR sweeper's first status PR of the day (covers main up to bcb9848:
+PR #625, fixes #624: the E2E smoke check writes its report once, with the final verdict, so a
+failed run can't leave a file saying it passed; PR #619, part of #281 (L1, L2): a test proves every
+IPC channel checks its sender first, and the PowerShell quoting helper handles curly quotes; PR
+#623, fixes #622: S67's done-when is checked for what its stop sentence says, and S95's settings
+table is pinned in full (test only); PR #620, fixes #616: four log-line cuts in `app/main.js` keep
+an emoji whole; PR #615, fixes #614: docs/COMPOSER-V1.md says S80 shows a notice when the talk-box
+check is off; PR #345, fixes #85 (Codex built it, a Claude session fixed its findings): the shell
+account guard always gives a verdict (a call it can't read, or a crash or failed start, is
+refused), and checklist step 95 says who can merge after approval; PR #628, part of #618 (S76): a stale pane
+binding no longer marks a resumed task lost; PR #634, fixes #621: the branch-status path's eight
+failure-detail cuts keep an emoji whole, through a shared `app/slice-whole.js`; PR #638, fixes #618
+item 1 (S76): Mako archives the Composer's event log at start-up before it reaches the 64 MiB read
+limit (whole file renamed, nothing deleted); PR #664, fixes #271: the account guard's "Known gaps"
+comment is corrected and pinned by tests; PR #663, part of #270: the fenced roles' CLI deny list
+matches the fence policy; PR #661, fixes #648: the Composer's and the three voice modules' text
+cuts keep an emoji whole; PR #647, fixes #639: the branch-status IPC-failure note and the
+review-diff refusal's file names keep an emoji whole; PR #645, fixes #629: in restart recovery, a
+task a resume moved to a new pane gives up its old pane id; PR #644, fixes #643: `npm test` checks
+the step-40 E2E tool lists against the authority levels; PR #642, fixes #641: two test tidy-ups
+from #623's review; PR #640, fixes #637: the E2E smoke removes an earlier run's report when it
+can't write its own; PR #636, fixes #635: a repo switch or a failed agent refresh no longer leaves
+branch status polling old worktrees; PR #631, part of #164: `app/agent-git-env.js` says where
+`ABlueAgent`'s user ID comes from, and docs/DEV-INSTANCE.md gives the real reason to save the agent
+token in the dev copy; PR #630, fixes #617: two stale texts. No plan row becomes `DONE`: none of
+these is a plan session's PR (summaries: builder's reading of each PR's TLDR; verified: GitHub's
+REST API, read 2026-12-11 about 05:50 UTC, shows them merged between 2026-12-10 18:59 and
+2026-12-11 05:06 UTC). This fire merged `main` into no open PR: #655 conflicts in the Composer's
+dispatch files that #661 already changed, and the other conflicting PRs are stale or wait on Blue
+(verified: `git merge-tree` against `main` bcb9848, PR sweeper).
+
+Before that: updated 2026-12-10 by the PR sweeper's second status PR of the day (covers main up to 7479169:
 PR #611, a #602 follow-up: a test checks that the Composer replay's privacy guard names the role
 prompt or the report path, not the test set, when it can't finish a check on one of them; PR #613,
 part of #597: S81's plan row (the Brain tab's conversation and plan card) names S79's phrase window
