@@ -3,7 +3,16 @@
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-11 by the PR sweeper's first status PR of the day (covers main up to bcb9848:
+Updated 2026-12-11 by the PR sweeper's second status PR of the day (covers main up to d23d219:
+PR #669, fixes #668: the slice-whole scan's CRLF self-check runs the scan's own line-ending
+helper, so it fails on any checkout if the scan stops turning Windows line ends into LF (test file
+only). No plan row becomes `DONE`: it isn't a plan session's PR (summary: builder's reading of its
+TLDR; verified: GitHub's REST API, read 2026-12-11 about 08:40 UTC, shows it merged at 07:48 UTC).
+This fire merged `main` into no open PR: the five that conflict with `main` d23d219 (#545, #402,
+#226, #169 and the stale #134) already wait on Blue, and #669 changed none of their files
+(verified: `git merge-tree` against `main` d23d219, PR sweeper).
+
+Before that: updated 2026-12-11 by the PR sweeper's first status PR of the day (covers main up to bcb9848:
 PR #625, fixes #624: the E2E smoke check writes its report once, with the final verdict, so a
 failed run can't leave a file saying it passed; PR #619, part of #281 (L1, L2): a test proves every
 IPC channel checks its sender first, and the PowerShell quoting helper handles curly quotes; PR
