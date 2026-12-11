@@ -321,7 +321,7 @@ function pageReaderCliArgs(mcpConfigPath) {
   }
   return {
     prompt: ' "' + OPENING_PROMPT + '"',
-    // Appended to the same --disallowedTools list as the fenced roles' FORBIDDEN_TOOLS.
+    // Appended to the same --disallowedTools list as the fenced roles' CLI_DENIED_TOOLS (role-fence-policy.js).
     deny: DENIED_MCP_TOOLS.slice(),
     options: ' --mcp-config ' + psQuote(mcpConfigPath) + ' --strict-mcp-config --allowedTools ' + psQuote(MCP_TOOLS.join(',')),
   };

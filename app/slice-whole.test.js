@@ -8,9 +8,9 @@ const { sliceWhole } = require('./slice-whole');
 let passed = 0;
 let failed = 0;
 function test(name, run) {
-  runTest(name, () => {
+  runTest(name, async () => {
     try {
-      run();
+      await run();
       passed++;
     } catch (error) {
       failed++;
@@ -42,4 +42,55 @@ test('text shorter than the bound comes back unchanged, and plain text is cut at
 
 test('a value that is not a string is cut as its text', () => {
   assert.equal(sliceWhole(12345, 3), '123');
+});
+
+// #648: every fixed-length cut of free text in the Composer's files (subfolders included) and the
+// three voice renderer modules goes through sliceWhole. The scan sees a cut after a name, a call, a
+// string or a template literal, at a number or a named constant, with .slice or .substring. A plain
+// cut is allowed only where it is pinned here with its reason, never on text that is shown.
+const fs = require('node:fs');
+const path = require('node:path');
+const PLAIN_CUTS = {
+  'composer/contracts.js': ['issues\n    .slice(0, 5)'], // a schema's issue list (an array), not text
+  'composer/dispatch-policy.js': ['shared.slice(0, 50)', 'shared.slice(0, 3)'], // a lane's shared files (arrays)
+  'composer/safe-phrase.js': ['text.slice(0, TEXT_CHECK_MAX_CHARS)'], // bounds a check, never shown (#512)
+};
+const CUT_RE = /[\w\])`'"]+\s*\.(?:slice|substring)\(0,\s*(?:\d+|[A-Z_][A-Z0-9_]*)\)/g;
+function walkJs(rel) {
+  return fs.readdirSync(path.join(__dirname, rel), { withFileTypes: true }).flatMap((e) => {
+    if (e.isDirectory()) return e.name === 'fixtures' ? [] : walkJs(`${rel}/${e.name}`);
+    return e.name.endsWith('.js') && !e.name.endsWith('.test.js') ? [`${rel}/${e.name}`] : [];
+  });
+}
+const CUT_FILES = [...walkJs('composer'), 'renderer/stt-bootstrap.js', 'renderer/tts-playback-queue.js', 'renderer/tts-bootstrap.js'];
+test('the Composer and voice renderer files cut text only through sliceWhole (#648)', () => {
+  assert.ok(CUT_FILES.length >= 20 && CUT_FILES.includes('composer/replay/replay.js'), `the scan reaches the Composer's files, subfolders included (${CUT_FILES.length})`);
+  const plain = [];
+  let users = 0;
+  for (const rel of CUT_FILES) {
+    // A Windows checkout is CRLF (.gitattributes text=auto), so line ends are made LF before matching.
+    const src = fs.readFileSync(path.join(__dirname, rel), 'utf8').replace(/\r\n/g, '\n');
+    const found = [...src.matchAll(CUT_RE)].map((m) => m[0]);
+    const pinned = PLAIN_CUTS[rel] || [];
+    for (const cut of found) if (!pinned.includes(cut)) plain.push(`${rel}: ${cut}`);
+    for (const cut of pinned) assert.ok(found.includes(cut), `${rel}: the pinned plain cut ${JSON.stringify(cut)} is still there, so its entry is not stale`);
+    if (/sliceWhole\(/.test(src)) {
+      users++;
+      const imported = rel.startsWith('renderer/')
+        ? /import \{ sliceWhole \} from '\.\/slice-whole\.js';/.test(src)
+        : /const \{ sliceWhole \} = require\('(\.\.\/)+slice-whole'\);/.test(src);
+      assert.ok(imported, `${rel} takes sliceWhole from the shared copy, not one of its own`);
+    }
+  }
+  assert.deepEqual(plain, [], 'no plain cut of text is left');
+  assert.ok(users >= 13, `the cut sites use sliceWhole (${users} files)`);
+  const sample = '`a${b}`.slice(0, 9); \'q\'.slice(0, 2); "q".slice(0, 2); name.slice(0, MAX); x.substring(0, 4); String(y).slice(0, 9); arr.slice(1)';
+  assert.deepEqual(['issues\r\n    .slice(0, 5)'.replace(/\r\n/g, '\n')], PLAIN_CUTS['composer/contracts.js'], 'a CRLF copy of the pinned multi-line cut matches its pin once made LF');
+  assert.equal([...sample.matchAll(CUT_RE)].length, 6, 'the scan sees a template literal, both quotes, a constant bound, substring and a call, and not a slice from 1');
+});
+
+test('the renderer copy gives the same answers as this one (#648)', async () => {
+  const { sliceWhole: rendererCopy } = await import('./renderer/slice-whole.js');
+  const cases = [['a'.repeat(299) + SHARK + 'tail', 300], ['a'.repeat(298) + SHARK, 300], [`short ${SHARK}`, 300], ['b'.repeat(400), 300], ['', 3], [12345, 3], [SHARK, 1]];
+  for (const [text, max] of cases) assert.equal(rendererCopy(text, max), sliceWhole(text, max), `same cut for ${String(text).length} code units at ${max}`);
 });

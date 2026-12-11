@@ -69,6 +69,7 @@ test('review diff names untracked additions before claiming the checkout is empt
     },
     refuseLaunch: (launcher, reason, detail) => { refusals.push([launcher, reason, detail]); return { ok: false, error: reason }; },
     helperError: (error) => String(error.code),
+    sliceWhole: require('./slice-whole').sliceWhole,
   });
   const review = (req) => handler({}, req);
 
@@ -122,6 +123,16 @@ test('review diff names untracked additions before claiming the checkout is empt
   // Git lists names in byte order, so the upper-case long name is among the five shown.
   assert.ok(many.error.includes(JSON.stringify('L'.repeat(120) + '…')), 'a long name is cut at 120 characters');
   assert.doesNotMatch(many.error, new RegExp('L{121}'), 'no name longer than 120 characters appears');
+
+  // Issue #639: a cut at 120 code units inside an emoji drops the whole emoji, so JSON.stringify
+  // writes no lone `\udXXX` escape.
+  for (const name of ['a1.txt', 'a2.txt', 'a3.txt', 'a4.txt', 'a5.txt', long]) fs.rmSync(path.join(dir, name));
+  const emojiName = 'E'.repeat(119) + '\u{1F600}' + 'tail.txt';
+  fs.writeFileSync(path.join(dir, emojiName), 'x');
+  const emoji = await review({ worktree: dir });
+  assert.equal(emoji.ok, false);
+  assert.ok(emoji.error.includes(JSON.stringify('E'.repeat(119) + '…')), 'the emoji at the cut is dropped whole');
+  assert.doesNotMatch(emoji.error, /\\ud[89a-f]/i, 'no lone surrogate escape in the refusal');
 });
 
 test('page report handoff distinguishes absent files from permission and I/O errors', async (t) => {

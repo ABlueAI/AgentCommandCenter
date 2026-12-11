@@ -560,7 +560,7 @@ if (process.platform === 'win32') {
     assert(navigation.status === 0, 'the deployed hook can check navigation using the actual pane environment');
     const cmd = spawn && spawn.args[spawn.args.indexOf('-Command') + 1];
     process.stdout.write('  command: ' + cmd + '\n');
-    const expectPrefix = 'claude --agent page-reader "' + pr.OPENING_PROMPT + '" --disallowedTools Bash Glob NotebookEdit ' + pr.DENIED_MCP_TOOLS.join(' ') + ' ' + require('./composer/safe-phrase').phraseDenyList() + ' --mcp-config ' + pr.psQuote(cfgPath) + ' --strict-mcp-config --allowedTools ' + pr.psQuote(pr.MCP_TOOLS.join(','));
+    const expectPrefix = 'claude --agent page-reader "' + pr.OPENING_PROMPT + '" --disallowedTools Bash Glob NotebookEdit PowerShell Grep Agent Task ' + pr.DENIED_MCP_TOOLS.join(' ') + ' ' + require('./composer/safe-phrase').phraseDenyList() + ' --mcp-config ' + pr.psQuote(cfgPath) + ' --strict-mcp-config --allowedTools ' + pr.psQuote(pr.MCP_TOOLS.join(','));
     assert(typeof cmd === 'string' && cmd.indexOf(expectPrefix) === 0, 'the command is the role, the fixed opening line, the denials, the one MCP config and the two tools, in that order');
     assert(/ --session-id [0-9a-f-]{36}$/.test(cmd), 'the main-minted session ID goes last');
     assert(cmd.indexOf('--permission-mode') === -1, 'no permission mode for a fenced role');
