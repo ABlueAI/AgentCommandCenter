@@ -59,6 +59,7 @@ function facts(pr, now) {
   const readyLine = (/^[-*]\s*\*\*Ready to merge:?\*\*:?\s*(.*)$/mi.exec(body) || [])[1] || '';
   // Only a line whose value starts with it: "no (... READY TO MERGE once #12 merges)" is not ready.
   const saysReady = /^(READY TO MERGE|yes)\b/.test(readyLine.trim());
+  const reviewCapped = /review cap reached/i.test(readyLine);
   const reviews = (pr.comments || []).filter((c) => c.user && isAgentLogin(c.user.login) && /^#{1,3}\s*Independent review \(Opus\)/m.test(c.body || ''));
   const reviewedHead = reviews.some((c) => t(c.created_at) > head);
   // The loop is finished only when the newest review since the head leaves no high or medium finding
@@ -73,12 +74,12 @@ function facts(pr, now) {
   const liveLock = lockExpiries(body).some((e) => e > now);
   const waitsOn = [...readyLine.matchAll(/waits for #(\d+)/gi)].map((m) => Number(m[1]));
   const blockersDone = waitsOn.length > 0 && waitsOn.every((n) => ['merged', 'closed'].includes((pr.blockers || {})[n]));
-  return { labels, ciGreen, failedCheck, codexThumb, codexUnanswered, saysReady, reviewedHead, reviewDone, lastActivity, liveLock, waitsOn, blockersDone };
+  return { labels, ciGreen, failedCheck, codexThumb, codexUnanswered, saysReady, reviewCapped, reviewedHead, reviewDone, lastActivity, liveLock, waitsOn, blockersDone };
 }
 
 // True when a review comment leaves no high or medium finding open (see reviewDone above).
 function reviewLeavesNothingOpen(body) {
-  if (/\bno (critical, )?high or medium findings? (is |are )?(still )?open\b/i.test(body)) return true;
+  if (/^\s*no (critical, )?high or medium findings? (is |are )?(still )?open\b/im.test(body)) return true;
   const verdicts = [...body.matchAll(/Verdict:\s*([^\n]*)/gi)].map((m) => m[1]);
   if (!verdicts.length) return false;
   return verdicts.every((v) => /^\s*no findings\b/i.test(v)
@@ -95,7 +96,9 @@ function builderSteps(pr, f) {
   // "the review loop not finished": no "Independent review (Opus)" comment since the head commit, or
   // the newest one leaves a high or medium finding open (builder's reading; a builds-ahead draft
   // starts no review, AGENTS.md step 2, so it is left out).
-  if (pr.draft && f.ciGreen && !f.reviewDone && !f.labels.includes('builds-ahead')) steps.push('draft, CI green, review loop not finished');
+  // A draft at the review cap ("NOT READY: review cap reached", AGENTS.md "One small last fix") gets
+  // no more runs, so it is not work (run 5 finding).
+  if (pr.draft && f.ciGreen && !f.reviewDone && !f.labels.includes('builds-ahead') && !f.reviewCapped) steps.push('draft, CI green, review loop not finished');
   if (f.labels.includes('waits-for-merge') && !f.waitsOn.length) steps.push('waits-for-merge, but the TLDR names no blocker ("waits for #N")');
   if (f.labels.includes('waits-for-merge') && f.blockersDone) steps.push(`its blocker ${f.waitsOn.map((n) => `#${n}`).join(', ')} merged or closed`);
   return steps;
@@ -201,7 +204,7 @@ const plain = (text) => noMentions(text).replace(/:\/\//g, ': / / ').replace(/\b
 function renderMergeList({ ready, work, mergeOrderNote, now, fires, fireNote = '' }) {
   const lines = [MARKER, `Updated ${new Date(now).toISOString()} by the dispatcher (.github/workflows/dispatch.yml). It lists, never merges.`, ''];
   lines.push('## READY TO MERGE');
-  lines.push('A narrower test than AGENTS.md\'s: CI green, a Codex 👍 after the head commit, an "Independent review (Opus)" comment since it, the TLDR\'s line starting READY TO MERGE, and a clean test-merge with `main` and every other open, non-draft PR. A PR whose TLDR says READY TO MERGE but misses one is under "Left off" with why; its own TLDR is the word (for example under D-091, when Codex\'s quota is exhausted).', '');
+  lines.push('A narrower test than AGENTS.md\'s: CI green, a Codex 👍 after the head commit, an "Independent review (Opus)" comment since it that leaves no high or medium finding open, the TLDR\'s line starting READY TO MERGE, and a clean test-merge with `main` and every other open, non-draft PR. A PR whose TLDR says READY TO MERGE but misses one is under "Left off" with why; its own TLDR is the word (for example under D-091, when Codex\'s quota is exhausted).', '');
   if (!ready.length) lines.push('none');
   for (const pr of ready) lines.push(`- READY TO MERGE: #${pr.number} ${plain(pr.title)}`);
   for (const l of ready.leftOff || []) lines.push(`- Left off: #${l.n} ${plain(l.title)} (its TLDR says READY TO MERGE, but: ${l.why.join('; ')})`);

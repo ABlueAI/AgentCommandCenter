@@ -46,7 +46,8 @@ none." Do this first, before reading any other file.
       - GitHub reports it can't merge (conflict with `main`);
       - it is a draft with CI green and the review loop not finished (no "Independent review (Opus)"
         comment since its head, or the newest one leaves a high or medium finding open: a
-        "Verdict:" line counting one, with no line "No high or medium finding is open");
+        "Verdict:" line counting one, with no line "No high or medium finding is open"), unless its
+        TLDR's "Ready to merge" line says "review cap reached" (no more runs are allowed);
       - it carries `waits-for-merge` and either its blocker has merged or closed, or its TLDR names
         no blocker ("waits for #N").
    e. In every list, skip a PR that anyone pushed to or commented on in the last 20 minutes, and any

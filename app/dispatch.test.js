@@ -57,6 +57,9 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(steps(pr(1, { draft: true, comments: [review(40), openFinding] })).some((s) => /review loop/.test(s)), 'the newest review since the head decides, not an older clean one');
   assert(steps(pr(1, { draft: true, comments: [review(30, 'Verdict: 2 findings (0 critical, 0 high, 0 medium, 2 low)\n### security-reviewer: Verdict: 1 finding (0 critical, 0 high, 1 medium, 0 low)')] })).some((s) => /review loop/.test(s)), 'every verdict line in the comment counts, the pre-ready reviewers included');
   assert(steps(pr(1, { draft: true, comments: [{ user: { login: d.AGENT }, created_at: ago(30), body: '## Independent review (Opus)\n\nRun 1' }] })).some((s) => /review loop/.test(s)), 'a review comment with no verdict line does not finish the loop');
+  assert(steps(pr(1, { draft: true, comments: [openFinding], body: '- **Ready to merge:** NOT READY: review cap reached (one MEDIUM)' })).length === 0, 'a draft at the review cap is not work (no more runs are allowed)');
+  assert(!d.reviewLeavesNothingOpen('Verdict: 1 finding (0 critical, 1 high, 0 medium, 0 low)\nIt stays a draft until no high or medium finding is open.'), 'the "No high or medium finding is open" line counts only at the start of a line');
+  assert(d.reviewLeavesNothingOpen('Verdict: no findings'), 'a "no findings" verdict is clean');
   assert(d.reviewLeavesNothingOpen('Verdict: 2 findings (0 critical, 0 high, 0 medium, 2 low)') && !d.reviewLeavesNothingOpen('Verdict: 2 findings (0 critical, 0 high, 2 low)'), 'a verdict that does not state the medium count is not read as clean');
   assert(steps(pr(1, { draft: true, labels: [{ name: 'builds-ahead' }] })).length === 0, 'a builds-ahead draft starts no review');
   assert(steps(pr(1, { draft: true, checks: [{ status: 'in_progress' }] })).length === 0, 'a draft with CI running waits');
