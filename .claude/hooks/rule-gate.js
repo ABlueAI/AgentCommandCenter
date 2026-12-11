@@ -601,24 +601,33 @@ function sessionWrites(env) {
   return list.filter((w) => w && env.now - Date.parse(w.at) < 3600 * 1000);
 }
 
+// A write is only reserved while the call's checks run, and is saved once every hit of the call
+// has passed, so a refused call leaves no write behind (Codex, PR #676).
 function recordWrite(hit, env) {
+  env.pending = env.pending || [];
+  env.pending.push({ at: new Date(env.now).toISOString(), action: hit.action });
+}
+
+function savePending(env) {
+  if (!env.pending || env.pending.length === 0) return;
   const dir = sessionDir(env);
-  const list = [...sessionWrites(env), { at: new Date(env.now).toISOString(), action: hit.action }];
+  const list = [...sessionWrites(env), ...env.pending];
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'writes.json'), JSON.stringify(list));
+  env.pending = [];
 }
 
 function checkPacing(hit, env) {
   const repo = hit.repo || env.facts.repo();
   const login = env.login;
-  const own = sessionWrites(env);
+  const own = [...sessionWrites(env), ...(env.pending || [])];
   if (hit.action === 'push') {
     const pushes = env.facts.pushCount(login, repo, env.now) + own.filter((w) => w.action === 'push').length;
     if (pushes >= PUSH_CAP) refuse(`HR-4: ${login} has ${pushes} pushes to ${repo} in the last hour (cap ${PUSH_CAP}). Wait for the hour to roll over or stop.`);
-  } else {
-    const writes = env.facts.writeCount(login, repo, env.now) + own.length;
-    if (writes >= WRITE_STOP) refuse(`HR-4: ${login} has ${writes} counted GitHub events in ${repo} in the last hour (stop at ${WRITE_STOP} of 120). Wait or stop.`);
   }
+  // A push is a GitHub write too, so it also counts against the total budget (Codex, PR #676).
+  const writes = env.facts.writeCount(login, repo, env.now) + own.length;
+  if (writes >= WRITE_STOP) refuse(`HR-4: ${login} has ${writes} counted GitHub events in ${repo} in the last hour (stop at ${WRITE_STOP} of 120). Wait or stop.`);
 }
 
 // The acknowledgement: every ID on its own line, "<ID>: <what you did>; evidence: <evidence>".
@@ -737,7 +746,9 @@ function classify(input, env) {
 function decide(input, env) {
   const notices = [];
   try {
+    env.pending = [];
     for (const hit of classify(input, env)) decideHit(hit, env, notices);
+    savePending(env);
     return { code: 0, notices };
   } catch (err) {
     const reason = err instanceof Refusal ? err.message : `it could not finish its checks, so it refuses (${err.message})`;

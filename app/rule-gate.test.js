@@ -190,6 +190,22 @@ function acked(over = {}) {
     const later = { ...env, now: env.now + 3601 * 1000 };
     assert(gate.decide(label, later).code === 0, 'HR-4: a session write older than an hour no longer counts');
   }
+  {
+    // Codex, PR #676: a push is a write too, so the total budget stops it under the push cap.
+    const r2 = gate.decide(bash('git push origin claude/test-branch'), acked({ facts: { pushCount: () => 0, writeCount: () => 100 } }));
+    assert(r2.code === 2 && r2.stderr.includes('HR-4') && r2.stderr.includes('counted GitHub events'), 'HR-4: a push at 100 counted writes is refused even with no pushes');
+  }
+  {
+    // Codex, PR #676: a refused call keeps no write reservation, and a call's own earlier writes count.
+    const env = acked({ facts: { writeCount: () => 99 } });
+    const two = bash('gh api -X POST repos/o/r/issues/5/labels -f labels[]=x && gh api -X POST repos/o/r/issues/5/labels -f labels[]=y');
+    const r2 = gate.decide(two, env);
+    assert(r2.code === 2 && r2.stderr.includes('HR-4'), 'HR-4: a call whose second write passes the budget is refused');
+    const saved = path.join(gate.sessionDir(env), 'writes.json');
+    const kept = fs.existsSync(saved) ? JSON.parse(fs.readFileSync(saved, 'utf8')) : [];
+    assert(kept.length === 0, 'HR-4: the refused call leaves no write in writes.json');
+    assert(gate.decide(bash('gh api -X POST repos/o/r/issues/5/labels -f labels[]=x'), env).code === 0, 'HR-4: a single write after the refused call still passes');
+  }
   r = gate.decide(comment(5, 'hi'), acked({ facts: { writeCount: () => { throw new Error('offline'); } } }));
   assert(r.code === 2 && r.stderr.includes('offline'), 'HR-4: a write is refused when the count can\'t be made');
   const env = acked();
