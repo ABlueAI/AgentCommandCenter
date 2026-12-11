@@ -404,7 +404,9 @@ function countWrites(fetchPage, login, now, maxPages = 3) {
 // needs no new review). A merge commit counts as one here when it has two parents and git's own
 // message names `main` as what was merged; whether it changed anything beyond a conflict is the
 // reviewer's to check (docs/RULE-REGISTER.md, HR-9). commits: the PR's commits, oldest first.
-const MAIN_MERGE = /^Merge (?:branch '?main'?|remote-tracking branch '?origin\/main'?|.*\b(?:origin\/)?main\b.* into )/i;
+// The merged ref itself must be `main` or `origin/main`, followed by " into " or the end of the line,
+// so a merge of `maintenance`, `main-v2` or `origin/claude/x-main-y` is new work.
+const MAIN_MERGE = /^Merge (?:(?:remote-tracking )?branch )?'?(?:origin\/)?main'?(?: into |\s*$)/i;
 function reviewedHeadDate(commits) {
   for (let i = commits.length - 1; i >= 0; i--) {
     const c = commits[i];
@@ -497,6 +499,11 @@ function realFacts(cwd) {
     prFacts(repo, n) {
       const pr = api(`repos/${repo}/pulls/${n}`);
       const commits = pages((p) => api(`repos/${repo}/pulls/${n}/commits?per_page=100&page=${p}`), 3);
+      // GitHub lists at most 250 of a PR's commits, oldest first, so a longer list is cut short; a
+      // head that moved between the two calls looks the same. Either way, refuse rather than guess.
+      if (!commits.length || commits[commits.length - 1].sha !== pr.head.sha) {
+        throw new Error('the PR\'s commit list does not end at its head commit (over 250 commits, or the head moved)');
+      }
       return prFactsFrom({
         pr,
         runs: pages((p) => api(`repos/${repo}/commits/${pr.head.sha}/check-runs?per_page=100&page=${p}`).check_runs, 5),

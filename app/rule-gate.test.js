@@ -438,6 +438,13 @@ console.log('rule gate: passes survive merges of main (Codex finding)');
     'a merge of another branch is new work, so the pass must postdate it');
   assert(gate.reviewedHeadDate([work, c('2026-12-11T09:00:00Z', 'Merge main tweaks by hand', 1)]) === '2026-12-11T09:00:00Z',
     'a one-parent commit that mentions main is new work');
+  for (const other of ["Merge branch 'maintenance' into claude/r6", "Merge branch 'main-v2' into claude/r6",
+    "Merge remote-tracking branch 'origin/claude/s20-main-window' into claude/r6", "Merge branch 'fix/main.js' into claude/r6"]) {
+    assert(gate.reviewedHeadDate([work, c('2026-12-11T09:00:00Z', other, 2)]) === '2026-12-11T09:00:00Z',
+      `a merge of a branch other than main is new work: ${other}`);
+  }
+  assert(gate.reviewedHeadDate([work, c('2026-12-11T09:00:00Z', 'Merge origin/main', 2)]) === '2026-12-11T08:00:00Z',
+    'a bare "Merge origin/main" message is a merge of main');
   const facts = gate.prFactsFrom({ pr: { user: { login: 'ABlueAgent' }, head: { sha: HEAD } }, runs: [], comments: [],
     reactions: [{ user: { login: 'chatgpt-codex-connector[bot]' }, content: '+1', created_at: '2026-12-11T08:30:00Z' }],
     headDate: gate.reviewedHeadDate([work, c('2026-12-11T09:00:00Z', "Merge branch 'main' into claude/r6", 2)]) });

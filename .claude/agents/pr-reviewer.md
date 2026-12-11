@@ -101,8 +101,8 @@ last fix ("One small last fix" there).
      data or private business material; HR-6, a security finding's details in public text; HR-7, a
      use of Codex's handle claimed under an exception whose conditions don't hold; HR-8, any code
      or step that drives the Mako Firefox profile; HR-9, a `READY TO MERGE` line where the review
-     loop isn't finished, a high or medium finding is open, or D-091 is cited without its
-     conditions;
+     loop isn't finished, a high or medium finding is open, D-091 is cited without its
+     conditions, or a pass is kept across a merge of `main` that changed more than a conflict;
    - a change to a rule in AGENTS.md without the matching row in docs/RULE-REGISTER.md (GD-1);
    - the TLDR's shape ("The TLDR"): every line in order, "none" rather than a missing line, and a
      certainty label (verified, builder's reading, not verified) on each claim a reader can't
