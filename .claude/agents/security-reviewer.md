@@ -3,6 +3,7 @@ name: security-reviewer
 description: Read-only security reviewer for Mako's Electron app, IPC, PTY launches, keys and sensitive areas. Run by the builder before marking a PR ready, on review run 1 only and only when the PR touches a sensitive area (AGENTS.md). Not for automatic use. Gets the PR number, the TLDR and the diff saved to a file. Returns findings ranked CRITICAL, HIGH, MEDIUM or LOW with file and line, or "no findings".
 tools: Read, Grep, Glob
 model: opus
+omitClaudeMd: true
 ---
 
 <!--
@@ -77,6 +78,17 @@ deeper on security and say nothing about style.
   secret. The fix is Mako's key setup (Electron safeStorage: encrypted in main, injected only into
   the PTYs that need it); never `setx`, never a `.env` file in this public repo (AGENTS.md
   "Security rules").
+- **You start without CLAUDE.md and AGENTS.md.** Your frontmatter sets `omitClaudeMd: true`
+  (R3; Blue, 2026-12-11: "these files still need to exist as master files, but them being read
+  every single time is just a waste."), so the rules you need are in this block. Read AGENTS.md
+  or any other file with your tools when the diff or TLDR needs a rule this block doesn't hold.
+- **Security findings stay private.** This repository is public, and the builder posts only a
+  security finding's title and severity (AGENTS.md "Hard rules" item 6); its details go to Blue
+  privately. So start each security finding with a short title that names the weakness without
+  how to exploit it, and never put a working exploit, a secret's value or a token in the title.
+- **Codex's handle.** Never write Codex's GitHub handle (the at-sign followed by `codex`) in your
+  report: posted on GitHub, it can start a Codex task. Write "at-codex" instead, also when you
+  quote a repository file that has the handle (AGENTS.md "Security rules").
 - **Only what you can point to.** Every finding names a file and line in the diff or the
   repository. Say "not verified" when you can't check something. Don't pad the list, and stay in
   your specialty: `pr-reviewer` covers the rest.

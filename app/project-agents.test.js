@@ -94,8 +94,10 @@ for (const [name, licence] of Object.entries(PRE_READY)) {
     `${name} declares no hooks or disallowedTools`);
   assert(parsed.scalars.model === 'opus', `${name} runs on opus (got ${parsed.scalars.model})`);
   const keys = Object.keys(parsed.scalars).sort();
-  assert(JSON.stringify(keys) === '["description","model","name","tools"]',
-    `${name} declares only name, description, tools and model (got ${JSON.stringify(keys)}), so no permissionMode, mcpServers or skills`);
+  assert(JSON.stringify(keys) === '["description","model","name","omitClaudeMd","tools"]',
+    `${name} declares only name, description, tools, model and omitClaudeMd (got ${JSON.stringify(keys)}), so no permissionMode, mcpServers or skills`);
+  // R3 (Blue, 2026-12-11): the four start without CLAUDE.md and AGENTS.md; the shared block restates what they need.
+  assert(parsed.scalars.omitClaudeMd === 'true', `${name} sets omitClaudeMd: true (R3)`);
   const desc = parsed.scalars.description || '';
   assert(desc.includes('Run by the builder before marking a PR ready') && desc.includes('Not for automatic use.')
     && !/proactively|must be used/i.test(desc),
@@ -121,6 +123,17 @@ if (sharedBlocks.length > 0) {
   assert(b.includes('report it as\n  CRITICAL with its file and line') && b.includes('(C critical, H high, M medium, L low)')
     && b.includes('[CRITICAL|HIGH|MEDIUM|LOW]') && !b.includes('[high|medium|low]'),
     'the shared block ranks an exposed secret CRITICAL and returns four-level verdicts (S40)');
+  const fb = b.replace(/\s+/g, ' ');
+  assert(fb.includes('**You start without CLAUDE.md and AGENTS.md.** Your frontmatter sets `omitClaudeMd: true`')
+    && fb.includes('**Security findings stay private.**') && fb.includes("the builder posts only a security finding's title and severity")
+    && fb.includes("**Codex's handle.** Never write Codex's GitHub handle") && fb.includes('Write "at-codex" instead'),
+    'the shared block restates, for agents without AGENTS.md, the security-finding wording and the Codex-handle rule (R3)');
+  assert(!/@codex/i.test(b), 'the shared block never writes the handle itself');
+}
+{
+  // R3: pr-reviewer is unchanged and still loads CLAUDE.md and AGENTS.md.
+  const pr = parseRoleFrontmatter(fs.readFileSync(path.join(agentsDir, 'pr-reviewer.md'), 'utf8').replace(/\r\n/g, '\n'));
+  assert(pr.ok && !Object.prototype.hasOwnProperty.call(pr.scalars, 'omitClaudeMd'), 'pr-reviewer does not set omitClaudeMd (R3)');
 }
 {
   const rules = fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8');
