@@ -335,4 +335,4 @@ function createCodexAdapter(deps) {
   return assertAdapter(adapter, 'Codex adapter');
 }
 
-module.exports = { AdapterError, createClaudeAdapter, createCodexAdapter, PASTE_START, PASTE_END };
+module.exports = { AdapterError, createClaudeAdapter, createCodexAdapter, PASTE_START, PASTE_END, MAX_SEND_CHARS };

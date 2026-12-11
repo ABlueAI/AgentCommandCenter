@@ -81,6 +81,7 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 | `launcher_guard_denied` | the launcher's guards (authority, worktree, fence, environment scrub) |
 | `write_outside_lane` | the lane wrote outside its declared files and was stopped |
 | `receipt_unreadable` | the receipt didn't fit its schema or size cap |
+| `llm_guard_refused` | (S93) LLM Guard's secret masking couldn't run on a brief, so nothing was sent |
 | `rebrief_limit_reached` | (S78, V3a) the lane failed twice: no third brief |
 | `receipt_pending` | (S78, V3a) the lane's last turn has just ended and its receipt isn't in yet: it is counted before another brief goes in |
 | `not_built` | the stand-in server doesn't do this; S77 will |

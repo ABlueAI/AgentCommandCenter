@@ -118,20 +118,24 @@ function createSendPath(deps) {
     if (QUEUE.has(before.state)) return { hold: 'busy', state: before.state };
     if (!SENDABLE.has(before.state)) return { hold: 'not_sendable', state: before.state };
     if (isPaused()) return { hold: 'paused', state: before.state };
-    await adapter.send(paneId, text); // bracketed paste + Enter, intent recorded first
-    if (await confirm(adapter, paneId, before)) return { pane_id: paneId, delivery: 'delivered' };
+    const sent = await adapter.send(paneId, text); // bracketed paste + Enter, intent recorded first
+    // Warnings the adapter returns (LLM Guard's "masked N secrets", S93) ride on a delivered answer,
+    // so the dispatch server shows them. A brief whose submit isn't confirmed is refused below; its
+    // masking reached Blue through the guard's own notify.
+    const carried = sent && Array.isArray(sent.warnings) && sent.warnings.length ? { warnings: sent.warnings } : {};
+    if (await confirm(adapter, paneId, before)) return { pane_id: paneId, delivery: 'delivered', ...carried };
     let why = `the submit was not confirmed after ${MAX_RETRIES} retries`;
     for (let retry = 1; retry <= MAX_RETRIES; retry++) {
       // Re-check before pressing Enter again: only into a pane whose turn has ended (or that never
       // reported), never while paused, never into a pane now waiting on Blue or in any other state.
       const st = await statusOf(adapter, paneId);
-      if (taken(st, before)) return { pane_id: paneId, delivery: 'delivered' };
+      if (taken(st, before)) return { pane_id: paneId, delivery: 'delivered', ...carried };
       const s = st.state;
       if (!SENDABLE.has(s)) { why = `the pane became ${s} before the submit was confirmed`; break; }
       if (isPaused()) { why = 'Pause all came on before the submit was confirmed'; break; }
       const w = d.write(paneId, '\r');
       if (!w || w.ok !== true) { why = `Enter could not be pressed again (${(w && w.reason) || 'no answer'})`; break; }
-      if (await confirm(adapter, paneId, before)) return { pane_id: paneId, delivery: 'delivered' };
+      if (await confirm(adapter, paneId, before)) return { pane_id: paneId, delivery: 'delivered', ...carried };
     }
     throw notDelivered(paneId, 'submit_not_confirmed', `brief not delivered: ${why}; the pasted brief may still be in the pane's input box (flagged, not cleared). Open the pane.`, 'flagged');
   }
@@ -194,7 +198,10 @@ function createSendPath(deps) {
     } catch (e) {
       if (e instanceof SendError) return { pane_id: paneId, delivery: 'not_delivered', code: e.code };
       // The adapter refused before or during the paste (a failed PTY write, for one).
-      notDelivered(paneId, 'thread_not_sendable', `brief not delivered: ${e && e.message ? e.message : String(e)}`, 'unknown');
+      // LLM Guard's refusal (S93) is recorded under its own code; other adapter failures as before.
+      const code = e && e.code === 'llm_guard_refused' ? e.code : 'thread_not_sendable';
+      // LLM Guard refuses before the adapter pastes anything, so nothing is in the input box.
+      notDelivered(paneId, code, `brief not delivered: ${e && e.message ? e.message : String(e)}`, code === 'llm_guard_refused' ? 'none' : 'unknown');
       return { pane_id: paneId, delivery: 'not_delivered', code: (e && e.code) || 'thread_not_sendable' };
     } finally {
       sending.delete(paneId);

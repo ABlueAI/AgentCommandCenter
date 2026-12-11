@@ -2152,6 +2152,32 @@ refusal until it is done.
   - *Done when:* you tell any agent "step 113 done", or an agent finds a fenced pane running with the
     new role file. It ticks this with the date.
 
+Step 114 is a PC check (D-095): it covers a security guard, LLM Guard's injection detector, and no
+automatic test runs it yet. A cloud session can't download the model (huggingface.co is refused
+there; verified in the S93 session, 2026-12-10). Whether CI's Windows runners can reach it is not
+verified; a CI test would download the model on every run unless the CI workflow caches it, and
+the workflow is a sensitive area (`.github/`) S93 did not change (builder's reading of D-095's
+"no automatic test can cover it"). Issue #654 tracks running it in CI; once it does, this step is
+cut.
+
+- [ ] **114. Run LLM Guard's real-model check once after the "S93: LLM Guard" PR merges.** On H1,
+  any evening (Tuesday or Friday PC checks); the one-time model download takes as long as it takes
+  (its size is not verified; Low: guess, a few minutes), then the check about a minute (Low: guess).
+  - Pull `main`, then in PowerShell in the repo folder run:
+    `node app\composer\llm-guard\real-model-check.js "$env:APPDATA\command-center\llm-guard-model" --download`
+  - It downloads LLM Guard's detector model (protectai/deberta-v3-base-prompt-injection-v2, at the
+    revision LLM Guard pinned) into that folder once, then runs LLM Guard's own 60 test prompts
+    through the same check the Composer uses. The prompts are never printed.
+  - Then run the same command again without `--download`: it must load the model from that folder
+    alone, as the Composer does once the model is there.
+  - Pass: both runs' last line starts `60 of 60 cases agree` and neither prints `FAIL`.
+  - Otherwise, copy everything both runs printed to any agent. A `case N (...)` line names a
+    disagreement by number, length and chunk count (the prompts are never printed); a
+    `FAIL: the detector did not load` line means the Composer would refuse every receipt the same
+    way, visibly, until it is fixed.
+  - *Done when:* you send any agent both runs' output and both agree on all 60 (or the agent
+    explains each disagreement in a PR); the agent ticks this with the date and the lines.
+
 ## From your decisions of 2026-12-11 (the weekend priority)
 
 - [ ] **115. Turn off what the scheduled workers replace.** **About 10 minutes** (builder's

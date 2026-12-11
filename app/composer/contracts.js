@@ -108,6 +108,8 @@ const REFUSAL_CODES = {
   launcher_guard_denied: 'The launcher refused (authority level, worktree, fence or environment scrub).',
   write_outside_lane: 'The lane wrote outside its declared files and was stopped.',
   receipt_unreadable: 'The receipt did not fit its schema or its size cap.',
+  // S93: LLM Guard's secret masking couldn't run on a brief, so nothing was sent (never sent unmasked).
+  llm_guard_refused: 'LLM Guard could not check or mask this text, so it was not passed on.',
   // S78 (V3a): a failed lane gets one new brief; after a second failure it gets none.
   rebrief_limit_reached: 'The lane failed twice: it gets no third brief; Blue decides what happens next.',
   receipt_pending: 'The lane\'s last turn has just ended and its receipt is not in yet: it is counted before another brief goes in.',
