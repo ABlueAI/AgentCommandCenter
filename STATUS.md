@@ -3,8 +3,8 @@
 ## Now
 
 Written by the PR sweeper's Job D (docs/SWEEPER.md) on every status PR, at most 3K tokens; the
-history below stays the record. Seeded 2026-12-11 by R2's PR (context diet, stage 1), covering
-`main` up to bcb9848.
+history below stays the record. Seeded 2026-12-11 by R2's PR (context diet, stage 1); the Log below
+is the coverage record Job D reads, not this section.
 
 - **Weekend priority (Blue, 2026-12-11):** the Mako 1.1 build is paused this weekend; scheduled
   workers take only R1 to R5 and open PRs (worker prompt, quoting Blue: "we can resume the 1.1

@@ -65,12 +65,14 @@ don't want to lose context right away"):
   word-for-word slices of everything the item cites, each labelled with its file, section, lines
   and commit.
 - **The full masters only on these triggers:** a plan change; an edit to a rule file (this file,
-  `CLAUDE.md`, `.claude/`, `agent-roles/`, docs/RUNNER.md, docs/SWEEPER.md,
-  docs/CODEX-BUILDER-LANE.md); a new decision or checklist step; the sweeper's Job D; an audit; or
+  `CLAUDE.md`, `.claude/`, `.github/`, `agent-roles/`, docs/RUNNER.md, docs/SWEEPER.md,
+  docs/CODEX-BUILDER-LANE.md, `scripts/brain.js` and its check `app/brain.test.js`); a new decision or checklist step; the sweeper's Job D; an audit; or
   any conflict between the pack and other evidence (a PR, an issue, Blue's words, the code).
 - **If the script fails** (a master it can't parse, a citation it can't find, git or GitHub not
   reachable), read the full masters and say so in the PR or session-end message.
 
+docs/RUNNER.md's runner prompts still say to read the masters in full; a runner fire follows them until
+a PR changes them (R1 marks the runner's hourly build role as replaced by the scheduled workers).
 The brief and the pack are views of the masters, never a replacement: a rule or decision lives in a
 master or a rule file, never only in the brief. `app/brain.test.js` fails CI when a master can't be
 parsed or a reference doesn't resolve.
@@ -131,8 +133,8 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      head, in its review loop (an "Independent review (Opus)" comment by an agent login, edited by
      no one else, is posted on it) or marked ready, with no `needs-blue` label, not itself
      `builds-ahead` (level one), and changing nothing under `.claude/`, `.github/` or
-     `agent-roles/` and none of AGENTS.md, CLAUDE.md, docs/RUNNER.md, docs/SWEEPER.md or
-     docs/CODEX-BUILDER-LANE.md (a builder working on #X's head would run its unapproved guards and
+     `agent-roles/` and none of AGENTS.md, CLAUDE.md, docs/RUNNER.md, docs/SWEEPER.md,
+     docs/CODEX-BUILDER-LANE.md or `scripts/brain.js` (a builder working on #X's head would run its unapproved guards and
      rules). A draft still being built is never a base, except at level two. **Level two**
      (D-116; Blue, 2026-12-08: "yes to all"): #X may instead be a `builds-ahead` draft whose own
      base #W meets every level-one condition above, if #X itself meets all of them except the
@@ -800,7 +802,7 @@ account stays clear of GitHub's abuse detection.
   2026-11-27, D-092: "Yes, Claude fixes all"; docs/CODEX-BUILDER-LANE.md item 6). Blue no longer
   pastes fix requests into the Codex app or comments "Claude fixes #N". A Codex PR that changes
   anything under `.claude/`, `.github/` or `agent-roles/`, or AGENTS.md, CLAUDE.md,
-  docs/SWEEPER.md, docs/RUNNER.md or docs/CODEX-BUILDER-LANE.md, goes to Blue instead of getting a
+  docs/SWEEPER.md, docs/RUNNER.md, docs/CODEX-BUILDER-LANE.md or `scripts/brain.js`, goes to Blue instead of getting a
   fix push or a `main` merge (docs/CODEX-BUILDER-LANE.md item 6). The fixer is the PR
   sweeper (docs/SWEEPER.md) or a Claude cloud session; Claude otherwise never pushes to a `codex/`
   branch. This replaces the narrower asks before it (docs-only record PRs, 2026-11-23; security

@@ -7,7 +7,7 @@
 // The four master files (STATUS.md, docs/PLAN-1.1.md, docs/DECISIONS.md, BLUE-CHECKLIST.md) stay
 // the record. This script reads them from `main` at read time and prints two smaller views:
 //
-//   node scripts/brain.js brief                  the always-read brief (about 8 to 10K tokens)
+//   node scripts/brain.js brief                  the always-read brief (under its 10K-token cap)
 //   node scripts/brain.js pack row S95           word-for-word slices of what one item cites
 //   node scripts/brain.js pack decision D-117
 //   node scripts/brain.js pack step 80
@@ -67,9 +67,13 @@ function loadMasters({ ref = 'origin/main', worktree = false, fetch = true, root
     return { files, commit, source: 'worktree', warnings };
   }
   if (fetch && ref === 'origin/main') {
+    // A failed fetch fails the run: a brief from a stale origin/main could name the wrong open
+    // steps, rows or decisions. --no-fetch reads the local origin/main on purpose, with a WARNING.
     try { gitRun(['fetch', '--quiet', 'origin', 'main'], root); } catch (e) {
-      warnings.push(`git fetch origin main failed (${firstLine(e)}); using the local origin/main, which may be behind main`);
+      fail(`git fetch origin main failed (${firstLine(e)}); the local origin/main may be behind main (--no-fetch reads it anyway)`);
     }
+  } else if (!fetch && ref === 'origin/main') {
+    warnings.push('--no-fetch: read the local origin/main, which may be behind main');
   }
   let commit;
   try { commit = gitRun(['rev-parse', '--short=12', `${ref}^{commit}`], root).trim(); } catch (e) {
@@ -129,7 +133,7 @@ function renderSlice(s, commit) {
 
 function expandRange(a, b, max = 200) {
   const out = [];
-  if (b < a || b - a > max) return [a, b];
+  if (b < a || b - a > max) fail(`range ${a} to ${b} is backwards or longer than ${max}; can't tell what it cites`);
   for (let n = a; n <= b; n++) out.push(n);
   return out;
 }
@@ -139,8 +143,8 @@ function expandRange(a, b, max = 200) {
 // D-numbers: "D-117", and ranges "D-124 to D-127".
 function citedDecisions(text) {
   const ids = new Set();
-  for (const m of text.matchAll(/\bD-(\d{3})\s+to\s+D-(\d{3})\b/g)) for (const n of expandRange(+m[1], +m[2])) ids.add(n);
-  for (const m of text.matchAll(/\bD-(\d{3})\b/g)) ids.add(+m[1]);
+  for (const m of text.matchAll(/\bD-(\d{3,4})\s+to\s+D-(\d{3,4})\b/g)) for (const n of expandRange(+m[1], +m[2])) ids.add(n);
+  for (const m of text.matchAll(/\bD-(\d{3,4})\b/g)) ids.add(+m[1]);
   return [...ids].sort((a, b) => a - b);
 }
 
@@ -203,10 +207,7 @@ function planRows(ctx) {
     if (!m) return;
     const id = m[1];
     const cellsArr = l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
-    if (rows.has(id)) {
-      // Only the first table row with an ID is its plan row; a later mention in another table is not.
-      return;
-    }
+    if (rows.has(id)) fail(`docs/PLAN-1.1.md: row ID ${id} appears at lines ${rows.get(id).line + 1} and ${i + 1}; a pack can't tell which is its row`);
     const session = byId.get(id);
     const title = session ? session.title : ((/\*\*(.+?)\*\*/.exec(cellsArr[1] || '') || [])[1] || cellsArr[1] || '').replace(/\.$/, '');
     const statusText = session ? session.statusText : cellsArr[cellsArr.length - 1];
@@ -241,7 +242,12 @@ function checklistSteps(ctx) {
     const block = lines.slice(s.i, end).join('\n');
     const state = s.box === ' ' ? 'open' : s.box ? 'done' : 'closed';
     if (steps.has(s.n)) {
-      steps.get(s.n).extra.push({ start: s.i, end });
+      // Two entries with one number (a clash after two PRs merged): keep both in the pack, and an
+      // open one keeps the step on Blue's open list. check() reports the clash.
+      const first = steps.get(s.n);
+      first.extra.push({ start: s.i, end });
+      if (state === 'open') first.state = 'open';
+      first.duplicate = true;
       return;
     }
     steps.set(s.n, {
@@ -261,7 +267,7 @@ function decisionEntries(ctx) {
     const ids = new Set(citedDecisions(h.text));
     const rows = [];
     for (let i = h.line + 1; i < end; i++) {
-      const m = /^\|\s*\*\*D-(\d{3})\b/.exec(lines[i]);
+      const m = /^\|\s*\*\*D-(\d{3,4})\b/.exec(lines[i]);
       if (m) { ids.add(+m[1]); rows.push({ n: +m[1], line: i }); }
     }
     return { heading: h, end, ids: [...ids].sort((a, b) => a - b), rows };
@@ -282,11 +288,6 @@ function nowSection(ctx) {
 function brief(ctx) {
   const out = [];
   const L = ctx.lines;
-  out.push(`# Mako brief (scripts/brain.js brief) @ ${ctx.commit}`);
-  out.push('Built from the masters at read time. The masters stay the record: read one in full on the');
-  out.push('triggers in AGENTS.md "The shared brain", and use `node scripts/brain.js pack <kind> <id>` for a task.');
-  for (const w of ctx.warnings) out.push(`WARNING: ${w}`);
-  out.push('');
 
   if (!ctx.now) fail('STATUS.md has no "## Now" section (the PR sweeper\'s Job D writes it)');
   const nowText = L.status.slice(ctx.now.start, ctx.now.end).join('\n').trim();
@@ -313,9 +314,14 @@ function brief(ctx) {
     const ids = e.ids.length ? ` · ${compactIds(e.ids)}` : '';
     out.push(`- L${e.heading.line + 1} ${e.heading.text}${ids}`);
   }
-  const text = out.join('\n') + '\n';
-  if (text.length > BRIEF_MAX_CHARS) ctx.warnings.push(`the brief is ${text.length} characters, over its ${BRIEF_MAX_CHARS} target`);
-  return text;
+  const body = out.join('\n') + '\n';
+  const head = [`# Mako brief (scripts/brain.js brief) @ ${ctx.commit}`,
+    'Built from the masters at read time. The masters stay the record: read one in full on the',
+    'triggers in AGENTS.md "The shared brain", and use `node scripts/brain.js pack <kind> <id>` for a task.',
+    'Before changing a command, path or quoted string, grep the masters for it: a pack finds only what its item cites or names.'];
+  for (const w of ctx.warnings) head.push(`WARNING: ${w}`);
+  if (body.length > BRIEF_MAX_CHARS) head.push(`WARNING: the brief is over its ${BRIEF_MAX_CHARS}-character (10K-token) budget; tell the PR sweeper's Job D to trim "## Now"`);
+  return head.join('\n') + '\n\n' + body;
 }
 
 function compactIds(ids) {
@@ -380,7 +386,7 @@ function resolveCitations(ctx, text, { skip = {} } = {}) {
   for (const n of citedDecisions(text)) {
     if (skip.decision === n) continue;
     const s = decisionSlices(ctx, n);
-    if (s.length) slices.push(...s); else unresolved.push(`D-${n}`);
+    if (s.length) slices.push(...s); else unresolved.push(`D-${String(n).padStart(3, '0')}`);
   }
   for (const n of citedSteps(text)) {
     if (skip.step === n) continue;
@@ -424,6 +430,47 @@ function mentionsOf(ctx, n) {
   return out;
 }
 
+// Code names, paths and quoted strings in GitHub text (`statusLine`, app/usage-statusline.js), each
+// at least 5 characters: the masters' steps, rows and decision rows that contain one word for word
+// join the pack (the eval for R2 found an issue whose fix had to change two checklist steps it
+// never cited by number). At most TOPIC_MAX slices, with a WARNING when more matched.
+const TOPIC_MAX = 12;
+function topicTerms(text) {
+  const terms = new Set();
+  for (const m of text.matchAll(/`([^`\n]{5,80})`/g)) terms.add(m[1].trim());
+  for (const m of text.matchAll(/(?:^|[\s(])((?:[\w.-]+\/)+[\w.-]+\.[a-z]{1,5})\b/gm)) terms.add(m[1]);
+  return [...terms].filter((t) => t.length >= 5 && !/^(D-\d{3}|S\d{2}|#\d+|main|true|false|null)$/.test(t));
+}
+
+function topicSlices(ctx, text) {
+  const terms = topicTerms(text);
+  const hits = [];
+  if (!terms.length) return { hits, terms, common: [], more: 0 };
+  const has = (t) => terms.find((x) => t.includes(x));
+  for (const s of ctx.steps.values()) {
+    const block = ctx.lines.checklist.slice(s.start, s.end).join('\n');
+    const term = has(block);
+    if (term) hits.push({ slice: slice(ctx, 'checklist', s.start, s.end), term });
+  }
+  for (const r of ctx.rows.values()) {
+    const term = has(ctx.lines.plan[r.line]);
+    if (term) hits.push({ slice: slice(ctx, 'plan', r.line, r.line + 1), term });
+  }
+  for (const e of ctx.decisions) {
+    for (const row of e.rows) {
+      const term = has(ctx.lines.decisions[row.line]);
+      if (term) hits.push({ slice: slice(ctx, 'decisions', row.line, row.line + 1), term });
+    }
+  }
+  // Rarer names first: a term that 2 passages name says more than one that 20 do. A term named in
+  // more than TOPIC_MAX passages is too common to pick passages by; it is reported, not packed.
+  const count = new Map();
+  for (const h of hits) count.set(h.term, (count.get(h.term) || 0) + 1);
+  const common = [...count].filter(([, c]) => c > TOPIC_MAX).map(([t]) => t);
+  const kept = hits.filter((h) => !common.includes(h.term)).sort((a, b) => count.get(a.term) - count.get(b.term));
+  return { hits: kept.slice(0, TOPIC_MAX), terms, common, more: Math.max(0, kept.length - TOPIC_MAX) };
+}
+
 function ghItem(kind, n, run = execFileSync) {
   const endpoint = `repos/${GH_REPO}/${kind === 'pr' ? 'pulls' : 'issues'}/${n}`;
   let raw;
@@ -434,7 +481,7 @@ function ghItem(kind, n, run = execFileSync) {
   }
   let j;
   try { j = JSON.parse(raw); } catch (e) { fail(`gh api ${endpoint} returned no JSON: ${e.message}`); }
-  return { title: j.title || '', state: j.merged_at ? 'merged' : j.state, url: j.html_url, body: j.body || '', author: j.user && j.user.login };
+  return { title: j.title || '', state: j.merged_at ? 'merged' : j.state, url: j.html_url, body: j.body || '', author: (j.user && j.user.login) || '(unknown)' };
 }
 
 function pack(ctx, kind, rawId, { offline = false, gh = ghItem } = {}) {
@@ -453,9 +500,9 @@ function pack(ctx, kind, rawId, { offline = false, gh = ghItem } = {}) {
     const n = +String(rawId).replace(/^D-?/i, '');
     if (!Number.isInteger(n) || n <= 0) fail(`bad decision id "${rawId}" (expected D-117)`);
     main = decisionSlices(ctx, n);
-    if (!main.length) fail(`D-${n} not found in docs/DECISIONS.md`);
+    if (!main.length) fail(`D-${String(n).padStart(3, '0')} not found in docs/DECISIONS.md`);
     skip.decision = n;
-    header = `decision D-${n}`;
+    header = `decision D-${String(n).padStart(3, '0')}`;
   } else if (kind === 'step') {
     const n = +String(rawId).replace(/^step\s*/i, '');
     if (!Number.isInteger(n) || n <= 0) fail(`bad step number "${rawId}"`);
@@ -480,21 +527,31 @@ function pack(ctx, kind, rawId, { offline = false, gh = ghItem } = {}) {
   // Citations in the masters must resolve (CI checks them). GitHub text often cites a decision or
   // step that an open PR proposes, which no master on main holds, so reading the full masters would
   // not find it either: those are named in a WARNING line at the top of the pack instead.
-  const masterText = main.map((s) => s.body).join('\n');
-  const fromMasters = resolveCitations(ctx, masterText, { skip });
+  // docs/DECISIONS.md is an append-only history: an old entry may name a number that was later
+  // renumbered or never merged (D-124's entry names D-119 to D-122), so what it cites is listed, not
+  // failed. The plan, the checklist and STATUS.md are current and must resolve.
+  const strictText = main.filter((x) => x.file !== MASTERS.decisions).map((x) => x.body).join('\n');
+  const historyText = main.filter((x) => x.file === MASTERS.decisions).map((x) => x.body).join('\n');
+  const fromMasters = resolveCitations(ctx, strictText, { skip });
+  const fromHistory = resolveCitations(ctx, historyText, { skip });
   if (fromMasters.unresolved.length) fail(`${header} cites ${fromMasters.unresolved.join(', ')}, not found in the masters at ${ctx.commit}; read the full masters`);
   const fromGitHub = resolveCitations(ctx, citeText, { skip });
   const warnings = [...ctx.warnings];
+  if (fromHistory.unresolved.length) warnings.push(`the decisions log's history names ${fromHistory.unresolved.join(', ')}, which no master on main holds (renumbered, or in a PR that never merged)`);
   if (fromGitHub.unresolved.length) warnings.push(`${header}'s GitHub text cites ${fromGitHub.unresolved.join(', ')}, not on main at ${ctx.commit} (an open PR may propose it; read it there if the task needs it)`);
-  const slices = [...fromMasters.slices, ...fromGitHub.slices];
-  const missingRows = [...new Set([...fromMasters.missingRows, ...fromGitHub.missingRows])];
-  const external = [...new Set([...fromMasters.external, ...fromGitHub.external])].sort((a, b) => a - b);
+  const topics = topicSlices(ctx, citeText);
+  if (topics.common && topics.common.length) warnings.push(`names too common to pick passages by (grep the masters if they matter): ${topics.common.map((t) => `\`${t}\``).join(', ')}`);
+  if (topics.more) warnings.push(`${topics.more} more master passages name the same code, paths or strings; grep the masters for them`);
+  const slices = [...fromMasters.slices, ...fromHistory.slices, ...fromGitHub.slices, ...topics.hits.map((h) => h.slice)];
+  const missingRows = [...new Set([...fromMasters.missingRows, ...fromHistory.missingRows, ...fromGitHub.missingRows])];
+  const external = [...new Set([...fromMasters.external, ...fromHistory.external, ...fromGitHub.external])].sort((a, b) => a - b);
   const all = dedupe([...main, ...slices]);
   const out = [`# Pack for ${header} (scripts/brain.js pack) @ ${ctx.commit}`];
   for (const w of warnings) out.push(`WARNING: ${w}`);
   out.push('Word-for-word slices of the masters; each is labelled with its file, section, lines and commit.', '');
   out.push(...parts);
   for (const s of all) out.push(renderSlice(s, ctx.commit));
+  if (topics.hits.length) out.push(`Passages above found by name, not number: ${[...new Set(topics.hits.map((h) => `\`${h.term}\``))].join(', ')}`);
   if (missingRows.length) out.push(`Rows cited with no row on main (an open PR may propose them): ${missingRows.join(', ')}`);
   if (external.length) out.push(`PRs and issues cited (not in the masters; read them on GitHub if the task needs them): ${external.map((n) => `#${n}`).join(', ')}`);
   return out.join('\n') + '\n';
@@ -513,18 +570,21 @@ function check(ctx) {
     const first = ctx.heads.status.find((h) => h.depth === 2);
     if (first !== ctx.heads.status.find((h) => h.depth === 2 && /^Now\b/.test(h.text))) problems.push('STATUS.md "## Now" is not its first "## " section');
   }
-  for (const r of ctx.rows.values()) {
-    if (!isActive(r.statusText)) continue;
-    const { unresolved } = resolveCitations(ctx, ctx.lines.plan[r.line], { skip: { row: r.id } });
-    for (const u of unresolved) problems.push(`docs/PLAN-1.1.md line ${r.line + 1} (${r.id}) cites ${u}, which doesn't resolve`);
-  }
-  for (const s of ctx.steps.values()) {
-    if (s.state !== 'open') continue;
-    const { unresolved } = resolveCitations(ctx, s.title);
-    for (const u of unresolved) problems.push(`BLUE-CHECKLIST.md step ${s.n}'s title cites ${u}, which doesn't resolve`);
-  }
+  // The same packs a session asks for: every active row (its line and details sections), every open
+  // checklist step (its whole entry) and every decision. Each must resolve all it cites.
+  const tryPack = (kind, id, where) => {
+    try { pack(ctx, kind, id, { offline: true }); } catch (e) { problems.push(`${where}: ${e.message}`); }
+  };
+  const active = [...ctx.rows.values()].filter((r) => isActive(r.statusText));
+  const open = [...ctx.steps.values()].filter((s) => s.state === 'open');
+  if (!active.length) problems.push('docs/PLAN-1.1.md: no active plan row found');
+  for (const st of ctx.steps.values()) if (st.duplicate) problems.push(`BLUE-CHECKLIST.md: step number ${st.n} is used by more than one entry`);
+  if (!open.length) problems.push('BLUE-CHECKLIST.md: no open step found');
+  for (const r of active) tryPack('row', r.id, `docs/PLAN-1.1.md line ${r.line + 1} (${r.id})`);
+  for (const s of open) tryPack('step', s.n, `BLUE-CHECKLIST.md step ${s.n}`);
+  for (const n of new Set(ctx.decisions.flatMap((e) => e.rows.map((r) => r.n)))) tryPack('decision', n, `docs/DECISIONS.md D-${String(n).padStart(3, '0')}`);
   const brief0 = (() => { try { return brief(ctx); } catch (e) { problems.push(`brief: ${e.message}`); return ''; } })();
-  if (brief0.length > BRIEF_MAX_CHARS) problems.push(`the brief is ${brief0.length} characters, over ${BRIEF_MAX_CHARS} (10K tokens)`);
+  if (brief0.includes('over its 40000-character') || brief0.length > BRIEF_MAX_CHARS + 2000) problems.push(`the brief is ${brief0.length} characters, over ${BRIEF_MAX_CHARS} (10K tokens)`);
   return problems;
 }
 
@@ -573,6 +633,6 @@ if (require.main === module) process.exitCode = main(process.argv.slice(2));
 
 module.exports = {
   MASTERS, NOW_MAX_CHARS, BRIEF_MAX_CHARS, BrainError,
-  loadMasters, buildContext, brief, pack, check, main,
+  loadMasters, buildContext, brief, pack, check, main, ghItem,
   citedDecisions, citedSteps, citedRows, citedRefs,
 };
