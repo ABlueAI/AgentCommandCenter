@@ -305,11 +305,12 @@ console.log('rule gate: wrappers, directories and refspecs');
   assert(r.code === 2 && r.stderr.includes('EncodedCommand'), 'an encoded PowerShell command is refused');
   let seen = null;
   const env = acked({ facts: { branch: (d) => { seen = d; return 'claude/test-branch'; } } });
-  r = gate.decide(bash('cd /tmp/other && git push origin claude/test-branch'), env);
-  assert(seen === path.resolve('/tmp/other'), 'a push after `cd <dir>` is checked in that directory');
+  // Relative directories, so the expected path has the same drive as the hook's on Windows.
+  r = gate.decide(bash('cd other && git push origin claude/test-branch'), env);
+  assert(seen === path.join(env.cwd, 'other'), 'a push after `cd <dir>` is checked in that directory');
   seen = null;
-  gate.decide(bash('git -C /tmp/elsewhere push origin claude/test-branch'), env);
-  assert(seen === path.resolve('/tmp/elsewhere'), 'a `git -C <dir>` push is checked in that directory');
+  gate.decide(bash('git -C ../elsewhere push origin claude/test-branch'), env);
+  assert(seen === path.resolve(env.cwd, '..', 'elsewhere'), 'a `git -C <dir>` push is checked in that directory');
   let src = null;
   gate.decide(bash('git push origin feature:claude/test-branch'), acked({ facts: { pushedText: (d, ref) => { src = ref; return { messages: '', added: [] }; } } }));
   assert(src === 'feature', 'a refspec\'s source is the commits checked');
@@ -388,6 +389,41 @@ console.log('rule gate: smaller guards');
   assert(m3, 'HR-4: a rate-limit line sent to stdout (2>&1) also sets the stop');
 }
 
+
+console.log('rule gate: run 2 fixes');
+{
+  const noCodex = { facts: { prFacts: () => ({ author: 'ABlueAgent', headSha: HEAD, checks: [{ name: 'a', status: 'completed', conclusion: 'success' }], opusReview: true, codexThumb: false }) } };
+  let r = gate.decide(bash(`gh api repos/o/r/issues/5/comments --input - <<'EOF'\n{"body": "READY TO MERGE\\nall good"}\nEOF`), acked(noCodex));
+  assert(r.code === 2 && r.stderr.includes('HR-9'), 'HR-9: a READY TO MERGE claim in a JSON heredoc on stdin is checked');
+  r = gate.decide(bash('gh api repos/o/r/issues/5/comments --input - < body.json'), acked());
+  assert(r.code === 2 && r.stderr.includes('pipe or a redirect'), 'a body redirected into stdin is refused');
+  r = gate.decide(bash('cat b.md | gh pr comment 5 --body-file -'), acked());
+  assert(r.code === 2 && r.stderr.includes('pipe or a redirect'), 'a body piped into stdin is refused');
+  const blue = { facts: { login: () => 'ABlueAI' } };
+  r = gate.decide(bash('gh api graphql -F query=@q.graphql'), acked(blue));
+  assert(r.code === 2 && r.stderr.includes('HR-3'), 'a GraphQL query read from a file counts as a write');
+  r = gate.decide(bash("gh api graphql -f query='mutation { addComment(input: {}) { clientMutationId } }'"), acked(blue));
+  assert(r.code === 2 && r.stderr.includes('HR-3'), 'an inline GraphQL mutation counts as a write');
+  r = gate.decide(bash("gh api graphql -f query='query { viewer { login } }'"), acked(blue));
+  assert(r.code === 0, 'an inline GraphQL read is not a write');
+  const env = acked();
+  const reg = fs.readFileSync(path.join(repoRoot, 'docs', 'RULE-REGISTER.md'), 'utf8').split('\n').filter((l) => /403/.test(l)).join('\n');
+  const none = gate.postCheck({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'git grep -n "rate limit"' },
+    tool_response: { stdout: reg + '\nAGENTS.md: On the first `403` or `429` that mentions a rate limit, a secondary rate limit', stderr: '' } }, env);
+  assert(none === null && gate.decide(comment(5, 'hi'), env).code === 0, 'HR-4: repo rule text printed by git grep doesn\'t set the stop');
+  const m = gate.postCheck({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'gh api x' },
+    tool_response: { stdout: '{"message":"You have exceeded a secondary rate limit.","documentation_url":"https://docs.github.com","status":"403"}', stderr: '' } }, acked());
+  assert(m, 'HR-4: an API error body with a rate limit on stdout sets the stop');
+  let target = null;
+  const e2 = makeEnv({ facts: { branch: () => 'claude/feature-x' } });
+  r = gate.decide(bash('git push -u origin HEAD'), e2);
+  target = (r.stderr.match(/push \(([^)]+)\)/) || [])[1];
+  assert(target === 'claude/feature-x', '`git push origin HEAD` is keyed to the current branch, not HEAD');
+  let src = null;
+  gate.decide(bash('git push --signed origin feature'), acked({ facts: { pushedText: (d, ref) => { src = ref; return { messages: '', added: [] }; } } }));
+  assert(src === 'feature', '`--signed` takes no value, so the refspec after the remote is still read');
+}
+
 // --- fail closed --------------------------------------------------------------------------------
 console.log('rule gate: fails closed');
 {
@@ -424,6 +460,8 @@ console.log('rule gate: wiring in .claude/settings.json');
     && other.hooks.every((h) => h.onFailure === 'block'), 'the gate runs on file edits and MCP tools, blocking if it can\'t start');
   const post = (s.hooks.PostToolUse || []).find(uses);
   assert(post && /Bash/.test(post.matcher) && /mcp__/.test(post.matcher), 'the gate reads GitHub replies after Bash and MCP calls (rate-limit stop)');
+  const fail = (s.hooks.PostToolUseFailure || []).find(uses);
+  assert(fail && /Bash/.test(fail.matcher) && /mcp__/.test(fail.matcher), 'the gate also reads failed Bash and MCP calls (PostToolUseFailure)');
   assert(/^\.mako-rule-gate\/$/m.test(fs.readFileSync(path.join(repoRoot, '.gitignore'), 'utf8')), 'the gate\'s state folder is gitignored');
 }
 

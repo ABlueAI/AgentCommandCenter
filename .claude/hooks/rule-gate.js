@@ -56,7 +56,7 @@
 //
 // Known gaps (it guards honest sessions, like account-guard.js; not a security boundary): the gate's
 // own state in .mako-rule-gate/ can be written by a shell command; a command built from variables
-// or files; `pwsh -EncodedCommand` (refused, since it can't be read); `curl` to api.github.com; a
+// or files; `pwsh -EncodedCommand` and a body piped into stdin (both refused, since they can't be read); `curl` to api.github.com; a
 // GitHub write from a script or an npm script; `gh` aliases; PowerShell array splats (`gh @a`). The
 // MCP login is checked through gh's login, which may differ from the MCP server's token.
 
@@ -140,7 +140,7 @@ const API_VALUE = new Set(['-X', '--method', '-H', '--header', '-f', '--raw-fiel
 const TEXT_FIELDS = new Set(['body', 'title', 'message', 'content', 'head', 'branch', 'commit_title', 'commit_message']);
 
 function classifyGhApi(args, ctx) {
-  let method = null; let body = false; let endpoint = null; const fields = {}; let input = null;
+  let method = null; let body = false; let endpoint = null; const fields = {}; let input = null; let query;
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     let name = a; let value; const eq = a.startsWith('--') ? a.indexOf('=') : -1;
@@ -153,7 +153,8 @@ function classifyGhApi(args, ctx) {
       body = true;
       const k = String(value || '').split('=')[0];
       const v = String(value || '').slice(k.length + 1);
-      if (TEXT_FIELDS.has(k) || k === 'draft') fields[k] = fieldValue(v, ctx, name === '-F' || name === '--field');
+      if (k === 'query') query = (name === '-F' || name === '--field') && v.startsWith('@') ? null : v;
+      else if (TEXT_FIELDS.has(k) || k === 'draft') fields[k] = fieldValue(v, ctx, name === '-F' || name === '--field');
     }
     if (name === '--input') { body = true; input = value; }
   }
@@ -176,9 +177,11 @@ function classifyGhApi(args, ctx) {
   const repo = m ? `${m[1]}/${m[2]}` : null;
   const rest = m ? m[3] : route;
   let r;
+  // GraphQL is a write unless its query is inline text with no mutation (a query from a file, stdin
+  // or --input can't be read here).
   if (route === 'graphql') {
-    const all = args.join(' ') + (input ? ' ' + text.join(' ') : '');
-    return /\bmutation\b/.test(all) || ctx.stdinBody ? { action: 'write', text: [], repo: null } : null;
+    const readOnly = typeof query === 'string' && !input && !/\bmutation\b/i.test(query);
+    return readOnly ? null : { action: 'write', text: [], repo: null };
   }
   if (rest === 'pulls' && verb === 'POST') return { action: 'pr-create', target: fields.head || null, text, repo };
   if ((r = /^pulls\/(\d+)\/ccr\/ready_for_review$/.exec(rest))) return { action: 'pr-ready', target: r[1], pr: r[1], text, repo };
@@ -246,7 +249,7 @@ function classifyGh(words, ctx) {
 }
 
 const GIT_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path']);
-const PUSH_VALUE = new Set(['--repo', '-o', '--push-option', '--receive-pack', '--exec', '--signed', '--recurse-submodules']);
+const PUSH_VALUE = new Set(['--repo', '-o', '--push-option', '--receive-pack', '--exec']);
 function classifyGit(words, ctx) {
   let i = 1; let dir = ctx.dir;
   while (i < words.length && words[i].startsWith('-')) {
@@ -271,6 +274,21 @@ function classifyGit(words, ctx) {
   }
   if (sub === 'commit') return { action: 'commit', dir, text: optionValues(args, ['-m', '--message']) };
   return null;
+}
+
+// A body read from stdin: only a heredoc in the same command can be read. Its text is checked as it
+// is and, if it parses as JSON, field by field (as --input <file> is). Piped or redirected stdin
+// can't be read before the command runs, so it is refused.
+function stdinTexts(command) {
+  const m = /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n([\s\S]*?)\n[ \t]*\2[ \t]*(?:\n|$)/.exec(command);
+  if (!m) refuse('this GitHub write reads its body from stdin through a pipe or a redirect, which the gate can\'t read before it runs. Write the body to a file and pass the file (--input <file>, --body-file <file> or -F body=@<file>).');
+  const body = m[3];
+  const out = [command, body];
+  try {
+    const obj = JSON.parse(body);
+    if (obj && typeof obj === 'object') for (const [k, v] of Object.entries(obj)) if (TEXT_FIELDS.has(k) && typeof v === 'string') out.push(v);
+  } catch { /* not JSON: the raw body above is checked */ }
+  return out;
 }
 
 function programName(w) {
@@ -323,7 +341,7 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
       if (c > 0 && w.length > c + 1) hits.push(...classifyShell(w.slice(c + 1).join(' '), 'bash', ctx.dir, depth + 1, ctx));
     }
     if (hit) {
-      if (ctx.stdinBody && hit.text) { hit.text.push(command); hit.stdinBody = true; ctx.stdinBody = false; }
+      if (ctx.stdinBody && hit.text) { hit.text.push(...stdinTexts(command)); hit.stdinBody = true; ctx.stdinBody = false; }
       hits.push(hit);
     }
   }
@@ -639,7 +657,7 @@ function decideHit(hit, env, notices) {
       const pushed = env.facts.pushedText(hit.dir, hit.src);
       texts = [...texts, pushed.messages, branch, hit.dst || ''];
       checkAdded(pushed.added, notices);
-      hit.target = hit.target || hit.dst || branch;
+      hit.target = hit.target || (hit.dst && hit.dst !== 'HEAD' ? hit.dst : branch);
       head = env.facts.head(hit.dir, hit.src);
     }
   }
@@ -696,15 +714,19 @@ function postCheck(input, env) {
   const githubCall = /^mcp__.*github/i.test(tool) || (shell && /\b(gh|git)\b/.test(String(ti.command || '')));
   if (!githubCall) return null;
   const resp = input.tool_response;
-  const parts = [typeof input.error === 'string' ? input.error : ''];
+  // stderr (and an MCP reply) is GitHub's answer: any line with a 403 or 429 and a rate-limit phrase.
+  // stdout and a failed call's error text can hold file contents (`git grep`, `git show` of this
+  // repo's own rules), so there only gh's own error shape counts: "gh: ... (HTTP 403)" or an API
+  // error body with "message" and "status": "403".
+  const lines = (t) => String(t || '').split('\n');
+  const anyShape = (l) => RATE_LIMIT.test(l) && /\b(403|429)\b/.test(l);
+  const ghShape = (l) => RATE_LIMIT.test(l) && (/^\s*gh: .*\(HTTP (403|429)\)/.test(l) || (/"message"/.test(l) && /"status"\s*:\s*"?(403|429)/.test(l)));
+  let hitLine = lines(input.error).some(ghShape);
   if (resp && typeof resp === 'object' && (typeof resp.stderr === 'string' || typeof resp.stdout === 'string')) {
-    parts.push(resp.stderr || '', resp.stdout || '');
-  } else if (resp !== undefined) {
-    parts.push(typeof resp === 'string' ? resp : JSON.stringify(resp));
+    hitLine = hitLine || lines(resp.stderr).some(anyShape) || lines(resp.stdout).some(ghShape);
+  } else if (resp !== undefined && /^mcp__/.test(tool)) {
+    hitLine = hitLine || lines(typeof resp === 'string' ? resp : JSON.stringify(resp)).some(anyShape);
   }
-  const text = parts.join('\n');
-  // The reply's own lines: a 403 or 429 and a rate-limit phrase on the same line, as gh prints them.
-  const hitLine = text.split('\n').some((l) => RATE_LIMIT.test(l) && /\b(403|429)\b/.test(l));
   if (!hitLine) return null;
   const dir = sessionDir(env);
   fs.mkdirSync(dir, { recursive: true });
