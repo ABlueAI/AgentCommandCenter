@@ -44,6 +44,7 @@ function fakeRun(answers, calls) {
     if (args.includes('config')) { if (answers.config instanceof Error) throw answers.config; return answers.config === undefined ? LISTING : answers.config; }
     if (args.includes('diff')) { if (answers.diff instanceof Error) throw answers.diff; return answers.diff; }
     if (args.includes('ls-files')) { if (answers.untracked instanceof Error) throw answers.untracked; return answers.untracked; }
+    if (args.includes('rev-parse')) { if (answers.head instanceof Error) throw answers.head; return answers.head; }
     throw new Error('unexpected git call');
   };
 }
@@ -273,6 +274,60 @@ function fakeRun(answers, calls) {
     assert(parsed.state === 'ok', 'a worker receipt fixture parses with V4a\'s checks');
     const r = cc.compareReceipt(parsed.receipt, { state: 'ok', files: ['app/a.js'] }, { state: 'ok', head: HEAD, summary: 'pass', failed: [], pending: [] });
     assert(r.state === 'mismatch' && cc.receiptMark(r).tone === 'red' && /docs\/x\.md/.test(cc.receiptMark(r).text), 'a parsed receipt listing a file git didn\'t change is marked red on the node');
+  }
+
+  console.log('10. The claim check the adapter takes (createClaimCheck)');
+  {
+    // The head the worktree is on.
+    const calls = [];
+    const h = await cc.readHead({ run: fakeRun({ head: `${HEAD}\n` }, calls), dir: DIR, env: { PATH: '/bin', GH_TOKEN: 'secret' } });
+    assert(h.state === 'ok' && h.head === HEAD, 'the head commit is read from the worktree');
+    const rp = calls.find((c) => c.args.includes('rev-parse'));
+    assert(rp && rp.args.includes('--end-of-options') && rp.opts.env.GIT_CONFIG_COUNT && !('GH_TOKEN' in rp.opts.env), 'rev-parse runs hardened, after the config check, with no token');
+    for (const [answers, dir, re, label] of [
+      [{ head: 'not a sha\n' }, DIR, /no commit id/, 'an answer that is not a commit id'],
+      [{ head: new Error('fatal: ambiguous HEAD') }, DIR, /ambiguous HEAD/, 'a failing rev-parse'],
+      [{ config: 'global\0x\0' }, DIR, /2\.31/, 'a git that ignores command-scope config'],
+      [{ head: HEAD }, 'relative', /absolute/, 'a relative worktree'],
+    ]) {
+      const r = await cc.readHead({ run: fakeRun(answers), dir });
+      assert(r.state === 'unreadable' && /^CI unreadable: /.test(r.reason) && re.test(r.reason), `${label} is "CI unreadable" with the reason (${r.reason})`);
+    }
+
+    // GitHub's check runs for that head.
+    const runs = { total_count: 1, check_runs: [{ name: 'App tests', status: 'completed', conclusion: 'success', head_sha: HEAD }] };
+    const urls = [];
+    const getJson = async (url) => { urls.push(url); return runs; };
+    const ci = await cc.readCheckRuns({ getJson, repo: 'ABlueAI/AgentCommandCenter', head: HEAD });
+    assert(ci.state === 'ok' && ci.summary === 'pass', 'the check runs are read for the head');
+    assert(urls[0] === `https://api.github.com/repos/ABlueAI/AgentCommandCenter/commits/${HEAD}/check-runs?per_page=100`, 'one page of 100 from GitHub\'s check-runs call for that commit');
+    const nope = await cc.readCheckRuns({ getJson: async () => { throw new Error('HTTP 422: No commit found for SHA'); }, repo: 'ABlueAI/AgentCommandCenter', head: HEAD });
+    assert(nope.state === 'unreadable' && /No commit found/.test(nope.reason), 'a failed read (an unpushed head) is unreadable with GitHub\'s reason');
+    for (const repo of ['ABlueAI', '../x/y', 'a/b/c', 'a b/c', undefined]) {
+      const r = await cc.readCheckRuns({ getJson, repo, head: HEAD });
+      assert(r.state === 'unreadable' && /owner\/name/.test(r.reason), `a repository like ${JSON.stringify(repo)} is refused before any read`);
+    }
+    assert(urls.length === 1, 'no refused repository reached the network');
+
+    // The whole check, as deps.claimCheck.
+    const lane = { dir: DIR, base: HEAD, repo: 'ABlueAI/AgentCommandCenter' };
+    const check = cc.createClaimCheck({ run: fakeRun({ diff: 'app/a.js\0', untracked: '', head: HEAD }), laneOf: async () => lane, getJson });
+    const good = await check('p1', receipt());
+    assert(good.state === 'match' && schemas.ClaimCheck.safeParse(good).success, 'a receipt matching the worktree and CI is a match, and fits the contract');
+    const ghost = await check('p1', receipt({ files_changed: ['app/a.js', 'app/ghost.js'] }));
+    assert(ghost.state === 'mismatch' && /ghost/.test(ghost.mismatches[0].detail), 'a file the worktree didn\'t change is a mismatch');
+    const red = cc.createClaimCheck({ run: fakeRun({ diff: 'app/a.js\0', untracked: '', head: HEAD }), laneOf: () => lane,
+      getJson: async () => ({ total_count: 1, check_runs: [{ name: 'App tests', status: 'completed', conclusion: 'failure', head_sha: HEAD }] }) });
+    assert((await red('p1', receipt())).mismatches.some((m) => m.kind === 'ci_failed'), 'a passing receipt on a red head is a mismatch');
+    const noLane = cc.createClaimCheck({ run: fakeRun({}), laneOf: async () => undefined, getJson });
+    const nl = await noLane('p9', receipt());
+    assert(nl.state === 'not_checked' && /no worktree known/.test(nl.not_checked[0]) && schemas.ClaimCheck.safeParse(nl).success, 'a pane with no known lane is "not checked", named, never a match');
+    const throwing = cc.createClaimCheck({ run: fakeRun({}), laneOf: () => { throw new Error('ledger unreadable'); }, getJson });
+    assert(/ledger unreadable/.test((await throwing('p9', receipt())).not_checked[0]), 'a lane lookup that throws is "not checked" with its reason');
+    const noHead = cc.createClaimCheck({ run: fakeRun({ diff: 'app/a.js\0', untracked: '', head: new Error('fatal: no HEAD') }), laneOf: () => lane, getJson });
+    const nh = await noHead('p1', receipt());
+    assert(nh.state === 'not_checked' && /no HEAD/.test(nh.not_checked.join()) && urls.length === 3, 'an unreadable head is "not checked" and CI is not read');
+    throws(() => cc.createClaimCheck({ run: fakeRun({}), laneOf: () => lane }), /needs run, laneOf and getJson/, 'the check refuses to build without its reads');
   }
 
   console.log(`\ncomposer-claim-check: ${passed} passed, ${failed} failed`);

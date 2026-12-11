@@ -55,6 +55,18 @@ const normPath = (p) => String(p).replace(/\\/g, '/').replace(/^\.\//, '');
 // ---------------------------------------------------------------------------------------------
 // 1. V4c: the receipt against git and CI
 
+const gitOpts = (e) => ({ env: e, maxBuffer: 8 * 1024 * 1024, windowsHide: true, timeout: 30000 });
+
+// The hardened environment for git runs in a worktree (app/git-hardening.js): the config check
+// first, so a git that ignores command-scope config is refused. -> { env } or { reason }
+async function hardenedGitEnv(run, dir, env) {
+  try {
+    const names = await run('git', ['-C', dir, ...gitHardening.CONFIG_LIST_ARGS], gitOpts(gitHardening.gitEnv(env || process.env)));
+    if (!gitHardening.commandScopeApplied(names)) return { reason: 'git ignored its command-line config; git 2.31 or later is needed' };
+    return { env: gitHardening.worktreeGitEnv(env || process.env, names) };
+  } catch (e) { return { reason: `the config check failed (${errText(e)})` }; }
+}
+
 // run(cmd, args, opts) -> Promise<stdout string>, rejecting on a non-zero exit (main.js's
 // runHelper has this shape). dir: the worktree (an absolute path the caller authorized). base: what
 // the turn is compared against (builder's reading: the commit the worker's brief went in on, so
@@ -65,19 +77,14 @@ async function readGitChanges({ run, dir, base, env }) {
   const fail = (reason) => ({ state: 'unreadable', reason: `git unreadable: ${oneLine(reason, 250)}` });
   if (typeof dir !== 'string' || !(path.win32.isAbsolute(dir) || path.posix.isAbsolute(dir))) return fail('the worktree is not an absolute path');
   if (typeof base !== 'string' || !BASE_RE.test(base) || base.includes('..')) return fail('the base is not a commit id or a branch name');
-  const baseEnv = gitHardening.gitEnv(env || process.env);
-  const opts = (e) => ({ env: e, maxBuffer: 8 * 1024 * 1024, windowsHide: true, timeout: 30000 });
-  let gitEnv;
-  try {
-    const names = await run('git', ['-C', dir, ...gitHardening.CONFIG_LIST_ARGS], opts(baseEnv));
-    if (!gitHardening.commandScopeApplied(names)) return fail('git ignored its command-line config; git 2.31 or later is needed');
-    gitEnv = gitHardening.worktreeGitEnv(env || process.env, names);
-  } catch (e) { return fail(`the config check failed (${errText(e)})`); }
+  const hardened = await hardenedGitEnv(run, dir, env);
+  if (hardened.reason) return fail(hardened.reason);
+  const gitEnv = hardened.env;
   let tracked, untracked;
   try {
     // The working tree against the base: commits since it and changes not yet committed.
-    tracked = await run('git', ['-C', dir, 'diff', '--name-only', '-z', ...gitHardening.DIFF_SAFETY_ARGS, '--end-of-options', base, '--'], opts(gitEnv));
-    untracked = await run('git', ['-C', dir, 'ls-files', '--others', '--exclude-standard', '-z'], opts(gitEnv));
+    tracked = await run('git', ['-C', dir, 'diff', '--name-only', '-z', ...gitHardening.DIFF_SAFETY_ARGS, '--end-of-options', base, '--'], gitOpts(gitEnv));
+    untracked = await run('git', ['-C', dir, 'ls-files', '--others', '--exclude-standard', '-z'], gitOpts(gitEnv));
   } catch (e) { return fail(errText(e)); }
   if (typeof tracked !== 'string' || typeof untracked !== 'string') return fail('git gave no text');
   const files = [...new Set([...tracked.split('\0'), ...untracked.split('\0')].filter(Boolean).map(normPath))];
@@ -162,6 +169,63 @@ function receiptMark(result) {
   }
   if (result.state === 'not_checked') return { tone: 'amber', text: `not cross-checked (${oneLine(result.not_checked.join('; '), 250)})` };
   return { tone: 'green', text: 'matches git and CI' };
+}
+
+const REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+
+// The commit the worktree is on, for the CI read. -> { state: 'ok', head } or { state: 'unreadable', reason }
+async function readHead({ run, dir, env }) {
+  if (typeof run !== 'function') throw new TypeError('readHead needs run');
+  const fail = (reason) => ({ state: 'unreadable', reason: `CI unreadable: ${oneLine(reason, 250)}` });
+  if (typeof dir !== 'string' || !(path.win32.isAbsolute(dir) || path.posix.isAbsolute(dir))) return fail('the worktree is not an absolute path');
+  const hardened = await hardenedGitEnv(run, dir, env);
+  if (hardened.reason) return fail(`no head commit (${hardened.reason})`);
+  let out;
+  try { out = await run('git', ['-C', dir, 'rev-parse', '--verify', '--end-of-options', 'HEAD^{commit}'], gitOpts(hardened.env)); } catch (e) { return fail(`no head commit (${errText(e)})`); }
+  const head = typeof out === 'string' ? out.trim() : '';
+  if (!/^[0-9a-f]{40}$/.test(head)) return fail('no head commit (git gave no commit id)');
+  return { state: 'ok', head };
+}
+
+// getJson(url) -> Promise<parsed JSON>, rejecting on a network error or a non-2xx answer (with
+// GitHub's message). repo: "owner/name". -> ciFromCheckRuns()'s answer. More than 100 check runs on
+// one head reads as a partial listing, so unreadable, never cut short.
+async function readCheckRuns({ getJson, repo, head }) {
+  if (typeof getJson !== 'function') throw new TypeError('readCheckRuns needs getJson');
+  if (typeof repo !== 'string' || !REPO_RE.test(repo) || repo.includes('..')) return { state: 'unreadable', reason: 'CI unreadable: the repository is not "owner/name"' };
+  if (typeof head !== 'string' || !/^[0-9a-f]{40}$/.test(head)) return ciFromCheckRuns(null, head);
+  let json;
+  try { json = await getJson(`https://api.github.com/repos/${repo}/commits/${head}/check-runs?per_page=100`); } catch (e) {
+    return { state: 'unreadable', reason: `CI unreadable: ${errText(e)}` };
+  }
+  return ciFromCheckRuns(json, head);
+}
+
+// The claim check the Claude adapter takes as deps.claimCheck (adapters.js), built from the app's
+// own reads, so the code that wires the adapters into main.js (S80) passes it as it is:
+//   run       main.js's runHelper shape (see readGitChanges)
+//   laneOf(pane_id) -> { dir, base, repo }: the lane's worktree, the commit its current turn
+//             started on, and its GitHub "owner/name"; a throw or nothing means no lane is known
+//   getJson   see readCheckRuns
+//   env       the environment git runs from (cleaned by git-hardening)
+// -> async (pane_id, receipt) -> compareReceipt()'s answer. A lane it can't find, git or CI it
+// can't read, is "not_checked" with the reason, never a match.
+function createClaimCheck({ run, laneOf, getJson, env }) {
+  if (typeof run !== 'function' || typeof laneOf !== 'function' || typeof getJson !== 'function') {
+    throw new TypeError('createClaimCheck needs run, laneOf and getJson');
+  }
+  return async function claimCheck(paneId, receipt) {
+    let lane;
+    try { lane = await laneOf(paneId); } catch (e) { lane = { why: errText(e) }; }
+    if (!lane || typeof lane !== 'object' || typeof lane.dir !== 'string') {
+      const why = lane && lane.why ? lane.why : 'no worktree known for this pane';
+      return { state: 'not_checked', mismatches: [], not_checked: [oneLine(`git and CI unread: ${why}`, REASON_MAX_CHARS)] };
+    }
+    const git = await readGitChanges({ run, dir: lane.dir, base: lane.base, env });
+    const head = await readHead({ run, dir: lane.dir, env });
+    const ci = head.state === 'ok' ? await readCheckRuns({ getJson, repo: lane.repo, head: head.head }) : head;
+    return compareReceipt(receipt, git, ci);
+  };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -445,7 +509,7 @@ function createSampleStore({ fs, dir }) {
 
 module.exports = {
   SAMPLE_SIZE, SOURCES, VERDICT_WORDS, ClaimCheckError,
-  readGitChanges, ciFromCheckRuns, compareReceipt, receiptMark,
+  readGitChanges, readHead, readCheckRuns, ciFromCheckRuns, compareReceipt, receiptMark, createClaimCheck,
   crossCheckBriefs, crossCheckVerdicts, claimsForBlue,
   weekOf, drawWeeklySample, scoreSample, sampleSummaryLine, createSampleStore,
 };

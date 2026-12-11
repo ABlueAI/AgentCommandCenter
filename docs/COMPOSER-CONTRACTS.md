@@ -32,7 +32,7 @@ register these same schemas with the MCP SDK, so a tool can't drift from its con
 | `wait` | 1 to 8 `pane_ids`, `timeout_seconds` (1 to 3,600) | `timed_out`, `statuses` |
 | `interrupt` | `pane_id` | `pane_id`, `sent: "esc"` (never a kill) |
 | `pause_all` | nothing | `paused: true`, `since` |
-| `read_receipt` | `pane_id` | `pane_id`, `receipt_state` (`ok`, `unreadable`, `none`), the `receipt` exactly when `ok`, a `reason` exactly when `unreadable`, and (S91) a `claim_check` only with a receipt, when the app's claim check is wired: `state` (`match`, `mismatch`, `not_checked`), its `mismatches` and the reasons a part was `not_checked` |
+| `read_receipt` | `pane_id` | `pane_id`, `receipt_state` (`ok`, `unreadable`, `none`), the `receipt` exactly when `ok`, a `reason` exactly when `unreadable`, and (S91) a `claim_check` only with a receipt, when the app's claim check is wired: `state` (`match`, `mismatch`, `not_checked`), its `mismatches` and the reasons a part was `not_checked` (`claim-check.js` `createClaimCheck` builds the check from the lane's worktree, the commit its turn started on and GitHub's check runs for its head; the code that wires the adapters into `app/main.js` passes it as the Claude adapter's `claimCheck`) |
 
 A **lane** (V3) is: `lane_id`, `does`, `provider` (`claude` or `codex`), `model`, `effort` (`low`,
 `medium`, `high`, `xhigh`, `max`), `model_reason`, up to 50 `files` it writes (none for a
