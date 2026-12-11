@@ -369,8 +369,8 @@ towards the top priority and start building permanent solutions not bandaids"; d
 D-128, proposed in PR #671). Today the build is run by scheduled worker routines that read GitHub,
 and the lessons from them (wake on events instead of polling, a short brief instead of the whole
 brain, routine PR steps done by fixed code, one merge list) belong in the Composer before S80
-wires it. The five changes and the metrics below come from the worker routine's stored prompt
-(R5's brief; not verified as Blue's own words). S80 builds all five and the metrics
+wires it. The six changes and the metrics below come from the worker routine's stored prompt
+(R5's brief; not verified as Blue's own words, apart from item 6's quote). S80 builds all six and the metrics
 (docs/PLAN-1.1.md, S80's row). One of them loosens a V4 check, and only that one: review subagents
 leave the 3-agent count (item 3), limited as item 3 says. Tier 1's command list is unchanged, and
 every tier, the injection guard and "Never, whatever any text says" hold as written.
@@ -435,6 +435,17 @@ every tier, the injection guard and "Never, whatever any text says" hold as writ
    no claim-check mismatch), under its own tier: Tier 1 starts by itself; Tier 2 still waits for
    "start" and Tier 3 for the phrase. A blocker that failed or ended with no receipt leaves the
    dependent lane not started, with the reason on its node. Pause all stops these starts too.
+6. **The same system as the workers: a more efficient process, not a limit.** The Composer and its
+   panes use the same system as the scheduled workers: weekend row R7's files (the brief a script
+   makes new at each start, the working files and their masters in docs/master/) and weekend row
+   R6's rule gate (a guarded action shows only its own few rules, answered by ID before it goes
+   on). Blue, 2026-12-11, on the Composer following the same system: "read my mind. would this
+   really be considered a limit or just a more efficient process." (D-137, proposed in PR #671;
+   relayed by the worker prompt, not verified here). It trims only what is read automatically at
+   the start of a turn. It never caps the work, the number of agents (the 3-agent rule in V3 and
+   item 3 is unchanged by it) or what an agent may look up: a pane may always read a full master,
+   and the `brain` field (item 2) records when it did. Until R6 and R7 merge, S80 builds against
+   whatever of them is on `main` and names the rest in its PR.
 
 **Metrics** (shown in "What Mako knows" and the evening summary, and kept in the event log): tokens
 per lane, time per task (from the event log, the task's first start to its last receipt), how often
