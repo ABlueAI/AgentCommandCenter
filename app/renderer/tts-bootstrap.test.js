@@ -110,6 +110,16 @@ section('A loader that resolves falsy is treated as a failure, not success');
     'still reports both attempted devices even when the loader resolves falsy');
 }
 
+{
+  // #648: each device's reason is cut at 160 code units; an emoji across the cut is dropped whole.
+  const err = await assertThrows(
+    () => bootstrapModel(async () => { throw new Error('x'.repeat(159) + '\u{1F988}' + 'tail'); }, { devices: ['wasm'] }),
+    'throws when the one device fails',
+  );
+  assert(err.message === `voice model failed to initialize (wasm: ${'x'.repeat(159)})` && !/[\ud800-\udfff]/.test(err.message),
+    'a device reason with an emoji at the 160-character cut keeps no half of it');
+}
+
 // ══════════════════════════════════════════════════════════════════════════════
 // Results
 // ══════════════════════════════════════════════════════════════════════════════

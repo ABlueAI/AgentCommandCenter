@@ -13,7 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { assertFencedRoleDefinition, ALLOWED_TOOLS, FORBIDDEN_TOOLS, PATH_CAPABLE_TOOLS, REASON } = require('./role-fence-policy');
+const { assertFencedRoleDefinition, ALLOWED_TOOLS, CLI_DENIED_TOOLS, FORBIDDEN_TOOLS, PATH_CAPABLE_TOOLS, REASON } = require('./role-fence-policy');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -262,6 +262,19 @@ section('M1 — explicit allowlist: only supported tools may be declared');
     const r = check(build({ tools: 'WebSearch, WebFetch, Read, Write, ' + t }));
     assert(!r.ok && r.reason === REASON.TOOL_NOT_ALLOWED, 'REFUSES a fenced role declaring ' + t);
   }
+  // #270: the launch's CLI denial matches this policy. It holds every forbidden tool and every named
+  // negative control above (an unknown future name can't be listed, so the allowlist alone covers it),
+  // never an allowed tool, and every name on it is one the declaration check refuses.
+  assert(FORBIDDEN_TOOLS.every((t) => CLI_DENIED_TOOLS.indexOf(t) !== -1)
+    && ['Grep', 'PowerShell', 'Agent', 'Task'].every((t) => CLI_DENIED_TOOLS.indexOf(t) !== -1),
+  'CLI_DENIED_TOOLS holds the forbidden tools and Grep, PowerShell, Agent and Task');
+  assert(CLI_DENIED_TOOLS.every((t) => ALLOWED_TOOLS.indexOf(t) === -1), 'no CLI-denied tool is on the allowlist');
+  for (const t of CLI_DENIED_TOOLS) {
+    const r = check(build({ tools: 'WebSearch, WebFetch, Read, Write, ' + t }));
+    assert(!r.ok && r.reason === (FORBIDDEN_TOOLS.indexOf(t) !== -1 ? REASON.FORBIDDEN_TOOL : REASON.TOOL_NOT_ALLOWED),
+      'the declaration check also refuses the CLI-denied tool ' + t + ', with its own reason');
+  }
+  assert(Object.isFrozen(CLI_DENIED_TOOLS), 'CLI_DENIED_TOOLS is frozen');
   {
     // The exact drift scenario from the review: canonical hook, matcher Read|Write|Edit|MultiEdit,
     // tools gains Grep. Every other check passes; the allowlist is what refuses it.

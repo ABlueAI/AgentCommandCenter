@@ -71,7 +71,9 @@ function foldTasks(records) {
           role: r.role || null, repo: r.repo || t.repo || null, last_action: r.action, last_at: r.at, dropped: false });
         // Neither has a pane until the launch answers: a resume always runs in a new pane, and the
         // old pane (named in the intent) no longer speaks for the task.
-        if (r.pane_id && byPane.get(r.pane_id) === t) byPane.delete(r.pane_id);
+        // It also drops any other pane id still pointing at the task (an intent that names no pane, or
+        // the wrong one), so a late record for an old pane can't bind back before the new pane's first state.
+        for (const [paneId, holder] of byPane) if (holder === t) byPane.delete(paneId);
         t.resumed_from = r.action === 'resume' ? (r.pane_id || null) : null;
         t.pane_id = null;
         t.pane_lost = false;
@@ -102,8 +104,14 @@ function foldTasks(records) {
       if (!t) continue;
       // Pane ids restart at each Mako launch, so a pane id that a newer task binds no longer speaks
       // for the older task that held it: that task's pane is gone, whatever runs under the id now.
+      // Only a task that still holds this pane id loses it: a newer task taking an id says nothing about
+      // a task a resume has since moved to another pane (issue #618). Since issue #629 a moved task drops
+      // its old ids (below and at its resume intent), so this check is now a backstop.
       const prev = byPane.get(r.pane_id);
-      if (prev && prev !== t) prev.pane_lost = true;
+      if (prev && prev !== t && prev.pane_id === r.pane_id) prev.pane_lost = true;
+      // A task that moves to a new pane gives up its old pane ids. Its start or resume intent already
+      // dropped them; this is a backstop for a move with no intent (issue #629).
+      for (const [paneId, holder] of byPane) if (holder === t && paneId !== r.pane_id) byPane.delete(paneId);
       t.pane_id = r.pane_id;
       t.pane_lost = false;
       byPane.set(r.pane_id, t); // the newest binding of a (possibly reused) pane id wins

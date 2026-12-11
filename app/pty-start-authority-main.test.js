@@ -222,6 +222,8 @@ const cpWrapped = Object.assign({}, realCp, {
     const task = args[args.indexOf('-Task') + 1];
     record.newAgentCalls ??= [];
     record.newAgentCalls.push({ task, cwd: options.cwd, gitExe: args[args.indexOf('-GitExe') + 1] });
+    // Issue #616: the script's first error line is cut at 200 code units inside an emoji.
+    if (task === 'emoji-cut') return callback(new Error('fixture failure'), '', 'f'.repeat(199) + '\u{1F988}tail\n');
     if (task === 'script-failure') {
       return callback(new Error('fixture failure'), '', '\n\u001b[31mfatal: a branch named agent/script-failure already exists\u001b[0m\nsecond line\n');
     }
@@ -598,6 +600,12 @@ process.exitCode = 1;
       'the script\'s own first error line reaches the Logs tab next to the reason');
     assert(!/[\x00-\x1f]/.test(scriptLine.replace(/\n/g, '')) && !scriptLine.includes('second line'),
       'only one line of it, with its control characters removed');
+    const cutBefore = record.mainErrors.length;
+    const cutError = await newAgent(goodEvent, { repo: REPO, task: 'emoji-cut' });
+    const cutLine = record.mainErrors.slice(cutBefore).join('\n');
+    assert(cutError?.error === 'worktree-creation-failed' && cutLine.includes('(' + 'f'.repeat(199) + ')')
+      && !/[\ud800-\udfff]/.test(cutLine),
+      'a script error line cut at 200 code units drops an emoji it would split (issue #616)');
     assert((await newAgent(goodEvent, { repo: REPO, task: 'missing-folder' }))?.error === 'worktree-folder-missing',
       'a script that reports success without creating the folder gets its own reason');
     fs.mkdirSync(path.join(PROJECTS, 'repo-unregistered'));
@@ -709,7 +717,7 @@ process.exitCode = 1;
     assert(!r || r.ok !== false, 'a correctly formed fenced launch is NOT refused');
     assert(record.ptySpawns === before + 1, 'and it spawns exactly one PTY');
     const cmd = record.spawnArgs[record.spawnArgs.length - 1].args.join(' ');
-    assert(cmd.indexOf('claude --agent web-scout --disallowedTools Bash Glob NotebookEdit') !== -1,
+    assert(cmd.indexOf('claude --agent web-scout --disallowedTools Bash Glob NotebookEdit PowerShell Grep Agent Task') !== -1,
       'P4 DIRECT ENFORCEMENT: the exact main-issued bare-name denials are in the constructed command');
     // MOVED (L1): fenced launches now spawn from the validated CANONICAL cwd, so compare against the
     // sandbox's real path. For this fixture the two are the same directory.
@@ -1146,7 +1154,7 @@ process.exitCode = 1;
       const before = record.ptySpawns;
       await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox(), authority: 'high' });
       assert(record.ptySpawns === before + 1 && lastCmd().indexOf('--permission-mode') === -1
-        && lastCmd().indexOf('--disallowedTools Bash Glob NotebookEdit') !== -1,
+        && lastCmd().indexOf('--disallowedTools Bash Glob NotebookEdit PowerShell Grep Agent Task') !== -1,
       'a fenced role at High keeps its fence and gets no permission mode');
     }
     for (const cli of ['codex', 'gemini']) {

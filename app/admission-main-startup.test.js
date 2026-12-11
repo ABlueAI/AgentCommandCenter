@@ -361,13 +361,22 @@ const LEDGER = 'admission-ledger.json';
     const said = /unknown-error "([^"]*)": /.exec(uncodedLine);
     assert(said && /^drive went away second line y+…$/.test(said[1]) && said[1].length === 300 && !/[\x00-\x1f]/.test(uncodedLine),
       'an error with no code is reported with its message on one line, cut to 300 characters with "…" (issue #568)');
+    // Issue #616: the cut at 299 code units lands inside an emoji's surrogate pair; the whole emoji
+    // is dropped before the "…", so no lone half reaches the log as U+FFFD.
+    readdirFails = { root: projects, error: new Error('e'.repeat(298) + '\u{1F988}' + 'z'.repeat(20)) };
+    await list(trusted);
+    readdirFails = null;
+    const emojiSaid = /unknown-error "([^"]*)": /.exec(refusals()[4] || '');
+    assert(emojiSaid && emojiSaid[1] === 'e'.repeat(298) + '…'
+      && !/[\ud800-\udfff]/.test(emojiSaid[1]),
+      'a message cut inside a surrogate pair drops the whole character before the "…" (issue #616)');
     readdirFails = { root: projects, error: 'a thrown string, not an Error' };
     await list(trusted);
     readdirFails = null;
-    assert(/unknown-error "a thrown string, not an Error": /.test(refusals()[4] || ''),
+    assert(/unknown-error "a thrown string, not an Error": /.test(refusals()[5] || ''),
       'a thrown value that is not an Error is reported in its own words');
     const coded = await list(trusted);
-    assert(coded.repos.length === 1 && !('error' in coded) && refusals().length === 5,
+    assert(coded.repos.length === 1 && !('error' in coded) && refusals().length === 6,
       'the folder reads again once the error is gone, with no new refusal');
   }
 
@@ -607,7 +616,7 @@ const LEDGER = 'admission-ledger.json';
     }
     const MODE_KEY = 'BLUE_HELM_CONTROLLED_WEBFETCH_MODE';
     const GRANT = "--allowedTools 'WebFetch(domain:example.com)'";
-    const DENIALS = '--disallowedTools Bash Glob NotebookEdit';
+    const DENIALS = '--disallowedTools Bash Glob NotebookEdit PowerShell Grep Agent Task';
     const userProfileBefore = process.env.USERPROFILE;
     process.env.USERPROFILE = HOME;
 
@@ -1078,6 +1087,25 @@ const LEDGER = 'admission-ledger.json';
     const noReason = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
     assert(noReason?.ok === false && noReason.error === 'remove-agent refused: exit-3: no reason line',
       'exit 3 without the reason line is still a visible refusal');
+
+    // Issue #616: a cut that falls inside a surrogate pair (an emoji) drops the whole character, so
+    // no lone half reaches the log as U+FFFD. Each cut point below lands between the pair's halves.
+    const loneHalf = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+    nextResult = { error: exitError(1), stderr: 'h'.repeat(299) + '\u{1F988}tail\r\n' };
+    const cutDetail = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    assert(cutDetail?.ok === false && cutDetail.error === 'remove-agent refused: exit-1: ' + 'h'.repeat(299)
+      && !loneHalf.test(cutDetail.error),
+      'a helper\'s detail cut at 300 code units drops an emoji it would split (issue #616)');
+    const cutReasonText = 'Not removed: ' + 'r'.repeat(386) + '\u{1F988}tail';
+    nextResult = { error: exitError(3), stderr: cutReasonText + '\r\n' };
+    const cutReason = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    assert(cutReason?.ok === false && cutReason.error === 'remove-agent refused: ' + cutReasonText.slice(0, 399)
+      && !loneHalf.test(cutReason.error),
+      'the exit-3 reason cut at 400 code units drops an emoji it would split (issue #616)');
+    nextResult = { error: exitError(1), stderr: 'h'.repeat(298) + '\u{1F988}\r\n' };
+    const wholeEmoji = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
+    assert(wholeEmoji?.ok === false && wholeEmoji.error.endsWith('h'.repeat(298) + '\u{1F988}'),
+      'an emoji that fits whole inside the bound is kept (issue #616)');
   }
 
   process.stdout.write('\nadmission-main-startup: ' + passed + ' passed, ' + failed + ' failed\n');

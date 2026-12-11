@@ -45,6 +45,11 @@ link goes to the section that holds the step. Under D-090 (your words, 2026-11-2
 PR #301 merged on 2026-11-26) agents decide procedural PR questions themselves, such as "one more
 push" or "one more review run", so those are not listed here.
 
+**This weekend (your decisions of 2026-12-11, D-128 to D-137):**
+
+- [Step 115](#from-your-decisions-of-2026-12-11-the-weekend-priority): once PR #671 merges, turn off the routines
+  and H1 tasks the scheduled workers replace (about 10 minutes).
+
 **At every merge sitting (no step number; they recur):**
 
 - Before you approve a Codex PR (a `codex/` branch), open its "Independent review (Opus)" comment's
@@ -73,6 +78,9 @@ push" or "one more review run", so those are not listed here.
   report open (10 minutes).
 - [Step 61](#from-the-mako-11-decision-sheet-2026-11-16): tell a local agent on your PC "do step 61"
   (2 minutes; you approved the delete on 2026-11-16).
+- [Step 95](#from-issue-85-merge-permissions): verify who can merge to `main` after approval,
+  before merging the issue #85 fix (about 5 minutes once a test PR has green CI), then, after
+  merging it, check that shell calls still run with the guard's fail-closed setting (5 minutes).
 
 **On a date:**
 
@@ -128,7 +136,8 @@ push" or "one more review run", so those are not listed here.
 
 - [Step 54](#from-the-mako-11-decision-sheet-2026-11-16), the H1 setup day (1.5 to 3 hours; it
   includes step 25's tick). No record shows it done.
-- [Step 80](#from-the-h1-commander-pr-282), the commander, once S67's PR (#289) merges.
+- ~~[Step 80](#from-the-h1-commander-pr-282), the commander, once S67's PR (#289) merges.~~ Replaced by
+  the scheduled workers (D-129, PR #671); step 115 turns it off.
 - [Step 105](#from-your-decisions-of-2026-12-06-pr-439), a separate Windows user for agents and
   locked `D:\` folders (about 30 minutes, any time).
 - [Step 55](#from-the-mako-11-decision-sheet-2026-11-16) when S20's PR asks, and
@@ -182,7 +191,9 @@ On 2026-11-21 steps 27 and 50 left the top (your decision: the runner they check
 your go (only spending, new accounts, credentials, deleting things, taste calls, sensitive work the
 task didn't cover and blockers after 3 tries still come to you, with a default; AGENTS.md
 "Deciding without asking"); **step 80**, setting up the commander on H1, once S67's PR is merged: it is what
-starts the build sessions and sends you the merge order each evening.
+starts the build sessions and sends you the merge order each evening. Replaced on 2026-12-11 (D-129, PR
+#671): the scheduled workers start the build, the "Mako evening digest" routine sends the list, and
+step 115 turns the commander off.
 
 1. ~~**Step 60**, the Composer practice test on **2026-11-22**, then prototype day on **2026-11-23**
    (3 to 5 real tasks).~~ Replaced by S86, step 103 (2026-12-06, PR #424).
@@ -1716,12 +1727,11 @@ Once S04 is applied (step 27), the runner works all day and you do one sitting i
   each "needs Blue" question in its PR. For each PR the digest marks `READY TO MERGE`, read its
   TLDR, then Files changed > Review changes > Approve > Submit review, then Merge pull request >
   Confirm merge. Merge only on `READY TO MERGE`.
-- **Once the commander runs on H1 (step 80):** the "Mako evening digest" routine (switched on in
-  step 80) sends the list at 8:03 PM; it is the list you read at the sitting. Merge the `READY TO MERGE` PRs in the order it gives,
+- **Each evening (step 27; the commander of step 80 is replaced, D-129):** the "Mako evening digest" routine (switched on in
+  step 27) sends the list at 8:03 PM; it is the list you read at the sitting. Merge the `READY TO MERGE` PRs in the order it gives,
   and until the digest prompt checks Codex's pass (a follow-up to S67), check each one's 👍 from
   Codex too. To pause the build, pause
-  the routines on the routines page; the commander sees the runner routine is off and starts
-  nothing.
+  the routines on the routines page (the scheduled workers and the PR sweeper are routines too).
 - **During the day: nothing.** A question for you also arrives as a GitHub notification (a PR
   comment starting "@ABlueAI needs Blue:"); it can wait for the evening.
 - **Tuesday and Friday evenings:** the PC checks, batched, until H1 automates them ("Do next" item
@@ -1793,7 +1803,9 @@ Step 94 comes from PR #330 (issues #259 and #264). Step numbers 86, 87 and 90 to
 Step 80 comes from PR #282 (docs/DECISIONS.md, 2026-11-24, D-084). Step numbers 77 to 79 belong to
 open PRs (#253 and #254).
 
-- [ ] **80. Set up the commander on H1.** **About 20 minutes** (builder's estimate), at H1, once
+- [ ] **80. Set up the commander on H1.** **Replaced: don't do this step** (your decision of
+  2026-12-11, D-129, PR #671: the scheduled workers replace the commander; step 115 turns it off,
+  and this step's evening-digest bullet is covered by step 27). How it stood before: **About 20 minutes** (builder's estimate), at H1, once
   S67's PR is merged. docs/COMMANDER.md has the tick prompt and why each step is there (your
   design of 2026-11-25: a desktop scheduled task, RemoteTrigger, no GitHub login on H1).
   - Clone the repository to `D:\Mako\command` and stay on `main`; in it, run
@@ -1928,6 +1940,26 @@ Step 88 comes from PR #315 (issue #219). Step numbers 86 and 87 belong to open P
     the `PowerShell(...)` rules next to the `Bash(...)` ones (for example `PowerShell(gh pr merge:*)`).
   - *Done when:* you've told any agent what you saw (no warning, rules listed, or what differed);
     it ticks this with the date and how it checked.
+
+## From issue #85 (merge permissions)
+
+- [ ] **95. Verify who can merge to `main` after approval (issue #85).** **About 5 minutes** once a
+  test PR has green CI, before merging the issue #85 fix. In GitHub's rulesets, confirm or configure
+  the merge restriction using [Part C of the guardrail setup](docs/SETUP-GUARDRAILS.md#part-c-restrict-who-can-merge-issue-85).
+  - *Done when:* you've confirmed that the agent account's merge control is disabled on an
+    approved, green test PR, yours is available, and `protect-main` still requires code-owner
+    approval and both Windows checks. Tell an agent what you verified so it can date and tick this.
+  - **Then, the guard's fail-closed setting** (this PR sets `onFailure: "block"`; Blue, 2026-12-03:
+    "yes block"). **About 5 more minutes**, after merging this PR. Kept under D-095: it checks a
+    merge and account guard, and CI can't run Claude Code on your PC. On your PC, pull `main` in
+    your Mako checkout and fully restart Claude Code (and Mako) there.
+    - Ask Claude to run an ordinary shell call, such as `git status`. It must run normally.
+    - Then rename `.claude\hooks\account-guard.js` to `account-guard.js.off`, start a new Claude
+      Code session in the checkout, and ask it to run `git status` again. It must be refused with a
+      line saying the hook failed and `onFailure` is "block". Rename the file back (in File
+      Explorer: Claude's own shell is refused until you do), restart, and check `git status` runs
+      again.
+    - *Done when:* you've told an agent both results (ran, refused, ran again, or what differed).
 
 ## From PR #310 (npm install-script approvals, issue #210)
 
@@ -2168,6 +2200,21 @@ refusal until it is done.
     `fence-policy-hook-interpreter-not-absolute-node`.
   - *Done when:* you tell any agent "step 113 done", or an agent finds a fenced pane running with the
     new role file. It ticks this with the date.
+
+## From your decisions of 2026-12-11 (the weekend priority)
+
+- [ ] **115. Turn off what the scheduled workers replace.** **About 10 minutes** (builder's
+  estimate), at your desk, once PR #671 (R1, the weekend decisions) merges. Your decision of
+  2026-12-11 (docs/DECISIONS.md, D-129) has three scheduled worker routines do the build, so these
+  stop: the all-day runner's hourly build fires (S04; keep its evening digest), the H1 commander
+  task "Mako command tick" (S67; step 80 is no longer needed, apart from its evening-digest bullet,
+  which step 27 already covers), the H1 supervisor ticks, the 4:07 lane changeover and the lanes'
+  self-reminder routines. Pause or delete each on claude.ai/code/routines or in H1's scheduled
+  tasks; if you already did, just tell an agent. Keep the PR sweeper and "Mako evening digest" on
+  (D-133).
+  - This is a set-up step, not a PC check (D-095).
+  - *Done when:* you tell any agent "step 115 done", or an agent reads the routines list and finds
+    only the workers, the PR sweeper and the evening digest running. It ticks this with the date.
 
 ## Coming up this month (the runner will ask when it gets there)
 

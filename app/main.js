@@ -38,6 +38,8 @@ const { createPreparedSandboxes } = require('./prepared-sandboxes');
 const {
   answerBranchStatus, listAuthorizedDirs: listBranchStatusDirs, gitEnv: branchStatusGitEnv, MAX_PATHS: BRANCH_STATUS_MAX_PATHS,
 } = require('./branch-status');
+// A cut of text bound for Logs that never splits a surrogate pair (issues #616 and #621).
+const { sliceWhole } = require('./slice-whole');
 const { isNetworkOrDevicePath } = require('./launchers');
 // The launcher IPC boundary: gate -> authorize -> resolve exe -> shell-free spawn. Pure + unit-tested
 // (launcher-ipc.test.js); an untrusted sender or unauthorized dir spawns zero children.
@@ -60,7 +62,7 @@ const { classifyPtyLaunch, KIND: LAUNCH_KIND } = require('./pty-launch-classify'
 const { applyAuthority, authorityArgs, modeToSwitchTo } = require('./authority-level');
 const { channelFor, safePhraseKind } = require('./main-log-level');
 const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
-const { assertFencedRoleDefinition, FORBIDDEN_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
+const { assertFencedRoleDefinition, CLI_DENIED_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
 const { openFenceRefusalLog } = require('./fence-refusal-log');
 const { createPtyStartAuthority } = require('./pty-start-authority');
 const { readOnlyToolsDrift } = require('./read-only-roles');
@@ -357,9 +359,10 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     // P4 DIRECT ENFORCEMENT. Inspecting the role declaration proves what the file SAYS; these
     // arguments change what the launched CLI can DO. Bare-name denials remove the tools from model
     // context and remain effective through the permission evaluation path. They are MAIN-ISSUED
-    // constants — `FORBIDDEN_TOOLS` from role-fence-policy.js — and no renderer field reaches them.
+    // constants — `CLI_DENIED_TOOLS` from role-fence-policy.js (FORBIDDEN_TOOLS and the other tools the
+    // policy refuses by name, #270) — and no renderer field reaches them.
     // The declaration checks are retained alongside as drift/refusal evidence, not replaced by this.
-    if (launch && launch.fenced === true) cmd += ' --disallowedTools ' + FORBIDDEN_TOOLS.concat(pageArgs ? pageArgs.deny : []).join(' ') + ' ' + safePhraseMod.phraseDenyList();
+    if (launch && launch.fenced === true) cmd += ' --disallowedTools ' + CLI_DENIED_TOOLS.concat(pageArgs ? pageArgs.deny : []).join(' ') + ' ' + safePhraseMod.phraseDenyList();
     // S15: the one pinned Playwright MCP server (`--strict-mcp-config` loads no other) and its two tools.
     if (pageArgs) cmd += pageArgs.options;
     // CONTROLLED WEBFETCH GRANT. `webFetch` comes only from controlledWebFetchLaunch(), computed in
@@ -1229,14 +1232,14 @@ function cleanLogLine(value) {
 // Text cut to HELPER_DETAIL_MAX ends in "…" when it was cut, so a long folder doesn't read as whole.
 function boundedLogText(value) {
   const text = cleanLogLine(value);
-  return text.length > HELPER_DETAIL_MAX ? `${text.slice(0, HELPER_DETAIL_MAX - 1)}…` : text;
+  return text.length > HELPER_DETAIL_MAX ? `${sliceWhole(text, HELPER_DETAIL_MAX - 1)}…` : text;
 }
 function cleanHelperText(error) {
   return cleanLogLine(error?.stderrExcerpt);
 }
 function helperDetail(error) {
   const text = cleanHelperText(error);
-  return text ? `: ${text.slice(0, HELPER_DETAIL_MAX)}` : '';
+  return text ? `: ${sliceWhole(text, HELPER_DETAIL_MAX)}` : '';
 }
 
 // remove-agent.ps1 exits 3 when the worktree holds work that removal would lose; its stderr is
@@ -1249,7 +1252,7 @@ function removeAgentRefusalReason(error) {
     // A Git warning printed before the reason is skipped.
     const text = cleanHelperText(error);
     const at = text.indexOf('Not removed: ');
-    if (at >= 0) return text.slice(at, at + REMOVE_AGENT_REASON_MAX);
+    if (at >= 0) return sliceWhole(text.slice(at), REMOVE_AGENT_REASON_MAX);
   }
   return helperError(error) + helperDetail(error);
 }
@@ -1546,7 +1549,7 @@ function refuseLaunch(launcher, reason, detail) {
 function boundedDetail(text) {
   const line = String(text || '').split(/\r?\n/)
     .map((l) => l.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, '').replace(/[\x00-\x1f\x7f-\x9f]/g, '').trim()).find(Boolean);
-  return line ? line.slice(0, 200) : '';
+  return line ? sliceWhole(line, 200) : '';
 }
 
 function isLaunchRequest(req, fields) {
@@ -1904,7 +1907,7 @@ handleTrustedIpc('worktree-branch-status', async (worktrees) => {
     listAuthorizedDirs: () => {
       let projectsRoot = null;
       try { projectsRoot = loadSettings().projectsRoot; }
-      catch (e) { return { dirs: [], failures: [{ step: 'settings', detail: String((e && e.message) || e).slice(0, 300) }] }; }
+      catch (e) { return { dirs: [], failures: [{ step: 'settings', detail: sliceWhole(String((e && e.message) || e), 300) }] }; }
       return listBranchStatusDirs({ projectsRoot, readdir: fs.promises.readdir, exists: fs.existsSync, execFile, env });
     },
     createAuthorizer: (listFn) => {
@@ -1967,7 +1970,7 @@ ipcMain.handle('review-diff', async (e, req) => {
   }
   if (untracked.length) {
     const names = untracked.slice(0, 5).map((name) =>
-      JSON.stringify(name.length > 120 ? name.slice(0, 120) + '…' : name)).join(', ');
+      JSON.stringify(name.length > 120 ? sliceWhole(name, 120) + '…' : name)).join(', ');
     return { ok: false, error: `Untracked files outside the review diff (${untracked.length}): ${names}. Stage them to include them, then retry.` };
   }
   let diff;
