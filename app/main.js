@@ -177,6 +177,9 @@ const { createGeminiKeyIpc } = require('./gemini-key-ipc');
 const safePhraseMod = require('./composer/safe-phrase');
 const { createHelloVerifier } = require('./composer/windows-hello');
 const { createSafePhraseIpc } = require('./safe-phrase-ipc');
+// S95: the build mode switch (per-repository mode, its store and its two IPC channels).
+const { createBuildModeStore } = require('./build-mode-store');
+const { createBuildModeIpcHandlers } = require('./build-mode-ipc');
 // S07: which copy this process is (stable or dev), decided once from argv (instance-profile.js).
 const { resolveInstanceProfile, createDevPaneStatusController, DEV_REFUSAL } = require('./instance-profile');
 
@@ -1466,6 +1469,43 @@ ipcMain.handle('safe-phrase-status', (e) => safePhraseIpc.handleStatus(e));
 ipcMain.handle('safe-phrase-set', (e, phrase, confirm) => safePhraseIpc.handleSet(e, phrase, confirm));
 ipcMain.handle('safe-phrase-reset', (e, phrase, confirm) => safePhraseIpc.handleReset(e, phrase, confirm));
 ipcMain.handle('safe-phrase-approve', (e, scope, phrase) => safePhraseIpc.handleApprove(e, scope, phrase));
+
+// ---- S95: the build mode switch -----------------------------------------------------------------
+// Each repository's mode (off, steady, full tilt) lives in userData/build-modes.json, its own file so
+// a damaged one never blocks settings.json (build-mode-store.js). The store opens on first use,
+// after app ready. The top bar reads and sets it through two trusted-window channels
+// (build-mode-ipc.js); a repository must be on the rail (a git folder under projectsRoot).
+// S80 builds the dispatch core with buildMode: (repo) => getBuildModeStore().effective(repo), so
+// every lane start checks the mode in force (composer/dispatch-server.js).
+let buildModeStore = null;
+function getBuildModeStore() {
+  if (!buildModeStore) {
+    buildModeStore = createBuildModeStore({
+      file: path.join(app.getPath('userData'), 'build-modes.json'),
+    });
+  }
+  return buildModeStore;
+}
+function railRepoNames() {
+  const root = loadSettings().projectsRoot;
+  try {
+    return fs.readdirSync(root, { withFileTypes: true })
+      .filter(d => d.isDirectory() && fs.existsSync(path.join(root, d.name, '.git')))
+      .map(d => d.name);
+  } catch (error) {
+    tlog(`[build-mode] the projects folder could not be read (${helperError(error)}: ${boundedLogText(root)}), so no repository is on the rail`, 'error');
+    throw error;
+  }
+}
+const buildModeIpc = createBuildModeIpcHandlers({
+  store: { effective: (repo) => getBuildModeStore().effective(repo), set: (repo, req) => getBuildModeStore().set(repo, req) },
+  repos: railRepoNames,
+  entryUrl: ENTRY_URL,
+  getTrustedWindow: () => win,
+  log: (line) => tlog(line, line.startsWith('[build-mode] refused') ? 'error' : 'routine'),
+});
+ipcMain.handle('build-mode-get', (e, repo) => buildModeIpc.handleGet(e, repo));
+ipcMain.handle('build-mode-set', (e, payload) => buildModeIpc.handleSet(e, payload));
 
 ipcMain.handle('get-gemini-key-status', (e) => geminiKeyIpc.handleStatus(e));
 ipcMain.handle('set-gemini-key', (e, key) => geminiKeyIpc.handleSet(e, key));

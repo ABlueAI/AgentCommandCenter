@@ -79,6 +79,21 @@ let threw = null;
 try { createBuildModeIpcHandlers({ repos: () => [] , entryUrl: ENTRY, getTrustedWindow: () => t.win }); } catch (e) { threw = e; }
 assert(threw instanceof Error, 'no store: refused at creation');
 
+const noRail = createBuildModeIpcHandlers({ store, repos: () => { throw new Error('projects folder gone'); }, entryUrl: ENTRY, getTrustedWindow: () => t.win });
+assert(noRail.handleGet(ok, 'AgentCommandCenter').error === 'unknown-repo' && noRail.handleSet(ok, { repo: 'AgentCommandCenter', mode: 'steady' }).error === 'unknown-repo', 'a rail that can\'t be read refuses every repository');
+
+process.stdout.write('\nthe app wiring\n');
+{
+  const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  assert(main.includes("ipcMain.handle('build-mode-get', (e, repo) => buildModeIpc.handleGet(e, repo));"), 'main.js answers build-mode-get through build-mode-ipc.js');
+  assert(main.includes("ipcMain.handle('build-mode-set', (e, payload) => buildModeIpc.handleSet(e, payload));"), 'main.js answers build-mode-set through build-mode-ipc.js');
+  assert(/createBuildModeIpcHandlers\(\{[\s\S]{0,400}entryUrl: ENTRY_URL,\s*getTrustedWindow: \(\) => win,/.test(main), 'with the canonical entry URL and the trusted window');
+  assert(main.includes("path.join(app.getPath('userData'), 'build-modes.json')"), 'the store is userData/build-modes.json');
+  assert(/function railRepoNames\(\) \{[\s\S]{0,500}\.map\(d => d\.name\);[\s\S]{0,300}tlog\([^\n]*'error'\);\s*throw error;/.test(main), 'the rail is the git folders under projectsRoot, by name; an unreadable folder is logged and refuses');
+  const preload = fs.readFileSync(path.join(__dirname, 'preload.js'), 'utf8');
+  assert(preload.includes("buildModeGet: (repo) => ipcRenderer.invoke('build-mode-get', repo),") && preload.includes("buildModeSet: (payload) => ipcRenderer.invoke('build-mode-set', payload),"), 'preload exposes both channels');
+}
+
 fs.rmSync(root, { recursive: true, force: true });
 process.stdout.write(`\nbuild-mode-ipc: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

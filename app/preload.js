@@ -38,6 +38,10 @@ contextBridge.exposeInMainWorld('cc', {
   safePhraseSet: (phrase, confirm) => ipcRenderer.invoke('safe-phrase-set', phrase, confirm),
   safePhraseReset: (phrase, confirm) => ipcRenderer.invoke('safe-phrase-reset', phrase, confirm),
   safePhraseApprove: (scope, phrase) => ipcRenderer.invoke('safe-phrase-approve', scope, phrase),
+  // S95: the build mode switch. The mode in force for one rail repository, and Blue's switch
+  // ({ repo, mode, ends }; off and full tilt need an end date).
+  buildModeGet: (repo) => ipcRenderer.invoke('build-mode-get', repo),
+  buildModeSet: (payload) => ipcRenderer.invoke('build-mode-set', payload),
 
   // one-click launchers
   openVscode: (p) => ipcRenderer.invoke('open-vscode', p),
