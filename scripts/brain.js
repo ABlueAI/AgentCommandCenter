@@ -266,11 +266,14 @@ function decisionEntries(ctx) {
     const end = sectionEnd(ctx.heads.decisions, h, lines.length);
     const ids = new Set(citedDecisions(h.text));
     const rows = [];
+    // Table lines without a D-number (headers, and rows that qualify the numbered ones, such as
+    // "🤖 Claude decided" readings): a decision pack carries them with its rows (Codex, PR #672).
+    const other = [];
     for (let i = h.line + 1; i < end; i++) {
       const m = /^\|\s*\*\*D-(\d{3,4})\b/.exec(lines[i]);
-      if (m) { ids.add(+m[1]); rows.push({ n: +m[1], line: i }); }
+      if (m) { ids.add(+m[1]); rows.push({ n: +m[1], line: i }); } else if (/^\|/.test(lines[i])) other.push(i);
     }
-    return { heading: h, end, ids: [...ids].sort((a, b) => a - b), rows };
+    return { heading: h, end, ids: [...ids].sort((a, b) => a - b), rows, other };
   });
   if (!entries.length) fail('docs/DECISIONS.md: no "## " entries found');
   return entries;
@@ -348,7 +351,14 @@ function decisionSlices(ctx, n) {
       let introEnd = e.heading.line + 1;
       while (introEnd < e.end && !/^\|/.test(ctx.lines.decisions[introEnd])) introEnd++;
       out.push(slice(ctx, 'decisions', e.heading.line, introEnd));
-      for (const r of rows) out.push(slice(ctx, 'decisions', r.line, r.line + 1));
+      // Its rows, plus every table line in the entry with no D-number of its own (the header and
+      // the rows that qualify the entry's decisions), in file order: which numbered row an
+      // unnumbered one qualifies can't be told reliably, so all of them come along.
+      const keep = [...rows.map((r) => r.line), ...e.other].sort((a, b) => a - b);
+      for (const i of keep) out.push(slice(ctx, 'decisions', i, i + 1));
+      // Lines after the table (a closing paragraph) belong to the entry too.
+      const last = Math.max(...e.rows.map((r) => r.line), ...e.other);
+      if (last + 1 < e.end && ctx.lines.decisions.slice(last + 1, e.end).some((l) => l.trim())) out.push(slice(ctx, 'decisions', last + 1, e.end));
     } else if (citedDecisions(e.heading.text).includes(n)) {
       out.push(slice(ctx, 'decisions', e.heading.line, e.end));
     }
@@ -400,7 +410,8 @@ function resolveCitations(ctx, text, { skip = {} } = {}) {
     const r = ctx.rows.get(id);
     // A row ID with no row on main is listed, not failed: prose often names a row an open PR
     // proposes (S87 names S73, which PR #402 holds), and the masters can't resolve that.
-    if (r) slices.push(slice(ctx, 'plan', r.line, r.line + 1)); else missingRows.push(id);
+    // A cited row brings its details sections, as `pack row` does (Codex, PR #672).
+    if (r) slices.push(...rowSlices(ctx, id)); else missingRows.push(id);
   }
   return { slices, unresolved, missingRows, external: citedRefs(text) };
 }
@@ -422,7 +433,7 @@ function dedupe(slices) {
 function mentionsOf(ctx, n) {
   const re = new RegExp(`(?:^|[^\\w&/])#${n}\\b`);
   const out = [];
-  for (const r of ctx.rows.values()) if (re.test(ctx.lines.plan[r.line])) out.push(slice(ctx, 'plan', r.line, r.line + 1));
+  for (const r of ctx.rows.values()) if (re.test(ctx.lines.plan[r.line])) out.push(...rowSlices(ctx, r.id));
   for (const s of ctx.steps.values()) {
     if (re.test(ctx.lines.checklist.slice(s.start, s.end).join('\n'))) out.push(slice(ctx, 'checklist', s.start, s.end));
   }

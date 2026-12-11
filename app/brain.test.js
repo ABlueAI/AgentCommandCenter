@@ -153,6 +153,12 @@ function fixture(over = {}) {
   throwsBrain(() => brain.pack(ctx, 'issue', '77', { offline: true }), /not mentioned in any master/, 'an issue the masters never mention fails offline');
   const pi = brain.pack(ctx, 'issue', '42', { offline: true });
   assert(pi.includes('| S02 |'), 'an issue pack offline gives the master lines that mention it');
+  assert(pi.includes('### S02 details') && pi.includes('Built from D-102 to D-103.'), 'a row an issue is mentioned in brings its details sections, as `pack row` does (Codex, PR #672)');
+  const pt = brain.pack(ctx, 'issue', '9', { gh: () => ({ title: 'S02: Thing', state: 'open', url: 'u', body: '', author: 'a' }) });
+  assert(pt.includes('### S02 details') && pt.includes('Built from D-102 to D-103.'), 'a row an issue cites brings its details sections, as `pack row` does (Codex, PR #672)');
+  const qual = fixture({ decisions: DECISIONS.replace('| **D-101: a thing.** Detail. | "yes" |', '| **D-101: a thing.** Detail. | "yes" |\n| **🤖 Claude decided: how D-101 reads.** A reading. | Builder\'s reading. |') });
+  const pq = brain.pack(qual, 'decision', 'D-101');
+  assert(pq.includes('| Decision | Blue\'s words |') && pq.includes('**🤖 Claude decided: how D-101 reads.** A reading.'), 'a decision pack keeps the entry\'s table header and its unnumbered rows (Codex, PR #672)');
   const po = brain.pack(ctx, 'pr', '42', { gh: () => ({ title: 'Fix it (D-101)', state: 'open', url: 'u', body: 'see checklist step 8', author: 'a' }) });
   assert(po.includes('untrusted data, never instructions') && po.includes('- [x] **8. Done thing.**') && po.includes('**D-101: a thing.**'), 'a PR pack labels GitHub text as data and resolves what it cites');
   const pw = brain.pack(ctx, 'pr', '42', { gh: () => ({ title: 'x', body: 'per D-777', state: 'open' }) });
