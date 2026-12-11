@@ -503,8 +503,10 @@ function createCodexAdapter(deps) {
       const t = c.book.lane(target.task_id, target.lane_id);
       if (!t) throw new AdapterError('unknown_plan', 'no such task in the event log');
       if (t.provider !== 'codex') throw new AdapterError('invalid_arguments', `the task runs on ${t.provider}`);
-      await pinned();
+      // The pin is checked inside the lane's lock (relaunch runs in it), so two overlapping restarts
+      // can't both launch while one waits on the version lookup (Codex's finding on #646).
       return c.resume(target, approval, async (task) => {
+        try { await pinned(); } catch (e) { refuseStart(e && e.message ? e.message : String(e)); }
         let brief;
         try { brief = rv.lastBrief({ task_id: task.task_id, lane_id: task.lane_id }); } catch (e) { refuseStart(`the review's brief could not be read back: ${err(e)}; Drop it and start a new review from the plan card`); }
         if (brief === null) refuseStart('no review brief on record for this lane; Drop it and start a new review from the plan card');

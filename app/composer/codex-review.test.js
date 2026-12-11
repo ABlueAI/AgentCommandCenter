@@ -324,6 +324,16 @@ async function main() {
     const row = card.tasks.find((t) => t.lane_id === 'review');
     assert(row && row.provider === 'codex' && row.restart.ready === true && row.restart.action === 'start' && row.actions.includes('restart'),
       'the recovery card offers Restart for a review lane whose pane is gone, as a fresh start');
+    // Two overlapping restarts of one lane launch once: the pin is checked inside the lane's lock.
+    const ro = rig({});
+    const co = createCodexAdapter(ro.deps);
+    const po = await co.start(SPEC, { brief: BRIEF });
+    ro.live.delete(po.pane_id);
+    let vcalls = 0;
+    ro.deps.codexVersion = () => new Promise((r) => setTimeout(() => r('0.142.3'), ++vcalls === 1 ? 30 : 5));
+    const both = await Promise.allSettled([co.resume({ task_id: 'task-a', lane_id: 'review' }), co.resume({ task_id: 'task-a', lane_id: 'review' })]);
+    assert(ro.calls.filter((x) => x[0] === 'launch').length === 2 && both.filter((x) => x.status === 'rejected' && x.reason.code === 'lane_conflict').length === 1,
+      'two overlapping restarts launch one review; the other is refused as lane_conflict');
     // Refused restarts launch nothing.
     const rpin = rig({});
     const cp = createCodexAdapter(rpin.deps);
