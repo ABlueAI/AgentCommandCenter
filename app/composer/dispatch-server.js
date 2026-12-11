@@ -205,12 +205,12 @@ function createDispatchCore(deps) {
   function checkBuildMode(plan, lane, runningInRepo) {
     let eff;
     try { eff = d.buildMode(plan.repo); } catch (e) {
-      throw new Refused('build_mode_unreadable', `the build mode for ${plan.repo} could not be read: ${e && e.message ? String(e.message).slice(0, 200) : String(e).slice(0, 200)}`);
+      throw new Refused('build_mode_unreadable', `the build mode for ${plan.repo} could not be read: ${e && e.message ? sliceWhole(String(e.message), 200) : sliceWhole(String(e), 200)}`);
     }
     if (!eff || typeof eff !== 'object' || !buildModeLib.MODE_IDS.includes(eff.mode) || eff.limits !== buildModeLib.MODES[eff.mode]) {
       throw new Refused('build_mode_unreadable', `the build mode for ${plan.repo} gave no mode Mako knows`);
     }
-    if (eff.notice) onEvent({ type: 'warning', plan_id: plan.plan_id, lane_id: lane.lane_id, warnings: [String(eff.notice).slice(0, 300)] });
+    if (eff.notice) onEvent({ type: 'warning', plan_id: plan.plan_id, lane_id: lane.lane_id, warnings: [sliceWhole(String(eff.notice), 300)] });
     for (const r of [buildModeLib.laneLimit(eff, runningInRepo), buildModeLib.buildAheadLimit(eff, lane.build_ahead_depth), buildModeLib.bundleLimit(eff, lane.issues)]) {
       if (r) throw new Refused('build_mode_limit', r.reason);
     }
