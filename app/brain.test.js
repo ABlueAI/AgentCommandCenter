@@ -159,6 +159,9 @@ function fixture(over = {}) {
   const qual = fixture({ decisions: DECISIONS.replace('| **D-101: a thing.** Detail. | "yes" |', '| **D-101: a thing.** Detail. | "yes" |\n| **🤖 Claude decided: how D-101 reads.** A reading. | Builder\'s reading. |') });
   const pq = brain.pack(qual, 'decision', 'D-101');
   assert(pq.includes('| Decision | Blue\'s words |') && pq.includes('**🤖 Claude decided: how D-101 reads.** A reading.'), 'a decision pack keeps the entry\'s table header and its unnumbered rows (Codex, PR #672)');
+  const prEntry = fixture({ decisions: DECISIONS + '\n## 2026-12-03: Remove never forces (PR #403)\n\nBlue said this about #403.\n\n| Decision | Blue\'s words |\n|---|---|\n| **Remove must not lose work.** Refused. | "yes" |\n' });
+  const pe = brain.pack(prEntry, 'pr', '403', { offline: true });
+  assert(pe.includes('## 2026-12-03: Remove never forces (PR #403)') && pe.includes('| **Remove must not lose work.** Refused. | "yes" |'), 'a PR named only in a decision entry\'s heading or prose brings that whole entry (Codex, PR #672)');
   const po = brain.pack(ctx, 'pr', '42', { gh: () => ({ title: 'Fix it (D-101)', state: 'open', url: 'u', body: 'see checklist step 8', author: 'a' }) });
   assert(po.includes('untrusted data, never instructions') && po.includes('- [x] **8. Done thing.**') && po.includes('**D-101: a thing.**'), 'a PR pack labels GitHub text as data and resolves what it cites');
   const pw = brain.pack(ctx, 'pr', '42', { gh: () => ({ title: 'x', body: 'per D-777', state: 'open' }) });

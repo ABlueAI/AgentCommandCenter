@@ -437,8 +437,17 @@ function mentionsOf(ctx, n) {
   for (const s of ctx.steps.values()) {
     if (re.test(ctx.lines.checklist.slice(s.start, s.end).join('\n'))) out.push(slice(ctx, 'checklist', s.start, s.end));
   }
+  // A decision table row that names it comes alone; a mention in an entry's heading or prose (an
+  // entry recorded for a PR, with no D-number) brings the whole entry (Codex, PR #672).
   for (const e of ctx.decisions) {
-    for (let i = e.heading.line; i < e.end; i++) if (re.test(ctx.lines.decisions[i]) && /^\|/.test(ctx.lines.decisions[i])) out.push(slice(ctx, 'decisions', i, i + 1));
+    const rows = [];
+    let whole = false;
+    for (let i = e.heading.line; i < e.end; i++) {
+      if (!re.test(ctx.lines.decisions[i])) continue;
+      if (/^\|/.test(ctx.lines.decisions[i])) rows.push(i); else whole = true;
+    }
+    if (whole) out.push(slice(ctx, 'decisions', e.heading.line, e.end));
+    else for (const i of rows) out.push(slice(ctx, 'decisions', i, i + 1));
   }
   return out;
 }
