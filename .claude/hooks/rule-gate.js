@@ -43,8 +43,8 @@
 //       PowerShell escape such as `n, which is decoded first) is still seen. Text it can't read is
 //       refused: an inline value holding "$", a command substitution other than a lone heredoc `cat`,
 //       an unquoted heredoc whose body holds "$", a backtick or a backslash (bash changes those), a
-//       heredoc `cat` whose body holds a line bash would take as its delimiter or a carriage
-//       return, a call naming gh or git with an unquoted heredoc and a line ending in "\", and a
+//       heredoc `cat` whose body holds a line bash would take as its delimiter, any bash call with
+//       a heredoc and a carriage return, or with an unquoted heredoc and a line ending in "\", and a
 //       GraphQL query made by a substitution. Substitutions are found by account-guard's own
 //       splitter, which knows quotes, comments and heredocs, in the call and in each nested
 //       shell's own text, at every level (`bash -c '...'`). Lines added to files
@@ -392,6 +392,22 @@ function programName(w) {
   return String(w).split(/[\\/]/).pop().toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, '');
 }
 
+// Where the splitter and bash could end a heredoc in different places, a command after it could
+// be hidden from the gate. Two causes are known, and any bash call with one is refused, whatever
+// it runs (a program name can be spelled so no text check finds it): a carriage return anywhere,
+// which bash keeps in a delimiter line and the splitter drops; and, with an unquoted delimiter, a
+// line ending in "\\", which bash joins to the next line before comparing (pr-reviewer, rework
+// runs 6 and 7). Every `<<` is counted, inside quotes too, which only refuses more; a delimiter is
+// unquoted, as for bash, when its word holds no quote or backslash.
+function heredocDoubt(command, mode) {
+  if (mode === 'ps') return null;
+  const words = [...command.matchAll(/(?<!<)<<(?!<)-?[ \t]*([^\s;&|<>()]*)/g)].map((m) => m[1]);
+  if (!words.length) return null;
+  if (command.includes('\r')) return 'it has a heredoc and a carriage return, which bash keeps in a line and the gate\'s parser drops, so the two can end the heredoc in different places; write the command with plain line ends';
+  if (words.some((w) => !/['"\\]/.test(w)) && /\\\r?\n/.test(command)) return 'it has a heredoc with an unquoted delimiter and a line ending in "\\", which bash may join to the next line and so end the heredoc where the gate doesn\'t; quote the delimiter (<<\'EOF\') or drop the line break';
+  return null;
+}
+
 // Words of every simple command in a shell call. Reuses account-guard.js's parsers; ctx.unbalanced
 // is set when a quote, `$(`, backtick or heredoc never closes.
 function commandWords(command, mode, sctx) {
@@ -581,10 +597,8 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
   const all = commandWords(command, mode, sctx);
   // A command the parser can't close may hide a GitHub write; one that names gh or git is refused.
   if (sctx.unbalanced && /\b(gh|git)\b/i.test(command)) hits.push({ action: 'opaque', reason: 'an unclosed quote, `$(`, backtick or heredoc leaves it unreadable' });
-  // Bash joins a line ending in "\" to the next before it looks for an unquoted heredoc's end; the
-  // splitter doesn't, so such a heredoc could end earlier for bash and hide a command after it. A
-  // call that names gh or git and has both is refused (pr-reviewer, rework run 6).
-  if (mode !== 'ps' && /<<-?[ \t]*[A-Za-z_]/.test(command) && /\\\r?\n/.test(command) && /\b(gh|git)\b/i.test(command)) hits.push({ action: 'opaque', reason: 'it has a heredoc with an unquoted delimiter and a line ending in "\\", which bash may join to the next line and so end the heredoc where the gate doesn\'t; quote the delimiter (<<\'EOF\') or drop the line break' });
+  const unsure = heredocDoubt(command, mode);
+  if (unsure) hits.push({ action: 'opaque', reason: unsure });
   for (let words of all) {
     words = words.filter((w) => typeof w === 'string');
     // PowerShell `$r=gh ...`: the value is the command's first word.

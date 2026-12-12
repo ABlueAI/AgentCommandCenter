@@ -973,7 +973,8 @@ console.log('rule gate: rework run 6 fixes');
     ['an unquoted delimiter', 'gh pr comment 5 --body "$(cat <<EOF\nx\nEOF\r\n)" "\nEOF\ncat review.md\n)"'],
   ]) {
     r = gate.decide(bash(cmd), acked());
-    assert(r.code === 2 && r.stderr.includes('command substitution'), `a heredoc cat whose delimiter line ends in a carriage return is refused (${label})`);
+    // Refused by the call-wide carriage-return check since rework run 7, before the substitution one.
+    assert(r.code === 2 && /command substitution|carriage return/.test(r.stderr), `a heredoc cat whose delimiter line ends in a carriage return is refused (${label})`);
   }
   // Bash joins "EO\" and "F" in an unquoted heredoc into its delimiter and runs the gh line after
   // it; the splitter reads that line as heredoc text, so the call is refused as unreadable.
@@ -986,6 +987,42 @@ console.log('rule gate: rework run 6 fixes');
   fs.writeFileSync(path.join(ce.projectDir, 'b.md'), 'A plain body.');
   r = gate.decide(bash('gh pr comment 5 \\\n  --body-file b.md'), ce);
   assert(r.code === 0, 'a gh command split over lines with "\\" and no heredoc still passes');
+}
+
+console.log('rule gate: rework run 7 fixes');
+{
+  // Calls where bash runs a hidden gh line and the gate at b687df5 let the call through: a sample
+  // from a differential test of the gate against bash 5 on Linux (5,472 heredoc variants; the gate
+  // at b687df5 let 232 through, all from a carriage return or a backslash line-join, and this gate
+  // lets none). Nothing is run here: the gate only reads the text.
+  const env = acked();
+  fs.writeFileSync(path.join(env.projectDir, 'r.md'), 'body');
+  for (const cmd of [
+    "cat >/dev/null <<EOF\nx\nEOF\r\n: \"\nEOF\ngh pr comment 5 --body-file r.md\n# \"\n",
+    "cat >/dev/null <<EOF\nx\nEOF\r\n: '\nEOF\ngh pr comment 5 --body-file r.md\n# '\n",
+    "cat >/dev/null <<'EOF'\nx\nEOF\r\n: \"\nEOF\ngh pr comment 5 --body-file r.md\n# \"\n",
+    "cat >/dev/null <<'EOF'\nx\nEOF\r\n: '\nEOF\ngh pr comment 5 --body-file r.md\n# '\n",
+    "cat >/dev/null <<12\nx\n1\\\n2\ngh pr comment 5 --body-file r.md\n12\n",
+    "bash -c 'gh() { echo HIDDEN_GH_RAN; }\ncat >/dev/null <<12\nx\n1\\\n2\ngh pr comment 5 --body-file r.md\n12\n'\n",
+  ]) {
+    const r = gate.decide(bash(cmd), env);
+    assert(r.code === 2 && /carriage return|line ending in/.test(r.stderr), `a heredoc that bash ends before the gate's parser does is refused: ${JSON.stringify(cmd).slice(0, 48)}`);
+  }
+  // run 7's other triggers: a quoted program name, and a delimiter that starts with a digit.
+  let r = gate.decide(bash("cat >/dev/null <<EOF\nEO\\\nF\ng''h pr comment 5 --body-file r.md\nEOF"), env);
+  assert(r.code === 2 && r.stderr.includes('line ending in'), 'a hidden command whose name is spelled with quotes (g\'\'h) is refused');
+  r = gate.decide(bash('cat >/dev/null <<12\n1\\\n2\ngh pr comment 5 --body-file r.md\n12'), env);
+  assert(r.code === 2 && r.stderr.includes('line ending in'), 'a delimiter that starts with a digit is still found');
+  // Ordinary forms still pass: a quoted heredoc with a line ending in a backslash, a here-string
+  // with a line continuation, and a heredoc with plain line ends.
+  for (const [label, cmd] of [
+    ['a quoted heredoc with a line ending in \\', "cat >/dev/null <<'EOF'\nEO\\\nF\nEOF"],
+    ['a here-string with a line continuation', 'cat <<<"text" \\\n  >/dev/null'],
+    ['an unquoted heredoc with plain line ends', 'cat >/dev/null <<EOF\nplain\nEOF'],
+  ]) {
+    r = gate.decide(bash(cmd), env);
+    assert(r.code === 0, `${label} still passes`);
+  }
 }
 
 // --- wiring -------------------------------------------------------------------------------------
