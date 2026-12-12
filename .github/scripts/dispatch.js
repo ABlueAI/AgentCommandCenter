@@ -153,7 +153,9 @@ const hasWork = (w) => Boolean(firstItem(w));
 
 // The merge list: CI green on the head, Codex's 👍 after the head, the TLDR says READY TO MERGE, and
 // the merge-order test-merge clean (conflicts: { n: [other PR numbers it conflicts with] }).
-function mergeList({ open, now, conflicts = {}, repo }) {
+// conflicts null means the test-merge was not run (the read-only scan on PR events): then no PR is
+// listed as ready, since an unchecked merge is never treated as clean (Codex finding on a4ef1d4).
+function mergeList({ open, now, conflicts = null, repo }) {
   const ready = [];
   const leftOff = [];
   for (const pr of open) {
@@ -165,8 +167,9 @@ function mergeList({ open, now, conflicts = {}, repo }) {
     if (!f.codexThumb) why.push('no Codex 👍 after the head (under D-091, Codex\'s exhausted quota, Blue reads the PR\'s own TLDR)');
     if (!f.reviewedHead) why.push('no "Independent review (Opus)" comment since the head');
     else if (!f.reviewDone) why.push('the newest "Independent review (Opus)" comment leaves a high or medium finding open');
-    const c = conflicts[pr.number] || [];
-    if (c.length) why.push(`conflicts with ${c.map((x) => (x === 'main' ? 'main' : `#${x}`)).join(', ')}`);
+    const c = conflicts ? conflicts[pr.number] || [] : [];
+    if (!conflicts) why.push('merge-order test-merge not run here (the read-only scan; the dispatch job on main runs it)');
+    else if (c.length) why.push(`conflicts with ${c.map((x) => (x === 'main' ? 'main' : `#${x}`)).join(', ')}`);
     if (why.length) leftOff.push({ n: pr.number, title: pr.title, why }); else ready.push(pr);
   }
   ready.sort((a, b) => a.number - b.number);
@@ -374,7 +377,7 @@ function lastAgentActivity(events) {
 
 // fire: async (itemId) => void, or null when no token (the workflow logs that it skipped).
 // writes: false on events that run a PR branch's copy of the workflow (read-only there).
-async function run({ api, repo, now = Date.now(), conflictsFor = async () => ({}), fire = null, writes = true, log = () => {}, warn = log }) {
+async function run({ api, repo, now = Date.now(), conflictsFor = null, fire = null, writes = true, log = () => {}, warn = log }) {
   const pulls = await api.openPulls();
   const open = await enrich(api, pulls, repo);
   const allPrs = await api.allPullTitles();
@@ -382,7 +385,8 @@ async function run({ api, repo, now = Date.now(), conflictsFor = async () => ({}
   const candidates = open.filter((p) => { const f = facts(p, now); return !p.draft && f.ciGreen && f.codexThumb && f.saysReady && f.reviewDone; });
   const others = pulls.filter((p) => !p.draft && p.head && p.head.repo && p.head.repo.full_name === repo && !(p.user && /dependabot/i.test(p.user.login))
     && !(p.labels || []).some((l) => l.name === 'waits-for-merge'));
-  const conflicts = candidates.length ? await conflictsFor(candidates, others) : {};
+  // No conflictsFor (the read-only scan): conflicts stays null, so mergeList lists nothing as ready.
+  const conflicts = !conflictsFor ? null : candidates.length ? await conflictsFor(candidates, others) : {};
   const ready = mergeList({ open, now, conflicts, repo });
   const events = await api.events();
   const lastWorker = lastAgentActivity(events);

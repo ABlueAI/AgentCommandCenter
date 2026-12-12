@@ -138,6 +138,9 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(list.map((p) => p.number).join() === '40,52', 'the merge list: agent PR from this repo, CI green, Codex thumb after head, reviewed since head, TLDR line starts READY TO MERGE or yes, out of draft, no hold label, test-merge clean');
   assert(list.leftOff.map((l) => l.n).join() === '43,44,45' && /conflicts with #40/.test(list.leftOff[0].why.join()) && /no Codex 👍/.test(list.leftOff[1].why.join()) && /Independent review/.test(list.leftOff[2].why.join()),
     'a PR whose TLDR says READY TO MERGE but is left off is named with the reason');
+  const unchecked = d.mergeList({ open, now: NOW, repo: REPO });
+  assert(unchecked.length === 0 && unchecked.leftOff.some((l) => l.n === 40 && /test-merge not run/.test(l.why.join())),
+    'without a test-merge (the read-only scan) no PR is listed as ready; each is left off saying the merge was not checked');
   const text = d.renderMergeList({ ready: list, work: { a: [], b: [{ id: 'R5', steps: ['no PR yet'] }], c: [] }, now: NOW, fires: [] });
   assert(text.startsWith(d.MARKER) && text.includes('- READY TO MERGE: #40') && text.includes('- Left off: #43') && text.includes('- R5: no PR yet') && text.includes('Merge order: any order: #40'), 'the Merge list issue body');
   const hostile = d.renderMergeList({ ready: [pr(1, { title: 'thanks @someone ![x](https://e.vil/i.png) [link](https://e.vil) <b>' })], work: { a: [], b: [], c: [] }, now: NOW });
