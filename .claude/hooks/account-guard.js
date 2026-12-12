@@ -558,7 +558,8 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
     dropNext = true;
     return j - 1;
   };
-  const sub = (text) => { for (const c of splitCommands(text, depth + 1, ctx)) commands.push(c); };
+  // ctx.onSub, when set (the rule gate), is told each substitution's text as the shell would run it.
+  const sub = (text) => { if (ctx.onSub) ctx.onSub(text, depth); for (const c of splitCommands(text, depth + 1, ctx)) commands.push(c); };
 
   const s = input;
   for (let i = 0; i < s.length; i++) {

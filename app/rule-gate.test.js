@@ -857,6 +857,40 @@ console.log('rule gate: rework run 2 fixes');
   assert(r.code === 2 && r.stderr.includes('holds a "$"'), 'a literal "$" in an inline body is refused, saying it holds a "$"');
 }
 
+console.log('rule gate: rework run 3 fixes');
+{
+  // A copy the shell runs, however it is grouped, wrapped or nested, writes the body file.
+  const we = acked();
+  fs.writeFileSync(path.join(we.projectDir, 'b.md'), 'An older, harmless body.');
+  for (const cmd of [
+    '(cp draft.md b.md) && gh pr comment 5 --body-file b.md',
+    '{ cp draft.md b.md; } && gh pr comment 5 --body-file b.md',
+    'if true; then cp draft.md b.md; fi; gh pr comment 5 --body-file b.md',
+    'timeout 5 cp draft.md b.md; gh pr comment 5 --body-file b.md',
+    "bash -c 'cp draft.md b.md && gh pr comment 5 --body-file b.md'",
+    'cp -t . b.md && gh pr comment 5 --body-file b.md',
+  ]) {
+    const r = gate.decide(bash(cmd), we);
+    assert(r.code === 2 && r.stderr.includes('earlier call'), `a body file written in the same call is refused: ${cmd.split(' &&')[0].split(';')[0]}`);
+  }
+  for (const cmd of ['cp -d b.md keep.md && gh pr comment 5 --body-file b.md', 'cp draft.md out/ && gh pr comment 5 --body-file b.md']) {
+    assert(gate.decide(bash(cmd), we).code === 0, `a copy that doesn't write the body file passes: ${cmd.split(' &&')[0]}`);
+  }
+  let r = gate.decide({ hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: { command: 'Copy-Item -Destination b.md -Path draft.md; gh pr comment 5 --body-file b.md' } }, we);
+  assert(r.code === 2 && r.stderr.includes('earlier call'), 'Copy-Item with -Destination before -Path is still a writer');
+
+  // "<<" inside quotes or a comment is not a heredoc, so it hides no substitution.
+  r = gate.decide(bash("gh pr comment 5 --body \"x <<'E'\n$(cat review.md)\nE\n\""), acked());
+  assert(r.code === 2 && r.stderr.includes('command substitution'), 'a "<<" inside double quotes doesn\'t hide the substitution after it');
+  r = gate.decide(bash("# note <<'X'\ngh pr comment 5 --body \"$(cat review.md)\"\nX"), acked());
+  assert(r.code === 2 && r.stderr.includes('command substitution'), 'a "<<" inside a comment doesn\'t hide the substitution after it');
+  // A nested shell's own substitutions are found, though the outer call holds them in single quotes.
+  r = gate.decide(bash("bash -c 'gh pr comment 5 --body \"$(cat review.md)\"'"), acked());
+  assert(r.code === 2 && r.stderr.includes('command substitution'), 'a substitution inside `bash -c \'...\'` is found');
+  r = gate.decide(bash('gh api graphql -f query="$(cat q.graphql)"'), acked());
+  assert(r.code === 2 && r.stderr.includes('-F query=@'), 'a GraphQL refusal says how to send the query instead');
+}
+
 // --- wiring -------------------------------------------------------------------------------------
 console.log('rule gate: wiring in .claude/settings.json');
 {

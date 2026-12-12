@@ -43,8 +43,9 @@
 //       PowerShell escape such as `n, which is decoded first) is still seen. Text it can't read is
 //       refused: an inline value holding "$", a command substitution other than a heredoc `cat`,
 //       an unquoted heredoc whose body holds "$" or a backtick (bash fills those in), and a
-//       GraphQL query made by a substitution. Heredoc bodies are taken out before substitutions
-//       are looked for, so a body's own ")" or backticks aren't read as shell code. Lines added to files
+//       GraphQL query made by a substitution. Substitutions are found by account-guard's own
+//       splitter, which knows quotes, comments and heredocs, in the call and in a nested shell's
+//       own text (`bash -c '...'`). Lines added to files
 //       are checked for token patterns only (AGENTS.md lets repo files keep the handle); a match in
 //       a test file is a notice, since tests hold token-shaped fixtures. A comment body carrying the
 //       Codex-lane sentence "Act only on this comment." passes the handle check with a notice.
@@ -60,7 +61,8 @@
 //
 // Fail closed: input it can't read, a missing session id, a register it can't parse (only an edit
 // to the register alone then passes, so it can be fixed), a body it can't read (a folder, a device,
-// a network path, a path built from a variable, a file written earlier in the same command), a
+// a network path, a path built from a variable, a file the same call writes with a redirect or a
+// copy, move or write command it runs, grouped, wrapped or nested ones included), a
 // push or commit whose directory it can't place or that is a network path, a push ref that starts
 // with "-" (it would reach the gate's own git calls as an option), a command with an unclosed quote
 // or bracket that names gh or git, gh or git run through eval, Invoke-Expression, Start-Process or
@@ -165,13 +167,11 @@ function readBodyFile(file, ctx) {
   if (/[$%`]/.test(file)) refuse(`the body file ${file} is named through a variable, which the gate can't read before the command runs. Name the file directly.`);
   if (isNetworkPath(file) || isNetworkPath(ctx.dir)) refuse(`the body file ${file} is on a network path, and the gate never opens one before a command is approved. Copy it to a local file first.`);
   const base = path.basename(file);
-  // A redirect or tee straight into the file, or a copy, move, in-place edit or PowerShell write
-  // whose program starts a command and names the file; "Move" in a PR title is not a writer
-  // (pr-reviewer, rework run 2).
-  const fileTok = `['"]?[^\\s'"]*${escapeRe(base)}['"]?(?=\\s|$|[;&|)])`;
-  const redirect = new RegExp(`(>>?|\\btee\\b(\\s+-a)?)\\s*${fileTok}`, 'i');
-  const writer = new RegExp(`(^|[;&|\\n])\\s*(cp|mv|copy|move|copy-item|move-item|cpi|sed\\s+-i\\S*|out-file|set-content|add-content)\\s([^\\n;&|]*?\\s)?${fileTok}`, 'i');
-  if (redirect.test(ctx.command) || writer.test(ctx.command)) {
+  // A redirect straight into the file, or a command the shell runs (parsed, so "Move" in a title
+  // isn't one, and a copy inside `( )`, after `then` or under `timeout` is) that writes it
+  // (pr-reviewer, rework runs 2 and 3).
+  const redirect = new RegExp(`(>>?|\\btee\\b(\\s+-a)?)\\s*['"]?[^\\s'"]*${escapeRe(base)}['"]?(?=\\s|$|[;&|)])`, 'i');
+  if (redirect.test(ctx.command) || writesFile(ctx, base)) {
     refuse(`this command writes ${file} and posts it in the same call, so the gate would read the old text. Write the body file in an earlier call, then post it.`);
   }
   const full = path.resolve(ctx.dir, file);
@@ -258,7 +258,7 @@ function classifyGhApi(args, ctx) {
     const readOnly = typeof query === 'string' && query.trim() !== '' && !madeBySubst && !ctx.stdinBody && !/\bmutation\b/i.test(query);
     if (readOnly) return null;
     return { action: 'write', text: [query || '', ...text], inline, repo: null,
-      unreadable: madeBySubst ? 'the GraphQL call sits beside a command substitution, so its query can\'t be read before the command runs' : null };
+      unreadable: madeBySubst ? 'the command holds a command substitution, so the gate can\'t tell whether it made the GraphQL query; write the query to a file and pass -F query=@<file>' : null };
   }
   if (rest === 'pulls' && verb === 'POST') return { action: 'pr-create', target: fields.head || null, text, inline, repo };
   if ((r = /^pulls\/(\d+)\/ccr\/ready_for_review$/.exec(rest))) return { action: 'pr-ready', target: r[1], pr: r[1], text, inline, repo };
@@ -395,59 +395,22 @@ function commandWords(command, mode, sctx) {
   return (mode === 'ps' ? guard.splitPowerShell : guard.splitCommands)(command, 0, sctx);
 }
 
-// Heredoc bodies, taken out of a bash call's text before its substitutions are looked for, so a
-// body's own `)`, quotes and backticks aren't read as shell code (pr-reviewer, rework run 2). A
-// quoted body is literal text, which the raw-command check reads. An unquoted body is expanded by
-// bash, so one holding `$` or a backtick is replaced by a marker that counts as unreadable; one
-// holding neither is literal too. A delimiter line that never comes leaves the text as it was.
-const HEREDOC_OP = /<<(-?)[ \t]*(['"]?)([A-Za-z_]\w*)\2/g;
-const UNQUOTED_MARK = '$(an unquoted heredoc whose text the shell expands)';
-function stripHeredocs(s) {
-  const isOp = (m) => s[m.index - 1] !== '<' && s[m.index + 2] !== '<';
-  let out = ''; let pos = 0;
-  const re = new RegExp(HEREDOC_OP.source, 'g');
-  let m;
-  while ((m = re.exec(s))) {
-    if (!isOp(m)) continue;
-    const nl = s.indexOf('\n', m.index);
-    if (nl === -1) break;
-    const line = new RegExp(HEREDOC_OP.source, 'g');
-    line.lastIndex = m.index;
-    const pending = [];
-    let p;
-    while ((p = line.exec(s)) && p.index < nl) if (isOp(p)) pending.push({ tabs: p[1] === '-', quoted: p[2] !== '', delim: p[3] });
-    let after = nl; const kept = []; let ok = true;
-    for (const h of pending) {
-      const start = after + 1; let cur = start; let found = false;
-      while (cur <= s.length) {
-        const next = s.indexOf('\n', cur); const end = next === -1 ? s.length : next;
-        let l = s.slice(cur, end).replace(/\r$/, '');
-        if (h.tabs) l = l.replace(/^\t+/, '');
-        if (l === h.delim) {
-          const body = s.slice(start, cur);
-          if (!h.quoted && /[$`]/.test(body)) kept.push(UNQUOTED_MARK);
-          kept.push(l);
-          after = end; found = true; break;
-        }
-        if (next === -1) break;
-        cur = next + 1;
-      }
-      if (!found) { ok = false; break; }
-    }
-    if (!ok) break;
-    out += s.slice(pos, nl) + '\n' + kept.join('\n');
-    pos = after;
-    re.lastIndex = after;
-  }
-  return out + s.slice(pos);
-}
-
-// Command substitutions in a call's raw text, outside single quotes and escapes: `$(...)` and
-// (Bash) backticks; PowerShell's `$(...)`, `@(...)` and `(...)` given to an option. Returns their
-// inner texts. The splitter drops them from the word they sit in, so the gate can't see what text
-// they make (typescript-reviewer, rework run 1).
+// Command substitutions in a call's raw text: their inner texts. The splitter drops them from the
+// word they sit in, so the gate can't see what text they make (typescript-reviewer, rework run 1).
+// For bash they come from account-guard's own splitter, which knows quotes, comments and heredocs:
+// each `$(...)` and backtick the shell runs, those in an unquoted heredoc body included, and none
+// in a quoted heredoc body (pr-reviewer, rework runs 2 and 3). PowerShell (no heredocs): `$(...)`,
+// `@(...)` and `(...)` given to an option, outside single quotes and escapes.
 function substitutions(command, mode) {
-  const s = mode === 'ps' ? String(command) : stripHeredocs(String(command)); const out = []; let sq = false; let dq = false;
+  if (mode !== 'ps') {
+    const guard = require('./account-guard.js');
+    const found = []; const sctx = guard.scanContext();
+    sctx.onSub = (text, depth) => { if (depth === 0) found.push(text); };
+    guard.splitCommands(String(command), 0, sctx);
+    if (sctx.unbalanced) found.push('an unclosed quote, substitution or heredoc');
+    return found;
+  }
+  const s = String(command); const out = []; let sq = false; let dq = false;
   const closeParen = (from) => {
     let depth = 1;
     for (let j = from; j < s.length; j++) {
@@ -497,6 +460,61 @@ const WRAPPERS = {
 };
 // Programs that run text as a command, which the gate can't read word by word.
 const RUNS_TEXT = new Set(['eval', 'iex', 'invoke-expression', 'start-process', 'saps', 'start', 'invoke-command', 'icm']);
+
+// Every simple command in a call, each from its program on, nested shells (`bash -c`, `pwsh
+// -Command`, `cmd /c`) and substitutions included: what the same-command writer check reads
+// (pr-reviewer, rework run 3).
+function simpleCommands(command, mode, depth = 0) {
+  if (depth > 4) return [];
+  const out = [];
+  for (let words of commandWords(command, mode, require('./account-guard.js').scanContext())) {
+    words = words.filter((x) => typeof x === 'string');
+    if (mode === 'ps' && /^\$[\w:]+=./.test(words[0] || '')) words = [words[0].slice(words[0].indexOf('=') + 1), ...words.slice(1)];
+    const w = words.slice(commandStart(words, mode, {}));
+    if (!w.length) continue;
+    const p = programName(w[0]);
+    let inner = null; let innerMode = 'bash';
+    if (SHELLS.has(p)) { const c = w.findIndex((x, k) => k > 0 && /^-[a-z]*c[a-z]*$/.test(x)); if (c > 0) inner = w[c + 1]; }
+    else if (PWSH.has(p)) { const c = w.findIndex((x, k) => k > 0 && /^-(c|co|com|comm|comma|comman|command|cwa|commandwithargs)$/i.test(x)); if (c > 0) { inner = w.slice(c + 1).join(' '); innerMode = 'ps'; } }
+    else if (p === 'cmd') { const c = w.findIndex((x) => /^\/[ck]$/i.test(x)); if (c > 0) inner = w.slice(c + 1).join(' '); }
+    if (typeof inner === 'string') out.push(...simpleCommands(inner, innerMode, depth + 1));
+    else out.push(w);
+  }
+  return out;
+}
+
+const COPIERS = new Set(['cp', 'mv', 'copy', 'move', 'copy-item', 'move-item', 'cpi', 'mi', 'install', 'ln', 'rsync']);
+const WRITERS = new Set(['out-file', 'set-content', 'add-content', 'sc', 'ac', 'tee', 'dd', 'truncate']);
+// A copy's destination option: GNU's -t/--target-directory, PowerShell's -Destination (or a prefix
+// of it down to -Dest). Its value may follow it or be attached with "=" or ":".
+const DEST_OPT = /^(-t|--target-directory|-dest(i(n(a(t(i(o(n)?)?)?)?)?)?)?)(?:[=:](.*))?$/i;
+// Whether a command in this call writes the file named `base`: a copy or move whose destination is
+// it, or is a folder a source of the same name goes into; an in-place sed or perl; or a writer
+// (Out-File, Set-Content, tee, dd of=...) that names it.
+function writesFile(ctx, base) {
+  const cmds = ctx.simple || (ctx.simple = simpleCommands(ctx.command, ctx.mode));
+  const name = (a) => path.basename(String(a || '').replace(/^-{0,2}[\w-]+[:=](?=.)/, '').replace(/\\/g, '/').replace(/\/+$/, '')).toLowerCase();
+  const b = base.toLowerCase();
+  return cmds.some((w) => {
+    const p = programName(w[0]); const args = w.slice(1);
+    if (WRITERS.has(p)) return args.some((a) => name(a) === b);
+    if (p === 'sed' || p === 'perl') return args.some((a) => /^-[a-z]*i/.test(a) || a.startsWith('--in-place')) && args.some((a) => name(a) === b);
+    if (!COPIERS.has(p)) return false;
+    const di = args.findIndex((a) => DEST_OPT.test(a));
+    let dest; let folder = false;
+    if (di >= 0) {
+      const m = DEST_OPT.exec(args[di]);
+      dest = m[m.length - 1] !== undefined ? m[m.length - 1] : args[di + 1];
+      folder = /^(-t|--target-directory)$/i.test(m[1]);
+    } else {
+      const plain = args.filter((a) => !a.startsWith('-'));
+      dest = plain[plain.length - 1];
+    }
+    folder = folder || /[\\/]$|^\.{1,2}$/.test(dest || '');
+    const sources = args.filter((a, k) => !a.startsWith('-') && a !== dest && k !== di);
+    return name(dest) === b || (folder && sources.some((a) => name(a) === b));
+  });
+}
 
 // The index where a simple command's program starts, past assignments, keywords and wrappers.
 function commandStart(words, mode, ctx) {
@@ -580,7 +598,7 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
       if (prog === 'gh' && !hit.dir) { hit.dir = ctx.dir; hit.dirUnknown = ctx.unplaced; hit.networkDir = !!ctx.networkDir; }
       if (ctx.stdinBody && hit.text) { hit.text.push(...stdinTexts(command)); hit.stdinBody = true; ctx.stdinBody = false; }
       if (ctx.ghEnv) hit.ghEnv = true;
-      hit.shell = { raw: ctx.command, mode: ctx.mode };
+      hit.shell = { raw: ctx.command, mode: ctx.mode, inner: command, innerMode: mode };
       hits.push(hit);
     }
   }
@@ -903,7 +921,10 @@ function unreadableText(hit) {
   if (!hit.shell || !(hit.inline || []).length) return null;
   const v = hit.inline.find((x) => /\$/.test(String(x)));
   if (v !== undefined) return `a text value holds a "$" (${String(v).slice(0, 40)}), which the gate can't tell from a variable the shell fills in`;
-  if (substitutions(hit.shell.raw, hit.shell.mode).some((t) => !readableHeredocCat(t))) return 'its text sits beside a command substitution or an unquoted heredoc, whose output the gate can\'t see before the command runs';
+  // The nested shell's own text too: `bash -c '... "$(cat x)"'` holds its substitution in single
+  // quotes as far as the outer call goes (found while fixing rework run 3).
+  const levels = [[hit.shell.raw, hit.shell.mode], ...(hit.shell.inner !== undefined && hit.shell.inner !== hit.shell.raw ? [[hit.shell.inner, hit.shell.innerMode]] : [])];
+  if (levels.some(([raw, mode]) => substitutions(raw, mode).some((t) => !readableHeredocCat(t)))) return 'its text sits beside a command substitution or an unquoted heredoc, whose output the gate can\'t see before the command runs';
   return null;
 }
 
