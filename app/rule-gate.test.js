@@ -891,6 +891,48 @@ console.log('rule gate: rework run 3 fixes');
   assert(r.code === 2 && r.stderr.includes('-F query=@'), 'a GraphQL refusal says how to send the query instead');
 }
 
+console.log('rule gate: rework run 4 fixes');
+{
+  // A copy into a folder named without a trailing slash writes the file of the same name in it.
+  const we = acked();
+  fs.mkdirSync(path.join(we.projectDir, 'out'));
+  fs.writeFileSync(path.join(we.projectDir, 'out', 'b.md'), 'An older, harmless body.');
+  fs.writeFileSync(path.join(we.projectDir, 'b.md'), 'An older, harmless body.');
+  let r;
+  for (const cmd of ['cp drafts/b.md out && gh pr comment 5 --body-file out/b.md', 'mv drafts/b.md out && gh pr comment 5 --body-file out/b.md']) {
+    r = gate.decide(bash(cmd), we);
+    assert(r.code === 2 && r.stderr.includes('earlier call'), `a copy into an existing folder writes the body file: ${cmd.split(' &&')[0]}`);
+  }
+  r = gate.decide({ hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: { command: 'Copy-Item drafts\\b.md -Destination out; gh pr comment 5 --body-file out/b.md' } }, we);
+  assert(r.code === 2 && r.stderr.includes('earlier call'), 'Copy-Item -Destination <existing folder> writes the body file');
+  for (const cmd of ['cp -d b.md keep.md && gh pr comment 5 --body-file b.md', 'cp draft.md out/ && gh pr comment 5 --body-file b.md', 'cp drafts/x.md out && gh pr comment 5 --body-file b.md']) {
+    assert(gate.decide(bash(cmd), we).code === 0, `a copy that doesn't write the body file still passes: ${cmd.split(' &&')[0]}`);
+  }
+  // After a cd the gate can't tell what the destination names, so it counts it as a folder.
+  r = gate.decide(bash('cd drafts && cp b.md ../out && cd .. && gh pr comment 5 --body-file out/b.md'), we);
+  assert(r.code === 2 && r.stderr.includes('earlier call'), 'after a cd, a copy\'s destination counts as a folder');
+
+  // Every shell level's own text is read for a GraphQL substitution, not only the outermost.
+  r = gate.decide(bash("bash -c 'gh api graphql -f query=\"$(cat q.graphql)\"'"), acked());
+  assert(r.code === 2 && r.stderr.includes('GraphQL'), 'a GraphQL query made by a substitution inside `bash -c` is refused');
+  r = gate.decide(bash('bash -c "bash -c \\"gh pr comment 5 --body \'\\$(cat x)\'\\""'), acked());
+  assert(r.code === 2 && r.stderr.includes('command substitution'), 'a substitution only the middle shell level runs is found');
+
+  // A "cat <<'EOF'" substitution counts as literal text only when it is that one heredoc and nothing else.
+  for (const [label, cmd] of [
+    ['a file named after the heredoc', "gh pr comment 5 --body \"$(cat <<'EOF' review.md\nx\nEOF\n)\""],
+    ['a pipe after it', "gh pr comment 5 --body \"$(cat <<'EOF' | sed 's/^X/Y/'\nX\nEOF\n)\""],
+    ['a second command after the heredoc', "gh pr comment 5 --body \"$(cat <<'EOF'\nx\nEOF\ncat review.md\n)\""],
+  ]) {
+    r = gate.decide(bash(cmd), acked());
+    assert(r.code === 2 && r.stderr.includes('command substitution'), `a heredoc cat with ${label} is refused`);
+  }
+  r = gate.decide(bash("gh pr comment 5 --body \"$(cat <<'EOF'\nplain text\nEOF\n)\""), acked());
+  assert(r.code === 0, 'a lone quoted heredoc cat still passes');
+  r = gate.decide(bash("gh pr comment 5 --body \"$(cat <<-'EOF'\n\tplain text\n\tEOF\n)\""), acked());
+  assert(r.code === 0, 'a lone quoted "<<-" heredoc cat with a tab-indented end still passes');
+}
+
 // --- wiring -------------------------------------------------------------------------------------
 console.log('rule gate: wiring in .claude/settings.json');
 {

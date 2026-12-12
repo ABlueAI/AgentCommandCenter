@@ -41,11 +41,11 @@
 //       command, heredoc included), commit messages and the branch name being pushed. The whole
 //       command is also checked, so text that the parsed words lose (inside `$(...)`, or after a
 //       PowerShell escape such as `n, which is decoded first) is still seen. Text it can't read is
-//       refused: an inline value holding "$", a command substitution other than a heredoc `cat`,
+//       refused: an inline value holding "$", a command substitution other than a lone heredoc `cat`,
 //       an unquoted heredoc whose body holds "$" or a backtick (bash fills those in), and a
 //       GraphQL query made by a substitution. Substitutions are found by account-guard's own
-//       splitter, which knows quotes, comments and heredocs, in the call and in a nested shell's
-//       own text (`bash -c '...'`). Lines added to files
+//       splitter, which knows quotes, comments and heredocs, in the call and in each nested
+//       shell's own text, at every level (`bash -c '...'`). Lines added to files
 //       are checked for token patterns only (AGENTS.md lets repo files keep the handle); a match in
 //       a test file is a notice, since tests hold token-shaped fixtures. A comment body carrying the
 //       Codex-lane sentence "Act only on this comment." passes the handle check with a notice.
@@ -62,7 +62,8 @@
 // Fail closed: input it can't read, a missing session id, a register it can't parse (only an edit
 // to the register alone then passes, so it can be fixed), a body it can't read (a folder, a device,
 // a network path, a path built from a variable, a file the same call writes with a redirect or a
-// copy, move or write command it runs, grouped, wrapped or nested ones included), a
+// copy, move or write command it runs, grouped, wrapped or nested ones included, a destination
+// that is a folder, or may be one after a change of directory, counting as the folder it goes into), a
 // push or commit whose directory it can't place or that is a network path, a push ref that starts
 // with "-" (it would reach the gate's own git calls as an option), a command with an unclosed quote
 // or bracket that names gh or git, gh or git run through eval, Invoke-Expression, Start-Process or
@@ -254,7 +255,7 @@ function classifyGhApi(args, ctx) {
   // call is then a write the gate can't read, and is refused (found while writing the TLDR for
   // rework run 2: it passed every check, the login included).
   if (graphql) {
-    const madeBySubst = substitutions(ctx.command || '', ctx.mode).some((t) => !readableHeredocCat(t));
+    const madeBySubst = (ctx.levels || [[ctx.command || '', ctx.mode]]).some(([c, m]) => substitutions(c, m).some((t) => !readableHeredocCat(t)));
     const readOnly = typeof query === 'string' && query.trim() !== '' && !madeBySubst && !ctx.stdinBody && !/\bmutation\b/i.test(query);
     if (readOnly) return null;
     return { action: 'write', text: [query || '', ...text], inline, repo: null,
@@ -432,12 +433,14 @@ function substitutions(command, mode) {
   return out;
 }
 // `$(cat <<'EOF' ... EOF)`: its text is in the command itself, which the gate checks as a whole.
-// With an unquoted delimiter bash expands `$` and backticks in it, so then it is readable only
-// when it holds neither (pr-reviewer, rework run 2).
-const HEREDOC_CAT = /^\s*cat\s+<<-?\s*(['"]?)[A-Za-z_]\w*\1/;
+// Only that exact shape counts: `cat`, the heredoc, its body and the delimiter line, and nothing
+// else (no file argument, pipe or second command, which would send other text; pr-reviewer,
+// rework run 4). With an unquoted delimiter bash expands `$` and backticks in the body, so then it
+// is readable only when the body holds neither (rework run 2).
+const HEREDOC_CAT = /^\s*cat[ \t]+<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\1[ \t]*\n([\s\S]*?\n)?\t*\2[ \t]*\n?\s*$/;
 function readableHeredocCat(t) {
   const m = HEREDOC_CAT.exec(t);
-  return !!m && (m[1] !== '' || !/[$`]/.test(t.slice(m[0].length)));
+  return !!m && (m[1] !== '' || !/[$`]/.test(m[3] || ''));
 }
 
 // PowerShell's escapes (`n, `t and so on) as the text GitHub receives, so a handle or READY TO
@@ -495,6 +498,7 @@ function writesFile(ctx, base) {
   const cmds = ctx.simple || (ctx.simple = simpleCommands(ctx.command, ctx.mode));
   const name = (a) => path.basename(String(a || '').replace(/^-{0,2}[\w-]+[:=](?=.)/, '').replace(/\\/g, '/').replace(/\/+$/, '')).toLowerCase();
   const b = base.toLowerCase();
+  const moved = ctx.dirChanges > 0 || ctx.unplaced || cmds.some((w) => DIR_COMMANDS.has(programName(w[0])));
   return cmds.some((w) => {
     const p = programName(w[0]); const args = w.slice(1);
     if (WRITERS.has(p)) return args.some((a) => name(a) === b);
@@ -511,6 +515,16 @@ function writesFile(ctx, base) {
       dest = plain[plain.length - 1];
     }
     folder = folder || /[\\/]$|^\.{1,2}$/.test(dest || '');
+    // A destination spelled without a slash may still be a folder: look it up, but count it as one
+    // whenever the call changes directory, or the name is a variable or a network path, or the
+    // lookup fails other than "doesn't exist" (pr-reviewer, rework run 4).
+    if (!folder && dest) {
+      const full = path.resolve(ctx.dir, dest);
+      if (moved || /[$%`]/.test(dest) || isNetworkPath(dest) || isNetworkPath(full)) folder = true;
+      else {
+        try { folder = fs.statSync(full).isDirectory(); } catch (err) { folder = err.code !== 'ENOENT'; }
+      }
+    }
     const sources = args.filter((a, k) => !a.startsWith('-') && a !== dest && k !== di);
     return name(dest) === b || (folder && sources.some((a) => name(a) === b));
   });
@@ -543,6 +557,10 @@ function commandStart(words, mode, ctx) {
 function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
   if (depth > 4) refuse('the command nests shells too deeply for the gate to read.');
   ctx = ctx || { command, mode, dir: cwd, dirChanges: 0, unplaced: false };
+  // Every shell level from the outer call down to this one: a substitution at any of them is run
+  // by that level's shell, so the unreadable-text and GraphQL checks look at each (rework run 4).
+  ctx.levels = [...(ctx.levels || []), [command, mode]];
+  const levelsHere = ctx.levels;
   const hits = [];
   const sctx = require('./account-guard.js').scanContext();
   const all = commandWords(command, mode, sctx);
@@ -598,10 +616,11 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
       if (prog === 'gh' && !hit.dir) { hit.dir = ctx.dir; hit.dirUnknown = ctx.unplaced; hit.networkDir = !!ctx.networkDir; }
       if (ctx.stdinBody && hit.text) { hit.text.push(...stdinTexts(command)); hit.stdinBody = true; ctx.stdinBody = false; }
       if (ctx.ghEnv) hit.ghEnv = true;
-      hit.shell = { raw: ctx.command, mode: ctx.mode, inner: command, innerMode: mode };
+      hit.shell = { raw: ctx.command, mode: ctx.mode, levels: levelsHere };
       hits.push(hit);
     }
   }
+  ctx.levels = levelsHere.slice(0, -1);
   return hits;
 }
 
@@ -921,9 +940,9 @@ function unreadableText(hit) {
   if (!hit.shell || !(hit.inline || []).length) return null;
   const v = hit.inline.find((x) => /\$/.test(String(x)));
   if (v !== undefined) return `a text value holds a "$" (${String(v).slice(0, 40)}), which the gate can't tell from a variable the shell fills in`;
-  // The nested shell's own text too: `bash -c '... "$(cat x)"'` holds its substitution in single
-  // quotes as far as the outer call goes (found while fixing rework run 3).
-  const levels = [[hit.shell.raw, hit.shell.mode], ...(hit.shell.inner !== undefined && hit.shell.inner !== hit.shell.raw ? [[hit.shell.inner, hit.shell.innerMode]] : [])];
+  // Every shell level's own text: `bash -c '... "$(cat x)"'` holds its substitution in single
+  // quotes as far as the outer call goes (found while fixing rework run 3; every level, run 4).
+  const levels = hit.shell.levels || [[hit.shell.raw, hit.shell.mode]];
   if (levels.some(([raw, mode]) => substitutions(raw, mode).some((t) => !readableHeredocCat(t)))) return 'its text sits beside a command substitution or an unquoted heredoc, whose output the gate can\'t see before the command runs';
   return null;
 }
