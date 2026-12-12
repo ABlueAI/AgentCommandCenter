@@ -234,19 +234,19 @@ function acked(over = {}) {
   {
     // PR #676 review run 6: the login lookup runs before every other check, so its rate-limit reply
     // must keep its evidence through realFacts().login() and save the stop.
-    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'rule-gate-gh-'));
+    // Tested on the function itself, not a spawned gh: no network, no login, the same on Windows.
     const long = 'x'.repeat(200);
-    if (process.platform === 'win32') {
-      fs.writeFileSync(path.join(bin, 'gh.cmd'), `@echo off\r\necho gh: API rate limit exceeded for user ID 1, ${long} (HTTP 403) 1>&2\r\nexit /b 1\r\n`);
-    } else {
-      fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\necho "gh: API rate limit exceeded for user ID 1, ${long} (HTTP 403)" >&2\nexit 1\n`, { mode: 0o755 });
-    }
-    const oldPath = process.env.PATH;
-    process.env.PATH = bin + path.delimiter + oldPath;
+    const limitedErr = new Error('Command failed: gh api user');
+    limitedErr.stderr = `gh: API rate limit exceeded for user ID 1, ${long} (HTTP 403)`;
     let err = null;
-    try { gate.realFacts(os.tmpdir()).login(); } catch (e) { err = e; } finally { process.env.PATH = oldPath; }
-    assert(err && /\(HTTP 403\)/.test(String(err.stderr || '')), 'HR-4: a rate-limited login lookup keeps gh\'s full reply, (HTTP 403) included');
-    fs.rmSync(bin, { recursive: true, force: true });
+    try { gate.loginFailure(limitedErr); } catch (e) { err = e; }
+    assert(err === limitedErr && /\(HTTP 403\)/.test(String(err.stderr)), 'HR-4: a rate-limited login lookup rethrows gh\'s full reply, (HTTP 403) included');
+    const plain = new Error('Command failed: gh api user'); plain.stderr = 'gh: To get started with GitHub CLI, please run: gh auth login';
+    let e3 = null;
+    try { gate.loginFailure(plain); } catch (e) { e3 = e; }
+    assert(e3 && /could not read the GitHub login/.test(e3.message), 'an ordinary login failure says why and keeps no rate-limit evidence');
+    const appErr = new Error('Command failed: gh api user'); appErr.stderr = 'gh: Resource not accessible by integration (HTTP 403)';
+    assert(gate.loginFailure(appErr) === gate.APP_TOKEN, 'HR-3: an App installation token is named as such');
     const e2 = new Error('Command failed: gh api user'); e2.stderr = `gh: API rate limit exceeded for user ID 1, ${long} (HTTP 403)`;
     const lg = acked({ facts: { login: () => { throw e2; } } });
     const rl = gate.decide(comment(5, 'hi'), lg);

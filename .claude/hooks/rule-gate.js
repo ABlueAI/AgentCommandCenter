@@ -19,13 +19,13 @@
 //     - HR-1: GitHub MCP merge, auto-merge and review-write tools are refused (the Bash forms are
 //       already refused by .claude/settings.json and account-guard.js).
 //     - HR-3: a GitHub write (push, PR, ready, comment, PR text, labels and other writes through
-//       `gh`, `gh api` or a GitHub MCP tool) under the ABlueAI login is refused.
+//       `gh`, `gh api` or a GitHub MCP tool) under the ABlueAI login is refused, and so is one whose
+//       login can't be named (a GitHub App installation token).
 //     - HR-4: after a tool reply, or a reply to the gate's own GitHub calls, that reports a 403 or
 //       429 rate limit or abuse detection, every later GitHub write in the session is refused. The
 //       hourly count (24 pushes, 120 writes) has no program guard here: Blue took it out of R6 on
 //       2026-12-11 (PR #676) for an exact count built in issue #681; until then each session counts
-//       as AGENTS.md "Count before writing" says. A write whose login can't be named (a GitHub App
-//       installation token) is refused, since HR-3 can't be checked.
+//       as AGENTS.md "Count before writing" says.
 //     - HR-5 and HR-7: GitHub text going out is refused if it holds a token pattern or Codex's
 //       handle: comment and PR bodies and titles (a body from stdin is read from the whole command,
 //       heredoc included), commit messages and the branch name being pushed. Lines added to files
@@ -435,17 +435,20 @@ function pages(fetch, max) {
   throw new Error(`more than ${max * 100} items; the gate can't read them all`);
 }
 
+// What a failed login lookup means: an App installation token, a rate-limit reply (rethrown with its
+// evidence, so decide() saves the session stop; PR #676, review run 6), or an error naming why.
+function loginFailure(err) {
+  const msg = String(err.stderr || err.message);
+  if (/Resource not accessible by integration/i.test(msg)) return APP_TOKEN;
+  if (gateCallRateLimited(err)) throw err;
+  throw new Error(`could not read the GitHub login (${msg.split('\n')[0].slice(0, 160)})`);
+}
+
 function realFacts(cwd) {
   const api = (p) => JSON.parse(run('gh', ['api', p], cwd));
   return {
     login() {
-      try { return run('gh', ['api', 'user', '--jq', '.login'], cwd).trim(); } catch (err) {
-        const msg = String(err.stderr || err.message);
-        if (/Resource not accessible by integration/i.test(msg)) return APP_TOKEN;
-        // A rate-limit reply keeps its evidence, so decide() saves the session stop (PR #676, review run 6).
-        if (gateCallRateLimited(err)) throw err;
-        throw new Error(`could not read the GitHub login (${msg.split('\n')[0].slice(0, 160)})`);
-      }
+      try { return run('gh', ['api', 'user', '--jq', '.login'], cwd).trim(); } catch (err) { return loginFailure(err); }
     },
     branch(dir = cwd) { return run('git', ['rev-parse', '--abbrev-ref', 'HEAD'], dir).trim(); },
     head(dir = cwd, ref = 'HEAD') { return run('git', ['rev-parse', '--verify', `${ref}^{commit}`], dir).trim(); },
@@ -785,7 +788,7 @@ function main() {
 if (require.main === module) main();
 
 module.exports = {
-  decide, postCheck, realFacts, classify, classifyShell, classifyGhApi, classifyMcp, fileGroup, checkText, ackKey, sessionDir,
+  decide, postCheck, realFacts, loginFailure, classify, classifyShell, classifyGhApi, classifyMcp, fileGroup, checkText, ackKey, sessionDir,
   prFactsFrom, reviewedHeadDate, firstPositional, APP_TOKEN,
   HANDLE, SECRET_PATTERNS, READY_CLAIM, STATE_DIR, LANE_SENTENCE,
 };
