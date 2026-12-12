@@ -1883,7 +1883,7 @@ if (require.main === module) {
 }
 
 module.exports = {
-  splitCommands, splitPowerShell, findGuardedCommand, rawScan, psWordScan, resolveGh, resolveProgram, decide, verdictFor, readGhLogin, readGitAlias,
+  splitCommands, splitPowerShell, scanContext, findGuardedCommand, rawScan, psWordScan, resolveGh, resolveProgram, decide, verdictFor, readGhLogin, readGitAlias,
   GIT_COMMANDS, GIT_ALIAS_NOTE,
   BLOCKED_LOGIN, BLOCK_MESSAGE, NEVER_MESSAGE, ALWAYS_BLOCKED, PS_WORDS_NOTE,
 };

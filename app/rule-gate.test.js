@@ -390,7 +390,7 @@ console.log('rule gate: wrappers, directories and refspecs');
   gate.decide(bash('git -C ../elsewhere push origin claude/test-branch'), env);
   assert(seen === path.resolve(env.cwd, '..', 'elsewhere'), 'a `git -C <dir>` push is checked in that directory');
   let src = null;
-  gate.decide(bash('git push origin feature:claude/test-branch'), acked({ facts: { pushedText: (d, ref) => { src = ref; return { messages: '', added: [] }; } } }));
+  gate.decide(bash('git push origin feature:claude/test-branch'), acked({ facts: { head: (d, ref) => { src = ref; return HEAD; } } }));
   assert(src === 'feature', 'a refspec\'s source is the commits checked');
   r = gate.decide(bash('cd a && cd b && git push origin x'), acked());
   assert(r.code === 2 && r.stderr.includes('which directory'), 'a push after two directory changes is refused');
@@ -466,8 +466,13 @@ console.log('rule gate: run 2 fixes');
   r = gate.decide(bash('cat b.md | gh pr comment 5 --body-file -'), acked());
   assert(r.code === 2 && r.stderr.includes('pipe or a redirect'), 'a body piped into stdin is refused');
   const blue = { facts: { login: () => 'ABlueAI' } };
-  r = gate.decide(bash('gh api graphql -F query=@q.graphql'), acked(blue));
-  assert(r.code === 2 && r.stderr.includes('HR-3'), 'a GraphQL query read from a file counts as a write');
+  const gq = acked(blue);
+  fs.writeFileSync(path.join(gq.projectDir, 'q.graphql'), 'mutation { addComment(input: {}) { clientMutationId } }');
+  fs.writeFileSync(path.join(gq.projectDir, 'r.graphql'), 'query { viewer { login } }');
+  r = gate.decide(bash('gh api graphql -F query=@q.graphql'), gq);
+  assert(r.code === 2 && r.stderr.includes('HR-3'), 'a GraphQL mutation read from a file is read and counts as a write');
+  r = gate.decide(bash('gh api graphql -F query=@r.graphql'), gq);
+  assert(r.code === 0, 'a GraphQL read from a file is read and is not a write');
   r = gate.decide(bash("gh api graphql -f query='mutation { addComment(input: {}) { clientMutationId } }'"), acked(blue));
   assert(r.code === 2 && r.stderr.includes('HR-3'), 'an inline GraphQL mutation counts as a write');
   r = gate.decide(bash("gh api graphql -f query='query { viewer { login } }'"), acked(blue));
@@ -486,7 +491,7 @@ console.log('rule gate: run 2 fixes');
   target = (r.stderr.match(/push \(([^)]+)\)/) || [])[1];
   assert(target === 'claude/feature-x', '`git push origin HEAD` is keyed to the current branch, not HEAD');
   let src = null;
-  gate.decide(bash('git push --signed origin feature'), acked({ facts: { pushedText: (d, ref) => { src = ref; return { messages: '', added: [] }; } } }));
+  gate.decide(bash('git push --signed origin feature'), acked({ facts: { head: (d, ref) => { src = ref; return HEAD; } } }));
   assert(src === 'feature', '`--signed` takes no value, so the refspec after the remote is still read');
 }
 
@@ -561,6 +566,231 @@ console.log('rule gate: rework run 1 fixes');
   assert(x.msg && gate.decide(comment(5, 'hi'), x.env).code === 2, 'HR-4: gh\'s own reply on stdout (error body and gh line, 2>&1) still sets the stop');
   x = read('gh api x 2>&1', '{"message":"Not Found","status":"404"}\ngh: Not Found (HTTP 404)');
   assert(x.msg === null, 'HR-4: a 404 on stdout is not a rate limit');
+}
+
+console.log('rule gate: rework run 1 fixes (the gate\'s own git calls)');
+{
+  const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@invalid', ...a], { encoding: 'utf8' });
+  // CRITICAL: a push ref that starts with "-" never reaches the gate's own git calls as an option.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rule-gate-crit-'));
+  const repo = path.join(dir, 'repo');
+  git('init', '-q', '-b', 'work', repo);
+  git('-C', repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+  const victim = path.join(dir, 'victim.txt');
+  fs.writeFileSync(victim, 'precious');
+  const real = gate.realFacts(repo);
+  const env = acked({ facts: { ...real, login: () => 'ABlueAgent' } });
+  let r = gate.decide(bash(`cd '${repo}' && git push origin '+--output=${victim}:work'`), env);
+  assert(r.code === 2 && r.stderr.includes('starts with "-"') && fs.readFileSync(victim, 'utf8') === 'precious',
+    'a push ref starting with "-" is refused before any git call, and the file it names is untouched (real git)');
+  let threw = '';
+  try { real.head(repo, `--output=${victim}`); } catch (e) { threw = e.message; }
+  assert(/can't be checked/.test(threw) && fs.readFileSync(victim, 'utf8') === 'precious', 'head() refuses a ref that starts with "-"');
+  threw = '';
+  try { real.pushedText(repo, `--output=${victim}`); } catch (e) { threw = e.message; }
+  assert(/commit hash/.test(threw) && fs.readFileSync(victim, 'utf8') === 'precious', 'pushedText() takes only a commit hash');
+
+  // pushedText() against real git: only the commits not on a remote, each added line with its file.
+  const d2 = fs.mkdtempSync(path.join(os.tmpdir(), 'rule-gate-push-'));
+  const origin = path.join(d2, 'origin.git'); const work = path.join(d2, 'work');
+  git('init', '-q', '--bare', origin);
+  git('init', '-q', '-b', 'work', work);
+  git('-C', work, 'remote', 'add', 'origin', origin);
+  fs.mkdirSync(path.join(work, 'app'));
+  fs.writeFileSync(path.join(work, 'app', 'old.js'), 'pushed line\n');
+  git('-C', work, 'add', '-A'); git('-C', work, 'commit', '-q', '-m', 'already pushed');
+  git('-C', work, 'push', '-q', 'origin', 'work');
+  fs.writeFileSync(path.join(work, 'app', 'config.js'), `const t = '${FAKE_TOKEN}';\n`);
+  fs.writeFileSync(path.join(work, 'app', 'x.test.js'), `const f = '${FAKE_TOKEN}';\n`);
+  git('-C', work, 'add', '-A'); git('-C', work, 'commit', '-q', '-m', 'not yet pushed');
+  const wf = gate.realFacts(work);
+  const p = wf.pushedText(work, wf.head(work, 'HEAD'));
+  assert(/not yet pushed/.test(p.messages) && !/already pushed/.test(p.messages), 'pushedText reads only the commits not yet on a remote (real git)');
+  assert(p.added.some((a) => a.file === 'app/config.js' && a.line.includes(FAKE_TOKEN)) && p.added.some((a) => a.file === 'app/x.test.js')
+    && !p.added.some((a) => a.line === 'pushed line'), 'pushedText gives each added line with its file (real git)');
+  r = gate.decide(bash(`cd '${work}' && git push origin work`), acked({ facts: { ...wf, login: () => 'ABlueAgent' } }));
+  assert(r.code === 2 && r.stderr.includes('HR-5') && r.stderr.includes('app/config.js'), 'HR-5: a real push holding a token in app/config.js is refused (real git)');
+
+  // The login: gh missing is "could not read", and an empty login never passes.
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'rule-gate-path-'));
+  const saved = process.env.PATH;
+  let msg = '';
+  process.env.PATH = empty;
+  try { gate.realFacts(empty).login(); } catch (e) { msg = e.message; } finally { process.env.PATH = saved; }
+  assert(/could not read the GitHub login/.test(msg), 'realFacts().login() with no gh on PATH refuses (could not read the GitHub login)');
+  const noLogin = acked({ facts: { login: () => '' } });
+  r = gate.decide(comment(5, 'hi'), noLogin);
+  assert(r.code === 2 && r.stderr.includes('HR-3') && !fs.existsSync(path.join(gate.sessionDir(noLogin), 'STOP-rate-limit')), 'HR-3: an empty login is refused, without a rate-limit stop');
+}
+
+console.log('rule gate: rework run 1 fixes (what the gate reads)');
+{
+  const blue = { facts: { login: () => 'ABlueAI' } };
+  const ps = (command) => ({ hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: { command } });
+  const isHr3 = (r) => r.code === 2 && r.stderr.includes('HR-3');
+  // Network paths are never opened.
+  for (const [label, cmd] of [
+    ['a -F body=@ network file', 'gh api repos/o/r/issues/5/comments -F body=@//host/share/b.md'],
+    ['a --body-file network file', 'gh pr comment 5 --body-file //host/share/b.md'],
+    ['a cd to a network path', 'cd //host/share && gh pr comment 5 --body hi'],
+    ['git -C a network path', 'git -C //host/share push origin x'],
+  ]) {
+    const r = gate.decide(bash(cmd), acked());
+    assert(r.code === 2 && /network path/.test(r.stderr), `${label} is refused before it is opened`);
+  }
+  // Wrappers, loops and conditionals.
+  for (const [label, call] of [
+    ['a for loop', bash('for n in 5; do gh pr comment 5 --body hi; done')],
+    ['an if', bash('if true; then gh pr comment 5 --body hi; fi')],
+    ['timeout', bash('timeout 120 gh pr comment 5 --body hi')],
+    ['xargs', bash('echo 5 | xargs -n 1 gh pr comment --body hi')],
+    ['bash -lc', bash('bash -lc "gh pr comment 5 --body hi"')],
+    ['a PowerShell assignment', ps('$r = gh api repos/o/r/issues/5/comments -f body=hi')],
+    ['pwsh -Com', bash('pwsh -Com "gh pr comment 5 --body hi"')],
+  ]) assert(isHr3(gate.decide(call, acked(blue))), `HR-3: a GitHub write inside ${label} is read`);
+  let r = gate.decide(ps('iex "gh pr comment 5 --body hi"'), acked());
+  assert(r.code === 2 && r.stderr.includes('can\'t read this command'), 'a GitHub write through iex is refused as unreadable');
+  r = gate.decide(bash('env -S "gh pr comment 5 --body hi"'), acked());
+  assert(r.code === 2 && r.stderr.includes('can\'t read this command'), 'a GitHub write through env -S is refused as unreadable');
+  r = gate.decide(bash('gh pr comment 5 --body "never closed'), acked());
+  assert(r.code === 2 && r.stderr.includes('unclosed'), 'an unclosed quote around a GitHub write is refused');
+  r = gate.decide(ps("Start-Process firefox -ArgumentList '-P','Mako'"), acked());
+  assert(r.code === 2 && r.stderr.includes('HR-8'), 'HR-8: Start-Process firefox with the Mako profile is refused');
+  r = gate.decide(bash('cmd /c start firefox -P Mako'), acked());
+  assert(r.code === 2 && r.stderr.includes('HR-8'), 'HR-8: cmd /c start firefox with the Mako profile is refused');
+  for (const cmd of ['GH_TOKEN=x gh pr comment 5 --body hi', 'export GH_TOKEN=x && gh pr comment 5 --body hi']) {
+    r = gate.decide(bash(cmd), acked());
+    assert(isHr3(r) && r.stderr.includes('GH_TOKEN'), `HR-3: a write that sets gh's token is refused (${cmd.split(' ')[0]})`);
+  }
+  // Text the words lose: a heredoc inside $(...), variables, other substitutions, PowerShell escapes.
+  r = gate.decide(bash(`gh pr comment 5 --body "$(cat <<'EOF'\nhi ${HANDLE}\nEOF\n)"`), acked());
+  assert(r.code === 2 && r.stderr.includes('HR-7'), 'HR-7: the handle in a heredoc inside $(...) is refused');
+  const red = { facts: { prFacts: () => ({ author: 'ABlueAgent', headSha: HEAD, checks: [{ name: 'a', status: 'completed', conclusion: 'failure' }], opusReview: true, codexThumb: true }) } };
+  r = gate.decide(bash(`gh pr comment 5 --body "$(cat <<'EOF'\nREADY TO MERGE\nEOF\n)"`), acked(red));
+  assert(r.code === 2 && r.stderr.includes('HR-9'), 'HR-9: READY TO MERGE in a heredoc inside $(...) is checked');
+  r = gate.decide(bash('gh api repos/o/r/issues/5/comments -f body="$(cat b.md)"'), acked());
+  assert(r.code === 2 && r.stderr.includes('command substitution'), 'a body made by a command substitution is refused');
+  r = gate.decide(bash('gh pr comment 5 --body "$b"'), acked());
+  assert(r.code === 2 && r.stderr.includes('variable'), 'a body made from a variable is refused');
+  r = gate.decide(bash("gh pr comment 5 --body 'Fixed `x` here'"), acked());
+  assert(r.code === 0, 'backticks inside single quotes are text, not a substitution');
+  r = gate.decide(ps(`gh pr comment 5 --body "Thanks\`n${HANDLE} review"`), acked());
+  assert(r.code === 2 && r.stderr.includes('HR-7'), 'HR-7: the handle after a PowerShell `n is refused');
+  r = gate.decide(ps('gh pr comment 5 --body "Status`nREADY TO MERGE"'), acked(red));
+  assert(r.code === 2 && r.stderr.includes('HR-9'), 'HR-9: READY TO MERGE after a PowerShell `n is checked');
+  // stdin by name, and files that aren't plain files.
+  for (const [label, cmd] of [
+    ['--body-file /dev/stdin', `gh pr comment 5 --body-file /dev/stdin <<'EOF'\nhi ${HANDLE}\nEOF`],
+    ['-F body=@/dev/stdin', `gh api repos/o/r/issues/5/comments -F body=@/dev/stdin <<'EOF'\nhi ${HANDLE}\nEOF`],
+    ['--input /dev/stdin', `gh api repos/o/r/issues/5/comments --input /dev/stdin <<'EOF'\n{"body": "hi ${HANDLE}"}\nEOF`],
+  ]) {
+    r = gate.decide(bash(cmd), acked());
+    assert(r.code === 2 && r.stderr.includes('HR-7'), `HR-7: a heredoc body read as ${label} is checked`);
+  }
+  r = gate.decide(bash('cat b.md | gh pr comment 5 --body-file /dev/stdin'), acked());
+  assert(r.code === 2 && r.stderr.includes('pipe or a redirect'), 'a body piped into /dev/stdin is refused');
+  const fe = acked();
+  fs.mkdirSync(path.join(fe.projectDir, 'folder'));
+  r = gate.decide(bash('gh pr comment 5 --body-file folder'), fe);
+  assert(r.code === 2 && r.stderr.includes('not a plain file'), 'a body "file" that is a folder or device is refused');
+  r = gate.decide(bash('cp draft.md b.md && gh pr comment 5 --body-file b.md'), acked());
+  assert(r.code === 2 && r.stderr.includes('earlier call'), 'a body file copied by the same command is refused');
+  r = gate.decide(bash('gh workflow run ci.yml -F ref=main'), acked());
+  assert(r.code === 0, '`gh workflow run -F` is a field, not a body file');
+}
+
+console.log('rule gate: rework run 1 fixes (READY TO MERGE, PR text and MCP)');
+{
+  const red = { facts: { prFacts: () => ({ author: 'ABlueAgent', headSha: HEAD, checks: [{ name: 'a', status: 'completed', conclusion: 'failure' }], opusReview: true, codexThumb: true }) } };
+  const check = (checks) => ({ facts: { prFacts: () => ({ author: 'ABlueAgent', headSha: HEAD, checks, opusReview: true, codexThumb: true }) } });
+  for (const line of ['- **Ready to merge:** READY TO MERGE (CI green)', '**Ready to merge:** yes', '✅ READY TO MERGE', '- 🔴 READY TO MERGE: all passes']) {
+    const r = gate.decide(comment(5, line), acked(red));
+    assert(r.code === 2 && r.stderr.includes('HR-9'), `HR-9: "${line}" is a claim and is checked`);
+  }
+  for (const line of ['- **Ready to merge:** NOT READY: waits for Codex', 'Ready to merge once CI is green? Not yet.']) {
+    assert(gate.decide(comment(5, line), acked(red)).code === 0, `HR-9: "${line}" is not a claim`);
+  }
+  let r = gate.decide(comment(5, 'READY TO MERGE'), acked(check([])));
+  assert(r.code === 2 && r.stderr.includes('no check runs'), 'HR-9: a claim with no check runs on the head is refused');
+  r = gate.decide(comment(5, 'READY TO MERGE'), acked(check([{ name: 'App tests (Windows)', status: 'in_progress', conclusion: null }])));
+  assert(r.code === 2 && r.stderr.includes('checks not green'), 'HR-9: a claim while a check is still running is refused');
+  r = gate.decide(bash("gh api -X PATCH repos/o/r/pulls/5 -F draft=false -f body='READY TO MERGE'"), acked(red));
+  assert(r.code === 2 && r.stderr.includes('HR-9'), 'HR-9: a claim sent while marking a PR ready is checked');
+  const pe = acked();
+  fs.writeFileSync(path.join(pe.projectDir, 'tldr.md'), `hi ${HANDLE}`);
+  r = gate.decide(bash('gh api -X PATCH repos/o/r/pulls/5 -F body=@tldr.md'), pe);
+  assert(r.code === 2 && r.stderr.includes('HR-7'), 'HR-7: a PR body edited through PATCH pulls/N is checked');
+  r = gate.decide(bash('gh pr edit 5 --body-file tldr.md'), pe);
+  assert(r.code === 2 && r.stderr.includes('HR-7'), 'HR-7: a PR body edited through gh pr edit is checked');
+  // The Codex-lane exception covers comments only.
+  const lane = `Act only on this comment. ${HANDLE} please fix`;
+  r = gate.decide(bash(`gh pr comment 5 --body '${lane}'`), acked());
+  assert(r.code === 0 && r.notices.some((n) => n.includes('HR-7')), 'HR-7: a Codex-lane comment passes with a notice');
+  r = gate.decide(bash(`gh pr edit 5 --body '${lane}'`), acked());
+  assert(r.code === 2 && r.stderr.includes('HR-7'), 'HR-7: the lane sentence does not let the handle into a PR body');
+  r = gate.decide(bash(`gh issue create --title t --body '${lane}'`), acked());
+  assert(r.code === 2 && r.stderr.includes('HR-7'), 'HR-7: the lane sentence does not let the handle into a new issue');
+  r = gate.decide(bash(`gh label create 'ask ${HANDLE}'`), acked());
+  assert(r.code === 2 && r.stderr.includes('HR-7'), 'HR-7: the handle in a label name is refused');
+  // GraphQL writes keep their text.
+  r = gate.decide(bash(`gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: "${HANDLE}"}) { clientMutationId } }'`), acked());
+  assert(r.code === 2 && r.stderr.includes('HR-7'), 'HR-7: the handle in a GraphQL mutation is refused');
+  // GitHub MCP tools.
+  const mcp = (name, input) => ({ hook_event_name: 'PreToolUse', tool_name: `mcp__github__${name}`, tool_input: input });
+  r = gate.decide(mcp('create_and_submit_pull_request_review', { owner: 'o', repo: 'r', pullNumber: 5 }), acked());
+  assert(r.code === 2 && r.stderr.includes('HR-1'), 'HR-1: an MCP tool that submits a review is refused');
+  r = gate.decide(mcp('run_workflow', { owner: 'o', repo: 'r' }), acked({ facts: { login: () => 'ABlueAI' } }));
+  assert(r.code === 2 && r.stderr.includes('HR-3'), 'HR-3: an MCP tool with an unlisted verb counts as a write');
+  r = gate.decide(mcp('get_issue', { owner: 'o', repo: 'r', issue_number: 5 }), acked({ facts: { login: () => 'ABlueAI' } }));
+  assert(r.code === 0, 'an MCP read is not a write');
+  r = gate.decide(mcp('add_issue_comment', { owner: 'o', repo: 'r', issue_number: 5, body: `hi ${HANDLE}` }), acked());
+  assert(r.code === 2 && r.stderr.includes('HR-7'), 'HR-7: the handle in an MCP comment is refused');
+  r = gate.decide(mcp('push_files', { owner: 'o', repo: 'r', branch: 'claude/test-branch', files: [{ path: 'app/config.js', content: FAKE_TOKEN }] }), acked());
+  assert(r.code === 2 && r.stderr.includes('HR-5'), 'HR-5: a token pushed through MCP push_files is refused');
+  r = gate.decide(mcp('push_files', { owner: 'o', repo: 'r', branch: 'claude/test-branch', files: [{ path: 'app/x.test.js', content: FAKE_TOKEN }] }), acked());
+  assert(r.code === 0 && r.notices.some((n) => n.includes('HR-5')), 'HR-5: a token-shaped fixture in an MCP-pushed test file is a notice');
+  r = gate.decide(mcp('update_pull_request', { owner: 'o', repo: 'r', pullNumber: 7, draft: false }), makeEnv());
+  assert(r.code === 2 && r.stderr.includes('pr-ready (7)'), 'an MCP update_pull_request with draft false shows the pr-ready card');
+  const me = acked();
+  const m = gate.postCheck({ hook_event_name: 'PostToolUseFailure', tool_name: 'mcp__github__add_issue_comment', tool_input: {},
+    error: 'POST https://api.github.com/repos/o/r/issues/5/comments: 403 You have exceeded a secondary rate limit' }, me);
+  assert(m && gate.decide(comment(5, 'hi'), me).code === 2, 'HR-4: a failed MCP call\'s rate-limit error sets the stop');
+  const ge = acked();
+  const g = gate.postCheck({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'gh pr create --title t --body b' },
+    error: 'Exit code 1\npull request create failed: HTTP 403: API rate limit exceeded for user ID 1. (https://api.github.com/graphql)' }, ge);
+  assert(g && gate.decide(comment(5, 'hi'), ge).code === 2, 'HR-4: go-gh\'s "HTTP 403:" rate-limit error (gh pr, gh issue) sets the stop');
+  const qe = acked();
+  const q = gate.postCheck({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'git grep -n "rate limit"; false' },
+    error: 'Exit code 1\nAGENTS.md: On the first `403` or `429` that mentions a rate limit, a secondary rate limit' }, qe);
+  assert(q === null, 'HR-4: rule text in a failed call\'s output doesn\'t set the stop');
+}
+
+console.log('rule gate: rework run 1 fixes (state, commits and the real hook)');
+{
+  // A commit whose directory can't be placed is refused, not checked in the wrong folder.
+  let r = gate.decide(bash('cd "$D" && git commit -m x'), acked({ facts: { stagedFiles: () => [] } }));
+  assert(r.code === 2 && r.stderr.includes('which directory this commit'), 'a commit after a cd to a variable path is refused');
+  r = gate.decide(bash('git -C not-made-yet commit -m x'), acked());
+  assert(r.code === 2 && r.stderr.includes('doesn\'t exist yet'), 'a commit in a folder that doesn\'t exist yet is refused with the reason');
+  // A broken register lets only the register itself be edited.
+  const env = makeEnv();
+  fs.writeFileSync(path.join(env.projectDir, 'docs', 'RULE-REGISTER.md'), '# broken\n');
+  r = gate.decide({ tool_name: 'Edit', tool_input: { file_path: path.join(env.projectDir, 'AGENTS.md') } }, env);
+  assert(r.code === 2, 'a broken register refuses an edit to AGENTS.md');
+  r = gate.decide({ tool_name: 'Edit', tool_input: { file_path: path.join(env.projectDir, 'docs', 'RULE-REGISTER.md') } }, env);
+  assert(r.code === 0 && r.notices.some((n) => n.includes('can\'t be parsed')), 'a broken register can still be fixed (an edit to it alone passes)');
+  // The real hook: a passing notice reaches the agent, and a post-call rate-limit reply stops writes.
+  const proj = tmpProject();
+  fs.writeFileSync(path.join(proj, 'docs', 'RULE-REGISTER.md'), '# broken\n');
+  const run = (input) => spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ session_id: 's', cwd: proj, ...input }), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: proj } });
+  const e = run({ hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: path.join(proj, 'docs', 'RULE-REGISTER.md') } });
+  let out = {};
+  try { out = JSON.parse(e.stdout); } catch { /* checked below */ }
+  assert(e.status === 0 && out.hookSpecificOutput && /can't be parsed/.test(out.hookSpecificOutput.additionalContext || ''), 'a passing notice goes to the agent as additionalContext (real hook)');
+  const post = run({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'gh api repos/o/r/issues/5/comments -f body=x' },
+    error: 'Exit code 1\ngh: API rate limit exceeded for user ID 1. (HTTP 403)' });
+  assert(post.status === 0 && /rate-limit/.test(post.stdout) && fs.existsSync(path.join(proj, '.mako-rule-gate', 's', 'STOP-rate-limit')),
+    'HR-4: a failed call\'s rate-limit reply saves the stop (real hook, PostToolUseFailure)');
 }
 
 // --- wiring -------------------------------------------------------------------------------------

@@ -16,33 +16,54 @@
 //     (once per action, per PR or file group, per session). Each refusal and pass is logged to
 //     .mako-rule-gate/log.jsonl.
 //  2. Standing guards, checked on every try, whatever was acknowledged:
-//     - HR-1: GitHub MCP merge, auto-merge and review-write tools are refused (the Bash forms are
-//       already refused by .claude/settings.json and account-guard.js).
+//     - HR-1: GitHub MCP merge, auto-merge and review-write tools (any tool whose name has "review"
+//       after a create, submit, add, update, delete or dismiss verb, apart from asking Copilot for
+//       one) are refused (the Bash forms are already refused by .claude/settings.json and
+//       account-guard.js). A GitHub MCP tool whose verb isn't a read (get_, list_, search_, read_)
+//       counts as a write.
 //     - HR-3: a GitHub write (push, PR, ready, comment, PR text, labels and other writes through
 //       `gh`, `gh api` or a GitHub MCP tool) under the ABlueAI login is refused, and so is one whose
-//       login can't be named (a GitHub App installation token).
+//       login can't be named (a GitHub App installation token, a login not shaped like one) and one
+//       that sets gh's token or config for itself (GH_TOKEN, GITHUB_TOKEN, GH_CONFIG_DIR, GH_HOST
+//       and the enterprise forms), whose login the gate can't check.
 //     - HR-4: after a tool reply, or a reply to the gate's own GitHub calls, that reports a 403 or
 //       429 rate limit or abuse detection, every later GitHub write in the session is refused. The
 //       hourly count (24 pushes, 120 writes) has no program guard here: Blue took it out of R6 on
 //       2026-12-11 (PR #676) for an exact count built in issue #681; until then each session counts
-//       as AGENTS.md "Count before writing" says.
+//       as AGENTS.md "Count before writing" says. A reply counts only in GitHub's own shapes (gh's
+//       "(HTTP 403)" line, go-gh's "HTTP 403:", "https://api.github.com/...: 403", or GitHub's JSON
+//       error body), so rule text quoted in a reply never sets the stop; a rate-limit reply from
+//       `git push` itself isn't one of those shapes and isn't read.
 //     - HR-5 and HR-7: GitHub text going out is refused if it holds a token pattern or Codex's
-//       handle: comment and PR bodies and titles (a body from stdin is read from the whole command,
-//       heredoc included), commit messages and the branch name being pushed. Lines added to files
+//       handle: comment and PR bodies and titles, label names and descriptions, release notes,
+//       GraphQL queries and fields (a body from stdin, /dev/stdin included, is read from the whole
+//       command, heredoc included), commit messages and the branch name being pushed. The whole
+//       command is also checked, so text that the parsed words lose (inside `$(...)`, or after a
+//       PowerShell escape such as `n, which is decoded first) is still seen; a body made from a
+//       variable or a command substitution other than a heredoc `cat` is refused, since what it
+//       sends can't be read. Lines added to files
 //       are checked for token patterns only (AGENTS.md lets repo files keep the handle); a match in
 //       a test file is a notice, since tests hold token-shaped fixtures. A comment body carrying the
 //       Codex-lane sentence "Act only on this comment." passes the handle check with a notice.
-//     - HR-8: starting Firefox with a profile named Mako is refused.
-//     - HR-9 and AB-3: GitHub text with a line that starts "READY TO MERGE" about a PR is refused
+//     - HR-8: starting Firefox with a profile named Mako is refused, directly or through
+//       Start-Process, start, Invoke-Expression or eval.
+//     - HR-9 and AB-3: GitHub text with a line that starts "READY TO MERGE" (after list, quote,
+//       bold or emoji marks), or a TLDR line "Ready to merge: READY TO MERGE" or "...: yes", about a
+//       PR is refused (on every guarded action but a push, marking a PR ready included)
 //       unless that PR's latest head has every check run finished and passing, an "Independent
 //       review (Opus)" comment by an agent login since the head commit, Codex's pass (a 👍 by
 //       chatgpt-codex-connector[bot] since the head commit) or the TLDR's D-091 line ("Claude's
 //       review alone (D-091"), and an author other than ABlueAI.
 //
-// Fail closed: input it can't read, a missing session id, a register it can't parse, a body it
-// can't read, a push whose directory it can't place, or an error while deciding on a guarded
-// action exits 2 with the reason (Claude Code blocks the call and shows stderr). Exit 0 allows.
-// settings.json sets onFailure: "block", so a hook that can't start also blocks.
+// Fail closed: input it can't read, a missing session id, a register it can't parse (only an edit
+// to the register alone then passes, so it can be fixed), a body it can't read (a folder, a device,
+// a network path, a path built from a variable, a file written earlier in the same command), a
+// push or commit whose directory it can't place or that is a network path, a push ref that starts
+// with "-" (it would reach the gate's own git calls as an option), a command with an unclosed quote
+// or bracket that names gh or git, gh or git run through eval, Invoke-Expression, Start-Process or
+// `env -S`, or an error while deciding on a guarded action exits 2 with the reason (Claude Code
+// blocks the call and shows stderr). Exit 0 allows, and a passing notice goes to the agent as
+// additionalContext. settings.json sets onFailure: "block", so a hook that can't start also blocks.
 //
 // Which calls it matches (checked 2026-12-11, not assumed): cloud sessions can't use `gh pr` (the
 // proxy refuses GraphQL), so they push with `git push` and write through `gh api` REST: POST
@@ -53,13 +74,19 @@
 // create_or_update_file and so on) are matched by name for sessions that have them. Edits to the
 // guarded files are matched on Edit, Write, MultiEdit and NotebookEdit, and on `git commit` (every
 // changed file in the worktree), which every shell-made edit has to pass before it can be pushed.
-// Wrappers `bash -c`, `sh -c`, `pwsh -Command`, `powershell -Command` and `cmd /c` are unwrapped.
+// Wrappers `bash -c` (and `-lc` and other flag groups holding c), `sh -c`, `pwsh -Command` (and its
+// prefixes, `-CommandWithArgs` too), `powershell -Command` and `cmd /c` are unwrapped; leading
+// variable assignments (`X=1`, PowerShell `$r = `), `env`, `xargs`, `nice`, `timeout`, `stdbuf`,
+// `command`, `exec` and loop or conditional words (`do`, `then`, `else` and so on) are skipped.
 //
 // Known gaps (it guards honest sessions, like account-guard.js; not a security boundary): the gate's
-// own state in .mako-rule-gate/ can be written by a shell command; a command built from variables
-// or files; `pwsh -EncodedCommand` and a body piped into stdin (both refused, since they can't be read); `curl` to api.github.com; a
-// GitHub write from a script or an npm script; `gh` aliases; PowerShell array splats (`gh @a`). The
-// MCP login is checked through gh's login, which may differ from the MCP server's token.
+// own state in .mako-rule-gate/ can be written by a shell command; a command whose program name is
+// a variable (`$g pr comment`) or read from a file; `pwsh -EncodedCommand` and a body piped into
+// stdin (both refused, since they can't be read); `curl` to api.github.com; a GitHub write from a
+// script or an npm script; `gh` and git aliases; short options with the value attached (`-b"x"`);
+// PowerShell array splats (`gh @a`); a rate-limit reply from `git push` itself. Each of the gate's
+// own gh and git calls has a 15-second limit, but the calls for one decision have no overall limit.
+// The MCP login is checked through gh's login, which may differ from the MCP server's token.
 
 const { execFileSync } = require('child_process');
 const fs = require('fs');
@@ -88,7 +115,21 @@ const SECRET_PATTERNS = [
   ['a private key', /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/],
 ];
 const TEST_FILE = /(\.test\.[cm]?js|\.Tests\.ps1|(^|\/)(fixtures|__fixtures__|test|tests)\/)/i;
-const READY_CLAIM = /^[\s>*_`#\-:|🟢🔴🟡]*READY TO MERGE\b/m;
+// A READY TO MERGE claim: a line that starts with it (after markdown marks and any emoji, ✅ too),
+// or the TLDR's "Ready to merge:" line saying READY TO MERGE or yes (the template's form).
+const READY_LEAD = String.raw`^[\s>*_\x60#\-:|]*(?:\p{Extended_Pictographic}️?[\s*_]*)*`;
+const READY_CLAIM = new RegExp(`${READY_LEAD}READY TO MERGE\\b`, 'mu');
+const READY_LABEL = new RegExp(`${READY_LEAD}ready to merge[\\s*_]*:[\\s*_]*(?:READY TO MERGE|yes)\\b`, 'miu');
+const isReadyClaim = (t) => typeof t === 'string' && (READY_CLAIM.test(t) || READY_LABEL.test(t));
+// account-guard.js's check of what `gh api user --jq .login` printed.
+const LOGIN_FORMAT = /^[A-Za-z0-9-]{1,39}(?:\[bot\])?$/;
+// Names that read stdin (or a device) instead of a file: read as `-`, never opened by the gate.
+const STDIN_NAMES = new Set(['-', '/dev/stdin', '/dev/fd/0', '/proc/self/fd/0', 'con', 'conin$']);
+// A network path (`\\host\share`, `//host/x`, `\\?\UNC\...`): the hook runs before the command is
+// approved, so it never opens one the command names (account-guard.js does the same).
+const isNetworkPath = (p) => /^[\\/]{2}/.test(String(p || ''));
+// Variables that make gh write as another account than the one the gate looked up.
+const GH_ENV = /^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|GH_CONFIG_DIR|GH_HOST)=/;
 
 // Rule, plan, decision and checklist files (paths relative to the project, forward slashes).
 // Compared in lower case: Windows paths are not case-sensitive.
@@ -116,16 +157,24 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // A body named as a file is read before the command runs. A file the same command writes would be
 // read in its old state (or not at all), so that is refused with a reason.
 function readBodyFile(file, ctx) {
-  if (file === '-') { ctx.stdinBody = true; return ''; }
+  // stdin by name (`/dev/stdin` and the like) is read as `-`: the gate's own stdin is the hook input.
+  if (STDIN_NAMES.has(String(file).toLowerCase())) { ctx.stdinBody = true; return ''; }
+  if (/[$%`]/.test(file)) refuse(`the body file ${file} is named through a variable, which the gate can't read before the command runs. Name the file directly.`);
+  if (isNetworkPath(file) || isNetworkPath(ctx.dir)) refuse(`the body file ${file} is on a network path, and the gate never opens one before a command is approved. Copy it to a local file first.`);
   const base = path.basename(file);
-  if (new RegExp(`(>>?|\\btee\\b(\\s+-a)?|Out-File|Set-Content|Add-Content)\\s*['"]?[^\\s'"]*${escapeRe(base)}`, 'i').test(ctx.command)) {
+  if (new RegExp(`(>>?|\\btee\\b(\\s+-a)?|Out-File|Set-Content|Add-Content|\\b(cp|mv|copy|move|Copy-Item|Move-Item|cpi|sed\\s+-i)\\b[^\\n;&|]*)\\s*['"]?[^\\s'"]*${escapeRe(base)}`, 'i').test(ctx.command)) {
     refuse(`this command writes ${file} and posts it in the same call, so the gate would read the old text. Write the body file in an earlier call, then post it.`);
   }
   const full = path.resolve(ctx.dir, file);
-  try { return fs.readFileSync(full, 'utf8'); } catch (err) {
+  if (isNetworkPath(full)) refuse(`the body file ${file} is on a network path, and the gate never opens one before a command is approved. Copy it to a local file first.`);
+  let st;
+  try { st = fs.statSync(full); } catch (err) {
     if (err.code === 'ENOENT') refuse(`the body file ${file} doesn't exist yet. Write it in an earlier call, then post it.`);
     throw err;
   }
+  // A device, pipe or folder can't be read ahead of the command without changing what it sends.
+  if (!st.isFile()) refuse(`the body file ${file} is not a plain file (a device, pipe or folder), so the gate can't read it before the command runs. Write the body to a file first.`);
+  return fs.readFileSync(full, 'utf8');
 }
 
 const fieldValue = (v, ctx, isTyped) => (isTyped && typeof v === 'string' && v.startsWith('@') ? readBodyFile(v.slice(1), ctx) : v);
@@ -139,7 +188,8 @@ const API_VALUE = new Set(['-X', '--method', '-H', '--header', '-f', '--raw-fiel
 const TEXT_FIELDS = new Set(['body', 'title', 'message', 'content', 'head', 'branch', 'commit_title', 'commit_message']);
 
 function classifyGhApi(args, ctx) {
-  let method = null; let body = false; let endpoint = null; const fields = {}; let input = null; let query;
+  let method = null; let body = false; let endpoint = null; let input = null;
+  const entries = []; // every -f/-F field: { k, v, typed }
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     let name = a; let value; const eq = a.startsWith('--') ? a.indexOf('=') : -1;
@@ -151,9 +201,7 @@ function classifyGhApi(args, ctx) {
     if (['-f', '--raw-field', '-F', '--field'].includes(name)) {
       body = true;
       const k = String(value || '').split('=')[0];
-      const v = String(value || '').slice(k.length + 1);
-      if (k === 'query') query = (name === '-F' || name === '--field') && v.startsWith('@') ? null : v;
-      else if (TEXT_FIELDS.has(k) || k === 'draft') fields[k] = fieldValue(v, ctx, name === '-F' || name === '--field');
+      entries.push({ k, v: String(value || '').slice(k.length + 1), typed: name === '-F' || name === '--field' });
     }
     if (name === '--input') { body = true; input = value; }
   }
@@ -161,13 +209,28 @@ function classifyGhApi(args, ctx) {
   const verb = method || (body ? 'POST' : 'GET');
   if (verb === 'GET' || verb === 'HEAD') return null;
   const route = endpoint.replace(/^https?:\/\/[^/]+\//i, '').replace(/^\/+/, '').split(/[?#]/)[0].replace(/\/+$/, '');
-  const text = Object.entries(fields).filter(([k]) => TEXT_FIELDS.has(k)).map(([, v]) => v);
+  const graphql = route === 'graphql';
+  // Text fields (all fields of a GraphQL call, whose variables can carry any text); `inline` keeps
+  // the ones written in the command itself, so one built from a variable or substitution is caught.
+  const fields = {}; const text = []; const inline = []; let query;
+  for (const { k, v, typed } of entries) {
+    const fromFile = typed && v.startsWith('@');
+    if (graphql && k === 'query') { query = fromFile ? readBodyFile(v.slice(1), ctx) : v; continue; }
+    if (!graphql && !TEXT_FIELDS.has(k) && k !== 'draft') continue;
+    const val = fieldValue(v, ctx, typed);
+    fields[k] = val;
+    if (graphql || TEXT_FIELDS.has(k)) { text.push(val); if (!fromFile) inline.push(v); }
+  }
   if (input) {
     const raw = readBodyFile(input, ctx);
     if (raw) {
       try {
         const obj = JSON.parse(raw);
-        for (const [k, v] of Object.entries(obj)) if (TEXT_FIELDS.has(k) && typeof v === 'string') text.push(v);
+        for (const [k, v] of Object.entries(obj)) {
+          if (graphql && k === 'query' && typeof v === 'string') query = v;
+          else if (graphql && v && typeof v === 'object') text.push(JSON.stringify(v));
+          else if (TEXT_FIELDS.has(k) && typeof v === 'string') text.push(v);
+        }
         if (obj.draft === false) fields.draft = 'false';
       } catch { text.push(raw); }
     }
@@ -176,22 +239,22 @@ function classifyGhApi(args, ctx) {
   const repo = m ? `${m[1]}/${m[2]}` : null;
   const rest = m ? m[3] : route;
   let r;
-  // GraphQL is a write unless its query is inline text with no mutation (a query from a file, stdin
-  // or --input can't be read here).
-  if (route === 'graphql') {
-    const readOnly = typeof query === 'string' && !input && !/\bmutation\b/i.test(query);
-    return readOnly ? null : { action: 'write', text: [], repo: null };
+  // GraphQL is a write unless its query was read (inline, from a file or --input) and holds no
+  // mutation; a write's query and variables are checked as GitHub text (typescript-reviewer, rework run 1).
+  if (graphql) {
+    const readOnly = typeof query === 'string' && !ctx.stdinBody && !/\bmutation\b/i.test(query);
+    return readOnly ? null : { action: 'write', text: [query || '', ...text], inline, repo: null };
   }
-  if (rest === 'pulls' && verb === 'POST') return { action: 'pr-create', target: fields.head || null, text, repo };
-  if ((r = /^pulls\/(\d+)\/ccr\/ready_for_review$/.exec(rest))) return { action: 'pr-ready', target: r[1], pr: r[1], text, repo };
-  if ((r = /^(?:issues|pulls)\/(\d+)\/comments$/.exec(rest)) && verb === 'POST') return { action: 'comment', target: r[1], pr: r[1], text, repo };
-  if (/^(?:issues|pulls)\/comments\/\d+$/.test(rest)) return { action: 'comment', target: 'edit', text, repo };
+  if (rest === 'pulls' && verb === 'POST') return { action: 'pr-create', target: fields.head || null, text, inline, repo };
+  if ((r = /^pulls\/(\d+)\/ccr\/ready_for_review$/.exec(rest))) return { action: 'pr-ready', target: r[1], pr: r[1], text, inline, repo };
+  if ((r = /^(?:issues|pulls)\/(\d+)\/comments$/.exec(rest)) && verb === 'POST') return { action: 'comment', target: r[1], pr: r[1], text, inline, repo, posting: true };
+  if (/^(?:issues|pulls)\/comments\/\d+$/.test(rest)) return { action: 'comment', target: 'edit', text, inline, repo, posting: true };
   if ((r = /^(?:pulls|issues)\/(\d+)$/.exec(rest)) && verb === 'PATCH') {
-    if (fields.draft === 'false') return { action: 'pr-ready', target: r[1], pr: r[1], text, repo };
-    return { action: text.length || ctx.stdinBody ? 'comment' : 'write', target: r[1], pr: r[1], text, repo };
+    if (fields.draft === 'false') return { action: 'pr-ready', target: r[1], pr: r[1], text, inline, repo };
+    return { action: text.length || ctx.stdinBody ? 'comment' : 'write', target: r[1], pr: r[1], text, inline, repo };
   }
-  if (rest === 'issues' && verb === 'POST') return { action: 'comment', target: 'new-issue', text, repo };
-  return { action: 'write', text, repo };
+  if (rest === 'issues' && verb === 'POST') return { action: 'comment', target: 'new-issue', text, inline, repo };
+  return { action: 'write', text, inline, repo };
 }
 
 function optionValues(args, names) {
@@ -210,7 +273,8 @@ function optionValues(args, names) {
 const GH_SUB_VALUE = new Set(['-b', '--body', '-t', '--title', '-F', '--body-file', '-R', '--repo', '-H', '--head',
   '-B', '--base', '-a', '--assignee', '-l', '--label', '-m', '--milestone', '-p', '--project', '-r', '--reviewer',
   '-T', '--template', '--add-label', '--remove-label', '--add-assignee', '--remove-assignee', '--add-reviewer',
-  '--remove-reviewer', '--add-project', '--remove-project', '-q', '--jq', '--json', '--recover', '-s', '--state']);
+  '--remove-reviewer', '--add-project', '--remove-project', '-q', '--jq', '--json', '--recover', '-s', '--state',
+  '-c', '--comment', '--color', '-d', '--description', '-n', '--notes', '--notes-file']);
 function firstPositional(args) {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -233,17 +297,23 @@ function classifyGh(words, ctx) {
   const args = words.slice(i + 2);
   const pos = firstPositional(args);
   const repoOpt = optionValues(args, ['-R', '--repo'])[0] || repo;
-  const textOf = () => [...optionValues(args, ['-b', '--body', '-t', '--title']),
-    ...optionValues(args, ['-F', '--body-file']).map((f) => readBodyFile(f, ctx))];
+  // Text options by group: `-F` is a body file only for pr and issue (in `gh workflow run` it is a
+  // field), `-c` is a close comment there and a colour in `gh label`, and releases take notes.
+  const inlineOpts = { pr: ['-b', '--body', '-t', '--title', '-c', '--comment', '-l', '--label', '--add-label'],
+    issue: ['-b', '--body', '-t', '--title', '-c', '--comment', '-l', '--label', '--add-label'],
+    release: ['-n', '--notes', '-t', '--title'], label: ['-d', '--description'] }[group] || [];
+  const fileOpts = { pr: ['-F', '--body-file'], issue: ['-F', '--body-file'], release: ['-F', '--notes-file'] }[group] || [];
+  const inline = [...optionValues(args, inlineOpts), ...(group === 'label' && pos ? [pos] : [])];
+  const textOf = () => [...inline, ...optionValues(args, fileOpts).map((f) => readBodyFile(f, ctx))];
   if (group === 'api') return classifyGhApi(words.slice(i + 1), ctx);
-  if (group === 'pr' && (verb === 'create' || verb === 'new')) return { action: 'pr-create', target: optionValues(args, ['-H', '--head'])[0] || null, text: textOf(), repo: repoOpt };
+  if (group === 'pr' && (verb === 'create' || verb === 'new')) return { action: 'pr-create', target: optionValues(args, ['-H', '--head'])[0] || null, text: textOf(), inline, repo: repoOpt };
   if (group === 'pr' && verb === 'ready') {
     if (args.includes('--undo')) return { action: 'write', text: [], repo: repoOpt };
     return { action: 'pr-ready', target: pos, pr: pos, text: [], repo: repoOpt };
   }
-  if ((group === 'pr' || group === 'issue') && verb === 'comment') return { action: 'comment', target: pos, pr: pos, text: textOf(), repo: repoOpt };
-  if ((group === 'pr' || group === 'issue') && (verb === 'edit' || verb === 'create')) return { action: 'comment', target: pos || verb, pr: pos, text: textOf(), repo: repoOpt };
-  if (GH_WRITE_GROUPS.has(group) && verb && !GH_READ_VERBS.has(verb)) return { action: 'write', text: textOf(), repo: repoOpt };
+  if ((group === 'pr' || group === 'issue') && verb === 'comment') return { action: 'comment', target: pos, pr: pos, text: textOf(), inline, repo: repoOpt, posting: true };
+  if ((group === 'pr' || group === 'issue') && (verb === 'edit' || verb === 'create')) return { action: 'comment', target: pos || verb, pr: pos, text: textOf(), inline, repo: repoOpt };
+  if (GH_WRITE_GROUPS.has(group) && verb && !GH_READ_VERBS.has(verb)) return { action: 'write', text: textOf(), inline, repo: repoOpt };
   return null;
 }
 
@@ -252,12 +322,16 @@ const PUSH_VALUE = new Set(['--repo', '-o', '--push-option', '--receive-pack', '
 function classifyGit(words, ctx) {
   let i = 1; let dir = ctx.dir;
   while (i < words.length && words[i].startsWith('-')) {
-    if (words[i] === '-C') dir = path.resolve(dir, words[i + 1] || '.');
+    if (words[i] === '-C') {
+      if (isNetworkPath(words[i + 1])) ctx.networkDir = true;
+      else dir = path.resolve(dir, words[i + 1] || '.');
+    }
     if (words[i] === '--git-dir' || words[i] === '--work-tree' || /^--(git-dir|work-tree)=/.test(words[i])) ctx.unplaced = true;
     i += GIT_VALUE.has(words[i]) ? 2 : 1;
   }
   const sub = words[i];
   const args = words.slice(i + 1);
+  const where = { dir, networkDir: !!ctx.networkDir };
   if (sub === 'push') {
     const pos = [];
     for (let j = 0; j < args.length; j++) {
@@ -269,9 +343,13 @@ function classifyGit(words, ctx) {
     const src = spec ? spec.replace(/^\+/, '').split(':')[0] || null : 'HEAD';
     const dst = spec ? (spec.includes(':') ? spec.split(':')[1] : spec.replace(/^\+/, '')) : null;
     if (pos.length > 2) ctx.unplaced = true;
-    return { action: 'push', dir, src, dst, unplaced: ctx.unplaced || ctx.dirChanges > 1 || src === null };
+    // A ref that starts with `-` would reach the gate's own git calls as an option (`+--output=<file>`
+    // makes `git log` empty that file before the command is approved): refused before any git call
+    // (security-reviewer and typescript-reviewer, rework run 1, CRITICAL).
+    const badRef = [src, dst].some((ref) => typeof ref === 'string' && ref.startsWith('-'));
+    return { action: 'push', ...where, src, dst, badRef, unplaced: ctx.unplaced || ctx.dirChanges > 1 || src === null };
   }
-  if (sub === 'commit') return { action: 'commit', dir, text: optionValues(args, ['-m', '--message']) };
+  if (sub === 'commit') return { action: 'commit', ...where, text: optionValues(args, ['-m', '--message']), unplaced: ctx.unplaced || ctx.dirChanges > 1 };
   return null;
 }
 
@@ -294,30 +372,112 @@ function programName(w) {
   return String(w).split(/[\\/]/).pop().toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, '');
 }
 
-// Words of every simple command in a shell call. Reuses account-guard.js's parsers.
-function commandWords(command, mode) {
+// Words of every simple command in a shell call. Reuses account-guard.js's parsers; ctx.unbalanced
+// is set when a quote, `$(`, backtick or heredoc never closes.
+function commandWords(command, mode, sctx) {
   const guard = require('./account-guard.js');
-  return (mode === 'ps' ? guard.splitPowerShell : guard.splitCommands)(command);
+  return (mode === 'ps' ? guard.splitPowerShell : guard.splitCommands)(command, 0, sctx);
 }
+
+// Command substitutions in a call's raw text, outside single quotes and escapes: `$(...)` and
+// (Bash) backticks; PowerShell's `$(...)`, `@(...)` and `(...)` given to an option. Returns their
+// inner texts. The splitter drops them from the word they sit in, so the gate can't see what text
+// they make (typescript-reviewer, rework run 1).
+function substitutions(command, mode) {
+  const s = String(command); const out = []; let sq = false; let dq = false;
+  const closeParen = (from) => {
+    let depth = 1;
+    for (let j = from; j < s.length; j++) {
+      if (s[j] === '(') depth++;
+      else if (s[j] === ')' && --depth === 0) return j;
+    }
+    return s.length;
+  };
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === (mode === 'ps' ? '`' : '\\') && !sq) { i++; continue; }
+    if (c === '"' && !sq) { dq = !dq; continue; }
+    if (c === "'" && !dq) { sq = !sq; continue; }
+    if (sq) continue;
+    if ((c === '$' || (mode === 'ps' && c === '@')) && s[i + 1] === '(') { const e = closeParen(i + 2); out.push(s.slice(i + 2, e)); i = e; continue; }
+    if (mode !== 'ps' && c === '`') { const e = s.indexOf('`', i + 1); out.push(s.slice(i + 1, e === -1 ? s.length : e)); i = e === -1 ? s.length : e; continue; }
+    if (mode === 'ps' && c === '(' && !dq && /(^|\s)-{1,2}[A-Za-z][\w-]*(\s+|:)$/.test(s.slice(0, i))) { const e = closeParen(i + 1); out.push(s.slice(i + 1, e)); i = e; }
+  }
+  return out;
+}
+// `$(cat <<'EOF' ... EOF)`: its text is in the command itself, which the gate checks as a whole.
+const HEREDOC_CAT = /^\s*cat\s+<<-?\s*(['"]?)[A-Za-z_]\w*\1/;
+
+// PowerShell's escapes (`n, `t and so on) as the text GitHub receives, so a handle or READY TO
+// MERGE after one is still at the start of a line (typescript-reviewer, rework run 1).
+const psDecode = (s) => String(s).replace(/`([0abefnrtv]|.)/g, (m, c) => ({ 0: '', a: '', b: '', e: '', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' }[c] ?? c));
 
 const DIR_COMMANDS = new Set(['cd', 'chdir', 'pushd', 'popd', 'set-location', 'sl', 'push-location', 'pop-location']);
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
 const PWSH = new Set(['pwsh', 'powershell']);
+// Words that run the next word as the command (account-guard.js's PREFIX_WORDS, plus PowerShell's
+// statement keywords and the shell's grouping words).
+const PREFIX_WORDS = new Set(['sudo', 'builtin', 'nohup', 'time', 'then', 'do', 'else', 'elif', 'if', 'while',
+  'until', '!', '{', '}', '(', ')', '&', '.', 'return', 'throw', 'exit']);
+// Wrappers with options before the command, and which of their options take a value.
+const WRAPPERS = {
+  env: ['-u', '--unset', '-C', '--chdir', '-S', '--split-string', '-a', '--argv0'],
+  xargs: ['-a', '-d', '-E', '-I', '-L', '-n', '-P', '-s', '--arg-file', '--delimiter', '--eof', '--max-lines', '--max-args', '--max-procs', '--max-chars'],
+  nice: ['-n', '--adjustment'], timeout: ['-s', '--signal', '-k', '--kill-after'], stdbuf: ['-i', '-o', '-e'],
+  command: [], exec: ['-a'],
+};
+// Programs that run text as a command, which the gate can't read word by word.
+const RUNS_TEXT = new Set(['eval', 'iex', 'invoke-expression', 'start-process', 'saps', 'start', 'invoke-command', 'icm']);
+
+// The index where a simple command's program starts, past assignments, keywords and wrappers.
+function commandStart(words, mode, ctx) {
+  let i = 0;
+  while (i < words.length) {
+    const w = words[i];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { if (GH_ENV.test(w)) ctx.ghEnv = true; i++; continue; }
+    if (mode === 'ps' && /^\$[\w:]+$/.test(w) && words[i + 1] === '=') { i += 2; continue; }
+    if (PREFIX_WORDS.has(w.toLowerCase())) { i++; continue; }
+    const p = programName(w);
+    if (!Object.prototype.hasOwnProperty.call(WRAPPERS, p)) return i;
+    i++;
+    while (i < words.length && words[i].startsWith('-') && words[i] !== '-') {
+      const o = words[i];
+      if (o === '--') { i++; break; }
+      if (p === 'env' && /^(-C|--chdir)/.test(o)) ctx.unplaced = true;
+      if (p === 'env' && /^(-S|--split-string)/.test(o)) ctx.opaque = '`env -S`';
+      if (p === 'command' && /^-[pvV]*[vV]/.test(o)) return words.length; // `command -v`: a lookup
+      i += WRAPPERS[p].includes(o) ? 2 : 1;
+    }
+    if (p === 'timeout' && /^\d/.test(words[i] || '')) i++;
+  }
+  return i;
+}
 
 function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
   if (depth > 4) refuse('the command nests shells too deeply for the gate to read.');
-  ctx = ctx || { command, dir: cwd, dirChanges: 0, unplaced: false };
+  ctx = ctx || { command, mode, dir: cwd, dirChanges: 0, unplaced: false };
   const hits = [];
-  for (let words of commandWords(command, mode)) {
+  const sctx = require('./account-guard.js').scanContext();
+  const all = commandWords(command, mode, sctx);
+  // A command the parser can't close may hide a GitHub write; one that names gh or git is refused.
+  if (sctx.unbalanced && /\b(gh|git)\b/i.test(command)) hits.push({ action: 'opaque', reason: 'an unclosed quote, `$(`, backtick or heredoc leaves it unreadable' });
+  for (let words of all) {
     words = words.filter((w) => typeof w === 'string');
-    let i = 0;
-    while (i < words.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]) || ['sudo', 'env', 'command', 'exec', 'nohup', 'time', '&', '.'].includes(words[i]))) i++;
-    const w = words.slice(i);
+    // PowerShell `$r=gh ...`: the value is the command's first word.
+    // `export GH_TOKEN=...` and PowerShell `$env:GH_TOKEN = ...` change gh's account for what follows.
+    if (words.some((x) => GH_ENV.test(x) || /^\$env:(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|GH_CONFIG_DIR|GH_HOST)\b/i.test(x))) ctx.ghEnv = true;
+    if (mode === 'ps' && /^\$[\w:]+=./.test(words[0] || '')) words = [words[0].slice(words[0].indexOf('=') + 1), ...words.slice(1)];
+    const w = words.slice(commandStart(words, mode, ctx));
+    if (ctx.opaque) {
+      if (/\b(gh|git)\b/i.test(words.join(' '))) hits.push({ action: 'opaque', reason: `${ctx.opaque} runs text the gate can't read word by word` });
+      ctx.opaque = null;
+    }
     if (!w.length) continue;
     const prog = programName(w[0]);
     if (DIR_COMMANDS.has(prog)) {
       ctx.dirChanges++;
-      if (w[1] && !/[$%`]/.test(w[1]) && !/^(popd|pop-location)$/.test(prog)) ctx.dir = path.resolve(ctx.dir, w[1]);
+      if (isNetworkPath(w[1])) { ctx.networkDir = true; ctx.unplaced = true; }
+      else if (w[1] && !/[$%`]/.test(w[1]) && !/^(popd|pop-location)$/.test(prog)) ctx.dir = path.resolve(ctx.dir, w[1]);
       else ctx.unplaced = true;
       continue;
     }
@@ -327,22 +487,31 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
     else if (prog === 'firefox' || prog === 'firefox-esr') {
       const prof = optionValues(w, ['-P', '-p', '--profile', '-profile', '--P']);
       if (prof.some((p) => /mako/i.test(p))) hit = { action: 'firefox' };
+    } else if (RUNS_TEXT.has(prog)) {
+      // `Start-Process firefox -ArgumentList '-P','Mako'`, `iex "gh pr comment ..."`.
+      const text = w.slice(1).join(' ');
+      if (/firefox/i.test(text) && /mako/i.test(text)) hit = { action: 'firefox' };
+      else if (/\b(gh|git)(\.exe)?\b/i.test(text)) hit = { action: 'opaque', reason: `\`${w[0]}\` runs text the gate can't read word by word` };
     } else if (SHELLS.has(prog)) {
-      const c = w.indexOf('-c');
+      const c = w.findIndex((a, k) => k > 0 && /^-[a-z]*c[a-z]*$/.test(a));
       if (c > 0 && typeof w[c + 1] === 'string') hits.push(...classifyShell(w[c + 1], 'bash', ctx.dir, depth + 1, ctx));
     } else if (PWSH.has(prog)) {
       const enc = w.findIndex((a) => /^-(e|ec|enc|encodedcommand)$/i.test(a));
-      if (enc > 0) hit = { action: 'opaque' };
-      const c = w.findIndex((a) => /^-(c|command)$/i.test(a));
-      if (c > 0 && w.length > c + 1) hits.push(...classifyShell(w.slice(c + 1).join(' '), 'ps', ctx.dir, depth + 1, ctx));
+      if (enc > 0) hit = { action: 'opaque', reason: '`pwsh -EncodedCommand` can\'t be read' };
+      const cwa = w.findIndex((a, k) => k > 0 && /^-(cwa|commandwithargs)$/i.test(a));
+      const c = w.findIndex((a, k) => k > 0 && /^-(c|co|com|comm|comma|comman|command)$/i.test(a));
+      if (cwa > 0 && typeof w[cwa + 1] === 'string') hits.push(...classifyShell(w[cwa + 1], 'ps', ctx.dir, depth + 1, ctx));
+      else if (c > 0 && w.length > c + 1) hits.push(...classifyShell(w.slice(c + 1).join(' '), 'ps', ctx.dir, depth + 1, ctx));
     } else if (prog === 'cmd') {
       const c = w.findIndex((a) => /^\/[ck]$/i.test(a));
       if (c > 0 && w.length > c + 1) hits.push(...classifyShell(w.slice(c + 1).join(' '), 'bash', ctx.dir, depth + 1, ctx));
     }
     if (hit) {
       // gh reads the repository from the directory it runs in, like git push (Codex, PR #676).
-      if (prog === 'gh' && !hit.dir) { hit.dir = ctx.dir; hit.dirUnknown = ctx.unplaced; }
+      if (prog === 'gh' && !hit.dir) { hit.dir = ctx.dir; hit.dirUnknown = ctx.unplaced; hit.networkDir = !!ctx.networkDir; }
       if (ctx.stdinBody && hit.text) { hit.text.push(...stdinTexts(command)); hit.stdinBody = true; ctx.stdinBody = false; }
+      if (ctx.ghEnv) hit.ghEnv = true;
+      hit.shell = { raw: ctx.command, mode: ctx.mode };
       hits.push(hit);
     }
   }
@@ -352,12 +521,16 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
 function classifyMcp(tool, input) {
   if (!/^mcp__/.test(tool) || !/github/i.test(tool)) return null;
   const op = tool.split('__').pop().toLowerCase();
-  const text = ['body', 'title', 'message', 'commit_message'].map((k) => input[k]).filter((v) => typeof v === 'string');
+  const text = ['body', 'title', 'message', 'commit_message', 'name', 'description'].map((k) => input[k]).filter((v) => typeof v === 'string');
+  if (Array.isArray(input.labels)) text.push(...input.labels.filter((v) => typeof v === 'string'));
   const repo = input.owner && input.repo ? `${input.owner}/${input.repo}` : null;
   const pr = String(input.pullNumber || input.pull_number || input.issue_number || input.issueNumber || '') || null;
-  if (/merge_pull_request|auto_merge|pull_request_review_write|create_pull_request_review|submit_pending_pull_request_review|create_pending_pull_request_review/.test(op)) return { action: 'never' };
+  // Merging, auto-merge and every review-writing tool are Blue's alone, whatever their exact name
+  // (create_and_submit_pull_request_review included; requesting a Copilot review is not a review).
+  if (/merge_pull_request|auto_merge|pull_request_review_write/.test(op)
+    || (/review/.test(op) && /^(create|submit|add|update|delete|dismiss)/.test(op) && op !== 'request_copilot_review')) return { action: 'never' };
   if (op === 'create_pull_request') return { action: 'pr-create', target: input.head || null, text, repo };
-  if (/comment/.test(op) && /^(add|create|update|reply)/.test(op)) return { action: 'comment', target: pr, pr, text, repo };
+  if (/comment/.test(op) && /^(add|create|update|reply)/.test(op)) return { action: 'comment', target: pr, pr, text, repo, posting: true };
   if (op === 'update_pull_request') {
     if (input.draft === false) return { action: 'pr-ready', target: pr, pr, text, repo };
     return { action: 'comment', target: pr, pr, text, repo };
@@ -367,8 +540,10 @@ function classifyMcp(tool, input) {
     const added = [...files.map((f) => f && ({ file: f.path || '', line: f.content || '' })), { file: input.path || '', line: input.content || '' }].filter(Boolean);
     return { action: 'push', target: input.branch || null, text, added, repo, mcpPush: true };
   }
-  if (/^(create|update|add|delete|remove|fork|merge|request|assign|dismiss|close|reopen|lock|star|label|set)/.test(op)) return { action: 'write', text, repo };
-  return null;
+  // Anything else is a write unless its name reads as a read: an unknown name never means "skip"
+  // (security-reviewer, rework run 1).
+  if (/^(get|list|search|read)_|_read$/.test(op)) return null;
+  return { action: 'write', text, repo };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -448,10 +623,21 @@ function realFacts(cwd) {
   const api = (p) => JSON.parse(run('gh', ['api', p], cwd));
   return {
     login() {
-      try { return run('gh', ['api', 'user', '--jq', '.login'], cwd).trim(); } catch (err) { return loginFailure(err); }
+      let login;
+      try { login = run('gh', ['api', 'user', '--jq', '.login'], cwd).trim(); } catch (err) { return loginFailure(err); }
+      // An empty or odd answer is not a login (account-guard.js checks the same; rework run 1).
+      if (!LOGIN_FORMAT.test(login)) throw new Error(`could not read the GitHub login (gh printed ${JSON.stringify(login.slice(0, 60))})`);
+      return login;
     },
     branch(dir = cwd) { return run('git', ['rev-parse', '--abbrev-ref', 'HEAD'], dir).trim(); },
-    head(dir = cwd, ref = 'HEAD') { return run('git', ['rev-parse', '--verify', `${ref}^{commit}`], dir).trim(); },
+    // A ref from a command never reaches git as an option: one starting with `-` is refused, and the
+    // answer must be a commit hash (rework run 1, CRITICAL).
+    head(dir = cwd, ref = 'HEAD') {
+      if (typeof ref !== 'string' || !ref || ref.startsWith('-')) throw new Error(`the ref ${JSON.stringify(ref)} can't be checked`);
+      const sha = run('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], dir).trim();
+      if (!/^[0-9a-f]{40,64}$/.test(sha)) throw new Error(`git did not name a commit for ${JSON.stringify(ref)}`);
+      return sha;
+    },
     // The repository whose `origin` is in `dir`: a call that changes into another repository
     // before writing is checked against that one (Codex, PR #676).
     repo(dir = cwd) {
@@ -466,9 +652,11 @@ function realFacts(cwd) {
       return run('git', ['status', '--porcelain', '--untracked-files=all'], dir).split('\n')
         .filter(Boolean).flatMap((l) => l.slice(3).split(' -> ')).map((f) => f.replace(/^"|"$/g, ''));
     },
-    // The commits a push would send: messages, and each added line with its file.
-    pushedText(dir = cwd, ref = 'HEAD') {
-      const range = [ref, '--not', '--remotes'];
+    // The commits a push would send: messages, and each added line with its file. `sha` is the
+    // commit head() resolved, never a ref from the command (rework run 1, CRITICAL).
+    pushedText(dir, sha) {
+      if (!/^[0-9a-f]{40,64}$/.test(String(sha))) throw new Error(`pushedText needs a commit hash, not ${JSON.stringify(sha)}`);
+      const range = [sha, '--not', '--remotes'];
       const messages = run('git', ['log', '--format=%B', ...range], dir);
       const diff = run('git', ['log', '-p', '--format=', '--no-color', ...range], dir);
       const added = []; let file = '';
@@ -567,9 +755,9 @@ function hitRepo(hit, env) {
 }
 
 function checkReadyClaim(hit, texts, env) {
-  if (!texts.some((t) => typeof t === 'string' && READY_CLAIM.test(t))) return;
+  if (!texts.some(isReadyClaim)) return;
   const n = hit.pr;
-  if (!n || !/^\d+$/.test(String(n))) refuse('HR-9: this text says READY TO MERGE, but the gate cannot tell which PR it is about, so it cannot check the passes. Post it on the PR itself.');
+  if (!n || !/^\d+$/.test(String(n))) refuse('HR-9: this text says READY TO MERGE, but the gate cannot tell which PR it is about, so it cannot check the passes. Name the PR number in the call (`gh pr comment <N> ...`, or the PR\'s own comments route); a PR being opened can\'t be READY TO MERGE yet.');
   const repo = hitRepo(hit, env);
   const f = env.facts.prFacts(repo, n);
   const problems = [];
@@ -583,18 +771,24 @@ function checkReadyClaim(hit, texts, env) {
 }
 
 // The acknowledgement: every ID on its own line, "<ID>: <what you did>; evidence: <evidence>".
-function checkAck(action, target, env, head = null) {
+function checkAck(action, target, env, head = null, files = null) {
   const dir = sessionDir(env);
   const passedFile = path.join(dir, 'passed.json');
-  const passed = readJson(passedFile, {});
+  let passed;
+  try { passed = readJson(passedFile, {}); } catch (err) {
+    throw new Error(`${err.message}; the gate's own state for this session is damaged, so start a new session or tell Blue`);
+  }
   const key = ackKey(action, target);
   if (passed[key]) return null;
   let card;
   try { card = register.cardText(env.register(), action); } catch (err) {
-    // A register that can't be parsed must still be fixable with the tools the gate allows.
-    if (action === 'edit-rules') {
+    // A broken register must still be fixable: an edit to docs/RULE-REGISTER.md alone passes; every
+    // other rule-file edit is refused until it is fixed (security-reviewer, rework run 1).
+    const registerOnly = action === 'edit-rules' && Array.isArray(files) && files.length > 0
+      && files.every((f) => String(f).toLowerCase() === register.REGISTER_PATH.split(path.sep).join('/').toLowerCase());
+    if (registerOnly) {
       log(env, { event: 'pass-broken-register', action, reason: err.message });
-      return `Rule gate: docs/RULE-REGISTER.md can't be parsed (${err.message}); rule-file edits are let through so it can be fixed. Fix it first.`;
+      return `Rule gate: docs/RULE-REGISTER.md can't be parsed (${err.message}); this edit to it is let through so it can be fixed. Every other rule-file edit is refused until it parses.`;
     }
     throw err;
   }
@@ -609,10 +803,13 @@ function checkAck(action, target, env, head = null) {
   }
   if (head && !missing.length && !ack.includes(head.slice(0, 7))) missing.push(`the head commit ${head.slice(0, 7)}`);
   if (!missing.length) {
-    // Two hook calls at once could each write this file and lose one pass; that only costs a re-ack.
+    // Written to a temporary file and renamed over the old one, so two hook calls at once can lose
+    // a pass (costing a re-ack) but never leave a half-written file (silent-failure-hunter, rework run 1).
     passed[key] = { at: new Date(env.now).toISOString(), head };
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(passedFile, JSON.stringify(passed, null, 2));
+    const tmp = `${passedFile}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(passed, null, 2));
+    fs.renameSync(tmp, passedFile);
     log(env, { event: 'pass', action, target: target || null });
     return `Rule gate: ${action} acknowledged (${card.ids.join(', ')}).`;
   }
@@ -630,25 +827,53 @@ function checkAck(action, target, env, head = null) {
 
 const GITHUB_WRITES = new Set(['push', 'pr-create', 'pr-ready', 'comment', 'write']);
 
+// Text a shell call sends that the gate can't read: an inline value with a variable, or one beside
+// a command substitution other than `$(cat <<'EOF' ... EOF)` (whose text the raw command holds).
+function unreadableText(hit) {
+  if (!hit.shell || !(hit.inline || []).length) return null;
+  const v = hit.inline.find((x) => /\$/.test(String(x)));
+  if (v !== undefined) return `a text value uses a variable (${String(v).slice(0, 40)})`;
+  if (substitutions(hit.shell.raw, hit.shell.mode).some((t) => !HEREDOC_CAT.test(t))) return 'its text sits beside a command substitution, whose output the gate can\'t see before the command runs';
+  return null;
+}
+
 function decideHit(hit, env, notices) {
   if (hit.action === 'never') refuse('HR-1: merging, auto-merge and PR reviews are Blue\'s alone (AGENTS.md "Never"). This tool is refused under every login.');
   if (hit.action === 'firefox') refuse('HR-8: agents never drive the Mako Firefox profile. Use your own browser (Playwright\'s Chromium in the cloud).');
-  if (hit.action === 'opaque') refuse('pwsh -EncodedCommand can\'t be read, so the gate can\'t tell whether it pushes, posts or edits rule files. Run the command in plain text.');
+  if (hit.action === 'opaque') refuse(`the gate can't read this command (${hit.reason || 'its text is encoded'}), so it can't tell whether it pushes, posts or edits rule files. Run gh or git directly, in plain text.`);
+  if (hit.networkDir) refuse('the command runs git or gh in a network path (\\\\host\\share), and the gate never opens one before a command is approved. Work in a local folder.');
   if (hit.action === 'commit') {
-    const groups = new Set(env.facts.stagedFiles(hit.dir).map((f) => fileGroup(f.replace(/\\/g, '/'))).filter(Boolean));
-    for (const g of groups) { const n = checkAck(g, g, env); if (n) notices.push(n); }
+    if (hit.unplaced) refuse('the gate can\'t tell which directory this commit runs in (a directory change to a variable path, more than one directory change, --git-dir or --work-tree), so it can\'t see which files it commits. Commit from the repository\'s own directory: `cd <dir> && git commit ...`.');
+    if (!fs.existsSync(hit.dir)) refuse(`the commit runs in ${hit.dir}, which doesn't exist yet when the gate checks the command. Create the repository in an earlier call, then commit.`);
+    const byGroup = new Map();
+    for (const f of env.facts.stagedFiles(hit.dir).map((x) => x.replace(/\\/g, '/'))) {
+      const g = fileGroup(f);
+      if (g) byGroup.set(g, [...(byGroup.get(g) || []), f]);
+    }
+    for (const [g, files] of byGroup) { const n = checkAck(g, g, env, null, files); if (n) notices.push(n); }
     checkText(hit.text || [], notices);
     return;
   }
-  if (/^edit-/.test(hit.action)) { const n = checkAck(hit.action, hit.action, env); if (n) notices.push(n); return; }
+  if (/^edit-/.test(hit.action)) { const n = checkAck(hit.action, hit.action, env, null, hit.files); if (n) notices.push(n); return; }
   if (!GITHUB_WRITES.has(hit.action)) return;
   if (fs.existsSync(path.join(sessionDir(env), 'STOP-rate-limit'))) {
     refuse('HR-4: a GitHub reply in this session reported a rate limit or abuse detection. Stop every GitHub write and tell Blue ("NOT READY: GitHub rate limit"); never retry in a loop.');
   }
+  if (hit.ghEnv) refuse('HR-3: this command sets GH_TOKEN, GITHUB_TOKEN, GH_CONFIG_DIR or GH_HOST, so gh may write as another account than the one the gate checked. Use the session\'s own gh login.');
+  if (hit.badRef) refuse('a push ref that starts with "-" can\'t be checked (git would read it as an option). Push a branch by its name: `git push origin <branch>`.');
+  const unread = unreadableText(hit);
+  if (unread) refuse(`the gate can't read the text this GitHub write sends: ${unread}. Write the text to a file in an earlier call and pass the file (--body-file <file>, -F body=@<file> or --input <file>).`);
   if (env.login === undefined) env.login = env.facts.login();
   if (env.login === APP_TOKEN) refuse('HR-3: this session uses a GitHub App installation token, so the gate can\'t tell which account the write goes out as. Use the agent account\'s own login for GitHub writes.');
+  if (typeof env.login !== 'string' || !LOGIN_FORMAT.test(env.login)) refuse('HR-3: the gate could not read a GitHub login for this session, so it can\'t tell which account the write goes out as.');
   if (sameLogin(env.login, BLOCKED_LOGIN)) refuse('HR-3: this session\'s GitHub login is ABlueAI. No PR work under it; hand the work to an ABlueAgent session.');
   let texts = [...(hit.text || [])];
+  // A shell call's whole text is checked too (a push's is not GitHub text): it holds a heredoc body
+  // inside `$(...)`, label names and PowerShell text after an escape, which the words lose.
+  if (hit.shell && hit.action !== 'push') {
+    texts.push(hit.shell.raw);
+    if (hit.shell.raw.includes('`')) texts.push(psDecode(hit.shell.raw));
+  }
   let head = null;
   if (hit.action === 'push') {
     if (hit.mcpPush) {
@@ -656,16 +881,16 @@ function decideHit(hit, env, notices) {
     } else {
       if (hit.unplaced) refuse('the gate can\'t tell which directory or commits this push sends (more than one directory change, a variable path, --git-dir, or an unusual refspec). Push the checked-out branch from its own directory: `cd <dir> && git push origin <branch>`.');
       const branch = env.facts.branch(hit.dir);
-      const pushed = env.facts.pushedText(hit.dir, hit.src);
+      head = env.facts.head(hit.dir, hit.src);
+      const pushed = env.facts.pushedText(hit.dir, head);
       texts = [...texts, pushed.messages, branch, hit.dst || ''];
       checkAdded(pushed.added, notices);
       hit.target = hit.target || (hit.dst && hit.dst !== 'HEAD' ? hit.dst : branch);
-      head = env.facts.head(hit.dir, hit.src);
     }
   }
   if (hit.action === 'pr-ready') head = env.facts.head(hit.dir || env.cwd);
-  checkText(texts, notices, hit.action === 'comment');
-  if (hit.action === 'comment' || hit.action === 'pr-create' || hit.action === 'write') checkReadyClaim(hit, texts, env);
+  checkText(texts, notices, hit.action === 'comment' && hit.posting === true);
+  if (hit.action !== 'push') checkReadyClaim(hit, texts, env);
   if (hit.action !== 'write') {
     let target = hit.target;
     if (hit.action === 'pr-create' && !target) target = env.facts.branch(hit.dir || env.cwd);
@@ -686,7 +911,7 @@ function classify(input, env) {
     const rel = path.relative(env.projectDir, path.resolve(env.cwd, p)).split(path.sep).join('/');
     if (rel.toLowerCase().startsWith(STATE_DIR + '/') && !/\/ack-[^/]+\.md$/.test(rel)) refuse(`only ack files may be written in ${STATE_DIR}/; the gate keeps its own state there.`);
     const g = rel.startsWith('..') ? null : fileGroup(rel);
-    return g ? [{ action: g }] : [];
+    return g ? [{ action: g, files: [rel] }] : [];
   }
   const mcp = classifyMcp(tool || '', ti);
   return mcp ? [mcp] : [];
@@ -743,6 +968,11 @@ function postCheck(input, env) {
   // stderr and to PostToolUseFailure's error text, since gh exits non-zero on it.
   const lines = (t) => String(t || '').split('\n');
   const anyShape = RATE_LIMIT_LINE;
+  // A failed call's error text: gh api's line, go-gh's "HTTP 403: ..." (gh pr, gh issue), an
+  // MCP server's "POST https://api.github.com/...: 403 ..." or an API error body
+  // (silent-failure-hunter, rework run 1). An MCP tool's error is GitHub's answer, so any line counts.
+  const failShape = (l) => RATE_LIMIT.test(l) && (/^\s*gh: .*\(HTTP (403|429)\)/.test(l) || /\bHTTP (403|429):/.test(l)
+    || /https:\/\/api\.github\.com\/\S*: (403|429)\b/.test(l) || (/"message"/.test(l) && /"status"\s*:\s*"?(403|429)/.test(l)));
   const ghLine = (l) => /^gh: .*\(HTTP (403|429)\)$/.test(l);
   const errorBody = (l) => {
     try {
@@ -750,12 +980,11 @@ function postCheck(input, env) {
       return !!o && typeof o === 'object' && typeof o.message === 'string' && /^(403|429)$/.test(String(o.status));
     } catch { return false; }
   };
-  const ghShape = (l) => RATE_LIMIT.test(l) && (/^\s*gh: .*\(HTTP (403|429)\)/.test(l) || (/"message"/.test(l) && /"status"\s*:\s*"?(403|429)/.test(l)));
   const onlyGhError = (t) => {
     const ls = lines(t).map((l) => l.trim()).filter(Boolean);
     return ls.length > 0 && ls.every((l) => ghLine(l) || errorBody(l)) && ls.some((l) => RATE_LIMIT.test(l));
   };
-  let hitLine = lines(input.error).some(ghShape);
+  let hitLine = lines(input.error).some(/^mcp__/.test(tool) ? anyShape : failShape);
   if (resp && typeof resp === 'object' && (typeof resp.stderr === 'string' || typeof resp.stdout === 'string')) {
     hitLine = hitLine || lines(resp.stderr).some(anyShape) || onlyGhError(resp.stdout);
   } else if (resp !== undefined && /^mcp__/.test(tool)) {
@@ -797,7 +1026,13 @@ function main() {
   }
   const res = decide(input, env);
   if (res.code === 2) { process.stderr.write(res.stderr + '\n'); process.exitCode = 2; return; }
-  if (res.notices.length) process.stdout.write(JSON.stringify({ systemMessage: res.notices.join(' ') }));
+  // systemMessage reaches the user only; additionalContext reaches the agent (verified in a cloud
+  // session on 2026-12-12: a PreToolUse hook's additionalContext came back as "hook additional
+  // context", its systemMessage did not), so a notice that asks the agent to act is seen by it.
+  if (res.notices.length) {
+    const msg = res.notices.join(' ');
+    process.stdout.write(JSON.stringify({ systemMessage: msg, hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: msg } }));
+  }
 }
 
 if (require.main === module) main();

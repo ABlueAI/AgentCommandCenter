@@ -120,6 +120,10 @@ function parseRegister(text) {
   const cards = new Map();
   for (const [action, ids] of cardsTable.rows) {
     const list = ids.split(/,\s*/).filter(Boolean);
+    // An empty or repeated card would let the gate pass an action after showing no rules, or
+    // show the wrong ones, so both throw like any other parse problem.
+    if (!action || list.length === 0) throw new Error(`${REGISTER_PATH}: gate card "${action}" names no rules`);
+    if (cards.has(action)) throw new Error(`${REGISTER_PATH}: gate card "${action}" is listed twice`);
     for (const id of list) if (!rules.has(id)) throw new Error(`${REGISTER_PATH}: gate card "${action}" names unknown rule ${id}`);
     cards.set(action, list);
   }

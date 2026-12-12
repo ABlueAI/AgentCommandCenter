@@ -94,12 +94,15 @@ console.log('rule register: gate cards');
 
 console.log('rule register: breaks visibly');
 {
-  let threw = false;
-  try { reg.parseRegister(registerText.replace('| HR-2 |', '| HR-1 |')); } catch { threw = true; }
-  assert(threw, 'a duplicate rule ID is refused');
-  threw = false;
-  try { reg.parseRegister(registerText.replace('| push | HR-2,', '| push | ZZ-9, HR-2,')); } catch { threw = true; }
-  assert(threw, 'a gate card naming an unknown rule is refused');
+  const parseError = (text) => { try { reg.parseRegister(text); } catch (e) { return e.message; } return ''; };
+  assert(/HR-1 is listed twice/.test(parseError(registerText.replace('| HR-2 |', '| HR-1 |'))), 'a duplicate rule ID is refused');
+  assert(/names unknown rule ZZ-9/.test(parseError(registerText.replace('| push | HR-2,', '| push | ZZ-9, HR-2,'))),
+    'a gate card naming an unknown rule is refused');
+  assert(/gate card "push" names no rules/.test(parseError(registerText.replace(/^\| push \|.*$/m, '| push |  |'))),
+    'a gate card naming no rules is refused (the gate would show nothing)');
+  const pushRow = /^\| push \|.*$/m.exec(registerText)[0];
+  assert(/gate card "push" is listed twice/.test(parseError(registerText.replace(pushRow, `${pushRow}\n${pushRow.replace('RL-12', 'HR-2')}`))),
+    'a gate card listed twice is refused (the second would replace the first)');
   const cut = agents.replace(/^- Fenced agent roles never get email.*$/m, '- Fenced agent roles may have anything.');
   const items = reg.listItems(cut);
   const have = new Set([...rules.values()].map((r) => `${r.section}::${r.anchor}`));
