@@ -11,6 +11,7 @@
 // Pure apart from the injected file calls; main.js wires it (tested in log-ipc.test.js).
 
 const { parseLogText } = require('./event-log');
+const { sliceWhole } = require('../slice-whole');
 
 const TAIL_BYTES = 2 * 1024 * 1024; // the conversation shows the newest 200 entries; 2 MiB is plenty
 const MAX_RECORDS = 1000;
@@ -48,7 +49,7 @@ function createComposerLogIpc(deps) {
     // getLogFile() -> { file } while this Mako holds the open log, or { reason } when it doesn't.
     const target = d.getLogFile();
     const file = target && typeof target.file === 'string' && target.file ? target.file : null;
-    if (!file) return refuse(REASON.NOT_OPEN, target && typeof target.reason === 'string' ? target.reason.slice(0, 300) : '');
+    if (!file) return refuse(REASON.NOT_OPEN, target && typeof target.reason === 'string' ? sliceWhole(target.reason, 300) : '');
     let st;
     try {
       st = d.statFile(file);

@@ -34,6 +34,7 @@
 // simulate failing reads (vault-knows.test.js).
 
 const nodePath = require('path');
+const { sliceWhole } = require('../slice-whole');
 
 const MAX_WALK_FILES = 5000;
 const MAX_DEPTH = 12;
@@ -73,7 +74,7 @@ const CONTROL_ANY = new RegExp(`[\\x00-\\x1f\\x7f${INVISIBLE}]`);
 
 function clean(text, max = MAX_TEXT) {
   const s = String(text == null ? '' : text).replace(CONTROL_RE, '').replace(/\s+/g, ' ').trim();
-  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+  return s.length > max ? `${sliceWhole(s, max - 1)}…` : s;
 }
 
 function errCode(e) {

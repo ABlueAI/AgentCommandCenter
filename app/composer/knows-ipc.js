@@ -17,6 +17,7 @@
 // main.js wires it (knows-ipc.test.js).
 
 const { obsidianUri } = require('./vault-knows');
+const { sliceWhole } = require('../slice-whole');
 
 const REPO_DECISIONS_URL = 'https://github.com/ABlueAI/AgentCommandCenter/blob/main/docs/DECISIONS.md';
 const MAX_PHRASE = 400;
@@ -60,7 +61,7 @@ function createKnowsIpc(deps) {
       if (r && r.ok === false) note(channel, r);
       return r;
     } catch (e) {
-      const r = { ok: false, reason: 'internal-error', detail: e && e.message ? String(e.message).slice(0, 200) : 'unknown' };
+      const r = { ok: false, reason: 'internal-error', detail: e && e.message ? sliceWhole(e.message, 200) : 'unknown' };
       note(channel, r);
       return r;
     }
@@ -98,7 +99,7 @@ function createKnowsIpc(deps) {
       await d.openExternal(url);
       return { ok: true };
     } catch (e) {
-      const out = { ok: false, reason: 'open-failed', detail: e && e.message ? String(e.message).slice(0, 200) : 'unknown' };
+      const out = { ok: false, reason: 'open-failed', detail: e && e.message ? sliceWhole(e.message, 200) : 'unknown' };
       note('knows-open', out);
       return out;
     }
@@ -109,14 +110,14 @@ function createKnowsIpc(deps) {
     if (g) return g;
     let dir;
     try { dir = await d.chooseFolder(); } catch (e) {
-      const out = { ok: false, reason: 'picker-failed', detail: e && e.message ? String(e.message).slice(0, 200) : 'unknown' };
+      const out = { ok: false, reason: 'picker-failed', detail: e && e.message ? sliceWhole(e.message, 200) : 'unknown' };
       note('knows-choose-vault', out);
       return out;
     }
     if (dir === null || dir === undefined) return { ok: false, reason: 'cancelled' };
     if (typeof dir !== 'string' || !dir) return { ok: false, reason: 'picker-failed', detail: 'no folder' };
     try { d.saveVaultDir(dir); } catch (e) {
-      const out = { ok: false, reason: 'settings-write-failed', detail: e && e.message ? String(e.message).slice(0, 200) : 'unknown' };
+      const out = { ok: false, reason: 'settings-write-failed', detail: e && e.message ? sliceWhole(e.message, 200) : 'unknown' };
       note('knows-choose-vault', out);
       return out;
     }
