@@ -35,14 +35,20 @@ const noMentions = (text) => String(text).replace(/@(?=[A-Za-z0-9])/g, 'at-');
 // ---------- per-PR facts (pure) ----------
 
 // pr: GET /pulls/{n} plus what the API layer adds: checks (check runs on the head), headDate (the
-// head commit's committer date: GitHub gives no push time over REST, so this stands in for it),
+// head commit's committer date: GitHub gives no push time over REST, so this and the first check
+// run's start stand in for it),
 // comments (issue comments), reviews, reviewComments, reactions (on the PR), blockers ({ n: state }
 // for the PRs a waits-for-merge line names).
 function facts(pr, now) {
   const labels = (pr.labels || []).map((l) => (typeof l === 'string' ? l : l.name));
-  const head = t(pr.headDate);
   // The dispatcher's own jobs post check runs on PR heads too; they are not the PR's CI.
   const checks = (pr.checks || []).filter((c) => !/^dispatcher-/.test(c.name || ''));
+  // When the head arrived: its commit date, or the first CI check run on it if that started later (a
+  // head committed before the last reviews but pushed after them; Codex finding on 29946b5). This is
+  // docs/RUNNER.md's "Reviewed head" fallback: after the first check run on the head started.
+  const firstCheck = Math.min(...checks.map((c) => t(c.started_at || c.created_at)).filter(Number.isFinite));
+  const head = Number.isFinite(firstCheck) ? Math.max(t(pr.headDate) || 0, firstCheck) : t(pr.headDate);
+  const headSha = (pr.head && pr.head.sha) || '';
   const done = checks.filter((c) => c.status === 'completed');
   const failedCheck = done.some((c) => ['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure'].includes(c.conclusion));
   const ciGreen = checks.length > 0 && done.length === checks.length && !failedCheck;
@@ -73,7 +79,11 @@ function facts(pr, now) {
   // Only a line whose value starts with it: "no (... READY TO MERGE once #12 merges)" is not ready.
   const saysReady = /^(READY TO MERGE|yes)\b/.test(readyLine.trim());
   const reviewCapped = /review cap reached/i.test(readyLine);
-  const reviews = (pr.comments || []).filter((c) => c.user && isAgentLogin(c.user.login) && /^#{1,3}\s*Independent review \(Opus\)/m.test(c.body || ''));
+  // A review naming another commit on its "Reviewed head:" line never covers this head, whenever
+  // it was posted; one without the line counts only if posted after the head arrived (see above).
+  const namedHead = (c) => (/^[\s*-]*Reviewed head:?\**\s*`?([0-9a-f]{7,40})/mi.exec(c.body || '') || [])[1];
+  const reviews = (pr.comments || []).filter((c) => c.user && isAgentLogin(c.user.login) && /^#{1,3}\s*Independent review \(Opus\)/m.test(c.body || ''))
+    .filter((c) => { const n = namedHead(c); return !n || (headSha && headSha.startsWith(n)); });
   const reviewedHead = reviews.some((c) => t(c.created_at) > head);
   // The loop is finished only when the newest review since the head leaves no high or medium finding
   // open: every "Verdict:" line counts 0 critical, 0 high and 0 medium (or says "no findings"), or

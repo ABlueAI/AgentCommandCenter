@@ -36,6 +36,24 @@ function pr(n, over = {}) {
 const review = (min, verdict = 'Verdict: no findings') => ({ user: { login: d.AGENT }, created_at: ago(min), body: `## Independent review (Opus)\n\nRun 1\n\n### pr-reviewer: ${verdict}` });
 const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_at: ago(min) });
 
+// ---------- the head's arrival time and the reviewed head (Codex finding on 29946b5) ----------
+{
+  // Committed 120 minutes ago, but its first CI check started 30 minutes ago: it was pushed after
+  // reviews and a 👍 given 60 minutes ago, which covered the previous head.
+  const late = [{ status: 'completed', conclusion: 'success', started_at: ago(30) }, { status: 'completed', conclusion: 'success', started_at: ago(25) }];
+  const f = d.facts(pr(1, { checks: late, comments: [review(60)], reactions: [thumb(60)] }), NOW);
+  assert(!f.codexThumb, 'a 👍 given before the head\'s first check run started does not pass a head committed earlier');
+  assert(!f.reviewDone && !f.reviewedHead, 'an Opus review posted before the head\'s first check run started does not cover it');
+  const g = d.facts(pr(1, { checks: late, comments: [review(10)], reactions: [thumb(10)] }), NOW);
+  assert(g.codexThumb && g.reviewDone, 'a 👍 and a review after the first check run started still count');
+  const named = (min, sha) => ({ ...review(min), body: `## Independent review (Opus)\n\nReviewed head: ${sha}\n\nVerdict: no findings` });
+  assert(!d.facts(pr(1, { comments: [named(10, 'abcdef1234')] }), NOW).reviewDone, 'a review naming another commit does not cover the head, even when posted after it');
+  assert(d.facts(pr(1, { comments: [named(10, 'sha1')] }), NOW).reviewDone, 'a review naming the head covers it');
+  assert(d.facts(pr(1, { checks: late, comments: [{ ...named(60, 'sha1'), body: named(60, 'sha1').body.replace('Reviewed head:', '- **Reviewed head:**') }] }), NOW).reviewedHead === false, 'a named review still has to postdate the head\'s arrival');
+  assert(!d.mergeList({ open: [pr(2, { checks: late, comments: [review(60)], reactions: [thumb(60)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 2), 'a head pushed after the old passes is not on the Merge list');
+  assert(d.mergeList({ open: [pr(3, { checks: late, comments: [review(10)], reactions: [thumb(10)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 3), 'the same PR with its passes after the push is on the Merge list');
+}
+
 // ---------- step 0 d: builder steps ----------
 {
   const steps = (p) => d.builderSteps(p, d.facts(p, NOW));
