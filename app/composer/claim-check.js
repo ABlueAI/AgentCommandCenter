@@ -24,6 +24,7 @@
 const crypto = require('crypto');
 const path = require('path');
 const gitHardening = require('../git-hardening');
+const { sliceWhole } = require('../slice-whole');
 const cr = require('./codex-review');
 const { RECEIPT_FENCE, CERTAINTY_LABELS, CLAIM_CHECK_STATES: CHECK_STATES } = require('./contracts');
 
@@ -103,7 +104,7 @@ function ciFromCheckRuns(json, head) {
   if (typeof head !== 'string' || !/^[0-9a-f]{40}$/.test(head)) return fail('no head commit to check');
   if (!json || typeof json !== 'object' || !Array.isArray(json.check_runs)) return fail('the check-runs answer has no check_runs list');
   if (!Number.isInteger(json.total_count) || json.total_count !== json.check_runs.length) {
-    return fail(`the answer lists ${json.check_runs.length} of ${String(json.total_count).slice(0, 12)} check runs`);
+    return fail(`the answer lists ${json.check_runs.length} of ${sliceWhole(String(json.total_count), 12)} check runs`);
   }
   const failed = [], pending = [];
   for (const run of json.check_runs) {
