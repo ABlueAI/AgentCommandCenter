@@ -793,6 +793,70 @@ console.log('rule gate: rework run 1 fixes (state, commits and the real hook)');
     'HR-4: a failed call\'s rate-limit reply saves the stop (real hook, PostToolUseFailure)');
 }
 
+console.log('rule gate: rework run 2 fixes');
+{
+  // Rate-limit shapes count only at the start of a line in a failed shell call's output.
+  for (const [label, line] of [
+    ['go-gh\'s shape', 'app/rule-gate.test.js:1045:    error: \'Exit code 1\\npull request create failed: HTTP 403: API rate limit exceeded for user ID 1.\''],
+    ['the API URL shape', 'app/rule-gate.test.js:1040:    error: \'POST https://api.github.com/repos/o/r/issues/5/comments: 403 You have exceeded a secondary rate limit\''],
+    ['the JSON error body', 'app/rule-gate.test.js:486:    tool_response: { stdout: \'{"message":"You have exceeded a secondary rate limit.","status":"403"}\''],
+  ]) {
+    const env = acked();
+    const m = gate.postCheck({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'git grep -n "rate limit" -- app; node app/rule-gate.test.js' },
+      error: `Exit code 1\n${line}` }, env);
+    assert(m === null && gate.decide(comment(5, 'hi'), env).code === 0, `HR-4: ${label} quoted after a grep prefix in a failed call doesn't set the stop`);
+  }
+  const je = acked();
+  const jm = gate.postCheck({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'gh api repos/o/r/issues/5/comments -f body=x' },
+    error: 'Exit code 1\n{"message":"You have exceeded a secondary rate limit.","documentation_url":"https://docs.github.com","status":"403"}' }, je);
+  assert(jm && gate.decide(comment(5, 'hi'), je).code === 2, 'HR-4: a failed call whose output line is GitHub\'s JSON rate-limit body sets the stop');
+
+  // "Move" or "Copy" in a title is not a command that writes the body file.
+  const we = acked();
+  fs.writeFileSync(path.join(we.projectDir, 'b.md'), 'A plain body.');
+  let r = gate.decide(bash("gh api repos/o/r/issues/5/comments -f title='S12: Move the sweeper' -F body=@b.md"), we);
+  assert(r.code === 0, 'a title holding "Move" is not a command that writes the body file');
+  r = gate.decide(bash('gh pr comment 5 --body-file b.md # Copy edits b.md'), we);
+  assert(r.code === 0, 'the word "Copy" before the body file\'s name is not a writer');
+  r = gate.decide(bash("sed -i 's/a/b/' b.md && gh pr comment 5 --body-file b.md"), we);
+  assert(r.code === 2 && r.stderr.includes('earlier call'), 'a body file edited in place by the same command is refused');
+  r = gate.decide({ hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: { command: 'Get-Content d.md | Out-File b.md; gh pr comment 5 --body-file b.md' } }, we);
+  assert(r.code === 2 && r.stderr.includes('earlier call'), 'a body file written by Out-File in the same command is refused');
+
+  // An unquoted heredoc is expanded by bash, so one holding "$" or a backtick can't be read.
+  r = gate.decide(bash('gh pr comment 5 --body "$(cat <<EOF\n$(cat review.md)\nEOF\n)"'), acked());
+  assert(r.code === 2 && r.stderr.includes('unquoted heredoc'), 'a substitution inside an unquoted heredoc body is refused');
+  r = gate.decide(bash('gh pr comment 5 --body "$(cat <<EOF\nNotes: $NOTE\nEOF\n)"'), acked());
+  assert(r.code === 2 && r.stderr.includes('can\'t'), 'a variable inside an unquoted heredoc body is refused');
+  r = gate.decide(bash('gh pr comment 5 --body "$(cat <<EOF\nPlain text only.\nEOF\n)"'), acked());
+  assert(r.code === 0, 'an unquoted heredoc with nothing to expand passes');
+  r = gate.decide(bash(`gh pr comment 5 --body "$(cat <<EOF\nPlain ${HANDLE}\nEOF\n)"`), acked());
+  assert(r.code === 2 && r.stderr.includes('HR-7'), 'HR-7: the handle in an unquoted heredoc with nothing to expand is still read');
+  r = gate.decide(bash("gh pr comment 5 --body-file - <<EOF\nhi $NOTE\nEOF"), acked());
+  assert(r.code === 2 && r.stderr.includes('unquoted'), 'a stdin heredoc with an unquoted delimiter and a "$" is refused');
+  r = gate.decide(bash("gh pr comment 5 --body-file - <<'EOF'\nIt costs $5 and `x` is fine.\nEOF"), acked());
+  assert(r.code === 0, 'a stdin heredoc with a quoted delimiter is literal text and passes');
+  // A quoted heredoc's own ")", apostrophes and backticks are body text, not shell code.
+  r = gate.decide(bash("gh issue comment 5 --body \"$(cat <<'EOF'\n1) it's fixed\n2) `x` is renamed\nEOF\n)\""), acked());
+  assert(r.code === 0, 'a quoted heredoc body with "1)", an apostrophe and backticks passes');
+  r = gate.decide(bash("gh pr comment 5 --body \"$(cat <<'EOF'\n1) it's fixed\nEOF\n)$(cat extra.md)\""), acked());
+  assert(r.code === 2 && r.stderr.includes('command substitution'), 'a real substitution after a quoted heredoc body is still found');
+
+  // A GraphQL query made by a command substitution isn't a read.
+  r = gate.decide(bash('gh api graphql -f query="$(cat q.graphql)"'), acked());
+  assert(r.code === 2 && r.stderr.includes('GraphQL'), 'a GraphQL query made by a command substitution is refused');
+  r = gate.decide(bash('gh api graphql -f query="$(cat q.graphql)"'), acked({ facts: { login: () => 'ABlueAI' } }));
+  assert(r.code === 2, 'a GraphQL call from a substitution under the ABlueAI login is refused');
+  r = gate.decide(bash("gh api graphql -f query='query { viewer { login } }'"), acked({ facts: { login: () => 'ABlueAI' } }));
+  assert(r.code === 0, 'an inline GraphQL read is still a read');
+  r = gate.decide(bash(`gh api graphql -f query="$(cat <<'EOF'\nmutation { addComment(input: {subjectId: "x", body: "${HANDLE}"}) { clientMutationId } }\nEOF\n)"`), acked());
+  assert(r.code === 2 && r.stderr.includes('HR-7'), 'HR-7: a GraphQL mutation in a quoted heredoc is read');
+
+  // A literal "$" is refused with a reason that doesn't claim it is a variable.
+  r = gate.decide(bash("gh pr comment 5 --body 'costs $5'"), acked());
+  assert(r.code === 2 && r.stderr.includes('holds a "$"'), 'a literal "$" in an inline body is refused, saying it holds a "$"');
+}
+
 // --- wiring -------------------------------------------------------------------------------------
 console.log('rule gate: wiring in .claude/settings.json');
 {

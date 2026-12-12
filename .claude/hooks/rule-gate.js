@@ -30,18 +30,21 @@
 //       429 rate limit or abuse detection, every later GitHub write in the session is refused. The
 //       hourly count (24 pushes, 120 writes) has no program guard here: Blue took it out of R6 on
 //       2026-12-11 (PR #676) for an exact count built in issue #681; until then each session counts
-//       as AGENTS.md "Count before writing" says. A reply counts only in GitHub's own shapes (gh's
-//       "(HTTP 403)" line, go-gh's "HTTP 403:", "https://api.github.com/...: 403", or GitHub's JSON
-//       error body), so rule text quoted in a reply never sets the stop; a rate-limit reply from
-//       `git push` itself isn't one of those shapes and isn't read.
+//       as AGENTS.md "Count before writing" says. A shell call's reply counts only in GitHub's own
+//       shapes at the start of a line (gh's "gh: ... (HTTP 403)", go-gh's "HTTP 403: ...", or a
+//       whole JSON error body; a GitHub MCP tool's error counts on any line), so rule text quoted
+//       in a reply or a grep hit never sets the stop; a rate-limit reply from `git push` itself
+//       isn't one of those shapes and isn't read.
 //     - HR-5 and HR-7: GitHub text going out is refused if it holds a token pattern or Codex's
 //       handle: comment and PR bodies and titles, label names and descriptions, release notes,
 //       GraphQL queries and fields (a body from stdin, /dev/stdin included, is read from the whole
 //       command, heredoc included), commit messages and the branch name being pushed. The whole
 //       command is also checked, so text that the parsed words lose (inside `$(...)`, or after a
-//       PowerShell escape such as `n, which is decoded first) is still seen; a body made from a
-//       variable or a command substitution other than a heredoc `cat` is refused, since what it
-//       sends can't be read. Lines added to files
+//       PowerShell escape such as `n, which is decoded first) is still seen. Text it can't read is
+//       refused: an inline value holding "$", a command substitution other than a heredoc `cat`,
+//       an unquoted heredoc whose body holds "$" or a backtick (bash fills those in), and a
+//       GraphQL query made by a substitution. Heredoc bodies are taken out before substitutions
+//       are looked for, so a body's own ")" or backticks aren't read as shell code. Lines added to files
 //       are checked for token patterns only (AGENTS.md lets repo files keep the handle); a match in
 //       a test file is a notice, since tests hold token-shaped fixtures. A comment body carrying the
 //       Codex-lane sentence "Act only on this comment." passes the handle check with a notice.
@@ -162,7 +165,13 @@ function readBodyFile(file, ctx) {
   if (/[$%`]/.test(file)) refuse(`the body file ${file} is named through a variable, which the gate can't read before the command runs. Name the file directly.`);
   if (isNetworkPath(file) || isNetworkPath(ctx.dir)) refuse(`the body file ${file} is on a network path, and the gate never opens one before a command is approved. Copy it to a local file first.`);
   const base = path.basename(file);
-  if (new RegExp(`(>>?|\\btee\\b(\\s+-a)?|Out-File|Set-Content|Add-Content|\\b(cp|mv|copy|move|Copy-Item|Move-Item|cpi|sed\\s+-i)\\b[^\\n;&|]*)\\s*['"]?[^\\s'"]*${escapeRe(base)}`, 'i').test(ctx.command)) {
+  // A redirect or tee straight into the file, or a copy, move, in-place edit or PowerShell write
+  // whose program starts a command and names the file; "Move" in a PR title is not a writer
+  // (pr-reviewer, rework run 2).
+  const fileTok = `['"]?[^\\s'"]*${escapeRe(base)}['"]?(?=\\s|$|[;&|)])`;
+  const redirect = new RegExp(`(>>?|\\btee\\b(\\s+-a)?)\\s*${fileTok}`, 'i');
+  const writer = new RegExp(`(^|[;&|\\n])\\s*(cp|mv|copy|move|copy-item|move-item|cpi|sed\\s+-i\\S*|out-file|set-content|add-content)\\s([^\\n;&|]*?\\s)?${fileTok}`, 'i');
+  if (redirect.test(ctx.command) || writer.test(ctx.command)) {
     refuse(`this command writes ${file} and posts it in the same call, so the gate would read the old text. Write the body file in an earlier call, then post it.`);
   }
   const full = path.resolve(ctx.dir, file);
@@ -241,9 +250,15 @@ function classifyGhApi(args, ctx) {
   let r;
   // GraphQL is a write unless its query was read (inline, from a file or --input) and holds no
   // mutation; a write's query and variables are checked as GitHub text (typescript-reviewer, rework run 1).
+  // A query made by a command substitution reads as empty here, so it can't count as a read: the
+  // call is then a write the gate can't read, and is refused (found while writing the TLDR for
+  // rework run 2: it passed every check, the login included).
   if (graphql) {
-    const readOnly = typeof query === 'string' && !ctx.stdinBody && !/\bmutation\b/i.test(query);
-    return readOnly ? null : { action: 'write', text: [query || '', ...text], inline, repo: null };
+    const madeBySubst = substitutions(ctx.command || '', ctx.mode).some((t) => !readableHeredocCat(t));
+    const readOnly = typeof query === 'string' && query.trim() !== '' && !madeBySubst && !ctx.stdinBody && !/\bmutation\b/i.test(query);
+    if (readOnly) return null;
+    return { action: 'write', text: [query || '', ...text], inline, repo: null,
+      unreadable: madeBySubst ? 'the GraphQL call sits beside a command substitution, so its query can\'t be read before the command runs' : null };
   }
   if (rest === 'pulls' && verb === 'POST') return { action: 'pr-create', target: fields.head || null, text, inline, repo };
   if ((r = /^pulls\/(\d+)\/ccr\/ready_for_review$/.exec(rest))) return { action: 'pr-ready', target: r[1], pr: r[1], text, inline, repo };
@@ -360,6 +375,7 @@ function stdinTexts(command) {
   const m = /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n([\s\S]*?)\n[ \t]*\2[ \t]*(?:\n|$)/.exec(command);
   if (!m) refuse('this GitHub write reads its body from stdin through a pipe or a redirect, which the gate can\'t read before it runs. Write the body to a file and pass the file (--input <file>, --body-file <file> or -F body=@<file>).');
   const body = m[3];
+  if (m[1] === '' && /[$`]/.test(body)) refuse('this GitHub write reads its body from a heredoc whose delimiter is unquoted, and the body holds "$" or a backtick, which the shell fills in after the gate reads it. Quote the delimiter (<<\'EOF\') or write the body to a file.');
   const out = [command, body];
   try {
     const obj = JSON.parse(body);
@@ -379,12 +395,59 @@ function commandWords(command, mode, sctx) {
   return (mode === 'ps' ? guard.splitPowerShell : guard.splitCommands)(command, 0, sctx);
 }
 
+// Heredoc bodies, taken out of a bash call's text before its substitutions are looked for, so a
+// body's own `)`, quotes and backticks aren't read as shell code (pr-reviewer, rework run 2). A
+// quoted body is literal text, which the raw-command check reads. An unquoted body is expanded by
+// bash, so one holding `$` or a backtick is replaced by a marker that counts as unreadable; one
+// holding neither is literal too. A delimiter line that never comes leaves the text as it was.
+const HEREDOC_OP = /<<(-?)[ \t]*(['"]?)([A-Za-z_]\w*)\2/g;
+const UNQUOTED_MARK = '$(an unquoted heredoc whose text the shell expands)';
+function stripHeredocs(s) {
+  const isOp = (m) => s[m.index - 1] !== '<' && s[m.index + 2] !== '<';
+  let out = ''; let pos = 0;
+  const re = new RegExp(HEREDOC_OP.source, 'g');
+  let m;
+  while ((m = re.exec(s))) {
+    if (!isOp(m)) continue;
+    const nl = s.indexOf('\n', m.index);
+    if (nl === -1) break;
+    const line = new RegExp(HEREDOC_OP.source, 'g');
+    line.lastIndex = m.index;
+    const pending = [];
+    let p;
+    while ((p = line.exec(s)) && p.index < nl) if (isOp(p)) pending.push({ tabs: p[1] === '-', quoted: p[2] !== '', delim: p[3] });
+    let after = nl; const kept = []; let ok = true;
+    for (const h of pending) {
+      const start = after + 1; let cur = start; let found = false;
+      while (cur <= s.length) {
+        const next = s.indexOf('\n', cur); const end = next === -1 ? s.length : next;
+        let l = s.slice(cur, end).replace(/\r$/, '');
+        if (h.tabs) l = l.replace(/^\t+/, '');
+        if (l === h.delim) {
+          const body = s.slice(start, cur);
+          if (!h.quoted && /[$`]/.test(body)) kept.push(UNQUOTED_MARK);
+          kept.push(l);
+          after = end; found = true; break;
+        }
+        if (next === -1) break;
+        cur = next + 1;
+      }
+      if (!found) { ok = false; break; }
+    }
+    if (!ok) break;
+    out += s.slice(pos, nl) + '\n' + kept.join('\n');
+    pos = after;
+    re.lastIndex = after;
+  }
+  return out + s.slice(pos);
+}
+
 // Command substitutions in a call's raw text, outside single quotes and escapes: `$(...)` and
 // (Bash) backticks; PowerShell's `$(...)`, `@(...)` and `(...)` given to an option. Returns their
 // inner texts. The splitter drops them from the word they sit in, so the gate can't see what text
 // they make (typescript-reviewer, rework run 1).
 function substitutions(command, mode) {
-  const s = String(command); const out = []; let sq = false; let dq = false;
+  const s = mode === 'ps' ? String(command) : stripHeredocs(String(command)); const out = []; let sq = false; let dq = false;
   const closeParen = (from) => {
     let depth = 1;
     for (let j = from; j < s.length; j++) {
@@ -406,7 +469,13 @@ function substitutions(command, mode) {
   return out;
 }
 // `$(cat <<'EOF' ... EOF)`: its text is in the command itself, which the gate checks as a whole.
+// With an unquoted delimiter bash expands `$` and backticks in it, so then it is readable only
+// when it holds neither (pr-reviewer, rework run 2).
 const HEREDOC_CAT = /^\s*cat\s+<<-?\s*(['"]?)[A-Za-z_]\w*\1/;
+function readableHeredocCat(t) {
+  const m = HEREDOC_CAT.exec(t);
+  return !!m && (m[1] !== '' || !/[$`]/.test(t.slice(m[0].length)));
+}
 
 // PowerShell's escapes (`n, `t and so on) as the text GitHub receives, so a handle or READY TO
 // MERGE after one is still at the start of a line (typescript-reviewer, rework run 1).
@@ -830,10 +899,11 @@ const GITHUB_WRITES = new Set(['push', 'pr-create', 'pr-ready', 'comment', 'writ
 // Text a shell call sends that the gate can't read: an inline value with a variable, or one beside
 // a command substitution other than `$(cat <<'EOF' ... EOF)` (whose text the raw command holds).
 function unreadableText(hit) {
+  if (hit.unreadable) return hit.unreadable;
   if (!hit.shell || !(hit.inline || []).length) return null;
   const v = hit.inline.find((x) => /\$/.test(String(x)));
-  if (v !== undefined) return `a text value uses a variable (${String(v).slice(0, 40)})`;
-  if (substitutions(hit.shell.raw, hit.shell.mode).some((t) => !HEREDOC_CAT.test(t))) return 'its text sits beside a command substitution, whose output the gate can\'t see before the command runs';
+  if (v !== undefined) return `a text value holds a "$" (${String(v).slice(0, 40)}), which the gate can't tell from a variable the shell fills in`;
+  if (substitutions(hit.shell.raw, hit.shell.mode).some((t) => !readableHeredocCat(t))) return 'its text sits beside a command substitution or an unquoted heredoc, whose output the gate can\'t see before the command runs';
   return null;
 }
 
@@ -968,11 +1038,11 @@ function postCheck(input, env) {
   // stderr and to PostToolUseFailure's error text, since gh exits non-zero on it.
   const lines = (t) => String(t || '').split('\n');
   const anyShape = RATE_LIMIT_LINE;
-  // A failed call's error text: gh api's line, go-gh's "HTTP 403: ..." (gh pr, gh issue), an
-  // MCP server's "POST https://api.github.com/...: 403 ..." or an API error body
-  // (silent-failure-hunter, rework run 1). An MCP tool's error is GitHub's answer, so any line counts.
-  const failShape = (l) => RATE_LIMIT.test(l) && (/^\s*gh: .*\(HTTP (403|429)\)/.test(l) || /\bHTTP (403|429):/.test(l)
-    || /https:\/\/api\.github\.com\/\S*: (403|429)\b/.test(l) || (/"message"/.test(l) && /"status"\s*:\s*"?(403|429)/.test(l)));
+  // A failed shell call's error text: a line that starts with gh api's "gh: ... (HTTP 403)",
+  // starts with go-gh's "HTTP 403: ..." (gh pr, gh issue; after an optional "<words> failed: "), or
+  // is a whole API error body (silent-failure-hunter, rework run 1). Each must start its line, so a
+  // grep hit ("path:line: ...") or a quote in printed text never counts (pr-reviewer, rework run
+  // 2). An MCP tool's error is GitHub's answer, so there any line counts (the URL shape included).
   const ghLine = (l) => /^gh: .*\(HTTP (403|429)\)$/.test(l);
   const errorBody = (l) => {
     try {
@@ -980,6 +1050,8 @@ function postCheck(input, env) {
       return !!o && typeof o === 'object' && typeof o.message === 'string' && /^(403|429)$/.test(String(o.status));
     } catch { return false; }
   };
+  const failShape = (l) => RATE_LIMIT.test(l) && (/^gh: .*\(HTTP (403|429)\)/.test(l)
+    || /^(?:[A-Za-z][\w -]* failed: )?HTTP (403|429): /.test(l) || errorBody(l.trim()));
   const onlyGhError = (t) => {
     const ls = lines(t).map((l) => l.trim()).filter(Boolean);
     return ls.length > 0 && ls.every((l) => ghLine(l) || errorBody(l)) && ls.some((l) => RATE_LIMIT.test(l));
