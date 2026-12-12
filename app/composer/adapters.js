@@ -1,12 +1,13 @@
 'use strict';
 
 // S76: the six-call provider adapter (re-scout item 1; contracts.js "The six-call provider
-// adapter"): the Claude half in full, and Codex `start` and `resume` (S83 adds Codex's review lane).
+// adapter"): the Claude half in full, and Codex `start`; S83 the rest of Codex's review lane (which is never resumed).
 //
 // Every call that has a side effect writes its intent to the event log FIRST and does nothing if that
 // write fails (docs/COMPOSER-V1.md "V5": intent first). The adapter decides nothing about tiers,
 // models, lanes or authority: those are the dispatch server's checks (S77) and the launcher's
-// existing guards, which run inside `launch`. It never kills a process: `interrupt` sends Esc only,
+// existing guards, which run inside `launch` (except the Codex review lane's own launch-line checks,
+// S83: its model, effort and paths, below). It never kills a process: `interrupt` sends Esc only,
 // and there is no other call (assertAdapter refuses an adapter with a `kill`).
 //
 // Its dependencies are passed in, so the tests drive it without Electron or a real pane:
@@ -22,6 +23,10 @@
 //   lastMessage(pane_id)  the Stop hook's last_assistant_message for the pane, or undefined
 //   readReceipt(pane_id)  optional (S78): receipt-store.js read(), already checked; when given it is
 //                         used instead of lastMessage
+//   claimCheck(pane_id, receipt)  optional (S91, V4c): the receipt against git and CI
+//                         (claim-check.js compareReceipt); when given, every "ok" receipt carries its
+//                         answer as claim_check. A throw or a malformed answer is "not_checked" with
+//                         the reason, never a match.
 //   mintSessionId()       a new lower-case UUID (crypto.randomUUID in the app)
 //   fencedRoles           Set of fenced role names (main.js FENCED_ROLES)
 //   isPaused()            true while Pause all is on (then nothing is resumed); a throw or any
@@ -36,6 +41,7 @@
 const { sliceWhole } = require('../slice-whole');
 const { schemas, describeIssues, parseReceiptMessage, assertAdapter, REFUSAL_CODES } = require('./contracts');
 const { foldTasks, restartDecision } = require('./recovery');
+const codexReview = require('./codex-review');
 
 const PASTE_START = '\u001b[200~';
 const PASTE_END = '\u001b[201~';
@@ -109,7 +115,8 @@ function common(deps, provider) {
     if (!res || res.ok !== true) onFail((res && res.reason) || 'no answer from the event log');
   }
 
-  async function launchAndRecord(t, req) {
+  // accept(res): optional (S83); a reason when the launcher's answer doesn't confirm what was asked.
+  async function launchAndRecord(t, req, accept) {
     let res;
     try { res = await deps.launch(req); }
     catch (e) { res = { ok: false, reason: `the launcher threw: ${e && e.message ? e.message : String(e)}` }; }
@@ -122,6 +129,16 @@ function common(deps, provider) {
       let detail = reason;
       logAfter({ kind: 'refusal', tool: 'start_pane', code: 'launcher_guard_denied', message: sliceWhole(`${REFUSAL_CODES.launcher_guard_denied} (${reason})`, 500) },
         (why) => { detail = `${reason}; refusal not recorded: ${why}`; });
+      throw new AdapterError('launcher_guard_denied', detail);
+    }
+    const notAccepted = typeof accept === 'function' ? accept(res) : null;
+    if (notAccepted) {
+      // A pane runs, but not what was asked: recorded (so recovery and the card see it) and refused.
+      Object.assign(t, { pane_id: res.pane_id, session_id: null, last_state: 'starting', ever_ran: true, review: null });
+      book.put(t);
+      let detail = `pane ${res.pane_id} started, but ${notAccepted}; a pane may be running that is not the read-only review: check the open panes`;
+      logAfter({ kind: 'state', task_id: t.task_id, lane_id: t.lane_id, pane_id: res.pane_id, to: 'starting', reason: String(notAccepted).slice(0, 300) },
+        (why) => { detail += `; state not recorded: ${why}`; });
       throw new AdapterError('launcher_guard_denied', detail);
     }
     const warnings = [];
@@ -178,9 +195,10 @@ function common(deps, provider) {
     const gate = restartDecision(t, { fencedRoles: fenced, approval: a.approval || null,
       phraseCheck, auto: a.auto === true, paused: paused || a.paused === true });
     if (!gate.ok) throw new AdapterError(gate.code, gate.reason);
-    // A Codex task that no pane ever ran (Mako stopped between its intent and its launch, or the
-    // launch was refused) has no session id, because Codex makes one only once it starts: it starts
-    // fresh, as the recovery card's "start" says. A task whose pane ran but whose session id never
+    // Not reached for Codex since S83: its adapter refuses every restart of a review lane before this
+    // (the only Codex lane in v1); kept for a later Codex lane that may be restarted. There, a Codex
+    // task that no pane ever ran has no session id, because Codex makes one only once it starts: it
+    // would start fresh. A task whose pane ran but whose session id never
     // arrived is refused: starting it fresh would drop that session's work without saying so.
     const freshCodex = provider === 'codex' && t.ever_ran !== true;
     if (!t.session_id && !freshCodex) throw new AdapterError('launcher_guard_denied', 'no session on record to resume');
@@ -220,6 +238,19 @@ function common(deps, provider) {
   }
 
   return { book, fenced, logOrRefuse, logAfter, launchAndRecord, parseSpec, resume, once };
+}
+
+// S91: the claim check's answer for a receipt, checked against its contract. A throw or an answer
+// that doesn't fit is "not_checked" with the reason: never read as a match.
+async function claimCheckOf(check, paneId, receipt) {
+  const notChecked = (why) => ({ state: 'not_checked', mismatches: [], not_checked: [String(why).slice(0, 300)] });
+  let answer;
+  try { answer = await check(paneId, receipt); } catch (e) {
+    return notChecked(`claim check failed: ${e && e.message ? e.message : String(e)}`);
+  }
+  const parsed = schemas.ClaimCheck.safeParse(answer);
+  if (!parsed.success) return notChecked(`claim check gave a malformed answer: ${describeIssues(parsed.error)}`);
+  return parsed.data;
 }
 
 /** createClaudeAdapter(deps) -> the six calls for Claude Code panes. */
@@ -293,8 +324,10 @@ function createClaudeAdapter(deps) {
         ...(r.state === 'ok' ? { receipt: r.receipt } : {}), ...(r.state === 'unreadable' ? { reason: sliceWhole(String(r.reason), 300) } : {}) };
       const warnings = [];
       c.logAfter(event, (reason) => warnings.push(`receipt not recorded: ${reason}`));
+      const check = r.state === 'ok' && typeof deps.claimCheck === 'function' ? await claimCheckOf(deps.claimCheck, paneId, r.receipt) : null;
       return { pane_id: paneId, receipt_state: r.state, ...(r.state === 'ok' ? { receipt: r.receipt } : {}),
-        ...(r.state === 'unreadable' ? { reason: r.reason } : {}), ...(r.why ? { why: r.why } : {}), ...(warnings.length ? { warnings } : {}) };
+        ...(r.state === 'unreadable' ? { reason: r.reason } : {}), ...(check ? { claim_check: check } : {}),
+        ...(r.why ? { why: r.why } : {}), ...(warnings.length ? { warnings } : {}) };
     },
 
     resume: c.resume,
@@ -310,27 +343,169 @@ function createClaudeAdapter(deps) {
   return assertAdapter(adapter, 'Claude adapter');
 }
 
-/** createCodexAdapter(deps) -> Codex `start` and `resume`; the other four are S83's. */
+/** createCodexAdapter(deps) -> the six calls for Codex panes: the read-only review lane (S83). */
+// In v1 every Codex lane is the review lane (docs/COMPOSER-V1.md "V6"; dispatch-policy codexLane):
+// `codex exec --sandbox read-only --output-last-message <file>`, briefed once when it starts, done
+// when the process ends. Besides the common dependencies it takes:
+//   write(pane_id, data)   the PTY write path (Esc for interrupt)
+//   review                 codex-review.js createReviewFiles({ root }): prepare(), ended(), read()
+//   codexVersion()         the installed Codex CLI's version ("0.142.3"), or a promise of it (it may
+//                          be read once and cached); the lane is pinned to it
+//   launch(req)            as for Claude, and for a review lane it must run req.codex_review.command
+//                          and answer codex_review: true; any other answer is refused (fail closed)
+//   now()                  optional clock
+// `status(pane_id)` here only says whether the pane is still open (null when it is gone): Codex has
+// no pane-status hooks, so the state comes from the exit file the launch line writes.
 function createCodexAdapter(deps) {
   const c = common(deps, 'codex');
-  const notBuilt = (call) => async () => { throw new AdapterError('not_built', `Codex ${call} is S83's`); };
+  need(deps, ['write', 'codexVersion']);
+  const rv = deps.review;
+  if (!rv || typeof rv.prepare !== 'function' || typeof rv.ended !== 'function' || typeof rv.read !== 'function') {
+    throw new TypeError('the Codex adapter needs the review lane\'s files (codex-review.js createReviewFiles)');
+  }
+  const now = typeof deps.now === 'function' ? deps.now : () => new Date();
+  const iso = () => now().toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+  function taskFor(paneId) {
+    if (!schemas.Id.safeParse(paneId).success) throw new AdapterError('invalid_arguments', 'not a pane id');
+    const t = c.book.pane(paneId);
+    if (!t) throw new AdapterError('unknown_pane');
+    return t;
+  }
+  // A refusal after the intent was written: recorded, then thrown, so a start that never launched
+  // is in the log with its reason.
+  function refuseStart(reason) {
+    let detail = reason;
+    c.logAfter({ kind: 'refusal', tool: 'start_pane', code: 'launcher_guard_denied', message: `${REFUSAL_CODES.launcher_guard_denied} (${reason})`.slice(0, 500) },
+      (why) => { detail = `${reason}; refusal not recorded: ${why}`; });
+    throw new AdapterError('launcher_guard_denied', detail);
+  }
+  const err = (e) => (e && e.message ? e.message : String(e)).slice(0, 200);
+  // The pane is closed: no answer, or a status that says gone.
+  const isGone = (live) => live === null || live === undefined || (typeof live === 'object' && live.state === 'gone');
+
   const adapter = {
-    async start(spec) {
+    // opts.brief: the review brief (codex-review.js buildReviewBrief), built by the dispatch core
+    // from the lane on the plan card. It goes into a file in Mako's review folder; the command line
+    // only names that file.
+    async start(spec, opts) {
       const s = c.parseSpec(spec);
-      // Codex makes its own session id; the launcher reports it when Codex has started.
+      const brief = opts && opts.brief;
+      if (typeof brief !== 'string' || brief.length === 0 || brief.length > codexReview.MAX_BRIEF_CHARS) {
+        throw new AdapterError('invalid_arguments', `a Codex review lane needs its brief (1 to ${codexReview.MAX_BRIEF_CHARS} characters) when it starts`);
+      }
+      // The pin (V6) and the launch line's own checks run before anything is recorded or written.
+      let version;
+      try { version = await deps.codexVersion(); } catch (e) { throw new AdapterError('launcher_guard_denied', `the Codex CLI's version could not be read: ${err(e)}`); }
+      const pin = codexReview.checkPin(version);
+      if (pin) throw new AdapterError('launcher_guard_denied', pin);
       return c.once(s, async () => {
         c.logOrRefuse({ kind: 'intent', action: 'start', task_id: s.task_id, lane_id: s.lane_id, provider: 'codex',
           model: s.model, effort: s.effort, tier: s.tier, repo: s.repo, ...(s.role ? { role: s.role } : {}) });
-        const t = { ...s, pane_id: null, session_id: null, last_state: null, ever_ran: false };
+        let files;
+        let line;
+        try { files = rv.prepare({ task_id: s.task_id, lane_id: s.lane_id, brief }); } catch (e) { refuseStart(`the review brief could not be written: ${err(e)}`); }
+        try { line = codexReview.reviewCommand({ model: s.model, effort: s.effort, briefFile: files.brief_file, outputFile: files.output_file, exitFile: files.exit_file }); } catch (e) { refuseStart(`the review lane's launch line was refused: ${err(e)}`); }
+        const t = { ...s, pane_id: null, session_id: null, last_state: null, ever_ran: false, review: files, since: iso() };
         c.book.put(t);
-        return c.launchAndRecord(t, { ...s, role: s.role || null, session_id: null, resume: false });
+        return c.launchAndRecord(t, { ...s, role: s.role || null, session_id: null, resume: false,
+          codex_review: { command: line.command, brief_file: files.brief_file, output_file: files.output_file, exit_file: files.exit_file } },
+        (res) => (res.codex_review === true ? null : 'the launcher did not confirm it ran the review lane\'s command'));
       });
     },
-    send: notBuilt('send'),
-    status: notBuilt('status'),
-    receipt: notBuilt('receipt'),
-    resume: c.resume,
-    interrupt: notBuilt('interrupt'),
+
+    // `codex exec` takes its brief when it starts and ends by itself: nothing is typed into it.
+    async send(paneId) {
+      taskFor(paneId);
+      throw new AdapterError('lane_runs_once', 'a Codex review lane runs once with the brief it started with; start a new review lane for another brief');
+    },
+
+    // working while Codex runs; turn_ended once its exit file exists (the pane stays open for Blue to
+    // read); gone once the pane is closed.
+    async status(paneId) {
+      const t = taskFor(paneId);
+      const base = { pane_id: paneId, model: t.model, effort: t.effort, tier: t.tier };
+      let live;
+      try { live = deps.status(paneId); } catch (e) { throw new AdapterError('unknown_pane', `the pane's state could not be read: ${err(e)}`); }
+      let state;
+      let reason;
+      if (isGone(live)) { state = 'gone'; reason = 'the pane is closed'; }
+      else if (!t.review) { state = 'working'; reason = 'not a confirmed review pane: Mako has no exit file for it, so read the pane'; }
+      else {
+        let ended;
+        try { ended = rv.ended(t.review) === true; } catch (e) { throw new AdapterError('unknown_pane', `the review's exit file could not be checked: ${err(e)}`); }
+        state = ended ? 'turn_ended' : 'working';
+        if (ended) reason = 'codex exec has ended';
+      }
+      const warnings = [];
+      if (t.last_state !== state) {
+        t.last_state = state;
+        t.since = iso();
+        // The end is recorded, so after a restart recovery folds a finished review as ended, not
+        // as running (Codex has no pane-status hooks to record it).
+        if (state === 'turn_ended' || state === 'gone') {
+          c.logAfter({ kind: 'state', task_id: t.task_id, lane_id: t.lane_id, pane_id: paneId, to: state, ...(reason ? { reason } : {}) },
+            (why) => warnings.push(`state not recorded: ${why}`));
+        }
+      }
+      if (warnings.length) reason = `${reason || state}; ${warnings.join('; ')}`.slice(0, 300);
+      return { ...base, state, since: t.since || iso(), ...(reason ? { reason } : {}) };
+    },
+
+    // The output file is the lane's receipt (V6). review_card is the findings card for the brain tab
+    // (the dispatch core passes it to Blue and never to the Composer).
+    async receipt(paneId) {
+      const t = taskFor(paneId);
+      let r;
+      if (!t.review) {
+        r = { receipt_state: 'unreadable', reason: 'no review output on record for this pane (it is not a confirmed review pane); read the pane' };
+      } else {
+        // Mako's own read failures are never charged to Codex (the lane watch's read_error).
+        // The card stays running and the dispatch core reads it again at the next tick.
+        let read;
+        let live;
+        let failed = null;
+        try { read = rv.read(t.review); } catch (e) { failed = `the review's files could not be read: ${err(e)}`; }
+        if (!failed) { try { live = deps.status(paneId); } catch (e) { failed = `the pane's state could not be read: ${err(e)}`; } }
+        if (failed) {
+          r = { receipt_state: 'unreadable', reason: failed, why: 'read_error' };
+          return { pane_id: paneId, receipt_state: 'unreadable', reason: failed, why: 'read_error',
+            review_card: codexReview.reviewCard({ lane_id: t.lane_id, result: r }) };
+        }
+        r = codexReview.reviewResult(read, { paneGone: isGone(live) });
+      }
+      const event = { kind: 'receipt', pane_id: paneId, receipt_state: r.receipt_state,
+        ...(r.receipt_state === 'ok' ? { receipt: r.receipt } : {}), ...(r.receipt_state === 'unreadable' ? { reason: r.reason } : {}) };
+      const warnings = [];
+      // Mako's own read error isn't a result: it is read again at the next tick, so it is not logged
+      // (one record per tick would fill the event log while an error lasts).
+      if (r.why !== 'read_error') c.logAfter(event, (reason) => warnings.push(`receipt not recorded: ${reason}`));
+      return { pane_id: paneId, receipt_state: r.receipt_state, ...(r.receipt_state === 'ok' ? { receipt: r.receipt } : {}),
+        ...(r.receipt_state === 'unreadable' ? { reason: r.reason } : {}), ...(r.why ? { why: r.why } : {}),
+        review_card: codexReview.reviewCard({ lane_id: t.lane_id, result: r }), ...(warnings.length ? { warnings } : {}) };
+    },
+
+    // A review lane is never restarted: S76's restart (`codex resume`, or a fresh `codex` for a lane
+    // that never ran) would start an ordinary Codex session, not the read-only review. Blue drops it
+    // and starts a new review from the plan card.
+    async resume(target) {
+      if (!target || typeof target !== 'object') throw new AdapterError('invalid_arguments', 'resume needs a task_id and lane_id');
+      const t = c.book.lane(target.task_id, target.lane_id);
+      if (!t) throw new AdapterError('unknown_plan', 'no such task in the event log');
+      if (t.provider !== 'codex') throw new AdapterError('invalid_arguments', `the task runs on ${t.provider}`);
+      throw new AdapterError('launcher_guard_denied', 'a Codex review lane is not restarted (a restart would not be the read-only review); Drop it and start a new review from the plan card');
+    },
+
+    // Esc only, as for Claude. `codex exec` may ignore it (the card says so); Mako never ends it.
+    async interrupt(paneId) {
+      const t = taskFor(paneId);
+      c.logOrRefuse({ kind: 'intent', action: 'interrupt', task_id: t.task_id, lane_id: t.lane_id, pane_id: t.pane_id,
+        provider: 'codex', model: t.model, effort: t.effort, tier: t.tier, ...(t.role ? { role: t.role } : {}) });
+      let res;
+      try { res = deps.write(paneId, ESC); } catch (e) { res = { ok: false, reason: err(e) }; }
+      if (!res || res.ok !== true) throw new AdapterError('unknown_pane', `the write failed: ${(res && res.reason) || 'no answer'}`);
+      return { pane_id: paneId, sent: 'esc' };
+    },
   };
   return assertAdapter(adapter, 'Codex adapter');
 }

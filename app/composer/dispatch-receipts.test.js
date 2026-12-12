@@ -17,6 +17,7 @@ const { createSendPath } = require('./send-path');
 const { createDispatchCore } = require('./dispatch-server');
 const { createReceiptStore, receiptReader } = require('./receipt-store');
 const { createLaneWatch, LONG_RUN_MS, RECEIPT_GRACE_MS } = require('./lane-watch');
+const { compareReceipt } = require('./claim-check');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -62,6 +63,7 @@ function rig(o = {}) {
     },
     status: (id) => live.get(id) || null,
     readReceipt: o.readThrows ? () => { throw new Error('EBUSY: the file is locked'); } : receiptReader(store, watch),
+    ...(o.claimCheck ? { claimCheck: o.claimCheck } : {}),
     mintSessionId: () => `00000000-0000-4000-8000-${String(++sids).padStart(12, '0')}`,
     isPaused: () => false,
   });
@@ -497,6 +499,60 @@ async function main() {
     r.clock.t += RECEIPT_GRACE_MS;
     await r.core.tickWatch();
     assert(!r.events.some((e) => e.type === 'rebrief_allowed' || e.type === 'no_receipt'), 'a turn Pause all ended is not a failure');
+  }
+
+  process.stdout.write('S91 (V4c): the receipt is checked against git and CI before Mako sees it\n');
+  {
+    const HEAD = 'c'.repeat(40);
+    const calls = [];
+    let git = { state: 'ok', files: ['app/a.js', 'app/sneaky.js'] };
+    const ci = { state: 'ok', head: HEAD, summary: 'fail', failed: ['App tests (Windows)'], pending: [] };
+    const r = rig({ claimCheck: async (paneId, receipt) => { calls.push(paneId); return compareReceipt(receipt, git, ci); } });
+    const { pane_id: pane } = await started(r, [LANE()]);
+    await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(pane, fenced(RECEIPT()));
+    const rr = await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    const cc = rr.ok && rr.ok.claim_check;
+    assert(cc && cc.state === 'mismatch' && calls[0] === pane, 'read_receipt carries the claim check for the receipt');
+    assert(cc.mismatches.some((m) => m.kind === 'file_not_in_receipt' && /sneaky/.test(m.detail)) && cc.mismatches.some((m) => m.kind === 'ci_failed'), 'a file the receipt hid and failing CI are both marked');
+    const marks = r.events.filter((e) => e.type === 'claim_check' && e.pane_id === pane);
+    assert(marks.length >= 1 && marks[0].mark.tone === 'red' && /claim mismatch \(2\)/.test(marks[0].mark.text) && marks[0].lane_id === 'l1', 'the node is marked red, with the lane');
+    await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    assert(r.events.filter((e) => e.type === 'claim_check' && e.pane_id === pane).length === marks.length, 'the same mark is told once, not on every read');
+    git = { state: 'unreadable', reason: 'git unreadable: index locked' };
+    ci.summary = 'pass'; ci.failed = [];
+    const again = await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    const amber = r.events.filter((e) => e.type === 'claim_check' && e.pane_id === pane).pop();
+    assert(again.ok.claim_check.state === 'not_checked' && amber.mark.tone === 'amber' && amber.mark.text === 'not cross-checked (git unreadable: index locked)', 'git unreadable marks the node "not cross-checked (reason)", never checked');
+  }
+  {
+    const r = rig({ claimCheck: async () => { throw new Error('gh is not signed in'); } });
+    const { pane_id: pane } = await started(r, [LANE()]);
+    await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(pane, fenced(RECEIPT()));
+    const rr = await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    assert(rr.ok.receipt_state === 'ok' && rr.ok.claim_check.state === 'not_checked' && /claim check failed: gh is not signed in/.test(rr.ok.claim_check.not_checked[0]), 'a claim check that throws is "not checked" with its reason, and the receipt still comes through');
+  }
+  {
+    const r = rig({ claimCheck: async () => ({ state: 'match', mismatches: [{ kind: 'ci_failed', detail: 'x' }], not_checked: [] }) });
+    const { pane_id: pane } = await started(r, [LANE()]);
+    await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(pane, fenced(RECEIPT()));
+    const rr = await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    assert(rr.ok.claim_check.state === 'not_checked' && /malformed/.test(rr.ok.claim_check.not_checked[0]), 'a malformed answer ("match" with a mismatch) is "not checked", never a match');
+  }
+  {
+    let called = 0;
+    const r = rig({ claimCheck: async () => { called++; return { state: 'match', mismatches: [], not_checked: [] }; } });
+    const { pane_id: pane } = await started(r, [LANE()]);
+    await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(pane, null);
+    const rr = await r.core.handle('c1', 'read_receipt', { pane_id: pane });
+    assert(rr.ok.receipt_state === 'none' && !('claim_check' in rr.ok) && called === 0, 'no receipt, no claim check');
   }
 }
 
