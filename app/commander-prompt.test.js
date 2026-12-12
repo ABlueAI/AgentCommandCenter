@@ -338,5 +338,34 @@ assert(s67DoneWhen.includes('A runner-routine pause stops its heartbeat'), 'S67 
 assert(s67DoneWhen.includes('turning off its tick task stops only the commander'), 'S67 done-when: turning off its tick task stops only the commander');
 assert(s67DoneWhen.includes('"stop" typed to it changes no routine'), 'S67 done-when: "stop" typed to it changes no routine');
 
+// D-118 (Blue, 2026-12-08, relayed): the supervisor tick on H1. Its note keeps the warnings that
+// matter: no PR review for instructions outside the repo, a file no tick may write, the full stop,
+// and the commander's own prompt unchanged.
+{
+  const flat = doc.replace(/\s+/g, ' ');
+  const at = flat.indexOf('**The supervisor tick (D-118, 2026-12-08).**');
+  const note = at < 0 ? '' : flat.slice(at, flat.indexOf('The commander\'s own tick prompt below is unchanged.', at) + 60);
+  assert(at >= 0 && flat.split('**The supervisor tick (D-118, 2026-12-08).**').length === 2, 'docs/COMMANDER.md has the D-118 supervisor note once');
+  assert(note.includes('so a change to them gets no PR review'), 'the note says the supervisor\'s instructions get no PR review');
+  assert(note.includes('must sit outside every folder either tick may write to, with deny rules for it in both ticks\' settings'),
+    'the note keeps the instructions file out of every folder a tick may write to, with deny rules');
+  assert(note.includes('That is not enough on its own: in `auto` mode a tick can still write outside its allow list')
+    && note.includes('only instructions kept in this repo and read from `origin/main` each tick'),
+    'the note says deny rules alone leave auto mode open, and only the repo closes it');
+  assert(note.includes('starts nothing while the "Mako all-day runner" routine is paused') && note.includes('never changes a routine or a scheduled task'),
+    'the supervisor stops with the runner routine and changes no routine');
+  assert(note.includes('The commander\'s own tick prompt below is unchanged.'), 'the note leaves the commander\'s prompt as it is');
+  assert(flat.includes('**Or turn off the "Mako supervisor tick" task** (D-118)'), '"Stopping it" names the supervisor\'s task switch');
+  const decisions = read('docs', 'DECISIONS.md');
+  assert(decisions.split('(D-118)\n').length === 2, 'docs/DECISIONS.md has the D-118 entry once');
+  assert(decisions.includes('**D-118 K: full tilt ends Saturday 2026-12-12 at 23:59 Eastern,**'), 'D-118 records the new full-tilt end');
+  assert(decisions.includes('Mako main (the laptop chat) or Blue sets the routines back by hand'), 'D-118 names who ends full tilt by hand');
+  const s112 = checklist.slice(checklist.indexOf('- [ ] **112. Set up the "Mako supervisor tick" task on H1.**'));
+  assert(checklist.includes('- [ ] **112. Set up the "Mako supervisor tick" task on H1.**')
+    && s112.slice(0, 1600).includes('outside `D:\\Mako\\command-state` and outside every folder either tick may write to')
+    && s112.slice(0, 1600).includes('In `auto` mode those still don\'t stop a write through the shell'),
+    'step 112 keeps the supervisor\'s instructions out of the folders a tick may write to');
+}
+
 process.stdout.write('\ncommander-prompt: ' + passed + ' passed, ' + failed + ' failed\n');
 process.exit(failed ? 1 : 0);

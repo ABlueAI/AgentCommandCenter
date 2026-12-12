@@ -46,6 +46,30 @@ app/pr-template.test.js carry it. 🤖 marks lines that are the builder's, not B
 | **The format's details (from the hand-off).** The five labels and their order; a scope move (into or out of 1.1, or into the 1.2 queue) or a sensitive-area change that the builder decided is always 🔴 🤖; no unexplained row IDs, decision numbers or shorthand in red or yellow items; the block's about-10-line limit never cuts a red 🤖 item short, and green lines are trimmed instead. | Not Blue's quoted words: the main chat proposed this format and Blue answered "Let's create a small TLDR PR now" (as relayed). |
 | **🤖 Claude decided: five named parts.** The top block's parts become 🔴 Decided for you (read first), Summary, Before you merge (the other 🔴 items), Worth a look (🟡) and Routine (🟢). They replace D-086's Most impactful changes and Decisions made headings, whose content is still required but now sits under its colour. "Before you merge" keeps its name, so docs/SWEEPER.md's 🔴 "Sweeper schedule:" line, which is that part's first bullet, needs no change. | Builder's reading of "putting the red items at top". |
 
+## 2026-12-08: Blue's answers of 2026-12-08 evening (D-118)
+
+Blue answered these on 2026-12-08 in his desktop main chat (Mako main), which relayed them to the
+lane session that wrote this PR on 2026-12-09 about 04:30 UTC; his words are quoted as that
+hand-off relayed them (not verified here: this cloud session can't see that chat). His answer to
+the list was "yes to all except F". The right-hand column is the hand-off's summary unless it is
+in quotes. How docs/COMMANDER.md carries item A is proposed in this PR; merging it approves that.
+🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-118 A to C: the supervisor moves to H1.** The supervisor (today Mako main, the laptop chat, which starts, messages and restarts the build lanes under D-116) becomes the H1 desktop scheduled task "Mako supervisor tick". It keeps the 2026-11-25 commander design (a fresh session per tick, no GitHub login or token on H1, reads through git fetch and the public API only); it starts and messages the cloud lanes and obeys the build-mode file (D-117, PR #541, not merged when this was written). The laptop chat stops supervising once the H1 task has ticked twice. The tick's instructions live on H1 at `D:/Mako/command-state/supervisor-prompt.md`, outside the repo. | "yes to all except F" (items A, B and C) |
+| **D-118 D: Web Scout searches without asking** (issue #389). | "yes to all except F" (item D) |
+| **D-118 E: a session deletes its own fired one-off routines** (issue #422). | "yes to all except F" (item E) |
+| **D-118 G: the vault material comes from Mako main.** Mako main copies the Composer role prompt, its test set and the OSS stocktake rows from Blue's vault into the repo, after a check that nothing private goes with them. | "yes to all except F" (item G) |
+| **D-118 H: no night sweeper schedule.** PR #412's night schedule for the PR sweeper is dropped; the build modes set the sweeper's speed. | "yes to all except F" (item H) |
+| **D-118 I: PR #226 is closed,** replaced by the D-116 lanes and the PR sweeper. | "yes to all except F" (item I) |
+| **D-118 J: the private-file list for issue #280.** Mako main drafts it and Blue ticks it. | "yes to all except F" (item J) |
+| **Not decided: F** (issue #442, which programs run as the H1 agent user). Blue wants to talk it through first; #442 stays `needs-blue`. | "yes to all except F" |
+| **D-118 K: full tilt ends Saturday 2026-12-12 at 23:59 Eastern,** not 2026-12-16 (it shortens D-114's full-tilt week). | "Let's plan to change the full tilt schedule to end Saturday, December 12th" |
+| **🤖 Claude decided: what an outside-the-repo prompt needs.** The location is Blue's (row A to C). A prompt outside the repo gets no PR review, so docs/COMMANDER.md says so, and adds that the file must sit outside every folder either H1 tick may write to, with deny rules for it in both ticks' settings, and that this still leaves `auto` mode's own decisions and the shell open, so only a prompt kept in the repo and read from `origin/main` each tick closes the gap; The path relayed in row A to C is inside `D:/Mako/command-state`, which the commander tick may write to (docs/COMMANDER.md, its allow list), so step 112 has the file kept elsewhere; Blue confirms the place on PR #544. Until he does, BLUE-CHECKLIST.md step 112 says where it may not go. Like the commander, the supervisor tick starts nothing while the all-day runner routine is paused and never changes a routine or a scheduled task. | none (builder's reading) |
+| **🤖 Claude decided: the end date in the rule files.** docs/RUNNER.md and docs/SWEEPER.md still say 2026-12-16 (D-114), with tests that pin it, and their automatic backstops (override 8 ignored, the SCHEDULE CHECK) start only on 2026-12-17; this PR doesn't change them. So after 23:59 Eastern on 2026-12-12, Mako main (the laptop chat) or Blue sets the routines back by hand, since neither H1 tick may change a routine: the PR sweeper to the 6-hour default and the runner's stored prompt without override 8. Whoever does it records the read-back in docs/RUNNER.md and docs/SWEEPER.md, where a missing read-back shows. From 2026-12-13 to 2026-12-16 nothing automatic catches a revert that wasn't done. A follow-up moves the date in those files (or the build modes of PR #541 replace it). | none (builder's reading) |
+| **🤖 Claude decided: #226 is closed only after this merges.** #226 carries a `needs-blue` question, and AGENTS.md takes only Blue's own comment, or his words in a session, as his answer to one; the relayed answer doesn't count for that. So #226 is closed by the first session that sees this entry on `main`, with the note "Closed on Blue's answer (D-118, 2026-12-08): replaced by the D-116 lanes and the sweeper." | none (builder's reading) |
+
 ## 2026-12-08: build modes with a guaranteed end (D-117)
 
 Blue said these on 2026-12-08 at about 22:35 ET in his desktop main chat (Mako main), which relayed
