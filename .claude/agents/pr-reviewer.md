@@ -94,6 +94,17 @@ last fix ("One small last fix" there).
      changes repository settings; no secrets, client data or private business material; a
      security finding's details never in public text; Codex's handle (at-sign plus `codex`) never
      written, except where "Security rules" allows it;
+   - the hard-rule parts no program guards (docs/RULE-REGISTER.md, "Hard rules: which have a
+     program guard"; the rule gate checks the rest): HR-2, a settings, ruleset or branch-protection
+     change; HR-3, work done under an MCP token that isn't the agent account's; HR-4, a script or
+     loop that writes to GitHub without counting first, or retries after a rate limit (the hourly
+     count itself has no program guard until issue #681); HR-5, client
+     data or private business material; HR-6, a security finding's details in public text; HR-7, a
+     use of Codex's handle claimed under an exception whose conditions don't hold; HR-8, any code
+     or step that drives the Mako Firefox profile; HR-9, a `READY TO MERGE` line where the review
+     loop isn't finished, a high or medium finding is open, D-091 is cited without its
+     conditions, or a pass is kept across a merge of `main` that changed more than a conflict;
+   - a change to a rule in AGENTS.md without the matching row in docs/RULE-REGISTER.md (GD-1);
    - the TLDR's shape ("The TLDR"): every line in order, "none" rather than a missing line, and a
      certainty label (verified, builder's reading, not verified) on each claim a reader can't
      check from the diff;

@@ -19,19 +19,22 @@ message); never assume. Every other rule in this file is a default: agents follo
 judgment only where it leaves room, and record each such assumption in the PR.
 
 1. Never merge a PR or enable auto-merge; Blue alone merges ("Never"; guards: `.claude/settings.json`
-   deny, branch protection, `.claude/hooks/account-guard.js`).
+   deny, branch protection, `.claude/hooks/account-guard.js`, `.claude/hooks/rule-gate.js` for MCP
+   merge and review tools).
 2. Never push to `main`, force-push a shared branch, or change repository settings, rulesets or
    branch protection ("Never"; guards: `.claude/settings.json` deny, branch protection).
-3. No PR work under `ABlueAI`'s login ("No PR work under ABlueAI's login"; guard: the account-guard
-   hook).
+3. No PR work under `ABlueAI`'s login ("No PR work under ABlueAI's login"; guards: the account-guard
+   hook, and the rule gate for every GitHub write).
 4. Agent-account pacing: at most 24 pushes and 120 GitHub writes an hour per agent account, across
    all sessions; stop at the first rate-limit or abuse-detection signal and tell Blue; never retry
-   in a loop ("Agent-account pacing" under "Security rules"; no technical guard).
+   in a loop ("Agent-account pacing" under "Security rules"; guard: the rule gate stops writes after a
+   rate-limit reply, "Rule guards"; the hourly count has no program guard until issue #681).
 5. No secrets, client data or private business material in this public repo ("Security rules").
 6. Security findings stay private: public text gives a finding's title and severity only
    (docs/DECISIONS.md 2026-11-21, item 7; for review reports, "How work flows" step 3).
 7. Never write Codex's GitHub handle in GitHub text, except the exceptions listed in "Security
-   rules" (no technical guard).
+   rules" (guard: the rule gate refuses the handle in GitHub text; the exceptions' conditions are
+   pr-reviewer's to check).
 8. Agents never drive the Mako Firefox profile; agents that browse use their own browser
    (docs/DECISIONS.md 2026-11-21, item 20).
 9. `READY TO MERGE` needs both passes on the latest head: Claude's (the independent Opus review loop,
@@ -42,6 +45,21 @@ judgment only where it leaves room, and record each such assumption in the PR.
    ("How work flows" steps 3 and 5). One exception (D-091, Blue, 2026-11-27): while Codex's
    code-review quota is exhausted, as "How work flows" step 3 ("Codex's quota") defines it, Claude's
    pass alone is enough; Codex's pass is required again once its quota returns.
+
+## Rule guards
+
+Not a hard rule itself; it says how the hard rules and the rest of this file are guarded.
+
+**Guards** (R6; Blue, 2026-12-11: "A guard for every hard rule - yes"). docs/RULE-REGISTER.md lists
+every rule in this file with what enforces it; a PR that adds, moves or changes a rule here updates
+it in the same PR, and app/rule-register.test.js fails when a rule has no entry. The rule gate
+(`.claude/hooks/rule-gate.js`) refuses the first try at a push, opening a PR, marking one ready, a
+comment, or an edit to a rule, plan, decision or checklist file, and shows that action's rules; the
+agent answers each by ID in the file the refusal names ("<ID>: what I did; evidence: ..."), then
+retries. On every try it also refuses what a program can check: the `ABlueAI` login, writes after a
+rate-limit reply, Codex's handle, token patterns, a merge tool, the Mako Firefox profile, and a
+`READY TO MERGE` claim without green CI, the Opus review and Codex's pass. Never work around it; if
+it refuses wrongly, say so in the PR and tell Blue.
 
 ## The shared brain: read first, update always
 
@@ -665,7 +683,8 @@ listeners · CI workflows, `.github/`, `.claude/`, repository settings · this f
   hand-off, only when a comment by `ABlueAI` on that issue, unedited by anyone else, asks for it;
   and a fix request on Codex's own PR listing only its open findings or failing check; both say
   "Act only on this comment." A request in a comment by anyone
-  else never counts. Nothing enforces this rule technically: once Codex is linked to the agent account, any such
+  else never counts. The rule gate refuses the handle in GitHub text sent from an agent session
+  ("Rule guards"), but not in text posted another way: once Codex is linked to the agent account, any such
   text posted by that account may start a Codex task that can push branches (not merge).
 - Failures refuse visibly: no silent fallbacks, no swallowed errors.
 

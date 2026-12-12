@@ -558,7 +558,8 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
     dropNext = true;
     return j - 1;
   };
-  const sub = (text) => { for (const c of splitCommands(text, depth + 1, ctx)) commands.push(c); };
+  // ctx.onSub, when set (the rule gate), is told each substitution's text as the shell would run it.
+  const sub = (text) => { if (ctx.onSub) ctx.onSub(text, depth); for (const c of splitCommands(text, depth + 1, ctx)) commands.push(c); };
 
   const s = input;
   for (let i = 0; i < s.length; i++) {
@@ -1883,7 +1884,7 @@ if (require.main === module) {
 }
 
 module.exports = {
-  splitCommands, splitPowerShell, findGuardedCommand, rawScan, psWordScan, resolveGh, decide, verdictFor, readGhLogin, readGitAlias,
+  splitCommands, splitPowerShell, scanContext, findGuardedCommand, rawScan, psWordScan, resolveGh, resolveProgram, decide, verdictFor, readGhLogin, readGitAlias,
   GIT_COMMANDS, GIT_ALIAS_NOTE,
   BLOCKED_LOGIN, BLOCK_MESSAGE, NEVER_MESSAGE, ALWAYS_BLOCKED, PS_WORDS_NOTE,
 };
