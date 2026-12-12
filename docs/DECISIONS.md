@@ -2,6 +2,20 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+## 2026-12-11 to 2026-12-12: R6's pacing count moves to issue #681, and the R6 rework
+
+Blue wrote these as comments on PR #676 (R6, rule guards) under `ABlueAI`; none has been edited
+(verified: GitHub's REST API, each comment's `updated_at` equals its `created_at`, read 2026-12-12).
+They change R6's scope and its review loop; R6's row in docs/PLAN-1.1.md is not reworded (🤖 builder's
+reading: its "a program guard for each of the 9 hard rules where one is possible" still holds, with
+the count's guard moved to #681). 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **R6's review runs past the cap.** After the five runs and the one extra delta run, R6 got three more runs, then four more. | 2026-12-11 20:35 UTC: "3 more runs. Fix it" · 2026-12-11 23:12 UTC: "R6 may have up to 4 more review runs" |
+| **The hourly pacing count leaves R6.** It replaces his comment of 18:12 that day. R6 keeps the stop at the first rate-limit reply and finishes its other guards; the hourly count of hard rule 4 (24 pushes and 120 writes) is filed as issue #681, to be built in a separate PR that counts exactly. Until that merges, hard rule 4's count has no program guard, and sessions count by hand as AGENTS.md "Count before writing" says. | 2026-12-11 23:20 UTC: "Change of plan, replacing my 18:12 comment. Stop patching the pacing count: 7 of Codex's 8 findings on this PR are in it, because it rebuilds the hourly count from GitHub's events list, which AGENTS.md says lags and leaves out labels and reactions. Take the pacing count out of this PR (AGENTS.md "One small last fix" (b)) and file it as an issue. Keep the stop at the first rate-limit reply, finish the other guards and fix anything still open in them, within the 4 runs. Then open a separate PR that counts exactly: each session counts its own writes locally, and the dispatcher gives each fire a fixed share of the hourly budget, so the total stays under 24 pushes and 120 writes. Its review run 1 is a full audit of the whole design." |
+| **The R6 rework.** One rework session gets up to 5 review runs on R6, its run 1 a complete audit of the whole gate rather than a delta; the scheduled workers leave R6 to it; Blue doesn't merge R6 until H1 re-runs its offline proof. 🤖 Builder's reading: the 5 runs replace what was left of the 4 above, and the pre-ready reviewers run alongside the rework's run 1 as AGENTS.md "How work flows" step 3 says for a run 1. What H1's offline proof is: not verified (no file, issue or PR in this repository names it); it is Blue's hold, so no checklist step is added for it. | 2026-12-12 08:07 UTC: "R6 rework: up to 5 review runs for the rework session, its first one a full audit of the whole gate. Workers: leave R6 to that session. I hold the merge until H1 re-runs its offline proof." |
+
 ## 2026-12-11: the weekend top priority, scheduled workers and the context diet (D-128 to D-137)
 
 Blue said these on 2026-12-11 in his desktop main chat (Mako main). They reached this PR through the

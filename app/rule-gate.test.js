@@ -339,8 +339,13 @@ console.log('rule gate: bodies from files and stdin');
   assert(r.code === 2 && r.stderr.includes('earlier call'), 'a body file the same command writes is refused with the reason');
   r = gate.decide(bash('gh pr comment 5 --body-file missing.md'), env);
   assert(r.code === 2 && r.stderr.includes('doesn\'t exist yet'), 'a missing body file is refused with the reason');
-  r = gate.decide(bash('gh api repos/o/r/issues/5/comments -F body=@body.md'), acked({ projectDir: dir, sessionId: 'x' }));
-  assert(r.code === 2, 'a body file is read relative to the command\'s directory');
+  // The file is only in sub/: found after `cd sub` (so its handle is refused), missing without it.
+  fs.mkdirSync(path.join(dir, 'sub'));
+  fs.writeFileSync(path.join(dir, 'sub', 'note.md'), `hi ${HANDLE}`);
+  r = gate.decide(bash('cd sub && gh api repos/o/r/issues/5/comments -F body=@note.md'), env);
+  assert(r.code === 2 && r.stderr.includes('HR-7'), 'a body file is read relative to the command\'s directory (found after cd)');
+  r = gate.decide(bash('gh api repos/o/r/issues/5/comments -F body=@note.md'), env);
+  assert(r.code === 2 && r.stderr.includes('doesn\'t exist yet'), 'a body file is not looked for in another directory');
 }
 
 console.log('rule gate: PR create and ready routes');
@@ -533,6 +538,29 @@ console.log('rule gate: fails closed');
   assert(e.status === 2 && e.stderr.includes('GD-1:') && e.stderr.includes('Write .mako-rule-gate/s/ack-edit-rules-edit-rules.md'), 'an edit to CLAUDE.md is refused with its card (real hook, end to end)');
   const ls = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ hook_event_name: 'PreToolUse', session_id: 's', cwd: proj, tool_name: 'Bash', tool_input: { command: 'ls' } }), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: proj } });
   assert(ls.status === 0, 'an unguarded shell command passes (real hook)');
+}
+
+// --- rework run 1 (PR #676, Blue, 2026-12-12) ---------------------------------------------------
+console.log('rule gate: rework run 1 fixes');
+{
+  // Outside text on stdout (a comment body read with --jq, a commit message from git log) that
+  // quotes gh's rate-limit error must not stop the session's GitHub writes.
+  const quoted = 'gh: API rate limit exceeded for user ID 1. (HTTP 403)';
+  const read = (command, stdout) => {
+    const env = acked();
+    const msg = gate.postCheck({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command }, tool_response: { stdout, stderr: '' } }, env);
+    return { msg, env };
+  };
+  let x = read('gh api repos/o/r/issues/5/comments --jq \'.[].body\'', `NOT READY: GitHub rate limit\n${quoted}\nanother comment`);
+  assert(x.msg === null && gate.decide(comment(5, 'hi'), x.env).code === 0, 'HR-4: a comment body read with gh api --jq that quotes gh\'s error doesn\'t set the stop');
+  x = read('git log -3', `commit ${HEAD}\nAuthor: someone\n\n    ${quoted}\n`);
+  assert(x.msg === null, 'HR-4: a commit message from git log that quotes gh\'s error doesn\'t set the stop');
+  x = read('gh api repos/o/r/issues/comments/9 --jq .body', '{"message":"API rate limit exceeded","status":"403"}\nand more text');
+  assert(x.msg === null, 'HR-4: an error-shaped line mixed with other stdout doesn\'t set the stop');
+  x = read('gh api x 2>&1', `{"message":"API rate limit exceeded for user ID 1.","documentation_url":"https://docs.github.com","status":"403"}\n${quoted}\n`);
+  assert(x.msg && gate.decide(comment(5, 'hi'), x.env).code === 2, 'HR-4: gh\'s own reply on stdout (error body and gh line, 2>&1) still sets the stop');
+  x = read('gh api x 2>&1', '{"message":"Not Found","status":"404"}\ngh: Not Found (HTTP 404)');
+  assert(x.msg === null, 'HR-4: a 404 on stdout is not a rate limit');
 }
 
 // --- wiring -------------------------------------------------------------------------------------

@@ -734,15 +734,30 @@ function postCheck(input, env) {
   if (!githubCall) return null;
   const resp = input.tool_response;
   // stderr (and an MCP reply) is GitHub's answer: any line with a 403 or 429 and a rate-limit phrase.
-  // stdout and a failed call's error text can hold file contents (`git grep`, `git show` of this
-  // repo's own rules), so there only gh's own error shape counts: "gh: ... (HTTP 403)" or an API
-  // error body with "message" and "status": "403".
+  // A failed call's error text can hold file contents (`git grep`, `git show` of this repo's own
+  // rules), so there only gh's own error shape counts: "gh: ... (HTTP 403)" or an API error body
+  // with "message" and "status": "403". stdout also carries text anyone can write (comment bodies
+  // read with `gh api --jq`, commit messages from `git log`), so it counts only when every line in
+  // it is gh's error shape: the API error body, gh's own error line (with 2>&1), or both, and
+  // nothing else (rework run 1, PR #676). A real reply mixed with other output on stdout is left to
+  // stderr and to PostToolUseFailure's error text, since gh exits non-zero on it.
   const lines = (t) => String(t || '').split('\n');
   const anyShape = RATE_LIMIT_LINE;
+  const ghLine = (l) => /^gh: .*\(HTTP (403|429)\)$/.test(l);
+  const errorBody = (l) => {
+    try {
+      const o = JSON.parse(l);
+      return !!o && typeof o === 'object' && typeof o.message === 'string' && /^(403|429)$/.test(String(o.status));
+    } catch { return false; }
+  };
   const ghShape = (l) => RATE_LIMIT.test(l) && (/^\s*gh: .*\(HTTP (403|429)\)/.test(l) || (/"message"/.test(l) && /"status"\s*:\s*"?(403|429)/.test(l)));
+  const onlyGhError = (t) => {
+    const ls = lines(t).map((l) => l.trim()).filter(Boolean);
+    return ls.length > 0 && ls.every((l) => ghLine(l) || errorBody(l)) && ls.some((l) => RATE_LIMIT.test(l));
+  };
   let hitLine = lines(input.error).some(ghShape);
   if (resp && typeof resp === 'object' && (typeof resp.stderr === 'string' || typeof resp.stdout === 'string')) {
-    hitLine = hitLine || lines(resp.stderr).some(anyShape) || lines(resp.stdout).some(ghShape);
+    hitLine = hitLine || lines(resp.stderr).some(anyShape) || onlyGhError(resp.stdout);
   } else if (resp !== undefined && /^mcp__/.test(tool)) {
     hitLine = hitLine || lines(typeof resp === 'string' ? resp : JSON.stringify(resp)).some(anyShape);
   }
