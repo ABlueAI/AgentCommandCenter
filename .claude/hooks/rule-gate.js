@@ -43,7 +43,8 @@
 //       PowerShell escape such as `n, which is decoded first) is still seen. Text it can't read is
 //       refused: an inline value holding "$", a command substitution other than a lone heredoc `cat`,
 //       an unquoted heredoc whose body holds "$", a backtick or a backslash (bash changes those), a
-//       heredoc `cat` whose body holds a line bash would take as its delimiter, and a
+//       heredoc `cat` whose body holds a line bash would take as its delimiter or a carriage
+//       return, a call naming gh or git with an unquoted heredoc and a line ending in "\", and a
 //       GraphQL query made by a substitution. Substitutions are found by account-guard's own
 //       splitter, which knows quotes, comments and heredocs, in the call and in each nested
 //       shell's own text, at every level (`bash -c '...'`). Lines added to files
@@ -442,6 +443,9 @@ function substitutions(command, mode) {
 // readable only when the body holds none of them (rework runs 2 and 5).
 const HEREDOC_CAT = /^\s*cat[ \t]+<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\1[ \t]*\n([\s\S]*?\n)?\t*\2[ \t]*\n?\s*$/;
 function readableHeredocCat(t) {
+  // The splitter ignores a carriage return at a line's end when it looks for the delimiter, and
+  // bash doesn't, so the two can end the heredoc in different places (pr-reviewer, rework run 6).
+  if (t.includes('\r')) return false;
   const m = HEREDOC_CAT.exec(t);
   if (!m) return false;
   const body = m[3] || '';
@@ -577,6 +581,10 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
   const all = commandWords(command, mode, sctx);
   // A command the parser can't close may hide a GitHub write; one that names gh or git is refused.
   if (sctx.unbalanced && /\b(gh|git)\b/i.test(command)) hits.push({ action: 'opaque', reason: 'an unclosed quote, `$(`, backtick or heredoc leaves it unreadable' });
+  // Bash joins a line ending in "\" to the next before it looks for an unquoted heredoc's end; the
+  // splitter doesn't, so such a heredoc could end earlier for bash and hide a command after it. A
+  // call that names gh or git and has both is refused (pr-reviewer, rework run 6).
+  if (mode !== 'ps' && /<<-?[ \t]*[A-Za-z_]/.test(command) && /\\\r?\n/.test(command) && /\b(gh|git)\b/i.test(command)) hits.push({ action: 'opaque', reason: 'it has a heredoc with an unquoted delimiter and a line ending in "\\", which bash may join to the next line and so end the heredoc where the gate doesn\'t; quote the delimiter (<<\'EOF\') or drop the line break' });
   for (let words of all) {
     words = words.filter((w) => typeof w === 'string');
     // PowerShell `$r=gh ...`: the value is the command's first word.

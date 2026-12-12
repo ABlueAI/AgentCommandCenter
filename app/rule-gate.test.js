@@ -946,7 +946,8 @@ console.log('rule gate: rework run 5 fixes');
     ['an unquoted body that joins lines with a backslash', `gh pr comment 5 --body "$(cat <<EOF\na${HANDLE.slice(0, 2)}\\\n${HANDLE.slice(2)}\nEOF\n)"`],
   ]) {
     r = gate.decide(bash(cmd), acked());
-    assert(r.code === 2 && r.stderr.includes('command substitution'), `a heredoc cat with ${label} is refused`);
+    // The two line-join forms are refused earlier since rework run 6, as a call it can't read.
+    assert(r.code === 2 && /command substitution|unquoted delimiter/.test(r.stderr), `a heredoc cat with ${label} is refused`);
   }
   r = gate.decide(bash('gh pr comment 5 --body-file - <<EOF\nhi \\\nthere\nEOF'), acked());
   assert(r.code === 2 && r.stderr.includes('backslash'), 'a stdin heredoc with an unquoted delimiter and a backslash is refused');
@@ -960,6 +961,31 @@ console.log('rule gate: rework run 5 fixes');
   }
   r = gate.decide(bash("gh pr comment 5 --body-file - <<'EOF'\nC:\\Users\\x\nEOF"), acked());
   assert(r.code === 0, 'a stdin heredoc with a quoted delimiter and a backslash still passes');
+}
+
+console.log('rule gate: rework run 6 fixes');
+{
+  // The splitter ignores a carriage return at the end of a delimiter line and bash doesn't, so a
+  // heredoc cat with one is refused: bash may run on to a later delimiter and a command after it.
+  let r;
+  for (const [label, cmd] of [
+    ['a quoted delimiter', "gh pr comment 5 --body \"$(cat <<'EOF'\nx\nEOF\r\n)\" \"\nEOF\ncat review.md\n)\""],
+    ['an unquoted delimiter', 'gh pr comment 5 --body "$(cat <<EOF\nx\nEOF\r\n)" "\nEOF\ncat review.md\n)"'],
+  ]) {
+    r = gate.decide(bash(cmd), acked());
+    assert(r.code === 2 && r.stderr.includes('command substitution'), `a heredoc cat whose delimiter line ends in a carriage return is refused (${label})`);
+  }
+  // Bash joins "EO\" and "F" in an unquoted heredoc into its delimiter and runs the gh line after
+  // it; the splitter reads that line as heredoc text, so the call is refused as unreadable.
+  r = gate.decide(bash('cat >/dev/null <<EOF\nEO\\\nF\ngh pr comment 5 --body-file review.md\nEOF'), acked());
+  assert(r.code === 2 && r.stderr.includes('unquoted delimiter'), 'a gh command hidden behind a backslash line-join in an unquoted heredoc is refused');
+  // A quoted heredoc joins nothing, and a plain line continuation without a heredoc is fine.
+  r = gate.decide(bash("cat >/dev/null <<'EOF'\nEO\\\nF\ngh pr comment 5 --body-file review.md\nEOF"), acked());
+  assert(r.code === 0, 'the same text in a quoted heredoc is only text, and passes');
+  const ce = acked();
+  fs.writeFileSync(path.join(ce.projectDir, 'b.md'), 'A plain body.');
+  r = gate.decide(bash('gh pr comment 5 \\\n  --body-file b.md'), ce);
+  assert(r.code === 0, 'a gh command split over lines with "\\" and no heredoc still passes');
 }
 
 // --- wiring -------------------------------------------------------------------------------------
