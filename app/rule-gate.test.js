@@ -4,7 +4,7 @@
 // R6 break-it tests for the rule gate (.claude/hooks/rule-gate.js): each guard is shown a real
 // violation and must refuse it; the acknowledgement flow refuses the first try, shows only that
 // action's card, and passes once every ID is answered with evidence and the head commit is named.
-// Facts a program checks (login, head, pacing counts, PR checks) are passed in, so no test needs
+// Facts a program checks (login, head, PR checks) are passed in, so no test needs
 // the network or a GitHub login. A few cases spawn the real hook to prove it fails closed.
 
 const fs = require('fs');
@@ -40,7 +40,6 @@ function makeEnv(over = {}) {
   const facts = {
     login: () => 'ABlueAgent', branch: () => 'claude/test-branch', head: () => HEAD, repo: () => 'o/r',
     stagedFiles: () => [], pushedText: () => ({ messages: 'a commit message', added: [{ file: 'app/x.js', line: 'an added line' }] }),
-    pushCount: () => 3, writeCount: () => 10,
     prFacts: () => ({ author: 'ABlueAgent', headSha: HEAD, checks: [{ name: 'App tests (Windows)', status: 'completed', conclusion: 'success' }], opusReview: true, codexThumb: true }),
     ...(over.facts || {}),
   };
@@ -173,32 +172,19 @@ function acked(over = {}) {
   assert(r.code === 2 && r.stderr.includes('HR-3'), 'HR-3: a label write through gh api under ABlueAI is refused');
 }
 {
-  let r = gate.decide(bash('git push origin claude/test-branch'), acked({ facts: { pushCount: () => 24 } }));
-  assert(r.code === 2 && r.stderr.includes('HR-4'), 'HR-4: the 25th push in an hour is refused');
-  r = gate.decide(bash('git push origin claude/test-branch'), acked({ facts: { pushCount: () => 23 } }));
-  assert(r.code === 0, 'HR-4: the 24th push in an hour passes');
-  r = gate.decide(comment(5, 'hi'), acked({ facts: { writeCount: () => 100 } }));
-  assert(r.code === 2 && r.stderr.includes('HR-4'), 'HR-4: a write at 100 counted events is refused');
+  let r;
   {
-    // Codex, PR #676: a feed stuck at 99 must not let 121 label writes through.
-    const env = acked({ facts: { writeCount: () => 99 } });
-    const label = bash('gh api -X POST repos/o/r/issues/5/labels -f labels[]=x');
-    const first = gate.decide(label, env);
-    const second = gate.decide(label, env);
-    assert(first.code === 0 && second.code === 2 && second.stderr.includes('HR-4'), 'HR-4: this session\'s own writes the events list doesn\'t show are added to the count');
-    const penv = acked({ facts: { pushCount: () => 23 } });
+    // Blue, PR #676 (2026-12-11 23:20 UTC): the hourly count is out of R6 (issue #681), so pushes
+    // and writes are no longer counted here; the rate-limit stop stays.
+    const many = acked();
     const push = bash('git push origin claude/test-branch');
-    assert(gate.decide(push, penv).code === 0 && gate.decide(push, penv).code === 2, 'HR-4: this session\'s own pushes are added to the push count');
-    const later = { ...env, now: env.now + 3601 * 1000 };
-    assert(gate.decide(label, later).code === 0, 'HR-4: a session write older than an hour no longer counts');
+    let ok = true;
+    for (let i = 0; i < 30; i++) ok = ok && gate.decide(push, many).code === 0;
+    assert(ok, 'HR-4: the gate keeps no hourly push count (issue #681 builds the exact count)');
+    assert(!fs.existsSync(path.join(gate.sessionDir(many), 'writes.json')), 'HR-4: the gate keeps no session write log (issue #681)');
   }
   {
-    // Codex, PR #676: a push is a write too, so the total budget stops it under the push cap.
-    const r2 = gate.decide(bash('git push origin claude/test-branch'), acked({ facts: { pushCount: () => 0, writeCount: () => 100 } }));
-    assert(r2.code === 2 && r2.stderr.includes('HR-4') && r2.stderr.includes('counted GitHub events'), 'HR-4: a push at 100 counted writes is refused even with no pushes');
-  }
-  {
-    // Codex, PR #676: pacing counts the repository the push or write goes to, read from the
+    // Codex, PR #676: the READY TO MERGE check reads the repository the write goes to, from the
     // directory the call changes into, not the hook's own folder.
     const two = path.join(os.tmpdir(), `rule-gate-two-${process.pid}`);
     const repoA = path.join(two, 'a'); const repoB = path.join(two, 'b');
@@ -208,60 +194,63 @@ function acked(over = {}) {
       execFileSync('git', ['remote', 'add', 'origin', url], { cwd: d });
     }
     const real = gate.realFacts(repoA);
-    assert(real.repo() === 'o/a' && real.repo(repoB) === 'o/b', 'HR-4: the repository is read from the directory asked for');
+    assert(real.repo() === 'o/a' && real.repo(repoB) === 'o/b', 'the repository is read from the directory asked for');
     const seen = [];
+    const green = { author: 'ABlueAgent', headSha: HEAD, checks: [{ name: 'App tests (Windows)', status: 'completed', conclusion: 'success' }], opusReview: true, codexThumb: true };
     const facts = {
       repo: (dir) => real.repo(dir),
-      pushCount: (login, repo) => { seen.push(repo); return repo === 'o/b' ? 24 : 0; },
-      writeCount: (login, repo) => (repo === 'o/b' ? 100 : 0),
+      prFacts: (repo) => { seen.push(repo); return repo === 'o/b' ? { ...green, codexThumb: false } : green; },
     };
     const envA = () => { const e = acked({ facts }); e.cwd = repoA; return e; };
-    let r3 = gate.decide(bash(`cd "${repoB}" && git push origin claude/test-branch`), envA());
-    assert(r3.code === 2 && r3.stderr.includes('HR-4') && r3.stderr.includes('o/b'), 'HR-4: a push from repository B is counted against B, not the hook\'s repository A');
-    assert(seen.includes('o/b') && !seen.includes('o/a'), 'HR-4: the push count is read for B only');
-    r3 = gate.decide(bash('git push origin claude/test-branch'), envA());
-    assert(r3.code === 0, 'HR-4: a push from quiet repository A is not stopped by busy B');
-    r3 = gate.decide(bash(`cd "${repoB}" && gh issue comment 5 --body hi`), envA());
-    assert(r3.code === 2 && r3.stderr.includes('HR-4') && r3.stderr.includes('o/b'), 'HR-4: a gh write after changing into B is counted against B');
-    r3 = gate.decide(bash(`cd "${repoB}" && gh api repos/{owner}/{repo}/issues/5/comments -f body=hi`), envA());
-    assert(r3.code === 2 && r3.stderr.includes('HR-4') && r3.stderr.includes('o/b'), 'HR-4: a gh api write with {owner}/{repo} placeholders is counted against the directory\'s repository');
-    r3 = gate.decide(bash('gh api repos/{owner}/{repo}/issues/5/comments -f body=hi'), envA());
-    assert(r3.code === 0, 'HR-4: the same placeholder write from quiet repository A passes');
-    r3 = gate.decide(bash('cd "$OTHER" && gh issue comment 5 --body hi'), envA());
-    assert(r3.code === 2 && r3.stderr.includes('which repository'), 'HR-4: a gh write after a change to a variable directory is refused');
-    r3 = gate.decide(bash('cd "$OTHER" && gh issue comment 5 -R o/a --body hi'), envA());
-    assert(r3.code === 0, 'HR-4: naming the repository with -R still works after a variable directory change');
+    let r3 = gate.decide(bash(`cd "${repoB}" && gh api repos/{owner}/{repo}/issues/5/comments -f body='READY TO MERGE'`), envA());
+    assert(r3.code === 2 && r3.stderr.includes('HR-9') && seen.includes('o/b') && !seen.includes('o/a'), 'HR-9: a READY TO MERGE write with {owner}/{repo} placeholders is checked against the directory\'s repository');
+    r3 = gate.decide(bash("gh api repos/{owner}/{repo}/issues/5/comments -f body='READY TO MERGE'"), envA());
+    assert(r3.code === 0, 'HR-9: the same write from repository A, where the passes hold, goes through');
+    r3 = gate.decide(bash('cd "$OTHER" && gh api repos/{owner}/{repo}/issues/5/comments -f body="READY TO MERGE"'), envA());
+    assert(r3.code === 2 && r3.stderr.includes('which repository'), 'HR-9: a READY TO MERGE write after a change to a variable directory is refused');
+    r3 = gate.decide(bash('cd "$OTHER" && gh api repos/o/a/issues/5/comments -f body="READY TO MERGE"'), envA());
+    assert(r3.code === 0, 'HR-9: naming the repository in the route still works after a variable directory change');
     fs.rmSync(two, { recursive: true, force: true });
   }
   {
-    // Codex, PR #676: a refused call keeps no write reservation, and a call's own earlier writes count.
-    const env = acked({ facts: { writeCount: () => 99 } });
-    const two = bash('gh api -X POST repos/o/r/issues/5/labels -f labels[]=x && gh api -X POST repos/o/r/issues/5/labels -f labels[]=y');
-    const r2 = gate.decide(two, env);
-    assert(r2.code === 2 && r2.stderr.includes('HR-4'), 'HR-4: a call whose second write passes the budget is refused');
-    const saved = path.join(gate.sessionDir(env), 'writes.json');
-    const kept = fs.existsSync(saved) ? JSON.parse(fs.readFileSync(saved, 'utf8')) : [];
-    assert(kept.length === 0, 'HR-4: the refused call leaves no write in writes.json');
-    assert(gate.decide(bash('gh api -X POST repos/o/r/issues/5/labels -f labels[]=x'), env).code === 0, 'HR-4: a single write after the refused call still passes');
-  }
-  r = gate.decide(comment(5, 'hi'), acked({ facts: { writeCount: () => { throw new Error('offline'); } } }));
-  assert(r.code === 2 && r.stderr.includes('offline'), 'HR-4: a write is refused when the count can\'t be made');
-  {
     // Codex, PR #676: a rate-limit reply to the gate's own API call stops every later write too.
     let calls = 0;
-    const limited = () => { calls++; if (calls === 1) { const e = new Error('Command failed: gh api'); e.stderr = 'gh: API rate limit exceeded for user ID 1. (HTTP 403)'; throw e; } return 0; };
-    const lenv = acked({ facts: { writeCount: limited } });
-    const r1 = gate.decide(comment(5, 'hi'), lenv);
-    assert(r1.code === 2 && /rate limit/i.test(r1.stderr) && r1.stderr.includes('HR-4'), 'HR-4: a rate-limit reply to the gate\'s own count is refused and says so');
-    assert(fs.existsSync(path.join(gate.sessionDir(lenv), 'STOP-rate-limit')), 'HR-4: a rate-limit reply to the gate\'s own count saves the session stop');
+    const limited = () => { calls++; if (calls === 1) { const e = new Error('Command failed: gh api'); e.stderr = 'gh: API rate limit exceeded for user ID 1. (HTTP 403)'; throw e; } return green0(); };
+    const green0 = () => ({ author: 'ABlueAgent', headSha: HEAD, checks: [{ name: 'App tests (Windows)', status: 'completed', conclusion: 'success' }], opusReview: true, codexThumb: true });
+    const lenv = acked({ facts: { prFacts: limited } });
+    const r1 = gate.decide(comment(5, 'READY TO MERGE'), lenv);
+    assert(r1.code === 2 && /rate limit/i.test(r1.stderr) && r1.stderr.includes('HR-4'), 'HR-4: a rate-limit reply to the gate\'s own PR-facts call is refused and says so');
+    assert(fs.existsSync(path.join(gate.sessionDir(lenv), 'STOP-rate-limit')), 'HR-4: a rate-limit reply to the gate\'s own PR-facts call saves the session stop');
     const r2 = gate.decide(comment(5, 'hi'), lenv);
     assert(r2.code === 2 && r2.stderr.includes('rate limit'), 'HR-4: the next write is refused after the gate\'s own call hit a rate limit');
-    const msgOnly = acked({ facts: { pushCount: () => { throw new Error('gh: API rate limit exceeded (HTTP 403)'); } } });
-    gate.decide(bash('git push origin claude/test-branch'), msgOnly);
+    const msgOnly = acked({ facts: { prFacts: () => { throw new Error('gh: API rate limit exceeded (HTTP 403)'); } } });
+    gate.decide(comment(5, 'READY TO MERGE'), msgOnly);
     assert(fs.existsSync(path.join(gate.sessionDir(msgOnly), 'STOP-rate-limit')), 'HR-4: a rate-limit error message from the gate\'s own call saves the stop');
-    const off = acked({ facts: { writeCount: () => { throw new Error('offline'); } } });
-    gate.decide(comment(5, 'hi'), off);
+    const off = acked({ facts: { prFacts: () => { throw new Error('offline'); } } });
+    const ro = gate.decide(comment(5, 'READY TO MERGE'), off);
+    assert(ro.code === 2 && ro.stderr.includes('offline'), 'HR-9: a READY TO MERGE write is refused when the PR facts can\'t be read');
     assert(!fs.existsSync(path.join(gate.sessionDir(off), 'STOP-rate-limit')), 'an ordinary failure of the gate\'s own call sets no rate-limit stop');
+  }
+  {
+    // PR #676 review run 6: the login lookup runs before every other check, so its rate-limit reply
+    // must keep its evidence through realFacts().login() and save the stop.
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'rule-gate-gh-'));
+    const long = 'x'.repeat(200);
+    if (process.platform === 'win32') {
+      fs.writeFileSync(path.join(bin, 'gh.cmd'), `@echo off\r\necho gh: API rate limit exceeded for user ID 1, ${long} (HTTP 403) 1>&2\r\nexit /b 1\r\n`);
+    } else {
+      fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\necho "gh: API rate limit exceeded for user ID 1, ${long} (HTTP 403)" >&2\nexit 1\n`, { mode: 0o755 });
+    }
+    const oldPath = process.env.PATH;
+    process.env.PATH = bin + path.delimiter + oldPath;
+    let err = null;
+    try { gate.realFacts(os.tmpdir()).login(); } catch (e) { err = e; } finally { process.env.PATH = oldPath; }
+    assert(err && /\(HTTP 403\)/.test(String(err.stderr || '')), 'HR-4: a rate-limited login lookup keeps gh\'s full reply, (HTTP 403) included');
+    fs.rmSync(bin, { recursive: true, force: true });
+    const e2 = new Error('Command failed: gh api user'); e2.stderr = `gh: API rate limit exceeded for user ID 1, ${long} (HTTP 403)`;
+    const lg = acked({ facts: { login: () => { throw e2; } } });
+    const rl = gate.decide(comment(5, 'hi'), lg);
+    assert(rl.code === 2 && rl.stderr.includes('HR-4') && fs.existsSync(path.join(gate.sessionDir(lg), 'STOP-rate-limit')), 'HR-4: a rate-limited login lookup saves the session stop');
   }
   const env = acked();
   const msg = gate.postCheck({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'gh api repos/o/r/issues/5/comments -f body=x' },
@@ -414,51 +403,10 @@ console.log('rule gate: pushed file lines');
   assert(r.code === 2 && r.stderr.includes('HR-7'), 'HR-7: the lane sentence never excuses the handle in a commit message');
 }
 
-console.log('rule gate: login, counts and PR facts');
+console.log('rule gate: login and PR facts');
 {
   let r = gate.decide(comment(5, 'hi'), acked({ facts: { login: () => gate.APP_TOKEN } }));
-  assert(r.code === 2 && r.stderr.includes('App installation token'), 'HR-4: an App token\'s writes are refused, since its count can\'t be named');
-  const now = Date.parse('2026-12-11T09:00:00Z');
-  const at = (min) => new Date(now - min * 60000).toISOString();
-  const act = [{ actor: { login: 'ABlueAgent' }, timestamp: at(5) }, { actor: { login: 'ablueagent' }, timestamp: at(59) },
-    { actor: { login: 'ABlueAgent' }, timestamp: at(61) }, { actor: { login: 'someone' }, timestamp: at(1) }];
-  assert(gate.countPushes(act, 'ABlueAgent', now) === 2, 'pushes are counted for the login (any case) within the hour only');
-  {
-    // Codex, PR #676: a full activity page that stays inside the hour may leave pushes out.
-    const recent = Array.from({ length: 100 }, (_, i) => ({ actor: { login: i % 2 ? 'x' : 'ABlueAgent' }, timestamp: at(i % 50) }));
-    let unknown = false;
-    try { gate.countPushes(recent, 'ABlueAgent', now); } catch (e) { unknown = /push count is unknown/.test(e.message); }
-    assert(unknown, 'HR-4: a full activity page with nothing an hour old makes the push count unknown (refused)');
-    const reached = [...recent.slice(0, 99), { actor: { login: 'x' }, timestamp: at(70) }];
-    assert(gate.countPushes(reached, 'ABlueAgent', now) === 50, 'a full activity page that reaches an hour back is a complete count');
-    const r2 = gate.decide(bash('git push origin claude/test-branch'), acked({ facts: { pushCount: (l, repo, t) => gate.countPushes(recent, l, t) } }));
-    assert(r2.code === 2 && /push count is unknown/.test(r2.stderr), 'HR-4: a push is refused when the activity list can\'t reach an hour back');
-  }
-  const ev = (min, login = 'ABlueAgent') => ({ actor: { login }, created_at: at(min) });
-  const full = Array.from({ length: 100 }, (_, i) => ev(i % 50));
-  assert(gate.countWrites((p) => (p === 1 ? full : [ev(30), ev(70)]), 'ABlueAgent', now) === 101, 'writes are counted across pages until the list ends past an hour back');
-  {
-    // The events list is in delivery order: a late push with an old created_at can sit above newer
-    // events, so an old event must not end the count (found live on PR #676: the count read 0).
-    const late = [ev(10), ev(300), ev(20), ev(30, 'x'), ...Array.from({ length: 96 }, () => ev(40))];
-    const oldPage = Array.from({ length: 100 }, () => ev(90));
-    assert(gate.countWrites((p) => (p === 1 ? late : oldPage), 'ABlueAgent', now) === 98, 'an old event delivered late doesn\'t end the count; it ends at a page with nothing from the last hour');
-    const mixed = [ev(10), ...Array.from({ length: 99 }, (_, i) => ev(i % 2 ? 5 : 120))];
-    assert(gate.countWrites((p) => (p === 1 ? mixed : oldPage), 'ABlueAgent', now) === 50, 'a full page with old and recent events goes on to the next page');
-  }
-  assert(gate.countWrites(() => [ev(10), ev(10, 'x'), ev(61)], 'ABlueAgent', now) === 1, 'a short page that reaches an hour back ends the count');
-  {
-    // Codex, PR #676: a list that runs out inside the hour is an unknown count, not a known one.
-    const unknown = (fetch) => { try { gate.countWrites(fetch, 'ABlueAgent', now); return false; } catch (e) { return /ran out/.test(e.message); } };
-    assert(unknown(() => [ev(10), ev(10, 'x')]), 'a short page that never reaches an hour back makes the count unknown (refused)');
-    assert(unknown(() => []), 'an empty events list makes the count unknown (refused)');
-    assert(unknown((p) => (p === 1 ? full : [])), 'a full page followed by an empty one makes the count unknown (refused)');
-    const r2 = gate.decide(comment(5, 'hi'), acked({ facts: { writeCount: (l, repo, t) => gate.countWrites(() => [ev(10)], l, t) } }));
-    assert(r2.code === 2 && /ran out/.test(r2.stderr), 'HR-4: a write is refused when the events list ends inside the hour');
-  }
-  let threw = false;
-  try { gate.countWrites(() => full, 'ABlueAgent', now); } catch { threw = true; }
-  assert(threw, 'three full pages inside the hour make the count unknown (refused)');
+  assert(r.code === 2 && r.stderr.includes('App installation token') && r.stderr.includes('HR-3'), 'HR-3: an App token\'s writes are refused, since its login can\'t be named');
   const head = '2026-12-11T08:00:00Z';
   const base = { pr: { user: { login: 'ABlueAgent' }, head: { sha: HEAD } }, runs: [], headDate: head };
   const review = (login, created) => ({ user: { login }, created_at: created, body: '## Independent review (Opus)\nrun 1' });

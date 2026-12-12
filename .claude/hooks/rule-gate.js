@@ -20,14 +20,12 @@
 //       already refused by .claude/settings.json and account-guard.js).
 //     - HR-3: a GitHub write (push, PR, ready, comment, PR text, labels and other writes through
 //       `gh`, `gh api` or a GitHub MCP tool) under the ABlueAI login is refused.
-//     - HR-4: before a push, the account's pushes in the last hour are counted (refused at 24);
-//       before every GitHub write, pushes included, its events in the last hour are counted (refused
-//       at 100, the rule's stop point); a refused call reserves no write. This session's own writes in the last hour (kept in writes.json in its
-//       state folder) are added to both counts, since the lists lag and never show labels or
-//       reactions; a write the lists already show is then counted twice, which only stops earlier.
-//       If the count can't be made, or the login can't be named (an App
-//       installation token), the write is refused. After a tool reply that reports a 403 or 429
-//       rate limit or abuse detection, every later GitHub write in the session is refused.
+//     - HR-4: after a tool reply, or a reply to the gate's own GitHub calls, that reports a 403 or
+//       429 rate limit or abuse detection, every later GitHub write in the session is refused. The
+//       hourly count (24 pushes, 120 writes) has no program guard here: Blue took it out of R6 on
+//       2026-12-11 (PR #676) for an exact count built in issue #681; until then each session counts
+//       as AGENTS.md "Count before writing" says. A write whose login can't be named (a GitHub App
+//       installation token) is refused, since HR-3 can't be checked.
 //     - HR-5 and HR-7: GitHub text going out is refused if it holds a token pattern or Codex's
 //       handle: comment and PR bodies and titles (a body from stdin is read from the whole command,
 //       heredoc included), commit messages and the branch name being pushed. Lines added to files
@@ -71,9 +69,6 @@ const register = require('./rule-register.js');
 const BLOCKED_LOGIN = 'ablueai';
 const AGENT_LOGINS = new Set(['ablueagent', 'mako-agents[bot]']);
 const APP_TOKEN = Symbol('app-installation-token');
-const PUSH_CAP = 24;
-const WRITE_STOP = 100;
-const HOUR_MS = 3600 * 1000;
 const STATE_DIR = '.mako-rule-gate';
 const CALL_TIMEOUT_MS = 15000;
 const CODEX_BOT = 'chatgpt-codex-connector[bot]';
@@ -381,50 +376,6 @@ function classifyMcp(tool, input) {
 
 const sameLogin = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
 
-// activity: one page (up to 100) of the repository's activity, newest first. A full page whose
-// oldest entry is still inside the hour may leave pushes out, so the count is unknown and the push
-// is refused (AGENTS.md "Count before writing": "If you can't count (a call fails, or the listing
-// runs out before reaching an hour back), write nothing more"; Codex, PR #676).
-function countPushes(activity, login, now) {
-  if (!Array.isArray(activity)) throw new Error('the activity list is not a list, so the push count is unknown');
-  if (activity.length >= 100 && activity.every((e) => now - Date.parse(e.timestamp) < HOUR_MS)) {
-    throw new Error('the activity list holds 100 entries from the last hour, so the push count is unknown');
-  }
-  return activity.filter((e) => e.actor && sameLogin(e.actor.login, login) && now - Date.parse(e.timestamp) < HOUR_MS).length;
-}
-
-// One page of repository events: { count, done, short }. GitHub's list is in delivery order, not
-// creation order (a push can show up hours after its created_at), so the page is read in full: every
-// event of the login created in the last hour counts, and the count is only complete at a page with
-// no such event from anyone, or at the list's last page once it holds an event an hour old (done).
-// short: fewer than 100 events, so the list ends there.
-function countEventsPage(events, login, now) {
-  let count = 0; let recent = 0;
-  for (const e of events) {
-    if (now - Date.parse(e.created_at) >= HOUR_MS) continue;
-    recent++;
-    if (e.actor && sameLogin(e.actor.login, login)) count++;
-  }
-  const short = events.length < 100;
-  const old = events.length - recent;
-  return { count, done: (events.length > 0 && recent === 0) || (short && old > 0), short };
-}
-
-// Only a page with no event from the last hour proves the count complete. A list that runs out
-// before that leaves the count unknown, so the write is refused (AGENTS.md "Count before writing":
-// "If you can't count (a call fails, or the listing runs out before reaching an hour back), write
-// nothing more"; Codex, PR #676).
-function countWrites(fetchPage, login, now, maxPages = 3) {
-  let count = 0;
-  for (let page = 1; page <= maxPages; page++) {
-    const r = countEventsPage(fetchPage(page), login, now);
-    count += r.count;
-    if (r.done) return count;
-    if (r.short) throw new Error(`the events list ran out on page ${page} before reaching an hour back, so the write count is unknown`);
-  }
-  throw new Error(`the events list did not reach an hour back in ${maxPages} pages, so the write count is unknown`);
-}
-
 // The commit a pass must postdate: the PR's latest commit that isn't a merge of `main`. AGENTS.md
 // lets a pass survive later commits that only merge `main` (step 3, Codex's pass; "Merging `main`"
 // needs no new review). A merge commit counts as one here when it has two parents and git's own
@@ -491,13 +442,15 @@ function realFacts(cwd) {
       try { return run('gh', ['api', 'user', '--jq', '.login'], cwd).trim(); } catch (err) {
         const msg = String(err.stderr || err.message);
         if (/Resource not accessible by integration/i.test(msg)) return APP_TOKEN;
+        // A rate-limit reply keeps its evidence, so decide() saves the session stop (PR #676, review run 6).
+        if (gateCallRateLimited(err)) throw err;
         throw new Error(`could not read the GitHub login (${msg.split('\n')[0].slice(0, 160)})`);
       }
     },
     branch(dir = cwd) { return run('git', ['rev-parse', '--abbrev-ref', 'HEAD'], dir).trim(); },
     head(dir = cwd, ref = 'HEAD') { return run('git', ['rev-parse', '--verify', `${ref}^{commit}`], dir).trim(); },
     // The repository whose `origin` is in `dir`: a call that changes into another repository
-    // before pushing or writing is counted against that one (Codex, PR #676).
+    // before writing is checked against that one (Codex, PR #676).
     repo(dir = cwd) {
       const url = run('git', ['remote', 'get-url', 'origin'], dir).trim().replace(/\.git$/, '');
       const m = /[/:]([^/:]+)\/([^/]+)$/.exec(url);
@@ -522,8 +475,6 @@ function realFacts(cwd) {
       }
       return { messages, added };
     },
-    pushCount(login, repo, now) { return countPushes(api(`repos/${repo}/activity?time_period=day&direction=desc&per_page=100`), login, now); },
-    writeCount(login, repo, now) { return countWrites((page) => api(`repos/${repo}/events?per_page=100&page=${page}`), login, now); },
     prFacts(repo, n) {
       const pr = api(`repos/${repo}/pulls/${n}`);
       const commits = pages((p) => api(`repos/${repo}/pulls/${n}/commits?per_page=100&page=${p}`), 3);
@@ -603,7 +554,7 @@ function checkAdded(added, notices) {
 }
 
 // The repository a hit writes to: its own -R or route, else the `origin` of the directory it
-// runs in, never the hook's own folder (Codex, PR #676: pacing read repository A for a push to B).
+// runs in, never the hook's own folder (Codex, PR #676: a check read repository A for a write to B).
 // A `gh api repos/{owner}/{repo}/...` route names no repository: gh fills the placeholders from
 // the directory it runs in, so it is read from there too.
 function hitRepo(hit, env) {
@@ -626,43 +577,6 @@ function checkReadyClaim(hit, texts, env) {
   if (!f.opusReview) problems.push('no "Independent review (Opus)" comment by an agent login since the head commit');
   if (!f.codexThumb && !texts.some((t) => D091_LINE.test(t))) problems.push('no Codex pass since the head commit (its bot\'s 👍, or its no-major-issues comment naming the head) and no "Claude\'s review alone (D-091" line');
   if (problems.length) refuse(`HR-9: this text says READY TO MERGE for #${n}, but ${problems.join('; ')}. Write NOT READY: <reason> instead.`);
-}
-
-// This session's GitHub writes in the last hour, as the gate let them through (Codex, PR #676:
-// the events list lags and never shows labels or reactions, AGENTS.md "Count before writing").
-function sessionWrites(env) {
-  const list = readJson(path.join(sessionDir(env), 'writes.json'), []);
-  if (!Array.isArray(list)) throw new Error('writes.json is not a list');
-  return list.filter((w) => w && env.now - Date.parse(w.at) < 3600 * 1000);
-}
-
-// A write is only reserved while the call's checks run, and is saved once every hit of the call
-// has passed, so a refused call leaves no write behind (Codex, PR #676).
-function recordWrite(hit, env) {
-  env.pending = env.pending || [];
-  env.pending.push({ at: new Date(env.now).toISOString(), action: hit.action });
-}
-
-function savePending(env) {
-  if (!env.pending || env.pending.length === 0) return;
-  const dir = sessionDir(env);
-  const list = [...sessionWrites(env), ...env.pending];
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'writes.json'), JSON.stringify(list));
-  env.pending = [];
-}
-
-function checkPacing(hit, env) {
-  const repo = hitRepo(hit, env);
-  const login = env.login;
-  const own = [...sessionWrites(env), ...(env.pending || [])];
-  if (hit.action === 'push') {
-    const pushes = env.facts.pushCount(login, repo, env.now) + own.filter((w) => w.action === 'push').length;
-    if (pushes >= PUSH_CAP) refuse(`HR-4: ${login} has ${pushes} pushes to ${repo} in the last hour (cap ${PUSH_CAP}). Wait for the hour to roll over or stop.`);
-  }
-  // A push is a GitHub write too, so it also counts against the total budget (Codex, PR #676).
-  const writes = env.facts.writeCount(login, repo, env.now) + own.length;
-  if (writes >= WRITE_STOP) refuse(`HR-4: ${login} has ${writes} counted GitHub events in ${repo} in the last hour (stop at ${WRITE_STOP} of 120). Wait or stop.`);
 }
 
 // The acknowledgement: every ID on its own line, "<ID>: <what you did>; evidence: <evidence>".
@@ -729,7 +643,7 @@ function decideHit(hit, env, notices) {
     refuse('HR-4: a GitHub reply in this session reported a rate limit or abuse detection. Stop every GitHub write and tell Blue ("NOT READY: GitHub rate limit"); never retry in a loop.');
   }
   if (env.login === undefined) env.login = env.facts.login();
-  if (env.login === APP_TOKEN) refuse('HR-4: this session uses a GitHub App installation token, so the gate can\'t tell which account\'s pushes and writes to count. Use the agent account\'s own login for GitHub writes.');
+  if (env.login === APP_TOKEN) refuse('HR-3: this session uses a GitHub App installation token, so the gate can\'t tell which account the write goes out as. Use the agent account\'s own login for GitHub writes.');
   if (sameLogin(env.login, BLOCKED_LOGIN)) refuse('HR-3: this session\'s GitHub login is ABlueAI. No PR work under it; hand the work to an ABlueAgent session.');
   let texts = [...(hit.text || [])];
   let head = null;
@@ -748,14 +662,12 @@ function decideHit(hit, env, notices) {
   }
   if (hit.action === 'pr-ready') head = env.facts.head(hit.dir || env.cwd);
   checkText(texts, notices, hit.action === 'comment');
-  checkPacing(hit, env);
   if (hit.action === 'comment' || hit.action === 'pr-create' || hit.action === 'write') checkReadyClaim(hit, texts, env);
   if (hit.action !== 'write') {
     let target = hit.target;
     if (hit.action === 'pr-create' && !target) target = env.facts.branch(hit.dir || env.cwd);
     const n = checkAck(hit.action, target, env, head); if (n) notices.push(n);
   }
-  recordWrite(hit, env);
 }
 
 function classify(input, env) {
@@ -781,9 +693,7 @@ function classify(input, env) {
 function decide(input, env) {
   const notices = [];
   try {
-    env.pending = [];
     for (const hit of classify(input, env)) decideHit(hit, env, notices);
-    savePending(env);
     return { code: 0, notices };
   } catch (err) {
     let reason = err instanceof Refusal ? err.message : `it could not finish its checks, so it refuses (${err.message})`;
@@ -808,7 +718,7 @@ function setRateLimitStop(env, source) {
   fs.writeFileSync(path.join(dir, 'STOP-rate-limit'), new Date(env.now).toISOString() + '\n');
   log(env, { event: 'rate-limit-stop', tool: source });
 }
-// The gate's own GitHub calls (login, counts, PR facts) can get the rate-limit reply too: that stops
+// The gate's own GitHub calls (login, PR facts) can get the rate-limit reply too: that stops
 // GitHub writes for the session as well (AGENTS.md "Stop at the first signal"; Codex, PR #676).
 function gateCallRateLimited(err) {
   return String((err && err.stderr) || '').split('\n').concat(String((err && err.message) || '').split('\n')).some(RATE_LIMIT_LINE);
@@ -876,6 +786,6 @@ if (require.main === module) main();
 
 module.exports = {
   decide, postCheck, realFacts, classify, classifyShell, classifyGhApi, classifyMcp, fileGroup, checkText, ackKey, sessionDir,
-  countPushes, countEventsPage, countWrites, prFactsFrom, reviewedHeadDate, firstPositional, APP_TOKEN,
-  HANDLE, SECRET_PATTERNS, READY_CLAIM, PUSH_CAP, WRITE_STOP, STATE_DIR, LANE_SENTENCE,
+  prFactsFrom, reviewedHeadDate, firstPositional, APP_TOKEN,
+  HANDLE, SECRET_PATTERNS, READY_CLAIM, STATE_DIR, LANE_SENTENCE,
 };

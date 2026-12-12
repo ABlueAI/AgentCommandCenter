@@ -27,8 +27,8 @@ judgment only where it leaves room, and record each such assumption in the PR.
    hook, and the rule gate for every GitHub write).
 4. Agent-account pacing: at most 24 pushes and 120 GitHub writes an hour per agent account, across
    all sessions; stop at the first rate-limit or abuse-detection signal and tell Blue; never retry
-   in a loop ("Agent-account pacing" under "Security rules"; guard: the rule gate counts before each
-   push and write and stops writes after a rate-limit reply, "Rule guards").
+   in a loop ("Agent-account pacing" under "Security rules"; guard: the rule gate stops writes after a
+   rate-limit reply, "Rule guards"; the hourly count has no program guard until issue #681).
 5. No secrets, client data or private business material in this public repo ("Security rules").
 6. Security findings stay private: public text gives a finding's title and severity only
    (docs/DECISIONS.md 2026-11-21, item 7; for review reports, "How work flows" step 3).
@@ -56,8 +56,8 @@ it in the same PR, and app/rule-register.test.js fails when a rule has no entry.
 (`.claude/hooks/rule-gate.js`) refuses the first try at a push, opening a PR, marking one ready, a
 comment, or an edit to a rule, plan, decision or checklist file, and shows that action's rules; the
 agent answers each by ID in the file the refusal names ("<ID>: what I did; evidence: ..."), then
-retries. On every try it also refuses what a program can check: the `ABlueAI` login, the pacing
-budget, Codex's handle, token patterns, a merge tool, the Mako Firefox profile, and a
+retries. On every try it also refuses what a program can check: the `ABlueAI` login, writes after a
+rate-limit reply, Codex's handle, token patterns, a merge tool, the Mako Firefox profile, and a
 `READY TO MERGE` claim without green CI, the Opus review and Codex's pass. Never work around it; if
 it refuses wrongly, say so in the PR and tell Blue.
 

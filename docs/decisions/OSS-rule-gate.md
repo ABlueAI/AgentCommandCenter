@@ -9,7 +9,7 @@ receptive to rules and reacting properly." and "A guard for every hard rule - ye
 
 A Claude Code `PreToolUse` hook that (1) makes an agent acknowledge a short, action-specific set of
 this repository's rules by ID before it pushes, opens a PR, marks one ready, comments or edits a rule
-file, and (2) refuses what a program can check (login, pacing counts, banned text, merge tools,
+file, and (2) refuses what a program can check (login, the stop after a rate-limit reply, banned text, merge tools,
 READY TO MERGE claims). Plus a register mapping every AGENTS.md rule to its enforcer, checked by a
 test. Windows first, no new dependency on Blue's PCs.
 
