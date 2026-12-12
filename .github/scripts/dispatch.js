@@ -151,7 +151,8 @@ const allClaimed = (prs, repo) => R_ITEMS.every((id) => claimFor(id, prs, repo))
 const firstItem = (w) => w.a[0] || w.b[0] || w.c[0] || null;
 const hasWork = (w) => Boolean(firstItem(w));
 
-// The merge list: CI green on the head, Codex's 👍 after the head, the TLDR says READY TO MERGE, and
+// The merge list: CI green on the head, Codex's 👍 after the head and no Codex finding left unanswered,
+// the TLDR says READY TO MERGE, and
 // the merge-order test-merge clean (conflicts: { n: [other PR numbers it conflicts with] }).
 // conflicts null means the test-merge was not run (the read-only scan on PR events): then no PR is
 // listed as ready, since an unchecked merge is never treated as clean (Codex finding on a4ef1d4).
@@ -165,6 +166,8 @@ function mergeList({ open, now, conflicts = null, repo }) {
     const why = [];
     if (!f.ciGreen) why.push('CI not green on the head');
     if (!f.codexThumb) why.push('no Codex 👍 after the head (under D-091, Codex\'s exhausted quota, Blue reads the PR\'s own TLDR)');
+    // A 👍 never outweighs a later Codex finding: an unanswered one keeps the PR off (Codex finding on 59ef54a).
+    if (f.codexUnanswered) why.push('a Codex review or finding nobody answered');
     if (!f.reviewedHead) why.push('no "Independent review (Opus)" comment since the head');
     else if (!f.reviewDone) why.push('the newest "Independent review (Opus)" comment leaves a high or medium finding open');
     const c = conflicts ? conflicts[pr.number] || [] : [];

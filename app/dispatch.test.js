@@ -133,10 +133,13 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     pr(44, { ...ok, reactions: [] }), pr(45, { ...ok, comments: [] }), pr(46, { ...ok, head: { sha: 'f', repo: { full_name: 'someone/fork' } } }),
     pr(47, { ...ok, user: { login: 'someone' } }), pr(48, { ...ok, labels: [{ name: 'needs-blue' }] }),
     pr(49, { ...ok, body: '- **Ready to merge:** no (draft; READY TO MERGE once #12 merges)' }), pr(50, { ...ok, body: '- **Ready to merge:** no (not ready to merge until Codex passes)' }),
-    pr(51, { ...ok, body: '- **Ready to merge:** NOT READY: no Codex pass' }), pr(52, { ...ok, body: '- **Ready to merge:** yes' })];
+    pr(51, { ...ok, body: '- **Ready to merge:** NOT READY: no Codex pass' }), pr(52, { ...ok, body: '- **Ready to merge:** yes' }),
+    pr(53, { ...ok, reviewComments: [{ id: 5, user: { login: d.CODEX_BOT }, created_at: ago(10) }] })];
   const list = d.mergeList({ open, now: NOW, conflicts: { 43: [40] }, repo: REPO });
   assert(list.map((p) => p.number).join() === '40,52', 'the merge list: agent PR from this repo, CI green, Codex thumb after head, reviewed since head, TLDR line starts READY TO MERGE or yes, out of draft, no hold label, test-merge clean');
-  assert(list.leftOff.map((l) => l.n).join() === '43,44,45' && /conflicts with #40/.test(list.leftOff[0].why.join()) && /no Codex 👍/.test(list.leftOff[1].why.join()) && /Independent review/.test(list.leftOff[2].why.join()),
+  assert(list.leftOff.find((l) => l.n === 53) && /Codex review or finding nobody answered/.test(list.leftOff.find((l) => l.n === 53).why.join()),
+    'a Codex finding posted after its 👍 on the same head keeps the PR off the merge list (Codex finding on 59ef54a)');
+  assert(list.leftOff.map((l) => l.n).filter((n) => n !== 53).join() === '43,44,45' && /conflicts with #40/.test(list.leftOff[0].why.join()) && /no Codex 👍/.test(list.leftOff[1].why.join()) && /Independent review/.test(list.leftOff[2].why.join()),
     'a PR whose TLDR says READY TO MERGE but is left off is named with the reason');
   const unchecked = d.mergeList({ open, now: NOW, repo: REPO });
   assert(unchecked.length === 0 && unchecked.leftOff.some((l) => l.n === 40 && /test-merge not run/.test(l.why.join())),
