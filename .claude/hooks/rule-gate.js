@@ -44,7 +44,8 @@
 //       refused: an inline value holding "$", a command substitution other than a lone heredoc `cat`,
 //       an unquoted heredoc whose body holds "$", a backtick or a backslash (bash changes those), a
 //       heredoc `cat` whose body holds a line bash would take as its delimiter, any bash call with
-//       a heredoc and a carriage return, or with an unquoted heredoc and a line ending in "\", and a
+//       a heredoc and a carriage return, an unquoted heredoc and a line ending in "\", a delimiter
+//       word holding "$", a backtick or "(", or an unclosed parse, and a
 //       GraphQL query made by a substitution. Substitutions are found by account-guard's own
 //       splitter, which knows quotes, comments and heredocs, in the call and in each nested
 //       shell's own text, at every level (`bash -c '...'`). Lines added to files
@@ -89,7 +90,8 @@
 //
 // Known gaps (it guards honest sessions, like account-guard.js; not a security boundary): the gate's
 // own state in .mako-rule-gate/ can be written by a shell command; a command whose program name is
-// a variable (`$g pr comment`) or read from a file; `pwsh -EncodedCommand` and a body piped into
+// a variable (`$g pr comment`), is read from a file, or is written in ANSI-C quotes (`$'gh'`, which
+// the parser doesn't decode; issue #683); `pwsh -EncodedCommand` and a body piped into
 // stdin (both refused, since they can't be read); `curl` to api.github.com; a GitHub write from a
 // script or an npm script; `gh` and git aliases; short options with the value attached (`-b"x"`);
 // PowerShell array splats (`gh @a`); a rate-limit reply from `git push` itself. Each of the gate's
@@ -393,17 +395,25 @@ function programName(w) {
 }
 
 // Where the splitter and bash could end a heredoc in different places, a command after it could
-// be hidden from the gate. Two causes are known, and any bash call with one is refused, whatever
+// be hidden from the gate. Three causes are known, and any bash call with one is refused, whatever
 // it runs (a program name can be spelled so no text check finds it): a carriage return anywhere,
-// which bash keeps in a delimiter line and the splitter drops; and, with an unquoted delimiter, a
-// line ending in "\\", which bash joins to the next line before comparing (pr-reviewer, rework
-// runs 6 and 7). Every `<<` is counted, inside quotes too, which only refuses more; a delimiter is
-// unquoted, as for bash, when its word holds no quote or backslash.
+// which bash keeps in a delimiter line and the splitter drops; with an unquoted delimiter, a line
+// ending in "\\", which bash joins to the next line before comparing; and a delimiter word bash
+// reads further than the splitter (pr-reviewer, rework runs 6 to 8). Every `<<` is counted, inside
+// quotes too, which only refuses more; a delimiter is unquoted, as for bash, when its word holds no
+// quote or backslash.
 function heredocDoubt(command, mode) {
   if (mode === 'ps') return null;
-  const words = [...command.matchAll(/(?<!<)<<(?!<)-?[ \t]*([^\s;&|<>()]*)/g)].map((m) => m[1]);
-  if (!words.length) return null;
+  // Bash drops a backslash-newline before it reads a delimiter word, so the words are read from
+  // the text without them (`<<\` then a newline then `EOF` is an unquoted EOF; rework run 8).
+  const joined = command.replace(/\\\r?\n/g, '');
+  const found = [...joined.matchAll(/(?<!<)<<(?!<)-?[ \t]*([^\s;&|<>()]*)/g)];
+  if (!found.length) return null;
+  const words = found.map((m) => m[1]);
   if (command.includes('\r')) return 'it has a heredoc and a carriage return, which bash keeps in a line and the gate\'s parser drops, so the two can end the heredoc in different places; write the command with plain line ends';
+  // A third cause: bash reads `${...}`, `$(...)`, backticks and (with extglob on) `@(...)` in a delimiter
+  // word as one word, spaces and all; the parser stops at the first space or bracket (rework run 8).
+  if (found.some((m) => /[$`]/.test(m[1]) || joined[m.index + m[0].length] === '(')) return 'it has a heredoc whose delimiter word holds "$", a backtick or "(", which bash reads as one word with its spaces and the gate\'s parser doesn\'t; use a plain delimiter such as EOF';
   if (words.some((w) => !/['"\\]/.test(w)) && /\\\r?\n/.test(command)) return 'it has a heredoc with an unquoted delimiter and a line ending in "\\", which bash may join to the next line and so end the heredoc where the gate doesn\'t; quote the delimiter (<<\'EOF\') or drop the line break';
   return null;
 }
@@ -596,7 +606,9 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
   const sctx = require('./account-guard.js').scanContext();
   const all = commandWords(command, mode, sctx);
   // A command the parser can't close may hide a GitHub write; one that names gh or git is refused.
-  if (sctx.unbalanced && /\b(gh|git)\b/i.test(command)) hits.push({ action: 'opaque', reason: 'an unclosed quote, `$(`, backtick or heredoc leaves it unreadable' });
+  // With a heredoc in it, the program's name can't be trusted to show (`g''h`), so any unclosed
+  // parse is refused (rework run 8).
+  if (sctx.unbalanced && (/\b(gh|git)\b/i.test(command) || (mode !== 'ps' && /(?<!<)<<(?!<)/.test(command)))) hits.push({ action: 'opaque', reason: 'an unclosed quote, `$(`, backtick or heredoc leaves it unreadable' });
   const unsure = heredocDoubt(command, mode);
   if (unsure) hits.push({ action: 'opaque', reason: unsure });
   for (let words of all) {

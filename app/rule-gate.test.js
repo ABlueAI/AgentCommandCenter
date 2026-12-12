@@ -1025,6 +1025,51 @@ console.log('rule gate: rework run 7 fixes');
   }
 }
 
+console.log('rule gate: rework run 8 fixes');
+{
+  // Calls where bash runs a hidden gh line and the gate at 6b1281d let the call through, from the
+  // same differential test widened to 7,104 variants (the gate at 6b1281d let 124 through, this
+  // gate lets none): a backslash-newline inside the delimiter word, which bash drops before it
+  // reads the word, and a delimiter word that bash reads with its spaces ($, backtick or "(").
+  const env = acked();
+  fs.writeFileSync(path.join(env.projectDir, 'r.md'), 'body');
+  for (const cmd of [
+    "cat >/dev/null <<\\\nEOF\nx\nEOF\ng''h pr comment 5 --body-file r.md\n",
+    "cat >/dev/null <<E\\\nOF\nx\nEOF\ng''h pr comment 5 --body-file r.md\nE\nOF\n",
+    "cat >/dev/null <<\"E\\\nOF\"\nx\nEOF\ng''h pr comment 5 --body-file r.md\n",
+    'cat >/dev/null <<${a b}\nx\n${a b}\ngh pr comment 5 --body-file r.md\n${a\n',
+    "cat >/dev/null <<${a b}\nx\n${a b}\ng''h pr comment 5 --body-file r.md\nb}\n",
+    'cat >/dev/null <<$(a b)\nx\n$(a b)\ngh pr comment 5 --body-file r.md\n$\n',
+    "cat >/dev/null <<$(a b)\nx\n$(a b)\ng''h pr comment 5 --body-file r.md\nb)\n",
+    "cat >/dev/null <<`a b`\nx\n`a b`\ng''h pr comment 5 --body-file r.md\nb`\n",
+    "cat >/dev/null <<@(a b)\nx\n@(a b)\ng''h pr comment 5 --body-file r.md\n@(a\n",
+  ]) {
+    const r = gate.decide(bash(cmd), env);
+    assert(r.code === 2 && /line ending in|delimiter word holds|unclosed quote/.test(r.stderr), `a heredoc whose delimiter bash reads differently is refused: ${JSON.stringify(cmd).slice(0, 48)}`);
+  }
+  // Each cause on its own, with no gh or git anywhere in the text.
+  let r = gate.decide(bash('cat >/dev/null <<\\\nEOF\nx\nEOF'), env);
+  assert(r.code === 2 && /line ending in|unclosed quote/.test(r.stderr), 'a backslash-newline before the delimiter word is refused');
+  r = gate.decide(bash('cat >/dev/null <<x${a}\nx\nx${a}'), env);
+  assert(r.code === 2 && r.stderr.includes('delimiter word holds'), 'a "$" in a delimiter word is refused, spaces or not');
+  r = gate.decide(bash("cat >/dev/null <<'E'\"$x\"\nx\nE$x"), env);
+  assert(r.code === 2 && r.stderr.includes('delimiter word holds'), 'a "$" in a quoted delimiter word is refused too');
+  r = gate.decide(bash("echo 'a\ncat >/dev/null <<EOF\nx\nEOF"), env);
+  assert(r.code === 2 && r.stderr.includes('unclosed quote'), 'an unclosed quote in a call with a heredoc is refused whatever the call names');
+  // Ordinary forms still pass: a quoted heredoc inside "$(...)" with the closing ")" on its own
+  // line, an unquoted heredoc with a dash and tabs, a shift in arithmetic, and an unclosed quote
+  // with no heredoc and no gh or git.
+  for (const [label, cmd] of [
+    ['a quoted heredoc inside "$(...)"', "node -e \"$(cat <<'EOF'\nconsole.log(1)\nEOF\n)\""],
+    ['an unquoted heredoc with a dash and a tab', 'cat >/dev/null <<-EOF\n\tplain\n\tEOF'],
+    ['a shift in arithmetic', 'echo $((1 << 2))'],
+    ['an unclosed quote with no heredoc', "echo 'a"],
+  ]) {
+    r = gate.decide(bash(cmd), env);
+    assert(r.code === 0, `${label} still passes`);
+  }
+}
+
 // --- wiring -------------------------------------------------------------------------------------
 console.log('rule gate: wiring in .claude/settings.json');
 {
