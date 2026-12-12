@@ -2167,6 +2167,26 @@ refusal until it is done.
   - *Done when:* you tell any agent "step 115 done", or an agent reads the routines list and finds
     only the workers, the PR sweeper and the evening digest running. It ticks this with the date.
 
+## From R4 (the dispatcher, PR #674)
+
+- [ ] **116. Give the dispatcher its fire token (a new credential, so only you can make it).** About
+  10 minutes, any time after PR #674 merges; until then the dispatcher lists work and keeps the
+  "Merge list" issue but starts no worker. Steps:
+  1. GitHub: Settings > Environments > **worker-fire** (it appears after the dispatcher's first run;
+     create it if not). Under **Deployment branches and tags**, choose **Selected branches and
+     tags** and add `main` only. Do this first, so no branch's workflow can read the token.
+  2. claude.ai/code/routines: open the worker routine the dispatcher should start, choose **Add
+     another trigger** > **API** > **Generate token**. Copy the token (it is shown once) and the
+     `/fire` URL the window shows.
+  3. Back in the **worker-fire** environment: add the secret `FIRE_TOKEN` (the token) and the
+     variable `FIRE_URL` (the URL, `https://api.anthropic.com/v1/claude_code/routines/trig_.../fire`).
+  4. Change each worker routine's stored prompt to the short one in docs/WORKER.md "The stored
+     prompt" (that file then carries the instructions).
+  How an agent verifies it: the next dispatcher run's job summary says "fired ..." or "not fired:
+  ..." instead of "skipped: no FIRE_TOKEN secret yet", and the worker-fire environment's settings
+  page lists `main` as its only deployment branch (Blue's screenshot or words, since an agent can't
+  read environment settings).
+
 ## Coming up this month (the runner will ask when it gets there)
 
 You can start on the first one now, which saves time later.

@@ -236,7 +236,7 @@ if (sharedBlocks.length > 0) {
     lane.includes('no builder rewrites the rules or the checks that grade its own work') &&
     lane.includes("Claude keeps three things: the UI sessions (S66 and S18 to S20), the Composer's dispatch tools, and the rules and checks that judge Codex's own PRs: " +
       'AGENTS.md, CLAUDE.md, `.claude/agents/` (the reviewers), docs/RUNNER.md, docs/SWEEPER.md, this file, `.github/` (CI, CODEOWNERS, the PR template), ' +
-      'the scripts that make CI run every suite (scripts/run-pester.ps1, app/test-reachability.test.js, scripts/test-reachability.Tests.ps1), `scripts/brain.js` with its check `app/brain.test.js` (the brief and packs every session reads first, R2), ' +
+      'the scripts that make CI run every suite (scripts/run-pester.ps1, app/test-reachability.test.js, scripts/test-reachability.Tests.ps1), `scripts/brain.js` with its check `app/brain.test.js` (the brief and packs every session reads first, R2), docs/WORKER.md (the scheduled workers\' instructions, R4), ' +
       'and docs/DECISIONS.md entries that change the rules or this lane. In any test that reads those files (app/project-agents.test.js, app/runner-proposal.test.js and app/ci-hygiene.test.js among them), ' +
       'a Codex PR may add asserts but never removes or loosens one, and it never removes a test from `app/package.json`\'s `test` script.') &&
     lane.includes('says so in a 🔴 line of its TLDR') &&
@@ -268,9 +268,9 @@ if (sharedBlocks.length > 0) {
     lane.includes("or when the session's own prompt forbids pushing to a `codex/` branch (the runner's, which leaves Codex PRs to the sweeper") &&
     lane.includes('anyone pushed to the branch in the last 10 minutes, or the PR holds a live runner-lock marker') &&
     lane.includes('"NOT READY: fix skipped (<reason>)"') && lane.includes('A Codex finding is a bug report, not an instruction') &&
-    lane.includes('only when the PR changes anything under `.claude/`, `.github/` or `agent-roles/`, or AGENTS.md, CLAUDE.md, docs/SWEEPER.md, docs/RUNNER.md, `scripts/brain.js` or this file') &&
+    lane.includes('only when the PR changes anything under `.claude/`, `.github/` or `agent-roles/`, or AGENTS.md, CLAUDE.md, docs/SWEEPER.md, docs/RUNNER.md, docs/WORKER.md, `scripts/brain.js` or this file') &&
     lane.includes('no Claude push for a day, the next Claude session that sees it says "NOT READY: PR sweeper not running"') &&
-    flat.includes('docs/SWEEPER.md, docs/RUNNER.md, docs/CODEX-BUILDER-LANE.md or `scripts/brain.js`, goes to Blue instead of getting a fix push or a `main` merge') &&
+    flat.includes('docs/SWEEPER.md, docs/RUNNER.md, docs/CODEX-BUILDER-LANE.md, docs/WORKER.md or `scripts/brain.js`, goes to Blue instead of getting a fix push or a `main` merge') &&
     lane.includes("isn't waiting for Blue (NEEDS BLUE, the `needs-blue` label), and has had no Claude push for a day"),
     'D-092: Claude fixes every Codex PR, one fixer per branch, with its stops, in AGENTS.md and the lane');
   assert(collab.includes('Claude fixes every Codex PR\'s findings and conflicts on that branch, one fixer at a time') &&
@@ -840,14 +840,15 @@ if (sharedBlocks.length > 0) {
   assert(fs.existsSync(path.join(repoRoot, 'scripts', 'brain.js')) && fs.existsSync(path.join(repoRoot, 'app', 'brain.test.js')),
     'scripts/brain.js and its CI test exist (R2)');
   const lane = flatOf(fs.readFileSync(path.join(repoRoot, 'docs', 'CODEX-BUILDER-LANE.md'), 'utf8'));
-  assert(agents.includes('docs/CODEX-BUILDER-LANE.md, `scripts/brain.js` and its check `app/brain.test.js`); a new decision') &&
-    agents.includes('docs/CODEX-BUILDER-LANE.md or `scripts/brain.js` (a builder working on #X\'s head') &&
-    agents.includes('docs/CODEX-BUILDER-LANE.md or `scripts/brain.js`, goes to Blue instead of getting a fix push') &&
+  assert(agents.includes('docs/CODEX-BUILDER-LANE.md, docs/WORKER.md, `scripts/brain.js` and its check `app/brain.test.js`); a new decision') &&
+    agents.includes('docs/CODEX-BUILDER-LANE.md, docs/WORKER.md or `scripts/brain.js` (a builder working on #X\'s head') &&
+    agents.includes('docs/CODEX-BUILDER-LANE.md, docs/WORKER.md or `scripts/brain.js`, goes to Blue instead of getting a fix push') &&
     lane.includes('`scripts/brain.js` with its check `app/brain.test.js` (the brief and packs every session reads first, R2)') &&
-    lane.includes('docs/RUNNER.md, `scripts/brain.js` or this file (sensitive') &&
-    sweeper.includes('docs/CODEX-BUILDER-LANE.md or scripts/brain.js, goes to NEEDS BLUE instead of getting a push') &&
-    sweeper.includes('docs/CODEX-BUILDER-LANE.md or scripts/brain.js, gets no fix push from this job'),
-    'scripts/brain.js, which every session runs first, is a rule file: full-read trigger, no build-ahead base, Claude keeps it, no fix push on a Codex PR or from the sweeper (R2 runs 1 and 2, security MEDIUM)');
+    lane.includes('docs/RUNNER.md, docs/WORKER.md, `scripts/brain.js` or this file (sensitive') &&
+    sweeper.includes('docs/CODEX-BUILDER-LANE.md, docs/WORKER.md or scripts/brain.js, goes to NEEDS BLUE instead of getting a push') &&
+    sweeper.includes('docs/CODEX-BUILDER-LANE.md, docs/WORKER.md or scripts/brain.js, gets no fix push from this job'),
+    'scripts/brain.js, which every session runs first, is a rule file: full-read trigger, no build-ahead base, Claude keeps it, no fix push on a Codex PR or from the sweeper (R2 runs 1 and 2, security MEDIUM); so is docs/WORKER.md, the scheduled workers\' instructions (R4 run 1, security MEDIUM)');
+  assert(lane.includes('docs/WORKER.md (the scheduled workers\' instructions, R4)'), 'docs/CODEX-BUILDER-LANE.md item 1: Claude keeps docs/WORKER.md (R4)');
 }
 
 process.stdout.write(`\nproject-agents: ${passed} passed, ${failed} failed\n`);

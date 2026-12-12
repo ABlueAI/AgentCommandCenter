@@ -1,0 +1,118 @@
+# Dispatcher (R4, version 1): finds worker work without spending Claude tokens, by applying
+# docs/WORKER.md step 0's rules to GitHub's state (decision logic: .github/scripts/dispatch.js,
+# tested by dispatch.test.js). It keeps one "Merge list" issue (the READY TO MERGE list and the work
+# waiting for a worker), posts a dead-man alert there when work has waited over 60 minutes with no
+# worker activity, and, once Blue sets it up, starts a worker run through the routine's /fire
+# endpoint, passing only the item ID. It never merges, pushes or edits a PR.
+#
+# Two jobs, so nothing a PR branch can change ever sees a token that writes or fires:
+# - `scan` runs on pull_request and pull_request_review. Those events run the PR branch's copy of
+#   this file, so the job is read-only (contents and pull requests read, no issues write, no
+#   environment, no secrets) and writes only its own job summary. No pull_request_target anywhere.
+# - `dispatch` runs on every other event (workflow_run after CI, issues, push to main, the 10-minute
+#   schedule, by hand), which all run main's copy. It writes the Merge list issue, and fires only
+#   with the FIRE_TOKEN secret and FIRE_URL variable from the `worker-fire` environment, which only
+#   `main` may deploy to (BLUE-CHECKLIST.md, the step R4 adds), so a workflow an agent adds on a
+#   branch can't read the token. Until both exist the run logs that it skipped the fire.
+# Actions are pinned to full commit SHAs (tag in the trailing comment); app/ci-hygiene.test.js
+# fails if a `uses:` line is not.
+name: Dispatcher
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  pull_request:
+    # No synchronize or label events: CI's completion (workflow_run) follows every push, and the
+    # 10-minute schedule catches labels, which keeps the API calls under GITHUB_TOKEN's hourly limit.
+    types: [opened, reopened, ready_for_review, converted_to_draft, closed]
+  pull_request_review:
+    types: [submitted]
+  issues:
+    types: [opened, closed, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: dispatcher-scan
+    if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      issues: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        with:
+          script: |
+            const { run, githubApi } = require('./.github/scripts/dispatch.js');
+            const { owner, repo } = context.repo;
+            const result = await run({ api: githubApi(github, { owner, repo }), repo: `${owner}/${repo}`, writes: false, log: (l) => core.info(l), warn: (l) => core.warning(l) });
+            await core.summary.addRaw(result.summary).write();
+
+  dispatch:
+    name: dispatcher-dispatch
+    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_review'
+    runs-on: ubuntu-latest
+    # One dispatch at a time, so two runs never write the issue or fire together; the read-only
+    # scan has no group, so a cancelled scan never shows on a PR.
+    concurrency:
+      group: dispatcher-dispatch
+      cancel-in-progress: false
+    environment: worker-fire
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      issues: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          FIRE_TOKEN: ${{ secrets.FIRE_TOKEN }}
+          FIRE_URL: ${{ vars.FIRE_URL }}
+        with:
+          script: |
+            const { execFileSync } = require('child_process');
+            const { run, githubApi, gitConflicts, fireWorker } = require('./.github/scripts/dispatch.js');
+            const { owner, repo } = context.repo;
+            // This repository is public, so the test-merge fetch of main and the PR heads needs no
+            // token (persist-credentials: false above keeps none in the checkout).
+            const git = (args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+            const token = process.env.FIRE_TOKEN;
+            const url = process.env.FIRE_URL;
+            if (Boolean(token) !== Boolean(url)) { core.setFailed('Only one of the FIRE_TOKEN secret and the FIRE_URL variable is set; set both in the worker-fire environment (BLUE-CHECKLIST.md).'); return; }
+            const fire = token ? (item) => fireWorker({ url, token, item }) : null;
+            if (!fire) core.notice('No FIRE_TOKEN yet: the dispatcher lists work and keeps the Merge list, but starts no worker (BLUE-CHECKLIST.md).');
+            try {
+              const result = await run({
+                api: githubApi(github, { owner, repo }),
+                repo: `${owner}/${repo}`,
+                conflictsFor: async (candidates, others) => gitConflicts({ candidates, others, git }),
+                fire,
+                log: (l) => core.info(l),
+                warn: (l) => core.warning(l),
+              });
+              await core.summary.addRaw(result.summary).write();
+            } catch (e) {
+              // A failed fire still updated the Merge list and the alert (dispatch.js run());
+              // the job fails so the failure shows.
+              if (e.summary) await core.summary.addRaw(e.summary).write();
+              core.setFailed(e.message);
+            }
