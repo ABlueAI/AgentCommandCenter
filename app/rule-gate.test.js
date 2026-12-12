@@ -933,6 +933,35 @@ console.log('rule gate: rework run 4 fixes');
   assert(r.code === 0, 'a lone quoted "<<-" heredoc cat with a tab-indented end still passes');
 }
 
+console.log('rule gate: rework run 5 fixes');
+{
+  // Bash ends a heredoc at its first delimiter line and runs the rest, so a body line that reads as
+  // the delimiter means a second command, however the substitution ends.
+  let r;
+  for (const [label, cmd] of [
+    ['a quoted delimiter repeated', "gh pr comment 5 --body \"$(cat <<'EOF'\nx\nEOF\ncat review.md\nEOF\n)\""],
+    ['an unquoted delimiter repeated', 'gh pr comment 5 --body "$(cat <<EOF\nx\nEOF\ncat review.md\nEOF\n)"'],
+    ['a "<<-" delimiter repeated, tab-indented', "gh pr comment 5 --body \"$(cat <<-'EOF'\n\tx\n\tEOF\ncat review.md\nEOF\n)\""],
+    ['an unquoted delimiter made by a backslash line-join', 'gh pr comment 5 --body "$(cat <<EOF\nEO\\\nF\ncat review.md\nEOF\n)"'],
+    ['an unquoted body that joins lines with a backslash', `gh pr comment 5 --body "$(cat <<EOF\na${HANDLE.slice(0, 2)}\\\n${HANDLE.slice(2)}\nEOF\n)"`],
+  ]) {
+    r = gate.decide(bash(cmd), acked());
+    assert(r.code === 2 && r.stderr.includes('command substitution'), `a heredoc cat with ${label} is refused`);
+  }
+  r = gate.decide(bash('gh pr comment 5 --body-file - <<EOF\nhi \\\nthere\nEOF'), acked());
+  assert(r.code === 2 && r.stderr.includes('backslash'), 'a stdin heredoc with an unquoted delimiter and a backslash is refused');
+  // A quoted heredoc is literal: a backslash, or a line that only starts like the delimiter, still passes.
+  for (const [label, cmd] of [
+    ['a backslash in a quoted body', "gh pr comment 5 --body \"$(cat <<'EOF'\nC:\\Users\\x and a line ending in \\\nEOF\n)\""],
+    ['a line that only starts with the delimiter', "gh pr comment 5 --body \"$(cat <<'EOF'\nEOF is not alone here\nEOFX\nEOF\n)\""],
+  ]) {
+    r = gate.decide(bash(cmd), acked());
+    assert(r.code === 0, `a lone quoted heredoc cat with ${label} still passes`);
+  }
+  r = gate.decide(bash("gh pr comment 5 --body-file - <<'EOF'\nC:\\Users\\x\nEOF"), acked());
+  assert(r.code === 0, 'a stdin heredoc with a quoted delimiter and a backslash still passes');
+}
+
 // --- wiring -------------------------------------------------------------------------------------
 console.log('rule gate: wiring in .claude/settings.json');
 {

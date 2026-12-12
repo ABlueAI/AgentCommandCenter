@@ -42,7 +42,8 @@
 //       command is also checked, so text that the parsed words lose (inside `$(...)`, or after a
 //       PowerShell escape such as `n, which is decoded first) is still seen. Text it can't read is
 //       refused: an inline value holding "$", a command substitution other than a lone heredoc `cat`,
-//       an unquoted heredoc whose body holds "$" or a backtick (bash fills those in), and a
+//       an unquoted heredoc whose body holds "$", a backtick or a backslash (bash changes those), a
+//       heredoc `cat` whose body holds a line bash would take as its delimiter, and a
 //       GraphQL query made by a substitution. Substitutions are found by account-guard's own
 //       splitter, which knows quotes, comments and heredocs, in the call and in each nested
 //       shell's own text, at every level (`bash -c '...'`). Lines added to files
@@ -376,7 +377,8 @@ function stdinTexts(command) {
   const m = /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n([\s\S]*?)\n[ \t]*\2[ \t]*(?:\n|$)/.exec(command);
   if (!m) refuse('this GitHub write reads its body from stdin through a pipe or a redirect, which the gate can\'t read before it runs. Write the body to a file and pass the file (--input <file>, --body-file <file> or -F body=@<file>).');
   const body = m[3];
-  if (m[1] === '' && /[$`]/.test(body)) refuse('this GitHub write reads its body from a heredoc whose delimiter is unquoted, and the body holds "$" or a backtick, which the shell fills in after the gate reads it. Quote the delimiter (<<\'EOF\') or write the body to a file.');
+  // Unquoted, bash expands "$" and backticks and joins a line ending in "\" to the next (rework run 5).
+  if (m[1] === '' && /[$`\\]/.test(body)) refuse('this GitHub write reads its body from a heredoc whose delimiter is unquoted, and the body holds "$", a backtick or a backslash, which the shell changes after the gate reads it. Quote the delimiter (<<\'EOF\') or write the body to a file.');
   const out = [command, body];
   try {
     const obj = JSON.parse(body);
@@ -435,12 +437,21 @@ function substitutions(command, mode) {
 // `$(cat <<'EOF' ... EOF)`: its text is in the command itself, which the gate checks as a whole.
 // Only that exact shape counts: `cat`, the heredoc, its body and the delimiter line, and nothing
 // else (no file argument, pipe or second command, which would send other text; pr-reviewer,
-// rework run 4). With an unquoted delimiter bash expands `$` and backticks in the body, so then it
-// is readable only when the body holds neither (rework run 2).
+// rework run 4), and no body line that bash would take as the delimiter (rework run 5). With an
+// unquoted delimiter bash expands `$` and backticks and joins lines ending in `\`, so then it is
+// readable only when the body holds none of them (rework runs 2 and 5).
 const HEREDOC_CAT = /^\s*cat[ \t]+<<-?[ \t]*(['"]?)([A-Za-z_]\w*)\1[ \t]*\n([\s\S]*?\n)?\t*\2[ \t]*\n?\s*$/;
 function readableHeredocCat(t) {
   const m = HEREDOC_CAT.exec(t);
-  return !!m && (m[1] !== '' || !/[$`]/.test(m[3] || ''));
+  if (!m) return false;
+  const body = m[3] || '';
+  // Bash ends the heredoc at the first line that is its delimiter, and runs what follows as
+  // commands; a body line that reads as the delimiter (tabs and trailing blanks stripped, which
+  // only refuses more) means the match ran past the real end (pr-reviewer, rework run 5).
+  if (body.split('\n').some((l) => l.replace(/^\t+/, '').replace(/[ \t\r]+$/, '') === m[2])) return false;
+  // Unquoted, bash also expands "$" and backticks and joins a line ending in "\" to the next,
+  // which can make the delimiter or text the gate never read: none of the three may appear.
+  return m[1] !== '' || !/[$`\\]/.test(body);
 }
 
 // PowerShell's escapes (`n, `t and so on) as the text GitHub receives, so a handle or READY TO
