@@ -1,0 +1,143 @@
+'use strict';
+// S82: the IPC behind "What Mako knows" (V9) and the Topics list (V13). Invoke-only channels, each
+// behind the trusted-sender gate first:
+//
+//   knows-read          -> the panel's data (vault-knows.js overview) and the Topics list
+//   knows-search(q)     -> plain-text search; q is checked again in vault-knows.js
+//   knows-open(link)    -> opens a link the panel was shown: a vault note in Obsidian
+//                          (obsidian://open?path=...), docs/DECISIONS.md on GitHub. The link must be
+//                          one vault-knows served; the page never sends a path that is used as one
+//   knows-choose-vault  -> the main process opens a folder picker and saves the choice as the
+//                          `vaultDir` setting; the page sends no path (save-settings can't set it:
+//                          it is not in main.js's SETTING_KEYS)
+//   topics-phrase(text) -> "new topic: ..." / "close topic ..." typed by Blue (topics.js)
+//
+// A refusal is returned with its reason and logged once per reason (the panel polls), never thrown
+// at the page, so the panel always has something to show. Pure apart from the injected calls;
+// main.js wires it (knows-ipc.test.js).
+
+const { obsidianUri } = require('./vault-knows');
+const { sliceWhole } = require('../slice-whole');
+
+const REPO_DECISIONS_URL = 'https://github.com/ABlueAI/AgentCommandCenter/blob/main/docs/DECISIONS.md';
+const MAX_PHRASE = 400;
+
+// The only URLs this channel hands the OS: Obsidian's open-by-path for a note vault-knows served,
+// or the fixed decisions log on GitHub (nav-guard.test.js pins main.js's openers to checked ones).
+function isKnowsUrl(url) {
+  return url === REPO_DECISIONS_URL || /^obsidian:\/\/open\?path=[^&#\s]+$/.test(url);
+}
+
+function createKnowsIpc(deps) {
+  const d = deps || {};
+  for (const name of ['assessSender', 'knows', 'topics', 'chooseFolder', 'saveVaultDir', 'openExternal']) {
+    if (!d[name]) throw new Error(`knows-ipc: ${name} is required.`);
+  }
+  const logRefusal = typeof d.logRefusal === 'function' ? d.logRefusal : () => {};
+  const logged = new Set();
+  function note(channel, r) {
+    const key = `${channel}:${r.reason}`;
+    if (logged.has(key)) return;
+    logged.add(key);
+    try { logRefusal(`[knows] ${channel} refused: ${r.reason}${r.detail ? ` (${r.detail})` : ''}`); }
+    catch { /* the error log failed; the result still names the reason */ }
+  }
+  // The sender check comes first, in the form app/ipc-gate-coverage.test.js reads. main.js passes the
+  // launcher gate (trusted-ipc-sender.js), whose assess never throws; if a gate ever did, the invoke
+  // rejects, so the page still gets no data.
+  function gate(channel, event) {
+    const g = d.assessSender(event);
+    if (!g || g.ok !== true) return refuseSender(channel, g);
+    return null;
+  }
+  function refuseSender(channel, g) {
+    const r = { ok: false, reason: (g && g.reason) || 'untrusted-sender' };
+    note(channel, r);
+    return r;
+  }
+  function guarded(channel, fn) {
+    try {
+      const r = fn();
+      if (r && r.ok === false) note(channel, r);
+      return r;
+    } catch (e) {
+      const r = { ok: false, reason: 'internal-error', detail: e && e.message ? sliceWhole(e.message, 200) : 'unknown' };
+      note(channel, r);
+      return r;
+    }
+  }
+
+  function handleRead(event) {
+    const g = gate('knows-read', event);
+    if (g) return g;
+    return guarded('knows-read', () => {
+      const knows = d.knows.overview();
+      if (!knows.ok) return knows; // the vault itself: "vault not readable" with the path and reason
+      const topics = d.topics.list();
+      return { ok: true, knows, topics };
+    });
+  }
+
+  function handleSearch(event, query) {
+    const g = gate('knows-search', event);
+    if (g) return g;
+    return guarded('knows-search', () => d.knows.search(query));
+  }
+
+  async function handleOpen(event, link) {
+    const g = gate('knows-open', event);
+    if (g) return g;
+    const r = guarded('knows-open', () => d.knows.servedLink(link));
+    if (!r || !r.ok) return r;
+    const url = r.repo ? REPO_DECISIONS_URL : obsidianUri(r.file);
+    if (!isKnowsUrl(url)) {
+      const out = { ok: false, reason: 'link-not-served' };
+      note('knows-open', out);
+      return out;
+    }
+    try {
+      await d.openExternal(url);
+      return { ok: true };
+    } catch (e) {
+      const out = { ok: false, reason: 'open-failed', detail: e && e.message ? sliceWhole(e.message, 200) : 'unknown' };
+      note('knows-open', out);
+      return out;
+    }
+  }
+
+  async function handleChooseVault(event) {
+    const g = gate('knows-choose-vault', event);
+    if (g) return g;
+    let dir;
+    try { dir = await d.chooseFolder(); } catch (e) {
+      const out = { ok: false, reason: 'picker-failed', detail: e && e.message ? sliceWhole(e.message, 200) : 'unknown' };
+      note('knows-choose-vault', out);
+      return out;
+    }
+    if (dir === null || dir === undefined) return { ok: false, reason: 'cancelled' };
+    if (typeof dir !== 'string' || !dir) return { ok: false, reason: 'picker-failed', detail: 'no folder' };
+    try { d.saveVaultDir(dir); } catch (e) {
+      const out = { ok: false, reason: 'settings-write-failed', detail: e && e.message ? sliceWhole(e.message, 200) : 'unknown' };
+      note('knows-choose-vault', out);
+      return out;
+    }
+    // Read it straight away, so a folder that can't be read is named now, not on the next poll.
+    const v = d.knows.openVault();
+    return v.ok ? { ok: true } : v;
+  }
+
+  function handlePhrase(event, text) {
+    const g = gate('topics-phrase', event);
+    if (g) return g;
+    if (typeof text !== 'string' || !text.trim() || text.length > MAX_PHRASE) {
+      const r = { ok: false, reason: 'not-a-topic-phrase' };
+      note('topics-phrase', r);
+      return r;
+    }
+    return guarded('topics-phrase', () => d.topics.handlePhrase(text));
+  }
+
+  return { handleRead, handleSearch, handleOpen, handleChooseVault, handlePhrase };
+}
+
+module.exports = { createKnowsIpc, isKnowsUrl, REPO_DECISIONS_URL, MAX_PHRASE };

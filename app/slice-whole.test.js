@@ -54,6 +54,17 @@ const PLAIN_CUTS = {
   'composer/contracts.js': ['issues\n    .slice(0, 5)'], // a schema's issue list (an array), not text
   'composer/dispatch-policy.js': ['shared.slice(0, 50)', 'shared.slice(0, 3)'], // a lane's shared files (arrays)
   'composer/safe-phrase.js': ['text.slice(0, TEXT_CHECK_MAX_CHARS)'], // bounds a check, never shown (#512)
+  'composer/topics.js': [
+    "'').slice(0, MAX_SLUG)", // a slug already reduced to a-z, 0-9 and '-', so no surrogate pair can be cut
+    'sessions.slice(0, MAX_SESSIONS)', // a topic's session list (an array)
+  ],
+  'composer/vault-knows.js': [
+    'Boolean).slice(0, BRIEF_LINES)', // the brief's lines (an array); each line is cut by clean()
+    'out.slice(0, RECENT_DECISIONS)', // the decisions list (an array)
+    'files.slice(0, RECENT_NOTES)', // the notes list (an array)
+    'files.slice(0, UNSURE_NOTES)', // the notes list (an array)
+    'problems.slice(0, 20)', // the problems list (an array); each field is cut by clean()
+  ],
 };
 // A Windows checkout is CRLF (.gitattributes text=auto), so line ends are made LF before matching.
 // The scan reads every file through cutsIn, and the self-check below runs a CRLF copy through the

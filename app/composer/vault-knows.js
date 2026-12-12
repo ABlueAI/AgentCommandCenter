@@ -1,0 +1,408 @@
+'use strict';
+// S82: "What Mako knows" (docs/COMPOSER-V1.md "V9"). Clicking the shark opens a panel with today's
+// brief, recent decisions with dates, recent session notes, a plain-text vault search and "What
+// Mako is unsure of". Every line links to the real file. This module reads; it never writes the
+// vault (Topics, topics.js, is the one writer, and only under Mako/Topics/).
+//
+// Where it reads (builder's reading of S48's layout, docs/VAULT-MEMORY.md on PR #411):
+//   Mako/Briefs/<YYYY-MM-DD>.md   today's brief (S84 writes it; until then the panel says none yet)
+//   Mako/Decisions.md             S48's rollup: "- <date> · <decision> · [[note|title]]" lines
+//   Mako/Tasks/<year-month>/*.md  one note per finished task (S48), newest first by file name
+//   Mako/Topics/*.md              topic notes (topics.js), read for their "Unsure" lines
+//   docs/DECISIONS.md             Mako's own decisions log, from the app's repo folder (its "## date:
+//                                 title" headings), passed in as repoDecisionsFile
+//
+// "What Mako is unsure of" (🤖 builder's default): every bullet under an "## Unsure" heading in a
+// task or topic note, and every line that says "not verified", so a guess is never shown as a fact.
+//
+// Failure paths (docs/PLAN-1.1.md "S51 details", S82): a vault folder that isn't set, missing,
+// unreadable, not a folder, or a network or device path gives { ok: false, reason, path, detail }
+// and the panel shows "vault not readable" with the path and reason, never an empty panel. A file
+// inside a readable vault that can't be read is named in `problems`, never skipped silently.
+//
+// Guards:
+//   * no path comes from the renderer: the vault folder is the app's own setting (main.js), and a
+//     link the page asks to open must be one this module served (servedLink), resolved again inside
+//     the vault's real path;
+//   * the walk never follows a symlink or junction (lstat), skips dot folders (.obsidian, .git,
+//     .trash), reads only .md files, and stops at fixed caps on files, depth, bytes and time, saying
+//     so ("partial") rather than hanging the app on a large vault;
+//   * every text value is cut to a fixed length and stripped of control characters; the renderer
+//     shows it as text only.
+//
+// Dependencies are passed in (fs, path, now), so the tests run against a fixture vault and can
+// simulate failing reads (vault-knows.test.js).
+
+const nodePath = require('path');
+const { sliceWhole } = require('../slice-whole');
+
+const MAX_WALK_FILES = 5000;
+const MAX_DEPTH = 12;
+const MAX_FILE_BYTES = 512 * 1024;
+const MAX_SEARCH_BYTES = 64 * 1024 * 1024;
+const SEARCH_BUDGET_MS = 800; // search runs in the main process: a short budget keeps pane output flowing
+const MAX_RESULTS = 50;
+const MAX_QUERY = 200;
+const MAX_TEXT = 300;
+const RECENT_NOTES = 10;
+const RECENT_DECISIONS = 12;
+const UNSURE_NOTES = 30;
+const MAX_UNSURE = 20;
+const BRIEF_LINES = 14;
+const MAX_SERVED = 2000;
+
+const REASON = Object.freeze({
+  NOT_SET: 'vault-not-set',
+  NOT_READABLE: 'vault-not-readable',
+  NETWORK: 'vault-network-path',
+  NOT_ABSOLUTE: 'vault-not-absolute',
+  QUERY: 'search-query-invalid',
+  LINK: 'link-not-served',
+});
+
+const BRIEFS_DIR = 'Mako/Briefs';
+const DECISIONS_FILE = 'Mako/Decisions.md';
+const TASKS_DIR = 'Mako/Tasks';
+const TOPICS_DIR = 'Mako/Topics';
+
+// eslint-disable-next-line no-control-regex
+const INVISIBLE = [[0x200b, 0x200f], [0x202a, 0x202e], [0x2066, 0x2069], [0xfeff, 0xfeff]]
+  .map(([a, b]) => `${String.fromCharCode(a)}-${String.fromCharCode(b)}`).join('');
+const CONTROL_RE = new RegExp(`[\\x00-\\x08\\x0b-\\x1f\\x7f${INVISIBLE}]`, 'g');
+// eslint-disable-next-line no-control-regex
+const CONTROL_ANY = new RegExp(`[\\x00-\\x1f\\x7f${INVISIBLE}]`);
+
+function clean(text, max = MAX_TEXT) {
+  const s = String(text == null ? '' : text).replace(CONTROL_RE, '').replace(/\s+/g, ' ').trim();
+  return s.length > max ? `${sliceWhole(s, max - 1)}…` : s;
+}
+
+function errCode(e) {
+  return e && typeof e.code === 'string' ? e.code : (e && e.message ? clean(e.message, 120) : 'unknown error');
+}
+
+// "[[Mako/Tasks/x|Title]]" -> "Title"; "[[x]]" -> "x"; "[t](u)" -> "t".
+function plainLinks(text) {
+  return String(text)
+    .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, '$2')
+    .replace(/\[\[([^\]]*)\]\]/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
+}
+
+function isNetworkOrDevicePath(p, isWin) {
+  if (/^[\\/]{2}/.test(p)) return true;
+  return isWin && /^[\\/]\?\?[\\/]/.test(p);
+}
+
+// Front matter between the first two "---" lines: "key: value" pairs only.
+function frontMatter(text) {
+  const t = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(t);
+  const fields = {};
+  if (!m) return { fields, body: t };
+  for (const line of m[1].split(/\r?\n/)) {
+    const kv = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(line);
+    if (kv) fields[kv[1]] = kv[2].replace(/^["']|["']$/g, '');
+  }
+  return { fields, body: t.slice(m[0].length) };
+}
+
+function localDate(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function createVaultKnows(deps) {
+  const d = deps || {};
+  for (const name of ['fs', 'getVaultDir', 'now']) {
+    if (!d[name]) throw new Error(`vault-knows: ${name} is required.`);
+  }
+  const fs = d.fs;
+  const path = d.path || nodePath;
+  const isWin = d.isWin === undefined ? process.platform === 'win32' : !!d.isWin;
+  const getRepoDecisionsFile = typeof d.getRepoDecisionsFile === 'function' ? d.getRepoDecisionsFile : () => null;
+  const served = new Map(); // rel (forward slashes) -> true, the links this module has shown
+
+  function serve(rel) {
+    if (served.size >= MAX_SERVED && !served.has(rel)) served.delete(served.keys().next().value);
+    served.set(rel, true);
+    return rel;
+  }
+
+  // -> { ok: true, root } or { ok: false, reason, path, detail }
+  function openVault() {
+    let dir;
+    try { dir = d.getVaultDir(); } catch (e) { return { ok: false, reason: REASON.NOT_READABLE, path: '', detail: `settings: ${errCode(e)}` }; }
+    if (typeof dir !== 'string' || !dir.trim()) return { ok: false, reason: REASON.NOT_SET, path: '', detail: 'no vault folder chosen yet' };
+    const shown = clean(dir, 500);
+    if (isNetworkOrDevicePath(dir, isWin)) return { ok: false, reason: REASON.NETWORK, path: shown, detail: 'a network or device path' };
+    if (!path.isAbsolute(dir)) return { ok: false, reason: REASON.NOT_ABSOLUTE, path: shown, detail: 'not an absolute path' };
+    let root;
+    try { root = fs.realpathSync(dir); } catch (e) { return { ok: false, reason: REASON.NOT_READABLE, path: shown, detail: errCode(e) }; }
+    if (isNetworkOrDevicePath(root, isWin)) return { ok: false, reason: REASON.NETWORK, path: shown, detail: 'its real path is a network or device path' };
+    let st;
+    try { st = fs.statSync(root); } catch (e) { return { ok: false, reason: REASON.NOT_READABLE, path: shown, detail: errCode(e) }; }
+    if (!st.isDirectory()) return { ok: false, reason: REASON.NOT_READABLE, path: shown, detail: 'not a folder' };
+    try { fs.readdirSync(root); } catch (e) { return { ok: false, reason: REASON.NOT_READABLE, path: shown, detail: errCode(e) }; }
+    return { ok: true, root };
+  }
+
+  function abs(root, rel) { return path.join(root, ...rel.split('/')); }
+
+  // Reads one file inside the vault. -> { ok: true, text } | { ok: false, missing } | { ok: false, detail }
+  // Refuses a file that is a link, or one that is too large, by name.
+  function readRel(root, rel) {
+    const file = abs(root, rel);
+    let st;
+    try { st = fs.lstatSync(file); } catch (e) { return e && e.code === 'ENOENT' ? { ok: false, missing: true } : { ok: false, detail: errCode(e) }; }
+    if (st.isSymbolicLink()) return { ok: false, detail: 'a link, not followed' };
+    if (!st.isFile()) return { ok: false, detail: 'not a file' };
+    if (st.size > MAX_FILE_BYTES) return { ok: false, detail: `larger than ${MAX_FILE_BYTES} bytes` };
+    try { return { ok: true, text: fs.readFileSync(file, 'utf8'), mtimeMs: st.mtimeMs }; } catch (e) { return { ok: false, detail: errCode(e) }; }
+  }
+
+  // Lists .md files under rel (forward-slash relative paths), never following links, skipping dot
+  // entries. -> { files: [{ rel, size }], problems, partial }
+  function walk(root, startRel, limits) {
+    const lim = limits || {};
+    const maxFiles = lim.maxFiles || MAX_WALK_FILES;
+    const deadline = lim.deadline || Infinity;
+    const files = [];
+    const problems = [];
+    let partial = null;
+    const stack = [{ rel: startRel, depth: 0 }];
+    while (stack.length) {
+      if (d.now().getTime() > deadline) { partial = 'time limit'; break; }
+      const { rel, depth } = stack.pop();
+      let entries;
+      try { entries = fs.readdirSync(rel ? abs(root, rel) : root, { withFileTypes: true }); } catch (e) {
+        if (e && e.code === 'ENOENT' && rel === startRel) break; // the folder isn't there yet
+        problems.push({ file: rel || '.', detail: errCode(e) });
+        continue;
+      }
+      entries.sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0));
+      for (const ent of entries) {
+        if (ent.name.startsWith('.')) continue;
+        const childRel = rel ? `${rel}/${ent.name}` : ent.name;
+        if (ent.isSymbolicLink()) continue; // a link or junction may leave the vault: never followed
+        if (ent.isDirectory()) {
+          if (depth + 1 > MAX_DEPTH) { partial = partial || 'folder depth limit'; continue; }
+          stack.push({ rel: childRel, depth: depth + 1 });
+        } else if (ent.isFile() && /\.md$/i.test(ent.name)) {
+          if (files.length >= maxFiles) { partial = 'file count limit'; break; }
+          files.push({ rel: childRel });
+        }
+      }
+      if (partial === 'file count limit') break;
+    }
+    return { files, problems, partial };
+  }
+
+  function brief(root, problems) {
+    const today = localDate(d.now());
+    const rel = `${BRIEFS_DIR}/${today}.md`;
+    const r = readRel(root, rel);
+    if (!r.ok) {
+      if (r.missing) return { state: 'none', date: today };
+      problems.push({ file: rel, detail: r.detail });
+      return { state: 'error', date: today, detail: r.detail, link: serve(rel) };
+    }
+    const { body } = frontMatter(r.text);
+    const lines = body.split(/\r?\n/).map((l) => clean(plainLinks(l.replace(/^#+\s*/, '').replace(/^\s*[-*]\s+/, '')))).filter(Boolean).slice(0, BRIEF_LINES);
+    return { state: 'ok', date: today, lines, link: serve(rel) };
+  }
+
+  function decisions(root, problems) {
+    const out = [];
+    const r = readRel(root, DECISIONS_FILE);
+    if (r.ok) {
+      for (const line of r.text.split(/\r?\n/)) {
+        if (/^\s*-\s*~~/.test(line)) continue; // struck: replaced by a newer decision
+        const m = /^\s*-\s+(\d{4}-\d{2}-\d{2})\s+·\s+(.+?)(?:\s+·\s+(\[\[[^\]]+\]\]))?\s*$/.exec(line);
+        if (!m) continue;
+        const note = m[3] ? /^\[\[([^\]|]+)/.exec(m[3]) : null;
+        const noteRel = note ? `${note[1].trim()}.md` : null;
+        out.push({ date: m[1], text: clean(plainLinks(m[2])), source: 'vault', link: serve(noteRel && safeRel(noteRel) ? noteRel : DECISIONS_FILE) });
+      }
+    } else if (!r.missing) {
+      problems.push({ file: DECISIONS_FILE, detail: r.detail });
+    }
+    let repoFile = null;
+    try { repoFile = getRepoDecisionsFile(); } catch (e) { problems.push({ file: 'docs/DECISIONS.md', detail: errCode(e) }); }
+    if (repoFile) {
+      try {
+        const text = fs.readFileSync(repoFile, 'utf8');
+        for (const line of text.split(/\r?\n/)) {
+          const m = /^##\s+(\d{4}-\d{2}-\d{2}):\s+(.+?)\s*$/.exec(line);
+          if (m) out.push({ date: m[1], text: clean(m[2]), source: 'repo', link: serve('repo:docs/DECISIONS.md') });
+        }
+      } catch (e) {
+        problems.push({ file: 'docs/DECISIONS.md', detail: errCode(e) });
+      }
+    }
+    out.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    return out.slice(0, RECENT_DECISIONS);
+  }
+
+  function taskNotes(root, problems) {
+    const w = walk(root, TASKS_DIR, {});
+    for (const p of w.problems) problems.push(p);
+    // S48 names a note "<date> <repo>-<pr> <title>.md" inside "<year-month>/": newest first by name.
+    const files = w.files.slice().sort((a, b) => {
+      const an = a.rel.slice(a.rel.lastIndexOf('/') + 1);
+      const bn = b.rel.slice(b.rel.lastIndexOf('/') + 1);
+      return an < bn ? 1 : an > bn ? -1 : 0;
+    });
+    return { files, partial: w.partial };
+  }
+
+  function sessions(root, notes, problems) {
+    const out = [];
+    for (const f of notes.files.slice(0, RECENT_NOTES)) {
+      const r = readRel(root, f.rel);
+      if (!r.ok) { problems.push({ file: f.rel, detail: r.detail || 'gone' }); continue; }
+      const { fields } = frontMatter(r.text);
+      const name = f.rel.slice(f.rel.lastIndexOf('/') + 1).replace(/\.md$/i, '');
+      out.push({
+        date: /^\d{4}-\d{2}-\d{2}$/.test(fields.date || '') ? fields.date : (/^(\d{4}-\d{2}-\d{2})/.exec(name) || [])[1] || '',
+        title: clean(fields.title || name, 160),
+        status: clean(fields.status || '', 40),
+        link: serve(f.rel),
+      });
+    }
+    return out;
+  }
+
+  // Bullets under "## Unsure" and any line saying "not verified", from the newest task notes and
+  // every topic note.
+  function unsure(root, notes, problems) {
+    const out = [];
+    const topics = walk(root, TOPICS_DIR, { maxFiles: 500 });
+    for (const p of topics.problems) problems.push(p);
+    const rels = notes.files.slice(0, UNSURE_NOTES).map((f) => f.rel).concat(topics.files.map((f) => f.rel));
+    for (const rel of rels) {
+      if (out.length >= MAX_UNSURE) break;
+      const r = readRel(root, rel);
+      if (!r.ok) { if (!r.missing) problems.push({ file: rel, detail: r.detail }); continue; }
+      const { body } = frontMatter(r.text);
+      let inUnsure = false;
+      for (const raw of body.split(/\r?\n/)) {
+        const h = /^#{1,6}\s+(.+?)\s*$/.exec(raw);
+        if (h) { inUnsure = /^unsure\b/i.test(h[1]); continue; }
+        const bullet = /^\s*[-*]\s+(.+)$/.exec(raw);
+        const text = bullet ? bullet[1] : raw;
+        if ((inUnsure && bullet) || /\bnot verified\b/i.test(raw)) {
+          const t = clean(plainLinks(text));
+          if (t) out.push({ text: t, link: serve(rel) });
+          if (out.length >= MAX_UNSURE) break;
+        }
+      }
+    }
+    return out;
+  }
+
+  function overview() {
+    const v = openVault();
+    if (!v.ok) return v;
+    const problems = [];
+    const notes = taskNotes(v.root, problems);
+    const result = {
+      ok: true,
+      brief: brief(v.root, problems),
+      decisions: decisions(v.root, problems),
+      sessions: sessions(v.root, notes, problems),
+      unsure: unsure(v.root, notes, problems),
+      problems: problems.slice(0, 20).map((p) => ({ file: clean(p.file, 300), detail: clean(p.detail, 160) })),
+      partial: notes.partial,
+    };
+    return result;
+  }
+
+  // Plain-text, case-insensitive search over the vault's .md files. Bounded: at most MAX_RESULTS
+  // hits, MAX_WALK_FILES files, MAX_SEARCH_BYTES read and SEARCH_BUDGET_MS; "partial" names the cap
+  // that stopped it.
+  function search(query) {
+    if (typeof query !== 'string') return { ok: false, reason: REASON.QUERY, detail: 'not text' };
+    const q = query.replace(CONTROL_RE, '').trim();
+    if (q.length < 2 || q.length > MAX_QUERY) return { ok: false, reason: REASON.QUERY, detail: `between 2 and ${MAX_QUERY} characters` };
+    const v = openVault();
+    if (!v.ok) return v;
+    const needle = q.toLowerCase();
+    const deadline = d.now().getTime() + SEARCH_BUDGET_MS;
+    const w = walk(v.root, '', { deadline });
+    const results = [];
+    const problems = w.problems.slice();
+    let partial = w.partial;
+    let bytes = 0;
+    let searched = 0;
+    for (const f of w.files) {
+      if (results.length >= MAX_RESULTS) { partial = partial || 'result limit'; break; }
+      if (d.now().getTime() > deadline) { partial = 'time limit'; break; }
+      const r = readRel(v.root, f.rel);
+      if (!r.ok) { if (!r.missing) problems.push({ file: f.rel, detail: r.detail }); continue; }
+      bytes += r.text.length;
+      if (bytes > MAX_SEARCH_BYTES) { partial = 'size limit'; break; }
+      searched += 1;
+      const lines = r.text.split(/\r?\n/);
+      const nameHit = f.rel.toLowerCase().includes(needle);
+      const idx = lines.findIndex((l) => l.toLowerCase().includes(needle));
+      if (idx < 0 && !nameHit) continue;
+      results.push({
+        title: clean(f.rel.slice(f.rel.lastIndexOf('/') + 1).replace(/\.md$/i, ''), 160),
+        folder: clean(f.rel.includes('/') ? f.rel.slice(0, f.rel.lastIndexOf('/')) : '', 200),
+        line: idx >= 0 ? idx + 1 : 0,
+        snippet: idx >= 0 ? clean(plainLinks(lines[idx]), 200) : '',
+        link: serve(f.rel),
+      });
+    }
+    return {
+      ok: true,
+      query: clean(q, MAX_QUERY),
+      results,
+      searched,
+      partial,
+      problems: problems.slice(0, 20).map((p) => ({ file: clean(p.file, 300), detail: clean(p.detail, 160) })),
+    };
+  }
+
+  function safeRel(rel) {
+    if (typeof rel !== 'string' || !rel || rel.length > 1000) return false;
+    if (/[\\:]/.test(rel) || rel.startsWith('/') || CONTROL_ANY.test(rel)) return false;
+    return rel.split('/').every((s) => s && s !== '.' && s !== '..' && !s.startsWith('.'));
+  }
+
+  // The page asks to open a link it was shown. -> { ok: true, file, root } with the file's absolute
+  // path inside the vault's real path, or a refusal. "repo:docs/DECISIONS.md" opens the app's own
+  // decisions log. The caller (main.js) opens it; this module only resolves it.
+  function servedLink(link) {
+    if (typeof link !== 'string' || !served.has(link)) return { ok: false, reason: REASON.LINK };
+    if (link === 'repo:docs/DECISIONS.md') {
+      let f = null;
+      try { f = getRepoDecisionsFile(); } catch { f = null; }
+      return f ? { ok: true, file: f, repo: true } : { ok: false, reason: REASON.LINK };
+    }
+    if (!safeRel(link)) return { ok: false, reason: REASON.LINK };
+    const v = openVault();
+    if (!v.ok) return v;
+    const file = abs(v.root, link);
+    let real;
+    try { real = fs.realpathSync(file); } catch (e) { return { ok: false, reason: REASON.NOT_READABLE, path: clean(link, 300), detail: errCode(e) }; }
+    const rootWithSep = v.root.endsWith(path.sep) ? v.root : v.root + path.sep;
+    if (!real.startsWith(rootWithSep)) return { ok: false, reason: REASON.LINK };
+    return { ok: true, file: real, root: v.root };
+  }
+
+  return { openVault, overview, search, servedLink, _served: served };
+}
+
+// Obsidian opens a note by its absolute path (obsidian://open?path=...). docs/DESIGN-BRIEF-1.1.md
+// "Opening a vault note | The Obsidian URI".
+function obsidianUri(file) {
+  return `obsidian://open?path=${encodeURIComponent(file)}`;
+}
+
+module.exports = {
+  REASON, BRIEFS_DIR, DECISIONS_FILE, TASKS_DIR, TOPICS_DIR,
+  MAX_RESULTS, MAX_QUERY, MAX_WALK_FILES, MAX_FILE_BYTES, SEARCH_BUDGET_MS, RECENT_NOTES,
+  createVaultKnows, obsidianUri, frontMatter, clean, plainLinks, localDate,
+};

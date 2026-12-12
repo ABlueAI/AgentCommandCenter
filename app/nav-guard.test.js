@@ -152,9 +152,11 @@ assert(sanitizeForLog(undefined) === 'undefined' && sanitizeForLog(null) === 'nu
   // main.js wiring: the guards come from createNavGuards; every shell.openExternal is an injected opener.
   const src = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
   const calls = src.match(/shell\.openExternal\(([^)]*)\)/g) || [];
-  assert(calls.length === 3 && calls.every((c) => c === 'shell.openExternal(url)'),
-    'main.js calls shell.openExternal only as the injected opener of three policy-checked factories');
-  for (const factory of ['createNavGuards({', 'createOpenExternalIpc({', 'createQuickLinksIpc({']) {
+  assert(calls.length === 4 && calls.every((c) => c === 'shell.openExternal(url)'),
+    'main.js calls shell.openExternal only as the injected opener of four policy-checked factories');
+  // S82: createKnowsIpc opens only obsidian://open?path= links to served notes and one fixed URL
+  // (knows-ipc.js isKnowsUrl; knows-ipc.test.js).
+  for (const factory of ['createNavGuards({', 'createOpenExternalIpc({', 'createQuickLinksIpc({', 'createKnowsIpc({']) {
     const oi = src.indexOf(factory);
     const block = oi < 0 ? '' : src.slice(oi, src.indexOf('});', oi));
     assert(/openExternal: \(url\) => shell\.openExternal\(url\)/.test(block), `${factory.slice(0, -2)} gets the only openers`);

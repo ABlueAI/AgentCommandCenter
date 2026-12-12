@@ -380,10 +380,17 @@ process.stdout.write('\nindex.html ships the EMBEDDED dock and loads no Dockview
   // The Video Scout link check (`video-url-check.js`, #419): 45 -> 46.
   // S47 adds the branch status view: 46 -> 47. `branch-status-view.js` publishes
   // `window.branchStatusView` (pure text, no DOM) for the agent cards and sidebar rows.
+  // S18 adds the brain stage, the shark shape and the shark renderer: 47 -> 50. `brain-stage.js`
+  // and `shark-shape.js` publish `window.ccBrainStage` and `window.ccSharkShape` and build only
+  // when app.js asks; `shark-renderer.js` is an ES module (it imports the vendored Three.js) that
+  // publishes `window.ccSharkRenderer` and draws only once app.js creates it on the brain tab.
+  // S81 adds the brain conversation and plan card model (`brain-conversation.js`): 50 -> 51. It
+  // publishes `window.ccBrainConversation` and builds nothing on load.
   // The CSP block logger (`csp-violation-log.js`, #269), before app.js: +1 on the count above.
-  // S79's safe-phrase view (`safe-phrase-view.js`), before app.js: 48 -> 49.
-  // The High pane's switch to auto mode (`permission-mode-switch.js`, #510), before app.js: 49 -> 50.
-  assert(scriptTags === 50, `index.html loads exactly 50 <script src> tags — the original 21 plus the CSP block logger (#269), the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view, the shared task-name validator, S19's needs-you strip, Pause all, cheat sheet, stall watch, pane header and right panel, the Video Scout link check, the branch status view (S47), S79's safe-phrase view and the High pane's switch to auto mode (#510) (found ${scriptTags})`);
+  // S79's safe-phrase view (`safe-phrase-view.js`), before app.js: +1 on the count above.
+  // The High pane's switch to auto mode (`permission-mode-switch.js`, #510), before app.js: +1 on the count above.
+  assert(scriptTags === 56, `index.html loads exactly 56 <script src> tags — the original 21 plus the CSP block logger (#269), the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view, the shared task-name validator, S19's needs-you strip, Pause all, cheat sheet, stall watch, pane header and right panel, the Video Scout link check, the branch status view (S47), S79's safe-phrase view, the High pane's switch to auto mode (#510), and S18's brain stage, shark shape and shark renderer module, S81's brain conversation, and S82's "What Mako knows" panel and dispatch log (found ${scriptTags})`);
+  assert(/<script src="brain-conversation\.js"><\/script>/.test(indexSrc), 'S81: the added script is exactly the brain conversation module');
   assert(/<script src="video-scout-usage-line\.js"><\/script>/.test(indexSrc),
     'the #358 Video Scout usage-line gate is loaded');
   const taskValidator = '<script src="../task-name.js"></script>';
@@ -391,6 +398,8 @@ process.stdout.write('\nindex.html ships the EMBEDDED dock and loads no Dockview
     && indexSrc.indexOf(taskValidator) < indexSrc.indexOf('<script src="app.js"></script>'),
     'the shared task-name validator loads once before the launcher');
   assert(/<script src="aquarium-engine\.js"><\/script>/.test(indexSrc) && /<script src="aquarium\.js"><\/script>/.test(indexSrc), 'S20: the two added scripts are exactly the aquarium engine and the aquarium view');
+  assert(/<script src="brain-stage\.js"><\/script>/.test(indexSrc) && /<script src="shark-shape\.js"><\/script>/.test(indexSrc)
+    && /<script type="module" src="shark-renderer\.js"><\/script>/.test(indexSrc), 'S18: the three added scripts are exactly the brain stage, the shark shape and the shark renderer module');
   assert(/<script src="branch-status-view\.js"><\/script>/.test(indexSrc),
     'the S47 branch status view is loaded');
   assert(/<script src="session-resume-view\.js"><\/script>/.test(indexSrc),

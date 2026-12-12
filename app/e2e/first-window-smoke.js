@@ -30,6 +30,10 @@
 // `--brain-tab` (S85, the brain tab's Playwright set-up for S81 and S82 to build on) also opens the
 // Brain tab from the shared navigation (S66) after boot and checks that it is selected and its panel
 // shows, with no uncaught error, then clicks back to the control room, which the dev copy remembers.
+// S81 adds three checks there, from an event log seeded in the temporary profile (two `message`
+// records, the last from Blue): the conversation column draws Blue's line, the shark's state word
+// reads Thinking (a message from Blue waits on Mako, docs/COMPOSER-V1.md S2), and Ctrl F puts the
+// keyboard in the stage's find box.
 //
 // `--expect-fail` inverts the exit code (0 only when the smoke check FAILED). CI uses it on the
 // broken fixture apps in app/e2e/fixtures/ on every run, so the job keeps proving it can fail.
@@ -38,6 +42,13 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createHash } = require('crypto');
+
+// S81: the event log the --brain-tab run seeds (docs/COMPOSER-CONTRACTS.md, EventRecord).
+const SEEDED_BLUE_TEXT = 'Smoke check: draw this line from Blue.';
+const SEEDED_LOG = Object.freeze([
+  { v: 1, seq: 1, at: '2026-12-09T00:00:00Z', kind: 'message', from: 'composer', text: 'Ready when you are.' },
+  { v: 1, seq: 2, at: '2026-12-09T00:00:05Z', kind: 'message', from: 'blue', text: SEEDED_BLUE_TEXT },
+]);
 const { pathToFileURL } = require('url');
 const { CONFIG_FILENAME } = require('../quick-links-store');
 const { isIsolated } = require('./smoke-profile');
@@ -105,6 +116,9 @@ function verdict(obs) {
       if (obs.brainTabSelected !== true) failures.push(`brain tab: #makoTab-brain is not selected after a click${obs.brainTabError ? ` (${obs.brainTabError})` : ''}`);
       if (obs.brainPanel !== true) failures.push('brain tab: #makoPanel-brain is not visible');
       if (obs.backToControl !== true) failures.push('brain tab: the Control room tab was not selected again afterwards (the dev copy would reopen on Brain)');
+      if (obs.s81Wanted && obs.convoDrawn !== true) failures.push(`brain tab (S81): the seeded event log's line from Blue was not drawn in the conversation (${obs.convoError || 'not found'})`);
+      if (obs.s81Wanted && obs.sharkThinking !== true) failures.push(`brain tab (S81): the shark's state word is "${obs.sharkWord}", not Thinking, after a message from Blue`);
+      if (obs.s81Wanted && obs.ctrlFFind !== true) failures.push(`brain tab (S81): Ctrl F did not put the keyboard in the stage's find box (${obs.ctrlFError || 'focus elsewhere'})`);
     }
     for (const e of obs.pageErrors || []) failures.push(`uncaught page error: ${e}`);
     if (obs.speechRuntime !== true) {
@@ -256,6 +270,11 @@ async function run(opts) {
         fs.mkdirSync(projectsRoot);
         fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ projectsRoot, selectedRepo: '' }));
         fs.writeFileSync(path.join(userData, CONFIG_FILENAME), JSON.stringify({ schemaVersion: 1, entries: [] }));
+        if (obs.brainTabWanted) {
+          // S81: the Composer's event log (S76), read back at start-up and drawn by the brain tab.
+          fs.mkdirSync(path.join(userData, 'composer'));
+          fs.writeFileSync(path.join(userData, 'composer', 'event-log.jsonl'), SEEDED_LOG.map((r) => JSON.stringify(r)).join('\n') + '\n');
+        }
       }
     } catch (e) { stepError('preparing the temporary profile', e); return; }
     const env = { ...process.env, MAKO_FIRST_WINDOW_SMOKE_PROFILE: profile,
@@ -305,6 +324,28 @@ async function run(opts) {
       } catch (e) { obs.brainTabSelected = false; obs.brainTabError = oneLine(e); }
       try { obs.brainPanel = await page.locator('#makoPanel-brain').isVisible(); }
       catch (e) { stepError('checking #makoPanel-brain', e); }
+      if (checkPcSteps) {
+        obs.s81Wanted = true;
+        // S81: the seeded log is drawn (the brain tab reads it every 5 s while it shows).
+        try {
+          await page.waitForFunction((text) => [...document.querySelectorAll('#makoConvoLog [data-entry="message"][data-from="blue"] .mk-msg-text')]
+            .some((n) => n.textContent === text), SEEDED_BLUE_TEXT, { timeout: 15000 });
+          obs.convoDrawn = true;
+        } catch (e) { obs.convoDrawn = false; obs.convoError = oneLine(e); }
+        try {
+          await page.waitForFunction(() => { const n = document.getElementById('makoSharkState'); return !!n && n.textContent === 'Thinking'; }, null, { timeout: 15000 });
+          obs.sharkThinking = true;
+        } catch (e) {
+          obs.sharkThinking = false;
+          try { obs.sharkWord = await page.evaluate(() => { const n = document.getElementById('makoSharkState'); return n ? n.textContent : null; }); } catch { /* reported as not Thinking */ }
+        }
+        try {
+          await page.locator('#makoPanel-brain').click({ position: { x: 5, y: 5 } });
+          await page.keyboard.press('Control+F');
+          await page.waitForFunction(() => document.activeElement && document.activeElement.id === 'makoStageFind', null, { timeout: 5000 });
+          obs.ctrlFFind = true;
+        } catch (e) { obs.ctrlFFind = false; obs.ctrlFError = oneLine(e); }
+      }
       // Back to the control room: the dev copy remembers the tab, and the next run's #repoSelect
       // check needs the control room's top bar.
       try {

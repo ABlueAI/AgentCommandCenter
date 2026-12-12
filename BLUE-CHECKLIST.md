@@ -1699,6 +1699,25 @@ Step 81 comes from PR #283.
   - *Done when:* you tell any agent "S66 PC check: OK" or what looked wrong; the agent ticks this
     with the date and your words, and anything wrong becomes a fix PR.
   - *Covered in CI by S74 (PR #423): `three-tab-shell` clicks the three tabs, opens Ctrl K, types "logs" and lands on Logs with Enter, closes it with Esc, switches repo from an emblem, and ticks "Use the old layout", which applies at once and holds after a restart. Not covered: Ctrl Space dictation on a real microphone, and whether it feels cramped. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
+- [ ] **86. PC check of the brain tab's permission card (S18).** **About 5 minutes**, at the first
+  Tuesday or Friday PC-check evening after the S18 PR (#311) merges. Pull `main` and fully restart
+  Mako, then:
+  1. Start two Claude panes in the control room. In one, ask for something that needs a permission
+     (for example "run npm test"). Click the **Brain** tab: the waiting pane's node is on top, with
+     a **red Permission card** below.
+  2. Check the card shows the whole command being asked about (try a short one, and one that takes
+     several lines, such as a long chained command); say whether any line is missing, or whether
+     the card says it can't show the whole request. The card has no **Allow once** yet (approving
+     stays in the pane until this check confirms the card reads every line; issue #320 brings it
+     back). Click **Deny**: the pane stops that step (the card sent Esc).
+  - *Why this is a PC check (D-095):* the card types into a pane and is the guard that keeps the
+    brain tab from approving a command, and only a real Claude Code permission prompt can show
+    whether it reads the command whole; no automatic test can start one. The rest of the brain tab
+    (nodes, the In-focus card, Open pane, Ctrl+F, the shark drawing and pausing) is covered by
+    `app/brain-app-integration.test.js`; the shark's look and frame rate on your GPU are not
+    checked, and are fixed if they show up in use.
+  - *Done when:* you tell any agent "S18 PC check: OK" or what looked wrong; the agent ticks this
+    with the date and your words, and anything wrong becomes a fix PR.
 
 ## From S46 (session hygiene)
 
