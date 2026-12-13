@@ -29,6 +29,12 @@ const NAMES = { guard: 'account-guard.js', push: 'account-guard-push.js', fence:
 // - The splitter's own record of a pipe into a later command (across an empty command, into `>(...)`,
 //   kept by a wrapper): a shell, interpreter or cmd that reads its input is refused whenever the call
 //   holds a pipe at all (callHasPipe, B-109).
+// - The npx, npm exec and wmic command-line check (knownRunnerLines): those programs' next words are read
+//   as the program they start, so a variable, `^`, `%` or unreadable text there is refused by that read too.
+// - Older branches that a later, wider check now also covers: the string-runner scan (B-78) behind the
+//   scan of any argument with spaces, which now counts a program it can't read; PS_RUN_ANYTHING's
+//   `invokemember` and `getmethod(` (B-119, B-120) behind the reflection check (B-170); and the `ext::`
+//   argument check (B-131) behind the same test on the call's whole text (B-180).
 //
 // [id, file, search, replacement]
 const MUTATIONS = [
@@ -110,7 +116,6 @@ const MUTATIONS = [
   ['B-75', 'guard', "  if (typeof stdin === 'string') return scanCommand(stdin, depth + 1, ps ? 'ps' : 'bash', work);", ''],
   ['B-76', 'guard', "    if (!rest.length || facts.fed.has(source) || facts.piped.has(source) || /^\\/dev\\/(?:stdin|fd\\/)/.test(rest[0]) || (restKind(0) & WORD_EXPANSION)) {", '    if (false) {'],
   ['B-77', 'guard', "      const hit = classifySimpleCommand(rest.slice(k + 1, end), depth + 1, mode, work, { replace: '{}' });", '      const hit = null;'],
-  ['B-78', 'guard', "      const hit = scanCommand(rest[k], depth + 1, 'bash', work);\n      if (hit) hits.push(hit);\n    }\n    if (hits.length) return pickHit(hits);", "      const hit = null;\n      if (hit) hits.push(hit);\n    }\n    if (hits.length) return pickHit(hits);"],
   ['B-79', 'guard', '        if (!literal) mark(word === null ? WORD_EXPANSION | WORD_PS_EXPRESSION : WORD_QUOTED_EXPANSION);', ''],
   ['B-80', 'guard', "  busybox: { values: [], before: 0 },\n", ''],
   ['B-81', 'guard', "    if ((k !== -1 && (rest[k].includes(':') || rest[k + 1] !== undefined)) || /^[$(@]/.test(rest[0] || '')) {", '    if (false) {'],
@@ -130,7 +135,7 @@ const MUTATIONS = [
   ['B-100', 'guard', "|(?:^|\\s)-[A-Za-z]*[dFT]/.test(text);", "|(?:^|\\s)-[A-Za-z]*[dFT](?:\\s|$)/.test(text);"],
   ['B-101', 'guard', "\\w|[$@(])|(?:^|\\s)-(?:b|infi|for)", "\\w)|(?:^|\\s)-(?:b|infi|for)"],
   ['B-102', 'guard', "    if (runs) return unreadable(runs);\n", ""],
-  ['B-103', 'guard', "if (GIT_RUNS_ENV.test(text) || GIT_RUNS_CONFIG_ENV.test(text))", "if (GIT_RUNS_CONFIG_ENV.test(text))"],
+  ['B-103', 'guard', "if (gitRunsEnv(text) || GIT_RUNS_CONFIG_ENV.test(text))", "if (GIT_RUNS_CONFIG_ENV.test(text))"],
   ['B-104', 'guard', "  sudo: { values:", "  sudo_: { values:"],
   ['B-105', 'guard', "  time: { values: ['-f'", "  time_: { values: ['-f'"],
   ['B-106', 'guard', "        takesNext = c === w.length - 1;", "        takesNext = false;"],
@@ -141,8 +146,6 @@ const MUTATIONS = [
   ['B-112', 'guard', "|\\b(?:invoke-cimmethod|icim|invoke-wmimethod|iwmi)\\b", ""],
   ['B-113', 'guard', "|win32_process", ""],
   ['B-117', 'guard', "|\\.start\\s*\\(", ""],
-  ['B-119', 'guard', "|\\binvokemember\\b", ""],
-  ['B-120', 'guard', "|\\bgetmethod\\s*\\(", ""],
   ['B-121', 'guard', "if (mode === 'bash' && /\\bBASH_ALIASES\\b/.test(script))", "if (false)"],
   ['B-122', 'guard', "if (restKind(k) !== WORD_LITERAL && (eq <= 0 || /[$`*?[{]/.test(name))) return", "if (false) return"],
   ['B-123', 'guard', ".map((k, n) => (n ? k : k & ~WORD_PS_EXPRESSION))", ""],
@@ -156,8 +159,7 @@ const MUTATIONS = [
   ["B-127", 'guard', "if (fileAt !== -1) return STDIN_PATH.test(rest[fileAt + 1] ?? '-') ? shellStdin(prog, source, depth, work) : null;", "if (fileAt !== -1) return null;"],
   ["B-129", 'guard', "if (value !== null && /[$`{*?[]|^@/.test(value.split('=')[0])) return", "if (false) return"],
   ["B-130", 'guard', "if (rest[j] !== 'push' && GIT_CONFIG_FILE_ENV.test(text)) return", "if (false) return"],
-  ["B-131", 'guard', "if (args.some((a) => /ext::/i.test(a))) return", "if (false) return"],
-  ["B-132", 'guard', "if (opts.includes(flag)) r =", "if (false) r ="],
+  ["B-132", 'guard', "      if (!opt) continue;\n      if (eq > 0) r =", "      if (!opt || true) continue;\n      if (eq > 0) r ="],
   ["B-133", 'guard', "if (args.slice(1).some((a, n) => argKind(n + 1) & (WORD_EXPANSION | WORD_QUOTED_EXPANSION))) return", "if (false) return"],
   ["B-134", 'guard', "if (sub === 'bisect' && args[0] === 'run') {", "if (false) {"],
   ["B-135", 'guard', "if (cmd.some((a, n) => argKind(start + n) & (WORD_EXPANSION | WORD_QUOTED_EXPANSION))) return", "if (false) return"],
@@ -169,7 +171,7 @@ const MUTATIONS = [
   ["B-141", 'guard', "for (const m of interpreterModules(prog, rest, restKind)) {", "for (const m of []) {"],
   ["B-142", 'guard', "|readpipe|", "|"],
   ["B-143", 'guard', "|Open3|IPC|PTY|", "|Open3|"],
-  ["B-144", 'guard', "if (dynamic && GH_GIT_WORDS.has(word.toLowerCase())) {", "if (false) {"],
+  ["B-144", 'guard', "if (variableProgramHit(rest.slice(k + 1).map(String), depth, mode, work)) {", "if (false) {"],
   ["B-145", 'guard', "if (/\\s/.test(word)) {", "if (false) {"],
   ["B-146", 'guard', "  chroot: { values: ['--userspec', '--groups'], before: 1 },\n", ""],
   ["B-147", 'guard', "  taskset: { values: [], before: 1 },\n", ""],
@@ -189,8 +191,43 @@ const MUTATIONS = [
   ["B-162", 'guard', "if (i >= words.length) return envPrints ? TOKEN_HIT : null;", "if (i >= words.length) return null;"],
   ["B-163", 'guard', "    && rest.every((w) => w.startsWith('-')) && (prog !== 'declare'", "    && false && (prog !== 'declare'"],
   ["B-164", 'guard', "if (mode === 'bash' && prog === 'set' && rest.length === 0) return TOKEN_HIT;", ""],
-  ["B-165", 'guard', "if (/(?<![$\\w])env:(?![\\w{])|getenvironmentvariables/i.test(script)) return TOKEN_HIT;", ""],
+  ["B-165", 'guard', "if (/(?<![$\\w])env:(?![\\w{])|(?<![$\\w])env:\\w*[*?[]|getenvironmentvariables/i.test(script)) return TOKEN_HIT;", ""],
   ["B-161", 'guard', "    if (dotNet) return unreadable(dotNet);", ""],
+  ["B-166", 'guard', "    if (why) return unreadable(why);\n  }\n  // A directory change", "    if (why) return null;\n  }\n  // A directory change"],
+  ["B-170", 'guard', "|getfield|assembly|generictypearguments|", "|getfield|generictypearguments|"],
+  ["B-171", 'guard', "(?:invoke\\w*|createinstance|start|addscript|dynamicinvoke)\\b/i.test(script)) return", "(?:invoke\\w*|createinstance|start|addscript|dynamicinvoke)\\b/i.test('')) return"],
+  ["B-172", 'guard', "  grep: ['-O', '--open-files-in-pager'], 'send-email'", "  grep: [], 'send-email'"],
+  ["B-173", 'guard', "      if (!GIT_SAFE_KEY.test(key) && !/^[^=]*=$/.test(value)) return unreadable(", "      if (false) return unreadable("],
+  ["B-174", 'guard', "  'if', 'while', 'until', '!', '{', '}', 'coproc',", "  'if', 'while', 'until', '!', '{', '}',"],
+  ["B-175", 'guard', "    if (facts.fed.has(source) || facts.stdin.has(source) || callHasPipe(work)) return unreadable('`cmd /k` reading", "    if (false) return unreadable('`cmd /k` reading"],
+  ["B-176", 'guard', "&& !GIT_SAFE_KEY.test(value.split('=')[0]) && !(rest[k] === '-c' && /^[^=]*=$/.test(value))) return", "&& false) return"],
+  ["B-177", 'guard', "      if (assign[1]) return true;", "      if (false) return true;"],
+  ["B-178", 'guard', "      if (!/^(['\"]?)(?:[\\w./:-]|\\\\(?=[\\w.]))*\\1(?=[\\s;&|)]|$)/.test(after.slice(assign[0].length))) return true;", ""],
+  ["B-179", 'guard', "      || /(?:^|\\s)-v\\s*$/.test(statement)) return true;", "      || false) return false;"],
+  ["B-180", 'guard', "  if (/ext::/i.test(text)) return 'a git `ext::` address, which runs a command';", ""],
+  ["B-181", 'guard', "|GIT_CONFIG_PARAMETERS\\b[^\\n;&|]*?'(?!alias\\.)[A-Za-z][\\w.-]*'[ \\t]*=/i.test(text)) return 'git settings given as environment variables in the same call';", "/i.test('')) return 'git settings given as environment variables in the same call';"],
+  ["B-182", 'guard', "  if (GIT_HOME_ENV.test(text)) return", "  if (false) return"],
+  ["B-183", 'guard', "  if (GIT_FILE_NAMES.test(text) && FILE_WRITES.test(text)) return", "  if (false) return"],
+  ["B-184", 'guard', "        if (c + 1 < a.length) r = check(a.slice(c + 1), argKind(k));", "        if (c > 1) break;\n        if (c + 1 < a.length) r = check(a.slice(c + 1), argKind(k));"],
+  ["B-185", 'guard', "        if (/^-[A-Za-z]*s/.test(w)) return shellStdin(prog, source, depth, work);", ""],
+  ["B-186", 'guard', "  if (interactive && (stdin !== undefined || readsPipe)) {", "  if (false) {"],
+  ["B-187", 'guard', "/^(?:code|pdb|idlelib|IPython|ptpython|bpython|asyncio)\\b/", "/^$/"],
+  ["B-188", 'guard', "(prog === 'php' && dashes !== -1 ? rest.slice(0, dashes) : rest)", "rest"],
+  ["B-189", 'guard', "        if (hit && (!String(hit).startsWith(`${UNREADABLE}:`) || UNREADABLE_PROGRAM.test(String(hit)))) {", "        if (hit && !String(hit).startsWith(`${UNREADABLE}:`)) {"],
+  ["B-190", 'guard', "          hits.push(unreadable('a command line with `^` or `%`, which cmd rewrites'));", ""],
+  ["B-191", 'guard', "return 'PowerShell that uses its own engine objects';", "return null;"],
+  ["B-192", 'guard', "return 'PowerShell that calls a method by name through .ForEach or .Where';", "return null;"],
+  ["B-193", 'guard', "|| /(?:^|[\\s;|{(])(?:foreach-object\\b|%(?=\\s))[^|;\\n]*\\s-(?:argumentlist|args?)\\b/i.test(script)) return 'PowerShell that calls a method by name through ForEach-Object';", ") return 'PowerShell that calls a method by name through ForEach-Object';"],
+  ["B-194", 'guard', "|\\benviron\\s*\\.\\s*get\\s*\\(\\s*['\"]?|", "|"],
+  ["B-195", 'guard', "|\\b(?:declare|typeset|readonly|local|export)(?:\\s+-\\w+)*\\s+)(?:GH_TOKEN", ")(?:GH_TOKEN"],
+  ["B-196", 'guard', "['\"]?(?:0+|false|no|off)\\b/i;", "['\"]?(?:0|false|no|off)\\b/i;"],
+  ["B-197", 'guard', "  return values.every((value) => psPathOk(value, script, depth + 1));", "  return true;"],
+  ["B-198", 'guard', "    if (PS_LOCATION.has(prog) && !PS_WRITER_WORDS.test(work.text || '')) return null;", "    if (PS_LOCATION.has(prog)) return null;"],
+  ["B-199", 'guard', "|difftool\\.|mergetool\\.|trailer\\.|core\\.alternaterefscommand$|", "|difftool\\.|mergetool\\.|core\\.alternaterefscommand$|"],
+  ["B-200", 'guard', "SSH_ASKPASS|LESSOPEN|LESSCLOSE)(?![\\w])/gi;", "SSH_ASKPASS|LESSOPEN|LESSCLOSE)(?![\\w])/g;"],
+  ["B-201", 'guard', "LESSOPEN|LESSCLOSE)(?![\\w])/gi;", "LESSCLOSE)(?![\\w])/gi;"],
+  ["B-202", 'guard', "  if (!v || /^(?:env|args|input|_)$/i.test(v[1])) return false;", "  if (!v || /^(?:env|args|input|_)$/i.test(v[1])) return true;"],
+  ["B-203", 'guard', "  if (CODE_WEB.test(code) && CODE_ENV.test(code)) return", "  if (false) return"],
   ['B-83', 'guard', "  if (verb === 'GET' || verb === 'HEAD') return splits ? unreadable('a gh api argument is an unquoted variable, substitution or expansion') : null;", "  if (verb === 'GET' || verb === 'HEAD') return null;"],
 ];
 
