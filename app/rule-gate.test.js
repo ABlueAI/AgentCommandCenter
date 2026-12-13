@@ -1106,6 +1106,43 @@ console.log('rule gate: rework run 9 fixes');
   }
 }
 
+console.log('rule gate: rework run 10 fixes');
+{
+  // Calls where bash runs a hidden gh line and the gate at a5d4a1e let the call through: a "$", a
+  // backtick or "(" in a delimiter word after a quoted or escaped space, which the run 8 check
+  // missed because it read the word only up to the first space (the last two need extglob on).
+  const env = acked();
+  fs.writeFileSync(path.join(env.projectDir, 'r.md'), 'body');
+  const H = 'gh pr comment 5 --body-file r.md';
+  for (const [word, bashEnd, parserEnd] of [
+    ['"a b"${x y}', 'a b${x y}', 'a b${x'],
+    ["'a b'${x y}", 'a b${x y}', 'a b${x'],
+    ['"a b"$(echo x y)', 'a b$(echo x y)', 'a b$'],
+    ['a\\ b${x y}', 'a b${x y}', 'a b${x'],
+    ['a\\ b$(x y)', 'a b$(x y)', 'a b$'],
+    ['"a b"@(c d)', 'a b@(c d)', 'a b@'],
+    ["'a b'@(c d)", 'a b@(c d)', 'a b@'],
+  ]) {
+    const cmd = `cat >/dev/null <<${word}\nx\n${bashEnd}\n${H}\n${parserEnd}\n`;
+    const r = gate.decide(bash(cmd), env);
+    assert(r.code === 2 && r.stderr.includes('holds "$", a backtick or "("'), `a heredoc delimiter with a quoted or escaped space before "$" or "(" is refused: ${word}`);
+  }
+  // The cause on its own, with no gh or git in the text.
+  let r = gate.decide(bash('cat >/dev/null <<"a b"${x y}\nx\na b${x y}\na b${x'), env);
+  assert(r.code === 2 && r.stderr.includes('holds "$", a backtick or "("'), 'a "$" after a quoted space in a delimiter word is refused');
+  r = gate.decide(bash("cat >/dev/null <<'a b'@(c d)\nx\na b@(c d)\na b@"), env);
+  assert(r.code === 2 && r.stderr.includes('holds "$", a backtick or "("'), 'a "(" after a quoted space in a delimiter word is refused');
+  // Ordinary forms still pass: a quoted space with no "$", and a "$" after the delimiter word.
+  for (const [label, cmd] of [
+    ['a quoted delimiter with a space', "cat >/dev/null <<'my file'\nplain\nmy file"],
+    ['a "$" in a redirect after the delimiter', "cat <<'EOF' > \"$out\"\nplain\nEOF"],
+    ['a "$" in a pipe after the delimiter', 'cat <<"EOF" | grep "$x"\nplain\nEOF'],
+  ]) {
+    r = gate.decide(bash(cmd), env);
+    assert(r.code === 0, `${label} still passes`);
+  }
+}
+
 // --- wiring -------------------------------------------------------------------------------------
 console.log('rule gate: wiring in .claude/settings.json');
 {

@@ -406,7 +406,7 @@ function programName(w) {
 // unquoted, as for bash, when its word holds no quote or backslash.
 //
 // The delimiter word as bash reads it: up to the first blank or shell metacharacter outside quotes,
-// so a quoted space doesn't end it.
+// so a quoted or escaped space doesn't end it. `end` is the index just past the word.
 function delimiterWordAt(text, i) {
   let word = ''; let quote = null;
   for (; i < text.length; i++) {
@@ -417,7 +417,7 @@ function delimiterWordAt(text, i) {
     else if (c === '\\' && i + 1 < text.length) { word += c + text[++i]; continue; }
     word += c;
   }
-  return word;
+  return { word, end: i };
 }
 function heredocDoubt(command, mode) {
   if (mode === 'ps') return null;
@@ -427,14 +427,16 @@ function heredocDoubt(command, mode) {
   const found = [...joined.matchAll(/(?<!<)<<(?!<)-?[ \t]*([^\s;&|<>()]*)/g)];
   if (!found.length) return null;
   const words = found.map((m) => m[1]);
+  const read = found.map((m) => delimiterWordAt(joined, m.index + m[0].length - m[1].length));
   if (command.includes('\r')) return 'it has a heredoc and a carriage return, which bash keeps in a line and the gate\'s parser drops, so the two can end the heredoc in different places; write the command with plain line ends';
   // A third cause: bash reads `${...}`, `$(...)`, backticks and (with extglob on) `@(...)` in a delimiter
   // word as one word, spaces and all; the parser stops at the first space or bracket (rework run 8).
-  if (found.some((m) => /[$`]/.test(m[1]) || joined[m.index + m[0].length] === '(')) return 'it has a heredoc whose delimiter word holds "$", a backtick or "(", which bash reads as one word with its spaces and the gate\'s parser doesn\'t; use a plain delimiter such as EOF';
+  // The whole word is checked, past a quoted or escaped space, as in `<<"a b"${x y}` (rework run 10).
+  if (read.some((w) => /[$`]/.test(w.word) || joined[w.end] === '(')) return 'it has a heredoc whose delimiter word holds "$", a backtick or "(", which bash reads as one word with its spaces and the gate\'s parser doesn\'t; use a plain delimiter such as EOF';
   // A fourth: inside double quotes bash removes a backslash before another backslash, $, a backtick
   // or ", and the splitter copies the quoted text as it stands, so `<<"a\\b"` ends at `a\b` for
   // bash and at `a\\b` for the splitter (rework run 9).
-  if (found.some((m) => { const w = delimiterWordAt(joined, m.index + m[0].length - m[1].length); return w.includes('"') && w.includes('\\'); })) return 'it has a heredoc whose delimiter word holds both a double quote and a backslash, which bash and the gate\'s parser read as different words; use a plain delimiter such as \'EOF\'';
+  if (read.some((w) => w.word.includes('"') && w.word.includes('\\'))) return 'it has a heredoc whose delimiter word holds both a double quote and a backslash, which bash and the gate\'s parser read as different words; use a plain delimiter such as \'EOF\'';
   if (words.some((w) => !/['"\\]/.test(w)) && /\\\r?\n/.test(command)) return 'it has a heredoc with an unquoted delimiter and a line ending in "\\", which bash may join to the next line and so end the heredoc where the gate doesn\'t; quote the delimiter (<<\'EOF\') or drop the line break';
   return null;
 }
