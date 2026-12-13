@@ -252,6 +252,8 @@ const MUTATIONS = [
   ["B-218", 'guard', "      return unreadable('`python` with PYTHONINSPECT, which reads code from its input');", "      {}"],
   ["B-219", 'guard', "        if (!(kind & WORD_QUOTED_EXPANSION) || !/\\s/.test(word)) continue;", "        continue;"],
   ["B-220", 'guard', "        } else if (cmdRewrittenProgram(word)) {", "        } else if (false) {"],
+  ["B-231", 'guard', "  for (const part of String(line).split(/[&|()\\n]/)) {", "  for (const part of [String(line)]) {"],
+  ["B-232", 'guard', "  const writes = text.replace(/\\d?>&\\d|\\d?>>?[ \\t]*(?:\\/dev\\/null|\\$null|nul)\\b/gi, '');", "  const writes = text.replace(/\\d?>&\\d|\\d?>>?[ \\t]*(?:\\/dev\\/null|\\$null|nul)\\b|2>>?[ \\t]*\\S+/gi, '');"],
   ["B-221", 'guard', "  const named = first !== undefined && (GH_COMMANDS.has(first) || GIT_COMMANDS.has(first)) && tail.some((w) => /[$`]/.test(w));", "  const named = false && (GH_COMMANDS.has(first) || GIT_COMMANDS.has(first)) && tail.some((w) => /[$`]/.test(w));"],
   ["B-222", 'guard', "  if (/\\bexecutioncontext\\b|\\$\\{?(?:host\\s*\\.\\s*runspace)\\b|\\$\\{?host\\s*\\.\\s*(?:runspace|ui\\s*\\.\\s*rawui\\s*\\.\\s*\\w+\\s*\\()/i.test(code)) return 'PowerShell that uses its own engine objects';", "  if (/\\$\\{?(?:host\\s*\\.\\s*runspace)\\b|\\$\\{?host\\s*\\.\\s*(?:runspace|ui\\s*\\.\\s*rawui\\s*\\.\\s*\\w+\\s*\\()/i.test(code)) return 'PowerShell that uses its own engine objects';"],
   ["B-223", 'guard', "    return 'PowerShell that calls a method by name through ForEach-Object';", "    continue;"],

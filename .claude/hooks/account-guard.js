@@ -1473,7 +1473,7 @@ function gitRunsEnv(text) {
   return /setenvironmentvariable\s*\(\s*['"‘’“”]?(?:GIT_(?:PAGER|EDITOR|SEQUENCE_EDITOR|SSH_COMMAND|SSH|ASKPASS|EXTERNAL_DIFF|PROXY_COMMAND|EXEC_PATH|TEMPLATE_DIR)|PAGER|EDITOR|VISUAL|SSH_ASKPASS|LESSOPEN|LESSCLOSE)\b/i.test(text);
 }
 // A settings file written in the same call as a git command, or git pointed at other settings.
-const GIT_FILE_NAMES = /(?:\.git[\\/]+(?:config|hooks|info[\\/]+attributes)|\.gitconfig|\.gitattributes|\.gitmodules|\bgit[\\/]+(?:config|attributes)|\bgit(?:\.exe)?\s+(?:-\S+\s+)*--git-dir\b|\bGIT_DIR\b|\bGIT_COMMON_DIR\b)/i;
+const GIT_FILE_NAMES = /(?:\.git[\\/]+(?:config|hooks|info[\\/]+attributes)|\.gitconfig|\.gitattributes|\.gitmodules|\bgit[\\/]+(?:config|attributes)|--git-dir|\bGIT_DIR\b|\bGIT_COMMON_DIR\b)/i;
 const FILE_WRITES = /(?:>|\btee\b|\bcp\b|\bmv\b|\bcopy\b|\bmove\b|\bln\b|\binstall\b|\bdd\b|\bpatch\b|\bsed\s+(?:-\w+\s+)*-i|set-content|add-content|out-file|new-item|copy-item|move-item|\bsc\b|\bac\b|\bni\b|writealltext|writefile|appendfile|writelines|write_text|write_bytes|\bfopen\b|\bopen\s*\(|\.write\()/i;
 const GIT_HOME_ENV = /(?:(?:^|[^\w$])(?:env:)?|\$env:)(?:HOME|XDG_CONFIG_HOME|GIT_DIR|GIT_COMMON_DIR|GIT_CEILING_DIRECTORIES|GIT_ATTR_SOURCE|GIT_ALLOW_PROTOCOL|GIT_PROTOCOL_FROM_USER)['"]?[ \t]*=(?!=)/i;
 const GIT_RUNS_CONFIG_ENV = /GIT_CONFIG_(?:KEY_\d+|PARAMETERS)\b[^\n;&|]*?(?:credential|core\.(?:sshcommand|fsmonitor|pager|editor|askpass|hookspath|gitproxy)|pager\.|diff\.|filter\.|merge\.|sequence\.editor|gpg\.|uploadpack|receivepack|include|difftool\.|mergetool\.|trailer\.|alternaterefscommand|submodule\.|sendemail\.|browser\.|man\.|web\.|protocol\.)/i;
@@ -1509,7 +1509,7 @@ function gitRunsProgram(rest, j, work) {
   if (gitRunsEnv(text) || GIT_RUNS_CONFIG_ENV.test(text)) return 'a git pager, editor or other command set in the same call';
   if (gitParametersNotAlias(text)) return 'git settings given as environment variables in the same call';
   if (/ext::/i.test(text)) return 'a git `ext::` address, which runs a command';
-  const writes = text.replace(/\d?>&\d|\d?>>?[ \t]*(?:\/dev\/null|\$null|nul)\b|2>>?[ \t]*\S+/gi, '');
+  const writes = text.replace(/\d?>&\d|\d?>>?[ \t]*(?:\/dev\/null|\$null|nul)\b/gi, '');
   if (GIT_FILE_NAMES.test(text) && FILE_WRITES.test(writes)) return 'a git settings file or folder written in the same call as a git command';
   if (rest[j] === 'push') return null;
   // GIT_CONFIG_KEY_n and GIT_CONFIG_PARAMETERS naming anything but an alias (aliases are read).
@@ -2517,10 +2517,16 @@ function wrapperProgram(wrapper, rest) {
 // Whether the first word of a line, with cmd's `^` escapes and `%NAME%` variables taken out, is empty
 // or names a program the guard reads (`g^h`, `%G%`, `%G%.exe`).
 function cmdRewrittenProgram(line) {
-  const first = /^\s*(\S+)/.exec(line);
-  if (!first || !/[\^%]/.test(first[1])) return false;
-  const name = first[1].replace(/%[^%\s]*%/g, '').replace(/[\^"']/g, '');
-  return name === '' || /^\.\w+$/.test(name) || (/^[\w.\\/:-]+$/.test(name) && (readsAsProgram(programName(name)) || /%/.test(first[1]) && !/%/.test(name) && /[\\/]$/.test(name)));
+  // A token that could spell gh or git once cmd drops its marks, anywhere in the line.
+  if (/(?:^|\s)(?:g\S*[\^%]\S*|\S*[\^%]\S*h)(?:\s|$)/i.test(line)) return true;
+  // The first word of every command in the line (cmd starts one after `&`, `|` and `(`).
+  for (const part of String(line).split(/[&|()\n]/)) {
+    const first = /^\s*@?\s*(\S+)/.exec(part);
+    if (!first || !/[\^%]/.test(first[1])) continue;
+    const name = first[1].replace(/%[^%\s]*%/g, '').replace(/[\^"'@]/g, '');
+    if (name === '' || /^\.\w+$/.test(name) || (/^[\w.\\/:-]+$/.test(name) && (readsAsProgram(programName(name)) || /%/.test(first[1]) && !/%/.test(name) && /[\\/]$/.test(name)))) return true;
+  }
+  return false;
 }
 // The unreadable verdicts that mean a program, or a gh or git command, could not be read.
 const UNREADABLE_PROGRAM = /program|subcommand|alias|`cmd`|cmd rewrites|runs a command|command line|stdin|input|pipe|script/i;

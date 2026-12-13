@@ -392,6 +392,11 @@ const BASH_SAYS = [
   ["unread", "GIT_CONFIG_PARAMETERS=\"'safe.directory'='*'\" git log -1"],
   ["unread", ": ${GIT_PAGER:=x}; git log -1"],
   ["unread", "set -a; wait -p GIT_PAGER; git log -1"],
+  ["unread", "npm explore electron -- \"x & g^h pr merge 5\""],
+  ["unread", "npm explore electron -- \"(g^h pr merge 5)\""],
+  ["unread", "printf '[alias]\\n\\tx = !gh pr merge 5\\n' 2>>.git/config 1>&2; git x"],
+  ["unread", "git -C . --git-dir=d status; printf x > d/config"],
+  ["unread", "npm explore electron -- \"echo x & ^git push origin main\""],
 ];
 const PWSH_SAYS = [
   // Review run 2 and the final-head security re-read.
