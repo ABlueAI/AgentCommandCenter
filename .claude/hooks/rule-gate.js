@@ -45,7 +45,8 @@
 //       an unquoted heredoc whose body holds "$", a backtick or a backslash (bash changes those), a
 //       heredoc `cat` whose body holds a line bash would take as its delimiter, any bash call with
 //       a heredoc and a carriage return, an unquoted heredoc and a line ending in "\", a delimiter
-//       word holding "$", a backtick or "(", or an unclosed parse, and a
+//       word holding "$", a backtick or "(", or both a double quote and a backslash, or an unclosed
+//       parse, and a
 //       GraphQL query made by a substitution. Substitutions are found by account-guard's own
 //       splitter, which knows quotes, comments and heredocs, in the call and in each nested
 //       shell's own text, at every level (`bash -c '...'`). Lines added to files
@@ -395,13 +396,29 @@ function programName(w) {
 }
 
 // Where the splitter and bash could end a heredoc in different places, a command after it could
-// be hidden from the gate. Three causes are known, and any bash call with one is refused, whatever
+// be hidden from the gate. Four causes are known, and any bash call with one is refused, whatever
 // it runs (a program name can be spelled so no text check finds it): a carriage return anywhere,
 // which bash keeps in a delimiter line and the splitter drops; with an unquoted delimiter, a line
-// ending in "\\", which bash joins to the next line before comparing; and a delimiter word bash
-// reads further than the splitter (pr-reviewer, rework runs 6 to 8). Every `<<` is counted, inside
-// quotes too, which only refuses more; a delimiter is unquoted, as for bash, when its word holds no
-// quote or backslash.
+// ending in "\\", which bash joins to the next line before comparing; a delimiter word bash reads
+// further than the splitter; and a delimiter word holding both a double quote and a backslash,
+// which bash's quote removal turns into a different word than the splitter's (pr-reviewer, rework
+// runs 6 to 9). Every `<<` is counted, inside quotes too, which only refuses more; a delimiter is
+// unquoted, as for bash, when its word holds no quote or backslash.
+//
+// The delimiter word as bash reads it: up to the first blank or shell metacharacter outside quotes,
+// so a quoted space doesn't end it.
+function delimiterWordAt(text, i) {
+  let word = ''; let quote = null;
+  for (; i < text.length; i++) {
+    const c = text[i];
+    if (quote) { word += c; if (c === quote) quote = null; else if (quote === '"' && c === '\\' && i + 1 < text.length) word += text[++i]; continue; }
+    if (/[\s;&|<>()]/.test(c)) break;
+    if (c === '"' || c === "'") quote = c;
+    else if (c === '\\' && i + 1 < text.length) { word += c + text[++i]; continue; }
+    word += c;
+  }
+  return word;
+}
 function heredocDoubt(command, mode) {
   if (mode === 'ps') return null;
   // Bash drops a backslash-newline before it reads a delimiter word, so the words are read from
@@ -414,6 +431,10 @@ function heredocDoubt(command, mode) {
   // A third cause: bash reads `${...}`, `$(...)`, backticks and (with extglob on) `@(...)` in a delimiter
   // word as one word, spaces and all; the parser stops at the first space or bracket (rework run 8).
   if (found.some((m) => /[$`]/.test(m[1]) || joined[m.index + m[0].length] === '(')) return 'it has a heredoc whose delimiter word holds "$", a backtick or "(", which bash reads as one word with its spaces and the gate\'s parser doesn\'t; use a plain delimiter such as EOF';
+  // A fourth: inside double quotes bash removes a backslash before another backslash, $, a backtick
+  // or ", and the splitter copies the quoted text as it stands, so `<<"a\\b"` ends at `a\b` for
+  // bash and at `a\\b` for the splitter (rework run 9).
+  if (found.some((m) => { const w = delimiterWordAt(joined, m.index + m[0].length - m[1].length); return w.includes('"') && w.includes('\\'); })) return 'it has a heredoc whose delimiter word holds both a double quote and a backslash, which bash and the gate\'s parser read as different words; use a plain delimiter such as \'EOF\'';
   if (words.some((w) => !/['"\\]/.test(w)) && /\\\r?\n/.test(command)) return 'it has a heredoc with an unquoted delimiter and a line ending in "\\", which bash may join to the next line and so end the heredoc where the gate doesn\'t; quote the delimiter (<<\'EOF\') or drop the line break';
   return null;
 }

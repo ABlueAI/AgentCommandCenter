@@ -1070,6 +1070,42 @@ console.log('rule gate: rework run 8 fixes');
   }
 }
 
+console.log('rule gate: rework run 9 fixes');
+{
+  // Calls where bash runs a hidden gh line and the gate at dd46ea6 let the call through, from the
+  // differential test widened to 7,584 variants (the gate at dd46ea6 let 48 through, all this one
+  // cause; this gate lets none): a delimiter word with a backslash inside double quotes, which
+  // bash's quote removal changes and the splitter copies as it stands.
+  const env = acked();
+  fs.writeFileSync(path.join(env.projectDir, 'r.md'), 'body');
+  for (const cmd of [
+    'cat >/dev/null <<"a\\\\b"\nx\na\\b\ngh pr comment 5 --body-file r.md\na\\\\b\n',
+    "cat >/dev/null <<a\"\\\\\"b\nx\na\\b\ng''h pr comment 5 --body-file r.md\na\\\\b\n",
+    'cat >/dev/null <<"a\\\\b"\nx\na\\\\b\n: "\na\\b\ngh pr comment 5 --body-file r.md\n# "\n',
+    'cat >/dev/null <<"a b\\\\c"\nx\na b\\c\ngh pr comment 5 --body-file r.md\na b\\\\c\n',
+  ]) {
+    const r = gate.decide(bash(cmd), env);
+    assert(r.code === 2 && r.stderr.includes('double quote and a backslash'), `a heredoc whose quoted delimiter holds a backslash is refused: ${JSON.stringify(cmd).slice(0, 48)}`);
+  }
+  // The cause on its own, with no gh or git in the text, and with a quoted space before the
+  // backslash (the word is read as bash reads it, not cut at the space).
+  let r = gate.decide(bash('cat >/dev/null <<"a\\\\b"\nx\na\\b\na\\\\b'), env);
+  assert(r.code === 2 && r.stderr.includes('double quote and a backslash'), 'a backslash inside a double-quoted delimiter is refused');
+  r = gate.decide(bash('cat >/dev/null <<"a b\\c"\nx\na b\\c'), env);
+  assert(r.code === 2 && r.stderr.includes('double quote and a backslash'), 'a quoted space before the backslash does not hide it');
+  // Ordinary forms still pass: the usual delimiters, a backslash with no double quote, and a
+  // Windows path after a quoted heredoc (not part of its delimiter).
+  for (const [label, cmd] of [
+    ['a double-quoted delimiter', 'cat >/dev/null <<"EOF"\nplain\nEOF'],
+    ['a backslash-quoted delimiter', 'cat >/dev/null <<\\EOF\nplain\nEOF'],
+    ['a single-quoted delimiter with a backslash', "cat >/dev/null <<'a\\b'\nplain\na\\b"],
+    ['a Windows path after a quoted heredoc', "cat <<'EOF' > \"C:\\temp\\out.txt\"\nplain\nEOF"],
+  ]) {
+    r = gate.decide(bash(cmd), env);
+    assert(r.code === 0, `${label} still passes`);
+  }
+}
+
 // --- wiring -------------------------------------------------------------------------------------
 console.log('rule gate: wiring in .claude/settings.json');
 {
