@@ -415,7 +415,12 @@ function classifyGitAlias(rest, j, before, depth, work) {
   if (depth >= MAX_DEPTH) return unreadAlias(work, 'an alias loop, or nesting too deep');
   const globalArgs = rest.slice(0, j);
   const alias = resolveGitAlias(sub, globalArgs, before, work);
-  if (!alias) return null;
+  // Not an alias: one of git's external commands (`git lfs`, a git-xyz program), which gets the same
+  // settings allowlist as git's own commands.
+  if (!alias) {
+    const bad = gitUnsafeSetting(globalArgs);
+    return bad ? unreadable(bad) : null;
+  }
   if (alias.unknown) return unreadAlias(work, alias.why);
   const value = alias.value.trim();
   const args = rest.slice(j + 1);
@@ -446,6 +451,17 @@ function classifyGitAlias(rest, j, before, depth, work) {
   const expansion = splitAliasValue(value);
   if (expansion === null) return null; // git refuses an alias with an unclosed quote
   return classifySimpleCommand([...before, 'git', ...globalArgs, ...expansion, ...args], depth + 1, 'bash', work);
+}
+// The first setting git's options give that the allowlist doesn't take, as a refusal reason, or null.
+function gitUnsafeSetting(globalArgs) {
+  for (let k = 0; k < globalArgs.length; k++) {
+    const o = globalArgs[k];
+    const value = o === '-c' || o === '--config-env' ? String(globalArgs[k + 1] ?? '') : o.startsWith('--config-env=') ? o.slice(13) : null;
+    if (value === null || /^alias\./i.test(value) || GIT_PLAIN_PROGRAM.test(value) || GIT_SAFE_KEY.test(value.split('=')[0])) continue;
+    if (o === '-c' && /^[^=]*=$/.test(value)) continue;
+    return `a git setting the guard does not allow on the command (${value.split('=')[0].slice(0, 40)}): set it in a separate step`;
+  }
+  return null;
 }
 // gh flags that take a separate value, before or after `pr`.
 const GH_VALUE_OPTS = new Set(['-R', '--repo', '--hostname']);
@@ -1421,13 +1437,22 @@ const GIT_SAFE_KEY = /^(?:user\.(?:name|email)|color\.[\w.-]+|advice\.\w+|init\.
 // only as written, or after `env:`, so ordinary words in a message don't count.
 // The pager or editor settings set to a plain program that runs nothing else.
 const GIT_PLAIN_PROGRAM = /^(?:core\.(?:pager|editor)|pager\.[\w-]+|sequence\.editor)=(?:cat|less|more|true|false|:|off|on|no|yes|0|1)$/i;
-const GIT_RUNS_ENV_NAMES = /(\$\{?(?:env:)?|\benv:|\b)(GIT_(?:PAGER|EDITOR|SEQUENCE_EDITOR|SSH_COMMAND|SSH|ASKPASS|EXTERNAL_DIFF|PROXY_COMMAND|EXEC_PATH|TEMPLATE_DIR)|PAGER|EDITOR|VISUAL|SSH_ASKPASS|LESSOPEN|LESSCLOSE)(?![\w])/gi;
+const GIT_RUNS_ENV_NAMES = /(\$\{?(?:env:)?|\benv:[\\/]?|\b)(GIT_(?:PAGER|EDITOR|SEQUENCE_EDITOR|SSH_COMMAND|SSH|ASKPASS|EXTERNAL_DIFF|PROXY_COMMAND|EXEC_PATH|TEMPLATE_DIR)|PAGER|EDITOR|VISUAL|SSH_ASKPASS|LESSOPEN|LESSCLOSE)(?![\w])/gi;
 function gitRunsEnv(text) {
   for (const m of text.matchAll(GIT_RUNS_ENV_NAMES)) {
     const name = m[2];
     const viaEnv = /env:/i.test(m[1]);
     if (!/^GIT_/i.test(name) && !viaEnv && name !== name.toUpperCase()) continue;
     const after = text.slice(m.index + m[0].length);
+    // `${NAME:=value}` and `${NAME=value}` assign it.
+    if (m[1].startsWith('${') && /^:?=/.test(after)) return true;
+    // A quote before the name (`env 'NAME=a b' git ...`, `export "NAME=..."`): only a plain one-word
+    // value closed by the same quote passes.
+    const before = text[m.index - 1];
+    if (!m[1] && (before === "'" || before === '"') && /^=/.test(after)) {
+      if (!new RegExp(`^=[\\w./:-]*${before}(?=[\\s;&|)]|$)`).test(after)) return true;
+      continue;
+    }
     const isRead = m[1].startsWith('$');
     const assign = /^\}?['"]?[ \t]*(\+?)=(?!=)[ \t]*/.exec(after);
     if (assign) {
@@ -1437,18 +1462,34 @@ function gitRunsEnv(text) {
     }
     if (isRead) continue;
     // Named on its own in a statement that can set it (`export NAME`, `read NAME`, `Set-Item env:NAME`).
+    // Under `set -a` every assignment is exported, so any mention outside a read may set it.
+    if (/(?:^|[\s;&|(])set\s+(?:-\w*a\w*|-o\s+allexport)\b/.test(text)) return true;
     const statement = text.slice(0, m.index).split(/[;&|\n]/).pop();
-    if (/^\s*(?:export|read|declare|typeset|local|readonly|mapfile|readarray|getopts|set-item|si|new-item|ni|set-content|sc|copy-item|cpi|rename-item|rni|move-item|mi|set-variable|sv|new-variable|nv)\b/i.test(statement)
+    if (/^\s*(?:\w+=\S*\s+)*(?:(?:builtin|command)\s+)?(?:export|read|declare|typeset|local|readonly|mapfile|readarray|getopts|for|select|set-item|si|new-item|ni|set-content|sc|copy-item|cpi|rename-item|rni|move-item|mi|set-variable|sv|new-variable|nv)\b/i.test(statement)
       || /(?:^|\s)-v\s*$/.test(statement)) return true;
   }
+  // A process variable set by a name the guard can't read could be any of these.
+  if (/setenvironmentvariable\s*\(\s*(?!['"‘’“”][\w]+['"‘’“”]\s*,)/i.test(text)) return true;
   return /setenvironmentvariable\s*\(\s*['"‘’“”]?(?:GIT_(?:PAGER|EDITOR|SEQUENCE_EDITOR|SSH_COMMAND|SSH|ASKPASS|EXTERNAL_DIFF|PROXY_COMMAND|EXEC_PATH|TEMPLATE_DIR)|PAGER|EDITOR|VISUAL|SSH_ASKPASS|LESSOPEN|LESSCLOSE)\b/i.test(text);
 }
 // A settings file written in the same call as a git command, or git pointed at other settings.
-const GIT_FILE_NAMES = /(?:\.git[\\/]+(?:config|hooks|info[\\/]+attributes)|\.gitconfig|\.gitattributes|\.gitmodules|\bgit[\\/]+(?:config|attributes)|--git-dir|\bGIT_DIR\b|\bGIT_COMMON_DIR\b)/i;
-const FILE_WRITES = /(?:>|\btee\b|\bcp\b|\bmv\b|\bcopy\b|\bmove\b|\bln\b|\binstall\b|\bdd\b|\bpatch\b|\bsed\s+(?:-\w+\s+)*-i|set-content|add-content|out-file|new-item|copy-item|move-item|\bsc\b|\bac\b|\bni\b|writealltext|writefile|\.write\()/i;
+const GIT_FILE_NAMES = /(?:\.git[\\/]+(?:config|hooks|info[\\/]+attributes)|\.gitconfig|\.gitattributes|\.gitmodules|\bgit[\\/]+(?:config|attributes)|\bgit(?:\.exe)?\s+(?:-\S+\s+)*--git-dir\b|\bGIT_DIR\b|\bGIT_COMMON_DIR\b)/i;
+const FILE_WRITES = /(?:>|\btee\b|\bcp\b|\bmv\b|\bcopy\b|\bmove\b|\bln\b|\binstall\b|\bdd\b|\bpatch\b|\bsed\s+(?:-\w+\s+)*-i|set-content|add-content|out-file|new-item|copy-item|move-item|\bsc\b|\bac\b|\bni\b|writealltext|writefile|appendfile|writelines|write_text|write_bytes|\bfopen\b|\bopen\s*\(|\.write\()/i;
 const GIT_HOME_ENV = /(?:(?:^|[^\w$])(?:env:)?|\$env:)(?:HOME|XDG_CONFIG_HOME|GIT_DIR|GIT_COMMON_DIR|GIT_CEILING_DIRECTORIES|GIT_ATTR_SOURCE|GIT_ALLOW_PROTOCOL|GIT_PROTOCOL_FROM_USER)['"]?[ \t]*=(?!=)/i;
-const GIT_RUNS_CONFIG_ENV = /GIT_CONFIG_(?:KEY_\d+|PARAMETERS)\b[^\n;&|]*?(?:credential|core\.(?:sshcommand|fsmonitor|pager|editor|askpass|hookspath|gitproxy)|pager\.|diff\.|filter\.|merge\.|sequence\.editor|gpg\.|uploadpack|receivepack|include|difftool\.|mergetool\.|trailer\.|alternaterefscommand|submodule\.|sendemail\.)/i;
+const GIT_RUNS_CONFIG_ENV = /GIT_CONFIG_(?:KEY_\d+|PARAMETERS)\b[^\n;&|]*?(?:credential|core\.(?:sshcommand|fsmonitor|pager|editor|askpass|hookspath|gitproxy)|pager\.|diff\.|filter\.|merge\.|sequence\.editor|gpg\.|uploadpack|receivepack|include|difftool\.|mergetool\.|trailer\.|alternaterefscommand|submodule\.|sendemail\.|browser\.|man\.|web\.|protocol\.)/i;
 const GIT_CONFIG_FILE_ENV = /(?:^|[^\w])(?:env:)?(?:GIT_CONFIG_(?:GLOBAL|SYSTEM)|GIT_CONFIG|GIT_CONFIG_(?:KEY|VALUE)_\d+|GIT_CONFIG_PARAMETERS|GIT_CONFIG_COUNT)['"]?\s*=\s*(?:["']?[$`(@]|[^\s;&|]*(?:\$|`))|(?:^|[^\w])(?:env:)?GIT_CONFIG(?:_GLOBAL|_SYSTEM)?['"]?\s*=/;
+// GIT_CONFIG_PARAMETERS holding any key but an alias, in either of git's forms (`'key'='value'` or
+// `'key=value'`), or a value the guard can't read.
+function gitParametersNotAlias(text) {
+  for (const m of text.matchAll(/GIT_CONFIG_PARAMETERS['"]?[ \t]*=[ \t]*("[^"]*"|'[^']*'|\S*)/gi)) {
+    const value = m[1].replace(/^"|"$/g, '');
+    if (/[$`]/.test(value)) return true;
+    const tokens = [...value.matchAll(/(=?)'([^']*)'/g)];
+    if (!tokens.length && value.trim()) return true;
+    for (const t of tokens) if (!t[1] && !/^alias\.[\w-]+(?:=|$)/i.test(t[2])) return true;
+  }
+  return false;
+}
 function gitRunsProgram(rest, j, work) {
   for (let k = 0; k < j; k++) {
     const value = rest[k] === '-c' || rest[k] === '--config-env' ? String(rest[k + 1] ?? '')
@@ -1466,12 +1507,14 @@ function gitRunsProgram(rest, j, work) {
   }
   const text = work.text || '';
   if (gitRunsEnv(text) || GIT_RUNS_CONFIG_ENV.test(text)) return 'a git pager, editor or other command set in the same call';
+  if (gitParametersNotAlias(text)) return 'git settings given as environment variables in the same call';
   if (/ext::/i.test(text)) return 'a git `ext::` address, which runs a command';
+  const writes = text.replace(/\d?>&\d|\d?>>?[ \t]*(?:\/dev\/null|\$null|nul)\b|2>>?[ \t]*\S+/gi, '');
+  if (GIT_FILE_NAMES.test(text) && FILE_WRITES.test(writes)) return 'a git settings file or folder written in the same call as a git command';
   if (rest[j] === 'push') return null;
   // GIT_CONFIG_KEY_n and GIT_CONFIG_PARAMETERS naming anything but an alias (aliases are read).
-  if (/GIT_CONFIG_KEY_\d+['"]?[ \t]*=[ \t]*(?!['"]?alias\.)|GIT_CONFIG_PARAMETERS\b[^\n;&|]*?'(?!alias\.)[A-Za-z][\w.-]*'[ \t]*=/i.test(text)) return 'git settings given as environment variables in the same call';
+  if (/GIT_CONFIG_KEY_\d+['"]?[ \t]*=[ \t]*(?!['"]?alias\.)/i.test(text)) return 'git settings given as environment variables in the same call';
   if (GIT_HOME_ENV.test(text)) return 'git pointed at another home, settings or repository folder in the same call';
-  if (GIT_FILE_NAMES.test(text) && FILE_WRITES.test(text)) return 'a git settings file or folder written in the same call as a git command';
   // Settings loaded from another file, or a setting's key or value given as a variable, in the same call.
   if (rest[j] !== 'push' && GIT_CONFIG_FILE_ENV.test(text)) return 'git settings from another file, or given as a variable, in the same call';
   return null;
@@ -1502,7 +1545,7 @@ function gitCommandLines(sub, args, argKind, depth, work) {
   const opts = Object.hasOwn(GIT_RUNS_OPTION, sub) ? GIT_RUNS_OPTION[sub] : [];
   // git takes a long option by any unambiguous start (`--exe` for `--exec`), and short options grouped
   // (`-qx cmd`): both are read as the option they can be.
-  const longOpt = (flag) => flag.length >= 5 && opts.find((o) => o.startsWith('--') && o.startsWith(flag));
+  const longOpt = (flag) => flag.length >= 3 && opts.find((o) => o.startsWith('--') && o.startsWith(flag));
   for (let k = 0; k < args.length; k++) {
     const a = args[k];
     if (a === '--') break;
@@ -1527,7 +1570,11 @@ function gitCommandLines(sub, args, argKind, depth, work) {
   if (sub === 'clone') {
     for (let k = 0; k < args.length && args[k] !== '--'; k++) {
       const a = args[k];
-      const value = a === '-c' || a === '--config' ? String(args[k + 1] ?? '') : a.startsWith('--config=') ? a.slice(9) : /^-c./.test(a) ? a.slice(2) : null;
+      const eq = a.indexOf('=');
+      const long = a.startsWith('--') && a.length >= 4 && '--config'.startsWith(eq > 0 ? a.slice(0, eq) : a);
+      const c = !a.startsWith('--') && /^-[A-Za-z]/.test(a) ? a.indexOf('c') : -1;
+      const value = long ? (eq > 0 ? a.slice(eq + 1) : String(args[k + 1] ?? ''))
+        : c > 0 ? (c + 1 < a.length ? a.slice(c + 1) : String(args[k + 1] ?? '')) : null;
       if (value === null) continue;
       const key = value.split('=')[0];
       if (/[$`{*?[]|^@/.test(key)) return unreadable('a git setting whose name is a variable or substitution');
@@ -1766,7 +1813,7 @@ function dynamicProgram(word, kind, mode, work) {
 // Inline code that makes web requests and reads the environment could send GitHub's API a token
 // from it, whatever address it builds, so the two together are refused.
 const CODE_WEB = /\b(?:urllib\d?|http\.client|httplib\d?|requests|aiohttp|httpx|socket|fetch|XMLHttpRequest|axios|undici|got|https?\s*\.\s*(?:request|get)|net\/https?|Net::HTTP|LWP|HTTP::Tiny|HTTP::Request|IO::Socket|open-uri|URI\.open|Faraday|curl_\w+|fsockopen|stream_context_create|file_get_contents|Invoke-WebRequest|Invoke-RestMethod|WebClient|HttpClient)\b/i;
-const CODE_ENV = /\b(?:environ|getenv|ENV\s*[\[.(]|process\s*\.\s*env|Deno\s*\.\s*env|Bun\s*\.\s*env|%ENV|\$ENV\b|\$_ENV|\$_SERVER|os\.Getenv|System\.getenv)/i;
+const CODE_ENV = /\b(?:environ|getenv|ENV\s*[\[.(]|process\s*\.\s*env|Deno\s*\.\s*env|Bun\s*\.\s*env|%ENV|\$ENV\b|\$_ENV|\$_SERVER|os\.Getenv|System\.getenv|\bprocess\b|\benv\b)/i;
 function inlineCodeRefusal(prog, code, kind) {
   if (code === null || (kind & (WORD_EXPANSION | WORD_QUOTED_EXPANSION))) return unreadable(`\`${prog}\` code that comes from a variable, a substitution or a pipe`);
   if (CODE_WEB.test(code) && CODE_ENV.test(code)) return unreadable(`\`${prog}\` code that reads the environment and makes web requests (write the request with gh or curl instead)`);
@@ -1808,6 +1855,24 @@ function interpreterModules(prog, rest, kindOf) {
   return out;
 }
 
+// Options that take the next word as their value, by interpreter.
+const INTERP_VALUE_OPTS = {
+  python: /^-[WXQ]$|^--check-hash-based-pycs$/,
+  node: /^(?:-r|--require|--import|--loader|--experimental-loader|-C|--conditions|--input-type|--inspect-port|--env-file|--title|--disable-warning)$/,
+  perl: /^-[IiCdDlx]$/, ruby: /^-[IrCEFx]$/, php: /^-[cdz]$/,
+};
+// The index of the script file an interpreter call runs (its first plain word, skipping option values), or -1.
+function interpreterScriptIndex(prog, rest) {
+  const kind = /^(?:python[23]?|py|pythonw)$/.test(prog) ? 'python' : /^(?:node|nodejs|bun)$/.test(prog) ? 'node' : prog;
+  const values = Object.hasOwn(INTERP_VALUE_OPTS, kind) ? INTERP_VALUE_OPTS[kind] : null;
+  for (let k = 0; k < rest.length; k++) {
+    if (rest[k] === '--') return prog === 'php' ? -1 : k + 1 < rest.length ? k + 1 : -1;
+    if (!rest[k].startsWith('-')) return k;
+    if (values && values.test(rest[k])) k++;
+  }
+  return -1;
+}
+
 // The inline code an interpreter call runs: { code, kind } (code null when it can't be read), or null
 // when it runs a script file or nothing at all.
 function interpreterCode(prog, rest, kindOf, stdin, readsPipe) {
@@ -1818,7 +1883,8 @@ function interpreterCode(prog, rest, kindOf, stdin, readsPipe) {
       if (w === '--') break;
       const m = re.exec(w);
       if (m) return m[1] ? { code: m[1], kind: kindOf(k) } : { code: rest[k + 1] ?? '', kind: kindOf(k + 1) };
-      if (!w.startsWith('-')) break;
+      // Every word is read, not only the options before the first plain word: an option's value
+      // (`python3 -W ignore -c ...`) would otherwise hide the code.
     }
     return undefined;
   };
@@ -1842,10 +1908,12 @@ function interpreterCode(prog, rest, kindOf, stdin, readsPipe) {
   // Interactive mode reads standard input after the inline code or script (`python3 -ic pass`,
   // `node -i`), and so do Python's own console and debugger modules (`python3 -m code`).
   const isPython = /^(?:python[23]?|py|pythonw)$/.test(prog);
-  const opts = rest.slice(0, Math.max(0, rest.findIndex((w) => !w.startsWith('-')) === -1 ? rest.length : rest.findIndex((w) => !w.startsWith('-'))));
+  const scriptAt = interpreterScriptIndex(prog, rest);
+  const opts = rest.slice(0, scriptAt === -1 ? rest.length : scriptAt);
   const interactive = (isPython && (opts.some((w) => /^-[A-Za-z]*i/.test(w) && !w.startsWith('--'))
       || rest.some((w, k) => /^-[A-Za-z]*m$/.test(w) && /^(?:code|pdb|idlelib|IPython|ptpython|bpython|asyncio)\b/.test(rest[k + 1] || ''))))
-    || (/^(?:node|nodejs|bun|deno|php|ruby|perl)$/.test(prog) && rest.some((w) => /^(?:-i|--interactive|-a|repl)$/.test(w)));
+    || (/^(?:node|nodejs|bun|deno)$/.test(prog) && opts.some((w) => /^(?:-i|--interactive)$/.test(w))) || (/^(?:deno)$/.test(prog) && rest[0] === 'repl')
+    || (prog === 'php' && opts.includes('-a'));
   if (interactive && (stdin !== undefined || readsPipe)) {
     if (typeof stdin === 'string') return { code: `${found ? found.code : ''}\n${stdin}`, kind: found ? found.kind : WORD_LITERAL };
     return { code: null, kind: WORD_LITERAL };
@@ -1854,7 +1922,7 @@ function interpreterCode(prog, rest, kindOf, stdin, readsPipe) {
   // No inline code: a script file, or code on standard input (`python3 - <<EOF`, `cat x.js | node`).
   // php takes the words after `--` as arguments, so `php -- x` reads its code from standard input.
   const dashes = rest.indexOf('--');
-  const script = (prog === 'php' && dashes !== -1 ? rest.slice(0, dashes) : rest).find((w) => !w.startsWith('-'));
+  const script = prog === 'php' && dashes !== -1 && (scriptAt === -1 || scriptAt > dashes) ? undefined : scriptAt === -1 ? undefined : rest[scriptAt];
   if (script !== undefined && !STDIN_PATH.test(script)) return null;
   if (typeof stdin === 'string') return { code: stdin, kind: WORD_LITERAL };
   if (stdin === null || readsPipe) return { code: null, kind: WORD_LITERAL };
@@ -2100,7 +2168,11 @@ function classifySimpleCommand(words, depth, mode, work, wrap = null) {
       return unreadable('a `git push` with its own remote program or an `ext::` address');
     }
     if (sub !== 'push') {
-      const lines = gitCommandLines(sub, rest.slice(j + 1), (k) => restKind(j + 1 + k), depth, work);
+      // Aliases this call defines with `-c alias.NAME` reach the command lines git runs.
+      const saved = work.aliasNames;
+      work.aliasNames = new Set([...(saved || []), ...definedAliasNames(rest.slice(0, j), [])]);
+      let lines;
+      try { lines = gitCommandLines(sub, rest.slice(j + 1), (k) => restKind(j + 1 + k), depth, work); } finally { work.aliasNames = saved; }
       if (lines) return lines;
     }
     // git's credential helpers print the stored GitHub credential.
@@ -2183,16 +2255,21 @@ function classifySimpleCommand(words, depth, mode, work, wrap = null) {
     // `/dev/stdin`, `/dev/fd/0`, `/proc/self/fd/0`, PowerShell's `-File -`).
     if (infoOnly(prog, rest)) return null;
     // `bash -s x`: commands from standard input, with x as an argument.
+    let shellScript;
     if (SHELLS.has(prog)) {
-      for (const w of rest) {
-        if (!/^[-+]/.test(w) || w === '--') break;
+      for (let k = 0; k < rest.length; k++) {
+        const w = rest[k];
+        if (w === '--') { shellScript = rest[k + 1]; break; }
+        if (!/^[-+]/.test(w)) { shellScript = w; break; }
         if (/^-[A-Za-z]*s/.test(w)) return shellStdin(prog, source, depth, work);
+        // Options that take the next word as their value.
+        if (/^[-+][A-Za-z]*[oO]$|^--(?:rcfile|init-file)$/.test(w)) k++;
       }
     }
     const fileAt = POWERSHELLS.has(prog) ? rest.findIndex((w) => /^-f(?:ile)?$/i.test(w)) : -1;
     if (fileAt !== -1) return STDIN_PATH.test(rest[fileAt + 1] ?? '-') ? shellStdin(prog, source, depth, work) : null;
     const script = SHELLS.has(prog)
-      ? rest.find((w) => !/^[-+]/.test(w))
+      ? shellScript
       : rest.find((w, k) => !w.startsWith('-') && !/^-(?:f|file|wd|workingdirectory|ex|executionpolicy|o|outputformat|in|inputformat|wi|windowstyle|config\w*|settings\w*)$/i.test(rest[k - 1] || ''));
     if (script !== undefined && !STDIN_PATH.test(script)) return null;
     return shellStdin(prog, source, depth, work);
@@ -2204,6 +2281,10 @@ function classifySimpleCommand(words, depth, mode, work, wrap = null) {
     for (const m of interpreterModules(prog, rest, restKind)) {
       const r = inlineCodeRefusal(prog, m.code, m.kind);
       if (r) return r;
+    }
+    const readsInput = facts.stdin.has(source) || facts.piped.has(source) || facts.fed.has(source) || callHasPipe(work);
+    if (/^(?:python[23]?|py|pythonw)$/.test(prog) && /\bPYTHONINSPECT['"]?\s*=/i.test(work.text || '') && readsInput) {
+      return unreadable('`python` with PYTHONINSPECT, which reads code from its input');
     }
     const code = interpreterCode(prog, rest, restKind, facts.stdin.get(source), facts.piped.has(source) || facts.fed.has(source) || callHasPipe(work));
     return code ? inlineCodeRefusal(prog, code.code, code.kind) : null;
@@ -2252,6 +2333,13 @@ function classifySimpleCommand(words, depth, mode, work, wrap = null) {
         if (variableProgramHit(rest.slice(k + 1).map(String), depth, mode, work)) {
           return unreadable('a program given as a variable or substitution after another program');
         }
+        // A quoted line with a variable (`"$G pr merge 5"`) is read like any argument with spaces.
+        if (!(kind & WORD_QUOTED_EXPANSION) || !/\s/.test(word)) continue;
+        const hit = scanCommand(word, depth + 1, 'bash', work);
+        if (hit && (!String(hit).startsWith(`${UNREADABLE}:`) || UNREADABLE_PROGRAM.test(String(hit)))) {
+          if (alwaysBlocked(hit)) return hit;
+          hits.push(hit);
+        }
         continue;
       }
       if (kind === WORD_LITERAL && readsAsProgram(programName(word))) {
@@ -2265,7 +2353,7 @@ function classifySimpleCommand(words, depth, mode, work, wrap = null) {
         if (hit && (!String(hit).startsWith(`${UNREADABLE}:`) || UNREADABLE_PROGRAM.test(String(hit)))) {
           if (alwaysBlocked(hit)) return hit;
           hits.push(hit);
-        } else if (/^\s*\S*[\^%]/.test(word) || /(?:^|\s)(?:g\S*[\^%]\S*|\S*[\^%]\S*h)(?:\s|$)/i.test(word)) {
+        } else if (cmdRewrittenProgram(word)) {
           hits.push(unreadable('a command line with `^` or `%`, which cmd rewrites'));
         }
       }
@@ -2283,7 +2371,9 @@ const PS_ITEM_WRITERS = new Set(['new-item', 'ni', 'set-item', 'si', 'copy-item'
   'move', 'mv', 'rename-item', 'rni', 'ren', 'set-content', 'sc', 'add-content', 'ac', 'out-file', 'tee-object', 'tee',
   'set-itemproperty', 'sp', 'new-itemproperty']);
 const PS_LOCATION = new Set(['set-location', 'sl', 'cd', 'chdir', 'push-location', 'pushd']);
-const PS_PATH_OPTS = /^-(?:path|literalpath|pspath|lp|destination|name|newname|filepath)$/i;
+const PS_PATH_NAMES = ['-path', '-literalpath', '-pspath', '-lp', '-destination', '-name', '-newname', '-filepath', '-fullname', '-target'];
+// A path parameter by its full name or any start PowerShell accepts for it (`-Pat`, `-Li`, `-Dest`).
+const PS_PATH_OPTS = { test: (w) => { const x = String(w).toLowerCase(); return x.length >= 3 && PS_PATH_NAMES.some((n) => n.startsWith(x)) || x === '-lp'; } };
 const PS_SWITCHES = /^-(?:force|nonewline|passthru|recurse|whatif|confirm|noclobber|append|container|asbytestream|stackname|verbose|debug)$/i;
 const PS_PLAIN_PATH = /^["'‘’‚‛“”„]?(?:\$(?:PSScriptRoot|PWD|HOME|env:(?:TEMP|TMP|USERPROFILE|APPDATA|LOCALAPPDATA|ProgramFiles|SystemRoot|CLAUDE_PROJECT_DIR))\b|[A-Za-z]:[\\/]|\.{1,2}[\\/]|[\w.-]+[\\/])/i;
 const PS_WRITER_WORDS = /\b(?:new-item|ni|set-item|si|copy-item|cpi|copy|move-item|mi|move|rename-item|rni|ren|set-content|sc|add-content|ac|out-file|tee-object|set-itemproperty|sp|new-itemproperty)\b/i;
@@ -2295,12 +2385,20 @@ function psPathOk(text, script, depth) {
   if (PS_PLAIN_PATH.test(t)) return true;
   if (/^(['"‘’‚‛“”„])[^'"‘’‚‛“”„$`+(){}:]*\1$/.test(t)) return true;
   if (depth > 2) return false;
-  const join = /^\$?\(\s*join-path\s+(?:-path\s+)?([^\s)]+)/i.exec(t);
+  if (/^\$?\(?\s*new-temporaryfile\b/i.test(t)) return true;
+  const join = /^\$?\(?\s*join-path\s+(?:-path\s+)?([^\s)]+)/i.exec(t);
   if (join) return psPathOk(join[1], script, depth + 1);
   const v = /^["“”„]?\$\{?(\w+)\}?(?=$|["“”„]$|[\\/])/.exec(t);
+  // `$_` in a pipeline fed only by a plain file listing (`Get-ChildItem *.md | % { ... $_ }`).
+  if (/^["“”„]?\$_(?:\.(?:fullname|path|pspath))?["“”„]?$/i.test(t)) {
+    return /^\s*(?:get-childitem|gci|ls|dir|get-item|gi)\b[^$()|;\n]*\|/i.test(script) && (script.match(/\|/g) || []).length <= 3;
+  }
   if (!v || /^(?:env|args|input|_)$/i.test(v[1])) return false;
   const name = v[1];
-  const values = [...script.matchAll(new RegExp(`\\$\\{?${name}\\}?\\s*[+]?=(?!=)\\s*([^;\\n|]+)`, 'gi'))].map((m) => m[1]);
+  // Assigned with a scope (`$script:p = ...`), in a list (`$p, $q = ...`) or through a variable cmdlet:
+  // the guard doesn't follow these.
+  if (new RegExp(`\\$\\{?(?:script|global|local|private|using|variable):${name}\\b|\\$[\\w:]+\\s*,\\s*(?:\\$[\\w:]+\\s*,\\s*)*\\$${name}\\b|\\$${name}\\s*,\\s*\\$|(?:get-variable|gv)\\b[^;\\n]*\\b${name}\\b`, 'i').test(script)) return false;
+  const values = [...script.matchAll(new RegExp(`\\$\\{?${name}\\}?\\s*[+]?=(?!=)\\s*([^;\\n|]+)`, 'gi'))].map((m) => m[1].trim());
   if (new RegExp(`(?:set-variable|sv|new-variable|nv)\\b[^;\\n]*\\b${name}\\b|\\[ref\\]\\s*\\$${name}\\b|-(?:outvariable|ov|pipelinevariable|pv|errorvariable|ev)\\s*:?\\s*${name}\\b|foreach\\s*\\(\\s*\\$${name}\\b`, 'i').test(script)) return false;
   return values.every((value) => psPathOk(value, script, depth + 1));
 }
@@ -2312,7 +2410,7 @@ function psPathUnreadable(prog, rest, restKind, work) {
     if (/^-[A-Za-z]/.test(w)) {
       const colon = w.indexOf(':');
       const name = colon === -1 ? w : w.slice(0, colon);
-      if (PS_SWITCHES.test(name)) continue;
+      if (PS_SWITCHES.test(name) && !PS_PATH_OPTS.test(name)) continue;
       if (colon !== -1) { if (PS_PATH_OPTS.test(name)) paths.push(-1 - k); continue; }
       if (PS_PATH_OPTS.test(name)) paths.push(k + 1);
       k++;
@@ -2416,12 +2514,24 @@ function wrapperProgram(wrapper, rest) {
   return k + wrapper.before;
 }
 // Words that follow `gh` or `git` in the commands the guard checks.
+// Whether the first word of a line, with cmd's `^` escapes and `%NAME%` variables taken out, is empty
+// or names a program the guard reads (`g^h`, `%G%`, `%G%.exe`).
+function cmdRewrittenProgram(line) {
+  const first = /^\s*(\S+)/.exec(line);
+  if (!first || !/[\^%]/.test(first[1])) return false;
+  const name = first[1].replace(/%[^%\s]*%/g, '').replace(/[\^"']/g, '');
+  return name === '' || /^\.\w+$/.test(name) || (/^[\w.\\/:-]+$/.test(name) && (readsAsProgram(programName(name)) || /%/.test(first[1]) && !/%/.test(name) && /[\\/]$/.test(name)));
+}
 // The unreadable verdicts that mean a program, or a gh or git command, could not be read.
 const UNREADABLE_PROGRAM = /program|subcommand|alias|`cmd`|cmd rewrites|runs a command|command line|stdin|input|pipe|script/i;
 // Whether the words after a variable (`strace -f $G pr merge 5`) would be a guarded gh or git command
 // if the variable named gh or git. A git subcommand that isn't one of git's own is not looked up.
 function variableProgramHit(tail, depth, mode, work) {
-  const real = (hit) => hit && !String(hit).startsWith(`${UNREADABLE}:`);
+  // An unreadable verdict counts when the tail names a gh or git command and holds another variable
+  // (`x $G pr $M 5`): its subcommand or method can't be read.
+  const first = tail.find((w) => !w.startsWith('-'));
+  const named = first !== undefined && (GH_COMMANDS.has(first) || GIT_COMMANDS.has(first)) && tail.some((w) => /[$`]/.test(w));
+  const real = (hit) => hit && (named || !String(hit).startsWith(`${UNREADABLE}:`));
   if (real(classifySimpleCommand(['gh', ...tail], depth + 1, mode, work))) return true;
   const j = skipOptions(tail, 0, GIT_VALUE_OPTS);
   if (j < tail.length && (GIT_COMMANDS.has(tail[j]) || tail[j] === 'subtree') && real(classifySimpleCommand(['git', ...tail], depth + 1, mode, work))) return true;
@@ -2708,10 +2818,23 @@ function psDotNetRefusal(script) {
     if (/-com/i.test(m[1]) || !/^[A-Za-z_][\w.]*$/.test(m[2]) || !psSafeType(m[2])) return 'PowerShell that creates an object of a type the guard does not allow';
   }
   if (/\b(?:get-wmiobject|gwmi|get-cimclass|gcls)\b/i.test(code)) return 'PowerShell that reads WMI classes';
-  if (/\$\{?(?:executioncontext|host\s*\.\s*runspace)\b|\$\{?host\s*\.\s*(?:runspace|ui\s*\.\s*rawui\s*\.\s*\w+\s*\()/i.test(code)) return 'PowerShell that uses its own engine objects';
+  // A drive for another provider (the alias: or function: provider under a new name).
+  for (const m of script.matchAll(/\b(?:new-psdrive|ndr|mount)\b([^\n;|]*)/gi)) {
+    if (!/-psp\w*[ \t:]+['"]?filesystem['"]?(?:\s|$)/i.test(m[1]) && !/^\s+\S+\s+['"]?filesystem['"]?(?:\s|$)/i.test(m[1])) return 'PowerShell that maps a drive for a provider other than the file system';
+  }
+  if (/\bexecutioncontext\b|\$\{?(?:host\s*\.\s*runspace)\b|\$\{?host\s*\.\s*(?:runspace|ui\s*\.\s*rawui\s*\.\s*\w+\s*\()/i.test(code)) return 'PowerShell that uses its own engine objects';
   if (/\.\s*(?:foreach|where)\s*\(\s*["'‘’‚‛“”„$]/i.test(script)) return 'PowerShell that calls a method by name through .ForEach or .Where';
   // ForEach-Object given a member name and arguments calls that method (`% InvokeScript 'x'`); a bare
   // property name (`% Name`) only reads it.
+  // ForEach-Object takes a script block, or a plain property name that ends the statement (`% Name`);
+  // anything else (a member name with arguments, a name given as a variable, -MemberName) calls a method.
+  for (const m of script.matchAll(/(?:^|[|;{(\n])[ \t]*(foreach-object|%|foreach)(?=[ \t])([^\n]*)/gim)) {
+    if (/^foreach$/i.test(m[1]) && !/\|[ \t]*$/.test(script.slice(0, m.index + m[0].indexOf(m[1])))) continue;
+    const tail = m[2].trimStart();
+    if (/^\{/.test(tail) || /^-(?:process|begin|end)\b[ \t:]*\{/i.test(tail)) continue;
+    if (/^[A-Za-z_]\w*[ \t]*(?:$|[|;}\)#])/.test(tail)) continue;
+    return 'PowerShell that calls a method by name through ForEach-Object';
+  }
   if (/(?:^|[\s;|{(])(?:foreach-object|%)[ \t]+(?:-m\w*[ \t]*:?[ \t]*)?["'‘’‚‛“”„]?[A-Za-z_]\w*["'‘’‚‛“”„]?[ \t]+(?![|;}\)\r\n#]|$)/im.test(script)
     || /(?:^|[\s;|{(])(?:foreach-object\b|%(?=\s))[^|;\n]*\s-(?:argumentlist|args?)\b/i.test(script)) return 'PowerShell that calls a method by name through ForEach-Object';
   if (/\.\s*(?:getmethods?|getconstructors?|getmembers?|getproperty|getfield|assembly|generictypearguments|invokemember|createinstance|dynamicinvoke|createdelegate|makegenerictype)\b/i.test(code)) return 'PowerShell that uses .NET reflection';
@@ -2722,7 +2845,7 @@ function psDotNetRefusal(script) {
 }
 
 // A GitHub token read from the environment by name, or git told to stop hiding credentials in its traces.
-const TOKEN_ENV = /(?:\$\{?|\b(?:env|printenv|getenv|environ|GetEnvironmentVariable|ENV)\W{1,4}|\benviron\s*\.\s*get\s*\(\s*['"]?|\b(?:declare|typeset|readonly|local|export)(?:\s+-\w+)*\s+)(?:GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN)\b|\bGIT_TRACE_REDACT['"]?\s*=\s*['"]?(?:0+|false|no|off)\b/i;
+const TOKEN_ENV = /(?:\$\{?|\b(?:env|printenv|getenv|environ|GetEnvironmentVariable|ENV)\W{1,4}|\benviron\s*\.\s*get\s*\(\s*['"]?|\b(?:declare|typeset|readonly|local|export)(?:\s+-\w+)*\s+)(?:GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN)\b|\bGIT_TRACE_REDACT['"]?\s*=\s*(?:['"]{2}|['"]?(?:0+|false|no|off)\b|(?=[\s;&|]|$))/i;
 
 function scanCommand(command, depth, mode, work) {
   if (typeof command !== 'string') return null;
@@ -2732,6 +2855,8 @@ function scanCommand(command, depth, mode, work) {
   if (depth === 0 && !work.aliasNames) work.aliasNames = scriptAliasNames(script);
   if (depth === 0 && work.text === undefined) work.text = script;
   if (depth === 0 && TOKEN_ENV.test(script)) return TOKEN_HIT;
+  // An environment variable read by a name the guard can't read could be a GitHub token.
+  if (depth === 0 && /getenvironmentvariable\s*\(\s*(?!['"‘’“”][\w]+['"‘’“”]\s*[,)])/i.test(script)) return TOKEN_HIT;
   // PowerShell forms that run text or a program in a way no splitter can follow.
   if (mode === 'ps') {
     const m = PS_RUN_ANYTHING.exec(script) || PS_RUN_ANYTHING.exec(withoutBlockComments(script.replace(/`/g, '')));

@@ -29,12 +29,22 @@ const NAMES = { guard: 'account-guard.js', push: 'account-guard-push.js', fence:
 // - The splitter's own record of a pipe into a later command (across an empty command, into `>(...)`,
 //   kept by a wrapper): a shell, interpreter or cmd that reads its input is refused whenever the call
 //   holds a pipe at all (callHasPipe, B-109).
-// - The npx, npm exec and wmic command-line check (knownRunnerLines): those programs' next words are read
-//   as the program they start, so a variable, `^`, `%` or unreadable text there is refused by that read too.
+// - The npx, npm exec and wmic command-line check (knownRunnerLines): `^`, `%` or a command the guard
+//   can't read there is refused by the scan of an argument with spaces too, and a variable there by the
+//   read of npx's and npm's next words as the program they start.
 // - Older branches that a later, wider check now also covers: the string-runner scan (B-78) behind the
 //   scan of any argument with spaces, which now counts a program it can't read; PS_RUN_ANYTHING's
-//   `invokemember` and `getmethod(` (B-119, B-120) behind the reflection check (B-170); and the `ext::`
+//   `invokemember` and `getmethod(` (B-119, B-120) behind the reflection check (B-170) and the
+//   ForEach-Object method check (B-223); and the `ext::`
 //   argument check (B-131) behind the same test on the call's whole text (B-180).
+// - php's `--` with no script after it (B-188): php then reads its code from input, which the check of
+//   a program fed by a pipe, a redirect or a here-document refuses on its own.
+// - The value tokens skipped in GIT_CONFIG_PARAMETERS (B-230): an alias given there is refused anyway
+//   by the alias reader, which can't read an alias set in that variable.
+// - A git setting whose name is a variable (B-129): the allowlist of plain settings, and the push check
+//   for a push, refuse such a name too.
+// - ForEach-Object given `-ArgumentList` (B-193): the ForEach-Object rule that allows only a script
+//   block or a plain name refuses it too.
 //
 // [id, file, search, replacement]
 const MUTATIONS = [
@@ -157,7 +167,6 @@ const MUTATIONS = [
   ["B-125", 'guard', "if (facts.fed.has(source) || facts.stdin.has(source) || callHasPipe(work)) {\n        return unreadable('`cmd` reading", "if (false) {\n        return unreadable('`cmd` reading"],
   ["B-126", 'guard', "const STDIN_PATH = /^(?:-|\\/+(?:dev|proc)(?:\\/|$))/;", "const STDIN_PATH = /^-$/;"],
   ["B-127", 'guard', "if (fileAt !== -1) return STDIN_PATH.test(rest[fileAt + 1] ?? '-') ? shellStdin(prog, source, depth, work) : null;", "if (fileAt !== -1) return null;"],
-  ["B-129", 'guard', "if (value !== null && /[$`{*?[]|^@/.test(value.split('=')[0])) return", "if (false) return"],
   ["B-130", 'guard', "if (rest[j] !== 'push' && GIT_CONFIG_FILE_ENV.test(text)) return", "if (false) return"],
   ["B-132", 'guard', "      if (!opt) continue;\n      if (eq > 0) r =", "      if (!opt || true) continue;\n      if (eq > 0) r ="],
   ["B-133", 'guard', "if (args.slice(1).some((a, n) => argKind(n + 1) & (WORD_EXPANSION | WORD_QUOTED_EXPANSION))) return", "if (false) return"],
@@ -203,31 +212,55 @@ const MUTATIONS = [
   ["B-176", 'guard', "&& !GIT_SAFE_KEY.test(value.split('=')[0]) && !(rest[k] === '-c' && /^[^=]*=$/.test(value))) return", "&& false) return"],
   ["B-177", 'guard', "      if (assign[1]) return true;", "      if (false) return true;"],
   ["B-178", 'guard', "      if (!/^(['\"]?)(?:[\\w./:-]|\\\\(?=[\\w.]))*\\1(?=[\\s;&|)]|$)/.test(after.slice(assign[0].length))) return true;", ""],
-  ["B-179", 'guard', "      || /(?:^|\\s)-v\\s*$/.test(statement)) return true;", "      || false) return false;"],
+  ["B-179", 'guard', "      || /(?:^|\\s)-v\\s*$/.test(statement)) return true;", "      || false) return true;"],
   ["B-180", 'guard', "  if (/ext::/i.test(text)) return 'a git `ext::` address, which runs a command';", ""],
-  ["B-181", 'guard', "|GIT_CONFIG_PARAMETERS\\b[^\\n;&|]*?'(?!alias\\.)[A-Za-z][\\w.-]*'[ \\t]*=/i.test(text)) return 'git settings given as environment variables in the same call';", "/i.test('')) return 'git settings given as environment variables in the same call';"],
+  ["B-181", 'guard', "  if (gitParametersNotAlias(text)) return 'git settings given as environment variables in the same call';", "  if (false) return 'git settings given as environment variables in the same call';"],
   ["B-182", 'guard', "  if (GIT_HOME_ENV.test(text)) return", "  if (false) return"],
-  ["B-183", 'guard', "  if (GIT_FILE_NAMES.test(text) && FILE_WRITES.test(text)) return", "  if (false) return"],
+  ["B-183", 'guard', "  if (GIT_FILE_NAMES.test(text) && FILE_WRITES.test(writes)) return 'a git settings file or folder written in the same call as a git command';", "  if (false) return 'a git settings file or folder written in the same call as a git command';"],
   ["B-184", 'guard', "        if (c + 1 < a.length) r = check(a.slice(c + 1), argKind(k));", "        if (c > 1) break;\n        if (c + 1 < a.length) r = check(a.slice(c + 1), argKind(k));"],
   ["B-185", 'guard', "        if (/^-[A-Za-z]*s/.test(w)) return shellStdin(prog, source, depth, work);", ""],
   ["B-186", 'guard', "  if (interactive && (stdin !== undefined || readsPipe)) {", "  if (false) {"],
   ["B-187", 'guard', "/^(?:code|pdb|idlelib|IPython|ptpython|bpython|asyncio)\\b/", "/^$/"],
-  ["B-188", 'guard', "(prog === 'php' && dashes !== -1 ? rest.slice(0, dashes) : rest)", "rest"],
-  ["B-189", 'guard', "        if (hit && (!String(hit).startsWith(`${UNREADABLE}:`) || UNREADABLE_PROGRAM.test(String(hit)))) {", "        if (hit && !String(hit).startsWith(`${UNREADABLE}:`)) {"],
+  ["B-189", 'guard', "if (/\\s/.test(word)) {\n        const hit = scanCommand(word, depth + 1, 'bash', work);\n        if (hit && (!String(hit).startsWith(`${UNREADABLE}:`) || UNREADABLE_PROGRAM.test(String(hit)))) {", "if (/\\s/.test(word)) {\n        const hit = scanCommand(word, depth + 1, 'bash', work);\n        if (hit && !String(hit).startsWith(`${UNREADABLE}:`)) {"],
   ["B-190", 'guard', "          hits.push(unreadable('a command line with `^` or `%`, which cmd rewrites'));", ""],
   ["B-191", 'guard', "return 'PowerShell that uses its own engine objects';", "return null;"],
   ["B-192", 'guard', "return 'PowerShell that calls a method by name through .ForEach or .Where';", "return null;"],
-  ["B-193", 'guard', "|| /(?:^|[\\s;|{(])(?:foreach-object\\b|%(?=\\s))[^|;\\n]*\\s-(?:argumentlist|args?)\\b/i.test(script)) return 'PowerShell that calls a method by name through ForEach-Object';", ") return 'PowerShell that calls a method by name through ForEach-Object';"],
   ["B-194", 'guard', "|\\benviron\\s*\\.\\s*get\\s*\\(\\s*['\"]?|", "|"],
   ["B-195", 'guard', "|\\b(?:declare|typeset|readonly|local|export)(?:\\s+-\\w+)*\\s+)(?:GH_TOKEN", ")(?:GH_TOKEN"],
-  ["B-196", 'guard', "['\"]?(?:0+|false|no|off)\\b/i;", "['\"]?(?:0|false|no|off)\\b/i;"],
+  ["B-196", 'guard', "const TOKEN_ENV = /(?:\\$\\{?|\\b(?:env|printenv|getenv|environ|GetEnvironmentVariable|ENV)\\W{1,4}|\\benviron\\s*\\.\\s*get\\s*\\(\\s*['\"]?|\\b(?:declare|typeset|readonly|local|export)(?:\\s+-\\w+)*\\s+)(?:GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN)\\b|\\bGIT_TRACE_REDACT['\"]?\\s*=\\s*(?:['\"]{2}|['\"]?(?:0+|false|no|off)\\b|(?=[\\s;&|]|$))/i;", "const TOKEN_ENV = /(?:\\$\\{?|\\b(?:env|printenv|getenv|environ|GetEnvironmentVariable|ENV)\\W{1,4}|\\benviron\\s*\\.\\s*get\\s*\\(\\s*['\"]?|\\b(?:declare|typeset|readonly|local|export)(?:\\s+-\\w+)*\\s+)(?:GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN)\\b|\\bGIT_TRACE_REDACT['\"]?\\s*=\\s*(?:['\"]{2}|['\"]?(?:0|false|no|off)\\b|(?=[\\s;&|]|$))/i;"],
   ["B-197", 'guard', "  return values.every((value) => psPathOk(value, script, depth + 1));", "  return true;"],
   ["B-198", 'guard', "    if (PS_LOCATION.has(prog) && !PS_WRITER_WORDS.test(work.text || '')) return null;", "    if (PS_LOCATION.has(prog)) return null;"],
   ["B-199", 'guard', "|difftool\\.|mergetool\\.|trailer\\.|core\\.alternaterefscommand$|", "|difftool\\.|mergetool\\.|core\\.alternaterefscommand$|"],
   ["B-200", 'guard', "SSH_ASKPASS|LESSOPEN|LESSCLOSE)(?![\\w])/gi;", "SSH_ASKPASS|LESSOPEN|LESSCLOSE)(?![\\w])/g;"],
   ["B-201", 'guard', "LESSOPEN|LESSCLOSE)(?![\\w])/gi;", "LESSCLOSE)(?![\\w])/gi;"],
-  ["B-202", 'guard', "  if (!v || /^(?:env|args|input|_)$/i.test(v[1])) return false;", "  if (!v || /^(?:env|args|input|_)$/i.test(v[1])) return true;"],
+  ["B-202", 'guard', "  if (!v || /^(?:env|args|input|_)$/i.test(v[1])) return false;", "  if (!v || /^(?:env|_)$/i.test(v[1])) return false;"],
   ["B-203", 'guard', "  if (CODE_WEB.test(code) && CODE_ENV.test(code)) return", "  if (false) return"],
+  ["B-204", 'guard', "    if (m[1].startsWith('${') && /^:?=/.test(after)) return true;", "    if (m[1].startsWith('${') && /^:?=/.test(after)) continue;"],
+  ["B-205", 'guard', "      if (!new RegExp(`^=[\\\\w./:-]*${before}(?=[\\\\s;&|)]|$)`).test(after)) return true;", "      if (!new RegExp(`^=[\\\\w./:-]*${before}(?=[\\\\s;&|)]|$)`).test(after)) {}"],
+  ["B-206", 'guard', "    if (/(?:^|[\\s;&|(])set\\s+(?:-\\w*a\\w*|-o\\s+allexport)\\b/.test(text)) return true;", "    if (/(?:^|[\\s;&|(])set\\s+(?:-\\w*a\\w*|-o\\s+allexport)\\b/.test(text)) {}"],
+  ["B-207", 'guard', "    if (/^\\s*(?:\\w+=\\S*\\s+)*(?:(?:builtin|command)\\s+)?(?:export|read|declare|typeset|local|readonly|mapfile|readarray|getopts|for|select|set-item|si|new-item|ni|set-content|sc|copy-item|cpi|rename-item|rni|move-item|mi|set-variable|sv|new-variable|nv)\\b/i.test(statement)", "    if (/^\\s*(?:\\w+=\\S*\\s+)*(?:(?:builtin|command)\\s+)?(?:export|read|declare|typeset|local|readonly|mapfile|readarray|getopts|set-item|si|new-item|ni|set-content|sc|copy-item|cpi|rename-item|rni|move-item|mi|set-variable|sv|new-variable|nv)\\b/i.test(statement)"],
+  ["B-208", 'guard', "    if (/^\\s*(?:\\w+=\\S*\\s+)*(?:(?:builtin|command)\\s+)?(?:export|read|declare|typeset|local|readonly|mapfile|readarray|getopts|for|select|set-item|si|new-item|ni|set-content|sc|copy-item|cpi|rename-item|rni|move-item|mi|set-variable|sv|new-variable|nv)\\b/i.test(statement)", "    if (/^\\s*(?:export|read|declare|typeset|local|readonly|mapfile|readarray|getopts|for|select|set-item|si|new-item|ni|set-content|sc|copy-item|cpi|rename-item|rni|move-item|mi|set-variable|sv|new-variable|nv)\\b/i.test(statement)"],
+  ["B-209", 'guard', "  if (/setenvironmentvariable\\s*\\(\\s*(?!['\"‘’“”][\\w]+['\"‘’“”]\\s*,)/i.test(text)) return true;", "  if (/setenvironmentvariable\\s*\\(\\s*(?!['\"‘’“”][\\w]+['\"‘’“”]\\s*,)/i.test(text)) {}"],
+  ["B-210", 'guard', "    const bad = gitUnsafeSetting(globalArgs);", "    const bad = null;"],
+  ["B-211", 'guard', "  const longOpt = (flag) => flag.length >= 3 && opts.find((o) => o.startsWith('--') && o.startsWith(flag));", "  const longOpt = (flag) => flag.length >= 5 && opts.find((o) => o.startsWith('--') && o.startsWith(flag));"],
+  ["B-212", 'guard', "      const c = !a.startsWith('--') && /^-[A-Za-z]/.test(a) ? a.indexOf('c') : -1;", "      const c = !a.startsWith('--') && /^-[A-Za-z]/.test(a) ? -1 : -1;"],
+  ["B-213", 'guard', "      const long = a.startsWith('--') && a.length >= 4 && '--config'.startsWith(eq > 0 ? a.slice(0, eq) : a);", "      const long = a.startsWith('--') && a === '--config' && a.length >= 4 && '--config'.startsWith(eq > 0 ? a.slice(0, eq) : a);"],
+  ["B-214", 'guard', "      work.aliasNames = new Set([...(saved || []), ...definedAliasNames(rest.slice(0, j), [])]);", "      work.aliasNames = new Set([...(saved || [])]);"],
+  ["B-215", 'guard', "        if (/^[-+][A-Za-z]*[oO]$|^--(?:rcfile|init-file)$/.test(w)) k++;", "        if (/^[-+][A-Za-z]*[oO]$|^--(?:rcfile|init-file)$/.test(w)) {}"],
+  ["B-216", 'guard', "      // Every word is read, not only the options before the first plain word: an option's value\n", "      if (!w.startsWith('-')) break;\n"],
+  ["B-217", 'guard', "    if (values && values.test(rest[k])) k++;", "    if (values && values.test(rest[k])) {}"],
+  ["B-218", 'guard', "      return unreadable('`python` with PYTHONINSPECT, which reads code from its input');", "      {}"],
+  ["B-219", 'guard', "        if (!(kind & WORD_QUOTED_EXPANSION) || !/\\s/.test(word)) continue;", "        continue;"],
+  ["B-220", 'guard', "        } else if (cmdRewrittenProgram(word)) {", "        } else if (false) {"],
+  ["B-221", 'guard', "  const named = first !== undefined && (GH_COMMANDS.has(first) || GIT_COMMANDS.has(first)) && tail.some((w) => /[$`]/.test(w));", "  const named = false && (GH_COMMANDS.has(first) || GIT_COMMANDS.has(first)) && tail.some((w) => /[$`]/.test(w));"],
+  ["B-222", 'guard', "  if (/\\bexecutioncontext\\b|\\$\\{?(?:host\\s*\\.\\s*runspace)\\b|\\$\\{?host\\s*\\.\\s*(?:runspace|ui\\s*\\.\\s*rawui\\s*\\.\\s*\\w+\\s*\\()/i.test(code)) return 'PowerShell that uses its own engine objects';", "  if (/\\$\\{?(?:host\\s*\\.\\s*runspace)\\b|\\$\\{?host\\s*\\.\\s*(?:runspace|ui\\s*\\.\\s*rawui\\s*\\.\\s*\\w+\\s*\\()/i.test(code)) return 'PowerShell that uses its own engine objects';"],
+  ["B-223", 'guard', "    return 'PowerShell that calls a method by name through ForEach-Object';", "    continue;"],
+  ["B-224", 'guard', "    if (!/-psp\\w*[ \\t:]+['\"]?filesystem['\"]?(?:\\s|$)/i.test(m[1]) && !/^\\s+\\S+\\s+['\"]?filesystem['\"]?(?:\\s|$)/i.test(m[1])) return 'PowerShell that maps a drive for a provider other than the file system';", "    if (!/-psp\\w*[ \\t:]+['\"]?filesystem['\"]?(?:\\s|$)/i.test(m[1]) && !/^\\s+\\S+\\s+['\"]?filesystem['\"]?(?:\\s|$)/i.test(m[1])) void 'PowerShell that maps a drive for a provider other than the file system';"],
+  ["B-225", 'guard', "const PS_PATH_OPTS = { test: (w) => { const x = String(w).toLowerCase(); return x.length >= 3 && PS_PATH_NAMES.some((n) => n.startsWith(x)) || x === '-lp'; } };", "const PS_PATH_OPTS = { test: (w) => { const x = String(w).toLowerCase(); return x.length >= 3 && PS_PATH_NAMES.includes(x) || x === '-lp'; } };"],
+  ["B-226", 'guard', "  if (new RegExp(`\\\\$\\\\{?(?:script|global|local|private|using|variable):${name}\\\\b|\\\\$[\\\\w:]+\\\\s*,\\\\s*(?:\\\\$[\\\\w:]+\\\\s*,\\\\s*)*\\\\$${name}\\\\b|\\\\$${name}\\\\s*,\\\\s*\\\\$|(?:get-variable|gv)\\\\b[^;\\\\n]*\\\\b${name}\\\\b`, 'i').test(script)) return false;", "  if (new RegExp(`\\\\$\\\\{?(?:script|global|local|private|using|variable):${name}\\\\b|\\\\$[\\\\w:]+\\\\s*,\\\\s*(?:\\\\$[\\\\w:]+\\\\s*,\\\\s*)*\\\\$${name}\\\\b|\\\\$${name}\\\\s*,\\\\s*\\\\$|(?:get-variable|gv)\\\\b[^;\\\\n]*\\\\b${name}\\\\b`, 'i').test(script)) {}"],
+  ["B-227", 'guard', "    return /^\\s*(?:get-childitem|gci|ls|dir|get-item|gi)\\b[^$()|;\\n]*\\|/i.test(script) && (script.match(/\\|/g) || []).length <= 3;", "    return true || /^\\s*(?:get-childitem|gci|ls|dir|get-item|gi)\\b[^$()|;\\n]*\\|/i.test(script) && (script.match(/\\|/g) || []).length <= 3;"],
+  ["B-228", 'guard', "  if (depth === 0 && /getenvironmentvariable\\s*\\(\\s*(?!['\"‘’“”][\\w]+['\"‘’“”]\\s*[,)])/i.test(script)) return TOKEN_HIT;", "  if (depth === 0 && /getenvironmentvariable\\s*\\(\\s*(?!['\"‘’“”][\\w]+['\"‘’“”]\\s*[,)])/i.test(script)) {}"],
+  ["B-229", 'guard', "const CODE_ENV = /\\b(?:environ|getenv|ENV\\s*[\\[.(]|process\\s*\\.\\s*env|Deno\\s*\\.\\s*env|Bun\\s*\\.\\s*env|%ENV|\\$ENV\\b|\\$_ENV|\\$_SERVER|os\\.Getenv|System\\.getenv|\\bprocess\\b|\\benv\\b)/i;", "const CODE_ENV = /\\b(?:environ|getenv|ENV\\s*[\\[.(]|process\\s*\\.\\s*env|Deno\\s*\\.\\s*env|Bun\\s*\\.\\s*env|%ENV|\\$ENV\\b|\\$_ENV|\\$_SERVER|os\\.Getenv|System\\.getenv)/i;"],
   ['B-83', 'guard', "  if (verb === 'GET' || verb === 'HEAD') return splits ? unreadable('a gh api argument is an unquoted variable, substitution or expansion') : null;", "  if (verb === 'GET' || verb === 'HEAD') return null;"],
 ];
 
