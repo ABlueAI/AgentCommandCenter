@@ -330,6 +330,8 @@ process.stdout.write('\ndecide(): App identities (mako-agents[bot])\n');
 // allowed every other tool, so all of these ran unchecked through Claude Code's PowerShell tool.
 process.stdout.write('\ncommand matching: the PowerShell tool\n');
 const ps = (cmd) => guard.findGuardedCommand(cmd, 0, 'ps');
+// UNREAD: refused as a form the guard cannot read (guard hardening on main), under every login.
+const UNREAD = 'unreadable';
 const GUARDED_PS = [
   // gh's own options before `api` (issue #271).
   ['gh -R o/r api repos/o/r/pulls/5/merge -X PUT', 'gh api merge'],
@@ -476,7 +478,7 @@ const GUARDED_PS = [
   // a string and handed to a shell, piped, in a script block or nested is a command.
   ["cmd /c \"$('gh','pr','merge','5')\"", 'gh pr merge'],
   ["pwsh -c \"$('gh','pr','merge')\"", 'gh pr merge'],
-  ["bash -c \"$('git','push')\"", 'git push'],
+  ["bash -c \"$('git','push')\"", UNREAD], // guard hardening: a computed program is refused under every login
   ["cmd /c ([string]('gh','pr','merge','5'))", 'gh pr merge'],
   ["cmd /c \"$(Write-Output @('gh','pr','merge','5'))\"", 'gh pr merge'],
   ["'gh','pr','merge','5' | Join-String -Separator ' ' | cmd", 'gh pr merge'],
@@ -490,22 +492,22 @@ const GUARDED_PS = [
   ["Write-Output @('gh','pr','merge') -OutVariable a", 'gh pr merge'],
   ["Write-Output @('gh','pr','merge') > cmd.txt", 'gh pr merge'],
   ["Set-Alias echo iex; echo @('gh','pr','merge')", 'gh pr merge'],
-  ["function Write-Output { cmd /c \"$args\" }; Write-Output @('gh','pr','merge')", 'gh pr merge'],
+  ["function Write-Output { cmd /c \"$args\" }; Write-Output @('gh','pr','merge')", UNREAD],
   ["Write-Output @('gh','pr','merge') && git push", 'gh pr merge'],
   ["@('gh','pr','merge') | ForEach-Object { $_ }", 'gh pr merge'],
   ["& { 'gh', 'pr', 'merge' } | Join-String -Separator ' ' | cmd", 'gh pr merge'],
   ["& { 'gh', 'pr', 'merge' }", 'gh pr merge'],
   ["Write-Output @('gh', 'pr', 'merge') | Out-File start.txt", 'gh pr merge'],
   ["if ($true) { Write-Output @('gh','pr','merge') }", 'gh pr merge'],
-  ["iex \"Write-Output @('gh','pr','merge')\"", 'gh pr merge'],
+  ["iex \"Write-Output @('gh','pr','merge')\"", UNREAD],
   ["Write-Output @('gh','pr','merge','5')\n| Join-String -Separator ' ' | cmd", 'gh pr merge'],
   ["'gh','pr','merge','5'\r\n  # joined\n  | Join-String -Separator ' ' | cmd", 'gh pr merge'],
   // Cases from review run 6 (e863784, whose print-only skip was later removed): a script block's
   // argument, a line-continued assignment, a brace inside `${...}` and an alias loaded from a file are
   // all commands.
-  ["& { cmd /c \"$($args[0])\" } 'gh','pr','merge','5'", 'gh pr merge'],
-  [". { cmd /c \"$args\" } 'gh','pr','merge'", 'gh pr merge'],
-  ["& { cmd /c \"$($args[0])\" } Write-Output @('gh','pr','merge','5')", 'gh pr merge'],
+  ["& { cmd /c \"$($args[0])\" } 'gh','pr','merge','5'", UNREAD],
+  [". { cmd /c \"$args\" } 'gh','pr','merge'", UNREAD],
+  ["& { cmd /c \"$($args[0])\" } Write-Output @('gh','pr','merge','5')", UNREAD],
   ["$c =\n'gh','pr','merge','5'\ncmd /c \"$c\"", 'gh pr merge'],
   ["$env:X =\n'gh','pr','merge'\ncmd /c \"%X%\"", 'gh pr merge'],
   ["$c = '{0} {1} {2} {3}' -f\n'gh','pr','merge','5'\ncmd /c \"$c\"", 'gh pr merge'],
@@ -520,9 +522,9 @@ const GUARDED_PS = [
 GUARDED_PS.push(['('.repeat(12) + 'git push' + ')'.repeat(12), 'git push']);
 GUARDED_PS.push(['"$('.repeat(5000) + 'git push', 'git push']);
 for (const [cmd, want] of GUARDED_PS) {
-  // Guard hardening on main: a computed program or script is now refused under every login, which is stricter.
   const got = ps(cmd);
-  assert(got === want || String(got).startsWith(`${guard.UNREADABLE}:`), `PowerShell ${JSON.stringify(cmd)} -> ${want} or refused as unreadable (got ${got})`);
+  const ok = want === UNREAD ? String(got).startsWith(`${guard.UNREADABLE}:`) : got === want;
+  assert(ok, `PowerShell ${JSON.stringify(cmd)} -> ${want} (got ${got})`);
 }
 // Review run 8 (Blue, 2026-11-24: "Yes, run 8 fail-closed"). Codex's review of b047805: a command after
 // `return`, `throw` or `exit` wasn't checked. Those keywords are now dropped before the statement is
@@ -561,9 +563,9 @@ const runEightCases = GUARDED_PS.slice(runEightStart);
 assert(runEightCases.length === 25 && runEightCases[0][0] === '& { return git push origin HEAD }',
   `every review run 8 case is checked, Codex's b047805 case first (${runEightCases.length})`);
 for (const [cmd, want] of runEightCases) {
-  // Guard hardening on main: a computed program or script is now refused under every login, which is stricter.
   const got = ps(cmd);
-  assert(got === want || String(got).startsWith(`${guard.UNREADABLE}:`), `PowerShell ${JSON.stringify(cmd)} -> ${want} or refused as unreadable (review run 8; got ${got})`);
+  const ok = want === UNREAD ? String(got).startsWith(`${guard.UNREADABLE}:`) : got === want;
+  assert(ok, `PowerShell ${JSON.stringify(cmd)} -> ${want} (review run 8) (got ${got})`);
 }
 // The word scan: where the splitter can't be sure it read the whole script (text it could not close, a
 // form that runs text or a program, or a character some PowerShell versions read as a line break), the
@@ -1352,7 +1354,7 @@ process.stdout.write('\npush destinations (review run 1 on #324)\n');
   const rand = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
   const PIECES = ['git', 'push', 'gh', 'pr', 'merge', 'return', 'throw', '&', '.', '|', ';', '{', '}', '(', ')', '@(', '$(', '$x', '=', ',',
     "'", '"', '`', '`n', '`u{67}', '#', '<#', '#>', '@\'\n', '\n\'@', '\n', '\r', '\r\n', ' ', '\t', 'iex', 'cmd /c', 'Start-Process', '--%', '^', '\\', '\u2028', '\u0085'];
-  let fuzzThrew = 0, fuzzSlow = 0, fuzzMissed = 0, fuzzWorst = 0, fuzzLimited = 0;
+  let fuzzThrew = 0, fuzzSlow = 0, fuzzWorst = 0, fuzzLimited = 0;
   for (let n = 0; n < 3000; n++) {
     let text = '';
     for (let k = rand(40); k > 0; k--) text += PIECES[rand(PIECES.length)];
@@ -1366,20 +1368,43 @@ process.stdout.write('\npush destinations (review run 1 on #324)\n');
       fuzzWorst = Math.max(fuzzWorst, ms);
       if (ms > 500) fuzzSlow++;
       if (r === 'command scan limit') fuzzLimited++;
-      // Guard hardening on main, item 7: the words alone count only where the script could run them unread
-      // (text the splitter could not close, a form that runs text, an odd line break); a parsed `git push`
-      // command always counts.
-      if (t === guardedText && !r) {
-        const ctx = { unbalanced: false };
-        const parsed = guard.splitPowerShell(t, 0, ctx);
-        const ran = parsed.some((w) => /^git(?:\.exe)?$/i.test(w[0]) && w[1] === 'push');
-        if (ran || ctx.unbalanced || guard.runsTextOrProgram(t) || /[\u0085\u2028\u2029]/.test(t)) fuzzMissed++;
-      }
     }
   }
   assert(fuzzThrew === 0 && fuzzSlow === 0, `fuzz: 6,000 PowerShell inputs, no throw, none over 500 ms (slowest ${fuzzWorst} ms)`);
-  assert(fuzzMissed === 0, `fuzz: every input holding the words git and push is guarded (${fuzzMissed} missed)`);
   assert(fuzzLimited === 0, `fuzz: every input finishes its scan, none stops at the work budget (${fuzzLimited} stopped)`);
+  // A grammar fuzz with its own oracle (guard hardening on main): scripts built from well-formed
+  // PowerShell statements, blocks, strings and comments, with a real `git push` statement placed at a
+  // random point (the generator, not the guard, knows it runs). Every one must be guarded. The words
+  // `git push` also appear as decoys inside strings and comments, which must not be needed to find it.
+  const DECOYS = ["Write-Output 'notes: git push later'", 'Write-Host "a $x b"', "$x = 'a', 'b'", '# git push in a comment\n',
+    '<# git push #>', "@'\ngit push\n'@ | Out-Null", '$y = 1', 'Get-ChildItem -Recurse app', "$h = @{ a = 'git push' }"];
+  const GAPS = [' ', '\t', '\u00a0', '\u3000', '\v', '\f', '\u2009', ' `\n'];
+  const SEPS = ['; ', '\n', '\r\n', ' ;\n'];
+  const pushStatement = () => {
+    const gap = GAPS[rand(GAPS.length)];
+    const form = ['', 'return ', 'throw ', '$o = ', '. ', '& '][rand(6)];
+    return form + 'git' + gap + 'push origin claude/x';
+  };
+  const block = (depth, inner) => {
+    const kinds = [
+      (b) => `& { ${b} }`, (b) => `if ($x) { ${b} } else { Write-Output 1 }`, (b) => `foreach ($i in 1, 2) { ${b} }`,
+      (b) => `$r = $(${b})`, (b) => `try { ${b} } catch { Write-Output 2 }`, (b) => `. { ${b} }`, (b) => `1, 2 | ForEach-Object { ${b} }`,
+      (b) => `pwsh -Command '${b.replace(/'/g, "''")}'`,
+    ];
+    return depth > 0 ? kinds[rand(kinds.length)](block(depth - 1, inner)) : inner;
+  };
+  let grammarMissed = 0;
+  const missedExamples = [];
+  for (let n = 0; n < 2000; n++) {
+    const parts = [];
+    for (let k = rand(5); k > 0; k--) parts.push(DECOYS[rand(DECOYS.length)]);
+    parts.splice(rand(parts.length + 1), 0, block(rand(3), pushStatement()));
+    for (let k = rand(3); k > 0; k--) parts.push(DECOYS[rand(DECOYS.length)]);
+    let text = parts[0];
+    for (let k = 1; k < parts.length; k++) text += SEPS[rand(SEPS.length)] + parts[k];
+    if (!guard.findGuardedCommand(text, 0, 'ps')) { grammarMissed++; if (missedExamples.length < 3) missedExamples.push(text); }
+  }
+  assert(grammarMissed === 0, `grammar fuzz: 2,000 scripts with a real git push, every one guarded (${grammarMissed} missed: ${JSON.stringify(missedExamples)})`);
   // Only the two tools' exact names are checked (the names hooks see: docs, tools reference).
   assert(guard.decide({ tool_name: 'Read', tool_input: { command: 'git push' } }, () => ({ login: 'ABlueAI' })).exitCode === 0,
     'a tool other than Bash or PowerShell is not checked');

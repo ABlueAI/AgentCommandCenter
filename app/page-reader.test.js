@@ -154,22 +154,24 @@ const lookupTests = (async () => {
     ['a malformed answer', async () => [{ address: 'not-an-ip' }]], ['a non-array answer', async () => ({ address: PUBLIC })],
     ['a lookup that throws synchronously', () => { throw new Error('x'); }]]) {
     const r = await pr.resolvePageUrl('https://example.com/', lookup);
-    assert(r.ok === false && r.reason === pr.REASON.UNRESOLVED, label + ' is refused as unresolved');
+    assert(r.ok === false && r.reason === pr.REASON.UNRESOLVED && /^[A-Z_]+$/.test(r.cause || ''), label + ' is refused as unresolved, with a short cause');
+  }
+  {
+    const r = await pr.resolvePageUrl('https://example.com/', async () => { throw Object.assign(new Error('x https://example.com/'), { code: 'ENOTFOUND' }); });
+    assert(r.cause === 'ENOTFOUND', 'the cause is the lookup error code only');
   }
   {
     const t0 = Date.now();
-    const realSetTimeout = global.setTimeout;
-    global.setTimeout = (fn, ms) => realSetTimeout(fn, ms === pr.LOOKUP_TIMEOUT_MS ? 10 : ms);
-    let r;
-    try { r = await pr.resolvePageUrl('https://example.com/', () => new Promise(() => {})); } finally { global.setTimeout = realSetTimeout; }
-    assert(r.ok === false && r.reason === pr.REASON.UNRESOLVED && Date.now() - t0 < 2000, 'a lookup that never answers is refused after the timeout');
+    const r = await pr.resolvePageUrl('https://example.com/', () => new Promise(() => {}), { timeoutMs: 20 });
+    assert(r.ok === false && r.reason === pr.REASON.UNRESOLVED && r.cause === 'TIMEOUT' && Date.now() - t0 < 2000, 'a lookup that never answers is refused after the timeout');
+    assert(pr.LOOKUP_TIMEOUT_MS === 5000, 'the default lookup timeout is 5 seconds');
   }
   const ipLiteral = await pr.resolvePageUrl('https://93.184.215.14/', async () => { throw new Error('no lookup for a literal'); });
   assert(ipLiteral.ok === true && ipLiteral.address === PUBLIC && ipLiteral.host === PUBLIC, 'a public IPv4 literal is its own address, with no lookup');
   const v6Literal = await pr.resolvePageUrl('https://[2606:2800:21f:cb07:6820:80da:af6b:8b2c]/', answer(PUBLIC));
-  assert(v6Literal.ok === false && v6Literal.reason === pr.REASON.UNRESOLVED, 'an IPv6 literal is refused (no tested pin form)');
+  assert(v6Literal.ok === false && v6Literal.reason === pr.REASON.HOST_FORM, 'an IPv6 literal is refused (no tested pin form)');
   const dotted = await pr.resolvePageUrl('https://example.com./', answer(PUBLIC));
-  assert(dotted.ok === false && dotted.reason === pr.REASON.UNRESOLVED, 'a trailing-dot name is refused (the pin is written for the plain name)');
+  assert(dotted.ok === false && dotted.reason === pr.REASON.HOST_FORM, 'a trailing-dot name is refused (the pin is written for the plain name)');
   const local = await pr.resolvePageUrl('https://localhost/', answer(PUBLIC));
   assert(local.ok === false && local.reason === pr.REASON.LOCAL_NAME, 'the plain URL check still runs first');
 
@@ -501,9 +503,12 @@ if (process.platform === 'win32') {
 // itself (no network), with a public address for every name but the one below.
 const dnsMod = require('dns');
 const realLookup = dnsMod.promises.lookup;
-dnsMod.promises.lookup = async (name) => (name === 'rebind.example.com'
-  ? [{ address: '93.184.215.14', family: 4 }, { address: '127.0.0.1', family: 4 }]
-  : [{ address: '93.184.215.14', family: 4 }]);
+dnsMod.promises.lookup = async (name) => {
+  if (name === 'nowhere.example.com') throw Object.assign(new Error('lookup failed'), { code: 'ENOTFOUND' });
+  return name === 'rebind.example.com'
+    ? [{ address: '93.184.215.14', family: 4 }, { address: '127.0.0.1', family: 4 }]
+    : [{ address: '93.184.215.14', family: 4 }];
+};
 process.once('exit', () => { dnsMod.promises.lookup = realLookup; });
 
 (async () => {
@@ -534,6 +539,15 @@ process.once('exit', () => { dnsMod.promises.lookup = realLookup; });
     assert(r.ok === false && r.error === pr.REASON.RESOLVES_LOCAL && /public web pages only/.test(r.hint),
       'main refuses a public name that also resolves to a local address, with the plain hint');
     assert(!fs.existsSync(path.join(USER_DATA, 'page-reader')), 'nothing was written for a name that resolves locally');
+  }
+  {
+    const r = await prepare(good, { url: 'https://nowhere.example.com/' });
+    assert(r.ok === false && r.error === pr.REASON.UNRESOLVED && /could not look up that site's address/.test(r.hint),
+      'main refuses a name whose lookup fails, with the lookup hint');
+    const r2 = await prepare(good, { url: 'https://example.com./' });
+    assert(r2.ok === false && r2.error === pr.REASON.HOST_FORM && /plain site name/.test(r2.hint),
+      'main refuses a host form the pin is not built for, with its own hint');
+    assert(!fs.existsSync(path.join(USER_DATA, 'page-reader')), 'nothing was written for a lookup failure or an unsupported host form');
   }
 
   const oversized = await prepare(good, { url: ' '.repeat(pr.MAX_URL_LENGTH) + URL_OK });

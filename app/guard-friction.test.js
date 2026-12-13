@@ -55,19 +55,30 @@ const ANY_LOGIN = {
     '"$CLAUDE_PROJECT_DIR/scripts/x.sh"', 'cd app && npm test', 'ls -la', 'cat README.md | head -20',
     'grep -rn "git push" docs | head', 'echo "run gh pr merge only as Blue"', 'printf "%s\\n" "$HOME"',
     'for f in app/*.test.js; do node "$f"; done', 'mkdir -p /tmp/x && cp a.txt /tmp/x/', 'rm -rf node_modules/.cache',
+    'gh -R "$REPO" pr list', 'gh pr view "$N" --repo o/r', "gh api graphql -f query='query($owner: String!) { viewer { login } }'",
+    "gh api repos/o/r/pulls --jq '.[] | {number, title}'", 'curl -sf https://api.github.com/repos/o/r',
+    "node -e \"console.log(process.argv[2] || 'none')\"", "python3 -c \"print('%x' % 255)\"", 'gh auth status',
+    'timeout 60 npm test', 'nice -n 5 node scripts/brain.js brief', 'gh api repos/o/r/actions/workflows',
   ],
   PowerShell: [
     'git status', 'git log --oneline -5; git status', 'git diff --stat', 'gh pr view 5', 'gh pr checks 5',
     "Get-Content build.ps1 | Select-String 'git push'", "Select-String -Path scripts\\*.ps1 -Pattern 'git push'",
     "Write-Host 'deploy notes: git, push later'", '$x = 1; Write-Output $x', 'npm test', 'Get-ChildItem -Recurse app',
     "Invoke-Pester -Path scripts -Output Detailed", 'node scripts/brain.js brief',
+    'foreach ($n in 1, 2) { gh api "repos/o/r/pulls/$n/files" --jq ".[].filename" }', 'gh pr view $n',
+    "gh api graphql -f query='query($owner: String!) { viewer { login } }'", "gh api repos/o/r/pulls --jq '.[] | {number, title}'",
+    "[IO.File]::ReadAllText('README.md')", "$env:PATH = 'C:\\tools;' + $env:PATH; git status", 'Get-ChildItem *.md',
+    'Invoke-RestMethod -MaximumRedirection 2 https://api.github.com/repos/o/x-mirror', "& 'C:\\Program Files\\nodejs\\node.exe' -v",
+    'gh -R "$repo" pr list',
   ],
 };
 
 // Allowed under an agent login, refused under Blue's own (the login rule).
 const AGENT_ONLY = {
-  Bash: [`git push origin ${OWN}`, `git push -u origin ${OWN}`, 'git push', `cd .. && git push origin ${OWN}`, `git -C sub push origin ${OWN}`],
-  PowerShell: [`git push origin ${OWN}`, `cd ..; git push origin ${OWN}`, `cd..; git push origin ${OWN}`, `Set-Location ..; git push origin ${OWN}`],
+  Bash: [`git push origin ${OWN}`, `git push -u origin ${OWN}`, 'git push', `cd .. && git push origin ${OWN}`, `git -C sub push origin ${OWN}`,
+    'gh pr create --fill', 'gh pr ready 5', `timeout 60 git push origin ${OWN}`],
+  PowerShell: [`git push origin ${OWN}`, `cd ..; git push origin ${OWN}`, `cd..; git push origin ${OWN}`, `Set-Location ..; git push origin ${OWN}`,
+    'gh pr create --fill', 'gh pr ready 5'],
 };
 
 let n = 0;

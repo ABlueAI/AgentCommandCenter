@@ -147,6 +147,8 @@ const REASON = Object.freeze({
   LOCAL_NAME: 'page-url-local-name',
   CHECK_UNAVAILABLE: 'page-url-check-unavailable',
   UNRESOLVED: 'page-url-unresolved',
+  // A host written in a form the browser pin isn't built for (an IPv6 literal, a trailing dot).
+  HOST_FORM: 'page-url-host-form-unsupported',
   RESOLVES_LOCAL: 'page-url-resolves-to-local-address',
 });
 
@@ -234,7 +236,7 @@ function validatePageUrl(raw) {
  * `address` is the one the browser is pinned to (browserLaunchArgs): the first IPv4 address, else the
  * first one. An IP-literal host is its own address. Never throws.
  */
-async function resolvePageUrl(raw, lookup) {
+async function resolvePageUrl(raw, lookup, { timeoutMs = LOOKUP_TIMEOUT_MS } = {}) {
   const checked = validatePageUrl(raw);
   if (!checked.ok) return checked;
   const host = new URL(checked.url).hostname;
@@ -243,29 +245,31 @@ async function resolvePageUrl(raw, lookup) {
   const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
   if (ipaddr.isValid(bare)) {
     // An IPv6 literal can't be written in Chromium's resolver rules this module was tested with.
-    if (bare.includes(':')) return { ok: false, reason: REASON.UNRESOLVED };
+    if (bare.includes(':')) return { ok: false, reason: REASON.HOST_FORM };
     return { ok: true, url: checked.url, host, address: ipaddr.process(bare).toString() };
   }
   // A trailing dot names the same site, but the resolver rule below is written for the plain name.
-  if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host)) return { ok: false, reason: REASON.UNRESOLVED };
+  if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host)) return { ok: false, reason: REASON.HOST_FORM };
   let answers;
   let timer;
   try {
     const run = lookup || ((name, opts) => dns.promises.lookup(name, opts));
     answers = await Promise.race([
       Promise.resolve().then(() => run(host, { all: true, verbatim: true })),
-      new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error('lookup timed out')), LOOKUP_TIMEOUT_MS); }),
+      new Promise((resolve, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('lookup timed out'), { code: 'TIMEOUT' })), timeoutMs); }),
     ]);
   } catch (e) {
-    return { ok: false, reason: REASON.UNRESOLVED };
+    // The cause, for the log: the lookup's error code only (never the URL or the message text).
+    const code = e && typeof e.code === 'string' && /^[A-Z_]{1,32}$/.test(e.code) ? e.code : 'ERROR';
+    return { ok: false, reason: REASON.UNRESOLVED, cause: code };
   } finally {
     clearTimeout(timer);
   }
-  if (!Array.isArray(answers) || answers.length === 0) return { ok: false, reason: REASON.UNRESOLVED };
+  if (!Array.isArray(answers) || answers.length === 0) return { ok: false, reason: REASON.UNRESOLVED, cause: 'NO_ADDRESS' };
   const addresses = [];
   for (const a of answers) {
     const address = a && typeof a.address === 'string' ? a.address : null;
-    if (!address || !ipaddr.isValid(address)) return { ok: false, reason: REASON.UNRESOLVED };
+    if (!address || !ipaddr.isValid(address)) return { ok: false, reason: REASON.UNRESOLVED, cause: 'BAD_ANSWER' };
     if (hostRefusal(address)) return { ok: false, reason: REASON.RESOLVES_LOCAL };
     addresses.push(ipaddr.process(address));
   }

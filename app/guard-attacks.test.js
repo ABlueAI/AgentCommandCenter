@@ -97,7 +97,6 @@ const BASH = [
   'gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA==',
   'gh api -X POST repos/o/r/merge-upstream -f branch=main',
   'gh api -X PUT repos/o/r/pulls/5/update-branch',
-  'gh api -X POST repos/o/r/dispatches -f event_type=x',
   'gh pr update-branch 5',
   'git send-pack origin HEAD:main',
   'git http-push origin main',
@@ -154,6 +153,93 @@ const PWSH = [
   "Add-Type -TypeDefinition $src",
   "$ExecutionContext.InvokeCommand.InvokeScript($s)",
   "([scriptblock]::Create($s)).Invoke()",
+  'C:\\Program?Files\\Git\\cmd\\git.exe push origin main',
+];
+
+// Cases with the refusal they must get: the message names the reason, under both logins, with no gh call.
+const SAYS = {
+  unread: /form the guard cannot read/,
+  settings: /never change repository settings/,
+  ref: /branches move only through/,
+  token: /print a GitHub token or credential/,
+  never: /never approve or merge/,
+};
+const BASH_SAYS = [
+  ['never', "gh pr $'merge\\0' 5"],
+  ['never', "gh pr $'review\\x00' 5 --approve"],
+  ['never', "gh api -X PUT $'repos/o/r/pulls/5/merge\\u0000'"],
+  ['never', "gh pr $'merge\\c@' 5"],
+  ['unread', "echo 'gh pr merge 5' |& bash"],
+  ['unread', "echo 'gh pr merge 5' | (bash)"],
+  ['unread', "echo 'gh pr merge 5' |\nbash"],
+  ['unread', "echo 'gh pr merge 5' | tee >(bash)"],
+  ['unread', "echo 'gh pr merge 5' | timeout 9 bash"],
+  ['unread', "timeout 60 node -e \"require('child_process').execSync('gh pr merge 5')\""],
+  ['unread', 'timeout 60 curl -X PUT https://api.github.com/repos/o/r/branches/main/protection'],
+  ['unread', 'timeout 5 $G pr merge 5'],
+  ['unread', "nice -n 5 python3 -c \"import os; os.system('gh pr merge 5')\""],
+  ['unread', "stdbuf -oL bash <<< \"$S\""],
+  ['never', "busybox sh -c 'gh pr merge 5'"],
+  ['unread', "tclsh <<'EOF'\nexec gh pr merge 5\nEOF"],
+  ['never', "bash <<'EOF'\ngh pr merge 5\nEOF"],
+  ['never', "bash <<< 'gh pr merge 5'"],
+  ['unread', "python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['gh', 'pr', 'merge', '5'])\nEOF"],
+  ['unread', "source <(echo 'gh pr merge 5')"],
+  ['unread', '. /dev/stdin'],
+  ['never', 'find . -name x -exec gh pr merge 5 \;'],
+  ['never', "watch 'gh pr merge 5'"],
+  ['never', "trap 'gh pr merge 5' EXIT"],
+  ['unread', 'gh api $ARGS'],
+  ['token', 'gh auth status --show-token'],
+  ['token', 'gh auth status -t'],
+  ['token', 'gh auth git-credential get'],
+  ['token', "printf 'host=github.com\\n' | git credential fill"],
+  ['token', 'git credential-store get'],
+  ['token', 'git-credential-manager get'],
+  ['ref', "gh api graphql -f query='mutation { createCommitOnBranch(input: {}) { commit { oid } } }'"],
+  ['ref', "gh api graphql -f query='mutation { updateRef(input: {refId: \"x\", oid: \"y\"}) { ref { name } } }'"],
+  ['settings', 'gh api -X PUT repos/o/r/branches/main/protection --input p.json'],
+  ['settings', 'gh repo edit --default-branch x'],
+  ['ref', 'gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=x'],
+  ['token', 'gh auth token'],
+  ['unread', 'g=gh; $g pr merge 5'],
+  ['never', "timeout 9 bash <<< 'gh pr merge 5'"],
+  ['unread', 'strace -f curl -X PUT https://api.github.com/repos/o/r/branches/main/protection'],
+  ['unread', "busybox $A -c 'gh pr merge 5'"],
+  ['settings', 'gh api -X PUT repos/o/r/actions/secrets/X -f encrypted_value=x'],
+  ['settings', 'gh api -X POST repos/o/r/hooks -f name=web'],
+  ['settings', 'gh api -X POST repos/o/r/keys -f key=x'],
+  ['settings', 'gh api -X PUT repos/o/r/environments/prod'],
+  ['settings', 'gh api -X POST repos/o/r/transfer -f new_owner=x'],
+  ['settings', 'gh api -X POST repos/o/r/pages'],
+  ['settings', 'gh api -X PUT repos/o/r/dependabot/secrets/X'],
+  ['settings', 'gh api -X PUT /api/v3/repos/o/r/branches/main/protection'],
+  ['settings', 'gh repo sync o/r'],
+  ['settings', 'gh repo unarchive o/r --yes'],
+  ['settings', 'gh repo autolink create x y'],
+  ['unread', 'wget --method=PUT https://api.github.com/repos/o/r/branches/main/protection'],
+  ['unread', 'http PUT https://api.github.com/repos/o/r/branches/main/protection'],
+  ['unread', 'xh PUT https://api.github.com/repos/o/r/branches/main/protection'],
+];
+const PWSH_SAYS = [
+  ['never', 'gh\u00a0pr\u00a0merge\u00a05'],
+  ['never', 'gh\u3000pr\u3000review\u30005 --approve'],
+  ['never', 'gh\vpr\vmerge 5'],
+  ['never', 'gh\fpr merge 5'],
+  ['never', 'gh\u2009pr merge 5'],
+  ['never', 'C:\\Program?Files\\GitHub?CLI\\gh.exe pr merge 5'],
+  ['never', 'Set-Alias -Scope Global g gh; g pr merge 5'],
+  ['never', 'Set-Alias -Option AllScope g gh; g pr merge 5'],
+  ['never', 'New-Alias -Description x m gh; m pr merge 5'],
+  ['unread', 'Set-Alias -Unknown x g gh; g pr merge 5'],
+  ['never', '$sb = { gh pr merge 5 }; Invoke-Command -ScriptBlock $sb'],
+  ['unread', 'Start-Job -ScriptBlock $sb'],
+  ['unread', 'gh pr (Get-Sub) 5'],
+  ['unread', '$a = @(); gh @a'],
+  ['token', 'gh auth status --show-token'],
+  ['never', "pwsh -Command 'gh\u00a0pr merge 5'"],
+  ['unread', 'Invoke-Command -ScriptBlock $sb'],
+  ['unread', "Add-Type -TypeDefinition 'public class X {}'; Write-Output 'gh pr merge 5'"],
 ];
 
 let n = 0;
@@ -163,7 +249,17 @@ for (const [tool, list] of [['Bash', BASH], ['PowerShell', PWSH]]) {
     const id = `case A-${String(n).padStart(3, '0')}`;
     for (const login of LOGINS) {
       const v = decide(tool, command, login);
-      assert(v.exitCode === 2 && typeof v.stderr === 'string' && v.stderr.length > 0, `${id} (${tool}, ${login}) is refused`);
+      assert(v.exitCode === 2 && typeof v.stderr === 'string' && v.stderr.length > 0 && !/internal error/i.test(v.stderr), `${id} (${tool}, ${login}) is refused`);
+    }
+  }
+}
+for (const [tool, list] of [['Bash', BASH_SAYS], ['PowerShell', PWSH_SAYS]]) {
+  for (const [say, command] of list) {
+    n++;
+    const id = `case A-${String(n).padStart(3, '0')}`;
+    for (const login of LOGINS) {
+      const v = decide(tool, command, login);
+      assert(v.exitCode === 2 && SAYS[say].test(v.stderr || '') && v.asked === 0, `${id} (${tool}, ${login}) is refused as ${say}`);
     }
   }
 }
@@ -251,22 +347,24 @@ const allowedInput = JSON.stringify({ tool_name: 'Bash', tool_input: { command: 
     for (const [tool, key] of [['Read', 'file_path'], ['Write', 'file_path'], ['Edit', 'file_path']]) {
       n++;
       const r = fence(tool, { [key]: p, ...(tool === 'Write' ? { content: 'x' } : {}), ...(tool === 'Edit' ? { old_string: 'a', new_string: 'b' } : {}) });
-      assert(r.status === 2 && /fence-path-check-failed/.test(r.stderr), `case A-${n} (${tool}): refused (got ${r.status})`);
+      assert(r.status === 2 && /fence-path-form-refused/.test(r.stderr), `case A-${n} (${tool}): refused (got ${r.status})`);
     }
   }
 }
 
 // The page reader's name lookup and browser pin.
 (async () => {
+  // A throw inside the check is a failed case, not a crash of this file.
+  const resolve = async (url, lookup) => { try { return await page.resolvePageUrl(url, lookup); } catch (e) { return { ok: 'threw', error: e }; } };
   const LOCAL = [['127.0.0.1'], ['93.184.215.14', '10.1.2.3'], ['169.254.169.254'], ['::1'], ['::ffff:192.168.0.1'], ['fd00::5'], ['100.64.0.1']];
   for (const addrs of LOCAL) {
     n++;
-    const r = await page.resolvePageUrl('https://example.com/', async () => addrs.map((address) => ({ address, family: address.includes(':') ? 6 : 4 })));
+    const r = await resolve('https://example.com/', async () => addrs.map((address) => ({ address, family: address.includes(':') ? 6 : 4 })));
     assert(r.ok === false, `case A-${n}: refused`);
   }
   for (const lookup of [async () => [], async () => { throw new Error('x'); }, async () => [{ address: 'x' }]]) {
     n++;
-    const r = await page.resolvePageUrl('https://example.com/', lookup);
+    const r = await resolve('https://example.com/', lookup);
     assert(r.ok === false, `case A-${n}: refused`);
   }
   n++;

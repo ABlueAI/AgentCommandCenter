@@ -101,7 +101,7 @@ const PATH_CHECK_REFUSAL_MESSAGE =
 const PATH_FORM_REFUSAL_MESSAGE =
   'Blocked by Mako path fence: the path could not be checked. Write it as a plain path inside your sandbox '
   + '(relative, or absolute from the drive or root), with no ~, no environment variable ($HOME, $env:, %VAR%) '
-  + 'and no URI. [fence-path-check-failed]';
+  + 'and no URI. [fence-path-form-refused]';
 
 // True for a path the hook would read differently from the tool: Claude Code expands a leading `~` to the
 // home folder, and a shell or tool may expand `$NAME`, `${NAME}`, `$env:NAME` or `%NAME%`. The hook never
@@ -113,7 +113,9 @@ function unexpandedPath(value) {
     || /\$(?:[A-Za-z_{(]|env:)/i.test(text)
     || /%[^%\\/]*%/.test(text)
     || /^[A-Za-z][A-Za-z0-9+.-]+:\/\//.test(text)
-    || text !== value;
+    // Whitespace before the path, or after it outside Windows (whose ordinary path check refuses it).
+    || value !== value.trimStart()
+    || (process.platform !== 'win32' && value !== value.trimEnd());
 }
 
 function ordinaryPath(value) {

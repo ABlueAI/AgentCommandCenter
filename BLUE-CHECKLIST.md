@@ -2176,9 +2176,16 @@ refusal until it is done.
     window). The PR changes the fence hook, and Mako starts a fenced pane only when the deployed hook
     is byte-identical to the one in the checkout.
   - Until you do, those four panes refuse to start, and say so in the Logs tab.
-  - This is a set-up step, not a PC check (D-095).
-  - *Done when:* you tell any agent "step 117 done", or an agent finds a fenced pane running with the
-    new hook. It ticks this with the date.
+  - That part is a set-up step, not a PC check (D-095).
+  - Then one PC check on H1, **about 3 minutes**: open a Page Reader pane on
+    `https://github.com/ABlueAI/AgentCommandCenter` and confirm its report has the page's text; then open
+    one on `https://github.com/ABlueAI/AgentCommandCenter/raw/main/README.md` (which GitHub redirects to
+    another site) and confirm the report says the page did not load. If the second one loads, stop using
+    the Page Reader and tell an agent: the browser pin is not working on Windows. It is a PC check
+    because it covers a security guard (the Page Reader's browser pin), and no automatic test starts
+    the Page Reader's Chromium on Windows (D-095, both conditions).
+  - *Done when:* you tell any agent "step 117 done" with what the two reports said, or an agent finds a
+    fenced pane running with the new hook and both reports as above. It ticks this with the date.
 
 ## Coming up this month (the runner will ask when it gets there)
 

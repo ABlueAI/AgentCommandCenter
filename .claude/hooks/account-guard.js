@@ -55,9 +55,10 @@
 //      under every login and without calling gh: a change to repository settings, rulesets, branch
 //      protection, secrets, variables, deploy keys or workflows (`gh repo edit` and its kin, and a
 //      `gh api` write to those routes or to the repository itself); a branch or file write that
-//      isn't a `git push` (a `gh api` write to `git/refs`, `contents/`, `merge-upstream`,
-//      `update-branch` or `dispatches`, `gh pr update-branch`, `git send-pack`, `git http-push`,
-//      `git subtree push`); and `gh auth token`.
+//      isn't a `git push` (a `gh api` write to `git/refs`, `contents/`, `merge-upstream` or
+//      `update-branch`, a GraphQL ref or commit mutation, `gh pr update-branch`, `git send-pack`,
+//      `git http-push`, `git subtree push`); and printing a GitHub token or credential (`gh auth
+//      token` and its kin, git's credential helpers).
 //   5. Pushes to main, force, deletion and bulk pushes, and pushes to branches used by another
 //      author's open PR in the destination repository exit 2. Unverifiable push checks also exit 2,
 //      under every login (account-guard-push.js), and so does a push the hook can't read: one found
@@ -70,7 +71,8 @@
 //      mapping). Redirections (`> file`, `2>&1`) are never read as push arguments.
 //   6. Fail closed on a form it can't read: a command whose program or gh/git subcommand is a
 //      variable, a substitution, an alias, a glob or another expansion, a script given to a shell or
-//      interpreter as a variable or from a pipe, an unknown gh command (an alias or extension), and
+//      interpreter as a variable or from a pipe (a wrapper such as `timeout` keeps the pipe), an
+//      unknown gh command (an alias or extension), an alias whose definition the hook can't read, and
 //      the PowerShell forms that run text or build programs, exit 2 under every login with a message
 //      that names the plain form to use (`unreadable: <why>`). A command that only prints or searches
 //      for the words is data and passes.
@@ -185,8 +187,9 @@ const REF_WRITE_MESSAGE = [
   'lower-level push programs are refused under every login. Push your own branch with `git push origin <branch>`.',
 ].join('\n');
 const TOKEN_MESSAGE = [
-  "Blocked by Mako's account guard (.claude/hooks/account-guard.js): agent sessions don't print gh's token, because a call made",
-  'with it outside gh reaches GitHub where the guard cannot read it. Use gh itself (`gh api ...`, `gh pr ...`).',
+  "Blocked by Mako's account guard (.claude/hooks/account-guard.js): agent sessions don't print a GitHub token or credential",
+  '(from gh or git), because a call made with it outside gh reaches GitHub where the guard cannot read it. Use gh itself',
+  '(`gh api ...`, `gh pr ...`).',
 ].join('\n');
 function unreadableMessage(why) {
   return [
@@ -565,6 +568,9 @@ const WORD_LITERAL = 0;
 const WORD_QUOTED_EXPANSION = 1;
 const WORD_EXPANSION = 2;
 const WORD_GLOB = 4;
+// PowerShell only: the word starts with a quote, `$` or `@`, so a statement that begins with it is an
+// expression, not a program call (unless `&` or `.` calls it).
+const WORD_PS_EXPRESSION = 8;
 // The character after `$` that starts a parameter expansion: a name, `{`, a digit or a special parameter.
 const SHELL_PARAMETER = /^[A-Za-z_{0-9@*#?$!-]$/;
 
@@ -580,7 +586,7 @@ function wordFacts(work) {
 // backtick, brace or glob character counts as an unquoted expansion, which fails closed).
 function wordKind(words, k, work) {
   const kinds = work.facts && work.facts.kinds.get(words);
-  if (kinds && kinds.length === words.length) return kinds[k];
+  if (kinds && kinds.length === words.length) return kinds[k] & ~WORD_PS_EXPRESSION;
   const w = String(words[k]);
   return (/[$`]|^@|\{[^}]*(?:,|\.\.)[^}]*\}/.test(w) ? WORD_EXPANSION : 0) | (/[*?[]/.test(w) ? WORD_GLOB : 0);
 }
@@ -611,19 +617,24 @@ function ansiCString(s, start, ctx) {
     if (code !== null) j = k - 1;
     return code;
   };
+  // Bash ends the string's value at a decoded zero character: the rest, up to the closing quote, is
+  // read but dropped.
+  let cut = false;
+  const add = (t) => { if (!cut) text += t; };
   for (; j < s.length && s[j] !== "'"; j++) {
-    if (s[j] !== '\\') { text += s[j]; continue; }
+    if (s[j] !== '\\') { add(s[j]); continue; }
     const n = s[++j];
     if (n === undefined) break;
-    if (Object.hasOwn(ANSI_C_SIMPLE, n)) { text += ANSI_C_SIMPLE[n]; continue; }
+    if (Object.hasOwn(ANSI_C_SIMPLE, n)) { add(ANSI_C_SIMPLE[n]); continue; }
     let code = null;
     if (n === 'x') code = digits(/[0-9A-Fa-f]/, 2, 16);
     else if (n === 'u') code = digits(/[0-9A-Fa-f]/, 4, 16);
     else if (n === 'U') code = digits(/[0-9A-Fa-f]/, 8, 16);
     else if (/[0-7]/.test(n)) { j--; code = digits(/[0-7]/, 3, 8); }
-    else if (n === 'c' && j + 1 < s.length) code = s[++j].toUpperCase().charCodeAt(0) & 31;
-    if (code !== null && code <= 0x10ffff) text += String.fromCodePoint(code);
-    else text += '\\' + n;
+    else if (n === 'c' && j + 1 < s.length) { const ch = s[++j]; code = ch === '?' ? 127 : ch.toUpperCase().charCodeAt(0) & 31; }
+    if (code === 0) cut = true;
+    else if (code !== null && code <= 0x10ffff) add(String.fromCodePoint(code));
+    else add('\\' + n);
   }
   if (j >= s.length) ctx.unbalanced = true;
   return { text, end: Math.min(j, s.length) };
@@ -652,6 +663,8 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
   // The command reads a pipe (`... | bash`), or its standard input is redirected (`< f`, `<<EOF`, `<<<`).
   let piped = false;
   let fed = false;
+  // A `>(...)` process substitution: the command it opens reads the outer command's output.
+  let feedNext = false;
   // The next word is a redirection's target (`> out.log`, `2>&1`, `<<< "$x"`): a file name, a file
   // descriptor or data, never an argument of the command (a push's destination included). For `<<<`
   // its text is kept as the command's standard input.
@@ -667,14 +680,18 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
   const endCommand = (separator) => {
     endWord();
     dropNext = false;
-    if (words.length) {
+    const had = words.length > 0;
+    if (had) {
       ctx.work.depths.set(words, depth);
       facts.kinds.set(words, kinds);
       if (piped) facts.piped.add(words);
       if (fed) facts.fed.add(words);
       commands.push(words);
     }
-    piped = separator === '|';
+    // A pipe still reaches the next command across an empty one: `|&` (its `&`), a line break
+    // after `|`, or an opening `(` (`| (bash)`).
+    piped = separator === '|' || (!had && piped) || (separator === '(' && feedNext);
+    if (separator === '(') feedNext = false;
     fed = false;
     words = [];
     kinds = [];
@@ -795,7 +812,12 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
         const h = readHeredoc(s, i);
         if (h) { endWord(); fed = true; h.owner = words; pending.push(h); i = h.end - 1; continue; }
       }
-      if (c !== '&' && s[i + 1] === '(') { endWord(); fed = true; continue; } // process substitution: `(` splits it out
+      if (c !== '&' && s[i + 1] === '(') { // process substitution: `(` splits it out
+        endWord();
+        if (c === '<') fed = true;
+        else feedNext = true;
+        continue;
+      }
       i = redirect(i);
       continue;
     }
@@ -833,6 +855,8 @@ function splitCommands(input, depth = 0, ctx = scanContext()) {
 
 const PS_SINGLE = "'‘’‚‛";
 const PS_DOUBLE = '"“”„';
+// Whitespace PowerShell breaks words at besides space and tab (line ends are handled as line ends).
+const PS_EXTRA_SPACE = /[\v\f\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g;
 const PS_SEPARATORS = new Set([';', '&', '|', '\n', '{', '}', ')']);
 const normalizePowerShellLineEndings = (text) => text.replace(/\r\n?/g, '\n');
 // Separates the elements of an array argument (`'pr', 'merge'`) inside one word. PowerShell passes
@@ -972,8 +996,18 @@ function splitPowerShell(input, depth = 0, ctx = scanContext()) {
   charge(ctx.work, input.length + 1);
   // #315: the splitter and its helpers use LF throughout, so CRLF scripts split like LF ones.
   input = normalizePowerShellLineEndings(input);
+  // PowerShell also breaks words at vertical tab, form feed and every Unicode space separator
+  // (no-break space, ideographic space and the rest).
+  input = input.replace(PS_EXTRA_SPACE, ' ');
   let words = [];
   let word = null;
+  // Each word's kind, as splitCommands records them: `'...'` and here-strings are literal; `$x` inside
+  // a word or double quotes stays one word (WORD_QUOTED_EXPANSION); a word that is itself `$x`, `@x`
+  // or a computed group may become several (WORD_EXPANSION).
+  let kinds = [];
+  let kind = WORD_LITERAL;
+  const mark = (k) => { kind |= k; };
+  const startWord = (k) => { if (word === null) mark(k); };
   let pipeInput = null;
   let startsWithLiteral = false;
   let dropNext = false; // the next word is a redirection's file (`> out.txt`, `2> $null`), not an argument
@@ -985,14 +1019,16 @@ function splitPowerShell(input, depth = 0, ctx = scanContext()) {
   const endWord = () => {
     if (word === null) return;
     if (dropNext) dropNext = false;
-    else words.push(word);
+    else { words.push(word); kinds.push(kind); }
     word = null;
+    kind = WORD_LITERAL;
   };
   const endCommand = (separator, lone = false) => {
     endWord();
     dropNext = false;
     if (words.length) {
       ctx.work.depths.set(words, depth);
+      facts.kinds.set(words, kinds);
       if (pipeInput !== null) ctx.work.pipelineInputs.set(words, pipeInput);
       if (callNext) ctx.work.psCalls.add(words);
       if (piped) facts.piped.add(words);
@@ -1007,6 +1043,7 @@ function splitPowerShell(input, depth = 0, ctx = scanContext()) {
     else if (words.length || separator !== '\n') pipeInput = null;
     startsWithLiteral = false;
     words = [];
+    kinds = [];
   };
   const split = (text) => splitPowerShell(text, depth + 1, ctx);
   const sub = (text) => { for (const c of split(text)) commands.push(c); };
@@ -1022,6 +1059,7 @@ function splitPowerShell(input, depth = 0, ctx = scanContext()) {
     }
     if (isOneOf(PS_SINGLE, c)) {
       if (!words.length && word === null) startsWithLiteral = true;
+      startWord(WORD_PS_EXPRESSION);
       const end = psStringEnd(s, i, ctx);
       word = (word || '') + s.slice(i + 1, end).replace(/['‘’‚‛]{2}/g, "'");
       i = end;
@@ -1029,8 +1067,10 @@ function splitPowerShell(input, depth = 0, ctx = scanContext()) {
     }
     if (isOneOf(PS_DOUBLE, c)) {
       if (!words.length && word === null) startsWithLiteral = true;
+      startWord(WORD_PS_EXPRESSION);
       const end = psStringEnd(s, i, ctx, sub);
       let value = s.slice(i + 1, end);
+      if (/\$/.test(value)) mark(WORD_QUOTED_EXPANSION);
       const firstSub = value.indexOf('$(');
       const lastClose = value.lastIndexOf(')');
       if (firstSub !== -1 && lastClose > firstSub) value = value.slice(0, firstSub) + '$()' + value.slice(lastClose + 1);
@@ -1044,6 +1084,8 @@ function splitPowerShell(input, depth = 0, ctx = scanContext()) {
       const h = psHereString(s, i, ctx);
       if (h) {
         if (!words.length && word === null) startsWithLiteral = true;
+        startWord(WORD_PS_EXPRESSION);
+        if (h.expandable && h.body.includes('$')) mark(WORD_QUOTED_EXPANSION);
         if (h.expandable) for (const text of psBodySubstitutions(h.body, ctx)) sub(text);
         word = (word || '') + h.body;
         i = h.end;
@@ -1057,18 +1099,26 @@ function splitPowerShell(input, depth = 0, ctx = scanContext()) {
       const innerCommands = split(inner);
       for (const cmd of innerCommands) commands.push(cmd);
       const single = innerCommands.length === 1 && innerCommands[0].length === 1;
+      // A group whose one value is quoted text (`('gh')`, `@('pr','merge')`) is that text; a bare word
+      // in it (`(Get-Sub)`) is a command whose output the guard can't see.
+      const innerKind = single ? (facts.kinds.get(innerCommands[0]) || [])[0] : undefined;
+      const literal = single && innerKind !== undefined && (innerKind & WORD_PS_EXPRESSION) !== 0
+        && (innerKind & (WORD_EXPANSION | WORD_QUOTED_EXPANSION | WORD_GLOB)) === 0 && !/[$@]/.test(innerCommands[0][0]);
       const program = word === null && (!words.length || (words.length === 1 && words[0] === '.'));
       if (program && (callNext || words.length)) {
         // The program a call or dot-source runs: a plain value is read; anything else (`& (Get-Command gh)`)
         // is a computed program, kept as `$()` so the classifier refuses it.
-        word = single && !/[$@]/.test(innerCommands[0][0]) ? innerCommands[0][0] : '$()';
+        word = literal ? innerCommands[0][0] : '$()';
+        mark(WORD_PS_EXPRESSION | (literal ? 0 : WORD_EXPANSION));
       } else if (word !== null || words.length) { // an argument: keep its value, or else its text, marked as computed
+        if (!literal) mark(word === null ? WORD_EXPANSION | WORD_PS_EXPRESSION : WORD_QUOTED_EXPANSION);
         word = (word || '') + (single ? innerCommands[0][0] : `$(${inner})`);
       }
       i = close;
       continue;
     }
     if (c === '$' && s[i + 1] === '{') { // ${name} is a variable, not a script block
+      mark(word === null ? WORD_EXPANSION | WORD_PS_EXPRESSION : WORD_QUOTED_EXPANSION);
       const close = s.indexOf('}', i + 2);
       if (close === -1) { ctx.unbalanced = true; break; }
       word = (word || '') + s.slice(i, close + 1);
@@ -1092,7 +1142,7 @@ function splitPowerShell(input, depth = 0, ctx = scanContext()) {
       // not `-ArgumentList:'x' , 'y'`, whose value is attached) or with nothing before it, the comma
       // is the unary array operator and starts a new argument.
       if (word !== null) word += PS_ARRAY_SEP;
-      else if (words.length && !/^-[A-Za-z][^:]*$/.test(words[words.length - 1])) word = words.pop() + PS_ARRAY_SEP;
+      else if (words.length && !/^-[A-Za-z][^:]*$/.test(words[words.length - 1])) { word = words.pop() + PS_ARRAY_SEP; kind = kinds.pop(); }
       else word = PS_ARRAY_SEP;
       for (;;) { // skip spaces, line breaks, backtick line continuations and comments after it
         const j = i + 1;
@@ -1115,7 +1165,7 @@ function splitPowerShell(input, depth = 0, ctx = scanContext()) {
         endWord();
         let end = i;
         while (end < s.length && s[end] !== '\n' && s[end] !== '|') end++;
-        for (const w of s.slice(i, end).split(/\s+/)) if (w) words.push(w.replace(/"/g, ''));
+        for (const w of s.slice(i, end).split(/\s+/)) if (w) { words.push(w.replace(/"/g, '')); kinds.push(WORD_LITERAL); }
         i = end - 1;
         continue;
       }
@@ -1133,6 +1183,13 @@ function splitPowerShell(input, depth = 0, ctx = scanContext()) {
       continue;
     }
     if (c === '<') { endWord(); continue; }
+    // A variable (`$x`, `$env:X`) or splat (`@x`): a whole word that is one may become several
+    // arguments (an array); inside a word it is text. A bare `*`, `?` or `[` is a wildcard.
+    if ((c === '$' && /[A-Za-z0-9_:?^$]/.test(s[i + 1] || '')) || (c === '@' && word === null && /[A-Za-z_]/.test(s[i + 1] || ''))) {
+      mark(word === null ? WORD_EXPANSION | WORD_PS_EXPRESSION : WORD_QUOTED_EXPANSION);
+    }
+    if (c === '*' || c === '?' || c === '[') mark(WORD_GLOB);
+    if (c === '[' && word === null) mark(WORD_PS_EXPRESSION); // a type (`[IO.File]::...`) starts an expression
     word = (word || '') + c;
   }
   endCommand();
@@ -1244,7 +1301,11 @@ function powerShellForms(words, depth, work) {
     break;
   }
   const w = attached ? [attached, ...words.slice(i)] : words.slice(i);
-  if (!w.length) return { words: w };
+  const recorded = wordFacts(work).kinds.get(words);
+  const fallback = (k) => wordKind(w, k, {});
+  const kinds = w.map((_, k) => (recorded && recorded.length === words.length && !(attached && k === 0)
+    ? recorded[i + k - (attached ? 1 : 0)] : fallback(k)));
+  if (!w.length) return { words: w, kinds };
   const prog = programName(w[0]);
   const rest = w.slice(1);
   if (prog === 'invoke-expression' || prog === 'iex') {
@@ -1269,17 +1330,31 @@ function powerShellForms(words, depth, work) {
   if (/^(?:set-alias|new-alias|sal|nal)$/.test(prog)) {
     let name;
     let value;
+    let unknown = false;
     const positional = [];
     for (let k = 0; k < rest.length; k++) {
-      const m = /^-(n|na|nam|name|v|va|val|valu|value)(?::(.*))?$/i.exec(rest[k]);
-      if (!m) { if (!rest[k].startsWith('-')) positional.push(rest[k]); continue; }
-      const v = m[2] !== undefined ? m[2] : rest[++k];
-      if (m[1][0].toLowerCase() === 'n') name = v; else value = v;
+      const p = /^-([A-Za-z]+)(?::(.*))?$/.exec(rest[k]);
+      if (!p) { positional.push(rest[k]); continue; }
+      const param = p[1].toLowerCase();
+      const takes = (full) => full.startsWith(param);
+      if (takes('name') || takes('value')) {
+        const v = p[2] !== undefined ? p[2] : rest[++k];
+        if (param[0] === 'n') name = v; else value = v;
+      } else if (['scope', 'option', 'description'].some(takes)) {
+        if (p[2] === undefined) k++; // its value
+      } else if (!['force', 'passthru', 'whatif', 'confirm'].some(takes)) {
+        unknown = true; // a parameter the guard doesn't know: it can't tell names from values
+      }
+    }
+    if (!work.psAliases) work.psAliases = new Map();
+    if (unknown) {
+      // Every word could be the alias's name: each one is refused if this call uses it as a program.
+      for (const w of [name, value, ...positional]) if (typeof w === 'string') work.psAliases.set(programName(w), null);
+      return { hit: null };
     }
     name ??= positional.shift();
     value ??= positional.shift();
     if (typeof name === 'string') {
-      if (!work.psAliases) work.psAliases = new Map();
       work.psAliases.set(programName(name), typeof value === 'string' && !/[$@`]/.test(value) ? value : null);
     }
     return { hit: null };
@@ -1290,11 +1365,20 @@ function powerShellForms(words, depth, work) {
     const script = [rest[k].slice(2), ...flattenArrays(rest.slice(k + 1))].join(' ').trimStart();
     return { hit: script ? scanCommand(script, depth + 1, 'bash', work) : null };
   }
-  return { words: w };
+  return { words: w, kinds };
 }
 
 function programName(word) {
   return path.basename(String(word).replace(/\\/g, '/')).toLowerCase().replace(/\.exe$/, '');
+}
+
+// True when gh's words from..j can't be read: an option or its value that the shell may split or
+// rewrite (a quoted `"$REPO"` value is one word and fine), or a subcommand (word j) that isn't plain text.
+function plainOptions(rest, restKind, from, j) {
+  for (let k = from; k <= j && k < rest.length; k++) {
+    if (k === j ? restKind(k) !== WORD_LITERAL || /^[$@]/.test(rest[k]) : (restKind(k) & (WORD_EXPANSION | WORD_GLOB)) !== 0) return true;
+  }
+  return false;
 }
 
 function skipOptions(words, start, valueOpts) {
@@ -1320,7 +1404,7 @@ const GRAPHQL_REF_WRITE = /\b(?:createRef|updateRef|updateRefs|deleteRef|createC
 // protection, access or automation. A write is any method other than GET or HEAD.
 const SETTINGS_ROUTE = /^(?:branches\/.+\/(?:protection|rename)(?:\/|$)|rulesets(?:\/|$)|rules(?:\/|$)|collaborators(?:\/|$)|invitations(?:\/|$)|teams(?:\/|$)|hooks(?:\/|$)|keys(?:\/|$)|environments(?:\/|$)|transfer$|pages(?:\/|$)|topics$|vulnerability-alerts$|automated-security-fixes$|private-vulnerability-reporting$|tags\/protection(?:\/|$)|properties(?:\/|$)|autolinks(?:\/|$)|interaction-limits$|immutable-releases$|code-scanning\/default-setup$|secret-scanning(?:\/|$)|actions\/(?:permissions|secrets|variables|runners|runner-groups|oidc|cache\/usage-policy)(?:\/|$)|actions\/workflows\/[^/]+\/(?:enable|disable)$|dependabot\/secrets(?:\/|$)|codespaces\/secrets(?:\/|$)|security-advisories(?:\/|$)|lfs$|forks$)/;
 // REST routes that move a branch or tag outside `git push`: ref writes, file commits, merges into a branch.
-const REF_WRITE_ROUTE = /^(?:git\/refs(?:\/|$)|contents\/|merge-upstream$|pulls\/[^/]+\/update-branch$|dispatches$|actions\/workflows\/[^/]+\/dispatches$)/;
+const REF_WRITE_ROUTE = /^(?:git\/refs(?:\/|$)|contents\/|merge-upstream$|pulls\/[^/]+\/update-branch$)/;
 
 // The arguments after `gh api`: a guarded hit for a write to a review, merge, settings or branch route,
 // an `unreadable:` hit when the call can't be read as plain text, else null. `kindOf(k)` is how
@@ -1445,8 +1529,8 @@ const STDIN_RUNNERS = new Set(['at', 'batch']);
 // Interpreters whose inline code (`node -e`, `python -c`, `perl -e`, `awk '...'`) or standard input
 // can start programs or reach GitHub. Code that does either is refused (inlineCodeRefusal).
 const INTERPRETERS = new Set(['node', 'nodejs', 'deno', 'bun', 'python', 'python3', 'python2', 'py', 'pythonw',
-  'perl', 'ruby', 'php', 'awk', 'gawk', 'mawk', 'nawk', 'busybox', 'lua', 'tclsh', 'rscript', 'osascript', 'jshell']);
-const CODE_STARTS_PROGRAMS = /child_process|\bexec(?:Sync|File|FileSync)?\s*\(|\bspawn(?:Sync)?\s*\(|\bfork\s*\(|subprocess|\bos\s*\.\s*(?:system|popen|exec|spawn|posix_spawn|startfile)|\bPopen\b|\bsystem\s*\(|\bpopen\s*\(|\bqx\b|%x|Process\s*\.\s*Start|ProcessBuilder|Runtime\s*\.\s*getRuntime|shell_exec|passthru|proc_open|pcntl_exec|Deno\s*\.\s*(?:Command|run)|Bun\s*\.\s*spawn|\bpty\b|ctypes|__import__|importlib|getattr\s*\(|\beval\s*\(|\bFunction\s*\(|getBuiltinModule|process\s*\.\s*binding|createRequire|\bimport\s*\(|require\s*\(\s*[^'"`\s)]|require\s*\[|globalThis\s*\[|process\s*\[|\|\s*["']|["']\s*\|\s*getline|api\.github\.com|do\s+shell\s+script/i;
+  'perl', 'ruby', 'php', 'awk', 'gawk', 'mawk', 'nawk', 'lua', 'tclsh', 'rscript', 'osascript', 'jshell']);
+const CODE_STARTS_PROGRAMS = /child_process|\bexec(?:Sync|File|FileSync)?\s*\(|\bspawn(?:Sync)?\s*\(|\bfork\s*\(|subprocess|\bos\s*\.\s*(?:system|popen|exec|spawn|posix_spawn|startfile)|\bPopen\b|\bsystem\s*\(|\bpopen\s*\(|\bqx\b|Process\s*\.\s*Start|ProcessBuilder|Runtime\s*\.\s*getRuntime|shell_exec|passthru|proc_open|pcntl_exec|Deno\s*\.\s*(?:Command|run)|Bun\s*\.\s*spawn|\bpty\b|ctypes|__import__|importlib|getattr\s*\(|\beval\s*\(|\bFunction\s*\(|getBuiltinModule|process\s*\.\s*binding|createRequire|\bimport\s*\(|require\s*\(\s*[^'"`\s)]|require\s*\[|globalThis\s*\[|process\s*\[|(?<!\|)\|(?!\|)\s*["']|["']\s*\|\s*getline|api\.github\.com|do\s+shell\s+script/i;
 
 const unreadable = (why) => `${UNREADABLE}: ${why}`;
 
@@ -1479,7 +1563,8 @@ function dynamicProgram(word, kind, mode, work) {
 // Inline interpreter code that may start a program or reach GitHub, or code the guard can't read.
 function inlineCodeRefusal(prog, code, kind) {
   if (code === null || (kind & (WORD_EXPANSION | WORD_QUOTED_EXPANSION))) return unreadable(`\`${prog}\` code that comes from a variable, a substitution or a pipe`);
-  if (CODE_STARTS_PROGRAMS.test(code) || (/^(?:perl|ruby)$/.test(prog) && code.includes('`'))) {
+  if (CODE_STARTS_PROGRAMS.test(code) || (/^(?:perl|ruby)$/.test(prog) && (code.includes('`') || /%x[^\w\s]/.test(code)))
+    || (prog === 'tclsh' && /\b(?:exec|open)\b/.test(code))) {
     return unreadable(`\`${prog}\` code that starts programs or calls GitHub directly`);
   }
   return null;
@@ -1514,7 +1599,7 @@ function interpreterCode(prog, rest, kindOf, stdin, readsPipe) {
     }
     if (rest[k] === '--') k++;
     found = k < rest.length ? { code: rest[k], kind: kindOf(k) } : undefined;
-  } else if (prog === 'busybox' || prog === 'tclsh') return null;
+  }
   if (found) return found;
   // No inline code: a script file, or code on standard input (`python3 - <<EOF`, `cat x.js | node`).
   const script = rest.find((w) => !w.startsWith('-'));
@@ -1559,9 +1644,9 @@ const GITHUB_API_URL = /(?:^|[/@.])api\.github\.com|github\.com\/api\/|\/api\/v3
 function webWrite(prog, rest) {
   if (!rest.some((w) => GITHUB_API_URL.test(w))) return false;
   const text = rest.join(' ');
-  if (prog === 'curl') return /(?:^|\s)(?:-X\s*|--request[\s=])(?!GET\b|HEAD\b)\S|(?:^|\s)(?:-d|--data\S*|--json|-F|--form\S*|-T|--upload-file)(?:\s|=|$)|(?:^|\s)-[A-Za-z]*[dFT](?:\s|$)/i.test(text);
+  if (prog === 'curl') return /(?:^|\s)(?:-X\s*|--request[\s=])(?!GET\b|HEAD\b)\S|(?:^|\s)(?:-d|--data\S*|--json|-F|--form\S*|-T|--upload-file)(?:\s|=|$)|(?:^|\s)-[A-Za-z]*[dFT](?:\s|$)/.test(text);
   if (prog === 'wget') return /--method[\s=](?!GET\b|HEAD\b)|--(?:post|body)-(?:data|file)/i.test(text);
-  if (/^(?:invoke-webrequest|iwr|invoke-restmethod|irm)$/.test(prog)) return /-(?:method|m)\s*:?\s*['"]?(?!get\b|head\b)\w|-body\b|-infile\b/i.test(text);
+  if (/^(?:invoke-webrequest|iwr|invoke-restmethod|irm)$/.test(prog)) return /(?:^|\s)-(?:me|cus)\w*(?:\s*:\s*|\s+)['"]?(?!get\b|head\b)\w|(?:^|\s)-(?:b|infi|for)\w*(?=[\s:]|$)/i.test(text);
   return /^(?:POST|PUT|PATCH|DELETE)$/i.test(rest.find((w) => !w.startsWith('-')) || '') || rest.some((w) => /^[^=:/]+:?=/.test(w));
 }
 
@@ -1577,7 +1662,14 @@ function classifySimpleCommand(words, depth, mode, work, wrap = null) {
     call = (work.psCalls && work.psCalls.has(source)) || words[0] === '.';
     const f = powerShellForms(words, depth, work);
     if (!f.words) return f.hit;
-    words = flattenArrays(f.words);
+    // Array elements (`'pr','merge'`) become words of their own, each with its array's kind.
+    const flatKinds = [];
+    words = f.words.flatMap((w, k) => {
+      const parts = w.includes(PS_ARRAY_SEP) ? w.split(PS_ARRAY_SEP).filter(Boolean) : [w];
+      for (let n = 0; n < parts.length; n++) flatKinds.push(f.kinds[k] & ~WORD_PS_EXPRESSION | (n === 0 ? f.kinds[k] & WORD_PS_EXPRESSION : 0));
+      return parts;
+    });
+    facts.kinds.set(words, flatKinds);
   }
   const kindOf = (k) => wordKind(words, k, work);
   // xargs and find -exec add words the guard can't see: { replace } names the placeholder, if any.
@@ -1621,6 +1713,13 @@ function classifySimpleCommand(words, depth, mode, work, wrap = null) {
 
   // The program word itself must be plain text (or a plain file name under a known folder).
   const progKind = kindOf(i);
+  const recordedKinds = facts.kinds.get(words);
+  const expression = mode === 'ps' && (recordedKinds && recordedKinds.length === words.length
+    ? (recordedKinds[i] & WORD_PS_EXPRESSION) !== 0
+    : /^[$@'"‘’‚‛“”„]/.test(words[i]));
+  // A PowerShell statement that starts with a quoted string, `$x` or `@x` is an expression, not a call;
+  // any other first word (`C:\Program?Files\...\gh.exe`) is a program PowerShell looks up.
+  if (!call && !expression) call = true;
   if (progKind !== WORD_LITERAL && !(mode === 'bash' && /^\[\[?$/.test(words[i]))) {
     if (!call) return null;
     const why = dynamicProgram(words[i], progKind, mode, work);
@@ -1697,6 +1796,7 @@ function classifySimpleCommand(words, depth, mode, work, wrap = null) {
   }
 
   // git's own programs (`git-push`, Git for Windows' libexec\git-core) are git subcommands.
+  if (/^git-credential(?:-|$)/.test(prog)) return TOKEN_HIT;
   const gitProgram = /^git-([a-z][a-z-]*)$/.exec(prog);
   if (gitProgram && (GIT_COMMANDS.has(gitProgram[1]) || gitProgram[1] === 'subtree')) {
     return classifySimpleCommand(['git', gitProgram[1], ...rest], depth + 1, mode, work, appended);
@@ -1710,6 +1810,8 @@ function classifySimpleCommand(words, depth, mode, work, wrap = null) {
     }
     if (appended && appended.replace && rest[j].includes(appended.replace)) return unreadable('the git subcommand comes from xargs or find input');
     const sub = rest[j];
+    // git's credential helpers print the stored GitHub credential.
+    if (sub === 'credential' || sub.startsWith('credential-')) return TOKEN_HIT;
     // Pushes the push check doesn't read: git's lower-level push programs and subtree's push.
     if (sub === 'send-pack' || sub === 'http-push') return REF_WRITE_HIT;
     if (sub === 'subtree' && rest.slice(j + 1).includes('push')) return REF_WRITE_HIT;
@@ -1725,15 +1827,14 @@ function classifySimpleCommand(words, depth, mode, work, wrap = null) {
   }
   if (prog === 'gh') {
     let j = skipOptions(rest, 0, GH_VALUE_OPTS);
-    for (let k = 0; k <= j && k < rest.length; k++) {
-      if (restKind(k) !== WORD_LITERAL || /^[$@]/.test(rest[k])) return unreadable('a gh option or subcommand is a variable, substitution or expansion');
-    }
+    if (plainOptions(rest, restKind, 0, j)) return unreadable('a gh option or subcommand is a variable, substitution or expansion');
     if (j >= rest.length) return appended ? unreadable('gh with its subcommand from xargs or find input') : null;
     const top = rest[j];
     if (appended && appended.replace && top.includes(appended.replace)) return unreadable('the gh subcommand comes from xargs or find input');
     if (!GH_COMMANDS.has(top)) return unreadable(`\`gh ${top}\` is not one of gh's own commands (it may be a gh alias or extension)`);
     if (top === 'alias' && /^(?:set|import|delete)$/.test(rest[j + 1] || '')) return unreadable('it changes gh aliases');
-    if (top === 'auth' && rest[j + 1] === 'token') return TOKEN_HIT;
+    if (top === 'auth' && /^(?:token|git-credential)$/.test(rest[j + 1] || '')) return TOKEN_HIT;
+    if (top === 'auth' && rest[j + 1] === 'status' && rest.slice(j + 2).some((a) => /^(?:-t|--show-token)$|^-[a-z]*t/.test(a))) return TOKEN_HIT;
     if (top === 'api') return classifyGhApi(rest.slice(j + 1), (k) => restKind(j + 1 + k));
     const settings = GH_SETTINGS[top];
     if (settings) {
@@ -1743,10 +1844,9 @@ function classifySimpleCommand(words, depth, mode, work, wrap = null) {
       return null;
     }
     if (top !== 'pr') return null;
-    j = skipOptions(rest, j + 1, GH_VALUE_OPTS);
-    for (let k = 0; k <= j && k < rest.length; k++) {
-      if (restKind(k) !== WORD_LITERAL || /^[$@]/.test(rest[k])) return unreadable('a gh option or subcommand is a variable, substitution or expansion');
-    }
+    const from = j + 1;
+    j = skipOptions(rest, from, GH_VALUE_OPTS);
+    if (plainOptions(rest, restKind, from, j)) return unreadable('a gh option or subcommand is a variable, substitution or expansion');
     if (j >= rest.length) return appended ? unreadable('gh pr with its subcommand from xargs or find input') : null;
     if (appended && appended.replace && rest[j].includes(appended.replace)) return unreadable('the gh pr subcommand comes from xargs or find input');
     if (rest[j] === 'create' || rest[j] === 'new') return 'gh pr create';
@@ -1804,17 +1904,67 @@ function classifySimpleCommand(words, depth, mode, work, wrap = null) {
     }
     if (hits.length) return pickHit(hits);
   }
-  // A wrapper the guard doesn't know (`timeout 60 gh ...`, `npx gh ...`, `nice -n 5 git push`): a later
-  // plain `gh`, `git` or shell word is read as the command it starts.
+  // A wrapper the guard knows (`timeout 60 bash`, `nice -n 5 git push`, `busybox sh -c ...`): the
+  // program it starts is found by position, so a variable there is refused like any program word.
+  const wrapper = Object.hasOwn(WRAPPERS, prog) ? WRAPPERS[prog] : null;
+  if (wrapper) {
+    const p = wrapperProgram(wrapper, rest);
+    return p < rest.length ? classifySimpleCommand(tailCommand(work, source, words, i + 1 + p), depth + 1, mode, work, appended) : null;
+  }
+  // A wrapper the guard doesn't know (`npx gh ...`, `ssh host git push`): a later plain word that
+  // names a program the guard reads is read as the command it starts. Either way the command keeps
+  // what the call gives it: its pipe, its heredoc or here-string, and its redirected input.
   if (!DATA_COMMANDS.has(prog)) {
     for (let k = 0; k < rest.length; k++) {
-      const name = programName(rest[k]);
-      if (!(name === 'gh' || name === 'git' || /^git-[a-z]/.test(name) || SHELLS.has(name) || POWERSHELLS.has(name) || name === 'eval')) continue;
-      if (restKind(k) !== WORD_LITERAL) continue;
-      return classifySimpleCommand(rest.slice(k), depth + 1, mode, work, appended);
+      if (restKind(k) !== WORD_LITERAL || !readsAsProgram(programName(rest[k]))) continue;
+      return classifySimpleCommand(tailCommand(work, source, words, i + 1 + k), depth + 1, mode, work, appended);
     }
   }
   return null;
+}
+
+// Programs that start other programs, with the options that take a value and how many plain words
+// come before the program (`timeout`'s duration).
+const WRAPPERS = {
+  timeout: { values: ['-s', '--signal', '-k', '--kill-after'], before: 1 },
+  nice: { values: ['-n', '--adjustment'], before: 0 },
+  ionice: { values: ['-c', '--class', '-n', '--classdata', '-p', '--pid', '-P', '--pgid', '-u', '--uid'], before: 0 },
+  stdbuf: { values: ['-i', '--input', '-o', '--output', '-e', '--error'], before: 0 },
+  setsid: { values: [], before: 0 },
+  unbuffer: { values: [], before: 0 },
+  chronic: { values: [], before: 0 },
+  doas: { values: ['-u', '-C'], before: 0 },
+  busybox: { values: [], before: 0 },
+};
+function wrapperProgram(wrapper, rest) {
+  let k = 0;
+  while (k < rest.length && rest[k].startsWith('-') && rest[k] !== '-') {
+    const w = rest[k];
+    if (w === '--') { k++; break; }
+    const flag = w.startsWith('--') ? w.split('=')[0] : w.slice(0, 2);
+    // A value-taking flag given alone takes the next word (`-s KILL`); `-sKILL` and `--signal=KILL` don't.
+    k += wrapper.values.includes(flag) && w === flag ? 2 : 1;
+  }
+  return k + wrapper.before;
+}
+// Names the unknown-wrapper scan reads as the command they start.
+function readsAsProgram(name) {
+  return name === 'gh' || name === 'git' || /^git-[a-z]/.test(name) || name === 'eval' || name === 'env' || name === 'xargs'
+    || SHELLS.has(name) || POWERSHELLS.has(name) || INTERPRETERS.has(name) || STDIN_RUNNERS.has(name)
+    || STRING_RUNNERS.has(name) || WEB_CLIENTS.has(name) || Object.hasOwn(WRAPPERS, name);
+}
+// words[from..] as a command of its own that keeps what the splitter recorded for the whole call
+// (source): word kinds, a pipe, a redirected input, a heredoc or here-string, PowerShell pipeline text.
+function tailCommand(work, source, words, from) {
+  const facts = wordFacts(work);
+  const tail = words.slice(from);
+  const kinds = facts.kinds.get(words);
+  if (kinds && kinds.length === words.length) facts.kinds.set(tail, kinds.slice(from));
+  if (facts.piped.has(source)) facts.piped.add(tail);
+  if (facts.fed.has(source)) facts.fed.add(tail);
+  if (facts.stdin.has(source)) facts.stdin.set(tail, facts.stdin.get(source));
+  if (work.pipelineInputs.has(source)) work.pipelineInputs.set(tail, work.pipelineInputs.get(source));
+  return tail;
 }
 
 // A shell (or `at`) that reads its commands from standard input: the call's own heredoc or here-string
