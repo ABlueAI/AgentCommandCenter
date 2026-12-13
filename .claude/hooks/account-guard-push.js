@@ -61,9 +61,11 @@ function pushArguments(args) {
   return { remote, refs };
 }
 
-// A ref name the hook can read: no glob, revision syntax or anything git's ref-name rules reject.
+// A ref name the hook can read: no glob, revision syntax or anything git's ref-name rules reject, and
+// no brace, quote, expansion mark or comma (PowerShell's array separator), which the shell could turn
+// into more than one name.
 function unreadableName(name) {
-  return !name || /[\s*?[\]~^:\\$]|\.\.|@\{|\/\/|\/\.|^[./-]|[/.]$|\.lock(?:\/|$)|^@$/.test(name);
+  return !name || /[\s*?[\]~^:\\$`'"{}!,]|\.\.|@\{|\/\/|\/\.|^[./-]|[/.]$|\.lock(?:\/|$)|^@$/.test(name);
 }
 
 // Every branch on the remote that a destination name could update. A full name is exact. A short

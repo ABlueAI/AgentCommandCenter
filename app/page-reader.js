@@ -8,11 +8,13 @@
 // JSON file in the fresh outputs folder; the pane reads that file. Renderer-supplied opening prompts
 // stay refused for every fenced role (pty-launch-classify.js).
 //
-// Pure apart from the `path` module and ipaddr.js: no Electron, filesystem, network, process or
-// spawning. (The one read of the process is `process.platform`, the default for isNodeExecutablePath;
-// main resolves Node's path through helper-programs and passes the result in, issue #584.)
+// Pure apart from the `path` module, ipaddr.js and one name lookup (resolvePageUrl, through Node's
+// `dns` module): no Electron, filesystem, process or spawning. (The one read of the process is
+// `process.platform`, the default for isNodeExecutablePath; main resolves Node's path through
+// helper-programs and passes the result in, issue #584.)
 
 const path = require('path');
+const dns = require('dns');
 // Issue #162: IP range classification from ipaddr.js (MIT, pinned in package.json; the choice is in
 // docs/decisions/OSS-ip-ranges.md), rather than a hand-written list of CIDR ranges. Loaded on first
 // use, not at startup: main.js requires this file when Mako starts, and a checkout that hasn't run
@@ -144,7 +146,12 @@ const REASON = Object.freeze({
   NOT_PUBLIC_ADDRESS: 'page-url-not-public-address',
   LOCAL_NAME: 'page-url-local-name',
   CHECK_UNAVAILABLE: 'page-url-check-unavailable',
+  UNRESOLVED: 'page-url-unresolved',
+  RESOLVES_LOCAL: 'page-url-resolves-to-local-address',
 });
+
+// How long main waits for the name lookup before refusing.
+const LOOKUP_TIMEOUT_MS = 5000;
 
 // Names that only ever mean this machine or the local network: `localhost` (RFC 6761), mDNS `.local`
 // (RFC 6762), `.home.arpa` (RFC 8375), `.internal` (ICANN, 2024), and the common private suffixes
@@ -163,9 +170,9 @@ const LOCAL_SUFFIXES = Object.freeze(['localhost', 'local', 'home.arpa', 'intern
  * broadcast, reserved, the ranges that embed an IPv4 address (6to4, Teredo, NAT64), and any IPv6
  * address outside 2000::/3.
  *
- * This checks the URL Blue gives before launch and each navigation URL passed to the hook. Host
- * names are not resolved: a check here and Chromium's own lookup later can get different answers.
- * Browser-initiated requests are outside this check (see the PR for #162).
+ * This checks the URL Blue gives before launch and each navigation URL passed to the hook. It
+ * doesn't resolve names; resolvePageUrl does that before launch, and browserLaunchArgs pins Chromium
+ * to the address it checked.
  */
 function hostRefusal(hostname) {
   let ipaddr;
@@ -219,6 +226,80 @@ function validatePageUrl(raw) {
   return { ok: true, url: u.href };
 }
 
+/**
+ * resolvePageUrl(raw, lookup) -> Promise of { ok:true, url, host, address } | { ok:false, reason }
+ *
+ * validatePageUrl, then the host's name lookup: every address it returns must pass hostRefusal, or
+ * the URL is refused (RESOLVES_LOCAL). A failed, empty or slow lookup is refused too (UNRESOLVED).
+ * `address` is the one the browser is pinned to (browserLaunchArgs): the first IPv4 address, else the
+ * first one. An IP-literal host is its own address. Never throws.
+ */
+async function resolvePageUrl(raw, lookup) {
+  const checked = validatePageUrl(raw);
+  if (!checked.ok) return checked;
+  const host = new URL(checked.url).hostname;
+  let ipaddr;
+  try { ipaddr = loadIpaddr(); } catch (e) { return { ok: false, reason: REASON.CHECK_UNAVAILABLE }; }
+  const bare = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+  if (ipaddr.isValid(bare)) {
+    // An IPv6 literal can't be written in Chromium's resolver rules this module was tested with.
+    if (bare.includes(':')) return { ok: false, reason: REASON.UNRESOLVED };
+    return { ok: true, url: checked.url, host, address: ipaddr.process(bare).toString() };
+  }
+  // A trailing dot names the same site, but the resolver rule below is written for the plain name.
+  if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host)) return { ok: false, reason: REASON.UNRESOLVED };
+  let answers;
+  let timer;
+  try {
+    const run = lookup || ((name, opts) => dns.promises.lookup(name, opts));
+    answers = await Promise.race([
+      Promise.resolve().then(() => run(host, { all: true, verbatim: true })),
+      new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error('lookup timed out')), LOOKUP_TIMEOUT_MS); }),
+    ]);
+  } catch (e) {
+    return { ok: false, reason: REASON.UNRESOLVED };
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!Array.isArray(answers) || answers.length === 0) return { ok: false, reason: REASON.UNRESOLVED };
+  const addresses = [];
+  for (const a of answers) {
+    const address = a && typeof a.address === 'string' ? a.address : null;
+    if (!address || !ipaddr.isValid(address)) return { ok: false, reason: REASON.UNRESOLVED };
+    if (hostRefusal(address)) return { ok: false, reason: REASON.RESOLVES_LOCAL };
+    addresses.push(ipaddr.process(address));
+  }
+  const pick = addresses.find((a) => a.kind() === 'ipv4') || addresses[0];
+  return { ok: true, url: checked.url, host, address: pick.toString() };
+}
+
+/**
+ * browserLaunchArgs({ host, address }) -> the Chromium arguments that pin the page's host to the
+ * address resolvePageUrl checked and make every other name fail to resolve, so a redirect or a later
+ * request to another host or IP address can't reach anything (checked against Chromium through the
+ * pinned Playwright MCP: a redirect to another name or to an IP literal fails, a same-host redirect
+ * loads). `--no-proxy-server` keeps a system proxy from resolving names instead of Chromium.
+ */
+function browserLaunchArgs(pin) {
+  const p = pin || {};
+  let ipaddr;
+  try { ipaddr = loadIpaddr(); } catch (e) { throw new Error('page-reader: the address check is not installed'); }
+  if (typeof p.host !== 'string' || !/^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)+|\d{1,3}(?:\.\d{1,3}){3})$/.test(p.host)) {
+    throw new Error('page-reader: the pinned host is invalid');
+  }
+  if (typeof p.address !== 'string' || !ipaddr.isValid(p.address) || hostRefusal(p.address)) {
+    throw new Error('page-reader: the pinned address is invalid');
+  }
+  const addr = ipaddr.process(p.address);
+  const target = addr.kind() === 'ipv6' ? '[' + addr.toString() + ']' : addr.toString();
+  return ['--host-resolver-rules=MAP ' + p.host + ' ' + target + ', MAP * ~NOTFOUND', '--no-proxy-server'];
+}
+
+/** buildBrowserConfig(pin) -> the Playwright MCP config file (`--config`) carrying browserLaunchArgs. */
+function buildBrowserConfig(pin) {
+  return { browser: { launchOptions: { args: browserLaunchArgs(pin) } } };
+}
+
 /** The request file's text: the checked URL and nothing else. */
 function buildPageRequest(url) {
   return JSON.stringify({ url: url }, null, 2) + '\n';
@@ -269,12 +350,14 @@ function buildMcpConfig(input) {
   if (!isNodeExecutablePath(i.nodePath)) throw new Error('page-reader: nodePath must be the full path of node');
   if (typeof i.cliPath !== 'string' || !path.isAbsolute(i.cliPath)) throw new Error('page-reader: cliPath must be absolute');
   if (typeof i.profileDir !== 'string' || !path.isAbsolute(i.profileDir)) throw new Error('page-reader: profileDir must be absolute');
+  // The browser config (buildBrowserConfig) pins the page's host; without it the server doesn't start.
+  if (typeof i.browserConfigPath !== 'string' || !path.isAbsolute(i.browserConfigPath)) throw new Error('page-reader: browserConfigPath must be absolute');
   return {
     mcpServers: {
       [MCP_SERVER]: {
         type: 'stdio',
         command: i.nodePath,
-        args: [i.cliPath, '--browser', 'chromium', '--user-data-dir', i.profileDir],
+        args: [i.cliPath, '--browser', 'chromium', '--user-data-dir', i.profileDir, '--config', i.browserConfigPath],
       },
     },
   };
@@ -324,6 +407,10 @@ module.exports = {
   OPENING_PROMPT,
   REASON,
   validatePageUrl,
+  resolvePageUrl,
+  browserLaunchArgs,
+  buildBrowserConfig,
+  LOOKUP_TIMEOUT_MS,
   buildPageRequest,
   isNodeExecutablePath,
   mcpNodeCommand,

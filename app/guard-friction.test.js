@@ -1,0 +1,127 @@
+'use strict';
+// Run: node app/guard-friction.test.js
+//
+// Guard hardening on main: the commands agents run every day still pass the account guard, the path
+// fence and the page reader's check. Uses the tracked files, or the copies in MAKO_GUARD_UNDER_TEST
+// (app/guard-break-it.test.js's control run).
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const REPO = path.join(__dirname, '..');
+const UNDER_TEST = process.env.MAKO_GUARD_UNDER_TEST;
+const FILES = UNDER_TEST
+  ? { guard: path.join(UNDER_TEST, 'account-guard.js'), fence: path.join(UNDER_TEST, 'fence-write.js'), page: path.join(UNDER_TEST, 'page-reader.js') }
+  : { guard: path.join(REPO, '.claude', 'hooks', 'account-guard.js'), fence: path.join(REPO, 'scripts', 'hooks', 'fence-write.js'), page: path.join(__dirname, 'page-reader.js') };
+const guard = require(FILES.guard);
+const page = require(FILES.page);
+
+let passed = 0;
+let failed = 0;
+function assert(cond, label) {
+  if (cond) passed++;
+  else { failed++; process.stderr.write(`  x FAIL: ${label}\n`); }
+}
+
+const OWN = 'claude/topic';
+function gitStub(args) {
+  if (args.includes('symbolic-ref')) return `${OWN}\n`;
+  if (args.includes('get-url')) return 'https://github.com/o/r.git\n';
+  return '';
+}
+const SOURCES = { git: gitStub, openPulls: () => [], gitAlias: () => ({ none: true }) };
+function decide(tool, command, login) {
+  return guard.decide({ tool_name: tool, tool_input: { command }, cwd: os.tmpdir() }, () => ({ login }), SOURCES);
+}
+
+// Allowed under every login: reading, local git work, tests.
+const ANY_LOGIN = {
+  Bash: [
+    'git status', 'git log --oneline -5', 'git diff --stat origin/main...HEAD', 'git show HEAD --stat',
+    'git add -A', "git commit -m \"$(cat <<'EOF'\nFix: a thing\n\nBody text.\nEOF\n)\"", 'git fetch origin main',
+    'git merge --no-edit FETCH_HEAD', 'git checkout -b claude/topic', 'git stash list', 'git branch -a',
+    'git rev-parse HEAD', 'git merge-tree --write-tree --name-only --no-messages origin/main HEAD',
+    'gh pr view 5', 'gh pr list --state open', 'gh pr checks 5', 'gh pr diff 5', 'gh issue view 7',
+    'gh api repos/{owner}/{repo}/pulls/5', "gh api 'repos/o/r/issues?state=open&per_page=100'",
+    'gh api user --jq .login', 'gh api repos/o/r/pulls/5/comments --jq ".[].body"',
+    'gh api -X POST repos/o/r/issues/5/comments -f body=Thanks', 'gh api -X POST repos/o/r/issues/5/labels -f "labels[]=needs-blue"',
+    'gh api -X POST repos/o/r/issues -f title=Something -f body=x', 'gh api -X PATCH repos/o/r/issues/comments/9 -f body=x',
+    'gh api -X POST repos/o/r/pulls/5/ccr/ready_for_review', 'gh api repos/o/r/actions/runs?per_page=5',
+    'for n in 1 2; do gh api "repos/o/r/pulls/$n/files" --jq ".[].filename"; done',
+    'npm test', 'npm ci', 'node scripts/brain.js brief', 'node .claude/hooks/account-guard.test.js',
+    'node app/run-tests.js', 'python3 -c "print(1)"', "node -e \"console.log('ok')\"",
+    '"$CLAUDE_PROJECT_DIR/scripts/x.sh"', 'cd app && npm test', 'ls -la', 'cat README.md | head -20',
+    'grep -rn "git push" docs | head', 'echo "run gh pr merge only as Blue"', 'printf "%s\\n" "$HOME"',
+    'for f in app/*.test.js; do node "$f"; done', 'mkdir -p /tmp/x && cp a.txt /tmp/x/', 'rm -rf node_modules/.cache',
+  ],
+  PowerShell: [
+    'git status', 'git log --oneline -5; git status', 'git diff --stat', 'gh pr view 5', 'gh pr checks 5',
+    "Get-Content build.ps1 | Select-String 'git push'", "Select-String -Path scripts\\*.ps1 -Pattern 'git push'",
+    "Write-Host 'deploy notes: git, push later'", '$x = 1; Write-Output $x', 'npm test', 'Get-ChildItem -Recurse app',
+    "Invoke-Pester -Path scripts -Output Detailed", 'node scripts/brain.js brief',
+  ],
+};
+
+// Allowed under an agent login, refused under Blue's own (the login rule).
+const AGENT_ONLY = {
+  Bash: [`git push origin ${OWN}`, `git push -u origin ${OWN}`, 'git push', `cd .. && git push origin ${OWN}`, `git -C sub push origin ${OWN}`],
+  PowerShell: [`git push origin ${OWN}`, `cd ..; git push origin ${OWN}`, `cd..; git push origin ${OWN}`, `Set-Location ..; git push origin ${OWN}`],
+};
+
+let n = 0;
+for (const [tool, list] of Object.entries(ANY_LOGIN)) {
+  for (const command of list) {
+    n++;
+    for (const login of ['ABlueAgent', 'ABlueAI']) {
+      const v = decide(tool, command, login);
+      assert(v.exitCode === 0, `friction ${n} (${tool}, ${login}) passes: ${JSON.stringify(command)} -> ${String(v.stderr || '').split('\n')[0]}`);
+    }
+  }
+}
+for (const [tool, list] of Object.entries(AGENT_ONLY)) {
+  for (const command of list) {
+    n++;
+    const agent = decide(tool, command, 'ABlueAgent');
+    assert(agent.exitCode === 0, `friction ${n} (${tool}, ABlueAgent) passes: ${JSON.stringify(command)} -> ${String(agent.stderr || '').split('\n')[0]}`);
+    const blue = decide(tool, command, 'ABlueAI');
+    assert(blue.exitCode === 2, `friction ${n} (${tool}, ABlueAI) still gets the login rule`);
+  }
+}
+
+// The hook process with an ordinary command.
+{
+  n++;
+  const r = spawnSync(process.execPath, [FILES.guard], {
+    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git status' }, cwd: os.tmpdir() }),
+    encoding: 'utf8', timeout: 30000, env: { ...process.env, MAKO_ACCOUNT_GUARD_SELFTEST: '' },
+  });
+  assert(r.status === 0 && r.stderr === '', `friction ${n}: the hook exits 0, silent`);
+}
+
+// The path fence with ordinary paths.
+{
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-guard-friction-'));
+  process.once('exit', () => fs.rmSync(sandbox, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(sandbox, 'sub'));
+  fs.writeFileSync(path.join(sandbox, 'notes.txt'), 'x');
+  for (const p of ['notes.txt', 'sub/new.txt', './report.md', path.join(sandbox, 'notes.txt'), 'name~with-tilde.md', 'cost-100%.md']) {
+    for (const tool of ['Read', 'Write']) {
+      n++;
+      const r = spawnSync(process.execPath, [FILES.fence], {
+        input: JSON.stringify({ cwd: sandbox, tool_name: tool, tool_input: { file_path: p, ...(tool === 'Write' ? { content: 'x' } : {}) } }),
+        encoding: 'utf8', timeout: 30000, env: { ...process.env, BLUE_HELM_CONTROLLED_WEBFETCH_MODE: 'disabled', BLUE_HELM_FENCE_LOG_DIR: '' },
+      });
+      assert(r.status === 0, `friction ${n} (${tool} ${JSON.stringify(p)}) passes the fence (got ${r.status}: ${r.stderr})`);
+    }
+  }
+}
+
+(async () => {
+  n++;
+  const r = await page.resolvePageUrl('https://www.reddit.com/r/test/', async () => [{ address: '151.101.1.140', family: 4 }, { address: '2a04:4e42::396', family: 6 }]);
+  assert(r.ok === true && r.address === '151.101.1.140', `friction ${n}: a public page passes the page reader's check`);
+  process.stdout.write(`(${n} friction cases)\nguard-friction: ${passed} passed, ${failed} failed\n`);
+  process.exit(failed ? 1 : 0);
+})().catch((e) => { process.stderr.write(`guard-friction: crashed: ${e && e.stack}\n`); process.exit(1); });

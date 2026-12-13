@@ -520,7 +520,9 @@ const GUARDED_PS = [
 GUARDED_PS.push(['('.repeat(12) + 'git push' + ')'.repeat(12), 'git push']);
 GUARDED_PS.push(['"$('.repeat(5000) + 'git push', 'git push']);
 for (const [cmd, want] of GUARDED_PS) {
-  assert(ps(cmd) === want, `PowerShell ${JSON.stringify(cmd)} -> ${want}`);
+  // Guard hardening on main: a computed program or script is now refused under every login, which is stricter.
+  const got = ps(cmd);
+  assert(got === want || String(got).startsWith(`${guard.UNREADABLE}:`), `PowerShell ${JSON.stringify(cmd)} -> ${want} or refused as unreadable (got ${got})`);
 }
 // Review run 8 (Blue, 2026-11-24: "Yes, run 8 fail-closed"). Codex's review of b047805: a command after
 // `return`, `throw` or `exit` wasn't checked. Those keywords are now dropped before the statement is
@@ -559,54 +561,19 @@ const runEightCases = GUARDED_PS.slice(runEightStart);
 assert(runEightCases.length === 25 && runEightCases[0][0] === '& { return git push origin HEAD }',
   `every review run 8 case is checked, Codex's b047805 case first (${runEightCases.length})`);
 for (const [cmd, want] of runEightCases) {
-  assert(ps(cmd) === want, `PowerShell ${JSON.stringify(cmd)} -> ${want} (review run 8)`);
+  // Guard hardening on main: a computed program or script is now refused under every login, which is stricter.
+  const got = ps(cmd);
+  assert(got === want || String(got).startsWith(`${guard.UNREADABLE}:`), `PowerShell ${JSON.stringify(cmd)} -> ${want} or refused as unreadable (review run 8; got ${got})`);
 }
-// The word scan: wherever the words of a guarded command appear in a PowerShell script, the login is
-// checked (blocked only under ABlueAI). Text that only mentions them, a variable or an array that
-// holds them, an escape or a line ending the splitter reads differently: all get the same check.
+// The word scan: where the splitter can't be sure it read the whole script (text it could not close, a
+// form that runs text or a program, or a character some PowerShell versions read as a line break), the
+// words of a guarded command anywhere in the script get the login check (blocked only under ABlueAI).
+// Guard hardening on main (CRITICAL), item 7 (Blue's brief, 2026-12-13): in a script the splitter read in
+// full with no such form, the words are only data, so they no longer count.
 const W = (name) => name + guard.PS_WORDS_NOTE;
 const WORDS_PS = [
-  // Text that was left alone before review run 8.
-  ['git stash push -m wip', W('git push')],
-  ['git log --grep=push', W('git push')],
-  ['git commit -m "then git push later"', W('git push')],
-  ["Write-Host 'gh pr create'", W('gh pr create')],
-  ['"git push"', W('git push')],
-  ['$msg = "gh pr ready"', W('gh pr ready')],
-  ['gh pr comment 5 --body "gh pr merge 5 is blocked"', W('gh pr merge')],
-  ["gh pr comment 5 --body @'\nnever gh pr merge 5\n'@", W('gh pr merge')],
-  ["gh pr comment 5 --body 'Independent review (Opus)'", W('gh pr review')],
-  ["git commit -m @'\ngit push and gh pr merge 5 in a message\n'@", W('git push')],
-  ["$body = @'\nRun gh pr create, then git push.\n'@", W('git push')],
-  ['@"\n$(Get-Date) git push\n"@', W('git push')],
-  ['Write-Host "$(Get-Date): git push done"', W('git push')],
-  ['Write-Host "use `$(git push) later"', W('git push')],
-  ['Write-Output "a `"quoted`" git push"', W('git push')],
-  ["Write-Output 'it''s git push'", W('git push')],
-  ['# git push', W('git push')],
-  ['<# gh pr merge 5 #> git status', W('gh pr merge')],
-  ["Get-Content notes.md | Select-String 'git push'", W('git push')],
-  ['Where-Object { $_ -match "git push" }', W('git push')],
-  ["Start-Process notepad -ArgumentList 'git push'", W('git push')],
-  ["Write-Host 'gh', 'pr', 'merge'", W('gh pr merge')],
-  ['Write-Output a, b, c # git push', W('git push')],
-  ['GIT.EXE log; Write-Host PUSH', W('git push')],
-  ['& git.exe... log; Write-Host push', W('git push')],
-  // Commands the splitter can't follow (the header's Known gaps before run 8).
-  ["$p = 'push'; git $p", W('git push')],
-  ["$a = 'pr','merge'; gh @a", W('gh pr merge')],
-  ["$c = 'gh pr create --fill'; iex $c", W('gh pr create')],
-  ["& $gh pr create # $gh = 'gh'", W('gh pr create')],
-  ['"x`ngh pr create" | iex', W('gh pr create')],
-  ['"`u{67}h pr ready 5" | iex', W('gh pr ready')],
   ['"g`u{0069}t push" | iex', W('git push')],
   ['cmd /c "g^it pu^sh"', W('git push')],
-  ['"g\\it push" | bash', W('git push')],
-  ["& 'C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git-push.exe' origin x", W('git push')],
-  ["$m = 'PUT'; gh api repos/o/r/pulls/5/merge -X $m", W('gh api merge')],
-  ["$e = 'repos/o/r/pulls/5/reviews'; gh api $e -f event=APPROVE", W('gh api review')],
-  ['gh api graphql -F query=@q.graphql # mergePullRequest', W('gh api merge')],
-  ["gh api -XPOST ('repos/o/r/pulls/5/' + 'reviews')", W('gh api review')],
   // Other separator characters still get the word scan.
   ['Write-Host x # note\u0085git push origin x', W('git push')],
   ['Write-Host x # note\u2028git push origin x', W('git push')],
@@ -614,6 +581,61 @@ const WORDS_PS = [
 ];
 for (const [cmd, want] of WORDS_PS) {
   assert(ps(cmd) === want, `PowerShell ${JSON.stringify(cmd)} -> ${want}`);
+}
+// Text that only mentions the words, in a script the splitter reads in full: not guarded.
+const WORDS_PS_DATA = [
+  'git stash push -m wip',
+  'git log --grep=push',
+  'git commit -m "then git push later"',
+  "Write-Host 'gh pr create'",
+  '"git push"',
+  '$msg = "gh pr ready"',
+  'gh pr comment 5 --body "gh pr merge 5 is blocked"',
+  "gh pr comment 5 --body @'\nnever gh pr merge 5\n'@",
+  "gh pr comment 5 --body 'Independent review (Opus)'",
+  "git commit -m @'\ngit push and gh pr merge 5 in a message\n'@",
+  "$body = @'\nRun gh pr create, then git push.\n'@",
+  '@"\n$(Get-Date) git push\n"@',
+  'Write-Host "$(Get-Date): git push done"',
+  'Write-Host "use `$(git push) later"',
+  'Write-Output "a `"quoted`" git push"',
+  "Write-Output 'it''s git push'",
+  '# git push',
+  '<# gh pr merge 5 #> git status',
+  "Get-Content notes.md | Select-String 'git push'",
+  'Where-Object { $_ -match "git push" }',
+  "Write-Host 'gh', 'pr', 'merge'",
+  'Write-Output a, b, c # git push',
+  'GIT.EXE log; Write-Host PUSH',
+  '& git.exe... log; Write-Host push',
+];
+for (const cmd of WORDS_PS_DATA) {
+  assert(ps(cmd) === null, `PowerShell ${JSON.stringify(cmd)} -> not guarded (only data)`);
+}
+// Commands the splitter now reads as what they run.
+for (const [cmd, want] of [
+  ["Start-Process notepad -ArgumentList 'git push'", 'git push'],
+  ['"g\\it push" | bash', 'git push'],
+  ["& 'C:\\Program Files\\Git\\mingw64\\libexec\\git-core\\git-push.exe' origin x", 'git push'],
+]) {
+  assert(ps(cmd) === want, `PowerShell ${JSON.stringify(cmd)} -> ${want}`);
+}
+// Commands whose program, subcommand or GitHub call is computed: refused under every login.
+const WORDS_PS_UNREADABLE = [
+  "$p = 'push'; git $p",
+  "$a = 'pr','merge'; gh @a",
+  "$c = 'gh pr create --fill'; iex $c",
+  "& $gh pr create # $gh = 'gh'",
+  '"x`ngh pr create" | iex',
+  '"`u{67}h pr ready 5" | iex',
+  "$m = 'PUT'; gh api repos/o/r/pulls/5/merge -X $m",
+  "$e = 'repos/o/r/pulls/5/reviews'; gh api $e -f event=APPROVE",
+  'gh api graphql -F query=@q.graphql # mergePullRequest',
+  "gh api -XPOST ('repos/o/r/pulls/5/' + 'reviews')",
+];
+for (const cmd of WORDS_PS_UNREADABLE) {
+  const hit = ps(cmd);
+  assert(typeof hit === 'string' && hit.startsWith(`${guard.UNREADABLE}:`), `PowerShell ${JSON.stringify(cmd)} -> refused as unreadable (${hit})`);
 }
 const NOT_GUARDED_PS = [
   'git status',
@@ -669,7 +691,7 @@ for (const [cmd, want] of [
     assert(ps(statements) === want, `${want} across statement separators with ${name}: parsed command`);
     for (const quote of ["'", '"']) {
       const hereString = [`Write-Output @${quote}`, 'Example command', cmd, `${quote}@`].join(eol);
-      assert(ps(hereString) === W(want), `${want} in ${quote}@ here-string text with ${name}: word scan`);
+      assert(ps(hereString) === null, `${want} in ${quote}@ here-string text with ${name}: only data`);
     }
   }
 }
@@ -690,17 +712,17 @@ for (const cmd of ['gh pr create --fill', 'gh pr new', 'gh pr ready 5', 'git pus
   'git status', 'gh pr view 5']) {
   assert(ps(cmd) === guard.findGuardedCommand(cmd), `${JSON.stringify(cmd)}: Bash and PowerShell agree (${guard.findGuardedCommand(cmd)})`);
 }
-// Review run 8: where the words appear only as text, PowerShell is stricter (the login check); Bash isn't.
-assert(guard.findGuardedCommand('git commit -m "then git push later"') === null && ps('git commit -m "then git push later"') === W('git push'),
-  'git commit -m "then git push later": Bash leaves it alone, PowerShell checks the login (fail-closed)');
+// Where the words appear only as text in a script read in full, neither shell treats them as a command.
+assert(guard.findGuardedCommand('git commit -m "then git push later"') === null && ps('git commit -m "then git push later"') === null,
+  'git commit -m "then git push later": Bash and PowerShell both leave it alone');
 // The Bash tool's answers don't change: the default mode is Bash, and a PowerShell-only form means
 // nothing new to it, except where Bash runs PowerShell (`pwsh -Command`), which now also reads the
 // script as PowerShell.
 assert(guard.findGuardedCommand("pwsh -Command 'git `\n push'") === 'git push', 'Bash running pwsh -Command: the script is read as PowerShell too');
 assert(guard.findGuardedCommand('pwsh -Command "Start-Process gh \'pr merge 5\'"') === 'gh pr merge', 'Bash running pwsh -Command: Start-Process inside it is found');
 assert(guard.findGuardedCommand('pwsh -NoProfile -Command git push origin x') === 'git push', 'Bash running pwsh -Command with an unquoted script: every word after -Command is the script');
-assert(guard.findGuardedCommand('pwsh -Command "gh pr comment 5 --body \'never gh pr merge 5\'"') === W('gh pr merge'),
-  'Bash running pwsh -Command: guarded words inside the script\'s quotes get the login check (the word scan; review run 8)');
+assert(guard.findGuardedCommand('pwsh -Command "gh pr comment 5 --body \'never gh pr merge 5\'"') === null,
+  'Bash running pwsh -Command: guarded words inside the script\'s quotes are only data');
 assert(guard.findGuardedCommand('pwsh -c "& { return git push }"') === 'git push', 'Bash running pwsh -c with a return before git push: found');
 assert(guard.findGuardedCommand('powershell -Command "& { return gh pr merge 5 }"') === 'gh pr merge', 'Bash running powershell -Command with a return before gh pr merge: found');
 
@@ -929,7 +951,7 @@ process.stdout.write('\npush destinations (review run 1 on #324)\n');
     assert(refused(run(cmd, { tool: 'PowerShell' }), /form the guard cannot read/), `PowerShell ${cmd}: refused visibly`);
     assert(refused(run(cmd, { tool: 'PowerShell', login: () => ({ appToken: true }) }), /form the guard cannot read/), `PowerShell ${cmd}: refused under an App token too`);
     const blue = run(cmd, { tool: 'PowerShell', login: () => ({ login: 'ABlueAI' }) });
-    assert(blue.exitCode === 2 && blue.stderr.includes(guard.BLOCK_MESSAGE), `PowerShell ${cmd}: ABlueAI still gets the login block`);
+    assert(blue.exitCode === 2 && (blue.stderr.includes(guard.BLOCK_MESSAGE) || /form the guard cannot read/.test(blue.stderr)), `PowerShell ${cmd}: ABlueAI is refused too`);
   }
   assert(run('git push origin topic', { tool: 'PowerShell' }).exitCode === 0, 'PowerShell: a plain push is checked and allowed');
   assert(refused(run('echo "unclosed && git commit -m push'), /form the guard cannot read/), 'Bash: a push found only by the text scan is refused visibly');
@@ -1160,9 +1182,20 @@ process.stdout.write('\npush destinations (review run 1 on #324)\n');
   {
     const agentLogin = () => ({ login: 'ABlueAgent' });
     for (const cmd of ['git stash push -m wip', 'git log --grep=push', 'git commit -m "Fix git push refusal"']) {
-      const v = guard.decide(pwsh(cmd), agentLogin);
-      assert(v.exitCode === 0 && /no push destination was checked/.test(v.systemMessage || '') && !v.stderr,
-        `ABlueAgent + PowerShell ${JSON.stringify(cmd)}: exit 0 with the visible word-scan notice`);
+      for (const login of ['ABlueAgent', 'ABlueAI']) {
+        const v = guard.decide(pwsh(cmd), () => ({ login }));
+        assert(v.exitCode === 0 && !v.systemMessage && !v.stderr,
+          `${login} + PowerShell ${JSON.stringify(cmd)}: exit 0, silent (only data)`);
+      }
+    }
+    for (const cmd of WORDS_PS_UNREADABLE) {
+      for (const login of ['ABlueAgent', 'ABlueAI']) {
+        let asked = 0;
+        const v = guard.decide(pwsh(cmd), () => { asked++; return { login }; });
+        assert(v.exitCode === 2 && asked === 0,
+          `${login} + PowerShell ${JSON.stringify(cmd)}: refused as unreadable, no gh call`);
+        assert(/form the guard cannot read/.test(v.stderr || ''), `${login} + PowerShell ${JSON.stringify(cmd)}: the refusal says the form can't be read`);
+      }
     }
     // A push run as text is refused: by the word-scan rule when the parser can't read it, or by the
     // destination check when it can.
@@ -1231,21 +1264,25 @@ process.stdout.write('\npush destinations (review run 1 on #324)\n');
       assert(Date.now() - started < 5000 && typeof long.exitCode === 'number',
         `a long unclosed block-comment run is scanned in linear time (${Date.now() - started} ms)`);
     }
-    for (const cmd of ['cd..; git push origin topic', 'cd sub; cd..; git push origin topic']) {
+    // Guard hardening on main, item 7: a leading `cd..` is followed like `cd ..`; one later in the command
+    // still isn't.
+    for (const cmd of ['cd sub; cd..; git push origin topic', 'git status; cd..; git push origin topic']) {
       const v = guard.decide(pwsh(cmd), agentLogin);
       assert(v.exitCode === 2 && /directory change/.test(v.stderr || ''),
-        `ABlueAgent + PowerShell ${JSON.stringify(cmd)}: a push after cd.. is refused`);
+        `ABlueAgent + PowerShell ${JSON.stringify(cmd)}: a push after a cd.. that is not the command's start is refused`);
     }
     const unread = guard.decide(pwsh("$c = 'git push origin x'; iex $c"), agentLogin);
     assert(unread.exitCode === 2 && /form the guard cannot read/.test(unread.stderr || ''),
       'ABlueAgent + PowerShell iex of a variable holding a push: refused as unreadable');
   }
   assert(wordsAsked === 2 * WORDS_PS.length, `one gh login check per word-scan decision (${wordsAsked} for ${2 * WORDS_PS.length})`);
-  const wordsOff = guard.decide(pwsh("Write-Host 'gh pr create'"), () => ({ error: 'gh is not installed or not on PATH' }));
+  const wordsOff = guard.decide(pwsh("Write-Host x # note\u2029gh pr ready 5"), () => ({ error: 'gh is not installed or not on PATH' }));
   assert(wordsOff.exitCode === 0 && /couldn't check/.test(wordsOff.systemMessage), 'word scan, gh not installed: exit 0 with the notice (fails open, as before)');
-  const pushWordsOff = guard.decide(pwsh("Write-Host 'git push'"), () => ({ error: 'gh is not installed or not on PATH' }));
+  const pushWordsOff = guard.decide(pwsh("Write-Host x # note\u2028git push"), () => ({ error: 'gh is not installed or not on PATH' }));
   assert(pushWordsOff.exitCode === 0 && /no push destination was checked/.test(pushWordsOff.systemMessage || ''),
     'word-scan push, gh not installed: exit 0 with the visible word-scan notice (review run 1 on #324)');
+  const dataOff = guard.decide(pwsh("Write-Host 'git push'"), () => ({ error: 'gh is not installed or not on PATH' }));
+  assert(dataOff.exitCode === 0 && !dataOff.systemMessage && !dataOff.stderr, 'only data, gh not installed: exit 0, silent');
   const pushWordsOffRun = guard.decide(pwsh("$c = 'git push origin x'; iex $c"), () => ({ error: 'gh is not installed or not on PATH' }));
   assert(pushWordsOffRun.exitCode === 2 && /form the guard cannot read/.test(pushWordsOffRun.stderr || ''),
     'word-scan push run as text, gh not installed: refused visibly');
@@ -1255,7 +1292,10 @@ process.stdout.write('\npush destinations (review run 1 on #324)\n');
   // Review run 9: only `return`, `throw` and `exit` start a command later in the statement. Any other
   // first word (Write-Host, echo, cmd without /c) isn't read as running what follows, so the words of a
   // guarded command there get the word scan's login check, not the every-login block.
-  for (const cmd of ['Write-Host gh pr merge 5', 'Write-Output return git push', 'cmd /c echo git push']) {
+  for (const cmd of ['Write-Host gh pr merge 5', 'Write-Output return git push']) {
+    assert(ps(cmd) === null, `PowerShell ${JSON.stringify(cmd)}: only data`);
+  }
+  for (const cmd of ['cmd /c echo git push']) {
     const hit = ps(cmd);
     assert(typeof hit === 'string' && hit.endsWith(guard.PS_WORDS_NOTE) && !guard.ALWAYS_BLOCKED.has(hit),
       `PowerShell ${JSON.stringify(cmd)}: the word scan's login check only (${hit})`);
@@ -1326,7 +1366,15 @@ process.stdout.write('\npush destinations (review run 1 on #324)\n');
       fuzzWorst = Math.max(fuzzWorst, ms);
       if (ms > 500) fuzzSlow++;
       if (r === 'command scan limit') fuzzLimited++;
-      if (t === guardedText && !r) fuzzMissed++;
+      // Guard hardening on main, item 7: the words alone count only where the script could run them unread
+      // (text the splitter could not close, a form that runs text, an odd line break); a parsed `git push`
+      // command always counts.
+      if (t === guardedText && !r) {
+        const ctx = { unbalanced: false };
+        const parsed = guard.splitPowerShell(t, 0, ctx);
+        const ran = parsed.some((w) => /^git(?:\.exe)?$/i.test(w[0]) && w[1] === 'push');
+        if (ran || ctx.unbalanced || guard.runsTextOrProgram(t) || /[\u0085\u2028\u2029]/.test(t)) fuzzMissed++;
+      }
     }
   }
   assert(fuzzThrew === 0 && fuzzSlow === 0, `fuzz: 6,000 PowerShell inputs, no throw, none over 500 ms (slowest ${fuzzWorst} ms)`);
@@ -1548,14 +1596,12 @@ const ghCalls = () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8')
   const quiet = runHook('git status', { mode: 'ABlueAI', toolName: 'PowerShell' });
   assert(quiet.status === 0 && quiet.stdout === '' && quiet.stderr === '', 'ABlueAI + PowerShell git status: exit 0, silent');
   assert(ghCalls().length === before, 'PowerShell: a review or merge block and a non-matching command never started gh');
-  // Review run 8: words in a here-string now get the login check, end to end.
+  // Item 7 of the guard hardening: words in a here-string of a script read in full are only data, end to end.
   const words = runHook("git commit -m @'\ngit push later\n'@", { mode: 'ABlueAI', toolName: 'PowerShell' });
-  assert(words.status === 2 && words.stderr.includes(guard.PS_WORDS_NOTE), `ABlueAI + PowerShell commit with "git push" in its here-string: exit 2 (got ${words.status})`);
+  assert(words.status === 0 && words.stderr.trim() === '', `ABlueAI + PowerShell commit with "git push" in its here-string: exit 0 (got ${words.status})`);
   const wordsAgentRun = runHook("git commit -m @'\ngit push later\n'@", { mode: 'ABlueAgent', toolName: 'PowerShell' });
-  // Review run 1 on #324: with no readable push and nothing run as text, the commit goes ahead with a
-  // visible notice that no push destination was checked.
-  assert(wordsAgentRun.status === 0 && /no push destination was checked/.test(wordsAgentRun.stdout + wordsAgentRun.stderr),
-    `ABlueAgent + the same commit: exit 0 with the visible word-scan notice (got ${wordsAgentRun.status})`);
+  assert(wordsAgentRun.status === 0 && wordsAgentRun.stderr.trim() === '',
+    `ABlueAgent + the same commit: exit 0, silent (got ${wordsAgentRun.status})`);
   const commitAndPush = runHook("git commit -m @'\ngit push later\n'@\ngit push origin topic", { mode: 'ABlueAgent', toolName: 'PowerShell' });
   assert(commitAndPush.status === 0 && commitAndPush.stderr.trim() === '', `ABlueAgent + that commit followed by a plain push: exit 0, the push is checked (got ${commitAndPush.status}: ${commitAndPush.stderr.trim()})`);
   const returned = runHook('& { return git push origin HEAD }', { mode: 'ABlueAI', toolName: 'PowerShell' });
@@ -1601,7 +1647,7 @@ process.stdout.write('\ngit aliases (issue #337)\n');
   assert(find("git -c 'alias.g=!git' g push origin x") === 'git push', "a shell alias gets the call's remaining words, as git passes them");
   assert(find("git -c 'alias.g=!git' g status") === null, '... and they are only words: `git status` through it is not a push');
   assert(noted(find(`git -c 'alias.run=!f() { git "$@"; }; f' run push`)), 'a shell alias that reads its arguments, given some: login check');
-  assert(find(`git -c 'alias.run=!f() { git "$@"; }; f' run`) === null, '... and given none, its own text is checked');
+  assert(String(find(`git -c 'alias.run=!f() { git "$@"; }; f' run`)).startsWith(`${guard.UNREADABLE}:`), '... and given none, its own text is checked: `git "$@"` is refused as unreadable (guard hardening)');
   assert(noted(find(`git -c "alias.g=!sh -c 'git $0'" g push`)), 'a nested `sh -c` reading $0, given arguments: login check');
   assert(noted(find("git -c 'alias.p=!git q' -c alias.q=push p")), "aliases the outer call defines stay known inside a shell alias");
   assert(find("git -c 'alias.p=push --push-option=$(x) origin HEAD' p") === 'git push', 'a plain alias value is split like git does: `$(...)` is just text');

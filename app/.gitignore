@@ -3,3 +3,4 @@ dist/
 out/
 *.log
 e2e-artifacts/
+.guard-break-it-*/

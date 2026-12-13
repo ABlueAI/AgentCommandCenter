@@ -2167,6 +2167,19 @@ refusal until it is done.
   - *Done when:* you tell any agent "step 115 done", or an agent reads the routines list and finds
     only the workers, the PR sweeper and the evening digest running. It ticks this with the date.
 
+## From the guard hardening PR ("Fix: guard hardening on main (CRITICAL)")
+
+- [ ] **117. Re-run `scripts\sync-roles.ps1` once after the guard hardening PR merges.** **About 2
+  minutes**, on every PC Mako runs on (H1 and the laptop), before the next Web Scout, Operator,
+  Source Scout or Page Reader pane.
+  - Pull `main`, run `scripts\sync-roles.ps1` in PowerShell, and restart Mako fully (close every
+    window). The PR changes the fence hook, and Mako starts a fenced pane only when the deployed hook
+    is byte-identical to the one in the checkout.
+  - Until you do, those four panes refuse to start, and say so in the Logs tab.
+  - This is a set-up step, not a PC check (D-095).
+  - *Done when:* you tell any agent "step 117 done", or an agent finds a fenced pane running with the
+    new hook. It ticks this with the date.
+
 ## Coming up this month (the runner will ask when it gets there)
 
 You can start on the first one now, which saves time later.
