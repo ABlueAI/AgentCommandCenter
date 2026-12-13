@@ -172,11 +172,13 @@ const lookupTests = (async () => {
   assert(v6Literal.ok === false && v6Literal.reason === pr.REASON.HOST_FORM, 'an IPv6 literal is refused (no tested pin form)');
   const dotted = await pr.resolvePageUrl('https://example.com./', answer(PUBLIC));
   assert(dotted.ok === false && dotted.reason === pr.REASON.HOST_FORM, 'a trailing-dot name is refused (the pin is written for the plain name)');
+  const underscore = await pr.resolvePageUrl('https://a_b.example.com/', answer(PUBLIC));
+  assert(underscore.ok === false && underscore.reason === pr.REASON.HOST_FORM, 'a name with a character outside letters, digits, dots and hyphens is refused');
   const local = await pr.resolvePageUrl('https://localhost/', answer(PUBLIC));
   assert(local.ok === false && local.reason === pr.REASON.LOCAL_NAME, 'the plain URL check still runs first');
 
   const args = pr.browserLaunchArgs({ host: 'example.com', address: PUBLIC });
-  assert(JSON.stringify(args) === JSON.stringify(['--host-resolver-rules=MAP example.com ' + PUBLIC + ', MAP * ~NOTFOUND', '--no-proxy-server']),
+  assert(JSON.stringify(args) === JSON.stringify(['--host-resolver-rules=MAP example.com ' + PUBLIC + ', MAP * ~NOTFOUND', '--no-proxy-server', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp']),
     'the pin maps the host to its checked address, fails every other name and turns off the proxy');
   const v6 = pr.browserLaunchArgs({ host: 'example.com', address: '2606:2800:21f:cb07:6820:80da:af6b:8b2c' });
   assert(v6[0] === '--host-resolver-rules=MAP example.com [2606:2800:21f:cb07:6820:80da:af6b:8b2c], MAP * ~NOTFOUND', 'an IPv6 address is bracketed');
@@ -545,7 +547,7 @@ process.once('exit', () => { dnsMod.promises.lookup = realLookup; });
     assert(r.ok === false && r.error === pr.REASON.UNRESOLVED && /could not look up that site's address/.test(r.hint),
       'main refuses a name whose lookup fails, with the lookup hint');
     const r2 = await prepare(good, { url: 'https://example.com./' });
-    assert(r2.ok === false && r2.error === pr.REASON.HOST_FORM && /plain site name/.test(r2.hint),
+    assert(r2.ok === false && r2.error === pr.REASON.HOST_FORM && /plain site name \(letters, digits, dots and hyphens\)/.test(r2.hint),
       'main refuses a host form the pin is not built for, with its own hint');
     assert(!fs.existsSync(path.join(USER_DATA, 'page-reader')), 'nothing was written for a lookup failure or an unsupported host form');
   }
@@ -594,7 +596,7 @@ process.once('exit', () => { dnsMod.promises.lookup = realLookup; });
     assert(args[args.length - 2] === '--config' && args[args.length - 1] === browserCfgPath, 'the MCP config names the main-owned browser config');
     const browserCfg = JSON.parse(fs.readFileSync(browserCfgPath, 'utf8'));
     assert(JSON.stringify(browserCfg.browser.launchOptions.args)
-      === JSON.stringify(['--host-resolver-rules=MAP www.reddit.com 93.184.215.14, MAP * ~NOTFOUND', '--no-proxy-server']),
+      === JSON.stringify(['--host-resolver-rules=MAP www.reddit.com 93.184.215.14, MAP * ~NOTFOUND', '--no-proxy-server', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp']),
     'the browser is pinned to the address main checked, and every other name fails to resolve');
 
     // #587: the role must name the node main itself issues to the fence policy (the fixture on Windows).

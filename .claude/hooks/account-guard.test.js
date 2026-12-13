@@ -512,7 +512,7 @@ const GUARDED_PS = [
   ["$env:X =\n'gh','pr','merge'\ncmd /c \"%X%\"", 'gh pr merge'],
   ["$c = '{0} {1} {2} {3}' -f\n'gh','pr','merge','5'\ncmd /c \"$c\"", 'gh pr merge'],
   ["${a`}b} = 1\n$c = & {\n'gh','pr','merge','5'\n}\ncmd /c \"$c\"", 'gh pr merge'],
-  ["Set-Content a.csv '\"echo\",\"iex\",\"\",\"AllScope\"'; Import-Alias ./a.csv -Force; echo @('gh','pr','merge','5')", 'gh pr merge'],
+  ["Set-Content a.csv '\"echo\",\"iex\",\"\",\"AllScope\"'; Import-Alias ./a.csv -Force; echo @('gh','pr','merge','5')", UNREAD],
   ["Write-Output @('gh', 'pr', 'merge'); git status", 'gh pr merge'],
   ["git status\nWrite-Output @('gh', 'pr', 'merge') # the array\nWrite-Output done", 'gh pr merge'],
   ["Write-Output $('gh', 'pr', 'merge')", 'gh pr merge'],
@@ -575,7 +575,7 @@ for (const [cmd, want] of runEightCases) {
 const W = (name) => name + guard.PS_WORDS_NOTE;
 const WORDS_PS = [
   ['"g`u{0069}t push" | iex', W('git push')],
-  ['cmd /c "g^it pu^sh"', W('git push')],
+  ['start "g`it pu`sh"', W('git push')],
   // Other separator characters still get the word scan.
   ['Write-Host x # note\u0085git push origin x', W('git push')],
   ['Write-Host x # note\u2028git push origin x', W('git push')],

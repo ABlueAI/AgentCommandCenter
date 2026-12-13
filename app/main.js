@@ -1784,7 +1784,7 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
       return { ok: false, error: checked.reason, hint: 'The Page Reader could not look up that site\'s address. Check the address and your connection, then try again.' };
     }
     if (checked.reason === pageReaderMod.REASON.HOST_FORM) {
-      return { ok: false, error: checked.reason, hint: 'The Page Reader takes a plain site name or IPv4 address: no IPv6 address and no dot at the end of the name.' };
+      return { ok: false, error: checked.reason, hint: 'The Page Reader takes a plain site name (letters, digits, dots and hyphens) or IPv4 address: no IPv6 address and no dot at the end of the name.' };
     }
     if (local) return { ok: false, error: checked.reason, hint: 'The Page Reader reads public web pages only, never this PC or your local network.' };
     if (checked.reason === pageReaderMod.REASON.CHECK_UNAVAILABLE) {

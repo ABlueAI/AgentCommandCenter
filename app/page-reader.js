@@ -282,7 +282,9 @@ async function resolvePageUrl(raw, lookup, { timeoutMs = LOOKUP_TIMEOUT_MS } = {
  * address resolvePageUrl checked and make every other name fail to resolve, so a redirect or a later
  * request to another host or IP address can't reach anything (checked against Chromium through the
  * pinned Playwright MCP: a redirect to another name or to an IP literal fails, a same-host redirect
- * loads). `--no-proxy-server` keeps a system proxy from resolving names instead of Chromium.
+ * loads). `--no-proxy-server` keeps a system proxy from resolving names instead of Chromium, and the
+ * WebRTC policy keeps a page from sending UDP outside the pin (a STUN or TURN server given as an IP
+ * address needs no name lookup).
  */
 function browserLaunchArgs(pin) {
   const p = pin || {};
@@ -296,7 +298,7 @@ function browserLaunchArgs(pin) {
   }
   const addr = ipaddr.process(p.address);
   const target = addr.kind() === 'ipv6' ? '[' + addr.toString() + ']' : addr.toString();
-  return ['--host-resolver-rules=MAP ' + p.host + ' ' + target + ', MAP * ~NOTFOUND', '--no-proxy-server'];
+  return ['--host-resolver-rules=MAP ' + p.host + ' ' + target + ', MAP * ~NOTFOUND', '--no-proxy-server', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'];
 }
 
 /** buildBrowserConfig(pin) -> the Playwright MCP config file (`--config`) carrying browserLaunchArgs. */
