@@ -1683,6 +1683,14 @@ process.stdout.write('\ngit aliases (issue #337)\n');
   assert(find('git -c alias.subtree=push subtree') === 'git push', "a script's name (git subtree) is not a built-in, so the alias is read");
   assert(find('git lfs pull') === null && find('git p') === null, 'without a lookup, an unknown subcommand is not a push');
   assert(guard.GIT_COMMANDS.has('push') && guard.GIT_COMMANDS.has('status') && !guard.GIT_COMMANDS.has('lfs'), "the list of git's own commands");
+  // Review run 3: command lines that git or another program runs are read like any command.
+  assert(find("git rebase -x 'git push origin x' HEAD~1") === 'git push', '`git rebase -x` with a push: the push gets the login check');
+  assert(find("git rebase -x 'gh pr create --fill' HEAD~1") === 'gh pr create', '... and a PR creation too');
+  assert(find("npx -c 'gh pr create --fill'") === 'gh pr create', 'an argument with spaces that names a PR creation: login check');
+  assert(find("git rebase -x 'npm test' HEAD~1") === null && find('git bisect run npm test') === null, 'a plain command line: nothing to check');
+  assert(find("git -c 'alias.g=!sh -c \"git $0\"' g push") !== null, 'an alias setting with a plain name is still read as an alias');
+  assert(String(find('git -c "$K=x" log')).startsWith(`${guard.UNREADABLE}:`), 'a setting whose name is a variable is refused');
+  assert(find('GIT_CONFIG_GLOBAL=/tmp/c git log') !== null && find('GIT_CONFIG_NOSYSTEM=1 git log') === null, 'a settings file chosen in the same call is refused; GIT_CONFIG_NOSYSTEM is not one');
 
   // Configured aliases, through decide()'s lookup.
   const ablue = () => ({ login: 'ABlueAI' });
