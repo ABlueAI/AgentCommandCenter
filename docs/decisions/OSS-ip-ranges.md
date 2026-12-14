@@ -15,7 +15,9 @@ words go here instead, quoted word for word.
 `validatePageUrl` (`app/page-reader.js`) must refuse any IP-literal host that isn't a public unicast
 address, for IPv4 and IPv6: loopback, private, link-local, unique local, unspecified, carrier-grade
 NAT, multicast, broadcast, reserved, and the IPv6 forms that carry an IPv4 address (mapped,
-compatible, 6to4, Teredo, NAT64). It runs in Electron's main process, in Node, with no network.
+compatible, 6to4, Teredo, NAT64). It runs in Electron's main process, in Node, with no network;
+since issue #684, `resolvePageUrl` then looks the host's name up and applies the same check to every
+address it returns.
 
 ## Options
 

@@ -276,6 +276,20 @@ section('2. MCP config and CLI arguments');
     assert(documented.length > 10 && JSON.stringify(pr.DENIED_MCP_TOOLS.slice().sort()) === JSON.stringify(expected),
       'the deny list is every tool the installed @playwright/mcp README documents, minus the two');
   }
+  // The browser pin reaches Chromium only through `--config` and the config's browser.launchOptions.args:
+  // the installed server must still document both (fails, not skips, when the package is missing).
+  const configTypes = path.join(__dirname, 'node_modules', '@playwright', 'mcp', 'config.d.ts');
+  const hasTypes = fs.existsSync(configTypes);
+  assert(hasTypes, '@playwright/mcp config.d.ts is required for the browser pin check (run npm ci in app)');
+  if (hasTypes) {
+    const types = fs.readFileSync(configTypes, 'utf8');
+    const browserBlock = /\n {2}browser\?: \{([\s\S]*?)\n {2}\};/.exec(types);
+    assert(browserBlock !== null && /\n {4}launchOptions\?: playwright\.LaunchOptions;/.test(browserBlock[1]),
+      'the installed @playwright/mcp config still takes browser.launchOptions (the pin\'s launch arguments)');
+  }
+  if (hasReadme) {
+    assert(/^\| --config <path> \|/m.test(fs.readFileSync(readme, 'utf8')), 'the installed @playwright/mcp README still lists --config <path>');
+  }
   assert(pr.psQuote("C:\\Users\\O'Neil\\x.json") === "'C:\\Users\\O''Neil\\x.json'", 'a single quote in a path is doubled');
   // #281 L2: PowerShell reads U+2018, U+2019, U+201A and U+201B as single quotes too.
   for (const q of ['\u2018', '\u2019', '\u201a', '\u201b']) {
@@ -505,7 +519,9 @@ if (process.platform === 'win32') {
 // itself (no network), with a public address for every name but the one below.
 const dnsMod = require('dns');
 const realLookup = dnsMod.promises.lookup;
-dnsMod.promises.lookup = async (name) => {
+dnsMod.promises.lookup = async (name, opts) => {
+  // The real lookup returns one address unless asked for all of them.
+  if (!opts || opts.all !== true) throw new Error('test: the lookup must ask for every address ({ all: true })');
   if (name === 'nowhere.example.com') throw Object.assign(new Error('lookup failed'), { code: 'ENOTFOUND' });
   return name === 'rebind.example.com'
     ? [{ address: '93.184.215.14', family: 4 }, { address: '127.0.0.1', family: 4 }]

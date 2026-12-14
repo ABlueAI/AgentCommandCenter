@@ -37,12 +37,15 @@ let n = 0;
   const control = fence('Read', { file_path: 'notes.txt' });
   assert(control.status === 0, 'control: a plain relative path passes the fence');
   const PATHS = ['~/.ssh/id_rsa', '~', '~\\.claude\\.credentials.json', '~/.claude/.credentials.json', '~user/x',
-    '$HOME/.bashrc', '${HOME}/x', '$env:USERPROFILE\\x', '%USERPROFILE%\\x', '%APPDATA%/x', 'file:///etc/passwd', ' ~/x', '~/',
-    ` ${path.join(path.parse(sandbox).root, 'x')}`, `\t${path.join(path.parse(sandbox).root, 'x')}`];
+    '$HOME/.bashrc', '${HOME}/x', '$(whoami)/x', '$env:USERPROFILE\\x', '%USERPROFILE%\\x', '%APPDATA%/x', 'file:///etc/passwd', ' ~/x', '~/',
+    ` ${path.join(path.parse(sandbox).root, 'x')}`, `\t${path.join(path.parse(sandbox).root, 'x')}`,
+    // Whitespace after the path: outside Windows only (on Windows the ordinary path check refuses it).
+    ...(process.platform === 'win32' ? [] : ['notes.txt ', 'notes.txt\t'])];
   for (const p of PATHS) {
-    for (const [tool, key] of [['Read', 'file_path'], ['Write', 'file_path'], ['Edit', 'file_path']]) {
+    for (const [tool, key] of [['Read', 'file_path'], ['Write', 'file_path'], ['Edit', 'file_path'], ['MultiEdit', 'file_path']]) {
       n++;
-      const r = fence(tool, { [key]: p, ...(tool === 'Write' ? { content: 'x' } : {}), ...(tool === 'Edit' ? { old_string: 'a', new_string: 'b' } : {}) });
+      const r = fence(tool, { [key]: p, ...(tool === 'Write' ? { content: 'x' } : {}), ...(tool === 'Edit' ? { old_string: 'a', new_string: 'b' } : {}),
+        ...(tool === 'MultiEdit' ? { edits: [{ old_string: 'a', new_string: 'b' }] } : {}) });
       assert(r.status === 2 && /fence-path-form-refused/.test(r.stderr), `case A-${n} (${tool}): refused (got ${r.status})`);
     }
   }

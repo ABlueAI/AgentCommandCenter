@@ -344,9 +344,11 @@ function mcpNodeCommand(resolved, platform) {
 }
 
 /**
- * buildMcpConfig({ nodePath, cliPath, profileDir }) -> the MCP config object for `--mcp-config`.
+ * buildMcpConfig({ nodePath, cliPath, profileDir, browserConfigPath }) -> the MCP config object for
+ * `--mcp-config`.
  *
- * Arguments are fixed: Chromium, one persistent profile, visible (no --headless), stdio only (no
+ * Arguments are fixed: Chromium, one persistent profile, the main-owned browser config that pins the
+ * page's host (`--config`, buildBrowserConfig), visible (no --headless), stdio only (no
  * --port or --host, so no network listener), and no --allow-unrestricted-file-access (file:// pages
  * stay blocked and Playwright's own file access stays in the workspace, the outputs folder). The
  * interpreter is Node's full path (mcpNodeCommand, issue #584), never a bare command name.

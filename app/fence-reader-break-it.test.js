@@ -27,6 +27,7 @@ const MUTATIONS = [
   ['F-04', 'fence', '    || /%[^%\\\\/]*%/.test(text)\n', ''],
   ['F-05', 'fence', '    || /^[A-Za-z][A-Za-z0-9+.-]+:\\/\\//.test(text)\n', ''],
   ['F-06', 'fence', '    || value !== value.trimStart()\n', ''],
+  ['F-15', 'fence', "    || (process.platform !== 'win32' && value !== value.trimEnd());", '    ;', 'posix'],
   // page-reader.js.
   ['F-07', 'page', '    if (hostRefusal(address)) return { ok: false, reason: REASON.RESOLVES_LOCAL };', ''],
   ['F-08', 'page', "  if (!Array.isArray(answers) || answers.length === 0) return { ok: false, reason: REASON.UNRESOLVED, cause: 'NO_ADDRESS' };", '  if (!Array.isArray(answers)) answers = [];'],
@@ -69,7 +70,7 @@ assert(friction.status === 0, `control: the friction suite passes on unchanged c
 let caught = 0;
 let applicable = 0;
 const ids = new Set();
-for (const [id, file, search, replacement] of MUTATIONS) {
+for (const [id, file, search, replacement, only] of MUTATIONS) {
   assert(!ids.has(id), `${id} is listed once`);
   ids.add(id);
   const text = original[file];
@@ -77,6 +78,8 @@ for (const [id, file, search, replacement] of MUTATIONS) {
   const once = at !== -1 && text.indexOf(search, at + 1) === -1;
   assert(once, `${id}: its search text occurs exactly once in ${NAMES[file]}`);
   if (!once) continue;
+  // A branch that only runs outside Windows is only checked there.
+  if (only === 'posix' && process.platform === 'win32') continue;
   applicable++;
   writeCopies({ [file]: text.slice(0, at) + replacement + text.slice(at + search.length) });
   const r = run('fence-reader-attacks.test.js');

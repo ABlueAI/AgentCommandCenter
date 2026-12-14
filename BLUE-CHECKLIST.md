@@ -2178,12 +2178,17 @@ refusal until it is done.
   - Until you do, those four panes refuse to start, and say so in the Logs tab.
   - That part is a set-up step, not a PC check (D-095).
   - Then one PC check on H1, **about 3 minutes**: open a Page Reader pane on
-    `https://github.com/ABlueAI/AgentCommandCenter` and confirm its report has the page's text; then open
-    one on `https://github.com/ABlueAI/AgentCommandCenter/raw/main/README.md` (which GitHub redirects to
-    another site) and confirm the report says the page did not load. If the second one loads, stop using
-    the Page Reader and tell an agent: the browser pin is not working on Windows. It is a PC check
-    because it covers a security guard (the Page Reader's browser pin), and no automatic test starts
-    the Page Reader's Chromium on Windows (D-095, both conditions).
+    `https://github.com/ABlueAI/AgentCommandCenter` and confirm its report has the page's text. Close
+    that pane and its browser window (the Page Reader's profile serves one browser at a time, so a
+    second window while the first is open fails to start, which proves nothing). Then open one on
+    `https://github.com/ABlueAI/AgentCommandCenter/raw/main/README.md` (which GitHub redirects to
+    another host). It passes only if the browser window opens and the report says the page failed with a
+    name-lookup error for `raw.githubusercontent.com` (such as `ERR_NAME_NOT_RESOLVED`); a browser that
+    didn't start, or no network, is not a pass. If the second page loads, stop using the Page Reader and
+    tell an agent: the browser pin is not working on Windows. It is a PC check because it covers a
+    security guard (the Page Reader's browser pin), and no automatic test starts the Page Reader's
+    Chromium on Windows today: adding Chromium to the Windows CI run is a change to `.github/`, listed
+    as a follow-up on the PR (D-095, both conditions).
   - *Done when:* you tell any agent "step 118 done" with what the two reports said, or an agent finds a
     fenced pane running with the new hook and both reports as above. It ticks this with the date.
 

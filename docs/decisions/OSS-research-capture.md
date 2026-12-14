@@ -105,7 +105,8 @@ plan); Electron is MIT. No new paid service.
    with Node from `app/node_modules`. This is the same server Blue tested with `npx`, minus a
    download from npm on every launch. Main writes a fixed MCP config for the pane and passes it with
    `--mcp-config` and `--strict-mcp-config`, so no other MCP server loads. Server arguments, all
-   main-owned: `--browser chromium`, `--user-data-dir` set to one persistent profile in Mako's app-data folder
+   main-owned: `--browser chromium`, `--config` naming the browser config main writes beside it
+   (`page-reader\browser.json`, the host pin, issue #684), `--user-data-dir` set to one persistent profile in Mako's app-data folder
    (`page-reader\browser-profile`; cookies carry over; one page-reader pane at a time, since a
    persistent profile serves one browser). The config itself is written there too, never in the
    pane's writable outputs folder, visible (no `--headless`), stdio only (never
@@ -133,9 +134,9 @@ plan); Electron is MIT. No new paid service.
    the comments it can see to `report.md` in its outputs folder, says what it couldn't see, and
    stops. If a robot check or login wall appears, it says so and stops; Blue clicks it himself in
    the visible window and asks it to try again. A few pages per run at most, all on the requested
-   page's site: since the fence and Page Reader hardening (issue #684) the browser is pinned to that site's
-   checked address and no other name resolves, so a redirect, link, image or check served from
-   another site fails to load (builder's reading: a page whose text comes from its own site, such as
+   page's host: since the fence and Page Reader hardening (issue #684) the browser is pinned to that
+   host's checked address and no other name resolves, so a redirect, link, image or check served from
+   any other name (another site, or another subdomain such as `www.`) fails to load (builder's reading: a page whose text comes from its own site, such as
    a Reddit thread, still reads; not verified on Blue's PC).
 7. **The Reviewer reads the report.** Under the same "📄 Page" choice, "Send the last page report to
    Reviewer" has main copy only `report.md` (a regular file, at most 2 MB) into a fresh folder of
