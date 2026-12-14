@@ -103,10 +103,11 @@ plan); Electron is MIT. No new paid service.
 3. **Playwright MCP as a locked app dependency, not `npx` at launch:** `@playwright/mcp` pinned to
    exactly `0.0.84` in `app/package.json` and `app/package-lock.json` (integrity hashes), started
    with Node from `app/node_modules`. This is the same server Blue tested with `npx`, minus a
-   download from npm on every launch. Main writes a fixed MCP config for the pane and passes it with
+   download from npm on every launch. Main writes a fixed MCP config for each prepared launch and passes it with
    `--mcp-config` and `--strict-mcp-config`, so no other MCP server loads. Server arguments, all
    main-owned: `--browser chromium`, `--config` naming the browser config main writes beside it
-   (`page-reader\browser.json`, the host pin, issue #684), `--user-data-dir` set to one persistent profile in Mako's app-data folder
+   (`page-reader\launches\<random>\browser.json`, the host pin, issue #684; each prepared launch has
+   its own folder, so a later prepare never changes an earlier pane's pin), `--user-data-dir` set to one persistent profile in Mako's app-data folder
    (`page-reader\browser-profile`; cookies carry over; one page-reader pane at a time, since a
    persistent profile serves one browser). The config itself is written there too, never in the
    pane's writable outputs folder, visible (no `--headless`), stdio only (never

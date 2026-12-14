@@ -250,7 +250,7 @@ section('2. MCP config and CLI arguments');
     const body = mainSrc.slice(h, mainSrc.indexOf('\n});', h));
     const ask = body.indexOf("const node = pageReaderMod.mcpNodeCommand(helpers.resolve('node'));");
     const refuse = body.indexOf('if (!node.ok) return { ok: false, error: node.error, hint: node.hint };');
-    const write = body.indexOf('const cfgPath = pageReaderMcpConfigPath();');
+    const write = body.indexOf("const launchDir = path.join(pageReaderLaunchesDir(), crypto.randomBytes(8).toString('hex'));");
     assert(h >= 0 && ask >= 0 && refuse > ask && write > refuse && body.includes('buildMcpConfig({ nodePath: node.nodePath,'),
       'page-reader-prepare resolves node through helper-programs and refuses before any config is written');
     assert(!/findNodeOnPath|process\.env\.PATH/.test(body), 'the handler never reads PATH for node');
@@ -598,7 +598,13 @@ process.once('exit', () => { dnsMod.promises.lookup = realLookup; });
     assert(rel && !rel.startsWith('..') && !path.isAbsolute(rel) && path.basename(r.dir).indexOf('page-reader-') === 0, 'the folder is a fresh page-reader sandbox under the outputs root');
     const req = JSON.parse(fs.readFileSync(path.join(r.dir, pr.REQUEST_FILE), 'utf8'));
     assert(req.url === URL_OK, 'page-request.json holds the checked URL');
-    const cfgPath = path.join(USER_DATA, 'page-reader', 'mcp.json');
+    // Codex review of #687: each prepare writes its configs into a fresh folder of its own.
+    const LAUNCHES = path.join(USER_DATA, 'page-reader', 'launches');
+    const firstLaunch = fs.readdirSync(LAUNCHES);
+    assert(firstLaunch.length === 1 && /^[0-9a-f]{16}$/.test(firstLaunch[0]), 'the prepare wrote one launch folder with a random name');
+    const cfgPath = path.join(LAUNCHES, firstLaunch[0], 'mcp.json');
+    assert(!fs.existsSync(path.join(USER_DATA, 'page-reader', 'mcp.json')) && !fs.existsSync(path.join(USER_DATA, 'page-reader', 'browser.json')),
+      'no shared config file is written');
     const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
     assert(cfg.mcpServers.playwright.args[0] === path.join(__dirname, 'node_modules', '@playwright', 'mcp', 'cli.js'), 'the MCP config starts the locked app dependency');
     const cmd0 = cfg.mcpServers.playwright.command;
@@ -607,7 +613,7 @@ process.once('exit', () => { dnsMod.promises.lookup = realLookup; });
       'the MCP config starts the server from the node helper-programs found, by full path (#584)');
     if (process.platform === 'win32') assert(cmd0 === FIXTURE_NODE, 'on Windows that is the fixture install under the test\'s Program Files root');
     assert(!fs.existsSync(path.join(r.dir, 'mcp.json')), 'the MCP config is not in the pane\'s writable folder');
-    const browserCfgPath = path.join(USER_DATA, 'page-reader', 'browser.json');
+    const browserCfgPath = path.join(LAUNCHES, firstLaunch[0], 'browser.json');
     const args = cfg.mcpServers.playwright.args;
     assert(args[args.length - 2] === '--config' && args[args.length - 1] === browserCfgPath, 'the MCP config names the main-owned browser config');
     const browserCfg = JSON.parse(fs.readFileSync(browserCfgPath, 'utf8'));
@@ -737,6 +743,43 @@ process.once('exit', () => { dnsMod.promises.lookup = realLookup; });
       fs.symlinkSync(path.join(USER_DATA, 'settings.json'), path.join(r.dir, pr.REPORT_FILE));
       const linked = await toReviewer(good);
       assert(linked.ok === false && linked.error === 'page-report-not-a-file', 'a symlinked report.md is refused (it could point outside the sandbox)');
+    }
+
+    // Codex review of #687: two pages prepared before either pane starts. Each launch keeps its own
+    // files, so the first pane starts with its own page's pin, never the second page's.
+    {
+      const before = new Set(fs.readdirSync(LAUNCHES));
+      const p1 = await prepare(good, { url: 'https://first.example.com/a' });
+      const p2 = await prepare(good, { url: 'https://second.example.com/b' });
+      assert(p1.ok === true && p2.ok === true, 'two pages prepare one after the other');
+      const added = fs.readdirSync(LAUNCHES).filter((n) => !before.has(n));
+      assert(added.length === 2, 'each prepare writes its own launch folder');
+      const pinOf = (n) => JSON.parse(fs.readFileSync(path.join(LAUNCHES, n, 'browser.json'), 'utf8')).browser.launchOptions.args[0];
+      const first = added.find((n) => pinOf(n) === '--host-resolver-rules=MAP first.example.com 93.184.215.14, MAP * ~NOTFOUND');
+      const second = added.find((n) => pinOf(n) === '--host-resolver-rules=MAP second.example.com 93.184.215.14, MAP * ~NOTFOUND');
+      assert(first && second && first !== second, 'the second prepare left the first page\'s pin as it was');
+      const browserArg = (n) => JSON.parse(fs.readFileSync(path.join(LAUNCHES, n, 'mcp.json'), 'utf8')).mcpServers.playwright.args.at(-1);
+      assert(browserArg(first) === path.join(LAUNCHES, first, 'browser.json') && browserArg(second) === path.join(LAUNCHES, second, 'browser.json'),
+        'each MCP config names its own browser config');
+      const commandOf = (spawned) => spawned.args[spawned.args.indexOf('-Command') + 1];
+      const s1 = await start({ role: 'page-reader', cwd: p1.dir });
+      assert(s1.ok === true && commandOf(record.spawnArgs.at(-1)).includes(' --mcp-config ' + pr.psQuote(path.join(LAUNCHES, first, 'mcp.json')) + ' '),
+        'the first pane starts with its own MCP config, after the second prepare');
+      const s2 = await start({ role: 'page-reader', cwd: p2.dir });
+      assert(s2.ok === true && commandOf(record.spawnArgs.at(-1)).includes(' --mcp-config ' + pr.psQuote(path.join(LAUNCHES, second, 'mcp.json')) + ' '),
+        'the second pane starts with its own MCP config');
+    }
+
+    // Launch folders older than a week are removed at the next prepare; newer ones stay.
+    {
+      const old = path.join(LAUNCHES, 'aaaaaaaaaaaaaaaa');
+      fs.mkdirSync(old); fs.writeFileSync(path.join(old, 'mcp.json'), '{}');
+      const weekAgo = (Date.now() - 8 * 24 * 60 * 60 * 1000) / 1000;
+      fs.utimesSync(old, weekAgo, weekAgo);
+      const kept = fs.readdirSync(LAUNCHES).filter((n) => n !== 'aaaaaaaaaaaaaaaa');
+      const p3 = await prepare(good, { url: 'https://third.example.com/' });
+      assert(p3.ok === true && !fs.existsSync(old), 'a launch folder older than a week is removed at the next prepare');
+      assert(kept.every((n) => fs.existsSync(path.join(LAUNCHES, n))), 'newer launch folders are kept');
     }
   }
 

@@ -300,10 +300,16 @@ const REGIONS = [
     // role still gets `not-authorized` (pty-start-authority-main.test.js, "#528"). Containment and
     // the order of the checks are unchanged.
     // Previous pin retained: 3643 / 6f7ad0e06bd87f5a1d130c3c92f8d405618eb99708536ae016b871d2792a726e
+    // Re-pinned for the fence and Page Reader hardening (#687, Codex review): right after the sandbox
+    // is spent, a Page Reader pane takes the MCP config page-reader-prepare wrote for that sandbox alone
+    // (takePageReaderLaunchConfig) and is refused as `page-reader-config-missing` without one. Only
+    // those five lines are added; containment and the order of the checks are unchanged (the wiring
+    // assertions below pin them).
+    // Previous pin retained: 4065 / bc28e7afffac1fe065495117b06ddd234e265d53fc53d0defe2e0bc8cacbedc0
     start: "const refuse = (reason) => refuseLaunch('Pane launch', reason);",
     end: '// S09: a resume request',
-    utf16Length: 4065,
-    sha: 'bc28e7afffac1fe065495117b06ddd234e265d53fc53d0defe2e0bc8cacbedc0',
+    utf16Length: 4391,
+    sha: '207c7661ec4cfb9bee8a9b029ebf212ca33cf5af94515bf8c089ae37a2681e5a',
   },
   {
     name: 'ptyEnv block',
@@ -443,8 +449,12 @@ const REGIONS = [
     // 20780 !== 20708 plus its hash, every other region passed, and the handler with its `//` comment
     // lines removed is identical to main b9e8f66's.
     // Previous pin retained: 20708 / 0ecf01bcd690cdd34d6c2c2d5c6bf0722e53fd8ddad4f1e79e44cb80293aab62
-    utf16Length: 20780,
-    sha: '998e29a20205f52e30c693232c47ea8678117aeeb45f1b8340362b5698a77165',
+    // Re-pinned for the fence and Page Reader hardening (#687, Codex review), 20780 -> 21124 code
+    // units: the fenced-role cwd gate change above, the `let pageReaderConfig = null;` declaration, and
+    // buildAgentCommand's new last argument, `pageReaderConfig`. Nothing else in the handler changed.
+    // Previous pin retained: 20780 / 998e29a20205f52e30c693232c47ea8678117aeeb45f1b8340362b5698a77165
+    utf16Length: 21124,
+    sha: '58f4ebe5feb6f7a5f2bb1c271bae97a66cf86e2cef71010ab5a4fef4e6ed4ae1',
   },
 ];
 
@@ -570,6 +580,24 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
     'an unfenced role definition is resolved after its folder is authorized');
 }
 
+// PAGE READER per-launch config (#687, Codex review) — pinned as wiring so a future re-pin cannot drop
+// it with the hash. The config is taken only after the sandbox is spent, only by the page-reader role, a
+// missing one refuses, and the builder gets it as its last argument rather than a shared path.
+{
+  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id) => {", 'pty-start handler');
+  const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
+  const consumeAt = handler.indexOf("if (!preparedSandboxes.consume(sandbox.dir, launch.role)) return refuse('not-authorized');");
+  const takeAt = handler.indexOf("if (launch.role === pageReaderMod.ROLE) {\n      pageReaderConfig = takePageReaderLaunchConfig(sandbox.dir);\n      if (!pageReaderConfig) return refuse('page-reader-config-missing');\n    }");
+  assert(consumeAt !== -1 && takeAt > consumeAt && takeAt < handler.indexOf('definition = ptyStartAuthority.authorizeRole('),
+    'Page Reader: the per-launch config is taken after the sandbox is spent, before the role definition, and a missing one refuses');
+  assert((handler.match(/takePageReaderLaunchConfig\(/g) || []).length === 1 && !/opts\.pageReader/.test(handler),
+    'Page Reader: the handler takes the config once and never from the renderer');
+  const builder = src.slice(mustFind(src, 'function buildAgentCommand(', 'buildAgentCommand'),
+    mustFind(src, '// Video-scout: download a video', 'buildAgentCommand end'));
+  assert(builder.indexOf('pageReaderMod.pageReaderCliArgs(pageReaderConfig)') !== -1 && !/pageReaderMcpConfigPath/.test(src),
+    'Page Reader: the builder uses the per-launch config; no shared config path is left in main');
+}
+
 // CONTROLLED WEBFETCH content assertions — pinned as wiring so a future re-pin cannot drop them with the
 // hash. The grant is decided only after the admission claim, only from main-owned values, and the
 // command is built exactly once, after that decision.
@@ -578,7 +606,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
   const claimAt = handler.indexOf('admissionPaneClaimed = admissionLaunch.controlled === true;');
   const decideAt = handler.indexOf('const webFetch = controlledWebFetchLaunch({');
-  const buildAt = handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition)');
+  const buildAt = handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig)');
   assert(claimAt !== -1 && decideAt > claimAt && buildAt > decideAt,
     'WebFetch: the claim, then the grant decision, then the command — in that order');
   assert((handler.match(/buildAgentCommand\(/g) || []).length === 1,
@@ -599,7 +627,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
   const mintAt = handler.indexOf('const claudeSessionId = resumeSessionId\n    || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === \'claude\'))\n      ? crypto.randomUUID() : null);');
   assert(mintAt !== -1 && mintAt > handler.indexOf('const webFetch = controlledWebFetchLaunch({')
-    && mintAt < handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition)'),
+    && mintAt < handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig)'),
     'S08: the session ID is main-minted (crypto.randomUUID) for role and claude CLI panes, before the command');
   assert((handler.match(/opts\.sessionId|opts\[/g) || []).length === 0,
     'S08: the handler never reads a session ID (or any computed field) from the renderer');
