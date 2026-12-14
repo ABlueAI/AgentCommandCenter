@@ -132,7 +132,11 @@ plan); Electron is MIT. No new paid service.
 6. **The report.** The pane reads the page with `browser_snapshot`, writes the title, the post and
    the comments it can see to `report.md` in its outputs folder, says what it couldn't see, and
    stops. If a robot check or login wall appears, it says so and stops; Blue clicks it himself in
-   the visible window and asks it to try again. A few pages per run at most.
+   the visible window and asks it to try again. A few pages per run at most, all on the requested
+   page's site: since the fence and Page Reader hardening (issue #684) the browser is pinned to that site's
+   checked address and no other name resolves, so a redirect, link, image or check served from
+   another site fails to load (builder's reading: a page whose text comes from its own site, such as
+   a Reddit thread, still reads; not verified on Blue's PC).
 7. **The Reviewer reads the report.** Under the same "📄 Page" choice, "Send the last page report to
    Reviewer" has main copy only `report.md` (a regular file, at most 2 MB) into a fresh folder of
    its own and launches the existing Reviewer role there, with a fixed opening prompt to read it as

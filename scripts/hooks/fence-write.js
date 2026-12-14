@@ -14,7 +14,9 @@
  *
  * Filesystem containment uses native realpath for the root and target. A new target must have
  * a verified existing ancestor. Windows paths must use ordinary drive-absolute or relative
- * syntax. Ambiguous Win32 spellings and filesystem errors are refused.
+ * syntax. Ambiguous Win32 spellings and filesystem errors are refused. A path the hook can't take
+ * literally (one starting with `~`, naming an environment variable such as $HOME, $env:X or %X%, a
+ * URI, or with spaces around it) is refused with a message naming the plain form, before any check.
  *
  * Wired from a role's frontmatter:
  *   hooks:
@@ -93,6 +95,28 @@ const REFUSAL_MESSAGE =
 // attempt to leave the sandbox. Like REFUSAL_MESSAGE, it names no path.
 const PATH_CHECK_REFUSAL_MESSAGE =
   'Blocked by Mako path fence: the path could not be checked. [fence-path-check-failed]';
+// A path written in a form the hook does not expand itself (a leading `~`, an environment variable in
+// any shell's spelling, or a URI) refuses with this constant, which names the plain form to use. Like
+// the others, it names no path.
+const PATH_FORM_REFUSAL_MESSAGE =
+  'Blocked by Mako path fence: the path could not be checked. Write it as a plain path inside your sandbox '
+  + '(relative, or absolute from the drive or root), with no ~, no environment variable ($HOME, $env:, %VAR%) '
+  + 'and no URI. [fence-path-form-refused]';
+
+// True for a path the hook would read differently from the tool: Claude Code expands a leading `~` to the
+// home folder, and a shell or tool may expand `$NAME`, `${NAME}`, `$env:NAME` or `%NAME%`. The hook never
+// guesses an expansion, so these refuse (fail closed) instead of resolving as a folder in the sandbox.
+function unexpandedPath(value) {
+  if (typeof value !== 'string') return false;
+  const text = value.trim();
+  return text.startsWith('~')
+    || /\$(?:[A-Za-z_{(]|env:)/i.test(text)
+    || /%[^%\\/]*%/.test(text)
+    || /^[A-Za-z][A-Za-z0-9+.-]+:\/\//.test(text)
+    // Whitespace before the path, or after it outside Windows (whose ordinary path check refuses it).
+    || value !== value.trimStart()
+    || (process.platform !== 'win32' && value !== value.trimEnd());
+}
 
 function ordinaryPath(value) {
   if (typeof value !== 'string' || value === '' || value.includes('\0')) {
@@ -316,6 +340,7 @@ process.stdin.on('end', () => {
   const requiresPath = wellFormed && FILE_TOOLS.has(data.tool_name);
   const target = requiresPath ? ti.file_path : ti.file_path || ti.notebook_path || ti.path;
   if (!requiresPath && !target) process.exit(0); // non-file tool without a path
+  if (unexpandedPath(target)) refuse(PATH_FORM_REFUSAL_MESSAGE);
   let allowed;
   try {
     allowed = isAllowedPath(data && data.cwd, target);

@@ -1752,6 +1752,8 @@ async function createOutputSandbox(role) {
 // One persistent browser profile, so cookies carry over (Playwright serves it to one browser at a time).
 function pageReaderMcpConfigPath() { return path.join(app.getPath('userData'), 'page-reader', 'mcp.json'); }
 function pageReaderProfileDir() { return path.join(app.getPath('userData'), 'page-reader', 'browser-profile'); }
+// The browser config that pins the page's host to its checked address (page-reader.js browserLaunchArgs).
+function pageReaderBrowserConfigPath() { return path.join(app.getPath('userData'), 'page-reader', 'browser.json'); }
 const PAGE_READER_MCP_CLI = path.join(__dirname, 'node_modules', '@playwright', 'mcp', 'cli.js');
 
 
@@ -1770,10 +1772,20 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
   const sender = pageReaderGate.assess(e);
   if (!sender.ok) return { ok: false, error: sender.reason };
   if (!isLaunchRequest(req, ['url'])) return refuseLaunch('Page Reader', 'invalid-request');
-  const checked = pageReaderMod.validatePageUrl(req.url);
+  // Guard hardening: the host's name is looked up and every address it gives is checked; the browser is
+  // then pinned to that address (below), so a redirect elsewhere can't resolve.
+  const checked = await pageReaderMod.resolvePageUrl(req.url);
   if (!checked.ok) {
     // Issue #162: say plainly why a local or private address is refused.
-    const local = checked.reason === pageReaderMod.REASON.NOT_PUBLIC_ADDRESS || checked.reason === pageReaderMod.REASON.LOCAL_NAME;
+    const local = checked.reason === pageReaderMod.REASON.NOT_PUBLIC_ADDRESS || checked.reason === pageReaderMod.REASON.LOCAL_NAME
+      || checked.reason === pageReaderMod.REASON.RESOLVES_LOCAL;
+    if (checked.reason === pageReaderMod.REASON.UNRESOLVED) {
+      tlog(`page-reader-prepare: name lookup failed [${checked.cause || 'ERROR'}]`, 'error');
+      return { ok: false, error: checked.reason, hint: 'The Page Reader could not look up that site\'s address. Check the address and your connection, then try again.' };
+    }
+    if (checked.reason === pageReaderMod.REASON.HOST_FORM) {
+      return { ok: false, error: checked.reason, hint: 'The Page Reader takes a plain site name (letters, digits, dots and hyphens) or IPv4 address: no IPv6 address and no dot at the end of the name.' };
+    }
     if (local) return { ok: false, error: checked.reason, hint: 'The Page Reader reads public web pages only, never this PC or your local network.' };
     if (checked.reason === pageReaderMod.REASON.CHECK_UNAVAILABLE) {
       return { ok: false, error: checked.reason, hint: 'The Page Reader\'s address check is not installed: run npm ci in the app folder, then restart Mako.' };
@@ -1790,16 +1802,27 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
   // never PATH), not a bare command name.
   const node = pageReaderMod.mcpNodeCommand(helpers.resolve('node'));
   if (!node.ok) return { ok: false, error: node.error, hint: node.hint };
+  // The browser pin for this page: built (and checked) before anything is written.
+  let browserCfg;
+  try {
+    browserCfg = pageReaderMod.buildBrowserConfig({ host: checked.host, address: checked.address });
+  } catch (err) {
+    tlog('page-reader-prepare: browser pin refused', 'error');
+    return { ok: false, error: 'page-reader-pin-invalid' };
+  }
   try {
     const cfgPath = pageReaderMcpConfigPath();
     fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
     fs.mkdirSync(pageReaderProfileDir(), { recursive: true });
-    const cfg = pageReaderMod.buildMcpConfig({ nodePath: node.nodePath, cliPath: PAGE_READER_MCP_CLI, profileDir: pageReaderProfileDir() });
-    const tmp = `${cfgPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), 'utf8');
-    fs.renameSync(tmp, cfgPath);
+    const browserCfgPath = pageReaderBrowserConfigPath();
+    const cfg = pageReaderMod.buildMcpConfig({ nodePath: node.nodePath, cliPath: PAGE_READER_MCP_CLI, profileDir: pageReaderProfileDir(), browserConfigPath: browserCfgPath });
+    for (const [target, value] of [[browserCfgPath, browserCfg], [cfgPath, cfg]]) {
+      const tmp = `${target}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(value, null, 2), 'utf8');
+      fs.renameSync(tmp, target);
+    }
   } catch (err) {
-    tlog('page-reader-prepare: MCP config write FAILED');
+    tlog('page-reader-prepare: MCP config write FAILED', 'error');
     return { ok: false, error: 'page-reader-config-write-failed' };
   }
   const sandbox = await createOutputSandbox(pageReaderMod.ROLE);
