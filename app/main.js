@@ -1759,11 +1759,16 @@ function pageReaderProfileDir() { return path.join(app.getPath('userData'), 'pag
 // Launch folders older than this are removed at the next prepare (each holds two small JSON files).
 const PAGE_READER_LAUNCH_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 // Prepared page-reader sandbox folder -> the MCP config written for it. MAIN-OWNED; pty-start takes each
-// entry once, for the pane that starts in that folder.
+// entry once, for the pane that starts in that folder. `realDir` is the authorizer's resolved folder, so
+// each key is resolved the same way first, as preparedSandboxes.consume does (a projects root under a
+// short name, junction or link is stored as given but launched by its real path).
 const pageReaderLaunchConfigs = new Map();
-function takePageReaderLaunchConfig(dir) {
+function takePageReaderLaunchConfig(realDir) {
   for (const [key, cfgPath] of pageReaderLaunchConfigs) {
-    if (equalLaunchPaths(key, dir)) { pageReaderLaunchConfigs.delete(key); return cfgPath; }
+    let real;
+    // A key that no longer resolves (deleted, unreadable) can't match; the launch then refuses.
+    try { real = fs.realpathSync.native(key); } catch { continue; }
+    if (equalLaunchPaths(real, realDir)) { pageReaderLaunchConfigs.delete(key); return cfgPath; }
   }
   return null;
 }

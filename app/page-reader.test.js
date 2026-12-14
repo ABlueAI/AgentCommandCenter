@@ -770,6 +770,30 @@ process.once('exit', () => { dnsMod.promises.lookup = realLookup; });
         'the second pane starts with its own MCP config');
     }
 
+    // Review run 3 of #687: a projects root reached through a link (on Windows CI, a short-name temp
+    // folder) is stored as given but launched by its real path; the pane still gets its own config.
+    if (process.platform !== 'win32') {
+      const linkedRoot = path.join(FIX, 'projects-link');
+      fs.symlinkSync(PROJECTS, linkedRoot, 'dir');
+      const settingsFile = path.join(USER_DATA, 'settings.json');
+      const savedSettings = fs.readFileSync(settingsFile, 'utf8');
+      fs.writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(savedSettings), projectsRoot: linkedRoot }));
+      try {
+        const before = new Set(fs.readdirSync(LAUNCHES));
+        const pl = await prepare(good, { url: 'https://linked.example.com/' });
+        assert(pl.ok === true && pl.dir.startsWith(linkedRoot + path.sep), 'a page prepares under the linked projects root');
+        const linked = fs.readdirSync(LAUNCHES).filter((n) => !before.has(n));
+        const sl = await start({ role: 'page-reader', cwd: pl.dir });
+        const commandOf = (spawned) => spawned.args[spawned.args.indexOf('-Command') + 1];
+        if (sl.ok !== true) process.stdout.write('  (pty-start refused: ' + sl.error + ')\n');
+        assert(linked.length === 1 && sl.ok === true
+          && commandOf(record.spawnArgs.at(-1)).includes(' --mcp-config ' + pr.psQuote(path.join(LAUNCHES, linked[0], 'mcp.json')) + ' '),
+        'a pane prepared under a linked projects root starts with its own MCP config');
+      } finally {
+        fs.writeFileSync(settingsFile, savedSettings);
+      }
+    }
+
     // Launch folders older than a week are removed at the next prepare; newer ones stay.
     {
       const old = path.join(LAUNCHES, 'aaaaaaaaaaaaaaaa');

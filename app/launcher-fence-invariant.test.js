@@ -303,8 +303,9 @@ const REGIONS = [
     // Re-pinned for the fence and Page Reader hardening (#687, Codex review): right after the sandbox
     // is spent, a Page Reader pane takes the MCP config page-reader-prepare wrote for that sandbox alone
     // (takePageReaderLaunchConfig) and is refused as `page-reader-config-missing` without one. Only
-    // those five lines are added; containment and the order of the checks are unchanged (the wiring
-    // assertions below pin them).
+    // those five lines and the `let pageReaderConfig = null;` declaration (inside this region) are
+    // added; containment and the order of the checks are unchanged (the wiring assertions below pin
+    // them).
     // Previous pin retained: 4065 / bc28e7afffac1fe065495117b06ddd234e265d53fc53d0defe2e0bc8cacbedc0
     start: "const refuse = (reason) => refuseLaunch('Pane launch', reason);",
     end: '// S09: a resume request',
