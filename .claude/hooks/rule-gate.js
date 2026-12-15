@@ -61,7 +61,9 @@
 //       unless that PR's latest head has every check run finished and passing, an "Independent
 //       review (Opus)" comment by an agent login since the head commit, Codex's pass (a 👍 by
 //       chatgpt-codex-connector[bot] since the head commit) or the TLDR's D-091 line ("Claude's
-//       review alone (D-091"), and an author other than ABlueAI.
+//       review alone (D-091"), and an author other than ABlueAI. The PR is read in the repository
+//       the write goes to: its -R or API route, else the session's GH_REPO, else the `origin` of
+//       the directory it runs in; a claim whose command sets GH_REPO itself is refused.
 //
 // Fail closed: input it can't read, a missing session id, a register it can't parse (only an edit
 // to the register alone then passes, so it can be fixed), a body it can't read (a folder, a device,
@@ -95,7 +97,8 @@
 // the parser doesn't decode; issue #683); `pwsh -EncodedCommand` and a body piped into
 // stdin (both refused, since they can't be read); `curl` to api.github.com; a GitHub write from a
 // script or an npm script; `gh` and git aliases; short options with the value attached (`-b"x"`);
-// PowerShell array splats (`gh @a`); a rate-limit reply from `git push` itself. Each of the gate's
+// PowerShell array splats (`gh @a`); a rate-limit reply from `git push` itself; GH_REPO set where
+// the gate can't see it (a file the shell sources). Each of the gate's
 // own gh and git calls has a 15-second limit, but the calls for one decision have no overall limit.
 // The MCP login is checked through gh's login, which may differ from the MCP server's token.
 
@@ -141,6 +144,7 @@ const STDIN_NAMES = new Set(['-', '/dev/stdin', '/dev/fd/0', '/proc/self/fd/0', 
 const isNetworkPath = (p) => /^[\\/]{2}/.test(String(p || ''));
 // Variables that make gh write as another account than the one the gate looked up.
 const GH_ENV = /^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|GH_CONFIG_DIR|GH_HOST)=/;
+const GH_REPO_SET = /^GH_REPO=/;
 
 // Rule, plan, decision and checklist files (paths relative to the project, forward slashes).
 // Compared in lower case: Windows paths are not case-sensitive.
@@ -599,7 +603,7 @@ function commandStart(words, mode, ctx) {
   let i = 0;
   while (i < words.length) {
     const w = words[i];
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { if (GH_ENV.test(w)) ctx.ghEnv = true; i++; continue; }
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { if (GH_ENV.test(w)) ctx.ghEnv = true; if (GH_REPO_SET.test(w)) ctx.ghRepoEnv = true; i++; continue; }
     if (mode === 'ps' && /^\$[\w:]+$/.test(w) && words[i + 1] === '=') { i += 2; continue; }
     if (PREFIX_WORDS.has(w.toLowerCase())) { i++; continue; }
     const p = programName(w);
@@ -639,6 +643,9 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
     // PowerShell `$r=gh ...`: the value is the command's first word.
     // `export GH_TOKEN=...` and PowerShell `$env:GH_TOKEN = ...` change gh's account for what follows.
     if (words.some((x) => GH_ENV.test(x) || /^\$env:(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|GH_CONFIG_DIR|GH_HOST)\b/i.test(x))) ctx.ghEnv = true;
+    // `GH_REPO=x gh`, `export GH_REPO=x`, `env GH_REPO=x gh` and `$env:GH_REPO = 'x'` change the
+    // repository gh writes to for what follows (Codex, PR #676, eca8eb2).
+    if (words.some((x) => GH_REPO_SET.test(x) || /^\$env:GH_REPO\b/i.test(x))) ctx.ghRepoEnv = true;
     if (mode === 'ps' && /^\$[\w:]+=./.test(words[0] || '')) words = [words[0].slice(words[0].indexOf('=') + 1), ...words.slice(1)];
     const w = words.slice(commandStart(words, mode, ctx));
     if (ctx.opaque) {
@@ -684,6 +691,7 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
       if (prog === 'gh' && !hit.dir) { hit.dir = ctx.dir; hit.dirUnknown = ctx.unplaced; hit.networkDir = !!ctx.networkDir; }
       if (ctx.stdinBody && hit.text) { hit.text.push(...stdinTexts(command)); hit.stdinBody = true; ctx.stdinBody = false; }
       if (ctx.ghEnv) hit.ghEnv = true;
+      if (ctx.ghRepoEnv) hit.ghRepoEnv = true;
       hit.shell = { raw: ctx.command, mode: ctx.mode, levels: levelsHere };
       hits.push(hit);
     }
@@ -820,6 +828,8 @@ function realFacts(cwd) {
       if (!m) throw new Error(`could not read the repository from origin (${url})`);
       return `${m[1]}/${m[2]}`;
     },
+    // GH_REPO as the session has it, which gh uses in place of the directory's repository.
+    ghRepoEnv() { return process.env.GH_REPO || null; },
     // Every changed file in the worktree, not only the staged ones: the hook runs before the whole
     // command, so in `git add -A && git commit` nothing is staged yet when it looks.
     stagedFiles(dir = cwd) {
@@ -922,8 +932,18 @@ function checkAdded(added, notices) {
 // runs in, never the hook's own folder (Codex, PR #676: a check read repository A for a write to B).
 // A `gh api repos/{owner}/{repo}/...` route names no repository: gh fills the placeholders from
 // the directory it runs in, so it is read from there too.
+// GH_REPO ([HOST/]OWNER/REPO) takes the directory's place for gh, {owner}/{repo} included (`gh help
+// environment`; Codex, PR #676, eca8eb2): one the command sets can't be read before it runs, so it
+// is refused; one the session already has is the repository read.
 function hitRepo(hit, env) {
   if (hit.repo && !/[{}]/.test(hit.repo)) return hit.repo;
+  if (hit.ghRepoEnv) refuse('the gate can\'t tell which repository this GitHub write goes to: the command sets GH_REPO, which gh uses in place of the directory\'s repository. Name the repository with -R, or in the API route, instead.');
+  const set = typeof env.facts.ghRepoEnv === 'function' ? env.facts.ghRepoEnv() : null;
+  if (set) {
+    const m = /^(?:[^/\s]+\/)?([^/\s]+)\/([^/\s]+)$/.exec(String(set).trim());
+    if (!m) refuse(`the gate can't tell which repository this GitHub write goes to: GH_REPO is set to ${JSON.stringify(String(set).slice(0, 60))}, which isn't OWNER/REPO. Name the repository with -R, or in the API route.`);
+    return `${m[1]}/${m[2]}`;
+  }
   if (hit.dirUnknown) refuse('the gate can\'t tell which repository this GitHub write goes to (a directory change to a variable path). Run it from the repository\'s own directory, or name the repository with -R.');
   return env.facts.repo(hit.dir);
 }

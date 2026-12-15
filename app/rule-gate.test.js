@@ -1143,6 +1143,53 @@ console.log('rule gate: rework run 10 fixes');
   }
 }
 
+console.log('rule gate: GH_REPO (Codex, PR #676, eca8eb2)');
+{
+  // GH_REPO picks the repository gh writes to in place of the directory's (`gh help environment`),
+  // so a READY TO MERGE claim must not be checked against the directory's origin when it is set.
+  const seen = [];
+  const green = { author: 'ABlueAgent', headSha: HEAD, checks: [{ name: 'App tests (Windows)', status: 'completed', conclusion: 'success' }], opusReview: true, codexThumb: true };
+  const facts = { repo: () => 'o/a', prFacts: (repo) => { seen.push(repo); return repo === 'o/b' ? { ...green, codexThumb: false } : green; } };
+  const withBodies = (e) => { fs.writeFileSync(path.join(e.projectDir, 'ready.md'), 'READY TO MERGE\n'); fs.writeFileSync(path.join(e.projectDir, 'plain.md'), 'hello\n'); return e; };
+  const env = withBodies(acked({ facts }));
+  const ps = (command) => ({ hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: { command } });
+  for (const [label, input] of [
+    ['an inline assignment', bash('GH_REPO=o/b gh pr comment 5 --body-file ready.md')],
+    ['export', bash('export GH_REPO=o/b; gh pr comment 5 --body-file ready.md')],
+    ['env', bash('env GH_REPO=o/b gh pr comment 5 --body-file ready.md')],
+    ['a gh api route with placeholders', bash('GH_REPO=o/b gh api repos/{owner}/{repo}/issues/5/comments -F body=@ready.md')],
+    ['PowerShell $env:', ps("$env:GH_REPO = 'o/b'; gh pr comment 5 --body-file ready.md")],
+  ]) {
+    seen.length = 0;
+    const r = gate.decide(input, env);
+    assert(r.code === 2 && r.stderr.includes('GH_REPO') && !seen.includes('o/a'), `HR-9: a READY TO MERGE write that sets GH_REPO is refused, not checked against the directory's repository (${label})`);
+  }
+  // -R names the repository even when the command also sets GH_REPO, as for gh.
+  seen.length = 0;
+  let r = gate.decide(bash('GH_REPO=o/b gh pr comment 5 -R o/a --body-file ready.md'), env);
+  assert(r.code === 0 && seen.includes('o/a'), 'HR-9: -R still names the repository when the command also sets GH_REPO');
+  // A write that sets GH_REPO but claims nothing isn't refused for it.
+  r = gate.decide(bash('GH_REPO=o/b gh pr comment 5 --body-file plain.md'), env);
+  assert(r.code === 0, 'a comment that sets GH_REPO but makes no READY TO MERGE claim still passes');
+  // GH_REPO the session already has is the repository checked, with or without its host.
+  for (const value of ['o/b', 'github.com/o/b']) {
+    seen.length = 0;
+    const envSet = withBodies(acked({ facts: { ...facts, ghRepoEnv: () => value } }));
+    r = gate.decide(bash('gh pr comment 5 --body-file ready.md'), envSet);
+    assert(r.code === 2 && r.stderr.includes('HR-9') && seen.includes('o/b') && !seen.includes('o/a'), `HR-9: the session's GH_REPO (${value}) is the repository a READY TO MERGE claim is checked against`);
+  }
+  r = gate.decide(bash('gh pr comment 5 --body-file ready.md'), withBodies(acked({ facts: { ...facts, ghRepoEnv: () => 'not-a-repo' } })));
+  assert(r.code === 2 && r.stderr.includes('GH_REPO'), 'HR-9: a session GH_REPO that isn\'t OWNER/REPO is refused');
+  // The real facts read GH_REPO from the environment.
+  const before = process.env.GH_REPO;
+  const real = gate.realFacts(env.projectDir);
+  process.env.GH_REPO = 'o/b';
+  assert(typeof real.ghRepoEnv === 'function' && real.ghRepoEnv() === 'o/b', 'the real facts read GH_REPO from the environment');
+  delete process.env.GH_REPO;
+  assert(typeof real.ghRepoEnv === 'function' && real.ghRepoEnv() === null, 'the real facts give no GH_REPO when it isn\'t set');
+  if (before !== undefined) process.env.GH_REPO = before;
+}
+
 // --- wiring -------------------------------------------------------------------------------------
 console.log('rule gate: wiring in .claude/settings.json');
 {
