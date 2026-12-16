@@ -1190,6 +1190,88 @@ console.log('rule gate: GH_REPO (Codex, PR #676, eca8eb2)');
   if (before !== undefined) process.env.GH_REPO = before;
 }
 
+console.log('rule gate: rework run 12 fixes');
+{
+  // Prefixes that bash or PowerShell runs past to the command, which the gate at 35cc4fc read as the
+  // program and so let the write through: an assignment with "+=" or a subscript (bash runs the
+  // command even when the subscript isn't valid), `time -p`, `coproc`, and PowerShell's assignment
+  // operators other than a spaced or attached "=".
+  const env = makeEnv();
+  fs.writeFileSync(path.join(env.projectDir, 'r.md'), 'body');
+  const H = 'gh pr comment 5 --body-file r.md';
+  const ps = (command) => ({ hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: { command } });
+  for (const [label, input] of [
+    ['X+=1', bash(`A+=1 ${H}`)],
+    ['A[0]=1', bash(`A[0]=1 ${H}`)],
+    ['A[0]+=1', bash(`A[0]+=1 ${H}`)],
+    ['a subscript bash calls invalid', bash(`A["x y"]=2 ${H}`)],
+    ['X+=1 and X=1', bash(`A+=1 B=2 ${H}`)],
+    ['time -p', bash(`time -p ${H}`)],
+    ['time -p --', bash(`time -p -- ${H}`)],
+    ['GNU time -f', bash(`/usr/bin/time -f %e ${H}`)],
+    ['coproc', bash(`coproc ${H}`)],
+    ['coproc NAME { }', bash(`coproc C { ${H}; }`)],
+    ['PowerShell $r +=', ps(`$r += ${H}`)],
+    ['PowerShell $r+=', ps(`$r+=${H}`)],
+    ['PowerShell $r= and a space', ps(`$r= ${H}`)],
+    ['PowerShell a space and =gh', ps(`$r =${H}`)],
+    ['PowerShell ??=', ps(`$r ??= ${H}`)],
+    ['PowerShell ${r} =', ps(`\${r} = ${H}`)],
+    ['PowerShell [string]$r =', ps(`[string]$r = ${H}`)],
+    ['PowerShell $a[0] =', ps(`$a[0] = ${H}`)],
+    ['PowerShell $a.b =', ps(`$a.b = ${H}`)],
+  ]) {
+    const r = gate.decide(input, env);
+    assert(r.code === 2 && r.stderr.includes('comment (5) needs your acknowledgement'), `a GitHub write after ${label} is seen and needs its acknowledgement`);
+  }
+  let r = gate.decide(bash('A+=1 git push origin claude/test-branch'), env);
+  assert(r.code === 2 && r.stderr.includes('push (claude/test-branch) needs your acknowledgement'), 'a push after X+=1 is seen and needs its acknowledgement');
+  // Commands after the same prefixes with no GitHub write still pass.
+  for (const cmd of ['A+=1 echo hi', 'A[0]=1 ls', 'time -p ls', 'coproc C { sleep 0; }']) {
+    r = gate.decide(bash(cmd), env);
+    assert(r.code === 0, `${cmd} still passes`);
+  }
+  r = gate.decide(ps('$r += Get-Date'), env);
+  assert(r.code === 0, 'PowerShell $r += Get-Date still passes');
+
+  // HR-3: gh's account variables set in spellings other than X=value.
+  const envA = acked();
+  fs.writeFileSync(path.join(envA.projectDir, 'r.md'), 'body');
+  for (const input of [bash(`GH_TOKEN+=x ${H}`), bash(`GH_TOKEN[0]=x ${H}`), bash(`read GH_TOKEN; ${H}`), bash(`printf -v GH_TOKEN x; ${H}`),
+    bash(`unset GH_HOST; ${H}`), ps(`\${env:GH_TOKEN} = 'x'; ${H}`), ps(`Set-Item Env:GH_TOKEN x; ${H}`)]) {
+    r = gate.decide(input, envA);
+    assert(r.code === 2 && r.stderr.includes('HR-3'), `HR-3: a write after ${input.tool_input.command.split(';')[0]} is refused`);
+  }
+  // Text with spaces that names a variable, such as an inline body, isn't counted.
+  r = gate.decide(comment(5, 'set GH_TOKEN in the app'), envA);
+  assert(r.code === 0, 'a comment whose inline body names GH_TOKEN still passes');
+
+  // HR-9: GH_REPO set or cleared in spellings other than GH_REPO=value; the claim isn't checked
+  // against the directory's repository.
+  const seen = [];
+  const green = { author: 'ABlueAgent', headSha: HEAD, checks: [{ name: 'App tests (Windows)', status: 'completed', conclusion: 'success' }], opusReview: true, codexThumb: true };
+  const facts = { repo: () => 'o/a', prFacts: (repo) => { seen.push(repo); return green; } };
+  const withBodies = (e) => { fs.writeFileSync(path.join(e.projectDir, 'ready.md'), 'READY TO MERGE\n'); fs.writeFileSync(path.join(e.projectDir, 'plain.md'), 'hello\n'); return e; };
+  const envR = withBodies(acked({ facts }));
+  const R = 'gh pr comment 5 --body-file ready.md';
+  for (const input of [bash(`GH_REPO+=x ${R}`), bash(`export GH_REPO+=x; ${R}`), bash(`read GH_REPO < plain.md; ${R}`), bash(`printf -v GH_REPO o/b; ${R}`),
+    bash(`for GH_REPO in o/b; do ${R}; done`), bash(`unset GH_REPO; ${R}`), bash(`env -u GH_REPO ${R}`),
+    ps(`\${env:GH_REPO} = 'o/b'; ${R}`), ps(`Set-Item Env:GH_REPO o/b; ${R}`), ps(`[Environment]::SetEnvironmentVariable('GH_REPO', 'o/b'); ${R}`)]) {
+    seen.length = 0;
+    r = gate.decide(input, envR);
+    assert(r.code === 2 && r.stderr.includes('sets or names GH_REPO') && !seen.includes('o/a'), `HR-9: a READY TO MERGE write after ${input.tool_input.command.split(';')[0]} is refused, not checked against the directory's repository`);
+  }
+  seen.length = 0;
+  r = gate.decide(bash(`unset GH_REPO; gh pr comment 5 -R o/a --body-file ready.md`), envR);
+  assert(r.code === 0 && seen.includes('o/a'), 'HR-9: -R still names the repository after unset GH_REPO');
+  // A session GH_REPO on a host other than github.com is refused, not read as github.com's.
+  seen.length = 0;
+  r = gate.decide(bash(R), withBodies(acked({ facts: { ...facts, ghRepoEnv: () => 'ghe.example.com/o/b' } })));
+  assert(r.code === 2 && r.stderr.includes('on github.com') && seen.length === 0, 'HR-9: a session GH_REPO on another host is refused');
+  r = gate.decide(bash(R), withBodies(acked({ facts: { ...facts, ghRepoEnv: () => 'GitHub.com/o/b' } })));
+  assert(r.code === 0 && seen.includes('o/b'), 'HR-9: a session GH_REPO on github.com, any case, is read');
+}
+
 // --- wiring -------------------------------------------------------------------------------------
 console.log('rule gate: wiring in .claude/settings.json');
 {

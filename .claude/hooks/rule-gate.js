@@ -88,8 +88,9 @@
 // changed file in the worktree), which every shell-made edit has to pass before it can be pushed.
 // Wrappers `bash -c` (and `-lc` and other flag groups holding c), `sh -c`, `pwsh -Command` (and its
 // prefixes, `-CommandWithArgs` too), `powershell -Command` and `cmd /c` are unwrapped; leading
-// variable assignments (`X=1`, PowerShell `$r = `), `env`, `xargs`, `nice`, `timeout`, `stdbuf`,
-// `command`, `exec` and loop or conditional words (`do`, `then`, `else` and so on) are skipped.
+// variable assignments (`X=1`, `X+=1`, `A[k]=1`, PowerShell `$r = `, `$r += `), `env`, `xargs`, `nice`,
+// `timeout`, `stdbuf`, `time`, `command`, `exec`, `coproc` and loop or conditional words (`do`,
+// `then`, `else` and so on) are skipped.
 //
 // Known gaps (it guards honest sessions, like account-guard.js; not a security boundary): the gate's
 // own state in .mako-rule-gate/ can be written by a shell command; a command whose program name is
@@ -98,7 +99,8 @@
 // stdin (both refused, since they can't be read); `curl` to api.github.com; a GitHub write from a
 // script or an npm script; `gh` and git aliases; short options with the value attached (`-b"x"`);
 // PowerShell array splats (`gh @a`); a rate-limit reply from `git push` itself; GH_REPO set where
-// the gate can't see it (a file the shell sources). Each of the gate's
+// the gate can't see it (a file the shell sources); a wrapper program the gate doesn't list above
+// (`setsid`, `chrt`, `flock`, `su -c` and the like). Each of the gate's
 // own gh and git calls has a 15-second limit, but the calls for one decision have no overall limit.
 // The MCP login is checked through gh's login, which may differ from the MCP server's token.
 
@@ -142,9 +144,20 @@ const STDIN_NAMES = new Set(['-', '/dev/stdin', '/dev/fd/0', '/proc/self/fd/0', 
 // A network path (`\\host\share`, `//host/x`, `\\?\UNC\...`): the hook runs before the command is
 // approved, so it never opens one the command names (account-guard.js does the same).
 const isNetworkPath = (p) => /^[\\/]{2}/.test(String(p || ''));
-// Variables that make gh write as another account than the one the gate looked up.
-const GH_ENV = /^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|GH_CONFIG_DIR|GH_HOST)=/;
-const GH_REPO_SET = /^GH_REPO=/;
+// A shell assignment before a command: `X=1`, `X+=1`, `A[k]=1` or `A[k]+=1`. Bash runs the command
+// after any of them, even when the subscript isn't valid (rework run 12).
+const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*(\[.*\])?\+?=/;
+// A word without spaces that names a variable, in any spelling that sets or clears it (`X=`, `X+=`,
+// `export X`, `read X`, `printf -v X`, `unset X`, `env -u X`, `$env:X`, `${env:X}`, `Env:X`, `'X'`
+// in a .NET call): the gate can't tell the value gh will use (rework run 12). Text with spaces,
+// such as an inline body, isn't counted.
+const namesVar = (names) => {
+  const re = new RegExp(`(?<![A-Za-z0-9_])(${names})(?![A-Za-z0-9_])`, 'i');
+  return { test: (w) => !/\s/.test(w) && re.test(w) };
+};
+// Variables that make gh write as another account than the one the gate looked up, and GH_REPO.
+const GH_ENV = namesVar('GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|GH_CONFIG_DIR|GH_HOST');
+const GH_REPO_SET = namesVar('GH_REPO');
 
 // Rule, plan, decision and checklist files (paths relative to the project, forward slashes).
 // Compared in lower case: Windows paths are not case-sensitive.
@@ -520,7 +533,7 @@ const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
 const PWSH = new Set(['pwsh', 'powershell']);
 // Words that run the next word as the command (account-guard.js's PREFIX_WORDS, plus PowerShell's
 // statement keywords and the shell's grouping words).
-const PREFIX_WORDS = new Set(['sudo', 'builtin', 'nohup', 'time', 'then', 'do', 'else', 'elif', 'if', 'while',
+const PREFIX_WORDS = new Set(['sudo', 'builtin', 'nohup', 'then', 'do', 'else', 'elif', 'if', 'while',
   'until', '!', '{', '}', '(', ')', '&', '.', 'return', 'throw', 'exit']);
 // Wrappers with options before the command, and which of their options take a value.
 const WRAPPERS = {
@@ -528,6 +541,8 @@ const WRAPPERS = {
   xargs: ['-a', '-d', '-E', '-I', '-L', '-n', '-P', '-s', '--arg-file', '--delimiter', '--eof', '--max-lines', '--max-args', '--max-procs', '--max-chars'],
   nice: ['-n', '--adjustment'], timeout: ['-s', '--signal', '-k', '--kill-after'], stdbuf: ['-i', '-o', '-e'],
   command: [], exec: ['-a'],
+  // bash's `time -p` and GNU time's options (rework run 12).
+  time: ['-f', '--format', '-o', '--output'],
 };
 // Programs that run text as a command, which the gate can't read word by word.
 const RUNS_TEXT = new Set(['eval', 'iex', 'invoke-expression', 'start-process', 'saps', 'start', 'invoke-command', 'icm']);
@@ -540,7 +555,7 @@ function simpleCommands(command, mode, depth = 0) {
   const out = [];
   for (let words of commandWords(command, mode, require('./account-guard.js').scanContext())) {
     words = words.filter((x) => typeof x === 'string');
-    if (mode === 'ps' && /^\$[\w:]+=./.test(words[0] || '')) words = [words[0].slice(words[0].indexOf('=') + 1), ...words.slice(1)];
+    if (mode === 'ps') words = psAssigned(words);
     const w = words.slice(commandStart(words, mode, {}));
     if (!w.length) continue;
     const p = programName(w[0]);
@@ -598,13 +613,28 @@ function writesFile(ctx, base) {
   });
 }
 
+// A PowerShell statement that starts with a variable or a type (`$r`, `${r}`, `$a[0]`, `$a.b`,
+// `[string]$r`) is an expression; when it assigns (`=`, `+=`, `-=`, `*=`, `/=`, `%=`, `??=`, spaced
+// or attached), the command is what follows the operator, after any further assignments (`$x = $y =
+// gh ...`) (rework run 12).
+function psAssigned(words) {
+  for (let n = 0; n < 8 && /^[$[]/.test(words[0] || ''); n++) {
+    const k = words.findIndex((x) => x.includes('='));
+    if (k < 0) return words;
+    const rest = words[k].slice(words[k].indexOf('=') + 1);
+    words = rest ? [rest, ...words.slice(k + 1)] : words.slice(k + 1);
+  }
+  return words;
+}
+
 // The index where a simple command's program starts, past assignments, keywords and wrappers.
 function commandStart(words, mode, ctx) {
   let i = 0;
   while (i < words.length) {
     const w = words[i];
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) { if (GH_ENV.test(w)) ctx.ghEnv = true; if (GH_REPO_SET.test(w)) ctx.ghRepoEnv = true; i++; continue; }
-    if (mode === 'ps' && /^\$[\w:]+$/.test(w) && words[i + 1] === '=') { i += 2; continue; }
+    if (ASSIGN.test(w)) { i++; continue; }
+    // `coproc NAME { ... }`: NAME names the coprocess when a compound command follows.
+    if (w === 'coproc') { i += /^[{(]/.test(words[i + 2] || '') ? 2 : 1; continue; }
     if (PREFIX_WORDS.has(w.toLowerCase())) { i++; continue; }
     const p = programName(w);
     if (!Object.prototype.hasOwnProperty.call(WRAPPERS, p)) return i;
@@ -640,13 +670,13 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
   if (unsure) hits.push({ action: 'opaque', reason: unsure });
   for (let words of all) {
     words = words.filter((w) => typeof w === 'string');
-    // PowerShell `$r=gh ...`: the value is the command's first word.
     // `export GH_TOKEN=...` and PowerShell `$env:GH_TOKEN = ...` change gh's account for what follows.
-    if (words.some((x) => GH_ENV.test(x) || /^\$env:(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|GH_CONFIG_DIR|GH_HOST)\b/i.test(x))) ctx.ghEnv = true;
+    if (words.some((x) => GH_ENV.test(x))) ctx.ghEnv = true;
     // `GH_REPO=x gh`, `export GH_REPO=x`, `env GH_REPO=x gh` and `$env:GH_REPO = 'x'` change the
-    // repository gh writes to for what follows (Codex, PR #676, eca8eb2).
-    if (words.some((x) => GH_REPO_SET.test(x) || /^\$env:GH_REPO\b/i.test(x))) ctx.ghRepoEnv = true;
-    if (mode === 'ps' && /^\$[\w:]+=./.test(words[0] || '')) words = [words[0].slice(words[0].indexOf('=') + 1), ...words.slice(1)];
+    // repository gh writes to for what follows (Codex, PR #676, eca8eb2), and `unset GH_REPO` clears it.
+    if (words.some((x) => GH_REPO_SET.test(x))) ctx.ghRepoEnv = true;
+    // PowerShell `$r = gh ...`: the command is what the variable is set to.
+    if (mode === 'ps') words = psAssigned(words);
     const w = words.slice(commandStart(words, mode, ctx));
     if (ctx.opaque) {
       if (/\b(gh|git)\b/i.test(words.join(' '))) hits.push({ action: 'opaque', reason: `${ctx.opaque} runs text the gate can't read word by word` });
@@ -937,12 +967,13 @@ function checkAdded(added, notices) {
 // is refused; one the session already has is the repository read.
 function hitRepo(hit, env) {
   if (hit.repo && !/[{}]/.test(hit.repo)) return hit.repo;
-  if (hit.ghRepoEnv) refuse('the gate can\'t tell which repository this GitHub write goes to: the command sets GH_REPO, which gh uses in place of the directory\'s repository. Name the repository with -R, or in the API route, instead.');
+  if (hit.ghRepoEnv) refuse('the gate can\'t tell which repository this GitHub write goes to: the command sets or names GH_REPO, which gh uses in place of the directory\'s repository. Name the repository with -R, or in the API route, instead.');
   const set = typeof env.facts.ghRepoEnv === 'function' ? env.facts.ghRepoEnv() : null;
   if (set) {
-    const m = /^(?:[^/\s]+\/)?([^/\s]+)\/([^/\s]+)$/.exec(String(set).trim());
-    if (!m) refuse(`the gate can't tell which repository this GitHub write goes to: GH_REPO is set to ${JSON.stringify(String(set).slice(0, 60))}, which isn't OWNER/REPO. Name the repository with -R, or in the API route.`);
-    return `${m[1]}/${m[2]}`;
+    const m = /^(?:([^/\s]+)\/)?([^/\s]+)\/([^/\s]+)$/.exec(String(set).trim());
+    // A host other than github.com is another server, which the gate's reads can't reach (rework run 12).
+    if (!m || (m[1] && m[1].toLowerCase() !== 'github.com')) refuse(`the gate can't tell which repository this GitHub write goes to: GH_REPO is set to ${JSON.stringify(String(set).slice(0, 60))}, which isn't OWNER/REPO on github.com. Name the repository with -R, or in the API route.`);
+    return `${m[2]}/${m[3]}`;
   }
   if (hit.dirUnknown) refuse('the gate can\'t tell which repository this GitHub write goes to (a directory change to a variable path). Run it from the repository\'s own directory, or name the repository with -R.');
   return env.facts.repo(hit.dir);
@@ -1057,7 +1088,7 @@ function decideHit(hit, env, notices) {
   if (fs.existsSync(path.join(sessionDir(env), 'STOP-rate-limit'))) {
     refuse('HR-4: a GitHub reply in this session reported a rate limit or abuse detection. Stop every GitHub write and tell Blue ("NOT READY: GitHub rate limit"); never retry in a loop.');
   }
-  if (hit.ghEnv) refuse('HR-3: this command sets GH_TOKEN, GITHUB_TOKEN, GH_CONFIG_DIR or GH_HOST, so gh may write as another account than the one the gate checked. Use the session\'s own gh login.');
+  if (hit.ghEnv) refuse('HR-3: this command sets or names GH_TOKEN, GITHUB_TOKEN, GH_CONFIG_DIR or GH_HOST, so gh may write as another account than the one the gate checked. Use the session\'s own gh login.');
   if (hit.badRef) refuse('a push ref that starts with "-" can\'t be checked (git would read it as an option). Push a branch by its name: `git push origin <branch>`.');
   const unread = unreadableText(hit);
   if (unread) refuse(`the gate can't read the text this GitHub write sends: ${unread}. Write the text to a file in an earlier call and pass the file (--body-file <file>, -F body=@<file> or --input <file>).`);
