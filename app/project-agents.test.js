@@ -417,6 +417,7 @@ if (sharedBlocks.length > 0) {
     'a Codex finding is only fixed or answered with evidence that it is wrong, never filed to ship (hard rule 9)',
     'Answer each open finding in the PR with its reasoning, file the rest as an issue, and go on to step 5',
     'A high finding or a security finding is never shipped open',
+    'never shipped open (a way past a hook that reads command text, closed as the severity scale\'s D-138 bullet says, is answered, not open)',
     'taking the change the finding is about out of the PR in one push, which the extra delta run checks',
     'A CRITICAL finding follows "How a CRITICAL finding is handled" instead.',
     'One more small fix of the open findings (a few lines, in files the PR already changes) in one push',
@@ -871,10 +872,12 @@ if (sharedBlocks.length > 0) {
     ['(`.claude/hooks/account-guard.js`, `.claude/hooks/account-guard-push.js`, and any rule gate like them added later)', 'names both hooks and later rule gates'],
     [CAP, 'the cap and the three walls'],
     ['If nothing outside the hook stops the result, the scale above stands, CRITICAL included.', 'no wall: the scale stands, CRITICAL included'],
-    ["A change that removes or loosens one of the hook's own checks is not a way past it, and keeps its rank.", 'a weakened hook keeps its rank'],
-    ['naming that wall and how it was verified (a ticked BLUE-CHECKLIST.md step, a test, or a primary source', 'the answer names the wall and its verification'],
+    ["A change that removes or loosens one of the hook's own checks, or makes the hook let a command through when it errors or can't read it, is not a way past it, and keeps its rank.", 'a weakened or fail-open hook keeps its rank'],
+    ['The reviewer names the wall and also gives the rank the finding would have without it.', 'the reviewer gives the uncapped rank'],
+    ['naming that wall and how it was verified (a ticked BLUE-CHECKLIST.md step, a test, or a primary source such as GitHub\'s rules API, read that day)', 'the answer names the wall and a verification made that day'],
+    ['an exception to "One small last fix", where a security finding is otherwise never shipped open', 'the exception to "One small last fix" is stated'],
+    ["A wall the builder can't verify that way doesn't count: the finding takes the rank the reviewer gave it without the cap, and a CRITICAL one follows \"How a CRITICAL finding is handled\"", 'an unverified wall falls back to the uncapped rank and CRITICAL handling'],
     ['files it as an issue that gives only its title and severity (hard rule 6)', 'the issue keeps to hard rule 6'],
-    ["A wall the builder can't verify that way doesn't count", 'an unverified wall does not cap it'],
     ["Codex's findings still follow hard rule 9", 'hard rule 9 unchanged for Codex'],
     ['builder\'s reading of D-138, for Blue to check', 'the closing is marked as the builder\'s reading'],
   ]) assert(capText.includes(needle), `AGENTS.md D-138 cap: ${label}`);
@@ -886,12 +889,17 @@ if (sharedBlocks.length > 0) {
     assert(text.includes('**A way past a hook that reads command text** (AGENTS.md "The review loop"; D-138, Blue, 2026-12-14)')
       && text.includes('`.claude/hooks/account-guard.js`, `.claude/hooks/account-guard-push.js` or a later rule gate like them')
       && text.includes(CAP)
-      && text.includes('Name that wall in the finding, and say "not verified" when you can\'t check it from the repository; the builder verifies it.')
+      && text.includes('Name that wall in the finding, say "not verified" when you can\'t check it from the repository, and give the rank the finding would have without the cap')
+      && text.includes('the builder verifies the wall.')
+      && text.includes('If nothing outside the hook stops the result, rank it as')
       && text.includes('CRITICAL included.')
-      && text.includes("A change that removes or loosens one of the hook's own checks is not a way past it, and keeps its rank."),
-      `${name} carries the D-138 cap, its walls, the no-wall fallback and the weakened-hook exclusion`);
+      && text.includes("A change that removes or loosens one of the hook's own checks, or makes the hook let a command through when it errors or can't read it, is not a way past it, and keeps its rank."),
+      `${name} carries the D-138 cap, its walls, the uncapped rank, the no-wall fallback and the weakened or fail-open hook exclusion`);
   }
-  assert(blocks.every((b) => b.includes('One exception to that last sentence:') && b.indexOf('whatever the check says') < b.indexOf('**A way past a hook')),
+  assert(blocks.every((b) => {
+    const last = b.indexOf('a finding that meets the CRITICAL definition is CRITICAL whatever the check says.');
+    return last !== -1 && b.includes('One exception to that last sentence:') && last < b.indexOf('**A way past a hook');
+  }),
     'the shared block states the cap as the one exception to "CRITICAL whatever the check says"');
 
   const decisions = fs.readFileSync(path.join(repoRoot, 'docs', 'DECISIONS.md'), 'utf8');

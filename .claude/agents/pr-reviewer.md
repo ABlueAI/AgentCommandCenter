@@ -180,10 +180,12 @@ The scale is AGENTS.md's ("The review loop"), set by Blue on 2026-11-16.
   2026-12-14): a finding that shows a command form `.claude/hooks/account-guard.js`,
   `.claude/hooks/account-guard-push.js` or a later rule gate like them doesn't catch ranks MEDIUM at
   most when something outside the hook already stops the result: GitHub's rules on `main`, a token's
-  limits, or a separate Windows user. Name that wall in the finding, and say "not verified" when you
-  can't check it from the repository; the builder verifies it. If nothing outside the hook stops the
-  result, rank it as this list says, CRITICAL included. A change that removes or loosens one of the
-  hook's own checks is not a way past it, and keeps its rank.
+  limits, or a separate Windows user. Name that wall in the finding, say "not verified" when you
+  can't check it from the repository, and give the rank the finding would have without the cap (for
+  example "MEDIUM (D-138 cap; CRITICAL without the wall)"); the builder verifies the wall. If nothing
+  outside the hook stops the result, rank it as this list says, CRITICAL included. A change that
+  removes or loosens one of the hook's own checks, or makes the hook let a command through when it
+  errors or can't read it, is not a way past it, and keeps its rank.
 - **HIGH:** a bug, a security weakness or guardrail gap short of CRITICAL, or a TLDR claim that's
   false. Blocks the PR.
 - **MEDIUM:** a likely problem, a missing test, a broken rule from check 5, a place from check 6

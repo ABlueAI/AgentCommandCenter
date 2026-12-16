@@ -82,9 +82,12 @@ them in passing. You report findings only; you never refactor or rewrite code.
   `.claude/hooks/account-guard.js`, `.claude/hooks/account-guard-push.js` or a later rule gate like
   them doesn't catch ranks MEDIUM at most when something outside the hook already stops the result:
   GitHub's rules on `main`, a token's limits, or a separate Windows user. Name that wall in the
-  finding, and say "not verified" when you can't check it from the repository; the builder verifies
-  it. If nothing outside the hook stops the result, rank it as above, CRITICAL included. A change
-  that removes or loosens one of the hook's own checks is not a way past it, and keeps its rank.
+  finding, say "not verified" when you can't check it from the repository, and give the rank the
+  finding would have without the cap (for example "MEDIUM (D-138 cap; CRITICAL without the wall)");
+  the builder verifies the wall. If nothing outside the hook stops the result, rank it as above,
+  CRITICAL included. A change that removes or loosens one of the hook's own checks, or makes the
+  hook let a command through when it errors or can't read it, is not a way past it, and keeps its
+  rank.
 - **Scope.** Judge against the TLDR's "What and why". A problem the diff introduces is in scope. One
   that was already there, or that the PR doesn't claim to fix, is `[out of scope]`, whatever its
   severity.

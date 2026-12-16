@@ -345,15 +345,19 @@ mostly low, findings. Every PR follows it, including the builder's own fixes.
     A finding that shows a way past one (a command form it doesn't catch) ranks MEDIUM at most when
     something outside the hook already stops the result: GitHub's rules on `main`, a token's limits,
     or a separate Windows user. If nothing outside the hook stops the result, the scale above
-    stands, CRITICAL included. A change that removes or loosens one of the hook's own checks is not
-    a way past it, and keeps its rank. How such a finding closes (builder's reading of D-138, for
-    Blue to check; docs/DECISIONS.md, 2026-12-16): the builder answers it in the PR by naming that
-    wall and how it was verified (a ticked BLUE-CHECKLIST.md step, a test, or a primary source such
-    as GitHub's rules API, read that day), then files it as an issue that gives only its title and
-    severity (hard rule 6). Answered that way, it is not open and doesn't hold the PR, at the last
-    run allowed too ("One small last fix"). A wall the builder can't verify that way doesn't count:
-    the finding is ranked on the scale above. This ranks the Claude reviewers' findings; Codex's
-    findings still follow hard rule 9.
+    stands, CRITICAL included. A change that removes or loosens one of the hook's own checks, or
+    makes the hook let a command through when it errors or can't read it, is not a way past it,
+    and keeps its rank. The reviewer names the wall and also gives the rank the finding would have
+    without it. How such a finding closes (builder's reading of D-138, for Blue to check;
+    docs/DECISIONS.md, 2026-12-16): the builder answers it in the PR by naming that wall and how it
+    was verified (a ticked BLUE-CHECKLIST.md step, a test, or a primary source such as GitHub's
+    rules API, read that day), then files it as an issue that gives only its title and severity
+    (hard rule 6). Answered that way, it is not open and doesn't hold the PR, at the last run
+    allowed too: an exception to "One small last fix", where a security finding is otherwise never
+    shipped open. A wall the builder can't verify that way doesn't count: the finding takes the
+    rank the reviewer gave it without the cap, and a CRITICAL one follows "How a CRITICAL finding
+    is handled". This ranks the Claude reviewers' findings; Codex's findings still follow hard
+    rule 9.
   - **How a CRITICAL finding is handled** (builder's reading of D-090; docs/DECISIONS.md, 2026-11-25). The builder
     doesn't wait for Blue to fix it: it fixes it in the next batch (or answers it with evidence if
     it thinks the finding is wrong) and re-runs the reviewer on that delta. It also tells Blue at
@@ -395,7 +399,8 @@ mostly low, findings. Every PR follows it, including the builder's own fixes.
     `🤖 Claude decided:` in the TLDR. (a) One more small fix of the open findings (a few lines, in
     files the PR already changes) in one push, with one extra delta run on it. (b) Answer each open
     finding in the PR with its reasoning, file the rest as an issue, and go on to step 5. A high
-    finding or a security finding is never shipped open, and a Codex finding is only fixed or
+    finding or a security finding is never shipped open (a way past a hook that reads command text,
+    closed as the severity scale's D-138 bullet says, is answered, not open), and a Codex finding is only fixed or
     answered with evidence that it is wrong, never filed to ship (hard rule 9): for those, (b)
     means taking the change the finding is about out of the PR in one push, which the extra delta
     run checks, and filing that change as an issue. The extra run is once per PR, for (a) or for
