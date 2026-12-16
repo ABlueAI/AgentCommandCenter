@@ -135,25 +135,89 @@ section('1b. Host check (issue #162): only public hosts');
   assert(/^\d+\.\d+\.\d+$/.test(appPkg.dependencies['ipaddr.js'] || ''), 'ipaddr.js is pinned to an exact version');
 }
 
+section('1b. Name lookup before launch, and the browser pin (guard hardening)');
+// Awaited before the summary at the end of the file, so no result here is missed.
+const lookupTests = (async () => {
+  const PUBLIC = '93.184.215.14';
+  const answer = (...addrs) => async () => addrs.map((address) => ({ address, family: address.includes(':') ? 6 : 4 }));
+  const ok = await pr.resolvePageUrl('https://example.com/a', answer(PUBLIC));
+  assert(ok.ok === true && ok.host === 'example.com' && ok.address === PUBLIC && ok.url === 'https://example.com/a', 'a public name with a public address passes, with the address to pin');
+  const v4first = await pr.resolvePageUrl('https://example.com/', answer('2606:2800:21f:cb07:6820:80da:af6b:8b2c', PUBLIC));
+  assert(v4first.ok === true && v4first.address === PUBLIC, 'the pin prefers an IPv4 address');
+  for (const [label, addrs] of [['loopback', ['127.0.0.1']], ['private, after a public one', [PUBLIC, '10.0.0.5']],
+    ['link-local metadata', ['169.254.169.254']], ['IPv6 loopback', ['::1']], ['IPv4-mapped loopback', ['::ffff:127.0.0.1']],
+    ['unique local IPv6', ['fd00::1']], ['unspecified', ['0.0.0.0']]]) {
+    const r = await pr.resolvePageUrl('https://example.com/', answer(...addrs));
+    assert(r.ok === false && r.reason === pr.REASON.RESOLVES_LOCAL, 'a public name that resolves to ' + label + ' is refused');
+  }
+  for (const [label, lookup] of [['an empty answer', async () => []], ['a lookup error', async () => { throw Object.assign(new Error('x'), { code: 'ENOTFOUND' }); }],
+    ['a malformed answer', async () => [{ address: 'not-an-ip' }]], ['a non-array answer', async () => ({ address: PUBLIC })],
+    ['a lookup that throws synchronously', () => { throw new Error('x'); }]]) {
+    const r = await pr.resolvePageUrl('https://example.com/', lookup);
+    assert(r.ok === false && r.reason === pr.REASON.UNRESOLVED && /^[A-Z_]+$/.test(r.cause || ''), label + ' is refused as unresolved, with a short cause');
+  }
+  {
+    const r = await pr.resolvePageUrl('https://example.com/', async () => { throw Object.assign(new Error('x https://example.com/'), { code: 'ENOTFOUND' }); });
+    assert(r.cause === 'ENOTFOUND', 'the cause is the lookup error code only');
+  }
+  {
+    const t0 = Date.now();
+    const r = await pr.resolvePageUrl('https://example.com/', () => new Promise(() => {}), { timeoutMs: 20 });
+    assert(r.ok === false && r.reason === pr.REASON.UNRESOLVED && r.cause === 'TIMEOUT' && Date.now() - t0 < 2000, 'a lookup that never answers is refused after the timeout');
+    assert(pr.LOOKUP_TIMEOUT_MS === 5000, 'the default lookup timeout is 5 seconds');
+  }
+  const ipLiteral = await pr.resolvePageUrl('https://93.184.215.14/', async () => { throw new Error('no lookup for a literal'); });
+  assert(ipLiteral.ok === true && ipLiteral.address === PUBLIC && ipLiteral.host === PUBLIC, 'a public IPv4 literal is its own address, with no lookup');
+  const v6Literal = await pr.resolvePageUrl('https://[2606:2800:21f:cb07:6820:80da:af6b:8b2c]/', answer(PUBLIC));
+  assert(v6Literal.ok === false && v6Literal.reason === pr.REASON.HOST_FORM, 'an IPv6 literal is refused (no tested pin form)');
+  const dotted = await pr.resolvePageUrl('https://example.com./', answer(PUBLIC));
+  assert(dotted.ok === false && dotted.reason === pr.REASON.HOST_FORM, 'a trailing-dot name is refused (the pin is written for the plain name)');
+  const underscore = await pr.resolvePageUrl('https://a_b.example.com/', answer(PUBLIC));
+  assert(underscore.ok === false && underscore.reason === pr.REASON.HOST_FORM, 'a name with a character outside letters, digits, dots and hyphens is refused');
+  const local = await pr.resolvePageUrl('https://localhost/', answer(PUBLIC));
+  assert(local.ok === false && local.reason === pr.REASON.LOCAL_NAME, 'the plain URL check still runs first');
+
+  const args = pr.browserLaunchArgs({ host: 'example.com', address: PUBLIC });
+  assert(JSON.stringify(args) === JSON.stringify(['--host-resolver-rules=MAP example.com ' + PUBLIC + ', MAP * ~NOTFOUND', '--no-proxy-server', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp']),
+    'the pin maps the host to its checked address, fails every other name and turns off the proxy');
+  const v6 = pr.browserLaunchArgs({ host: 'example.com', address: '2606:2800:21f:cb07:6820:80da:af6b:8b2c' });
+  assert(v6[0] === '--host-resolver-rules=MAP example.com [2606:2800:21f:cb07:6820:80da:af6b:8b2c], MAP * ~NOTFOUND', 'an IPv6 address is bracketed');
+  for (const bad of [{ host: 'example.com', address: '127.0.0.1' }, { host: 'example.com, MAP *', address: PUBLIC },
+    { host: 'example.com', address: 'x' }, { host: '', address: PUBLIC }, null]) {
+    let threw = false;
+    try { pr.browserLaunchArgs(bad); } catch (e) { threw = true; }
+    assert(threw, 'browserLaunchArgs refuses ' + JSON.stringify(bad));
+  }
+  assert(JSON.stringify(pr.buildBrowserConfig({ host: 'example.com', address: PUBLIC })) === JSON.stringify({ browser: { launchOptions: { args } } }),
+    'the browser config carries exactly the pin arguments');
+})().catch((e) => { assert(false, 'name lookup tests threw: ' + e.message); });
+
 section('2. MCP config and CLI arguments');
 {
   const abs = path.resolve('/opt/mako/app/node_modules/@playwright/mcp/cli.js');
   const prof = path.resolve('/opt/mako/userData/page-reader/browser-profile');
   const nodeAbs = process.platform === 'win32' ? 'C:\\Program Files\\nodejs\\node.exe' : '/usr/local/bin/node';
-  const cfg = pr.buildMcpConfig({ nodePath: nodeAbs, cliPath: abs, profileDir: prof });
+  const bcfg = path.resolve('/opt/mako/userData/page-reader/browser.json');
+  const cfg = pr.buildMcpConfig({ nodePath: nodeAbs, cliPath: abs, profileDir: prof, browserConfigPath: bcfg });
   assert(Object.keys(cfg.mcpServers).length === 1 && cfg.mcpServers.playwright, 'exactly one MCP server, named playwright');
   const s = cfg.mcpServers.playwright;
   assert(s.type === 'stdio' && s.command === nodeAbs, 'stdio, started by Node\'s full path (no npx download, no command lookup at launch; #584)');
-  assert(JSON.stringify(s.args) === JSON.stringify([abs, '--browser', 'chromium', '--user-data-dir', prof]), 'fixed arguments: chromium and the one persistent profile');
+  assert(JSON.stringify(s.args) === JSON.stringify([abs, '--browser', 'chromium', '--user-data-dir', prof, '--config', bcfg]),
+    'fixed arguments: chromium, the one persistent profile and the browser config that pins the host');
+  {
+    let refused = false;
+    try { pr.buildMcpConfig({ nodePath: nodeAbs, cliPath: abs, profileDir: prof }); } catch (e) { refused = /browserConfigPath must be absolute/.test(e.message); }
+    assert(refused, 'without the pinning browser config the MCP config is refused');
+  }
   for (const bad of ['--port', '--host', '--headless', '--allow-unrestricted-file-access', '--caps', '--isolated', '--extension']) {
     assert(s.args.indexOf(bad) === -1, 'no ' + bad);
   }
   let threw = false;
-  try { pr.buildMcpConfig({ nodePath: nodeAbs, cliPath: 'cli.js', profileDir: prof }); } catch (e) { threw = true; }
+  try { pr.buildMcpConfig({ nodePath: nodeAbs, cliPath: 'cli.js', profileDir: prof, browserConfigPath: bcfg }); } catch (e) { threw = true; }
   assert(threw, 'a relative cli path is refused');
   for (const bad of [undefined, 'node', 'node.exe', './node', 'bin/node', process.platform === 'win32' ? 'C:\\nodejs\\node.cmd' : '/usr/bin/nodejs']) {
     let refused = false;
-    try { pr.buildMcpConfig({ nodePath: bad, cliPath: abs, profileDir: prof }); } catch (e) { refused = /nodePath must be the full path of node/.test(e.message); }
+    try { pr.buildMcpConfig({ nodePath: bad, cliPath: abs, profileDir: prof, browserConfigPath: bcfg }); } catch (e) { refused = /nodePath must be the full path of node/.test(e.message); }
     assert(refused, 'a bare, relative or non-node interpreter is refused: ' + bad);
   }
 
@@ -186,7 +250,7 @@ section('2. MCP config and CLI arguments');
     const body = mainSrc.slice(h, mainSrc.indexOf('\n});', h));
     const ask = body.indexOf("const node = pageReaderMod.mcpNodeCommand(helpers.resolve('node'));");
     const refuse = body.indexOf('if (!node.ok) return { ok: false, error: node.error, hint: node.hint };');
-    const write = body.indexOf('const cfgPath = pageReaderMcpConfigPath();');
+    const write = body.indexOf("const launchDir = path.join(pageReaderLaunchesDir(), crypto.randomBytes(8).toString('hex'));");
     assert(h >= 0 && ask >= 0 && refuse > ask && write > refuse && body.includes('buildMcpConfig({ nodePath: node.nodePath,'),
       'page-reader-prepare resolves node through helper-programs and refuses before any config is written');
     assert(!/findNodeOnPath|process\.env\.PATH/.test(body), 'the handler never reads PATH for node');
@@ -211,6 +275,20 @@ section('2. MCP config and CLI arguments');
     const expected = documented.filter((t) => pr.MCP_TOOLS.indexOf(t) === -1);
     assert(documented.length > 10 && JSON.stringify(pr.DENIED_MCP_TOOLS.slice().sort()) === JSON.stringify(expected),
       'the deny list is every tool the installed @playwright/mcp README documents, minus the two');
+  }
+  // The browser pin reaches Chromium only through `--config` and the config's browser.launchOptions.args:
+  // the installed server must still document both (fails, not skips, when the package is missing).
+  const configTypes = path.join(__dirname, 'node_modules', '@playwright', 'mcp', 'config.d.ts');
+  const hasTypes = fs.existsSync(configTypes);
+  assert(hasTypes, '@playwright/mcp config.d.ts is required for the browser pin check (run npm ci in app)');
+  if (hasTypes) {
+    const types = fs.readFileSync(configTypes, 'utf8');
+    const browserBlock = /\n {2}browser\?: \{([\s\S]*?)\n {2}\};/.exec(types);
+    assert(browserBlock !== null && /\n {4}launchOptions\?: playwright\.LaunchOptions;/.test(browserBlock[1]),
+      'the installed @playwright/mcp config still takes browser.launchOptions (the pin\'s launch arguments)');
+  }
+  if (hasReadme) {
+    assert(/^\| --config <path> \|/m.test(fs.readFileSync(readme, 'utf8')), 'the installed @playwright/mcp README still lists --config <path>');
   }
   assert(pr.psQuote("C:\\Users\\O'Neil\\x.json") === "'C:\\Users\\O''Neil\\x.json'", 'a single quote in a path is doubled');
   // #281 L2: PowerShell reads U+2018, U+2019, U+201A and U+201B as single quotes too.
@@ -469,6 +547,19 @@ if (process.platform === 'win32') {
     && !UNMARKED_WRITE.test("fs.writeFileSync(path.join(dir, pageReaderMod.REPORT_FILE), handoff.fileText, { encoding: 'utf8' });"),
     'S94: the unmarked-write check catches the old write (with its nested path.join) and passes the marked one');
 }
+// Guard hardening: page-reader-prepare looks the host up before launch. The test answers that lookup
+// itself (no network), with a public address for every name but the one below.
+const dnsMod = require('dns');
+const realLookup = dnsMod.promises.lookup;
+dnsMod.promises.lookup = async (name, opts) => {
+  // The real lookup returns one address unless asked for all of them.
+  if (!opts || opts.all !== true) throw new Error('test: the lookup must ask for every address ({ all: true })');
+  if (name === 'nowhere.example.com') throw Object.assign(new Error('lookup failed'), { code: 'ENOTFOUND' });
+  return name === 'rebind.example.com'
+    ? [{ address: '93.184.215.14', family: 4 }, { address: '127.0.0.1', family: 4 }]
+    : [{ address: '93.184.215.14', family: 4 }];
+};
+process.once('exit', () => { dnsMod.promises.lookup = realLookup; });
 
 (async () => {
   require(path.join(__dirname, 'main.js'));
@@ -493,6 +584,21 @@ if (process.platform === 'win32') {
       'main refuses ' + local + ' with a plain hint');
   }
   assert(!fs.existsSync(path.join(USER_DATA, 'page-reader')), 'nothing was written for a local or private URL');
+  {
+    const r = await prepare(good, { url: 'https://rebind.example.com/' });
+    assert(r.ok === false && r.error === pr.REASON.RESOLVES_LOCAL && /public web pages only/.test(r.hint),
+      'main refuses a public name that also resolves to a local address, with the plain hint');
+    assert(!fs.existsSync(path.join(USER_DATA, 'page-reader')), 'nothing was written for a name that resolves locally');
+  }
+  {
+    const r = await prepare(good, { url: 'https://nowhere.example.com/' });
+    assert(r.ok === false && r.error === pr.REASON.UNRESOLVED && /could not look up that site's address/.test(r.hint),
+      'main refuses a name whose lookup fails, with the lookup hint');
+    const r2 = await prepare(good, { url: 'https://example.com./' });
+    assert(r2.ok === false && r2.error === pr.REASON.HOST_FORM && /plain site name \(letters, digits, dots and hyphens\)/.test(r2.hint),
+      'main refuses a host form the pin is not built for, with its own hint');
+    assert(!fs.existsSync(path.join(USER_DATA, 'page-reader')), 'nothing was written for a lookup failure or an unsupported host form');
+  }
 
   const oversized = await prepare(good, { url: ' '.repeat(pr.MAX_URL_LENGTH) + URL_OK });
   assert(oversized?.error === pr.REASON.TOO_LONG, 'a raw oversized request refuses before trimming');
@@ -524,7 +630,13 @@ if (process.platform === 'win32') {
     assert(rel && !rel.startsWith('..') && !path.isAbsolute(rel) && path.basename(r.dir).indexOf('page-reader-') === 0, 'the folder is a fresh page-reader sandbox under the outputs root');
     const req = JSON.parse(fs.readFileSync(path.join(r.dir, pr.REQUEST_FILE), 'utf8'));
     assert(req.url === URL_OK, 'page-request.json holds the checked URL');
-    const cfgPath = path.join(USER_DATA, 'page-reader', 'mcp.json');
+    // Codex review of #687: each prepare writes its configs into a fresh folder of its own.
+    const LAUNCHES = path.join(USER_DATA, 'page-reader', 'launches');
+    const firstLaunch = fs.readdirSync(LAUNCHES);
+    assert(firstLaunch.length === 1 && /^[0-9a-f]{16}$/.test(firstLaunch[0]), 'the prepare wrote one launch folder with a random name');
+    const cfgPath = path.join(LAUNCHES, firstLaunch[0], 'mcp.json');
+    assert(!fs.existsSync(path.join(USER_DATA, 'page-reader', 'mcp.json')) && !fs.existsSync(path.join(USER_DATA, 'page-reader', 'browser.json')),
+      'no shared config file is written');
     const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
     assert(cfg.mcpServers.playwright.args[0] === path.join(__dirname, 'node_modules', '@playwright', 'mcp', 'cli.js'), 'the MCP config starts the locked app dependency');
     const cmd0 = cfg.mcpServers.playwright.command;
@@ -533,6 +645,13 @@ if (process.platform === 'win32') {
       'the MCP config starts the server from the node helper-programs found, by full path (#584)');
     if (process.platform === 'win32') assert(cmd0 === FIXTURE_NODE, 'on Windows that is the fixture install under the test\'s Program Files root');
     assert(!fs.existsSync(path.join(r.dir, 'mcp.json')), 'the MCP config is not in the pane\'s writable folder');
+    const browserCfgPath = path.join(LAUNCHES, firstLaunch[0], 'browser.json');
+    const args = cfg.mcpServers.playwright.args;
+    assert(args[args.length - 2] === '--config' && args[args.length - 1] === browserCfgPath, 'the MCP config names the main-owned browser config');
+    const browserCfg = JSON.parse(fs.readFileSync(browserCfgPath, 'utf8'));
+    assert(JSON.stringify(browserCfg.browser.launchOptions.args)
+      === JSON.stringify(['--host-resolver-rules=MAP www.reddit.com 93.184.215.14, MAP * ~NOTFOUND', '--no-proxy-server', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp']),
+    'the browser is pinned to the address main checked, and every other name fails to resolve');
 
     // #587: the role must name the node main itself issues to the fence policy (the fixture on Windows).
     const mainNode = () => require('./helper-programs').resolve('node').exe.replace(/\\/g, '/');
@@ -663,6 +782,67 @@ if (process.platform === 'win32') {
       const linked = await toReviewer(good);
       assert(linked.ok === false && linked.error === 'page-report-not-a-file', 'a symlinked report.md is refused (it could point outside the sandbox)');
     }
+
+    // Codex review of #687: two pages prepared before either pane starts. Each launch keeps its own
+    // files, so the first pane starts with its own page's pin, never the second page's.
+    {
+      const before = new Set(fs.readdirSync(LAUNCHES));
+      const p1 = await prepare(good, { url: 'https://first.example.com/a' });
+      const p2 = await prepare(good, { url: 'https://second.example.com/b' });
+      assert(p1.ok === true && p2.ok === true, 'two pages prepare one after the other');
+      const added = fs.readdirSync(LAUNCHES).filter((n) => !before.has(n));
+      assert(added.length === 2, 'each prepare writes its own launch folder');
+      const pinOf = (n) => JSON.parse(fs.readFileSync(path.join(LAUNCHES, n, 'browser.json'), 'utf8')).browser.launchOptions.args[0];
+      const first = added.find((n) => pinOf(n) === '--host-resolver-rules=MAP first.example.com 93.184.215.14, MAP * ~NOTFOUND');
+      const second = added.find((n) => pinOf(n) === '--host-resolver-rules=MAP second.example.com 93.184.215.14, MAP * ~NOTFOUND');
+      assert(first && second && first !== second, 'the second prepare left the first page\'s pin as it was');
+      const browserArg = (n) => JSON.parse(fs.readFileSync(path.join(LAUNCHES, n, 'mcp.json'), 'utf8')).mcpServers.playwright.args.at(-1);
+      assert(browserArg(first) === path.join(LAUNCHES, first, 'browser.json') && browserArg(second) === path.join(LAUNCHES, second, 'browser.json'),
+        'each MCP config names its own browser config');
+      const commandOf = (spawned) => spawned.args[spawned.args.indexOf('-Command') + 1];
+      const s1 = await start({ role: 'page-reader', cwd: p1.dir });
+      assert(s1.ok === true && commandOf(record.spawnArgs.at(-1)).includes(' --mcp-config ' + pr.psQuote(path.join(LAUNCHES, first, 'mcp.json')) + ' '),
+        'the first pane starts with its own MCP config, after the second prepare');
+      const s2 = await start({ role: 'page-reader', cwd: p2.dir });
+      assert(s2.ok === true && commandOf(record.spawnArgs.at(-1)).includes(' --mcp-config ' + pr.psQuote(path.join(LAUNCHES, second, 'mcp.json')) + ' '),
+        'the second pane starts with its own MCP config');
+    }
+
+    // Review run 3 of #687: a projects root reached through a link (on Windows CI, a short-name temp
+    // folder) is stored as given but launched by its real path; the pane still gets its own config.
+    if (process.platform !== 'win32') {
+      const linkedRoot = path.join(FIX, 'projects-link');
+      fs.symlinkSync(PROJECTS, linkedRoot, 'dir');
+      const settingsFile = path.join(USER_DATA, 'settings.json');
+      const savedSettings = fs.readFileSync(settingsFile, 'utf8');
+      fs.writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(savedSettings), projectsRoot: linkedRoot }));
+      try {
+        const before = new Set(fs.readdirSync(LAUNCHES));
+        const pl = await prepare(good, { url: 'https://linked.example.com/' });
+        assert(pl.ok === true && pl.dir.startsWith(linkedRoot + path.sep), 'a page prepares under the linked projects root');
+        const linked = fs.readdirSync(LAUNCHES).filter((n) => !before.has(n));
+        const sl = await start({ role: 'page-reader', cwd: pl.dir });
+        const commandOf = (spawned) => spawned.args[spawned.args.indexOf('-Command') + 1];
+        if (sl.ok !== true) process.stdout.write('  (pty-start refused: ' + sl.error + ')\n');
+        assert(linked.length === 1 && sl.ok === true
+          && commandOf(record.spawnArgs.at(-1)).includes(' --mcp-config ' + pr.psQuote(path.join(LAUNCHES, linked[0], 'mcp.json')) + ' '),
+        'a pane prepared under a linked projects root starts with its own MCP config');
+      } finally {
+        fs.writeFileSync(settingsFile, savedSettings);
+      }
+    }
+
+    // Launch folders older than a week are removed at the next prepare; newer ones stay.
+    {
+      const old = path.join(LAUNCHES, 'aaaaaaaaaaaaaaaa');
+      fs.mkdirSync(old); fs.writeFileSync(path.join(old, 'mcp.json'), '{}');
+      const weekAgo = (Date.now() - 8 * 24 * 60 * 60 * 1000) / 1000;
+      fs.utimesSync(old, weekAgo, weekAgo);
+      const kept = fs.readdirSync(LAUNCHES).filter((n) => n !== 'aaaaaaaaaaaaaaaa');
+      const p3 = await prepare(good, { url: 'https://third.example.com/' });
+      assert(p3.ok === true && !fs.existsSync(old), 'a launch folder older than a week is removed at the next prepare');
+      assert(kept.every((n) => fs.existsSync(path.join(LAUNCHES, n))), 'newer launch folders are kept');
+    }
   }
 
   // The launch command itself, through the real buildAgentCommand (pure; no fence files needed).
@@ -680,6 +860,7 @@ if (process.platform === 'win32') {
   if (leaseProbe.ok) leaseProbe.release();
   if (prevProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevProfile;
   if (prevBrowsers === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH; else process.env.PLAYWRIGHT_BROWSERS_PATH = prevBrowsers;
+  await lookupTests;
   process.stdout.write('\npage-reader: ' + passed + ' passed, ' + failed + ' failed\n');
   process.exit(failed ? 1 : 0);
 })().catch((e) => { process.stderr.write('page-reader: crashed: ' + (e && e.stack || e) + '\n'); process.exit(1); });
