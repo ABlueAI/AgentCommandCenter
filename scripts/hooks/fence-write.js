@@ -104,14 +104,20 @@ const PATH_FORM_REFUSAL_MESSAGE =
   + 'and no URI. [fence-path-form-refused]';
 
 // True for a path the hook would read differently from the tool: Claude Code expands a leading `~` to the
-// home folder, and a shell or tool may expand `$NAME`, `${NAME}`, `$env:NAME` or `%NAME%`. The hook never
-// guesses an expansion, so these refuse (fail closed) instead of resolving as a folder in the sandbox.
+// home folder, and a shell or tool may later expand `$NAME`, `${NAME}`, `$(...)`, `$env:NAME` or `%NAME%`
+// (Claude Code's own Write tool expands none of the variable forms). The hook never guesses an expansion,
+// so the forms that can change where a path points refuse (fail closed): `${`, `$(` and `$env:` anywhere;
+// `$NAME` where it begins a path segment, after nothing but dots or quotes in that segment (an unset
+// variable expands to nothing, so `$X/y` becomes `/y`, and a shell removes the quotes); and `%NAME%`
+// anywhere, NAME starting with a letter or `_`. Ordinary names such as `price-in-$US.md`,
+// `50%-off-vs-20%-off.md` and `Some%20Page%20Title.md` pass.
 function unexpandedPath(value) {
   if (typeof value !== 'string') return false;
   const text = value.trim();
   return text.startsWith('~')
-    || /\$(?:[A-Za-z_{(]|env:)/i.test(text)
-    || /%[^%\\/]*%/.test(text)
+    || /\$(?:\{|\(|env:)/i.test(text)
+    || /(?:^|[\\/])[.'"]*\$[A-Za-z_]/.test(text)
+    || /%[A-Za-z_][^%\\/]*%/.test(text)
     || /^[A-Za-z][A-Za-z0-9+.-]+:\/\//.test(text)
     // Whitespace before the path, or after it outside Windows (whose ordinary path check refuses it).
     || value !== value.trimStart()

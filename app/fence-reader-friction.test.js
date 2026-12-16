@@ -31,7 +31,9 @@ let n = 0;
   process.once('exit', () => fs.rmSync(sandbox, { recursive: true, force: true }));
   fs.mkdirSync(path.join(sandbox, 'sub'));
   fs.writeFileSync(path.join(sandbox, 'notes.txt'), 'x');
-  for (const p of ['notes.txt', 'sub/new.txt', './report.md', path.join(sandbox, 'notes.txt'), 'name~with-tilde.md', 'cost-100%.md']) {
+  for (const p of ['notes.txt', 'sub/new.txt', './report.md', path.join(sandbox, 'notes.txt'), 'name~with-tilde.md', 'cost-100%.md',
+    // `$` inside a name, and `%` not around a name: ordinary file names, not variables (H1's proof, 2026-12-16).
+    'price-in-$US.md', 'report$final.md', '50%-off-vs-20%-off.md', 'Some%20Page%20Title.md']) {
     for (const tool of ['Read', 'Write']) {
       n++;
       const r = spawnSync(process.execPath, [FILES.fence], {

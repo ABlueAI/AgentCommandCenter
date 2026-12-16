@@ -38,6 +38,9 @@ let n = 0;
   assert(control.status === 0, 'control: a plain relative path passes the fence');
   const PATHS = ['~/.ssh/id_rsa', '~', '~\\.claude\\.credentials.json', '~/.claude/.credentials.json', '~user/x',
     '$HOME/.bashrc', '${HOME}/x', '$(whoami)/x', '$env:USERPROFILE\\x', '%USERPROFILE%\\x', '%APPDATA%/x', 'file:///etc/passwd', ' ~/x', '~/',
+    // A variable that begins a path segment, `${`, `$(` and `$env:` anywhere, and `%NAME%` anywhere.
+    '$UNSET_X/x', 'sub/$HOME/x', 'sub\\$HOME\\x', '..$HOME/x', '.$HOME', '$ENV:X\\y', 'x${HOME}', 'x$(whoami)', 'x$env:USERPROFILE',
+    '%ProgramFiles(x86)%\\x', 'sub\\%APPDATA%\\x', '"$HOME/x"', "''$HOME/x", "sub/.'$HOME'/x",
     ` ${path.join(path.parse(sandbox).root, 'x')}`, `\t${path.join(path.parse(sandbox).root, 'x')}`,
     // Whitespace after the path: outside Windows only (on Windows the ordinary path check refuses it).
     ...(process.platform === 'win32' ? [] : ['notes.txt ', 'notes.txt\t'])];

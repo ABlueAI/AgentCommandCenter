@@ -23,8 +23,10 @@ const MUTATIONS = [
   // fence-write.js.
   ['F-01', 'fence', '  if (unexpandedPath(target)) refuse(PATH_FORM_REFUSAL_MESSAGE);', ''],
   ['F-02', 'fence', "  return text.startsWith('~')\n", '  return false\n'],
-  ['F-03', 'fence', '    || /\\$(?:[A-Za-z_{(]|env:)/i.test(text)\n', ''],
-  ['F-04', 'fence', '    || /%[^%\\\\/]*%/.test(text)\n', ''],
+  ['F-03', 'fence', '    || /\\$(?:\\{|\\(|env:)/i.test(text)\n', ''],
+  ['F-16', 'fence', '    || /(?:^|[\\\\/])[.\'"]*\\$[A-Za-z_]/.test(text)\n', ''],
+  ['F-17', 'fence', '[.\'"]*\\$[A-Za-z_]', '\\$[A-Za-z_]'],
+  ['F-04', 'fence', '    || /%[A-Za-z_][^%\\\\/]*%/.test(text)\n', ''],
   ['F-05', 'fence', '    || /^[A-Za-z][A-Za-z0-9+.-]+:\\/\\//.test(text)\n', ''],
   ['F-06', 'fence', '    || value !== value.trimStart()\n', ''],
   ['F-15', 'fence', "    || (process.platform !== 'win32' && value !== value.trimEnd());", '    ;', 'posix'],
