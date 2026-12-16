@@ -35,7 +35,7 @@ assert.ok(fencedRoles, 'main declares fenced roles');
 const roles = [...fencedRoles[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
 assert.ok(roles.includes('web-scout') && roles.includes(pageReaderMod.ROLE));
 const VALID_ROLE_NAMES = new Set([...roles, 'builder', 'reviewer']);
-const build = vm.runInNewContext(main.slice(start, end) + '\nbuildAgentCommand;', {
+const rawBuild = vm.runInNewContext(main.slice(start, end) + '\nbuildAgentCommand;', {
   sessionMemoryMod: require('./session-memory'),
   AGENT_CMD: { claude: 'claude', codex: 'codex' },
   VALID_ROLES: VALID_ROLE_NAMES,
@@ -43,12 +43,13 @@ const build = vm.runInNewContext(main.slice(start, end) + '\nbuildAgentCommand;'
   VALID_EFFORTS: new Set(),
   CLI_DENIED_TOOLS,
   pageReaderMod,
-  pageReaderMcpConfigPath: () => path.join(__dirname, 'fixture-mcp.json'),
   authorityArgs,
   safePhraseMod: require('./composer/safe-phrase'),
   webScoutFenceLogPrefix: () => '',
   openingPromptArg: require('./opening-prompt').openingPromptArg,
 });
+// The Page Reader's per-launch MCP config path is pty-start's seventh argument (Codex review of #687).
+const build = (opts, launch, webFetch) => rawBuild(opts, launch, webFetch, undefined, undefined, undefined, path.join(__dirname, 'fixture-mcp.json'));
 
 function rules(command, flag) {
   const matches = [...command.matchAll(new RegExp(' --' + flag + ' ([\\s\\S]*?)(?= --|$)', 'g'))];
