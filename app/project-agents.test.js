@@ -872,9 +872,10 @@ if (sharedBlocks.length > 0) {
     ['(`.claude/hooks/account-guard.js`, `.claude/hooks/account-guard-push.js`, and any rule gate like them added later)', 'names both hooks and later rule gates'],
     [CAP, 'the cap and the three walls'],
     ['If nothing outside the hook stops the result, the scale above stands, CRITICAL included.', 'no wall: the scale stands, CRITICAL included'],
-    ["A change that removes or loosens one of the hook's own checks, or makes the hook let a command through when it errors or can't read it, is not a way past it, and keeps its rank.", 'a weakened or fail-open hook keeps its rank'],
+    ['The wall must stop the result under every GitHub login the session can run as (`ABlueAI` included while BLUE-CHECKLIST.md step 49 is open), and a token\'s limits count only for what that token\'s own scope or permissions refuse.', 'the wall holds for every login, and a token limit only for what the token refuses'],
+    ["A change that removes, loosens or unwires one of the hook's checks (in its code, its `.claude/settings.json` entry or a deny rule), makes the hook let a command through when it errors or can't read it, or adds a new way to run a guarded command around it, is not a way past it, and keeps its rank.", 'a weakened, unwired, fail-open or bypassed-by-a-new-route hook keeps its rank'],
     ['The reviewer names the wall and also gives the rank the finding would have without it.', 'the reviewer gives the uncapped rank'],
-    ['naming that wall and how it was verified (a ticked BLUE-CHECKLIST.md step, a test, or a primary source such as GitHub\'s rules API, read that day)', 'the answer names the wall and a verification made that day'],
+    ['naming that wall and how it was verified (a test; a primary source such as GitHub\'s rules API, read that day as each login in question; or a ticked BLUE-CHECKLIST.md step whose tick records a check, not only Blue\'s word, read again that day when it is a ruleset or a token)', 'the answer names the wall and a check that holds that day, for each login'],
     ['an exception to "One small last fix", where a security finding is otherwise never shipped open', 'the exception to "One small last fix" is stated'],
     ["A wall the builder can't verify that way doesn't count: the finding takes the rank the reviewer gave it without the cap, and a CRITICAL one follows \"How a CRITICAL finding is handled\"", 'an unverified wall falls back to the uncapped rank and CRITICAL handling'],
     ['files it as an issue that gives only its title and severity (hard rule 6)', 'the issue keeps to hard rule 6'],
@@ -889,11 +890,12 @@ if (sharedBlocks.length > 0) {
     assert(text.includes('**A way past a hook that reads command text** (AGENTS.md "The review loop"; D-138, Blue, 2026-12-14)')
       && text.includes('`.claude/hooks/account-guard.js`, `.claude/hooks/account-guard-push.js` or a later rule gate like them')
       && text.includes(CAP)
+      && text.includes('The wall must stop it under every GitHub login the session can run as (`ABlueAI` included while BLUE-CHECKLIST.md step 49 is open), and a token\'s limits count only for what that token\'s own scope or permissions refuse.')
       && text.includes('Name that wall in the finding, say "not verified" when you can\'t check it from the repository, and give the rank the finding would have without the cap')
       && text.includes('the builder verifies the wall.')
       && text.includes('If nothing outside the hook stops the result, rank it as')
       && text.includes('CRITICAL included.')
-      && text.includes("A change that removes or loosens one of the hook's own checks, or makes the hook let a command through when it errors or can't read it, is not a way past it, and keeps its rank."),
+      && text.includes("A change that removes, loosens or unwires one of the hook's checks (in its code, its `.claude/settings.json` entry or a deny rule), makes the hook let a command through when it errors or can't read it, or adds a new way to run a guarded command around it, is not a way past it, and keeps its rank."),
       `${name} carries the D-138 cap, its walls, the uncapped rank, the no-wall fallback and the weakened or fail-open hook exclusion`);
   }
   assert(blocks.every((b) => {

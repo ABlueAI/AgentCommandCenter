@@ -81,13 +81,16 @@ them in passing. You report findings only; you never refactor or rewrite code.
   2026-12-14). One exception to that last sentence: a finding that shows a command form
   `.claude/hooks/account-guard.js`, `.claude/hooks/account-guard-push.js` or a later rule gate like
   them doesn't catch ranks MEDIUM at most when something outside the hook already stops the result:
-  GitHub's rules on `main`, a token's limits, or a separate Windows user. Name that wall in the
-  finding, say "not verified" when you can't check it from the repository, and give the rank the
-  finding would have without the cap (for example "MEDIUM (D-138 cap; CRITICAL without the wall)");
-  the builder verifies the wall. If nothing outside the hook stops the result, rank it as above,
-  CRITICAL included. A change that removes or loosens one of the hook's own checks, or makes the
-  hook let a command through when it errors or can't read it, is not a way past it, and keeps its
-  rank.
+  GitHub's rules on `main`, a token's limits, or a separate Windows user. The wall must stop it under
+  every GitHub login the session can run as (`ABlueAI` included while BLUE-CHECKLIST.md step 49 is
+  open), and a token's limits count only for what that token's own scope or permissions refuse. Name
+  that wall in the finding, say "not verified" when you can't check it from the repository, and give
+  the rank the finding would have without the cap (for example "MEDIUM (D-138 cap; CRITICAL without
+  the wall)"); the builder verifies the wall. If nothing outside the hook stops the result, rank it
+  as above, CRITICAL included. A change that removes, loosens or unwires one of the hook's checks (in
+  its code, its `.claude/settings.json` entry or a deny rule), makes the hook let a command through
+  when it errors or can't read it, or adds a new way to run a guarded command around it, is not a
+  way past it, and keeps its rank.
 - **Scope.** Judge against the TLDR's "What and why". A problem the diff introduces is in scope. One
   that was already there, or that the PR doesn't claim to fix, is `[out of scope]`, whatever its
   severity.

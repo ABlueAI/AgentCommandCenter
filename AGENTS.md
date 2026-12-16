@@ -344,15 +344,20 @@ mostly low, findings. Every PR follows it, including the builder's own fixes.
     them added later) guards an honest session against a wrong step; it is not a security boundary.
     A finding that shows a way past one (a command form it doesn't catch) ranks MEDIUM at most when
     something outside the hook already stops the result: GitHub's rules on `main`, a token's limits,
-    or a separate Windows user. If nothing outside the hook stops the result, the scale above
-    stands, CRITICAL included. A change that removes or loosens one of the hook's own checks, or
-    makes the hook let a command through when it errors or can't read it, is not a way past it,
-    and keeps its rank. The reviewer names the wall and also gives the rank the finding would have
-    without it. How such a finding closes (builder's reading of D-138, for Blue to check;
-    docs/DECISIONS.md, 2026-12-16): the builder answers it in the PR by naming that wall and how it
-    was verified (a ticked BLUE-CHECKLIST.md step, a test, or a primary source such as GitHub's
-    rules API, read that day), then files it as an issue that gives only its title and severity
-    (hard rule 6). Answered that way, it is not open and doesn't hold the PR, at the last run
+    or a separate Windows user. The wall must stop the result under every GitHub login the session
+    can run as (`ABlueAI` included while BLUE-CHECKLIST.md step 49 is open), and a token's limits
+    count only for what that token's own scope or permissions refuse. If nothing outside the hook
+    stops the result, the scale above stands, CRITICAL included. A change that removes, loosens or
+    unwires one of the hook's checks (in its code, its `.claude/settings.json` entry or a deny
+    rule), makes the hook let a command through when it errors or can't read it, or adds a new way
+    to run a guarded command around it, is not a way past it, and keeps its rank. The reviewer
+    names the wall and also gives the rank the finding would have without it. How such a finding
+    closes (builder's reading of D-138, for Blue to check; docs/DECISIONS.md, 2026-12-16): the
+    builder answers it in the PR by naming that wall and how it was verified (a test; a primary
+    source such as GitHub's rules API, read that day as each login in question; or a ticked
+    BLUE-CHECKLIST.md step whose tick records a check, not only Blue's word, read again that day
+    when it is a ruleset or a token), then files it as an issue that gives only its title and
+    severity (hard rule 6). Answered that way, it is not open and doesn't hold the PR, at the last run
     allowed too: an exception to "One small last fix", where a security finding is otherwise never
     shipped open. A wall the builder can't verify that way doesn't count: the finding takes the
     rank the reviewer gave it without the cap, and a CRITICAL one follows "How a CRITICAL finding
