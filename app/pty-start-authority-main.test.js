@@ -717,7 +717,7 @@ process.exitCode = 1;
     assert(!r || r.ok !== false, 'a correctly formed fenced launch is NOT refused');
     assert(record.ptySpawns === before + 1, 'and it spawns exactly one PTY');
     const cmd = record.spawnArgs[record.spawnArgs.length - 1].args.join(' ');
-    assert(cmd.indexOf('claude --agent web-scout --disallowedTools Bash Glob NotebookEdit') !== -1,
+    assert(cmd.indexOf('claude --agent web-scout --disallowedTools Bash Glob NotebookEdit PowerShell Grep Agent Task') !== -1,
       'P4 DIRECT ENFORCEMENT: the exact main-issued bare-name denials are in the constructed command');
     // MOVED (L1): fenced launches now spawn from the validated CANONICAL cwd, so compare against the
     // sandbox's real path. For this fixture the two are the same directory.
@@ -1154,7 +1154,7 @@ process.exitCode = 1;
       const before = record.ptySpawns;
       await startPane(goodEvent, { role: 'web-scout', cli: 'claude', cwd: await freshSandbox(), authority: 'high' });
       assert(record.ptySpawns === before + 1 && lastCmd().indexOf('--permission-mode') === -1
-        && lastCmd().indexOf('--disallowedTools Bash Glob NotebookEdit') !== -1,
+        && lastCmd().indexOf('--disallowedTools Bash Glob NotebookEdit PowerShell Grep Agent Task') !== -1,
       'a fenced role at High keeps its fence and gets no permission mode');
     }
     for (const cli of ['codex', 'gemini']) {

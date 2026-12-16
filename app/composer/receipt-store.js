@@ -22,6 +22,7 @@
 //   fileFor(pane)   the pane's record file (an absolute path receipt-hook.isReceiptFile accepts), or
 //                   null when the pane has none (not a worker the app started)
 
+const { sliceWhole } = require('../slice-whole');
 const path = require('path');
 const { parseReceiptMessage, RECEIPT_MAX_BYTES } = require('./contracts');
 const { isReceiptFile, RECORD_VERSION, RECEIPT_MAX_BYTES: HOOK_MAX } = require('./receipt-hook');
@@ -34,7 +35,7 @@ const RECORD_MAX_BYTES = RECEIPT_MAX_BYTES * 6 + 1024;
 const RECORD_KEYS = { text: ['v', 'at', 'state', 'message'], missing: ['v', 'at', 'state'], not_text: ['v', 'at', 'state'], oversize: ['v', 'at', 'state', 'bytes'] };
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 
-const unreadable = (reason, at) => ({ state: 'unreadable', reason: String(reason).slice(0, 300), ...(at ? { at } : {}) });
+const unreadable = (reason, at) => ({ state: 'unreadable', reason: sliceWhole(String(reason), 300), ...(at ? { at } : {}) });
 // Mako itself couldn't read the file (a busy or locked file, often antivirus on Windows): why says
 // so, and the lane watch doesn't charge it to the worker (lane-watch.js).
 const readError = (reason) => ({ ...unreadable(reason), why: 'read_error' });
@@ -80,7 +81,7 @@ function createReceiptStore(deps) {
     let rec;
     try { rec = JSON.parse(text); } catch { return unreadable('the receipt record is not JSON'); }
     if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return unreadable('the receipt record is not an object');
-    if (rec.v !== RECORD_VERSION) return unreadable(`the receipt record has version ${String(rec.v).slice(0, 20)}, not ${RECORD_VERSION}`);
+    if (rec.v !== RECORD_VERSION) return unreadable(`the receipt record has version ${sliceWhole(String(rec.v), 20)}, not ${RECORD_VERSION}`);
     const keys = RECORD_KEYS[rec.state];
     if (!keys) return unreadable('the receipt record has an unknown state');
     const got = Object.keys(rec);

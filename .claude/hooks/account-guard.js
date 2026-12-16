@@ -98,7 +98,8 @@
 // that way alone is not blocked under an agent login), scripts or npm scripts that push, merge or review,
 // `gh api` calls that create PRs, `gh api` whose endpoint or method comes from a shell variable or a
 // file (`gh api "$URL"`, `--input` bodies are matched by the flag, not their content), `gh api`
-// reached through an alias or `gh -R x api` with other global options, a GraphQL mutation read from
+// reached through a gh alias (gh's own options `-R`, `--repo` and `--hostname` before `api` or `pr` are
+// read, in any order, so `gh -R x api` is guarded; issue #271), a GraphQL mutation read from
 // a file (`-F query=@mutation.graphql`), `curl` or SDK calls to
 // api.github.com with a token, and tools other than Bash and PowerShell (GitHub MCP tools:
 // .claude/settings.json denies the ones whose names were checked; every Bash deny rule there has a
