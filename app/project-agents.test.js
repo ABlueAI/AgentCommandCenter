@@ -850,5 +850,56 @@ if (sharedBlocks.length > 0) {
     'scripts/brain.js, which every session runs first, is a rule file: full-read trigger, no build-ahead base, Claude keeps it, no fix push on a Codex PR or from the sweeper (R2 runs 1 and 2, security MEDIUM)');
 }
 
+{
+  // D-138 (Blue, 2026-12-14: "1. Yes"): a way past a hook that reads command text ranks MEDIUM at
+  // most when something outside the hook already stops the result. Pinned where the rulebook, the
+  // reviewer and the four pre-ready reviewers' shared block each state it, so none drifts alone,
+  // and so Blue's CRITICAL definition (pinned above) stays the scale for everything else.
+  const flatOf = (t) => t.replace(/\s+/g, ' ');
+  const CAP = 'ranks MEDIUM at most when something outside the hook already stops the result: GitHub\'s rules on `main`, a token\'s limits, or a separate Windows user.';
+  const HOOKS = ['.claude/hooks/account-guard.js', '.claude/hooks/account-guard-push.js'];
+  for (const h of HOOKS) assert(fs.existsSync(path.join(repoRoot, ...h.split('/'))), `${h}, named by the D-138 cap, exists`);
+  const rules = flatOf(fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8'));
+  const loop = (rules.match(/### The review loop (.*?) ### Merge order/) || [])[1] || '';
+  const scale = loop.indexOf('**Severity scale: CRITICAL, HIGH, MEDIUM, LOW**');
+  const cap = loop.indexOf('**A way past a hook that reads command text** (D-138; Blue, 2026-12-14: "1. Yes")');
+  const handled = loop.indexOf('**How a CRITICAL finding is handled**');
+  assert(scale !== -1 && cap > scale && handled > cap,
+    'AGENTS.md "The review loop" carries the D-138 cap inside the severity scale, before CRITICAL handling');
+  const capText = cap === -1 ? '' : loop.slice(cap, handled);
+  for (const [needle, label] of [
+    ['(`.claude/hooks/account-guard.js`, `.claude/hooks/account-guard-push.js`, and any rule gate like them added later)', 'names both hooks and later rule gates'],
+    [CAP, 'the cap and the three walls'],
+    ['If nothing outside the hook stops the result, the scale above stands, CRITICAL included.', 'no wall: the scale stands, CRITICAL included'],
+    ["A change that removes or loosens one of the hook's own checks is not a way past it, and keeps its rank.", 'a weakened hook keeps its rank'],
+    ['naming that wall and how it was verified (a ticked BLUE-CHECKLIST.md step, a test, or a primary source', 'the answer names the wall and its verification'],
+    ['files it as an issue that gives only its title and severity (hard rule 6)', 'the issue keeps to hard rule 6'],
+    ["A wall the builder can't verify that way doesn't count", 'an unverified wall does not cap it'],
+    ["Codex's findings still follow hard rule 9", 'hard rule 9 unchanged for Codex'],
+    ['builder\'s reading of D-138, for Blue to check', 'the closing is marked as the builder\'s reading'],
+  ]) assert(capText.includes(needle), `AGENTS.md D-138 cap: ${label}`);
+
+  const reviewer = flatOf(fs.readFileSync(path.join(agentsDir, 'pr-reviewer.md'), 'utf8'));
+  const blocks = Object.keys(PRE_READY).map((n) => flatOf((fs.readFileSync(path.join(agentsDir, n + '.md'), 'utf8')
+    .replace(/\r\n/g, '\n').match(/\n## Mako rules for this review[^\n]*\n[\s\S]*?(?=\n## )/) || [''])[0]));
+  for (const [name, text] of [['pr-reviewer.md', reviewer]].concat(Object.keys(PRE_READY).map((n, i) => [n + "'s shared block", blocks[i]]))) {
+    assert(text.includes('**A way past a hook that reads command text** (AGENTS.md "The review loop"; D-138, Blue, 2026-12-14)')
+      && text.includes('`.claude/hooks/account-guard.js`, `.claude/hooks/account-guard-push.js` or a later rule gate like them')
+      && text.includes(CAP)
+      && text.includes('Name that wall in the finding, and say "not verified" when you can\'t check it from the repository; the builder verifies it.')
+      && text.includes('CRITICAL included.')
+      && text.includes("A change that removes or loosens one of the hook's own checks is not a way past it, and keeps its rank."),
+      `${name} carries the D-138 cap, its walls, the no-wall fallback and the weakened-hook exclusion`);
+  }
+  assert(blocks.every((b) => b.includes('One exception to that last sentence:') && b.indexOf('whatever the check says') < b.indexOf('**A way past a hook')),
+    'the shared block states the cap as the one exception to "CRITICAL whatever the check says"');
+
+  const decisions = fs.readFileSync(path.join(repoRoot, 'docs', 'DECISIONS.md'), 'utf8');
+  assert(decisions.includes('## 2026-12-16: rank hook escapes by what still stops them (D-138)')
+    && decisions.includes('already blocks the result?": "1. Yes" (2026-12-14)')
+    && decisions.indexOf('## 2026-12-16: rank hook escapes') < decisions.indexOf('## 2026-12-11:'),
+    'docs/DECISIONS.md records D-138 newest first, with Blue\'s words and the date');
+}
+
 process.stdout.write(`\nproject-agents: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

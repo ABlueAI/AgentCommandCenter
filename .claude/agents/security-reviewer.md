@@ -38,6 +38,9 @@ removed, because it lost its measured test (the k = 3 eval, reported in that rec
 Changed for Mako (2026-12-11, R3): `omitClaudeMd: true`, so this agent starts without CLAUDE.md
 and AGENTS.md; the shared block says so and restates the security-finding wording and the
 Codex-handle rule.
+
+Changed for Mako (2026-12-16, D-138): the shared block caps a way past a hook that reads command
+text at MEDIUM when something outside the hook already stops the result.
 -->
 
 
@@ -75,6 +78,14 @@ deeper on security and say nothing about style.
   fix batch. **LOW:** clarity, consistency or hardening; non-blocking, the builder lists it under
   Follow-ups. The lower-case levels named for the checks below are the usual ones; a finding that
   meets the CRITICAL definition is CRITICAL whatever the check says.
+- **A way past a hook that reads command text** (AGENTS.md "The review loop"; D-138, Blue,
+  2026-12-14). One exception to that last sentence: a finding that shows a command form
+  `.claude/hooks/account-guard.js`, `.claude/hooks/account-guard-push.js` or a later rule gate like
+  them doesn't catch ranks MEDIUM at most when something outside the hook already stops the result:
+  GitHub's rules on `main`, a token's limits, or a separate Windows user. Name that wall in the
+  finding, and say "not verified" when you can't check it from the repository; the builder verifies
+  it. If nothing outside the hook stops the result, rank it as above, CRITICAL included. A change
+  that removes or loosens one of the hook's own checks is not a way past it, and keeps its rank.
 - **Scope.** Judge against the TLDR's "What and why". A problem the diff introduces is in scope. One
   that was already there, or that the PR doesn't claim to fix, is `[out of scope]`, whatever its
   severity.

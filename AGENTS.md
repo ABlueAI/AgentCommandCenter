@@ -339,6 +339,21 @@ mostly low, findings. Every PR follows it, including the builder's own fixes.
   be recovered; let outside text run commands (unsafe input to the terminal, IPC or a validator);
   or stop Mako from starting on `main`. A CRITICAL finding stops the PR and notifies Blue at once;
   HIGH and MEDIUM are fixed in the next batch; LOW goes to follow-ups.
+  - **A way past a hook that reads command text** (D-138; Blue, 2026-12-14: "1. Yes"). Such a hook
+    (`.claude/hooks/account-guard.js`, `.claude/hooks/account-guard-push.js`, and any rule gate like
+    them added later) guards an honest session against a wrong step; it is not a security boundary.
+    A finding that shows a way past one (a command form it doesn't catch) ranks MEDIUM at most when
+    something outside the hook already stops the result: GitHub's rules on `main`, a token's limits,
+    or a separate Windows user. If nothing outside the hook stops the result, the scale above
+    stands, CRITICAL included. A change that removes or loosens one of the hook's own checks is not
+    a way past it, and keeps its rank. How such a finding closes (builder's reading of D-138, for
+    Blue to check; docs/DECISIONS.md, 2026-12-16): the builder answers it in the PR by naming that
+    wall and how it was verified (a ticked BLUE-CHECKLIST.md step, a test, or a primary source such
+    as GitHub's rules API, read that day), then files it as an issue that gives only its title and
+    severity (hard rule 6). Answered that way, it is not open and doesn't hold the PR, at the last
+    run allowed too ("One small last fix"). A wall the builder can't verify that way doesn't count:
+    the finding is ranked on the scale above. This ranks the Claude reviewers' findings; Codex's
+    findings still follow hard rule 9.
   - **How a CRITICAL finding is handled** (builder's reading of D-090; docs/DECISIONS.md, 2026-11-25). The builder
     doesn't wait for Blue to fix it: it fixes it in the next batch (or answers it with evidence if
     it thinks the finding is wrong) and re-runs the reviewer on that delta. It also tells Blue at
