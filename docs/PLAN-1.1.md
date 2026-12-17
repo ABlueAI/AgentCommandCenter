@@ -1393,6 +1393,15 @@ open as the list of small month-one follow-ups that any session can pick up (gap
 unless they pass the 1.1 test and Blue says so; from 2026-12-01, unless they are vital to security
 (Blue, 2026-11-21).
 
+**Business skills from Anthropic's Small Business plugin, per project** (Blue, 2026-12-17: "we need
+to add the small business skills back. that helps the most with ensuring we get the right
+outcomes"; "can we please at least store the knowledge of it into a file somewhere so it isnt lost
+forever when we start to build 1.2. i will need it then."). A 1.2 item: business panes get the
+skills Blue picks from the plugin, each with only the connectors its project needs, which builds
+on item #1's per-project connectors once it lands (proposed in PR #699). The record of all 44
+skills and 35 connectors, pinned to the plugin's source commit, with Blue's picks once he gives
+them: docs/research/SMALL-BUSINESS-SKILLS.md (PR #N).
+
 Held (Blue's choice, 2026-10-23; docs/DECISIONS.md): appointment prep and a morning lead brief, for
 the HighLevel pipeline. Not scheduled; a later plan change adds them when Blue says go.
 
@@ -1449,3 +1458,4 @@ does both) · Vibe Kanban (removed in 1.0).
 - 2026-12-11 (PR #671; proposed, pending Blue): the weekend's top priority (D-128 to D-137; docs/DECISIONS.md, 2026-12-11). The 1.1 build pauses for the weekend ("Weekend pause" under "How this plan runs"); new section "Weekend priority (R1 to R7)" with rows R1 to R7 and the scoped audit A1 (2026-12-16 to 2026-12-19), outside the session table; S04's hourly build role is replaced by the scheduled workers, its evening digest kept; S67 is `DROPPED` (replaced by the scheduled workers), so the title counts 87 active; full tilt ends 2026-12-12 at 23:59 Eastern, so "S95 details" runs steady by hand from 2026-12-13, not 2026-12-17.
 - 2026-12-17 (PR #692; proposed, pending Blue): S93 (LLM Guard) gets a note that LLM Guard was archived on 2026-07-09, as the OSS record already says, so its builder re-runs the OSS-first check from that record before building and says what it means for draft PR #652 (D-144; docs/DECISIONS.md, 2026-12-17). No other row changes.
 - 2026-12-17 (PR #695; proposed, pending Blue): the 1.1 build pause ends (D-150; docs/DECISIONS.md, 2026-12-17; Blue: "End the pause now: yes."). "Weekend pause" under "How this plan runs" says it has ended, that builders may take `READY` rows and issues again, that R4 (#674), R6 (#676) and R7 finish alongside the build, who builds (unchanged) and the build order (🤖 Claude decided: open 1.1 drafts that can move go first, blocked drafts and the R rows' PRs don't hold new rows, each row's Needs and lane A's one-at-a-time order kept); "Weekend priority (R1 to R7)" and "Rule files still to follow" no longer rely on the pause, and the 2026-12-11 note becomes an earlier change. No row changes.
+- 2026-12-17 (PR #N; proposed, pending Blue): the 1.2 queue ("Month two and later") gets the item "Business skills from Anthropic's Small Business plugin, per project", on Blue's word (2026-12-17), pointing to the new record docs/research/SMALL-BUSINESS-SKILLS.md. No row or count changes.
