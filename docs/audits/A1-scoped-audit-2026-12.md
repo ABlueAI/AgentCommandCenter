@@ -1,0 +1,153 @@
+# A1: scoped audit, 2026-12-16 to 2026-12-19
+
+Plan row A1 (docs/PLAN-1.1.md, "Weekend priority (R1 to R7)"); decision D-130 (docs/DECISIONS.md,
+2026-12-11). Blue: "i agree An inventory now, then a scoped audit from 12-16 to 12-19." Its depth:
+"exhaustive". Its purpose: "true, we need to audit and cut out slop. thats part of the reason we
+need to be exhaustive about it." Fixes it finds go into 1.1 ("Yes, fix in 1.1"); new features wait
+for 1.2. Codex reviews this report ("yes, absolutely").
+
+This file is the audit's one report. Each worker run that works A1 adds to it; the finished report
+is what Codex reviews and Blue merges.
+
+## Depth check (AGENTS.md "Depth check before plans and new builds")
+
+- **What a top professional would add:** a measured inventory first (sizes, references, what runs in
+  CI), so the audit judges the repo against facts, not impressions; one finding per item with
+  evidence and a proposed fix; and a clear line between "cut" (git can bring it back) and "decide"
+  (needs Blue).
+- **Raw material:** the tracked files on `main` (`git ls-files`), CI's workflow and test runners
+  (`.github/workflows/ci.yml`, `app/run-tests.js`, `scripts/run-pester.ps1`), the open PR list, and
+  the rule and master files.
+- **Methods and tools:** reference counts (every tracked file searched for each file's name),
+  size measurements, the test runners' own discovery rules, and a read of each area in scope. No new
+  tool is installed (a dead-code finder such as knip would need the pin-and-scan step first; the
+  audit proposes it only if the manual pass shows it is worth it).
+- **Outside evidence:** each finding names the command or file it rests on, so a reviewer can
+  re-run it in under 2 minutes; Codex reviews the report (D-130).
+
+## Scope (proposed by this PR; Blue's merge approves it)
+
+Builder's reading of D-130's "scoped" and "cut out slop": the audit covers what makes the repo
+heavier to read, run or trust without making Mako better. It leaves to other rows what they already
+own, so no two PRs cut the same thing:
+
+- **Not in scope:** trimming the four masters and moving AGENTS.md's long procedures (R7, "Files
+  that trim themselves"); the register of rules (R6, "Rule guards"); the dispatcher (R4). The audit
+  only notes findings there and hands them to those rows.
+- **In scope, one area per pass:**
+  1. **Docs.** Historical and unreferenced docs (inventory below), duplicated or stale guidance.
+  2. **Tests.** Tests that pin the wording of docs (they break on every trim and test prose, not
+     behaviour), duplicated suites, slow or flaky suites.
+  3. **Code.** Dead code and unused exports in `app/` and `scripts/`, one-off scripts whose job is
+     done.
+  4. **Rule files.** docs/RUNNER.md and docs/SWEEPER.md sections whose job the scheduled workers
+     replaced (D-129), and rules that say the same thing twice (handed to R6 and R7 where they own
+     it).
+  5. **Open PRs.** Old drafts waiting on Blue, listed with a recommendation each, for him to close
+     or keep (closing one is his call: "Deciding without asking").
+
+## Inventory (2026-12-17, `main` 227df84)
+
+All numbers verified by measurement on `main` 227df84 with the commands named.
+
+**Tracked files** (`git ls-files`): 766. By top folder: `app` 436, `docs` 163, `scripts` 114,
+root 12, `.github` 11, `.claude` 11, `agent-roles` 8, `LICENSES` 8, `prompts` 3. All tracked files
+under `docs/` total about 4.06 MB (`git ls-files docs | xargs wc -c`).
+
+**Masters and rule files** (`wc -c`, `wc -l`):
+
+| File | Bytes | Lines |
+|---|---:|---:|
+| docs/DECISIONS.md | 226,196 | 1,084 |
+| docs/PLAN-1.1.md | 222,223 | 1,451 |
+| BLUE-CHECKLIST.md | 191,221 | 2,322 |
+| STATUS.md | 113,135 | 1,275 |
+| docs/RUNNER.md | 79,233 | 626 |
+| AGENTS.md | 70,218 | 851 |
+| docs/SWEEPER.md | 47,997 | 287 |
+| docs/CODEX-BUILDER-LANE.md | 17,146 | 163 |
+| CLAUDE.md | 1,084 | 20 |
+
+The four masters are R7's; RUNNER.md and SWEEPER.md are in this audit's area 4.
+
+**Historical docs** (AGENTS.md "History" names them historical: read for background, ceremonies not
+recreated):
+
+| Group | Files | Bytes |
+|---|---:|---:|
+| docs/BUILDER-HANDOFF-*.md | 48 | 1,402,653 |
+| docs/source-material/ | 17 | 304,196 |
+| docs/OSS-PROCUREMENT-*.md (still valid records, AGENTS.md "Engineering rules") | 3 | 272,478 |
+| docs/PROTOTYPE-EVIDENCE-*.md | 1 | 68,399 |
+| docs/WORK-ORDER-*.md | 9 | 46,571 |
+| docs/MERGE-PACKET-v5-stack.md | 1 | 17,131 |
+| docs/SESSION-HANDOFF-2026-07-02.md | 1 | 12,887 |
+| BLUE-HELM-MASTER-STATUS.md (root) | 1 | 188,926 |
+| BLUE-HELM-CHAT-HANDOFF-4.md (root) | 1 | 12,179 |
+
+**Unreferenced docs.** 35 tracked files under `docs/` or Markdown at the root are named by no other
+tracked file (a search of every tracked text file for the file's name, with and without its path);
+34 of them are Markdown and 33 are handoffs, work orders or packets. The largest:
+`docs/BUILDER-HANDOFF-pane-status-admission-budget.md` (71 KB),
+`docs/BUILDER-HANDOFF-install-windows-source-tree.md` (34 KB),
+`docs/BUILDER-HANDOFF-pester-reachability-exact-match.md` (23 KB),
+`docs/WORK-ORDER-v5c2b-retention-reconciliation.md` (20 KB). Also unreferenced:
+`docs/assets/s20-aquarium.png` (78 KB) and `docs/audits/codex-tests-2026-11.md`.
+
+**Code and scripts.** No source file in `app/` or `scripts/` is unreferenced: every non-test file
+is required or named by another (each of the four that a by-file-name search missed is required
+without its extension: `app/page-reader-browser.js` and `app/fence-refusal-log.js` from
+`app/main.js`, `app/test-fixtures/renderer-boot.js` from two integration tests,
+`scripts/lib/clean-video-scout-pane-text.js` from `app/claude-video-scout-ipc.js`). Dead code inside
+files is not measured yet (area 3).
+
+**Tests.** 223 `*.test.js` files under `app/`, all run by `app/run-tests.js`, which finds every
+`*.test.js` itself (one listed skip, run through Pester instead). Pester suites are found the same
+way by `scripts/run-pester.ps1` (`*.Tests.ps1` under `scripts/`). So no test file is silently left
+out of CI. 31 of the `app/` tests read a master or rule file by name (`git grep -l` for
+`PLAN-1.1.md`, `DECISIONS.md`, `BLUE-CHECKLIST.md`, `STATUS.md`, `AGENTS.md`, `RUNNER.md` or
+`SWEEPER.md`), 3 of them plan-wording suites (`app/plan-build-mode.test.js`,
+`app/plan-decisions-2026-12-06.test.js`, `app/plan-weekend-2026-12-11.test.js`).
+
+**Open PRs** (GitHub's REST API, 2026-12-17 about 18:15 UTC): 26 open, 21 of them drafts; 13 carry
+`needs-blue`, 10 of those last updated before 2026-12-12 (#134, #169, #170, #226, #342, #402, #544,
+#545, #546, #632).
+
+## Findings
+
+Ranked on AGENTS.md's scale. None is a security finding. Each says what to do; "cut" means a later
+A1 PR removes or moves it (git keeps it), "Blue" means it needs his word.
+
+- **A1-1 (MEDIUM, docs, cut).** 33 historical handoffs, work orders and packets under `docs/`
+  (about 408 KB in all) are named by no other file. Proposed fix: move
+  every file AGENTS.md "History" calls historical into one `docs/history/` folder with a one-line
+  index, and update AGENTS.md "History" to point there. Their content stays word for word; they
+  stop showing up next to live docs in `docs/` listings and searches. Area 1's next pass checks the
+  referenced ones (a reference from another historical file only doesn't keep a file live).
+- **A1-2 (MEDIUM, docs, cut).** `BLUE-HELM-MASTER-STATUS.md` (189 KB) and
+  `BLUE-HELM-CHAT-HANDOFF-4.md` sit at the root next to the live masters, though AGENTS.md calls
+  them historical. Proposed fix: move them with A1-1 (their names are referenced, so the move
+  updates each reference).
+- **A1-3 (MEDIUM, tests, to check in area 2).** 31 tests read master or rule files. Those that pin
+  exact wording will break when R7 trims the masters and moves AGENTS.md's procedures. Proposed:
+  area 2 sorts them into (a) checks of structure a program needs (keep), (b) wording pins that
+  protect a rule (hand to R6's register, which tests rules by reference), (c) wording pins of
+  dated plan or decision text (retire once the text is in its master). The list goes to R7 before
+  its first trim.
+- **A1-4 (LOW, open PRs, Blue).** 10 `needs-blue` drafts not updated since before 2026-12-12. Area 5
+  gives each a one-line recommendation (close, keep, or what it waits for) for Blue's evening
+  sitting.
+
+## Next passes (each a worker run, in this order)
+
+1. Area 1: read the referenced historical docs and the live docs under `docs/` for stale or
+   duplicate guidance; finish A1-1's file list.
+2. Area 2: sort the 31 doc-reading tests (A1-3).
+3. Area 3: dead code and unused exports, file by file in `app/` (main process first).
+4. Area 4: RUNNER.md and SWEEPER.md against D-129 (what the workers replaced).
+5. Area 5: the open-PR list with recommendations.
+6. The fixes that need no decision from Blue, as their own small PRs, each citing its finding here;
+   then Codex's review of this report.
+
+If the window ends before every area is done, the report says what moved and why (the row's
+"done when").
