@@ -1,4 +1,4 @@
-# Mako 1.1: plan (93 sessions, 87 active)
+# Mako 1.1: plan (94 sessions, 88 active)
 
 Drafted 2026-10-17 by Claude for Blue. Approved when the PR that adds it is merged. Changes only through
 `plan-change` PRs (rules below).
@@ -14,6 +14,14 @@ sweeper and the evening digest stay until the dispatcher (R4) has run for a week
 tilt ends on 2026-12-12 at 23:59 Eastern, not 2026-12-16 (D-131). Fixes the audit (A1) finds go into
 1.1 despite the scope freeze (D-130; "Mako 1.1 scope", "Added after the freeze"). Merging PR #671
 approves it.
+
+**Change (2026-12-17; PR #698, proposed, pending Blue; placed below the 2026-12-11 note so it merges
+alongside PR #695's new note above):** per-project connector switching is item #1 of the 1.2 queue
+(docs/DECISIONS.md, 2026-12-17, D-152; Blue: "yes, item #1 in 1.2."): each Mako agent pane gets
+only the connectors (MCP servers) its project's profile names ("1.2 or later" under "Month two and
+later"). 🔴 Its first step moves into 1.1 as a known security gap fix (🤖 Claude decided, on the
+main chat's recommendation): new row S96, "Connectors off by default in every Mako pane" (issue
+#697). The OSS record is docs/decisions/OSS-connector-profiles.md. Merging PR #698 approves it.
 
 **Earlier change (2026-12-09; PR #541, proposed, pending Blue):** build modes with a guaranteed end
 (docs/DECISIONS.md, 2026-12-08, D-117). One new row, S95 "Build mode switch": per-repository modes
@@ -348,6 +356,7 @@ the runner and the commander from building.
 | S93 | **LLM Guard.** Sensitive (it reads pane and web text and masks secrets). **Changed 2026-12-17 (D-144):** LLM Guard was archived by its makers on 2026-07-09 (verified: its GitHub page, read 2026-12-17), as docs/decisions/OSS-injection-defense.md already records ("LLM Guard: not adopted", a builder's default). Before building, this row's builder runs the OSS-first check again from that record (a maintained alternative, or a FORK), confirms or updates its verdict, and says what it means for draft PR #652, which ports LLM Guard's code. No replacement is picked here. LLM Guard's injection detector on text entering the Composer and the routines, and its secret masking on text leaving Mako for a model or GitHub (D-111). It runs on the PC; its detector model passes the China-origin check. Lane A, after S92; waits on the OSS scout's record. Depth check: "S87 to S94 details". | Tests: a known injection string is flagged and shown, never silently dropped; a planted fake secret is masked before it leaves; a detector that fails to load refuses visibly, never passes text unchecked. The failure paths and guards "S51 details" lists for this row are tested. | High | windows | S92 (lane A order), the OSS scout PR merged | READY |
 | S94 | **Spotlighting.** Sensitive (how prompts are built for the Composer and the workers). Untrusted text is marked wherever it goes into a model prompt (delimited or encoded, as the scout's record chooses), so the model can tell it from instructions (D-111). LlamaFirewall's hidden-Unicode scanner is ported whole with its 2 tests; zero-width, bidirectional-control and variation-selector checks are Mako's own (D-125, D-126; docs/decisions/OSS-injection-defense.md). Lane A, after S93; waits on the OSS scout's record. Depth check: "S87 to S94 details". | Tests: every place untrusted text enters a prompt goes through the marker (a test lists them all); S85's replay with planted text shows no more escalations than before it; the ported scanner tests and Mako's added character tests pass. The failure paths and guards "S51 details" lists for this row are tested. | High | windows | S93 (lane A order), the OSS scout PR merged | READY |
 | S95 | **Build mode switch.** Sensitive (it sets how many sessions start, how far they run on their own and the sweeper's schedule). Per-repository build modes (D-117), on Claude Squad's pattern, not its code (docs/decisions/OSS-build-mode.md, PATTERN-MINE): **off**, **steady** (the default) and **full tilt**. Off and full tilt can't be set without an end date and drop to steady at it. Each mode sets lanes (0 / up to 2 / up to 6), new work (none / its own PRs and `READY` rows whose Needs are met / the full lane queue), build-ahead depth (0 / 1 / 2 levels), bundling (no / no / up to 5 issues), the PR sweeper's schedule (every 6 hours / every 6 hours / hourly) and the usage target per 5-hour window (none / under about 50% / about 95%). A switch in the control room's top bar, next to S19's Pause all, shows the mode and its end; the Composer's dispatch (S77, S78) reads the mode before it starts any lane, and AGENTS.md's rules on lanes, build-ahead and bundling follow it. Lane A, last (after S94: it changes the same main-process and dispatch files, one writer at a time). Details: "S95 details". | Tests: each mode's limits refused at dispatch (any lane in off, a third in steady, a seventh in full tilt; a build-ahead deeper than the mode allows; a bundle outside full tilt); off and full tilt refused without an end date or with one in the past; the drop to steady at the end date, also when it passed while Mako was closed; the top bar shows the mode and its end; an unreadable or unknown stored mode shows steady with a visible notice, never full tilt; each repository keeps its own mode; the main chat or commander that can't read the mode starts no new lane and says so in the evening merge list, never carrying on in the last mode it read; the evening merge list shows each repository's stored mode and the mode applied to the sweeper and lanes, and a mismatch after an end date is a NOT READY line; a test clock crossing an end date shows the drop in both. | High | windows | S77, S78, S94 (lane A order) | READY |
+| S96 | **Connectors off by default in every Mako pane.** Sensitive (process control: the pane launch line and environment; credentials: what account connectors a pane can reach). A known security gap fix, added after the freeze (D-152; issue #697, title and severity only, details with Blue privately, hard rule 6). Every pane Mako starts runs with claude.ai account connectors off by default, set by Mako's launch path (`pty-start`) with Claude Code's own switch (docs/decisions/OSS-connector-profiles.md, ADOPT), never by a global or account setting, so nothing outside the pane changes and the effect ends when the pane closes. A pane that needs an MCP server still gets it only through its own explicit config (the page reader's pinned server; S80's Composer launch line). This is step 1 of the 1.2 queue's item #1, per-project connector switching; profiles, ask and deny rules for write tools and description pinning stay in 1.2. Codex panes, cloud sessions, routines and scheduled tasks are outside Mako's launch path, so this row doesn't cover them: their account and task settings do. `security-reviewer` runs on its review run 1. Like every row, it starts only once the weekend pause has ended ("Weekend pause" under "How this plan runs"). | Tests: every pane launch path in `pty-start` carries the switch; a launch where it can't be set refuses visibly and never starts the pane without it; the page reader's pinned server still loads; each switch is checked against the installed Claude Code's own docs, recorded in the PR; issue #697 is closed by the PR. | High | windows | none | READY |
 
 ### Mako 1.1 scope: the decision sheet (approved: Blue merged PR #173 on 2026-11-17)
 
@@ -373,7 +382,11 @@ follows them.
   Blue's "As a permanent solution" as wanting it now, and his merge of PR #541 is his word that it
   is in 1.1 (🔴; he moves it to the 1.2 queue on that PR if he wants). From 2026-12-11 (PR #671;
   proposed, pending Blue): fixes the scoped audit (A1) finds go into 1.1 (Blue: "Yes, fix in 1.1";
-  D-130); new features it finds still go to the 1.2 queue.
+  D-130); new features it finds still go to the 1.2 queue. From 2026-12-17 (PR #698; proposed, pending
+  Blue): connectors off by default in every Mako pane (S96; D-152), the first step of the 1.2
+  queue's item #1, as a known security gap fix (issue #697). 🔴 🤖 Claude decided, on the main
+  chat's recommendation: Blue put the whole item in 1.2, so merging PR #698 is his word that this
+  one step is in 1.1 (he keeps it in 1.2 on that PR if he wants).
 - **Done:** every 1.1 item is done, and the token audit (checklist step 17) and the sanitizer test
   (S41) pass. S59 is the release row.
 - **Date:** target 2027-01-15, with all of 1.1 within 60 days of 2026-11-17, and a pace checkpoint on
@@ -1338,7 +1351,18 @@ scheduled) · any other work orders from the S16 verdict. The Composer is now S4
 and S51 were folded in on 2026-12-06, PR #424), and the
 command palette is in 1.1 (S66 since 2026-11-22; it was S19). Nothing else from this list joins 1.1 (Blue, 2026-11-16).
 
-**1.2 or later (Blue, 2026-11-16):** the full aquarium (connected tanks, a catalogue, realistic art) ·
+**1.2 or later (Blue, 2026-11-16):** **#1, built first: per-project connector switching** (Blue,
+2026-12-17: "yes, item #1 in 1.2." and "mako is the way we make this a reality and prevent
+opportunities to be exploited."; relayed by the main chat; D-152). Each Mako agent pane gets only
+the connectors (MCP servers) its project's profile names. Claude.ai account connectors are off by
+default in every pane; send, share, publish and delete tools are set to ask or deny; access ends
+when the pane closes, because nothing global changes. Steps: (1) connectors off by default in every
+pane, which is 1.1's S96; (2) per-project profiles in a main-owned store, read in `pty-start`; (3)
+ask and deny rules for write tools, and a refusal when private data, untrusted text and a way out
+meet in one session; (4) pinning of tool descriptions. Limit: Codex panes, cloud sessions, routines
+and scheduled tasks are outside Mako's reach, so they need account and task settings instead.
+"#1" means built first; the Private pane stays 1.2's headline (🤖 builder's reading). OSS record:
+docs/decisions/OSS-connector-profiles.md · the full aquarium (connected tanks, a catalogue, realistic art) ·
 a queue tracker · persistent agents as creatures · a bare preset · Apache-2.0 (maybe at Mako 2.0; MIT
 for now) · ghost mode · a quiet-hours schedule · Agent Reach · TokenEconomizer · Laya as a 1.2 trial ·
 phone updates from Mako · daily security upkeep · the Private pane, 1.2's headline (Local, Redacted
@@ -1409,4 +1433,5 @@ does both) · Vibe Kanban (removed in 1.0).
 - 2026-12-08 (PR #492; proposed, pending Blue): build ahead (D-115; docs/DECISIONS.md, 2026-12-08). "How this plan runs" and S04 item 5 say a session whose only unmet Need is one open PR may be built ahead on it, as AGENTS.md "How work flows" step 2 says; no row changes.
 - 2026-12-09 (PR #541; proposed, pending Blue): build modes with a guaranteed end (D-117; docs/DECISIONS.md, 2026-12-08). New row S95 "Build mode switch" (`READY`, Needs S77, S78 and S94, last in lane A): per-repository modes off, steady and full tilt with their lanes, new work, build-ahead depth, bundling, sweeper schedule and usage target; off and full tilt need an end date and drop to steady at it. New record docs/decisions/OSS-build-mode.md (Claude Squad, PATTERN-MINE). Proposed for 1.1: the freeze's default is the 1.2 queue, so merging is Blue's word that it is in 1.1. The plan now counts 93 sessions, 88 active.
 - 2026-12-11 (PR #671; proposed, pending Blue): the weekend's top priority (D-128 to D-137; docs/DECISIONS.md, 2026-12-11). The 1.1 build pauses for the weekend ("Weekend pause" under "How this plan runs"); new section "Weekend priority (R1 to R7)" with rows R1 to R7 and the scoped audit A1 (2026-12-16 to 2026-12-19), outside the session table; S04's hourly build role is replaced by the scheduled workers, its evening digest kept; S67 is `DROPPED` (replaced by the scheduled workers), so the title counts 87 active; full tilt ends 2026-12-12 at 23:59 Eastern, so "S95 details" runs steady by hand from 2026-12-13, not 2026-12-17.
+- 2026-12-17 (PR #698; proposed, pending Blue): per-project connector switching is item #1 of the 1.2 queue, built first, with the Private pane still 1.2's headline (D-152; docs/DECISIONS.md, 2026-12-17; Blue: "yes, item #1 in 1.2."). 🔴 Its step 1 joins 1.1 as new row S96 "Connectors off by default in every Mako pane" (`READY`, Needs none, sensitive, issue #697), a known security gap fix after the freeze ("Added after the freeze"). New record docs/decisions/OSS-connector-profiles.md. The plan now counts 94 sessions, 88 active. This line sits above PR #692's so that it merges alongside PR #695's change-log line.
 - 2026-12-17 (PR #692; proposed, pending Blue): S93 (LLM Guard) gets a note that LLM Guard was archived on 2026-07-09, as the OSS record already says, so its builder re-runs the OSS-first check from that record before building and says what it means for draft PR #652 (D-144; docs/DECISIONS.md, 2026-12-17). No other row changes.

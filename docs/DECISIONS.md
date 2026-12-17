@@ -27,6 +27,24 @@ the builder's, not Blue's.
 | **D-149: Blue approves a PR only in the sitting where he merges it.** It goes with D-145. | "Accept, same sitting" (2026-12-17; relayed by the main chat, not verified as typed in this session's chat) |
 | **🤖 Claude decided: one entry, and only S93's row.** The hand-off asked for these in one docs PR. Only D-144 changes the plan; D-139's stale rows and steps are left for a follow-up PR, as the hand-off asked, so this PR doesn't widen. | Builder's reading of the hand-off. |
 
+## 2026-12-17: per-project connector switching is 1.2 item #1 (D-152)
+
+Blue answered this on 2026-12-17 in his main Mako chat; his words reached this PR through that
+chat's hand-off to this cloud session the same day, so they are quoted as the hand-off relayed them
+(not verified as typed in this session). The plan's side is in docs/PLAN-1.1.md ("1.2 or later",
+new row S96, "Added after the freeze", the change note and the change log), so this is a
+`plan-change` PR; merging it approves it and the readings below. The OSS record is
+docs/decisions/OSS-connector-profiles.md. This entry sits below the D-139 to D-149 entry, of the
+same date, so it merges alongside the open PRs that add D-150 and D-151 at the top. 🤖 marks lines
+that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-152: per-project connector switching is item #1 in the 1.2 queue.** Each Mako agent pane gets only the connectors (MCP servers) its project's profile names. Claude.ai account connectors are off by default in every pane; send, share, publish and delete tools are set to ask or deny; access ends when the pane closes, because nothing global changes. Steps (from the main chat's research, not Blue's words): (1) connectors off by default in every pane; (2) per-project profiles in a main-owned store, read in `pty-start`; (3) ask and deny rules for write tools, and a refusal when private data, untrusted text and a way out meet in one session; (4) pinning of tool descriptions. Limit: Codex panes, cloud sessions, routines and scheduled tasks are outside Mako's reach; they need account and task settings instead. | Asked "Should I add per-project connector switching to the 1.2 queue?": "yes, item #1 in 1.2." and "mako is the way we make this a reality and prevent opportunities to be exploited." (2026-12-17; relayed by the main chat, not verified as typed in this session) |
+| **🤖 Claude decided: "#1" means built first.** The Private pane stays 1.2's headline (2026-11-21 entry), and this item is the first 1.2 item built. | Builder's reading. |
+| **🤖 Claude decided: step (1) moves into 1.1 as S96.** "Connectors off by default in every Mako pane" is a known security gap (issue #697, MEDIUM; details with Blue privately, hard rule 6), which the 1.1 test admits ("a known fix or security gap"). Blue put the whole item in 1.2, so this is a scope move on the main chat's recommendation; merging this PR is his word that S96 is in 1.1, and he keeps it in 1.2 by writing "Keep the connector fix in 1.2" on the PR. Steps (2) to (4) stay in 1.2. | Builder's reading, on the main chat's recommendation (not Blue's words). |
+| **🤖 Claude decided: OSS verdicts.** Blue gave none, so docs/decisions/OSS-connector-profiles.md carries builder's defaults (D-090): ADOPT Claude Code's own switches, BUILD FRESH a thin profile layer in Mako's launch path, PROTOTYPE later three projects, and named references only for the rest. Nothing was installed or run. | Builder's default (D-090). |
+
 ## 2026-12-16: rank hook escapes by what still stops them (D-138)
 
 Blue answered this on 2026-12-14 in his main chat on H1 (H1 main), and on 2026-12-16 said to start
