@@ -332,7 +332,12 @@ async function main() {
       assert(second.status === 'rejected' && second.reason instanceof AdapterError && /lane_conflict.*already under way/.test(`${second.reason.code} ${second.reason.message}`), 'a second start of the same lane during the version lookup is refused (lane_conflict)');
       assert(first.status === 'fulfilled' && first.value.pane_id === 'pane-c1', 'the first start goes on once its lookup answers');
       assert(ro.calls.filter((x) => x[0] === 'launch').length === 1, 'only one pane is launched for the lane');
-      assert((await co.start({ ...SPEC, lane_id: 'review-2' }, { brief: BRIEF })).pane_id === 'pane-c2', 'the lock is released after the start, per lane');
+      assert((await co.start(SPEC, { brief: BRIEF })).pane_id === 'pane-c2', 'the lane\'s lock is released once its start ends, so the same lane can start again');
+      const rp = rig({ codexVersion: () => '0.1.0' });
+      const cp = createCodexAdapter(rp.deps);
+      await rejects(cp.start(SPEC, { brief: BRIEF }), /launcher_guard_denied/, 'a start refused by the pin');
+      rp.deps.codexVersion = () => '0.142.3';
+      assert((await cp.start(SPEC, { brief: BRIEF })).pane_id === 'pane-c1', 'a refused start releases the lane\'s lock too');
     }
     // Interrupt on a closed pane is refused by name.
     const rc = rig({});
