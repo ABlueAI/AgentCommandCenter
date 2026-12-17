@@ -229,7 +229,42 @@ The 13 that read one, by what they check (a read of each file's asserts):
 Counts of string checks are `grep -c` of `includes(`, `match(` and `indexOf(` per file, a rough
 size, not a count of asserts.
 
-## Area 5: old `needs-blue` drafts (2026-12-17, about 19:30 UTC)
+## Area 3: code, first pass (2026-12-17, `main` 227df84)
+
+Method: every name a non-test file under `app/` or `scripts/` exports was searched for in every
+other tracked `.js`, `.html`, `.ps1` and `.cmd` file (a script run on `main` 227df84). 352 exported
+names are used by no other non-test file: 276 are used only by tests, which is how this repo tests
+pure functions, and 76 by nothing outside their own file (mostly constants also used inside it).
+Neither is slop on its own. The files whose only exports have no non-test user are the real
+candidates, read one by one:
+
+- **A1-10 (MEDIUM, code, cut).** `app/commander-read.js` (7.7 KB) is S67's "commander's one GitHub
+  read", run by hand on H1 (its header). D-129 dropped S67, no tracked file outside tests and docs
+  names it, and its test (`app/commander-read.test.js`, and the five that read
+  docs/COMMANDER.md, A1-7) keeps it alive. Proposed fix: with A1-7, remove it and its test once
+  Blue confirms the H1 commander tick is off (BLUE-CHECKLIST.md, the step that turns it off).
+- **A1-11 (LOW, code).** `app/merge-history.js` (15 KB, S62, merged in #288 on 2026-11-27) builds
+  the merged-work history store, but no app file calls `createMergeHistoryStore` yet: only its test
+  does (no open PR changes it either, checked on #311, #500 and #540). It is data built ahead of the
+  brain tab that will read it, not dead code; noted so the brain tab's row wires it or the row says
+  when.
+- `app/licence-policy.js` is likewise test-only by design (S57: "pure functions, no I/O", fed by
+  `app/third-party-notices.test.js`), so it is a CI check, not slop.
+- The Composer's modules (`app/composer/`) are reached from `app/composer/startup.js`, which
+  `app/main.js` requires; a whole-graph reachability check from the app's entry points needs a
+  proper module-graph tool, since several renderer and Composer files are loaded by built paths a
+  text search can't follow. The next area 3 pass reads them file by file.
+
+**A1-12 (MEDIUM, plan data).** 21 rows in docs/PLAN-1.1.md still say `IN PROGRESS (#n)` though PR
+#n is merged (verified 2026-12-17 with GitHub's REST API for each): S03 #54, S04 #84, S05 #49,
+S06 #121, S13 #115, S14 #253, S19 #321, S20 #322, S31 #152, S34 #157, S40 #256, S47 #365, S62 #288,
+S69 #302, S74 #423, S76 #455, S77 #490, S78 #499, S79 #512, S83 #646, S85 #460. Each lands in the
+brief's "Active plan rows" every session, so the brief lists finished work as active, and R7's trim
+can't move them (it moves only DONE or DROPPED rows). Some may be split rows whose other half is
+still open (not verified per row). Proposed fix: one small plan PR that checks each row's "done
+when" against its merged PR and sets DONE (#n) or names what is left; then R7's trim moves them.
+
+## Area 5: old `needs-blue` drafts (2026-12-17, about 19:10 UTC)
 
 The 10 from A1-4, each with the open ask (the latest "needs Blue" comment or TLDR line, read on
 GitHub's REST API that time; `ABlueAI` has answered none of them since) and a recommendation for
@@ -255,7 +290,7 @@ Mergeable states are GitHub's `mergeable_state` ("dirty" written as "conflicts")
 
 1. Area 1: done ("Area 1" above).
 2. Area 2: done ("Area 2" above); its fixes go to R7 (A1-3).
-3. Area 3: dead code and unused exports, file by file in `app/` (main process first).
+3. Area 3: first pass done ("Area 3" above); next, the Composer and renderer files by module graph.
 4. Area 4: RUNNER.md and SWEEPER.md against D-129 (what the workers replaced).
 5. Area 5: done ("Area 5" above).
 6. The fixes that need no decision from Blue, as their own small PRs, each citing its finding here;
