@@ -295,6 +295,7 @@ test('#235 long-running terminals do not render hidden history and SDK usage sti
   assert.equal(env.evaluate('terms.get("pty1").term.writes[0].length'), output.length);
   assert.equal(env.frames.length, 0, 'completed lines schedule no hidden history render');
   assert.equal(env.evaluate('terms.get("pty1").usageParser'), null, 'ordinary panes skip parsing');
+  assert.equal(env.evaluate('JSON.stringify(Object.keys(terms.get("pty1").brain).filter((k) => /line|tail|event/i.test(k)))'), '[]', 'the brain tab keeps no copy of a pane\'s output (it reads the screen when asked)');
   for (let i = 0; i < 10; i++) env.pty.data({ id: 'pty2', data: 'x'.repeat(5000) });
   assert.equal(env.evaluate('terms.get("pty2").usageParser._buf.length'), 4096);
   env.pty.data({ id: 'pty2', data: '\r\n' });

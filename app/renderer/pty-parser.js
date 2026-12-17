@@ -203,5 +203,7 @@ function _lastCrSeg(s) {
 }
 
 // ── module export (CJS for tests; guards for browser <script> context) ────────
+// The brain tab filters a pane's screen lines with the same noise test (brain-stage.js screenLines).
+PtyParser.isChrome = isChrome;
 if (typeof module !== 'undefined') module.exports = { PtyParser, stripAnsi, isChrome };
 else window.PtyParser = PtyParser;
