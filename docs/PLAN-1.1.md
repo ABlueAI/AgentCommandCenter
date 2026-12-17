@@ -10,14 +10,15 @@ issues again; R4 (the dispatcher, #674), R6 (the rule guards, #676) and R7 (file
 themselves) finish alongside the build, not before it ("Weekend pause" below). The builders stay
 the scheduled workers and cloud sessions; the all-day runner's hourly build, the H1 commander, the
 H1 supervisor ticks and the 4:07 changeover stay replaced and off. Build order (🤖 Claude decided):
-the 1.1 PRs already open as drafts are finished before new rows start, each row keeps its Needs,
-and lane A's rows still go one at a time. The three protections Blue kept restate rules already in
+a builder first moves forward an open 1.1 draft it can move before starting a new row (a draft
+waiting on Blue, a merge, its Needs or a review cap doesn't hold new rows, and R4's and R6's PRs
+don't count), each row keeps its Needs, and lane A's rows still go one at a time. The three protections Blue kept restate rules already in
 force; no rule, test or review is loosened. Merging PR #695 approves it.
 
 **Earlier change (2026-12-11; PR #671, approved: Blue merged it on 2026-12-11):** the weekend's top priority
 (docs/DECISIONS.md, 2026-12-11, D-128 to D-137). 🔴 The Mako 1.1 build (plan rows and issues) was
 paused for the weekend, until the work to fix how the build runs is settled ("Weekend pause"
-below; it ended on 2026-12-17, D-150). New weekend rows R1 to R7 and the scoped audit A1 (2026-12-16 to 2026-12-19), in their own
+below; D-150, Blue's word of 2026-12-17, ends it once PR #695 merges). New weekend rows R1 to R7 and the scoped audit A1 (2026-12-16 to 2026-12-19), in their own
 table, "Weekend priority (R1 to R7)". Three scheduled worker routines replace the all-day runner's
 hourly build role (S04; its evening digest stays), the H1 commander (S67, now `DROPPED`), the H1
 supervisor ticks, the 4:07 lane changeover and the lanes' self-reminder routines (D-129); the PR
@@ -207,15 +208,20 @@ this by merging PR #47. The "Confirm merged plan changes" PR (2026-11-04, gap au
   - **Who builds is unchanged:** the scheduled workers (D-129) and cloud sessions. The all-day
     runner's hourly build role (S04), the H1 commander (S67), the H1 supervisor ticks and the 4:07
     lane changeover stay replaced and off ("Replaced by the scheduled workers" below; D-139 retired
-    the local ticks on H1); ending the pause turns none of them back on.
+    the local ticks on H1); ending the pause turns none of them back on. The workers start a new
+    row or issue only once docs/WORKER.md (PR #674, R4) or their stored prompts drop the old pause
+    line; until then they work open PRs (D-150).
   - **The three protections** Blue kept (as his main chat put them to him) restate rules already in
     force, and nothing is loosened: only Blue merges (AGENTS.md hard rules 1 and 2); tests pass and
     each PR gets an independent review ("Tests are a gate"; "How work flows" step 3; hard rule 9);
     agents never get Blue's passwords or personal files ("Security rules"; "Deciding without
     asking"; D-142).
-  - **Build order** (🤖 Claude decided, D-150): the 1.1 PRs already open as drafts are finished
-    before a new row starts; every row keeps its Needs, and lane A's rows still build one after
-    another in their order, never two at once ("S51 details", "One writer per file set"). Why:
+  - **Build order** (🤖 Claude decided, D-150): before starting a new row, a builder first moves
+    forward an open 1.1 draft it can move. A draft waiting on Blue (`needs-blue`), on a merge
+    (`waits-for-merge`), on its Needs, or at its review cap doesn't hold new rows back, and the R
+    rows' PRs (R4's #674 and R6's #676) don't count: they finish alongside. Every row keeps its
+    Needs, and lane A's rows still build one after another in their order, never two at once
+    ("S51 details", "One writer per file set"). Why:
     those drafts already hold built and reviewed work, and new rows in the same files would add
     merge conflicts and more half-done PRs for Blue's evening sitting.
 
@@ -249,7 +255,7 @@ top priority and updating current or past items to align in the correct directio
 tilt towards the top priority and start building permanent solutions not bandaids". These rows
 sit outside the session table, so the plan sync makes no `Sxx:` issues from them; each one's PR is
 titled with its ID and a colon (`R2:` and so on), which is its claim. The scheduled workers (D-129)
-take them in number order, after their own open PRs. Since 2026-12-17 (D-150) the open ones, R4,
+take them in number order, after their own open PRs. Since D-150 (Blue, 2026-12-17) the open ones, R4,
 R6 and R7, finish alongside the 1.1 build instead of before it ("Weekend pause"). Each row's full brief is in the worker
 routine's stored prompt until R4 moves it into docs/WORKER.md.
 
@@ -280,7 +286,7 @@ worker instructions into docs/WORKER.md. Until then, and after the weekend pause
 runner and the commander still don't build: their build roles stay replaced (D-129), the "Mako
 all-day runner" routine stays off until Blue's word turns it on (docs/RUNNER.md, the 2026-12-01
 rules, item 1), its override 8 ended after 2026-12-16 (docs/RUNNER.md), and the H1 ticks are
-retired (D-139).
+retired (D-139; checklist step 115, still open, is where Blue switches them off).
 
 ## Month one
 
@@ -1441,4 +1447,4 @@ does both) · Vibe Kanban (removed in 1.0).
 - 2026-12-09 (PR #541; proposed, pending Blue): build modes with a guaranteed end (D-117; docs/DECISIONS.md, 2026-12-08). New row S95 "Build mode switch" (`READY`, Needs S77, S78 and S94, last in lane A): per-repository modes off, steady and full tilt with their lanes, new work, build-ahead depth, bundling, sweeper schedule and usage target; off and full tilt need an end date and drop to steady at it. New record docs/decisions/OSS-build-mode.md (Claude Squad, PATTERN-MINE). Proposed for 1.1: the freeze's default is the 1.2 queue, so merging is Blue's word that it is in 1.1. The plan now counts 93 sessions, 88 active.
 - 2026-12-11 (PR #671; proposed, pending Blue): the weekend's top priority (D-128 to D-137; docs/DECISIONS.md, 2026-12-11). The 1.1 build pauses for the weekend ("Weekend pause" under "How this plan runs"); new section "Weekend priority (R1 to R7)" with rows R1 to R7 and the scoped audit A1 (2026-12-16 to 2026-12-19), outside the session table; S04's hourly build role is replaced by the scheduled workers, its evening digest kept; S67 is `DROPPED` (replaced by the scheduled workers), so the title counts 87 active; full tilt ends 2026-12-12 at 23:59 Eastern, so "S95 details" runs steady by hand from 2026-12-13, not 2026-12-17.
 - 2026-12-17 (PR #692; proposed, pending Blue): S93 (LLM Guard) gets a note that LLM Guard was archived on 2026-07-09, as the OSS record already says, so its builder re-runs the OSS-first check from that record before building and says what it means for draft PR #652 (D-144; docs/DECISIONS.md, 2026-12-17). No other row changes.
-- 2026-12-17 (PR #695; proposed, pending Blue): the 1.1 build pause ends (D-150; docs/DECISIONS.md, 2026-12-17; Blue: "End the pause now: yes."). "Weekend pause" under "How this plan runs" says it has ended, that builders may take `READY` rows and issues again, that R4 (#674), R6 (#676) and R7 finish alongside the build, who builds (unchanged) and the build order (🤖 Claude decided: open 1.1 drafts first, each row's Needs and lane A's one-at-a-time order kept); "Weekend priority (R1 to R7)" and "Rule files still to follow" no longer rely on the pause, and the 2026-12-11 note becomes an earlier change. No row changes.
+- 2026-12-17 (PR #695; proposed, pending Blue): the 1.1 build pause ends (D-150; docs/DECISIONS.md, 2026-12-17; Blue: "End the pause now: yes."). "Weekend pause" under "How this plan runs" says it has ended, that builders may take `READY` rows and issues again, that R4 (#674), R6 (#676) and R7 finish alongside the build, who builds (unchanged) and the build order (🤖 Claude decided: open 1.1 drafts that can move go first, blocked drafts and the R rows' PRs don't hold new rows, each row's Needs and lane A's one-at-a-time order kept); "Weekend priority (R1 to R7)" and "Rule files still to follow" no longer rely on the pause, and the 2026-12-11 note becomes an earlier change. No row changes.
