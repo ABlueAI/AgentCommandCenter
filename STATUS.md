@@ -6,29 +6,46 @@ Written by the PR sweeper's Job D (docs/SWEEPER.md) on every status PR, at most 
 history below stays the record. The Log below is the coverage record Job D reads, not this section.
 
 - **Weekend priority (Blue, 2026-12-11; docs/DECISIONS.md, D-128 to D-137):** the Mako 1.1 build is
-  paused this weekend ("Weekend pause" in docs/PLAN-1.1.md); the scheduled workers take the weekend
-  rows (docs/PLAN-1.1.md "Weekend priority (R1 to R7)") and open PRs. Merged on 2026-12-11: R1
-  (decisions and plan change, #671), R2 (context diet: the brief and packs, #672), R3 (reviewer
-  diet, #673) and R5 (the Composer spec aligned with the workers, #675). Open: R4 (dispatcher,
-  #674) and R6 (rule guards, #676), both drafts. Next: R7 (files that trim themselves), then the
-  scoped audit A1, 2026-12-16 to 2026-12-19 (verified: docs/PLAN-1.1.md on `main` 833943c).
+  paused ("Weekend pause" in docs/PLAN-1.1.md); the scheduled workers take the weekend rows
+  (docs/PLAN-1.1.md "Weekend priority (R1 to R7)"). Merged: R1 (#671), R2 (#672), R3 (#673) and R5
+  (#675). Open: R4 (dispatcher, #674) and R6 (rule guards, #676), both drafts; R6 is being reworked
+  in a session with Blue, who allowed its review run 12 on 2026-12-16 (verified: #676's run 12
+  comment, 2026-12-16 07:48 UTC). Next: R7 (files that trim themselves) once R6 (#676) merges; the
+  scoped audit A1 runs 2026-12-16 to 2026-12-19 either way (verified: docs/PLAN-1.1.md on `main`
+  9a2f2df).
 - **The pause holds** until a merged PR records that R2 to R7 are settled and says it has ended
   (builder's reading recorded by R1 in docs/DECISIONS.md, 2026-12-11).
-- **Full tilt** ends 2026-12-12 at 23:59 Eastern (D-131, on `main` since #671); the PR sweeper
-  keeps its hourly schedule through 2026-12-16 (R1's 🤖 line, docs/DECISIONS.md 2026-12-11).
-- **The PR sweeper and the evening digest keep running** (D-133; Blue, 2026-12-11: "I think keeping
-  the sweeper running is fine").
+- **Guard hardening (#684):** the fence and Page Reader half merged as #687 on 2026-12-16; Blue
+  must re-run `scripts\sync-roles.ps1` on each PC before the next fenced pane (BLUE-CHECKLIST.md
+  step 118). The account and push guard half stays in #685, a draft Blue holds until the
+  review-rule change merges (Blue's comment on #685, 2026-12-14).
+- **PR sweeper schedule:** hourly through 2026-12-16 (D-114); from 2026-12-17 the daily main chat
+  sets it back to every 6 hours, and a fire outside 01, 07, 13 or 19 Eastern says so (docs/SWEEPER.md
+  "Schedule"). The sweeper and the evening digest keep running (D-133).
 - **How to read the brain:** `node scripts/brain.js brief`, then `node scripts/brain.js pack <kind>
   <id>` for the task; the full masters only on AGENTS.md "The shared brain" triggers (R2, merged).
 - **Open PRs:** read the live list with `gh api repos/ABlueAI/AgentCommandCenter/pulls`; every open
-  PR is a draft at this update (verified: GitHub's REST API, 2026-12-11 about 17:40 UTC).
+  PR is a draft at this update (verified: GitHub's REST API, 2026-12-16 about 08:50 UTC).
 
 ## Log (newest first)
 
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-11 by the PR sweeper's third status PR of the day (covers main up to 833943c:
+Updated 2026-12-16 by the PR sweeper's status PR of the day (covers main up to 9a2f2df:
+PR #687, fixes #684: the fence and Page Reader half of the guard hardening, split from #685 at
+Blue's request; the Page Reader's browser is pinned to the page's own checked host, the research
+agents' path fence refuses paths it can't take literally, each Page Reader launch gets its own
+config folder, and checklist step 118 asks Blue to re-run `scripts\sync-roles.ps1`. No plan row
+becomes `DONE`: it isn't a plan session's PR (summary: builder's reading of its TLDR; verified:
+GitHub's REST API, read 2026-12-16 about 08:50 UTC, shows it merged by ABlueAI at 08:10 UTC with 7
+of 7 checks green on its head). This fire merged `main` into three drafts whose conflicts came
+from #687: #674 (BLUE-CHECKLIST.md, steps 116 and 118 both kept), #667 and #649
+(`app/page-reader.test.js`, both added blocks kept). The other conflicting PRs (#685, held by
+Blue; #545, #402, #226, #170, #169 and the stale #134) conflict in code or rule files and wait on
+Blue (verified: `git merge-tree` against `main` 9a2f2df, PR sweeper).
+
+Before that: updated 2026-12-11 by the PR sweeper's third status PR of the day (covers main up to 833943c:
 PR #671, R1: Blue's 2026-12-11 decisions (D-128 to D-137) and the plan change (the weekend pause,
 rows R1 to R7 and the audit A1, S67 dropped); PR #672, R2: the context diet's `scripts/brain.js`
 brief and packs and the tiered read rule; PR #673, R3: the four pre-ready reviewers start without
