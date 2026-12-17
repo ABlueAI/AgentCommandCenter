@@ -8,31 +8,51 @@ history below stays the record. The Log below is the coverage record Job D reads
 - **Weekend priority (Blue, 2026-12-11; docs/DECISIONS.md, D-128 to D-137):** the Mako 1.1 build is
   paused ("Weekend pause" in docs/PLAN-1.1.md); the scheduled workers take the weekend rows
   (docs/PLAN-1.1.md "Weekend priority (R1 to R7)"). Merged: R1 (#671), R2 (#672), R3 (#673) and R5
-  (#675). Open: R4 (dispatcher, #674) and R6 (rule guards, #676), both drafts; R6 is being reworked
-  in a session with Blue, who allowed its review run 12 on 2026-12-16 (verified: #676's run 12
-  comment, 2026-12-16 07:48 UTC). Next: R7 (files that trim themselves) once R6 (#676) merges; the
-  scoped audit A1 runs 2026-12-16 to 2026-12-19 either way (verified: docs/PLAN-1.1.md on `main`
-  9a2f2df).
+  (#675). Open: R4 (dispatcher, #674, a draft at its review cap) and R6 (rule guards, #676, a draft
+  reworked in a session with Blue). R6 now waits on Blue: merging `main` after #689 fails its own
+  rule-register test (no row for D-138's new AGENTS.md bullet), a rule-file fix past its review cap
+  (verified: the sweeper's "needs Blue" comment on #676, 2026-12-17 about 05:50 UTC). Next: R7 (files
+  that trim themselves) once R6 merges; the scoped audit A1 runs 2026-12-16 to 2026-12-19 either way
+  (verified: docs/PLAN-1.1.md on `main` ed34a82).
 - **The pause holds** until a merged PR records that R2 to R7 are settled and says it has ended
   (builder's reading recorded by R1 in docs/DECISIONS.md, 2026-12-11).
-- **Guard hardening (#684):** the fence and Page Reader half merged as #687 on 2026-12-16; Blue
-  must re-run `scripts\sync-roles.ps1` on each PC before the next fenced pane (BLUE-CHECKLIST.md
-  step 118). The account and push guard half stays in #685, a draft Blue holds until the
-  review-rule change merges (Blue's comment on #685, 2026-12-14).
-- **PR sweeper schedule:** hourly through 2026-12-16 (D-114); from 2026-12-17 the daily main chat
-  sets it back to every 6 hours, and a fire outside 01, 07, 13 or 19 Eastern says so (docs/SWEEPER.md
-  "Schedule"). The sweeper and the evening digest keep running (D-133).
+- **Hook findings are ranked by what still stops them (D-138, #689, merged 2026-12-17):** a way past
+  a hook that reads command text ranks MEDIUM at most when a wall outside the hook (GitHub's rules on
+  `main`, a token's limits, a separate Windows user) stops the result, and is closed by naming that
+  wall with evidence (AGENTS.md "The review loop"). The sessions on #685 and #676 apply it next.
+- **Guard hardening (#684):** the fence and Page Reader half merged as #687; Blue must re-run
+  `scripts\sync-roles.ps1` on each PC before the next fenced pane (BLUE-CHECKLIST.md step 118). The
+  account and push guard half is #685, which Blue held as a draft "until the review-rule change
+  merges" (his comment on #685, 2026-12-14); that change is #689, now merged (builder's reading). #685
+  also has an open `main` merge conflict in code and rule files waiting on Blue (its "needs Blue"
+  comment, 2026-12-16).
+- **PR sweeper schedule:** every 6 hours from 2026-12-17 (D-114 ended), set back by the daily main
+  chat. Not done yet: the sweeper fired at 00:37 Eastern on 2026-12-17, outside 01, 07, 13 or 19
+  (verified: that fire's clock). The sweeper and the evening digest keep running (D-133).
 - **How to read the brain:** `node scripts/brain.js brief`, then `node scripts/brain.js pack <kind>
   <id>` for the task; the full masters only on AGENTS.md "The shared brain" triggers (R2, merged).
 - **Open PRs:** read the live list with `gh api repos/ABlueAI/AgentCommandCenter/pulls`; every open
-  PR is a draft at this update (verified: GitHub's REST API, 2026-12-16 about 08:50 UTC).
+  PR is a draft at this update (verified: GitHub's REST API, 2026-12-17 about 05:45 UTC).
 
 ## Log (newest first)
 
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-16 by the PR sweeper's status PR of the day (covers main up to 9a2f2df:
+Updated 2026-12-17 by the PR sweeper's status PR of the day (covers main up to ed34a82:
+PR #689, D-138: a finding that shows a way past a hook that reads command text ranks MEDIUM at most
+when a wall outside the hook stops the result, closed by naming that wall with evidence; AGENTS.md
+"The review loop", the five reviewer files and docs/DECISIONS.md carry it, pinned by
+`app/project-agents.test.js`. No plan row becomes `DONE`: it isn't a plan session's PR (summary:
+builder's reading of its TLDR; verified: GitHub's REST API, read 2026-12-17 about 05:45 UTC, shows it
+merged by ABlueAI at 05:24 UTC with 7 of 7 checks green on its head 26252fa). #690, the 2026-12-16
+status PR, merged too and doesn't count. This fire pushed no `main` merge: #676 (R6) now conflicts
+only in docs/DECISIONS.md, but the merge fails its rule-register test, so it went to Blue with the
+`needs-blue` label. The other conflicting PRs (#685, #545, #402, #226, #170, #169 and the stale
+#134) conflict in code or rule files and wait on Blue (verified: `git merge-tree` against `main`
+ed34a82, PR sweeper).
+
+Before that: updated 2026-12-16 by the PR sweeper's status PR of the day (covers main up to 9a2f2df:
 PR #687, fixes #684: the fence and Page Reader half of the guard hardening, split from #685 at
 Blue's request; the Page Reader's browser is pinned to the page's own checked host, the research
 agents' path fence refuses paths it can't take literally, each Page Reader launch gets its own
