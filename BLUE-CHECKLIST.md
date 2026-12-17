@@ -107,7 +107,7 @@ push" or "one more review run", so those are not listed here.
   (5 minutes).
 - [Step 104](#from-your-decisions-of-2026-12-06-pr-439), once S18, S19 and S20 merge: the Brain
   day, a working day in the new tabs.
-- [Step 107](#from-your-decisions-of-2026-12-06-pr-439), weekly from the week after S91 merges:
+- [Step 107](#from-your-decisions-of-2026-12-06-pr-439), weekly from the week after the wiring in issue #666 merges:
   score the 20-claim sample in the app (10 minutes).
 - [Step 109](#from-s76-the-composers-event-log-and-restart-recovery-pr-455), once S76's PR merges:
   keep Claude Code's session records 90 days (2 minutes per PC).
@@ -2028,7 +2028,8 @@ accounts and drive permissions.
   - *Done when:* you tell an agent both commands were denied. It ticks this with the date, on your
     word: an agent can't see H1.
 - [ ] **107. Score the weekly claim sample (S91), every week.** **About 10 minutes a week**, from
-  the first week after S91's PR merges (builder's default for "a weekly sample of 20 claims is
+  the first week after the wiring in issue #666 merges, which gives the app its scoring screen
+  (S91's PR ships the sample's code only; builder's default for "a weekly sample of 20 claims is
   scored", D-106; the hand-off didn't say who scores, so S91's PR can move it to Codex and strike
   this step instead).
   - Each week Mako draws 20 claims at random (receipts, summaries, briefs) and shows them in the

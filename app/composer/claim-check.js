@@ -49,7 +49,8 @@ class ClaimCheckError extends Error {
   }
 }
 
-const oneLine = (s, max) => String(s).replace(CONTROL, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+// Cut whole (#648): never half of a surrogate pair in text that is shown.
+const oneLine = (s, max) => sliceWhole(String(s).replace(CONTROL, ' ').replace(/\s+/g, ' ').trim(), max);
 const errText = (e) => oneLine(e && e.message ? e.message : String(e), 200);
 const normPath = (p) => String(p).replace(/\\/g, '/').replace(/^\.\//, '');
 
@@ -70,8 +71,10 @@ async function hardenedGitEnv(run, dir, env) {
 
 // run(cmd, args, opts) -> Promise<stdout string>, rejecting on a non-zero exit (main.js's
 // runHelper has this shape). dir: the worktree (an absolute path the caller authorized). base: what
-// the turn is compared against (builder's reading: the commit the worker's brief went in on, so
-// earlier turns' changes don't count; the branch's base when that isn't known).
+// the turn is compared against (builder's reading: the commit the worker's brief went in on; the
+// branch's base when that isn't known). The working tree is compared, so an earlier turn's
+// uncommitted edits and every untracked file still count: a base that excludes them would need a
+// snapshot of the working tree when the brief went in (issue #666 chooses the real base).
 // -> { state: 'ok', files: [paths] } or { state: 'unreadable', reason }
 async function readGitChanges({ run, dir, base, env }) {
   if (typeof run !== 'function') throw new TypeError('readGitChanges needs run');
@@ -84,7 +87,8 @@ async function readGitChanges({ run, dir, base, env }) {
   let tracked, untracked;
   try {
     // The working tree against the base: commits since it and changes not yet committed.
-    tracked = await run('git', ['-C', dir, 'diff', '--name-only', '-z', ...gitHardening.DIFF_SAFETY_ARGS, '--end-of-options', base, '--'], gitOpts(gitEnv));
+    // --no-renames: a rename lists both paths, as a worker that ran `git mv` lists them.
+    tracked = await run('git', ['-C', dir, 'diff', '--name-only', '--no-renames', '-z', ...gitHardening.DIFF_SAFETY_ARGS, '--end-of-options', base, '--'], gitOpts(gitEnv));
     untracked = await run('git', ['-C', dir, 'ls-files', '--others', '--exclude-standard', '-z'], gitOpts(gitEnv));
   } catch (e) { return fail(errText(e)); }
   if (typeof tracked !== 'string' || typeof untracked !== 'string') return fail('git gave no text');
@@ -150,10 +154,12 @@ function compareReceipt(receipt, git, ci) {
     notChecked.push(ci && ci.reason ? ci.reason : 'CI unreadable: no answer');
   } else if (ci.summary === 'fail' && claimsGreen) {
     const what = saysPass ? 'tests passed' : 'it is done';
-    mismatches.push({ kind: 'ci_failed', detail: `the receipt says ${what}; CI failed: ${ci.failed.slice(0, 5).join(', ')}` });
+    // Cut whole to the contract's cap, so a long list of check names can't make the answer malformed.
+    mismatches.push({ kind: 'ci_failed', detail: oneLine(`the receipt says ${what}; CI failed: ${ci.failed.slice(0, 5).join(', ')}`, REASON_MAX_CHARS) });
   } else if (ci.summary === 'pending') {
-    notChecked.push(`CI not finished: ${ci.pending.slice(0, 5).join(', ')}`);
-  } else if (ci.summary === 'none' && receipt.tests.length > 0) {
+    notChecked.push(oneLine(`CI not finished: ${ci.pending.slice(0, 5).join(', ')}`, REASON_MAX_CHARS));
+  } else if (ci.summary === 'none' && (claimsGreen || receipt.tests.length > 0)) {
+    // "done" or a passing test with no CI run behind it is never green.
     notChecked.push('CI has no check runs on this head');
   }
   const state = mismatches.length ? 'mismatch' : notChecked.length ? 'not_checked' : 'match';
@@ -186,6 +192,28 @@ async function readHead({ run, dir, env }) {
   const head = typeof out === 'string' ? out.trim() : '';
   if (!/^[0-9a-f]{40}$/.test(head)) return fail('no head commit (git gave no commit id)');
   return { state: 'ok', head };
+}
+
+// Whether the head CI runs on holds the turn's work: HEAD is not the base, and the worktree has no
+// uncommitted tracked change and no untracked file. Otherwise CI's answer for HEAD is about other
+// work (the base's, or an older push), so it is not compared.
+// -> { state: 'ok' } or { state: 'unreadable', reason } (the reason is a "CI not checked" line)
+async function readCommitted({ run, dir, base, head, env }) {
+  if (typeof run !== 'function') throw new TypeError('readCommitted needs run');
+  const fail = (reason) => ({ state: 'unreadable', reason: `CI not checked: ${oneLine(reason, 250)}` });
+  if (typeof dir !== 'string' || !(path.win32.isAbsolute(dir) || path.posix.isAbsolute(dir))) return fail('the worktree is not an absolute path');
+  if (typeof base !== 'string' || !BASE_RE.test(base) || base.includes('..')) return fail('the base is not a commit id or a branch name');
+  const hardened = await hardenedGitEnv(run, dir, env);
+  if (hardened.reason) return fail(hardened.reason);
+  let baseSha, status;
+  try {
+    baseSha = await run('git', ['-C', dir, 'rev-parse', '--verify', '--end-of-options', `${base}^{commit}`], gitOpts(hardened.env));
+    status = await run('git', ['-C', dir, 'status', '--porcelain=v1', '-z', '--untracked-files=normal'], gitOpts(hardened.env));
+  } catch (e) { return fail(`the worktree's state could not be read (${errText(e)})`); }
+  if (typeof baseSha !== 'string' || typeof status !== 'string') return fail('git gave no text');
+  if (baseSha.trim() === head) return fail('the turn\'s changes are not committed (the head is still the base)');
+  if (status.replace(/\0/g, '').trim() !== '') return fail('the turn\'s changes are not all committed at the head CI ran on');
+  return { state: 'ok' };
 }
 
 // getJson(url) -> Promise<parsed JSON>, rejecting on a network error or a non-2xx answer (with
@@ -224,7 +252,11 @@ function createClaimCheck({ run, laneOf, getJson, env }) {
     }
     const git = await readGitChanges({ run, dir: lane.dir, base: lane.base, env });
     const head = await readHead({ run, dir: lane.dir, env });
-    const ci = head.state === 'ok' ? await readCheckRuns({ getJson, repo: lane.repo, head: head.head }) : head;
+    let ci = head;
+    if (head.state === 'ok') {
+      const committed = await readCommitted({ run, dir: lane.dir, base: lane.base, head: head.head, env });
+      ci = committed.state === 'ok' ? await readCheckRuns({ getJson, repo: lane.repo, head: head.head }) : committed;
+    }
     return compareReceipt(receipt, git, ci);
   };
 }
@@ -271,7 +303,9 @@ const BRIEF_HEAD = [
   'The claims:',
 ].join('\n');
 
-const claimLine = (c) => `- [${c.id}] ${oneLine(c.text, CLAIM_MAX_CHARS)}`;
+// "- claim [id]: "text"": a form the verdict line can't match, so a claim Codex echoes back is never
+// read as its verdict, whatever the claim's text says.
+const claimLine = (c) => `- claim [${c.id}]: ${JSON.stringify(oneLine(c.text, CLAIM_MAX_CHARS))}`;
 
 // -> [{ brief, claim_ids }], each brief within the Codex lane's cap (codex-review.MAX_BRIEF_CHARS),
 //    every claim in exactly one of them, in the order given.
@@ -419,7 +453,7 @@ function scoreSample(sample, scores) {
   }
   let right = 0, wrong = 0, flagged = 0, falseAlarms = 0, judged = 0, agreed = 0;
   for (const c of sample.items) {
-    const v = s[c.id];
+    const v = Object.prototype.hasOwnProperty.call(s, c.id) ? s[c.id] : undefined;
     if (!v) continue;
     if (v === 'right') right++; else wrong++;
     if (c.check === 'disputed') { flagged++; if (v === 'right') falseAlarms++; }
@@ -510,7 +544,7 @@ function createSampleStore({ fs, dir }) {
 
 module.exports = {
   SAMPLE_SIZE, SOURCES, VERDICT_WORDS, ClaimCheckError,
-  readGitChanges, readHead, readCheckRuns, ciFromCheckRuns, compareReceipt, receiptMark, createClaimCheck,
+  readGitChanges, readHead, readCommitted, readCheckRuns, ciFromCheckRuns, compareReceipt, receiptMark, createClaimCheck,
   crossCheckBriefs, crossCheckVerdicts, claimsForBlue,
   weekOf, drawWeeklySample, scoreSample, sampleSummaryLine, createSampleStore,
 };
