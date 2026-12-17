@@ -2,7 +2,7 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
-## 2026-12-17: Blue's decisions of 2026-12-12 to 2026-12-17 (D-139 to D-148)
+## 2026-12-17: Blue's decisions of 2026-12-12 to 2026-12-17 (D-139 to D-149)
 
 Blue decided these between 2026-12-12 and 2026-12-17 in his main Mako chat. They reached this PR
 through that chat's hand-off to this cloud session on 2026-12-17, which relays most of them as
@@ -24,7 +24,8 @@ the builder's, not Blue's.
 | **D-146: a virtual machine for agents, later.** A virtual machine for agents is wanted; parked until Blue picks it up. | Relayed by the main chat, not verified as his words. |
 | **D-147: PR #685 closed.** Blue closed #685 (the account and push guard half of issue #684's hardening) on 2026-12-17, not merged, its branch kept (verified: GitHub shows it closed by `ABlueAI` at 06:19 UTC, `merged` false, and the branch `claude/charming-bohr-kr5ewt` still on the remote). Its gaps stay tracked in the open issues #683 and #686; #684 was closed on 2026-12-16 (verified on GitHub). | "yes close 685 if it is useless and going nowhere" (2026-12-17) |
 | **D-148: five more review runs on #676.** PR #676 (R6, the rule guards) may have review runs 13 to 17. | "allow 5 more review runs at #676 ... give it real effort and get it done." (2026-12-17) |
-| **🤖 Claude decided: one entry, and only S93's row.** The hand-off asked for these ten in one docs PR. Only D-144 changes the plan; D-139's stale rows and steps are left for a follow-up PR, as the hand-off asked, so this PR doesn't widen. | Builder's reading of the hand-off. |
+| **D-149: Blue approves a PR only in the sitting where he merges it.** It goes with D-145. | "Accept, same sitting" (2026-12-17; relayed by the main chat, not verified as typed in this session's chat) |
+| **🤖 Claude decided: one entry, and only S93's row.** The hand-off asked for these in one docs PR. Only D-144 changes the plan; D-139's stale rows and steps are left for a follow-up PR, as the hand-off asked, so this PR doesn't widen. | Builder's reading of the hand-off. |
 
 ## 2026-12-16: rank hook escapes by what still stops them (D-138)
 
