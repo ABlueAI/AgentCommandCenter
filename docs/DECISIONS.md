@@ -2,6 +2,32 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+## 2026-12-16: rank hook escapes by what still stops them (D-138)
+
+Blue answered this on 2026-12-14 in his main chat on H1 (H1 main), and on 2026-12-16 said to start
+it as a cloud session; his words are quoted as H1 main's brief for this PR relayed them (not
+verified here: this cloud session can't see that chat). Why it came up: PRs #685 and #676 each hit
+the review cap, because every round found new command spellings that slip past the hooks that read
+command text, and `.claude/hooks/account-guard.js` calls itself "not a security boundary" (it
+guards an honest session against the wrong login). What stands behind those hooks on `main`
+(verified: GitHub's rules API, read as `ABlueAgent` by this PR's session on 2026-12-16): the
+ruleset `merge-wall-main` (active, created 2026-12-14, one rule, "update", on the default branch;
+`ABlueAgent` can bypass it "never") and `protect-main` (no deletion, no force-push, a pull request
+with a code owner's approval of the latest push, and the required checks "App tests (Windows)" and
+"PowerShell tests (Windows)"). The brief adds that `merge-wall-main`'s only bypass is Repository
+admin, for pull requests only (not verified: the API doesn't show bypass actors to a non-admin).
+AGENTS.md "The review loop", `.claude/agents/pr-reviewer.md` and the shared block of the four
+pre-ready reviewers carry it; merging this PR approves that wording and the readings below. 🤖 marks
+lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-138: a way past a hook that reads command text ranks MEDIUM at most when something outside the hook already stops the result.** The hooks are `.claude/hooks/account-guard.js`, `.claude/hooks/account-guard-push.js` and any such rule gate added later; what stops the result is GitHub's rules on `main`, a token's limits, or a separate Windows user. If nothing outside the hook stops the result, the 2026-11-16 scale stands as it is, CRITICAL included (its CRITICAL definition is unchanged, word for word). | Asked "should a way past a seatbelt hook rank MEDIUM at most when GitHub, a token limit or a separate user already blocks the result?": "1. Yes" (2026-12-14) |
+| **🤖 Claude decided: how such a finding closes.** The builder answers it in the PR by naming the wall and how it was verified (a test; a primary source such as GitHub's rules API, read that day as each login in question; or a ticked BLUE-CHECKLIST.md step whose tick records a check, not only Blue's word, read again that day when it is a ruleset or a token), then files it as an issue that gives only its title and severity (hard rule 6). Answered that way it is not open, so it doesn't hold the PR, at the last run allowed too: an exception to "One small last fix", where a security finding is otherwise never shipped open. The reviewer gives the rank the finding would have without the cap, so a wall the builder can't verify that way doesn't count: the finding takes that rank, and a CRITICAL one follows "How a CRITICAL finding is handled". | Builder's reading: the brief spells out the closing; Blue's "1. Yes" answered the MEDIUM cap only. |
+| **🤖 Claude decided: what "a way past" covers.** A command form the hook doesn't catch, where the wall stops the result under every GitHub login the session can run as (`ABlueAI` included while checklist step 49 is open; a check made as one login counts only for that login) and a token's limits count only for what that token's own scope or permissions refuse. A change that removes, loosens or unwires one of the hook's checks (in its code, its `.claude/settings.json` entry or a deny rule), makes the hook let a command through when it errors or can't read it, or adds a new way to run a guarded command around it, is not a way past it and keeps its rank (`security-reviewer` ranks a weaker hook, and a `catch` that returns "allowed", high). The cap ranks the Claude reviewers' findings; Codex's findings still follow hard rule 9 (fixed, or answered with evidence if wrong). | Builder's reading. |
+| **🤖 Claude decided: all four pre-ready reviewers carry it.** The brief named `pr-reviewer` and `security-reviewer`. `security-reviewer`'s severity rule sits in the block the four pre-ready reviewers share word for word (`app/project-agents.test.js` checks that), and each of the four ranks on the same scale, so the same bullet goes into all four. | Builder's reading. |
+| **Not changed here:** the hooks themselves, and the open PRs #685 and #676; the sessions that work those PRs apply this rule after this PR merges. | The brief's instruction (not Blue's words). |
+
 ## 2026-12-11: the weekend top priority, scheduled workers and the context diet (D-128 to D-137)
 
 Blue said these on 2026-12-11 in his desktop main chat (Mako main). They reached this PR through the
