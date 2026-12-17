@@ -91,17 +91,31 @@
 // variable assignments (`X=1`, `X+=1`, `A[k]=1`, PowerShell `$r = `, `$r += `), `env`, `xargs`, `nice`,
 // `timeout`, `stdbuf`, `time`, `command`, `exec`, `coproc` and loop or conditional words (`do`,
 // `then`, `else` and so on) are skipped.
+// Commands bash builds or reads at run time (rework run 13, found by running generated commands
+// through bash with stub gh and git programs and through the gate; app/rule-gate.test.js "rework
+// run 13 classes") are refused as unreadable: a program name, a gh group or verb or a git
+// subcommand made at run time (a variable, a substitution, a pattern, a brace list or ANSI-C
+// quotes) when the words after it read as a GitHub write; a whole command made at run time (`$c`,
+// `$(...)`, backticks, PowerShell `& $c`); a program the gate doesn't list whose later words hold
+// gh, git, a shell, eval or iex that reads as a write (`setsid gh ...`, `sudo -u u gh ...`, `find
+// -exec`), or a run-time name followed by words that do; the text a program runs as shell text
+// (`trap`, `alias`, `su -c`, `script -c`, `watch`, `flock`, `parallel` and the like), read as a
+// command; interpreter code (`node -e`, `python3 -c`, `perl -e`, awk's and sed's program) that holds
+// a literal gh or git write; a shell, pwsh or cmd that reads its commands from stdin; `source` or
+// `.` on stdin or a process substitution; `make -f -`; xargs filling in a gh or git command's words
+// or a shell's text; a command substitution inside the quoted text a shell, eval or iex runs; and a
+// `case` inside a command substitution whose arms' commands read as a write.
 //
 // Known gaps (it guards honest sessions, like account-guard.js; not a security boundary): the gate's
-// own state in .mako-rule-gate/ can be written by a shell command; a command whose program name is
-// a variable (`$g pr comment`), is read from a file, or is written in ANSI-C quotes (`$'gh'`, which
-// the parser doesn't decode; issue #683); `pwsh -EncodedCommand` and a body piped into
-// stdin (both refused, since they can't be read); `curl` to api.github.com; a GitHub write from a
-// script or an npm script; `gh` and git aliases; short options with the value attached (`-b"x"`);
-// PowerShell array splats (`gh @a`); a rate-limit reply from `git push` itself; GH_REPO set where
-// the gate can't see it (a file the shell sources); a wrapper program the gate doesn't list above
-// (`setsid`, `chrt`, `flock`, `su -c` and the like). Each of the gate's
-// own gh and git calls has a 15-second limit, but the calls for one decision have no overall limit.
+// own state in .mako-rule-gate/ can be written by a shell command; a GitHub write from a script
+// file, an npm script, a file `source` reads or interpreter code that builds the command (`'g'+'h'`);
+// a whole command in a variable under a program the gate doesn't list (`setsid $c`; issue #683);
+// `pwsh -EncodedCommand` and a body piped into stdin (both refused, since they can't be read);
+// `curl` to api.github.com; `gh` and git aliases and git settings that run commands; short options
+// with the value attached (`-b"x"`); PowerShell array splats (`gh @a`); a rate-limit reply from
+// `git push` itself; GH_REPO set where the gate can't see it (a file the shell sources). Each of
+// the gate's own gh and git calls has a 15-second limit, but the calls for one decision have no
+// overall limit.
 // The MCP login is checked through gh's login, which may differ from the MCP server's token.
 
 const { execFileSync } = require('child_process');
@@ -332,6 +346,11 @@ function classifyGh(words, ctx) {
     if (GH_GLOBAL_VALUE.has(words[i])) { if (words[i] !== '--hostname') repo = words[i + 1]; i += 2; } else i++;
   }
   const [group, verb] = [words[i], words[i + 1]];
+  // A group or verb made when the shell runs it (`gh $(echo pr) comment`) can be any command (rework 13).
+  // An api route is read by classifyGhApi; only a group or verb made by a substitution or a
+  // variable is unknown (a route's "?" and "{owner}" are its own).
+  const routeOrVerb = group === 'api' ? null : verb;
+  if ([group, routeOrVerb].some((x) => typeof x === 'string' && runTimeName(x))) return { action: 'opaque', reason: 'gh\'s command is made when the shell runs it (a substitution, a variable or a pattern)' };
   const args = words.slice(i + 2);
   const pos = firstPositional(args);
   const repoOpt = optionValues(args, ['-R', '--repo'])[0] || repo;
@@ -368,6 +387,8 @@ function classifyGit(words, ctx) {
     i += GIT_VALUE.has(words[i]) ? 2 : 1;
   }
   const sub = words[i];
+  // A subcommand made when the shell runs it (`git $(echo push) ...`) can be a push (rework 13).
+  if (typeof sub === 'string' && runTimeName(sub)) return { action: 'opaque', reason: 'git\'s subcommand is made when the shell runs it (a substitution, a variable or a pattern)' };
   const args = words.slice(i + 1);
   const where = { dir, networkDir: !!ctx.networkDir };
   if (sub === 'push') {
@@ -633,11 +654,24 @@ function commandStart(words, mode, ctx) {
   while (i < words.length) {
     const w = words[i];
     if (ASSIGN.test(w)) { i++; continue; }
+    // `function NAME { ... }`: the body is read as commands.
+    if (w === 'function') { i += 2; continue; }
+    // `source`/`.` of stdin or a process substitution (which the splitter drops) runs text the gate
+    // can't see (rework 13).
+    if ((w === 'source' || w === '.') && ((words[i + 1] === undefined && /<\(/.test(ctx.command || '')) || STDIN_NAMES.has(String(words[i + 1]).toLowerCase()) || /^\/(dev|proc\/self)\/fd\/\d+$/.test(words[i + 1]))) {
+      ctx.readsStdin = `\`${w}\` runs commands from stdin or a process substitution`;
+      return words.length;
+    }
     // `coproc NAME { ... }`: NAME names the coprocess when a compound command follows.
     if (w === 'coproc') { i += /^[{(]/.test(words[i + 2] || '') ? 2 : 1; continue; }
     if (PREFIX_WORDS.has(w.toLowerCase())) { i++; continue; }
     const p = programName(w);
     if (!Object.prototype.hasOwnProperty.call(WRAPPERS, p)) return i;
+    if (p === 'xargs') {
+      const r = words.slice(i + 1).findIndex((o) => /^(-I|-i|--replace)/.test(o));
+      const o = r >= 0 ? words[i + 1 + r] : null;
+      ctx.viaXargs = { replace: o === null ? null : (o === '-I' ? words[i + 2 + r] : (o.replace(/^(-I|-i|--replace=?)/, '') || '{}')) };
+    }
     i++;
     while (i < words.length && words[i].startsWith('-') && words[i] !== '-') {
       const o = words[i];
@@ -668,6 +702,15 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
   if (sctx.unbalanced && (/\b(gh|git)\b/i.test(command) || (mode !== 'ps' && /(?<!<)<<(?!<)/.test(command)))) hits.push({ action: 'opaque', reason: 'an unclosed quote, `$(`, backtick or heredoc leaves it unreadable' });
   const unsure = heredocDoubt(command, mode);
   if (unsure) hits.push({ action: 'opaque', reason: unsure });
+  // A `case` inside `$(...)`: its pattern's ")" can end the substitution early for the parser, not
+  // for bash (rework 13).
+  // Its arms' commands are read on their own (a pattern is cut off each arm), and the case counts
+  // when one of them reads as a GitHub write, or when the arms can't be found.
+  if (mode !== 'ps' && /\besac\b/.test(command) && substitutions(command, mode).some((t) => /\bcase\b/.test(t))
+    && caseArmsWrite(command, cwd, depth)) hits.push({ action: 'opaque', reason: 'it has a `case` inside a command substitution, which the gate\'s parser can end early' });
+  // A command substitution inside double quotes leaves no word behind in the parser, so a text a
+  // shell runs (`bash -c "..."`) can't be read whole when one is in it (rework 13).
+  const quotedSub = /"(?:[^"\\]|\\[\s\S])*?(?:\$\(|`)/.test(command);
   for (let words of all) {
     words = words.filter((w) => typeof w === 'string');
     // `export GH_TOKEN=...` and PowerShell `$env:GH_TOKEN = ...` change gh's account for what follows.
@@ -677,11 +720,16 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
     if (words.some((x) => GH_REPO_SET.test(x))) ctx.ghRepoEnv = true;
     // PowerShell `$r = gh ...`: the command is what the variable is set to.
     if (mode === 'ps') words = psAssigned(words);
-    const w = words.slice(commandStart(words, mode, ctx));
+    const start = commandStart(words, mode, ctx);
+    const w = words.slice(start);
+    // PowerShell runs a command held in a variable only through `&` or `.`; `$c` alone prints it.
+    ctx.curMode = mode;
+    ctx.callOp = mode !== 'ps' || (start > 0 && ['&', '.'].includes(words[start - 1]));
     if (ctx.opaque) {
       if (/\b(gh|git)\b/i.test(words.join(' '))) hits.push({ action: 'opaque', reason: `${ctx.opaque} runs text the gate can't read word by word` });
       ctx.opaque = null;
     }
+    if (ctx.readsStdin) { hits.push({ action: 'opaque', reason: ctx.readsStdin }); ctx.readsStdin = null; }
     if (!w.length) continue;
     const prog = programName(w[0]);
     if (DIR_COMMANDS.has(prog)) {
@@ -691,31 +739,9 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
       else ctx.unplaced = true;
       continue;
     }
-    let hit = null;
-    if (prog === 'gh') hit = classifyGh(w, ctx);
-    else if (prog === 'git') hit = classifyGit(w, ctx);
-    else if (prog === 'firefox' || prog === 'firefox-esr') {
-      const prof = optionValues(w, ['-P', '-p', '--profile', '-profile', '--P']);
-      if (prof.some((p) => /mako/i.test(p))) hit = { action: 'firefox' };
-    } else if (RUNS_TEXT.has(prog)) {
-      // `Start-Process firefox -ArgumentList '-P','Mako'`, `iex "gh pr comment ..."`.
-      const text = w.slice(1).join(' ');
-      if (/firefox/i.test(text) && /mako/i.test(text)) hit = { action: 'firefox' };
-      else if (/\b(gh|git)(\.exe)?\b/i.test(text)) hit = { action: 'opaque', reason: `\`${w[0]}\` runs text the gate can't read word by word` };
-    } else if (SHELLS.has(prog)) {
-      const c = w.findIndex((a, k) => k > 0 && /^-[a-z]*c[a-z]*$/.test(a));
-      if (c > 0 && typeof w[c + 1] === 'string') hits.push(...classifyShell(w[c + 1], 'bash', ctx.dir, depth + 1, ctx));
-    } else if (PWSH.has(prog)) {
-      const enc = w.findIndex((a) => /^-(e|ec|enc|encodedcommand)$/i.test(a));
-      if (enc > 0) hit = { action: 'opaque', reason: '`pwsh -EncodedCommand` can\'t be read' };
-      const cwa = w.findIndex((a, k) => k > 0 && /^-(cwa|commandwithargs)$/i.test(a));
-      const c = w.findIndex((a, k) => k > 0 && /^-(c|co|com|comm|comma|comman|command)$/i.test(a));
-      if (cwa > 0 && typeof w[cwa + 1] === 'string') hits.push(...classifyShell(w[cwa + 1], 'ps', ctx.dir, depth + 1, ctx));
-      else if (c > 0 && w.length > c + 1) hits.push(...classifyShell(w.slice(c + 1).join(' '), 'ps', ctx.dir, depth + 1, ctx));
-    } else if (prog === 'cmd') {
-      const c = w.findIndex((a) => /^\/[ck]$/i.test(a));
-      if (c > 0 && w.length > c + 1) hits.push(...classifyShell(w.slice(c + 1).join(' '), 'bash', ctx.dir, depth + 1, ctx));
-    }
+    ctx.quotedSub = quotedSub;
+    const { hit, nested } = commandHits(w, ctx, depth);
+    hits.push(...nested);
     if (hit) {
       // gh reads the repository from the directory it runs in, like git push (Codex, PR #676).
       if (prog === 'gh' && !hit.dir) { hit.dir = ctx.dir; hit.dirUnknown = ctx.unplaced; hit.networkDir = !!ctx.networkDir; }
@@ -728,6 +754,176 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
   }
   ctx.levels = levelsHere.slice(0, -1);
   return hits;
+}
+
+// Whether the commands in a `case`'s arms read as a GitHub write: each arm's pattern (up to its
+// ")") is cut off, and what follows up to ";;", ";&" or ";;&" is read as a command. No arm found,
+// or one the gate can't read, counts as a write.
+function caseArmsWrite(command, cwd, depth) {
+  const arms = [];
+  for (const m of String(command).matchAll(/\bcase\b[\s\S]*?\bin\b([\s\S]*?)\besac\b/g)) {
+    for (const arm of m[1].split(/;;&|;;|;&/)) {
+      const cmds = arm.replace(/^\s*\(?[^)]*\)/, '');
+      if (cmds.trim()) arms.push(cmds);
+    }
+  }
+  if (!arms.length) return true;
+  return arms.some((t) => { try { return classifyShell(t, 'bash', cwd, depth + 1).length > 0; } catch { return true; } });
+}
+
+// One simple command, from its program on: the hit it makes, and the hits of a shell it runs.
+// `later` is set for a later word read as a program (`setsid gh ...`): a shell named there counts
+// only with a text to run, since `apt-get install bash` names one without running it.
+function commandHits(w, ctx, depth, later = false) {
+  const prog = programName(w[0]);
+  const nested = []; let hit = null;
+  // The text a shell, eval or iex runs can't be read whole when this level has a command
+  // substitution inside double quotes: the parser leaves no word where it was (rework 13).
+  const quotedSubText = ctx.quotedSub ? { action: 'opaque', reason: `the text \`${w[0]}\` runs holds a command substitution inside quotes, which the shell fills in after the gate reads it` } : null;
+  // xargs adds words from stdin, which the gate can't see, to a gh or git command (rework 13).
+  if (ctx.viaXargs && (prog === 'gh' || prog === 'git')) {
+    const shown = prog === 'gh' ? classifyGh(w, { ...ctx }) : classifyGit(w, { ...ctx });
+    const sub = w.slice(1).find((a) => !a.startsWith('-'));
+    if (shown || !sub || w.some((a) => ctx.viaXargs.replace && a.includes(ctx.viaXargs.replace))) {
+      return { hit: { action: 'opaque', reason: `xargs adds words from stdin to \`${w[0]}\`, which the gate can't see` }, nested };
+    }
+  }
+  // xargs -I fills its replace string in from stdin, so a shell's text that holds it is unknown.
+  if (ctx.viaXargs && ctx.viaXargs.replace && RUNNERS.has(prog) && w.slice(1).some((a) => a.includes(ctx.viaXargs.replace))) {
+    return { hit: { action: 'opaque', reason: `xargs fills in \`${w[0]}\`'s words from stdin, which the gate can't see` }, nested };
+  }
+  if (prog === 'gh') hit = classifyGh(w, ctx);
+  else if (prog === 'git') hit = classifyGit(w, ctx);
+  else if (prog === 'firefox' || prog === 'firefox-esr') {
+    const prof = optionValues(w, ['-P', '-p', '--profile', '-profile', '--P']);
+    if (prof.some((p) => /mako/i.test(p))) hit = { action: 'firefox' };
+  } else if (RUNS_TEXT.has(prog)) {
+    // `Start-Process firefox -ArgumentList '-P','Mako'`, `iex "gh pr comment ..."`.
+    // The text is also read as a command, so a gh write spelled so no text match finds it is
+    // caught (rework 13).
+    const text = w.slice(1).join(' ');
+    let runs = false;
+    try { runs = classifyShell(text, ctx.curMode === 'ps' || /^(iex|invoke-expression|invoke-command|icm)$/.test(prog) ? 'ps' : 'bash', ctx.dir, depth + 1).length > 0; } catch { runs = true; }
+    if (/firefox/i.test(text) && /mako/i.test(text)) hit = { action: 'firefox' };
+    else if (quotedSubText) hit = quotedSubText;
+    else if (runs || /\b(gh|git)(\.exe)?\b/i.test(text)) hit = { action: 'opaque', reason: `\`${w[0]}\` runs text the gate can't read word by word` };
+  } else if (SHELLS.has(prog)) {
+    const c = w.findIndex((a, k) => k > 0 && /^-[a-z]*c[a-z]*$/.test(a));
+    if (c > 0 && typeof w[c + 1] === 'string') { hit = quotedSubText; nested.push(...classifyShell(w[c + 1], 'bash', ctx.dir, depth + 1, ctx)); }
+    else if (!later && shellReadsStdin(w)) hit = { action: 'opaque', reason: `\`${w[0]}\` reads its commands from stdin (a pipe, a redirect, a here-string or a here-document)` };
+  } else if (PWSH.has(prog)) {
+    const enc = w.findIndex((a) => /^-(e|ec|enc|encodedcommand)$/i.test(a));
+    if (enc > 0) hit = { action: 'opaque', reason: '`pwsh -EncodedCommand` can\'t be read' };
+    const cwa = w.findIndex((a, k) => k > 0 && /^-(cwa|commandwithargs)$/i.test(a));
+    const c = w.findIndex((a, k) => k > 0 && /^-(c|co|com|comm|comma|comman|command)$/i.test(a));
+    if (cwa > 0 && typeof w[cwa + 1] === 'string') { hit = hit || quotedSubText; nested.push(...classifyShell(w[cwa + 1], 'ps', ctx.dir, depth + 1, ctx)); }
+    else if (c > 0 && w.length > c + 1 && w[c + 1] !== '-') { hit = hit || quotedSubText; nested.push(...classifyShell(w.slice(c + 1).join(' '), 'ps', ctx.dir, depth + 1, ctx)); }
+    else if (!later && enc < 0 && !w.some((a, k) => k > 0 && (/^-(f|fi|fil|file)$/i.test(a) || /\.ps1$/i.test(a)))) {
+      hit = { action: 'opaque', reason: `\`${w[0]}\` reads its commands from stdin (a pipe, a redirect or \`-Command -\`)` };
+    }
+  } else if (prog === 'cmd') {
+    const c = w.findIndex((a) => /^\/[ck]$/i.test(a));
+    if (c > 0 && w.length > c + 1) { hit = quotedSubText; nested.push(...classifyShell(w.slice(c + 1).join(' '), 'bash', ctx.dir, depth + 1, ctx)); }
+    else if (!later) hit = { action: 'opaque', reason: '`cmd` without /c reads its commands from stdin' };
+  } else if (!INERT.has(prog)) {
+    const why = hiddenWrite(w, ctx, depth, later);
+    if (why) hit = { action: 'opaque', reason: why };
+  }
+  return { hit, nested };
+}
+
+// A program name the shell makes when it runs the command: a variable, a substitution (the splitter
+// leaves `$()`, a pair of backticks or nothing in its place), ANSI-C quoting (left as `$...`), a
+// pattern or a brace list (rework 13).
+const runTimeName = (w) => w === '' || /[$`*?[{]/.test(w);
+// Programs that run another program or text: what the gate reads in a later word.
+const RUNNERS = new Set(['gh', 'git', 'firefox', 'firefox-esr', 'cmd', ...SHELLS, ...PWSH, ...RUNS_TEXT]);
+// Programs that never run their arguments, so a search for "git push" or an echo of a gh command
+// isn't read as one.
+const INERT = new Set(['echo', 'printf', 'write-output', 'write-host', 'write-verbose', 'test', '[', '[[', ':', 'true', 'false',
+  'grep', 'egrep', 'fgrep', 'rg', 'select-string', 'sls', 'cat', 'head', 'tail', 'wc', 'jq', 'sleep', 'mkdir', 'touch', 'ls',
+  // A loop's or a case's word list isn't run; the commands after `do` and `)` are read on their own.
+  'for', 'select', 'case', 'foreach']);
+
+// Words that make a gh or git command a write, for reading a command whose program is made at run
+// time: `$g pr comment`, `$x push`. Without one, `"$NODE" "$script"` is left alone.
+const GH_GIT_WORDS = new Set([...GH_WRITE_GROUPS, 'api', 'comment', 'create', 'ready', 'edit', 'merge', 'push', 'commit']);
+// Interpreters, whose code arguments are read for a literal gh or git write.
+const INTERPRETERS = new Set(['node', 'nodejs', 'deno', 'bun', 'python', 'python3', 'py', 'perl', 'ruby', 'php', 'lua', 'awk', 'gawk', 'mawk', 'nawk', 'sed', 'osascript', 'rscript', 'tclsh']);
+// Programs that take a command as a text argument and run it.
+const TEXT_RUNNERS = new Set(['trap', 'alias', 'su', 'runuser', 'script', 'watch', 'flock', 'sudo', 'doas', 'sg', 'chroot', 'nsenter', 'unshare', 'parallel']);
+
+// Why a command whose program the gate doesn't know may still make a GitHub write, or null: its
+// program name is made at run time and the rest reads as a gh or git write (`$g pr comment ...`,
+// `{gh,} pr comment ...`); a later word is gh, git or a shell it runs (`setsid gh ...`, `sudo -u x
+// gh ...`, `find . -exec bash -c ...`); or a later word is text it runs as a command (`trap '...'
+// EXIT`, `su -c '...'`, `alias x='...'`), or that names gh or git. Unreadable text counts as a write
+// only where it is run (rework 13).
+function hiddenWrite(w, ctx, depth, later = false) {
+  if (depth > 4) return 'it nests commands too deeply for the gate to read';
+  const writes = (fn) => { try { return !!fn(); } catch { return true; } };
+  const prog = programName(w[0]);
+  // A whole command made at run time (`$c`, `${L[0]}`, `sh -c {}` under xargs) can be anything.
+  if (!later && ctx.callOp && w.length === 1 && /^(\$[A-Za-z_][\w:]*|\$\{[^}]*\}|\$[@*]|\$\(\)|``|)$/.test(w[0])) return `the whole command (\`${w[0] || '""'}\`) is made when the shell runs it`;
+  // `make -f -` reads its makefile, whose recipes are commands, from stdin.
+  if (prog === 'make' && w.some((x, j) => /^(-f|--file|--makefile)$/.test(w[j - 1] || '') && (STDIN_NAMES.has(x.toLowerCase()) || /^\/(dev|proc\/self)\/fd\/\d+$/.test(x)))) return '`make` reads its makefile, whose recipes are commands, from stdin';
+  // A program name made at run time (`$G pr comment 5`, `setsid $G pr comment 5`) counts when the
+  // words after it read as a gh or git write. Under another program only a slice that names a
+  // write group, verb or `push` counts, so `node x.js $VAR *.json` still passes.
+  const runTimeWrite = (k) => {
+    const rest = w.slice(k + 1);
+    const named = rest.some((a) => GH_GIT_WORDS.has(a));
+    if (k > 0 && !named) return false;
+    const as = (p) => { try { const h = (p === 'gh' ? classifyGh : classifyGit)([p, ...rest], { ...ctx }); return !!h && (h.action !== 'opaque' || named); } catch { return named; } };
+    return as('gh') || as('git');
+  };
+  if (!later && runTimeName(w[0]) && runTimeWrite(0)) return `its program name (\`${w[0] || '""'}\`) is made when the shell runs it (a variable, a substitution, a pattern or a brace list), and the rest reads as a GitHub write`;
+  for (let k = 1; k < w.length; k++) {
+    const a = w[k];
+    const p = programName(a);
+    if (runTimeName(a) && runTimeWrite(k)) return `\`${w[0]}\` may run \`${a || '""'}\`, a name made when the shell runs it, and the words after it read as a GitHub write`;
+    if (RUNNERS.has(p)) {
+      const slice = w.slice(k);
+      // `find . -exec gh {} ...` fills `{}` in at run time.
+      // (`{}` is always one word, so only a slice that names a write group, verb or `push` counts.)
+      if ((p === 'gh' || p === 'git') && slice.some((x) => x.includes('{}')) && slice.some((x) => GH_GIT_WORDS.has(x))) return `\`${w[0]}\` runs \`${a}\` with words filled in at run time`;
+      // gh or git as a later word may be another program's argument (`grep -l gh`), so for them an
+      // unreadable result counts only when the slice names a write group, verb or `push`.
+      const named = slice.some((x) => GH_GIT_WORDS.has(x));
+      const counts = (h) => !!h && (h.action !== 'opaque' || named || (p !== 'gh' && p !== 'git'));
+      if (writes(() => { const r = commandHits(slice, { ...ctx, viaXargs: null }, depth + 1, true); return counts(r.hit) || r.nested.some(counts); })) {
+        return `\`${w[0]}\` runs \`${a}\`, and the gate only reads gh and git run directly or through the wrappers it knows`;
+      }
+    }
+    // Text the program runs: an argument of a program that runs a command text (`trap '...' EXIT`,
+    // `su -c '...'`, `alias x='...'`), or an interpreter's code (`node -e`, `python3 -c`, awk's and
+    // sed's program). An interpreter's code isn't bash, so only a literal gh or git write in it is
+    // read; anything else a script does is one of the known gaps.
+    const interp = INTERPRETERS.has(prog) && (/^(-e|-c|--eval|-p|--print|-E|-r|--command)$/.test(w[k - 1] || '')
+      || (/^(awk|gawk|mawk|nawk|sed)$/.test(prog) && w.slice(1, k).every((x) => x.startsWith('-'))));
+    if (!interp && !TEXT_RUNNERS.has(prog)) continue;
+    if (/\bgh(\.exe)?\s+(pr|issue|api|release|label|repo|workflow|run|secret|variable|gist|ruleset|cache)\b|\bgit(\.exe)?\s+(\S+\s+)*?push\b/i.test(a)) return `\`${w[0]}\` runs text that holds a gh or git write`;
+    if (interp || !/\s/.test(a)) continue;
+    if (ctx.quotedSub) return `\`${w[0]}\` runs text with a command substitution inside quotes, which the shell fills in after the gate reads it`;
+    const texts = [a, a.replace(/^[A-Za-z_][A-Za-z0-9_-]*=/, '')];
+    const run = (t) => { try { return classifyShell(t, ctx.curMode || 'bash', ctx.dir, depth + 1).length > 0; } catch { return true; } };
+    if (texts.some(run)) return `\`${w[0]}\` runs text that reads as a GitHub write`;
+  }
+  return null;
+}
+
+// Whether a bash-like shell without -c reads its commands from stdin: no script file named, or -s.
+function shellReadsStdin(w) {
+  for (let j = 1; j < w.length; j++) {
+    const a = w[j];
+    if (a === '-s' || a === '-') return true;
+    if (a === '--version' || a === '--help') return false;
+    if (a === '--') return j + 1 >= w.length;
+    if (/^[-+][oO]$|^--(rcfile|init-file)$/.test(a)) { j++; continue; }
+    if (/^[-+]/.test(a)) continue;
+    return false;
+  }
+  return true;
 }
 
 function classifyMcp(tool, input) {

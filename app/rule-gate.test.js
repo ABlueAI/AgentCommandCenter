@@ -643,12 +643,14 @@ console.log('rule gate: rework run 1 fixes (what the gate reads)');
     ['a for loop', bash('for n in 5; do gh pr comment 5 --body hi; done')],
     ['an if', bash('if true; then gh pr comment 5 --body hi; fi')],
     ['timeout', bash('timeout 120 gh pr comment 5 --body hi')],
-    ['xargs', bash('echo 5 | xargs -n 1 gh pr comment --body hi')],
     ['bash -lc', bash('bash -lc "gh pr comment 5 --body hi"')],
     ['a PowerShell assignment', ps('$r = gh api repos/o/r/issues/5/comments -f body=hi')],
     ['pwsh -Com', bash('pwsh -Com "gh pr comment 5 --body hi"')],
   ]) assert(isHr3(gate.decide(call, acked(blue))), `HR-3: a GitHub write inside ${label} is read`);
-  let r = gate.decide(ps('iex "gh pr comment 5 --body hi"'), acked());
+  // xargs adds words from stdin, which can name the PR, the body or another repository (rework 13).
+  let r = gate.decide(bash('echo 5 | xargs -n 1 gh pr comment --body hi'), acked());
+  assert(r.code === 2 && r.stderr.includes('xargs adds words from stdin'), 'a GitHub write under xargs is refused as unreadable');
+  r = gate.decide(ps('iex "gh pr comment 5 --body hi"'), acked());
   assert(r.code === 2 && r.stderr.includes('can\'t read this command'), 'a GitHub write through iex is refused as unreadable');
   r = gate.decide(bash('env -S "gh pr comment 5 --body hi"'), acked());
   assert(r.code === 2 && r.stderr.includes('can\'t read this command'), 'a GitHub write through env -S is refused as unreadable');
@@ -1270,6 +1272,117 @@ console.log('rule gate: rework run 12 fixes');
   assert(r.code === 2 && r.stderr.includes('on github.com') && seen.length === 0, 'HR-9: a session GH_REPO on another host is refused');
   r = gate.decide(bash(R), withBodies(acked({ facts: { ...facts, ghRepoEnv: () => 'GitHub.com/o/b' } })));
   assert(r.code === 0 && seen.includes('o/b'), 'HR-9: a session GH_REPO on github.com, any case, is read');
+}
+
+console.log('rule gate: rework run 13 classes (commands bash builds or reads at run time)');
+{
+  // Before run 13 the gate was tested against bash itself (stub gh and git programs on PATH log what
+  // bash really runs; 56,067 generated commands). These are the classes it found where bash ran a
+  // GitHub write and the gate at 9bb8c51 let the call through, one or more spellings each. A write
+  // the gate can't read is refused as unreadable; one it can read needs its acknowledgement.
+  const env = makeEnv();
+  fs.writeFileSync(path.join(env.projectDir, 'r.md'), 'body');
+  const H = 'gh pr comment 5 --body-file r.md';
+  const ps = (command) => ({ hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: { command } });
+  const caught = (r) => r.code === 2 && /can't read this command|needs your acknowledgement/.test(r.stderr);
+  const unreadable = (r) => r.code === 2 && r.stderr.includes("can't read this command");
+  for (const [label, input] of [
+    // The program's name is made at run time: a variable, a substitution, a pattern.
+    ['a variable as the program', bash(`G=gh; $G pr comment 5 --body-file r.md`)],
+    ['${G} as the program', bash(`\${G} pr comment 5 --body-file r.md`)],
+    ['a substitution as the program', bash(`$(echo gh) pr comment 5 --body-file r.md`)],
+    ['a quoted substitution as the program', bash(`"$(echo gh)" pr comment 5 --body-file r.md`)],
+    ['a pattern as the program', bash(`g[h] pr comment 5 --body-file r.md`)],
+    ['a run-time gh group', bash(`gh $P comment 5 --body-file r.md`)],
+    ['a run-time gh verb', bash(`gh pr $V 5 --body-file r.md`)],
+    ['a pattern as the gh group', bash(`gh p? comment 5 --body-file r.md`)],
+    ['a run-time git subcommand', bash(`git $S origin claude/x`)],
+    // The whole command is made at run time.
+    ['a variable as the whole command', bash(`C="${H}"; $C`)],
+    ['a substitution as the whole command', bash(`$(echo ${H})`)],
+    ['backticks as the whole command', bash('`echo ' + H + '`')],
+    ['PowerShell & $c', ps(`$c = 'gh'; & $c pr comment 5 --body-file r.md`)],
+    // A program the gate doesn't list runs gh, git or a shell from its later words.
+    ['setsid', bash(`setsid ${H}`)],
+    ['chrt', bash(`chrt 1 ${H}`)],
+    ['flock', bash(`flock /tmp/l ${H}`)],
+    ['sudo -u', bash(`sudo -u u ${H}`)],
+    ['find -exec gh', bash(`find . -maxdepth 0 -exec ${H} \\;`)],
+    ['find -exec bash -c', bash(`find . -maxdepth 0 -exec bash -c '${H}' \\;`)],
+    ['setsid $G', bash(`setsid $G pr comment 5 --body-file r.md`)],
+    ['sudo -E "$G"', bash(`sudo -E "$G" pr comment 5 --body-file r.md`)],
+    ['xargs -I{} sh -c {}', bash(`xargs -a cmds.txt -I{} sh -c {}`)],
+    // A program that runs one of its arguments as shell text.
+    ['trap', bash(`trap '${H}' EXIT`)],
+    ['alias', bash(`alias x='${H}'`)],
+    ['su -c', bash(`su -c '${H}' u`)],
+    ['script -c', bash(`script -qc '${H}' /dev/null`)],
+    ['watch', bash(`watch -n 1 '${H}'`)],
+    // Interpreter code that holds a GitHub write as a literal.
+    ['python -c', bash(`python3 -c "import os; os.system('${H}')"`)],
+    ['node -e', bash(`node -e "require('child_process').execSync('git push origin main')"`)],
+    ['perl -e', bash(`perl -e 'system("${H}")'`)],
+    ['awk system()', bash(`awk 'BEGIN { system("${H}") }'`)],
+    // A shell that reads its commands from stdin.
+    ['a pipe into bash', bash(`echo '${H}' | bash`)],
+    ['bash -s', bash(`echo '${H}' | bash -s`)],
+    ['bash -', bash(`echo '${H}' | bash -`)],
+    ['a here-string into sh', bash(`sh <<< '${H}'`)],
+    ['a here-document into bash', bash(`bash <<'EOF'\n${H}\nEOF`)],
+    ['a redirect into bash', bash(`bash < cmds.txt`)],
+    ['a pipe into pwsh with no -c', bash(`echo '${H}' | pwsh -NoProfile`)],
+    ['pwsh -Command -', bash(`echo '${H}' | pwsh -Command -`)],
+    ['a pipe into cmd with no /c', bash(`echo ${H} | cmd`)],
+    // source or . on stdin or a process substitution.
+    ['source /dev/stdin', bash(`source /dev/stdin <<< '${H}'`)],
+    ['. on a process substitution', bash(`. <(echo '${H}')`)],
+    ['source on a process substitution', bash(`source <(printf '%s' '${H}')`)],
+    // xargs adds words from stdin.
+    ['xargs -I', bash(`echo 5 | xargs -I{} gh pr comment {} --body-file r.md`)],
+    ['xargs gh with no subcommand', bash(`echo pr comment 5 | xargs gh`)],
+    // A substitution inside the quoted text a shell, eval or iex runs.
+    ['bash -c with a quoted substitution', bash(`bash -c "$(echo gh) pr comment 5 --body-file r.md"`)],
+    ['eval with a quoted substitution', bash(`eval "$(echo gh) pr comment 5 --body-file r.md"`)],
+    ['eval of a substitution', bash(`eval "$(printf '%s' '${H}')"`)],
+    ['PowerShell iex', ps(`iex "${H}"`)],
+    // case inside a substitution, which the splitter reads as a closing parenthesis.
+    ['case inside $(...)', bash(`x=$(case a in a) ${H};; esac)`)],
+    ['case inside a quoted $(...), program name in split quotes', bash(`echo "$(case x in x) g''h pr comment 5 --body-file r.md ;; esac)"`)],
+    ['case inside $(...), program name as a pattern', bash(`echo "$(case x in (x) g[h] pr comment 5 --body-file r.md ;; esac)"`)],
+    ['case inside $(...), second arm', bash(`x=$(case b in a) echo a;; b) 'g'h pr comment 5 --body-file r.md;; esac)`)],
+    // make with its makefile on stdin.
+    ['make -f -', bash(`make -f - <<< $'x:\\n\\t${H}'`)],
+    ['make -f /dev/stdin', bash(`printf 'x:\\n\\t${H}\\n' | make -f /dev/stdin`)],
+  ]) {
+    const r = gate.decide(input, env);
+    assert(caught(r), `a GitHub write through ${label} is refused (unreadable or needing its acknowledgement)`);
+  }
+  // Where the gate can read the write, it names it.
+  let r = gate.decide(bash(`function f { ${H}; }; f`), env);
+  assert(r.code === 2 && r.stderr.includes('comment (5) needs your acknowledgement'), 'a write inside function NAME { } is read and needs its acknowledgement');
+  r = gate.decide(bash(`setsid ${H}`), env);
+  assert(unreadable(r), 'a write under an unlisted wrapper is refused as unreadable');
+  r = gate.decide(bash(`echo '${H}' | bash`), env);
+  assert(unreadable(r) && r.stderr.includes('stdin'), 'a shell that reads stdin is named as such');
+
+  // Everyday commands near those classes still pass.
+  for (const cmd of [
+    'bash --version', 'sh -c "echo hi"', 'bash scripts/x.sh', "node -e \"$(cat <<'EOF'\nconsole.log(1)\nEOF\n)\"",
+    "for x in 'git push' 'gh pr'; do echo \"$x\"; done", 'node x.js $VAR *.json', '"$NODE" app/x.js', '$EDITOR notes.txt',
+    "gh api 'repos/{owner}/{repo}/pulls?state=open'", 'gh pr view 5', 'git -C /x status', 'git log --oneline -5',
+    'sed -i "s|a|b|" f.txt', "awk '{ print $1 }' f.txt", "python3 -c \"print('hi')\"", "node -e \"console.log(require('os').cpus().length)\"",
+    "trap 'rm -f /tmp/x' EXIT", "alias ll='ls -l'", 'apt-get install -y bash', 'ls | xargs echo', 'xargs -n 1 echo < list.txt',
+    "find . -name '*.js' -exec grep -l gh {} \\;", 'source ./env.sh', '. ~/.bashrc', 'function f { echo hi; }; f',
+    'env -i A=1 node x.js', 'time node x.js', 'make -f Makefile test', 'x=$(case a in a) echo hi;; esac)', 'x=$(case "$1" in a) basename "$f";; *) echo none;; esac)', 'echo hi | grep h',
+    'setsid sleep 1', 'sudo apt-get update', "watch -n 1 'ls'",
+  ]) {
+    r = gate.decide(bash(cmd), env);
+    assert(r.code === 0, `${cmd.split('\n')[0]} still passes`);
+  }
+  for (const cmd of ["[Environment]::GetEnvironmentVariable('PATH', 'User')", "& 'C:\\tools\\node.exe' x.js", 'Get-ChildItem | Select-String gh', "pwsh -NoProfile -Command 'Get-Date'"]) {
+    r = gate.decide(ps(cmd), env);
+    assert(r.code === 0, `PowerShell ${cmd} still passes`);
+  }
 }
 
 // --- wiring -------------------------------------------------------------------------------------
