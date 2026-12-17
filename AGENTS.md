@@ -225,12 +225,13 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      the one fix batch, and the builder passes them to `pr-reviewer`'s run 2 with its own as the
      previous findings, so it says whether each is fixed; their low findings go to Follow-ups. They
      never replace `pr-reviewer` and don't count toward the run cap. Only `security-reviewer` runs
-     again, as the **final security check** (D-156): on a PR touching a sensitive area, a fresh run
-     over the whole diff on the final head, after CI, the review loop and Codex's pass, before
-     anyone writes `READY TO MERGE`. Its high and medium findings are fixed in one push with an Opus
-     delta run (a review run under the cap); any later push needs the check again, unless it only
-     merges `main` with no change beyond a conflict. At most two per PR: a high or medium still
-     open after the second keeps the PR `NOT READY: final security check` for Blue. If one isn't loaded, the fallback
+     again, as the **final security check** (D-156): a PR touching a sensitive area is
+     `READY TO MERGE` only once a fresh run over its whole diff, on its latest head, finds no high
+     or medium (a later commit that only merges `main`, resolving no conflict in a sensitive file,
+     keeps it). Its findings are fixed like Codex's (as a draft again, with an Opus delta run under
+     the cap), and it runs again on the new head. At most two runs per PR: whatever still stands in
+     its way after the second (an open finding, a later push, a spent run cap) keeps the PR
+     `NOT READY: final security check` for Blue. If one isn't loaded, the fallback
      above applies with its file's body.
    - **Codex's pass is required** (Blue, 2026-11-22; "Hard rules" item 9). Since Codex was linked to
      the agent account (BLUE-CHECKLIST.md step 16, 2026-10-20), it reviews agent PRs automatically
@@ -305,12 +306,13 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      "NOT READY: PR sweeper not running", clears the wait itself as docs/SWEEPER.md Job B says if
      the PR is its own, and lists any other such PR in its session-end message.
    - After the PR is marked ready, nobody pushes to it except to fix a CI failure, resolve a merge
-     conflict, fix Codex's findings (as a draft again, step 3), or do what Blue asks. A push dismisses Blue's approval, so the TLDR says why any such
+     conflict, fix Codex's or the final security check's findings (as a draft again, step 3), or do what Blue asks. A push dismisses Blue's approval, so the TLDR says why any such
      push happened.
    - Every session-end message and phone notification about a PR starts with `READY TO MERGE` (CI
      green, independent review done and every high and medium finding fixed or answered, low ones
      listed as follow-ups, Codex's pass on the latest head with its findings fixed or answered
-     (step 3; not needed while Codex's quota is exhausted, D-091), PR marked ready) or
+     (step 3; not needed while Codex's quota is exhausted, D-091), on a sensitive PR the final
+     security check (step 3), PR marked ready) or
      `NOT READY: <reason>`. A summary covering
      several PRs starts each PR's line that way; a session-end message or phone notification about no
      PR (such as the runner's gate notice) starts with `NOT READY: <reason>`, except the PR sweeper's idle line "Sweeper: nothing to do" (docs/SWEEPER.md). Blue merges only on `READY TO MERGE`; a reason that
@@ -765,8 +767,7 @@ account stays clear of GitHub's abuse detection.
   answers Blue and watches; it doesn't build. There is exactly one at a time, on any PC or in the
   cloud. A hand-off passes the role to one named successor, and the old main stops acting as main.
   A session that finds another live main stops and tells Blue; it never starts or becomes a second.
-  The H1 commander ("Mako command", row S67) is dropped: the scheduled workers build (D-129). Every
-  message that lists more than one PR ends with the merge-order line ("How work flows" step 5).
+  The H1 commander ("Mako command", row S67) is dropped: the scheduled workers build (D-129).
 - **Build lanes** (D-116; Blue, 2026-12-08: "yes to all"). The main build lanes run as cloud
   sessions that the daily main chat starts and restarts, with Mako panes as extra capacity; the
   main chat may start lanes without asking until each 5-hour window is about 95% used. A lane works

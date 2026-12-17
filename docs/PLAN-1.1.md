@@ -280,8 +280,7 @@ sweeper and the evening digest stay as they are until the dispatcher (R4) has ru
 
 **Rule files still to follow** (🤖 Claude decided: left to the rows that already edit them, so this
 docs PR changes no rule file): AGENTS.md "The shared brain" (its only exception to the read-first
-rule is the sweeper's no-change fire, not D-129's idle exit) goes with R2; AGENTS.md "Who does
-what" ("The commander and the watcher"), docs/COMMANDER.md and docs/RUNNER.md's override 8 end
+rule is the sweeper's no-change fire, not D-129's idle exit) goes with R2; docs/COMMANDER.md and docs/RUNNER.md's override 8 end
 date (still after 2026-12-16; D-131 says full tilt ends 2026-12-12) go with R4, which moves the
 worker instructions into docs/WORKER.md. Until then, and after the weekend pause ended (D-150), the
 runner and the commander still don't build: their build roles stay replaced (D-129), the "Mako

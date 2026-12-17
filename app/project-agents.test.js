@@ -121,7 +121,7 @@ if (sharedBlocks.length > 0) {
     && b.includes('**CRITICAL:**') && b.includes('**HIGH:**') && b.includes('**MEDIUM:**') && b.includes('**LOW:**')
     && b.includes('never `setx`'),
     'the shared block keeps run 1 only, report only, any CI state, no size rule, the four-level scale and the key rule');
-  assert(b.replace(/\s+/g, ' ').includes("You never re-run (except `security-reviewer`'s final security check on a sensitive PR, AGENTS.md step 3)"),
+  assert(b.replace(/\s+/g, ' ').includes("You never re-run (except `security-reviewer`'s final security check on a sensitive PR, on its latest head before `READY TO MERGE`, at most twice, AGENTS.md step 3)"),
     'the shared block names security-reviewer\'s final security check as its one re-run (D-156)');
   assert(b.includes('report it as\n  CRITICAL with its file and line') && b.includes('(C critical, H high, M medium, L low)')
     && b.includes('[CRITICAL|HIGH|MEDIUM|LOW]') && !b.includes('[high|medium|low]'),
@@ -342,7 +342,7 @@ if (sharedBlocks.length > 0) {
   const pacing = (rules.match(/### Agent-account pacing\r?\n([\s\S]*?)\r?\n## /) || [])[1] || '';
   assert(pacing.includes('at most 24 pushes and at most 120 GitHub writes') && pacing.includes('never retry in a loop'),
     'the pacing section has 24 pushes, 120 writes and no retry loop');
-  assert(flat.includes("fix Codex's findings (as a draft again, step 3)") && flat.includes('except the four in "How work flows" step 5')
+  assert(flat.includes("fix Codex's or the final security check's findings (as a draft again, step 3)") && flat.includes('except the four in "How work flows" step 5')
     && !flat.includes('optional reviewer') && flat.includes('required second reviewer') && flat.includes('given after the latest head was pushed'),
     "step 5's post-ready push list, the review loop's count, Who does what and the latest-head timing agree");
   assert(flat.includes('A comment by any other account, `ABlueAgent` included, never counts')
@@ -461,12 +461,29 @@ if (sharedBlocks.length > 0) {
     'AGENTS.md "Who does what" has one main chat, its hand-off and the stop on a second main (D-155)');
   // D-156: the final security check on a sensitive PR, bounded so it can't loop.
   const flatRules = rules.replace(/\s+/g, ' ');
-  assert(flatRules.includes('Only `security-reviewer` runs again, as the **final security check** (D-156): on a PR touching a sensitive area, a fresh run over the whole diff on the final head, after CI, the review loop and Codex\'s pass, before anyone writes `READY TO MERGE`.')
-    && flatRules.includes('Its high and medium findings are fixed in one push with an Opus delta run (a review run under the cap)')
-    && flatRules.includes('any later push needs the check again, unless it only merges `main` with no change beyond a conflict.')
-    && flatRules.includes('At most two per PR: a high or medium still open after the second keeps the PR `NOT READY: final security check` for Blue.')
+  assert(flatRules.includes('Only `security-reviewer` runs again, as the **final security check** (D-156): a PR touching a sensitive area is `READY TO MERGE` only once a fresh run over its whole diff, on its latest head, finds no high or medium (a later commit that only merges `main`, resolving no conflict in a sensitive file, keeps it).')
+    && flatRules.includes('Its findings are fixed like Codex\'s (as a draft again, with an Opus delta run under the cap), and it runs again on the new head.')
+    && flatRules.includes('At most two runs per PR: whatever still stands in its way after the second (an open finding, a later push, a spent run cap) keeps the PR `NOT READY: final security check` for Blue.')
+    && flatRules.includes('fix Codex\'s or the final security check\'s findings (as a draft again, step 3)')
+    && flatRules.includes('on a sensitive PR the final security check (step 3), PR marked ready) or')
     && !flatRules.includes('never re-run on later runs'),
-    'AGENTS.md step 3: the final security check, its fixes under the run cap, when it runs again and its limit of two (D-156)');
+    'AGENTS.md: the final security check gates READY TO MERGE on the latest head, its fixes may be pushed after ready, and it stops at two runs (D-156)');
+  const sweeperDoc = fs.readFileSync(path.join(repoRoot, 'docs', 'SWEEPER.md'), 'utf8').replace(/\s+/g, ' ');
+  const laneDoc = fs.readFileSync(path.join(repoRoot, 'docs', 'CODEX-BUILDER-LANE.md'), 'utf8').replace(/\s+/g, ' ');
+  assert(sweeperDoc.includes("A PR touching a sensitive area is READY TO MERGE only after AGENTS.md's final security check (step 3, D-156) on its latest head; under D-091 too.")
+    && laneDoc.includes('(item 5) and the final security check (AGENTS.md step 3, D-156)'),
+    'the sweeper\'s READY TEST and the Codex lane name the final security check (D-156)');
+  const secDesc = fs.readFileSync(path.join(agentsDir, 'security-reviewer.md'), 'utf8');
+  assert(secDesc.includes('on review run 1 and as the final security check (at most twice), only when the PR touches a sensitive area'),
+    'security-reviewer\'s description names the final security check and its limit (D-156)');
+  const plan = fs.readFileSync(path.join(repoRoot, 'docs', 'PLAN-1.1.md'), 'utf8');
+  assert(/^\| R6 \| \*\*Rule guards\.\*\* Parked by Blue on 2026-12-17 \(D-158\): PR #676 stays an open draft, with no pushes or review runs until Blue says so; R7, whose Needs name R6, waits with it\..*\| R1 \| HOLD \(Blue\) \|$/m.test(plan),
+    'docs/PLAN-1.1.md: R6 is parked, HOLD (Blue), and says R7 waits with it (D-158)');
+  const dec = fs.readFileSync(path.join(repoRoot, 'docs', 'DECISIONS.md'), 'utf8');
+  assert(dec.includes('## 2026-12-17: slower workers, R6 parked, no new rules (D-157 to D-159)') && dec.includes('| **D-158: #676 (R6, the rule guards) is parked.**')
+    && dec.includes('| **D-157: the workers run every 4 hours.**') && dec.includes('| **D-159: no new rules after #705 and this PR.**') && dec.includes('"Yes, all three"')
+    && dec.includes('## 2026-12-17: one main chat; a final security check on sensitive PRs (D-155, D-156)'),
+    'docs/DECISIONS.md records D-155 to D-159 with Blue\'s words');
   const runner = fs.readFileSync(path.join(repoRoot, 'docs', 'RUNNER.md'), 'utf8').replace(/\s+/g, ' ');
   assert(runner.includes("run on review run 1 only, apart from `security-reviewer`'s final security check"), 'docs/RUNNER.md names the final security check (D-156)');
   const decisions = fs.readFileSync(path.join(repoRoot, 'docs', 'DECISIONS.md'), 'utf8');
