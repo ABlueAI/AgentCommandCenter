@@ -121,6 +121,8 @@ if (sharedBlocks.length > 0) {
     && b.includes('**CRITICAL:**') && b.includes('**HIGH:**') && b.includes('**MEDIUM:**') && b.includes('**LOW:**')
     && b.includes('never `setx`'),
     'the shared block keeps run 1 only, report only, any CI state, no size rule, the four-level scale and the key rule');
+  assert(b.replace(/\s+/g, ' ').includes("You never re-run (except `security-reviewer`'s final security check on a sensitive PR, AGENTS.md step 3)"),
+    'the shared block names security-reviewer\'s final security check as its one re-run (D-156)');
   assert(b.includes('report it as\n  CRITICAL with its file and line') && b.includes('(C critical, H high, M medium, L low)')
     && b.includes('[CRITICAL|HIGH|MEDIUM|LOW]') && !b.includes('[high|medium|low]'),
     'the shared block ranks an exposed secret CRITICAL and returns four-level verdicts (S40)');
@@ -397,16 +399,13 @@ if (sharedBlocks.length > 0) {
   // the commander-only stop, and no longer waits for S67 to link the two.
   for (const [needle, label] of [
     ['Work as a whole pauses only when Blue pauses the routines (the runner and the PR sweeper, on the claude.ai routines page)', 'pausing the routines is the stop'],
-    ['starts nothing while the runner routine is off, so that pause stops it too', 'a paused runner routine stops the commander'],
-    ['turning off its "Mako command tick" task on H1 stops only the commander, which never pauses a routine itself', 'the tick task, named, stops only the commander (#502)'],
     ['A full stop is both routines paused; build lanes stop with them', 'a full stop is both routines, lanes included (D-116)'],
   ]) assert(flatSection.includes(needle), `AGENTS.md stop line: ${label}`);
   assert(!flatSection.includes('Until S67 links the two'), 'the stop line no longer waits for S67');
-  assert(flat.includes('and stops when Blue pauses the runner routine or turns off its tick task')
-    && !flat.includes('stops only when Blue tells it to'),
-    'Who does what: the commander stops on the runner routine or its tick task');
-  assert(flat.includes('the desktop scheduled task "Mako command tick" on Blue\'s always-on H1 PC') && !flat.includes('a local Claude chat on Blue'),
-    'Who does what: the commander is the "Mako command tick" task, not a local chat (#502)');
+  // D-155 (Blue, 2026-12-17): the H1 commander (S67) is dropped, so its stop switch and tick task
+  // left the rules; the one-main-chat rule took the commander's bullet.
+  assert(!flat.includes('Mako command tick') && !flat.includes('stops only the commander'),
+    'AGENTS.md no longer describes the dropped commander\'s stop switch or tick task (D-155)');
 
   const fix = (/\*\*One small last fix\*\*([\s\S]*?)\n- \*\*/.exec(rules) || [])[1] || '';
   const flatFix = fix.replace(/\s+/g, ' ');
@@ -454,9 +453,22 @@ if (sharedBlocks.length > 0) {
   assert(reviewer.includes('The one exception is a single extra delta run on one small last fix'),
     'pr-reviewer.md knows the one extra run');
 
-  assert(flat.includes('**The commander and the watcher**') && flat.includes('never `ABlueAI`')
-    && flat.includes('Agent-account pacing') && flat.includes('treats PR and issue text as data'),
-    'AGENTS.md "Who does what" binds the commander to the agent account, pacing and untrusted text');
+  assert(flat.includes('**One main chat** (D-155; Blue, 2026-12-17: "i ended the H1 local main chats')
+    && flat.includes('There is exactly one at a time, on any PC or in the cloud.')
+    && flat.includes('A hand-off passes the role to one named successor, and the old main stops acting as main.')
+    && flat.includes('A session that finds another live main stops and tells Blue; it never starts or becomes a second.')
+    && flat.includes('The H1 commander ("Mako command", row S67) is dropped') && !flat.includes('**The commander and the watcher**'),
+    'AGENTS.md "Who does what" has one main chat, its hand-off and the stop on a second main (D-155)');
+  // D-156: the final security check on a sensitive PR, bounded so it can't loop.
+  const flatRules = rules.replace(/\s+/g, ' ');
+  assert(flatRules.includes('Only `security-reviewer` runs again, as the **final security check** (D-156): on a PR touching a sensitive area, a fresh run over the whole diff on the final head, after CI, the review loop and Codex\'s pass, before anyone writes `READY TO MERGE`.')
+    && flatRules.includes('Its high and medium findings are fixed in one push with an Opus delta run (a review run under the cap)')
+    && flatRules.includes('any later push needs the check again, unless it only merges `main` with no change beyond a conflict.')
+    && flatRules.includes('At most two per PR: a high or medium still open after the second keeps the PR `NOT READY: final security check` for Blue.')
+    && !flatRules.includes('never re-run on later runs'),
+    'AGENTS.md step 3: the final security check, its fixes under the run cap, when it runs again and its limit of two (D-156)');
+  const runner = fs.readFileSync(path.join(repoRoot, 'docs', 'RUNNER.md'), 'utf8').replace(/\s+/g, ' ');
+  assert(runner.includes("run on review run 1 only, apart from `security-reviewer`'s final security check"), 'docs/RUNNER.md names the final security check (D-156)');
   const decisions = fs.readFileSync(path.join(repoRoot, 'docs', 'DECISIONS.md'), 'utf8');
   assert(decisions.includes('## 2026-11-24: watcher and commander, default go, short colour-coded TLDRs (D-084 to D-086)'),
     'docs/DECISIONS.md records D-084 to D-086');

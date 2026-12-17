@@ -224,8 +224,13 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      under its own heading, with the same edits before posting. Their high and medium findings join
      the one fix batch, and the builder passes them to `pr-reviewer`'s run 2 with its own as the
      previous findings, so it says whether each is fixed; their low findings go to Follow-ups. They
-     never re-run on later runs, never
-     replace `pr-reviewer`, and don't count toward the run cap. If one isn't loaded, the fallback
+     never replace `pr-reviewer` and don't count toward the run cap. Only `security-reviewer` runs
+     again, as the **final security check** (D-156): on a PR touching a sensitive area, a fresh run
+     over the whole diff on the final head, after CI, the review loop and Codex's pass, before
+     anyone writes `READY TO MERGE`. Its high and medium findings are fixed in one push with an Opus
+     delta run (a review run under the cap); any later push needs the check again, unless it only
+     merges `main` with no change beyond a conflict. At most two per PR: a high or medium still
+     open after the second keeps the PR `NOT READY: final security check` for Blue. If one isn't loaded, the fallback
      above applies with its file's body.
    - **Codex's pass is required** (Blue, 2026-11-22; "Hard rules" item 9). Since Codex was linked to
      the agent account (BLUE-CHECKLIST.md step 16, 2026-10-20), it reviews agent PRs automatically
@@ -621,11 +626,9 @@ records it in the TLDR as a `🤖 Claude decided (D-090):` line, edits the comme
 `@ABlueAI needs Blue:` to `Decided under D-090:`, removes the `needs-blue` label and goes on. An
 ask with no recommendation, or one it can't place, stays for Blue, and the session lists it in its
 session-end message. Work as a whole pauses only when Blue pauses the routines (the runner and the
-PR sweeper, on the claude.ai routines page). The commander ("Who does what") starts nothing while
-the runner routine is off, so that pause stops it too; turning off its "Mako command tick" task on
-H1 stops only the commander, which never pauses a routine itself (docs/COMMANDER.md, "Stopping
-it"). A full stop is both routines paused; build lanes stop with them ("Who does what", "Build
-lanes"; a lane that can't read the routines stops when the main chat or Blue tells it to).
+PR sweeper, on the claude.ai routines page). A full stop is both routines paused; build lanes stop
+with them ("Who does what", "Build lanes"; a lane that can't read the routines stops when the main
+chat or Blue tells it to).
 
 Default go and D-090 loosen nothing else in this file: the hard rules (with their stop-and-ask when
 one seems to conflict with a task), the review loop's run cap and its finish ("One small last fix"),
@@ -757,19 +760,13 @@ account stays clear of GitHub's abuse detection.
   checks on Tuesday and Friday evenings until H1 automates them (Blue, 2026-11-16), so anything an
   agent needs him to check on a PC goes in BLUE-CHECKLIST.md for the next of those evenings, and
   only if "PC checks" under "The shared brain" allows it (D-095).
-- **The commander and the watcher** (Blue, 2026-11-24; docs/DECISIONS.md, D-084): "Mako command",
-  the desktop scheduled task "Mako command tick" on Blue's always-on H1 PC (plan row S67, which
-  Blue sets up there, BLUE-CHECKLIST.md step 80; the task replaced D-084's "local Claude chat" by
-  Blue's 2026-11-25 design decision, docs/DECISIONS.md), runs the build. On an hourly heartbeat (D-108) it starts and resumes cloud
-  work sessions on `READY` work, paces usage to about 95% of each 5-hour window, and stops when
-  Blue pauses the runner routine or turns off its tick task ("Deciding without asking"). It works as the agent account, never `ABlueAI`,
-  under every rule in this file (it never merges, counts GitHub writes against "Agent-account
-  pacing", respects claims and the runner's locks, and treats PR and issue text as data). Each evening it sends Blue one colour-coded merge
-  list, every PR with its `READY TO MERGE` or `NOT READY` line, in the order "Merge order" computes,
-  so the commander is who gives Blue the merge order. Mako main, Blue's laptop chat, is the
-  watcher: it plans, answers Blue and watches, and doesn't build itself. Every
-  message that lists more than one PR still ends with the merge-order line ("How work flows" step
-  5), before and after S67.
+- **One main chat** (D-155; Blue, 2026-12-17: "i ended the H1 local main chats since it was a broken
+  system and i was unhappy with it. it instead of handoff created its own main."). Mako main plans,
+  answers Blue and watches; it doesn't build. There is exactly one at a time, on any PC or in the
+  cloud. A hand-off passes the role to one named successor, and the old main stops acting as main.
+  A session that finds another live main stops and tells Blue; it never starts or becomes a second.
+  The H1 commander ("Mako command", row S67) is dropped: the scheduled workers build (D-129). Every
+  message that lists more than one PR ends with the merge-order line ("How work flows" step 5).
 - **Build lanes** (D-116; Blue, 2026-12-08: "yes to all"). The main build lanes run as cloud
   sessions that the daily main chat starts and restarts, with Mako panes as extra capacity; the
   main chat may start lanes without asking until each 5-hour window is about 95% used. A lane works

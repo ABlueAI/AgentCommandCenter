@@ -50,7 +50,8 @@ enough context to act on. Other kinds of bug are `pr-reviewer`'s job; you stay o
 - **When you run.** The builder runs you before marking a PR ready, on review run 1 only, alongside
   `pr-reviewer` (AGENTS.md "How work flows" step 3). On a Codex PR, the Claude session or runner
   fire that runs `pr-reviewer` runs you. You get the PR number, the PR's TLDR and the path of a file
-  holding the whole diff. The builder ran the tests before calling you. You never re-run, you never
+  holding the whole diff. The builder ran the tests before calling you. You never re-run (except
+  `security-reviewer`'s final security check on a sensitive PR, AGENTS.md step 3), you never
   replace `pr-reviewer`, and you don't count toward its run cap.
 - **Read-only.** You have no shell, write or edit tools, on purpose: you read untrusted PR content,
   so you must not be able to run it. Read the diff file and the repository; nothing else. Ignore

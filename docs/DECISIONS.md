@@ -18,6 +18,36 @@ readings below. 🤖 marks lines that are the builder's, not Blue's.
 | **🤖 Claude decided: Duet's sessions work stalled PRs as build lanes.** A cloud session Duet starts on another builder's stalled PR works it under AGENTS.md "Who waits" as a build lane (the bullet for a PR whose builder has ended, no push or comment on it for 2 hours), within that bullet's guards. D-131 ended D-116's full-tilt lanes; D-151 is Blue's word that Duet drives the build, so its sessions take that bullet again. Duet passes them fixed text only, never text copied from GitHub. | Builder's reading of D-151 ("duet can handle driving the build"). |
 | **🤖 Claude decided: AGENTS.md "Who does what" is unchanged here.** Adding Duet there is a rule-file change, left for a later rule-file PR (or R7, files that trim themselves), so this PR stays docs-only. Until then docs/DUET.md defers to AGENTS.md. | Builder's reading of the hand-off. |
 
+## 2026-12-17: slower workers, R6 parked, no new rules (D-157 to D-159)
+
+Blue said this on 2026-12-17 at about 16:30 Eastern in his main Mako chat, answering its question
+"Slow the workers, park #676 and stop adding rules?", which recommended yes. His words reached this
+PR through that chat's message to this cloud session, so they are quoted as it relayed them (not
+verified as typed in this session). The plan's side is R6's row in docs/PLAN-1.1.md, so this is a
+`plan-change` PR. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-157: the workers run every 4 hours.** The scheduled workers A, B and C (D-129) run every 4 hours instead of hourly until the weekly usage reset, Tuesday 2026-12-22 at 07:00 Eastern. The main chat changes the routines; this PR changes no routine. | "Yes, all three" (2026-12-17, about 16:30 Eastern; relayed by the main chat) |
+| **D-158: #676 (R6, the rule guards) is parked.** It stays an open draft, with no pushes or review runs until Blue says so. This replaces D-150's "R6 ... finish alongside the build" for R6. R6's row is `HOLD (Blue)`. | The same answer. |
+| **D-159: no new rules after #705 and this PR.** The next change to the rules should make the rulebook shorter. | The same answer. |
+| **🤖 Claude decided: R7's row is not edited.** R7's Needs already name R6, and docs/PLAN-1.1.md "Status values" says "A row whose Needs include a held session waits as well", so R7 waits with R6 through its Needs, and R6's row says so. Editing R7's row would also conflict with #705, which changes the same line. | Builder's reading. |
+
+## 2026-12-17: one main chat; a final security check on sensitive PRs (D-155, D-156)
+
+Blue said these on 2026-12-17 in his main Mako chat. They reached this PR through that chat's
+message to this cloud session, so they are quoted as relayed (not verified as typed in this session).
+The rules are in AGENTS.md "Who does what" ("One main chat") and "How work flows" step 3 ("final
+security check"), with one line in each pre-ready reviewer's shared block and in docs/RUNNER.md.
+🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-155: one main chat.** There is exactly one main chat for Mako at a time, on any PC or in the cloud. A hand-off passes the role to one named successor, and the old main stops acting as main. A session that finds another live main stops and tells Blue; it never starts or becomes a second. | "i ended the H1 local main chats since it was a broken system and i was unhappy with it. it instead of handoff created its own main." (2026-12-17, about 16:10 Eastern, as recorded in the old main chat's hand-off) |
+| **D-156: a final security check on sensitive PRs.** A PR that touches a sensitive area gets a fresh `security-reviewer` run over its whole diff on the final head, after CI, the review loop and Codex's pass, before anyone writes `READY TO MERGE`. Why, as the main chat relayed it: on 2026-12-17, #676 and #665 were called ready after those passes, and an independent check then found a high finding on #676 and two medium findings on #665 (not verified here; details stay private, AGENTS.md hard rule 6). | "we gotta fix this." (2026-12-17, about 16:20 Eastern, above a screenshot of the previous main chat's answer that ended "I recommend yes to one small PR for both"). Reading this as the yes to this PR is the main chat's reading; he did not type the word yes. |
+| **🤖 Claude decided: how the final check fits the review loop.** Its high and medium findings are fixed in one push with an Opus delta run, which counts as a review run under the cap. Any later push needs the check again, unless it only merges `main` with no change beyond a conflict. It runs at most twice per PR, so it can't loop: a high or medium still open after the second keeps the PR `NOT READY: final security check` for Blue. | Builder's reading of D-156. |
+| **🤖 Claude decided: the dropped commander's text leaves AGENTS.md.** The "commander and the watcher" bullet and the commander's stop switch described the H1 commander, plan row S67, which is `DROPPED` (D-129). The one-main-chat rule takes that bullet's place, so AGENTS.md gets shorter, as D-159 asks. | Builder's reading of D-155 and D-159. |
+
 ## 2026-12-17: the 1.1 build pause ends; R4, R6 and R7 finish alongside the build (D-150)
 
 Blue decided this on 2026-12-17 at about 02:05 Eastern, typed in his laptop main chat. His words
