@@ -27,8 +27,10 @@
 //     a LabelError that names it, so a caller can stop the call with that reason.
 //   - The variable store makes its ids from crypto random bytes and takes no global default:
 //     storeUntrustedContent needs the store to write to.
+//   - Error text is cut with Mako's shared sliceWhole, so a cut never splits a character (#648).
 
 const crypto = require('crypto');
+const { sliceWhole } = require('../slice-whole');
 
 const IntegrityLabel = Object.freeze({ TRUSTED: 'trusted', UNTRUSTED: 'untrusted' });
 const ConfidentialityLabel = Object.freeze({ PUBLIC: 'public', PRIVATE: 'private', USER_IDENTITY: 'user_identity' });
@@ -41,7 +43,7 @@ const PRINCIPAL_METADATA_KEY = 'principals';
 // into the trust_label_error refusal.
 class LabelError extends Error {
   constructor(message) {
-    super(String(message).slice(0, 300));
+    super(sliceWhole(message, 300));
     this.name = 'LabelError';
     this.code = 'trust_label_error';
   }
@@ -156,7 +158,7 @@ class ContentVariableStore {
   }
   retrieve(varId) {
     if (!this._storage.has(varId)) {
-      const e = new Error(`Variable ${String(varId).slice(0, 40)} not found in store`);
+      const e = new Error(`Variable ${sliceWhole(varId, 40)} not found in store`);
       e.code = 'unknown_variable';
       throw e;
     }

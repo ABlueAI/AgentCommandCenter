@@ -498,7 +498,7 @@ function createDispatchCore(deps) {
     const c = callerState(caller);
     if (source === 'blue') { c.taint = null; return; }
     if (!TAINT_SOURCES.includes(source)) {
-      c.taint = { source: `unknown source (${String(source).slice(0, 40)})`, tick: ++tick };
+      c.taint = { source: `unknown source (${sliceWhole(source, 40)})`, tick: ++tick };
       c.untrusted = { ...c.taint };
       throw new TypeError(`unknown input source ${source}`);
     }
