@@ -134,7 +134,7 @@ function common(deps, provider) {
       Object.assign(t, { pane_id: res.pane_id, session_id: null, last_state: 'starting', ever_ran: true, review: null });
       book.put(t);
       let detail = `pane ${res.pane_id} started, but ${notAccepted}; a pane may be running that is not the read-only review: check the open panes`;
-      logAfter({ kind: 'state', task_id: t.task_id, lane_id: t.lane_id, pane_id: res.pane_id, to: 'starting', reason: String(notAccepted).slice(0, 300) },
+      logAfter({ kind: 'state', task_id: t.task_id, lane_id: t.lane_id, pane_id: res.pane_id, to: 'starting', reason: sliceWhole(notAccepted, 300) },
         (why) => { detail += `; state not recorded: ${why}`; });
       throw new AdapterError('launcher_guard_denied', detail);
     }
@@ -365,11 +365,11 @@ function createCodexAdapter(deps) {
   // is in the log with its reason.
   function refuseStart(reason) {
     let detail = reason;
-    c.logAfter({ kind: 'refusal', tool: 'start_pane', code: 'launcher_guard_denied', message: `${REFUSAL_CODES.launcher_guard_denied} (${reason})`.slice(0, 500) },
+    c.logAfter({ kind: 'refusal', tool: 'start_pane', code: 'launcher_guard_denied', message: sliceWhole(`${REFUSAL_CODES.launcher_guard_denied} (${reason})`, 500) },
       (why) => { detail = `${reason}; refusal not recorded: ${why}`; });
     throw new AdapterError('launcher_guard_denied', detail);
   }
-  const err = (e) => (e && e.message ? e.message : String(e)).slice(0, 200);
+  const err = (e) => sliceWhole(e && e.message ? e.message : String(e), 200);
   // A fresh run of the review: its own run folder with the brief, the launch line, and the check
   // that the launcher ran it. Called after the intent is written; refusals are recorded.
   function reviewRun(s, brief) {
@@ -403,15 +403,17 @@ function createCodexAdapter(deps) {
       if (typeof brief !== 'string' || brief.length === 0 || brief.length > codexReview.MAX_BRIEF_CHARS) {
         throw new AdapterError('invalid_arguments', `a Codex review lane needs its brief (1 to ${codexReview.MAX_BRIEF_CHARS} characters) when it starts`);
       }
-      // The pin (V6) and the launch line's own checks run before anything is recorded or written.
-      await pinned();
-      // The version lookup may wait: Pause all pressed meanwhile stops the start before anything is
-      // recorded or launched (the dispatch core checked it before this call; its pane isn't known yet,
-      // so Pause all couldn't reach it). A check that throws or gives no clear answer holds it.
-      let paused;
-      try { paused = deps.isPaused() !== false; } catch { paused = true; }
-      if (paused) throw new AdapterError('paused', 'Pause all is on: the Codex review lane was not started');
+      // The lane's lock is taken first, so two overlapping starts can't both pass the version lookup
+      // and launch (Codex's review of e1beb8a); the pin (V6) and the launch line's own checks still
+      // run before anything is recorded or written.
       return c.once(s, async () => {
+        await pinned();
+        // The version lookup may wait: Pause all pressed meanwhile stops the start before anything is
+        // recorded or launched (the dispatch core checked it before this call; its pane isn't known yet,
+        // so Pause all couldn't reach it). A check that throws or gives no clear answer holds it.
+        let paused;
+        try { paused = deps.isPaused() !== false; } catch { paused = true; }
+        if (paused) throw new AdapterError('paused', 'Pause all is on: the Codex review lane was not started');
         c.logOrRefuse({ kind: 'intent', action: 'start', task_id: s.task_id, lane_id: s.lane_id, provider: 'codex',
           model: s.model, effort: s.effort, tier: s.tier, repo: s.repo, ...(s.role ? { role: s.role } : {}) });
         let files;
@@ -457,7 +459,7 @@ function createCodexAdapter(deps) {
             (why) => warnings.push(`state not recorded: ${why}`));
         }
       }
-      if (warnings.length) reason = `${reason || state}; ${warnings.join('; ')}`.slice(0, 300);
+      if (warnings.length) reason = sliceWhole(`${reason || state}; ${warnings.join('; ')}`, 300);
       return { ...base, state, since: t.since || iso(), ...(reason ? { reason } : {}) };
     },
 
