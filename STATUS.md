@@ -33,8 +33,9 @@ history below stays the record. The Log below is the coverage record Job D reads
   closed the account and push guard half, #685, unmerged (D-147); its gaps stay in issues #683 and
   #686.
 - **PR sweeper schedule:** every 6 hours from 2026-12-17 (D-114 ended), set back by the daily main
-  chat. Not done yet: the sweeper fired at 00:37 and 02:37 Eastern on 2026-12-17, outside 01, 07, 13
-  or 19 (verified: those fires' clocks). The sweeper and the evening digest keep running (D-133).
+  chat. Not done yet (builder's reading, unless Blue called today busy or these fires were started by
+  hand): the sweeper fired at 00:37 and 02:37 Eastern on 2026-12-17, outside 01, 07, 13 or 19
+  (verified: those fires' clocks). The sweeper and the evening digest keep running (D-133).
 - **How to read the brain:** `node scripts/brain.js brief`, then `node scripts/brain.js pack <kind>
   <id>` for the task; the full masters only on AGENTS.md "The shared brain" triggers (R2, merged).
 - **Open PRs:** read the live list with `gh api repos/ABlueAI/AgentCommandCenter/pulls`; at this
