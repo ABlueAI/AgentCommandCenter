@@ -17,11 +17,23 @@ below. Facts about the other projects are the research's, **not verified** here 
 |---|---|---|
 | **Claude Code's own switches** | **ADOPT** | They are the official, maintained way to limit what a pane can reach, set per launch, so nothing global changes. Each is listed under "Claude Code's switches" below. |
 | **A thin profile layer in Mako's launch path** | **BUILD FRESH** | Nothing found does per-project profiles for Claude Code panes on Windows (the research's finding, not verified). It sits in a security path (`pty-start`, the launch line and environment), so no mined fragments (D-126): it is Mako's own code over the ADOPTed switches, with its own tests. |
-| **ifcproxy** (a runtime blocker for the private data, untrusted text and way out mix) | **PROTOTYPE, later** (1.2 step 3) | If kept, it is a FORK pinned to v0.2.0, commit 1e7e71ac (the research's pin, not verified), ported with its tests. |
-| **Cisco mcp-scanner** | **PROTOTYPE, later** | As a scan before approving a new server, with its AI analyzers off. |
-| **Docker MCP Gateway** | **PROTOTYPE, only if needed** | Only if container isolation or one shared sign-in store is ever wanted. |
-| **1MCP** (its per-worktree `.1mcprc`), **ToolHive**, **mcpproxy-go**, **Obot**, **mcp-hub** | **Named references** | 1MCP for the profile data model; the others for description-pinning ideas (1.2 step 4). Read at a pinned commit during the depth check, as data; never installed or copied into a security path. |
-| Archived, stale, AGPL, hosted or multi-user gateways | **No** | Ideas at most. |
+
+**Candidates for the 1.2 item (no verdict yet).** Under the OSS-first rule (AGENTS.md "Engineering
+rules", D-125 and D-126) a project gets a verdict, or becomes a named reference pinned to a commit,
+only once a plan row reads it, and 1.2's steps 2 to 4 are not rows yet. The research's leads, for
+the row that builds each step to vet (pin-and-scan first):
+
+- **ifcproxy**, a runtime blocker for the private data, untrusted text and way out mix (step 3).
+  The research suggests PROTOTYPE, and a FORK pinned to v0.2.0, commit 1e7e71ac, if kept (the
+  research's pin, not verified).
+- **Cisco mcp-scanner**, as a scan before approving a new server, with its AI analyzers off. The
+  research suggests PROTOTYPE.
+- **Docker MCP Gateway**, only if container isolation or one shared sign-in store is ever wanted.
+- **1MCP**'s per-worktree `.1mcprc` for the profile data model (step 2), and **ToolHive**,
+  **mcpproxy-go**, **Obot** and **mcp-hub** for description pinning (step 4): ideas only, read as
+  data at a pinned commit by the row that takes them, never installed or copied into a security
+  path.
+- The research set aside archived, stale, AGPL, hosted and multi-user gateways; none is a lead.
 
 **Why not a gateway first.** A gateway can't sit in front of claude.ai account connectors (builder's
 reading), it adds Docker or a network listener (a sensitive area), and several gateways had serious
@@ -56,6 +68,9 @@ check each project's GitHub security advisories page before citing one).
 
 ## Proof (outside evidence)
 
-S96's tests: every pane launch path carries the switch, a launch that can't set it refuses
-visibly, the page reader's pinned server still loads, and each switch is checked against the
-installed Claude Code's own docs and recorded in its PR.
+S96's tests (docs/PLAN-1.1.md, row S96): every place Mako starts Claude Code carries the switch,
+as an invariant that fails for a launch path added later without it; a launch that can't set the
+switch, or can't confirm the installed Claude Code honours it, refuses visibly; nothing outside
+the pane changes; a setting in the pane's repository can't turn connectors back on; the page
+reader's pinned server still loads; and each switch is checked against the installed Claude
+Code's own docs and recorded in its PR.
