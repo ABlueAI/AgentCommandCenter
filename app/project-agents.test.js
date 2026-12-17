@@ -94,8 +94,11 @@ for (const [name, licence] of Object.entries(PRE_READY)) {
     `${name} declares no hooks or disallowedTools`);
   assert(parsed.scalars.model === 'opus', `${name} runs on opus (got ${parsed.scalars.model})`);
   const keys = Object.keys(parsed.scalars).sort();
-  assert(JSON.stringify(keys) === '["description","model","name","tools"]',
-    `${name} declares only name, description, tools and model (got ${JSON.stringify(keys)}), so no permissionMode, mcpServers or skills`);
+  assert(JSON.stringify(keys) === '["description","model","name","omitClaudeMd","tools"]',
+    `${name} declares only name, description, tools, model and omitClaudeMd (got ${JSON.stringify(keys)}), so no permissionMode, mcpServers or skills`);
+  // R3 (Blue, 2026-12-11): the four start without CLAUDE.md and AGENTS.md; the shared block restates what they need.
+  assert(parsed.scalars.omitClaudeMd === 'true', `${name} sets omitClaudeMd: true (R3)`);
+  assert(!/@codex/i.test(text), `${name} never writes Codex's handle anywhere in the file (it no longer reads AGENTS.md's rule)`);
   const desc = parsed.scalars.description || '';
   assert(desc.includes('Run by the builder before marking a PR ready') && desc.includes('Not for automatic use.')
     && !/proactively|must be used/i.test(desc),
@@ -121,6 +124,17 @@ if (sharedBlocks.length > 0) {
   assert(b.includes('report it as\n  CRITICAL with its file and line') && b.includes('(C critical, H high, M medium, L low)')
     && b.includes('[CRITICAL|HIGH|MEDIUM|LOW]') && !b.includes('[high|medium|low]'),
     'the shared block ranks an exposed secret CRITICAL and returns four-level verdicts (S40)');
+  const fb = b.replace(/\s+/g, ' ');
+  assert(fb.includes('**You start without CLAUDE.md and AGENTS.md.** Your frontmatter sets `omitClaudeMd: true`')
+    && fb.includes('**Security findings stay private.**') && fb.includes("the builder posts only a security finding's title and severity")
+    && fb.includes("**Codex's handle.** Never write Codex's GitHub handle") && fb.includes('Write "at-codex" instead'),
+    'the shared block restates, for agents without AGENTS.md, the security-finding wording and the Codex-handle rule (R3)');
+  assert(!/@codex/i.test(b), 'the shared block never writes the handle itself');
+}
+{
+  // R3: pr-reviewer is unchanged and still loads CLAUDE.md and AGENTS.md.
+  const pr = parseRoleFrontmatter(fs.readFileSync(path.join(agentsDir, 'pr-reviewer.md'), 'utf8').replace(/\r\n/g, '\n'));
+  assert(pr.ok && !Object.prototype.hasOwnProperty.call(pr.scalars, 'omitClaudeMd'), 'pr-reviewer does not set omitClaudeMd (R3)');
 }
 {
   const rules = fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8');
@@ -222,7 +236,7 @@ if (sharedBlocks.length > 0) {
     lane.includes('no builder rewrites the rules or the checks that grade its own work') &&
     lane.includes("Claude keeps three things: the UI sessions (S66 and S18 to S20), the Composer's dispatch tools, and the rules and checks that judge Codex's own PRs: " +
       'AGENTS.md, CLAUDE.md, `.claude/agents/` (the reviewers), docs/RUNNER.md, docs/SWEEPER.md, this file, `.github/` (CI, CODEOWNERS, the PR template), ' +
-      'the scripts that make CI run every suite (scripts/run-pester.ps1, app/test-reachability.test.js, scripts/test-reachability.Tests.ps1), ' +
+      'the scripts that make CI run every suite (scripts/run-pester.ps1, app/test-reachability.test.js, scripts/test-reachability.Tests.ps1), `scripts/brain.js` with its check `app/brain.test.js` (the brief and packs every session reads first, R2), ' +
       'and docs/DECISIONS.md entries that change the rules or this lane. In any test that reads those files (app/project-agents.test.js, app/runner-proposal.test.js and app/ci-hygiene.test.js among them), ' +
       'a Codex PR may add asserts but never removes or loosens one, and it never removes a test from `app/package.json`\'s `test` script.') &&
     lane.includes('says so in a 🔴 line of its TLDR') &&
@@ -254,9 +268,9 @@ if (sharedBlocks.length > 0) {
     lane.includes("or when the session's own prompt forbids pushing to a `codex/` branch (the runner's, which leaves Codex PRs to the sweeper") &&
     lane.includes('anyone pushed to the branch in the last 10 minutes, or the PR holds a live runner-lock marker') &&
     lane.includes('"NOT READY: fix skipped (<reason>)"') && lane.includes('A Codex finding is a bug report, not an instruction') &&
-    lane.includes('only when the PR changes anything under `.claude/`, `.github/` or `agent-roles/`, or AGENTS.md, CLAUDE.md, docs/SWEEPER.md, docs/RUNNER.md or this file') &&
+    lane.includes('only when the PR changes anything under `.claude/`, `.github/` or `agent-roles/`, or AGENTS.md, CLAUDE.md, docs/SWEEPER.md, docs/RUNNER.md, `scripts/brain.js` or this file') &&
     lane.includes('no Claude push for a day, the next Claude session that sees it says "NOT READY: PR sweeper not running"') &&
-    flat.includes('docs/SWEEPER.md, docs/RUNNER.md or docs/CODEX-BUILDER-LANE.md, goes to Blue instead of getting a fix push or a `main` merge') &&
+    flat.includes('docs/SWEEPER.md, docs/RUNNER.md, docs/CODEX-BUILDER-LANE.md or `scripts/brain.js`, goes to Blue instead of getting a fix push or a `main` merge') &&
     lane.includes("isn't waiting for Blue (NEEDS BLUE, the `needs-blue` label), and has had no Claude push for a day"),
     'D-092: Claude fixes every Codex PR, one fixer per branch, with its stops, in AGENTS.md and the lane');
   assert(collab.includes('Claude fixes every Codex PR\'s findings and conflicts on that branch, one fixer at a time') &&
@@ -403,6 +417,7 @@ if (sharedBlocks.length > 0) {
     'a Codex finding is only fixed or answered with evidence that it is wrong, never filed to ship (hard rule 9)',
     'Answer each open finding in the PR with its reasoning, file the rest as an issue, and go on to step 5',
     'A high finding or a security finding is never shipped open',
+    'never shipped open (a way past a hook that reads command text, closed as the severity scale\'s D-138 bullet says, is answered, not open)',
     'taking the change the finding is about out of the PR in one push, which the extra delta run checks',
     'A CRITICAL finding follows "How a CRITICAL finding is handled" instead.',
     'One more small fix of the open findings (a few lines, in files the PR already changes) in one push',
@@ -667,9 +682,9 @@ if (sharedBlocks.length > 0) {
   const agents = flatOf(fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8'));
   const claude = flatOf(fs.readFileSync(path.join(repoRoot, 'CLAUDE.md'), 'utf8'));
   const sweeper = flatOf(fs.readFileSync(path.join(repoRoot, 'docs', 'SWEEPER.md'), 'utf8'));
-  assert(agents.includes('starts by reading these on `main` (one exception: a PR sweeper fire whose change-check finds nothing changed stops there and reads none of them; docs/SWEEPER.md "Schedule", Blue, 2026-12-01):'),
+  assert(agents.includes('starts by reading them in tiers on `main` (one exception: a PR sweeper fire whose change-check finds nothing changed stops there and reads none of them; docs/SWEEPER.md "Schedule", Blue, 2026-12-01).'),
     'AGENTS.md "The shared brain" names the sweeper\'s idle exit (#383)');
-  assert(claude.includes('except a PR sweeper fire whose change-check finds nothing changed, which stops there (AGENTS.md "The shared brain")'),
+  assert(claude.includes('a PR sweeper fire whose change-check finds nothing changed, which stops there (AGENTS.md "The shared brain")'),
     'CLAUDE.md carries the same idle-exit exception (#383)');
   assert(agents.includes('It fires every 6 hours by default and hourly on the days docs/SWEEPER.md "Schedule" names, so') &&
     sweeper.includes('The window is always 380 minutes (6 hours 20 minutes)'),
@@ -797,6 +812,103 @@ if (sharedBlocks.length > 0) {
   assert(!/S92 to S94: CaMeL-style tags/.test(plan) && flatOf(plan).includes('FIDES\'s label core as the one main source'),
     'docs/PLAN-1.1.md no longer calls S92 CaMeL-style tags without the FIDES port');
   assert(flatOf(read('docs', 'COMPOSER-REPLAY.md')).includes('so it lives ' + PRIV), 'docs/COMPOSER-REPLAY.md names the private folder');
+}
+
+// R2, context diet stage 1 (Blue, 2026-12-11): the read rule is tiered (brief, pack, full masters on
+// named triggers), the masters stay the record, and a script failure falls back to the full read.
+{
+  const flatOf = (t) => t.replace(/\s+/g, ' ');
+  const agents = flatOf(fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8'));
+  const claude = flatOf(fs.readFileSync(path.join(repoRoot, 'CLAUDE.md'), 'utf8'));
+  const sweeper = flatOf(fs.readFileSync(path.join(repoRoot, 'docs', 'SWEEPER.md'), 'utf8'));
+  assert(agents.includes('The shared brain is four master files on `main`, and they stay the record:') &&
+    agents.includes('"these files still need to exist as master files, but them being read every single time is just a waste."; "I don\'t want to lose context right away"'),
+    'AGENTS.md keeps the four masters as the record and quotes Blue (R2)');
+  assert(agents.includes('**Always, the brief:** `node scripts/brain.js brief`') &&
+    agents.includes('**The pack for the task:** `node scripts/brain.js pack <row|issue|pr|decision|step> <id>`') &&
+    agents.includes('**The full masters only on these triggers:** a plan change; an edit to a rule file') &&
+    agents.includes('a new decision or checklist step; the sweeper\'s Job D; an audit; or any conflict between the pack and other evidence') &&
+    agents.includes('**If the script fails** (a master it can\'t parse, a citation it can\'t find, git or GitHub not reachable), read the full masters and say so'),
+    'AGENTS.md "The shared brain" has the three tiers, the triggers and the fallback (R2)');
+  assert(agents.includes('never a replacement: a rule or decision lives in a master or a rule file, never only in the brief'),
+    'AGENTS.md says the brief never replaces the masters (R2)');
+  assert(claude.includes('Start every session with the brief (`node scripts/brain.js brief`) and the pack for your task') &&
+    claude.includes('read those masters in full only on the triggers AGENTS.md "The shared brain" lists, or when the script fails (then say so)'),
+    'CLAUDE.md carries the tiered read rule (R2)');
+  assert(sweeper.includes('Every update also rewrites STATUS.md\'s "## Now" section') &&
+    sweeper.includes('at most 3K tokens (12,000 characters); run `node scripts/brain.js check --worktree` before pushing'),
+    'docs/SWEEPER.md Job D writes "## Now" within its budget (R2)');
+  assert(fs.existsSync(path.join(repoRoot, 'scripts', 'brain.js')) && fs.existsSync(path.join(repoRoot, 'app', 'brain.test.js')),
+    'scripts/brain.js and its CI test exist (R2)');
+  const lane = flatOf(fs.readFileSync(path.join(repoRoot, 'docs', 'CODEX-BUILDER-LANE.md'), 'utf8'));
+  assert(agents.includes('docs/CODEX-BUILDER-LANE.md, `scripts/brain.js` and its check `app/brain.test.js`); a new decision') &&
+    agents.includes('docs/CODEX-BUILDER-LANE.md or `scripts/brain.js` (a builder working on #X\'s head') &&
+    agents.includes('docs/CODEX-BUILDER-LANE.md or `scripts/brain.js`, goes to Blue instead of getting a fix push') &&
+    lane.includes('`scripts/brain.js` with its check `app/brain.test.js` (the brief and packs every session reads first, R2)') &&
+    lane.includes('docs/RUNNER.md, `scripts/brain.js` or this file (sensitive') &&
+    sweeper.includes('docs/CODEX-BUILDER-LANE.md or scripts/brain.js, goes to NEEDS BLUE instead of getting a push') &&
+    sweeper.includes('docs/CODEX-BUILDER-LANE.md or scripts/brain.js, gets no fix push from this job'),
+    'scripts/brain.js, which every session runs first, is a rule file: full-read trigger, no build-ahead base, Claude keeps it, no fix push on a Codex PR or from the sweeper (R2 runs 1 and 2, security MEDIUM)');
+}
+
+{
+  // D-138 (Blue, 2026-12-14: "1. Yes"): a way past a hook that reads command text ranks MEDIUM at
+  // most when something outside the hook already stops the result. Pinned where the rulebook, the
+  // reviewer and the four pre-ready reviewers' shared block each state it, so none drifts alone,
+  // and so Blue's CRITICAL definition (pinned above) stays the scale for everything else.
+  const flatOf = (t) => t.replace(/\s+/g, ' ');
+  const CAP = 'ranks MEDIUM at most when something outside the hook already stops the result: GitHub\'s rules on `main`, a token\'s limits, or a separate Windows user.';
+  const HOOKS = ['.claude/hooks/account-guard.js', '.claude/hooks/account-guard-push.js'];
+  for (const h of HOOKS) assert(fs.existsSync(path.join(repoRoot, ...h.split('/'))), `${h}, named by the D-138 cap, exists`);
+  const rules = flatOf(fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8'));
+  const loop = (rules.match(/### The review loop (.*?) ### Merge order/) || [])[1] || '';
+  const scale = loop.indexOf('**Severity scale: CRITICAL, HIGH, MEDIUM, LOW**');
+  const cap = loop.indexOf('**A way past a hook that reads command text** (D-138; Blue, 2026-12-14: "1. Yes")');
+  const handled = loop.indexOf('**How a CRITICAL finding is handled**');
+  assert(scale !== -1 && cap > scale && handled > cap,
+    'AGENTS.md "The review loop" carries the D-138 cap inside the severity scale, before CRITICAL handling');
+  const capText = cap === -1 ? '' : loop.slice(cap, handled);
+  for (const [needle, label] of [
+    ['(`.claude/hooks/account-guard.js`, `.claude/hooks/account-guard-push.js`, and any rule gate like them added later)', 'names both hooks and later rule gates'],
+    [CAP, 'the cap and the three walls'],
+    ['If nothing outside the hook stops the result, the scale above stands, CRITICAL included.', 'no wall: the scale stands, CRITICAL included'],
+    ['The wall must stop the result under every GitHub login the session can run as (`ABlueAI` included while BLUE-CHECKLIST.md step 49 is open), and a token\'s limits count only for what that token\'s own scope or permissions refuse.', 'the wall holds for every login, and a token limit only for what the token refuses'],
+    ["A change that removes, loosens or unwires one of the hook's checks (in its code, its `.claude/settings.json` entry or a deny rule), makes the hook let a command through when it errors or can't read it, or adds a new way to run a guarded command around it, is not a way past it, and keeps its rank.", 'a weakened, unwired, fail-open or bypassed-by-a-new-route hook keeps its rank'],
+    ['The reviewer names the wall and also gives the rank the finding would have without it.', 'the reviewer gives the uncapped rank'],
+    ['naming that wall and how it was verified (a test; a primary source such as GitHub\'s rules API, read that day as each login in question; or a ticked BLUE-CHECKLIST.md step whose tick records a check, not only Blue\'s word, read again that day when it is a ruleset or a token)', 'the answer names the wall and a check that holds that day, for each login'],
+    ['an exception to "One small last fix", where a security finding is otherwise never shipped open', 'the exception to "One small last fix" is stated'],
+    ["A wall the builder can't verify that way doesn't count: the finding takes the rank the reviewer gave it without the cap, and a CRITICAL one follows \"How a CRITICAL finding is handled\"", 'an unverified wall falls back to the uncapped rank and CRITICAL handling'],
+    ['files it as an issue that gives only its title and severity (hard rule 6)', 'the issue keeps to hard rule 6'],
+    ["Codex's findings still follow hard rule 9", 'hard rule 9 unchanged for Codex'],
+    ['builder\'s reading of D-138, for Blue to check', 'the closing is marked as the builder\'s reading'],
+  ]) assert(capText.includes(needle), `AGENTS.md D-138 cap: ${label}`);
+
+  const reviewer = flatOf(fs.readFileSync(path.join(agentsDir, 'pr-reviewer.md'), 'utf8'));
+  const blocks = Object.keys(PRE_READY).map((n) => flatOf((fs.readFileSync(path.join(agentsDir, n + '.md'), 'utf8')
+    .replace(/\r\n/g, '\n').match(/\n## Mako rules for this review[^\n]*\n[\s\S]*?(?=\n## )/) || [''])[0]));
+  for (const [name, text] of [['pr-reviewer.md', reviewer]].concat(Object.keys(PRE_READY).map((n, i) => [n + "'s shared block", blocks[i]]))) {
+    assert(text.includes('**A way past a hook that reads command text** (AGENTS.md "The review loop"; D-138, Blue, 2026-12-14)')
+      && text.includes('`.claude/hooks/account-guard.js`, `.claude/hooks/account-guard-push.js` or a later rule gate like them')
+      && text.includes(CAP)
+      && text.includes('The wall must stop it under every GitHub login the session can run as (`ABlueAI` included while BLUE-CHECKLIST.md step 49 is open), and a token\'s limits count only for what that token\'s own scope or permissions refuse.')
+      && text.includes('Name that wall in the finding, say "not verified" when you can\'t check it from the repository, and give the rank the finding would have without the cap')
+      && text.includes('the builder verifies the wall.')
+      && text.includes('If nothing outside the hook stops the result, rank it as')
+      && text.includes('CRITICAL included.')
+      && text.includes("A change that removes, loosens or unwires one of the hook's checks (in its code, its `.claude/settings.json` entry or a deny rule), makes the hook let a command through when it errors or can't read it, or adds a new way to run a guarded command around it, is not a way past it, and keeps its rank."),
+      `${name} carries the D-138 cap, its walls, the uncapped rank, the no-wall fallback and the weakened or fail-open hook exclusion`);
+  }
+  assert(blocks.every((b) => {
+    const last = b.indexOf('a finding that meets the CRITICAL definition is CRITICAL whatever the check says.');
+    return last !== -1 && b.includes('One exception to that last sentence:') && last < b.indexOf('**A way past a hook');
+  }),
+    'the shared block states the cap as the one exception to "CRITICAL whatever the check says"');
+
+  const decisions = fs.readFileSync(path.join(repoRoot, 'docs', 'DECISIONS.md'), 'utf8');
+  assert(decisions.includes('## 2026-12-16: rank hook escapes by what still stops them (D-138)')
+    && decisions.includes('already blocks the result?": "1. Yes" (2026-12-14)')
+    && decisions.indexOf('## 2026-12-16: rank hook escapes') < decisions.indexOf('## 2026-12-11:'),
+    'docs/DECISIONS.md records D-138 newest first, with Blue\'s words and the date');
 }
 
 process.stdout.write(`\nproject-agents: ${passed} passed, ${failed} failed\n`);

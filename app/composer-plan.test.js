@@ -75,6 +75,43 @@ assert(title && Number(title[1]) === sessions.length && Number(title[2]) === act
 const spec = read('docs', 'COMPOSER-V1.md').replace(/\s+/g, ' ');
 assert(/\bBuild rows: S75 to S86 in docs\/PLAN-1\.1\.md/.test(spec), 'docs/COMPOSER-V1.md names its build rows S75 to S86');
 
+// Weekend row R5: the spec's V14 aligns the Composer with the scheduled workers before S80 wires it,
+// and S80's row carries it, so S80's builder can't miss one of the six changes, their guards or
+// the metrics.
+const v14 = (spec.match(/## V14\. Aligned with the scheduled workers.*?(?= ## )/) || [''])[0];
+for (const [what, re] of [
+  ['the wake notice from checked receipt fields', /wake notice[^.]*checked send path\. It is built only from checked fields/],
+  ['the injection guard on a wake-notice turn', /the injection guard applies to the turn it starts: that turn can't start or raise anything above Tier 1 without Blue/],
+  ['wait returning when Blue speaks', /`wait` also returns, before its timeout, as soon as Blue sends a message/],
+  ['the slim worker role reading the brief and the pack', /slim worker role\.\*\* Worker panes get a short role file that reads the brief and the pack/],
+  ['the brain fallback as a checked receipt field', /checked receipt field, `brain` \(`slim` or `fallback`\)/],
+  ['the merge-order check and its fallback', /The merge-order check:\*\* the app runs AGENTS\.md's test-merges .*?If they can't run, it uses AGENTS\.md's fallback/],
+  ['marking ready only when every step 5 condition holds, failing closed', /only when every condition in AGENTS\.md "How work flows" step 5 holds on its latest head\..*?Any condition it can't read .*?counts as not met/],
+  ['comments posted by the app to the recorded PR, filtered', /the app posts it to the PR number it recorded for that lane, never one the worker names\. Before posting, the app refuses a text that holds Codex's handle/],
+  ['Codex pass not a mark-ready condition', /Codex's pass is not one of them: marking ready is what starts Codex's review/],
+  ['the agent account, its token and pacing', /never Blue's login\. The app's own writes and reads use the agent token .*?the Composer pane never gets it\. Worker panes keep S06's push identity.*?each one counts against AGENTS\.md "Agent-account pacing"/],
+  ['the cap exemption limited to committed read-only reviewers', /only the read-only reviewers committed in the repository's `\.claude\/agents\/` on `main`.*?Any other subagent still counts/],
+  ['one READY TO MERGE list reusing commander-read.js', /One READY TO MERGE list, computed by the app\.\*\*.*reuses `app\/commander-read\.js`/],
+  ['a failed merge-list read shown, never empty', /A failed or partial read shows "merge list unavailable" with its error code, never an empty or an old list/],
+  ['dependent lanes started by the app under their own tier', /Dependent lanes start by themselves\.\*\*.*under its own tier: Tier 1 starts by itself; Tier 2 still waits for "start" and Tier 3 for the phrase/],
+  ['Pause all stopping dependent starts', /Pause all stops these starts too/],
+  ['the same system as the workers, not a limit', /The same system as the workers: a more efficient process, not a limit\.\*\*.*?weekend row R7's files.*?weekend row\s+R6's rule gate.*?"read my mind\. would this\s+really be considered a limit or just a more efficient process\.".*?Neither caps the work, the number of agents/s],
+  ['fallback kept as the script-failure signal only', /`brain`'s `fallback` stays the script-failure signal only; a lookup the pane chose is not counted as one/],
+  ['the metrics', /tokens per lane, time per task .*how often Blue has to step in .*fell back to the full brain files/],
+  ['the one loosening named, Tier 1 unchanged', /One of them loosens a V4 check, and only that one: review subagents leave the 3-agent count \(item 3\).*?Tier 1's command list is unchanged/],
+]) assert(re.test(v14), `docs/COMPOSER-V1.md V14 states ${what} (R5)`);
+assert(/Review subagents \(V14 item 3\) don't count toward the 3\./.test(spec), 'V3\'s fan-out rule points at V14 item 3 (R5)');
+assert(/`git push` to its own branch, opening a draft PR\. Anything else asks/.test(spec), 'V4\'s Tier 1 command list is unchanged by V14 (R5)');
+assert(/Weekend row R5 \(plan change, proposed, pending Blue\) adds docs\/COMPOSER-V1\.md "V14"/.test(field('S80', 'session')), 'S80\'s row carries V14 (R5)');
+assert(/the Composer and its panes use the same system as the workers \(weekend rows R7's files and R6's rule gate\), a more efficient process .*never caps the work, the number of agents or what an agent may look up \(D-137\)/.test(field('S80', 'session')), 'S80\'s row carries V14 item 6, the same system as the workers (R5)');
+const s80Done = field('S80', 'doneWhen');
+for (const re of [/V14's wake notice carries only checked receipt fields/, /`wait` returns on Blue's message/,
+  /refuses to mark a PR ready when any step 5 condition fails or can't be read/, /a PR comment goes only to the lane's recorded PR/,
+  /a non-review subagent still counts toward the 3-agent cap/, /sets the receipt's `brain` field to `fallback`/,
+  /never above its own tier/, /"merge list unavailable"/, /"tokens unknown"/]) {
+  assert(re.test(s80Done), `S80's done-when tests ${re.source} (R5)`);
+}
+
 // Issue #597 item 2: S81's row says its plan card calls S79's phrase window, and the name it gives is
 // the one the shipped view exports, so a rename can't leave the row pointing at nothing.
 assert(/`window\.ccSafePhraseView\.askForLane`/.test(planText.split('\n').find((l) => l.startsWith('| S81 |')) || ''),

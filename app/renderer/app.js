@@ -2491,8 +2491,7 @@ async function onRepoChange(repo) {
     state.worktrees = [];
     state.agentPrs = null;
     agentRefreshFailedFor = '';
-    renderAgentList();
-    renderAgentGrid();
+    renderAgents();
   }
   if (shell) shell.refreshScope();   // S66: the scope stripe names the repo in use
   refreshEmblemRail();
@@ -2531,8 +2530,7 @@ async function refreshAgents() {
     // after a failure must not look like a repo with no agents, so the cards name the failure.
     if (generation !== worktreeRefreshGeneration || repo !== state.repo) return;
     agentRefreshFailedFor = repo;
-    renderAgentList();
-    renderAgentGrid();
+    renderAgents();
     return;
   }
   appendLog(`[TIMING] refreshAgents: listWorktrees END (${all.length} items)\n`);
@@ -2540,11 +2538,18 @@ async function refreshAgents() {
   agentRefreshFailedFor = '';
   // Git lists the primary checkout first, regardless of its branch.
   state.worktrees = all.slice(1);
+  renderAgents();
+  requestAgentPrs(repo);
+  refreshBranchStatuses();
+}
+
+// Redraw the sidebar rows and the Agents-view cards. Every redraw tracks its .branch-status nodes
+// afresh, so the poller never keeps a node or a worktree path that is no longer on screen: not the
+// old repo's after a repo switch, nor the detached nodes of a redraw after a failed refresh (#635).
+function renderAgents() {
   branchStatusNodes = new Map();
   renderAgentList();
   renderAgentGrid();
-  requestAgentPrs(repo);
-  refreshBranchStatuses();
 }
 
 // ---- S47 piece 3: branch status per agent --------------------------------------

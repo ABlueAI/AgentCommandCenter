@@ -35,6 +35,15 @@ const ERROR_WORDS = Object.freeze({
   'ipc-failed': 'Mako could not ask its main process',
 });
 
+// The first `max` code units of text, one fewer if the cut would split a surrogate pair, so a cut
+// emoji never leaves a lone half that shows as U+FFFD in Logs (issue #639). The renderer runs with
+// `nodeIntegration: false` and can't load app/slice-whole.js, so this is its copy; the view's test
+// checks the two agree.
+function sliceWhole(text, max) {
+  const cut = String(text).slice(0, max);
+  return /[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
+
 function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
 function isCount(n) { return Number.isInteger(n) && n >= 0; }
 
@@ -115,7 +124,7 @@ function createBranchStatusPoller(deps) {
     let answers;
     let failure = null;
     try { answers = await deps.ask(batch); }
-    catch (e) { failure = String((e && e.message) || e).slice(0, 300); }
+    catch (e) { failure = sliceWhole((e && e.message) || e, 300); }
     batch.forEach((path, i) => {
       let view;
       if (failure !== null) {
@@ -144,7 +153,7 @@ function createBranchStatusPoller(deps) {
   return { refresh, isRunning: () => running };
 }
 
-const api = { describeBranchStatus, loadingView, errorView, createBranchStatusPoller, STATE, ERROR_WORDS };
+const api = { describeBranchStatus, loadingView, errorView, createBranchStatusPoller, sliceWhole, STATE, ERROR_WORDS };
 global.branchStatusView = api;
 if (typeof module === 'object' && module.exports) module.exports = api;
 })(typeof window === 'undefined' ? globalThis : window);

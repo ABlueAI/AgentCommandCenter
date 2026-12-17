@@ -15,6 +15,7 @@
 // checks are S77's (the dispatch server) and S78's (receipts), and they return the refusal codes
 // listed here.
 
+const { sliceWhole } = require('../slice-whole');
 const { z } = require('zod');
 
 const CONTRACT_VERSION = 1;
@@ -111,6 +112,8 @@ const REFUSAL_CODES = {
   rebrief_limit_reached: 'The lane failed twice: it gets no third brief; Blue decides what happens next.',
   receipt_pending: 'The lane\'s last turn has just ended and its receipt is not in yet: it is counted before another brief goes in.',
   not_built: 'The stand-in server does not do this; the real dispatch server (S77) will.',
+  // S83 (V6): `codex exec` takes its brief when it starts and ends by itself.
+  lane_runs_once: 'A Codex review lane takes its brief from the plan card when it starts and runs once; nothing is typed into it.',
 };
 const RefusalCode = z.enum(Object.keys(REFUSAL_CODES));
 const Refusal = z.strictObject({
@@ -290,7 +293,7 @@ function parseReceiptMessage(message) {
   try {
     data = JSON.parse(last[1]);
   } catch (err) {
-    return { state: 'unreadable', reason: `receipt is not JSON (${err.message.slice(0, 200)})` };
+    return { state: 'unreadable', reason: `receipt is not JSON (${sliceWhole(err.message, 200)})` };
   }
   const parsed = Receipt.safeParse(data);
   if (!parsed.success) {
@@ -491,11 +494,10 @@ if (JSON.stringify(TOOL_NAMES) !== JSON.stringify(TOOL_NAME_LIST)) {
 // Helpers
 
 function describeIssues(error) {
-  return error.issues
+  return sliceWhole(error.issues
     .slice(0, 5)
     .map((i) => `${i.path.length ? i.path.join('.') : '(root)'}: ${i.message}`)
-    .join('; ')
-    .slice(0, 300);
+    .join('; '), 300);
 }
 
 // Reads a refusal back from a tool result: a tool error whose one text block is the JSON
