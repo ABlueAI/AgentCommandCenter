@@ -263,7 +263,9 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
   reads the lane's last brief back from Mako's review folder, writes it to a new run folder, and
   launches the same `codex exec --sandbox read-only` line, with the launcher's confirmation; never
   `codex resume`, which would be an ordinary Codex session. A lane with no brief on record is
-  refused ("Drop it and start a new review from the plan card").
+  refused ("Drop it and start a new review from the plan card"), before a Tier 3 lane's typed safe
+  phrase is used. Pause all is read again after the version lookup, as for a start: pressed while it
+  waits, the restart is refused and recorded, and nothing launches.
 - **Findings Mako can't read** (#659): a finished review with no finding lines and no "No
   findings." line, or with finding lines mixed with tagged lines in another format (`[P1]`,
   `[Major]`), is `unreadable` with "findings not recognised", so the card, the lane watch and the
