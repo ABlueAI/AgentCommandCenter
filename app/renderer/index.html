@@ -390,7 +390,7 @@
         <p class="muted small" id="analysisFocusCounter">0 / 2,000</p>
       </div>
       <div id="pageReaderOpts" class="modal-opt hidden">
-        <p class="muted small">Opens the page in Playwright's own Chromium window (no sign-in) and writes what it says to <code>report.md</code>. Read only: it can't click or type. If a robot check appears, complete it yourself in that window.</p>
+        <p class="muted small">Opens the page in Playwright's own Chromium window (no sign-in) and writes what it says to <code>report.md</code>. Read only: it can't click or type, and it reaches only the page's own host. If a robot check appears, complete it yourself in that window (a check served from another host can't load there).</p>
         <button id="sendReportToReviewer" class="ghost" disabled>🔎 Send the last page report to Reviewer</button>
       </div>
       <div class="modal-actions">

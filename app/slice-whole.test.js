@@ -52,6 +52,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const PLAIN_CUTS = {
   'composer/contracts.js': ['issues\n    .slice(0, 5)'], // a schema's issue list (an array), not text
+  'composer/codex-review.js': ['files_changed.slice(0, 5)', 'all.slice(0, MAX_FINDINGS)'], // a receipt's changed-file list and the findings list (arrays)
   'composer/dispatch-policy.js': ['shared.slice(0, 50)', 'shared.slice(0, 3)'], // a lane's shared files (arrays)
   'composer/safe-phrase.js': ['text.slice(0, TEXT_CHECK_MAX_CHARS)'], // bounds a check, never shown (#512)
   'composer/topics.js': [

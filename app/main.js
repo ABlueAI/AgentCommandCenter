@@ -325,7 +325,8 @@ function webScoutFenceLogPrefix() {
 //   role set    -> `claude --agent <role> [--model x] [--effort y] [--permission-mode m]` (roles are a Claude feature)
 //   cli only    -> bare CLI (claude/codex/gemini); `claude` may carry `--permission-mode m`
 //   neither     -> undefined => plain PowerShell shell
-function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, launch, webFetch, sessionId, resume, definition) {
+function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, launch, webFetch, sessionId, resume, definition, pageReaderConfig) {
+  // `pageReaderConfig`: the MCP config page-reader-prepare wrote for this pane's sandbox alone (pty-start).
   // S08: `sessionId` is MAIN-MINTED (crypto.randomUUID in pty-start) and re-checked as a UUID before
   // it is spliced in, so only hex digits and hyphens can reach the -Command string. It goes last,
   // after any opening prompt, which leaves every earlier argument in place.
@@ -356,7 +357,7 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
     // (`--disallowedTools`, `--mcp-config`, `--allowedTools`) and would swallow it. Every piece is a
     // main-owned constant or main-owned path from page-reader.js; no renderer field reaches it.
     const pageArgs = (launch && launch.fenced === true && launch.kind === 'role' && launch.role === pageReaderMod.ROLE)
-      ? pageReaderMod.pageReaderCliArgs(pageReaderMcpConfigPath()) : null;
+      ? pageReaderMod.pageReaderCliArgs(pageReaderConfig) : null;
     if (pageArgs) cmd += pageArgs.prompt;
     // P4 DIRECT ENFORCEMENT. Inspecting the role declaration proves what the file SAYS; these
     // arguments change what the launched CLI can DO. Bare-name denials remove the tools from model
@@ -1752,11 +1753,45 @@ async function createOutputSandbox(role) {
   return { ok: true, dir };
 }
 
-// S15 PAGE READER: main-owned paths. The MCP config lives in Mako's own app-data folder, never in the
-// pane's writable outputs folder, and is rewritten from page-reader.js constants before every launch.
-// One persistent browser profile, so cookies carry over (Playwright serves it to one browser at a time).
-function pageReaderMcpConfigPath() { return path.join(app.getPath('userData'), 'page-reader', 'mcp.json'); }
+// S15 PAGE READER: main-owned paths. Each prepared launch gets its own MCP config and browser config (the
+// pin of the page's host to its checked address, page-reader.js browserLaunchArgs) in a fresh folder in
+// Mako's own app-data folder, never in the pane's writable outputs folder, written from page-reader.js
+// constants. A later prepare therefore never changes the files an earlier pane starts with (Codex review
+// of #687). One persistent browser profile, so cookies carry over (Playwright serves it to one browser at
+// a time).
+function pageReaderLaunchesDir() { return path.join(app.getPath('userData'), 'page-reader', 'launches'); }
 function pageReaderProfileDir() { return path.join(app.getPath('userData'), 'page-reader', 'browser-profile'); }
+// Launch folders older than this are removed at the next prepare (each holds two small JSON files).
+const PAGE_READER_LAUNCH_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+// Prepared page-reader sandbox folder -> the MCP config written for it. MAIN-OWNED; pty-start takes each
+// entry once, for the pane that starts in that folder. `realDir` is the authorizer's resolved folder, so
+// each key is resolved the same way first, as preparedSandboxes.consume does (a projects root under a
+// short name, junction or link is stored as given but launched by its real path).
+const pageReaderLaunchConfigs = new Map();
+function takePageReaderLaunchConfig(realDir) {
+  for (const [key, cfgPath] of pageReaderLaunchConfigs) {
+    let real;
+    // A key that no longer resolves (deleted, unreadable) can't match; the launch then refuses.
+    try { real = fs.realpathSync.native(key); } catch { continue; }
+    if (equalLaunchPaths(real, realDir)) { pageReaderLaunchConfigs.delete(key); return cfgPath; }
+  }
+  return null;
+}
+function removeOldPageReaderLaunches(now) {
+  let names;
+  try { names = fs.readdirSync(pageReaderLaunchesDir()); } catch (err) {
+    if (err.code !== 'ENOENT') tlog(`page-reader-prepare: old launch folders not listed [${err.code || 'ERROR'}]`, 'error');
+    return;
+  }
+  for (const name of names) {
+    const dir = path.join(pageReaderLaunchesDir(), name);
+    try {
+      if (now - fs.lstatSync(dir).mtimeMs > PAGE_READER_LAUNCH_MAX_AGE_MS) fs.rmSync(dir, { recursive: true, force: true });
+    } catch (err) {
+      tlog(`page-reader-prepare: old launch folder not removed [${err.code || 'ERROR'}]`, 'error');
+    }
+  }
+}
 const PAGE_READER_MCP_CLI = path.join(__dirname, 'node_modules', '@playwright', 'mcp', 'cli.js');
 
 
@@ -1775,10 +1810,20 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
   const sender = pageReaderGate.assess(e);
   if (!sender.ok) return { ok: false, error: sender.reason };
   if (!isLaunchRequest(req, ['url'])) return refuseLaunch('Page Reader', 'invalid-request');
-  const checked = pageReaderMod.validatePageUrl(req.url);
+  // Guard hardening: the host's name is looked up and every address it gives is checked; the browser is
+  // then pinned to that address (below), so a redirect elsewhere can't resolve.
+  const checked = await pageReaderMod.resolvePageUrl(req.url);
   if (!checked.ok) {
     // Issue #162: say plainly why a local or private address is refused.
-    const local = checked.reason === pageReaderMod.REASON.NOT_PUBLIC_ADDRESS || checked.reason === pageReaderMod.REASON.LOCAL_NAME;
+    const local = checked.reason === pageReaderMod.REASON.NOT_PUBLIC_ADDRESS || checked.reason === pageReaderMod.REASON.LOCAL_NAME
+      || checked.reason === pageReaderMod.REASON.RESOLVES_LOCAL;
+    if (checked.reason === pageReaderMod.REASON.UNRESOLVED) {
+      tlog(`page-reader-prepare: name lookup failed [${checked.cause || 'ERROR'}]`, 'error');
+      return { ok: false, error: checked.reason, hint: 'The Page Reader could not look up that site\'s address. Check the address and your connection, then try again.' };
+    }
+    if (checked.reason === pageReaderMod.REASON.HOST_FORM) {
+      return { ok: false, error: checked.reason, hint: 'The Page Reader takes a plain site name (letters, digits, dots and hyphens) or IPv4 address: no IPv6 address and no dot at the end of the name.' };
+    }
     if (local) return { ok: false, error: checked.reason, hint: 'The Page Reader reads public web pages only, never this PC or your local network.' };
     if (checked.reason === pageReaderMod.REASON.CHECK_UNAVAILABLE) {
       return { ok: false, error: checked.reason, hint: 'The Page Reader\'s address check is not installed: run npm ci in the app folder, then restart Mako.' };
@@ -1795,16 +1840,31 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
   // never PATH), not a bare command name.
   const node = pageReaderMod.mcpNodeCommand(helpers.resolve('node'));
   if (!node.ok) return { ok: false, error: node.error, hint: node.hint };
+  // The browser pin for this page: built (and checked) before anything is written.
+  let browserCfg;
   try {
-    const cfgPath = pageReaderMcpConfigPath();
-    fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
-    fs.mkdirSync(pageReaderProfileDir(), { recursive: true });
-    const cfg = pageReaderMod.buildMcpConfig({ nodePath: node.nodePath, cliPath: PAGE_READER_MCP_CLI, profileDir: pageReaderProfileDir() });
-    const tmp = `${cfgPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), 'utf8');
-    fs.renameSync(tmp, cfgPath);
+    browserCfg = pageReaderMod.buildBrowserConfig({ host: checked.host, address: checked.address });
   } catch (err) {
-    tlog('page-reader-prepare: MCP config write FAILED');
+    tlog('page-reader-prepare: browser pin refused', 'error');
+    return { ok: false, error: 'page-reader-pin-invalid' };
+  }
+  removeOldPageReaderLaunches(Date.now());
+  let cfgPath;
+  try {
+    const launchDir = path.join(pageReaderLaunchesDir(), crypto.randomBytes(8).toString('hex'));
+    fs.mkdirSync(pageReaderLaunchesDir(), { recursive: true });
+    fs.mkdirSync(launchDir);
+    fs.mkdirSync(pageReaderProfileDir(), { recursive: true });
+    cfgPath = path.join(launchDir, 'mcp.json');
+    const browserCfgPath = path.join(launchDir, 'browser.json');
+    const cfg = pageReaderMod.buildMcpConfig({ nodePath: node.nodePath, cliPath: PAGE_READER_MCP_CLI, profileDir: pageReaderProfileDir(), browserConfigPath: browserCfgPath });
+    for (const [target, value] of [[browserCfgPath, browserCfg], [cfgPath, cfg]]) {
+      const tmp = `${target}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(value, null, 2), 'utf8');
+      fs.renameSync(tmp, target);
+    }
+  } catch (err) {
+    tlog('page-reader-prepare: MCP config write FAILED', 'error');
     return { ok: false, error: 'page-reader-config-write-failed' };
   }
   const sandbox = await createOutputSandbox(pageReaderMod.ROLE);
@@ -1816,6 +1876,7 @@ ipcMain.handle('page-reader-prepare', async (e, req) => {
     return { ok: false, error: 'page-reader-request-write-failed' };
   }
   preparedSandboxes.prepare(sandbox.dir, pageReaderMod.ROLE);
+  pageReaderLaunchConfigs.set(sandbox.dir, cfgPath);
   lastPageReaderDir = sandbox.dir;
   tlog('page-reader-prepare: ready');
   return { ok: true, dir: sandbox.dir };
@@ -2666,6 +2727,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   // That working directory is the sandbox root for the tool hook's separate file checks.
   let fencedCwd = null;
   let definition;
+  let pageReaderConfig = null;
   if (launch.fenced) {
     const fenceRefuse = (reason) => {
       const line = `Fenced launch refused [${reason}]`;
@@ -2706,6 +2768,11 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     // point prepares a fresh sandbox, as every new launch from the renderer already does.
     if (!preparedSandboxes.consume(sandbox.dir, launch.role)) return refuse('not-authorized');
     tlog('pty-start: fenced-role cwd check PASSED');
+    // Codex review of #687: a Page Reader pane starts with the config written for this sandbox alone.
+    if (launch.role === pageReaderMod.ROLE) {
+      pageReaderConfig = takePageReaderLaunchConfig(sandbox.dir);
+      if (!pageReaderConfig) return refuse('page-reader-config-missing');
+    }
 
     // PHASE 2, AND ONLY NOW. Containment is established. The role's deployed definition is read and
     // its fence policy checked; the pane is then given that exact definition (`--agents`/`--settings`).
@@ -2810,7 +2877,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   if (!launch.videoScout) {
     let run;
     try {
-      run = buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition); // role / bare CLI / undefined => plain shell
+      run = buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig); // role / bare CLI / undefined => plain shell
     } catch (error) {
       // #341: the builder refused its own input. The pre-claim check makes this unreachable today; if
       // it ever fires, hand back the admission claim taken above and refuse visibly, never a plain shell.

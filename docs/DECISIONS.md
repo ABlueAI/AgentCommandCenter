@@ -2,6 +2,91 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+
+## 2026-12-17: Claude Duet as the overnight foreman (D-151)
+
+Blue said this on 2026-12-17 in his main Mako chat; it reached this PR through that chat's hand-off
+to this cloud session the same day, so his words are quoted as the hand-off relayed them (not
+verified as typed in this session's chat). The role and the instructions Blue pastes into Duet are
+in docs/DUET.md; his set-up is BLUE-CHECKLIST.md step 119. Merging this PR approves them and the
+readings below. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-151: Claude Duet drives the build overnight, not report only.** Duet, Anthropic's proactive assistant preview (on the agents' account as a "Project coordinator"), takes the overnight role of keeping the build moving: at its check-ins it finds agent PRs with no activity for 2 hours that still need a builder step, or stuck cloud sessions, and moves one at a time by starting or messaging a cloud session that works as `ABlueAgent` under AGENTS.md (docs/DUET.md). | "i was under the impression duet can handle driving the build. i believe report only would be a waste." · "i think it can take the overnight role of pushing the train along." (2026-12-17) |
+| **🤖 Claude decided: the workers keep building; Duet does not build.** The scheduled workers A, B and C (D-129) keep the hourly building and the PR sweeper keeps running (D-133). Duet is a foreman: it never builds, pushes, merges, marks ready, labels or comments itself, and writes to GitHub only through the cloud sessions it starts. Two drivers on one PR would collide, so it takes only a PR idle for 2 hours with no live runner-lock marker, and the session it starts locks the PR first. Not verified: that keeps the workers off the PR only if their prompts honour runner-lock markers; those prompts live in the routines, not in this repo. | Builder's reading of D-151 and the hand-off. |
+| **🤖 Claude decided: Duet's sessions work stalled PRs as build lanes.** A cloud session Duet starts on another builder's stalled PR works it under AGENTS.md "Who waits" as a build lane (the bullet for a PR whose builder has ended, no push or comment on it for 2 hours), within that bullet's guards. D-131 ended D-116's full-tilt lanes; D-151 is Blue's word that Duet drives the build, so its sessions take that bullet again. Duet passes them fixed text only, never text copied from GitHub. | Builder's reading of D-151 ("duet can handle driving the build"). |
+| **🤖 Claude decided: AGENTS.md "Who does what" is unchanged here.** Adding Duet there is a rule-file change, left for a later rule-file PR (or R7, files that trim themselves), so this PR stays docs-only. Until then docs/DUET.md defers to AGENTS.md. | Builder's reading of the hand-off. |
+
+## 2026-12-17: the 1.1 build pause ends; R4, R6 and R7 finish alongside the build (D-150)
+
+Blue decided this on 2026-12-17 at about 02:05 Eastern, typed in his laptop main chat. His words
+reached this PR through that chat's hand-off to this cloud session, so they are quoted as it
+relayed them (not verified here: this cloud session can't see that chat). The plan's side is in
+docs/PLAN-1.1.md ("Weekend pause" under "How this plan runs", "Weekend priority (R1 to R7)", the
+latest-change note and the change log), so this is a `plan-change` PR; merging it approves it and
+the readings below. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-150: the Mako 1.1 build pause ends.** Builders may take `READY` plan rows and issues again. R4 (the dispatcher, PR #674), R6 (the rule guards, PR #676) and R7 (files that trim themselves, which needs R6) finish alongside the build, not before it. This replaces the end condition of D-128's pause (the 2026-12-11 entry's 🤖 line "when the pause ends": a merged PR recording that R2 to R7 are settled). The scoped audit (A1) and every other part of D-128 to D-137 are unchanged. | "End the pause now: yes. Let R4, R6 and R7 finish alongside the build, and keep the three protections." · "lets just fix what we set out to fix along side the build and keep going." (2026-12-17, about 02:05 Eastern; relayed by the main chat, not verified as typed in this session) |
+| **The three protections.** As the main chat put them to Blue: (1) only Blue merges; (2) tests pass, and each PR gets an independent review; (3) agents never get Blue's passwords or personal files. Each restates a rule already in force: (1) AGENTS.md hard rules 1 and 2; (2) "Tests are a gate", "How work flows" step 3 and hard rule 9; (3) "Security rules", "Deciding without asking" (credentials) and D-142. This entry loosens no rule, test or review. | "keep the three protections" (above). The three items' wording is the main chat's, not verified as Blue's. |
+| **🤖 Claude decided: the pause ends when this PR merges.** "Now" is read as the merge of the PR that records it, since an unmerged plan change steers nothing (docs/PLAN-1.1.md "When the plan changes", item 4). | Builder's reading of "End the pause now". |
+| **🤖 Claude decided: who builds is unchanged.** The builders stay the three scheduled worker routines (D-129) and cloud sessions. The all-day runner's hourly build role (S04), the H1 commander (S67, dropped), the H1 supervisor ticks and the 4:07 lane changeover stay replaced and off; ending the pause turns none of them back on. What kept the runner and the commander from building was partly the pause (docs/PLAN-1.1.md, "Rule files still to follow"); it now rests on D-129, D-139 (the local ticks on H1 retired), docs/RUNNER.md's 2026-12-01 rule that the all-day runner stays off until Blue's word turns it on, and override 8's end after 2026-12-16 (docs/RUNNER.md). The claude.ai routines list read from this cloud session on 2026-12-17 at about 07:15 UTC shows "Mako worker" A, B and C, the PR sweeper and the evening digest switched on, and no "Mako all-day runner" among the switched-on routines (verified). | Builder's reading of "keep going". |
+| **🤖 Claude decided: build order.** Before starting a new row, a builder first moves forward an open 1.1 draft it can move. A draft waiting on Blue (`needs-blue`), on a merge (`waits-for-merge`), on its Needs, or at its review cap doesn't hold new rows back, and the R rows' PRs (R4's #674 and R6's #676) don't count, since they finish alongside (AGENTS.md "Who does what": an item that needs Blue is skipped, never waited on). Every row keeps its Needs, and lane A's rows still build one after another in their order, never two at once (docs/PLAN-1.1.md "S51 details", "One writer per file set"). Why: those drafts already hold built and reviewed work, and new rows in the same files would add merge conflicts and more half-done PRs for Blue's evening sitting. | Builder's reading, from the hand-off's build order. |
+| **🤖 Claude decided: the workers' own text is left to R4.** The workers' stored prompts and docs/WORKER.md in PR #674 still say the build is paused until a merged R1 says it has ended, so until #674 merges with that line updated (a worker follows docs/WORKER.md once it is on `main`) or the main chat updates the stored prompts, a worker starts no new plan row or issue; it still works open agent PRs. This PR changes neither: it doesn't push to #674, and agents never change routines (docs/RUNNER.md "Pause and resume"). Listed in this PR's follow-ups. | Builder's reading. |
+
+## 2026-12-17: Blue's decisions of 2026-12-12 to 2026-12-17 (D-139 to D-149)
+
+Blue decided these between 2026-12-12 and 2026-12-17 in his main Mako chat. They reached this PR
+through that chat's hand-off to this cloud session on 2026-12-17, which relays most of them as
+summaries: a line without quotation marks is relayed by the main chat, not verified as Blue's
+words. The quoted words are as the hand-off gave them. Facts checked on GitHub or a project's own
+page say so. The plan's side is one note on row S93 in docs/PLAN-1.1.md (D-144), so this is a
+`plan-change` PR; merging it approves that note and the readings below. 🤖 marks lines that are
+the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-139: the local scheduled ticks on H1 are retired.** Cloud routines and cloud sessions do that work instead. This PR changes no other plan row or checklist step for it; the ones that now look stale are listed as follow-ups in this PR. | Relayed by the main chat, not verified as his words. |
+| **D-140: Mako is for all of Blue's devices.** H1 stays the Windows build machine, but Mako is meant for every device Blue uses, not one PC. | Relayed by the main chat, not verified as his words. |
+| **D-141: agents run on their own Claude account.** Blue's personal use moves to a separate account later; that move is parked until he asks for it. | Relayed by the main chat, not verified as his words. |
+| **D-142: agents never get access to Blue's personal files.** This is permanent: no agent is given access to Blue's personal files, now or later. Which existing plan rows this touches is Blue's call; this entry changes none of them (builder's reading). | On whether this is ever allowed: "ever" (2026-12-17). The rest relayed by the main chat, not verified as his words. |
+| **D-143: FIDES is Blue's choice against hidden instructions in untrusted text.** That is plan row S92 (trusted and untrusted data tags, a FIDES port). | Relayed by the main chat, not verified as his words. |
+| **D-144: S93 (LLM Guard) is checked again before it is built.** LLM Guard was archived by its makers on 2026-07-09 (verified: its GitHub page, github.com/protectai/llm-guard, read 2026-12-17, shows "This repository was archived by the owner on Jul 9, 2026. It is now read-only."). The OSS record docs/decisions/OSS-injection-defense.md (PR #440) already notes the archive and gives "LLM Guard: not adopted", its detector role going to D4 and its secret masking to `detect-secrets` or S48's scanner, as a builder's default Blue can overrule. Before building, row S93's builder runs the OSS-first check again from that record (a maintained alternative, or a FORK), confirms or updates its verdict, and says what it means for draft PR #652, which ports LLM Guard's code. This entry changes neither that record nor its verdict, and picks no replacement. | Relayed by the main chat, not verified as his words. |
+| **D-145: the extra merge rule set was switched off on purpose.** The ruleset `merge-wall-main` (D-138's entry records it active on 2026-12-16) was built and then switched off by Blue by 2026-12-17, because it needed a bypass tick on every merge. The exact switch-off date is not known here. GitHub's rules API for `main`, read as `ABlueAgent` on 2026-12-17, lists the rule types `deletion`, `non_fast_forward`, `pull_request` and `required_status_checks` (verified). | Relayed by the main chat, not verified as his words. |
+| **D-146: a virtual machine for agents, later.** A virtual machine for agents is wanted; parked until Blue picks it up. | Relayed by the main chat, not verified as his words. |
+| **D-147: PR #685 closed.** Blue closed #685 (the account and push guard half of issue #684's hardening) on 2026-12-17, not merged, its branch kept (verified: GitHub shows it closed by `ABlueAI` at 06:19 UTC, `merged` false, and the branch `claude/charming-bohr-kr5ewt` still on the remote). Its gaps stay tracked in the open issues #683 and #686; #684 was closed on 2026-12-16 (verified on GitHub). | "yes close 685 if it is useless and going nowhere" (2026-12-17) |
+| **D-148: five more review runs on #676.** PR #676 (R6, the rule guards) may have review runs 13 to 17. | "allow 5 more review runs at #676 ... give it real effort and get it done." (2026-12-17) |
+| **D-149: Blue approves a PR only in the sitting where he merges it.** It goes with D-145. | "Accept, same sitting" (2026-12-17; relayed by the main chat, not verified as typed in this session's chat) |
+| **🤖 Claude decided: one entry, and only S93's row.** The hand-off asked for these in one docs PR. Only D-144 changes the plan; D-139's stale rows and steps are left for a follow-up PR, as the hand-off asked, so this PR doesn't widen. | Builder's reading of the hand-off. |
+
+## 2026-12-16: rank hook escapes by what still stops them (D-138)
+
+Blue answered this on 2026-12-14 in his main chat on H1 (H1 main), and on 2026-12-16 said to start
+it as a cloud session; his words are quoted as H1 main's brief for this PR relayed them (not
+verified here: this cloud session can't see that chat). Why it came up: PRs #685 and #676 each hit
+the review cap, because every round found new command spellings that slip past the hooks that read
+command text, and `.claude/hooks/account-guard.js` calls itself "not a security boundary" (it
+guards an honest session against the wrong login). What stands behind those hooks on `main`
+(verified: GitHub's rules API, read as `ABlueAgent` by this PR's session on 2026-12-16): the
+ruleset `merge-wall-main` (active, created 2026-12-14, one rule, "update", on the default branch;
+`ABlueAgent` can bypass it "never") and `protect-main` (no deletion, no force-push, a pull request
+with a code owner's approval of the latest push, and the required checks "App tests (Windows)" and
+"PowerShell tests (Windows)"). The brief adds that `merge-wall-main`'s only bypass is Repository
+admin, for pull requests only (not verified: the API doesn't show bypass actors to a non-admin).
+AGENTS.md "The review loop", `.claude/agents/pr-reviewer.md` and the shared block of the four
+pre-ready reviewers carry it; merging this PR approves that wording and the readings below. 🤖 marks
+lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-138: a way past a hook that reads command text ranks MEDIUM at most when something outside the hook already stops the result.** The hooks are `.claude/hooks/account-guard.js`, `.claude/hooks/account-guard-push.js` and any such rule gate added later; what stops the result is GitHub's rules on `main`, a token's limits, or a separate Windows user. If nothing outside the hook stops the result, the 2026-11-16 scale stands as it is, CRITICAL included (its CRITICAL definition is unchanged, word for word). | Asked "should a way past a seatbelt hook rank MEDIUM at most when GitHub, a token limit or a separate user already blocks the result?": "1. Yes" (2026-12-14) |
+| **🤖 Claude decided: how such a finding closes.** The builder answers it in the PR by naming the wall and how it was verified (a test; a primary source such as GitHub's rules API, read that day as each login in question; or a ticked BLUE-CHECKLIST.md step whose tick records a check, not only Blue's word, read again that day when it is a ruleset or a token), then files it as an issue that gives only its title and severity (hard rule 6). Answered that way it is not open, so it doesn't hold the PR, at the last run allowed too: an exception to "One small last fix", where a security finding is otherwise never shipped open. The reviewer gives the rank the finding would have without the cap, so a wall the builder can't verify that way doesn't count: the finding takes that rank, and a CRITICAL one follows "How a CRITICAL finding is handled". | Builder's reading: the brief spells out the closing; Blue's "1. Yes" answered the MEDIUM cap only. |
+| **🤖 Claude decided: what "a way past" covers.** A command form the hook doesn't catch, where the wall stops the result under every GitHub login the session can run as (`ABlueAI` included while checklist step 49 is open; a check made as one login counts only for that login) and a token's limits count only for what that token's own scope or permissions refuse. A change that removes, loosens or unwires one of the hook's checks (in its code, its `.claude/settings.json` entry or a deny rule), makes the hook let a command through when it errors or can't read it, or adds a new way to run a guarded command around it, is not a way past it and keeps its rank (`security-reviewer` ranks a weaker hook, and a `catch` that returns "allowed", high). The cap ranks the Claude reviewers' findings; Codex's findings still follow hard rule 9 (fixed, or answered with evidence if wrong). | Builder's reading. |
+| **🤖 Claude decided: all four pre-ready reviewers carry it.** The brief named `pr-reviewer` and `security-reviewer`. `security-reviewer`'s severity rule sits in the block the four pre-ready reviewers share word for word (`app/project-agents.test.js` checks that), and each of the four ranks on the same scale, so the same bullet goes into all four. | Builder's reading. |
+| **Not changed here:** the hooks themselves, and the open PRs #685 and #676; the sessions that work those PRs apply this rule after this PR merges. | The brief's instruction (not Blue's words). |
+
 ## 2026-12-11: the weekend top priority, scheduled workers and the context diet (D-128 to D-137)
 
 Blue said these on 2026-12-11 in his desktop main chat (Mako main). They reached this PR through the
@@ -29,6 +114,16 @@ the readings below. 🤖 marks lines that are the builder's, not Blue's.
 | **🤖 Claude decided: what the workers replace.** Citing D-129, these are marked replaced by the scheduled workers: the all-day runner's hourly build role (S04; its evening digest stays), the H1 commander (S67, marked dropped), the H1 supervisor ticks, the 4:07 lane changeover and the lanes' self-reminder routines. The PR sweeper and the evening digest stay as they are until the dispatcher (R4) has run for a week (D-133). The worker prompt lists these; turning the routines and H1 tasks off is Blue's step, not this PR's. | Builder's reading of D-129, from the worker prompt. |
 | **🤖 Claude decided: the sweeper's schedule is not shortened.** D-131 moves full tilt's end to 2026-12-12, but the sweeper's hourly schedule keeps D-114's own date, after 2026-12-16 Eastern, so it keeps the weekend's PRs moving ("leave the PR sweeper as it is", D-133). D-116's lanes end with full tilt. Runner override 8 is written into docs/RUNNER.md and the runner's stored prompt with "after 2026-12-16"; this docs PR leaves both as they are, and R4 updates them (docs/PLAN-1.1.md, "Rule files still to follow"). Until then the paused 1.1 build and checklist step 115 leave override 8 nothing to build. | Builder's reading. |
 | **🤖 Claude decided: when the pause ends.** The 1.1 build stays paused until a merged PR records that R2 to R7 are settled (merged, or closed by Blue) and says the pause has ended; this PR doesn't end it. The scoped audit (A1) starts 2026-12-16 whether or not the pause has ended. | Builder's reading of "once this is settled". |
+
+## 2026-12-10: S83 is built ahead of S80 (proposed, pending Blue; PR #646)
+
+The cloud lane that took S83 (the Codex review lane, V6) found its plan row waiting on S80 (the
+Composer pane) only for lane A's order, "one writer per file set", while S80 itself waits for Blue
+to start it (D-124, item 4). 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **🤖 Claude decided: S83 is built ahead of S80 in lane A.** Lane A's order exists so two rows never write the same files at once (docs/PLAN-1.1.md "S51 details"). S80 has no PR and starts only when Blue starts it, and S83 writes only `app/composer/` files that S80 doesn't wire (`codex-review.js`, the Codex half of `adapters.js`, the dispatch core's Codex path) plus the contracts doc; S80 wires the adapters into `app/main.js` when it starts the Composer pane, as it does S77's. S83's row keeps S80 in its Needs (app/composer-plan.test.js pins lane A's order), so no runner or commander starts a lane A row out of order by itself; this one was started by the main chat's dispatch. If S80 starts while PR #646 is open, the one that merges second merges `main`. | Builder's reading (dispatched to S83 by the main chat on 2026-12-10, during Blue's full-tilt week: "full speed... just max it out"; not verified: relayed by the main chat, not Blue's own text). |
 
 ## 2026-12-09: the TLDR puts the builder's red decisions first, in plain sentences (D-123)
 
