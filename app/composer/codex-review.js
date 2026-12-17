@@ -30,6 +30,7 @@ const fs = require('fs');
 const path = require('path');
 const { parseReceiptMessage, RECEIPT_MAX_BYTES, RECEIPT_FENCE, schemas } = require('./contracts');
 const policy = require('./dispatch-policy');
+const { sliceWhole } = require('../slice-whole');
 
 const CODEX_PIN = '0.142.3'; // docs/COMPOSER-V1.md "V6": no update now (re-scout item 15 was No)
 const CARD_TITLE = 'Second review · Codex review · read-only';
@@ -99,7 +100,7 @@ function buildReviewBrief(lane) {
 const LITERAL_OK = /^[A-Za-z0-9 _.,:=~\\/()-]{1,400}$/;
 function psLiteral(s) {
   if (typeof s !== 'string' || !LITERAL_OK.test(s)) {
-    throw new ReviewError(`a value with characters Mako won't put on a command line: ${JSON.stringify(String(s).slice(0, 80))}`);
+    throw new ReviewError(`a value with characters Mako won't put on a command line: ${JSON.stringify(sliceWhole(s, 80))}`);
   }
   return `'${s}'`;
 }
@@ -126,9 +127,9 @@ function reviewCommand(spec) {
   const s = spec || {};
   const lane = { provider: 'codex', model: s.model, effort: s.effort };
   if (!schemas.Model.safeParse(s.model).success || policy.modelRule(lane, { max: false })) {
-    throw new ReviewError(`${String(s.model).slice(0, 64)} is not a Codex model the model rule allows`);
+    throw new ReviewError(`${sliceWhole(s.model, 64)} is not a Codex model the model rule allows`);
   }
-  if (!REVIEW_EFFORTS.includes(s.effort)) throw new ReviewError(`a Codex review lane takes effort ${REVIEW_EFFORTS.join(', ')}, not ${String(s.effort).slice(0, 20)}`);
+  if (!REVIEW_EFFORTS.includes(s.effort)) throw new ReviewError(`a Codex review lane takes effort ${REVIEW_EFFORTS.join(', ')}, not ${sliceWhole(s.effort, 20)}`);
   const briefFile = absolutePath(s.briefFile, 'brief file');
   const outputFile = absolutePath(s.outputFile, 'output file');
   const exitFile = absolutePath(s.exitFile, 'exit file');
@@ -199,7 +200,7 @@ function createReviewFiles(options) {
       return text.trim() === '' ? { state: 'empty' } : { state: 'ok', text };
     } catch (e) {
       if (e && e.code === 'ENOENT') return { state: 'missing' };
-      return { state: 'error', reason: `${(e && e.code) || 'read failed'}: ${e && e.message ? e.message : String(e)}`.slice(0, 200) };
+      return { state: 'error', reason: sliceWhole(`${(e && e.code) || 'read failed'}: ${e && e.message ? e.message : String(e)}`, 200) };
     }
   }
   function read(files) {
@@ -212,10 +213,10 @@ function createReviewFiles(options) {
 // ---------------------------------------------------------------------------------------------
 // The receipt
 
-const bad = (reason) => ({ receipt_state: 'unreadable', reason: String(reason).slice(0, 300) });
+const bad = (reason) => ({ receipt_state: 'unreadable', reason: sliceWhole(reason, 300) });
 // Mako's own read failed (a file held by a scan or the indexer, for example): never charged to
 // Codex. The lane watch tells Blue and the next read tries again.
-const readError = (reason) => ({ receipt_state: 'unreadable', why: 'read_error', reason: String(reason).slice(0, 300) });
+const readError = (reason) => ({ receipt_state: 'unreadable', why: 'read_error', reason: sliceWhole(reason, 300) });
 
 // read: createReviewFiles().read(); ctx.paneGone: the pane is closed.
 // -> { receipt_state: 'none' } while Codex runs, { receipt_state: 'ok', receipt } when it passed,
@@ -267,7 +268,7 @@ function findingsOf(text) {
   const all = [];
   for (const line of body.split(/\r?\n/)) {
     const m = FINDING_LINE.exec(line);
-    if (m) all.push({ severity: m[1].toUpperCase(), text: oneLine(m[2]).slice(0, FINDING_MAX_CHARS) });
+    if (m) all.push({ severity: m[1].toUpperCase(), text: sliceWhole(oneLine(m[2]), FINDING_MAX_CHARS) });
   }
   return { findings: all.slice(0, MAX_FINDINGS), more: Math.max(0, all.length - MAX_FINDINGS), saysNone: NO_FINDINGS.test(body) };
 }
@@ -281,7 +282,7 @@ function reviewCard({ lane_id: laneId, result }) {
   if (result.receipt_state !== 'ok') return { ...base, state: 'failed', headline: FAILED_HEADLINE, reason: result.reason, findings, more, counts };
   if (result.receipt.outcome !== 'done') {
     const why = result.receipt.open_questions[0] || 'Codex said it could not finish the review';
-    return { ...base, state: 'failed', headline: FAILED_HEADLINE, reason: oneLine(why).slice(0, 300), findings, more, counts };
+    return { ...base, state: 'failed', headline: FAILED_HEADLINE, reason: sliceWhole(oneLine(why), 300), findings, more, counts };
   }
   const n = findings.length + more;
   // A pass with no finding lines counts only when Codex wrote the "No findings." line the brief asks

@@ -133,7 +133,7 @@ function common(deps, provider) {
       Object.assign(t, { pane_id: res.pane_id, session_id: null, last_state: 'starting', ever_ran: true, review: null });
       book.put(t);
       let detail = `pane ${res.pane_id} started, but ${notAccepted}; a pane may be running that is not the read-only review: check the open panes`;
-      logAfter({ kind: 'state', task_id: t.task_id, lane_id: t.lane_id, pane_id: res.pane_id, to: 'starting', reason: String(notAccepted).slice(0, 300) },
+      logAfter({ kind: 'state', task_id: t.task_id, lane_id: t.lane_id, pane_id: res.pane_id, to: 'starting', reason: sliceWhole(notAccepted, 300) },
         (why) => { detail += `; state not recorded: ${why}`; });
       throw new AdapterError('launcher_guard_denied', detail);
     }
@@ -357,11 +357,11 @@ function createCodexAdapter(deps) {
   // is in the log with its reason.
   function refuseStart(reason) {
     let detail = reason;
-    c.logAfter({ kind: 'refusal', tool: 'start_pane', code: 'launcher_guard_denied', message: `${REFUSAL_CODES.launcher_guard_denied} (${reason})`.slice(0, 500) },
+    c.logAfter({ kind: 'refusal', tool: 'start_pane', code: 'launcher_guard_denied', message: sliceWhole(`${REFUSAL_CODES.launcher_guard_denied} (${reason})`, 500) },
       (why) => { detail = `${reason}; refusal not recorded: ${why}`; });
     throw new AdapterError('launcher_guard_denied', detail);
   }
-  const err = (e) => (e && e.message ? e.message : String(e)).slice(0, 200);
+  const err = (e) => sliceWhole(e && e.message ? e.message : String(e), 200);
   // The pane is closed: no answer, or a status that says gone.
   const isGone = (live) => live === null || live === undefined || (typeof live === 'object' && live.state === 'gone');
 
@@ -435,7 +435,7 @@ function createCodexAdapter(deps) {
             (why) => warnings.push(`state not recorded: ${why}`));
         }
       }
-      if (warnings.length) reason = `${reason || state}; ${warnings.join('; ')}`.slice(0, 300);
+      if (warnings.length) reason = sliceWhole(`${reason || state}; ${warnings.join('; ')}`, 300);
       return { ...base, state, since: t.since || iso(), ...(reason ? { reason } : {}) };
     },
 

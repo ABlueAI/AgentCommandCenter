@@ -476,7 +476,7 @@ function createDispatchCore(deps) {
       if (!changed && !seen.retry && seen.card !== 'running' && !uncounted) continue;
       let r;
       try { r = await adapterFor(p.provider).receipt(paneId); } catch (e) {
-        r = { receipt_state: 'unreadable', why: 'read_error', reason: `the receipt could not be read (${e && e.message ? e.message : e})`.slice(0, 300) };
+        r = { receipt_state: 'unreadable', why: 'read_error', reason: sliceWhole(`the receipt could not be read (${e && e.message ? e.message : e})`, 300) };
       }
       out.push(...afterReceipt(p, r));
     }
