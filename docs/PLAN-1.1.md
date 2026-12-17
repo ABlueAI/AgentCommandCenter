@@ -3,7 +3,7 @@
 Drafted 2026-10-17 by Claude for Blue. Approved when the PR that adds it is merged. Changes only through
 `plan-change` PRs (rules below).
 
-**Latest change (2026-12-17; PR #PRNUM, proposed, pending Blue):** 🔴 the Mako 1.1 build pause
+**Latest change (2026-12-17; PR #695, proposed, pending Blue):** 🔴 the Mako 1.1 build pause
 ends (docs/DECISIONS.md, 2026-12-17, D-150; Blue: "End the pause now: yes. Let R4, R6 and R7 finish
 alongside the build, and keep the three protections."). Builders may take `READY` plan rows and
 issues again; R4 (the dispatcher, #674), R6 (the rule guards, #676) and R7 (files that trim
@@ -12,7 +12,7 @@ the scheduled workers and cloud sessions; the all-day runner's hourly build, the
 H1 supervisor ticks and the 4:07 changeover stay replaced and off. Build order (🤖 Claude decided):
 the 1.1 PRs already open as drafts are finished before new rows start, each row keeps its Needs,
 and lane A's rows still go one at a time. The three protections Blue kept restate rules already in
-force; no rule, test or review is loosened. Merging PR #PRNUM approves it.
+force; no rule, test or review is loosened. Merging PR #695 approves it.
 
 **Earlier change (2026-12-11; PR #671, approved: Blue merged it on 2026-12-11):** the weekend's top priority
 (docs/DECISIONS.md, 2026-12-11, D-128 to D-137). 🔴 The Mako 1.1 build (plan rows and issues) was
@@ -1441,4 +1441,4 @@ does both) · Vibe Kanban (removed in 1.0).
 - 2026-12-09 (PR #541; proposed, pending Blue): build modes with a guaranteed end (D-117; docs/DECISIONS.md, 2026-12-08). New row S95 "Build mode switch" (`READY`, Needs S77, S78 and S94, last in lane A): per-repository modes off, steady and full tilt with their lanes, new work, build-ahead depth, bundling, sweeper schedule and usage target; off and full tilt need an end date and drop to steady at it. New record docs/decisions/OSS-build-mode.md (Claude Squad, PATTERN-MINE). Proposed for 1.1: the freeze's default is the 1.2 queue, so merging is Blue's word that it is in 1.1. The plan now counts 93 sessions, 88 active.
 - 2026-12-11 (PR #671; proposed, pending Blue): the weekend's top priority (D-128 to D-137; docs/DECISIONS.md, 2026-12-11). The 1.1 build pauses for the weekend ("Weekend pause" under "How this plan runs"); new section "Weekend priority (R1 to R7)" with rows R1 to R7 and the scoped audit A1 (2026-12-16 to 2026-12-19), outside the session table; S04's hourly build role is replaced by the scheduled workers, its evening digest kept; S67 is `DROPPED` (replaced by the scheduled workers), so the title counts 87 active; full tilt ends 2026-12-12 at 23:59 Eastern, so "S95 details" runs steady by hand from 2026-12-13, not 2026-12-17.
 - 2026-12-17 (PR #692; proposed, pending Blue): S93 (LLM Guard) gets a note that LLM Guard was archived on 2026-07-09, as the OSS record already says, so its builder re-runs the OSS-first check from that record before building and says what it means for draft PR #652 (D-144; docs/DECISIONS.md, 2026-12-17). No other row changes.
-- 2026-12-17 (PR #PRNUM; proposed, pending Blue): the 1.1 build pause ends (D-150; docs/DECISIONS.md, 2026-12-17; Blue: "End the pause now: yes."). "Weekend pause" under "How this plan runs" says it has ended, that builders may take `READY` rows and issues again, that R4 (#674), R6 (#676) and R7 finish alongside the build, who builds (unchanged) and the build order (🤖 Claude decided: open 1.1 drafts first, each row's Needs and lane A's one-at-a-time order kept); "Weekend priority (R1 to R7)" and "Rule files still to follow" no longer rely on the pause, and the 2026-12-11 note becomes an earlier change. No row changes.
+- 2026-12-17 (PR #695; proposed, pending Blue): the 1.1 build pause ends (D-150; docs/DECISIONS.md, 2026-12-17; Blue: "End the pause now: yes."). "Weekend pause" under "How this plan runs" says it has ended, that builders may take `READY` rows and issues again, that R4 (#674), R6 (#676) and R7 finish alongside the build, who builds (unchanged) and the build order (🤖 Claude decided: open 1.1 drafts first, each row's Needs and lane A's one-at-a-time order kept); "Weekend priority (R1 to R7)" and "Rule files still to follow" no longer rely on the pause, and the 2026-12-11 note becomes an earlier change. No row changes.
