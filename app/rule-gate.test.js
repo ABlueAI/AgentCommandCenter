@@ -1701,6 +1701,106 @@ console.log('rule gate: rework run 13 classes (commands bash builds or reads at 
     '[System.Diagnostics.Process]::GetProcessesByName("node").Count']) {
     assert(gate.decide(ps(cmd), env).code === 0, `after run 17: PowerShell ${cmd} still passes`);
   }
+  // After the extra run (run 18): a script path relative to a changed folder, source's and make's
+  // spellings of stdin, a shell under find, read's and mapfile's option clusters, and PowerShell's
+  // process starts and gh or git given as a value (and spellings next to them the builder found).
+  for (const [label, input] of [
+    ['a relative script after cd', bash(`cd /dev && bash stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['fd/0 after cd', bash(`cd /dev && bash fd/0 <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['./stdin after cd', bash(`cd /dev; bash ./stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['a relative script after pushd', bash(`pushd /dev >/dev/null && bash stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['env -C', bash(`env -C /dev bash stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['env --chdir=', bash(`env --chdir=/dev bash stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['sudo -D', bash(`sudo -D /dev bash stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['cd to a folder in a variable', bash(`D=/dev; cd $D && bash stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['cd in a subshell', bash(`(cd /dev && bash stdin <<< 'gh pr comment 5 --body-file r.md')`)],
+    ['cd through CDPATH', bash(`CDPATH=/ cd dev && bash stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['cd -', bash(`cd /dev; cd /tmp; cd - >/dev/null; bash stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['stderr after cd', bash(`cd /dev && bash stderr 2<<< 'gh pr comment 5 --body-file r.md'`)],
+    ['source /dev//stdin', bash(`source /dev//stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['. /dev/./stdin', bash(`. /dev/./stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['. -- /dev//stdin', bash(`. -- /dev//stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['source after cd', bash(`cd /dev && source stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['source a path in a variable', bash(`S=/dev/stdin; source "$S" <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['source a substitution', bash(`source "$(echo /dev/stdin)" <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['make -f /dev//stdin', bash(`make -f /dev//stdin <<< $'x:\\n\\tgh pr comment 5 --body-file r.md'`)],
+    ['make -f/dev/stdin', bash(`make -f/dev/stdin <<< $'x:\\n\\tgh pr comment 5 --body-file r.md'`)],
+    ['make --file=', bash(`make --file=/dev/stdin <<< $'x:\\n\\tgh pr comment 5 --body-file r.md'`)],
+    ['make -C and a relative -f', bash(`make -C /dev -f stdin <<< $'x:\\n\\tgh pr comment 5 --body-file r.md'`)],
+    ['make -sf -', bash(`make -sf - <<< $'x:\\n\\tgh pr comment 5 --body-file r.md'`)],
+    ['find -execdir bash {}', bash(`find /dev -maxdepth 1 -name stdin -execdir bash {} \\; <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['find -exec bash {} +', bash(`find /dev -maxdepth 1 -name stdin -exec bash {} + <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['find -execdir bash stdin', bash(`find /dev -maxdepth 1 -name stdin -execdir bash stdin \\; <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['read -pi', bash(`X=PS4; read -pi $X <<< '$(gh pr comment 5 --body-file r.md)'; set -x; :`)],
+    ['read -pp', bash(`X=PS4; read -pp $X <<< '$(gh pr comment 5 --body-file r.md)'; set -x; :`)],
+    ['read -ip', bash(`X=PS4; read -ip $X <<< '$(gh pr comment 5 --body-file r.md)'; set -x; :`)],
+    ['read -rpi', bash(`X=PS4; read -rpi $X <<< '$(gh pr comment 5 --body-file r.md)'; set -x; :`)],
+    ['mapfile -du', bash(`X=PS4; mapfile -du "$X" <<< '$(gh pr comment 5 --body-file r.md)'; set -x; :`)],
+    ['readarray -tdu', bash(`X=PS4; readarray -tdu "$X" <<< '$(gh pr comment 5 --body-file r.md)'; set -x; :`)],
+    ['PowerShell reflection after a static read', ps(`$f='gh'; $a='pr comment 5 --body-file r.md'; [Diagnostics.Process]::GetCurrentProcess().GetType().GetMethod('Start',[type[]]@([string],[string])).Invoke($null,@($f,$a))`)],
+    ['PowerShell reflection on Get-Process', ps(`$f='gh'; $a='pr comment 5 --body-file r.md'; (Get-Process -Id $PID).GetType().GetMethod('Start',[type[]]@([string],[string])).Invoke($null,@($f,$a))`)],
+    ['PowerShell Visual Basic', ps(`$f='gh'; $a='pr comment 5 --body-file r.md'; Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.Interaction]::Shell("$f $a")`)],
+    ['PowerShell COM WScript.Shell', ps(`$f='gh'; $a='pr comment 5 --body-file r.md'; (New-Object -ComObject WScript.Shell).Run("$f $a")`)],
+    ['PowerShell COM Shell.Application', ps(`$f='gh'; $a='pr comment 5 --body-file r.md'; (New-Object -ComObject Shell.Application).ShellExecute($f, $a)`)],
+    ['PowerShell COM from a ProgID', ps(`$f='gh'; $a='pr comment 5 --body-file r.md'; $s=[Activator]::CreateInstance([Type]::GetTypeFromProgID('WScript.Shell')); $s.Run("$f $a")`)],
+    ['PowerShell Start-Process with gh in a variable', ps(`$f='gh'; $a='pr comment 5 --body-file r.md'; Start-Process $f $a`)],
+    ['PowerShell Start-Process with Get-Command', ps(`$f=(Get-Command gh).Source; $a='pr comment 5 --body-file r.md'; Start-Process $f $a`)],
+    ['PowerShell cmd /c with gcm', ps(`$a='pr comment 5 --body-file r.md'; $p=(gcm gh).Path; & cmd /c "$p $a"`)],
+    ['PowerShell iex with gh in a variable', ps(`$f='gh'; $a='pr comment 5 --body-file r.md'; Invoke-Expression "$f $a"`)],
+    ['PowerShell a splat with gh in a variable', ps(`$f='gh'; $a=@('pr','comment','5','--body-file','r.md'); & $f @a`)],
+    ['PowerShell a PowerShell instance', ps(`$f='gh'; $a='pr comment 5 --body-file r.md'; [System.Management.Automation.PowerShell]::Create().AddScript("$f $a").Invoke()`)],
+    ['PowerShell InvokeScript', ps(`$f='gh'; $a='pr comment 5 --body-file r.md'; $ExecutionContext.InvokeCommand.InvokeScript("$f $a")`)],
+    ['PowerShell a script block', ps(`$f='gh'; $a='pr comment 5 --body-file r.md'; [scriptblock]::Create("$f $a").Invoke()`)],
+    ['PowerShell Start-Job', ps(`$f='gh'; $a='pr comment 5 --body-file r.md'; Start-Job -ScriptBlock { param($x,$y) & $x $y.Split(' ') } -ArgumentList $f,$a | Receive-Job -Wait`)],
+  ]) {
+    assert(caught(gate.decide(input, env)), `after run 18: a GitHub write through ${label} is refused`);
+  }
+  for (const cmd of [
+    `cd scripts && bash build.sh`,
+    `cd "$REPO" && bash scripts/x.sh`,
+    `pushd app && npm test; popd`,
+    `source venv/bin/activate`,
+    `. ./env.sh`,
+    `source ~/.bashrc`,
+    `source "$HOME/.cargo/env"`,
+    `make -C app test`,
+    `make -f Makefile.win build`,
+    `make -sC app lint`,
+    `find . -name '*.js' -exec grep -l foo {} +`,
+    `find . -name '*.sh' -exec chmod +x {} \\;`,
+    `read -rp 'Name? ' name`,
+    `read -r -a parts <<< "$line"`,
+    `mapfile -t -d '' files < <(find . -print0)`,
+    `read -n1 key`,
+    `IFS=, read -ra cols <<< "$row"`,
+    `env -C app npm test`,
+    `cd .. && bash scripts/x.sh`,
+    `cd - && ls`,
+    `grep -rn bash .`,
+  ]) {
+    assert(gate.decide(bash(cmd), env).code === 0, `after run 18: ${cmd} still passes`);
+  }
+  for (const cmd of [
+    `Get-Command gh`,
+    `(Get-Command gh).Source`,
+    `& 'gh' pr view 5`,
+    `$env:PATH -split ';' | Where-Object { Test-Path "$_\\gh.exe" }`,
+    `Get-Process | Where-Object { $_.Name -eq 'git' }`,
+    `$x = 'git'; Write-Output $x`,
+    `[Diagnostics.Process]::GetCurrentProcess().Id`,
+    `$s = 'hello'; $s.GetType().Name`,
+    `Select-String -Path *.md -Pattern 'gh pr create'`,
+  ]) {
+    assert(gate.decide(ps(cmd), env).code === 0, `after run 18: PowerShell ${cmd} still passes`);
+  }
+  // A link on disk to a device counts as the device (not on Windows, where links need rights).
+  if (process.platform !== 'win32') {
+    fs.symlinkSync('/dev/stdin', path.join(env.projectDir, 'in18'));
+    fs.symlinkSync('/dev', path.join(env.projectDir, 'dev18'));
+    for (const cmd of [`bash in18 <<< 'gh pr comment 5 --body-file r.md'`, `bash dev18/stdin <<< 'gh pr comment 5 --body-file r.md'`, `source in18 <<< 'gh pr comment 5 --body-file r.md'`]) {
+      assert(caught(gate.decide(bash(cmd), env)), `after run 18: ${cmd} (a link to a device) is refused`);
+    }
+  }
   {
     const r = gate.decide({ hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: { command: '"objects unchanged: $($objAfter -eq $objBefore) ($objBefore -> $objAfter)"' } }, env);
     assert(r.code === 0, 'after run 15: a PowerShell variable in $( ) is not read as a program the call writes');

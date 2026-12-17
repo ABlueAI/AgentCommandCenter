@@ -166,10 +166,18 @@
 // made at run time (`"$S"`); a builtin that sets a prompt is read wherever it stands (`function f
 // { read PS4`), and a setter given a name made at run time (`printf -v "$X"`) or a nameref
 // (`declare -n`) is refused; in PowerShell, the call operator is read after any operator (`$r=&
-// (...)`), and .NET's process start in any spelling (`New-Object Diagnostics.Process`,
+// (...)`), and .NET's process start in known spellings (`New-Object Diagnostics.Process`,
 // `.StartInfo`, `::Start(`) and WMI's `Win32_Process` are refused. The checks for git settings and
 // environment variables set in the call (`core.editor`, `GIT_EDITOR`) were taken out after run 17:
-// they are a known gap again (below).
+// they are a known gap again (below). After the extra run (run 18): a relative script path is read
+// from the folder the call moved to, and where the gate can't be sure of the folder (one made at
+// run time, `env -C`, `sudo -D`, `pushd`, `cd -`, CDPATH) a name a device could have counts; a
+// link to a device counts as the device; `source`, `.` and `make -f` read their file the same way;
+// a shell under another program (`find -exec bash {}`) whose script leads to stdin is refused;
+// read's and mapfile's option clusters are read the way getopt reads them (`read -pi NAME`); and in
+// PowerShell, reflection, COM and Visual Basic process starts are refused, and so is gh's or git's
+// name given as a value (`$f = 'gh'`, `(Get-Command gh)`) in a call that holds a GitHub write's
+// words, whichever way the call would start it.
 //
 // Known gaps (it guards honest sessions, like account-guard.js; not a security boundary): the gate's
 // own state in .mako-rule-gate/ can be written by a shell command; a GitHub write from a script
@@ -184,7 +192,8 @@
 // `curl` to api.github.com; settings, environment variables and hooks that make gh or git run
 // another program (a pager, an editor, a browser, `core.sshCommand`, `core.hooksPath`, a git `-c`
 // setting, a config file or hook the call writes), set before the call or in it; PowerShell code
-// that builds a .NET type or WMI class name from pieces; a git extension the gate lists that pushes
+// that builds gh's or git's name, or a .NET type, COM or WMI class name, from pieces, or starts
+// a process through an API the gate doesn't name; a git extension the gate lists that pushes
 // (`git lfs push` sends large files, not commits); short options
 // with the value attached (`-b"x"`); PowerShell array splats (`gh @a`); a rate-limit reply from
 // `git push` itself; GH_REPO set where the gate can't see it (a file the shell sources). Each of
@@ -968,7 +977,14 @@ function commandStart(words, mode, ctx) {
     if (w === 'function') { i += 2; continue; }
     // `source`/`.` of stdin or a process substitution (which the splitter drops) runs text the gate
     // can't see (rework 13).
-    if ((w === 'source' || w === '.') && ((words[i + 1] === undefined && /<\(/.test(ctx.command || '')) || STDIN_NAMES.has(String(words[i + 1]).toLowerCase()) || /^\/(dev|proc\/self)\/fd\/\d+$/.test(words[i + 1]))) {
+    if (mode !== 'ps' && (w === 'source' || w === '.')) {
+      const f = words[i + 1] === '--' ? words[i + 2] : words[i + 1];
+      if ((f === undefined && /<\(/.test(ctx.command || '')) || (f !== undefined && fdScript(f, ctx))) {
+        ctx.readsStdin = `\`${w}\` runs commands from stdin, a process substitution, or a path that leads there or that this call makes`;
+        return words.length;
+      }
+    }
+    if (mode === 'ps' && (w === 'source' || w === '.') && ((words[i + 1] === undefined && /<\(/.test(ctx.command || '')) || STDIN_NAMES.has(String(words[i + 1]).toLowerCase()) || /^\/(dev|proc\/self)\/fd\/\d+$/.test(words[i + 1]))) {
       ctx.readsStdin = `\`${w}\` runs commands from stdin or a process substitution`;
       return words.length;
     }
@@ -1007,7 +1023,8 @@ function commandStart(words, mode, ctx) {
         }
       }
       if (p === 'xargs' && ['-I', '-i', '--replace'].includes(flag)) ctx.viaXargs = { replace: value === undefined ? '{}' : value };
-      if (p === 'env' && (flag === '-C' || flag === '--chdir')) ctx.unplaced = true;
+      // `env -C` and `sudo -D` run the program in another folder (review run 18).
+      if ((p === 'env' && ['-C', '--chdir'].includes(flag)) || (p === 'sudo' && ['-D', '--chdir'].includes(flag))) ctx.unplaced = true;
       if (p === 'env' && (flag === '-S' || flag === '--split-string')) { ctx.opaque = '`env -S`'; ctx.opaqueText = String(value || ''); }
       i += next;
     }
@@ -1058,13 +1075,25 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
       if (found) { hits.push({ action: 'opaque', reason: 'it runs a program a PowerShell expression makes (`& (...)`), and the words after it read as a gh or git command' }); break; }
     }
     // .NET's process start (`[Diagnostics.Process]::Start('gh', '...')`, ProcessStartInfo) runs a
-    // program from text the gate can't read as a command, in any spelling: `New-Object
+    // program from text the gate can't read as a command, in known spellings: `New-Object
     // Diagnostics.Process`, `StartInfo`, a type held in a variable (`$t::Start(`), C#'s
     // `Process.Start(` given to Add-Type, and WMI's `Win32_Process` (review run 17). The static reads
     // (`[Diagnostics.Process]::GetCurrentProcess()` and the like) start nothing.
-    const netText = command.replace(/\[(System\.)?Diagnostics\.Process\]\s*::\s*(GetCurrentProcess|GetProcesses|GetProcessById|GetProcessesByName)\b/gi, '');
-    if (/\[[\w.]*Process\]\s*::\s*(Start|new)\b|ProcessStartInfo|Diagnostics\.Process\b|\bStartInfo\b|::\s*Start\s*\(|\bProcess\s*\.\s*Start\s*\(|Win32_Process/i.test(netText)) {
-      hits.push({ action: 'opaque', reason: 'it starts a process through .NET or WMI (`[Diagnostics.Process]::Start`, `Win32_Process`), which runs text the gate can\'t read as a command' });
+    // Reflection, COM and Visual Basic start one too (`.GetMethod('Start')`, `.Invoke(`,
+    // `-ComObject`, `Interaction]::Shell`; review run 18), and a static read followed by reflection
+    // isn't a read.
+    const reflect = /\.\s*(GetMethod|GetMethods|InvokeMember|Invoke)\s*\(|\b(GetTypeFromProgID|GetTypeFromCLSID|CreateInstance)\b|-ComObject\b|Microsoft\.VisualBasic|Interaction\]\s*::\s*Shell/i;
+    const netText = reflect.test(command) ? command : command.replace(/\[(System\.)?Diagnostics\.Process\]\s*::\s*(GetCurrentProcess|GetProcesses|GetProcessById|GetProcessesByName)\b/gi, '');
+    if (reflect.test(command) || /\[[\w.]*Process\]\s*::\s*(Start|new)\b|ProcessStartInfo|Diagnostics\.Process\b|\bStartInfo\b|::\s*Start\s*\(|\bProcess\s*\.\s*Start\s*\(|Win32_Process/i.test(netText)) {
+      hits.push({ action: 'opaque', reason: 'it starts a process or runs code through .NET, reflection, COM or WMI (`[Diagnostics.Process]::Start`, `.Invoke(`, `-ComObject`, `Win32_Process`), which runs text the gate can\'t read as a command' });
+    }
+    // gh's or git's name given as a value (`$f = 'gh'`, `(Get-Command gh).Source`) in a call whose
+    // text also holds a GitHub write's words (`'pr comment 5'`, `push`): code can join them into a
+    // command the gate can't read (`iex "$f $a"`, `& $f @a`, `Start-Process $f`, a script block,
+    // .NET, COM), so it is refused whichever way it would start. A quoted name right after the call
+    // operator (`& 'gh' pr view`) is the program of a command the gate reads (review run 18).
+    if (ghAsValue(command)) {
+      hits.push({ action: 'opaque', reason: 'it gives gh or git as a value (`$f = \'gh\'`, `(Get-Command gh)`) and holds a GitHub write\'s words, which code can join into a command the gate can\'t read' });
     }
   }
   // A `case` inside `$(...)`: its pattern's ")" can end the substitution early for the parser, not
@@ -1134,6 +1163,7 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
     // The parser starts a new word list after a process substitution, so with one in the call the
     // words after it may still be xargs's.
     if (!/[<>]\(/.test(command)) ctx.viaXargs = inheritedXargs;
+    ctx.quotedSub = quotedSub;
     const start = commandStart(words, mode, ctx);
     const w = words.slice(start);
     // PowerShell runs a command held in a variable only through `&` or `.`; `$c` alone prints it.
@@ -1153,6 +1183,9 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
     const prog = programName(w[0]);
     if (DIR_COMMANDS.has(prog)) {
       ctx.dirChanges++;
+      // pushd and popd move through a stack, `cd -` goes back, and a bare name may be found through
+      // CDPATH, so the gate can't be sure of the folder (review run 18).
+      if (/^(pushd|popd|push-location|pop-location)$/.test(prog) || !w[1] || !/^([\\/.]|[A-Za-z]:)/.test(w[1]) || /^\.\.?[^\\/.]/.test(w[1])) ctx.dirUnsure = true;
       if (isNetworkPath(w[1])) { ctx.networkDir = true; ctx.unplaced = true; }
       else if (w[1] && !/[$%`]/.test(w[1]) && !/^(popd|pop-location)$/.test(prog)) ctx.dir = path.resolve(ctx.dir, w[1]);
       else ctx.unplaced = true;
@@ -1279,7 +1312,7 @@ function commandHits(w, ctx, depth, later = false) {
     const c = shellCommandAt(w);
     if (shellOptionUnclear(w)) hit = { action: 'opaque', reason: `\`${w[0]}\` is given \`-O\`, which takes a value in bash and not in zsh, so the gate can't tell which word is its text` };
     else if (c > 0 && typeof w[c] === 'string') { hit = quotedSubText; nested.push(...classifyShell(w[c], 'bash', ctx.dir, depth + 1, ctx)); }
-    else if (!later && shellReadsStdin(w, ctx)) hit = { action: 'opaque', reason: `\`${w[0]}\` reads its commands from stdin (a pipe, a redirect, a here-string or a here-document), or from a script path that leads there or that this call makes` };
+    else if (shellReadsStdin(w, ctx, !later)) hit = { action: 'opaque', reason: `\`${w[0]}\` reads its commands from stdin (a pipe, a redirect, a here-string or a here-document), or from a script path that leads there or that this call makes` };
     else if (!later) {
       const script = w.slice(1).find((a) => !a.startsWith('-') && !a.startsWith('+'));
       if (script && callWrites(ctx, path.basename(script.replace(/\\/g, '/')))) hit = { action: 'opaque', reason: `\`${w[0]}\` runs \`${script}\`, which this call writes` };
@@ -1293,7 +1326,7 @@ function commandHits(w, ctx, depth, later = false) {
     const text = attached ? attached.replace(/^--[\w-]+=/, '') : (c > 0 ? w.slice(c + 1).join(' ') : null);
     if (text !== null) {
       if (quotedSubText || /\b(gh|git)(\.exe)?\b|[$`(){}\\'"^!*?[\]%~]/.test(text)) hit = { action: 'opaque', reason: `\`${w[0]}\` runs text in a language the gate can't read, and it names gh or git or can build a command` };
-    } else if (!later && shellReadsStdin(w, ctx)) hit = { action: 'opaque', reason: `\`${w[0]}\` reads its commands from stdin (a pipe, a redirect, a here-string or a here-document), or from a script path that leads there or that this call makes` };
+    } else if (shellReadsStdin(w, ctx, !later)) hit = { action: 'opaque', reason: `\`${w[0]}\` reads its commands from stdin (a pipe, a redirect, a here-string or a here-document), or from a script path that leads there or that this call makes` };
     else if (!later) {
       const script = w.slice(1).find((a) => !a.startsWith('-') && !a.startsWith('+'));
       if (script && callWrites(ctx, path.basename(script.replace(/\\/g, '/')))) hit = { action: 'opaque', reason: `\`${w[0]}\` runs \`${script}\`, which this call writes` };
@@ -1535,7 +1568,7 @@ function hiddenWrite(w, ctx, depth, later = false) {
   if (prog === 'tmux' && w.some((x) => /^(send-keys|send|paste-buffer|pasteb|load-buffer|loadb|set-buffer|setb)$/.test(x))) return '`tmux` types text into a terminal, which the gate can\'t read';
   if (prog === 'screen' && w.some((x) => /^-[XQ]$/.test(x)) && !w.some((x) => /^(quit|kill|detach|hardcopy|windows|info|title|sessionname|select)$/.test(x))) return '`screen -X` runs a screen command, which can type text into a terminal';
   // `make -f -` reads its makefile, whose recipes are commands, from stdin.
-  if (prog === 'make' && w.some((x, j) => /^(-f|--file|--makefile)$/.test(w[j - 1] || '') && (STDIN_NAMES.has(x.toLowerCase()) || /^\/(dev|proc\/self)\/fd\/\d+$/.test(x)))) return '`make` reads its makefile, whose recipes are commands, from stdin';
+  if (prog === 'make' && makeReadsStdin(w, ctx)) return '`make` reads its makefile, whose recipes are commands, from stdin or a path that leads there';
   // A program name made at run time (`$G pr comment 5`, `setsid $G pr comment 5`) counts when the
   // words after it read as a gh or git write. Under another program only a slice that names a
   // write group, verb or `push` counts, so `node x.js $VAR *.json` still passes.
@@ -1628,10 +1661,49 @@ function hiddenWrite(w, ctx, depth, later = false) {
   return null;
 }
 
+// Whether make reads a makefile from stdin: `-f` given in any spelling (`-f -`, `-f/dev/stdin`,
+// `--file=...`, a cluster), read from the folder `-C` names (review run 18).
+function makeReadsStdin(w, ctx) {
+  let dir = ctx.dir; let unsure = false; const files = [];
+  const take = (opt, val) => {
+    if (/^(f|file|makefile)$/.test(opt)) files.push(val === undefined ? '' : val);
+    else if (/^(C|directory)$/.test(opt)) { if (val && !/[$`*?[{~]/.test(val)) dir = path.resolve(dir || '.', val); else unsure = true; }
+  };
+  for (let j = 1; j < w.length; j++) {
+    const a = w[j];
+    if (a === '--') break;
+    if (a.startsWith('--')) {
+      const m = /^--([\w-]+)(=([\s\S]*))?$/.exec(a);
+      if (m && /^(file|makefile|directory|include-dir|old-file|assume-old|what-if|new-file|assume-new|eval)$/.test(m[1])) take(m[1], m[2] ? m[3] : w[++j]);
+      continue;
+    }
+    if (/^-[a-zA-Z]/.test(a)) {
+      for (let q = 1; q < a.length; q++) {
+        if ('CfIoWE'.includes(a[q])) { take(a[q], q < a.length - 1 ? a.slice(q + 1) : w[++j]); break; }
+      }
+    }
+  }
+  return files.some((f) => fdScript(f, { ...ctx, dir, dirUnsure: ctx.dirUnsure || unsure }));
+}
+
+// PowerShell text that gives gh or git as a value and also holds a GitHub write's words (a gh group
+// and one of its write verbs, `api`, or `push`), anywhere (review run 18).
+function ghAsValue(command) {
+  const text = command.replace(/(^|[;|{(\n]|&&|\|\|)(\s*)[&.]\s*(['"])[^'"\n]*\3/g, '$1$2');
+  const named = /(['"])\s*(?:[^'"\n]*[\\/])?(gh|git)(\.exe)?\s*\1/i.test(text)
+    || /[(=,]\s*(Get-Command|gcm|where(\.exe)?|Get-Item|gi|Get-ChildItem|gci|Resolve-Path|rvpa|Join-Path|Get-Alias|gal)\b[^;|\n)]*?(?<![\w.-])(gh|git)(\.exe)?(?![\w.-])/i.test(text);
+  if (!named) return false;
+  const t = text.toLowerCase().match(/[a-z][\w-]*/g) || [];
+  return t.some((g, k) => g === 'api' || g === 'push'
+    || (Object.prototype.hasOwnProperty.call(GH_VERBS, g) && t.slice(k + 1).some((v) => GH_WRITE_VERBS.has(v) && GH_VERBS[g].includes(v))));
+}
+
 // Builtins that set the variable they are given.
 const SETTERS = /^(printf|read|mapfile|readarray|declare|typeset|local|export|readonly|getopts|let|for|select)$/;
-// Options of read and mapfile that take a value which isn't a name.
-const SETTER_VALUE = { read: /^-[a-zA-Z]*[pdnNtui]$/, mapfile: /^-[a-zA-Z]*[dnOsuCc]$/, readarray: /^-[a-zA-Z]*[dnOsuCc]$/ };
+// The options of read and mapfile that take a value. bash's getopt reads the value as the rest of
+// the word, or as the next word when the option is the word's last letter (`read -pi NAME`: the
+// prompt is `i`; review run 18). read's `-a` takes the array's name.
+const SETTER_VALUE = { read: 'adinNptu', mapfile: 'dnOsuCc', readarray: 'dnOsuCc' };
 // The names a setter builtin is given, as written (review run 17): `printf -v NAME`, the word after
 // `for` or `select`, getopts's second word, each word of read and mapfile that isn't an option or
 // an option's value, and the part before "=" of each word the declare builtins get.
@@ -1645,7 +1717,16 @@ function setterNames(words, k) {
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--') continue;
-    if (/^[-+]./.test(a)) { if (SETTER_VALUE[b] && SETTER_VALUE[b].test(a)) i++; continue; }
+    if (/^[-+]./.test(a)) {
+      const opts = SETTER_VALUE[b] || '';
+      for (let q = 1; q < a.length; q++) {
+        if (!opts.includes(a[q])) continue;
+        const v = q < a.length - 1 ? a.slice(q + 1) : args[++i];
+        if (b === 'read' && a[q] === 'a' && v !== undefined) out.push(v);
+        break;
+      }
+      continue;
+    }
     out.push(/^(declare|typeset|local|export|readonly)$/.test(b) ? a.split('=')[0] : a);
   }
   return out;
@@ -1706,22 +1787,46 @@ function shellCommandAt(w) {
 // variable it sets: `"$S"`, `/dev/std*`) may lead there (review run 17); a variable set before the
 // call is the known gap for variables. A command substitution inside double quotes leaves only the
 // text around it in the word (`"$(echo /dev)/stdin"` reads `/stdin`), so then the path must name a
-// file that exists.
-function fdScript(a, ctx) {
-  if (a === '' || /`|\$\(/.test(String(a)) || splitWord(String(a), ctx || {}, true)) return true;
-  if (ctx && ctx.quotedSub) {
-    try { if (!fs.statSync(path.resolve(ctx.dir || '.', String(a))).isFile()) return true; } catch { return true; }
-  }
-  const s = path.posix.normalize(String(a).replace(/\\/g, '/'));
-  return /^\/+(dev|proc)(\/|$)/.test(s) || /(^|\/)dev\/(stdin|tty|fd|pts)(\/|$)/.test(s) || /(^|\/)proc\/[^/]+\/fd(\/|$)/.test(s);
+// file that exists. A relative path is read from the folder the call moved to (`cd /dev && bash
+// stdin`), and where the gate can't be sure of that folder (one made at run time, `env -C`, `sudo
+// -D`, `pushd`, `cd -`, more than one move, or a bare name `cd` may find through CDPATH) a name a
+// device could have counts (`stdin`, `fd/0`, `0`, `tty`); so does a path whose folder or file is a
+// link to a device (review run 18). A path with `{}` is one find or xargs fills in, and under
+// find's `-execdir` the folder is the found file's. `source`, `.` and `make -f` read their file the
+// same way.
+function devicePath(p) {
+  const s = path.posix.normalize(String(p).replace(/\\/g, '/').replace(/^[A-Za-z]:(?=\/)/, ''));
+  return /^\/+(dev|proc)(\/|$)/.test(s) || /(^|\/)dev\/(stdin|stdout|stderr|tty|fd|pts)(\/|$)/.test(s) || /(^|\/)proc\/[^/]+\/fd(\/|$)/.test(s);
 }
-function shellReadsStdin(w, ctx) {
+function fdScript(a, ctx) {
+  const word = String(a); ctx = ctx || {};
+  if (word === '' || /`|\$\(|\{\}/.test(word) || splitWord(word, ctx, true)) return true;
+  if (STDIN_NAMES.has(word.toLowerCase())) return true;
+  if (ctx.quotedSub) {
+    try { if (!fs.statSync(path.resolve(ctx.dir || '.', word)).isFile()) return true; } catch { return true; }
+  }
+  if (devicePath(word)) return true;
+  const relative = !/^([\\/~]|[A-Za-z]:[\\/])/.test(word);
+  if (relative && (ctx.unplaced || ctx.dirUnsure || ctx.dirChanges > 1 || /(^|\s)-(execdir|okdir)(\s|$)/.test(ctx.command || ''))
+    && /(^|[\\/])(fd|pts)([\\/]|$)|(^|[\\/])(stdin|stdout|stderr|tty|\d+|con|conin\$)$/i.test(word.replace(/[\\/]+$/, ''))) return true;
+  const full = path.resolve(ctx.dir || '.', word);
+  if (devicePath(full)) return true;
+  try { if (devicePath(path.join(fs.realpathSync(path.dirname(full)), path.basename(full)))) return true; } catch { /* no such folder */ }
+  try {
+    let p = full;
+    for (let n = 0; n < 8 && fs.lstatSync(p).isSymbolicLink(); n++) { p = path.resolve(path.dirname(p), fs.readlinkSync(p)); if (devicePath(p)) return true; }
+  } catch { /* no such file */ }
+  return false;
+}
+// Under another program (`find -exec bash {}`, `later`) the shell may be a word of that program's
+// (`grep -l bash`), so there only a script or `-s` counts, not a missing script (review run 18).
+function shellReadsStdin(w, ctx, noScript = true) {
   const valueOpts = /^r?bash$/.test(programName(w[0] || '')) ? /[oO]/g : /o/g;
   for (let j = 1; j < w.length; j++) {
     const a = w[j];
     if (a === '-s' || a === '-') return true;
     if (a === '--version' || a === '--help') return false;
-    if (a === '--') return j + 1 >= w.length || fdScript(w[j + 1], ctx);
+    if (a === '--') return j + 1 >= w.length ? noScript : fdScript(w[j + 1], ctx);
     if (/^--(rcfile|init-file)$/.test(a)) { j++; continue; }
     if (a.startsWith('--')) continue;
     // Options in a cluster, each `o` (and bash's `O`) taking the next word (`bash -eo pipefail`).
@@ -1729,7 +1834,7 @@ function shellReadsStdin(w, ctx) {
     if (/^[-+]/.test(a)) continue;
     return fdScript(a, ctx);
   }
-  return true;
+  return noScript;
 }
 
 function classifyMcp(tool, input) {
