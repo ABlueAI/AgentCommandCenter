@@ -89,7 +89,9 @@ and admit to it in the same breath without fixing it in the PR."; "Start the rul
 - A correction or decision Blue gives, typed in any session or relayed from one, is written into
   the repo the same day: in the PR it concerns (the change itself, plus a TLDR line quoting his
   words with their date), or, if it concerns no open PR, in a small `Decisions:` PR opened that day
-  that records it in `docs/DECISIONS.md`.
+  that records it in `docs/DECISIONS.md` (one that changes the plan is a `plan-change` PR, as
+  "When the plan has to change" says). A session that can't do PR work (one under `ABlueAI`'s
+  login, "No PR work under ABlueAI's login") hands it that day to one that can.
 - A session that admits a mistake to Blue fixes it in the PR, or files it as an issue, before it
   ends its turn; never only in chat.
 - A hand-off from one session to another quotes Blue's words word for word with their date and

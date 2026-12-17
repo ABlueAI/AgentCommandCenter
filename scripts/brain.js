@@ -7,7 +7,8 @@
 // The four master files (STATUS.md, docs/PLAN-1.1.md, docs/DECISIONS.md, BLUE-CHECKLIST.md) stay
 // the record. This script reads them from `main` at read time and prints two smaller views:
 //
-//   node scripts/brain.js brief                  the always-read brief (under its 10K-token cap)
+//   node scripts/brain.js brief                  the always-read brief (10K-token cap, plus the last
+//                                                14 days of decisions in full, D-154)
 //   node scripts/brain.js pack row S95           word-for-word slices of what one item cites
 //   node scripts/brain.js pack decision D-117
 //   node scripts/brain.js pack step 80
@@ -101,8 +102,27 @@ function readDates(rev, root, gitRun) {
     return { value: out };
   };
   const c = iso(['show', '-s', '--format=%cI', rev], `the date of ${rev}`);
-  const s = iso(['log', '-1', '--format=%cI', rev, '--', MASTERS.status], `the last change to ${MASTERS.status} at ${rev}`);
-  return { commitDate: c.value || null, statusChangedAt: s.value || null, error: c.error || s.error || null };
+  const what = `the last change to ${MASTERS.status} at ${rev}`;
+  let s;
+  let parents = '';
+  try {
+    const [date = '', par = ''] = String(gitRun(['log', '-1', '--format=%cI%x09%P', rev, '--', MASTERS.status], root)).trim().split('\t');
+    parents = par.trim();
+    s = ISO_DATE.test(date) && !Number.isNaN(Date.parse(date)) ? { value: date } : { error: `git gave no date for ${what} (got "${date.slice(0, 40)}")` };
+  } catch (e) { s = { error: `cannot read ${what} from git: ${firstLine(e)}` }; }
+  // In a shallow clone, git shows the oldest commit it has (the shallow boundary) as adding every
+  // file, so a STATUS.md change older than the clone reads as that commit. A commit with no parents
+  // in a shallow repository is that case: its date is only a lower bound on the age, never the age.
+  let statusAgeIsLowerBound = false;
+  if (s.value && !parents) {
+    let shallow;
+    try { shallow = String(gitRun(['rev-parse', '--is-shallow-repository'], root)).trim(); } catch (e) {
+      s = { error: `cannot tell whether this clone is shallow: ${firstLine(e)}` };
+    }
+    if (shallow === 'true') statusAgeIsLowerBound = true;
+    else if (s.value && shallow !== 'false') s = { error: `git rev-parse --is-shallow-repository gave "${String(shallow).slice(0, 40)}"` };
+  }
+  return { commitDate: c.value || null, statusChangedAt: s.value || null, statusAgeIsLowerBound, error: c.error || s.error || null };
 }
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/;
 
@@ -203,7 +223,7 @@ function citedRefs(text) {
 // ---------- parsing the masters ----------
 
 function buildContext(loaded) {
-  const ctx = { commit: loaded.commit, warnings: [...loaded.warnings], lines: {}, heads: {}, dates: loaded.dates || null };
+  const ctx = { commit: loaded.commit, source: loaded.source, warnings: [...loaded.warnings], lines: {}, heads: {}, dates: loaded.dates || null };
   for (const key of Object.keys(MASTERS)) {
     if (typeof loaded.files[key] !== 'string' || !loaded.files[key].trim()) fail(`${MASTERS[key]} is empty or missing`);
     ctx.lines[key] = linesOf(loaded.files[key]);
@@ -360,9 +380,15 @@ function buildBrief(ctx, { now = Date.now() } = {}) {
   }
   const age = hoursSince(dates.statusChangedAt, now);
   if (!Number.isFinite(age)) fail(`can't compute the age of "## Now" from ${dates.statusChangedAt}`);
-  out.push(`## STATUS.md: Now (lines ${ctx.now.start + 1}-${ctx.now.end}; STATUS.md last changed ${dates.statusChangedAt}, ${age.toFixed(1)} hours ago)`);
-  if (age > NOW_STALE_HOURS) {
-    out.push(`WARNING: "## Now" is ${age.toFixed(1)} hours old, older than ${NOW_STALE_HOURS}. PRs may have merged, opened or changed state since: check GitHub for current PR state before trusting it.`);
+  const check = 'PRs may have merged, opened or changed state since: check GitHub for current PR state before trusting it.';
+  const fromCommit = ctx.source === 'worktree' ? ' (from the last commit; uncommitted edits to STATUS.md are not counted)' : '';
+  if (dates.statusAgeIsLowerBound) {
+    out.push(`## STATUS.md: Now (lines ${ctx.now.start + 1}-${ctx.now.end}; STATUS.md last changed at or before ${dates.statusChangedAt}, at least ${age.toFixed(1)} hours ago${fromCommit})`);
+    out.push(`WARNING: STATUS.md's last change is older than this shallow clone's history (\`git fetch --unshallow origin main\` reads it), so "## Now" is at least ${age.toFixed(1)} hours old and may be much older. ${check}`);
+  } else {
+    out.push(`## STATUS.md: Now (lines ${ctx.now.start + 1}-${ctx.now.end}; STATUS.md last changed ${dates.statusChangedAt}, ${age.toFixed(1)} hours ago${fromCommit})`);
+    if (age < 0) out.push(`WARNING: STATUS.md's commit is dated ${(-age).toFixed(1)} hours after this machine's clock, so its age can't be trusted. ${check}`);
+    else if (age > NOW_STALE_HOURS) out.push(`WARNING: "## Now" is ${age.toFixed(1)} hours old, older than ${NOW_STALE_HOURS}. ${check}`);
   }
   out.push(nowText.replace(/^## Now.*\n?/, ''), '');
 
@@ -696,8 +722,15 @@ function check(ctx) {
   for (const r of active) tryPack('row', r.id, `docs/PLAN-1.1.md line ${r.line + 1} (${r.id})`);
   for (const s of open) tryPack('step', s.n, `BLUE-CHECKLIST.md step ${s.n}`);
   for (const n of new Set(ctx.decisions.flatMap((e) => e.rows.map((r) => r.n)))) tryPack('decision', n, `docs/DECISIONS.md D-${String(n).padStart(3, '0')}`);
-  const brief0 = (() => { try { return buildBrief(ctx); } catch (e) { problems.push(`brief: ${e.message}`); return null; } })();
-  if (brief0 && (brief0.text.includes('over its 40000-character') || brief0.cappedChars > BRIEF_MAX_CHARS + 2000)) problems.push(`the brief is ${brief0.cappedChars} characters without the recent decisions, over ${BRIEF_MAX_CHARS} (10K tokens)`);
+  // The dates come from git at read time, where a missing one makes the brief refuse; check() runs in
+  // CI's depth-1 clone, where STATUS.md's last change is often out of reach. So check() parses every
+  // entry's date and measures the budget, standing in a fixed date only when git gave none: the
+  // far-future stand-in puts every entry in the index, which makes the budget check stricter.
+  const d = ctx.dates;
+  const ctxCheck = d && !d.error && d.commitDate && d.statusChangedAt ? ctx
+    : { ...ctx, dates: { commitDate: '9999-12-31T00:00:00Z', statusChangedAt: '9999-12-31T00:00:00Z', statusAgeIsLowerBound: false, error: null } };
+  const brief0 = (() => { try { return buildBrief(ctxCheck); } catch (e) { problems.push(`brief: ${e.message}`); return null; } })();
+  if (brief0 && (brief0.text.slice(0, brief0.cappedChars).includes('over its 40000-character') || brief0.cappedChars > BRIEF_MAX_CHARS + 2000)) problems.push(`the brief is ${brief0.cappedChars} characters without the recent decisions, over ${BRIEF_MAX_CHARS} (10K tokens)`);
   return problems;
 }
 

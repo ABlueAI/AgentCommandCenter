@@ -27,15 +27,18 @@ const noGit = () => { throw new Error('no git in this test'); };
 const COMMIT_DATE = '2026-12-17T12:00:00-05:00';
 const DATES = { commitDate: COMMIT_DATE, statusChangedAt: '2026-12-17T10:00:00-05:00', error: null };
 const NOW = Date.parse('2026-12-17T13:00:00-05:00');
+const datedCalls = [];
 const datedGit = (args) => {
+  datedCalls.push(args.join(' '));
   if (args[0] === 'show' && args[1] === '-s') return `${COMMIT_DATE}\n`;
-  if (args[0] === 'log') return '2026-12-17T10:00:00-05:00\n';
+  if (args[0] === 'log') return '2026-12-17T10:00:00-05:00\tabc999\n';
   throw new Error('no git in this test');
 };
 
 // ---------- part 1: the real masters ----------
 {
   const loaded = brain.loadMasters({ worktree: true, root: repoRoot, gitRun: datedGit });
+  assert(datedCalls.includes('show -s --format=%cI HEAD') && datedCalls.includes('log -1 --format=%cI%x09%P HEAD -- STATUS.md'), 'in worktree mode both dates are read at HEAD');
   let ctx;
   try { ctx = brain.buildContext(loaded); } catch (e) { assert(false, `the masters parse: ${e.message}`); }
   if (ctx) {
@@ -243,7 +246,12 @@ function fixture(over = {}) {
   throwsBrain(() => brain.brief(fixture({ decisions: '# D\n\n## Undated news\n\nx\n\n## 2026-12-16: dated (D-113)\n\ny\n' }), { now: NOW }), /undated entry comes before a dated one/, 'an undated entry above a dated one fails the brief');
   throwsBrain(() => brain.brief(fixture({ dates: null }), { now: NOW }), /needs the commit's date and STATUS\.md's last change/, 'a brief with no dates from git refuses');
   throwsBrain(() => brain.brief(fixture({ dates: { commitDate: null, statusChangedAt: null, error: 'cannot read the date of HEAD from git: boom' } }), { now: NOW }), /cannot read the date of HEAD from git: boom/, 'a git failure reading the dates is the brief\'s stated reason');
-  assert(brain.check(fixture({ dates: null })).some((x) => /^brief: the brief needs the commit's date/.test(x)), 'check fails when the brief can\'t read its dates');
+  assert(brain.check(fixture({ dates: null })).length === 0, 'check needs no dates from git (CI\'s depth-1 clone): the brief checks them when it is read');
+  assert(brain.check(fixture({ dates: null, decisions: '# D\n\n## 2026-13-40: bad (D-112)\n\nx\n' })).some((x) => /^brief: .*2026-13-40 is not a real date/.test(x)), 'check still parses every entry\'s date without dates from git');
+  const bigOld = fixture({ dates: null, decisions: `# Decisions log\n\n${Array.from({ length: 700 }, (_, k) => `## 2026-12-16: entry ${k} with a long heading to fill the index (D-${String(200 + k).padStart(3, '0')})\n\nx\n`).join('\n')}` });
+  assert(brain.check(bigOld).some((x) => /the brief is \d+ characters without the recent decisions, over/.test(x)), 'without dates, check counts every entry in the budget (stricter, never looser)');
+  const quoting = fixture({ decisions: '# D\n\n## 2026-12-16: about the budget (D-114)\n\nIt said "over its 40000-character" once.\n' });
+  assert(brain.check(quoting).every((x) => !/the brief is/.test(x)), 'a recent entry quoting the budget warning doesn\'t fail check');
   assert(brain.pack(fixture({ dates: null }), 'row', 'S02').includes('| S02 |'), 'a pack needs no dates and still works without them');
 
   // The age of "## Now" and its stale warning.
@@ -254,6 +262,21 @@ function fixture(over = {}) {
   const stale = at(6.5);
   assert(/^WARNING: "## Now" is 6\.5 hours old, older than 6\..*check GitHub for current PR state before trusting it\.$/m.test(stale), 'Now older than 6 hours carries the plain warning to check GitHub');
   assert(stale.indexOf('WARNING: "## Now"') < stale.indexOf('Short.'), 'the stale warning comes before the Now text');
+
+  // A decision dated after the commit (Blue's date ahead of the committer's time zone) is recent.
+  const ahead = brain.buildBrief(fixture({ decisions: '# D\n\n## 2026-12-18: tomorrow (D-115)\n\nAhead.\n' }), { now: NOW });
+  assert(JSON.stringify(ahead.recentEntries) === '["2026-12-18: tomorrow (D-115)"]', 'an entry dated after the commit\'s date is printed in full, not dropped to the index');
+  // A STATUS.md commit dated after this machine's clock is said so.
+  const future = brain.brief(fixture({ dates: { ...DATES, statusChangedAt: '2026-12-17T14:00:00-05:00' } }), { now: NOW });
+  assert(/-1\.0 hours ago\)/.test(future) && /^WARNING: STATUS\.md's commit is dated 1\.0 hours after this machine's clock, so its age can't be trusted\. .*check GitHub/m.test(future), 'a negative age carries a warning, not a silent number');
+  // A shallow clone whose history ends after STATUS.md's last change: the age is only a lower bound.
+  const lower = brain.brief(fixture({ dates: { ...DATES, statusChangedAt: '2026-12-17T12:00:00-05:00', statusAgeIsLowerBound: true } }), { now: NOW });
+  assert(/last changed at or before 2026-12-17T12:00:00-05:00, at least 1\.0 hours ago\)/.test(lower) && /^WARNING: STATUS\.md's last change is older than this shallow clone's history .*at least 1\.0 hours old and may be much older\. .*check GitHub/m.test(lower), 'a shallow-boundary date is shown as a lower bound and always warns, even under 6 hours');
+  // Worktree mode says the age ignores uncommitted edits.
+  const wt = brain.brief(brain.buildContext({ files: { status: STATUS, plan: PLAN, decisions: DECISIONS, checklist: CHECKLIST }, commit: 'w', source: 'worktree', warnings: [], dates: DATES }), { now: NOW });
+  assert(wt.includes('(from the last commit; uncommitted edits to STATUS.md are not counted)'), 'in worktree mode the Now age says it ignores uncommitted edits');
+  // The head's word count is a real count.
+  assert(huge.recentWords >= 20000 && new RegExp(`\\(1 entries, ${huge.recentWords} words\\)`).test(huge.text), 'the head\'s word count counts the recent text (20,000 words and more)');
 
   // Loading the dates from git.
   const files = { 'STATUS.md': STATUS, 'docs/PLAN-1.1.md': PLAN, 'docs/DECISIONS.md': DECISIONS, 'BLUE-CHECKLIST.md': CHECKLIST };
@@ -266,9 +289,17 @@ function fixture(over = {}) {
     if (args[0] === 'log') { if (logOut instanceof Error) throw logOut; return logOut; }
     return '';
   };
-  const ld = brain.loadMasters({ ref: 'abc', gitRun: g('2026-12-17T07:41:26+00:00\n') });
+  const ld = brain.loadMasters({ ref: 'abc', gitRun: g('2026-12-17T07:41:26+00:00\tdef000\n') });
   assert(ld.dates.commitDate === COMMIT_DATE && ld.dates.statusChangedAt === '2026-12-17T07:41:26+00:00' && !ld.dates.error, 'the dates come from the commit and the last commit that changed STATUS.md');
-  assert(seen.includes('show -s --format=%cI abc123def456') && seen.includes('log -1 --format=%cI abc123def456 -- STATUS.md'), 'both dates are read at the brief\'s own commit');
+  assert(seen.includes('show -s --format=%cI abc123def456') && seen.includes('log -1 --format=%cI%x09%P abc123def456 -- STATUS.md'), 'both dates are read at the brief\'s own commit');
+  assert(ld.dates.statusAgeIsLowerBound === false && !seen.includes('rev-parse --is-shallow-repository'), 'a STATUS.md commit with parents is its real date, with no shallow check');
+  const shallowGit = (answer) => (args) => (args[0] === 'rev-parse' && args[1] === '--is-shallow-repository' ? (answer instanceof Error ? (() => { throw answer; })() : answer) : g('2026-12-17T07:41:26+00:00\t\n')(args));
+  const sh = brain.loadMasters({ ref: 'abc', gitRun: shallowGit('true\n') });
+  assert(sh.dates.statusAgeIsLowerBound === true && sh.dates.statusChangedAt === '2026-12-17T07:41:26+00:00' && !sh.dates.error, 'a parentless STATUS.md commit in a shallow clone is a lower bound');
+  const root = brain.loadMasters({ ref: 'abc', gitRun: shallowGit('false\n') });
+  assert(root.dates.statusAgeIsLowerBound === false && !root.dates.error, 'a parentless commit in a full clone (the first commit) is the real date');
+  const shErr = brain.loadMasters({ ref: 'abc', gitRun: shallowGit(new Error('no repo')) });
+  assert(/cannot tell whether this clone is shallow: no repo/.test(shErr.dates.error), 'a failed shallow check is kept as the reason, not guessed');
   const lf = brain.loadMasters({ ref: 'abc', gitRun: g(new Error('bad object')) });
   assert(/cannot read the last change to STATUS\.md at abc123def456 from git: bad object/.test(lf.dates.error), 'a failed git log is kept as the reason');
   const lj = brain.loadMasters({ ref: 'abc', gitRun: g('\n') });
@@ -287,7 +318,7 @@ function fixture(over = {}) {
     if (args[0] === 'rev-parse') return 'abc123def456\n';
     if (args[0] === 'show' && args[1] === '-s') return `${COMMIT_DATE}\n`;
     if (args[0] === 'show') return files[args[1].split(':')[1]];
-    if (args[0] === 'log') return `${COMMIT_DATE}\n`;
+    if (args[0] === 'log') return `${COMMIT_DATE}\tabc999\n`;
     return '';
   };
   throwsBrain(() => brain.loadMasters({ gitRun: stub('fetch') }), /git fetch origin main failed/, 'a failed fetch fails the run instead of serving a stale brief');
