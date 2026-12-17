@@ -322,6 +322,18 @@ async function main() {
       await rejects(createCodexAdapter(rq.deps).start(SPEC, { brief: BRIEF }), /paused/, `${label} stops the start`);
       assert(!rq.calls.some((x) => x[0] === 'launch') && rq.records().length === 0, `${label}: nothing launched or recorded`);
     }
+    // Two overlapping starts of one lane while the version lookup waits: the lane's lock is taken
+    // before the lookup, so the second is refused and only one pane launches (Codex's review of e1beb8a).
+    // The lookup answers on a later tick either way, so the test settles even if the lock is missing.
+    {
+      const ro = rig({ codexVersion: () => new Promise((ok) => setTimeout(() => ok('0.142.3'), 5)) });
+      const co = createCodexAdapter(ro.deps);
+      const [first, second] = await Promise.allSettled([co.start(SPEC, { brief: BRIEF }), co.start(SPEC, { brief: BRIEF })]);
+      assert(second.status === 'rejected' && second.reason instanceof AdapterError && /lane_conflict.*already under way/.test(`${second.reason.code} ${second.reason.message}`), 'a second start of the same lane during the version lookup is refused (lane_conflict)');
+      assert(first.status === 'fulfilled' && first.value.pane_id === 'pane-c1', 'the first start goes on once its lookup answers');
+      assert(ro.calls.filter((x) => x[0] === 'launch').length === 1, 'only one pane is launched for the lane');
+      assert((await co.start({ ...SPEC, lane_id: 'review-2' }, { brief: BRIEF })).pane_id === 'pane-c2', 'the lock is released after the start, per lane');
+    }
     // Interrupt on a closed pane is refused by name.
     const rc = rig({});
     const cc = createCodexAdapter(rc.deps);

@@ -375,18 +375,20 @@ function createCodexAdapter(deps) {
       if (typeof brief !== 'string' || brief.length === 0 || brief.length > codexReview.MAX_BRIEF_CHARS) {
         throw new AdapterError('invalid_arguments', `a Codex review lane needs its brief (1 to ${codexReview.MAX_BRIEF_CHARS} characters) when it starts`);
       }
-      // The pin (V6) and the launch line's own checks run before anything is recorded or written.
-      let version;
-      try { version = await deps.codexVersion(); } catch (e) { throw new AdapterError('launcher_guard_denied', `the Codex CLI's version could not be read: ${err(e)}`); }
-      const pin = codexReview.checkPin(version);
-      if (pin) throw new AdapterError('launcher_guard_denied', pin);
-      // The version lookup may wait: Pause all pressed meanwhile stops the start before anything is
-      // recorded or launched (the dispatch core checked it before this call; its pane isn't known yet,
-      // so Pause all couldn't reach it). A check that throws or gives no clear answer holds it.
-      let paused;
-      try { paused = deps.isPaused() !== false; } catch { paused = true; }
-      if (paused) throw new AdapterError('paused', 'Pause all is on: the Codex review lane was not started');
+      // The lane's lock is taken first, so two overlapping starts can't both pass the version lookup
+      // and launch (Codex's review of e1beb8a); the pin (V6) and the launch line's own checks still
+      // run before anything is recorded or written.
       return c.once(s, async () => {
+        let version;
+        try { version = await deps.codexVersion(); } catch (e) { throw new AdapterError('launcher_guard_denied', `the Codex CLI's version could not be read: ${err(e)}`); }
+        const pin = codexReview.checkPin(version);
+        if (pin) throw new AdapterError('launcher_guard_denied', pin);
+        // The version lookup may wait: Pause all pressed meanwhile stops the start before anything is
+        // recorded or launched (the dispatch core checked it before this call; its pane isn't known yet,
+        // so Pause all couldn't reach it). A check that throws or gives no clear answer holds it.
+        let paused;
+        try { paused = deps.isPaused() !== false; } catch { paused = true; }
+        if (paused) throw new AdapterError('paused', 'Pause all is on: the Codex review lane was not started');
         c.logOrRefuse({ kind: 'intent', action: 'start', task_id: s.task_id, lane_id: s.lane_id, provider: 'codex',
           model: s.model, effort: s.effort, tier: s.tier, repo: s.repo, ...(s.role ? { role: s.role } : {}) });
         let files;
