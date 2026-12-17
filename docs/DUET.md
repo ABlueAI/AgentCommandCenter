@@ -62,8 +62,11 @@ GitHub.
 1. **Pre-merge check, on every ready agent PR** (Blue, 2026-12-17: "deep research about PRs needs
    to happen more often"). Every 2 hours, and once more just before the last daytime check-in, Duet
    checks each agent PR (opened by an agent login, from a branch in this repository; never a fork
-   PR, a Dependabot PR or the sweeper's status PR) that is marked ready (not a draft) at a head it
-   hasn't checked yet. It reads
+   PR, a Dependabot PR or the sweeper's status PR) that is marked ready (not a draft) and that it
+   hasn't checked with its current inputs: the PR's head commit, its TLDR as it reads now, and the
+   latest `main` commits of docs/DECISIONS.md and AGENTS.md, all four recorded with each result. A
+   change to any of them (a push, a TLDR edit, a merged decision or rule change) makes the PR
+   unchecked again. It reads
    the PR's TLDR, its diff, and on `main` docs/DECISIONS.md and AGENTS.md ("Hard rules", "Sensitive
    areas", "Deciding without asking"), and looks for:
    - a decision in the PR (a `🤖 Claude decided` line, a default it took, a design choice) that
@@ -80,8 +83,9 @@ GitHub.
    the credit cap mid-run). A failed check doesn't count the head as checked, so it runs again next
    time. When it finds a conflict on a ready PR, it tells Blue and the main chat at once; it starts
    no session and changes nothing on GitHub. Its last run before the evening merge sitting also
-   names, to Blue, every ready PR it hasn't checked at its current head, and says that a PR made
-   ready or pushed after that run is unchecked too. Duet's check is never the required review
+   names, to Blue, every ready PR it hasn't checked with its current inputs, and says that a PR
+   made ready, pushed or edited after that run, or any PR after a later `main` change to those two
+   files, is unchecked too. Duet's check is never the required review
    (AGENTS.md "How work flows" step 3) and never makes a PR ready.
 2. **Pacing monitor, hourly.** Counts the agent account's pushes and GitHub writes in the last hour
    the way AGENTS.md "Agent-account pacing" says. At 20 pushes or 100 writes, Duet starts no session
@@ -199,7 +203,9 @@ Credit work: set these up as your own scheduled tasks. They only read (your own 
 public repo, GitHub's public pages and API); none writes to GitHub.
 1. Pre-merge check, every 2 hours and before the last daytime check-in: for each agent PR (opened by
    an agent login, from a branch in this repo; never a fork, Dependabot or sweeper status PR) marked
-   ready at a head you haven't checked, read its TLDR and diff, and docs/DECISIONS.md and AGENTS.md
+   ready, unless you already checked it with its current head commit, TLDR text and main's latest
+   commits of docs/DECISIONS.md and AGENTS.md (record all four with each result; a change to any
+   makes it unchecked again), read its TLDR and diff, and docs/DECISIONS.md and AGENTS.md
    ("Hard rules", "Sensitive areas", "Deciding without asking") on main. Look for: a decision in the
    PR that clashes with a hard rule or a decision of Blue's (newer than the PR, or on the same
    subject); a gap the PR admits (LOW, "not verified", follow-up) that touches credentials,
@@ -209,7 +215,7 @@ public repo, GitHub's public pages and API); none writes to GitHub.
    line, never its text; or "check failed: <what failed>", and then check that head again next time.
    On a conflict in a ready PR: tell Blue and the main chat at once; start no session for it and
    change nothing on GitHub. In the last run before the evening merge sitting, also tell Blue every
-   ready PR you haven't checked at its current head.
+   ready PR you haven't checked with its current head, TLDR, DECISIONS.md and AGENTS.md.
 2. Pacing monitor, hourly: count the agent account's pushes and GitHub writes in the last hour
    (AGENTS.md "Agent-account pacing"). At 20 pushes or 100 writes, start no session that hour and
    tell the main chat.
