@@ -122,8 +122,8 @@ A1 PR removes or moves it (git keeps it), "Blue" means it needs his word.
   (about 408 KB in all) are named by no other file. Proposed fix: move
   every file AGENTS.md "History" calls historical into one `docs/history/` folder with a one-line
   index, and update AGENTS.md "History" to point there. Their content stays word for word; they
-  stop showing up next to live docs in `docs/` listings and searches. Area 1's next pass checks the
-  referenced ones (a reference from another historical file only doesn't keep a file live).
+  stop showing up next to live docs in `docs/` listings and searches. Area 1 below gives the full
+  list (80 files) and every live file that names one, so the move can update each in the same PR.
 - **A1-2 (MEDIUM, docs, cut).** `BLUE-HELM-MASTER-STATUS.md` (189 KB) and
   `BLUE-HELM-CHAT-HANDOFF-4.md` sit at the root next to the live masters, though AGENTS.md calls
   them historical. Proposed fix: move them with A1-1 (their names are referenced, so the move
@@ -145,6 +145,76 @@ A1 PR removes or moves it (git keeps it), "Blue" means it needs his word.
   path (`HISTORICAL_DOC`, line 133 on). A1-1's move must update those paths in the same PR, or the
   sanitizer fails CI. Noted so the fix PR plans for it.
 
+## Area 1: docs (2026-12-17, `main` 227df84)
+
+Method (verified by running it on `main` 227df84): for every tracked file under `docs/` and every
+Markdown file at the root, list the tracked text files that name it, by its path or, when no other
+tracked file shares its base name, by its base name. This report is left out as a referrer. A
+reference counts as live only when the referring file is not itself historical, so a handoff named
+only by another handoff counts as unreferenced.
+
+**The historical set** (AGENTS.md "History" groups, plus `docs/source-material/`, `docs/WORK-ORDER-*`,
+`docs/MERGE-PACKET-*`, `docs/SESSION-HANDOFF-*` and `docs/PROTOTYPE-EVIDENCE-*`, which the inventory
+counts with them): 80 files. 63 of them (about 1.02 MB) have no live reference. 17 are named by a live
+file:
+
+| Historical file | Named by (live files) |
+|---|---|
+| `BLUE-HELM-MASTER-STATUS.md` | AGENTS.md, docs/PLAN-1.1.md, docs/INSTALL-WINDOWS.md, docs/RELEASE-1.0-FOUR-DAY-PLAN.md, docs/AUDIT-test-runner-wiring.md, docs/BACKUP-RECOVERY-EVIDENCE-2026-08-14.md, docs/BRANCHES-2026-10.md, docs/DECISION-RECONCILIATION-release-1.0.md, docs/OSS-PROCUREMENT-backup-recovery.md, docs/OSS-PROCUREMENT-dockview.md, docs/OSS-PROCUREMENT-pane-status.md, docs/decisions/OSS-composer.md |
+| 14 `docs/BUILDER-HANDOFF-*.md` and `docs/PROTOTYPE-EVIDENCE-pane-status-claude-hook.md` | `app/repo-sanitizer.test.js` (its `HISTORICAL_DOC` allow-list, A1-5) for 12 of them; also docs/INSTALL-WINDOWS.md, docs/OSS-PROCUREMENT-backup-recovery.md, docs/OSS-PROCUREMENT-pane-status.md, docs/DECISION-RECONCILIATION-release-1.0.md, docs/AUDIT-app-gate-reliability.md, and two code comments (`app/main.js` names `BUILDER-HANDOFF-fence-completion.md`; `app/pane-status/pane-status-runtime-shim.js` names `BUILDER-HANDOFF-pane-status-production.md`) |
+| `docs/source-material/.../BLUE-HELM-PROGRESS-MAP-7-1-2026.docx` | docs/PLAN-1.1.md |
+
+So the A1-1 move touches, besides the moved files: `app/repo-sanitizer.test.js`, two code comments,
+the live docs in the table, docs/PLAN-1.1.md (R7's) and AGENTS.md "History" (a rule file: 5 review
+runs and the security reviewer). Recommended: one move PR after R6 merges (R6 also edits AGENTS.md), or folded
+into R7, which edits AGENTS.md and the plan anyway; the move changes paths only, never content.
+
+**A1-6 (MEDIUM, docs, cut).** Ten live-looking docs are finished 1.0-era records that AGENTS.md
+"History" doesn't name, so they sit beside current guidance with nothing saying they are done:
+
+| File | Why it is a record, not guidance |
+|---|---|
+| `docs/MERGE-GATE.md`, `docs/PROJECT-STATE.md`, `docs/RELEASE-1.0-FOUR-DAY-PLAN.md` | Each starts "HISTORICAL since 2026-10-17" |
+| `docs/DECISION-RECONCILIATION-release-1.0.md` | Dated 2026-08-12, "This record authorizes no implementation" |
+| `docs/BRANCHES-2026-10.md` | "This file is a record only" (2026-10-18) |
+| `docs/handoff/GPT-BRIEFING-2026-10-17.md`, `docs/handoff/FINISH-1.0.md` | One-time handoffs of 2026-10-17 |
+| `docs/AUDIT-test-runner-wiring.md`, `docs/AUDIT-SCOPE-environment-deployment.md` | Audits of 1.0-era commits; the test runners now find every suite themselves (inventory, "Tests") |
+| `docs/AUDIT-app-gate-reliability.md` | Still says "Status: **OPEN**" (opened 2026-08-21), with AGR-1 and AGR-2 "OPEN" |
+
+Proposed fix: move them with A1-1 into `docs/history/`, and list them in its index. Before the
+move, area 5's pass checks whether AGR-1 and AGR-2 are tracked by an issue or a plan row; if
+neither, the move PR files one issue for them (not verified yet; check:
+`gh api "search/issues?q=repo:ABlueAI/AgentCommandCenter+AGR-1"`). `scripts/merge-gate.ps1`
+still names docs/MERGE-GATE.md; area 3 checks whether that script still runs anywhere.
+
+**A1-7 (MEDIUM, docs, rule files).** `docs/COMMANDER.md` describes the H1 commander (plan row S67)
+as the one that "runs the build from Blue's always-on H1 PC", with no note that D-129 marked S67
+`DROPPED` and replaced it with the scheduled workers (docs/PLAN-1.1.md line 23). AGENTS.md "Who does
+what" also still describes the commander as running the build, and is the source of the stale
+claim. Five tests read COMMANDER.md's wording (`app/commander-prompt.test.js`,
+`app/project-agents.test.js`, `app/runner-proposal.test.js`, `app/sweeper-resume.test.js`,
+`app/plan-weekend-2026-12-11.test.js`). Proposed fix: hand to R7 (it shortens AGENTS.md "Who does
+what") with area 4 (RUNNER.md and SWEEPER.md against D-129): the AGENTS.md line says the workers
+build and the commander is dropped; COMMANDER.md gets a one-line "dropped by D-129" banner and moves
+to history once no test reads it.
+
+**A1-8 (LOW, docs).** `docs/SCHEDULE-1.1.md` was last changed 2026-12-06 (`git log -1`) and says
+nothing of the weekend priority, the build pause (D-128) or its end (D-150), yet two tests read it
+(`app/project-agents.test.js` line 226, `app/commander-prompt.test.js` line 111). Its estimates are
+planning guesses by its own words. Proposed fix: a one-line note at its top that docs/PLAN-1.1.md's
+order wins and the dates were set before D-128; or, if Blue no longer uses it, a move to history
+with those two tests' checks pointed elsewhere (Blue: does he still read it?).
+
+**A1-9 (LOW, docs).** Two unreferenced live files: `docs/assets/s20-aquarium.png` (78 KB, named
+by no doc; S20's doc could show it, or it goes) and `docs/audits/codex-tests-2026-11.md`, the one
+November Codex audit that STATUS.md (lines 751 to 757) doesn't list beside its siblings
+`codex-main`, `codex-renderer` and `codex-ci`. Proposed fix: a pointer from docs/audits' siblings or STATUS.md's
+next status PR (the sweeper's, since only it edits STATUS.md).
+
+No duplicated live guidance was found beyond A1-7: docs/AUTHORITY-LEVELS.md maps AGENTS.md's levels
+to Mako's selector rather than restating them, and docs/SWEEPER-STORED-PROMPT-2026-12-01.md says
+itself that it is a record the sweeper never reads (docs/SWEEPER.md line 19 agrees).
+
 ## Area 2: tests that read master and rule files (2026-12-17)
 
 The 13 that read one, by what they check (a read of each file's asserts):
@@ -160,8 +230,7 @@ size, not a count of asserts.
 
 ## Next passes (each a worker run, in this order)
 
-1. Area 1: read the referenced historical docs and the live docs under `docs/` for stale or
-   duplicate guidance; finish A1-1's file list.
+1. Area 1: done ("Area 1" above).
 2. Area 2: done ("Area 2" above); its fixes go to R7 (A1-3).
 3. Area 3: dead code and unused exports, file by file in `app/` (main process first).
 4. Area 4: RUNNER.md and SWEEPER.md against D-129 (what the workers replaced).
