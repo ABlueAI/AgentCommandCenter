@@ -264,6 +264,61 @@ can't move them (it moves only DONE or DROPPED rows). Some may be split rows who
 still open (not verified per row). Proposed fix: one small plan PR that checks each row's "done
 when" against its merged PR and sets DONE (#n) or names what is left; then R7's trim moves them.
 
+## Area 3: code, second pass (2026-12-17, about 20:00 UTC, `main` 227df84)
+
+Method: a module graph of the 190 tracked non-test `.js` and `.html` files under `app/`, following
+`require()`, `import`, `<script src>` and `path.join(__dirname, ...)` literals, walked from the
+app's six entry points (`app/main.js`, `app/preload.js`, `app/renderer/index.html`,
+`app/run-tests.js`, `app/ensure-electron-binary.js`, `app/dockview-tripwire.js`). 148 are reached.
+Of the 42 that aren't, each was read for how it is loaded:
+
+- **Reached another way (7):** `app/renderer/dockview-fit-policy.js`, `dockview-panel-policy.js`
+  and `dockview-prototype.js` are loaded by name from a list in `app/renderer/app.js` (line 1087
+  on), which a text graph can't follow; `app/composer/replay/replay-cli.js` (with `replay.js` and its
+  two fixtures) is a by-hand tool documented in docs/COMPOSER-REPLAY.md.
+- **Test and CI infrastructure (20):** the three app harnesses (`aquarium-`, `dockview-`,
+  `shell-nav-app-harness.js`, with the bootstrap harness's `.js` and `.html`), everything under
+  `app/e2e/` (run by `.github/workflows/ci.yml`), `app/test-fixtures/renderer-boot.js`,
+  `app/test-helpers/run-async-suite.js` and `app/composer/recovery-kill-child.js` (a child process
+  `recovery.test.js` starts). Not slop.
+- **Test-only by design, already noted (3):** `app/licence-policy.js`, `app/merge-history.js`
+  (A1-11), `app/commander-read.js` (A1-10).
+- **The Composer's dispatch side (12), A1-13 below.**
+
+`scripts/` (every `.js`, `.ps1`, `.cmd` and `.sh` file not a test): each was searched for by name in
+every tracked file outside the historical docs (AGENTS.md "History", `docs/source-material/` and
+the audits). Every one is named by a live file; the ones named only by Markdown and their own
+tests are A1-14 and A1-15.
+
+- **A1-13 (LOW, code).** 12 files under `app/composer/` (about 181 KB: `dispatch-server.js`,
+  `worker-server.js`, `dispatch-pipe.js`, `dispatch-shim.js`, `dispatch-policy.js`, `adapters.js`,
+  `codex-review.js`, `lane-watch.js`, `receipt-hook.js`, `receipt-store.js`, `send-path.js`,
+  `stand-in-server.js`) are reached only from their tests: `app/main.js` loads
+  `composer/startup.js` (which loads `event-log.js` and `recovery.js`), `safe-phrase.js` and
+  `windows-hello.js`, and nothing else in `app/composer/`. They are S77, S78 and S83's merged work
+  (#490, #499, #646), built ahead of S80, the Composer pane that wires them, which is `NEEDS BLUE`.
+  Like A1-11, this is built-ahead code, not slop. The risk is drift: until S80 the dispatch server
+  runs in no e2e test or live app, so a change elsewhere that breaks its contract shows only in its
+  own unit tests. Proposed fix: S80's row names these 12 files as the ones it wires, and its
+  acceptance includes one e2e start of the dispatch server from `app/main.js`; if S80 moves to 1.2,
+  the row says so, so these files aren't later read as dead.
+- **A1-14 (MEDIUM, code, Blue).** `scripts/merge-gate.ps1` (44 KB), `scripts/lib/merge-gate-plan.ps1`
+  and `scripts/merge-gate.Tests.ps1` (about 105 KB together) are Merge Gate v1, the 1.0-era helper
+  that performs a local `git merge --no-ff` after a typed confirmation. Since the 2026-10-17 rules,
+  Blue merges on GitHub (AGENTS.md "How work flows" step 6); no workflow, app file, rule file or
+  other script runs it, and only `.gitignore` (its `.merge-gate/` folder), docs/MERGE-GATE.md and
+  historical docs name it (`git grep`, `main` 227df84). Its Pester suite still runs in CI on every
+  PR. Proposed fix: once Blue confirms he no longer runs it on his PCs (not verified: no repo file
+  can show that), remove the script, its lib and test, docs/MERGE-GATE.md and the `.gitignore` line
+  in one PR, and update docs/AUDIT-test-runner-wiring.md, which lists its Pester gate.
+- **A1-15 (LOW, code, Blue).** Three by-hand tools are documented only in historical docs, so A1-1's
+  move would leave no live file telling Blue they exist: `scripts/backfill-video-scout-manifests.ps1`
+  (a one-shot backfill of manifests into pre-V5a Video Scout run folders; with its lib and tests,
+  about 48 KB), `scripts/video-scout-retention-sweep.ps1` (the manual media retention sweep) and
+  `scripts/pane-status-chain-perf.js` (the pane-status timing harness). Proposed fix: cut the
+  backfill once Blue confirms his PCs' old runs are backfilled or no longer kept; give the other two
+  a line each in a live doc (`app/README.md` or a "Tools" list) in A1-1's move PR.
+
 ## Area 5: old `needs-blue` drafts (2026-12-17, about 19:10 UTC)
 
 The 10 from A1-4, each with the open ask (the latest "needs Blue" comment or TLDR line, read on
@@ -290,7 +345,7 @@ Mergeable states are GitHub's `mergeable_state` ("dirty" written as "conflicts")
 
 1. Area 1: done ("Area 1" above).
 2. Area 2: done ("Area 2" above); its fixes go to R7 (A1-3).
-3. Area 3: first pass done ("Area 3" above); next, the Composer and renderer files by module graph.
+3. Area 3: done (first and second pass above, A1-10 to A1-15).
 4. Area 4: RUNNER.md and SWEEPER.md against D-129 (what the workers replaced).
 5. Area 5: done ("Area 5" above).
 6. The fixes that need no decision from Blue, as their own small PRs, each citing its finding here;
