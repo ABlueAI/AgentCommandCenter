@@ -52,6 +52,7 @@ push" or "one more review run", so those are not listed here.
 
 **At every merge sitting (no step number; they recur):**
 
+- Approve a PR only in the sitting where you merge it (docs/DECISIONS.md, D-149).
 - Before you approve a Codex PR (a `codex/` branch), open its "Independent review (Opus)" comment's
   "Run by:" link and check it is a Claude session that reviewed that PR: the line alone can be
   forged (AGENTS.md "How work flows" step 3; docs/CODEX-BUILDER-LANE.md item 5).
