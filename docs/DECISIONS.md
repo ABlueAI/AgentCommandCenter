@@ -2,6 +2,20 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+## 2026-12-17: Claude Duet as the overnight foreman (D-151)
+
+Blue said this on 2026-12-17 in his main Mako chat; it reached this PR through that chat's hand-off
+to this cloud session the same day, so his words are quoted as the hand-off relayed them (not
+verified as typed in this session's chat). The role and the instructions Blue pastes into Duet are
+in docs/DUET.md; his set-up is BLUE-CHECKLIST.md step 119. Merging this PR approves them and the
+readings below. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-151: Claude Duet drives the build overnight, not report only.** Duet, Anthropic's proactive assistant preview (on the agents' account as a "Project coordinator"), takes the overnight role of keeping the build moving: at its check-ins it finds agent PRs with no activity for 2 hours that still need a builder step, or stuck cloud sessions, and moves one at a time by starting or messaging a cloud session that works as `ABlueAgent` under AGENTS.md (docs/DUET.md). | "i was under the impression duet can handle driving the build. i believe report only would be a waste." · "i think it can take the overnight role of pushing the train along." (2026-12-17) |
+| **🤖 Claude decided: the workers keep building; Duet does not build.** The scheduled workers A, B and C (D-129) keep the hourly building and the PR sweeper keeps running (D-133). Duet is a foreman: it never builds, pushes, merges, marks ready, labels or comments itself, and writes to GitHub only through the cloud sessions it starts. Two drivers on one PR would collide, so it takes only a PR idle for 2 hours with no live runner-lock marker, and the session it starts locks the PR first. | Builder's reading of D-151 and the hand-off. |
+| **🤖 Claude decided: AGENTS.md "Who does what" is unchanged here.** Adding Duet there is a rule-file change, left for a later rule-file PR (or R7, files that trim themselves), so this PR stays docs-only. Until then docs/DUET.md defers to AGENTS.md. | Builder's reading of the hand-off. |
+
 ## 2026-12-17: Blue's decisions of 2026-12-12 to 2026-12-17 (D-139 to D-149)
 
 Blue decided these between 2026-12-12 and 2026-12-17 in his main Mako chat. They reached this PR

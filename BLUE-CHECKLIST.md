@@ -2198,6 +2198,21 @@ refusal until it is done.
   - *Done when:* you tell any agent "step 118 done" with what the two reports said, or an agent finds a
     fenced pane running with the new hook and both reports as above. It ticks this with the date.
 
+## From your Duet decision (2026-12-17, D-151)
+
+- [ ] **119. Give Claude Duet the overnight foreman role.** **About 5 minutes** (builder's
+  estimate), in a computer browser, once this PR ("Decisions: Claude Duet as the overnight foreman
+  (D-151)") merges. Your decision of 2026-12-17 (docs/DECISIONS.md, D-151) has Duet keep the build
+  moving overnight through cloud sessions; docs/DUET.md says what it does and never does.
+  - Open Duet's own chat on the agents' Claude account and paste the block under "The instructions
+    Blue pastes into Duet" in docs/DUET.md, as it is on `main`.
+  - So check-ins also run overnight: on claude.ai/messages, open Settings and change Quiet hours to
+    cover the night (not verified: the exact menu names; look for "Quiet hours" under Duet's or
+    the notification settings).
+  - To stop it later: set Quiet hours back, or tell Duet "stop the foreman role".
+  - This is a set-up step, not a PC check (D-095).
+  - *Done when:* you tell any agent "step 119 done". It ticks this with the date.
+
 ## Coming up this month (the runner will ask when it gets there)
 
 You can start on the first one now, which saves time later.
