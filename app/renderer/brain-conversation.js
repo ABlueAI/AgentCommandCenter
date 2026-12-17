@@ -411,7 +411,7 @@
     'nothing-to-start': 'No lane can start now.',
     'not-blue': 'Only your own click acts on this card.',
     'not-wired': 'Not done: this button isn\'t connected to Mako yet (not-wired).',
-    'handler-failed': 'Not done: Mako could not take it (handler-failed). Details in Logs.',
+    'handler-failed': 'Not done: Mako could not take it (handler-failed).',
   });
 
   function refusalWords(reason) { return REFUSAL_WORDS[reason] || `Not started (${str(reason, 80)}).`; }

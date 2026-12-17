@@ -123,7 +123,7 @@ process.stdout.write('\nNode marks: receipt unreadable, no receipt, long run (V4
   const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
   const refresh = appSrc.slice(appSrc.indexOf('function brainConvoRefresh('));
   const showAt = refresh.indexOf('brainMarksShow(conv, records)');
-  assert(showAt > 0 && showAt < refresh.indexOf('if (key === brainConvoKey) return;'), 'brainConvoRefresh sets the marks before it skips an unchanged log');
+  assert(showAt > 0 && showAt < refresh.indexOf('if (key === brainConvoKey) {'), 'brainConvoRefresh sets the marks before it skips an unchanged log');
   const refused = appSrc.slice(appSrc.indexOf('function brainConvoRefused('), appSrc.indexOf('function brainConvoRefresh('));
   assert(/brainStage\.setMarks\(new Map\(\)\)/.test(refused), 'a refused log read clears the marks');
   const show = appSrc.slice(appSrc.indexOf('function brainMarksShow('), appSrc.indexOf('function brainConvoRefused('));
@@ -245,7 +245,7 @@ process.stdout.write('\nThe shark\'s state (S2)\n');
   assert(/sharkListening = st === 'recording';\s*sharkStateApply\(\);/.test(appSrc), 'the dictation status sets Listening through sharkStateApply');
   const refresh = appSrc.slice(appSrc.indexOf('function brainConvoRefresh('));
   const feedAt = refresh.indexOf('sharkLogRecords = records;');
-  assert(feedAt > 0 && feedAt < refresh.indexOf('if (key === brainConvoKey) return;'), 'each good log read feeds the shark before the unchanged-log early return');
+  assert(feedAt > 0 && feedAt < refresh.indexOf('if (key === brainConvoKey) {'), 'each good log read feeds the shark before the unchanged-log early return');
   const refused = appSrc.slice(to, appSrc.indexOf('function brainConvoRefresh('));
   assert(/sharkLogRecords = \[\];\s*sharkStateApply\(\);/.test(refused), 'a refused read drops the log part of the shark\'s state');
 }
@@ -415,8 +415,11 @@ const convoRefreshChecks = (async () => {
   const realConversation = C.conversation;
   ctx.window.ccBrainConversation = Object.assign({}, C, { conversation: () => { throw new TypeError('draw bug'); } });
   ctx.logs.length = 0;
-  await run({ ok: true, records: FIXTURES.events.concat([ev(99, 0, { kind: 'message', from: 'blue', text: 'new' })]), unreadable: 0 });
+  const newer = { ok: true, records: FIXTURES.events.concat([ev(99, 0, { kind: 'message', from: 'blue', text: 'new' })]), unreadable: 0 };
+  await run(newer);
+  await run(newer);
   assert(/\(draw-failed\)/.test(host.textContent), 'a bug while drawing shows draw-failed, not read-failed');
+  eq(ctx.logs.filter((l) => /draw-failed/.test(l)).length, 1, 'a drawing bug that lasts is logged once, not every refresh');
   assert(/could not be drawn \(draw-failed: TypeError\)/.test(ctx.logs.join('')), 'and Logs names it with the error\'s kind');
   ctx.window.ccBrainConversation = Object.assign({}, C, { conversation: realConversation });
 

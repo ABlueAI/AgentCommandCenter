@@ -2017,12 +2017,14 @@ function brainConvoRefresh() {
       sharkStateApply();
       const last = records.length ? records[records.length - 1] : null;
       const key = `ok:${records.length}:${last && Number.isInteger(last.seq) ? last.seq : 0}:${unreadable}:${res.truncated === true}`;
-      brainConvoLogged = '';
-      if (key === brainConvoKey) return;
+      // A good read ends a failure run only once the column is drawn (or already shows this log),
+      // so a drawing bug that lasts is logged once, not on every refresh.
+      if (key === brainConvoKey) { brainConvoLogged = ''; return; }
       const entries = conv.conversation(records, unreadable);
       if (res.truncated === true) entries.unshift({ type: 'line', seq: 0, at: null, text: 'Older entries are in the vault note and the raw terminal.' });
       if (!entries.length) entries.push({ type: 'line', seq: 0, at: null, text: 'No conversation with Mako yet.' });
       brainConvoShow(key, conv.renderEntries(document, entries));
+      brainConvoLogged = '';
     })
     .catch((e) => {
       // A rejected read is read-failed; anything thrown while turning records into entries or
