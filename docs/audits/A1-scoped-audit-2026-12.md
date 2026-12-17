@@ -122,8 +122,8 @@ A1 PR removes or moves it (git keeps it), "Blue" means it needs his word.
   (about 408 KB in all) are named by no other file. Proposed fix: move
   every file AGENTS.md "History" calls historical into one `docs/history/` folder with a one-line
   index, and update AGENTS.md "History" to point there. Their content stays word for word; they
-  stop showing up next to live docs in `docs/` listings and searches. Area 1 below gives the full
-  list (80 files) and every live file that names one, so the move can update each in the same PR.
+  stop showing up next to live docs in `docs/` listings and searches. Area 1 below gives the set by
+  group (80 files) and every live file that names one, so the move can update each in the same PR.
 - **A1-2 (MEDIUM, docs, cut).** `BLUE-HELM-MASTER-STATUS.md` (189 KB) and
   `BLUE-HELM-CHAT-HANDOFF-4.md` sit at the root next to the live masters, though AGENTS.md calls
   them historical. Proposed fix: move them with A1-1 (their names are referenced, so the move
@@ -155,7 +155,8 @@ only by another handoff counts as unreferenced.
 
 **The historical set** (AGENTS.md "History" groups, plus `docs/source-material/`, `docs/WORK-ORDER-*`,
 `docs/MERGE-PACKET-*`, `docs/SESSION-HANDOFF-*` and `docs/PROTOTYPE-EVIDENCE-*`, which the inventory
-counts with them): 80 files. 63 of them (about 1.02 MB) have no live reference. 17 are named by a live
+counts with them, and `docs/BLUE-HELM-WORKORDER-2026-07-01.md`, which no group pattern
+names): 80 files. 63 of them (about 1.02 MB) have no live reference. 17 are named by a live
 file:
 
 | Historical file | Named by (live files) |
@@ -183,7 +184,7 @@ into R7, which edits AGENTS.md and the plan anyway; the move changes paths only,
 
 Proposed fix: move them with A1-1 into `docs/history/`, and list them in its index. AGR-1 and
 AGR-2 are tracked nowhere else (verified 2026-12-17: GitHub issue search for "AGR-1" and "app-gate"
-finds no issue for them, and `git grep` finds them only in this audit and two historical handoffs),
+finds no issue for them, and `git grep` finds them only in this audit, docs/AUDIT-app-gate-reliability.md and three historical handoffs),
 so the move PR first files one issue for them, or records that the E2E harness they describe is
 gone (area 3 checks). `scripts/merge-gate.ps1`
 still names docs/MERGE-GATE.md; area 3 checks whether that script still runs anywhere.
@@ -194,7 +195,8 @@ as the one that "runs the build from Blue's always-on H1 PC", with no note that 
 what" also still describes the commander as running the build, and is the source of the stale
 claim. Five tests read COMMANDER.md's wording (`app/commander-prompt.test.js`,
 `app/project-agents.test.js`, `app/runner-proposal.test.js`, `app/sweeper-resume.test.js`,
-`app/plan-weekend-2026-12-11.test.js`). Proposed fix: hand to R7 (it shortens AGENTS.md "Who does
+`app/plan-decisions-2026-12-06.test.js`); `app/plan-weekend-2026-12-11.test.js` only checks that
+the plan names it. Proposed fix: hand to R7 (it shortens AGENTS.md "Who does
 what") with area 4 (RUNNER.md and SWEEPER.md against D-129): the AGENTS.md line says the workers
 build and the commander is dropped; COMMANDER.md gets a one-line "dropped by D-129" banner and moves
 to history once no test reads it.
@@ -238,11 +240,14 @@ pure functions, and 76 by nothing outside their own file (mostly constants also 
 Neither is slop on its own. The files whose only exports have no non-test user are the real
 candidates, read one by one:
 
-- **A1-10 (MEDIUM, code, cut).** `app/commander-read.js` (7.7 KB) is S67's "commander's one GitHub
-  read", run by hand on H1 (its header). D-129 dropped S67, no tracked file outside tests and docs
-  names it, and its test (`app/commander-read.test.js`, and the five that read
-  docs/COMMANDER.md, A1-7) keeps it alive. Proposed fix: with A1-7, remove it and its test once
-  Blue confirms the H1 commander tick is off (BLUE-CHECKLIST.md, the step that turns it off).
+- **A1-10 (LOW, code, keep).** `app/commander-read.js` (7.7 KB) is S67's "commander's one GitHub
+  read", run by hand on H1 (its header). D-129 dropped S67 and no app file calls it yet, but it is
+  not dead code: R5 (DONE, #675) specifies that the Composer's one READY TO MERGE list reuses it
+  (docs/PLAN-1.1.md line 268; docs/COMPOSER-V1.md line 427), S80's row reuses its "paging, filters
+  and error codes" (docs/PLAN-1.1.md line 353), and `app/composer-plan.test.js` line 94 pins that.
+  Like A1-11 and A1-13, it is built ahead of S80. Proposed fix: none to the file; A1-7's fix
+  rewords its header from "the commander's read" to the reader S80 reuses. (Run 1 of this PR's
+  review corrected an earlier "cut" here.)
 - **A1-11 (LOW, code).** `app/merge-history.js` (15 KB, S62, merged in #288 on 2026-11-27) builds
   the merged-work history store, but no app file calls `createMergeHistoryStore` yet: only its test
   does (no open PR changes it either, checked on #311, #500 and #540). It is data built ahead of the
@@ -309,8 +314,11 @@ tests are A1-14 and A1-15.
   other script runs it, and only `.gitignore` (its `.merge-gate/` folder), docs/MERGE-GATE.md and
   historical docs name it (`git grep`, `main` 227df84). Its Pester suite still runs in CI on every
   PR. Proposed fix: once Blue confirms he no longer runs it on his PCs (not verified: no repo file
-  can show that), remove the script, its lib and test, docs/MERGE-GATE.md and the `.gitignore` line
-  in one PR, and update docs/AUDIT-test-runner-wiring.md, which lists its Pester gate.
+  can show that), remove the script, its lib and test and docs/MERGE-GATE.md in one PR, and keep the
+  `.merge-gate/` line in `.gitignore`: docs/OSS-PROCUREMENT-backup-recovery.md line 153 records a
+  real `.merge-gate\` folder of human-authored plans on Blue's PC, and without the ignore line an
+  agent pane's `git add -A` there could commit it to this public repo (hard rule 5). The line goes
+  only once Blue confirms that folder is gone from every PC; and update docs/AUDIT-test-runner-wiring.md, which lists its Pester gate.
 - **A1-15 (LOW, code, Blue).** Three by-hand tools are documented only in historical docs, so A1-1's
   move would leave no live file telling Blue they exist: `scripts/backfill-video-scout-manifests.ps1`
   (a one-shot backfill of manifests into pre-V5a Video Scout run folders; with its lib and tests,
