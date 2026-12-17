@@ -3,6 +3,21 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-17: Blue's corrections land in the repo the same day; the brief shows recent decisions in full (D-154)
+
+Blue said this on 2026-12-17 in his main Mako chat; it reached this PR through that chat's hand-off
+to this cloud session the same day, so his words are quoted as the hand-off relayed them (not
+verified as typed in this session's chat). The rule is in AGENTS.md "The shared brain" ("Blue's
+corrections land the same day"), with one line in CLAUDE.md; the brief's side is in
+`scripts/brain.js` and its check `app/brain.test.js`. Merging this PR approves them and the
+readings below. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-154: Blue's corrections are written into the repo the same day, and the brief shows his recent decisions word for word.** A correction or decision Blue gives, typed or relayed, goes into the PR it concerns (with a TLDR line quoting him) or, if none, a small `Decisions:` PR opened that day. A session that admits a mistake fixes it in the PR or files an issue before it ends its turn. A hand-off quotes his words word for word with their date and lists the corrections the next session needs. The brief (`node scripts/brain.js brief`) prints every `docs/DECISIONS.md` entry dated within 14 days of the commit it is built from, word for word, and stamps STATUS.md's "## Now" with its age in hours, with a warning past 6 hours to check GitHub for current PR state. | "I've seen you mess up 50+ times and admit to it in the same breath without fixing it in the PR. I just want to know what is going on here." · "Maybe improper compaction before handoff?" · Asked "Should I start that rule fix?", where the fix was described as "every correction you give gets written into the repo the same day; every session sees your last two weeks of decisions word for word; the 'Now' page shows how old it is": "Start the rule fix" (2026-12-17; relayed by the main chat, not verified as typed in this session) |
+| **🤖 Claude decided: the brief's 10K-token budget no longer counts the recent decisions.** The last 14 days of entries were about 13,000 words on 2026-12-17 (measured with `wc -w` on the brief at `227df84`), more than the whole 10K-token budget, so cutting them to fit would break "word for word". The budget and its CI check still cover the rest of the brief; the brief's head prints the recent section's size in words. | Builder's reading of "every session sees your last two weeks of decisions word for word". |
+| **🤖 Claude decided: the window comes from git, not the clock.** An entry is recent when the date its heading starts with is at most 14 days before the date of the commit the brief is built from (in that commit's own time zone), so 14 days back counts and 15 doesn't. The age of "## Now" is the time from the last commit that changed STATUS.md to when the brief is printed. A heading that starts like a date but isn't a real one, an undated entry above a dated one, or dates git can't give make the brief refuse with the reason. | Builder's reading of "your last two weeks" and "the 'Now' page shows how old it is". |
+
 ## 2026-12-17: Claude Duet as the overnight foreman (D-151)
 
 Blue said this on 2026-12-17 in his main Mako chat; it reached this PR through that chat's hand-off
