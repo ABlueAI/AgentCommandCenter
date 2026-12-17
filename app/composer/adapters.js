@@ -243,7 +243,7 @@ function common(deps, provider) {
 // S91: the claim check's answer for a receipt, checked against its contract. A throw or an answer
 // that doesn't fit is "not_checked" with the reason: never read as a match.
 async function claimCheckOf(check, paneId, receipt) {
-  const notChecked = (why) => ({ state: 'not_checked', mismatches: [], not_checked: [String(why).slice(0, 300)] });
+  const notChecked = (why) => ({ state: 'not_checked', mismatches: [], not_checked: [sliceWhole(String(why), 300)] });
   let answer;
   try { answer = await check(paneId, receipt); } catch (e) {
     return notChecked(`claim check failed: ${e && e.message ? e.message : String(e)}`);
