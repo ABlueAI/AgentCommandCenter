@@ -1949,6 +1949,12 @@ Step 88 comes from PR #315 (issue #219). Step numbers 86 and 87 belong to open P
   - *Done when:* you've confirmed that the agent account's merge control is disabled on an
     approved, green test PR, yours is available, and `protect-main` still requires code-owner
     approval and both Windows checks. Tell an agent what you verified so it can date and tick this.
+  - *This merge-restriction part: Closed by Blue, 2026-12-17: the extra merge rule was set up, then
+    switched off by him (it needed a bypass on every merge).* (Relayed by his main chat, not
+    verified as his words; docs/DECISIONS.md, D-145.) GitHub's rules API for `main`, read as
+    `ABlueAgent` on 2026-12-17, lists the rule types `deletion`, `non_fast_forward`,
+    `pull_request` and `required_status_checks` (verified). The fail-closed check below is
+    unchanged and still open, so the step's box stays open.
   - **Then, the guard's fail-closed setting** (this PR sets `onFailure: "block"`; Blue, 2026-12-03:
     "yes block"). **About 5 more minutes**, after merging this PR. Kept under D-095: it checks a
     merge and account guard, and CI can't run Claude Code on your PC. On your PC, pull `main` in
