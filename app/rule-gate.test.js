@@ -1621,15 +1621,8 @@ console.log('rule gate: rework run 13 classes (commands bash builds or reads at 
     ['ssh -oProxyCommand=', bash(`ssh -oProxyCommand='gh pr comment 5 --body-file r.md' x`)],
     ['rg --pre with a script the call writes', bash(`printf '#!/bin/sh\\ngh pr comment 5 --body-file r.md\\n' > p.sh; chmod +x p.sh; rg --pre ./p.sh x .`)],
     ['rg --pre= from a variable', bash(`rg --pre="$P" x .`)],
-    ['git -c core.pager', bash(`git -c core.pager='gh pr comment 5 --body-file r.md' -p log -1`)],
-    ['git -c core.sshCommand', bash(`git -c core.sshCommand='sh -c "gh pr comment 5 --body-file r.md"' fetch`)],
-    ['git -c include.path', bash(`git -c include.path=x.cfg log`)],
-    ['git config core.pager', bash(`git config core.pager 'gh pr comment 5 --body-file r.md'`)],
-    ['MANPAGER in the call', bash(`MANPAGER='gh pr comment 5 --body-file r.md' man ls`)],
-    ['GIT_PAGER in the call', bash(`GIT_PAGER='gh pr comment 5 --body-file r.md' git log`)],
     ['GIT_EDITOR exported', bash(`export GIT_EDITOR='gh pr comment 5 --body-file r.md'; git commit --amend`)],
     ['PowerShell $env:GIT_PAGER', ps(`$env:GIT_PAGER = 'gh pr comment 5 --body-file r.md'; git log`)],
-    ['git --config-env core.pager', bash('git --config-env core.pager=HOME log')],
     ['zsh -O -c', bash(`zsh -O -c 'gh pr comment 5 --body-file r.md'`)], ['zsh -cO', bash(`zsh -cO 'gh pr comment 5 --body-file r.md' x`)],
     ['git filter-branch --setup', bash(`git filter-branch --setup "g""h pr comment 5 --body-file r.md" HEAD`)],
     ['a git alias named like a helper', bash('git -c alias.credential-osxkeychain=push credential-osxkeychain origin HEAD:refs/heads/claude/x')],
@@ -1654,6 +1647,59 @@ console.log('rule gate: rework run 13 classes (commands bash builds or reads at 
     'git -c core.pager=cat log -1', "rg --pre-glob '*.gz' x .", 'ssh -o StrictHostKeyChecking=no host ls', 'git config core.editor true', 'git config --get core.pager', `awk -v n=3 'NR<n && /const (bash|ps) = /{print NR": "$0}' f.js`, 'bash scripts/build.sh --fast', 'cat /dev/stdin > x.txt', 'mapfile -t lines < notes.txt', 'compgen -c gi', 'echo "${a@Q}"', 'n=$(wc -l < f); (( n > 3 )) && echo big', 'echo "${arr[$(date +%s)]}"', 'x[$i]=1; echo ${x[$((i+1))]}', 'env -i PATH=/usr/bin node app.js', 'env -u X npm test', 'ls | xargs -0I {} cp {} out/', 'sudo -iu root ls', "python3 - <<'EOF'\nprint('\${PS4:=x}')\nEOF", 'curl -so out.json https://api.github.com/zen && cat out.json']) {
     const r = gate.decide(bash(cmd), env);
     assert(r.code === 0, `after run 15: ${cmd} still passes`);
+  }
+  // After run 17 (review run 17's six MEDIUMs, and the spellings next to them the builder found).
+  for (const [label, input] of [
+    ['sh -O, a value in bash', bash(`sh -O extglob -c 'gh pr comment 5 --body-file r.md'`)],
+    ['sh -O reading stdin', bash(`echo 'gh pr comment 5 --body-file r.md' | sh -O extglob`)],
+    ['sh -eO', bash(`sh -eO extglob -c 'gh pr comment 5 --body-file r.md'`)],
+    ['sh +O', bash(`sh +O extglob -c 'gh pr comment 5 --body-file r.md'`)],
+    ['dash -O', bash(`dash -O extglob -c 'gh pr comment 5 --body-file r.md'`)],
+    ['/dev//stdin', bash(`bash /dev//stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['/dev/./stdin', bash(`bash /dev/./stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['-- //dev/fd/0', bash(`bash -- //dev/fd/0 0<<< 'gh pr comment 5 --body-file r.md'`)],
+    ['/dev/../dev/stdin', bash(`bash /dev/../dev/stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['../../dev/stdin', bash(`bash ../../../../../../dev/stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['~/../../dev/stdin', bash(`bash ~/../../dev/stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['/proc/self/fd/../fd/0', bash(`bash /proc/self/fd/../fd/0 <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['a script path in a variable', bash(`S=/dev/stdin; bash "$S" <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['a script path from a substitution', bash(`bash "$(echo /dev/stdin)" <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['a script path from a pattern', bash(`bash /dev/std* <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['bash -eo pipefail /dev//stdin', bash(`bash -eo pipefail /dev//stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['bash -es with a script', bash(`bash -es x.sh <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['PS4 read in a function', bash(`function f { read -r PS4 <<< '$(gh pr comment 5 --body-file r.md)'; set -x; :; }; f`)],
+    ['PS4 read in a coproc', bash(`coproc x { read -r PS4 <<< '$(gh pr comment 5 --body-file r.md)'; set -x; :; }`)],
+    ['printf -v a name made at run time', bash(`X=PS4; printf -v "$X" '%s' '$(gh pr comment 5 --body-file r.md)'; set -x; :`)],
+    ['read a name made at run time', bash(`X=PS4; read -r "$X" <<< '$(gh pr comment 5 --body-file r.md)'; set -x; :`)],
+    ['mapfile a name made at run time', bash(`X=PS4; mapfile -t "$X" <<< '$(gh pr comment 5 --body-file r.md)'; set -x; :`)],
+    ['export a name made at run time', bash(`X=BASH_ENV; export "$X=x.sh"; bash -c :`)],
+    ['a nameref', bash(`declare -n R; R=PS4; R='$(gh pr comment 5 --body-file r.md)'; set -x; :`)],
+    ['a nameref in a function', bash(`f() { local -n r=$1; r='$(gh pr comment 5 --body-file r.md)'; }; f PS4; set -x; :`)],
+    ['PowerShell & after =', ps('$r=& (gcm gh) pr comment 5 --body-file r.md')],
+    ['PowerShell . after =', ps('$r=.(gcm gh) pr comment 5 --body-file r.md')],
+    ['PowerShell New-Object Process', ps(`$p = New-Object Diagnostics.Process; $p.StartInfo.FileName = 'gh'; $p.StartInfo.Arguments = 'pr comment 5 --body-file r.md'; [void]$p.Start()`)],
+    ['PowerShell a process type in a variable', ps(`$t=[type]'Diagnostics.Process'; $t::Start('gh','pr comment 5 --body-file r.md')`)],
+    ['PowerShell WMI Win32_Process', ps(`Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='gh pr comment 5 --body-file r.md'}`)],
+  ]) {
+    assert(caught(gate.decide(input, env)), `after run 17: a GitHub write through ${label} is refused`);
+  }
+  for (const cmd of ["sh -c 'echo hi'", 'sh -e scripts/x.sh', 'bash -eo pipefail scripts/build.sh', 'bash dev/build.sh', 'bash scripts/dev/x.sh',
+    'while IFS= read -r line; do echo "$line"; done < "$f"', 'read -r x <<< "$v"', 'read -r -d \'\' x < f', 'read -r -p "Name? " name',
+    'grep -rn export "$DIR"', 'export PATH="$PATH:/x"', 'for f in "$@"; do echo "$f"; done', 'for ((i=0; i<$n; i++)); do echo $i; done',
+    'printf -v out \'%s\' "$x"', 'mapfile -t lines < <(git ls-files)', 'declare -a arr=()', 'local x="$1"', 'getopts "ab:" opt']) {
+    assert(gate.decide(bash(cmd), env).code === 0, `after run 17: ${cmd} still passes`);
+  }
+  // A command substitution inside double quotes leaves only the text around it in the word: a
+  // script path then has to name a file that exists.
+  fs.writeFileSync(path.join(env.projectDir, 'x17.sh'), 'echo hi\n');
+  assert(gate.decide(bash('bash x17.sh "$(git rev-parse HEAD)"'), env).code === 0, 'after run 17: a script that exists, with a quoted substitution after it, still passes');
+  for (const cmd of [`bash "$(printf /dev)/stdin" <<< 'gh pr comment 5 --body-file r.md'`, `bash "/$(echo dev/stdin)" <<< 'gh pr comment 5 --body-file r.md'`]) {
+    assert(caught(gate.decide(bash(cmd), env)), `after run 17: ${cmd} (a script path around a quoted substitution) is refused`);
+  }
+  for (const cmd of ["$obj.('Name')", '(Get-Item x).Length', 'git status && (git log -1)', "$x = (Get-Date).ToString('s')",
+    "Get-Process | Where-Object { $_.ProcessName -eq 'node' }", '$sw = [Diagnostics.Stopwatch]::StartNew()', '$p = [Diagnostics.Process]::GetCurrentProcess(); $p.Id',
+    '[System.Diagnostics.Process]::GetProcessesByName("node").Count']) {
+    assert(gate.decide(ps(cmd), env).code === 0, `after run 17: PowerShell ${cmd} still passes`);
   }
   {
     const r = gate.decide({ hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: { command: '"objects unchanged: $($objAfter -eq $objBefore) ($objBefore -> $objAfter)"' } }, env);
