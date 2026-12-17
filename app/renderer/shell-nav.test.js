@@ -191,7 +191,8 @@ const sharkRateChecks = (async () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, 'shell-nav.js'), 'utf8');
   const slice = (start, endMarker) => { const a = src.indexOf(start); const b = src.indexOf(endMarker, a); assert(a > 0 && b > a, `shell-nav.js has ${start.trim()}`); return src.slice(a, b); };
   const rates = slice('  const SHARK_FRAME_RATES = Object.freeze([', ']);') + ']);';
-  const kind = slice('  function errorKind(e) {', '\n  }\n') + '\n  }\n';
+  // Line ends may be CRLF (Windows checkout), so slice up to the next function, not to a newline.
+  const kind = slice('  function errorKind(e) {', '  function h(doc, tag, opts, children) {');
   const fn = slice('    function setSharkFrameRate(rate) {', '    // A row that gives a switch its effect');
   const make = (onRate, saveOk) => {
     const ctx = { logs: [], saved: [], Promise, String, Object };
