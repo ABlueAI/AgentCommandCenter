@@ -48,8 +48,15 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(g.codexThumb && g.reviewDone, 'a 👍 and a review after the first check run started still count');
   const named = (min, sha) => ({ ...review(min), body: `## Independent review (Opus)\n\nReviewed head: ${sha}\n\nVerdict: no findings` });
   assert(!d.facts(pr(1, { comments: [named(10, 'abcdef1234')] }), NOW).reviewDone, 'a review naming another commit does not cover the head, even when posted after it');
-  assert(d.facts(pr(1, { comments: [named(10, 'sha1')] }), NOW).reviewDone, 'a review naming the head covers it');
-  assert(d.facts(pr(1, { checks: late, comments: [{ ...named(60, 'sha1'), body: named(60, 'sha1').body.replace('Reviewed head:', '- **Reviewed head:**') }] }), NOW).reviewedHead === false, 'a named review still has to postdate the head\'s arrival');
+  // A hex head, so the named path is really taken (review of cd9ebb2: 'sha1' never matched the parse).
+  const HEX = '0123456789abcdef0123456789abcdef01234567';
+  const hexPr = (over) => pr(1, { head: { sha: HEX, repo: { full_name: REPO } }, ...over });
+  const bold = (c) => ({ ...c, body: c.body.replace('Reviewed head:', '- **Reviewed head:**').replace(/: (\S+)\n/, ': `$1`\n') });
+  assert(d.facts(hexPr({ comments: [named(10, HEX.slice(0, 7))] }), NOW).reviewDone, 'a review naming the head by its first 7 characters covers it');
+  assert(d.facts(hexPr({ comments: [named(10, HEX)] }), NOW).reviewDone, 'a review naming the full head covers it');
+  assert(d.facts(hexPr({ comments: [bold(named(10, HEX))] }), NOW).reviewDone, 'the bold bullet form naming the head covers it');
+  assert(!d.facts(hexPr({ comments: [bold(named(10, 'fedcba9876543210'))] }), NOW).reviewDone, 'the bold bullet form naming another commit does not cover the head, even when posted after it');
+  assert(d.facts(hexPr({ checks: late, comments: [bold(named(60, HEX))] }), NOW).reviewedHead === false, 'a review naming the head still has to postdate the head\'s arrival');
   assert(!d.mergeList({ open: [pr(2, { checks: late, comments: [review(60)], reactions: [thumb(60)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 2), 'a head pushed after the old passes is not on the Merge list');
   assert(d.mergeList({ open: [pr(3, { checks: late, comments: [review(10)], reactions: [thumb(10)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 3), 'the same PR with its passes after the push is on the Merge list');
 }
