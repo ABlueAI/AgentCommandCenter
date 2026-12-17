@@ -319,6 +319,20 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   await rejects(d.run({ api: afterFails.api, repo: REPO, now: NOW, fire: async () => {} }), /second update 502/, 'a failed write after the fire fails the run');
   assert(d.parseFires(writesOf(afterFails.log)[0]).length === 1, 'but the attempt was already saved, so the next run counts it');
 
+  // Codex finding on 8bb6661: checks and the commit date are read for the head the full PR read names, not the list's.
+  {
+    const asked = [];
+    const moved = fake({
+      pull: async (n) => pr(n, { title: 'R2: x', draft: true, head: { sha: 'newsha', ref: 'b', repo: { full_name: REPO } } }),
+      checks: async (sha) => { asked.push(['checks', sha]); return green; },
+      commit: async (sha) => { asked.push(['commit', sha]); return { commit: { committer: { date: ago(120) } } }; },
+    });
+    await d.run({ api: moved.api, repo: REPO, now: NOW, writes: false });
+    assert(asked.length === 2 && asked.every((x) => x[1] === 'newsha'), `a push between the list and the PR read: checks and commit are read for the new head (${JSON.stringify(asked)})`);
+    const headless = fake({ pull: async (n) => ({ number: n, title: 'R2: x', draft: true, user: { login: d.AGENT } }) });
+    await rejects(d.run({ api: headless.api, repo: REPO, now: NOW, writes: false }), /reading #60: no head commit in the PR/, 'a PR read with no head commit fails the run, never reads the old head');
+  }
+
   // Read-only runs never fire; blockers are looked up.
   const roFire = [];
   await d.run({ api: fake().api, repo: REPO, now: NOW, writes: false, fire: async (i) => roFire.push(i) });

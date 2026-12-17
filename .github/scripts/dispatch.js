@@ -368,8 +368,14 @@ async function enrich(api, pulls, repo) {
     if (!isAgentPr(p, repo)) continue; // nobody else's PR is read: its text is outside text
     const labels = (p.labels || []).map((l) => l.name);
     if (isSkippedKind(p) || labels.includes('needs-blue') || labels.includes('hold')) continue; // never work: save the calls
-    const [full, checks, commit, comments, reviews, reviewComments, reactions] = await Promise.all([
-      api.pull(p.number), api.checks(p.head.sha), api.commit(p.head.sha), api.comments(p.number),
+    // The PR is read first and its checks and commit are read for that PR's own head, so a push
+    // between the list and this read never pairs a new head with the old head's CI and date
+    // (Codex finding on 8bb6661).
+    const full = await api.pull(p.number);
+    const sha = full && full.head && full.head.sha;
+    if (!sha) throw new Error(`reading #${p.number}: no head commit in the PR`);
+    const [checks, commit, comments, reviews, reviewComments, reactions] = await Promise.all([
+      api.checks(sha), api.commit(sha), api.comments(p.number),
       api.reviews(p.number), api.reviewComments(p.number), api.reactions(p.number),
     ]);
     const pr = { ...full, checks, headDate: commit.commit.committer.date, comments, reviews, reviewComments, reactions, blockers: {} };
