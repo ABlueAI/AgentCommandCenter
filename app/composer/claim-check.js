@@ -345,7 +345,8 @@ const VERDICT_LINE = /^\s*(?:[-*]|\d{1,3}[.)])\s*\**\[([A-Za-z0-9_-]{1,64})\]\**
 
 const notChecked = (reason) => ({ check: 'not_cross_checked', reason: oneLine(reason, REASON_MAX_CHARS) || 'no reason given' });
 
-// result: the Codex lane's answer for one brief (codex-review.reviewResult()), or { error: reason }
+// result: the Codex lane's answer for one brief (codex-review.reviewResult(read, { verdicts: true }):
+// verdict lines, not code-review findings), or { error: reason }
 // when the lane couldn't start (the pin, the model rule, the review folder). claimIds: that brief's
 // claim_ids. -> { [claim id]: { check, reason? } }, one entry for every id, never fewer.
 function crossCheckVerdicts(result, claimIds) {

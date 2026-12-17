@@ -34,7 +34,7 @@ const receipt = (over) => ({ v: 1, outcome: 'done', files_changed: ['app/a.js'],
 const receiptBlock = (obj) => '```mako-receipt\n' + JSON.stringify(obj) + '\n```';
 const CODEX_RECEIPT = { v: 1, outcome: 'done', files_changed: [], tests: [], open_questions: [], claims: [] };
 const ok = (text) => ({ state: 'ok', text });
-const codexAnswer = (lines, rec) => cr.reviewResult({ exit: ok('0'), output: ok(`${lines.join('\n')}\n\n${receiptBlock(rec || CODEX_RECEIPT)}`) });
+const codexAnswer = (lines, rec) => cr.reviewResult({ exit: ok('0'), output: ok(`${lines.join('\n')}\n\n${receiptBlock(rec || CODEX_RECEIPT)}`) }, { verdicts: true });
 const claim = (id, text, over) => ({ id, source: 'receipt', text: text || `claim ${id}`, ...over });
 
 // A fake git: the config listing shows the base keys at command scope, as a git 2.31+ does.
@@ -191,6 +191,10 @@ function fakeRun(answers, calls) {
     const ids = ['c1', 'c2', 'c3', 'c4', 'c5'];
     const res = codexAnswer(['- [c1] CONFIRMED - app/a.js has it', '- [c2] DISPUTED - no such test', '- [c3] UNCHECKED - needs the PC', '- [c9] CONFIRMED - not asked', '- [c5] CONFIRMED', '- [c5] DISPUTED - wait']);
     assert(res.receipt_state === 'ok', 'the fixture answer passes S83\'s receipt checks');
+    const asFindings = cr.reviewResult({ exit: ok('0'), output: ok(`- [c1] CONFIRMED - app/a.js has it\n\n${receiptBlock(CODEX_RECEIPT)}`) });
+    assert(asFindings.receipt_state === 'unreadable' && /findings not recognised/.test(asFindings.reason), 'read as a code review (no verdicts option), the same answer is unreadable (#659), so the claim lane must pass { verdicts: true }');
+    const lies = cr.reviewResult({ exit: ok('0'), output: ok(`- [c1] CONFIRMED\n\n${receiptBlock({ ...CODEX_RECEIPT, files_changed: ['a.js'] })}`) }, { verdicts: true });
+    assert(lies.receipt_state === 'unreadable' && /changed files/.test(lies.reason), 'the verdicts option skips only the findings check: a receipt listing changed files is still refused');
     const v = cc.crossCheckVerdicts(res, ids);
     assert(Object.keys(v).sort().join() === ids.join(), 'every claim of the brief gets an entry, and only those');
     assert(v.c1.check === 'confirmed' && v.c2.check === 'disputed' && /no such test/.test(v.c2.reason), 'confirmed and disputed verdicts are read, with Codex\'s reason');
