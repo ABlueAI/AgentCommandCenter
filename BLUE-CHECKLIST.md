@@ -1058,7 +1058,10 @@ you upgrade (step 8).
 - [x] **49. Remove the `ABlueAI` command-line login from every PC Claude runs on (main PC, H1,
   laptop).** *Done, Blue's word, 2026-12-17 (relayed by the main chat; not checked on a PC). The two
   checks under "Done when" have not been run by an agent, and his word as relayed doesn't name the
-  PCs; an agent on a PC can still run them, but no session asks him to do this step again.*
+  PCs; an agent on a PC can still run them, but no session asks him to do this step again. Until
+  an agent records those two checks on each PC, agents keep counting this step as open for
+  AGENTS.md's rule on ranking a way past a hook (D-138): a wall must still hold under `ABlueAI`.
+  The relay gave no words of his to quote.*
   About **5 minutes per PC**, right after step 35 passes (from "Coming up this month",
   moved here on 2026-11-04). Why: a Claude desktop chat uses this login, and you can't approve a PR
   it opens or pushes to (PRs #142 and #144 had to be re-opened as #146 and #147). Until it's gone,
@@ -2003,7 +2006,8 @@ accounts and drive permissions.
   - *Done when:* you tell an agent "step 104 done". It ticks this with the date and your words.
 - [x] **105. A separate Windows user on H1 for agents, and locked `D:\` folders.** *Done, Blue's
   word, 2026-12-17 (relayed by the main chat; not checked on a PC). An agent can't see H1, so this
-  rests on his word, as "Done when" says.* **About 30
+  rests on his word, as "Done when" says. The relay gave no words of his to quote, and doesn't say
+  whether the two "Access ... is denied" checks under "Verify" were run.* **About 30
   minutes**, at H1, any time (your decision of 2026-12-06, D-112). A standard user, never an
   administrator, so an agent running as it can't read your files.
   - Create the user: Settings > Accounts > Other users > Add account, as a local account with a
