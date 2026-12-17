@@ -1949,6 +1949,12 @@ Step 88 comes from PR #315 (issue #219). Step numbers 86 and 87 belong to open P
   - *Done when:* you've confirmed that the agent account's merge control is disabled on an
     approved, green test PR, yours is available, and `protect-main` still requires code-owner
     approval and both Windows checks. Tell an agent what you verified so it can date and tick this.
+  - *This merge-restriction part: Closed by Blue, 2026-12-17: the extra merge rule was set up, then
+    switched off by him (it needed a bypass on every merge).* (Relayed by his main chat, not
+    verified as his words; docs/DECISIONS.md, D-145.) GitHub's rules API for `main`, read as
+    `ABlueAgent` on 2026-12-17, lists the rule types `deletion`, `non_fast_forward`,
+    `pull_request` and `required_status_checks` (verified). The fail-closed check below is
+    unchanged and still open, so the step's box stays open.
   - **Then, the guard's fail-closed setting** (this PR sets `onFailure: "block"`; Blue, 2026-12-03:
     "yes block"). **About 5 more minutes**, after merging this PR. Kept under D-095: it checks a
     merge and account guard, and CI can't run Claude Code on your PC. On your PC, pull `main` in
@@ -2192,6 +2198,31 @@ cut.
   - This is a set-up step, not a PC check (D-095).
   - *Done when:* you tell any agent "step 115 done", or an agent reads the routines list and finds
     only the workers, the PR sweeper and the evening digest running. It ticks this with the date.
+
+## From the fence and Page Reader PR ("Fix: fence and Page Reader hardening (#684)")
+
+- [ ] **118. Re-run `scripts\sync-roles.ps1` once after the fence and Page Reader PR merges.** **About 2
+  minutes**, on every PC Mako runs on (H1 and the laptop), before the next Web Scout, Operator,
+  Source Scout or Page Reader pane.
+  - Pull `main`, run `scripts\sync-roles.ps1` in PowerShell, and restart Mako fully (close every
+    window). The PR changes the fence hook, and Mako starts a fenced pane only when the deployed hook
+    is byte-identical to the one in the checkout.
+  - Until you do, those four panes refuse to start, and say so in the Logs tab.
+  - That part is a set-up step, not a PC check (D-095).
+  - Then one PC check on H1, **about 3 minutes**: open a Page Reader pane on
+    `https://github.com/ABlueAI/AgentCommandCenter` and confirm its report has the page's text. Close
+    that pane and its browser window (the Page Reader's profile serves one browser at a time, so a
+    second window while the first is open fails to start, which proves nothing). Then open one on
+    `https://github.com/ABlueAI/AgentCommandCenter/raw/main/README.md` (which GitHub redirects to
+    another host). It passes only if the browser window opens and the report says the page failed with a
+    name-lookup error for `raw.githubusercontent.com` (such as `ERR_NAME_NOT_RESOLVED`); a browser that
+    didn't start, or no network, is not a pass. If the second page loads, stop using the Page Reader and
+    tell an agent: the browser pin is not working on Windows. It is a PC check because it covers a
+    security guard (the Page Reader's browser pin), and no automatic test starts the Page Reader's
+    Chromium on Windows today: adding Chromium to the Windows CI run is a change to `.github/`, listed
+    as a follow-up on the PR (D-095, both conditions).
+  - *Done when:* you tell any agent "step 118 done" with what the two reports said, or an agent finds a
+    fenced pane running with the new hook and both reports as above. It ticks this with the date.
 
 ## Coming up this month (the runner will ask when it gets there)
 
