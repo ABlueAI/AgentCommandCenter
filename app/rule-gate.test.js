@@ -1868,6 +1868,92 @@ console.log('rule gate: rework run 13 classes (commands bash builds or reads at 
   }
 }
 
+// An independent security review of 9cd8928 (HIGH): after a folder move the gate can't follow
+// exactly, it read a relative body file from the folder it last saw, while the command ran in
+// another. Here `b.md` is harmless in the starting folder and holds the handle in other/, and
+// `c.md` the other way round, so a gate that reads the wrong folder lets the handle through.
+console.log('rule gate: a folder move the gate can\'t follow (independent review of 9cd8928, HIGH)');
+{
+  const env = acked();
+  const ps = (command) => ({ hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: { command } });
+  const dir = env.cwd;
+  fs.mkdirSync(path.join(dir, 'other'));
+  fs.writeFileSync(path.join(dir, 'b.md'), 'harmless\n');
+  fs.writeFileSync(path.join(dir, 'other', 'b.md'), `hi ${HANDLE}\n`);
+  fs.writeFileSync(path.join(dir, 'c.md'), `hi ${HANDLE}\n`);
+  fs.writeFileSync(path.join(dir, 'other', 'c.md'), 'harmless\n');
+  fs.writeFileSync(path.join(dir, 'env.sh'), 'X=1\n');
+  for (const cmd of [
+    'D=other; cd "$D" && gh pr comment 5 --body-file b.md',
+    'env -C other gh pr comment 5 --body-file b.md',
+    'cd "$(echo other)" && gh pr comment 5 --body-file b.md',
+    'eval cd other; gh pr comment 5 --body-file b.md',
+    "eval 'cd other'; gh pr comment 5 --body-file b.md",
+    'cd oth* && gh pr comment 5 --body-file b.md',
+    'sudo -D other gh pr comment 5 --body-file b.md',
+    'cd -P other && gh pr comment 5 --body-file b.md',
+    'pushd other && gh pr comment 5 --body-file b.md',
+    'builtin cd other && gh pr comment 5 --body-file b.md',
+    'CDPATH=/tmp cd other && gh pr comment 5 --body-file b.md',
+    'shopt -s autocd; other; gh pr comment 5 --body-file b.md',
+    'D=other; cd "$D" && gh api repos/o/r/issues/5/comments -F body=@b.md',
+    'D=other; cd "$D" && gh api repos/o/r/issues/5/comments --input b.md',
+    '(cd other); gh pr comment 5 --body-file c.md',
+    'f() { cd other; }; gh pr comment 5 --body-file c.md',
+    'false && cd other; gh pr comment 5 --body-file c.md',
+    'if false; then cd other; fi; gh pr comment 5 --body-file c.md',
+    'cd other | true; gh pr comment 5 --body-file c.md',
+    'echo $(cd other); gh pr comment 5 --body-file c.md',
+    'cd other & gh pr comment 5 --body-file c.md',
+    'timeout 5 cd other; gh pr comment 5 --body-file c.md',
+    'source env.sh && gh pr comment 5 --body-file c.md',
+  ]) {
+    const r = gate.decide(bash(cmd), env);
+    assert(r.code === 2 && r.stderr.includes('by its full path'), `a relative body file after a move the gate can't follow is refused: ${cmd}`);
+  }
+  for (const cmd of [
+    "$d = 'other'; Set-Location $d; gh pr comment 5 --body-file b.md",
+    'Set-Location -Path other; gh pr comment 5 --body-file b.md',
+    '& { Set-Location other }; gh pr comment 5 --body-file c.md',
+    'if ($false) { Set-Location other }; gh pr comment 5 --body-file c.md',
+    './build.ps1; gh pr comment 5 --body-file c.md',
+  ]) {
+    const r = gate.decide(ps(cmd), env);
+    assert(r.code === 2 && r.stderr.includes('by its full path'), `PowerShell: a relative body file after a move the gate can't follow is refused: ${cmd}`);
+  }
+  let r = gate.decide(bash('(cd other); git push origin claude/test-branch'), env);
+  assert(r.code === 2 && r.stderr.includes('which directory'), 'a push after a move the gate can\'t follow is refused');
+  r = gate.decide(bash('eval cd other; git push origin claude/test-branch'), env);
+  assert(r.code === 2 && r.stderr.includes('which directory'), 'a push after a move inside eval is refused');
+  r = gate.decide(bash('f() { cd other; }; git commit -m x'), env);
+  assert(r.code === 2 && r.stderr.includes('which directory this commit'), 'a commit after a move the gate can\'t follow is refused');
+  // The repository is read for a READY TO MERGE claim (HR-9), from the folder gh runs in.
+  fs.writeFileSync(path.join(dir, 'other', 'r.md'), 'READY TO MERGE\n');
+  r = gate.decide(bash(`(cd other); gh pr comment 5 --body-file '${path.join(dir, 'other', 'r.md')}'`), env);
+  assert(r.code === 2 && r.stderr.includes('which repository'), 'a READY TO MERGE claim whose repository comes from a folder the gate can\'t follow is refused');
+  r = gate.decide(bash(`cd other && gh pr comment 5 --body-file '${path.join(dir, 'other', 'r.md')}'`), env);
+  assert(r.code === 0, 'a READY TO MERGE claim after the one move the gate follows is checked and passes');
+  // The one move it follows exactly, a full path, git's absolute -C, and the word cd in text, pass.
+  for (const cmd of [
+    'cd other && gh pr comment 5 --body-file c.md',
+    "cd 'other' && gh pr comment 5 --body-file c.md",
+    'cd other; gh pr comment 5 --body-file c.md',
+    `D=other; cd "$D" && gh api repos/o/r/issues/5/comments -F body=@'${path.join(dir, 'other', 'c.md')}'`,
+    `(cd other); git -C '${dir}' push origin claude/test-branch`,
+    `cd '${dir}' && git push origin claude/test-branch`,
+    'git push origin claude/test-branch',
+    'git commit -m "cd into app first"',
+    'gh pr comment 5 --body-file b.md',
+  ]) {
+    r = gate.decide(bash(cmd), env);
+    assert(r.code === 0, `still passes: ${cmd}`);
+  }
+  for (const cmd of ['Set-Location other; gh pr comment 5 --body-file c.md', 'sl other; gh pr comment 5 --body-file c.md']) {
+    r = gate.decide(ps(cmd), env);
+    assert(r.code === 0, `PowerShell still passes: ${cmd}`);
+  }
+}
+
 // --- wiring -------------------------------------------------------------------------------------
 console.log('rule gate: wiring in .claude/settings.json');
 {

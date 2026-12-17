@@ -178,7 +178,12 @@
 // and mapfile's option clusters are read the way getopt reads them (`read -pi NAME`); and in
 // PowerShell, reflection, COM and Visual Basic process starts are refused, and so is gh's or git's
 // name given as a value (`$f = 'gh'`, `(Get-Command gh)`) in a call that holds a GitHub write's
-// words, whichever way the call would start it.
+// words, whichever way the call would start it. After an independent security review of 9cd8928:
+// a relative body file, a push or commit, or a gh call that takes its repository from the folder
+// is refused when the call moves the folder in any way but one plain leading `cd <path> &&` (a
+// variable or pattern, `env -C`, `sudo -D`, a move inside eval, a function, a subshell or a
+// condition, an option, `source`, a PowerShell script, autocd or CDPATH), since the gate would
+// read the folder it last saw, which may not be the one the command runs in.
 //
 // Known gaps (it guards honest sessions, like account-guard.js; not a security boundary): the gate's
 // own state in .mako-rule-gate/ can be written by a shell command; a GitHub write from a script
@@ -294,6 +299,11 @@ function readBodyFile(file, ctx) {
   const redirect = new RegExp(`(>>?|\\btee\\b(\\s+-a)?)\\s*['"]?[^\\s'"]*${escapeRe(base)}['"]?(?=\\s|$|[;&|)])`, 'i');
   if (redirect.test(ctx.command) || writesFile(ctx, base)) {
     refuse(`this command writes ${file} and posts it in the same call, so the gate would read the old text. Write the body file in an earlier call, then post it.`);
+  }
+  // After a folder move the gate can't follow exactly, a relative name may be another file than
+  // the one the gate reads (an independent security review of 9cd8928, HIGH).
+  if (!/^([\\/]|[A-Za-z]:[\\/])/.test(file) && folderUnsure(ctx)) {
+    refuse(`the body file ${file} is named relative to a folder this call moves in a way the gate can't follow exactly, so the gate can't be sure which file is sent. Name the body file by its full path.`);
   }
   const full = path.resolve(ctx.dir, file);
   if (isNetworkPath(full)) refuse(`the body file ${file} is on a network path, and the gate never opens one before a command is approved. Copy it to a local file first.`);
@@ -615,11 +625,12 @@ const GIT_XARGS_OK = new Set(['add', 'rm', 'mv', 'log', 'show', 'diff', 'status'
   'describe', 'name-rev', 'for-each-ref', 'merge-base', 'update-index', 'apply', 'shortlog']);
 const PUSH_VALUE = new Set(['--repo', '-o', '--push-option', '--receive-pack', '--exec']);
 function classifyGit(words, ctx) {
-  let i = 1; let dir = ctx.dir; const aliases = new Map();
+  let i = 1; let dir = ctx.dir; let absDir = false; const aliases = new Map();
   while (i < words.length && words[i].startsWith('-')) {
     if (words[i] === '-C') {
       if (isNetworkPath(words[i + 1])) ctx.networkDir = true;
       else dir = path.resolve(dir, words[i + 1] || '.');
+      if (/^([\\/]|[A-Za-z]:[\\/])/.test(words[i + 1] || '') && !/[$%`*?[{~]/.test(words[i + 1])) absDir = true;
     }
     if (words[i] === '--git-dir' || words[i] === '--work-tree' || /^--(git-dir|work-tree)=/.test(words[i])) ctx.unplaced = true;
     // `git -c alias.x='!...'` runs shell text as a git command; so can an alias whose value is
@@ -713,9 +724,9 @@ function classifyGit(words, ctx) {
     // makes `git log` empty that file before the command is approved): refused before any git call
     // (security-reviewer and typescript-reviewer, rework run 1, CRITICAL).
     const badRef = [src, dst].some((ref) => typeof ref === 'string' && ref.startsWith('-'));
-    return { action: 'push', ...where, src, dst, badRef, unplaced: ctx.unplaced || ctx.dirChanges > 1 || src === null };
+    return { action: 'push', ...where, src, dst, badRef, unplaced: ctx.unplaced || ctx.dirChanges > 1 || src === null || (!absDir && folderUnsure(ctx)) };
   }
-  if (sub === 'commit') return { action: 'commit', ...where, text: optionValues(args, ['-m', '--message']), unplaced: ctx.unplaced || ctx.dirChanges > 1 };
+  if (sub === 'commit') return { action: 'commit', ...where, text: optionValues(args, ['-m', '--message']), unplaced: ctx.unplaced || ctx.dirChanges > 1 || (!absDir && folderUnsure(ctx)) };
   return null;
 }
 
@@ -978,6 +989,7 @@ function commandStart(words, mode, ctx) {
     if (w === 'function') { i += 2; continue; }
     // `source`/`.` of stdin or a process substitution (which the splitter drops) runs text the gate
     // can't see (rework 13).
+    if (w === 'source' || w === '.') ROOT_MOVES.unknown = true;
     if (mode !== 'ps' && (w === 'source' || w === '.')) {
       const f = words[i + 1] === '--' ? words[i + 2] : words[i + 1];
       if ((f === undefined && /<\(/.test(ctx.command || '')) || (f !== undefined && fdScript(f, ctx))) {
@@ -1036,9 +1048,30 @@ function commandStart(words, mode, ctx) {
 
 // The whole command being decided, for checks that need text outside the level they read.
 let ROOT_TEXT = '';
+// Every folder move the gate reads anywhere in the call so far, at any depth (eval's text, a
+// function's or a subshell's included), the first one's depth and words, and whether the call
+// runs a file that may move it without the gate seeing (`source`, a PowerShell script).
+let ROOT_MOVES = { seen: 0, first: null, unknown: false };
+// The one move the gate follows exactly: a plain `cd`, `chdir`, `sl` or `Set-Location` with one
+// literal path, first in the call and run before what follows it (`&&`, `;` or a new line).
+const LEADING_MOVE = /^\s*(?:cd|chdir|sl|set-location)\s+('[^'\s$`]+'|"[^"\s$`\\!]+"|[^\s;&|()<>'"$%`*?[\]{}~-][^\s;&|()<>'"$%`*?[\]{}~]*)\s*(?:&&|;|\r?\n)/i;
+// Whether the gate can't be sure which folder a command at this point runs in: a move to a
+// variable or pattern, `env -C`, `sudo -D`, more than one move, or any move other than the
+// leading one above (one inside eval, a function, a subshell, a condition, a pipeline or a
+// wrapper, or with an option), `source`, a PowerShell script, autocd or CDPATH. A relative body
+// file, a push or commit, or a gh call that takes its repository from the folder is then
+// refused, since the gate may read another folder than the one the command runs in (an
+// independent security review of 9cd8928, HIGH).
+function folderUnsure(ctx) {
+  if (ctx.unplaced || ctx.dirChanges > 1 || ROOT_MOVES.unknown || /\b(autocd|auto_cd|cdpath)\b/i.test(ROOT_TEXT)) return true;
+  if (ROOT_MOVES.seen === 0) return false;
+  if (ROOT_MOVES.seen > 1) return true;
+  const f = ROOT_MOVES.first; const m = LEADING_MOVE.exec(ROOT_TEXT);
+  return !(m && f.depth === 0 && f.args.length === 1 && m[1].replace(/^(['"])(.*)\1$/, '$2') === f.args[0]);
+}
 function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
   if (depth > 4) refuse('the command nests shells too deeply for the gate to read.');
-  if (depth === 0 && !ctx) ROOT_TEXT = String(command);
+  if (depth === 0 && !ctx) { ROOT_TEXT = String(command); ROOT_MOVES = { seen: 0, first: null, unknown: false }; }
   // A shell that xargs runs keeps xargs's flag for its own commands (review run 14).
   const inheritedXargs = (ctx && ctx.viaXargs) || null;
   ctx = ctx || { command, mode, dir: cwd, dirChanges: 0, unplaced: false };
@@ -1194,7 +1227,10 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
     if (ctx.readsStdin) { hits.push({ action: 'opaque', reason: ctx.readsStdin }); ctx.readsStdin = null; }
     if (!w.length) continue;
     const prog = programName(w[0]);
+    if (mode === 'ps' && /\.ps1$/i.test(String(w[0]))) ROOT_MOVES.unknown = true;
     if (DIR_COMMANDS.has(prog)) {
+      ROOT_MOVES.seen++;
+      if (!ROOT_MOVES.first) ROOT_MOVES.first = { depth, args: w.slice(1) };
       ctx.dirChanges++;
       // pushd and popd move through a stack, `cd -` goes back, and a bare name may be found through
       // CDPATH, so the gate can't be sure of the folder (review run 18).
@@ -1209,7 +1245,7 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
     hits.push(...nested);
     if (hit) {
       // gh reads the repository from the directory it runs in, like git push (Codex, PR #676).
-      if (prog === 'gh' && !hit.dir) { hit.dir = ctx.dir; hit.dirUnknown = ctx.unplaced; hit.networkDir = !!ctx.networkDir; }
+      if (prog === 'gh' && !hit.dir) { hit.dir = ctx.dir; hit.dirUnknown = ctx.unplaced || folderUnsure(ctx); hit.networkDir = !!ctx.networkDir; }
       if (ctx.stdinBody && hit.text) { hit.text.push(...stdinTexts(command)); hit.stdinBody = true; ctx.stdinBody = false; }
       if (ctx.ghEnv) hit.ghEnv = true;
       if (ctx.ghRepoEnv) hit.ghRepoEnv = true;
@@ -2098,7 +2134,7 @@ function hitRepo(hit, env) {
     if (!m || (m[1] && m[1].toLowerCase() !== 'github.com')) refuse(`the gate can't tell which repository this GitHub write goes to: GH_REPO is set to ${JSON.stringify(String(set).slice(0, 60))}, which isn't OWNER/REPO on github.com. Name the repository with -R, or in the API route.`);
     return `${m[2]}/${m[3]}`;
   }
-  if (hit.dirUnknown) refuse('the gate can\'t tell which repository this GitHub write goes to (a directory change to a variable path). Run it from the repository\'s own directory, or name the repository with -R.');
+  if (hit.dirUnknown) refuse('the gate can\'t tell which repository this GitHub write goes to (a directory change to a variable path, or one it can\'t follow exactly). Run it from the repository\'s own directory, or name the repository with -R.');
   return env.facts.repo(hit.dir);
 }
 
@@ -2195,7 +2231,7 @@ function decideHit(hit, env, notices) {
   if (hit.action === 'opaque') refuse(`the gate can't read this command (${hit.reason || 'its text is encoded'}), so it can't tell whether it pushes, posts or edits rule files. Run gh or git directly, in plain text.`);
   if (hit.networkDir) refuse('the command runs git or gh in a network path (\\\\host\\share), and the gate never opens one before a command is approved. Work in a local folder.');
   if (hit.action === 'commit') {
-    if (hit.unplaced) refuse('the gate can\'t tell which directory this commit runs in (a directory change to a variable path, more than one directory change, --git-dir or --work-tree), so it can\'t see which files it commits. Commit from the repository\'s own directory: `cd <dir> && git commit ...`.');
+    if (hit.unplaced) refuse('the gate can\'t tell which directory this commit runs in (a directory change to a variable path, more than one directory change, one it can\'t follow exactly, --git-dir or --work-tree), so it can\'t see which files it commits. Commit from the repository\'s own directory: `cd <dir> && git commit ...`.');
     if (!fs.existsSync(hit.dir)) refuse(`the commit runs in ${hit.dir}, which doesn't exist yet when the gate checks the command. Create the repository in an earlier call, then commit.`);
     const byGroup = new Map();
     for (const f of env.facts.stagedFiles(hit.dir).map((x) => x.replace(/\\/g, '/'))) {
@@ -2231,7 +2267,7 @@ function decideHit(hit, env, notices) {
     if (hit.mcpPush) {
       checkAdded(hit.added || [], notices);
     } else {
-      if (hit.unplaced) refuse('the gate can\'t tell which directory or commits this push sends (more than one directory change, a variable path, --git-dir, or an unusual refspec). Push the checked-out branch from its own directory: `cd <dir> && git push origin <branch>`.');
+      if (hit.unplaced) refuse('the gate can\'t tell which directory or commits this push sends (more than one directory change, a variable path, one it can\'t follow exactly, --git-dir, or an unusual refspec). Push the checked-out branch from its own directory: `cd <dir> && git push origin <branch>`.');
       const branch = env.facts.branch(hit.dir);
       head = env.facts.head(hit.dir, hit.src);
       const pushed = env.facts.pushedText(hit.dir, head);
