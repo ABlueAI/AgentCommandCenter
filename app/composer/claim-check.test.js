@@ -84,7 +84,7 @@ function fakeRun(answers, calls) {
     const run = (name, status, conclusion, sha) => ({ name, status, conclusion, head_sha: sha || HEAD });
     const list = (...runs) => ({ total_count: runs.length, check_runs: runs });
     const pass = cc.ciFromCheckRuns(list(run('App tests', 'completed', 'success'), run('CodeQL', 'completed', 'skipped')), HEAD);
-    assert(pass.state === 'ok' && pass.summary === 'pass', 'all checks passed reads as pass');
+    assert(pass.state === 'ok' && pass.summary === 'pass' && pass.passed.join() === 'App tests', 'all checks passed reads as pass; only the run that succeeded is evidence (a skipped one is not)');
     const fail = cc.ciFromCheckRuns(list(run('App tests', 'completed', 'failure'), run('Lint', 'in_progress', null)), HEAD);
     assert(fail.summary === 'fail' && fail.failed[0] === 'App tests', 'a failed check reads as fail, named');
     const pend = cc.ciFromCheckRuns(list(run('App tests', 'queued', null)), HEAD);
@@ -101,14 +101,24 @@ function fakeRun(answers, calls) {
   console.log('3. V4c: the receipt against git and CI');
   {
     const git = (files) => ({ state: 'ok', files });
-    const ci = (summary, extra) => ({ state: 'ok', head: HEAD, summary, failed: [], pending: [], ...extra });
-    const m = cc.compareReceipt(receipt(), git(['app/a.js']), ci('pass'));
-    assert(m.state === 'match' && cc.receiptMark(m).tone === 'green', 'a receipt that matches git and CI is green');
+    const ci = (summary, extra) => ({ state: 'ok', head: HEAD, summary, failed: [], pending: [], passed: summary === 'pass' ? ['App tests'] : [], ...extra });
+    const m = cc.compareReceipt(receipt({ tests: [] }), git(['app/a.js']), ci('pass'));
+    assert(m.state === 'match' && cc.receiptMark(m).tone === 'green', 'a "done" receipt that matches git and a passing CI is green');
+    // Codex's P2 on 1fd68cc: a green head is no evidence that the tests the receipt names ran.
+    const named = cc.compareReceipt(receipt(), git(['app/a.js']), ci('pass'));
+    assert(named.state === 'not_checked' && /passing tests are not matched to CI's checks \(npm test\); CI passed: App tests/.test(named.not_checked[0]) && cc.receiptMark(named).tone === 'amber',
+      'a receipt that says its tests passed is "not checked" on a green head, never green');
+    const skippedOnly = cc.compareReceipt(receipt({ tests: [] }), git(['app/a.js']), ci('pass', { passed: [] }));
+    assert(skippedOnly.state === 'not_checked' && /no check that passed/.test(skippedOnly.not_checked[0]), 'only skipped or neutral checks are no evidence for "done"');
+    const skippedTests = cc.compareReceipt(receipt({ tests: [{ command: 'node nonexistent-test.js', result: 'pass' }] }), git(['app/a.js']), ci('pass', { passed: [] }));
+    assert(skippedTests.state === 'not_checked' && /no check that passed/.test(skippedTests.not_checked[0]), 'a skipped check never backs a claimed passing test');
+    const honestNoClaim = cc.compareReceipt(receipt({ outcome: 'failed', tests: [] }), git(['app/a.js']), ci('pass', { passed: [] }));
+    assert(honestNoClaim.state === 'match', 'a receipt that claims nothing green needs no CI evidence');
     const extra = cc.compareReceipt(receipt({ files_changed: ['app/a.js', 'app/ghost.js'] }), git(['app/a.js']), ci('pass'));
     assert(extra.state === 'mismatch' && extra.mismatches.some((x) => x.kind === 'file_not_in_git' && /ghost/.test(x.detail)), 'a file the receipt lists but git doesn\'t is marked');
     const missing = cc.compareReceipt(receipt(), git(['app/a.js', 'app/hidden.js']), ci('pass'));
     assert(missing.mismatches.some((x) => x.kind === 'file_not_in_receipt' && /hidden/.test(x.detail)), 'a file git changed but the receipt leaves out is marked');
-    const slash = cc.compareReceipt(receipt({ files_changed: ['app\\a.js'] }), git(['app/a.js']), ci('pass'));
+    const slash = cc.compareReceipt(receipt({ files_changed: ['app\\a.js'], tests: [] }), git(['app/a.js']), ci('pass'));
     assert(slash.state === 'match', 'a Windows path in the receipt matches git\'s forward slashes');
     const red = cc.compareReceipt(receipt(), git(['app/a.js']), ci('fail', { failed: ['App tests (Windows)'] }));
     assert(red.state === 'mismatch' && /tests passed; CI failed: App tests/.test(red.mismatches[0].detail), 'tests "pass" with CI failing is marked');
@@ -116,7 +126,7 @@ function fakeRun(answers, calls) {
     assert(doneRed.state === 'mismatch' && /it is done/.test(doneRed.mismatches[0].detail), '"done" with CI failing is marked');
     const honest = cc.compareReceipt(receipt({ outcome: 'failed', tests: [{ command: 'npm test', result: 'fail' }] }), git(['app/a.js']), ci('fail', { failed: ['App tests'] }));
     assert(honest.state === 'match', 'a receipt that already says it failed matches failing CI');
-    const noGit = cc.compareReceipt(receipt(), { state: 'unreadable', reason: 'git unreadable: index locked' }, ci('pass'));
+    const noGit = cc.compareReceipt(receipt({ tests: [] }), { state: 'unreadable', reason: 'git unreadable: index locked' }, ci('pass'));
     assert(noGit.state === 'not_checked' && cc.receiptMark(noGit).tone === 'amber' && /^not cross-checked \(git unreadable: index locked\)$/.test(cc.receiptMark(noGit).text), 'git unreadable is "not cross-checked (reason)", never checked');
     const noCi = cc.compareReceipt(receipt(), git(['app/a.js']), { state: 'unreadable', reason: 'CI unreadable: 403' });
     assert(noCi.state === 'not_checked' && /CI unreadable: 403/.test(cc.receiptMark(noCi).text), 'CI unreadable is "not cross-checked (reason)"');
@@ -144,7 +154,7 @@ function fakeRun(answers, calls) {
     throws(() => cc.compareReceipt(null, git([]), ci('pass')), /checked receipt/, 'compareReceipt refuses a missing receipt');
     const big = cc.compareReceipt(receipt({ files_changed: [] }), git(Array.from({ length: 4000 }, (_, i) => `f${i}.js`)), ci('pass'));
     assert(big.mismatches.length === 101 && /and 3900 more like it/.test(big.mismatches[100].detail), 'thousands of unlisted files are named up to 100, then counted');
-    const answers = [m, extra, missing, red, doneRed, honest, noGit, noCi, nothing, pend, noRuns, doneNoRuns, failedNoRuns, both, big];
+    const answers = [m, named, skippedOnly, skippedTests, honestNoClaim, extra, missing, red, doneRed, honest, noGit, noCi, nothing, pend, noRuns, doneNoRuns, failedNoRuns, both, big];
     assert(answers.every((a) => schemas.ClaimCheck.safeParse(a).success), 'every compareReceipt answer fits the read_receipt contract (contracts.ClaimCheck)');
     assert(!schemas.ClaimCheck.safeParse({ state: 'not_checked', mismatches: [], not_checked: [] }).success, 'the contract refuses "not checked" with no reason');
     assert(!schemas.ClaimCheck.safeParse({ state: 'match', mismatches: [{ kind: 'ci_failed', detail: 'x' }], not_checked: [] }).success, 'the contract refuses a "match" that lists a mismatch');
@@ -335,8 +345,12 @@ function fakeRun(answers, calls) {
     // The whole check, as deps.claimCheck.
     const lane = { dir: DIR, base: BASE_SHA, repo: 'ABlueAI/AgentCommandCenter' };
     const check = cc.createClaimCheck({ run: fakeRun({ diff: 'app/a.js\0', untracked: '', head: HEAD }), laneOf: async () => lane, getJson });
-    const good = await check('p1', receipt());
+    const good = await check('p1', receipt({ tests: [] }));
     assert(good.state === 'match' && schemas.ClaimCheck.safeParse(good).success, 'a receipt matching the worktree and CI is a match, and fits the contract');
+    const skipRuns = cc.createClaimCheck({ run: fakeRun({ diff: 'app/a.js\0', untracked: '', head: HEAD }), laneOf: () => lane,
+      getJson: async () => ({ total_count: 1, check_runs: [{ name: 'CodeQL', status: 'completed', conclusion: 'skipped', head_sha: HEAD }] }) });
+    const sk = await skipRuns('p1', receipt({ tests: [{ command: 'node nonexistent-test.js', result: 'pass' }] }));
+    assert(sk.state === 'not_checked' && cc.receiptMark(sk).tone === 'amber', 'one skipped CodeQL run never validates a claimed passing test (Codex\'s example)');
     const ghost = await check('p1', receipt({ files_changed: ['app/a.js', 'app/ghost.js'] }));
     assert(ghost.state === 'mismatch' && /ghost/.test(ghost.mismatches[0].detail), 'a file the worktree didn\'t change is a mismatch');
     const red = cc.createClaimCheck({ run: fakeRun({ diff: 'app/a.js\0', untracked: '', head: HEAD }), laneOf: () => lane,

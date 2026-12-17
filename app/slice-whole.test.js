@@ -51,7 +51,7 @@ test('a value that is not a string is cut as its text', () => {
 const fs = require('node:fs');
 const path = require('node:path');
 const PLAIN_CUTS = {
-  'composer/claim-check.js': ['files.slice(0, MAX_LISTED)', 'failed.slice(0, 5)', 'pending.slice(0, 5)'], // file and check-name lists (arrays), not text; each name and the joined line are cut whole by oneLine (sliceWhole)
+  'composer/claim-check.js': ['files.slice(0, MAX_LISTED)', 'failed.slice(0, 5)', 'pending.slice(0, 5)', "'pass').slice(0, 3)", 'passed.slice(0, 3)'], // file and check-name lists (arrays), not text; each name and the joined line are cut whole by oneLine (sliceWhole)
   'composer/contracts.js': ['issues\n    .slice(0, 5)'], // a schema's issue list (an array), not text
   'composer/codex-review.js': ['files_changed.slice(0, 5)', 'all.slice(0, MAX_FINDINGS)'], // a receipt's changed-file list and the findings list (arrays)
   'composer/dispatch-policy.js': ['shared.slice(0, 50)', 'shared.slice(0, 3)'], // a lane's shared files (arrays)

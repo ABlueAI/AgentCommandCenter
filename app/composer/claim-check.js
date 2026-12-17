@@ -101,7 +101,8 @@ const CI_PASS = new Set(['success', 'neutral', 'skipped']);
 const CI_FAIL = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure', 'stale']);
 
 // json: GitHub's answer to GET /repos/{owner}/{repo}/commits/{head}/check-runs (one page).
-// -> { state: 'ok', head, summary: 'pass' | 'fail' | 'pending' | 'none', failed: [names], pending: [names] }
+// -> { state: 'ok', head, summary: 'pass' | 'fail' | 'pending' | 'none', failed: [names], pending: [names],
+//      passed: [names of runs that succeeded; skipped and neutral ones are not evidence] }
 //    or { state: 'unreadable', reason }. A partial listing is unreadable, never read as complete.
 function ciFromCheckRuns(json, head) {
   const fail = (reason) => ({ state: 'unreadable', reason: `CI unreadable: ${oneLine(reason, 250)}` });
@@ -110,17 +111,18 @@ function ciFromCheckRuns(json, head) {
   if (!Number.isInteger(json.total_count) || json.total_count !== json.check_runs.length) {
     return fail(`the answer lists ${json.check_runs.length} of ${sliceWhole(String(json.total_count), 12)} check runs`);
   }
-  const failed = [], pending = [];
+  const failed = [], pending = [], passed = [];
   for (const run of json.check_runs) {
     if (!run || typeof run !== 'object' || typeof run.name !== 'string') return fail('a check run has no name');
     if (run.head_sha !== head) return fail(`check run "${oneLine(run.name, 80)}" is for another commit`);
     const name = oneLine(run.name, 120);
     if (run.status !== 'completed') { pending.push(name); continue; }
     if (CI_FAIL.has(run.conclusion)) failed.push(name);
+    else if (run.conclusion === 'success') passed.push(name);
     else if (!CI_PASS.has(run.conclusion)) return fail(`check run "${name}" has an unknown conclusion`);
   }
   const summary = json.check_runs.length === 0 ? 'none' : failed.length ? 'fail' : pending.length ? 'pending' : 'pass';
-  return { state: 'ok', head, summary, failed, pending };
+  return { state: 'ok', head, summary, failed, pending, passed };
 }
 
 // receipt: a V4a receipt (contracts.Receipt, already checked). git: readGitChanges()'s answer. ci:
@@ -161,6 +163,15 @@ function compareReceipt(receipt, git, ci) {
   } else if (ci.summary === 'none' && (claimsGreen || receipt.tests.length > 0)) {
     // "done" or a passing test with no CI run behind it is never green.
     notChecked.push('CI has no check runs on this head');
+  } else if (ci.summary === 'pass' && claimsGreen && !(Array.isArray(ci.passed) && ci.passed.length)) {
+    // Skipped or neutral checks ran nothing: they are no evidence for "done" or a passing test.
+    notChecked.push('CI ran no check that passed on this head (only skipped or neutral ones)');
+  } else if (ci.summary === 'pass' && saysPass) {
+    // A green head doesn't show that the tests the receipt names ran: nothing ties a test command to
+    // a check run, so the test claim is named as not checked rather than confirmed (Codex's P2 on
+    // 1fd68cc). A receipt that only says "done" is checked against CI as a whole.
+    const named = receipt.tests.filter((t) => t.result === 'pass').slice(0, 3).map((t) => t.command).join(', ');
+    notChecked.push(oneLine(`the receipt's passing tests are not matched to CI's checks (${named}); CI passed: ${ci.passed.slice(0, 3).join(', ')}`, REASON_MAX_CHARS));
   }
   const state = mismatches.length ? 'mismatch' : notChecked.length ? 'not_checked' : 'match';
   return { state, mismatches, not_checked: notChecked };

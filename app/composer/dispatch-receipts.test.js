@@ -524,7 +524,7 @@ async function main() {
     ci.summary = 'pass'; ci.failed = [];
     const again = await r.core.handle('c1', 'read_receipt', { pane_id: pane });
     const amber = r.events.filter((e) => e.type === 'claim_check' && e.pane_id === pane).pop();
-    assert(again.ok.claim_check.state === 'not_checked' && amber.mark.tone === 'amber' && amber.mark.text === 'not cross-checked (git unreadable: index locked)', 'git unreadable marks the node "not cross-checked (reason)", never checked');
+    assert(again.ok.claim_check.state === 'not_checked' && amber.mark.tone === 'amber' && /^not cross-checked \(git unreadable: index locked(;|\))/.test(amber.mark.text), 'git unreadable marks the node "not cross-checked (reason)", never checked');
   }
   {
     const r = rig({ claimCheck: async () => { throw new Error('gh is not signed in'); } });
