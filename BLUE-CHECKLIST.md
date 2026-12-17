@@ -52,6 +52,7 @@ push" or "one more review run", so those are not listed here.
 
 **At every merge sitting (no step number; they recur):**
 
+- Approve a PR only in the sitting where you merge it (docs/DECISIONS.md, D-149).
 - Before you approve a Codex PR (a `codex/` branch), open its "Independent review (Opus)" comment's
   "Run by:" link and check it is a Claude session that reviewed that PR: the line alone can be
   forged (AGENTS.md "How work flows" step 3; docs/CODEX-BUILDER-LANE.md item 5).
@@ -2197,6 +2198,23 @@ refusal until it is done.
     as a follow-up on the PR (D-095, both conditions).
   - *Done when:* you tell any agent "step 118 done" with what the two reports said, or an agent finds a
     fenced pane running with the new hook and both reports as above. It ticks this with the date.
+
+## From your Duet decision (2026-12-17, D-151)
+
+- [ ] **119. Give Claude Duet the overnight foreman role.** **About 5 minutes** (builder's
+  estimate), in a computer browser, once this PR ("Decisions: Claude Duet as the overnight foreman
+  (D-151)") merges. Your decision of 2026-12-17 (docs/DECISIONS.md, D-151) has Duet keep the build
+  moving overnight through cloud sessions; docs/DUET.md says what it does and never does.
+  - Open Duet's own chat on the agents' Claude account and paste the block under "The instructions
+    Blue pastes into Duet" in docs/DUET.md, as it is on `main`.
+  - So check-ins also run overnight: on claude.ai/messages, open Settings and change Quiet hours so
+    they no longer cover the night (a short window, or none). Not verified: the exact menu names
+    (look for "Quiet hours" under Duet's or the notification settings), and whether the 5 set
+    check-in times then move into the night; if they don't, the first morning brief shows no
+    overnight actions, and you tell an agent.
+  - To stop it later: put the night back inside Quiet hours, or tell Duet "stop the foreman role".
+  - This is a set-up step, not a PC check (D-095).
+  - *Done when:* you tell any agent "step 119 done". It ticks this with the date.
 
 ## Coming up this month (the runner will ask when it gets there)
 

@@ -115,6 +115,8 @@ const REFUSAL_CODES = {
   // S95: the repository's build mode (off, steady, full tilt; app/build-mode.js).
   build_mode_limit: 'The repository\'s build mode does not allow this: too many lanes, a build-ahead too deep, or a bundle it does not allow.',
   build_mode_unreadable: 'The repository\'s build mode could not be read, so no new lane starts.',
+  // S83 (V6): `codex exec` takes its brief when it starts and ends by itself.
+  lane_runs_once: 'A Codex review lane takes its brief from the plan card when it starts and runs once; nothing is typed into it.',
 };
 const RefusalCode = z.enum(Object.keys(REFUSAL_CODES));
 const Refusal = z.strictObject({
