@@ -3,6 +3,21 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-17: Duet's credit work and pre-merge check (D-153)
+
+Blue said this on 2026-12-17, typed in this PR's own cloud session (verified as typed there), after
+a research report on Duet's promotional credit and on PRs #699 and #411, which he had this session
+hold as drafts. docs/DUET.md carries the change and BLUE-CHECKLIST.md step 120 his set-up. Merging
+this PR approves them and the readings below. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-153: Duet uses its credit to keep the build moving; spending plan usage on it is fine.** Duet adds its own read-only "credit work" tasks, day and night, which its promotional credit pays for, and keeps the overnight foreman role of D-151, whose cloud sessions run on Blue's plan limits (Anthropic's help center: "Claude Code sessions that Claude Duet starts" are not covered by the credit; verified 2026-12-17). It extends D-151; it replaces nothing in it. | "Let's max out duet for this period." · "It is fine that part of duet is spent on my usage instead. I don't care. I'd prefer to use the free credit instead but just want it to help us keep things moving which didn't happen last night. Adjust duets role as stated by you to maximize usage case." |
+| **D-153: PRs get a deeper check of their implications before Blue merges.** The first credit task is a pre-merge check of every ready agent PR against the hard rules, Blue's decisions and the sensitive areas (docs/DUET.md, "Credit work"). | "deep research about PRs needs to happen more often. I'm not sure how to implement that but it's like half of these don't even think about the implications before sending a pull request" |
+| **🤖 Claude decided: a confirmed conflict holds the PR.** When Duet's check finds a conflict on a ready PR, it tells Blue and the main chat and starts one cloud session with a fixed prompt. Only if that session confirms the conflict from the files does it convert the PR to draft, add `needs-blue` and post an `@ABlueAI needs Blue:` comment; it pushes nothing and changes nothing else. A draft can't be merged, which is the point: Blue said he "almost would have merged something" that broke his rules. | Builder's reading of D-153 and Blue's words in the session. |
+| **🤖 Claude decided: how the credit is paced.** Duet aims at about 95% of its 24-hour cap every day until the promotion ends (2027-01-08 11:59 PM PT, Anthropic's help center), because unused credit expires weekly. At the cap, the optional tasks (the stalled-work digest and research drafts) pause; the pre-merge check, the pacing monitor, the merge-order pre-check and the foreman keep going on plan limits. | Builder's reading of "max out duet" and "I'd prefer to use the free credit". |
+| **🤖 Claude decided: four small fixes from the D-151 PR's follow-ups go in here.** A TLDR whose "Ready to merge" line says yes counts as a ready source; a stuck session with no PR is skipped and reported; a merge-order source must be newer than every ready PR's last push and ready mark; the relayed facts about Duet carry a certainty label. | Builder's reading: direct follow-ups of #696, in the same file. |
+
 ## 2026-12-17: Claude Duet as the overnight foreman (D-151)
 
 Blue said this on 2026-12-17 in his main Mako chat; it reached this PR through that chat's hand-off
