@@ -1390,6 +1390,132 @@ console.log('rule gate: rework run 13 classes (commands bash builds or reads at 
     const r = gate.decide(bash('git diff --name-only | xargs node --check && gh pr comment 5 --body-file r.md'), env);
     assert(r.code === 2 && r.stderr.includes('comment (5) needs your acknowledgement') && !r.stderr.includes('xargs'), 'run 13: xargs before && doesn\'t make the next command unreadable');
   }
+  // Classes the builder found after run 13 by running more forms in bash with stub gh and git: a
+  // name that runs gh (an alias, `hash -p`, a copy or link of gh), interpreter code on stdin or
+  // attached to -c, variables that make a shell run a file, a script the same call writes, and gh
+  // and git aliases.
+  for (const [label, input] of [
+    ['alias g=gh', bash(`shopt -s expand_aliases\nalias g=gh\ng pr comment 5 --body-file r.md`)],
+    ['hash -p', bash(`hash -p "$(command -v gh)" g; g pr comment 5 --body-file r.md`)],
+    ['a link of gh', bash(`ln -sf "$(command -v gh)" ./g; ./g pr comment 5 --body-file r.md`)],
+    ['a copy of gh under another name', bash(`cp "$(command -v gh)" ./hub; hub pr comment 5 --body-file r.md`)],
+    ['a gh api write under another name', bash(`./g api repos/o/r/issues/5/comments -f body=x`)],
+    ['a push under another name', bash(`./g push origin main`)],
+    ['python -c with the code attached', bash(`python3 -c"import os; os.system('${H}')"`)],
+    ['node --eval= with the code attached', bash(`node --eval="require('child_process').execSync('${H}')"`)],
+    ['ENV with sh -i', bash(`ENV=cmds.txt sh -i -c :`)],
+    ['BASH_ENV', bash(`BASH_ENV=cmds.txt bash -c :`)],
+    ['PROMPT_COMMAND', bash(`PROMPT_COMMAND='${H}' bash -i -c :`)],
+    ['a script the call writes, sourced', bash(`printf '%s\\n' '${H}' > x.sh; . ./x.sh`)],
+    ['a script the call writes, run by bash', bash(`echo '${H}' > x.sh && bash x.sh`)],
+    ['a script the call writes, run by path', bash(`cp cmds.txt ./x.sh && ./x.sh`)],
+    ['gh alias set', bash(`gh alias set x 'pr comment 5 --body-file r.md'; gh x`)],
+    ['git -c alias with "!"', bash(`git -c alias.x='!${H}' x`)],
+    ['git config alias with "!"', bash(`git config alias.x '!${H}'; git x`)],
+  ]) {
+    const r = gate.decide(input, env);
+    assert(caught(r), `after run 13: a GitHub write through ${label} is refused`);
+  }
+  for (const cmd of ['docker push img:1', 'npm run test', 'node --version && gh pr view 5', 'git diff --name-only | xargs node --check',
+    'glab issue create --title x', 'alias ll=\'ls -l\'', 'git config user.name x', 'gh alias list', 'echo "{}" | node scripts/x.js', 'bash scripts/x.sh',
+    'ENV=production node app.js', "node tools/probe.js 'gh pr comment 5 --body-file r.md'", 'gh api repos/o/r/pulls/5 > out.md && diff <(cat out.md) out.md', "python3 - <<'EOF'\nopen('t.js', 'w').write('gh pr comment 5')\nEOF", 'python3 - <<\'EOF\'\nprint(1)\nEOF']) {
+    const r = gate.decide(bash(cmd), env);
+    assert(r.code === 0, `after run 13: ${cmd.split('\n')[0]} still passes`);
+  }
+  // Review run 14's findings (pr-reviewer, b77be30) and their neighbours.
+  for (const [label, input] of [
+    ['a run-time name under flock with gh pr new', bash(`flock /tmp/l "$(echo gh)" pr new --title t --body-file r.md`)],
+    ['a run-time name under flock with an option before the verb', bash(`flock /tmp/l "$(echo gh)" pr -R o/r comment 5 --body-file r.md`)],
+    ['a run-time name under taskset with repo deploy-key add', bash(`taskset -c 0 "$(echo gh)" repo deploy-key add k.pub`)],
+    ['$REPLY', bash(`read <<< 'gh pr comment'; $REPLY 5 --body-file r.md`)],
+    ['$_', bash(`: 'gh pr comment'; $_ 5 --body-file r.md`)],
+    ['${MAPFILE[0]}', bash(`mapfile -t <<< 'gh pr comment'; \${MAPFILE[0]} 5 --body-file r.md`)],
+    ['$BASH_REMATCH', bash(`[[ 'gh pr comment' =~ (.*) ]]; $BASH_REMATCH 5 --body-file r.md`)],
+    ['$OPTARG', bash(`getopts a: OPT -a 'gh pr comment'; $OPTARG 5 --body-file r.md`)],
+    ['a default value with a space', bash(`\${C:-gh pr} comment 5 --body-file r.md`)],
+    ['an indirect expansion', bash(`\${!G} pr comment 5 --body-file r.md`)],
+    ['a replacement with a space', bash(`\${C/x/gh pr} comment 5 --body-file r.md`)],
+    ['a replacement whose last part reads as git', bash(`\${C/x/git push} origin main`)],
+    ['a replacement whose last part reads as echo', bash(`\${C/x/echo gh} pr comment 5 --body-file r.md`)],
+    ['a default with an expansion', bash(`\${C:-gh\${IFS}pr} comment 5 --body-file r.md`)],
+    ['a list of variable names', bash(`gh=1; \${!g*} pr comment 5 --body-file r.md`)],
+    ['a default under a variable the call sets', bash(`C='gh pr'; \${C:-x} comment 5 --body-file r.md`)],
+    ['an open bracket the parser splits', bash(`touch gh; g[h y] pr new --title t --body-file r.md`)],
+    ['a brace list as the program', bash(`{gh,pr} comment 5 --body-file r.md`)],
+    ['a pattern matching two files', bash(`touch gh pr; [gp][hr] comment 5 --body-file r.md`)],
+    ['a pattern under taskset', bash(`taskset 1 [gp][hr] comment 5 --body-file r.md`)],
+    ['a run-time verb under flock', bash(`flock /tmp/l "$G" pr "$V" 5 --body-file r.md`)],
+    ['a run-time verb under another name', bash(`./g pr "$V" 5 --body-file r.md`)],
+    ['a run-time verb with a number under another name', bash(`./g run "$V" 123`)],
+    ['a run-time verb with a number under flock', bash(`flock /tmp/l "$G" issue "$V" 7`)],
+    ['a run-time verb with no target under flock (pr ready on the branch)', bash(`flock /tmp/l "$G" pr "$V"`)],
+    ['a run-time verb with a name under flock (secret set)', bash(`flock /tmp/l "$G" secret "$V" TOKEN`)],
+    ['a run-time verb with a tag under flock (release create)', bash(`flock /tmp/l "$G" release "$V" "$TAG"`)],
+    ['a run-time verb with a run id under another name', bash(`./g run "$V" 123`)],
+    ['gh pr new under another name', bash(`./g pr new --title t --body-file r.md`)],
+    ['an option between group and verb under another name', bash(`./g pr -R o/r comment 5 --body-file r.md`)],
+  ]) {
+    const r = gate.decide(input, env);
+    assert(caught(r), `run 14: a GitHub write through ${label} is refused`);
+  }
+  {
+    // A shell that xargs runs keeps xargs's flag: its gh's words may come from stdin.
+    const r = gate.decide(bash(`echo '--body-file x.md' | xargs bash -c 'gh pr comment 5 "$@"' _`), acked());
+    assert(r.code === 2 && r.stderr.includes('xargs adds words from stdin'), 'run 14: gh in a shell that xargs runs is refused as unreadable');
+    // A subscript skip stops at the first `]`.
+    const r2 = gate.decide(bash(`A[x y] gh pr comment 5 --body-file 'r]=x'`), env);
+    assert(r2.code === 2, 'run 14: a word with "]=" later in the call doesn\'t make the gate skip past gh');
+  }
+  for (const cmd of ['npm --prefix "$DIR" run test', 'npm --prefix "$DIR" cache clean', 'python3 x.py release 1.0', './build.sh run tests',
+    'flock /tmp/l cp *.js dist/', 'ls {a,b}.txt', 'echo "${HOME:-/tmp}"', 'node "${SCRIPT}" --run', 'cp ${SRC:-a.txt} b.txt',
+    'for f in *.js; do node --check "$f"; done', '"$PWD/node_modules/.bin/eslint" .',
+    'npm --prefix "$DIR" run "$SCRIPT"', 'uv run "$X"', 'go run "$F"', 'pipenv run "$CMD"', 'taskset -c 1 "$BIN" run "$ARG"',
+    './scripts/release.sh release "$VERSION"', '${CC:-gcc} -o x x.c', '"${JAVA_HOME}/bin/java" -jar app.jar', 'echo "${FILE%.md}.html"']) {
+    const r = gate.decide(bash(cmd), env);
+    assert(r.code === 0, `run 14: ${cmd} still passes`);
+  }
+  // gh reads its command the way cobra does: an option before the group or the verb takes the next
+  // word as its value (verified with gh 2.89), and a first word that isn't one of gh's commands runs
+  // an alias or an extension. git's --config-env and --attr-source take the next word too. (Found
+  // by the builder after review run 14.)
+  for (const [cmd, want] of [['gh pr --body x comment 5', 'comment'], ['gh --body x pr comment 5', 'comment'],
+    ['gh pr -R o/r --body x comment 5', 'comment'], ['gh -R o/r pr ready 5', 'pr-ready'], ['gh pr --title t --body x create', 'pr-create'],
+    ['gh -X POST api repos/o/r/issues/5/comments -f body=x', 'comment'], ['gh agent-task create x', 'write'], ['gh agents create x', 'write'],
+    ['gh issue new --title t --body x', 'comment'], ['gh pr new --title t --body x', 'pr-create'],
+    ['gh agent-task create -a my "fix it"', 'write'],
+    ['git --config-env core.pager=HOME push origin main', 'push'], ['git --attr-source HEAD push origin main', 'push']]) {
+    const hit = gate.classifyShell(cmd, 'bash', '/')[0];
+    assert(hit && hit.action === want, `after run 14: ${cmd} is read as ${want}`);
+  }
+  assert((gate.classifyShell('gh pr --body x comment 5', 'bash', '/')[0] || {}).pr === '5', 'after run 14: the PR number is found after an option before the verb');
+  const task = gate.classifyShell('gh agent-task create -a my "fix it"', 'bash', '/')[0];
+  assert(task && Array.isArray(task.text) && task.text.includes('fix it'), 'after run 14: an agent task\'s description is read as text going to GitHub');
+  for (const [label, input] of [
+    ['gh\'s default alias', bash(`gh co 5`)], ['an alias', bash(`gh y 5`)], ['an extension', bash(`gh ext exec y`)],
+    ['an extension (alias of the group)', bash(`gh extensions exec y`)], ['gh copilot', bash(`gh copilot -p x`)],
+    ['an option made at run time before the verb', bash(`gh pr -$O r.md comment 5`)],
+    ['options before the verb under flock', bash(`flock /tmp/l "$(echo gh)" pr -R o/r --body-file r.md comment 5`)],
+    ['a git alias set from a variable', bash(`git --config-env alias.y=A y`)], ['a git alias whose value is made at run time', bash(`git -c "alias.y=$A" y`)],
+    ['a git alias set through the environment', bash(`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.y GIT_CONFIG_VALUE_0='!gh pr comment 5' git y`)],
+    ['git config with a value made at run time', bash(`git config alias.y "$A"; git y`)],
+    ['node -e with an option before the group', bash(`node -e "require('child_process').execSync('gh -R o/r pr comment 5 --body-file r.md')"`)],
+    ['python -c with an option and its value before the group', bash(`python3 -c "import os; os.system('gh --body-file r.md pr comment 5')"`)],
+  ]) {
+    const r = gate.decide(input, env);
+    assert(caught(r), `after run 14: a GitHub write through ${label} is refused`);
+  }
+  {
+    // A long run of options in interpreter code is read quickly (no regular-expression blow-up).
+    const t0 = Date.now();
+    const r = gate.decide(bash(`node -e "console.log('gh ${'-a '.repeat(3000)}x')"`), env);
+    assert(r.code === 0 && Date.now() - t0 < 2000, 'after run 14: a long run of options in interpreter code is read in under 2 seconds');
+  }
+  for (const cmd of ['gh pr view 5', 'gh -R o/r pr view 5', 'gh pr --repo o/r view 5', 'gh api repos/o/r/pulls/5', 'gh --version', 'gh help pr', 'gh auth status',
+    'gh run view 123 --log', 'gh search prs x', 'gh pr ls', 'gh pr co 5', 'gh label ls', 'gh cs list', 'gh ext list', 'gh rs list', '"$PYTHON" script.py run 5', '"$NODE" app.js run 3',
+    "find . -name '*.md' -exec grep -l run {} +", 'git --no-pager log -1', 'git -c core.pager=cat log -1', 'git config --get alias.co', 'git -c alias.st=status st']) {
+    const r = gate.decide(bash(cmd), env);
+    assert(r.code === 0, `after run 14: ${cmd} still passes`);
+  }
   // Where the gate can read the write, it names it.
   let r = gate.decide(bash(`function f { ${H}; }; f`), env);
   assert(r.code === 2 && r.stderr.includes('comment (5) needs your acknowledgement'), 'a write inside function NAME { } is read and needs its acknowledgement');
