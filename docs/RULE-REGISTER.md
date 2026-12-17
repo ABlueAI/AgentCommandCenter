@@ -121,6 +121,7 @@ file group) per session.
 | RL-1 | One scope per PR (up to 5 related issues as a stated bundle); outside problems become follow-ups. | The review loop | **One scope per PR.** The PR's stated scope | push | pr-reviewer |
 | RL-2 | Run 1 is one complete audit, each finding ranked. | The review loop | **Run 1 is a complete audit.** The reviewer | review | pr-reviewer |
 | RL-3 | Severity scale CRITICAL, HIGH, MEDIUM, LOW, with Blue's CRITICAL definition. | The review loop | **Severity scale: CRITICAL, HIGH, MEDIUM, LOW** (Blue, 2026-11-16; | review | pr-reviewer |
+| RL-13 | A way past a hook that reads command text ranks MEDIUM at most when a verified wall outside the hook (GitHub's rules on `main`, a token's limits, a separate Windows user) stops the result under every login; it closes by naming the wall and filing an issue (D-138). | The review loop | **A way past a hook that reads command | review | pr-reviewer; security-reviewer |
 | RL-4 | A CRITICAL finding: fix in the next batch, keep draft, needs-blue label, tell Blue at once; secrets need Blue first. | The review loop | **How a CRITICAL finding is handled** (builder's reading | review; comment | pr-reviewer |
 | RL-5 | Lower-case high, medium and low name the same levels; a CRITICAL blocks like a high. | The review loop | Elsewhere in this file, lower-case "high", "medium" and | review | pr-reviewer |
 | RL-6 | Fix all high and medium findings in one push; lows go to Follow-ups; then a delta run. | The review loop | **Fix in one batch.** The builder fixes or | push | pr-reviewer |
