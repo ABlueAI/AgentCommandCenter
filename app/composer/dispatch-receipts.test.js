@@ -78,7 +78,7 @@ function rig(o = {}) {
     sleep: async () => {}, log, confirmMs: 500, pollMs: 250,
     onNotDelivered: (i) => events.push({ type: 'not_delivered', ...i }), isPaused: () => core.isPaused(),
   });
-  core = createDispatchCore({
+  core = createDispatchCore({ unguardedAdaptersForTests: true,
     log, adapters: { claude: adapter }, repos: () => ['AgentCommandCenter'], sendPath,
     sleep: async (ms) => { clock.t += ms; }, now, randomId: () => `id${++ids}`,
     onEvent: (e) => events.push(e), worktreeOf: () => '/w/AgentCommandCenter', watch,

@@ -212,7 +212,9 @@ Total: 6.5 days without D4, 8 with it (builder's reading).
   🤖 builder's default (D-090).
 - **LLM Guard: not adopted** (archived 2026-07-09; a BAAI default model). Its detector role goes to
   D4 and its secret masking to `detect-secrets` or S48's scanner. 🤖 builder's default (D-090);
-  🔴 it departs from a project Blue named, so Blue can overrule.
+  🔴 it departs from a project Blue named, so Blue can overrule. For S93 this is superseded by
+  [OSS-llm-guard.md](OSS-llm-guard.md): a FORK of LLM Guard's Secrets and PromptInjection scanners
+  (named parts, with their tests), which keeps both roles inside LLM Guard's own code and model.
 - **LlamaFirewall: FORK (a port)** of `LlamaFirewall/src/llamafirewall/scanners/hidden_ascii_scanner.py`
   at `55ff24c1baa317094bdde042c77bf5aac01eec84` (MIT) and its 2 tests in
   `LlamaFirewall/tests/test_hidden_ascii_scanner.py` into D2 (S94), credited; AlignmentCheck stays
