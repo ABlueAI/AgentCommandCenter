@@ -84,6 +84,11 @@ for (const [name, total, open] of [['mixed11', 11], ['needsFirst11', 11], ['idle
   eq(grid.groupCards, grouped, open ? 'the open groups\' worktrees have cards' : 'closed groups have no cards');
   eq(grid.headings, open ? 5 : 0, open ? 'three group headings plus Codex and Claude' : 'no group headings');
   assert(grid.liveFirst === true, 'live cards come first');
+  // S47 x S73: every card carries its branch-status line, and the fixed card height leaves room for
+  // it and the path line above it (neither squeezed, nothing past the card's bottom edge).
+  eq(grid.withStatusLine, grid.cards, 'every card has its branch-status line');
+  eq(grid.squeezed, 0, 'no line on any card is squeezed by the card height');
+  eq(grid.overflowing, 0, 'no line on any card runs past the card\'s bottom');
   assert(grid.fully + grid.cut <= MAX, `the grid has at most ${MAX} cards in view (${grid.fully} whole, ${grid.cut} cut)`);
   const cardCount = total + grouped;
   if (cardCount > MAX) assert(grid.scrolls === true, 'the grid scrolls for the rest');

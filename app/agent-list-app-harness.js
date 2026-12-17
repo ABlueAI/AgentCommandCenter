@@ -97,7 +97,12 @@ const MEASURE = `(() => {
         if (q.top >= gr.top - EPS && q.bottom <= gr.bottom + EPS) gFully += 1;
         else if (q.bottom > gr.top + EPS && q.top < gr.bottom - EPS) gCut += 1;
       }
-      return { shown: true, cards: cards.length, groupCards: cards.filter((c) => c.hasAttribute('data-group')).length, headings: g.querySelectorAll('.agent-grid-heading').length, liveFirst: cards.findIndex((c) => c.hasAttribute('data-group')) === -1 || cards.slice(cards.findIndex((c) => c.hasAttribute('data-group'))).every((c) => c.hasAttribute('data-group')), fully: gFully, cut: gCut, scrolls: g.scrollHeight > g.clientHeight, clientHeight: g.clientHeight, capPx: parseFloat(getComputedStyle(g).maxHeight), columns: getComputedStyle(g).gridTemplateColumns.split(' ').length };
+      return { shown: true, cards: cards.length, groupCards: cards.filter((c) => c.hasAttribute('data-group')).length, headings: g.querySelectorAll('.agent-grid-heading').length, liveFirst: cards.findIndex((c) => c.hasAttribute('data-group')) === -1 || cards.slice(cards.findIndex((c) => c.hasAttribute('data-group'))).every((c) => c.hasAttribute('data-group')), fully: gFully, cut: gCut, scrolls: g.scrollHeight > g.clientHeight, clientHeight: g.clientHeight, capPx: parseFloat(getComputedStyle(g).maxHeight), columns: getComputedStyle(g).gridTemplateColumns.split(' ').length,
+        // Each card's own lines at their natural height inside the card: a line squeezed by the
+        // fixed card height (its box shorter than its content) or pushed past the card's bottom.
+        squeezed: cards.reduce((n, c) => n + Array.from(c.children).filter((k) => k.getBoundingClientRect().height + EPS < k.scrollHeight).length, 0),
+        overflowing: cards.reduce((n, c) => { const q = c.getBoundingClientRect(); return n + Array.from(c.children).filter((k) => k.getBoundingClientRect().bottom > q.bottom + EPS).length; }, 0),
+        withStatusLine: cards.filter((c) => c.querySelector('.branch-status')).length };
     })(),
   };
 })()`;
