@@ -31,6 +31,7 @@
 // forever. S80's launcher must leave no start-up prompt (workspace trust, login) for that paste to
 // answer.
 
+const { sliceWhole } = require('../slice-whole');
 const CONFIRM_MS = 8000; // "re-check within about 8 seconds"
 const POLL_MS = 250;
 const MAX_RETRIES = 2; // "at most 2 retries"
@@ -96,7 +97,7 @@ function createSendPath(deps) {
 
   // Records a refusal and returns the message to show, naming a failed log write.
   function recordRefusal(paneId, code, message) {
-    const res = d.log.append({ kind: 'refusal', tool: 'send_brief', pane_id: paneId, code, message: message.slice(0, 500) });
+    const res = d.log.append({ kind: 'refusal', tool: 'send_brief', pane_id: paneId, code, message: sliceWhole(message, 500) });
     return res && res.ok === true ? message : `${message} (refusal not recorded: ${(res && res.reason) || 'no answer from the event log'})`;
   }
   function notDelivered(paneId, code, message, unsent) {

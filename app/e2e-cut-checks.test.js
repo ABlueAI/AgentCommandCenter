@@ -125,6 +125,13 @@ assert(SCENARIOS.every((s) => typeof s.run === 'function' && Array.isArray(s.ste
   assert(!/ROUTINES_URL\s*\}\s*=\s*require/.test(src) && !/of BUNDLE_ENTRIES\b|BUNDLE_ENTRIES\.map\(\(e\) => e\.label\)/.test(src),
     'the scenarios take the expected bundle and routines page from their own literals, not from the code they test');
   assert(EXPECTED_BUNDLE.length === 7 && EXPECTED_ROUTINES_URL === 'https://claude.ai/code/routines', 'the seven bundle links and the routines page of steps 29 and 41');
+  // #643: app/authority-level.test.js checks the step-40 table against authorityArgs, so the table
+  // must stay written out (not built from the code it checks) and be the one the scenario reads.
+  assert(!/require\([^)]*(authority-level|safe-phrase)/.test(src),
+    'the step-40 table is written out, not read from authority-level.js or safe-phrase.js');
+  const panes = SCENARIOS.find((s) => s.id === 'claude-panes-stub');
+  assert(panes && panes.run.toString().includes('Object.entries(EXPECTED_LEVEL_ARGS)'),
+    'the claude-panes-stub scenario checks each level against EXPECTED_LEVEL_ARGS, the table npm test checks');
   const runner = fs.readFileSync(path.join(__dirname, 'e2e', 'cut-checks.js'), 'utf8');
   assert(/getPath\(k\)/.test(runner) && /profile isolation did not take effect/.test(runner),
     'every launch asks Mako for its folders and stops if one is outside the scenario folder');

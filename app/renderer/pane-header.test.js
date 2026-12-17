@@ -64,7 +64,7 @@ eq(H.launchNotice({ cli: 'claude', authority: 'high' }), H.HIGH_LAUNCH_NOTICE, '
 assert(/^\[authority\] High: [^\n]*default mode[^\n]*Mako presses Shift\+Tab[^\n]*auto mode[^\n]*says here whether that worked \(issues #503, #510\)\.\n$/.test(H.HIGH_LAUNCH_NOTICE), 'the notice is one Logs line naming default mode, the keystrokes Mako sends, that it reports the outcome, and the issues');
 assert(!/three times/.test(H.HIGH_LAUNCH_NOTICE) && !/three times/.test(titleOf('high')), 'neither tells Blue to press the keys himself any more (#510)');
 eq(H.launchNotice({ cli: 'claude', authority: 'high', readOnly: true }), null,
-  'a read-only role at High (reviewer, codebase-scout) gets none: with only Read, Grep and Glob, auto mode changes nothing for it (#517), and main does not switch it (#510)');
+  'a read-only role at High (reviewer, codebase-scout) gets none: with only Read, Grep and Glob, the gain of auto mode (edits and commands without a prompt) does not apply, though a read outside its folder may still ask in default mode (#517), and main does not switch it (#510)');
 eq(H.launchNotice({ cli: 'claude', authority: 'high', readOnly: false }), H.HIGH_LAUNCH_NOTICE, 'an explicit readOnly: false (Builder) still gets it');
 eq(H.launchNotice({ cli: 'claude', authority: 'high', fenced: true }), null, 'a fenced role at High gets none: main sends it no mode');
 eq(texts(H.describeTags({ cli: 'claude', authority: 'high', fenced: true, branch: 'b' })), ['b', 'fenced'], 'a fenced role shows "fenced", not a level');

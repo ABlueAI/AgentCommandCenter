@@ -241,6 +241,10 @@ section('S54 Video Scout: 16-bit PCM conversion and the shared failure wording')
     'any other failure says transcription failed and why');
   assert(describeTranscriptionError(new Error('x'.repeat(500))).length === 'transcription failed: '.length + 300,
     'the reason is bounded to 300 characters');
+  const shark = '\u{1F988}';
+  const cut = describeTranscriptionError(new Error('x'.repeat(299) + shark + 'tail'));
+  assert(cut === 'transcription failed: ' + 'x'.repeat(299) && !/[\ud800-\udfff]/.test(cut),
+    'an emoji across the 300-character cut is dropped whole, never split (#648)');
 }
 
 // ══════════════════════════════════════════════════════════════════════════════

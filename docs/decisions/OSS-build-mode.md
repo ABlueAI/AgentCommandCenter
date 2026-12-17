@@ -61,7 +61,7 @@ This record was written before D-125 was recorded in the repo (PR #547). The sam
   ends or pacing, and both are being shut down.
 - **Measured test (D-125 item 3).** The baseline is how Mako paces lanes today, with no mode in the
   app: the settings D-114, D-115 and D-116 keep by hand in AGENTS.md, the runner's stored prompt and
-  the sweeper's schedule, and from 2026-12-17 the main chat's "steady by hand" (docs/PLAN-1.1.md, "S95
+  the sweeper's schedule, and from 2026-12-13 (D-131) the main chat's "steady by hand" (docs/PLAN-1.1.md, "S95
   details", "Until S95 is built"). Nothing there refuses a lane over the limit, and an end date is
   remembered by a person. S95 ships only if it is at least as good as that baseline (D-125's words),
   measured on the S95 row's "Done when" tests, which include: a lane over the mode's limit, a

@@ -1,5 +1,5 @@
 {
-  "_about": "S75 (PR #437): every lockfile entry the MCP TypeScript SDK and zod bring in, pinned by version, integrity and licence. app/quick-links-integration.test.js checks the lockfile against this list and sets these entries aside; resolved with npm install --before=2026-11-21 (docs/decisions/OSS-composer.md, S75).",
+  "_about": "S75 (PR #437): every lockfile entry the MCP TypeScript SDK and zod bring in, pinned by version, integrity and licence. app/quick-links-integration.test.js checks the lockfile against this list and sets these entries aside; resolved with npm install --before=2026-11-21 (docs/decisions/OSS-composer.md, S75), except cross-spawn 7.1.2, bumped later (issue #491).",
   "packages": {
     "node_modules/@hono/node-server": [
       "2.1.11",
