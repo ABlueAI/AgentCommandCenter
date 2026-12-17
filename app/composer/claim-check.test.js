@@ -327,6 +327,13 @@ function fakeRun(answers, calls) {
       assert(r.state === 'unreadable' && /^CI unreadable: /.test(r.reason) && re.test(r.reason), `${label} is "CI unreadable" with the reason (${r.reason})`);
     }
 
+    // The status call carries the diff's submodule flag (git-hardening.js DIFF_SAFETY_ARGS).
+    const scalls = [];
+    const rc = await cc.readCommitted({ run: fakeRun({ base: `${BASE_SHA}\n` }, scalls), dir: DIR, base: 'main', head: HEAD, env: { PATH: '/bin', GH_TOKEN: 'secret' } });
+    const st = scalls.find((c) => c.args.includes('status'));
+    assert(rc.state === 'ok' && st && st.args.join(' ') === `-C ${DIR} status --porcelain=v1 -z --untracked-files=normal --ignore-submodules=dirty`, 'the status call is pinned: porcelain, NUL-ended, untracked files, and --ignore-submodules=dirty');
+    assert(st.opts.env.GIT_CONFIG_COUNT && st.opts.env.GIT_ALLOW_PROTOCOL === 'none' && !('GH_TOKEN' in st.opts.env), 'the status call runs hardened, with no token');
+
     // GitHub's check runs for that head.
     const runs = { total_count: 1, check_runs: [{ name: 'App tests', status: 'completed', conclusion: 'success', head_sha: HEAD }] };
     const urls = [];
@@ -382,6 +389,62 @@ function fakeRun(answers, calls) {
     assert(/could not be read \(index locked\)/.test((await stateErr('p1', receipt())).not_checked.join()), 'a status that can\'t be read is "not checked", named');
     assert(urls.length === before, 'CI is not read when the head doesn\'t hold the turn\'s work');
     assert([ab, dv].every((a) => schemas.ClaimCheck.safeParse(a).success), 'and those answers fit the contract');
+    assert(!schemas.ClaimCheck.safeParse({ state: 'match', mismatches: [], not_checked: ['CI unreadable: x'] }).success, 'the contract refuses a "match" that still lists a part not checked, so it can never show green');
+  }
+
+  console.log('11. readCommitted with a real git and a submodule');
+  {
+    const { execFileSync } = require('child_process');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'claim-check-git-'));
+    try {
+      const markers = path.join(root, 'markers');
+      fs.mkdirSync(markers);
+      // Git runs this through its own sh; forward slashes keep the path one word there.
+      const mark = `echo ran > '${path.join(markers, 'sub-clean').split(path.sep).join('/')}'; cat`;
+      const gitIn = (dir) => (...args) => execFileSync('git', ['-C', dir, ...args], { stdio: 'pipe' }).toString();
+      const commit = (dir, msg) => gitIn(dir)('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', msg);
+      const src = path.join(root, 'sub-source');
+      const repo = path.join(root, 'repo');
+      execFileSync('git', ['init', '-q', '-b', 'main', src]);
+      fs.writeFileSync(path.join(src, 'c.txt'), 'three\n');
+      gitIn(src)('add', '.');
+      commit(src, 'Sub fixture');
+      execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'one\n');
+      gitIn(repo)('add', '.');
+      commit(repo, 'Base');
+      const base = gitIn(repo)('rev-parse', 'HEAD').trim();
+      gitIn(repo)('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', src, 'sub');
+      commit(repo, 'Add sub');
+      const head = gitIn(repo)('rev-parse', 'HEAD').trim();
+      // Only the submodule's own config names the command; the top repository's listing never shows it.
+      const sub = path.join(repo, 'sub');
+      gitIn(sub)('config', 'filter.evil.clean', mark);
+      fs.writeFileSync(path.join(sub, '.gitattributes'), '*.txt filter=evil\n');
+      const old = new Date('2001-01-01T00:00:00Z');
+      fs.utimesSync(path.join(sub, 'c.txt'), old, old); // stat-dirty, so a status that steps in re-reads it
+      const run = async (cmd, args, opts) => execFileSync(cmd, args, { env: opts.env, windowsHide: true, stdio: 'pipe' }).toString();
+      const planted = () => fs.readdirSync(markers);
+
+      const r = await cc.readCommitted({ run, dir: repo, base, head, env: process.env });
+      assert(r.state === 'ok', `a submodule with only dirty content counts as committed (${r.reason || 'ok'})`);
+      assert(planted().length === 0, 'readCommitted runs no command the submodule\'s own config names');
+      fs.utimesSync(path.join(sub, 'c.txt'), old, old);
+      gitIn(repo)('status', '--porcelain');
+      assert(planted().length === 1, 'the fixture is armed: plain git status runs it');
+      fs.rmSync(path.join(markers, 'sub-clean'));
+
+      // A moved gitlink is still an uncommitted change.
+      gitIn(sub)('config', '--unset', 'filter.evil.clean');
+      fs.rmSync(path.join(sub, '.gitattributes'));
+      fs.writeFileSync(path.join(sub, 'd.txt'), 'four\n');
+      gitIn(sub)('add', 'd.txt');
+      commit(sub, 'Move sub');
+      const moved = await cc.readCommitted({ run, dir: repo, base, head, env: process.env });
+      assert(moved.state === 'unreadable' && /not all committed/.test(moved.reason), `a moved gitlink still shows as uncommitted (${moved.reason})`);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   }
 
   console.log(`\ncomposer-claim-check: ${passed} passed, ${failed} failed`);

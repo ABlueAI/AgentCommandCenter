@@ -219,7 +219,9 @@ async function readCommitted({ run, dir, base, head, env }) {
   let baseSha, status;
   try {
     baseSha = await run('git', ['-C', dir, 'rev-parse', '--verify', '--end-of-options', `${base}^{commit}`], gitOpts(hardened.env));
-    status = await run('git', ['-C', dir, 'status', '--porcelain=v1', '-z', '--untracked-files=normal'], gitOpts(hardened.env));
+    // --ignore-submodules=dirty, as in the diff's safety flags (git-hardening.js); a moved gitlink
+    // still shows.
+    status = await run('git', ['-C', dir, 'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignore-submodules=dirty'], gitOpts(hardened.env));
   } catch (e) { return fail(`the worktree's state could not be read (${errText(e)})`); }
   if (typeof baseSha !== 'string' || typeof status !== 'string') return fail('git gave no text');
   if (baseSha.trim() === head) return fail('the turn\'s changes are not committed (the head is still the base)');

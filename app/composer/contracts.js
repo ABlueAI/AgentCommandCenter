@@ -267,7 +267,8 @@ const ClaimCheck = z.strictObject({
   })).max(400),
   not_checked: z.array(Text(300)).max(10),
 }).refine((c) => (c.state === 'mismatch') === (c.mismatches.length > 0), 'a claim check is "mismatch" exactly when it lists a mismatch')
-  .refine((c) => c.state !== 'not_checked' || c.not_checked.length > 0, 'a "not_checked" claim check names why');
+  .refine((c) => c.state !== 'not_checked' || c.not_checked.length > 0, 'a "not_checked" claim check names why')
+  .refine((c) => c.state !== 'match' || c.not_checked.length === 0, 'a "match" claim check has nothing left unchecked');
 const ReadReceiptOutput = receiptConsistent(z.strictObject({
   pane_id: Id,
   receipt_state: z.enum(['ok', 'unreadable', 'none']),
