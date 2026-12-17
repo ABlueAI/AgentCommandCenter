@@ -181,10 +181,11 @@ into R7, which edits AGENTS.md and the plan anyway; the move changes paths only,
 | `docs/AUDIT-test-runner-wiring.md`, `docs/AUDIT-SCOPE-environment-deployment.md` | Audits of 1.0-era commits; the test runners now find every suite themselves (inventory, "Tests") |
 | `docs/AUDIT-app-gate-reliability.md` | Still says "Status: **OPEN**" (opened 2026-08-21), with AGR-1 and AGR-2 "OPEN" |
 
-Proposed fix: move them with A1-1 into `docs/history/`, and list them in its index. Before the
-move, area 5's pass checks whether AGR-1 and AGR-2 are tracked by an issue or a plan row; if
-neither, the move PR files one issue for them (not verified yet; check:
-`gh api "search/issues?q=repo:ABlueAI/AgentCommandCenter+AGR-1"`). `scripts/merge-gate.ps1`
+Proposed fix: move them with A1-1 into `docs/history/`, and list them in its index. AGR-1 and
+AGR-2 are tracked nowhere else (verified 2026-12-17: GitHub issue search for "AGR-1" and "app-gate"
+finds no issue for them, and `git grep` finds them only in this audit and two historical handoffs),
+so the move PR first files one issue for them, or records that the E2E harness they describe is
+gone (area 3 checks). `scripts/merge-gate.ps1`
 still names docs/MERGE-GATE.md; area 3 checks whether that script still runs anywhere.
 
 **A1-7 (MEDIUM, docs, rule files).** `docs/COMMANDER.md` describes the H1 commander (plan row S67)
@@ -228,13 +229,35 @@ The 13 that read one, by what they check (a read of each file's asserts):
 Counts of string checks are `grep -c` of `includes(`, `match(` and `indexOf(` per file, a rough
 size, not a count of asserts.
 
+## Area 5: old `needs-blue` drafts (2026-12-17, about 19:30 UTC)
+
+The 10 from A1-4, each with the open ask (the latest "needs Blue" comment or TLDR line, read on
+GitHub's REST API that time; `ABlueAI` has answered none of them since) and a recommendation for
+Blue's evening sitting. Closing one is his call ("Deciding without asking"); these are
+recommendations only, builder's reading.
+
+| PR | Waits on | `main` | Recommendation |
+|---|---|---|---|
+| #134 S24, HighLevel watcher (opened 2026-10-28) | One design choice, asked 2026-10-28 | conflicts | Close, and re-open from `main` when S24 is next; seven weeks of drift make a rebuild cheaper than a merge. |
+| #169 Agent account safety (2026-11-11) | `main` conflict in AGENTS.md and BLUE-CHECKLIST.md; its rules overlap R6's register | conflicts | Close; R6 (#676) now carries the rule guards. Anything R6 lacks goes to an issue. |
+| #170 S35, mako-token and gh shim (2026-11-11) | A sensitive fix in `account-guard.js` and review runs past its cap | conflicts | Keep only if Blue wants S35 in 1.1; otherwise close and move S35 to the 1.2 queue (a plan change). |
+| #226 Runner refresh (2026-11-24) | Removing 6 test pins (only Blue may) | conflicts | Close: D-129's workers replaced the runner's build role, and R4 rewrites the routing. |
+| #342 Fix #279, required check sources (2026-11-27) | Blue confirming a repository setting | blocked | Keep: a two-minute answer on its 2026-11-27 comment finishes it. |
+| #402 S73, agent-list redesign (2026-12-03) | `main` conflict in `app/renderer/app.js` and an e2e file | conflicts | Keep if S73 stays in 1.1; Blue's word lets the next worker merge `main`. |
+| #544 D-118 answers (2026-12-09) | Where the supervisor tick's prompt lives on H1 | blocked | Close or cut to what still holds: D-139 retired the H1 ticks for cloud routines, so the H1 question is moot (builder's reading). |
+| #545 Fix #389, Web Scout WebSearch (2026-12-09) | `main` conflict in `app/main.js` and three tests | conflicts | Keep; Blue's word lets the next worker merge `main` (a sensitive area, so it can't without it). |
+| #546 Fix #422, delete own one-off routines (2026-12-09) | Blue's own answer on #422 (relayed via D-118, not verified) | blocked | Keep; it needs his one-line answer on #422. |
+| #632 Fix #626, IPC gate test strip (2026-12-10) | One more review run for Codex's P2 | blocked | Keep; "one more run on #632" finishes it. |
+
+Mergeable states are GitHub's `mergeable_state` ("dirty" written as "conflicts").
+
 ## Next passes (each a worker run, in this order)
 
 1. Area 1: done ("Area 1" above).
 2. Area 2: done ("Area 2" above); its fixes go to R7 (A1-3).
 3. Area 3: dead code and unused exports, file by file in `app/` (main process first).
 4. Area 4: RUNNER.md and SWEEPER.md against D-129 (what the workers replaced).
-5. Area 5: the open-PR list with recommendations.
+5. Area 5: done ("Area 5" above).
 6. The fixes that need no decision from Blue, as their own small PRs, each citing its finding here;
    then Codex's review of this report.
 
