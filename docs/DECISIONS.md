@@ -2,6 +2,30 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+## 2026-12-17: Blue's decisions of 2026-12-12 to 2026-12-17 (D-139 to D-148)
+
+Blue decided these between 2026-12-12 and 2026-12-17 in his main Mako chat. They reached this PR
+through that chat's hand-off to this cloud session on 2026-12-17, which relays most of them as
+summaries: a line without quotation marks is relayed by the main chat, not verified as Blue's
+words. The quoted words are as the hand-off gave them. Facts checked on GitHub or a project's own
+page say so. The plan's side is one note on row S93 in docs/PLAN-1.1.md (D-144), so this is a
+`plan-change` PR; merging it approves that note and the readings below. 🤖 marks lines that are
+the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-139: the local scheduled ticks on H1 are retired.** Cloud routines and cloud sessions do that work instead. This PR changes no other plan row or checklist step for it; the ones that now look stale are listed as follow-ups in this PR. | Relayed by the main chat, not verified as his words. |
+| **D-140: Mako is for all of Blue's devices.** H1 stays the Windows build machine, but Mako is meant for every device Blue uses, not one PC. | Relayed by the main chat, not verified as his words. |
+| **D-141: agents run on their own Claude account.** Blue's personal use moves to a separate account later; that move is parked until he asks for it. | Relayed by the main chat, not verified as his words. |
+| **D-142: agents never get access to Blue's personal files.** This is permanent: no agent, routine, session or Mako pane is given access to Blue's personal files, now or later, and no plan row, PR or checklist step may ask for it. | On whether this is ever allowed: "ever" (2026-12-17). The rest relayed by the main chat, not verified as his words. |
+| **D-143: FIDES is Blue's choice against hidden instructions in untrusted text.** That is plan row S92 (trusted and untrusted data tags, a FIDES port). | Relayed by the main chat, not verified as his words. |
+| **D-144: S93 (LLM Guard) is checked again before it is built.** LLM Guard was archived by its makers on 2026-07-09 (verified: its GitHub page, github.com/protectai/llm-guard, read 2026-12-17, shows "This repository was archived by the owner on Jul 9, 2026. It is now read-only."; its README says the project and its models "are no longer under active development or maintained"). Row S93's builder runs the OSS-first check again (a maintained alternative, or a FORK) and records the verdict before building. Draft PR #652, built on LLM Guard, is affected. This entry doesn't pick the replacement. | Relayed by the main chat, not verified as his words. |
+| **D-145: the extra merge rule set was switched off on purpose.** The ruleset `merge-wall-main` (D-138's entry records it active on 2026-12-16) was built and then switched off by Blue by 2026-12-17, because it needed a bypass tick on every merge. The exact switch-off date is not known here. GitHub's rules API for `main`, read as `ABlueAgent` on 2026-12-17, lists the rule types `deletion`, `non_fast_forward`, `pull_request` and `required_status_checks` (verified). | Relayed by the main chat, not verified as his words. |
+| **D-146: a virtual machine for agents, later.** A virtual machine for agents is wanted; parked until Blue picks it up. | Relayed by the main chat, not verified as his words. |
+| **D-147: PR #685 closed.** Blue closed #685 (the account and push guard half of issue #684's hardening) on 2026-12-17, not merged, its branch kept (verified: GitHub shows it closed by `ABlueAI` at 06:19 UTC, `merged` false, and the branch `claude/charming-bohr-kr5ewt` still on the remote). Its gaps stay tracked in the open issues #683 and #686; #684 was closed on 2026-12-16 (verified on GitHub). | "yes close 685 if it is useless and going nowhere" (2026-12-17) |
+| **D-148: five more review runs on #676.** PR #676 (R6, the rule guards) may have review runs 13 to 17. | "allow 5 more review runs at #676 ... give it real effort and get it done." (2026-12-17) |
+| **🤖 Claude decided: one entry, and only S93's row.** The hand-off asked for these ten in one docs PR. Only D-144 changes the plan; D-139's stale rows and steps are left for a follow-up PR, as the hand-off asked, so this PR doesn't widen. | Builder's reading of the hand-off. |
+
 ## 2026-12-16: rank hook escapes by what still stops them (D-138)
 
 Blue answered this on 2026-12-14 in his main chat on H1 (H1 main), and on 2026-12-16 said to start
