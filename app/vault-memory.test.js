@@ -660,6 +660,23 @@ test('tidy: a PR whose note failed holds the cursor, so its note is written once
   assert.deepEqual(JSON.parse(read(v.vault, 'Mako/state/tidy.json')).harvestCursors, { 'ABlueAI/AgentCommandCenter': '2026-12-03T10:00:00Z' });
 });
 
+test('tidy: failed first harvests keep their start, so a merge from before a long GitHub outage is still written', async () => {
+  const v = makeVault();
+  const merged = pr(50, 'Before the outage', '2026-12-03T06:00:00Z');
+  for (let night = 0; night < 3; night++) {
+    const r = await run(['tidy'], v, { fetch: fakeGitHub([], 503), now: new Date(NOON.getTime() + night * DAY) });
+    assert.equal(r.code, 1, 'a failed harvest fails the night');
+  }
+  const state = JSON.parse(read(v.vault, 'Mako/state/tidy.json'));
+  assert.deepEqual(state.harvestStarts, { 'ABlueAI/AgentCommandCenter': '2026-12-01T12:00:00.000Z' }, 'the first start is kept through the failures');
+  const gh = fakeGitHub([merged]);
+  await run(['tidy'], v, { fetch: gh, now: new Date(NOON.getTime() + 3 * DAY) });
+  assert.equal(taskFiles(v.vault).length, 1, 'the PR merged on the first day gets its note');
+  const after = JSON.parse(read(v.vault, 'Mako/state/tidy.json'));
+  assert.deepEqual(after.harvestCursors, { 'ABlueAI/AgentCommandCenter': '2026-12-03T06:00:00Z' });
+  assert.deepEqual(after.harvestStarts, {}, 'the start is dropped once the repository has a cursor');
+});
+
 test('tidy: a log line pushed late is still reported, and only once', async () => {
   const v = makeVault();
   assert.equal((await run(['tidy'], v)).code, 0);

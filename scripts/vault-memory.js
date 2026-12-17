@@ -418,7 +418,8 @@ function isObject(v) { return Boolean(v) && typeof v === 'object' && !Array.isAr
 function strings(v) { return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; }
 
 // State in Mako/state/tidy.json: `harvestCursors` (newest merge seen, per repository, or the
-// oldest merge whose note failed, so it is retried), and two
+// oldest merge whose note failed, so it is retried), `harvestStarts` (the first harvest's start, per
+// repository, kept until that repository has a cursor), and two
 // records of what the nightly reports have shown: `base` (before tonight) and `seen` (after it).
 // A re-run the same night starts again from `base`, so it writes the same report.
 const EMPTY_SEEN = () => ({ missing: [], prs: [], logs: {} });
@@ -458,12 +459,16 @@ async function cmdTidy(opts, deps) {
     // keeps its own cursor, moved only when its harvest succeeds.
     const harvested = [];
     const cursors = isObject(state.harvestCursors) ? { ...state.harvestCursors } : {};
+    // A repository with no cursor yet keeps its first harvest's start until a harvest sets one, so
+    // failed or empty first nights never move the start forward past merges not yet harvested.
+    const starts = isObject(state.harvestStarts) ? { ...state.harvestStarts } : {};
     const known = new Set(core.indexNotes(readNotes(vault, core.TASKS_DIR)).notes.map((n) => n.key));
     for (const repo of config.harvestRepos) {
       const cursor = typeof cursors[repo] === 'string' && !Number.isNaN(Date.parse(cursors[repo])) ? cursors[repo] : null;
-      const since = cursor
-        ? new Date(Date.parse(cursor) - 24 * 3600 * 1000).toISOString()
-        : new Date(now.getTime() - HARVEST_FIRST_DAYS * 24 * 3600 * 1000).toISOString();
+      if (!cursor && !(typeof starts[repo] === 'string' && !Number.isNaN(Date.parse(starts[repo])))) {
+        starts[repo] = new Date(now.getTime() - HARVEST_FIRST_DAYS * 24 * 3600 * 1000).toISOString();
+      }
+      const since = cursor ? new Date(Date.parse(cursor) - 24 * 3600 * 1000).toISOString() : starts[repo];
       let prs;
       try { prs = await fetchMergedPrs(repo, since, deps); }
       catch (e) { problem(`Harvest of ${repo}'s merged pull requests failed: ${core.cleanLine(e.message, 300)}`); continue; }
@@ -494,6 +499,7 @@ async function cmdTidy(opts, deps) {
       }
       if (held) cursors[repo] = held;
       else if (newest) cursors[repo] = newest;
+      if (cursors[repo]) delete starts[repo];
     }
 
     // Consolidate: rebuild the rollups from every task note.
@@ -549,7 +555,7 @@ async function cmdTidy(opts, deps) {
     const lookback = core.addDays(today, -core.MISSING_LOOKBACK_DAYS);
     seen.missing = seen.missing.filter((d) => d >= lookback).sort();
     seen.prs = seen.prs.slice(-200);
-    const newState = { firstNight, lastNight: today, harvestCursors: cursors, base, seen, harvestedTonight: harvested };
+    const newState = { firstNight, lastNight: today, harvestCursors: cursors, harvestStarts: starts, base, seen, harvestedTonight: harvested };
     writeVaultFile(vault, core.TIDY_STATE_FILE, JSON.stringify(newState, null, 2) + '\n');
 
     let pushed = false;
