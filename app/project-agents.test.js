@@ -485,7 +485,7 @@ if (sharedBlocks.length > 0) {
     && dec.includes('## 2026-12-17: one main chat; a final security check on sensitive PRs (D-155, D-156)'),
     'docs/DECISIONS.md records D-155 to D-159 with Blue\'s words');
   // D-160 (Blue, 2026-12-17): the whole first read may be up to 50K tokens; R7 drops its 8K target.
-  assert(dec.includes('## 2026-12-17: the first read may be up to 50K tokens; no bare-bones target (D-160)')
+  assert(dec.includes('## 2026-12-17: the first read may be large; no bare-bones target (D-160)')
     && dec.includes('25k is fine 50k is fine 200k is not fine.') && dec.includes('i didnt say lets move to bare bones.'),
     'docs/DECISIONS.md records D-160 with Blue\'s words');
   const r7 = (plan.match(/^\| R7 \|.*$/m) || [''])[0];
