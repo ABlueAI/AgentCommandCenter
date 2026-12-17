@@ -319,6 +319,46 @@ tests are A1-14 and A1-15.
   backfill once Blue confirms his PCs' old runs are backfilled or no longer kept; give the other two
   a line each in a live doc (`app/README.md` or a "Tools" list) in A1-1's move PR.
 
+## Area 4: RUNNER.md and SWEEPER.md against D-129 (2026-12-17, about 20:05 UTC, `main` 227df84)
+
+Method: docs/RUNNER.md (79 KB) and docs/SWEEPER.md (48 KB) searched for D-129, D-133, D-139, D-150,
+the workers, the commander (S67), the H1 ticks, the lanes and the full-tilt dates, and each hit
+read in its section. Neither file names D-129, D-139, D-150 or the scheduled workers. The plan
+already hands part of this to R4 (docs/PLAN-1.1.md, "Rule files still to follow", line 280: the
+override 8 end date, AGENTS.md "Who does what" and docs/COMMANDER.md), and R4 (#674) is a draft at
+its review cap, so these stay open until it or a smaller PR lands.
+
+- **A1-16 (MEDIUM, rule files).** docs/RUNNER.md's opening rules still read as if the runner
+  builds when it is on: "Item 1 of the 2026-12-01 rules below ('stays off') no longer holds while
+  D-108 has the runner on" (lines 32 to 33), and item 1 keeps it off "until a plan row is due for it"
+  (line 39). D-129 replaced its hourly build role with the scheduled workers (the evening digest
+  stays), and nothing in the file says so; a runner fire reads this file, not the plan. Line 42
+  still says "once S67 runs, the commander", though S67 is dropped. Line 32 says the daily main
+  chat removes override 8 from the stored prompt after 2026-12-16 "and records the read-back here";
+  no such read-back is on `main` (not verified whether the stored prompt changed: a cloud session
+  can't read it). Proposed fix: one opening paragraph, "Since 2026-12-11 (D-129) the runner doesn't
+  build; the scheduled workers do; its evening digest stays (D-133)", the S67 clause cut, and the
+  override 8 read-back recorded by whoever removes it. Goes with R4's rule-file follow-ups, or a
+  small PR of its own if R4 stays held.
+- **A1-17 (MEDIUM, rule files, Blue).** "Pause for a night" (docs/SWEEPER.md line 63) pauses two
+  routines, the sweeper and the all-day runner, and tells Blue to tell the commander "stop". Since
+  D-129 the build runs in the three "Mako worker" routines (and D-139 moved the H1 ticks to cloud
+  routines), which that answer doesn't name, so following it word for word leaves the workers
+  firing every hour; the commander it names is dropped. AGENTS.md "Deciding without asking" has the
+  same gap ("A full stop is both routines paused"). Proposed fix: the pause and resume steps list
+  every Mako routine by name (sweeper, runner, workers A to C, and the D-139 routines), and the
+  commander lines go; the AGENTS.md sentence goes with R7's rewrite of that section. A pause rule
+  is Blue's to word (he set it on 2026-12-03), so this is a recommendation for his sitting.
+- **A1-18 (MEDIUM, rule files).** The workers and the sweeper's Job E both do "the remaining
+  builder steps" on a PR whose builder has ended, and neither names the other. They keep apart only
+  by the 20-minute window and the runner-lock marker (docs/SWEEPER.md line 223); the worker prompt
+  skips the same two, but sets no lock and posts its claim ("Worker <X> takes this run") only just
+  before its first push. Until that comment, a worker's reading and review time is invisible to
+  the sweeper and to the other workers (this run: about 15 minutes from start to its claim on
+  #704). Proposed fix, for docs/WORKER.md (R4): a worker writes a runner-lock marker (or its claim
+  comment) when it picks a PR, before any work, and docs/SWEEPER.md's Job E names the workers as
+  builders whose live lock it respects.
+
 ## Area 5: old `needs-blue` drafts (2026-12-17, about 19:10 UTC)
 
 The 10 from A1-4, each with the open ask (the latest "needs Blue" comment or TLDR line, read on
@@ -346,7 +386,7 @@ Mergeable states are GitHub's `mergeable_state` ("dirty" written as "conflicts")
 1. Area 1: done ("Area 1" above).
 2. Area 2: done ("Area 2" above); its fixes go to R7 (A1-3).
 3. Area 3: done (first and second pass above, A1-10 to A1-15).
-4. Area 4: RUNNER.md and SWEEPER.md against D-129 (what the workers replaced).
+4. Area 4: done ("Area 4" above, A1-16 to A1-18).
 5. Area 5: done ("Area 5" above).
 6. The fixes that need no decision from Blue, as their own small PRs, each citing its finding here;
    then Codex's review of this report.
