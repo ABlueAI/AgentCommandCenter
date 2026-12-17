@@ -1,7 +1,8 @@
 'use strict';
 
 // S76: the six-call provider adapter (re-scout item 1; contracts.js "The six-call provider
-// adapter"): the Claude half in full, and Codex `start`; S83 the rest of Codex's review lane (which is never resumed).
+// adapter"): the Claude half in full, and Codex `start`; S83 the rest of Codex's review lane (whose
+// restart is a fresh run of the read-only review, #656).
 //
 // Every call that has a side effect writes its intent to the event log FIRST and does nothing if that
 // write fails (docs/COMPOSER-V1.md "V5": intent first). The adapter decides nothing about tiers,
@@ -175,7 +176,13 @@ function common(deps, provider) {
   // recovery card (recovery.js restartDecision) are checked again here. Whether the phrase check
   // exists comes only from deps.phraseCheckAvailable, and Pause all from deps.isPaused; a caller's
   // own `phraseCheck` is ignored.
-  async function resume(target, approval) {
+  // relaunch(t): optional (#656): for a lane whose restart is a fresh run of the same line rather than
+  // a session resume (the Codex review lane). Called after the intent is written; it returns
+  // { fields, req, accept }: what to keep on the task, the launch request and its accept check.
+  // precheck(t): optional, with relaunch: a check that can refuse the restart before Blue's typed
+  // safe phrase is used up (a Tier 3 restart refused for another reason leaves it unused). It throws
+  // an AdapterError to refuse; relaunch may still refuse later, inside the lane's lock.
+  async function resume(target, approval, relaunch, precheck) {
     if (!target || typeof target !== 'object') throw new AdapterError('invalid_arguments', 'resume needs a task_id and lane_id');
     const t = book.lane(target.task_id, target.lane_id);
     if (!t) throw new AdapterError('unknown_plan', 'no such task in the event log');
@@ -195,12 +202,11 @@ function common(deps, provider) {
     const gate = restartDecision(t, { fencedRoles: fenced, approval: a.approval || null,
       phraseCheck, auto: a.auto === true, paused: paused || a.paused === true });
     if (!gate.ok) throw new AdapterError(gate.code, gate.reason);
-    // Not reached for Codex since S83: its adapter refuses every restart of a review lane before this
-    // (the only Codex lane in v1); kept for a later Codex lane that may be restarted. There, a Codex
-    // task that no pane ever ran has no session id, because Codex makes one only once it starts: it
-    // would start fresh. A task whose pane ran but whose session id never
-    // arrived is refused: starting it fresh would drop that session's work without saying so.
-    const freshCodex = provider === 'codex' && t.ever_ran !== true;
+    // A lane restarted as a fresh run (relaunch, #656) needs no session. Otherwise a Codex task that no
+    // pane ever ran has no session id, because Codex makes one only once it starts: it starts fresh. A
+    // task whose pane ran but whose session id never arrived is refused: starting it fresh would drop
+    // that session's work without saying so.
+    const freshCodex = typeof relaunch === 'function' || (provider === 'codex' && t.ever_ran !== true);
     if (!t.session_id && !freshCodex) throw new AdapterError('launcher_guard_denied', 'no session on record to resume');
     if (!t.repo) throw new AdapterError('unknown_repo', 'no repository on record to resume in');
     // The old pane is checked only if this run started it: an old run's pane id may now belong to
@@ -209,6 +215,7 @@ function common(deps, provider) {
       const live = deps.status(t.pane_id);
       if (live && live.state !== 'gone') throw new AdapterError('launcher_guard_denied', 'the task\'s pane is still running');
     }
+    if (typeof precheck === 'function') precheck(t);
     // S79: "phrase" is the caller's word; the app's own phrase check says whether Blue typed it for
     // a restart of this very lane, and uses that approval up. Checked after the refusals above, so a
     // restart refused for another reason leaves Blue's typed approval unused.
@@ -232,6 +239,11 @@ function common(deps, provider) {
       ...(t.pane_id && book.pane(t.pane_id) === t ? { pane_id: t.pane_id } : {}), provider, model: t.model, effort: t.effort, tier: t.tier,
       ...(t.session_id ? { session_id: t.session_id } : {}), ...(t.role ? { role: t.role } : {}), ...(t.repo ? { repo: t.repo } : {}) });
     const next = { ...t };
+    if (typeof relaunch === 'function') {
+      const run = await relaunch(t);
+      Object.assign(next, run.fields || {});
+      return launchAndRecord(next, run.req, run.accept);
+    }
     return launchAndRecord(next, { provider, repo: t.repo, model: t.model, effort: t.effort,
       tier: t.tier, role: t.role, task_id: t.task_id, lane_id: t.lane_id, session_id: t.session_id || null, resume: resumeIt });
     });
@@ -348,7 +360,8 @@ function createClaudeAdapter(deps) {
 // `codex exec --sandbox read-only --output-last-message <file>`, briefed once when it starts, done
 // when the process ends. Besides the common dependencies it takes:
 //   write(pane_id, data)   the PTY write path (Esc for interrupt)
-//   review                 codex-review.js createReviewFiles({ root }): prepare(), ended(), read()
+//   review                 codex-review.js createReviewFiles({ root }): prepare(), ended(), read(),
+//                          lastBrief() (a restart re-runs the lane's last brief, #656)
 //   codexVersion()         the installed Codex CLI's version ("0.142.3"), or a promise of it (it may
 //                          be read once and cached); the lane is pinned to it
 //   launch(req)            as for Claude, and for a review lane it must run req.codex_review.command
@@ -360,7 +373,8 @@ function createCodexAdapter(deps) {
   const c = common(deps, 'codex');
   need(deps, ['write', 'codexVersion']);
   const rv = deps.review;
-  if (!rv || typeof rv.prepare !== 'function' || typeof rv.ended !== 'function' || typeof rv.read !== 'function') {
+  if (!rv || typeof rv.prepare !== 'function' || typeof rv.ended !== 'function' || typeof rv.read !== 'function'
+    || typeof rv.lastBrief !== 'function') {
     throw new TypeError('the Codex adapter needs the review lane\'s files (codex-review.js createReviewFiles)');
   }
   const now = typeof deps.now === 'function' ? deps.now : () => new Date();
@@ -381,6 +395,26 @@ function createCodexAdapter(deps) {
     throw new AdapterError('launcher_guard_denied', detail);
   }
   const err = (e) => sliceWhole(e && e.message ? e.message : String(e), 200);
+  // A fresh run of the review: its own run folder with the brief, the launch line, and the check
+  // that the launcher ran it. Called after the intent is written; refusals are recorded.
+  function reviewRun(s, brief) {
+    let files;
+    let line;
+    try { files = rv.prepare({ task_id: s.task_id, lane_id: s.lane_id, brief }); } catch (e) { refuseStart(`the review brief could not be written: ${err(e)}`); }
+    try { line = codexReview.reviewCommand({ model: s.model, effort: s.effort, briefFile: files.brief_file, outputFile: files.output_file, exitFile: files.exit_file }); } catch (e) { refuseStart(`the review lane's launch line was refused: ${err(e)}`); }
+    return {
+      fields: { review: files },
+      req: { provider: 'codex', repo: s.repo, model: s.model, effort: s.effort, tier: s.tier, role: s.role || null, task_id: s.task_id, lane_id: s.lane_id,
+        session_id: null, resume: false, codex_review: { command: line.command, brief_file: files.brief_file, output_file: files.output_file, exit_file: files.exit_file } },
+      accept: (res) => (res.codex_review === true ? null : 'the launcher did not confirm it ran the review lane\'s command'),
+    };
+  }
+  async function pinned() {
+    let version;
+    try { version = await deps.codexVersion(); } catch (e) { throw new AdapterError('launcher_guard_denied', `the Codex CLI's version could not be read: ${err(e)}`); }
+    const pin = codexReview.checkPin(version);
+    if (pin) throw new AdapterError('launcher_guard_denied', pin);
+  }
   // The pane is closed: no answer, or a status that says gone.
   const isGone = (live) => live === null || live === undefined || (typeof live === 'object' && live.state === 'gone');
 
@@ -398,10 +432,7 @@ function createCodexAdapter(deps) {
       // and launch (Codex's review of e1beb8a); the pin (V6) and the launch line's own checks still
       // run before anything is recorded or written.
       return c.once(s, async () => {
-        let version;
-        try { version = await deps.codexVersion(); } catch (e) { throw new AdapterError('launcher_guard_denied', `the Codex CLI's version could not be read: ${err(e)}`); }
-        const pin = codexReview.checkPin(version);
-        if (pin) throw new AdapterError('launcher_guard_denied', pin);
+        await pinned();
         // The version lookup may wait: Pause all pressed meanwhile stops the start before anything is
         // recorded or launched (the dispatch core checked it before this call; its pane isn't known yet,
         // so Pause all couldn't reach it). A check that throws or gives no clear answer holds it.
@@ -410,15 +441,10 @@ function createCodexAdapter(deps) {
         if (paused) throw new AdapterError('paused', 'Pause all is on: the Codex review lane was not started');
         c.logOrRefuse({ kind: 'intent', action: 'start', task_id: s.task_id, lane_id: s.lane_id, provider: 'codex',
           model: s.model, effort: s.effort, tier: s.tier, repo: s.repo, ...(s.role ? { role: s.role } : {}) });
-        let files;
-        let line;
-        try { files = rv.prepare({ task_id: s.task_id, lane_id: s.lane_id, brief }); } catch (e) { refuseStart(`the review brief could not be written: ${err(e)}`); }
-        try { line = codexReview.reviewCommand({ model: s.model, effort: s.effort, briefFile: files.brief_file, outputFile: files.output_file, exitFile: files.exit_file }); } catch (e) { refuseStart(`the review lane's launch line was refused: ${err(e)}`); }
-        const t = { ...s, pane_id: null, session_id: null, last_state: null, ever_ran: false, review: files, since: iso() };
+        const run = reviewRun(s, brief);
+        const t = { ...s, pane_id: null, session_id: null, last_state: null, ever_ran: false, review: run.fields.review, since: iso() };
         c.book.put(t);
-        return c.launchAndRecord(t, { ...s, role: s.role || null, session_id: null, resume: false,
-          codex_review: { command: line.command, brief_file: files.brief_file, output_file: files.output_file, exit_file: files.exit_file } },
-        (res) => (res.codex_review === true ? null : 'the launcher did not confirm it ran the review lane\'s command'));
+        return c.launchAndRecord(t, run.req, run.accept);
       });
     },
 
@@ -493,15 +519,45 @@ function createCodexAdapter(deps) {
         review_card: codexReview.reviewCard({ lane_id: t.lane_id, result: r }), ...(warnings.length ? { warnings } : {}) };
     },
 
-    // A review lane is never restarted: S76's restart (`codex resume`, or a fresh `codex` for a lane
-    // that never ran) would start an ordinary Codex session, not the read-only review. Blue drops it
-    // and starts a new review from the plan card.
-    async resume(target) {
+    // A review lane's restart is a fresh run of the same read-only review (#656): a new run folder
+    // with the brief Blue approved (read back from the lane's last run), the same `codex exec
+    // --sandbox read-only` line, and the launcher's confirmation. Never `codex resume`, which would
+    // be an ordinary Codex session. The restart gates (tier, Pause all, fenced role, a pane still
+    // running) are S76's shared ones.
+    async resume(target, approval) {
       if (!target || typeof target !== 'object') throw new AdapterError('invalid_arguments', 'resume needs a task_id and lane_id');
       const t = c.book.lane(target.task_id, target.lane_id);
       if (!t) throw new AdapterError('unknown_plan', 'no such task in the event log');
       if (t.provider !== 'codex') throw new AdapterError('invalid_arguments', `the task runs on ${t.provider}`);
-      throw new AdapterError('launcher_guard_denied', 'a Codex review lane is not restarted (a restart would not be the read-only review); Drop it and start a new review from the plan card');
+      // The pin is checked inside the lane's lock (relaunch runs in it), so two overlapping restarts
+      // can't both launch while one waits on the version lookup (Codex's finding on #646).
+      return c.resume(target, approval, async (task) => {
+        try { await pinned(); } catch (e) { refuseStart(e && e.message ? e.message : String(e)); }
+        // The version lookup may wait: Pause all pressed meanwhile stops the restart, as it stops a
+        // start (the shared gate read Pause all before the wait; the new pane isn't known yet, so
+        // Pause all couldn't reach it). A check that throws or gives no clear answer holds it.
+        let paused;
+        try { paused = deps.isPaused() !== false; } catch { paused = true; }
+        if (paused) {
+          const reason = 'Pause all is on: the Codex review lane was not restarted';
+          let detail = reason;
+          c.logAfter({ kind: 'refusal', tool: 'start_pane', code: 'paused', message: sliceWhole(`${REFUSAL_CODES.paused} (${reason})`, 500) },
+            (why) => { detail = `${reason}; refusal not recorded: ${why}`; });
+          throw new AdapterError('paused', detail);
+        }
+        let brief;
+        try { brief = rv.lastBrief({ task_id: task.task_id, lane_id: task.lane_id }); } catch (e) { refuseStart(`the review's brief could not be read back: ${err(e)}; Drop it and start a new review from the plan card`); }
+        if (brief === null) refuseStart('no review brief on record for this lane; Drop it and start a new review from the plan card');
+        return reviewRun(task, brief);
+      }, (task) => {
+        // Before Blue's typed safe phrase is used: a lane with no brief to re-run is refused here, so
+        // the phrase stays unused. The brief is read again inside the lock, after the pin.
+        let brief;
+        try { brief = rv.lastBrief({ task_id: task.task_id, lane_id: task.lane_id }); } catch (e) {
+          throw new AdapterError('launcher_guard_denied', `the review's brief could not be read back: ${err(e)}; Drop it and start a new review from the plan card`);
+        }
+        if (brief === null) throw new AdapterError('launcher_guard_denied', 'no review brief on record for this lane; Drop it and start a new review from the plan card');
+      });
     },
 
     // Esc only, as for Claude. `codex exec` may ignore it (the card says so); Mako never ends it.
