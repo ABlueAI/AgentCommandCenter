@@ -1418,7 +1418,7 @@ console.log('rule gate: rework run 13 classes (commands bash builds or reads at 
   }
   for (const cmd of ['docker push img:1', 'npm run test', 'node --version && gh pr view 5', 'git diff --name-only | xargs node --check',
     'glab issue create --title x', 'alias ll=\'ls -l\'', 'git config user.name x', 'gh alias list', 'echo "{}" | node scripts/x.js', 'bash scripts/x.sh',
-    'ENV=production node app.js', "node tools/probe.js 'gh pr comment 5 --body-file r.md'", 'gh api repos/o/r/pulls/5 > out.md && diff <(cat out.md) out.md', "python3 - <<'EOF'\nopen('t.js', 'w').write('gh pr comment 5')\nEOF", 'python3 - <<\'EOF\'\nprint(1)\nEOF']) {
+    'ENV=production node app.js', 'gh api repos/o/r/pulls/5 > out.md && diff <(cat out.md) out.md', "python3 - <<'EOF'\nopen('t.js', 'w').write('gh pr comment 5')\nEOF", 'python3 - <<\'EOF\'\nprint(1)\nEOF']) {
     const r = gate.decide(bash(cmd), env);
     assert(r.code === 0, `after run 13: ${cmd.split('\n')[0]} still passes`);
   }
@@ -1515,6 +1515,117 @@ console.log('rule gate: rework run 13 classes (commands bash builds or reads at 
     "find . -name '*.md' -exec grep -l run {} +", 'git --no-pager log -1', 'git -c core.pager=cat log -1', 'git config --get alias.co', 'git -c alias.st=status st']) {
     const r = gate.decide(bash(cmd), env);
     assert(r.code === 0, `after run 14: ${cmd} still passes`);
+  }
+  // Review run 15's findings and the classes the builder found while checking them: xargs adding
+  // gh's verb or git's subcommand; text a program runs made at run time; a git alias set in the
+  // call; the prompts set another way; a program the call writes reached through PATH; programs,
+  // shells and git options that run text the gate didn't read; pushes without `git push`.
+  for (const [cmd, want] of [['git -c alias.p=push p origin HEAD:refs/heads/claude/x', 'push'],
+    ['git -c alias.p=push -c alias.q=p q origin HEAD:refs/heads/claude/x', 'push'], ['git -c alias.p="-C . push" p origin main', 'push'],
+    ['git-push origin main', 'push'], ['/usr/lib/git-core/git-push origin main', 'push'], ['"$(git --exec-path)/git-push" origin main', 'push']]) {
+    const hit = gate.classifyShell(cmd, 'bash', '/')[0];
+    assert(hit && hit.action === want, `after run 15: ${cmd} is read as ${want}`);
+  }
+  for (const [label, input] of [
+    ['xargs adding a gh verb', bash(`echo 'comment 5 --body-file r.md' | xargs gh pr`)],
+    ['xargs adding a git subcommand', bash(`echo 'push origin HEAD:refs/heads/claude/x' | xargs git -C .`)],
+    ['xargs adding a gh verb under a launcher', bash(`echo 'comment 5 --body-file r.md' | xargs taskset 1 gh pr`)],
+    ['xargs adding words to gh api', bash(`echo '-f body=x repos/o/r/issues/5/comments' | xargs gh api`)],
+    ['xargs adding a subcommand verb', bash(`echo 'add k.pub' | xargs gh repo deploy-key`)],
+    ['xargs adding a command to git submodule', bash(`echo 'foreach git push' | xargs git submodule`)],
+    ['trap of a variable', bash(`X='gh pr comment 5 --body-file r.md'; trap "$X" EXIT`)],
+    ['su -c of a variable', bash(`su -c "$X" root`)], ['flock -c of a variable', bash(`flock /tmp/l -c "$X"`)],
+    ['flock --command= of a variable', bash(`flock /tmp/l --command="$X"`)], ['script -qc of a variable', bash(`script -qc "$X" /dev/null`)],
+    ['su -c of a substitution', bash(`su -c "$(cat cmds.txt)" root`)], ['watch of a variable', bash(`watch "$X"`)],
+    ['watch of a substitution', bash(`watch "$(cat cmds.txt)"`)], ['tmux new of a variable', bash(`tmux new -d "$X"`)],
+    ['tmux -c of a variable', bash(`tmux -c "$X"`)], ['runuser --command= of a variable', bash(`runuser --command="$X" u`)],
+    ['a git alias set with git config', bash(`git config alias.p push; git p origin HEAD:refs/heads/claude/x`)],
+    ['git config set of an alias', bash(`git config set alias.p push`)], ['git config --add of an alias', bash(`git config --add alias.p push`)],
+    ['a section renamed to alias', bash(`git config --rename-section x alias`)], ['git config of a key made at run time', bash(`git config "$K" push`)],
+    ['a git alias set before the call', bash(`git p origin HEAD:refs/heads/claude/x`)], ['a git alias that leads to itself', bash(`git -c alias.p=p p`)],
+    ['a git-<name> program', bash(`git flow feature publish x`)],
+    ['PS4 set with printf -v', bash(`printf -v PS4 %s '$(gh pr comment 5 --body-file r.md)'; set -x; :`)],
+    ['PS4 set with read', bash(`IFS= read -r PS4 <<< '$(gh pr comment 5 --body-file r.md)'; set -x; :`)],
+    ['PS4 set through a nameref', bash(`declare -n R=PS4; R='$(gh pr comment 5 --body-file r.md)'; set -x; :`)],
+    ['PS4 set with a default', bash(`: "\${PS4:='$(gh pr comment 5 --body-file r.md)'}"; set -x; :`)],
+    ['PROMPT_COMMAND set with mapfile', bash(`mapfile -t PROMPT_COMMAND < f.txt; bash -i`)],
+    ['a link to gh reached through PATH', bash(`ln -s "$(command -v gh)" tea; PATH=.:$PATH tea pr comment 5 --body-file r.md`)],
+    ['options before the group under a link', bash(`ln -s "$(command -v gh)" hub; PATH=.:$PATH hub -R o/r -R o/r -R o/r -R o/r pr comment 5 --body-file r.md`)],
+    ['a copy of gh the call writes, reading', bash(`cp "$(command -v gh)" g2; PATH=.:$PATH g2 pr view 5`)],
+    ['a script named gh the call writes', bash(`printf '#!/bin/sh\\n' > gh; chmod +x gh; PATH=.:$PATH gh pr view 5`)],
+    ['options before the group under another name', bash(`taskset 1 hub -R o/r pr comment 5 --body-file r.md`)],
+    ['a run-time verb and run id under flock', bash(`flock /tmp/l "$G" run "$V" "$ID"`)],
+    ['tmux running text', bash(`tmux new -d "g""h pr comment 5 --body-file r.md"`)], ['npx -c', bash(`npx -c "g""h pr comment 5 --body-file r.md"`)],
+    ['npm exec -c', bash(`npm exec -c "g""h pr comment 5 --body-file r.md"`)], ['nix-shell --run', bash(`nix-shell --run "g""h pr comment 5 --body-file r.md"`)],
+    ['nodemon --exec', bash(`nodemon --exec "g""h pr comment 5 --body-file r.md"`)], ['ssh running text', bash(`ssh localhost "g""h pr comment 5 --body-file r.md"`)],
+    ['make --eval', bash(`make --eval='all: ; g''h pr comment 5 --body-file r.md'`)], ['concurrently', bash(`concurrently "g""h pr comment 5 --body-file r.md"`)],
+    ['runas', bash(`runas /user:x "g""h pr comment 5 --body-file r.md"`)], ['expect -c', bash(`expect -c 'spawn g''h pr comment 5 --body-file r.md'`)],
+    ['a program that may run its word', bash(`node tools/probe.js 'gh pr comment 5 --body-file r.md'`)],
+    ['rbash -c', bash(`rbash -c "g""h pr comment 5 --body-file r.md"`)], ['mksh -c', bash(`mksh -c "gh pr comment 5 --body-file r.md"`)],
+    ['ash -c', bash(`ash -c "gh pr comment 5 --body-file r.md"`)], ['fish -c', bash(`fish -c "g""h pr comment 5 --body-file r.md"`)],
+    ['fish -c with a substitution', bash(`fish -c '(echo g)h pr comment 5'`)], ['tcsh -c', bash(`tcsh -c 'gh pr comment 5 --body-file r.md'`)],
+    ['fish reading stdin', bash(`echo 'gh pr comment 5 --body-file r.md' | fish`)],
+    ['git rebase -x', bash(`git rebase -x "g""h pr comment 5 --body-file r.md" HEAD~1`)],
+    ['git rebase --exec=', bash(`git rebase --exec="g""h pr comment 5 --body-file r.md" HEAD~1`)],
+    ['git rebase -ix', bash(`git rebase -ix "g""h pr comment 5 --body-file r.md" HEAD~1`)],
+    ['git rebase -x of a variable', bash(`git rebase -x "$X" HEAD~1`)],
+    ['git submodule foreach text', bash(`git submodule foreach "g""h pr comment 5 --body-file r.md"`)],
+    ['git submodule foreach of a push', bash(`git submodule foreach git push`)],
+    ['git bisect run', bash(`git bisect run gh pr comment 5 --body-file r.md`)],
+    ['git difftool -x', bash(`git difftool -y -x "g""h pr comment 5 --body-file r.md" HEAD~1`)],
+    ['git ls-remote --upload-pack', bash(`git ls-remote --upload-pack="g""h pr comment 5 --body-file r.md #" .`)],
+    ['git clone -u', bash(`git clone -u "g""h pr comment 5 --body-file r.md #" . /tmp/x`)],
+    ['git fetch --upload-pack', bash(`git fetch --upload-pack "g""h pr comment 5 --body-file r.md #" .`)],
+    ['git archive --exec', bash(`git archive --remote=. --exec="g""h pr comment 5 --body-file r.md #" HEAD`)],
+    ['git grep -O', bash(`git grep -O"g""h pr comment 5 --body-file r.md #" foo`)],
+    ['git filter-branch', bash(`git filter-branch --tree-filter "g""h pr comment 5 --body-file r.md" HEAD`)],
+    ['git subtree push', bash(`git subtree push --prefix=x origin b`)], ['git send-pack', bash(`git send-pack https://github.com/o/r HEAD:refs/heads/x`)],
+    ['git http-push', bash(`git http-push https://github.com/o/r b`)], ['a remote helper', bash(`git remote-https origin https://github.com/o/r`)],
+    ['git --exec-path=', bash(`git --exec-path=. fetch origin`)], ['GIT_EXEC_PATH', bash(`GIT_EXEC_PATH=. git fetch origin`)],
+    ['at reading stdin', bash(`at now <<< "g""h pr comment 5 --body-file r.md"`)], ['batch reading stdin', bash(`echo x | batch`)],
+    ['tmux send-keys', bash(`tmux send-keys "g""h pr comment 5 --body-file r.md" Enter`)], ['screen -X stuff', bash(`screen -X stuff "x"`)],
+    ['bash -c with an option after it', bash(`bash -c -e 'gh pr comment 5 --body-file r.md'`)], ['sh -c --', bash(`sh -c -- 'gh pr comment 5 --body-file r.md'`)],
+    ['bash -c -o with a value', bash(`bash -c -o errexit 'gh pr comment 5 --body-file r.md'`)], ['bash -cO with a value', bash(`bash -cO extglob 'gh pr comment 5 --body-file r.md'`)],
+    ['bash -Cc', bash(`bash -Cc 'gh pr comment 5 --body-file r.md'`)], ['bash -cE', bash(`bash -cE 'gh pr comment 5 --body-file r.md'`)],
+    ['csh -cf', bash(`csh -cf 'gh pr comment 5 --body-file r.md'`)], ['fish -ic', bash(`fish -ic 'gh pr comment 5 --body-file r.md'`)],
+    ['a program word split at IFS', bash(`gh\${IFS}pr\${IFS}comment\${IFS}5 --body-file r.md`)],
+    ['a program word split at PS4', bash(`gh\${PS4:1}pr\${PS4:1}comment\${PS4:1}5 --body-file r.md`)],
+    ['a copy of gh the call downloads', bash(`curl -so tea file:///usr/bin/gh; chmod +x tea; PATH=.:$PATH tea pr comment 5 --body-file r.md`)],
+    ['env -S in an option group', bash(`env -vS 'gh pr comment 5 --body-file r.md'`)], ['env -S after another option', bash(`env -uX -S'gh pr comment 5 --body-file r.md'`)],
+    ['env -S with an escape', bash(`env -S'\\_gh pr comment 5 --body-file r.md'`)], ['env --split-string', bash(`env --split-string 'gh pr comment 5 --body-file r.md'`)],
+    ['xargs -I in an option group', bash(`printf comment | xargs -0I {} gh pr {} 5 --body-file r.md`)],
+    ['sudo -s text', bash(`sudo -s 'gh pr comment 5 --body-file r.md'`)],
+    ['a subscript command arithmetic runs, (( ))', bash(`a='x[$(gh pr comment 5 --body-file r.md)]'; (( a ))`)],
+    ['a subscript command arithmetic runs, [[ -eq ]]', bash(`a='x[$(gh pr comment 5 --body-file r.md)]'; [[ $a -eq 0 ]]`)],
+    ['a subscript command arithmetic runs, a backtick', bash("a='x[`gh pr comment 5 --body-file r.md`]'; let a")],
+    ['a subscript command arithmetic runs, quote pieces', bash(`a='x[$(g""h pr comment 5 --body-file r.md)]'; echo \${s:a}`)],
+    ['a subscript with an ANSI-C dollar', bash(`a=$'x[\\x24(gh pr comment 5 --body-file r.md)]'; (( a ))`)],
+    ['a subscript printf -v sets', bash(`printf -v 'x[$(gh pr comment 5 --body-file r.md)]' %s 1`)],
+    ['a value expanded as a prompt', bash(`a='$(gh pr comment 5 --body-file r.md)'; echo "\${a@P}"`)],
+    ['a value expanded as a prompt, a backtick', bash("a='`gh pr comment 5 --body-file r.md`'; : ${a@P}")],
+    ['compgen -C from a variable', bash(`X='gh pr comment 5 --body-file r.md'; compgen -C "$X" x`)],
+    ['compgen -C attached', bash(`compgen -C"$X" x`)],
+    ['mapfile -C from a variable', bash(`X='gh pr comment 5 --body-file r.md'; mapfile -C "$X" -c 1 arr <<< x`)],
+    ['readarray -C text', bash(`readarray -c1 -C 'gh pr comment 5 --body-file r.md #' arr <<< x`)],
+  ]) {
+    const r = gate.decide(input, env);
+    assert(caught(r), `after run 15: a GitHub write through ${label} is refused`);
+  }
+  for (const cmd of ['node scripts/brain.js pack pr "$n"', 'node scripts/brain.js pack issue "$n"', 'git config --get alias.p', 'git config alias.p',
+    'git config -l', 'git config user.email "$EMAIL"', 'git config --unset alias.p', 'git rebase -x \'npm test\' HEAD~3', 'git submodule foreach git pull',
+    'git bisect run npm test', 'git grep -n foo', 'git worktree add ../wt b', 'git merge-tree --write-tree a b', 'git help push', 'git version', 'git stage f.txt',
+    'git lfs ls-files', 'fish -c \'echo hi\'', "rbash -c 'ls'", 'flock "$LOCK" make', 'sudo -u "$U" ls', 'watch -n "$N" ls', 'trap \'rm -f "$tmp"\' EXIT',
+    'trap "rm -f $tmp" EXIT', 'su -c "echo $HOME" root', 'tmux new -c "$PWD" -d', "tmux new -s dev -d 'npm run dev'", 'tmux kill-session -t x',
+    'screen -X quit', "find . -name '*.md' -exec grep -l \"git push\" {} +", 'echo x > concat; cat concat', 'ls | xargs git add', 'echo 5 | xargs gh pr view',
+    'node app.js "some words here"', 'curl -d "a b" http://localhost:9', 'python3 x.py --title "R6: rule guards, run 15"', 'cp a.sh b.sh',
+    'uv run "$X" "$Y"', 'npm --prefix "$DIR" run "$SCRIPT"', 'taskset -c 1 "$BIN" run "$ARG"', "bash -e -c 'npm test'", "bash -c -- 'echo hi'",
+    'gcc -o hello hello.c && ./hello', 'mapfile -t lines < notes.txt', 'compgen -c gi', 'echo "${a@Q}"', 'n=$(wc -l < f); (( n > 3 )) && echo big', 'echo "${arr[$(date +%s)]}"', 'x[$i]=1; echo ${x[$((i+1))]}', 'env -i PATH=/usr/bin node app.js', 'env -u X npm test', 'ls | xargs -0I {} cp {} out/', 'sudo -iu root ls', "python3 - <<'EOF'\nprint('\${PS4:=x}')\nEOF", 'curl -so out.json https://api.github.com/zen && cat out.json']) {
+    const r = gate.decide(bash(cmd), env);
+    assert(r.code === 0, `after run 15: ${cmd} still passes`);
+  }
+  {
+    const r = gate.decide({ hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: { command: '"objects unchanged: $($objAfter -eq $objBefore) ($objBefore -> $objAfter)"' } }, env);
+    assert(r.code === 0, 'after run 15: a PowerShell variable in $( ) is not read as a program the call writes');
   }
   // Where the gate can read the write, it names it.
   let r = gate.decide(bash(`function f { ${H}; }; f`), env);
