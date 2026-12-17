@@ -1786,8 +1786,9 @@ function startShell(settings) {
       currentScope: () => { const sel = $('#repoSelect'); const o = sel && sel.selectedOptions && sel.selectedOptions[0]; return o && o.value ? o.textContent : ''; },
       extraCommands: shellCommands,
       sidebarItems: shellSidebarItems,
-      // S81: the Settings page's frame rate goes to the shark's clock; false until it has started.
-      onSharkFrameRate: (rate) => (sharkClock ? sharkClock.setFrameRate(rate) : false),
+      // S81: the Settings page's frame rate goes to the shark's clock; 'not-started' until it has
+      // started (it reads the saved rate then), and the clock's own false when it refuses the rate.
+      onSharkFrameRate: (rate) => (sharkClock ? sharkClock.setFrameRate(rate) : 'not-started'),
     });
   } catch (e) {
     shell = null;
@@ -1921,6 +1922,21 @@ function brainRefresh() {
 // when what it shows changed. A refusal is shown in the column with its reason, never a blank.
 let brainConvoBusy = false;
 let brainConvoKey = '';
+// The last refusal written to Logs, so a refusal that lasts is logged once per failure run, not
+// on every 5-second refresh; a good read clears it.
+let brainConvoLogged = '';
+function brainConvoLogOnce(reason, detail) {
+  if (brainConvoLogged === reason) return;
+  brainConvoLogged = reason;
+  appendLog(`[brain] REFUSED: the conversation could not be ${reason === 'draw-failed' ? 'drawn' : 'read'} (${reason}${detail ? `: ${detail}` : ''})\n`);
+}
+// A bounded, path-free word for an error: its class name and an errno code, never its message
+// (as shell-nav.js errorKind).
+function brainConvoErrorKind(e) {
+  const name = e && typeof e.name === 'string' && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : 'Error';
+  const code = e && typeof e.code === 'string' && /^E[A-Z]{2,20}$/.test(e.code) ? ` ${e.code}` : '';
+  return name + code;
+}
 function brainConvoShow(key, node) {
   if (!brainStage || !brainStage.convoLogHost || key === brainConvoKey) return;
   brainConvoKey = key;
@@ -1980,10 +1996,14 @@ function brainConvoRefused(reason) {
 function brainConvoRefresh() {
   if (!brainStage || !brainStage.convoLogHost || brainConvoBusy) return;
   const conv = window.ccBrainConversation;
-  if (!conv || typeof cc.composerLogRead !== 'function') { brainConvoRefused('conversation-module-missing'); return; }
+  if (!conv || typeof cc.composerLogRead !== 'function') {
+    brainConvoLogOnce('conversation-module-missing', !conv ? 'brain-conversation.js did not load' : 'preload has no composerLogRead');
+    brainConvoRefused('conversation-module-missing');
+    return;
+  }
   brainConvoBusy = true;
   Promise.resolve()
-    .then(() => cc.composerLogRead())
+    .then(() => cc.composerLogRead().catch((e) => { const err = new Error('read rejected'); err.name = brainConvoErrorKind(e).split(' ')[0]; err.code = e && e.code; err.brainReadFailed = true; throw err; }))
     .then((res) => {
       if (!res || res.ok !== true) {
         const reason = res && typeof res.reason === 'string' && /^[a-z0-9-]{1,60}$/.test(res.reason) ? res.reason : 'read-failed';
@@ -1997,13 +2017,20 @@ function brainConvoRefresh() {
       sharkStateApply();
       const last = records.length ? records[records.length - 1] : null;
       const key = `ok:${records.length}:${last && Number.isInteger(last.seq) ? last.seq : 0}:${unreadable}:${res.truncated === true}`;
+      brainConvoLogged = '';
       if (key === brainConvoKey) return;
       const entries = conv.conversation(records, unreadable);
       if (res.truncated === true) entries.unshift({ type: 'line', seq: 0, at: null, text: 'Older entries are in the vault note and the raw terminal.' });
       if (!entries.length) entries.push({ type: 'line', seq: 0, at: null, text: 'No conversation with Mako yet.' });
       brainConvoShow(key, conv.renderEntries(document, entries));
     })
-    .catch(() => { brainConvoRefused('read-failed'); appendLog('[brain] REFUSED: the conversation could not be read (read-failed)\n'); })
+    .catch((e) => {
+      // A rejected read is read-failed; anything thrown while turning records into entries or
+      // drawing them is draw-failed, so Logs names the right cause.
+      const reason = e && e.brainReadFailed ? 'read-failed' : 'draw-failed';
+      brainConvoLogOnce(reason, brainConvoErrorKind(e));
+      try { brainConvoRefused(reason); } catch (e2) { appendLog(`[brain] REFUSED: the refusal line could not be drawn either (${brainConvoErrorKind(e2)})\n`); }
+    })
     .finally(() => { brainConvoBusy = false; });
 }
 function brainTabShowing() {
