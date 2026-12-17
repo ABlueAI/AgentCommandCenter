@@ -2206,10 +2206,12 @@ refusal until it is done.
   moving overnight through cloud sessions; docs/DUET.md says what it does and never does.
   - Open Duet's own chat on the agents' Claude account and paste the block under "The instructions
     Blue pastes into Duet" in docs/DUET.md, as it is on `main`.
-  - So check-ins also run overnight: on claude.ai/messages, open Settings and change Quiet hours to
-    cover the night (not verified: the exact menu names; look for "Quiet hours" under Duet's or
-    the notification settings).
-  - To stop it later: set Quiet hours back, or tell Duet "stop the foreman role".
+  - So check-ins also run overnight: on claude.ai/messages, open Settings and change Quiet hours so
+    they no longer cover the night (a short window, or none). Not verified: the exact menu names
+    (look for "Quiet hours" under Duet's or the notification settings), and whether the 5 set
+    check-in times then move into the night; if they don't, the first morning brief shows no
+    overnight actions, and you tell an agent.
+  - To stop it later: put the night back inside Quiet hours, or tell Duet "stop the foreman role".
   - This is a set-up step, not a PC check (D-095).
   - *Done when:* you tell any agent "step 119 done". It ticks this with the date.
 
