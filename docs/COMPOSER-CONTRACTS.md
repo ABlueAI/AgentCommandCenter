@@ -269,7 +269,7 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
 - **Findings Mako can't read** (#659): a finished review with no finding lines and no "No
   findings." line, or with finding lines mixed with tagged lines in another format (`[P1]`,
   `[Major]`), is `unreadable` with "findings not recognised", so the card, the lane watch and the
-  Composer all see the same failure. Checkboxes and links are not taken for findings.
+  Composer all see the same failure. Checkboxes and links are not taken for findings. The one exception is S91's claim cross-check, read with `reviewResult(read, { verdicts: true })`: its answer is one verdict line per claim, so only this findings check is skipped, and `crossCheckVerdicts` names every claim it can't read (the code that wires it, issue #666, must pass the option).
 
 ## The dispatch server (S77)
 

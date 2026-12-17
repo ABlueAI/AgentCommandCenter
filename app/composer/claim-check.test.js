@@ -201,8 +201,8 @@ function fakeRun(answers, calls) {
     assert(v.c3.check === 'not_cross_checked' && /couldn't tell: needs the PC/.test(v.c3.reason), 'UNCHECKED is "not cross-checked" with Codex\'s reason');
     assert(v.c4.check === 'not_cross_checked' && /no verdict/.test(v.c4.reason), 'a claim Codex skipped is "not cross-checked"');
     assert(v.c5.check === 'not_cross_checked' && /two different verdicts/.test(v.c5.reason), 'two different verdicts for one claim count as neither');
-    const inBlock = cr.reviewResult({ exit: ok('0'), output: ok('No lines.\n```mako-receipt\n{"v":1,"outcome":"done","files_changed":[],"tests":[],"open_questions":[],"claims":[]}\n- [c1] CONFIRMED\n```') });
-    assert(cc.crossCheckVerdicts(inBlock, ['c1']).c1.check !== 'confirmed', 'a verdict inside the receipt block doesn\'t count');
+    const inBlock = cr.reviewResult({ exit: ok('0'), output: ok('No lines.\n```mako-receipt\n{"v":1,"outcome":"done","files_changed":[],"tests":[],"open_questions":[],"claims":[]}\n```\n- [c1] CONFIRMED\n') }, { verdicts: true });
+    assert(inBlock.receipt_state === 'ok' && cc.crossCheckVerdicts(inBlock, ['c1']).c1.check !== 'confirmed', 'a verdict from the receipt block on doesn\'t count (the answer itself is read)');
     const styles = cc.crossCheckVerdicts(codexAnswer(['1. **[c1]** **CONFIRMED** — yes', '* [c2] disputed: overstated']), ['c1', 'c2']);
     assert(styles.c1.check === 'confirmed' && styles.c2.check === 'disputed', 'numbered, bold and lower-case verdict lines are read');
 
