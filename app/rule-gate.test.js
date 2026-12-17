@@ -1952,6 +1952,56 @@ console.log('rule gate: a folder move the gate can\'t follow (independent review
     r = gate.decide(ps(cmd), env);
     assert(r.code === 0, `PowerShell still passes: ${cmd}`);
   }
+  // Review run 20: the folder was judged only on the moves written before the write, so a move
+  // after it that runs first (a loop runs the write again, a function is called later) got through.
+  for (const cmd of [
+    'for i in 1 2; do gh pr comment 5 --body-file b.md; cd other; done',
+    'while true; do gh pr comment 5 --body-file b.md; cd other; done',
+    'until false; do gh pr comment 5 --body-file b.md; cd other; done',
+    'g() { gh pr comment 5 --body-file b.md; }; cd other; g',
+    'g() { gh pr comment 5 --body-file b.md; }; eval cd other; g',
+    'gh pr comment 5 --body-file b.md; cd other',
+  ]) {
+    r = gate.decide(bash(cmd), env);
+    assert(r.code === 2 && r.stderr.includes('by its full path'), `a relative body file with a move written after the write is refused: ${cmd}`);
+  }
+  for (const cmd of [
+    'foreach ($i in 1,2) { gh pr comment 5 --body-file b.md; Set-Location other }',
+    '1..2 | ForEach-Object { gh pr comment 5 --body-file b.md; Set-Location other }',
+    'while ($true) { gh pr comment 5 --body-file b.md; Set-Location other }',
+    'function g { gh pr comment 5 --body-file b.md }; Set-Location other; g',
+  ]) {
+    r = gate.decide(ps(cmd), env);
+    assert(r.code === 2 && r.stderr.includes('by its full path'), `PowerShell: a relative body file with a move written after the write is refused: ${cmd}`);
+  }
+  r = gate.decide(bash('for i in 1 2; do git push origin claude/test-branch; cd other; done'), env);
+  assert(r.code === 2 && r.stderr.includes('which directory'), 'a push in a loop that moves the folder is refused');
+  r = gate.decide(bash('g() { git commit -m x; }; cd other; g'), env);
+  assert(r.code === 2 && r.stderr.includes('which directory this commit'), 'a commit in a function called after a move is refused');
+  r = gate.decide(bash(`g() { gh pr comment 5 --body-file '${path.join(dir, 'other', 'r.md')}'; }; cd other; g`), env);
+  assert(r.code === 2 && r.stderr.includes('which repository'), 'a READY TO MERGE claim in a function called after a move is refused');
+  // On Windows a path from a drive's root (`\b.md`) depends on the current drive, so it isn't a
+  // full path; elsewhere it is a relative name. Either way it is refused after a move.
+  r = gate.decide(ps("$d = 'other'; Set-Location $d; gh pr comment 5 --body-file \\b.md"), env);
+  assert(r.code === 2 && r.stderr.includes('by its full path'), 'a path from a drive\'s root is not a full path');
+  // The one move the gate follows, spelled in double quotes: on Windows the path holds `\` and `~`.
+  for (const cmd of [
+    `cd "${path.join(dir, 'other')}" && gh pr comment 5 --body-file c.md`,
+    'cd other && for i in 1 2; do gh pr comment 5 --body-file c.md; done',
+    `for i in 1 2; do gh pr comment 5 --body-file '${path.join(dir, 'other', 'c.md')}'; done`,
+  ]) {
+    r = gate.decide(bash(cmd), env);
+    assert(r.code === 0, `still passes: ${cmd}`);
+  }
+  // A body file is read through the file system, as gh opens it: `lnk/..` is the link target's
+  // parent, not this folder (review run 20). Links need extra rights on Windows.
+  if (process.platform !== 'win32') {
+    fs.mkdirSync(path.join(dir, 'far', 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'far', 'b.md'), `hi ${HANDLE}\n`);
+    fs.symlinkSync(path.join(dir, 'far', 'sub'), path.join(dir, 'lnk'));
+    r = gate.decide(bash('gh pr comment 5 --body-file lnk/../b.md'), env);
+    assert(r.code === 2 && r.stderr.includes('HR-7'), 'a body file is read through a link the way gh opens it');
+  }
 }
 
 // --- wiring -------------------------------------------------------------------------------------
