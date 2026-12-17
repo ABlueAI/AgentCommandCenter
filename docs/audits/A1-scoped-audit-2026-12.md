@@ -104,10 +104,10 @@ files is not measured yet (area 3).
 **Tests.** 223 `*.test.js` files under `app/`, all run by `app/run-tests.js`, which finds every
 `*.test.js` itself (one listed skip, run through Pester instead). Pester suites are found the same
 way by `scripts/run-pester.ps1` (`*.Tests.ps1` under `scripts/`). So no test file is silently left
-out of CI. 31 of the `app/` tests read a master or rule file by name (`git grep -l` for
-`PLAN-1.1.md`, `DECISIONS.md`, `BLUE-CHECKLIST.md`, `STATUS.md`, `AGENTS.md`, `RUNNER.md` or
-`SWEEPER.md`), 3 of them plan-wording suites (`app/plan-build-mode.test.js`,
-`app/plan-decisions-2026-12-06.test.js`, `app/plan-weekend-2026-12-11.test.js`).
+out of CI. 31 of the `app/` tests name a master or rule file (`git grep -l` for `PLAN-1.1.md`,
+`DECISIONS.md`, `BLUE-CHECKLIST.md`, `STATUS.md`, `AGENTS.md`, `RUNNER.md` or `SWEEPER.md`), but
+only 13 read one (a `read` call on the file; the other 18 name it in a comment or as a path in a
+fixture). Area 2 below sorts the 13.
 
 **Open PRs** (GitHub's REST API, 2026-12-17 about 18:15 UTC): 26 open, 21 of them drafts; 13 carry
 `needs-blue`, 10 of those last updated before 2026-12-12 (#134, #169, #170, #226, #342, #402, #544,
@@ -128,21 +128,41 @@ A1 PR removes or moves it (git keeps it), "Blue" means it needs his word.
   `BLUE-HELM-CHAT-HANDOFF-4.md` sit at the root next to the live masters, though AGENTS.md calls
   them historical. Proposed fix: move them with A1-1 (their names are referenced, so the move
   updates each reference).
-- **A1-3 (MEDIUM, tests, to check in area 2).** 31 tests read master or rule files. Those that pin
-  exact wording will break when R7 trims the masters and moves AGENTS.md's procedures. Proposed:
-  area 2 sorts them into (a) checks of structure a program needs (keep), (b) wording pins that
-  protect a rule (hand to R6's register, which tests rules by reference), (c) wording pins of
-  dated plan or decision text (retire once the text is in its master). The list goes to R7 before
-  its first trim.
+- **A1-3 (MEDIUM, tests).** Of the 13 tests that read a master or rule file (area 2 below), 4
+  pin dated plan and decision text that changes in normal work: `app/plan-build-mode.test.js`
+  asserts "S95 is READY" (`row.status.kind === 'ready'`, line 32), so whoever moves S95's row to
+  IN PROGRESS or DONE has to edit this test too; `app/composer-plan.test.js` asserts S51's exact
+  DROPPED text in docs/PLAN-1.1.md (line 45), and `app/plan-decisions-2026-12-06.test.js` and
+  `app/plan-weekend-2026-12-11.test.js` pin rows, order and quotes in the working files. All four
+  break when R7 moves DONE or DROPPED rows and old decisions to the masters. Proposed fix (handed to
+  R7, since it moves the text): each such check reads the working file and its master together (or
+  `scripts/brain.js`'s parser over both), and a status pin is dropped once the row's own PR is the
+  record. R7's "item ID in neither file" test then covers what these pins guard.
 - **A1-4 (LOW, open PRs, Blue).** 10 `needs-blue` drafts not updated since before 2026-12-12. Area 5
   gives each a one-line recommendation (close, keep, or what it waits for) for Blue's evening
   sitting.
+- **A1-5 (LOW, tests).** `app/repo-sanitizer.test.js` keeps an allow-list of historical docs by
+  path (`HISTORICAL_DOC`, line 133 on). A1-1's move must update those paths in the same PR, or the
+  sanitizer fails CI. Noted so the fix PR plans for it.
+
+## Area 2: tests that read master and rule files (2026-12-17)
+
+The 13 that read one, by what they check (a read of each file's asserts):
+
+| Kind | Tests | Verdict |
+|---|---|---|
+| Structure a program needs | `app/brain.test.js` (masters parse, citations resolve), `app/e2e-cut-checks.test.js` (each cut check is named in the checklist), `app/composer/threat-model.test.js` (a named row exists and isn't DONE) | Keep. R7 points them at working file plus master. |
+| Rule wording that protects a rule | `app/project-agents.test.js`, `app/runner-proposal.test.js`, `app/commander-prompt.test.js`, `app/pr-template.test.js`, `app/decided-item-form.test.js`, `app/sweeper-resume.test.js` | Keep until R6's register tests the rules by reference; then hand each pin to the register entry it guards (R6, R7). `project-agents` (279 string checks) and `runner-proposal` (149) are the largest. |
+| Dated plan or decision text | `app/plan-build-mode.test.js`, `app/composer-plan.test.js`, `app/plan-decisions-2026-12-06.test.js`, `app/plan-weekend-2026-12-11.test.js` | A1-3. |
+
+Counts of string checks are `grep -c` of `includes(`, `match(` and `indexOf(` per file, a rough
+size, not a count of asserts.
 
 ## Next passes (each a worker run, in this order)
 
 1. Area 1: read the referenced historical docs and the live docs under `docs/` for stale or
    duplicate guidance; finish A1-1's file list.
-2. Area 2: sort the 31 doc-reading tests (A1-3).
+2. Area 2: done ("Area 2" above); its fixes go to R7 (A1-3).
 3. Area 3: dead code and unused exports, file by file in `app/` (main process first).
 4. Area 4: RUNNER.md and SWEEPER.md against D-129 (what the workers replaced).
 5. Area 5: the open-PR list with recommendations.
