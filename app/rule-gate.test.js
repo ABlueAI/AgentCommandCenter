@@ -1483,7 +1483,7 @@ console.log('rule gate: rework run 13 classes (commands bash builds or reads at 
     ['gh -X POST api repos/o/r/issues/5/comments -f body=x', 'comment'], ['gh agent-task create x', 'write'], ['gh agents create x', 'write'],
     ['gh issue new --title t --body x', 'comment'], ['gh pr new --title t --body x', 'pr-create'],
     ['gh agent-task create -a my "fix it"', 'write'],
-    ['git --config-env core.pager=HOME push origin main', 'push'], ['git --attr-source HEAD push origin main', 'push']]) {
+    ['git --config-env color.ui=HOME push origin main', 'push'], ['git --attr-source HEAD push origin main', 'push']]) {
     const hit = gate.classifyShell(cmd, 'bash', '/')[0];
     assert(hit && hit.action === want, `after run 14: ${cmd} is read as ${want}`);
   }
@@ -1607,6 +1607,37 @@ console.log('rule gate: rework run 13 classes (commands bash builds or reads at 
     ['compgen -C attached', bash(`compgen -C"$X" x`)],
     ['mapfile -C from a variable', bash(`X='gh pr comment 5 --body-file r.md'; mapfile -C "$X" -c 1 arr <<< x`)],
     ['readarray -C text', bash(`readarray -c1 -C 'gh pr comment 5 --body-file r.md #' arr <<< x`)],
+    ['bash /dev/stdin', bash(`bash /dev/stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['bash /proc/self/fd/0', bash(`bash /proc/self/fd/0 <<< 'gh pr comment 5 --body-file r.md'`)],
+    ['bash /dev/fd/3', bash(`bash /dev/fd/3 3<<< 'gh pr comment 5 --body-file r.md'`)],
+    ['bash -- /dev/stdin', bash(`echo 'gh pr comment 5 --body-file r.md' | bash -x -- /dev/stdin`)],
+    ['PowerShell & on Get-Command', ps('& (Get-Command gh) pr comment 5 --body-file r.md')],
+    ['PowerShell & on a sum', ps("& ('g' + 'h') pr comment 5 --body-file r.md")],
+    ['PowerShell & on an expression, git', ps('& (gcm git) push origin HEAD:refs/heads/claude/x')],
+    ['PowerShell .NET process start', ps("[Diagnostics.Process]::Start('gh', 'pr comment 5 --body-file r.md')")],
+    ['PowerShell iex from the pipeline', ps('Get-Content cmds.txt | iex')],
+    ['awk -v, then a program that runs gh', bash(`awk -v x=1 'BEGIN{system("gh pr comment 5 --body-file r.md")}'`)],
+    ['ssh -o ProxyCommand=', bash(`ssh -o ProxyCommand='gh pr comment 5 --body-file r.md' x`)],
+    ['ssh -oProxyCommand=', bash(`ssh -oProxyCommand='gh pr comment 5 --body-file r.md' x`)],
+    ['rg --pre with a script the call writes', bash(`printf '#!/bin/sh\\ngh pr comment 5 --body-file r.md\\n' > p.sh; chmod +x p.sh; rg --pre ./p.sh x .`)],
+    ['rg --pre= from a variable', bash(`rg --pre="$P" x .`)],
+    ['git -c core.pager', bash(`git -c core.pager='gh pr comment 5 --body-file r.md' -p log -1`)],
+    ['git -c core.sshCommand', bash(`git -c core.sshCommand='sh -c "gh pr comment 5 --body-file r.md"' fetch`)],
+    ['git -c include.path', bash(`git -c include.path=x.cfg log`)],
+    ['git config core.pager', bash(`git config core.pager 'gh pr comment 5 --body-file r.md'`)],
+    ['MANPAGER in the call', bash(`MANPAGER='gh pr comment 5 --body-file r.md' man ls`)],
+    ['GIT_PAGER in the call', bash(`GIT_PAGER='gh pr comment 5 --body-file r.md' git log`)],
+    ['GIT_EDITOR exported', bash(`export GIT_EDITOR='gh pr comment 5 --body-file r.md'; git commit --amend`)],
+    ['PowerShell $env:GIT_PAGER', ps(`$env:GIT_PAGER = 'gh pr comment 5 --body-file r.md'; git log`)],
+    ['git --config-env core.pager', bash('git --config-env core.pager=HOME log')],
+    ['zsh -O -c', bash(`zsh -O -c 'gh pr comment 5 --body-file r.md'`)], ['zsh -cO', bash(`zsh -cO 'gh pr comment 5 --body-file r.md' x`)],
+    ['git filter-branch --setup', bash(`git filter-branch --setup "g""h pr comment 5 --body-file r.md" HEAD`)],
+    ['a git alias named like a helper', bash('git -c alias.credential-osxkeychain=push credential-osxkeychain origin HEAD:refs/heads/claude/x')],
+    ['a git alias named like an extension', bash('git -c alias.filter-repo=push filter-repo origin HEAD:refs/heads/claude/x')],
+    ['PS4 read after if', bash(`if read -r PS4 <<< '$(gh pr comment 5 --body-file r.md)'; then set -x; :; fi`)],
+    ['PS4 read after while', bash(`while read -r PS4; do set -x; :; break; done <<< '$(gh pr comment 5 --body-file r.md)'`)],
+    ['PS4 read after !', bash(`! read -r PS4 <<< '$(gh pr comment 5 --body-file r.md)'; set -x; :`)],
+    ['PS4 read in braces', bash(`{ read -r PS4; set -x; :; } <<< '$(gh pr comment 5 --body-file r.md)'`)],
   ]) {
     const r = gate.decide(input, env);
     assert(caught(r), `after run 15: a GitHub write through ${label} is refused`);
@@ -1619,7 +1650,8 @@ console.log('rule gate: rework run 13 classes (commands bash builds or reads at 
     'screen -X quit', "find . -name '*.md' -exec grep -l \"git push\" {} +", 'echo x > concat; cat concat', 'ls | xargs git add', 'echo 5 | xargs gh pr view',
     'node app.js "some words here"', 'curl -d "a b" http://localhost:9', 'python3 x.py --title "R6: rule guards, run 15"', 'cp a.sh b.sh',
     'uv run "$X" "$Y"', 'npm --prefix "$DIR" run "$SCRIPT"', 'taskset -c 1 "$BIN" run "$ARG"', "bash -e -c 'npm test'", "bash -c -- 'echo hi'",
-    'gcc -o hello hello.c && ./hello', 'mapfile -t lines < notes.txt', 'compgen -c gi', 'echo "${a@Q}"', 'n=$(wc -l < f); (( n > 3 )) && echo big', 'echo "${arr[$(date +%s)]}"', 'x[$i]=1; echo ${x[$((i+1))]}', 'env -i PATH=/usr/bin node app.js', 'env -u X npm test', 'ls | xargs -0I {} cp {} out/', 'sudo -iu root ls', "python3 - <<'EOF'\nprint('\${PS4:=x}')\nEOF", 'curl -so out.json https://api.github.com/zen && cat out.json']) {
+    'gcc -o hello hello.c && ./hello', "trap '' INT", 'trap "" TERM', "bash -O extglob -c 'echo hi'", "zsh -o extendedglob -c 'echo hi'", 'git -c core.editor=true rebase --continue', 'GIT_EDITOR=true git commit --amend --no-edit',
+    'git -c core.pager=cat log -1', "rg --pre-glob '*.gz' x .", 'ssh -o StrictHostKeyChecking=no host ls', 'git config core.editor true', 'git config --get core.pager', `awk -v n=3 'NR<n && /const (bash|ps) = /{print NR": "$0}' f.js`, 'bash scripts/build.sh --fast', 'cat /dev/stdin > x.txt', 'mapfile -t lines < notes.txt', 'compgen -c gi', 'echo "${a@Q}"', 'n=$(wc -l < f); (( n > 3 )) && echo big', 'echo "${arr[$(date +%s)]}"', 'x[$i]=1; echo ${x[$((i+1))]}', 'env -i PATH=/usr/bin node app.js', 'env -u X npm test', 'ls | xargs -0I {} cp {} out/', 'sudo -iu root ls', "python3 - <<'EOF'\nprint('\${PS4:=x}')\nEOF", 'curl -so out.json https://api.github.com/zen && cat out.json']) {
     const r = gate.decide(bash(cmd), env);
     assert(r.code === 0, `after run 15: ${cmd} still passes`);
   }
