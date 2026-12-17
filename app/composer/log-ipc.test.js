@@ -113,11 +113,13 @@ process.stdout.write('\nRe-read only when the file changed\n');
   const { ipc, calls, state } = make();
   ipc.handleRead({});
   ipc.handleRead({});
-  eq(calls.read.length, 1, 'an unchanged file is not read again');
+  eq(calls.read.length, 2, 'an unchanged file is not read again (one tail read and one pane-summary read, once)');
+  const oldSize = Buffer.byteLength(state.text, 'utf8');
   state.text += rec(4, 'new') + '\n';
   state.mtimeMs = 2;
   const res = ipc.handleRead({});
-  eq(calls.read.length, 2, 'a changed file is read again');
+  eq(calls.read.length, 4, 'a changed file is read again');
+  eq(calls.read[3].start, oldSize, 'and the pane summary reads only the appended bytes');
   eq(res.records.length, 4, 'and the new record comes back');
   eq(calls.stat, 3, 'the file is checked on every read');
 }
@@ -142,7 +144,7 @@ process.stdout.write('\nRefusals: named, logged once per reason\n');
 }
 {
   const { ipc } = make({ statErr: Object.assign(new Error('none'), { code: 'ENOENT' }) });
-  eq(ipc.handleRead({}), { ok: true, records: [], unreadable: 0, truncated: false }, 'no log file yet is an empty log');
+  eq(ipc.handleRead({}), { ok: true, records: [], unreadable: 0, truncated: false, paneRecords: [] }, 'no log file yet is an empty log');
 }
 {
   const { ipc } = make({ readErr: Object.assign(new Error('io'), { code: 'EIO' }) });
@@ -159,6 +161,75 @@ process.stdout.write('\nWiring in main.js and preload.js\n');
   const block = main.slice(main.indexOf('const composerLogIpc'), main.indexOf("ipcMain.handle('composer-log-read'"));
   assert(block.length > 0 && !/\bappend\(|writeSync|writeFile|openSync\(p, '[aw]/.test(block), 'the wiring never writes the log');
   assert(/fs\.openSync\(p, 'r'\)/.test(block), 'the log is opened read-only');
+}
+
+process.stdout.write('\nThe whole-log pane summary keeps node marks past the tail (Codex P2 on #500)\n');
+{
+  const { MAX_RECORDS, FOLD_CHUNK_BYTES, createPaneFold } = require('./log-ipc');
+  const C = require('../renderer/brain-conversation');
+  const at = (seq) => new Date(T0 + seq * 1000).toISOString();
+  const stateRec = (seq, pane, to) => JSON.stringify({ v: 1, seq, at: at(seq), kind: 'state', task_id: 'task-1', pane_id: pane, to });
+  const receiptRec = (seq, pane, rs) => JSON.stringify(Object.assign({ v: 1, seq, at: at(seq), kind: 'receipt', pane_id: pane, receipt_state: rs }, rs === 'unreadable' ? { reason: 'not JSON' } : {}));
+  // pane-a starts working at seq 1 and never stops; pane-b ends a run with no receipt at seq 3;
+  // then MAX_RECORDS + 200 unrelated messages push both out of the tail.
+  const lines = [stateRec(1, 'pane-a', 'working'), stateRec(2, 'pane-b', 'working'), stateRec(3, 'pane-b', 'turn_ended'), receiptRec(4, 'pane-b', 'none')];
+  for (let i = 0; i < MAX_RECORDS + 200; i += 1) lines.push(rec(5 + i, `noise ${i}`));
+  const { ipc } = make({ text: lines.join('\n') + '\n' });
+  const res = ipc.handleRead({});
+  eq(res.ok, true, 'the read succeeds');
+  eq(require('./event-log').parseLogText(lines.join('\n') + '\n').problems.length, 0, 'every test record fits the event-record schema');
+  assert(!res.records.some((r) => r.pane_id), 'the tail no longer holds either pane\'s records');
+  const later = T0 + 2 * 60 * 60 * 1000; // two hours on: pane-a's run is long
+  const full = C.paneMarks(lines.map((l) => JSON.parse(l)), later);
+  const fromSummary = C.paneMarks(res.paneRecords, later);
+  // The marks a node shows; a pane with none shows the same as a pane not listed.
+  const words = (m) => Array.from(m.entries()).map(([id, mk]) => [id, C.markWords(mk)]).filter(([, w]) => w.length).sort();
+  eq(words(fromSummary), words(full), 'marks from the summary match marks from the whole log');
+  eq(words(fromSummary), [['pane-a', ['Long run']], ['pane-b', ['No receipt']]], 'pane-a keeps Long run and pane-b keeps No receipt');
+  eq(C.paneMarks(res.records, later).size, 0, 'while marks from the tail alone would have lost both');
+
+  // The fold gives the same marks as the whole log for any order of events (a seeded walk).
+  let seed = 7;
+  const rand = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const states = ['starting', 'working', 'needs_you', 'turn_ended', 'paused', 'stalled', 'gone'];
+  let allSame = true;
+  for (let trial = 0; trial < 200; trial += 1) {
+    const recs = [];
+    for (let s = 1; s <= 40; s += 1) {
+      const pane = `p${rand(3)}`;
+      recs.push(JSON.parse(rand(3) === 0 ? receiptRec(s, pane, ['unreadable', 'none'][rand(2)]) : stateRec(s, pane, states[rand(states.length)])));
+    }
+    const f = createPaneFold();
+    for (const r of recs) f.add(r);
+    const now = T0 + rand(4) * 60 * 60 * 1000;
+    if (JSON.stringify(words(C.paneMarks(recs, now))) !== JSON.stringify(words(C.paneMarks(f.records(), now)))) allSame = false;
+  }
+  assert(allSame, '200 random event orders: the fold\'s records give the same marks as every record');
+
+  // Only whole lines are folded: a line still being written waits for the next read.
+  const part = make({ text: stateRec(1, 'pane-a', 'working') + '\n' + stateRec(2, 'pane-b', 'working').slice(0, 20) });
+  eq(part.ipc.handleRead({}).paneRecords.map((r) => r.pane_id), ['pane-a'], 'a half-written last line is not folded');
+  part.state.text = stateRec(1, 'pane-a', 'working') + '\n' + stateRec(2, 'pane-b', 'working') + '\n';
+  part.state.mtimeMs = 2;
+  eq(part.ipc.handleRead({}).paneRecords.map((r) => r.pane_id), ['pane-a', 'pane-b'], 'and is folded once it is whole');
+
+  // A file that shrank (archived and started again) is folded from the start.
+  part.state.text = stateRec(1, 'pane-c', 'working') + '\n';
+  part.state.mtimeMs = 3;
+  eq(part.ipc.handleRead({}).paneRecords.map((r) => r.pane_id), ['pane-c'], 'a file that shrank starts a new summary');
+
+  // A read failure in the fold refuses visibly and starts again next time.
+  let fail = true;
+  const flaky = createComposerLogIpc({
+    assessSender: () => ({ ok: true }), getLogFile: () => ({ file: FILE }),
+    statFile: () => ({ size: 10, mtimeMs: fail ? 1 : 2 }),
+    readTail: (p, start) => { if (fail && start === 0 && flaky.reads++ > 0) { const e = new Error('x'); e.code = 'EIO'; throw e; } return 'x'.repeat(9) + '\n'; },
+  });
+  flaky.reads = 0;
+  eq(flaky.handleRead({}), { ok: false, reason: 'composer-log-unreadable' }, 'a failed pane-summary read refuses the answer');
+  fail = false;
+  eq(flaky.handleRead({}).ok, true, 'and the next read starts the summary again');
+  assert(FOLD_CHUNK_BYTES >= 64 * 1024, 'each fold read is larger than the longest line the log allows');
 }
 
 process.stdout.write(`\ncomposer-log-ipc: ${passed} passed, ${failed} failed\n`);

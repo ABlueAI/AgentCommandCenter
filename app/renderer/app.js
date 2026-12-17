@@ -2012,7 +2012,9 @@ function brainConvoRefresh() {
       }
       const records = Array.isArray(res.records) ? res.records : [];
       const unreadable = Number.isInteger(res.unreadable) ? res.unreadable : 0;
-      brainMarksShow(conv, records);
+      // Marks come from the reader's whole-log pane summary, so a pane's mark survives records
+      // falling out of the tail; an answer without one falls back to the tail.
+      brainMarksShow(conv, Array.isArray(res.paneRecords) ? res.paneRecords : records);
       sharkLogRecords = records;
       sharkStateApply();
       const last = records.length ? records[records.length - 1] : null;

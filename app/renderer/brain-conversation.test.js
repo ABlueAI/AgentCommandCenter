@@ -122,7 +122,7 @@ process.stdout.write('\nNode marks: receipt unreadable, no receipt, long run (V4
   // return (Long run depends on the clock), and a refused read clears them.
   const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
   const refresh = appSrc.slice(appSrc.indexOf('function brainConvoRefresh('));
-  const showAt = refresh.indexOf('brainMarksShow(conv, records)');
+  const showAt = refresh.indexOf('brainMarksShow(conv, Array.isArray(res.paneRecords) ? res.paneRecords : records)');
   assert(showAt > 0 && showAt < refresh.indexOf('if (key === brainConvoKey) {'), 'brainConvoRefresh sets the marks before it skips an unchanged log');
   const refused = appSrc.slice(appSrc.indexOf('function brainConvoRefused('), appSrc.indexOf('function brainConvoRefresh('));
   assert(/brainStage\.setMarks\(new Map\(\)\)/.test(refused), 'a refused log read clears the marks');
