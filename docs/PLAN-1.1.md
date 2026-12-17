@@ -15,13 +15,13 @@ tilt ends on 2026-12-12 at 23:59 Eastern, not 2026-12-16 (D-131). Fixes the audi
 1.1 despite the scope freeze (D-130; "Mako 1.1 scope", "Added after the freeze"). Merging PR #671
 approves it.
 
-**Change (2026-12-17; PR #698, proposed, pending Blue; placed below the 2026-12-11 note so it merges
+**Change (2026-12-17; PR #699, proposed, pending Blue; placed below the 2026-12-11 note so it merges
 alongside PR #695's new note above):** per-project connector switching is item #1 of the 1.2 queue
 (docs/DECISIONS.md, 2026-12-17, D-152; Blue: "yes, item #1 in 1.2."): each Mako agent pane gets
 only the connectors (MCP servers) its project's profile names ("1.2 or later" under "Month two and
 later"). 🔴 Its first step moves into 1.1 as a known security gap fix (🤖 Claude decided, on the
 main chat's recommendation): new row S96, "Connectors off by default in every Mako pane" (issue
-#697). The OSS record is docs/decisions/OSS-connector-profiles.md. Merging PR #698 approves it.
+#697). The OSS record is docs/decisions/OSS-connector-profiles.md. Merging PR #699 approves it.
 
 **Earlier change (2026-12-09; PR #541, proposed, pending Blue):** build modes with a guaranteed end
 (docs/DECISIONS.md, 2026-12-08, D-117). One new row, S95 "Build mode switch": per-repository modes
@@ -382,10 +382,10 @@ follows them.
   Blue's "As a permanent solution" as wanting it now, and his merge of PR #541 is his word that it
   is in 1.1 (🔴; he moves it to the 1.2 queue on that PR if he wants). From 2026-12-11 (PR #671;
   proposed, pending Blue): fixes the scoped audit (A1) finds go into 1.1 (Blue: "Yes, fix in 1.1";
-  D-130); new features it finds still go to the 1.2 queue. From 2026-12-17 (PR #698; proposed, pending
+  D-130); new features it finds still go to the 1.2 queue. From 2026-12-17 (PR #699; proposed, pending
   Blue): connectors off by default in every Mako pane (S96; D-152), the first step of the 1.2
   queue's item #1, as a known security gap fix (issue #697). 🔴 🤖 Claude decided, on the main
-  chat's recommendation: Blue put the whole item in 1.2, so merging PR #698 is his word that this
+  chat's recommendation: Blue put the whole item in 1.2, so merging PR #699 is his word that this
   one step is in 1.1 (he keeps it in 1.2 on that PR if he wants).
 - **Done:** every 1.1 item is done, and the token audit (checklist step 17) and the sanitizer test
   (S41) pass. S59 is the release row.
@@ -1433,5 +1433,5 @@ does both) · Vibe Kanban (removed in 1.0).
 - 2026-12-08 (PR #492; proposed, pending Blue): build ahead (D-115; docs/DECISIONS.md, 2026-12-08). "How this plan runs" and S04 item 5 say a session whose only unmet Need is one open PR may be built ahead on it, as AGENTS.md "How work flows" step 2 says; no row changes.
 - 2026-12-09 (PR #541; proposed, pending Blue): build modes with a guaranteed end (D-117; docs/DECISIONS.md, 2026-12-08). New row S95 "Build mode switch" (`READY`, Needs S77, S78 and S94, last in lane A): per-repository modes off, steady and full tilt with their lanes, new work, build-ahead depth, bundling, sweeper schedule and usage target; off and full tilt need an end date and drop to steady at it. New record docs/decisions/OSS-build-mode.md (Claude Squad, PATTERN-MINE). Proposed for 1.1: the freeze's default is the 1.2 queue, so merging is Blue's word that it is in 1.1. The plan now counts 93 sessions, 88 active.
 - 2026-12-11 (PR #671; proposed, pending Blue): the weekend's top priority (D-128 to D-137; docs/DECISIONS.md, 2026-12-11). The 1.1 build pauses for the weekend ("Weekend pause" under "How this plan runs"); new section "Weekend priority (R1 to R7)" with rows R1 to R7 and the scoped audit A1 (2026-12-16 to 2026-12-19), outside the session table; S04's hourly build role is replaced by the scheduled workers, its evening digest kept; S67 is `DROPPED` (replaced by the scheduled workers), so the title counts 87 active; full tilt ends 2026-12-12 at 23:59 Eastern, so "S95 details" runs steady by hand from 2026-12-13, not 2026-12-17.
-- 2026-12-17 (PR #698; proposed, pending Blue): per-project connector switching is item #1 of the 1.2 queue, built first, with the Private pane still 1.2's headline (D-152; docs/DECISIONS.md, 2026-12-17; Blue: "yes, item #1 in 1.2."). 🔴 Its step 1 joins 1.1 as new row S96 "Connectors off by default in every Mako pane" (`READY`, Needs none, sensitive, issue #697), a known security gap fix after the freeze ("Added after the freeze"). New record docs/decisions/OSS-connector-profiles.md. The plan now counts 94 sessions, 88 active. This line sits above PR #692's so that it merges alongside PR #695's change-log line.
+- 2026-12-17 (PR #699; proposed, pending Blue): per-project connector switching is item #1 of the 1.2 queue, built first, with the Private pane still 1.2's headline (D-152; docs/DECISIONS.md, 2026-12-17; Blue: "yes, item #1 in 1.2."). 🔴 Its step 1 joins 1.1 as new row S96 "Connectors off by default in every Mako pane" (`READY`, Needs none, sensitive, issue #697), a known security gap fix after the freeze ("Added after the freeze"). New record docs/decisions/OSS-connector-profiles.md. The plan now counts 94 sessions, 88 active. This line sits above PR #692's so that it merges alongside PR #695's change-log line.
 - 2026-12-17 (PR #692; proposed, pending Blue): S93 (LLM Guard) gets a note that LLM Guard was archived on 2026-07-09, as the OSS record already says, so its builder re-runs the OSS-first check from that record before building and says what it means for draft PR #652 (D-144; docs/DECISIONS.md, 2026-12-17). No other row changes.
