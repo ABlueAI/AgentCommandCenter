@@ -1396,9 +1396,10 @@ unless they pass the 1.1 test and Blue says so; from 2026-12-01, unless they are
 **Business skills from Anthropic's Small Business plugin, per project** (Blue, 2026-12-17: "we need
 to add the small business skills back. that helps the most with ensuring we get the right
 outcomes"; "can we please at least store the knowledge of it into a file somewhere so it isnt lost
-forever when we start to build 1.2. i will need it then."). A 1.2 item: business panes get the
-skills Blue picks from the plugin, each with only the connectors its project needs, which builds
-on item #1's per-project connectors once it lands (proposed in PR #699). The record of all 44
+forever when we start to build 1.2. i will need it then."). A 1.2 item. How it is built is the
+builder's reading, for Blue to confirm: business panes get the skills Blue picks from the plugin,
+each with only the connectors its project needs, on top of per-project connector switching
+(proposed as the 1.2 queue's first item in PR #699). The record of all 44
 skills and 35 connectors, pinned to the plugin's source commit, with Blue's picks once he gives
 them: docs/research/SMALL-BUSINESS-SKILLS.md (PR #708).
 

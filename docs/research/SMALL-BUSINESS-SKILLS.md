@@ -29,14 +29,17 @@ holds that once Blue gives it.
 
 How to read the columns:
 
-- **Apps its description names:** every product or service the skill's own description names,
-  matched by the script against a fixed list of names. A name can come from an example phrase (for
+- **Apps its description names:** every name from the script's fixed list of product and service
+  names that the skill's own description uses, so a name off that list (such as ChatGPT in
+  `seo-ai-visibility`) is not shown. A name can come from an example phrase (for
   example `Google` in `seo-ai-visibility` comes from "nobody finds us on Google"). Some of these
   (Salesforce, NetSuite, M365, Yelp, Instagram and others) are not among the plugin's 35 connector
   entries; how a skill reaches them (another connector, or an export) is not verified here.
-- **Works from files or pasted text alone?** "yes" with the clause of the description that says so,
-  quoted; "needs ledger; else" where the description says it requires an accounting ledger but also
-  names an upload route; "not stated" where the description doesn't say. "yes" means the
+- **Works from files or pasted text alone?** "yes" with the clause that says so, quoted from the
+  skill's description or, for the two skills that have one (`cash-flow-snapshot`,
+  `ticket-deflector`), its `compatibility` line; "needs ledger; else" where the description says it requires an accounting ledger but also
+  names an upload route; "not stated" where the script's list of phrases (in the appendix) found no
+  such clause, so a route worded some other way would also show "not stated". "yes" means the
   description names a file or pasted-text route, not that every feature works without a connector.
   The plugin's README says more broadly that "Every skill still works — from a CSV export, a pasted
   email, an uploaded PDF, or plain conversation"; the column reports only each skill's own
@@ -114,7 +117,7 @@ How to read the columns:
 | Skill | What it does (our words) | Apps its description names | Works from files or pasted text alone? |
 |---|---|---|---|
 | `inbox-manager` | Sorts the inbox into needs-you, drafted and handled, and writes replies in the owner's voice. | none named | yes: "Works from pasted or forwarded email text when no mailbox is connected" |
-| `ticket-deflector` | Answers a customer email or ticket with order and refund details; refunds only with approval. | PayPal, Shopify, Square, Stripe, Zoho Desk | not stated |
+| `ticket-deflector` | Answers a customer email or ticket with order and refund details; refunds only with approval. | PayPal, Shopify, Square, Stripe, Zoho Desk | yes: "Works from pasted or forwarded text alone. Atlassian, HubSpot, Mail, PayPal, Shopify, Square, Str..." |
 | `review-reputation` | Gathers reviews and complaints into themes, drafts review replies and spots customers drifting away. | Shopify, Google, Yelp, Facebook | yes: "Works from pasted or exported reviews when nothing is connected" |
 | `reactivate` | Finds customers who have stopped buying and drafts win-back messages. | none named | not stated |
 
@@ -144,8 +147,8 @@ entries in `.mcp.json` has a `url`). The plugin's README calls them its "Connect
 
 ## For 1.2
 
-- **Per-project connectors fit this.** Per-project connector switching is 1.2 item #1 (D-152,
-  proposed in PR #699, still open when this was written). With it, a business pane could load only
+- **Per-project connectors fit this.** Per-project connector switching is proposed as the first
+  item of the 1.2 queue in PR #699 (still open when this was written). With it, a business pane could load only
   the skills Blue picks, with only the connectors that project needs, instead of all 35.
 - **Skills without the plugin's connectors.** A skill can be installed on its own, as the user's own
   skill, without installing the plugin and its connector list, because the Apache-2.0 licence allows
@@ -158,9 +161,13 @@ entries in `.mcp.json` has a `url`). The plugin's README calls them its "Connect
 - **TikTok.** The `tiktok` connector (TikTok's ads API) belongs to TikTok, whose parent company,
   ByteDance, is based in China (builder's reading; who controls TikTok's ads API after the 2026 US
   joint venture is not verified). The China-origin rule (AGENTS.md "Engineering rules") is about AI
-  models and hosted AI, and this connector is an ads API, not an AI, so the rule doesn't name it.
-  Flag it for Blue at the pin-and-scan step anyway, before it is turned on. Only `ad-manager` (and
-  `monday-brief`, as one of many optional sources) names it.
+  models and hosted AI; builder's reading: this connector is an ads API, so the rule doesn't name
+  it (not verified: whether anything behind TikTok's hosted MCP server calls a model). Flag it for
+  Blue at the pin-and-scan step anyway, before it is turned on. Several skills use it: the
+  descriptions of `ad-manager` and `monday-brief` name it, and `business-pulse`, `growth-pulse` and
+  `marketing-monday` also read it when it is connected (verified: those five `SKILL.md` files, and
+  the `smb-router` connector map, mention TikTok at the pinned commit). So leaving out `ad-manager`
+  doesn't keep TikTok out; the gate is whether the `tiktok` connector is turned on.
 - **Context cost.** Every installed skill's description loads into every session so Claude knows
   when to use it. Measured by the script at the pinned commit: the 44 descriptions are
   34,090 characters (34,682 with the skill names), about 8,500 tokens (8,700 with
@@ -196,7 +203,7 @@ APPS = ['Airwallex','Apollo','Canva','DocuSign','Expensify','Gmail','Google Cale
  'LinkedIn','X','SAM.gov','DIBBS']
 FALLBACK = re.compile(r"(when (nothing|no [\w ]+?) is (connected|available|live)|when none are|no connectors?\b|"
  r"falls? back to|falling back to|works (entirely|fully) from|entirely from|or (an )?uploaded|or a CSV upload|else CSV upload|"
- r"from uploaded|local files|in a spreadsheet for owners who don't have one|draft-only|from a pasted)", re.I)
+ r"from uploaded|local files|pasted or forwarded|forwarded or pasted|in a spreadsheet for owners who don't have one|draft-only|from a pasted)", re.I)
 REQUIRES = re.compile(r"\bRequires (a \w+)", re.I)
 
 def front(d):
@@ -208,18 +215,20 @@ def front(d):
     if not isinstance(meta, dict) or not meta.get('name') or not meta.get('description'):
         sys.exit('name or description missing in ' + d)
     desc = ' '.join(str(meta['description']).split())
-    return str(meta['name']).strip(), desc, len(fm)
+    compat = ' '.join(str(meta.get('compatibility') or '').split())
+    return str(meta['name']).strip(), desc, compat, len(fm)
 
 skills = {}
 for d in sorted(os.listdir(os.path.join(root, 'skills'))):
-    name, desc, fmlen = front(d)
+    name, desc, compat, fmlen = front(d)
     if name != d: sys.exit('name %s differs from folder %s' % (name, d))
     found = [a for a in APPS if re.search(r'(?<![\w.])' + re.escape(a) + r'(?![\w])', desc)]
     # drop a generic name when the specific one is there
     if 'Google Calendar' in found and 'Calendar' in found: found.remove('Calendar')
     if 'Google Drive' in found and 'Drive' in found: found.remove('Drive')
     if any(a.startswith('Google ') for a in found) and 'Google' in found: found.remove('Google')
-    sentences = re.split(r'(?<=[.;])\s+', desc)
+    # the optional `compatibility` key is read too, after the description
+    sentences = re.split(r'(?<=[.;])\s+', desc) + ([compat] if compat else [])
     ev = None
     for sent in sentences:
         m = FALLBACK.search(sent)
