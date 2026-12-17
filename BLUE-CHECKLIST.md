@@ -117,8 +117,11 @@ push" or "one more review run", so those are not listed here.
 **PC-check evenings** (Tuesdays and Fridays; next: Friday 2026-11-27, then Tuesday 2026-12-01):
 
 - [Step 69](#from-s37-the-account-guard-and-the-powershell-tool) (3 minutes), then
-  [step 35](#any-time-not-blocking) (15 minutes), in that order. Step 49 is done (your word,
-  2026-12-17).
+  [step 35](#any-time-not-blocking) (15 minutes), in that order.
+- Proof checks only, once, for two steps you said on 2026-12-17 you've done:
+  [step 49](#any-time-not-blocking)'s two login checks (a Claude chat on each PC runs them, a
+  minute or two each) and [step 105](#from-your-decisions-of-2026-12-06-pr-439)'s "Verify" (5
+  minutes, at H1).
 - [Steps 23 and 24](#any-time-not-blocking) (24 is optional) and
   [31](#any-time-not-blocking) (its plugin bullet waits for your word on PR #300): the older PC
   checks, each a few minutes.
@@ -139,8 +142,9 @@ push" or "one more review run", so those are not listed here.
   includes step 25's tick). No record shows it done.
 - ~~[Step 80](#from-the-h1-commander-pr-282), the commander, once S67's PR (#289) merges.~~ Replaced by
   the scheduled workers (D-129, PR #671); step 115 turns it off.
-- ~~[Step 105](#from-your-decisions-of-2026-12-06-pr-439), a separate Windows user for agents and
-  locked `D:\` folders.~~ Done (your word, 2026-12-17).
+- [Step 105](#from-your-decisions-of-2026-12-06-pr-439), a separate Windows user for agents and
+  locked `D:\` folders: done (your word, 2026-12-17); only its proof check is left, listed under
+  "PC-check evenings".
 - [Step 55](#from-the-mako-11-decision-sheet-2026-11-16) when S20's PR asks, and
   [step 56](#from-the-mako-11-decision-sheet-2026-11-16) when S48's PR asks.
 
@@ -209,7 +213,7 @@ step 115 turns the commander off.
    merged, check on that version.
 5. **Step 35, then step 49**, after PR #170 (the account fix follows it): the agent token in Mako,
    then removing the `ABlueAI` command-line login from every PC Claude runs on. If PR #218 is
-   merged by then, do step 69 (3 minutes) before step 49. *Step 49 done (your word, 2026-12-17).*
+   merged by then, do step 69 (3 minutes) before step 49. *Step 49 done (your word, 2026-12-17); only its proof check is left.*
 6. **Step 56**, memory setup (about 45 minutes over 2 days), when S48's PR asks for it, and
    **step 55**, H1 trial part 2, the aquarium (15 to 20 minutes), when S20's PR asks for it.
 7. ~~Your Composer scope sign-off unblocks S51.~~ Signed 2026-12-06; S51 is split into S75 to S86
@@ -1055,13 +1059,10 @@ you upgrade (step 8).
   - *Done when:* you tell an agent the results (or what failed). It checks the test PR's author on
     GitHub, ticks this with the date, and marks S06 done in the next status PR.
 
-- [x] **49. Remove the `ABlueAI` command-line login from every PC Claude runs on (main PC, H1,
-  laptop).** *Done, Blue's word, 2026-12-17 (relayed by the main chat; not checked on a PC). The two
-  checks under "Done when" have not been run by an agent, and his word as relayed doesn't name the
-  PCs; an agent on a PC can still run them, but no session asks him to do this step again. Until
-  an agent records those two checks on each PC, agents keep counting this step as open for
-  AGENTS.md's rule on ranking a way past a hook (D-138): a wall must still hold under `ABlueAI`.
-  The relay gave no words of his to quote.*
+- [ ] **49. Remove the `ABlueAI` command-line login from every PC Claude runs on (main PC, H1,
+  laptop).** *Blue said on 2026-12-17 that he has done this (relayed by the main chat). It stays
+  open only for its proof check: the two checks under "Done when", run by a Claude chat on each PC.
+  Agents don't ask him to do the step again.*
   About **5 minutes per PC**, right after step 35 passes (from "Coming up this month",
   moved here on 2026-11-04). Why: a Claude desktop chat uses this login, and you can't approve a PR
   it opens or pushes to (PRs #142 and #144 had to be re-opened as #146 and #147). Until it's gone,
@@ -2004,10 +2005,9 @@ accounts and drive permissions.
   - Work a normal day in Mako's new tabs. Whatever breaks or reads wrong, tell any agent; it
     becomes a fix PR or an issue (D-095: things found in real use are fixed afterwards).
   - *Done when:* you tell an agent "step 104 done". It ticks this with the date and your words.
-- [x] **105. A separate Windows user on H1 for agents, and locked `D:\` folders.** *Done, Blue's
-  word, 2026-12-17 (relayed by the main chat; not checked on a PC). An agent can't see H1, so this
-  rests on his word, as "Done when" says. The relay gave no words of his to quote, and doesn't say
-  whether the two "Access ... is denied" checks under "Verify" were run.* **About 30
+- [ ] **105. A separate Windows user on H1 for agents, and locked `D:\` folders.** *Blue said on
+  2026-12-17 that he has done this (relayed by the main chat). It stays open only for its proof
+  check: the two commands under "Verify" must be denied. Agents don't ask him to do the step again.* **About 30
   minutes**, at H1, any time (your decision of 2026-12-06, D-112). A standard user, never an
   administrator, so an agent running as it can't read your files.
   - Create the user: Settings > Accounts > Other users > Add account, as a local account with a
