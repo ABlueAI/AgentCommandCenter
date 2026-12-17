@@ -23,9 +23,21 @@ to AGENTS.md "Who does what" is left for a later rule-file PR.
   check-in times move into the night when Quiet hours change.
 - Its check-ins already watch Mako's cloud sessions and pass items to the main chat.
 
-## The role
+## Day job (unchanged)
 
-At each check-in, Duet:
+By day, Duet keeps doing what it already does, and hands items to the main chat:
+
+- the Morning brief;
+- its daytime Check-ins (5 a day, 7:43 am to 7:43 pm Eastern at set-up), which watch Mako's
+  cloud sessions and pass items to the main chat;
+- the Monday "Mako week plan".
+
+The foreman role below is for the night only: check-ins that fall outside those daytime hours. By
+day, Duet does not start sessions for stalled PRs; it passes them to the main chat.
+
+## The role (night)
+
+At each overnight check-in, Duet:
 
 1. **Reads.** The open agent PRs on GitHub (`ABlueAI/AgentCommandCenter`): draft or ready, CI on the
    latest head, the last push or comment and its time, labels, and any runner-lock marker in the
@@ -85,7 +97,7 @@ Each morning, the Morning brief gives:
 ## How Blue stops it
 
 - Put the night back inside Quiet hours, so check-ins stop overnight; or
-- tell Duet "stop the foreman role" in its chat. It then only reports, as before.
+- tell Duet "stop the foreman role" in its chat. It then keeps only its day job.
 
 Pausing the routines (the runner and the PR sweeper) is a full stop for the build (AGENTS.md
 "Deciding without asking"). Duet may not be able to see the routines, so Blue or the main chat
@@ -99,7 +111,11 @@ Paste this block into Duet's own chat, as BLUE-CHECKLIST.md step 119 says.
 Overnight foreman for Mako (github.com/ABlueAI/AgentCommandCenter). Rules: docs/DUET.md and
 AGENTS.md on main; AGENTS.md wins.
 
-At each check-in:
+Day job (unchanged): the Morning brief, the daytime check-ins (7:43 am to 7:43 pm Eastern), which
+watch Mako sessions and pass items to the main chat, and the Monday "Mako week plan". By day, hand
+stalled PRs to the main chat; don't start sessions for them.
+
+At each check-in outside those daytime hours (the foreman role):
 1. Read GitHub: open agent PRs, CI on the latest head, last push or comment time, labels, and
    runner-lock markers. Read my cloud sessions: running, idle or stuck.
 2. Pick ONE item: an agent PR (from a branch in this repo) with no push or comment for 2 hours
@@ -133,5 +149,5 @@ Morning brief:
 - Last line: the "Merge order: ..." line copied, with source and time, from the PR sweeper's latest
   report or the evening digest; if none is current, "Merge order: unknown (no current source)".
 
-If Blue says "stop the foreman role", or the routines are paused, go back to reporting only.
+If Blue says "stop the foreman role", or the routines are paused, keep only the day job.
 ```
