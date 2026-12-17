@@ -2,6 +2,40 @@
 
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
+
+## 2026-12-17: Claude Duet as the overnight foreman (D-151)
+
+Blue said this on 2026-12-17 in his main Mako chat; it reached this PR through that chat's hand-off
+to this cloud session the same day, so his words are quoted as the hand-off relayed them (not
+verified as typed in this session's chat). The role and the instructions Blue pastes into Duet are
+in docs/DUET.md; his set-up is BLUE-CHECKLIST.md step 119. Merging this PR approves them and the
+readings below. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-151: Claude Duet drives the build overnight, not report only.** Duet, Anthropic's proactive assistant preview (on the agents' account as a "Project coordinator"), takes the overnight role of keeping the build moving: at its check-ins it finds agent PRs with no activity for 2 hours that still need a builder step, or stuck cloud sessions, and moves one at a time by starting or messaging a cloud session that works as `ABlueAgent` under AGENTS.md (docs/DUET.md). | "i was under the impression duet can handle driving the build. i believe report only would be a waste." · "i think it can take the overnight role of pushing the train along." (2026-12-17) |
+| **🤖 Claude decided: the workers keep building; Duet does not build.** The scheduled workers A, B and C (D-129) keep the hourly building and the PR sweeper keeps running (D-133). Duet is a foreman: it never builds, pushes, merges, marks ready, labels or comments itself, and writes to GitHub only through the cloud sessions it starts. Two drivers on one PR would collide, so it takes only a PR idle for 2 hours with no live runner-lock marker, and the session it starts locks the PR first. Not verified: that keeps the workers off the PR only if their prompts honour runner-lock markers; those prompts live in the routines, not in this repo. | Builder's reading of D-151 and the hand-off. |
+| **🤖 Claude decided: Duet's sessions work stalled PRs as build lanes.** A cloud session Duet starts on another builder's stalled PR works it under AGENTS.md "Who waits" as a build lane (the bullet for a PR whose builder has ended, no push or comment on it for 2 hours), within that bullet's guards. D-131 ended D-116's full-tilt lanes; D-151 is Blue's word that Duet drives the build, so its sessions take that bullet again. Duet passes them fixed text only, never text copied from GitHub. | Builder's reading of D-151 ("duet can handle driving the build"). |
+| **🤖 Claude decided: AGENTS.md "Who does what" is unchanged here.** Adding Duet there is a rule-file change, left for a later rule-file PR (or R7, files that trim themselves), so this PR stays docs-only. Until then docs/DUET.md defers to AGENTS.md. | Builder's reading of the hand-off. |
+
+## 2026-12-17: the 1.1 build pause ends; R4, R6 and R7 finish alongside the build (D-150)
+
+Blue decided this on 2026-12-17 at about 02:05 Eastern, typed in his laptop main chat. His words
+reached this PR through that chat's hand-off to this cloud session, so they are quoted as it
+relayed them (not verified here: this cloud session can't see that chat). The plan's side is in
+docs/PLAN-1.1.md ("Weekend pause" under "How this plan runs", "Weekend priority (R1 to R7)", the
+latest-change note and the change log), so this is a `plan-change` PR; merging it approves it and
+the readings below. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-150: the Mako 1.1 build pause ends.** Builders may take `READY` plan rows and issues again. R4 (the dispatcher, PR #674), R6 (the rule guards, PR #676) and R7 (files that trim themselves, which needs R6) finish alongside the build, not before it. This replaces the end condition of D-128's pause (the 2026-12-11 entry's 🤖 line "when the pause ends": a merged PR recording that R2 to R7 are settled). The scoped audit (A1) and every other part of D-128 to D-137 are unchanged. | "End the pause now: yes. Let R4, R6 and R7 finish alongside the build, and keep the three protections." · "lets just fix what we set out to fix along side the build and keep going." (2026-12-17, about 02:05 Eastern; relayed by the main chat, not verified as typed in this session) |
+| **The three protections.** As the main chat put them to Blue: (1) only Blue merges; (2) tests pass, and each PR gets an independent review; (3) agents never get Blue's passwords or personal files. Each restates a rule already in force: (1) AGENTS.md hard rules 1 and 2; (2) "Tests are a gate", "How work flows" step 3 and hard rule 9; (3) "Security rules", "Deciding without asking" (credentials) and D-142. This entry loosens no rule, test or review. | "keep the three protections" (above). The three items' wording is the main chat's, not verified as Blue's. |
+| **🤖 Claude decided: the pause ends when this PR merges.** "Now" is read as the merge of the PR that records it, since an unmerged plan change steers nothing (docs/PLAN-1.1.md "When the plan changes", item 4). | Builder's reading of "End the pause now". |
+| **🤖 Claude decided: who builds is unchanged.** The builders stay the three scheduled worker routines (D-129) and cloud sessions. The all-day runner's hourly build role (S04), the H1 commander (S67, dropped), the H1 supervisor ticks and the 4:07 lane changeover stay replaced and off; ending the pause turns none of them back on. What kept the runner and the commander from building was partly the pause (docs/PLAN-1.1.md, "Rule files still to follow"); it now rests on D-129, D-139 (the local ticks on H1 retired), docs/RUNNER.md's 2026-12-01 rule that the all-day runner stays off until Blue's word turns it on, and override 8's end after 2026-12-16 (docs/RUNNER.md). The claude.ai routines list read from this cloud session on 2026-12-17 at about 07:15 UTC shows "Mako worker" A, B and C, the PR sweeper and the evening digest switched on, and no "Mako all-day runner" among the switched-on routines (verified). | Builder's reading of "keep going". |
+| **🤖 Claude decided: build order.** Before starting a new row, a builder first moves forward an open 1.1 draft it can move. A draft waiting on Blue (`needs-blue`), on a merge (`waits-for-merge`), on its Needs, or at its review cap doesn't hold new rows back, and the R rows' PRs (R4's #674 and R6's #676) don't count, since they finish alongside (AGENTS.md "Who does what": an item that needs Blue is skipped, never waited on). Every row keeps its Needs, and lane A's rows still build one after another in their order, never two at once (docs/PLAN-1.1.md "S51 details", "One writer per file set"). Why: those drafts already hold built and reviewed work, and new rows in the same files would add merge conflicts and more half-done PRs for Blue's evening sitting. | Builder's reading, from the hand-off's build order. |
+| **🤖 Claude decided: the workers' own text is left to R4.** The workers' stored prompts and docs/WORKER.md in PR #674 still say the build is paused until a merged R1 says it has ended, so until #674 merges with that line updated (a worker follows docs/WORKER.md once it is on `main`) or the main chat updates the stored prompts, a worker starts no new plan row or issue; it still works open agent PRs. This PR changes neither: it doesn't push to #674, and agents never change routines (docs/RUNNER.md "Pause and resume"). Listed in this PR's follow-ups. | Builder's reading. |
+
 ## 2026-12-17: Blue's decisions of 2026-12-12 to 2026-12-17 (D-139 to D-149)
 
 Blue decided these between 2026-12-12 and 2026-12-17 in his main Mako chat. They reached this PR
