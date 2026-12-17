@@ -484,6 +484,14 @@ if (sharedBlocks.length > 0) {
     && dec.includes('| **D-157: the workers run every 4 hours.**') && dec.includes('| **D-159: no new rules after #705 and this PR.**') && dec.includes('"Yes, all three"')
     && dec.includes('## 2026-12-17: one main chat; a final security check on sensitive PRs (D-155, D-156)'),
     'docs/DECISIONS.md records D-155 to D-159 with Blue\'s words');
+  // D-160 (Blue, 2026-12-17): the whole first read may be up to 50K tokens; R7 drops its 8K target.
+  assert(dec.includes('## 2026-12-17: the first read may be up to 50K tokens; no bare-bones target (D-160)')
+    && dec.includes('25k is fine 50k is fine 200k is not fine.') && dec.includes('i didnt say lets move to bare bones.'),
+    'docs/DECISIONS.md records D-160 with Blue\'s words');
+  const r7 = (plan.match(/^\| R7 \|.*$/m) || [''])[0];
+  assert(r7.includes('passes 50K tokens (D-160') && r7.includes('Before R7 restarts, its builder checks this limit against D-160.')
+    && !r7.includes('about 8K tokens') && !r7.includes('22K tokens') && r7.includes('bloat moved to the masters'),
+    'docs/PLAN-1.1.md: R7 has one 50K-token limit on the whole first read and no 8K target (D-160)');
   const runner = fs.readFileSync(path.join(repoRoot, 'docs', 'RUNNER.md'), 'utf8').replace(/\s+/g, ' ');
   assert(runner.includes("run on review run 1 only, apart from `security-reviewer`'s final security check"), 'docs/RUNNER.md names the final security check (D-156)');
   const decisions = fs.readFileSync(path.join(repoRoot, 'docs', 'DECISIONS.md'), 'utf8');
@@ -859,6 +867,16 @@ if (sharedBlocks.length > 0) {
     agents.includes('a new decision or checklist step; the sweeper\'s Job D; an audit; or any conflict between the pack and other evidence') &&
     agents.includes('**If the script fails** (a master it can\'t parse, a citation it can\'t find, git or GitHub not reachable), read the full masters and say so'),
     'AGENTS.md "The shared brain" has the three tiers, the triggers and the fallback (R2)');
+  // D-154 (Blue, 2026-12-17: "Start the rule fix"): corrections reach the repo the same day.
+  assert(agents.includes('**Blue\'s corrections land the same day** (D-154;') &&
+    agents.includes('is written into the repo the same day: in the PR it concerns') &&
+    agents.includes('in a small `Decisions:` PR opened that day') &&
+    agents.includes('fixes it in the PR, or files it as an issue, before it ends its turn; never only in chat.') &&
+    agents.includes('quotes Blue\'s words word for word with their date and lists every correction he gave that the receiving session needs'),
+    'AGENTS.md "The shared brain" has the same-day correction and hand-off rule (D-154)');
+  assert(agents.includes('every `docs/DECISIONS.md` entry of the last 14 days word for word') &&
+    claude.includes('AGENTS.md "Blue\'s corrections land the same day"'),
+    'AGENTS.md describes the brief\'s recent decisions and CLAUDE.md points at the correction rule (D-154)');
   assert(agents.includes('never a replacement: a rule or decision lives in a master or a rule file, never only in the brief'),
     'AGENTS.md says the brief never replaces the masters (R2)');
   assert(claude.includes('Start every session with the brief (`node scripts/brain.js brief`) and the pack for your task') &&
