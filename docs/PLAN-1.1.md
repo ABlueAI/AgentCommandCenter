@@ -19,8 +19,8 @@ approves it.
 alongside PR #695's new note above):** per-project connector switching is item #1 of the 1.2 queue
 (docs/DECISIONS.md, 2026-12-17, D-152; Blue: "yes, item #1 in 1.2."): each Mako agent pane gets
 only the connectors (MCP servers) its project's profile names ("1.2 or later" under "Month two and
-later"). 🔴 Its first step moves into 1.1 as a known security gap fix (🤖 Claude decided, on the
-main chat's recommendation): new row S96, "Connectors off by default in every Mako pane" (issue
+later"). 🔴 Its first step moves into 1.1 as a known security gap fix, on Blue's word
+("yes", and "1.1 will be a simple off switch i suppose."): new row S96, "Connectors off by default in every Mako pane" (issue
 #697). The OSS record is docs/decisions/OSS-connector-profiles.md. Merging PR #699 approves it.
 
 **Earlier change (2026-12-09; PR #541, proposed, pending Blue):** build modes with a guaranteed end
@@ -384,9 +384,8 @@ follows them.
   proposed, pending Blue): fixes the scoped audit (A1) finds go into 1.1 (Blue: "Yes, fix in 1.1";
   D-130); new features it finds still go to the 1.2 queue. From 2026-12-17 (PR #699; proposed, pending
   Blue): connectors off by default in every Mako pane (S96; D-152), the first step of the 1.2
-  queue's item #1, as a known security gap fix (issue #697). 🔴 🤖 Claude decided, on the main
-  chat's recommendation: Blue put the whole item in 1.2, so merging PR #699 is his word that this
-  one step is in 1.1 (he keeps it in 1.2 on that PR if he wants).
+  queue's item #1, as a known security gap fix (issue #697). 🔴 On Blue's word, 2026-12-17:
+  "yes", and "1.1 will be a simple off switch i suppose." (relayed by the main chat).
 - **Done:** every 1.1 item is done, and the token audit (checklist step 17) and the sanitizer test
   (S41) pass. S59 is the release row.
 - **Date:** target 2027-01-15, with all of 1.1 within 60 days of 2026-11-17, and a pace checkpoint on
@@ -1359,9 +1358,13 @@ default in every pane; send, share, publish and delete tools are set to ask or d
 when the pane closes, because nothing global changes. Steps: (1) connectors off by default in every
 pane, which is 1.1's S96; (2) per-project profiles in a main-owned store, read in `pty-start`; (3)
 ask and deny rules for write tools, and a refusal when private data, untrusted text and a way out
-meet in one session; (4) pinning of tool descriptions. Limit: Codex panes, cloud sessions, routines
+meet in one session; (4) pinning of tool descriptions. What it must give Blue (2026-12-17: "will
+we need per repo on off, easy on or triggered commands tot turn on. id like a seamless layout to
+work with this."): per-repository on and off; one-click turn-on; turn-on triggered by a command, or
+by a task that needs it; off again when the pane closes; all in one seamless layout. It lifts 1.1's
+off switch (S96) project by project. Limit: Codex panes, cloud sessions, routines
 and scheduled tasks are outside Mako's reach, so they need account and task settings instead.
-"#1" means built first; the Private pane stays 1.2's headline (🤖 builder's reading). OSS record:
+"#1" means built first; the Private pane stays 1.2's headline (Blue, 2026-12-17: "yes"). OSS record:
 docs/decisions/OSS-connector-profiles.md · the full aquarium (connected tanks, a catalogue, realistic art) ·
 a queue tracker · persistent agents as creatures · a bare preset · Apache-2.0 (maybe at Mako 2.0; MIT
 for now) · ghost mode · a quiet-hours schedule · Agent Reach · TokenEconomizer · Laya as a 1.2 trial ·
