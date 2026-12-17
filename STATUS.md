@@ -6,7 +6,9 @@ Written by the PR sweeper's Job D (docs/SWEEPER.md) on every status PR, at most 
 history below stays the record. The Log below is the coverage record Job D reads, not this section.
 
 - **The 1.1 build pause has ended (D-150, #695, merged 2026-12-17):** builders may take `READY` plan
-  rows and issues again; R4 (dispatcher, #674), R6 (rule guards, #676) and R7 (files that trim
+  rows and issues again, but the scheduled workers start a new row or issue only once
+  docs/WORKER.md (#674, R4) or their stored prompts drop the old pause line, and until then work
+  open PRs (docs/PLAN-1.1.md "Weekend pause"); R4 (dispatcher, #674), R6 (rule guards, #676) and R7 (files that trim
   themselves, after R6) finish alongside the build, and the scoped audit A1 runs 2026-12-16 to
   2026-12-19 (verified: docs/PLAN-1.1.md "Weekend pause" on `main` 227df84). R4 (#674) is a draft at
   its review cap with an open Codex P1 (the Merge list doesn't check the latest pusher) and waits for
