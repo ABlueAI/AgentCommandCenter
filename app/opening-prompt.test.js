@@ -76,7 +76,6 @@ const build = vm.runInNewContext(builderSrc + '\nbuildAgentCommand;', {
   VALID_EFFORTS: new Set(),
   CLI_DENIED_TOOLS: [],
   pageReaderMod: { ROLE: 'page-reader' },
-  pageReaderMcpConfigPath: () => '',
   authorityArgs: () => '',
   safePhraseMod: require('./composer/safe-phrase'),
   webScoutFenceLogPrefix: () => '',

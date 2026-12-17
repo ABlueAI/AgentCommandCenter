@@ -9,7 +9,7 @@ const TOOLS = new Set([
   'mcp__playwright__browser_navigate', 'mcp__playwright__browser_snapshot', 'UnknownTool',
 ]);
 const TAGS = new Set([
-  'fence-input-unverifiable', 'fence-tool-not-allowed', 'fence-outside-sandbox', 'fence-path-check-failed',
+  'fence-input-unverifiable', 'fence-tool-not-allowed', 'fence-outside-sandbox', 'fence-path-check-failed', 'fence-path-form-refused',
   'fence-webfetch-denied', 'fence-page-denied', 'fence-page-policy-missing', 'fence-page-policy-path-invalid',
   'fence-page-policy-load-failed', 'fence-page-policy-invalid', 'fence-page-check-failed', 'fence-page-check-unavailable',
 ]);
