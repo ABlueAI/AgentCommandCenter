@@ -32,7 +32,7 @@ register these same schemas with the MCP SDK, so a tool can't drift from its con
 | `wait` | 1 to 8 `pane_ids`, `timeout_seconds` (1 to 3,600) | `timed_out`, `statuses` |
 | `interrupt` | `pane_id` | `pane_id`, `sent: "esc"` (never a kill) |
 | `pause_all` | nothing | `paused: true`, `since` |
-| `read_receipt` | `pane_id` | `pane_id`, `receipt_state` (`ok`, `unreadable`, `none`), the `receipt` exactly when `ok`, a `reason` exactly when `unreadable` |
+| `read_receipt` | `pane_id` | `pane_id`, `receipt_state` (`ok`, `unreadable`, `none`), the `receipt` exactly when `ok`, a `reason` exactly when `unreadable`, and (S91) a `claim_check` only with a receipt, when the app's claim check is wired: `state` (`match`, `mismatch`, `not_checked`), its `mismatches` and the reasons a part was `not_checked` (`claim-check.js` `createClaimCheck` builds the check from the lane's worktree, the commit its turn started on and GitHub's check runs for its head; the code that wires the adapters into `app/main.js` passes it as the Claude adapter's `claimCheck`; the dispatch core then sends `onEvent({ type: 'claim_check', pane_id, plan_id, lane_id, mark, claim_check })` to the brain tab when a pane's mark changes; live wiring is issue #666) |
 
 A **lane** (V3) is: `lane_id`, `does`, `provider` (`claude` or `codex`), `model`, `effort` (`low`,
 `medium`, `high`, `xhigh`, `max`), `model_reason`, up to 50 `files` it writes (none for a
@@ -269,7 +269,7 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
 - **Findings Mako can't read** (#659): a finished review with no finding lines and no "No
   findings." line, or with finding lines mixed with tagged lines in another format (`[P1]`,
   `[Major]`), is `unreadable` with "findings not recognised", so the card, the lane watch and the
-  Composer all see the same failure. Checkboxes and links are not taken for findings.
+  Composer all see the same failure. Checkboxes and links are not taken for findings. The one exception is S91's claim cross-check, read with `reviewResult(read, { verdicts: true })`: its answer is one verdict line per claim, so only this findings check is skipped, and `crossCheckVerdicts` names every claim it can't read (the code that wires it, issue #666, must pass the option).
 
 ## The dispatch server (S77)
 
