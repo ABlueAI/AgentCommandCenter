@@ -103,13 +103,20 @@
 // command; interpreter code (`node -e`, `python3 -c`, `perl -e`, awk's and sed's program) that holds
 // a literal gh or git write; a shell, pwsh or cmd that reads its commands from stdin; `source` or
 // `.` on stdin or a process substitution; `make -f -`; xargs filling in a gh or git command's words
-// or a shell's text; a command substitution inside the quoted text a shell, eval or iex runs; and a
-// `case` inside a command substitution whose arms' commands read as a write.
+// or a shell's text; a command substitution inside the quoted text a shell, eval or iex runs; a
+// `case` inside a command substitution whose arms' commands read as a write, or whose arms hold
+// what can move a pattern's or the case's end for the parser (a nested case, a quote, a comment, a
+// backslash, a substitution); and a program word that bash splits into the program and its first
+// words (an unquoted substitution in it, a positional parameter, or a variable the same call sets),
+// as the program or among the words of a launcher (`setsid`, `sudo`, `chrt`, `flock` and the like;
+// review run 13). `sudo`, `doas`, `setsid` and `ionice` are read past with their options.
 //
 // Known gaps (it guards honest sessions, like account-guard.js; not a security boundary): the gate's
 // own state in .mako-rule-gate/ can be written by a shell command; a GitHub write from a script
 // file, an npm script, a file `source` reads or interpreter code that builds the command (`'g'+'h'`);
-// a whole command in a variable under a program the gate doesn't list (`setsid $c`; issue #683);
+// a command, or a program and its first words, held in a variable set before the call (the
+// session's environment) or made at run time under a program that runs another and isn't listed as
+// a launcher (issue #683);
 // `pwsh -EncodedCommand` and a body piped into stdin (both refused, since they can't be read);
 // `curl` to api.github.com; `gh` and git aliases and git settings that run commands; short options
 // with the value attached (`-b"x"`); PowerShell array splats (`gh @a`); a rate-limit reply from
@@ -339,6 +346,10 @@ function firstPositional(args) {
 
 const GH_READ_VERBS = new Set(['list', 'view', 'status', 'diff', 'checks', 'checkout', 'clone', 'download', 'set-default', 'watch', 'browse']);
 const GH_WRITE_GROUPS = new Set(['pr', 'issue', 'label', 'release', 'repo', 'workflow', 'run', 'secret', 'variable', 'gist', 'ruleset', 'cache']);
+// gh verbs that write, for reading a run-time name among another program's words.
+const GH_WRITE_VERBS = new Set(['comment', 'create', 'ready', 'edit', 'merge', 'close', 'reopen', 'delete', 'review', 'lock', 'unlock', 'transfer',
+  'pin', 'unpin', 'develop', 'upload', 'rename', 'archive', 'unarchive', 'fork', 'sync', 'set', 'remove', 'add', 'run', 'rerun', 'cancel',
+  'enable', 'disable', 'update', 'update-branch', 'revert']);
 
 function classifyGh(words, ctx) {
   let i = 1; let repo = null;
@@ -554,7 +565,7 @@ const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
 const PWSH = new Set(['pwsh', 'powershell']);
 // Words that run the next word as the command (account-guard.js's PREFIX_WORDS, plus PowerShell's
 // statement keywords and the shell's grouping words).
-const PREFIX_WORDS = new Set(['sudo', 'builtin', 'nohup', 'then', 'do', 'else', 'elif', 'if', 'while',
+const PREFIX_WORDS = new Set(['builtin', 'nohup', 'then', 'do', 'else', 'elif', 'if', 'while',
   'until', '!', '{', '}', '(', ')', '&', '.', 'return', 'throw', 'exit']);
 // Wrappers with options before the command, and which of their options take a value.
 const WRAPPERS = {
@@ -564,6 +575,11 @@ const WRAPPERS = {
   command: [], exec: ['-a'],
   // bash's `time -p` and GNU time's options (rework run 12).
   time: ['-f', '--format', '-o', '--output'],
+  // sudo, doas, setsid and ionice with their options read past, so `sudo -E $c 5` shows its
+  // program word (rework run 13).
+  sudo: ['-u', '--user', '-g', '--group', '-C', '--close-from', '-D', '--chdir', '-h', '--host', '-p', '--prompt', '-r', '--role',
+    '-t', '--type', '-T', '--command-timeout', '-U', '--other-user', '-R', '--chroot'],
+  doas: ['-u', '-C'], setsid: [], ionice: ['-c', '--class', '-n', '--classdata', '-p', '--pid', '-P', '--pgid', '-u', '--uid'],
 };
 // Programs that run text as a command, which the gate can't read word by word.
 const RUNS_TEXT = new Set(['eval', 'iex', 'invoke-expression', 'start-process', 'saps', 'start', 'invoke-command', 'icm']);
@@ -654,6 +670,11 @@ function commandStart(words, mode, ctx) {
   while (i < words.length) {
     const w = words[i];
     if (ASSIGN.test(w)) { i++; continue; }
+    // `A[x y]=1`: the parser splits a subscript with a space into two words.
+    if (/^[A-Za-z_]\w*\[[^\]]*$/.test(w)) {
+      const end = words.findIndex((x, j) => j > i && /\]\+?=/.test(x));
+      if (end > i) { i = end + 1; continue; }
+    }
     // `function NAME { ... }`: the body is read as commands.
     if (w === 'function') { i += 2; continue; }
     // `source`/`.` of stdin or a process substitution (which the splitter drops) runs text the gate
@@ -686,8 +707,11 @@ function commandStart(words, mode, ctx) {
   return i;
 }
 
+// The whole command being decided, for checks that need text outside the level they read.
+let ROOT_TEXT = '';
 function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
   if (depth > 4) refuse('the command nests shells too deeply for the gate to read.');
+  if (depth === 0 && !ctx) ROOT_TEXT = String(command);
   ctx = ctx || { command, mode, dir: cwd, dirChanges: 0, unplaced: false };
   // Every shell level from the outer call down to this one: a substitution at any of them is run
   // by that level's shell, so the unreadable-text and GraphQL checks look at each (rework run 4).
@@ -720,6 +744,10 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
     if (words.some((x) => GH_REPO_SET.test(x))) ctx.ghRepoEnv = true;
     // PowerShell `$r = gh ...`: the command is what the variable is set to.
     if (mode === 'ps') words = psAssigned(words);
+    // xargs, where there is one, belongs to this simple command only (pr-reviewer, rework run 13).
+    // The parser starts a new word list after a process substitution, so with one in the call the
+    // words after it may still be xargs's.
+    if (!/[<>]\(/.test(command)) ctx.viaXargs = null;
     const start = commandStart(words, mode, ctx);
     const w = words.slice(start);
     // PowerShell runs a command held in a variable only through `&` or `.`; `$c` alone prints it.
@@ -762,13 +790,21 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
 function caseArmsWrite(command, cwd, depth) {
   const arms = [];
   for (const m of String(command).matchAll(/\bcase\b[\s\S]*?\bin\b([\s\S]*?)\besac\b/g)) {
-    for (const arm of m[1].split(/;;&|;;|;&/)) {
+    const region = m[1];
+    // The arms are read only when nothing in them can move where a pattern, an arm or the case ends
+    // for the parser: another case (a nested one ends at the first esac), a quote, a backslash, a
+    // comment, a backtick or a substitution; and only when esac stands where bash reads it, after
+    // ";;", ";&", ";", "&" or a new line (pr-reviewer, rework run 13).
+    if (/\bcase\b|["'\\#`]|\$\(/.test(region)) return true;
+    if (region.trim() && !/(;;&|;;|;&|;|&|\n)\s*$/.test(region)) return true;
+    for (const arm of region.split(/;;&|;;|;&/)) {
       const cmds = arm.replace(/^\s*\(?[^)]*\)/, '');
       if (cmds.trim()) arms.push(cmds);
     }
   }
   if (!arms.length) return true;
-  return arms.some((t) => { try { return classifyShell(t, 'bash', cwd, depth + 1).length > 0; } catch { return true; } });
+  const outer = { command, mode: 'bash', dir: cwd, dirChanges: 0, unplaced: false };
+  return arms.some((t) => { try { return classifyShell(t, 'bash', cwd, depth + 1, { ...outer, levels: [[command, 'bash']] }).length > 0; } catch { return true; } });
 }
 
 // One simple command, from its program on: the hit it makes, and the hits of a shell it runs.
@@ -853,6 +889,28 @@ const INTERPRETERS = new Set(['node', 'nodejs', 'deno', 'bun', 'python', 'python
 // Programs that take a command as a text argument and run it.
 const TEXT_RUNNERS = new Set(['trap', 'alias', 'su', 'runuser', 'script', 'watch', 'flock', 'sudo', 'doas', 'sg', 'chroot', 'nsenter', 'unshare', 'parallel']);
 
+// Programs that run the command given after their options, other than the wrappers the gate reads
+// past: a word in their arguments may be that command's program.
+const LAUNCHERS = new Set(['setsid', 'chrt', 'ionice', 'taskset', 'flock', 'sudo', 'doas', 'su', 'runuser', 'sg', 'chroot', 'nsenter', 'unshare',
+  'strace', 'ltrace', 'valgrind', 'systemd-run', 'fakeroot', 'firejail', 'bwrap', 'unbuffer', 'faketime', 'cgexec', 'busybox', 'proot', 'watch',
+  'parallel', 'script', 'catchsegv', 'nohup', 'nice', 'timeout', 'stdbuf', 'env', 'command', 'exec', 'time']);
+// Why a word that bash splits after expanding it may hold a program and its first words, or null:
+// an unquoted command substitution in it, a positional parameter, or a variable the call sets.
+function splitWord(a, ctx) {
+  if (/\$\(\)|``/.test(a)) return 'comes from a command substitution';
+  if (/\$\{?([0-9@*]|#\b)/.test(a)) return 'is a positional parameter';
+  for (const m of a.matchAll(/\$\{?[!#]?([A-Za-z_]\w*)/g)) if (setInCall(m[1], ctx)) return 'is a variable this call sets';
+  return null;
+}
+
+// Whether a variable is set in the call being decided: its name appears as a word other than in an
+// expansion (`C=...`, `read C`, `for C in`, `printf -v C`, `mapfile C`), at any shell level.
+function setInCall(name, ctx) {
+  const texts = [ROOT_TEXT, ...(ctx.levels || []).map(([c]) => c), ctx.command || ''];
+  const re = new RegExp(`(^|[^$\\w{!#])${name}(?![\\w])`);
+  return texts.some((t) => re.test(String(t)));
+}
+
 // Why a command whose program the gate doesn't know may still make a GitHub write, or null: its
 // program name is made at run time and the rest reads as a gh or git write (`$g pr comment ...`,
 // `{gh,} pr comment ...`); a later word is gh, git or a shell it runs (`setsid gh ...`, `sudo -u x
@@ -865,6 +923,22 @@ function hiddenWrite(w, ctx, depth, later = false) {
   const prog = programName(w[0]);
   // A whole command made at run time (`$c`, `${L[0]}`, `sh -c {}` under xargs) can be anything.
   if (!later && ctx.callOp && w.length === 1 && /^(\$[A-Za-z_][\w:]*|\$\{[^}]*\}|\$[@*]|\$\(\)|``|)$/.test(w[0])) return `the whole command (\`${w[0] || '""'}\`) is made when the shell runs it`;
+  // A program word that bash splits after expanding it can hold the program and its first words
+  // (`$(echo gh pr comment) 5`, `C='gh pr comment'; $C 5`), so the words after it don't show
+  // what runs (pr-reviewer, rework run 13): an unquoted substitution in it, a positional
+  // parameter, or a variable the same call sets or reads into. PowerShell doesn't split it.
+  if (!later && ctx.curMode !== 'ps' && w.length > 1) {
+    const why = splitWord(w[0], ctx);
+    if (why) return `its program name (\`${w[0]}\`) ${why}, which can hold the program and its first words`;
+  }
+  // The same under a program that runs the command after it (`setsid $(echo gh pr comment) 5`):
+  // any such word followed by more words counts, since the gate doesn't know which is the program.
+  if (!later && ctx.curMode !== 'ps' && LAUNCHERS.has(prog)) {
+    for (let k = 1; k < w.length - 1; k++) {
+      const why = splitWord(w[k], ctx);
+      if (why) return `\`${w[0]}\` runs a command whose program name (\`${w[k]}\`) ${why}, which can hold the program and its first words`;
+    }
+  }
   // `make -f -` reads its makefile, whose recipes are commands, from stdin.
   if (prog === 'make' && w.some((x, j) => /^(-f|--file|--makefile)$/.test(w[j - 1] || '') && (STDIN_NAMES.has(x.toLowerCase()) || /^\/(dev|proc\/self)\/fd\/\d+$/.test(x)))) return '`make` reads its makefile, whose recipes are commands, from stdin';
   // A program name made at run time (`$G pr comment 5`, `setsid $G pr comment 5`) counts when the
@@ -874,6 +948,9 @@ function hiddenWrite(w, ctx, depth, later = false) {
     const rest = w.slice(k + 1);
     const named = rest.some((a) => GH_GIT_WORDS.has(a));
     if (k > 0 && !named) return false;
+    // Under another program a later word is usually an argument (`npm --prefix "$DIR" run test`), so
+    // there only a gh group with a write verb, `api` or `push` counts.
+    if (k > 0 && !((GH_WRITE_GROUPS.has(rest[0]) && GH_WRITE_VERBS.has(rest[1])) || rest[0] === 'api' || rest.includes('push'))) return false;
     const as = (p) => { try { const h = (p === 'gh' ? classifyGh : classifyGit)([p, ...rest], { ...ctx }); return !!h && (h.action !== 'opaque' || named); } catch { return named; } };
     return as('gh') || as('git');
   };

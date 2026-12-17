@@ -1357,11 +1357,50 @@ console.log('rule gate: rework run 13 classes (commands bash builds or reads at 
     const r = gate.decide(input, env);
     assert(caught(r), `a GitHub write through ${label} is refused (unreadable or needing its acknowledgement)`);
   }
+  // Review run 13's findings (pr-reviewer, 16cb24b): a case whose arms the gate can't cut safely
+  // (a nested case, a quote in a pattern, a comment), and a program word that bash splits into the
+  // program and its first words.
+  for (const [label, input] of [
+    ['a nested case in a quoted $(...)', bash(`echo "$(case x in x) case y in y) :;; esac; ${H};; esac)"`)],
+    ['a quoted ")" in a case pattern and a comment', bash(`echo "$(case a in ")"|a) ${H} # "\n;; esac)" # "`)],
+    ['a case with a quote in its arms', bash(`x=$(case "$1" in a) basename "$f";; *) echo none;; esac)`)],
+    ['a case whose esac is an argument', bash(`echo "$(case x in x) echo esac; ${H};; esac)"`)],
+    ['a variable set in the call holding gh pr comment', bash(`C='gh pr comment'; $C 5 --body-file r.md`)],
+    ['a variable set in the call holding git push origin', bash(`C='git push origin'; $C claude/x`)],
+    ['a variable read in the call', bash(`read -r C < cmds.txt; $C 5 --body-file r.md`)],
+    ['a variable set by printf -v', bash(`printf -v C 'gh pr comment'; \${C} 5 --body-file r.md`)],
+    ['a variable set outside a bash -c text', bash(`C='gh pr comment' bash -c '$C 5 --body-file r.md'`)],
+    ['a variable set outside a case arm', bash(`C='gh pr comment'; echo "$(case x in x) $C 5 --body-file r.md;; esac)"`)],
+    ['an unquoted substitution holding the program and its first words', bash(`$(echo gh pr comment) 5 --body-file r.md`)],
+    ['backticks holding the program and its first words', bash('`echo gh pr comment` 5 --body-file r.md')],
+    ['a substitution inside the program word', bash(`/usr/bin/$(echo gh pr) comment 5 --body-file r.md`)],
+    ['a positional parameter in a function', bash(`f() { $1 5 --body-file r.md; }; f 'gh pr comment'`)],
+    ['set -- and "$@"', bash(`set -- gh pr comment; "$@" 5 --body-file r.md`)],
+    ['sudo -E and a variable set in the call', bash(`C='gh pr comment'; sudo -E $C 5 --body-file r.md`)],
+    ['setsid and an unquoted substitution', bash(`setsid $(echo gh pr comment) 5 --body-file r.md`)],
+    ['chrt and a variable set in the call', bash(`C='gh pr comment'; chrt 1 $C 5 --body-file r.md`)],
+    ['a split subscript and a variable set in the call', bash(`C='gh pr comment'; A[x y]=1 $C 5 --body-file r.md`)],
+    ['xargs -a on a process substitution', bash(`xargs -0 -a <(printf 'pr\\0comment\\0005') gh`)],
+  ]) {
+    const r = gate.decide(input, env);
+    assert(caught(r), `run 13: a GitHub write through ${label} is refused`);
+  }
+  {
+    // The xargs of one simple command doesn't make the next one's gh or git unreadable.
+    const r = gate.decide(bash('git diff --name-only | xargs node --check && gh pr comment 5 --body-file r.md'), env);
+    assert(r.code === 2 && r.stderr.includes('comment (5) needs your acknowledgement') && !r.stderr.includes('xargs'), 'run 13: xargs before && doesn\'t make the next command unreadable');
+  }
   // Where the gate can read the write, it names it.
   let r = gate.decide(bash(`function f { ${H}; }; f`), env);
   assert(r.code === 2 && r.stderr.includes('comment (5) needs your acknowledgement'), 'a write inside function NAME { } is read and needs its acknowledgement');
-  r = gate.decide(bash(`setsid ${H}`), env);
+  r = gate.decide(bash(`chrt 1 ${H}`), env);
   assert(unreadable(r), 'a write under an unlisted wrapper is refused as unreadable');
+  for (const pre of ['setsid ', 'sudo -E ', 'sudo -u root -- ', 'doas -u u ', 'ionice -c 3 ']) {
+    r = gate.decide(bash(`${pre}${H}`), env);
+    assert(r.code === 2 && r.stderr.includes('comment (5) needs your acknowledgement'), `a write after ${pre.trim()} is read and needs its acknowledgement`);
+  }
+  r = gate.decide(bash(`A[x y]=1 ${H}`), env);
+  assert(r.code === 2 && r.stderr.includes('comment (5) needs your acknowledgement'), 'a write after a subscript assignment the parser splits is read');
   r = gate.decide(bash(`echo '${H}' | bash`), env);
   assert(unreadable(r) && r.stderr.includes('stdin'), 'a shell that reads stdin is named as such');
 
@@ -1373,7 +1412,7 @@ console.log('rule gate: rework run 13 classes (commands bash builds or reads at 
     'sed -i "s|a|b|" f.txt', "awk '{ print $1 }' f.txt", "python3 -c \"print('hi')\"", "node -e \"console.log(require('os').cpus().length)\"",
     "trap 'rm -f /tmp/x' EXIT", "alias ll='ls -l'", 'apt-get install -y bash', 'ls | xargs echo', 'xargs -n 1 echo < list.txt',
     "find . -name '*.js' -exec grep -l gh {} \\;", 'source ./env.sh', '. ~/.bashrc', 'function f { echo hi; }; f',
-    'env -i A=1 node x.js', 'time node x.js', 'make -f Makefile test', 'x=$(case a in a) echo hi;; esac)', 'x=$(case "$1" in a) basename "$f";; *) echo none;; esac)', 'echo hi | grep h',
+    'env -i A=1 node x.js', 'time node x.js', 'make -f Makefile test', 'x=$(case a in a) echo hi;; esac)', 'npm --prefix "$DIR" run test', '"$NODE" app/x.js --run "$ARG"', 'echo hi | grep h',
     'setsid sleep 1', 'sudo apt-get update', "watch -n 1 'ls'",
   ]) {
     r = gate.decide(bash(cmd), env);
