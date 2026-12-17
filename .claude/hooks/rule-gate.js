@@ -170,11 +170,12 @@
 // `.StartInfo`, `::Start(`) and WMI's `Win32_Process` are refused. The checks for git settings and
 // environment variables set in the call (`core.editor`, `GIT_EDITOR`) were taken out after run 17:
 // they are a known gap again (below). After the extra run (run 18): a relative script path is read
-// from the folder the call moved to, and where the gate can't be sure of the folder (one made at
-// run time, `env -C`, `sudo -D`, `pushd`, `cd -`, CDPATH) a name a device could have counts; a
-// link to a device counts as the device; `source`, `.` and `make -f` read their file the same way;
-// a shell under another program (`find -exec bash {}`) whose script leads to stdin is refused;
-// read's and mapfile's option clusters are read the way getopt reads them (`read -pi NAME`); and in
+// from the folder the call moved to; a name only a device has (`stdin`, `fd/0`, `0`) counts
+// wherever the call is, since the folder can move in ways the gate doesn't follow (`eval cd /dev`);
+// a link to a device counts as the device; `source`, `.` and `make -f` read their file the same
+// way, and make's MAKEFILES, and MAKEFLAGS beyond flags that read no file, count like BASH_ENV; a
+// shell under another program (`find -exec bash {}`) whose script leads to stdin is refused; read's
+// and mapfile's option clusters are read the way getopt reads them (`read -pi NAME`); and in
 // PowerShell, reflection, COM and Visual Basic process starts are refused, and so is gh's or git's
 // name given as a value (`$f = 'gh'`, `(Get-Command gh)`) in a call that holds a GitHub write's
 // words, whichever way the call would start it.
@@ -1141,13 +1142,25 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
     // The setter is read wherever it stands among the words, after a grouping or prefix word (`if
     // read PS4`, `{ read PS4`, `! read`; review run 16) or a function's name (`function f { read
     // PS4`; review run 17).
+    // make's MAKEFILES and MAKEFLAGS do the same for make when the call runs it
+    // (`MAKEFILES=/dev/stdin make`; found after review run 18). MAKEFLAGS set to flags that read no
+    // file (`-j8`, `-s`, `--no-print-directory`) passes.
+    const MAKE_VARS = /(^|[^\w$])(MAKEFILES|MAKEFLAGS|GNUMAKEFLAGS|MFLAGS)(?!\w)/;
+    const SAFE_MAKEFLAGS = /^(\s*(-?[jkslnirRBwq]+\d*|--(jobs|load-average|max-load)(=\d+(\.\d+)?)?|--(no-print-directory|print-directory|silent|quiet|keep-going|always-make|no-builtin-rules|no-builtin-variables|ignore-errors|dry-run|just-print)))*\s*$/;
+    const runsMake = /\bg?make\b/.test(ROOT_TEXT) || /\bg?make\b/.test(command);
+    const makeVar = (x) => {
+      const m = /^(MAKEFILES|MAKEFLAGS|GNUMAKEFLAGS|MFLAGS)(\[.*\])?\+?=([\s\S]*)$/.exec(x);
+      return runsMake && (m ? m[1] === 'MAKEFILES' || !SAFE_MAKEFLAGS.test(m[3]) : MAKE_VARS.test(x));
+    };
     const guarded = (x) => /(^|[^\w$])(BASH_ENV|PROMPT_COMMAND|PS[0-4])(?!\w)/.test(x.replace(/^-v/, ''))
-      || (/(^|[^\w$])ENV(?!\w)/.test(x.replace(/^-v/, '')) && /\b(ba|da|k|z)?sh\b/.test(ROOT_TEXT));
+      || (/(^|[^\w$])ENV(?!\w)/.test(x.replace(/^-v/, '')) && /\b(ba|da|k|z)?sh\b/.test(ROOT_TEXT))
+      || makeVar(x.replace(/^-v/, ''));
     if (mode !== 'ps' && (words.some((x, k) => SETTERS.test(x) && words.slice(k + 1).some(guarded))
-      || words.some((x) => /\$\{(BASH_ENV|PROMPT_COMMAND|PS[0-4]|ENV):?=/.test(x))
+      || words.some((x) => /\$\{(BASH_ENV|PROMPT_COMMAND|PS[0-4]|ENV):?=/.test(x) || (/\$\{(MAKEFILES|MAKEFLAGS|GNUMAKEFLAGS|MFLAGS):?=/.test(x) && runsMake))
       || words.some((x) => /^(BASH_ENV|PROMPT_COMMAND|PS[0-4])(\[.*\])?\+?=/.test(x)
-      || (/^ENV(\[.*\])?\+?=/.test(x) && /\b(ba|da|k|z)?sh\b/.test(command))))) {
-      hits.push({ action: 'opaque', reason: 'it sets a variable (BASH_ENV, ENV, PROMPT_COMMAND or a prompt) that makes a shell run a file or text' });
+      || (/^ENV(\[.*\])?\+?=/.test(x) && /\b(ba|da|k|z)?sh\b/.test(command))
+      || (/^(MAKEFILES|MAKEFLAGS|GNUMAKEFLAGS|MFLAGS)(\[.*\])?\+?=/.test(x) && makeVar(x))))) {
+      hits.push({ action: 'opaque', reason: 'it sets a variable (BASH_ENV, ENV, PROMPT_COMMAND, a prompt, or make\'s MAKEFILES or MAKEFLAGS) that makes a shell or make run a file or text' });
     }
     // A setter given a name made at run time (`printf -v "$X"`, `read "$X"`, `declare "$X=..."`) can
     // set any of them, and so can a nameref (`declare -n R`; review run 17).
@@ -1187,7 +1200,7 @@ function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
       // CDPATH, so the gate can't be sure of the folder (review run 18).
       if (/^(pushd|popd|push-location|pop-location)$/.test(prog) || !w[1] || !/^([\\/.]|[A-Za-z]:)/.test(w[1]) || /^\.\.?[^\\/.]/.test(w[1])) ctx.dirUnsure = true;
       if (isNetworkPath(w[1])) { ctx.networkDir = true; ctx.unplaced = true; }
-      else if (w[1] && !/[$%`]/.test(w[1]) && !/^(popd|pop-location)$/.test(prog)) ctx.dir = path.resolve(ctx.dir, w[1]);
+      else if (w[1] && !/[$%`*?[{]/.test(w[1]) && !/^(popd|pop-location)$/.test(prog)) ctx.dir = path.resolve(ctx.dir, w[1]);
       else ctx.unplaced = true;
       continue;
     }
@@ -1788,10 +1801,11 @@ function shellCommandAt(w) {
 // call is the known gap for variables. A command substitution inside double quotes leaves only the
 // text around it in the word (`"$(echo /dev)/stdin"` reads `/stdin`), so then the path must name a
 // file that exists. A relative path is read from the folder the call moved to (`cd /dev && bash
-// stdin`), and where the gate can't be sure of that folder (one made at run time, `env -C`, `sudo
-// -D`, `pushd`, `cd -`, more than one move, or a bare name `cd` may find through CDPATH) a name a
-// device could have counts (`stdin`, `fd/0`, `0`, `tty`); so does a path whose folder or file is a
-// link to a device (review run 18). A path with `{}` is one find or xargs fills in, and under
+// stdin`); a name only a device has counts wherever the call is, since the folder can move in ways
+// the gate doesn't follow (`eval cd /dev`; `stdin`, `fd/0`, `0`, `tty`), and where the gate can't
+// be sure of the folder (one made at run time, `env -C`, `sudo -D`, `pushd`, `cd -`, more than one
+// move, CDPATH) so does any path with an `fd` or `pts` folder; so does a path whose folder or file
+// is a link to a device (review run 18). A path with `{}` is one find or xargs fills in, and under
 // find's `-execdir` the folder is the found file's. `source`, `.` and `make -f` read their file the
 // same way.
 function devicePath(p) {
@@ -1807,8 +1821,10 @@ function fdScript(a, ctx) {
   }
   if (devicePath(word)) return true;
   const relative = !/^([\\/~]|[A-Za-z]:[\\/])/.test(word);
+  const rel = path.posix.normalize(word.replace(/\\/g, '/')).replace(/\/+$/, '');
+  if (relative && /(^|\/)(stdin|stdout|stderr|tty|\d+|con|conin\$)$|(^|\/)(fd|pts)(\/\d+)?$/i.test(rel)) return true;
   if (relative && (ctx.unplaced || ctx.dirUnsure || ctx.dirChanges > 1 || /(^|\s)-(execdir|okdir)(\s|$)/.test(ctx.command || ''))
-    && /(^|[\\/])(fd|pts)([\\/]|$)|(^|[\\/])(stdin|stdout|stderr|tty|\d+|con|conin\$)$/i.test(word.replace(/[\\/]+$/, ''))) return true;
+    && /(^|\/)(fd|pts)(\/|$)/i.test(rel)) return true;
   const full = path.resolve(ctx.dir || '.', word);
   if (devicePath(full)) return true;
   try { if (devicePath(path.join(fs.realpathSync(path.dirname(full)), path.basename(full)))) return true; } catch { /* no such folder */ }

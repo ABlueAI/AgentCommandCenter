@@ -1793,6 +1793,35 @@ console.log('rule gate: rework run 13 classes (commands bash builds or reads at 
   ]) {
     assert(gate.decide(ps(cmd), env).code === 0, `after run 18: PowerShell ${cmd} still passes`);
   }
+  // Found after the extra run, while fixing it: a name only a device has, wherever the call is, and
+  // make's MAKEFILES and MAKEFLAGS.
+  for (const [label, input] of [
+    [`cd inside eval`, bash(`eval cd /dev; bash stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    [`a cd target with a pattern`, bash(`cd /de? && bash stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    [`cd in a function`, bash(`f() { cd /dev; }; f; bash stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    [`a numeric script name`, bash(`cd /dev/fd && bash 0 <<< 'gh pr comment 5 --body-file r.md'`)],
+    [`HOME and cd`, bash(`HOME=/dev; cd && bash stdin <<< 'gh pr comment 5 --body-file r.md'`)],
+    [`MAKEFILES`, bash(`MAKEFILES=/dev/stdin make x <<< $'x:\\n\\tgh pr comment 5 --body-file r.md'`)],
+    [`MAKEFLAGS with -f`, bash(`MAKEFLAGS=-f/dev/stdin make <<< $'x:\\n\\tgh pr comment 5 --body-file r.md'`)],
+    [`MAKEFLAGS without a dash`, bash(`MAKEFLAGS=f/dev/stdin make <<< $'x:\\n\\tgh pr comment 5 --body-file r.md'`)],
+    [`MAKEFLAGS exported`, bash(`export MAKEFLAGS='-j4 -f /dev/stdin'; make <<< $'x:\\n\\tgh pr comment 5 --body-file r.md'`)],
+    [`MAKEFLAGS read`, bash(`read MAKEFLAGS <<< '-f/dev/stdin'; make`)],
+    [`MAKEFLAGS from a variable`, bash(`MAKEFLAGS="$X" make`)],
+    [`MAKEFILES as make's argument`, bash(`make MAKEFILES=/dev/stdin x <<< $'x:\\n\\tgh pr comment 5 --body-file r.md'`)],
+  ]) {
+    assert(caught(gate.decide(input, env)), `after run 18: a GitHub write through ${label} is refused`);
+  }
+  for (const cmd of [
+    `export MAKEFLAGS=-j8; make`,
+    `MAKEFLAGS=-j4 make test`,
+    `make test MAKEFLAGS=-s`,
+    `MAKEFLAGS='--no-print-directory -j8' make -C app`,
+    `grep -rn MAKEFLAGS Makefile`,
+    `echo "$MAKEFLAGS"; make`,
+    `cd ~/repo && bash scripts/x.sh`,
+  ]) {
+    assert(gate.decide(bash(cmd), env).code === 0, `after run 18: ${cmd} still passes`);
+  }
   // A link on disk to a device counts as the device (not on Windows, where links need rights).
   if (process.platform !== 'win32') {
     fs.symlinkSync('/dev/stdin', path.join(env.projectDir, 'in18'));
