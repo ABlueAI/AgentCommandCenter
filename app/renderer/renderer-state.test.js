@@ -77,6 +77,8 @@ class Terminal {
   onKey() { return { dispose: noop }; }
   onResize() {}
   write(data) { this.writes.push(data); }
+  // xterm's marker on the cursor's line: S18's brain tab places one when a pane goes back to working.
+  registerMarker() { return { line: 0, isDisposed: false, dispose: noop }; }
   onSelectionChange(handler) { this.onSelect = handler; return { dispose: noop }; }
   attachCustomKeyEventHandler(handler) { this.onKey = handler; }
   getSelection() { return this.selection; }
@@ -130,6 +132,7 @@ function setup(overrides = {}, windowExtras = {}) {
     ccTTSSelection: require('./tts-selection'),
     ccVideoScoutUsage: require('./video-scout-usage-line'),
     ccAgentList: require('./agent-list'),
+    ccBrainStage: require('./brain-stage'),
     ccQuickLinksView: { createQuickLinksView: () => ({ load: noop }) },
     ccUsageView: { createUsageView: () => ({}) },
     ...windowExtras,
