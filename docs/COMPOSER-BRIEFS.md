@@ -54,7 +54,8 @@ sample" section says "not scored". Issue #666 replaces both lines.
 
 - **GitHub can't be read:** the job is tried again every 10 minutes, and the panels show "GitHub could
   not be read, trying again" with the code and the try. A network that comes back after a wake gets a
-  real note. After 3 failed tries the note is written: its first line names the fixed error code
+  real note, which says "Written at 07:40, after 2 tries"; a retry never marks a note late (late means
+  Mako missed the time itself). After 3 failed tries the note is written: its first line names the fixed error code
   (`rate-limited`, `network-error`, `http-error`, `bad-response`, `too-many`), says what merged and
   what waits are unknown, not empty, and says to delete the note to run the job again. The front
   matter's `github:` field carries the code, and the panels show "written, but GitHub could not be

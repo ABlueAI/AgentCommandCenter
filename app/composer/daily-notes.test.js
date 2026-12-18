@@ -344,6 +344,36 @@ function make(opts) {
     assert(mk >= 1, 'the folder was tried');
   }
 
+  // --- Mako running at 7:30, GitHub failing once: not late, and the note says it took 2 tries ------
+  {
+    const fetch = fakeFetch({ fail: 'http' });
+    const v = tmpVault();
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Summaries'), { recursive: true });
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Summaries', '2026-12-17.md'), '---\ngithub: ok\n---\n');
+    const { notes, setNow } = make({ now: T('2026-12-18T07:30:00'), vault: v, fetch });
+    await notes.tick();
+    fetch.fail = null;
+    setNow(T('2026-12-18T07:40:00'));
+    const st = await notes.tick();
+    const text = read(v.root, 'Mako/Briefs/2026-12-18.md');
+    assert(text.includes('late: false') && !text.includes('Mako was not running'), 'a retry never claims Mako was not running');
+    assert(text.includes('Written at 07:40, after 2 tries (GitHub could not be read at first).'), 'the note says it took 2 tries');
+    eq(st.jobs.find((j) => j.id === 'brief').state, 'done', 'the panel shows done, not late');
+  }
+
+  // --- a temporary file that won't go away: the note is written, the leftover is logged ------------
+  {
+    const v = tmpVault();
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Summaries'), { recursive: true });
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Summaries', '2026-12-17.md'), '---\ngithub: ok\n---\n');
+    const stuckFs = Object.assign({}, fs, { unlinkSync: (f) => { if (/\.tmp-/.test(String(f))) { const e = new Error('busy'); e.code = 'EBUSY'; throw e; } return fs.unlinkSync(f); } });
+    const logs = [];
+    const notes = dn.createDailyNotes({ fs: stuckFs, now: () => T('2026-12-18T07:30:00'), clock: UTC, openVault: v.open, fetch: fakeFetch(), readUsage: () => USAGE, log: (l) => logs.push(l) });
+    const st = await notes.tick();
+    eq(st.jobs.find((j) => j.id === 'brief').state, 'done', 'the note counts as written');
+    assert(logs.some((l) => /a temporary file was left in the vault \(2026-12-18\.md\.tmp-\d+-\d+: EBUSY\)/.test(l)) && !logs.some((l) => l.includes('was not saved')), 'the leftover is logged, not a failed write');
+  }
+
   // --- paging the closed PRs -------------------------------------------------------------------
   {
     // Page 1: 100 PRs updated after `since` (one merged); page 2: a merge, then one older than since.

@@ -253,12 +253,15 @@ function front(job, date, ranAt, late, github, clock) {
 const bullets = (lines, none) => (lines.length ? capped(lines).map((l) => `- ${l}`) : [`- ${none}`]);
 
 // -> the note's text. gh: readGitHub's answer for merges since the last evening summary.
-function briefText({ date, ranAt, scheduled, gh, usage, clock }) {
+function briefText({ date, ranAt, scheduled, gh, usage, clock, firstTry, tries }) {
   const job = JOBS.brief;
-  const late = ranAt - scheduled > LATE_AFTER_MS;
+  // Late only when the first try was late (Mako was closed or asleep), never because GitHub retries
+  // pushed the write later.
+  const late = (Number.isFinite(firstTry) ? firstTry : ranAt) - scheduled > LATE_AFTER_MS;
   const out = front(job, date, ranAt, late, gh.ok ? 'ok' : gh.error, clock);
   out.push(`# Morning brief, ${date}`, '');
-  if (late) out.push(`Late (Mako was not running at ${jobTime(job)}); ran at ${hhmm(clock, ranAt)}.`, '');
+  if (late) out.push(`Late (Mako was not running at ${jobTime(job)}); ran at ${hhmm(clock, Number.isFinite(firstTry) ? firstTry : ranAt)}.`, '');
+  if (tries > 1) out.push(`Written at ${hhmm(clock, ranAt)}, after ${tries} tries (GitHub could not be read at first).`, '');
   if (!gh.ok) {
     // Never an empty brief: the failure is the first line, with its code.
     out.push(`GitHub could not be read (${gh.error}${gh.status ? `, HTTP ${gh.status}` : ''}) after ${GITHUB_TRIES} tries ${RETRY_MS / MINUTE} minutes apart: what merged and what waits on you are unknown, not empty. Delete this note to run the brief again.`);
@@ -280,12 +283,15 @@ function briefText({ date, ranAt, scheduled, gh, usage, clock }) {
   return out.join('\n');
 }
 
-function summaryText({ date, ranAt, scheduled, gh, oss, clock }) {
+function summaryText({ date, ranAt, scheduled, gh, oss, clock, firstTry, tries }) {
   const job = JOBS.summary;
-  const late = ranAt - scheduled > LATE_AFTER_MS;
+  // Late only when the first try was late (Mako was closed or asleep), never because GitHub retries
+  // pushed the write later.
+  const late = (Number.isFinite(firstTry) ? firstTry : ranAt) - scheduled > LATE_AFTER_MS;
   const out = front(job, date, ranAt, late, gh.ok ? 'ok' : gh.error, clock);
   out.push(`# Evening summary, ${date}`, '');
-  if (late) out.push(`Late (Mako was not running at ${jobTime(job)}); ran at ${hhmm(clock, ranAt)}.`, '');
+  if (late) out.push(`Late (Mako was not running at ${jobTime(job)}); ran at ${hhmm(clock, Number.isFinite(firstTry) ? firstTry : ranAt)}.`, '');
+  if (tries > 1) out.push(`Written at ${hhmm(clock, ranAt)}, after ${tries} tries (GitHub could not be read at first).`, '');
   if (!gh.ok) {
     out.push(`GitHub could not be read (${gh.error}${gh.status ? `, HTTP ${gh.status}` : ''}) after ${GITHUB_TRIES} tries ${RETRY_MS / MINUTE} minutes apart: what merged and what is blocked are unknown, not empty. Delete this note to run the summary again.`, '');
     return out.join('\n');
@@ -424,7 +430,8 @@ function createDailyNotes(deps) {
           }
         }
       }
-      fs.unlinkSync(tmp);
+      // The note is in place: a temporary file that won't go away is logged, not a failed write.
+      try { fs.unlinkSync(tmp); } catch (e) { log(`[daily-notes] REFUSED: a temporary file was left in the vault (${path.basename(tmp)}: ${errCode(e)})`); }
       return already ? { ok: true, already: true } : { ok: true };
     } catch (e) {
       try { fs.unlinkSync(tmp); } catch { /* the temporary file may not exist; the refusal names the write */ }
@@ -434,7 +441,7 @@ function createDailyNotes(deps) {
 
   // -> writeNote's answer, or { ok: false, reason: 'github', detail, retry: true } when GitHub
   // failed and the job has tries left (the note is written with the failure only on the last one).
-  async function runJob(root, job, occ, now, attempt) {
+  async function runJob(root, job, occ, now, attempt, firstTry) {
     const ranAt = now;
     let text;
     // The folder first: a vault that can't take the note never costs a GitHub read.
@@ -452,14 +459,14 @@ function createDailyNotes(deps) {
       if (!gh.ok) { const r = failed(gh); if (r) return r; }
       let usage;
       try { usage = d.readUsage(); } catch (e) { usage = { ok: false, reason: `usage-read-failed: ${errCode(e)}` }; }
-      text = briefText({ date: occ.date, ranAt, scheduled: occ.at, gh, usage, clock });
+      text = briefText({ date: occ.date, ranAt, scheduled: occ.at, gh, usage, clock, firstTry, tries: attempt });
     } else {
       // Today: since this morning's brief time.
       const since = scheduledAt(clock, JOBS.brief, occ.at, 0);
       const gh = await readGitHub(fetchImpl, since, occ.at);
       if (!gh.ok) { const r = failed(gh); if (r) return r; }
       const oss = gh.ok ? await readOssLandings(fetchImpl, gh.merged) : null;
-      text = summaryText({ date: occ.date, ranAt, scheduled: occ.at, gh, oss, clock });
+      text = summaryText({ date: occ.date, ranAt, scheduled: occ.at, gh, oss, clock, firstTry, tries: attempt });
       if (oss && oss.ok !== true) log(`[daily-notes] REFUSED: the merged PRs' files could not be read for the ${occ.date} summary (${oss.error}${oss.message ? `: ${oss.message}` : ''})`);
     }
     return writeNote(root, job, occ.date, text);
@@ -491,12 +498,14 @@ function createDailyNotes(deps) {
         continue;
       }
       if (ns.state !== 'absent') { failures.delete(id); continue; }
-      const attempt = samePrior && samePrior.reason === 'github' ? samePrior.attempts + 1 : 1;
+      const retry = samePrior && samePrior.reason === 'github' ? samePrior : null;
+      const attempt = retry ? retry.attempts + 1 : 1;
+      const firstTry = retry ? retry.firstAt : now;
       running.add(id);
       try {
-        const r = await runJob(v.root, job, occ, now, attempt);
+        const r = await runJob(v.root, job, occ, now, attempt, firstTry);
         if (r.ok) failures.delete(id);
-        else if (r.retry) failures.set(id, { date: occ.date, at: now, reason: r.reason, detail: r.detail, attempts: attempt });
+        else if (r.retry) failures.set(id, { date: occ.date, at: now, reason: r.reason, detail: r.detail, attempts: attempt, firstAt: firstTry });
         else {
           failures.set(id, { date: occ.date, at: now, reason: r.reason, detail: r.detail, attempts: 0 });
           log(`[daily-notes] REFUSED: the ${occ.date} ${job.name.toLowerCase()} was not saved (${r.reason}: ${r.detail})`);
