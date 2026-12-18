@@ -1093,9 +1093,45 @@ function callFolderUnsure() {
   const f = ROOT_MOVES.first; const m = LEADING_MOVE.exec(ROOT_TEXT);
   return !(m && f.depth === 0 && f.args.length === 1 && m[1].replace(/^(['"])(.*)\1$/, '$2') === f.args[0]);
 }
+// Whether the call is one plain command, after at most the one leading move the gate follows.
+// Nothing else in the call can then run before it and move the folder, whatever spelling it
+// uses: no second command, line, loop, function, group, pipe, substitution or ANSI-C quoting
+// (`$'...'`). A relative body file, a push or commit, and a gh call that takes its repository
+// from the folder are checked only in such a call: the gate refuses by construction rather
+// than recognise every way to move the folder (review run 20).
+let ROOT_MODE = 'bash';
+function plainCall() {
+  if (callFolderUnsure()) return false;
+  let rest = ROOT_TEXT;
+  if (ROOT_MOVES.seen === 1) rest = rest.slice(LEADING_MOVE.exec(rest)[0].length);
+  return !hasStructure(rest, ROOT_MODE === 'ps');
+}
+// Whether shell text holds anything but one simple command: an unquoted `;`, `|`, `&` (other
+// than in a redirect like `2>&1`), a parenthesis or brace, a new line (other than an escaped
+// one), a command substitution (also inside double quotes), bash's backtick or ANSI-C quoting,
+// or a quote left open.
+function hasStructure(s, ps) {
+  let q = null;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]; const n = s[i + 1];
+    if (q === "'") { if (c === "'") { if (ps && n === "'") i++; else q = null; } continue; }
+    if (!ps && c === '\\') { i++; continue; }
+    if (ps && c === '`') { i++; continue; }
+    if (q === '"') {
+      if (c === '"') { if (ps && n === '"') i++; else q = null; }
+      else if ((c === '$' && (n === '(' || (ps && n === '{'))) || (!ps && c === '`')) return true;
+      continue;
+    }
+    if (c === '$' && n === "'" && !ps) return true;
+    if (c === "'" || c === '"') { q = c; continue; }
+    if (';|(){}\n\r`'.includes(c)) return true;
+    if (c === '&' && !(s[i - 1] === '>' || s[i - 1] === '<' || n === '>')) return true;
+  }
+  return q !== null;
+}
 function classifyShell(command, mode, cwd, depth = 0, ctx = null) {
   if (depth > 4) refuse('the command nests shells too deeply for the gate to read.');
-  if (depth === 0 && !ctx) { ROOT_TEXT = String(command); ROOT_MOVES = { seen: 0, first: null, unknown: false, relBody: false }; }
+  if (depth === 0 && !ctx) { ROOT_TEXT = String(command); ROOT_MODE = mode; ROOT_MOVES = { seen: 0, first: null, unknown: false, relBody: false }; }
   // A shell that xargs runs keeps xargs's flag for its own commands (review run 14).
   const inheritedXargs = (ctx && ctx.viaXargs) || null;
   ctx = ctx || { command, mode, dir: cwd, dirChanges: 0, unplaced: false };
@@ -2158,7 +2194,7 @@ function hitRepo(hit, env) {
     if (!m || (m[1] && m[1].toLowerCase() !== 'github.com')) refuse(`the gate can't tell which repository this GitHub write goes to: GH_REPO is set to ${JSON.stringify(String(set).slice(0, 60))}, which isn't OWNER/REPO on github.com. Name the repository with -R, or in the API route.`);
     return `${m[2]}/${m[3]}`;
   }
-  if (hit.dirUnknown) refuse('the gate can\'t tell which repository this GitHub write goes to (a directory change to a variable path, or one it can\'t follow exactly). Run it from the repository\'s own directory, or name the repository with -R.');
+  if (hit.dirUnknown) refuse('the gate can\'t tell which repository this GitHub write goes to (a directory change to a variable path, or one it can\'t follow exactly, or other commands in the same call). Run it from the repository\'s own directory, or name the repository with -R.');
   return env.facts.repo(hit.dir);
 }
 
@@ -2264,6 +2300,7 @@ function decideHit(hit, env, notices) {
     }
     for (const [g, files] of byGroup) { const n = checkAck(g, g, env, null, files); if (n) notices.push(n); }
     checkText(hit.text || [], notices);
+    if (hit.notPlain && !hit.absDir) refuse(NOT_PLAIN('commit'));
     return;
   }
   if (/^edit-/.test(hit.action)) { const n = checkAck(hit.action, hit.action, env, null, hit.files); if (n) notices.push(n); return; }
@@ -2308,7 +2345,11 @@ function decideHit(hit, env, notices) {
     if (hit.action === 'pr-create' && !target) target = env.facts.branch(hit.dir || env.cwd);
     const n = checkAck(hit.action, target, env, head); if (n) notices.push(n);
   }
+  if (hit.notPlain && hit.relBody) refuse('a body file is named relative to the folder, and this call runs more than one command or moves the folder, so the gate can\'t be sure which folder gh opens it from. Name the body file by its full path, or post it in a call of its own (at most one `cd <path> &&` before it).');
+  if (hit.notPlain && hit.action === 'push' && !hit.absDir && !hit.mcpPush) refuse(NOT_PLAIN('push'));
 }
+// A push or commit in a call that isn't plain (plainCall), refused at the end of its checks.
+const NOT_PLAIN = (what) => `the gate can't be sure which folder this ${what} runs in: the call runs more than one command or moves the folder. Run it in a call of its own, at most one \`cd <path> &&\` before it, or name the repository's folder with \`git -C <full path>\`.`;
 
 function classify(input, env) {
   const tool = input.tool_name;
@@ -2318,10 +2359,11 @@ function classify(input, env) {
     const hits = classifyShell(ti.command, tool === 'PowerShell' ? 'ps' : 'bash', env.cwd);
     // A move written after a write can run before it (a loop runs the write again, a function
     // is called later), so the folder is judged on every move in the call (review run 20).
-    if (callFolderUnsure()) {
-      if (ROOT_MOVES.relBody) refuse('a body file is named relative to a folder this call moves in a way the gate can\'t follow exactly (a move in a loop or a function, or after the write), so the gate can\'t be sure which file is sent. Name the body file by its full path.');
+    // Marked here, refused at the end of each hit's checks (decideHit), so a refusal with a more
+    // specific reason (the login, GH_REPO, unreadable text, the handle) still comes first.
+    if (!plainCall()) {
       for (const h of hits) {
-        if ((h.action === 'push' || h.action === 'commit') && !h.absDir) h.unplaced = true;
+        h.notPlain = true; h.relBody = ROOT_MOVES.relBody;
         if (h.ghDir) h.dirUnknown = true;
       }
     }
