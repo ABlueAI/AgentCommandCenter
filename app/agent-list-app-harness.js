@@ -102,6 +102,9 @@ const MEASURE = `(() => {
         // fixed card height (its box shorter than its content) or pushed past the card's bottom.
         squeezed: cards.reduce((n, c) => n + Array.from(c.children).filter((k) => k.getBoundingClientRect().height + EPS < k.scrollHeight).length, 0),
         overflowing: cards.reduce((n, c) => { const q = c.getBoundingClientRect(); return n + Array.from(c.children).filter((k) => k.getBoundingClientRect().bottom > q.bottom + EPS).length; }, 0),
+        // How many pixels the tallest card's content needs beyond its height (0 when it all fits).
+        shortBy: Math.max(0, ...cards.map((c) => Array.from(c.children).reduce((sum, k) => sum + k.scrollHeight, 0) + 10 * (c.children.length - 1) + 2 + 28 + 2 - c.getBoundingClientRect().height)),
+        rowHeights: cards.length ? Array.from(cards[0].children).map((k) => k.scrollHeight) : [],
         withStatusLine: cards.filter((c) => c.querySelector('.branch-status')).length };
     })(),
   };
