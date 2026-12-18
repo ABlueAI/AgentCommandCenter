@@ -1798,6 +1798,9 @@ function startShell(settings) {
       currentScope: () => { const sel = $('#repoSelect'); const o = sel && sel.selectedOptions && sel.selectedOptions[0]; return o && o.value ? o.textContent : ''; },
       extraCommands: shellCommands,
       sidebarItems: shellSidebarItems,
+      // S81: the Settings page's frame rate goes to the shark's clock; 'not-started' until it has
+      // started (it reads the saved rate then), and the clock's own false when it refuses the rate.
+      onSharkFrameRate: (rate) => (sharkClock ? sharkClock.setFrameRate(rate) : 'not-started'),
     });
   } catch (e) {
     shell = null;
@@ -1925,6 +1928,127 @@ function brainRefresh() {
   try { brainStage.update(brainInputs()); }
   catch { appendLog('[brain] REFUSED: the stage could not update (update-failed)\n'); }
 }
+// S81: the drawn conversation (docs/COMPOSER-V1.md V2) from the Composer's event log, read through
+// `cc.composerLogRead` (read-only, main's app/composer/log-ipc.js) and drawn by
+// brain-conversation.js as text only. One read in flight at a time; the column is redrawn only
+// when what it shows changed. A refusal is shown in the column with its reason, never a blank.
+let brainConvoBusy = false;
+let brainConvoKey = '';
+// The last refusal written to Logs, so a refusal that lasts is logged once per failure run, not
+// on every 5-second refresh; a good read clears it.
+let brainConvoLogged = '';
+function brainConvoLogOnce(reason, detail) {
+  if (brainConvoLogged === reason) return;
+  brainConvoLogged = reason;
+  appendLog(`[brain] REFUSED: the conversation could not be ${reason === 'draw-failed' ? 'drawn' : 'read'} (${reason}${detail ? `: ${detail}` : ''})\n`);
+}
+// A bounded, path-free word for an error: its class name and an errno code, never its message
+// (as shell-nav.js errorKind).
+function brainConvoErrorKind(e) {
+  const name = e && typeof e.name === 'string' && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : 'Error';
+  const code = e && typeof e.code === 'string' && /^E[A-Z]{2,20}$/.test(e.code) ? ` ${e.code}` : '';
+  return name + code;
+}
+function brainConvoShow(key, node) {
+  if (!brainStage || !brainStage.convoLogHost || key === brainConvoKey) return;
+  brainConvoKey = key;
+  brainStage.convoLogHost.replaceChildren(node);
+  brainStage.convoLogHost.scrollTop = brainStage.convoLogHost.scrollHeight;
+}
+// S81 step 2 (V4a, V4d): each node's marks ("No receipt", "Receipt unreadable", "Long run") from
+// the same log read, recomputed every refresh because "Long run" depends on the clock. A read that
+// fails clears them (the column says why), so no node keeps a stale mark.
+function brainMarksShow(conv, records) {
+  if (!brainStage || typeof brainStage.setMarks !== 'function') return;
+  const words = new Map();
+  try {
+    for (const [id, mark] of conv.paneMarks(records, Date.now())) words.set(id, conv.markWords(mark));
+  } catch {
+    brainStage.setMarks(new Map());
+    appendLog('[brain] REFUSED: the node marks could not be read (marks-failed)\n');
+    return;
+  }
+  if (!brainStage.setMarks(words)) appendLog('[brain] REFUSED: the node marks were malformed (marks-malformed)\n');
+}
+// S81 (S2): the shark's state is Mako's own, one of four: Listening while Blue holds Ctrl Space,
+// Thinking while Blue's newest message in the Composer log has no reply, else Idle. Speaking comes
+// with Mako's voice (the conductor, S51). The log part is kept from the last good read; a refused
+// read drops it, so a stale Thinking never stays.
+let sharkListening = false;
+let sharkLogRecords = [];
+let sharkStateFailed = false;
+const SHARK_WORDS = { idle: 'Idle', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking' };
+function sharkStateApply() {
+  const conv = window.ccBrainConversation;
+  let state = sharkListening ? 'listening' : 'idle';
+  if (conv && typeof conv.sharkState === 'function') {
+    try {
+      state = conv.sharkState(sharkLogRecords, { listening: sharkListening });
+      sharkStateFailed = false;
+    } catch {
+      // Logged once per failure run, not every 5-second refresh.
+      if (!sharkStateFailed) appendLog('[brain] REFUSED: the shark\'s state could not be read from the log (shark-state-failed); it shows Idle\n');
+      sharkStateFailed = true;
+    }
+  }
+  if (!Object.prototype.hasOwnProperty.call(SHARK_WORDS, state)) state = sharkListening ? 'listening' : 'idle';
+  if (sharkClock) sharkClock.setState(state);
+  if (brainStage) brainStage.setShark({ state: SHARK_WORDS[state] });
+}
+function brainConvoRefused(reason) {
+  if (brainStage && typeof brainStage.setMarks === 'function') brainStage.setMarks(new Map());
+  sharkLogRecords = [];
+  sharkStateApply();
+  const p = document.createElement('p');
+  p.className = 'mk-meta mk-convo-line mk-shark-error';
+  p.setAttribute('data-entry', 'refused');
+  p.textContent = `The conversation can't be read (${reason}). Your panes and the raw terminal still work.`;
+  brainConvoShow(`refused:${reason}`, p);
+}
+function brainConvoRefresh() {
+  if (!brainStage || !brainStage.convoLogHost || brainConvoBusy) return;
+  const conv = window.ccBrainConversation;
+  if (!conv || typeof cc.composerLogRead !== 'function') {
+    brainConvoLogOnce('conversation-module-missing', !conv ? 'brain-conversation.js did not load' : 'preload has no composerLogRead');
+    brainConvoRefused('conversation-module-missing');
+    return;
+  }
+  brainConvoBusy = true;
+  Promise.resolve()
+    .then(() => cc.composerLogRead().catch((e) => { const err = new Error('read rejected'); err.name = brainConvoErrorKind(e).split(' ')[0]; err.code = e && e.code; err.brainReadFailed = true; throw err; }))
+    .then((res) => {
+      if (!res || res.ok !== true) {
+        const reason = res && typeof res.reason === 'string' && /^[a-z0-9-]{1,60}$/.test(res.reason) ? res.reason : 'read-failed';
+        brainConvoRefused(reason);
+        return;
+      }
+      const records = Array.isArray(res.records) ? res.records : [];
+      const unreadable = Number.isInteger(res.unreadable) ? res.unreadable : 0;
+      // Marks come from the reader's whole-log pane summary, so a pane's mark survives records
+      // falling out of the tail; an answer without one falls back to the tail.
+      brainMarksShow(conv, Array.isArray(res.paneRecords) ? res.paneRecords : records);
+      sharkLogRecords = records;
+      sharkStateApply();
+      const last = records.length ? records[records.length - 1] : null;
+      const key = `ok:${records.length}:${last && Number.isInteger(last.seq) ? last.seq : 0}:${unreadable}:${res.truncated === true}`;
+      // A good read ends a failure run only once the column is drawn (or already shows this log),
+      // so a drawing bug that lasts is logged once, not on every refresh.
+      if (key === brainConvoKey) { brainConvoLogged = ''; return; }
+      const entries = conv.conversation(records, unreadable);
+      if (res.truncated === true) entries.unshift({ type: 'line', seq: 0, at: null, text: 'Older entries are in the vault note and the raw terminal.' });
+      if (!entries.length) entries.push({ type: 'line', seq: 0, at: null, text: 'No conversation with Mako yet.' });
+      brainConvoShow(key, conv.renderEntries(document, entries));
+      brainConvoLogged = '';
+    })
+    .catch((e) => {
+      // A rejected read is read-failed; anything thrown while turning records into entries or
+      // drawing them is draw-failed, so Logs names the right cause.
+      const reason = e && e.brainReadFailed ? 'read-failed' : 'draw-failed';
+      brainConvoLogOnce(reason, brainConvoErrorKind(e));
+      try { brainConvoRefused(reason); } catch (e2) { appendLog(`[brain] REFUSED: the refusal line could not be drawn either (${brainConvoErrorKind(e2)})\n`); }
+    })
+    .finally(() => { brainConvoBusy = false; });
+}
 function brainTabShowing() {
   return !!(shell && shell.getState().layout === 'tabs' && shell.getState().view === 'tab' && shell.getState().tab === 'brain');
 }
@@ -1965,6 +2089,9 @@ function startShark(shape) {
       log: (line) => appendLog(line),
       onError: sharkFailed,
     });
+    // S81: the frame rate chosen on the Settings page (30 fps unless Blue chose another).
+    const rate = shell ? shell.getState().sharkFrameRate : null;
+    if (rate && !sharkClock.setFrameRate(rate)) appendLog('[shark] the saved frame rate was refused; drawing at 30 fps\n');
     const wake = () => { sharkClock.visibilityChanged(); };
     document.addEventListener('visibilitychange', wake);
     window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) sharkRenderer.resize(); wake(); });
@@ -2044,9 +2171,10 @@ function startBrainStage() {
     if (brainStage && brainTabShowing() && window.ccBrainStage.isFindChord(e)) { e.preventDefault(); e.stopPropagation(); brainStage.focusFind(); }
   }, true);
   // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
-  setInterval(() => { if (!document.hidden && brainTabShowing()) brainRefresh(); }, 5000);
-  window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) brainRefresh(); });
+  setInterval(() => { if (!document.hidden && brainTabShowing()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
+  window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); } });
   brainRefresh();
+  brainConvoRefresh();
 }
 
 // S19: give the shell's Pause all button its effect. A pause restored from the last run sends no
@@ -2593,10 +2721,10 @@ function setupSTTControls() {
     // Last, and after this handler returns: a pending push-to-talk stop calls the engine, which
     // reports 'transcribing' at once; doing it here would let this 'recording' update overwrite it.
     if (pushToTalk) setTimeout(() => pushToTalk.onSttStatus(st), 0);
-    // S18: the shark listens while Blue holds Ctrl Space (Mako's own state, never a task's).
-    // Thinking and speaking come with the conductor (S51), through the same setState call.
-    if (sharkClock) sharkClock.setState(st === 'recording' ? 'listening' : 'idle');
-    if (brainStage) brainStage.setShark({ state: st === 'recording' ? 'Listening' : 'Idle' });
+    // S18: the shark listens while Blue holds Ctrl Space (Mako's own state, never a task's);
+    // S81: otherwise it thinks while Blue's newest message has no reply (sharkStateApply).
+    sharkListening = st === 'recording';
+    sharkStateApply();
   };
   // start() and stopAndTranscribe() report their expected failures themselves; anything that
   // still throws or rejects here is unexpected, so its reason is shown, never swallowed.

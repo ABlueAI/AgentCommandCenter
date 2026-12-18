@@ -42,7 +42,8 @@ rules win over everything below:
 2. **Waves of fix and review sessions.** When Blue's main chat (or, once S67 runs, the commander)
    starts cloud sessions to fix or review PRs, one session handles 5 to 7 PRs (all of them when
    fewer need work), never one session per PR. The pre-ready reviewers
-   run on review run 1 only (AGENTS.md "How work flows" step 3, "Pre-ready reviewers").
+   run on review run 1 only, apart from `security-reviewer`'s final security check (AGENTS.md "How
+   work flows" step 3, "Pre-ready reviewers").
 
 ## Schedule
 

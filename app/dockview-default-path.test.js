@@ -385,11 +385,14 @@ process.stdout.write('\nindex.html ships the EMBEDDED dock and loads no Dockview
   // and `shark-shape.js` publish `window.ccBrainStage` and `window.ccSharkShape` and build only
   // when app.js asks; `shark-renderer.js` is an ES module (it imports the vendored Three.js) that
   // publishes `window.ccSharkRenderer` and draws only once app.js creates it on the brain tab.
+  // S81 adds the brain conversation and plan card model (`brain-conversation.js`): 51 -> 52. It
+  // publishes `window.ccBrainConversation` and builds nothing on load.
   // The CSP block logger (`csp-violation-log.js`, #269), before app.js: +1 on the count above.
   // S79's safe-phrase view (`safe-phrase-view.js`), before app.js: +1 on the count above.
   // The High pane's switch to auto mode (`permission-mode-switch.js`, #510), before app.js: +1 on the count above.
-  assert(scriptTags === 54, `index.html loads exactly 54 <script src> tags — the original 21 plus the CSP block logger (#269), the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view, the shared task-name validator, S73's agent-list model, S19's needs-you strip, Pause all, cheat sheet, stall watch, pane header and right panel, the Video Scout link check, the branch status view (S47), S79's safe-phrase view, the High pane's switch to auto mode (#510), and S18's brain stage, shark shape and shark renderer module (found ${scriptTags})`);
+  assert(scriptTags === 55, `index.html loads exactly 55 <script src> tags — the original 21 plus the CSP block logger (#269), the pane-status badge, the Quick Links view, the admission view, the terminal key mapping, the authority choice, the usage panel view, the resume view, the agent token view (S31), the Claude Video Scout settings (S54), S66's colour tokens, navigation shell, In-focus card and emblem rail, the idle-sessions view (S46), the Video Scout usage-line gate (#358), S20's aquarium engine and view, the shared task-name validator, S73's agent-list model, S19's needs-you strip, Pause all, cheat sheet, stall watch, pane header and right panel, the Video Scout link check, the branch status view (S47), S79's safe-phrase view, the High pane's switch to auto mode (#510), and S18's brain stage, shark shape and shark renderer module, and S81's brain conversation (found ${scriptTags})`);
   assert(/<script src="agent-list\.js"><\/script>/.test(indexSrc), 'S73: the added script is exactly the agent-list model');
+  assert(/<script src="brain-conversation\.js"><\/script>/.test(indexSrc), 'S81: the added script is exactly the brain conversation module');
   assert(/<script src="video-scout-usage-line\.js"><\/script>/.test(indexSrc),
     'the #358 Video Scout usage-line gate is loaded');
   const taskValidator = '<script src="../task-name.js"></script>';
