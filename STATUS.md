@@ -14,14 +14,16 @@ history below stays the record. The Log below is the coverage record Job D reads
   `DONE`); A1's scoped-audit report (#704, `DONE`; its fix PRs follow); D-154, Blue's corrections
   land in the repo the same day and the brief prints the last 14 days of decisions word for word
   (#705); the Codex review lane fixes #656, #657 and #659 (#662); checklist steps 49 and 105 done on
-  Blue's word, their proof checks still open (#703). S18 stays `IN PROGRESS`: its "Done when" still
+  Blue's word (relayed by the main chat), their proof checks still open (#703). S18 stays `IN PROGRESS`: its "Done when" still
   needs 2 working days and one PC-check session.
 - **The 1.1 build pause has ended (D-150):** builders take `READY` plan rows and issues again; the
   scheduled workers start new work once docs/WORKER.md (#674, R4) or their stored prompts drop the
   old pause line. R4 (#674) is a draft at its review cap and waits for Blue's go for one more run.
   R6 (#676) is parked by Blue ("Yes, all three", 2026-12-17, relayed by his main chat, not verified
-  as typed) at f293486 with one HIGH and one MEDIUM security finding open. A1, the scoped audit,
-  runs to 2026-12-19.
+  as typed; quoted in #676's "Parked by Blue" comment,
+  https://github.com/ABlueAI/AgentCommandCenter/pull/676#issuecomment-7821690619) at f293486 with
+  one HIGH and one MEDIUM security finding open. A1 is `DONE`; fixes from its report still go into
+  1.1 until 2026-12-19.
 - **Held for Blue:** #699 (connector profiles) and #411 (S48, vault memory) are drafts he asked to
   hold; #652 (S93) needs his word on swapping the injection detector, and its `main` conflict also
   breaks a test; #700 (Duet's credit work) is at its review cap with Codex's P1 open. Older asks
@@ -50,8 +52,8 @@ S55 is implemented on its review branch. Independent review and the Windows Fire
 Updated 2026-12-17 by the PR sweeper's fourth status PR of the day (covers main up to a4881e6:
 PR #662: three Codex review lane fixes after S83 (#656, #657, #659: a restart re-runs the review,
 and a finished review whose findings Mako can't read is a failed result everywhere); PR #703:
-checklist steps 49 and 105 recorded as done on Blue's word (2026-12-17), each still open for its
-proof check; PR #704: A1, the scoped audit's report (docs/audits/A1-scoped-audit-2026-12.md),
+checklist steps 49 and 105 recorded as done on Blue's word (2026-12-17, relayed by the main chat),
+each still open for its proof check; PR #704: A1, the scoped audit's report (docs/audits/A1-scoped-audit-2026-12.md),
 `DONE`: its "Done when" (the report reviewed by Codex and its PR merged by 2026-12-19) is met
 (verified: Codex's 👍 at 2026-12-17 20:18 UTC on ab5eef7, the head that merged at 21:07 UTC);
 PR #705: D-154, Blue's corrections land in the repo the same day, and the brief prints the last 14
