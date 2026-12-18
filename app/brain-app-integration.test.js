@@ -150,7 +150,13 @@ process.stdout.write('\nS82: "What Mako knows", Topics and the dispatch log\n');
   const K = (report.scenarios || {}).knows || {};
   eq(K.sharkTitle, 'What Mako knows', 'the shark is a live button titled "What Mako knows"');
   eq(K.hiddenAfterCodeClick, true, 'a click from code does not open the panel');
-  eq(K.sections, ['brief', 'decisions', 'sessions', 'unsure', 'topics', 'search'], "Blue's click opens it with every section");
+  eq(K.sections, ['brief', 'summary', 'decisions', 'sessions', 'unsure', 'topics', 'search'], "Blue's click opens it with every section");
+  // S84: the real jobs ran over the fixture vault (GitHub a stand-in) and show in both panels.
+  const D = K.dailyStatus || {};
+  eq([D.ok, (D.jobs || []).map((j) => j.id)], [true, ['brief', 'summary']], 'S84: both jobs report a state');
+  assert((D.jobs || []).every((j) => ['done', 'late'].includes(j.state)), `S84: each job wrote its latest note (${JSON.stringify(D.jobs)})`);
+  assert(/Morning brief 07:30/.test(K.rightNowDaily || '') && /Evening summary 22:00/.test(K.rightNowDaily || ''), '"Right now" shows the brief\'s and the summary\'s states');
+  assert(/Evening summary, \d{4}-\d{2}-\d{2}/.test(K.panelText || '') && (K.panelText || '').includes('#40 "Harness merged PR"'), '"What Mako knows" shows the evening summary with its merged PR');
   const text = K.panelText || '';
   assert(text.includes('First: the harness brief line'), "today's brief from the fixture vault");
   assert(/^\d{4}-\d{2}-\d{2}$/.test(K.decisionDate || '') && text.includes(`${K.decisionDate} · The harness decision line`),

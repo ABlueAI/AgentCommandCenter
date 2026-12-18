@@ -2304,9 +2304,28 @@ function startBrainStage() {
   }, true);
   // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
   setInterval(() => { if (!document.hidden && brainTabShowing()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
-  window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); } });
+  setInterval(() => { if (!document.hidden && brainTabShowing()) brainDailyRefresh(); }, 30000);
+  window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); brainDailyRefresh(); } });
   brainRefresh();
   brainConvoRefresh();
+  brainDailyRefresh();
+}
+// S84: the morning brief's and evening summary's states in "Right now", from knows-read('daily')
+// (main's daily-notes.js status), worded by knows-panel.js's dailyLines. A failed read is an error
+// line, never an empty section.
+let brainDailyBusy = false;
+function brainDailyRefresh() {
+  if (!brainStage || typeof brainStage.setDaily !== 'function' || brainDailyBusy) return;
+  const panel = window.ccKnowsPanel;
+  if (!panel || typeof panel.dailyLines !== 'function' || typeof cc.knowsDaily !== 'function') {
+    brainStage.setDaily([{ text: 'Brief and summary: state unknown (daily-module-missing).', error: true }]);
+    return;
+  }
+  brainDailyBusy = true;
+  Promise.resolve().then(() => cc.knowsDaily())
+    .then((r) => { brainStage.setDaily(panel.dailyLines(r && r.ok === true ? r.daily : r)); })
+    .catch(() => { brainStage.setDaily([{ text: 'Brief and summary: state unknown (read-failed).', error: true }]); appendLog('[brain] REFUSED: the brief and summary state could not be read (read-failed)\n'); })
+    .finally(() => { brainDailyBusy = false; });
 }
 
 // S19: give the shell's Pause all button its effect. A pause restored from the last run sends no

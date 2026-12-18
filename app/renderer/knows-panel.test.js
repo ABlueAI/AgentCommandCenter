@@ -64,7 +64,7 @@ process.stdout.write('knows-panel: the sections, from a fixture vault\n');
   const hd = handlers();
   const panel = P.renderKnows(doc, READ, hd);
   const sections = panel.all((n) => n.tagName === 'SECTION').map((n) => n.getAttribute('data-section'));
-  eq(sections, ['brief', 'decisions', 'sessions', 'unsure', 'topics', 'search'], 'brief, decisions, session notes, unsure, topics and search');
+  eq(sections, ['brief', 'summary', 'decisions', 'sessions', 'unsure', 'topics', 'search'], 'brief, evening summary (S84), decisions, session notes, unsure, topics and search');
   const text = panel.textContent;
   assert(text.includes('One thing first'), "today's brief");
   assert(text.includes('2026-12-07 · Vault syncs through Git'), 'a decision with its date');
@@ -81,6 +81,27 @@ process.stdout.write('knows-panel: the sections, from a fixture vault\n');
   eq(hd.calls, [], 'a click from code opens nothing');
   opens[0].fire('click', blue('click'));
   eq(hd.calls, [['open', opens[0].getAttribute('data-link')]], "Blue's click opens the line's link");
+}
+
+process.stdout.write('knows-panel: S84, the evening summary and the jobs\' states\n');
+{
+  put('Mako/Summaries/2026-12-08.md', '---\ngithub: ok\n---\n# Evening summary, 2026-12-08\n## Merged today\n- #5 "Thing"\n');
+  const daily = { ok: true, jobs: [
+    { id: 'brief', name: 'Morning brief', time: '07:30', date: '2026-12-09', state: 'late', ranAt: '2026-12-09 09:15', github: 'ok' },
+    { id: 'summary', name: 'Evening summary', time: '22:00', date: '2026-12-08', state: 'failed', detail: 'vault-write: EBUSY' },
+  ], missed: [{ id: 'brief', name: 'Morning brief', date: '2026-12-07' }] };
+  const panel = P.renderKnows(doc, { ok: true, knows: knows.overview(), topics: topics.list(), daily }, handlers());
+  const text = panel.textContent;
+  assert(text.includes('Evening summary, 2026-12-08') && text.includes('#5 "Thing"'), 'yesterday\'s summary shows before 22:00');
+  assert(text.includes('Morning brief 07:30, 2026-12-09: ran late (Mako was not running at its time) at 09:15.'), 'a late brief says so');
+  assert(text.includes('Evening summary 22:00, 2026-12-08: failed (vault-write: EBUSY).'), 'a failed job names its reason');
+  assert(text.includes('Morning brief missed (Mako was not running): 2026-12-07.'), 'missed days are listed');
+  const none = P.renderKnows(doc, READ, handlers()).textContent;
+  assert(none.includes('Brief and summary: state unknown (daily-notes-missing).'), 'no job state is named, never left out');
+  eq(P.dailyLines({ ok: false, reason: 'vault-not-set', detail: 'no vault folder chosen yet' }), [{ text: 'Brief and summary: not running (vault-not-set: no vault folder chosen yet).', error: true }], 'a refused status is one error line');
+  eq(P.dailyLines({ ok: true, jobs: [], missed: [] })[0].error, true, 'an empty job list is an error, not nothing');
+  fs.unlinkSync(path.join(VAULT, 'Mako', 'Summaries', '2026-12-08.md'));
+  assert(P.renderKnows(doc, READ, handlers()).textContent.includes('No evening summary yet. It is written at 22:00.'), 'no summary is named');
 }
 
 process.stdout.write('knows-panel: search finds a planted note; the topic box by phrase\n');

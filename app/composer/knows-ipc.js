@@ -2,9 +2,11 @@
 // S82: the IPC behind "What Mako knows" (V9) and the Topics list (V13). Invoke-only channels, each
 // behind the trusted-sender gate first:
 //
-//   knows-read(what)    -> the panel's data (vault-knows.js overview) and the Topics list; with
-//                          what === 'topics' (the control room's 10-second refresh), the Topics
-//                          list only, so that refresh never walks the vault in the main process
+//   knows-read(what)    -> the panel's data (vault-knows.js overview), the Topics list and S84's
+//                          job states (daily-notes.js status); with what === 'topics' (the control
+//                          room's 10-second refresh), the Topics list only, so that refresh never
+//                          walks the vault in the main process; with what === 'daily' (the brain
+//                          tab's "Right now"), the job states only
 //   knows-search(q)     -> plain-text search; q is checked again in vault-knows.js
 //   knows-open(link)    -> opens a link the panel was shown: a vault note in Obsidian
 //                          (obsidian://open?path=...), docs/DECISIONS.md on GitHub. The link must be
@@ -71,21 +73,30 @@ function createKnowsIpc(deps) {
     }
   }
 
+  // S84's job states. A missing or throwing job module is named, never shown as "no brief yet".
+  function dailyStatus() {
+    if (!d.daily || typeof d.daily.status !== 'function') return { ok: false, reason: 'daily-notes-missing' };
+    try { return d.daily.status(); } catch (e) {
+      return { ok: false, reason: 'internal-error', detail: e && e.message ? sliceWhole(e.message, 200) : 'unknown' };
+    }
+  }
+
   function handleRead(event, what) {
     const g = gate('knows-read', event);
     if (g) return g;
-    if (what !== undefined && what !== 'topics') {
+    if (what !== undefined && what !== 'topics' && what !== 'daily') {
       const r = { ok: false, reason: 'read-refused', detail: 'unknown read' };
       note('knows-read', r);
       return r;
     }
     return guarded('knows-read', () => {
+      if (what === 'daily') return { ok: true, daily: dailyStatus() };
       // Each topic's Open button opens its note, so the links the list shows are served.
       const topics = d.knows.serveTopicLinks(d.topics.list());
       if (what === 'topics') return { ok: true, topics };
       const knows = d.knows.overview();
       if (!knows.ok) return knows; // the vault itself: "vault not readable" with the path and reason
-      return { ok: true, knows, topics };
+      return { ok: true, knows, topics, daily: dailyStatus() };
     });
   }
 

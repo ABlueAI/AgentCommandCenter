@@ -18,6 +18,7 @@ const os = require('os');
 const { createVaultKnows } = require('./composer/vault-knows');
 const { createTopics } = require('./composer/topics');
 const { createKnowsIpc } = require('./composer/knows-ipc');
+const { createDailyNotes } = require('./composer/daily-notes');
 
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -281,6 +282,7 @@ async function scenarioStage() {
 // S82: a fixture vault with a brief for today, a decision, a session note with an Unsure line and a
 // planted note for search. Removed when the harness ends.
 const knowsFixture = { root: null, dir: '', opened: [], today: '' };
+let harnessDaily = null; // S84's jobs (daily-notes.js), wired with the knows channels below
 function makeKnowsVault() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-brain-knows-'));
   const vault = path.join(root, 'Vault');
@@ -301,6 +303,9 @@ const DISPATCH_BRIEF = `Add captions to Video Scout\n${'Context for the worker, 
 
 async function scenarioKnows() {
   makeKnowsVault();
+  // S84: one check writes each job's latest note (the brief, if today's isn't in the fixture yet,
+  // and the evening summary), as the app's start-up check does.
+  const daily = await harnessDaily.tick();
   control.logRecords = [
     { v: 1, seq: 1, at: '2026-12-09T09:00:00Z', kind: 'intent', action: 'start', task_id: 'video', lane_id: 'lane-a', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 2, brief: DISPATCH_BRIEF, repo: 'AgentCommandCenter' },
     { v: 1, seq: 2, at: '2026-12-09T09:00:05Z', kind: 'state', task_id: 'video', lane_id: 'lane-a', pane_id: 'pane-a', to: 'working' },
@@ -316,6 +321,10 @@ async function scenarioKnows() {
   await realClick('#makoShark');
   await run(`window.__t.waitFor(() => !document.getElementById('makoKnows').hidden && document.querySelectorAll('#makoKnows [data-section]').length >= 6)`);
   out.sections = await run(`[...document.querySelectorAll('#makoKnows [data-section]')].map((n) => n.getAttribute('data-section'))`);
+  // S84: "Right now" shows both jobs' states (refreshed when the tab is shown).
+  await run(`window.dispatchEvent(new Event('mako-shell-change')); window.__t.waitFor(() => /Evening summary 22:00/.test((document.getElementById('makoRightNowDaily') || {}).textContent || ''))`);
+  out.rightNowDaily = await run(`document.getElementById('makoRightNowDaily').textContent`);
+  out.dailyStatus = daily;
   out.panelText = await run(`document.getElementById('makoKnows').textContent`);
   out.decisionDate = knowsFixture.today;
   out.links = await run(`[...document.querySelectorAll('#makoKnows [data-link]')].map((n) => n.getAttribute('data-link'))`);
@@ -400,10 +409,28 @@ app.whenReady().then(async () => {
   // S82: the knows-* and topics-phrase channels, as main.js wires them (knows-ipc.js).
   const knows = createVaultKnows({ fs, now: () => new Date(), getVaultDir: () => knowsFixture.dir, getRepoDecisionsFile: () => path.join(__dirname, '..', 'docs', 'DECISIONS.md') });
   const topics = createTopics({ fs, now: () => new Date(), openVault: () => knows.openVault() });
+  // S84: the real jobs over the fixture vault; only GitHub is a stand-in (one open PR, one merge).
+  harnessDaily = createDailyNotes({
+    fs, now: () => Date.now(), openVault: () => knows.openVault(),
+    readUsage: () => ({ ok: false, reason: 'usage-file-missing' }),
+    fetch: async (url) => {
+      const u = new URL(url);
+      const json = (body) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => body, text: async () => JSON.stringify(body) });
+      if (/\/files$/.test(u.pathname)) return json([{ filename: 'docs/decisions/OSS-harness.md' }]);
+      if (u.searchParams.get('state') === 'open') return json([{ number: 41, title: 'Harness open PR', draft: false, labels: [], user: { login: 'ABlueAgent' }, head: { repo: { full_name: 'ABlueAI/AgentCommandCenter' } } }]);
+      // Noon on the latest evening summary's day, so it falls inside that summary's 7:30 to 22:00.
+      const d = new Date();
+      if (d.getHours() < 22) d.setDate(d.getDate() - 1);
+      d.setHours(12, 0, 0, 0);
+      const at = d.toISOString();
+      return json([{ number: 40, title: 'Harness merged PR', merged_at: at, updated_at: at, labels: [], user: { login: 'ABlueAgent' } }]);
+    },
+  });
   const knowsIpc = createKnowsIpc({
     assessSender: () => ({ ok: true }),
     knows,
     topics,
+    daily: harnessDaily,
     openExternal: async (url) => { knowsFixture.opened.push(url); },
     saveVaultDir: () => {},
     chooseFolder: async () => null,
