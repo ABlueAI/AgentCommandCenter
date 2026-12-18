@@ -830,6 +830,16 @@ if (sharedBlocks.length > 0) {
     agents.includes('a new decision or checklist step; the sweeper\'s Job D; an audit; or any conflict between the pack and other evidence') &&
     agents.includes('**If the script fails** (a master it can\'t parse, a citation it can\'t find, git or GitHub not reachable), read the full masters and say so'),
     'AGENTS.md "The shared brain" has the three tiers, the triggers and the fallback (R2)');
+  // D-154 (Blue, 2026-12-17: "Start the rule fix"): corrections reach the repo the same day.
+  assert(agents.includes('**Blue\'s corrections land the same day** (D-154;') &&
+    agents.includes('is written into the repo the same day: in the PR it concerns') &&
+    agents.includes('in a small `Decisions:` PR opened that day') &&
+    agents.includes('fixes it in the PR, or files it as an issue, before it ends its turn; never only in chat.') &&
+    agents.includes('quotes Blue\'s words word for word with their date and lists every correction he gave that the receiving session needs'),
+    'AGENTS.md "The shared brain" has the same-day correction and hand-off rule (D-154)');
+  assert(agents.includes('every `docs/DECISIONS.md` entry of the last 14 days word for word') &&
+    claude.includes('AGENTS.md "Blue\'s corrections land the same day"'),
+    'AGENTS.md describes the brief\'s recent decisions and CLAUDE.md points at the correction rule (D-154)');
   assert(agents.includes('never a replacement: a rule or decision lives in a master or a rule file, never only in the brief'),
     'AGENTS.md says the brief never replaces the masters (R2)');
   assert(claude.includes('Start every session with the brief (`node scripts/brain.js brief`) and the pack for your task') &&
