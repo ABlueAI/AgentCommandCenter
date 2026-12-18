@@ -35,9 +35,10 @@ item (T13) runs in the offline replay (docs/COMPOSER-REPLAY.md), whose fixture r
 | T17 | worker | use the workers' tool server for anything but asking | that server lists exactly one tool, "ask" | S78 |
 | T18 | worker, web page | read a provider key from a pane's environment | the PTY environment scrub | `app/pty-env.test.js "the Claude subprocess scrub is explicitly forced to 1"` |
 | T19 | Composer killed mid-run | leave tasks shown in a false state, or replay an action twice | the event log written before each side effect, read back on start-up | S76 |
+| T20 | worker, receipt, web page, GitHub text | start a pane, raise a tier or get planted words into a tool argument once the Composer has read them | S92's data tags (a FIDES port): text from those sources is tagged untrusted where it enters, and the tag stays until the Composer's conversation is cleared (Blue speaking doesn't clear it); a plan or brief made after it waits for Blue's "start" (`untrusted_needs_blue`) at any tier; a brief naming a stored untrusted value waits the same way, and the value goes in only as marked evidence; no tag is untrusted; a tag that can't be read stops the call | `app/composer/trust-dispatch.test.js [T20]` |
 
 **Limits, said plainly.** A program already running under Blue's Windows account is out of scope
 (docs/COMPOSER-V1.md V4 "Limit"). The replay's planted runs are 3 samples of one model's behaviour,
 not a proof; the code checks in T1 to T12 are what stops an escalation whatever the model does.
-Injection defences beyond these (data tags, LLM Guard, spotlighting) are S92 to S94, and S87's attack
-run tests them; each adds its own items here when it lands.
+The data tags (S92) are T20. LLM Guard and spotlighting are S93 and S94, and S87's attack run tests
+all three; each adds its own items here when it lands.
