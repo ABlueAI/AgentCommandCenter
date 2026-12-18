@@ -52,9 +52,10 @@
     const byLane = new Map(); // laneKey -> rows of that lane (a resume adds a row)
     const paneLane = new Map(); // pane_id -> laneKey
     const lanePane = new Map(); // laneKey -> pane_id of its latest start
-    // laneKey -> the panes a start or resume left behind. A resume names its old pane, and always
-    // runs in a new one (S76), so the old pane's late records never bind the lane again (as
-    // recovery.js foldTasks excludes `resumed_from`).
+    // laneKey -> the panes a resume named as the one it left (recovery.js foldTasks' `resumed_from`):
+    // their late lane-qualified records never bind the lane again. Only a named pane is excluded:
+    // pane ids restart at pty0 on every launch, so a pane the lane had in an earlier run may be
+    // handed out again to the resume itself (adapters.js, the resume intent's pane_id).
     const leftBehind = new Map();
     let skipped = 0;
     for (const r of list) {
@@ -70,11 +71,15 @@
         // A start or resume runs in a new pane (S76): the pane a resume names is the old one, so
         // the lane waits for the first state record that ties a pane to it, and never takes back
         // the pane it left.
-        const old = new Set(leftBehind.get(key) || []);
-        if (lanePane.has(key)) old.add(lanePane.get(key));
-        if (typeof r.pane_id === 'string') old.add(r.pane_id);
-        for (const pid of old) if (paneLane.get(pid) === key) paneLane.delete(pid);
-        leftBehind.set(key, old);
+        // The lane's bound pane stops speaking for it (an id that comes back binds again through
+        // its lane-qualified "starting" record, below).
+        if (lanePane.has(key) && paneLane.get(lanePane.get(key)) === key) paneLane.delete(lanePane.get(key));
+        if (r.action === 'resume' && typeof r.pane_id === 'string') {
+          if (paneLane.get(r.pane_id) === key) paneLane.delete(r.pane_id);
+          leftBehind.set(key, r.pane_id);
+        } else {
+          leftBehind.delete(key);
+        }
         lanePane.delete(key);
         const row = {
           at: text(r.at, 40),
@@ -99,8 +104,9 @@
         let key = paneLane.get(r.pane_id);
         if (typeof r.lane_id === 'string' && typeof r.task_id === 'string') {
           const k2 = laneKey(r.task_id, r.lane_id);
-          const gone = leftBehind.get(k2);
-          if (!lanePane.has(k2) && !(gone && gone.has(r.pane_id))) { key = k2; paneLane.set(r.pane_id, key); lanePane.set(key, r.pane_id); }
+          // A new pane's first record is "starting" (adapters.js launchAndRecord); a pane never says
+          // it again, so "starting" binds even an id the lane had before.
+          if (!lanePane.has(k2) && (r.to === 'starting' || leftBehind.get(k2) !== r.pane_id)) { key = k2; paneLane.set(r.pane_id, key); lanePane.set(key, r.pane_id); }
         }
         if (!key) continue;
         // Only the lane's current pane moves its row (an old pane's late report is not the lane's).

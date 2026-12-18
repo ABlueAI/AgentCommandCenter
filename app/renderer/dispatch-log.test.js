@@ -54,7 +54,9 @@ eq(log.skipped, 0, 'nothing skipped');
 
 process.stdout.write('dispatch-log: a resumed lane never binds back to the pane it left\n');
 {
-  for (const resumeExtra of [{ pane_id: 'old-p' }, {}]) {
+  // The resume names its old pane whenever this run started it (adapters.js); one that names none
+  // left a pane from an earlier run, which can't report now, and is covered by the reused-id case below.
+  for (const resumeExtra of [{ pane_id: 'old-p' }]) {
     const recs = [
       intent(1, 'start', 'lane-r'),
       rec(2, { kind: 'state', task_id: 'video', lane_id: 'lane-r', pane_id: 'old-p', to: 'working' }),
@@ -64,8 +66,27 @@ process.stdout.write('dispatch-log: a resumed lane never binds back to the pane 
     ];
     const l = L.buildDispatchLog(recs);
     eq(l.rows.map((r) => [r.action, r.now]), [['resume', 'working'], ['start', 'working']],
-      `start, old pane working, resume${resumeExtra.pane_id ? ' (naming the old pane)' : ''}, old pane gone, new pane working: the resumed row shows the new pane's state`);
-  }
+      'start, old pane working, resume naming the old pane, old pane gone, new pane working: the resumed row shows the new pane\'s state');
+  }  // After a Mako restart pane ids start again at pty0: the resume names no pane (adapters.js), and
+  // its new pane gets the old id back. Its "starting" binds it, and the row follows it.
+  const reused = L.buildDispatchLog([
+    intent(1, 'start', 'lane-q'),
+    rec(2, { kind: 'state', task_id: 'video', lane_id: 'lane-q', pane_id: 'pty3', to: 'starting' }),
+    rec(3, { kind: 'state', task_id: 'video', lane_id: 'lane-q', pane_id: 'pty3', to: 'working' }),
+    intent(4, 'resume', 'lane-q'),
+    rec(5, { kind: 'state', task_id: 'video', lane_id: 'lane-q', pane_id: 'pty3', to: 'starting' }),
+    rec(6, { kind: 'state', task_id: 'video', lane_id: 'lane-q', pane_id: 'pty3', to: 'working' }),
+  ]);
+  eq(reused.rows.map((r) => [r.action, r.now]), [['resume', 'working'], ['start', 'working']], 'a resume after a restart whose new pane reuses the old id: the resumed row shows working');
+  // Even a named old pane id handed out again binds through its new "starting" record.
+  const namedReused = L.buildDispatchLog([
+    intent(1, 'start', 'lane-n'),
+    rec(2, { kind: 'state', task_id: 'video', lane_id: 'lane-n', pane_id: 'pty1', to: 'working' }),
+    intent(3, 'resume', 'lane-n', { pane_id: 'pty1' }),
+    rec(4, { kind: 'state', task_id: 'video', lane_id: 'lane-n', pane_id: 'pty1', to: 'starting' }),
+    rec(5, { kind: 'state', task_id: 'video', lane_id: 'lane-n', pane_id: 'pty1', to: 'needs_you' }),
+  ]);
+  eq(namedReused.rows[0].now, 'needs you', 'a new pane that reuses the named old id binds through "starting"');
 }
 
 process.stdout.write('dispatch-log: limits and bad records\n');

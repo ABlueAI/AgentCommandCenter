@@ -39,7 +39,7 @@ Only `Mako/Topics/<slug>.md` (one note per topic) and `Mako/Topics.md` (the inde
 |---|---|
 | Phrases | "new topic: <name>" opens a topic, and opens a closed one again with its notes kept. "close topic <name>" marks it done. Both are typed in the panel's Topics box. S80's talk box will use the same parser. |
 | Topic note | Front matter is `mako-topic`, `name`, `repo`, `state` (working, needs_you, waiting, done), `next`, `holder`, `opened`, `closed`, and `sessions` (lower-case UUIDs). Below it come the sections Decisions, Next and Unsure. The app changes only the front matter; the text below is kept. |
-| Index | Lists every open topic. It is rewritten on every change. If a note was saved but the index write failed (a locked file), the next phrase or update repairs the index first, even one that is then refused. The Composer reads it whenever its pane starts, restarts or compacts (S80 wires the read). |
+| Index | Lists every open topic. It is rewritten on every change. If a note was saved but the index write failed (a locked file), the next phrase or update that names a valid topic repairs the index first, even one that is then refused as already open or already closed (which then also says if the repair failed). The Composer reads it whenever its pane starts, restarts or compacts (S80 wires the read). |
 | Ledger restore | After a PC restart, `withLedger()` gives each of a topic's sessions its true state from S76's recovery card: resumed, waiting_on_you, pane_gone or not_started. A session the ledger never saw shows as not_in_ledger. |
 
 How writing stays safe:
