@@ -33,6 +33,8 @@ const needs = (id, before) => new RegExp(`(^|, )${before}\\b`).test(field(id, 'n
 process.stdout.write('\nS97 and PR #500\'s follow-ups (D-161)\n');
 assert(byId.has('S97'), 'S97 is a plan row');
 assert(byId.has('S97') && byId.get('S97').sensitive, 'S97 is marked sensitive');
+assert(byId.get('S97') && byId.get('S97').status.kind === 'ready', 'S97 is READY (it still waits for its Needs)');
+assert(field('S97', 'lane') === 'windows', 'S97 is in the windows lane');
 assert(needs('S97', 'S92'), 'S97 needs S92 (lane A order)');
 assert(needs('S93', 'S97'), 'S93 needs S97 (lane A order)');
 assert(needs('S80', 'S97'), 'S80 waits for S97, so the Composer pane is never wired to read worker words');
@@ -48,6 +50,10 @@ const doneWhen = flat(field('S97', 'doneWhen'));
 for (const part of [
   'no worker text reaches the Composer\'s context',
   'still stops for Blue',
+  'a value outside its fixed facts is refused visibly, never passed on',
+  'a store that fails on write holds the lane and passes no words on',
+  'close the marker around a filled-in stored value early',
+  'Blue can open the held words on the card',
   'no more stops for Blue on ordinary Tier 1 work',
   'Mako\'s own attack run',
   'The failure paths and guards "S51 details" lists for this row are tested.',
@@ -56,7 +62,13 @@ for (const part of [
 }
 
 const details = (planText.split('### S51 details')[1] || '').split('\n### ')[0];
-assert(/\n  - S97: /.test(details), '"S51 details" has a failure-path entry for S97');
+const s97Entry = flat((details.split('\n  - S97: ')[1] || '').split('\n  - ')[0]);
+assert(s97Entry.includes('facts unreadable (reason)') && s97Entry.includes('never passes the words on'),
+  '"S51 details" S97: unreadable facts hold the lane and never pass the words on');
+assert(s97Entry.includes('words not stored (reason)') && s97Entry.includes('never dropped silently'),
+  '"S51 details" S97: a failed store write holds the lane, never drops the words silently');
+const scope = flat((planText.split('### Mako 1.1 scope')[1] || '').split('\n### ')[0]);
+assert(scope.includes('S97, worker words held back from the Composer (D-161)'), '"Mako 1.1 scope" lists S97 as added after the freeze');
 assert(planText.includes('\n### S97 details:'), 'the plan has "S97 details" with its depth check');
 
 // PR #500's follow-ups: two in S80, two in the 1.2 queue.
