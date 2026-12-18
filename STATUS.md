@@ -9,7 +9,7 @@ history below stays the record. The Log below is the coverage record Job D reads
   (S81, the brain tab's conversation and plan card), #708 (small-business skills for the 1.2
   queue), #540 (S82, "What Mako knows" and Topics) and #651 (S92, the data tags, a FIDES port). S81,
   S82 and S92 stay `IN PROGRESS`: each "Done when" still has a part no merged test covers yet (S81:
-  the in-app plan card and the Playwright checks that wait for S80; S82: a topic surviving a
+  the plan card drawn in the app and the Playwright checks that wait for S80 and S48; S82: a topic surviving a
   Composer restart; S92: the live planted-text replay) (builder's reading of their TLDRs).
 - **Ready for Blue's merge:** #713 (plan change: S97, worker words held back from the Composer,
   right after S92; it makes S93, S80 and S86 wait for S97), marked ready by its builder with CI
@@ -21,8 +21,9 @@ history below stays the record. The Log below is the coverage record Job D reads
   resolution. #667 (S95) builds ahead on #649 and waits with it.
 - **S73 (#402):** the sweeper merged `main` into it on 2026-12-18 (both sides kept); it still waits
   for Blue's "Allow push and run" for Codex's P2 (review cap reached).
-- **The 1.1 build pause has ended (D-150):** builders take `READY` plan rows and issues again. R4
-  (#674) is a draft at its review cap and waits for Blue's go for one more run. R6 (#676) is parked
+- **The 1.1 build pause has ended (D-150):** builders take `READY` plan rows and issues again,
+  but the scheduled workers start no new row or issue until docs/WORKER.md (#674, R4) or their
+  stored prompts drop the old pause line (not verified whether the prompts changed). R4 (#674) is a draft at its review cap and waits for Blue's go for one more run. R6 (#676) is parked
   by Blue (D-158, `HOLD (Blue)`; "Yes, all three", 2026-12-17, relayed by his main chat, not
   verified as typed), and R7 waits with it. A1's fixes still go into 1.1.
 - **Held for Blue:** #699 (connector profiles) and #411 (S48, vault memory) are drafts he asked to
@@ -36,8 +37,10 @@ history below stays the record. The Log below is the coverage record Job D reads
   by #692's builder as `ABlueAgent`, 2026-12-17).
 - **Guard hardening:** Blue must re-run `scripts\sync-roles.ps1` on each PC before the next fenced
   pane (BLUE-CHECKLIST.md step 118). The account and push guard gaps stay in issues #683 and #686.
-- **PR sweeper schedule:** every 6 hours from 2026-12-17 (D-114 ended). This fire, at 13:37 Eastern
-  on 2026-12-18, is a default hour (verified: its clock).
+- **PR sweeper schedule:** every 6 hours from 2026-12-17 (D-114 ended), set back by the daily main
+  chat (not verified; the main chat can read the routine back). Fires at 00:37, 02:37 and 12:37
+  Eastern on 2026-12-17 were outside the default hours; this one, at 13:37 on 2026-12-18, is a
+  default hour, which an hourly schedule would also fire (verified: those fires' clocks).
 - **How to read the brain:** `node scripts/brain.js brief`, which also prints the last 14 days of
   `docs/DECISIONS.md` word for word (D-154), then `node scripts/brain.js pack <kind> <id>` for the
   task; the full masters only on AGENTS.md "The shared brain" triggers.
@@ -48,8 +51,9 @@ S55 is implemented on its review branch. Independent review and the Windows Fire
 (checklist step 57) are pending.
 
 Updated 2026-12-18 by the PR sweeper's second status PR of the day (covers main up to 3c0b5da:
-PR #500: S81, the brain tab's conversation and plan card, which stays `IN PROGRESS`: its "Done
-when" Playwright checks for the plan card wait for S80 and S48 (its TLDR's "not covered" line);
+PR #500: S81, the brain tab's conversation and plan card, which stays `IN PROGRESS`: the plan
+card drawn in the app and the Playwright checks that wait for S80 and S48 are not covered (its
+TLDR's "not covered" line);
 PR #708: the small-business skills recorded for the 1.2 queue (`plan-change`); PR #540: S82, "What
 Mako knows" and Topics, which stays `IN PROGRESS`: no merged test shows a topic surviving a
 Composer pane restart; PR #651: S92, the data tags (a FIDES port), which stays `IN PROGRESS`: the
@@ -63,7 +67,7 @@ four merged by ABlueAI). #712, the first status PR of the day, merged too and do
 merged, and asked Blue on each (`needs-blue`) instead of resolving their new conflicts in
 `app/composer/dispatch-server.js`, a security path.
 
-Updated 2026-12-18 by the PR sweeper's status PR of the day (covers main up to 737af71:
+Before that: updated 2026-12-18 by the PR sweeper's first status PR of the day (covers main up to 737af71:
 PR #709: one main chat at a time (D-155), a final security check on sensitive PRs before
 `READY TO MERGE` (D-156), the scheduled workers slowed, R6 parked as `HOLD (Blue)` with R7 waiting
 on it (D-158), and R7's size trigger set to one 80K-token ceiling on the first read (D-160);
