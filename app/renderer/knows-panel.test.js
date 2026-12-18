@@ -100,6 +100,11 @@ process.stdout.write('knows-panel: S84, the evening summary and the jobs\' state
   assert(none.includes('Brief and summary: state unknown (daily-notes-missing).'), 'no job state is named, never left out');
   eq(P.dailyLines({ ok: false, reason: 'vault-not-set', detail: 'no vault folder chosen yet' }), [{ text: 'Brief and summary: not running (vault-not-set: no vault folder chosen yet).', error: true }], 'a refused status is one error line');
   eq(P.dailyLines({ ok: true, jobs: [], missed: [] })[0].error, true, 'an empty job list is an error, not nothing');
+  const r = P.dailyLines({ ok: true, jobs: [{ id: 'brief', name: 'Morning brief', time: '07:30', date: '2026-12-09', state: 'retrying', detail: 'network-error, try 1 of 3, next in 10 minutes' }, { id: 'summary', name: 'Evening summary', time: '22:00', date: '2026-12-08', state: 'strange' }], missed: [] });
+  eq(r, [
+    { text: 'Morning brief 07:30, 2026-12-09: GitHub could not be read, trying again (network-error, try 1 of 3, next in 10 minutes).', error: true },
+    { text: 'Evening summary 22:00, 2026-12-08: state unknown.', error: true },
+  ], 'a retry is shown as an error with its try count; an unknown state is an error too');
   fs.unlinkSync(path.join(VAULT, 'Mako', 'Summaries', '2026-12-08.md'));
   assert(P.renderKnows(doc, READ, handlers()).textContent.includes('No evening summary yet. It is written at 22:00.'), 'no summary is named');
 }

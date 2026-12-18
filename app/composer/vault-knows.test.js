@@ -244,6 +244,26 @@ process.stdout.write('vault-knows: text is cleaned\n');
   eq(V.frontMatter('\ufeff---\ntitle: x\n---\nbody'), { fields: { title: 'x' }, body: 'body' }, 'front matter with a byte-order mark');
 }
 
+process.stdout.write('vault-knows: S84, the latest evening summary\n');
+{
+  const root = path.join(TMP, 'summary-vault');
+  const put2 = (rel, text) => { const f = path.join(root, ...rel.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+  put2('Mako/Summaries/2026-12-08.md', '# Evening summary, 2026-12-08\n');
+  const at = (h, m) => V.createVaultKnows({ fs, now: () => new Date(2026, 11, 9, h, m), getVaultDir: () => root, getRepoDecisionsFile: () => null, isWin: false });
+  let s = at(21, 59).overview().summary;
+  eq([s.state, s.date, s.lines[0]], ['ok', '2026-12-08', 'Evening summary, 2026-12-08'], 'before today\'s summary exists, yesterday\'s shows');
+  put2('Mako/Summaries/2026-12-09.md', '# Evening summary, 2026-12-09\n');
+  s = at(22, 1).overview().summary;
+  eq([s.state, s.date], ['ok', '2026-12-09'], 'once today\'s exists, it wins over yesterday\'s');
+  fs.rmSync(path.join(root, 'Mako', 'Summaries', '2026-12-09.md'));
+  fs.mkdirSync(path.join(root, 'Mako', 'Summaries', '2026-12-09.md'));
+  s = at(22, 1).overview().summary;
+  eq([s.state, s.date], ['error', '2026-12-09'], 'an unreadable summary is named, never skipped to yesterday\'s');
+  fs.rmSync(path.join(root, 'Mako', 'Summaries'), { recursive: true });
+  s = at(22, 1).overview().summary;
+  eq([s.state, s.date], ['none', '2026-12-09'], 'no summary: none, with today\'s date');
+}
+
 fs.rmSync(TMP, { recursive: true, force: true });
 process.stdout.write(`\nvault-knows: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

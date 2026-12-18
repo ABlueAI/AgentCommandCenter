@@ -2323,8 +2323,17 @@ function brainDailyRefresh() {
   }
   brainDailyBusy = true;
   Promise.resolve().then(() => cc.knowsDaily())
-    .then((r) => { brainStage.setDaily(panel.dailyLines(r && r.ok === true ? r.daily : r)); })
-    .catch(() => { brainStage.setDaily([{ text: 'Brief and summary: state unknown (read-failed).', error: true }]); appendLog('[brain] REFUSED: the brief and summary state could not be read (read-failed)\n'); })
+    .then((r) => {
+      // A refused read is the read's problem, not the jobs': it is worded as such.
+      if (!r || r.ok !== true) brainStage.setDaily([{ text: `Brief and summary: state not read (${String((r && r.reason) || 'read-failed').slice(0, 60)}).`, error: true }]);
+      else brainStage.setDaily(panel.dailyLines(r.daily));
+    })
+    .catch((e) => {
+      // The error's kind only: app.js never echoes an exception's text (dockview-default-path.test.js).
+      const why = String((e && e.name) || 'Error').replace(/[^A-Za-z]/g, '').slice(0, 40);
+      brainStage.setDaily([{ text: `Brief and summary: state not read (read-failed: ${why}).`, error: true }]);
+      appendLog(`[brain] REFUSED: the brief and summary state could not be read (read-failed: ${why})\n`);
+    })
     .finally(() => { brainDailyBusy = false; });
 }
 

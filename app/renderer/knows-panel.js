@@ -168,17 +168,18 @@
   // refused status is one error line, never nothing.
   const JOB_STATE_WORDS = Object.freeze({
     done: 'done', late: 'ran late (Mako was not running at its time)', 'done-github-error': 'written, but GitHub could not be read',
-    waiting: 'not run yet', due: 'due now', running: 'running', failed: 'failed', unreadable: 'its note can\'t be read',
+    waiting: 'not run yet', due: 'due now', running: 'running', retrying: 'GitHub could not be read, trying again', failed: 'failed', unreadable: 'its note can\'t be read',
   });
   function dailyLines(daily) {
     if (!daily || typeof daily !== 'object') return [{ text: 'Brief and summary: state unknown (daily-notes-missing).', error: true }];
     if (daily.ok !== true) return [{ text: `Brief and summary: not running (${str(daily.reason || 'unknown', 60)}${daily.detail ? `: ${str(daily.detail, 120)}` : ''}).`, error: true }];
     const out = [];
     for (const j of Array.isArray(daily.jobs) ? daily.jobs : []) {
-      const words = JOB_STATE_WORDS[j.state] || 'state unknown';
+      const known = Object.prototype.hasOwnProperty.call(JOB_STATE_WORDS, j.state);
+      const words = known ? JOB_STATE_WORDS[j.state] : 'state unknown';
       const when = j.ranAt ? ` at ${str(j.ranAt, 16).slice(11)}` : '';
       const detail = j.detail ? ` (${str(j.detail, 120)})` : (j.github && j.github !== 'ok' ? ` (${str(j.github, 40)})` : '');
-      out.push({ text: `${str(j.name, 40)} ${str(j.time, 5)}, ${str(j.date, 10)}: ${words}${when}${detail}.`, error: ['failed', 'unreadable', 'done-github-error'].includes(j.state) });
+      out.push({ text: `${str(j.name, 40)} ${str(j.time, 5)}, ${str(j.date, 10)}: ${words}${when}${detail}.`, error: !known || ['failed', 'unreadable', 'done-github-error', 'retrying'].includes(j.state) });
     }
     const missed = Array.isArray(daily.missed) ? daily.missed : [];
     for (const id of ['brief', 'summary']) {

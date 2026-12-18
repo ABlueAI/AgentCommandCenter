@@ -36,6 +36,8 @@ How the reader stays safe:
 
 Only `Mako/Topics/<slug>.md` (one note per topic) and `Mako/Topics.md` (the index).
 
+S84's timed jobs (app/composer/daily-notes.js) write `Mako/Briefs/<date>.md` and `Mako/Summaries/<date>.md`; docs/COMPOSER-BRIEFS.md gives their rules.
+
 | Rule | Detail |
 |---|---|
 | Phrases | "new topic: <name>" opens a topic, and opens a closed one again with its notes kept. "close topic <name>" marks it done. Both are typed in the panel's Topics box. S80's talk box will use the same parser. |

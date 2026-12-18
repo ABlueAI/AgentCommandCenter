@@ -1201,8 +1201,8 @@ app.on('before-quit', () => { killPaneTreesOnShutdown(); });
 app.on('before-quit', () => { closeControlledRunOnShutdown(); });
 app.on('will-quit', () => {
   paneStatusNotifications.dispose();
-  if (stopDailyNotes) stopDailyNotes(); // S84
   needsYouTaskbar.dispose();
+  if (stopDailyNotes) stopDailyNotes(); // S84
   if (sessionMemoryLease?.ok) {
     sessionMemoryLease.release();
     sessionMemoryLease = null;
