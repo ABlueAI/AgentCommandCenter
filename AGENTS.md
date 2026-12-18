@@ -59,8 +59,10 @@ still need to exist as master files, but them being read every single time is ju
 don't want to lose context right away"):
 
 - **Always, the brief:** `node scripts/brain.js brief`, built from the masters on `main` at read
-  time: STATUS.md's "## Now", one line per active plan row, "Status values", the checklist steps
-  open for Blue, the next free step number, the steps Blue cut (D-095) and one line per decision.
+  time: STATUS.md's "## Now" with its age in hours (a warning past 6 hours: check GitHub for
+  current PR state), one line per active plan row, "Status values", the checklist steps open for
+  Blue, the next free step number, the steps Blue cut (D-095), every `docs/DECISIONS.md` entry of
+  the last 14 days word for word, and one line per older entry (D-154).
 - **The pack for the task:** `node scripts/brain.js pack <row|issue|pr|decision|step> <id>`,
   word-for-word slices of everything the item cites, each labelled with its file, section, lines
   and commit.
@@ -80,6 +82,21 @@ parsed or a reference doesn't resolve.
 Anything Blue must do goes into `BLUE-CHECKLIST.md` in order, with when, how long and how you will
 verify it, never only in a chat message or a PR. Tick a box only after verifying it, with the date
 and how you checked.
+
+**Blue's corrections land the same day** (D-154; Blue, 2026-12-17: "I've seen you mess up 50+ times
+and admit to it in the same breath without fixing it in the PR."; "Start the rule fix").
+
+- A correction or decision Blue gives, typed in any session or relayed from one, is written into
+  the repo the same day: in the PR it concerns (the change itself, plus a TLDR line quoting his
+  words with their date), or, if it concerns no open PR, in a small `Decisions:` PR opened that day
+  that records it in `docs/DECISIONS.md` (one that changes the plan is a `plan-change` PR, as
+  "When the plan has to change" says). A session that can't do PR work (one under `ABlueAI`'s
+  login, "No PR work under ABlueAI's login") hands it that day to one that can.
+- A session that admits a mistake to Blue fixes it in the PR, or files it as an issue, before it
+  ends its turn; never only in chat.
+- A hand-off from one session to another quotes Blue's words word for word with their date and
+  lists every correction he gave that the receiving session needs; a summary alone is not a
+  hand-off.
 
 **PC checks** (D-095; Blue, 2026-12-01: "lets focus on the ones that are most important. make it a
 rule and lets cut the slop"). A PR adds a check for Blue to run on his PC to `BLUE-CHECKLIST.md`

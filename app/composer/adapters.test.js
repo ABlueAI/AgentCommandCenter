@@ -332,7 +332,7 @@ async function main() {
     }
   }
 
-  process.stdout.write('\nCodex start, and a review lane is never restarted (S83)\n');
+  process.stdout.write('\nCodex start, and a review lane restarts as a fresh read-only run (S83, #656)\n');
   {
     const base = rig({ launch: async (req) => ({ ok: true, pane_id: 'pane-c1', session_id: SID(77), codex_review: !!req.codex_review }) });
     const c = createCodexAdapter(base.deps);
@@ -344,20 +344,23 @@ async function main() {
     await rejects(c.send('pane-c1', 'more'), /lane_runs_once/, 'Codex send is refused by name: the review lane runs once (S83, codex-review.test.js has the rest)');
     const log2 = createEventLog({ dir: base.dir }); log2.readBack();
     const r2 = rig({ log: log2, records: log2.readBack().records });
-    await rejects(createCodexAdapter(r2.deps).resume({ task_id: 'task-a', lane_id: 'lane-1' }), /launcher_guard_denied.*not restarted.*plan card/, 'a Codex review lane that ran is never restarted (codex resume would not be the read-only review)');
-    assert(!r2.calls.some((x) => x[0] === 'launch'), 'and nothing is launched');
+    r2.deps.review = base.deps.review; // the same review folder, as after a Mako restart
+    r2.deps.launch = async (req) => { r2.calls.push(['launch', req]); return { ok: true, pane_id: 'pane-c2', codex_review: !!req.codex_review }; };
+    await createCodexAdapter(r2.deps).resume({ task_id: 'task-a', lane_id: 'lane-1' });
+    const relaunch = r2.calls.filter((x) => x[0] === 'launch').map((x) => x[1]);
+    assert(relaunch.length === 1 && relaunch[0].resume === false && relaunch[0].session_id === null && relaunch[0].codex_review && /run-2/.test(relaunch[0].codex_review.brief_file),
+      'a Codex review lane that ran restarts as a fresh review run (run-2), never codex resume');
     await rejects(createClaudeAdapter(r2.deps).resume({ task_id: 'task-a', lane_id: 'lane-1' }), /invalid_arguments.*codex/, 'the Claude adapter refuses to resume a Codex task');
   }
   {
-    // A review whose launch was refused, or that Mako stopped between its intent and its launch:
-    // the recovery card may offer a fresh start, but the Codex adapter refuses it (a fresh `codex`
-    // would be an ordinary session).
+    // A review whose launch was refused, or that Mako stopped between its intent and its launch: a
+    // restart with no brief in this review folder is refused by name, and launches nothing.
     const base = rig({ launch: async () => ({ ok: false, reason: 'authority-not-allowed' }) });
     await rejects(createCodexAdapter(base.deps).start({ ...SPEC, provider: 'codex', model: 'gpt-5.5' }, CODEX_OPTS), /authority-not-allowed/, 'a refused Codex launch is refused visibly');
     const log2 = createEventLog({ dir: base.dir }); log2.readBack();
     const records = log2.readBack().records;
     const r2 = rig({ log: log2, records });
-    await rejects(createCodexAdapter(r2.deps).resume({ task_id: 'task-a', lane_id: 'lane-1' }), /not restarted/, 'a never-started review lane is not started fresh by a restart either');
+    await rejects(createCodexAdapter(r2.deps).resume({ task_id: 'task-a', lane_id: 'lane-1' }), /no review brief on record.*plan card/, 'a lane with no stored brief is not restarted');
     assert(!r2.calls.some((x) => x[0] === 'launch'), 'nothing is launched');
     const fold = foldTasks(records).tasks.get('task-a\u0000lane-1');
     assert(fold && fold.provider === 'codex' && fold.ever_ran !== true, 'the log still shows the lane that never ran');

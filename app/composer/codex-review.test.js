@@ -173,6 +173,24 @@ async function main() {
       const c = card2(text);
       assert(c.state === 'failed' && /findings not recognised/.test(c.reason), `a review with no finding lines and no "No findings." line is red, never a clean pass: ${label}`);
     }
+    // #659: the result itself is unreadable, so the lane watch and the Composer see the failure too.
+    const res2 = (text) => cr.reviewResult({ exit: { state: 'ok', text: '0' }, output: { state: 'ok', text: text + '\n' + fence(RECEIPT()) } });
+    for (const [text, label] of [['[P1] app/a.js:3 - swallowed error', 'only [P1] lines'], ['Looks mostly fine.', 'prose'],
+      ['- [HIGH] app/a.js:3 - swallowed\n- [P1] app/b.js:9 - a second finding in another format', 'a mixed list'],
+      ['1. **[Major]** app/a.js:3 - x\n- [LOW] app/b.js:1 - y', 'a numbered tag in another format']]) {
+      const r = res2(text);
+      assert(r.receipt_state === 'unreadable' && /findings not recognised/.test(r.reason) && typeof r.text === 'string', `the receipt is unreadable, not ok: ${label} (got ${r.receipt_state})`);
+    }
+    assert(/1 line in another finding format/.test(res2('- [HIGH] a.js:1 - x\n[P2] b.js:2 - y').reason), 'a mixed list says how many lines were not read');
+    const mixedCard = card2('- [HIGH] app/a.js:3 - swallowed\n- [P1] app/b.js:9 - other');
+    assert(mixedCard.state === 'failed' && mixedCard.findings.length === 1, 'a mixed list is red and still shows the finding it could read');
+    for (const [text, label] of [['- [HIGH] a.js:1 - x\n- [ ] follow up\n- [x] done', 'checkboxes'], ['- [HIGH] a.js:1 - x\n- [the docs](https://example.invalid/d) say so', 'a link']]) {
+      assert(res2(text).receipt_state === 'ok', `${label} are not findings in another format`);
+    }
+    const sayNone = res2('No findings.');
+    assert(sayNone.receipt_state === 'ok', '"No findings." with nothing else is still a clean receipt');
+    const gaveUpUnread = cr.reviewResult({ exit: { state: 'ok', text: '0' }, output: { state: 'ok', text: 'Could not run.\n' + fence(RECEIPT({ outcome: 'failed', open_questions: ['no diff'] })) } });
+    assert(gaveUpUnread.receipt_state === 'ok' && gaveUpUnread.receipt.outcome === 'failed', 'a receipt that says failed keeps its own outcome (it is already red)');
     const numbered = card2('1. [HIGH] app/a.js:3 - swallowed error\n2) **[MEDIUM]** app/b.js:9 - stale');
     assert(numbered.state === 'passed' && numbered.findings.length === 2 && numbered.findings[1].severity === 'MEDIUM', 'numbered and bold finding lines are read');
     const running = cr.reviewCard({ lane_id: 'review', result: null });
@@ -267,7 +285,7 @@ async function main() {
     await rejects(createCodexAdapter(rb.deps).start(SPEC, { brief: 'x'.repeat(cr.MAX_BRIEF_CHARS + 1) }), /needs its brief/, 'an over-long brief is refused');
     await rejects(createCodexAdapter(rb.deps).start({ ...SPEC, effort: 'max' }, { brief: BRIEF }), /launch line was refused.*effort/, 'an effort Codex doesn\'t take is refused, and recorded');
     assert(rb.records().some((e) => e.kind === 'refusal' && /launch line was refused/.test(e.message)) && rb.calls.length === 0, 'that refusal is in the event log and nothing launched');
-    const rp = rig({ review: { prepare: () => { throw new Error('disk full'); }, ended: () => false, read: () => ({}) } });
+    const rp = rig({ review: { prepare: () => { throw new Error('disk full'); }, ended: () => false, read: () => ({}), lastBrief: () => null } });
     await rejects(createCodexAdapter(rp.deps).start(SPEC, { brief: BRIEF }), /brief could not be written: disk full/, 'a brief that can\'t be written refuses the start');
     assert(rp.records().some((e) => e.kind === 'refusal') && rp.calls.length === 0, 'recorded, and nothing launched');
     // Mako's own read error is never charged to Codex.
@@ -282,13 +300,125 @@ async function main() {
       try { createCodexAdapter({ ...rig().deps, [dep]: undefined }); } catch (e) { t = e; }
       assert(t && new RegExp(dep === 'review' ? 'review lane' : dep).test(t.message), `a Codex adapter with no ${dep} fails at creation`);
     }
-    // A review lane is never restarted: a restart would be an ordinary Codex session, not the review.
+    {
+      let t = null;
+      const { lastBrief: _drop, ...noLast } = cr.createReviewFiles({ root: path.join(fresh(), 'r') });
+      try { createCodexAdapter(rig({ review: noLast }).deps); } catch (e) { t = e; }
+      assert(t && /review lane/.test(t.message), 'a review dependency without lastBrief fails at creation, not at the first restart');
+    }
+    // #656: a restart is a fresh run of the same read-only review, with the brief Blue approved.
     const rs = rig({});
     const cs = createCodexAdapter(rs.deps);
     const first = await cs.start(SPEC, { brief: BRIEF });
+    await rejects(cs.resume({ task_id: 'task-a', lane_id: 'review' }), /still running/, 'a review whose pane still runs is not restarted');
     rs.live.delete(first.pane_id);
-    await rejects(cs.resume({ task_id: 'task-a', lane_id: 'review' }), /launcher_guard_denied.*not restarted.*plan card/, 'a restart of a review lane is refused by name');
-    assert(rs.calls.filter((x) => x[0] === 'launch').length === 1, 'and nothing more is launched');
+    const again = await cs.resume({ task_id: 'task-a', lane_id: 'review' });
+    const launches = rs.calls.filter((x) => x[0] === 'launch').map((x) => x[1]);
+    const rerun = launches[1];
+    assert(launches.length === 2 && rerun.resume === false && rerun.session_id === null && /run-2/.test(rerun.codex_review.brief_file)
+      && /^try \{ & 'codex' 'exec' '--sandbox' 'read-only'/.test(rerun.codex_review.command) && !/resume/.test(rerun.codex_review.command),
+      'a restart launches a fresh run (run-2) of the read-only review line, never codex resume');
+    assert(fs.readFileSync(rerun.codex_review.brief_file, 'utf8') === BRIEF, 'with the brief of the lane\'s last run');
+    const intents = rs.records().filter((r) => r.kind === 'intent').map((r) => r.action);
+    assert(JSON.stringify(intents) === JSON.stringify(['start', 'resume']), 'the restart\'s intent is written first, as a resume');
+    fs.writeFileSync(rerun.codex_review.output_file, GOOD_OUTPUT);
+    fs.writeFileSync(rerun.codex_review.exit_file, '0');
+    assert((await cs.status(again.pane_id)).state === 'turn_ended' && (await cs.receipt(again.pane_id)).review_card.state === 'passed', 'the restarted run is watched and read like the first');
+    // #657: the recovery card's Restart for a review lane is the re-run above, not a refusal.
+    const { recoveryCard } = require('./recovery');
+    const card = recoveryCard({ state: 'ok', records: rs.records().filter((r) => r.pane_id !== again.pane_id && !(r.kind === 'intent' && r.action === 'resume')), problems: [] }, new Map(), {});
+    const row = card.tasks.find((t) => t.lane_id === 'review');
+    assert(row && row.provider === 'codex' && row.restart.ready === true && row.restart.action === 'start' && row.actions.includes('restart'),
+      'the recovery card offers Restart for a review lane whose pane is gone, as a fresh start');
+    // Two overlapping restarts of one lane launch once: the pin is checked inside the lane's lock.
+    const ro = rig({});
+    const co = createCodexAdapter(ro.deps);
+    const po = await co.start(SPEC, { brief: BRIEF });
+    ro.live.delete(po.pane_id);
+    let vcalls = 0;
+    ro.deps.codexVersion = () => new Promise((r) => setTimeout(() => r('0.142.3'), ++vcalls === 1 ? 30 : 5));
+    const both = await Promise.allSettled([co.resume({ task_id: 'task-a', lane_id: 'review' }), co.resume({ task_id: 'task-a', lane_id: 'review' })]);
+    assert(ro.calls.filter((x) => x[0] === 'launch').length === 2 && both.filter((x) => x.status === 'rejected' && x.reason.code === 'lane_conflict').length === 1,
+      'two overlapping restarts launch one review; the other is refused as lane_conflict');
+    // Refused restarts launch nothing.
+    const rpin = rig({});
+    const cp = createCodexAdapter(rpin.deps);
+    const p1 = await cp.start(SPEC, { brief: BRIEF });
+    rpin.live.delete(p1.pane_id);
+    rpin.deps.codexVersion = () => '0.150.0';
+    await rejects(cp.resume({ task_id: 'task-a', lane_id: 'review' }), /pinned to 0\.142\.3/, 'a restart checks the pin first');
+    const rn = rig({});
+    const cn = createCodexAdapter(rn.deps);
+    const p2 = await cn.start(SPEC, { brief: BRIEF });
+    rn.live.delete(p2.pane_id);
+    fs.rmSync(path.dirname(rn.calls.find((x) => x[0] === 'launch')[1].codex_review.brief_file), { recursive: true });
+    await rejects(cn.resume({ task_id: 'task-a', lane_id: 'review' }), /no review brief on record.*plan card/, 'a lane whose brief is gone is not restarted');
+    assert(rpin.calls.filter((x) => x[0] === 'launch').length === 1 && rn.calls.filter((x) => x[0] === 'launch').length === 1, 'refused restarts launch nothing');
+    assert(rpin.records().some((r) => r.kind === 'refusal' && r.code === 'launcher_guard_denied'), 'a restart refused by the pin is recorded as a refusal');
+    // An empty stored brief is refused and launches nothing.
+    {
+      const rb = rig({});
+      const cb = createCodexAdapter(rb.deps);
+      const pb = await cb.start(SPEC, { brief: BRIEF });
+      rb.live.delete(pb.pane_id);
+      fs.writeFileSync(rb.calls.find((x) => x[0] === 'launch')[1].codex_review.brief_file, '');
+      await rejects(cb.resume({ task_id: 'task-a', lane_id: 'review' }), /could not be read back.*plan card/, 'an empty stored brief is not restarted');
+      assert(rb.calls.filter((x) => x[0] === 'launch').length === 1, 'an empty stored brief launches nothing');
+    }
+    // Pause all pressed while a restart's version lookup waits: the restart is refused, recorded and
+    // launches nothing. A pause check that throws or gives no clear answer holds it too.
+    for (const [isPaused, label] of [[() => true, 'Pause all pressed during a restart\'s version lookup'], [() => { throw new Error('store gone'); }, 'a pause check that throws during a restart'], [() => undefined, 'a pause check with no clear answer during a restart']]) {
+      const rq = rig({});
+      const cq = createCodexAdapter(rq.deps);
+      const pq = await cq.start(SPEC, { brief: BRIEF });
+      rq.live.delete(pq.pane_id);
+      let pausedNow = false;
+      rq.deps.codexVersion = async () => { pausedNow = true; return '0.142.3'; };
+      rq.deps.isPaused = () => (pausedNow ? isPaused() : false);
+      await rejects(cq.resume({ task_id: 'task-a', lane_id: 'review' }), /paused|Pause all/, `${label} stops it`);
+      assert(rq.calls.filter((x) => x[0] === 'launch').length === 1, `${label}: nothing launched`);
+      assert(rq.records().some((r) => r.kind === 'refusal' && r.code === 'paused'), `${label}: the refusal is recorded`);
+      assert(!rq.records().some((r) => r.kind === 'intent' && r.action === 'resume') || rq.records().some((r) => r.kind === 'refusal' && r.code === 'paused'), `${label}: the resume intent is followed by its refusal`);
+    }
+    // A Tier 3 review lane with no brief to re-run is refused before Blue's typed safe phrase is used.
+    {
+      const r3 = rig({});
+      const c3 = createCodexAdapter(r3.deps);
+      const p3 = await c3.start({ ...SPEC, tier: 3 }, { brief: BRIEF });
+      r3.live.delete(p3.pane_id);
+      const approvals = new Set(['task-a/review']);
+      r3.deps.phraseCheckAvailable = () => true;
+      r3.deps.usePhraseApproval = ({ task_id, lane_id }) => approvals.delete(`${task_id}/${lane_id}`);
+      fs.rmSync(path.dirname(r3.calls.find((x) => x[0] === 'launch')[1].codex_review.brief_file), { recursive: true });
+      await rejects(c3.resume({ task_id: 'task-a', lane_id: 'review' }, { approval: 'phrase' }), /no review brief on record/, 'a Tier 3 lane with no brief is refused');
+      assert(approvals.has('task-a/review'), 'and Blue\'s typed safe phrase is left unused');
+    }
+    // lastBrief, directly.
+    {
+      const root = path.join(fresh(), 'lb');
+      const rf = cr.createReviewFiles({ root });
+      for (const bad of [{ task_id: '../x', lane_id: 'review' }, { task_id: 'task-a', lane_id: 'a/b' }]) {
+        let t = null;
+        try { rf.lastBrief(bad); } catch (e) { t = e; }
+        assert(t && /not an id/.test(t.message), `lastBrief refuses a task or lane that isn't an id (${bad.task_id}/${bad.lane_id})`);
+      }
+      assert(rf.lastBrief({ task_id: 'task-a', lane_id: 'review' }) === null, 'lastBrief: a lane with no folder has no brief (null)');
+      const lane = path.join(root, 'task-a', 'review');
+      const put = (n, text) => { fs.mkdirSync(path.join(lane, `run-${n}`), { recursive: true }); if (text !== undefined) fs.writeFileSync(path.join(lane, `run-${n}`, 'brief.md'), text); };
+      put(9, 'brief nine');
+      put(10, 'brief ten');
+      assert(rf.lastBrief({ task_id: 'task-a', lane_id: 'review' }) === 'brief ten', 'lastBrief orders runs by number: run-10 beats run-9');
+      put(11);
+      assert(rf.lastBrief({ task_id: 'task-a', lane_id: 'review' }) === 'brief ten', 'lastBrief: a newest run with no brief falls back to the run before it');
+      put(12, '');
+      let t = null;
+      try { rf.lastBrief({ task_id: 'task-a', lane_id: 'review' }); } catch (e) { t = e; }
+      assert(t && /run-12.*1 to/.test(t.message), 'lastBrief: an empty stored brief is refused');
+      put(12, 'x'.repeat(cr.MAX_BRIEF_CHARS + 1));
+      t = null;
+      try { rf.lastBrief({ task_id: 'task-a', lane_id: 'review' }); } catch (e) { t = e; }
+      assert(t && /run-12.*1 to/.test(t.message), 'lastBrief: an over-long stored brief is refused');
+    }
     // The launcher must confirm it ran the review's command (fail closed).
     const ru = rig({});
     ru.deps.launch = async (req) => { ru.calls.push(['launch', req]); ru.live.set('pane-u1', {}); return { ok: true, pane_id: 'pane-u1' }; };
@@ -580,6 +710,17 @@ async function main() {
     assert(fs.readFileSync(a.files.exit_file, 'utf8').trim() === '3' && !fs.existsSync(a.files.exit_file + '.tmp'), 'the exit file holds codex\'s exit code 3, moved into place');
     const ra = cr.reviewResult(a.rv.read(a.files), { paneGone: false });
     assert(ra.receipt_state === 'unreadable' && /exit code 3|code 3/.test(ra.reason), `the review names code 3 (got ${ra.reason})`);
+    // An npm install also writes codex.ps1, which PowerShell runs in place of codex.cmd: its exit code
+    // reaches the exit file the same way (#659).
+    const psDir = fresh();
+    fs.mkdirSync(psDir, { recursive: true });
+    fs.writeFileSync(path.join(psDir, 'stub.js'), "require('fs').writeFileSync(require('path').join(__dirname, 'args.json'), JSON.stringify(process.argv.slice(2))); process.exit(4);\n");
+    fs.writeFileSync(path.join(psDir, 'codex.ps1'), `& "${process.execPath}" "$PSScriptRoot\\stub.js" @args\r\nexit $LASTEXITCODE\r\n`);
+    const c = runLine(fresh(), `${psDir};${sys32}`);
+    const psArgs = fs.existsSync(path.join(psDir, 'args.json')) ? JSON.parse(fs.readFileSync(path.join(psDir, 'args.json'), 'utf8')) : null;
+    assert(psArgs && psArgs.length === 10 && psArgs[9].startsWith('Read the review brief in the file '), `a codex.ps1 shim gets the flags and one intact prompt argument (got ${JSON.stringify(psArgs)}; powershell said ${String(c.res.stderr).slice(0, 200)})`);
+    assert(fs.existsSync(c.files.exit_file) && fs.readFileSync(c.files.exit_file, 'utf8').trim() === '4', 'a codex.ps1 shim\'s exit code 4 reaches the exit file');
+
     // No codex on PATH: the line still writes an exit file, and the review says it may not have started.
     const b = runLine(fresh(), sys32);
     assert(fs.existsSync(b.files.exit_file), `with no codex on PATH the exit file is still written (powershell exit ${b.res.status})`);
