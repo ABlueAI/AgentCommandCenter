@@ -2037,6 +2037,148 @@ function brainConvoRefresh() {
     })
     .finally(() => { brainConvoBusy = false; });
 }
+// S82: "What Mako knows" (V9) and Topics (V13), from `cc.knowsRead` (main's knows-ipc.js), drawn by
+// knows-panel.js as text only over the right side of the brain tab. Opening a line, searching,
+// choosing the vault folder and a topic phrase all act on Blue's own click or submit (the panel
+// checks isTrusted before calling these). A refusal is drawn with its reason, never a blank panel.
+let knowsOpen = false;
+let knowsBusy = false;
+function knowsRefusedLine(where, r) {
+  const reason = r && typeof r.reason === 'string' && /^[a-z0-9-]{1,60}$/.test(r.reason) ? r.reason : 'read-failed';
+  const detail = r && typeof r.detail === 'string' && r.detail ? `: ${r.detail.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 200)}` : '';
+  appendLog(`[knows] REFUSED: ${where} (${reason}${detail})\n`);
+  return reason;
+}
+const knowsHandlers = {
+  onClose: () => knowsToggle(false),
+  // A failure is written on the line Blue clicked (done) and in Logs.
+  onOpen: (link, _e, done) => {
+    const show = typeof done === 'function' ? done : () => {};
+    Promise.resolve().then(() => cc.knowsOpen(link))
+      .then((r) => { if (!r || r.ok !== true) { knowsRefusedLine('the note did not open', r); show(r || { ok: false, reason: 'read-failed' }); } else show(r); })
+      .catch(() => { const r = { ok: false, reason: 'read-failed' }; knowsRefusedLine('the note did not open', r); show(r); });
+  },
+  onSearch: (query, _e, done) => {
+    Promise.resolve().then(() => cc.knowsSearch(query))
+      .then((r) => done(r || { ok: false, reason: 'read-failed' }))
+      .catch(() => done({ ok: false, reason: 'read-failed' }));
+  },
+  onChooseVault: (_e, done) => {
+    const show = typeof done === 'function' ? done : () => {};
+    Promise.resolve().then(() => cc.knowsChooseVault())
+      .then((r) => {
+        const res = r || { ok: false, reason: 'read-failed' };
+        if (res.ok !== true && res.reason !== 'cancelled') {
+          knowsRefusedLine('the vault folder was not saved', res);
+          // A folder that was saved but can't be read redraws as "Vault not readable"; a save that
+          // failed keeps the panel and says why next to the button.
+          if (res.reason === 'picker-failed' || res.reason === 'settings-write-failed') { show(res); return; }
+        }
+        knowsRefresh(); controlDispatchRefresh();
+      })
+      .catch(() => { const r = { ok: false, reason: 'read-failed' }; knowsRefusedLine('the vault folder was not saved', r); show(r); });
+  },
+  onPhrase: (text, _e, done) => {
+    Promise.resolve().then(() => cc.topicsPhrase(text))
+      // A refusal stays on screen with its reason; a change redraws the lists.
+      .then((r) => { done(r || { ok: false, reason: 'read-failed' }); if (r && r.ok === true) { knowsRefresh(); controlDispatchRefresh(); } })
+      .catch(() => done({ ok: false, reason: 'read-failed' }));
+  },
+};
+function knowsShow(node) {
+  if (!brainStage || !brainStage.knowsHost) return;
+  // Keep the search results and the typed phrase while the panel stays open: redraw only on open
+  // or after an action, not on the 5-second refresh.
+  brainStage.knowsHost.replaceChildren(node);
+}
+function knowsRefresh() {
+  if (!knowsOpen || knowsBusy || !brainStage || !brainStage.knowsHost) return;
+  const panel = window.ccKnowsPanel;
+  if (!panel || typeof cc.knowsRead !== 'function') {
+    const p = document.createElement('p');
+    p.className = 'mk-meta mk-shark-error';
+    p.textContent = '"What Mako knows" can\'t start (knows-module-missing).';
+    knowsShow(p);
+    return;
+  }
+  knowsBusy = true;
+  Promise.resolve().then(() => cc.knowsRead())
+    .then((r) => { knowsShow(panel.renderKnows(document, r || { ok: false, reason: 'read-failed' }, knowsHandlers)); })
+    .catch(() => { knowsShow(panel.renderKnows(document, { ok: false, reason: 'internal-error', detail: 'the read failed' }, knowsHandlers)); appendLog('[knows] REFUSED: the vault could not be read (read-failed)\n'); })
+    .finally(() => { knowsBusy = false; });
+}
+function knowsToggle(force) {
+  if (!brainStage || !brainStage.knowsHost) return;
+  knowsOpen = typeof force === 'boolean' ? force : !knowsOpen;
+  brainStage.knowsHost.hidden = !knowsOpen;
+  if (knowsOpen) knowsRefresh();
+}
+// S82: the control room's Topics list and dispatch log (V5), in its Logs view. The dispatch log is
+// built from the same read-only event-log read as the brain tab's conversation (dispatch-log.js).
+let controlDispatchBusy = false;
+function controlDispatchRefresh() {
+  const topicsHost = document.getElementById('controlTopics');
+  const logHost = document.getElementById('controlDispatchLog');
+  if (!topicsHost || !logHost || controlDispatchBusy) return;
+  const panel = window.ccKnowsPanel;
+  const dlog = window.ccDispatchLog;
+  if (!panel || !dlog || typeof cc.knowsTopics !== 'function' || typeof cc.composerLogRead !== 'function') {
+    const missing = (host, tag) => {
+      const el = document.createElement(tag);
+      el.className = 'mk-meta mk-shark-error';
+      el.textContent = 'Topics and the dispatch log can\'t start (dispatch-module-missing).';
+      host.replaceChildren(el);
+    };
+    missing(topicsHost, 'p');
+    missing(logHost, 'li');
+    return;
+  }
+  controlDispatchBusy = true;
+  // The 10-second refresh must not throw away a topic phrase Blue is typing, its focus, or the
+  // result line under it: they are carried over into the redrawn list.
+  const redrawTopics = (res) => {
+    const oldInput = topicsHost.querySelector('.mk-topic-input');
+    const oldNote = topicsHost.querySelector('.mk-topic-note');
+    const keep = {
+      value: oldInput ? oldInput.value : '',
+      focused: !!(oldInput && document.activeElement === oldInput),
+      note: oldNote ? oldNote.textContent : '',
+    };
+    topicsHost.replaceChildren(panel.renderTopics(document, res, knowsHandlers));
+    const input = topicsHost.querySelector('.mk-topic-input');
+    const note = topicsHost.querySelector('.mk-topic-note');
+    if (input && keep.value) input.value = keep.value;
+    if (note && keep.note) note.textContent = keep.note;
+    if (input && keep.focused) input.focus();
+  };
+  // Topics only (knows-read "topics"): this refresh never walks the vault in the main process.
+  const topics = Promise.resolve().then(() => cc.knowsTopics())
+    .then((r) => { redrawTopics(r && r.ok === true ? r.topics : (r || { ok: false, reason: 'read-failed' })); })
+    .catch(() => { redrawTopics({ ok: false, reason: 'internal-error', detail: 'the read failed' }); });
+  const log = Promise.resolve().then(() => cc.composerLogRead())
+    .then((r) => {
+      if (!r || r.ok !== true) {
+        const li = document.createElement('li');
+        li.className = 'mk-meta mk-shark-error';
+        li.textContent = `The dispatch log can't be read (${knowsRefusedLine('the dispatch log could not be read', r)}).`;
+        logHost.replaceChildren(li);
+        return;
+      }
+      logHost.replaceChildren(dlog.renderRows(document, dlog.buildDispatchLog(Array.isArray(r.records) ? r.records : []), r));
+    })
+    .catch(() => {
+      // The old rows must not stand as if current.
+      const li = document.createElement('li');
+      li.className = 'mk-meta mk-shark-error';
+      li.textContent = `The dispatch log can't be read (${knowsRefusedLine('the dispatch log could not be read', null)}).`;
+      logHost.replaceChildren(li);
+    });
+  Promise.allSettled([topics, log]).then(() => { controlDispatchBusy = false; });
+}
+function logsTabShowing() {
+  const pane = document.querySelector('.tabpane[data-pane="logs"]');
+  return !!(pane && pane.classList.contains('active'));
+}
 function brainTabShowing() {
   return !!(shell && shell.getState().layout === 'tabs' && shell.getState().view === 'tab' && shell.getState().tab === 'brain');
 }
@@ -2130,6 +2272,8 @@ function startBrainStage() {
       // Open pane shows the pane itself: the control room's Terminals view, its docked tab brought
       // forward or another maximized pane restored, then focus (the aquarium's reveal path).
       onOpenPane: (id) => aquariumRevealPane(id, 'brain-open'),
+      // S82: the shark opens "What Mako knows" (V9); brain-stage.js calls this on Blue's click only.
+      onShark: () => knowsToggle(),
     });
   } catch (e) {
     brainStage = null;
@@ -2329,6 +2473,9 @@ async function boot() {
   // once the page has loaded, and ipcRenderer drops a message that arrives with no listener.
   cc.onMainError((m) => appendLog('\n[main error] ' + m + '\n'));
   cc.onMainInfo((m) => appendLog('\n[main] ' + m + '\n'));
+  // S82: the control room's Topics and dispatch log refresh while its Logs view shows. Started
+  // before the settings read, so a refused settings file (which switches to Logs) still shows them.
+  setInterval(() => { if (!document.hidden && logsTabShowing()) controlDispatchRefresh(); }, 10000);
   let s;
   try { s = await cc.getSettings(); }
   catch (error) {
@@ -3151,6 +3298,7 @@ function wireUi() {
       if (t.dataset.tab === 'library' && dockviewIsActive()) { openLibraryInDock(); return; }
       switchTab(t.dataset.tab);
       if (t.dataset.tab === 'terminals') setTimeout(fitAllTerms, 0);
+      if (t.dataset.tab === 'logs') controlDispatchRefresh();
       // V5b2: scan the run library the first time the Library tab is opened (Refresh re-scans).
       if (t.dataset.tab === 'library' && !libState.loaded) refreshLibrary();
     };
