@@ -402,11 +402,28 @@ async function run(opts) {
     screenshotError: result.screenshotError || null, artifactsError: result.artifactsError || null,
     killError: result.killError || null, unhandledSeen: obs.unhandled.length,
   };
-  if (opts.artifactsDir && !result.artifactsError) {
-    try { fs.writeFileSync(path.join(opts.artifactsDir, opts.brainTab ? 'brain-tab-report.json' : 'smoke-report.json'), JSON.stringify(report, null, 2) + '\n'); }
-    catch (e) { report.artifactsError = oneLine(e); }
-  }
   return report;
+}
+
+// The report file is written once, from main(), after withLateRejections, so it always holds the
+// final verdict, late rejections included (issue #624). It records the app's verdict, not the exit
+// code: under --expect-fail a passing app is "ok": true and exits 1. A failed write is kept as
+// artifactsError and printed.
+// When writeReport writes no report (the artifacts folder already failed, or the write did), a report
+// left by an earlier run in the same folder is removed, so that run's old verdict isn't left standing
+// (issue #637). A run killed or crashed before writeReport still leaves it (a follow-up). A missing file is fine, and so is a "folder" that is a file (ENOTDIR: nothing
+// can be under it); any other failed removal joins artifactsError. Only that one file, never recursive.
+function writeReport(opts, report) {
+  if (!opts.artifactsDir) return report;
+  const file = path.join(opts.artifactsDir, opts.brainTab ? 'brain-tab-report.json' : 'smoke-report.json');
+  let error = report.artifactsError || null;
+  if (!error) {
+    try { fs.writeFileSync(file, JSON.stringify(report, null, 2) + '\n'); return report; }
+    catch (e) { error = oneLine(e); }
+  }
+  try { fs.rmSync(file, { force: true }); }
+  catch (e) { if (e.code !== 'ENOTDIR') error = `${error}; could not remove ${file}, so whatever is there is NOT this run's report: ${oneLine(e)}`; }
+  return error === report.artifactsError ? report : Object.assign({}, report, { artifactsError: error });
 }
 
 async function main() {
@@ -416,7 +433,7 @@ async function main() {
   // One turn of the event loop lets Node report any rejection left from the run before it is judged.
   const ran = await run(opts);
   await new Promise((r) => setImmediate(r));
-  const report = withLateRejections(ran, unhandledRejections, ran.unhandledSeen);
+  const report = writeReport(opts, withLateRejections(ran, unhandledRejections, ran.unhandledSeen));
   const name = path.basename(opts.appDir) + (opts.brainTab ? ', brain tab' : '');
   if (report.ok) process.stdout.write(`first-window smoke (${name}): PASS in ${report.durationMs} ms, title "${report.title}"\n`);
   else {
@@ -440,6 +457,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  parseArgs, verdict, titleShowsBoot, entryUrlFor, BOOTED_TITLE, HARD_TIMEOUT_MS, recordUnhandledRejection, unhandledRejections, withLateRejections, exitCodeFor, runPcChecks,
+  parseArgs, verdict, titleShowsBoot, entryUrlFor, BOOTED_TITLE, HARD_TIMEOUT_MS, recordUnhandledRejection, unhandledRejections, withLateRejections, writeReport, exitCodeFor, runPcChecks,
   SPEECH_RUNTIME_DIRS, SPEECH_RUNTIME_FILES,
 };

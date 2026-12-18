@@ -33,6 +33,8 @@ on 2026-12-07 (issue #305); each row still open says how to check it.
    `.claude/agents/` (the reviewers), docs/RUNNER.md, docs/SWEEPER.md, this file, `.github/`
    (CI, CODEOWNERS, the PR template), the scripts that make CI run every suite
    (scripts/run-pester.ps1, app/test-reachability.test.js, scripts/test-reachability.Tests.ps1),
+   `scripts/brain.js` with its check `app/brain.test.js` (the brief and packs every session reads
+   first, R2),
    and docs/DECISIONS.md entries that change the rules or this lane. In any test that reads those
    files (app/project-agents.test.js, app/runner-proposal.test.js and app/ci-hygiene.test.js among
    them), a Codex PR may add asserts but never removes or loosens one, and it never removes a test
@@ -103,7 +105,7 @@ on 2026-12-07 (issue #305); each row still open says how to check it.
    fixed the same way, and Blue is also told at once (AGENTS.md "How a CRITICAL finding is
    handled"). The PR goes to NEEDS BLUE instead, with title and severity only, and nobody pushes
    until Blue answers, only when the PR changes anything under `.claude/`, `.github/` or
-   `agent-roles/`, or AGENTS.md, CLAUDE.md, docs/SWEEPER.md, docs/RUNNER.md or this file (sensitive
+   `agent-roles/`, or AGENTS.md, CLAUDE.md, docs/SWEEPER.md, docs/RUNNER.md, `scripts/brain.js` or this file (sensitive
    areas the task didn't authorize Claude to push to, AGENTS.md "Deciding without asking" and
    "Sensitive areas"; the same files the docs-only record PR definition kept out), or when the session's
    own prompt forbids pushing to a `codex/` branch (the runner's, which leaves Codex PRs to the

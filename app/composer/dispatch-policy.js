@@ -13,12 +13,15 @@
 //   laneCheck(lanes)                  no two lanes write the same file unless one waits for the other
 //   runtimeLaneConflict(lane, running) a lane can't start while a running lane writes its files
 //   agentCap(running)                 at most 3 agents at once per task
+//   codexLane(lane)                   a Codex lane is the read-only review lane (S83): no files,
+//                                      effort low, medium or high
 //   sensitivePathTier(lane)           a lane declaring a sensitive path must be Tier 3
 //   writeCheck(lane, file)            a worker's write: sensitive paths for Tier 1 and 2, and
 //                                      anything outside the lane's declared files, stop the lane
 //   workerDenyRules(tier)             the deny rules a worker's settings carry (S79's phrase-file
 //                                      rules for every tier; sensitive paths for Tier 1 and 2)
 
+const { sliceWhole } = require('../slice-whole');
 const { REFUSAL_CODES } = require('./contracts');
 const { PHRASE_DENY_RULES } = require('./safe-phrase');
 
@@ -26,7 +29,7 @@ const AGENT_CAP = 3; // docs/COMPOSER-V1.md "Fan-out": at most 3 agents at once 
 
 function refuse(code, reason) {
   if (!(code in REFUSAL_CODES)) throw new Error(`dispatch-policy: unknown refusal code ${code}`);
-  return { code, reason: String(reason || REFUSAL_CODES[code]).slice(0, 300) };
+  return { code, reason: sliceWhole(String(reason || REFUSAL_CODES[code]), 300) };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -216,6 +219,16 @@ function runtimeLaneConflict(lane, running, unfinishedAfter) {
   return null;
 }
 
+// S83 (V6): in v1 a Codex lane is the read-only review lane. It declares no files (its sandbox is
+// read-only and its receipt must list none), and its effort is one Codex takes (low, medium, high).
+const CODEX_LANE_EFFORTS = ['low', 'medium', 'high'];
+function codexLane(lane) {
+  if (!lane || lane.provider !== 'codex') return null;
+  if ((lane.files || []).length > 0) return refuse('invalid_arguments', `lane ${lane.lane_id} is a Codex review lane, which is read-only: it declares no files`);
+  if (!CODEX_LANE_EFFORTS.includes(lane.effort)) return refuse('invalid_arguments', `lane ${lane.lane_id} is a Codex review lane: its effort is ${CODEX_LANE_EFFORTS.join(', ')}, not ${lane.effort}`);
+  return null;
+}
+
 function agentCap(runningInTask) {
   return runningInTask >= AGENT_CAP ? refuse('agent_cap_reached', `the task already has ${runningInTask} agents running (at most ${AGENT_CAP})`) : null;
 }
@@ -225,7 +238,7 @@ function agentCap(runningInTask) {
 function writeCheck(lane, file) {
   const n = normPath(file);
   if (!n || n.split('/').includes('..') || /^[a-z]:/.test(n) || /^[\\/]/.test(String(file))) {
-    return refuse('write_outside_lane', `${String(file).slice(0, 200)} is not a path inside the lane's repository`);
+    return refuse('write_outside_lane', `${sliceWhole(String(file), 200)} is not a path inside the lane's repository`);
   }
   if (lane.tier !== 3 && isSensitivePath(n)) return refuse('write_outside_lane', `${file} is a sensitive path, denied for a Tier ${lane.tier} worker`);
   const declared = new Set((lane.files || []).map(normPath));
@@ -258,6 +271,8 @@ module.exports = {
   normPath,
   isSensitivePath,
   sensitivePathTier,
+  codexLane,
+  CODEX_LANE_EFFORTS,
   laneCheck,
   planShape,
   runtimeLaneConflict,

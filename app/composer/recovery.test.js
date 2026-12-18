@@ -248,6 +248,61 @@ async function main() {
       'Resume all restarts the old task and leaves the newer, running one alone');
   }
 
+  process.stdout.write('\nA stale pane binding never marks a resumed task lost (issue #618)\n');
+  {
+    const cl = { provider: 'claude', model: 'opus-5.5', effort: 'high', repo: 'AgentCommandCenter' };
+    const sid = '00000000-0000-4000-8000-000000000007';
+    const recs = [
+      // run 1: task R on pty1, then resumed onto pty9 by an intent that names no pane (before #629 byPane kept mapping pty1 to R)
+      rec({ kind: 'intent', action: 'start', task_id: 'r', lane_id: 'l1', tier: 1, session_id: sid, ...cl }, 1),
+      rec({ kind: 'state', task_id: 'r', lane_id: 'l1', pane_id: 'pty1', to: 'working' }, 2),
+      rec({ kind: 'intent', action: 'resume', task_id: 'r', lane_id: 'l1', tier: 1, session_id: sid, ...cl }, 3), // no pane_id: the old binding is dropped at this intent (#629)
+      rec({ kind: 'state', task_id: 'r', lane_id: 'l1', pane_id: 'pty9', to: 'working' }, 4),
+      // run 2: pane ids start again and task S takes pty1, recorded after R's own state
+      rec({ kind: 'intent', action: 'start', task_id: 's', lane_id: 'l1', tier: 1, session_id: '00000000-0000-4000-8000-000000000008', ...cl }, 5),
+      rec({ kind: 'state', task_id: 's', lane_id: 'l1', pane_id: 'pty1', to: 'working' }, 6),
+    ];
+    const f = r.foldTasks(recs).tasks;
+    const tr = f.get('r\u0000l1');
+    const ts = f.get('s\u0000l1');
+    assert(tr.pane_id === 'pty9' && tr.pane_lost === false, 'a resumed task whose old pane id a newer task took is not marked lost');
+    assert(ts.pane_id === 'pty1' && ts.pane_lost === false, 'the newer task owns the reused pane id');
+    // What Blue sees: with both panes live, the resumed task reads as running and Resume all leaves it alone.
+    const live = new Map([['pty9', { pane_id: 'pty9', state: 'working' }], ['pty1', { pane_id: 'pty1', state: 'working' }]]);
+    const card = r.recoveryCard({ state: 'ok', records: recs, problems: [] }, live, { fencedRoles: FENCED });
+    const rowR = card.tasks.find((t) => t.task_id === 'r');
+    assert(rowR && rowR.true_state === 'resumed', 'on the card the resumed task reads as running on its new pane, not pane_gone');
+    assert(!r.resumeAllPlan(card, { fencedRoles: FENCED }).restart.some((x) => x.task_id === 'r'), 'Resume all leaves the running resumed task alone');
+    // Issue #629: a task that moved to a new pane gives up its old pane id, so a late receipt or a state
+    // with no lane for that id (an older writer) no longer reaches it.
+    const moved = [...recs.slice(0, 4),
+      rec({ kind: 'receipt', pane_id: 'pty1', receipt_state: 'unreadable', reason: 'late record for the old pane' }, 5),
+      rec({ kind: 'state', task_id: 'r', pane_id: 'pty1', to: 'gone' }, 6)];
+    const mr = r.foldTasks(moved).tasks.get('r\u0000l1');
+    assert(mr.receipt_state === undefined, 'a receipt for the old pane id is not applied to the task that moved away');
+    assert(mr.pane_id === 'pty9' && mr.last_state === 'working', 'and a lane-less state for the old pane id does not move it back or change its state');
+    const fresh = r.foldTasks(recs.slice(0, 4).concat(rec({ kind: 'receipt', pane_id: 'pty9', receipt_state: 'none' }, 5))).tasks.get('r\u0000l1');
+    assert(fresh.receipt_state === 'none', 'a receipt for the pane it now holds still reaches it');
+    // The window between a resume intent that names no pane and the task's first state on its new pane:
+    // a late record for the old pane id must not bind the task back, nor drop its real new pane.
+    const gap = [...recs.slice(0, 3),
+      rec({ kind: 'state', task_id: 'r', pane_id: 'pty1', to: 'gone' }, 4), // late, no lane
+      rec({ kind: 'receipt', pane_id: 'pty1', receipt_state: 'unreadable', reason: 'late record for the old pane' }, 5),
+      rec({ kind: 'state', task_id: 'r', lane_id: 'l1', pane_id: 'pty9', to: 'working' }, 6)];
+    const gr = r.foldTasks(gap).tasks.get('r\u0000l1');
+    assert(gr.pane_id === 'pty9' && gr.last_state === 'working' && gr.receipt_state === undefined && gr.gone_unfinished === false,
+      'a late record for the old pane id, before the new pane\'s first state, neither binds the task back nor drops its new pane');
+    // The same window with a newer task taking the old pane id before the resumed task's new pane reports.
+    const take = [...recs.slice(0, 3), ...recs.slice(4, 6), recs[3]].map((x, i) => ({ ...x, seq: i + 1, at: `2026-12-07T01:00:${String(i + 1).padStart(2, '0')}Z` }));
+    const tk = r.foldTasks(take).tasks;
+    assert(tk.get('r\u0000l1').pane_id === 'pty9' && tk.get('r\u0000l1').pane_lost === false && tk.get('s\u0000l1').pane_id === 'pty1',
+      'a newer task taking the old pane id before the resumed task\'s new pane reports does not mark it lost');
+    // A task that really still holds the id does lose it when a newer task takes it (the earlier case).
+    const held = r.foldTasks(recs.filter((x) => x.seq !== 3 && x.seq !== 4)).tasks;
+    assert(held.get('r\u0000l1').pane_lost === true && held.get('r\u0000l1').pane_id === 'pty1',
+      'a task that still holds the pane id is still marked lost when a newer task takes it');
+  }
+
   process.stdout.write('\nA damaged log is named on the card\n');
   const dmg = path.join(tmpRoot, 'damaged');
   fs.mkdirSync(dmg, { recursive: true });

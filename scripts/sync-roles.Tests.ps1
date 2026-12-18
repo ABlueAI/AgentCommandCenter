@@ -190,7 +190,7 @@ Describe 'sync-roles.ps1 pure preparation (dot-sourced ConvertTo-DeployedRoleByt
         'web-scout'      = @(1810, 'EE9334F940752FAEA7B13D13CF51FD067452FBF07327FB5416D93E0E89EC824E')
         'operator'       = @(1513, '06419ADB1FA1C8937B5BF27DA2A692A9C70C0CC63AFB63DAE849CC491583623A')
         'source-scout'   = @(1664, '7D4987B20E17CDDC2E29678760895B0427F1F8D2565AFEA62CA6D1B14BEB849E')
-        'page-reader'    = @(2201, '09F7F0524E50FFE2CD8EDCA1C6B82D8683EA23D62A73A8BAC5A039762130A9B7')
+        'page-reader'    = @(2564, 'FB042965C42D6A39274546ACFB2FCAB62890789827BD1DDA1D6E254B850D5F38')
     }
     foreach ($role in $expected.Keys) {
         It "real role $role produces its pinned identity from working-tree, LF and CRLF sources" {

@@ -383,7 +383,7 @@
         <p class="muted small" id="analysisFocusCounter">0 / 2,000</p>
       </div>
       <div id="pageReaderOpts" class="modal-opt hidden">
-        <p class="muted small">Opens the page in Playwright's own Chromium window (no sign-in) and writes what it says to <code>report.md</code>. Read only: it can't click or type. If a robot check appears, complete it yourself in that window.</p>
+        <p class="muted small">Opens the page in Playwright's own Chromium window (no sign-in) and writes what it says to <code>report.md</code>. Read only: it can't click or type, and it reaches only the page's own host. If a robot check appears, complete it yourself in that window (a check served from another host can't load there).</p>
         <button id="sendReportToReviewer" class="ghost" disabled>🔎 Send the last page report to Reviewer</button>
       </div>
       <div class="modal-actions">
@@ -443,6 +443,8 @@
   <script src="shell-nav.js"></script>
   <!-- S66: the shared In-focus card component; S18 and S19 render it and wire its actions. -->
   <script src="in-focus-card.js"></script>
+  <script src="brain-stage.js"></script>
+  <script src="shark-shape.js"></script>
   <!-- S66: the repo emblem rail; builds only when app.js creates it. -->
   <script src="emblem-rail.js"></script>
   <!-- S19: the control room's "Needs you" strip and jump key; app.js creates it. -->
@@ -464,6 +466,7 @@
   <script src="aquarium.js"></script>
   <script src="app.js"></script>
   <script type="module" src="tts.js"></script>
+  <script type="module" src="shark-renderer.js"></script>
   <script type="module" src="stt.js"></script>
 </body>
 </html>

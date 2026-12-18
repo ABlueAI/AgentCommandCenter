@@ -45,18 +45,58 @@ judgment only where it leaves room, and record each such assumption in the PR.
 
 ## The shared brain: read first, update always
 
-Every session, any agent, starts by reading these on `main` (one exception: a PR sweeper fire whose
-change-check finds nothing changed stops there and reads none of them; docs/SWEEPER.md "Schedule",
-Blue, 2026-12-01):
+The shared brain is four master files on `main`, and they stay the record:
 
 1. `STATUS.md`: where things stand right now.
 2. `docs/PLAN-1.1.md`: the ordered session plan and what is next.
 3. `docs/DECISIONS.md`: what Blue has decided, with dates and his words.
 4. `BLUE-CHECKLIST.md`: everything Blue has to do, in order.
 
+Every session, any agent, starts by reading them in tiers on `main` (one exception: a PR sweeper fire
+whose change-check finds nothing changed stops there and reads none of them; docs/SWEEPER.md
+"Schedule", Blue, 2026-12-01). The tiers are R2, the context diet (Blue, 2026-12-11: "these files
+still need to exist as master files, but them being read every single time is just a waste."; "I
+don't want to lose context right away"):
+
+- **Always, the brief:** `node scripts/brain.js brief`, built from the masters on `main` at read
+  time: STATUS.md's "## Now" with its age in hours (a warning past 6 hours: check GitHub for
+  current PR state), one line per active plan row, "Status values", the checklist steps open for
+  Blue, the next free step number, the steps Blue cut (D-095), every `docs/DECISIONS.md` entry of
+  the last 14 days word for word, and one line per older entry (D-154).
+- **The pack for the task:** `node scripts/brain.js pack <row|issue|pr|decision|step> <id>`,
+  word-for-word slices of everything the item cites, each labelled with its file, section, lines
+  and commit.
+- **The full masters only on these triggers:** a plan change; an edit to a rule file (this file,
+  `CLAUDE.md`, `.claude/`, `.github/`, `agent-roles/`, docs/RUNNER.md, docs/SWEEPER.md,
+  docs/CODEX-BUILDER-LANE.md, `scripts/brain.js` and its check `app/brain.test.js`); a new decision or checklist step; the sweeper's Job D; an audit; or
+  any conflict between the pack and other evidence (a PR, an issue, Blue's words, the code).
+- **If the script fails** (a master it can't parse, a citation it can't find, git or GitHub not
+  reachable), read the full masters and say so in the PR or session-end message.
+
+docs/RUNNER.md's runner prompts still say to read the masters in full; a runner fire follows them until
+a PR changes them (R1 marks the runner's hourly build role as replaced by the scheduled workers).
+The brief and the pack are views of the masters, never a replacement: a rule or decision lives in a
+master or a rule file, never only in the brief. `app/brain.test.js` fails CI when a master can't be
+parsed or a reference doesn't resolve.
+
 Anything Blue must do goes into `BLUE-CHECKLIST.md` in order, with when, how long and how you will
 verify it, never only in a chat message or a PR. Tick a box only after verifying it, with the date
 and how you checked.
+
+**Blue's corrections land the same day** (D-154; Blue, 2026-12-17: "I've seen you mess up 50+ times
+and admit to it in the same breath without fixing it in the PR."; "Start the rule fix").
+
+- A correction or decision Blue gives, typed in any session or relayed from one, is written into
+  the repo the same day: in the PR it concerns (the change itself, plus a TLDR line quoting his
+  words with their date), or, if it concerns no open PR, in a small `Decisions:` PR opened that day
+  that records it in `docs/DECISIONS.md` (one that changes the plan is a `plan-change` PR, as
+  "When the plan has to change" says). A session that can't do PR work (one under `ABlueAI`'s
+  login, "No PR work under ABlueAI's login") hands it that day to one that can.
+- A session that admits a mistake to Blue fixes it in the PR, or files it as an issue, before it
+  ends its turn; never only in chat.
+- A hand-off from one session to another quotes Blue's words word for word with their date and
+  lists every correction he gave that the receiving session needs; a summary alone is not a
+  hand-off.
 
 **PC checks** (D-095; Blue, 2026-12-01: "lets focus on the ones that are most important. make it a
 rule and lets cut the slop"). A PR adds a check for Blue to run on his PC to `BLUE-CHECKLIST.md`
@@ -110,8 +150,8 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      head, in its review loop (an "Independent review (Opus)" comment by an agent login, edited by
      no one else, is posted on it) or marked ready, with no `needs-blue` label, not itself
      `builds-ahead` (level one), and changing nothing under `.claude/`, `.github/` or
-     `agent-roles/` and none of AGENTS.md, CLAUDE.md, docs/RUNNER.md, docs/SWEEPER.md or
-     docs/CODEX-BUILDER-LANE.md (a builder working on #X's head would run its unapproved guards and
+     `agent-roles/` and none of AGENTS.md, CLAUDE.md, docs/RUNNER.md, docs/SWEEPER.md,
+     docs/CODEX-BUILDER-LANE.md or `scripts/brain.js` (a builder working on #X's head would run its unapproved guards and
      rules). A draft still being built is never a base, except at level two. **Level two**
      (D-116; Blue, 2026-12-08: "yes to all"): #X may instead be a `builds-ahead` draft whose own
      base #W meets every level-one condition above, if #X itself meets all of them except the
@@ -316,6 +356,30 @@ mostly low, findings. Every PR follows it, including the builder's own fixes.
   be recovered; let outside text run commands (unsafe input to the terminal, IPC or a validator);
   or stop Mako from starting on `main`. A CRITICAL finding stops the PR and notifies Blue at once;
   HIGH and MEDIUM are fixed in the next batch; LOW goes to follow-ups.
+  - **A way past a hook that reads command text** (D-138; Blue, 2026-12-14: "1. Yes"). Such a hook
+    (`.claude/hooks/account-guard.js`, `.claude/hooks/account-guard-push.js`, and any rule gate like
+    them added later) guards an honest session against a wrong step; it is not a security boundary.
+    A finding that shows a way past one (a command form it doesn't catch) ranks MEDIUM at most when
+    something outside the hook already stops the result: GitHub's rules on `main`, a token's limits,
+    or a separate Windows user. The wall must stop the result under every GitHub login the session
+    can run as (`ABlueAI` included while BLUE-CHECKLIST.md step 49 is open), and a token's limits
+    count only for what that token's own scope or permissions refuse. If nothing outside the hook
+    stops the result, the scale above stands, CRITICAL included. A change that removes, loosens or
+    unwires one of the hook's checks (in its code, its `.claude/settings.json` entry or a deny
+    rule), makes the hook let a command through when it errors or can't read it, or adds a new way
+    to run a guarded command around it, is not a way past it, and keeps its rank. The reviewer
+    names the wall and also gives the rank the finding would have without it. How such a finding
+    closes (builder's reading of D-138, for Blue to check; docs/DECISIONS.md, 2026-12-16): the
+    builder answers it in the PR by naming that wall and how it was verified (a test; a primary
+    source such as GitHub's rules API, read that day as each login in question; or a ticked
+    BLUE-CHECKLIST.md step whose tick records a check, not only Blue's word, read again that day
+    when it is a ruleset or a token), then files it as an issue that gives only its title and
+    severity (hard rule 6). Answered that way, it is not open and doesn't hold the PR, at the last run
+    allowed too: an exception to "One small last fix", where a security finding is otherwise never
+    shipped open. A wall the builder can't verify that way doesn't count: the finding takes the
+    rank the reviewer gave it without the cap, and a CRITICAL one follows "How a CRITICAL finding
+    is handled". This ranks the Claude reviewers' findings; Codex's findings still follow hard
+    rule 9.
   - **How a CRITICAL finding is handled** (builder's reading of D-090; docs/DECISIONS.md, 2026-11-25). The builder
     doesn't wait for Blue to fix it: it fixes it in the next batch (or answers it with evidence if
     it thinks the finding is wrong) and re-runs the reviewer on that delta. It also tells Blue at
@@ -357,7 +421,8 @@ mostly low, findings. Every PR follows it, including the builder's own fixes.
     `🤖 Claude decided:` in the TLDR. (a) One more small fix of the open findings (a few lines, in
     files the PR already changes) in one push, with one extra delta run on it. (b) Answer each open
     finding in the PR with its reasoning, file the rest as an issue, and go on to step 5. A high
-    finding or a security finding is never shipped open, and a Codex finding is only fixed or
+    finding or a security finding is never shipped open (a way past a hook that reads command text,
+    closed as the severity scale's D-138 bullet says, is answered, not open), and a Codex finding is only fixed or
     answered with evidence that it is wrong, never filed to ship (hard rule 9): for those, (b)
     means taking the change the finding is about out of the PR in one push, which the extra delta
     run checks, and filing that change as an issue. The extra run is once per PR, for (a) or for
@@ -779,7 +844,7 @@ account stays clear of GitHub's abuse detection.
   2026-11-27, D-092: "Yes, Claude fixes all"; docs/CODEX-BUILDER-LANE.md item 6). Blue no longer
   pastes fix requests into the Codex app or comments "Claude fixes #N". A Codex PR that changes
   anything under `.claude/`, `.github/` or `agent-roles/`, or AGENTS.md, CLAUDE.md,
-  docs/SWEEPER.md, docs/RUNNER.md or docs/CODEX-BUILDER-LANE.md, goes to Blue instead of getting a
+  docs/SWEEPER.md, docs/RUNNER.md, docs/CODEX-BUILDER-LANE.md or `scripts/brain.js`, goes to Blue instead of getting a
   fix push or a `main` merge (docs/CODEX-BUILDER-LANE.md item 6). The fixer is the PR
   sweeper (docs/SWEEPER.md) or a Claude cloud session; Claude otherwise never pushes to a `codex/`
   branch. This replaces the narrower asks before it (docs-only record PRs, 2026-11-23; security

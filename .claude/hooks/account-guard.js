@@ -64,12 +64,18 @@
 //      Redirections (`> file`, `2>&1`) are never read as push arguments.
 //   6. One work budget covers input, nested parsing and subprocess checks. Exhaustion or an internal
 //      error exits 2 with a reason on stderr.
+//   7. Every shell call gets a verdict (issue #85): hook input that isn't JSON, has no tool name, or
+//      has no string command for the Bash or PowerShell tool exits 2, and so does an error thrown
+//      while deciding (verdictFor) or anywhere else in main.
 //
-// settings.json leaves `onFailure` unset, so in exec form a hook that can't start
-// (no node on PATH, a missing script) is a non-blocking error: "Without `onFailure` set, the same
-// missing script is a non-blocking error and `ls` runs" (docs, "Block the action when a hook
-// fails"). Exec form: "path placeholders ... are substituted into `command` and into each `args`
-// element as plain strings" (docs, "Exec form and shell form").
+// settings.json sets `onFailure: "block"` (Blue, 2026-12-03: "yes block", reversing his 2026-11-04
+// fail-open choice), so Claude Code also refuses the call when the hook can't start (no node on
+// PATH, a missing or unparseable script) or times out: "Without `onFailure` set, the same missing
+// script is a non-blocking error and `ls` runs" (docs, "Block the action when a hook fails"). The
+// one thing that still goes ahead unchecked is a login-only check (`gh pr create`, `gh pr ready`)
+// when gh can't say who is logged in (step 3: allowed with a notice, Blue, 2026-11-04). Exec form: "path placeholders ... are
+// substituted into `command` and into each `args` element as plain strings" (docs, "Exec form and
+// shell form").
 //
 // Hook contract (official docs, https://code.claude.com/docs/en/hooks, read 2026-11-04):
 // "Exit with code 2 to block the action ... a `PreToolUse` hook blocks the tool call";
@@ -92,15 +98,15 @@
 // that way alone is not blocked under an agent login), scripts or npm scripts that push, merge or review,
 // `gh api` calls that create PRs, `gh api` whose endpoint or method comes from a shell variable or a
 // file (`gh api "$URL"`, `--input` bodies are matched by the flag, not their content), `gh api`
-// reached through an alias or `gh -R x api` with other global options, a GraphQL mutation read from
+// reached through a gh alias (gh's own options `-R`, `--repo` and `--hostname` before `api` or `pr` are
+// read, in any order, so `gh -R x api` is guarded; issue #271), a GraphQL mutation read from
 // a file (`-F query=@mutation.graphql`), `curl` or SDK calls to
 // api.github.com with a token, and tools other than Bash and PowerShell (GitHub MCP tools:
 // .claude/settings.json denies the ones whose names were checked; every Bash deny rule there has a
 // PowerShell counterpart, issue #219). A process running as
 // Blue's Windows user can still use his stored logins, which is why he removes them after
 // checklist step 35 (BLUE-CHECKLIST.md step 49). Review and merge calls are guarded only as far as
-// this hook sees them: the real gate is that `main` needs Blue's approval, and the merge audit
-// (.github/workflows/merge-audit.yml) alerts when an agent approved a PR that Blue authored.
+// this hook sees them. See docs/SETUP-GUARDRAILS.md for GitHub-side approval and merge controls.
 
 const { execFileSync } = require('child_process');
 const fs = require('fs');
@@ -745,7 +751,7 @@ function psBodySubstitutions(body, ctx) {
 // Index of the `)` that closes a group whose text starts at `open` (just after the `(`), skipping
 // strings, here-strings, comments and escapes. Returns s.length, and marks ctx.unbalanced, if none.
 // Groups nested in strings recurse (`"$("$(...)")"`), so past PS_MAX_NEST levels it gives up the same
-// way (the text scan then runs) instead of running out of stack, which would fail open.
+// way (the text scan then runs) instead of running out of stack, which would refuse the call with an internal error.
 const PS_MAX_NEST = 64;
 function psParenEnd(s, open, ctx) {
   ctx.nest = (ctx.nest || 0) + 1;
@@ -1716,15 +1722,16 @@ const WORD_SCAN_PUSH_NOTICE =
 
 function decide(input, getLogin = readGhLogin, sources = {}, work = scanWork()) {
   const toolName = input && input.tool_name;
-  const command = input && input.tool_input && input.tool_input.command;
-  if (typeof toolName !== 'string' || !Object.hasOwn(TOOL_MODES, toolName)) return { exitCode: 0, checked: false };
+  // The hook runs only for the Bash and PowerShell tools (settings.json's matcher), so input without a
+  // tool name is unreadable and refused (issue #85); any other named tool isn't this guard's to check.
+  if (typeof toolName !== 'string' || !toolName.trim()) {
+    return { exitCode: 2, checked: false, stderr: `${BLOCK_PREFIX} couldn't read the hook input (no tool name).` };
+  }
+  if (!Object.hasOwn(TOOL_MODES, toolName)) return { exitCode: 0, checked: false };
+  const command = input.tool_input?.command;
   const mode = TOOL_MODES[toolName];
   if (typeof command !== 'string') {
-    // The PowerShell tool's input shape comes from the docs, not from a live call: if it ever
-    // carries no `command`, say so instead of allowing in silence. (Bash keeps its silent exit.)
-    return mode === 'ps'
-      ? { exitCode: 0, checked: false, systemMessage: `Account guard: couldn't read the ${toolName} tool's command (no tool_input.command); allowed.` }
-      : { exitCode: 0, checked: false };
+    return { exitCode: 2, checked: false, stderr: `${BLOCK_PREFIX} couldn't read the ${toolName} tool's command (expected tool_input.command to be a string).` };
   }
 
   let checked = false;
@@ -1801,9 +1808,29 @@ function decide(input, getLogin = readGhLogin, sources = {}, work = scanWork()) 
   } catch (err) {
     if (err instanceof ScanLimit) return { exitCode: 2, checked, stderr: `${BLOCK_PREFIX} ${err.message}. Use a shorter or simpler command.` };
     if (err instanceof PushRefusal) return { exitCode: 2, checked, stderr: `${BLOCK_PREFIX} git push refused because ${err.message}.` };
-    // Only the error's class name and code: its message could hold a path or part of the command.
-    const cause = [err?.name, err?.code].filter((x) => typeof x === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(x)).join(', ');
-    return { exitCode: 2, checked, stderr: `${BLOCK_PREFIX} internal error while checking the tool command${cause ? ` (${cause})` : ''}.` };
+    return { exitCode: 2, checked, stderr: `${BLOCK_PREFIX} internal error while checking the tool command${causeSuffix(err)}.` };
+  }
+}
+
+// Only the error's class name and code: its message could hold a path or part of the command.
+function causeSuffix(err) {
+  const cause = [err?.name, err?.code].filter((x) => typeof x === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(x)).join(', ');
+  return cause ? ` (${cause})` : '';
+}
+
+// Turns the raw hook input into a verdict (issue #85): input that isn't JSON is refused, and so is an
+// error thrown by decideFn, so no path through here lets a shell call go ahead without one.
+function verdictFor(raw, work, decideFn = decide) {
+  let input;
+  try {
+    input = JSON.parse(raw);
+  } catch {
+    return { exitCode: 2, stderr: `${BLOCK_PREFIX} couldn't read the hook input (expected JSON on stdin).` };
+  }
+  try {
+    return decideFn(input, readGhLogin, {}, work);
+  } catch (err) {
+    return { exitCode: 2, stderr: `${BLOCK_PREFIX} internal error while checking the tool command${causeSuffix(err)}.` };
   }
 }
 
@@ -1834,14 +1861,10 @@ async function main() {
   let verdict;
   const work = scanWork();
   try {
-    const raw = await readStdin(work);
-    let input;
-    try { input = JSON.parse(raw); } catch {
-      verdict = { exitCode: 0, systemMessage: "Account guard: couldn't read the hook input; allowed." };
-    }
-    if (!verdict) verdict = decide(input, readGhLogin, {}, work);
+    verdict = verdictFor(await readStdin(work), work);
   } catch (err) {
-    const reason = err instanceof ScanLimit ? err.message : 'the hook could not read its input';
+    // A stream error or the input budget, kept apart from input that isn't JSON (verdictFor).
+    const reason = err instanceof ScanLimit ? err.message : `the hook could not read its input${causeSuffix(err)}`;
     verdict = { exitCode: 2, stderr: `${BLOCK_PREFIX} ${reason}.` };
   }
   if (verdict.systemMessage) {
@@ -1852,10 +1875,15 @@ async function main() {
   process.exitCode = verdict.exitCode;
 }
 
-if (require.main === module) main();
+if (require.main === module) {
+  main().catch((err) => {
+    process.stderr.write(`${BLOCK_PREFIX} internal error while checking the shell call${causeSuffix(err)}.\n`);
+    process.exitCode = 2;
+  });
+}
 
 module.exports = {
-  splitCommands, splitPowerShell, findGuardedCommand, rawScan, psWordScan, resolveGh, decide, readGhLogin, readGitAlias,
+  splitCommands, splitPowerShell, findGuardedCommand, rawScan, psWordScan, resolveGh, decide, verdictFor, readGhLogin, readGitAlias,
   GIT_COMMANDS, GIT_ALIAS_NOTE,
   BLOCKED_LOGIN, BLOCK_MESSAGE, NEVER_MESSAGE, ALWAYS_BLOCKED, PS_WORDS_NOTE,
 };
