@@ -63,14 +63,26 @@
     return words;
   }
 
-  // One line: its text, and an Open button when it has a link. The button acts only on Blue's click.
+  // Why an Open or a folder choice failed, in words, shown where Blue clicked (never only in Logs).
+  function failWords(what, r) {
+    return `${what}: ${reasonWords(r)}${r && r.detail ? ` (${str(r.detail, 160)})` : ''}`;
+  }
+
+  // One line: its text, and an Open button when it has a link. The button acts only on Blue's click;
+  // a failed open is written on the line itself.
   function line(doc, cls, text, link, handlers) {
     const li = h(doc, 'li', cls);
     li.appendChild(h(doc, 'span', 'mk-knows-text', text));
     if (typeof link === 'string' && link) {
       const b = h(doc, 'button', 'mk-btn mk-btn-ghost mk-knows-open', 'Open', { type: 'button', 'data-link': str(link, 1000), title: str(link, 300) });
-      b.addEventListener('click', (e) => { if (isBlueClick(e) && handlers && typeof handlers.onOpen === 'function') handlers.onOpen(link, e); });
+      const fail = h(doc, 'span', 'mk-meta mk-shark-error mk-knows-open-note', '', { 'aria-live': 'polite' });
+      b.addEventListener('click', (e) => {
+        if (!isBlueClick(e) || !handlers || typeof handlers.onOpen !== 'function') return;
+        fail.textContent = '';
+        handlers.onOpen(link, e, (r) => { fail.textContent = r && r.ok === true ? '' : failWords('Did not open', r); });
+      });
       li.appendChild(b);
+      li.appendChild(fail);
     }
     return li;
   }
@@ -161,10 +173,19 @@
     close.addEventListener('click', (e) => { if (handlers && typeof handlers.onClose === 'function') handlers.onClose(e); });
     head.appendChild(close);
     panel.appendChild(head);
-    const choose = () => {
-      const b = h(doc, 'button', 'mk-btn', 'Choose vault folder', { type: 'button' });
-      b.addEventListener('click', (e) => { if (isBlueClick(e) && handlers && typeof handlers.onChooseVault === 'function') handlers.onChooseVault(e); });
-      return b;
+    // The button and, after it, where a failed choice is written (the panel redraws on success).
+    const choose = (label) => {
+      const wrap = h(doc, 'span', 'mk-knows-choose');
+      const b = h(doc, 'button', 'mk-btn', label || 'Choose vault folder', { type: 'button' });
+      const fail = h(doc, 'span', 'mk-meta mk-shark-error mk-knows-choose-note', '', { 'aria-live': 'polite' });
+      b.addEventListener('click', (e) => {
+        if (!isBlueClick(e) || !handlers || typeof handlers.onChooseVault !== 'function') return;
+        fail.textContent = '';
+        handlers.onChooseVault(e, (r) => { fail.textContent = !r || r.ok === true || r.reason === 'cancelled' ? '' : failWords('The vault folder was not saved', r); });
+      });
+      wrap.appendChild(b);
+      wrap.appendChild(fail);
+      return wrap;
     };
     if (!res || res.ok !== true) {
       const r = res || { reason: 'internal-error' };
@@ -219,10 +240,13 @@
     srch.appendChild(results);
     panel.appendChild(srch);
     // Problems and limits, never hidden
-    for (const p of (k.problems || []).slice(0, 10)) panel.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Couldn't read ${str(p.file, 200)}: ${str(p.detail, 160)}`, { 'data-problem': 'knows' }));
-    if (k.partial) panel.appendChild(h(doc, 'p', 'mk-meta', `The session notes list stopped early (${str(k.partial, 40)}).`));
+    const probs = k.problems || [];
+    for (const p of probs.slice(0, 10)) panel.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Couldn't read ${str(p.file, 200)}: ${str(p.detail, 160)}`, { 'data-problem': 'knows' }));
+    const unlisted = Math.max(0, probs.length - 10) + (Number.isInteger(k.moreProblems) ? k.moreProblems : 0);
+    if (unlisted) panel.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `And ${unlisted} more file${unlisted === 1 ? '' : 's'} that couldn't be read.`, { 'data-problem': 'more' }));
+    if (k.partial) panel.appendChild(h(doc, 'p', 'mk-meta', `The lists stopped early (${str(k.partial, 120)}).`));
     const foot = h(doc, 'p', 'mk-meta mk-knows-foot', 'Read from your vault folder. ');
-    foot.appendChild(choose()).textContent = 'Change vault folder';
+    foot.appendChild(choose('Change vault folder'));
     panel.appendChild(foot);
     return panel;
   }

@@ -408,7 +408,7 @@ app.whenReady().then(async () => {
     saveVaultDir: () => {},
     chooseFolder: async () => null,
   });
-  ipcMain.handle('knows-read', (e) => knowsIpc.handleRead(e));
+  ipcMain.handle('knows-read', (e, what) => knowsIpc.handleRead(e, what));
   ipcMain.handle('knows-search', (e, query) => knowsIpc.handleSearch(e, query));
   ipcMain.handle('knows-open', (e, link) => knowsIpc.handleOpen(e, link));
   ipcMain.handle('knows-choose-vault', (e) => knowsIpc.handleChooseVault(e));

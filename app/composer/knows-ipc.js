@@ -2,7 +2,9 @@
 // S82: the IPC behind "What Mako knows" (V9) and the Topics list (V13). Invoke-only channels, each
 // behind the trusted-sender gate first:
 //
-//   knows-read          -> the panel's data (vault-knows.js overview) and the Topics list
+//   knows-read(what)    -> the panel's data (vault-knows.js overview) and the Topics list; with
+//                          what === 'topics' (the control room's 10-second refresh), the Topics
+//                          list only, so that refresh never walks the vault in the main process
 //   knows-search(q)     -> plain-text search; q is checked again in vault-knows.js
 //   knows-open(link)    -> opens a link the panel was shown: a vault note in Obsidian
 //                          (obsidian://open?path=...), docs/DECISIONS.md on GitHub. The link must be
@@ -12,7 +14,8 @@
 //                          it is not in main.js's SETTING_KEYS)
 //   topics-phrase(text) -> "new topic: ..." / "close topic ..." typed by Blue (topics.js)
 //
-// A refusal is returned with its reason and logged once per reason (the panel polls), never thrown
+// A refusal is returned with its reason and logged once per reason and detail (the panel polls, so a
+// repeat of the same refusal is not logged again; a new detail is), never thrown
 // at the page, so the panel always has something to show. Pure apart from the injected calls;
 // main.js wires it (knows-ipc.test.js).
 
@@ -36,8 +39,9 @@ function createKnowsIpc(deps) {
   const logRefusal = typeof d.logRefusal === 'function' ? d.logRefusal : () => {};
   const logged = new Set();
   function note(channel, r) {
-    const key = `${channel}:${r.reason}`;
+    const key = `${channel}:${r.reason}:${r.detail || ''}`;
     if (logged.has(key)) return;
+    if (logged.size >= 500) logged.clear(); // bounded; a refusal seen again after this is logged again
     logged.add(key);
     try { logRefusal(`[knows] ${channel} refused: ${r.reason}${r.detail ? ` (${r.detail})` : ''}`); }
     catch { /* the error log failed; the result still names the reason */ }
@@ -67,13 +71,20 @@ function createKnowsIpc(deps) {
     }
   }
 
-  function handleRead(event) {
+  function handleRead(event, what) {
     const g = gate('knows-read', event);
     if (g) return g;
+    if (what !== undefined && what !== 'topics') {
+      const r = { ok: false, reason: 'read-refused', detail: 'unknown read' };
+      note('knows-read', r);
+      return r;
+    }
     return guarded('knows-read', () => {
+      // Each topic's Open button opens its note, so the links the list shows are served.
+      const topics = d.knows.serveTopicLinks(d.topics.list());
+      if (what === 'topics') return { ok: true, topics };
       const knows = d.knows.overview();
       if (!knows.ok) return knows; // the vault itself: "vault not readable" with the path and reason
-      const topics = d.topics.list();
       return { ok: true, knows, topics };
     });
   }
@@ -123,6 +134,7 @@ function createKnowsIpc(deps) {
     }
     // Read it straight away, so a folder that can't be read is named now, not on the next poll.
     const v = d.knows.openVault();
+    if (!v.ok) note('knows-choose-vault', v);
     return v.ok ? { ok: true } : v;
   }
 

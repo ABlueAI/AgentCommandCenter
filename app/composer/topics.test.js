@@ -170,9 +170,26 @@ process.stdout.write('topics: writes are atomic and refuse a linked folder\n');
     const lr = store({ getVaultDir: () => v2 }).create('Anything');
     eq(lr.reason, T.REASON.FOLDER, 'Mako/Topics as a link is refused');
     eq(fs.readdirSync(elsewhere), [], 'nothing was written through the link');
+    // Mako/ itself as a link: the first part of the chain is checked too.
+    const v3 = path.join(TMP, 'Vault3');
+    const elsewhere3 = path.join(TMP, 'elsewhere3');
+    fs.mkdirSync(v3);
+    fs.mkdirSync(elsewhere3);
+    fs.symlinkSync(elsewhere3, path.join(v3, 'Mako'), 'junction');
+    const lr3 = store({ getVaultDir: () => v3 }).create('Anything');
+    eq(lr3.reason, T.REASON.FOLDER, 'Mako/ as a link is refused');
+    eq(fs.readdirSync(elsewhere3), [], 'nothing was written through a linked Mako/');
   } else {
-    assert(true, 'symlink not creatable here');
+    // Windows CI can create junctions, so the two link checks above run there; here they can't.
+    process.stdout.write('  (links can\'t be created here: the link checks run on Windows CI)\n');
   }
+  // A plain file where Mako/Topics should be: refused, not written around.
+  const v4 = path.join(TMP, 'Vault4');
+  fs.mkdirSync(path.join(v4, 'Mako'), { recursive: true });
+  fs.writeFileSync(path.join(v4, 'Mako', 'Topics'), 'not a folder\n');
+  const fr = store({ getVaultDir: () => v4 }).create('Anything');
+  eq(fr.reason, T.REASON.FOLDER, 'a file at Mako/Topics is refused');
+  eq(fs.readFileSync(path.join(v4, 'Mako', 'Topics'), 'utf8'), 'not a folder\n', 'and left as it was');
   const noVault = store({ getVaultDir: () => path.join(TMP, 'none') }).handlePhrase('new topic: X');
   eq([noVault.ok, noVault.reason], [false, 'vault-not-readable'], 'a missing vault refuses the phrase visibly');
 }

@@ -59,6 +59,7 @@ contextBridge.exposeInMainWorld('cc', {
   // S82: "What Mako knows" and Topics (app/composer/knows-ipc.js). No path is ever sent: a link is
   // one the panel was shown, and the vault folder is chosen in main's own folder picker.
   knowsRead: () => ipcRenderer.invoke('knows-read'),
+  knowsTopics: () => ipcRenderer.invoke('knows-read', 'topics'),
   knowsSearch: (query) => ipcRenderer.invoke('knows-search', query),
   knowsOpen: (link) => ipcRenderer.invoke('knows-open', link),
   knowsChooseVault: () => ipcRenderer.invoke('knows-choose-vault'),

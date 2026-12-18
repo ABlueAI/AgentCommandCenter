@@ -65,7 +65,7 @@ const PLAIN_CUTS = {
     'out.slice(0, RECENT_DECISIONS)', // the decisions list (an array)
     'files.slice(0, RECENT_NOTES)', // the notes list (an array)
     'files.slice(0, UNSURE_NOTES)', // the notes list (an array)
-    'problems.slice(0, 20)', // the problems list (an array); each field is cut by clean()
+    'problems.slice(0, MAX_PROBLEMS)', // the problems list (an array); each field is cut by clean()
   ],
 };
 // A Windows checkout is CRLF (.gitattributes text=auto), so line ends are made LF before matching.

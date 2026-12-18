@@ -41,6 +41,7 @@ const MAX_DEPTH = 12;
 const MAX_FILE_BYTES = 512 * 1024;
 const MAX_SEARCH_BYTES = 64 * 1024 * 1024;
 const SEARCH_BUDGET_MS = 800; // search runs in the main process: a short budget keeps pane output flowing
+const OVERVIEW_BUDGET_MS = 800; // the panel's walk of Mako/Tasks runs in main too: same reason
 const MAX_RESULTS = 50;
 const MAX_QUERY = 200;
 const MAX_TEXT = 300;
@@ -50,6 +51,7 @@ const UNSURE_NOTES = 30;
 const MAX_UNSURE = 20;
 const BRIEF_LINES = 14;
 const MAX_SERVED = 2000;
+const MAX_PROBLEMS = 20;
 
 const REASON = Object.freeze({
   NOT_SET: 'vault-not-set',
@@ -122,6 +124,11 @@ function createVaultKnows(deps) {
   const isWin = d.isWin === undefined ? process.platform === 'win32' : !!d.isWin;
   const getRepoDecisionsFile = typeof d.getRepoDecisionsFile === 'function' ? d.getRepoDecisionsFile : () => null;
   const served = new Map(); // rel (forward slashes) -> true, the links this module has shown
+  // The caps, overridable only by tests (vault-knows.test.js), so each limit is proved with small numbers.
+  const lim = Object.assign({
+    walkFiles: MAX_WALK_FILES, depth: MAX_DEPTH, fileBytes: MAX_FILE_BYTES, searchBytes: MAX_SEARCH_BYTES,
+    results: MAX_RESULTS, searchMs: SEARCH_BUDGET_MS, overviewMs: OVERVIEW_BUDGET_MS,
+  }, d.limits || {});
 
   function serve(rel) {
     if (served.size >= MAX_SERVED && !served.has(rel)) served.delete(served.keys().next().value);
@@ -149,27 +156,55 @@ function createVaultKnows(deps) {
 
   function abs(root, rel) { return path.join(root, ...rel.split('/')); }
 
+  // Every folder from the vault root down to (and including) `dirRel` must be a real folder, not a
+  // link or junction: lstat looks only at the last part of a path, so each part is checked on its
+  // own, as topics.js topicsFolder does for writes. -> null when clean, or { missing } / { detail }.
+  function linkFreeChain(root, dirRel) {
+    if (!dirRel) return null;
+    const parts = dirRel.split('/');
+    for (let i = 1; i <= parts.length; i += 1) {
+      const rel = parts.slice(0, i).join('/');
+      let st;
+      try { st = fs.lstatSync(abs(root, rel)); } catch (e) {
+        return e && e.code === 'ENOENT' ? { missing: true, at: rel } : { detail: errCode(e), at: rel };
+      }
+      if (st.isSymbolicLink()) return { detail: 'a link, not followed', at: rel };
+      if (!st.isDirectory()) return { detail: 'not a folder', at: rel };
+    }
+    return null;
+  }
+
   // Reads one file inside the vault. -> { ok: true, text } | { ok: false, missing } | { ok: false, detail }
   // Refuses a file that is a link, or one that is too large, by name.
   function readRel(root, rel) {
+    const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+    const chain = linkFreeChain(root, dir);
+    if (chain) return chain.missing ? { ok: false, missing: true } : { ok: false, detail: chain.at === dir ? chain.detail : `${chain.at}: ${chain.detail}` };
     const file = abs(root, rel);
     let st;
     try { st = fs.lstatSync(file); } catch (e) { return e && e.code === 'ENOENT' ? { ok: false, missing: true } : { ok: false, detail: errCode(e) }; }
     if (st.isSymbolicLink()) return { ok: false, detail: 'a link, not followed' };
     if (!st.isFile()) return { ok: false, detail: 'not a file' };
-    if (st.size > MAX_FILE_BYTES) return { ok: false, detail: `larger than ${MAX_FILE_BYTES} bytes` };
+    if (st.size > lim.fileBytes) return { ok: false, detail: `larger than ${lim.fileBytes} bytes` };
     try { return { ok: true, text: fs.readFileSync(file, 'utf8'), mtimeMs: st.mtimeMs }; } catch (e) { return { ok: false, detail: errCode(e) }; }
   }
 
   // Lists .md files under rel (forward-slash relative paths), never following links, skipping dot
   // entries. -> { files: [{ rel, size }], problems, partial }
+  // Newest first: S48's folders and notes are named by date, so each folder's entries are taken Z to
+  // A and its subfolders are stacked so the newest is walked next. A cap then drops the oldest notes.
   function walk(root, startRel, limits) {
-    const lim = limits || {};
-    const maxFiles = lim.maxFiles || MAX_WALK_FILES;
-    const deadline = lim.deadline || Infinity;
+    const wl = limits || {};
+    const maxFiles = wl.maxFiles || lim.walkFiles;
+    const deadline = wl.deadline || Infinity;
     const files = [];
     const problems = [];
     let partial = null;
+    const chain = linkFreeChain(root, startRel);
+    if (chain) {
+      if (!chain.missing) problems.push({ file: chain.at, detail: chain.detail });
+      return { files, problems, partial };
+    }
     const stack = [{ rel: startRel, depth: 0 }];
     while (stack.length) {
       if (d.now().getTime() > deadline) { partial = 'time limit'; break; }
@@ -181,19 +216,23 @@ function createVaultKnows(deps) {
         continue;
       }
       entries.sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0));
+      const subdirs = [];
       for (const ent of entries) {
         if (ent.name.startsWith('.')) continue;
         const childRel = rel ? `${rel}/${ent.name}` : ent.name;
-        if (ent.isSymbolicLink()) continue; // a link or junction may leave the vault: never followed
+        // A link or junction may leave the vault: never followed, and named, never dropped silently.
+        if (ent.isSymbolicLink()) { problems.push({ file: childRel, detail: 'a link, not followed' }); continue; }
         if (ent.isDirectory()) {
-          if (depth + 1 > MAX_DEPTH) { partial = partial || 'folder depth limit'; continue; }
-          stack.push({ rel: childRel, depth: depth + 1 });
+          if (depth + 1 > lim.depth) { partial = partial || 'folder depth limit'; continue; }
+          subdirs.push({ rel: childRel, depth: depth + 1 });
         } else if (ent.isFile() && /\.md$/i.test(ent.name)) {
           if (files.length >= maxFiles) { partial = 'file count limit'; break; }
           files.push({ rel: childRel });
         }
       }
       if (partial === 'file count limit') break;
+      // subdirs is Z to A; the stack pops its last entry, so push A first and Z (the newest) last.
+      for (let i = subdirs.length - 1; i >= 0; i -= 1) stack.push(subdirs[i]);
     }
     return { files, problems, partial };
   }
@@ -245,7 +284,7 @@ function createVaultKnows(deps) {
   }
 
   function taskNotes(root, problems) {
-    const w = walk(root, TASKS_DIR, {});
+    const w = walk(root, TASKS_DIR, { deadline: d.now().getTime() + lim.overviewMs });
     for (const p of w.problems) problems.push(p);
     // S48 names a note "<date> <repo>-<pr> <title>.md" inside "<year-month>/": newest first by name.
     const files = w.files.slice().sort((a, b) => {
@@ -275,10 +314,11 @@ function createVaultKnows(deps) {
 
   // Bullets under "## Unsure" and any line saying "not verified", from the newest task notes and
   // every topic note.
-  function unsure(root, notes, problems) {
+  function unsure(root, notes, problems, partials) {
     const out = [];
     const topics = walk(root, TOPICS_DIR, { maxFiles: 500 });
     for (const p of topics.problems) problems.push(p);
+    if (topics.partial && partials) partials.push(`topic notes: ${topics.partial}`);
     const rels = notes.files.slice(0, UNSURE_NOTES).map((f) => f.rel).concat(topics.files.map((f) => f.rel));
     for (const rel of rels) {
       if (out.length >= MAX_UNSURE) break;
@@ -305,15 +345,19 @@ function createVaultKnows(deps) {
     const v = openVault();
     if (!v.ok) return v;
     const problems = [];
+    const partials = [];
     const notes = taskNotes(v.root, problems);
+    if (notes.partial) partials.push(notes.partial);
+    const unsureLines = unsure(v.root, notes, problems, partials);
     const result = {
       ok: true,
       brief: brief(v.root, problems),
       decisions: decisions(v.root, problems),
       sessions: sessions(v.root, notes, problems),
-      unsure: unsure(v.root, notes, problems),
-      problems: problems.slice(0, 20).map((p) => ({ file: clean(p.file, 300), detail: clean(p.detail, 160) })),
-      partial: notes.partial,
+      unsure: unsureLines,
+      problems: problems.slice(0, MAX_PROBLEMS).map((p) => ({ file: clean(p.file, 300), detail: clean(p.detail, 160) })),
+      moreProblems: Math.max(0, problems.length - MAX_PROBLEMS),
+      partial: partials.length ? partials.join('; ') : null,
     };
     return result;
   }
@@ -328,7 +372,7 @@ function createVaultKnows(deps) {
     const v = openVault();
     if (!v.ok) return v;
     const needle = q.toLowerCase();
-    const deadline = d.now().getTime() + SEARCH_BUDGET_MS;
+    const deadline = d.now().getTime() + lim.searchMs;
     const w = walk(v.root, '', { deadline });
     const results = [];
     const problems = w.problems.slice();
@@ -336,12 +380,12 @@ function createVaultKnows(deps) {
     let bytes = 0;
     let searched = 0;
     for (const f of w.files) {
-      if (results.length >= MAX_RESULTS) { partial = partial || 'result limit'; break; }
+      if (results.length >= lim.results) { partial = partial || 'result limit'; break; }
       if (d.now().getTime() > deadline) { partial = 'time limit'; break; }
       const r = readRel(v.root, f.rel);
       if (!r.ok) { if (!r.missing) problems.push({ file: f.rel, detail: r.detail }); continue; }
       bytes += r.text.length;
-      if (bytes > MAX_SEARCH_BYTES) { partial = 'size limit'; break; }
+      if (bytes > lim.searchBytes) { partial = 'size limit'; break; }
       searched += 1;
       const lines = r.text.split(/\r?\n/);
       const nameHit = f.rel.toLowerCase().includes(needle);
@@ -361,8 +405,20 @@ function createVaultKnows(deps) {
       results,
       searched,
       partial,
-      problems: problems.slice(0, 20).map((p) => ({ file: clean(p.file, 300), detail: clean(p.detail, 160) })),
+      problems: problems.slice(0, MAX_PROBLEMS).map((p) => ({ file: clean(p.file, 300), detail: clean(p.detail, 160) })),
+      moreProblems: Math.max(0, problems.length - MAX_PROBLEMS),
     };
+  }
+
+  // Topic notes are listed by topics.js, not read here; the panel shows each with an Open button, so
+  // each link it lists is served (shown) like any other. Only a plain relative path inside
+  // Mako/Topics is served; servedLink still resolves it inside the vault before anything opens.
+  function serveTopicLinks(list) {
+    if (!list || list.ok !== true || !Array.isArray(list.topics)) return list;
+    for (const t of list.topics) {
+      if (t && typeof t.link === 'string' && t.link.startsWith(`${TOPICS_DIR}/`) && safeRel(t.link)) serve(t.link);
+    }
+    return list;
   }
 
   function safeRel(rel) {
@@ -392,7 +448,7 @@ function createVaultKnows(deps) {
     return { ok: true, file: real, root: v.root };
   }
 
-  return { openVault, overview, search, servedLink, _served: served };
+  return { openVault, overview, search, servedLink, serveTopicLinks, _served: served };
 }
 
 // Obsidian opens a note by its absolute path (obsidian://open?path=...). docs/DESIGN-BRIEF-1.1.md
@@ -403,6 +459,6 @@ function obsidianUri(file) {
 
 module.exports = {
   REASON, BRIEFS_DIR, DECISIONS_FILE, TASKS_DIR, TOPICS_DIR,
-  MAX_RESULTS, MAX_QUERY, MAX_WALK_FILES, MAX_FILE_BYTES, SEARCH_BUDGET_MS, RECENT_NOTES,
+  MAX_RESULTS, MAX_QUERY, MAX_WALK_FILES, MAX_FILE_BYTES, SEARCH_BUDGET_MS, OVERVIEW_BUDGET_MS, RECENT_NOTES,
   createVaultKnows, obsidianUri, frontMatter, clean, plainLinks, localDate,
 };

@@ -84,6 +84,13 @@ process.stdout.write('dispatch-log: the list is text only\n');
   eq(li.attrs['data-lane'], 'lane-x', 'the row names its lane');
   const empty = L.renderRows(doc, { rows: [], skipped: 2, more: 0 });
   eq(empty.children.map((c) => c.textContent), ['Nothing started yet.', "2 log records couldn't be read for this list."], 'an empty list says so, and names unread records');
+  const fromRead = L.renderRows(doc, { rows: [], skipped: 0, more: 0 }, { ok: true, unreadable: 3, truncated: true });
+  eq(fromRead.children.map((c) => c.textContent), [
+    'Nothing started yet.',
+    "3 event-log lines couldn't be parsed; a start on them is not listed.",
+    'The event log is longer than one read: starts older than the read are not listed.',
+  ], "the event-log read's unparsed lines and cut-off start are said, never dropped");
+  eq(L.renderRows(doc, { rows: [], skipped: 0, more: 0 }, { ok: true, unreadable: 0, truncated: false }).children.length, 1, 'a clean read adds nothing');
 }
 
 process.stdout.write(`\ndispatch-log: ${passed} passed, ${failed} failed\n`);

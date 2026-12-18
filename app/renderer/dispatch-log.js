@@ -109,8 +109,9 @@
     return el;
   }
 
-  // The control room's list. Text only: every value goes through textContent.
-  function renderRows(doc, log) {
+  // The control room's list. Text only: every value goes through textContent. `read` is the
+  // composer-log-read result the log was built from ({ unreadable, truncated }), optional.
+  function renderRows(doc, log, read) {
     const frag = doc.createDocumentFragment();
     if (!log.rows.length) frag.appendChild(h(doc, 'p', 'mk-meta mk-dispatch-empty', 'Nothing started yet.'));
     for (const r of log.rows) {
@@ -126,6 +127,11 @@
     }
     if (log.more) frag.appendChild(h(doc, 'p', 'mk-meta', `${log.more} older starts are in the event log.`));
     if (log.skipped) frag.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `${log.skipped} log record${log.skipped === 1 ? '' : 's'} couldn't be read for this list.`));
+    // From the event-log read itself (log-ipc.js): lines it couldn't parse, and a read that began
+    // after the log's start. Either can hide a start, so each is said, never dropped.
+    const unreadable = read && Number.isInteger(read.unreadable) && read.unreadable > 0 ? read.unreadable : 0;
+    if (unreadable) frag.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `${unreadable} event-log line${unreadable === 1 ? '' : 's'} couldn't be parsed; a start on ${unreadable === 1 ? 'it' : 'them'} is not listed.`, { 'data-dispatch': 'unreadable' }));
+    if (read && read.truncated === true) frag.appendChild(h(doc, 'p', 'mk-meta', 'The event log is longer than one read: starts older than the read are not listed.', { 'data-dispatch': 'truncated' }));
     return frag;
   }
 

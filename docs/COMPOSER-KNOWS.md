@@ -25,10 +25,10 @@ The app reads the vault from one setting, `vaultDir` in Mako's `settings.json`.
 
 How the reader stays safe:
 
-- **No links followed.** It never follows a symlink or junction.
+- **No links followed.** It never follows a symlink or junction: each folder from the vault down to the file is checked, `Mako/` and `Mako/Tasks/` included, and a link it meets is listed under the panel.
 - **Folders skipped.** It skips dot folders (`.obsidian`, `.git`, `.trash`).
-- **Bounded.** It reads only `.md` files of at most 512 KiB. A search stops at 50 results, 5,000 files, 64 MiB or 800 ms, and says which limit stopped it.
-- **Nothing hidden.** A file it can't read is listed under the panel, never skipped silently.
+- **Bounded.** It reads only `.md` files of at most 512 KiB. A search stops at 50 results, 5,000 files, 64 MiB or 800 ms, and says which limit stopped it. The panel's walk of `Mako/Tasks/` stops at 5,000 files or 800 ms and takes the newest folders and notes first, so a limit drops the oldest.
+- **Nothing hidden.** A file it can't read is listed under the panel, never skipped silently; past the first ten, the rest are counted.
 - **Links checked.** A line opens only if the panel was shown it. The file is checked again inside the vault's real path, then opened in Obsidian (`obsidian://open?path=`). The repo's decisions log opens at its fixed GitHub URL.
 
 ## What it writes (app/composer/topics.js)
@@ -56,13 +56,13 @@ Each channel is invoke-only and checks the trusted sender first.
 
 | Channel | What it does |
 |---|---|
-| `knows-read` | The panel's data and the Topics list |
+| `knows-read` | The panel's data and the Topics list; with the word `topics`, the Topics list only (the control room's 10-second refresh, which never walks the vault) |
 | `knows-search` | Plain-text search |
 | `knows-open` | Opens a link the panel was shown |
 | `knows-choose-vault` | Opens main's own folder picker |
 | `topics-phrase` | Opens or closes a topic by phrase |
 
-The page acts only on Blue's own click or submit (`isTrusted`).
+The page acts only on Blue's own click or submit (`isTrusted`). An Open or a folder choice that fails is written next to the button Blue clicked, as well as in Logs.
 
 ## The dispatch log (app/renderer/dispatch-log.js)
 
@@ -75,4 +75,4 @@ The control room's Logs view lists each start and resume from S76's event log, n
 - why: the brief's first line;
 - its lane's latest state.
 
-A record it can't read is counted, never dropped.
+A record it can't read is counted, never dropped. So are the event-log lines the read couldn't parse, and a read that began after the log's start.

@@ -63,6 +63,7 @@ function make(over) {
     getVaultDir: o.getVaultDir || (() => VAULT),
     getRepoDecisionsFile: o.getRepoDecisionsFile || (() => REPO_DECISIONS),
     isWin: o.isWin || false,
+    limits: o.limits,
   });
 }
 
@@ -175,6 +176,64 @@ process.stdout.write('vault-knows: links open only files this module served, ins
     assert(true, 'symlink not creatable here');
   }
   assert(V.obsidianUri('C:\\Vault\\Notes\\A b.md') === 'obsidian://open?path=C%3A%5CVault%5CNotes%5CA%20b.md', 'the Obsidian URI encodes the whole path');
+}
+
+process.stdout.write('vault-knows: each limit holds, newest notes first, linked Mako folders refused\n');
+{
+  const V2 = path.join(TMP, 'Limits-Vault');
+  const put2 = (rel, text) => { const f = path.join(V2, ...rel.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); return f; };
+  const mk = (limits) => make({ getVaultDir: () => V2, limits });
+  for (let i = 0; i < 6; i += 1) put2(`Mako/Tasks/2026-${String(7 + i).padStart(2, '0')}/2026-${String(7 + i).padStart(2, '0')}-01 R-${i} Note ${i}.md`, note({ title: `Month ${7 + i}` }, 'otter-lantern\n'));
+  // Per-file size: a note over the cap is named, never searched.
+  put2('Big/huge.md', `otter-lantern ${'x'.repeat(600)}\n`);
+  let s = mk({ fileBytes: 500 }).search('otter-lantern');
+  assert(s.problems.some((p) => p.file === 'Big/huge.md' && /larger than 500 bytes/.test(p.detail)), 'a note over the per-file size cap is named in problems');
+  assert(!s.results.some((r) => r.folder === 'Big'), 'and is not searched');
+  // Result cap.
+  s = mk({ results: 3 }).search('otter-lantern');
+  eq([s.results.length, s.partial], [3, 'result limit'], 'the result cap stops search and names it');
+  // Size cap across files.
+  s = mk({ searchBytes: 40 }).search('otter-lantern');
+  eq(s.partial, 'size limit', 'the total-bytes cap stops search and names it');
+  // Depth cap.
+  put2(`Deep/${Array.from({ length: 4 }, (_, i) => `d${i}`).join('/')}/deep.md`, 'otter-lantern deep\n');
+  s = mk({ depth: 2 }).search('otter-lantern deep');
+  eq([s.results.length, s.partial], [0, 'folder depth limit'], 'the folder depth cap stops the walk and names it');
+  // File-count cap on the session notes: the newest months win.
+  const capped = mk({ walkFiles: 2 }).overview();
+  eq(capped.sessions.map((x) => x.title), ['Month 12', 'Month 11'], 'under the file-count cap the newest session notes are listed, not the oldest');
+  assert(/file count limit/.test(capped.partial || ''), 'and the cap is named');
+  eq(mk({}).overview().sessions.map((x) => x.title).slice(0, 2), ['Month 12', 'Month 11'], 'uncapped, newest first too');
+  // A linked Mako/Tasks (or Mako) is refused, never read through.
+  const OUT2 = path.join(TMP, 'outside-tasks');
+  fs.mkdirSync(path.join(OUT2, '2026-12'), { recursive: true });
+  fs.writeFileSync(path.join(OUT2, '2026-12', '2026-12-09 X-1 Outside.md'), note({ title: 'Outside note' }, '## Unsure\n\n- outside unsure line\n'));
+  const V3 = path.join(TMP, 'Linked-Vault');
+  fs.mkdirSync(path.join(V3, 'Mako', 'Briefs'), { recursive: true });
+  let linked = true;
+  try { fs.symlinkSync(OUT2, path.join(V3, 'Mako', 'Tasks'), 'junction'); } catch { linked = false; }
+  if (linked) {
+    const o = make({ getVaultDir: () => V3 }).overview();
+    eq([o.ok, o.sessions.length, o.unsure.length], [true, 0, 0], 'a linked Mako/Tasks is not read: no session notes or Unsure lines from outside');
+    assert(o.problems.some((p) => p.file === 'Mako/Tasks' && p.detail === 'a link, not followed'), 'and the link is named in problems');
+    const OUT3 = path.join(TMP, 'outside-mako');
+    fs.mkdirSync(path.join(OUT3, 'Briefs'), { recursive: true });
+    fs.writeFileSync(path.join(OUT3, 'Briefs', `${TODAY}.md`), '- outside brief line\n');
+    fs.writeFileSync(path.join(OUT3, 'Decisions.md'), '- 2026-12-09 · outside decision\n');
+    const V4 = path.join(TMP, 'Linked-Mako-Vault');
+    fs.mkdirSync(V4, { recursive: true });
+    fs.symlinkSync(OUT3, path.join(V4, 'Mako'), 'junction');
+    const o4 = make({ getVaultDir: () => V4 }).overview();
+    assert(o4.brief.state === 'error' && /a link, not followed/.test(o4.brief.detail), 'a linked Mako/ is not read for the brief; it is named');
+    assert(!o4.decisions.some((x) => x.source === 'vault'), 'nor for the decisions rollup');
+  } else {
+    process.stdout.write('  (links can\'t be created here: the linked-folder checks run on Windows CI)\n');
+  }
+  // A link inside a walked folder is named, not dropped.
+  if (symlinkOk) {
+    const s2 = make({}).search('heron-marmalade');
+    assert(s2.problems.some((p) => p.file === 'Linked' && p.detail === 'a link, not followed'), 'a link met by the walk is named in problems');
+  }
 }
 
 process.stdout.write('vault-knows: text is cleaned\n');

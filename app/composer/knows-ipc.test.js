@@ -83,7 +83,7 @@ const OTHER = { trusted: false };
     const gone = rig({ vault: path.join(TMP, 'missing') }).ipc.handleRead(BLUE);
     eq([gone.ok, gone.reason, gone.detail], [false, 'vault-not-readable', 'ENOENT'], 'a missing vault is named with its reason');
     assert(gone.path.endsWith('missing'), 'and its path');
-    const boom = rig({ knows: { overview: () => { throw new Error('kaboom'); } } });
+    const boom = rig({ knows: { serveTopicLinks: (l) => l, overview: () => { throw new Error('kaboom'); } } });
     const b = boom.ipc.handleRead(BLUE);
     eq([b.ok, b.reason, b.detail], [false, 'internal-error', 'kaboom'], 'a throw inside is returned named, not thrown at the page');
     eq(boom.state.logs.length, 1, 'and logged');
@@ -132,10 +132,39 @@ const OTHER = { trusted: false };
     eq(ipc.handlePhrase(BLUE, 'x'.repeat(401)).reason, 'not-a-topic-phrase', 'an over-long text is refused');
   }
 
+  process.stdout.write('knows-ipc: a topic\'s Open button opens its note; the topics-only read\n');
+  {
+    const { ipc, state } = rig();
+    ipc.handlePhrase(BLUE, 'new topic: Wombat plan');
+    const only = ipc.handleRead(BLUE, 'topics');
+    eq([only.ok, Object.keys(only).sort(), only.topics.topics.map((t) => t.name).sort()], [true, ['ok', 'topics'], ['Quokka ledger', 'Wombat plan']], 'knows-read "topics" returns the Topics list only (no vault walk)');
+    const link = only.topics.topics.find((t) => t.name === 'Wombat plan').link;
+    const r = await ipc.handleOpen(BLUE, link);
+    eq(r, { ok: true }, 'a fresh topic (no Unsure lines) opens from its Open button');
+    assert(state.opened.length === 1 && state.opened[0].startsWith('obsidian://open?path=') && state.opened[0].includes('wombat-plan.md'), 'as Obsidian\'s open-by-path for that note');
+    eq(ipc.handleRead(BLUE, 'everything').reason, 'read-refused', 'any other read word is refused');
+    eq(ipc.handleRead(BLUE, { what: 'topics' }).reason, 'read-refused', 'a non-string read word is refused');
+  }
+
+  process.stdout.write('knows-ipc: a repeated refusal is logged once, a new detail again\n');
+  {
+    let n = 0;
+    const { ipc, state } = rig({ openExternal: async () => { n += 1; throw new Error(`no handler ${n}`); } });
+    const link = ipc.handleSearch(BLUE, 'quokka').results[0].link;
+    await ipc.handleOpen(BLUE, link);
+    await ipc.handleOpen(BLUE, link);
+    eq(state.logs.filter((l) => l.includes('open-failed')).length, 2, 'two different failure details are both logged');
+    n = 0;
+    const again = rig({ openExternal: async () => { throw new Error('same'); } });
+    await again.ipc.handleOpen(BLUE, again.ipc.handleSearch(BLUE, 'quokka').results[0].link);
+    await again.ipc.handleOpen(BLUE, again.ipc.handleSearch(BLUE, 'quokka').results[0].link);
+    eq(again.state.logs.filter((l) => l.includes('open-failed')).length, 1, 'the same failure twice is logged once');
+  }
+
   process.stdout.write('knows-ipc: main.js and preload wiring\n');
   {
     const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
-    for (const [ch, h] of [['knows-read', 'handleRead(e)'], ['knows-search', 'handleSearch(e, query)'], ['knows-open', 'handleOpen(e, link)'], ['knows-choose-vault', 'handleChooseVault(e)'], ['topics-phrase', 'handlePhrase(e, text)']]) {
+    for (const [ch, h] of [['knows-read', 'handleRead(e, what)'], ['knows-search', 'handleSearch(e, query)'], ['knows-open', 'handleOpen(e, link)'], ['knows-choose-vault', 'handleChooseVault(e)'], ['topics-phrase', 'handlePhrase(e, text)']]) {
       assert(main.includes(`ipcMain.handle('${ch}', (e${h.includes(',') ? `, ${h.split(', ')[1].slice(0, -1)}` : ''}) => knowsIpc.${h});`), `main.js wires ${ch}`);
     }
     assert(/createKnowsIpc\(\{\s*assessSender: \(e\) => launcherGate\.assess\(e\),/.test(main), 'the trusted-sender gate is the launcher gate');
@@ -145,6 +174,33 @@ const OTHER = { trusted: false };
     assert(/getVaultDir: \(\) => loadSettings\(\)\.vaultDir \|\| ''/.test(main), 'the vault folder comes from the settings file only');
     const pre = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
     assert(pre.includes("knowsRead: () => ipcRenderer.invoke('knows-read'),"), 'preload: knowsRead takes nothing');
+    assert(pre.includes("knowsTopics: () => ipcRenderer.invoke('knows-read', 'topics'),"), 'preload: knowsTopics sends only the fixed word "topics"');
+
+    // saveVaultDir, run as written in main.js with its settings helpers stubbed: it keeps Blue's
+    // other settings, refuses a bad shape, and creates a missing settings file with 'wx' only.
+    const src = /^function saveVaultDir\(dir\) \{[\s\S]*?^\}$/m.exec(main);
+    assert(!!src, 'main.js has saveVaultDir');
+    const { runInNewContext } = require('vm');
+    const run = (current, shapeOk) => {
+      const writes = [];
+      const ctx = {
+        settingsPath: () => 'S.json',
+        readSettings: () => current,
+        defaultSettings: () => ({ projectsRoot: 'D:\\P', selectedRepo: '' }),
+        validSettingsShape: () => shapeOk,
+        settingsError: (m) => new Error(m),
+        fs: { writeFileSync: (f, text, o) => writes.push({ f, saved: JSON.parse(text), flag: o.flag }) },
+      };
+      let err = null;
+      try { runInNewContext(`${src[0]}\nsaveVaultDir('D:\\\\Vault');`, ctx); } catch (e) { err = e; }
+      return { writes, err };
+    };
+    const kept = run({ theme: 'obsidian', projectsRoot: 'E:\\W', selectedRepo: 'r' }, true);
+    eq(kept.writes.map((w) => [w.saved, w.flag]), [[{ theme: 'obsidian', projectsRoot: 'E:\\W', selectedRepo: 'r', vaultDir: 'D:\\Vault' }, 'w']], 'saveVaultDir keeps the other settings and adds vaultDir');
+    const fresh = run(null, true);
+    eq(fresh.writes.map((w) => [w.saved.vaultDir, w.saved.projectsRoot, w.flag]), [['D:\\Vault', 'D:\\P', 'wx']], 'with no settings file it starts from the defaults and creates the file only if none exists (wx)');
+    const bad = run({ theme: 'obsidian' }, false);
+    assert(bad.err && /Invalid settings\.json/.test(bad.err.message) && bad.writes.length === 0, 'a bad settings shape is refused and nothing is written');
     assert(pre.includes("knowsChooseVault: () => ipcRenderer.invoke('knows-choose-vault'),"), 'preload: knowsChooseVault takes no path');
     assert(pre.includes("knowsOpen: (link) => ipcRenderer.invoke('knows-open', link),"), 'preload: knowsOpen takes a served link');
   }

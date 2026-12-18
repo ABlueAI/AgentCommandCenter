@@ -2045,25 +2045,38 @@ let knowsOpen = false;
 let knowsBusy = false;
 function knowsRefusedLine(where, r) {
   const reason = r && typeof r.reason === 'string' && /^[a-z0-9-]{1,60}$/.test(r.reason) ? r.reason : 'read-failed';
-  appendLog(`[knows] REFUSED: ${where} (${reason})\n`);
+  const detail = r && typeof r.detail === 'string' && r.detail ? `: ${r.detail.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 200)}` : '';
+  appendLog(`[knows] REFUSED: ${where} (${reason}${detail})\n`);
   return reason;
 }
 const knowsHandlers = {
   onClose: () => knowsToggle(false),
-  onOpen: (link) => {
+  // A failure is written on the line Blue clicked (done) and in Logs.
+  onOpen: (link, _e, done) => {
+    const show = typeof done === 'function' ? done : () => {};
     Promise.resolve().then(() => cc.knowsOpen(link))
-      .then((r) => { if (!r || r.ok !== true) knowsRefusedLine('the note did not open', r); })
-      .catch(() => knowsRefusedLine('the note did not open', null));
+      .then((r) => { if (!r || r.ok !== true) { knowsRefusedLine('the note did not open', r); show(r || { ok: false, reason: 'read-failed' }); } else show(r); })
+      .catch(() => { const r = { ok: false, reason: 'read-failed' }; knowsRefusedLine('the note did not open', r); show(r); });
   },
   onSearch: (query, _e, done) => {
     Promise.resolve().then(() => cc.knowsSearch(query))
       .then((r) => done(r || { ok: false, reason: 'read-failed' }))
       .catch(() => done({ ok: false, reason: 'read-failed' }));
   },
-  onChooseVault: () => {
+  onChooseVault: (_e, done) => {
+    const show = typeof done === 'function' ? done : () => {};
     Promise.resolve().then(() => cc.knowsChooseVault())
-      .then((r) => { if (r && r.ok !== true && r.reason !== 'cancelled') knowsRefusedLine('the vault folder was not saved', r); knowsRefresh(); controlDispatchRefresh(); })
-      .catch(() => knowsRefusedLine('the vault folder was not saved', null));
+      .then((r) => {
+        const res = r || { ok: false, reason: 'read-failed' };
+        if (res.ok !== true && res.reason !== 'cancelled') {
+          knowsRefusedLine('the vault folder was not saved', res);
+          // A folder that was saved but can't be read redraws as "Vault not readable"; a save that
+          // failed keeps the panel and says why next to the button.
+          if (res.reason === 'picker-failed' || res.reason === 'settings-write-failed') { show(res); return; }
+        }
+        knowsRefresh(); controlDispatchRefresh();
+      })
+      .catch(() => { const r = { ok: false, reason: 'read-failed' }; knowsRefusedLine('the vault folder was not saved', r); show(r); });
   },
   onPhrase: (text, _e, done) => {
     Promise.resolve().then(() => cc.topicsPhrase(text))
@@ -2109,17 +2122,39 @@ function controlDispatchRefresh() {
   if (!topicsHost || !logHost || controlDispatchBusy) return;
   const panel = window.ccKnowsPanel;
   const dlog = window.ccDispatchLog;
-  if (!panel || !dlog || typeof cc.knowsRead !== 'function' || typeof cc.composerLogRead !== 'function') {
-    const p = document.createElement('p');
-    p.className = 'mk-meta mk-shark-error';
-    p.textContent = 'Topics and the dispatch log can\'t start (dispatch-module-missing).';
-    topicsHost.replaceChildren(p);
+  if (!panel || !dlog || typeof cc.knowsTopics !== 'function' || typeof cc.composerLogRead !== 'function') {
+    const missing = (host, tag) => {
+      const el = document.createElement(tag);
+      el.className = 'mk-meta mk-shark-error';
+      el.textContent = 'Topics and the dispatch log can\'t start (dispatch-module-missing).';
+      host.replaceChildren(el);
+    };
+    missing(topicsHost, 'p');
+    missing(logHost, 'li');
     return;
   }
   controlDispatchBusy = true;
-  const topics = Promise.resolve().then(() => cc.knowsRead())
-    .then((r) => { topicsHost.replaceChildren(panel.renderTopics(document, r && r.ok === true ? r.topics : (r || { ok: false, reason: 'read-failed' }), knowsHandlers)); })
-    .catch(() => { topicsHost.replaceChildren(panel.renderTopics(document, { ok: false, reason: 'internal-error', detail: 'the read failed' }, knowsHandlers)); });
+  // The 10-second refresh must not throw away a topic phrase Blue is typing, its focus, or the
+  // result line under it: they are carried over into the redrawn list.
+  const redrawTopics = (res) => {
+    const oldInput = topicsHost.querySelector('.mk-topic-input');
+    const oldNote = topicsHost.querySelector('.mk-topic-note');
+    const keep = {
+      value: oldInput ? oldInput.value : '',
+      focused: !!(oldInput && document.activeElement === oldInput),
+      note: oldNote ? oldNote.textContent : '',
+    };
+    topicsHost.replaceChildren(panel.renderTopics(document, res, knowsHandlers));
+    const input = topicsHost.querySelector('.mk-topic-input');
+    const note = topicsHost.querySelector('.mk-topic-note');
+    if (input && keep.value) input.value = keep.value;
+    if (note && keep.note) note.textContent = keep.note;
+    if (input && keep.focused) input.focus();
+  };
+  // Topics only (knows-read "topics"): this refresh never walks the vault in the main process.
+  const topics = Promise.resolve().then(() => cc.knowsTopics())
+    .then((r) => { redrawTopics(r && r.ok === true ? r.topics : (r || { ok: false, reason: 'read-failed' })); })
+    .catch(() => { redrawTopics({ ok: false, reason: 'internal-error', detail: 'the read failed' }); });
   const log = Promise.resolve().then(() => cc.composerLogRead())
     .then((r) => {
       if (!r || r.ok !== true) {
@@ -2129,9 +2164,15 @@ function controlDispatchRefresh() {
         logHost.replaceChildren(li);
         return;
       }
-      logHost.replaceChildren(dlog.renderRows(document, dlog.buildDispatchLog(Array.isArray(r.records) ? r.records : [])));
+      logHost.replaceChildren(dlog.renderRows(document, dlog.buildDispatchLog(Array.isArray(r.records) ? r.records : []), r));
     })
-    .catch(() => { knowsRefusedLine('the dispatch log could not be read', null); });
+    .catch(() => {
+      // The old rows must not stand as if current.
+      const li = document.createElement('li');
+      li.className = 'mk-meta mk-shark-error';
+      li.textContent = `The dispatch log can't be read (${knowsRefusedLine('the dispatch log could not be read', null)}).`;
+      logHost.replaceChildren(li);
+    });
   Promise.allSettled([topics, log]).then(() => { controlDispatchBusy = false; });
 }
 function logsTabShowing() {
