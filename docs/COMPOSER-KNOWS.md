@@ -39,7 +39,7 @@ Only `Mako/Topics/<slug>.md` (one note per topic) and `Mako/Topics.md` (the inde
 |---|---|
 | Phrases | "new topic: <name>" opens a topic, and opens a closed one again with its notes kept. "close topic <name>" marks it done. Both are typed in the panel's Topics box. S80's talk box will use the same parser. |
 | Topic note | Front matter is `mako-topic`, `name`, `repo`, `state` (working, needs_you, waiting, done), `next`, `holder`, `opened`, `closed`, and `sessions` (lower-case UUIDs). Below it come the sections Decisions, Next and Unsure. The app changes only the front matter; the text below is kept. |
-| Index | Lists every open topic. It is rewritten on every change. The Composer reads it whenever its pane starts, restarts or compacts (S80 wires the read). |
+| Index | Lists every open topic. It is rewritten on every change. If a note was saved but the index write failed (a locked file), the next phrase or update repairs the index first, even one that is then refused. The Composer reads it whenever its pane starts, restarts or compacts (S80 wires the read). |
 | Ledger restore | After a PC restart, `withLedger()` gives each of a topic's sessions its true state from S76's recovery card: resumed, waiting_on_you, pane_gone or not_started. A session the ledger never saw shows as not_in_ledger. |
 
 How writing stays safe:
@@ -47,7 +47,7 @@ How writing stays safe:
 - **Atomic.** Each note is written to a temporary file, then renamed into place.
 - **No linked folders.** If `Mako/` or `Mako/Topics/` is a link or not a folder, the write is refused.
 - **Safe file names.** The file name is the topic's slug: a to z, 0 to 9 and dashes.
-- **One-line fields.** Front-matter values are kept on one line.
+- **One-line fields.** Front-matter values are kept on one line. The free-text ones (`name`, `next`) are written as YAML double-quoted strings, so a name like "Fix: login" is still valid front matter for Obsidian.
 - **Nothing hidden.** A note that can't be read is named, never dropped.
 
 ## IPC (app/composer/knows-ipc.js)

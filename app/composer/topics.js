@@ -81,14 +81,21 @@ function oneLine(v, max) {
   return clean(v == null ? '' : v, max).replace(/^-+$/, '');
 }
 
+// Free text (a name, the next step) as a YAML double-quoted scalar, so "Fix: login" or a value
+// with a quote is still valid front matter for Obsidian. oneLine has already removed control
+// characters, so JSON's escapes (\" and \\) are the YAML ones; vault-knows.js frontMatter decodes it.
+function quoted(v, max) {
+  return JSON.stringify(oneLine(v, max));
+}
+
 function renderFront(t) {
   return [
     '---',
     `mako-topic: ${t.slug}`,
-    `name: ${oneLine(t.name, MAX_NAME)}`,
+    `name: ${quoted(t.name, MAX_NAME)}`,
     `repo: ${t.repo || ''}`,
     `state: ${t.state}`,
-    `next: ${oneLine(t.next, MAX_NEXT)}`,
+    `next: ${quoted(t.next, MAX_NEXT)}`,
     `holder: ${t.holder || ''}`,
     `opened: ${t.opened || ''}`,
     `closed: ${t.closed || ''}`,
@@ -245,6 +252,27 @@ function createTopics(deps) {
     return writeAtomic(abs(root, INDEX_FILE), renderIndex(topics));
   }
 
+  // Makes Mako/Topics.md match the notes again. A note can be saved while its index write fails (a
+  // locked file); every later phrase or update repairs it here first, a refused one included (a
+  // retried "close topic" is refused as already closed, but the index is fixed). -> { ok } or a refusal.
+  function reconcileIndex(root) {
+    const all = list();
+    if (!all.ok) return all;
+    const want = renderIndex(all.topics);
+    const file = abs(root, INDEX_FILE);
+    let have = null;
+    try {
+      const st = fs.lstatSync(file);
+      if (st.isFile()) have = fs.readFileSync(file, 'utf8');
+    } catch (e) {
+      if (!e || e.code !== 'ENOENT') have = null; // unreadable: written again below
+    }
+    if (have === want) return { ok: true, repaired: false };
+    if (have === null && !all.topics.length) return { ok: true, repaired: false };
+    const w = writeIndex(root, all.topics);
+    return w.ok ? { ok: true, repaired: true } : w;
+  }
+
   function readOne(dir, slug) {
     const file = path.join(dir, `${slug}.md`);
     let st;
@@ -273,8 +301,15 @@ function createTopics(deps) {
     if (!v.ok) return v;
     const f = topicsFolder(v.root, create);
     if (!f.ok) return f;
-    return { ok: true, root: v.root, dir: f.dir, missing: !!f.missing };
+    let indexError = null;
+    if (!f.missing) {
+      const rec = reconcileIndex(v.root);
+      if (!rec.ok) indexError = rec.detail || rec.reason;
+    }
+    return { ok: true, root: v.root, dir: f.dir, missing: !!f.missing, indexError };
   }
+  // A refusal that leaves the files as they are still says when the index couldn't be repaired.
+  const withIndexError = (p, detail) => (p.indexError ? `${detail}; the index could not be repaired (${p.indexError})` : detail);
 
   function create(rawName, opts) {
     const o = opts || {};
@@ -288,7 +323,7 @@ function createTopics(deps) {
     if (existing.problem) return { ok: false, reason: REASON.WRITE, detail: `Mako/Topics/${slug}.md: ${existing.problem}` };
     const today = localDate(d.now());
     if (existing.topic) {
-      if (existing.topic.state !== 'done') return { ok: false, reason: REASON.EXISTS, detail: existing.topic.name };
+      if (existing.topic.state !== 'done') return { ok: false, reason: REASON.EXISTS, detail: withIndexError(p, existing.topic.name) };
       // A closed topic with the same name opens again, with its notes and sessions kept.
       const reopened = { ...existing.topic, state: 'working', closed: '', repo: o.repo || existing.topic.repo };
       const r = save(p.root, p.dir, reopened, existing.body);
@@ -315,7 +350,7 @@ function createTopics(deps) {
     if (p.missing) return { ok: false, reason: REASON.NOT_FOUND, detail: clean(rawName, MAX_NAME) };
     const f = find(p, rawName);
     if (!f.ok) return f;
-    if (f.topic.state === 'done') return { ok: false, reason: REASON.CLOSED, detail: f.topic.name };
+    if (f.topic.state === 'done') return { ok: false, reason: REASON.CLOSED, detail: withIndexError(p, f.topic.name) };
     return save(p.root, p.dir, { ...f.topic, state: 'done', closed: localDate(d.now()) }, f.body);
   }
 
@@ -371,5 +406,5 @@ function withLedger(topic, cardTasks) {
 
 module.exports = {
   TOPICS_DIR, INDEX_FILE, STATES, STATE_WORDS, REASON, MAX_NAME, MAX_SESSIONS,
-  createTopics, parsePhrase, slugOf, renderIndex, renderFront, parseTopic, withLedger,
+  createTopics, parsePhrase, slugOf, renderIndex, renderFront, parseTopic, withLedger, quoted,
 };

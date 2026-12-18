@@ -96,6 +96,18 @@ function isNetworkOrDevicePath(p, isWin) {
   return isWin && /^[\\/]\?\?[\\/]/.test(p);
 }
 
+// A YAML scalar written on one line: "double" (JSON-compatible escapes, as topics.js writes them),
+// 'single' ('' is a quote), or plain. A double-quoted value that doesn't decode keeps its text.
+function scalar(raw) {
+  const v = raw.trim();
+  if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) {
+    try { const out = JSON.parse(v); if (typeof out === 'string') return out; } catch { /* not JSON-shaped: fall back to the text inside the quotes */ }
+    return v.slice(1, -1);
+  }
+  if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) return v.slice(1, -1).replace(/''/g, "'");
+  return v;
+}
+
 // Front matter between the first two "---" lines: "key: value" pairs only.
 function frontMatter(text) {
   const t = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
@@ -104,7 +116,7 @@ function frontMatter(text) {
   if (!m) return { fields, body: t };
   for (const line of m[1].split(/\r?\n/)) {
     const kv = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(line);
-    if (kv) fields[kv[1]] = kv[2].replace(/^["']|["']$/g, '');
+    if (kv) fields[kv[1]] = scalar(kv[2]);
   }
   return { fields, body: t.slice(m[0].length) };
 }

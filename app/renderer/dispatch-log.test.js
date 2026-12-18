@@ -52,6 +52,22 @@ eq([log.rows[2].role, log.rows[2].repo], ['builder', 'AgentCommandCenter'], 'rol
 eq(log.rows.map((r) => r.now), ['working', 'needs you', 'pane gone'], "each row's latest state from its own pane; the old pane's late report doesn't move the resumed row");
 eq(log.skipped, 0, 'nothing skipped');
 
+process.stdout.write('dispatch-log: a resumed lane never binds back to the pane it left\n');
+{
+  for (const resumeExtra of [{ pane_id: 'old-p' }, {}]) {
+    const recs = [
+      intent(1, 'start', 'lane-r'),
+      rec(2, { kind: 'state', task_id: 'video', lane_id: 'lane-r', pane_id: 'old-p', to: 'working' }),
+      intent(3, 'resume', 'lane-r', resumeExtra),
+      rec(4, { kind: 'state', task_id: 'video', lane_id: 'lane-r', pane_id: 'old-p', to: 'gone' }), // lane-qualified, late
+      rec(5, { kind: 'state', task_id: 'video', lane_id: 'lane-r', pane_id: 'new-p', to: 'working' }),
+    ];
+    const l = L.buildDispatchLog(recs);
+    eq(l.rows.map((r) => [r.action, r.now]), [['resume', 'working'], ['start', 'working']],
+      `start, old pane working, resume${resumeExtra.pane_id ? ' (naming the old pane)' : ''}, old pane gone, new pane working: the resumed row shows the new pane's state`);
+  }
+}
+
 process.stdout.write('dispatch-log: limits and bad records\n');
 {
   const bad = L.buildDispatchLog([null, 7, { kind: 'intent', action: 'start' }, { kind: 'state', to: 'working' }, ...FIXTURE.slice(0, 2)]);

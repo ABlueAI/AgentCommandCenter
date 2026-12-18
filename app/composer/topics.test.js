@@ -62,7 +62,7 @@ process.stdout.write('topics: "new topic" and "close topic" by phrase write the 
   const r = s.handlePhrase('new topic: Video Scout captions', { repo: 'AgentCommandCenter' });
   eq([r.ok, r.action, r.topic.slug, r.topic.state, r.topic.repo, r.topic.opened], [true, 'new', 'video-scout-captions', 'working', 'AgentCommandCenter', '2026-12-09'], 'new topic is created, working');
   const text = read('Mako/Topics/video-scout-captions.md');
-  assert(/^---\nmako-topic: video-scout-captions\nname: Video Scout captions\nrepo: AgentCommandCenter\nstate: working\n/.test(text), 'the note has its front matter');
+  assert(/^---\nmako-topic: video-scout-captions\nname: "Video Scout captions"\nrepo: AgentCommandCenter\nstate: working\nnext: ""\n/.test(text), 'the note has its front matter (free text as quoted YAML scalars)');
   assert(/## Decisions[\s\S]*## Next[\s\S]*## Unsure/.test(text), 'the note has Decisions, Next and Unsure sections');
   assert(/\[\[Mako\/Topics\/video-scout-captions\|Video Scout captions\]\] · working · AgentCommandCenter/.test(read('Mako/Topics.md')), 'the index lists it');
   eq(s.handlePhrase('new topic: video scout CAPTIONS').reason, T.REASON.EXISTS, 'the same topic twice is refused');
@@ -192,6 +192,38 @@ process.stdout.write('topics: writes are atomic and refuse a linked folder\n');
   eq(fs.readFileSync(path.join(v4, 'Mako', 'Topics'), 'utf8'), 'not a folder\n', 'and left as it was');
   const noVault = store({ getVaultDir: () => path.join(TMP, 'none') }).handlePhrase('new topic: X');
   eq([noVault.ok, noVault.reason], [false, 'vault-not-readable'], 'a missing vault refuses the phrase visibly');
+}
+
+process.stdout.write('topics: free text is valid YAML; a failed index write is repaired on retry\n');
+{
+  const V5 = path.join(TMP, 'Vault5');
+  fs.mkdirSync(V5);
+  const s5 = store({ getVaultDir: () => V5 });
+  const r = s5.create('Fix: login "now" please');
+  eq(r.ok, true, 'a name with a colon and quotes is accepted');
+  const text = fs.readFileSync(path.join(V5, 'Mako', 'Topics', `${r.topic.slug}.md`), 'utf8');
+  assert(text.includes('\nname: "Fix: login \\"now\\" please"\n'), 'it is written as a double-quoted scalar, its quotes escaped');
+  s5.update('Fix: login "now" please', { next: 'check: the token' });
+  const t5 = s5.list().topics[0];
+  eq([t5.name, t5.next], ['Fix: login "now" please', 'check: the token'], 'and reads back exactly');
+  assert(fs.readFileSync(path.join(V5, 'Mako', 'Topics', `${r.topic.slug}.md`), 'utf8').includes('\nnext: "check: the token"\n'), 'the next step is quoted too');
+  eq(T.quoted('a\\b', 50), '"a\\\\b"', 'a backslash is escaped');
+  // The note saves, then the index rename fails (a locked file): the retry repairs the index.
+  const lockIndex = Object.assign(Object.create(fs), {
+    renameSync: (from, to) => { if (/Topics\.md$/.test(to)) { const e = new Error('locked'); e.code = 'EBUSY'; throw e; } return fs.renameSync(from, to); },
+  });
+  const locked = store({ fs: lockIndex, getVaultDir: () => V5 }).close('Fix: login "now" please');
+  eq([locked.ok, locked.reason], [false, T.REASON.WRITE], 'closing while the index is locked: the note is saved, the index write fails');
+  assert(/^the topic was saved; the index wasn't/.test(locked.detail), 'and says so');
+  const indexFile = path.join(V5, 'Mako', 'Topics.md');
+  assert(fs.readFileSync(indexFile, 'utf8').includes('Fix: login'), 'the index still lists the closed topic as open');
+  const retry = s5.handlePhrase('close topic Fix: login "now" please');
+  eq([retry.ok, retry.reason], [false, T.REASON.CLOSED], 'the retry is refused as already closed');
+  assert(!fs.readFileSync(indexFile, 'utf8').includes('Fix: login') && fs.readFileSync(indexFile, 'utf8').includes('None.'), 'but the index is repaired: the topic is no longer listed as open');
+  // A repair that can't write says so in the refusal.
+  fs.writeFileSync(indexFile, 'stale\n');
+  const still = store({ fs: lockIndex, getVaultDir: () => V5 }).handlePhrase('close topic Fix: login "now" please');
+  assert(/the index could not be repaired \(EBUSY\)/.test(still.detail || ''), 'when the repair fails too, the refusal names it');
 }
 
 process.stdout.write('topics: the index\n');

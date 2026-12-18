@@ -52,6 +52,10 @@
     const byLane = new Map(); // laneKey -> rows of that lane (a resume adds a row)
     const paneLane = new Map(); // pane_id -> laneKey
     const lanePane = new Map(); // laneKey -> pane_id of its latest start
+    // laneKey -> the panes a start or resume left behind. A resume names its old pane, and always
+    // runs in a new one (S76), so the old pane's late records never bind the lane again (as
+    // recovery.js foldTasks excludes `resumed_from`).
+    const leftBehind = new Map();
     let skipped = 0;
     for (const r of list) {
       if (!r || typeof r !== 'object' || typeof r.kind !== 'string') { skipped += 1; continue; }
@@ -64,7 +68,13 @@
           continue;
         }
         // A start or resume runs in a new pane (S76): the pane a resume names is the old one, so
-        // the lane waits for the first state record that ties a pane to it.
+        // the lane waits for the first state record that ties a pane to it, and never takes back
+        // the pane it left.
+        const old = new Set(leftBehind.get(key) || []);
+        if (lanePane.has(key)) old.add(lanePane.get(key));
+        if (typeof r.pane_id === 'string') old.add(r.pane_id);
+        for (const pid of old) if (paneLane.get(pid) === key) paneLane.delete(pid);
+        leftBehind.set(key, old);
         lanePane.delete(key);
         const row = {
           at: text(r.at, 40),
@@ -89,7 +99,8 @@
         let key = paneLane.get(r.pane_id);
         if (typeof r.lane_id === 'string' && typeof r.task_id === 'string') {
           const k2 = laneKey(r.task_id, r.lane_id);
-          if (!lanePane.has(k2)) { key = k2; paneLane.set(r.pane_id, key); lanePane.set(key, r.pane_id); }
+          const gone = leftBehind.get(k2);
+          if (!lanePane.has(k2) && !(gone && gone.has(r.pane_id))) { key = k2; paneLane.set(r.pane_id, key); lanePane.set(key, r.pane_id); }
         }
         if (!key) continue;
         // Only the lane's current pane moves its row (an old pane's late report is not the lane's).
