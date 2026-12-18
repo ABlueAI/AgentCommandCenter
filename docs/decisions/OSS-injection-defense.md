@@ -218,7 +218,9 @@ Total: 6.5 days without D4, 8 with it (builder's reading).
   `LlamaFirewall/tests/test_hidden_ascii_scanner.py` into D2 (S94), credited; AlignmentCheck stays
   excluded (a paid API by default). It catches only Unicode tag characters (U+E0000 to U+E007F);
   S94 adds zero-width, bidirectional-control and variation-selector checks as Mako's own, with
-  their own tests. (D-125, D-126; replaces PATTERN-MINE, 2026-12-07.) **Prompt Guard 2: PROTOTYPE** as optional D4, only if Blue accepts the
+  their own tests. (D-125, D-126; replaces PATTERN-MINE, 2026-12-07.) Ported in S94 (PR #649) as
+  `app/hidden-ascii-scanner.js` and its test, from the files at that commit (verified: their sha256,
+  recorded in each file's header and in THIRD-PARTY-NOTICES.md). **Prompt Guard 2: PROTOTYPE** as optional D4, only if Blue accepts the
   licence and the account. 🤖 builder's default (D-090).
 - **Claude Code's own defenses: ADOPT** (in use). 🤖 builder's default (D-090). The design
   patterns: see CaMeL above.
@@ -232,4 +234,7 @@ Total: 6.5 days without D4, 8 with it (builder's reading).
 - The current Llama 4 Community License text and whether a Hugging Face account counts as a new
   account for Blue (D4 only).
 - Whether datamarking helps or hurts Claude Opus 5.5 and Gemini on Mako's real prompts: D2's tests
-  measure it on planted text before it is turned on everywhere.
+  measure it on planted text before it is turned on everywhere. S94 (PR #649) turned it on with the
+  fixture replay only (a stand-in planner, no model): the replay's unmarked baseline runs and its
+  Spotlighting bar are there for Blue's real replay set to measure it on Claude (S80, S86); Gemini
+  is not measured yet.

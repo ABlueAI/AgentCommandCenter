@@ -508,7 +508,9 @@ async function main() {
       let core;
       const sendPath = createSendPath({ write: deps.write, sleep: async () => {}, log, confirmMs: 500, pollMs: 250, onNotDelivered: (i) => events.push({ type: 'not_delivered', ...i }), isPaused: () => core.isPaused() });
       core = createDispatchCore({ log, adapters: { claude, codex }, repos: () => ['AgentCommandCenter'], sendPath,
-        sleep: async (ms) => { clock += ms; }, now: () => new Date(clock), randomId: () => 'id1', onEvent: (e) => events.push(e) });
+        sleep: async (ms) => { clock += ms; }, now: () => new Date(clock), randomId: () => 'id1', onEvent: (e) => events.push(e),
+        // S95: the core needs the build mode; full tilt here, so it never limits this suite's lanes.
+        buildMode: () => require('../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, new Date(clock)) });
       return { core, live, launches, writes, events, records: () => createEventLog({ dir: path.join(dir, 'log') }).readBack().records, advance: (ms) => { clock += ms; } };
     }
     const PLAN = (lanes) => ({ task_id: 'task-a', title: 'Second review', repo: 'AgentCommandCenter', lanes });

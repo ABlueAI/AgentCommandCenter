@@ -533,6 +533,9 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-btn-primary:hover { background: var(--mk-accent); filter: brightness(1.1); }
 /* Top-bar status pieces and the banners. The usage chip is today's S11 panel, moved into the shell. */
 .mk-status { display: flex; align-items: center; gap: 8px; }
+/* S95: the build mode switch (build-mode-switch.js); its tone says how far from steady it is. */
+.mk-build-mode[data-tone="hot"] { color: var(--mk-status-working); }
+.mk-build-mode[data-tone="warn"], .mk-build-mode[data-tone="bad"] { color: var(--mk-status-needs); }
 .mk-status .usage-panel { margin-right: 4px; color: var(--mk-ink-muted); }
 .mk-status .usage-panel.usage-warn { color: var(--mk-status-needs); }
 .mk-status .usage-window { font: 600 12.5px/18px var(--mk-mono); font-variant-numeric: tabular-nums; }
