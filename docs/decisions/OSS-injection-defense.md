@@ -205,6 +205,14 @@ Total: 6.5 days without D4, 8 with it (builder's reading).
   different commits, as the 2026-12-07 audit relayed them; S92's PR checks that the tests at
   `9be7ded` match the code at `3ed5159` before porting either, and pins both at one commit if they
   differ. (D-125, D-126; replaces PATTERN-MINE, 2026-12-07.)
+  **S92's pin check (2026-12-10):** `security.py` is byte-identical at both commits (sha256
+  `afed3237…4160`), and `test_security.py` differs between them only in type-checker comments
+  (`ty: ignore[unresolved-attribute]` against `ty: ignore[missing-attribute]`), so code and tests
+  are both pinned at `3ed5159` (verified: both files fetched from raw.githubusercontent.com at each
+  commit and compared with `sha256sum` and `diff`, S92's PR). The port is
+  `app/composer/trust-labels.js` with its tests in `app/composer/trust-labels.test.js`, credited in
+  THIRD-PARTY-NOTICES.md; no package is installed, so the pin-and-scan step has nothing to install
+  (China-origin check: pass, the code ships no model).
 - **CaMeL and the design patterns** (Beurer-Kellner et al., Willison): **no verdict** (vocabulary
   for S92 to S94). CaMeL's code is an unmaintained research artifact (its README, at `f083b6b`).
   (D-125, D-126; replaces PATTERN-MINE, 2026-12-07.)
