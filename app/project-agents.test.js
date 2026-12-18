@@ -484,14 +484,17 @@ if (sharedBlocks.length > 0) {
     && dec.includes('| **D-157: the workers run every 4 hours.**') && dec.includes('| **D-159: no new rules after #705 and this PR.**') && dec.includes('"Yes, all three"')
     && dec.includes('## 2026-12-17: one main chat; a final security check on sensitive PRs (D-155, D-156)'),
     'docs/DECISIONS.md records D-155 to D-159 with Blue\'s words');
-  // D-160 (Blue, 2026-12-17): the whole first read may be up to 50K tokens; R7 drops its 8K target.
+  // D-160 (Blue, 2026-12-17): the first read may be large; 80K is the ceiling, the trim goes back to about 40K to 50K, no 8K target.
   assert(dec.includes('## 2026-12-17: the first read may be large; no bare-bones target (D-160)')
-    && dec.includes('25k is fine 50k is fine 200k is not fine.') && dec.includes('i didnt say lets move to bare bones.'),
+    && dec.includes('25k is fine 50k is fine 200k is not fine.') && dec.includes('i didnt say lets move to bare bones.')
+    && dec.includes('80k should be the current limit and i should be notified when we reach it.') && dec.includes("**D-160, Blue's correction: 80K is the ceiling, not 50K.**"),
     'docs/DECISIONS.md records D-160 with Blue\'s words');
   const r7 = (plan.match(/^\| R7 \|.*$/m) || [''])[0];
-  assert(r7.includes('passes 50K tokens (D-160') && r7.includes('Before R7 restarts, its builder checks this limit against D-160.')
-    && !r7.includes('about 8K tokens') && !r7.includes('22K tokens') && r7.includes('bloat moved to the masters'),
-    'docs/PLAN-1.1.md: R7 has one 50K-token limit on the whole first read and no 8K target (D-160)');
+  assert(r7.includes('reaches 80K tokens, `node scripts/brain.js brief` prints a WARNING that the main chat passes to Blue')
+    && r7.includes('the trim brings the first read back to about 40K to 50K; between about 50K and 80K nothing happens (D-160')
+    && r7.includes("when the brief doesn't print the WARNING at 80K tokens, or when a trim leaves the first read above about 50K (D-160)")
+    && !r7.includes('plus 20%') && !r7.includes('passes 50K') && !r7.includes('about 8K tokens') && !r7.includes('22K tokens') && r7.includes('bloat moved to the masters'),
+    'docs/PLAN-1.1.md: R7 triggers at an 80K whole-read ceiling, tells Blue, trims back to about 40K to 50K, and has no 8K target (D-160)');
   const runner = fs.readFileSync(path.join(repoRoot, 'docs', 'RUNNER.md'), 'utf8').replace(/\s+/g, ' ');
   assert(runner.includes("run on review run 1 only, apart from `security-reviewer`'s final security check"), 'docs/RUNNER.md names the final security check (D-156)');
   const decisions = fs.readFileSync(path.join(repoRoot, 'docs', 'DECISIONS.md'), 'utf8');
