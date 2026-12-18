@@ -1393,6 +1393,16 @@ open as the list of small month-one follow-ups that any session can pick up (gap
 unless they pass the 1.1 test and Blue says so; from 2026-12-01, unless they are vital to security
 (Blue, 2026-11-21).
 
+**Business skills from Anthropic's Small Business plugin, per project** (Blue, 2026-12-17: "we need
+to add the small business skills back. that helps the most with ensuring we get the right
+outcomes"; "can we please at least store the knowledge of it into a file somewhere so it isnt lost
+forever when we start to build 1.2. i will need it then."). A 1.2 item. How it is built is the
+builder's reading, for Blue to confirm: business panes get the skills Blue picks from the plugin,
+each with only the connectors its project needs, on top of per-project connector switching
+(proposed as the 1.2 queue's first item in PR #699). The record of all 44
+skills and 35 connectors, pinned to the plugin's source commit, with Blue's picks once he gives
+them: docs/research/SMALL-BUSINESS-SKILLS.md (PR #708).
+
 Held (Blue's choice, 2026-10-23; docs/DECISIONS.md): appointment prep and a morning lead brief, for
 the HighLevel pipeline. Not scheduled; a later plan change adds them when Blue says go.
 
@@ -1452,3 +1462,4 @@ does both) · Vibe Kanban (removed in 1.0).
 - 2026-12-17 (PR #705; proposed, pending Blue): R7 (files that trim themselves) keeps every docs/DECISIONS.md entry of the last 14 days in the working file, and its size test doesn't count the brief's word-for-word section of those decisions (D-154; docs/DECISIONS.md, 2026-12-17; Blue: "Start the rule fix"). No other row changes.
 - 2026-12-17 (PR #709; proposed, pending Blue): R6 (rule guards, PR #676) is parked, `HOLD (Blue)`, until Blue says so, and R7 waits with it through its Needs (D-158; docs/DECISIONS.md, 2026-12-17; Blue: "Yes, all three"). This replaces D-150's R6 finishing alongside the build. No other row changes.
 - 2026-12-17 (PR #709; proposed, pending Blue): R7's size trigger becomes one ceiling on the whole first read, 80K tokens, in place of each file's size plus 20%: at 80K the brief warns and Blue is told, and the trim brings the first read back to about 40K to 50K. Its "about 8K tokens" target for AGENTS.md is dropped (D-160; docs/DECISIONS.md, 2026-12-17; Blue: "80k should be the current limit and i should be notified when we reach it.").
+- 2026-12-17 (PR #708; proposed, pending Blue): the 1.2 queue ("Month two and later") gets the item "Business skills from Anthropic's Small Business plugin, per project", on Blue's word (2026-12-17), pointing to the new record docs/research/SMALL-BUSINESS-SKILLS.md. No row or count changes.
