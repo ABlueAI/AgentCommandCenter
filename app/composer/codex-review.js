@@ -237,7 +237,9 @@ const bad = (reason) => ({ receipt_state: 'unreadable', reason: sliceWhole(reaso
 // Codex. The lane watch tells Blue and the next read tries again.
 const readError = (reason) => ({ receipt_state: 'unreadable', why: 'read_error', reason: sliceWhole(reason, 300) });
 
-// read: createReviewFiles().read(); ctx.paneGone: the pane is closed.
+// read: createReviewFiles().read(); ctx.paneGone: the pane is closed; ctx.verdicts: the run is S91's
+// claim cross-check, whose answer is one verdict line per claim (claim-check.js crossCheckVerdicts
+// reads them and names every claim it can't), so it is not read as code-review findings.
 // -> { receipt_state: 'none' } while Codex runs, { receipt_state: 'ok', receipt } when it passed,
 //    or { receipt_state: 'unreadable', reason } with a named reason; plus `text` when there was output.
 function reviewResult(read, ctx) {
@@ -269,7 +271,7 @@ function reviewResult(read, ctx) {
   }
   // A finished review whose findings Mako can't read is unreadable, not a pass: the card, the lane
   // watch and the Composer then all see the same failure (#659).
-  if (parsed.receipt.outcome === 'done') {
+  if (parsed.receipt.outcome === 'done' && !(ctx && ctx.verdicts === true)) {
     const unread = unrecognised(findingsOf(text));
     if (unread) return withText(bad(unread));
   }

@@ -185,5 +185,66 @@ process.stdout.write('\nS81: the Shark section\'s choices\n');
   for (const bad of ['90', 60, 'MAX', '', {}, true]) eq(N.normalizeSharkFrameRate(bad), { rate: '30', fellBack: true }, `${JSON.stringify(bad)}: 30 fps, reported`);
 }
 
-process.stdout.write(`\nshell-nav: ${passed} passed, ${failed} failed\n`);
-if (failed) process.exit(1);
+process.stdout.write('\nSettings: the shark frame rate reaches the shark (setSharkFrameRate, run as written)\n');
+const sharkRateChecks = (async () => {
+  const vm = require('vm');
+  const src = require('fs').readFileSync(require('path').join(__dirname, 'shell-nav.js'), 'utf8');
+  const slice = (start, endMarker) => { const a = src.indexOf(start); const b = src.indexOf(endMarker, a); assert(a > 0 && b > a, `shell-nav.js has ${start.trim()}`); return src.slice(a, b); };
+  const rates = slice('  const SHARK_FRAME_RATES = Object.freeze([', ']);') + ']);';
+  // Line ends may be CRLF (Windows checkout), so slice up to the next function, not to a newline.
+  const kind = slice('  function errorKind(e) {', '  function h(doc, tag, opts, children) {');
+  const fn = slice('    function setSharkFrameRate(rate) {', '    // A row that gives a switch its effect');
+  const make = (onRate, saveOk) => {
+    const ctx = { logs: [], saved: [], Promise, String, Object };
+    ctx.sharkRateSel = { value: '30' };
+    ctx.sharkStatus = { textContent: '' };
+    ctx.state = { sharkFrameRate: '30' };
+    ctx.deps = onRate === undefined ? {} : { onSharkFrameRate: onRate };
+    ctx.log = (l) => ctx.logs.push(l);
+    ctx.save = (p) => { ctx.saved.push(p); return Promise.resolve(saveOk !== false); };
+    vm.createContext(ctx);
+    ctx.set = vm.runInContext(`(function () { ${rates}\n${kind}\n${fn}\n return setSharkFrameRate; })()`, ctx);
+    return ctx;
+  };
+  const settle = () => new Promise((r) => setImmediate(r));
+
+  const taken = [];
+  const ok = make((r) => { taken.push(r); return true; });
+  eq(ok.set('60'), true, 'a listed rate is taken');
+  await settle();
+  eq([taken, ok.sharkStatus.textContent, ok.saved], [['60'], '', [{ uiSharkFrameRate: '60' }]], 'a running shark takes it at once, it is saved, and the status stays empty');
+
+  const later = make(() => 'not-started');
+  later.set('120'); await settle();
+  assert(/next starts it/.test(later.sharkStatus.textContent), 'a shark not started yet: it says when the shark takes it');
+
+  const refused = make(() => false);
+  refused.set('144'); await settle();
+  assert(/not applied/.test(refused.sharkStatus.textContent) && !/next starts it/.test(refused.sharkStatus.textContent), 'a running shark that refuses: "not applied", never "next starts it"');
+  assert(refused.logs.some((l) => /REFUSED: the running shark refused/.test(l)), 'and Logs says so');
+
+  const thrower = make(() => { const e = new TypeError('C:\\Users\\blue\\x'); throw e; });
+  thrower.set('60'); await settle();
+  assert(/not applied/.test(thrower.sharkStatus.textContent), 'a shark that throws: "not applied"');
+  assert(thrower.logs.some((l) => /REFUSED: the shark could not take the frame rate \(TypeError\)/.test(l)), 'and Logs names the error kind');
+  assert(!thrower.logs.join('').includes('Users'), 'never the error message');
+
+  const unsaved = make(() => true, false);
+  unsaved.set('60'); await settle();
+  assert(/Not saved/.test(unsaved.sharkStatus.textContent), 'a failed save says "Not saved"');
+
+  const bad = make(() => true);
+  eq(bad.set('90'), false, 'a rate not on the list is refused');
+  eq([bad.sharkRateSel.value, bad.saved.length], ['30', 0], 'the select goes back and nothing is saved');
+
+  // app.js hands the clock's own answer back, and 'not-started' before the shark runs; startShark
+  // reads the saved rate.
+  const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+  assert(/onSharkFrameRate: \(rate\) => \(sharkClock \? sharkClock\.setFrameRate\(rate\) : 'not-started'\)/.test(appSrc), 'app.js answers not-started until the shark has started');
+  assert(/sharkFrameRate/.test(appSrc.slice(appSrc.indexOf('function startShark('), appSrc.indexOf('function startShark(') + 4000)), 'startShark reads the saved frame rate');
+})();
+
+sharkRateChecks.then(() => {
+  process.stdout.write(`\nshell-nav: ${passed} passed, ${failed} failed\n`);
+  if (failed) process.exit(1);
+}, (e) => { process.stdout.write(`\nshell-nav: the frame-rate checks threw: ${e && e.message}\n`); process.exit(1); });

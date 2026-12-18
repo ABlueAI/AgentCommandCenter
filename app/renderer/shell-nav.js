@@ -600,13 +600,22 @@
       }
       state.sharkFrameRate = r;
       sharkRateSel.value = r;
-      let applied = true;
+      // onSharkFrameRate answers 'not-started' when the shark isn't running yet (it reads the saved
+      // rate when it starts), false when the running shark refused the rate, and throws on a fault.
+      let outcome = 'applied';
       if (typeof deps.onSharkFrameRate === 'function') {
-        try { applied = deps.onSharkFrameRate(r) !== false; }
-        catch { applied = false; }
+        try {
+          const res = deps.onSharkFrameRate(r);
+          outcome = res === 'not-started' ? 'not-started' : res === false ? 'refused' : 'applied';
+        } catch (e) {
+          outcome = 'failed';
+          log(`[shell] REFUSED: the shark could not take the frame rate (${errorKind(e)})\n`);
+        }
       }
-      if (!applied) log('[shell] the shark did not take the new frame rate; it applies when the brain tab next starts the shark\n');
-      sharkStatus.textContent = applied ? '' : 'Saved. The shark takes it when the brain tab next starts it.';
+      if (outcome === 'refused') log('[shell] REFUSED: the running shark refused the new frame rate; it keeps its current one\n');
+      sharkStatus.textContent = outcome === 'applied' ? ''
+        : outcome === 'not-started' ? 'Saved. The shark takes it when the brain tab next starts it.'
+          : 'Saved, but not applied: the shark did not take it. Details in Logs.';
       save({ uiSharkFrameRate: r }).then((ok) => { if (!ok) sharkStatus.textContent = 'Not saved: the settings file could not be written. Details in Logs.'; });
       return true;
     }

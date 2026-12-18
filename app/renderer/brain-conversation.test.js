@@ -122,8 +122,8 @@ process.stdout.write('\nNode marks: receipt unreadable, no receipt, long run (V4
   // return (Long run depends on the clock), and a refused read clears them.
   const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
   const refresh = appSrc.slice(appSrc.indexOf('function brainConvoRefresh('));
-  const showAt = refresh.indexOf('brainMarksShow(conv, records)');
-  assert(showAt > 0 && showAt < refresh.indexOf('if (key === brainConvoKey) return;'), 'brainConvoRefresh sets the marks before it skips an unchanged log');
+  const showAt = refresh.indexOf('brainMarksShow(conv, Array.isArray(res.paneRecords) ? res.paneRecords : records)');
+  assert(showAt > 0 && showAt < refresh.indexOf('if (key === brainConvoKey) {'), 'brainConvoRefresh sets the marks before it skips an unchanged log');
   const refused = appSrc.slice(appSrc.indexOf('function brainConvoRefused('), appSrc.indexOf('function brainConvoRefresh('));
   assert(/brainStage\.setMarks\(new Map\(\)\)/.test(refused), 'a refused log read clears the marks');
   const show = appSrc.slice(appSrc.indexOf('function brainMarksShow('), appSrc.indexOf('function brainConvoRefused('));
@@ -245,7 +245,7 @@ process.stdout.write('\nThe shark\'s state (S2)\n');
   assert(/sharkListening = st === 'recording';\s*sharkStateApply\(\);/.test(appSrc), 'the dictation status sets Listening through sharkStateApply');
   const refresh = appSrc.slice(appSrc.indexOf('function brainConvoRefresh('));
   const feedAt = refresh.indexOf('sharkLogRecords = records;');
-  assert(feedAt > 0 && feedAt < refresh.indexOf('if (key === brainConvoKey) return;'), 'each good log read feeds the shark before the unchanged-log early return');
+  assert(feedAt > 0 && feedAt < refresh.indexOf('if (key === brainConvoKey) {'), 'each good log read feeds the shark before the unchanged-log early return');
   const refused = appSrc.slice(to, appSrc.indexOf('function brainConvoRefresh('));
   assert(/sharkLogRecords = \[\];\s*sharkStateApply\(\);/.test(refused), 'a refused read drops the log part of the shark\'s state');
 }
@@ -314,6 +314,123 @@ process.stdout.write('\nDOM: the plan card\n');
   eq(bel.all((n) => n.attrs['data-lane-check'] === 'failed').length, 1, 'the lane check line says it did not pass');
 }
 
+process.stdout.write('\nDOM: the plan card, every button and its handler\n');
+let planHandlerChecks = Promise.resolve();
+{
+  const card = C.planCard(PLAN_IN, PLAN_OUT).card;
+  const btnOf = (el) => (action, lane) => el.all((n) => n.attrs['data-action'] === action && (!lane || n.attrs['data-lane'] === lane))[0];
+  const statusOf = (el) => el.all((n) => n.attrs['data-plan-status'] !== undefined)[0];
+  const whyOf = (el) => el.all((n) => n.attrs['data-why'] !== undefined)[0];
+  const noReason = clone(card); noReason.why = '';
+
+  // Edit and Why? act only on Blue's own click, like Start.
+  const seen = [];
+  const sx = C.renderPlanCard(doc, noReason, { onEdit: (id) => seen.push(['edit', id]), onWhy: (q) => seen.push(['why', q]) }, {});
+  btnOf(sx)('edit', 'lane-1').fire('click', SYNTHETIC);
+  btnOf(sx)('why').fire('click', SYNTHETIC);
+  eq(seen.length, 0, 'a synthetic click on Edit or Why? reaches no handler');
+  assert(/Only your own click acts on this card/.test(statusOf(sx).textContent), 'and the card says why');
+  eq(whyOf(sx).textContent, '', 'and Why? shows no "Asking" line');
+
+  // No handler wired: every button says so instead of doing nothing.
+  const bare = C.renderPlanCard(doc, noReason, {}, {});
+  btnOf(bare)('start', 'lane-1').fire('click', TRUSTED);
+  assert(/not-wired/.test(statusOf(bare).textContent), 'Start with no handler says not-wired');
+  statusOf(bare).textContent = '';
+  btnOf(bare)('startAll').fire('click', TRUSTED);
+  assert(/not-wired/.test(statusOf(bare).textContent) && !/Starting/.test(statusOf(bare).textContent), 'Start all with no handler says not-wired, never "Starting"');
+  statusOf(bare).textContent = '';
+  btnOf(bare)('edit', 'lane-1').fire('click', TRUSTED);
+  assert(/not-wired/.test(statusOf(bare).textContent), 'Edit with no handler says not-wired');
+  btnOf(bare)('why').fire('click', TRUSTED);
+  assert(/not-wired/.test(whyOf(bare).textContent) && !/Asking/.test(whyOf(bare).textContent), 'Why? with no handler says not-wired, never "Asking Mako why"');
+
+  // A handler that throws is shown at once.
+  const thrower = C.renderPlanCard(doc, card, { onStart: () => { throw new Error('boom'); } }, {});
+  btnOf(thrower)('start', 'lane-1').fire('click', TRUSTED);
+  assert(/handler-failed/.test(statusOf(thrower).textContent), 'a handler that throws shows handler-failed');
+
+  // A refusal or a rejection from the handler comes back to the card.
+  const refused = C.renderPlanCard(doc, card, { onStart: () => Promise.resolve({ ok: false, reason: 'tier-needs-start' }) }, {});
+  btnOf(refused)('start', 'lane-1').fire('click', TRUSTED);
+  const rejected = C.renderPlanCard(doc, card, { onStartAll: () => Promise.reject(new Error('pipe closed')) }, {});
+  btnOf(rejected)('startAll').fire('click', TRUSTED);
+  const whyRejected = C.renderPlanCard(doc, noReason, { onWhy: () => Promise.reject(new Error('no composer')) }, {});
+  btnOf(whyRejected)('why').fire('click', TRUSTED);
+  eq(whyOf(whyRejected).textContent, 'Asking Mako why…', 'Why? with a wired handler says it is asking');
+  const okCard = C.renderPlanCard(doc, card, { onStart: () => Promise.resolve({ ok: true }) }, {});
+  btnOf(okCard)('start', 'lane-1').fire('click', TRUSTED);
+  planHandlerChecks = new Promise((resolve) => setImmediate(resolve)).then(() => {
+    assert(/tier-needs-start/.test(statusOf(refused).textContent), 'a refusal from the handler is shown on the card');
+    assert(/handler-failed/.test(statusOf(rejected).textContent), 'a rejected Start all shows handler-failed');
+    assert(/handler-failed/.test(whyOf(whyRejected).textContent), 'a rejected Why? replaces "Asking Mako why" with handler-failed');
+    eq(statusOf(okCard).textContent, '', 'an accepted start leaves the status empty');
+  });
+}
+
+process.stdout.write('\nThe conversation column: refusals and fixed lines (app.js brainConvoRefresh, run as written)\n');
+const convoRefreshChecks = (async () => {
+  const vm = require('vm');
+  const appSrc = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+  const from = appSrc.indexOf('let brainConvoBusy = false;');
+  const to = appSrc.indexOf('function brainTabShowing(');
+  assert(from > 0 && to > from, 'app.js has the conversation column code before brainTabShowing');
+  const host = new Node('div');
+  host.replaceChildren = (n) => { host.children = []; host._text = ''; host.appendChild(n); };
+  const ctx = { window: { ccBrainConversation: C }, document: doc, logs: [], answer: null, Promise, Error, String, Number, Array, Map, Object, setTimeout };
+  ctx.appendLog = (l) => ctx.logs.push(l);
+  ctx.cc = { composerLogRead: () => (typeof ctx.answer === 'function' ? ctx.answer() : Promise.resolve(ctx.answer)) };
+  ctx.sharkClock = { setState: () => {} };
+  ctx.brainStage = { convoLogHost: host, setShark: () => {}, setMarks: () => true };
+  vm.createContext(ctx);
+  const refresh = vm.runInContext(`(function () { ${appSrc.slice(from, to)}
+    return brainConvoRefresh; })()`, ctx);
+  const settle = () => new Promise((r) => setImmediate(() => setImmediate(r)));
+  const entries = (kind) => host.all((n) => n.attrs['data-entry'] === kind);
+  const run = async (answer) => { ctx.answer = answer; refresh(); await settle(); };
+
+  await run({ ok: true, records: FIXTURES.events, unreadable: 0 });
+  assert(entries('message').length > 0, 'a good read draws the conversation');
+  await run({ ok: false, reason: 'composer-log-not-open' });
+  eq(entries('refused').length, 1, 'a refused read draws the refused line');
+  assert(/composer-log-not-open/.test(host.textContent), 'with its reason');
+  eq(entries('message').length, 0, 'and no message from the last good read is left');
+  await run({ ok: false, reason: '<b>Bad Reason</b>' });
+  assert(/\(read-failed\)/.test(host.textContent) && !/Bad Reason/.test(host.textContent), 'a reason with markup or capitals is shown as read-failed');
+  await run({ ok: true, records: [], unreadable: 0 });
+  assert(/No conversation with Mako yet\./.test(host.textContent), 'an empty log says so');
+  await run({ ok: true, records: [], unreadable: 0, truncated: true });
+  assert(/Older entries are in the vault note/.test(host.textContent), 'a cut-off log says where the older entries are');
+
+  ctx.logs.length = 0;
+  const gone = () => { const e = new Error('C:\\Users\\blue\\secret path'); e.code = 'EACCES'; return Promise.reject(e); };
+  await run(gone);
+  await run(gone);
+  assert(/\(read-failed\)/.test(host.textContent), 'a rejected read shows read-failed');
+  eq(ctx.logs.length, 1, 'and it is logged once per failure run, not every refresh');
+  assert(/could not be read \(read-failed: Error EACCES\)/.test(ctx.logs[0] || ''), 'with the error\'s kind and code in Logs');
+  assert(!/secret path/.test(ctx.logs.join('')), 'never its message, which may hold a path');
+
+  await run({ ok: true, records: FIXTURES.events, unreadable: 0 });
+  const realConversation = C.conversation;
+  ctx.window.ccBrainConversation = Object.assign({}, C, { conversation: () => { throw new TypeError('draw bug'); } });
+  ctx.logs.length = 0;
+  const newer = { ok: true, records: FIXTURES.events.concat([ev(99, 0, { kind: 'message', from: 'blue', text: 'new' })]), unreadable: 0 };
+  await run(newer);
+  await run(newer);
+  assert(/\(draw-failed\)/.test(host.textContent), 'a bug while drawing shows draw-failed, not read-failed');
+  eq(ctx.logs.filter((l) => /draw-failed/.test(l)).length, 1, 'a drawing bug that lasts is logged once, not every refresh');
+  assert(/could not be drawn \(draw-failed: TypeError\)/.test(ctx.logs.join('')), 'and Logs names it with the error\'s kind');
+  ctx.window.ccBrainConversation = Object.assign({}, C, { conversation: realConversation });
+
+  ctx.window.ccBrainConversation = undefined;
+  ctx.logs.length = 0;
+  refresh(); refresh();
+  assert(/conversation-module-missing/.test(host.textContent), 'a missing module shows its reason in the column');
+  eq(ctx.logs.length, 1, 'and writes one Logs line');
+  assert(/conversation-module-missing: brain-conversation\.js did not load/.test(ctx.logs[0] || ''), 'naming what is missing');
+})();
+
 process.stdout.write('\nDOM: the conversation\n');
 {
   const el = C.renderEntries(doc, C.conversation(FIXTURES.events.concat([{ bad: true }])));
@@ -325,5 +442,7 @@ process.stdout.write('\nDOM: the conversation\n');
   assert(evil.textContent.includes('<img src=x onerror=alert(1)>'), 'markup in a message is shown as text (textContent only)');
 }
 
-process.stdout.write(`\nbrain-conversation: ${passed} passed, ${failed} failed\n`);
-if (failed) process.exit(1);
+Promise.all([planHandlerChecks, convoRefreshChecks]).then(() => {
+  process.stdout.write(`\nbrain-conversation: ${passed} passed, ${failed} failed\n`);
+  if (failed) process.exit(1);
+}, (e) => { process.stdout.write(`\nbrain-conversation: the handler checks threw: ${e && e.message}\n`); process.exit(1); });

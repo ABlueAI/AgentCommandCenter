@@ -13,6 +13,9 @@ Claude-specific notes:
   triggers AGENTS.md "The shared brain" lists, or when the script fails (then say so). The exception:
   a PR sweeper fire whose change-check finds nothing changed, which stops there (AGENTS.md "The
   shared brain").
+- Write each correction Blue gives into the repo when he gives it, not at the end: context can be
+  compacted at any time, and a correction kept only in chat is lost (AGENTS.md "Blue's corrections
+  land the same day").
 - In cloud sessions, stay subscribed to your own PR and fix CI failures and review findings until it
   is green, then update the TLDR and mark it ready.
 - `.claude/settings.json` denies merge and push-to-main tools. Do not work around it.

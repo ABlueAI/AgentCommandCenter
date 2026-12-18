@@ -409,14 +409,18 @@
     'waits-for-lane': 'This lane runs after another that hasn\'t finished.',
     'agent-cap': 'Three agents are already running for this task.',
     'nothing-to-start': 'No lane can start now.',
-    'not-blue': 'Only your own click starts a lane.',
+    'not-blue': 'Only your own click acts on this card.',
+    'not-wired': 'Not done: this button isn\'t connected to Mako yet (not-wired).',
+    'handler-failed': 'Not done: Mako could not take it (handler-failed).',
   });
 
   function refusalWords(reason) { return REFUSAL_WORDS[reason] || `Not started (${str(reason, 80)}).`; }
 
   /**
-   * Draw a plan card. handlers: onStart(laneId), onStartAll(), onEdit(laneId), onWhy(). Start and
-   * start all run only on Blue's own click (isBlueClick); a synthetic click shows why it did nothing.
+   * Draw a plan card. handlers: onStart(laneId), onStartAll(), onEdit(laneId), onWhy(). Every
+   * button (Start, Start all, Edit, Why?) acts only on Blue's own click (isBlueClick); a synthetic
+   * click shows why it did nothing. A handler that isn't wired says "not-wired" on the card, and a
+   * handler's refusal ({ ok: false, reason }) or rejection is shown on the card too.
    * started: lane_id -> state, as for startCall.
    */
   function renderPlanCard(doc, card, handlers, started) {
@@ -429,6 +433,17 @@
     el.appendChild(h(doc, 'h3', 'mk-card-title', card.title));
     const status = h(doc, 'p', 'mk-meta mk-plan-status', '', { 'aria-live': 'polite', 'data-plan-status': '' });
     const say = (t) => { status.textContent = t; };
+    // Call a wired handler and show its refusal or rejection on the card; say so when it isn't wired.
+    const callHandler = (name, args, onMissing) => {
+      if (typeof hd[name] !== 'function') { onMissing(refusalWords('not-wired')); return false; }
+      let out;
+      try { out = hd[name](...args); } catch (err) { onMissing(refusalWords('handler-failed')); return false; }
+      Promise.resolve(out).then(
+        (r) => { if (r && r.ok === false) onMissing(refusalWords(typeof r.reason === 'string' ? r.reason : 'refused')); },
+        () => { onMissing(refusalWords('handler-failed')); },
+      );
+      return true;
+    };
     const list = h(doc, 'ol', 'mk-plan-lanes');
     for (const r of card.rows) {
       const st = stateOf(started, r.lane_id);
@@ -448,11 +463,14 @@
           if (!isBlueClick(e)) { say(refusalWords('not-blue')); return; }
           const res = startCall(card, r.lane_id, started);
           if (!res.ok) { say(refusalWords(res.reason)); return; }
-          if (typeof hd.onStart === 'function') hd.onStart(r.lane_id, res.calls);
+          callHandler('onStart', [r.lane_id, res.calls], say);
         });
         acts.appendChild(start);
         const edit = h(doc, 'button', 'mk-btn', 'Edit', { type: 'button', 'data-action': 'edit', 'data-lane': r.lane_id });
-        edit.addEventListener('click', () => { if (typeof hd.onEdit === 'function') hd.onEdit(r.lane_id); });
+        edit.addEventListener('click', (e) => {
+          if (!isBlueClick(e)) { say(refusalWords('not-blue')); return; }
+          callHandler('onEdit', [r.lane_id], say);
+        });
         acts.appendChild(edit);
       }
       li.appendChild(acts);
@@ -467,16 +485,18 @@
       if (!isBlueClick(e)) { say(refusalWords('not-blue')); return; }
       const res = startAllCalls(card, started);
       if (!res.ok) { say(refusalWords(res.reason)); return; }
+      if (!callHandler('onStartAll', [res.calls], say)) return;
       if (res.waiting.length) say(`Starting ${res.calls.length}; ${res.waiting.join(', ')} wait${res.waiting.length === 1 ? 's' : ''} for their turn.`);
-      if (typeof hd.onStartAll === 'function') hd.onStartAll(res.calls);
     });
     actions.appendChild(all);
     const why = h(doc, 'button', 'mk-btn', 'Why?', { type: 'button', 'data-action': 'why' });
     const whyLine = h(doc, 'p', 'mk-meta mk-plan-why', '', { 'data-why': '' });
-    why.addEventListener('click', () => {
+    why.addEventListener('click', (e) => {
+      if (!isBlueClick(e)) { say(refusalWords('not-blue')); return; }
       const res = whyAnswer(card);
-      if (res.show) whyLine.textContent = res.show;
-      else { whyLine.textContent = 'Asking Mako why…'; if (typeof hd.onWhy === 'function') hd.onWhy(res.ask); }
+      if (res.show) { whyLine.textContent = res.show; return; }
+      const showWhy = (t) => { whyLine.textContent = t; };
+      if (callHandler('onWhy', [res.ask], showWhy)) whyLine.textContent = 'Asking Mako why…';
     });
     actions.appendChild(why);
     el.appendChild(actions);
