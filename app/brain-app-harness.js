@@ -280,7 +280,7 @@ async function scenarioStage() {
 
 // S82: a fixture vault with a brief for today, a decision, a session note with an Unsure line and a
 // planted note for search. Removed when the harness ends.
-const knowsFixture = { root: null, dir: '', opened: [] };
+const knowsFixture = { root: null, dir: '', opened: [], today: '' };
 function makeKnowsVault() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-brain-knows-'));
   const vault = path.join(root, 'Vault');
@@ -288,11 +288,14 @@ function makeKnowsVault() {
   const d = new Date();
   const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   put(`Mako/Briefs/${today}.md`, '# Morning brief\n- First: the harness brief line\n');
-  put('Mako/Decisions.md', '- 2026-12-07 · The harness decision line\n');
+  // Dated today: the panel shows the 12 newest decisions, the app's own docs/DECISIONS.md included,
+  // so a fixed past date drops off the list as the real log grows.
+  put('Mako/Decisions.md', `- ${today} · The harness decision line\n`);
   put('Mako/Tasks/2026-12/2026-12-08 A-1 Harness task.md', '---\ntitle: Harness task note\ndate: 2026-12-08\n---\n\n## Unsure\n- The harness unsure line\n');
   put('Notes/Planted.md', 'the axolotl almanac\n');
   knowsFixture.root = root;
   knowsFixture.dir = vault;
+  knowsFixture.today = today;
 }
 const DISPATCH_BRIEF = `Add captions to Video Scout\n${'Context for the worker, long enough for the brief schema. '.repeat(5)}`;
 
@@ -314,6 +317,7 @@ async function scenarioKnows() {
   await run(`window.__t.waitFor(() => !document.getElementById('makoKnows').hidden && document.querySelectorAll('#makoKnows [data-section]').length >= 6)`);
   out.sections = await run(`[...document.querySelectorAll('#makoKnows [data-section]')].map((n) => n.getAttribute('data-section'))`);
   out.panelText = await run(`document.getElementById('makoKnows').textContent`);
+  out.decisionDate = knowsFixture.today;
   out.links = await run(`[...document.querySelectorAll('#makoKnows [data-link]')].map((n) => n.getAttribute('data-link'))`);
   // Search finds the planted note (typed value, then Blue's click on Search).
   await run(`document.querySelector('#makoKnows .mk-knows-query').value = 'axolotl'; true`);

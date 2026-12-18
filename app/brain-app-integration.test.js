@@ -153,7 +153,8 @@ process.stdout.write('\nS82: "What Mako knows", Topics and the dispatch log\n');
   eq(K.sections, ['brief', 'decisions', 'sessions', 'unsure', 'topics', 'search'], "Blue's click opens it with every section");
   const text = K.panelText || '';
   assert(text.includes('First: the harness brief line'), "today's brief from the fixture vault");
-  assert(text.includes('2026-12-07 · The harness decision line'), 'a decision with its date');
+  assert(/^\d{4}-\d{2}-\d{2}$/.test(K.decisionDate || '') && text.includes(`${K.decisionDate} · The harness decision line`),
+    `a decision with its date (dated ${K.decisionDate}, today, so the real log's newer entries never push it off)`);
   assert(text.includes('Harness task note'), 'a session note');
   assert(text.includes('The harness unsure line'), '"What Mako is unsure of"');
   assert((K.links || []).includes('Mako/Tasks/2026-12/2026-12-08 A-1 Harness task.md'), 'lines link their real files');
