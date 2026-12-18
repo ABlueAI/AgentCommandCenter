@@ -32,7 +32,7 @@ register these same schemas with the MCP SDK, so a tool can't drift from its con
 | `wait` | 1 to 8 `pane_ids`, `timeout_seconds` (1 to 3,600) | `timed_out`, `statuses` |
 | `interrupt` | `pane_id` | `pane_id`, `sent: "esc"` (never a kill) |
 | `pause_all` | nothing | `paused: true`, `since` |
-| `read_receipt` | `pane_id` | `pane_id`, `receipt_state` (`ok`, `unreadable`, `none`), the `receipt` exactly when `ok`, a `reason` exactly when `unreadable` |
+| `read_receipt` | `pane_id` | `pane_id`, `receipt_state` (`ok`, `unreadable`, `none`), the `receipt` exactly when `ok`, a `reason` exactly when `unreadable`, and (S91) a `claim_check` only with a receipt, when the app's claim check is wired: `state` (`match`, `mismatch`, `not_checked`), its `mismatches` and the reasons a part was `not_checked` (`claim-check.js` `createClaimCheck` builds the check from the lane's worktree, the commit its turn started on and GitHub's check runs for its head; the code that wires the adapters into `app/main.js` passes it as the Claude adapter's `claimCheck`; the dispatch core then sends `onEvent({ type: 'claim_check', pane_id, plan_id, lane_id, mark, claim_check })` to the brain tab when a pane's mark changes; live wiring is issue #666) |
 
 A **lane** (V3) is: `lane_id`, `does`, `provider` (`claude` or `codex`), `model`, `effort` (`low`,
 `medium`, `high`, `xhigh`, `max`), `model_reason`, up to 50 `files` it writes (none for a
@@ -205,7 +205,7 @@ Enter (S77 adds the checked send path on top); `interrupt` sends Esc only; `rece
 Stop hook's message with `parseReceiptMessage()` and records the result. The adapter checks no tier,
 model or lane on `start`: those are S77's dispatch checks and the launcher's own guards, which run
 inside the launcher it is given. The Codex review lane is the exception on both counts (S83, below):
-its `start` checks the launch line's model, effort and paths, and its `send` and `resume` always refuse. The dispatch server (S77) is their only caller; S80 wires both to
+its `start` checks the launch line's model, effort and paths, its `send` always refuses, and its `resume` runs the review again from its stored brief (#656). The dispatch server (S77) is their only caller; S80 wires both to
 the app's launcher when it starts the Composer pane.
 
 ## The Codex review lane (S83, V6)
@@ -258,9 +258,18 @@ In v1 every Codex lane is the review lane "Second review · Codex review · read
   recognised". A first failure gives no re-brief signal (the lane never takes one). Every card has Open pane and says what Interrupt and Pause all do: they send Esc,
   which `codex exec` may ignore; Mako never ends the process.
 - **Briefs and restarts:** `send_brief` to a review lane is `lane_runs_once` and types nothing. A
-  review lane is never restarted: the adapter's `resume` is `launcher_guard_denied` ("Drop it and
-  start a new review from the plan card"), because S76's restart (`codex resume`, or a fresh
-  `codex`) would start an ordinary Codex session, not the read-only review.
+  restart (the recovery card's Restart, #656 and #657) is a fresh run of the same read-only review:
+  behind S76's restart gates (tier, Pause all, fenced role, a pane still running) and the pin, it
+  reads the lane's last brief back from Mako's review folder, writes it to a new run folder, and
+  launches the same `codex exec --sandbox read-only` line, with the launcher's confirmation; never
+  `codex resume`, which would be an ordinary Codex session. A lane with no brief on record is
+  refused ("Drop it and start a new review from the plan card"), before a Tier 3 lane's typed safe
+  phrase is used. Pause all is read again after the version lookup, as for a start: pressed while it
+  waits, the restart is refused and recorded, and nothing launches.
+- **Findings Mako can't read** (#659): a finished review with no finding lines and no "No
+  findings." line, or with finding lines mixed with tagged lines in another format (`[P1]`,
+  `[Major]`), is `unreadable` with "findings not recognised", so the card, the lane watch and the
+  Composer all see the same failure. Checkboxes and links are not taken for findings. The one exception is S91's claim cross-check, read with `reviewResult(read, { verdicts: true })`: its answer is one verdict line per claim, so only this findings check is skipped, and `crossCheckVerdicts` names every claim it can't read (the code that wires it, issue #666, must pass the option).
 
 ## The dispatch server (S77)
 
