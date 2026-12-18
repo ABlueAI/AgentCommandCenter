@@ -67,7 +67,7 @@ sample of 20 claims with its score) is met (verified: "App tests (Windows)" on `
 composer-claim-check 161 passed and composer-dispatch-receipts 70 passed, 0 failed); PR #311: S18,
 the brain tab, which stays `IN PROGRESS`: its "Done when" still needs 2 working days without a
 blocker and one batched PC-check session (summaries: builder's reading of their TLDRs; verified:
-GitHub's REST API, read 2026-12-18 about 00:45 UTC, shows all six merged by ABlueAI). #702, the
+GitHub's REST API, read 2026-12-18 about 06:44 UTC, shows all seven merged by ABlueAI). #702, the
 third status PR of the day, merged too and doesn't count; #711, the fourth, closed unmerged and
 replaced by this one. On 2026-12-18 this fire merged `main` into #708 (small-business skills),
 keeping both change-log lines in docs/PLAN-1.1.md, and ran the final security check (D-156) on the
