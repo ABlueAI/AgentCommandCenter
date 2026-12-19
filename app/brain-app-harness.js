@@ -30,6 +30,15 @@ app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 const INDEX_FILE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD_FILE = path.join(__dirname, 'preload.js');
 const STEP_TIMEOUT_MS = 30000;
+// Pictures of the real brain tab for a person to compare with the approved shark: set MAKO_SHOT_DIR
+// to a folder and the harness writes PNGs there (empty, then with live tasks). Nothing otherwise.
+const SHOT_DIR = process.env.MAKO_SHOT_DIR || '';
+async function shot(name) {
+  if (!SHOT_DIR) return;
+  const img = await win.webContents.capturePage();
+  fs.mkdirSync(SHOT_DIR, { recursive: true });
+  fs.writeFileSync(path.join(SHOT_DIR, `${name}.png`), img.toPNG());
+}
 
 const ipc = { ptyStart: [], ptyWrite: [], ptyKill: [] };
 let paneSequence = 0;
@@ -123,6 +132,7 @@ async function scenarioStage() {
   await run(`window.__t.waitFor(() => (typeof sharkClock !== 'undefined' && sharkClock) || /can't draw/.test(document.getElementById('makoSharkNote').textContent), 12000)`);
   out.sharkStarted = await run(`!!(typeof sharkClock !== 'undefined' && sharkClock)`);
   out.sharkNoteAfter = await run(`document.getElementById('makoSharkNote').textContent`);
+  if (out.sharkStarted) { await sleep(600); await shot('brain-tab-empty'); }
   if (out.sharkStarted) {
     // What this machine's window allows: a CI desktop can report the page hidden, or never run
     // requestAnimationFrame, and then the clock rightly draws nothing. Recorded so the test can say
@@ -184,6 +194,7 @@ async function scenarioStage() {
   send('pane-status-view', { paneId: ids[0], state: 'attention' });
   await run(`document.getElementById('makoTab-brain').click(); window.__t.waitFor(() => window.__t.nodes().length === 3 && document.querySelectorAll('#makoConvoCards article').length === 2)`);
   out.nodes = await run(`window.__t.nodes()`);
+  await sleep(600); await shot('brain-tab-live-tasks');
   out.counts = await run(`document.getElementById('makoStageCounts').textContent`);
   out.lines = await run(`Array.from(document.querySelectorAll('#makoStageLines line')).map((l) => ({ state: l.getAttribute('data-line'), dash: getComputedStyle(l).strokeDasharray }))`);
   out.cards = await run(`Array.from(document.querySelectorAll('#makoConvoCards article')).map((a) => ({ kind: a.getAttribute('data-kind'), cls: a.className, text: a.textContent.slice(0, 300) }))`);
