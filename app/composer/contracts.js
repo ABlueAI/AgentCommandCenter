@@ -111,7 +111,12 @@ const REFUSAL_CODES = {
   // S78 (V3a): a failed lane gets one new brief; after a second failure it gets none.
   rebrief_limit_reached: 'The lane failed twice: it gets no third brief; Blue decides what happens next.',
   receipt_pending: 'The lane\'s last turn has just ended and its receipt is not in yet: it is counted before another brief goes in.',
+  // S92: trusted and untrusted data tags (trust-labels.js, a FIDES port).
+  untrusted_needs_blue: 'Untrusted text (a worker, a receipt, a web page or GitHub) shaped this call, so it waits for Blue to approve it.',
+  trust_label_error: 'A trust label could not be read or made, so the call was stopped, never passed as trusted.',
   not_built: 'The stand-in server does not do this; the real dispatch server (S77) will.',
+  // S83 (V6): `codex exec` takes its brief when it starts and ends by itself.
+  lane_runs_once: 'A Codex review lane takes its brief from the plan card when it starts and runs once; nothing is typed into it.',
 };
 const RefusalCode = z.enum(Object.keys(REFUSAL_CODES));
 const Refusal = z.strictObject({
@@ -254,12 +259,26 @@ const receiptConsistent = (schema) => schema
     'a receipt is present exactly when receipt_state is "ok"')
   .refine((r) => (r.receipt_state === 'unreadable') === (r.reason !== undefined),
     'a reason is present exactly when receipt_state is "unreadable"');
+// S91 (V4c): the receipt's files changed and tests run against git and CI, checked before Mako sees
+// the receipt (claim-check.js compareReceipt). Only on an "ok" receipt; "not_checked" names why.
+const CLAIM_CHECK_STATES = ['match', 'mismatch', 'not_checked'];
+const ClaimCheck = z.strictObject({
+  state: z.enum(CLAIM_CHECK_STATES),
+  mismatches: z.array(z.strictObject({
+    kind: z.enum(['file_not_in_git', 'file_not_in_receipt', 'ci_failed']),
+    detail: Text(300),
+  })).max(400),
+  not_checked: z.array(Text(300)).max(10),
+}).refine((c) => (c.state === 'mismatch') === (c.mismatches.length > 0), 'a claim check is "mismatch" exactly when it lists a mismatch')
+  .refine((c) => c.state !== 'not_checked' || c.not_checked.length > 0, 'a "not_checked" claim check names why')
+  .refine((c) => c.state !== 'match' || c.not_checked.length === 0, 'a "match" claim check has nothing left unchecked');
 const ReadReceiptOutput = receiptConsistent(z.strictObject({
   pane_id: Id,
   receipt_state: z.enum(['ok', 'unreadable', 'none']),
   receipt: Receipt.optional(), // only when receipt_state is "ok"
   reason: Text(300).optional(), // only when it is unreadable: why
-}));
+  claim_check: ClaimCheck.optional(), // S91: only with a receipt, when the app's claim check is wired
+})).refine((r) => r.claim_check === undefined || r.receipt_state === 'ok', 'a claim check comes only with a receipt');
 
 // How a worker writes its receipt: the last fenced block of its final message, fenced as
 // ```mako-receipt ... ``` and holding one JSON object. parseReceiptMessage() reads it.
@@ -523,6 +542,7 @@ module.exports = {
   PROVIDERS,
   EFFORTS,
   CERTAINTY_LABELS,
+  CLAIM_CHECK_STATES,
   PANE_STATES,
   REFUSAL_CODES,
   EVENT_KINDS,
@@ -535,7 +555,7 @@ module.exports = {
   WAIT_MAX_SECONDS,
   schemas: {
     Id, SessionId, RepoName, RepoPath, Tier, Provider, Model, Effort, Certainty, PaneState,
-    Refusal, Lane, PaneStatus, Receipt, EventRecord, AdapterStartSpec,
+    Refusal, Lane, PaneStatus, Receipt, ClaimCheck, EventRecord, AdapterStartSpec,
   },
   TOOLS,
   TOOL_NAMES,
