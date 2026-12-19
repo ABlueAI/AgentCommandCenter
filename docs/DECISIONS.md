@@ -3,6 +3,24 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-19: the approved shark's own code goes into Mako (D-162)
+
+Blue said this on 2026-12-19 to his main Mako chat, after seeing the shark that PR #311 (S18, the
+brain tab, merged 2026-12-17) shipped. It reached PR #725 through that chat's hand-off to a cloud
+session, so his words are quoted as the hand-off relayed them (not verified as typed in this
+session). Merging PR #725 approves the port and the readings below. 🤖 marks lines that are the
+builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-162: the approved design's drawing code goes into the public repo.** This replaces design brief question 8's default ("The lab page's renderer code is not added"). `app/renderer/shark-renderer.js` becomes the approved page's own code: geometry, shaders, looks, camera, drag and swim, verbatim in its "approved" blocks. | "I don't see any problem with putting the drawing code into Mako in the public repo." |
+| **The shark PR #311 shipped is wrong and is fixed first.** It was small, washed out, had no orange core, weak fins, faced away and could not be dragged. | "I can't even control the shark. It's just facing away. It doesn't even hardly look like a shark. ... it needs to be fixed ASAP." |
+| **Go.** | "Start the shark" |
+| **🤖 Claude decided: the stage is taller.** The brain tab's stage is `clamp(360px, 47vh, 620px)` tall instead of 360 px, so the shark is drawn large, as on the approved page. | Builder's reading, from the main chat's port brief. |
+| **🤖 Claude decided: the fit rule for wide stages.** On a stage wider than the approved page's shape (1230 x 992), the camera zooms in up to 1.7 times, with the shark at most about half the stage's width; at the approved shape it is exactly as approved. | Builder's reading, from the main chat's port brief ("the builder's choice, not part of the approved design"). |
+| **🤖 Claude decided: the mouse wheel over the shark zooms it.** As on the approved page, so the brain tab doesn't scroll while the pointer is over the stage. | Builder's reading, from the main chat's port brief. |
+| **🤖 Claude decided: the noise credit stays unconfirmed.** The approved code's value noise is credited to Inigo Quilez under MIT; no primary source could be read from the cloud session, so the credit stays as a comment and THIRD-PARTY-NOTICES.md says it is not confirmed. The noise is not swapped, because that changes the approved look. | Not verified (THIRD-PARTY-NOTICES.md, "Shark noise", says how to check). |
+
 ## 2026-12-18: S97, worker words held back from the Composer; PR #500's follow-ups (D-161)
 
 Blue said this on 2026-12-18 to his main Mako chat, which checked PRs #500 and #651 against
