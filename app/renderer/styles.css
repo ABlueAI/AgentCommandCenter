@@ -651,14 +651,18 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-brain-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .mk-brain-right { width: 272px; flex: none; display: flex; flex-direction: column; gap: 8px; border-left: 1px solid var(--mk-line); padding-left: 16px; }
 @media (max-width: 1280px) { .mk-brain-right { width: 228px; } }
-.mk-stage { border: 1px solid var(--mk-line); border-radius: 12px; padding: 12px; background: radial-gradient(ellipse at center, #1c3486 0%, var(--mk-surface-sunken) 70%); }
+.mk-stage { border: 1px solid var(--mk-line); border-radius: 12px; padding: 12px; background: var(--mk-surface-sunken); }
 .mk-stage-top { display: flex; align-items: center; gap: 8px; }
 .mk-stage-live { flex: 1; }
 .mk-input, .mk-select, .mk-message-input { background: var(--mk-surface-sunken); color: var(--mk-ink); border: 1px solid var(--mk-line-strong); border-radius: 7px; padding: 4px 8px; font: 500 13.5px/20px var(--mk-sans); }
 .mk-input:focus-visible, .mk-select:focus-visible, .mk-message-input:focus-visible, .mk-node:focus-visible, .mk-shark-slot:focus-visible { outline: 2px solid var(--mk-focus); outline-offset: 2px; }
-.mk-stage-field { position: relative; height: 360px; }
-.mk-shark-host { position: absolute; left: 22%; right: 22%; top: 4%; bottom: 14%; pointer-events: none; }
-.mk-shark-canvas { width: 100%; height: 100%; display: block; mix-blend-mode: screen; -webkit-mask-image: radial-gradient(ellipse at center, #000 45%, transparent 72%); mask-image: radial-gradient(ellipse at center, #000 45%, transparent 72%); }
+/* The shark's canvas fills the stage, behind the lines, the nodes and the "Mako" label (the field is
+   its own stacking context, and the host sits below every other child). It takes drag, wheel zoom
+   and double-click reset where nothing sits over it (shark-renderer.js). */
+.mk-stage-field { position: relative; height: clamp(360px, 47vh, 620px); isolation: isolate; }
+.mk-shark-host { position: absolute; inset: 0; overflow: hidden; border-radius: 10px; z-index: -1; }
+.mk-shark-canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+.mk-shark-canvas:active { cursor: grabbing; }
 .mk-shark-slot { position: absolute; left: 50%; bottom: 2px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 0; background: none; border: none; color: var(--mk-ink); }
 .mk-shark-mark { font: 600 22px/28px var(--mk-sans); }
 .mk-node { position: absolute; transform: translate(-50%, -50%); display: grid; grid-template-columns: auto 1fr; column-gap: 6px; align-items: center; max-width: 220px; background: var(--mk-surface-raised); color: var(--mk-ink); border: 1px solid var(--mk-line); border-radius: 7px; padding: 4px 8px; text-align: left; cursor: pointer; font: 500 13.5px/20px var(--mk-sans); }

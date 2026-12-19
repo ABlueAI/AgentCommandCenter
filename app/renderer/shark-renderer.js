@@ -1,6 +1,12 @@
-// The shark renderer: the approved design's drawing code (shape B3 Heavy, Dusk, deep water). An ES
-// module on the vendored Three.js 0.160.0. DRAFT ASSEMBLY: the blocks marked "approved" are verbatim;
-// the blocks marked "glue" are new and have not been run on a GPU yet.
+// S18: the shark renderer, the approved design's drawing code (shape B3 Heavy, Dusk, deep water;
+// Blue approved the design on 2026-11-18 and its code for this public repo on 2026-12-19,
+// docs/DECISIONS.md). An ES module on the vendored Three.js 0.160.0. The blocks marked "approved"
+// are copied from the approved page and are not retuned; the blocks marked "glue" are Mako's.
+//
+// It publishes `window.ccSharkRenderer.create(deps)` and fires `mako-shark-renderer-ready`.
+// create() returns { draw(frame), resize(), setLook(next), settings(), dispose(), canvas }; it
+// throws a refusal with a fixed `kind` (deps-missing, shape-not-checked, webgl-unavailable), which
+// the brain tab shows, never a blank box. shark-shape.js checks the shape file and runs the clock.
 import * as THREE from './vendor/three/three.module.min.js';
 import { EffectComposer } from './vendor/three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from './vendor/three/addons/postprocessing/RenderPass.js';
@@ -43,6 +49,8 @@ function refusal(kind) { const e = new Error(`shark-renderer: ${kind}`); e.kind 
 function create(deps) {
 const d = deps || {};
 if (!d.host || !d.shape) throw refusal('deps-missing');
+// glue: the checked inner shape object (shark-shape.js), never the whole file
+if (!d.shape.body || !d.shape.fins || !d.shape.pectoral || !d.shape.mouth || !d.shape.gills || !d.shape.eye) throw refusal('shape-not-checked');
 let S = { ...BASE, ...LOOKS.dusk };
 const show = { ...SHOW };
 const PRESENCE = 0.5;   // size and line strength of the approved design
@@ -348,7 +356,8 @@ vec3 swimP(vec3 p, inout vec3 n){
   return vec3(p.x + p.z*sa, p.y, d + p.z*ca);
 }`;
 const NOISE = /* glsl */`
-// hash3 and vnoise follow Inigo Quilez's 3D value noise (MIT): confirm the source, then add its notice
+// hash3 and vnoise: 3D value noise credited to Inigo Quilez, as the approved page has it. Its source
+// and licence are not yet confirmed from a primary source (THIRD-PARTY-NOTICES.md, "Shark noise").
 float hash3(vec3 p){ p = fract(p*0.3183099 + 0.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x + p.y + p.z)); }
 float vnoise(vec3 x){ vec3 i = floor(x); vec3 f = fract(x); f = f*f*(3.0 - 2.0*f);
   return mix(mix(mix(hash3(i), hash3(i + vec3(1,0,0)), f.x), mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
@@ -744,6 +753,9 @@ function setLook(next) {
   applyColours(); ensureShark(); applySparkCount(); applyShow(); viewMoved();
   return true;
 }
+// glue: a copy of the current settings and show switches (read-only; for tests and a later
+// settings screen).
+function settings() { return { ...S, show: { ...show } }; }
 function dispose() {
   scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
   bloom.dispose(); composer.dispose(); renderer.dispose(); canvas.remove();
@@ -751,7 +763,7 @@ function dispose() {
 applyColours();
 if (d.look) setLook(d.look);
 resize();
-return { draw, resize, setLook, dispose, canvas };
+return { draw, resize, setLook, settings, dispose, canvas };
 }
 
 window.ccSharkRenderer = Object.freeze({ create, STATES: Object.freeze(STATES.slice()), LOOKS });
