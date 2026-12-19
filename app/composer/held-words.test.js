@@ -141,5 +141,28 @@ const RECEIPT = (o) => ({ v: 1, outcome: 'done', files_changed: ['app/a.js'], te
   assert(h.textFacts('', 10).present === false && h.textFacts('', 10).size === 'empty', 'an empty text is "empty"');
 }
 
+process.stdout.write('\nGuard: no free text in what the Composer reads from a worker\n');
+{
+  const contracts = require('./contracts');
+  // Every string in read_receipt's answer must be a closed choice, a pattern (ids, references) or a
+  // constant. A field added later that could carry a worker's words fails here.
+  const freeStrings = (schema) => {
+    const out = [];
+    (function walk(n, at) {
+      if (!n || typeof n !== 'object') return;
+      if (n.type === 'string' && !n.enum && !n.pattern && n.const === undefined) out.push(at || '/');
+      for (const [k, v] of Object.entries(n)) walk(v, `${at}/${k}`);
+    })(contracts.toJsonSchema(schema), '');
+    return out;
+  };
+  const inAnswer = freeStrings(contracts.TOOLS.read_receipt.output);
+  assert(inAnswer.length === 0, `read_receipt's answer has no free-text string (found: ${inAnswer.join(', ') || 'none'})`);
+  assert(freeStrings(contracts.schemas.ReceiptAnswer).length > 0, 'the check finds free text where it exists (the app-only ReceiptAnswer has some), so it can fail');
+  for (const [name, shape] of Object.entries({ RECEIPT_FACTS: h.RECEIPT_FACTS, ASK_FACTS: h.ASK_FACTS, CODEX_FINDING_FACTS: h.CODEX_FINDING_FACTS, TEXT_FACTS: h.TEXT_FACTS })) {
+    assert(Object.values(shape).every((spec) => spec.type === 'boolean' || (spec.type === 'int' && Number.isInteger(spec.min) && Number.isInteger(spec.max)) || (spec.type === 'choice' && spec.of.length > 0)),
+      `${name}: every fact is a yes or no, a bounded whole number or a closed choice`);
+  }
+}
+
 process.stdout.write(`\nheld-words: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);
