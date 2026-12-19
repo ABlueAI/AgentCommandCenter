@@ -199,6 +199,12 @@ async function scenarioStage() {
         { type: 'mouseUp', x: x + 120, y: y + 20, button: 'left', clickCount: 1 }]) { win.webContents.sendInputEvent(e); await sleep(40); }
       await run(`window.__t.waitFor(() => sharkClock.state().frames > ${d0}, 2000)`);
       out.dragFrames = (await run(`sharkClock.state().frames`)) - d0;
+      // Back to the approved view (a real double-click), so later pictures show it unturned.
+      const r1 = await run(`sharkClock.state().frames`);
+      for (const e of [{ type: 'mouseDown', x, y, button: 'left', clickCount: 1 }, { type: 'mouseUp', x, y, button: 'left', clickCount: 1 },
+        { type: 'mouseDown', x, y, button: 'left', clickCount: 2 }, { type: 'mouseUp', x, y, button: 'left', clickCount: 2 }]) { win.webContents.sendInputEvent(e); await sleep(40); }
+      await run(`window.__t.waitFor(() => sharkClock.state().frames > ${r1}, 2000)`);
+      out.resetFrames = (await run(`sharkClock.state().frames`)) - r1;
     }
     win.setContentSize(w0, h0px);
     await dbg.sendCommand('Emulation.setEmulatedMedia', { features: [] });

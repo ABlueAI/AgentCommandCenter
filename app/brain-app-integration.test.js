@@ -142,6 +142,7 @@ if (windowLive) {
   assert(S.stillFramesAfterResize >= 1, `reduced motion: a window resize redraws the still shark (${S.stillFramesAfterResize} frames)`);
   assert(S.dragPoint !== null && S.dragPoint !== undefined, 'a free point of the stage reaches the shark\'s canvas (the lines, nodes and label leave it room)');
   assert(S.dragFrames >= 1, `reduced motion: a real drag on the brain tab draws a new still frame (${S.dragFrames} frames)`);
+  assert(S.resetFrames >= 1, `a real double-click resets the view and draws it (${S.resetFrames} frames)`);
   if (report.shots && report.shots.length) process.stdout.write(`  pictures: ${report.shots.join('; ')}\n`);
   eq(S.stillRunningAfterResize, false, 'and the clock stops again after that one frame');
 } else {

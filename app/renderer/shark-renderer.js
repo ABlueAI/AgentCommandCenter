@@ -556,7 +556,11 @@ try { renderer = new THREE.WebGLRenderer({ canvas, context, ...ctxOptions }); } 
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (typeof d.onError === 'function') d.onError('webgl-context-lost'); });
 renderer.toneMapping = THREE.NoToneMapping;
 // glue: a shader the GPU won't compile does not throw from render(); report it, never a blank stage.
-renderer.debug.onShaderError = () => { if (typeof d.onError === 'function') d.onError('shader-failed'); };
+// Setting the hook stops Three.js's own console.error, so the GPU's compile log goes there here.
+renderer.debug.onShaderError = (gl, program) => {
+  try { console.error(`shark-renderer: shader-failed: ${gl.getProgramInfoLog(program) || ''}`); } catch { /* the kind below still reports it */ }
+  if (typeof d.onError === 'function') d.onError('shader-failed');
+};
 d.host.appendChild(canvas);
 
 /* ---- approved: scene, passes, materials, eyes (source 787-826) ---- */
