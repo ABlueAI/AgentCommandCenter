@@ -1,0 +1,323 @@
+<#
+.SYNOPSIS
+  Pester (3.4) tests for S48's PowerShell pieces: scripts/register-vault-memory.ps1,
+  scripts/vault-memory-task.ps1 and scripts/vault-memory-toast.ps1 (docs/VAULT-MEMORY.md).
+.DESCRIPTION
+  Run with: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-pester.ps1
+  Task Scheduler is mocked: nothing is registered. Vault clones are temporary Git repositories under
+  %TEMP%, removed afterwards. No toast is shown (the toast script runs with -PrintOnly, and the task
+  wrapper's notifier is injected).
+#>
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$script:MvRepoRoot = Split-Path -Parent $here
+. (Join-Path $here 'register-vault-memory.ps1')
+. (Join-Path $here 'vault-memory-task.ps1')
+. (Join-Path $here 'vault-memory-toast.ps1')
+$ErrorActionPreference = 'Continue'
+
+function New-MvTestRoot {
+    $p = Join-Path ([System.IO.Path]::GetTempPath()) ('mako-vm-test-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $p -Force | Out-Null
+    return $p
+}
+
+function New-MvTestClone {
+    param([string]$Root, [string]$RemoteUrl = 'git@example.invalid:owner/private-vault.git')
+    $v = Join-Path $Root 'vault'
+    New-Item -ItemType Directory -Path $v -Force | Out-Null
+    & git -C $v init --quiet 2>$null | Out-Null
+    & git -C $v remote add origin $RemoteUrl 2>$null | Out-Null
+    return $v
+}
+
+Describe 'register-vault-memory: the vault clone it accepts' {
+    It 'accepts the top of a Git clone with a private remote and returns its full path' {
+        $root = New-MvTestRoot
+        try {
+            $v = New-MvTestClone -Root $root
+            (Assert-MvVaultClone -Path $v -RepoRoot $script:MvRepoRoot) | Should Be (Get-MakoVaultFullPath $v)
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'refuses a missing folder, a plain folder, a sub-folder of a clone and a clone without a remote' {
+        $root = New-MvTestRoot
+        try {
+            { Assert-MvVaultClone -Path (Join-Path $root 'nope') -RepoRoot $script:MvRepoRoot } | Should Throw "doesn't exist"
+            $plain = Join-Path $root 'plain'
+            New-Item -ItemType Directory -Path $plain | Out-Null
+            { Assert-MvVaultClone -Path $plain -RepoRoot $script:MvRepoRoot } | Should Throw 'not a Git clone'
+            $v = New-MvTestClone -Root $root
+            $sub = Join-Path $v 'sub'
+            New-Item -ItemType Directory -Path $sub | Out-Null
+            { Assert-MvVaultClone -Path $sub -RepoRoot $script:MvRepoRoot } | Should Throw 'top folder'
+            & git -C $v remote remove origin 2>$null | Out-Null
+            { Assert-MvVaultClone -Path $v -RepoRoot $script:MvRepoRoot } | Should Throw "no 'origin' remote"
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'refuses the public repository itself and a clone whose remote is it' {
+        { Assert-MvVaultClone -Path $script:MvRepoRoot -RepoRoot $script:MvRepoRoot } | Should Throw 'inside the public repository'
+        $root = New-MvTestRoot
+        try {
+            $v = New-MvTestClone -Root $root -RemoteUrl 'https://github.com/ABlueAI/AgentCommandCenter.git'
+            { Assert-MvVaultClone -Path $v -RepoRoot $script:MvRepoRoot } | Should Throw 'public Mako repository'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+Describe 'register-vault-memory: config and task definitions' {
+    It 'writes the vault and the harvest repositories as JSON the Node script reads' {
+        $json = Get-MvConfigJson -VaultPath 'D:\Vault' -Repos @('ABlueAI/AgentCommandCenter')
+        $o = $json | ConvertFrom-Json
+        $o.vault | Should Be 'D:\Vault'
+        @($o.harvestRepos).Count | Should Be 1
+        @($o.harvestRepos)[0] | Should Be 'ABlueAI/AgentCommandCenter'
+        { Get-MvConfigJson -VaultPath 'D:\Vault' -Repos @('not a repo') } | Should Throw 'owner/name'
+    }
+
+    It 'defines the tidy and the check with the task wrapper and the given times' {
+        $d = @(Get-MvTaskDefinitions -ScriptsDir 'C:\Mako\scripts' -TidyAt '02:17' -CheckAt '07:43')
+        $d.Count | Should Be 2
+        $d[0].Name | Should Be 'Mako vault tidy'
+        $d[0].At | Should Be '02:17'
+        $d[0].Wake | Should Be $true
+        $d[0].Argument | Should Be '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:\Mako\scripts\vault-memory-task.ps1" -Mode Tidy'
+        $d[1].Name | Should Be 'Mako vault check'
+        $d[1].Argument.EndsWith('-Mode Check') | Should Be $true
+        $d[1].Wake | Should Be $false
+    }
+
+    It 'defines the 15-minute sync only when asked, and refuses an empty list' {
+        $d = @(Get-MvTaskDefinitions -ScriptsDir 'C:\Mako\scripts' -TidyAt '02:17' -CheckAt '07:43' -Tasks @('Sync'))
+        $d.Count | Should Be 1
+        $d[0].Name | Should Be 'Mako vault sync'
+        $d[0].Every | Should Be 15
+        $d[0].Argument.EndsWith('-Mode Sync') | Should Be $true
+        { Get-MvTaskDefinitions -ScriptsDir 'C:\x' -TidyAt '02:17' -CheckAt '07:43' -Tasks @() } | Should Throw 'at least one'
+    }
+
+    It 'refuses a time that is not HH:mm' {
+        { Get-MvTaskDefinitions -ScriptsDir 'C:\x' -TidyAt '2am' -CheckAt '07:43' } | Should Throw 'HH:mm'
+        { Get-MvTaskDefinitions -ScriptsDir 'C:\x' -TidyAt '02:17' -CheckAt '25:00' } | Should Throw 'HH:mm'
+    }
+}
+
+Describe 'register-vault-memory: registering (Task Scheduler mocked)' {
+    # Only the registration is mocked: the New-ScheduledTask* cmdlets build objects in memory and
+    # register nothing, so the assertions read the real objects handed to Register-ScheduledTask.
+    Mock Register-ScheduledTask { $script:MvRegistered += , @{ Name = $TaskName; Path = $TaskPath; Action = $Action; Trigger = $Trigger; Settings = $Settings; Principal = $Principal } }
+
+    It 'writes the config and registers both tasks in \Mako\, interactive and without a stored password' {
+        $root = New-MvTestRoot
+        $script:MvRegistered = @()
+        try {
+            $v = New-MvTestClone -Root $root
+            $cfg = Join-Path $root 'cfg\vault-memory.json'
+            $out = @(Invoke-MvRegister -Vault $v -TidyAt '02:17' -CheckAt '07:43' -HarvestRepo @('ABlueAI/AgentCommandCenter') -RepoRoot $script:MvRepoRoot -ConfigPath $cfg)
+            ((Get-Content -LiteralPath $cfg -Raw) | ConvertFrom-Json).vault | Should Be (Get-MakoVaultFullPath $v)
+            ($out -join "`n") | Should Match 'registered: \\Mako\\Mako vault tidy daily at 02:17'
+            $script:MvRegistered.Count | Should Be 2
+            $tidy = $script:MvRegistered[0]
+            $check = $script:MvRegistered[1]
+            $tidy.Name | Should Be 'Mako vault tidy'
+            $check.Name | Should Be 'Mako vault check'
+            $tidy.Path | Should Be '\Mako\'
+            @($tidy.Action)[0].Execute | Should Be 'powershell.exe'
+            @($tidy.Action)[0].Arguments | Should Match '-File ".*\\scripts\\vault-memory-task\.ps1" -Mode Tidy$'
+            @($check.Action)[0].Arguments | Should Match '-Mode Check$'
+            @('Interactive', '3') -contains [string]$tidy.Principal.LogonType | Should Be $true
+            @('Limited', '0') -contains [string]$tidy.Principal.RunLevel | Should Be $true
+            $tidy.Settings.WakeToRun | Should Be $true
+            $check.Settings.WakeToRun | Should Be $false
+            $tidy.Settings.StartWhenAvailable | Should Be $true
+            $tidy.Settings.ExecutionTimeLimit | Should Be 'PT30M'
+            ([datetime]@($tidy.Trigger)[0].StartBoundary).ToString('HH:mm') | Should Be '02:17'
+            ([datetime]@($check.Trigger)[0].StartBoundary).ToString('HH:mm') | Should Be '07:43'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'registers the sync on the editing PC to repeat every 15 minutes and at sign-in' {
+        $root = New-MvTestRoot
+        $script:MvRegistered = @()
+        try {
+            $v = New-MvTestClone -Root $root
+            $out = @(Invoke-MvRegister -Vault $v -TidyAt '02:17' -CheckAt '07:43' -HarvestRepo @('ABlueAI/AgentCommandCenter') -Tasks @('Sync') -RepoRoot $script:MvRepoRoot -ConfigPath (Join-Path $root 'c.json'))
+            ($out -join "`n") | Should Match 'Mako vault sync every 15 minutes and at sign-in'
+            $script:MvRegistered.Count | Should Be 1
+            $triggers = @($script:MvRegistered[0].Trigger)
+            $triggers.Count | Should Be 2
+            $triggers[0].Repetition.Interval | Should Be 'PT15M'
+            [string]::IsNullOrEmpty([string]$triggers[0].Repetition.Duration) | Should Be $true
+            $triggers[1].CimClass.CimClassName | Should Be 'MSFT_TaskLogonTrigger'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'with -ConfigOnly writes the config and registers nothing' {
+        $root = New-MvTestRoot
+        try {
+            $v = New-MvTestClone -Root $root
+            $cfg = Join-Path $root 'vault-memory.json'
+            Invoke-MvRegister -Vault $v -TidyAt '02:17' -CheckAt '07:43' -HarvestRepo @('ABlueAI/AgentCommandCenter') -RepoRoot $script:MvRepoRoot -ConfigPath $cfg -ConfigOnly | Out-Null
+            Test-Path -LiteralPath $cfg | Should Be $true
+            Assert-MockCalled Register-ScheduledTask -Times 0 -Exactly -Scope It
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'writes nothing and registers nothing when the vault is refused' {
+        $root = New-MvTestRoot
+        try {
+            $cfg = Join-Path $root 'vault-memory.json'
+            { Invoke-MvRegister -Vault (Join-Path $root 'nope') -TidyAt '02:17' -CheckAt '07:43' -HarvestRepo @('a/b') -RepoRoot $script:MvRepoRoot -ConfigPath $cfg } | Should Throw
+            Test-Path -LiteralPath $cfg | Should Be $false
+            Assert-MockCalled Register-ScheduledTask -Times 0 -Exactly -Scope It
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+Describe 'vault-memory-task: the scheduled task wrapper' {
+    It 'runs the tidy, logs the output and shows no toast when it passes' {
+        $root = New-MvTestRoot
+        try {
+            $log = Join-Path $root 'task.log'
+            $script:notified = @()
+            $code = Invoke-MvVaultTask -Mode Tidy -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } `
+                -RunNode { param($n, $s, $c) $script:ran = "$n|$s|$c"; @{ Code = 0; Output = @('Nightly tidy: ok') } } `
+                -Notify { param($k) $script:notified += $k; 0 }
+            $code | Should Be 0
+            $script:ran | Should Be 'node.exe|C:\s\vault-memory.js|tidy'
+            $script:notified.Count | Should Be 0
+            (Get-Content -LiteralPath $log -Raw) | Should Match 'Tidy exit 0'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'toasts and passes the exit code on when the tidy or the check fails' {
+        $root = New-MvTestRoot
+        try {
+            $log = Join-Path $root 'task.log'
+            $script:notified = @()
+            $fail = { param($n, $s, $c) @{ Code = 1; Output = @('problem: x') } }
+            $notify = { param($k) $script:notified += $k; 0 }
+            (Invoke-MvVaultTask -Mode Tidy -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $fail -Notify $notify) | Should Be 1
+            (Invoke-MvVaultTask -Mode Check -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $fail -Notify $notify) | Should Be 1
+            ($script:notified -join ',') | Should Be 'tidy-failed,check-failed'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'toasts for the sync only when it starts failing, and again after it has worked' {
+        $root = New-MvTestRoot
+        try {
+            $log = Join-Path $root 'task.log'
+            $script:notified = @()
+            $notify = { param($k) $script:notified += $k; 0 }
+            $fail = { param($n, $s, $c) @{ Code = 1; Output = @('push failed') } }
+            $ok = { param($n, $s, $c) @{ Code = 0; Output = @('ok') } }
+            foreach ($run in @($fail, $fail, $fail)) { Invoke-MvVaultTask -Mode Sync -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $run -Notify $notify | Out-Null }
+            $script:notified.Count | Should Be 1
+            (Invoke-MvVaultTask -Mode Sync -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $ok -Notify $notify) | Should Be 0
+            Test-Path -LiteralPath (Join-Path $root 'vault-sync-failing') | Should Be $false
+            Invoke-MvVaultTask -Mode Sync -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $fail -Notify $notify | Out-Null
+            ($script:notified -join ',') | Should Be 'sync-failed,sync-failed'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'toasts for the sync again on the next run when the toast could not be shown' {
+        $root = New-MvTestRoot
+        try {
+            $log = Join-Path $root 'task.log'
+            $script:notified = @()
+            $notify = { param($k) $script:notified += $k; 1 }
+            $fail = { param($n, $s, $c) @{ Code = 1; Output = @('push failed') } }
+            foreach ($i in 1..2) { Invoke-MvVaultTask -Mode Sync -ScriptsDir 'C:\s' -LogPath $log -FindNode { 'node.exe' } -RunNode $fail -Notify $notify | Out-Null }
+            $script:notified.Count | Should Be 2
+            Test-Path -LiteralPath (Join-Path $root 'vault-sync-failing') | Should Be $false
+            (Get-Content -LiteralPath $log -Raw) | Should Match 'toast sync-failed exit 1'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'counts a run with no exit code as failed' {
+        $root = New-MvTestRoot
+        try {
+            $script:notified = @()
+            $none = { param($n, $s, $c) @{ Output = @('killed') } }
+            (Invoke-MvVaultTask -Mode Tidy -ScriptsDir 'C:\s' -LogPath (Join-Path $root 'task.log') -FindNode { 'node.exe' } -RunNode $none -Notify { param($k) $script:notified += $k; 0 }) | Should Be 1
+            ($script:notified -join ',') | Should Be 'tidy-failed'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'toasts and fails when Node cannot be found' {
+        $root = New-MvTestRoot
+        try {
+            $script:notified = @()
+            $code = Invoke-MvVaultTask -Mode Tidy -ScriptsDir 'C:\s' -LogPath (Join-Path $root 't.log') -FindNode { $null } `
+                -RunNode { throw 'must not run' } -Notify { param($k) $script:notified += $k; 0 }
+            $code | Should Be 1
+            ($script:notified -join ',') | Should Be 'node-missing'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'keeps only the last 500 log lines' {
+        $root = New-MvTestRoot
+        try {
+            $log = Join-Path $root 't.log'
+            Add-MvTaskLog -LogPath $log -Lines (1..600 | ForEach-Object { "line $_" })
+            $lines = @(Get-Content -LiteralPath $log)
+            $lines.Count | Should Be 500
+            $lines[-1] | Should Be 'line 600'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'runs the real Node script end to end through the wrapper (not set up: exit 3, toast)' {
+        $root = New-MvTestRoot
+        $saved = $env:MAKO_VAULT_MEMORY_CONFIG
+        try {
+            $env:MAKO_VAULT_MEMORY_CONFIG = Join-Path $root 'missing.json'
+            $script:notified = @()
+            $code = Invoke-MvVaultTask -Mode Check -ScriptsDir $here -LogPath (Join-Path $root 't.log') -Notify { param($k) $script:notified += $k; 0 }
+            $code | Should Be 3
+            ($script:notified -join ',') | Should Be 'check-failed'
+            (Get-Content -LiteralPath (Join-Path $root 't.log') -Raw) | Should Match 'not set up on this PC'
+        }
+        finally {
+            $env:MAKO_VAULT_MEMORY_CONFIG = $saved
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+Describe 'vault-memory-toast: fixed text only' {
+    It 'has a title and a line for each kind, with no path or placeholder in them' {
+        foreach ($k in @('tidy-failed', 'check-failed', 'sync-failed', 'note-failed', 'node-missing')) {
+            $t = @(Get-MvToastText -Kind $k)
+            $t.Count | Should Be 2
+            ($t -join ' ') | Should Match '^Mako vault memory'
+            ($t -join ' ') | Should Not Match '[A-Za-z]:\\|\{|\$'
+        }
+    }
+
+    It 'refuses an unknown kind' {
+        { Get-MvToastText -Kind 'something' } | Should Throw 'Unknown toast kind'
+    }
+
+    It 'runs as a script with -PrintOnly and exits 0, or 1 for an unknown kind' {
+        $script = Join-Path $here 'vault-memory-toast.ps1'
+        $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Kind note-failed -PrintOnly
+        $LASTEXITCODE | Should Be 0
+        ($out -join ' ') | Should Match 'a task note failed'
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Kind nope -PrintOnly 2>$null | Out-Null
+        $LASTEXITCODE | Should Be 1
+    }
+}
