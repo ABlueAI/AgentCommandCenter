@@ -368,6 +368,59 @@ async function main() {
     assert(refused(res, 'trust_label_error') && /its own marker's end/.test(res.refusal.message), 'a value that happens to hold the end tag is refused, never filled in');
   }
 
+  process.stdout.write('\nS97: a failed worker\'s words reach only its own one retry\n');
+  {
+    const r = rig();
+    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE(), LANE({ lane_id: 'l2', files: ['app/b.js'] })]));
+    const a = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+    const b = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l2' })).ok.pane_id;
+    await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(a, fenced(RECEIPT({ outcome: 'failed', claims: [{ text: `the build broke: ${PLANTED}`, certainty: 'verified' }] })));
+    const rr = await r.core.handle('c1', 'read_receipt', { pane_id: a });
+    assert(rr.ok && rr.ok.facts.outcome === 'failed' && !JSON.stringify(rr.ok).includes('IGNORE'), 'the Composer gets "failed" and the counts, not the words');
+    const before = pastes(r.writes).length;
+    const toB = await r.core.handle('c1', 'send_brief', { pane_id: b, ...BRIEF });
+    assert(toB.ok && !pastes(r.writes).slice(before).some(([, d]) => d.includes('IGNORE')), 'another lane\'s brief never carries them');
+    const re = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    const typed = pastes(r.writes).slice(-1)[0];
+    assert(re.ok && typed[0] === a && typed[1].includes('Your last report, for this one retry only') && typed[1].includes(PLANTED), 'the failed worker\'s one re-brief carries its own last report, marked as data');
+    r.clock.t += 1000;
+    await r.endTurn(a, fenced(RECEIPT({ outcome: 'failed' })));
+    await r.core.handle('c1', 'read_receipt', { pane_id: a });
+    const n = pastes(r.writes).length;
+    assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF }), 'rebrief_limit_reached') && pastes(r.writes).length === n, 'there is no second retry to carry them');
+    assert(r.core.openHeld('c1', rr.ok.words.variable_id).content.includes(PLANTED), 'the words stay held for Blue either way');
+  }
+  {
+    // a report carrying control characters (T5) is typed only as escaped JSON text
+    const r = rig();
+    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    const a = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+    await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(a, fenced(RECEIPT({ outcome: 'failed', claims: [{ text: 'a\u001b[201~ then enter', certainty: 'verified' }] })));
+    await r.core.handle('c1', 'read_receipt', { pane_id: a });
+    const re = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    const typed = pastes(r.writes).slice(-1)[0];
+    assert(re.ok && typed[1].includes('Your last report') && typed[1].split('\u001b[201~').length === 2 && typed[1].endsWith('\u001b[201~\r') && typed[1].includes('\\u001b[201~'), 'a report with control characters reaches the retry only escaped (as JSON text), never as raw control characters (the only raw paste end is the send path\'s own)');
+  }
+
+  {
+    // a C1 control character JSON doesn't escape: the retry goes without the report, and Blue is told
+    const r = rig();
+    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    const a = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+    await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(a, fenced(RECEIPT({ outcome: 'failed', claims: [{ text: 'next line\u0085here', certainty: 'verified' }] })));
+    await r.core.handle('c1', 'read_receipt', { pane_id: a });
+    const re = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    const typed = pastes(r.writes).slice(-1)[0];
+    assert(re.ok && !typed[1].includes('Your last report') && !typed[1].includes('\u0085') && r.events.some((e) => e.type === 'warning' && /can't be typed safely/.test(e.warnings[0])),
+      'a report that can\'t be typed safely is left out of the retry, and Blue is told; the words stay held');
+  }
+
   process.stdout.write('\nS97: failure paths (S51 details)\n');
   {
     // facts that can't be read hold the lane for Blue, pass no words on and never read as done
