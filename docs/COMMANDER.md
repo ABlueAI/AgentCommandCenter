@@ -11,6 +11,20 @@ room and S51's Composer take the commander over inside Mako later.
 This file holds its tick prompt and the reasons behind Blue's set-up steps (BLUE-CHECKLIST.md step
 80). Nothing private is in it.
 
+**The supervisor tick (D-118, 2026-12-08).** The lane supervisor moves from the laptop chat to H1
+as a second desktop scheduled task, "Mako supervisor tick", on this same design: a fresh session per
+tick, no GitHub login on H1, public API reads. It starts and messages the cloud lanes and obeys the
+build-mode file (D-117, PR #541, not merged yet). Like the commander, it starts nothing while the
+"Mako all-day runner" routine is paused, and it never changes a routine or a scheduled task. Its
+instructions live on H1, not in this repo, so a change to them gets no PR review. The file that
+holds them must sit outside every folder either tick may write to, with deny rules for it in both
+ticks' settings (BLUE-CHECKLIST.md step 112). That is not enough on its own: in `auto` mode a tick
+can still write outside its allow list, through the shell too ("What `auto` leaves open" below),
+so only instructions kept in this repo and read from `origin/main` each tick, as the commander's
+are, close that gap. It logs one line per tick, as the commander does. The laptop
+chat stops supervising once that task has logged two ticks that each started or messaged what it
+should. The commander's own tick prompt below is unchanged.
+
 ## The design (Blue, 2026-11-25)
 
 Blue's answer on PR #289, after the review loop's cap: "Use the tested design instead: H1's
@@ -131,6 +145,8 @@ So:
   routine of its own: leave it on to keep getting the list while the build is paused.
 - **Or turn off the "Mako command tick" task** in the desktop app on H1, which stops only the
   commander.
+- **Or turn off the "Mako supervisor tick" task** (D-118) in the same app, which stops only the
+  supervisor: no lane is started or messaged by it until it is back on.
 - The commander never changes a routine or a scheduled task itself (agents never do; AGENTS.md
   "Never" and the runner's and sweeper's prompts), so "stop" typed to it would do nothing more.
 
