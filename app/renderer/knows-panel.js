@@ -3,7 +3,7 @@
 // `cc.knowsRead()` (main's app/composer/knows-ipc.js). Clicking the shark opens it over the right
 // side of the brain tab; the control room shows the same Topics list (renderTopics).
 //
-// Sections: today's brief, recent decisions with dates, recent session notes, a plain-text vault
+// Sections: today's brief (with S84's job states), the latest evening summary, recent decisions with dates, recent session notes, a plain-text vault
 // search, "What Mako is unsure of" (so a guess is never mistaken for a fact), and Topics with a
 // box for "new topic: ..." and "close topic ...". Every line that has a file opens it (Obsidian for
 // a vault note), and only on Blue's own click (isBlueClick: a real input event), never from code.
@@ -164,6 +164,32 @@
     return wrap;
   }
 
+  // S84: words for each job's state (daily-notes.js status), as [{ text, error }]. A missing or
+  // refused status is one error line, never nothing.
+  const JOB_STATE_WORDS = Object.freeze({
+    done: 'done', late: 'ran late (Mako was not running at its time)', 'done-github-error': 'written, but GitHub could not be read',
+    waiting: 'not run yet', due: 'due now', running: 'running', retrying: 'GitHub could not be read, trying again', failed: 'failed', unreadable: 'its note can\'t be read',
+  });
+  function dailyLines(daily) {
+    if (!daily || typeof daily !== 'object') return [{ text: 'Brief and summary: state unknown (daily-notes-missing).', error: true }];
+    if (daily.ok !== true) return [{ text: `Brief and summary: not running (${str(daily.reason || 'unknown', 60)}${daily.detail ? `: ${str(daily.detail, 120)}` : ''}).`, error: true }];
+    const out = [];
+    for (const j of Array.isArray(daily.jobs) ? daily.jobs : []) {
+      const known = Object.prototype.hasOwnProperty.call(JOB_STATE_WORDS, j.state);
+      const words = known ? JOB_STATE_WORDS[j.state] : 'state unknown';
+      const when = j.ranAt ? ` at ${str(j.ranAt, 16).slice(11)}` : '';
+      const detail = j.detail ? ` (${str(j.detail, 120)})` : (j.github && j.github !== 'ok' ? ` (${str(j.github, 40)})` : '');
+      out.push({ text: `${str(j.name, 40)} ${str(j.time, 5)}, ${str(j.date, 10)}: ${words}${when}${detail}.`, error: !known || ['failed', 'unreadable', 'done-github-error', 'retrying'].includes(j.state) });
+    }
+    const missed = Array.isArray(daily.missed) ? daily.missed : [];
+    for (const id of ['brief', 'summary']) {
+      const days = missed.filter((m) => m && m.id === id).map((m) => str(m.date, 10));
+      if (days.length) out.push({ text: `${id === 'brief' ? 'Morning brief' : 'Evening summary'} missed (Mako was not running): ${days.join(', ')}.`, error: true });
+    }
+    if (!out.length) out.push({ text: 'Brief and summary: state unknown (no jobs listed).', error: true });
+    return out;
+  }
+
   // The whole panel. `res` is knows-read's result: { ok, knows, topics } or a refusal.
   function renderKnows(doc, res, handlers) {
     const panel = h(doc, 'div', 'mk-knows-panel');
@@ -205,9 +231,24 @@
     } else if (k.brief.state === 'error') {
       brief.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Today's brief can't be read (${str(k.brief.detail, 160)}).`));
     } else {
-      brief.appendChild(h(doc, 'p', 'mk-meta', `No brief yet today (${str(k.brief.date, 10)}). The 7:30 brief comes with S84.`));
+      brief.appendChild(h(doc, 'p', 'mk-meta', `No brief yet today (${str(k.brief.date, 10)}). The brief is written at 7:30.`));
     }
+    // S84: each job's state (done, late, failed with its reason, missed days), never left out.
+    const jobs = h(doc, 'ul', 'mk-knows-list', null, { 'data-daily': '' });
+    for (const d of dailyLines(res.daily)) jobs.appendChild(h(doc, 'li', d.error ? 'mk-meta mk-shark-error' : 'mk-meta', d.text));
+    brief.appendChild(jobs);
     panel.appendChild(brief);
+    // S84: the latest evening summary
+    const sum = section(doc, 'Evening summary', 'summary');
+    const sm = k.summary || { state: 'none' };
+    if (sm.state === 'ok') {
+      sum.appendChild(list(doc, sm.lines.map((l, i) => line(doc, 'mk-knows-line', l, i === 0 ? sm.link : null, handlers)), 'The summary is empty.'));
+    } else if (sm.state === 'error') {
+      sum.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `The evening summary can't be read (${str(sm.detail, 160)}).`));
+    } else {
+      sum.appendChild(h(doc, 'p', 'mk-meta', 'No evening summary yet. It is written at 22:00.'));
+    }
+    panel.appendChild(sum);
     // Recent decisions
     const dec = section(doc, 'Recent decisions', 'decisions');
     dec.appendChild(list(doc, k.decisions.map((x) => line(doc, 'mk-knows-line', `${x.date} · ${x.text}`, x.link, handlers)), 'No decisions found.'));
@@ -251,5 +292,5 @@
     return panel;
   }
 
-  return { REASON_WORDS, PHRASE_WORDS, isBlueClick, renderKnows, renderTopics, renderSearch, phraseWords, reasonWords };
+  return { REASON_WORDS, PHRASE_WORDS, JOB_STATE_WORDS, dailyLines, isBlueClick, renderKnows, renderTopics, renderSearch, phraseWords, reasonWords };
 });

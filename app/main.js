@@ -169,6 +169,8 @@ const { createComposerLogIpc } = require('./composer/log-ipc');
 const { createVaultKnows } = require('./composer/vault-knows');
 const { createTopics } = require('./composer/topics');
 const { createKnowsIpc } = require('./composer/knows-ipc');
+const { createDailyNotes, readUsageFile } = require('./composer/daily-notes');
+let stopDailyNotes = null; // S84: set when the jobs' check starts (app.whenReady below)
 const sessionResume = require('./session-resume');
 const sessionHygiene = require('./session-hygiene');
 const { createQuickLinksIpc } = require('./quick-links-ipc');
@@ -762,6 +764,8 @@ function createWindow() {
 
 app.whenReady().then(() => {
   loadStoredCredentials(); // decrypt stored credentials before any PTY can launch
+  // S84: the morning brief and evening summary check (start-up, then every minute).
+  stopDailyNotes = dailyNotes.start();
   // S79: the safe phrase reads its hash and checks it against the digest on record. A problem is
   // named in the log and refuses Tier 3; it never stops Mako.
   try { safePhrase = createAppSafePhrase(); }
@@ -1198,6 +1202,7 @@ app.on('before-quit', () => { closeControlledRunOnShutdown(); });
 app.on('will-quit', () => {
   paneStatusNotifications.dispose();
   needsYouTaskbar.dispose();
+  if (stopDailyNotes) stopDailyNotes(); // S84
   if (sessionMemoryLease?.ok) {
     sessionMemoryLease.release();
     sessionMemoryLease = null;
@@ -2383,10 +2388,26 @@ function saveVaultDir(dir) {
   try { fs.writeFileSync(file, JSON.stringify(settings, null, 2), { flag: current ? 'w' : 'wx' }); }
   catch { throw settingsError('Cannot save settings.json. Check access to the file and try again.'); }
 }
+// ---- S84: the morning brief (7:30) and the evening summary (22:00) -----------------------------
+// Fixed timed jobs, never a model (app/composer/daily-notes.js, docs/COMPOSER-BRIEFS.md). They read
+// GitHub's public API with no token and S11's usage file, and write only Mako/Briefs/<date>.md and
+// Mako/Summaries/<date>.md in the vault. A check runs at start-up and every minute, so a run missed
+// while Mako was closed or the PC asleep runs late and says so.
+const dailyUsageFile = defaultUsageFilePath({ env: process.env, homedir: app.getPath('home'), platform: process.platform });
+const dailyNotes = createDailyNotes({
+  fs,
+  now: () => Date.now(),
+  openVault: () => vaultKnows.openVault(),
+  fetch: globalThis.fetch,
+  readUsage: () => readUsageFile(fs, dailyUsageFile),
+  log: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
+});
+// Started in the one app.whenReady() handler and stopped in the one will-quit handler, above.
 const knowsIpc = createKnowsIpc({
   assessSender: (e) => launcherGate.assess(e),
   knows: vaultKnows,
   topics: vaultTopics,
+  daily: dailyNotes,
   // Policy-checked in knows-ipc.js (isKnowsUrl): an obsidian://open?path= link to a served note, or
   // the fixed docs/DECISIONS.md URL; nothing else reaches the OS.
   openExternal: (url) => shell.openExternal(url),

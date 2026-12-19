@@ -17,7 +17,8 @@ The app reads the vault from one setting, `vaultDir` in Mako's `settings.json`.
 
 | Panel section | Where |
 |---|---|
-| Today's brief | `Mako/Briefs/<YYYY-MM-DD>.md` (local date). S84 writes it. Until then the panel says no brief yet |
+| Today's brief | `Mako/Briefs/<YYYY-MM-DD>.md` (local date), written by S84's 7:30 job (docs/COMPOSER-BRIEFS.md). Before it runs the panel says no brief yet. Under it, each job's state: done, late, failed with its reason, or missed |
+| Evening summary | `Mako/Summaries/<YYYY-MM-DD>.md`, written by S84's 22:00 job: today's, else yesterday's |
 | Recent decisions | S48's rollup `Mako/Decisions.md` (`- <date> · <decision> · [[note\|title]]`; struck lines skipped), and the `## <date>: <title>` headings of this repo's docs/DECISIONS.md. Newest first |
 | Recent session notes | `Mako/Tasks/<year-month>/*.md` (S48's task notes), newest first by file name |
 | What Mako is unsure of | Bullets under an `## Unsure` heading, and lines that say "not verified", in the 30 newest task notes and every topic note |
@@ -34,6 +35,8 @@ How the reader stays safe:
 ## What it writes (app/composer/topics.js)
 
 Only `Mako/Topics/<slug>.md` (one note per topic) and `Mako/Topics.md` (the index).
+
+S84's timed jobs (app/composer/daily-notes.js) write `Mako/Briefs/<date>.md` and `Mako/Summaries/<date>.md`; docs/COMPOSER-BRIEFS.md gives their rules.
 
 | Rule | Detail |
 |---|---|
