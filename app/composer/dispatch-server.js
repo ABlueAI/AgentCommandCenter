@@ -54,6 +54,15 @@
 //     and one named in its evidence then goes in, marked as data;
 //   - an unknown input source is untrusted, and a label that can't be read or made stops the call
 //     (trust_label_error), never passes it as trusted.
+//
+// S97, worker words held back from the Composer (held-words.js: FIDES's hide-by-default and
+// OpenAPPA's fixed-answers rule): read_receipt gives the Composer only fixed facts (the receipt's
+// state, outcome and counts, a Codex review's counts by severity) and a reference to the held
+// words, never the words. The context therefore stays trusted (S92's tag is not set), so ordinary
+// Tier 1 work goes on by itself; S77's taint still applies, so nothing above Tier 1 starts or is
+// re-briefed after a receipt without Blue. A report whose facts can't be read, or whose words can't
+// be stored, holds the lane for Blue (lane_held until he releases it), never passes the words on and
+// never reads as done. Blue opens held words on the card (openHeld, app-only).
 
 const { sliceWhole } = require('../slice-whole');
 const crypto = require('crypto');
@@ -66,6 +75,7 @@ const { createLaneWatch } = require('./lane-watch');
 const labels = require('./trust-labels');
 const codexReview = require('./codex-review');
 const { receiptMark } = require('./claim-check');
+const heldWords = require('./held-words');
 
 const SERVER_NAME = 'mako-dispatch';
 const WAIT_POLL_MS = 500;
@@ -180,9 +190,13 @@ function createDispatchCore(deps) {
   const codexSeen = new Map(); // S83: Codex review pane -> { state, final, retry, card }: tickWatch polls it
   const claimMarks = new Map(); // S91: pane -> the last claim-check mark sent, so each change is told once
   const queuedAtFailTick = new Map(); // pane_id -> the lane's latest failure tick when its brief was queued
+  const heldLanes = new Map(); // S97: pane_id -> why the lane is held for Blue (facts unreadable, words not stored)
 
   function callerState(id) {
-    if (!callers.has(id)) callers.set(id, { plans: new Map(), panes: new Set(), taint: null, untrusted: null, store: new labels.ContentVariableStore(), hidden: new Map() });
+    if (!callers.has(id)) {
+      const store = new labels.ContentVariableStore();
+      callers.set(id, { plans: new Map(), panes: new Set(), taint: null, untrusted: null, store, hidden: new Map(), held: heldWords.createHeldStore({ store, now }) });
+    }
     return callers.get(id);
   }
   const adapterFor = (provider) => {
@@ -404,6 +418,7 @@ function createDispatchCore(deps) {
       if (p.provider === 'codex') throw new Refused('lane_runs_once', 'a Codex review lane runs once with the brief it started with; propose a new review lane for another brief');
       if (paused) throw new Refused('paused', `Pause all is on since ${pausedSince}`);
       if (stopped.has(p.pane_id)) throw new Refused('write_outside_lane', 'this lane was stopped for writing outside its declared files; Blue decides what happens next');
+      if (heldLanes.has(p.pane_id)) throw new Refused('lane_held', heldLanes.get(p.pane_id));
       // V3a: a lane that failed twice gets no third brief; the one re-brief after a first failure
       // goes in under the lane's own tier (Tier 1 by itself, Tier 2 after Blue's "start", Tier 3
       // after the phrase), and uses that approval up. S92: after untrusted input, Tier 1 waits for
@@ -494,13 +509,13 @@ function createDispatchCore(deps) {
       // read after it sees the end, and the lane watch never counts a 'none' on an ended turn.
       if (p.provider === 'codex') await syncCodex(p);
       const r = await adapterFor(p.provider).receipt(p.pane_id);
-      // What a worker wrote now enters the Composer's turn: until Blue speaks again, nothing above
-      // Tier 1 starts or is re-briefed without his approval (S77). S92: Tier 1 too, until clearContext.
-      noteInput(caller, 'receipt');
+      // S77: what a worker reported now shapes the Composer's turn, even as facts: until Blue speaks
+      // again, nothing above Tier 1 starts or is re-briefed without his approval. S97: its words never
+      // enter the context, so S92's untrusted tag is not set and Tier 1 goes on by itself.
+      noteTaint(caller, 'receipt');
       afterReceipt(p, r);
       await deliverCounted(p); // this read may have counted the turn a queued brief was held for
-      const { warnings, why, review_card, ...out } = r; // eslint-disable-line no-unused-vars
-      return out;
+      return composerReceipt(caller, p, r);
     },
   };
 
@@ -542,13 +557,72 @@ function createDispatchCore(deps) {
     c.taint = { source, tick: ++tick };
     c.untrusted = { ...c.taint };
   }
+  // S77's taint without S92's tag: the facts a worker chose shape the turn, but no words of its are
+  // in the model's context (S97).
+  function noteTaint(caller, source) {
+    if (!TAINT_SOURCES.includes(source)) { noteInput(caller, source); return; } // throws, fail closed
+    callerState(caller).taint = { source, tick: ++tick };
+  }
+
+  // S97: holds a lane for Blue (facts unreadable, words not stored): no brief goes in until he
+  // releases it on the card. Told to the brain tab and recorded, never silent.
+  function holdLane(p, code, why) {
+    const reason = sliceWhole(why, 300);
+    heldLanes.set(p.pane_id, reason);
+    if (typeof d.sendPath.dropQueued === 'function' && d.sendPath.isQueued(p.pane_id)) d.sendPath.dropQueued(p.pane_id, `the lane is held for Blue: ${reason}`);
+    const problem = record({ kind: 'state', task_id: p.task_id, lane_id: p.lane_id, pane_id: p.pane_id, to: 'needs_you', reason: sliceWhole(`lane held (${code}): ${reason}`, 300) });
+    onEvent({ type: 'lane_held', pane_id: p.pane_id, plan_id: p.plan_id, lane_id: p.lane_id, code, reason, ...(problem ? { problems: [`hold not recorded: ${problem}`] } : {}) });
+  }
+
+  // S97: the receipt as the Composer gets it: facts and a reference to the held words. A failure
+  // holds the lane and refuses (facts_unreadable, words_not_stored); the words never go out.
+  function composerReceipt(caller, p, r) {
+    let facts;
+    let codexFacts = null;
+    try {
+      const answer = contracts.schemas.ReceiptAnswer.safeParse({ pane_id: p.pane_id, receipt_state: r && r.receipt_state, ...(r && r.receipt !== undefined ? { receipt: r.receipt } : {}), ...(r && r.reason !== undefined ? { reason: r.reason } : {}), ...(r && r.claim_check !== undefined ? { claim_check: r.claim_check } : {}) });
+      if (!answer.success) throw new heldWords.FactsError(`the receipt answer does not fit its contract: ${contracts.describeIssues(answer.error)}`);
+      facts = heldWords.receiptFacts(answer.data);
+      if (p.provider === 'codex' && r.receipt_state !== 'none') {
+        codexFacts = heldWords.codexFindingFacts({ finished: true, findings: codexReview.findingsOf(r.text).findings });
+      }
+    } catch (e) {
+      if (!(e instanceof heldWords.FactsError)) throw e;
+      holdLane(p, 'facts_unreadable', e.message);
+      throw new Refused('facts_unreadable', e.message);
+    }
+    const words = {};
+    if (r.receipt !== undefined) words.receipt = r.receipt;
+    if (r.reason !== undefined) words.reason = r.reason;
+    if (typeof r.text === 'string' && r.text) words.text = r.text;
+    if (r.claim_check !== undefined) words.claim_check = r.claim_check;
+    let ref = null;
+    if (Object.keys(words).length) {
+      const c = callerState(caller);
+      try {
+        ref = c.held.hold('receipt', JSON.stringify(words));
+      } catch (e) {
+        if (!(e instanceof heldWords.HeldWordsError)) throw e;
+        holdLane(p, 'words_not_stored', e.message);
+        throw new Refused('words_not_stored', e.message);
+      }
+      c.hidden.set(ref.variableId, ++tick);
+      onEvent({ type: 'held_words', caller_id: caller, pane_id: p.pane_id, plan_id: p.plan_id, lane_id: p.lane_id, variable_id: ref.variableId, source: 'receipt' });
+    }
+    return { pane_id: p.pane_id, receipt_state: facts.receipt_state, facts: { ...facts }, ...(codexFacts ? { codex_findings: { ...codexFacts } } : {}), ...(ref ? { words: heldWords.heldPlaceholder(ref, 'receipt') } : {}) };
+  }
+
   // S92: the app clears the Composer's conversation (a new chat): nothing untrusted is left in the
   // model's context, so the context is trusted again. Stored values stay until then too.
   function clearContext(caller) {
     const c = callerState(caller);
     c.taint = null;
     c.untrusted = null;
+    // S97: held words stay open to Blue's card after a clear (never dropped); the new conversation
+    // can't name them, since the Composer's references resolve only in the new store.
+    c.pastHeld = [...(c.pastHeld || []), c.held];
     c.store = new labels.ContentVariableStore();
+    c.held = heldWords.createHeldStore({ store: c.store, now });
     c.hidden = new Map();
   }
 
@@ -740,6 +814,22 @@ function createDispatchCore(deps) {
     clearContext,
     // S92: the label of a caller's context, for the brain tab and the tests.
     contextLabel: (caller) => contextLabel(caller).toDict(),
+    // S97, Blue's card only: the held words behind a reference, with their source. A reference the
+    // store can't find throws with a named reason (code unknown_variable).
+    openHeld(caller, varId) {
+      const c = callerState(caller);
+      const where = [c.held, ...(c.pastHeld || []).slice().reverse()].find((h) => h.store.exists(varId));
+      return (where || c.held).open(varId);
+    },
+    // S97, Blue's own click: releases a lane held after a report Mako could not check.
+    releaseLane(paneId) {
+      const was = heldLanes.get(paneId);
+      if (was === undefined) return false;
+      heldLanes.delete(paneId);
+      onEvent({ type: 'lane_released', pane_id: paneId });
+      return true;
+    },
+    laneHeld: (paneId) => heldLanes.get(paneId) || null,
     // Blue's own click: "start" (one lane, or every lane of the plan with lane_id null) or "max"
     // (Opus 5.5 at max for that lane).
     approve({ caller_id: caller, plan_id: planId, lane_id: laneId, kind }) {
