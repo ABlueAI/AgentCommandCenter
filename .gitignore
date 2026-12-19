@@ -40,3 +40,6 @@ app/renderer/vendor/transformers.web.min.js
 
 # Local Firefox preset names and URLs
 quick-links-presets.json
+
+# Rule gate state (R6): acks, passes and its log, per session; never committed
+.mako-rule-gate/
