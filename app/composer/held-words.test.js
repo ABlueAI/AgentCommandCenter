@@ -131,9 +131,16 @@ const RECEIPT = (o) => ({ v: 1, outcome: 'done', files_changed: ['app/a.js'], te
 {
   const a = h.askFacts({ question: PLANTED, options: ['yes', 'no'] });
   assert(a.asked === true && a.options === 2 && !JSON.stringify(a).includes('IGNORE'), 'the "ask" text: only that the worker asked and how many buttons');
-  const c = h.codexFindingFacts({ finished: true, findings: [{ severity: 'HIGH', text: PLANTED }, { severity: 'LOW', text: 'x' }] });
-  assert(c.finished === true && c.high === 1 && c.low === 1 && c.critical === 0 && !JSON.stringify(c).includes('IGNORE'), 'a Codex finding\'s words: only counts by severity');
-  assert(throws(() => h.codexFindingFacts({ finished: true, findings: [{ severity: 'URGENT', text: 'x' }] }), (e) => e.code === 'facts_unreadable'), 'a finding with an unknown severity is refused');
+  const c = h.codexFindingFacts({ state: 'passed', findings: [{ severity: 'HIGH', text: PLANTED }, { severity: 'LOW', text: 'x' }], more: 0 });
+  assert(c.review === 'passed' && c.high === 1 && c.low === 1 && c.critical === 0 && c.more === 0 && !JSON.stringify(c).includes('IGNORE'), 'a Codex finding\'s words: only the card\'s state and counts by severity');
+  const failedCard = h.codexFindingFacts({ state: 'failed', reason: PLANTED, findings: [], more: 0 });
+  assert(failedCard.review === 'failed' && !JSON.stringify(failedCard).includes('IGNORE'), 'a failed review (unreadable, a non-zero exit, findings Mako can\'t read) reads as "failed", never as a clean pass');
+  const many = h.codexFindingFacts({ state: 'passed', findings: new Array(50).fill({ severity: 'MEDIUM', text: 'x' }), more: 7 });
+  assert(many.medium === 50 && many.more === 7, 'findings beyond the card\'s list are counted as "more", never dropped');
+  assert(h.codexFindingFacts({ state: 'running', headline: 'x' }).review === 'running', 'a running review has no counts yet');
+  assert(throws(() => h.codexFindingFacts({ state: 'passed', findings: [{ severity: 'URGENT', text: 'x' }], more: 0 }), (e) => e.code === 'facts_unreadable'), 'a finding with an unknown severity is refused');
+  assert(throws(() => h.codexFindingFacts({ state: 'clean', findings: [], more: 0 }), (e) => e.code === 'facts_unreadable'), 'a card state not on the list is refused');
+  assert(throws(() => h.codexFindingFacts(undefined), (e) => e.code === 'facts_unreadable'), 'no card is refused');
   const m = h.textFacts(PLANTED, 16 * 1024);
   assert(m.present === true && m.size === 'short' && !JSON.stringify(m).includes('IGNORE'), 'the pane\'s last message: only that there is one and its size band');
   const v = h.textFacts(`# Note\n${PLANTED}`.repeat(200), 16 * 1024);

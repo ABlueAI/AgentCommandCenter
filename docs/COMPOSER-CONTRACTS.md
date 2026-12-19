@@ -32,7 +32,7 @@ register these same schemas with the MCP SDK, so a tool can't drift from its con
 | `wait` | 1 to 8 `pane_ids`, `timeout_seconds` (1 to 3,600) | `timed_out`, `statuses` |
 | `interrupt` | `pane_id` | `pane_id`, `sent: "esc"` (never a kill) |
 | `pause_all` | nothing | `paused: true`, `since` |
-| `read_receipt` | `pane_id` | S97: only fixed facts, never a worker's words: `pane_id`, `receipt_state` (`ok`, `unreadable`, `none`), `facts` (`held-words.js` `RECEIPT_FACTS`: the state, `outcome` (`done`, `failed`, `no_receipt`), counts of files changed, tests passed, failed and not run, open questions and claims, and the claim check's state (`match`, `mismatch`, `not_checked`, `not_wired`) with its mismatch count), `codex_findings` on a Codex review lane (finished, and counts by severity), and `words`, a reference (`var_` id, tagged untrusted, source `receipt`) to the held words when there were any. The words (the receipt, the reason it was unreadable, a Codex review's text and the claim check's details) are held in the caller's variable store (FIDES's hide-by-default); Blue opens them on the card (`openHeld`, app-only), and a brief naming the reference waits for his "start" (S92). The adapter's full answer is `ReceiptAnswer` (the receipt exactly when `ok`, a reason exactly when `unreadable`, and S91's `claim_check` only with a receipt; `claim-check.js` `createClaimCheck` builds it; the dispatch core sends `onEvent({ type: 'claim_check', pane_id, plan_id, lane_id, mark, claim_check })` to the brain tab when a pane's mark changes; live wiring is issue #666). Facts that don't fit their shape refuse `facts_unreadable` and words the store can't write refuse `words_not_stored`; either holds the lane for Blue (`lane_held` until `releaseLane`, app-only, and an `onEvent({ type: 'lane_held' })` with a `needs_you` state record) |
+| `read_receipt` | `pane_id` | S97: only fixed facts, never a worker's words: `pane_id`, `receipt_state` (`ok`, `unreadable`, `none`), `facts` (`held-words.js` `RECEIPT_FACTS`: the state, `outcome` (`done`, `failed`, `no_receipt`), counts of files changed, tests passed, failed and not run, open questions and claims, and the claim check's state (`match`, `mismatch`, `not_checked`, `not_wired`) with its mismatch count), `codex_findings` on a Codex review lane (its card's state, `running`, `passed` or `failed`, where a review with findings Mako can't read is `failed`; counts by severity from the card's list; and `more`, the findings beyond it), and `words`, a reference (`var_` id, tagged untrusted, source `receipt`) to the held words when there were any. The words (the receipt, the reason it was unreadable, a Codex review's card with its findings and reason, and the claim check's details) are held in the caller's variable store (FIDES's hide-by-default); Blue opens them on the card (`openHeld`, app-only), and a brief naming the reference waits for his "start" (S92). The adapter's full answer is `ReceiptAnswer` (the receipt exactly when `ok`, a reason exactly when `unreadable`, and S91's `claim_check` only with a receipt; `claim-check.js` `createClaimCheck` builds it; the dispatch core sends `onEvent({ type: 'claim_check', pane_id, plan_id, lane_id, mark, claim_check })` to the brain tab when a pane's mark changes; live wiring is issue #666). Facts that don't fit their shape refuse `facts_unreadable` (checked whichever path reads the receipt, so a queued brief is dropped before it could go in) and words the store can't write refuse `words_not_stored`; either holds the lane for Blue (`lane_held` until `releaseLane`, app-only, and an `onEvent({ type: 'lane_held' })` with a `needs_you` state record) |
 
 A **lane** (V3) is: `lane_id`, `does`, `provider` (`claude` or `codex`), `model`, `effort` (`low`,
 `medium`, `high`, `xhigh`, `max`), `model_reason`, up to 50 `files` it writes (none for a
@@ -87,6 +87,9 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 | `trust_label_error` | (S92) a trust label couldn't be read or made, so the call stopped with the reason, never passed as trusted |
 | `not_built` | the stand-in server doesn't do this; S77 will |
 | `lane_runs_once` | (S83, V6) a Codex review lane took its brief when it started and runs once: nothing is typed into it |
+| `facts_unreadable` | (S97) the worker's report didn't fit its fixed facts: the lane is held for Blue and its words were not passed on |
+| `words_not_stored` | (S97) the worker's words couldn't be stored: the lane is held for Blue and the words were not passed on |
+| `lane_held` | (S97) the lane is held for Blue after a report Mako couldn't check, until he releases it on the card |
 
 ## Receipts (V4a, V4b)
 
@@ -317,7 +320,9 @@ The real server, in the main process, on the same eight schemas as the stand-in.
   `approve` ("start" for one lane or all, or "max"), `resumeAll`, `noteInput(source)` (`'blue'`, or
   an untrusted source: `worker`, `receipt`, `web`, `github`; S80 calls it for each), S92's
   `noteHiddenInput`, `clearContext` (S80 calls it only when Blue starts a new Composer chat, never on
-  a compaction or summary, which keep the untrusted words) and `contextLabel`, and
+  a compaction or summary, which keep the untrusted words) and `contextLabel`, S97's `openHeld(caller, id)`
+  (Blue's card opens held words, also from conversations cleared since), `releaseLane(pane)` and
+  `laneHeld(pane)`, and
   `onWorkerWrite` (a worker's write, from its PreToolUse hook: a refused write sends Esc, records
   the stop and turns the node red) are app-only methods.
 - `dispatch-pipe.js`: the listener. A named pipe `\\.\pipe\mako-dispatch-<hex>` on Windows (a
@@ -409,8 +414,9 @@ The dispatch core takes the watch as `watch` (or makes one on its clock), feeds 
 `send_brief`, `read_receipt`, `interrupt`, Pause all and `onPaneState`, and adds app-only
 `tickWatch()` (on a timer), `onToolResult(pane, ok)`, `onUsageLimit(pane, resetAt)` and
 `laneView(pane)`. A receipt read still taints the Composer's turn (S77's injection guard), so a
-planted instruction in a receipt starts nothing above Tier 1; since S92 it also tags the
-conversation untrusted, so a plan or brief made after it waits for Blue at Tier 1 too.
+planted instruction in a receipt starts nothing above Tier 1. Since S97 the Composer gets only the
+receipt's fixed facts and a reference to its held words, so the conversation stays trusted and
+Tier 1 work goes on by itself; a plan or brief that names the held words waits for Blue (S92).
 
 Not wired into `app/main.js` yet, as with S77: S80 sets `MAKO_RECEIPT_FILE` and the receipt hook
 in each worker's `--settings`, passes `readReceipt` to the Claude adapter, starts the workers'

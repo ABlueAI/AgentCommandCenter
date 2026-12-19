@@ -96,6 +96,8 @@ function createHeldStore(opts) {
 
   return {
     store,
+    // FIDES's switchable form, kept for the ported upstream tests. Never the Composer's path: the
+    // dispatch core and S80's wiring use hold(), which has no switch.
     // Hides a worker's words when shouldHide says so (always, for an untrusted tag). Returns
     // { hidden: true, ref } or { hidden: false, content }.
     hide(source, content, opts2) {
@@ -177,8 +179,9 @@ const RECEIPT_FACTS = Object.freeze({
 });
 // A worker's "ask" (V2b): only that it asked and how many answer buttons it gave.
 const ASK_FACTS = Object.freeze({ asked: bool, options: int(4) });
-// A Codex review's findings (S83): only how many, by severity, and whether the review finished.
-const CODEX_FINDING_FACTS = Object.freeze({ finished: bool, critical: int(400), high: int(400), medium: int(400), low: int(400) });
+// A Codex review's findings (S83): the card's state (a review with findings Mako can't read is
+// "failed", never "passed"), how many it lists by severity, and how many more it didn't list.
+const CODEX_FINDING_FACTS = Object.freeze({ review: choice('running', 'passed', 'failed'), critical: int(50), high: int(50), medium: int(50), low: int(50), more: int(100000) });
 // The pane's last message and a vault note the Composer reads: only that there is one and its size
 // band, never a word of it.
 const TEXT_FACTS = Object.freeze({ present: bool, size: choice('empty', 'short', 'long', 'over_cap') });
@@ -223,16 +226,20 @@ function askFacts(input) {
   return checkFacts(ASK_FACTS, { asked: typeof input.question === 'string' && input.question.length > 0, options: Array.isArray(input.options) ? input.options.length : 0 });
 }
 
+// From the review's card (codex-review.js reviewCard): its state, and counts from its findings list,
+// so the counts and the state always agree. A running card has no counts yet (all 0).
 const SEVERITIES = ['critical', 'high', 'medium', 'low'];
-function codexFindingFacts(result) {
-  if (!result || typeof result !== 'object') throw new FactsError('no review result');
-  const findings = Array.isArray(result.findings) ? result.findings : null;
-  if (!findings) throw new FactsError('the review has no findings list');
-  const out = { finished: result.finished === true, critical: 0, high: 0, medium: 0, low: 0 };
-  for (const f of findings) {
-    const sev = f && typeof f.severity === 'string' ? f.severity.toLowerCase() : null;
-    if (!SEVERITIES.includes(sev)) throw new FactsError('a finding has no known severity');
-    out[sev] += 1;
+function codexFindingFacts(card) {
+  if (!card || typeof card !== 'object') throw new FactsError('the review has no card');
+  const out = { review: card.state, critical: 0, high: 0, medium: 0, low: 0, more: 0 };
+  if (card.state !== 'running') {
+    if (!Array.isArray(card.findings)) throw new FactsError('the review card has no findings list');
+    for (const f of card.findings) {
+      const sev = f && typeof f.severity === 'string' ? f.severity.toLowerCase() : null;
+      if (!SEVERITIES.includes(sev)) throw new FactsError('a finding has no known severity');
+      out[sev] += 1;
+    }
+    out.more = card.more;
   }
   return checkFacts(CODEX_FINDING_FACTS, out);
 }

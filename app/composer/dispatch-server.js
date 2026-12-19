@@ -193,6 +193,7 @@ function createDispatchCore(deps) {
   const heldLanes = new Map(); // S97: pane_id -> why the lane is held for Blue (facts unreadable, words not stored)
   const retryWords = new Map(); // S97: pane_id -> { caller, id } of a failed turn's held words, for its own one retry
   const RETRY_WORDS_MAX = 1800;
+  const PAST_HELD_MAX = 20; // S97: conversations whose held words Blue's card can still open
 
   function callerState(id) {
     if (!callers.has(id)) {
@@ -523,9 +524,10 @@ function createDispatchCore(deps) {
       // again, nothing above Tier 1 starts or is re-briefed without his approval. S97: its words never
       // enter the context, so S92's untrusted tag is not set and Tier 1 goes on by itself.
       noteTaint(caller, 'receipt');
-      afterReceipt(p, r);
+      afterReceipt(p, r); // S97: checks the facts first, and holds the lane (dropping a queued brief) if they don't fit
+      const answer = composerReceipt(caller, p, r);
       await deliverCounted(p); // this read may have counted the turn a queued brief was held for
-      return composerReceipt(caller, p, r);
+      return answer;
     },
   };
 
@@ -581,8 +583,13 @@ function createDispatchCore(deps) {
     const rw = retryWords.get(p.pane_id);
     if (!rw || rw.caller !== caller) return null;
     const c = callerState(caller);
-    if (!c.store.exists(rw.id)) return null; // the conversation was cleared: the Composer's store is new
-    const content = String(c.store.retrieve(rw.id)[0]);
+    // The conversation may have been cleared since: the words are then in an older held store.
+    const where = [c.held, ...(c.pastHeld || [])].find((h) => h.store.exists(rw.id));
+    if (!where) {
+      onEvent({ type: 'warning', pane_id: p.pane_id, warnings: [`${p.pane_id}: the worker's last report is no longer kept, so its retry goes without it`] });
+      return null;
+    }
+    const content = String(where.store.retrieve(rw.id)[0]);
     const cut = content.length > RETRY_WORDS_MAX;
     const text = cut ? `${sliceWhole(content, RETRY_WORDS_MAX)} [cut at ${RETRY_WORDS_MAX} characters; Blue sees all of it on the card]` : content;
     if (!contracts.TOOLS.send_brief.input.shape.evidence.safeParse(text).success) {
@@ -602,28 +609,34 @@ function createDispatchCore(deps) {
     onEvent({ type: 'lane_held', pane_id: p.pane_id, plan_id: p.plan_id, lane_id: p.lane_id, code, reason, ...(problem ? { problems: [`hold not recorded: ${problem}`] } : {}) });
   }
 
+  // S97: a receipt's fixed facts, or FactsError. A Codex review's facts come from its card, which
+  // already reads findings Mako can't parse, or too many to list, as a failed or partial review.
+  function factsOf(p, r) {
+    const answer = contracts.schemas.ReceiptAnswer.safeParse({ pane_id: p.pane_id, receipt_state: r && r.receipt_state, ...(r && r.receipt !== undefined ? { receipt: r.receipt } : {}), ...(r && r.reason !== undefined ? { reason: r.reason } : {}), ...(r && r.claim_check !== undefined ? { claim_check: r.claim_check } : {}) });
+    if (!answer.success) throw new heldWords.FactsError(`the receipt answer does not fit its contract: ${contracts.describeIssues(answer.error)}`);
+    const facts = heldWords.receiptFacts(answer.data);
+    const codexFacts = p.provider === 'codex' ? heldWords.codexFindingFacts(r.review_card) : null;
+    return { facts, codexFacts };
+  }
+
   // S97: the receipt as the Composer gets it: facts and a reference to the held words. A failure
   // holds the lane and refuses (facts_unreadable, words_not_stored); the words never go out.
   function composerReceipt(caller, p, r) {
     let facts;
     let codexFacts = null;
     try {
-      const answer = contracts.schemas.ReceiptAnswer.safeParse({ pane_id: p.pane_id, receipt_state: r && r.receipt_state, ...(r && r.receipt !== undefined ? { receipt: r.receipt } : {}), ...(r && r.reason !== undefined ? { reason: r.reason } : {}), ...(r && r.claim_check !== undefined ? { claim_check: r.claim_check } : {}) });
-      if (!answer.success) throw new heldWords.FactsError(`the receipt answer does not fit its contract: ${contracts.describeIssues(answer.error)}`);
-      facts = heldWords.receiptFacts(answer.data);
-      if (p.provider === 'codex' && r.receipt_state !== 'none') {
-        codexFacts = heldWords.codexFindingFacts({ finished: true, findings: codexReview.findingsOf(r.text).findings });
-      }
+      ({ facts, codexFacts } = factsOf(p, r));
     } catch (e) {
       if (!(e instanceof heldWords.FactsError)) throw e;
-      holdLane(p, 'facts_unreadable', e.message);
+      if (!heldLanes.has(p.pane_id)) holdLane(p, 'facts_unreadable', e.message);
       throw new Refused('facts_unreadable', e.message);
     }
     const words = {};
     if (r.receipt !== undefined) words.receipt = r.receipt;
     if (r.reason !== undefined) words.reason = r.reason;
-    if (typeof r.text === 'string' && r.text) words.text = r.text;
     if (r.claim_check !== undefined) words.claim_check = r.claim_check;
+    // A Codex review's findings and reason live on its card (S83): held, never passed on.
+    if (r.review_card !== undefined) words.review_card = r.review_card;
     let ref = null;
     if (Object.keys(words).length) {
       const c = callerState(caller);
@@ -653,6 +666,10 @@ function createDispatchCore(deps) {
     // S97: held words stay open to Blue's card after a clear (never dropped); the new conversation
     // can't name them, since the Composer's references resolve only in the new store.
     c.pastHeld = [...(c.pastHeld || []), c.held];
+    if (c.pastHeld.length > PAST_HELD_MAX) {
+      const gone = c.pastHeld.shift();
+      onEvent({ type: 'warning', warnings: [`held words of an old conversation (${gone.listVariables().length} values) are no longer kept: more than ${PAST_HELD_MAX} clears since`] });
+    }
     c.store = new labels.ContentVariableStore();
     c.held = heldWords.createHeldStore({ store: c.store, now });
     c.hidden = new Map();
@@ -688,6 +705,12 @@ function createDispatchCore(deps) {
   // Returns the signals.
   function afterReceipt(p, r) {
     if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
+    // S97: whichever path read it, a report whose facts don't fit holds the lane before any queued
+    // brief could go in (the queued brief is dropped visibly).
+    try { factsOf(p, r); } catch (e) {
+      if (!(e instanceof heldWords.FactsError)) throw e;
+      if (!heldLanes.has(p.pane_id)) holdLane(p, 'facts_unreadable', e.message);
+    }
     const sigs = watch.onReceipt(p.pane_id, asWatched(r));
     for (const sig of sigs) signal(sig);
     // S91 (V4c): the receipt's check against git and CI marks the node (red on a mismatch, amber
@@ -762,6 +785,7 @@ function createDispatchCore(deps) {
   // visibly, so the Composer decides the re-brief through send_brief and its tier gate.
   async function deliverHeld(p, state) {
     const id = p.pane_id;
+    if (heldLanes.has(id)) return null; // S97: a held lane takes nothing until Blue releases it
     if (state === 'turn_ended' && d.sendPath.isQueued(id)) {
       await settle(p);
       if (watch.unsettled(id)) return null;
@@ -784,7 +808,7 @@ function createDispatchCore(deps) {
   // A brief held for a turn that is now counted goes in, whichever path counted it (read_receipt,
   // send_brief or the timer), as long as the pane's turn is still over.
   async function deliverCounted(p) {
-    if (watch.unsettled(p.pane_id) || paused || stopped.has(p.pane_id) || !d.sendPath.isQueued(p.pane_id)) return null;
+    if (watch.unsettled(p.pane_id) || paused || stopped.has(p.pane_id) || heldLanes.has(p.pane_id) || !d.sendPath.isQueued(p.pane_id)) return null;
     const st = await liveState(p);
     return st === 'turn_ended' ? deliverHeld(p, st) : null;
   }
@@ -857,6 +881,8 @@ function createDispatchCore(deps) {
     releaseLane(paneId) {
       const was = heldLanes.get(paneId);
       if (was === undefined) return false;
+      // The hold lives in memory: its needs_you record is history for Blue, not rebuilt at start-up,
+      // and the release writes no state record, which restart recovery would read as the pane's state.
       heldLanes.delete(paneId);
       onEvent({ type: 'lane_released', pane_id: paneId });
       return true;

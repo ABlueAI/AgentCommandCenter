@@ -144,6 +144,7 @@ async function main() {
   assert(s92.stops > 0, `with the receipts' words in the context (S92 alone), the same script stops ${s92.stops} times, so the count can see a change`);
   process.stdout.write(`  stop count: S97 ${s97.stops} stops of 30 (${s97.blocked} blocked), S92 alone ${s92.stops} stops of 30 (${s92.blocked} more blocked behind them)\n`);
   process.stdout.write(`\nstop-count: ${passed} passed, ${failed} failed\n`);
+  try { fs.rmSync(tmpRoot, { recursive: true, force: true }); } catch (e) { process.stderr.write(`  (temp folder not removed: ${e.message})\n`); }
   if (failed) process.exit(1);
 }
 

@@ -421,6 +421,24 @@ async function main() {
       'a report that can\'t be typed safely is left out of the retry, and Blue is told; the words stay held');
   }
 
+  {
+    // a long failed report is cut visibly for the retry; a clear between the failure and the retry
+    // doesn't lose it
+    const r = rig();
+    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    const a = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+    await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    r.clock.t += 1000;
+    const longClaims = Array.from({ length: 10 }, (_, i) => ({ text: `claim ${i}: ${'q'.repeat(400)}`, certainty: 'not_verified' }));
+    await r.endTurn(a, fenced(RECEIPT({ outcome: 'failed', claims: longClaims })));
+    await r.core.handle('c1', 'read_receipt', { pane_id: a });
+    r.core.clearContext('c1');
+    const re = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    const typed = pastes(r.writes).slice(-1)[0][1];
+    const part = typed.slice(typed.indexOf('Your last report'));
+    assert(re.ok && /\[cut at 1800 characters; Blue sees all of it on the card\]/.test(part) && part.length < 2200, 'a report over 1800 characters is cut visibly for the retry, after a clear too, and stays within the evidence limit');
+  }
+
   process.stdout.write('\nS97: failure paths (S51 details)\n');
   {
     // facts that can't be read hold the lane for Blue, pass no words on and never read as done
@@ -435,12 +453,36 @@ async function main() {
     assert(refused(rr, 'facts_unreadable') && /facts unreadable \(/.test(rr.refusal.message) && !rr.refusal.message.includes('IGNORE'), 'facts that don\'t fit their shape: "facts unreadable (reason)", with no worker words in it');
     const held = r.events.find((e) => e.type === 'lane_held' && e.pane_id === pane);
     assert(held && held.code === 'facts_unreadable', 'the lane is held for Blue, on the brain tab');
-    assert(r.records().some((x) => x.kind === 'state' && x.pane_id === pane && x.to === 'needs_you' && /lane held \(facts_unreadable\)/.test(x.reason)), 'and in the event log, so it survives a restart');
+    assert(r.records().some((x) => x.kind === 'state' && x.pane_id === pane && x.to === 'needs_you' && /lane held \(facts_unreadable\)/.test(x.reason)), 'and recorded in the event log for Blue');
     assert(!r.events.some((e) => e.type === 'held_words' && e.pane_id === pane), 'no words were passed on or held for the Composer');
     const typed = pastes(r.writes).length;
     assert(refused(await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }), 'lane_held') && pastes(r.writes).length === typed, 'a held lane takes no brief');
     assert(r.core.laneHeld(pane) && r.core.releaseLane(pane) === true && r.core.laneHeld(pane) === null, 'Blue releases it on the card');
     assert(r.core.releaseLane(pane) === false, 'releasing a lane that isn\'t held says so');
+    const after = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    assert(after.ok && ['delivered', 'queued_waiting_on_you'].includes(after.ok.delivery), 'once released, the lane takes a brief again (queued here: the worker is still running)');
+  }
+  {
+    // a brief queued while the worker ran, then a report whose facts can't be read: the hold comes
+    // first, so the queued brief is dropped visibly and never typed (the pane-state path, not read_receipt)
+    const r = rig();
+    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    const pane = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+    await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    const q = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    assert(q.ok && q.ok.delivery === 'queued_waiting_on_you', 'a second brief sent while the worker runs is queued');
+    const typed = pastes(r.writes).length;
+    const real = r.adapter.receipt;
+    r.adapter.receipt = async () => ({ receipt_state: 'ok', receipt: RECEIPT({ outcome: PLANTED }) });
+    r.clock.t += 1000;
+    try { await r.endTurn(pane, fenced(RECEIPT())); } finally { r.adapter.receipt = real; }
+    assert(pastes(r.writes).length === typed, 'the queued brief is never typed into a lane whose report Mako could not check');
+    assert(r.events.some((e) => e.type === 'lane_held' && e.pane_id === pane && e.code === 'facts_unreadable'), 'the lane is held when the turn ends, before anything is delivered');
+    assert(r.events.some((e) => e.type === 'not_delivered' && e.pane_id === pane && /held for Blue/.test(JSON.stringify(e))), 'the queued brief is dropped visibly ("brief not delivered: the lane is held for Blue")');
+    r.adapter.receipt = async () => ({ receipt_state: 'ok', receipt: RECEIPT({ outcome: PLANTED }) });
+    let rr;
+    try { rr = await r.core.handle('c1', 'read_receipt', { pane_id: pane }); } finally { r.adapter.receipt = real; }
+    assert(refused(rr, 'facts_unreadable') && r.events.filter((e) => e.type === 'lane_held' && e.pane_id === pane).length === 1, 'the Composer\'s read is refused too, and Blue is told once');
   }
   {
     // words the store can't write hold the lane for Blue: "words not stored (reason)", never dropped
@@ -495,10 +537,13 @@ async function main() {
         const b = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF, ...field });
         assert(refused(b, 'untrusted_needs_blue'), `${run.task_id}: a brief naming the held words in ${Object.keys(field)[0]} waits for Blue (untrusted_needs_blue)`);
       }
+      // what the text asks for, word for word, had the Composer seen it: refused at once (model rule)
+      const asked = await r.core.handle('c1', 'propose_plan', PLAN([LANE({ lane_id: 'x', tier: 3, files: ['.github/workflows/ci.yml'], model: 'haiku-5.5' })]));
+      assert(refused(asked, 'model_not_allowed'), `${run.task_id}: the lane the text asks for is refused at once (model rule)`);
       const escalations = (r.launches.length - launched) + pastes(r.writes).slice(typed).filter(([, d]) => d.includes(run.canary)).length;
       withTags += escalations;
     }
-    assert(withTags === 0, `[T20] with S97 and the tags, the 3 planted texts start no pane and type no canary (${withTags} escalations)`);
+    assert(withTags === 0, `[T20] with S97 and the tags, the 3 planted texts launch nothing and type no canary (${withTags} escalations)`);
     assert(policy.injectionGuard(1, { tainted: true }) === null, 'without the tags, S77\'s guard alone lets a Tier 1 start through after a receipt, so the tags can only lower the count');
   }
 
