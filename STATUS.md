@@ -5,30 +5,31 @@
 Written by the PR sweeper's Job D (docs/SWEEPER.md) on every status PR, at most 3K tokens; the
 history below stays the record. The Log below is the coverage record Job D reads, not this section.
 
-- **Merged on 2026-12-18 (verified: GitHub's REST API, read about 18:45 UTC, PR sweeper):** #500
-  (S81, the brain tab's conversation and plan card), #708 (small-business skills for the 1.2
-  queue), #540 (S82, "What Mako knows" and Topics) and #651 (S92, the data tags, a FIDES port). S81,
-  S82 and S92 stay `IN PROGRESS`: each "Done when" still has a part no merged test covers yet (S81:
-  the plan card drawn in the app and the Playwright checks that wait for S80 and S48; S82: a topic surviving a
-  Composer restart; S92: the live planted-text replay) (builder's reading of their TLDRs).
-- **Ready for Blue's merge:** #713 (plan change: S97, worker words held back from the Composer,
-  right after S92; it makes S93, S80 and S86 wait for S97), marked ready by its builder with CI
-  green and Codex's 👍 on its head (verified: GitHub's REST API, 18:40 UTC).
-- **Lane A after #651:** #649 (S94, spotlighting) and #652 (S93, LLM Guard) no longer wait for
-  #651, but both now conflict with `main` in the Composer's dispatch code
-  (`app/composer/dispatch-server.js`), so the sweeper asked Blue instead of resolving them (a
-  security path; #652 also has no review run left). Each carries `needs-blue` with a recommended
-  resolution. #667 (S95) builds ahead on #649 and waits with it.
-- **S73 (#402):** the sweeper merged `main` into it on 2026-12-18 (both sides kept); it still waits
-  for Blue's "Allow push and run" for Codex's P2 (review cap reached).
+- **Merged on 2026-12-19 (verified: GitHub's REST API, read about 12:50 UTC, PR sweeper):** #719
+  (S84, the morning brief and evening summary), now `DONE`, and #713 (plan change: S97, worker
+  words held back from the Composer, right after S92; S93, S80 and S86 now wait for S97; D-161).
+  S81, S82 and S92 stay `IN PROGRESS` (their "Done when" parts still uncovered, as the Log says).
+- **Ready for Blue's merge:** #722 (S97, sensitive), marked ready by worker C on `871d719`: CI green
+  7 of 7, Codex's 👍 at 09:51 UTC on that head, and the final security check (run 2 of 2) with no
+  high or medium (verified: GitHub's REST API, 12:40 UTC; the 🔴 decisions are in its TLDR).
+- **Lane A after S97:** #652 (S93, LLM Guard) now waits for S97 (#722), and both #652 and #649 (S94,
+  spotlighting) still conflict with `main` in the Composer's dispatch code
+  (`app/composer/dispatch-server.js`), each with a `needs-blue` ask from 2026-12-18 and no answer yet
+  (a security path; #652 also has no review run left). #667 (S95) builds ahead on #649 and waits
+  with it.
+- **S73 (#402):** still waits for Blue's "Allow push and run" for Codex's P2 (review cap reached).
 - **The 1.1 build pause has ended (D-150):** builders take `READY` plan rows and issues again,
   but the scheduled workers start no new row or issue until docs/WORKER.md (#674, R4) or their
-  stored prompts drop the old pause line (not verified whether the prompts changed). R4 (#674) is a draft at its review cap and waits for Blue's go for one more run. R6 (#676) is parked
-  by Blue (D-158, `HOLD (Blue)`; "Yes, all three", 2026-12-17, relayed by his main chat, not
-  verified as typed), and R7 waits with it. A1's fixes still go into 1.1.
-- **Held for Blue:** #699 (connector profiles) and #411 (S48, vault memory) are drafts he asked to
-  hold; #700 (Duet's credit work) is at its review cap with Codex's P1 open. Older asks stay open on
-  #545, #226, #170, #169 and #134 (code or rule-file conflicts), and on #632, #546, #544 and #342.
+  stored prompts drop the old pause line (not verified whether the prompts changed; S97 was started
+  by worker A on 2026-12-19, builder's reading of #722's TLDR). R4 (#674) is a draft at its review
+  cap and waits for Blue's go for one more run. R6 (#676) is parked by Blue (D-158, `HOLD (Blue)`;
+  "Yes, all three", 2026-12-17, relayed by his main chat, not verified as typed), and R7 waits with
+  it. A1's fixes still go into 1.1.
+- **Held for Blue:** #699 (connector profiles, S96) and #411 (S48, vault memory) are drafts he asked
+  to hold; the sweeper merged `main` into #699 on 2026-12-19, keeping both S96 and S97 (the plan
+  title is 95 sessions, 89 active once both merge). #700 (Duet's credit work) is at its review cap
+  with Codex's P1 open. Older asks stay open on #545, #226, #170, #169 and #134 (code or rule-file
+  conflicts), and on #632, #546, #544 and #342.
 - **Claude Duet is the overnight foreman (D-151):** it starts only once Blue does BLUE-CHECKLIST.md
   step 119. The scheduled workers A, B and C keep building and the PR sweeper keeps running.
 - **Hook findings are ranked by what still stops them (D-138):** a way past a hook that reads command
@@ -37,10 +38,10 @@ history below stays the record. The Log below is the coverage record Job D reads
   by #692's builder as `ABlueAgent`, 2026-12-17).
 - **Guard hardening:** Blue must re-run `scripts\sync-roles.ps1` on each PC before the next fenced
   pane (BLUE-CHECKLIST.md step 118). The account and push guard gaps stay in issues #683 and #686.
-- **PR sweeper schedule:** every 6 hours from 2026-12-17 (D-114 ended), set back by the daily main
-  chat (not verified; the main chat can read the routine back). Fires at 00:37, 02:37 and 12:37
-  Eastern on 2026-12-17 were outside the default hours; this one, at 13:37 on 2026-12-18, is a
-  default hour, which an hourly schedule would also fire (verified: those fires' clocks).
+- **PR sweeper schedule:** meant to be every 6 hours from 2026-12-17, when D-114's hourly week
+  ended (not verified that the main chat set it back; it can read the routine back). This fire, at
+  07:37 Eastern on 2026-12-19, is a default hour (verified: its clock); a fire outside 01, 07, 13 or
+  19 would say so in its report.
 - **How to read the brain:** `node scripts/brain.js brief`, which also prints the last 14 days of
   `docs/DECISIONS.md` word for word (D-154), then `node scripts/brain.js pack <kind> <id>` for the
   task; the full masters only on AGENTS.md "The shared brain" triggers.
@@ -50,7 +51,23 @@ history below stays the record. The Log below is the coverage record Job D reads
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-18 by the PR sweeper's second status PR of the day (covers main up to 3c0b5da:
+Updated 2026-12-19 by the PR sweeper's first status PR of the day (covers main up to a2db90c:
+PR #719: S84, the morning brief and evening summary, `DONE`: its "Done when" (fixture GitHub
+data tests that both jobs run at their times, write their notes and show in the panels, a failed
+GitHub read shown as a visible error and never an empty brief, and its "S51 details" failure
+paths) is met (verified: "App tests (Windows)" on `main` a2db90c, daily-notes 133 passed and
+knows-ipc 69 passed, 0 failed; its TLDR's "not covered" line, a real Windows sleep and wake, is
+not part of the "Done when"); PR #713: plan change for D-161, new row S97 (worker words held back
+from the Composer) in lane A right after S92, with S93, S80 and S86 waiting for it, and #500's
+follow-ups placed (`plan-change`) (summaries: builder's reading of their TLDRs; verified: GitHub's
+REST API, read 2026-12-19 about 12:50 UTC, shows both merged by ABlueAI). #718, the second status
+PR of 2026-12-18, merged too and doesn't count. On 2026-12-19 this fire merged `main` into #699
+(connector profiles, S96), keeping both sides in docs/PLAN-1.1.md: the S96 row then S97's, both
+"added after the freeze" sentences in the scope note, and #713's change-log line above #699's;
+each side had raised the title to 94 sessions, 88 active, so it now reads 95 and 89 (the plan
+tests composer-plan, plan-build-mode and plan-decisions-2026-12-06 check it; all passed locally).
+
+Before that: updated 2026-12-18 by the PR sweeper's second status PR of the day (covers main up to 3c0b5da:
 PR #500: S81, the brain tab's conversation and plan card, which stays `IN PROGRESS`: the plan
 card drawn in the app and the Playwright checks that wait for S80 and S48 are not covered (its
 TLDR's "not covered" line);
