@@ -3,6 +3,25 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-18: S97, worker words held back from the Composer; PR #500's follow-ups (D-161)
+
+Blue said this on 2026-12-18 to his main Mako chat, which checked PRs #500 and #651 against
+outside evidence that day; it reached this PR through that chat's hand-off to this cloud session,
+so his words are quoted as the hand-off relayed them (not verified as typed in this session). The
+plan's side is docs/PLAN-1.1.md (new row S97, "S97 details", S80, S86, S93, the 1.2 queue), so this
+is a `plan-change` PR; the pattern sources are in docs/decisions/OSS-injection-defense.md, "S97".
+Merging this PR approves them and the readings below. 🤖 marks lines that are the builder's, not
+Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-161: a cloud session opens one PR that adds PR #500's follow-ups and PR #651's missing piece to the plan.** PR #651 (S92) ports FIDES's labels but not its default of hiding untrusted text from the planner; the missing piece becomes plan row S97. PR #500 (S81, merged 2026-12-18) left five follow-ups, none of which blocked its merge. | Asked "should I start one cloud session to open a PR that adds #500's follow-ups and #651's missing piece to the plan": "Yes, start it" (2026-12-18; relayed by the main chat, not verified as typed in this session) |
+| **Earlier, on PR #651: take a system that works and make it Mako's own.** S97's main source is FIDES's own hide-by-default (the system PR #651 already ports; a FORK of that part, or BUILD FRESH if upstream has no tests for it), with OpenAPPA as a named reference (no verdict, D-126) whose fixed-answers rule is a listed part under FIDES, and CaMeL's plan-first rule as vocabulary; nothing is installed. | "we need to take a system that already works for this problem and make it our own." (relayed by the main chat with the date not given; not found as a comment by `ABlueAI` on PR #651, checked 2026-12-18) |
+| **🤖 Claude decided: S97 is in 1.1, as a known security gap.** The scope freeze lets in what is vital to security, and the 1.1 test admits "a known fix or security gap". The main chat's hand-off called it a security gap that belongs in 1.1; Blue's "Yes, start it" approved adding it to the plan, not its placement. | Builder's reading of D-161 and the hand-off. |
+| **🤖 Claude decided: S97 goes in lane A right after S92, and S93 waits for it.** Lane A becomes S91, S92, S97, S93, S94, S95. S97 changes the same dispatch files as S92 and builds on its stored reference, so it follows S92 at once instead of waiting for S93 (draft PR #652 waits on Blue and on D-144's re-check) and S94. S80 and S86 need S97. | Builder's reading ("put it in lane A in a place that makes sense", the hand-off). |
+| **🤖 Claude decided: the research session's stop count is reported, not measured here.** A scripted trial of 30 ordinary actions with no AI model stopped for Blue 0 times on `main`, 16 times with PR #651 alone and 0 times with a rough version of S97. S97's done-when makes its builder measure it again with a script kept in the repo. | Not verified: reported by the research session, not re-run by the main chat or this PR. |
+| **🤖 Claude decided: where PR #500's follow-ups go.** (1) A plain "Failed" task state goes into S80, which wires receipts into the app: S78, which turns a node red on a second failure, is merged. (2) Allow once through Claude Code's `PermissionRequest` hook goes to the 1.2 queue and is recorded on issue #320 as the recommended route: S81 kept Deny only, as its row allowed, so no open 1.1 row holds it. (3) The plan card is connected or deleted with S80, and shows the plan's assumptions. (4) A still shark with an off switch goes to the 1.2 queue: not vital to security. (5) Question-card answers acting only on Blue's real click is an issue in 1.1, a low security gap (issue #716; title and severity only, hard rule 6). | Builder's reading of the scope freeze ("anything new that isn't vital to security goes to 1.2"; Blue, 2026-11-21: "frozen by 12/1"). Blue moves any of them on this PR. |
+
 ## 2026-12-17: Blue's corrections land in the repo the same day; the brief shows recent decisions in full (D-154)
 
 Blue said this on 2026-12-17 in his main Mako chat; it reached this PR through that chat's hand-off
