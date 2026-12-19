@@ -191,7 +191,7 @@ function createDispatchCore(deps) {
   const claimMarks = new Map(); // S91: pane -> the last claim-check mark sent, so each change is told once
   const queuedAtFailTick = new Map(); // pane_id -> the lane's latest failure tick when its brief was queued
   const heldLanes = new Map(); // S97: pane_id -> why the lane is held for Blue (facts unreadable, words not stored)
-  const retryWords = new Map(); // S97: pane_id -> { caller, id } of a failed turn's held words, for its own one retry
+  const retryWords = new Map(); // S97: pane_id -> { caller, id, key, ref } of a failed turn's held words, for its own one retry
   const RETRY_WORDS_MAX = 1800;
   const PAST_HELD_MAX = 20; // S97: conversations whose held words Blue's card can still open
 
@@ -435,6 +435,8 @@ function createDispatchCore(deps) {
       // receipt read now; one whose receipt may still be landing holds this brief (receipt_pending).
       await settle(p);
       await deliverCounted(p); // a brief held for that turn goes in first, in order
+      // S97: settling that turn may have held the lane (its report's facts didn't fit), so check again.
+      if (heldLanes.has(p.pane_id)) throw new Refused('lane_held', heldLanes.get(p.pane_id));
       if (watch.unsettled(p.pane_id)) throw new Refused('receipt_pending', 'the last turn ended moments ago and its receipt is not in yet; send the brief again in a few seconds');
       check(watch.mayBrief(p.pane_id));
       const rebrief = watch.isRebrief(p.pane_id);
@@ -619,6 +621,42 @@ function createDispatchCore(deps) {
     return { facts, codexFacts };
   }
 
+  // S97: the worker's own words in a receipt answer (never its fixed facts). A Codex review's findings
+  // and reason live on its card (S83): held, never passed on. A running card holds only Mako's own
+  // text, so nothing is held for it.
+  function wordsOf(r) {
+    const words = {};
+    if (r.receipt !== undefined) words.receipt = r.receipt;
+    if (r.reason !== undefined) words.reason = r.reason;
+    if (r.claim_check !== undefined) words.claim_check = r.claim_check;
+    if (r.review_card !== undefined && r.review_card.state !== 'running') words.review_card = r.review_card;
+    return words;
+  }
+
+  // S97: a failed turn's report is held for its one retry when the turn is counted, whichever path
+  // read it (the timer, the pane state, send_brief's settle or read_receipt), not only when the
+  // Composer reads it. A done report clears it. A store that fails on write holds the lane for Blue.
+  function rememberRetry(p, r, facts) {
+    if (facts.outcome === 'done') { retryWords.delete(p.pane_id); return; }
+    const words = wordsOf(r);
+    if (!Object.keys(words).length) return;
+    const key = JSON.stringify(words);
+    const caller = p.caller_id;
+    const c = callerState(caller);
+    const rw = retryWords.get(p.pane_id);
+    if (rw && rw.caller === caller && rw.key === key && c.held.store.exists(rw.id)) return; // read again: already held
+    let ref;
+    try {
+      ref = c.held.hold('receipt', key);
+    } catch (e) {
+      if (!(e instanceof heldWords.HeldWordsError)) throw e;
+      if (!heldLanes.has(p.pane_id)) holdLane(p, 'words_not_stored', e.message);
+      return;
+    }
+    retryWords.set(p.pane_id, { caller, id: ref.variableId, key, ref });
+    onEvent({ type: 'held_words', caller_id: caller, pane_id: p.pane_id, plan_id: p.plan_id, lane_id: p.lane_id, variable_id: ref.variableId, source: 'receipt' });
+  }
+
   // S97: the receipt as the Composer gets it: facts and a reference to the held words. A failure
   // holds the lane and refuses (facts_unreadable, words_not_stored); the words never go out.
   function composerReceipt(caller, p, r) {
@@ -631,29 +669,31 @@ function createDispatchCore(deps) {
       if (!heldLanes.has(p.pane_id)) holdLane(p, 'facts_unreadable', e.message);
       throw new Refused('facts_unreadable', e.message);
     }
-    const words = {};
-    if (r.receipt !== undefined) words.receipt = r.receipt;
-    if (r.reason !== undefined) words.reason = r.reason;
-    if (r.claim_check !== undefined) words.claim_check = r.claim_check;
-    // A Codex review's findings and reason live on its card (S83): held, never passed on.
-    // A running card holds only Mako's own text, so nothing is held for it.
-    if (r.review_card !== undefined && r.review_card.state !== 'running') words.review_card = r.review_card;
+    const words = wordsOf(r);
     let ref = null;
     if (Object.keys(words).length) {
       const c = callerState(caller);
-      try {
-        ref = c.held.hold('receipt', JSON.stringify(words));
-      } catch (e) {
-        if (!(e instanceof heldWords.HeldWordsError)) throw e;
-        holdLane(p, 'words_not_stored', e.message);
-        throw new Refused('words_not_stored', e.message);
+      const key = JSON.stringify(words);
+      // The same failed report already held when its turn was counted (rememberRetry): reuse it, so
+      // Blue's card shows it once.
+      const rw = retryWords.get(p.pane_id);
+      const reused = rw && rw.caller === caller && rw.key === key && c.held.store.exists(rw.id);
+      if (reused) ref = rw.ref;
+      else {
+        try {
+          ref = c.held.hold('receipt', key);
+        } catch (e) {
+          if (!(e instanceof heldWords.HeldWordsError)) throw e;
+          if (!heldLanes.has(p.pane_id)) holdLane(p, 'words_not_stored', e.message);
+          throw new Refused('words_not_stored', e.message);
+        }
       }
       c.hidden.set(ref.variableId, ++tick);
       // A failed turn's words may go back to that same worker, for its one retry (V3a), and nowhere
       // else (Mako's own design, not FIDES's).
-      if (facts.outcome !== 'done') retryWords.set(p.pane_id, { caller, id: ref.variableId });
+      if (facts.outcome !== 'done') retryWords.set(p.pane_id, { caller, id: ref.variableId, key, ref });
       else retryWords.delete(p.pane_id);
-      onEvent({ type: 'held_words', caller_id: caller, pane_id: p.pane_id, plan_id: p.plan_id, lane_id: p.lane_id, variable_id: ref.variableId, source: 'receipt' });
+      if (!reused) onEvent({ type: 'held_words', caller_id: caller, pane_id: p.pane_id, plan_id: p.plan_id, lane_id: p.lane_id, variable_id: ref.variableId, source: 'receipt' });
     }
     return { pane_id: p.pane_id, receipt_state: facts.receipt_state, facts: { ...facts }, ...(codexFacts ? { codex_findings: { ...codexFacts } } : {}), ...(ref ? { words: heldWords.heldPlaceholder(ref, 'receipt') } : {}) };
   }
@@ -709,9 +749,13 @@ function createDispatchCore(deps) {
     // S97: whichever path read it, a report whose facts don't fit holds the lane before any queued
     // brief could go in (the queued brief is dropped visibly).
     // Mako's own read error is not the worker's report: it is read again at the next tick, never held.
-    if (r.why !== 'read_error') try { factsOf(p, r); } catch (e) {
-      if (!(e instanceof heldWords.FactsError)) throw e;
-      if (!heldLanes.has(p.pane_id)) holdLane(p, 'facts_unreadable', e.message);
+    if (r.why !== 'read_error') {
+      let read = null;
+      try { read = factsOf(p, r); } catch (e) {
+        if (!(e instanceof heldWords.FactsError)) throw e;
+        if (!heldLanes.has(p.pane_id)) holdLane(p, 'facts_unreadable', e.message);
+      }
+      if (read) rememberRetry(p, r, read.facts);
     }
     const sigs = watch.onReceipt(p.pane_id, asWatched(r));
     for (const sig of sigs) signal(sig);

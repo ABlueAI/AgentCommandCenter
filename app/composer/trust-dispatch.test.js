@@ -439,6 +439,40 @@ async function main() {
     assert(re.ok && /\[cut at 1800 characters; Blue sees all of it on the card\]/.test(part) && part.length < 2200, 'a report over 1800 characters is cut visibly for the retry, after a clear too, and stays within the evidence limit');
   }
 
+  {
+    // Codex's P2 on 2bcb1c2: a failed turn counted before the Composer reads its receipt (here by
+    // send_brief's own settle) still gives its one retry the worker's report
+    const r = rig();
+    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    const a = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+    await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(a, fenced(RECEIPT({ outcome: 'failed', claims: [{ text: `the build broke: ${PLANTED}`, certainty: 'verified' }] })));
+    const re = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    const typed = pastes(r.writes).slice(-1)[0];
+    assert(re.ok && typed[0] === a && typed[1].includes('Your last report, for this one retry only') && typed[1].includes(PLANTED), 'a failure first counted by send_brief\'s settle still gives the retry its own report');
+    const held = r.events.filter((e) => e.type === 'held_words' && e.pane_id === a);
+    assert(held.length === 1 && r.core.openHeld('c1', held[0].variable_id).content.includes(PLANTED), 'the words are held once, for Blue\'s card too');
+  }
+  {
+    // the same through the pane-state path: a brief queued while the worker ran is dropped when the
+    // turn fails, and the Composer's re-brief carries the report; its later read reuses the held words
+    const r = rig();
+    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    const a = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+    await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    const q = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(a, fenced(RECEIPT({ outcome: 'failed', claims: [{ text: `the build broke: ${PLANTED}`, certainty: 'verified' }] })));
+    assert(q.ok && q.ok.delivery === 'queued_waiting_on_you' && r.events.some((e) => e.type === 'not_delivered' && e.pane_id === a), 'the queued brief is dropped once the turn fails (counted by the pane-state path)');
+    const rr = await r.core.handle('c1', 'read_receipt', { pane_id: a });
+    const held = r.events.filter((e) => e.type === 'held_words' && e.pane_id === a);
+    assert(rr.ok && held.length === 1 && rr.ok.words.variable_id === held[0].variable_id, 'the Composer\'s later read names the words already held, not a second copy');
+    const re = await r.core.handle('c1', 'send_brief', { pane_id: a, ...BRIEF });
+    const typed = pastes(r.writes).slice(-1)[0];
+    assert(re.ok && typed[1].includes('Your last report, for this one retry only') && typed[1].includes(PLANTED), 'the retry carries the worker\'s own report');
+  }
+
   process.stdout.write('\nS97: failure paths (S51 details)\n');
   {
     // facts that can't be read hold the lane for Blue, pass no words on and never read as done
@@ -483,6 +517,23 @@ async function main() {
     let rr;
     try { rr = await r.core.handle('c1', 'read_receipt', { pane_id: pane }); } finally { r.adapter.receipt = real; }
     assert(refused(rr, 'facts_unreadable') && r.events.filter((e) => e.type === 'lane_held' && e.pane_id === pane).length === 1, 'the Composer\'s read is refused too, and Blue is told once');
+  }
+  {
+    // Codex's P2 on 2bcb1c2: when send_brief is the first path to read an ended turn's report and
+    // its facts don't fit, the lane is held and that same brief is refused, never typed
+    const r = rig();
+    const p = await r.core.handle('c1', 'propose_plan', PLAN([LANE()]));
+    const pane = (await r.core.handle('c1', 'start_pane', { plan_id: p.ok.plan_id, lane_id: 'l1' })).ok.pane_id;
+    await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF });
+    r.clock.t += 1000;
+    await r.endTurn(pane, fenced(RECEIPT()));
+    const typed = pastes(r.writes).length;
+    const real = r.adapter.receipt;
+    r.adapter.receipt = async () => ({ receipt_state: 'ok', receipt: RECEIPT({ outcome: PLANTED }) });
+    let res;
+    try { res = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF }); } finally { r.adapter.receipt = real; }
+    assert(refused(res, 'lane_held') && pastes(r.writes).length === typed, 'the brief that settled the turn is refused once the lane is held, and nothing is typed');
+    assert(r.events.filter((e) => e.type === 'lane_held' && e.pane_id === pane && e.code === 'facts_unreadable').length === 1, 'Blue is told once');
   }
   {
     // words the store can't write hold the lane for Blue: "words not stored (reason)", never dropped
