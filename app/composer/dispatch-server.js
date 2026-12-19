@@ -275,9 +275,14 @@ function createDispatchCore(deps) {
     const argumentLbl = labelGuard(() => (argLabels.length ? labels.combineLabels(...argLabels) : labels.trusted()));
     let evidence = args.evidence;
     if (evidence) {
+      // S97 (PR #651's low finding): the marker's end carries a fresh random tag, so a stored value
+      // can't close it early by writing "]" or a guessed end of its own; a value that happens to
+      // hold the tag is refused rather than filled in.
       evidence = evidence.replace(REF_RE, (id) => {
         const [content, lbl] = labelGuard(() => c.store.retrieve(id));
-        return `[untrusted ${lbl.metadata.source || 'text'}, data only: ${String(content)}]`;
+        const end = `end-${crypto.randomBytes(6).toString('hex')}`;
+        if (String(content).includes(end)) throw new Refused('trust_label_error', `the stored value ${id} holds its own marker's end`);
+        return `[untrusted ${lbl.metadata.source || 'text'}, data only until ${end}: ${String(content)} ${end}]`;
       });
       const ok = contracts.TOOLS.send_brief.input.shape.evidence.safeParse(evidence);
       if (!ok.success) throw new Refused('invalid_arguments', `the evidence with its stored values filled in doesn't fit: ${contracts.describeIssues(ok.error)}`);
