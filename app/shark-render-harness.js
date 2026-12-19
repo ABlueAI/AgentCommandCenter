@@ -127,7 +127,15 @@ async function main() {
   // Refusals: the whole file instead of the checked shape, and no host.
   out.refuseFile = await run(`(() => { try { window.ccSharkRenderer.create({ host: document.getElementById('host'), shape: window.__h.file() }); return 'created'; } catch (e) { return e.kind || 'no-kind'; } })()`);
   out.refuseNoHost = await run(`(() => { try { window.ccSharkRenderer.create({ shape: window.__h.shape() }); return 'created'; } catch (e) { return e.kind || 'no-kind'; } })()`);
+  // Shapes the checker passes but the approved geometry can't draw: 4 gills, flat gill angles, a
+  // mouth corner in front of its front. Each would draw NaN holes; each is refused instead.
+  out.refuseUnsupported = await run(`(() => {
+    const base = window.__h.file().shape;
+    const tweak = (fn) => { const s = JSON.parse(JSON.stringify(base)); fn(s); try { window.ccSharkRenderer.create({ host: document.getElementById('host'), shape: s }); return 'created'; } catch (e) { return e.kind || 'no-kind'; } };
+    return [tweak((s) => { s.gills.s.pop(); }), tweak((s) => { s.gills.th[1] = s.gills.th[0]; }), tweak((s) => { s.mouth.corner = s.mouth.front; })];
+  })()`);
   out.canvasesAfterRefusals = await run(`document.querySelectorAll('#host canvas').length`);
+  out.looksFrozen = await run(`Object.isFrozen(window.ccSharkRenderer.LOOKS) && Object.values(window.ccSharkRenderer.LOOKS).every(Object.isFrozen)`);
 
   await run(`window.__h.make()`);
   out.settings = await run(`window.__r.settings()`);
@@ -162,6 +170,8 @@ async function main() {
   const dragged = await run(`(() => { window.__r.draw({ state: 'idle', dt: 0, motion: false }); return window.__h.look(false); })()`);
   await input([{ type: 'mouseWheel', x: 600, y: 500, deltaX: 0, deltaY: -240, canScroll: true }]);
   const v2 = await run(`window.__h.views`);
+  // The wheel zooms the shark instead of scrolling the page (the brain tab scrolls).
+  out.wheelPrevented = await run(`(() => { const e = new WheelEvent('wheel', { deltaY: 0, cancelable: true, bubbles: true }); window.__r.canvas.dispatchEvent(e); return e.defaultPrevented; })()`);
   const zoomed = await run(`(() => { window.__r.draw({ state: 'idle', dt: 0, motion: false }); return window.__h.look(false); })()`);
   await input([
     { type: 'mouseDown', x: 600, y: 500, button: 'left', clickCount: 1 }, { type: 'mouseUp', x: 600, y: 500, button: 'left', clickCount: 1 },
@@ -172,7 +182,7 @@ async function main() {
   out.view = { v0, v1, v2, v3, before: before.hash, dragged: dragged.hash, zoomed: zoomed.hash, reset: reset.hash, beforeSnout: before.snout, draggedSnout: dragged.snout };
 
   // setLook: every look, an unknown look, every setting, the show switches.
-  out.lookResults = await run(`window.ccSharkRenderer.LOOKS && Object.keys(window.ccSharkRenderer.LOOKS).map((k) => [k, window.__r.setLook(k), window.__r.settings().shell === window.ccSharkRenderer.LOOKS[k].shell])`);
+  out.lookResults = await run(`window.ccSharkRenderer.LOOKS && Object.keys(window.ccSharkRenderer.LOOKS).map((k) => [k, window.__r.setLook(k), window.__r.settings().shell === window.ccSharkRenderer.LOOKS[k].shell && window.__r.settings().name === window.ccSharkRenderer.LOOKS[k].name])`);
   out.unknownLook = await run(`(() => { const s0 = JSON.stringify(window.__r.settings()); const r = window.__r.setLook({ look: 'not-a-look', water: 0.9 }); return { r, same: JSON.stringify(window.__r.settings()) === s0 }; })()`);
   out.everyKey = await run(`(() => {
     window.__r.setLook('dusk');

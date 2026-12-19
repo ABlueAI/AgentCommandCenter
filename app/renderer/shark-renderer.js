@@ -5,7 +5,8 @@
 //
 // It publishes `window.ccSharkRenderer.create(deps)` and fires `mako-shark-renderer-ready`.
 // create() returns { draw(frame), resize(), setLook(next), settings(), dispose(), canvas }; it
-// throws a refusal with a fixed `kind` (deps-missing, shape-not-checked, webgl-unavailable), which
+// throws a refusal with a fixed `kind` (deps-missing, shape-not-checked, shape-unsupported,
+// webgl-unavailable), and reports webgl-context-lost and shader-failed through onError, all of which
 // the brain tab shows, never a blank box. shark-shape.js checks the shape file and runs the clock.
 import * as THREE from './vendor/three/three.module.min.js';
 import { EffectComposer } from './vendor/three/addons/postprocessing/EffectComposer.js';
@@ -51,6 +52,11 @@ const d = deps || {};
 if (!d.host || !d.shape) throw refusal('deps-missing');
 // glue: the checked inner shape object (shark-shape.js), never the whole file
 if (!d.shape.body || !d.shape.fins || !d.shape.pectoral || !d.shape.mouth || !d.shape.gills || !d.shape.eye) throw refusal('shape-not-checked');
+// glue: what the approved geometry assumes beyond shark-shape.js's check: exactly five gills (it
+// reads gills.s[0..4]), gill angles that open upward, and a mouth corner behind its front (it
+// divides by both spans). Anything else would draw NaN holes with no error, so it is refused.
+{ const G = d.shape.gills, M = d.shape.mouth;
+  if (G.s.length !== 5 || !(G.th[1] > G.th[0]) || !(M.corner > M.front)) throw refusal('shape-unsupported'); }
 let S = { ...BASE, ...LOOKS.dusk };
 const show = { ...SHOW };
 const PRESENCE = 0.5;   // size and line strength of the approved design
@@ -549,6 +555,8 @@ let renderer;
 try { renderer = new THREE.WebGLRenderer({ canvas, context, ...ctxOptions }); } catch { throw refusal('webgl-unavailable'); }
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (typeof d.onError === 'function') d.onError('webgl-context-lost'); });
 renderer.toneMapping = THREE.NoToneMapping;
+// glue: a shader the GPU won't compile does not throw from render(); report it, never a blank stage.
+renderer.debug.onShaderError = () => { if (typeof d.onError === 'function') d.onError('shader-failed'); };
 d.host.appendChild(canvas);
 
 /* ---- approved: scene, passes, materials, eyes (source 787-826) ---- */
@@ -747,7 +755,7 @@ function draw(frame) {
 // next: a look id ('dusk'), or any of KEYS, plus show: { shark, glow, stars }. Unknown keys are ignored.
 function setLook(next) {
   const n = typeof next === 'string' ? { look: next } : (next || {});
-  if (n.look !== undefined) { if (!Object.hasOwn(LOOKS, n.look)) return false; for (const k of LOOK_KEYS) S[k] = LOOKS[n.look][k]; }
+  if (n.look !== undefined) { if (!Object.hasOwn(LOOKS, n.look)) return false; for (const k of LOOK_KEYS) S[k] = LOOKS[n.look][k]; S.name = LOOKS[n.look].name; }
   for (const k of KEYS) if (k !== 'shape' && n[k] !== undefined) S[k] = n[k];
   if (n.show) for (const k of Object.keys(show)) if (typeof n.show[k] === 'boolean') show[k] = n.show[k];
   applyColours(); ensureShark(); applySparkCount(); applyShow(); viewMoved();
@@ -766,5 +774,6 @@ resize();
 return { draw, resize, setLook, settings, dispose, canvas };
 }
 
-window.ccSharkRenderer = Object.freeze({ create, STATES: Object.freeze(STATES.slice()), LOOKS });
+for (const v of Object.values(LOOKS)) Object.freeze(v);   // glue: the published presets can't be changed
+window.ccSharkRenderer = Object.freeze({ create, STATES: Object.freeze(STATES.slice()), LOOKS: Object.freeze(LOOKS) });
 window.dispatchEvent(new Event('mako-shark-renderer-ready'));

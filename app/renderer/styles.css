@@ -656,11 +656,12 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-stage-live { flex: 1; }
 .mk-input, .mk-select, .mk-message-input { background: var(--mk-surface-sunken); color: var(--mk-ink); border: 1px solid var(--mk-line-strong); border-radius: 7px; padding: 4px 8px; font: 500 13.5px/20px var(--mk-sans); }
 .mk-input:focus-visible, .mk-select:focus-visible, .mk-message-input:focus-visible, .mk-node:focus-visible, .mk-shark-slot:focus-visible { outline: 2px solid var(--mk-focus); outline-offset: 2px; }
-/* The shark's canvas fills the stage, behind the lines, the nodes and the "Mako" label (the field is
-   its own stacking context, and the host sits below every other child). It takes drag, wheel zoom
-   and double-click reset where nothing sits over it (shark-renderer.js). */
-.mk-stage-field { position: relative; height: clamp(360px, 47vh, 620px); isolation: isolate; }
-.mk-shark-host { position: absolute; inset: 0; overflow: hidden; border-radius: 10px; z-index: -1; }
+/* The shark's canvas fills the stage, behind the lines, the nodes and the "Mako" label: the host is
+   the field's one in-flow block, and in-flow blocks paint below positioned siblings, so no z-index
+   is needed (the Dockview block's guard allows none here). It takes drag, wheel zoom and
+   double-click reset where nothing sits over it (shark-renderer.js). */
+.mk-stage-field { position: relative; height: clamp(360px, 47vh, 620px); }
+.mk-shark-host { position: static; width: 100%; height: 100%; overflow: hidden; border-radius: 10px; }
 .mk-shark-canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 .mk-shark-canvas:active { cursor: grabbing; }
 .mk-shark-slot { position: absolute; left: 50%; bottom: 2px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 0; background: none; border: none; color: var(--mk-ink); }

@@ -33,11 +33,14 @@ const STEP_TIMEOUT_MS = 30000;
 // Pictures of the real brain tab for a person to compare with the approved shark: set MAKO_SHOT_DIR
 // to a folder and the harness writes PNGs there (empty, then with live tasks). Nothing otherwise.
 const SHOT_DIR = process.env.MAKO_SHOT_DIR || '';
+const shots = [];
 async function shot(name) {
   if (!SHOT_DIR) return;
   const img = await win.webContents.capturePage();
+  if (img.isEmpty()) { shots.push(`${name}: empty capture, not written`); process.stderr.write(`[brain-harness] picture ${name} came back empty\n`); return; }
   fs.mkdirSync(SHOT_DIR, { recursive: true });
   fs.writeFileSync(path.join(SHOT_DIR, `${name}.png`), img.toPNG());
+  shots.push(`${name}: written`);
 }
 
 const ipc = { ptyStart: [], ptyWrite: [], ptyKill: [] };
@@ -132,7 +135,7 @@ async function scenarioStage() {
   await run(`window.__t.waitFor(() => (typeof sharkClock !== 'undefined' && sharkClock) || /can't draw/.test(document.getElementById('makoSharkNote').textContent), 12000)`);
   out.sharkStarted = await run(`!!(typeof sharkClock !== 'undefined' && sharkClock)`);
   out.sharkNoteAfter = await run(`document.getElementById('makoSharkNote').textContent`);
-  if (out.sharkStarted) { await sleep(600); await shot('brain-tab-empty'); }
+  if (out.sharkStarted) { await sleep(600); await shot('brain-tab-empty'); } else if (SHOT_DIR) shots.push('brain-tab-empty: skipped, the shark did not start');
   if (out.sharkStarted) {
     // What this machine's window allows: a CI desktop can report the page hidden, or never run
     // requestAnimationFrame, and then the clock rightly draws nothing. Recorded so the test can say
@@ -176,6 +179,27 @@ async function scenarioStage() {
     await run(`window.__t.waitFor(() => sharkClock.state().frames > ${r0}, 2000)`);
     out.stillFramesAfterResize = (await run(`sharkClock.state().frames`)) - r0;
     out.stillRunningAfterResize = await run(`sharkClock.state().running`);
+    // Blue can grab the shark on the real tab: a free point of the stage hits the canvas (the lines,
+    // nodes and label sit above it but leave room), and a real drag there draws a new still frame
+    // under reduced motion (onView wakes the stopped clock).
+    out.dragPoint = await run(`(() => {
+      const f = document.getElementById('makoStageField').getBoundingClientRect();
+      const c = document.querySelector('#makoSharkHost canvas');
+      for (const [fx, fy] of [[0.5, 0.35], [0.5, 0.25], [0.35, 0.4], [0.65, 0.4], [0.5, 0.5], [0.3, 0.6], [0.7, 0.6]]) {
+        const x = Math.round(f.left + f.width * fx), y = Math.round(f.top + f.height * fy);
+        if (y > 0 && y < window.innerHeight && document.elementFromPoint(x, y) === c) return { x, y };
+      }
+      return null;
+    })()`);
+    if (out.dragPoint) {
+      const { x, y } = out.dragPoint;
+      const d0 = await run(`sharkClock.state().frames`);
+      for (const e of [{ type: 'mouseMove', x, y }, { type: 'mouseDown', x, y, button: 'left', clickCount: 1 },
+        { type: 'mouseMove', x: x + 60, y: y + 10, button: 'left' }, { type: 'mouseMove', x: x + 120, y: y + 20, button: 'left' },
+        { type: 'mouseUp', x: x + 120, y: y + 20, button: 'left', clickCount: 1 }]) { win.webContents.sendInputEvent(e); await sleep(40); }
+      await run(`window.__t.waitFor(() => sharkClock.state().frames > ${d0}, 2000)`);
+      out.dragFrames = (await run(`sharkClock.state().frames`)) - d0;
+    }
     win.setContentSize(w0, h0px);
     await dbg.sendCommand('Emulation.setEmulatedMedia', { features: [] });
     dbg.detach();
@@ -472,6 +496,6 @@ app.whenReady().then(async () => {
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
   }
   clearTimeout(watchdog);
-  process.stdout.write(JSON.stringify({ ok: fatal === null, fatal, scenarios, remote, consoleErrors: consoleErrors.slice(0, 50) }) + '\n');
+  process.stdout.write(JSON.stringify({ ok: fatal === null, fatal, scenarios, remote, shots, consoleErrors: consoleErrors.slice(0, 50) }) + '\n');
   app.exit(fatal === null ? 0 : 1);
 });

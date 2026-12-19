@@ -29,8 +29,8 @@ process.stdout.write('\nthe wiring (app.js and styles.css)\n');
   const css = fs.readFileSync(path.join(__dirname, 'renderer', 'styles.css'), 'utf8');
   const rule = (sel) => { const m = css.match(new RegExp(`^${sel.replace('.', '\\.')} \\{([^}]*)\\}`, 'm')); return m ? m[1] : ''; };
   assert(/height: clamp\(360px, 47vh, 620px\)/.test(rule('.mk-stage-field')), 'the stage is clamp(360px, 47vh, 620px) tall');
-  assert(/inset: 0/.test(rule('.mk-shark-host')) && !/pointer-events/.test(rule('.mk-shark-host')), 'the canvas host fills the stage and takes the pointer');
-  assert(/z-index: -1/.test(rule('.mk-shark-host')) && /isolation: isolate/.test(rule('.mk-stage-field')), 'the canvas sits behind the lines, nodes and label');
+  assert(/width: 100%/.test(rule('.mk-shark-host')) && /height: 100%/.test(rule('.mk-shark-host')) && !/pointer-events/.test(rule('.mk-shark-host')), 'the canvas host fills the stage and takes the pointer');
+  assert(/position: static/.test(rule('.mk-shark-host')), 'the canvas host is in flow, so it paints behind the positioned lines, nodes and label');
   const canvasRule = rule('.mk-shark-canvas');
   assert(!/mix-blend-mode|mask-image/.test(canvasRule) && /cursor: grab/.test(canvasRule) && /touch-action: none/.test(canvasRule), 'no blend mode or oval mask; the canvas can be dragged');
 }
@@ -61,7 +61,9 @@ eq(o.api, ['LOOKS', 'STATES', 'create'], 'window.ccSharkRenderer publishes creat
 eq((o.looks || []).length, 15, 'all 15 looks of the approved page');
 eq(o.refuseFile, 'shape-not-checked', 'the whole shape file (not the checked inner shape) is refused');
 eq(o.refuseNoHost, 'deps-missing', 'no host is refused');
+eq(o.refuseUnsupported, ['shape-unsupported', 'shape-unsupported', 'shape-unsupported'], 'a checked shape the approved geometry can\'t draw (4 gills, flat gill angles, mouth corner not behind its front) is refused, not drawn with holes');
 eq(o.canvasesAfterRefusals, 0, 'a refused create leaves no canvas behind');
+eq(o.looksFrozen, true, 'the published looks can\'t be changed');
 const st = o.settings || {};
 eq([st.shape, st.name, st.shell, st.path, st.show], ['B3', 'Dusk', '#2a66ff', 'cruise', { shark: true, glow: true, stars: true }], 'it starts as the approved design: B3, Dusk, cruise, everything shown');
 
@@ -96,10 +98,11 @@ process.stdout.write('\ndrag, wheel zoom and double-click reset (real input)\n')
 const v = o.view || {};
 assert(v.v1 > v.v0 && v.dragged !== v.before, `a drag turns the view and asks for a frame (onView ${v.v0} -> ${v.v1})`);
 assert(v.v2 > v.v1 && v.zoomed !== v.dragged, 'the wheel zooms and asks for a frame');
+eq(o.wheelPrevented, true, 'the wheel over the shark does not scroll the page (its default is prevented)');
 assert(v.v3 > v.v2 && v.reset === v.before, 'a double-click resets to the exact starting picture');
 
 process.stdout.write('\nsetLook\n');
-assert((o.lookResults || []).length === 15 && o.lookResults.every(([, ok, applied]) => ok === true && applied === true), 'every look applies');
+assert((o.lookResults || []).length === 15 && o.lookResults.every(([, ok, applied]) => ok === true && applied === true), 'every look applies, its name included');
 eq(o.unknownLook, { r: false, same: true }, 'an unknown look is refused and changes nothing');
 eq(o.everyKey, { ok: true, wrong: [], shapeKept: 'B3' }, 'every setting applies; the shape is not a setting');
 const sh = o.show || {};
