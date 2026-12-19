@@ -636,7 +636,8 @@ function createDispatchCore(deps) {
     if (r.reason !== undefined) words.reason = r.reason;
     if (r.claim_check !== undefined) words.claim_check = r.claim_check;
     // A Codex review's findings and reason live on its card (S83): held, never passed on.
-    if (r.review_card !== undefined) words.review_card = r.review_card;
+    // A running card holds only Mako's own text, so nothing is held for it.
+    if (r.review_card !== undefined && r.review_card.state !== 'running') words.review_card = r.review_card;
     let ref = null;
     if (Object.keys(words).length) {
       const c = callerState(caller);
@@ -707,7 +708,8 @@ function createDispatchCore(deps) {
     if (r.warnings) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: r.warnings });
     // S97: whichever path read it, a report whose facts don't fit holds the lane before any queued
     // brief could go in (the queued brief is dropped visibly).
-    try { factsOf(p, r); } catch (e) {
+    // Mako's own read error is not the worker's report: it is read again at the next tick, never held.
+    if (r.why !== 'read_error') try { factsOf(p, r); } catch (e) {
       if (!(e instanceof heldWords.FactsError)) throw e;
       if (!heldLanes.has(p.pane_id)) holdLane(p, 'facts_unreadable', e.message);
     }
