@@ -38,9 +38,10 @@ history below stays the record. The Log below is the coverage record Job D reads
   by #692's builder as `ABlueAgent`, 2026-12-17).
 - **Guard hardening:** Blue must re-run `scripts\sync-roles.ps1` on each PC before the next fenced
   pane (BLUE-CHECKLIST.md step 118). The account and push guard gaps stay in issues #683 and #686.
-- **PR sweeper schedule:** every 6 hours from 2026-12-17 (D-114 ended). This fire, at 07:37
-  Eastern on 2026-12-19, is a default hour (verified: its clock); whether the routine still also
-  fires hourly is not verified (an hourly fire outside 01, 07, 13 or 19 would say so).
+- **PR sweeper schedule:** meant to be every 6 hours from 2026-12-17, when D-114's hourly week
+  ended (not verified that the main chat set it back; it can read the routine back). This fire, at
+  07:37 Eastern on 2026-12-19, is a default hour (verified: its clock); a fire outside 01, 07, 13 or
+  19 would say so in its report.
 - **How to read the brain:** `node scripts/brain.js brief`, which also prints the last 14 days of
   `docs/DECISIONS.md` word for word (D-154), then `node scripts/brain.js pack <kind> <id>` for the
   task; the full masters only on AGENTS.md "The shared brain" triggers.
