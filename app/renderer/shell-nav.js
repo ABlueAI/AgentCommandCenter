@@ -66,8 +66,8 @@
 
   // S81: the Shark section (design brief 7, COMPOSER-V1 S1). The frame rates are shark-shape.js's
   // (a test keeps the two lists the same); 30 fps is the default. The colour family is Dusk and
-  // seven nebula looks; only Dusk's values exist, so the others are shown, disabled, until Blue adds
-  // the lab page's values.
+  // seven nebula looks; their values are in shark-renderer.js (LOOKS) since PR #725, but choosing one
+  // here waits for Blue's answer on the looks setting, so the others stay shown and disabled.
   const SHARK_FRAME_RATES = Object.freeze([
     Object.freeze({ value: '30', label: '30 fps (default)' }),
     Object.freeze({ value: '60', label: '60 fps' }),
@@ -447,7 +447,7 @@
         const colourLabel = h(doc, 'label', { className: 'mk-field', attrs: { for: 'makoSharkColours' } }, [doc.createTextNode('Colours ')]);
         colourLabel.appendChild(sharkColourSel);
         sec.appendChild(colourLabel);
-        sec.appendChild(h(doc, 'p', { className: 'mk-meta mk-pending', text: 'Dusk is the only colour look with its values so far. The other seven come when Blue adds the lab page\'s values.' }));
+        sec.appendChild(h(doc, 'p', { className: 'mk-meta mk-pending', text: 'The shark draws in Dusk. The approved page\'s other looks are in the renderer; choosing one here waits for Blue\'s answer on the looks setting.' }));
         const rateLabel = h(doc, 'label', { className: 'mk-field', attrs: { for: 'makoSharkFrameRate' } }, [doc.createTextNode('Frame rate ')]);
         rateLabel.appendChild(sharkRateSel);
         sec.appendChild(rateLabel);
