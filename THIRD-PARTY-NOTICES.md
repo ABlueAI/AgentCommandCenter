@@ -39,7 +39,7 @@ file under `app/renderer/vendor/` is missing from the table below.
 The five xterm.js npm packages above were all published from the same xterm.js commit, `f447274`
 (each package's `gitHead`).
 
-## Adapted code (`app/renderer/`)
+## Adapted code (`app/renderer/` and `app/`)
 
 Code ported from another project into one of Mako's own files, not copied as a vendored file. The
 file's header comment names what was taken and what Mako changed. Record:
@@ -49,6 +49,8 @@ file's header comment names what was taken and what Mako changed. Record:
 |---|---|---|---|---|
 | `app/renderer/aquarium-engine.js` | Pixel Agents 1.6.0: `webview-ui/src/office/sprites/spriteCache.ts`, `webview-ui/src/office/engine/gameLoop.ts`, `webview-ui/src/office/engine/blink.ts` and their constants, ported to JavaScript (S20) | MIT ([text](LICENSES/MIT-pixel-agents.txt)) | Copyright (c) 2026 Pablo De Lucca | [pixel-agents-hq/pixel-agents@4dd14d6 (tag v1.6.0)](https://github.com/pixel-agents-hq/pixel-agents/tree/4dd14d612fd37d89ffbbc977959f572395c4eec8) |
 | `app/renderer/aquarium.js` | The permission bubble only: Pixel Agents 1.6.0 `webview-ui/src/office/sprites/bubble-permission.json`, recoloured (S20); the fish and the rest of the file are Mako's own | MIT ([text](LICENSES/MIT-pixel-agents.txt)) | Copyright (c) 2026 Pablo De Lucca | [pixel-agents-hq/pixel-agents@4dd14d6 (tag v1.6.0)](https://github.com/pixel-agents-hq/pixel-agents/tree/4dd14d612fd37d89ffbbc977959f572395c4eec8) |
+| `app/hidden-ascii-scanner.js` | LlamaFirewall `LlamaFirewall/src/llamafirewall/scanners/hidden_ascii_scanner.py` (sha256 `6c7b8cb4ce64a7233cb865b9379cacfe8329652098909c444572c12f4dbf8c8e`), ported whole to JavaScript (S94; record: [docs/decisions/OSS-injection-defense.md](docs/decisions/OSS-injection-defense.md)) | MIT ([text](LICENSES/MIT-LlamaFirewall.txt)) | Copyright (c) Meta Platforms, Inc. and affiliates | [meta-llama/PurpleLlama@55ff24c](https://github.com/meta-llama/PurpleLlama/tree/55ff24c1baa317094bdde042c77bf5aac01eec84/LlamaFirewall) |
+| `app/hidden-ascii-scanner.test.js` | The 2 tests of LlamaFirewall `LlamaFirewall/tests/test_hidden_ascii_scanner.py` (sha256 `cd3f96ac16e77447b4844aa410b8631a292db2aa53c6a0d74034383d2a4f1277`), ported with their inputs and checks (S94) | MIT ([text](LICENSES/MIT-LlamaFirewall.txt)) | Copyright (c) Meta Platforms, Inc. and affiliates | [meta-llama/PurpleLlama@55ff24c](https://github.com/meta-llama/PurpleLlama/tree/55ff24c1baa317094bdde042c77bf5aac01eec84/LlamaFirewall) |
 
 **Shark noise (not confirmed).** `app/renderer/shark-renderer.js` is Blue's approved design's own
 code (S18, docs/DECISIONS.md D-162). Its shader functions `hash3` and `vnoise` (a hash and 3D value
@@ -239,6 +241,7 @@ The test treats CRLF as LF for JavaScript, CSS and plain text; it hashes binary 
 | `LICENSES/GPL-3.0.txt` | `3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986` |
 | `LICENSES/MIT-agent-framework.txt` | `646f8936b8ddcd14e13e578ff6857e368780b0d1a4f6066bee89211923a373e2` |
 | `LICENSES/MIT-ECC.txt` | `326146379f01bb137c0a5d3c54770c1aa31076705c8b88a7f6b26a460f6221b2` |
+| `LICENSES/MIT-LlamaFirewall.txt` | `da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93` |
 | `LICENSES/MIT-kokoro-bundle.txt` | `01fa396390f296fc111c9c6d4e88b0719d6fe0cbeaa3bb1dc276d49feba9e64e` |
 | `LICENSES/MIT-llm-guard.txt` | `31dcbe8e380febbbe677c74631d0d84108bb48fc9de5f8ac2cac5c9862741822` |
 | `LICENSES/MIT-pixel-agents.txt` | `20729e3cb9d06d64cdf78d43070ead3eae96e67a5b35b1aa35b5520906cb8ab5` |
