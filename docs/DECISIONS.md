@@ -3,6 +3,19 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-22: worker E's plan-row audit (proposed, pending Blue)
+
+Blue, 2026-12-22, on PR #674 (a comment by `ABlueAI`): "Treat a plan row marked IN PROGRESS whose PR
+has merged or closed, with no open PR, as ready for its unfinished Done-when parts: build them in a
+new PR, or mark the row DONE with evidence." PR #738 (worker E) applies it to S18, S19, S20, S47,
+S62, S69 and S74; its PR body has the evidence table. Merging PR #738 approves the lines below. 🤖
+marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **🤖 Claude decided: S69 is DONE with four checks.** S69's "Done when" asks for a check for each of five Trail of Bits ideas; check E (fp-check) was removed by PR #586 (merged 2026-12-10) after it lost the measured test D-125 requires (issue #552). The row is `DONE (#302)` and check E is not rebuilt. | none (builder's reading; D-125 is "Yes, add the rule", 2026-12-07) |
+| **🤖 Claude decided: S62 is DONE and S18 needs Blue.** S62's test proves each merge is recorded once and survives a restart (`app/merge-history.test.js`). S18's buildable parts are merged (#311, #725); its BLUE-CHECKLIST.md step 86 and 2 working days without a blocker are left. | none (builder's reading) |
+
 ## 2026-12-19: the approved shark's own code goes into Mako (D-162)
 
 Blue said this on 2026-12-19 to his main Mako chat, after seeing the shark that PR #311 (S18, the
