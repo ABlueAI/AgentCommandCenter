@@ -498,7 +498,7 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
     const productionOpen = appJs.slice(openStart, openEnd);
     // S96: the apps pane takes main's apps-pane-open instead; every other launch still calls ptyStart.
     const ptyStartAt = productionOpen.indexOf(': cc.ptyStart(id, {');
-    assert(productionOpen.indexOf('const startResult = appsPane\n    ? cc.appsPaneOpen(id, { repo: appsPane.repo, cols: term.cols, rows: term.rows })\n    : cc.ptyStart(id, {') !== -1,
+    assert(/const startResult = appsPane\r?\n    \? cc\.appsPaneOpen\(id, \{ repo: appsPane\.repo, cols: term\.cols, rows: term\.rows \}\)\r?\n    : cc\.ptyStart\(id, \{/.test(productionOpen),
       'S96: the one start call is the apps pane\'s open or the ordinary ptyStart, never both');
     const settlementAt = productionOpen.indexOf('Promise.resolve(startResult).then(');
     const successGate = "if (res?.ok !== true || res.id !== id) { onStartFailed('unexpected-response', true); return; }";

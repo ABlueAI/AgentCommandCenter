@@ -213,6 +213,26 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     assert(!insideR.ok, 'fail closed: a user data folder inside the project refuses');
   }
 
+  // ---- Windows holds a running process's folder: the list goes at once, the folder on exit ----
+  {
+    let busy = true;
+    const fsBusy = Object.assign({}, fs, {
+      rmSync: (p, o) => { if (busy && o && o.recursive && p.includes(`${path.sep}rooms${path.sep}`)) { const e = new Error('busy'); e.code = 'EBUSY'; throw e; } return fs.rmSync(p, o); },
+    });
+    const t = make({ fsx: fsBusy });
+    t.click();
+    await t.pane.saveChoice({ repo, apps: ['google-drive'], driveFolderLink: FOLDER });
+    const r = await t.pane.prepare(req(), 'apps-pty30');
+    const settings = JSON.parse(r.args[r.args.indexOf('--settings') + 1]);
+    const listFile = /"([^"]+\.json)"/.exec(settings.hooks.PreToolUse[0].hooks[0].command)[1];
+    const first = t.pane.release('apps-pty30');
+    assert(!first.ok && /EBUSY/.test(first.error) && !fs.existsSync(listFile) && fs.existsSync(r.cwd) && t.pane.isOpen('apps-pty30'),
+      'close: a busy folder keeps only itself for later; the list is gone at once, so the guard refuses');
+    busy = false;
+    const second = t.pane.release('apps-pty30');
+    assert(second.ok && second.released && !fs.existsSync(r.cwd) && !t.pane.isOpen('apps-pty30'), 'exit: the folder goes once the process has');
+  }
+
   // ---- start-up and quit: nothing is remembered as on -------------------------------------------
   {
     const t = make();
@@ -241,8 +261,8 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     assert(/pty\.spawn\(prepared\.exe, prepared\.args, \{[^}]*cwd: prepared\.cwd, env \}\)/.test(h) && !/powershell/i.test(h), 'wiring: Claude Code starts directly, with no shell');
     assert(/buildPtyEnv\(\{ baseEnv: process\.env, fencedRole: false, videoScout: false, paneStatusEnv: \{\}, appsPane: true \}\)/.test(h), 'wiring: the apps pane environment (Tier 1, no token)');
     const exitFn = main.slice(main.indexOf('function onAppsPaneExit(id, p) {'), main.indexOf("handleTrustedIpc('apps-choice-get'"));
-    assert(/p\.onExit\(\(\) => onAppsPaneExit\(id, p\)\);/.test(h) && exitFn.indexOf('releaseAppsPane(id);') !== -1
-      && exitFn.indexOf('releaseAppsPane(id);') < exitFn.indexOf('if (ptys.get(id) !== p) return;'), 'wiring: an exit, however it happens, removes the apps');
+    assert(/child\.onExit\(\(\) => onAppsPaneExit\(id, child\)\);/.test(h) && exitFn.indexOf('releaseAppsPane(id, true);') !== -1
+      && exitFn.indexOf('releaseAppsPane(id, true);') < exitFn.indexOf('if (ptys.get(id) !== p) return;'), 'wiring: an exit, however it happens, removes the apps');
     const retire = main.slice(main.indexOf('function retirePtyPane('), main.indexOf("ipcMain.on('pty-kill'"));
     assert(retire.indexOf('releaseAppsPane(id);') !== -1 && retire.indexOf('releaseAppsPane(id);') < retire.indexOf('processTree.killTree'), 'wiring: closing the pane removes its list before the kill');
     assert(/win\.webContents\.on\('input-event', \(_event, input\) => \{ appsPaneController\(\)\.noteInput\(input\); \}\);/.test(main), 'wiring: only real input in Mako\'s own window counts as a click');

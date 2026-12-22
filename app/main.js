@@ -3056,12 +3056,14 @@ function refuseAppsPane(id, message) {
   if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
   return { ok: false, error: message };
 }
-function releaseAppsPane(id) {
+// `final` is the process exit: Windows keeps the pane's folder busy until its process is gone, so
+// the close (before the kill) removes the list and guard copy at once, and the exit finishes the rest.
+function releaseAppsPane(id, final = false) {
   const key = appsPaneIds.get(id);
   if (!key) return;
-  appsPaneIds.delete(id);
   const released = appsPaneController().release(key);
-  if (!released.ok) {
+  if (released.ok || final) appsPaneIds.delete(id);
+  if (!released.ok && final) {
     tlog(`apps pane: ${released.error}`, 'error');
     if (win && !win.isDestroyed()) win.webContents.send('main-error', `Apps pane: ${released.error}`);
   }
@@ -3069,7 +3071,7 @@ function releaseAppsPane(id) {
 // Closing ends its apps: the list and folder go whichever way the process ended.
 function onAppsPaneExit(id, p) {
   pendingPaneKills.delete(p);
-  releaseAppsPane(id);
+  releaseAppsPane(id, true);
   if (ptys.get(id) !== p) return;
   ptys.delete(id);
   if (win && !win.isDestroyed()) win.webContents.send('pty-exit', { id });
@@ -3093,21 +3095,21 @@ handleTrustedIpc('apps-pane-open', async (id, req) => {
   // No pane-status enrolment, no agent git identity, no token: Tier 1, the scrub and the apps
   // pane's own entries only (pty-env.js, appsPane).
   const env = buildPtyEnv({ baseEnv: process.env, fencedRole: false, videoScout: false, paneStatusEnv: {}, appsPane: true });
-  let p;
+  let child;
   try {
-    p = pty.spawn(prepared.exe, prepared.args, { name: 'xterm-256color', cols: req.cols, rows: req.rows, cwd: prepared.cwd, env });
+    child = pty.spawn(prepared.exe, prepared.args, { name: 'xterm-256color', cols: req.cols, rows: req.rows, cwd: prepared.cwd, env });
   } catch {
     appsPaneController().release(key);
     return refuseAppsPane(id, "Claude Code didn't start.");
   }
-  ptys.set(id, p);
+  ptys.set(id, child);
   startedPaneIds.add(id);
   appsPaneIds.set(id, key);
   tlog(`apps pane: started with ${prepared.labels.length} app(s), Claude Code ${prepared.version}`);
-  p.onData((data) => {
-    if (ptys.get(id) === p && win && !win.isDestroyed()) win.webContents.send('pty-data', { id, data });
+  child.onData((data) => {
+    if (ptys.get(id) === child && win && !win.isDestroyed()) win.webContents.send('pty-data', { id, data });
   });
-  p.onExit(() => onAppsPaneExit(id, p));
+  child.onExit(() => onAppsPaneExit(id, child));
   return { ok: true, id, apps: prepared.labels.slice() };
 });
 

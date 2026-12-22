@@ -224,8 +224,8 @@ function createAppsPane(deps) {
     for (const entry of [...created].reverse()) {
       try {
         if (entry.file) fsx.rmSync(entry.file, { force: true });
-        else if (entry.dir) fsx.rmSync(entry.dir, { recursive: true, force: true });
-      } catch (error) { failures.push(error && error.code ? error.code : 'error'); }
+        else if (entry.dir) fsx.rmSync(entry.dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      } catch (error) { failures.push({ entry, code: error && error.code ? error.code : 'error' }); }
     }
     return failures;
   }
@@ -234,9 +234,14 @@ function createAppsPane(deps) {
   function release(paneKey) {
     const entry = open.get(paneKey);
     if (!entry) return { ok: true, released: false };
-    open.delete(paneKey);
     const failures = removeCreated(entry.created);
-    return failures.length ? { ok: false, error: `Mako couldn't remove every file of the closed apps pane (${failures.join(', ')}).` } : { ok: true, released: true };
+    // What couldn't go yet (Windows holds a running process's folder) stays listed for the next try.
+    if (failures.length) {
+      open.set(paneKey, { created: failures.map((f) => f.entry) });
+      return { ok: false, error: `Mako couldn't remove every file of the closed apps pane (${failures.map((f) => f.code).join(', ')}).` };
+    }
+    open.delete(paneKey);
+    return { ok: true, released: true };
   }
 
   // At startup and quit: nothing is remembered as on. Lists, guard copies and folders left by a
