@@ -267,3 +267,8 @@ test('docs/CONNECTED-APPS.md names the same Drive entry as the code', () => {
   }
   assert.ok(doc.includes('`parentId`'));
 });
+
+test('neverToolDenyRules lists exactly the never-allowed tools of every app', () => {
+  const { neverToolDenyRules } = require('./connector-policy');
+  assert.deepEqual(neverToolDenyRules(), NEVER.map((tool) => DRIVE + tool).sort());
+});

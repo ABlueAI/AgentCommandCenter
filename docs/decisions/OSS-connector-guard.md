@@ -8,13 +8,17 @@ later PR may fold this page into that one.
 
 ## Verdicts
 
-- **gsong/ccmcp: FORK** (Blue's main source, named in his comment on PR #699 of 2026-12-22). The
-  part: `src/selection-cache.ts` and its 21 tests, ported whole to `app/connector-profiles.js`; the
+- **gsong/ccmcp: FORK, 🤖 builder's default (D-090).** Blue named ccmcp as the main source for
+  connected apps: "Main OSS source for the switch: gsong/ccmcp, pinned and scanned first, with
+  Claude Code's own switches underneath." (2026-12-22, his comment on PR #699). He gave no verdict
+  word; FORK is the builder's, because this is a security path (D-126). The part:
+  `src/selection-cache.ts` and its 21 tests, ported whole to `app/connector-profiles.js`; the
   file's header lists every change.
-- **brendanlong/clawed-abode: FORK** (named in the S99 task Blue's main chat relayed on
-  2026-12-22, not verified as typed by Blue). The part: `src/lib/mcp-tool-filter.ts` and its 11
-  tests, ported unchanged (zod schema included; zod 4.6.7 is already a direct dependency of
-  `app/`) to `app/connector-policy.js`, wrapped so an app Mako doesn't list is refused.
+- **brendanlong/clawed-abode: FORK, 🤖 builder's default (D-090).** The source was named in the
+  S99 task Blue's main chat relayed on 2026-12-22 (not verified as typed by Blue); FORK is the
+  builder's, for the same reason. The part: `src/lib/mcp-tool-filter.ts` and its 11 tests,
+  ported unchanged (zod schema included; zod 4.6.7 is already a direct dependency of `app/`) to
+  `app/connector-policy.js`, wrapped so an app Mako doesn't list is refused.
 - No npm install of either project: both parts are ported by hand, pinned and credited
   (THIRD-PARTY-NOTICES.md, LICENSES/).
 

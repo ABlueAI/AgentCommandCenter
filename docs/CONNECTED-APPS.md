@@ -96,23 +96,26 @@ Plain Node, no dependencies, one file. S96 wires it into the pane's own `--setti
 ```json
 { "hooks": { "PreToolUse": [ { "matcher": "mcp__.*", "hooks": [
   { "type": "command",
-    "command": "\"<absolute node.exe>\" \"<absolute path>\\connector-guard.js\" \"<pane list file>\"",
+    "command": "\"<absolute node.exe>\" \"<absolute path>\\connector-guard.js\" \"<pane list file>\" <pane id> <sha256>",
     "onFailure": "block" } ] } ] } }
 ```
 
 Node is named by its absolute path (the node.exe main finds in helper-programs' fixed install
 folders, as the fence hook does since #587), never as a bare `node` looked up through PATH.
 
-S96 starts the pane with two environment variables: `MAKO_PANE_ID`, the pane's id, and
-`MAKO_CONNECTOR_LIST_SHA256`, the sha256 (64 lower-case hex digits) of the list file's exact bytes
-as S96 wrote them. The guard refuses (exit 2) when either is missing or doesn't match, so a list
-copied from another pane, or edited after launch (a new folder id included), never works. S96 also:
+The guard takes exactly three arguments: the list file, the pane's id and the sha256 (64
+lower-case hex digits) of the list file's exact bytes as S96 wrote them. They are arguments in the
+pane's own `--settings`, not environment variables, because a settings file in the worktree could
+override an environment variable. The guard refuses (exit 2) when any is missing or doesn't match,
+so a list copied from another pane, or edited after launch (a new folder id included), never works.
+S96 also:
 
 - keeps the pane list file in Mako's user data folder, outside every folder the pane's agent may
   write (its worktree and any folder its settings allow writes to), because the guard reads it on
   every call;
-- adds `policy.mcpToolDenyRules(...)` for every app's never-allowed tools as `permissions.deny`
-  in the same `--settings`, as a second layer if the hook is ever not wired.
+- adds `policy.neverToolDenyRules()` as `permissions.deny` in the same `--settings`: a second
+  layer for the never-allowed tools only, if the hook is ever not wired. It does not cover the read
+  tools or a draft outside Blue's folder; only the guard stops those.
 
 The guard holds a fixed copy of the most any list may allow (each app's id, server name, source,
 read and draft tools, and the argument rules each draft tool must carry). A list that names
@@ -121,8 +124,8 @@ anything beyond it is refused as damaged, so an edited list can only narrow what
 
 For each call it reads the hook input (JSON on stdin) and allows it only when all of these hold:
 
-1. the list file's sha256 equals `MAKO_CONNECTOR_LIST_SHA256`, it parses, has `version` 1, stays
-   within the guard's ceiling (below), and its `paneId` equals `MAKO_PANE_ID`;
+1. the list file's sha256 equals the fingerprint argument, it parses, has `version` 1, stays
+   within the guard's ceiling (below), and its `paneId` equals the pane id argument;
 2. `tool_name` is exactly one of the list's tool names (no case folding, no normalizing);
 3. `mcp_server.source` is `claudeai` and `mcp_server.name` equals that app's `serverName`;
 4. every argument rule for that tool holds (`tool_input[name]` is a string equal to the value).
@@ -141,7 +144,8 @@ Before deciding, it appends one line to the list's `logFile` (section 5). If it 
   a missing script, exits 1, which Claude Code alone would not treat as a block; S96's
   `onFailure: "block"` covers that (verified on Blue's PC, Claude Code 2.1.355, 2026-12-22, in
   print-mode sessions: with `onFailure` block, a missing or crashing hook script refused the call;
-  relayed by Blue's main chat, not run in this session). The deny rules above are the second wall.
+  relayed by Blue's main chat, not run in this session). The deny rules above are a second wall for
+the never-allowed tools only.
 
 Claude Code's `ListMcpResourcesTool` and `ReadMcpResourceTool` don't match `mcp__.*`, so a
 connector's resources (if it has any) are read without a log line. Reading is allowed anyway; S96

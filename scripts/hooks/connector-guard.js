@@ -2,7 +2,8 @@
 'use strict';
 
 // Mako connected-apps guard (S99; docs/CONNECTED-APPS.md, section 3). A PreToolUse hook, plain
-// Node, no dependencies:   node connector-guard.js <pane list file>
+// Node, no dependencies:
+//   "<node.exe>" connector-guard.js <pane list file> <pane id> <sha256 of the list file>
 //
 // It allows an MCP tool call only when the tool is exactly on the pane's list, the call comes from
 // the claude.ai connector of that app, and the argument rules hold. Anything else is refused with
@@ -71,7 +72,7 @@ function clean(value) {
     .slice(0, FIELD_MAX);
 }
 
-function readList(listFile) {
+function readList(listFile, options = {}) {
   if (typeof listFile !== 'string' || !listFile || !path.isAbsolute(listFile)) {
     throw new Broken('The connected-apps guard was started without an absolute pane list path.');
   }
@@ -88,12 +89,13 @@ function readList(listFile) {
         : 'it is not a small file';
     throw new Broken(`The connected-apps guard couldn't read this pane's app list (${why}).`);
   }
-  // The list must be byte for byte the one S96 wrote at launch: its sha256 comes in the pane's
-  // environment, which the pane's agent can't change for this process. An edited list (a new
+  // The list must be byte for byte the one S96 wrote at launch: its sha256 is an argument of the
+  // hook command in the pane's own --settings, which no settings file in the worktree can change
+  // (an environment variable could be overridden by a settings file's env). An edited list (a new
   // folder id included) is refused.
-  const expected = process.env.MAKO_CONNECTOR_LIST_SHA256;
+  const expected = options.sha256;
   if (typeof expected !== 'string' || !/^[0-9a-f]{64}$/.test(expected)) {
-    throw new Broken("The connected-apps guard was started without this pane's list fingerprint.");
+    throw new Broken("The connected-apps guard was started without a valid list fingerprint.");
   }
   const actual = crypto.createHash('sha256').update(rawBytes).digest('hex');
   if (!crypto.timingSafeEqual(Buffer.from(actual), Buffer.from(expected))) {
@@ -147,7 +149,7 @@ function readList(listFile) {
       }
     }
   }
-  if (process.env.MAKO_PANE_ID !== paneId) {
+  if (options.paneId !== paneId) {
     throw new Broken("This connected-apps list belongs to a different pane.");
   }
   return { paneId, logFile, apps };
@@ -234,8 +236,12 @@ function brokenExit(message) {
   }
 }
 
-function handle(raw, listFile) {
-  const list = readList(listFile);
+function handle(raw, argv) {
+  if (argv.length !== 3) {
+    throw new Broken('The connected-apps guard needs exactly three arguments: the list file, the pane id and its fingerprint.');
+  }
+  const [listFile, paneId, sha256] = argv;
+  const list = readList(listFile, { paneId, sha256 });
   let input;
   try {
     input = JSON.parse(raw);
@@ -252,7 +258,7 @@ function handle(raw, listFile) {
 
 function main() {
   process.on('uncaughtException', (error) => brokenExit(failedMessage(error)));
-  const listFile = process.argv[2];
+  const argv = process.argv.slice(2);
   const chunks = [];
   let size = 0;
   let done = false;
@@ -283,7 +289,7 @@ function main() {
     done = true;
     clearTimeout(timer);
     try {
-      handle(Buffer.concat(chunks).toString('utf8'), listFile);
+      handle(Buffer.concat(chunks).toString('utf8'), argv);
     } catch (error) {
       brokenExit(error instanceof Broken ? error.message : failedMessage(error));
     }

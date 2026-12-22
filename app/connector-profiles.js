@@ -54,6 +54,8 @@ function realPathOf(target) {
 function defaultExecutor(dir) {
   return (command, args) =>
     helperPrograms.execFileSync(helperPrograms.path(command), ['-C', dir, ...args], {
+      // English messages, so "not a git repository" is recognised whatever git's language is.
+      env: { ...process.env, LC_ALL: 'C', LANGUAGE: 'C' },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,

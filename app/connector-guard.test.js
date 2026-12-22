@@ -65,15 +65,13 @@ function fingerprint(file) {
   }
 }
 
-// By default the fingerprint is the list file's own, as S96 sets it at launch; `hash` overrides it.
+// By default the fingerprint is the list file's own, as S96 writes it into the hook command at
+// launch; `hash` overrides it. NO_PANE leaves that argument out.
 function call(env, input, { listFile = env.listFile, paneId = env.paneId, args, hash } = {}) {
   const childEnv = { ...process.env };
-  delete childEnv.MAKO_PANE_ID;
-  delete childEnv.MAKO_CONNECTOR_LIST_SHA256;
-  if (paneId !== NO_PANE) childEnv.MAKO_PANE_ID = paneId;
   const print = hash === undefined ? fingerprint(listFile) : hash;
-  if (print !== NO_PANE) childEnv.MAKO_CONNECTOR_LIST_SHA256 = print;
-  const result = spawnSync(process.execPath, [GUARD, ...(args || [listFile])], {
+  const argv = args || [listFile, paneId, print].filter((value) => value !== NO_PANE);
+  const result = spawnSync(process.execPath, [GUARD, ...argv], {
     input: typeof input === 'string' ? input : JSON.stringify(input),
     env: childEnv,
     encoding: 'utf8',
@@ -294,10 +292,8 @@ test('the log holds no contents, addresses or control characters, one line per c
 
 test('a guard that never gets its input closed refuses within its timeout', async (t) => {
   const env = setup(t);
-  const childEnv = { ...process.env, MAKO_PANE_ID: env.paneId };
   const started = Date.now();
-  childEnv.MAKO_CONNECTOR_LIST_SHA256 = fingerprint(env.listFile);
-  const child = spawn(process.execPath, [GUARD, env.listFile], { env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [GUARD, env.listFile, env.paneId, fingerprint(env.listFile)], { stdio: ['pipe', 'pipe', 'pipe'] });
   t.after(() => child.kill());
   child.stdin.write('{"tool_name":');
   let stdout = '';
@@ -316,9 +312,8 @@ test('a broken or missing guard script exits non-zero and never allows', (t) => 
   const broken = path.join(env.dir, 'connector-guard.js');
   fs.writeFileSync(broken, fs.readFileSync(GUARD, 'utf8').slice(0, 900));
   for (const script of [broken, path.join(env.dir, 'missing-guard.js')]) {
-    const result = spawnSync(process.execPath, [script, env.listFile], {
+    const result = spawnSync(process.execPath, [script, env.listFile, env.paneId, fingerprint(env.listFile)], {
       input: JSON.stringify(hookInput(`${DRIVE}search_files`)),
-      env: { ...process.env, MAKO_PANE_ID: env.paneId },
       encoding: 'utf8',
     });
     assert.notEqual(result.status, 0, script);
@@ -396,6 +391,18 @@ test('requiring the guard as a module installs no process-wide handler', () => {
   const before = process.listenerCount('uncaughtException');
   require(GUARD);
   assert.equal(process.listenerCount('uncaughtException'), before);
+});
+
+test('the pane id and fingerprint come only from arguments, never the environment', (t) => {
+  const env = setup(t);
+  const result = spawnSync(process.execPath, [GUARD, env.listFile], {
+    input: JSON.stringify(hookInput(`${DRIVE}search_files`)),
+    env: { ...process.env, MAKO_PANE_ID: env.paneId, MAKO_CONNECTOR_LIST_SHA256: fingerprint(env.listFile) },
+    encoding: 'utf8',
+  });
+  assertBroken({ ...result }, 'environment only');
+  assertBroken(call(env, hookInput(`${DRIVE}search_files`), { args: [env.listFile, env.paneId, fingerprint(env.listFile), 'extra'] }), 'extra argument');
+  assert.doesNotMatch(fs.readFileSync(GUARD, 'utf8'), /process\.env/);
 });
 
 test('a list changed after the pane started is refused, a new folder id included', (t) => {

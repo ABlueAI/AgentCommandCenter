@@ -155,6 +155,15 @@ function isToolAllowed(toolId) {
   return !isMcpToolBlocked(filterServers(), toolId);
 }
 
+/**
+ * Deny rules for every known app's never-allowed tools, for the pane's `permissions.deny` (S96;
+ * docs/CONNECTED-APPS.md). They cover only those tools: a read or draft tool, or a draft outside
+ * Blue's folder, is stopped by the guard alone.
+ */
+function neverToolDenyRules() {
+  return mcpToolDenyRules(filterServers());
+}
+
 function fail(message) {
   throw new Error(message);
 }
@@ -207,4 +216,5 @@ module.exports = {
   mcpToolDenyRules,
   mcpToolFilterSchema,
   mcpToolId,
+  neverToolDenyRules,
 };
