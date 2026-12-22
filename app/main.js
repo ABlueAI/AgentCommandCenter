@@ -166,6 +166,7 @@ const { createLayoutStore } = require('./dockview-layout-store');
 // Quick Links: a separate pure URL/config policy, fixed userData store, and trusted open-by-ID IPC.
 // This boundary intentionally does not reuse or modify the legacy open-external handler below.
 const { createQuickLinksPresets } = require('./quick-links-presets');
+const { createCrewPresets } = require('./crew-presets');
 const { createQuickLinksStore } = require('./quick-links-store');
 const sessionMemoryMod = require('./session-memory');
 // S76: the Composer's event log, read back at start-up into the restart-recovery card's data.
@@ -1359,6 +1360,14 @@ function handleTrustedIpc(channel, handler) {
 }
 
 handleTrustedIpc('get-settings', async () => loadSettings());
+// S47 piece 1: the launch-crew presets Blue saves in crew-presets.json beside settings.json
+// (docs/CREW-PRESETS.md). Read-only: main only reads and checks the file; each pane of a crew is
+// launched through new-agent and pty-start like a hand-made one, so it gets all their checks.
+let crewPresets = null;
+handleTrustedIpc('crew-presets-list', () => {
+  if (!crewPresets) crewPresets = createCrewPresets({ settingsDir: app.getPath('userData') });
+  return crewPresets.list();
+});
 // Build identity for the Terminals bar and window title (build-info.js): this checkout's version,
 // branch and commit, read once on first request. Non-sensitive by construction.
 let buildInfoPromise = null;

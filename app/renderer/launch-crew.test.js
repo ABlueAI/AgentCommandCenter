@@ -1,0 +1,209 @@
+'use strict';
+// Run: node app/renderer/launch-crew.test.js
+// S47 piece 1: starting a saved crew pane by pane (launch-crew.js), and app.js's wiring of it to the
+// New Agent dialog's own worktree launch (launchWorktreeAgent), run in a vm with stand-ins for main.
+
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const L = require('./launch-crew');
+
+let passed = 0, failed = 0;
+function assert(condition, label) {
+  if (condition) { process.stdout.write(`  ✓ ${label}\n`); passed += 1; }
+  else { process.stderr.write(`  ✗ FAIL: ${label}\n`); failed += 1; }
+}
+const eq = (a, b, label) => assert(JSON.stringify(a) === JSON.stringify(b), `${label} (got ${JSON.stringify(a)})`);
+
+const CREW = {
+  id: 'trio', label: 'Trio',
+  panes: [
+    { role: 'builder', cli: 'claude', hard: true, name: 'Lead' },
+    { role: 'builder', cli: 'claude', hard: false },
+    { role: 'plain', cli: 'codex' },
+  ],
+};
+
+function setup(opts = {}) {
+  const calls = [], logs = [], refusals = [];
+  let active = 0, maxActive = 0;
+  const launcher = L.createCrewLauncher({
+    launchOne: async (pane) => {
+      active += 1; maxActive = Math.max(maxActive, active);
+      calls.push(pane);
+      await new Promise((r) => setTimeout(r, 5));
+      active -= 1;
+      if (opts.throwAt === calls.length) throw new Error('boom');
+      return opts.failAt === calls.length ? false : (opts.truthy ? 'yes' : true);
+    },
+    refuseStart: (what) => { refusals.push(what); return opts.pauseAt === refusals.length; },
+    log: (l) => logs.push(l),
+  });
+  return { launcher, calls, logs, refusals, maxActive: () => maxActive };
+}
+
+async function main() {
+  process.stdout.write('\nrunning a crew\n');
+  {
+    const t = setup();
+    const r = await t.launcher.run(CREW);
+    eq(r, { ok: true, started: 3, notStarted: [], reason: null }, 'every pane starts');
+    eq(t.calls, CREW.panes, 'each pane is handed over exactly as main checked it, in order');
+    eq(t.maxActive(), 1, 'panes start one after another, never in parallel');
+    eq(t.refusals.length, 3, 'Pause all is asked before every pane');
+    assert(t.logs.some((l) => l.includes('"Trio" started: 3 of 3')), 'Logs say the crew started');
+  }
+  {
+    const t = setup({ failAt: 2 });
+    const r = await t.launcher.run(CREW);
+    eq(r, { ok: false, started: 1, notStarted: ['pane 2 (builder)', 'pane 3 (plain codex)'], reason: 'pane-failed' },
+      'the first failed pane stops the crew and the rest are named');
+    eq(t.calls.length, 2, 'no pane after the failed one is launched');
+    assert(t.logs.some((l) => l.includes('stopped "Trio" after 1 of 3')), 'Logs say where it stopped');
+  }
+  {
+    const t = setup({ throwAt: 1 });
+    const r = await t.launcher.run(CREW);
+    eq([r.ok, r.started, r.reason, t.calls.length], [false, 0, 'pane-failed', 1], 'a launch that throws stops the crew too');
+    assert(t.logs.some((l) => l.includes('threw: boom')), 'and its error is in Logs');
+  }
+  {
+    const t = setup({ truthy: true });
+    const r = await t.launcher.run(CREW);
+    eq([r.ok, t.calls.length], [false, 1], 'only a strict true counts as started (a truthy value does not)');
+  }
+  {
+    const t = setup({ pauseAt: 2 });
+    const r = await t.launcher.run(CREW);
+    eq(r, { ok: false, started: 1, notStarted: ['pane 2 (builder)', 'pane 3 (plain codex)'], reason: 'paused' },
+      'Pause all turned on mid-crew stops the rest');
+    eq(t.calls.length, 1, 'nothing starts once Pause all refuses');
+  }
+  {
+    const t = setup();
+    const first = t.launcher.run(CREW);
+    assert(t.launcher.isRunning(), 'a crew is marked running while it starts');
+    const second = await t.launcher.run(CREW);
+    eq([second.ok, second.reason, second.started], [false, 'crew-busy', 0], 'a second crew is refused while one is starting');
+    await first;
+    assert(!t.launcher.isRunning(), 'the mark clears when the crew ends');
+    eq((await t.launcher.run(CREW)).ok, true, 'and a crew can start again after');
+  }
+  {
+    const t = setup({ throwAt: 1 });
+    await t.launcher.run(CREW);
+    assert(!t.launcher.isRunning(), 'the mark clears after a failure too');
+  }
+  {
+    const t = setup();
+    for (const bad of [null, {}, { label: 'x', panes: [] }, { label: 'x', panes: new Array(7).fill(CREW.panes[0]) }, { panes: CREW.panes }]) {
+      const r = await t.launcher.run(bad);
+      assert(!r.ok && r.reason === 'crew-invalid', `a malformed crew ${JSON.stringify(bad && bad.panes && bad.panes.length)} is refused`);
+    }
+    eq(t.calls.length, 0, 'and nothing is launched for it');
+  }
+  {
+    let threw = 0;
+    try { L.createCrewLauncher({ refuseStart: () => false }); } catch { threw += 1; }
+    try { L.createCrewLauncher({ launchOne: async () => true }); } catch { threw += 1; }
+    eq(threw, 2, 'a launcher without launchOne or the Pause all check is refused');
+  }
+  eq(L.describeCrew(CREW), 'Builder (Opus) "Lead" · Builder · Plain codex', 'the picker hint names each pane');
+
+  process.stdout.write('\napp.js: a crew pane takes the New Agent dialog\'s own launch\n');
+  {
+    const js = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+    const start = js.indexOf('async function launchWorktreeAgent(');
+    const end = js.indexOf('\n}\n', start) + 3;
+    assert(start > 0 && end > start, 'launchWorktreeAgent is in app.js');
+    const crewStart = js.indexOf('let crewList = [];');
+    const crewEnd = js.lastIndexOf('boot();');
+    const created = js.slice(js.indexOf('async function createAgent()'), start);
+    assert(created.includes('await launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText });'),
+      'the dialog\'s Builder and Plain choices launch through launchWorktreeAgent');
+    function makeContext(opts = {}) {
+      const requests = [], terminals = [], alerts = [], logs = [];
+      const el = (extra) => ({ classList: { add() {}, remove() {} }, textContent: '', disabled: false, value: '', appendChild(c) { (this.kids = this.kids || []).push(c); }, ...extra });
+      const fields = { '#crewRow': el(), '#crewSelect': el({ value: 'trio' }), '#crewLaunch': el(), '#crewHint': el() };
+      const context = vm.createContext({
+        window: { ccLaunchCrew: L }, $: (s) => fields[s] || null,
+        document: { createElement: () => ({}) },
+        state: { repo: 'fixture-repo' },
+        ROLES: { builder: { label: 'Builder', cli: 'claude' } },
+        pauseAll: opts.paused ? { refuseStart: () => true } : null,
+        cc: {
+          crewPresetsList: async () => (opts.list || { ok: true, crews: [CREW] }),
+          newAgent: async (req) => { requests.push(req); return opts.newAgentFails === requests.length ? { ok: false, error: 'fixture refusal' } : { ok: true, worktree: `W${requests.length}`, id: `id${requests.length}` }; },
+        },
+        openInAppTerminal: async (o) => {
+          terminals.push(o);
+          const id = `pty${terminals.length}`;
+          setTimeout(() => o.onStarted && o.onStarted(opts.ptyRefusedAt === terminals.length ? { ok: false, error: 'fixture' } : { ok: true, id }), 1);
+          return id;
+        },
+        refreshAgents: async () => {},
+        appendLog: (l) => logs.push(l), alert: (m) => alerts.push(m), closeModal() {},
+        setTimeout, clearTimeout, Promise,
+      });
+      // app.js's own worktreeOk (it alerts with main's reason), so the test sees what Blue sees.
+      const ok = js.slice(js.indexOf('function worktreeOk('), js.indexOf('\n}\n', js.indexOf('function worktreeOk(')) + 3);
+      vm.runInContext(ok + js.slice(start, end) + js.slice(crewStart, crewEnd), context);
+      return { context, requests, terminals, alerts, logs, fields };
+    }
+    {
+      const t = makeContext();
+      await vm.runInContext('refreshCrewPicker()', t.context);
+      assert(t.fields['#crewSelect'].kids && t.fields['#crewSelect'].kids.length === 1 && t.fields['#crewSelect'].kids[0].textContent === 'Trio (3 panes)',
+        'the picker lists main\'s crews by label and pane count');
+      await vm.runInContext('launchPickedCrew()', t.context);
+      eq(t.requests, [
+        { repo: 'fixture-repo', provider: 'claude', name: 'Lead' },
+        { repo: 'fixture-repo', provider: 'claude' },
+        { repo: 'fixture-repo', provider: 'codex' },
+      ], 'each pane asks main for its own worktree in the chosen repo, as the dialog does');
+      eq(t.terminals.map((o) => [o.worktree, o.role || null, o.cli, o.model || null, o.effort || null]), [
+        ['W1', 'builder', 'claude', 'opus', 'xhigh'],
+        ['W2', 'builder', 'claude', null, null],
+        ['W3', null, 'codex', null, null],
+      ], 'each terminal opens with the dialog\'s role, CLI and Hard-task model and effort');
+      eq(t.alerts, [], 'a crew that starts in full raises no alert');
+    }
+    {
+      const t = makeContext({ newAgentFails: 2 });
+      await vm.runInContext('refreshCrewPicker()', t.context);
+      await vm.runInContext('launchPickedCrew()', t.context);
+      eq([t.requests.length, t.terminals.length], [2, 1], 'a refused worktree stops the crew before the next pane');
+      assert(t.alerts.some((m) => m.includes('fixture refusal')) && t.alerts.some((m) => m.includes('stopped after 1 of 3') && m.includes('pane 2 (builder), pane 3 (plain codex)')),
+        'Blue is told why, and which panes did not start');
+    }
+    {
+      const t = makeContext({ ptyRefusedAt: 1 });
+      await vm.runInContext('refreshCrewPicker()', t.context);
+      await vm.runInContext('launchPickedCrew()', t.context);
+      eq([t.requests.length, t.terminals.length], [1, 1], 'a pane whose PTY main refuses stops the crew (it waits for main\'s acknowledgement)');
+      assert(t.alerts.some((m) => m.includes('stopped after 0 of 3')), 'and Blue is told');
+    }
+    {
+      const t = makeContext({ paused: true });
+      await vm.runInContext('refreshCrewPicker()', t.context);
+      await vm.runInContext('launchPickedCrew()', t.context);
+      eq(t.requests.length, 0, 'while Pause all is on, no worktree is asked for');
+    }
+    {
+      const t = makeContext({ list: { ok: false, reason: 'crew-pane-role-invalid' } });
+      await vm.runInContext('refreshCrewPicker()', t.context);
+      assert(t.fields['#crewLaunch'].disabled === true && t.fields['#crewHint'].textContent.includes('crew-pane-role-invalid'),
+        'a refused crew file shows main\'s reason and disables Launch crew');
+      assert(t.logs.some((l) => l.includes('crew-presets.json refused: crew-pane-role-invalid')), 'and says so in Logs');
+      await vm.runInContext('launchPickedCrew()', t.context);
+      eq(t.requests.length, 0, 'and nothing launches from it');
+    }
+  }
+
+}
+main()
+  .catch((e) => { failed += 1; process.stderr.write(`  ✗ FAIL: the suite crashed: ${e && e.stack}\n`); })
+  .then(() => {
+    process.stdout.write(`\nlaunch-crew: ${passed} passed, ${failed} failed\n`);
+    if (failed) process.exit(1);
+  });
