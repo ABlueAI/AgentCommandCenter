@@ -7,7 +7,8 @@
 // The four master files (STATUS.md, docs/PLAN-1.1.md, docs/DECISIONS.md, BLUE-CHECKLIST.md) stay
 // the record. This script reads them from `main` at read time and prints two smaller views:
 //
-//   node scripts/brain.js brief                  the always-read brief (under its 10K-token cap)
+//   node scripts/brain.js brief                  the always-read brief (10K-token cap, plus the last
+//                                                14 days of decisions in full, D-154)
 //   node scripts/brain.js pack row S95           word-for-word slices of what one item cites
 //   node scripts/brain.js pack decision D-117
 //   node scripts/brain.js pack step 80
@@ -40,6 +41,11 @@ const MASTERS = {
 const CHARS_PER_TOKEN = 4;
 const NOW_MAX_CHARS = 3000 * CHARS_PER_TOKEN;
 const BRIEF_MAX_CHARS = 10000 * CHARS_PER_TOKEN;
+// D-154 (Blue, 2026-12-17: "Start the rule fix"): the brief prints every docs/DECISIONS.md entry
+// dated within RECENT_DAYS of the commit it is built from, word for word, and stamps "## Now" with
+// the hours since STATUS.md last changed, warning past NOW_STALE_HOURS.
+const RECENT_DAYS = 14;
+const NOW_STALE_HOURS = 6;
 const GH_REPO = 'ABlueAI/AgentCommandCenter';
 
 class BrainError extends Error {}
@@ -64,7 +70,7 @@ function loadMasters({ ref = 'origin/main', worktree = false, fetch = true, root
     try { commit = `${gitRun(['rev-parse', '--short=12', 'HEAD'], root).trim()} (worktree, may hold uncommitted edits)`; } catch {
       warnings.push('git rev-parse HEAD failed: slices are labelled "worktree" with no commit');
     }
-    return { files, commit, source: 'worktree', warnings };
+    return { files, commit, source: 'worktree', warnings, dates: readDates('HEAD', root, gitRun) };
   }
   if (fetch && ref === 'origin/main') {
     // A failed fetch fails the run: a brief from a stale origin/main could name the wrong open
@@ -82,8 +88,43 @@ function loadMasters({ ref = 'origin/main', worktree = false, fetch = true, root
   for (const [key, rel] of Object.entries(MASTERS)) {
     try { files[key] = gitRun(['show', `${commit}:${rel}`], root); } catch (e) { fail(`cannot read ${rel} at ${commit}: ${firstLine(e)}`); }
   }
-  return { files, commit, source: ref, warnings };
+  return { files, commit, source: ref, warnings, dates: readDates(commit, root, gitRun) };
 }
+
+// The dates the brief needs (D-154), from git: the commit's own date (its decisions window) and the
+// date of the last commit at or before it that changed STATUS.md (the age of "## Now"). A failure
+// is kept, not guessed around: the brief refuses with it, while packs, which need no dates, still work.
+function readDates(rev, root, gitRun) {
+  const iso = (args, what) => {
+    let out;
+    try { out = String(gitRun(args, root)).trim(); } catch (e) { return { error: `cannot read ${what} from git: ${firstLine(e)}` }; }
+    if (!ISO_DATE.test(out) || Number.isNaN(Date.parse(out))) return { error: `git gave no date for ${what} (got "${out.slice(0, 40)}")` };
+    return { value: out };
+  };
+  const c = iso(['show', '-s', '--format=%cI', rev], `the date of ${rev}`);
+  const what = `the last change to ${MASTERS.status} at ${rev}`;
+  let s;
+  let parents = '';
+  try {
+    const [date = '', par = ''] = String(gitRun(['log', '-1', '--format=%cI%x09%P', rev, '--', MASTERS.status], root)).trim().split('\t');
+    parents = par.trim();
+    s = ISO_DATE.test(date) && !Number.isNaN(Date.parse(date)) ? { value: date } : { error: `git gave no date for ${what} (got "${date.slice(0, 40)}")` };
+  } catch (e) { s = { error: `cannot read ${what} from git: ${firstLine(e)}` }; }
+  // In a shallow clone, git shows the oldest commit it has (the shallow boundary) as adding every
+  // file, so a STATUS.md change older than the clone reads as that commit. A commit with no parents
+  // in a shallow repository is that case: its date is only a lower bound on the age, never the age.
+  let statusAgeIsLowerBound = false;
+  if (s.value && !parents) {
+    let shallow;
+    try { shallow = String(gitRun(['rev-parse', '--is-shallow-repository'], root)).trim(); } catch (e) {
+      s = { error: `cannot tell whether this clone is shallow: ${firstLine(e)}` };
+    }
+    if (shallow === 'true') statusAgeIsLowerBound = true;
+    else if (s.value && shallow !== 'false') s = { error: `git rev-parse --is-shallow-repository gave "${String(shallow).slice(0, 40)}"` };
+  }
+  return { commitDate: c.value || null, statusChangedAt: s.value || null, statusAgeIsLowerBound, error: c.error || s.error || null };
+}
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/;
 
 function firstLine(e) {
   return String((e && (e.stderr || e.message)) || e).trim().split(/\r?\n/)[0];
@@ -182,7 +223,7 @@ function citedRefs(text) {
 // ---------- parsing the masters ----------
 
 function buildContext(loaded) {
-  const ctx = { commit: loaded.commit, warnings: [...loaded.warnings], lines: {}, heads: {} };
+  const ctx = { commit: loaded.commit, source: loaded.source, warnings: [...loaded.warnings], lines: {}, heads: {}, dates: loaded.dates || null };
   for (const key of Object.keys(MASTERS)) {
     if (typeof loaded.files[key] !== 'string' || !loaded.files[key].trim()) fail(`${MASTERS[key]} is empty or missing`);
     ctx.lines[key] = linesOf(loaded.files[key]);
@@ -288,14 +329,68 @@ function nowSection(ctx) {
 
 // ---------- brief ----------
 
-function brief(ctx) {
+// The calendar date an entry's heading starts with ("## 2026-12-17: ..."), as days since 1970.
+// A heading that starts like a date but isn't one fails; an undated heading is allowed only after
+// every dated one (the log's tail, "## Earlier, still in force"), so a new entry can't slip out of
+// the recent section through a typo in its date (D-154).
+function dayNumber(y, m, d) {
+  const t = Date.UTC(y, m - 1, d);
+  const back = new Date(t);
+  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== m - 1 || back.getUTCDate() !== d) return null;
+  return t / 86400000;
+}
+function entryDays(ctx) {
+  const out = [];
+  let undated = null;
+  for (const e of ctx.decisions) {
+    const m = /^(\d{4})-(\d{1,2})-(\d{1,2})\b/.exec(e.heading.text);
+    const where = `docs/DECISIONS.md line ${e.heading.line + 1} ("## ${e.heading.text.slice(0, 60)}")`;
+    if (!m) {
+      if (/^\d/.test(e.heading.text)) fail(`${where}: the heading doesn't start with a YYYY-MM-DD date`);
+      undated = undated || where;
+      out.push(null);
+      continue;
+    }
+    if (undated) fail(`${undated}: an undated entry comes before a dated one; can't tell which decisions are recent`);
+    const day = dayNumber(+m[1], +m[2], +m[3]);
+    if (day === null) fail(`${where}: ${m[0]} is not a real date`);
+    out.push(day);
+  }
+  return out;
+}
+
+function hoursSince(iso, now) {
+  return (now - Date.parse(iso)) / 3600000;
+}
+
+const wordCount = (text) => (text.match(/\S+/g) || []).length;
+
+// Returns { text, cappedChars, recentChars, recentWords, recentEntries }. The 10K-token budget
+// covers everything but the recent decisions, which are Blue's words and are never cut (D-154).
+function buildBrief(ctx, { now = Date.now() } = {}) {
   const out = [];
   const L = ctx.lines;
 
   if (!ctx.now) fail('STATUS.md has no "## Now" section (the PR sweeper\'s Job D writes it)');
   const nowText = L.status.slice(ctx.now.start, ctx.now.end).join('\n').trim();
   if (nowText.length > NOW_MAX_CHARS) fail(`STATUS.md "## Now" is ${nowText.length} characters, over its ${NOW_MAX_CHARS} (3K tokens)`);
-  out.push(`## STATUS.md: Now (lines ${ctx.now.start + 1}-${ctx.now.end})`, nowText.replace(/^## Now.*\n?/, ''), '');
+  const dates = ctx.dates;
+  if (!dates || dates.error || !dates.commitDate || !dates.statusChangedAt) {
+    fail(`the brief needs the commit's date and STATUS.md's last change from git: ${(dates && dates.error) || 'no dates were read'}`);
+  }
+  const age = hoursSince(dates.statusChangedAt, now);
+  if (!Number.isFinite(age)) fail(`can't compute the age of "## Now" from ${dates.statusChangedAt}`);
+  const check = 'PRs may have merged, opened or changed state since: check GitHub for current PR state before trusting it.';
+  const fromCommit = ctx.source === 'worktree' ? ' (from the last commit; uncommitted edits to STATUS.md are not counted)' : '';
+  if (dates.statusAgeIsLowerBound) {
+    out.push(`## STATUS.md: Now (lines ${ctx.now.start + 1}-${ctx.now.end}; STATUS.md last changed at or before ${dates.statusChangedAt}, at least ${age.toFixed(1)} hours ago${fromCommit})`);
+    out.push(`WARNING: STATUS.md's last change is older than this shallow clone's history (\`git fetch --unshallow origin main\` reads it), so "## Now" is at least ${age.toFixed(1)} hours old and may be much older. ${check}`);
+  } else {
+    out.push(`## STATUS.md: Now (lines ${ctx.now.start + 1}-${ctx.now.end}; STATUS.md last changed ${dates.statusChangedAt}, ${age.toFixed(1)} hours ago${fromCommit})`);
+    if (age < 0) out.push(`WARNING: STATUS.md's commit is dated ${(-age).toFixed(1)} hours after this machine's clock, so its age can't be trusted. ${check}`);
+    else if (age > NOW_STALE_HOURS) out.push(`WARNING: "## Now" is ${age.toFixed(1)} hours old, older than ${NOW_STALE_HOURS}. ${check}`);
+  }
+  out.push(nowText.replace(/^## Now.*\n?/, ''), '');
 
   out.push('## Active plan rows (docs/PLAN-1.1.md; ID · status · title · needs)');
   const active = [...ctx.rows.values()].filter((r) => isActive(r.statusText));
@@ -312,8 +407,24 @@ function brief(ctx) {
   const cut = [...ctx.steps.values()].filter((s) => s.cutD095).map((s) => s.n).sort((a, b) => a - b);
   out.push(`Cut by Blue on 2026-12-01 (D-095), never ask him for them again: steps ${cut.join(', ') || 'none found'}.`, '');
 
-  out.push('## Decisions index (docs/DECISIONS.md, newest first; line · entry · D-numbers)');
-  for (const e of ctx.decisions) {
+  // Recent decisions, word for word: every entry dated within RECENT_DAYS of the commit's own date.
+  const cm = /^(\d{4})-(\d{2})-(\d{2})/.exec(dates.commitDate);
+  const commitDay = cm && dayNumber(+cm[1], +cm[2], +cm[3]);
+  if (commitDay === null || commitDay === undefined) fail(`the commit date ${dates.commitDate} is not a real date`);
+  const days = entryDays(ctx);
+  const recent = [];
+  const older = [];
+  ctx.decisions.forEach((e, k) => {
+    if (days[k] !== null && commitDay - days[k] <= RECENT_DAYS) recent.push(e); else older.push(e);
+  });
+  const fromDay = new Date((commitDay - RECENT_DAYS) * 86400000).toISOString().slice(0, 10);
+  const rec = [`## Decisions of the last ${RECENT_DAYS} days, word for word (docs/DECISIONS.md entries dated ${fromDay} to ${dates.commitDate.slice(0, 10)}, the commit's date; newest first)`];
+  if (!recent.length) rec.push('None dated in that window.');
+  for (const e of recent) rec.push(renderSlice(slice(ctx, 'decisions', e.heading.line, e.end), ctx.commit));
+  const recentText = rec.join('\n') + '\n';
+
+  out.push(`## Decisions index, older entries (docs/DECISIONS.md, newest first; line · entry · D-numbers)`);
+  for (const e of older) {
     const ids = e.ids.length ? ` · ${compactIds(e.ids)}` : '';
     out.push(`- L${e.heading.line + 1} ${e.heading.text}${ids}`);
   }
@@ -321,10 +432,22 @@ function brief(ctx) {
   const head = [`# Mako brief (scripts/brain.js brief) @ ${ctx.commit}`,
     'Built from the masters at read time. The masters stay the record: read one in full on the',
     'triggers in AGENTS.md "The shared brain", and use `node scripts/brain.js pack <kind> <id>` for a task.',
-    'Before changing a command, path or quoted string, grep the masters for it: a pack finds only what its item cites or names.'];
+    'Before changing a command, path or quoted string, grep the masters for it: a pack finds only what its item cites or names.',
+    `The last ${RECENT_DAYS} days of decisions (${recent.length} entries, ${wordCount(recentText)} words) are printed in full at the end and are not counted in the 10K-token budget.`];
   for (const w of ctx.warnings) head.push(`WARNING: ${w}`);
   if (body.length > BRIEF_MAX_CHARS) head.push(`WARNING: the brief is over its ${BRIEF_MAX_CHARS}-character (10K-token) budget; tell the PR sweeper's Job D to trim "## Now"`);
-  return head.join('\n') + '\n\n' + body;
+  const headText = head.join('\n') + '\n\n';
+  return {
+    text: headText + body + '\n' + recentText,
+    cappedChars: headText.length + body.length,
+    recentChars: recentText.length,
+    recentWords: wordCount(recentText),
+    recentEntries: recent.map((e) => e.heading.text),
+  };
+}
+
+function brief(ctx, opts) {
+  return buildBrief(ctx, opts).text;
 }
 
 function compactIds(ids) {
@@ -599,8 +722,15 @@ function check(ctx) {
   for (const r of active) tryPack('row', r.id, `docs/PLAN-1.1.md line ${r.line + 1} (${r.id})`);
   for (const s of open) tryPack('step', s.n, `BLUE-CHECKLIST.md step ${s.n}`);
   for (const n of new Set(ctx.decisions.flatMap((e) => e.rows.map((r) => r.n)))) tryPack('decision', n, `docs/DECISIONS.md D-${String(n).padStart(3, '0')}`);
-  const brief0 = (() => { try { return brief(ctx); } catch (e) { problems.push(`brief: ${e.message}`); return ''; } })();
-  if (brief0.includes('over its 40000-character') || brief0.length > BRIEF_MAX_CHARS + 2000) problems.push(`the brief is ${brief0.length} characters, over ${BRIEF_MAX_CHARS} (10K tokens)`);
+  // The dates come from git at read time, where a missing one makes the brief refuse; check() runs in
+  // CI's depth-1 clone, where STATUS.md's last change is often out of reach. So check() parses every
+  // entry's date and measures the budget, standing in a fixed date only when git gave none: the
+  // far-future stand-in puts every entry in the index, which makes the budget check stricter.
+  const d = ctx.dates;
+  const ctxCheck = d && !d.error && d.commitDate && d.statusChangedAt ? ctx
+    : { ...ctx, dates: { commitDate: '9999-12-31T00:00:00Z', statusChangedAt: '9999-12-31T00:00:00Z', statusAgeIsLowerBound: false, error: null } };
+  const brief0 = (() => { try { return buildBrief(ctxCheck); } catch (e) { problems.push(`brief: ${e.message}`); return null; } })();
+  if (brief0 && (brief0.text.slice(0, brief0.cappedChars).includes('over its 40000-character') || brief0.cappedChars > BRIEF_MAX_CHARS + 2000)) problems.push(`the brief is ${brief0.cappedChars} characters without the recent decisions, over ${BRIEF_MAX_CHARS} (10K tokens)`);
   return problems;
 }
 
@@ -648,7 +778,7 @@ function main(argv, io = { out: process.stdout, err: process.stderr }) {
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
 
 module.exports = {
-  MASTERS, NOW_MAX_CHARS, BRIEF_MAX_CHARS, BrainError,
-  loadMasters, buildContext, brief, pack, check, main, ghItem,
+  MASTERS, NOW_MAX_CHARS, BRIEF_MAX_CHARS, RECENT_DAYS, NOW_STALE_HOURS, BrainError,
+  loadMasters, buildContext, brief, buildBrief, pack, check, main, ghItem,
   citedDecisions, citedSteps, citedRows, citedRefs,
 };

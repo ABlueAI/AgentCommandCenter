@@ -140,7 +140,8 @@ proof rule drops (below). The edits common to all four:
   medium and low (S40 changed it to CRITICAL, HIGH, MEDIUM and LOW, below), review whatever CI says, no file-size rule, and key
   advice pointed at Mako's key setup.
 
-When they run (AGENTS.md "How work flows" step 3): on review run 1 only, alongside `pr-reviewer`;
+When they run (AGENTS.md "How work flows" step 3): on review run 1 only (D-156 later added
+`security-reviewer`'s final security check), alongside `pr-reviewer`;
 `security-reviewer` only when a sensitive area is touched, `typescript-reviewer` only when JS or TS
 changes. On a Codex PR, the Claude session or runner fire that runs `pr-reviewer` runs them. The
 runner prompt's review step (docs/RUNNER.md) is not changed here; that is a follow-up.

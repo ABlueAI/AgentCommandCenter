@@ -50,7 +50,8 @@ const SCOUT = 'the OSS scout PR';
 for (const id of ['S90', 'S92', 'S93', 'S94']) {
   assert(field(id, 'needs').includes(SCOUT), `${id} waits on the OSS scout PR`);
 }
-for (const [id, before] of [['S91', 'S83'], ['S91', 'S78'], ['S92', 'S91'], ['S93', 'S92'], ['S94', 'S93']]) {
+// S97 sits between S92 and S93 from 2026-12-18 (D-161), so S93 needs S97, not S92.
+for (const [id, before] of [['S91', 'S83'], ['S91', 'S78'], ['S92', 'S91'], ['S93', 'S97'], ['S94', 'S93']]) {
   assert(new RegExp(`(^|, )${before}\\b`).test(field(id, 'needs')), `${id} needs ${before} (lane A order)`);
 }
 const details = (planText.split('### S51 details')[1] || '').split('\n### ')[0];

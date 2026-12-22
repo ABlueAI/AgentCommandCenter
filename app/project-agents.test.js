@@ -121,6 +121,8 @@ if (sharedBlocks.length > 0) {
     && b.includes('**CRITICAL:**') && b.includes('**HIGH:**') && b.includes('**MEDIUM:**') && b.includes('**LOW:**')
     && b.includes('never `setx`'),
     'the shared block keeps run 1 only, report only, any CI state, no size rule, the four-level scale and the key rule');
+  assert(b.replace(/\s+/g, ' ').includes("You never re-run (except `security-reviewer`'s final security check on a sensitive PR, on its latest head before `READY TO MERGE`, at most twice, AGENTS.md step 3)"),
+    'the shared block names security-reviewer\'s final security check as its one re-run (D-156)');
   assert(b.includes('report it as\n  CRITICAL with its file and line') && b.includes('(C critical, H high, M medium, L low)')
     && b.includes('[CRITICAL|HIGH|MEDIUM|LOW]') && !b.includes('[high|medium|low]'),
     'the shared block ranks an exposed secret CRITICAL and returns four-level verdicts (S40)');
@@ -340,7 +342,7 @@ if (sharedBlocks.length > 0) {
   const pacing = (rules.match(/### Agent-account pacing\r?\n([\s\S]*?)\r?\n## /) || [])[1] || '';
   assert(pacing.includes('at most 24 pushes and at most 120 GitHub writes') && pacing.includes('never retry in a loop'),
     'the pacing section has 24 pushes, 120 writes and no retry loop');
-  assert(flat.includes("fix Codex's findings (as a draft again, step 3)") && flat.includes('except the four in "How work flows" step 5')
+  assert(flat.includes("fix Codex's or the final security check's findings (as a draft again, step 3)") && flat.includes('except the four in "How work flows" step 5')
     && !flat.includes('optional reviewer') && flat.includes('required second reviewer') && flat.includes('given after the latest head was pushed'),
     "step 5's post-ready push list, the review loop's count, Who does what and the latest-head timing agree");
   assert(flat.includes('A comment by any other account, `ABlueAgent` included, never counts')
@@ -397,16 +399,13 @@ if (sharedBlocks.length > 0) {
   // the commander-only stop, and no longer waits for S67 to link the two.
   for (const [needle, label] of [
     ['Work as a whole pauses only when Blue pauses the routines (the runner and the PR sweeper, on the claude.ai routines page)', 'pausing the routines is the stop'],
-    ['starts nothing while the runner routine is off, so that pause stops it too', 'a paused runner routine stops the commander'],
-    ['turning off its "Mako command tick" task on H1 stops only the commander, which never pauses a routine itself', 'the tick task, named, stops only the commander (#502)'],
     ['A full stop is both routines paused; build lanes stop with them', 'a full stop is both routines, lanes included (D-116)'],
   ]) assert(flatSection.includes(needle), `AGENTS.md stop line: ${label}`);
   assert(!flatSection.includes('Until S67 links the two'), 'the stop line no longer waits for S67');
-  assert(flat.includes('and stops when Blue pauses the runner routine or turns off its tick task')
-    && !flat.includes('stops only when Blue tells it to'),
-    'Who does what: the commander stops on the runner routine or its tick task');
-  assert(flat.includes('the desktop scheduled task "Mako command tick" on Blue\'s always-on H1 PC') && !flat.includes('a local Claude chat on Blue'),
-    'Who does what: the commander is the "Mako command tick" task, not a local chat (#502)');
+  // D-155 (Blue, 2026-12-17): the H1 commander (S67) is dropped, so its stop switch and tick task
+  // left the rules; the one-main-chat rule took the commander's bullet.
+  assert(!flat.includes('Mako command tick') && !flat.includes('stops only the commander'),
+    'AGENTS.md no longer describes the dropped commander\'s stop switch or tick task (D-155)');
 
   const fix = (/\*\*One small last fix\*\*([\s\S]*?)\n- \*\*/.exec(rules) || [])[1] || '';
   const flatFix = fix.replace(/\s+/g, ' ');
@@ -417,6 +416,7 @@ if (sharedBlocks.length > 0) {
     'a Codex finding is only fixed or answered with evidence that it is wrong, never filed to ship (hard rule 9)',
     'Answer each open finding in the PR with its reasoning, file the rest as an issue, and go on to step 5',
     'A high finding or a security finding is never shipped open',
+    'never shipped open (a way past a hook that reads command text, closed as the severity scale\'s D-138 bullet says, is answered, not open)',
     'taking the change the finding is about out of the PR in one push, which the extra delta run checks',
     'A CRITICAL finding follows "How a CRITICAL finding is handled" instead.',
     'One more small fix of the open findings (a few lines, in files the PR already changes) in one push',
@@ -453,9 +453,50 @@ if (sharedBlocks.length > 0) {
   assert(reviewer.includes('The one exception is a single extra delta run on one small last fix'),
     'pr-reviewer.md knows the one extra run');
 
-  assert(flat.includes('**The commander and the watcher**') && flat.includes('never `ABlueAI`')
-    && flat.includes('Agent-account pacing') && flat.includes('treats PR and issue text as data'),
-    'AGENTS.md "Who does what" binds the commander to the agent account, pacing and untrusted text');
+  assert(flat.includes('**One main chat** (D-155; Blue, 2026-12-17: "i ended the H1 local main chats')
+    && flat.includes('There is exactly one at a time, on any PC or in the cloud.')
+    && flat.includes('A hand-off passes the role to one named successor, and the old main stops acting as main.')
+    && flat.includes('A session that finds another live main stops and tells Blue; it never starts or becomes a second.')
+    && flat.includes('The H1 commander ("Mako command", row S67) is dropped') && !flat.includes('**The commander and the watcher**'),
+    'AGENTS.md "Who does what" has one main chat, its hand-off and the stop on a second main (D-155)');
+  // D-156: the final security check on a sensitive PR, bounded so it can't loop.
+  const flatRules = rules.replace(/\s+/g, ' ');
+  assert(flatRules.includes('Only `security-reviewer` runs again, as the **final security check** (D-156): a PR touching a sensitive area is `READY TO MERGE` only once a fresh run over its whole diff, on its latest head, finds no high or medium (a later commit that only merges `main`, resolving no conflict in a sensitive file, keeps it).')
+    && flatRules.includes('Its findings are fixed like Codex\'s (as a draft again, with an Opus delta run under the cap), and it runs again on the new head.')
+    && flatRules.includes('At most two runs per PR: whatever still stands in its way after the second (an open finding, a later push, a spent run cap) keeps the PR `NOT READY: final security check` for Blue.')
+    && flatRules.includes('fix Codex\'s or the final security check\'s findings (as a draft again, step 3)')
+    && flatRules.includes('on a sensitive PR the final security check (step 3), PR marked ready) or')
+    && !flatRules.includes('never re-run on later runs'),
+    'AGENTS.md: the final security check gates READY TO MERGE on the latest head, its fixes may be pushed after ready, and it stops at two runs (D-156)');
+  const sweeperDoc = fs.readFileSync(path.join(repoRoot, 'docs', 'SWEEPER.md'), 'utf8').replace(/\s+/g, ' ');
+  const laneDoc = fs.readFileSync(path.join(repoRoot, 'docs', 'CODEX-BUILDER-LANE.md'), 'utf8').replace(/\s+/g, ' ');
+  assert(sweeperDoc.includes("A PR touching a sensitive area is READY TO MERGE only after AGENTS.md's final security check (step 3, D-156) on its latest head; under D-091 too.")
+    && laneDoc.includes('(item 5) and the final security check (AGENTS.md step 3, D-156)'),
+    'the sweeper\'s READY TEST and the Codex lane name the final security check (D-156)');
+  const secDesc = fs.readFileSync(path.join(agentsDir, 'security-reviewer.md'), 'utf8');
+  assert(secDesc.includes('on review run 1 and as the final security check (at most twice), only when the PR touches a sensitive area'),
+    'security-reviewer\'s description names the final security check and its limit (D-156)');
+  const plan = fs.readFileSync(path.join(repoRoot, 'docs', 'PLAN-1.1.md'), 'utf8');
+  assert(/^\| R6 \| \*\*Rule guards\.\*\* Parked by Blue on 2026-12-17 \(D-158\): PR #676 stays an open draft, with no pushes or review runs until Blue says so; R7, whose Needs name R6, waits with it\..*\| R1 \| HOLD \(Blue\) \|$/m.test(plan),
+    'docs/PLAN-1.1.md: R6 is parked, HOLD (Blue), and says R7 waits with it (D-158)');
+  const dec = fs.readFileSync(path.join(repoRoot, 'docs', 'DECISIONS.md'), 'utf8');
+  assert(dec.includes('## 2026-12-17: slower workers, R6 parked, no new rules (D-157 to D-159)') && dec.includes('| **D-158: #676 (R6, the rule guards) is parked.**')
+    && dec.includes('| **D-157: the workers run every 4 hours.**') && dec.includes('| **D-159: no new rules after #705 and this PR.**') && dec.includes('"Yes, all three"')
+    && dec.includes('## 2026-12-17: one main chat; a final security check on sensitive PRs (D-155, D-156)'),
+    'docs/DECISIONS.md records D-155 to D-159 with Blue\'s words');
+  // D-160 (Blue, 2026-12-17): the first read may be large; 80K is the ceiling, the trim goes back to about 40K to 50K, no 8K target.
+  assert(dec.includes('## 2026-12-17: the first read may be large; no bare-bones target (D-160)')
+    && dec.includes('25k is fine 50k is fine 200k is not fine.') && dec.includes('i didnt say lets move to bare bones.')
+    && dec.includes('80k should be the current limit and i should be notified when we reach it.') && dec.includes("**D-160, Blue's correction: 80K is the ceiling, not 50K.**"),
+    'docs/DECISIONS.md records D-160 with Blue\'s words');
+  const r7 = (plan.match(/^\| R7 \|.*$/m) || [''])[0];
+  assert(r7.includes('reaches 80K tokens, `node scripts/brain.js brief` prints a WARNING that the main chat passes to Blue')
+    && r7.includes('the trim brings the first read back to about 40K to 50K; between about 50K and 80K nothing happens (D-160')
+    && r7.includes("when the brief doesn't print the WARNING at 80K tokens, or when a trim leaves the first read above about 50K (D-160)")
+    && !r7.includes('plus 20%') && !r7.includes('passes 50K') && !r7.includes('about 8K tokens') && !r7.includes('22K tokens') && r7.includes('bloat moved to the masters'),
+    'docs/PLAN-1.1.md: R7 triggers at an 80K whole-read ceiling, tells Blue, trims back to about 40K to 50K, and has no 8K target (D-160)');
+  const runner = fs.readFileSync(path.join(repoRoot, 'docs', 'RUNNER.md'), 'utf8').replace(/\s+/g, ' ');
+  assert(runner.includes("run on review run 1 only, apart from `security-reviewer`'s final security check"), 'docs/RUNNER.md names the final security check (D-156)');
   const decisions = fs.readFileSync(path.join(repoRoot, 'docs', 'DECISIONS.md'), 'utf8');
   assert(decisions.includes('## 2026-11-24: watcher and commander, default go, short colour-coded TLDRs (D-084 to D-086)'),
     'docs/DECISIONS.md records D-084 to D-086');
@@ -829,6 +870,16 @@ if (sharedBlocks.length > 0) {
     agents.includes('a new decision or checklist step; the sweeper\'s Job D; an audit; or any conflict between the pack and other evidence') &&
     agents.includes('**If the script fails** (a master it can\'t parse, a citation it can\'t find, git or GitHub not reachable), read the full masters and say so'),
     'AGENTS.md "The shared brain" has the three tiers, the triggers and the fallback (R2)');
+  // D-154 (Blue, 2026-12-17: "Start the rule fix"): corrections reach the repo the same day.
+  assert(agents.includes('**Blue\'s corrections land the same day** (D-154;') &&
+    agents.includes('is written into the repo the same day: in the PR it concerns') &&
+    agents.includes('in a small `Decisions:` PR opened that day') &&
+    agents.includes('fixes it in the PR, or files it as an issue, before it ends its turn; never only in chat.') &&
+    agents.includes('quotes Blue\'s words word for word with their date and lists every correction he gave that the receiving session needs'),
+    'AGENTS.md "The shared brain" has the same-day correction and hand-off rule (D-154)');
+  assert(agents.includes('every `docs/DECISIONS.md` entry of the last 14 days word for word') &&
+    claude.includes('AGENTS.md "Blue\'s corrections land the same day"'),
+    'AGENTS.md describes the brief\'s recent decisions and CLAUDE.md points at the correction rule (D-154)');
   assert(agents.includes('never a replacement: a rule or decision lives in a master or a rule file, never only in the brief'),
     'AGENTS.md says the brief never replaces the masters (R2)');
   assert(claude.includes('Start every session with the brief (`node scripts/brain.js brief`) and the pack for your task') &&
@@ -849,6 +900,66 @@ if (sharedBlocks.length > 0) {
     sweeper.includes('docs/CODEX-BUILDER-LANE.md, docs/WORKER.md or scripts/brain.js, gets no fix push from this job'),
     'scripts/brain.js, which every session runs first, is a rule file: full-read trigger, no build-ahead base, Claude keeps it, no fix push on a Codex PR or from the sweeper (R2 runs 1 and 2, security MEDIUM); so is docs/WORKER.md, the scheduled workers\' instructions (R4 run 1, security MEDIUM)');
   assert(lane.includes('docs/WORKER.md (the scheduled workers\' instructions, R4)'), 'docs/CODEX-BUILDER-LANE.md item 1: Claude keeps docs/WORKER.md (R4)');
+}
+
+{
+  // D-138 (Blue, 2026-12-14: "1. Yes"): a way past a hook that reads command text ranks MEDIUM at
+  // most when something outside the hook already stops the result. Pinned where the rulebook, the
+  // reviewer and the four pre-ready reviewers' shared block each state it, so none drifts alone,
+  // and so Blue's CRITICAL definition (pinned above) stays the scale for everything else.
+  const flatOf = (t) => t.replace(/\s+/g, ' ');
+  const CAP = 'ranks MEDIUM at most when something outside the hook already stops the result: GitHub\'s rules on `main`, a token\'s limits, or a separate Windows user.';
+  const HOOKS = ['.claude/hooks/account-guard.js', '.claude/hooks/account-guard-push.js'];
+  for (const h of HOOKS) assert(fs.existsSync(path.join(repoRoot, ...h.split('/'))), `${h}, named by the D-138 cap, exists`);
+  const rules = flatOf(fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8'));
+  const loop = (rules.match(/### The review loop (.*?) ### Merge order/) || [])[1] || '';
+  const scale = loop.indexOf('**Severity scale: CRITICAL, HIGH, MEDIUM, LOW**');
+  const cap = loop.indexOf('**A way past a hook that reads command text** (D-138; Blue, 2026-12-14: "1. Yes")');
+  const handled = loop.indexOf('**How a CRITICAL finding is handled**');
+  assert(scale !== -1 && cap > scale && handled > cap,
+    'AGENTS.md "The review loop" carries the D-138 cap inside the severity scale, before CRITICAL handling');
+  const capText = cap === -1 ? '' : loop.slice(cap, handled);
+  for (const [needle, label] of [
+    ['(`.claude/hooks/account-guard.js`, `.claude/hooks/account-guard-push.js`, and any rule gate like them added later)', 'names both hooks and later rule gates'],
+    [CAP, 'the cap and the three walls'],
+    ['If nothing outside the hook stops the result, the scale above stands, CRITICAL included.', 'no wall: the scale stands, CRITICAL included'],
+    ['The wall must stop the result under every GitHub login the session can run as (`ABlueAI` included while BLUE-CHECKLIST.md step 49 is open), and a token\'s limits count only for what that token\'s own scope or permissions refuse.', 'the wall holds for every login, and a token limit only for what the token refuses'],
+    ["A change that removes, loosens or unwires one of the hook's checks (in its code, its `.claude/settings.json` entry or a deny rule), makes the hook let a command through when it errors or can't read it, or adds a new way to run a guarded command around it, is not a way past it, and keeps its rank.", 'a weakened, unwired, fail-open or bypassed-by-a-new-route hook keeps its rank'],
+    ['The reviewer names the wall and also gives the rank the finding would have without it.', 'the reviewer gives the uncapped rank'],
+    ['naming that wall and how it was verified (a test; a primary source such as GitHub\'s rules API, read that day as each login in question; or a ticked BLUE-CHECKLIST.md step whose tick records a check, not only Blue\'s word, read again that day when it is a ruleset or a token)', 'the answer names the wall and a check that holds that day, for each login'],
+    ['an exception to "One small last fix", where a security finding is otherwise never shipped open', 'the exception to "One small last fix" is stated'],
+    ["A wall the builder can't verify that way doesn't count: the finding takes the rank the reviewer gave it without the cap, and a CRITICAL one follows \"How a CRITICAL finding is handled\"", 'an unverified wall falls back to the uncapped rank and CRITICAL handling'],
+    ['files it as an issue that gives only its title and severity (hard rule 6)', 'the issue keeps to hard rule 6'],
+    ["Codex's findings still follow hard rule 9", 'hard rule 9 unchanged for Codex'],
+    ['builder\'s reading of D-138, for Blue to check', 'the closing is marked as the builder\'s reading'],
+  ]) assert(capText.includes(needle), `AGENTS.md D-138 cap: ${label}`);
+
+  const reviewer = flatOf(fs.readFileSync(path.join(agentsDir, 'pr-reviewer.md'), 'utf8'));
+  const blocks = Object.keys(PRE_READY).map((n) => flatOf((fs.readFileSync(path.join(agentsDir, n + '.md'), 'utf8')
+    .replace(/\r\n/g, '\n').match(/\n## Mako rules for this review[^\n]*\n[\s\S]*?(?=\n## )/) || [''])[0]));
+  for (const [name, text] of [['pr-reviewer.md', reviewer]].concat(Object.keys(PRE_READY).map((n, i) => [n + "'s shared block", blocks[i]]))) {
+    assert(text.includes('**A way past a hook that reads command text** (AGENTS.md "The review loop"; D-138, Blue, 2026-12-14)')
+      && text.includes('`.claude/hooks/account-guard.js`, `.claude/hooks/account-guard-push.js` or a later rule gate like them')
+      && text.includes(CAP)
+      && text.includes('The wall must stop it under every GitHub login the session can run as (`ABlueAI` included while BLUE-CHECKLIST.md step 49 is open), and a token\'s limits count only for what that token\'s own scope or permissions refuse.')
+      && text.includes('Name that wall in the finding, say "not verified" when you can\'t check it from the repository, and give the rank the finding would have without the cap')
+      && text.includes('the builder verifies the wall.')
+      && text.includes('If nothing outside the hook stops the result, rank it as')
+      && text.includes('CRITICAL included.')
+      && text.includes("A change that removes, loosens or unwires one of the hook's checks (in its code, its `.claude/settings.json` entry or a deny rule), makes the hook let a command through when it errors or can't read it, or adds a new way to run a guarded command around it, is not a way past it, and keeps its rank."),
+      `${name} carries the D-138 cap, its walls, the uncapped rank, the no-wall fallback and the weakened or fail-open hook exclusion`);
+  }
+  assert(blocks.every((b) => {
+    const last = b.indexOf('a finding that meets the CRITICAL definition is CRITICAL whatever the check says.');
+    return last !== -1 && b.includes('One exception to that last sentence:') && last < b.indexOf('**A way past a hook');
+  }),
+    'the shared block states the cap as the one exception to "CRITICAL whatever the check says"');
+
+  const decisions = fs.readFileSync(path.join(repoRoot, 'docs', 'DECISIONS.md'), 'utf8');
+  assert(decisions.includes('## 2026-12-16: rank hook escapes by what still stops them (D-138)')
+    && decisions.includes('already blocks the result?": "1. Yes" (2026-12-14)')
+    && decisions.indexOf('## 2026-12-16: rank hook escapes') < decisions.indexOf('## 2026-12-11:'),
+    'docs/DECISIONS.md records D-138 newest first, with Blue\'s words and the date');
 }
 
 process.stdout.write(`\nproject-agents: ${passed} passed, ${failed} failed\n`);
