@@ -193,7 +193,7 @@ async function main() {
       'a hidden character in a brief\'s evidence is a warning to Blue with its count and source');
     const r = await core.handle('c1', 'read_receipt', { pane_id: ok.pane_id });
     const recWarn = events.find((e) => e.type === 'warning' && e.pane_id === ok.pane_id && /receipt/.test(e.warnings[0]));
-    assert(r.ok && r.ok.receipt_state === 'ok' && recWarn && recWarn.warnings[0] === 'stripped 2 hidden characters (1 tag, 1 zero-width) from a worker\'s receipt',
+    assert(r.ok && r.ok.receipt_state === 'ok' && recWarn && recWarn.warnings[0] === 'found 2 hidden characters (1 tag, 1 zero-width) in the held words of a worker\'s receipt (kept as they came, for your card)',
       `hidden characters in a receipt (paths included) are a warning to Blue (${recWarn && recWarn.warnings[0]})`);
   }
 

@@ -537,9 +537,10 @@ function createDispatchCore(deps) {
       const answer = composerReceipt(caller, p, r);
       await deliverCounted(p); // this read may have counted the turn a queued brief was held for
       // S94: hidden characters in a worker's receipt reach Blue as a warning, never dropped. S97: the
-      // receipt's words are held, so the Composer gets only facts and a reference to them.
+      // receipt's words are held as they came for Blue's card, so nothing is stripped here, and the
+      // warning says so; the Composer gets only facts and a reference to them.
       const hidden = Object.keys(wordsOf(r)).length ? spotlight.hiddenNotice(JSON.stringify(wordsOf(r)), 'receipt') : null;
-      if (hidden) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: [hidden] });
+      if (hidden) onEvent({ type: 'warning', pane_id: p.pane_id, warnings: [hidden.replace(/^stripped (.+) from (.+)$/, 'found $1 in the held words of $2 (kept as they came, for your card)')] });
       return answer;
     },
   };
@@ -1070,14 +1071,13 @@ function toLanePath(worktree, file) {
 // ---------------------------------------------------------------------------------------------
 // The MCP layer: one server per connection, answering for the caller its token named.
 
-// S94: the text the Composer model reads for read_receipt goes through the Spotlighting marker
-// (app/spotlight.js). A receipt's own text (test commands and summaries, open questions, claims, and
-// an unreadable receipt's reason, which can quote it) is a worker's, so it sits datamarked inside a
-// tagged block; the pane id and receipt state are Mako's own. Which of the text and
-// structuredContent Claude Code puts in the model's context isn't documented (not verified), so
-// structuredContent's worker text is marked too, as far as its schema allows: hidden characters
-// stripped and datamarked (both keep or shorten the length, so every field still fits; a field left
-// empty says so). Every other tool's answer is Mako's own state and is sent as plain JSON.
+// S94 and S97: since S97 the real core's read_receipt answer holds no worker text, only Mako's facts
+// and a reference to the held words, and resultText sends it as Mako's line plus the facts as JSON.
+// The marking below is a fallback the real core never reaches: if a worker's text (test commands and
+// summaries, open questions, claims, or an unreadable receipt's reason, which can quote it) ever came
+// back in the answer, it would sit datamarked inside a tagged block, and structuredContent's copy
+// would be stripped and datamarked too (which of the two Claude Code shows the model isn't
+// documented: not verified). Every other tool's answer is Mako's own state, sent as plain JSON.
 function resultText(name, ok) {
   if (name !== 'read_receipt') return JSON.stringify(ok);
   // S97: the answer now carries only Mako's checked facts and a reference to the held words
