@@ -5,10 +5,17 @@
 // message. A synthetic click on the card itself is refused in app/renderer/brain-stage.test.js and,
 // in the real app, app/brain-app-integration.test.js; this file covers the other three paths.
 //
-// The rule under test: the only keys that ever reach a pane waiting on a permission prompt are the
-// ones Blue's own click on Deny sends (Esc); approving happens in the pane, by Blue.
+// The rule under test: nothing but Blue, in the pane itself, ever approves a permission prompt. The
+// only key any of these paths can send to a pane waiting on one is Esc, its "No": Blue's own click on
+// Deny, or the Composer's interrupt (T16), which sends Esc whatever the pane shows. So a dispatch call
+// can deny a prompt, never approve it.
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createEventLog } = require('./event-log');
+const { createClaudeAdapter } = require('./adapters');
 const contracts = require('./contracts');
 const { createSendPath } = require('./send-path');
 const { createAskBroker } = require('./worker-server');
@@ -37,8 +44,9 @@ const PERMISSION_LINES = [
     assert.deepEqual([...contracts.TOOL_NAMES].sort(), [
       'interrupt', 'pause_all', 'propose_plan', 'read_receipt', 'read_status', 'send_brief', 'start_pane', 'wait',
     ].sort());
-    // interrupt answers only "esc" (T16): on a pane waiting on a permission prompt, that is a Deny,
-    // never an approval. pause_all types nothing.
+    // interrupt sends only Esc (T16, and the next test): on a pane waiting on a permission prompt
+    // that is a Deny, never an approval. pause_all sends Esc to working panes only, never to one
+    // waiting on Blue.
     for (const name of contracts.TOOL_NAMES) {
       assert.doesNotMatch(name, /answer|approve|allow|permission|key|confirm/i, `${name} is not a prompt-answering tool`);
     }
@@ -62,6 +70,30 @@ const PERMISSION_LINES = [
     assert.deepEqual(writes, []);
   });
 
+  await test('[T12] a dispatch call: interrupt on a pane waiting on a permission prompt sends Esc (a Deny) and nothing else', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-t12-'));
+    try {
+      const log = createEventLog({ dir });
+      log.readBack();
+      const writes = [];
+      const live = new Map();
+      const a = createClaudeAdapter({
+        log, records: [], fencedRoles: new Set(),
+        launch: async () => { live.set('pane-1', { pane_id: 'pane-1', state: 'working', since: '2026-12-22T00:00:00Z', model: 'opus-5.5', effort: 'high', tier: 1 }); return { ok: true, pane_id: 'pane-1' }; },
+        write: (id, data) => { writes.push([id, data]); return { ok: true }; },
+        status: (id) => live.get(id) || null, lastMessage: () => undefined,
+        mintSessionId: () => '00000000-0000-4000-8000-000000000001', isPaused: () => false,
+      });
+      await a.start({ task_id: 'task-a', lane_id: 'lane-1', repo: 'AgentCommandCenter', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 1 });
+      live.get('pane-1').state = 'needs_you'; // the pane now shows a permission prompt
+      const r = await a.interrupt('pane-1');
+      assert.deepEqual(r, { pane_id: 'pane-1', sent: 'esc' });
+      assert.deepEqual(writes, [['pane-1', '\u001b']], 'one Esc, no digit and no Enter: it can only deny the prompt');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   await test('[T12] an "ask" answer goes back to the asking worker only, and types nothing into any pane', async () => {
     const events = [];
     const broker = createAskBroker({
@@ -71,7 +103,9 @@ const PERMISSION_LINES = [
     const asked = broker.ask('pane-1', { question: 'Allow the push?', options: ['Yes', 'No'] });
     const card = events.find((e) => e.type === 'worker_question');
     assert.ok(card, 'the question became a card for Blue');
-    assert.notEqual(card.kind, 'permission', 'a worker\'s question is never drawn as a permission card');
+    // The event's exact fields: it carries no kind, tier or approval a renderer could read as a
+    // permission (no renderer draws it yet; S81's worker question cards are still to build).
+    assert.deepEqual(Object.keys(card).sort(), ['options', 'pane_id', 'question', 'question_id', 'type']);
     // The broker is given no pane write at all (its deps above): its answer can only be the
     // worker's tool result.
     assert.deepEqual(broker.answer('q-q1', 'Yes'), { ok: true, delivered: true });
@@ -87,17 +121,22 @@ const PERMISSION_LINES = [
     // Every action and answer id a forged message could name, and a few it couldn't.
     const actions = ['allowOnce', 'deny', 'answer', 'interrupt', 'allow', 'approve', '', undefined, null, 'constructor'];
     const answers = [undefined, '', 'opt-1', 'opt-2', 'opt-3', 'opt-9', '1', 1, 'Yes', '\r', '\u001b[201~1\r'];
+    // The one path that does send a key, so the loop below is known to reach it.
+    assert.deepEqual(stage.keysForAction('deny', task, sig), { ok: true, keys: '\u001b' });
+    let sent = 0;
     for (const a of actions) {
       for (const id of answers) {
         for (const s of [sig, 'stale', '']) {
           const r = stage.keysForAction(a, task, s, id);
           if (r.ok) {
+            sent++;
             assert.equal(r.keys, '\u001b', `${String(a)} / ${String(id)}: the only key a permission prompt gets is Esc (Deny)`);
             assert.equal(a, 'deny', `only Deny sends a key to a permission prompt (got ${String(a)})`);
           }
         }
       }
     }
+    assert.equal(sent, answers.length, 'exactly one key per answer id: Deny with the prompt on screen, never anything else');
   });
 
   process.stdout.write(`\nt12-permission-card: ${passed} passed, ${failed} failed\n`);
