@@ -277,6 +277,19 @@ async function scenarioSettingsAndOldLayout() {
     out.focusInSettings = document.activeElement && document.activeElement.id;
     out.sections = Array.from(document.querySelectorAll('#makoSettings .mk-settings-section h3')).map((n) => n.textContent);
     out.shortcutRows = document.querySelectorAll('#makoShortcutTable tbody tr').length;
+    // S81: the Shark section.
+    const rateSel = document.getElementById('makoSharkFrameRate');
+    out.sharkRates = rateSel ? Array.from(rateSel.options).map((o) => o.value) : null;
+    out.sharkRate = rateSel && rateSel.value;
+    const colourSel = document.getElementById('makoSharkColours');
+    out.sharkColours = colourSel ? Array.from(colourSel.options).map((o) => [o.value, o.disabled]) : null;
+    out.sharkColour = colourSel && colourSel.value;
+    if (rateSel) { rateSel.value = '60'; rateSel.dispatchEvent(new Event('change')); }
+    out.sharkRateAfter = shell.getState().sharkFrameRate;
+    out.sharkStatus = document.getElementById('makoSharkStatus').textContent;
+    out.sharkRefused = shell.setSharkFrameRate('90');
+    out.sharkRateAfterRefusal = [shell.getState().sharkFrameRate, rateSel && rateSel.value];
+    out.sharkRefusedStatus = document.getElementById('makoSharkStatus').textContent;
     out.escPrevented = t.key('Escape');
     out.viewAfterEsc = t.root().view;
     out.focusAfterEsc = document.activeElement && document.activeElement.id;

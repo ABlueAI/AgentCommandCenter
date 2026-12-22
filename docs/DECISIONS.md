@@ -3,6 +3,43 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-19: the approved shark's own code goes into Mako (D-162)
+
+Blue said this on 2026-12-19 to his main Mako chat, after seeing the shark that PR #311 (S18, the
+brain tab, merged 2026-12-17) shipped. It reached PR #725 through that chat's hand-off to a cloud
+session, so his words are quoted as the hand-off relayed them (not verified as typed in this
+session). Merging PR #725 approves the port and the readings below. 🤖 marks lines that are the
+builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-162: the approved design's drawing code goes into the public repo.** This replaces design brief question 8's default ("The lab page's renderer code is not added"). `app/renderer/shark-renderer.js` becomes the approved page's own code: geometry, shaders, looks, camera, drag and swim, verbatim in its "approved" blocks. | "I don't see any problem with putting the drawing code into Mako in the public repo." |
+| **The shark PR #311 shipped is wrong and is fixed first.** It was small, washed out, had no orange core, weak fins, faced away and could not be dragged. | "I can't even control the shark. It's just facing away. It doesn't even hardly look like a shark. ... it needs to be fixed ASAP." |
+| **Go.** | "Start the shark" |
+| **🤖 Claude decided: the stage is taller.** The brain tab's stage is `clamp(360px, 47vh, 620px)` tall instead of 360 px, so the shark is drawn large, as on the approved page. | Builder's reading, from the main chat's port brief. |
+| **🤖 Claude decided: the fit rule for wide stages.** On a stage more than about 1.9 times as wide as it is tall, the camera zooms in, up to 1.7 times, so the shark spans about half the stage's width; on narrower stages, the approved page's shape (1230 x 992) included, it draws exactly as approved. | Builder's reading, from the main chat's port brief ("the builder's choice, not part of the approved design"). |
+| **🤖 Claude decided: the mouse wheel over the shark zooms it.** As on the approved page, so the brain tab doesn't scroll while the pointer is over the stage. | Builder's reading, from the main chat's port brief. |
+| **🤖 Claude decided: the noise credit stays unconfirmed.** The approved code's value noise is credited to Inigo Quilez under MIT; no primary source could be read from the cloud session, so the credit stays as a comment and THIRD-PARTY-NOTICES.md says it is not confirmed. The noise is not swapped, because that changes the approved look. | Not verified (THIRD-PARTY-NOTICES.md, "Shark noise", says how to check). |
+
+## 2026-12-18: S97, worker words held back from the Composer; PR #500's follow-ups (D-161)
+
+Blue said this on 2026-12-18 to his main Mako chat, which checked PRs #500 and #651 against
+outside evidence that day; it reached this PR through that chat's hand-off to this cloud session,
+so his words are quoted as the hand-off relayed them (not verified as typed in this session). The
+plan's side is docs/PLAN-1.1.md (new row S97, "S97 details", S80, S86, S93, the 1.2 queue), so this
+is a `plan-change` PR; the pattern sources are in docs/decisions/OSS-injection-defense.md, "S97".
+Merging this PR approves them and the readings below. 🤖 marks lines that are the builder's, not
+Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-161: a cloud session opens one PR that adds PR #500's follow-ups and PR #651's missing piece to the plan.** PR #651 (S92) ports FIDES's labels but not its default of hiding untrusted text from the planner; the missing piece becomes plan row S97. PR #500 (S81, merged 2026-12-18) left five follow-ups, none of which blocked its merge. | Asked "should I start one cloud session to open a PR that adds #500's follow-ups and #651's missing piece to the plan": "Yes, start it" (2026-12-18; relayed by the main chat, not verified as typed in this session) |
+| **Earlier, on PR #651: take a system that works and make it Mako's own.** S97's main source is FIDES's own hide-by-default (the system PR #651 already ports; a FORK of that part, or BUILD FRESH if upstream has no tests for it), with OpenAPPA as a named reference (no verdict, D-126) whose fixed-answers rule is a listed part under FIDES, and CaMeL's plan-first rule as vocabulary; nothing is installed. | "we need to take a system that already works for this problem and make it our own." (relayed by the main chat with the date not given; not found as a comment by `ABlueAI` on PR #651, checked 2026-12-18) |
+| **🤖 Claude decided: S97 is in 1.1, as a known security gap.** The scope freeze lets in what is vital to security, and the 1.1 test admits "a known fix or security gap". The main chat's hand-off called it a security gap that belongs in 1.1; Blue's "Yes, start it" approved adding it to the plan, not its placement. | Builder's reading of D-161 and the hand-off. |
+| **🤖 Claude decided: S97 goes in lane A right after S92, and S93 waits for it.** Lane A becomes S91, S92, S97, S93, S94, S95. S97 changes the same dispatch files as S92 and builds on its stored reference, so it follows S92 at once instead of waiting for S93 (draft PR #652 waits on Blue and on D-144's re-check) and S94. S80 and S86 need S97. | Builder's reading ("put it in lane A in a place that makes sense", the hand-off). |
+| **🤖 Claude decided: the research session's stop count is reported, not measured here.** A scripted trial of 30 ordinary actions with no AI model stopped for Blue 0 times on `main`, 16 times with PR #651 alone and 0 times with a rough version of S97. S97's done-when makes its builder measure it again with a script kept in the repo. | Not verified: reported by the research session, not re-run by the main chat or this PR. |
+| **🤖 Claude decided: where PR #500's follow-ups go.** (1) A plain "Failed" task state goes into S80, which wires receipts into the app: S78, which turns a node red on a second failure, is merged. (2) Allow once through Claude Code's `PermissionRequest` hook goes to the 1.2 queue and is recorded on issue #320 as the recommended route: S81 kept Deny only, as its row allowed, so no open 1.1 row holds it. (3) The plan card is connected or deleted with S80, and shows the plan's assumptions. (4) A still shark with an off switch goes to the 1.2 queue: not vital to security. (5) Question-card answers acting only on Blue's real click is an issue in 1.1, a low security gap (issue #716; title and severity only, hard rule 6). | Builder's reading of the scope freeze ("anything new that isn't vital to security goes to 1.2"; Blue, 2026-11-21: "frozen by 12/1"). Blue moves any of them on this PR. |
+
 ## 2026-12-17: Blue's corrections land in the repo the same day; the brief shows recent decisions in full (D-154)
 
 Blue said this on 2026-12-17 in his main Mako chat; it reached this PR through that chat's hand-off
@@ -50,6 +87,51 @@ readings below. 🤖 marks lines that are the builder's, not Blue's.
 | **🤖 Claude decided: the workers keep building; Duet does not build.** The scheduled workers A, B and C (D-129) keep the hourly building and the PR sweeper keeps running (D-133). Duet is a foreman: it never builds, pushes, merges, marks ready, labels or comments itself, and writes to GitHub only through the cloud sessions it starts. Two drivers on one PR would collide, so it takes only a PR idle for 2 hours with no live runner-lock marker, and the session it starts locks the PR first. Not verified: that keeps the workers off the PR only if their prompts honour runner-lock markers; those prompts live in the routines, not in this repo. | Builder's reading of D-151 and the hand-off. |
 | **🤖 Claude decided: Duet's sessions work stalled PRs as build lanes.** A cloud session Duet starts on another builder's stalled PR works it under AGENTS.md "Who waits" as a build lane (the bullet for a PR whose builder has ended, no push or comment on it for 2 hours), within that bullet's guards. D-131 ended D-116's full-tilt lanes; D-151 is Blue's word that Duet drives the build, so its sessions take that bullet again. Duet passes them fixed text only, never text copied from GitHub. | Builder's reading of D-151 ("duet can handle driving the build"). |
 | **🤖 Claude decided: AGENTS.md "Who does what" is unchanged here.** Adding Duet there is a rule-file change, left for a later rule-file PR (or R7, files that trim themselves), so this PR stays docs-only. Until then docs/DUET.md defers to AGENTS.md. | Builder's reading of the hand-off. |
+
+## 2026-12-17: the first read may be large; no bare-bones target (D-160)
+
+Blue typed this on 2026-12-17 at about 22:00 UTC to his cloud main chat, answering #705's 🔴
+brief-size item. It is posted word for word on #705 (comment 7822472234, by `ABlueAgent`, unedited:
+checked on GitHub 2026-12-17), so it is quoted as relayed, not verified as typed in this session. His
+instruction to the main chat, relayed by "Mako main 2026-12-17": "Add it as a decision, and check
+R7's 22K/30K cap against it before R7 restarts." The plan's side is R7's row, so this is a
+`plan-change` PR. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-160: the first read may be large; bloat goes to the masters.** A brief of about 17,000 words (about 25K tokens) is acceptable. Sizing: 25K tokens fine, 50K fine, 200K not fine. Unneeded text belongs in the master files, which are read rarely or searched for specific items, not in what every session reads. Trimming means removing bloat, not cutting what a session needs to the bare minimum. | "17,000 (about 25K tokens is acceptable. i didnt say lets move to bare bones. i said remove the bloat and you imploded the document to be bare minimum context transfered. 25k is fine 50k is fine 200k is not fine. unnessesary garbage is for a master file that is read rarely or scanned for specific items." (2026-12-17, about 22:00 UTC; relayed) |
+| **D-160, Blue's correction: 80K is the ceiling, not 50K.** The whole first read may grow to 80K tokens. When it reaches 80K, Blue is told; R7's trim then moves finished items to the masters, word for word, and brings the first read back to about 40K to 50K. Between about 50K and 80K nothing happens, so the trim stays rare. This replaces the main chat's recommended 50K limit. | "so on 709, 50k isnt the limit. i said it is ok. 80k should be the current limit and i should be notified when we reach it. can you reexplain to me how this process will work? we hit 80k some things are kept, then moved to masters and shrink us back to the 40 - 50k region. im not sure how you dont see that being at 42k to start is going to very quickly reach 50k. then what? we restart that process over and over? this is the reasoning im not getting from you. its pure logic and youre misssing it. correwct me if im wrong" (2026-12-17, about 21:35 Eastern, typed in "Mako main 2026-12-17"; relayed by that chat, not verified as typed in this session) |
+| **🤖 Claude decided: how R7 carries the 80K ceiling.** R7's trigger is now the 80K whole-read ceiling (AGENTS.md, CLAUDE.md and the brief, recent decisions included; the pack for the task not counted), in place of "each file's size after the first trim plus 20%", which would also fire soon after every trim. Once R7 is built, `node scripts/brain.js brief` prints a WARNING at 80K that the main chat passes to Blue; until then nothing warns at 80K, since R7 waits for R6, which is parked (D-158). R7's tests fail when the brief doesn't warn at 80K, or when a trim leaves the first read above about 50K. AGENTS.md gets no word target ("every rule in short form, bloat moved to the masters" stays). On 2026-12-17 the whole first read on `main` (with #705) is 29,251 words and 173,713 characters, about 43K tokens at `scripts/brain.js`'s rate of 4 characters per token (measured with `wc -w -c` on AGENTS.md, CLAUDE.md and `node scripts/brain.js brief` at `b4db8de`). This replaces the size-test half of D-154's 🤖 line on R7; its 14-day keep stays. The main chat's earlier 50K limit, recommended before Blue's correction, is not adopted. | Builder's reading of Blue's correction above; the WARNING as the way he is told is the main chat's suggestion. |
+
+## 2026-12-17: slower workers, R6 parked, no new rules (D-157 to D-159)
+
+Blue said this on 2026-12-17 at about 16:30 Eastern in his main Mako chat, answering its question
+"Slow the workers, park #676 and stop adding rules?", which recommended yes. His words reached this
+PR through that chat's message to this cloud session, so they are quoted as it relayed them (not
+verified as typed in this session). The plan's side is R6's row in docs/PLAN-1.1.md, so this is a
+`plan-change` PR. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-157: the workers run every 4 hours.** The scheduled workers A, B and C (D-129) run every 4 hours instead of hourly until the weekly usage reset, Tuesday 2026-12-22 at 07:00 Eastern. The main chat changes the routines; this PR changes no routine. | "Yes, all three" (2026-12-17, about 16:30 Eastern; relayed by the main chat) |
+| **D-158: #676 (R6, the rule guards) is parked.** It stays an open draft, with no pushes or review runs until Blue says so. This replaces D-150's "R6 ... finish alongside the build" for R6. R6's row is `HOLD (Blue)`. | The same answer. |
+| **D-159: no new rules after #705 and this PR.** The next change to the rules should make the rulebook shorter. | The same answer. |
+| **🤖 Claude decided: R7's row gets no parking note.** R7's Needs already name R6, and docs/PLAN-1.1.md "Status values" says "A row whose Needs include a held session waits as well", so R7 waits with R6 through its Needs, and R6's row says so. (R7's row does change in this PR, for its size limit: D-160.) | Builder's reading. |
+
+## 2026-12-17: one main chat; a final security check on sensitive PRs (D-155, D-156)
+
+Blue said these on 2026-12-17 in his main Mako chat. They reached this PR through that chat's
+message to this cloud session, so they are quoted as relayed (not verified as typed in this session).
+The rules are in AGENTS.md "Who does what" ("One main chat") and "How work flows" step 3 ("final
+security check"), with one line in each pre-ready reviewer's shared block and in docs/RUNNER.md.
+🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-155: one main chat.** There is exactly one main chat for Mako at a time, on any PC or in the cloud. A hand-off passes the role to one named successor, and the old main stops acting as main. A session that finds another live main stops and tells Blue; it never starts or becomes a second. | "i ended the H1 local main chats since it was a broken system and i was unhappy with it. it instead of handoff created its own main." (2026-12-17, about 16:10 Eastern, as recorded in the old main chat's hand-off) |
+| **D-156: a final security check on sensitive PRs.** A PR that touches a sensitive area gets a fresh `security-reviewer` run over its whole diff on its latest head before anyone writes `READY TO MERGE`. Why, as the main chat relayed it: on 2026-12-17, #676 and #665 were called ready after CI, the Opus review loop and Codex's pass, and an independent check then found a high finding on #676 and two medium findings on #665 (not verified here; details stay private, AGENTS.md hard rule 6). | "we gotta fix this." (2026-12-17, about 16:20 Eastern, above a screenshot of the previous main chat's answer that ended "I recommend yes to one small PR for both"). Reading this as the yes to this PR is the main chat's reading; he did not type the word yes. |
+| **🤖 Claude decided: how the final check fits the review loop.** It is a condition of `READY TO MERGE` on the latest head, so a later push needs it again, except a commit that only merges `main` without resolving a conflict in a sensitive file. Its findings are fixed like Codex's: as a draft again, with an Opus delta run that counts under the run cap, which also re-triggers Codex's review. It runs at most twice per PR, so it can't loop: whatever still stands in its way after the second (an open finding, a later push, a spent run cap) keeps the PR `NOT READY: final security check` for Blue. AGENTS.md step 5's `READY TO MERGE` list, docs/SWEEPER.md's READY TEST and docs/CODEX-BUILDER-LANE.md item 1 name it. | Builder's reading of D-156. |
+| **🤖 Claude decided: the dropped commander's text leaves AGENTS.md.** The "commander and the watcher" bullet and the commander's stop switch described the H1 commander, plan row S67, which is `DROPPED` (D-129). The one-main-chat rule takes that bullet's place, so AGENTS.md gets shorter, as D-159 asks. | Builder's reading of D-155 and D-159. |
 
 ## 2026-12-17: the 1.1 build pause ends; R4, R6 and R7 finish alongside the build (D-150)
 

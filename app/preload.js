@@ -54,6 +54,18 @@ contextBridge.exposeInMainWorld('cc', {
 
   // S11 usage panel (invoke-only): validated plan-usage numbers from the status-line snapshot.
   usageRead: () => ipcRenderer.invoke('usage-read'),
+  // S81: the brain tab's conversation; read-only, no arguments (app/composer/log-ipc.js).
+  composerLogRead: () => ipcRenderer.invoke('composer-log-read'),
+  // S82: "What Mako knows" and Topics (app/composer/knows-ipc.js). No path is ever sent: a link is
+  // one the panel was shown, and the vault folder is chosen in main's own folder picker.
+  knowsRead: () => ipcRenderer.invoke('knows-read'),
+  knowsTopics: () => ipcRenderer.invoke('knows-read', 'topics'),
+  // S84: the morning brief's and evening summary's states, for the brain tab's "Right now".
+  knowsDaily: () => ipcRenderer.invoke('knows-read', 'daily'),
+  knowsSearch: (query) => ipcRenderer.invoke('knows-search', query),
+  knowsOpen: (link) => ipcRenderer.invoke('knows-open', link),
+  knowsChooseVault: () => ipcRenderer.invoke('knows-choose-vault'),
+  topicsPhrase: (text) => ipcRenderer.invoke('topics-phrase', text),
 
   // in-app terminals (node-pty)
   openTerminalLink: (u) => ipcRenderer.invoke('open-terminal-link', u),

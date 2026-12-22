@@ -1786,6 +1786,9 @@ function startShell(settings) {
       currentScope: () => { const sel = $('#repoSelect'); const o = sel && sel.selectedOptions && sel.selectedOptions[0]; return o && o.value ? o.textContent : ''; },
       extraCommands: shellCommands,
       sidebarItems: shellSidebarItems,
+      // S81: the Settings page's frame rate goes to the shark's clock; 'not-started' until it has
+      // started (it reads the saved rate then), and the clock's own false when it refuses the rate.
+      onSharkFrameRate: (rate) => (sharkClock ? sharkClock.setFrameRate(rate) : 'not-started'),
     });
   } catch (e) {
     shell = null;
@@ -1913,6 +1916,269 @@ function brainRefresh() {
   try { brainStage.update(brainInputs()); }
   catch { appendLog('[brain] REFUSED: the stage could not update (update-failed)\n'); }
 }
+// S81: the drawn conversation (docs/COMPOSER-V1.md V2) from the Composer's event log, read through
+// `cc.composerLogRead` (read-only, main's app/composer/log-ipc.js) and drawn by
+// brain-conversation.js as text only. One read in flight at a time; the column is redrawn only
+// when what it shows changed. A refusal is shown in the column with its reason, never a blank.
+let brainConvoBusy = false;
+let brainConvoKey = '';
+// The last refusal written to Logs, so a refusal that lasts is logged once per failure run, not
+// on every 5-second refresh; a good read clears it.
+let brainConvoLogged = '';
+function brainConvoLogOnce(reason, detail) {
+  if (brainConvoLogged === reason) return;
+  brainConvoLogged = reason;
+  appendLog(`[brain] REFUSED: the conversation could not be ${reason === 'draw-failed' ? 'drawn' : 'read'} (${reason}${detail ? `: ${detail}` : ''})\n`);
+}
+// A bounded, path-free word for an error: its class name and an errno code, never its message
+// (as shell-nav.js errorKind).
+function brainConvoErrorKind(e) {
+  const name = e && typeof e.name === 'string' && /^[A-Za-z]{1,40}$/.test(e.name) ? e.name : 'Error';
+  const code = e && typeof e.code === 'string' && /^E[A-Z]{2,20}$/.test(e.code) ? ` ${e.code}` : '';
+  return name + code;
+}
+function brainConvoShow(key, node) {
+  if (!brainStage || !brainStage.convoLogHost || key === brainConvoKey) return;
+  brainConvoKey = key;
+  brainStage.convoLogHost.replaceChildren(node);
+  brainStage.convoLogHost.scrollTop = brainStage.convoLogHost.scrollHeight;
+}
+// S81 step 2 (V4a, V4d): each node's marks ("No receipt", "Receipt unreadable", "Long run") from
+// the same log read, recomputed every refresh because "Long run" depends on the clock. A read that
+// fails clears them (the column says why), so no node keeps a stale mark.
+function brainMarksShow(conv, records) {
+  if (!brainStage || typeof brainStage.setMarks !== 'function') return;
+  const words = new Map();
+  try {
+    for (const [id, mark] of conv.paneMarks(records, Date.now())) words.set(id, conv.markWords(mark));
+  } catch {
+    brainStage.setMarks(new Map());
+    appendLog('[brain] REFUSED: the node marks could not be read (marks-failed)\n');
+    return;
+  }
+  if (!brainStage.setMarks(words)) appendLog('[brain] REFUSED: the node marks were malformed (marks-malformed)\n');
+}
+// S81 (S2): the shark's state is Mako's own, one of four: Listening while Blue holds Ctrl Space,
+// Thinking while Blue's newest message in the Composer log has no reply, else Idle. Speaking comes
+// with Mako's voice (the conductor, S51). The log part is kept from the last good read; a refused
+// read drops it, so a stale Thinking never stays.
+let sharkListening = false;
+let sharkLogRecords = [];
+let sharkStateFailed = false;
+const SHARK_WORDS = { idle: 'Idle', listening: 'Listening', thinking: 'Thinking', speaking: 'Speaking' };
+function sharkStateApply() {
+  const conv = window.ccBrainConversation;
+  let state = sharkListening ? 'listening' : 'idle';
+  if (conv && typeof conv.sharkState === 'function') {
+    try {
+      state = conv.sharkState(sharkLogRecords, { listening: sharkListening });
+      sharkStateFailed = false;
+    } catch {
+      // Logged once per failure run, not every 5-second refresh.
+      if (!sharkStateFailed) appendLog('[brain] REFUSED: the shark\'s state could not be read from the log (shark-state-failed); it shows Idle\n');
+      sharkStateFailed = true;
+    }
+  }
+  if (!Object.prototype.hasOwnProperty.call(SHARK_WORDS, state)) state = sharkListening ? 'listening' : 'idle';
+  if (sharkClock) sharkClock.setState(state);
+  if (brainStage) brainStage.setShark({ state: SHARK_WORDS[state] });
+}
+function brainConvoRefused(reason) {
+  if (brainStage && typeof brainStage.setMarks === 'function') brainStage.setMarks(new Map());
+  sharkLogRecords = [];
+  sharkStateApply();
+  const p = document.createElement('p');
+  p.className = 'mk-meta mk-convo-line mk-shark-error';
+  p.setAttribute('data-entry', 'refused');
+  p.textContent = `The conversation can't be read (${reason}). Your panes and the raw terminal still work.`;
+  brainConvoShow(`refused:${reason}`, p);
+}
+function brainConvoRefresh() {
+  if (!brainStage || !brainStage.convoLogHost || brainConvoBusy) return;
+  const conv = window.ccBrainConversation;
+  if (!conv || typeof cc.composerLogRead !== 'function') {
+    brainConvoLogOnce('conversation-module-missing', !conv ? 'brain-conversation.js did not load' : 'preload has no composerLogRead');
+    brainConvoRefused('conversation-module-missing');
+    return;
+  }
+  brainConvoBusy = true;
+  Promise.resolve()
+    .then(() => cc.composerLogRead().catch((e) => { const err = new Error('read rejected'); err.name = brainConvoErrorKind(e).split(' ')[0]; err.code = e && e.code; err.brainReadFailed = true; throw err; }))
+    .then((res) => {
+      if (!res || res.ok !== true) {
+        const reason = res && typeof res.reason === 'string' && /^[a-z0-9-]{1,60}$/.test(res.reason) ? res.reason : 'read-failed';
+        brainConvoRefused(reason);
+        return;
+      }
+      const records = Array.isArray(res.records) ? res.records : [];
+      const unreadable = Number.isInteger(res.unreadable) ? res.unreadable : 0;
+      // Marks come from the reader's whole-log pane summary, so a pane's mark survives records
+      // falling out of the tail; an answer without one falls back to the tail.
+      brainMarksShow(conv, Array.isArray(res.paneRecords) ? res.paneRecords : records);
+      sharkLogRecords = records;
+      sharkStateApply();
+      const last = records.length ? records[records.length - 1] : null;
+      const key = `ok:${records.length}:${last && Number.isInteger(last.seq) ? last.seq : 0}:${unreadable}:${res.truncated === true}`;
+      // A good read ends a failure run only once the column is drawn (or already shows this log),
+      // so a drawing bug that lasts is logged once, not on every refresh.
+      if (key === brainConvoKey) { brainConvoLogged = ''; return; }
+      const entries = conv.conversation(records, unreadable);
+      if (res.truncated === true) entries.unshift({ type: 'line', seq: 0, at: null, text: 'Older entries are in the vault note and the raw terminal.' });
+      if (!entries.length) entries.push({ type: 'line', seq: 0, at: null, text: 'No conversation with Mako yet.' });
+      brainConvoShow(key, conv.renderEntries(document, entries));
+      brainConvoLogged = '';
+    })
+    .catch((e) => {
+      // A rejected read is read-failed; anything thrown while turning records into entries or
+      // drawing them is draw-failed, so Logs names the right cause.
+      const reason = e && e.brainReadFailed ? 'read-failed' : 'draw-failed';
+      brainConvoLogOnce(reason, brainConvoErrorKind(e));
+      try { brainConvoRefused(reason); } catch (e2) { appendLog(`[brain] REFUSED: the refusal line could not be drawn either (${brainConvoErrorKind(e2)})\n`); }
+    })
+    .finally(() => { brainConvoBusy = false; });
+}
+// S82: "What Mako knows" (V9) and Topics (V13), from `cc.knowsRead` (main's knows-ipc.js), drawn by
+// knows-panel.js as text only over the right side of the brain tab. Opening a line, searching,
+// choosing the vault folder and a topic phrase all act on Blue's own click or submit (the panel
+// checks isTrusted before calling these). A refusal is drawn with its reason, never a blank panel.
+let knowsOpen = false;
+let knowsBusy = false;
+function knowsRefusedLine(where, r) {
+  const reason = r && typeof r.reason === 'string' && /^[a-z0-9-]{1,60}$/.test(r.reason) ? r.reason : 'read-failed';
+  const detail = r && typeof r.detail === 'string' && r.detail ? `: ${r.detail.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 200)}` : '';
+  appendLog(`[knows] REFUSED: ${where} (${reason}${detail})\n`);
+  return reason;
+}
+const knowsHandlers = {
+  onClose: () => knowsToggle(false),
+  // A failure is written on the line Blue clicked (done) and in Logs.
+  onOpen: (link, _e, done) => {
+    const show = typeof done === 'function' ? done : () => {};
+    Promise.resolve().then(() => cc.knowsOpen(link))
+      .then((r) => { if (!r || r.ok !== true) { knowsRefusedLine('the note did not open', r); show(r || { ok: false, reason: 'read-failed' }); } else show(r); })
+      .catch(() => { const r = { ok: false, reason: 'read-failed' }; knowsRefusedLine('the note did not open', r); show(r); });
+  },
+  onSearch: (query, _e, done) => {
+    Promise.resolve().then(() => cc.knowsSearch(query))
+      .then((r) => done(r || { ok: false, reason: 'read-failed' }))
+      .catch(() => done({ ok: false, reason: 'read-failed' }));
+  },
+  onChooseVault: (_e, done) => {
+    const show = typeof done === 'function' ? done : () => {};
+    Promise.resolve().then(() => cc.knowsChooseVault())
+      .then((r) => {
+        const res = r || { ok: false, reason: 'read-failed' };
+        if (res.ok !== true && res.reason !== 'cancelled') {
+          knowsRefusedLine('the vault folder was not saved', res);
+          // A folder that was saved but can't be read redraws as "Vault not readable"; a save that
+          // failed keeps the panel and says why next to the button.
+          if (res.reason === 'picker-failed' || res.reason === 'settings-write-failed') { show(res); return; }
+        }
+        knowsRefresh(); controlDispatchRefresh();
+      })
+      .catch(() => { const r = { ok: false, reason: 'read-failed' }; knowsRefusedLine('the vault folder was not saved', r); show(r); });
+  },
+  onPhrase: (text, _e, done) => {
+    Promise.resolve().then(() => cc.topicsPhrase(text))
+      // A refusal stays on screen with its reason; a change redraws the lists.
+      .then((r) => { done(r || { ok: false, reason: 'read-failed' }); if (r && r.ok === true) { knowsRefresh(); controlDispatchRefresh(); } })
+      .catch(() => done({ ok: false, reason: 'read-failed' }));
+  },
+};
+function knowsShow(node) {
+  if (!brainStage || !brainStage.knowsHost) return;
+  // Keep the search results and the typed phrase while the panel stays open: redraw only on open
+  // or after an action, not on the 5-second refresh.
+  brainStage.knowsHost.replaceChildren(node);
+}
+function knowsRefresh() {
+  if (!knowsOpen || knowsBusy || !brainStage || !brainStage.knowsHost) return;
+  const panel = window.ccKnowsPanel;
+  if (!panel || typeof cc.knowsRead !== 'function') {
+    const p = document.createElement('p');
+    p.className = 'mk-meta mk-shark-error';
+    p.textContent = '"What Mako knows" can\'t start (knows-module-missing).';
+    knowsShow(p);
+    return;
+  }
+  knowsBusy = true;
+  Promise.resolve().then(() => cc.knowsRead())
+    .then((r) => { knowsShow(panel.renderKnows(document, r || { ok: false, reason: 'read-failed' }, knowsHandlers)); })
+    .catch(() => { knowsShow(panel.renderKnows(document, { ok: false, reason: 'internal-error', detail: 'the read failed' }, knowsHandlers)); appendLog('[knows] REFUSED: the vault could not be read (read-failed)\n'); })
+    .finally(() => { knowsBusy = false; });
+}
+function knowsToggle(force) {
+  if (!brainStage || !brainStage.knowsHost) return;
+  knowsOpen = typeof force === 'boolean' ? force : !knowsOpen;
+  brainStage.knowsHost.hidden = !knowsOpen;
+  if (knowsOpen) knowsRefresh();
+}
+// S82: the control room's Topics list and dispatch log (V5), in its Logs view. The dispatch log is
+// built from the same read-only event-log read as the brain tab's conversation (dispatch-log.js).
+let controlDispatchBusy = false;
+function controlDispatchRefresh() {
+  const topicsHost = document.getElementById('controlTopics');
+  const logHost = document.getElementById('controlDispatchLog');
+  if (!topicsHost || !logHost || controlDispatchBusy) return;
+  const panel = window.ccKnowsPanel;
+  const dlog = window.ccDispatchLog;
+  if (!panel || !dlog || typeof cc.knowsTopics !== 'function' || typeof cc.composerLogRead !== 'function') {
+    const missing = (host, tag) => {
+      const el = document.createElement(tag);
+      el.className = 'mk-meta mk-shark-error';
+      el.textContent = 'Topics and the dispatch log can\'t start (dispatch-module-missing).';
+      host.replaceChildren(el);
+    };
+    missing(topicsHost, 'p');
+    missing(logHost, 'li');
+    return;
+  }
+  controlDispatchBusy = true;
+  // The 10-second refresh must not throw away a topic phrase Blue is typing, its focus, or the
+  // result line under it: they are carried over into the redrawn list.
+  const redrawTopics = (res) => {
+    const oldInput = topicsHost.querySelector('.mk-topic-input');
+    const oldNote = topicsHost.querySelector('.mk-topic-note');
+    const keep = {
+      value: oldInput ? oldInput.value : '',
+      focused: !!(oldInput && document.activeElement === oldInput),
+      note: oldNote ? oldNote.textContent : '',
+    };
+    topicsHost.replaceChildren(panel.renderTopics(document, res, knowsHandlers));
+    const input = topicsHost.querySelector('.mk-topic-input');
+    const note = topicsHost.querySelector('.mk-topic-note');
+    if (input && keep.value) input.value = keep.value;
+    if (note && keep.note) note.textContent = keep.note;
+    if (input && keep.focused) input.focus();
+  };
+  // Topics only (knows-read "topics"): this refresh never walks the vault in the main process.
+  const topics = Promise.resolve().then(() => cc.knowsTopics())
+    .then((r) => { redrawTopics(r && r.ok === true ? r.topics : (r || { ok: false, reason: 'read-failed' })); })
+    .catch(() => { redrawTopics({ ok: false, reason: 'internal-error', detail: 'the read failed' }); });
+  const log = Promise.resolve().then(() => cc.composerLogRead())
+    .then((r) => {
+      if (!r || r.ok !== true) {
+        const li = document.createElement('li');
+        li.className = 'mk-meta mk-shark-error';
+        li.textContent = `The dispatch log can't be read (${knowsRefusedLine('the dispatch log could not be read', r)}).`;
+        logHost.replaceChildren(li);
+        return;
+      }
+      logHost.replaceChildren(dlog.renderRows(document, dlog.buildDispatchLog(Array.isArray(r.records) ? r.records : []), r));
+    })
+    .catch(() => {
+      // The old rows must not stand as if current.
+      const li = document.createElement('li');
+      li.className = 'mk-meta mk-shark-error';
+      li.textContent = `The dispatch log can't be read (${knowsRefusedLine('the dispatch log could not be read', null)}).`;
+      logHost.replaceChildren(li);
+    });
+  Promise.allSettled([topics, log]).then(() => { controlDispatchBusy = false; });
+}
+function logsTabShowing() {
+  const pane = document.querySelector('.tabpane[data-pane="logs"]');
+  return !!(pane && pane.classList.contains('active'));
+}
 function brainTabShowing() {
   return !!(shell && shell.getState().layout === 'tabs' && shell.getState().view === 'tab' && shell.getState().tab === 'brain');
 }
@@ -1935,7 +2201,14 @@ function startShark(shape) {
       appendLog(`[shark] REFUSED: the shark stopped drawing (${kind})\n`);
     };
     try {
-      sharkRenderer = window.ccSharkRenderer.create({ host: brainStage.sharkHost, shape, geo: window.ccSharkShape, onError: (kind) => { if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); } });
+      // `shape` is the checked inner shape object (createShapeLoader's res.shape), never the whole
+      // file. onView: Blue dragged, zoomed or reset the view, or the look changed; the clock draws a
+      // frame for it (under reduced motion it has stopped after its still frame).
+      sharkRenderer = window.ccSharkRenderer.create({
+        host: brainStage.sharkHost, shape,
+        onError: (kind) => { if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); },
+        onView: () => { if (sharkClock) sharkClock.start(); },
+      });
     } catch (e) {
       const reason = refusalKind(e, 'renderer-failed');
       brainStage.setShark({ note: `The shark can't draw here (${reason})`, error: true });
@@ -1953,6 +2226,9 @@ function startShark(shape) {
       log: (line) => appendLog(line),
       onError: sharkFailed,
     });
+    // S81: the frame rate chosen on the Settings page (30 fps unless Blue chose another).
+    const rate = shell ? shell.getState().sharkFrameRate : null;
+    if (rate && !sharkClock.setFrameRate(rate)) appendLog('[shark] the saved frame rate was refused; drawing at 30 fps\n');
     const wake = () => { sharkClock.visibilityChanged(); };
     document.addEventListener('visibilitychange', wake);
     window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) sharkRenderer.resize(); wake(); });
@@ -2003,6 +2279,8 @@ function startBrainStage() {
       // Open pane shows the pane itself: the control room's Terminals view, its docked tab brought
       // forward or another maximized pane restored, then focus (the aquarium's reveal path).
       onOpenPane: (id) => aquariumRevealPane(id, 'brain-open'),
+      // S82: the shark opens "What Mako knows" (V9); brain-stage.js calls this on Blue's click only.
+      onShark: () => knowsToggle(),
     });
   } catch (e) {
     brainStage = null;
@@ -2032,9 +2310,38 @@ function startBrainStage() {
     if (brainStage && brainTabShowing() && window.ccBrainStage.isFindChord(e)) { e.preventDefault(); e.stopPropagation(); brainStage.focusFind(); }
   }, true);
   // Waiting minutes, the stall watch and "updated n seconds ago" move with time, not only events.
-  setInterval(() => { if (!document.hidden && brainTabShowing()) brainRefresh(); }, 5000);
-  window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) brainRefresh(); });
+  setInterval(() => { if (!document.hidden && brainTabShowing()) { brainRefresh(); brainConvoRefresh(); } }, 5000);
+  setInterval(() => { if (!document.hidden && brainTabShowing()) brainDailyRefresh(); }, 30000);
+  window.addEventListener('mako-shell-change', () => { if (brainTabShowing()) { brainRefresh(); brainConvoRefresh(); brainDailyRefresh(); } });
   brainRefresh();
+  brainConvoRefresh();
+  brainDailyRefresh();
+}
+// S84: the morning brief's and evening summary's states in "Right now", from knows-read('daily')
+// (main's daily-notes.js status), worded by knows-panel.js's dailyLines. A failed read is an error
+// line, never an empty section.
+let brainDailyBusy = false;
+function brainDailyRefresh() {
+  if (!brainStage || typeof brainStage.setDaily !== 'function' || brainDailyBusy) return;
+  const panel = window.ccKnowsPanel;
+  if (!panel || typeof panel.dailyLines !== 'function' || typeof cc.knowsDaily !== 'function') {
+    brainStage.setDaily([{ text: 'Brief and summary: state unknown (daily-module-missing).', error: true }]);
+    return;
+  }
+  brainDailyBusy = true;
+  Promise.resolve().then(() => cc.knowsDaily())
+    .then((r) => {
+      // A refused read is the read's problem, not the jobs': it is worded as such.
+      if (!r || r.ok !== true) brainStage.setDaily([{ text: `Brief and summary: state not read (${String((r && r.reason) || 'read-failed').slice(0, 60)}).`, error: true }]);
+      else brainStage.setDaily(panel.dailyLines(r.daily));
+    })
+    .catch((e) => {
+      // The error's kind only: app.js never echoes an exception's text (dockview-default-path.test.js).
+      const why = String((e && e.name) || 'Error').replace(/[^A-Za-z]/g, '').slice(0, 40);
+      brainStage.setDaily([{ text: `Brief and summary: state not read (read-failed: ${why}).`, error: true }]);
+      appendLog(`[brain] REFUSED: the brief and summary state could not be read (read-failed: ${why})\n`);
+    })
+    .finally(() => { brainDailyBusy = false; });
 }
 
 // S19: give the shell's Pause all button its effect. A pause restored from the last run sends no
@@ -2201,6 +2508,9 @@ async function boot() {
   // once the page has loaded, and ipcRenderer drops a message that arrives with no listener.
   cc.onMainError((m) => appendLog('\n[main error] ' + m + '\n'));
   cc.onMainInfo((m) => appendLog('\n[main] ' + m + '\n'));
+  // S82: the control room's Topics and dispatch log refresh while its Logs view shows. Started
+  // before the settings read, so a refused settings file (which switches to Logs) still shows them.
+  setInterval(() => { if (!document.hidden && logsTabShowing()) controlDispatchRefresh(); }, 10000);
   let s;
   try { s = await cc.getSettings(); }
   catch (error) {
@@ -2565,10 +2875,10 @@ function setupSTTControls() {
     // Last, and after this handler returns: a pending push-to-talk stop calls the engine, which
     // reports 'transcribing' at once; doing it here would let this 'recording' update overwrite it.
     if (pushToTalk) setTimeout(() => pushToTalk.onSttStatus(st), 0);
-    // S18: the shark listens while Blue holds Ctrl Space (Mako's own state, never a task's).
-    // Thinking and speaking come with the conductor (S51), through the same setState call.
-    if (sharkClock) sharkClock.setState(st === 'recording' ? 'listening' : 'idle');
-    if (brainStage) brainStage.setShark({ state: st === 'recording' ? 'Listening' : 'Idle' });
+    // S18: the shark listens while Blue holds Ctrl Space (Mako's own state, never a task's);
+    // S81: otherwise it thinks while Blue's newest message has no reply (sharkStateApply).
+    sharkListening = st === 'recording';
+    sharkStateApply();
   };
   // start() and stopAndTranscribe() report their expected failures themselves; anything that
   // still throws or rejects here is unexpected, so its reason is shown, never swallowed.
@@ -3023,6 +3333,7 @@ function wireUi() {
       if (t.dataset.tab === 'library' && dockviewIsActive()) { openLibraryInDock(); return; }
       switchTab(t.dataset.tab);
       if (t.dataset.tab === 'terminals') setTimeout(fitAllTerms, 0);
+      if (t.dataset.tab === 'logs') controlDispatchRefresh();
       // V5b2: scan the run library the first time the Library tab is opened (Refresh re-scans).
       if (t.dataset.tab === 'library' && !libState.loaded) refreshLibrary();
     };

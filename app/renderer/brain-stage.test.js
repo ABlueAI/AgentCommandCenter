@@ -263,7 +263,8 @@ class Node {
   getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
   fire(type, ev) { for (const fn of this.listeners[type] || []) fn(ev || { preventDefault() {} }); }
-  click() { if (!this.disabled) this.fire('click'); }
+  click() { if (!this.disabled) this.fire('click'); } // like el.click() from code: not trusted
+  userClick() { if (!this.disabled) this.fire('click', { isTrusted: true, type: 'click', preventDefault() {} }); } // Blue's own click
   focus() { this.focused = true; }
   select() {}
   all(pred, out) { out = out || []; for (const c of this.children) { if (pred(c)) out.push(c); c.all(pred, out); } return out; }
@@ -314,11 +315,17 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
   eq(permCard.all((n) => n.attrs['data-action'] === 'allowOnce').length, 0, 'the permission card has no Allow once (approve in the pane)');
   assert(permCard.all((n) => n.attrs['data-allow'] === 'in-pane').length === 1, 'it says to open the pane to allow it');
   const denyBtn = permCard.all((n) => n.attrs['data-action'] === 'deny')[0];
+  // S81: a synthetic click (code, an IPC message, a dispatch call) never answers a permission card.
   denyBtn.click();
+  denyBtn.fire('click', { isTrusted: false, type: 'click' });
+  eq(sent, [], 'a synthetic Deny click sends nothing (only Blue\'s own click answers a permission card)');
+  assert(/^Not sent: not-blue/.test(status()), 'and says why, never silent');
+  assert(logs.some((l) => /REFUSED: .*not-blue/.test(l)), 'and logs the refusal');
+  denyBtn.userClick();
   await_(() => {
     eq(sent, [['pty1', '\u001b']], 'Deny on the card reaches the pane as Esc');
     assert(/^Key sent to Run tests; check that it moved on/.test(status()), 'the notice says the key was sent, not that the pane moved on');
-    denyBtn.click();
+    denyBtn.userClick();
   }, () => {
     eq(sent.length, 1, 'a second click on the same prompt sends nothing');
     assert(/^Not sent: already-answered/.test(status()), 'and says it was already answered');
@@ -332,7 +339,7 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
 
     // The pane moves on to another permission request; the stage hasn't refreshed yet.
     live.pty1 = pane('pty1', 'attention', { title: 'Run tests', statusSince: NOW - 2 * MIN, lines: PERMISSION_LINES.map((l) => l.replace(/npm test/g, 'rm -rf build')) });
-    cardOf('permission').all((n) => n.attrs['data-action'] === 'deny')[0].click();
+    cardOf('permission').all((n) => n.attrs['data-action'] === 'deny')[0].userClick();
   }, () => {
     eq(sent.length, 2, 'a stale card\'s Deny sends nothing: the click is checked against the pane now');
     assert(/^Not sent: prompt-changed/.test(status()), 'and says the prompt changed');
@@ -345,6 +352,9 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     const deny = card.all((n) => n.attrs['data-action'] === 'deny')[0];
     assert(deny && deny.disabled === false, 'Deny is wired on the In-focus card');
     deny.click();
+    eq(sent.length, 2, 'a synthetic Deny on the In-focus card sends nothing');
+    assert(/^Not sent: not-blue/.test(status()), 'and says why');
+    deny.userClick();
   }, () => {
     eq(sent[2], ['pty1', '\u001b'], 'Deny on the In-focus card reaches the pane as Esc');
 
@@ -352,6 +362,15 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     const card = byId(host, 'makoBrainRight').children[0];
     card.all((n) => n.attrs['data-action'] === 'backToRightNow')[0].click();
     assert(byId(host, 'makoRightNow') !== null, 'Back to Right now shows the counts');
+    // S84: the brief's and summary's states in Right now.
+    assert(byId(host, 'makoRightNowDaily').textContent.includes('state not read yet'), 'Right now names an unread job state');
+    eq(stage.setDaily([{ text: 'Morning brief 07:30, 2026-12-18: done at 07:30.', error: false }, { text: 'Evening summary 22:00, 2026-12-17: failed (vault-write: EBUSY).', error: true }]), true, 'setDaily takes the state lines');
+    const daily = byId(host, 'makoRightNowDaily');
+    assert(daily.textContent.includes('done at 07:30') && daily.textContent.includes('failed (vault-write: EBUSY)'), 'Right now shows both jobs');
+    assert(daily.children[1].className.includes('mk-shark-error'), 'a failed job is shown as an error');
+    eq(stage.setDaily([{ text: 'x' }]), false, 'malformed lines are refused');
+    assert(byId(host, 'makoRightNowDaily').textContent.includes('daily-malformed'), 'and shown as an error, never dropped');
+    eq(stage.setDaily('nope'), false, 'a non-list is refused');
 
     // Ctrl+F finds a node and focuses it.
     eq(stage.find('store'), ['pty2'], 'Ctrl+F finds a node by title');
@@ -415,7 +434,7 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     host2 = new Node('div');
     const s2 = B.createBrainStage({ doc, host: host2, now: () => NOW, inFocus: F, onKeys: () => Promise.resolve({ ok: false, reason: 'pty-gone' }), onOpenPane: () => {} });
     s2.update([pane('z', 'attention', { lines: PERMISSION_LINES })]);
-    host2.all((n) => n.attrs['data-action'] === 'deny')[0].click();
+    host2.all((n) => n.attrs['data-action'] === 'deny')[0].userClick();
   }, () => {
     assert(/^Not sent: pty-gone/.test(byId(host2, 'makoStageFindStatus').textContent), 'a write the pane refused is shown, never silent');
   });
@@ -426,6 +445,73 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
   threw = '';
   try { B.createBrainStage({ doc, host, onKeys: () => {}, onOpenPane: () => {} }); } catch (e) { threw = e.message; }
   eq(threw, 'brain-stage: in-focus-card-missing', 'no In-focus card module: refuses to mount');
+}
+
+process.stdout.write('\nS81 node marks: setMarks shows the Composer log\'s words on nodes (V4a, V4d)\n');
+{
+  const host = new Node('div');
+  const stage = B.createBrainStage({
+    doc, host, log: () => {}, now: () => NOW, inFocus: F,
+    readPane: () => null, onKeys: () => Promise.resolve({ ok: true }), onOpenPane: () => {},
+  });
+  const isMark = (n) => n.className.split(' ').includes('mk-node-mark');
+  const nodeOf = (id) => host.all((n) => n.attrs['data-task'] === id && n.className.split(' ').includes('mk-node'))[0];
+  const marksOn = (id) => (nodeOf(id) ? nodeOf(id).all(isMark) : []);
+  const allMarks = () => host.all(isMark);
+  stage.update([pane('a1', 'working', { title: 'Alpha' }), pane('a2', 'idle', { title: 'Beta' })]);
+  assert(nodeOf('a1') && nodeOf('a2'), 'both panes have nodes');
+  eq(allMarks().length, 0, 'no marks: no mark spans');
+  eq(stage.setMarks(new Map([['a1', ['No receipt', 'Long run']]])), true, 'a valid Map is taken');
+  const m1 = marksOn('a1');
+  eq(m1.map((n) => n.textContent), ['No receipt · Long run'], 'the marked node shows its words, joined');
+  eq(m1[0] && m1[0].attrs['data-marks'], '2', 'and how many marks it has');
+  eq(marksOn('a2').length, 0, 'an unmarked node shows none');
+  eq(stage.state().marks.get('a1'), ['No receipt', 'Long run'], 'state() reports the marks');
+
+  // No re-render when nothing changed: a redraw would move keyboard focus.
+  const before = nodeOf('a1');
+  stage.setMarks(new Map([['a1', ['No receipt', 'Long run']]]));
+  eq(nodeOf('a1') === before, true, 'the same marks again: the nodes are not redrawn');
+
+  for (const [bad, what] of [
+    [{ a1: ['x'] }, 'a plain object'],
+    [new Map([['a1', 'x']]), 'words that are not a list'],
+    [new Map([['a1', ['']]]), 'an empty word'],
+    [new Map([['a1', ['x'.repeat(41)]]]), 'a word over 40 characters'],
+    [new Map([['a1', ['a', 'b', 'c', 'd', 'e']]]), 'more than 4 words'],
+    [new Map([[7, ['x']]]), 'an id that is not a string'],
+  ]) {
+    stage.setMarks(new Map([['a1', ['No receipt']]]));
+    eq(stage.setMarks(bad), false, `${what}: refused`);
+    eq([allMarks().length, stage.state().marks.size], [0, 0], `${what}: the marks are cleared, never left stale`);
+  }
+
+  // A paused view keeps the marks for its next redraw.
+  byId(host, 'makoStagePause').click();
+  stage.setMarks(new Map([['a2', ['done']]]));
+  eq(allMarks().length, 0, 'paused: the frozen view is not redrawn');
+  eq(stage.state().marks.get('a2'), ['done'], 'but the marks are kept');
+  byId(host, 'makoStagePause').click();
+  eq(marksOn('a2').map((n) => n.textContent), ['done'], 'resumed: the node shows them');
+
+  // More than 8 tasks fold into a repo node, which counts its marked tasks.
+  const many = [];
+  for (let i = 0; i < 9; i++) many.push(pane(`g${i}`, 'working', { repo: 'RepoA' }));
+  stage.update(many);
+  stage.setMarks(new Map([['g1', ['Long run']], ['g4', ['No receipt']], ['g7', []]]));
+  eq(allMarks().map((n) => n.textContent), ['2 marked'], 'a group node says how many of its tasks are marked (an empty list is no mark)');
+
+  // S81 (V8, zoom web): a folded group keeps a short preview of its most urgent task.
+  const previews = () => host.all((n) => n.className === 'mk-node-preview');
+  many[5] = pane('g5', 'working', { repo: 'RepoA', title: 'Oldest working task', statusSince: NOW - 50 * MIN });
+  stage.update(many);
+  eq(previews().map((n) => [n.textContent, n.attrs['data-preview']]), [['Top: Oldest working task', 'g5']], 'the folded group previews its most urgent (oldest working) task');
+  many[5] = pane('g5', 'working', { repo: 'RepoA', title: 'T'.repeat(80), statusSince: NOW - 50 * MIN });
+  stage.update(many);
+  eq(previews()[0].textContent.length <= 'Top: '.length + 60, true, 'a long title is cut short in the preview');
+  byId(host, 'makoStageGroup').value = 'none';
+  byId(host, 'makoStageGroup').fire('change');
+  eq(previews().length, 0, 'no grouping: single nodes carry no preview');
 }
 
 {
@@ -525,6 +611,30 @@ process.stdout.write('\nDOM: keyboard focus survives a stage refresh (Codex P2 o
 function await_(...fns) { steps.push(...fns); }
 (async () => {
   for (const fn of steps) { await new Promise((r) => setImmediate(r)); fn(); }
+  // S82: the shark opens "What Mako knows" on Blue's own click only.
+  {
+    const hostA = new Node('div');
+    B.createBrainStage({ doc, host: hostA, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {} });
+    const sharkA = byId(hostA, 'makoShark');
+    assert(sharkA.disabled === true, 'without an onShark handler the shark stays disabled');
+    const knowsA = byId(hostA, 'makoKnows');
+    assert(knowsA && knowsA.hidden === true && knowsA.tagName === 'ASIDE', 'the "What Mako knows" host is mounted, hidden');
+    const hostB = new Node('div');
+    let opened = 0;
+    const sB = B.createBrainStage({ doc, host: hostB, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {}, onShark: () => { opened += 1; } });
+    const sharkB = byId(hostB, 'makoShark');
+    assert(sharkB.disabled === false && sharkB.getAttribute('title') === 'What Mako knows', 'with onShark the shark is a live button titled "What Mako knows"');
+    sharkB.click();
+    assert(opened === 0, 'a click from code does not open it');
+    sharkB.userClick();
+    assert(opened === 1, "Blue's click opens it");
+    assert(sB.knowsHost === byId(hostB, 'makoKnows'), 'the stage hands app.js the panel host');
+    const hostC = new Node('div');
+    const logged = [];
+    B.createBrainStage({ doc, host: hostC, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {}, log: (l) => logged.push(l), onShark: () => { throw new Error('x'); } });
+    byId(hostC, 'makoShark').userClick();
+    assert(logged.some((l) => /knows-open-failed/.test(l)), 'a handler that throws is logged, not lost');
+  }
   await new Promise((r) => setImmediate(r));
   process.stdout.write(`\nbrain-stage: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);

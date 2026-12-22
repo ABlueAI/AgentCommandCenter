@@ -270,7 +270,8 @@ for (const d of ['Bash(powershell*)', 'Bash(pwsh*)', 'Bash(cmd*)', 'Bash(bash *)
   assert(!/every 30 minutes, created|:10 and :40/.test(flat), '#441: no set-up text still places a tick every 30 minutes');
   assert(!/active hours|hour is (?:not )?between|\b0?[28] ?(?:AM|:00)\b/i.test(prompt), '#441: the tick prompt itself has no hours window');
   const agents = read('AGENTS.md');
-  assert(agents.includes('On an hourly heartbeat (D-108)') && !agents.includes('30-minute heartbeat'), '#441: AGENTS.md says the heartbeat is hourly');
+  // D-155: the commander (S67, dropped) left AGENTS.md; no heartbeat is described there now.
+  assert(!agents.includes('30-minute heartbeat') && agents.includes('The H1 commander ("Mako command", row S67) is dropped'), '#441: AGENTS.md has no stale heartbeat; it says the commander is dropped (D-155)');
 }
 
 // The checklist step that sets it up.

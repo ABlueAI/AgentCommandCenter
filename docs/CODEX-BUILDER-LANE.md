@@ -42,7 +42,7 @@ on 2026-12-07 (issue #305); each row still open says how to check it.
    the checks that grade its own work (Blue, docs/DECISIONS.md 2026-11-25, "Codex's lane,
    reworded"). A Codex PR that changes `.claude/settings.json` or `.claude/hooks/` (the guards
    behind hard rules 1 to 3) says so in a 🔴 line of its TLDR. A Codex PR that touches a sensitive area gets `security-reviewer` on review run 1
-   (item 5), and its security findings are fixed as item 6 says. Claude builds the UI and Codex
+   (item 5) and the final security check (AGENTS.md step 3, D-156), and its security findings are fixed as item 6 says. Claude builds the UI and Codex
    does the smaller tasks and the reviews (Blue, 2026-11-21). Blue gave Codex S52 and S53
    (2026-11-16), S63 and S54 (2026-11-21) by name; a `blue`-lane row needs his PC, so he starts
    Codex on it himself.
