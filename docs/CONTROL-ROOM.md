@@ -57,4 +57,11 @@ nothing, so a failure would show in normal use and can be fixed afterwards. Wind
 renderer (`app/shell-nav-app-integration.test.js`) with main stubbed and counts writes, starts and
 kills at the IPC boundary; `app/renderer/launch-dialogs.test.js` checks that every launch and resume
 path refuses while paused. They can't show the toast, the taskbar dot, F8 against a live terminal,
-an Esc reaching a real Claude pane, or a resumed pane's status after a restart.
+or an Esc reaching a real Claude pane.
+
+A pane's status after a restart is covered by `app/pane-status/control-room-restart.test.js`. It
+runs the real pane-status controller twice on the same folders, after a clean quit and after a crash,
+and feeds what the second run publishes into the real Needs you strip and taskbar badge. A resumed
+pane starts as `unknown`/`no-signal`, never with the state it had before the restart; a hook with a
+token from the run before is refused; and the resumed pane's own hooks then drive the strip and the
+badge as usual. It doesn't start a real `claude --resume`.
