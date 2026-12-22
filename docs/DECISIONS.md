@@ -15,7 +15,7 @@ them. 🤖 marks lines that are the builder's, not Blue's.
 | Decision | Blue's words |
 |---|---|
 | **D-168: an IN PROGRESS row whose PR merged or closed, with no open PR, is ready for its unfinished "Done when" parts.** A worker builds them in a new PR, or marks the row DONE with evidence. | "Treat a plan row marked IN PROGRESS whose PR has merged or closed, with no open PR, as ready for its unfinished Done-when parts: build them in a new PR, or mark the row DONE with evidence." |
-| **🤖 Claude decided: Worker D's verdicts.** S14 and S40 are `DONE`. S03, S05, S06, S13 and S31 are `NEEDS BLUE`, each waiting only on an open checklist step of Blue's (25; 23; 35; 31; 23 and 24), none of them cut by D-095. S04 and S34 stay `IN PROGRESS`. S14's UI UX Pro Max install, which isn't in its "Done when", stays 1.1 work as issue #734. | Builder's reading of D-168. |
+| **🤖 Claude decided: Worker D's verdicts.** S14 and S40 are `DONE`, and S34 is `DONE` once PR #736 (merged 2026-12-22) recorded Blue's verdict and ticked checklist step 22. S03, S05, S06, S13 and S31 are `NEEDS BLUE`, each waiting only on an open checklist step of Blue's (25; 23; 35; 31; 23 and 24), none of them cut by D-095. S04 stays `IN PROGRESS`. S14's UI UX Pro Max install, which isn't in its "Done when", stays 1.1 work as issue #734. | Builder's reading of D-168. |
 
 ## 2026-12-22: worker F's rows audited against their "Done when" (D-167)
 
