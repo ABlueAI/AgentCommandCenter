@@ -61,8 +61,9 @@ function facts(pr, now) {
   //   in its own thread (`in_reply_to_id`) posted after it, or by a Codex 👍 given after it and after
   //   the head (Codex passed a head that holds the fix; run 6 finding: a fix with no reply);
   // - a Codex review with a body is answered through its inline findings when it has any (each one
-  //   answered as above); with none, by a push after it (the head commit's date) or an agent comment
-  //   after it that links that review (`#pullrequestreview-<id>`).
+  //   answered as above); with none, by a push after it (the head commit's date), an agent comment
+  //   after it that links that review (`#pullrequestreview-<id>`), or a Codex 👍 given after it and
+  //   after the head; a clean review (Codex reporting no major issues) asks nothing.
   const reviewComments = pr.reviewComments || [];
   const agentReplied = (c) => reviewComments.some((r) => r.in_reply_to_id === c.id && r.user && isAgentLogin(r.user.login) && t(r.created_at) > t(c.created_at));
   const codexInline = reviewComments.filter((c) => c.user && c.user.login === CODEX_BOT && !c.in_reply_to_id);
@@ -76,7 +77,7 @@ function facts(pr, now) {
   const cleanReview = (r) => {
     const turn = /codex-review-turn:[0-9a-f]+:([a-z_-]+)/i.exec(r.body || '');
     if (turn) return turn[1].toLowerCase() !== 'findings';
-    return /\b(?:didn't|did not) find any major issues\b|\bno major issues\b/i.test(r.body || '');
+    return /\b(?:didn['’]t|did not) find any major issues\b|\bno major issues\b/i.test(r.body || '');
   };
   const bodyOpen = (pr.reviews || []).filter((r) => r.user && r.user.login === CODEX_BOT && (r.body || '').trim()).some((r) => {
     if (codexInline.some((c) => c.pull_request_review_id === r.id)) return false; // judged by its inline findings

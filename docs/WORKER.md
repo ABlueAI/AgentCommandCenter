@@ -60,8 +60,9 @@ none." Do this first, before reading any other file.
       - a check failed;
       - Codex left a review or an inline finding that nobody has answered (each one on its own: an
         inline finding is answered only by an agent reply in its own thread or a Codex 👍 after
-        it and after the head; a review with no inline findings by a later push or an agent
-        comment linking it; a handover comment elsewhere answers nothing);
+        it and after the head; a review with no inline findings by a later push, an agent
+        comment linking it, or a Codex 👍 after it and after the head; a review in which Codex
+        reports no major issues asks nothing; a handover comment elsewhere answers nothing);
       - it is out of draft, CI is green, Codex gave a 👍 after the head, and the TLDR's "Ready to
         merge" line doesn't say READY TO MERGE;
       - GitHub reports it can't merge (conflict with `main`);

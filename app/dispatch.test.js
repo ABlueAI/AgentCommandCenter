@@ -91,6 +91,7 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(d.facts(pr(1, { reviews: [codexReview(77, 30, FINDINGS)] }), NOW).codexUnanswered, 'a body-only findings review with no 👍, push or linked reply stays open');
   assert(d.facts(pr(1, { reviews: [codexReview(77, 30, FINDINGS)], reactions: [thumb(40)] }), NOW).codexUnanswered, 'a 👍 from before the findings review covers nothing');
   assert(d.facts(pr(1, { reviews: [codexReview(77, 30, `${FINDINGS}\nno major issues`)] }), NOW).codexUnanswered, 'the findings marker wins over clean-sounding words');
+  assert(!d.facts(pr(1, { reviews: [codexReview(77, 30, 'Codex Review: Didn\u2019t find any major issues.')] }), NOW).codexUnanswered, 'a clean Codex review with a curly apostrophe asks nothing (review of c957635)');
   assert(d.mergeList({ open: [pr(4, { reviews: [codexReview(77, 30, CLEAN)], reactions: [thumb(20)], comments: [review(10)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 4), 'a PR with a clean Codex review and a current 👍 is on the Merge list');
   assert(steps(pr(1, { reactions: [thumb(30)] })).some((s) => /not READY TO MERGE/.test(s)), 'CI green, Codex passed, TLDR not ready: needs a step');
   assert(steps(pr(1, { reactions: [thumb(30)], body: '- **Ready to merge:** READY TO MERGE' })).length === 0, 'the same PR whose TLDR says READY TO MERGE needs none');
@@ -454,6 +455,7 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     assert(/Sensitive PRs get the final security check\*\* \(D-156/.test(worker), 'docs/WORKER.md names the final security check (D-156)');
     // Blue, 2026-12-22, on #674: every worker starts new rows after open PRs, and an IN PROGRESS row with no open PR is ready for its unmet parts.
     assert(/every worker, A, B, C and any added later,\s+starts new work once open PRs need none from it/.test(worker) && !/only worker A starts/.test(worker), 'docs/WORKER.md: every worker starts new rows and issues, after open PRs');
+    assert(worker.includes('a review with no inline findings by a later push, an agent comment linking it, or a Codex 👍 after it and after the head; a review in which Codex reports no major issues asks nothing'), 'docs/WORKER.md step 0 d answers a body-only Codex review as the script does (review of c957635)');
     assert(/An `IN PROGRESS` row with no open PR/.test(worker) && /marks the row `DONE` in a PR that names\s+the evidence/.test(worker), 'docs/WORKER.md: an IN PROGRESS row whose PR merged or closed is ready for its unmet Done-when parts');
     assert(/list open PRs again; if one whose title starts with that row's ID/.test(worker), 'docs/WORKER.md: the claim rule re-lists PRs before claiming a row');
   }
