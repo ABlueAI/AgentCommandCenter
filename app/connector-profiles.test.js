@@ -6,7 +6,10 @@
 // node:test. Two were fixed: upstream's cache tests on Windows wrote to the real %LOCALAPPDATA%
 // (getCacheDir ignores XDG_CACHE_HOME there), and its corrupted-file case wrote a name ("abc123")
 // the loader never reads. Here every case uses its own temporary store, and the damaged file is
-// written at the exact name the loader reads. The cases after them are Mako's own.
+// written at the exact name the loader reads. Three getProjectDir cases changed with the module:
+// only git's "not a git repository" answer falls back to the folder's own path; any other git
+// failure, a failed worktree list included, now throws instead of quietly re-keying the project.
+// The cases after them are Mako's own.
 
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
@@ -91,20 +94,39 @@ test('ported getProjectDir: trims whitespace from git root', (t) => {
   assert.equal(result, path.resolve('/path/to/repo'));
 });
 
-test("ported getProjectDir: falls back to the project's real path when git fails", (t) => {
+function notARepository() {
+  const error = new Error('Command failed: git rev-parse --show-toplevel');
+  error.status = 128;
+  error.stderr = 'fatal: not a git repository (or any of the parent directories): .git\n';
+  return error;
+}
+
+test("ported (changed) getProjectDir: falls back to the project's real path when git says it is not a repository", (t) => {
   const { project } = setup(t);
   const result = profiles.getProjectDir(project, () => {
-    throw new Error('git command failed');
+    throw notARepository();
   });
   assert.equal(result, fs.realpathSync.native(project));
 });
 
-test("ported getProjectDir: falls back to the project's real path when executor throws any error", (t) => {
+test('ported (changed) getProjectDir: any other git failure throws instead of re-keying the project', (t) => {
   const { project } = setup(t);
-  const result = profiles.getProjectDir(project, () => {
-    throw new Error('not a git repository');
-  });
-  assert.equal(result, fs.realpathSync.native(project));
+  const failures = [
+    new Error('git command failed'),
+    Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' }),
+    Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }),
+    Object.assign(new Error('dubious'), { status: 128, stderr: 'fatal: detected dubious ownership in repository' }),
+  ];
+  for (const failure of failures) {
+    assert.throws(
+      () =>
+        profiles.getProjectDir(project, () => {
+          throw failure;
+        }),
+      profiles.GitError,
+      failure.message,
+    );
+  }
 });
 
 test('ported getProjectDir: returns main worktree path when in a worktree', (t) => {
@@ -126,15 +148,18 @@ branch refs/heads/feature
   assert.equal(callCount, 2);
 });
 
-test('ported getProjectDir: falls back to current root when worktree list fails', (t) => {
+test('ported (changed) getProjectDir: a failed worktree list throws instead of using the current root', (t) => {
   const { project } = setup(t);
   let callCount = 0;
-  const result = profiles.getProjectDir(project, () => {
-    callCount++;
-    if (callCount === 1) return '/path/to/repo\n';
-    throw new Error('worktree list failed');
-  });
-  assert.equal(result, path.resolve('/path/to/repo'));
+  assert.throws(
+    () =>
+      profiles.getProjectDir(project, () => {
+        callCount++;
+        if (callCount === 1) return '/path/to/repo\n';
+        throw new Error('worktree list failed');
+      }),
+    /worktrees/,
+  );
   assert.equal(callCount, 2);
 });
 
@@ -370,7 +395,6 @@ test('a damaged file of any shape means no apps', async (t) => {
     JSON.stringify({ ...good, apps: ['gооgle-drive'] }), // Cyrillic o's
     JSON.stringify({ ...good, driveFolderId: '../../etc' }),
     JSON.stringify({ ...good, driveFolderId: 'short' }),
-    '{"version":1,"__proto__":{"apps":["google-drive"]}}',
   ];
   for (const content of bad) {
     fs.writeFileSync(filePath, content);
@@ -380,6 +404,11 @@ test('a damaged file of any shape means no apps', async (t) => {
     assert.notEqual(loaded.state, 'ok', content);
     assert.ok(loaded.notice, content);
   }
+  // A planted __proto__ with apps, on an otherwise valid file, is damaged, not read through.
+  fs.writeFileSync(filePath, `{"version":1,"projectDir":${JSON.stringify(good.projectDir)},"__proto__":{"apps":["google-drive"]}}`);
+  const planted = await profiles.loadProfile({ storeDir: store, projectPath: project });
+  assert.equal(planted.state, 'damaged');
+  assert.deepEqual(planted.apps, []);
   fs.writeFileSync(filePath, 'x'.repeat(70 * 1024));
   assert.equal((await profiles.loadProfile({ storeDir: store, projectPath: project })).state, 'damaged');
   fs.rmSync(filePath);
@@ -424,4 +453,64 @@ test('the project path must be absolute', async (t) => {
   const { store } = setup(t);
   assert.throws(() => profiles.getProjectDir('relative/project'), /absolute path/);
   await assert.rejects(profiles.loadProfile({ storeDir: store, projectPath: 'relative' }), /absolute path/);
+});
+
+test('a profile file that is a symlink is not followed', async (t) => {
+  const { root, project, store } = setup(t);
+  await profiles.saveProfile({ storeDir: store, projectPath: project, apps: ['google-drive'] });
+  const filePath = profiles.profileFilePath(store, profiles.getProjectDir(project));
+  const elsewhere = path.join(root, 'planted.json');
+  fs.renameSync(filePath, elsewhere);
+  try {
+    fs.symlinkSync(elsewhere, filePath, 'file');
+  } catch (error) {
+    t.skip(`symlinks unavailable here (${error.code})`);
+    return;
+  }
+  const loaded = await profiles.loadProfile({ storeDir: store, projectPath: project });
+  assert.equal(loaded.state, 'damaged');
+  assert.deepEqual(loaded.apps, []);
+});
+
+test('git missing while loading gives no apps and says why; saving throws', async (t) => {
+  const { root, store } = setup(t);
+  const repo = path.join(root, 'repo');
+  gitRepo(repo);
+  const empty = path.join(root, 'no-git-here');
+  fs.mkdirSync(empty);
+  const saved = { PATH: process.env.PATH, Path: process.env.Path };
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.PATH = empty;
+  if (process.env.Path !== undefined) process.env.Path = empty;
+  const loaded = await profiles.loadProfile({ storeDir: store, projectPath: repo });
+  assert.equal(loaded.state, 'unreadable');
+  assert.deepEqual(loaded.apps, []);
+  assert.match(loaded.notice, /git/);
+  await assert.rejects(profiles.saveProfile({ storeDir: store, projectPath: repo, apps: [] }), profiles.GitError);
+});
+
+test('a failed save leaves no temporary file behind', async (t) => {
+  const { project, store } = setup(t);
+  fs.mkdirSync(store);
+  // A folder where the profile file goes makes the rename fail.
+  const filePath = profiles.profileFilePath(store, profiles.getProjectDir(project));
+  fs.mkdirSync(filePath);
+  fs.writeFileSync(path.join(filePath, 'keep'), 'x');
+  await assert.rejects(profiles.saveProfile({ storeDir: store, projectPath: project, apps: ['google-drive'] }));
+  assert.deepEqual(fs.readdirSync(store).filter((name) => name.endsWith('.tmp')), []);
+});
+
+test('a store folder whose name starts with two dots inside the repository is still inside it', async (t) => {
+  const { root } = setup(t);
+  const repo = path.join(root, 'repo');
+  gitRepo(repo);
+  await assert.rejects(
+    profiles.saveProfile({ storeDir: path.join(repo, '..mako'), projectPath: repo, apps: ['google-drive'] }),
+    /inside the project/,
+  );
 });

@@ -141,7 +141,7 @@ const NEVER = [
   'download_file_content',
 ];
 
-test('the schema port keeps zod’s limits: non-empty names of at most 500, at most 1000 of them', () => {
+test('the schema keeps upstream’s limits: non-empty names of at most 500, at most 1000 of them', () => {
   assert.equal(mcpToolFilterSchema.safeParse({ allowed: [''], hidden: [] }).success, false);
   assert.equal(mcpToolFilterSchema.safeParse({ allowed: ['x'.repeat(501)], hidden: [] }).success, false);
   assert.equal(mcpToolFilterSchema.safeParse({ allowed: Array(1001).fill('a'), hidden: [] }).success, false);
@@ -254,4 +254,16 @@ test('buildPaneList refuses unknown apps, bad panes, bad logs and bad folders', 
     assert.throws(() => buildPaneList({ ...ok, ...change }), error, JSON.stringify(change));
   }
   assert.throws(() => buildPaneList(), /pane id/);
+});
+
+test('docs/CONNECTED-APPS.md names the same Drive entry as the code', () => {
+  const doc = require('node:fs').readFileSync(path.join(__dirname, '..', 'docs', 'CONNECTED-APPS.md'), 'utf8');
+  const drive = getApp('google-drive');
+  for (const value of [drive.id, drive.label, drive.serverUrl, drive.serverName, drive.source, drive.toolPrefix]) {
+    assert.ok(doc.includes(`\`${value}\``), value);
+  }
+  for (const tool of [...drive.readTools, ...drive.draftTools, ...drive.neverTools]) {
+    assert.ok(doc.includes(`\`${tool}\``), tool);
+  }
+  assert.ok(doc.includes('`parentId`'));
 });

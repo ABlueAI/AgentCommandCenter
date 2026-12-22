@@ -31,11 +31,13 @@ await profiles.loadProfile({ storeDir, projectPath })
 //    state:  'ok' | 'none' | 'damaged' | 'unknown-version' | 'other-project' | 'unreadable'
 //    notice: null when state is 'ok'; otherwise one plain sentence for S96 to show.
 //    Anything but 'ok' gives apps [] and driveFolderId null. It never throws for a bad file.
+//    A git failure other than "not a git repository" gives 'unreadable', with git's reason.
 
 await profiles.saveProfile({ storeDir, projectPath, apps, driveFolderId })
 // apps: app ids (strings, /^[a-z0-9-]{1,40}$/, no repeats). driveFolderId: null or a Drive id
 // (/^[A-Za-z0-9_-]{10,200}$/). Bad input throws. An empty apps list with no folder id deletes the
-// project's file. Writes atomically (temporary file, then rename).
+// project's file. Writes atomically (temporary file, then rename). A git failure other than
+// "not a git repository" throws profiles.GitError, so a choice never lands under the wrong key.
 
 await profiles.clearProfiles({ storeDir })   // removes only this module's files in storeDir
 ```
@@ -93,15 +95,34 @@ Plain Node, no dependencies, one file. S96 wires it into the pane's own `--setti
 
 ```json
 { "hooks": { "PreToolUse": [ { "matcher": "mcp__.*", "hooks": [
-  { "type": "command", "command": "node \"<path>\\connector-guard.js\" \"<pane list file>\"",
+  { "type": "command",
+    "command": "\"<absolute node.exe>\" \"<absolute path>\\connector-guard.js\" \"<pane list file>\"",
     "onFailure": "block" } ] } ] } }
 ```
 
-and starts the pane with the environment variable `MAKO_PANE_ID` set to the pane's id.
+Node is named by its absolute path (the node.exe main finds in helper-programs' fixed install
+folders, as the fence hook does since #587), never as a bare `node` looked up through PATH.
+
+S96 starts the pane with two environment variables: `MAKO_PANE_ID`, the pane's id, and
+`MAKO_CONNECTOR_LIST_SHA256`, the sha256 (64 lower-case hex digits) of the list file's exact bytes
+as S96 wrote them. The guard refuses (exit 2) when either is missing or doesn't match, so a list
+copied from another pane, or edited after launch (a new folder id included), never works. S96 also:
+
+- keeps the pane list file in Mako's user data folder, outside every folder the pane's agent may
+  write (its worktree and any folder its settings allow writes to), because the guard reads it on
+  every call;
+- adds `policy.mcpToolDenyRules(...)` for every app's never-allowed tools as `permissions.deny`
+  in the same `--settings`, as a second layer if the hook is ever not wired.
+
+The guard holds a fixed copy of the most any list may allow (each app's id, server name, source,
+read and draft tools, and the argument rules each draft tool must carry). A list that names
+anything beyond it is refused as damaged, so an edited list can only narrow what Mako allows.
+`app/connector-guard.test.js` fails if that copy and `app/connector-policy.js` ever differ.
 
 For each call it reads the hook input (JSON on stdin) and allows it only when all of these hold:
 
-1. the list file parses, has `version` 1, and its `paneId` equals `MAKO_PANE_ID`;
+1. the list file's sha256 equals `MAKO_CONNECTOR_LIST_SHA256`, it parses, has `version` 1, stays
+   within the guard's ceiling (below), and its `paneId` equals `MAKO_PANE_ID`;
 2. `tool_name` is exactly one of the list's tool names (no case folding, no normalizing);
 3. `mcp_server.source` is `claudeai` and `mcp_server.name` equals that app's `serverName`;
 4. every argument rule for that tool holds (`tool_input[name]` is a string equal to the value).
@@ -113,10 +134,18 @@ Before deciding, it appends one line to the list's `logFile` (section 5). If it 
   and exits 0, so the tool runs with no prompt.
 - **Refused (a well-formed call that isn't allowed):** prints the same shape with
   `"permissionDecision":"deny"` and one plain sentence as the reason, and exits 0. No pop-up.
-- **Broken (bad input, a missing or damaged list, an unknown version, a pane mismatch, a log it
-  can't write, stdin not closed within 5 seconds, any throw):** writes one plain sentence to stderr
-  and exits 2, which Claude Code treats as a block; S96's `onFailure: "block"` covers a crash or a
-  missing script.
+- **Broken (bad input, a missing, damaged or widened list, an unknown version, a pane mismatch, a
+  log it can't write, stdin not closed within 5 seconds, input over 1 MiB, a list over 256 KiB,
+  any throw):** writes one plain sentence (with the reason, and an unexpected error's name) to stderr
+  and exits 2, which Claude Code treats as a block. A crash before the guard's own handlers run, or
+  a missing script, exits 1, which Claude Code alone would not treat as a block; S96's
+  `onFailure: "block"` covers that (verified on Blue's PC, Claude Code 2.1.355, 2026-12-22, in
+  print-mode sessions: with `onFailure` block, a missing or crashing hook script refused the call;
+  relayed by Blue's main chat, not run in this session). The deny rules above are the second wall.
+
+Claude Code's `ListMcpResourcesTool` and `ReadMcpResourceTool` don't match `mcp__.*`, so a
+connector's resources (if it has any) are read without a log line. Reading is allowed anyway; S96
+may add both names to the matcher, and the guard then refuses them as unlisted.
 
 Mako's own MCP servers (the page reader's, the Composer line) are not on any list, so with the
 `mcp__.*` matcher this guard refuses them. If S96 needs them to run in a pane with apps on, it asks

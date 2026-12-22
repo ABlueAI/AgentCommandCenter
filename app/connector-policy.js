@@ -5,44 +5,30 @@
 //
 // The first part is a port of brendanlong/clawed-abode src/lib/mcp-tool-filter.ts (MIT), pinned at
 // 93c5610eea4bbc586e16886b1de5f1f31f14759e; licence in LICENSES/MIT-clawed-abode.txt and
-// THIRD-PARTY-NOTICES.md. Its logic is unchanged. The one change: upstream's zod schema
-// (mcpToolFilterSchema) is written as a plain function with the same rules and the same
-// safeParse result shape, because Mako doesn't ship zod and this path takes no new dependency.
+// THIRD-PARTY-NOTICES.md. Its logic and its zod schema are unchanged (zod is already one of
+// Mako's direct dependencies, app/package.json); only the TypeScript types are dropped.
 //
 // Upstream lets a server it has no filter for through. The wrapper below (isToolAllowed,
 // buildPaneList) refuses an app Mako doesn't list.
 
 const path = require('node:path');
+const { z } = require('zod');
 
 // ---- Port of mcp-tool-filter.ts ---------------------------------------------------------------
 
-function isToolNameList(value) {
-  return (
-    Array.isArray(value) &&
-    value.length <= 1000 &&
-    value.every((tool) => typeof tool === 'string' && tool.length >= 1 && tool.length <= 500)
-  );
-}
-
 /**
  * Which of an MCP server's tools the agent gets. `allowed` is the allowlist; `hidden` is every
- * other tool the server listed when the filter was saved. A tool in neither is still blocked.
+ * other tool the server listed when the filter was saved, so they can be removed from the agent's
+ * context by name. A tool in neither (one the server added later) is still blocked.
  */
-const mcpToolFilterSchema = Object.freeze({
-  safeParse(value) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      return { success: false, error: new Error('Expected an object') };
-    }
-    const { allowed, hidden } = value;
-    if (!isToolNameList(allowed) || !isToolNameList(hidden)) {
-      return { success: false, error: new Error('allowed and hidden must be lists of tool names') };
-    }
-    if (hidden.some((tool) => allowed.includes(tool))) {
-      return { success: false, error: new Error('A tool cannot be both allowed and hidden') };
-    }
-    return { success: true, data: { allowed: [...allowed], hidden: [...hidden] } };
-  },
-});
+const mcpToolFilterSchema = z
+  .object({
+    allowed: z.array(z.string().min(1).max(500)).max(1000),
+    hidden: z.array(z.string().min(1).max(500)).max(1000),
+  })
+  .refine(({ allowed, hidden }) => !hidden.some((tool) => allowed.includes(tool)), {
+    message: 'A tool cannot be both allowed and hidden',
+  });
 
 /** Claude Code's rule for turning a server or tool name into part of a tool id. */
 function normalizeForToolId(name) {
@@ -61,7 +47,7 @@ function mcpToolId(serverName, toolName) {
 /** Deny rules that remove every filtered server's known, non-allowed tools from context. */
 function mcpToolDenyRules(servers) {
   return servers
-    .flatMap((server) => ((server.toolFilter && server.toolFilter.hidden) || []).map((tool) => mcpToolId(server.name, tool)))
+    .flatMap((server) => (server.toolFilter?.hidden ?? []).map((tool) => mcpToolId(server.name, tool)))
     .sort();
 }
 

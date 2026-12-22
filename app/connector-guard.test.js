@@ -8,6 +8,7 @@
 
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -56,10 +57,22 @@ function setup(t, { paneId = 'pane-1', apps = ['google-drive'] } = {}) {
 }
 
 const NO_PANE = Symbol('no MAKO_PANE_ID');
-function call(env, input, { listFile = env.listFile, paneId = env.paneId, args } = {}) {
+function fingerprint(file) {
+  try {
+    return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  } catch {
+    return '0'.repeat(64);
+  }
+}
+
+// By default the fingerprint is the list file's own, as S96 sets it at launch; `hash` overrides it.
+function call(env, input, { listFile = env.listFile, paneId = env.paneId, args, hash } = {}) {
   const childEnv = { ...process.env };
   delete childEnv.MAKO_PANE_ID;
+  delete childEnv.MAKO_CONNECTOR_LIST_SHA256;
   if (paneId !== NO_PANE) childEnv.MAKO_PANE_ID = paneId;
+  const print = hash === undefined ? fingerprint(listFile) : hash;
+  if (print !== NO_PANE) childEnv.MAKO_CONNECTOR_LIST_SHA256 = print;
   const result = spawnSync(process.execPath, [GUARD, ...(args || [listFile])], {
     input: typeof input === 'string' ? input : JSON.stringify(input),
     env: childEnv,
@@ -283,6 +296,7 @@ test('a guard that never gets its input closed refuses within its timeout', asyn
   const env = setup(t);
   const childEnv = { ...process.env, MAKO_PANE_ID: env.paneId };
   const started = Date.now();
+  childEnv.MAKO_CONNECTOR_LIST_SHA256 = fingerprint(env.listFile);
   const child = spawn(process.execPath, [GUARD, env.listFile], { env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] });
   t.after(() => child.kill());
   child.stdin.write('{"tool_name":');
@@ -315,6 +329,94 @@ test('a broken or missing guard script exits non-zero and never allows', (t) => 
 test('the guard has no dependencies beyond Node built-ins', () => {
   const source = fs.readFileSync(GUARD, 'utf8');
   const required = [...source.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map((match) => match[1]);
-  assert.deepEqual([...new Set(required)].sort(), ['node:fs', 'node:path']);
+  assert.deepEqual([...new Set(required)].sort(), ['node:crypto', 'node:fs', 'node:path']);
   assert.doesNotMatch(source, /\bimport\s/);
+});
+
+test('an edited list can only narrow what Mako allows, never widen it', (t) => {
+  const env = setup(t);
+  const drive = env.list.apps[0];
+  const edits = [
+    ['a never-allowed tool', { ...drive, tools: [...drive.tools, { name: `${DRIVE}share_file`, action: 'read', args: [] }] }],
+    ['an unknown tool', { ...drive, tools: [{ name: `${DRIVE}brand_new_tool`, action: 'read', args: [] }] }],
+    ['a draft with no folder rule', { ...drive, tools: [{ name: `${DRIVE}create_file`, action: 'draft', args: [] }] }],
+    ['a draft rule on another argument', { ...drive, tools: [{ name: `${DRIVE}create_file`, action: 'draft', args: [{ name: 'title', equals: 'x' }] }] }],
+    ['an extra rule on a read tool', { ...drive, tools: [{ name: `${DRIVE}search_files`, action: 'read', args: [{ name: 'q', equals: 'x' }] }] }],
+    ['an empty folder value', { ...drive, tools: [{ name: `${DRIVE}create_file`, action: 'draft', args: [{ name: 'parentId', equals: '' }] }] }],
+    ['another server name', { ...drive, serverName: 'claude.ai Gmail' }],
+    ['another source', { ...drive, source: 'user' }],
+    ['an unknown app', { ...drive, id: 'gmail' }],
+    ['a prototype app id', { ...drive, id: '__proto__' }],
+  ];
+  for (const [label, app] of edits) {
+    fs.writeFileSync(env.listFile, JSON.stringify({ ...env.list, apps: [app] }));
+    assertBroken(call(env, hookInput(`${DRIVE}search_files`)), label);
+  }
+  fs.writeFileSync(env.listFile, JSON.stringify({ ...env.list, apps: [drive, drive] }));
+  assertBroken(call(env, hookInput(`${DRIVE}search_files`)), 'the app twice');
+  // A narrower list (one read tool) is fine.
+  fs.writeFileSync(env.listFile, JSON.stringify({ ...env.list, apps: [{ ...drive, tools: [drive.tools[0]] }] }));
+  assertAllowed(call(env, hookInput(`${DRIVE}search_files`)));
+  assertDenied(call(env, hookInput(`${DRIVE}read_file_content`)), 'outside the narrower list');
+});
+
+test("the guard's ceiling is exactly the policy's read and draft tools", () => {
+  const { APPS } = require('./connector-policy');
+  const { CEILING } = require(GUARD);
+  assert.deepEqual(
+    CEILING.map((entry) => ({ id: entry.id, serverName: entry.serverName, source: entry.source, tools: [...entry.tools] })),
+    APPS.map((app) => ({
+      id: app.id,
+      serverName: app.serverName,
+      source: app.source,
+      tools: [...app.readTools, ...app.draftTools].map((tool) => app.toolPrefix + tool),
+    })),
+  );
+  assert.deepEqual(
+    CEILING.flatMap((entry) => entry.requiredArgs.map((rule) => [rule.tool, [...rule.args]])),
+    APPS.flatMap((app) => app.argRules.map((rule) => [app.toolPrefix + rule.tool, [rule.arg]])),
+  );
+  for (const app of APPS) {
+    for (const tool of app.neverTools) {
+      assert.equal(CEILING.some((entry) => entry.tools.includes(app.toolPrefix + tool)), false, tool);
+    }
+  }
+});
+
+test('oversized input and an oversized list exit 2', (t) => {
+  const env = setup(t);
+  assertBroken(call(env, 'x'.repeat(1024 * 1024 + 1)), 'input over 1 MiB');
+  fs.writeFileSync(env.listFile, JSON.stringify({ ...env.list, padding: 'x'.repeat(256 * 1024) }));
+  const result = call(env, hookInput(`${DRIVE}search_files`));
+  assertBroken(result, 'list over 256 KiB');
+  assert.match(result.stderr, /not a small file/);
+});
+
+test('requiring the guard as a module installs no process-wide handler', () => {
+  const before = process.listenerCount('uncaughtException');
+  require(GUARD);
+  assert.equal(process.listenerCount('uncaughtException'), before);
+});
+
+test('a list changed after the pane started is refused, a new folder id included', (t) => {
+  const env = setup(t);
+  const atLaunch = fingerprint(env.listFile);
+  const drive = env.list.apps[0];
+  const moved = {
+    ...drive,
+    tools: drive.tools.map((tool) => (tool.args.length ? { ...tool, args: [{ name: 'parentId', equals: 'ZZZotherFolder' }] } : tool)),
+  };
+  fs.writeFileSync(env.listFile, JSON.stringify({ ...env.list, apps: [moved] }));
+  const result = call(env, hookInput(`${DRIVE}create_file`, { parentId: 'ZZZotherFolder' }), { hash: atLaunch });
+  assertBroken(result, 'edited list');
+  assert.match(result.stderr, /changed after the pane started/);
+  // One added space is a change too.
+  fs.writeFileSync(env.listFile, `${JSON.stringify(env.list)} `);
+  assertBroken(call(env, hookInput(`${DRIVE}search_files`), { hash: atLaunch }), 'trailing space');
+  fs.writeFileSync(env.listFile, JSON.stringify(env.list));
+  assertAllowed(call(env, hookInput(`${DRIVE}search_files`), { hash: atLaunch }));
+  for (const hash of [NO_PANE, '', 'abc', atLaunch.toUpperCase(), `${atLaunch}0`]) {
+    assertBroken(call(env, hookInput(`${DRIVE}search_files`), { hash }), `fingerprint ${String(hash).slice(0, 8)}`);
+  }
+  assert.equal(logLines(env).length, 1, 'only the honest call was logged');
 });

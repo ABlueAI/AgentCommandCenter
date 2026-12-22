@@ -10,6 +10,7 @@
 // can't. Broken input of any kind exits 2, which Claude Code treats as a block (S96 also sets
 // onFailure to block, for a crash or a missing script).
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -19,6 +20,32 @@ const MAX_STDIN_BYTES = 1024 * 1024;
 const MAX_LIST_BYTES = 256 * 1024;
 const FIELD_MAX = 200;
 const PANE_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
+
+// The most any pane list may allow. A list can only narrow this: a list that names any other
+// tool, another server or source, or a draft tool without its folder rule is refused as damaged,
+// so an edited list file can never widen what Mako allows. It is a fixed copy of the read and
+// draft tools in app/connector-policy.js (the guard has no dependencies); app/connector-guard.test.js
+// fails if the two ever differ.
+const CEILING = Object.freeze([
+  Object.freeze({
+    id: 'google-drive',
+    serverName: 'claude.ai Google Drive',
+    source: 'claudeai',
+    tools: Object.freeze([
+      'mcp__claude_ai_Google_Drive__search_files',
+      'mcp__claude_ai_Google_Drive__list_recent_files',
+      'mcp__claude_ai_Google_Drive__get_file_metadata',
+      'mcp__claude_ai_Google_Drive__get_file_permissions',
+      'mcp__claude_ai_Google_Drive__read_file_content',
+      'mcp__claude_ai_Google_Drive__list_file_revisions',
+      'mcp__claude_ai_Google_Drive__list_shared_drives',
+      'mcp__claude_ai_Google_Drive__get_shared_drive_metadata',
+      'mcp__claude_ai_Google_Drive__create_file',
+    ]),
+    // Tools that must carry exactly these argument rules (by argument name).
+    requiredArgs: Object.freeze([Object.freeze({ tool: 'mcp__claude_ai_Google_Drive__create_file', args: Object.freeze(['parentId']) })]),
+  }),
+]);
 
 class Broken extends Error {}
 
@@ -39,6 +66,7 @@ function clean(value) {
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[address]')
     .replace(/\bwww\.\S+/gi, '[address]')
+    .replace(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\/\S*/gi, '[address]')
     .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '[address]')
     .slice(0, FIELD_MAX);
 }
@@ -48,12 +76,28 @@ function readList(listFile) {
     throw new Broken('The connected-apps guard was started without an absolute pane list path.');
   }
   let raw;
+  let rawBytes;
   try {
     const stat = fs.statSync(listFile);
     if (!stat.isFile() || stat.size > MAX_LIST_BYTES) throw new Error('not a small file');
-    raw = fs.readFileSync(listFile, 'utf8');
-  } catch {
-    throw new Broken("The connected-apps guard couldn't read this pane's app list.");
+    rawBytes = fs.readFileSync(listFile);
+    raw = rawBytes.toString('utf8');
+  } catch (error) {
+    const why = error && error.code === 'ENOENT' ? 'it is missing'
+      : error && (error.code === 'EACCES' || error.code === 'EPERM') ? 'permission was refused'
+        : 'it is not a small file';
+    throw new Broken(`The connected-apps guard couldn't read this pane's app list (${why}).`);
+  }
+  // The list must be byte for byte the one S96 wrote at launch: its sha256 comes in the pane's
+  // environment, which the pane's agent can't change for this process. An edited list (a new
+  // folder id included) is refused.
+  const expected = process.env.MAKO_CONNECTOR_LIST_SHA256;
+  if (typeof expected !== 'string' || !/^[0-9a-f]{64}$/.test(expected)) {
+    throw new Broken("The connected-apps guard was started without this pane's list fingerprint.");
+  }
+  const actual = crypto.createHash('sha256').update(rawBytes).digest('hex');
+  if (!crypto.timingSafeEqual(Buffer.from(actual), Buffer.from(expected))) {
+    throw new Broken("This pane's connected-apps list was changed after the pane started.");
   }
   let list;
   try {
@@ -72,19 +116,34 @@ function readList(listFile) {
     throw new Broken("This pane's connected-apps list is damaged.");
   }
   if (!Array.isArray(apps)) throw new Broken("This pane's connected-apps list is damaged.");
+  const seenApps = new Set();
   for (const app of apps) {
     if (!isPlainObject(app) || typeof own(app, 'id') !== 'string' || typeof own(app, 'serverName') !== 'string' ||
         typeof own(app, 'source') !== 'string' || !Array.isArray(own(app, 'tools'))) {
-      throw new Broken("This pane's connected-apps list is damaged.");
+      throw new Broken("This pane's connected-apps list is damaged (an app entry).");
     }
+    const ceiling = CEILING.find((entry) => entry.id === own(app, 'id'));
+    if (!ceiling || seenApps.has(ceiling.id) || own(app, 'serverName') !== ceiling.serverName || own(app, 'source') !== ceiling.source) {
+      throw new Broken("This pane's connected-apps list names an app or server Mako doesn't allow.");
+    }
+    seenApps.add(ceiling.id);
     for (const tool of own(app, 'tools')) {
       if (!isPlainObject(tool) || typeof own(tool, 'name') !== 'string' || !Array.isArray(own(tool, 'args'))) {
-        throw new Broken("This pane's connected-apps list is damaged.");
+        throw new Broken("This pane's connected-apps list is damaged (a tool entry).");
+      }
+      if (!ceiling.tools.includes(own(tool, 'name'))) {
+        throw new Broken("This pane's connected-apps list names a tool Mako never allows.");
       }
       for (const rule of own(tool, 'args')) {
-        if (!isPlainObject(rule) || typeof own(rule, 'name') !== 'string' || typeof own(rule, 'equals') !== 'string') {
-          throw new Broken("This pane's connected-apps list is damaged.");
+        if (!isPlainObject(rule) || typeof own(rule, 'name') !== 'string' || typeof own(rule, 'equals') !== 'string' || !own(rule, 'equals')) {
+          throw new Broken("This pane's connected-apps list is damaged (an argument rule).");
         }
+      }
+      const required = ceiling.requiredArgs.find((entry) => entry.tool === own(tool, 'name'));
+      const names = own(tool, 'args').map((rule) => own(rule, 'name')).sort();
+      const expected = required ? [...required.args].sort() : [];
+      if (names.length !== expected.length || names.some((name, i) => name !== expected[i])) {
+        throw new Broken("This pane's connected-apps list is missing a required argument rule.");
       }
     }
   }
@@ -129,7 +188,10 @@ function decide(list, input) {
   }
   for (const rule of own(entry.tool, 'args')) {
     if (own(toolInput, own(rule, 'name')) !== own(rule, 'equals')) {
-      return { ...record, allowed: false, reason: 'Drafts may only go in the folder you chose for this project, so Mako refused it.' };
+      const reason = own(rule, 'name') === 'parentId'
+        ? 'Drafts may only go in the folder you chose for this project, so Mako refused it.'
+        : `The ${clean(own(rule, 'name'))} argument isn't the one this pane allows, so Mako refused it.`;
+      return { ...record, allowed: false, reason };
     }
   }
   return { ...record, allowed: true, reason: 'Allowed by this pane\'s connected-apps list.' };
@@ -189,6 +251,7 @@ function handle(raw, listFile) {
 }
 
 function main() {
+  process.on('uncaughtException', (error) => brokenExit(failedMessage(error)));
   const listFile = process.argv[2];
   const chunks = [];
   let size = 0;
@@ -222,13 +285,17 @@ function main() {
     try {
       handle(Buffer.concat(chunks).toString('utf8'), listFile);
     } catch (error) {
-      brokenExit(error instanceof Broken ? error.message : 'The connected-apps guard failed, so it refused the call.');
+      brokenExit(error instanceof Broken ? error.message : failedMessage(error));
     }
   });
 }
 
-process.on('uncaughtException', () => brokenExit('The connected-apps guard failed, so it refused the call.'));
+function failedMessage(error) {
+  const name = clean(error && error.name ? String(error.name) : 'Error').slice(0, 40);
+  const detail = clean(error && error.message ? String(error.message).split('\n')[0] : '').slice(0, 120);
+  return `The connected-apps guard failed (${name}${detail ? `: ${detail}` : ''}), so it refused the call.`;
+}
 
 if (require.main === module) main();
 
-module.exports = { clean, decide, readList };
+module.exports = { CEILING, clean, decide, readList };

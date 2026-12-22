@@ -6,9 +6,12 @@
 // d95db761fc769f2a7efa97babd2a041a6bab465f; licence in LICENSES/MIT-ccmcp.txt and
 // THIRD-PARTY-NOTICES.md. What changed from upstream, and why:
 // - getProjectDir takes the project path instead of using the process's folder, runs git with
-//   execFileSync in that folder (no shell), and returns the real path, so a project's worktrees
+//   execFileSync with -C on that folder (no shell, no cwd), and returns the real path, so a project's worktrees
 //   share one choice and two folders with the same name don't. Its fallback is the project's own
-//   real path, not process.cwd().
+//   real path, not process.cwd(), and only when git says the folder is not in a repository. Any
+//   other git failure (git missing, a timeout, a safe.directory refusal, a failed worktree list)
+//   throws instead of quietly keying the project somewhere else, where a choice to turn apps off
+//   could miss the real profile.
 // - The store is a folder the caller passes (Mako's user data), never a cache folder this module
 //   picks, and never a folder inside the project's repository. That replaces getCacheDir.
 // - The key is the project only (ccmcp's config folder is gone) and is the full sha256.
@@ -44,10 +47,12 @@ function realPathOf(target) {
   return fs.realpathSync.native(path.resolve(target));
 }
 
-function defaultExecutor(cwd) {
+// git runs with -C and no cwd of its own: on Windows a bare program name is looked up in the
+// child's working folder before PATH, so running in the project folder could run a git.exe planted
+// there (app/branch-status.js does the same for the same reason).
+function defaultExecutor(dir) {
   return (command, args) =>
-    execFileSync(command, args, {
-      cwd,
+    execFileSync(command, ['-C', dir, ...args], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
@@ -69,26 +74,43 @@ function getProjectDir(projectPath, executor) {
   let currentRoot;
   try {
     currentRoot = String(run('git', ['rev-parse', '--show-toplevel'])).trim();
-  } catch {
-    return fallback;
+  } catch (error) {
+    if (isNotARepository(error)) return fallback;
+    throw new GitError(`Mako couldn't ask git which repository this project is in (${describe(error)}).`);
   }
-  if (!currentRoot) return fallback;
+  if (!currentRoot) throw new GitError('Git named no repository folder for this project.');
   let chosen = currentRoot;
   // The first entry of the porcelain worktree list is always the main worktree.
+  let worktreeList;
   try {
-    const worktreeList = String(run('git', ['worktree', 'list', '--porcelain']));
-    const firstWorktreeLine = worktreeList.split(/\r?\n/).find((line) => line.startsWith('worktree '));
-    if (firstWorktreeLine) chosen = firstWorktreeLine.substring(9).trim();
-  } catch {
-    // An older git, or no worktree support: the current root stands.
+    worktreeList = String(run('git', ['worktree', 'list', '--porcelain']));
+  } catch (error) {
+    throw new GitError(`Mako couldn't list this repository's worktrees (${describe(error)}).`);
   }
-  if (!path.isAbsolute(chosen)) return fallback;
+  const firstWorktreeLine = worktreeList.split(/\r?\n/).find((line) => line.startsWith('worktree '));
+  if (firstWorktreeLine) chosen = firstWorktreeLine.substring(9).trim();
+  if (!path.isAbsolute(chosen)) throw new GitError('Git named a repository folder that is not an absolute path.');
   try {
     return realPathOf(chosen);
   } catch {
     // A path git reports that doesn't exist here (as in tests with a fake executor).
     return path.resolve(chosen);
   }
+}
+
+class GitError extends Error {}
+
+// Git's own answer for a folder outside any repository: exit 128 and "not a git repository".
+function isNotARepository(error) {
+  const stderr = error && error.stderr ? String(error.stderr) : '';
+  return Boolean(error) && error.status === 128 && /not a git repository/i.test(stderr);
+}
+
+function describe(error) {
+  if (!error) return 'unknown error';
+  if (error.code) return String(error.code);
+  if (typeof error.status === 'number') return `exit ${error.status}`;
+  return String(error.message || error).split('\n')[0].slice(0, 120);
 }
 
 function keyOf(projectDir) {
@@ -109,7 +131,7 @@ function profileFilePath(storeDir, projectDir) {
 
 function isInside(child, parent) {
   const rel = path.relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
 function samePath(a, b) {
@@ -137,7 +159,13 @@ function validFolderId(value) {
 /** Reads a project's choice. Never throws for a bad file: anything but 'ok' means no apps. */
 async function loadProfile({ storeDir, projectPath } = {}) {
   const store = checkStoreDir(storeDir);
-  const projectDir = getProjectDir(projectPath);
+  let projectDir;
+  try {
+    projectDir = getProjectDir(projectPath);
+  } catch (error) {
+    if (!(error instanceof GitError)) throw error;
+    return { ...emptyProfile('unreadable'), notice: `${NOTICES.unreadable} ${error.message}` };
+  }
   const filePath = profileFilePath(store, projectDir);
   let content;
   try {
@@ -145,7 +173,8 @@ async function loadProfile({ storeDir, projectPath } = {}) {
     if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return emptyProfile('damaged');
     content = await fsp.readFile(filePath, 'utf8');
   } catch (error) {
-    return emptyProfile(error && error.code === 'ENOENT' ? 'none' : 'unreadable');
+    if (error && error.code === 'ENOENT') return emptyProfile('none');
+    return { ...emptyProfile('unreadable'), notice: `${NOTICES.unreadable} (${describe(error)})` };
   }
   let cache;
   try {
@@ -199,6 +228,8 @@ async function saveProfile({ storeDir, projectPath, apps, driveFolderId = null }
     await fsp.writeFile(temp, JSON.stringify(cache, null, 2), { encoding: 'utf8', flag: 'wx' });
     await fsp.rename(temp, filePath);
   } catch (error) {
+    // The write or rename error below is the one that matters; a leftover .tmp file is harmless
+    // (clearProfiles and the loader ignore it), so a failed cleanup is not reported over it.
     await fsp.rm(temp, { force: true }).catch(() => {});
     throw error;
   }
@@ -221,6 +252,7 @@ async function clearProfiles({ storeDir } = {}) {
 }
 
 module.exports = {
+  GitError,
   APP_ID_PATTERN,
   DRIVE_FOLDER_ID_PATTERN,
   NOTICES,
