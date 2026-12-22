@@ -336,7 +336,7 @@
     const items = [];
     for (const [key, list] of groups) {
       if (key === expanded) for (const t of list) items.push({ type: 'task', task: t, group: key });
-      else items.push({ type: 'group', key, mode: m, count: list.length, state: list[0].state, top: list[0] });
+      else items.push({ type: 'group', key, mode: m, count: list.length, state: list[0].state, top: list[0], ids: list.map((t) => t.id) });
     }
     // Keep the urgency order across groups and fanned-out tasks.
     const rank = (it) => STATE_ORDER.indexOf(it.type === 'task' ? it.task.state : it.state);
@@ -451,7 +451,7 @@
    * deps: { doc, host (the frame's main area), log(line), now(), inFocus (ccInFocusCard),
    *         onKeys(paneId, keys) -> Promise<{ok, reason?}> (the only path to a pane),
    *         readPane(paneId) -> the pane's input for buildTask now (checked at every click),
-   *         onOpenPane(paneId), onViewPaused(paused) }
+   *         onOpenPane(paneId), onViewPaused(paused), onShark(event) (S82: opens "What Mako knows") }
    * Returns { update(inputs), find(query), focusFind(), focusTask(id), state() }.
    */
   function refusal(kind) { const e = new Error(`brain-stage: ${kind}`); e.kind = kind; return e; }
@@ -468,7 +468,14 @@
     'widening-option': 'That choice widens what the agent may do; pick it in the pane if you want it.',
     'bad-answer': 'That isn\'t one of the choices on screen.',
     'unknown-action': 'Open the pane.',
+    'not-blue': 'Only your own click answers a permission request (S81); click Deny yourself, or open the pane.',
   });
+
+  /** S81: only Blue's own click (a real input event, isTrusted) answers a permission card; a
+   *  synthetic event or a call from code never does. Same check as brain-conversation.js isBlueClick. */
+  function isBlueClick(e) {
+    return !!e && e.isTrusted === true && (e.type === undefined || e.type === 'click');
+  }
 
   function createBrainStage(deps) {
     const d = deps || {};
@@ -482,6 +489,8 @@
     const st = {
       tasks: [], history: new Map(), mode: 'repo', expanded: null, focusId: null, paused: false,
       updatedAt: null, frozenAt: null, findQuery: '', findHits: [], notice: '', spent: new Map(),
+      marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
+      daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
     };
 
     const root = h(doc, 'div', 'mk-brain', null, { id: 'makoBrain' });
@@ -522,6 +531,16 @@
     const sharkNote = h(doc, 'span', 'mk-meta mk-shark-note', 'Loading the shark\'s shape', { id: 'makoSharkNote', role: 'status' });
     shark.appendChild(sharkNote);
     shark.disabled = true;
+    // S82: with an onShark handler, the shark opens "What Mako knows" (V9), on Blue's own click only.
+    if (typeof d.onShark === 'function') {
+      shark.disabled = false;
+      shark.setAttribute('title', 'What Mako knows');
+      shark.setAttribute('aria-controls', 'makoKnows');
+      shark.addEventListener('click', (e) => {
+        if (!isBlueClick(e)) return;
+        try { d.onShark(e); } catch { log('[brain] REFUSED: "What Mako knows" did not open (knows-open-failed)\n'); }
+      });
+    }
     field.appendChild(shark);
     const countsLine = h(doc, 'p', 'mk-meta mk-stage-counts', '', { id: 'makoStageCounts' });
     const voiceLine = h(doc, 'p', 'mk-meta mk-stage-voice', 'Hold Ctrl Space to talk. The mic is off until you do.');
@@ -545,6 +564,8 @@
 
     // Conversation and message box
     const convo = h(doc, 'section', 'mk-convo', null, { id: 'makoConvo', 'aria-label': 'Conversation' });
+    // S81: the drawn conversation from the Composer's event log (brain-conversation.js renderEntries).
+    const convoLogHost = h(doc, 'div', 'mk-convo-history', null, { id: 'makoConvoLog' });
     const cards = h(doc, 'div', 'mk-convo-cards', null, { id: 'makoConvoCards' });
     const convoNote = h(doc, 'p', 'mk-meta', 'Mako\'s own replies, plan cards and the morning brief come with the conductor (S51). Questions and permission requests from your panes show here now.');
     const box = h(doc, 'form', 'mk-message-box', null, { id: 'makoMessageBox', 'aria-label': 'Message box' });
@@ -560,6 +581,7 @@
     box.appendChild(send);
     box.appendChild(sendNote);
     box.addEventListener('submit', (e) => { e.preventDefault(); });
+    convo.appendChild(convoLogHost);
     convo.appendChild(cards);
     convo.appendChild(convoNote);
     convo.appendChild(box);
@@ -569,6 +591,10 @@
     left.appendChild(convo);
     root.appendChild(left);
     root.appendChild(right);
+    // S82: "What Mako knows" opens over the right side (V9); app.js fills it (knows-panel.js).
+    const knowsHost = h(doc, 'aside', 'mk-knows', null, { id: 'makoKnows', 'aria-label': 'What Mako knows' });
+    knowsHost.hidden = true;
+    root.appendChild(knowsHost);
     d.host.appendChild(root);
 
     function notice(text) {
@@ -583,6 +609,12 @@
     // and only a digit the menu offered or Esc goes out.
     // The check is against the pane as it is now (deps.readPane), not the stage's last snapshot,
     // and nothing is sent while the view is paused (its cards may be out of date).
+    function refuseNotBlue() {
+      notice(`Not sent: not-blue. ${REFUSAL_TEXT['not-blue']}`);
+      log('[brain] REFUSED: a permission answer that was not Blue\'s own click (not-blue)\n');
+      return Promise.resolve({ ok: false, reason: 'not-blue' });
+    }
+
     function act(action, id, signature, answerId) {
       if (st.paused) { notice('Not sent: view-paused. Resume the view, then answer.'); return Promise.resolve({ ok: false, reason: 'view-paused' }); }
       let task = taskById(id);
@@ -620,6 +652,12 @@
         b.appendChild(h(doc, 'span', 'mk-node-dot', null, { 'aria-hidden': 'true' }));
         b.appendChild(h(doc, 'span', 'mk-node-label', `${str(label, 40)} · ${item.count}`));
         b.appendChild(h(doc, 'span', 'mk-node-sub', STATE_INFO[item.state].word));
+        // S81 (V8, zoom web): a folded level keeps a short preview, its most urgent task's title,
+        // so nothing in it is out of sight before it is fanned out.
+        if (item.top && item.top.title) b.appendChild(h(doc, 'span', 'mk-node-preview', `Top: ${str(item.top.title, 60)}`, { 'data-preview': item.top.id }));
+        // A folded group still says that a task inside it carries a mark, so none is hidden.
+        const marked = (item.ids || []).filter((id) => (st.marks.get(id) || []).length).length;
+        if (marked) b.appendChild(h(doc, 'span', 'mk-node-mark', `${marked} marked`, { 'data-marks': String(marked) }));
         b.addEventListener('click', () => { st.expanded = st.expanded === label ? null : label; render(); });
         return b;
       }
@@ -629,6 +667,8 @@
       b.appendChild(h(doc, 'span', 'mk-node-dot', null, { 'aria-hidden': 'true' }));
       b.appendChild(h(doc, 'span', 'mk-node-label', `${t.title} · ${t.holder}`));
       b.appendChild(h(doc, 'span', 'mk-node-sub', `${t.word} · waiting ${t.waitingMin} min`));
+      const words = st.marks.get(t.id) || [];
+      if (words.length) b.appendChild(h(doc, 'span', 'mk-node-mark', words.join(' · '), { 'data-marks': String(words.length) }));
       b.addEventListener('click', () => { st.focusId = t.id; render(); });
       return b;
     }
@@ -655,7 +695,7 @@
       };
       if (permission) {
         // No Allow once here (see keysForAction): approving happens in the pane.
-        btn('Deny', false, () => act('deny', t.id, sig), { 'data-action': 'deny' });
+        btn('Deny', false, (e) => (isBlueClick(e) ? act('deny', t.id, sig) : refuseNotBlue()), { 'data-action': 'deny' });
         actions.appendChild(h(doc, 'span', 'mk-meta', 'To allow it, open the pane.', { 'data-allow': 'in-pane' }));
       } else {
         for (const o of t.prompt.options) {
@@ -676,7 +716,7 @@
         let card;
         try {
           card = d.inFocus.buildInFocusCard(doc, focusTask(task, now()), {
-            deny: () => act('deny', task.id, sig),
+            deny: (_t, _a, e) => (isBlueClick(e) ? act('deny', task.id, sig) : refuseNotBlue()),
             answer: (_t, answerId) => act('answer', task.id, sig, answerId),
             interrupt: () => act('interrupt', task.id, ''),
             openPane: () => openPane(task.id),
@@ -708,6 +748,12 @@
           right.appendChild(b);
         }
       }
+      // S84: the morning brief's and evening summary's states (done, late, failed, missed).
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Brief and summary'));
+      const daily = h(doc, 'ul', 'mk-props', null, { id: 'makoRightNowDaily' });
+      const dailyLines = st.daily || [{ text: 'Brief and summary: state not read yet.', error: false }];
+      for (const l of dailyLines) daily.appendChild(h(doc, 'li', l.error ? 'mk-meta mk-shark-error' : 'mk-meta', l.text));
+      right.appendChild(daily);
       right.appendChild(h(doc, 'p', 'mk-meta', 'Usage and its reset time are in the top bar. Merged-PR history and activity come with the history data (S62).'));
     }
 
@@ -889,8 +935,31 @@
         if (typeof i.note === 'string') sharkNote.textContent = str(i.note, 160);
         sharkNote.className = i.error ? 'mk-meta mk-shark-note mk-shark-error' : 'mk-meta mk-shark-note';
       },
-      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice }),
-      root, sharkHost,
+      // S81 (V4a, V4d): the marks each node shows, as Map(pane id -> words) from
+      // brain-conversation.js's paneMarks and markWords. Anything else is refused (false) and the
+      // marks are cleared, so a stale mark never stays on a node. A paused view keeps them for its
+      // next redraw.
+      setMarks: (marks) => {
+        const next = new Map();
+        const okWord = (w) => typeof w === 'string' && w.length > 0 && w.length <= 40;
+        const valid = marks instanceof Map && Array.from(marks).every(([id, words]) => typeof id === 'string' && Array.isArray(words) && words.length <= 4 && words.every(okWord));
+        if (valid) for (const [id, words] of marks) if (words.length) next.set(id, words.slice());
+        const same = (a, b) => JSON.stringify(Array.from(a)) === JSON.stringify(Array.from(b));
+        // Redraw only on a change: a redraw every refresh would keep moving keyboard focus.
+        if (!same(next, st.marks)) { st.marks = next; if (!st.paused) render(); }
+        return valid;
+      },
+      // S84: the job state lines for "Right now", as [{ text, error }] from knows-panel.js's
+      // dailyLines. Anything else is refused (false) and shown as an error line, never dropped.
+      setDaily: (lines) => {
+        const valid = Array.isArray(lines) && lines.length > 0 && lines.length <= 6
+          && lines.every((l) => l && typeof l.text === 'string' && l.text.length > 0 && l.text.length <= 400 && typeof l.error === 'boolean');
+        const next = valid ? lines.map((l) => ({ text: l.text, error: l.error })) : [{ text: 'Brief and summary: state unreadable (daily-malformed).', error: true }];
+        if (JSON.stringify(next) !== JSON.stringify(st.daily)) { st.daily = next; if (!st.paused && !st.focusId) render(); }
+        return valid;
+      },
+      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null }),
+      root, sharkHost, convoLogHost, knowsHost,
     };
   }
 

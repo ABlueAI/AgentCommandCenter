@@ -59,7 +59,8 @@
    * Build the card for one task.
    * task: { state, title, answers?: [{ id, label, recommended? }], verdict?: 'READY TO MERGE' | 'NOT READY: ...',
    *         heldBy, repo, role, model, authority, branch, elapsed, latest }
-   * handlers: { [actionId]: (task, answerId?) => void }, for the actions a row has wired.
+   * handlers: { [actionId]: (task, answerId?, event) => void }, for the actions a row has wired; the
+   * click event is passed on so a caller can check it was Blue's own click (S81).
    * An unknown state is refused (throws), never drawn as another state.
    */
   function buildInFocusCard(doc, task, handlers) {
@@ -95,7 +96,7 @@
       b.setAttribute('type', 'button');
       b.setAttribute('data-action', id);
       const fn = hs[id];
-      if (typeof fn === 'function') b.addEventListener('click', () => fn(t, answerId));
+      if (typeof fn === 'function') b.addEventListener('click', (e) => fn(t, answerId, e));
       else { b.disabled = true; b.setAttribute('title', NOT_WIRED); }
       return b;
     };

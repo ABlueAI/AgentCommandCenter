@@ -511,7 +511,7 @@ async function main() {
         sleep: async (ms) => { clock += ms; }, now: () => new Date(clock), randomId: () => 'id1', onEvent: (e) => events.push(e),
         // S95: the core needs the build mode; full tilt here, so it never limits this suite's lanes.
         buildMode: () => require('../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, new Date(clock)) });
-      return { core, live, launches, writes, events, records: () => createEventLog({ dir: path.join(dir, 'log') }).readBack().records, advance: (ms) => { clock += ms; } };
+      return { core, codex, live, launches, writes, events, records: () => createEventLog({ dir: path.join(dir, 'log') }).readBack().records, advance: (ms) => { clock += ms; } };
     }
     const PLAN = (lanes) => ({ task_id: 'task-a', title: 'Second review', repo: 'AgentCommandCenter', lanes });
     const refused = (x, code) => x && x.refusal && x.refusal.code === code;
@@ -548,6 +548,10 @@ async function main() {
     assert(r.events.slice(before).filter((e) => e.type === 'codex_review').length === 1, 'the card is sent once, not on every tick');
     const rr = await r.core.handle('c1', 'read_receipt', { pane_id: 'pane-1' });
     assert(rr.ok && rr.ok.receipt_state === 'ok' && rr.ok.review_card === undefined, 'read_receipt answers the receipt; the card goes to Blue only');
+    const cf = rr.ok.codex_findings;
+    assert(cf && cf.review === 'passed' && cf.high === 1 && cf.low === 1 && cf.critical === 0 && cf.medium === 0 && cf.more === 0, 'S97: the Composer gets the review\'s state and its counts by severity');
+    assert(!JSON.stringify(rr.ok).includes('swallowed') && !JSON.stringify(rr.ok).includes('stale comment'), 'S97: no finding\'s words reach the Composer');
+    assert(r.core.openHeld('c1', rr.ok.words.variable_id).content.includes('the refusal is swallowed'), 'S97: they are held for Blue\'s card');
 
     // A failed review: red "Codex review failed", counted by the lane watch.
     const f = rig();
@@ -604,6 +608,20 @@ async function main() {
     fs.writeFileSync(mf.exit_file, '1');
     const mr = await m.core.handle('c1', 'read_receipt', { pane_id: 'pane-1' });
     assert(mr.ok.receipt_state === 'unreadable' && m.core.laneView('pane-1').failures === 1, 'read_receipt first still counts the failed review in the lane watch');
+    assert(mr.ok.codex_findings && mr.ok.codex_findings.review === 'failed', 'S97: a failed review reaches the Composer as "failed", never as a clean pass');
+    // S97: Mako's own failure to read the review (the adapter throws) is read again later, never held as Codex's
+    const t = rig();
+    const tf = await startReview(t);
+    fs.writeFileSync(tf.exit_file, '0'); // the review has ended, so the tick reads its receipt
+    const realReceipt = t.codex.receipt;
+    t.codex.receipt = async () => { throw new Error('the review folder is locked'); };
+    try { await t.core.tickWatch(); } finally { t.codex.receipt = realReceipt; }
+    assert(!t.events.some((e) => e.type === 'lane_held'), 'S97: a receipt read that throws holds no lane (Mako\'s own read error, not Codex\'s report)');
+    const u = rig();
+    await startReview(u);
+    const running = await u.core.handle('c1', 'read_receipt', { pane_id: 'pane-1' });
+    assert(running.ok && running.ok.receipt_state === 'none' && running.ok.codex_findings.review === 'running' && !('words' in running.ok) && !u.events.some((e) => e.type === 'held_words'),
+      'S97: a running review holds no words (its card is only Mako\'s own text)');
     await m.core.tickWatch();
     assert(m.core.laneView('pane-1').failures === 1 && cardsOf(m).filter((e) => e.card.state === 'failed').length === 1, 'and a later tick counts it and sends its card no second time');
     assert(!m.events.some((e) => e.type === 'rebrief_allowed'), 'a failed review offers no re-brief (it never takes one)');

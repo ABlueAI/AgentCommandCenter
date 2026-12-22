@@ -52,6 +52,30 @@ file's header comment names what was taken and what Mako changed. Record:
 | `app/hidden-ascii-scanner.js` | LlamaFirewall `LlamaFirewall/src/llamafirewall/scanners/hidden_ascii_scanner.py` (sha256 `6c7b8cb4ce64a7233cb865b9379cacfe8329652098909c444572c12f4dbf8c8e`), ported whole to JavaScript (S94; record: [docs/decisions/OSS-injection-defense.md](docs/decisions/OSS-injection-defense.md)) | MIT ([text](LICENSES/MIT-LlamaFirewall.txt)) | Copyright (c) Meta Platforms, Inc. and affiliates | [meta-llama/PurpleLlama@55ff24c](https://github.com/meta-llama/PurpleLlama/tree/55ff24c1baa317094bdde042c77bf5aac01eec84/LlamaFirewall) |
 | `app/hidden-ascii-scanner.test.js` | The 2 tests of LlamaFirewall `LlamaFirewall/tests/test_hidden_ascii_scanner.py` (sha256 `cd3f96ac16e77447b4844aa410b8631a292db2aa53c6a0d74034383d2a4f1277`), ported with their inputs and checks (S94) | MIT ([text](LICENSES/MIT-LlamaFirewall.txt)) | Copyright (c) Meta Platforms, Inc. and affiliates | [meta-llama/PurpleLlama@55ff24c](https://github.com/meta-llama/PurpleLlama/tree/55ff24c1baa317094bdde042c77bf5aac01eec84/LlamaFirewall) |
 
+**Shark noise (not confirmed).** `app/renderer/shark-renderer.js` is Blue's approved design's own
+code (S18, docs/DECISIONS.md D-162). Its shader functions `hash3` and `vnoise` (a hash and 3D value
+noise, used by `fbm`) are credited on the approved page to Inigo Quilez's 3D value noise, under MIT.
+That source and licence are **not verified**: the session that ported the code (PR #725) could not
+reach a primary source (Shadertoy and iquilezles.org are outside its network). The credit stays in
+the file's comment, and the functions are not swapped for another noise, because that would change
+the approved look. To confirm: open Inigo Quilez's Shadertoy shader "Noise - value - 3D" and his
+noise articles, compare the `hash` and `noise` functions with `hash3` and `vnoise`, and if they
+match and carry an MIT header, add a row to the table above with the shader's link, year and
+holder, and the licence text under `LICENSES/`.
+
+## Adapted code (`app/composer/`)
+
+Code ported from another project into one of Mako's own files. The file's header comment names what
+was taken and what Mako changed. Record:
+[docs/decisions/OSS-injection-defense.md](docs/decisions/OSS-injection-defense.md) (S92).
+
+| File | Upstream files | Licence | Copyright | Source (pinned) |
+|---|---|---|---|---|
+| `app/composer/trust-labels.js` | FIDES's label core in Microsoft Agent Framework: `python/packages/core/agent_framework/security.py` (the label classes, `combine_labels`, `check_confidentiality_allowed`, the variable store and reference, `store_untrusted_content`, the tool-policy parse, the policy decision and the tiered result label), ported to JavaScript (S92) | MIT ([text](LICENSES/MIT-agent-framework.txt)) | Copyright (c) Microsoft Corporation | [microsoft/agent-framework@3ed5159](https://github.com/microsoft/agent-framework/tree/3ed51591a9646c47822003546e7d618495e74a27) |
+| `app/composer/trust-labels.test.js` | The matching test cases of `python/packages/core/tests/test_security.py`, ported to plain node tests (S92) | MIT ([text](LICENSES/MIT-agent-framework.txt)) | Copyright (c) Microsoft Corporation | [microsoft/agent-framework@3ed5159](https://github.com/microsoft/agent-framework/tree/3ed51591a9646c47822003546e7d618495e74a27) |
+| `app/composer/held-words.js` | FIDES's hide-by-default in Microsoft Agent Framework: `python/packages/core/agent_framework/security.py` (`LabelTrackingFunctionMiddleware`'s `auto_hide_untrusted`, `hide_threshold`, `_should_hide` and `_hide_item`, with its variable metadata), ported to JavaScript (S97) | MIT ([text](LICENSES/MIT-agent-framework.txt)) | Copyright (c) Microsoft Corporation | [microsoft/agent-framework@e48a96e](https://github.com/microsoft/agent-framework/tree/e48a96ed0026881e20c1cace1cf514922aca7390) |
+| `app/composer/held-words.test.js` | `TestAutomaticHiding` from `python/packages/core/tests/test_security.py`, ported to plain node tests (S97) | MIT ([text](LICENSES/MIT-agent-framework.txt)) | Copyright (c) Microsoft Corporation | [microsoft/agent-framework@e48a96e](https://github.com/microsoft/agent-framework/tree/e48a96ed0026881e20c1cace1cf514922aca7390) |
+
 ## Adapted agent files (`.claude/agents/`)
 
 These project agents (S39 and S40) are edited copies of other projects' agent prompts, or, for
@@ -195,6 +219,7 @@ The test treats CRLF as LF for JavaScript, CSS and plain text; it hashes binary 
 | `app/renderer/vendor/xterm.js` | `14903579ff54664cd72f8e8699e6961a6272c21863ec1c3b118cdc8af5d4a972` |
 | `LICENSES/Apache-2.0.txt` | `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` |
 | `LICENSES/GPL-3.0.txt` | `3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986` |
+| `LICENSES/MIT-agent-framework.txt` | `646f8936b8ddcd14e13e578ff6857e368780b0d1a4f6066bee89211923a373e2` |
 | `LICENSES/MIT-ECC.txt` | `326146379f01bb137c0a5d3c54770c1aa31076705c8b88a7f6b26a460f6221b2` |
 | `LICENSES/MIT-LlamaFirewall.txt` | `da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93` |
 | `LICENSES/MIT-kokoro-bundle.txt` | `01fa396390f296fc111c9c6d4e88b0719d6fe0cbeaa3bb1dc276d49feba9e64e` |

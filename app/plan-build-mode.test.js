@@ -32,7 +32,7 @@ assert(row.sensitive === true, 'S95 is marked sensitive');
 // READY until a builder claims it; then IN PROGRESS with its PR (PR #667 builds it).
 assert(row.status && (row.status.kind === 'ready' || row.status.kind === 'running'), 'S95 is READY, or IN PROGRESS once built');
 assert(row.needs === 'S77, S78, S94 (lane A order)', 'S95 needs S77 and S78, and comes last in lane A, after S94 (one writer per file set)');
-assert(/Lane A \(S76, S77, S78, S79, S80, S83, then S91 to S94 from\s+2026-12-06, then S95 from 2026-12-09\)/.test(planText), 'the lane A order lists S95 last');
+assert(/Lane A \(S76, S77, S78, S79, S80, S83, then S91 to S94 from\s+2026-12-06, then S95 from 2026-12-09,\s+with\s+S97\s+between\s+S92\s+and\s+S93\s+from\s+2026-12-18;/.test(planText), 'the lane A order lists S95 last (S97 sits between S92 and S93, D-161)');
 const session = flat(row.session || '');
 for (const part of [
   'lanes (0 / up to 2 / up to 6)',
