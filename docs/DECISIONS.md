@@ -6,10 +6,11 @@ of editing an old one, and say which entry it replaces. Agents follow the newest
 ## 2026-12-22: Worker D's plan-row audit (D-168)
 
 Blue wrote this on 2026-12-22 in a comment on PR #674 (verified: comment 7961487137 by `ABlueAI`,
-created 17:48 UTC and never edited, read through the GitHub API). Worker D is one of the scheduled
-cloud workers (D-129) and owns the rows S03, S04, S05, S06, S13, S14, S31, S34 and S40. The verdicts
-below are proposed, pending Blue (PR #735); merging that PR approves them. 🤖 marks lines that are
-the builder's, not Blue's.
+created 17:48 UTC and never edited, read through the GitHub API). Worker D is a scheduled cloud
+routine ("Mako worker D") whose stored prompt lists the rows S03, S04, S05, S06, S13, S14, S31, S34
+and S40 as its own (not verified as Blue's words; Blue's own words here are only the #674
+comment). The verdicts below are proposed, pending Blue (PR #735); merging that PR approves
+them. 🤖 marks lines that are the builder's, not Blue's.
 
 | Decision | Blue's words |
 |---|---|
