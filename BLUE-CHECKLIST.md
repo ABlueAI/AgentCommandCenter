@@ -162,8 +162,9 @@ push" or "one more review run", so those are not listed here.
   2026-12-06, PR #424, and approved role prompt v3 and the test set on 2026-12-07, D-124): role
   prompt v3, and the 10 test tasks with their answer key, are in a private folder on your PC, outside the vault and the repo (D-124 rec 1). On S80's day the
   test set is re-based on a frozen snapshot and you confirm the swaps (about 10 minutes), and after
-  the first replay you score 3 calibration cards (about 10 minutes). S80 is `NEEDS BLUE` for them: once S79 and S85 have
-  merged, start S80's session yourself and hand them over there; hand the test set to S86's session
+  the first replay you score 3 calibration cards (about 10 minutes). You approved them on 2026-12-07 (D-124), and S80 has
+  started (PR #733) and waits for nothing from you (your words, 2026-12-22, on PR #729: "S80 has
+  started and waits for nothing from me."); hand the test set to S86's session
   too. Never on GitHub.
 - **The Composer scout report and study material** (S49, `NEEDS BLUE (the vault material the
   write-ups need)`): they are in your vault, so hand them to the session that writes S49's audit
