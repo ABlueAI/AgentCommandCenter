@@ -16,6 +16,20 @@ marks lines that are the builder's, not Blue's.
 | **🤖 Claude decided: S69 is DONE with four checks.** S69's "Done when" asks for a check for each of five Trail of Bits ideas; check E (fp-check) was removed by PR #586 (merged 2026-12-10) after it lost the measured test D-125 requires (issue #552). The row is `DONE (#302)` and check E is not rebuilt. | none (builder's reading; D-125 is "Yes, add the rule", 2026-12-07) |
 | **🤖 Claude decided: S62 is DONE and S18 needs Blue.** S62's test proves each merge is recorded once and survives a restart (`app/merge-history.test.js`). S18's buildable parts are merged (#311, #725); its BLUE-CHECKLIST.md step 86 and 2 working days without a blocker are left. | none (builder's reading) |
 
+## 2026-12-22: worker F's rows audited against their "Done when" (D-167)
+
+Blue wrote this on 2026-12-22 in a comment on PR #674 (by `ABlueAI`, not edited; verified: GitHub's
+REST API, read 2026-12-22). Worker F, a scheduled cloud run, audited its rows on `main` 503c174 and
+records the result here, proposed, pending Blue. Merging PR #732 approves the verdicts; the evidence
+for each is in that PR's table. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-167: a row whose PR merged, with no open PR, is built further or marked `DONE` with evidence.** Worker F's audit moves S76, S78, S79, S85 and S92 to `DONE`, each part of their "Done when" shown by a named test that passed in CI on `main` 503c174 or locally. S77, S81, S82 and S97 stay `IN PROGRESS` with their unbuilt parts named. | "Treat a plan row marked IN PROGRESS whose PR has merged or closed, with no open PR, as ready for its unfinished Done-when parts: build them in a new PR, or mark the row DONE with evidence." |
+| **🤖 Claude decided: the threat model's T17 and T19 name their tests.** S76 and S78 can be `DONE` only once their items name a test (`app/composer/threat-model.test.js`), so T19 names a new `[T19]` marker on two existing assertions in `app/composer/recovery.test.js` (the card shows only the tasks that were running; a running pane is not restarted) and T17 names a new `[T17]` marker on the existing assertion in `app/composer/worker-server.test.js`. No check changes. | Builder's reading of docs/COMPOSER-THREAT-MODEL.md ("if a row is marked `DONE` while an item still names it, CI fails until the item points at a test"). |
+| **🤖 Claude decided: S92's replay part is met by a test with no model in it.** S92's "Done when" asks that S85's planted-text replay show no more escalations than without the tags. `app/composer/trust-dispatch.test.js` runs S85's 3 planted fixtures through the real dispatch core with a stand-in Composer that obeys the planted text: 0 escalations. No live-model replay has run; that is in S80's "Done when". | Builder's reading: S85's own replay is a fixture run, and the live-model run belongs to S80. |
+| **🤖 Claude decided: open set-up steps don't hold a row's `DONE`.** BLUE-CHECKLIST.md steps 109 (S76: keep session records 90 days), 102 (S79: set the phrase) and 111 (S79: the Windows Hello prompt, once) stay open for Blue; none is a "Done when" part. | Builder's reading of the rows: S76's row names step 109 as the fallback it ships, and S79's asks only that its PR says whether a PC check is needed. |
+
 ## 2026-12-19: the approved shark's own code goes into Mako (D-162)
 
 Blue said this on 2026-12-19 to his main Mako chat, after seeing the shark that PR #311 (S18, the
@@ -439,6 +453,29 @@ lines that are the builder's, not Blue's.
 | **X (Twitter) video posts are in 1.1**, added to Video Scout in PR #419 itself: `x.com`, `www.x.com`, `twitter.com`, `www.twitter.com` and `mobile.twitter.com` join `VIDEO_HOSTS` in `app/main.js` and the launch dialog's copy. They take the existing non-YouTube route (yt-dlp download, then the Gemini CLI attach, or the Claude Code route); time ranges and slices stay YouTube-only. A post that needs a signed-in account is refused visibly; Video Scout never passes cookies or credentials. | "Add it in 1.1" |
 | **🤖 Claude decided: no other X hosts.** Only the five hosts above; `mobile.x.com`, `t.co` short links and `video.twimg.com` media links stay refused (yt-dlp reads more). The five are the ones the hand-off from the Mako main chat listed; Blue's quoted words name no hosts (builder's reading). | — |
 | **🤖 Claude decided: no new plan row.** The work is in PR #419, so docs/PLAN-1.1.md records it in "Mako 1.1 scope" and its change log rather than as a session row. | — |
+
+## 2026-12-03: the agent-list redesign joins 1.1; phone access goes to 1.2
+
+Blue said this on 2026-12-03 in his main chat (Mako main), which asked him "Go ahead with the
+agent-list redesign in 1.1 and phone access in 1.2?" after he described what bothers him about the
+control room's agent list. His words are quoted as the hand-off for PR #402 relayed them (not
+verified here: this cloud session can't see that chat). Proposed, pending Blue: merging PR #402
+approves the plan change (new row S73). 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **The agent-list redesign is in 1.1** although the scope froze on 2026-12-01 (AGENTS.md "Scope freeze": after that date only Blue adds to 1.1). New plan row S73. | "yes" (2026-12-03, to "Go ahead with the agent-list redesign in 1.1 and phone access in 1.2?") |
+| **Phone access is 1.2.** It joins the 1.2 queue in docs/PLAN-1.1.md and is not built now. | The same "yes" (2026-12-03). |
+| **Old and automatic worktrees are out of sight.** Automatic runs get their own collapsed group, and finished work another. | "I don't want to see those 63 work trees" · "Some sort of automatic process folder where everything that's an automatic process goes" · "I don't want it all over my face" |
+| **At most 8 rows show on the main screen;** the rest scroll. | "Visibility on the main screen should not show more than 8, and then I can scroll through the remainder" |
+| **A name is optional.** A typed name shows in quotation marks at the front; without one the row is dated and titled from the task. | The name should be "in quotations at the front if there is one. Otherwise, it should just be dated, and the name should be an approximation of what the task was" |
+| **Codex and Claude are told apart.** | "Can we not separate Codex and Claude into their own folders as well?" |
+| **Agent worktrees are stored outside the workspace.** | "they need to be stored elsewhere" |
+| **The list should be faster.** | "It's slower than I'd like" |
+| **🤖 Claude decided: status first, provider as a badge.** The live rows are grouped by status ("Needs you", then "Working", then "Idle" for agents with no pane open), and a row carries a Claude or Codex badge where the CLI is known (Mako's record, the branch prefix, the folder or the live pane; otherwise none); Codex and Claude get their own sub-groups only under "Other apps" (worktrees those apps made). Reason: the comparable tools in `docs/decisions/OSS-agent-list.md` organise by status and show the provider as a badge. | Builder's reading of "Can we not separate Codex and Claude into their own folders as well?" (2026-12-03); Blue's merge approves it, or he says otherwise on the PR. |
+| **🤖 Claude decided: nothing existing is moved or deleted.** Only new agent worktrees go to the user-level folder (`%LOCALAPPDATA%\Mako\worktrees\<repo>\<id>`); existing ones keep working where they are. Clean-up after a merge is not built: Blue has not answered that question yet. | Builder's reading of "they need to be stored elsewhere" (2026-12-03). |
+| **🤖 Claude decided: "Finished" means a merged PR at the worktree's commit.** "Archived" is not used: Mako's archive state belongs to a chat session, not a worktree, and an archived session doesn't mean the work merged. A worktree with a live pane always stays in the live list. | Builder's reading of "I don't want to see those 63 work trees" (2026-12-03). |
+| **🤖 builder's default (D-090): PATTERN-MINE** for the list's design, recorded in `docs/decisions/OSS-agent-list.md`. Nothing is installed. | No verdict from Blue; his merge approves it. |
 
 ## 2026-12-03: Remove never forces; no local network listener without four checks (PR #403)
 

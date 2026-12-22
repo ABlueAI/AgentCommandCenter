@@ -63,7 +63,7 @@ async function main() {
   const card = r.recoveryCard(rb, new Map(), { fencedRoles: FENCED, phraseCheck: false });
   const row = (task, lane) => card.tasks.find((t) => t.task_id === task && t.lane_id === lane);
   assert(card.show === true, 'the "this was running when Mako stopped" card shows');
-  assert(card.tasks.length === 5, 'every task still running at the kill is on the card, and only those');
+  assert(card.tasks.length === 5, '[T19] every task still running at the kill is on the card, and only those');
   assert(!row('task-done', 'lane-1'), 'a task whose turn had ended is not on the card');
   assert(row('task-build', 'lane-1').true_state === 'pane_gone', 'a working task whose pane died is "pane gone"');
   assert(row('task-build', 'lane-2').true_state === 'pane_gone' && row('task-build', 'lane-2').last_state === 'needs_you',
@@ -89,7 +89,7 @@ async function main() {
   assert(row2('task-build', 'lane-1').true_state === 'resumed', 'a running pane is "resumed"');
   assert(row2('task-build', 'lane-2').true_state === 'waiting_on_you', 'a running pane that waits on Blue is "waiting on you"');
   assert(row2('task-ci', 'lane-1').true_state === 'pane_gone', 'a pane reported gone is "pane gone"');
-  assert(!row2('task-build', 'lane-1').restart.ready, 'a running pane is not restarted');
+  assert(!row2('task-build', 'lane-1').restart.ready, '[T19] a running pane is not restarted');
 
   process.stdout.write('\nRestart decisions\n');
   const t = (tier, extra) => ({ task_id: 'x', lane_id: 'y', tier, session_id: '00000000-0000-4000-8000-000000000001', ...(extra || {}) });
