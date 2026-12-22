@@ -444,12 +444,20 @@ function validateVideoUrl(url) {
 const SETTING_KEYS = new Set([
   'projectsRoot', 'selectedRepo', 'theme', 'ttsVoice', 'ttsSpeed', 'authority',
   'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince', 'uiSharkFrameRate', 'agentGroupsOpen',
+  'railFavourites',
 ]);
 // S73: which collapsed groups of the agent list are open (app/renderer/agent-list.js GROUP_ORDER).
 const AGENT_LIST_GROUPS = ['automatic', 'other', 'finished'];
 function validAgentGroupsOpen(v) {
   return Array.isArray(v) && v.length <= AGENT_LIST_GROUPS.length
     && v.every((g) => AGENT_LIST_GROUPS.includes(g)) && new Set(v).size === v.length;
+}
+// S73 (D-100): the rail's favourite repos in Blue's order: repo paths, each once, at most 64 of at
+// most 1024 characters (the same shape as validFavourites in app/renderer/emblem-rail.js).
+function validRailFavourites(v) {
+  return Array.isArray(v) && v.length <= 64
+    && v.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 1024)
+    && new Set(v).size === v.length;
 }
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 const defaultSettings = () => ({ projectsRoot: DEFAULT_PROJECTS_ROOT, selectedRepo: '' });
@@ -480,6 +488,7 @@ function validSettingsShape(settings) {
     && typeof settings.projectsRoot === 'string' && !!settings.projectsRoot
     && (settings.selectedRepo === undefined || typeof settings.selectedRepo === 'string')
     && (settings.agentGroupsOpen === undefined || validAgentGroupsOpen(settings.agentGroupsOpen))
+    && (settings.railFavourites === undefined || validRailFavourites(settings.railFavourites))
     && (settings.vaultDir === undefined || typeof settings.vaultDir === 'string');
 }
 function loadSettings() { return readSettings(settingsPath()) ?? defaultSettings(); }

@@ -1317,6 +1317,25 @@ const LEDGER = 'admission-ledger.json';
         assert(readErr && /Invalid settings\.json/.test(readErr.message), 'a stored bad agentGroupsOpen is refused like any other invalid setting');
         fs.writeFileSync(settingsPath, savedText);
       }
+      {
+        // S73 (D-100): railFavourites holds repo paths, each once, at most 64 of at most 1024 characters.
+        const savedText = fs.readFileSync(settingsPath, 'utf8');
+        for (const [value, what] of [[[repo, repo], 'a repeated repo'], [[''], 'an empty value'], [[7], 'a number'],
+          [['x'.repeat(1025)], 'a value over 1024 characters'], [Array.from({ length: 65 }, (_, i) => `r${i}`), '65 favourites'],
+          [repo, 'a value that is not a list']]) {
+          let err;
+          try { await saveSettings(trusted, { railFavourites: value }); } catch (e) { err = e; }
+          assert(err && /invalid-setting-value/.test(err.message) && fs.readFileSync(settingsPath, 'utf8') === savedText,
+            `railFavourites: ${what} is refused with invalid-setting-value and nothing is written`);
+        }
+        const okFav = await saveSettings(trusted, { railFavourites: [repo, 'D:\\Other\\repo'] });
+        assert(JSON.stringify(okFav.railFavourites) === JSON.stringify([repo, 'D:\\Other\\repo']), 'a valid favourites list saves in its order');
+        fs.writeFileSync(settingsPath, JSON.stringify(Object.assign(JSON.parse(savedText), { railFavourites: [repo, repo] })));
+        let readErr;
+        try { await r.record.handled.get('get-settings')(trusted); } catch (e) { readErr = e; }
+        assert(readErr && /Invalid settings\.json/.test(readErr.message), 'a stored bad railFavourites is refused like any other invalid setting');
+        fs.writeFileSync(settingsPath, savedText);
+      }
 
       allowReviewGit = true;
       const reviewDiff = r.record.handled.get('review-diff');
