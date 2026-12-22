@@ -11,6 +11,14 @@
 
 const { app, BrowserWindow, ipcMain, session } = require('electron');
 const path = require('path');
+const fs = require('fs');
+const os = require('os');
+// S82: "What Mako knows" runs on the REAL main-side modules over a fixture vault on disk; only the
+// sender gate (always trusted here), the folder picker and the OS opener are stand-ins.
+const { createVaultKnows } = require('./composer/vault-knows');
+const { createTopics } = require('./composer/topics');
+const { createKnowsIpc } = require('./composer/knows-ipc');
+const { createDailyNotes } = require('./composer/daily-notes');
 
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -22,6 +30,18 @@ app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 const INDEX_FILE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD_FILE = path.join(__dirname, 'preload.js');
 const STEP_TIMEOUT_MS = 30000;
+// Pictures of the real brain tab for a person to compare with the approved shark: set MAKO_SHOT_DIR
+// to a folder and the harness writes PNGs there (empty, then with live tasks). Nothing otherwise.
+const SHOT_DIR = process.env.MAKO_SHOT_DIR || '';
+const shots = [];
+async function shot(name) {
+  if (!SHOT_DIR) return;
+  const img = await win.webContents.capturePage();
+  if (img.isEmpty()) { shots.push(`${name}: empty capture, not written`); process.stderr.write(`[brain-harness] picture ${name} came back empty\n`); return; }
+  fs.mkdirSync(SHOT_DIR, { recursive: true });
+  fs.writeFileSync(path.join(SHOT_DIR, `${name}.png`), img.toPNG());
+  shots.push(`${name}: written`);
+}
 
 const ipc = { ptyStart: [], ptyWrite: [], ptyKill: [] };
 let paneSequence = 0;
@@ -61,6 +81,15 @@ const PERMISSION = [
 const QUESTION = ['Which store should the history use?', '❯ 1. Adapter', '  2. Port', ''].join('\r\n');
 
 function send(channel, payload) { win.webContents.send(channel, payload); }
+// S81: Blue's own click. A real mouse event through Electron's input pipeline (isTrusted in the
+// page), unlike el.click() from executeJavaScript, which a permission card must refuse.
+async function realClick(selector) {
+  const at = await run(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center', inline: 'center' }); const b = el.getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`);
+  if (!at) throw new Error(`realClick: nothing matches ${selector}`);
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
+  win.webContents.sendInputEvent({ type: 'mouseDown', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+  win.webContents.sendInputEvent({ type: 'mouseUp', x: at.x, y: at.y, button: 'left', clickCount: 1 });
+}
 
 async function open(name, settings) {
   progress(`${name}: loading`);
@@ -95,12 +124,18 @@ async function scenarioStage() {
   const out = {};
   out.mounted = await run(`!!document.getElementById('makoStage') && !!document.getElementById('makoConvo') && !!document.getElementById('makoBrainRight')`);
   out.emptyText = await run(`document.getElementById('makoStageField').textContent`);
+  // S81: the drawn conversation from the event log (composer-log-read), as text only.
+  await run(`window.__t.waitFor(() => document.querySelectorAll('#makoConvoLog [data-entry]').length >= 4)`);
+  out.convo = await run(`[...document.querySelectorAll('#makoConvoLog [data-entry]')].map((n) => ({ entry: n.getAttribute('data-entry'), from: n.getAttribute('data-from'), text: n.textContent }))`);
+  out.convoImgs = await run(`document.querySelectorAll('#makoConvoLog img').length`);
+  out.convoXss = await run(`window.__convoXss === 1`);
   await run(`window.__t.waitFor(() => !/Loading/.test(document.getElementById('makoSharkNote').textContent))`);
   out.sharkNote = await run(`document.getElementById('makoSharkNote').textContent`);
   // The shark: it draws on the brain tab (or refuses visibly, with its reason), and stops on another tab.
   await run(`window.__t.waitFor(() => (typeof sharkClock !== 'undefined' && sharkClock) || /can't draw/.test(document.getElementById('makoSharkNote').textContent), 12000)`);
   out.sharkStarted = await run(`!!(typeof sharkClock !== 'undefined' && sharkClock)`);
   out.sharkNoteAfter = await run(`document.getElementById('makoSharkNote').textContent`);
+  if (out.sharkStarted) { await sleep(600); await shot('brain-tab-empty'); } else if (SHOT_DIR) shots.push('brain-tab-empty: skipped, the shark did not start');
   if (out.sharkStarted) {
     // What this machine's window allows: a CI desktop can report the page hidden, or never run
     // requestAnimationFrame, and then the clock rightly draws nothing. Recorded so the test can say
@@ -144,6 +179,33 @@ async function scenarioStage() {
     await run(`window.__t.waitFor(() => sharkClock.state().frames > ${r0}, 2000)`);
     out.stillFramesAfterResize = (await run(`sharkClock.state().frames`)) - r0;
     out.stillRunningAfterResize = await run(`sharkClock.state().running`);
+    // Blue can grab the shark on the real tab: a free point of the stage hits the canvas (the lines,
+    // nodes and label sit above it but leave room), and a real drag there draws a new still frame
+    // under reduced motion (onView wakes the stopped clock).
+    out.dragPoint = await run(`(() => {
+      const f = document.getElementById('makoStageField').getBoundingClientRect();
+      const c = document.querySelector('#makoSharkHost canvas');
+      for (const [fx, fy] of [[0.5, 0.35], [0.5, 0.25], [0.35, 0.4], [0.65, 0.4], [0.5, 0.5], [0.3, 0.6], [0.7, 0.6]]) {
+        const x = Math.round(f.left + f.width * fx), y = Math.round(f.top + f.height * fy);
+        if (y > 0 && y < window.innerHeight && document.elementFromPoint(x, y) === c) return { x, y };
+      }
+      return null;
+    })()`);
+    if (out.dragPoint) {
+      const { x, y } = out.dragPoint;
+      const d0 = await run(`sharkClock.state().frames`);
+      for (const e of [{ type: 'mouseMove', x, y }, { type: 'mouseDown', x, y, button: 'left', clickCount: 1 },
+        { type: 'mouseMove', x: x + 60, y: y + 10, button: 'left' }, { type: 'mouseMove', x: x + 120, y: y + 20, button: 'left' },
+        { type: 'mouseUp', x: x + 120, y: y + 20, button: 'left', clickCount: 1 }]) { win.webContents.sendInputEvent(e); await sleep(40); }
+      await run(`window.__t.waitFor(() => sharkClock.state().frames > ${d0}, 2000)`);
+      out.dragFrames = (await run(`sharkClock.state().frames`)) - d0;
+      // Back to the approved view (a real double-click), so later pictures show it unturned.
+      const r1 = await run(`sharkClock.state().frames`);
+      for (const e of [{ type: 'mouseDown', x, y, button: 'left', clickCount: 1 }, { type: 'mouseUp', x, y, button: 'left', clickCount: 1 },
+        { type: 'mouseDown', x, y, button: 'left', clickCount: 2 }, { type: 'mouseUp', x, y, button: 'left', clickCount: 2 }]) { win.webContents.sendInputEvent(e); await sleep(40); }
+      await run(`window.__t.waitFor(() => sharkClock.state().frames > ${r1}, 2000)`);
+      out.resetFrames = (await run(`sharkClock.state().frames`)) - r1;
+    }
     win.setContentSize(w0, h0px);
     await dbg.sendCommand('Emulation.setEmulatedMedia', { features: [] });
     dbg.detach();
@@ -162,6 +224,7 @@ async function scenarioStage() {
   send('pane-status-view', { paneId: ids[0], state: 'attention' });
   await run(`document.getElementById('makoTab-brain').click(); window.__t.waitFor(() => window.__t.nodes().length === 3 && document.querySelectorAll('#makoConvoCards article').length === 2)`);
   out.nodes = await run(`window.__t.nodes()`);
+  await sleep(600); await shot('brain-tab-live-tasks');
   out.counts = await run(`document.getElementById('makoStageCounts').textContent`);
   out.lines = await run(`Array.from(document.querySelectorAll('#makoStageLines line')).map((l) => ({ state: l.getAttribute('data-line'), dash: getComputedStyle(l).strokeDasharray }))`);
   out.cards = await run(`Array.from(document.querySelectorAll('#makoConvoCards article')).map((a) => ({ kind: a.getAttribute('data-kind'), cls: a.className, text: a.textContent.slice(0, 300) }))`);
@@ -171,7 +234,12 @@ async function scenarioStage() {
   // A card answer reaches the pane.
   const w0 = ipc.ptyWrite.length;
   out.allowOnceButtons = await run(`document.querySelectorAll('#makoConvoCards article[data-kind=permission] [data-action=allowOnce]').length`);
+  // S81: a synthetic click (code in the page) never answers a permission card.
   await run(`document.querySelector('#makoConvoCards article[data-kind=permission] [data-action=deny]').click(); true`);
+  await sleep(150);
+  out.syntheticDenyWrites = ipc.ptyWrite.slice(w0);
+  out.syntheticDenyNotice = await run(`document.getElementById('makoStageFindStatus').textContent`);
+  await realClick('#makoConvoCards article[data-kind=permission] [data-action=deny]');
   await sleep(150);
   await run(`document.querySelector('#makoConvoCards article[data-kind=question] [data-answer="opt-2"]').click(); true`);
   await sleep(150);
@@ -179,7 +247,7 @@ async function scenarioStage() {
 
   // A second Deny on the same prompt sends nothing (one answer per prompt).
   const wDup = ipc.ptyWrite.length;
-  await run(`(() => { const b = document.querySelector('#makoConvoCards article[data-kind=permission] [data-action=deny]'); if (b) b.click(); return true; })()`);
+  if (await run(`!!document.querySelector('#makoConvoCards article[data-kind=permission] [data-action=deny]')`)) await realClick('#makoConvoCards article[data-kind=permission] [data-action=deny]');
   await sleep(150);
   out.duplicateWrites = ipc.ptyWrite.slice(wDup);
   // The pane moves on: it works, then asks a new permission for another command.
@@ -197,6 +265,9 @@ async function scenarioStage() {
   out.focusState = await run(`(() => { const c = document.querySelector('#makoBrainRight .mk-infocus'); return c ? c.getAttribute('data-state') : null; })()`);
   const w1 = ipc.ptyWrite.length;
   await run(`document.querySelector('#makoBrainRight [data-action=deny]').click(); true`);
+  await sleep(150);
+  out.syntheticFocusDenyWrites = ipc.ptyWrite.slice(w1);
+  await realClick('#makoBrainRight [data-action=deny]');
   await sleep(150);
   out.denyWrites = ipc.ptyWrite.slice(w1);
   await run(`document.querySelector('#makoBrainRight [data-action=backToRightNow]').click(); true`);
@@ -249,6 +320,90 @@ async function scenarioStage() {
   return out;
 }
 
+// S82: a fixture vault with a brief for today, a decision, a session note with an Unsure line and a
+// planted note for search. Removed when the harness ends.
+const knowsFixture = { root: null, dir: '', opened: [], today: '' };
+let harnessDaily = null; // S84's jobs (daily-notes.js), wired with the knows channels below
+function makeKnowsVault() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-brain-knows-'));
+  const vault = path.join(root, 'Vault');
+  const put = (rel, text) => { const f = path.join(vault, ...rel.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+  const d = new Date();
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  put(`Mako/Briefs/${today}.md`, '# Morning brief\n- First: the harness brief line\n');
+  // Dated today: the panel shows the 12 newest decisions, the app's own docs/DECISIONS.md included,
+  // so a fixed past date drops off the list as the real log grows.
+  put('Mako/Decisions.md', `- ${today} · The harness decision line\n`);
+  put('Mako/Tasks/2026-12/2026-12-08 A-1 Harness task.md', '---\ntitle: Harness task note\ndate: 2026-12-08\n---\n\n## Unsure\n- The harness unsure line\n');
+  put('Notes/Planted.md', 'the axolotl almanac\n');
+  knowsFixture.root = root;
+  knowsFixture.dir = vault;
+  knowsFixture.today = today;
+}
+const DISPATCH_BRIEF = `Add captions to Video Scout\n${'Context for the worker, long enough for the brief schema. '.repeat(5)}`;
+
+async function scenarioKnows() {
+  makeKnowsVault();
+  // S84: one check writes each job's latest note (the brief, if today's isn't in the fixture yet,
+  // and the evening summary), as the app's start-up check does.
+  const daily = await harnessDaily.tick();
+  control.logRecords = [
+    { v: 1, seq: 1, at: '2026-12-09T09:00:00Z', kind: 'intent', action: 'start', task_id: 'video', lane_id: 'lane-a', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 2, brief: DISPATCH_BRIEF, repo: 'AgentCommandCenter' },
+    { v: 1, seq: 2, at: '2026-12-09T09:00:05Z', kind: 'state', task_id: 'video', lane_id: 'lane-a', pane_id: 'pane-a', to: 'working' },
+  ];
+  await open('knows', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiLayout: 'tabs', uiTab: 'brain' });
+  const out = {};
+  await run(`document.getElementById('makoTab-brain').click(); window.__t.waitFor(() => !document.getElementById('makoShark').disabled)`);
+  out.sharkTitle = await run(`document.getElementById('makoShark').getAttribute('title')`);
+  // A click from code must not open it; Blue's real click does.
+  await run(`document.getElementById('makoShark').click(); true`);
+  await sleep(150);
+  out.hiddenAfterCodeClick = await run(`document.getElementById('makoKnows').hidden`);
+  await realClick('#makoShark');
+  await run(`window.__t.waitFor(() => !document.getElementById('makoKnows').hidden && document.querySelectorAll('#makoKnows [data-section]').length >= 6)`);
+  out.sections = await run(`[...document.querySelectorAll('#makoKnows [data-section]')].map((n) => n.getAttribute('data-section'))`);
+  // S84: "Right now" shows both jobs' states (refreshed when the tab is shown).
+  await run(`window.dispatchEvent(new Event('mako-shell-change')); window.__t.waitFor(() => /Evening summary 22:00/.test((document.getElementById('makoRightNowDaily') || {}).textContent || ''))`);
+  out.rightNowDaily = await run(`document.getElementById('makoRightNowDaily').textContent`);
+  out.dailyStatus = daily;
+  out.panelText = await run(`document.getElementById('makoKnows').textContent`);
+  out.decisionDate = knowsFixture.today;
+  out.links = await run(`[...document.querySelectorAll('#makoKnows [data-link]')].map((n) => n.getAttribute('data-link'))`);
+  // Search finds the planted note (typed value, then Blue's click on Search).
+  await run(`document.querySelector('#makoKnows .mk-knows-query').value = 'axolotl'; true`);
+  await realClick('#makoKnows .mk-knows-search button[type=submit]');
+  await run(`window.__t.waitFor(() => /axolotl/.test(document.querySelector('#makoKnows .mk-knows-results-host').textContent))`);
+  out.searchText = await run(`document.querySelector('#makoKnows .mk-knows-results-host').textContent`);
+  // Open a line: it reaches main as Obsidian's open-by-path for that file.
+  await realClick('#makoKnows .mk-knows-results-host [data-link]');
+  const until = Date.now() + 5000;
+  while (!knowsFixture.opened.length && Date.now() < until) await sleep(25);
+  out.opened = knowsFixture.opened.slice();
+  out.plantedPath = path.join(fs.realpathSync(knowsFixture.dir), 'Notes', 'Planted.md');
+  // "new topic" by phrase, typed in the panel's box.
+  await run(`document.querySelector('#makoKnows .mk-topic-input').value = 'new topic: Harness topic'; true`);
+  await realClick('#makoKnows .mk-topic-phrase button[type=submit]');
+  await run(`window.__t.waitFor(() => /Harness topic/.test(document.getElementById('makoKnows').textContent) && document.querySelector('#makoKnows [data-topic="harness-topic"]'))`);
+  out.topicNote = fs.existsSync(path.join(knowsFixture.dir, 'Mako', 'Topics', 'harness-topic.md'));
+  out.topicIndex = fs.readFileSync(path.join(knowsFixture.dir, 'Mako', 'Topics.md'), 'utf8').includes('Harness topic');
+  // The control room: Topics and the dispatch log in its Logs view.
+  await run(`document.getElementById('makoTab-control').click(); switchTab('logs'); controlDispatchRefresh(); true`);
+  await run(`window.__t.waitFor(() => document.querySelectorAll('#controlDispatchLog .mk-dispatch-row').length >= 1 && /Harness topic/.test(document.getElementById('controlTopics').textContent))`);
+  out.dispatchRows = await run(`[...document.querySelectorAll('#controlDispatchLog .mk-dispatch-row')].map((n) => n.textContent)`);
+  out.controlTopics = await run(`document.getElementById('controlTopics').textContent`);
+  // A vault that is missing: "Vault not readable" with the path and reason, never an empty panel.
+  knowsFixture.dir = path.join(knowsFixture.root, 'gone');
+  await run(`document.getElementById('makoTab-brain').click(); knowsToggle(false); true`);
+  await realClick('#makoShark');
+  await run(`window.__t.waitFor(() => document.querySelector('#makoKnows [data-knows=refused]'))`);
+  out.refusedText = await run(`document.querySelector('#makoKnows [data-knows=refused]').textContent`);
+  out.missingPath = knowsFixture.dir;
+  control.logRecords = null;
+  await park();
+  try { fs.rmSync(knowsFixture.root, { recursive: true, force: true }); } catch { /* temp folder; the OS clears it */ }
+  return out;
+}
+
 app.whenReady().then(async () => {
   const ses = session.fromPartition('brain-app-harness', { cache: false });
   ses.webRequest.onBeforeRequest((details, callback) => {
@@ -280,6 +435,52 @@ app.whenReady().then(async () => {
   ipcMain.handle('clipboard-read', () => ({ ok: true, text: '' }));
   ipcMain.handle('clipboard-write', () => ({ ok: true }));
   ipcMain.handle('open-external', () => ({ ok: true }));
+  // S81: the Composer's event log as main's composer-log-read answers it (app/composer/log-ipc.js).
+  // The Composer's reply carries markup, which must be drawn as text; one line could not be read.
+  ipcMain.handle('composer-log-read', () => (control.logRecords ? { ok: true, unreadable: 0, truncated: false, records: control.logRecords } : {
+    ok: true,
+    unreadable: 1,
+    truncated: false,
+    records: [
+      { v: 1, seq: 1, at: '2026-12-08T12:00:00Z', kind: 'message', from: 'blue', text: 'Fix the login page' },
+      { v: 1, seq: 2, at: '2026-12-08T12:00:05Z', kind: 'message', from: 'composer', text: '<img src=x onerror="window.__convoXss=1">Two lanes' },
+      { v: 1, seq: 3, at: '2026-12-08T12:00:09Z', kind: 'receipt', pane_id: 'pane-a', receipt_state: 'none' },
+    ],
+  }));
+  // S82: the knows-* and topics-phrase channels, as main.js wires them (knows-ipc.js).
+  const knows = createVaultKnows({ fs, now: () => new Date(), getVaultDir: () => knowsFixture.dir, getRepoDecisionsFile: () => path.join(__dirname, '..', 'docs', 'DECISIONS.md') });
+  const topics = createTopics({ fs, now: () => new Date(), openVault: () => knows.openVault() });
+  // S84: the real jobs over the fixture vault; only GitHub is a stand-in (one open PR, one merge).
+  harnessDaily = createDailyNotes({
+    fs, now: () => Date.now(), openVault: () => knows.openVault(),
+    readUsage: () => ({ ok: false, reason: 'usage-file-missing' }),
+    fetch: async (url) => {
+      const u = new URL(url);
+      const json = (body) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => body, text: async () => JSON.stringify(body) });
+      if (/\/files$/.test(u.pathname)) return json([{ filename: 'docs/decisions/OSS-harness.md' }]);
+      if (u.searchParams.get('state') === 'open') return json([{ number: 41, title: 'Harness open PR', draft: false, labels: [], user: { login: 'ABlueAgent' }, head: { repo: { full_name: 'ABlueAI/AgentCommandCenter' } } }]);
+      // Noon on the latest evening summary's day, so it falls inside that summary's 7:30 to 22:00.
+      const d = new Date();
+      if (d.getHours() < 22) d.setDate(d.getDate() - 1);
+      d.setHours(12, 0, 0, 0);
+      const at = d.toISOString();
+      return json([{ number: 40, title: 'Harness merged PR', merged_at: at, updated_at: at, labels: [], user: { login: 'ABlueAgent' } }]);
+    },
+  });
+  const knowsIpc = createKnowsIpc({
+    assessSender: () => ({ ok: true }),
+    knows,
+    topics,
+    daily: harnessDaily,
+    openExternal: async (url) => { knowsFixture.opened.push(url); },
+    saveVaultDir: () => {},
+    chooseFolder: async () => null,
+  });
+  ipcMain.handle('knows-read', (e, what) => knowsIpc.handleRead(e, what));
+  ipcMain.handle('knows-search', (e, query) => knowsIpc.handleSearch(e, query));
+  ipcMain.handle('knows-open', (e, link) => knowsIpc.handleOpen(e, link));
+  ipcMain.handle('knows-choose-vault', (e) => knowsIpc.handleChooseVault(e));
+  ipcMain.handle('topics-phrase', (e, text) => knowsIpc.handlePhrase(e, text));
 
   win = new BrowserWindow({
     show: false, width: 1440, height: 900,
@@ -296,11 +497,11 @@ app.whenReady().then(async () => {
     process.stdout.write(JSON.stringify({ ok: false, fatal: { scenario: 'watchdog', error: 'over budget' }, scenarios }) + '\n');
     app.exit(1);
   }, 3 * 60 * 1000);
-  for (const [name, fn] of [['stage', scenarioStage]]) {
+  for (const [name, fn] of [['stage', scenarioStage], ['knows', scenarioKnows]]) {
     try { scenarios[name] = await fn(); progress(`${name}: done`); }
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
   }
   clearTimeout(watchdog);
-  process.stdout.write(JSON.stringify({ ok: fatal === null, fatal, scenarios, remote, consoleErrors: consoleErrors.slice(0, 50) }) + '\n');
+  process.stdout.write(JSON.stringify({ ok: fatal === null, fatal, scenarios, remote, shots, consoleErrors: consoleErrors.slice(0, 50) }) + '\n');
   app.exit(fatal === null ? 0 : 1);
 });

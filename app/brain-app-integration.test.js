@@ -16,7 +16,10 @@
 // The shark runs on software WebGL here (SwiftShader, harness only). Its state timing, reduced
 // motion and the 30 fps rule are unit-tested in renderer/shark-shape.test.js; the 30 fps frame
 // time full screen and a real Claude Code permission prompt are Blue's batched PC check
-// (BLUE-CHECKLIST.md). Not built yet: "What Mako knows".
+// (BLUE-CHECKLIST.md). S82: the shark opens "What Mako knows" on Blue's real click (not a click
+// from code) with every section from a fixture vault; search finds a planted note; a line opens as
+// Obsidian's open-by-path; "new topic" by phrase writes the note and the index; the control room
+// shows the Topics list and the dispatch log; a missing vault is named with its path and reason.
 
 const { spawnSync } = require('child_process');
 const path = require('path');
@@ -54,6 +57,15 @@ const S = (report.scenarios || {}).stage || {};
 process.stdout.write('\nthe stage: nodes from live panes, more urgent higher\n');
 assert(S.mounted === true, 'stage, conversation and right panel are mounted in the brain frame');
 assert(/No live tasks/.test(S.emptyText || ''), 'with no panes the stage says so');
+process.stdout.write('\nS81: the drawn conversation from the event log\n');
+const convo = S.convo || [];
+eq(convo.map((c) => c.entry), ['message', 'message', 'receipt', 'unreadable'], 'the log draws as two messages, a receipt mark and the unreadable count');
+assert(convo[0] && convo[0].from === 'blue' && /Fix the login page/.test(convo[0].text), "Blue's message is drawn as his");
+assert(convo[1] && convo[1].from === 'composer' && /<img src=x/.test(convo[1].text), "the Composer's reply is drawn as text, markup and all");
+eq(S.convoImgs, 0, 'no element is made from a record\'s text');
+eq(S.convoXss, false, 'no script ran from a record\'s text');
+assert(convo[2] && /pane-a: no receipt/.test(convo[2].text), 'a missing receipt is shown');
+assert(convo[3] && /1 log record couldn't be read/.test(convo[3].text), 'a line the reader could not parse is counted, never dropped');
 assert(/^Shape B3 \(Heavy\) loaded/.test(S.sharkNote || ''), `the shark's shape file loads in the real app (got ${JSON.stringify(S.sharkNote)})`);
 eq((S.paneIds || []).length, 3, 'three panes started');
 const nodes = S.nodes || [];
@@ -75,11 +87,14 @@ eq(S.needsToken, '#f2606b', 'which is the status-needs token');
 assert(perm && /Mako never answers this for you/.test(perm.text), 'with "Mako never answers this for you"');
 assert(cards.some((c) => c.kind === 'question' && /Which store/.test(c.text)), 'the question shows as a question card');
 eq(S.allowOnceButtons, 0, 'the permission card has no Allow once: approving happens in the pane');
+eq(S.syntheticDenyWrites, [], 'S81: a synthetic Deny click (code in the page) sends nothing to the pane');
+assert(/^Not sent: not-blue/.test(S.syntheticDenyNotice || ''), `and says why (got ${JSON.stringify(S.syntheticDenyNotice)})`);
 eq(S.writes, [{ id: p1, data: '\u001b' }, { id: p2, data: '2' }], 'Deny reached its pane as Esc and an answer as its digit, at the IPC boundary');
 eq(S.duplicateWrites, [], 'a second Deny on the same prompt sends nothing');
 eq(S.newPermissionShown, true, 'when the pane asks again, the new card shows the new command');
 eq(S.oldCommandOnNewCard, false, 'and not the answered request above it on the screen (read from where the pane last started working)');
 eq(S.focusState, 'permission', 'a click on a node opens the In-focus card in its state');
+eq(S.syntheticFocusDenyWrites, [], 'S81: a synthetic Deny on the In-focus card sends nothing');
 eq(S.denyWrites, [{ id: p1, data: '\u001b' }], 'Deny on the In-focus card reached the pane as Esc');
 assert(S.rightNow === true, 'Back to Right now shows the counts');
 
@@ -125,9 +140,40 @@ if (windowLive) {
   // Codex's finding on d832b28: a resize clears the canvas, so it must wake the stopped clock.
   eq(S.stillRunningBefore, false, 'reduced motion: the clock has stopped after its still frame');
   assert(S.stillFramesAfterResize >= 1, `reduced motion: a window resize redraws the still shark (${S.stillFramesAfterResize} frames)`);
+  assert(S.dragPoint !== null && S.dragPoint !== undefined, 'a free point of the stage reaches the shark\'s canvas (the lines, nodes and label leave it room)');
+  assert(S.dragFrames >= 1, `reduced motion: a real drag on the brain tab draws a new still frame (${S.dragFrames} frames)`);
+  assert(S.resetFrames >= 1, `a real double-click resets the view and draws it (${S.resetFrames} frames)`);
+  if (report.shots && report.shots.length) process.stdout.write(`  pictures: ${report.shots.join('; ')}\n`);
   eq(S.stillRunningAfterResize, false, 'and the clock stops again after that one frame');
 } else {
   process.stdout.write('  (window hidden on this runner: the still-frame redraw after a resize is not observable here)\n');
+}
+
+process.stdout.write('\nS82: "What Mako knows", Topics and the dispatch log\n');
+{
+  const K = (report.scenarios || {}).knows || {};
+  eq(K.sharkTitle, 'What Mako knows', 'the shark is a live button titled "What Mako knows"');
+  eq(K.hiddenAfterCodeClick, true, 'a click from code does not open the panel');
+  eq(K.sections, ['brief', 'summary', 'decisions', 'sessions', 'unsure', 'topics', 'search'], "Blue's click opens it with every section");
+  // S84: the real jobs ran over the fixture vault (GitHub a stand-in) and show in both panels.
+  const D = K.dailyStatus || {};
+  eq([D.ok, (D.jobs || []).map((j) => j.id)], [true, ['brief', 'summary']], 'S84: both jobs report a state');
+  assert((D.jobs || []).every((j) => ['done', 'late'].includes(j.state)), `S84: each job wrote its latest note (${JSON.stringify(D.jobs)})`);
+  assert(/Morning brief 07:30/.test(K.rightNowDaily || '') && /Evening summary 22:00/.test(K.rightNowDaily || ''), '"Right now" shows the brief\'s and the summary\'s states');
+  assert(/Evening summary, \d{4}-\d{2}-\d{2}/.test(K.panelText || '') && (K.panelText || '').includes('#40 "Harness merged PR"'), '"What Mako knows" shows the evening summary with its merged PR');
+  const text = K.panelText || '';
+  assert(text.includes('First: the harness brief line'), "today's brief from the fixture vault");
+  assert(/^\d{4}-\d{2}-\d{2}$/.test(K.decisionDate || '') && text.includes(`${K.decisionDate} · The harness decision line`),
+    `a decision with its date (dated ${K.decisionDate}, today, so the real log's newer entries never push it off)`);
+  assert(text.includes('Harness task note'), 'a session note');
+  assert(text.includes('The harness unsure line'), '"What Mako is unsure of"');
+  assert((K.links || []).includes('Mako/Tasks/2026-12/2026-12-08 A-1 Harness task.md'), 'lines link their real files');
+  assert(/Notes\/Planted: the axolotl almanac/.test(K.searchText || ''), 'search finds the planted note');
+  eq(K.opened, [`obsidian://open?path=${encodeURIComponent(K.plantedPath || '')}`], 'Open reaches main as Obsidian open-by-path for that file');
+  eq([K.topicNote, K.topicIndex], [true, true], '"new topic" by phrase writes the topic note and the index');
+  assert((K.dispatchRows || []).length === 1 && /Started video \/ lane-a in AgentCommandCenter/.test(K.dispatchRows[0]) && /claude opus-5\.5, high/.test(K.dispatchRows[0]) && /Why: Add captions to Video Scout/.test(K.dispatchRows[0]) && /Tier 2/.test(K.dispatchRows[0]) && /Now: working/.test(K.dispatchRows[0]), 'the dispatch log lists the start with its model, who and why');
+  assert(/Harness topic · working/.test(K.controlTopics || ''), 'the control room lists the topic');
+  assert(/Vault not readable\./.test(K.refusedText || '') && (K.refusedText || '').includes(`Folder: ${K.missingPath}`) && /Reason: ENOENT/.test(K.refusedText || ''), 'a missing vault: "Vault not readable" with its path and reason');
 }
 
 process.stdout.write('\nnothing reached the network, and no renderer errors\n');

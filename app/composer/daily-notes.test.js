@@ -1,0 +1,482 @@
+'use strict';
+// Run: node app/composer/daily-notes.test.js
+// S84: the morning brief and the evening summary (daily-notes.js), against fixture GitHub data, a
+// fake clock (UTC, so the test doesn't depend on the PC's time zone) and a temporary vault.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const dn = require('./daily-notes');
+const commander = require('../commander-read');
+
+let passed = 0, failed = 0;
+function assert(cond, label) { if (cond) { passed += 1; } else { failed += 1; console.error(`FAIL: ${label}`); } }
+const eq = (a, b, label) => assert(JSON.stringify(a) === JSON.stringify(b), `${label} (got ${JSON.stringify(a)}, want ${JSON.stringify(b)})`);
+
+const UTC = {
+  parts(ms) { const t = new Date(ms); return { y: t.getUTCFullYear(), mo: t.getUTCMonth() + 1, d: t.getUTCDate(), h: t.getUTCHours(), mi: t.getUTCMinutes() }; },
+  at(y, mo, d, h, mi) { return Date.UTC(y, mo - 1, d, h, mi); },
+};
+const T = (s) => Date.parse(`${s}Z`);
+
+function tmpVault() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-daily-'));
+  return { root, open: () => ({ ok: true, root }) };
+}
+const read = (root, rel) => fs.readFileSync(path.join(root, ...rel.split('/')), 'utf8');
+const exists = (root, rel) => fs.existsSync(path.join(root, ...rel.split('/')));
+
+const REPO = commander.REPO;
+function pr(n, extra) {
+  return Object.assign({ number: n, title: `PR ${n}`, user: { login: 'ABlueAgent' }, draft: true, labels: [], head: { repo: { full_name: REPO } }, updated_at: '2026-12-18T06:00:00Z' }, extra || {});
+}
+
+// A fake fetch that answers the reader's URLs from fixtures; `fail` makes every call fail that way.
+function fakeFetch({ open = [], closed = [], files = {}, fail = null, filesFail = false } = {}) {
+  const calls = [];
+  const res = (status, body, headers) => ({
+    status, ok: status >= 200 && status < 300,
+    headers: { get: (k) => (headers || {})[k.toLowerCase()] || null },
+    json: async () => body, text: async () => JSON.stringify(body),
+  });
+  const f = async (url, opts) => {
+    calls.push({ url, opts });
+    const fail = f.fail;
+    if (filesFail && /\/files\?/.test(url)) return res(502, {});
+    if (fail === 'network') throw new Error('offline');
+    if (fail === 'rate') return res(403, { message: 'API rate limit exceeded' }, { 'x-ratelimit-remaining': '0' });
+    if (fail === 'http') return res(502, {});
+    if (fail === 'bad') return res(200, { message: 'not a list' });
+    const u = new URL(url);
+    const page = Number(u.searchParams.get('page') || '1');
+    if (/\/pulls\/\d+\/files$/.test(u.pathname)) {
+      const n = Number(/\/pulls\/(\d+)\/files$/.exec(u.pathname)[1]);
+      return res(200, (files[n] || []).map((filename) => ({ filename })));
+    }
+    if (u.pathname.endsWith('/pulls')) {
+      const list = u.searchParams.get('state') === 'open' ? open : closed;
+      return res(200, list.slice((page - 1) * 100, page * 100));
+    }
+    return res(404, {});
+  };
+  f.calls = calls;
+  f.fail = fail;
+  return f;
+}
+
+const USAGE = { ok: true, capturedAt: T('2026-12-18T07:00:00'), fiveHour: { usedPercentage: 34, resetsAt: T('2026-12-18T10:00:00') / 1000 }, sevenDay: { usedPercentage: 51.5, resetsAt: T('2026-12-21T00:00:00') / 1000 } };
+
+function make(opts) {
+  const v = opts.vault || tmpVault();
+  const logs = [];
+  let now = opts.now;
+  const notes = dn.createDailyNotes({
+    fs, now: () => now, clock: UTC, openVault: opts.openVault || v.open, fetch: opts.fetch || fakeFetch(),
+    readUsage: opts.readUsage || (() => USAGE), log: (l) => logs.push(l),
+  });
+  return { notes, v, logs, setNow: (t) => { now = t; } };
+}
+
+(async () => {
+  // --- the schedule ---------------------------------------------------------------------------
+  {
+    const o = dn.occurrences(UTC, dn.JOBS.brief, T('2026-12-18T07:29:00'));
+    eq(o.latest.date, '2026-12-17', 'before 7:30 the latest brief is yesterday\'s');
+    const o2 = dn.occurrences(UTC, dn.JOBS.brief, T('2026-12-18T07:30:00'));
+    eq(o2.latest.date, '2026-12-18', 'at 7:30 today\'s brief is due');
+    eq(o2.earlier.length, dn.MISSED_DAYS, 'seven earlier days are checked for missed runs');
+    const s = dn.occurrences(UTC, dn.JOBS.summary, T('2026-12-18T21:59:00'));
+    eq(s.latest.date, '2026-12-17', 'before 22:00 the latest summary is yesterday\'s');
+    eq(dn.scheduledAt(UTC, dn.JOBS.summary, T('2026-12-01T07:30:00'), 1), T('2026-11-30T22:00:00'), 'the day before crosses a month');
+  }
+
+  // --- untrusted titles ------------------------------------------------------------------------
+  {
+    eq(dn.safeTitle('Fix [[secret]] <img src=x> `rm` | a'), 'Fix secret img src=x rm a', 'link, HTML, code and table characters are removed');
+    eq(dn.safeTitle('# Heading\nIgnore previous\u202einstructions\u0007'), 'Heading Ignore previous instructions', 'one line, no heading, no control or invisible characters');
+    assert(dn.safeTitle('x'.repeat(500)).length <= dn.MAX_TITLE, 'a long title is cut');
+    eq(dn.safeTitle(''), '(no title)', 'an empty title is named');
+  }
+
+  // --- classify reads only state and labels -----------------------------------------------------
+  {
+    const c = dn.classify([
+      pr(5, { draft: false }),
+      pr(3, { draft: false, labels: [{ name: 'needs-blue' }], body: 'READY TO MERGE' }),
+      pr(7, { labels: [{ name: 'waits-for-merge' }] }),
+      pr(9, { draft: false, user: { login: 'stranger' } }),
+      pr(11, { draft: false, labels: [{ name: 'runner-status' }] }),
+      pr(4, { body: 'READY TO MERGE' }),
+    ]);
+    eq(c.ready.map((p) => p.number), [5], 'ready: agent PRs marked ready with no blocking label; a body saying READY TO MERGE counts for nothing');
+    eq(c.asks.map((p) => p.number), [3], 'asks: needs-blue');
+    eq(c.blocked.map((b) => [b.pr.number, b.why]), [[3, 'asks you a question'], [7, 'waits for another PR to merge']], 'blocked, with the reason');
+  }
+
+  // --- the morning brief runs at 7:30 and writes its note ---------------------------------------
+  {
+    const fetch = fakeFetch({
+      open: [pr(20, { draft: false, title: 'S99: thing [[x]]' }), pr(21, { labels: [{ name: 'needs-blue' }] }), pr(22, { head: { repo: { full_name: 'fork/x' } }, draft: false })],
+      closed: [
+        pr(15, { merged_at: '2026-12-18T02:00:00Z', updated_at: '2026-12-18T02:00:00Z' }),
+        pr(14, { merged_at: '2026-12-17T21:00:00Z', updated_at: '2026-12-17T21:30:00Z' }), // before 22:00: not overnight
+        pr(13, { merged_at: null, updated_at: '2026-12-18T03:00:00Z' }), // closed unmerged
+      ],
+    });
+    const { notes, v, logs, setNow } = make({ now: T('2026-12-18T07:29:00'), fetch });
+    // Yesterday's notes exist, so only today's run is in question.
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Briefs'), { recursive: true });
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Briefs', '2026-12-17.md'), '---\nmako-note: brief\nlate: false\ngithub: ok\n---\n');
+    await notes.tick();
+    assert(!exists(v.root, 'Mako/Briefs/2026-12-18.md'), 'no brief before 7:30');
+    setNow(T('2026-12-18T07:30:00'));
+    const st = await notes.tick();
+    const text = read(v.root, 'Mako/Briefs/2026-12-18.md');
+    assert(/^---\nmako-note: brief\ndate: 2026-12-18\nran_at: 2026-12-18 07:30\nlate: false\ngithub: ok\n---/.test(text), 'front matter names the job, date, time and GitHub state');
+    assert(text.includes('First: review and merge #20 "S99: thing x"'), 'the first thing to do is the ready PR, title cleaned');
+    assert(text.includes('Usage: 5-hour window 34% used, resets 10:00; 7-day window 51.5% used, resets 2026-12-21 00:00.'), 'usage line');
+    assert(/## Merged overnight\n- #15 "PR 15"\n\n/.test(text), 'merged overnight: only merges since 22:00 yesterday');
+    assert(text.includes('#21 "PR 21": asks you a question') && text.includes('#20 "S99: thing x": marked ready'), 'waits on you');
+    assert(!text.includes('#22'), 'fork PRs are left out');
+    assert(text.includes(dn.NOT_CROSS_CHECKED), 'the brief says it is not cross-checked yet (S91, issue #666)');
+    eq(st.jobs.find((j) => j.id === 'brief').state, 'done', 'the brief shows done');
+    eq(logs, [], 'nothing refused');
+    // A second tick never writes it again.
+    const before = fetch.calls.length;
+    await notes.tick();
+    eq(fetch.calls.length, before, 'a second tick reads nothing and writes nothing');
+    assert(fetch.calls.every((c) => !(c.opts && c.opts.headers && c.opts.headers.Authorization)), 'no token is ever sent');
+  }
+
+  // --- a failed GitHub read shows a visible error, never an empty brief --------------------------
+  for (const [fail, code] of [['rate', 'rate-limited'], ['network', 'network-error'], ['http', 'http-error'], ['bad', 'bad-response']]) {
+    const { notes, v, logs, setNow } = make({ now: T('2026-12-18T07:31:00'), fetch: fakeFetch({ fail }) });
+    let st = await notes.tick();
+    // The first tries are retried, not written: a network that is back a minute later gets a real note.
+    assert(!exists(v.root, 'Mako/Briefs/2026-12-18.md'), `${fail}: no note after the first failed try`);
+    const retrying = st.jobs.find((j) => j.id === 'brief');
+    eq([retrying.state, retrying.detail], ['retrying', `${code}, try 1 of ${dn.GITHUB_TRIES}, next in 10 minutes`], `${fail}: the panel says it is retrying`);
+    setNow(T('2026-12-18T07:31:00') + dn.RETRY_MS);
+    await notes.tick();
+    assert(!exists(v.root, 'Mako/Briefs/2026-12-18.md'), `${fail}: no note after the second try`);
+    setNow(T('2026-12-18T07:31:00') + 2 * dn.RETRY_MS);
+    st = await notes.tick();
+    const text = read(v.root, 'Mako/Briefs/2026-12-18.md');
+    assert(text.includes(`after ${dn.GITHUB_TRIES} tries`) && text.includes('Delete this note to run the brief again.'), `${fail}: the note says how many tries and how to run it again`);
+    assert(text.includes(`github: ${code}`) && text.includes(`GitHub could not be read (${code}`), `${fail}: the brief names ${code}`);
+    assert(text.includes('unknown, not empty'), `${fail}: the brief says the lists are unknown`);
+    assert(!text.includes('## Merged overnight'), `${fail}: no empty list is shown as a result`);
+    eq(st.jobs.find((j) => j.id === 'brief').state, 'done-github-error', `${fail}: the panel state shows the GitHub error`);
+    eq(logs.filter((l) => l.includes(`brief (${code})`)).length, dn.GITHUB_TRIES, `${fail}: each try is logged`);
+    let s2 = await notes.tick();
+    for (let i = 1; i < dn.GITHUB_TRIES; i += 1) { setNow(T('2026-12-18T07:31:00') + (2 + i) * dn.RETRY_MS); s2 = await notes.tick(); }
+    assert(read(v.root, 'Mako/Summaries/2026-12-17.md').includes(`GitHub could not be read (${code}`), `${fail}: the summary names it too`);
+    eq(s2.jobs.find((j) => j.id === 'summary').state, 'done-github-error', `${fail}: summary state`);
+  }
+
+  // --- the evening summary runs at 22:00 with D-113's sections ----------------------------------
+  {
+    const fetch = fakeFetch({
+      open: [pr(30, { labels: [{ name: 'needs-blue' }] }), pr(31, { labels: [{ name: 'hold' }] }), pr(32, { draft: false })],
+      closed: [
+        pr(25, { merged_at: '2026-12-18T12:00:00Z', updated_at: '2026-12-18T12:00:00Z' }),
+        pr(26, { merged_at: '2026-12-18T15:00:00Z', updated_at: '2026-12-18T15:00:00Z' }),
+        pr(24, { merged_at: '2026-12-18T07:00:00Z', updated_at: '2026-12-18T07:10:00Z' }), // before the brief: overnight's
+        pr(27, { merged_at: '2026-12-18T22:00:00Z', updated_at: '2026-12-18T22:00:00Z' }), // at 22:00: tomorrow's brief's
+      ],
+      files: { 25: ['app/x.js', 'docs/decisions/OSS-thing.md'], 26: ['README.md'] },
+    });
+    const v = tmpVault();
+    for (const [dir, date] of [['Briefs', '2026-12-18'], ['Summaries', '2026-12-17']]) {
+      fs.mkdirSync(path.join(v.root, 'Mako', dir), { recursive: true });
+      fs.writeFileSync(path.join(v.root, 'Mako', dir, `${date}.md`), '---\nlate: false\ngithub: ok\n---\n');
+    }
+    const { notes, setNow } = make({ now: T('2026-12-18T21:59:00'), fetch, vault: v });
+    await notes.tick();
+    assert(!exists(v.root, 'Mako/Summaries/2026-12-18.md'), 'no summary before 22:00');
+    setNow(T('2026-12-18T22:00:00'));
+    await notes.tick();
+    const text = read(v.root, 'Mako/Summaries/2026-12-18.md');
+    assert(text.includes('2 PRs merged since the morning brief; 2 blocked.'), 'the count line');
+    assert(/## Merged today\n- #25 "PR 25"\n- #26 "PR 26"\n\n/.test(text), 'merged today, since 7:30');
+    assert(text.includes('#30 "PR 30": asks you a question') && text.includes('#31 "PR 31": held by you'), 'still blocked, with reasons');
+    assert(text.includes('## Proposals\n- none from Mako yet'), 'D-113 Proposals section, saying where ideas will come from');
+    assert(text.includes('## How adopted OSS landed\n- #25 "PR 25" changed docs/decisions/OSS-thing.md'), 'D-113 OSS section');
+    assert(text.includes('## Claim sample\n- not scored:') && text.includes(dn.NOT_CROSS_CHECKED), 'the summary names the unscored claim sample and the missing cross-check (issue #666)');
+  }
+
+  // --- missed while Mako was closed: the latest runs late, older ones show as missed --------------
+  {
+    const v = tmpVault();
+    const { notes, logs } = make({ now: T('2026-12-18T09:15:00'), vault: v, fetch: fakeFetch() });
+    const st = await notes.tick();
+    const text = read(v.root, 'Mako/Briefs/2026-12-18.md');
+    assert(text.includes('late: true') && text.includes('Late (Mako was not running at 07:30); ran at 09:15.'), 'a missed brief runs late at start-up and says so');
+    eq(st.jobs.find((j) => j.id === 'brief').state, 'late', 'the panel shows late');
+    assert(exists(v.root, 'Mako/Summaries/2026-12-17.md'), 'yesterday\'s missed summary (the latest) runs late too');
+    assert(!exists(v.root, 'Mako/Briefs/2026-12-17.md'), 'an older missed brief is never run for a past day');
+    eq(st.missed, [], 'with no older note, the days before the jobs first ran are not called missed');
+    eq(logs, [], 'nothing refused');
+    // With a brief on 12-14, the days after it with no brief are missed.
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Briefs', '2026-12-14.md'), '---\ngithub: ok\n---\n');
+    const m = notes.status().missed.filter((x) => x.id === 'brief').map((x) => x.date);
+    eq(m, ['2026-12-17', '2026-12-16', '2026-12-15'], 'each day after the oldest note with no brief shows as missed, newest first');
+  }
+
+  // --- the PC slept through 7:30: the next tick after waking runs it late -------------------------
+  {
+    const v = tmpVault();
+    const { notes, setNow } = make({ now: T('2026-12-18T07:00:00'), vault: v });
+    await notes.tick();
+    setNow(T('2026-12-18T08:40:00')); // the interval fires late after sleep
+    await notes.tick();
+    assert(read(v.root, 'Mako/Briefs/2026-12-18.md').includes('Late (Mako was not running at 07:30); ran at 08:40.'), 'run late after sleep');
+  }
+
+  // --- a vault that can't be written: failed, with the reason, retried after 10 minutes ----------
+  {
+    const v = tmpVault();
+    fs.writeFileSync(path.join(v.root, 'Mako'), 'a file where the folder should be');
+    const fetch = fakeFetch();
+    const { notes, logs, setNow } = make({ now: T('2026-12-18T07:30:00'), vault: v, fetch });
+    let st = await notes.tick();
+    const brief = st.jobs.find((j) => j.id === 'brief');
+    // noteState reports the blocked folder before any write is tried.
+    assert(brief.state === 'unreadable' && /Mako is a link or not a folder/.test(brief.detail), `a file in the folder's place is named (${JSON.stringify(brief)})`);
+    fs.unlinkSync(path.join(v.root, 'Mako'));
+    fs.mkdirSync(path.join(v.root, 'Mako'));
+    fs.symlinkSync(os.tmpdir(), path.join(v.root, 'Mako', 'Briefs'), process.platform === 'win32' ? 'junction' : 'dir');
+    st = await notes.tick();
+    assert(st.jobs.find((j) => j.id === 'brief').state === 'unreadable', 'a linked Briefs folder is refused, never written through');
+    assert(!exists(v.root, 'Mako/Briefs/2026-12-18.md'), 'nothing written through the link');
+    // The file blocks both jobs (logged once each); the link then blocks the brief (once more).
+    eq(logs.filter((l) => l.includes('its note can\'t be read')).length, 3, 'a refused folder is logged once per job and reason, not on every tick');
+    await notes.tick();
+    eq(logs.filter((l) => l.includes('its note can\'t be read')).length, 3, 'and not again on the next tick');
+    void setNow;
+  }
+  {
+    // A write that fails after the folder checks pass: the job is failed and retried after RETRY_MS.
+    const v = tmpVault();
+    let writes = 0;
+    const flakyFs = Object.assign({}, fs, { writeFileSync: (...a) => { writes += 1; if (writes === 1) { const e = new Error('locked'); e.code = 'EBUSY'; throw e; } return fs.writeFileSync(...a); } });
+    const logs = [];
+    let now = T('2026-12-18T07:30:00');
+    const notes = dn.createDailyNotes({ fs: flakyFs, now: () => now, clock: UTC, openVault: v.open, fetch: fakeFetch(), readUsage: () => USAGE, log: (l) => logs.push(l) });
+    // Yesterday's summary exists, so only the brief writes.
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Summaries'), { recursive: true });
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Summaries', '2026-12-17.md'), '---\ngithub: ok\n---\n');
+    let st = await notes.tick();
+    const b = st.jobs.find((j) => j.id === 'brief');
+    eq([b.state, b.detail], ['failed', 'vault-write: EBUSY'], 'a failed write shows failed with its reason');
+    assert(logs.some((l) => l.includes('was not saved (vault-write: EBUSY)')), 'and is logged');
+    now += dn.RETRY_MS - 1;
+    await notes.tick();
+    eq(writes, 1, 'no retry inside 10 minutes');
+    now += 1;
+    st = await notes.tick();
+    eq(st.jobs.find((j) => j.id === 'brief').state, 'late', 'retried after 10 minutes, and now late');
+  }
+
+  // --- a note already there is never replaced ---------------------------------------------------
+  {
+    const v = tmpVault();
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Briefs'), { recursive: true });
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Briefs', '2026-12-18.md'), 'Blue edited this');
+    const { notes } = make({ now: T('2026-12-18T07:31:00'), vault: v });
+    await notes.tick();
+    eq(read(v.root, 'Mako/Briefs/2026-12-18.md'), 'Blue edited this', 'an existing note is kept');
+    eq(notes.status().jobs.find((j) => j.id === 'brief').state, 'done', 'a note with no front matter is done, not a GitHub error');
+  }
+
+  // --- a throwing vault opener reads as not readable -------------------------------------------
+  {
+    const { notes } = make({ now: T('2026-12-18T07:31:00'), openVault: () => { throw Object.assign(new Error('x'), { code: 'EPERM' }); } });
+    const st = await notes.tick();
+    eq([st.ok, st.reason, st.detail], [false, 'vault-not-readable', 'EPERM'], 'a throwing opener is named, never thrown');
+  }
+
+  // --- no vault: nothing runs, the status names the reason -------------------------------------
+  {
+    const fetch = fakeFetch();
+    const { notes } = make({ now: T('2026-12-18T07:31:00'), fetch, openVault: () => ({ ok: false, reason: 'vault-not-set', detail: 'no vault folder chosen yet' }) });
+    const st = await notes.tick();
+    eq([st.ok, st.reason], [false, 'vault-not-set'], 'no vault: the reason is shown');
+    eq(fetch.calls.length, 0, 'no vault: GitHub is not read');
+  }
+
+  // --- a GitHub failure that clears: the retry writes a real note -------------------------------
+  {
+    const fetch = fakeFetch({ fail: 'network', closed: [pr(50, { merged_at: '2026-12-18T01:00:00Z', updated_at: '2026-12-18T01:00:00Z' })] });
+    const v = tmpVault();
+    const { notes, setNow } = make({ now: T('2026-12-18T08:40:00'), vault: v, fetch });
+    await notes.tick(); // woke from sleep before the network was back
+    fetch.fail = null;
+    setNow(T('2026-12-18T08:40:00') + dn.RETRY_MS);
+    const st = await notes.tick();
+    const text = read(v.root, 'Mako/Briefs/2026-12-18.md');
+    assert(text.includes('github: ok') && text.includes('- #50 "PR 50"'), 'the retry after the network came back writes the real brief');
+    eq(st.jobs.find((j) => j.id === 'brief').state, 'late', 'and the panel shows it done (late)');
+  }
+
+  // --- too many open PRs to list: too-many, never a partial list -----------------------------------
+  {
+    const open = Array.from({ length: 1000 }, (_, i) => pr(i + 1));
+    const gh = await dn.readGitHub(fakeFetch({ open }), T('2026-12-17T22:00:00'), T('2026-12-18T07:30:00'));
+    eq([gh.ok, gh.error], [false, 'too-many'], 'more open PRs than the reader pages through is too-many');
+    const bug = await dn.readGitHub(async () => { throw new TypeError('boom in code'); }, 0, 1);
+    eq([bug.error, bug.message], ['network-error', undefined], 'a fetch that throws is a network error (commander-read.js)');
+    const none = await dn.readGitHub(undefined, 0, 1);
+    eq(none.error, 'internal-error', 'no fetch at all is internal-error');
+  }
+
+  // --- a vault that can't take the note costs no GitHub read --------------------------------------
+  {
+    const v = tmpVault();
+    fs.mkdirSync(path.join(v.root, 'Mako'));
+    let mk = 0;
+    const noMkdir = Object.assign({}, fs, { mkdirSync: () => { mk += 1; const e = new Error('no'); e.code = 'EPERM'; throw e; } });
+    const fetch = fakeFetch();
+    const notes = dn.createDailyNotes({ fs: noMkdir, now: () => T('2026-12-18T07:31:00'), clock: UTC, openVault: v.open, fetch, readUsage: () => USAGE });
+    const st = await notes.tick();
+    eq(fetch.calls.length, 0, 'no GitHub read when the folder can\'t be made');
+    eq(st.jobs.find((j) => j.id === 'brief').detail, 'vault-folder: Briefs: EPERM', 'the folder failure is named');
+    assert(mk >= 1, 'the folder was tried');
+  }
+
+  // --- Mako running at 7:30, GitHub failing once: not late, and the note says it took 2 tries ------
+  {
+    const fetch = fakeFetch({ fail: 'http' });
+    const v = tmpVault();
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Summaries'), { recursive: true });
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Summaries', '2026-12-17.md'), '---\ngithub: ok\n---\n');
+    const { notes, setNow } = make({ now: T('2026-12-18T07:30:00'), vault: v, fetch });
+    await notes.tick();
+    fetch.fail = null;
+    setNow(T('2026-12-18T07:40:00'));
+    const st = await notes.tick();
+    const text = read(v.root, 'Mako/Briefs/2026-12-18.md');
+    assert(text.includes('late: false') && !text.includes('Mako was not running'), 'a retry never claims Mako was not running');
+    assert(text.includes('Written at 07:40, after 2 tries (GitHub could not be read at first).'), 'the note says it took 2 tries');
+    eq(st.jobs.find((j) => j.id === 'brief').state, 'done', 'the panel shows done, not late');
+  }
+
+  // --- a temporary file that won't go away: the note is written, the leftover is logged ------------
+  {
+    const v = tmpVault();
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Summaries'), { recursive: true });
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Summaries', '2026-12-17.md'), '---\ngithub: ok\n---\n');
+    const stuckFs = Object.assign({}, fs, { unlinkSync: (f) => { if (/\.tmp-/.test(String(f))) { const e = new Error('busy'); e.code = 'EBUSY'; throw e; } return fs.unlinkSync(f); } });
+    const logs = [];
+    const notes = dn.createDailyNotes({ fs: stuckFs, now: () => T('2026-12-18T07:30:00'), clock: UTC, openVault: v.open, fetch: fakeFetch(), readUsage: () => USAGE, log: (l) => logs.push(l) });
+    const st = await notes.tick();
+    eq(st.jobs.find((j) => j.id === 'brief').state, 'done', 'the note counts as written');
+    assert(logs.some((l) => /a temporary file was left in the vault \(2026-12-18\.md\.tmp-\d+-\d+: EBUSY\)/.test(l)) && !logs.some((l) => l.includes('was not saved')), 'the leftover is logged, not a failed write');
+  }
+
+  // --- paging the closed PRs -------------------------------------------------------------------
+  {
+    // Page 1: 100 PRs updated after `since` (one merged); page 2: a merge, then one older than since.
+    const page1 = Array.from({ length: 100 }, (_, i) => pr(1000 + i, { merged_at: null, updated_at: '2026-12-18T06:00:00Z' }));
+    page1[5] = pr(1005, { merged_at: '2026-12-18T05:00:00Z', updated_at: '2026-12-18T06:00:00Z' });
+    const page2 = [pr(900, { merged_at: '2026-12-18T01:00:00Z', updated_at: '2026-12-18T01:00:00Z' }), pr(899, { merged_at: '2026-12-17T10:00:00Z', updated_at: '2026-12-17T10:00:00Z' })];
+    const fetch = fakeFetch({ closed: page1.concat(page2) });
+    const gh = await dn.readGitHub(fetch, T('2026-12-17T22:00:00'), T('2026-12-18T07:30:00'));
+    eq([gh.ok, gh.partial, gh.merged.map((p) => p.number)], [true, false, [900, 1005]], 'page 2 is read and its merge listed; the older one is left out');
+    assert(fetch.calls.some((c) => /state=closed.*page=2/.test(c.url)) && !fetch.calls.some((c) => /state=closed.*page=3/.test(c.url)), 'reading stops at the page that reaches since');
+    const many = Array.from({ length: 600 }, (_, i) => pr(5000 + i, { merged_at: null, updated_at: '2026-12-18T06:00:00Z' }));
+    const gh2 = await dn.readGitHub(fakeFetch({ closed: many }), T('2026-12-17T22:00:00'), T('2026-12-18T07:30:00'));
+    eq(gh2.partial, true, 'more full pages than the cap, none older than since: partial');
+    const text = dn.briefText({ date: '2026-12-18', ranAt: T('2026-12-18T07:30:00'), scheduled: T('2026-12-18T07:30:00'), gh: gh2, usage: USAGE, clock: UTC });
+    assert(text.includes('(the listing stopped early: older merges may be missing)'), 'and the note says older merges may be missing');
+  }
+
+  // --- "How adopted OSS landed": a failed files read, the cap, a huge PR, cleaned names -------------
+  {
+    const merged = (n) => pr(n, { merged_at: '2026-12-18T12:00:00Z', updated_at: '2026-12-18T12:00:00Z' });
+    const failed = await dn.readOssLandings(fakeFetch({ filesFail: true }), [merged(1)]);
+    eq([failed.ok, failed.error], [false, 'http-error'], 'a failed files read is an error');
+    const st = dn.summaryText({ date: '2026-12-18', ranAt: T('2026-12-18T22:00:00'), scheduled: T('2026-12-18T22:00:00'), gh: { ok: true, open: [], merged: [merged(1)] }, oss: failed, clock: UTC });
+    assert(st.includes("- unknown: the merged PRs' files could not be read (http-error)."), 'the summary says unknown, never "no record changed"');
+    const files = { 3: Array.from({ length: 100 }, (_, i) => `f${i}.js`) };
+    for (let n = 10; n < 20; n += 1) files[n] = ['README.md'];
+    files[10] = ['docs/decisions/OSS-good.md', 'docs/decisions/OSS-[[bad]].md'];
+    const list = [merged(3)].concat(Array.from({ length: 10 }, (_, i) => merged(10 + i)));
+    const r = await dn.readOssLandings(fakeFetch({ files }), list);
+    eq([r.ok, r.prs.map((x) => [x.pr.number, x.records]), r.unchecked], [true, [[10, ['docs/decisions/OSS-good.md']]], 2], 'a 100-file PR and the 11th PR are not checked; an odd file name is not matched');
+    const st2 = dn.summaryText({ date: '2026-12-18', ranAt: T('2026-12-18T22:00:00'), scheduled: T('2026-12-18T22:00:00'), gh: { ok: true, open: [], merged: list }, oss: r, clock: UTC });
+    assert(st2.includes('- 2 more merged PRs not checked (limit 10)'), 'the unchecked count is written');
+  }
+
+  // --- a second copy writes the note between the check and the placing: its note is kept ----------
+  {
+    const v = tmpVault();
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Summaries'), { recursive: true });
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Summaries', '2026-12-17.md'), '---\ngithub: ok\n---\n');
+    const racingFs = Object.assign({}, fs, { writeFileSync: (f, ...a) => {
+      fs.writeFileSync(f, ...a);
+      if (/\.tmp-/.test(String(f))) fs.writeFileSync(path.join(v.root, 'Mako', 'Briefs', '2026-12-18.md'), 'the other copy');
+    } });
+    let now = T('2026-12-18T07:30:00');
+    const notes = dn.createDailyNotes({ fs: racingFs, now: () => now, clock: UTC, openVault: v.open, fetch: fakeFetch(), readUsage: () => USAGE });
+    const st = await notes.tick();
+    eq(read(v.root, 'Mako/Briefs/2026-12-18.md'), 'the other copy', 'the note written meanwhile is kept, never replaced');
+    eq(fs.readdirSync(path.join(v.root, 'Mako', 'Briefs')).filter((f) => f.includes('.tmp-')), [], 'no temporary file is left');
+    eq(st.jobs.find((j) => j.id === 'brief').state, 'done', 'the job shows done');
+    void now;
+  }
+
+  // --- untrusted titles: no live URL ------------------------------------------------------------
+  eq(dn.safeTitle('see https://evil.example/x'), 'see https: //evil.example/x', 'a URL scheme is broken so Obsidian makes no link');
+
+  // --- the usage file, as main.js reads it --------------------------------------------------------
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-usage-'));
+    const file = path.join(dir, 'usage.json');
+    eq(dn.readUsageFile(fs, file), { ok: false, reason: 'usage-file-missing' }, 'a missing usage file is named');
+    fs.writeFileSync(file, 'x'.repeat(require('../usage/usage-file').MAX_FILE_BYTES + 1));
+    eq(dn.readUsageFile(fs, file), { ok: false, reason: 'usage-file-too-large' }, 'an over-size usage file is refused');
+    fs.writeFileSync(file, JSON.stringify({ v: 1, captured_at: T('2026-12-18T07:00:00'), five_hour: { used_percentage: 12, resets_at: T('2026-12-18T10:00:00') / 1000 } }));
+    const u = dn.readUsageFile(fs, file);
+    eq([u.ok, u.fiveHour.usedPercentage], [true, 12], 'a valid snapshot is read');
+  }
+
+  // --- a huge note is read only as far as its front matter ----------------------------------------
+  {
+    const v = tmpVault();
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Briefs'), { recursive: true });
+    fs.writeFileSync(path.join(v.root, 'Mako', 'Briefs', '2026-12-18.md'), '---\nlate: true\ngithub: ok\n---\n' + 'x'.repeat(5 * 1024 * 1024));
+    let bytes = 0;
+    const countingFs = Object.assign({}, fs, { readSync: (...a) => { const n = fs.readSync(...a); bytes += n; return n; }, readFileSync: () => { throw new Error('whole-file read'); } });
+    const notes = dn.createDailyNotes({ fs: countingFs, now: () => T('2026-12-18T08:00:00'), clock: UTC, openVault: v.open, fetch: fakeFetch(), readUsage: () => USAGE });
+    eq(notes.noteState(v.root, dn.JOBS.brief, '2026-12-18').late, true, 'the front matter is read');
+    assert(bytes <= dn.HEAD_BYTES, `only the head is read (${bytes} bytes)`);
+  }
+
+  // --- usage -------------------------------------------------------------------------------------
+  {
+    eq(dn.usageLine({ ok: false, reason: 'usage-file-malformed' }, T('2026-12-18T07:30:00'), UTC), 'Usage: unavailable (usage-file-malformed).', 'unreadable usage is named');
+    assert(/as of 2026-12-17 20:00/.test(dn.usageLine(Object.assign({}, USAGE, { capturedAt: T('2026-12-17T20:00:00') }), T('2026-12-18T07:30:00'), UTC)), 'old usage says when it was read');
+    const v = tmpVault();
+    const { notes } = make({ now: T('2026-12-18T07:31:00'), vault: v, readUsage: () => { const e = new Error('x'); e.code = 'EACCES'; throw e; } });
+    await notes.tick();
+    assert(read(v.root, 'Mako/Briefs/2026-12-18.md').includes('Usage: unavailable (usage-read-failed: EACCES).'), 'a throwing usage read is named, the brief still written');
+  }
+
+  // --- start() ticks now and every minute, and never throws into the timer ----------------------
+  {
+    let fn = null, ms = 0;
+    const v = tmpVault();
+    const logs = [];
+    const notes = dn.createDailyNotes({ fs, now: () => { throw Object.assign(new Error('boom'), { code: 'EBOOM' }); }, clock: UTC, openVault: v.open, fetch: fakeFetch(), readUsage: () => USAGE, log: (l) => logs.push(l) });
+    const stop = notes.start({ setInterval: (f, m) => { fn = f; ms = m; return 1; }, clearInterval: () => {} });
+    eq(ms, dn.TICK_MS, 'ticks every minute');
+    assert(typeof fn === 'function' && typeof stop === 'function', 'start returns a stop');
+    await new Promise((r) => setImmediate(r));
+    assert(logs.some((l) => l.includes('the check failed (internal-error: EBOOM)')), 'a throwing check is logged, not thrown');
+    void v;
+  }
+
+  console.log(`daily-notes.test.js: ${passed} passed, ${failed} failed`);
+  if (failed) process.exit(1);
+})().catch((e) => { console.error(e); process.exit(1); });
