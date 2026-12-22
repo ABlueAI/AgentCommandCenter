@@ -10,13 +10,16 @@ Blue's words that started it: "add it to my list, i will get to it" (2026-10-21)
 something out there that can be beneficial to add to the Opus reviewer, then we should be looking
 into that" (2026-10-28; docs/DECISIONS.md).
 
-**Blue's verdict:** he ticked this item on his signed Mako 1.1 decision sheet of 2026-11-16
-(docs/DECISIONS.md, "2026-11-16: the Mako 1.1 decision sheet"), word for word: "**The PR-reviewer
-research verdict stands (S34):** keep `pr-reviewer`, pattern-mine pr-agent and Anthropic's review
-plugins, no key, no spending." The sheet records it as "Ticked; his own wording wasn't relayed", so
-these are the sheet's words, which he ticked, not words he typed. It names no verdict for
-claude-code-action or Kodus, so their proposals ("Not now" and "Not proposed") stand undecided.
-Copied here by Worker D on 2026-12-22, as checklist step 22 asks.
+**Blue's verdict:** he ticked this item on his signed Mako 1.1 decision sheet of 2026-11-16. The
+sheet stays in his private vault; docs/DECISIONS.md, "2026-11-16: the Mako 1.1 decision sheet",
+records the ticked item as: "**The PR-reviewer research verdict stands (S34):** keep `pr-reviewer`,
+pattern-mine pr-agent and Anthropic's review plugins, no key, no spending." These words are copied
+word for word from that record, which says "Ticked; his own wording wasn't relayed"; that they match
+the sheet's own wording is not verified (only Blue can compare them with the sheet). It names no
+verdict for claude-code-action or Kodus, so their proposals ("Not now" and "Not proposed") stand
+undecided. The verdict came before D-125 and D-126 (2026-12-07); the paragraph below applies them:
+no row builds the five changes, so there is no build verdict, and the toolkit parts S39 used came in
+as a FORK. Copied here on 2026-12-22 by a scheduled cloud worker (D-129), as checklist step 22 asks.
 
 **Proposed overall:** keep Mako's own `pr-reviewer` loop, and **PATTERN-MINE** pr-agent and
 Anthropic's two review plugins into it (the five changes under "Proposed changes to
