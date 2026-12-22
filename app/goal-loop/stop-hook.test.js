@@ -38,6 +38,8 @@ function transcriptLine(texts, role = 'assistant') {
     .replace('"role": "', '"role":"');
 }
 
+const tool = JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', name: 'Bash', input: {} }] } });
+
 function setup({ stateText = state(), transcript = [transcriptLine(['Working on it.'])], session = 'sess-1' } = {}) {
   const cwd = tempProject();
   if (stateText !== null) {
@@ -66,6 +68,7 @@ for (const field of ['iteration', 'max_iterations', 'completion_promise']) {
   const t = setup({ stateText: text });
   const r = runStopHook({ hookInput: t.hookInput, cwd: t.cwd });
   assert(r.exitCode === 1 && r.stdout === '' && exists(t.stateFile), 'no ' + field + ': exit 1, no block, state file kept');
+  assert(r.stderr.includes("has no '" + field + "' line"), 'and it says which line is missing (Mako: upstream is silent)');
 }
 
 console.log('\nSession isolation');
@@ -84,6 +87,12 @@ console.log('\nSession isolation');
   const t = setup({ stateText: state({ session: '' }) });
   const r = runStopHook({ hookInput: t.hookInput, cwd: t.cwd });
   assert(JSON.parse(r.stdout).decision === 'block', 'a file with no session id applies to any session (legacy, as upstream)');
+}
+{
+  const t = setup({ stateText: state({ session: 'sess-1' }) });
+  const before = read(t.stateFile);
+  const r = runStopHook({ hookInput: JSON.stringify({ transcript_path: t.tp }), cwd: t.cwd });
+  assert(r.exitCode === 0 && r.stdout === '' && read(t.stateFile) === before, 'hook input with no session id against a pinned loop: no block, untouched');
 }
 {
   const t = setup({ stateText: state({ session: 'sess-1' }) });
@@ -108,7 +117,10 @@ for (const [label, opts, field] of [
 {
   const t = setup({ stateText: state({ iteration: '1\r' }) });
   const r = runStopHook({ hookInput: t.hookInput, cwd: t.cwd });
-  assert(!exists(t.stateFile) && r.stderr.includes('not a valid number'), 'a CRLF state file is corrupted, as for bash (Mako writes LF)');
+  assert(!exists(t.stateFile) && r.stderr.includes('not a valid number'), 'a stray CR in a number: corrupted, file removed');
+  const t2 = setup({ stateText: state().replace(/\n/g, '\r\n') });
+  const r2 = runStopHook({ hookInput: t2.hookInput, cwd: t2.cwd });
+  assert(r2.exitCode === 1 && r2.stdout === '' && exists(t2.stateFile), 'a whole CRLF file has no frontmatter: exit 1, no block, kept (as bash)');
 }
 
 console.log("\nMako's change: the cap is required");
@@ -117,6 +129,15 @@ console.log("\nMako's change: the cap is required");
   const r = runStopHook({ hookInput: t.hookInput, cwd: t.cwd });
   assert(r.exitCode === 0 && r.stdout === '' && !exists(t.stateFile), 'max_iterations 0 (upstream: unlimited): no block, file removed');
   assert(r.stderr.includes("'max_iterations' is 0"), 'and it says why');
+  const t2 = setup({ stateText: state({ max: '201' }) });
+  const r2 = runStopHook({ hookInput: t2.hookInput, cwd: t2.cwd });
+  assert(r2.stdout === '' && !exists(t2.stateFile) && r2.stderr.includes("'max_iterations' is 201"), 'a cap over 200, whoever wrote it: no block, file removed');
+  const t3 = setup({ stateText: state({ max: '9'.repeat(400) }) });
+  const r3 = runStopHook({ hookInput: t3.hookInput, cwd: t3.cwd });
+  assert(r3.stdout === '' && !exists(t3.stateFile), 'a 400-digit cap (Infinity as a number): no block, file removed');
+  const t4 = setup({ stateText: state({ iteration: '199', max: '200' }) });
+  const r4 = runStopHook({ hookInput: t4.hookInput, cwd: t4.cwd });
+  assert(JSON.parse(r4.stdout).decision === 'block', 'a cap of exactly 200 still loops');
 }
 
 console.log('\nThe cap');
@@ -188,7 +209,6 @@ console.log('\nThe completion promise');
 }
 {
   // A turn that ends in tool calls: the last text block is still the one read.
-  const tool = JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', name: 'Bash', input: {} }] } });
   const t = setup({ transcript: [transcriptLine(['<promise>ALL TESTS PASS</promise>']), tool] });
   const r = runStopHook({ hookInput: t.hookInput, cwd: t.cwd });
   assert(r.stdout.startsWith('✅'), 'a later tool_use line does not hide the last text');
@@ -208,6 +228,17 @@ console.log('\nThe completion promise');
 {
   assert(_internal.promiseText('a\u00a0<promise>x\u00a0y</promise>') === 'x\u00a0y',
     "Perl's ASCII \\s: a no-break space is not collapsed");
+}
+
+{
+  const t = setup({ transcript: [tool] });
+  const r = runStopHook({ hookInput: t.hookInput, cwd: t.cwd });
+  assert(JSON.parse(r.stdout).decision === 'block' && exists(t.stateFile), 'a turn of tool calls only (no text): the loop goes on');
+}
+{
+  assert(JSON.stringify(_internal.lastAssistantText('')) === JSON.stringify({ ok: false, empty: true }),
+    'no assistant lines at all: "Failed to extract" (reached only through the function; the earlier grep check catches it first)');
+  assert(_internal.stripQuotes('"A\u2028B"') === 'A\u2028B', 'quotes are stripped round a U+2028, as sed does');
 }
 
 console.log('\nThe loop goes on: block, the same prompt, one more iteration');
@@ -275,6 +306,15 @@ console.log('\nThe real hook, run as Claude Code runs it');
   writeGoalState(cwd, { prompt: 'Again.', completionPromise: 'DONE', maxIterations: 3, sessionId: 'sess-9' });
   const e = run('All good. <promise>DONE</promise>');
   assert(e.status === 0 && e.stdout.startsWith('✅') && !exists(path.join(cwd, STATE_FILE)), 'the promise stops it at once');
+
+  const spawnRaw = (input) => spawnSync(process.execPath, [path.join(__dirname, 'stop-hook.js')], { cwd, input, encoding: 'utf8' });
+  writeGoalState(cwd, { prompt: 'Again.', completionPromise: 'DONE', maxIterations: 3, sessionId: 'sess-9' });
+  const g = spawnRaw('{nope');
+  assert(g.status === 5 && g.stdout === '', 'the process: hook input that is not JSON exits 5, never 2 (which would block)');
+  fs.writeFileSync(path.join(cwd, STATE_FILE), '---\nmax_iterations: 3\ncompletion_promise: null\n---\n\np\n');
+  const h = spawnRaw(JSON.stringify({ session_id: 'sess-9', transcript_path: tp }));
+  assert(h.status === 1 && h.stdout === '' && h.stderr.includes("no 'iteration' line"), 'the process: a missing field exits 1 and says why');
+  fs.rmSync(path.join(cwd, STATE_FILE));
 
   fs.mkdirSync(path.join(cwd, '.claude'), { recursive: true });
   fs.mkdirSync(path.join(cwd, STATE_FILE));

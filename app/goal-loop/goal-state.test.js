@@ -64,12 +64,24 @@ const cases = [
   ['prompt with CRLF', { prompt: 'a\r\nb' }, 'prompt-invalid'],
   ['session id with a newline', { sessionId: 'x\nmax_iterations: 0' }, 'session-invalid'],
   ['session id with spaces', { sessionId: 'a b' }, 'session-invalid'],
+  ['session id null', { sessionId: null }, 'session-invalid'],
+  ['session id a number', { sessionId: 7 }, 'session-invalid'],
+  ['promise undefined', { completionPromise: undefined }, 'promise-invalid'],
+  ['promise with U+2028', { completionPromise: 'A\u2028B' }, 'promise-invalid'],
+  ['promise too long', { completionPromise: 'x'.repeat(201) }, 'promise-too-long'],
+  ['prompt too long', { prompt: 'x'.repeat(20001) }, 'prompt-too-long'],
 ];
 for (const [label, change, code] of cases) {
   const cwd = tempProject();
   let err = null;
   try { writeGoalState(cwd, { ...good, ...change }); } catch (e) { err = e; }
   assert(err instanceof GoalStateError && err.code === code && !fs.existsSync(path.join(cwd, STATE_FILE)), label + ': ' + code);
+}
+
+for (const cap of [1, MAX_CAP]) {
+  const cwd = tempProject();
+  writeGoalState(cwd, { ...good, maxIterations: cap });
+  assert(readGoalState(cwd).maxIterations === cap, 'a cap of ' + cap + ' is accepted');
 }
 
 console.log('\nOne loop at a time');

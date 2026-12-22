@@ -26,15 +26,13 @@
 //     the prompt fed back would not be the one written) or starts with `iteration: ` (the hook's
 //     `sed` rewrites every such line, the prompt's included);
 //   - the session id, when given, is a plain token (letters, digits, `-` and `_`).
-// The write is atomic (a temp file renamed over the old one), and an existing loop is never
-// overwritten: one pane, one loop at a time.
+// The write is atomic (a temp file hard-linked into place, never over an existing file), so an
+// existing loop is never overwritten: one pane, one loop at a time.
 
 const fs = require('fs');
 const path = require('path');
-const { STATE_FILE } = require('./stop-hook');
+const { STATE_FILE, MAX_CAP } = require('./stop-hook');
 
-// Sourceless ceiling, a guard against a typo (5000 for 50), not a measured number: Low: guess.
-const MAX_CAP = 200;
 const MAX_PROMISE_LENGTH = 200;
 const MAX_PROMPT_LENGTH = 20000;
 
@@ -54,7 +52,7 @@ function checkGoal({ prompt, completionPromise, maxIterations, sessionId }) {
     }
     if (completionPromise.length > MAX_PROMISE_LENGTH) refuse('promise-too-long', 'The done-condition is too long.');
     // Printable, one line, no quote; and already in the form the hook compares (trimmed, single spaces).
-    if (/["<>\u0000-\u001f\u007f]/.test(completionPromise)) {
+    if (/["<>\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(completionPromise)) {
       refuse('promise-invalid', 'The done-condition must be one line with no double quote, "<" or ">".');
     }
     if (completionPromise !== completionPromise.trim().replace(/ +/g, ' ') || completionPromise === 'null') {
@@ -68,7 +66,7 @@ function checkGoal({ prompt, completionPromise, maxIterations, sessionId }) {
     if (line === '---') refuse('prompt-invalid', 'No line of the prompt may be exactly "---".');
     if (/^iteration: /.test(line)) refuse('prompt-invalid', 'No line of the prompt may start with "iteration: ".');
   }
-  if (sessionId !== undefined && sessionId !== '' && !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)) {
+  if (sessionId !== undefined && (typeof sessionId !== 'string' || (sessionId !== '' && !/^[A-Za-z0-9_-]{1,128}$/.test(sessionId)))) {
     refuse('session-invalid', 'The session id must be letters, digits, "-" or "_".');
   }
 }
@@ -101,12 +99,16 @@ function writeGoalState(cwd, goal, { fsImpl = fs, now = () => new Date(), pid = 
   fsImpl.mkdirSync(path.dirname(file), { recursive: true });
   const startedAt = now().toISOString().replace(/\.\d{3}Z$/, 'Z');
   const temp = file + '.tmp.' + pid;
-  fsImpl.writeFileSync(temp, renderState({ ...goal, startedAt }), { flag: 'wx' });
+  try { fsImpl.writeFileSync(temp, renderState({ ...goal, startedAt }), { flag: 'wx' }); } catch (e) {
+    if (e && e.code === 'EEXIST') refuse('temp-exists', 'A leftover file is in the way: ' + temp + '. Delete it and try again.');
+    fsImpl.rmSync(temp, { force: true });
+    throw e;
+  }
   try {
     // A plain rename would replace a loop that appeared since the check; link refuses instead.
     fsImpl.linkSync(temp, file);
   } catch (e) {
-    fsImpl.rmSync(temp, { force: true });
+    try { fsImpl.rmSync(temp, { force: true }); } catch { /* the link error below is the one to report */ }
     if (e && e.code === 'EEXIST') refuse('loop-running', 'A goal loop is already running in this folder.');
     throw e;
   }
@@ -131,7 +133,7 @@ function readGoalState(cwd, { fsImpl = fs } = {}) {
   const iteration = fieldValue(front, 'iteration');
   const max = fieldValue(front, 'max_iterations');
   const promise = fieldValue(front, 'completion_promise');
-  if (!/^[0-9]+$/.test(iteration || '') || !/^[0-9]+$/.test(max || '') || Number(max) === 0 || promise === null) {
+  if (!/^[0-9]+$/.test(iteration || '') || !/^[0-9]+$/.test(max || '') || Number(max) === 0 || Number(max) > MAX_CAP || promise === null) {
     return { corrupted: true };
   }
   const p = stripQuotes(promise);

@@ -6,13 +6,21 @@
 // port (stop-hook.js) on the same 36 inputs, each in a fresh folder, and compares exit code, stdout,
 // stderr, the state file afterwards and what is left in `.claude/`. Needs bash, jq and perl, so it is
 // not a CI suite (no `.test.js` name); stop-hook.test.js is. Result on 2026-12-22 (Linux, bash 5,
-// jq 1.7): 33 identical; 3 differ, as expected: two error texts (Node's JSON parser words its errors
-// differently from jq's) and `max_iterations: 0`, Mako's one change (upstream loops without a cap;
-// the port stops and removes the file). Exits 1 if any other case differs.
+// jq 1.7): 29 identical; 7 differ, as expected and only in the fields EXPECTED names: two error
+// texts (Node's JSON parser words its errors differently from jq's), the four missing-field cases
+// (a whole CRLF file reads as one)
+// (Mako says why on stderr; upstream is silent) and `max_iterations: 0` (upstream loops without a
+// cap; the port stops and removes the file). Exits 1 on any other difference.
 const fs = require('fs'), os = require('os'), path = require('path'), { spawnSync } = require('child_process');
 const UP = process.argv[2], PORT = path.join(__dirname, '..', 'app', 'goal-loop', 'stop-hook.js');
 if (!UP) { console.error('Usage: node scripts/goal-loop-upstream-diff.js <upstream stop-hook.sh>'); process.exit(2); }
-const EXPECTED = new Set(['bad hook json', 'broken assistant', 'max 0 (Mako differs)']);
+// The fields each expected case may differ in; any other difference, or one of these coming out
+// identical, fails the run.
+const EXPECTED = {
+  'bad hook json': ['stderr'], 'broken assistant': ['stderr'],
+  'missing iteration': ['stderr'], 'missing max': ['stderr'], 'missing promise': ['stderr'], crlf: ['stderr'],
+  'max 0 (Mako differs)': ['stdout', 'stderr', 'file', 'left'],
+};
 const st = (o = {}) => ['---','active: true','iteration: ' + (o.i ?? '1'),'session_id: ' + (o.s ?? ''),'max_iterations: ' + (o.m ?? '5'),
   'completion_promise: ' + (o.p ?? '"ALL TESTS PASS"'),'started_at: "2026-12-22T22:00:00Z"','---','',(o.prompt ?? 'Make the tests pass.'),''].join('\n');
 const tl = (texts, role='assistant') => JSON.stringify({type:role,message:{role,content:texts.map(t=>({type:'text',text:t}))}});
@@ -57,6 +65,7 @@ const cases = {
 };
 let same = 0, diff = 0;
 const seenSame = new Set();
+const diffKeys = {};
 function run(cmd, args, c) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'gdiff-'));
   if (c.state !== null) { fs.mkdirSync(path.join(cwd,'.claude')); fs.writeFileSync(path.join(cwd,'.claude/ralph-loop.local.md'), c.state); }
@@ -76,9 +85,14 @@ function run(cmd, args, c) {
 for (const [name, c] of Object.entries(cases)) {
   const a = run('bash', [UP], c), b = run(process.execPath, [PORT], c);
   const keys = ['status','stdout','stderr','file','left'].filter(k => a[k] !== b[k]);
+  diffKeys[name] = keys;
   if (!keys.length) { same++; seenSame.add(name); console.log('SAME  ' + name); }
   else { diff++; console.log('DIFF  ' + name + ' :: ' + keys.join(',')); for (const k of keys) console.log('   bash ' + k + ': ' + JSON.stringify(a[k]).slice(0,300) + '\n   node ' + k + ': ' + JSON.stringify(b[k]).slice(0,300)); }
 }
 console.log(same + ' same, ' + diff + ' differ');
-const unexpected = Object.keys(cases).filter((n) => !EXPECTED.has(n) && !seenSame.has(n));
+const unexpected = Object.keys(cases).filter((n) => {
+  const allowed = EXPECTED[n];
+  if (!allowed) return !seenSame.has(n);
+  return seenSame.has(n) || diffKeys[n].some((k) => !allowed.includes(k));
+});
 if (unexpected.length) { console.error('Unexpected differences: ' + unexpected.join(', ')); process.exit(1); }

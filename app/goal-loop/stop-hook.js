@@ -21,10 +21,16 @@
 //   - `sed "s/^iteration: .*/iteration: N/"` into a temp file, then `mv` -> bumpIteration and a
 //     write to `<file>.tmp.<pid>` renamed over the state file.
 //
-// MAKO'S ONE CHANGE: the iteration cap is required. Upstream treats `max_iterations: 0` as
-// "unlimited"; here 0 is a corrupted state file (the loop stops and the file is removed), because
-// a goal loop never runs without a cap (docs/decisions/OSS-symvibe.md, piece 2: "the cap is never
-// unlimited"). Nothing else differs.
+// MAKO'S CHANGES. (1) The iteration cap is required and bounded. Upstream treats
+// `max_iterations: 0` as "unlimited"; here 0, or a cap over MAX_CAP, is a corrupted state file (the
+// loop stops and the file is removed), because a goal loop never runs without a cap
+// (docs/decisions/OSS-symvibe.md, piece 2: "the cap is never unlimited"), whoever wrote the file.
+// (2) A state file missing `iteration`, `max_iterations` or `completion_promise` still exits 1 and
+// keeps the file, as upstream, but says why on stderr (upstream's `set -e` exit is silent; AGENTS.md:
+// "Failures refuse visibly"). Nothing else differs on input Claude Code or Mako produce. Known
+// differences on input they don't: a `.message` or content item that isn't an object is skipped
+// (jq would fail and stop the loop); leading zeros read as decimal (bash reads octal); empty stdin
+// exits 5 (jq accepts it); a repeated field line with an empty value reads as corrupted.
 //
 // Not wired yet: this PR adds the hook and its state file (goal-state.js). Putting it into a pane's
 // launch settings and the New Agent dialog is the next S47 PR (docs/GOAL-LOOP.md).
@@ -34,6 +40,8 @@ const path = require('path');
 
 const STATE_FILE = path.join('.claude', 'ralph-loop.local.md');
 const TRANSCRIPT_TAIL = 100;
+// The cap's ceiling, a guard against a typo (5000 for 50), not a measured number: Low: guess.
+const MAX_CAP = 200;
 
 // Perl's `\s` without /u: space, \t, \n, \r, \f, \v (Perl 5.18+ counts \v).
 const PERL_SPACE = '[ \\t\\n\\r\\f\\v]';
@@ -70,7 +78,8 @@ function fieldValue(front, key) {
 
 function stripQuotes(value) {
   // `sed 's/^"\(.*\)"$/\1/'`, line by line.
-  return value.split('\n').map((l) => { const m = /^"(.*)"$/.exec(l); return m ? m[1] : l; }).join('\n');
+  // [\s\S], not `.`: sed's `.` also matches U+2028 and U+2029, JavaScript's does not.
+  return value.split('\n').map((l) => { const m = /^"([\s\S]*)"$/.exec(l); return m ? m[1] : l; }).join('\n');
 }
 
 function lastAssistantText(transcript) {
@@ -83,7 +92,9 @@ function lastAssistantText(transcript) {
     try { entry = JSON.parse(line); } catch (e) { return { ok: false, error: e.message }; }
     const content = entry && typeof entry === 'object' && entry.message && typeof entry.message === 'object'
       ? entry.message.content : undefined;
-    if (!Array.isArray(content)) continue; // jq's `.content[]?` yields nothing for a non-array
+    // A missing or string content yields nothing, as jq's `.content[]?` does. (jq would iterate an
+    // object's values; Claude Code writes an array, so that case is not ported.)
+    if (!Array.isArray(content)) continue;
     for (const block of content) {
       if (block && typeof block === 'object' && block.type === 'text') texts.push(block.text);
     }
@@ -145,7 +156,13 @@ function runStopHook({ hookInput, cwd, fsImpl = fs, pid = process.pid }) {
   const maxIterations = fieldValue(front, 'max_iterations');
   const promiseRaw = fieldValue(front, 'completion_promise');
   // set -e with pipefail: a field grep can't find ends the script with grep's status, writing nothing.
-  if (iteration === null || maxIterations === null || promiseRaw === null) return done(1);
+  const missing = ['iteration', 'max_iterations', 'completion_promise']
+    .filter((k, i) => [iteration, maxIterations, promiseRaw][i] === null);
+  if (missing.length) {
+    // Mako's change (2): upstream exits 1 here with nothing on stderr.
+    return done(1, '', 'Ralph loop: the state file ' + STATE_FILE.split(path.sep).join('/') + " has no '" +
+      missing[0] + "' line, so no loop is running. Remove the file to start a new one.\n");
+  }
   const completionPromise = stripQuotes(promiseRaw);
 
   const stateSession = fieldValue(front, 'session_id') || ''; // `|| true` upstream
@@ -169,8 +186,8 @@ function runStopHook({ hookInput, cwd, fsImpl = fs, pid = process.pid }) {
   const iter = Number(iteration);
   const max = Number(maxIterations);
   // Mako's change: no cap is no loop.
-  if (max === 0) {
-    return stop('', corrupted("'max_iterations' is 0; Mako's goal loops always have a cap (S47)"));
+  if (max === 0 || max > MAX_CAP) {
+    return stop('', corrupted("'max_iterations' is " + maxIterations + "; Mako's goal loops have a cap from 1 to " + MAX_CAP + ' (S47)'));
   }
 
   if (iter >= max) {
@@ -180,6 +197,7 @@ function runStopHook({ hookInput, cwd, fsImpl = fs, pid = process.pid }) {
   const tp = input ? input.transcript_path : undefined;
   const transcriptPath = tp === null || tp === undefined ? 'null' : String(tp);
   let isFile = false;
+  // As bash `-f`: any stat failure is "not a file".
   try { isFile = fsImpl.statSync(transcriptPath).isFile(); } catch { isFile = false; }
   if (!isFile) {
     return stop('', [
@@ -238,8 +256,9 @@ function runStopHook({ hookInput, cwd, fsImpl = fs, pid = process.pid }) {
   }
 
   const temp = stateFile + '.tmp.' + pid;
-  fsImpl.writeFileSync(temp, bumpIteration(state, next));
-  fsImpl.renameSync(temp, stateFile);
+  // `wx`: never write through a file or link already at the temp path (upstream's `>` would).
+  fsImpl.writeFileSync(temp, bumpIteration(state, next), { flag: 'wx' });
+  try { fsImpl.renameSync(temp, stateFile); } catch (e) { fsImpl.rmSync(temp, { force: true }); throw e; }
 
   const systemMessage = hasPromise
     ? '🔄 Ralph iteration ' + next + ' | To stop: output <promise>' + completionPromise +
@@ -250,7 +269,7 @@ function runStopHook({ hookInput, cwd, fsImpl = fs, pid = process.pid }) {
 }
 
 module.exports = {
-  STATE_FILE, runStopHook,
+  STATE_FILE, MAX_CAP, runStopHook,
   _internal: { frontmatterLines, fieldValue, stripQuotes, lastAssistantText, promiseText, promptText, bumpIteration },
 };
 
