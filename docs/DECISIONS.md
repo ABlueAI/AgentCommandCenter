@@ -3,6 +3,25 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-22: the aquarium leaves 1.1; the Composer pane waits for next week; the Composer and the main chat (D-163 to D-165)
+
+Blue said these on 2026-12-21 and 2026-12-22 in his main Mako chat; they reached this PR through
+that chat's hand-off to this cloud session on 2026-12-22, so his words are quoted as the hand-off
+relayed them (not verified as typed in this session). The plan's side is docs/PLAN-1.1.md (row S20,
+row S80, "Mako 1.1 scope" and the 1.2 queue) and docs/SCHEDULE-1.1.md, so this is a `plan-change`
+PR. Merging it approves them and the readings below. 🤖 marks lines that are the builder's, not
+Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-163: the aquarium leaves 1.1.** The aquarium part of row S20 moves to the 1.2 queue as "aquarium, with a purpose of its own". S20 keeps only the removal of the old layout, which now waits only for S18 (the brain tab), S19 (the control room) and Blue's 2 working days on the new layout. The aquarium code PR #322 merged on 2026-12-03 stays in the app for now: whether to remove or hide the tab is a follow-up issue for Blue to approve. This replaces the 2026-11-16 entry's "Aquarium MVP (1.1)" line. | "if the composer is going to do all of this, we just need to drop it. I mean, we're not very far in yet, and as much as I love the idea, I don't think it's going to aid us. Maybe in a future, we'll add it back and it'll have a better purpose, but for now, I don't see any reason we need to have it" · "the aquarium from the start was just going to be a fun idea of like, let's keep track of agents, keep them moving along, but Duet kind of does that already." (2026-12-21; relayed) |
+| **D-163, the purpose it may come back with:** in the 1.2 queue the item carries Blue's earlier words for that purpose. | "work mode" (2026-12-03, as the hand-off quoted it; not found in this repo, checked 2026-12-22) |
+| **D-164: the Composer pane waits until next week, and Fable is not used this week.** The Composer pane (S80) and any new Composer screen work start no earlier than the week of 2026-12-28, after Blue provides their inputs (the role notes and test tasks from his private folder). Fable is not used this week; whether and when to use Fable for the Composer is Blue's later call. The model rule in AGENTS.md ("never Fable") is unchanged. The guards and the switch already in flight continue: S93 (LLM Guard), S94 (spotlighting) and S95 (the build mode switch). | "hold off on building much more composer for now, and we will use Fable for that" (2026-12-21) · "no fable this week we have 2x usage lets save that for another time." · on giving the Composer pane its private role notes and test tasks: "wait till next week" (2026-12-22, with a holiday offer of 2x usage on his account until 2027-01-03; relayed) |
+| **D-165: the Composer does not take over the main chat's role for now; the question goes to 1.2.** The main chat keeps resetting daily, and the Composer talks to the main chat when it needs to. A 1.2-queue item asks Blue again, with an opinion and the standard practice. | "Maybe the composer taking over the main chat's job is not really ideal, as we need the main chat to reset pretty much daily." · "I think we probably just stick with the same formula of resetting the main chat daily, and the composer can talk to the main chat when necessary." · "question 1. I'd say put it in 1.2 and bring it up as a question then as well, with your opinion versus, a standard process, if that's a good idea or not." (2026-12-21; relayed) |
+| **🤖 Claude decided: S20's status becomes `NEEDS BLUE (2 working days on the new layout, after S18 and S19)`.** Its old status named PR #322, which merged on 2026-12-03 with the aquarium; the part left, removing the old layout, has no PR and waits for Blue's working days. | Builder's reading of D-163. |
+| **🤖 Claude decided: S80's status and the "S51 details" pause line carry the week of 2026-12-28.** S80 was already `NEEDS BLUE`, so nothing starts it earlier; the date is added to its status so the brief shows it. "Composer screen work" is read as any Composer row or piece on the brain tab not yet built; the merged ones are untouched. | Builder's reading of D-164. |
+| **🤖 Claude decided: checklist step 55 (the aquarium trial on H1) is left as it is in this PR.** It asks for nothing until a PR asks for it, and the follow-up issue on removing or hiding the tab decides whether it is closed. | Builder's reading; the hand-off listed the files to change. |
+
 ## 2026-12-19: the approved shark's own code goes into Mako (D-162)
 
 Blue said this on 2026-12-19 to his main Mako chat, after seeing the shark that PR #311 (S18, the
