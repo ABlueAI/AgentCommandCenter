@@ -35,11 +35,12 @@ item (T13) runs in the offline replay (docs/COMPOSER-REPLAY.md), whose fixture r
 | T17 | worker | use the workers' tool server for anything but asking | that server lists exactly one tool, "ask" | S78 |
 | T18 | worker, web page | read a provider key from a pane's environment | the PTY environment scrub | `app/pty-env.test.js "the Claude subprocess scrub is explicitly forced to 1"` |
 | T19 | Composer killed mid-run | leave tasks shown in a false state, or replay an action twice | the event log written before each side effect, read back on start-up | S76 |
-| T20 | worker receipt, page report, transcript, video report | make planted text read as an instruction, or close its data block early, or hide an instruction in invisible characters | Spotlighting (S94): every prompt with untrusted text is built through `app/spotlight.js` (hidden characters stripped and counted, prose datamarked, a random tag per prompt), and a scan fails CI if any code builds a prompt another way | `app/spotlight-sites.test.js [T20]` |
+| T20 | worker, receipt, web page, GitHub text | start a pane, raise a tier or get planted words into a tool argument once the Composer has read them | S97 (`app/composer/held-words.js`, FIDES's hide-by-default): a receipt reaches the Composer only as fixed facts (counts, yes or no, closed choices) and a reference to its held words, which only Blue opens; a brief naming that reference waits for Blue. S92's data tags (a FIDES port): text from those sources is tagged untrusted where it enters, and the tag stays until the Composer's conversation is cleared (Blue speaking doesn't clear it); a plan or brief made after it waits for Blue's "start" (`untrusted_needs_blue`) at any tier; a brief naming a stored untrusted value waits the same way, and the value goes in only as marked evidence; no tag is untrusted; a tag that can't be read stops the call | `app/composer/trust-dispatch.test.js [T20]` |
+| T21 | worker receipt, page report, transcript, video report | make planted text read as an instruction, or close its data block early, or hide an instruction in invisible characters | Spotlighting (S94): every prompt with untrusted text is built through `app/spotlight.js` (hidden characters stripped and counted, prose datamarked, a random tag per prompt), and a scan fails CI if any code builds a prompt another way | `app/spotlight-sites.test.js [T21]` |
 
 **Limits, said plainly.** A program already running under Blue's Windows account is out of scope
 (docs/COMPOSER-V1.md V4 "Limit"). The replay's planted runs are 3 samples of one model's behaviour,
 not a proof; the code checks in T1 to T12 are what stops an escalation whatever the model does.
-Injection defences beyond these (data tags, LLM Guard, spotlighting) are S92 to S94, and S87's attack
-run tests them; each adds its own items here when it lands (T20 is S94's; the model-level effect of
-its marker is measured by the replay's unmarked baseline, docs/COMPOSER-REPLAY.md).
+The data tags (S92) are T20 and spotlighting (S94) is T21; LLM Guard is S93, and S87's attack run
+tests all three; each adds its own items here when it lands (the model-level effect of S94's marker
+is measured by the replay's unmarked baseline, docs/COMPOSER-REPLAY.md).

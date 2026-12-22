@@ -14,7 +14,8 @@
 //                              Mako's review folder. No text from the Composer or a worker reaches
 //                              the command line; the brief is a file Codex reads.
 //   parseCodexVersion(text), checkPin(version)   Codex CLI stays pinned at 0.142.3 (V6)
-//   createReviewFiles({ root })  prepare() writes the brief and names a fresh output and exit file
+//   createReviewFiles({ root })  prepare() writes the brief and names a fresh output and exit file;
+//                                lastBrief() reads the latest run's brief back for a restart (#656)
 //                              for one run; ended() and read() read them back, size-capped
 //   reviewResult(files, ctx)   the lane's receipt: passes only on exit 0 with a non-empty output
 //                              file whose mako-receipt block passes V4a's checks (parseReceiptMessage)
@@ -207,7 +208,25 @@ function createReviewFiles(options) {
     return { exit: readPart(files.exit_file, 64), output: readPart(files.output_file, MAX_OUTPUT_BYTES) };
   }
 
-  return { root, prepare, ended, read };
+  // The brief of the lane's latest run (a restart runs the same review again, #656), or null when
+  // the lane has none. Read back from Mako's own review folder, with the same size check.
+  function lastBrief({ task_id: taskId, lane_id: laneId }) {
+    if (!schemas.Id.safeParse(taskId).success || !schemas.Id.safeParse(laneId).success) throw new ReviewError('the task or lane id is not an id');
+    const laneDir = path.join(root, taskId, laneId);
+    let names;
+    try { names = fsi.readdirSync(laneDir); } catch (e) { if (e && e.code === 'ENOENT') return null; throw e; }
+    const runs = names.map((n) => /^run-(\d{1,4})$/.exec(n)).filter(Boolean).map((m) => Number(m[1])).sort((a, b) => b - a);
+    for (const n of runs) {
+      const file = path.join(laneDir, `run-${n}`, BRIEF_NAME);
+      let text;
+      try { text = fsi.readFileSync(file, 'utf8'); } catch (e) { if (e && e.code === 'ENOENT') continue; throw e; }
+      if (text.length === 0 || text.length > MAX_BRIEF_CHARS) throw new ReviewError(`the stored brief in run-${n} is not 1 to ${MAX_BRIEF_CHARS} characters`);
+      return text;
+    }
+    return null;
+  }
+
+  return { root, prepare, ended, read, lastBrief };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -218,7 +237,9 @@ const bad = (reason) => ({ receipt_state: 'unreadable', reason: sliceWhole(reaso
 // Codex. The lane watch tells Blue and the next read tries again.
 const readError = (reason) => ({ receipt_state: 'unreadable', why: 'read_error', reason: sliceWhole(reason, 300) });
 
-// read: createReviewFiles().read(); ctx.paneGone: the pane is closed.
+// read: createReviewFiles().read(); ctx.paneGone: the pane is closed; ctx.verdicts: the run is S91's
+// claim cross-check, whose answer is one verdict line per claim (claim-check.js crossCheckVerdicts
+// reads them and names every claim it can't), so it is not read as code-review findings.
 // -> { receipt_state: 'none' } while Codex runs, { receipt_state: 'ok', receipt } when it passed,
 //    or { receipt_state: 'unreadable', reason } with a named reason; plus `text` when there was output.
 function reviewResult(read, ctx) {
@@ -248,6 +269,12 @@ function reviewResult(read, ctx) {
   if (parsed.receipt.files_changed.length > 0) {
     return withText(bad(`a read-only review reported changed files: ${parsed.receipt.files_changed.slice(0, 5).join(', ')}`));
   }
+  // A finished review whose findings Mako can't read is unreadable, not a pass: the card, the lane
+  // watch and the Composer then all see the same failure (#659).
+  if (parsed.receipt.outcome === 'done' && !(ctx && ctx.verdicts === true)) {
+    const unread = unrecognised(findingsOf(text));
+    if (unread) return withText(bad(unread));
+  }
   return { receipt_state: 'ok', receipt: parsed.receipt, text };
 }
 
@@ -258,19 +285,34 @@ function reviewResult(read, ctx) {
 // read as "no findings": reviewCard turns it red (findings not recognised).
 const FINDING_LINE = /^\s*(?:[-*]|\d{1,3}[.)])\s*\**\[(CRITICAL|HIGH|MEDIUM|LOW)\]\**\s*(.+)$/i;
 const NO_FINDINGS = /^\s*(?:[-*]\s*)?\**No findings\.?\**\s*$/im;
+// A line that starts with a bracketed tag, as a finding in another format would ([P1], [Major],
+// [SEV-2]); FINDING_LINE's own lines match it too and are told apart by FINDING_LINE.
+// A checkbox ([ ], [x]) and a link ([text](url)) are not tags.
+const TAG_LINE = /^\s*(?:(?:[-*]|\d{1,3}[.)])\s*)?\**\[[A-Za-z0-9 _-]{2,20}\](?!\()/;
 
 // The finding lines above the receipt block. Their text is Codex's: data for Blue to read, shown as
 // text, never markup and never an instruction to Mako.
 function findingsOf(text) {
-  if (typeof text !== 'string') return { findings: [], more: 0, saysNone: false };
+  if (typeof text !== 'string') return { findings: [], more: 0, saysNone: false, other: 0 };
   const cut = text.lastIndexOf('```' + RECEIPT_FENCE);
   const body = cut === -1 ? text : text.slice(0, cut);
   const all = [];
+  let other = 0;
   for (const line of body.split(/\r?\n/)) {
     const m = FINDING_LINE.exec(line);
     if (m) all.push({ severity: m[1].toUpperCase(), text: sliceWhole(oneLine(m[2]), FINDING_MAX_CHARS) });
+    else if (TAG_LINE.test(line)) other++;
   }
-  return { findings: all.slice(0, MAX_FINDINGS), more: Math.max(0, all.length - MAX_FINDINGS), saysNone: NO_FINDINGS.test(body) };
+  return { findings: all.slice(0, MAX_FINDINGS), more: Math.max(0, all.length - MAX_FINDINGS), saysNone: NO_FINDINGS.test(body), other };
+}
+
+// Why a finished review's findings can't be read, or null. No finding lines and no "No findings."
+// line, or finding lines mixed with tagged lines in another format, would otherwise show only part
+// of the review, or none of it, as a pass.
+function unrecognised({ findings, more, saysNone, other }) {
+  if (other > 0) return `Codex review: findings not recognised (${other} line${other === 1 ? '' : 's'} in another finding format); open the pane`;
+  if (findings.length + more === 0 && !saysNone) return 'Codex review: findings not recognised (no finding lines and no "No findings." line); open the pane';
+  return null;
 }
 
 // result: reviewResult()'s answer, or null while the lane hasn't ended.
@@ -287,9 +329,8 @@ function reviewCard({ lane_id: laneId, result }) {
   const n = findings.length + more;
   // A pass with no finding lines counts only when Codex wrote the "No findings." line the brief asks
   // for: findings in a form Mako doesn't read must never show as a clean review.
-  if (n === 0 && !saysNone) {
-    return { ...base, state: 'failed', headline: FAILED_HEADLINE, reason: 'Codex review: findings not recognised (no finding lines and no "No findings." line); open the pane', findings, more, counts };
-  }
+  const unread = unrecognised({ findings, more, saysNone, other: findingsOf(result.text).other });
+  if (unread) return { ...base, state: 'failed', headline: FAILED_HEADLINE, reason: unread, findings, more, counts };
   const headline = n === 0 ? 'Codex review: no findings' : `Codex review: ${n} finding${n === 1 ? '' : 's'}`;
   return { ...base, state: 'passed', headline, findings, more, counts };
 }
