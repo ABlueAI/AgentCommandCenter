@@ -51,10 +51,23 @@ test('a value that is not a string is cut as its text', () => {
 const fs = require('node:fs');
 const path = require('node:path');
 const PLAIN_CUTS = {
+  'composer/claim-check.js': ['files.slice(0, MAX_LISTED)', 'failed.slice(0, 5)', 'pending.slice(0, 5)', "'pass').slice(0, 3)", 'passed.slice(0, 3)'], // file and check-name lists (arrays), not text; each name and the joined line are cut whole by oneLine (sliceWhole)
   'composer/contracts.js': ['issues\n    .slice(0, 5)'], // a schema's issue list (an array), not text
   'composer/llm-guard/guard.js': ['flagged.slice(0, 3)'], // the first three flagged spans (an array), not text
+  'composer/codex-review.js': ['files_changed.slice(0, 5)', 'all.slice(0, MAX_FINDINGS)'], // a receipt's changed-file list and the findings list (arrays)
   'composer/dispatch-policy.js': ['shared.slice(0, 50)', 'shared.slice(0, 3)'], // a lane's shared files (arrays)
   'composer/safe-phrase.js': ['text.slice(0, TEXT_CHECK_MAX_CHARS)'], // bounds a check, never shown (#512)
+  'composer/topics.js': [
+    "'').slice(0, MAX_SLUG)", // a slug already reduced to a-z, 0-9 and '-', so no surrogate pair can be cut
+    'sessions.slice(0, MAX_SESSIONS)', // a topic's session list (an array)
+  ],
+  'composer/vault-knows.js': [
+    'Boolean).slice(0, BRIEF_LINES)', // the brief's lines (an array); each line is cut by clean()
+    'out.slice(0, RECENT_DECISIONS)', // the decisions list (an array)
+    'files.slice(0, RECENT_NOTES)', // the notes list (an array)
+    'files.slice(0, UNSURE_NOTES)', // the notes list (an array)
+    'problems.slice(0, MAX_PROBLEMS)', // the problems list (an array); each field is cut by clean()
+  ],
 };
 // A Windows checkout is CRLF (.gitattributes text=auto), so line ends are made LF before matching.
 // The scan reads every file through cutsIn, and the self-check below runs a CRLF copy through the

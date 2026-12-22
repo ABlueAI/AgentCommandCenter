@@ -47,6 +47,7 @@ function expand(value) {
 }
 function schemaFor(name) {
   if (name === 'receipt') return c.schemas.Receipt;
+  if (name === 'receipt_answer') return c.schemas.ReceiptAnswer;
   if (name === 'refusal') return c.schemas.Refusal;
   if (name === 'event') return c.schemas.EventRecord;
   const m = /^tools\.([a-z_]+)\.(input|output)$/.exec(name);
@@ -137,7 +138,7 @@ assert(c.TOOLS.send_brief.input.safeParse({ ...valid.tools.send_brief.input, bri
   'a brief may hold newlines and tabs');
 
 process.stdout.write('\nReceipts in a worker\'s last message (V4a)\n');
-const receipt = valid.tools.read_receipt.output.receipt;
+const receipt = valid.receipt_answer.receipt;
 const fenced = (obj) => 'Done.\n```' + c.RECEIPT_FENCE + '\n' + JSON.stringify(obj) + '\n```\n';
 let r = c.parseReceiptMessage(fenced(receipt));
 assert(r.state === 'ok' && r.receipt.outcome === 'done', 'a fenced receipt is read');

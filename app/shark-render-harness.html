@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!-- S18: the shark renderer's own harness page (shark-render-harness.js). The real renderer and the
+     real shape module on a host the size of the approved page (1230 x 992), nothing else. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none';" />
+  <title>Shark renderer harness</title>
+  <style>html, body { margin: 0; background: #000; overflow: hidden; } #host { position: absolute; left: 0; top: 0; width: 1230px; height: 992px; } .mk-shark-canvas { width: 100%; height: 100%; display: block; }</style>
+</head>
+<body>
+  <div id="host"></div>
+  <script src="renderer/shark-shape.js"></script>
+  <script type="module" src="renderer/shark-renderer.js"></script>
+</body>
+</html>

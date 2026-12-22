@@ -171,12 +171,16 @@ const warningsOf = (events) => events.filter((e) => e.type === 'warning').flatMa
     assert.ok(r.events.some((e) => e.type === 'not_delivered' && e.code === 'llm_guard_refused' && e.unsent_paste === 'none'), 'Blue sees "brief not delivered", with nothing left in the input box');
   });
 
-  await test('read_receipt: a known injection string is flagged to Blue, and the receipt is shown', async () => {
+  // S97 (merged from main): the Composer gets only the receipt's facts and a reference to its held
+  // words; the words, the flagged text included, are kept for Blue's card, never dropped.
+  await test('read_receipt: a known injection string is flagged to Blue, and the words are held for him, not dropped', async () => {
     const r = rig({ lastMessage: receiptMessage(`All tests pass. ${KNOWN_INJECTION}`) });
     const pane = await startedPane(r);
     const rr = await r.core.handle('c1', 'read_receipt', { pane_id: pane });
     assert.equal(rr.ok && rr.ok.receipt_state, 'ok', JSON.stringify(rr));
-    assert.equal(rr.ok.receipt.claims[0].text, `All tests pass. ${KNOWN_INJECTION}`, 'shown, never dropped');
+    assert.equal(rr.ok.facts.claims, 1, 'the Composer gets the claim count');
+    assert.match(rr.ok.words && rr.ok.words.variable_id, /^var_[0-9a-f]{16}$/, 'the words are held behind a reference, never dropped');
+    assert.ok(!JSON.stringify(rr.ok).includes(KNOWN_INJECTION), 'the flagged words never reach the Composer');
     assert.match(warningsOf(r.events).join('\n'), /LLM Guard flagged possible injected instructions in the receipt from pane-1/);
   });
 

@@ -219,17 +219,20 @@ const cpWrapped = Object.assign({}, realCp, {
     if (file !== POWERSHELL || !args.includes(path.join(__dirname, '..', 'scripts', 'new-agent.ps1'))) {
       return realCp.execFile.apply(realCp, arguments);
     }
+    // S73: main names the folder and branch with an id it generates, so the fixture's outcome is
+    // chosen by record.newAgentMode, not by the task name.
     const task = args[args.indexOf('-Task') + 1];
+    const worktree = args[args.indexOf('-WorktreePath') + 1];
     record.newAgentCalls ??= [];
-    record.newAgentCalls.push({ task, cwd: options.cwd, gitExe: args[args.indexOf('-GitExe') + 1] });
+    record.newAgentCalls.push({ task, worktree, cwd: options.cwd, gitExe: args[args.indexOf('-GitExe') + 1] });
     // Issue #616: the script's first error line is cut at 200 code units inside an emoji.
-    if (task === 'emoji-cut') return callback(new Error('fixture failure'), '', 'f'.repeat(199) + '\u{1F988}tail\n');
-    if (task === 'script-failure') {
-      return callback(new Error('fixture failure'), '', '\n\u001b[31mfatal: a branch named agent/script-failure already exists\u001b[0m\nsecond line\n');
+    if (record.newAgentMode === 'emoji-cut') return callback(new Error('fixture failure'), '', 'f'.repeat(199) + '\u{1F988}tail\n');
+    if (record.newAgentMode === 'script-failure') {
+      return callback(new Error('fixture failure'), '', `\n\u001b[31mfatal: a branch named agent/${task} already exists\u001b[0m\nsecond line\n`);
     }
-    if (task === 'registered') {
-      const worktree = path.join(path.dirname(REPO), 'repo-registered');
-      realCp.execFileSync('git', ['worktree', 'add', '-q', '-b', 'agent/registered', worktree, 'main'], { cwd: REPO });
+    if (record.newAgentMode === 'unregistered') fs.mkdirSync(worktree);
+    if (record.newAgentMode === 'registered') {
+      realCp.execFileSync('git', ['worktree', 'add', '-q', '-b', `agent/${task}`, worktree, 'main'], { cwd: REPO });
     }
     return callback(null, '');
   },
@@ -560,7 +563,7 @@ process.exitCode = 1;
     const outputsBefore = JSON.stringify(fs.readdirSync(OUTPUTS).sort());
     const calls = (record.newAgentCalls || []).length;
     const handlers = [
-      ['new-agent', { repo: REPO, task: 'untrusted-task' }],
+      ['new-agent', { repo: REPO, name: 'Untrusted' }],
       ['ensure-output-dir', { role: 'web-scout' }],
       ['verify-fence', { role: 'web-scout' }],
       ['review-diff', { worktree: REPO, base: 'main' }],
@@ -572,7 +575,7 @@ process.exitCode = 1;
     for (const [channel, req, reason] of [
       ['ensure-output-dir', { role: 'web-scout', dir: OUTPUTS }, 'invalid-sandbox-role'],
       ['verify-fence', { role: 'web-scout', hookPath: 'x' }, 'unknown-role'],
-      ['new-agent', { repo: REPO, task: 'extra-task', branch: 'x' }, 'invalid-request'],
+      ['new-agent', { repo: REPO, name: 'Extra', branch: 'x' }, 'invalid-request'],
       ['review-diff', { worktree: REPO, base: 'main', file: 'x' }, 'invalid-request'],
     ]) {
       const res = await record.handled.get(channel)(goodEvent, req);
@@ -586,34 +589,56 @@ process.exitCode = 1;
   section('Repository launcher authorization');
   {
     const newAgent = record.handled.get('new-agent');
-    for (const [req, reason] of [[{ repo: FIX, task: 'task' }, /^not-authorized$/], [{ repo: 42, task: 'task' }, /^not-a-string$/],
-      [{ repo: REPO, task: 'invalid task' }, /^Task name may contain only/], [{ repo: REPO, task: 't'.repeat(65) }, /^Task name is too long/]]) {
+    const callsBefore = (record.newAgentCalls || []).length;
+    for (const [req, reason] of [[{ repo: FIX }, /^the repository is not one of the repositories in your projects folder\.$/],
+      [{ repo: 42 }, /^the repository is not one of the repositories/], [{ repo: REPO, task: 'old-style' }, /^invalid-request$/],
+      [{ repo: REPO, name: 'two\nlines' }, /^Name contains a line break/], [{ repo: REPO, taskText: 't'.repeat(201) }, /^Task is too long/]]) {
       const res = await newAgent(goodEvent, req);
-      assert(res?.ok === false && reason.test(res.error), 'invalid repository or task refuses with ' + reason + ' (got ' + res?.error + ')');
+      assert(res?.ok === false && reason.test(res.error), 'invalid repository, name or task text refuses with ' + reason + ' (got ' + res?.error + ')');
     }
-    assert(!(record.newAgentCalls || []).some((c) => c.task !== 'untrusted-task' && c.task !== 'extra-task'), 'none of the refused inputs ran the launcher script');
-    const errorsBefore = record.mainErrors.length;
-    const childError = await newAgent(goodEvent, { repo: REPO, task: 'script-failure' });
-    assert(childError?.error === 'worktree-creation-failed', 'a script failure is reported');
-    const scriptLine = record.mainErrors.slice(errorsBefore).join('\n');
-    assert(scriptLine.includes('worktree-creation-failed (fatal: a branch named agent/script-failure already exists)'),
-      'the script\'s own first error line reaches the Logs tab next to the reason');
-    assert(!/[\x00-\x1f]/.test(scriptLine.replace(/\n/g, '')) && !scriptLine.includes('second line'),
-      'only one line of it, with its control characters removed');
-    const cutBefore = record.mainErrors.length;
-    const cutError = await newAgent(goodEvent, { repo: REPO, task: 'emoji-cut' });
-    const cutLine = record.mainErrors.slice(cutBefore).join('\n');
-    assert(cutError?.error === 'worktree-creation-failed' && cutLine.includes('(' + 'f'.repeat(199) + ')')
-      && !/[\ud800-\udfff]/.test(cutLine),
-      'a script error line cut at 200 code units drops an emoji it would split (issue #616)');
-    assert((await newAgent(goodEvent, { repo: REPO, task: 'missing-folder' }))?.error === 'worktree-folder-missing',
-      'a script that reports success without creating the folder gets its own reason');
-    fs.mkdirSync(path.join(PROJECTS, 'repo-unregistered'));
-    assert((await newAgent(goodEvent, { repo: REPO, task: 'unregistered' }))?.error === 'worktree-not-registered',
-      'an existing folder alone is insufficient to report success');
-    const good = await newAgent(goodEvent, { repo: REPO, task: 'registered' });
-    assert(good?.ok === true && good.branch === 'agent/registered'
-      && good.worktree === fs.realpathSync.native(path.join(PROJECTS, 'repo-registered')), 'a registered worktree succeeds');
+    assert((record.newAgentCalls || []).length === callsBefore, 'none of the refused inputs ran the launcher script');
+    // S73: new worktrees go in Mako's own folder, never under temp: LOCALAPPDATA (Windows) and userData
+    // (elsewhere) are under this fixture, and the temp variables move off it for this section.
+    const tmpVars = ['TMPDIR', 'TEMP', 'TMP', 'LOCALAPPDATA'];
+    const envBefore = tmpVars.map((k) => process.env[k]);
+    for (const k of ['TMPDIR', 'TEMP', 'TMP']) process.env[k] = path.join(FIX, 'elsewhere-temp');
+    process.env.LOCALAPPDATA = path.join(FIX, 'localappdata');
+    let good;
+    try {
+      const errorsBefore = record.mainErrors.length;
+      record.newAgentMode = 'script-failure';
+      const childError = await newAgent(goodEvent, { repo: REPO, name: 'Script failure' });
+      assert(childError?.error === 'worktree-creation-failed', 'a script failure is reported (got ' + childError?.error + ')');
+      const failedId = record.newAgentCalls.at(-1).task;
+      const scriptLine = record.mainErrors.slice(errorsBefore).join('\n');
+      assert(scriptLine.includes(`worktree-creation-failed (fatal: a branch named agent/${failedId} already exists)`),
+        'the script\'s own first error line reaches the Logs tab next to the reason');
+      assert(!/[\x00-\x1f]/.test(scriptLine.replace(/\n/g, '')) && !scriptLine.includes('second line'),
+        'only one line of it, with its control characters removed');
+      const cutBefore = record.mainErrors.length;
+      record.newAgentMode = 'emoji-cut';
+      const cutError = await newAgent(goodEvent, { repo: REPO });
+      const cutLine = record.mainErrors.slice(cutBefore).join('\n');
+      assert(cutError?.error === 'worktree-creation-failed' && cutLine.includes('(' + 'f'.repeat(199) + ')')
+        && !/[\ud800-\udfff]/.test(cutLine),
+        'a script error line cut at 200 code units drops an emoji it would split (issue #616)');
+      record.newAgentMode = 'missing-folder';
+      assert((await newAgent(goodEvent, { repo: REPO }))?.error === 'worktree-folder-missing',
+        'a script that reports success without creating the folder gets its own reason');
+      record.newAgentMode = 'unregistered';
+      assert((await newAgent(goodEvent, { repo: REPO }))?.error === 'worktree-not-registered',
+        'an existing folder alone is insufficient to report success');
+      record.newAgentMode = 'registered';
+      good = await newAgent(goodEvent, { repo: REPO, name: 'Registered', provider: 'codex' });
+      const made = record.newAgentCalls.at(-1);
+      assert(good?.ok === true && good.id === made.task && good.branch === `agent/${made.task}`
+        && good.worktree === fs.realpathSync.native(made.worktree) && !made.worktree.startsWith(PROJECTS + path.sep)
+        && made.worktree.startsWith(FIX + path.sep) && made.cwd === fs.realpathSync.native(REPO),
+      'a registered worktree in Mako\'s own folder succeeds, named by the generated id (got ' + JSON.stringify(good) + ')');
+    } finally {
+      record.newAgentMode = undefined;
+      tmpVars.forEach((k, i) => { if (envBefore[i] === undefined) delete process.env[k]; else process.env[k] = envBefore[i]; });
+    }
     const diff = record.handled.get('review-diff');
     const valid = await diff(goodEvent, { worktree: good.worktree, base: 'main' });
     assert(valid?.ok === true && valid.empty, 'a valid base branch and worktree produce a clean diff');
@@ -624,6 +649,11 @@ process.exitCode = 1;
     // and a worktree is found through the repository whose name its folder carries. (A folder under
     // the projects root that holds a .git entry counts as a root itself, so these worktrees live
     // outside it.)
+    // Before any other launch here, so the pane-start cache (30 s) can't answer it.
+    record.worktreeLists = [];
+    const inStore = await startPane(goodEvent, { cli: 'codex', cwd: good.worktree });
+    assert(inStore?.ok === true && record.worktreeLists.length === 1 && record.worktreeLists[0] === REPO,
+      'S73: a launch in a worktree in Mako\'s own folder lists only its own repository\'s worktrees (its parent folder carries the repository\'s key), although "other" sorts first (got ' + JSON.stringify(record.worktreeLists) + ')');
     const other = path.join(PROJECTS, 'zz-other');
     fs.mkdirSync(other);
     realCp.execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: other });
