@@ -60,8 +60,11 @@ path refuses while paused. They can't show the toast, the taskbar dot, F8 agains
 or an Esc reaching a real Claude pane.
 
 A pane's status after a restart is covered by `app/pane-status/control-room-restart.test.js`. It
-runs the real pane-status controller twice on the same folders, after a clean quit and after a crash,
-and feeds what the second run publishes into the real Needs you strip and taskbar badge. A resumed
-pane starts as `unknown`/`no-signal`, never with the state it had before the restart; a hook with a
-token from the run before is refused; and the resumed pane's own hooks then drive the strip and the
-badge as usual. It doesn't start a real `claude --resume`.
+runs the real pane-status controller twice on the same folders, after a clean quit and after a run
+that never shut down, sends hooks through the second run's real pipe, and feeds what it publishes
+into the real Needs you strip and taskbar badge. A resumed pane starts as `unknown`/`no-signal`,
+never with the state it had before the restart, and stays so past the staleness bound until Claude
+Code reports; a hook with a token from the run before is refused; and the resumed pane's own hooks
+then drive the strip and the badge as usual. It doesn't start a real `claude --resume` or run in Electron, it doesn't feed the pane header's
+status badge (`app/renderer/pane-status-badge.js`, which shows the same views), and a crash
+in the middle of a settings write is the recovery tests' job (`app/pane-status/pane-status-recovery.test.js`).
