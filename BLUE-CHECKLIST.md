@@ -105,7 +105,7 @@ push" or "one more review run", so those are not listed here.
 - [Step 111](#from-s79-the-safe-phrase-pr-512), right after step 102: check once that "Set a new
   one (Windows Hello)" shows the Windows Hello prompt and that cancelling it changes nothing
   (5 minutes).
-- [Step 104](#from-your-decisions-of-2026-12-06-pr-439), once S18, S19 and S20 merge: the Brain
+- [Step 104](#from-your-decisions-of-2026-12-06-pr-439), once S18 and S19 merge: the Brain
   day, a working day in the new tabs.
 - [Step 107](#from-your-decisions-of-2026-12-06-pr-439), weekly from the week after the wiring in issue #666 merges:
   score the 20-claim sample in the app (10 minutes).
@@ -2018,9 +2018,10 @@ D-112, D-106 and D-110). Steps 104 and 107 are real use and step 108 is a sign-o
 security guard (condition 1), and no CI test can cover it, because it needs H1's own Windows
 accounts and drive permissions.
 
-- [ ] **104. The Brain day.** **One working day**, once S18 (the brain tab), S19 (the control room)
-  and S20 (the aquarium) have all merged, and before the Composer day (step 103). Builder's reading
-  of your "Brain day" (D-105): a day of real work in the three new tabs.
+- [ ] **104. The Brain day.** **One working day**, once S18 (the brain tab) and S19 (the control
+  room) have merged, and before the Composer day (step 103). Builder's reading of your "Brain day"
+  (D-105): a day of real work in the new tabs. (Until 2026-12-22 it also waited for S20, the
+  aquarium, which merged in PR #322; the aquarium left 1.1 on 2026-12-21, D-163.)
   - Work a normal day in Mako's new tabs. Whatever breaks or reads wrong, tell any agent; it
     becomes a fix PR or an issue (D-095: things found in real use are fixed afterwards).
   - *Done when:* you tell an agent "step 104 done". It ticks this with the date and your words.
