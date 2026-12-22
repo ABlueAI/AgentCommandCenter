@@ -490,6 +490,39 @@ test('S73 PR data is asked for again just past main\'s cache, so a PR that becom
   env.document.hidden = false;
 });
 
+test('S73 the PR-data timer also refreshes worktree heads, so an agent that committed again and merged reaches Finished (Codex P2 on bd702dd)', async () => {
+  const first = 'a'.repeat(40);
+  const later = 'b'.repeat(40);
+  let head = first;
+  let prs = [];
+  let listed = 0;
+  const env = setup({
+    listWorktrees: async () => { listed++; return [{ path: 'R', branch: 'main' }, { path: 'W/one', branch: 'agent/one', head }]; },
+    agentPrs: async () => ({ ok: true, prs }),
+  });
+  await env.start();
+  await env.evaluate("onRepoChange('R')");
+  await nextTurn();
+  env.flushFrames();
+  const list = env.document.querySelector('#agentList');
+  assert.doesNotMatch(list.textContent, /Finished/, 'before: no finished agent');
+  // The agent commits again and its PR merges at the new head while the repository stays open.
+  head = later;
+  prs = [{ number: 9, title: 'Merged later', state: 'MERGED', isDraft: false, headRefName: 'agent/one', headRefOid: later }];
+  const timer = env.intervals.find((t) => t.ms === 5 * 60 * 1000 + 15000);
+  const before = listed;
+  await timer.fn();
+  await nextTurn();
+  env.flushFrames();
+  assert.equal(listed, before + 1, 'the timer lists the worktrees again');
+  assert.equal(env.evaluate('state.worktrees[0].head'), later, 'and takes the new head');
+  assert.match(list.textContent, /Finished1/, 'so the agent whose PR merged at its new head moves to Finished');
+  env.document.hidden = true;
+  await timer.fn();
+  assert.equal(listed, before + 1, 'a hidden window lists nothing');
+  env.document.hidden = false;
+});
+
 test('S73 the PR-data timer does not re-ask for a repository whose PR data was unavailable (no repeated Logs line)', async () => {
   const trees = [{ path: 'R', branch: 'main' }, { path: 'W/one', branch: 'agent/one', head: 'a'.repeat(40) }];
   let answer = { ok: false, error: 'gh-not-signed-in' };

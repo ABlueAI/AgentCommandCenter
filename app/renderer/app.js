@@ -3053,10 +3053,14 @@ async function refreshAgents() {
 // Redraw the sidebar rows and the Agents-view cards. Every redraw tracks its .branch-status nodes
 // afresh, so the poller never keeps a node or a worktree path that is no longer on screen: not the
 // old repo's after a repo switch, nor the detached nodes of a redraw after a failed refresh (#635).
+// It keeps keyboard focus on the same group header or card button, as scheduleAgentRender does, since
+// the PR-data timer below redraws through here every few minutes.
 function renderAgents() {
   branchStatusNodes = new Map();
+  const focused = agentFocusKey();
   renderAgentList();
   renderAgentGrid();
+  restoreAgentFocus(focused);
 }
 
 // ---- S47 piece 3: branch status per agent --------------------------------------
@@ -3108,13 +3112,17 @@ function refreshBranchStatuses() {
 // repository that had PR data once is asked again on every tick, so a passing failure (no network
 // after sleep, a GitHub outage) heals on its own. A repository change or a new or removed agent
 // still asks again, as before.
+// Each tick refreshes the worktree list too, not only the PR data (Codex's P2 on bd702dd): "Finished"
+// needs a merged PR whose head is the worktree's current commit, so an agent that committed again
+// and merged after the repository was opened would otherwise stay Idle on its first commit.
+// refreshAgents() asks for the PR data itself once the list lands.
 const AGENT_PR_REFRESH_MS = 5 * 60 * 1000 + 15000;
 let agentPrsUnavailableFor = '';
 const agentPrsSeen = new Set(); // repositories that returned PR data this session
 function refreshAgentPrsOnTimer() {
   if (document.hidden || !state.repo) return;
   if (agentPrsUnavailableFor === state.repo && !agentPrsSeen.has(state.repo)) return;
-  requestAgentPrs(state.repo);
+  return refreshAgents();
 }
 function requestAgentPrs(repo) {
   if (!repo || typeof cc.agentPrs !== 'function') return;
