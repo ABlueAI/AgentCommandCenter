@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('cc', {
 
   // agents
   newAgent: (a) => ipcRenderer.invoke('new-agent', a),
+  // S73: cached pull-request data for the agent list (one gh call per repo every few minutes).
+  agentPrs: (repo) => ipcRenderer.invoke('agent-prs', repo),
   removeAgent: (a) => ipcRenderer.invoke('remove-agent', a),
   reviewDiff: (a) => ipcRenderer.invoke('review-diff', a),
   // S47: the branch status (ahead/behind, changed files) of a list of worktrees, in the same order;

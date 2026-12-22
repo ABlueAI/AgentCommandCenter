@@ -36,6 +36,7 @@ function fakeElement() {
   const children = [];
   return {
     children, disabled: false, onclick: null, className: '', textContent: '',
+    style: { setProperty() {} }, classList: { add() {} }, setAttribute() {},
     set innerHTML(v) { children.length = 0; },
     get innerHTML() { return ''; },
     appendChild(child) { children.push(child); return child; },
@@ -60,7 +61,11 @@ function makeApp(worktreesByRepo) {
   const built = [];             // every row's and card's .branch-status stand-in, on screen or not
   const context = vm.createContext({
     console, setTimeout, Promise, Map, Set, Array, String, JSON, Error,
-    state: { repo: '', githubUrl: '', worktrees: [] },
+    // S73: the list and the cards come from the real agent-list model, with no pane open and no PR
+    // data, so every worktree here is a live "Idle" row and card.
+    window: { ccAgentList: require('./renderer/agent-list.js') },
+    requestAnimationFrame: (fn) => setTimeout(fn, 0), terms: new Map(),
+    state: { repo: '', githubUrl: '', worktrees: [], agentPrs: null, agentGroupsOpen: new Set() },
     repoChangeGeneration: 0, worktreeRefreshGeneration: 0, agentRefreshFailedFor: '',
     shell: null, refreshEmblemRail() {}, aquariumSync() {}, savePreference: async () => {},
     appendLog() {},
@@ -70,6 +75,8 @@ function makeApp(worktreesByRepo) {
     agentDom: {
       buildAgentRow: (doc, o) => fakeAgentNode('row', o.path, built),
       buildAgentCard: (doc, o) => fakeAgentNode('card', o.path, built),
+      buildListHeading: () => fakeElement(),
+      buildGroupHeader: () => fakeElement(),
       applyBranchStatus: (node, view) => node.applied.push(view),
     },
     branchStatusView: require('./renderer/branch-status-view.js'),
@@ -89,8 +96,19 @@ function makeApp(worktreesByRepo) {
   return {
     asked, listing, settle, built,
     // The .branch-status stand-ins of the rows and cards now in the sidebar and the Agents view.
-    onScreen: () => ['#agentList', '#agentGrid'].flatMap((sel) => elements.get(sel).children)
-      .map((node) => node.querySelector('.branch-status')),
+    // S73 puts the sidebar rows inside a live box, so this walks every element below each root.
+    onScreen: () => {
+      const out = [];
+      const walk = (node) => {
+        for (const child of node.children || []) {
+          const status = child.querySelector('.branch-status');
+          if (status && status.wtPath) out.push(status);
+          walk(child);
+        }
+      };
+      ['#agentList', '#agentGrid'].forEach((sel) => walk(elements.get(sel)));
+      return out;
+    },
     run: (code) => vm.runInContext(code, context),
     // The 20-second tick in app.js calls refreshBranchStatuses(); the test calls it directly.
     tick: async () => { await vm.runInContext('refreshBranchStatuses()', context); await settle(); },
