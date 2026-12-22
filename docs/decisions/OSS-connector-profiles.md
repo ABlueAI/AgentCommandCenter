@@ -1,10 +1,13 @@
 # OSS: per-project connector profiles
 
-For: the 1.2 queue's item #1, per-project connector switching, and 1.1 row S96, "Connectors off by
-default in every Mako pane" (docs/PLAN-1.1.md; docs/DECISIONS.md, D-152). Written 2026-12-17.
+For: the 1.2 queue's item #1, per-project connector switching, and 1.1 row S96, "A connected-apps
+switch in every Mako pane" (docs/PLAN-1.1.md; docs/DECISIONS.md, D-152). Written 2026-12-17,
+updated 2026-12-22.
 
-**Blue's verdict:** none given. Every verdict below is a 🤖 builder's default (D-090), which Blue's
-merge approves or he changes on the PR.
+**Blue's verdict** (2026-12-22, his comment on PR #699): "Main OSS source for the switch:
+gsong/ccmcp, pinned and scanned first, with Claude Code's own switches underneath." The verdict
+words below (FORK, ADOPT) are 🤖 builder's defaults (D-090) that put his choice in the OSS rule's
+terms.
 
 **Raw material:** the main chat's research of 2026-12-17 (about 50 projects checked; nothing was
 installed or run), relayed in this PR's hand-off and not repeated here in full. Claude Code's own
@@ -15,8 +18,9 @@ below. Facts about the other projects are the research's, **not verified** here 
 
 | Option | Verdict (🤖 builder's default, D-090) | Why |
 |---|---|---|
-| **Claude Code's own switches** | **ADOPT** | They are the official, maintained way to limit what a pane can reach, set per launch, so nothing global changes. Each is listed under "Claude Code's switches" below. |
-| **A thin profile layer in Mako's launch path** | **BUILD FRESH** | Nothing found does per-project profiles for Claude Code panes on Windows (the research's finding, not verified). It sits in a security path (`pty-start`, the launch line and environment), so no mined fragments (D-126): it is Mako's own code over the ADOPTed switches, with its own tests. |
+| **gsong/ccmcp** (MIT; TypeScript on Node.js 20+; a CLI that picks MCP server configs for a Claude Code session and remembers the choice per project) | **FORK** (Blue's main source) | Blue named it. Mako's launch path is a security path, so the part S96 takes is ported with its own tests and pinned, never mined (D-126). Pin candidate: release v1.4.4, tag commit d95db76 (read on its GitHub releases page, 2026-12-22; not verified with git). S96's builder pins the full SHA, runs pin-and-scan with the China-origin check, records the licence, and confirms how ccmcp passes servers to Claude Code (not found in its README) and whether it runs on Windows (not stated) before anything is installed. Maintainer's location: not stated. |
+| **Claude Code's own switches** | **ADOPT** (underneath) | The official, maintained way to limit what a pane can reach, set per launch, so nothing global changes. Each is listed under "Claude Code's switches" below. |
+| **Mako's switch itself** (the pane control, its state and the launch wiring) | **BUILD FRESH** on the two above | Mako's own code in `pty-start` and the pane UI, with its own tests; no mined fragments in the launch path (D-126). |
 
 **Candidates for the 1.2 item (no verdict yet).** Under the OSS-first rule (AGENTS.md "Engineering
 rules", D-125 and D-126) a project gets a verdict, or becomes a named reference pinned to a commit,
@@ -46,7 +50,7 @@ check each project's GitHub security advisories page before citing one).
   **`ENABLE_CLAUDEAI_MCP_SERVERS=false`**, "which has the same effect for the current shell
   session" (code.claude.com/docs/en/mcp, "Disable claude.ai connectors"). The page also says
   connectors a cloud host delivers stay on. The settings page lists `true` from any scope as
-  honoured even when a managed source sets `false`. This is S96's switch.
+  honoured even when a managed source sets `false`. S96 uses it while a pane's switch is off.
 - **`--strict-mcp-config` with `--mcp-config <file>`**: load only the servers passed with
   `--mcp-config`, skipping `.mcp.json`, `~/.claude.json` and plugin servers (cli-reference).
   Whether it also drops claude.ai connectors: **not verified** (the docs don't say), so S96 doesn't
@@ -55,7 +59,9 @@ check each project's GitHub security advisories page before citing one).
   `serverName`; the docs say "A `serverName` entry, in either list, is not a security control", so
   Mako matches by URL or command only (code.claude.com/docs/en/managed-mcp).
 - **Permission rules on MCP tools**: `mcp__<server>__*` or `mcp__<server>__<tool>`, evaluated
-  deny, then ask, then allow (code.claude.com/docs/en/permissions). For 1.2 step 3.
+  deny, then ask, then allow (code.claude.com/docs/en/permissions). S96 uses deny rules for send,
+  pay, delete and publish tools while a pane's switch is on (deny, never ask: Blue's "No
+  pop-ups").
 - **A `PreToolUse` hook** can match MCP tools (`mcp__<server>__.*`) and deny a call
   (code.claude.com/docs/en/hooks). For 1.2 step 3.
 
@@ -68,9 +74,10 @@ check each project's GitHub security advisories page before citing one).
 
 ## Proof (outside evidence)
 
-S96's tests (docs/PLAN-1.1.md, row S96): every place Mako starts Claude Code carries the switch,
-as an invariant that fails for a launch path added later without it; a launch that can't set the
-switch, or can't confirm the installed Claude Code honours it, refuses visibly; nothing outside
-the pane changes; a setting in the pane's repository can't turn connectors back on; the page
-reader's pinned server still loads; and each switch is checked against the installed Claude
-Code's own docs and recorded in its PR.
+S96's tests (docs/PLAN-1.1.md, row S96): every place Mako starts Claude Code starts with the switch
+off, as an invariant that fails for a launch path added later without it; turning it on reaches
+only that pane, and closing the pane turns it off; with it on, send, pay, delete and publish tools
+are refused with no prompt; a launch that can't set the switch, or can't confirm the installed
+Claude Code honours it, refuses visibly; nothing outside the pane changes; a setting in the pane's
+repository can't turn connectors on; and ccmcp's pin and scan, and each switch checked against the
+installed Claude Code's own docs, are recorded in its PR.
