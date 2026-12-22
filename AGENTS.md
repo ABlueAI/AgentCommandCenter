@@ -191,12 +191,12 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      check or makes a ready PR wait ("Merge order").
 3. CI runs on Windows. Before marking the PR ready, the builder runs the `pr-reviewer` subagent
    (`.claude/agents/pr-reviewer.md`, Claude Opus, read-only, no shell) on its own PR. On the first
-   run it gives the reviewer only the PR number, the TLDR with the PR's "Depth check" section, and
-   the diff saved to a file; on a later run, the delta since the last run and the previous findings
+   run it gives the reviewer only the PR number, the TLDR (its "Depth check" part included) and the
+   diff saved to a file; on a later run, the delta since the last run and the previous findings
    instead of the whole diff ("The review loop" below). Never its own reasoning.
-   - **Every reviewer checks the depth check** (D-171), Codex included: each thing it says will be
-     built or proved is in the diff, or the TLDR says why not and where it went. A promise missing
-     without a word, or a depth check needed but absent, is a MEDIUM.
+   - **`pr-reviewer` and Codex check the depth check** (D-171): each thing it says will be built or
+     proved is in the diff, or the TLDR says why not and where it went. A promise missing without a
+     word, a missing "Depth check" part, or "not needed" on a PR that needs one, is a MEDIUM.
    - If the subagent isn't loaded (agent files load only when a session starts; to see which are
      loaded, ask Claude to list its subagents, since Claude Code 2.1.329 removed the `/agents`
      screen), run a fresh Opus agent with read tools only and the body of `pr-reviewer.md` as its instructions, and say so in
@@ -594,7 +594,8 @@ this order: what and why · ready to merge or not · decisions Blue must make (w
 recommendation) · uncertainty and how to check it in under 2 minutes · plan changes · sensitive areas
 touched · test results (CI, local, not covered) · review verdict and open findings · follow-ups
 (low and out-of-scope findings, see "The review loop"). Say "none" rather
-than leaving a line out. Never present an assumption as a fact.
+than leaving a line out. Never present an assumption as a fact. The TLDR ends with its "Depth
+check" part ("Depth check before plans and new builds").
 
 **Certainty labels** (Blue, 2026-11-16). In a TLDR, a reply to a review finding, docs/DECISIONS.md
 and STATUS.md, a claim that a reader can't check from the diff itself carries one of three labels:
@@ -673,9 +674,9 @@ new build (a new feature, subsystem or tool adoption, or anything that becomes c
 fixes, reviews, research or small edits), answer in a few lines: what a top professional in the field
 would add; what raw material they would start from; which methods and tools they would use; and what
 outside evidence (a test, a measurement, a primary source, an independent reviewer) would prove the
-result right. Every PR body has a "Depth check" section under the TLDR (D-171): the answers and
-every question for Blue, or one line, "Depth check: not needed (<fix, record, review, research or
-small edit>)". Rewrite the task at the same scope, and flag anything that would grow it instead of
+result right. Every PR's TLDR ends with a "Depth check" part (D-171): the answers and every
+question for Blue, or one line, "Depth check: not needed (<fix, record, review, research or small
+edit>)"; a record that adds or changes a rule still needs the answers. Rewrite the task at the same scope, and flag anything that would grow it instead of
 doing it.
 
 ## Authority levels

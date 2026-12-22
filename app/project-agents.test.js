@@ -153,8 +153,10 @@ if (sharedBlocks.length > 0) {
     'pr-reviewer.md does one complete first audit and checks only the delta on a re-run');
   assert(reviewer.includes('**Non-blocking:**'), 'pr-reviewer.md labels low findings non-blocking');
   const flatReviewer = reviewer.replace(/\s+/g, ' ');
-  assert(flatReviewer.includes('**Run 1 (complete audit):** the PR number, the PR\'s TLDR with its "Depth check" section')
-    && flatReviewer.includes('**Depth check versus diff**') && flatReviewer.includes('a depth-check gap from check 7'),
+  assert(flatReviewer.includes('**Run 1 (complete audit):** the PR number, the PR\'s TLDR (its "Depth check" part included)')
+    && flatReviewer.includes('**Depth check versus diff**') && flatReviewer.includes('a depth-check gap from check 7')
+    && flatReviewer.includes('or the TLDR says why not and where it went')
+    && flatReviewer.includes('a missing "Depth check" part, or "not needed" on a PR that needs one (AGENTS.md\'s definition decides), is a MEDIUM'),
     'pr-reviewer.md gets the depth check on run 1 and ranks a gap against the diff MEDIUM (D-171)');
   const rules = fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8');
   assert(rules.includes('### The review loop') && rules.includes('**At most 5 runs per PR, 2 on a docs-only PR**') && !rules.includes('At most 3 runs'),

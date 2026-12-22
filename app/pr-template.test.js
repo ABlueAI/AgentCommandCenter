@@ -164,20 +164,22 @@ assert(tldr.slice(tPartAt[4], fullAt).includes('"Decisions: none"'), 'the templa
   assert(tldr.includes(mark), `the template says "${mark}"`);
 });
 
-// D-171 (docs/DECISIONS.md, 2026-12-22): every PR body has a "Depth check" section under the TLDR,
-// with the four answers or the one-line "not needed", and every reviewer checks it against the diff.
-const depth = (/\n## Depth check\n([\s\S]*?)\n## /.exec(template) || [])[1] || '';
-assert(template.indexOf('\n## Depth check\n') > template.indexOf('## TLDR\n') && depth.length > 0,
-  'the template has a "Depth check" section under the TLDR');
-['**What a top professional would add:**', '**Raw material:**', '**Methods and tools:**', '**Outside evidence that proves it right:**',
-  '**Questions for Blue:**', 'Depth check: not needed (fix / record / review / research / small edit)'].forEach((line) => {
+// D-171 (docs/DECISIONS.md, 2026-12-22): every PR's TLDR ends with a "Depth check" part, with the
+// four answers or the one-line "not needed", and pr-reviewer and Codex check it against the diff.
+const depthAt = tldr.indexOf('\n### Depth check\n');
+const depth = depthAt < 0 ? '' : tldr.slice(depthAt);
+assert(depthAt > tldr.indexOf("- **Where I stopped / what's next:**") && !/\n#{2,3} /.test(depth.slice(1)),
+  'the template\'s TLDR ends with the "Depth check" part, after its last line');
+['- What a top professional would add:', '- Raw material:', '- Methods and tools:', '- Outside evidence that proves it right:',
+  '- Questions for Blue:', 'Depth check: not needed (fix / record / review / research / small edit)'].forEach((line) => {
   assert(depth.includes(line), `the template's depth check has "${line}"`);
 });
-['Every PR body has a "Depth check" section under the TLDR (D-171)',
-  '"Depth check: not needed (<fix, record, review, research or small edit>)"',
-  'the TLDR with the PR\'s "Depth check" section',
-  '**Every reviewer checks the depth check** (D-171), Codex included',
-  'A promise missing without a word, or a depth check needed but absent, is a MEDIUM.'].forEach((phrase) => {
+['Every PR\'s TLDR ends with a "Depth check" part (D-171)',
+  '"Depth check: not needed (<fix, record, review, research or small edit>)"; a record that adds or changes a rule still needs the answers',
+  'the TLDR (its "Depth check" part included) and the diff',
+  '**`pr-reviewer` and Codex check the depth check** (D-171)',
+  'A promise missing without a word, a missing "Depth check" part, or "not needed" on a PR that needs one, is a MEDIUM.',
+  'The TLDR ends with its "Depth check" part'].forEach((phrase) => {
   assert(flatAgents.includes(phrase), `AGENTS.md says "${phrase}"`);
 });
 assert(/## 2026-12-22: [^\n]*\(D-171\)/.test(decisions), 'docs/DECISIONS.md records D-171');

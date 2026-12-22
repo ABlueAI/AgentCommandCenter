@@ -7,14 +7,16 @@ of editing an old one, and say which entry it replaces. Agents follow the newest
 
 Blue typed these on 2026-12-22 to his main chat, relayed by his main chat to the one-off cloud
 session that wrote this PR (not verified as typed here: this session can't see that chat). The other
-three PRs he named, #732, #736 and #739, only changed records, so the rule then asked for no depth
-check on them. Merging this PR approves the wording in AGENTS.md, `.claude/agents/pr-reviewer.md`
+three PRs he named, #732, #736 and #739, only changed records (verified: their file lists on GitHub,
+read 2026-12-22; #732 also added two test markers), so the rule then asked for no depth check on
+them. Which files change came from the one-off routine's stored prompt (builder's reading: written
+by his main chat from his words). Merging this PR approves the wording in AGENTS.md, `.claude/agents/pr-reviewer.md`
 and `.github/pull_request_template.md`. 🤖 marks lines that are the builder's, not Blue's.
 
 | Decision | Blue's words |
 |---|---|
-| **D-171: the depth check counts in reviews.** Which PRs need a depth check is unchanged. Every PR body now has a "Depth check" section: the four answers for a plan or a new build, or one line, "Depth check: not needed (<fix, record, review, research or small edit>)". The builder gives `pr-reviewer` that section with the TLDR. Every reviewer, Codex included, checks that each thing the depth check says will be built or proved is in the diff, or that the TLDR says why not and where it went; a promise missing without a word, or a depth check needed but absent, is a MEDIUM. | On PR #649's depth check: "i see there is a depth check. that is good. is that only for my reference or are codex and claude taking that into account when making their decisions. it needs to impact your decision making as it has a great impact"; asked whether reviewers should have to check every PR against its depth check: "id like to make that a rule but it doesnt appear that it runs consistently. i saw it on the one but not on the other 3 i merged. maybe because of what the PRs do." |
-| **🤖 Claude decided: the section sits under the TLDR.** AGENTS.md said to put the answers "at the top of the draft PR", where the TLDR now is; the section goes right under the TLDR instead. docs/RUNNER.md and docs/SWEEPER.md still say the reviewers get "the TLDR and the diff"; AGENTS.md's wording (the TLDR with the PR's Depth check section) wins and they are left for a follow-up, to keep this PR to the files Blue's task named. | Builder's reading. |
+| **D-171: the depth check counts in reviews.** Which PRs need a depth check is unchanged. Every PR's TLDR now ends with a "Depth check" part: the four answers for a plan or a new build, or one line, "Depth check: not needed (<fix, record, review, research or small edit>)". `pr-reviewer` gets it with the TLDR. `pr-reviewer` and Codex check that each thing the depth check says will be built or proved is in the diff, or that the TLDR says why not and where it went; a promise missing without a word, a missing "Depth check" part, or "not needed" on a PR that needs one, is a MEDIUM. | On PR #649's depth check: "i see there is a depth check. that is good. is that only for my reference or are codex and claude taking that into account when making their decisions. it needs to impact your decision making as it has a great impact"; asked whether reviewers should have to check every PR against its depth check: "id like to make that a rule but it doesnt appear that it runs consistently. i saw it on the one but not on the other 3 i merged. maybe because of what the PRs do." |
+| **🤖 Claude decided: the depth check is the TLDR's last part.** AGENTS.md said to put the answers "at the top of the draft PR", where the TLDR now is. As the TLDR's last part, it reaches every reviewer that docs/RUNNER.md and docs/SWEEPER.md already hand "the TLDR", with no change to those prompts. A record PR, the one-line form's "record", still needs the answers when it adds or changes a rule. | Builder's reading. |
 
 ## 2026-12-22: worker F's rows audited against their "Done when" (D-167)
 

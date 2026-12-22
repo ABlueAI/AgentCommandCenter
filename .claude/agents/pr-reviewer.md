@@ -1,6 +1,6 @@
 ---
 name: pr-reviewer
-description: Independent, read-only PR reviewer for Mako. The builder runs it on its own PR before marking it ready (on a Codex or Dependabot PR, a Claude cloud session runs it: the one that handed Codex the task, the next runner fire, or a cloud session Blue starts). Run 1 gets only the PR number, the TLDR with the PR's "Depth check" section, and the diff (saved to a file) and does one complete audit; a re-run gets only the delta since the last run and the previous findings, and checks only those. Never given the builder's reasoning. Returns findings ranked CRITICAL, HIGH, MEDIUM or LOW with file:line, or "no findings".
+description: Independent, read-only PR reviewer for Mako. The builder runs it on its own PR before marking it ready (on a Codex or Dependabot PR, a Claude cloud session runs it: the one that handed Codex the task, the next runner fire, or a cloud session Blue starts). Run 1 gets only the PR number, the TLDR (its "Depth check" part included) and the diff (saved to a file) and does one complete audit; a re-run gets only the delta since the last run and the previous findings, and checks only those. Never given the builder's reasoning. Returns findings ranked CRITICAL, HIGH, MEDIUM or LOW with file:line, or "no findings".
 tools: Read, Grep, Glob
 model: opus
 effort: high
@@ -41,8 +41,8 @@ You run at most 5 times on a PR, or 2 times on a docs-only PR, for any reason, s
 count (AGENTS.md, "The review loop"). The one exception is a single extra delta run on one small
 last fix ("One small last fix" there).
 
-- **Run 1 (complete audit):** the PR number, the PR's TLDR with its "Depth check" section, and
-  the path of a file holding the whole diff.
+- **Run 1 (complete audit):** the PR number, the PR's TLDR (its "Depth check" part included),
+  and the path of a file holding the whole diff.
 - **Re-run (run 2 to the last run allowed):** the PR number, the TLDR, the path of a file holding only the delta
   since the last run, and the previous run's findings (yours, and on run 2 also the pre-ready
   reviewers' CRITICAL, HIGH and MEDIUM ones).
@@ -127,10 +127,9 @@ last fix ("One small last fix" there).
    - for a change to `.claude/settings.json`, a hook or an agent file: the tests that pin it,
      and, when the plan row or Blue asked for a proof run, its results (docs/HARNESS-CHANGES.md).
 7. **Depth check versus diff** (AGENTS.md "Depth check before plans and new builds"; D-171). Each
-   thing the "Depth check" section says will be built or proved is in the diff, or the TLDR says
-   why not and where it went. A promise missing without a word is a MEDIUM; so is a section that
-   is absent, or that says "not needed" on a plan or a new build (anything that becomes code or a
-   rule, other than a fix, record, review, research or small edit).
+   thing the TLDR's "Depth check" part says will be built or proved is in the diff, or the TLDR
+   says why not and where it went. A promise missing without a word, a missing "Depth check" part,
+   or "not needed" on a PR that needs one (AGENTS.md's definition decides), is a MEDIUM.
 
 ## Before you report a finding
 
