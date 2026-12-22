@@ -63,8 +63,9 @@ class ConnectorLaunchError extends Error {}
 function fail(message) { throw new ConnectorLaunchError(message); }
 
 function isPlainObject(value) {
+  // By tag, not by prototype identity, so an object from another realm (a vm context) still counts.
   return !!value && typeof value === 'object' && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype;
+    && Object.prototype.toString.call(value) === '[object Object]';
 }
 
 // A deep copy through JSON, so the result shares nothing with the caller and holds only JSON values.
@@ -84,6 +85,7 @@ function checkRules(rules, label) {
 }
 
 function addDenyRules(settings, rules) {
+  if (settings.permissions !== undefined && !isPlainObject(settings.permissions)) fail('The launch settings have a malformed permissions entry.');
   if (!rules.length) return;
   if (settings.permissions === undefined) settings.permissions = {};
   if (!isPlainObject(settings.permissions)) fail('The launch settings have a malformed permissions entry.');

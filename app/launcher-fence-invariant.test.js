@@ -454,8 +454,14 @@ const REGIONS = [
     // units: the fenced-role cwd gate change above, the `let pageReaderConfig = null;` declaration, and
     // buildAgentCommand's new last argument, `pageReaderConfig`. Nothing else in the handler changed.
     // Previous pin retained: 20780 / 998e29a20205f52e30c693232c47ea8678117aeeb45f1b8340362b5698a77165
-    utf16Length: 21124,
-    sha: '58f4ebe5feb6f7a5f2bb1c271bae97a66cf86e2cef71010ab5a4fef4e6ed4ae1',
+    // Re-pinned for S96 (connected apps off at every launch), 21124 -> 21329 code units: one comment
+    // line and two statements just before the admission claim, `definition = appsOffDefinition(launch,
+    // definition);` and its visible refusal. appsOffDefinition (outside this region) merges the
+    // apps-off switches into the launch's one --settings (app/connector-launch.js). Nothing else in
+    // the handler changed; the S96 assertions at the end of this file pin the new wiring.
+    // Previous pin retained: 21124 / 58f4ebe5feb6f7a5f2bb1c271bae97a66cf86e2cef71010ab5a4fef4e6ed4ae1
+    utf16Length: 21329,
+    sha: '0b77c78e3242487af2fa1d5cf6c672ec96e16be2d002ac032917f8e174ad86a5',
   },
 ];
 
@@ -702,6 +708,22 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   const promptAt = builder.indexOf('cmd += openingPromptArg(initialPrompt);');
   assert(builder.indexOf('const authority = authorityArgs(launch, safePhraseMod.PHRASE_DENY_RULES);') !== -1 && builder.indexOf('cmd += authority;') !== -1 && builder.indexOf('cmd += authority;') < promptAt,
     'S10/S31: in a role command the mode and tool lists come before the opening prompt');
+}
+
+// S96 APPS OFF wiring. Exactly one apps-off call, after the role definition is final and before the
+// admission claim, the command and the environment; a refusal returns before anything is claimed.
+{
+  const hStart = mustFind(src, "ipcMain.handle('pty-start', (e, opts, id) => {", 'pty-start handler');
+  const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
+  const offAt = handler.indexOf('definition = appsOffDefinition(launch, definition);');
+  assert((handler.match(/appsOffDefinition\(/g) || []).length === 1 && offAt !== -1
+    && offAt > handler.indexOf('definition = ptyStartAuthority.authorizeRole({ role: launch.role }, false);')
+    && offAt < handler.indexOf('const admissionLaunch = prepareAdmissionPaneLaunch({')
+    && offAt < handler.indexOf('buildAgentCommand(opts, launch')
+    && offAt < handler.indexOf('const ptyEnv = buildPtyEnv({'),
+  'S96: one appsOffDefinition call, after the role definition and before the claim, command and environment');
+  assert(handler.indexOf('if (!definition.ok) return refuse(definition.reason);', offAt) === offAt + 'definition = appsOffDefinition(launch, definition);'.length + 3,
+    'S96: an apps-off refusal returns at once, visibly');
 }
 
 process.stdout.write(`\nlauncher-fence-invariant: ${passed} passed, ${failed} failed\n`);

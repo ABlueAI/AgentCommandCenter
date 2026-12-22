@@ -306,6 +306,7 @@ test('PTY spawn failure releases status enrollment, closes the failed launch, an
     prepareAdmissionPaneLaunch: () => admissionLaunch,
     controlledWebFetchLaunch: () => ({}),
     buildAgentCommand: () => '',
+    appsOffDefinition: (_launch, definition) => definition || { ok: true },
     paneStatus: {
       enrollPane(id) { operations.push(['enroll', id]); return { ok: true, env: {} }; },
       releasePane(id) { operations.push(['release', id]); },
@@ -370,6 +371,7 @@ test('#341: a command-builder refusal hands back the admission claim and refuses
       controlledWebFetchLaunch: () => ({}),
       crypto: { randomUUID: () => '00000000-0000-4000-8000-000000000000' },
       buildAgentCommand: () => { throw thrown; },
+      appsOffDefinition: (_launch, definition) => definition || { ok: true },
       paneStatus: {
         enrollPane(paneId) { operations.push(['enroll', paneId]); return { ok: true, env: {} }; },
         releasePane(paneId) { operations.push(['release', paneId]); },
