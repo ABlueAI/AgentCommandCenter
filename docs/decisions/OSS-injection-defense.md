@@ -275,6 +275,19 @@ missing half.
 - **Mako's own, not copied:** a failed worker's own words may go back only to that same worker for
   its one retry (V3a), never to the Composer or another lane.
 
+**What the S97 PR found** (PR #722, 2026-12-19). The upstream tests for the hide-by-default part
+exist: `TestAutomaticHiding` in `python/packages/core/tests/test_security.py` at `e48a96e`
+(line 2661 onward; verified: the file at that commit), so the part is a FORK, not BUILD FRESH.
+Ported: `test_untrusted_result_auto_hidden`, `test_trusted_result_not_hidden`,
+`test_auto_hide_disabled`, `test_variable_metadata_tracking`, `test_list_variables` and
+`test_multiple_calls_accumulate_variables` (`app/composer/held-words.test.js`); not ported: the
+thread-local and `inspect_variable` cases, whose code Mako doesn't take. The label core S92 ported
+is unchanged between `3ed5159` and `e48a96e`: the source of `IntegrityLabel`,
+`ConfidentialityLabel`, `ContentLabel`, `combine_labels`, `check_confidentiality_allowed`,
+`ContentVariableStore`, `VariableReferenceContent`, `store_untrusted_content`,
+`_canonical_principals` and `_parse_tool_security_policy` is identical at both (verified: Python's
+`ast` source of each, compared on 2026-12-19); the middleware's decision methods were not compared.
+
 **Proof for Mako** is S97's own tests (docs/PLAN-1.1.md, S97's row): worker text never in the
 Composer's context, a held value used as an instruction still stops for Blue, the stop count on 30
 ordinary actions, and Mako's own planted-text attack run. The makers' test results are not proof
