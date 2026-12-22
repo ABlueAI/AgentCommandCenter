@@ -2236,7 +2236,8 @@ refusal until it is done.
   (D-151)") merges. Your decision of 2026-12-17 (docs/DECISIONS.md, D-151) has Duet keep the build
   moving overnight through cloud sessions; docs/DUET.md says what it does and never does.
   - Open Duet's own chat on the agents' Claude account and paste the block under "The instructions
-    Blue pastes into Duet" in docs/DUET.md, as it is on `main`.
+    Blue pastes into Duet" in docs/DUET.md, as it is on `main`. If step 120 is on `main` before you
+    do this, paste the newer block there instead (step 120 covers it).
   - So check-ins also run overnight: on claude.ai/messages, open Settings and change Quiet hours so
     they no longer cover the night (a short window, or none). Not verified: the exact menu names
     (look for "Quiet hours" under Duet's or the notification settings), and whether the 5 set
@@ -2245,6 +2246,28 @@ refusal until it is done.
   - To stop it later: put the night back inside Quiet hours, or tell Duet "stop the foreman role".
   - This is a set-up step, not a PC check (D-095).
   - *Done when:* you tell any agent "step 119 done". It ticks this with the date.
+
+## From your Duet credit decision (2026-12-17, D-153)
+
+- [ ] **120. Give Duet its credit work and pre-merge check.** **About 10 minutes** (builder's
+  estimate), in a computer browser, once this PR ("Decisions: Duet's credit work and pre-merge check
+  (D-153)") merges. Your decision of 2026-12-17 (docs/DECISIONS.md, D-153) has Duet run its own
+  read-only tasks on its credit, above all a check of every ready PR against your rules before you
+  merge; docs/DUET.md says what it does and never does.
+  - Open Duet's own chat on the agents' Claude account and paste the block under "The instructions
+    Blue pastes into Duet" in docs/DUET.md, as it is on `main`. It replaces the block from step 119.
+  - Then ask Duet, in the same chat: "Clone github.com/ABlueAI/AgentCommandCenter and run `node
+    scripts/brain.js brief`; tell me whether it worked." If it can't, the credit work can still read
+    GitHub's pages, but the merge-order pre-check can't run: tell an agent.
+  - If you haven't done step 119's Quiet hours part yet, do it too, so the foreman and checks also
+    run overnight.
+  - After a day, look at Claude Duet on your Usage screen: if the 24-hour bar is far below full,
+    tell Duet "use more of your daily credit"; if work is falling back to your plan, tell it "use
+    less".
+  - To stop the credit work: tell Duet "stop the credit work".
+  - This is a set-up step, not a PC check (D-095).
+  - *Done when:* you tell any agent "step 120 done" with whether the clone test worked. It ticks
+    this with the date.
 
 ## Coming up this month (the runner will ask when it gets there)
 

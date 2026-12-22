@@ -2201,7 +2201,14 @@ function startShark(shape) {
       appendLog(`[shark] REFUSED: the shark stopped drawing (${kind})\n`);
     };
     try {
-      sharkRenderer = window.ccSharkRenderer.create({ host: brainStage.sharkHost, shape, geo: window.ccSharkShape, onError: (kind) => { if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); } });
+      // `shape` is the checked inner shape object (createShapeLoader's res.shape), never the whole
+      // file. onView: Blue dragged, zoomed or reset the view, or the look changed; the clock draws a
+      // frame for it (under reduced motion it has stopped after its still frame).
+      sharkRenderer = window.ccSharkRenderer.create({
+        host: brainStage.sharkHost, shape,
+        onError: (kind) => { if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); },
+        onView: () => { if (sharkClock) sharkClock.start(); },
+      });
     } catch (e) {
       const reason = refusalKind(e, 'renderer-failed');
       brainStage.setShark({ note: `The shark can't draw here (${reason})`, error: true });

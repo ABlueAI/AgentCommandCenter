@@ -33,7 +33,8 @@ const needs = (id, before) => new RegExp(`(^|, )${before}\\b`).test(field(id, 'n
 process.stdout.write('\nS97 and PR #500\'s follow-ups (D-161)\n');
 assert(byId.has('S97'), 'S97 is a plan row');
 assert(byId.has('S97') && byId.get('S97').sensitive, 'S97 is marked sensitive');
-assert(byId.get('S97') && byId.get('S97').status.kind === 'ready', 'S97 is READY (it still waits for its Needs)');
+// Its builder's PR (#722) sets the row to IN PROGRESS, as "Status values" says; DONE comes from the status PR.
+assert(byId.get('S97') && (byId.get('S97').status.kind === 'ready' || (byId.get('S97').status.kind === 'running' && byId.get('S97').status.pr === 722)), 'S97 is READY, or IN PROGRESS on its own PR #722');
 assert(field('S97', 'lane') === 'windows', 'S97 is in the windows lane');
 assert(needs('S97', 'S92'), 'S97 needs S92 (lane A order)');
 assert(needs('S93', 'S97'), 'S93 needs S97 (lane A order)');
