@@ -30,7 +30,7 @@ function pr(n, over = {}) {
     number: n, title: `Fix #${n}: thing`, draft: false, state: 'open', body: '- **Ready to merge:** no (draft)',
     user: { login: d.AGENT }, head: { sha: `sha${n}`, repo: { full_name: REPO } }, labels: [],
     mergeable: true, mergeable_state: 'blocked', checks: green, headDate: ago(120),
-    comments: [], reviews: [], reviewComments: [], reactions: [], blockers: {}, ...over,
+    comments: [], reviews: [], reviewComments: [], reactions: [], blockers: {}, headPusher: d.AGENT, ...over,
   };
 }
 const review = (min, verdict = 'Verdict: no findings') => ({ user: { login: d.AGENT }, created_at: ago(min), body: `## Independent review (Opus)\n\nRun 1\n\n### pr-reviewer: ${verdict}` });
@@ -166,6 +166,13 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     'a Codex finding posted after its 👍 on the same head keeps the PR off the merge list (Codex finding on 59ef54a)');
   assert(list.leftOff.map((l) => l.n).filter((n) => n !== 53).join() === '43,44,45' && /conflicts with #40/.test(list.leftOff[0].why.join()) && /no Codex 👍/.test(list.leftOff[1].why.join()) && /Independent review/.test(list.leftOff[2].why.join()),
     'a PR whose TLDR says READY TO MERGE but is left off is named with the reason');
+  // Codex finding on 564bf25: the latest pusher, not only the author, must not be ABlueAI, and an
+  // unread pusher is never treated as clean.
+  const pushers = d.mergeList({ open: [pr(70, ok), pr(71, { ...ok, headPusher: 'ablueai' }), pr(72, { ...ok, headPusher: null }), pr(73, { ...ok, headPusher: null, headPusherError: 'reading its latest pusher failed: 403' }), pr(74, { ...ok, headPusher: 'mako-agents[bot]' })], now: NOW, conflicts: {}, repo: REPO });
+  assert(pushers.map((p) => p.number).join() === '70,74', 'only PRs whose head an agent pushed are on the merge list');
+  assert(/pushed as ABlueAI/.test(pushers.leftOff.find((l) => l.n === 71).why.join()), 'a head pushed as ABlueAI (any case) is left off, saying so');
+  assert(/latest pusher could not be verified \(no push of the head/.test(pushers.leftOff.find((l) => l.n === 72).why.join()), 'a head with no matching push is left off, saying the pusher is unverified');
+  assert(/latest pusher could not be verified \(reading its latest pusher failed: 403\)/.test(pushers.leftOff.find((l) => l.n === 73).why.join()), 'a failed pusher read is left off with the error');
   const unchecked = d.mergeList({ open, now: NOW, repo: REPO });
   assert(unchecked.length === 0 && unchecked.leftOff.some((l) => l.n === 40 && /test-merge not run/.test(l.why.join())),
     'without a test-merge (the read-only scan) no PR is listed as ready; each is left off saying the merge was not checked');
@@ -240,6 +247,7 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
         pull: async (n) => pr(n, { title: 'R2: x', draft: true }),
         checks: async () => green,
         commit: async () => ({ commit: { committer: { date: ago(120) } } }),
+        headPusher: async () => d.AGENT,
         comments: async () => [], reviews: async () => [], reviewComments: async () => [], reactions: async () => [],
         events: async () => [{ type: 'PushEvent', actor: { login: d.AGENT }, created_at: ago(90) }],
         findIssues: async () => [],
@@ -333,6 +341,30 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     await rejects(d.run({ api: headless.api, repo: REPO, now: NOW, writes: false }), /reading #60: no head commit in the PR/, 'a PR read with no head commit fails the run, never reads the old head');
   }
 
+  // Codex finding on 564bf25: the pusher is read for the head the full PR read names, only out of
+  // draft, and a failed read keeps the PR off the merge list instead of failing or passing it.
+  {
+    const R = '- **Ready to merge:** READY TO MERGE';
+    const readyPr = (n, over = {}) => pr(n, { title: 'Fix #1: x', body: R, head: { sha: 'h1', ref: 'claude/x', repo: { full_name: REPO } }, comments: [review(40)], reactions: [thumb(30)], headPusher: undefined, ...over });
+    const asked = [];
+    const api = (pusher) => fake({
+      openPulls: async () => [readyPr(80)],
+      pull: async (n) => readyPr(n),
+      comments: async () => [review(40)], reactions: async () => [thumb(30)],
+      headPusher: async (ref, sha) => { asked.push([ref, sha]); return pusher(); },
+    }).api;
+    const merges = async () => ({ 80: [] });
+    const good = await d.run({ api: api(() => d.AGENT), repo: REPO, now: NOW, conflictsFor: merges, writes: false });
+    assert(asked.length === 1 && asked[0].join() === 'claude/x,h1' && good.ready.map((p) => p.number).join() === '80', `the pusher is read for the PR's own branch and head (${JSON.stringify(asked)}), and an agent pusher passes`);
+    const blue = await d.run({ api: api(() => 'ABlueAI'), repo: REPO, now: NOW, conflictsFor: merges, writes: false });
+    assert(blue.ready.length === 0 && /pushed as ABlueAI/.test(blue.ready.leftOff[0].why.join()), 'a head pushed as ABlueAI keeps the PR off the merge list in a full run');
+    const broken = await d.run({ api: api(() => { throw new Error('activity 500'); }), repo: REPO, now: NOW, conflictsFor: merges, writes: false });
+    assert(broken.ready.length === 0 && /reading its latest pusher failed: activity 500/.test(broken.ready.leftOff[0].why.join()), 'a failed pusher read keeps the PR off the list and says why');
+    asked.length = 0;
+    await d.run({ api: fake({ headPusher: async (r, s) => { asked.push([r, s]); return d.AGENT; } }).api, repo: REPO, now: NOW, writes: false });
+    assert(asked.length === 0, 'a draft PR never costs a pusher read');
+  }
+
   // Read-only runs never fire; blockers are looked up.
   const roFire = [];
   await d.run({ api: fake().api, repo: REPO, now: NOW, writes: false, fire: async (i) => roFire.push(i) });
@@ -393,6 +425,12 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     const worker = fs.readFileSync(path.join(__dirname, '..', 'docs', 'WORKER.md'), 'utf8').replace(/\s+/g, ' ');
     assert(worker.includes('authored by an agent login (`ABlueAgent` or another login in `.github/scripts/agent-logins.js`)'), 'docs/WORKER.md step 0 takes every agent login, as the script does');
     assert(worker.includes('it carries `waits-for-merge` and either its blocker has merged or closed, or its TLDR names no blocker ("waits for #N")'), 'docs/WORKER.md step 0 d has the waits-for-merge-with-no-blocker step the script has');
+    // Blue on #674, 2026-12-22: the pause has ended (D-150), the schedule (D-157), #676 and R7 parked (D-158), the final security check (D-156).
+    assert(/The 1\.1 build pause has ended\*\* \(D-150/.test(worker) && !/build is paused this weekend/.test(worker), 'docs/WORKER.md says the pause has ended (D-150) and no longer says it is paused');
+    assert(/\*\*The schedule\*\* \(D-157/.test(worker) && worker.includes('every 4 hours'), 'docs/WORKER.md gives the workers\' schedule (D-157)');
+    assert(/#676 \(R6, the rule guards\) is parked, and R7 waits with it\*\* \(D-158/.test(worker) && worker.includes('never R6 or R7 (D-158)'), 'docs/WORKER.md parks #676 and R7 (D-158)');
+    assert(/Sensitive PRs get the final security check\*\* \(D-156/.test(worker), 'docs/WORKER.md names the final security check (D-156)');
+    assert(worker.includes('only worker A starts new plan rows and issues, and only after open PRs: workers B and C only finish open PRs'), 'docs/WORKER.md: only worker A starts new rows, after open PRs');
   }
 
   process.stdout.write(`\ndispatch: ${passed} passed, ${failed} failed\n`);

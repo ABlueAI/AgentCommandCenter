@@ -12,11 +12,12 @@
 // and the only text it sends to a worker is an item ID it built itself (`R2` or `PR #672`).
 
 const { lockExpiries } = require('../../app/commander-read.js');
-const { isAgentLogin } = require('./agent-logins.js');
+const { isAgentLogin, sameLogin } = require('./agent-logins.js');
 
 const AGENT = 'ABlueAgent';
 const CODEX_BOT = 'chatgpt-codex-connector[bot]';
 const BOT = 'github-actions[bot]';
+const HUMAN = 'ABlueAI'; // Blue: he can't approve a PR whose latest commit he pushed (AGENTS.md "No PR work under ABlueAI's login")
 const R_ITEMS = ['R1', 'R2', 'R3', 'R4', 'R5'];
 const QUIET_MINUTES = 20; // step 0 e: skip a PR pushed to or commented on in the last 20 minutes
 const DEAD_MAN_MINUTES = 60; // work waiting this long with no worker activity raises an alert
@@ -38,7 +39,8 @@ const noMentions = (text) => String(text).replace(/@(?=[A-Za-z0-9])/g, 'at-');
 // head commit's committer date: GitHub gives no push time over REST, so this and the first check
 // run's start stand in for it),
 // comments (issue comments), reviews, reviewComments, reactions (on the PR), blockers ({ n: state }
-// for the PRs a waits-for-merge line names).
+// for the PRs a waits-for-merge line names), headPusher (the login that pushed the head, from
+// GitHub's activity list; null when no push of the head was found or the read failed).
 function facts(pr, now) {
   const labels = (pr.labels || []).map((l) => (typeof l === 'string' ? l : l.name));
   // The dispatcher's own jobs post check runs on PR heads too; they are not the PR's CI.
@@ -178,6 +180,11 @@ function mergeList({ open, now, conflicts = null, repo }) {
     if (!f.codexThumb) why.push('no Codex 👍 after the head (under D-091, Codex\'s exhausted quota, Blue reads the PR\'s own TLDR)');
     // A 👍 never outweighs a later Codex finding: an unanswered one keeps the PR off (Codex finding on 59ef54a).
     if (f.codexUnanswered) why.push('a Codex review or finding nobody answered');
+    // The latest pusher, not only the author (Codex finding on 564bf25): Blue can't approve a PR
+    // whose latest commit his own login pushed, so a head pushed as ABlueAI, or one whose pusher
+    // can't be read, is never listed as ready.
+    if (!pr.headPusher) why.push(`the latest pusher could not be verified${pr.headPusherError ? ` (${noMentions(pr.headPusherError)})` : ' (no push of the head in GitHub\'s activity list)'}`);
+    else if (sameLogin(pr.headPusher, HUMAN)) why.push('its latest commit was pushed as ABlueAI (AGENTS.md "No PR work under ABlueAI\'s login")');
     if (!f.reviewedHead) why.push('no "Independent review (Opus)" comment since the head');
     else if (!f.reviewDone) why.push('the newest "Independent review (Opus)" comment leaves a high or medium finding open');
     const c = conflicts ? conflicts[pr.number] || [] : [];
@@ -233,7 +240,7 @@ const plain = (text) => noMentions(text).replace(/:\/\//g, ': / / ').replace(/\b
 function renderMergeList({ ready, work, mergeOrderNote, now, fires, fireNote = '' }) {
   const lines = [MARKER, `Updated ${new Date(now).toISOString()} by the dispatcher (.github/workflows/dispatch.yml). It lists, never merges.`, ''];
   lines.push('## READY TO MERGE');
-  lines.push('A narrower test than AGENTS.md\'s: CI green, a Codex 👍 after the head commit, an "Independent review (Opus)" comment since it that leaves no high or medium finding open, the TLDR\'s line starting READY TO MERGE, and a clean test-merge with `main` and every other open, non-draft PR. A PR whose TLDR says READY TO MERGE but misses one is under "Left off" with why; its own TLDR is the word (for example under D-091, when Codex\'s quota is exhausted).', '');
+  lines.push('A narrower test than AGENTS.md\'s: CI green, a Codex 👍 after the head commit, an "Independent review (Opus)" comment since it that leaves no high or medium finding open, the head pushed by a login other than ABlueAI (read from GitHub\'s activity list), the TLDR\'s line starting READY TO MERGE, and a clean test-merge with `main` and every other open, non-draft PR. A PR whose TLDR says READY TO MERGE but misses one is under "Left off" with why; its own TLDR is the word (for example under D-091, when Codex\'s quota is exhausted).', '');
   if (!ready.length) lines.push('none');
   for (const pr of ready) lines.push(`- READY TO MERGE: #${pr.number} ${plain(pr.title)}`);
   for (const l of ready.leftOff || []) lines.push(`- Left off: #${l.n} ${plain(l.title)} (its TLDR says READY TO MERGE, but: ${l.why.join('; ')})`);
@@ -344,6 +351,14 @@ function githubApi(github, { owner, repo }) {
     pull: (n) => r.pulls.get({ owner, repo, pull_number: n }).then((x) => x.data),
     checks: (sha) => all(r.checks.listForRef, { ref: sha }).then((x) => (Array.isArray(x) ? x : x.check_runs || [])),
     commit: (sha) => r.repos.getCommit({ owner, repo, ref: sha }).then((x) => x.data),
+    // Who pushed the head: the newest push to the branch whose `after` is the head (GitHub's
+    // repository activity list, newest first; one page of 100 pushes to that branch). null when
+    // none matches, so the PR stays off the merge list rather than being assumed fine.
+    headPusher: async (ref, sha) => {
+      const res = await github.request('GET /repos/{owner}/{repo}/activity', { owner, repo, ref: `refs/heads/${ref}`, per_page: 100 });
+      const hit = (res.data || []).find((a) => a.after === sha && ['push', 'force_push', 'branch_creation'].includes(a.activity_type));
+      return (hit && hit.actor && hit.actor.login) || null;
+    },
     comments: (n) => all(r.issues.listComments, { issue_number: n }),
     reviews: (n) => all(r.pulls.listReviews, { pull_number: n }),
     reviewComments: (n) => all(r.pulls.listReviewComments, { pull_number: n }),
@@ -378,7 +393,12 @@ async function enrich(api, pulls, repo) {
       api.checks(sha), api.commit(sha), api.comments(p.number),
       api.reviews(p.number), api.reviewComments(p.number), api.reactions(p.number),
     ]);
-    const pr = { ...full, checks, headDate: commit.commit.committer.date, comments, reviews, reviewComments, reactions, blockers: {} };
+    const pr = { ...full, checks, headDate: commit.commit.committer.date, comments, reviews, reviewComments, reactions, blockers: {}, headPusher: null };
+    // Only a PR out of draft can reach the merge list, so only it needs its pusher. A failed read
+    // keeps the PR off the list and says why there (never treated as a clean pusher).
+    if (!full.draft) {
+      try { pr.headPusher = await api.headPusher(full.head.ref, sha); } catch (e) { pr.headPusherError = `reading its latest pusher failed: ${e.message}`; }
+    }
     const f = facts(pr, Date.now());
     for (const n of f.waitsOn) {
       const b = await api.pull(n).catch((e) => { throw new Error(`reading blocker #${n} of #${p.number}: ${e.message}`); });
@@ -401,7 +421,7 @@ async function run({ api, repo, now = Date.now(), conflictsFor = null, fire = nu
   const open = await enrich(api, pulls, repo);
   const allPrs = await api.allPullTitles();
   const work = workList({ open, allPrs, repo, now });
-  const candidates = open.filter((p) => { const f = facts(p, now); return !p.draft && f.ciGreen && f.codexThumb && f.saysReady && f.reviewDone; });
+  const candidates = open.filter((p) => { const f = facts(p, now); return !p.draft && f.ciGreen && f.codexThumb && f.saysReady && f.reviewDone && p.headPusher && !sameLogin(p.headPusher, HUMAN); });
   const others = pulls.filter((p) => !p.draft && p.head && p.head.repo && p.head.repo.full_name === repo && !(p.user && /dependabot/i.test(p.user.login))
     && !(p.labels || []).some((l) => l.name === 'waits-for-merge'));
   // No conflictsFor (the read-only scan): conflicts stays null, so mergeList lists nothing as ready.
@@ -455,5 +475,5 @@ async function run({ api, repo, now = Date.now(), conflictsFor = null, fire = nu
 module.exports = {
   facts, reviewLeavesNothingOpen, builderSteps, workList, mergeList, deadMan, shouldFire, parseFires, renderMergeList, renderSummary,
   lastAgentActivity, githubApi, run, firstItem, allClaimed, plain, gitConflicts, fireRequest, fireWorker,
-  AGENT, CODEX_BOT, MERGE_LIST_TITLE, MARKER, ALERT_MARKER, FIRE_LIMIT_PER_HOUR, FIRE_BUDGET_PER_HOUR, QUIET_MINUTES, DEAD_MAN_MINUTES, FIRE_GAP_MINUTES,
+  AGENT, HUMAN, CODEX_BOT, MERGE_LIST_TITLE, MARKER, ALERT_MARKER, FIRE_LIMIT_PER_HOUR, FIRE_BUDGET_PER_HOUR, QUIET_MINUTES, DEAD_MAN_MINUTES, FIRE_GAP_MINUTES,
 };
