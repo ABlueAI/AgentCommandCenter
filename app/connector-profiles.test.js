@@ -492,6 +492,7 @@ test('git starts through the shared process boundary, by its resolved path, with
   assert.doesNotMatch(source, /child_process/);
   assert.match(source, /helperPrograms\.execFileSync\(helperPrograms\.path\(command\), \['-C', dir, \.\.\.args\]/);
   assert.doesNotMatch(source, /\bcwd\b\s*[:,]/);
+  assert.match(source, /env: \{ \.\.\.process\.env, LC_ALL: 'C', LANGUAGE: 'C' \}/, 'git runs in the C locale');
 });
 
 test('a failed save leaves no temporary file behind', async (t) => {

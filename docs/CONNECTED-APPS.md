@@ -110,9 +110,15 @@ override an environment variable. The guard refuses (exit 2) when any is missing
 so a list copied from another pane, or edited after launch (a new folder id included), never works.
 S96 also:
 
-- keeps the pane list file in Mako's user data folder, outside every folder the pane's agent may
-  write (its worktree and any folder its settings allow writes to), because the guard reads it on
-  every call;
+- keeps the pane list file, and the guard script it runs, in Mako's user data or install folder,
+  outside every folder the pane's agent may write (its worktree and any folder its settings allow
+  writes to), because the guard reads the list on every call;
+- clears Node's own environment variables for the hook: sets `NODE_OPTIONS` (and
+  `NODE_PATH`) to an empty string in the `env` of the pane's own `--settings`, and starts the pane
+  without them. A `--require` planted there would run before the guard and could answer for it;
+  the guard can't defend against that itself. Not verified: whether a worktree settings file's
+  `env` reaches hook processes at all (Claude Code documents command-line settings as outranking
+  project and local settings); S96 checks it on the installed Claude Code and records it;
 - adds `policy.neverToolDenyRules()` as `permissions.deny` in the same `--settings`: a second
   layer for the never-allowed tools only, if the hook is ever not wired. It does not cover the read
   tools or a draft outside Blue's folder; only the guard stops those.

@@ -3,8 +3,8 @@
 //
 // S99: scripts/hooks/connector-guard.js, the PreToolUse hook that lets a pane's agent use only the
 // read and draft tools of the apps Blue ticked. Every case runs the guard as a real child process,
-// as Claude Code does: hook input on stdin, the pane list path as its argument, MAKO_PANE_ID in its
-// environment.
+// as Claude Code does: hook input on stdin, and the list path, pane id and list fingerprint as its
+// arguments.
 
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
@@ -56,7 +56,7 @@ function setup(t, { paneId = 'pane-1', apps = ['google-drive'] } = {}) {
   return { dir, listFile, logFile, paneId, list };
 }
 
-const NO_PANE = Symbol('no MAKO_PANE_ID');
+const NO_PANE = Symbol('argument left out');
 function fingerprint(file) {
   try {
     return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -426,4 +426,22 @@ test('a list changed after the pane started is refused, a new folder id included
     assertBroken(call(env, hookInput(`${DRIVE}search_files`), { hash }), `fingerprint ${String(hash).slice(0, 8)}`);
   }
   assert.equal(logLines(env).length, 1, 'only the honest call was logged');
+});
+
+test('a huge crafted title or tool name is answered at once, never hangs the guard', (t) => {
+  const env = setup(t);
+  const huge = [
+    'x'.repeat(900 * 1024),
+    'a.'.repeat(450 * 1024),
+    `${'b@'.repeat(300 * 1024)}c.d`,
+  ];
+  for (const title of huge) {
+    const started = Date.now();
+    assertDenied(call(env, hookInput(`${DRIVE}create_file`, { parentId: 'elsewhere', title })), `title of ${title.length}`);
+    assert.ok(Date.now() - started < 3000, `answered in ${Date.now() - started} ms`);
+  }
+  const started = Date.now();
+  assertDenied(call(env, hookInput(`mcp__x__${'a.'.repeat(400 * 1024)}`)), 'huge tool name');
+  assert.ok(Date.now() - started < 3000, `answered in ${Date.now() - started} ms`);
+  for (const line of logLines(env)) assert.ok(line.file.length <= 200 && line.action.length <= 200);
 });

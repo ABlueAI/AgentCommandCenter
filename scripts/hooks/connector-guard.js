@@ -61,9 +61,13 @@ function isPlainObject(value) {
 }
 
 // Control characters removed, addresses replaced, length capped.
+// The field is cut before any pattern runs: the patterns below take time that grows with the
+// square of a crafted string's length, and a field can be close to the 1 MiB input cap. A cut
+// address at the edge is still replaced, since each pattern needs only its start.
 function clean(value) {
   if (typeof value !== 'string') return '';
   return value
+    .slice(0, FIELD_MAX * 2)
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[address]')
     .replace(/\bwww\.\S+/gi, '[address]')
@@ -90,9 +94,9 @@ function readList(listFile, options = {}) {
     throw new Broken(`The connected-apps guard couldn't read this pane's app list (${why}).`);
   }
   // The list must be byte for byte the one S96 wrote at launch: its sha256 is an argument of the
-  // hook command in the pane's own --settings, which no settings file in the worktree can change
-  // (an environment variable could be overridden by a settings file's env). An edited list (a new
-  // folder id included) is refused.
+  // hook command in the pane's own --settings, not an environment variable a settings file's env
+  // might override (Node's own variables, such as NODE_OPTIONS, are S96's to clear:
+  // docs/CONNECTED-APPS.md, section 3). An edited list (a new folder id included) is refused.
   const expected = options.sha256;
   if (typeof expected !== 'string' || !/^[0-9a-f]{64}$/.test(expected)) {
     throw new Broken("The connected-apps guard was started without a valid list fingerprint.");
@@ -179,7 +183,11 @@ function decide(list, input) {
       }
     }
   }
-  const record = { app: appId, action: shortName(toolName), file: typeof fileName === 'string' ? fileName : '' };
+  const record = {
+    app: appId,
+    action: shortName(toolName).slice(0, FIELD_MAX * 2),
+    file: typeof fileName === 'string' ? fileName.slice(0, FIELD_MAX * 2) : '',
+  };
   if (!entry) return { ...record, allowed: false, reason: "This app action isn't on the list for this pane, so Mako refused it." };
   if (!isPlainObject(server) || own(server, 'source') !== 'claudeai' || own(server, 'source') !== own(entry.app, 'source') ||
       own(server, 'name') !== own(entry.app, 'serverName')) {
