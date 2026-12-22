@@ -5,15 +5,17 @@
 Written by the PR sweeper's Job D (docs/SWEEPER.md) on every status PR, at most 3K tokens; the
 history below stays the record. The Log below is the coverage record Job D reads, not this section.
 
-- **Merged since the last status (verified: GitHub's REST API, read 2026-12-22 about 19:15 UTC,
+- **Merged since the last status (verified: GitHub's REST API, read 2026-12-22 about 18:40 UTC,
   PR sweeper):** #722 (S97, worker words held back from the Composer; sensitive), merged
   2026-12-22 08:08 UTC by ABlueAI. S97 stays `IN PROGRESS`: parts of its "Done when" (the "ask"
   text and the pane's last message held back, the held-words cards, the planted run for every
   source) wait for S80 (builder's reading of #722's TLDR). The status PR #727 merged at 17:49 UTC.
 - **Ready for Blue's merge:** #699 (plan change: connector switching first in the 1.2 queue, 1.1
-  row S96) and #402 (S73, the agent-list redesign), each with CI green and Codex's 👍 on its head,
-  and they merge in any order (builder's reading of their TLDRs; the sweeper's test-merge of the two
-  with `main`, 2026-12-22 about 19:15 UTC, is clean).
+  row S96; Blue redesigned S96 and allowed one more review run on it in his comments of 2026-12-22,
+  16:04 and 17:34 UTC, which builder's reading takes as ending his 2026-12-17 hold) and #402 (S73, the agent-list redesign; its
+  review runs 12 and 13 on Blue's go of 2026-12-22 found no high or medium), each with CI green and
+  Codex's 👍 on its head, and they merge in any order (builder's reading of their TLDRs; the sweeper's test-merge of the two
+  with `main`, 2026-12-22 about 18:40 UTC, is clean).
 - **Blue answered three holds on 2026-12-22, and builders take them next:** #649 (S94,
   spotlighting): "Resolve #649 as recommended, on today's main with S97 included. Use the review
   runs that are left." #652 (S93): "S93: swap the detector to Defender, up to 3 more runs. Merge
@@ -31,7 +33,9 @@ history below stays the record. The Log below is the coverage record Job D reads
 - **Blue's new step:** BLUE-CHECKLIST.md step 120 (about 10 minutes): paste #700's block into Duet
   and have it clone the repo once as a test; until then Duet's credit work doesn't run (builder's
   reading of #700's TLDR).
-- **The 1.1 build pause has ended (D-150):** builders take `READY` plan rows and issues again. R6
+- **The 1.1 build pause has ended (D-150):** builders take `READY` plan rows and issues again,
+  but the scheduled workers start no new row or issue until docs/WORKER.md (#674, R4) or their
+  stored prompts drop the old pause line (not verified whether the prompts changed). R6
   (#676) is parked by Blue (D-158, `HOLD (Blue)`), and R7 waits with it. A1's fixes still go into 1.1.
 - **Held for Blue:** older asks stay open on #545, #226, #170, #169 and #134 (code or rule-file
   conflicts), and on #632, #546, #544 and #342.
@@ -61,7 +65,7 @@ opens (`app/composer/held-words.js`); a failed worker's words go back only to it
 report whose facts can't be read, or whose words can't be stored, holds the lane for Blue. S97 stays
 `IN PROGRESS (#722)`: the "ask" text, the pane's last message, the held-words cards and the planted
 run for every source wait for S80 (summary: builder's reading of #722's TLDR; verified: GitHub's
-REST API, read 2026-12-22 about 19:15 UTC, shows #722 merged 2026-12-22 08:08 UTC by ABlueAI).
+REST API, read 2026-12-22 about 18:40 UTC, shows #722 merged 2026-12-22 08:08 UTC by ABlueAI).
 #727, the first status PR of the day, merged at 17:49 UTC and is not counted.
 
 Before that: updated 2026-12-22 by the PR sweeper's first status PR of the day (covers main up to 1d6784e:
