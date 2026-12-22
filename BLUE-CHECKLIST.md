@@ -802,7 +802,11 @@ you upgrade (step 8).
   - *Done when:* that session reads the scheduled task back, its prompt matches docs/RUNNER.md
     "Current prompt (verbatim)" on `main`, and it ticks this step with the date and how it checked.
 
-- [ ] **22. Evaluate qodo-ai/pr-agent as Mako's PR reviewer.** **Your part is done; an agent
+- [x] **22. Evaluate qodo-ai/pr-agent as Mako's PR reviewer.** *Verified 2026-12-22 by Worker D:
+  the decision sheet's ticked line is copied word for word into docs/decisions/OSS-pr-review.md's
+  "Blue's verdict" line and its table, citing docs/DECISIONS.md "2026-11-16: the Mako 1.1 decision
+  sheet", where it already stands; checked by reading both files on the PR's branch. Nothing was
+  asked of you.* **Your part is done; an agent
   records it.** *Marked 2026-11-26: your signed decision sheet already gives the verdict
   (docs/DECISIONS.md, 2026-11-16, ticked: "keep `pr-reviewer`, pattern-mine pr-agent and Anthropic's
   review plugins, no key, no spending"); your own wording wasn't relayed. What's left is an agent
