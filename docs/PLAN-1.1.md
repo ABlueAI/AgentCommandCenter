@@ -1,4 +1,4 @@
-# Mako 1.1: plan (94 sessions, 88 active)
+# Mako 1.1: plan (95 sessions, 89 active)
 
 Drafted 2026-10-17 by Claude for Blue. Approved when the PR that adds it is merged. Changes only through
 `plan-change` PRs (rules below).
