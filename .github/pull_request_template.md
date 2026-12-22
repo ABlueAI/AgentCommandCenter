@@ -42,6 +42,21 @@ a 🔴 🤖 item short: trim 🟢 lines instead. On a Codex PR, write "Codex dec
 - **Follow-ups:** none / (low and out-of-scope review findings; real work becomes a plan row or an issue, AGENTS.md "The review loop")
 - **Where I stopped / what's next:** (last step done, and the next step for whoever picks this up)
 
+## Depth check
+
+<!-- AGENTS.md "Depth check before plans and new builds". A plan or a new build (anything that
+becomes code or a rule): the four answers and every question for Blue, and delete the "not needed"
+line. Anything else: keep only that line, naming which it is. Every reviewer checks each promise
+here against the diff. -->
+
+- **What a top professional would add:**
+- **Raw material:**
+- **Methods and tools:**
+- **Outside evidence that proves it right:**
+- **Questions for Blue:** none /
+
+Depth check: not needed (fix / record / review / research / small edit)
+
 ## Details
 
 **Changes**

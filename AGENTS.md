@@ -191,9 +191,12 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      check or makes a ready PR wait ("Merge order").
 3. CI runs on Windows. Before marking the PR ready, the builder runs the `pr-reviewer` subagent
    (`.claude/agents/pr-reviewer.md`, Claude Opus, read-only, no shell) on its own PR. On the first
-   run it gives the reviewer only the PR number, the TLDR and the diff saved to a file; on a later
-   run, the delta since the last run and the previous findings instead of the whole diff ("The
-   review loop" below). Never its own reasoning.
+   run it gives the reviewer only the PR number, the TLDR with the PR's "Depth check" section, and
+   the diff saved to a file; on a later run, the delta since the last run and the previous findings
+   instead of the whole diff ("The review loop" below). Never its own reasoning.
+   - **Every reviewer checks the depth check** (D-171), Codex included: each thing it says will be
+     built or proved is in the diff, or the TLDR says why not and where it went. A promise missing
+     without a word, or a depth check needed but absent, is a MEDIUM.
    - If the subagent isn't loaded (agent files load only when a session starts; to see which are
      loaded, ask Claude to list its subagents, since Claude Code 2.1.329 removed the `/agents`
      screen), run a fresh Opus agent with read tools only and the body of `pr-reviewer.md` as its instructions, and say so in
@@ -665,13 +668,15 @@ When the plan has to change, change `docs/PLAN-1.1.md` in the same PR, add the `
 put the change first in the TLDR: at the very top as a 🔴 🤖 item when the builder decided it,
 otherwise as the first "Before you merge" item ("The TLDR"). Unmerged plan changes steer nothing.
 
-**Depth check before plans and new builds** (Blue, 2026-11-12). Before writing a plan or starting a
+**Depth check before plans and new builds** (Blue, 2026-11-12 and 2026-12-22). Before writing a plan or starting a
 new build (a new feature, subsystem or tool adoption, or anything that becomes code or a rule; not
 fixes, reviews, research or small edits), answer in a few lines: what a top professional in the field
 would add; what raw material they would start from; which methods and tools they would use; and what
 outside evidence (a test, a measurement, a primary source, an independent reviewer) would prove the
-result right. Put the answers and every question for Blue at the top of the draft PR, rewrite the
-task at the same scope, and flag anything that would grow it instead of doing it.
+result right. Every PR body has a "Depth check" section under the TLDR (D-171): the answers and
+every question for Blue, or one line, "Depth check: not needed (<fix, record, review, research or
+small edit>)". Rewrite the task at the same scope, and flag anything that would grow it instead of
+doing it.
 
 ## Authority levels
 

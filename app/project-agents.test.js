@@ -152,6 +152,10 @@ if (sharedBlocks.length > 0) {
   assert(reviewer.includes('**Run 1 (complete audit):**') && reviewer.includes('**Re-run: check only the delta.**'),
     'pr-reviewer.md does one complete first audit and checks only the delta on a re-run');
   assert(reviewer.includes('**Non-blocking:**'), 'pr-reviewer.md labels low findings non-blocking');
+  const flatReviewer = reviewer.replace(/\s+/g, ' ');
+  assert(flatReviewer.includes('**Run 1 (complete audit):** the PR number, the PR\'s TLDR with its "Depth check" section')
+    && flatReviewer.includes('**Depth check versus diff**') && flatReviewer.includes('a depth-check gap from check 7'),
+    'pr-reviewer.md gets the depth check on run 1 and ranks a gap against the diff MEDIUM (D-171)');
   const rules = fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8');
   assert(rules.includes('### The review loop') && rules.includes('**At most 5 runs per PR, 2 on a docs-only PR**') && !rules.includes('At most 3 runs'),
     'AGENTS.md caps review runs at 5 (2 on a docs-only PR), then asks Blue (one extra run for one small last fix, pinned below)');
