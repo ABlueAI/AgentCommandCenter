@@ -691,10 +691,14 @@ test('Video Scout offers both providers and Claude bypasses the Gemini key and l
   context.pauseAll = null;
   // And the gate stays above every launch step in the real source: the Video Scout launch, the
   // launch timing reset, the Page Reader, the Reviewer and the worktree call.
-  const cStart = js.indexOf('async function createAgent()');
   // S47: createAgent's body only; its worktree launch (cc.newAgent and openInAppTerminal) now lives in
-  // launchWorktreeAgent, which crews share, so the gate must come before that call.
-  const body = js.slice(cStart, js.indexOf('\n}\n', cStart));
+  // launchWorktreeAgent, which crews share, so the gate must come before that call. Windows checks
+  // app.js out with CRLF, so its end is found on LF-normalised text.
+  const lf = js.replace(/\r\n/g, '\n');
+  const cStart = lf.indexOf('async function createAgent()');
+  const cEnd = lf.indexOf('\n}\n', cStart);
+  assert.ok(cStart > -1 && cEnd > cStart, 'createAgent and its end are found');
+  const body = lf.slice(cStart, cEnd);
   const gate = body.indexOf("pauseAll.refuseStart('a new agent')");
   assert.ok(gate > -1);
   for (const step of ['launchVideoScout(', 'resetCreateAgentTiming(', 'cc.pageReaderPrepare(', 'launchReviewer(', 'launchWorktreeAgent(', 'cc.verifyFence(', 'openInAppTerminal(']) {

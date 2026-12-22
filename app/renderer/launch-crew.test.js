@@ -118,14 +118,15 @@ async function main() {
     void t;
   }
   {
-    const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+    const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8').replace(/\r\n/g, '\n');
     const crewTag = html.indexOf('<script src="launch-crew.js"></script>');
     assert(crewTag > 0 && crewTag < html.indexOf('<script src="app.js"></script>'), 'index.html loads launch-crew.js before app.js');
   }
 
   process.stdout.write('\napp.js: a crew pane takes the New Agent dialog\'s own launch\n');
   {
-    const js = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+    // Windows checks app.js out with CRLF; the slices below look for LF line ends.
+    const js = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
     const start = js.indexOf('async function launchWorktreeAgent(');
     const end = js.indexOf('\n}\n', start) + 3;
     assert(start > 0 && end > start, 'launchWorktreeAgent is in app.js');
