@@ -26,7 +26,7 @@ run. Pin-and-scan, the China-origin check included, still runs in S99 before any
 Later connected-apps work (1.2 queue) vets its own leads when a row reads them; none has a verdict
 here.
 
-## Claude Code's switches (verified: measured by the main chat on Blue's PC, Claude Code 2.1.355, 2026-12-22, in print-mode sessions; an interactive pane is still to check, in S96)
+## Claude Code's switches (verified by the main chat's measurement on Blue's PC, Claude Code 2.1.355, 2026-12-22, in print-mode sessions, as relayed in this PR's task; not re-run in this session; an interactive pane is still to check, in S96)
 
 - **`allowedMcpServers`** with one `serverUrl` entry left only that app. Mako matches by URL or
   command, never `serverName` (the docs: "not a security control").
