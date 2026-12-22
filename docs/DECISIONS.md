@@ -3,6 +3,19 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-22: S96's design, a connected-apps switch in every pane (D-152, continued)
+
+Blue set this in a comment on PR #699 on 2026-12-22 (verified: posted by `ABlueAI`, never edited,
+read on GitHub that day). It continues D-152 (the 2026-12-17 entry below) and replaces that
+entry's "simple off switch" for S96. Merging PR #699 approves it and the readings below. 🤖 marks
+lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **S96's design: a connected-apps switch in every pane.** It is off until Blue turns it on, and goes off again when the pane closes; no pop-ups. With it on, agents may read and make drafts; sending, paying, deleting and publishing are blocked for agents, and Blue does those himself. Choosing apps one by one for each project stays 1.2 item #1. Payments get their own business pane after 1.1. This replaces the 2026-12-17 "simple off switch" and the hold of 2026-12-17 ("I think we need to edit to not have all connections off by default."; relayed in another agent session's hold comment on PR #699, 2026-12-17, not verified as typed by Blue). | "Change S96. Each pane gets a connected-apps switch. It is off until I turn it on, and goes off again when the pane closes. No pop-ups. With it on, agents may read and make drafts. Sending, paying, deleting and publishing are blocked for agents; I do those myself. Choosing apps one by one for each project stays 1.2 item 1. Payments get their own business pane after 1.1. Main OSS source for the switch: gsong/ccmcp, pinned and scanned first, with Claude Code's own switches underneath." (2026-12-22, his comment on PR #699) |
+| **The switch's OSS source: gsong/ccmcp, with Claude Code's own switches underneath.** docs/decisions/OSS-connector-profiles.md: ccmcp is the main source, a FORK because the launch path is a security path (D-126): its MCP server selection is ported with its tests (no npm install), pinned and scanned (the China-origin check included) first; Claude Code's own switches are ADOPTed underneath. The research's other projects stay candidates for the 1.2 item, with no verdict until a row reads them. Nothing was installed or run. | "Main OSS source for the switch: gsong/ccmcp, pinned and scanned first, with Claude Code's own switches underneath." (2026-12-22, the same comment). 🤖 FORK rather than ADOPT: builder's reading of D-126. |
+| **🤖 Claude decided: what "connected apps" covers, and "blocked" as an allow list.** Every MCP server except Mako's own pinned ones: account connectors and user-scope, project-scope and plugin servers. With the switch on, only their read and draft tools are allowed, and every other tool of theirs is denied, so an unknown tool is refused and nothing falls to a prompt. | Builder's reading of "connected apps" (from ccmcp's role) and of "agents may read and make drafts", from PR #699's review of 2026-12-22. |
+
 ## 2026-12-19: the approved shark's own code goes into Mako (D-162)
 
 Blue said this on 2026-12-19 to his main Mako chat, after seeing the shark that PR #311 (S18, the
@@ -176,12 +189,12 @@ the builder's, not Blue's.
 | **D-149: Blue approves a PR only in the sitting where he merges it.** It goes with D-145. | "Accept, same sitting" (2026-12-17; relayed by the main chat, not verified as typed in this session's chat) |
 | **🤖 Claude decided: one entry, and only S93's row.** The hand-off asked for these in one docs PR. Only D-144 changes the plan; D-139's stale rows and steps are left for a follow-up PR, as the hand-off asked, so this PR doesn't widen. | Builder's reading of the hand-off. |
 
-## 2026-12-17 and 2026-12-22: per-project connector switching is 1.2 item #1; a connected-apps switch in 1.1 (D-152)
+## 2026-12-17: per-project connector switching is 1.2 item #1 (D-152)
 
 Blue answered this on 2026-12-17 in his main Mako chat; those words reached this PR through that
 chat's hand-off to this cloud session the same day, so they are quoted as the hand-off relayed them
-(not verified as typed in this session). On 2026-12-22 he set S96's design in a comment on PR
-#699 (verified: posted by `ABlueAI`, never edited, read on GitHub that day). The plan's side is in docs/PLAN-1.1.md ("1.2 or later",
+(not verified as typed in this session). S96's design, which Blue set on 2026-12-22, is the entry
+at the top of this log. The plan's side is in docs/PLAN-1.1.md ("1.2 or later",
 new row S96, "Added after the freeze", the change note and the change log), so this is a
 `plan-change` PR; merging it approves it and the readings below. The OSS record is
 docs/decisions/OSS-connector-profiles.md. This entry sits below the D-139 to D-149 entry, of the
@@ -192,10 +205,8 @@ that are the builder's, not Blue's.
 |---|---|
 | **D-152: per-project connector switching is item #1 in the 1.2 queue.** Each Mako agent pane gets only the connectors (MCP servers) its project's profile names. Access ends when the pane closes, because nothing global changes. Steps (from the main chat's research, not Blue's words; step 1 as Blue set it on 2026-12-22, below): (1) a connected-apps switch in every pane; (2) per-project profiles in a main-owned store, read in `pty-start`; (3) ask and deny rules for write tools, and a refusal when private data, untrusted text and a way out meet in one session; (4) pinning of tool descriptions. Limit: Codex panes, cloud sessions, routines and scheduled tasks are outside Mako's reach; they need account and task settings instead. | Asked "Should I add per-project connector switching to the 1.2 queue?": "yes, item #1 in 1.2." and "mako is the way we make this a reality and prevent opportunities to be exploited." (2026-12-17; relayed by the main chat, not verified as typed in this session) |
 | **"#1" means built first.** The Private pane stays 1.2's headline (2026-11-21 entry), and this item is the first 1.2 item built. | Asked whether "#1 means built first, the Private pane stays 1.2's headline": "yes" (2026-12-17, about 08:05 UTC; relayed by the main chat, not verified as typed in this session) |
-| **What the 1.2 item must give Blue.** Per-repository on and off; one-click turn-on; turn-on triggered by a command, or by a task that needs it; off again when the pane closes; all in one seamless layout. It lifts 1.1's off switch (S96) project by project. | "will we need per repo on off, easy on or triggered commands tot turn on. id like a seamless layout to work with this." (2026-12-17, about 08:05 UTC; relayed by the main chat, not verified as typed in this session) |
+| **What the 1.2 item must give Blue.** Per-repository on and off; one-click turn-on; turn-on triggered by a command, or by a task that needs it; off again when the pane closes; all in one seamless layout. It lifts 1.1's switch (S96) from all or nothing to a choice of apps for each project. | "will we need per repo on off, easy on or triggered commands tot turn on. id like a seamless layout to work with this." (2026-12-17, about 08:05 UTC; relayed by the main chat, not verified as typed in this session) |
 | **Step (1) moves into 1.1 as S96.** The pane's connector setting is a known security gap (issue #697, MEDIUM; details with Blue privately, hard rule 6), which the 1.1 test admits ("a known fix or security gap"). The main chat recommended it; Blue said yes. Steps (2) to (4) stay in 1.2. | Asked about moving the off switch into 1.1: "yes", and "1.1 will be a simple off switch i suppose." (2026-12-17, about 08:05 UTC; relayed by the main chat, not verified as typed in this session) |
-| **S96's design: a connected-apps switch in every pane.** It is off until Blue turns it on, and goes off again when the pane closes; no pop-ups. With it on, agents may read and make drafts; sending, paying, deleting and publishing are blocked for agents, and Blue does those himself. Choosing apps one by one for each project stays 1.2 item #1. Payments get their own business pane after 1.1. This replaces the 2026-12-17 "simple off switch" and the hold of 2026-12-17 ("I think we need to edit to not have all connections off by default."). | "Change S96. Each pane gets a connected-apps switch. It is off until I turn it on, and goes off again when the pane closes. No pop-ups. With it on, agents may read and make drafts. Sending, paying, deleting and publishing are blocked for agents; I do those myself. Choosing apps one by one for each project stays 1.2 item 1. Payments get their own business pane after 1.1. Main OSS source for the switch: gsong/ccmcp, pinned and scanned first, with Claude Code's own switches underneath." (2026-12-22, his comment on PR #699) |
-| **The switch's OSS source: gsong/ccmcp, with Claude Code's own switches underneath.** docs/decisions/OSS-connector-profiles.md: ccmcp is the main source, a FORK because the launch path is a security path (D-126), pinned and scanned (the China-origin check included) before anything is installed; Claude Code's own switches are ADOPTed underneath. The research's other projects stay candidates for the 1.2 item, with no verdict until a row reads them. Nothing was installed or run. | "Main OSS source for the switch: gsong/ccmcp, pinned and scanned first, with Claude Code's own switches underneath." (2026-12-22, the same comment). 🤖 FORK rather than ADOPT: builder's reading of D-126. |
 
 ## 2026-12-16: rank hook escapes by what still stops them (D-138)
 

@@ -18,9 +18,9 @@ below. Facts about the other projects are the research's, **not verified** here 
 
 | Option | Verdict (🤖 builder's default, D-090) | Why |
 |---|---|---|
-| **gsong/ccmcp** (MIT; TypeScript on Node.js 20+; a CLI that picks MCP server configs for a Claude Code session and remembers the choice per project) | **FORK** (Blue's main source) | Blue named it. Mako's launch path is a security path, so the part S96 takes is ported with its own tests and pinned, never mined (D-126). Pin candidate: release v1.4.4, tag commit d95db76 (read on its GitHub releases page, 2026-12-22; not verified with git). S96's builder pins the full SHA, runs pin-and-scan with the China-origin check, records the licence, and confirms how ccmcp passes servers to Claude Code (not found in its README) and whether it runs on Windows (not stated) before anything is installed. Maintainer's location: not stated. |
+| **gsong/ccmcp** (MIT; TypeScript on Node.js 20+; a CLI that picks MCP server configs for a Claude Code session and remembers the choice per project) | **FORK** (Blue's main source) | Blue named it. Mako's launch path is a security path, so the part S96 takes is ported with its own tests and pinned, never mined, and never installed from npm (D-126). The part: ccmcp's MCP server selection (how it discovers and validates server configs, remembers the choice per project and hands the chosen set to Claude Code), with the tests for that part. S96's builder confirms that part after pin-and-scan, including ccmcp's install scripts and lockfile; if ccmcp has no part that fits, it stops for Blue instead of building around it. Pin candidate: release v1.4.4, tag commit d95db76 (read on its GitHub releases page, 2026-12-22; not verified with git). S96's builder pins the full SHA, runs pin-and-scan with the China-origin check, records the licence, and confirms how ccmcp passes servers to Claude Code (not found in its README) and whether it runs on Windows (not stated) before anything is installed. Maintainer's location: not stated. |
 | **Claude Code's own switches** | **ADOPT** (underneath) | The official, maintained way to limit what a pane can reach, set per launch, so nothing global changes. Each is listed under "Claude Code's switches" below. |
-| **Mako's switch itself** (the pane control, its state and the launch wiring) | **BUILD FRESH** on the two above | Mako's own code in `pty-start` and the pane UI, with its own tests; no mined fragments in the launch path (D-126). |
+| **Mako-only glue** (the pane's switch control, its IPC and the per-pane state) | **BUILD FRESH** on the two above | Only what ccmcp, a CLI, has no counterpart for: the control in Mako's pane UI and its main-process handler, with their own tests; no mined fragments in the launch path (D-126). |
 
 **Candidates for the 1.2 item (no verdict yet).** Under the OSS-first rule (AGENTS.md "Engineering
 rules", D-125 and D-126) a project gets a verdict, or becomes a named reference pinned to a commit,
@@ -59,9 +59,9 @@ check each project's GitHub security advisories page before citing one).
   `serverName`; the docs say "A `serverName` entry, in either list, is not a security control", so
   Mako matches by URL or command only (code.claude.com/docs/en/managed-mcp).
 - **Permission rules on MCP tools**: `mcp__<server>__*` or `mcp__<server>__<tool>`, evaluated
-  deny, then ask, then allow (code.claude.com/docs/en/permissions). S96 uses deny rules for send,
-  pay, delete and publish tools while a pane's switch is on (deny, never ask: Blue's "No
-  pop-ups").
+  deny, then ask, then allow (code.claude.com/docs/en/permissions). While a pane's switch is on,
+  S96 allows only connected apps' read and draft tools and denies every other tool of theirs, so
+  nothing falls to a prompt (Blue's "No pop-ups").
 - **A `PreToolUse` hook** can match MCP tools (`mcp__<server>__.*`) and deny a call
   (code.claude.com/docs/en/hooks). For 1.2 step 3.
 
@@ -75,9 +75,11 @@ check each project's GitHub security advisories page before citing one).
 ## Proof (outside evidence)
 
 S96's tests (docs/PLAN-1.1.md, row S96): every place Mako starts Claude Code starts with the switch
-off, as an invariant that fails for a launch path added later without it; turning it on reaches
-only that pane, and closing the pane turns it off; with it on, send, pay, delete and publish tools
-are refused with no prompt; a launch that can't set the switch, or can't confirm the installed
+off, as an invariant that fails for a launch path added later without it; while it is off, no
+connected app is reachable, not even from a Claude Code started inside the pane; only Blue's own
+control turns it on; turning it on reaches only that pane, and closing the pane turns it off; with
+it on, only read and draft tools run, and every other tool, an unknown one included, is refused
+with no prompt; a launch that can't set the switch, or can't confirm the installed
 Claude Code honours it, refuses visibly; nothing outside the pane changes; a setting in the pane's
 repository can't turn connectors on; and ccmcp's pin and scan, and each switch checked against the
 installed Claude Code's own docs, are recorded in its PR.
