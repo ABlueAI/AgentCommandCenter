@@ -80,6 +80,19 @@ function throws(fn, re) {
   assert(notApps.ENABLE_CLAUDEAI_MCP_SERVERS === 'false', 'env: only a strict true makes a pane the apps pane');
 }
 
+// ---- nothing outside the launch changes -------------------------------------------------------
+{
+  const before = JSON.stringify(process.env);
+  buildPtyEnv({ baseEnv: process.env, paneStatusEnv: {}, fencedRole: false });
+  buildPtyEnv({ baseEnv: process.env, paneStatusEnv: {}, fencedRole: false, appsPane: true });
+  cl.appsOffLaunch({ settings: { hooks: {} }, denyRules: ['Read(x)'] });
+  assert(JSON.stringify(process.env) === before && !('ENABLE_CLAUDEAI_MCP_SERVERS' in process.env && process.env.ENABLE_CLAUDEAI_MCP_SERVERS === 'false' && !before.includes('ENABLE_CLAUDEAI_MCP_SERVERS')),
+    'no change to the main process environment: the switches go only into the pane\'s own copy');
+  const src = fs.readFileSync(path.join(__dirname, 'connector-launch.js'), 'utf8');
+  assert(!/require\(\s*['"](?:node:)?(?:fs|child_process|electron)['"]\s*\)/.test(src) && !/process\.env/.test(src.replace(/^\s*\/\/.*$/gm, '')),
+    'the module is pure: it writes no settings file and reads no environment');
+}
+
 // ---- version floor ------------------------------------------------------------------------------
 {
   assert(cl.parseClaudeVersion('2.1.355 (Claude Code)\n') === '2.1.355' && cl.parseClaudeVersion('2.1.352') === '2.1.352', 'version: read from claude --version');
