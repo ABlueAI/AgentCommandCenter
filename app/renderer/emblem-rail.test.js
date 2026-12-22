@@ -139,12 +139,15 @@ process.stdout.write('\nS73: favourites on the rail\n');
   r4.render(R(['a']), '');
   host4.all((n) => n.tagName === 'BUTTON')[0].fire('contextmenu');
   assert(logs4.some((l) => l.includes('save-failed')), 'a failing save is logged with a bounded reason');
-  const full = E.createEmblemRail({ doc, host: new Node('nav'), onSelect: () => {}, log: (l) => logs4.push(l), onFavouritesChange: () => {} });
+  const fullHost = new Node('nav');
+  const full = E.createEmblemRail({ doc, host: fullHost, onSelect: () => {}, log: (l) => logs4.push(l), onFavouritesChange: () => {} });
   const sixtyFour = Array.from({ length: 64 }, (_, i) => `r${i}`);
   full.setFavourites(sixtyFour);
-  full.render([...sixtyFour.map((v) => ({ value: v, name: v })), { value: 'x', name: 'x' }], '');
-  eq(full.getFavourites().length, 64, 'with 64 favourites every drawn emblem is a favourite');
-  assert(logs4.every((l) => !l.includes('too-many-favourites')), 'nothing is refused while the rail is full of favourites');
+  full.render([{ value: 'x', name: 'x' }, ...sixtyFour.map((v) => ({ value: v, name: v }))], '');
+  const drawnLabels = fullHost.all((n) => n.tagName === 'BUTTON').map((b) => b.getAttribute('aria-label'));
+  assert(drawnLabels.length === 64 && drawnLabels.every((l) => l.endsWith(', favourite')),
+    'with 64 favourites the rail draws exactly those 64');
+  assert(!drawnLabels.includes('x'), 'a repo listed before them in the picker is not drawn');
 }
 
 process.stdout.write(`\nemblem-rail: ${passed} passed, ${failed} failed\n`);

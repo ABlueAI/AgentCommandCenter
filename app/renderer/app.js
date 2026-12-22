@@ -9,6 +9,11 @@ state.agentGroupsOpen = new Set();
 const pendingPreferenceSaves = new Map();
 const preferenceSaveErrors = new Map();
 
+function sameSettingValue(a, b) {
+  if (a === b) return true;
+  try { return JSON.stringify(a) === JSON.stringify(b) && a !== undefined; }
+  catch { return false; }
+}
 async function savePreference(key, value, label) {
   const partial = { [key]: value };
   pendingPreferenceSaves.set(key, partial);
@@ -16,7 +21,9 @@ async function savePreference(key, value, label) {
   let reason = '';
   try {
     const result = await cc.saveSettings(partial);
-    saved = result && result.ok !== false && (result.ok === true || result[key] === value);
+    // main's save-settings returns the saved settings, copied over IPC, so a list value (S73's
+    // agentGroupsOpen and railFavourites) is a new array: compare by value, not by identity.
+    saved = result && result.ok !== false && (result.ok === true || sameSettingValue(result[key], value));
     if (!saved) reason = (result && result.error) || 'save refused';
   } catch (e) {
     saved = false;
