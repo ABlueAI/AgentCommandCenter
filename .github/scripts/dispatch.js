@@ -19,6 +19,12 @@ const CODEX_BOT = 'chatgpt-codex-connector[bot]';
 const BOT = 'github-actions[bot]';
 const HUMAN = 'ABlueAI'; // Blue: he can't approve a PR whose latest commit he pushed (AGENTS.md "No PR work under ABlueAI's login")
 const R_ITEMS = ['R1', 'R2', 'R3', 'R4', 'R5'];
+// Parked by Blue (D-158; docs/WORKER.md step 0): no work on R6's PR (#676) or on R7 until he says so,
+// whatever their labels or PR text say, so their agent PRs are never on a work list (Codex finding on
+// 1de379a). Remove an ID here in the PR that records Blue releasing it.
+const PARKED_ITEMS = ['R6', 'R7'];
+const PARKED_PRS = [676];
+const isParked = (pr) => PARKED_PRS.includes(pr.number) || PARKED_ITEMS.some((id) => (pr.title || '').startsWith(`${id}:`));
 const QUIET_MINUTES = 20; // step 0 e: skip a PR pushed to or commented on in the last 20 minutes
 const DEAD_MAN_MINUTES = 60; // work waiting this long with no worker activity raises an alert
 const FIRE_LIMIT_PER_HOUR = 30; // the /fire limit per routine (worker prompt)
@@ -35,7 +41,8 @@ const noMentions = (text) => String(text).replace(/@(?=[A-Za-z0-9])/g, 'at-');
 
 // ---------- per-PR facts (pure) ----------
 
-// pr: GET /pulls/{n} plus what the API layer adds: checks (check runs on the head), headDate (the
+// pr: GET /pulls/{n} plus what the API layer adds: checks (the latest check run of each job on the
+// head), allChecks (every check run on the head, re-runs included), headDate (the
 // head commit's committer date: GitHub gives no push time over REST, so this and the first check
 // run's start stand in for it),
 // comments (issue comments), reviews, reviewComments, reactions (on the PR), blockers ({ n: state }
@@ -47,8 +54,12 @@ function facts(pr, now) {
   const checks = (pr.checks || []).filter((c) => !/^dispatcher-/.test(c.name || ''));
   // When the head arrived: its commit date, or the first CI check run on it if that started later (a
   // head committed before the last reviews but pushed after them; Codex finding on 29946b5). This is
-  // docs/RUNNER.md's "Reviewed head" fallback: after the first check run on the head started.
-  const firstCheck = Math.min(...checks.map((c) => t(c.started_at || c.created_at)).filter(Number.isFinite));
+  // docs/RUNNER.md's "Reviewed head" fallback: after the first check run on the head started. It is
+  // read from every run on the head (allChecks), not only the latest of each job: a CI re-run on the
+  // same head starts new runs, and the latest alone would move the head's arrival past the reviews
+  // and make both passes look stale (Codex finding on 1de379a).
+  const arrival = (pr.allChecks || pr.checks || []).filter((c) => !/^dispatcher-/.test(c.name || ''));
+  const firstCheck = Math.min(...[...arrival, ...checks].map((c) => t(c.started_at || c.created_at)).filter(Number.isFinite));
   const head = Number.isFinite(firstCheck) ? Math.max(t(pr.headDate) || 0, firstCheck) : t(pr.headDate);
   const headSha = (pr.head && pr.head.sha) || '';
   const done = checks.filter((c) => c.status === 'completed');
@@ -152,7 +163,7 @@ function workList({ open, allPrs, repo, now }) {
     const f = facts(pr, now);
     // Every list takes only the agent account's PRs from this repository: a title is outside text,
     // so a fork or anyone else's PR titled "R2: ..." is never work, a claim or merge-ready.
-    if (!isAgentPr(pr, repo) || isSkippedKind(pr) || f.labels.includes('needs-blue') || f.labels.includes('hold')) continue;
+    if (!isAgentPr(pr, repo) || isSkippedKind(pr) || isParked(pr) || f.labels.includes('needs-blue') || f.labels.includes('hold')) continue;
     const rItem = R_ITEMS.find((id) => (pr.title || '').startsWith(`${id}:`));
     const steps = builderSteps(pr, f);
     if (!steps.length) continue;
@@ -362,6 +373,8 @@ function githubApi(github, { owner, repo }) {
     }),
     pull: (n) => r.pulls.get({ owner, repo, pull_number: n }).then((x) => x.data),
     checks: (sha) => all(r.checks.listForRef, { ref: sha }).then((x) => (Array.isArray(x) ? x : x.check_runs || [])),
+    // Every run on the head, re-runs included (the API's default filter returns only the latest).
+    allChecks: (sha) => all(r.checks.listForRef, { ref: sha, filter: 'all' }).then((x) => (Array.isArray(x) ? x : x.check_runs || [])),
     commit: (sha) => r.repos.getCommit({ owner, repo, ref: sha }).then((x) => x.data),
     // Who pushed the head: the newest push to the branch whose `after` is the head (GitHub's
     // repository activity list, newest first; one page of 100 pushes to that branch). null when
@@ -394,18 +407,18 @@ async function enrich(api, pulls, repo) {
   for (const p of pulls) {
     if (!isAgentPr(p, repo)) continue; // nobody else's PR is read: its text is outside text
     const labels = (p.labels || []).map((l) => l.name);
-    if (isSkippedKind(p) || labels.includes('needs-blue') || labels.includes('hold')) continue; // never work: save the calls
+    if (isSkippedKind(p) || isParked(p) || labels.includes('needs-blue') || labels.includes('hold')) continue; // never work: save the calls
     // The PR is read first and its checks and commit are read for that PR's own head, so a push
     // between the list and this read never pairs a new head with the old head's CI and date
     // (Codex finding on 8bb6661).
     const full = await api.pull(p.number);
     const sha = full && full.head && full.head.sha;
     if (!sha) throw new Error(`reading #${p.number}: no head commit in the PR`);
-    const [checks, commit, comments, reviews, reviewComments, reactions] = await Promise.all([
-      api.checks(sha), api.commit(sha), api.comments(p.number),
+    const [checks, allChecks, commit, comments, reviews, reviewComments, reactions] = await Promise.all([
+      api.checks(sha), api.allChecks(sha), api.commit(sha), api.comments(p.number),
       api.reviews(p.number), api.reviewComments(p.number), api.reactions(p.number),
     ]);
-    const pr = { ...full, checks, headDate: commit.commit.committer.date, comments, reviews, reviewComments, reactions, blockers: {}, headPusher: null };
+    const pr = { ...full, checks, allChecks, headDate: commit.commit.committer.date, comments, reviews, reviewComments, reactions, blockers: {}, headPusher: null };
     // Only a PR out of draft can reach the merge list, so only it needs its pusher. A failed read
     // keeps the PR off the list and says why there (never treated as a clean pusher).
     if (!full.draft) {
@@ -485,7 +498,7 @@ async function run({ api, repo, now = Date.now(), conflictsFor = null, fire = nu
 }
 
 module.exports = {
-  facts, reviewLeavesNothingOpen, builderSteps, workList, mergeList, deadMan, shouldFire, parseFires, renderMergeList, renderSummary,
+  facts, reviewLeavesNothingOpen, isParked, PARKED_ITEMS, builderSteps, workList, mergeList, deadMan, shouldFire, parseFires, renderMergeList, renderSummary,
   lastAgentActivity, githubApi, run, firstItem, allClaimed, plain, gitConflicts, fireRequest, fireWorker,
   AGENT, HUMAN, CODEX_BOT, MERGE_LIST_TITLE, MARKER, ALERT_MARKER, FIRE_LIMIT_PER_HOUR, FIRE_BUDGET_PER_HOUR, QUIET_MINUTES, DEAD_MAN_MINUTES, FIRE_GAP_MINUTES,
 };

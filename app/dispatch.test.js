@@ -59,6 +59,26 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(d.facts(hexPr({ checks: late, comments: [bold(named(60, HEX))] }), NOW).reviewedHead === false, 'a review naming the head still has to postdate the head\'s arrival');
   assert(!d.mergeList({ open: [pr(2, { checks: late, comments: [review(60)], reactions: [thumb(60)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 2), 'a head pushed after the old passes is not on the Merge list');
   assert(d.mergeList({ open: [pr(3, { checks: late, comments: [review(10)], reactions: [thumb(10)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 3), 'the same PR with its passes after the push is on the Merge list');
+  // Codex finding on 1de379a: CI re-run on the same head after its reviews. The latest runs started
+  // 5 minutes ago; the head's first runs started 30 minutes ago, before the passes at 20 minutes.
+  const rerun = [{ status: 'completed', conclusion: 'success', started_at: ago(5) }, { status: 'completed', conclusion: 'success', started_at: ago(4) }];
+  const history = [...late, ...rerun];
+  const rr = d.facts(pr(4, { checks: rerun, allChecks: history, comments: [review(20)], reactions: [thumb(20)] }), NOW);
+  assert(rr.codexThumb && rr.reviewDone && rr.ciGreen, 'a CI re-run on the same head keeps its Codex 👍 and Opus review (the head arrived at its first run, re-runs included)');
+  assert(d.mergeList({ open: [pr(4, { checks: rerun, allChecks: history, comments: [review(20)], reactions: [thumb(20)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 4), 'a PR whose CI was re-run on the same head stays on the Merge list');
+  assert(!d.facts(pr(4, { checks: rerun, comments: [review(20)], reactions: [thumb(20)] }), NOW).codexThumb, 'without every run on the head, the latest runs alone would make the passes look stale (the case the fix covers)');
+  assert(!d.facts(pr(4, { checks: [{ status: 'completed', conclusion: 'failure', started_at: ago(5) }], allChecks: [...late, { status: 'completed', conclusion: 'failure', started_at: ago(5) }] }), NOW).ciGreen, 'CI green is judged on the latest runs, not on older successful ones');
+}
+
+// ---------- parked items (D-158; Codex finding on 1de379a) ----------
+{
+  const steps = { checks: green, draft: true };
+  const w = d.workList({ open: [pr(676, { ...steps, title: 'R6: Rule guards' }), pr(700, { ...steps, title: 'R7: Files that trim themselves' }), pr(677, { ...steps, title: 'Something else' }), pr(701, { ...steps, title: 'Fix #9: x' })], allPrs: [], repo: REPO, now: NOW });
+  const ids = [...w.a, ...w.c].map((i) => i.n);
+  assert(!ids.includes(676) && !ids.includes(700), `#676 and an R7 PR are never on a work list while D-158 stands, with no hold or needs-blue label (${JSON.stringify(ids)})`);
+  assert(ids.includes(701), 'another agent PR needing the same step is still on the list');
+  assert(d.isParked({ number: 676, title: 'anything' }) && !d.isParked({ number: 677, title: 'Something else' }), 'PR #676 is parked whatever its title');
+  assert(d.shouldFire({ work: w, lastWorkerActivity: ago(90), fires: [], now: NOW }).item !== 'PR #676', 'the dispatcher never fires a worker for #676');
 }
 
 // ---------- step 0 d: builder steps ----------
@@ -258,6 +278,7 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
         allPullTitles: async () => [{ title: 'R2: x', state: 'open' }],
         pull: async (n) => pr(n, { title: 'R2: x', draft: true }),
         checks: async () => green,
+        allChecks: async () => green,
         commit: async () => ({ commit: { committer: { date: ago(120) } } }),
         headPusher: async () => d.AGENT,
         comments: async () => [], reviews: async () => [], reviewComments: async () => [], reactions: async () => [],
@@ -345,10 +366,11 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     const moved = fake({
       pull: async (n) => pr(n, { title: 'R2: x', draft: true, head: { sha: 'newsha', ref: 'b', repo: { full_name: REPO } } }),
       checks: async (sha) => { asked.push(['checks', sha]); return green; },
+      allChecks: async (sha) => { asked.push(['allChecks', sha]); return green; },
       commit: async (sha) => { asked.push(['commit', sha]); return { commit: { committer: { date: ago(120) } } }; },
     });
     await d.run({ api: moved.api, repo: REPO, now: NOW, writes: false });
-    assert(asked.length === 2 && asked.every((x) => x[1] === 'newsha'), `a push between the list and the PR read: checks and commit are read for the new head (${JSON.stringify(asked)})`);
+    assert(asked.length === 3 && asked.every((x) => x[1] === 'newsha'), `a push between the list and the PR read: checks, every check run and commit are read for the new head (${JSON.stringify(asked)})`);
     const headless = fake({ pull: async (n) => ({ number: n, title: 'R2: x', draft: true, user: { login: d.AGENT } }) });
     await rejects(d.run({ api: headless.api, repo: REPO, now: NOW, writes: false }), /reading #60: no head commit in the PR/, 'a PR read with no head commit fails the run, never reads the old head');
   }
@@ -452,6 +474,7 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     assert(/The 1\.1 build pause has ended\*\* \(D-150/.test(worker) && !/build is paused this weekend/.test(worker), 'docs/WORKER.md says the pause has ended (D-150) and no longer says it is paused');
     assert(/\*\*The schedule\*\* \(D-157/.test(worker) && worker.includes('every 4 hours'), 'docs/WORKER.md gives the workers\' schedule (D-157)');
     assert(/#676 \(R6, the rule guards\) is parked, and R7 waits with it\*\* \(D-158/.test(worker) && worker.includes('never R6 or R7 (D-158)'), 'docs/WORKER.md parks #676 and R7 (D-158)');
+    assert(d.PARKED_ITEMS.join() === 'R6,R7', 'the dispatcher parks the same items docs/WORKER.md parks (D-158): change both together (review of the 1de379a fixes)');
     assert(/Sensitive PRs get the final security check\*\* \(D-156/.test(worker), 'docs/WORKER.md names the final security check (D-156)');
     // Blue, 2026-12-22, on #674: every worker starts new rows after open PRs, and an IN PROGRESS row with no open PR is ready for its unmet parts.
     assert(/every worker, A, B, C and any added later,\s+starts new work once open PRs need none from it/.test(worker) && !/only worker A starts/.test(worker), 'docs/WORKER.md: every worker starts new rows and issues, after open PRs');
