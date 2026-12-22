@@ -1,7 +1,7 @@
 'use strict';
 // Run: node app/build-mode-read.test.js
 //
-// S95: the build mode reader for the main chat and the commander (build-mode-read.js). It shows
+// S95: the build mode reader for the main chat (build-mode-read.js). It shows
 // each repository's mode in force beside the mode applied to the sweeper and lanes; a mismatch
 // (an end date passed, or a mode not applied) is a NOT READY line; a mode it can't read starts no
 // new lane and is a NOT READY line, never the last mode it read; a test clock crossing an end
@@ -83,6 +83,18 @@ process.stdout.write('\nCan\'t read the mode: no new lane, never the last mode r
   const thrown = report({ readRepo: () => { throw new Error('EACCES'); }, repos: ['A'], applied: {}, now: BEFORE_END });
   assert(thrown.newLanes === false && /not readable \(The build mode could not be read \(EACCES\)\): no new lane/.test(thrown.repos[0].mergeListLine), 'a read that throws is unreadable, with its reason');
   assert(u.json.repos.concat(thrown.repos).every((x) => !/shows steady/.test(x.mergeListLine)), 'no unreadable line claims the mode shows steady');
+}
+
+process.stdout.write('\nA --file that does not exist\n');
+{
+  const missing = freshFile();
+  const r = run(['--file', missing, '--repo', 'AgentCommandCenter', '--applied', 'AgentCommandCenter=steady'], BEFORE_END);
+  const a = r.json.repos[0];
+  assert(r.code === 1 && r.json.ok === false && a.readable === false && a.newLanes === false && r.json.newLanes === false && a.inForce === null,
+    'a missing file is not readable: no new lane, exit 1, never steady');
+  assert(/^NOT READY: build mode for AgentCommandCenter not readable \(.*no build-modes\.json at that --file path.*\): no new lane starts until it can be read\.$/.test(a.mergeListLine),
+    'the NOT READY line says the file is missing and what that may mean');
+  assert(!fs.existsSync(missing), 'the reader creates nothing');
 }
 
 process.stdout.write('\nUsage\n');

@@ -71,9 +71,11 @@ r = h.handleGet(ok, 'AgentCommandCenter');
 assert(r.ok && r.mode === 'steady' && /not valid JSON/.test(r.notice), 'a damaged file shows steady with a notice, never full tilt');
 r = h.handleSet(ok, { repo: 'AgentCommandCenter', mode: 'steady' });
 assert(!r.ok && r.error === 'refused' && /can't be changed/.test(r.message) && fs.readFileSync(file, 'utf8') === '{ broken', 'a damaged file is not overwritten by the switch');
-const throwing = createBuildModeIpcHandlers({ store: { effective: () => { throw new Error('clock broke'); }, set: () => {} }, repos: () => ['AgentCommandCenter'], entryUrl: ENTRY, getTrustedWindow: () => t.win });
+const thrownLogs = [];
+const throwing = createBuildModeIpcHandlers({ store: { effective: () => { throw new Error('clock broke'); }, set: () => {} }, repos: () => ['AgentCommandCenter'], entryUrl: ENTRY, getTrustedWindow: () => t.win, log: (l) => thrownLogs.push(l) });
 r = throwing.handleGet(ok, 'AgentCommandCenter');
-assert(r.ok && r.mode === 'steady' && /clock broke/.test(r.notice), 'a store that throws shows steady with the reason');
+assert(!r.ok && r.error === 'not-readable' && /clock broke/.test(r.message) && r.mode === undefined, 'a store that throws is not readable, with the reason, never a mode (dispatch refuses on the same throw)');
+assert(thrownLogs.length === 1 && /^\[build-mode\] refused get: not-readable \(clock broke\)$/.test(thrownLogs[0]), 'and the reason is logged on the refused line, which main.js logs as an error');
 
 let threw = null;
 try { createBuildModeIpcHandlers({ repos: () => [] , entryUrl: ENTRY, getTrustedWindow: () => t.win }); } catch (e) { threw = e; }

@@ -56,9 +56,9 @@ function createBuildModeIpcHandlers(deps) {
     if (!onRail(repo)) return refuse('get', 'unknown-repo');
     try { return view(d.store.effective(repo)); } catch (e) {
       // The store reads a damaged file as steady with a notice; a throw here is a bug or a bad
-      // clock. Show steady with the reason rather than nothing, and never full tilt.
-      const eff = bm.effectiveMode({ unreadable: e && e.message ? String(e.message).slice(0, 200) : 'error' }, Date.now());
-      return view(eff);
+      // clock, and dispatch refuses every start on the same throw. So the top bar says "not
+      // readable" too (never steady or full tilt), and the reason reaches Logs as an error.
+      return refuse('get', 'not-readable', e && e.message ? String(e.message).slice(0, 200) : 'error');
     }
   }
 

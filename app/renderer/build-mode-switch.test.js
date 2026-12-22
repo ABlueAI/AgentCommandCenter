@@ -93,7 +93,7 @@ async function mounted() {
   };
   const logs = [];
   let repo = 'Repo';
-  const sw = S.mount(doc, host, api, () => repo, (l) => logs.push(l));
+  const sw = S.mount(doc, host, api, () => repo, (l) => logs.push(l), { setInterval: () => {} }); // a real timer would keep this test running
   await tick();
   const btn = doc.byId.get('makoBuildMode');
   assert(host.children[0] === btn && btn.textContent === 'Full tilt until 2026-12-16' && btn.attrs['data-tone'] === 'hot', 'on mount it reads the mode and shows it next to Pause all');
@@ -148,6 +148,32 @@ async function mounted() {
   assert(btn.textContent === 'Build mode: not readable' && /the request failed/.test(logs[logs.length - 1]), 'a failed read is shown and logged');
 }
 
+// An end date that passes while Mako stays open: the timer and focus read the mode again.
+async function rereads() {
+  process.stdout.write('\nreading again while Mako stays open\n');
+  const doc = fakeDoc();
+  const host = doc.createElement('div');
+  let answer = view({ mode: 'full_tilt', label: 'Full tilt', ends: '2026-12-16', line: 'Full tilt until 2026-12-16', lanes: 6 });
+  let gets = 0;
+  const api = { buildModeGet: async () => { gets++; return answer; }, buildModeSet: async () => answer };
+  const timers = [];
+  const win = { listeners: {}, addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); } };
+  S.mount(doc, host, api, () => 'Repo', () => {}, { everyMs: 1000, setInterval: (f, ms) => { timers.push({ f, ms }); }, window: win });
+  await tick();
+  const btn = doc.byId.get('makoBuildMode');
+  assert(btn.textContent === 'Full tilt until 2026-12-16' && gets === 1, 'it shows full tilt on mount');
+  assert(timers.length === 1 && timers[0].ms === 1000, 'it sets one timer at the interval given');
+  answer = view({ notice: 'Full tilt ended on 2026-12-16; the mode dropped to steady.' });
+  timers[0].f(); await tick();
+  assert(gets === 2 && /^Steady \(notice\)$/.test(btn.textContent) && btn.attrs['data-tone'] === 'warn', 'a fake clock past the end date: the timer\'s read shows the drop to steady, with its notice');
+  answer = view({ mode: 'off', label: 'Off', ends: '2026-12-20', line: 'Off until 2026-12-20', lanes: 0 });
+  for (const f of win.listeners.focus || []) f();
+  await tick();
+  assert(gets === 3 && btn.textContent === 'Off until 2026-12-20', 'focus reads it again too');
+  const src = fs.readFileSync(path.join(__dirname, 'build-mode-switch.js'), 'utf8');
+  assert(/const REREAD_MS = 60 \* 1000;/.test(src), 'the real switch reads again every minute');
+}
+
 function wiring() {
   process.stdout.write('\nthe page loads and mounts it\n');
   const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
@@ -161,7 +187,7 @@ function wiring() {
   assert(/\.mk-build-mode\[data-tone="hot"\]/.test(css) && /\.mk-build-mode\[data-tone="bad"\]/.test(css), 'its tones are styled from the shared tokens');
 }
 
-mounted().then(() => {
+mounted().then(rereads).then(() => {
   wiring();
   process.stdout.write(`\nbuild-mode-switch: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exitCode = 1;

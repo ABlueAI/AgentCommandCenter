@@ -823,10 +823,13 @@ account stays clear of GitHub's abuse detection.
   levels; bundles of up to 5 issues; usage about 95%. Off and full tilt always carry an end date and
   drop to steady once that day ends, Eastern. The PR sweeper runs every 6 hours in off and steady
   and hourly in full tilt (docs/SWEEPER.md "Schedule"). Before it starts a lane, and for each
-  evening merge list, the daily main chat (and the commander, S67) reads the mode with
+  evening merge list, the daily main chat reads the mode with
   `node app/build-mode-read.js --file <build-modes.json> --repo <name> --applied <name>=<mode it
   applied>`, applies the mode in force, and puts the line the script prints for each repository in
-  the merge list. A reader that can't read the mode starts no new lane and gives the script's
+  the merge list. The file is the one in the userData folder of the Mako copy Blue uses,
+  `%APPDATA%\command-center\build-modes.json` (the dev copy's, `command-center-dev`, is not it); a
+  missing file is not readable, so a mode is set once with the switch before the first read. A
+  reader that can't read the mode starts no new lane and gives the script's
   `NOT READY` line, never carrying on in the last mode it read; a mode in force that differs from the
   one applied is also a `NOT READY` line until it is applied. A lane or builder that can't read the
   mode itself works in the mode the main chat named when it started it, and as steady if none was

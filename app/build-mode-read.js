@@ -1,9 +1,9 @@
 'use strict';
-// S95: the build mode reader for the daily main chat and the commander (docs/PLAN-1.1.md "S95
+// S95: the build mode reader for the daily main chat (docs/PLAN-1.1.md "S95
 // details", "What S95 changes outside the app"). The app writes each repository's mode to
 // `build-modes.json` in Mako's userData folder (build-mode-store.js); the PR sweeper and the
-// all-day runner are claude.ai routines Mako can't change, so the main chat (and the commander on
-// H1, S67) reads the mode with this script and applies it, as D-114's end is applied today.
+// all-day runner are claude.ai routines Mako can't change, so the main chat (the one Mako main, AGENTS.md
+// "Who does what"; the H1 commander is dropped, D-129) reads the mode with this script and applies it, as D-114's end is applied today.
 //
 // Run: node app/build-mode-read.js --file <absolute path to build-modes.json> --repo <name>
 //        [--repo <name> ...] [--applied <name>=<off|steady|full_tilt> ...]
@@ -13,13 +13,15 @@
 // `mergeListLine` for the evening merge list:
 //   - in force and applied agree:  "Build mode <repo>: Full tilt until 2026-12-16 (applied: full tilt)"
 //   - they differ (an end date passed, or a mode never applied): a NOT READY line naming both
-//   - the mode can't be read (a damaged file, an unknown mode, a mode with no valid end date):
+//   - the mode can't be read (no file at --file, a damaged file, an unknown mode, a mode with no
+//     valid end date):
 //     a NOT READY line, and `newLanes: false`, so the reader starts no new lane and never carries
 //     on in the last mode it read. The app itself shows steady with a notice in that case
 //     (build-mode.js effectiveMode); a reader outside the app refuses instead.
 // Exit code 0 when every repository is readable and applied as in force, 1 when any line is
 // NOT READY, 2 on a usage error (nothing read).
 
+const fs = require('fs');
 const path = require('path');
 const bm = require('./build-mode');
 const { createBuildModeStore } = require('./build-mode-store');
@@ -125,7 +127,17 @@ function main(argv, write, now) {
     return 2;
   }
   const store = createBuildModeStore({ file: opts.file, now: () => now });
-  const r = report({ readRepo: store.read, repos: opts.repos, applied: opts.applied, now });
+  // The store reads a missing file as "nothing set" (steady), which is right inside the app. Here a
+  // missing file is more often a wrong --file or the other Mako copy's folder, so it is not
+  // readable: a reader that took it as steady could start lanes while Blue had set Off.
+  let readRepo = store.read;
+  try { fs.lstatSync(opts.file); } catch (e) {
+    const why = e && e.code === 'ENOENT'
+      ? 'no build-modes.json at that --file path: a wrong path, the other Mako copy\'s folder, or no mode ever set there (set one once with the top bar\'s switch)'
+      : `the file can't be read (${e && e.code ? e.code : 'error'})`;
+    readRepo = () => ({ unreadable: why });
+  }
+  const r = report({ readRepo, repos: opts.repos, applied: opts.applied, now });
   write(JSON.stringify({ ok: !r.notReady, ...r }) + '\n');
   return r.notReady ? 1 : 0;
 }

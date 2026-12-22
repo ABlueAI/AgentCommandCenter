@@ -7,9 +7,12 @@
 //   requestFrom(repo, mode, ends) the payload build-mode-set takes ({ repo, mode, ends }); steady
 //                               carries no end date
 //   resultText(r)               the dialog's line after a set: the new mode, or why it was refused
-//   mount(doc, host, api, getRepo, log)
+//   mount(doc, host, api, getRepo, log, opts)
 //                               the button and its dialog (mode, end date, Save, Cancel); returns
-//                               { refresh } for app.js to call when the repository changes
+//                               { refresh } for app.js to call when the repository changes. It also
+//                               reads again every minute and when the window gets focus, so an end
+//                               date that passes while Mako stays open shows the drop to steady
+//                               (opts: { everyMs, setInterval, window }, for tests)
 //
 // The mode itself lives in main (build-mode-store.js) and is checked again there; this module only
 // shows it and passes Blue's choice on. Pure helpers are tested in build-mode-switch.test.js.
@@ -59,8 +62,11 @@
     return n;
   }
 
-  function mount(doc, host, api, getRepo, log) {
+  const REREAD_MS = 60 * 1000;
+
+  function mount(doc, host, api, getRepo, log, opts) {
     const say = typeof log === 'function' ? log : () => {};
+    const o = opts || {};
     const button = el(doc, 'button', { className: 'mk-btn mk-build-mode', type: 'button', id: 'makoBuildMode', 'aria-haspopup': 'dialog', text: 'Build mode' });
     host.appendChild(button);
 
@@ -132,6 +138,15 @@
     cancel.addEventListener('click', close);
     dlg.addEventListener('cancel', (ev) => { ev.preventDefault(); close(); });
     refresh();
+    // The mode in force can change with no click: an end date passes (main drops it to steady on
+    // the next read). Read again on a timer and on focus; a read for a repository that changed in
+    // flight is dropped by refresh() itself.
+    const every = Number.isInteger(o.everyMs) && o.everyMs > 0 ? o.everyMs : REREAD_MS;
+    const setEvery = typeof o.setInterval === 'function' ? o.setInterval : (typeof setInterval === 'function' ? setInterval : null);
+    if (setEvery) setEvery(() => { refresh(); }, every);
+    else say('[build-mode] no timer: the switch reads the mode only on a repository change or focus\n');
+    const win = o.window || doc.defaultView || null;
+    if (win && typeof win.addEventListener === 'function') win.addEventListener('focus', () => { refresh(); });
     return { refresh, button, dialog: dlg };
   }
 
