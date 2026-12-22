@@ -14,6 +14,12 @@
 #   with the FIRE_TOKEN secret and FIRE_URL variable from the `worker-fire` environment, which only
 #   `main` may deploy to (BLUE-CHECKLIST.md, the step R4 adds), so a workflow an agent adds on a
 #   branch can't read the token. Until both exist the run logs that it skipped the fire.
+# Only the people and bots who work this repository start a run by an event (final security check,
+# D-156: anyone can review a public PR or open an issue, and every run reads each agent PR, so
+# outside events could use up the repository's shared GITHUB_TOKEN limit that merge-audit and
+# plan-sync also need): PR, review and issue events count only when their sender is an agent login
+# (.github/scripts/agent-logins.js), ABlueAI or Codex's review bot, and CI's completion only for a
+# branch in this repository. Everything else waits for the 10-minute schedule.
 # Actions are pinned to full commit SHAs (tag in the trailing comment); app/ci-hygiene.test.js
 # fails if a `uses:` line is not.
 name: Dispatcher
@@ -42,7 +48,7 @@ permissions:
 jobs:
   scan:
     name: dispatcher-scan
-    if: github.event_name == 'pull_request' || github.event_name == 'pull_request_review'
+    if: (github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && contains(fromJSON('["ABlueAgent","mako-agents[bot]","ABlueAI","chatgpt-codex-connector[bot]"]'), github.event.sender.login)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -64,7 +70,10 @@ jobs:
 
   dispatch:
     name: dispatcher-dispatch
-    if: github.event_name != 'pull_request' && github.event_name != 'pull_request_review'
+    if: >-
+      github.event_name != 'pull_request' && github.event_name != 'pull_request_review'
+      && (github.event_name != 'issues' || contains(fromJSON('["ABlueAgent","mako-agents[bot]","ABlueAI","chatgpt-codex-connector[bot]"]'), github.event.sender.login))
+      && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     # One dispatch at a time, so two runs never write the issue or fire together; the read-only
     # scan has no group, so a cancelled scan never shows on a PR.
@@ -94,7 +103,10 @@ jobs:
             const { owner, repo } = context.repo;
             // This repository is public, so the test-merge fetch of main and the PR heads needs no
             // token (persist-credentials: false above keeps none in the checkout).
-            const git = (args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+            // git gets no FIRE_TOKEN in its environment: only the /fire call needs it.
+            const gitEnv = { ...process.env };
+            delete gitEnv.FIRE_TOKEN;
+            const git = (args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: gitEnv });
             const token = process.env.FIRE_TOKEN;
             const url = process.env.FIRE_URL;
             if (Boolean(token) !== Boolean(url)) { core.setFailed('Only one of the FIRE_TOKEN secret and the FIRE_URL variable is set; set both in the worker-fire environment (BLUE-CHECKLIST.md).'); return; }

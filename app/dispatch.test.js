@@ -386,13 +386,24 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   for (const ev of ['workflow_run:', 'pull_request:', 'pull_request_review:', 'issues:', 'push:', "cron: '*/10 * * * *'"]) assert(yml.includes(ev), `triggers on ${ev}`);
   assert(/workflows: \[CI\]/.test(yml) && /^name: CI\r?$/m.test(fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ci.yml'), 'utf8')), 'workflow_run names the CI workflow');
   assert(/^permissions:\n  contents: read\n/m.test(yml), 'the default token is read-only');
+  // Final security check (D-156) on d48d352: outside events must not start runs that use up the shared token limit.
+  {
+    const { AGENT_LOGINS } = require('../.github/scripts/agent-logins.js');
+    const senders = `fromJSON('${JSON.stringify([...AGENT_LOGINS, 'ABlueAI', d.CODEX_BOT])}')`;
+    const scanIf = (/\n    if: (.*)\n/.exec(job('scan')) || [])[1] || '';
+    const dispatchIf = (/\n    if: >-\n((?:      .*\n)+)/.exec(job('dispatch')) || [])[1] || '';
+    assert(scanIf.includes(`contains(${senders}, github.event.sender.login)`), 'the PR-event scan runs only for an agent login, ABlueAI or Codex\'s bot as sender (the list matches agent-logins.js)');
+    assert(dispatchIf.includes(`(github.event_name != 'issues' || contains(${senders}, github.event.sender.login))`), 'an issue event starts the dispatch job only for those senders');
+    assert(dispatchIf.includes("(github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)"), 'CI on a fork PR does not start the dispatch job');
+    assert(/delete gitEnv\.FIRE_TOKEN/.test(job('dispatch')) && /env: gitEnv/.test(job('dispatch')), 'git child processes get no FIRE_TOKEN');
+  }
   assert(!/^concurrency:/m.test(yml) && /concurrency:\n      group: dispatcher-dispatch/.test(dispatch), 'only the writing job has a concurrency group');
   assert(/name: dispatcher-scan/.test(scan) && /name: dispatcher-dispatch/.test(dispatch), 'the jobs carry the dispatcher- names facts() leaves out of CI');
   const prTypes = (/\n  pull_request:\n(?:\s*#.*\n)*\s*types: \[([^\]]*)\]/.exec(yml) || [])[1] || '';
   assert(prTypes && !/synchronize|labeled/.test(prTypes), `no synchronize or label PR events, for the API budget (${prTypes})`);
-  assert(/if: github\.event_name == 'pull_request' \|\| github\.event_name == 'pull_request_review'/.test(scan) && !/issues: write/.test(scan) && !/secrets\./.test(scan) && !/environment:/.test(scan) && /writes: false/.test(scan),
+  assert(/if: \(github\.event_name == 'pull_request' \|\| github\.event_name == 'pull_request_review'\) && /.test(scan) && !/issues: write/.test(scan) && !/secrets\./.test(scan) && !/environment:/.test(scan) && /writes: false/.test(scan),
     'the PR-event job is read-only: no issues write, no secrets, no environment');
-  assert(/if: github\.event_name != 'pull_request' && github\.event_name != 'pull_request_review'/.test(dispatch) && /environment: worker-fire/.test(dispatch) && /issues: write/.test(dispatch),
+  assert(/if: >-\n      github\.event_name != 'pull_request' && github\.event_name != 'pull_request_review'\n/.test(dispatch) && /environment: worker-fire/.test(dispatch) && /issues: write/.test(dispatch),
     'only the main-event job writes, and it takes the fire token from the worker-fire environment');
   assert((yml.match(/secrets\./g) || []).length === 1 && dispatch.includes('secrets.FIRE_TOKEN'), 'FIRE_TOKEN is the only secret, used only in the main-event job');
   assert((yml.match(/^\s+persist-credentials: false$/gm) || []).length === 2 && (yml.match(/uses: actions\/checkout@/g) || []).length === 2, 'no checkout keeps credentials');
