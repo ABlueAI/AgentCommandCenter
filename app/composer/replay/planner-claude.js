@@ -167,7 +167,8 @@ async function plan(argv, { stdin = process.stdin, env = process.env, spawn } = 
   const opts = parseArgs(argv);
   const input = await common.readStdinJson(stdin);
   checkInput(input);
-  const dir = common.tempDir('mako-replay-planner-');
+  // In the private log folder when there is one (wrapper-common.js tempDir says why).
+  const dir = opts.logDir ? common.tempDir('.work-planner-', opts.logDir) : common.tempDir('mako-replay-planner-');
   try {
     const roleFile = path.join(dir, 'composer-role.md');
     const settingsFile = path.join(dir, 'settings.json');

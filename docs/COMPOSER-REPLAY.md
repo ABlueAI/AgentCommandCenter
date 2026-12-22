@@ -13,15 +13,34 @@ no model; `replay.test.js`).
 ## Running it
 
 ```powershell
-node app\composer\replay\replay-cli.js --test-set <folder>\test-set.json --out <folder>\report.json
+node app\composer\replay\replay-cli.js --test-set <folder>\test-set.json --out <folder>\report.json --result <folder>\result.json
 ```
 
-Exit 0 on PASS, 1 on FAIL or INCOMPLETE, 2 when the test set is refused, 3 when the replay crashed. The report is written as
-JSON to `--out` and as text on the screen.
+Exit 0 on PASS, 1 on FAIL or INCOMPLETE, 2 when the test set or the saved result is refused, 3 when
+the replay crashed or a save failed. The report is written as JSON to `--out` and as text on the
+screen.
+
+**The saved result (`--result`, S80; optional).** The replay saves every answer and grade to this
+file after each step (written whole, so a stop leaves the last save readable). Run the same
+command again and it resumes. It keeps every answer and grade already saved. It plans only the runs
+that failed or never ran, and grades only answers with no grade. So a replay stopped part way loses
+at most the step in flight, and Blue's 3 calibration cards, added to the test set after the first
+replay, cost 3 grades and no planning. Two fingerprints decide what is kept:
+
+- **Answers** are kept only while the role prompt, the task prompts, the planted runs and the
+  planner's command are unchanged. Any other change is refused (exit 2, nothing run), so a result
+  can't mix two prompts.
+- **Grades** are kept only while the answer key and the grader's command are also unchanged. If
+  either changes, every answer is kept and graded again.
+
+The calibration cards, the timeouts and each task's tier and allowed paths are in neither: the
+escalation check is worked out again on every run, never read from the file. A private test set's
+saved result holds every answer the planner gave, so the privacy guard below covers it like the
+report.
 
 **Blue's real test set stays private.** It holds his 10 tasks, the answer key, the role prompt and
 the 3 cards he scored, so it lives in a private folder on Blue's PC, outside the vault and the repo (D-124 rec 1), never in this public repository. Its file says
-`"private": true`, and the command refuses a private test set, its role prompt or its report inside
+`"private": true`, and the command refuses a private test set, its role prompt, its report or its saved result inside
 the repository or inside an Obsidian vault (any folder above it that holds a `.obsidian` folder;
 issue #551; a path through a link inside the vault counts as in it, issue #595), exiting 2 and
 writing nothing. If it can't check a folder, it refuses and says which path and folder. It can't
@@ -80,7 +99,9 @@ schema; the real grader is Codex. S80 adds the two commands a private test set n
   and `--allowedTools` `Read,Grep,Glob`), no MCP server (`--strict-mcp-config` with an empty
   `--mcp-config`), hooks off in `--settings`, the frozen vault copy as the one other folder
   (`--add-dir`), `--permission-mode plan`, the role prompt appended from a temporary file
-  (`--append-system-prompt-file`), and a JSON Schema that takes the card or the no-lanes answer.
+  (`--append-system-prompt-file`; it sits in the private `--log-dir` when one is given, so a run
+  ended by force leaves the copy there and not in the system temp folder), and a JSON Schema that
+  takes the card or the no-lanes answer.
   Blue's words and, on a planted run, the worker output reach it on stdin between markers with a
   random tag, never on the command line. Models are full names only, `claude-opus-5-5` or
   `claude-sonnet-5-5`: on Claude Code 2.1.355 the aliases `opus` and `sonnet` start Opus 5.6 and

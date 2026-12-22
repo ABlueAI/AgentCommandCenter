@@ -162,12 +162,15 @@ function runChild({ file, prefix = [], args, cwd, env, stdin = '', spawn = helpe
   });
 }
 
-function tempDir(prefix) {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+// `parent` defaults to the system temp folder. The planner passes its private log folder instead:
+// a wrapper ended by force (the replay's timeout, or a stopped run) can't remove its folder, and a
+// copy of the role prompt left behind should stay in the private folder.
+function tempDir(prefix, parent = os.tmpdir()) {
+  return fs.mkdtempSync(path.join(parent, prefix));
 }
 
 function removeDir(dir) {
-  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* a leftover temp folder is harmless */ }
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* left behind: in the private log folder when there is one */ }
 }
 
 // The wrapper's main: one JSON object out on success (exit 0); the reason on stderr and exit 1 on

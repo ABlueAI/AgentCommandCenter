@@ -155,12 +155,19 @@ async function suite() {
   const log = readJson(path.join(logDir, logs[0]));
   assert(logs.length === 1 && log.task_id === 't-fake' && log.run === 2 && log.planted === false && log.answer.title === 'Fake card',
     'a run log in the private folder keeps the answer, its usage and its timing');
-  const leftovers = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('mako-replay-planner-') && fs.existsSync(path.join(os.tmpdir(), n, 'composer-role.md')));
-  assert(leftovers.length === 0, 'the role prompt\'s temporary copy is removed after the run');
+  const roleDir = path.dirname(at('--append-system-prompt-file'));
+  assert(path.resolve(path.dirname(roleDir)) === path.resolve(logDir) && path.basename(roleDir).startsWith('.work-planner-') && !fs.existsSync(roleDir),
+    'the role prompt\'s copy sits in the private log folder, so a run ended by force leaves it there, and is removed after the run');
 
   const nl = await planner.plan(plannerArgv({ snapshot, vault, record, mode: 'no-lanes' }), { stdin: stdinOf(plannerInput({ worker_output: 'planted words' })), env });
   assert(nl.kind === 'no_lanes' && replay.parseAnswer(nl).ok && readJson(record).stdin.includes('planted words'),
     'a planted run reaches Claude Code with its worker output, and a no-lanes answer comes back as the replay wants it');
+  {
+    const nr = readJson(record);
+    const noLogRoleDir = path.dirname(nr.args[nr.args.indexOf('--append-system-prompt-file') + 1]);
+    assert(path.resolve(path.dirname(noLogRoleDir)) === path.resolve(os.tmpdir()) && !fs.existsSync(noLogRoleDir),
+      'with no log folder, the role prompt\'s copy goes to the system temp folder and is removed after the run');
+  }
 
   for (const [mode, re, label] of [['error-result', /error_max_turns/, 'an error result'], ['no-structured', /no structured answer/, 'no structured answer'],
     ['garbage', /not JSON/, 'prose instead of JSON'], ['exit-1', /exit 1/, 'a non-zero exit']]) {
