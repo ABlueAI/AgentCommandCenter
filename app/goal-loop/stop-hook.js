@@ -32,7 +32,7 @@
 // (jq would fail and stop the loop); leading zeros read as decimal (bash reads octal); empty stdin
 // exits 5 (jq accepts it); a repeated field line with an empty value reads as corrupted.
 //
-// Not wired yet: this PR adds the hook and its state file (goal-state.js). Putting it into a pane's
+// Not wired yet: PR #751 added the hook and its state file (goal-state.js). Putting it into a pane's
 // launch settings and the New Agent dialog is the next S47 PR (docs/GOAL-LOOP.md).
 
 const fs = require('fs');
@@ -258,7 +258,10 @@ function runStopHook({ hookInput, cwd, fsImpl = fs, pid = process.pid }) {
   const temp = stateFile + '.tmp.' + pid;
   // `wx`: never write through a file or link already at the temp path (upstream's `>` would).
   fsImpl.writeFileSync(temp, bumpIteration(state, next), { flag: 'wx' });
-  try { fsImpl.renameSync(temp, stateFile); } catch (e) { fsImpl.rmSync(temp, { force: true }); throw e; }
+  try { fsImpl.renameSync(temp, stateFile); } catch (e) {
+    try { fsImpl.rmSync(temp, { force: true }); } catch { /* the rename error below is the one to report */ }
+    throw e;
+  }
 
   const systemMessage = hasPromise
     ? '🔄 Ralph iteration ' + next + ' | To stop: output <promise>' + completionPromise +

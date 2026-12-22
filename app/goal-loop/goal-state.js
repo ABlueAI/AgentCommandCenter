@@ -101,7 +101,7 @@ function writeGoalState(cwd, goal, { fsImpl = fs, now = () => new Date(), pid = 
   const temp = file + '.tmp.' + pid;
   try { fsImpl.writeFileSync(temp, renderState({ ...goal, startedAt }), { flag: 'wx' }); } catch (e) {
     if (e && e.code === 'EEXIST') refuse('temp-exists', 'A leftover file is in the way: ' + temp + '. Delete it and try again.');
-    fsImpl.rmSync(temp, { force: true });
+    try { fsImpl.rmSync(temp, { force: true }); } catch { /* the write error below is the one to report */ }
     throw e;
   }
   try {

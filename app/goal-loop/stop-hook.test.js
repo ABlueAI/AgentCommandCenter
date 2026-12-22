@@ -3,7 +3,7 @@
 //
 // S47 piece 2: the Node port of ralph-loop's Stop hook (stop-hook.js). Upstream has no tests
 // (anthropics/claude-plugins-official@30202c7, plugins/ralph-loop), so these are Mako's own: one
-// case per branch of the bash script, in its order, plus Mako's one change (a cap of 0 is refused),
+// case per branch of the bash script, in its order, plus Mako's two changes (a cap of 0 or over 200 is refused; a missing field says why),
 // the bash quirks the port keeps on purpose, and the real hook run as a process the way Claude Code
 // runs it (JSON on stdin, the worktree as its working directory).
 
@@ -239,6 +239,26 @@ console.log('\nThe completion promise');
   assert(JSON.stringify(_internal.lastAssistantText('')) === JSON.stringify({ ok: false, empty: true }),
     'no assistant lines at all: "Failed to extract" (reached only through the function; the earlier grep check catches it first)');
   assert(_internal.stripQuotes('"A\u2028B"') === 'A\u2028B', 'quotes are stripped round a U+2028, as sed does');
+}
+
+console.log('\nThe temp file');
+{
+  const t = setup();
+  fs.writeFileSync(t.stateFile + '.tmp.77', 'planted');
+  const before = read(t.stateFile);
+  let err = null;
+  try { runStopHook({ hookInput: t.hookInput, cwd: t.cwd, pid: 77 }); } catch (e) { err = e; }
+  assert(err && err.code === 'EEXIST' && read(t.stateFile) === before && read(t.stateFile + '.tmp.77') === 'planted',
+    'a file already at the temp path is never written through: the hook throws, both files unchanged');
+}
+{
+  const t = setup();
+  const before = read(t.stateFile);
+  const failing = { ...fs, renameSync: () => { const e = new Error('locked'); e.code = 'EBUSY'; throw e; } };
+  let err = null;
+  try { runStopHook({ hookInput: t.hookInput, cwd: t.cwd, fsImpl: failing, pid: 78 }); } catch (e) { err = e; }
+  assert(err && err.code === 'EBUSY' && read(t.stateFile) === before && !exists(t.stateFile + '.tmp.78'),
+    'a failed rename: the error is thrown, the temp file removed, the state file unchanged');
 }
 
 console.log('\nThe loop goes on: block, the same prompt, one more iteration');

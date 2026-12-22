@@ -106,6 +106,17 @@ console.log('\nOne loop at a time');
   assert(!fs.readdirSync(path.dirname(target)).some((n) => n.includes('.tmp.')), 'and the temp file is removed');
 }
 
+{
+  const cwd = tempProject();
+  const file = path.join(cwd, STATE_FILE);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file + '.tmp.55', 'left over');
+  let err = null;
+  try { writeGoalState(cwd, good, { pid: 55 }); } catch (e) { err = e; }
+  assert(err && err.code === 'temp-exists' && err.message.includes('.tmp.55') && !fs.existsSync(file),
+    'a leftover temp file: refused as temp-exists, naming it; no loop started');
+}
+
 console.log('\nReading and stopping');
 {
   const cwd = tempProject();

@@ -22,7 +22,7 @@ with ralph-loop's stop-hook script ported to Node one-for-one (a FORK, D-125 and
   newline, doubled spaces), a prompt the hook would change (a `---` line, an `iteration: ` line),
   or a second loop in the same folder. `readGoalState` gives the iteration count for the pane
   header; `clearGoalState` stops a loop by hand (upstream's `/cancel-ralph`).
-- Tests: `app/goal-loop/stop-hook.test.js` (every branch of the bash script, Mako's change, and the
+- Tests: `app/goal-loop/stop-hook.test.js` (every branch of the bash script, Mako's two changes, and the
   hook run as a process) and `app/goal-loop/goal-state.test.js`. Upstream has no tests.
 - `scripts/goal-loop-upstream-diff.js`, run by hand: the upstream bash hook and the port on the same 36
   inputs. On 2026-12-22, 29 were identical in exit code, output, error output and the state file;
@@ -39,6 +39,8 @@ with ralph-loop's stop-hook script ported to Node one-for-one (a FORK, D-125 and
 - The row's "works on a real pane" check.
 - Keeping other writers out: the wiring should require a non-empty session id in the state file,
   so a file brought in by a checkout or by upstream's own `/ralph-loop` can't drive a Mako pane.
-  The state file and its temp files are already ignored by git (`.gitignore`).
+  The state file and its temp files are already ignored by git in this repository's worktrees
+  (`.gitignore`); a pane in another repository needs them ignored too, for example through
+  `.git/info/exclude`.
 
 Until then nothing in Mako runs the hook: no file outside `app/goal-loop/` requires it.
