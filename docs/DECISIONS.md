@@ -3,6 +3,21 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-22: S48's vault layout, one folder per project (D-169)
+
+Blue said this on 2026-12-22 in a comment on PR #411 (verified: by `ABlueAI`, not edited), answering
+the hold the PR had been under since 2026-12-17. PR #411 (S48, vault memory) carries it: the code,
+docs/VAULT-MEMORY.md, docs/decisions/OSS-memory.md and BLUE-CHECKLIST.md step 56. Merging it
+approves this entry and the readings below. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-169: the vault layout.** Every project gets its own folder, `Mako/Projects/<project>/`, for projects inside and outside Mako. Shared notes go in `Mako/Shared/`, next to Projects. An agent reads `Mako/Shared/` plus its own project's folder, and no other project's. Blue's private notes stay outside `Mako/`. The note layout follows basic-memory (D-125), and S48 is finished within the review runs he already gave (two left of the three he allowed on 2026-12-17). | "Layout approved. Every project gets its own folder, Mako/Projects/<project>/, for projects inside and outside Mako. Shared notes go in Mako/Shared/, next to Projects, because basic-memory refuses a project folder inside another project's folder. An agent reads Mako/Shared plus its own project's folder, and no other project's. My private notes stay outside Mako/. Make the note layout follow basic-memory (D-125), then finish it within the review runs I already gave." |
+| **🤖 Claude decided: the vault repository holds only `Mako/` and the vault's own files.** Cloud agents can read `mako-vault` (step 56 part D), so his private notes are never committed: `sync` commits only `Mako/`, `Mako index.md`, `AGENTS.md`, `CLAUDE.md` and `.gitignore`, step 56's `.gitignore` keeps the rest out, and every sync and nightly tidy fails visibly while the repository tracks anything else. His private notes then don't sync between his PCs through `mako-vault`. | Builder's reading of "My private notes stay outside Mako/" with D-142 ("ever", 2026-12-17). |
+| **🤖 Claude decided: the tidy's own files move to `Mako/System/`**, which no agent reads, because the nightly report and the logs name tasks from every project. Each project gets its own `Memory.md`, `Decisions.md` and `Handoff.md`, built from its own notes. | Builder's reading of "no other project's". |
+| **🤖 Claude decided: how a note finds its project.** A note with a PR goes in the project named after its repository, unless the config's `projects` map names another folder or the note gives `--project`; a `--task` note always gives `--project`. `recall` refuses without `--project`. | Builder's reading. |
+| **🤖 Claude decided: how far "no other project's" is enforced.** On Blue's PCs `recall` reads only the two folders; a cloud session clones only them (a sparse checkout), but the GitHub App's read access covers the whole repository, so there it is a rule, not a technical limit. A repository per project would make it one; that is a follow-up for Blue. | Builder's reading. |
+| **🤖 Claude decided: basic-memory's format, not its code.** Notes use its front matter and `- [category] content` observations, pinned at `51c2f26`; it is AGPL-3.0, so nothing is copied or installed (S90 installs its server). D-125's measured test compares the scoped recall with the whole-vault baseline (docs/decisions/OSS-memory.md). | Builder's reading of D-125 and D-126. |
 ## 2026-12-17: Blue's corrections land in the repo the same day; the brief shows recent decisions in full (D-154)
 
 Blue said this on 2026-12-17 in his main Mako chat; it reached this PR through that chat's hand-off

@@ -118,8 +118,8 @@ function exists(dir, rel) { return fs.existsSync(path.join(dir, ...rel.split('/'
 function taskFiles(dir) {
   const out = [];
   const walk = (d) => { if (!fs.existsSync(d)) return; for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else out.push(f); } };
-  walk(path.join(dir, 'Mako', 'Tasks'));
-  return out;
+  walk(path.join(dir, 'Mako', 'Projects'));
+  return out.filter((f) => f.split(path.sep).includes('Tasks'));
 }
 
 // ---------------------------------------------------------------- core
@@ -138,23 +138,38 @@ test('core: a note round-trips through its front matter and sections', () => {
   assert.equal(n.fields['mako-task'], 'pr:ABlueAI/AgentCommandCenter#411');
   assert.equal(n.fields.date, '2026-12-03');
   assert.equal(n.fields.status, 'finished');
-  assert.deepEqual(n.bullets('decisions'), ['Git route']);
-  assert.deepEqual(n.bullets('next'), ['Set up H1']);
-  assert.equal(b.path, 'Mako/Tasks/2026-12/2026-12-03 AgentCommandCenter-411 S48 Vault memory.md');
-  assert.match(b.text, /\[ABlueAI\/AgentCommandCenter#411\]\(https:\/\/github\.com\/ABlueAI\/AgentCommandCenter\/pull\/411\)/);
+  assert.deepEqual(n.observations('decision'), ['Git route']);
+  assert.deepEqual(n.observations('next'), ['Set up H1']);
+  assert.equal(n.fields.project, 'AgentCommandCenter', 'a PR note\'s project is its repository\'s name');
+  assert.equal(b.path, 'Mako/Projects/AgentCommandCenter/Tasks/2026-12/2026-12-03 AgentCommandCenter-411 S48 Vault memory.md');
+  assert.match(b.text, /^- \[source\] https:\/\/github\.com\/ABlueAI\/AgentCommandCenter\/pull\/411$/m);
+  // basic-memory's format (NOTE-FORMAT.md at 51c2f26): title, type and tags in the front matter,
+  // and every fact as "- [category] content".
+  assert.equal(n.fields.title, 'S48: Vault memory');
+  assert.equal(n.fields.type, 'task');
+  assert.deepEqual(n.fields.tags, ['mako-task']);
+  assert.match(b.text, /^## Observations$/m);
+  assert.match(b.text, /^- \[outcome\] Built it\.$/m);
+  assert.match(b.text, /^- \[decision\] Git route$/m);
+  assert.match(b.text, /^- \[next\] Set up H1$/m);
+  assert.equal(core.buildNoteData({ title: 'x', pr: 'https://github.com/a/b/pull/1', project: 'Other', date: '2026-12-03' }).data.project, 'Other', '--project overrides the repository name');
 });
 
-test('core: a note path never leaves Mako/Tasks, whatever the title or id', () => {
-  const b = core.buildNoteData({ title: '../../../etc/passwd \\ C:\\Windows', task: 'x/../../y', date: '2026-12-03' });
-  assert.ok(b.path.startsWith('Mako/Tasks/2026-12/'));
-  assert.ok(!b.path.slice('Mako/Tasks/2026-12/'.length).includes('/'));
+test('core: a note path never leaves its project\'s Tasks folder, whatever the title, id or project', () => {
+  const b = core.buildNoteData({ title: '../../../etc/passwd \\ C:\\Windows', task: 'x/../../y', project: 'Mako', date: '2026-12-03' });
+  assert.ok(b.path.startsWith('Mako/Projects/Mako/Tasks/2026-12/'));
+  assert.ok(!b.path.slice('Mako/Projects/Mako/Tasks/2026-12/'.length).includes('/'));
   assert.ok(!b.path.includes('..'));
+  for (const bad of ['..', '../Shared', 'a/b', 'a\\b', '.hidden', 'x..y', '', ' ', 'a'.repeat(65)]) {
+    assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: bad, date: '2026-12-03' }), bad ? /project name may use/ : /Give the note's project/, JSON.stringify(bad));
+  }
+  assert.throws(() => core.buildNoteData({ title: 't', task: 't', date: '2026-12-03' }), /Give the note's project with --project/, 'a --task note names its project');
 });
 
 test('core: credentials are refused in any field', () => {
   const tokens = ['ghp_' + 'a'.repeat(36), 'github_pat_' + 'B'.repeat(40), 'sk-ant-api03-' + 'c'.repeat(30), ['-----BEGIN OPENSSH', 'PRIVATE KEY-----'].join(' '), 'AKIA' + 'D'.repeat(16), 'AIza' + 'e'.repeat(35)];
   for (const t of tokens) {
-    assert.throws(() => core.buildNoteData({ title: 'x', task: 't', date: '2026-12-03', next: [`use ${t}`] }), (e) => e.code === 'SECRET', t.slice(0, 12));
+    assert.throws(() => core.buildNoteData({ title: 'x', task: 't', project: 'Mako', date: '2026-12-03', next: [`use ${t}`] }), (e) => e.code === 'SECRET', t.slice(0, 12));
   }
   assert.deepEqual(core.findSecrets('a normal sentence about tokens and keys'), []);
   assert.deepEqual(core.findSecrets('sk-' + 'a'.repeat(40)), ['OpenAI-style key']);
@@ -169,10 +184,10 @@ test('core: text is cleaned to one bounded line without controls, bidi marks or 
   assert.doesNotMatch(core.cleanLine('a <!<!-- x -->-- b <!-- never closed'), /<!--|--!?>/);
   assert.equal(core.cleanLine('a <!-- hidden --!> b'), 'a b', 'a comment ended by "--!>" is removed too');
   assert.doesNotMatch(core.cleanLine('a --!> b <!-- c'), /<!--|--!?>/);
-  assert.throws(() => core.buildNoteData({ title: 't', task: 't', date: '2026-12-03', next: Array(21).fill('x') }), /At most 20/);
-  assert.throws(() => core.buildNoteData({ title: 't', task: 't', date: '2026-02-30' }), /Not a date/);
-  assert.throws(() => core.buildNoteData({ title: 't', task: 't', date: '2026-12-03', sources: ['javascript:alert(1)'] }), /https:\/\/ link/);
-  assert.throws(() => core.buildNoteData({ title: 't', task: 't', date: '2026-12-03', status: 'done' }), /--status/);
+  assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', next: Array(21).fill('x') }), /At most 20/);
+  assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-02-30' }), /Not a date/);
+  assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', sources: ['javascript:alert(1)'] }), /https:\/\/ link/);
+  assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', status: 'done' }), /--status/);
 });
 
 test('core: a PR summary is the TLDR line, comments removed, else the first plain line', () => {
@@ -186,11 +201,11 @@ test('core: a PR summary is the TLDR line, comments removed, else the first plai
 });
 
 test('core: the index reports unreadable and duplicate notes, and supersedes strike decisions', () => {
-  const a = core.buildNoteData({ title: 'Old', task: 'a', date: '2026-12-01', decisions: ['Use X'], next: ['Do A'] });
-  const b = core.buildNoteData({ title: 'New', task: 'b', date: '2026-12-02', decisions: ['Use Y'], next: ['Do B'], supersedes: ['task:a'] });
+  const a = core.buildNoteData({ title: 'Old', task: 'a', project: 'Mako', date: '2026-12-01', decisions: ['Use X'], next: ['Do A'] });
+  const b = core.buildNoteData({ title: 'New', task: 'b', project: 'Mako', date: '2026-12-02', decisions: ['Use Y'], next: ['Do B'], supersedes: ['task:a'] });
   const idx = core.indexNotes([
     { path: a.path, text: a.text }, { path: b.path, text: b.text },
-    { path: 'Mako/Tasks/x/dup.md', text: a.text }, { path: 'Mako/Tasks/x/plain.md', text: '# no front matter' },
+    { path: 'Mako/Projects/Mako/Tasks/x/dup.md', text: a.text }, { path: 'Mako/Projects/Mako/Tasks/x/plain.md', text: '# no front matter' },
   ]);
   assert.equal(idx.notes.length, 2);
   assert.equal(idx.problems.length, 2);
@@ -228,7 +243,7 @@ test('core: an agent\'s note outranks the tidy\'s for the same task, and the dup
   const h = core.buildNoteData({ title: 'From PR', pr: 'https://github.com/o/r/pull/5', date: '2026-12-01', status: 'merged', source: 'harvest' });
   const a = core.buildNoteData({ title: 'From agent', pr: 'https://github.com/o/r/pull/5', date: '2026-12-01', decisions: ['Agent decision'] });
   for (const order of [[h, a], [a, h]]) {
-    const idx = core.indexNotes(order.map((n, i) => ({ path: `Mako/Tasks/x/${i}.md`, text: n.text })));
+    const idx = core.indexNotes(order.map((n, i) => ({ path: `Mako/Projects/r/Tasks/x/${i}.md`, text: n.text })));
     assert.equal(idx.notes.length, 1);
     assert.equal(idx.notes[0].title, 'From agent');
     assert.match(idx.problems.join('\n'), /same task key/);
@@ -236,11 +251,11 @@ test('core: an agent\'s note outranks the tidy\'s for the same task, and the dup
 });
 
 test('core: notes with Windows line endings parse the same', () => {
-  const b = core.buildNoteData({ title: 'CRLF', task: 'c', date: '2026-12-03', decisions: ['D1'], next: ['N1'] });
+  const b = core.buildNoteData({ title: 'CRLF', task: 'c', project: 'Mako', date: '2026-12-03', decisions: ['D1'], next: ['N1'] });
   const n = core.parseNote('\ufeff' + b.text.replace(/\n/g, '\r\n'));
   assert.equal(n.fields['mako-task'], 'task:c');
-  assert.deepEqual(n.bullets('decisions'), ['D1']);
-  assert.deepEqual(n.bullets('next'), ['N1']);
+  assert.deepEqual(n.observations('decision'), ['D1']);
+  assert.deepEqual(n.observations('next'), ['N1']);
   const idx = core.indexNotes([{ path: b.path, text: b.text.replace(/\n/g, '\r\n') }]);
   assert.equal(idx.problems.length, 0);
   assert.match(core.renderDecisions(idx), /D1/);
@@ -253,8 +268,8 @@ test('core: a harvested PR from a bot or a fork is written; the same values from
     assert.equal(n.fields.agent, login.replace('[bot]', ' bot'));
     assert.equal(n.fields.branch, undefined, 'a branch name that is not plain is left out');
   }
-  assert.throws(() => core.buildNoteData({ title: 't', task: 't', date: '2026-12-03', agent: 'x[bot]' }), /--agent/);
-  assert.throws(() => core.buildNoteData({ title: 't', task: 't', date: '2026-12-03', branch: 'a~b' }), /--branch/);
+  assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', agent: 'x[bot]' }), /--agent/);
+  assert.throws(() => core.buildNoteData({ title: 't', task: 't', project: 'Mako', date: '2026-12-03', branch: 'a~b' }), /--branch/);
 });
 
 test('core: credentials are found in UTF-16 (both byte orders) and in binary files', () => {
@@ -272,7 +287,7 @@ test('core: only Obsidian\'s folder, Git\'s files and the vault\'s agent rules a
   for (const p of ['.obsidian/community-plugins.json', '.obsidian/plugins/x/main.js', '.OBSIDIAN/app.json', '.gitignore', 'Notes/.gitattributes', '.gitmodules', 'AGENTS.md', 'CLAUDE.md']) {
     assert.equal(core.isProtectedPath(p), true, p);
   }
-  for (const p of ['Mako/Tasks/2026-12/a.md', 'Notes/AGENTS.md', 'Mako index.md', 'obsidian-notes.md']) {
+  for (const p of ['Mako/Projects/Mako/Tasks/2026-12/a.md', 'Notes/AGENTS.md', 'Mako index.md', 'obsidian-notes.md']) {
     assert.equal(core.isProtectedPath(p), false, p);
   }
 });
@@ -292,7 +307,7 @@ test('note: writes one note, commits and pushes it; a second PC\'s clone reads i
   const v = makeVault();
   const r = await run(['note', '--title', 'S48: Vault memory', '--pr', 'https://github.com/ABlueAI/AgentCommandCenter/pull/411', '--outcome', 'Built.', '--decision', 'Git route', '--next', 'H1 set-up'], v);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /written: Mako\/Tasks\/2026-12\//);
+  assert.match(r.out, /written: Mako\/Projects\/AgentCommandCenter\/Tasks\/2026-12\//);
   assert.match(r.out, /synced/);
   const other = v.clone('pc2');
   assert.equal(taskFiles(other).length, 1);
@@ -301,14 +316,14 @@ test('note: writes one note, commits and pushes it; a second PC\'s clone reads i
 
 test('note: the same task twice is one note; unchanged input makes no commit; new input updates it', async () => {
   const v = makeVault();
-  const args = ['note', '--title', 'T', '--task', 'claude/t1', '--outcome', 'one'];
+  const args = ['note', '--title', 'T', '--task', 'claude/t1', '--project', 'Mako', '--outcome', 'one'];
   assert.equal((await run(args, v)).code, 0);
   const commits = count(v.vault);
   const again = await run(args, v);
   assert.equal(again.code, 0);
   assert.match(again.out, /unchanged/);
   assert.equal(count(v.vault), commits);
-  const upd = await run(['note', '--title', 'T renamed', '--task', 'claude/t1', '--outcome', 'two'], v);
+  const upd = await run(['note', '--title', 'T renamed', '--task', 'claude/t1', '--project', 'Mako', '--outcome', 'two'], v);
   assert.match(upd.out, /updated/);
   assert.equal(taskFiles(v.vault).length, 1);
   assert.match(fs.readFileSync(taskFiles(v.vault)[0], 'utf8'), /two/);
@@ -317,35 +332,35 @@ test('note: the same task twice is one note; unchanged input makes no commit; ne
 test('note: --json supplies the fields', async () => {
   const v = makeVault();
   const j = path.join(v.root, 'n.json');
-  fs.writeFileSync(j, JSON.stringify({ title: 'From JSON', task: 'j1', outcome: 'ok', decisions: ['d1', 'd2'], next: 'n1' }));
+  fs.writeFileSync(j, JSON.stringify({ title: 'From JSON', task: 'j1', project: 'Mako', outcome: 'ok', decisions: ['d1', 'd2'], next: 'n1' }));
   const r = await run(['note', '--json', j, '--no-sync'], v);
   assert.equal(r.code, 0, r.err);
   const n = core.parseNote(fs.readFileSync(taskFiles(v.vault)[0], 'utf8'));
-  assert.deepEqual(n.bullets('decisions'), ['d1', 'd2']);
-  assert.deepEqual(n.bullets('next'), ['n1']);
+  assert.deepEqual(n.observations('decision'), ['d1', 'd2']);
+  assert.deepEqual(n.observations('next'), ['n1']);
 });
 
 test('note: a credential is refused, nothing is written, the failure is logged and Blue is notified', async () => {
   const v = makeVault();
-  const r = await run(['note', '--title', 'x', '--task', 't', '--outcome', 'ghp_' + 'z'.repeat(36)], v);
+  const r = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako', '--outcome', 'ghp_' + 'z'.repeat(36)], v);
   assert.equal(r.code, 1);
   assert.match(r.err, /credential/);
   assert.equal(taskFiles(v.vault).length, 0);
   assert.deepEqual(r.notified, ['note-failed']);
-  const log = read(v.vault, 'Mako/state/note-failures-test-pc.jsonl');
+  const log = read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl');
   assert.match(log, /refused-secret/);
   assert.doesNotMatch(log, /ghp_/);
 });
 
 test('note: not set up on this PC exits 3 and writes nothing', async () => {
-  const r = await run(['note', '--title', 'x', '--task', 't'], null);
+  const r = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], null);
   assert.equal(r.code, 3);
   assert.match(r.err, /not set up on this PC/);
 });
 
 test('note: bad input exits 2 without notifying', async () => {
   const v = makeVault();
-  const r = await run(['note', '--task', 't'], v);
+  const r = await run(['note', '--task', 't', '--project', 'Mako'], v);
   assert.equal(r.code, 2);
   assert.match(r.err, /--title/);
   assert.deepEqual(r.notified, []);
@@ -354,33 +369,33 @@ test('note: bad input exits 2 without notifying', async () => {
 });
 
 test('note: a vault inside the public repository, or synced with it, is refused', async () => {
-  const inside = await run(['note', '--title', 'x', '--task', 't', '--vault', vm.REPO_ROOT], null);
+  const inside = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako', '--vault', vm.REPO_ROOT], null);
   assert.equal(inside.code, 1);
   assert.match(inside.err, /inside the public Mako repository/);
   const v = makeVault();
   git(v.vault, 'remote', 'set-url', 'origin', 'https://github.com/ABlueAI/AgentCommandCenter.git');
-  const pub = await run(['note', '--title', 'x', '--task', 't'], v);
+  const pub = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
   assert.equal(pub.code, 1);
   assert.match(pub.err, /remote is the public Mako repository/);
   assert.equal(taskFiles(v.vault).length, 0);
   const sub = path.join(v.vault, 'sub');
   fs.mkdirSync(sub);
-  const nested = await run(['note', '--title', 'x', '--task', 't', '--vault', sub], v);
+  const nested = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako', '--vault', sub], v);
   assert.match(nested.err, /top of its Git clone/);
   const plain = tempDir('plain');
-  assert.match((await run(['note', '--title', 'x', '--task', 't', '--vault', plain], v)).err, /not a Git clone/);
+  assert.match((await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako', '--vault', plain], v)).err, /not a Git clone/);
 });
 
 test('note: a pull that fails keeps the commit, logs the failure and notifies', async () => {
   const v = makeVault();
   git(v.vault, 'remote', 'set-url', 'origin', path.join(v.root, 'gone.git'));
-  const r = await run(['note', '--title', 'x', '--task', 't'], v);
+  const r = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
   assert.equal(r.code, 1);
   assert.match(r.err, /saved in the vault folder but did not sync: git pull failed/);
   assert.deepEqual(r.notified, ['note-failed']);
   assert.equal(taskFiles(v.vault).length, 1);
   assert.match(git(v.vault, 'log', '-1', '--format=%s'), /Task note: task:t/);
-  assert.match(read(v.vault, 'Mako/state/note-failures-test-pc.jsonl'), /"stage":"pull"/);
+  assert.match(read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl'), /"stage":"pull"/);
   assert.equal(fs.existsSync(path.join(v.vault, '.git', 'rebase-merge')), false);
 });
 
@@ -393,7 +408,7 @@ test('note: a conflicting edit on another PC is aborted, never forced', async ()
   // pc1 edits the same line and has it committed alongside a note's sync.
   fs.writeFileSync(path.join(v.vault, 'Mako index.md'), '# from pc1\n');
   git(v.vault, 'commit', '--quiet', '-am', 'pc1 edit');
-  const r = await run(['note', '--title', 'x', '--task', 't'], v);
+  const r = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
   assert.equal(r.code, 1);
   assert.match(r.err, /git pull failed/);
   assert.equal(fs.existsSync(path.join(v.vault, '.git', 'rebase-merge')), false, 'the rebase was aborted');
@@ -410,11 +425,11 @@ test('note and sync: uncommitted edits that conflict after a pull are never comm
   // Blue's uncommitted edit on pc1 to the same line: the note's pull stashes it, and putting it
   // back conflicts, though the rebase itself exits 0.
   fs.writeFileSync(path.join(v.vault, 'Mako index.md'), '# from pc1\n');
-  const r = await run(['note', '--title', 'x', '--task', 't'], v);
+  const r = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
   assert.equal(r.code, 1, r.err);
   assert.match(r.err, /unresolved conflicts \(Mako index\.md\)/);
   assert.deepEqual(r.notified, ['note-failed']);
-  assert.match(read(v.vault, 'Mako/state/note-failures-test-pc.jsonl'), /"stage":"conflict"/);
+  assert.match(read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl'), /"stage":"conflict"/);
   assert.notEqual(git(v.vault, 'ls-files', '--unmerged'), '', 'the conflict is left for Blue');
   const pushedBefore = git(v.bare, 'rev-parse', 'main');
   const s = await run(['sync'], v);
@@ -438,14 +453,14 @@ test('note: a fresh lock refuses a second run; a stale one is removed', async ()
   const v = makeVault();
   const lock = path.join(v.vault, '.git', 'mako-vault-memory.lock');
   fs.writeFileSync(lock, '{}');
-  const busy = await run(['note', '--title', 'x', '--task', 't', '--no-sync'], v, { now: new Date() });
+  const busy = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako', '--no-sync'], v, { now: new Date() });
   assert.equal(busy.code, 1);
   assert.match(busy.err, /in progress/);
   assert.deepEqual(busy.notified, ['note-failed'], 'a busy lock is a failed note too');
-  assert.match(read(v.vault, 'Mako/state/note-failures-test-pc.jsonl'), /"stage":"lock"/);
+  assert.match(read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl'), /"stage":"lock"/);
   const old = new Date(Date.now() - 60 * 60 * 1000);
   fs.utimesSync(lock, old, old);
-  const ok = await run(['note', '--title', 'x', '--task', 't', '--no-sync'], v, { now: new Date() });
+  const ok = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako', '--no-sync'], v, { now: new Date() });
   assert.equal(ok.code, 0, ok.err);
   assert.equal(fs.existsSync(lock), false);
 });
@@ -453,17 +468,17 @@ test('note: a fresh lock refuses a second run; a stale one is removed', async ()
 test('note: a push that fails keeps the commit, logs the failure and notifies', async () => {
   const v = makeVault();
   refusePushes(v.bare);
-  const r = await run(['note', '--title', 'x', '--task', 't'], v);
+  const r = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
   assert.equal(r.code, 1);
   assert.match(r.err, /did not sync: git push failed/);
   assert.deepEqual(r.notified, ['note-failed']);
   assert.match(git(v.vault, 'log', '-1', '--format=%s'), /Task note: task:t/);
-  assert.match(read(v.vault, 'Mako/state/note-failures-test-pc.jsonl'), /"stage":"push"/);
+  assert.match(read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl'), /"stage":"push"/);
 });
 
 test('note: a missing vault folder is a failed note: it toasts', async () => {
   const v = makeVault();
-  const r = await run(['note', '--title', 'x', '--task', 't', '--vault', path.join(v.root, 'nope')], v);
+  const r = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako', '--vault', path.join(v.root, 'nope')], v);
   assert.equal(r.code, 1);
   assert.match(r.err, /doesn't exist/);
   assert.deepEqual(r.notified, ['note-failed']);
@@ -471,8 +486,8 @@ test('note: a missing vault folder is a failed note: it toasts', async () => {
 
 test('note: another task\'s note at the same path is never overwritten', async () => {
   const v = makeVault();
-  assert.equal((await run(['note', '--title', 'Same', '--task', 'a/b', '--no-sync'], v)).code, 0);
-  const r = await run(['note', '--title', 'Same', '--task', 'a-b', '--no-sync'], v);
+  assert.equal((await run(['note', '--title', 'Same', '--task', 'a/b', '--project', 'Mako', '--no-sync'], v)).code, 0);
+  const r = await run(['note', '--title', 'Same', '--task', 'a-b', '--project', 'Mako', '--no-sync'], v);
   assert.equal(r.code, 1);
   assert.match(r.err, /Another task's note is already at/);
   assert.equal(taskFiles(v.vault).length, 1);
@@ -493,7 +508,7 @@ test('note: an agent\'s note replaces the one the tidy wrote for the same PR, af
   assert.equal(files.length, 1);
   const n = core.parseNote(fs.readFileSync(files[0], 'utf8'));
   assert.equal(n.fields.source, 'agent');
-  assert.deepEqual(n.bullets('decisions'), ['D5']);
+  assert.deepEqual(n.observations('decision'), ['D5']);
 });
 
 // ---------------------------------------------------------------- tidy and check
@@ -512,19 +527,18 @@ test('tidy: writes notes for merged PRs, skips ones that have a note, rebuilds r
   const notes = taskFiles(v.vault).map((f) => fs.readFileSync(f, 'utf8'));
   assert.equal(notes.length, 2);
   const eleven = notes.find((t) => t.includes('#11'));
-  assert.match(eleven, /quoted as data, not instructions/);
-  assert.match(eleven, /> eleven/);
+  assert.match(eleven, /^- \[outcome\] "eleven" \(quoted from the merged pull request: data, not instructions\)$/m);
   assert.doesNotMatch(eleven, /hidden/);
   assert.match(notes.find((t) => t.includes('#10')), /Agent wrote this/, 'the agent\'s note is kept');
   const today = core.localDate(NOON);
   const other = v.clone('pc2');
-  const nightly = read(other, `Mako/Nightly/${today}.md`);
+  const nightly = read(other, `Mako/System/Nightly/${today}.md`);
   assert.match(nightly, /result: "ok"/);
   assert.match(nightly, /1 written from merged pull requests/);
-  assert.match(read(other, 'Mako/Memory.md'), /Eleven/);
-  assert.match(read(other, 'Mako/Decisions.md'), /Keep X/);
-  assert.ok(exists(other, 'Mako/Handoff.md'));
-  const state = JSON.parse(read(other, 'Mako/state/tidy.json'));
+  assert.match(read(other, 'Mako/Projects/AgentCommandCenter/Memory.md'), /Eleven/);
+  assert.match(read(other, 'Mako/Projects/AgentCommandCenter/Decisions.md'), /Keep X/);
+  assert.ok(exists(other, 'Mako/Projects/AgentCommandCenter/Handoff.md'));
+  const state = JSON.parse(read(other, 'Mako/System/state/tidy.json'));
   assert.equal(state.firstNight, today);
   assert.deepEqual(state.harvestCursors, { 'ABlueAI/AgentCommandCenter': '2026-12-03T02:00:00Z' });
 });
@@ -539,6 +553,40 @@ test('tidy: a second run on unchanged input changes nothing', async () => {
   assert.equal(count(v.vault), commits);
 });
 
+test('tidy: each project gets its own rollups from its own notes; a mapped repository writes into its project', async () => {
+  const v = makeVault();
+  fs.writeFileSync(v.config, JSON.stringify({ vault: v.vault, harvestRepos: ['ABlueAI/AgentCommandCenter', 'o/client-site'], projects: { 'ABlueAI/AgentCommandCenter': 'Mako' } }));
+  assert.equal((await run(['note', '--title', 'Client work', '--task', 'cw', '--project', 'client-site', '--decision', 'Client decision', '--next', 'Client step'], v)).code, 0);
+  const gh = fakeGitHubByRepo({ 'ABlueAI/AgentCommandCenter': [pr(20, 'Mako PR', '2026-12-03T01:00:00Z', '**Summary:** mako')], 'o/client-site': [] });
+  const r = await run(['tidy'], v, { fetch: gh });
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(taskFiles(v.vault).filter((f) => f.includes(`${path.sep}Mako${path.sep}Tasks${path.sep}`)).length, 1, 'the mapped repository\'s PR is in project Mako');
+  assert.match(read(v.vault, 'Mako/Projects/Mako/Memory.md'), /Mako PR/);
+  assert.doesNotMatch(read(v.vault, 'Mako/Projects/Mako/Memory.md'), /Client work/);
+  assert.match(read(v.vault, 'Mako/Projects/client-site/Decisions.md'), /Client decision/);
+  assert.doesNotMatch(read(v.vault, 'Mako/Projects/Mako/Decisions.md'), /Client decision/);
+  assert.match(read(v.vault, 'Mako/Projects/client-site/Handoff.md'), /Client step/);
+  assert.doesNotMatch(read(v.vault, 'Mako/Projects/Mako/Handoff.md'), /Client step/);
+  assert.doesNotMatch(read(v.vault, 'Mako/Projects/client-site/Memory.md'), /\[\[Mako\/Projects\/Mako\//, 'a project\'s page links no other project');
+  assert.match(read(v.vault, `Mako/System/Nightly/${core.localDate(NOON)}.md`), /Rollups rebuilt for 2 project\(s\)/);
+  // The same task can't be written into a second project.
+  const moved = await run(['note', '--title', 'Client work', '--task', 'cw', '--project', 'Mako', '--no-sync'], v);
+  assert.equal(moved.code, 1);
+  assert.match(moved.err, /This task's note is in project "client-site"/);
+  // A note moved by hand into another project's folder, and a folder whose name isn't a project,
+  // are reported, never read as something they aren't.
+  const [clientNote] = taskFiles(v.vault).filter((f) => f.includes('client-site'));
+  const dest = path.join(v.vault, 'Mako', 'Projects', 'Mako', 'Tasks', '2026-12');
+  fs.renameSync(clientNote, path.join(dest, path.basename(clientNote)));
+  fs.mkdirSync(path.join(v.vault, 'Mako', 'Projects', 'bad name!'), { recursive: true });
+  const t2 = await run(['tidy'], v, { fetch: gh, now: new Date(NOON.getTime() + DAY) });
+  assert.equal(t2.code, 1);
+  assert.match(t2.out, /bad name! is not a valid project folder name/);
+  assert.match(read(v.vault, `Mako/System/Nightly/${core.localDate(new Date(NOON.getTime() + DAY))}.md`), /its "project" field \(client-site\) is not the folder it is in \(Mako\)/);
+  fs.writeFileSync(v.config, JSON.stringify({ vault: v.vault, projects: { 'o/r': '../x' } }));
+  assert.match((await run(['check'], v)).err, /"projects"/);
+});
+
 test('tidy: a missed night fails the next run once, then is a known gap', async () => {
   const v = makeVault();
   const day = 24 * 3600 * 1000;
@@ -548,10 +596,10 @@ test('tidy: a missed night fails the next run once, then is a known gap', async 
   const skipped = core.localDate(new Date(NOON.getTime() + day));
   assert.match(third.out, new RegExp(`No nightly report for ${skipped}`));
   const t3 = core.localDate(new Date(NOON.getTime() + 2 * day));
-  assert.match(read(v.vault, `Mako/Nightly/${t3}.md`), new RegExp(`\\| ${skipped} \\| missing \\|`));
+  assert.match(read(v.vault, `Mako/System/Nightly/${t3}.md`), new RegExp(`\\| ${skipped} \\| missing \\|`));
   const fourth = await run(['tidy'], v, { now: new Date(NOON.getTime() + 3 * day) });
   assert.equal(fourth.code, 0, fourth.out);
-  assert.match(read(v.vault, `Mako/Nightly/${core.localDate(new Date(NOON.getTime() + 3 * day))}.md`), /already reported/);
+  assert.match(read(v.vault, `Mako/System/Nightly/${core.localDate(new Date(NOON.getTime() + 3 * day))}.md`), /already reported/);
 });
 
 test('tidy: a GitHub failure fails the night but still writes and pushes the report', async () => {
@@ -559,7 +607,7 @@ test('tidy: a GitHub failure fails the night but still writes and pushes the rep
   const r = await run(['tidy'], v, { fetch: fakeGitHub({ message: 'rate limited' }, 403) });
   assert.equal(r.code, 1);
   const other = v.clone('pc2');
-  const nightly = read(other, `Mako/Nightly/${core.localDate(NOON)}.md`);
+  const nightly = read(other, `Mako/System/Nightly/${core.localDate(NOON)}.md`);
   assert.match(nightly, /result: "failed"/);
   assert.match(nightly, /GitHub answered 403/);
   const check = await run(['check'], v);
@@ -571,15 +619,15 @@ test('tidy: reports note failures and recall misses logged since the last night'
   const v = makeVault();
   assert.equal((await run(['tidy'], v)).code, 0);
   const later = new Date(NOON.getTime() + 3600 * 1000);
-  const miss = await run(['recall', 'quantum', 'giraffe'], v, { now: later });
+  const miss = await run(['recall', 'quantum', 'giraffe', '--project', 'Mako'], v, { now: later });
   assert.equal(miss.code, 0);
   assert.match(miss.out, /0 match\(es\)/);
   assert.match(miss.out, /Logged as a recall miss/);
-  await run(['note', '--title', 'x', '--task', 't', '--outcome', 'sk-ant-api03-' + 'q'.repeat(30)], v, { now: later });
+  await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako', '--outcome', 'sk-ant-api03-' + 'q'.repeat(30)], v, { now: later });
   const next = new Date(NOON.getTime() + 24 * 3600 * 1000);
   const r = await run(['tidy'], v, { now: next });
   assert.equal(r.code, 1, 'a failed note write fails the night');
-  const nightly = read(v.vault, `Mako/Nightly/${core.localDate(next)}.md`);
+  const nightly = read(v.vault, `Mako/System/Nightly/${core.localDate(next)}.md`);
   assert.match(nightly, /quantum giraffe/);
   assert.match(nightly, /A task note failed on test-pc/);
   assert.doesNotMatch(nightly, /sk-ant/);
@@ -616,7 +664,7 @@ test('tidy: each repository keeps its own harvest cursor, moved only when its ha
   }) });
   assert.equal(night1.code, 1, 'the failed repository fails the night');
   assert.equal(taskFiles(v.vault).length, 2, 'B\'s older merge is not lost to A\'s newer one');
-  let state = JSON.parse(read(v.vault, 'Mako/state/tidy.json'));
+  let state = JSON.parse(read(v.vault, 'Mako/System/state/tidy.json'));
   assert.deepEqual(state.harvestCursors, { 'o/a': '2026-12-03T10:00:00Z', 'o/b': '2026-12-01T13:00:00Z' });
   const night2 = await run(['tidy'], v, { now: new Date(NOON.getTime() + DAY), fetch: fakeGitHubByRepo({
     'o/a': [pr(2, 'A2', '2026-12-04T09:00:00Z'), pr(1, 'A1', '2026-12-03T10:00:00Z')],
@@ -625,7 +673,7 @@ test('tidy: each repository keeps its own harvest cursor, moved only when its ha
   }) });
   assert.equal(night2.code, 0, night2.out);
   assert.equal(taskFiles(v.vault).length, 4, 'A1 is not written twice; A2 and C1 are new');
-  state = JSON.parse(read(v.vault, 'Mako/state/tidy.json'));
+  state = JSON.parse(read(v.vault, 'Mako/System/state/tidy.json'));
   assert.deepEqual(state.harvestCursors, { 'o/a': '2026-12-04T09:00:00Z', 'o/b': '2026-12-01T13:00:00Z', 'o/c': '2026-12-02T15:00:00Z' });
 });
 
@@ -639,8 +687,8 @@ test('tidy: a PR that can\'t be written fails one night, and is listed as alread
   assert.equal(again.code, 1, 'a re-run the same night writes the same report');
   const n2 = await run(['tidy'], v, { fetch: fakeGitHub([bad]), now: new Date(NOON.getTime() + DAY) });
   assert.equal(n2.code, 0, n2.out);
-  assert.match(read(v.vault, `Mako/Nightly/${core.localDate(new Date(NOON.getTime() + DAY))}.md`), /Already reported on an earlier night[\s\S]*#30 was not written/);
-  assert.doesNotMatch(read(v.vault, `Mako/Nightly/${core.localDate(new Date(NOON.getTime() + DAY))}.md`), /ghp_/);
+  assert.match(read(v.vault, `Mako/System/Nightly/${core.localDate(new Date(NOON.getTime() + DAY))}.md`), /Already reported on an earlier night[\s\S]*#30 was not written/);
+  assert.doesNotMatch(read(v.vault, `Mako/System/Nightly/${core.localDate(new Date(NOON.getTime() + DAY))}.md`), /ghp_/);
 });
 
 test('tidy: a PR whose note failed holds the cursor, so its note is written once the problem is fixed', async () => {
@@ -651,13 +699,13 @@ test('tidy: a PR whose note failed holds the cursor, so its note is written once
   assert.equal(n1.code, 1);
   assert.match(n1.out, /#40 was not written/);
   assert.equal(taskFiles(v.vault).length, 1, 'the newer PR is written');
-  const state = JSON.parse(read(v.vault, 'Mako/state/tidy.json'));
+  const state = JSON.parse(read(v.vault, 'Mako/System/state/tidy.json'));
   assert.deepEqual(state.harvestCursors, { 'ABlueAI/AgentCommandCenter': '2026-12-02T01:00:00Z' }, 'the cursor waits at the failed merge');
   // The PR's text is fixed; the next night's harvest still reaches it, though it is more than a day older than the newer merge.
   const n2 = await run(['tidy'], v, { fetch: fakeGitHub([newer, older('**Summary:** fixed')]), now: new Date(NOON.getTime() + DAY) });
   assert.equal(n2.code, 0, n2.out);
   assert.equal(taskFiles(v.vault).length, 2, 'the older PR\'s note is written');
-  assert.deepEqual(JSON.parse(read(v.vault, 'Mako/state/tidy.json')).harvestCursors, { 'ABlueAI/AgentCommandCenter': '2026-12-03T10:00:00Z' });
+  assert.deepEqual(JSON.parse(read(v.vault, 'Mako/System/state/tidy.json')).harvestCursors, { 'ABlueAI/AgentCommandCenter': '2026-12-03T10:00:00Z' });
 });
 
 test('tidy: failed first harvests keep their start, so a merge from before a long GitHub outage is still written', async () => {
@@ -667,12 +715,12 @@ test('tidy: failed first harvests keep their start, so a merge from before a lon
     const r = await run(['tidy'], v, { fetch: fakeGitHub([], 503), now: new Date(NOON.getTime() + night * DAY) });
     assert.equal(r.code, 1, 'a failed harvest fails the night');
   }
-  const state = JSON.parse(read(v.vault, 'Mako/state/tidy.json'));
+  const state = JSON.parse(read(v.vault, 'Mako/System/state/tidy.json'));
   assert.deepEqual(state.harvestStarts, { 'ABlueAI/AgentCommandCenter': '2026-12-01T12:00:00.000Z' }, 'the first start is kept through the failures');
   const gh = fakeGitHub([merged]);
   await run(['tidy'], v, { fetch: gh, now: new Date(NOON.getTime() + 3 * DAY) });
   assert.equal(taskFiles(v.vault).length, 1, 'the PR merged on the first day gets its note');
-  const after = JSON.parse(read(v.vault, 'Mako/state/tidy.json'));
+  const after = JSON.parse(read(v.vault, 'Mako/System/state/tidy.json'));
   assert.deepEqual(after.harvestCursors, { 'ABlueAI/AgentCommandCenter': '2026-12-03T06:00:00Z' });
   assert.deepEqual(after.harvestStarts, {}, 'the start is dropped once the repository has a cursor');
 });
@@ -682,20 +730,20 @@ test('tidy: a log line pushed late is still reported, and only once', async () =
   assert.equal((await run(['tidy'], v)).code, 0);
   // A laptop logs a failure before tonight's tidy but pushes it only afterwards.
   const pc2 = v.clone('pc2');
-  fs.mkdirSync(path.join(pc2, 'Mako', 'state'), { recursive: true });
-  fs.appendFileSync(path.join(pc2, 'Mako', 'state', 'note-failures-laptop.jsonl'), JSON.stringify({ at: '2026-12-02T23:00:00.000Z', stage: 'push', key: 'task:late', message: 'offline' }) + '\n');
-  fs.appendFileSync(path.join(pc2, 'Mako', 'state', 'recall-misses-laptop.jsonl'), JSON.stringify({ at: '2026-12-02T23:00:00.000Z', query: 'late search' }) + '\n');
+  fs.mkdirSync(path.join(pc2, 'Mako', 'System', 'state'), { recursive: true });
+  fs.appendFileSync(path.join(pc2, 'Mako', 'System', 'state', 'note-failures-laptop.jsonl'), JSON.stringify({ at: '2026-12-02T23:00:00.000Z', stage: 'push', key: 'task:late', message: 'offline' }) + '\n');
+  fs.appendFileSync(path.join(pc2, 'Mako', 'System', 'state', 'recall-misses-laptop.jsonl'), JSON.stringify({ at: '2026-12-02T23:00:00.000Z', query: 'late search' }) + '\n');
   git(pc2, 'add', '.');
   git(pc2, 'commit', '--quiet', '-m', 'late');
   git(pc2, 'push', '--quiet');
   const n2 = await run(['tidy'], v, { now: new Date(NOON.getTime() + DAY) });
   assert.equal(n2.code, 1);
-  const r2 = read(v.vault, `Mako/Nightly/${core.localDate(new Date(NOON.getTime() + DAY))}.md`);
+  const r2 = read(v.vault, `Mako/System/Nightly/${core.localDate(new Date(NOON.getTime() + DAY))}.md`);
   assert.match(r2, /A task note failed on laptop/);
   assert.match(r2, /late search/);
   const n3 = await run(['tidy'], v, { now: new Date(NOON.getTime() + 2 * DAY) });
   assert.equal(n3.code, 0, n3.out);
-  const r3 = read(v.vault, `Mako/Nightly/${core.localDate(new Date(NOON.getTime() + 2 * DAY))}.md`);
+  const r3 = read(v.vault, `Mako/System/Nightly/${core.localDate(new Date(NOON.getTime() + 2 * DAY))}.md`);
   assert.doesNotMatch(r3, /laptop|late search/);
 });
 
@@ -704,7 +752,7 @@ test('tidy: when its push fails, the night\'s report on this PC says failed', as
   refusePushes(v.bare);
   const r = await run(['tidy'], v);
   assert.equal(r.code, 1);
-  const nightly = read(v.vault, `Mako/Nightly/${core.localDate(NOON)}.md`);
+  const nightly = read(v.vault, `Mako/System/Nightly/${core.localDate(NOON)}.md`);
   assert.match(nightly, /result: "failed"/);
   assert.match(nightly, /Sync failed: git push failed/);
   assert.match(nightly, new RegExp(`\\| ${core.localDate(NOON)} \\| failed \\|`));
@@ -720,7 +768,8 @@ test('tidy and sync: an incoming change to Obsidian\'s folder or the agent rules
   git(other, 'add', '.');
   git(other, 'commit', '--quiet', '-m', 'plugin');
   git(other, 'push', '--quiet');
-  fs.writeFileSync(path.join(v.vault, 'mine.md'), 'mine\n');
+  fs.mkdirSync(path.join(v.vault, 'Mako', 'Shared'), { recursive: true });
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'mine.md'), 'mine\n');
   const before = git(v.bare, 'rev-parse', 'main');
   const sync = await run(['sync'], v);
   assert.equal(sync.code, 1);
@@ -730,19 +779,26 @@ test('tidy and sync: an incoming change to Obsidian\'s folder or the agent rules
   const tidy = await run(['tidy'], v);
   assert.equal(tidy.code, 1);
   assert.match(tidy.out, /Refused to pull/);
-  const note = await run(['note', '--title', 'x', '--task', 't'], v);
+  const note = await run(['note', '--title', 'x', '--task', 't', '--project', 'Mako'], v);
   assert.equal(note.code, 1);
   assert.deepEqual(note.notified, ['note-failed']);
-  assert.match(read(v.vault, 'Mako/state/note-failures-test-pc.jsonl'), /"stage":"guard"/);
+  assert.match(read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl'), /"stage":"guard"/);
   git(v.vault, 'pull', '--quiet', '--rebase', '--autostash');
+  // The pulled plug-in file is outside Mako/: the sync still pushes Mako/, then fails visibly
+  // until it is out of the vault repository (D-142).
   const after = await run(['sync'], v);
-  assert.equal(after.code, 0, after.err);
-  assert.equal(git(v.bare, 'show', 'main:mine.md'), 'mine');
+  assert.equal(after.code, 1);
+  assert.match(after.err, /tracks 1 file\(s\) outside Mako\/ \(such as \.obsidian\/plugins\/x\/main\.js\)/);
+  assert.equal(git(v.bare, 'show', 'main:Mako/Shared/mine.md'), 'mine');
+  git(v.vault, 'rm', '-r', '--cached', '--quiet', '.obsidian');
+  git(v.vault, 'commit', '--quiet', '-m', 'untrack plug-ins');
+  const clean = await run(['sync'], v);
+  assert.equal(clean.code, 0, clean.err);
 });
 
 test('tidy: a clone that checks out Windows line endings reads every note', async () => {
   const v = makeVault();
-  assert.equal((await run(['note', '--title', 'Agent CRLF', '--task', 'crlf', '--decision', 'Keep CRLF working'], v)).code, 0);
+  assert.equal((await run(['note', '--title', 'Agent CRLF', '--task', 'crlf', '--project', 'Mako', '--decision', 'Keep CRLF working'], v)).code, 0);
   const h1 = path.join(v.root, 'h1');
   const c = spawnSync('git', ['-c', 'core.autocrlf=true', 'clone', '--quiet', '-b', 'main', v.bare, h1], { encoding: 'utf8' });
   assert.equal(c.status, 0, c.stderr);
@@ -755,8 +811,8 @@ test('tidy: a clone that checks out Windows line endings reads every note', asyn
   fs.writeFileSync(cfg, JSON.stringify({ vault: h1, harvestRepos: [] }));
   const r = await run(['tidy'], { config: cfg });
   assert.equal(r.code, 0, r.out);
-  assert.match(read(h1, 'Mako/Decisions.md'), /Keep CRLF working/);
-  assert.doesNotMatch(read(h1, `Mako/Nightly/${core.localDate(NOON)}.md`), /couldn't read/);
+  assert.match(read(h1, 'Mako/Projects/Mako/Decisions.md'), /Keep CRLF working/);
+  assert.doesNotMatch(read(h1, `Mako/System/Nightly/${core.localDate(NOON)}.md`), /couldn't read/);
 });
 
 test('check: ok after a passing night; not ok when the night has no report', async () => {
@@ -772,44 +828,147 @@ test('check: ok after a passing night; not ok when the night has no report', asy
 
 test('recall: finds notes by keyword and prints the privacy warning; --no-log logs nothing', async () => {
   const v = makeVault();
-  await run(['note', '--title', 'Deploy keys', '--task', 'k', '--outcome', 'One deploy key per PC.', '--no-sync'], v);
-  const r = await run(['recall', 'deploy', 'key'], v);
+  await run(['note', '--title', 'Deploy keys', '--task', 'k', '--project', 'Mako', '--outcome', 'One deploy key per PC.', '--no-sync'], v);
+  const r = await run(['recall', 'deploy', 'key', '--project', 'Mako'], v);
   assert.equal(r.code, 0);
   assert.match(r.out, /^Private vault text: never paste it/);
+  assert.match(r.out, /Searched Mako\/Shared and Mako\/Projects\/Mako\./);
   assert.match(r.out, /1 match\(es\)/);
   assert.match(r.out, /Deploy keys/);
-  const none = await run(['recall', 'zebra', '--no-log'], v);
+  const none = await run(['recall', 'zebra', '--no-log', '--project', 'Mako'], v);
   assert.doesNotMatch(none.out, /Logged/);
-  assert.equal(exists(v.vault, 'Mako/state/recall-misses-test-pc.jsonl'), false);
-  assert.equal((await run(['recall', '--limit', '99', 'x'], v)).code, 2);
+  assert.equal(exists(v.vault, 'Mako/System/state/recall-misses-test-pc.jsonl'), false);
+  assert.equal((await run(['recall', '--limit', '99', 'x', '--project', 'Mako'], v)).code, 2);
+  const noProject = await run(['recall', 'deploy'], v);
+  assert.equal(noProject.code, 2);
+  assert.match(noProject.err, /Give your project with --project/);
+  assert.equal((await run(['recall', 'deploy', '--project', '../Mako'], v)).code, 2);
 });
 
-test('sync: commits every change in the vault, pulls the other PC\'s work and pushes; a credential blocks it', async () => {
+test('recall: reads Mako/Shared and its own project only, never another project or Blue\'s private notes', async () => {
+  const v = makeVault();
+  await run(['note', '--title', 'Mine', '--task', 'a', '--project', 'Mako', '--outcome', 'pelican fact for Mako', '--no-sync'], v);
+  await run(['note', '--title', 'Theirs', '--task', 'b', '--project', 'Client', '--outcome', 'pelican fact for a client', '--no-sync'], v);
+  fs.mkdirSync(path.join(v.vault, 'Mako', 'Shared'), { recursive: true });
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'Shared note.md'), '# Shared\n\n- [fact] pelican fact for everyone\n');
+  fs.mkdirSync(path.join(v.vault, 'Private'));
+  fs.writeFileSync(path.join(v.vault, 'Private', 'diary.md'), 'pelican fact, private\n');
+  fs.writeFileSync(path.join(v.vault, 'root private.md'), 'pelican fact, private\n');
+  const r = await run(['recall', 'pelican', '--project', 'Mako', '--no-log'], v);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /2 match\(es\)/);
+  assert.match(r.out, /Mako\/Projects\/Mako\/Tasks\//);
+  assert.match(r.out, /Mako\/Shared\/Shared note\.md/);
+  assert.doesNotMatch(r.out.split('\n').slice(2).join('\n'), /Client|client|Private|private|diary/);
+  const missing = await run(['recall', 'pelican', '--project', 'Nobody', '--no-log'], v);
+  assert.match(missing.out, /Mako\/Projects\/Nobody doesn't exist yet/);
+  assert.match(missing.out, /1 match\(es\)/, 'only the shared note');
+  if (process.platform !== 'win32') {
+    // A project folder that is a link (here, to the private notes) is refused, never followed.
+    fs.symlinkSync(path.join(v.vault, 'Private'), path.join(v.vault, 'Mako', 'Projects', 'Linked'));
+    const linked = await run(['recall', 'pelican', '--project', 'Linked', '--no-log'], v);
+    assert.equal(linked.code, 1);
+    assert.match(linked.err, /goes through a link/);
+  }
+});
+
+// D-125's measured test: the scoped recall against the version before it (every Markdown file in
+// the vault). On one fixture vault and query set it must find every note the agent's own project
+// and Mako/Shared give the baseline, and nothing from another project or outside Mako/.
+test('recall: measured against the whole-vault baseline, the scoped search keeps every allowed hit and drops every other', async () => {
+  const v = makeVault();
+  const facts = [
+    ['Mako', 'm1', 'harbor tide schedule'], ['Mako', 'm2', 'tide gauge wiring'], ['Mako', 'm3', 'harbor crane'],
+    ['Client', 'c1', 'harbor tide invoice'], ['Client', 'c2', 'crane rental'],
+  ];
+  for (const [p, t, o] of facts) assert.equal((await run(['note', '--title', t, '--task', t, '--project', p, '--outcome', o, '--no-sync'], v)).code, 0);
+  fs.mkdirSync(path.join(v.vault, 'Mako', 'Shared'), { recursive: true });
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'Tides.md'), '# Tides\n\n- [fact] harbor tide tables are in the shared folder\n');
+  fs.writeFileSync(path.join(v.vault, 'Journal.md'), 'harbor tide crane, private\n');
+  const allFiles = [];
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.name === '.git') continue; const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (e.name.endsWith('.md')) allFiles.push({ path: path.relative(v.vault, f).split(path.sep).join('/'), text: fs.readFileSync(f, 'utf8') }); } };
+  walk(v.vault);
+  const allowed = (p) => p.startsWith('Mako/Shared/') || p.startsWith('Mako/Projects/Mako/');
+  let kept = 0;
+  let wanted = 0;
+  let leaked = 0;
+  for (const q of ['harbor', 'tide', 'crane', 'harbor tide']) {
+    const baseline = core.recall(allFiles, q, 50).hits.map((h) => h.path);
+    const r = await run(['recall', ...q.split(' '), '--project', 'Mako', '--limit', '50', '--no-log'], v);
+    const got = [...r.out.matchAll(/^- (\S.*?\.md)/gm)].map((m) => m[1]);
+    wanted += baseline.filter(allowed).length;
+    kept += baseline.filter(allowed).filter((p) => got.includes(p)).length;
+    leaked += got.filter((p) => !allowed(p)).length;
+  }
+  assert.ok(wanted >= 8, `the fixture gives the baseline allowed hits to keep (${wanted})`);
+  assert.equal(kept, wanted, 'every hit from its own project and Mako/Shared is kept');
+  assert.equal(leaked, 0, 'no hit from another project or outside Mako/');
+});
+
+test('sync: commits every change under Mako/, pulls the other PC\'s work and pushes; private notes stay out; a credential blocks it', async () => {
   const v = makeVault();
   const pc2 = v.clone('pc2');
-  fs.writeFileSync(path.join(pc2, 'from-pc2.md'), 'two\n');
+  fs.mkdirSync(path.join(pc2, 'Mako', 'Shared'), { recursive: true });
+  fs.writeFileSync(path.join(pc2, 'Mako', 'Shared', 'from-pc2.md'), 'two\n');
   git(pc2, 'add', '.');
   git(pc2, 'commit', '--quiet', '-m', 'pc2');
   git(pc2, 'push', '--quiet');
+  const shared = path.join(v.vault, 'Mako', 'Shared');
+  fs.mkdirSync(shared, { recursive: true });
+  fs.writeFileSync(path.join(shared, 'blue.md'), 'my shared note\n');
   fs.mkdirSync(path.join(v.vault, 'Notes'));
-  fs.writeFileSync(path.join(v.vault, 'Notes', 'blue.md'), 'my note\n');
+  fs.writeFileSync(path.join(v.vault, 'Notes', 'private.md'), 'my private note\n');
+  fs.writeFileSync(path.join(v.vault, 'AGENTS.md'), 'vault rules\n');
   const r = await run(['sync'], v);
   assert.equal(r.code, 0, r.err);
-  assert.ok(exists(v.vault, 'from-pc2.md'));
-  assert.equal(git(v.bare, 'show', 'main:Notes/blue.md'), 'my note');
+  assert.ok(exists(v.vault, 'Mako/Shared/from-pc2.md'));
+  assert.equal(git(v.bare, 'show', 'main:Mako/Shared/blue.md'), 'my shared note');
+  assert.equal(git(v.bare, 'show', 'main:AGENTS.md'), 'vault rules', 'the vault\'s own files are synced');
+  assert.throws(() => git(v.bare, 'show', 'main:Notes/private.md'), 'a private note outside Mako/ is never committed');
+  assert.ok(exists(v.vault, 'Notes/private.md'), 'and stays on the PC');
   const again = await run(['sync'], v);
   assert.equal(again.code, 0);
   assert.doesNotMatch(again.out, /committed/);
-  fs.writeFileSync(path.join(v.vault, 'Notes', 'oops.md'), 'github_pat_' + 'x'.repeat(40) + '\n');
+  fs.writeFileSync(path.join(shared, 'oops.md'), 'github_pat_' + 'x'.repeat(40) + '\n');
   const bad = await run(['sync'], v);
   assert.equal(bad.code, 1);
-  assert.match(bad.err, /Refused to commit Notes\/oops\.md/);
-  assert.throws(() => git(v.bare, 'show', 'main:Notes/oops.md'));
-  fs.rmSync(path.join(v.vault, 'Notes', 'oops.md'));
-  fs.writeFileSync(path.join(v.vault, 'Notes', 'notepad.txt'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('key sk-ant-' + 'w'.repeat(30), 'utf16le')]));
+  assert.match(bad.err, /Refused to commit Mako\/Shared\/oops\.md/);
+  assert.throws(() => git(v.bare, 'show', 'main:Mako/Shared/oops.md'));
+  fs.rmSync(path.join(shared, 'oops.md'));
+  fs.writeFileSync(path.join(shared, 'notepad.txt'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('key sk-ant-' + 'w'.repeat(30), 'utf16le')]));
   const utf16 = await run(['sync'], v);
   assert.equal(utf16.code, 1, 'a UTF-16 file is scanned too');
-  assert.match(utf16.err, /Refused to commit Notes\/notepad\.txt/);
+  assert.match(utf16.err, /Refused to commit Mako\/Shared\/notepad\.txt/);
+  fs.rmSync(path.join(shared, 'notepad.txt'));
+  // A private note committed by hand is reported on every sync, and in the nightly report.
+  git(v.vault, 'add', '-f', 'Notes/private.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'by hand');
+  const leak = await run(['sync'], v);
+  assert.equal(leak.code, 1);
+  assert.match(leak.err, /tracks 1 file\(s\) outside Mako\/ \(such as Notes\/private\.md\)[\s\S]*D-142/);
+  const tidy = await run(['tidy'], v);
+  assert.equal(tidy.code, 1);
+  assert.match(tidy.out, /outside Mako\//);
+  assert.equal(vm.isSyncedPath('Mako/Shared/x.md'), true);
+  assert.equal(vm.isSyncedPath('Makoish/x.md'), false);
+  assert.equal(vm.isSyncedPath('Notes/AGENTS.md'), false);
+});
+
+test('set-up: step 56\'s .gitignore keeps everything but Mako/ and the vault\'s own files out of the repository', () => {
+  const checklist = fs.readFileSync(path.join(__dirname, '..', 'BLUE-CHECKLIST.md'), 'utf8');
+  const line = checklist.split(/\r?\n/).find((l) => /Mako-Vault; Set-Content -Path \.gitignore -Value /.test(l));
+  assert.ok(line, 'step 56 writes the vault\'s .gitignore');
+  const patterns = [...line.split('-Value ')[1].split(' -Encoding')[0].matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+  const dir = tempDir('ignore');
+  git(dir, 'init', '--quiet');
+  fs.writeFileSync(path.join(dir, '.gitignore'), patterns.join('\n') + '\n');
+  const files = ['Mako index.md', 'AGENTS.md', 'CLAUDE.md', 'Mako/Shared/a.md', 'Mako/Projects/P/Tasks/2026-12/n.md', 'Mako/System/Nightly/2026-12-03.md',
+    'private.md', 'Notes/diary.md', 'Makoish/x.md', '.obsidian/plugins/x/main.js', 'Mako/.obsidian/x.json', '.trash/old.md', 'Mako/Shared/.trash/old.md'];
+  for (const f of files) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), 'x\n'); }
+  git(dir, 'add', '-A');
+  const tracked = git(dir, 'ls-files').split('\n').filter(Boolean).sort();
+  assert.deepEqual(tracked, ['.gitignore', 'AGENTS.md', 'CLAUDE.md', 'Mako index.md', 'Mako/Projects/P/Tasks/2026-12/n.md', 'Mako/Shared/a.md', 'Mako/System/Nightly/2026-12-03.md']);
+  assert.ok(tracked.every(vm.isSyncedPath), 'everything it lets in is what sync commits');
 });
 
 test('scan: lists files with credential-shaped text, and passes a clean vault', async () => {
@@ -817,17 +976,21 @@ test('scan: lists files with credential-shaped text, and passes a clean vault', 
   const clean = await run(['scan'], v);
   assert.equal(clean.code, 0);
   assert.match(clean.out, /no credential-shaped text/);
-  fs.writeFileSync(path.join(v.vault, 'keys.txt'), 'AKIA' + 'Q'.repeat(16));
+  const shared = path.join(v.vault, 'Mako', 'Shared');
+  fs.mkdirSync(shared, { recursive: true });
+  fs.writeFileSync(path.join(shared, 'keys.txt'), 'AKIA' + 'Q'.repeat(16));
   const bad = await run(['scan'], v);
   assert.equal(bad.code, 1);
-  assert.match(bad.out, /keys\.txt \(AWS access key\)/);
-  fs.rmSync(path.join(v.vault, 'keys.txt'));
-  fs.writeFileSync(path.join(v.vault, 'unicode.txt'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('ghp_' + 'r'.repeat(36), 'utf16le')]));
-  fs.writeFileSync(path.join(v.vault, 'pic.bin'), Buffer.concat([Buffer.from([0, 0, 0xff]), Buffer.from('xoxb-' + '9'.repeat(20)), Buffer.from([0])]));
+  assert.match(bad.out, /Mako\/Shared\/keys\.txt \(AWS access key\)/);
+  fs.rmSync(path.join(shared, 'keys.txt'));
+  fs.writeFileSync(path.join(shared, 'unicode.txt'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('ghp_' + 'r'.repeat(36), 'utf16le')]));
+  fs.writeFileSync(path.join(v.vault, 'CLAUDE.md'), Buffer.concat([Buffer.from([0, 0, 0xff]), Buffer.from('xoxb-' + '9'.repeat(20)), Buffer.from([0])]));
+  fs.writeFileSync(path.join(v.vault, 'private.md'), 'AKIA' + 'P'.repeat(16));
   const wide = await run(['scan'], v);
   assert.equal(wide.code, 1);
-  assert.match(wide.out, /unicode\.txt \(GitHub token\)/);
-  assert.match(wide.out, /pic\.bin \(Slack token\)/);
+  assert.match(wide.out, /Mako\/Shared\/unicode\.txt \(GitHub token\)/);
+  assert.match(wide.out, /CLAUDE\.md \(Slack token\)/, 'the vault\'s own files are scanned');
+  assert.doesNotMatch(wide.out, /private\.md/, 'a private note outside Mako/ is never read: it is never committed');
 });
 
 test('config: a bad config file or harvest list is refused visibly', async () => {

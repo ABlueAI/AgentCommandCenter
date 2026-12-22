@@ -1405,18 +1405,26 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     "Hi ABlueAI/mako-vault! You've successfully authenticated".
   - **Day 1, part B: the PC you edit the vault on (about 10 minutes).** This turns the vault
     folder into a clone of `mako-vault`, checks it for credentials before anything is committed,
-    pushes it, and turns on the 15-minute sync:
+    pushes it, and turns on the 15-minute sync. Only `Mako/` and the vault's own files
+    (`Mako index.md`, `AGENTS.md`, `CLAUDE.md`, `.gitignore`) go into `mako-vault`: cloud agents can
+    read that repository, so your private notes outside `Mako/` stay on your PCs and are never
+    committed (your layout of 2026-12-22, D-169; D-142). Each project's notes go in
+    `Mako\Projects\<project>\`, and notes for every project in `Mako\Shared\`:
     ```powershell
     cd D:\Workspace\agent-command-center; git switch main; git pull
     cd D:\Workspace\Mako-Vault; git init -b main
     cd D:\Workspace\Mako-Vault; git config core.sshCommand "C:/Windows/System32/OpenSSH/ssh.exe -o BatchMode=yes"
     cd D:\Workspace\Mako-Vault; git config user.name "Blue"; git config user.email "vault@mako.invalid"
     cd D:\Workspace\Mako-Vault; git remote add origin git@github-mako-vault:ABlueAI/mako-vault.git
-    cd D:\Workspace\Mako-Vault; Set-Content -Path .gitignore -Value ".obsidian/", ".trash/" -Encoding Ascii
+    cd D:\Workspace\Mako-Vault; Set-Content -Path .gitignore -Value "/*", "!/Mako/", "!/Mako index.md", "!/AGENTS.md", "!/CLAUDE.md", "!/.gitignore", ".obsidian/", ".trash/" -Encoding Ascii
+    cd D:\Workspace\Mako-Vault; New-Item -ItemType Directory -Force Mako\Shared, Mako\Projects | Out-Null
     cd D:\Workspace\agent-command-center; node scripts\vault-memory.js scan --vault D:\Workspace\Mako-Vault
     ```
-    If the scan names a file, take the credential out of it and run the scan again. Then:
+    If the scan names a file, take the credential out of it and run the scan again (it reads
+    only what will be committed). Then check that `git status` lists nothing outside `Mako/` and
+    those four files before you commit:
     ```powershell
+    cd D:\Workspace\Mako-Vault; git status --short --untracked-files=all
     cd D:\Workspace\Mako-Vault; git add -A; git commit -m "Vault: first commit"
     cd D:\Workspace\Mako-Vault; if (git ls-remote --heads origin main) { git pull --no-rebase --allow-unrelated-histories --no-edit origin main }
     cd D:\Workspace\Mako-Vault; git push -u origin main
@@ -1460,14 +1468,14 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     `ABlueAgent` as a collaborator instead: on a personal repository GitHub gives a collaborator
     write access (builder's reading of GitHub's "Permission levels for a personal account
     repository"), and Codex is linked to that account too (step 16).
-  - **Day 2 (about 10 minutes):** in Obsidian, open `Mako/Nightly/` and read the newest note.
+  - **Day 2 (about 10 minutes):** in Obsidian, open `Mako/System/Nightly/` and read the newest note.
     Tell an agent whether it tidied what it should.
-  - If a toast says the tidy, the check or the sync failed, the newest note in `Mako/Nightly/`
+  - If a toast says the tidy, the check or the sync failed, the newest note in `Mako/System/Nightly/`
     and the log above say why. Two failures need you in the vault folder. **"Refused to pull"**:
     a change to `.obsidian/`, a Git file or the vault's `AGENTS.md` or `CLAUDE.md` arrived from
     GitHub. Look at it on github.com (`mako-vault` > Commits); only if it is yours, run
     `cd D:\Workspace\Mako-Vault; git pull --rebase --autostash` once on that PC. **A conflict**
-    (you and the tidy changed the same file, such as `Mako/Handoff.md`): ask an agent to resolve
+    (you and the tidy changed the same file, such as a project's `Handoff.md`): ask an agent to resolve
     it, or run `cd D:\Workspace\Mako-Vault; git pull --rebase --autostash`, keep the right side and
     finish with `git rebase --continue`. `scripts\register-vault-memory.ps1 -Unregister` removes the
     scheduled tasks; deleting a PC's deploy key on GitHub cuts that PC off.

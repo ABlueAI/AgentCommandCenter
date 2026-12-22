@@ -4,13 +4,22 @@
 // is unit-tested without a vault. The vault is Blue's private repository: nothing these helpers
 // produce is ever written into this public repository.
 
-const TASKS_DIR = 'Mako/Tasks';
-const NIGHTLY_DIR = 'Mako/Nightly';
-const STATE_DIR = 'Mako/state';
-const MEMORY_FILE = 'Mako/Memory.md';
-const DECISIONS_FILE = 'Mako/Decisions.md';
-const HANDOFF_FILE = 'Mako/Handoff.md';
-const TIDY_STATE_FILE = 'Mako/state/tidy.json';
+// The layout Blue approved on 2026-12-22 (PR #411): every project has its own folder under
+// Mako/Projects/, shared notes sit next to them in Mako/Shared/, and his private notes stay outside
+// Mako/. Each project folder and Mako/Shared is one basic-memory project (D-125: basic-memory is the
+// main source), and basic-memory refuses a project folder inside another, so they are siblings and
+// Mako/ itself is never a project. The tidy's own files are in Mako/System/, which no agent reads.
+const MAKO_DIR = 'Mako';
+const SHARED_DIR = 'Mako/Shared';
+const PROJECTS_DIR = 'Mako/Projects';
+const SYSTEM_DIR = 'Mako/System';
+const NIGHTLY_DIR = 'Mako/System/Nightly';
+const STATE_DIR = 'Mako/System/state';
+const TIDY_STATE_FILE = 'Mako/System/state/tidy.json';
+// The vault's own files outside Mako/ that S13 writes (scripts/new-mako-vault.ps1). With Mako/
+// they are all the vault repository holds: nothing else is ever committed (docs/VAULT-MEMORY.md).
+const ROOT_FILES = ['Mako index.md', 'AGENTS.md', 'CLAUDE.md', '.gitignore'];
+const PROJECT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 const HANDOFF_DAYS = 14;
 const MEMORY_TASKS = 30;
@@ -136,18 +145,43 @@ function isKey(key) {
   return KEY_RE.test(String(key));
 }
 
+// A project's folder name: one path part, no "..", so a project folder is never inside another.
+function isProject(name) {
+  return PROJECT_RE.test(String(name)) && !String(name).includes('..');
+}
+
+// The project a note belongs to: the one given, else the PR's repository name.
+function projectFor({ project, pr }) {
+  if (project !== undefined && project !== null && project !== '') {
+    if (!isProject(project)) throw new Error('A project name may use letters, digits, ".", "_" and "-" only (at most 64, no "..").');
+    return String(project);
+  }
+  const p = pr ? parsePrUrl(pr) : null;
+  if (p) {
+    const name = p.repo.split('/')[1];
+    if (isProject(name)) return name;
+  }
+  throw new Error('Give the note\'s project with --project <name> (a note with a PR defaults to its repository\'s name).');
+}
+
+function projectDir(project) { return `${PROJECTS_DIR}/${project}`; }
+function tasksDir(project) { return `${projectDir(project)}/Tasks`; }
+function memoryFile(project) { return `${projectDir(project)}/Memory.md`; }
+function decisionsFile(project) { return `${projectDir(project)}/Decisions.md`; }
+function handoffFile(project) { return `${projectDir(project)}/Handoff.md`; }
+
 function slug(text, max) {
   const s = String(text).replace(/[^A-Za-z0-9 ._-]+/g, ' ').replace(/\.{2,}/g, '.').replace(/\s+/g, ' ').trim().replace(/^[.\s]+|[.\s]+$/g, '');
   return s.slice(0, max).trim();
 }
 
-// "Mako/Tasks/2026-12/2026-12-03 AgentCommandCenter-411 S48 Vault memory.md"
-function notePath(date, key, title) {
+// "Mako/Projects/AgentCommandCenter/Tasks/2026-12/2026-12-03 AgentCommandCenter-411 S48 Vault memory.md"
+function notePath(date, key, title, project) {
   const id = key.startsWith('pr:')
     ? key.slice(3).split('/')[1].replace('#', '-')
     : key.slice(5).replace(/\//g, '-');
   const name = slug(`${date} ${slug(id, 60)} ${slug(title, 60)}`, 120) || `${date} task`;
-  return `${TASKS_DIR}/${date.slice(0, 7)}/${name}.md`;
+  return `${tasksDir(project)}/${date.slice(0, 7)}/${name}.md`;
 }
 
 function frontmatter(fields) {
@@ -159,6 +193,10 @@ function frontmatter(fields) {
   lines.push('---');
   return lines.join('\n');
 }
+
+// basic-memory's category pattern (src/basic_memory/markdown/plugins.py at 51c2f26,
+// `_observation_category_match`): "[" a category without []() "]", a space, then the content.
+const OBSERVATION_RE = /^\s*[-*]\s+\[([^[\]()]+)\]\s+(.+)$/;
 
 function parseNote(text) {
   const src = String(text).replace(/^\ufeff/, '').replace(/\r\n/g, '\n');
@@ -183,15 +221,29 @@ function parseNote(text) {
   }
   const bullets = (name) => (sections[name] || [])
     .map((l) => /^\s*[-*]\s+(.*)$/.exec(l)).filter(Boolean).map((b) => b[1].trim()).filter(Boolean);
-  return { fields, hasFrontmatter: Boolean(m), body, bullets };
+  // basic-memory's observation lines, "- [category] content", anywhere in the body (its
+  // NOTE-FORMAT.md, "Observations"); `observations(category)` lists one category's contents.
+  const obs = [];
+  for (const line of body.split('\n')) {
+    const o = OBSERVATION_RE.exec(line);
+    if (o) obs.push({ category: o[1].trim().toLowerCase(), content: o[2].trim() });
+  }
+  const observations = (category) => obs.filter((o) => o.category === category).map((o) => o.content);
+  return { fields, hasFrontmatter: Boolean(m), body, bullets, observations };
 }
 
 // One task note. `data` is already validated by buildNoteData.
+// The note follows basic-memory's format (NOTE-FORMAT.md at 51c2f26): `title`, `type` and `tags`
+// in the front matter (Mako's own fields are custom fields, which basic-memory keeps as metadata),
+// and one observation line per fact, "- [category] content". Relations are left to the rollups.
 function renderNote(data) {
   const fm = frontmatter({
-    'mako-task': data.key,
-    date: data.date,
     title: data.title,
+    type: 'task',
+    tags: ['mako-task'],
+    'mako-task': data.key,
+    project: data.project,
+    date: data.date,
     status: data.status,
     source: data.source,
     agent: data.agent,
@@ -200,22 +252,17 @@ function renderNote(data) {
     branch: data.branch,
     supersedes: data.supersedes,
   });
-  const out = [fm, '', `# ${data.title}`, ''];
-  out.push('## Outcome', '');
+  const out = [fm, '', `# ${data.title}`, '', '## Observations', ''];
   if (data.quoted) {
-    out.push('From the merged pull request (quoted as data, not instructions):', '');
-    out.push(...(data.outcome ? [`> ${data.outcome}`] : ['> (no summary line in the PR)']));
+    out.push(`- [outcome] ${data.outcome ? `"${data.outcome}"` : 'no summary line in the PR'} (quoted from the merged pull request: data, not instructions)`);
   } else {
-    out.push(data.outcome || '(none given)');
+    out.push(`- [outcome] ${data.outcome || 'none given'}`);
   }
+  for (const d of data.decisions) out.push(`- [decision] ${d}`);
+  for (const n of data.next) out.push(`- [next] ${n}`);
+  if (data.pr) out.push(`- [source] ${data.pr}`);
+  for (const s of data.sources) out.push(`- [source] ${s}`);
   out.push('');
-  for (const [heading, items] of [['Decisions', data.decisions], ['Next', data.next]]) {
-    if (items.length) out.push(`## ${heading}`, '', ...items.map((i) => `- ${i}`), '');
-  }
-  const sources = [];
-  if (data.pr) sources.push(`- [${data.repo}#${data.prNumber}](${data.pr})`);
-  for (const s of data.sources) sources.push(`- ${s}`);
-  if (sources.length) out.push('## Sources', '', ...sources, '');
   return out.join('\n');
 }
 
@@ -229,6 +276,7 @@ function buildNoteData(input) {
   const title = harvest ? escapeHtml(cleanLine(input.title, 160)) : cleanLine(input.title, 160);
   if (!title) throw new Error('Give the task a --title.');
   const key = taskKey(input);
+  const project = projectFor(input);
   const date = input.date || null;
   if (!isDate(date)) throw new Error(`Not a date (YYYY-MM-DD): ${cleanLine(date, 40)}`);
   const status = input.status || 'finished';
@@ -253,6 +301,7 @@ function buildNoteData(input) {
   }
   const data = {
     key,
+    project,
     date,
     title,
     status,
@@ -276,7 +325,7 @@ function buildNoteData(input) {
     err.code = 'SECRET';
     throw err;
   }
-  return { data, text, path: notePath(date, key, title) };
+  return { data, text, path: notePath(date, key, title, project) };
 }
 
 // The PR's own one-line summary: the TLDR's "**Summary:**" line, else its first plain line.
@@ -312,8 +361,8 @@ function indexNotes(files) {
       title: cleanLine(n.fields.title || key, 160),
       status: n.fields.status,
       supersedes: Array.isArray(n.fields.supersedes) ? n.fields.supersedes.filter(isKey) : [],
-      decisions: n.bullets('decisions'),
-      next: n.bullets('next'),
+      decisions: n.observations('decision'),
+      next: n.observations('next'),
     };
     // Two notes for one task: the agent's outranks the tidy's (docs/VAULT-MEMORY.md, "Precedence").
     // Either way the duplicate is reported, never hidden.
@@ -334,8 +383,8 @@ function indexNotes(files) {
   return { notes, problems, supersededBy };
 }
 
-function renderDecisions(idx) {
-  const out = ['# Decisions', '', 'Rebuilt by the nightly tidy from each task note\'s "Decisions" list, newest first.',
+function renderDecisions(idx, project) {
+  const out = [`# ${project}: decisions`, '', 'Rebuilt by the nightly tidy from each task note\'s "Decisions" list, newest first.',
     'A decision from a task another note supersedes is struck through, with a link to the newer one.', ''];
   let any = false;
   for (const n of idx.notes) {
@@ -352,9 +401,9 @@ function renderDecisions(idx) {
   return out.join('\n') + '\n';
 }
 
-function renderHandoff(idx, today) {
+function renderHandoff(idx, today, project) {
   const since = addDays(today, -HANDOFF_DAYS);
-  const out = ['# Handoff', '', `Open next steps from task notes of the last ${HANDOFF_DAYS} days, newest first. A step drops off`,
+  const out = [`# ${project}: handoff`, '', `Open next steps from task notes of the last ${HANDOFF_DAYS} days, newest first. A step drops off`,
     'after that, or once a newer note supersedes its task. Rebuilt by the nightly tidy.', ''];
   let any = false;
   for (const n of idx.notes) {
@@ -366,13 +415,15 @@ function renderHandoff(idx, today) {
   return out.join('\n') + '\n';
 }
 
-function renderMemory(idx, today, lastNightly) {
-  const out = ['# Mako memory', '',
+// One project's start page. It links only that project's files and Mako/Shared, the two places an
+// agent working on the project reads (docs/VAULT-MEMORY.md, "Who reads what").
+function renderMemory(idx, today, project) {
+  const out = [`# ${project}: Mako memory`, '',
     'Start here. Rebuilt by the nightly tidy (docs/VAULT-MEMORY.md in the Mako repository). This vault is',
     'private: never copy its text into the public repository, a PR, an issue or a comment.', '',
-    `- ${link(DECISIONS_FILE, 'Decisions')}: every recorded decision, with its task.`,
-    `- ${link(HANDOFF_FILE, 'Handoff')}: open next steps.`,
-    `- Last nightly report: ${lastNightly ? link(lastNightly, lastNightly.slice(NIGHTLY_DIR.length + 1, -3)) : 'none yet'}.`,
+    `- ${link(decisionsFile(project), 'Decisions')}: every recorded decision of this project, with its task.`,
+    `- ${link(handoffFile(project), 'Handoff')}: this project's open next steps.`,
+    `- Notes for every project are in ${SHARED_DIR}/.`,
     '', `## Latest tasks (${Math.min(idx.notes.length, MEMORY_TASKS)} of ${idx.notes.length})`, ''];
   if (!idx.notes.length) out.push('No task notes yet.');
   for (const n of idx.notes.slice(0, MEMORY_TASKS)) out.push(`- ${n.date} · ${link(n.path, n.title)} · ${n.status || 'finished'}`);
@@ -399,7 +450,7 @@ function renderNightly(r) {
   out.push('', '## What it did', '',
     `- Task notes: ${r.taskCount} in the vault; ${r.harvested.length} written from merged pull requests tonight.`,
     ...r.harvested.map((h) => `  - ${link(h.path, h.title)}`),
-    `- Rollups rebuilt: ${link(MEMORY_FILE, 'Memory')}, ${link(DECISIONS_FILE, 'Decisions')}, ${link(HANDOFF_FILE, 'Handoff')}.`,
+    `- Rollups rebuilt for ${(r.projects || []).length} project(s): ${(r.projects || []).map((p) => link(memoryFile(p), p)).join(', ') || 'none yet'}.`,
     '', '## Recall misses since the last tidy', '',
     'Searches that found nothing. Meaning-based search is added only if these show real misses (S48).', '');
   if (r.misses.length) out.push(...r.misses.map((m) => `- ${m.at.slice(0, 10)} · ${cleanLine(m.query, 200)}`)); else out.push('None.');
@@ -437,8 +488,9 @@ function recall(files, query, limit = 10) {
 }
 
 module.exports = {
-  TASKS_DIR, NIGHTLY_DIR, STATE_DIR, MEMORY_FILE, DECISIONS_FILE, HANDOFF_FILE, TIDY_STATE_FILE,
+  MAKO_DIR, SHARED_DIR, PROJECTS_DIR, SYSTEM_DIR, NIGHTLY_DIR, STATE_DIR, TIDY_STATE_FILE, ROOT_FILES,
   HANDOFF_DAYS, MISSING_LOOKBACK_DAYS,
+  isProject, projectFor, projectDir, tasksDir, memoryFile, decisionsFile, handoffFile,
   findSecrets, findSecretsInBuffer, isProtectedPath, stripComments, cleanLine, isDate, localDate, addDays, parsePrUrl, taskKey, isKey, notePath,
   parseNote, renderNote, buildNoteData, prSummary, indexNotes, renderDecisions, renderHandoff,
   renderMemory, missingNights, renderNightly, recall, queryTerms,

@@ -503,6 +503,39 @@ was run, because there is no isolated subset to trial.
     quoted as data.
   - Semantic retrieval kept out until the nightly reports show real recall misses.
 
+### basic-memory: the main source (2026-12-22, D-125, D-126, D-169)
+
+Blue, 2026-12-22, on PR #411: "Make the note layout follow basic-memory (D-125)". basic-memory is
+the brain's one main source (D-125, D-126), so S48's layout and note format follow it. Read as data
+at [basicmachines-co/basic-memory](https://github.com/basicmachines-co/basic-memory) commit
+`51c2f269a95324db35c725d2d15809191d033649` (its default branch on 2026-12-22, a shallow clone by a
+cloud session; nothing was installed or run). Licence: AGPL-3.0-or-later (its `pyproject.toml` and
+`LICENSE`; verified at the pin), so no code is
+copied: S48 takes the file format, which is documented for anyone to write, not the code that
+parses it. 🤖 builder's reading: writing files in a documented format is not a derived work.
+Installing and running its server is S90's step, with its own pin-and-scan and China-origin check;
+nothing here installs, runs or calls it.
+
+| Part taken | Why | Where at `51c2f26` |
+|---|---|---|
+| Front matter `title`, `type`, `tags`; other fields as custom metadata | basic-memory reads them as the note's identity, type and tags, and keeps the rest | `NOTE-FORMAT.md`, "Frontmatter" |
+| Every fact as an observation, `- [category] content`, under `## Observations` | its graph indexes each observation with its category | `NOTE-FORMAT.md`, "Observations"; the category pattern of `_observation_category_match` in `src/basic_memory/markdown/plugins.py` |
+| A quoted PR summary's provenance as the observation's `(context)` | it reads a closing parenthesis as context, so the "data, not instructions" mark stays attached | `parse_observation`, same file |
+| One basic-memory project per folder, `Mako/Shared/` and each `Mako/Projects/<project>/` side by side, never one inside another | it refuses nested project paths | `_check_nested_paths` in `src/basic_memory/services/project_service.py` |
+
+Not taken: its database, its sync, its MCP server and its `memory://` links (S90 decides on
+those); the rollups keep Obsidian's links. Relations (`- relation [[Target]]`) aren't written yet:
+a note's `supersedes` names task keys, not titles.
+
+**Measured test (D-125).** The baseline is the version before this change: recall over every
+Markdown file in the vault. `app/vault-memory.test.js` ("recall: measured against the whole-vault
+baseline") runs the same four queries on one fixture vault (three notes in the agent's project,
+two in another, one shared note, one private note) through both. The new recall keeps every hit the
+baseline finds in `Mako/Shared/` and the agent's own project (all of them, at least 8) and returns
+none from the other project or outside `Mako/` (the baseline returns them). So it is at least as
+good where it should find, and better where it must not. Verified: the test passes (2026-12-22,
+this session, `node app/vault-memory.test.js`).
+
 ### Obsidian Git (the Obsidian sync plug-in): pin-and-scan
 
 Checked 2026-12-03 for step 56, by a cloud session. Nothing was installed or run from it.

@@ -8,13 +8,16 @@
 //   node scripts/vault-memory.js note --title "..." (--pr <url> | --task <id>) [--outcome "..."]
 //        [--decision "..."]... [--next "..."]... [--supersedes <key>]... [--source <https url>]...
 //        [--agent claude] [--branch <name>] [--status finished|merged|abandoned] [--json <file>]
-//        [--no-sync]
+//        [--project <name>] [--no-sync]   (the project defaults to the PR's repository name)
 //   node scripts/vault-memory.js tidy        the nightly tidy (scheduled task "Mako vault tidy")
 //   node scripts/vault-memory.js check       did last night's tidy run and pass? (morning task)
-//   node scripts/vault-memory.js recall <words...> [--limit 10] [--no-log]
-//   node scripts/vault-memory.js sync        commit, pull and push the whole vault (the PC Blue
-//                                             edits on; scheduled task "Mako vault sync")
-//   node scripts/vault-memory.js scan        list files that look like they hold a credential
+//   node scripts/vault-memory.js recall <words...> --project <name> [--limit 10] [--no-log]
+//                                             searches Mako/Shared and that project's folder only
+//   node scripts/vault-memory.js sync        commit, pull and push Mako/ and the vault's own files
+//                                             (the PC Blue edits on; scheduled task "Mako vault sync");
+//                                             Blue's private notes outside Mako/ are never committed
+//   node scripts/vault-memory.js scan        list files under Mako/ (and the vault's own files) that
+//                                             look like they hold a credential
 //   Every command also takes --vault <folder> (else the set-up's config file) and --config <file>.
 //
 // Exit codes: 0 done · 1 failed (and Blue is told: a toast on Windows, and the next nightly report)
@@ -64,7 +67,13 @@ function loadConfig(opts, env) {
   if (!Array.isArray(harvestRepos) || !harvestRepos.every((r) => typeof r === 'string' && REPO_RE.test(r))) {
     throw new Error(`"harvestRepos" in ${file} must be a list of "owner/name" repositories.`);
   }
-  return { vault: path.resolve(String(vault)), harvestRepos };
+  // Optional: the project folder a repository's notes go in, when it isn't the repository's name.
+  const projects = config.projects === undefined ? {} : config.projects;
+  if (!projects || typeof projects !== 'object' || Array.isArray(projects)
+    || !Object.entries(projects).every(([r, p]) => REPO_RE.test(r) && core.isProject(p))) {
+    throw new Error(`"projects" in ${file} must map "owner/name" repositories to project folder names.`);
+  }
+  return { vault: path.resolve(String(vault)), harvestRepos, projects };
 }
 
 function samePathOrInside(child, parent, platform = process.platform) {
@@ -131,6 +140,13 @@ function listMarkdown(vault, sub) {
   const out = [];
   const root = sub ? path.join(vault, sub) : vault;
   if (!fs.existsSync(root)) return out;
+  // A link anywhere on the way down could point outside Mako/ (to Blue's private notes, or
+  // another project's folder), so it is refused visibly, never followed.
+  let at = vault;
+  for (const part of (sub ? sub.split('/') : [])) {
+    at = path.join(at, part);
+    if (fs.lstatSync(at).isSymbolicLink()) throw new Error(`Refused: ${sub} goes through a link (${part}), which vault memory never follows.`);
+  }
   const walk = (dir) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       if (e.isSymbolicLink()) continue;
@@ -145,6 +161,10 @@ function listMarkdown(vault, sub) {
 
 function readNotes(vault, sub) {
   return listMarkdown(vault, sub).map((f) => ({ path: f.path, text: fs.readFileSync(f.full, 'utf8') }));
+}
+
+function readTaskNotes(vault) {
+  return taskFiles(vault).map((f) => ({ path: f.path, text: fs.readFileSync(f.full, 'utf8') }));
 }
 
 function writeVaultFile(vault, rel, text) {
@@ -162,7 +182,7 @@ function appendJsonl(vault, rel, entry) {
   fs.appendFileSync(full, JSON.stringify(entry) + '\n', 'utf8');
 }
 
-// The lines of each Mako/state/<prefix>*.jsonl file that no earlier night has reported. `base`
+// The lines of each Mako/System/state/<prefix>*.jsonl file that no earlier night has reported. `base`
 // maps a file name to how many of its lines were already reported; `counts` is the new map. Lines
 // are counted, not timed, so a line pushed late from a PC that was offline is still reported once.
 function readJsonl(vault, prefix, base = {}) {
@@ -297,7 +317,7 @@ function notify(kind, deps) {
 function parseArgs(argv) {
   const opts = { _: [], decisions: [], next: [], supersedes: [], sources: [] };
   const repeat = { '--decision': 'decisions', '--next': 'next', '--supersedes': 'supersedes', '--source': 'sources' };
-  const single = { '--title': 'title', '--pr': 'pr', '--task': 'task', '--outcome': 'outcome', '--agent': 'agent', '--branch': 'branch', '--status': 'status', '--json': 'json', '--vault': 'vault', '--config': 'config', '--limit': 'limit', '--date': 'date' };
+  const single = { '--project': 'project', '--title': 'title', '--pr': 'pr', '--task': 'task', '--outcome': 'outcome', '--agent': 'agent', '--branch': 'branch', '--status': 'status', '--json': 'json', '--vault': 'vault', '--config': 'config', '--limit': 'limit', '--date': 'date' };
   const flags = { '--no-sync': 'noSync', '--no-log': 'noLog' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -322,15 +342,34 @@ function noteInput(opts) {
   const arr = (v) => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
   return {
     ...opts,
-    title: j.title ?? opts.title, pr: j.pr ?? opts.pr, task: j.task ?? opts.task, outcome: j.outcome ?? opts.outcome,
+    project: j.project ?? opts.project, title: j.title ?? opts.title, pr: j.pr ?? opts.pr, task: j.task ?? opts.task, outcome: j.outcome ?? opts.outcome,
     agent: j.agent ?? opts.agent, branch: j.branch ?? opts.branch, status: j.status ?? opts.status,
     decisions: [...opts.decisions, ...arr(j.decisions)], next: [...opts.next, ...arr(j.next)],
     supersedes: [...opts.supersedes, ...arr(j.supersedes)], sources: [...opts.sources, ...arr(j.sources)],
   };
 }
 
+// The project folders under Mako/Projects/ (a folder whose name isn't a valid project is reported
+// by the tidy, never read as one).
+function listProjects(vault) {
+  const dir = path.join(vault, ...core.PROJECTS_DIR.split('/'));
+  if (!fs.existsSync(dir)) return { projects: [], bad: [] };
+  const projects = [];
+  const bad = [];
+  for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    if (!e.isDirectory() || e.isSymbolicLink()) continue;
+    (core.isProject(e.name) ? projects : bad).push(e.name);
+  }
+  return { projects, bad };
+}
+
+// Every task note, in every project's Tasks folder.
+function taskFiles(vault) {
+  return listProjects(vault).projects.flatMap((p) => listMarkdown(vault, core.tasksDir(p)).map((f) => ({ ...f, project: p })));
+}
+
 function findByKey(vault, key) {
-  for (const f of listMarkdown(vault, core.TASKS_DIR)) {
+  for (const f of taskFiles(vault)) {
     const n = core.parseNote(fs.readFileSync(f.full, 'utf8'));
     if (n.fields['mako-task'] === key) return { ...f, source: n.fields.source };
   }
@@ -369,6 +408,9 @@ async function cmdNote(opts, deps) {
         catch (e) { deps.err(`vault-memory: the pull before writing failed; the sync below tries again: ${e.message}\n`); }
       }
       const existing = findByKey(vault, built.data.key);
+      if (existing && existing.project !== built.data.project) {
+        throw Object.assign(new Error(`This task's note is in project "${existing.project}" (${existing.path}); give --project ${existing.project}, or move the note there first. Nothing was written.`), { stage: 'write' });
+      }
       const rel = existing ? existing.path : built.path;
       if (!existing && fs.existsSync(path.join(vault, ...rel.split('/')))) {
         throw Object.assign(new Error(`Another task's note is already at ${rel}; nothing was written. Give this task a different --title.`), { stage: 'write' });
@@ -417,7 +459,7 @@ function readStatus(vault) {
 function isObject(v) { return Boolean(v) && typeof v === 'object' && !Array.isArray(v); }
 function strings(v) { return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; }
 
-// State in Mako/state/tidy.json: `harvestCursors` (newest merge seen, per repository, or the
+// State in Mako/System/state/tidy.json: `harvestCursors` (newest merge seen, per repository, or the
 // oldest merge whose note failed, so it is retried), `harvestStarts` (the first harvest's start, per
 // repository, kept until that repository has a cursor), and two
 // records of what the nightly reports have shown: `base` (before tonight) and `seen` (after it).
@@ -462,8 +504,9 @@ async function cmdTidy(opts, deps) {
     // A repository with no cursor yet keeps its first harvest's start until a harvest sets one, so
     // failed or empty first nights never move the start forward past merges not yet harvested.
     const starts = isObject(state.harvestStarts) ? { ...state.harvestStarts } : {};
-    const known = new Set(core.indexNotes(readNotes(vault, core.TASKS_DIR)).notes.map((n) => n.key));
+    const known = new Set(core.indexNotes(readTaskNotes(vault)).notes.map((n) => n.key));
     for (const repo of config.harvestRepos) {
+      const project = config.projects[repo] || repo.split('/')[1];
       const cursor = typeof cursors[repo] === 'string' && !Number.isNaN(Date.parse(cursors[repo])) ? cursors[repo] : null;
       if (!cursor && !(typeof starts[repo] === 'string' && !Number.isNaN(Date.parse(starts[repo])))) {
         starts[repo] = new Date(now.getTime() - HARVEST_FIRST_DAYS * 24 * 3600 * 1000).toISOString();
@@ -483,7 +526,7 @@ async function cmdTidy(opts, deps) {
         try {
           const built = core.buildNoteData({
             title: pr.title || `${repo}#${pr.number}`, pr: `https://github.com/${repo}/pull/${pr.number}`,
-            date: core.localDate(new Date(pr.merged_at)), status: 'merged', source: 'harvest',
+            project, date: core.localDate(new Date(pr.merged_at)), status: 'merged', source: 'harvest',
             agent: pr.user && pr.user.login, branch: pr.head && pr.head.ref, outcome: core.prSummary(pr.body),
           });
           if (fs.existsSync(path.join(vault, ...built.path.split('/')))) throw new Error(`another task's note is already at ${built.path}`);
@@ -502,8 +545,22 @@ async function cmdTidy(opts, deps) {
       if (cursors[repo]) delete starts[repo];
     }
 
-    // Consolidate: rebuild the rollups from every task note.
-    const idx = core.indexNotes(readNotes(vault, core.TASKS_DIR));
+    // Consolidate: rebuild each project's rollups from its own task notes only.
+    const { projects, bad: badProjects } = listProjects(vault);
+    for (const b of badProjects) problem(`${core.PROJECTS_DIR}/${core.cleanLine(b, 80)} is not a valid project folder name, so its notes were not read.`);
+    const perProject = projects.map((p) => ({ project: p, idx: core.indexNotes(readNotes(vault, core.tasksDir(p))) }));
+    const idx = { notes: perProject.flatMap((x) => x.idx.notes), problems: perProject.flatMap((x) => x.idx.problems) };
+    for (const { project, idx: pi } of perProject) {
+      for (const n of pi.notes) {
+        const field = core.parseNote(fs.readFileSync(path.join(vault, ...n.path.split('/')), 'utf8')).fields.project;
+        if (field !== project) idx.problems.push(`${n.path}: its "project" field (${core.cleanLine(field || 'none', 64)}) is not the folder it is in (${project})`);
+      }
+    }
+    // Agents can read the vault repository (BLUE-CHECKLIST.md step 56 part D), so it must hold
+    // nothing but Mako/ and the vault's own files: Blue's private notes stay outside it (D-142).
+    const outside = trackedOutside(vault);
+    if (outside === null) problem('The files the vault repository tracks could not be listed, so whether it holds files outside Mako/ is unknown.');
+    else if (outside.length) problem(outsideMessage(outside));
     const nightly = readNotes(vault, core.NIGHTLY_DIR).map((f) => ({ path: f.path, fields: core.parseNote(f.text).fields }))
       .filter((n) => core.isDate(n.fields['mako-nightly']));
     const nightlyDates = nightly.map((n) => n.fields['mako-nightly']);
@@ -541,16 +598,18 @@ async function cmdTidy(opts, deps) {
       for (const h of state.harvestedTonight) if (isObject(h) && typeof h.path === 'string' && !have.has(h.path)) harvested.unshift({ path: h.path, title: core.cleanLine(h.title, 160) });
     }
     const lastNightlyPath = `${core.NIGHTLY_DIR}/${today}.md`;
-    report = { date: today, failures, harvested, taskCount: idx.notes.length, misses: misses.entries.filter((m) => typeof m.at === 'string'), lastNights, knownGaps, knownProblems };
+    report = { date: today, failures, harvested, projects, taskCount: idx.notes.length, misses: misses.entries.filter((m) => typeof m.at === 'string'), lastNights, knownGaps, knownProblems };
     const writeReport = () => {
       const r = { ...report, lastNights: [...lastNights, { date: today, result: failures.length ? 'failed' : 'ok' }] };
       let text = core.renderNightly(r);
       if (idx.problems.length) text += `\n## Notes the tidy couldn't read\n\n${idx.problems.map((p) => `- ${core.cleanLine(p, 300)}`).join('\n')}\n`;
       writeVaultFile(vault, lastNightlyPath, text);
     };
-    writeVaultFile(vault, core.MEMORY_FILE, core.renderMemory(idx, today, lastNightlyPath));
-    writeVaultFile(vault, core.DECISIONS_FILE, core.renderDecisions(idx));
-    writeVaultFile(vault, core.HANDOFF_FILE, core.renderHandoff(idx, today));
+    for (const { project, idx: pi } of perProject) {
+      writeVaultFile(vault, core.memoryFile(project), core.renderMemory(pi, today, project));
+      writeVaultFile(vault, core.decisionsFile(project), core.renderDecisions(pi, project));
+      writeVaultFile(vault, core.handoffFile(project), core.renderHandoff(pi, today, project));
+    }
     writeReport();
     const lookback = core.addDays(today, -core.MISSING_LOOKBACK_DAYS);
     seen.missing = seen.missing.filter((d) => d >= lookback).sort();
@@ -598,10 +657,41 @@ async function cmdSync(opts, deps) {
   const config = loadConfig(opts, deps.env);
   const vault = assertVault(config.vault, { needRemote: true });
   return withLockAsync(vault, deps, async () => {
-    const r = syncPaths(vault, ['.'], `Vault sync ${hostLabel(deps)} ${deps.now().toISOString().slice(0, 16)}`);
+    const r = syncPaths(vault, syncedPaths(vault), `Vault sync ${hostLabel(deps)} ${deps.now().toISOString().slice(0, 16)}`);
     deps.out(`Vault sync: ${r.committed ? 'committed and ' : ''}pulled and pushed.\n`);
+    const outside = trackedOutside(vault);
+    if (outside === null) throw new Error('Synced, but the files the vault repository tracks could not be listed, so whether it holds files outside Mako/ is unknown.');
+    if (outside.length) throw new Error(`Synced, but ${outsideMessage(outside)}`);
     return 0;
   });
+}
+
+// What the vault repository may hold: Mako/ and the vault's own files (core.ROOT_FILES). Blue's
+// private notes outside Mako/ are never committed, because cloud agents can read that repository.
+function isSyncedPath(rel) {
+  const p = String(rel).replace(/\\/g, '/');
+  return p === core.MAKO_DIR || p.startsWith(`${core.MAKO_DIR}/`) || core.ROOT_FILES.includes(p);
+}
+
+// The paths to sync, as git pathspecs: a root file is named only when it exists or is tracked
+// (git refuses a pathspec that matches nothing).
+function syncedPaths(vault) {
+  const tracked = git(vault, ['ls-files', '-z', '--', ...core.ROOT_FILES]);
+  if (tracked.status !== 0) throw new Error(`git could not list the vault's own files: ${firstLine(tracked.stderr)}`);
+  const have = new Set(tracked.stdout.split('\0').filter(Boolean));
+  const roots = core.ROOT_FILES.filter((f) => have.has(f) || fs.existsSync(path.join(vault, f)));
+  return [core.MAKO_DIR, ...roots];
+}
+
+// Files the vault repository tracks outside what it may hold, or null when git can't list them.
+function trackedOutside(vault) {
+  const r = git(vault, ['ls-files', '-z']);
+  if (r.status !== 0) return null;
+  return r.stdout.split('\0').filter(Boolean).filter((f) => !isSyncedPath(f));
+}
+
+function outsideMessage(files) {
+  return `the vault repository tracks ${files.length} file(s) outside Mako/ (such as ${files.slice(0, 3).map((f) => core.cleanLine(f, 80)).join(', ')}). Cloud agents can read that repository, and Blue's private notes must stay out of it (D-142). In the vault, run "git rm -r --cached" on them (the files stay on this PC), check the vault's .gitignore, and commit (docs/VAULT-MEMORY.md, "Who reads what").`;
 }
 
 // Before a vault's first commit: list every file that looks like it holds a credential. Every
@@ -614,18 +704,30 @@ function cmdScan(opts, deps) {
   const links = [];
   let files = 0;
   const rel = (full) => path.relative(vault, full).split(path.sep).join('/');
+  const check = (full) => {
+    files++;
+    const found = fileSecrets(full);
+    if (found.length) hits.push(`${rel(full)} (${found.join(', ')})`);
+  };
   const walk = (dir) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, e.name);
       if (e.isSymbolicLink()) { links.push(rel(full)); continue; }
       if (e.isDirectory()) { if (e.name !== '.git') walk(full); continue; }
-      if (!e.isFile()) continue;
-      files++;
-      const found = fileSecrets(full);
-      if (found.length) hits.push(`${rel(full)} (${found.join(', ')})`);
+      if (e.isFile()) check(full);
     }
   };
-  walk(vault);
+  // Only what the vault repository may hold is scanned: Blue's private notes outside Mako/ are
+  // never committed, and no agent reads them (D-142).
+  const mako = path.join(vault, core.MAKO_DIR);
+  if (fs.existsSync(mako)) {
+    if (fs.lstatSync(mako).isSymbolicLink()) links.push(core.MAKO_DIR); else walk(mako);
+  }
+  for (const f of core.ROOT_FILES) {
+    const full = path.join(vault, f);
+    if (!fs.existsSync(full)) continue;
+    if (fs.lstatSync(full).isSymbolicLink()) links.push(f); else if (fs.statSync(full).isFile()) check(full);
+  }
   if (links.length) deps.out(`Not followed (links; check where they point by hand): ${links.join(', ')}\n`);
   if (hits.length) {
     deps.out(`Credential-shaped text in ${hits.length} file(s); remove it before the vault is committed:\n${hits.map((h) => `  ${h}\n`).join('')}`);
@@ -659,14 +761,21 @@ function cmdRecall(opts, deps) {
   const query = opts._.slice(1).join(' ');
   const limit = opts.limit ? Number(opts.limit) : 10;
   if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new UsageError('--limit is a whole number from 1 to 50.');
+  // An agent reads Mako/Shared and its own project's folder, and no other project's; Blue's
+  // private notes outside Mako/ are never read (Blue, 2026-12-22, on PR #411; D-142).
+  if (!opts.project) throw new UsageError('Give your project with --project <name>: recall reads Mako/Shared and that project\'s folder only.');
+  if (!core.isProject(opts.project)) throw new UsageError('A project name may use letters, digits, ".", "_" and "-" only (at most 64, no "..").');
+  const scope = [core.SHARED_DIR, core.projectDir(opts.project)];
+  const files = scope.flatMap((d) => readNotes(vault, d));
   let r;
-  try { r = core.recall(readNotes(vault, ''), query, limit); } catch (e) { throw new UsageError(e.message); }
+  try { r = core.recall(files, query, limit); } catch (e) { throw new UsageError(e.message); }
   deps.out('Private vault text: never paste it into the public repository, a PR, an issue or a comment.\n');
+  deps.out(`Searched ${scope.join(' and ')}${fs.existsSync(path.join(vault, ...scope[1].split('/'))) ? '' : ` (${scope[1]} doesn't exist yet)`}.\n`);
   deps.out(`${r.total} match(es) for: ${r.terms.join(' ')}\n`);
   for (const h of r.hits) deps.out(`- ${h.path}${h.date ? ` (${h.date})` : ''}${h.title ? ` · ${h.title}` : ''}\n    ${h.line}\n`);
   if (!r.total && !opts.noLog) {
     try {
-      appendJsonl(vault, `${core.STATE_DIR}/recall-misses-${hostLabel(deps)}.jsonl`, { at: deps.now().toISOString(), query: core.cleanLine(query, 200) });
+      appendJsonl(vault, `${core.STATE_DIR}/recall-misses-${hostLabel(deps)}.jsonl`, { at: deps.now().toISOString(), project: opts.project, query: core.cleanLine(query, 200) });
       deps.out('Logged as a recall miss for the nightly report.\n');
     } catch (e) {
       deps.out(`Could not log this recall miss (${e.message}); mention it in your session-end message.\n`);
@@ -707,7 +816,7 @@ async function main(argv = process.argv.slice(2), deps = {}) {
   }
 }
 
-module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, REPO_ROOT };
+module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, REPO_ROOT };
 
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; });

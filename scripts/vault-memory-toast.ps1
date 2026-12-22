@@ -20,8 +20,8 @@ $script:MvToastAppId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell
 function Get-MvToastText {
     param([Parameter(Mandatory = $true)][string]$Kind)
     switch ($Kind) {
-        'tidy-failed' { return @('Mako vault memory: nightly tidy failed', "Read tonight's note in the vault's Mako/Nightly folder.") }
-        'check-failed' { return @('Mako vault memory: last night''s tidy is missing or failed', 'Read the newest note in the vault''s Mako/Nightly folder.') }
+        'tidy-failed' { return @('Mako vault memory: nightly tidy failed', "Read tonight's note in the vault's Mako/System/Nightly folder.") }
+        'check-failed' { return @('Mako vault memory: last night''s tidy is missing or failed', 'Read the newest note in the vault''s Mako/System/Nightly folder.') }
         'sync-failed' { return @('Mako vault memory: the vault sync is failing', 'Your edits stay on this PC until it works. See the vault memory task log.') }
         'note-failed' { return @('Mako vault memory: a task note failed', 'The agent''s message says why; the next nightly note lists it.') }
         'node-missing' { return @('Mako vault memory could not start', 'Node.js was not found for the scheduled task. See docs/VAULT-MEMORY.md.') }
