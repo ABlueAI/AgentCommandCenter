@@ -81,6 +81,17 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(d.facts(pr(1, { reviewComments: [finding(5, 10)], headDate: ago(60), reactions: [thumb(20)] }), NOW).codexUnanswered, 'a finding posted after the 👍 stays open');
   assert(steps(pr(1, { reviewComments: [finding(5, 30, 77), reply(5, 10)], reviews: [{ id: 77, user: { login: d.CODEX_BOT }, submitted_at: ago(30), body: 'Here are some suggestions' }] })).length === 0, 'a Codex review with inline findings is answered once each of them is');
   assert(steps(pr(1, { reviewComments: [finding(5, 30, 77)], reviews: [{ id: 77, user: { login: d.CODEX_BOT }, submitted_at: ago(30), body: 'Here are some suggestions' }] })).some((s) => /Codex/.test(s)), 'its inline finding still open keeps it open');
+  // Codex finding on bc09724: a clean body-only review asks nothing, and a later 👍 covers a review.
+  const codexReview = (id, min, body) => ({ id, user: { login: d.CODEX_BOT }, submitted_at: ago(min), body });
+  const CLEAN = "Codex Review: Didn't find any major issues. Keep it up!";
+  const FINDINGS = '### Codex Review\n\nHere are some automated review suggestions.\n\n<!-- codex-review-turn:2a08f7:findings -->';
+  assert(!d.facts(pr(1, { reviews: [codexReview(77, 30, CLEAN)], reactions: [thumb(20)] }), NOW).codexUnanswered, 'a clean Codex review with a current 👍 is not an unanswered finding');
+  assert(!d.facts(pr(1, { reviews: [codexReview(77, 30, CLEAN)] }), NOW).codexUnanswered, 'a clean Codex review asks nothing even with no 👍');
+  assert(!d.facts(pr(1, { reviews: [codexReview(77, 30, FINDINGS)], reactions: [thumb(20)] }), NOW).codexUnanswered, 'a 👍 after a body-only review and after the head covers it');
+  assert(d.facts(pr(1, { reviews: [codexReview(77, 30, FINDINGS)] }), NOW).codexUnanswered, 'a body-only findings review with no 👍, push or linked reply stays open');
+  assert(d.facts(pr(1, { reviews: [codexReview(77, 30, FINDINGS)], reactions: [thumb(40)] }), NOW).codexUnanswered, 'a 👍 from before the findings review covers nothing');
+  assert(d.facts(pr(1, { reviews: [codexReview(77, 30, `${FINDINGS}\nno major issues`)] }), NOW).codexUnanswered, 'the findings marker wins over clean-sounding words');
+  assert(d.mergeList({ open: [pr(4, { reviews: [codexReview(77, 30, CLEAN)], reactions: [thumb(20)], comments: [review(10)], body: '- **Ready to merge:** READY TO MERGE' })], now: NOW, conflicts: {}, repo: REPO }).some((x) => x.number === 4), 'a PR with a clean Codex review and a current 👍 is on the Merge list');
   assert(steps(pr(1, { reactions: [thumb(30)] })).some((s) => /not READY TO MERGE/.test(s)), 'CI green, Codex passed, TLDR not ready: needs a step');
   assert(steps(pr(1, { reactions: [thumb(30)], body: '- **Ready to merge:** READY TO MERGE' })).length === 0, 'the same PR whose TLDR says READY TO MERGE needs none');
   assert(steps(pr(1, { reactions: [thumb(200)] })).length === 0, 'a thumb from before the head does not count as Codex passing it');
@@ -441,7 +452,10 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     assert(/\*\*The schedule\*\* \(D-157/.test(worker) && worker.includes('every 4 hours'), 'docs/WORKER.md gives the workers\' schedule (D-157)');
     assert(/#676 \(R6, the rule guards\) is parked, and R7 waits with it\*\* \(D-158/.test(worker) && worker.includes('never R6 or R7 (D-158)'), 'docs/WORKER.md parks #676 and R7 (D-158)');
     assert(/Sensitive PRs get the final security check\*\* \(D-156/.test(worker), 'docs/WORKER.md names the final security check (D-156)');
-    assert(worker.includes('only worker A starts new plan rows and issues, and only after open PRs: workers B and C only finish open PRs'), 'docs/WORKER.md: only worker A starts new rows, after open PRs');
+    // Blue, 2026-12-22, on #674: every worker starts new rows after open PRs, and an IN PROGRESS row with no open PR is ready for its unmet parts.
+    assert(/every worker, A, B, C and any added later,\s+starts new work once open PRs need none from it/.test(worker) && !/only worker A starts/.test(worker), 'docs/WORKER.md: every worker starts new rows and issues, after open PRs');
+    assert(/An `IN PROGRESS` row with no open PR/.test(worker) && /marks the row `DONE` in a PR that names\s+the evidence/.test(worker), 'docs/WORKER.md: an IN PROGRESS row whose PR merged or closed is ready for its unmet Done-when parts');
+    assert(/list open PRs again; if one whose title starts with that row's ID/.test(worker), 'docs/WORKER.md: the claim rule re-lists PRs before claiming a row');
   }
 
   process.stdout.write(`\ndispatch: ${passed} passed, ${failed} failed\n`);

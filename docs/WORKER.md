@@ -73,15 +73,31 @@ none." Do this first, before reading any other file.
         no blocker ("waits for #N").
    e. In every list, skip a PR that anyone pushed to or commented on in the last 20 minutes, and any
       PR under a runner lock.
-3. If a, b and c are all empty, print "WORKER <X>: idle exit" and end. Read nothing else.
-4. Who starts new work. The pause has ended (D-150), but only worker A starts new plan rows and
-   issues, and only after open PRs: workers B and C only finish open PRs (a and c above), so two
-   workers never take the same row (the worker routines' stored prompts, 2026-12-17; not verified as
-   Blue's own words). Worker A, once a, b and c are empty or nothing in them is actionable, reads the
-   brief (`node scripts/brain.js brief`) and takes the first `READY` plan row whose Needs are met
-   and that no open PR claims (AGENTS.md "How work flows" step 1, building ahead only where step 2
-   allows), then open issues in the order AGENTS.md "Build lanes" gives; never R6 or R7 (D-158). For
-   worker A, step 3's idle exit applies only once that check also finds nothing.
+3. If a, b and c are all empty, or nothing in them can move this run, go to item 4, reading nothing
+   else first.
+4. Who starts new work. The pause has ended (D-150), and every worker, A, B, C and any added later,
+   starts new work once open PRs need none from it (Blue, 2026-12-22, on #674: "let workers B and
+   C, and any new workers, also start new READY plan rows and issues when no open PR needs them,
+   same claim rule as worker A"). The worker reads the brief (`node scripts/brain.js brief`) and
+   takes the first `READY` plan row in plan order whose Needs are all merged and that no open PR
+   claims (AGENTS.md "How work flows" step 1, building ahead only where step 2 allows), then open
+   issues in the order AGENTS.md "Build lanes" gives; never R6 or R7 (D-158). It skips a row whose
+   design Blue is holding, or whose open questions a `needs-blue` PR asks, and starts at most one new
+   row or issue per run.
+   - **An `IN PROGRESS` row with no open PR** (Blue, 2026-12-22, on #674: "Treat a plan row marked
+     IN PROGRESS whose PR has merged or closed, with no open PR, as ready for its unfinished
+     Done-when parts: build them in a new PR, or mark the row DONE with evidence."). A row marked
+     `IN PROGRESS` whose PR has merged or closed, and that no open PR claims, counts as `READY` for
+     the parts of its "Done when" still unmet. The worker either builds those parts in a new PR
+     claimed as usual, or, when every part is already met, marks the row `DONE` in a PR that names
+     the evidence for each part (a merged PR, a test, a ticked BLUE-CHECKLIST.md step). A part that
+     only time or Blue can meet (working days without a blocker, a PC check) is not built: the
+     worker leaves the row `IN PROGRESS` and goes to the next row.
+   - **The claim rule is the same for every worker:** just before opening the draft PR that claims
+     a row or issue, list open PRs again; if one whose title starts with that row's ID and a colon
+     (or that names the issue) opened meanwhile, leave the item to it and take the next one. So two
+     workers never build the same row.
+   - If this check also finds nothing, print "WORKER <X>: idle exit" and end. Read nothing else.
 
 `.github/scripts/dispatch.js` applies these same rules in CI (`.github/workflows/dispatch.yml`); when the
 two disagree, this file wins and the script is fixed.
@@ -89,8 +105,8 @@ two disagree, this file wins and the script is fixed.
 ## Step 1: there is work
 
 - Read the shared brain as AGENTS.md "The shared brain" says.
-- Take items in this order: a, then b in number order, then c; then, for worker A only, a plan row
-  or issue (step 0 item 4).
+- Take items in this order: a, then b in number order, then c; then a new plan row or issue (step 0
+  item 4).
 - To claim an R-item, open its draft PR early, titled `R<n>: <name>`. Just before opening it, list
   PRs again: if another worker opened one meanwhile, leave the item to it. To work on someone else's
   PR, post one comment, "Worker <X> takes this run", just before your first push.

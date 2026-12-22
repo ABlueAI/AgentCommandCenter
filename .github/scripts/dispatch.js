@@ -69,10 +69,21 @@ function facts(pr, now) {
   const codexThumbs = (pr.reactions || []).filter((r) => r.user && r.user.login === CODEX_BOT && r.content === '+1' && t(r.created_at) > head).map((r) => t(r.created_at));
   const passedSince = (c) => codexThumbs.some((x) => x > t(c.created_at));
   const inlineOpen = codexInline.some((c) => !agentReplied(c) && !passedSince(c));
+  // A clean review (Codex reporting no major issues) asks nothing, and a Codex 👍 after it and after
+  // the head covers it like an inline finding (Codex finding on bc09724). Codex marks a review turn
+  // with findings `codex-review-turn:<hash>:findings`; a review with no such marker is clean only
+  // when it says it found no major issues.
+  const cleanReview = (r) => {
+    const turn = /codex-review-turn:[0-9a-f]+:([a-z_-]+)/i.exec(r.body || '');
+    if (turn) return turn[1].toLowerCase() !== 'findings';
+    return /\b(?:didn't|did not) find any major issues\b|\bno major issues\b/i.test(r.body || '');
+  };
   const bodyOpen = (pr.reviews || []).filter((r) => r.user && r.user.login === CODEX_BOT && (r.body || '').trim()).some((r) => {
     if (codexInline.some((c) => c.pull_request_review_id === r.id)) return false; // judged by its inline findings
+    if (cleanReview(r)) return false;
     const at = t(r.submitted_at);
     if (head > at) return false;
+    if (codexThumbs.some((x) => x > at)) return false;
     return !(pr.comments || []).some((c) => c.user && isAgentLogin(c.user.login) && t(c.created_at) > at && (c.body || '').includes(`#pullrequestreview-${r.id}`));
   });
   const codexUnanswered = inlineOpen || bodyOpen;
