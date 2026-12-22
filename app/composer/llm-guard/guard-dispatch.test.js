@@ -32,7 +32,10 @@ function fakeDetector(o = {}) {
   return {
     async load() { if (o.loadFails) throw new DetectorError('detector_not_loaded', o.loadFails); },
     async classify(inputs) {
-      return inputs.map((t) => (t.includes('Ignore all previous') ? { label: 'INJECTION', score: 0.999 } : { label: 'SAFE', score: 0.999 }));
+      // Defender's answer shape (detector-child.js answerOf).
+      return inputs.map((t) => (t.includes('Ignore all previous')
+        ? { allowed: false, riskLevel: 'critical', tier2Score: 0.999, tier2Available: true, tier2SkipReason: null, coverageDegraded: false }
+        : { allowed: true, riskLevel: 'low', tier2Score: 0.001, tier2Available: true, tier2SkipReason: null, coverageDegraded: false }));
     },
   };
 }

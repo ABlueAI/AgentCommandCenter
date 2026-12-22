@@ -2,66 +2,79 @@
 
 // S93: the injection detector's child process. detector.js starts it with process.execPath and a
 // child-only ELECTRON_RUN_AS_NODE=1 (the followup-child.js pattern), an allowlisted environment and
-// no shell. It loads LLM Guard's V2 model through @huggingface/transformers (already a Mako
-// dependency) and answers classification requests over stdin and stdout, one JSON object per line.
+// no shell. It loads StackOne's Defender (`@stackone/defender`, pinned; prompt-injection.js) with
+// its bundled model, which needs no download, and answers check requests over stdin and stdout, one
+// JSON object per line.
 //
-//   argv[2]  the model cache folder (Mako's own, under userData)
-//   argv[3]  "download" to allow the one-time download from huggingface.co, else "local-only"
-//
-// First line out: { "ready": true, "model": ..., "revision": ... } once loaded, or
+// First line out: { "ready": true, "package": ..., "version": ... } once loaded, or
 // { "fatal": "<reason>" } and exit code 2. Then, for each line in { "id": n, "inputs": [...] },
-// one line out: { "id": n, "results": [{ "label", "score" }, ...] } or { "id": n, "error": "..." }.
-// Text travels only through stdin; nothing is written to disk but the model cache.
+// one line out: { "id": n, "results": [{ allowed, riskLevel, tier2Score, tier2Available,
+// tier2SkipReason, coverageDegraded }, ...] } or { "id": n, "error": "..." }.
+// Text travels only through stdin; nothing is written to disk.
+//
+// Defender's settings: blocking on (blockHighRisk), the model required (requireTier2: a model that
+// can't load is a fatal line, never a quiet pattern-only check), and the optional LLM review (Tier 3)
+// and SFE preprocessor off, so no text leaves this process.
 
 const { sliceWhole } = require('../../slice-whole');
 const readline = require('node:readline');
-const { MODEL } = require('./prompt-injection');
+const { DEFENDER, CHUNK_CHARS } = require('./prompt-injection');
 
-const MAX_INPUTS = 512;
-const MAX_INPUT_CHARS = 1024;
+const MAX_INPUTS = 32;
+const MAX_INPUT_CHARS = CHUNK_CHARS;
+
+// stdout carries only this protocol: anything Defender or its runtime logs goes to stderr, which
+// detector.js bounds and reports with a failure.
+const protocol = process.stdout.write.bind(process.stdout);
+console.log = (...a) => console.error(...a);
+console.info = (...a) => console.error(...a);
+console.debug = (...a) => console.error(...a);
 
 function out(obj) {
-  process.stdout.write(`${JSON.stringify(obj)}\n`);
+  protocol(`${JSON.stringify(obj)}\n`);
 }
 
 // The fatal line is written before the exit, not cut off by it (a pipe write can be asynchronous
-// on Windows): the parent reports this reason, and BLUE-CHECKLIST step 114 asks Blue to copy it.
+// on Windows): the parent reports this reason.
 function quit(reason) {
-  process.stdout.write(`${JSON.stringify({ fatal: reason })}\n`, () => process.exit(2));
+  protocol(`${JSON.stringify({ fatal: reason })}\n`, () => process.exit(2));
 }
 
 function reasonOf(e) {
   return sliceWhole(String((e && e.message) || e).replace(/\s+/g, ' '), 300);
 }
 
+function answerOf(r) {
+  return {
+    allowed: r && r.allowed,
+    riskLevel: r && r.riskLevel,
+    tier2Score: r && typeof r.tier2Score === 'number' ? r.tier2Score : null,
+    tier2Available: r && r.tier2Available,
+    tier2SkipReason: r && r.tier2SkipReason !== undefined ? r.tier2SkipReason : null,
+    coverageDegraded: Boolean(r && r.coverageDegraded),
+  };
+}
+
 async function main() {
-  const cacheDir = process.argv[2];
-  const mode = process.argv[3];
-  if (typeof cacheDir !== 'string' || !cacheDir || (mode !== 'download' && mode !== 'local-only')) {
-    quit('started without a cache folder and a download mode');
+  if (process.argv.length > 2) {
+    quit('started with arguments it does not take');
     return;
   }
-  let classifier;
+  let defense;
   try {
-    const { pipeline, env } = require('@huggingface/transformers');
-    env.cacheDir = cacheDir;
-    env.useFSCache = true;
-    if (mode === 'download') {
-      env.allowLocalModels = false;
-      env.allowRemoteModels = true;
-    } else {
-      // Only the cache: transformers.js looks in the cache first, then in localModelPath, which
-      // points at a folder that is never written, so nothing but the cached download is read.
-      env.allowLocalModels = true;
-      env.localModelPath = require('node:path').join(cacheDir, 'no-local-models');
-      env.allowRemoteModels = false;
-    }
-    classifier = await pipeline('text-classification', MODEL.id, { revision: MODEL.revision, dtype: MODEL.dtype, device: 'cpu' });
+    const pkg = require(`${DEFENDER.package}/package.json`);
+    if (pkg.version !== DEFENDER.version) throw new Error(`${DEFENDER.package} is ${pkg.version}, not the pinned ${DEFENDER.version}`);
+    const { createPromptDefense } = require(DEFENDER.package);
+    defense = createPromptDefense({
+      blockHighRisk: true, requireTier2: true, enableTier1: true, enableTier2: true, enableTier3: false,
+      useSfe: false, annotateBoundary: false,
+    });
+    await defense.warmupTier2();
   } catch (e) {
-    quit(`the detector model did not load: ${reasonOf(e)}`);
+    quit(`the detector did not load: ${reasonOf(e)}`);
     return;
   }
-  out({ ready: true, model: MODEL.id, revision: MODEL.revision });
+  out({ ready: true, package: DEFENDER.package, version: DEFENDER.version });
 
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of rl) {
@@ -75,11 +88,9 @@ async function main() {
       continue;
     }
     try {
-      const raw = await classifier(inputs, { top_k: 1 });
-      // One input answers one object or a one-item list, depending on the version: normalise.
-      const list = Array.isArray(raw) ? raw : [raw];
-      const results = list.map((r) => (Array.isArray(r) ? r[0] : r)).map((r) => ({ label: r && r.label, score: r && r.score }));
-      out({ id, results });
+      const raw = await defense.defendToolResults(inputs.map((value) => ({ value, toolName: 'mako_composer' })));
+      if (!Array.isArray(raw) || raw.length !== inputs.length) throw new Error('Defender answered the wrong number of results');
+      out({ id, results: raw.map(answerOf) });
     } catch (e) {
       out({ id, error: `the detector failed: ${reasonOf(e)}` });
     }

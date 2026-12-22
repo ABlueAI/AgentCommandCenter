@@ -17,20 +17,16 @@
 //   spawnImpl        child_process.spawn (helper-programs' spawn in the app)
 //   execPath         process.execPath
 //   scriptPath       detector-child.js's absolute path
-//   cacheDir         the model cache folder (userData/llm-guard-model in the app)
-//   allowDownload    true to let the child download the model once from huggingface.co
 //   getBaseEnv       () => process.env
+// The model is bundled in the pinned @stackone/defender package, so there is no model folder and no
+// download (prompt-injection.js).
 //   loadTimeoutMs, requestTimeoutMs   optional
 
 const { sliceWhole } = require('../../slice-whole');
 const { spawn } = require('../../helper-programs');
 const { DetectorError } = require('./prompt-injection');
 
-// The model folder's name under Mako's userData folder (%APPDATA%\\command-center on Blue's PCs).
-// The Composer's wiring (S80) passes path.join(userData, MODEL_FOLDER) as cacheDir, and
-// BLUE-CHECKLIST.md step 114 fills the same folder.
-const MODEL_FOLDER = 'llm-guard-model';
-const LOAD_TIMEOUT_MS = 30 * 60 * 1000; // the first load may include the one-time download
+const LOAD_TIMEOUT_MS = 2 * 60 * 1000; // the bundled model loads in well under a second (measured: 224 ms)
 const REQUEST_TIMEOUT_MS = 120 * 1000;
 const LINE_MAX = 1024 * 1024;
 const STDERR_MAX = 16 * 1024;
@@ -49,7 +45,6 @@ function createInjectionDetector(deps) {
   const spawnImpl = d.spawnImpl || spawn;
   const execPath = d.execPath || process.execPath;
   if (typeof d.scriptPath !== 'string' || !d.scriptPath) throw new TypeError('the injection detector needs scriptPath');
-  if (typeof d.cacheDir !== 'string' || !d.cacheDir) throw new TypeError('the injection detector needs cacheDir');
   const getBaseEnv = d.getBaseEnv || (() => process.env);
   const loadTimeoutMs = d.loadTimeoutMs || LOAD_TIMEOUT_MS;
   const requestTimeoutMs = d.requestTimeoutMs || REQUEST_TIMEOUT_MS;
@@ -92,7 +87,7 @@ function createInjectionDetector(deps) {
       const timer = setTimeout(() => settle(`the detector model did not load within ${Math.round(loadTimeoutMs / 1000)} s`), loadTimeoutMs);
       if (typeof timer.unref === 'function') timer.unref(); // never keeps Mako (or a test) running by itself
       try {
-        child = spawnImpl(execPath, [d.scriptPath, d.cacheDir, d.allowDownload ? 'download' : 'local-only'], {
+        child = spawnImpl(execPath, [d.scriptPath], {
           shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: buildDetectorChildEnv(getBaseEnv()),
         });
       } catch (e) {
@@ -146,7 +141,8 @@ function createInjectionDetector(deps) {
     return loading;
   }
 
-  // classify(inputs) -> Promise of [{ label, score }]: the classifier prompt-injection.js scan() uses.
+  // classify(inputs) -> Promise of one Defender answer per input (detector-child.js answerOf): the
+  // classifier prompt-injection.js scan() uses, which checks each answer.
   function classify(inputs) {
     if (state !== 'ready' || !child) {
       return Promise.reject(new DetectorError('detector_not_loaded', state === 'failed' ? reason : `the detector is ${state === 'loading' ? 'still loading' : 'not loaded'}`));
@@ -185,4 +181,4 @@ function createInjectionDetector(deps) {
   return { load, reload, classify, close, status: () => ({ state, reason }) };
 }
 
-module.exports = { createInjectionDetector, buildDetectorChildEnv, MODEL_FOLDER, LOAD_TIMEOUT_MS, REQUEST_TIMEOUT_MS };
+module.exports = { createInjectionDetector, buildDetectorChildEnv, LOAD_TIMEOUT_MS, REQUEST_TIMEOUT_MS };

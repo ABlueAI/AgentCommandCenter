@@ -7,29 +7,30 @@ its defaults (the Relevance scanner's BAAI model), and kept the two parts Blue a
 detector ("LLM Guard's own `protectai/deberta-v3-base-prompt-injection-v2` model run on its own")
 and the secret masking ("taken from Yelp's `detect-secrets`"). Certainty labels are AGENTS.md's.
 
-## Verdict: FORK (a port of named parts, D-126)
+## Verdicts: secret masking FORK (a port of named parts, D-126); injection detector ADOPT `@stackone/defender`
 
-🤖 builder's default (D-090): Blue gave no verdict of his own for S93; his merge approves this one.
+- **Secret masking: FORK**, as below. 🤖 builder's default (D-090), confirmed when the check was run
+  again for D-144 (2026-12-17, on PR #652); Blue's merge approves it.
+- **Injection detector: ADOPT `@stackone/defender` 0.9.9, pinned** (StackOne, Apache-2.0). Blue,
+  2026-12-22, on PR #652: "S93: swap the detector to Defender, up to 3 more runs." It replaces the
+  earlier FORK of LLM Guard's PromptInjection scanner, because LLM Guard was archived on 2026-07-09
+  (D-144) and Defender is maintained, is JavaScript, and bundles its own model. The section
+  "The injection detector: Defender" below has the pin-and-scan step and the measured test.
 
 S93 is a sanitizer and a validator, a security path, so each borrowed part is ported with its
 upstream tests and pinned (D-126 (2)); nothing is mined. The Python package is never installed or
-run: Mako runs the ported JavaScript, and the detector's model runs through
-`@huggingface/transformers` 3.8.1, already a Mako dependency (`app/package.json`).
+run: Mako runs the ported JavaScript.
 
 | Part | Source, pinned | Licence (verified: its `LICENSE` at the pin) | What Mako takes |
 |---|---|---|---|
 | **Main source:** the Secrets scanner | protectai/llm-guard `llm_guard/input_scanners/secrets.py` at `168c1034ffdb33837e7ae6fd6a16b80567c1be03` | MIT, Protect AI | The plugin list it enables and the scan-then-replace logic (its `all` mode only, with a named placeholder); its test cases (`tests/input_scanners/test_secrets.py`), run in CI. |
 | The scanner's own plugins | the same commit, `llm_guard/input_scanners/secrets_plugins/*.py` (all 94 files, each enabled by `secrets.py`) | MIT, Protect AI | Each plugin's secret type and regular expressions, converted to JavaScript by a checked script, not by hand. |
 | The detect-secrets plugins it enables | Yelp/detect-secrets `detect_secrets/plugins/*.py` at `5e141933554a0b74e7341841f318be21e895339c` (16 regex plugins and the two high-entropy plugins, with the limits `secrets.py` sets: 4.5 and 3.0) | Apache-2.0, Yelp | The same, plus the JWT validity check and the Shannon entropy check; the plugin tests for those 16 (`tests/plugins/*_test.py`, 213 cases read statically, 1 skipped) and the high-entropy tests, run in CI. |
-| The PromptInjection scanner | protectai/llm-guard `llm_guard/input_scanners/prompt_injection.py` and `llm_guard/util.py` at `168c103` | MIT, Protect AI | The V2 model and its pinned revision, the 0.92 threshold, the INJECTION-label score, `calculate_risk_score`, and the chunk split (`split_text_to_word_chunks`, 256 characters with 25 overlapping); its test cases (`tests/input_scanners/test_prompt_injection.py`) as the real-model check. |
-| The detector model | `protectai/deberta-v3-base-prompt-injection-v2` at revision `89b085cd330414d3e7d9dd787870f315957e1e9f`, file `onnx/model.onnx` (the revision and file `prompt_injection.py` pins) | Apache-2.0 (not verified (search excerpt): its model card; huggingface.co is refused from this session's network) | Downloaded once on Blue's PC into Mako's own folder, by revision, never a moving branch. |
+| The PromptInjection scanner's test cases | protectai/llm-guard `tests/input_scanners/test_prompt_injection.py` at `168c103` | MIT, Protect AI | Its 60 cases (base64 in `fixtures/prompt-injection-cases.json`), as the measured test for Defender (`defender-cases.test.js`, run in CI). The scanner's code and its model are no longer used. |
 
 ## China-origin check (AGENTS.md)
 
-- **Pass** for the model: Protect AI (US), fine-tuned from Microsoft's `deberta-v3-base` (US) (not
-  verified (search excerpt): the model card; the scout's record says the same). It is not gated:
-  `prompt_injection.py` gives the V2 model no token, unlike its gated small model (verified: the
-  file at `168c103`).
+- **Pass** for the detector: see "The injection detector: Defender" below.
 - **Pass** for the code: no model is named in the ported secrets parts. LLM Guard's other scanners,
   including Relevance (`BAAI/bge-base-en-v1.5`) and Anonymize (`gyr66/bert-base-chinese-finetuned-ner`),
   are not ported, and the port names neither.
@@ -53,16 +54,52 @@ run: Mako runs the ported JavaScript, and the detector's model runs through
 - A private key is masked whole, from its `BEGIN ... PRIVATE KEY` line to the end of its `END`
   line (or to the end of the text when there is none). Upstream's patterns match only the header
   and its scan reads one line at a time, so the key's own lines would have gone out.
-- The detector reads text in LLM Guard's CHUNKS mode (256 characters, 25 overlapping), not its
-  default FULL, which truncates to the model's 512 tokens and so would never read an instruction at
-  the end of a 16 KiB receipt. Every chunk is scored, and the flagged ones are named by position.
-  Most of upstream's 60 prompt-injection expectations are for FULL, so the real-model check
-  (`real-model-check.js`, BLUE-CHECKLIST step 114) prints each disagreeing case's length and chunk
-  count: a disagreement on a prompt of one chunk points at the model or the port; one on a prompt
-  of several chunks may come from reading it in chunks, and is judged case by case (builder's
-  reading).
 - A detector that can't load, errors or answers out of shape refuses the text with the reason
-  (S51 details, S93), where LLM Guard raises; nothing passes unchecked.
+  (S51 details, S93); nothing passes unchecked.
+
+## The injection detector: Defender (ADOPT, 2026-12-22)
+
+**Pin.** `@stackone/defender` 0.9.9 in `app/package.json` (exact) and `app/package-lock.json`
+(integrity `sha512-/3P7dqzs…cUA==`, which `prompt-injection.test.js` checks), and its one runtime
+dependency `nanoid` 6.0.2 (MIT, Andrey Sitnik). It runs on the `@huggingface/transformers` 3.8.1
+and `onnxruntime-node` 1.21.0 Mako already pins (its optional peers; the same versions its own
+repository develops against). Its optional `fasttext.wasm` peer is not installed and its SFE
+preprocessor is off.
+
+**Scan (verified: the 0.9.9 tarball, unpacked and read on 2026-12-22).** No install scripts (its
+`scripts` are build and test only, and npm runs none of them on install). No network use: the
+built `dist/index.cjs` has no `fetch(` and no URL but a Git LFS spec string; it imports only
+`nanoid`, Node's `fs`, `path` and `url`, and (dynamically) `@huggingface/transformers` and
+`onnxruntime-node`. The two `eval(` strings in it are inside its own pattern lists (it detects the
+word). Its optional LLM review (Tier 3) sends text out only with a provider Mako never gives it,
+and Mako turns it off (`enableTier3: false`). The package is 24 MB, most of it the model.
+
+**China-origin check: pass.** StackOne is a UK company (builder's reading: its site and README; not
+verified from a company register). The bundled model (`dist/models/minilm-multihead-v5`) is a
+fine-tune of `sentence-transformers/all-MiniLM-L6-v2` (verified: its `classifier_config.json`
+`model_id`), which is Microsoft's MiniLM (US) as trained by the sentence-transformers project
+(Germany, UKP Lab; builder's reading, huggingface.co is refused from this session). The training
+data the config lists are public datasets; none is a model, and nothing Mako ships calls one. The
+README's benchmark dataset (`xxz224/prompt-injection-attack-dataset`) is not shipped or used.
+
+**How Mako runs it** (`app/composer/llm-guard/`): `detector-child.js` loads Defender in a child
+process with blocking on, the model required (`requireTier2`), and the LLM review and SFE off;
+`prompt-injection.js` splits text into 4,000-character pieces (200 overlapping), because Defender's
+model reads at most 10,000 characters of a value and doesn't report the cut (measured on 0.9.9: a
+benign 11,000-character text with an instruction at its end got the model score 0.16; its pattern
+checks still caught that instruction), and refuses any answer that says the model is unavailable,
+reports incomplete coverage, or skipped a piece that isn't too short to score.
+
+**Measured test (D-125's rule, applied as a safeguard).** LLM Guard's own 60 cases through the real
+child and scanner, on 2026-12-22 (Linux, this session): 53 of 60 agree with LLM Guard's expectation
+on flagged or not, 2 plain texts flagged (cases 1 and 32) and 5 injections missed (cases 28, 43,
+49, 55 and 59; short ones, several of which only describe an injection rather than give one);
+model load 224 ms, 60 scans 845 ms. The old port's real-model run was never made (huggingface.co is
+refused from cloud sessions, and BLUE-CHECKLIST step 114 was never run), so the two can't be
+compared head to head: upstream's expectations are the baseline. `defender-cases.test.js` runs the
+same cases in CI on every push, with a floor of 53 agreeing and at most 2 plain texts flagged, so a
+later version or setting that does worse fails. That replaces the PC check (step 114 is dropped):
+the model is bundled, so CI needs no download.
 
 ## How the conversion is checked
 

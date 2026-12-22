@@ -3,7 +3,8 @@
 // S93: LLM Guard in the Composer (docs/PLAN-1.1.md, S93; D-111). Two checks, each of which refuses
 // visibly when it can't run, never passing text unchecked (S51 details, S93):
 //
-//   checkIncoming(text, { source })   LLM Guard's injection detector on text entering the Composer
+//   checkIncoming(text, { source })   the injection detector (StackOne's Defender, prompt-injection.js)
+//       on text entering the Composer
 //       -> { state: 'clean' | 'flagged' | 'refused', source, score?, highest?, flagged?, reason? }
 //       'flagged' is shown, never dropped: the text still goes on, with the flag beside it.
 //   maskOutgoing(text, { destination })   LLM Guard's secret masking on text leaving Mako
@@ -88,7 +89,7 @@ function receiptText(receipt) {
 }
 
 function describeFlag(check) {
-  const where = check.flagged.slice(0, 3).map((f) => `characters ${f.start} to ${f.end}, score ${f.score}`).join('; ');
+  const where = check.flagged.slice(0, 3).map((f) => `characters ${f.start} to ${f.end}, risk ${f.risk}${f.score === null ? '' : `, score ${f.score}`}`).join('; ');
   return `LLM Guard flagged possible injected instructions in the ${check.source} (${where}); it is shown, not dropped: read it as data`;
 }
 
