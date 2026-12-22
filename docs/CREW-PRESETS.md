@@ -2,8 +2,9 @@
 
 A crew is a saved set of panes that one click starts: for example a lead builder on Opus, a second
 builder for the tests and a plain Codex pane for a second opinion. It is piece 1 of plan row S47
-(Symvibe's three pieces); the verdict is BUILD FRESH, with Claude Squad's named profiles as the idea
-only (docs/decisions/OSS-symvibe.md; Claude Squad is AGPL, so no code was taken).
+(Symvibe's three pieces); the verdict is BUILD FRESH (docs/decisions/OSS-symvibe.md). The record cites
+Claude Squad's named profiles for the general idea of a saved launch set. Claude Squad is AGPL, and
+this build read none of its code or text, so no commit is pinned and no part is borrowed.
 
 ## How to save a crew
 
@@ -52,7 +53,13 @@ Any other key, or one bad crew, refuses the whole file: the dialog shows the rea
 - Pause all is checked before every pane. Once it is on, nothing more starts.
 - The first pane that fails stops the crew. The panes already started stay open, and an alert names
   the ones that didn't start; Logs say why.
-- A second crew can't start while one is starting.
+- If main gives no answer for a pane within 60 seconds, the crew stops there too, but the alert says
+  that pane may still be running (never "not started"), and a late answer is written to Logs.
+- The repository is the one picked when you click Launch crew; picking another mid-crew changes
+  nothing for that crew.
+- The picker's line under the list shows each pane's role, name and task (cut to 40 characters), so
+  you can read what a crew will brief its panes with before launching it.
+- A second crew can't start while one is starting; the dialog says so.
 
 ## Tests
 

@@ -4468,8 +4468,9 @@ async function createAgent() {
 
 // The worktree launch the New Agent dialog's Builder and Plain choices use, shared with S47's crews
 // (launch-crew.js), so a crew pane gets exactly the checks a hand-made one does. Resolves true once
-// the pane's terminal is opened (and, when `waitForStart` is set, main has acknowledged its PTY), and
-// false after saying why in Logs and an alert.
+// the pane's terminal is opened (and, when `waitForStart` is set, main has acknowledged its PTY),
+// false after saying why in Logs and an alert, or (with `waitForStart`) 'unconfirmed' when main gave
+// no answer within 60 seconds.
 async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText, waitForStart }) {
   const meta = role !== 'plain' ? ROLES[role] : null;
   const opened = (opts) => {
@@ -4477,11 +4478,18 @@ async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name:
     return new Promise((resolve) => {
       let settled = false;
       const settle = (value) => { if (!settled) { settled = true; clearTimeout(timer); resolve(value); } };
+      // No answer from main in 60 seconds: the PTY may still start later, so this is "unconfirmed",
+      // never "not started", and a late answer is written to Logs.
       const timer = setTimeout(() => {
-        appendLog('[agent] no start acknowledgement from main within 60 seconds\n');
-        settle(false);
+        appendLog(`[agent] no start confirmation from main within 60 seconds for the pane in ${opts.worktree}; it may still start\n`);
+        settle('unconfirmed');
       }, 60000);
-      Promise.resolve(openInAppTerminal({ ...opts, onStarted: (res) => settle(!!(res && res.ok === true)) }))
+      const onStarted = (res) => {
+        const ok = !!(res && res.ok === true);
+        if (settled) appendLog(`[agent] the pane in ${opts.worktree} answered after its 60-second wait: ${ok ? 'started' : 'refused'}\n`);
+        settle(ok);
+      };
+      Promise.resolve(openInAppTerminal({ ...opts, onStarted }))
         .then((paneId) => { if (paneId === null || paneId === undefined) settle(false); })
         .catch(() => settle(false));
     });
@@ -4530,11 +4538,13 @@ async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name:
 // is refused, so a typo in it is never silently ignored.
 let crewList = [];
 let crewLauncher = null;
+let crewRepo = null;       // the repo when Launch crew was clicked, so one crew never spans two repos
+let crewRefreshSeq = 0;    // only the newest crew list read fills the picker
 function crewLauncherNow() {
   if (!crewLauncher) {
     crewLauncher = window.ccLaunchCrew.createCrewLauncher({
       launchOne: (pane) => launchWorktreeAgent({
-        repo: state.repo, role: pane.role, cli: pane.cli, hardTask: pane.hard === true,
+        repo: crewRepo, role: pane.role, cli: pane.cli, hardTask: pane.hard === true,
         name: pane.name, taskText: pane.task, waitForStart: true,
       }),
       refuseStart: (what) => !!(pauseAll && pauseAll.refuseStart(what)),
@@ -4554,15 +4564,18 @@ async function refreshCrewPicker() {
   const select = $('#crewSelect');
   const button = $('#crewLaunch');
   if (!row || !select || !button) return;
+  const seq = ++crewRefreshSeq;
   crewList = [];
   row.classList.add('hidden');
   if (typeof cc === 'undefined' || !cc || typeof cc.crewPresetsList !== 'function') return;
-  select.textContent = '';
   let res;
   try { res = await cc.crewPresetsList(); }
   catch { res = { ok: false, reason: 'ipc-rejected' }; }
+  if (seq !== crewRefreshSeq) return;
+  select.textContent = '';
   if (!res || res.ok !== true || !Array.isArray(res.crews)) {
-    const reason = (res && typeof res.reason === 'string') ? res.reason.slice(0, 60) : 'unexpected-response';
+    let reason = (res && typeof res.reason === 'string') ? res.reason.slice(0, 60) : 'unexpected-response';
+    if (res && typeof res.code === 'string' && /^E[A-Z]{1,15}$/.test(res.code)) reason += ` (${res.code})`;
     appendLog(`[crew] crew-presets.json refused: ${reason}\n`);
     button.disabled = true;
     $('#crewHint').textContent = `Your saved crews (crew-presets.json) could not be read: ${reason}. See docs/CREW-PRESETS.md.`;
@@ -4587,10 +4600,18 @@ async function launchPickedCrew() {
   if (!crew) return;
   if (!state.repo) { alert('Pick a repo first (set your projects root with 📁).'); return; }
   closeModal();
+  crewRepo = state.repo;
   const result = await crewLauncherNow().run(crew);
-  if (!result.ok && result.reason === 'pane-failed') {
+  if (result.ok) return;
+  if (result.reason === 'pane-failed') {
     alert(`The crew "${crew.label}" stopped after ${result.started} of ${crew.panes.length} panes. `
       + `Not started: ${result.notStarted.join(', ')}. See Logs for why.`);
+  } else if (result.reason === 'pane-unconfirmed') {
+    alert(`The crew "${crew.label}" stopped: main did not confirm that ${result.notStarted[0]} started within `
+      + `60 seconds, so it may still be running. Check its pane before starting it again. `
+      + `Not started: ${result.notStarted.slice(1).join(', ') || 'none'}.`);
+  } else if (result.reason === 'crew-busy') {
+    alert('A crew is still starting. Wait for it to finish, then try again.');
   }
 }
 boot();

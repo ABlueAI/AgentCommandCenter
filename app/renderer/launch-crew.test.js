@@ -109,6 +109,19 @@ async function main() {
     eq(threw, 2, 'a launcher without launchOne or the Pause all check is refused');
   }
   eq(L.describeCrew(CREW), 'Builder (Opus) "Lead" · Builder · Plain codex', 'the picker hint names each pane');
+  eq(L.describeCrew({ panes: [{ role: 'builder', task: 'x'.repeat(50) }] }), `Builder: ${'x'.repeat(39)}…`, 'and shows its task, cut to 40 characters');
+  {
+    const t = setup();
+    const u = L.createCrewLauncher({ launchOne: async () => 'unconfirmed', refuseStart: () => false });
+    const r = await u.run(CREW);
+    eq([r.ok, r.reason, r.started, r.notStarted[0]], [false, 'pane-unconfirmed', 0, 'pane 1 (builder, opus/xhigh)'], 'an unconfirmed pane stops the crew under its own reason');
+    void t;
+  }
+  {
+    const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+    const crewTag = html.indexOf('<script src="launch-crew.js"></script>');
+    assert(crewTag > 0 && crewTag < html.indexOf('<script src="app.js"></script>'), 'index.html loads launch-crew.js before app.js');
+  }
 
   process.stdout.write('\napp.js: a crew pane takes the New Agent dialog\'s own launch\n');
   {
@@ -123,7 +136,11 @@ async function main() {
       'the dialog\'s Builder and Plain choices launch through launchWorktreeAgent');
     function makeContext(opts = {}) {
       const requests = [], terminals = [], alerts = [], logs = [];
-      const el = (extra) => ({ classList: { add() {}, remove() {} }, textContent: '', disabled: false, value: '', appendChild(c) { (this.kids = this.kids || []).push(c); }, ...extra });
+      const el = (extra) => {
+        const e = { hidden: true, textContent: '', disabled: false, value: '', appendChild(c) { (this.kids = this.kids || []).push(c); }, ...extra };
+        e.classList = { add(c) { if (c === 'hidden') e.hidden = true; }, remove(c) { if (c === 'hidden') e.hidden = false; } };
+        return e;
+      };
       const fields = { '#crewRow': el(), '#crewSelect': el({ value: 'trio' }), '#crewLaunch': el(), '#crewHint': el() };
       const context = vm.createContext({
         window: { ccLaunchCrew: L }, $: (s) => fields[s] || null,
@@ -137,13 +154,19 @@ async function main() {
         },
         openInAppTerminal: async (o) => {
           terminals.push(o);
+          if (opts.terminalRefusedAt === terminals.length) return null;
           const id = `pty${terminals.length}`;
+          if (opts.silentAt === terminals.length) {
+            if (opts.lateAck) setTimeout(() => o.onStarted({ ok: true, id }), 5);
+            return id;
+          }
           setTimeout(() => o.onStarted && o.onStarted(opts.ptyRefusedAt === terminals.length ? { ok: false, error: 'fixture' } : { ok: true, id }), 1);
           return id;
         },
         refreshAgents: async () => {},
         appendLog: (l) => logs.push(l), alert: (m) => alerts.push(m), closeModal() {},
-        setTimeout, clearTimeout, Promise,
+        // The 60-second wait for main's answer runs at 2 ms here; every other timer is real.
+        setTimeout: (fn, ms) => setTimeout(fn, ms === 60000 ? 2 : ms), clearTimeout, Promise,
       });
       // app.js's own worktreeOk (it alerts with main's reason), so the test sees what Blue sees.
       const ok = js.slice(js.indexOf('function worktreeOk('), js.indexOf('\n}\n', js.indexOf('function worktreeOk(')) + 3);
@@ -167,6 +190,54 @@ async function main() {
         ['W3', null, 'codex', null, null],
       ], 'each terminal opens with the dialog\'s role, CLI and Hard-task model and effort');
       eq(t.alerts, [], 'a crew that starts in full raises no alert');
+      assert(t.fields['#crewRow'].hidden === false, 'the crew row shows when main lists a crew');
+    }
+    {
+      const t = makeContext({ list: { ok: true, crews: [] } });
+      await vm.runInContext('refreshCrewPicker()', t.context);
+      assert(t.fields['#crewRow'].hidden === true && !t.fields['#crewSelect'].kids, 'with no saved crew the row stays hidden and empty');
+    }
+    {
+      const t = makeContext({ terminalRefusedAt: 2 });
+      await vm.runInContext('refreshCrewPicker()', t.context);
+      await vm.runInContext('launchPickedCrew()', t.context);
+      eq([t.requests.length, t.terminals.length], [2, 2], 'a terminal that opens no pane (Pause all, reservation) stops the crew');
+      assert(t.alerts.some((m) => m.includes('stopped after 1 of 3')), 'and Blue is told');
+      assert(vm.runInContext('crewLauncherNow().isRunning()', t.context) === false, 'and the crew is no longer marked running');
+    }
+    {
+      const t = makeContext({ silentAt: 1, lateAck: true });
+      await vm.runInContext('refreshCrewPicker()', t.context);
+      await vm.runInContext('launchPickedCrew()', t.context);
+      eq(t.terminals.length, 1, 'a pane main never confirms stops the crew after its wait');
+      assert(t.alerts.some((m) => m.includes('may still be running') && m.includes('pane 1 (builder, opus/xhigh)') && !/Not started: pane 1/.test(m)),
+        'Blue is told that pane may still be running, never that it did not start');
+      assert(vm.runInContext('crewLauncherNow().isRunning()', t.context) === false, 'the crew is not left marked running');
+      await new Promise((r) => setTimeout(r, 20));
+      assert(t.logs.some((l) => l.includes('answered after its 60-second wait: started')), 'a late answer from main is written to Logs');
+    }
+    {
+      const t = makeContext();
+      await vm.runInContext('refreshCrewPicker()', t.context);
+      const first = vm.runInContext('launchPickedCrew()', t.context);
+      await vm.runInContext('launchPickedCrew()', t.context);
+      await first;
+      assert(t.alerts.some((m) => m.includes('A crew is still starting')), 'a second click while a crew starts is told, not silent');
+    }
+    {
+      const t = makeContext();
+      await vm.runInContext('refreshCrewPicker()', t.context);
+      const run = vm.runInContext('launchPickedCrew()', t.context);
+      t.context.state.repo = 'other-repo';
+      await run;
+      eq(t.requests.map((r) => r.repo), ['fixture-repo', 'fixture-repo', 'fixture-repo'], 'a repo picked mid-crew does not split the crew');
+    }
+    {
+      const t = makeContext();
+      const slow = vm.runInContext('refreshCrewPicker()', t.context);
+      t.context.cc.crewPresetsList = async () => ({ ok: true, crews: [CREW] });
+      await Promise.all([slow, vm.runInContext('refreshCrewPicker()', t.context)]);
+      eq(t.fields['#crewSelect'].kids.length, 1, 'two overlapping reads fill the picker once');
     }
     {
       const t = makeContext({ newAgentFails: 2 });

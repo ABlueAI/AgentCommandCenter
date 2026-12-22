@@ -1,6 +1,7 @@
 'use strict';
 // S47 piece 1: launch-crew presets (docs/CREW-PRESETS.md; docs/decisions/OSS-symvibe.md, BUILD FRESH,
-// Claude Squad's named profiles as the idea only, AGPL, so no code taken).
+// the general idea of named launch profiles that the record cites from Claude Squad; Claude Squad is
+// AGPL, and this build read none of its code or text, so no commit is pinned and nothing is borrowed).
 //
 // A crew is a saved set of worktree panes that one click starts, each with its role, CLI and model
 // choice. Blue writes them in `crew-presets.json` in Mako's settings folder; the file is optional and
@@ -132,7 +133,10 @@ function loadCrews(file) {
   } catch (error) {
     // A missing file is the normal case: no crews yet.
     if (error && error.code === 'ENOENT') return { ok: true, crews: [] };
-    return refuse(REASON.FILE_UNREADABLE);
+    // Keep the error's code (a fixed shape such as EACCES or EBUSY), so Blue can tell a permissions
+    // problem from a locked file; never the message, which can carry the path.
+    const code = error && typeof error.code === 'string' && /^E[A-Z]{1,15}$/.test(error.code) ? error.code : undefined;
+    return code ? { ok: false, reason: REASON.FILE_UNREADABLE, code } : refuse(REASON.FILE_UNREADABLE);
   }
   if (bytes.length > MAX_FILE_BYTES) return refuse(REASON.FILE_TOO_LARGE);
   let text;

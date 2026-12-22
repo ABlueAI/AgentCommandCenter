@@ -23,7 +23,9 @@
 
   /**
    * deps: {
-   *   launchOne(pane) -> Promise<boolean>  true once that pane's launch was handed to its terminal,
+   *   launchOne(pane) -> Promise<true|false|'unconfirmed'>  true once main confirmed the pane started,
+   *                                       'unconfirmed' when main gave no answer in time (the pane may
+   *                                       still start; the result's first notStarted entry is that pane),
    *   refuseStart(what) -> boolean         Pause all's check (true when refused),
    *   log(line),
    * }
@@ -55,13 +57,18 @@
             log(`[crew] stopped "${crew.label}" after ${started} of ${crew.panes.length}: Pause all is on\n`);
             return { ok: false, started, notStarted: rest(), reason: 'paused' };
           }
-          let okPane = false;
-          try { okPane = (await deps.launchOne(crew.panes[i])) === true; }
+          let outcome = false;
+          try { outcome = await deps.launchOne(crew.panes[i]); }
           catch (error) {
             log(`[crew] ${paneLabel(crew.panes[i], i)} threw: ${(error && error.message) || String(error)}\n`);
-            okPane = false;
+            outcome = false;
           }
-          if (!okPane) {
+          if (outcome === 'unconfirmed') {
+            // Main gave no answer in time: the pane may still start, so it is never called "not started".
+            log(`[crew] stopped "${crew.label}" after ${started} of ${crew.panes.length}: ${paneLabel(crew.panes[i], i)} has no start confirmation\n`);
+            return { ok: false, started, notStarted: rest(), reason: 'pane-unconfirmed' };
+          }
+          if (outcome !== true) {
             log(`[crew] stopped "${crew.label}" after ${started} of ${crew.panes.length}: ${paneLabel(crew.panes[i], i)} did not start\n`);
             return { ok: false, started, notStarted: rest(), reason: 'pane-failed' };
           }
@@ -80,8 +87,11 @@
   // The short line shown under the crew picker, built from main's checked crew.
   function describeCrew(crew) {
     if (!crew || !Array.isArray(crew.panes)) return '';
+    // Each pane's task is shown too (cut to 40 characters), so Blue reads what a crew will brief its
+    // panes with before he launches it.
+    const cut = (t) => (t.length > 40 ? `${t.slice(0, 39)}…` : t);
     return crew.panes.map((p) => (p.role === 'plain' ? `Plain ${p.cli}` : `Builder${p.hard ? ' (Opus)' : ''}`)
-      + (p.name ? ` "${p.name}"` : '')).join(' · ');
+      + (p.name ? ` "${p.name}"` : '') + (p.task ? `: ${cut(p.task)}` : '')).join(' · ');
   }
 
   const api = { MAX_PANES, createCrewLauncher, describeCrew, paneLabel };

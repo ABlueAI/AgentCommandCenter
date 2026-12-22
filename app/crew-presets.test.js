@@ -112,7 +112,10 @@ process.stdout.write('\nreading the file\n');
       fs.writeFileSync(path.join(dir, 'elsewhere.json'), one([{ role: 'builder' }]));
       eq(presets.list().reason, 'crews-file-not-regular', 'a link in the file\'s place is refused, not followed');
     } else {
-      assert(true, 'a link in the file\'s place: skipped, this account cannot make links (Windows without Developer Mode)');
+      // Windows without Developer Mode can't make a file link, but a junction needs no rights.
+      fs.mkdirSync(path.join(dir, 'elsewhere-dir'));
+      fs.symlinkSync(path.join(dir, 'elsewhere-dir'), presets.file, 'junction');
+      eq(presets.list().reason, 'crews-file-not-regular', 'a junction in the file\'s place is refused, not followed');
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

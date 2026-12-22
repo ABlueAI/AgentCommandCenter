@@ -692,10 +692,12 @@ test('Video Scout offers both providers and Claude bypasses the Gemini key and l
   // And the gate stays above every launch step in the real source: the Video Scout launch, the
   // launch timing reset, the Page Reader, the Reviewer and the worktree call.
   const cStart = js.indexOf('async function createAgent()');
-  const body = js.slice(cStart, js.indexOf('\nboot();', cStart));
+  // S47: createAgent's body only; its worktree launch (cc.newAgent and openInAppTerminal) now lives in
+  // launchWorktreeAgent, which crews share, so the gate must come before that call.
+  const body = js.slice(cStart, js.indexOf('\n}\n', cStart));
   const gate = body.indexOf("pauseAll.refuseStart('a new agent')");
   assert.ok(gate > -1);
-  for (const step of ['launchVideoScout(', 'resetCreateAgentTiming(', 'cc.pageReaderPrepare(', 'launchReviewer(', 'cc.newAgent(', 'cc.verifyFence(', 'openInAppTerminal(']) {
+  for (const step of ['launchVideoScout(', 'resetCreateAgentTiming(', 'cc.pageReaderPrepare(', 'launchReviewer(', 'launchWorktreeAgent(', 'cc.verifyFence(', 'openInAppTerminal(']) {
     assert.ok(body.indexOf(step) > gate, `the Pause all gate comes before ${step}`);
   }
 });
