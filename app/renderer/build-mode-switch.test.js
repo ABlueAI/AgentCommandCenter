@@ -170,6 +170,14 @@ async function rereads() {
   for (const f of win.listeners.focus || []) f();
   await tick();
   assert(gets === 3 && btn.textContent === 'Off until 2026-12-20', 'focus reads it again too');
+  const logged = [];
+  const doc2 = fakeDoc();
+  const t2 = [];
+  const noticed = view({ notice: 'Full tilt ended on 2026-12-16; the mode dropped to steady.' });
+  S.mount(doc2, doc2.createElement('div'), { buildModeGet: async () => noticed, buildModeSet: async () => noticed }, () => 'Repo', (l) => logged.push(l), { setInterval: (f) => { t2.push(f); }, window: null });
+  await tick();
+  for (let i = 0; i < 5; i++) { t2[0](); await tick(); }
+  assert(logged.length === 1 && /Full tilt ended/.test(logged[0]), 'the same notice read every minute is logged once, not once a minute');
   const src = fs.readFileSync(path.join(__dirname, 'build-mode-switch.js'), 'utf8');
   assert(/const REREAD_MS = 60 \* 1000;/.test(src), 'the real switch reads again every minute');
 }

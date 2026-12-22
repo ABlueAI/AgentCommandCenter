@@ -88,6 +88,7 @@
     doc.body.appendChild(dlg);
 
     let current = null;
+    let lastLogged = null;
     function syncEnds() {
       const m = MODES.find((x) => x.id === select.value);
       endsLabel.hidden = !(m && m.endRequired);
@@ -107,6 +108,10 @@
       try { r = await api.buildModeGet(repo); } catch (e) { r = { ok: false, error: 'the request failed' }; }
       if (repo !== getRepo()) return; // the repository changed while this read was in flight
       show(r);
+      // Read every minute: log a notice or a failure only when it differs from the last one logged.
+      const key = JSON.stringify([repo, r && r.ok === true, r && r.line, r && r.notice, r && r.error]);
+      if (key === lastLogged) return;
+      lastLogged = key;
       if (!r || r.ok !== true) say(`[build-mode] the mode for ${cut(repo, 100)} could not be read (${cut(r && r.error ? r.error : 'no answer', 80)})\n`);
       else if (r.notice) say(`[build-mode] ${cut(repo, 100)}: ${cut(r.line, 60)} (${cut(r.notice, 200)})\n`);
     }

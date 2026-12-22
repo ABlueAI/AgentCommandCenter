@@ -518,6 +518,15 @@ for (const [block, text, label] of usageMustHave) assert(block.includes(text), `
     && rule.includes('in its "Decisions Blue must make" line with the recommendation "tell the main chat to set the sweeper back to its default schedule"')
     && rule.includes('that is an edit to its body, not a push'),
     'sweeper schedule check (#522, review run 1): the notice also reaches Blue through the status PR he reads, not only the fire\'s report');
+  assert(rule.includes('unless the build mode is full tilt: the latest read-back under "Build modes" in docs/SWEEPER.md "Schedule" names full tilt with an end date the kept date hasn\'t passed, on `main` or in an open PR from a branch in this repository, opened by an agent login, that adds that read-back')
+    && rule.includes('unless the build mode is full tilt or this fire was started by hand, an hourly schedule was never set back'),
+    'sweeper schedule check (S95): an hourly fire in a recorded full tilt, merged or in an open read-back PR, is no false alarm');
+  {
+    const schedAt2 = sweeper.indexOf('## Schedule (');
+    const sched2 = schedAt2 === -1 ? '' : sweeper.slice(schedAt2, sweeper.indexOf('\n## ', schedAt2 + 1));
+    assert(sched2.includes('A\n  main chat that can\'t read the mode sets the schedule back to the 6-hour default (never carrying\n  on hourly in the last mode it read)'),
+      'sweeper "Schedule" (S95): a main chat that can\'t read the mode sets the 6-hour default');
+  }
   assert(rule.includes('every job runs as usual') && rule.includes('never reads this file, so it can\'t add the line')
     && rule.includes('a stretch with no changes shows nothing'),
     'sweeper schedule check (#522): it skips no job, and it states the idle-fire gap');
