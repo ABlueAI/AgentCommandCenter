@@ -68,6 +68,7 @@ function makeApp(worktreesByRepo) {
     state: { repo: '', githubUrl: '', worktrees: [], agentPrs: null, agentGroupsOpen: new Set() },
     repoChangeGeneration: 0, worktreeRefreshGeneration: 0, agentRefreshFailedFor: '',
     shell: null, refreshEmblemRail() {}, aquariumSync() {}, savePreference: async () => {},
+    appsView: { refresh: async () => {} }, // S96: the Connected apps screen follows the project (not under test here)
     appendLog() {},
     $: (sel) => { if (!elements.has(sel)) elements.set(sel, fakeElement()); return elements.get(sel); },
     document: { createElement: () => fakeElement() },

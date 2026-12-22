@@ -109,7 +109,36 @@
     return true;
   }
 
-  const api = { AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, SWITCHED_TITLE, NOT_SWITCHED_PREFIX, MAX_BRANCH, describeTags, mountTags, launchNotice, markModeSwitch };
+  // S96: every pane's header names the connected apps that are on, or says "apps off". Only an apps
+  // pane (opened by Blue's own click) has any; its labels come from main's answer, never the page.
+  const APPS_OFF_TITLE = 'Connected apps are off in this pane: no account connector and no MCP server but Mako\'s own';
+  const APPS_ON_TITLE = 'Connected apps on in this pane only: read and make drafts; anything else is refused. Closing the pane turns them off.';
+  const MAX_APPS_TEXT = 60;
+  function appsText(labels) {
+    const names = Array.isArray(labels) ? labels.map((l) => clean(l, 40)).filter(Boolean) : [];
+    return names.length ? clean(`apps: ${names.join(', ')}`, MAX_APPS_TEXT) : '';
+  }
+  function describeAppsTag(opts) {
+    const o = opts || {};
+    if (o.appsPane === true) {
+      const text = appsText(o.apps);
+      return { cls: 'apps-tag apps-on', text: text || 'apps: starting', title: text ? `${APPS_ON_TITLE} (${appsText(o.apps).slice(6)})` : 'The apps pane is starting' };
+    }
+    return { cls: 'apps-tag apps-off', text: 'apps off', title: APPS_OFF_TITLE };
+  }
+  // After main starts the apps pane: its tag names the apps main turned on. Returns true when found.
+  function markApps(head, labels) {
+    if (!head || typeof head.querySelector !== 'function') return false;
+    const tag = head.querySelector('.apps-tag');
+    if (!tag) return false;
+    const text = appsText(labels);
+    tag.textContent = text || 'apps off';
+    tag.className = `pane-tag apps-tag ${text ? 'apps-on' : 'apps-off'}`;
+    tag.setAttribute('title', text ? `${APPS_ON_TITLE} (${text.slice(6)})` : APPS_OFF_TITLE);
+    return true;
+  }
+
+  const api = { APPS_OFF_TITLE, APPS_ON_TITLE, describeAppsTag, markApps, AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, SWITCHED_TITLE, NOT_SWITCHED_PREFIX, MAX_BRANCH, describeTags, mountTags, launchNotice, markModeSwitch };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccPaneHeader = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);

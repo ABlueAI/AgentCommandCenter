@@ -17,8 +17,8 @@
 
 const path = require('node:path');
 
-const GESTURE_MS = 1500;
-const PANE_KEY = /^apps-[0-9]{1,6}$/;
+const GESTURE_MS = 3000;
+const PANE_KEY = /^apps-pty[0-9]{1,6}$/; // 'apps-' + main's pane id (pty-reserve: 'pty<n>')
 const REQUEST_KEYS = ['repo', 'cols', 'rows'];
 const SAVE_KEYS = ['repo', 'apps', 'driveFolderLink'];
 
@@ -70,7 +70,9 @@ function createAppsPane(deps) {
   }
 
   // ---- the project ------------------------------------------------------------------------------
-  function checkRepo(repo) {
+  // `reading`: the screen may read the choice of any project folder in the projects root while the
+  // new selection is still being saved; a save or an open needs the selected project itself.
+  function checkRepo(repo, reading = false) {
     if (typeof repo !== 'string' || !repo || repo.length > 1000 || /[\0\r\n]/.test(repo) || !path.isAbsolute(repo)) {
       refuse('Mako needs the selected project to open the apps pane.');
     }
@@ -85,8 +87,13 @@ function createAppsPane(deps) {
       if (error instanceof AppsPaneRefusal) throw error;
       refuse("Mako couldn't find the project folder.");
     }
-    if (!realSelected || fold(real) !== fold(realSelected)) refuse('The apps pane opens only for the project selected in Mako.');
-    return real;
+    if (realSelected && fold(real) === fold(realSelected)) return real;
+    if (reading) {
+      let realRoot = null;
+      try { realRoot = projectsRoot() ? fsx.realpathSync(projectsRoot()) : null; } catch { realRoot = null; }
+      if (realRoot && within(real, realRoot) && fold(real) !== fold(realRoot)) return real;
+    }
+    refuse('The apps pane opens only for the project selected in Mako.');
   }
 
   function knownApps(ticked) {
@@ -95,7 +102,7 @@ function createAppsPane(deps) {
 
   async function getChoice(repo) {
     try {
-      const project = checkRepo(repo);
+      const project = checkRepo(repo, true);
       const profile = await profiles.loadProfile({ storeDir, projectPath: project });
       return {
         ok: true,
@@ -162,6 +169,7 @@ function createAppsPane(deps) {
       checkRequest(req);
       const project = checkRepo(req.repo);
       const profile = await profiles.loadProfile({ storeDir, projectPath: project });
+      if (profile.state === 'none') refuse('No app is ticked for this project. Tick one and try again.');
       if (profile.state !== 'ok') refuse(profile.notice || 'The saved choice of apps could not be read, so the apps pane stays closed.');
       if (!Array.isArray(profile.apps) || profile.apps.length === 0) refuse('No app is ticked for this project. Tick one and try again.');
       const apps = profile.apps.map((id) => policy.getApp(id) || refuse(`Mako doesn't know the app "${String(id).slice(0, 40)}".`));

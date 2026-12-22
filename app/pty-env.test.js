@@ -873,7 +873,13 @@ process.stdout.write('\n-- production main-process wiring --\n');
   deepEqual(mainFencedRoles, [...FENCED_ROLES],
     'the complete-role matrix stays synchronized with main.js FENCED_ROLES');
   const spawnMatches = mainSrc.match(/\bpty\.spawn\(/g) || [];
-  assert(spawnMatches.length === 1, 'main.js has exactly one pty.spawn sink');
+  // S96: two sinks, each with its own environment from buildPtyEnv: pty-start, and the apps pane
+  // (apps-pane-open), which starts Claude Code directly with the apps pane's Tier 1 environment.
+  assert(spawnMatches.length === 2, 'main.js has exactly two pty.spawn sinks: pty-start and the apps pane');
+  const appsSink = mainSrc.slice(mainSrc.indexOf("handleTrustedIpc('apps-pane-open'"), mainSrc.indexOf("ipcMain.handle('pty-reserve'"));
+  assert(/const env = buildPtyEnv\(\{ baseEnv: process\.env, fencedRole: false, videoScout: false, paneStatusEnv: \{\}, appsPane: true \}\);/.test(appsSink)
+    && /pty\.spawn\(prepared\.exe, prepared\.args, \{[^}]*env \}\)/.test(appsSink) && (appsSink.match(/\bpty\.spawn\(/g) || []).length === 1,
+  'S96: the apps pane sink receives its own buildPtyEnv output (Tier 1, no token, apps-pane entries)');
   // FENCE COMPLETION re-anchor. The fence decision is no longer RE-DERIVED from renderer fields at
   // this sink; it is the single main-owned classification computed once by the pty-start authority.
   // The intent of this assertion is unchanged and its guarantee is STRICTLY STRONGER: the positive

@@ -195,6 +195,7 @@ function terminals({ trusted = true, write, resize, kill } = {}) {
     processTree: { killTree: (pid, done) => treeKills.push({ pid, done }) },
     videoScoutRunIds: { remove() {} },
     paneStatus: { releasePane() {} },
+    releaseAppsPane() {}, // S96: an apps pane's files go on close (not under test here)
     admissionEnabled: false,
     admissionIpc: null,
     stopPaneSession: (...args) => retired.push(args),

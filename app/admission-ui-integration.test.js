@@ -496,7 +496,10 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
     const openEnd = appJs.indexOf('// ---- Dockview layout engine scripts', openStart);
     assert(openStart >= 0 && openEnd > openStart, 'the real openInAppTerminal production function is pinned');
     const productionOpen = appJs.slice(openStart, openEnd);
-    const ptyStartAt = productionOpen.indexOf('const startResult = cc.ptyStart(');
+    // S96: the apps pane takes main's apps-pane-open instead; every other launch still calls ptyStart.
+    const ptyStartAt = productionOpen.indexOf(': cc.ptyStart(id, {');
+    assert(productionOpen.indexOf('const startResult = appsPane\n    ? cc.appsPaneOpen(id, { repo: appsPane.repo, cols: term.cols, rows: term.rows })\n    : cc.ptyStart(id, {') !== -1,
+      'S96: the one start call is the apps pane\'s open or the ordinary ptyStart, never both');
     const settlementAt = productionOpen.indexOf('Promise.resolve(startResult).then(');
     const successGate = "if (res?.ok !== true || res.id !== id) { onStartFailed('unexpected-response', true); return; }";
     const successGateAt = productionOpen.indexOf(successGate, settlementAt);
@@ -560,6 +563,7 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
         runMain(`${mainRetire}\n${mainClose}`, {
           ipcMain: { on: (_channel, cb) => cb(null, 'pty1') }, processTree: { killTree() {} },
           videoScoutRunIds: { remove() {} }, stopPaneSession() {}, sessionMemoryMod: { STOP_REASON },
+          releaseAppsPane() {}, // S96: an apps pane's files go on close (not under test here)
           ipcSenderRefusal: () => false, refusePty() { throw new Error('the close was refused'); },
           startedPaneIds: new Set(['pty1']), pendingPaneIds: new Set(),
         });

@@ -95,7 +95,7 @@ const drive = policy.getApp('google-drive');
 const guard = {
   nodeExe: 'C:\\Program Files\\nodejs\\node.exe',
   guardScript: 'C:\\Program Files\\Mako\\scripts\\hooks\\connector-guard.js',
-  listFile: 'C:\\Users\\b\\AppData\\Roaming\\Mako\\connected-apps\\lists\\apps-7.json',
+  listFile: 'D:\\MakoData\\connected-apps\\lists\\apps-7.json',
   paneId: 'apps-7',
   listSha256: 'a'.repeat(64),
 };
@@ -145,7 +145,7 @@ const guard = {
   assert(cl.driveFolderIdFromLink(`https://drive.google.com/drive/u/0/folders/${id}?usp=sharing`) === id, 'drive link: with an account number and a query');
   assert(cl.driveFolderIdFromLink(` ${id} `) === id, 'drive link: a bare id');
   for (const bad of ['', 'http://drive.google.com/drive/folders/' + id, 'https://evil.example/drive/folders/' + id,
-    'https://drive.google.com/file/d/' + id, 'https://user@drive.google.com/drive/folders/' + id, 'short', null, 'https://drive.google.com/drive/folders/' + id + '/x']) {
+    'https://drive.google.com/file/d/' + id, 'https://drive.google.com:444/drive/folders/' + id, 'short', null, 'https://drive.google.com/drive/folders/' + id + '/x']) {
     assert(cl.driveFolderIdFromLink(bad) === null, `drive link: ${JSON.stringify(bad)} is refused`);
   }
 }

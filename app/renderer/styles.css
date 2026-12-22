@@ -177,6 +177,19 @@ select {
 .quick-links-status { min-height: 15px; color: var(--muted); font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; }
 .quick-links-status.ql-error { color: var(--danger); }
 
+/* ---- S96: Connected apps (sidebar) ---- */
+.connected-apps { display: flex; flex-direction: column; gap: 5px; }
+.apps-project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apps-list { display: flex; flex-direction: column; gap: 3px; }
+.apps-row { display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+.apps-row input { margin: 0; accent-color: var(--accent); }
+.apps-folder { color: var(--muted); font-size: 10.5px; }
+.apps-link { width: 100%; min-width: 0; box-sizing: border-box; }
+.apps-status { min-height: 15px; color: var(--muted); font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.apps-status-ok { color: var(--accent); }
+.apps-status-warn { color: var(--mk-composer-ink, #f0c060); }
+.apps-status-error { color: var(--danger); }
+
 /* ---- controlled-run turn admission bar (Terminals tab) ----
    The host is EMPTY unless a controlled run is configured, and an empty flex/blank div occupies no
    space, so with no run the Terminals tab lays out exactly as it did before. Only `.admission-bar` —
@@ -642,6 +655,9 @@ input:focus { outline: none; border-color: var(--accent); }
 .auth-unknown { color: var(--mk-status-needs, #ff6b6b); }
 /* #510: Mako couldn't switch a High pane to auto mode. */
 .auth-unconfirmed { color: var(--mk-status-needs, #ff6b6b); border-color: currentColor; }
+/* S96: the apps tag. Off is quiet; on is loud, so an apps pane is never mistaken for another. */
+.apps-off { opacity: 0.75; }
+.apps-on { color: var(--mk-composer-ink, #f0c060); border-color: currentColor; font-weight: 600; max-width: 32ch; }
 
 /* S19: the panes and the right panel. The panel shows only in the three-tab layout's control room,
    on a window at least 1280 px wide. */

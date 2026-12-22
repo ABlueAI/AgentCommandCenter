@@ -3009,6 +3009,108 @@ function refusePty(channel, reason) {
   return { ok: false, error: reason };
 }
 
+// ---- S96: THE APPS PANE ----------------------------------------------------------------------
+// Claude Code in a Mako-owned folder with only the apps ticked for the selected project, their read
+// and draft tools, and S99's guard on every `mcp__` call (app/apps-pane.js, app/connector-launch.js,
+// docs/CONNECTED-APPS.md). Only Blue's own click opens it; the window sends the repository alone and
+// main reads the saved choice itself. It runs Claude Code directly (no PowerShell): it has no shell.
+const { createAppsPane } = require('./apps-pane');
+const connectorProfiles = require('./connector-profiles');
+const connectorPolicy = require('./connector-policy');
+const CONNECTOR_GUARD = path.join(SCRIPTS_DIR, 'hooks', 'connector-guard.js');
+// Read once at startup and run from a per-pane copy in user data, so an edit to the tracked file
+// while Mako runs can't change the guard a pane uses. Missing: every apps pane refuses visibly.
+let connectorGuardSource = null;
+try { connectorGuardSource = fs.readFileSync(CONNECTOR_GUARD); }
+catch { tlog('apps pane: the connected-apps guard (scripts/hooks/connector-guard.js) is missing', 'error'); }
+let appsPaneInstance = null;
+function appsPaneController() {
+  appsPaneInstance ??= createAppsPane({
+    userDataDir: app.getPath('userData'),
+    profiles: connectorProfiles,
+    policy: connectorPolicy,
+    connectorLaunch,
+    fsx: fs,
+    sha256: (bytes) => crypto.createHash('sha256').update(bytes).digest('hex'),
+    randomHex: () => crypto.randomBytes(8).toString('hex'),
+    guardSource: connectorGuardSource,
+    resolveNode: () => helpers.resolve('node'),
+    resolveClaude: () => helpers.resolve('claude'),
+    readClaudeVersion: (exe) => new Promise((resolve, reject) => {
+      helpers.execFile(exe, ['--version'], {
+        timeout: 15000, windowsHide: true, maxBuffer: 4096,
+        env: { ...buildPtyEnv({ baseEnv: process.env, fencedRole: true, videoScout: false, paneStatusEnv: {} }) },
+      }, (error, stdout) => (error ? reject(error) : resolve(String(stdout))));
+    }),
+    selectedRepo: () => loadSettings().selectedRepo || '',
+    projectsRoot: () => loadSettings().projectsRoot || '',
+  });
+  return appsPaneInstance;
+}
+// Apps panes by Mako pane id, for the close path.
+const appsPaneIds = new Map();
+function refuseAppsPane(id, message) {
+  pendingPaneIds.delete(id);
+  const line = `Apps pane refused: ${message}`;
+  tlog(line);
+  if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
+  return { ok: false, error: message };
+}
+function releaseAppsPane(id) {
+  const key = appsPaneIds.get(id);
+  if (!key) return;
+  appsPaneIds.delete(id);
+  const released = appsPaneController().release(key);
+  if (!released.ok) {
+    tlog(`apps pane: ${released.error}`, 'error');
+    if (win && !win.isDestroyed()) win.webContents.send('main-error', `Apps pane: ${released.error}`);
+  }
+}
+// Closing ends its apps: the list and folder go whichever way the process ended.
+function onAppsPaneExit(id, p) {
+  pendingPaneKills.delete(p);
+  releaseAppsPane(id);
+  if (ptys.get(id) !== p) return;
+  ptys.delete(id);
+  if (win && !win.isDestroyed()) win.webContents.send('pty-exit', { id });
+}
+handleTrustedIpc('apps-choice-get', (repo) => appsPaneController().getChoice(repo));
+handleTrustedIpc('apps-choice-save', (req) => appsPaneController().saveChoice(req));
+handleTrustedIpc('apps-pane-open', async (id, req) => {
+  // The gesture is taken first, before any wait, so it belongs to this request alone.
+  if (!appsPaneController().takeGesture('open')) {
+    return refuseAppsPane(id, 'Only your own click on "Open apps pane" in Mako opens the apps pane.');
+  }
+  if (!pendingPaneIds.has(id)) return refuseAppsPane(id, 'Mako has no reserved pane for it.');
+  if (ptys.has(id) || appsPaneIds.has(id)) return refuseAppsPane(id, 'That pane is already running.');
+  const key = `apps-${id}`;
+  const prepared = await appsPaneController().prepare(req, key);
+  if (!prepared.ok) return refuseAppsPane(id, prepared.error);
+  if (!pendingPaneIds.delete(id)) {
+    appsPaneController().release(key);
+    return refuseAppsPane(id, 'The pane was closed before it started.');
+  }
+  // No pane-status enrolment, no agent git identity, no token: Tier 1, the scrub and the apps
+  // pane's own entries only (pty-env.js, appsPane).
+  const env = buildPtyEnv({ baseEnv: process.env, fencedRole: false, videoScout: false, paneStatusEnv: {}, appsPane: true });
+  let p;
+  try {
+    p = pty.spawn(prepared.exe, prepared.args, { name: 'xterm-256color', cols: req.cols, rows: req.rows, cwd: prepared.cwd, env });
+  } catch {
+    appsPaneController().release(key);
+    return refuseAppsPane(id, "Claude Code didn't start.");
+  }
+  ptys.set(id, p);
+  startedPaneIds.add(id);
+  appsPaneIds.set(id, key);
+  tlog(`apps pane: started with ${prepared.labels.length} app(s), Claude Code ${prepared.version}`);
+  p.onData((data) => {
+    if (ptys.get(id) === p && win && !win.isDestroyed()) win.webContents.send('pty-data', { id, data });
+  });
+  p.onExit(() => onAppsPaneExit(id, p));
+  return { ok: true, id, apps: prepared.labels.slice() };
+});
+
 ipcMain.handle('pty-reserve', (e) => {
   if (ipcSenderRefusal('pty-reserve', e)) return { ok: false, error: 'untrusted-sender' };
   if (ptyRendererUnavailable) return refusePty('pty-reserve', 'renderer-navigating');
@@ -3440,107 +3542,6 @@ function retirePtyPane(id, stopReason) {
   // S08: last, after the kill is started, so recording can never block it.
   stopPaneSession(id, stopReason);
 }
-
-// ---- S96: THE APPS PANE ----------------------------------------------------------------------
-// Claude Code in a Mako-owned folder with only the apps ticked for the selected project, their read
-// and draft tools, and S99's guard on every `mcp__` call (app/apps-pane.js, app/connector-launch.js,
-// docs/CONNECTED-APPS.md). Only Blue's own click opens it; the window sends the repository alone and
-// main reads the saved choice itself. It runs Claude Code directly (no PowerShell): it has no shell.
-const { createAppsPane } = require('./apps-pane');
-const connectorProfiles = require('./connector-profiles');
-const connectorPolicy = require('./connector-policy');
-const CONNECTOR_GUARD = path.join(SCRIPTS_DIR, 'hooks', 'connector-guard.js');
-// Read once at startup and run from a per-pane copy in user data, so an edit to the tracked file
-// while Mako runs can't change the guard a pane uses. Missing: every apps pane refuses visibly.
-let connectorGuardSource = null;
-try { connectorGuardSource = fs.readFileSync(CONNECTOR_GUARD); }
-catch { tlog('apps pane: the connected-apps guard (scripts/hooks/connector-guard.js) is missing', 'error'); }
-let appsPaneInstance = null;
-function appsPaneController() {
-  appsPaneInstance ??= createAppsPane({
-    userDataDir: app.getPath('userData'),
-    profiles: connectorProfiles,
-    policy: connectorPolicy,
-    connectorLaunch,
-    fsx: fs,
-    sha256: (bytes) => crypto.createHash('sha256').update(bytes).digest('hex'),
-    randomHex: () => crypto.randomBytes(8).toString('hex'),
-    guardSource: connectorGuardSource,
-    resolveNode: () => helpers.resolve('node'),
-    resolveClaude: () => helpers.resolve('claude'),
-    readClaudeVersion: (exe) => new Promise((resolve, reject) => {
-      helpers.execFile(exe, ['--version'], {
-        timeout: 15000, windowsHide: true, maxBuffer: 4096,
-        env: { ...buildPtyEnv({ baseEnv: process.env, fencedRole: true, videoScout: false, paneStatusEnv: {} }) },
-      }, (error, stdout) => (error ? reject(error) : resolve(String(stdout))));
-    }),
-    selectedRepo: () => loadSettings().selectedRepo || '',
-    projectsRoot: () => loadSettings().projectsRoot || '',
-  });
-  return appsPaneInstance;
-}
-// Apps panes by Mako pane id, for the close path.
-const appsPaneIds = new Map();
-function refuseAppsPane(id, message) {
-  pendingPaneIds.delete(id);
-  const line = `Apps pane refused: ${message}`;
-  tlog(line);
-  if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
-  return { ok: false, error: message };
-}
-function releaseAppsPane(id) {
-  const key = appsPaneIds.get(id);
-  if (!key) return;
-  appsPaneIds.delete(id);
-  const released = appsPaneController().release(key);
-  if (!released.ok) {
-    tlog(`apps pane: ${released.error}`, 'error');
-    if (win && !win.isDestroyed()) win.webContents.send('main-error', `Apps pane: ${released.error}`);
-  }
-}
-handleTrustedIpc('apps-choice-get', (repo) => appsPaneController().getChoice(repo));
-handleTrustedIpc('apps-choice-save', (req) => appsPaneController().saveChoice(req));
-handleTrustedIpc('apps-pane-open', async (id, req) => {
-  // The gesture is taken first, before any wait, so it belongs to this request alone.
-  if (!appsPaneController().takeGesture('open')) {
-    return refuseAppsPane(id, 'Only your own click on "Open apps pane" in Mako opens the apps pane.');
-  }
-  if (!pendingPaneIds.has(id)) return refuseAppsPane(id, 'Mako has no reserved pane for it.');
-  if (ptys.has(id) || appsPaneIds.has(id)) return refuseAppsPane(id, 'That pane is already running.');
-  const key = `apps-${id}`;
-  const prepared = await appsPaneController().prepare(req, key);
-  if (!prepared.ok) return refuseAppsPane(id, prepared.error);
-  if (!pendingPaneIds.delete(id)) {
-    appsPaneController().release(key);
-    return refuseAppsPane(id, 'The pane was closed before it started.');
-  }
-  // No pane-status enrolment, no agent git identity, no token: Tier 1, the scrub and the apps
-  // pane's own entries only (pty-env.js, appsPane).
-  const env = buildPtyEnv({ baseEnv: process.env, fencedRole: false, videoScout: false, paneStatusEnv: {}, appsPane: true });
-  let p;
-  try {
-    p = pty.spawn(prepared.exe, prepared.args, { name: 'xterm-256color', cols: req.cols, rows: req.rows, cwd: prepared.cwd, env });
-  } catch {
-    appsPaneController().release(key);
-    return refuseAppsPane(id, "Claude Code didn't start.");
-  }
-  ptys.set(id, p);
-  startedPaneIds.add(id);
-  appsPaneIds.set(id, key);
-  tlog(`apps pane: started with ${prepared.labels.length} app(s), Claude Code ${prepared.version}`);
-  p.onData((data) => {
-    if (ptys.get(id) === p && win && !win.isDestroyed()) win.webContents.send('pty-data', { id, data });
-  });
-  p.onExit(() => {
-    pendingPaneKills.delete(p);
-    // Closing ends its apps: the list and folder go whichever way the process ended.
-    releaseAppsPane(id);
-    if (ptys.get(id) !== p) return;
-    ptys.delete(id);
-    if (win && !win.isDestroyed()) win.webContents.send('pty-exit', { id });
-  });
-  return { ok: true, id, apps: prepared.labels.slice() };
-});
 
 ipcMain.on('pty-kill', (e, id) => {
   if (ipcSenderRefusal('pty-kill', e)) return;

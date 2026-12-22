@@ -98,6 +98,17 @@
         </div>
       </div>
 
+      <!-- S96: connected apps. Every pane is apps off; this button alone opens an apps pane. -->
+      <div class="group connected-apps" aria-labelledby="appsTitle">
+        <div class="group-title" id="appsTitle">Connected apps</div>
+        <div id="appsProject" class="apps-project muted small">Select a project first.</div>
+        <div id="appsList" class="apps-list"></div>
+        <label class="apps-folder" for="appsDriveLink">Drive folder for drafts</label>
+        <input id="appsDriveLink" class="apps-link" type="text" placeholder="Paste the Drive folder link, then Enter" autocomplete="off" spellcheck="false" disabled />
+        <button id="appsPaneOpen" class="action" type="button" disabled>🔌 Open apps pane</button>
+        <div id="appsStatus" class="apps-status" role="status" aria-live="polite"></div>
+      </div>
+
       <div class="group quick-links" aria-labelledby="quickLinksTitle">
         <div class="group-title" id="quickLinksTitle">
           Quick Links
@@ -435,6 +446,7 @@
   <script src="library-view.js"></script>
   <script src="report-followup.js"></script>
   <script src="quick-links-view.js"></script>
+  <script src="apps-view.js"></script>
   <script src="usage-view.js"></script>
   <!-- MAIN-OWNED TURN ADMISSION BUDGET view. Loading it is inert: it only publishes a factory. app.js
        calls that factory ONLY when `window.ccAdmission` exists, so with no controlled run configured

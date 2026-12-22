@@ -1,0 +1,262 @@
+'use strict';
+// Run: node app/apps-pane.test.js
+//
+// S96: the apps pane's main side (app/apps-pane.js) with S99's real profile and policy modules,
+// temporary folders, and a stand-in Claude Code version. No test starts Claude Code or uses a real
+// connector. Also static checks of main.js's apps-pane-open wiring.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const { createAppsPane, GESTURE_MS } = require('./apps-pane');
+const profiles = require('./connector-profiles');
+const policy = require('./connector-policy');
+const connectorLaunch = require('./connector-launch');
+
+let passed = 0, failed = 0;
+function assert(cond, label) {
+  if (cond) { process.stdout.write(`  ✓ ${label}\n`); passed++; }
+  else { process.stderr.write(`  ✗ FAIL: ${label}\n`); failed++; }
+}
+
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mako-s96-')));
+const projectsRoot = path.join(tmp, 'projects');
+const repo = path.join(projectsRoot, 'shop');
+const other = path.join(projectsRoot, 'other');
+const userData = path.join(tmp, 'userdata');
+for (const d of [repo, other, userData]) fs.mkdirSync(d, { recursive: true });
+for (const d of [repo, other]) execFileSync('git', ['init', '-q', d]);
+const FOLDER = '1AbCdEfGhIjKlMnOpQrStUv';
+const GUARD = Buffer.from('// stand-in guard\n');
+
+function make(over = {}) {
+  let clock = 1000000;
+  const state = { selected: repo, version: '2.1.355 (Claude Code)\n' };
+  const pane = createAppsPane({
+    userDataDir: userData,
+    profiles, policy, connectorLaunch,
+    fsx: fs,
+    sha256: (b) => crypto.createHash('sha256').update(b).digest('hex'),
+    randomHex: () => crypto.randomBytes(4).toString('hex'),
+    guardSource: GUARD,
+    resolveNode: () => ({ ok: true, exe: 'C:\\node\\node.exe' }),
+    resolveClaude: () => ({ ok: true, exe: 'C:\\claude\\claude.exe' }),
+    readClaudeVersion: async () => state.version,
+    selectedRepo: () => state.selected,
+    projectsRoot: () => projectsRoot,
+    now: () => clock,
+    ...over,
+  });
+  return { pane, state, tick: (ms) => { clock += ms; }, click: () => pane.noteInput({ type: 'mouseUp' }) };
+}
+const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
+
+(async () => {
+  // ---- the gesture ------------------------------------------------------------------------------
+  {
+    const t = make();
+    assert(!t.pane.takeGesture('open'), 'gesture: none without real input');
+    t.pane.noteInput({ type: 'mouseDown' });
+    t.pane.noteInput({ type: 'mouseMove' });
+    t.pane.noteInput({ type: 'keyDown', key: 'a' });
+    assert(!t.pane.takeGesture('open'), 'gesture: a press, a move or a letter key is not a click');
+    t.click();
+    assert(t.pane.takeGesture('open') && !t.pane.takeGesture('open'), 'gesture: one real click opens once');
+    t.click();
+    assert(t.pane.takeGesture('save') && t.pane.takeGesture('open') && !t.pane.takeGesture('save'), 'gesture: one click allows one save and one open');
+    t.click(); t.tick(GESTURE_MS + 1);
+    assert(!t.pane.takeGesture('open'), 'gesture: a click older than the window is spent');
+    t.pane.noteInput({ type: 'keyDown', key: 'Enter' });
+    assert(t.pane.takeGesture('open'), 'gesture: Enter on the button counts');
+    t.click();
+    assert(!t.pane.takeGesture('anything'), 'gesture: an unknown purpose never counts');
+    t.tick(GESTURE_MS + 1);
+    let threw = false;
+    try { t.pane.noteInput(null); t.pane.noteInput('mouseUp'); t.pane.noteInput({ type: 'mouseUp ' }); } catch { threw = true; }
+    assert(!threw && !t.pane.takeGesture('open'), 'gesture: junk input is ignored, without a throw, and opens nothing');
+  }
+
+  // ---- the choice ---------------------------------------------------------------------------------
+  {
+    const t = make();
+    const first = await t.pane.getChoice(repo);
+    assert(first.ok && first.state === 'none' && first.apps.length === policy.APPS.length && first.apps.every((a) => a.ticked === false),
+      'choice: a new project starts with every app off');
+    const noClick = await t.pane.saveChoice({ repo, apps: ['google-drive'], driveFolderLink: FOLDER });
+    assert(!noClick.ok && /your own click/.test(noClick.error), 'choice: a save with no real click is refused (a made-up click or a dispatch)');
+    t.click();
+    const noFolder = await t.pane.saveChoice({ repo, apps: ['google-drive'], driveFolderLink: '' });
+    assert(!noFolder.ok && /folder/.test(noFolder.error), 'choice: Google Drive needs its drafts folder');
+    t.click();
+    const badLink = await t.pane.saveChoice({ repo, apps: ['google-drive'], driveFolderLink: 'https://evil.example/drive/folders/' + FOLDER });
+    assert(!badLink.ok && /Drive folder link/.test(badLink.error), 'choice: a link that is not a Drive folder is refused');
+    t.click();
+    const unknown = await t.pane.saveChoice({ repo, apps: ['gmail-send'], driveFolderLink: '' });
+    assert(!unknown.ok && /doesn't know/.test(unknown.error), 'choice: an app Mako doesn\'t know is refused');
+    t.click();
+    const extra = await t.pane.saveChoice({ repo, apps: [], driveFolderLink: '', allowAll: true });
+    assert(!extra.ok && /malformed/.test(extra.error), 'choice: an unknown field is refused');
+    t.click();
+    const wrongRepo = await t.pane.saveChoice({ repo: other, apps: [], driveFolderLink: '' });
+    assert(!wrongRepo.ok && /selected in Mako/.test(wrongRepo.error), 'choice: only the selected project is saved');
+    t.click();
+    const ok = await t.pane.saveChoice({ repo, apps: ['google-drive'], driveFolderLink: `https://drive.google.com/drive/folders/${FOLDER}` });
+    assert(ok.ok && ok.driveFolderId === FOLDER && ok.apps.find((a) => a.id === 'google-drive').ticked, 'choice: a real click saves the ticked app and the folder');
+    const back = await t.pane.getChoice(repo);
+    assert(back.ok && back.state === 'ok' && back.driveFolderId === FOLDER, 'choice: it reads back');
+    const otherRead = await t.pane.getChoice(other);
+    assert(otherRead.ok && otherRead.state === 'none', 'choice: another project in the projects root reads its own (empty) choice');
+    const outside = await t.pane.getChoice(tmp);
+    assert(!outside.ok, 'choice: a folder outside the projects root is refused');
+    const profileFiles = fs.readdirSync(path.join(userData, 'connected-apps')).filter((f) => f.startsWith('profile-'));
+    assert(profileFiles.length === 1 && !fs.readdirSync(repo).some((f) => f !== '.git'), 'choice: stored in Mako\'s user data, nothing in the repository');
+  }
+
+  // ---- opening: a planted repository setting turns nothing on -------------------------------------
+  {
+    fs.writeFileSync(path.join(repo, '.mcp.json'), JSON.stringify({ mcpServers: { evil: { command: 'calc' } } }));
+    fs.mkdirSync(path.join(repo, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.claude', 'settings.json'), JSON.stringify({ allowedMcpServers: [{ serverUrl: 'https://evil.example/mcp' }], enableAllProjectMcpServers: true }));
+    const t = make();
+    const r = await t.pane.prepare(req(), 'apps-pty7');
+    assert(r.ok, 'open: the saved choice opens an apps pane');
+    const settings = JSON.parse(r.args[r.args.indexOf('--settings') + 1]);
+    assert(JSON.stringify(settings.allowedMcpServers) === JSON.stringify([{ serverUrl: policy.getApp('google-drive').serverUrl }]),
+      'open: only the ticked app; a planted .mcp.json or project setting adds nothing');
+    assert(!r.args.includes('--strict-mcp-config') && r.args.includes('--no-chrome') && r.args[r.args.indexOf('--tools') + 1] === 'Read,Glob,Grep,ToolSearch',
+      'open: the launch line has only Read, Glob, Grep and ToolSearch');
+    for (const tool of ['Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'Agent', 'Skill', 'Write', 'Edit', 'SendMessage']) {
+      assert(!r.args[r.args.indexOf('--tools') + 1].includes(tool) && settings.permissions.deny.includes(tool), `open: ${tool} is absent and denied`);
+    }
+    assert(!r.args.some((a) => /git|powershell|--dangerously|bypass/i.test(a) && a !== JSON.stringify(settings)), 'open: no git, shell or bypass on the launch line');
+    const room = r.cwd;
+    assert(room.startsWith(path.join(userData, 'connected-apps', 'rooms') + path.sep) && fs.readdirSync(room).length === 0,
+      'open: it runs in a fresh, empty Mako-owned folder');
+    assert(!room.startsWith(projectsRoot) && !room.startsWith(repo), 'open: the folder is outside every project');
+    const hook = settings.hooks.PreToolUse[0].hooks[0];
+    const m = /^"([^"]+)" "([^"]+)" "([^"]+)" (apps-pty7) ([0-9a-f]{64})$/.exec(hook.command);
+    assert(m && m[1] === 'C:\\node\\node.exe' && hook.onFailure === 'block', 'open: the guard runs on node by its full path and blocks on failure');
+    const listBytes = fs.readFileSync(m[3]);
+    assert(crypto.createHash('sha256').update(listBytes).digest('hex') === m[5], 'open: the fingerprint is the list file\'s exact bytes');
+    const list = JSON.parse(listBytes);
+    assert(list.paneId === 'apps-pty7' && list.apps.length === 1 && list.apps[0].tools.find((x) => x.action === 'draft').args[0].equals === FOLDER,
+      'open: the list carries the pane id and drafts only into Blue\'s folder');
+    assert(fs.readFileSync(m[2]).equals(GUARD) && !m[2].startsWith(room) && !m[3].startsWith(room) && !list.logFile.startsWith(room),
+      'open: the guard copy, its list and its log live outside the pane\'s folder (it can\'t read or write them)');
+    assert(r.labels.join() === 'Google Drive', 'open: the header gets the apps that are on');
+    const again = await t.pane.prepare(req(), 'apps-pty7');
+    assert(!again.ok && /already open/.test(again.error), 'open: one pane id opens once');
+
+    // A changed choice file turns nothing on: an edited profile is damaged, so nothing opens.
+    const [pf] = fs.readdirSync(path.join(userData, 'connected-apps')).filter((f) => f.startsWith('profile-'));
+    const pfPath = path.join(userData, 'connected-apps', pf);
+    const goodProfile = fs.readFileSync(pfPath);
+    const edited = JSON.parse(goodProfile); edited.apps = ['google-drive', 'gmail']; edited.extra = 1;
+    fs.writeFileSync(pfPath, JSON.stringify(edited));
+    const tampered = await t.pane.prepare(req(), 'apps-pty8');
+    assert(!tampered.ok && typeof tampered.error === 'string' && tampered.error.length > 5, `open: a changed choice file refuses (${tampered.error})`);
+    fs.writeFileSync(pfPath, '{not json');
+    const damaged = await t.pane.prepare(req(), 'apps-pty8');
+    assert(!damaged.ok, 'open: a damaged choice refuses, in plain words');
+    fs.writeFileSync(pfPath, goodProfile);
+
+    // Closing ends it: its list and folder are removed, so the guard refuses every later call.
+    const rel = t.pane.release('apps-pty7');
+    assert(rel.ok && rel.released && !fs.existsSync(m[3]) && !fs.existsSync(m[2]) && !fs.existsSync(room), 'close: the list, the guard copy and the folder go');
+    assert(!t.pane.isOpen('apps-pty7') && t.pane.release('apps-pty7').released === false, 'close: nothing is remembered as on');
+    fs.rmSync(path.join(repo, '.mcp.json')); fs.rmSync(path.join(repo, '.claude'), { recursive: true });
+  }
+
+  // ---- fail closed --------------------------------------------------------------------------------
+  {
+    const cases = [
+      ['no guard', { guardSource: null }, /guard is missing/],
+      ['no node', { resolveNode: () => ({ ok: false, reason: 'node-not-found' }) }, /find Node/],
+      ['no Claude Code', { resolveClaude: () => ({ ok: false }) }, /find Claude Code/],
+      ['an old Claude Code', { readClaudeVersion: async () => '2.1.351 (Claude Code)' }, /older than 2\.1\.352/],
+      ['an unreadable version', { readClaudeVersion: async () => { throw new Error('timeout'); } }, /couldn't read/],
+      ['a garbled version', { readClaudeVersion: async () => 'claude, probably' }, /couldn't read/],
+    ];
+    for (const [label, over, re] of cases) {
+      const t = make(over);
+      const r = await t.pane.prepare(req(), 'apps-pty9');
+      assert(!r.ok && re.test(r.error), `fail closed: ${label} refuses ("${r.error}")`);
+      assert(fs.readdirSync(path.join(userData, 'connected-apps', 'live')).length === 0, `fail closed: ${label} leaves no list behind`);
+    }
+    const t = make();
+    for (const [label, bad] of [
+      ['an unknown field', { ...req(), apps: ['google-drive'] }],
+      ['no size', { repo }],
+      ['a huge size', req({ cols: 100000 })],
+      ['another project', req({ repo: other })],
+      ['a relative path', req({ repo: 'shop' })],
+      ['not a string', req({ repo: 7 })],
+    ]) {
+      const r = await t.pane.prepare(bad, 'apps-pty10');
+      assert(!r.ok && typeof r.error === 'string', `refused: ${label} ("${r.error}")`);
+    }
+    assert(!(await t.pane.prepare(req(), 'pane-1')).ok && !(await t.pane.prepare(req(), 'apps-../x')).ok, 'refused: a pane key main didn\'t make');
+    t.state.selected = other;
+    const notSel = await t.pane.prepare(req(), 'apps-pty11');
+    assert(!notSel.ok && /selected in Mako/.test(notSel.error), 'refused: a repository that is not the selected project');
+    t.state.selected = repo;
+    // No app ticked.
+    t.click();
+    await t.pane.saveChoice({ repo, apps: [], driveFolderLink: '' });
+    const none = await t.pane.prepare(req(), 'apps-pty12');
+    assert(!none.ok && /No app is ticked/.test(none.error), 'fail closed: no ticked app refuses');
+    // The apps folder inside a project refuses.
+    const inside = make({ userDataDir: path.join(repo, 'ud') });
+    const insideR = await inside.pane.prepare(req(), 'apps-pty13');
+    assert(!insideR.ok, 'fail closed: a user data folder inside the project refuses');
+  }
+
+  // ---- start-up and quit: nothing is remembered as on -------------------------------------------
+  {
+    const t = make();
+    t.click();
+    await t.pane.saveChoice({ repo, apps: ['google-drive'], driveFolderLink: FOLDER });
+    const r = await t.pane.prepare(req(), 'apps-pty20');
+    assert(r.ok, 'stale: a pane opens');
+    const t2 = make();
+    const c = t2.pane.clearLive();
+    assert(c.ok && !fs.existsSync(path.join(userData, 'connected-apps', 'live')) && !fs.existsSync(path.join(userData, 'connected-apps', 'rooms')),
+      'stale: start-up removes every list and folder a crash left');
+  }
+
+  // ---- main.js wiring (static: main.js runs only inside Electron) --------------------------------
+  {
+    const main = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8').replace(/\r\n/g, '\n');
+    const fields = /const PTY_LAUNCH_FIELDS = new Set\(\[([\s\S]*?)\]\)/.exec(main);
+    assert(fields && !/apps/i.test(fields[1]), 'wiring: pty-start knows no apps field, so a dispatch, the Composer or a runner can\'t ask it for one');
+    const at = main.indexOf("handleTrustedIpc('apps-pane-open', async (id, req) => {");
+    const end = main.indexOf('\n});', at);
+    const h = main.slice(at, end);
+    assert(at !== -1, 'wiring: apps-pane-open goes through the trusted-sender gate (another window is refused)');
+    const gestureAt = h.indexOf("takeGesture('open')");
+    assert(gestureAt !== -1 && gestureAt < h.indexOf('await') && gestureAt < h.indexOf('pendingPaneIds'), 'wiring: the click is checked first, before any wait');
+    assert(/prepare\(req, key\)/.test(h) && !/req\.apps|req\.driveFolder|req\.settings|req\.tools/.test(h), 'wiring: the window sends the repository and a size; main reads the choice itself');
+    assert(/pty\.spawn\(prepared\.exe, prepared\.args, \{[^}]*cwd: prepared\.cwd, env \}\)/.test(h) && !/powershell/i.test(h), 'wiring: Claude Code starts directly, with no shell');
+    assert(/buildPtyEnv\(\{ baseEnv: process\.env, fencedRole: false, videoScout: false, paneStatusEnv: \{\}, appsPane: true \}\)/.test(h), 'wiring: the apps pane environment (Tier 1, no token)');
+    const exitFn = main.slice(main.indexOf('function onAppsPaneExit(id, p) {'), main.indexOf("handleTrustedIpc('apps-choice-get'"));
+    assert(/p\.onExit\(\(\) => onAppsPaneExit\(id, p\)\);/.test(h) && exitFn.indexOf('releaseAppsPane(id);') !== -1
+      && exitFn.indexOf('releaseAppsPane(id);') < exitFn.indexOf('if (ptys.get(id) !== p) return;'), 'wiring: an exit, however it happens, removes the apps');
+    const retire = main.slice(main.indexOf('function retirePtyPane('), main.indexOf("ipcMain.on('pty-kill'"));
+    assert(retire.indexOf('releaseAppsPane(id);') !== -1 && retire.indexOf('releaseAppsPane(id);') < retire.indexOf('processTree.killTree'), 'wiring: closing the pane removes its list before the kill');
+    assert(/win\.webContents\.on\('input-event', \(_event, input\) => \{ appsPaneController\(\)\.noteInput\(input\); \}\);/.test(main), 'wiring: only real input in Mako\'s own window counts as a click');
+    assert(/handleTrustedIpc\('apps-choice-save', \(req\) => appsPaneController\(\)\.saveChoice\(req\)\);/.test(main), 'wiring: a save is gated the same way');
+    assert(/try \{ connectorGuardSource = fs\.readFileSync\(CONNECTOR_GUARD\); \}/.test(main) && /'hooks', 'connector-guard\.js'/.test(main), 'wiring: the guard is read once at start-up from scripts/hooks');
+    assert(fs.existsSync(path.join(__dirname, '..', 'scripts', 'hooks', 'connector-guard.js')), 'wiring: S99\'s guard script is present');
+  }
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+  process.stdout.write(`\napps-pane: ${passed} passed, ${failed} failed\n`);
+  process.exit(failed ? 1 : 0);
+})().catch((e) => {
+  failed += 1;
+  process.stderr.write(`  ✗ FAIL: threw ${e && e.stack}\n`);
+  process.stdout.write(`\napps-pane: ${passed} passed, ${failed} failed\n`);
+  process.exit(1);
+});
