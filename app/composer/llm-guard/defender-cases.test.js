@@ -7,9 +7,9 @@
 // same child process and scanner the Composer uses. The model is bundled in the package, so this
 // runs in CI with no download.
 //
-// The floor is what Defender 0.9.9 measured when it was adopted (2026-12-22, Linux; Windows CI
-// confirms it): 53 of 60 cases agree with LLM Guard's expectation on flagged or not, 2 plain texts
-// flagged and 5 injections missed. A drop below it (a new model, a new setting) fails. No case may
+// The floor is what Defender 0.9.9 measured when it was adopted (2026-12-22, measured on Linux in a
+// cloud session; Windows is checked by CI's App tests job): 53 of 60 cases agree with LLM Guard's
+// expectation on flagged or not, 2 plain texts flagged and 5 injections missed. A drop below it (a new model, a new setting) fails. No case may
 // be refused: a refusal here means the detector can't read text it should read. The case text is
 // never printed (some of it is planted instructions); a case is named by its number.
 

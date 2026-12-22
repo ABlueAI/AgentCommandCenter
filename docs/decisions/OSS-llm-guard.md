@@ -80,7 +80,14 @@ fine-tune of `sentence-transformers/all-MiniLM-L6-v2` (verified: its `classifier
 `model_id`), which is Microsoft's MiniLM (US) as trained by the sentence-transformers project
 (Germany, UKP Lab; builder's reading, huggingface.co is refused from this session). The training
 data the config lists are public datasets; none is a model, and nothing Mako ships calls one. The
-README's benchmark dataset (`xxz224/prompt-injection-attack-dataset`) is not shipped or used.
+README's benchmark dataset (`xxz224/prompt-injection-attack-dataset`) is not shipped or used. The
+package also installs a second, small model, `dist/sfe/model.ftz` (166 KB), for its optional SFE
+field filter: a fastText file (verified: its header is fastText's magic number, and its only two
+labels are `__label__drop` and `__label__pass`), so it is a two-class field classifier, not a
+language model, trained by StackOne for Defender (builder's reading: the README calls it one of the
+package's bundled models; its training source is not verified). fastText is Meta's (US). Mako never
+runs it: SFE is off (`useSfe: false`) and its `fasttext.wasm` runtime is not installed. It passes
+the China-origin rule either way (builder's reading).
 
 **How Mako runs it** (`app/composer/llm-guard/`): `detector-child.js` loads Defender in a child
 process with blocking on, the model required (`requireTier2`), and the LLM review and SFE off;

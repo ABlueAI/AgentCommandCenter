@@ -153,6 +153,31 @@ function keyBlockOf(text, offset, m) {
   return [start, text.length];
 }
 
+// Several upstream patterns put three space quantifiers side by side (`(?: *)(?:...| +|...)(?: *)`),
+// so a keyword followed by a long run of spaces backtracks with the cube of the run's length
+// (measured: 2,000 spaces after "password" took 6.8 s). The patterns are stamped (VERIFIED), so the
+// scan reads each line with every run of spaces cut to MAX_SPACE_RUN instead, and maps each match
+// back to the line's own positions. No pattern needs more than one space in a row.
+const MAX_SPACE_RUN = 8;
+function squeezeSpaces(line) {
+  if (!line.includes(' '.repeat(MAX_SPACE_RUN + 1))) return { text: line, map: null };
+  let text = '';
+  const map = [];
+  let run = 0;
+  for (let i = 0; i < line.length; i++) {
+    run = line[i] === ' ' ? run + 1 : 0;
+    if (run > MAX_SPACE_RUN) continue;
+    text += line[i];
+    map.push(i);
+  }
+  return { text, map };
+}
+// A [start, end) span of the squeezed line -> the same span of the line.
+function unsqueeze(map, [a, b]) {
+  if (!map) return [a, b];
+  return [map[a], b === 0 ? map[0] : map[b - 1] + 1];
+}
+
 // Lines as detect-secrets reads them (universal newlines), with their offsets.
 function linesOf(text) {
   const out = [];
@@ -178,15 +203,18 @@ function createSecretMasker(options) {
   // find(text) -> [{ type, start, end }], unmerged, in the order found.
   function find(text) {
     const found = [];
-    for (const [line, offset] of linesOf(text)) {
-      if (!line) continue;
+    for (const [raw, offset] of linesOf(text)) {
+      if (!raw) continue;
+      const { text: line, map } = squeezeSpaces(raw);
       for (const det of compiled.regex) {
         for (const rx of det.patterns) {
           rx.lastIndex = 0;
           for (const m of line.matchAll(rx)) {
             if (m[0] === '') continue;
             if (det.jwt && !isFormallyValidJwt(m[0])) continue;
-            const [a, b] = det.block ? keyBlockOf(text, offset, m) : spanOf(m).map((x) => x + offset);
+            const [a, b] = det.block
+              ? keyBlockOf(text, offset, { 0: m[0], index: unsqueeze(map, [m.index, m.index + m[0].length])[0] })
+              : unsqueeze(map, spanOf(m)).map((x) => x + offset);
             found.push({ type: det.type, start: a, end: b });
           }
         }
@@ -196,7 +224,7 @@ function createSecretMasker(options) {
           const value = m[2];
           const score = e.hex ? hexEntropy(value) : shannonEntropy(value, e.charset);
           if (score > e.limit) {
-            const [a, b] = m.indices[2];
+            const [a, b] = unsqueeze(map, m.indices[2]);
             found.push({ type: e.type, start: offset + a, end: offset + b });
           }
         }
@@ -240,6 +268,6 @@ function createSecretMasker(options) {
 }
 
 module.exports = {
-  createSecretMasker, MaskerError, MAKO_DETECTORS, MAX_MASK_CHARS, GROUP_TAIL_SLACK,
+  createSecretMasker, MaskerError, MAKO_DETECTORS, MAX_MASK_CHARS, GROUP_TAIL_SLACK, MAX_SPACE_RUN,
   shannonEntropy, hexEntropy, isFormallyValidJwt, spanOf, BASE64_CHARSET, HEX_CHARSET,
 };

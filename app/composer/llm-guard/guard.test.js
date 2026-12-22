@@ -202,6 +202,29 @@ function receiptMessage(claimText) {
     assert.equal(sent.length, 0);
   });
 
+  await test('a Codex review lane\'s brief is masked at start, before the adapter writes it (security check, 2026-12-22)', async () => {
+    const started = [];
+    const notes = [];
+    const a = { ...adapterLike(), start: async (spec, opts) => { started.push(opts); return { pane_id: 'pane-9' }; } };
+    const g = guardAdapter(a, createLlmGuard({ detector: fakeDetector(), masker: createSecretMasker() }), (n) => notes.push(n));
+    const out = await g.start({ lane_id: 'lane-a' }, { brief: `Review the change. Token: ${FAKE_GH}` });
+    assert.equal(started.length, 1);
+    assert.ok(!started[0].brief.includes(FAKE_GH), 'the key never reaches the adapter');
+    assert.match(started[0].brief, /\[secret masked: /);
+    assert.match(out.warnings.join(), /LLM Guard masked 1 secret .* in the review brief for lane-a before it left Mako/);
+    assert.equal(notes.pop().kind, 'masked');
+    // No brief (a Claude lane's start): passed on as is.
+    await g.start({ lane_id: 'lane-b' }, undefined);
+    assert.equal(started[1], undefined);
+    // A masker that can't run, or a masked brief over the Codex cap: refused, nothing started.
+    const broken = guardAdapter(a, createLlmGuard({ detector: fakeDetector(), masker: { mask: () => { throw new Error('boom'); } } }), () => {});
+    await assert.rejects(broken.start({ lane_id: 'lane-c' }, { brief: 'Review it.' }), (e) => e instanceof AdapterError && e.code === 'llm_guard_refused' && /the review was not started/.test(e.message));
+    const longer = { mask: (t) => ({ text: `${t}[secret masked: X]`, valid: false, score: 1, masked: ['X'] }) };
+    const over = guardAdapter(a, createLlmGuard({ detector: fakeDetector(), masker: longer }), () => {});
+    await assert.rejects(over.start({ lane_id: 'lane-d' }, { brief: 'x'.repeat(3995) }), (e) => e.code === 'llm_guard_refused' && /over the 4000 a review brief may be/.test(e.message));
+    assert.equal(started.length, 2, 'neither refused start reached the adapter');
+  });
+
   await test('an empty or oversized brief is refused by the guard itself: never scanned, never handed on', async () => {
     let scanned = 0;
     const sent = [];

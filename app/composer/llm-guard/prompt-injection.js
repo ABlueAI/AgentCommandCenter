@@ -3,7 +3,7 @@ const { sliceWhole } = require('../../slice-whole');
 
 // S93: the injection detector's scanner logic. The detector is StackOne's Defender
 // (`@stackone/defender`, Apache-2.0, pinned at 0.9.9 in app/package.json; ADOPT, Blue, 2026-12-22:
-// "S93: swap the detector to Defender, up to 3 more runs"; docs/decisions/OSS-injection-defense.md).
+// "S93: swap the detector to Defender, up to 3 more runs"; docs/decisions/OSS-llm-guard.md).
 // It replaces the port of LLM Guard's PromptInjection scanner, whose project was archived on
 // 2026-07-09 (D-144). Defender runs in a child process (detector-child.js) with its own bundled model,
 // so nothing is downloaded. This file splits the text, hands the pieces to the classifier passed in,

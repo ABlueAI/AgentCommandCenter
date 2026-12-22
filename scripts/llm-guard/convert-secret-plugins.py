@@ -5,7 +5,7 @@ them is imported or run), converts each detector's regular expressions to JavaSc
 
   app/composer/llm-guard/secret-patterns.js            the detectors, generated (never edit by hand)
   app/composer/llm-guard/fixtures/prompt-injection-cases.json  LLM Guard's injection test cases,
-                                                        for real-model-check.js (base64 too)
+                                                        for defender-cases.test.js (base64 too)
   app/composer/llm-guard/fixtures/secret-upstream-cases.json  detect-secrets' and LLM Guard's
                                                         own test cases for these plugins (base64)
 

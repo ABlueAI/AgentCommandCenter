@@ -22,7 +22,11 @@
 //            the receipt back as "unreadable" with why 'read_error' (Mako's own failure, so the lane
 //            watch tells Blue and doesn't charge the worker; contracts.js, lane-watch.js). An
 //            unreadable receipt's reason, which can quote worker text, is checked the same way.
-// The other four calls pass straight through. notify({ kind, ... }) is told of every flag, mask and
+//   start    a Codex review lane takes its whole brief at start (opts.brief, adapters.js), and resume
+//            re-runs the brief start recorded: that brief is masked the same way before the adapter
+//            sees it, and refused with llm_guard_refused (nothing launched) when masking can't run
+//            or pushes it over the Codex lane's cap. A start with no brief passes as is.
+// The other three calls pass straight through. notify({ kind, ... }) is told of every flag, mask and
 // refusal, so the app can show it outside the Composer's turn too; a notify that throws is reported
 // in the call's own warnings or refusal.
 //
@@ -35,6 +39,7 @@ const { scan, DetectorError } = require('./prompt-injection');
 const { MaskerError } = require('./secrets');
 const { ADAPTER_METHODS, REFUSAL_CODES } = require('../contracts');
 const { AdapterError, MAX_SEND_CHARS } = require('../adapters');
+const { MAX_BRIEF_CHARS } = require('../codex-review');
 
 // Private to this module: only an adapter guardAdapter built is guarded (no marker any object can copy).
 const GUARDED = new WeakSet();
@@ -128,6 +133,26 @@ function guardAdapter(adapter, guard, notify) {
     if (r.state === 'masked') {
       const warning = `LLM Guard masked ${r.masked.length} secret${r.masked.length === 1 ? '' : 's'} (${[...new Set(r.masked)].join(', ')}) in the brief to ${paneId} before it left Mako`;
       const note = tell({ kind: 'masked', direction: 'outgoing', pane_id: paneId, types: r.masked });
+      return { ...out, warnings: withNote([...((out && out.warnings) || []), warning], note) };
+    }
+    return out;
+  };
+
+  wrapped.start = async (spec, opts) => {
+    if (!opts || typeof opts.brief !== 'string' || opts.brief.length === 0) return adapter.start(spec, opts);
+    const lane = sliceWhole(String((spec && spec.lane_id) || 'unnamed lane'), 80);
+    const r = guard.maskOutgoing(opts.brief, { destination: `review brief for ${lane}` });
+    if (r.state === 'refused') {
+      const note = tell({ kind: 'refused', direction: 'outgoing', lane_id: lane, reason: r.reason });
+      throw new AdapterError('llm_guard_refused', `the review was not started: ${r.reason}${note ? `; ${note}` : ''}`);
+    }
+    if (r.text.length > MAX_BRIEF_CHARS) {
+      throw new AdapterError('llm_guard_refused', `the review was not started: with its secrets masked its brief is ${r.text.length} characters, over the ${MAX_BRIEF_CHARS} a review brief may be`);
+    }
+    const out = await adapter.start(spec, { ...opts, brief: r.text });
+    if (r.state === 'masked') {
+      const warning = `LLM Guard masked ${r.masked.length} secret${r.masked.length === 1 ? '' : 's'} (${[...new Set(r.masked)].join(', ')}) in the review brief for ${lane} before it left Mako`;
+      const note = tell({ kind: 'masked', direction: 'outgoing', lane_id: lane, types: r.masked });
       return { ...out, warnings: withNote([...((out && out.warnings) || []), warning], note) };
     }
     return out;

@@ -225,5 +225,26 @@ test('a large adversarial brief is masked in bounded time', () => {
   assert.ok(Date.now() - t0 < 5000, `took ${Date.now() - t0} ms`);
 });
 
+test('long runs of spaces after a keyword are masked in bounded time (three adjacent space quantifiers upstream)', () => {
+  const masker = createSecretMasker();
+  for (const t of [`password${' '.repeat(7990)}x`, `key${' '.repeat(7990)}x`, `x ibm_api_key${' '.repeat(7980)}`]) {
+    const t0 = Date.now();
+    const r = masker.mask(t);
+    assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms on ${t.slice(0, 12)}`);
+    assert.equal(r.text, t, 'nothing to mask, and the text comes back whole');
+  }
+});
+
+test('a secret after a long run of spaces is still masked, at its own position', () => {
+  const masker = createSecretMasker();
+  const key = `sk-ant-api03-${'Ab1'.repeat(30)}`;
+  const t = `note:${' '.repeat(40)}${key}${' '.repeat(30)}end`;
+  const r = masker.mask(t);
+  assert.equal(r.valid, false);
+  assert.equal(r.masked[0].start, t.indexOf(key));
+  assert.equal(r.masked[0].end, t.indexOf(key) + key.length);
+  assert.equal(r.text, `note:${' '.repeat(40)}[secret masked: ${r.masked[0].type}]${' '.repeat(30)}end`);
+});
+
 process.stdout.write(`\nsecrets.test.js: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exitCode = 1;
