@@ -1,0 +1,232 @@
+'use strict';
+// S96: CONNECTED APPS AT LAUNCH. One pure module that every place Mako starts Claude Code asks for
+// the flags, environment and settings of that launch (pty-start in main.js through
+// appsOffDefinition, the hidden Claude Video Scout in claude-video-scout.js, and the apps pane).
+//
+// Off is all three switches together, because each covers a different source (verified on Blue's PC,
+// Claude Code 2.1.355, 2026-12-22, in print-mode sessions, relayed by his main chat):
+//   * `--strict-mcp-config`: no user-, project- or plugin-scope MCP server, no `.mcp.json`; only a
+//     server named in this launch's own `--mcp-config` (the page reader's pinned one) loads.
+//   * ENABLE_CLAUDEAI_MCP_SERVERS=false: no claude.ai account connector. Set and reserved for every
+//     pane in pty-env.js, so a Claude Code Blue starts by hand inside a shell pane gets it too.
+//   * `disableClaudeAiConnectors: true` and `syncClaudeAiPlugins: false` in the launch's one
+//     `--settings`: the same, from the settings side.
+// Only one `--settings` counts per launch, so the switches are merged into the role's own settings
+// (its fence hook) and carry the safe-phrase deny rules as well. Nothing here writes a user or global
+// setting; every value is passed on the launch line or in the PTY's own environment.
+//
+// The apps pane (only Blue's own click opens it; main.js `apps-pane-open`) is the one launch that
+// is not off: Claude Code in a Mako-owned folder, with `allowedMcpServers` naming only the apps
+// ticked for the project, S99's guard on every `mcp__` call, and no shell, web, browser, publishing,
+// messaging, helper-agent or skill tool (docs/CONNECTED-APPS.md).
+//
+// Pure: no Electron, filesystem, process or spawning. Inputs are checked and a bad one throws.
+
+const OFF_ENV_KEY = 'ENABLE_CLAUDEAI_MCP_SERVERS';
+const OFF_ENV = Object.freeze({ [OFF_ENV_KEY]: 'false' });
+const OFF_SETTINGS = Object.freeze({ disableClaudeAiConnectors: true, syncClaudeAiPlugins: false });
+const STRICT_FLAG = '--strict-mcp-config';
+const OFF_FLAGS = Object.freeze([STRICT_FLAG]);
+
+// The oldest Claude Code whose switches were checked (Blue's PC, 2026-12-22: 2.1.355 honoured them;
+// the main chat's design names 2.1.352 as the floor). An older or unreadable version refuses.
+const MIN_CLAUDE_VERSION = '2.1.352';
+
+// The apps pane's only built-in tools (`--tools`), and the bare-name deny rules that keep every other
+// tool off even if `--tools` were ever ignored: shell, web, browser, publishing, messaging,
+// helper-agent, skill, file-write and task tools, and the MCP resource tools the `mcp__.*` guard
+// matcher can't see.
+const APPS_PANE_TOOLS = 'Read,Glob,Grep,ToolSearch';
+const APPS_PANE_DENY = Object.freeze([
+  'Bash', 'BashOutput', 'KillShell', 'KillBash', 'PowerShell', 'Monitor',
+  'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'NotebookRead',
+  'WebFetch', 'WebSearch',
+  'Agent', 'Task', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TaskStop', 'TaskOutput',
+  'Skill', 'SlashCommand', 'Workflow',
+  'SendMessage', 'PushNotification', 'SendUserFile', 'RemoteTrigger',
+  'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup',
+  'EnterWorktree', 'ExitWorktree', 'EnterPlanMode', 'ExitPlanMode', 'TodoWrite',
+  'ReadMcpResourceTool', 'ListMcpResourcesTool', 'McpEvents',
+]);
+const APPS_PANE_FLAGS = Object.freeze(['--tools', APPS_PANE_TOOLS, '--no-chrome']);
+// No saved prompt history for the apps pane, and Node's own preload switches cleared so nothing can
+// run before the guard (docs/CONNECTED-APPS.md section 3).
+const APPS_PANE_ENV = Object.freeze({ CLAUDE_CODE_SKIP_PROMPT_HISTORY: '1', NODE_OPTIONS: '', NODE_PATH: '' });
+const GUARD_MATCHER = 'mcp__.*';
+
+// Settings keys this module owns. A role's settings that already set one refuse (the merge never
+// lets a role turn apps back on or move the guard).
+const OWNED_KEYS = Object.freeze(['disableClaudeAiConnectors', 'syncClaudeAiPlugins', 'allowedMcpServers',
+  'enabledMcpjsonServers', 'enableAllProjectMcpServers', 'deniedMcpServers']);
+
+class ConnectorLaunchError extends Error {}
+function fail(message) { throw new ConnectorLaunchError(message); }
+
+function isPlainObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+    && Object.getPrototypeOf(value) === Object.prototype;
+}
+
+// A deep copy through JSON, so the result shares nothing with the caller and holds only JSON values.
+function cloneSettings(settings) {
+  if (settings === undefined || settings === null) return {};
+  if (!isPlainObject(settings)) fail('The launch settings must be a plain object.');
+  const copy = JSON.parse(JSON.stringify(settings));
+  if (!isPlainObject(copy)) fail('The launch settings must be a plain object.');
+  return copy;
+}
+
+function checkRules(rules, label) {
+  if (!Array.isArray(rules) || !rules.every((r) => typeof r === 'string' && r && r.length <= 300 && !/[\0\r\n]/.test(r))) {
+    fail(`${label} must be a list of short rule strings.`);
+  }
+  return rules;
+}
+
+function addDenyRules(settings, rules) {
+  if (!rules.length) return;
+  if (settings.permissions === undefined) settings.permissions = {};
+  if (!isPlainObject(settings.permissions)) fail('The launch settings have a malformed permissions entry.');
+  const existing = settings.permissions.deny === undefined ? [] : checkRules(settings.permissions.deny, 'The deny list');
+  settings.permissions.deny = [...new Set([...existing, ...rules])];
+}
+
+/**
+ * The settings, flags and environment for a launch with connected apps off.
+ *   settings:  the role's own settings (its fence hook), or none
+ *   denyRules: extra deny rules for the same `--settings` (the safe-phrase rules)
+ * Returns { flags, env, settings }. Throws if the role's settings already claim an apps key.
+ */
+function appsOffLaunch({ settings, denyRules = [] } = {}) {
+  const merged = cloneSettings(settings);
+  for (const key of OWNED_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(merged, key)) fail(`The launch settings may not set ${key}.`);
+  }
+  addDenyRules(merged, checkRules(denyRules, 'The deny rules'));
+  Object.assign(merged, OFF_SETTINGS);
+  return { flags: [...OFF_FLAGS], env: { ...OFF_ENV }, settings: merged };
+}
+
+/** True when a settings object (parsed) has every off switch at its off value and no app list. */
+function isAppsOff(settings) {
+  if (!isPlainObject(settings)) return false;
+  return settings.disableClaudeAiConnectors === true && settings.syncClaudeAiPlugins === false
+    && !Object.prototype.hasOwnProperty.call(settings, 'allowedMcpServers');
+}
+
+/** Compare dotted versions; null when either isn't a plain `x.y.z`. */
+function compareVersions(a, b) {
+  const pa = /^(\d{1,6})\.(\d{1,6})\.(\d{1,6})$/.exec(a || '');
+  const pb = /^(\d{1,6})\.(\d{1,6})\.(\d{1,6})$/.exec(b || '');
+  if (!pa || !pb) return null;
+  for (let i = 1; i <= 3; i += 1) {
+    const d = Number(pa[i]) - Number(pb[i]);
+    if (d) return d < 0 ? -1 : 1;
+  }
+  return 0;
+}
+
+/** Read `claude --version` output ("2.1.355 (Claude Code)") as x.y.z, or null. */
+function parseClaudeVersion(output) {
+  if (typeof output !== 'string' || output.length > 400) return null;
+  const m = /^\s*(\d{1,6}\.\d{1,6}\.\d{1,6})(?:\s+\(Claude Code\))?\s*$/.exec(output);
+  return m ? m[1] : null;
+}
+
+/** { ok: true } when the installed Claude Code is new enough, else { ok: false, reason }. */
+function checkClaudeVersion(version) {
+  if (typeof version !== 'string' || !version) {
+    return { ok: false, reason: "Mako couldn't read the installed Claude Code's version, so the apps pane stays closed." };
+  }
+  const cmp = compareVersions(version, MIN_CLAUDE_VERSION);
+  if (cmp === null) return { ok: false, reason: `Mako couldn't read the Claude Code version "${version.slice(0, 40)}", so the apps pane stays closed.` };
+  if (cmp < 0) return { ok: false, reason: `Claude Code ${version} is older than ${MIN_CLAUDE_VERSION}. Update Claude Code to open the apps pane.` };
+  return { ok: true };
+}
+
+// One argument of the guard command: a Windows path in double quotes. A quote, newline or NUL in a
+// path refuses, so nothing can break out of the quotes.
+function quotePath(p, label) {
+  if (typeof p !== 'string' || !p || p.length > 1000 || /["\0\r\n%$`]/.test(p)) fail(`The ${label} path can't be used in the guard command.`);
+  return `"${p}"`;
+}
+
+/** The guard's command line (docs/CONNECTED-APPS.md section 3). */
+function guardCommand({ nodeExe, guardScript, listFile, paneId, listSha256 }) {
+  if (typeof paneId !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(paneId)) fail('The pane id is not valid.');
+  if (typeof listSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(listSha256)) fail('The pane list fingerprint is not valid.');
+  return `${quotePath(nodeExe, 'node')} ${quotePath(guardScript, 'guard')} ${quotePath(listFile, 'pane list')} ${paneId} ${listSha256}`;
+}
+
+/**
+ * The launch for an apps pane.
+ *   apps:           S99's app entries (connector-policy getApp), at least one
+ *   neverDenyRules: connector-policy neverToolDenyRules(), the second wall for never-allowed tools
+ *   guard:          { nodeExe, guardScript, listFile, paneId, listSha256 }
+ * Returns { flags, env, settings }. Never the off switches and never `--strict-mcp-config`: the
+ * pane's apps come only through `allowedMcpServers`.
+ */
+function appsPaneLaunch({ apps, neverDenyRules, guard } = {}) {
+  if (!Array.isArray(apps) || apps.length === 0) fail('No app is ticked for this project.');
+  const urls = apps.map((app) => {
+    if (!app || typeof app.serverUrl !== 'string' || !/^https:\/\/[A-Za-z0-9.-]+(\/[A-Za-z0-9._~\/-]*)?$/.test(app.serverUrl)) {
+      fail('An app has no valid server address.');
+    }
+    return app.serverUrl;
+  });
+  if (new Set(urls).size !== urls.length) fail('An app is listed twice.');
+  const deny = [...APPS_PANE_DENY, ...checkRules(neverDenyRules || [], 'The never-allowed tool rules')];
+  const settings = {
+    allowedMcpServers: urls.map((serverUrl) => ({ serverUrl })),
+    permissions: {
+      deny: [...new Set(deny)],
+      denyInsteadOfPrompting: true,
+      blockReadsOutsideWorkingDirectories: true,
+    },
+    disableAllHooks: false,
+    env: { NODE_OPTIONS: '', NODE_PATH: '' },
+    hooks: {
+      PreToolUse: [{
+        matcher: GUARD_MATCHER,
+        hooks: [{ type: 'command', command: guardCommand(guard || {}), onFailure: 'block' }],
+      }],
+    },
+  };
+  return { flags: [...APPS_PANE_FLAGS], env: { ...APPS_PANE_ENV }, settings };
+}
+
+/** The Drive folder id in a folder link Blue pastes (or a bare id), or null. */
+function driveFolderIdFromLink(text) {
+  if (typeof text !== 'string') return null;
+  const s = text.trim();
+  if (!s || s.length > 500) return null;
+  if (/^[A-Za-z0-9_-]{10,200}$/.test(s)) return s;
+  let u;
+  try { u = new URL(s); } catch { return null; }
+  if (u.protocol !== 'https:' || u.hostname !== 'drive.google.com' || u.username || u.password || u.port) return null;
+  const m = /^\/drive\/(?:u\/\d{1,2}\/)?folders\/([A-Za-z0-9_-]{10,200})\/?$/.exec(u.pathname);
+  return m ? m[1] : null;
+}
+
+module.exports = {
+  APPS_PANE_DENY,
+  APPS_PANE_ENV,
+  APPS_PANE_FLAGS,
+  APPS_PANE_TOOLS,
+  ConnectorLaunchError,
+  GUARD_MATCHER,
+  MIN_CLAUDE_VERSION,
+  OFF_ENV,
+  OFF_ENV_KEY,
+  OFF_FLAGS,
+  OFF_SETTINGS,
+  STRICT_FLAG,
+  appsOffLaunch,
+  appsPaneLaunch,
+  checkClaudeVersion,
+  compareVersions,
+  driveFolderIdFromLink,
+  guardCommand,
+  isAppsOff,
+  parseClaudeVersion,
+};
