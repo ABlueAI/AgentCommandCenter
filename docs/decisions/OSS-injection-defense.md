@@ -233,6 +233,66 @@ Total: 6.5 days without D4, 8 with it (builder's reading).
 - **NeMo Guardrails, MELON, Rebuff, Vigil, Invariant Guardrails, Snyk Agent Scan: not used.** 🤖
   builder's default (D-090).
 
+## S97: hide worker words by default (2026-12-18, D-161)
+
+Added by a Claude cloud session (agent account) on 2026-12-18. Nothing was installed or run; the
+files below were read as data on 2026-12-18 from raw.githubusercontent.com and github.com.
+
+**The gap.** S92 (PR #651) ports FIDES's labels and its block, ask or allow decision, but not its
+default of keeping untrusted text out of the planner's context, so once the Composer reads a
+receipt, its conversation is tagged untrusted and every later brief waits for Blue. S97 ports the
+missing half.
+
+| Source | Licence, maker | What S97 takes | Verified |
+|---|---|---|---|
+| **FIDES** in microsoft/agent-framework, `python/packages/core/agent_framework/security.py` at `e48a96ed0026881e20c1cace1cf514922aca7390` | MIT, Microsoft, US | Hide-by-default: `LabelTrackingFunctionMiddleware` has `auto_hide_untrusted: bool = True` ("Enabled by default") with `hide_threshold` UNTRUSTED, and stores the hidden text through `ContentVariableStore` and `VariableReferenceContent` (lines 725, 812, 2097 to 2174 and 3086 to 3087 at that commit). The main source. | Licence: the repo's LICENSE at that commit. Path, lines and defaults: the file at that commit. The commit's date is not verified (its page shows none). |
+| **OpenAPPA**, github.com/archestra-ai/OpenAPPA, `appa-engine/src/shape.rs` at `ae368d0933119a0f4fa7eb0ddf77f64d89050dd3` | MIT, Archestra Inc. | A named reference (no verdict, D-126): its fixed-answers-only rule, taken as a listed part under FIDES: what crosses from untrusted data to the planner is a boolean, a bounded number, a bounded decimal or a closed choice, and free strings are refused ("the adversary who wrote what the child read can only select among declared values, never carry free text"). Written as Mako's own JavaScript; no code is taken. | Licence: LICENSE.md at that commit. Path and rule: the file at that commit. |
+| **CaMeL**, github.com/google-research/camel-prompt-injection | Apache-2.0, Google | Plan-then-execute: fix the plan before reading risky text (S92 already applies it to plans). Vocabulary only, as in "Verdicts" above. | Licence: its LICENSE file. |
+
+**Verdicts** (🤖 builder's default, D-090; Blue's merge of the D-161 PR approves them):
+
+- **FIDES's hide-by-default: FORK (a port of a named part)**, onto S92's port, pinned at `e48a96e`
+  and credited, as D-126 requires in a security path. The part is the hide-by-default path of
+  `LabelTrackingFunctionMiddleware` (`auto_hide_untrusted`, `hide_threshold`, `_should_hide`,
+  `_hide_item`), with the tests for that part in `python/packages/core/tests/test_security.py` at
+  the same commit. S97's builder names those test classes at its depth check (not verified here
+  which ones they are); if upstream has none for this part, the part is recorded as BUILD FRESH
+  with Mako's own tests instead. This amends S92's verdict above ("The framework middleware ...
+  are not taken") for this named part only.
+  **Mako differs on purpose in one place:** FIDES's `_should_hide` stops hiding once the context
+  is already tagged untrusted ("no point hiding if context is already tainted"; verified: the file
+  at `e48a96e`, lines 2779 to 2795). Mako keeps hiding every worker's words regardless, so one
+  stray untrusted read can't open the door to the rest. The S97 PR checks that the label core at
+  `e48a96e` still matches S92's port at `3ed5159`, and records any difference.
+- **OpenAPPA: a named reference for S97, no verdict (D-126), not installed.** Its one rule is a listed
+  part under FIDES, written as Mako's own JavaScript and covered by S97's measured tests. It is Rust, a preview ("OpenAPPA is a
+  preview and an RFC"; verified: its README), about four months old (its CHANGELOG starts at 0.1.0
+  on 2026-08-18; verified), and its Claude Code route runs a local listener on 127.0.0.1:8787
+  (verified: `appa-runtime/README.md` and `appa-runtime/src/main.rs` at `ae368d0`), which AGENTS.md
+  lists as a sensitive area (network listeners) and S77's design rules out ("no localhost port"). Its own published results are not taken as evidence for Mako
+  (not verified).
+- **CaMeL: no verdict** (vocabulary, unchanged).
+- **Mako's own, not copied:** a failed worker's own words may go back only to that same worker for
+  its one retry (V3a), never to the Composer or another lane.
+
+**What the S97 PR found** (PR #722, 2026-12-19). The upstream tests for the hide-by-default part
+exist: `TestAutomaticHiding` in `python/packages/core/tests/test_security.py` at `e48a96e`
+(line 2661 onward; verified: the file at that commit), so the part is a FORK, not BUILD FRESH.
+Ported: `test_untrusted_result_auto_hidden`, `test_trusted_result_not_hidden`,
+`test_auto_hide_disabled`, `test_variable_metadata_tracking`, `test_list_variables` and
+`test_multiple_calls_accumulate_variables` (`app/composer/held-words.test.js`); not ported: the
+thread-local and `inspect_variable` cases, whose code Mako doesn't take. The label core S92 ported
+is unchanged between `3ed5159` and `e48a96e`: the source of `IntegrityLabel`,
+`ConfidentialityLabel`, `ContentLabel`, `combine_labels`, `check_confidentiality_allowed`,
+`ContentVariableStore`, `VariableReferenceContent`, `store_untrusted_content`,
+`_canonical_principals` and `_parse_tool_security_policy` is identical at both (verified: Python's
+`ast` source of each, compared on 2026-12-19); the middleware's decision methods were not compared.
+
+**Proof for Mako** is S97's own tests (docs/PLAN-1.1.md, S97's row): worker text never in the
+Composer's context, a held value used as an instruction still stops for Blue, the stop count on 30
+ordinary actions, and Mako's own planted-text attack run. The makers' test results are not proof
+for Mako.
+
 ## Still to verify (before any row builds on it)
 
 - Every "search excerpt" figure on its primary page, once arxiv.org and huggingface.co are

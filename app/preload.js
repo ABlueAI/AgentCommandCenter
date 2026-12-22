@@ -62,6 +62,8 @@ contextBridge.exposeInMainWorld('cc', {
   // one the panel was shown, and the vault folder is chosen in main's own folder picker.
   knowsRead: () => ipcRenderer.invoke('knows-read'),
   knowsTopics: () => ipcRenderer.invoke('knows-read', 'topics'),
+  // S84: the morning brief's and evening summary's states, for the brain tab's "Right now".
+  knowsDaily: () => ipcRenderer.invoke('knows-read', 'daily'),
   knowsSearch: (query) => ipcRenderer.invoke('knows-search', query),
   knowsOpen: (link) => ipcRenderer.invoke('knows-open', link),
   knowsChooseVault: () => ipcRenderer.invoke('knows-choose-vault'),

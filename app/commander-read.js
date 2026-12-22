@@ -162,4 +162,6 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { summarize, lockExpiries, read, ERRORS, REPO, MAX_LIST_PAGES };
+// getJson, getAll and API are shared with S84's daily notes (composer/daily-notes.js), which read the
+// same public API with no token.
+module.exports = { summarize, lockExpiries, read, getJson, getAll, ReadError, ERRORS, REPO, API, MAX_LIST_PAGES };

@@ -36,6 +36,7 @@ function rig(over) {
     assessSender: (e) => (e && e.trusted ? { ok: true } : { ok: false, reason: 'untrusted-sender' }),
     knows: o.knows || knows,
     topics,
+    ...(o.daily !== undefined ? { daily: o.daily } : {}),
     chooseFolder: o.chooseFolder || (async () => path.join(TMP, 'Vault')),
     saveVaultDir: o.saveVaultDir || ((dir) => { state.saved.push(dir); state.vault = dir; }),
     openExternal: o.openExternal || (async (url) => { state.opened.push(url); }),
@@ -144,6 +145,21 @@ const OTHER = { trusted: false };
     assert(state.opened.length === 1 && state.opened[0].startsWith('obsidian://open?path=') && state.opened[0].includes('wombat-plan.md'), 'as Obsidian\'s open-by-path for that note');
     eq(ipc.handleRead(BLUE, 'everything').reason, 'read-refused', 'any other read word is refused');
     eq(ipc.handleRead(BLUE, { what: 'topics' }).reason, 'read-refused', 'a non-string read word is refused');
+  }
+
+  process.stdout.write('knows-ipc: S84, the jobs\' states\n');
+  {
+    const status = { ok: true, jobs: [{ id: 'brief', state: 'done' }], missed: [] };
+    const { ipc } = rig({ daily: { status: () => status } });
+    eq(ipc.handleRead(BLUE, 'daily'), { ok: true, daily: status }, 'knows-read "daily" returns the jobs\' states only');
+    eq(ipc.handleRead(BLUE).daily, status, 'the full read carries them too');
+    eq(ipc.handleRead(OTHER, 'daily').reason, 'untrusted-sender', 'the sender check comes first');
+    const missing = rig().ipc.handleRead(BLUE, 'daily');
+    eq(missing, { ok: true, daily: { ok: false, reason: 'daily-notes-missing' } }, 'no job module is named, never shown as no brief');
+    const thrown = rig({ daily: { status: () => { throw new Error('disk gone'); } } }).ipc.handleRead(BLUE, 'daily');
+    eq(thrown.daily, { ok: false, reason: 'internal-error', detail: 'disk gone' }, 'a throwing status is named');
+    const pre = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
+    assert(pre.includes("knowsDaily: () => ipcRenderer.invoke('knows-read', 'daily'),"), 'preload: knowsDaily sends only the fixed word "daily"');
   }
 
   process.stdout.write('knows-ipc: a repeated refusal is logged once, a new detail again\n');

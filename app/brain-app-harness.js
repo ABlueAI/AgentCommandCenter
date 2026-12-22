@@ -18,6 +18,7 @@ const os = require('os');
 const { createVaultKnows } = require('./composer/vault-knows');
 const { createTopics } = require('./composer/topics');
 const { createKnowsIpc } = require('./composer/knows-ipc');
+const { createDailyNotes } = require('./composer/daily-notes');
 
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -29,6 +30,18 @@ app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 const INDEX_FILE = path.join(__dirname, 'renderer', 'index.html');
 const PRELOAD_FILE = path.join(__dirname, 'preload.js');
 const STEP_TIMEOUT_MS = 30000;
+// Pictures of the real brain tab for a person to compare with the approved shark: set MAKO_SHOT_DIR
+// to a folder and the harness writes PNGs there (empty, then with live tasks). Nothing otherwise.
+const SHOT_DIR = process.env.MAKO_SHOT_DIR || '';
+const shots = [];
+async function shot(name) {
+  if (!SHOT_DIR) return;
+  const img = await win.webContents.capturePage();
+  if (img.isEmpty()) { shots.push(`${name}: empty capture, not written`); process.stderr.write(`[brain-harness] picture ${name} came back empty\n`); return; }
+  fs.mkdirSync(SHOT_DIR, { recursive: true });
+  fs.writeFileSync(path.join(SHOT_DIR, `${name}.png`), img.toPNG());
+  shots.push(`${name}: written`);
+}
 
 const ipc = { ptyStart: [], ptyWrite: [], ptyKill: [] };
 let paneSequence = 0;
@@ -122,6 +135,7 @@ async function scenarioStage() {
   await run(`window.__t.waitFor(() => (typeof sharkClock !== 'undefined' && sharkClock) || /can't draw/.test(document.getElementById('makoSharkNote').textContent), 12000)`);
   out.sharkStarted = await run(`!!(typeof sharkClock !== 'undefined' && sharkClock)`);
   out.sharkNoteAfter = await run(`document.getElementById('makoSharkNote').textContent`);
+  if (out.sharkStarted) { await sleep(600); await shot('brain-tab-empty'); } else if (SHOT_DIR) shots.push('brain-tab-empty: skipped, the shark did not start');
   if (out.sharkStarted) {
     // What this machine's window allows: a CI desktop can report the page hidden, or never run
     // requestAnimationFrame, and then the clock rightly draws nothing. Recorded so the test can say
@@ -165,6 +179,33 @@ async function scenarioStage() {
     await run(`window.__t.waitFor(() => sharkClock.state().frames > ${r0}, 2000)`);
     out.stillFramesAfterResize = (await run(`sharkClock.state().frames`)) - r0;
     out.stillRunningAfterResize = await run(`sharkClock.state().running`);
+    // Blue can grab the shark on the real tab: a free point of the stage hits the canvas (the lines,
+    // nodes and label sit above it but leave room), and a real drag there draws a new still frame
+    // under reduced motion (onView wakes the stopped clock).
+    out.dragPoint = await run(`(() => {
+      const f = document.getElementById('makoStageField').getBoundingClientRect();
+      const c = document.querySelector('#makoSharkHost canvas');
+      for (const [fx, fy] of [[0.5, 0.35], [0.5, 0.25], [0.35, 0.4], [0.65, 0.4], [0.5, 0.5], [0.3, 0.6], [0.7, 0.6]]) {
+        const x = Math.round(f.left + f.width * fx), y = Math.round(f.top + f.height * fy);
+        if (y > 0 && y < window.innerHeight && document.elementFromPoint(x, y) === c) return { x, y };
+      }
+      return null;
+    })()`);
+    if (out.dragPoint) {
+      const { x, y } = out.dragPoint;
+      const d0 = await run(`sharkClock.state().frames`);
+      for (const e of [{ type: 'mouseMove', x, y }, { type: 'mouseDown', x, y, button: 'left', clickCount: 1 },
+        { type: 'mouseMove', x: x + 60, y: y + 10, button: 'left' }, { type: 'mouseMove', x: x + 120, y: y + 20, button: 'left' },
+        { type: 'mouseUp', x: x + 120, y: y + 20, button: 'left', clickCount: 1 }]) { win.webContents.sendInputEvent(e); await sleep(40); }
+      await run(`window.__t.waitFor(() => sharkClock.state().frames > ${d0}, 2000)`);
+      out.dragFrames = (await run(`sharkClock.state().frames`)) - d0;
+      // Back to the approved view (a real double-click), so later pictures show it unturned.
+      const r1 = await run(`sharkClock.state().frames`);
+      for (const e of [{ type: 'mouseDown', x, y, button: 'left', clickCount: 1 }, { type: 'mouseUp', x, y, button: 'left', clickCount: 1 },
+        { type: 'mouseDown', x, y, button: 'left', clickCount: 2 }, { type: 'mouseUp', x, y, button: 'left', clickCount: 2 }]) { win.webContents.sendInputEvent(e); await sleep(40); }
+      await run(`window.__t.waitFor(() => sharkClock.state().frames > ${r1}, 2000)`);
+      out.resetFrames = (await run(`sharkClock.state().frames`)) - r1;
+    }
     win.setContentSize(w0, h0px);
     await dbg.sendCommand('Emulation.setEmulatedMedia', { features: [] });
     dbg.detach();
@@ -183,6 +224,7 @@ async function scenarioStage() {
   send('pane-status-view', { paneId: ids[0], state: 'attention' });
   await run(`document.getElementById('makoTab-brain').click(); window.__t.waitFor(() => window.__t.nodes().length === 3 && document.querySelectorAll('#makoConvoCards article').length === 2)`);
   out.nodes = await run(`window.__t.nodes()`);
+  await sleep(600); await shot('brain-tab-live-tasks');
   out.counts = await run(`document.getElementById('makoStageCounts').textContent`);
   out.lines = await run(`Array.from(document.querySelectorAll('#makoStageLines line')).map((l) => ({ state: l.getAttribute('data-line'), dash: getComputedStyle(l).strokeDasharray }))`);
   out.cards = await run(`Array.from(document.querySelectorAll('#makoConvoCards article')).map((a) => ({ kind: a.getAttribute('data-kind'), cls: a.className, text: a.textContent.slice(0, 300) }))`);
@@ -281,6 +323,7 @@ async function scenarioStage() {
 // S82: a fixture vault with a brief for today, a decision, a session note with an Unsure line and a
 // planted note for search. Removed when the harness ends.
 const knowsFixture = { root: null, dir: '', opened: [], today: '' };
+let harnessDaily = null; // S84's jobs (daily-notes.js), wired with the knows channels below
 function makeKnowsVault() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-brain-knows-'));
   const vault = path.join(root, 'Vault');
@@ -301,6 +344,9 @@ const DISPATCH_BRIEF = `Add captions to Video Scout\n${'Context for the worker, 
 
 async function scenarioKnows() {
   makeKnowsVault();
+  // S84: one check writes each job's latest note (the brief, if today's isn't in the fixture yet,
+  // and the evening summary), as the app's start-up check does.
+  const daily = await harnessDaily.tick();
   control.logRecords = [
     { v: 1, seq: 1, at: '2026-12-09T09:00:00Z', kind: 'intent', action: 'start', task_id: 'video', lane_id: 'lane-a', provider: 'claude', model: 'opus-5.5', effort: 'high', tier: 2, brief: DISPATCH_BRIEF, repo: 'AgentCommandCenter' },
     { v: 1, seq: 2, at: '2026-12-09T09:00:05Z', kind: 'state', task_id: 'video', lane_id: 'lane-a', pane_id: 'pane-a', to: 'working' },
@@ -316,6 +362,10 @@ async function scenarioKnows() {
   await realClick('#makoShark');
   await run(`window.__t.waitFor(() => !document.getElementById('makoKnows').hidden && document.querySelectorAll('#makoKnows [data-section]').length >= 6)`);
   out.sections = await run(`[...document.querySelectorAll('#makoKnows [data-section]')].map((n) => n.getAttribute('data-section'))`);
+  // S84: "Right now" shows both jobs' states (refreshed when the tab is shown).
+  await run(`window.dispatchEvent(new Event('mako-shell-change')); window.__t.waitFor(() => /Evening summary 22:00/.test((document.getElementById('makoRightNowDaily') || {}).textContent || ''))`);
+  out.rightNowDaily = await run(`document.getElementById('makoRightNowDaily').textContent`);
+  out.dailyStatus = daily;
   out.panelText = await run(`document.getElementById('makoKnows').textContent`);
   out.decisionDate = knowsFixture.today;
   out.links = await run(`[...document.querySelectorAll('#makoKnows [data-link]')].map((n) => n.getAttribute('data-link'))`);
@@ -400,10 +450,28 @@ app.whenReady().then(async () => {
   // S82: the knows-* and topics-phrase channels, as main.js wires them (knows-ipc.js).
   const knows = createVaultKnows({ fs, now: () => new Date(), getVaultDir: () => knowsFixture.dir, getRepoDecisionsFile: () => path.join(__dirname, '..', 'docs', 'DECISIONS.md') });
   const topics = createTopics({ fs, now: () => new Date(), openVault: () => knows.openVault() });
+  // S84: the real jobs over the fixture vault; only GitHub is a stand-in (one open PR, one merge).
+  harnessDaily = createDailyNotes({
+    fs, now: () => Date.now(), openVault: () => knows.openVault(),
+    readUsage: () => ({ ok: false, reason: 'usage-file-missing' }),
+    fetch: async (url) => {
+      const u = new URL(url);
+      const json = (body) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => body, text: async () => JSON.stringify(body) });
+      if (/\/files$/.test(u.pathname)) return json([{ filename: 'docs/decisions/OSS-harness.md' }]);
+      if (u.searchParams.get('state') === 'open') return json([{ number: 41, title: 'Harness open PR', draft: false, labels: [], user: { login: 'ABlueAgent' }, head: { repo: { full_name: 'ABlueAI/AgentCommandCenter' } } }]);
+      // Noon on the latest evening summary's day, so it falls inside that summary's 7:30 to 22:00.
+      const d = new Date();
+      if (d.getHours() < 22) d.setDate(d.getDate() - 1);
+      d.setHours(12, 0, 0, 0);
+      const at = d.toISOString();
+      return json([{ number: 40, title: 'Harness merged PR', merged_at: at, updated_at: at, labels: [], user: { login: 'ABlueAgent' } }]);
+    },
+  });
   const knowsIpc = createKnowsIpc({
     assessSender: () => ({ ok: true }),
     knows,
     topics,
+    daily: harnessDaily,
     openExternal: async (url) => { knowsFixture.opened.push(url); },
     saveVaultDir: () => {},
     chooseFolder: async () => null,
@@ -434,6 +502,6 @@ app.whenReady().then(async () => {
     catch (e) { fatal = { scenario: name, error: String((e && e.message) || e) }; progress(`${name}: FAILED ${fatal.error}`); break; }
   }
   clearTimeout(watchdog);
-  process.stdout.write(JSON.stringify({ ok: fatal === null, fatal, scenarios, remote, consoleErrors: consoleErrors.slice(0, 50) }) + '\n');
+  process.stdout.write(JSON.stringify({ ok: fatal === null, fatal, scenarios, remote, shots, consoleErrors: consoleErrors.slice(0, 50) }) + '\n');
   app.exit(fatal === null ? 0 : 1);
 });

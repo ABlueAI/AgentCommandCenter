@@ -490,6 +490,7 @@
       tasks: [], history: new Map(), mode: 'repo', expanded: null, focusId: null, paused: false,
       updatedAt: null, frozenAt: null, findQuery: '', findHits: [], notice: '', spent: new Map(),
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
+      daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
     };
 
     const root = h(doc, 'div', 'mk-brain', null, { id: 'makoBrain' });
@@ -747,6 +748,12 @@
           right.appendChild(b);
         }
       }
+      // S84: the morning brief's and evening summary's states (done, late, failed, missed).
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Brief and summary'));
+      const daily = h(doc, 'ul', 'mk-props', null, { id: 'makoRightNowDaily' });
+      const dailyLines = st.daily || [{ text: 'Brief and summary: state not read yet.', error: false }];
+      for (const l of dailyLines) daily.appendChild(h(doc, 'li', l.error ? 'mk-meta mk-shark-error' : 'mk-meta', l.text));
+      right.appendChild(daily);
       right.appendChild(h(doc, 'p', 'mk-meta', 'Usage and its reset time are in the top bar. Merged-PR history and activity come with the history data (S62).'));
     }
 
@@ -942,7 +949,16 @@
         if (!same(next, st.marks)) { st.marks = next; if (!st.paused) render(); }
         return valid;
       },
-      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks) }),
+      // S84: the job state lines for "Right now", as [{ text, error }] from knows-panel.js's
+      // dailyLines. Anything else is refused (false) and shown as an error line, never dropped.
+      setDaily: (lines) => {
+        const valid = Array.isArray(lines) && lines.length > 0 && lines.length <= 6
+          && lines.every((l) => l && typeof l.text === 'string' && l.text.length > 0 && l.text.length <= 400 && typeof l.error === 'boolean');
+        const next = valid ? lines.map((l) => ({ text: l.text, error: l.error })) : [{ text: 'Brief and summary: state unreadable (daily-malformed).', error: true }];
+        if (JSON.stringify(next) !== JSON.stringify(st.daily)) { st.daily = next; if (!st.paused && !st.focusId) render(); }
+        return valid;
+      },
+      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null }),
       root, sharkHost, convoLogHost, knowsHost,
     };
   }

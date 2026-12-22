@@ -50,6 +50,17 @@ file's header comment names what was taken and what Mako changed. Record:
 | `app/renderer/aquarium-engine.js` | Pixel Agents 1.6.0: `webview-ui/src/office/sprites/spriteCache.ts`, `webview-ui/src/office/engine/gameLoop.ts`, `webview-ui/src/office/engine/blink.ts` and their constants, ported to JavaScript (S20) | MIT ([text](LICENSES/MIT-pixel-agents.txt)) | Copyright (c) 2026 Pablo De Lucca | [pixel-agents-hq/pixel-agents@4dd14d6 (tag v1.6.0)](https://github.com/pixel-agents-hq/pixel-agents/tree/4dd14d612fd37d89ffbbc977959f572395c4eec8) |
 | `app/renderer/aquarium.js` | The permission bubble only: Pixel Agents 1.6.0 `webview-ui/src/office/sprites/bubble-permission.json`, recoloured (S20); the fish and the rest of the file are Mako's own | MIT ([text](LICENSES/MIT-pixel-agents.txt)) | Copyright (c) 2026 Pablo De Lucca | [pixel-agents-hq/pixel-agents@4dd14d6 (tag v1.6.0)](https://github.com/pixel-agents-hq/pixel-agents/tree/4dd14d612fd37d89ffbbc977959f572395c4eec8) |
 
+**Shark noise (not confirmed).** `app/renderer/shark-renderer.js` is Blue's approved design's own
+code (S18, docs/DECISIONS.md D-162). Its shader functions `hash3` and `vnoise` (a hash and 3D value
+noise, used by `fbm`) are credited on the approved page to Inigo Quilez's 3D value noise, under MIT.
+That source and licence are **not verified**: the session that ported the code (PR #725) could not
+reach a primary source (Shadertoy and iquilezles.org are outside its network). The credit stays in
+the file's comment, and the functions are not swapped for another noise, because that would change
+the approved look. To confirm: open Inigo Quilez's Shadertoy shader "Noise - value - 3D" and his
+noise articles, compare the `hash` and `noise` functions with `hash3` and `vnoise`, and if they
+match and carry an MIT header, add a row to the table above with the shader's link, year and
+holder, and the licence text under `LICENSES/`.
+
 ## Adapted code (`app/composer/`)
 
 Code ported from another project into one of Mako's own files. The file's header comment names what
@@ -60,6 +71,8 @@ was taken and what Mako changed. Record:
 |---|---|---|---|---|
 | `app/composer/trust-labels.js` | FIDES's label core in Microsoft Agent Framework: `python/packages/core/agent_framework/security.py` (the label classes, `combine_labels`, `check_confidentiality_allowed`, the variable store and reference, `store_untrusted_content`, the tool-policy parse, the policy decision and the tiered result label), ported to JavaScript (S92) | MIT ([text](LICENSES/MIT-agent-framework.txt)) | Copyright (c) Microsoft Corporation | [microsoft/agent-framework@3ed5159](https://github.com/microsoft/agent-framework/tree/3ed51591a9646c47822003546e7d618495e74a27) |
 | `app/composer/trust-labels.test.js` | The matching test cases of `python/packages/core/tests/test_security.py`, ported to plain node tests (S92) | MIT ([text](LICENSES/MIT-agent-framework.txt)) | Copyright (c) Microsoft Corporation | [microsoft/agent-framework@3ed5159](https://github.com/microsoft/agent-framework/tree/3ed51591a9646c47822003546e7d618495e74a27) |
+| `app/composer/held-words.js` | FIDES's hide-by-default in Microsoft Agent Framework: `python/packages/core/agent_framework/security.py` (`LabelTrackingFunctionMiddleware`'s `auto_hide_untrusted`, `hide_threshold`, `_should_hide` and `_hide_item`, with its variable metadata), ported to JavaScript (S97) | MIT ([text](LICENSES/MIT-agent-framework.txt)) | Copyright (c) Microsoft Corporation | [microsoft/agent-framework@e48a96e](https://github.com/microsoft/agent-framework/tree/e48a96ed0026881e20c1cace1cf514922aca7390) |
+| `app/composer/held-words.test.js` | `TestAutomaticHiding` from `python/packages/core/tests/test_security.py`, ported to plain node tests (S97) | MIT ([text](LICENSES/MIT-agent-framework.txt)) | Copyright (c) Microsoft Corporation | [microsoft/agent-framework@e48a96e](https://github.com/microsoft/agent-framework/tree/e48a96ed0026881e20c1cace1cf514922aca7390) |
 
 ## Adapted agent files (`.claude/agents/`)
 

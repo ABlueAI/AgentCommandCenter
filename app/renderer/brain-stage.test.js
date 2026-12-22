@@ -362,6 +362,15 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     const card = byId(host, 'makoBrainRight').children[0];
     card.all((n) => n.attrs['data-action'] === 'backToRightNow')[0].click();
     assert(byId(host, 'makoRightNow') !== null, 'Back to Right now shows the counts');
+    // S84: the brief's and summary's states in Right now.
+    assert(byId(host, 'makoRightNowDaily').textContent.includes('state not read yet'), 'Right now names an unread job state');
+    eq(stage.setDaily([{ text: 'Morning brief 07:30, 2026-12-18: done at 07:30.', error: false }, { text: 'Evening summary 22:00, 2026-12-17: failed (vault-write: EBUSY).', error: true }]), true, 'setDaily takes the state lines');
+    const daily = byId(host, 'makoRightNowDaily');
+    assert(daily.textContent.includes('done at 07:30') && daily.textContent.includes('failed (vault-write: EBUSY)'), 'Right now shows both jobs');
+    assert(daily.children[1].className.includes('mk-shark-error'), 'a failed job is shown as an error');
+    eq(stage.setDaily([{ text: 'x' }]), false, 'malformed lines are refused');
+    assert(byId(host, 'makoRightNowDaily').textContent.includes('daily-malformed'), 'and shown as an error, never dropped');
+    eq(stage.setDaily('nope'), false, 'a non-list is refused');
 
     // Ctrl+F finds a node and focuses it.
     eq(stage.find('store'), ['pty2'], 'Ctrl+F finds a node by title');

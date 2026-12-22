@@ -141,8 +141,9 @@ re-scout's verdicts to it.
 - Blue may Edit any field before start; "Why?" makes Mako explain the split.
 - **V3a. A failed lane is re-briefed at most once.** A receipt saying "failed", or a turn that ends
   with no receipt, allows one new brief saying what went wrong, under the lane's own tier (Tier 1 by
-  itself, Tier 2 waits for "start", Tier 3 for the phrase; since S92, a re-brief written after the
-  Composer read the receipt waits for Blue's "start" at Tier 1 too, "Data tags"). A second failure turns the node red and
+  itself, Tier 2 waits for "start", Tier 3 for the phrase; since S97 the Composer reads only a
+  receipt's fixed facts, so reading one doesn't make a Tier 1 re-brief wait; the re-brief carries the
+  worker's own held report, to that worker only). A second failure turns the node red and
   Mako tells Blue once, with the last attempt and the reason; never a third try. Turns that end because
   the pane waits on Blue, waits for the usage reset, is paused or interrupted don't count.
 - **V13 routing rule:** a new, unrelated item gets its own topic pane, never a message into the

@@ -63,6 +63,7 @@ const REASON = Object.freeze({
 });
 
 const BRIEFS_DIR = 'Mako/Briefs';
+const SUMMARIES_DIR = 'Mako/Summaries'; // S84's evening summaries (daily-notes.js)
 const DECISIONS_FILE = 'Mako/Decisions.md';
 const TASKS_DIR = 'Mako/Tasks';
 const TOPICS_DIR = 'Mako/Topics';
@@ -249,18 +250,33 @@ function createVaultKnows(deps) {
     return { files, problems, partial };
   }
 
-  function brief(root, problems) {
-    const today = localDate(d.now());
-    const rel = `${BRIEFS_DIR}/${today}.md`;
-    const r = readRel(root, rel);
-    if (!r.ok) {
-      if (r.missing) return { state: 'none', date: today };
-      problems.push({ file: rel, detail: r.detail });
-      return { state: 'error', date: today, detail: r.detail, link: serve(rel) };
+  // One dated note: the first of `dates` that exists. -> { state: 'ok', date, lines, link } |
+  // { state: 'none', date } | { state: 'error', date, detail, link }.
+  function datedNote(root, problems, dir, dates) {
+    for (const date of dates) {
+      const rel = `${dir}/${date}.md`;
+      const r = readRel(root, rel);
+      if (!r.ok) {
+        if (r.missing) continue;
+        problems.push({ file: rel, detail: r.detail });
+        return { state: 'error', date, detail: r.detail, link: serve(rel) };
+      }
+      const { body } = frontMatter(r.text);
+      const lines = body.split(/\r?\n/).map((l) => clean(plainLinks(l.replace(/^#+\s*/, '').replace(/^\s*[-*]\s+/, '')))).filter(Boolean).slice(0, BRIEF_LINES);
+      return { state: 'ok', date, lines, link: serve(rel) };
     }
-    const { body } = frontMatter(r.text);
-    const lines = body.split(/\r?\n/).map((l) => clean(plainLinks(l.replace(/^#+\s*/, '').replace(/^\s*[-*]\s+/, '')))).filter(Boolean).slice(0, BRIEF_LINES);
-    return { state: 'ok', date: today, lines, link: serve(rel) };
+    return { state: 'none', date: dates[0] };
+  }
+
+  function brief(root, problems) {
+    return datedNote(root, problems, BRIEFS_DIR, [localDate(d.now())]);
+  }
+
+  // The latest evening summary: today's (after 22:00), else yesterday's.
+  function summary(root, problems) {
+    const now = d.now();
+    const y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12);
+    return datedNote(root, problems, SUMMARIES_DIR, [localDate(now), localDate(y)]);
   }
 
   function decisions(root, problems) {
@@ -364,6 +380,7 @@ function createVaultKnows(deps) {
     const result = {
       ok: true,
       brief: brief(v.root, problems),
+      summary: summary(v.root, problems),
       decisions: decisions(v.root, problems),
       sessions: sessions(v.root, notes, problems),
       unsure: unsureLines,
@@ -470,7 +487,7 @@ function obsidianUri(file) {
 }
 
 module.exports = {
-  REASON, BRIEFS_DIR, DECISIONS_FILE, TASKS_DIR, TOPICS_DIR,
+  REASON, BRIEFS_DIR, SUMMARIES_DIR, DECISIONS_FILE, TASKS_DIR, TOPICS_DIR,
   MAX_RESULTS, MAX_QUERY, MAX_WALK_FILES, MAX_FILE_BYTES, SEARCH_BUDGET_MS, OVERVIEW_BUDGET_MS, RECENT_NOTES,
   createVaultKnows, obsidianUri, frontMatter, clean, plainLinks, localDate,
 };
