@@ -256,7 +256,15 @@ function pullGuarded(vault) {
   const upstream = up.stdout.trim();
   const diff = git(vault, ['diff', '--no-renames', '--name-only', '-z', `HEAD...${upstream}`]);
   if (diff.status !== 0) throw Object.assign(new Error(`git pull failed: the incoming changes could not be listed: ${firstLine(diff.stderr)}`), { stage: 'pull' });
-  const blocked = diff.stdout.split('\0').filter(Boolean).filter(core.isProtectedPath);
+  const incoming = diff.stdout.split('\0').filter(Boolean);
+  // An incoming file outside Mako/ and the vault's own files would land on Blue's private notes:
+  // they are ignored files to git, and a rebase overwrites an ignored file without a word. Such a
+  // file never belongs in the vault repository (isSyncedPath), so the pull is refused.
+  const outside = incoming.filter((p) => !isSyncedPath(p));
+  if (outside.length) {
+    throw Object.assign(new Error(`Refused to pull: ${outside.length} incoming change(s) are outside Mako/ (${outside.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}), where only Blue's private notes are, so pulling could overwrite one. Nothing was pulled. Check those commits in the vault repository and remove the files there (docs/VAULT-MEMORY.md, "Who reads what").`), { stage: 'guard' });
+  }
+  const blocked = incoming.filter(core.isProtectedPath);
   if (blocked.length) {
     throw Object.assign(new Error(`Refused to pull: ${blocked.length} incoming change(s) touch files only Blue changes by hand (${blocked.slice(0, 5).join(', ')}). Nothing was pulled. Check those commits in the vault repository; if they are Blue's own, run "git pull --rebase --autostash" in the vault once by hand (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
   }
@@ -273,7 +281,8 @@ function pullGuarded(vault) {
 // refuses the commit; a conflict is aborted, never forced.
 function syncPaths(vault, rels, message) {
   refuseUnmerged(vault, 'Refused to sync');
-  const tokens = git(vault, ['status', '--porcelain', '-z', '-uall', '--', ...rels], { allowFail: false }).stdout.split('\0');
+  // No paths means nothing to commit (a bare "--" would mean the whole vault): only pull and push.
+  const tokens = rels.length ? git(vault, ['status', '--porcelain', '-z', '-uall', '--', ...rels], { allowFail: false }).stdout.split('\0') : [];
   const changed = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
@@ -353,14 +362,16 @@ function noteInput(opts) {
 // by the tidy, never read as one).
 function listProjects(vault) {
   const dir = path.join(vault, ...core.PROJECTS_DIR.split('/'));
-  if (!fs.existsSync(dir)) return { projects: [], bad: [] };
+  if (!fs.existsSync(dir)) return { projects: [], bad: [], linked: [] };
   const projects = [];
   const bad = [];
+  const linked = [];
   for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
-    if (!e.isDirectory() || e.isSymbolicLink()) continue;
+    if (e.isSymbolicLink()) { linked.push(e.name); continue; }
+    if (!e.isDirectory()) continue;
     (core.isProject(e.name) ? projects : bad).push(e.name);
   }
-  return { projects, bad };
+  return { projects, bad, linked };
 }
 
 // Every task note, in every project's Tasks folder.
@@ -380,8 +391,10 @@ function findByKey(vault, key) {
 // once the vault is known to be usable it also logs a line the next nightly report shows.
 async function cmdNote(opts, deps) {
   let vault;
+  let config;
   try {
-    vault = assertVault(loadConfig(opts, deps.env).vault, { needRemote: !opts.noSync });
+    config = loadConfig(opts, deps.env);
+    vault = assertVault(config.vault, { needRemote: !opts.noSync });
   } catch (e) {
     if (!(e instanceof NotSetUp) && !(e instanceof UsageError)) notify('note-failed', deps);
     throw e;
@@ -395,7 +408,11 @@ async function cmdNote(opts, deps) {
   };
   let built;
   try {
-    built = core.buildNoteData({ ...input, date: input.date || core.localDate(deps.now()), source: 'agent' });
+    // A PR note with no --project goes where the tidy puts that repository's notes: the config's
+    // `projects` map, else the repository's name (docs/VAULT-MEMORY.md, "The vault's layout").
+    const pr = !input.project && input.pr ? core.parsePrUrl(input.pr) : null;
+    const project = input.project || (pr && config.projects[pr.repo]) || undefined;
+    built = core.buildNoteData({ ...input, project, date: input.date || core.localDate(deps.now()), source: 'agent' });
   } catch (e) {
     if (e.code === 'SECRET') { fail('refused-secret', 'the note looked like it held a credential; nothing was written'); throw e; }
     throw new UsageError(e.message);
@@ -504,8 +521,14 @@ async function cmdTidy(opts, deps) {
     // A repository with no cursor yet keeps its first harvest's start until a harvest sets one, so
     // failed or empty first nights never move the start forward past merges not yet harvested.
     const starts = isObject(state.harvestStarts) ? { ...state.harvestStarts } : {};
-    const known = new Set(core.indexNotes(readTaskNotes(vault)).notes.map((n) => n.key));
-    for (const repo of config.harvestRepos) {
+    let known;
+    try { known = new Set(core.indexNotes(readTaskNotes(vault)).notes.map((n) => n.key)); }
+    catch (e) {
+      // Without every note's key the harvest could write a second note for a task, so it waits.
+      problem(`The task notes could not all be read, so tonight's harvest was skipped: ${core.cleanLine(e.message, 200)}`);
+      known = null;
+    }
+    for (const repo of (known ? config.harvestRepos : [])) {
       const project = config.projects[repo] || repo.split('/')[1];
       const cursor = typeof cursors[repo] === 'string' && !Number.isNaN(Date.parse(cursors[repo])) ? cursors[repo] : null;
       if (!cursor && !(typeof starts[repo] === 'string' && !Number.isNaN(Date.parse(starts[repo])))) {
@@ -548,7 +571,14 @@ async function cmdTidy(opts, deps) {
     // Consolidate: rebuild each project's rollups from its own task notes only.
     const { projects, bad: badProjects } = listProjects(vault);
     for (const b of badProjects) problem(`${core.PROJECTS_DIR}/${core.cleanLine(b, 80)} is not a valid project folder name, so its notes were not read.`);
-    const perProject = projects.map((p) => ({ project: p, idx: core.indexNotes(readNotes(vault, core.tasksDir(p))) }));
+    for (const l of listProjects(vault).linked) problem(`${core.PROJECTS_DIR}/${core.cleanLine(l, 80)} is a link, which vault memory never follows, so its notes were not read.`);
+    // One project's unreadable folder (a link inside it, say) is a problem in tonight's report, never
+    // a night with no report.
+    const perProject = [];
+    for (const p of projects) {
+      try { perProject.push({ project: p, idx: core.indexNotes(readNotes(vault, core.tasksDir(p))) }); }
+      catch (e) { problem(`${core.projectDir(p)}'s notes could not be read: ${core.cleanLine(e.message, 200)}`); }
+    }
     const idx = { notes: perProject.flatMap((x) => x.idx.notes), problems: perProject.flatMap((x) => x.idx.problems) };
     for (const { project, idx: pi } of perProject) {
       for (const n of pi.notes) {
@@ -673,14 +703,14 @@ function isSyncedPath(rel) {
   return p === core.MAKO_DIR || p.startsWith(`${core.MAKO_DIR}/`) || core.ROOT_FILES.includes(p);
 }
 
-// The paths to sync, as git pathspecs: a root file is named only when it exists or is tracked
-// (git refuses a pathspec that matches nothing).
+// The paths to sync, as git pathspecs: each is named only when it exists or something under it is
+// tracked (git refuses a pathspec that matches nothing, as Mako/ before its first note would).
 function syncedPaths(vault) {
-  const tracked = git(vault, ['ls-files', '-z', '--', ...core.ROOT_FILES]);
+  const all = [core.MAKO_DIR, ...core.ROOT_FILES];
+  const tracked = git(vault, ['ls-files', '-z', '--', ...all]);
   if (tracked.status !== 0) throw new Error(`git could not list the vault's own files: ${firstLine(tracked.stderr)}`);
-  const have = new Set(tracked.stdout.split('\0').filter(Boolean));
-  const roots = core.ROOT_FILES.filter((f) => have.has(f) || fs.existsSync(path.join(vault, f)));
-  return [core.MAKO_DIR, ...roots];
+  const files = tracked.stdout.split('\0').filter(Boolean);
+  return all.filter((p) => fs.existsSync(path.join(vault, p)) || files.some((f) => f === p || f.startsWith(`${p}/`)));
 }
 
 // Files the vault repository tracks outside what it may hold, or null when git can't list them.
@@ -740,7 +770,9 @@ function cmdScan(opts, deps) {
 function cmdCheck(opts, deps) {
   const config = loadConfig(opts, deps.env);
   const vault = assertVault(config.vault, { needRemote: false });
-  const today = core.localDate(deps.now());
+  // --date names the night to check, for a PC (or a cloud session) whose calendar differs from H1's.
+  if (opts.date && !core.isDate(opts.date)) throw new UsageError('--date is a date (YYYY-MM-DD).');
+  const today = opts.date || core.localDate(deps.now());
   const problems = [];
   const nightlyFile = path.join(vault, ...core.NIGHTLY_DIR.split('/'), `${today}.md`);
   if (!fs.existsSync(nightlyFile)) problems.push(`no nightly report for ${today}: the tidy didn't run or didn't finish`);

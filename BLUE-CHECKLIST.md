@@ -1406,7 +1406,7 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
   - **Day 1, part B: the PC you edit the vault on (about 10 minutes).** This turns the vault
     folder into a clone of `mako-vault`, checks it for credentials before anything is committed,
     pushes it, and turns on the 15-minute sync. Only `Mako/` and the vault's own files
-    (`Mako index.md`, `AGENTS.md`, `CLAUDE.md`, `.gitignore`) go into `mako-vault`: cloud agents can
+    (`AGENTS.md`, `CLAUDE.md`, `.gitignore`) go into `mako-vault`: cloud agents can
     read that repository, so your private notes outside `Mako/` stay on your PCs and are never
     committed (your layout of 2026-12-22, D-169; D-142). Each project's notes go in
     `Mako\Projects\<project>\`, and notes for every project in `Mako\Shared\`:
@@ -1416,17 +1416,23 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     cd D:\Workspace\Mako-Vault; git config core.sshCommand "C:/Windows/System32/OpenSSH/ssh.exe -o BatchMode=yes"
     cd D:\Workspace\Mako-Vault; git config user.name "Blue"; git config user.email "vault@mako.invalid"
     cd D:\Workspace\Mako-Vault; git remote add origin git@github-mako-vault:ABlueAI/mako-vault.git
-    cd D:\Workspace\Mako-Vault; Set-Content -Path .gitignore -Value "/*", "!/Mako/", "!/Mako index.md", "!/AGENTS.md", "!/CLAUDE.md", "!/.gitignore", ".obsidian/", ".trash/" -Encoding Ascii
+    cd D:\Workspace\Mako-Vault; Set-Content -Path .gitignore -Value "/*", "!/Mako/", "!/AGENTS.md", "!/CLAUDE.md", "!/.gitignore", ".obsidian/", ".trash/" -Encoding Ascii
     cd D:\Workspace\Mako-Vault; New-Item -ItemType Directory -Force Mako\Shared, Mako\Projects | Out-Null
     cd D:\Workspace\agent-command-center; node scripts\vault-memory.js scan --vault D:\Workspace\Mako-Vault
     ```
     If the scan names a file, take the credential out of it and run the scan again (it reads
     only what will be committed). Then check that `git status` lists nothing outside `Mako/` and
-    those four files before you commit:
+    those three files before you commit (`Mako index.md` stays on your PCs: it links your private
+    notes, so it is never committed):
     ```powershell
     cd D:\Workspace\Mako-Vault; git status --short --untracked-files=all
     cd D:\Workspace\Mako-Vault; git add -A; git commit -m "Vault: first commit"
-    cd D:\Workspace\Mako-Vault; if (git ls-remote --heads origin main) { git pull --no-rebase --allow-unrelated-histories --no-edit origin main }
+    cd D:\Workspace\Mako-Vault; if (git ls-remote --heads origin main) { git fetch origin main; git ls-tree -r --name-only origin/main }
+    ```
+    If that last line lists anything, `mako-vault` already holds files: stop and ask an agent,
+    since a file there outside `Mako/` could land on one of your private notes. If it lists
+    nothing, push:
+    ```powershell
     cd D:\Workspace\Mako-Vault; git push -u origin main
     cd D:\Workspace\agent-command-center; powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register-vault-memory.ps1 -Vault D:\Workspace\Mako-Vault -Tasks Sync
     ```

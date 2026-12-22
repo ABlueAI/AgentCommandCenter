@@ -14,7 +14,7 @@ is S48 in [docs/PLAN-1.1.md](PLAN-1.1.md), and the open-source record is
 | **Task note** (`node scripts/vault-memory.js note`) | The PC where an agent finished a task | Pulls, then writes one note per finished task to its project's `Mako/Projects/<project>/Tasks/<year-month>/`. The note is keyed by the task's PR (or `--task <id>`), so running it again updates the same note, and it replaces a note the tidy wrote for that PR. It then commits that file, pulls with rebase and pushes. |
 | **Nightly tidy** (`tidy`, scheduled task "Mako vault tidy", 02:17) | H1 | Pulls the vault. Writes a note for every PR merged in the configured repositories that has none yet (each repository keeps its own place); this covers cloud sessions, which don't write to the vault. Rebuilds each project's `Memory.md`, `Decisions.md` and `Handoff.md` from that project's notes only. Writes `Mako/System/Nightly/<date>.md`. Commits `Mako/` and pushes. |
 | **Morning check** (`check`, scheduled task "Mako vault check", 07:43) | H1 | Fails if today's nightly report is missing, failed, or couldn't be pushed. |
-| **Sync** (`sync`, scheduled task "Mako vault sync", every 15 minutes and at sign-in) | The PC Blue edits the vault on | Commits every change under `Mako/` and the vault's own files (`Mako index.md`, `AGENTS.md`, `CLAUDE.md`, `.gitignore`), pulls with rebase and pushes, so his edits there reach H1 and the cloud. Nothing outside them is ever committed: his private notes stay on his PCs. |
+| **Sync** (`sync`, scheduled task "Mako vault sync", every 15 minutes and at sign-in) | The PC Blue edits the vault on | Commits every change under `Mako/` and the vault's own files (`AGENTS.md`, `CLAUDE.md`, `.gitignore`; S13's `Mako index.md` stays local, since it links private notes), pulls with rebase and pushes, so his edits there reach H1 and the cloud. Nothing outside them is ever committed: his private notes stay on his PCs. |
 | **Recall** (`recall <words> --project <name>`) | Any PC, or a cloud session's read-only clone | Keyword search over `Mako/Shared/` and that one project's folder, never another project's or anything outside `Mako/`: every word must match, and results are ranked by how often the words appear, then newest first. A search with no hit is logged as a *recall miss*. |
 | **Scan** (`scan`) | Before a vault's first commit | Lists files under `Mako/` and the vault's own files that look like they hold a credential, reading every file in full (binary and UTF-16 ones too). |
 
@@ -32,8 +32,10 @@ An agent reads Mako/Shared plus its own project's folder, and no other project's
 stay outside Mako/."
 
 ```
-Mako index.md, AGENTS.md, CLAUDE.md          S13's files (scripts/new-mako-vault.ps1), untouched
+AGENTS.md, CLAUDE.md                         S13's vault rules (scripts/new-mako-vault.ps1), untouched
 .gitignore                                   keeps everything but Mako/ and those files out of the repository
+Mako index.md                                S13's index of Blue's notes: it links private ones, so it stays local
+Mako/Briefs/, Mako/Summaries/, Mako/Topics/  the Composer's morning briefs, evening summaries and topics (S84, S82)
 Mako/Shared/                                 notes for every project (one basic-memory project)
 Mako/Projects/<project>/                     one folder per project (each its own basic-memory project)
 Mako/Projects/<project>/Memory.md            start here: the project's latest tasks
@@ -44,13 +46,14 @@ Mako/System/Nightly/2026-12-03.md            one report per night (read by Blue 
 Mako/System/state/tidy.json                  the tidy's place in each repository and what it has reported (written only by H1)
 Mako/System/state/recall-misses-<pc>.jsonl   searches that found nothing, one file per PC
 Mako/System/state/note-failures-<pc>.jsonl   task notes that failed, one file per PC (no note text)
-everything else                              Blue's private notes: never committed, never read by an agent
+everything else                              Blue's private notes: never committed, never given to an agent
 ```
 
 A project's name is its folder name: letters, digits, `.`, `_` and `-`, at most 64, one path
 part. A note with a PR goes in the project named after the PR's repository (`AgentCommandCenter`),
 unless the config's `projects` map names another folder for that repository (for example
-`{"ABlueAI/AgentCommandCenter": "Mako"}`), or the note gives `--project`. A note without a PR
+`{"ABlueAI/AgentCommandCenter": "Mako"}`, in each PC's `vault-memory.json`, so set it the same on
+every PC), or the note gives `--project`. The tidy and an agent's note use the same rule. A note without a PR
 (`--task`) always gives `--project`. `Mako/` itself and `Mako/Projects/` are never basic-memory
 projects, so no project folder is inside another (basic-memory's `_check_nested_paths`,
 `src/basic_memory/services/project_service.py` at `51c2f26`).
@@ -128,7 +131,9 @@ The rules for notes come from the pattern-mined projects (OSS-memory.md, "Build 
   project, so agents don't read it. Blue reads the reports in Obsidian; the morning check reads
   only a report's `result`.
 - What this can and can't enforce (builder's reading, D-169): on Blue's PCs, `recall` is the only
-  vault read the scripts give an agent, and it keeps to the two folders. A cloud session's read
+  vault read the scripts give an agent, and it keeps to the two folders, but an agent pane on the
+  PC that holds the vault could still open the folder with its own file tools, so there too the
+  limit is a rule agents follow. A cloud session's read
   path (below) clones only those two folders, but the Claude GitHub App's access is to the whole
   vault repository, so there "no other project's" is a rule the session follows, not a technical
   limit. Separate vault repositories per project would make it one; that is a follow-up for Blue.
@@ -174,6 +179,10 @@ Toasts carry fixed text only, never a path, a title or vault text.
   so a change to one arriving from GitHub is checked by him first: if it is his own, he runs
   `git pull --rebase --autostash` in the vault once by hand (BLUE-CHECKLIST.md step 56,
   "Refused to pull"). `.obsidian/` isn't committed at all (the vault's `.gitignore`).
+- **Incoming files outside `Mako/`.** A pull that would bring in any file outside `Mako/` and the
+  vault's own files is refused the same way, before anything is pulled. Blue's private notes are
+  ignored files to git, and a rebase overwrites an ignored file without a word, so such a file
+  could replace one of them. It never belongs in the vault repository: remove it there.
 - **Where the vault can be.** The vault must be the top of a Git clone. The scripts refuse a
   folder inside this public repository, and a clone whose remote is this repository.
 - **Conflicts.** A conflicting pull is aborted (`git rebase --abort`); nothing is force-pushed.
@@ -231,7 +240,8 @@ Blue's PCs:
 S48's done-when needs a cloud session to do steps 1 to 3 once and say, without quoting any vault
 text, that it read its project's `Memory.md`, and that the latest nightly report passed: for that
 one check it adds `Mako/System/Nightly` to the sparse checkout and runs
-`node scripts/vault-memory.js check --vault "$SCRATCH/mako-vault"`, reading only what `check`
+`node scripts/vault-memory.js check --date <H1's date for last night> --vault "$SCRATCH/mako-vault"`
+(a cloud container's calendar may be UTC, not H1's), reading only what `check`
 prints (ok or not, and why), never the report itself. That is also how the three unattended nights
 are checked.
 

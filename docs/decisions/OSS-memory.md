@@ -533,7 +533,10 @@ baseline") runs the same four queries on one fixture vault (three notes in the a
 two in another, one shared note, one private note) through both. The new recall keeps every hit the
 baseline finds in `Mako/Shared/` and the agent's own project (all of them, at least 8) and returns
 none from the other project or outside `Mako/` (the baseline returns them). So it is at least as
-good where it should find, and better where it must not. Verified: the test passes (2026-12-22,
+good where it should find, and better where it must not. This measures the new recall's scope.
+The format change itself (sections to observations) is covered by the rollup tests, which read
+decisions and next steps back from the new format; they don't run the old format side by side,
+since no vault holds notes in it yet (S48 has never run). Verified: the test passes (2026-12-22,
 this session, `node app/vault-memory.test.js`).
 
 ### Obsidian Git (the Obsidian sync plug-in): pin-and-scan

@@ -16,9 +16,10 @@ const SYSTEM_DIR = 'Mako/System';
 const NIGHTLY_DIR = 'Mako/System/Nightly';
 const STATE_DIR = 'Mako/System/state';
 const TIDY_STATE_FILE = 'Mako/System/state/tidy.json';
-// The vault's own files outside Mako/ that S13 writes (scripts/new-mako-vault.ps1). With Mako/
-// they are all the vault repository holds: nothing else is ever committed (docs/VAULT-MEMORY.md).
-const ROOT_FILES = ['Mako index.md', 'AGENTS.md', 'CLAUDE.md', '.gitignore'];
+// The vault's own files outside Mako/: its agent rules (S13, scripts/new-mako-vault.ps1) and its
+// .gitignore. With Mako/ they are all the vault repository holds: nothing else is ever committed
+// (docs/VAULT-MEMORY.md). S13's "Mako index.md" stays local: it links Blue's private notes.
+const ROOT_FILES = ['AGENTS.md', 'CLAUDE.md', '.gitignore'];
 const PROJECT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 const HANDOFF_DAYS = 14;
