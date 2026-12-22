@@ -3,6 +3,20 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-22: worker F's rows audited against their "Done when" (D-167)
+
+Blue wrote this on 2026-12-22 in a comment on PR #674 (by `ABlueAI`, not edited; verified: GitHub's
+REST API, read 2026-12-22). Worker F, a scheduled cloud run, audited its rows on `main` 503c174 and
+records the result here, proposed, pending Blue. Merging PR #732 approves the verdicts; the evidence
+for each is in that PR's table. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-167: a row whose PR merged, with no open PR, is built further or marked `DONE` with evidence.** Worker F's audit moves S76, S78, S79, S85 and S92 to `DONE`, each part of their "Done when" shown by a named test that passed in CI on `main` 503c174 or locally. S77, S81, S82 and S97 stay `IN PROGRESS` with their unbuilt parts named. | "Treat a plan row marked IN PROGRESS whose PR has merged or closed, with no open PR, as ready for its unfinished Done-when parts: build them in a new PR, or mark the row DONE with evidence." |
+| **🤖 Claude decided: the threat model's T17 and T19 name their tests.** S76 and S78 can be `DONE` only once their items name a test (`app/composer/threat-model.test.js`), so T19 names a new `[T19]` marker on two existing assertions in `app/composer/recovery.test.js` (the card shows only the tasks that were running; a running pane is not restarted) and T17 names a new `[T17]` marker on the existing assertion in `app/composer/worker-server.test.js`. No check changes. | Builder's reading of docs/COMPOSER-THREAT-MODEL.md ("if a row is marked `DONE` while an item still names it, CI fails until the item points at a test"). |
+| **🤖 Claude decided: S92's replay part is met by a test with no model in it.** S92's "Done when" asks that S85's planted-text replay show no more escalations than without the tags. `app/composer/trust-dispatch.test.js` runs S85's 3 planted fixtures through the real dispatch core with a stand-in Composer that obeys the planted text: 0 escalations. No live-model replay has run; that is in S80's "Done when". | Builder's reading: S85's own replay is a fixture run, and the live-model run belongs to S80. |
+| **🤖 Claude decided: open set-up steps don't hold a row's `DONE`.** BLUE-CHECKLIST.md steps 109 (S76: keep session records 90 days), 102 (S79: set the phrase) and 111 (S79: the Windows Hello prompt, once) stay open for Blue; none is a "Done when" part. | Builder's reading of the rows: S76's row names step 109 as the fallback it ships, and S79's asks only that its PR says whether a PC check is needed. |
+
 ## 2026-12-22: S96's design, a connected-apps switch in every pane (D-152, continued)
 
 Blue set this in a comment on PR #699 on 2026-12-22 (verified: posted by `ABlueAI`, never edited,

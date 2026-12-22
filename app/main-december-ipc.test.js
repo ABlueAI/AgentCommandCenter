@@ -57,6 +57,7 @@ function reviewDiff({ failAt, code, stdout = {}, writeError, env = {} } = {}) {
     helperDetail: () => '',
     refuseLaunch: (_label, error, detail) => ({ ok: false, error, detail }),
     gitHardening: require('./git-hardening'),
+    spotlight: require('./spotlight'),
     process: { env },
     runHelper: async (name, args, options) => {
       assert.equal(name, 'git');
@@ -161,10 +162,15 @@ test('review-diff reports the actual UTF-8 size of a saved report', async () => 
   const result = await rig.run();
   assert.equal(result.ok, true);
   assert.equal(result.files, 1);
-  assert.equal(rig.writes[0].text, patch);
-  // 31 UTF-16 code units, 32 UTF-8 bytes: the literal pins the contract, not the implementation.
+  // S94: the file holds the diff Spotlighting-marked (delimited only, it is code) under its tag.
+  const text = rig.writes[0].text;
+  assert.ok(text.endsWith(`[BEGIN-UNTRUSTED-${result.tag} source=code]\n${patch}\n[END-UNTRUSTED-${result.tag}]\n`), text);
+  assert.match(result.tag, /^[0-9a-f]{16}$/);
+  assert.deepEqual(result.notices, []);
+  // The size as written in UTF-8 bytes (é is 2 bytes, 1 code unit): the literal pins the contract.
   assert.equal(patch.length, 31);
-  assert.equal(result.bytes, 32);
+  assert.equal(result.bytes, Buffer.byteLength(text, 'utf8'));
+  assert.ok(result.bytes > text.length, 'multi-byte characters count as their UTF-8 bytes, not as code units');
 });
 
 function terminals({ trusted = true, write, resize, kill } = {}) {
