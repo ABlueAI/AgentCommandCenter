@@ -6,7 +6,7 @@
 // d95db761fc769f2a7efa97babd2a041a6bab465f; licence in LICENSES/MIT-ccmcp.txt and
 // THIRD-PARTY-NOTICES.md. What changed from upstream, and why:
 // - getProjectDir takes the project path instead of using the process's folder, runs git with
-//   execFileSync with -C on that folder (no shell, no cwd), and returns the real path, so a project's worktrees
+//   git through Mako's helper-programs boundary with -C on that folder (no PATH, no shell, no cwd), and returns the real path, so a project's worktrees
 //   share one choice and two folders with the same name don't. Its fallback is the project's own
 //   real path, not process.cwd(), and only when git says the folder is not in a repository. Any
 //   other git failure (git missing, a timeout, a safe.directory refusal, a failed worktree list)
@@ -19,11 +19,11 @@
 //   instead of a silent empty set. The profile also holds the Drive folder id Blue chooses.
 // - Writes go through a temporary file and a rename, so a crash never leaves half a file.
 
-const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const helperPrograms = require('./helper-programs');
 
 const PROFILE_FILE_PREFIX = 'profile-';
 const PROFILE_FILE_EXTENSION = '.json';
@@ -47,12 +47,13 @@ function realPathOf(target) {
   return fs.realpathSync.native(path.resolve(target));
 }
 
-// git runs with -C and no cwd of its own: on Windows a bare program name is looked up in the
-// child's working folder before PATH, so running in the project folder could run a git.exe planted
-// there (app/branch-status.js does the same for the same reason).
+// git starts through Mako's shared process boundary (app/helper-programs.js): its path comes from
+// fixed install folders, never PATH or the project folder, with no shell. It runs with -C and no
+// cwd of its own, as app/branch-status.js does. A git that can't be found throws, which
+// getProjectDir reports as a git failure.
 function defaultExecutor(dir) {
   return (command, args) =>
-    execFileSync(command, ['-C', dir, ...args], {
+    helperPrograms.execFileSync(helperPrograms.path(command), ['-C', dir, ...args], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
@@ -157,11 +158,11 @@ function validFolderId(value) {
 }
 
 /** Reads a project's choice. Never throws for a bad file: anything but 'ok' means no apps. */
-async function loadProfile({ storeDir, projectPath } = {}) {
+async function loadProfile({ storeDir, projectPath, executor } = {}) {
   const store = checkStoreDir(storeDir);
   let projectDir;
   try {
-    projectDir = getProjectDir(projectPath);
+    projectDir = getProjectDir(projectPath, executor);
   } catch (error) {
     if (!(error instanceof GitError)) throw error;
     return { ...emptyProfile('unreadable'), notice: `${NOTICES.unreadable} ${error.message}` };
@@ -194,13 +195,13 @@ async function loadProfile({ storeDir, projectPath } = {}) {
 }
 
 /** Saves a project's choice. Bad input throws; no apps and no folder deletes the file. */
-async function saveProfile({ storeDir, projectPath, apps, driveFolderId = null } = {}) {
+async function saveProfile({ storeDir, projectPath, apps, driveFolderId = null, executor } = {}) {
   const store = checkStoreDir(storeDir);
   if (!validApps(apps)) {
     throw new TypeError('Apps must be a list of distinct app ids (lower-case letters, digits and dashes).');
   }
   if (!validFolderId(driveFolderId)) throw new TypeError('The Drive folder id is not valid.');
-  const projectDir = getProjectDir(projectPath);
+  const projectDir = getProjectDir(projectPath, executor);
   let realStore = store;
   try {
     realStore = realPathOf(store);

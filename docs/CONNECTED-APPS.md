@@ -157,7 +157,7 @@ on S99's PR to add them; until then they are refused like any other unlisted too
 {
   "version": 1,
   "paneId": "pane-7",
-  "logFile": "C:\\Users\\...\\connected-apps\\logs\\pane-7.log",
+  "logFile": "<Mako user data>\\connected-apps\\logs\\pane-7.log",
   "apps": [
     {
       "id": "google-drive",

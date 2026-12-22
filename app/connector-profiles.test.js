@@ -476,22 +476,22 @@ test('git missing while loading gives no apps and says why; saving throws', asyn
   const { root, store } = setup(t);
   const repo = path.join(root, 'repo');
   gitRepo(repo);
-  const empty = path.join(root, 'no-git-here');
-  fs.mkdirSync(empty);
-  const saved = { PATH: process.env.PATH, Path: process.env.Path };
-  t.after(() => {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
-  process.env.PATH = empty;
-  if (process.env.Path !== undefined) process.env.Path = empty;
-  const loaded = await profiles.loadProfile({ storeDir: store, projectPath: repo });
+  // What app/helper-programs.js throws when git is in none of its fixed install folders.
+  const missing = () => {
+    throw Object.assign(new Error('git-not-found'), { code: 'git-not-found' });
+  };
+  const loaded = await profiles.loadProfile({ storeDir: store, projectPath: repo, executor: missing });
   assert.equal(loaded.state, 'unreadable');
   assert.deepEqual(loaded.apps, []);
-  assert.match(loaded.notice, /git/);
-  await assert.rejects(profiles.saveProfile({ storeDir: store, projectPath: repo, apps: [] }), profiles.GitError);
+  assert.match(loaded.notice, /git-not-found/);
+  await assert.rejects(profiles.saveProfile({ storeDir: store, projectPath: repo, apps: [], executor: missing }), profiles.GitError);
+});
+
+test('git starts through the shared process boundary, by its resolved path, with -C', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'connector-profiles.js'), 'utf8');
+  assert.doesNotMatch(source, /child_process/);
+  assert.match(source, /helperPrograms\.execFileSync\(helperPrograms\.path\(command\), \['-C', dir, \.\.\.args\]/);
+  assert.doesNotMatch(source, /\bcwd\b\s*[:,]/);
 });
 
 test('a failed save leaves no temporary file behind', async (t) => {
