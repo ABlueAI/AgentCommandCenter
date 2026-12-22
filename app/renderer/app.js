@@ -4599,6 +4599,11 @@ async function launchPickedCrew() {
   const crew = crewList.find((c) => c.id === $('#crewSelect').value);
   if (!crew) return;
   if (!state.repo) { alert('Pick a repo first (set your projects root with 📁).'); return; }
+  // Refuse a second click before touching crewRepo, so it never moves a running crew to another repo.
+  if (crewLauncherNow().isRunning()) {
+    alert('A crew is still starting. Wait for it to finish, then try again.');
+    return;
+  }
   closeModal();
   crewRepo = state.repo;
   const result = await crewLauncherNow().run(crew);

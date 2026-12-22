@@ -157,7 +157,7 @@ async function main() {
           if (opts.terminalRefusedAt === terminals.length) return null;
           const id = `pty${terminals.length}`;
           if (opts.silentAt === terminals.length) {
-            if (opts.lateAck) setTimeout(() => o.onStarted({ ok: true, id }), 5);
+            if (opts.lateAck) setTimeout(() => o.onStarted({ ok: true, id }), 120);
             return id;
           }
           setTimeout(() => o.onStarted && o.onStarted(opts.ptyRefusedAt === terminals.length ? { ok: false, error: 'fixture' } : { ok: true, id }), 1);
@@ -165,8 +165,8 @@ async function main() {
         },
         refreshAgents: async () => {},
         appendLog: (l) => logs.push(l), alert: (m) => alerts.push(m), closeModal() {},
-        // The 60-second wait for main's answer runs at 2 ms here; every other timer is real.
-        setTimeout: (fn, ms) => setTimeout(fn, ms === 60000 ? 2 : ms), clearTimeout, Promise,
+        // The 60-second wait for main's answer runs at 80 ms here (the stand-in answers in 1 ms); every other timer is real.
+        setTimeout: (fn, ms) => setTimeout(fn, ms === 60000 ? 80 : ms), clearTimeout, Promise,
       });
       // app.js's own worktreeOk (it alerts with main's reason), so the test sees what Blue sees.
       const ok = js.slice(js.indexOf('function worktreeOk('), js.indexOf('\n}\n', js.indexOf('function worktreeOk(')) + 3);
@@ -213,7 +213,7 @@ async function main() {
       assert(t.alerts.some((m) => m.includes('may still be running') && m.includes('pane 1 (builder, opus/xhigh)') && !/Not started: pane 1/.test(m)),
         'Blue is told that pane may still be running, never that it did not start');
       assert(vm.runInContext('crewLauncherNow().isRunning()', t.context) === false, 'the crew is not left marked running');
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 150));
       assert(t.logs.some((l) => l.includes('answered after its 60-second wait: started')), 'a late answer from main is written to Logs');
     }
     {
@@ -231,6 +231,24 @@ async function main() {
       t.context.state.repo = 'other-repo';
       await run;
       eq(t.requests.map((r) => r.repo), ['fixture-repo', 'fixture-repo', 'fixture-repo'], 'a repo picked mid-crew does not split the crew');
+    }
+    {
+      const t = makeContext();
+      await vm.runInContext('refreshCrewPicker()', t.context);
+      const run = vm.runInContext('launchPickedCrew()', t.context);
+      t.context.state.repo = 'other-repo';
+      await vm.runInContext('launchPickedCrew()', t.context);
+      await run;
+      eq(t.requests.map((r) => r.repo), ['fixture-repo', 'fixture-repo', 'fixture-repo'], 'a refused second click in another repo does not move the running crew');
+      assert(t.alerts.some((m) => m.includes('A crew is still starting')), 'and that click is told');
+    }
+    {
+      const t = makeContext({ list: { ok: false, reason: 'crews-file-unreadable', code: 'EACCES' } });
+      await vm.runInContext('refreshCrewPicker()', t.context);
+      assert(t.fields['#crewHint'].textContent.includes('crews-file-unreadable (EACCES)'), 'an unreadable file shows its error code');
+      const u = makeContext({ list: { ok: false, reason: 'crews-file-unreadable', code: 'EACCES: /secret/path' } });
+      await vm.runInContext('refreshCrewPicker()', u.context);
+      assert(!u.fields['#crewHint'].textContent.includes('secret'), 'a code that is not a bare error code is dropped');
     }
     {
       const t = makeContext();

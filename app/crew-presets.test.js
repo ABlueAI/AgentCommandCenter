@@ -115,10 +115,20 @@ process.stdout.write('\nreading the file\n');
       // Windows without Developer Mode can't make a file link, but a junction needs no rights.
       fs.mkdirSync(path.join(dir, 'elsewhere-dir'));
       fs.symlinkSync(path.join(dir, 'elsewhere-dir'), presets.file, 'junction');
-      eq(presets.list().reason, 'crews-file-not-regular', 'a junction in the file\'s place is refused, not followed');
+      eq(presets.list().reason, 'crews-file-not-regular', 'a junction in the file\'s place is refused');
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+  {
+    // A read error other than "missing" keeps its bare error code, never its message or path.
+    const realLstat = fs.lstatSync;
+    try {
+      fs.lstatSync = () => { const e = new Error('EACCES: permission denied, lstat C:\\secret'); e.code = 'EACCES'; throw e; };
+      eq(C.loadCrews('/x/crew-presets.json'), { ok: false, reason: 'crews-file-unreadable', code: 'EACCES' }, 'an unreadable file keeps its error code');
+      fs.lstatSync = () => { const e = new Error('odd'); e.code = 'weird code'; throw e; };
+      eq(C.loadCrews('/x/crew-presets.json'), { ok: false, reason: 'crews-file-unreadable' }, 'a code of another shape is dropped');
+    } finally { fs.lstatSync = realLstat; }
   }
   let threw = 0;
   try { C.createCrewPresets({ settingsDir: 'relative' }); } catch { threw += 1; }
