@@ -18,7 +18,7 @@ below. Facts about the other projects are the research's, **not verified** here 
 
 | Option | Verdict (🤖 builder's default, D-090) | Why |
 |---|---|---|
-| **gsong/ccmcp** (MIT; TypeScript on Node.js 20+; a CLI that picks MCP server configs for a Claude Code session and remembers the choice per project) | **FORK** (Blue's main source) | Blue named it. Mako's launch path is a security path, so the part S96 takes is ported with its own tests and pinned, never mined, and never installed from npm (D-126). The part: ccmcp's MCP server selection (how it discovers and validates server configs, remembers the choice per project and hands the chosen set to Claude Code), with the tests for that part. S96's builder confirms that part after pin-and-scan, including ccmcp's install scripts and lockfile; if ccmcp has no part that fits, it stops for Blue instead of building around it. Pin candidate: release v1.4.4, tag commit d95db76 (read on its GitHub releases page, 2026-12-22; not verified with git). S96's builder pins the full SHA, runs pin-and-scan with the China-origin check, records the licence, and confirms how ccmcp passes servers to Claude Code (not found in its README) and whether it runs on Windows (not stated) before anything is installed. Maintainer's location: not stated. |
+| **gsong/ccmcp** (MIT; TypeScript on Node.js 20+; a CLI that picks MCP server configs for a Claude Code session and remembers the choice per project) | **FORK** (Blue's main source) | Blue named it. Mako's launch path is a security path, so the part S96 takes is ported with its own tests and pinned, never mined, and never installed from npm (D-126). The part: ccmcp's MCP server selection (how it discovers and validates server configs, remembers the choice per project and hands the chosen set to Claude Code), with the tests for that part. S96's builder confirms that part after pin-and-scan, including ccmcp's install scripts and lockfile; if ccmcp has no part that fits, it stops for Blue instead of building around it. Pin candidate: release v1.4.4, tag commit d95db76 (read on its GitHub releases page, 2026-12-22; not verified with git). S96's builder pins the full SHA, runs pin-and-scan with the China-origin check, records the licence, and confirms how ccmcp passes servers to Claude Code (not found in its README) and whether it runs on Windows (not stated) before anything is ported. Maintainer's location: not stated. |
 | **Claude Code's own switches** | **ADOPT** (underneath) | The official, maintained way to limit what a pane can reach, set per launch, so nothing global changes. Each is listed under "Claude Code's switches" below. |
 | **Mako-only glue** (the pane's switch control, its IPC and the per-pane state) | **BUILD FRESH** on the two above | Only what ccmcp, a CLI, has no counterpart for: the control in Mako's pane UI and its main-process handler, with their own tests; no mined fragments in the launch path (D-126). |
 
@@ -59,11 +59,16 @@ check each project's GitHub security advisories page before citing one).
   `serverName`; the docs say "A `serverName` entry, in either list, is not a security control", so
   Mako matches by URL or command only (code.claude.com/docs/en/managed-mcp).
 - **Permission rules on MCP tools**: `mcp__<server>__*` or `mcp__<server>__<tool>`, evaluated
-  deny, then ask, then allow (code.claude.com/docs/en/permissions). While a pane's switch is on,
-  S96 allows only connected apps' read and draft tools and denies every other tool of theirs, so
-  nothing falls to a prompt (Blue's "No pop-ups").
+  deny, then ask, then allow (code.claude.com/docs/en/permissions). S96 uses allow rules for
+  connected apps' read and draft tools, so they run with no prompt. A wildcard deny
+  (`mcp__<server>__*`) can't do "deny the rest", because deny wins over allow and would block the
+  read tools too; and denies listed one by one miss a tool Mako doesn't know, which would then fall
+  to a prompt.
 - **A `PreToolUse` hook** can match MCP tools (`mcp__<server>__.*`) and deny a call
-  (code.claude.com/docs/en/hooks). For 1.2 step 3.
+  (code.claude.com/docs/en/hooks). S96 uses a pane-scoped hook on `mcp__.*` that denies any
+  connected-app tool not on the pane's allow list, so an unknown tool is refused and never falls to
+  a prompt (Blue's "No pop-ups"); 1.2 step 3 builds on it. Not verified against the installed
+  Claude Code: S96's builder checks it there, with the tests in row S96.
 
 ## Limits
 
