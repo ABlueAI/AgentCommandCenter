@@ -87,6 +87,28 @@ clock += 25 * MIN;
 w.tick(); w.tick();
 eq(logs.filter((l) => l.includes('paint-failed')).length, 1, 'a header that cannot be painted is logged once, never thrown');
 assert(!w.noteView({ paneId: 'x' }) && !w.noteView(null), 'a malformed view is ignored');
+// Issue #463: the brain tab reads the same failed-tries count.
+{
+  let c = 0;
+  const fw = W.createStallWatch({ doc, now: () => c, getHead: () => null });
+  eq(fw.failedTries('none'), 0, 'a pane the watch never saw has 0 failed tries');
+  for (let i = 0; i < 5; i++) { fw.noteView({ paneId: 'f1', state: 'working' }); fw.noteView({ paneId: 'f1', state: 'failed' }); }
+  eq(fw.failedTries('f1'), 5, 'five failed tries in a row are counted');
+  fw.noteView({ paneId: 'f1', state: 'failed' });
+  eq(fw.failedTries('f1'), 5, 'the same failed status repeated (the heartbeat) is not a new try');
+  fw.noteView({ paneId: 'f1', state: 'unknown', reason: 'stale' });
+  eq(fw.failedTries('f1'), 5, 'a status that aged out keeps the count');
+  fw.noteView({ paneId: 'f1', state: 'turn ended' });
+  eq(fw.failedTries('f1'), 0, 'a turn that ends normally resets the count');
+  fw.noteView({ paneId: 'f1', state: 'failed' });
+  fw.noteView({ paneId: 'f1', state: 'idle' });
+  eq(fw.failedTries('f1'), 0, 'an idle pane (a new task) resets the count');
+  fw.noteView({ paneId: 'f1', state: 'failed' });
+  fw.forget('f1');
+  eq(fw.failedTries('f1'), 0, 'a closed pane is forgotten');
+  c += 1;
+}
+
 let threw = false;
 try { W.createStallWatch({ doc }); } catch { threw = true; }
 assert(threw, 'a missing header lookup is refused');

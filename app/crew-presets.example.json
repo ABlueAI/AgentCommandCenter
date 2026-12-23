@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "crews": [
+    {
+      "id": "build-and-check",
+      "label": "Build and check",
+      "panes": [
+        { "role": "builder", "hard": true, "name": "Lead builder" },
+        { "role": "builder", "name": "Tests", "task": "Write the tests for the lead builder's change" },
+        { "role": "plain", "cli": "codex", "name": "Second opinion" }
+      ]
+    }
+  ]
+}

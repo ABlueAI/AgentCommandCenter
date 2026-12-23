@@ -599,12 +599,32 @@ try {
 
     # V5c1: record this run's downloaded artifact in the manifest BEFORE the paid Gemini call (and
     # before the NoFeed completion). Ownership comes ONLY from $file -- the run's own run-scoped output
-    # (Get-RunOutputFile above), never a scan of the directory and never a caller-provided name. The
+    # (Get-RunOutputFile above), never a scan of the directory and never a caller-provided name. (Issue
+    # #650: the only other file this run records is the marked copy of the captions, which
+    # New-SpotlightedTranscript writes below from this same $file.) The
     # recorder validates provenance (direct child, ordinary file, no reparse, extension==mode/kind,
     # exists, real on-disk size, no duplicate) and updates the manifest ATOMICALLY. If it fails, the
     # manifest claims NO ownership, the paid request is NOT made, the downloaded file is left untouched
     # (never deleted/moved/repaired), and the terminal-truth catch below finalizes outcome=error.
     [void](Add-VideoScoutMediaArtifact -RunDir $runDir -File $file -Kind $Mode -Manifest $cliManifest)
+
+    # Issue #650 (S94 Spotlighting): the captions are untrusted text (anyone can write a video's
+    # captions), so Gemini reads a marked copy, never the .srt as it came: hidden characters stripped
+    # and counted, prose datamarked, inside one block with a random tag. The copy is recorded in the
+    # manifest like the captions, so the run's media cleanup removes it too. A marking failure throws,
+    # and the catch below finalizes the run as an error: the captions are never sent unmarked.
+    # Audio and video are media, not prompt text, and go as they are.
+    $feedFile = $file
+    $captionsPromptLine = $null
+    if ($Mode -eq 'transcript') {
+        . (Join-Path $PSScriptRoot 'lib\spotlight-transcript.ps1')
+        $spotlit = New-SpotlightedTranscript -File $file
+        [void](Add-VideoScoutMediaArtifact -RunDir $runDir -File $spotlit.File -Kind 'transcript' -Manifest $cliManifest)
+        $feedFile = $spotlit.File
+        $captionsPromptLine = $spotlit.PromptLine
+        foreach ($notice in $spotlit.Notices) { Write-Host "Spotlighting: $notice" -ForegroundColor Yellow }
+        Write-Host "Captions marked as untrusted text for Gemini: $($spotlit.Hidden) hidden character(s) removed ($($feedFile.Name))" -ForegroundColor DarkCyan
+    }
 
     # Best-effort title for the manifest: yt-dlp named this file from the video title under
     # --restrict-filenames, so the base name is the closest sanitized title the CLI route has.
@@ -646,6 +666,9 @@ try {
         $Prompt = Add-AnalysisFocusToPrompt -BasePrompt $Prompt -Focus $normalizedFocus
         Write-Host "Analysis focus applied (chars=$($normalizedFocus.Length))" -ForegroundColor DarkCyan
     }
+    # Issue #650: Mako's own trusted line naming the captions' block tag goes after the brief (and
+    # any focus), so the brief Blue chose comes first and the file it points at is said to be data.
+    if ($captionsPromptLine) { $Prompt = "$Prompt`n$captionsPromptLine" }
     . (Join-Path $PSScriptRoot 'lib\get-cli-safe-prompt.ps1')
     $Prompt = Get-CliSafePrompt -Prompt $Prompt
 
@@ -662,7 +685,7 @@ try {
             Write-Host "  [deferred 'gemini' command omitted: it embeds your -AnalysisFocus text, which is never printed. Re-run this feed-gemini command with the SAME -AnalysisFocus (and without -NoFeed) to analyze the saved file.]" -ForegroundColor DarkYellow
         }
         else {
-            Write-Host "  gemini -m $Model -p `"$Prompt @$($file.Name)`""
+            Write-Host "  gemini -m $Model -p `"$Prompt @$($feedFile.Name)`""
         }
         # -NoFeed asked only for the download, and the download succeeded: that IS this run's
         # completed terminal state (no analysis was requested, so none is missing).
@@ -681,7 +704,7 @@ try {
             Write-Host "  [deferred 'gemini' command omitted: it embeds your -AnalysisFocus text, which is never printed. Install the Gemini CLI and set GEMINI_API_KEY (Mako key setup), then re-run this feed-gemini command with the SAME -AnalysisFocus.]" -ForegroundColor DarkYellow
         }
         else {
-            Write-Host "  gemini -m $Model -p `"$Prompt @$($file.Name)`""
+            Write-Host "  gemini -m $Model -p `"$Prompt @$($feedFile.Name)`""
         }
         # The requested analysis did NOT happen. The console message is friendly, but the manifest
         # must record the truth: this run terminated without its analysis -- an error, not success.
@@ -704,7 +727,7 @@ try {
     if (-not (Test-Path -LiteralPath $nodeExe -PathType Leaf)) {
         $nodeExe = (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue).Source
     }
-    $geminiArgs = @('-m', $Model, '--policy', $policyPath, '--extensions', 'none', '-p', "$Prompt @$($file.Name)")
+    $geminiArgs = @('-m', $Model, '--policy', $policyPath, '--extensions', 'none', '-p', "$Prompt @$($feedFile.Name)")
     if (Test-Path -LiteralPath $geminiJs -PathType Leaf) {
         if (-not $nodeExe) { throw 'Video Scout could not find native Node for the Gemini CLI bundle. Launch refused.' }
         $geminiExe = $nodeExe

@@ -69,7 +69,7 @@ Gumloop or any paid service still needs Blue's explicit OK.
   never a shell command. The Operator role stays unchanged (agent-roles/operator.md).
 - **Voice reuse.** Mako already ships whisper STT (`onnx-community/whisper-large-v3-turbo` in the
   renderer, app/renderer/stt-bootstrap.js) and Kokoro TTS (`Kokoro-82M`, app/renderer/tts.js). The
-  Composer would be the one voice that speaks. docs/PROJECT-STATE.md's roadmap proposes that
+  Composer would be the one voice that speaks. docs/history/PROJECT-STATE.md's roadmap proposes that
   background panes chime instead of talking over it, and a voice per role; neither is built yet
   (today Mako has one global voice, default `am_michael`, selectable).
 - **Windows first, OSS first, no telemetry surprises, failures visible** (AGENTS.md).
@@ -332,7 +332,7 @@ Blue's verdict, word for word: see "Blue's verdict" at the top (2026-10-21, both
 
 ### 6. The R15 pattern mine: parallel-code, crystal, Emdash
 
-From BLUE-HELM-MASTER-STATUS.md R15 (study-only through the core build).
+From docs/history/BLUE-HELM-MASTER-STATUS.md R15 (study-only through the core build).
 
 - **parallel-code** ([repository](https://github.com/johannesjo/parallel-code), read at
   [`8933553`](https://github.com/johannesjo/parallel-code/tree/8933553365e240ff5720fd7542b6006fec65503e),
