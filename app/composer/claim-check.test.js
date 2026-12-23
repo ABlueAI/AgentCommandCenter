@@ -519,6 +519,12 @@ function fakeRun(answers, calls) {
       const exclWas = fs.readFileSync(excl);
       await gd('an exclude pattern that hides a new file', () => { fs.appendFileSync(excl, 'hidden.txt\n'); fs.writeFileSync(path.join(repo, 'hidden.txt'), 'h\n'); },
         () => { fs.writeFileSync(excl, exclWas); fs.rmSync(path.join(repo, 'hidden.txt')); });
+      // #786 review run 4: a git-folder file over the 4 MB cap refuses the read, never skipped.
+      const big = path.join(repo, '.git', 'hooks', 'big-hook');
+      fs.writeFileSync(big, Buffer.alloc(4 * 1024 * 1024 + 1, 0x61));
+      const tooBig = await read();
+      assert(tooBig.state === 'unreadable' && /larger than/.test(tooBig.reason), `a git-folder file over 4 MB makes the state unreadable (${tooBig.reason})`);
+      fs.rmSync(big);
       assert(cmp(a, await read()) === null, 'every git-folder change undone, it is the same again');
       assert(fs.readdirSync(markers).length === 0, 'after every read, still no filter ran');
       // (The other lane's own git add below runs the planted filter: that is the fixture, not a read.)
@@ -533,7 +539,10 @@ function fakeRun(answers, calls) {
       og('config', 'branch.lane-b.remote', 'origin');
       og('update-ref', 'refs/remotes/origin/lane-b', 'HEAD');
       assert(cmp(a3, await read()) === null, 'another lane\'s commit, its push -u config and a remote-tracking ref are not caught here');
-      git('tag', 'lane-tag'); git('stash', 'list');
+      git('tag', 'lane-tag');
+      fs.writeFileSync(path.join(other, 'stashed.txt'), 's\n');
+      og('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'stash', 'push', '-u', '-q'); // another lane's stash
+      assert(git('stash', 'list').trim() !== '', 'the fixture is armed: a stash exists');
       git('worktree', 'remove', '--force', other); // a lane removed (its branch stays, as remove-agent.ps1 leaves it)
       assert(cmp(a3, await read()) === null, 'a lane removed during the review, its branch left behind, is not caught here');
       git('worktree', 'add', '-q', other, 'lane-b'); // and started again on its existing branch (new-agent.ps1)

@@ -242,7 +242,10 @@ function common(deps, provider) {
     if (typeof relaunch === 'function') {
       const run = await relaunch(t);
       Object.assign(next, run.fields || {});
-      return launchAndRecord(next, run.req, run.accept);
+      const res = await launchAndRecord(next, run.req, run.accept);
+      // A notice relaunch gives (the Codex lane's "can't tell" about its last run) goes with the answer.
+      if (Array.isArray(run.warnings) && run.warnings.length) res.warnings = [...run.warnings, ...(res.warnings || [])];
+      return res;
     }
     return launchAndRecord(next, { provider, repo: t.repo, model: t.model, effort: t.effort,
       tier: t.tier, role: t.role, task_id: t.task_id, lane_id: t.lane_id, session_id: t.session_id || null, resume: resumeIt });
@@ -571,6 +574,20 @@ function createCodexAdapter(deps) {
         try { await pinned(); } catch (e) { refuseStart(e && e.message ? e.message : String(e)); }
         const before = await worktreeNow(task);
         if (before.reason) refuseStart(`${BEFORE_UNREADABLE}: ${before.reason}`);
+        // #786 (final security check run 2): a run whose check was never made (its receipt never
+        // read, or Mako closed first) is checked now, against its own baseline, before the restart
+        // takes a new one; a change refuses the restart, recorded. With no baseline on record (Mako
+        // restarted since: the baseline lives only in memory), the restart goes on and says visibly
+        // that Mako can't tell.
+        const warnings = [];
+        if (task.ever_ran === true && task.worktree_check === undefined) {
+          if (task.worktree_before) {
+            const prior = codexReview.compareWorktree(task.worktree_before, before.state);
+            if (prior) refuseStart(`the last review run's worktree check was never made, and ${prior}; check the worktree, then Drop the lane and start a new review from the plan card`);
+          } else {
+            warnings.push('Mako can\'t tell whether the last review run left the worktree unchanged: its state before that run is not on record (Mako was restarted since)');
+          }
+        }
         // The version lookup may wait: Pause all pressed meanwhile stops the restart, as it stops a
         // start (the shared gate read Pause all before the wait; the new pane isn't known yet, so
         // Pause all couldn't reach it). A check that throws or gives no clear answer holds it.
@@ -586,7 +603,7 @@ function createCodexAdapter(deps) {
         let brief;
         try { brief = rv.lastBrief({ task_id: task.task_id, lane_id: task.lane_id }); } catch (e) { refuseStart(`the review's brief could not be read back: ${err(e)}; Drop it and start a new review from the plan card`); }
         if (brief === null) refuseStart('no review brief on record for this lane; Drop it and start a new review from the plan card');
-        return reviewRun(task, brief, before.state);
+        return { ...reviewRun(task, brief, before.state), warnings };
       }, (task) => {
         // Before Blue's typed safe phrase is used: a lane with no brief to re-run is refused here, so
         // the phrase stays unused. The brief is read again inside the lock, after the pin.

@@ -575,6 +575,31 @@ async function main() {
       rr2.live.delete(again2.pane_id);
       await rejects(cr2.resume({ task_id: 'task-a', lane_id: 'review' }), /could not be read before the review/, 'a restart whose worktree can\'t be read is refused');
       assert(rr2.records().some((e) => e.kind === 'refusal' && /could not be read before the review/.test(e.message)), 'and that refusal is recorded');
+      // #786 (final security check run 2): a run whose receipt was never read is checked against its
+      // own baseline before a restart takes a new one.
+      now = WT();
+      const rn2 = rig({ worktreeState: async () => now });
+      const cn2 = createCodexAdapter(rn2.deps);
+      await cn2.start(SPEC, { brief: BRIEF });
+      finish(rn2.calls.find((x) => x[0] === 'launch')[1]);
+      now = WT({ 'x.txt': '?? 01' }); // the first run wrote a file; its receipt is never read
+      rn2.live.delete('pane-c1');
+      await rejects(cn2.resume({ task_id: 'task-a', lane_id: 'review' }), /launcher_guard_denied.*last review run's worktree check was never made, and the worktree changed during a read-only review: x\.txt/,
+        'a restart after a run that changed the worktree, its receipt never read, is refused');
+      assert(rn2.records().some((e) => e.kind === 'refusal' && /worktree check was never made/.test(e.message)), 'and that refusal is recorded');
+      assert(rn2.calls.filter((x) => x[0] === 'launch').length === 1, 'and nothing is launched');
+      now = WT();
+      const ok2 = await cn2.resume({ task_id: 'task-a', lane_id: 'review' });
+      assert(ok2.pane_id && !ok2.warnings, 'an unchecked run that left the worktree as it was restarts with no notice');
+      // Mako restarted since the last run: the baseline was only in memory, so the restart says it can't tell.
+      const rm = rig({ worktreeState: async () => WT() });
+      const cm = createCodexAdapter(rm.deps);
+      await cm.start(SPEC, { brief: BRIEF });
+      rm.live.delete('pane-c1');
+      const cm2 = createCodexAdapter({ ...rm.deps, records: rm.records() });
+      const back = await cm2.resume({ task_id: 'task-a', lane_id: 'review' });
+      assert(back.pane_id && Array.isArray(back.warnings) && back.warnings.some((w) => /can't tell whether the last review run left the worktree unchanged/.test(w)),
+        `after Mako restarted, a restart says visibly that Mako can't tell (${JSON.stringify(back.warnings)})`);
 
       // compareWorktree itself.
       assert(cr.compareWorktree(WT(), WT()) === null, 'equal states: no change');
