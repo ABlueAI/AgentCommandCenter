@@ -982,17 +982,18 @@ if (sharedBlocks.length > 0) {
   const dec = read('docs', 'DECISIONS.md');
   assert(agents.includes('**The run that clears a PR is a full, fresh look** (D-173; Blue, 2026-12-22: "Yes, start both")')
     && agents.includes('the whole diff on the final head, by an agent that saw no earlier run and none of the builder\'s reasoning')
-    && agents.includes('It replaces the last delta run, within the caps: run 1, which gets the same facts, clears a PR when it leaves nothing open; a clean delta run is followed by the final run, and the last run allowed is always one, never an extra.')
+    && agents.includes('It replaces the last delta run, within the caps: run 1, which gets the same facts, clears a PR when it leaves nothing open; a clean delta run is followed by the final run, and the last run allowed is always one, never an extra; the one extra delta run after it ("One small last fix") may clear the PR.')
     && agents.includes('Earlier findings reach it only as the TLDR\'s answers.')
     && agents.includes('A commit that only merges `main` keeps it unless `main` changed a file the PR changes')
     && agents.includes('It applies wherever a PR is marked ready or ready again, and beside a sensitive PR\'s final security check.')
-    && agents.includes('It blocks only for what Blue or a worker would notice within a week and the TLDR doesn\'t tell him; a high or security finding keeps its rule'),
+    && agents.includes('A finding from its five questions blocks only for what Blue or a worker would notice within a week and the TLDR doesn\'t tell him; a high or security finding keeps its rule'),
     'AGENTS.md "The review loop": the clearing run is full and fresh, inside the caps, wherever a PR is marked ready (D-173)');
   assert(agents.includes('**Later runs check only the fixes, except the last.**'), 'delta runs stay between run 1 and the final run');
   assert(agents.includes("`node scripts/pr-facts.js <PR>` from `main`'s copy")
     && agents.includes("if the script fails or prints nothing, `NOT READY: facts not read (<its FAILED line>)`)")
     && reviewer.includes('**No facts, no final run.**'), 'the facts come from main\'s copy of the script, and missing facts stop the final run');
-  assert(flatOf(read('docs', 'SWEEPER.md')).includes('but was a delta run, or `main` changed a file the PR changes since its final run: run the final run before marking ready (AGENTS.md "The review loop", D-173'),
+  assert(flatOf(read('docs', 'SWEEPER.md')).includes('but was a delta run, or `main` changed a file the PR changes since its final run: run the final run before marking ready (AGENTS.md "The review loop", D-173')
+    && flatOf(read('docs', 'SWEEPER.md')).includes('unless no run is left: then finish as AGENTS.md "One small last fix" and "Merging `main`" say.'),
     'the sweeper\'s Job E runs the final run before marking a PR ready');
   assert(agents.includes('or `main` changed a file the PR changes after its final run (then a new final run; with no run left, `NOT READY: review cap reached (final run needed after a main merge)`)')
     && agents.includes('or the final run as "Merging `main`" says,')

@@ -74,7 +74,7 @@ Blue asked: "if i need to pause for a night, how should i go about doing so?" Th
 - **Or do it yourself:** pause those seven routines on claude.ai/code/routines, and stop Claude
   Duet in its own chat.
 
-**To resume:** tell Mako main "resume", which un-pauses the routines it paused, never the old
+**To resume:** tell Mako main "resume", which un-pauses the seven (the six workers and the PR sweeper), never the old
 all-day runner, and reads them back (if any is still paused, "NOT READY: <routine> resume not applied (<what it read>)"). It then starts
 one sweeper fire by hand with the line "Sweeper: full sweep after a resume" added to it, so the
 first fire after the pause does the full sweep (CHANGE-CHECK, issue #413), and reads that fire's
@@ -225,7 +225,7 @@ For each open PR you didn't touch in Jobs A to C this fire, skip it if anyone pu
 - Codex's review (login chatgpt-codex-connector) on the latest head has findings not yet fixed or answered: fix or answer them all in one batch, as CODEX'S PASS above says, then re-trigger Codex's review.
 - A high or medium finding (Opus review or Codex) is still open with no fix pushed since: fix them all in one push, on `claude/` and `codex/` PRs alike (D-092), and run the next review run on the delta, or the final run when it is the last run allowed (AGENTS.md "The review loop", D-173; at most 5 runs, 2 on a docs-only PR, as AGENTS.md "The review loop" says; after the last run allowed, finish as PROCEDURAL ASKS says). On a `sensitive` PR, include the security-reviewer in that run.
 - A fix was pushed after the last review run and no run covers it: run the next review run on the delta and post it.
-- The latest run left no high or medium open but was a delta run, or `main` changed a file the PR changes since its final run: run the final run before marking ready (AGENTS.md "The review loop", D-173: the whole diff on the latest head, a fresh agent, `node scripts/pr-facts.js <PR>` from `main`'s copy) and post it.
+- The latest run left no high or medium open but was a delta run, or `main` changed a file the PR changes since its final run: run the final run before marking ready (AGENTS.md "The review loop", D-173: the whole diff on the latest head, a fresh agent, `node scripts/pr-facts.js <PR>` from `main`'s copy) and post it, unless no run is left: then finish as AGENTS.md "One small last fix" and "Merging `main`" say.
 - A draft PR from a `claude/` or `codex/` branch fully meets AGENTS.md step 5 on its latest head (CI green, the latest run shows no high or medium open, the merge-order check passes, author and last pusher aren't ABlueAI, no needs-blue or waits-for-merge label, and neither its TLDR nor a comment by ABlueAI says to keep it a draft or that it waits on Blue's verdict): update the TLDR and mark it ready (`POST /repos/ABlueAI/AgentCommandCenter/pulls/<n>/ccr/ready_for_review`). Marking it ready also starts Codex's automatic review, which is how Codex's pass arrives.
 - Job C leaves a PR it opens in draft for now; a later fire marks it ready under Job E once AGENTS.md step 5 is met.
 - On a Codex PR, CODEX PRS: CLAUDE FIXES and CODEX DRAFT STATE above apply too: one that changes the files item 6 lists goes to NEEDS BLUE instead of getting a fix push, and it is marked ready only as AGENTS.md "Codex PRs" says.

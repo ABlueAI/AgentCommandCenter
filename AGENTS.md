@@ -409,10 +409,10 @@ Adopted 2026-10-21 (docs/DECISIONS.md). Every PR follows it, including the build
   reasoning, given the TLDR and `node scripts/pr-facts.js <PR>` from `main`'s copy
   (`.claude/agents/pr-reviewer.md`, "The final run"; if the script fails or prints nothing,
   `NOT READY: facts not read (<its FAILED line>)`). It replaces the last delta run, within the
-  caps: run 1, which gets the same facts, clears a PR when it leaves nothing open; a clean delta run is followed by the final run, and the last run allowed is always one, never an extra. Earlier
+  caps: run 1, which gets the same facts, clears a PR when it leaves nothing open; a clean delta run is followed by the final run, and the last run allowed is always one, never an extra; the one extra delta run after it ("One small last fix") may clear the PR. Earlier
   findings reach it only as the TLDR's answers. A commit that only merges `main` keeps it unless
   `main` changed a file the PR changes. It applies wherever a PR
-  is marked ready or ready again, and beside a sensitive PR's final security check. It blocks
+  is marked ready or ready again, and beside a sensitive PR's final security check. A finding from its five questions blocks
   only for what Blue or a worker would notice within a week and the TLDR doesn't tell him; a high
   or security finding keeps its rule.
 - **At most 5 runs per PR, 2 on a docs-only PR** (Blue, 2026-11-16), for any reason, including

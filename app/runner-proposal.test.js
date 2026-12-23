@@ -592,7 +592,7 @@ assert(runnerFlat.includes('**The all-day runner stays off.**') && runnerFlat.in
     && pause.includes('the six scheduled workers ("Mako worker A" to "Mako worker F", hourly) and the "Mako PR sweeper"')
     && pause.includes('the "Mako all-day runner" is off for good and stays off') && pause.includes('stop it in its own chat')
     && pause.includes('pause those seven routines on claude.ai/code/routines, and stop Claude Duet in its own chat')
-    && pause.includes('**To resume:** tell Mako main "resume", which un-pauses the routines it paused, never the old all-day runner')
+    && pause.includes('**To resume:** tell Mako main "resume", which un-pauses the seven (the six workers and the PR sweeper), never the old all-day runner')
     && pause.includes('un-pause the seven yourself') && !pause.includes('Mako command tick') && !pause.includes('tell the commander'),
     'docs/SWEEPER.md "Pause for a night" pauses the workers and the sweeper, never resumes the runner, and stops Duet');
   assert(pause.includes('may wait for the next 01:37 full sweep') && pause.includes('it can end "Sweeper: nothing to do" without having seen those merges')
