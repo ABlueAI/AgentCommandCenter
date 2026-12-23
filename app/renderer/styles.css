@@ -773,6 +773,8 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-knows-list > li { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .mk-knows-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mk-knows-unsure .mk-knows-text { font-style: italic; }
+.mk-knows-heading .mk-knows-text { font-weight: 600; margin-top: 6px; }
+.mk-knows-more .mk-knows-text { font-style: italic; }
 .mk-knows-search, .mk-topic-phrase { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .mk-knows-query, .mk-topic-input { flex: 1; min-width: 160px; }
 .mk-control-dispatch { padding: 12px 16px; border-bottom: 1px solid var(--mk-line, var(--border)); max-height: 45%; overflow-y: auto; }
