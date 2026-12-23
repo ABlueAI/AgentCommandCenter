@@ -21,6 +21,8 @@
   "license": "MIT",
   "devDependencies": {
     "electron": "42.11.16",
+    "eslint": "10.17.0",
+    "globals": "17.15.0",
     "playwright-core": "1.65.1"
   },
   "dependencies": {
