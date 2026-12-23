@@ -7,14 +7,14 @@ of editing an old one, and say which entry it replaces. Agents follow the newest
 
 Blue, 2026-12-22, on PR #674 (a comment by `ABlueAI`): "Treat a plan row marked IN PROGRESS whose PR
 has merged or closed, with no open PR, as ready for its unfinished Done-when parts: build them in a
-new PR, or mark the row DONE with evidence." PR #738 (worker E) applies it to S18, S19, S20, S47,
-S62, S69 and S74; its PR body has the evidence table. Merging PR #738 approves the lines below. 🤖
+new PR, or mark the row DONE with evidence." PR #738 (worker E) applies it to S18, S20, S47, S62,
+S69 and S74; its PR body has the evidence table. Merging PR #738 approves the lines below. 🤖
 marks lines that are the builder's, not Blue's.
 
 | Decision | Blue's words |
 |---|---|
 | **🤖 Claude decided: S69 is DONE with four checks.** S69's "Done when" asks for a check for each of five Trail of Bits ideas; check E (fp-check) was removed by PR #586 (merged 2026-12-10) after it lost the measured test D-125 requires (issue #552). The row is `DONE (#302)` and check E is not rebuilt. | none (builder's reading; D-125 is "Yes, add the rule", 2026-12-07) |
-| **🤖 Claude decided: S62 is DONE and S18 needs Blue.** S62's test proves each merge is recorded once and survives a restart (`app/merge-history.test.js`). S18's buildable parts are merged (#311, #725); its BLUE-CHECKLIST.md step 86 and 2 working days without a blocker are left. | none (builder's reading) |
+| **🤖 Claude decided: S62 and S18 stay IN PROGRESS** (corrected 2026-12-23; the PR first proposed S62 `DONE` and S18 `NEEDS BLUE`). S62's unit test passes (`app/merge-history.test.js`), but no file in the app loads `app/merge-history.js`, so the running app never records a merge. S18's brain tab still tells Blue, in its right-hand panel, that the morning brief comes "with the conductor (S51)" and the merged-PR history "with the history data (S62)" (`app/renderer/brain-stage.js`). Both rows are judged by what starts the code in the running app, not only by a passing test. | Blue's main chat, checking PR #738 on 2026-12-22, relayed in worker E's prompt (not verified as Blue's own words): S62 is not done because "no file in the app loads app/merge-history.js" |
 
 ## 2026-12-22: worker F's rows audited against their "Done when" (D-167)
 
