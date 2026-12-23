@@ -1,7 +1,7 @@
 # CI: the gates a contributor runs locally, on GitHub's Windows machines.
 #   app tests   -> `npm test` in app/ (the full node + Electron chain)
 #   PowerShell  -> scripts/run-pester.ps1 (every *.Tests.ps1, Pester 3.4.0)
-#   e2e smoke   -> app/e2e/first-window-smoke.js (S72) and app/e2e/cut-checks.js (S74); not a required check
+#   e2e smoke   -> app/e2e/first-window-smoke.js (S72), app/e2e/cut-checks.js (S74) and app/e2e/screen-fixes.js; not a required check
 # Read-only token. This workflow never merges, approves, labels or pushes anything.
 # Actions are pinned to full commit SHAs (tag in the trailing comment); app/ci-hygiene.test.js
 # fails if a `uses:` line is not. The two job names are required checks on main: don't rename them.
@@ -115,6 +115,13 @@ jobs:
         working-directory: app
         timeout-minutes: 5
         run: node e2e/first-window-smoke.js --brain-tab --artifacts e2e-artifacts
+      # Fix four: the four screen fixes in the real Mako (whole notes, the shark click, Finished
+      # without gh, a crew pane's task), with made-up notes and agents; a picture of each goes to
+      # e2e-artifacts (app/e2e/screen-fixes.js).
+      - name: Screen fixes (fix four)
+        working-directory: app
+        timeout-minutes: 6
+        run: node e2e/screen-fixes.js --artifacts e2e-artifacts
       # S74: the PC checks Blue cut on 2026-12-01 (D-095), as far as a runner can (issue #388). Each
       # scenario starts the real Mako dev copy in its own temporary profile; a skipped scenario fails here.
       - name: Cut PC checks (S74)
