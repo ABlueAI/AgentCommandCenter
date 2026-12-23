@@ -189,7 +189,7 @@ async function main() {
     assert(!('GIT_CONFIG_NOSYSTEM' in e), 'the system config is not switched off');
     assert(gitEnv({ ProgramData: 'C:\\ProgramData' }).ProgramData === 'C:\\ProgramData', 'keeps ProgramData, where Git for Windows keeps a system-level config');
     assert(JSON.stringify(e) === JSON.stringify(require('./git-hardening').gitEnv({ Path: 'C:\\Windows', SystemRoot: 'C:\\Windows', USERPROFILE: 'D:\\profiles\\b', TEMP: 'C:\\t',
-      GH_TOKEN: 'secret', GEMINI_API_KEY: 'k', ANTHROPIC_API_KEY: 'k', GIT_DIR: 'C:\\evil', GIT_CONFIG_GLOBAL: 'C:\\evil', NODE_OPTIONS: '--require x' })), 'the same environment as git-hardening.js (#366), hooks and transports off');
+      GH_TOKEN: 'secret', GEMINI_API_KEY: 'k', ANTHROPIC_API_KEY: 'k', GIT_DIR: 'C:\\evil', GIT_CONFIG_GLOBAL: 'C:\\evil', NODE_OPTIONS: '--require x' })), 'the same environment as git-hardening.js (#366), GIT_ALLOW_PROTOCOL=none included');
     let seenEnv = null;
     await readBranchStatus({ env: e, execFile: (c, a, o, cb) => { seenEnv = o.env; cb(null, Z(...H('b'))); } }, 'D:\\x');
     assert(seenEnv === e, 'readBranchStatus passes deps.env to git');

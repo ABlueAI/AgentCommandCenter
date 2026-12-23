@@ -24,9 +24,8 @@
 //   fine. It also dropped Git for Windows' core.autocrlf, so this read could count files the agent's
 //   git calls clean. Reading it trusts it no more than the global config (~/.gitconfig), which was
 //   always read: the safety here comes from the arguments above and the minimal environment, not
-//   from which config files git reads. Still open (issue #366's branch-status half): filter and diff
-//   drivers named in the worktree's own config are not yet emptied here (git-hardening's
-//   worktreeGitEnv), and `git status` may run a clean filter on a file whose stat changed.
+//   from which config files git reads. Still open: issue #366's branch-status half (its details are
+//   in Blue's private notes on #366, AGENTS.md hard rule 6).
 //
 // Failures refuse visibly (AGENTS.md "Security rules"): a failed or unreadable status returns
 // { ok: false, error } with a fixed reason; it never comes back as "clean".
