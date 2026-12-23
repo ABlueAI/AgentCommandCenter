@@ -3,7 +3,8 @@
   V5c1: the ONE shared production function for recording a media artifact into a live run's manifest.
   Ownership provenance comes ONLY from the FileInfo the run's own download/output-resolution path
   produced (Get-RunOutputFile) — never a renderer path, never a caller-provided filename, and NEVER
-  from scanning the run directory. Records only state='present'; V5c1 performs no deletion, move,
+  from scanning the run directory (issue #650: feed-gemini.ps1 also records the transcript pass's
+  marked copy, which New-SpotlightedTranscript writes beside that file). Records only state='present'; V5c1 performs no deletion, move,
   quarantine, or cleanup of any kind (V5c2 will define the deletion transition separately).
 .DESCRIPTION
   Invariant: every downloadable media artifact a future run produces is recorded in that run's

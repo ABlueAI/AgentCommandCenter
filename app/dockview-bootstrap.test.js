@@ -26,6 +26,7 @@
 // attributable to Dockview alone, and that property must not be diluted.
 
 const { spawnSync } = require('child_process');
+const { parseHarnessReports, describeReport } = require('./harness-report');
 const path = require('path');
 const fs = require('fs');
 
@@ -69,14 +70,18 @@ const run = spawnSync(electronPath, [HARNESS], {
   maxBuffer: 32 * 1024 * 1024,
 });
 
-let report = null;
-let parseError = null;
-try {
-  const text = String(run.stdout || '');
-  const start = text.indexOf('{');
-  const end = text.lastIndexOf('}');
-  report = (start >= 0 && end > start) ? JSON.parse(text.slice(start, end + 1)) : null;
-} catch (e) { parseError = (e && e.message) || String(e); }
+// The first whole JSON object is the report (issue #765, AGR-1): the old first-'{'-to-last-'}'
+// slice turned two reports into one unparseable string and lost the failure the harness named.
+const { reports, error: parseError } = parseHarnessReports(run.stdout);
+const report = reports[0] || null;
+if (reports.length > 1) {
+  process.stderr.write(`  ✗ FAIL: the harness wrote ${reports.length} reports; the first decides: ${describeReport(report)}\n`);
+  for (const extra of reports.slice(1)) process.stderr.write(`    later report: ${describeReport(extra)}\n`);
+  failed++;
+}
+if (report && report.ok !== true) {
+  process.stderr.write(`  harness report: ${describeReport(report)}\n`);
+}
 
 if (!report) {
   process.stderr.write(`  ✗ FAIL: the harness produced no parseable JSON report (${parseError || 'no output'})\n`);

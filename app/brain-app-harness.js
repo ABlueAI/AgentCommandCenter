@@ -292,6 +292,29 @@ async function scenarioStage() {
   await run(`document.querySelector('#makoStageField .mk-node[data-group]').click(); true`);
   out.nodesFanned = await run(`window.__t.nodes().length`);
 
+  // S81 (row S81's test "Ctrl F finds a node after zoom"): fold the group back (the grouping
+  // select's change folds every group), then a real Ctrl+F and the query typed as real key events:
+  // typing finds the task inside the folded group and opens it while focus stays in the find box;
+  // a real Enter then moves keyboard focus to that task's node, marked as a hit.
+  await run(`(() => { const s = document.getElementById('makoStageGroup'); s.value = 'repo'; s.dispatchEvent(new Event('change')); return true; })()`);
+  out.zoomFolded = await run(`({ groups: window.__t.groups().length, nodes: window.__t.nodes().length })`);
+  out.zoomExpectedId = await run(`(() => { const t = brainStage.state().tasks.find((x) => x.prompt && /history/i.test(x.prompt.question || '')); return t ? t.id : null; })()`);
+  win.focus();
+  win.webContents.focus();
+  await run(`document.getElementById('makoStage').focus(); true`);
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'F', modifiers: ['control'] });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'F', modifiers: ['control'] });
+  await sleep(150);
+  out.zoomFindFocused = await run(`document.activeElement && document.activeElement.id`);
+  await run(`document.getElementById('makoStageFind').select(); true`);
+  for (const ch of 'history') win.webContents.sendInputEvent({ type: 'char', keyCode: ch });
+  await sleep(100);
+  out.zoomTyped = await run(`(() => { const a = document.activeElement; return { active: a ? a.id : null, groups: window.__t.groups().length, nodes: window.__t.nodes().length }; })()`);
+  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
+  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+  await sleep(150);
+  out.zoomFound = await run(`(() => { const a = document.activeElement; return { query: document.getElementById('makoStageFind').value, focusedTask: a ? a.getAttribute('data-task') : null, hit: !!a && a.classList.contains('mk-node-hit'), groups: window.__t.groups().length, nodes: window.__t.nodes().length, status: document.getElementById('makoStageFindStatus').textContent }; })()`);
+
   // Pane status ages a silent working pane into a stale unknown after about 2 minutes; the stall watch
   // still turns it Stalled after 20 minutes without output. Then it works again, for what follows.
   send('pane-status-view', { paneId: ids[2], state: 'unknown', reason: 'stale' });
@@ -307,6 +330,23 @@ async function scenarioStage() {
   send('pane-status-view', { paneId: ids[2], state: 'working' });
   await sleep(50);
   await run(`terms.get([...terms.keys()][2]).brain.lastOutputAt = Date.now(); brainRefresh(); true`);
+  // Issue #463: a pane that keeps failing while it still prints output turns Stalled at the fifth
+  // failed try in a row, through the real stall watch and brainInput; a turn that ends normally
+  // clears it. Each try prints a line, so silence never stalls it.
+  out.triesBefore = null;
+  for (let i = 1; i <= 5; i++) {
+    send('pty-data', { id: ids[2], data: `try ${i} failed\r\n` });
+    send('pane-status-view', { paneId: ids[2], state: 'failed' });
+    await sleep(50);
+    if (i === 4) out.triesBefore = await run(`(() => { const t = brainStage.state().tasks.find((x) => x.id === [...terms.keys()][2]); return t ? { stalled: t.stalled, word: t.word } : null; })()`);
+    if (i < 5) { send('pane-status-view', { paneId: ids[2], state: 'working' }); await sleep(50); }
+  }
+  out.triedOut = await run(`(() => { const id = [...terms.keys()][2]; const t = brainStage.state().tasks.find((x) => x.id === id); return t ? { state: t.state, stalled: t.stalled, word: t.word, silentMs: Date.now() - terms.get(id).brain.lastOutputAt } : null; })()`);
+  send('pane-status-view', { paneId: ids[2], state: 'turn ended' });
+  await sleep(50);
+  send('pane-status-view', { paneId: ids[2], state: 'working' });
+  await sleep(50);
+  out.triesCleared = await run(`(() => { const t = brainStage.state().tasks.find((x) => x.id === [...terms.keys()][2]); return t ? { stalled: t.stalled } : null; })()`);
 
   // Open pane goes to the control room and shows the pane, even when the control room was left on
   // its Logs view.

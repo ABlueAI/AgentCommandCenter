@@ -142,7 +142,7 @@ function runProcess(exe, args, { cwd, env, signal, input, timeoutMs, killTree, l
             killed = true;
             armCloseGrace();
             done();
-          });
+          }, 'video-scout'); // #776: its log line names Video Scout, not a pane
         } else {
           try { process.kill(-child.pid, 'SIGKILL'); }
           catch (err) { if (err.code !== 'ESRCH') error = err; }

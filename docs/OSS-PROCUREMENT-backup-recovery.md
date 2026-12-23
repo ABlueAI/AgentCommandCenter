@@ -75,7 +75,7 @@ The five remote-unreachable tips are:
 
 | Branch | Tip | Status |
 | --- | --- | --- |
-| `codex/chat-handoff-5` | `1ef274b8` | Pre-existing. `SUPERSEDED` per `docs/DECISION-RECONCILIATION-release-1.0.md` |
+| `codex/chat-handoff-5` | `1ef274b8` | Pre-existing. `SUPERSEDED` per `docs/history/DECISION-RECONCILIATION-release-1.0.md` |
 | `codex/docs-quick-check-roadmap` | `5eb697f3` | Pre-existing. `DEFERRED` — **carries the verbatim July 30 Blue procurement verdict** |
 | `codex/oss-first-procurement-gate` | `7e6045a0` | Pre-existing. `SUPERSEDED` |
 | `codex/release-1.0-auth-backup-blockers` | `cc440d44` | Pre-existing. `DEFERRED` — the stranded backup commitment |
@@ -977,11 +977,11 @@ uncertainty resolved before committing — bounded to the single experiment name
   re-measure rather than copy these numbers forward.**
 * **`codex/release-1.0-auth-backup-blockers` is stale and must not be merged.** Its
   commitment was reconciled into current roadmap language on `main` by
-  `docs/DECISION-RECONCILIATION-release-1.0.md` § 3, which classified it **DEFERRED** and
+  `docs/history/DECISION-RECONCILIATION-release-1.0.md` § 3, which classified it **DEFERRED** and
   retained it as provenance. It was consulted read-only for historical comparison; **current
   `main` is controlling**.
 * **Backup and recovery is the first remaining Release 1.0 workstream** —
-  `BLUE-HELM-MASTER-STATUS.md` § *Remaining work — Blue Helm 1.0, in order*, entry 1, and a
+  `docs/history/BLUE-HELM-MASTER-STATUS.md` § *Remaining work — Blue Helm 1.0, in order*, entry 1, and a
   blocking prerequisite of the release gate at entry 10.
 * **The verdict is issued; production implementation remains unauthorized.** Blue issued
   `ADOPT` on 2026-08-13 (§ 12.1). What it authorizes is a **bounded prototype under its own
@@ -991,7 +991,7 @@ uncertainty resolved before committing — bounded to the single experiment name
   unpushed, pending independent review and Blue's merge authorization. Until that merge, the
   tracked-record requirement of `AGENTS.md` gate item 6 is **satisfied in form but not yet on
   the canonical branch** — which is precisely the failure mode
-  `docs/DECISION-RECONCILIATION-release-1.0.md` § 4 records for the stranded July 30 verdict,
+  `docs/history/DECISION-RECONCILIATION-release-1.0.md` § 4 records for the stranded July 30 verdict,
   and the reason this branch must not be left unmerged indefinitely.
 
 ## 11. Procurement gate status
@@ -1004,7 +1004,7 @@ uncertainty resolved before committing — bounded to the single experiment name
 | 4. If Blue named an OSS base, ADOPT/FORK is the default reading; never silently narrowed to PATTERN-MINE | **SATISFIED** — the issued verdict is `ADOPT` and names restic as the adopted engine (§ 12.1) |
 | 5. PATTERN-MINE does not authorize rebuilding the subsystem | **NOT ENGAGED** — the verdict is `ADOPT`, not PATTERN-MINE; no build-fresh work is proposed or authorized |
 | 6. Verdict recorded verbatim in a tracked record under `docs/` named for the subsystem | **SATISFIED IN FORM, PENDING MERGE** — this file is the record and now carries the verbatim verdict; it reaches `main` only when this branch is independently reviewed and Blue authorizes the merge |
-| 7. Restate the verbatim verdict and identify the record by path in every work order and handoff | **SATISFIED for this branch** — `docs/BUILDER-HANDOFF-backup-recovery-source-scout.md` restates it verbatim and names this record by path; **binding on every later backup work order**, including the prototype |
+| 7. Restate the verbatim verdict and identify the record by path in every work order and handoff | **SATISFIED for this branch** — `docs/history/BUILDER-HANDOFF-backup-recovery-source-scout.md` restates it verbatim and names this record by path; **binding on every later backup work order**, including the prototype |
 | 9. "No suitable OSS exists" requires documented search evidence | **Not claimed.** Suitable OSS plainly exists |
 
 ## 12. Blue's issued verdict, and the boundary it sets

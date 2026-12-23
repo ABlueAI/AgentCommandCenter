@@ -15,6 +15,8 @@
 // (`--use-fake-device-for-media-stream`), so dictation's capture path runs on a machine with no
 // microphone. Mako's own permission handler (media-permission-policy.js) still decides the request.
 //
+// It also stands in for GitHub's public API in main (below), so no scenario reaches the real one.
+//
 // Nothing in app/main.js knows about this file; it is only ever loaded from the command line.
 
 const fs = require('fs');
@@ -42,3 +44,16 @@ app.setPath('home', home);
 // before this file ran; point it into the scenario folder too. The dev copy overrides this in main.
 app.setPath('userData', path.join(appData, 'command-center'));
 if (process.env.MAKO_E2E_FAKE_MEDIA === '1') app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+// With MAKO_E2E_SOFTWARE_GL=1 (app/e2e/screen-fixes.js), Chromium's software WebGL, so the shark draws
+// on a machine with no GPU.
+if (process.env.MAKO_E2E_SOFTWARE_GL === '1') app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+// No scenario reads the real GitHub: main's public-API reads (the agent list's PR data without gh,
+// app/agent-prs-fallback.js) fail as "GitHub could not be reached", the same answer an offline PC
+// gets. Every other fetch is left as it is.
+{
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (url, opts) => {
+    if (/^https:\/\/api\.github\.com\//.test(String(url && url.url ? url.url : url))) return Promise.reject(new TypeError('mako-e2e: no network to api.github.com'));
+    return realFetch(url, opts);
+  };
+}
