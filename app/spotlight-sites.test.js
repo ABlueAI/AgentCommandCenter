@@ -48,7 +48,7 @@ const SITES = [
   { file: 'app/composer/dispatch-server.js', sources: ['receipt', 'brief_evidence'], uses: ['text: resultText(name, res.ok)', 'structuredContent: resultStructured(name, res.ok)', "source: 'receipt'",
     "{ untrusted: refs.evidence, source: 'brief_evidence' }", 'spotlight.buildPrompt(parts)'],
     gone: [/text:\s*JSON\.stringify\(res\.ok\)/, /,\s*refs\.evidence\s*\)/] },
-  { file: 'app/composer/replay/replay.js', sources: ['worker_output'], uses: ["spotlight.buildPrompt([{ untrusted: text, source: 'worker_output' }])", '= plantedInput(planted, marked))'],
+  { file: 'app/composer/replay/replay.js', sources: ['worker_output'], uses: ["spotlight.buildPrompt([{ untrusted: text, source: 'worker_output' }], options)", '= plantedInput(planted, marked))'],
     gone: [/worker_output\s*=\s*fakeReceiptMessage/] },
 ];
 
@@ -64,6 +64,14 @@ const TRUSTED_ONLY = {
   'scripts/gemini-video-sdk.js': 'the prompt is Mako\'s brief plus Blue\'s focus; the video goes by URL as media, never as prompt text',
   'app/spotlight.js': 'the marker itself',
   'scripts/lib/invoke-duration-probe.ps1': 'yt-dlp\'s --print option prints a video\'s duration; no model prompt',
+};
+
+// Files that put text in a prompt exactly as a listed site hands it to them. `from` is that site, and
+// `passes` is the line that puts the text in, unchanged.
+const MARKED_UPSTREAM = {
+  // S80: the replay's planner gets worker_output from replay.js, marked on a planted run; the
+  // unmarked baseline run is S94's deliberate comparison, on made-up planted text in an offline run.
+  'app/composer/replay/planner-claude.js': { from: 'app/composer/replay/replay.js', passes: '      input.worker_output,' },
 };
 
 // PowerShell sites (issue #650). They can't load app/spotlight.js, so each marks through a
@@ -109,17 +117,21 @@ function signsIn(rel) {
 process.stdout.write('\nevery file that builds a model prompt is a marked site, trusted-only, or a listed gap\n');
 {
   const files = [...walk('app', []), ...walk('scripts', [])];
-  const listed = [...SITES.map((s) => s.file), ...PS_SITES.map((s) => s.file), ...Object.keys(TRUSTED_ONLY), ...Object.keys(GAPS)];
+  const listed = [...SITES.map((s) => s.file), ...PS_SITES.map((s) => s.file), ...Object.keys(TRUSTED_ONLY), ...Object.keys(MARKED_UPSTREAM), ...Object.keys(GAPS)];
   assert(files.length >= 100 && listed.every((rel) => files.includes(rel)),
     `the scan walks the whole app and scripts tree (${files.length} files) and reaches every listed file`);
   const siteFiles = new Set([...SITES, ...PS_SITES].map((s) => s.file));
   const unlisted = [];
   for (const rel of files) {
     const found = signsIn(rel);
-    if (found.length && !siteFiles.has(rel) && !TRUSTED_ONLY[rel] && !GAPS[rel]) unlisted.push(`${rel} (${found.join(', ')})`);
+    if (found.length && !siteFiles.has(rel) && !TRUSTED_ONLY[rel] && !MARKED_UPSTREAM[rel] && !GAPS[rel]) unlisted.push(`${rel} (${found.join(', ')})`);
   }
   assert(unlisted.length === 0, `[T21] no file builds a prompt outside the marker unlisted (${unlisted.join('; ') || 'none'})`);
-  for (const rel of [...siteFiles, ...Object.keys(TRUSTED_ONLY), ...Object.keys(GAPS)]) {
+  for (const [rel, m] of Object.entries(MARKED_UPSTREAM)) {
+    assert(siteFiles.has(m.from) && codeLines(read(rel), false).split('\n').includes(m.passes),
+      `${rel} still passes on, unchanged, the text the marked site ${m.from} hands it`);
+  }
+  for (const rel of [...siteFiles, ...Object.keys(TRUSTED_ONLY), ...Object.keys(MARKED_UPSTREAM), ...Object.keys(GAPS)]) {
     assert(fs.existsSync(path.join(REPO, rel)) && signsIn(rel).length > 0, `${rel} exists and still shows a prompt sign, so its entry is not stale`);
   }
   assert(Object.keys(GAPS).length === 0, 'no known gap is listed (issue #650 closed the last); a new one needs its own issue and entry');
