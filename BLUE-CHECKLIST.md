@@ -215,8 +215,8 @@ step 115 turns the commander off.
 5. **Step 35, then step 49**, after PR #170 (the account fix follows it): the agent token in Mako,
    then removing the `ABlueAI` command-line login from every PC Claude runs on. If PR #218 is
    merged by then, do step 69 (3 minutes) before step 49. *Step 49 done (your word, 2026-12-17); only its proof check is left.*
-6. **Step 56**, memory setup (about 45 minutes over 2 days), when S48's PR asks for it, and
-   **step 55**, H1 trial part 2, the aquarium (15 to 20 minutes), when S20's PR asks for it.
+6. **Step 56**, memory setup (about 45 minutes over 2 days), when S48's PR asks for it.
+   ~~Step 55, H1 trial part 2, the aquarium.~~ Closed as not needed for 1.1 by the PR for issue #728.
 7. ~~Your Composer scope sign-off unblocks S51.~~ Signed 2026-12-06; S51 is split into S75 to S86
    (PR #424).
 8. **Step 57** (the "Mako" Firefox profile's preset URLs, 10 minutes), **step 58** (the lessons-learned
@@ -1715,7 +1715,7 @@ Step 81 comes from PR #283.
      greyed-out switches, **Quiet hours** and **Pause all**, which S18 and S19 turn on.
   - *Done when:* you tell any agent "S66 PC check: OK" or what looked wrong; the agent ticks this
     with the date and your words, and anything wrong becomes a fix PR.
-  - *Covered in CI by S74 (PR #423): `three-tab-shell` clicks the three tabs, opens Ctrl K, types "logs" and lands on Logs with Enter, closes it with Esc, switches repo from an emblem, and ticks "Use the old layout", which applies at once and holds after a restart. Not covered: Ctrl Space dictation on a real microphone, and whether it feels cramped. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
+  - *Covered in CI by S74 (PR #423): `three-tab-shell` clicks the tabs (two since #728 hid the aquarium), opens Ctrl K, types "logs" and lands on Logs with Enter, closes it with Esc, switches repo from an emblem, and ticks "Use the old layout", which applies at once and holds after a restart. Not covered: Ctrl Space dictation on a real microphone, and whether it feels cramped. It stays cut and closed (D-095): nothing here asks Blue for it, and a CI failure is fixed in the PR that causes it.*
 - [ ] **86. PC check of the brain tab's permission card (S18).** **About 5 minutes**, at the first
   Tuesday or Friday PC-check evening after the S18 PR (#311) merges. Pull `main` and fully restart
   Mako, then:

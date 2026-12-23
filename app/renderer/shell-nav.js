@@ -2,7 +2,7 @@
 // S66: the shared navigation shell for the 1.1 UI (docs/DESIGN-BRIEF-1.1.md sections 1, 3 and 8).
 //
 // What this module owns:
-//   * the layout choice: the three-tab layout (default) or the old layout, from the one switch
+//   * the layout choice: the tab layout (default; brain and control room, the aquarium hidden by #728) or the old layout, from the one switch
 //     "Use the old layout" on the Settings page (brief question 13). It is saved with the app's
 //     settings (`uiLayout`) and applies at once and after a restart. The `--classic-layout`
 //     recovery flag is separate and untouched;
@@ -291,6 +291,7 @@
     const tabChoice = normalizeTab(stored.uiTab, tabIds);
     if (tabChoice.fellBack && PARKED_TABS.includes(stored.uiTab)) log(`[shell] the ${stored.uiTab} tab is hidden until 1.2; opening the control room\n`);
     else if (tabChoice.fellBack) log('[shell] stored tab not recognised; opening the control room\n');
+    if (stored.uiShowAquarium !== undefined && stored.uiShowAquarium !== true) log('[shell] stored uiShowAquarium not recognised (only true shows the aquarium tab); the tab stays hidden\n');
 
     const quietChoice = normalizeSince(stored.uiQuietSince);
     if (quietChoice.fellBack) log('[shell] stored quiet-hours state not recognised; quiet hours off\n');
@@ -552,6 +553,7 @@
 
     function setTab(tab, opts) {
       const n = normalizeTab(tab, tabIds);
+      if (n.fellBack && PARKED_TABS.includes(tab)) { log(`[shell] refused tab "${tab}": it is hidden until 1.2\n`); return false; }
       if (n.fellBack) { log(`[shell] refused unknown tab "${String(tab).slice(0, 40)}"\n`); return false; }
       state.tab = n.tab;
       state.view = 'tab';

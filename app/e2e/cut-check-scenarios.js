@@ -152,7 +152,7 @@ const SCENARIOS = [
   {
     id: 'three-tab-shell',
     steps: [81],
-    title: 'the three tabs, Ctrl K to Logs, Esc, a repo emblem, and the old-layout setting held after a restart',
+    title: 'the two tabs (the aquarium hidden, #728), Ctrl K to Logs, Esc, a repo emblem, and the old-layout setting held after a restart',
     async run(ctx) {
       const alpha = ctx.repo('alpha');
       const beta = ctx.repo('beta');
@@ -163,7 +163,7 @@ const SCENARIOS = [
         tab: document.documentElement.getAttribute('data-mako-tab'),
         selected: (document.querySelector('[role=tab][aria-selected=true]') || {}).id || null,
       }));
-      ctx.check('it opens in the three-tab layout on the control room', JSON.stringify(await root()) === JSON.stringify({ layout: 'tabs', tab: 'control', selected: 'makoTab-control' }), JSON.stringify(await root()));
+      ctx.check('it opens in the tab layout on the control room', JSON.stringify(await root()) === JSON.stringify({ layout: 'tabs', tab: 'control', selected: 'makoTab-control' }), JSON.stringify(await root()));
       // #728: the aquarium tab is hidden by default (D-163), so only two tabs are there.
       const tabIds = await m.page.evaluate(() => Array.from(document.querySelectorAll('[role=tab]')).map((b) => b.getAttribute('data-mako-tab')));
       ctx.check('the tab bar holds the brain tab and the control room, with no aquarium', JSON.stringify(tabIds) === JSON.stringify(['brain', 'control']), JSON.stringify(tabIds));

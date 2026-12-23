@@ -126,6 +126,8 @@ async function scenarioFirstRun() {
     out.permissionBorder = getComputedStyle(card).borderTopColor === toRgb('#f2606b');
     out.permissionAllowDisabled = card.querySelector('[data-action=allowOnce]').disabled;
     card.remove();
+    // #728: the hidden aquarium never starts, so it writes nothing to Logs.
+    out.aquariumLog = t.log().split('\\n').filter((l) => l.startsWith('[aquarium]'));
     // #728: Ctrl K offers only the two shown tabs.
     t.key('k', { ctrlKey: true });
     out.paletteTabCommands = Array.from(document.querySelectorAll('#makoPaletteList .mk-palette-label')).map((n) => n.textContent).filter((l) => l.startsWith('Go to '));
@@ -274,7 +276,7 @@ async function scenarioPalette() {
 
 async function scenarioSettingsAndOldLayout() {
   // #728: a remembered aquarium tab, with the tab hidden, opens the control room and says why.
-  await open('settings', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'aquarium' });
+  await open('settings', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'aquarium', uiShowAquarium: 'true' });
   await run(`window.__t.waitFor(() => document.documentElement.getAttribute('data-mako-layout') === 'tabs')`);
   const r = await run(`(async () => {
     const t = window.__t;
@@ -282,6 +284,8 @@ async function scenarioSettingsAndOldLayout() {
     out.parkedTab = t.selectedTab();
     out.parkedLogged = await t.waitFor(() => t.log().includes('the aquarium tab is hidden until 1.2; opening the control room'), 3000);
     out.parkedSetTab = shell.setTab('aquarium');
+    out.parkedRefusalLogged = await t.waitFor(() => t.log().includes('refused tab "aquarium": it is hidden until 1.2'), 3000);
+    out.badFlagLogged = await t.waitFor(() => t.log().includes('stored uiShowAquarium not recognised (only true shows the aquarium tab); the tab stays hidden'), 3000);
     document.getElementById('makoSettingsOpen').click();
     out.view = t.root().view;
     out.settingsShown = t.shown('#makoSettings');
@@ -593,8 +597,8 @@ async function scenarioPausedResume() {
   return out;
 }
 
-async function refusalCase(name, beforeBoot) {
-  await open(name, { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'brain' }, beforeBoot);
+async function refusalCase(name, beforeBoot, extraSettings) {
+  await open(name, Object.assign({ theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiTab: 'brain' }, extraSettings || {}), beforeBoot);
   await run(`window.__t.waitFor(() => window.__t.log().includes('[shell] REFUSED'))`);
   await run(`window.__t.waitFor(() => typeof document.getElementById('makoSettingsTopbar').onclick === 'function')`);
   await run(`window.__t.waitFor(() => typeof document.querySelector('.tab[data-tab=logs]').onclick === 'function')`);
@@ -626,7 +630,9 @@ async function scenarioRefusal() {
     mount: await refusalCase('refusalMount', `document.getElementById('makoViews').remove();`),
     tokens: await refusalCase('refusalTokens', `delete window.ccUiTokens;`),
     control: await refusalCase('refusalControl', `document.getElementById('makoPanel-control').removeAttribute('id');`),
-    render: await refusalCase('refusalRender', `window.ccUiTokens = Object.assign({}, window.ccUiTokens, { applyTabTokens: () => { throw new TypeError('planted'); } }); true;`),
+    render: await refusalCase('refusalRender', `window.ccUiTokens = Object.assign({}, window.ccUiTokens, { applyTabTokens: () => { throw new TypeError('planted'); } }); true;`, { uiShowAquarium: true }),
+    // #728: the same rollback with the aquarium hidden (no aquarium frame to take back).
+    renderHidden: await refusalCase('refusalRenderHidden', `window.ccUiTokens = Object.assign({}, window.ccUiTokens, { applyTabTokens: () => { throw new TypeError('planted'); } }); true;`),
   };
 }
 
