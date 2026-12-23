@@ -3,6 +3,21 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-22: S93's injection detector becomes StackOne's Defender (D-170)
+
+Blue wrote this on PR #652 (S93, LLM Guard) on 2026-12-22 at 17:53 UTC, answering the
+`@ABlueAI needs Blue:` ask of 2026-12-17 (verified: the comment by `ABlueAI`, read through GitHub's
+REST API on 2026-12-22). It replaces S93's earlier detector verdict, a FORK of LLM Guard's
+PromptInjection scanner (docs/decisions/OSS-llm-guard.md), and settles the D-144 re-check for the
+detector. Merging PR #652 approves the swap and the readings below. 🤖 marks lines that are the
+builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-170: S93's injection detector is `@stackone/defender`, adopted whole and pinned (0.9.9), in place of the port of LLM Guard's archived PromptInjection scanner and its downloaded model.** The secret masking stays the FORK it was built as. PR #652 may have up to 3 more review runs for it. | "S93: swap the detector to Defender, up to 3 more runs. Merge main first and keep both sides, as recommended." |
+| **🤖 Claude decided: the measured test runs in CI, and BLUE-CHECKLIST step 114 is dropped.** Defender's model is bundled in the package, so LLM Guard's 60 test cases run against the real model on every CI run (`defender-cases.test.js`, floor: 53 of 60 agree, at most 2 plain texts flagged, the result Defender 0.9.9 measured on 2026-12-22). Step 114, the PC check that downloaded the old model, was added by PR #652 and never merged, so nothing on `main` is removed. | Builder's reading of D-095 ("PC checks": only when no automatic test can cover it). |
+| **🤖 Claude decided: text is split into 4,000-character pieces before Defender reads it.** Its model reads at most 10,000 characters of a value without reporting the cut (measured on 0.9.9), so every piece is read whole, and an answer that reports incomplete coverage refuses the text. | Builder's reading of S93's "refuses visibly" (S51 details). |
+
 ## 2026-12-22: worker F's rows audited against their "Done when" (D-167)
 
 Blue wrote this on 2026-12-22 in a comment on PR #674 (by `ABlueAI`, not edited; verified: GitHub's
