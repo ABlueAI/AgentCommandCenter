@@ -637,12 +637,107 @@ const SCENARIOS = [
       ctx.check('Start fresh stops offering the old session', !!answered, JSON.stringify(records().find((r) => r.sessionId === otherId)));
       const reopened = await waitRecord((r) => r.sessionId === resumedId && r.stoppedAt === null);
       ctx.check('the resumed session\'s record is open again', !!reopened, JSON.stringify(records().find((r) => r.sessionId === resumedId)));
+      // S19 (2026-12-23): after the restart, both panes are open in the real window and the agent card
+      // still shows a real branch status. Each pane's status badge is checked in the stable copy below:
+      // the dev copy's pane-status controller is a stub that sends no view (app/instance-profile.js).
+      // Pictures of each view go to --artifacts, pass or fail.
+      // Panes are Dockview tabs, and Dockview keeps only the shown tab's content in the page, so each
+      // pane is read by clicking its tab. A tab whose content is not a Claude pane (the Library) is skipped.
+      const PANES = '#terminalGrid .term-pane, #terminalDock .term-pane';
+      const readPanes = async () => {
+        const out = [];
+        const tabs = await m.page.$$('.dv-tab');
+        // The old grid layout has no tabs: every pane is in the page, so one read takes them all.
+        for (const tab of (tabs.length ? tabs : [null])) {
+          if (tab) { await tab.click(); await new Promise((r) => setTimeout(r, 300)); }
+          const shown = await m.page.$$eval('.term-pane', (ps) => ps.filter((p) => p.offsetParent !== null).map((p) => {
+            const b = p.querySelector('.pane-status-badge');
+            return { name: ((p.querySelector('.name') || {}).textContent || ''),
+              badge: b ? { state: b.getAttribute('data-pane-status'), title: b.getAttribute('title') } : null };
+          }));
+          out.push(...shown.filter((x) => /^claude · /.test(x.name)));
+        }
+        return { tabs: tabs.length, panes: out };
+      };
+      const paneFacts = async () => ({
+        anywhere: await m.page.$$eval('.term-pane', (ns) => ns.map((n) => `${(n.querySelector('.name') || {}).textContent || '?'}@${(n.parentElement || {}).id || (n.parentElement || {}).className || '?'}`)),
+        stubCalls: calls().length,
+        log: ((await m.log()).match(/^\[(pty|resume|pane-status)[^\n]*/gm) || []).slice(-12),
+      });
+      await openView(m, 'terminals');
+      await m.waitFor((sel) => document.querySelectorAll(sel).length >= 1, PANES, 'a pane after the restart').catch(() => {});
+      const devPanes = await readPanes();
+      if (ctx.opts.artifactsDir) {
+        fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
+        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'claude-panes-stub-after-restart-panes.png'), timeout: 10000 });
+      }
+      ctx.check('after the restart both panes are open, each in its own tab (the resumed one and the fresh one)', devPanes.panes.length === 2,
+        JSON.stringify({ devPanes, facts: await paneFacts() }));
+      await openView(m, 'agents');
+      const branchAgain = await m.waitFor(() => {
+        const nodes = [...document.querySelectorAll('#agentGrid .branch-status')];
+        return nodes.length > 0 && nodes.every((n) => !['loading', 'error'].includes(n.getAttribute('data-state')));
+      }, null, 'the agent\'s branch status after the restart').then(() => true, () => false);
+      const branchAfter = await m.page.$$eval('#agentGrid .branch-status', (ns) => ns.map((n) => ({ state: n.getAttribute('data-state'), text: n.textContent, title: n.getAttribute('title') })));
+      if (ctx.opts.artifactsDir) {
+        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'claude-panes-stub-after-restart-agents.png'), timeout: 10000 });
+      }
+      ctx.check('after the restart the agent card still shows a real branch status, not "status unavailable"', branchAgain
+        && branchAfter.length > 0 && branchAfter.every((n) => n.state !== 'error' && !/status unavailable/.test(n.text)), JSON.stringify(branchAfter));
+      ctx.check('after the restart it still counts the agent\'s one changed file', branchAfter.some((n) => /1 changed/.test(n.text)), JSON.stringify(branchAfter));
       // A test profile holds no ABlueAgent token, and Mako says so once on an agent pane (S06).
       const NO_TOKEN = /^\[main error\] Agent pane started WITHOUT the ABlueAgent token: /;
       ctx.check('Logs warn once that the agent pane has no ABlueAgent token (none in a test profile)',
         ((await m.log()).match(/Agent pane started WITHOUT the ABlueAgent token/g) || []).length === 1);
       const errs = await mainErrors(m, [NO_TOKEN]);
       ctx.check('no other [main error] line in Logs', errs.length === 0, errs.join(' | '));
+      await m.close();
+
+      // S19 (2026-12-23): the same restart in the stable copy, the one Blue runs, whose real
+      // pane-status controller gives every pane a view. With the hooks not set up in this profile,
+      // the true state of each resumed or restarted pane is `unknown`, because it was opened without
+      // them (pane-status-controller.js refuseEnrollment). A pane with no badge, or with a state
+      // carried over from before the restart, fails here.
+      ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: main, authority: 'medium' }, 'stable');
+      const stableMemory = path.join(ctx.userData('stable'), 'session-memory.json');
+      const stableRecords = () => (fs.existsSync(stableMemory) ? ctx.readJson(stableMemory).records : []);
+      m = await ctx.launch({ instance: 'stable' });
+      await setLevel('medium');
+      const sBase = calls().length;
+      await openClaude();
+      await waitCalls(sBase + 1);
+      await openClaude();
+      const sTwo = (await waitCalls(sBase + 2)).slice(sBase);
+      const sIds = sTwo.map((c) => argAfter(c.argv, '--session-id'));
+      ctx.check('stable: two Claude panes are open', sTwo.length === 2 && sIds.every((x) => UUID.test(x || '')), JSON.stringify(sIds));
+      await m.close();
+      ctx.check('stable: closing Mako with them open records "mako-closed"',
+        stableRecords().filter((r) => sIds.includes(r.sessionId) && r.stopReason === 'mako-closed').length === 2, JSON.stringify(stableRecords().map((r) => r.stopReason)));
+      m = await ctx.launch({ instance: 'stable' });
+      await openView(m, 'terminals');
+      const sOffer = await m.waitFor(() => document.querySelectorAll('#resumeHost button').length >= 4, null, 'the stable offer')
+        .then(() => true, () => false);
+      ctx.check('stable: after a restart the offer lists both panes', sOffer, JSON.stringify(await m.page.$$eval('#resumeHost button', (ns) => ns.map((n) => n.textContent))));
+      if (sOffer) {
+        const sAfter = calls().length;
+        await m.page.locator('#resumeHost button:text-is("Resume")').first().click();
+        await waitCalls(sAfter + 1);
+        await m.page.locator('#resumeHost button:text-is("Start fresh")').first().click();
+        await waitCalls(sAfter + 2);
+      }
+      await m.waitFor((sel) => document.querySelectorAll(sel).length >= 1, PANES, 'a stable pane after the restart').catch(() => {});
+      const stablePanes = await readPanes();
+      const badges = stablePanes.panes.map((x) => x.badge);
+      if (ctx.opts.artifactsDir) {
+        fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
+        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'claude-panes-stub-stable-after-restart.png'), timeout: 10000 });
+      }
+      ctx.check('stable: after the restart each of the two panes shows its own status badge', badges.length === 2 && badges.every(Boolean),
+        JSON.stringify({ stablePanes, facts: await paneFacts() }));
+      ctx.check('stable: each badge says what is true: unknown, because the pane was opened without the hooks',
+        badges.length === 2 && badges.every((b) => b && b.state === 'unknown' && /opened while pane status was not on/.test(b.title || '')), JSON.stringify(badges));
+      const sErrs = await mainErrors(m, [NO_TOKEN]);
+      ctx.check('stable: no [main error] line in Logs beyond the token warning', sErrs.length === 0, sErrs.join(' | '));
     },
   },
 ];
