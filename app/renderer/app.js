@@ -2232,6 +2232,7 @@ function startShark(shape) {
         // S82: a click on the shark's body opens "What Mako knows", through brain-stage.js's
         // isBlueClick check, the same way the Mako button does.
         onSharkClick: (e) => brainStage.sharkClicked(e),
+        log: (line) => appendLog(line),
       });
     } catch (e) {
       const reason = refusalKind(e, 'renderer-failed');

@@ -65,6 +65,9 @@ Any other key, or one bad crew, refuses the whole file: the dialog shows the rea
 - A Plain pane can't take an opening message (main refuses one for a plain CLI), so its `task` is kept
   only as the agent's description, and the picker says "opens without its task" next to it.
 - If main refuses a pane's launch, the alert gives main's reason, not only "see Logs".
+- While a controlled admission run is on (the launch admission budget), main refuses a Claude pane
+  that starts with an opening message (`admission-launch-prompt-blocked`). A crew whose Builder pane
+  has a task then stops at that pane, and the alert gives that reason.
 - The picker's line under the list shows each pane's role, name and task (cut to 40 characters), so
   you can read what a crew will brief its panes with before launching it.
 - A second crew can't start while one is starting; the dialog says so.
@@ -81,8 +84,8 @@ Any other key, or one bad crew, refuses the whole file: the dialog shows the rea
   anything starts; main's refusal reason in the alert.
 - `app/crew-presets.test.js` also checks that a refused task is named by its first character, by the
   same rule `opening-prompt.js` applies.
-- `app/e2e/cut-check-scenarios.js` ("four-screen-fixes"): the real Mako starts a saved crew with a
-  stub `claude`, and the stub sees the Builder pane's task as its last argument.
+- `app/e2e/screen-fixes.js` (CI's Windows e2e job): the real Mako starts a saved crew with a stub
+  `claude`, whose arguments include the Builder pane's task and not the Plain pane's.
 
 Not covered by an automatic test: a crew started on a real Windows pane with real Claude Code and
 Codex panes. That is the row's "works on a real pane" part, still open.

@@ -181,6 +181,11 @@ process.stdout.write('\nloader: a bad or missing file falls back to the last goo
       t += 1000; tap.down(ev(150, 120)); tap.cancelPress(); tap.up(ev(150, 120)); tap.click(ev(150, 120)); run();
       eq(taps.length, 1, 'a cancelled pointer does not');
       eq([tap.over(150, 120), tap.over(20, 20)], [true, false], 'over() says when the pointer is on the shark (the hand cursor)');
+      const said = [];
+      const broken = S.createSharkTap({ hit: () => { throw new Error('raycast broke'); }, onTap: () => taps.push('x'), log: (l) => said.push(l), now: () => t,
+        setTimer: (fn) => { const id = nextId++; timers.set(id, fn); return id; }, clearTimer: (id) => timers.delete(id) });
+      t += 1000; broken.down(ev(150, 120)); t += 50; broken.up(ev(150, 120)); broken.click(ev(150, 120)); broken.over(150, 120); run();
+      assert(taps.length === 1 && said.length === 1 && /click test on the shark failed \(raycast broke\)/.test(said[0]), 'a hit test that throws opens nothing and says so once in Logs');
       let threw = '';
       try { S.createSharkTap({}); } catch (e) { threw = e.kind; }
       eq(threw, 'deps-missing', 'no hit test: refuses to start');

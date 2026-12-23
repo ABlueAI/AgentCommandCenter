@@ -189,7 +189,7 @@
    * resets the view and never opens it). A drag that turns the shark moves more than `slop` and never
    * opens it.
    * deps: { hit(clientX, clientY) -> boolean, onTap(event), setTimer(fn, ms) -> id, clearTimer(id),
-   *         now() -> ms, slop (6), holdMs (700), dblMs (300) }
+   *         now() -> ms, log(line), slop (6), holdMs (700), dblMs (500, Windows' double-click time) }
    */
   function createSharkTap(deps) {
     const d = deps || {};
@@ -199,12 +199,20 @@
     const now = typeof d.now === 'function' ? d.now : () => Date.now();
     const slop = Number.isFinite(d.slop) ? d.slop : 6;
     const holdMs = Number.isFinite(d.holdMs) ? d.holdMs : 700;
-    const dblMs = Number.isFinite(d.dblMs) ? d.dblMs : 300;
+    const dblMs = Number.isFinite(d.dblMs) ? d.dblMs : 500; // Windows' default double-click time
     let press = null;   // { x, y, t, second }
     let armed = false;  // the last release was a tap on the body: the click event that follows may open it
     let pending = null; // a timer id: a tap waiting to see whether a second press follows
     let lastUp = -Infinity;
     const cancel = () => { if (pending !== null) { d.clearTimer(pending); pending = null; } };
+    // A hit test that throws counts as water (nothing opens), and says so once in Logs, so a shark
+    // that stops answering clicks is never silent.
+    let hitSaid = false;
+    const hitFailed = (err) => {
+      if (hitSaid || typeof d.log !== 'function') return;
+      hitSaid = true;
+      d.log(`[shark] REFUSED: the click test on the shark failed (${String((err && err.message) || err).slice(0, 120)}); that click did nothing; later failures are not logged again\n`);
+    };
     function down(e) {
       armed = false;
       if (!e || e.button !== 0) { press = null; return; }
@@ -224,7 +232,7 @@
       if (p.second) return false;                                                    // a double-click
       if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > slop || t - p.t > holdMs) return false; // a drag or a hold
       let onShark = false;
-      try { onShark = d.hit(e.clientX, e.clientY) === true; } catch { onShark = false; }
+      try { onShark = d.hit(e.clientX, e.clientY) === true; } catch (err) { hitFailed(err); onShark = false; }
       armed = onShark;                                                                // false: empty water
       return armed;
     }
@@ -242,7 +250,7 @@
     // A drag that leaves the canvas, or a lost pointer, is no click.
     function cancelPress() { press = null; armed = false; }
     function dblclick() { cancel(); press = null; armed = false; }
-    function over(x, y) { try { return d.hit(x, y) === true; } catch { return false; } }
+    function over(x, y) { try { return d.hit(x, y) === true; } catch (err) { hitFailed(err); return false; } }
     return { down, up, click, cancelPress, dblclick, over, pending: () => pending !== null };
   }
 

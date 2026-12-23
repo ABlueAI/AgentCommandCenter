@@ -98,7 +98,7 @@ const SCENARIO = {
     ctx.check('3: the fresh worktree stays in the live list', /fresh-task/.test(live), live);
     const note = await m.page.evaluate(() => { const n = document.getElementById('agentPrsNote'); return n ? n.textContent : ''; });
     ctx.check('3: one plain line in the list says GitHub could not be read, and Finished comes from git',
-      /GitHub could not be reached\. Finished still comes from git\./.test(note), note || 'no line');
+      /GitHub could not be reached\. Finished, and merged PRs. titles, still come from git\./.test(note), note || 'no line');
     await shot(m, 'four-3-finished.png');
     void fresh;
 
@@ -138,8 +138,10 @@ const SCENARIO = {
     ctx.check('1: the Mako button opens "What Mako knows" (the keyboard way stays)', knowsUp);
     const sum = await m.page.evaluate(() => [...document.querySelectorAll('#makoKnows [data-section="summary"] .mk-knows-list > li .mk-knows-text')].map((n) => ({ text: n.textContent, heading: n.getAttribute('role') === 'heading' })));
     ctx.check(`1: all ${SUMMARY_LINES} lines of the summary are shown`, sum.length === SUMMARY_LINES, `${sum.length} lines`);
-    ctx.check('1: its headings stay headings', sum.filter((l) => l.heading).map((l) => l.text).join(' | ') === `Evening summary, ${localDate(now)} | Merged today | Still blocked`
-      || sum.filter((l) => l.heading).length === 3, JSON.stringify(sum.filter((l) => l.heading)));
+    // Today's summary, or yesterday's before 22:00 (the fixture writes both with their own dates).
+    const heads = sum.filter((l) => l.heading).map((l) => l.text);
+    const dates = [localDate(now), localDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12))];
+    ctx.check('1: its headings stay headings', dates.some((dt) => heads.join(' | ') === `Evening summary, ${dt} | Merged today | Still blocked`), JSON.stringify(heads));
     // Scroll the panel to the summary's last line, and check it is in view inside the panel.
     const inView = await m.page.evaluate((last) => {
       const k = document.getElementById('makoKnows');

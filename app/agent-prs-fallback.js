@@ -39,22 +39,32 @@ function githubRepoOf(httpsUrl) {
   return { owner: m[1], name: m[2].replace(/\.git$/, '') };
 }
 
-// `git log --first-parent --format=%H%x1f%P%x1f%s` output -> { prs, merges }. prs: one MERGED entry
+// `git log --first-parent -z --format=%H%x1f%P%x1f%s%x1f%b` output -> { prs, merges }. prs: one MERGED entry
 // per "Merge pull request" commit from `owner` (case-insensitive, as GitHub logins are), newest
-// first, titled '' (git doesn't carry the PR's title; the public API may add it).
+// first, titled from the merge commit's body (the public API's title wins when it has one).
 function parseMergeLog(text, owner) {
   const firstParent = new Set();
   const found = [];
-  for (const line of String(text || '').split(/\r?\n/)) {
+  // `git log -z`: one record per commit, ended by NUL, which no commit message can hold; fields split
+  // by \x1f. A record whose subject or body holds \x1f (text a PR's author chose) is left out, so a
+  // title can never forge another record or field.
+  for (const rec of String(text || '').split('\0')) {
+    const line = rec.replace(/^\r?\n/, '');
     if (!line) continue;
-    const [hash, parents, subject] = line.split('\x1f');
+    const fields = line.split('\x1f');
+    if (fields.length !== 4) continue;
+    const [hash, parents, subject, body] = fields;
     if (!SHA.test(hash || '')) continue;
     firstParent.add(hash);
     const ps = String(parents || '').split(' ');
     if (ps.length !== 2 || !ps.every((p) => SHA.test(p))) continue;
     const m = MERGE_SUBJECT.exec(String(subject || ''));
     if (!m) continue;
-    found.push({ number: Number(m[1]), owner: m[2], branch: m[3], head: ps[1] });
+    // GitHub writes the PR's title as the first line of the merge commit's body (merge-history.js
+    // reads it the same way). Checked again in main (prEntryProblem, then agentPrsKept's control and
+    // direction check) like any title.
+    const title = String(body || '').split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
+    found.push({ number: Number(m[1]), owner: m[2], branch: m[3], head: ps[1], title: title.slice(0, 1024) });
   }
   const own = String(owner || '').toLowerCase();
   const seen = new Set();
@@ -64,7 +74,7 @@ function parseMergeLog(text, owner) {
     // own work: matching it would mark a fresh worktree Finished.
     if (firstParent.has(f.head) || seen.has(f.number)) continue;
     seen.add(f.number);
-    prs.push({ number: f.number, title: '', state: 'MERGED', isDraft: false, headRefName: f.branch, headRefOid: f.head,
+    prs.push({ number: f.number, title: f.title, state: 'MERGED', isDraft: false, headRefName: f.branch, headRefOid: f.head,
       isCrossRepository: !own || f.owner.toLowerCase() !== own });
   }
   return { prs, merges: found.length };
@@ -75,16 +85,20 @@ function parseMergeLog(text, owner) {
 async function readMergedFromGit(git, repo, owner) {
   let lastError = null;
   for (const ref of DEFAULT_REFS) {
-    let exists = true;
-    try { await git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], repo); } catch { exists = false; }
-    if (!exists) continue;
+    // `--quiet` makes a missing ref exit 1 with nothing on stderr; any other failure (no git, a
+    // timeout, a safe.directory refusal, a damaged repository) is git failing, and is named as such.
+    try { await git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], repo); } catch (e) {
+      const missing = e && e.code === 1 && !String(e.stderrExcerpt || '').trim();
+      if (!missing) lastError = e;
+      continue;
+    }
     try {
-      const out = await git(['log', '--first-parent', `-n${MERGE_LOG_LIMIT}`, '--format=%H%x1f%P%x1f%s', ref, '--'], repo);
+      const out = await git(['log', '--first-parent', `-n${MERGE_LOG_LIMIT}`, '-z', '--format=%H%x1f%P%x1f%s%x1f%b', ref, '--'], repo);
       return Object.assign({ ok: true, ref }, parseMergeLog(out, owner));
     } catch (e) { lastError = e; }
   }
   if (lastError) return { ok: false, error: 'git-failed', detail: String((lastError && lastError.message) || lastError).split(/\r?\n/)[0].slice(0, 200) };
-  return { ok: false, error: 'no-default-branch', detail: 'no origin/HEAD, origin/main or origin/master; fetch the repository first' };
+  return { ok: false, error: 'no-default-branch', detail: 'no origin/HEAD, origin/main or origin/master (fetch the repository first)' };
 }
 
 // One public-API pull request -> gh's shape, or null when it is not as expected.
@@ -123,7 +137,7 @@ function createPublicPrReader(deps) {
     const list = [];
     try {
       for (const url of [`${base}?state=open&per_page=100`, `${base}?state=closed&sort=updated&direction=desc&per_page=100`]) {
-        spent.get(key).push(now());
+        spent.get(key).push(t); // the read's own time, so the budget window and the cache window match
         list.push(...await commander.getJson(fetchImpl, url));
       }
     } catch (e) {
@@ -168,16 +182,22 @@ const PUBLIC_WORDS = Object.freeze({
   'bad-response': 'GitHub\'s answer was not readable',
   'budget-spent': 'it was read twice in the last 15 minutes',
   'not-github': 'the repository is not on github.com',
+  'origin-unreadable': 'git could not read the repository\'s origin',
   'internal-error': 'Mako hit an error reading it',
 });
-function noteFor(gitRes, apiRes) {
+function noteFor(gitRes, apiRes, ownerKnown = true) {
   const gitOk = gitRes && gitRes.ok === true;
   const apiOk = apiRes && apiRes.ok === true;
   if (gitOk && apiOk) return '';
+  // With no github.com origin, no merge can be told from a fork's, so nothing is Finished.
+  if (!ownerKnown && !apiOk) {
+    const why = apiRes && apiRes.error === 'origin-unreadable' ? 'git could not read the repository\'s origin' : 'the repository\'s origin is not a github.com address Mako reads';
+    return `Pull-request data can't be read: ${why}, so nothing is marked Finished or ready for review.`;
+  }
   if (!gitOk && !apiOk) return 'Pull-request data can\'t be read (no gh sign-in, no merge history in git, and GitHub not readable): nothing is marked Finished or ready for review.';
   if (!gitOk) return `Merged work can't be read from git (${(gitRes && gitRes.error) || 'git-failed'}): only the newest 100 closed PRs can mark an agent Finished.`;
   const why = PUBLIC_WORDS[apiRes && apiRes.error] || 'it could not be read';
-  return `PR titles and "ready for review" are missing: ${why}. Finished still comes from git.`;
+  return `Open PRs' titles and "ready for review" are missing: ${why}. Finished, and merged PRs' titles, still come from git.`;
 }
 
 module.exports = {

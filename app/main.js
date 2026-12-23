@@ -1739,16 +1739,21 @@ function agentPrsKept(repo, list) {
 // and titles and "ready for review" from GitHub's public API, at most 2 requests per repository per
 // 15 minutes. What can't be read is one plain line, `note`, which the agent list shows.
 async function fetchAgentPrsWithoutGh(repo) {
-  let gh = null;
-  try { gh = agentPrsFallback.githubRepoOf(remoteToHttps(await git(['remote', 'get-url', 'origin'], repo))); } catch { gh = null; }
   const gitEnv = gitHardening.gitEnv(process.env);
   const run = async (args, cwd) => (await runHelper('git', args, { cwd, env: gitEnv, windowsHide: true, timeout: 30000, maxBuffer: AGENT_PR_MAX_BUFFER })).trim();
+  // The origin names the repository on GitHub. A git failure here is named (origin-unreadable, with
+  // its reason in Logs), never taken for "not on github.com".
+  let gh = null;
+  let originError = '';
+  try { gh = agentPrsFallback.githubRepoOf(remoteToHttps(await run(['remote', 'get-url', 'origin'], repo))); }
+  catch (error) { originError = `${helperError(error)}${helperDetail(error)}`; }
   const fromGit = await agentPrsFallback.readMergedFromGit(run, repo, gh ? gh.owner : '');
-  const fromApi = gh ? await agentPrsPublic.read(gh.owner, gh.name) : { ok: false, error: 'not-github' };
+  const fromApi = gh ? await agentPrsPublic.read(gh.owner, gh.name)
+    : (originError ? { ok: false, error: 'origin-unreadable', detail: originError } : { ok: false, error: 'not-github' });
   const name = path.basename(repo);
-  const note = agentPrsFallback.noteFor(fromGit, fromApi);
+  const note = agentPrsFallback.noteFor(fromGit, fromApi, !!gh);
   // One line in Logs when what can be read changes (not on every 5-minute ask); the list shows `note`.
-  const said = note ? `${note} (git: ${fromGit.ok ? 'ok' : `${fromGit.error}, ${fromGit.detail}`}; GitHub: ${fromApi.ok ? 'ok' : `${fromApi.error}${fromApi.status ? ` ${fromApi.status}` : ''}`})` : '';
+  const said = note ? `${note} (git: ${fromGit.ok ? 'ok' : `${fromGit.error}, ${fromGit.detail}`}; GitHub: ${fromApi.ok ? 'ok' : `${fromApi.error}${fromApi.status ? ` ${fromApi.status}` : ''}${fromApi.detail ? `, ${fromApi.detail}` : ''}`})` : '';
   if (agentPrsGapSaid.get(folderKey(repo)) !== said) {
     agentPrsGapSaid.set(folderKey(repo), said);
     if (said) tlog(`agent-prs: PR data for ${name} is incomplete: ${said}`, 'error');

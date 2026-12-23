@@ -6,7 +6,7 @@
 // It publishes `window.ccSharkRenderer.create(deps)` and fires `mako-shark-renderer-ready`.
 // create() returns { draw(frame), resize(), setLook(next), settings(), dispose(), canvas }; it
 // throws a refusal with a fixed `kind` (deps-missing, shape-not-checked, shape-unsupported,
-// webgl-unavailable), and reports webgl-context-lost and shader-failed through onError, all of which
+// webgl-unavailable, tap-missing), and reports webgl-context-lost and shader-failed through onError, all of which
 // the brain tab shows, never a blank box. shark-shape.js checks the shape file and runs the clock.
 import * as THREE from './vendor/three/three.module.min.js';
 import { EffectComposer } from './vendor/three/addons/postprocessing/EffectComposer.js';
@@ -47,7 +47,7 @@ function refusal(kind) { const e = new Error(`shark-renderer: ${kind}`); e.kind 
 /* ---- glue: one instance per create() ---- */
 // deps: { host, shape (checked by shark-shape.js), look (a look id or a partial settings object),
 //         onError(kind), onView() (the camera moved: ask the clock for a frame),
-//         onSharkClick(event) (a click on the shark's body; shark-shape.js's createSharkTap) }
+//         onSharkClick(event) (a click on the shark's body; shark-shape.js's createSharkTap), log(line) }
 function create(deps) {
 const d = deps || {};
 if (!d.host || !d.shape) throw refusal('deps-missing');
@@ -686,9 +686,11 @@ function onShark(x, y) {
   return ray.intersectObjects(layers.shark.filter(o => o.isMesh), false).length > 0;
 }
 let tap = null;
-if (typeof d.onSharkClick === 'function' && window.ccSharkShape && typeof window.ccSharkShape.createSharkTap === 'function') {
+if (typeof d.onSharkClick === 'function') {
+  // glue: asked for a click but shark-shape.js has no tap: refused visibly, never a dead shark.
+  if (!window.ccSharkShape || typeof window.ccSharkShape.createSharkTap !== 'function') throw refusal('tap-missing');
   tap = window.ccSharkShape.createSharkTap({
-    hit: onShark, onTap: (e) => d.onSharkClick(e),
+    hit: onShark, onTap: (e) => d.onSharkClick(e), log: typeof d.log === 'function' ? d.log : undefined,
     setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (id) => clearTimeout(id), now: () => performance.now(),
   });
   canvas.addEventListener('pointerdown', e => tap.down(e));
