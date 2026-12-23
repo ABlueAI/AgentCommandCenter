@@ -93,8 +93,8 @@ eq(f.initialSelected, 'control', 'first run selects the control room');
 eq(f.initial && f.initial.surface, '#0a0a0b', 'the control room\'s surface colour is on the app root');
 assert(f.headerShown === true && f.controlShown === true && f.topbarShown === true, 'tab bar, today\'s layout and its top bar are visible on the control room');
 assert(f.brainShown === false, 'the brain frame is hidden while on the control room');
-eq(f.tabCount, 3, 'three tabs');
-eq(f.tabIndexes, ['-1', '0', '-1'], 'only the selected tab is in the Tab order (roving tabindex)');
+eq(f.tabCount, 2, 'two tabs: the aquarium is hidden by default (#728, D-163)');
+eq(f.tabIndexes, ['-1', '0'], 'only the selected tab is in the Tab order (roving tabindex)');
 assert(/^No repo selected · Control room · /.test(f.stripeNoRepo || ''), 'with no repo, the scope stripe says so');
 
 process.stdout.write('\ntabs switch by click and keyboard, and each sets its colours\n');
@@ -107,17 +107,18 @@ eq(f.pttNoticeAfterRelease, f.pttNotice, 'letting go keeps the refusal (no false
 assert(f.rightPrevented === true, 'Right arrow is handled by the tablist');
 eq(f.afterRight, 'control', 'Right moves to the control room');
 eq(f.focusAfterRight, 'makoTab-control', 'focus follows the selected tab');
-eq(f.afterEnd, 'aquarium', 'End selects the last tab');
-eq(f.afterEndRoot && f.afterEndRoot.surface, '#05191a', 'the aquarium\'s surface colour is applied');
-assert(f.aquariumShown === true, 'the aquarium frame shows');
+eq(f.afterEnd, 'control', 'End selects the last tab, the control room');
+eq(f.afterEndRoot && f.afterEndRoot.surface, '#0a0a0b', 'the control room\'s surface colour is applied');
+assert(f.aquariumGone === true, '#728: no aquarium tab, frame or tank is in the page by default');
 eq(f.afterHome, 'brain', 'Home selects the first tab');
-eq(f.afterLeftWrap, 'aquarium', 'Left from the first tab wraps to the last');
-assert((f.saves || []).some((s) => s.uiTab === 'aquarium'), 'the selected tab is saved with the settings');
+eq(f.afterLeftWrap, 'control', 'Left from the first tab wraps to the last');
+assert((f.saves || []).some((s) => s.uiTab === 'brain'), 'the selected tab is saved with the settings');
+eq(f.paletteTabCommands, ['Go to Brain', 'Go to Control room'], '#728: Ctrl K offers only the two shown tabs');
 eq(f.fontsLoaded, [1, 1], 'Inter and Cascadia Code load from the app (shipped, not fetched)');
 assert(/^"?Mako Inter"?/.test(f.bodyFont || ''), 'the three-tab layout uses Inter');
 assert(f.permissionBorder === true, 'the shared In-focus card renders a permission prompt as a red card');
 assert(f.permissionAllowDisabled === true, 'an unwired card action is disabled in the real page');
-eq(f.focusRing, { id: 'makoTab-aquarium', style: 'solid', width: '2px', color: 'rgb(159, 230, 255)' }, 'a real arrow key moves to the next tab, which shows the 2 px focus ring in its tab\'s focus colour');
+eq(f.focusRing, { id: 'makoTab-brain', style: 'solid', width: '2px', color: 'rgb(169, 188, 255)' }, 'a real arrow key moves on (from the control room it wraps to the brain tab), which shows the 2 px focus ring in its tab\'s focus colour');
 eq(f.ptyStart, 0, 'no PTY started');
 
 process.stdout.write('\nCtrl K palette\n');
@@ -162,6 +163,9 @@ eq(p.ptyStart, 0, 'no PTY started');
 
 process.stdout.write('\nSettings page and the old layout\n');
 const s = S.settings || {};
+eq(s.parkedTab, 'control', '#728: a remembered aquarium tab opens the control room while the tab is hidden');
+assert(s.parkedLogged === true, 'and Logs says the aquarium tab is hidden until 1.2');
+eq(s.parkedSetTab, false, 'and the aquarium tab can\'t be selected');
 assert(s.view === 'settings' && s.settingsShown === true && s.controlShownInSettings === false, 'the Settings page opens in place of the tab');
 eq(s.focusInSettings, 'makoSettingsTitle', 'focus moves to the Settings title');
 eq(s.sections, ['Layout', 'Today\'s settings', 'Shortcuts', 'Shark', 'Quiet hours', 'Repos and emblems', 'Voice', 'Keys', 'Safe phrase'], 'the Settings page has its sections');

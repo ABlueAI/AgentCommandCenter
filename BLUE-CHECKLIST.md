@@ -1362,8 +1362,11 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     what it can from a pane on H1 (`gh api user --jq .login` gives an agent login, Mako's build
     label matches `main`), ticks this with the date, and ticks step 25 if the run and board check
     out.
-- [ ] **55. H1 trial part 2: the aquarium.** **15 to 20 minutes**, on H1, when S20's PR asks for it
-  (after step 54).
+- **55. ~~H1 trial part 2: the aquarium.~~ Not needed for 1.1.** *Closed by the PR for issue #728
+  (2026-12-23): D-163 moved the aquarium to the 1.2 queue, and that PR hides its tab, so there is
+  nothing to try in 1.1. Not a passed check: no agent asks Blue for it in 1.1. If 1.2 brings the
+  aquarium back, its PR asks for a new step.* Was: **15 to 20 minutes**, on H1, when S20's PR asks
+  for it (after step 54).
   - First check the control room toolbar says "Claude status: on"; if not, set it up, then open
     fresh panes. (Panes opened while it was off never report; their creatures say so.)
   - With a few live panes open, look at the aquarium tab: one creature per live pane, in the right

@@ -164,7 +164,10 @@ const SCENARIOS = [
         selected: (document.querySelector('[role=tab][aria-selected=true]') || {}).id || null,
       }));
       ctx.check('it opens in the three-tab layout on the control room', JSON.stringify(await root()) === JSON.stringify({ layout: 'tabs', tab: 'control', selected: 'makoTab-control' }), JSON.stringify(await root()));
-      for (const t of ['brain', 'aquarium', 'control']) {
+      // #728: the aquarium tab is hidden by default (D-163), so only two tabs are there.
+      const tabIds = await m.page.evaluate(() => Array.from(document.querySelectorAll('[role=tab]')).map((b) => b.getAttribute('data-mako-tab')));
+      ctx.check('the tab bar holds the brain tab and the control room, with no aquarium', JSON.stringify(tabIds) === JSON.stringify(['brain', 'control']), JSON.stringify(tabIds));
+      for (const t of ['brain', 'control']) {
         await m.page.click(`#makoTab-${t}`);
         const r = await root();
         const panelShown = await m.page.locator(`[role=tabpanel][aria-labelledby="makoTab-${t}"]`).first().isVisible();
