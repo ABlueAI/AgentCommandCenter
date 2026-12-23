@@ -39,7 +39,7 @@ file under `app/renderer/vendor/` is missing from the table below.
 The five xterm.js npm packages above were all published from the same xterm.js commit, `f447274`
 (each package's `gitHead`).
 
-## Adapted code (`app/renderer/` and `app/`)
+## Adapted code (`app/renderer/`, `app/` and `app/goal-loop/`)
 
 Code ported from another project into one of Mako's own files, not copied as a vendored file. The
 file's header comment names what was taken and what Mako changed. Record:
@@ -55,6 +55,8 @@ file's header comment names what was taken and what Mako changed. Record:
 | `app/connector-policy.test.js` | The 11 tests of brendanlong/clawed-abode `src/lib/mcp-tool-filter.test.ts` (sha256 `4f6b83b8255a8a6db4e01b382038b4d25fb2518d6dc5855fbc75f0fada57a089`), ported unchanged to plain node tests (S99; record: [docs/decisions/OSS-connector-guard.md](docs/decisions/OSS-connector-guard.md)) | MIT ([text](LICENSES/MIT-clawed-abode.txt)) | Copyright (c) 2026 Brendan Long | [brendanlong/clawed-abode@93c5610](https://github.com/brendanlong/clawed-abode/tree/93c5610eea4bbc586e16886b1de5f1f31f14759e) |
 | `app/hidden-ascii-scanner.js` | LlamaFirewall `LlamaFirewall/src/llamafirewall/scanners/hidden_ascii_scanner.py` (sha256 `6c7b8cb4ce64a7233cb865b9379cacfe8329652098909c444572c12f4dbf8c8e`), ported whole to JavaScript (S94; record: [docs/decisions/OSS-injection-defense.md](docs/decisions/OSS-injection-defense.md)) | MIT ([text](LICENSES/MIT-LlamaFirewall.txt)) | Copyright (c) Meta Platforms, Inc. and affiliates | [meta-llama/PurpleLlama@55ff24c](https://github.com/meta-llama/PurpleLlama/tree/55ff24c1baa317094bdde042c77bf5aac01eec84/LlamaFirewall) |
 | `app/hidden-ascii-scanner.test.js` | The 2 tests of LlamaFirewall `LlamaFirewall/tests/test_hidden_ascii_scanner.py` (sha256 `cd3f96ac16e77447b4844aa410b8631a292db2aa53c6a0d74034383d2a4f1277`), ported with their inputs and checks (S94) | MIT ([text](LICENSES/MIT-LlamaFirewall.txt)) | Copyright (c) Meta Platforms, Inc. and affiliates | [meta-llama/PurpleLlama@55ff24c](https://github.com/meta-llama/PurpleLlama/tree/55ff24c1baa317094bdde042c77bf5aac01eec84/LlamaFirewall) |
+| `app/goal-loop/stop-hook.js` | Anthropic `ralph-loop` plugin, `plugins/ralph-loop/hooks/stop-hook.sh` (1.0.1), ported one-for-one to JavaScript (S47; record: [docs/decisions/OSS-symvibe.md](docs/decisions/OSS-symvibe.md)); Mako's changes are the required, bounded iteration cap and a message for a state file missing a field | Apache-2.0 ([text](LICENSES/Apache-2.0.txt)) | No copyright line or NOTICE file upstream; author: Anthropic (`plugin.json`) | [anthropics/claude-plugins-official@30202c7, `plugins/ralph-loop`](https://github.com/anthropics/claude-plugins-official/tree/30202c767cfaf325212b3921ab484f83adaec850/plugins/ralph-loop) |
+| `app/goal-loop/goal-state.js` | The state-file layout only of `plugins/ralph-loop/scripts/setup-ralph-loop.sh` (1.0.1); the checks and the code are Mako's own (S47) | Apache-2.0 ([text](LICENSES/Apache-2.0.txt)) | No copyright line or NOTICE file upstream; author: Anthropic (`plugin.json`) | [anthropics/claude-plugins-official@30202c7, `plugins/ralph-loop`](https://github.com/anthropics/claude-plugins-official/tree/30202c767cfaf325212b3921ab484f83adaec850/plugins/ralph-loop) |
 
 **Shark noise (not confirmed).** `app/renderer/shark-renderer.js` is Blue's approved design's own
 code (S18, docs/DECISIONS.md D-162). Its shader functions `hash3` and `vnoise` (a hash and 3D value
