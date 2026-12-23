@@ -100,7 +100,9 @@ async function readGitChanges({ run, dir, base, env }) {
 
 // #658: a fingerprint of a worktree, taken before a read-only Codex review starts and again after
 // it ends (adapters.js compares them), so a gap in Codex's own `--sandbox read-only` is never
-// silent. It covers HEAD, every tracked change's content (staged or not, `git diff --binary HEAD`),
+// silent. It covers HEAD, every tracked change's content in the working tree (`git diff --binary
+// HEAD`) and in the index (each staged path's blob id, `git diff --cached --raw`, so new staged
+// content under an unchanged working tree is caught: Codex's finding on #786),
 // the status of every path and every untracked file's content (`git hash-object --no-filters`,
 // which writes nothing), and the repository's git folder where a write could run code later or
 // hide a file from the check (#786 review run 1): HEAD's branch, refs, config, info/exclude,
@@ -116,14 +118,15 @@ async function readWorktreeState({ run, dir, env }) {
   const hardened = await hardenedGitEnv(run, dir, env);
   if (hardened.reason) return fail(hardened.reason);
   const opts = gitOpts(hardened.env);
-  let head, status, diff, untracked;
+  let head, status, diff, staged, untracked;
   try {
     head = await run('git', ['-C', dir, 'rev-parse', '--verify', '--end-of-options', 'HEAD^{commit}'], opts);
     status = await run('git', ['-C', dir, 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=dirty'], opts);
     diff = await run('git', ['-C', dir, 'diff', '--binary', '--no-renames', ...gitHardening.DIFF_SAFETY_ARGS, '--end-of-options', 'HEAD', '--'], opts);
+    staged = await run('git', ['-C', dir, 'diff', '--cached', '--raw', '-z', '--no-abbrev', '--no-renames', ...gitHardening.DIFF_SAFETY_ARGS, '--end-of-options', 'HEAD', '--'], opts);
     untracked = await run('git', ['-C', dir, 'ls-files', '--others', '--exclude-standard', '-z'], opts);
   } catch (e) { return fail(errText(e)); }
-  if ([head, status, diff, untracked].some((x) => typeof x !== 'string')) return fail('git gave no text');
+  if ([head, status, diff, staged, untracked].some((x) => typeof x !== 'string')) return fail('git gave no text');
   head = head.trim();
   if (!/^[0-9a-f]{40}$/.test(head)) return fail('git gave no head commit id');
   // A null-prototype object: an untracked file named __proto__ must stay a key like any other.
@@ -131,6 +134,17 @@ async function readWorktreeState({ run, dir, env }) {
   for (const entry of status.split('\0').filter(Boolean)) {
     if (entry.length < 4 || entry[2] !== ' ') return fail('git status gave an entry Mako cannot read');
     paths[normPath(entry.slice(3))] = entry[0] + entry[1];
+  }
+  // Each staged path's mode and blob id in the index: ":<old mode> <new mode> <old id> <new id> <X>",
+  // then the path, NUL-separated.
+  const raw = staged.split('\0');
+  if (raw[raw.length - 1] === '') raw.pop();
+  if (raw.length % 2 !== 0) return fail('git diff --cached gave an entry Mako cannot read');
+  for (let i = 0; i < raw.length; i += 2) {
+    const m = /^:[0-7]{6} ([0-7]{6}) [0-9a-f]{40,64} ([0-9a-f]{40,64}) [A-Z]$/.exec(raw[i]);
+    if (!m) return fail('git diff --cached gave an entry Mako cannot read');
+    const k = normPath(raw[i + 1]);
+    paths[k] = `${paths[k] || '--'} index ${m[1]} ${m[2]}`;
   }
   const fresh = untracked.split('\0').filter(Boolean);
   if (fresh.length > MAX_FILES) return fail(`git lists more than ${MAX_FILES} untracked files`);

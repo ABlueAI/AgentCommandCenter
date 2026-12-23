@@ -563,6 +563,22 @@ function fakeRun(answers, calls) {
       assert(/: a\.txt$/.test(cmp(a2, await read())), 'a change staged is caught');
       git('reset', '-q');
       assert(cmp(a2, await read()) === null, 'and undone, it is the same again');
+      // Codex's finding on #786: a path staged and changed again (MM) whose staged content changes,
+      // its working tree left as it was, is caught (the index's blob id is in the state).
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'staged A\n');
+      git('add', 'a.txt');
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'work\n');
+      const mm = await read();
+      assert(mm.state === 'ok' && /^MM index 100644 [0-9a-f]{40}$/.test(mm.paths['a.txt']), `an MM path carries its index blob id (${mm.paths['a.txt']})`);
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'staged B\n');
+      git('add', 'a.txt');
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'work\n');
+      const mm2 = await read();
+      assert(mm2.paths['a.txt'] !== mm.paths['a.txt'] && /: a\.txt$/.test(cmp(mm, mm2)), 'new staged content under an unchanged working tree is caught');
+      assert(cmp(mm2, await read()) === null, 'an MM worktree reads the same twice');
+      git('reset', '-q');
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\n');
+      assert(cmp(a2, await read()) === null, 'and undone, it is the same again');
       git('add', 'a.txt');
       commit('Moved');
       assert(/HEAD moved/.test(cmp(a2, await read())), 'a commit is caught');
