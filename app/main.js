@@ -116,6 +116,8 @@ const { buildPtyEnv } = require('./pty-env');
 const { isAgentToken, isAgentPane, normalizeAgentToken } = require('./agent-git-env');
 // S06: kill a pane's whole process tree (taskkill /T) before pty.kill(); see process-tree.js.
 const { createProcessTreeKiller } = require('./process-tree');
+// node-pty beta.19 ends a failed ConPTY start as an exit: name it (app/pane-exit-note.js).
+const { paneExitBeforeOutputLine } = require('./pane-exit-note');
 const processTree = createProcessTreeKiller({
   platform: process.platform, resolveTaskkill: () => helpers.path('taskkill'),
   execFile: helpers.execFile, execFileSync: helpers.execFileSync,
@@ -3379,7 +3381,9 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   // returned to the renderer). It intentionally OUTLIVES p.onExit below -- a finished run's report
   // stays openable until the pane is explicitly closed (pty-kill) or the window shuts down.
   if (acceptedRunId) { videoScoutRunIds.set(id, acceptedRunId); tlog(`pty-start: registered video-scout runId for pane ${id}`); }
+  let paneHasPrinted = false;
   p.onData((data) => {
+    paneHasPrinted = true;
     if (ptys.get(id) === p && win && !win.isDestroyed()) win.webContents.send('pty-data', { id, data });
   });
   // NOTE: onExit removes the PTY handle but deliberately does NOT remove the run-ID mapping (V5b1).
@@ -3396,11 +3400,20 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   //
   // So pane status is notified HERE (finding 6 / Work Order 1 § F.7: PTY exit is authoritative and does
   // not wait for a SessionEnd hook that may never fire), while the run-ID mapping is deliberately not.
-  p.onExit(() => {
+  p.onExit((exit) => {
     // The process is gone, so a pending tree cleanup must never close it or target its PID.
     pendingPaneKills.delete(p);
     if (ptys.get(id) !== p) return; // an explicit close already handled it
     ptys.delete(id);
+    // node-pty 1.2.0-beta.19 ends a pane whose ConPTY start failed (connect refused, or its output
+    // worker never ready within 5 s) as an exit, where beta.12 threw to uncaughtException. A pane
+    // that ends before printing anything is that case, or a shell that died at once: say so, with
+    // its exit code, rather than only "[process exited]".
+    if (!paneHasPrinted) {
+      const line = paneExitBeforeOutputLine(id, launch.role, exit);
+      tlog(line);
+      if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
+    }
     if (claudeSessionId) stopPaneSession(id, sessionMemoryMod.STOP_REASON.EXITED, claudeSessionId);
     // PANE STATUS: publish `exited` first, while the pane is still addressable, then revoke its token.
     paneStatus.notePaneExit(id);
