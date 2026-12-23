@@ -141,6 +141,25 @@ async function main() {
       assert(res3.every((r) => r && r.ok === true), `upper-case Windows paths: ${res3.filter((r) => !r || !r.ok).map(why).join('; ') || 'all ok'}`);
     }
 
+    section('branch status reads every config file the user\'s own git reads');
+    // The cause found here (S19, 2026-12-22): branch status ran git with the system config switched
+    // off, so a safe.directory exception set there (or Git for Windows' core.autocrlf) applied to
+    // the agent list's git and to Blue's own git, but not to this read, which then said "status
+    // unavailable" (git: "detected dubious ownership"). Git for Windows always has a system config,
+    // so on Windows CI this fails if the system scope is dropped again.
+    const scopes = (env) => {
+      const out = execFileSync('git', ['-C', alpha, 'config', '--list', '--show-scope', '--name-only', '-z'],
+        { encoding: 'utf8', windowsHide: true, env });
+      const f = out.split('\0'); f.pop();
+      const s = new Set();
+      for (let i = 0; i < f.length; i += 2) if (f[i] === 'system' || f[i] === 'global') s.add(f[i]);
+      return s;
+    };
+    const own = scopes(process.env);
+    const ours = scopes(gitEnv(process.env));
+    assert([...own].every((sc) => ours.has(sc)), `scopes the user's git reads (${[...own].join(', ') || 'none'}) are all read by branch status (${[...ours].join(', ') || 'none'})`);
+    if (process.platform === 'win32') assert(own.has('system'), 'Git for Windows has a system config here, so the check above is a real one');
+
     section('a folder that is not an agent still refuses visibly');
     const res4 = await mainAnswer(projects, [path.join(projects, 'notes'), path.join(store, 'missing')]);
     assert(res4[0].ok === false && view.describeBranchStatus(res4[0]).text === 'status unavailable', `a plain folder: ${why(res4[0])}`);

@@ -183,7 +183,13 @@ async function main() {
       GH_TOKEN: 'secret', GEMINI_API_KEY: 'k', ANTHROPIC_API_KEY: 'k', GIT_DIR: 'C:\\evil', GIT_CONFIG_GLOBAL: 'C:\\evil', NODE_OPTIONS: '--require x' });
     assert(e.Path === 'C:\\Windows' && e.SystemRoot && e.USERPROFILE && e.TEMP, 'keeps Path, SystemRoot, USERPROFILE and TEMP as spelled');
     for (const k of ['GH_TOKEN', 'GEMINI_API_KEY', 'ANTHROPIC_API_KEY', 'GIT_DIR', 'GIT_CONFIG_GLOBAL', 'NODE_OPTIONS']) assert(!(k in e), `drops ${k}`);
-    assert(e.GIT_CONFIG_NOSYSTEM === '1' && e.GIT_TERMINAL_PROMPT === '0' && e.GIT_OPTIONAL_LOCKS === '0', 'no system config, no prompt, no optional locks');
+    assert(e.GIT_TERMINAL_PROMPT === '0' && e.GIT_OPTIONAL_LOCKS === '0' && e.GIT_ALLOW_PROTOCOL === 'none', 'no prompt, no optional locks, no transport');
+    // S19 (2026-12-22): the system config is read, as main's other git runs read it, so a
+    // safe.directory exception or Git for Windows' core.autocrlf set there applies here too.
+    assert(!('GIT_CONFIG_NOSYSTEM' in e), 'the system config is not switched off');
+    assert(gitEnv({ ProgramData: 'C:\\ProgramData' }).ProgramData === 'C:\\ProgramData', 'keeps ProgramData, where Git for Windows keeps a system-level config');
+    assert(JSON.stringify(e) === JSON.stringify(require('./git-hardening').gitEnv({ Path: 'C:\\Windows', SystemRoot: 'C:\\Windows', USERPROFILE: 'D:\\profiles\\b', TEMP: 'C:\\t',
+      GH_TOKEN: 'secret', GEMINI_API_KEY: 'k', ANTHROPIC_API_KEY: 'k', GIT_DIR: 'C:\\evil', GIT_CONFIG_GLOBAL: 'C:\\evil', NODE_OPTIONS: '--require x' })), 'the same environment as git-hardening.js (#366), hooks and transports off');
     let seenEnv = null;
     await readBranchStatus({ env: e, execFile: (c, a, o, cb) => { seenEnv = o.env; cb(null, Z(...H('b'))); } }, 'D:\\x');
     assert(seenEnv === e, 'readBranchStatus passes deps.env to git');
