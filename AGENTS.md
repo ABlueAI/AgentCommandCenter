@@ -300,8 +300,7 @@ something, append it to `docs/DECISIONS.md`. Merging a PR is how Blue approves a
    - If the merge-order check finds a conflict, the PR stays a draft with the `waits-for-merge`
      label, and its TLDR's "Ready to merge" line reads "no (waits for #X; conflicts in <files>)".
      Once #X is merged or closed, the builder (for the runner's own PRs, the runner: docs/RUNNER.md
-     step 5a) merges `main`, resolves the conflict, re-runs the reviewer on the delta only if content
-     changed beyond the conflict ("The review loop"), and once every check on the new head passes,
+     step 5a) merges `main`, resolves the conflict, re-runs the reviewer on the delta only if content changed beyond the conflict, or the final run as "Merging `main`" says, and once every check on the new head passes,
      checks again, removes the label and marks the PR ready. If the session that built it has
      ended, the PR sweeper (docs/SWEEPER.md, Job B) clears the wait at its first fire after #X
      merges, so nobody needs Blue to say "clear the wait on #N". It fires every 6 hours by default

@@ -983,6 +983,12 @@ if (sharedBlocks.length > 0) {
     && reviewer.includes('**No facts, no final run.**'), 'the facts come from main\'s copy of the script, and missing facts stop the final run');
   assert(flatOf(read('docs', 'SWEEPER.md')).includes('but was a delta run, or `main` changed a file the PR changes since its final run: run the final run before marking ready (AGENTS.md "The review loop", D-173'),
     'the sweeper\'s Job E runs the final run before marking a PR ready');
+  assert(agents.includes('or `main` changed a file the PR changes after its final run (then a new final run; with no run left, `NOT READY: review cap reached (final run needed after a main merge)`)')
+    && agents.includes('or the final run as "Merging `main`" says,')
+    && flatOf(read('docs', 'SWEEPER.md')).includes('or `main` changed a file the PR changes after its final run (then Job E\'s final run, D-173')
+    && flatOf(read('docs', 'SWEEPER.md')).includes('the diff saved to a file and the facts (`node scripts/pr-facts.js <PR>` from `main`\'s copy; D-173)')
+    && flatOf(read('docs', 'CODEX-BUILDER-LANE.md')).includes('or changed a file the PR changes after its final run, D-173)'),
+    'a main merge that changes a file the PR changes after its final run needs a new final run, in AGENTS.md, the sweeper and the Codex lane; run 1 gets the facts (D-173)');
   assert(reviewer.includes('## The final run: one full, fresh look') && reviewer.includes('**Read the TLDR\'s claims last.**')
     && reviewer.includes('A ticked box, a "done" or a passing-test line is a claim, not evidence')
     && ['**Is it plugged in?**', '**Did it keep its promises?**', '**Does it still fit today?**', '**What happens with real data at real size?**', '**What did nobody ever try?**'].every((q) => reviewer.includes(q))
