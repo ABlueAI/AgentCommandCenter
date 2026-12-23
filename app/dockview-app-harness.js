@@ -31,6 +31,7 @@
 const { app, BrowserWindow, ipcMain, session } = require('electron');
 const { once } = require('node:events');
 const path = require('path');
+const { laterReportLine } = require('./harness-report');
 
 // THE WINDOWS ARE SHOWN, and these switches keep them un-throttled behind other windows.
 //
@@ -129,9 +130,14 @@ function summarize() {
   }).sort((a, b) => (a.scheme + a.host).localeCompare(b.scheme + b.host));
 }
 
+// Single-shot (issue #765, AGR-1), like dockview-bootstrap-harness.js: a later report is kept off
+// stdout, so the first stays the only one there, but goes to stderr as one line (issue #790).
 let emitted = false;
 function emit(payload, code) {
-  if (emitted) return;
+  if (emitted) {
+    process.stderr.write(laterReportLine(payload) + '\n');
+    return;
+  }
   emitted = true;
   process.stdout.write(JSON.stringify(payload, null, 2) + '\n');
   app.exit(code);

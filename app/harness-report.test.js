@@ -8,7 +8,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { parseHarnessReports, describeReport, objectEnd } = require('./harness-report');
+const { parseHarnessReports, describeReport, objectEnd, laterReportLine, laterReportLines, LATER_REPORT_PREFIX } = require('./harness-report');
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -74,6 +74,26 @@ process.stdout.write('\nno report: the reason is visible\n');
   assert(objectEnd('{"a":{"b":1}} x', 0) === 13, 'objectEnd finds the end of a nested object');
 }
 
+process.stdout.write('\na dropped later report: one stderr line the tests can find (issue #790)\n');
+{
+  const line = laterReportLine(SECOND);
+  assert(line.startsWith(LATER_REPORT_PREFIX), 'the line starts with the dropped-report prefix');
+  assert(line.includes('stage="loadFile"') && line.includes(JSON.stringify(SECOND.error)),
+    'the line names the dropped report\'s stage and error');
+  assert(!line.includes('\n'), 'the line is one line, even when the error holds a newline');
+  assert(!laterReportLine({ ok: false, stage: 's', error: 'a\nb' }).includes('\n'),
+    'a newline inside the error is escaped, not written');
+  assert(laterReportLine(null) === `${LATER_REPORT_PREFIX} stage=null error=null`,
+    'a missing payload still gives one readable line');
+  const stderr = `[harness] step 1\r\n${laterReportLine(FIRST)}\r\nnoise\n${line}\n  ${LATER_REPORT_PREFIX} indented is not ours\n`;
+  const found = laterReportLines(stderr);
+  assert(found.length === 2, `both dropped-report lines are found, in order (saw ${found.length})`);
+  assert(found[0] === laterReportLine(FIRST) && found[1] === line,
+    'each is returned whole, with a Windows \\r trimmed');
+  assert(laterReportLines('').length === 0 && laterReportLines(null).length === 0 && laterReportLines(undefined).length === 0,
+    'no stderr gives no lines');
+}
+
 process.stdout.write('\nboth Dockview harness tests read reports this way, and the harness writes one\n');
 {
   for (const file of ['dockview-bootstrap.test.js', 'dockview-app-integration.test.js']) {
@@ -84,11 +104,16 @@ process.stdout.write('\nboth Dockview harness tests read reports this way, and t
     assert(/if \(reports\.length > 1\) \{[^}]*failed\+\+;/.test(src.replace(/\$\{[^}]*\}/g, '')),
       `${file} counts a second report as a failure`);
     assert(/if \(report && report\.ok !== true\)/.test(src), `${file} prints a failed report's stage and error`);
+    assert(/for \(const line of laterReportLines\(run\.stderr\)\) process\.stderr\.write\(/.test(src),
+      `${file} prints every later report the harness dropped, whether or not a first report exists (issue #790)`);
   }
   for (const file of ['dockview-bootstrap-harness.js', 'dockview-app-harness.js']) {
     const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
     assert(/function emit\(payload, code\) \{\s*if \(emitted\) (return;|\{[\s\S]*?return;\s*\})\s*emitted = true;/.test(src),
       `${file}'s emit() writes at most one report`);
+    assert(/require\('\.\/harness-report'\)/.test(src) &&
+      /if \(emitted\) \{\s*(\/\/[^\n]*\n\s*)*process\.stderr\.write\(laterReportLine\(payload\) \+ '\\n'\);\s*return;\s*\}/.test(src),
+      `${file}'s emit() writes a dropped later report to stderr as one line (issue #790)`);
   }
 }
 

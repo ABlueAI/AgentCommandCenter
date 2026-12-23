@@ -42,6 +42,7 @@
 const { app, BrowserWindow, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { laterReportLine } = require('./harness-report');
 
 const HARNESS_FILE = path.join(__dirname, 'dockview-bootstrap-harness.html');
 const INDEX_FILE = path.join(__dirname, 'renderer', 'index.html');
@@ -124,7 +125,7 @@ let emitted = false;
 function emit(payload, code) {
   if (emitted) {
     // Kept off stdout, so the first report stays the only one there, but never dropped silently.
-    process.stderr.write(`[harness] later report not written: stage=${JSON.stringify(payload && payload.stage)} error=${JSON.stringify(payload && payload.error)}\n`);
+    process.stderr.write(laterReportLine(payload) + '\n');
     return;
   }
   emitted = true;
