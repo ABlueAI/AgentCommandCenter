@@ -141,7 +141,7 @@ assert(SCENARIOS.every((s) => typeof s.run === 'function' && Array.isArray(s.ste
 // S73: the agent list's one "no GitHub PR data" line per repository (a test profile has no gh
 // sign-in) is excused once per repository; a repeat, or any other agent-prs line, is not.
 const mainErrorsChecked = (async () => {
-  const noPrData = (repo) => `[main error] [TIMING +575ms] agent-prs: GitHub PR data unavailable for ${repo} (exit-4: gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable.); the agent list shows branches and marks nothing finished or ready for review`;
+  const noPrData = (repo) => `[main error] [TIMING +575ms] agent-prs: PR data for ${repo} is incomplete: Pull-request data can't be read (no gh sign-in, no merge history in git, and GitHub not readable): nothing is marked Finished or ready for review. (git: no-default-branch, no origin/HEAD; GitHub: not-github)`;
   const errorsIn = (lines) => mainErrors({ log: async () => lines.join('\r\n') });
   assert((await errorsIn([noPrData('alpha'), noPrData('beta')])).length === 0, 'the "no GitHub PR data" line is excused once per repository');
   assert((await errorsIn([noPrData('alpha'), noPrData('alpha')])).length === 1, 'a second "no GitHub PR data" line for the same repository is reported');

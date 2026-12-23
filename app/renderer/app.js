@@ -5,6 +5,7 @@ const $ = (sel) => document.querySelector(sel);
 const state = { repo: '', githubUrl: '', worktrees: [], chosenRole: 'builder', chosenCli: 'claude', hardTask: false, theme: 'obsidian', ttsVoice: '', ttsSpeed: 1, videoModel: 'gemini-2.5-flash-lite', mediaResolution: 'MEDIUM', analysisMode: 'transcript', authority: window.ccAuthorityChoice.DEFAULT_LEVEL };
 // S73: the selected repo's cached pull-request data, and which agent-list groups are open.
 state.agentPrs = null;
+state.agentPrsNote = ''; // fix four, item 3: why PR data is incomplete, shown atop the agent list
 state.agentGroupsOpen = new Set();
 const pendingPreferenceSaves = new Map();
 const preferenceSaveErrors = new Map();
@@ -3045,6 +3046,7 @@ async function onRepoChange(repo) {
     state.githubUrl = '';
     state.worktrees = [];
     state.agentPrs = null;
+    state.agentPrsNote = '';
     agentRefreshFailedFor = '';
     renderAgents();
   }
@@ -3179,7 +3181,12 @@ function requestAgentPrs(repo) {
     if (prs) { agentPrsSeen.add(repo); if (agentPrsUnavailableFor === repo) agentPrsUnavailableFor = ''; }
     else agentPrsUnavailableFor = repo;
     if (repo !== state.repo) return;
-    if (prs === state.agentPrs || (!prs && !state.agentPrs)) return;
+    // Fix four, item 3: what main could not read (no gh, no git history, GitHub not readable) is one
+    // plain line at the top of the agent list, not only in Logs.
+    const note = res && typeof res.note === 'string' ? res.note.slice(0, 300) : '';
+    const noteChanged = note !== state.agentPrsNote;
+    state.agentPrsNote = note;
+    if (!noteChanged && (prs === state.agentPrs || (!prs && !state.agentPrs))) return;
     state.agentPrs = prs;
     scheduleAgentRender();
   }).catch((e) => {
@@ -3316,6 +3323,15 @@ function renderAgentList() {
   const oldLive = list.querySelector('.agent-live');
   const keepScroll = oldLive ? oldLive.scrollTop : 0;
   list.innerHTML = '';
+  if (state.agentPrsNote) {
+    // Text from main, set as text (never HTML).
+    const gap = document.createElement('div');
+    gap.className = 'agent-prs-note muted';
+    gap.id = 'agentPrsNote';
+    gap.setAttribute('role', 'status');
+    gap.textContent = state.agentPrsNote;
+    list.appendChild(gap);
+  }
   const AL = window.ccAgentList;
   const model = agentListModel();
   const live = document.createElement('div');
