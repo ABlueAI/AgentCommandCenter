@@ -934,7 +934,14 @@ const LEDGER = 'admission-ledger.json';
       const initialSettings = { projectsRoot: projects, selectedRepo: repo, legacySetting: 'retained' };
       fs.writeFileSync(settingsPath, JSON.stringify(initialSettings));
       let allowReviewGit = false;
-      const r = await bootMain(VALID_ENV, { userDataDir: fixture, powershell, childProcess: {
+      // main.js takes globalThis.fetch when it loads, for the agent list's public fallback: this test
+      // gives it a stub that answers 404, so no test ever reaches GitHub.
+      const fetchCalls = [];
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = async (url) => { fetchCalls.push(String(url)); return { ok: false, status: 404, headers: { get: () => null }, text: async () => '', json: async () => ({}) }; };
+      let r;
+      try {
+      r = await bootMain(VALID_ENV, { userDataDir: fixture, powershell, childProcess: {
         execFile(file, args, options, callback) {
           if (file === powershell && args.includes('-Action')) {
             const next = libraryOutcomes.shift();
@@ -971,6 +978,7 @@ const LEDGER = 'admission-ledger.json';
           throw new Error('Unexpected subprocess in the IPC sweep');
         },
       } });
+      } finally { globalThis.fetch = realFetch; }
       assert(!r.loadError && r.record.windowsCreated === 1, 'all IPC startup registrations ran');
       assert(r.record.handled.has(CH_STATE) && r.record.handled.has('dockview-layout-load'),
         'the sweep includes conditional admission and Dockview channels');
@@ -1094,7 +1102,13 @@ const LEDGER = 'admission-ledger.json';
         assert(unknown.ok === false && ghCalls.length === 0, 'agent-prs refuses a folder that is not a known repository, without running gh');
         const errorsBefore = r.record.mainErrors.length;
         const [first, second] = await Promise.all([agentPrs(trusted, repo), agentPrs(trusted, repo)]);
-        assert(first.ok === false && first.error === 'gh-failed' && second.ok === false && second.error === 'gh-failed', 'a missing gh is reported as gh-failed');
+        // Fix four, item 3: with gh failing, git and GitHub's public API are read instead; this repo
+        // has no fetched default branch and the public API (stubbed here) answers 404, so nothing
+        // can be read, and that is said. Issue #731: gh itself was pinned to the origin's repository.
+        assert(first.ok === false && first.error === 'pr-data-unreadable' && second.ok === false && second.error === 'pr-data-unreadable'
+          && /nothing is marked Finished or ready for review/.test(first.note || ''), `a failing gh with no git history or GitHub to read is reported as pr-data-unreadable, with a note for the list (got ${JSON.stringify(first)})`);
+        assert(fetchCalls.length >= 1 && fetchCalls.every((u) => u.startsWith('https://api.github.com/repos/example-owner/example-repo/')),
+          `the public fallback reads the origin's repository on GitHub (got ${JSON.stringify(fetchCalls)})`);
         assert(ghCalls.length === 1 && ghCalls[0].file === helpers.path('gh')
           && ghCalls[0].args.join(' ') === 'pr list --repo github.com/example-owner/example-repo --state all --limit 1000 --json number,title,state,isDraft,headRefName,headRefOid,isCrossRepository'
           && ghCalls[0].maxBuffer === 16 * 1024 * 1024,
@@ -1121,7 +1135,7 @@ const LEDGER = 'admission-ledger.json';
         }
         await agentPrs(trusted, repo);
         assert(ghCalls.length === 1, 'a failure is cached too, so it is not retried on every refresh');
-        assert(r.record.mainErrors.slice(errorsBefore).filter((l) => /agent-prs: GitHub PR data unavailable/.test(l)).length === 1,
+        assert(r.record.mainErrors.slice(errorsBefore).filter((l) => /agent-prs: PR data for repo is incomplete: /.test(l)).length === 1,
           'the failure is one visible line in Logs');
         const repo2 = path.join(projects, 'repo2');
         realGit(['init', '-q', '-b', 'main', repo2]);
@@ -1156,13 +1170,16 @@ const LEDGER = 'admission-ledger.json';
           const dir = path.join(projects, name);
           realGit(['init', '-q', '-b', 'main', dir]);
           if (url) withOrigin(dir, url);
-          const before = r.record.mainErrors.length;
+          const before = r.record.sent.length;
           const callsBefore = ghCalls.length;
+          const fetchesBefore = fetchCalls.length;
           const res = await agentPrs(trusted, dir);
-          const lines = r.record.mainErrors.slice(before).filter((l) => l.includes(`agent-prs: GitHub PR data unavailable for ${name} `));
-          assert(res.ok === false && res.error === 'gh-failed' && ghCalls.length === callsBefore
-            && lines.length === 1 && why.test(lines[0]) && !lines.some((l) => /token123|example\.invalid/.test(l)),
-          `${name}: gh is not run and one Logs line says why, without the URL (got ${JSON.stringify(lines)})`);
+          // Fix four, item 3: the list then falls back to git (nothing to read in this fresh repo).
+          const said = r.record.sent.slice(before);
+          const lines = said.filter((l) => l.includes(`agent-prs: gh gave no PR data for ${name} `));
+          assert(res.ok === false && res.error === 'pr-data-unreadable' && ghCalls.length === callsBefore && fetchCalls.length === fetchesBefore
+            && lines.length === 1 && why.test(lines[0]) && !said.some((l) => /token123|example\.invalid/.test(l)),
+          `${name}: neither gh nor GitHub's API is asked, and one Logs line says why, without the URL (got ${JSON.stringify(said)})`);
           fs.rmSync(dir, { recursive: true, force: true });
         }
         {
