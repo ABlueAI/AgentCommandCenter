@@ -30,6 +30,9 @@ const FAKE_GH = `ghp_${'A'.repeat(36)}`; // plainly fake: repeated characters
 
 function fakeDetector(o = {}) {
   return {
+    reloads: 0,
+    status() { return { state: o.loadFails ? 'failed' : 'ready', reason: o.loadFails || null }; },
+    async reload() { this.reloads++; return this.load(); },
     async load() { if (o.loadFails) throw new DetectorError('detector_not_loaded', o.loadFails); },
     async classify(inputs) {
       // Defender's answer shape (detector-child.js answerOf).
