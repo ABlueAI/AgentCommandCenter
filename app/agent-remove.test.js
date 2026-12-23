@@ -17,7 +17,13 @@ function assert(cond, label) {
 }
 
 const runGit = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-const git = async (args, cwd) => runGit(args, cwd);
+const gitCalls = [];
+// Fails the way main's runHelper does: the exit code on `code`, Git's stderr on `stderrExcerpt`.
+const git = async (args, cwd, env) => {
+  gitCalls.push({ args, env });
+  try { return execFileSync('git', args, { cwd, env, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
+  catch (e) { throw Object.assign(new Error(`Command failed: git ${args.join(' ')}`), { code: e.status, stderrExcerpt: String(e.stderr || '').slice(0, 2000) }); }
+};
 const realpath = (p) => fs.realpathSync.native(p);
 // main's own folderKey (agent-storage.js), which resolves links: the checks must hold with it.
 const folderKey = (p) => require('./agent-storage').folderKey(p, { realpath });
@@ -81,12 +87,22 @@ function deps(record, over = {}) {
       const links = (await rm.findLinks(a.worktree)).sort();
       assert(JSON.stringify(links) === JSON.stringify(['app/deep/node_modules', 'app/node_modules', 'node_modules']),
         `findLinks finds every junction, nested ones included, and enters none (got ${JSON.stringify(links)})`);
+      runGit(['config', 'filter.planted.clean', 'planted-program'], a.worktree);   // the shared config an agent can write
+      gitCalls.length = 0;
       const res = await rm.removeRecordedAgent(deps(a));
       assert(res.ok === true, `a clean agent with no commits of its own is removed (got ${JSON.stringify(res)})`);
+      const after = gitCalls.slice(1);
+      assert(after.length > 0 && after.every((c) => Object.keys(c.env).some((k) => /^GIT_CONFIG_KEY_/.test(k) && c.env[k] === 'filter.planted.clean'
+        && c.env[k.replace('KEY', 'VALUE')] === '')), 'a filter the agent set in its worktree config is emptied on every later Git call, worktree remove included');
       assert(!fs.existsSync(a.worktree), 'its folder is gone');
       assert(fs.existsSync(sentinel) && fs.readFileSync(sentinel, 'utf8') === 'the main copy' && fs.readdirSync(mainCopy).length === 1,
         'the folder its three node_modules junctions pointed at, and the file in it, are untouched');
       assert(runGit(['branch', '--list', a.branch], repo).trim() !== '', 'its branch is kept');
+      // Issue #366 hardening: every Git call carries git-hardening.js's environment, and every call
+      // after the config read empties the filter the agent named in its worktree config.
+      assert(gitCalls.length > 0 && gitCalls.every((c) => c.env && c.env.GIT_CONFIG_COUNT && c.env.GIT_OPTIONAL_LOCKS === '0'),
+        'every Git call runs with the hardened environment');
+
     }
 
     // Uncommitted work is refused, saying why.
@@ -145,17 +161,17 @@ function deps(record, over = {}) {
     // Git's own words reach the refusal, and links already unlinked are named.
     {
       const a = makeAgent();
-      const failing = async (args, cwd) => {
+      const failing = async (args, cwd, env) => {
         if (args.includes('worktree') && args.includes('remove')) {
           throw Object.assign(new Error('Command failed: git worktree remove'), { code: 128, stderrExcerpt: "fatal: cannot remove: Permission denied\n" });
         }
-        return runGit(args, cwd);
+        return git(args, cwd, env);
       };
       const res = await rm.removeRecordedAgent(deps(a, { git: failing }));
       assert(res.ok === false && /Git said: fatal: cannot remove: Permission denied/.test(res.error), `Git's reason is shown (got ${res.error})`);
       assert(/already unlinked these links[^:]*: node_modules\./.test(res.error), 'and the refusal says the node_modules link was already unlinked');
       assert(fs.existsSync(a.worktree) && fs.existsSync(sentinel), 'the folder and the junction target are kept');
-      runGit(['worktree', 'remove', a.worktree], repo);
+      runGit(['worktree', 'remove', a.worktree], repo);   // its junction was already unlinked by Mako
     }
 
     // No origin/HEAD: refused, saying how to fix it.
@@ -163,7 +179,7 @@ function deps(record, over = {}) {
       const a = makeAgent();
       runGit(['remote', 'set-head', 'origin', '-d'], repo);
       const res = await rm.removeRecordedAgent(deps(a));
-      assert(res.ok === false && /origin\/HEAD/.test(res.error) && fs.existsSync(a.worktree), `a missing origin/HEAD is refused (got ${res.error})`);
+      assert(res.ok === false && /set-head origin --auto/.test(res.error) && fs.existsSync(a.worktree), `a missing origin/HEAD is refused, saying how to set it (got ${res.error})`);
       runGit(['remote', 'set-head', 'origin', 'main'], repo);
       assert((await rm.removeRecordedAgent(deps(a))).ok === true, 'and removed once it is set');
     }
@@ -209,6 +225,7 @@ function deps(record, over = {}) {
       let between = '';
       try { rm.checkNoLinkBetween(root, path.join(hop, b.id)); } catch (e) { between = e.message; }
       assert(/is a link or junction/.test(between), 'checkNoLinkBetween refuses a junction between the root and the folder');
+      rm.unlinkOnly(path.join(moved, 'node_modules'));   // never leave a junction for Git's own remove
       runGit(['worktree', 'remove', moved], repo);
       fs.rmSync(aliasPath); fs.rmSync(viaLink);
       assert((await rm.removeRecordedAgent(deps(c))).ok === true, 'the other agent is still removable on its own record');

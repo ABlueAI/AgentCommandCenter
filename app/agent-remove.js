@@ -19,11 +19,13 @@
 // `git worktree remove` runs without its force flag, so Git refuses too if the folder changed
 // after the checks. The branch is never deleted.
 //
-// Every Git call in the worktree runs with the file-system monitor hook off, as remove-agent.ps1
-// does. Dependencies are injected so every rule is tested in plain node (agent-remove.test.js).
+// Every Git call runs with app/git-hardening.js's environment (issue #366): main's environment cut
+// to what Git needs, hooks and the file-system monitor off, and every filter and diff command the
+// worktree's config names emptied, so no program an agent named runs as Mako's main process. Dependencies are injected so every rule is tested in plain node (agent-remove.test.js).
 
 const nodePath = require('path');
 const nodeFs = require('fs');
+const gitHardening = require('./git-hardening');
 
 const MAX_UNMERGED_COMMITS = 1000;   // commits on HEAD not yet on the default branch that are read
 const MAX_WALK_ENTRIES = 500000;     // entries the link walk reads before it refuses
@@ -123,8 +125,8 @@ function errorText(e) {
 }
 
 async function run({
-  id, repoDir, records, root, git, listWorktrees, mergedHeads, folderKey, realpath,
-  fsImpl = nodeFs, pathImpl = nodePath, platform = process.platform,
+  id, repoDir, records, root, git: rawGit, listWorktrees, mergedHeads, folderKey, realpath,
+  fsImpl = nodeFs, pathImpl = nodePath, platform = process.platform, env = process.env,
 }, progress = { unlinked: [] }) {
   // 1. The record, for this repository, and a real folder strictly inside the worktrees root.
   const record = (records || []).find((r) => r && r.id === id);
@@ -158,6 +160,13 @@ async function run({
     try { return folderKey(realpath(w.path)) === folderKey(worktree); } catch { return false; }
   });
   if (!registered) refuse(`Not removed: ${worktree} is not a worktree of this repository.`);
+  // The worktree's config, read with the base hardening, so each program it names can be emptied.
+  const listing = await rawGit(['-C', worktree, ...gitHardening.CONFIG_LIST_ARGS], repoDir, gitHardening.gitEnv(env));
+  if (!gitHardening.commandScopeApplied(listing)) {
+    refuse('Not removed: Git ignored its command-line config, so Mako can\'t run it safely in the agent\'s folder (Git 2.31 or later is needed).');
+  }
+  const hardenedEnv = gitHardening.worktreeGitEnv(env, listing);
+  const git = (args, cwd) => rawGit(args, cwd, hardenedEnv);
   const inTree = (args) => git(['-c', 'core.fsmonitor=false', '-C', worktree, ...args], repoDir);
   const repoCommon = await git(['rev-parse', '--path-format=absolute', '--git-common-dir'], repoDir);
   const treeCommon = await inTree(['rev-parse', '--path-format=absolute', '--git-common-dir']);

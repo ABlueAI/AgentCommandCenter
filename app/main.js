@@ -1957,7 +1957,8 @@ async function removeRecordedAgentIpc(req) {
     repoDir: repo.dir,
     records: listed.records,
     root: rootRes.root,
-    git: (args, cwd) => runHelper('git', args, { cwd, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }),
+    // agent-remove.js passes app/git-hardening.js's environment on every call (issue #366).
+    git: (args, cwd, env) => runHelper('git', args, { cwd, env, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }),
     listWorktrees: listGitWorktrees,
     mergedHeads,
     folderKey,
