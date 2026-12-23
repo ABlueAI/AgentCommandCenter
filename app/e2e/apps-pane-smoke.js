@@ -94,8 +94,8 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
   const notes = await page.evaluate(() => ['appsDriveFirst', 'appsDriveAccount'].map((id) => {
     const n = document.getElementById(id); return n && n.offsetParent !== null ? n.textContent : null;
   }));
-  if (!notes[0] || !notes[0].includes('https://claude.ai/customize/connectors')) fail(`the screen does not say to link Google Drive in Claude first (${notes[0]})`);
-  if (!notes[1] || !/agents' own Google account/.test(notes[1])) fail(`the screen does not say to link the agents' own Google account (${notes[1]})`);
+  if (notes[0] !== 'First link Google Drive in your Claude account: https://claude.ai/customize/connectors') fail(`the screen does not say to link Google Drive in Claude first (${notes[0]})`);
+  if (notes[1] !== "Link the agents' own Google account there, not yours: the pane can read everything in the linked account.") fail(`the screen does not say to link the agents' own Google account (${notes[1]})`);
 
   // 2. A script's click is not Blue's: no save. (The link is filled first, so the tick is sent.)
   await page.fill('#appsDriveLink', `https://drive.google.com/drive/folders/${FOLDER_ID}`);
@@ -175,15 +175,18 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
   try {
     const claudeJson = JSON.parse(fs.readFileSync(path.join(prepared.home, '.claude.json'), 'utf8'));
     const keys = Object.keys(claudeJson.projects || {});
+    // main.js writes the folder as given and as its native real path (Windows expands 8.3 short
+    // names there, and the runner's temp folder has one), so each spelling of the same folder counts.
+    const spellings = new Set([rooms, fs.realpathSync(rooms), fs.realpathSync.native(rooms)].map((p) => p.replace(/\\/g, '/')));
     const roomsKey = rooms.replace(/\\/g, '/');
-    const realKey = fs.realpathSync(rooms).replace(/\\/g, '/');
+    const realKey = fs.realpathSync.native(rooms).replace(/\\/g, '/');
     if (!keys.includes(roomsKey) && !keys.includes(realKey)) fail(`no trust entry for the rooms folder (${keys.join(' | ')})`);
     for (const k of keys) {
-      if (k !== roomsKey && k !== realKey) fail(`a trust entry for something else: ${k}`);
+      if (!spellings.has(k)) fail(`a trust entry for something else: ${k}`);
       else if (claudeJson.projects[k].hasTrustDialogAccepted !== true) fail(`the trust entry ${k} is not accepted`);
     }
     const cwdKey = call.cwd.replace(/\\/g, '/');
-    if (!cwdKey.startsWith(`${roomsKey}/`) && !fs.realpathSync(call.cwd).replace(/\\/g, '/').startsWith(`${realKey}/`)) fail('the pane\'s folder is not inside the trusted rooms folder');
+    if (!cwdKey.startsWith(`${roomsKey}/`) && !fs.realpathSync.native(call.cwd).replace(/\\/g, '/').startsWith(`${realKey}/`)) fail('the pane\'s folder is not inside the trusted rooms folder');
   } catch (e) { fail(`the trust entry: ${oneLine(e)}`); }
 
   // 6. Closing ends it.

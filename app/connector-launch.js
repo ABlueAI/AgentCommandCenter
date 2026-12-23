@@ -47,8 +47,10 @@ const APPS_PANE_DENY = Object.freeze([
   'Agent', 'Task', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TaskStop', 'TaskOutput',
   'Skill', 'SlashCommand', 'Workflow',
   'SendMessage', 'PushNotification', 'SendUserFile', 'RemoteTrigger',
-  // The built-in tools that publish a page or a file to claude.ai (the artifact tools, and saving a
-  // plugin), named so the pane's "no publishing" holds by name too (Blue's first use, 2026-12-22).
+  // Built-in tools that publish a page or a file (the artifact tools, and saving a plugin), named so
+  // the pane's "no publishing" holds by name too (Blue's first use, 2026-12-22). The names are the
+  // ones Claude Code's agent tool lists showed in a cloud session on 2026-12-23 (builder's reading:
+  // not from a Claude Code doc); `--tools ToolSearch` already keeps them out, so this is the second wall.
   'Artifact', 'ArtifactComments', 'ArtifactData', 'ArtifactCheck', 'SavePlugin',
   'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup',
   'EnterWorktree', 'ExitWorktree', 'EnterPlanMode', 'ExitPlanMode', 'TodoWrite',

@@ -616,7 +616,7 @@ async function openInAppTerminal(opts = {}) {
   if (window.ccPaneHeader) {
     const wt = worktree ? state.worktrees.find((w) => w.path === worktree) : null;
     const headerOpts = { cli, readOnly: role ? ROLES[role].readOnly === true : false, fenced: role ? ROLES[role].fenced === true : false, authority: state.authority, branch: wt && wt.branch ? wt.branch : '' };
-    // S96: every header names the apps that are on, or says "apps off". The apps pane has no
+    // S96: the apps pane names its apps; a pane that starts Claude Code says "apps off". The apps pane has no
     // authority level (its own tool list is its fence), so it shows only its apps.
     // Only where it is true: no "apps off" on a shell, Codex or Gemini pane (pane-header.js).
     const appsTag = window.ccPaneHeader.describeAppsTag({ appsPane: appsPane !== null,

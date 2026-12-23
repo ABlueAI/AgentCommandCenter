@@ -161,6 +161,16 @@ function createAppsPane(deps) {
     }
     for (const d of [root, liveDir, roomsDir, logsDir]) fsx.mkdirSync(d, { recursive: true });
     const realRoot = fsx.realpathSync(root);
+    // `rooms` and `live` must be plain folders directly in Mako's own apps folder: a junction there
+    // would move the pane, and the trust entry written for `rooms`, somewhere wider (review run 6).
+    for (const d of [liveDir, roomsDir]) {
+      let st;
+      let real;
+      try { st = fsx.lstatSync(d); real = fsx.realpathSync(d); } catch { refuse("Mako couldn't check its own apps folder, so the apps pane stays closed."); }
+      if (!st.isDirectory() || st.isSymbolicLink() || fold(path.dirname(real)) !== fold(realRoot)) {
+        refuse("Mako's own apps folder has a link in it, so the apps pane stays closed.");
+      }
+    }
     for (const r of roots) {
       let realR;
       try { realR = fsx.realpathSync(r); } catch { continue; }

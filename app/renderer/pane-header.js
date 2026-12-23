@@ -109,8 +109,9 @@
     return true;
   }
 
-  // S96: every pane's header names the connected apps that are on, or says "apps off". Only an apps
-  // pane (opened by Blue's own click) has any; its labels come from main's answer, never the page.
+  // S96: an apps pane's header names the connected apps that are on; a pane that starts Claude Code
+  // says "apps off"; any other pane has no apps tag. Only an apps pane (opened by Blue's own click)
+  // has apps on; its labels come from main's answer, never the page.
   const APPS_OFF_TITLE = 'Connected apps are off in this pane: no account connector and no MCP server but Mako\'s own';
   const APPS_ON_TITLE = 'Connected apps on in this pane only: read and make drafts; anything else is refused. Closing the pane turns them off.';
   const MAX_APPS_TEXT = 60;

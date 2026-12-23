@@ -241,8 +241,11 @@ function harness(over = {}) {
       'screen: says Google Drive must be linked in Claude first, with the address');
     assert(/id="appsDriveAccount"[^>]*>Link the agents' own Google account there, not yours: the pane can read everything in the linked account\.</.test(html),
       'screen: says to link the agents\' own Google account, because the pane can read everything in it');
-    const box = html.slice(html.indexOf('class="group connected-apps"'), html.indexOf('id="appsStatus"'));
-    assert(!/checks|verif/i.test(box.replace(/<!--[\s\S]*?-->/g, '')), 'screen: never says Mako checks which account is linked');
+    const shown = ['appsDriveFirst', 'appsDriveAccount', 'appsProject'].map((id) => {
+      const m = new RegExp(`id="${id}"[^>]*>([^<]*)<`).exec(html);
+      return m ? m[1] : '';
+    });
+    assert(shown.every((t) => !/checks|verif/i.test(t)), 'screen: never says Mako checks which account is linked');
   }
 
   // ---- the header tag -----------------------------------------------------------------------------

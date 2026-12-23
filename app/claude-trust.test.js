@@ -53,10 +53,12 @@ const KEY = 'C:/Users/blue/AppData/Roaming/Mako/connected-apps/rooms';
 
 // ---- main.js's writer, for real, in a temporary home -------------------------------------------------
 {
-  const src = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  // A Windows checkout has CRLF line endings (.gitattributes text=auto).
+  const src = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8').replace(/\r\n/g, '\n');
   const start = src.indexOf('async function pretrustFolder(dir) {');
   assert(start !== -1, 'main.js has pretrustFolder');
-  let end = src.indexOf('\n}\n', start);
+  const end = src.indexOf('\n}\n', start);
+  assert(end > start, 'pretrustFolder ends where it should');
   const body = src.slice(start, end + 2);
   assert(/claudeJsonLock = new Promise/.test(body) && /await prev/.test(body) && /finally \{\s*release\(\);/.test(body),
     'pretrustFolder takes the same ~/.claude.json lock as the sandbox entry and always releases it');

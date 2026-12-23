@@ -180,6 +180,21 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     fs.rmSync(path.join(repo, '.mcp.json')); fs.rmSync(path.join(repo, '.claude'), { recursive: true });
   }
 
+  // ---- a link in Mako's own apps folder (review run 6) ------------------------------------------
+  {
+    const roomsDir = path.join(userData, 'connected-apps', 'rooms');
+    const elsewhere = path.join(tmp, 'elsewhere');
+    fs.mkdirSync(elsewhere, { recursive: true });
+    fs.mkdirSync(path.dirname(roomsDir), { recursive: true });
+    fs.rmSync(roomsDir, { recursive: true, force: true });
+    fs.symlinkSync(elsewhere, roomsDir, process.platform === 'win32' ? 'junction' : 'dir');
+    const t = make();
+    const r = await t.pane.prepare(req(), 'apps-pty40');
+    assert(!r.ok && /has a link in it/.test(r.error) && t.state.trusted.length === 0 && fs.readdirSync(elsewhere).length === 0,
+      'link: a rooms folder that is a link refuses before any trust entry or pane folder is written');
+    fs.rmSync(roomsDir, { force: true, recursive: false });
+  }
+
   // ---- fail closed --------------------------------------------------------------------------------
   {
     const cases = [
