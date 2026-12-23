@@ -200,11 +200,11 @@ async function main() {
     }
 
     section('branch status reads every config file the user\'s own git reads');
-    // The cause found here (S19, 2026-12-22): branch status ran git with the system config switched
-    // off, so a safe.directory exception set there (or Git for Windows' core.autocrlf) applied to
-    // the agent list's git and to Blue's own git, but not to this read, which then said "status
-    // unavailable" (git: "detected dubious ownership"). Git for Windows always has a system config,
-    // so on Windows CI this fails if the system scope is dropped again.
+    // A separate miscount, not the cause of Blue's "status unavailable" (that was main's undefined
+    // `execFile`, 2026-12-23, checked above through the real handler). Branch status used to run git
+    // with the system config switched off, which drops Git for Windows' core.autocrlf (every clean
+    // agent read "2 changed" on Windows CI) and any safe.directory exception set there. Git for
+    // Windows always has a system config, so on Windows CI this fails if the system scope is dropped again.
     const scopes = (env) => {
       const out = execFileSync('git', ['-C', alpha, 'config', '--list', '--show-scope', '--name-only', '-z'],
         { encoding: 'utf8', windowsHide: true, env });
