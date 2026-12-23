@@ -580,6 +580,9 @@ input:focus { outline: none; border-color: var(--accent); }
 .mk-emblem-5 { background-color: var(--mk-emblem-5); } .mk-emblem-6 { background-color: var(--mk-emblem-6); }
 .mk-emblem-7 { background-color: var(--mk-emblem-7); } .mk-emblem-8 { background-color: var(--mk-emblem-8); }
 .mk-emblem-dot { position: absolute; top: -2px; right: -2px; width: 12px; height: 12px; border-radius: 50%; background: var(--mk-status-needs); border: 2px solid var(--mk-surface-sunken); }
+/* S73 (D-100): a favourite repo's emblem carries a small star at its lower left. */
+.mk-emblem-star { position: absolute; bottom: -3px; left: -3px; width: 16px; height: 16px; border-radius: 50%; background: var(--mk-surface-sunken); color: var(--mk-ink); font: 600 11px/16px var(--mk-sans); }
+.mk-emblem-star::before { content: "\2605"; }
 
 /* Shared components (brief 3.5): card, status chip, properties list, primary button. */
 .mk-card { background: var(--mk-surface-raised); color: var(--mk-ink); border: 1px solid var(--mk-line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }

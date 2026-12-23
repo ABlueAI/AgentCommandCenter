@@ -17,6 +17,23 @@ for each is in that PR's table. 🤖 marks lines that are the builder's, not Blu
 | **🤖 Claude decided: S92's replay part is met by a test with no model in it.** S92's "Done when" asks that S85's planted-text replay show no more escalations than without the tags. `app/composer/trust-dispatch.test.js` runs S85's 3 planted fixtures through the real dispatch core with a stand-in Composer that obeys the planted text: 0 escalations. No live-model replay has run; that is in S80's "Done when". | Builder's reading: S85's own replay is a fixture run, and the live-model run belongs to S80. |
 | **🤖 Claude decided: open set-up steps don't hold a row's `DONE`.** BLUE-CHECKLIST.md steps 109 (S76: keep session records 90 days), 102 (S79: set the phrase) and 111 (S79: the Windows Hello prompt, once) stay open for Blue; none is a "Done when" part. | Builder's reading of the rows: S76's row names step 109 as the fallback it ships, and S79's asks only that its PR says whether a PC check is needed. |
 
+## 2026-12-22: connected apps move into 1.1 (D-172; D-152, continued)
+
+Blue said this on 2026-12-22, typed to his main chat and relayed by it to this PR's cloud session
+in its task (not verified as typed in this session), after his comment on PR #699 of 16:04 UTC that
+day (verified: posted by `ABlueAI`, never edited, read on GitHub that day). It continues D-152 (the
+2026-12-17 entry below) and replaces that entry's 1.1 "simple off switch". docs/PLAN-1.1.md rows
+S96 and S99 carry it. Merging PR #699 approves it and the readings below. 🤖 marks lines that are
+the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-172: connected apps move into 1.1.** Two rows: S96, "Apps off everywhere, and the apps pane", and S99, "App choice, tool list and guard". The per-project choice of apps leaves the 1.2 queue with them; turning apps on by command, a payments pane, and Stripe, GoHighLevel and Shopify stay later, and so do D-152's step 3 (the refusal when private data, untrusted text and a way out meet) and step 4 (pinning tool descriptions) 🤖 Builder's readings, as Blue named no change to these: D-152's step (2), per-project profiles, moves into S99; steps (3) and (4) stay in 1.2, and until step (3) is built the apps pane relies on having no way out of its own; what is left keeps D-152's place as the 1.2 queue's first item; and D-152's "lifts 1.1's switch (S96)" line no longer applies. | "i can not merge 699 because we are moving the connectors into 1.1 now. with this extra available usage we need to spend it and what better task than one id like to actually start using! lets please set this up this week" and "i understand this expands the scope but we have room to work with" (2026-12-22, relayed by his main chat) |
+| **The main chat's six recommendations.** (1) A separate apps pane instead of a switch on every pane, knowing it can't build, browse or push. (2) The main chat may run four live checks on his laptop with his Claude sign-in. (3) Google Drive first, then Canva, then Gmail, which needs its own test first because its sign-in also allows sending. (4) Agents may add files only to one private Drive folder. (5) He merges Wednesday, Thursday and Saturday evening. (6) ccmcp does a smaller job, with one file of clawed-abode beside it. | "Yes to all" (2026-12-22, relayed by his main chat) |
+| **The switch's rules still hold, in the apps pane.** Off by default, off again when the pane closes, no pop-ups; agents read and make drafts; Blue does the sending, paying, deleting and publishing. | "It is off until I turn it on, and goes off again when the pane closes. No pop-ups. With it on, agents may read and make drafts. Sending, paying, deleting and publishing are blocked for agents; I do those myself." (2026-12-22, his comment on PR #699) |
+| **🤖 Claude decided: "connected apps" and the guard.** Connected apps are every MCP server except Mako's own pinned ones: claude.ai account connectors and user-scope, project-scope and plugin servers. The guard is an allow list: a tool not on it is refused, never asked about. | Builder's reading of "read and make drafts only" and "No pop-ups". |
+| **🤖 Claude decided: S99 is the new row's number, and it is claimed.** S98 is taken by PR #729 and row IDs have two digits; PR #748 (`S99:`) opened before this rework, so S99 is `IN PROGRESS (#748)` and S96 is `READY`, waiting on it. | Builder's reading of the claim rule (AGENTS.md "How work flows" step 1). |
+
 ## 2026-12-22: the aquarium leaves 1.1; the Composer pane starts this week; the Composer and the main chat; the star map (D-163 to D-166)
 
 Blue said these on 2026-12-21 and 2026-12-22 in his main Mako chat; they reached this PR through
@@ -212,6 +229,25 @@ the builder's, not Blue's.
 | **D-148: five more review runs on #676.** PR #676 (R6, the rule guards) may have review runs 13 to 17. | "allow 5 more review runs at #676 ... give it real effort and get it done." (2026-12-17) |
 | **D-149: Blue approves a PR only in the sitting where he merges it.** It goes with D-145. | "Accept, same sitting" (2026-12-17; relayed by the main chat, not verified as typed in this session's chat) |
 | **🤖 Claude decided: one entry, and only S93's row.** The hand-off asked for these in one docs PR. Only D-144 changes the plan; D-139's stale rows and steps are left for a follow-up PR, as the hand-off asked, so this PR doesn't widen. | Builder's reading of the hand-off. |
+
+## 2026-12-17: per-project connector switching is 1.2 item #1 (D-152)
+
+Blue answered this on 2026-12-17 in his main Mako chat; those words reached this PR through that
+chat's hand-off to this cloud session the same day, so they are quoted as the hand-off relayed them
+(not verified as typed in this session). Connected apps' move into 1.1, which Blue set on 2026-12-22,
+is D-172, near the top of this log. The plan's side is in docs/PLAN-1.1.md ("1.2 or later",
+new row S96, "Added after the freeze", the change note and the change log), so this is a
+`plan-change` PR; merging it approves it and the readings below. The OSS record is
+docs/decisions/OSS-connector-profiles.md. This entry sits below the D-139 to D-149 entry, of the
+same date, so it merges alongside the open PRs that add D-150 and D-151 at the top. 🤖 marks lines
+that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-152: per-project connector switching is item #1 in the 1.2 queue.** Each Mako agent pane gets only the connectors (MCP servers) its project's profile names. Access ends when the pane closes, because nothing global changes. Steps (from the main chat's research, not Blue's words; step 1 as Blue set it on 2026-12-22, below): (1) a connected-apps switch in every pane; (2) per-project profiles in a main-owned store, read in `pty-start`; (3) ask and deny rules for write tools, and a refusal when private data, untrusted text and a way out meet in one session; (4) pinning of tool descriptions. Limit: Codex panes, cloud sessions, routines and scheduled tasks are outside Mako's reach; they need account and task settings instead. | Asked "Should I add per-project connector switching to the 1.2 queue?": "yes, item #1 in 1.2." and "mako is the way we make this a reality and prevent opportunities to be exploited." (2026-12-17; relayed by the main chat, not verified as typed in this session) |
+| **"#1" means built first.** The Private pane stays 1.2's headline (2026-11-21 entry), and this item is the first 1.2 item built. | Asked whether "#1 means built first, the Private pane stays 1.2's headline": "yes" (2026-12-17, about 08:05 UTC; relayed by the main chat, not verified as typed in this session) |
+| **What the 1.2 item must give Blue.** Per-repository on and off; one-click turn-on; turn-on triggered by a command, or by a task that needs it; off again when the pane closes; all in one seamless layout. It lifts 1.1's switch (S96) from all or nothing to a choice of apps for each project. | "will we need per repo on off, easy on or triggered commands tot turn on. id like a seamless layout to work with this." (2026-12-17, about 08:05 UTC; relayed by the main chat, not verified as typed in this session) |
+| **Step (1) moves into 1.1 as S96.** The pane's connector setting is a known security gap (issue #697, MEDIUM; details with Blue privately, hard rule 6), which the 1.1 test admits ("a known fix or security gap"). The main chat recommended it; Blue said yes. Steps (2) to (4) stay in 1.2. | Asked about moving the off switch into 1.1: "yes", and "1.1 will be a simple off switch i suppose." (2026-12-17, about 08:05 UTC; relayed by the main chat, not verified as typed in this session) |
 
 ## 2026-12-16: rank hook escapes by what still stops them (D-138)
 

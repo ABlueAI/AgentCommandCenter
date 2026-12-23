@@ -9,6 +9,11 @@ state.agentGroupsOpen = new Set();
 const pendingPreferenceSaves = new Map();
 const preferenceSaveErrors = new Map();
 
+function sameSettingValue(a, b) {
+  if (a === b) return true;
+  try { return JSON.stringify(a) === JSON.stringify(b) && a !== undefined; }
+  catch { return false; }
+}
 async function savePreference(key, value, label) {
   const partial = { [key]: value };
   pendingPreferenceSaves.set(key, partial);
@@ -16,7 +21,9 @@ async function savePreference(key, value, label) {
   let reason = '';
   try {
     const result = await cc.saveSettings(partial);
-    saved = result && result.ok !== false && (result.ok === true || result[key] === value);
+    // main's save-settings returns the saved settings, copied over IPC, so a list value (S73's
+    // agentGroupsOpen and railFavourites) is a new array: compare by value, not by identity.
+    saved = result && result.ok !== false && (result.ok === true || sameSettingValue(result[key], value));
     if (!saved) reason = (result && result.error) || 'save refused';
   } catch (e) {
     saved = false;
@@ -1821,6 +1828,7 @@ function startShell(settings) {
   try {
     emblemRail = window.ccEmblemRail.createEmblemRail({
       doc: document, host: $('#makoRail'), log: (line) => appendLog(line),
+      onFavouritesChange: (list) => { void savePreference('railFavourites', list, 'the rail favourites'); },
       onSelect: (value) => {
         const sel = $('#repoSelect');
         if (shell.getState().layout === 'tabs' && shell.getState().view !== 'tab') shell.closeSettings();
@@ -2562,6 +2570,8 @@ async function boot() {
     if (window.ccAgentList.validOpenGroups(s.agentGroupsOpen)) state.agentGroupsOpen = new Set(s.agentGroupsOpen);
     else appendLog('[settings] agentGroupsOpen not recognised; every agent group starts closed\n');
   }
+  // S73 (D-100): the rail's favourites in Blue's order (the rail refuses a bad list visibly).
+  if (emblemRail && s) emblemRail.setFavourites(s.railFavourites);
   // Issue #161: a refused status check says why (the reply carries the reason, so it doesn't depend
   // on main's main-error line) and shows the key banner, never a silent "no key".
   updateKeyBanner(await geminiKeyStatusOrLog());
