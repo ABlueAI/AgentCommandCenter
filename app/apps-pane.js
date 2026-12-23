@@ -140,7 +140,18 @@ function createAppsPane(deps) {
       }
       if (apps.includes('google-drive') && !driveFolderId) refuse('Google Drive needs the link of the folder drafts go to.');
       await profiles.saveProfile({ storeDir, projectPath: project, apps, driveFolderId });
-      return { ok: true, apps: knownApps(apps), driveFolderId };
+      // Off means off (Mako main's test, 2026-12-23: an open apps pane kept Drive after its box was
+      // unticked). Every open apps pane of this project that has an app the new choice leaves out is
+      // named here; main closes each (its list goes first, so the guard refuses at once, then its
+      // process), and the screen says so. No pop-up question.
+      const closePanes = [];
+      for (const [key, entry] of open) {
+        if (entry.closing || entry.project !== fold(project)) continue;
+        if (!entry.apps.some((id) => !apps.includes(id))) continue;
+        entry.closing = true;
+        closePanes.push(key);
+      }
+      return { ok: true, apps: knownApps(apps), driveFolderId, closePanes };
     } catch (error) {
       return { ok: false, error: plain(error) };
     }
@@ -229,7 +240,7 @@ function createAppsPane(deps) {
         neverDenyRules: policy.neverToolDenyRules(),
         guard: { nodeExe: node.exe, guardScript: guardFile, listFile, paneId: paneKey, listSha256: sha256(listBytes) },
       });
-      open.set(paneKey, { created });
+      open.set(paneKey, { created, project: fold(project), apps: apps.map((a) => a.id), closing: false });
       return {
         ok: true,
         exe: claude.exe,
@@ -265,7 +276,7 @@ function createAppsPane(deps) {
     const failures = removeCreated(entry.created, retry);
     // What couldn't go yet (Windows holds a running process's folder) stays listed for the next try.
     if (failures.length) {
-      open.set(paneKey, { created: failures.map((f) => f.entry) });
+      open.set(paneKey, { ...entry, created: failures.map((f) => f.entry), closing: true });
       return { ok: false, error: `Mako couldn't remove every file of the closed apps pane (${failures.map((f) => f.code).join(', ')}).` };
     }
     open.delete(paneKey);

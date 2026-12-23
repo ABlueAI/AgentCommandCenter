@@ -193,6 +193,7 @@ select {
 .apps-status-hint { color: var(--fg, inherit); }
 .apps-note { margin: 0; color: var(--muted); font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; user-select: text; }
 .apps-note-warn { color: var(--mk-composer-ink, #f0c060); }
+.apps-link-button { padding: 0; border: 0; background: none; color: var(--accent-2); font: inherit; text-decoration: underline; cursor: pointer; }
 
 /* ---- controlled-run turn admission bar (Terminals tab) ----
    The host is EMPTY unless a controlled run is configured, and an empty flex/blank div occupies no

@@ -542,6 +542,7 @@ async function settle() { for (let i = 0; i < 4; i += 1) await new Promise((r) =
       vm.runInNewContext(rendererExit, {
         cc: { onPtyExit: (cb) => { rendererListener = cb; } }, terms, admissionView: s.view,
         scheduleAgentRender() {}, // S73: an exited pane re-renders the agent list (not under test here)
+        appsView: { paneClosed() {} }, // S96: an exited apps pane's screen line (not under test here)
       });
       const runMain = (code, extra) => vm.runInNewContext(code, {
         id: 'pty1', ptys: s.panes, admissionEnabled: true, admissionBudget: s.budget,

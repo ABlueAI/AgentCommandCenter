@@ -276,6 +276,31 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     assert(second.ok && second.released && !fs.existsSync(r.cwd) && !t.pane.isOpen('apps-pty30'), 'exit: the folder goes once the process has');
   }
 
+  // ---- off means off: unticking an app names the open panes that had it ---------------------------
+  {
+    const t = make();
+    t.click();
+    await t.pane.saveChoice({ repo, apps: ['google-drive'], driveFolderLink: FOLDER });
+    const a = await t.pane.prepare(req(), 'apps-pty50');
+    assert(a.ok, 'off: a pane opens with Drive');
+    t.tick(GESTURE_MS + 1); t.click();
+    const same = await t.pane.saveChoice({ repo, apps: ['google-drive'], driveFolderLink: FOLDER });
+    assert(same.ok && Array.isArray(same.closePanes) && same.closePanes.length === 0, 'off: a save that keeps every app closes nothing');
+    t.state.selected = other;
+    t.tick(GESTURE_MS + 1); t.click();
+    const elsewhere = await t.pane.saveChoice({ repo: other, apps: [], driveFolderLink: '' });
+    assert(elsewhere.ok && elsewhere.closePanes.length === 0, 'off: another project\'s save never closes this project\'s pane');
+    t.state.selected = repo;
+    t.tick(GESTURE_MS + 1); t.click();
+    const off = await t.pane.saveChoice({ repo, apps: [], driveFolderLink: '' });
+    assert(off.ok && JSON.stringify(off.closePanes) === JSON.stringify(['apps-pty50']), 'off: unticking the last app names the open pane to close');
+    t.tick(GESTURE_MS + 1); t.click();
+    const again = await t.pane.saveChoice({ repo, apps: [], driveFolderLink: '' });
+    assert(again.ok && again.closePanes.length === 0, 'off: a pane already being closed is named once');
+    const rel = t.pane.release('apps-pty50');
+    assert(rel.ok && !t.pane.isOpen('apps-pty50'), 'off: main\'s release then removes it');
+  }
+
   // ---- start-up and quit: nothing is remembered as on -------------------------------------------
   {
     const t = make();
@@ -309,7 +334,12 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     const retire = main.slice(main.indexOf('function retirePtyPane('), main.indexOf("ipcMain.on('pty-kill'"));
     assert(retire.indexOf('releaseAppsPane(id);') !== -1 && retire.indexOf('releaseAppsPane(id);') < retire.indexOf('processTree.killTree'), 'wiring: closing the pane removes its list before the kill');
     assert(/win\.webContents\.on\('input-event', \(_event, input\) => \{ appsPaneController\(\)\.noteInput\(input\); \}\);/.test(main), 'wiring: only real input in Mako\'s own window counts as a click');
-    assert(/handleTrustedIpc\('apps-choice-save', \(req\) => appsPaneController\(\)\.saveChoice\(req\)\);/.test(main), 'wiring: a save is gated the same way');
+    assert(/handleTrustedIpc\('apps-choice-save', async \(req\) => \{\n  const res = await appsPaneController\(\)\.saveChoice\(req\);/.test(main), 'wiring: a save is gated the same way');
+    // Off means off (Mako main's test, 2026-12-23): main itself closes the panes a save names, list first.
+    const closeFn = main.slice(main.indexOf('function closeAppsPanesFromMain(keys) {'), main.indexOf("handleTrustedIpc('apps-choice-save'"));
+    assert(closeFn.indexOf('releaseAppsPane(id);') !== -1 && closeFn.indexOf('releaseAppsPane(id);') < closeFn.indexOf('processTree.killTree(p.pid'),
+      'wiring: an unticked app closes its open pane in main, the list before the kill');
+    assert(/closedPanes: closeAppsPanesFromMain\(/.test(main), 'wiring: the window is told which panes main closed');
     assert(/try \{ connectorGuardSource = fs\.readFileSync\(CONNECTOR_GUARD\); \}/.test(main) && /'hooks', 'connector-guard\.js'/.test(main), 'wiring: the guard is read once at start-up from scripts/hooks');
     assert(fs.existsSync(path.join(__dirname, '..', 'scripts', 'hooks', 'connector-guard.js')), 'wiring: S99\'s guard script is present');
     const rend = fs.readFileSync(path.join(__dirname, 'renderer', 'app.js'), 'utf8');

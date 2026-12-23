@@ -13,6 +13,9 @@
   const DRIVE_APP = 'google-drive';
   const NEXT_LINK = 'Next: paste the link of the Drive folder drafts go to, then click Open apps pane.';
   const MAX_TEXT = 300;
+  const CONNECTORS_URL = 'https://claude.ai/customize/connectors';
+  const NO_PANE = 'No apps pane is open, so no pane has these apps. Click Open apps pane to use them.';
+  const PANE_CLOSED = 'The apps pane is closed, so its apps are off.';
 
   function clean(text, max) {
     const s = typeof text === 'string' ? text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() : '';
@@ -20,8 +23,10 @@
   }
 
   /**
-   * deps: { document, api: { get(repo), save(req) }, getRepo(), openPane(repo), log(line) }
-   * Elements (index.html): #appsProject, #appsList, #appsDriveLink, #appsPaneOpen, #appsStatus.
+   * deps: { document, api: { get(repo), save(req) }, getRepo(), openPane(repo), closePanes(ids),
+   *         openLink(url), log(line) }
+   * Elements (index.html): #appsProject, #appsList, #appsDriveLink, #appsPaneOpen, #appsStatus,
+   * #appsConnectorsLink.
    */
   function createAppsView(deps) {
     const doc = deps.document;
@@ -29,6 +34,10 @@
     let saved = { apps: [], driveFolderId: null };
     let loadedFor = null;
     let busyFor = null; // the project whose save is waiting for main, or null
+    // The apps panes this window opened and that are still open: pane id -> project. Only for what
+    // the screen says; main alone decides what a pane may use.
+    const openPanes = new Map();
+    const openFor = (repo) => [...openPanes.values()].some((r) => r === repo);
 
     function status(text, kind) {
       const box = el('appsStatus');
@@ -99,7 +108,12 @@
       const link = el('appsDriveLink');
       if (link) link.value = folderLink(saved.driveFolderId);
       setEnabled(busyFor !== repo);
-      if (res.state === 'ok' || res.state === 'none') status(saved.apps.length ? '' : 'Apps are off. Tick an app, paste the Drive folder link and click Open apps pane, in any order.');
+      // A ticked box means "allowed in an apps pane", never "on": after a restart, or once the last
+      // apps pane is closed, the screen says no pane has them (Mako main's test, 2026-12-23).
+      if (res.state === 'ok' || res.state === 'none') {
+        if (!saved.apps.length) status('Apps are off. Tick an app, paste the Drive folder link and click Open apps pane, in any order.');
+        else status(openFor(repo) ? 'Apps pane open; its header names the apps that are on. Close it to turn them off.' : NO_PANE);
+      }
       else status(res.notice || 'The saved choice could not be read; tick the apps again.', 'warn');
     }
 
@@ -163,7 +177,21 @@
       }
       saved = { apps: res.apps.filter((a) => a.ticked).map((a) => a.id), driveFolderId: res.driveFolderId || null };
       if (link) link.value = folderLink(saved.driveFolderId);
-      status(saved.apps.length ? 'Saved. Open an apps pane to use them.' : 'Saved. Apps are off for this project.', 'ok');
+      // Main has already closed every open apps pane of this project that had an app now unticked
+      // (its list first, then its process); the window closes their tiles and the screen says so.
+      const closed = Array.isArray(res.closedPanes) ? res.closedPanes.filter((id) => typeof id === 'string') : [];
+      for (const id of closed) openPanes.delete(id);
+      if (closed.length && typeof deps.closePanes === 'function') {
+        try { deps.closePanes(closed); } catch { if (deps.log) deps.log('[apps] a closed apps pane\'s tile could not be removed\n'); }
+      }
+      const paneWord = closed.length === 1 ? 'its open apps pane was' : `its ${closed.length} open apps panes were`;
+      if (!saved.apps.length) {
+        status(closed.length ? `Saved. Apps are off for this project, and ${paneWord} closed.` : 'Saved. Apps are off for this project.', 'ok');
+      } else if (closed.length) {
+        status(`Saved. ${closed.length === 1 ? 'The open apps pane had' : 'The open apps panes had'} an app you unticked, so Mako closed ${closed.length === 1 ? 'it' : 'them'}. Open a new one to use the rest.`, 'ok');
+      } else {
+        status(openFor(repo) ? 'Saved. The open apps pane keeps the apps it started with; open a new one for the added apps.' : 'Saved. Open an apps pane to use them.', 'ok');
+      }
       return true;
     }
 
@@ -177,11 +205,34 @@
       status('Opening the apps pane…');
       let res;
       try { res = await deps.openPane(repo); } catch { res = { ok: false, error: 'The apps pane did not open.' }; }
-      if (res && res.ok === true) status('Apps pane open; its header names the apps that are on. Close it to turn them off.', 'ok');
+      if (res && res.ok === true) {
+        if (typeof res.id === 'string') openPanes.set(res.id, repo);
+        if (repo === loadedFor) status('Apps pane open; its header names the apps that are on. Close it to turn them off.', 'ok');
+      }
       else status((res && res.error) || 'The apps pane did not open.', 'error');
     }
 
+    // An apps pane closed or exited: its apps are off (main removed its list). The screen says so
+    // once the project has no apps pane left open.
+    function paneClosed(id) {
+      const repo = openPanes.get(id);
+      if (repo === undefined) return false;
+      openPanes.delete(id);
+      if (repo === loadedFor && !openFor(repo)) status(saved.apps.length ? `${PANE_CLOSED} ${NO_PANE}` : PANE_CLOSED);
+      return true;
+    }
+
     function mount() {
+      const connectors = el('appsConnectorsLink');
+      if (connectors) {
+        connectors.addEventListener('click', (e) => {
+          if (e && typeof e.preventDefault === 'function') e.preventDefault();
+          if (typeof deps.openLink !== 'function') { status(`Open ${CONNECTORS_URL} in your browser.`, 'warn'); return; }
+          Promise.resolve(deps.openLink(CONNECTORS_URL)).then((r) => {
+            if (!r || r.ok !== true) status(`Mako couldn't open the link: open ${CONNECTORS_URL} in your browser.`, 'error');
+          }, () => status(`Mako couldn't open the link: open ${CONNECTORS_URL} in your browser.`, 'error'));
+        });
+      }
       const openBtn = el('appsPaneOpen');
       const link = el('appsDriveLink');
       if (openBtn) openBtn.addEventListener('click', () => { void open(); });
@@ -190,10 +241,10 @@
       // Mount can run after the first refresh, so it never turns them off again.
     }
 
-    return { mount, refresh, save, open, ticked, onTick };
+    return { mount, refresh, save, open, ticked, onTick, paneClosed };
   }
 
-  const api = { DRIVE_APP, DRIVE_FOLDER_URL, NEXT_LINK, createAppsView };
+  const api = { CONNECTORS_URL, DRIVE_APP, DRIVE_FOLDER_URL, NEXT_LINK, NO_PANE, PANE_CLOSED, createAppsView };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccAppsView = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);

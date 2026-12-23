@@ -116,16 +116,24 @@ const guard = {
   const launch = cl.appsPaneLaunch({ apps: [drive], neverDenyRules: policy.neverToolDenyRules(), guard });
   const s = launch.settings;
   assert(JSON.stringify(s.allowedMcpServers) === JSON.stringify([{ serverUrl: drive.serverUrl }]), 'apps pane: only the ticked app, by server address');
-  assert(!launch.flags.includes('--strict-mcp-config') && !('disableClaudeAiConnectors' in s) && !('syncClaudeAiPlugins' in s)
-    && !('ENABLE_CLAUDEAI_MCP_SERVERS' in launch.env), 'apps pane: none of the off switches (they would hide the ticked app)');
+  assert(!launch.flags.includes('--strict-mcp-config') && !('disableClaudeAiConnectors' in s)
+    && !('ENABLE_CLAUDEAI_MCP_SERVERS' in launch.env), 'apps pane: none of the switches that would hide the ticked app');
+  // The approved design (Mako main's test of 2026-12-23): no other Claude session's messages, and no
+  // plugins synced from the Claude account.
+  assert(s.crossSessionInbound === 'refuse', 'apps pane: messages from other Claude sessions are refused');
+  assert(s.syncClaudeAiPlugins === false, 'apps pane: plugins from the Claude account are not synced');
+  // Claude Code 2.1.357 has no LS, MultiEdit, NotebookRead or SlashCommand, and warned on each deny rule.
+  for (const gone of cl.APPS_PANE_RETIRED) {
+    assert(!s.permissions.deny.includes(gone) && !cl.APPS_PANE_DENY.includes(gone), `apps pane: no deny rule for ${gone}, a tool Claude Code no longer has`);
+  }
   const toolsAt = launch.flags.indexOf('--tools');
   assert(toolsAt !== -1 && launch.flags[toolsAt + 1] === 'ToolSearch' && launch.flags.includes('--no-chrome'),
     'apps pane: only ToolSearch, and no browser');
   const effortAt = launch.flags.indexOf('--effort');
   assert(effortAt !== -1 && launch.flags[effortAt + 1] === 'medium' && launch.flags.indexOf('--effort', effortAt + 1) === -1,
     'apps pane: Mako passes one effort level, medium (AGENTS.md: effort on every launch)');
-  for (const tool of ['Read', 'Glob', 'Grep', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'Agent', 'Task', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit',
-    'SendMessage', 'PushNotification', 'ReadMcpResourceTool', 'ListMcpResourcesTool', 'McpEvents', 'SlashCommand', 'Workflow',
+  for (const tool of ['Read', 'Glob', 'Grep', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'Agent', 'Task', 'Skill', 'Write', 'Edit', 'NotebookEdit',
+    'SendMessage', 'PushNotification', 'ReadMcpResourceTool', 'ListMcpResourcesTool', 'McpEvents', 'Workflow',
     // Every built-in tool that can publish (Blue's first use, 2026-12-22).
     'SendUserFile', 'RemoteTrigger', 'Artifact', 'ArtifactComments', 'ArtifactData', 'ArtifactCheck', 'SavePlugin']) {
     assert(s.permissions.deny.includes(tool) && !launch.flags[toolsAt + 1].split(',').includes(tool), `apps pane: ${tool} is denied by bare name and not in --tools`);

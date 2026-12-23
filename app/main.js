@@ -3211,7 +3211,31 @@ function onAppsPaneExit(id, p) {
   if (win && !win.isDestroyed()) win.webContents.send('pty-exit', { id });
 }
 handleTrustedIpc('apps-choice-get', (repo) => appsPaneController().getChoice(repo));
-handleTrustedIpc('apps-choice-save', (req) => appsPaneController().saveChoice(req));
+// Off means off: a save that leaves out an app an open apps pane of that project has closes that
+// pane here, in main, whatever the window does next. Its list goes first (releaseAppsPane), so the
+// guard refuses every call at once; then its process tree is killed. The window gets the pane ids
+// and closes their tiles through the usual close path (pty-kill finds the pane still known).
+function closeAppsPanesFromMain(keys) {
+  const closed = [];
+  for (const [id, key] of [...appsPaneIds]) {
+    if (!keys.includes(key)) continue;
+    const p = ptys.get(id);
+    releaseAppsPane(id);
+    if (p && !pendingPaneKills.has(p)) {
+      pendingPaneKills.add(p);
+      processTree.killTree(p.pid, () => finishPendingPaneKill(p));
+    }
+    tlog(`apps pane: ${id} closed, because an app it had was unticked`);
+    closed.push(id);
+  }
+  return closed;
+}
+handleTrustedIpc('apps-choice-save', async (req) => {
+  const res = await appsPaneController().saveChoice(req);
+  if (!res || res.ok !== true) return res;
+  const { closePanes, ...rest } = res;
+  return { ...rest, closedPanes: closeAppsPanesFromMain(Array.isArray(closePanes) ? closePanes : []) };
+});
 handleTrustedIpc('apps-pane-open', async (id, req) => {
   // The gesture is taken first, before any wait, so it belongs to this request alone.
   if (!appsPaneController().takeGesture('open')) {

@@ -115,6 +115,11 @@
   const APPS_OFF_TITLE = 'Connected apps are off in this pane: no account connector and no MCP server but Mako\'s own';
   const APPS_ON_TITLE = 'Connected apps on in this pane only: read and make drafts; anything else is refused. Closing the pane turns them off.';
   const MAX_APPS_TEXT = 60;
+  // Mako can't see whether an app is linked in Blue's Claude account, so the tag names the apps the
+  // pane allows and says "if linked" (Mako main's test, 2026-12-23: "apps: Google Drive" showed with
+  // no Drive linked).
+  const IF_LINKED = ' (if linked)';
+  const LINK_TITLE = ' Claude Code shows an app only if it is linked in your Claude account (claude.ai/customize/connectors).';
   function appsText(labels) {
     const names = Array.isArray(labels) ? labels.map((l) => clean(l, 40)).filter(Boolean) : [];
     return names.length ? clean(`apps: ${names.join(', ')}`, MAX_APPS_TEXT) : '';
@@ -127,7 +132,7 @@
     const o = opts || {};
     if (o.appsPane === true) {
       const text = appsText(o.apps);
-      return { cls: 'apps-tag apps-on', text: text || 'apps: starting', title: text ? `${APPS_ON_TITLE} (${appsText(o.apps).slice(6)})` : 'The apps pane is starting' };
+      return { cls: 'apps-tag apps-on', text: text ? text + IF_LINKED : 'apps: starting', title: text ? `${APPS_ON_TITLE} (${text.slice(6)})${LINK_TITLE}` : 'The apps pane is starting' };
     }
     if (o.startsClaude !== true) return null;
     return { cls: 'apps-tag apps-off', text: 'apps off', title: APPS_OFF_TITLE };
@@ -145,13 +150,13 @@
     const tag = head.querySelector('.apps-tag');
     if (!tag) return false;
     const text = appsText(labels);
-    tag.textContent = text || 'apps off';
+    tag.textContent = text ? text + IF_LINKED : 'apps off';
     tag.className = `pane-tag apps-tag ${text ? 'apps-on' : 'apps-off'}`;
-    tag.setAttribute('title', text ? `${APPS_ON_TITLE} (${text.slice(6)})` : APPS_OFF_TITLE);
+    tag.setAttribute('title', text ? `${APPS_ON_TITLE} (${text.slice(6)})${LINK_TITLE}` : APPS_OFF_TITLE);
     return true;
   }
 
-  const api = { APPS_OFF_TITLE, APPS_ON_TITLE, describeAppsTag, markApps, startsClaude, AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, SWITCHED_TITLE, NOT_SWITCHED_PREFIX, MAX_BRANCH, describeTags, mountTags, launchNotice, markModeSwitch };
+  const api = { APPS_OFF_TITLE, APPS_ON_TITLE, IF_LINKED, describeAppsTag, markApps, startsClaude, AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, SWITCHED_TITLE, NOT_SWITCHED_PREFIX, MAX_BRANCH, describeTags, mountTags, launchNotice, markModeSwitch };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccPaneHeader = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);

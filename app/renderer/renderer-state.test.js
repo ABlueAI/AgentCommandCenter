@@ -134,7 +134,7 @@ function setup(overrides = {}, windowExtras = {}) {
     ccAgentList: require('./agent-list'),
     ccBrainStage: require('./brain-stage'),
     ccQuickLinksView: { createQuickLinksView: () => ({ load: noop }) },
-    ccAppsView: { createAppsView: () => ({ mount: noop, refresh: noop }) },
+    ccAppsView: { createAppsView: () => ({ mount: noop, refresh: noop, paneClosed: noop }) },
     ccUsageView: { createUsageView: () => ({}) },
     ...windowExtras,
   };

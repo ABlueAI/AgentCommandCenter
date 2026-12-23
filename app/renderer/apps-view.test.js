@@ -5,7 +5,7 @@
 // fake DOM and a fake main. The window sends only the repository to open a pane; labels from main
 // reach the DOM only as text.
 
-const { createAppsView, DRIVE_FOLDER_URL } = require('./apps-view');
+const { createAppsView, DRIVE_FOLDER_URL, CONNECTORS_URL, NO_PANE, PANE_CLOSED } = require('./apps-view');
 const H = require('./pane-header');
 
 let passed = 0, failed = 0;
@@ -36,7 +36,7 @@ class Element {
 }
 function makeDocument() {
   const ids = {};
-  for (const [id, tag] of Object.entries({ appsProject: 'div', appsList: 'div', appsDriveLink: 'input', appsPaneOpen: 'button', appsStatus: 'div' })) ids[id] = new Element(tag, id);
+  for (const [id, tag] of Object.entries({ appsProject: 'div', appsList: 'div', appsDriveLink: 'input', appsPaneOpen: 'button', appsStatus: 'div', appsConnectorsLink: 'button' })) ids[id] = new Element(tag, id);
   return { ids, getElementById: (id) => ids[id] || null, createElement: (tag) => new Element(tag) };
 }
 const settle = () => new Promise((r) => setImmediate(r));
@@ -237,8 +237,11 @@ function harness(over = {}) {
   // The screen's two lines about the Google account (index.html).
   {
     const html = require('fs').readFileSync(require('path').join(__dirname, 'index.html'), 'utf8');
-    assert(/id="appsDriveFirst"[^>]*>First link Google Drive in your Claude account: https:\/\/claude\.ai\/customize\/connectors</.test(html),
-      'screen: says Google Drive must be linked in Claude first, with the address');
+    assert(/id="appsDriveFirst"[^>]*>First link Google Drive in your Claude account: <button id="appsConnectorsLink"[^>]*>claude\.ai\/customize\/connectors<\/button>/.test(html),
+      'screen: says Google Drive must be linked in Claude first, with the address as a link');
+    // Below the Agents block (Mako main's test, 2026-12-23), so "+ New" stays where it was.
+    assert(html.indexOf('id="newAgent"') !== -1 && html.indexOf('id="appsTitle"') > html.indexOf('id="agentList"')
+      && html.indexOf('id="quickLinksTitle"') < html.indexOf('id="newAgent"'), 'screen: Connected apps sits below the Agents block');
     assert(/id="appsDriveAccount"[^>]*>Link the agents' own Google account there, not yours: the pane can read everything in the linked account\.</.test(html),
       'screen: says to link the agents\' own Google account, because the pane can read everything in it');
     const shown = ['appsDriveFirst', 'appsDriveAccount', 'appsProject'].map((id) => {
@@ -246,6 +249,46 @@ function harness(over = {}) {
       return m ? m[1] : '';
     });
     assert(shown.every((t) => !/checks|verif/i.test(t)), 'screen: never says Mako checks which account is linked');
+  }
+
+  // ---- off means off, and the screen says whether a pane is open (Mako main's test, 2026-12-23) ----
+  {
+    const closedCalls = [];
+    const t = harness({ closePanes: (ids) => closedCalls.push(ids) });
+    await t.view.refresh();
+    assert(t.document.ids.appsStatus.textContent === NO_PANE, 'screen: a ticked app with no apps pane open says no pane has it (after a restart too)');
+    t.main.openResult = { ok: true, id: 'pty5', apps: ['Google Drive'] };
+    await t.view.open();
+    assert(/Apps pane open/.test(t.document.ids.appsStatus.textContent), 'screen: an open pane says so');
+    await t.view.refresh();
+    assert(/Apps pane open/.test(t.document.ids.appsStatus.textContent), 'screen: a refresh with the pane still open keeps saying so');
+    t.main.saveResult = { ok: true, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }], driveFolderId: null, closedPanes: ['pty5'] };
+    t.document.ids.appsList.walk().find((e) => e.type === 'checkbox').checked = false;
+    await t.view.save();
+    assert(closedCalls.length === 1 && closedCalls[0].join() === 'pty5', 'off: the tiles of the panes main closed are closed');
+    assert(t.document.ids.appsStatus.textContent === 'Saved. Apps are off for this project, and its open apps pane was closed.',
+      'off: unticking the last app says the open pane was closed');
+    assert(!t.view.paneClosed('pty5'), 'off: a pane main closed is no longer counted as open');
+  }
+  {
+    const t = harness();
+    await t.view.refresh();
+    t.main.openResult = { ok: true, id: 'pty6', apps: ['Google Drive'] };
+    await t.view.open();
+    assert(t.view.paneClosed('pty6') && t.document.ids.appsStatus.textContent === `${PANE_CLOSED} ${NO_PANE}`,
+      'screen: closing the last apps pane says its apps are off, never "Apps pane open"');
+    assert(!t.view.paneClosed('pty6') && !t.view.paneClosed('pty99'), 'screen: a pane closed twice, or never an apps pane, changes nothing');
+  }
+  {
+    const opened = [];
+    const t = harness({ openLink: async (url) => { opened.push(url); return { ok: true }; } });
+    t.document.ids.appsConnectorsLink.fire('click');
+    await settle();
+    assert(opened.length === 1 && opened[0] === CONNECTORS_URL && CONNECTORS_URL === 'https://claude.ai/customize/connectors', 'screen: the connectors address opens in the browser on a click');
+    const bad = harness({ openLink: async () => ({ ok: false }) });
+    bad.document.ids.appsConnectorsLink.fire('click');
+    await settle(); await settle();
+    assert(/couldn't open the link/.test(bad.document.ids.appsStatus.textContent), 'screen: a link that won\'t open says so');
   }
 
   // ---- the header tag -----------------------------------------------------------------------------
@@ -267,13 +310,13 @@ function harness(over = {}) {
     const starting = H.describeAppsTag({ appsPane: true });
     assert(starting.text === 'apps: starting' && /apps-on/.test(starting.cls), 'header: an apps pane says it is starting');
     const on = H.describeAppsTag({ appsPane: true, apps: ['Google Drive'] });
-    assert(on.text === 'apps: Google Drive', 'header: an apps pane names its apps');
+    assert(on.text === 'apps: Google Drive (if linked)', 'header: an apps pane names its apps');
     assert(H.describeAppsTag({ appsPane: 'true', apps: ['Google Drive'], startsClaude: true }).text === 'apps off', 'header: only a strict apps pane shows apps on');
     const tag = new Element('span'); tag.className = 'pane-tag apps-tag apps-on'; tag.textContent = 'apps: starting';
     const head = { querySelector: (sel) => (sel === '.apps-tag' ? tag : null) };
-    assert(H.markApps(head, ['Google Drive']) && tag.textContent === 'apps: Google Drive' && /apps-on/.test(tag.className), 'header: main\'s answer names the apps');
+    assert(H.markApps(head, ['Google Drive']) && tag.textContent === 'apps: Google Drive (if linked)' && /apps-on/.test(tag.className), 'header: main\'s answer names the apps');
     assert(H.markApps(head, []) && tag.textContent === 'apps off' && /apps-off/.test(tag.className), 'header: no apps from main reads "apps off"');
-    assert(H.markApps(head, ['a\u001b[31mb']) && tag.textContent === 'apps: a [31mb', 'header: control characters never reach the tag');
+    assert(H.markApps(head, ['a\u001b[31mb']) && tag.textContent === 'apps: a [31mb (if linked)', 'header: control characters never reach the tag');
   }
 
   process.stdout.write(`\napps-view: ${passed} passed, ${failed} failed\n`);

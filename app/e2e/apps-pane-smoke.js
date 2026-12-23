@@ -129,7 +129,7 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
   await shot('apps-step-2-paste.png');
   await page.locator('#appsPaneOpen').click();
   try {
-    await page.waitForFunction(() => [...document.querySelectorAll('.apps-tag.apps-on')].some((n) => n.textContent === 'apps: Google Drive'), null, { timeout: STEP_MS });
+    await page.waitForFunction(() => [...document.querySelectorAll('.apps-tag.apps-on')].some((n) => n.textContent === 'apps: Google Drive (if linked)'), null, { timeout: STEP_MS });
   } catch { fail(`the pane header does not name Google Drive (status: "${await status()}")`); }
   if (profileFiles().length !== 1) fail(`the choice is not one file in Mako's user data (${profileFiles().length})`);
   await shot('apps-step-3-open.png');
@@ -153,7 +153,9 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
   try { settings = JSON.parse(after('--settings')); } catch (e) { fail(`--settings is not JSON (${oneLine(e)})`); }
   if (settings) {
     if (JSON.stringify(settings.allowedMcpServers) !== JSON.stringify([{ serverUrl: DRIVE_URL }])) fail(`allowedMcpServers is ${JSON.stringify(settings.allowedMcpServers)}`);
-    if ('disableClaudeAiConnectors' in settings || 'syncClaudeAiPlugins' in settings) fail('the apps pane carries an off switch');
+    if ('disableClaudeAiConnectors' in settings) fail('the apps pane carries the switch that hides its app');
+    if (settings.syncClaudeAiPlugins !== false) fail('the apps pane syncs plugins from the Claude account');
+    if (settings.crossSessionInbound !== 'refuse') fail('the apps pane accepts messages from other Claude sessions');
     const pre = settings.hooks && settings.hooks.PreToolUse;
     if (!Array.isArray(pre) || pre.length !== 1 || pre[0].matcher !== 'mcp__.*' || pre[0].hooks[0].onFailure !== 'block') fail('the guard hook is not the one PreToolUse hook on mcp__.*, blocking');
     for (const t of ['Read', 'Glob', 'Grep', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'Agent', 'Skill', 'Write', 'Edit']) {

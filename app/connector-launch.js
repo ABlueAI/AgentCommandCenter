@@ -38,14 +38,18 @@ const MIN_CLAUDE_VERSION = '2.1.352';
 // `mcp__.*` guard matcher can't see. Its folder is fresh and empty, so the file-read tools have no
 // use there; they are denied so nothing outside it can be read even if
 // `blockReadsOutsideWorkingDirectories` were not honoured (review run 1 on PR #750).
+// LS, MultiEdit, NotebookRead and SlashCommand are not here: Claude Code 2.1.357 has no such tools
+// and warned "Deny rule ... matches no tool" four times on every apps pane (Mako main's test,
+// 2026-12-23). APPS_PANE_RETIRED keeps the names so a test can check they stay out.
+const APPS_PANE_RETIRED = Object.freeze(['LS', 'MultiEdit', 'NotebookRead', 'SlashCommand']);
 const APPS_PANE_TOOLS = 'ToolSearch';
 const APPS_PANE_DENY = Object.freeze([
-  'Read', 'Glob', 'Grep', 'LS',
+  'Read', 'Glob', 'Grep',
   'Bash', 'BashOutput', 'KillShell', 'KillBash', 'PowerShell', 'Monitor',
-  'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'NotebookRead',
+  'Write', 'Edit', 'NotebookEdit',
   'WebFetch', 'WebSearch',
   'Agent', 'Task', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TaskStop', 'TaskOutput',
-  'Skill', 'SlashCommand', 'Workflow',
+  'Skill', 'Workflow',
   'SendMessage', 'PushNotification', 'SendUserFile', 'RemoteTrigger',
   // Built-in tools that publish a page or a file (the artifact tools, and saving a plugin), named so
   // the pane's "no publishing" holds by name too (Blue's first use, 2026-12-22). The names are the
@@ -64,6 +68,11 @@ const APPS_PANE_FLAGS = Object.freeze(['--tools', APPS_PANE_TOOLS, '--no-chrome'
 // run before the guard (docs/CONNECTED-APPS.md section 3).
 const APPS_PANE_ENV = Object.freeze({ CLAUDE_CODE_SKIP_PROMPT_HISTORY: '1', NODE_OPTIONS: '', NODE_PATH: '' });
 const GUARD_MATCHER = 'mcp__.*';
+// The approved design's two settings for the apps pane alone (verified in Claude Code 2.1.357's own
+// settings list, 2026-12-23): no message from another Claude session reaches it, and no plugin from
+// the Claude account is synced into it. Neither hides the ticked claude.ai connector itself
+// (`disableClaudeAiConnectors`, which would, stays out).
+const APPS_PANE_SETTINGS = Object.freeze({ crossSessionInbound: 'refuse', syncClaudeAiPlugins: false });
 
 // Settings keys this module owns. A role's settings that already set one refuse (the merge never
 // lets a role turn apps back on or move the guard).
@@ -176,8 +185,9 @@ function guardCommand({ nodeExe, guardScript, listFile, paneId, listSha256 }) {
  *   apps:           S99's app entries (connector-policy getApp), at least one
  *   neverDenyRules: connector-policy neverToolDenyRules(), the second wall for never-allowed tools
  *   guard:          { nodeExe, guardScript, listFile, paneId, listSha256 }
- * Returns { flags, env, settings }. Never the off switches and never `--strict-mcp-config`: the
- * pane's apps come only through `allowedMcpServers`.
+ * Returns { flags, env, settings }. Never `disableClaudeAiConnectors`, the off environment or
+ * `--strict-mcp-config`: the pane's apps come only through `allowedMcpServers`. It does carry
+ * `syncClaudeAiPlugins: false` and `crossSessionInbound: 'refuse'` (APPS_PANE_SETTINGS).
  */
 function appsPaneLaunch({ apps, neverDenyRules, guard } = {}) {
   if (!Array.isArray(apps) || apps.length === 0) fail('No app is ticked for this project.');
@@ -191,6 +201,7 @@ function appsPaneLaunch({ apps, neverDenyRules, guard } = {}) {
   const deny = [...APPS_PANE_DENY, ...checkRules(neverDenyRules || [], 'The never-allowed tool rules')];
   const settings = {
     allowedMcpServers: urls.map((serverUrl) => ({ serverUrl })),
+    ...APPS_PANE_SETTINGS,
     permissions: {
       deny: [...new Set(deny)],
       denyInsteadOfPrompting: true,
@@ -225,6 +236,8 @@ module.exports = {
   APPS_PANE_DENY,
   APPS_PANE_ENV,
   APPS_PANE_FLAGS,
+  APPS_PANE_RETIRED,
+  APPS_PANE_SETTINGS,
   APPS_PANE_TOOLS,
   ConnectorLaunchError,
   GUARD_MATCHER,

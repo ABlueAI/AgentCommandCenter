@@ -60,6 +60,9 @@ const appsView = window.ccAppsView.createAppsView({
   api: { get: (repo) => cc.appsChoiceGet(repo), save: (req) => cc.appsChoiceSave(req) },
   getRepo: () => state.repo,
   openPane: (repo) => openAppsPane(repo),
+  // Main has already closed these apps panes (an app they had was unticked): their tiles go too.
+  closePanes: (ids) => { for (const id of ids) { const t = terms.get(id); if (t && typeof t.closePane === 'function') t.closePane(); } },
+  openLink: (url) => cc.openExternal(url),
   log: (line) => appendLog(line),
 });
 const quickLinksView = window.ccQuickLinksView.createQuickLinksView({
@@ -956,6 +959,7 @@ async function openInAppTerminal(opts = {}) {
     }
     else cancelPty();
     if (modeSwitch) modeSwitch.noteExit('the pane closed');
+    if (appsPane) appsView.paneClosed(id); // S96: the Connected apps screen says its apps are off
     term.dispose(); pane.remove(); terms.delete(id);
     agentPaneStatus.delete(id);
     if (needsYouStrip) needsYouStrip.remove(id);
@@ -2645,6 +2649,7 @@ async function boot() {
   agentTokenStatusCheck.read(cc.getAgentTokenStatus);
   await refreshRepos();
   cc.onPtyExit(async ({ id, closed }) => {
+    appsView.paneClosed(id); // S96: an apps pane that exited has its apps off (main removed its list)
     const t = terms.get(id);
     if (t && !closed) {
       t.ptyState = 'exited';
