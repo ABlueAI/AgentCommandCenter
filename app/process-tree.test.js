@@ -168,33 +168,69 @@ function makeKiller(over, onLog = () => {}) {
   assert(lines.length === 1 && lines[0] === CHANNEL.ERROR, '#776: a failed taskkill still shows as [main error]');
 }
 {
-  const { killer, logs, calls } = makeKiller();
-  let done = 0;
-  killer.killTree(4321, () => { done += 1; }, 'video-scout');
-  assert(done === 1 && calls.length === 1, '#776: a Video Scout kill runs taskkill and then its own done');
-  assert(logs.length === 1 && logs[0] === '[process-tree] Video Scout: process tree stopped for 1 process',
-    '#776: a Video Scout kill names Video Scout, not a pane');
+  // Every caller in CALLERS: success and already-exited lines are routine and name the caller.
+  const { CALLERS } = require('./process-tree');
+  const names = Object.keys(CALLERS);
+  assert(names.length >= 2 && names.includes('video-scout') && names.includes('replay'), '#776: CALLERS lists Video Scout and the Composer replay');
+  for (const name of names) {
+    for (const [status, text] of [[null, 'process tree stopped for 1 process'], [128, 'already exited (1 process)']]) {
+      const lines = [];
+      const { killer, calls } = makeKiller(status === null ? {} : {
+        execFile: (exe, args, opts, cb) => { calls.push(args); cb(Object.assign(new Error('gone'), { status })); },
+      }, (line, kind = 'routine') => lines.push({ line, channel: channelFor(line, kind) }));
+      let done = 0;
+      killer.killTree(4321, () => { done += 1; }, name);
+      assert(done === 1 && calls.length === 1 && lines.length === 1
+        && lines[0].line === `[process-tree] ${CALLERS[name].where}: ${text}` && lines[0].channel === CHANNEL.INFO,
+        `#776: ${name}, ${status === null ? 'a clean kill' : 'already exited'}: routine, names ${CALLERS[name].where}`);
+    }
+  }
+  assert(CALLERS['video-scout'].where === 'Video Scout', '#776: a Video Scout kill names Video Scout, not a pane');
 }
 {
-  const skipped = makeKiller({ resolveTaskkill() { throw Object.assign(new Error('x'), { code: 'taskkill-not-found' }); } });
-  skipped.killer.killTree(4321, () => {}, 'video-scout');
-  assert(skipped.logs.length === 1 && skipped.logs[0].startsWith('[process-tree] Video Scout: taskkill FAILED'),
-    '#776: a Video Scout taskkill that cannot run names Video Scout');
-  const bad = makeKiller({ platform: 'linux' });
-  bad.killer.killTree(-1, () => {}, 'video-scout');
-  assert(bad.logs.length === 0, '#776: off Windows a labelled kill logs nothing, as before');
+  // A Video Scout failure names Video Scout and its own fallback, never pty.kill(), as an error.
   const lines = [];
-  const odd = makeKiller({}, (line, kind = 'routine') => lines.push({ line, channel: channelFor(line, kind) }));
+  const failing = makeKiller({ resolveTaskkill() { throw Object.assign(new Error('x'), { code: 'taskkill-not-found' }); } },
+    (line, kind = 'routine') => lines.push({ line, channel: channelFor(line, kind) }));
+  failing.killer.killTree(4321, () => {}, 'video-scout');
+  assert(lines.length === 1 && lines[0].line.startsWith('[process-tree] Video Scout: taskkill FAILED')
+    && /falling back to its direct child kill only$/.test(lines[0].line) && lines[0].channel === CHANNEL.ERROR,
+    '#776: a Video Scout taskkill that cannot run names Video Scout and its own fallback, as an error');
+  const skipLines = [];
+  const skipped = makeKiller({}, (line, kind = 'routine') => skipLines.push({ line, channel: channelFor(line, kind) }));
   let done = 0;
-  odd.killer.killTree(4321, () => { done += 1; }, 'not-a-caller');
-  assert(done === 1 && odd.calls.length === 1, '#776: an unknown caller label still kills the tree');
-  assert(lines[0].channel === CHANNEL.ERROR && /unknown caller label/.test(lines[0].line) && !/not-a-caller/.test(lines[0].line),
-    '#776: an unknown caller label is logged as an error, without echoing the value');
-  assert(/unnamed caller: process tree stopped for 1 process/.test(lines[1].line), '#776: and the kill is logged as "unnamed caller"');
+  skipped.killer.killTree(-1, () => { done += 1; }, 'video-scout');
+  assert(done === 1 && skipped.calls.length === 0 && skipLines.length === 1
+    && skipLines[0].line === '[process-tree] Video Scout: skipped (no-valid-pid); its direct child kill only'
+    && skipLines[0].channel === CHANNEL.ERROR,
+    '#776: on Windows, a labelled kill with no valid PID is skipped as an error that names Video Scout');
+  const offWindows = makeKiller({ platform: 'linux' });
+  let offDone = 0;
+  offWindows.killer.killTree(4321, () => { offDone += 1; }, 'not-a-caller');
+  assert(offDone === 1 && offWindows.logs.length === 0 && offWindows.calls.length === 0,
+    '#776: off Windows a kill logs nothing, even with an unknown label, as before');
+}
+for (const odd of ['not-a-caller', '__proto__', 'constructor', 'toString', 'hasOwnProperty', null, 42, {}]) {
+  const lines = [];
+  const k = makeKiller({}, (line, kind = 'routine') => lines.push({ line, channel: channelFor(line, kind) }));
+  let done = 0;
+  k.killer.killTree(4321, () => { done += 1; }, odd);
+  const label = typeof odd === 'string' ? odd : String(odd && typeof odd);
+  assert(done === 1 && k.calls.length === 1, `#776: an unknown caller label (${label}) still kills the tree`);
+  assert(lines.length === 2 && lines[0].channel === CHANNEL.ERROR && /unknown caller label/.test(lines[0].line)
+    && !(typeof odd === 'string' && lines[0].line.includes(odd)),
+    `#776: an unknown caller label (${label}) is logged as an error, without echoing the value`);
+  assert(lines[1] && lines[1].line === '[process-tree] unnamed caller: process tree stopped for 1 process',
+    `#776: and the kill (${label}) is logged as "unnamed caller"`);
 }
 {
   const vs = require('fs').readFileSync(path.join(__dirname, 'claude-video-scout.js'), 'utf8');
   assert(/killTree\(child\.pid, \(\) => \{[\s\S]{0,400}?\}, 'video-scout'\)/.test(vs), '#776: Video Scout passes its own label to killTree');
+  const rp = require('fs').readFileSync(path.join(__dirname, 'composer', 'replay', 'replay.js'), 'utf8');
+  const kills = rp.match(/processTree\.killTree\(/g) || [];
+  assert(kills.length === 1 && /processTree\.killTree\(child\.pid, \(\) => \{[^\n]*\}, 'replay'\)/.test(rp), '#776: the Composer replay passes its own label to killTree');
+  const mainSrc = require('fs').readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  assert(/killTree: processTree\.killTree[,\s]/.test(mainSrc), '#776: main.js hands Video Scout killTree itself, so its label is not dropped by a wrapper');
 }
 
 // --- shutdown: one synchronous taskkill for every pane -------------------------------------------

@@ -1059,7 +1059,7 @@ you upgrade (step 8).
     message about the `workflow` scope, tell the agent (see the S06 PR's decision on that scope).
   - **No leftover processes (3 minutes).** Open two Claude panes, close one with its ✕, then quit
     Mako from the menu. Task Manager > Details: no `claude.exe`, and no `node.exe` you didn't start
-    yourself. Mako's Logs show `[process-tree] ... tree killed`.
+    yourself. Mako's Logs show `[main]` `[process-tree] ... process tree stopped` (#776 renamed it from "tree killed"); a `[main error]` line with `taskkill FAILED` means the kill did not work.
   - **Links (1 minute).** Click a GitHub link printed in a Claude pane: it opens in your browser.
   - *Done when:* you tell an agent the results (or what failed). It checks the test PR's author on
     GitHub, ticks this with the date, and marks S06 done in the next status PR.

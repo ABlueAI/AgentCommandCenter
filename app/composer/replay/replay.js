@@ -176,7 +176,7 @@ function runJsonCommand(command, dir, input) {
     const stop = (reason) => {
       if (settled) return;
       finish({ ok: false, reason });
-      processTree.killTree(child.pid, () => { try { child.kill(); } catch { /* already gone */ } });
+      processTree.killTree(child.pid, () => { try { child.kill(); } catch { /* already gone */ } }, 'replay'); // #776: names the replay, not a pane
       for (const s of [child.stdout, child.stderr, child.stdin]) if (s) s.destroy();
     };
     const timer = setTimeout(() => { timedOut = true; stop(`timed out after ${command.timeout_seconds} s`); }, command.timeout_seconds * 1000);
