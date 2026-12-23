@@ -166,6 +166,7 @@ const { createLayoutStore } = require('./dockview-layout-store');
 // Quick Links: a separate pure URL/config policy, fixed userData store, and trusted open-by-ID IPC.
 // This boundary intentionally does not reuse or modify the legacy open-external handler below.
 const { createQuickLinksPresets } = require('./quick-links-presets');
+const { createCrewPresets } = require('./crew-presets');
 const { createQuickLinksStore } = require('./quick-links-store');
 const sessionMemoryMod = require('./session-memory');
 // S76: the Composer's event log, read back at start-up into the restart-recovery card's data.
@@ -447,12 +448,20 @@ function validateVideoUrl(url) {
 const SETTING_KEYS = new Set([
   'projectsRoot', 'selectedRepo', 'theme', 'ttsVoice', 'ttsSpeed', 'authority',
   'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince', 'uiSharkFrameRate', 'agentGroupsOpen',
+  'railFavourites',
 ]);
 // S73: which collapsed groups of the agent list are open (app/renderer/agent-list.js GROUP_ORDER).
 const AGENT_LIST_GROUPS = ['automatic', 'other', 'finished'];
 function validAgentGroupsOpen(v) {
   return Array.isArray(v) && v.length <= AGENT_LIST_GROUPS.length
     && v.every((g) => AGENT_LIST_GROUPS.includes(g)) && new Set(v).size === v.length;
+}
+// S73 (D-100): the rail's favourite repos in Blue's order: repo paths, each once, at most 64 of at
+// most 1024 characters (the same shape as validFavourites in app/renderer/emblem-rail.js).
+function validRailFavourites(v) {
+  return Array.isArray(v) && v.length <= 64
+    && v.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 1024)
+    && new Set(v).size === v.length;
 }
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 const defaultSettings = () => ({ projectsRoot: DEFAULT_PROJECTS_ROOT, selectedRepo: '' });
@@ -483,6 +492,7 @@ function validSettingsShape(settings) {
     && typeof settings.projectsRoot === 'string' && !!settings.projectsRoot
     && (settings.selectedRepo === undefined || typeof settings.selectedRepo === 'string')
     && (settings.agentGroupsOpen === undefined || validAgentGroupsOpen(settings.agentGroupsOpen))
+    && (settings.railFavourites === undefined || validRailFavourites(settings.railFavourites))
     && (settings.vaultDir === undefined || typeof settings.vaultDir === 'string');
 }
 function loadSettings() { return readSettings(settingsPath()) ?? defaultSettings(); }
@@ -1362,6 +1372,14 @@ function handleTrustedIpc(channel, handler) {
 }
 
 handleTrustedIpc('get-settings', async () => loadSettings());
+// S47 piece 1: the launch-crew presets Blue saves in crew-presets.json beside settings.json
+// (docs/CREW-PRESETS.md). Read-only: main only reads and checks the file; each pane of a crew is
+// launched through new-agent and pty-start like a hand-made one, so it gets all their checks.
+let crewPresets = null;
+handleTrustedIpc('crew-presets-list', () => {
+  if (!crewPresets) crewPresets = createCrewPresets({ settingsDir: app.getPath('userData') });
+  return crewPresets.list();
+});
 // Build identity for the Terminals bar and window title (build-info.js): this checkout's version,
 // branch and commit, read once on first request. Non-sensitive by construction.
 let buildInfoPromise = null;

@@ -287,6 +287,22 @@ test('S73 the agent list groups by status, keeps groups closed, and re-renders w
   assert.equal(JSON.stringify(saved.at(-1)), JSON.stringify({ agentGroupsOpen: ['finished'] }), 'the open state is saved through settings');
 });
 
+test('S73 a list preference saved through main counts as saved (main replies with a copy of the settings)', async () => {
+  // main's save-settings returns the merged settings, which ipcRenderer.invoke hands back as a copy,
+  // so a list value is never the same array the renderer sent.
+  const env = setup({ saveSettings: async (patch) => JSON.parse(JSON.stringify({ projectsRoot: 'D:\\Workspace', ...patch })) });
+  const banner = env.document.querySelector('#preferenceSaveErrors');
+  await env.evaluate("savePreference('railFavourites', ['D:\\\\W\\\\a', 'D:\\\\W\\\\b'], 'the rail favourites')");
+  await env.evaluate("savePreference('agentGroupsOpen', ['finished'], 'which agent groups are open')");
+  assert.ok(banner.classList.contains('hidden'), 'no "could not save" banner after a save main accepted');
+  assert.equal(banner.textContent, '', 'and no banner text');
+  const bad = setup({ saveSettings: async () => ({ projectsRoot: 'D:\\Workspace', railFavourites: ['other'] }) });
+  const badBanner = bad.document.querySelector('#preferenceSaveErrors');
+  await bad.evaluate("savePreference('railFavourites', ['D:\\\\W\\\\a'], 'the rail favourites')");
+  assert.ok(!badBanner.classList.contains('hidden'), 'a reply holding a different list still shows the banner');
+  assert.match(badBanner.textContent, /Could not save the rail favourites/, 'naming what was not saved');
+});
+
 test('S73 a pane-status push moves its agent under "Needs you"', async () => {
   const views = [];
   const paneStatus = {

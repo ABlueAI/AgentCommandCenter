@@ -58,6 +58,10 @@ contextBridge.exposeInMainWorld('cc', {
   quickLinksPresetsList: () => ipcRenderer.invoke('quick-links-presets-list'),
   quickLinksPresetOpen: (id) => ipcRenderer.invoke('quick-links-preset-open', id),
 
+  // S47 piece 1 (invoke-only): the checked launch-crew presets. There is no crew-launch channel: the
+  // renderer starts each pane through newAgent and the PTY channels, which main checks as usual.
+  crewPresetsList: () => ipcRenderer.invoke('crew-presets-list'),
+
   // S11 usage panel (invoke-only): validated plan-usage numbers from the status-line snapshot.
   usageRead: () => ipcRenderer.invoke('usage-read'),
   // S81: the brain tab's conversation; read-only, no arguments (app/composer/log-ipc.js).
