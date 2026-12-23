@@ -267,6 +267,10 @@ function refuseUnmerged(vault, when) {
 // Fetch, refuse incoming changes to the files only Blue changes by hand (core.isProtectedPath),
 // then rebase onto exactly what was checked. A conflict is aborted, never forced.
 function pullGuarded(vault) {
+  // The commits waiting to be pushed are checked before any rebase too: replaying a hand commit of a
+  // private note or a picture, then the commit that untracked it, would overwrite the PC's newer
+  // copy and then delete it (review run 14 on 2e29685). Refused here, nothing on the PC changes.
+  refuseOutgoingUnsynced(vault);
   const fetched = git(vault, ['fetch', '--quiet', 'origin']);
   if (fetched.status !== 0) throw Object.assign(new Error(`git pull failed (nothing was forced; any commit stays local): ${firstLine(fetched.stderr || fetched.stdout)}`), { stage: 'pull' });
   const up = git(vault, ['rev-parse', '--verify', '--quiet', '@{u}']);
@@ -372,11 +376,11 @@ function refuseOutgoingUnsynced(vault) {
   if (tree.status !== 0) throw Object.assign(new Error(`git push refused: the files at HEAD could not be listed: ${firstLine(tree.stderr)}`), { stage: 'push' });
   const atHead = new Set(tree.stdout.split('\0').filter(Boolean));
   for (const f of files) {
-    if (!atHead.has(f)) continue; // removed by a later commit: nothing of it is pushed at HEAD
+    if (!atHead.has(f)) continue; // removed by a later commit: not at HEAD (an earlier commit's copy is not scanned here; issue to follow)
     const blob = spawnSync('git', ['-C', vault, 'cat-file', 'blob', `HEAD:${f}`], { windowsHide: true, timeout: 120000, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
     if (blob.status !== 0) throw Object.assign(new Error(`git push refused: ${f} could not be read for the credential scan: ${firstLine(String(blob.stderr || blob.error || ''))}`), { stage: 'push' });
     const hits = core.findSecretsInBuffer(blob.stdout);
-    if (hits.length) throw Object.assign(new Error(`Refused to push ${f}: a commit waiting to go to the vault repository holds what looks like a credential (${hits.join(', ')}). Nothing was pushed. Remove it from the file, then undo the commit with "git reset --soft @{u}" in the vault.`), { stage: 'secret' });
+    if (hits.length) throw Object.assign(new Error(`Refused to push ${f}: a commit waiting to go to the vault repository holds what looks like a credential (${hits.join(', ')}). Nothing was pushed. First undo the commit with "git reset --soft @{u}" in the vault (the file stays on this PC), then remove the credential from the file.`), { stage: 'secret' });
   }
 }
 
@@ -856,11 +860,11 @@ function trackedOutside(vault) {
 // so they give a count and the command that lists the files, never a file's name: the name of a
 // private note is itself private (D-142).
 function leftOutMessage(files) {
-  return `the vault repository tracks ${files.length} file(s) under Mako/ that the sync never carries: only text notes (${core.SYNC_TYPES.join(', ')}) go there, never pictures, videos or Mako/Briefs and Mako/Summaries. To see them, run "git ls-files Mako" in the vault; then run "git rm -r --cached" on them (the files stay on this PC) and commit (docs/VAULT-MEMORY.md, "Who reads what").`;
+  return `the vault repository tracks ${files.length} file(s) under Mako/ that the sync never carries: only text notes (${core.SYNC_TYPES.join(', ')}) go there, never pictures, videos or Mako/Briefs and Mako/Summaries. To see them, run "git ls-files Mako" in the vault. If they came in a commit that isn't pushed yet, undo it with "git reset --soft @{u}" and then "git reset" (the files stay on this PC); otherwise run "git rm -r --cached" on them and commit (docs/VAULT-MEMORY.md, "Who reads what").`;
 }
 
 function outsideMessage(files) {
-  return `the vault repository tracks ${files.length} file(s) outside Mako/. Cloud agents can read that repository, and Blue's private notes must stay out of it (D-142). To see them, run "git ls-files" in the vault; then run "git rm -r --cached" on them (the files stay on this PC), check the vault's .gitignore, and commit (docs/VAULT-MEMORY.md, "Who reads what").`;
+  return `the vault repository tracks ${files.length} file(s) outside Mako/. Cloud agents can read that repository, and Blue's private notes must stay out of it (D-142). To see them, run "git ls-files" in the vault. If they came in a commit that isn't pushed yet, undo it with "git reset --soft @{u}" and then "git reset" (the files stay on this PC); otherwise run "git rm -r --cached" on them, check the vault's .gitignore, and commit (docs/VAULT-MEMORY.md, "Who reads what").`;
 }
 
 // Before a vault's first commit: list every file that looks like it holds a credential. Every

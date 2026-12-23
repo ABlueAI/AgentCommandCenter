@@ -1177,6 +1177,37 @@ test('sync: a private note committed by hand never reaches the vault repository,
   assert.ok(git(v.bare, 'ls-tree', '-r', '--name-only', 'main').includes('Mako/Projects/Mako/Tasks/'), 'and the task note went up');
 });
 
+test('sync: a private note untracked after a hand commit is never overwritten or deleted by the next pull', async () => {
+  const v = makeVault();
+  // As step 56 sets it up: the private note is an ignored file, which a rebase overwrites without a word.
+  fs.writeFileSync(path.join(v.vault, '.gitignore'), '/*\n!/Mako/\n!/.gitignore\n');
+  git(v.vault, 'add', '.gitignore');
+  git(v.vault, 'commit', '--quiet', '-m', 'ignore');
+  git(v.vault, 'push', '--quiet');
+  fs.mkdirSync(path.join(v.vault, 'Notes'));
+  const p = path.join(v.vault, 'Notes', 'p.md');
+  fs.writeFileSync(p, 'v1\n');
+  git(v.vault, 'add', '-f', 'Notes/p.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'L1');
+  assert.equal((await run(['sync'], v)).code, 1);
+  git(v.vault, 'rm', '--cached', '--quiet', 'Notes/p.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'L2');
+  fs.writeFileSync(p, 'v2, newer edits\n');
+  const pc2 = v.clone('pc2');
+  fs.writeFileSync(path.join(pc2, 'Mako', 'Shared', 'n.md'), 'n\n');
+  git(pc2, 'add', '.');
+  git(pc2, 'commit', '--quiet', '-m', 'new upstream');
+  git(pc2, 'push', '--quiet');
+  for (const args of [['sync'], ['note', '--task', 't', '--project', 'Mako', '--title', 'T', '--outcome', 'o'], ['tidy']]) {
+    const head = git(v.vault, 'rev-parse', 'HEAD');
+    const r = await run(args, v);
+    assert.notEqual(r.code, 0, args[0]);
+    assert.equal(read(v.vault, 'Notes/p.md'), 'v2, newer edits\n', `${args[0]}: the PC's newer copy is untouched`);
+    if (args[0] === 'sync') assert.equal(git(v.vault, 'rev-parse', 'HEAD'), head, 'no rebase ran');
+  }
+  assert.throws(() => git(v.bare, 'show', 'main:Notes/p.md'));
+});
+
 test('sync: a picture an older version pushed can be taken out of the vault repository, and the other clone follows', async () => {
   const v = makeVault();
   const pic = path.join(v.vault, 'Mako', 'Shared', 'photo.png');
@@ -1214,6 +1245,7 @@ test('sync: a commit made by hand is scanned for credentials and links before it
   assert.match(r.err, /Refused to push Mako\/Shared\/key\.md: a commit waiting to go to the vault repository holds what looks like a credential/);
   assert.equal(git(v.bare, 'rev-parse', 'main'), before);
   git(v.vault, 'reset', '--quiet', '--hard', '@{u}');
+  if (process.platform === 'win32') return; // symlinks need extra rights on Windows, as above
   fs.symlinkSync('../../README.md', path.join(v.vault, 'Mako', 'Shared', 'link.md'));
   git(v.vault, 'add', 'Mako/Shared/link.md');
   git(v.vault, 'commit', '--quiet', '-m', 'link by hand');

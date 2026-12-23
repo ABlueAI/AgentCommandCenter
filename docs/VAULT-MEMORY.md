@@ -179,6 +179,13 @@ Toasts carry fixed text only, never a path, a title or vault text.
   Google, AWS and Slack tokens, and private keys. A note with one is refused before anything is
   written. A sync or tidy refuses to commit a file with one, and pushes nothing. Every changed
   file is read in full, whatever its size or encoding (UTF-8, UTF-16 and binary).
+- **Commits made by hand.** Before every pull and again before every push, the commits waiting to
+  go up are checked: a file the sync never carries, a link or a submodule refuses the run, and each
+  outgoing note is scanned for credentials as it stands at HEAD. Checking before the pull matters:
+  replaying a hand commit of a private note, then the commit that untracked it, would overwrite
+  the PC's newer copy and delete it. The fix the message gives is `git reset --soft @{u}`, which
+  keeps the files on the PC. A pull may bring in the removal of a non-note file once this clone's
+  own HEAD no longer has it, so another PC can take one out of the vault repository.
 - **Incoming changes to what runs.** Before any pull, the scripts fetch and list what would come
   in. If any of it touches a Git file (`.gitignore`, `.gitattributes` or `.gitmodules`) under
   `Mako/`, or the vault's own top-level `AGENTS.md`, `CLAUDE.md` or `.gitignore`, nothing is
