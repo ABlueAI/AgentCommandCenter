@@ -179,7 +179,9 @@
   // never sends one; Blue picks it in the pane. Its first word decides, so "No, don't proceed"
   // stays a choice a card may send.
   const APPROVING = /^(?:yes|y|yeah|yep|sure|ok(?:ay)?|allow|approve|accept|agree|proceed|continue|go(?:\s+ahead)?|run|execute|apply|confirm|trust|grant|permit|enable|install|overwrite|replace|delete|remove|commit|push|merge|deploy|send|submit)\b/i;
-  function approves(label) { return APPROVING.test(String(label || '').trim()); }
+  // Leading symbols, brackets and quotes ("✔ Allow", "(Recommended) Allow", "\"Yes\"") are skipped
+  // first, so they can't hide the word.
+  function approves(label) { return APPROVING.test(String(label || '').replace(/^(?:\([^)]*\)|[^A-Za-z])+/, '')); }
   // A question line that asks for permission, however its choices are worded.
   const ASKS_PERMISSION = /\bdo you want (?:me )?to\b|\b(?:allow|approve|permission|permit|trust)\b/i;
   // Kept for the follow-up that brings Allow once back (nothing calls it in this PR): it allows

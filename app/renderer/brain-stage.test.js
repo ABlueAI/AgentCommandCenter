@@ -237,6 +237,9 @@ process.stdout.write('\ncard keys: only a digit the menu offered, or Esc\n');
     ['Do you want to make this change?', '❯ 1. Go for it', '  2. Not now'],
     ['Trust the files in this folder?', '❯ 1. Trust folder', '  2. Exit'],
     ['Which one?', '❯ 1. Ok', '  2. Later'],
+    // The question line alone makes it a permission, whatever the choices say.
+    ['Do you want to make this edit?', '❯ 1. Make the edit', '  2. Not now'],
+    ['Grant permission to read the notes folder?', '❯ 1. Read it', '  2. Skip'],
   ];
   for (const lines of notYes) {
     const t = B.buildTask(pane('ny', 'attention', { lines }), NOW);
@@ -245,7 +248,7 @@ process.stdout.write('\ncard keys: only a digit the menu offered, or Esc\n');
     for (const o of t.prompt.options) eq(B.keysForAction('answer', t, ts, `opt-${o.n}`), { ok: false, reason: 'allow-in-pane' }, `  and "${o.label}" is never sent as an answer`);
     eq(B.keysForAction('deny', t, ts), { ok: true, keys: '\u001b' }, '  Deny still sends Esc');
   }
-  eq(['Yes', 'yes.', 'Allow once', 'Proceed', 'Run it', '  Approve'].map(B.approves), [true, true, true, true, true, true], 'approves() reads the choice\'s first word');
+  eq(['Yes', 'yes.', 'Allow once', 'Proceed', 'Run it', '  Approve', '✔ Allow', '(Recommended) Allow', '"Yes"', '[ok]'].map(B.approves), [true, true, true, true, true, true, true, true, true, true], 'approves() reads the choice\'s first word');
   eq(['No', 'No, and tell Claude', 'Adapter', 'Port', 'Something else', 'Plan', 'Cancel', 'Yesterday\'s log', 'Runtime only'].map(B.approves), [false, false, false, false, false, false, false, false, false], 'and a refusal or a plain choice doesn\'t approve');
   eq(B.readPrompt(QUESTION_LINES).kind, 'question', 'a plain choice menu is still a question with its answer buttons');
   const w = B.buildTask(pane('w1', 'working'), NOW);
@@ -357,10 +360,13 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     opt2.fire('click', { isTrusted: false, type: 'click' });
     opt2.fire('click', { isTrusted: true }); // #714: a trusted event with no type is not a click
     opt2.fire('click', { isTrusted: true, type: 'keydown' });
-    eq(sent.length, 1, 'a synthetic, untyped or non-click answer on a question card sends nothing');
     assert(/^Not sent: not-blue/.test(status()), 'and says why, never silent');
-    opt2.userClick();
   }, () => {
+    // Checked a step later: a click that got through would reach onKeys only after a microtask.
+    eq(sent.length, 1, 'a synthetic, untyped or non-click answer on a question card sends nothing');
+    cardOf('question').all((n) => n.attrs['data-answer'] === 'opt-2')[0].userClick();
+  }, () => {
+    assert(!/already-answered/.test(status()), 'Blue\'s own click is the one that answers (nothing was spent before it)');
     eq(sent[1], ['pty2', '2'], 'a question card answer reaches the pane as its digit');
     cardOf('question').all((n) => n.attrs['data-action'] === 'openPane')[0].click();
     eq(opened, ['pty2'], 'Open pane opens that pane');
@@ -654,11 +660,12 @@ process.stdout.write('\nDOM: an In-focus answer acts only on Blue\'s own click (
   ans()[0].click();
   ans()[0].fire('click', { isTrusted: false, type: 'click' });
   ans()[0].fire('click', { isTrusted: true });
-  eq(sent, [], 'a synthetic or untyped In-focus answer sends nothing');
   assert(/^Not sent: not-blue/.test(byId(host, 'makoStageFindStatus').textContent), 'and says why');
   assert(logs.some((l) => /REFUSED: a card answer .*not-blue/.test(l)), 'and logs the refusal');
-  ans()[1].userClick();
-  await_(() => { eq(sent, [['q1', '2']], 'Blue\'s own click on an In-focus answer reaches the pane as its digit'); });
+  await_(() => {
+    eq(sent, [], 'a synthetic or untyped In-focus answer sends nothing');
+    ans()[1].userClick();
+  }, () => { eq(sent, [['q1', '2']], 'Blue\'s own click on an In-focus answer reaches the pane as its digit'); });
 }
 
 // Small sequential runner for the promise-based clicks.

@@ -89,6 +89,8 @@ assert(cards.some((c) => c.kind === 'question' && /Which store/.test(c.text)), '
 eq(S.allowOnceButtons, 0, 'the permission card has no Allow once: approving happens in the pane');
 eq(S.syntheticDenyWrites, [], 'S81: a synthetic Deny click (code in the page) sends nothing to the pane');
 assert(/^Not sent: not-blue/.test(S.syntheticDenyNotice || ''), `and says why (got ${JSON.stringify(S.syntheticDenyNotice)})`);
+eq(S.syntheticQuestionWrites, [], '#716: a synthetic answer click on a question card sends nothing to the pane');
+assert(/^Not sent: not-blue/.test(S.syntheticQuestionNotice || ''), `and says why (got ${JSON.stringify(S.syntheticQuestionNotice)})`);
 eq(S.writes, [{ id: p1, data: '\u001b' }, { id: p2, data: '2' }], 'Deny reached its pane as Esc and an answer as its digit, at the IPC boundary');
 eq(S.duplicateWrites, [], 'a second Deny on the same prompt sends nothing');
 eq(S.newPermissionShown, true, 'when the pane asks again, the new card shows the new command');
