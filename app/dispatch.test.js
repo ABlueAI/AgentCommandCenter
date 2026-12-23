@@ -274,6 +274,7 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     return {
       log,
       api: {
+        rateLimit: async () => ({ limit: 1000, used: 0, remaining: 1000, reset: NOW / 1000 + 1800 }),
         openPulls: async () => [{ number: 60, title: 'R2: x', draft: true, user: { login: d.AGENT }, head: { sha: 's', repo: { full_name: REPO } } }],
         allPullTitles: async () => [{ title: 'R2: x', state: 'open' }],
         pull: async (n) => pr(n, { title: 'R2: x', draft: true }),
@@ -370,7 +371,8 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
       commit: async (sha) => { asked.push(['commit', sha]); return { commit: { committer: { date: ago(120) } } }; },
     });
     await d.run({ api: moved.api, repo: REPO, now: NOW, writes: false });
-    assert(asked.length === 3 && asked.every((x) => x[1] === 'newsha'), `a push between the list and the PR read: checks, every check run and commit are read for the new head (${JSON.stringify(asked)})`);
+    // One check-run read serves both the latest runs and every run (Blue, 2026-12-23: the request count).
+    assert(asked.length === 2 && asked.every((x) => x[1] === 'newsha') && !asked.some((x) => x[0] === 'checks'), `a push between the list and the PR read: every check run and the commit are read for the new head, in one check-run read (${JSON.stringify(asked)})`);
     const headless = fake({ pull: async (n) => ({ number: n, title: 'R2: x', draft: true, user: { login: d.AGENT } }) });
     await rejects(d.run({ api: headless.api, repo: REPO, now: NOW, writes: false }), /reading #60: no head commit in the PR/, 'a PR read with no head commit fails the run, never reads the old head');
   }
@@ -481,6 +483,101 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     assert(worker.includes('a review with no inline findings by a later push, an agent comment linking it, or a Codex 👍 after it and after the head; a review in which Codex reports no major issues asks nothing'), 'docs/WORKER.md step 0 d answers a body-only Codex review as the script does (review of c957635)');
     assert(/An `IN PROGRESS` row with no open PR/.test(worker) && /marks the row `DONE` in a PR that names\s+the evidence/.test(worker), 'docs/WORKER.md: an IN PROGRESS row whose PR merged or closed is ready for its unmet Done-when parts');
     assert(/list open PRs again; if one whose title starts with that row's ID/.test(worker), 'docs/WORKER.md: the claim rule re-lists PRs before claiming a row');
+  }
+
+  // ---------- the Merge list reads real review comments (Blue, 2026-12-23, on #674: "The Merge list
+  // would have left off #699 and #748 on 2026-12-22, and both were ready. Read their real review
+  // comments correctly and add them as tests.") ----------
+  {
+    const load = (n) => JSON.parse(fs.readFileSync(path.join(__dirname, 'test-fixtures', `dispatch-pr${n}.json`), 'utf8'));
+    for (const n of [699, 748]) {
+      const real = load(n);
+      const at = Date.parse(real.merged_at) - 60000; // a minute before Blue merged it
+      const f = d.facts(real, at);
+      assert(f.ciGreen && f.codexThumb && f.saysReady && f.reviewedHead && f.reviewDone && !f.codexUnanswered, `#${n}'s real comments: CI green, Codex's 👍, READY TO MERGE, and its newest Opus review leaves nothing open (${JSON.stringify(f)})`);
+      const ml = d.mergeList({ open: [real], now: at, conflicts: { [n]: [] }, repo: REPO });
+      assert(ml.map((x) => x.number).join() === String(n) && ml.leftOff.length === 0, `#${n} is on the Merge list a minute before its merge (left off: ${JSON.stringify(ml.leftOff)})`);
+    }
+    const newest = (n) => { const c = load(n).comments.filter((x) => /^## Independent review \(Opus\)/m.test(x.body)); return c[c.length - 1].body; };
+    const r699 = newest(699);
+    const r748 = newest(748);
+    assert(!/Verdict:/.test(r699) && /### Builder's response/.test(r699), '#699\'s newest review has no Verdict line: its counts are in headings and a builder\'s response answers them');
+    assert(d.reviewLeavesNothingOpen(r699), '#699: medium findings answered in the "Builder\'s response" leave nothing open');
+    assert(!d.reviewLeavesNothingOpen(r699.replace(/### Builder's response[\s\S]*/, '')), '#699 without its builder\'s response: the mediums stay open');
+    assert(!d.reviewLeavesNothingOpen(r699.replace('fixed in b72eb4a (S96\'s row and its tests)', 'still open, fixing in the next push')), '#699 with one MEDIUM answered "still open": not clean');
+    assert(d.reviewLeavesNothingOpen(r748), '#748: "No high or medium is open on head" (no word "finding") is read as clean');
+    assert(d.reviewLeavesNothingOpen(r748.replace(/No high or medium is open[^\n]*/, '')), '#748 without that line: its heading counts ("no findings", "0 critical, 0 high, 0 medium") are clean');
+    assert(!d.reviewLeavesNothingOpen(r748.replace('1 finding (0 critical, 0 high, 0 medium, 1 low)', '1 finding (0 critical, 1 high, 0 medium, 0 low)').replace(/No high or medium is open[^\n]*/, '')), '#748 with a heading counting a HIGH and no line saying none is open: not clean');
+    assert(!d.reviewLeavesNothingOpen('## Independent review (Opus)\n\n### pr-reviewer: 2 findings (0 critical, 0 high, 2 medium)\n\n### Builder\'s response\n- MEDIUM 1: will fix in the next batch.'), 'a builder\'s response that leaves a MEDIUM to fix later does not close it');
+    // The old reader, for the record: both were left off.
+    const old = (body) => { const v = [...body.matchAll(/Verdict:\s*([^\n]*)/gi)].map((m) => m[1]); return /^\s*no (critical, )?high or medium findings? (is |are )?(still )?open\b/im.test(body) || (v.length > 0 && v.every((x) => /^\s*no findings\b/i.test(x))); };
+    assert(!old(r699) && !old(r748), 'the reader before this fix read both reviews as open (the miss Blue found)');
+  }
+
+  // ---------- GitHub requests (Blue, 2026-12-23, on #674: "Keep the dispatcher well under the
+  // repository's shared hourly GitHub request limit at today's pace. One full run makes about 150
+  // requests with 16 agent PRs open. Show the count in the job summary, with a test.") ----------
+  {
+    const agentPrs = Array.from({ length: 16 }, (_, k) => pr(800 + k));
+    const est = d.estimateRequests(agentPrs, REPO, true);
+    assert(est === d.REQUESTS_FIXED + 16 * d.REQUESTS_PER_PR && est < 150, `a full run with 16 agent PRs is estimated at ${est} requests (one check-run read per PR, the pusher only for READY TO MERGE PRs)`);
+    assert(d.estimateRequests([...agentPrs, pr(900, { labels: [{ name: 'needs-blue' }] }), pr(901, { user: { login: 'someone' } })], REPO, true) === est, 'needs-blue and non-agent PRs are never read, so they cost nothing');
+    const rate = (used, minutesLeft, limit = 1000) => ({ limit, used, remaining: limit - used, reset: (NOW + minutesLeft * 60000) / 1000 });
+    const opening = d.paceCheck({ rate: rate(0, 60), estimate: est, now: NOW });
+    assert(opening.ok && opening.line === Math.floor(1000 * d.REQUEST_SHARE / 3), `a scan fits when the hour's window opens (line ${opening.line}, a third of the dispatcher's half)`);
+    const late = d.paceCheck({ rate: rate(400, 2), estimate: est, now: NOW });
+    assert(!late.ok && /used 400 of its 1000/.test(late.why), 'no scan that would take the repository past half its limit');
+    assert(!d.paceCheck({ rate: null, estimate: 1, now: NOW }).ok && !d.paceCheck({ rate: { limit: 1000 }, estimate: 1, now: NOW }).ok, 'an unreadable limit means no scan');
+    // Today's pace, simulated for one hour: the 10-minute schedule plus a CI completion every 3
+    // minutes (about 20 pushes an hour), 16 agent PRs, and other workflows using 150 requests.
+    let used = 0; let mine = 0; let scans = 0; let peak = 0;
+    for (let m = 0; m < 60; m++) {
+      if (m % 4 === 0) used += 10; // merge-audit, plan-sync and the rest, spread over the hour
+      const runs = (m % 10 === 0 ? 1 : 0) + (m % 3 === 0 ? 1 : 0);
+      for (let k = 0; k < runs; k++) {
+        const pace = d.paceCheck({ rate: { limit: 1000, used, reset: (NOW + (60 - m) * 60000) / 1000 }, estimate: est, now: NOW });
+        if (pace.ok) { used += est; mine += est; scans++; peak = Math.max(peak, used); }
+      }
+    }
+    assert(peak <= 1000 * d.REQUEST_SHARE && mine <= 1000 * d.REQUEST_SHARE && scans >= 3, `at today's pace no dispatcher scan takes the repository past half its limit (at most ${peak} of 1000 after a scan; ${mine} requests in ${scans} scans; ${used} used in the hour with the other workflows)`);
+    // The count is the request hook's, pages included, and it is in the job summary.
+    const hooks = [];
+    const fakeGithub = { hook: { after: (name, fn) => { if (name === 'request') hooks.push(fn); } }, rest: { pulls: { list: 'list' } },
+      paginate: async () => { hooks.forEach((fn) => fn()); hooks.forEach((fn) => fn()); return []; } };
+    const counted = d.githubApi(fakeGithub, { owner: 'ABlueAI', repo: 'AgentCommandCenter' });
+    await counted.openPulls();
+    assert(counted.requests() === 2, 'githubApi counts every request at the request hook, each page included');
+    assert(d.githubApi({ rest: {} }, { owner: 'o', repo: 'r' }).requests() === null, 'a client with no hook says the count is missing, never 0');
+    const seen = fake({ requests: () => 42 });
+    const r = await d.run({ api: seen.api, repo: REPO, now: NOW, writes: false });
+    assert(/GitHub requests: 42 this run \(estimate \d+\); the repository's shared hourly limit: 0 of 1000 used before this run/.test(r.summary), `the job summary shows the run's request count and the shared limit (${r.summary.split('\n').pop() || r.summary.split('\n').slice(-2)[0]})`);
+    const pulled = [];
+    const busy = fake({ rateLimit: async () => rate(495, 30), pull: async (n) => { pulled.push(n); return pr(n); } });
+    const skip = await d.run({ api: busy.api, repo: REPO, now: NOW });
+    assert(skip.skipped && pulled.length === 0 && busy.log.length === 0 && /Scan skipped to stay under/.test(skip.summary) && /GitHub requests:/.test(skip.summary), 'over the line, the run reads no PR, writes nothing, and says why in the summary');
+    await rejects(d.run({ api: { ...fake().api, rateLimit: undefined }, repo: REPO, now: NOW }), /no rate limit read/, 'a GitHub layer with no rate-limit read is refused, never run unpaced');
+    await rejects(d.run({ api: fake({ rateLimit: async () => { throw new Error('rate_limit 500'); } }).api, repo: REPO, now: NOW }), /rate_limit 500/, 'a failed rate-limit read fails the run');
+    const onePulled = [];
+    const one = fake({ openPulls: async () => [pr(60, { title: 'R2: x', draft: true }), pr(61, { draft: true })], pull: async (n) => { onePulled.push(n); return pr(n, { title: n === 60 ? 'R2: x' : 'Fix #1: x', draft: true }); } });
+    const scanOne = await d.run({ api: one.api, repo: REPO, now: NOW, writes: false, only: 61 });
+    assert(onePulled.join() === '61' && scanOne.ready.length === 0, 'the read-only scan on a PR event reads only that PR and lists nothing as merge-ready');
+    const wf = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'dispatch.yml'), 'utf8');
+    assert(/const only = context\.payload\.pull_request && context\.payload\.pull_request\.number;/.test(wf) && /writes: false, only: only \|\| null,/.test(wf), 'the scan job passes the event\'s PR number, so an event costs one PR\'s reads');
+  }
+
+  // ---------- rows owned by workers D, E and F (Blue, 2026-12-23, on #674) ----------
+  {
+    const st = { checks: green, draft: true };
+    const w = d.workList({ open: [pr(725, { ...st, title: 'S18: Brain tab' }), pr(735, { ...st, title: 'Worker D: plan rows' }), pr(490, { ...st, title: 'S77: Dispatch server' }), pr(748, { ...st, title: 'S99: App choice' })], allPrs: [], repo: REPO, now: NOW });
+    const ids = [...w.a, ...w.c].map((i) => i.n);
+    assert(ids.join() === '748', `PRs of rows D, E and F own, and their own plan-row PRs, are left to them (${JSON.stringify(ids)}; skipped ${JSON.stringify(w.skipped)})`);
+    assert(w.skipped.some((x) => x.n === 725 && /worker E's row/.test(x.why)) && w.skipped.some((x) => x.n === 735 && /worker D's row/.test(x.why)), 'the summary says whose row each is');
+    const worker = fs.readFileSync(path.join(__dirname, '..', 'docs', 'WORKER.md'), 'utf8').replace(/\s+/g, ' ');
+    for (const [who, rows] of Object.entries(d.OWNED_ROWS)) {
+      assert(worker.includes(`**Worker ${who} owns** ${rows.map((x) => `${x}`).join(', ')}`), `docs/WORKER.md lists worker ${who}'s rows as the script does`);
+    }
+    assert(worker.includes('A, B, C and any new worker never take those rows'), 'docs/WORKER.md: A, B, C and any new worker never take the owned rows');
+    assert(worker.includes('At most 4 pushes in one run') && !worker.includes('At most 8 pushes') && worker.includes('none once the agent account has 20 pushes in the last hour'), 'docs/WORKER.md: at most 4 pushes a run, and none once the account has 20 pushes in the last hour');
   }
 
   process.stdout.write(`\ndispatch: ${passed} passed, ${failed} failed\n`);

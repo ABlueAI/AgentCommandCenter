@@ -25,17 +25,55 @@ const R_ITEMS = ['R1', 'R2', 'R3', 'R4', 'R5'];
 const PARKED_ITEMS = ['R6', 'R7'];
 const PARKED_PRS = [676];
 const isParked = (pr) => PARKED_PRS.includes(pr.number) || PARKED_ITEMS.some((id) => (pr.title || '').startsWith(`${id}:`));
+// Rows owned by workers D, E and F (Blue, 2026-12-23, on #674: "Six workers run now, not three. In
+// docs/WORKER.md, D owns S03 S04 S05 S06 S13 S14 S31 S34 S40; E owns S18 S19 S20 S47 S62 S69 S74; F
+// owns S76 S77 S78 S79 S81 S82 S85 S92 S97. A, B, C and any new worker never take those rows."). Their
+// PRs (titled with the row's ID, or "Worker D: ..." for the owner's own plan-row PR) are left to the
+// owner: never on this work list, so the dispatcher never starts another worker for them. Change
+// this list and docs/WORKER.md together.
+const OWNED_ROWS = {
+  D: ['S03', 'S04', 'S05', 'S06', 'S13', 'S14', 'S31', 'S34', 'S40'],
+  E: ['S18', 'S19', 'S20', 'S47', 'S62', 'S69', 'S74'],
+  F: ['S76', 'S77', 'S78', 'S79', 'S81', 'S82', 'S85', 'S92', 'S97'],
+};
+const ownerOf = (pr) => {
+  const title = pr.title || '';
+  return Object.keys(OWNED_ROWS).find((w) => title.startsWith(`Worker ${w}:`) || OWNED_ROWS[w].some((id) => title.startsWith(`${id}:`))) || null;
+};
 const QUIET_MINUTES = 20; // step 0 e: skip a PR pushed to or commented on in the last 20 minutes
 const DEAD_MAN_MINUTES = 60; // work waiting this long with no worker activity raises an alert
 const FIRE_LIMIT_PER_HOUR = 30; // the /fire limit per routine (worker prompt)
 const FIRE_BUDGET_PER_HOUR = 6; // ours: well under the limit
 const FIRE_GAP_MINUTES = 10; // and never two fires within 10 minutes, whatever event runs the dispatcher
+// GitHub requests (Blue, 2026-12-23, on #674: "Keep the dispatcher well under the repository's shared
+// hourly GitHub request limit at today's pace."). GITHUB_TOKEN's REST limit is shared by every
+// workflow in this repository (merge-audit and plan-sync too). A scan starts only if the shared use
+// this hour plus the scan's estimate stays under a line that rises from a third of REQUEST_SHARE of
+// the limit when the hour's window opens to all of it when the window closes, so the dispatcher never
+// takes the repository past half its limit and can't spend the hour's share in its first minutes.
+const REQUEST_SHARE = 0.5;
+const PACE_HEAD_START_MINUTES = 20; // the line starts as if 20 of the hour's 60 minutes had passed: a third
+const REQUESTS_PER_PR = 7; // pull, check runs, comments, reviews, review comments, reactions, and one more (a head commit with no CI yet, the pusher, or a second page)
+const REQUESTS_FIXED = 6; // open PRs, PR titles, events, and (when writing) the Merge list issue, its comments and its update
 const MERGE_LIST_TITLE = 'Merge list';
 const MARKER = '<!-- mako-dispatch:merge-list -->';
 const ALERT_MARKER = '<!-- mako-dispatch:dead-man -->';
 const FIRE_LOG = /<!-- mako-dispatch:fires=([0-9TZ:,.-]*) -->/;
 
 const t = (iso) => (iso ? Date.parse(iso) : NaN);
+// The latest run of each check by name (what the API's default `filter=latest` gives), from every
+// run on the head, so one request serves both.
+function latestRuns(all) {
+  const by = new Map();
+  for (const c of all || []) {
+    const key = `${(c.app && c.app.slug) || ''}/${c.name || ''}`;
+    const old = by.get(key);
+    const newer = !old || (t(c.started_at || c.created_at) || 0) > (t(old.started_at || old.created_at) || 0)
+      || ((t(c.started_at || c.created_at) || 0) === (t(old.started_at || old.created_at) || 0) && (c.id || 0) > (old.id || 0));
+    if (newer) by.set(key, c);
+  }
+  return [...by.values()];
+}
 const minutesAgo = (iso, now) => (now - t(iso)) / 60000;
 const noMentions = (text) => String(text).replace(/@(?=[A-Za-z0-9])/g, 'at-');
 
@@ -44,14 +82,14 @@ const noMentions = (text) => String(text).replace(/@(?=[A-Za-z0-9])/g, 'at-');
 // pr: GET /pulls/{n} plus what the API layer adds: checks (the latest check run of each job on the
 // head), allChecks (every check run on the head, re-runs included), headDate (the
 // head commit's committer date: GitHub gives no push time over REST, so this and the first check
-// run's start stand in for it),
+// run's start stand in for it; enrich() reads it only for a head with no check run yet),
 // comments (issue comments), reviews, reviewComments, reactions (on the PR), blockers ({ n: state }
 // for the PRs a waits-for-merge line names), headPusher (the login that pushed the head, from
 // GitHub's activity list; null when no push of the head was found or the read failed).
 function facts(pr, now) {
   const labels = (pr.labels || []).map((l) => (typeof l === 'string' ? l : l.name));
   // The dispatcher's own jobs post check runs on PR heads too; they are not the PR's CI.
-  const checks = (pr.checks || []).filter((c) => !/^dispatcher-/.test(c.name || ''));
+  const checks = (pr.checks || latestRuns(pr.allChecks)).filter((c) => !/^dispatcher-/.test(c.name || ''));
   // When the head arrived: its commit date, or the first CI check run on it if that started later (a
   // head committed before the last reviews but pushed after them; Codex finding on 29946b5). This is
   // docs/RUNNER.md's "Reviewed head" fallback: after the first check run on the head started. It is
@@ -125,13 +163,42 @@ function facts(pr, now) {
   return { labels, ciGreen, failedCheck, codexThumb, codexUnanswered, saysReady, reviewCapped, reviewedHead, reviewDone, lastActivity, liveLock, waitsOn, blockersDone };
 }
 
-// True when a review comment leaves no high or medium finding open (see reviewDone above).
+// True when a review comment leaves no high or medium finding open (see reviewDone above). Read from
+// the forms the agents' review comments really use (Blue, 2026-12-23, on #674: "The Merge list would
+// have left off #699 and #748 on 2026-12-22, and both were ready."; their comments are fixtures in
+// app/test-fixtures/dispatch-pr699.json and dispatch-pr748.json):
+// 1. a line saying no high or medium is open ("No high or medium finding is open", "No high or
+//    medium is open on head `753093e`");
+// 2. otherwise its counts: every "Verdict:" line, and every heading that gives a count ("### pr-reviewer
+//    run 4: no findings", "### security-reviewer (...): 2 findings (0 critical, 0 high, 2 medium)").
+//    Nothing is open when each says "no findings" or counts 0 critical, 0 high and 0 medium, all
+//    three stated (a line that leaves one out is not read as clean);
+// 3. otherwise, the findings are answered when a "Builder's response" heading follows the last count
+//    and no line of that response says a critical, high or medium one stays open or is still to be
+//    fixed (AGENTS.md step 5: no high or medium finding open, "apart from ones the builder has
+//    answered in the PR"). #699's newest review is this form.
+const OPEN_WORDS = /\b(?:still|left|stays?|remains?|kept) open\b|\bnot (?:yet )?(?:fixed|answered)\b|\bunfixed\b|\bwill fix\b|\bto (?:be )?fix(?:ed)?\b|\bfixing\b|\bnext (?:batch|push|run)\b|\bopen:/i;
 function reviewLeavesNothingOpen(body) {
-  if (/^\s*no (critical, )?high or medium findings? (is |are )?(still )?open\b/im.test(body)) return true;
-  const verdicts = [...body.matchAll(/Verdict:\s*([^\n]*)/gi)].map((m) => m[1]);
-  if (!verdicts.length) return false;
-  return verdicts.every((v) => /^\s*no findings\b/i.test(v)
-    || ['critical', 'high', 'medium'].every((sev) => { const m = new RegExp(`(\\d+)\\s+${sev}\\b`, 'i').exec(v); return m && Number(m[1]) === 0; }));
+  const text = String(body || '');
+  if (/^[\s>*_-]*no (?:critical, )?high or medium(?: findings?)? (?:is |are )?(?:still )?open\b/im.test(text)) return true;
+  const lines = text.split('\n');
+  const counted = [];
+  lines.forEach((line, i) => {
+    if (/Verdict:/i.test(line) || (/^\s*#{2,6}\s/.test(line) && /\b(?:\d+|no) findings?\b/i.test(line))) counted.push({ i, line });
+  });
+  if (!counted.length) return false;
+  const clean = (line) => {
+    const v = /Verdict:/i.test(line) ? line.slice(line.search(/Verdict:/i) + 8) : line;
+    if (/\bno findings\b/i.test(v) && !/\d+\s+(?:critical|high|medium)\b/i.test(v)) return true;
+    const n = (sev) => { const m = new RegExp(`(\\d+)\\s+${sev}\\b`, 'i').exec(v); return m ? Number(m[1]) : null; };
+    return ['critical', 'high', 'medium'].every((sev) => n(sev) === 0);
+  };
+  if (counted.every((c) => clean(c.line))) return true;
+  const last = counted[counted.length - 1].i;
+  const resp = lines.findIndex((line, i) => i > last && /^\s*#{2,6}\s*Builder['’]s response\b/i.test(line));
+  if (resp < 0) return false;
+  const answer = lines.slice(resp + 1);
+  return !answer.some((line) => /\b(?:critical|high|medium)\b/i.test(line) && OPEN_WORDS.test(line));
 }
 
 // docs/WORKER.md step 0 d: the builder steps a PR needs. Empty means none.
@@ -164,9 +231,11 @@ function workList({ open, allPrs, repo, now }) {
     // Every list takes only the agent account's PRs from this repository: a title is outside text,
     // so a fork or anyone else's PR titled "R2: ..." is never work, a claim or merge-ready.
     if (!isAgentPr(pr, repo) || isSkippedKind(pr) || isParked(pr) || f.labels.includes('needs-blue') || f.labels.includes('hold')) continue;
+    const owner = ownerOf(pr);
     const rItem = R_ITEMS.find((id) => (pr.title || '').startsWith(`${id}:`));
     const steps = builderSteps(pr, f);
     if (!steps.length) continue;
+    if (owner) { out.skipped.push({ n: pr.number, why: `worker ${owner}'s row (only worker ${owner} takes it)` }); continue; }
     if ((now - f.lastActivity) / 60000 < QUIET_MINUTES) { out.skipped.push({ n: pr.number, why: 'active in the last 20 minutes' }); continue; }
     if (f.liveLock) { out.skipped.push({ n: pr.number, why: 'under a runner lock' }); continue; }
     (rItem ? out.a : out.c).push({ id: `PR #${pr.number}`, n: pr.number, title: pr.title, steps, waitingSince: f.lastActivity });
@@ -253,6 +322,32 @@ function shouldFire({ work, lastWorkerActivity, fires, now }) {
   if (lastHour.length >= FIRE_BUDGET_PER_HOUR) return { fire: false, why: `fire budget used (${lastHour.length} of ${FIRE_BUDGET_PER_HOUR} this hour)` };
   return { fire: true, item: firstItem(work).id, fires: [...lastHour, new Date(now).toISOString()] };
 }
+
+// ---------- GitHub request pace (pure) ----------
+
+// The PRs a scan reads in full (enrich below): agent PRs that can be work or merge-ready.
+const scanned = (pulls, repo) => pulls.filter((p) => isAgentPr(p, repo) && !isSkippedKind(p) && !isParked(p)
+  && !(p.labels || []).some((l) => ['needs-blue', 'hold'].includes(typeof l === 'string' ? l : l.name)));
+const estimateRequests = (pulls, repo, writes) => REQUESTS_FIXED - (writes ? 0 : 3) + REQUESTS_PER_PR * scanned(pulls, repo).length;
+
+// rate: GET /rate_limit's `core` ({ limit, used, remaining, reset }, reset in epoch seconds).
+// Returns { ok, line, why }: ok when used + estimate stays at or under the line for now.
+function paceCheck({ rate, estimate, now }) {
+  if (!rate || !Number.isFinite(rate.limit) || !Number.isFinite(rate.used) || !Number.isFinite(rate.reset)) {
+    return { ok: false, line: null, why: 'the repository\'s GitHub request limit could not be read' };
+  }
+  const leftMin = Math.max(0, (rate.reset * 1000 - now) / 60000);
+  const passedMin = Math.min(60, Math.max(0, 60 - leftMin) + PACE_HEAD_START_MINUTES);
+  const line = Math.floor(rate.limit * REQUEST_SHARE * passedMin / 60);
+  const ok = rate.used + estimate <= line;
+  const why = ok ? '' : `the repository has used ${rate.used} of its ${rate.limit} GitHub requests this hour; this scan needs about ${estimate}, and the dispatcher's line is ${line} until ${Math.round(leftMin)} more minutes pass or the hour resets`;
+  return { ok, line, why };
+}
+
+const requestLine = ({ requests, estimate, rate, pace }) => {
+  const used = rate && Number.isFinite(rate.used) ? `${rate.used} of ${rate.limit} used before this run, resets ${new Date(rate.reset * 1000).toISOString().slice(11, 16)} UTC` : 'not read';
+  return `GitHub requests: ${requests === null || requests === undefined ? 'not counted' : requests} this run (estimate ${estimate}); the repository's shared hourly limit: ${used}; the dispatcher's line now: ${pace && pace.line !== null ? pace.line : 'none'} (at most ${Math.round(REQUEST_SHARE * 100)}% of the limit, paced over the hour)`;
+};
 
 // ---------- rendering ----------
 
@@ -361,7 +456,14 @@ function githubApi(github, { owner, repo }) {
   const r = github.rest;
   const all = (fn, params) => github.paginate(fn, { owner, repo, per_page: 100, ...params });
   const seen = [];
+  // Every REST request this run makes, pages included, counted at octokit's request hook.
+  // null when the client has no request hook (a test fake); github-script's octokit always has one.
+  let requests = null;
+  if (github.hook && typeof github.hook.after === 'function') { requests = 0; github.hook.after('request', () => { requests++; }); }
   return {
+    requests: () => requests,
+    // The shared REST limit this hour (GET /rate_limit, which GitHub doesn't count against it).
+    rateLimit: () => r.rateLimit.get().then((x) => x.data.resources.core),
     openPulls: () => all(r.pulls.list, { state: 'open' }),
     // Newest first, paging only until every R-item has an agent PR (open or merged), so an
     // R-item's PR older than the newest 100 still counts as its claim (run 2 finding).
@@ -372,8 +474,8 @@ function githubApi(github, { owner, repo }) {
       return page;
     }),
     pull: (n) => r.pulls.get({ owner, repo, pull_number: n }).then((x) => x.data),
-    checks: (sha) => all(r.checks.listForRef, { ref: sha }).then((x) => (Array.isArray(x) ? x : x.check_runs || [])),
-    // Every run on the head, re-runs included (the API's default filter returns only the latest).
+    // Every run on the head, re-runs included (the API's default filter returns only the latest);
+    // facts() takes the latest of each from it, so one request serves both.
     allChecks: (sha) => all(r.checks.listForRef, { ref: sha, filter: 'all' }).then((x) => (Array.isArray(x) ? x : x.check_runs || [])),
     commit: (sha) => r.repos.getCommit({ owner, repo, ref: sha }).then((x) => x.data),
     // Who pushed the head: the newest push to the branch whose `after` is the head (GitHub's
@@ -414,14 +516,21 @@ async function enrich(api, pulls, repo) {
     const full = await api.pull(p.number);
     const sha = full && full.head && full.head.sha;
     if (!sha) throw new Error(`reading #${p.number}: no head commit in the PR`);
-    const [checks, allChecks, commit, comments, reviews, reviewComments, reactions] = await Promise.all([
-      api.checks(sha), api.allChecks(sha), api.commit(sha), api.comments(p.number),
+    const [allChecks, comments, reviews, reviewComments, reactions] = await Promise.all([
+      api.allChecks(sha), api.comments(p.number),
       api.reviews(p.number), api.reviewComments(p.number), api.reactions(p.number),
     ]);
-    const pr = { ...full, checks, allChecks, headDate: commit.commit.committer.date, comments, reviews, reviewComments, reactions, blockers: {}, headPusher: null };
-    // Only a PR out of draft can reach the merge list, so only it needs its pusher. A failed read
-    // keeps the PR off the list and says why there (never treated as a clean pusher).
-    if (!full.draft) {
+    // The head's arrival is its first CI check run's start when it has one (facts above): a push
+    // comes before its CI, so the commit date can only move the arrival with a committer date set
+    // ahead of the push. The commit is read only for a head with no check run yet (one request
+    // fewer per PR; Blue, 2026-12-23, the request count).
+    const started = allChecks.some((c) => !/^dispatcher-/.test(c.name || '') && Number.isFinite(t(c.started_at || c.created_at)));
+    const headDate = started ? null : (await api.commit(sha)).commit.committer.date;
+    const pr = { ...full, checks: latestRuns(allChecks), allChecks, headDate, comments, reviews, reviewComments, reactions, blockers: {}, headPusher: null };
+    // Only a PR out of draft whose TLDR says READY TO MERGE can reach the merge list, so only it needs
+    // its pusher. A failed read keeps the PR off the list and says why there (never treated as a
+    // clean pusher).
+    if (!full.draft && facts({ ...full, comments: [] }, Date.now()).saysReady) {
       try { pr.headPusher = await api.headPusher(full.head.ref, sha); } catch (e) { pr.headPusherError = `reading its latest pusher failed: ${e.message}`; }
     }
     const f = facts(pr, Date.now());
@@ -441,8 +550,23 @@ function lastAgentActivity(events) {
 
 // fire: async (itemId) => void, or null when no token (the workflow logs that it skipped).
 // writes: false on events that run a PR branch's copy of the workflow (read-only there).
-async function run({ api, repo, now = Date.now(), conflictsFor = null, fire = null, writes = true, log = () => {}, warn = log }) {
-  const pulls = await api.openPulls();
+// only: a PR number; the read-only scan on a PR event reads just that PR (so an event costs about
+// REQUESTS_PER_PR requests, not a full scan's), lists its work, and lists nothing as merge-ready.
+async function run({ api, repo, now = Date.now(), conflictsFor = null, fire = null, writes = true, only = null, log = () => {}, warn = log }) {
+  if (typeof api.rateLimit !== 'function') throw new Error('the GitHub layer gives no rate limit read: the scan is refused rather than run unpaced');
+  const rate = await api.rateLimit();
+  const listed = await api.openPulls();
+  const pulls = only ? listed.filter((p) => p.number === only) : listed;
+  const estimate = estimateRequests(pulls, repo, writes);
+  const pace = paceCheck({ rate, estimate, now });
+  const counted = () => requestLine({ requests: api.requests ? api.requests() : null, estimate, rate, pace });
+  if (!pace.ok) {
+    // Nothing is read or written past the PR list: the next scheduled run tries again.
+    const fireResult = `not fired: scan skipped (${pace.why})`;
+    log(fireResult);
+    const summary = `## Dispatcher\nScan skipped to stay under the repository's GitHub request limit: ${pace.why}.\n\n${counted()}\n`;
+    return { work: null, ready: null, fireResult, summary, skipped: true };
+  }
   const open = await enrich(api, pulls, repo);
   const allPrs = await api.allPullTitles();
   const work = workList({ open, allPrs, repo, now });
@@ -450,7 +574,7 @@ async function run({ api, repo, now = Date.now(), conflictsFor = null, fire = nu
   const others = pulls.filter((p) => !p.draft && p.head && p.head.repo && p.head.repo.full_name === repo && !(p.user && /dependabot/i.test(p.user.login))
     && !(p.labels || []).some((l) => l.name === 'waits-for-merge'));
   // No conflictsFor (the read-only scan): conflicts stays null, so mergeList lists nothing as ready.
-  const conflicts = !conflictsFor ? null : candidates.length ? await conflictsFor(candidates, others) : {};
+  const conflicts = !conflictsFor || only ? null : candidates.length ? await conflictsFor(candidates, others) : {};
   const ready = mergeList({ open, now, conflicts, repo });
   const events = await api.events();
   const lastWorker = lastAgentActivity(events);
@@ -492,13 +616,15 @@ async function run({ api, repo, now = Date.now(), conflictsFor = null, fire = nu
     if (alert) { await api.comment(issue.number, alert); log('dead-man alert posted'); }
   }
   log(fireResult);
-  const summary = renderSummary({ work, ready, fireResult });
+  const summary = `${renderSummary({ work, ready, fireResult })}${counted()}\n`;
+  log(counted());
   if (fireError) { const e = new Error(fireResult); e.summary = summary; throw e; }
   return { work, ready, fireResult, summary };
 }
 
 module.exports = {
-  facts, reviewLeavesNothingOpen, isParked, PARKED_ITEMS, builderSteps, workList, mergeList, deadMan, shouldFire, parseFires, renderMergeList, renderSummary,
+  facts, reviewLeavesNothingOpen, isParked, PARKED_ITEMS, OWNED_ROWS, ownerOf, latestRuns, paceCheck, estimateRequests, requestLine, builderSteps, workList, mergeList, deadMan, shouldFire, parseFires, renderMergeList, renderSummary,
   lastAgentActivity, githubApi, run, firstItem, allClaimed, plain, gitConflicts, fireRequest, fireWorker,
   AGENT, HUMAN, CODEX_BOT, MERGE_LIST_TITLE, MARKER, ALERT_MARKER, FIRE_LIMIT_PER_HOUR, FIRE_BUDGET_PER_HOUR, QUIET_MINUTES, DEAD_MAN_MINUTES, FIRE_GAP_MINUTES,
+  REQUEST_SHARE, REQUESTS_PER_PR, REQUESTS_FIXED,
 };

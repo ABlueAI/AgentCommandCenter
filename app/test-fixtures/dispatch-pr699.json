@@ -1,0 +1,251 @@
+{
+ "note": "PR #699 as GitHub's REST API gave it on 2026-12-23 (read by R4's builder, worker C), for the Merge list test (Blue, 2026-12-23, on #674). Trimmed to the fields dispatch.js reads; every comment, review, review comment and reaction is kept word for word, except that Codex's handle is written at-codex (AGENTS.md hard rule 7).",
+ "number": 699,
+ "title": "Plan change: connected apps move into 1.1, the apps pane (S96) and the app choice and guard (S99) (D-172)",
+ "draft": false,
+ "state": "open",
+ "merged_at": "2026-12-23T01:35:00Z",
+ "body": "## TLDR\n\n**🔴 Decided for you (read first)**\n- 🔴 🤖 Claude decided: the apps pane ships before the mixed-risk refusal.\n  - **What I decided:** D-152's step 3 stays in the 1.2 queue. That step is the refusal when private data, untrusted text and a way out meet in one session. Until it is built, the apps pane relies on having no way out of its own: no shell, web, git, file-write or sharing tools, and you doing the sending.\n  - **What it changes for you:** The apps pane can read your Drive and draft while relying on its missing tools, not on that refusal. S99 tests that no allowed tool can share a file or set its permissions.\n  - **Did you agree before:** New: you named no change to D-152's steps 3 and 4.\n  - **Why:** Your \"Yes to all\" moved the per-project choice of apps into 1.1, not the rest. With no way out, the risky mix can't complete.\n  - **If you don't agree:** Write \"#699: step 3 goes into S99\" on this PR. The next session adds the refusal to S99's row and tests.\n- 🔴 🤖 Claude decided: one more review pass on your rewrite, though this PR's runs are used up.\n  - **What I decided:** I ran one `pr-reviewer` pass and one `security-reviewer` pass on this rework, beyond the run cap. I also ran one `pr-reviewer` delta run on the fixes.\n  - **What it changes for you:** This PR gets three more Claude reviews; nothing else in the review rules changes.\n  - **Did you agree before:** You asked for this rewrite (2026-12-22, relayed by your main chat: \"i can not merge 699 because we are moving the connectors into 1.1 now\"); the extra pass is how the task that carried your words asked for it to be checked.\n  - **Why:** The rewrite changes two sensitive plan rows, and the earlier reviews saw a different design.\n  - **If you don't agree:** Write \"#699: no extra review\" on this PR; nothing changes, since the passes are already posted.\n- 🔴 🤖 Claude decided: S99 is claimed by PR #748.\n  - **What I decided:** Row S99 (the app choice, tool list and guard) says `IN PROGRESS (#748)`, not `READY`, and S96 (the apps pane) is `READY` and waits for it.\n  - **What it changes for you:** No other builder starts S99; PR #748, opened before this rework, builds it.\n  - **Did you agree before:** New: we never discussed this.\n  - **Why:** An open `S99:` PR is a claim under the plan's rules.\n  - **If you don't agree:** Write \"#699: S99 READY\" on this PR; the next session changes the status.\n\n**Summary:** 🔴 Connected apps move into 1.1, as you decided on 2026-12-22. S96 becomes \"Apps off everywhere, and the apps pane\" and new row S99 is \"App choice, tool list and guard\"; the per-project choice of apps leaves the 1.2 queue. The OSS record narrows ccmcp to one file and adds one file of clawed-abode.\n\n**Before you merge**\n- 🔴 This adds scope to 1.1 after the freeze, on your word: \"i understand this expands the scope but we have room to work with\" (2026-12-22, relayed by your main chat). Plan title: 97 sessions, 91 active.\n- 🔴 Merge #699 before #748 (S99's build), which builds on these rows.\n- 🔴 READY TO MERGE: CI green 7 of 7 and Codex's 👍 on 58e538d; no high or medium finding open.\n\n**Worth a look**\n- 🟡 The switch measurements are from print-mode sessions on your PC (Claude Code 2.1.355, 2026-12-22, by your main chat); an interactive pane is still to check, in S96's own PR.\n\n**Routine**\n- 🟢 Docs only: docs/PLAN-1.1.md, docs/DECISIONS.md (D-172), docs/decisions/OSS-connector-profiles.md.\n\n## Full TLDR (for the reviewers)\n\n- **What and why:** Blue, 2026-12-22, typed to his main chat and relayed by it (not verified as typed in this session): \"i can not merge 699 because we are moving the connectors into 1.1 now. with this extra available usage we need to spend it and what better task than one id like to actually start using! lets please set this up this week\" and \"i understand this expands the scope but we have room to work with\"; and \"Yes to all\" to the main chat's six recommendations (a separate apps pane; four live checks on his laptop; Drive, then Canva, then Gmail with its own test first; files added only to one private Drive folder; merges Wednesday, Thursday and Saturday evening; ccmcp does a smaller job with one file of clawed-abode). His comment on this PR of 16:04 UTC (verified: by `ABlueAI`, not edited) still holds for the apps pane. Changes: rows S96 and S99, the change note, \"Added after the freeze\", the 1.2 queue, the change log, the title counts, D-172 (replacing this PR's earlier 2026-12-22 entry), and the OSS record (ccmcp `src/selection-cache.ts` and its 21 tests at d95db761fc769f2a7efa97babd2a041a6bab465f; clawed-abode `src/lib/mcp-tool-filter.ts` and its 11 tests at 93c5610eea4bbc586e16886b1de5f1f31f14759e; the main chat's measurements). The earlier \"accepted gap\" sentence is removed; S96 tests that the apps pane's shell, web, browser, publishing, messaging, helper-agent, file-write, file-edit, notebook and git tools are absent.\n- **Ready to merge:** READY TO MERGE. Codex gave 👍 on 58e538d at 21:51 UTC, after that head was pushed, and its summary shows 58e538d reviewed with no findings (verified: GitHub reaction and comment). CI green 7 of 7 on 58e538d (verified: GitHub check runs). Merge order: any order: #652, #674, #699, #741, #745, #746 (test-merge on 58e538d, clean). Merge #699 before #748.\n- **Decisions Blue must make:** none open.\n- **Uncertainty:** the source reads and measurements are the main chat's, relayed (builder's reading of the task); pin-and-scan runs in S99. Check in under 2 minutes: the OSS record's pins against PR #748's pin record.\n- **Plan changes:** S96 rewritten (Needs S99, `READY`); new S99 (Needs none, `IN PROGRESS (#748)`); 1.2's connected-apps item keeps only what stays later.\n- **Sensitive areas touched:** none in this diff (docs only). S96 and S99 are sensitive rows; each build gets `security-reviewer`.\n- **Test results:** local: `app/brain.test.js` and every plan and docs test pass (verified: run in this session); other suites need dependencies not installed here and fail the same way on the old head. CI: on 58e538d, see the checks.\n- **Review:** https://github.com/ABlueAI/AgentCommandCenter/pull/699#issuecomment-7968400608. Security: 2 MEDIUM (title and severity only), both fixed. `pr-reviewer`: 2 MEDIUM and 3 LOW. Its delta run found 1 MEDIUM, the TLDR item, which is fixed; its LOWs are fixed or listed below. No high or medium finding is open. No run checked 58e538d (wording only).\n- **Follow-ups:** (LOW) D-172 item (5)'s merge days have no stated end; (LOW) docs/research/SMALL-BUSINESS-SKILLS.md still calls connected apps a 1.2 item.\n\nhttps://claude.ai/code/session_01UWhuMHyS6ahZF5mCKvXvdg\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_",
+ "user": {
+  "login": "ABlueAgent"
+ },
+ "labels": [
+  {
+   "name": "plan-change"
+  }
+ ],
+ "head": {
+  "sha": "58e538d71cb0dfaa998d4068e9ded572d608bce9",
+  "ref": "claude/plan-change-connector-profiles",
+  "repo": {
+   "full_name": "ABlueAI/AgentCommandCenter"
+  }
+ },
+ "mergeable": true,
+ "mergeable_state": "blocked",
+ "headDate": "2026-12-22T21:29:21Z",
+ "headPusher": "ABlueAgent",
+ "allChecks": [
+  {
+   "id": 158053625936,
+   "name": "CodeQL",
+   "app": {
+    "slug": "github-advanced-security"
+   },
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-22T21:29:55Z"
+  },
+  {
+   "id": 158053553528,
+   "name": "PowerShell tests (Windows)",
+   "app": {
+    "slug": "github-actions"
+   },
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-22T21:29:50Z"
+  },
+  {
+   "id": 158053553461,
+   "name": "App tests (Windows)",
+   "app": {
+    "slug": "github-actions"
+   },
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-22T21:29:51Z"
+  },
+  {
+   "id": 158053553069,
+   "name": "E2E smoke (Windows)",
+   "app": {
+    "slug": "github-actions"
+   },
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-22T21:29:52Z"
+  },
+  {
+   "id": 158053337699,
+   "name": "Analyze (actions)",
+   "app": {
+    "slug": "github-actions"
+   },
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-22T21:29:36Z"
+  },
+  {
+   "id": 158053337578,
+   "name": "Analyze (javascript-typescript)",
+   "app": {
+    "slug": "github-actions"
+   },
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-22T21:29:37Z"
+  },
+  {
+   "id": 158053337394,
+   "name": "Analyze (python)",
+   "app": {
+    "slug": "github-actions"
+   },
+   "status": "completed",
+   "conclusion": "success",
+   "started_at": "2026-12-22T21:29:37Z"
+  }
+ ],
+ "comments": [
+  {
+   "id": 7799054276,
+   "user": {
+    "login": "ABlueAgent"
+   },
+   "created_at": "2026-12-17T07:47:08Z",
+   "body": "## Independent review (Opus), run 1\n\nRun by this PR's builder session: `pr-reviewer`, `silent-failure-hunter` and `pr-test-analyzer` (`security-reviewer` and `typescript-reviewer` were not needed: the diff is docs only and touches no sensitive area). Edits before posting: I removed passages that name specific launch code and how it handles connectors, because they bear on the details of issue #697, which stay private (hard rule 6). Each is marked *[removed: launch-code detail]*. Otherwise the reports are verbatim, apart from line breaks.\n\n### pr-reviewer\n\nVerdict: 6 findings (0 critical, 0 high, 2 medium, 4 low)\n\n**[MEDIUM] docs/decisions/OSS-connector-profiles.md:20-24.** The record gives verdicts to projects that no plan row reads, and its named references have no pinned commit. AGENTS.md \"Engineering rules\" (OSS first, D-125, D-126) says a named reference belongs to one plan row and is read \"at its pinned commit\", and \"A project no row reads gets no verdict\". Here, ifcproxy, Cisco mcp-scanner and Docker MCP Gateway get \"PROTOTYPE, later\". 1MCP, ToolHive, mcpproxy-go, Obot and mcp-hub are \"Named references\" for 1.2 steps 2 to 4, which are 1.2 queue steps and not rows. Only ifcproxy has a pin, and that pin is marked not verified. Line 24 also gives \"**No**\" to an unnamed group. \"No\" is not one of the five allowed verdicts, and its \"Ideas at most\" invites taking ideas from AGPL code. Fix: keep the ADOPT verdict for S96, and turn lines 19-24 into \"candidates for the 1.2 item, no verdict until a row reads them\", with no \"No\" verdict.\n\n**[MEDIUM] TLDR \"Masters read\".** (a) A plan change and a new decision are both triggers for reading the full masters. A search sweep stood in for that read, which breaks a written rule. I searched the masters for \"connector\" and found no conflict, but the rule is still unmet. (b) The line carries a \"🤖 Claude decided:\" item, but it appears only in the Full TLDR, not in the top block. Fix: read the masters in full, or move the item into \"Worth a look\" as a 🟡 item.\n\n**[LOW] TLDR.** The merge-order lines contradict each other: one says #695 and #694, the other #695 and #696. Fix: name the PRs actually test-merged, in both lines.\n\n**[LOW] docs/PLAN-1.1.md:6, :18; docs/DECISIONS.md:37-38; the change log.** The new note is headed \"Change\" and sits below \"Latest change (2026-12-11)\". The placement sentences will go stale. Fix: relabel the notes and drop the placement sentences.\n\n**[LOW] docs/PLAN-1.1.md:359 (S96) and the TLDR.** Until 1.2 step 2, 1.1 has no way to turn connectors back on, so once S96 is built Blue's panes lose account connectors. The 🔴 item doesn't say so. Fix: say it in the row and in the 🔴 item.\n\n**[LOW] docs/PLAN-1.1.md:359 (S96 Tests).** Later launch paths (S77, S78 and S80) aren't tied to the switch. *[removed: launch-code detail]* Fix: word S96's test as an invariant that fails for any new launch path without the switch.\n\n### silent-failure-hunter\n\nVerdict: 1 finding (0 critical, 0 high, 0 medium, 1 low)\n\n**[LOW] docs/PLAN-1.1.md (S96 Tests) and the OSS record's \"Proof\".** The tests cover a launch where the switch can't be set, but not the likelier case: an installed Claude Code that silently ignores the switch, for example after a rename in a later version. Fix: a check that the switch took effect, and a visible refusal when that can't be confirmed. *[removed: launch-code detail]*\n\n### pr-test-analyzer\n\nVerdict: 3 findings (0 critical, 0 high, 1 medium, 2 low)\n\n**[MEDIUM] docs/PLAN-1.1.md:359 (S96 Tests).** No test checks two promises the row makes. (a) \"never by a global or account setting\": no test fails if the build writes the setting into user settings or main's own environment. (b) No test checks that a project or user setting the pane's agent can edit can't turn connectors back on. Fix: add both negative cases to the Tests cell.\n\n**[LOW] docs/PLAN-1.1.md:359.** \"every pane launch path in `pty-start`\" misses places Mako starts Claude Code outside `pty-start`. *[removed: launch-code detail]* Fix: cover every place Mako starts `claude`, each one carrying the switch or named as excluded with the reason.\n\n**[LOW] docs/PLAN-1.1.md:359 and D-152.** No test pins this plan change. Fix: a short plan test for S96.\n\n### Builder's response (fixes in 4f4d450)\n\n- **pr-reviewer MEDIUM (OSS verdicts):** fixed. Only ADOPT and BUILD FRESH keep verdicts. The other projects are now \"Candidates for the 1.2 item (no verdict yet)\", and there is no \"No\" verdict.\n- **pr-reviewer MEDIUM (masters read):** answered, and part (b) fixed. The item is now a 🟡 🤖 item in \"Worth a look\" that states the rule wasn't followed as written. Two independent searches (the sweep and this review) found no conflict, so Blue decides at the merge whether that is enough.\n- **pr-test-analyzer MEDIUM:** fixed. S96's Tests now include both negative cases.\n- **LOWs folded into the same push:** the connector-loss sentence (row and 🔴 item), the invariant wording for all launch paths including later ones, the \"switch honoured\" refusal, and the merge-order line.\n- **LOWs left as follow-ups:** the plan test pin (it would add a code file to this docs PR) and the change-note label and placement sentences.\n\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
+  },
+  {
+   "id": 7799088336,
+   "user": {
+    "login": "ABlueAgent"
+   },
+   "created_at": "2026-12-17T07:48:46Z",
+   "body": "## Independent review (Opus), run 2 and the extra delta run\n\nRun by this PR's builder session with `pr-reviewer`. The reports are verbatim apart from line breaks; nothing was removed.\n\n### Run 2 (delta to 4f4d450; the last run allowed on a docs PR)\n\nVerdict: 3 findings (0 critical, 0 high, 1 medium, 2 low). Previous findings: 3 fixed or answered, 0 still open (of the previous HIGH and MEDIUM findings).\n\n- pr-reviewer MEDIUM (OSS verdicts): **fixed**.\n- pr-reviewer MEDIUM (masters read): **adequately answered**. Part (b) is fixed. Part (a) is answered: the 🟡 item says plainly that the rule was not followed, and why.\n- pr-test-analyzer MEDIUM (S96 negative cases): **fixed**.\n- **[MEDIUM] docs/DECISIONS.md:46.** The D-152 \"OSS verdicts\" row still said \"PROTOTYPE later three projects, and named references only for the rest\", which contradicts the updated record. Fix: one line.\n- **[LOW] TLDR.** The \"Ready to merge\" line was stale.\n- **[LOW] TLDR.** The 735 KB figure had no source (D-127).\n\n### Extra delta run (\"One small last fix\", 4f4d450…8810710)\n\nVerdict: 1 finding (0 critical, 0 high, 0 medium, 1 low). The MEDIUM is **fixed**: D-152 now matches the record, and no old wording is left anywhere in the repo. The sourced number is **fixed**. **[LOW]** The TLDR's \"Ready to merge\" line should end with the merge-order line.\n\n### Builder's response\n\n- 🤖 Claude decided, option (a) of \"One small last fix\": a one-line fix in a file this PR already changes, with one extra delta run. No HIGH or MEDIUM finding is open.\n- The TLDR LOWs are fixed in the PR body. That change needs no push.\n\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
+  },
+  {
+   "id": 7799944150,
+   "user": {
+    "login": "chatgpt-codex-connector[bot]"
+   },
+   "created_at": "2026-12-17T08:25:45Z",
+   "body": "<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {\"code_review\":{\"commit_sha\":\"58e538d71cb0dfaa998d4068e9ded572d608bce9\",\"has_any_findings\":false,\"has_unresolved_findings\":false,\"status\":\"completed\"},\"security_review\":{\"commit_sha\":null,\"has_any_findings\":null,\"has_unresolved_findings\":null,\"status\":null}} -->\n\n<details>\n<summary><strong>Codex Review Summary</strong>: ✅ Completed</summary>\n\nThis comment shows the latest Codex review activity on this pull request.\n\n| Review | Status | Commit | Review trigger |\n| --- | --- | --- | --- |\n| 📝 **Code Review** | ✅ **Completed** <relative-time datetime=\"2026-12-22T21:51:11.355339Z\">2026-12-22T21:51:11.355339Z</relative-time> | `58e538d` | Draft marked ready |\n\n\n\n<details> <summary>ℹ️ About Codex in GitHub</summary>\n<br/>\n\n[Your team has set up Codex to review pull requests in this repo](https://chatgpt.com/codex/cloud/settings/general). Reviews are triggered when you\n- Open a pull request for review\n- Mark a draft as ready\n- Comment \"at-codex review\" or \"at-codex security review\".\n\nCodex reacts with 👀 while any review is running, comments if it has suggestions, and reacts with 👍 once all reviews finish with no findings.\n\n</details>\n\n</details>"
+  },
+  {
+   "id": 7814068859,
+   "user": {
+    "login": "ABlueAgent"
+   },
+   "created_at": "2026-12-17T17:10:03Z",
+   "body": "@ABlueAI needs Blue: held as a draft at Blue's request (2026-12-17, said in a Claude cloud session). Row S96 as written turns off every claude.ai connector in every interactive Mako pane, Blue's own included, with no way to turn them back on in 1.1. Blue said: \"I think we need to edit to not have all connections off by default. That is going to cause problems and this needs more thought to it.\" The connector design needs his answer before this PR goes ready again: which connectors each kind of pane gets, and whether a business pane type gets business connectors. Until Blue answers here or in a session, no session should mark this ready, push design changes to it, or remove `needs-blue`.\n\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
+  },
+  {
+   "id": 7867223085,
+   "user": {
+    "login": "ABlueAgent"
+   },
+   "created_at": "2026-12-19T12:41:53Z",
+   "body": "PR sweeper, Job A (2026-12-19 about 12:45 UTC): merged `main` a2db90c (#713, #719) into this PR as `ebb0f8d`. The conflict was `docs/PLAN-1.1.md` only, after #713 added S97. The draft hold and the `needs-blue` ask stay as they are.\n\n- **Both sides kept, in main's order:** the S96 row, then S97's. The scope note keeps this PR's S96 sentence, then main's S97 sentence. In the change log, #713's line stays above this PR's line, as #713's line asks.\n- 🤖 Claude decided (D-090): each side had raised the plan title to \"94 sessions, 88 active\" on its own. With both rows in, the title now reads \"95 sessions, 89 active\", and this PR's change-log line now says the same, naming S97. Three plan tests check the title against the table (composer-plan, plan-build-mode and plan-decisions-2026-12-06), and all three fail without the change. This is the only content beyond the conflict. No review run is left on this docs PR, so none was run.\n- **Local (Linux):** `node scripts/brain.js check --worktree` passes, and so do the plan-reading suites (brain, composer-plan, plan-build-mode, plan-decisions-2026-12-06, plan-s97-2026-12-18, plan-weekend-2026-12-11, runner-proposal, project-agents, web-reading-fence and commander-prompt).\n\nRun by: the Mako PR sweeper, https://claude.ai/code/session_01UWhuMEQRe6NmJpiKvNTRk3 (a Claude cloud session as `ABlueAgent`)\n\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
+  },
+  {
+   "id": 7951176655,
+   "user": {
+    "login": "ABlueAgent"
+   },
+   "created_at": "2026-12-22T12:38:50Z",
+   "body": "PR sweeper, Job A (2026-12-22 about 12:45 UTC): merged `main` 8177262 (#722, S97) into this PR as `dc7bf08`. The only conflict was `docs/PLAN-1.1.md`: #722 set S97's status to `IN PROGRESS (#722)`. Both sides kept, in main's order: this PR's S96 row, then main's S97 row with its new status. Nothing else changed, so no new review run (AGENTS.md \"The review loop\", merging `main`). Local checks on the merge: `node scripts/brain.js check --worktree` clean, and `app/brain.test.js` plus the plan tests pass (0 fail). The draft hold and the `needs-blue` ask stay as they are.\n\nRun by: https://claude.ai/code/session_01UWhuMHqYpQyfV22EJXsYhZ\n\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
+  },
+  {
+   "id": 7957971997,
+   "user": {
+    "login": "ABlueAI"
+   },
+   "created_at": "2026-12-22T16:04:31Z",
+   "body": "Change S96. Each pane gets a connected-apps switch. It is off until I turn it on, and goes off again when the pane closes. No pop-ups. With it on, agents may read and make drafts. Sending, paying, deleting and publishing are blocked for agents; I do those myself. Choosing apps one by one for each project stays 1.2 item 1. Payments get their own business pane after 1.1. Main OSS source for the switch: gsong/ccmcp, pinned and scanned first, with Claude Code's own switches underneath."
+  },
+  {
+   "id": 7958049388,
+   "user": {
+    "login": "ABlueAgent"
+   },
+   "created_at": "2026-12-22T16:06:45Z",
+   "body": "Blue's answer of 2026-12-22 is applied in 78d8b35: S96 is now \"A connected-apps switch in every Mako pane\", built to his comment word for word. It is off until he turns it on and goes off when the pane closes, with no pop-ups. With it on, agents may read and draft, and send, pay, delete and publish are blocked by deny rules. Per-project app choice stays 1.2 item #1, payments get a business pane after 1.1, and gsong/ccmcp is the main source (a pinned FORK, scanned first) with Claude Code's switches underneath. D-152 and the OSS record match. His comment answers the hold, so I am removing `needs-blue` and will mark the PR ready once CI is green and the merge-order check is clean. The review runs were all used before the hold, so this rework has no Claude review run; the TLDR says so in red, and Codex reviews it when the PR is marked ready.\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
+  },
+  {
+   "id": 7961027867,
+   "user": {
+    "login": "ABlueAI"
+   },
+   "created_at": "2026-12-22T17:34:51Z",
+   "body": "Allow one more Claude review run on 78d8b35 (the S96 rewrite), plus the security check. Fix only what it finds."
+  },
+  {
+   "id": 7961174659,
+   "user": {
+    "login": "ABlueAgent"
+   },
+   "created_at": "2026-12-22T17:39:04Z",
+   "body": "## Independent review (Opus), extra run on the S96 rewrite (78d8b35), and the security check\n\nRun at Blue's request (\"Allow one more Claude review run on 78d8b35 (the S96 rewrite), plus the security check. Fix only what it finds.\", 2026-12-22). `pr-reviewer` checked the rewrite delta dc7bf08..78d8b35; `security-reviewer` checked the whole diff against `main`. Edits before posting: the security-reviewer's findings are cut to title and severity (hard rule 6), with details to Blue privately. `pr-reviewer`'s findings are verbatim apart from line breaks.\n\n### pr-reviewer\n\nVerdict: 8 findings (0 critical, 0 high, 5 medium, 3 low). Previous findings: all fixed or answered.\n\n- **[MEDIUM] S96 row, the mechanism and tests, and the OSS record.** The row blocks only four named actions, while Blue's design allows only two (\"agents may read and make drafts\"). A deny list fails open for share, edit, renamed or unknown tools, and a tool that is neither allowed nor denied falls to a prompt. Fix: an allow list of read and draft tools, with everything else denied, plus tests.\n- **[MEDIUM] S96 row.** The switch covers only claude.ai account connectors, and the rewrite dropped the old row's sentence about other servers. Fix: say which servers \"connected apps\" covers (recommendation: every MCP server apart from Mako's pinned ones), and test that user-scope and project-scope servers are unreachable while the switch is off.\n- **[MEDIUM] OSS record.** It never names the ccmcp part S96 takes, and it calls the switch itself BUILD FRESH, which narrows Blue's named source. Fix: name the part, stop for Blue if none fits, and narrow BUILD FRESH to Mako-only glue.\n- **[MEDIUM] S96 tests.** No test checks that only Blue can turn the switch on. Fix: a test that only his own control in the pane turns it on, and that a dispatch, an IPC call or the agent is refused.\n- **[MEDIUM] TLDR.** The status lines contradict each other and hard rule 9 (READY TO MERGE while the head was unreviewed; CI and Codex lines out of step; no certainty labels). Fix: rewrite them in the PR body.\n- **[LOW] docs/DECISIONS.md:195.** Stale wording: \"off switch\".\n- **[LOW] docs/DECISIONS.md:179.** The 2026-12-22 rows sat inside the 2026-12-17 entry, so the brief's 14-day window would drop them early. Fix: a new 2026-12-22 entry at the top.\n- **[LOW] docs/DECISIONS.md:197.** The hold quote has no source.\n\n### security-reviewer\n\nVerdict: 6 findings (0 critical, 0 high, 3 medium, 3 low). Cut to title and severity (hard rule 6):\n\n- [MEDIUM] An agent in the pane can undo the switch.\n- [MEDIUM] The write-tool block lets unknown tools through.\n- [MEDIUM] No test that only Blue can turn the switch on.\n- [LOW] \"Off\" covers account connectors only.\n- [LOW] The private-data leak path stays open while the switch is on.\n- [LOW] The record mixes a port with an install.\n\n### Builder's response (all fixed in 894934f, docs only; \"Fix only what it finds\")\n\n- **The allow list** (pr-reviewer M1, security M2): with the switch on, only connected apps' read and draft tools run, with no prompt. Every other tool, unknown ones included, is denied. Tests cover share and edit tools, read and draft tools, and an unknown tool.\n- **What \"connected apps\" covers** (pr-reviewer M2, security L1): every MCP server apart from Mako's pinned ones, none of which loads while the switch is off. This is marked 🤖 builder's reading and shown in the TLDR.\n- **The OSS record** (pr-reviewer M3, security L3): it now names the ccmcp part (its MCP server selection, with its tests). It is ported only, with no npm install, and its install scripts and lockfile are scanned. The builder stops for Blue if no part fits. BUILD FRESH is narrowed to Mako-only glue.\n- **Only Blue turns it on** (pr-reviewer M4, security M3): a new test says only his own control turns it on, and every other route is refused visibly.\n- **An agent can't undo it** (security M1): a new test says a Claude Code started inside an off pane can't reach connected apps either. The builder picks and tests the wall, or stops for Blue.\n- **The accepted gap** (security L2): it is named in the row and pointed to the 1.2 item's step 3.\n- **docs/DECISIONS.md LOWs**: fixed. The wording is updated, a new 2026-12-22 entry is at the top, and the hold quote has its source.\n- **The TLDR** (pr-reviewer M5): rewritten in the PR body. The status is NOT READY until CI and Codex pass on 894934f.\n- Per Blue's comment there is no further Claude run on this fix push. Codex reviews it when the PR is marked ready.\n\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
+  },
+  {
+   "id": 7963639187,
+   "user": {
+    "login": "ABlueAI"
+   },
+   "created_at": "2026-12-22T18:56:09Z",
+   "body": "[#402](https://github.com/ABlueAI/AgentCommandCenter/pull/402) is merged. Merge main into this PR and set the plan title to 96 sessions, 90 active. Then one Claude review run on that merge and on the fixes in 894934f."
+  },
+  {
+   "id": 7963748596,
+   "user": {
+    "login": "ABlueAgent"
+   },
+   "created_at": "2026-12-22T18:59:38Z",
+   "body": "## Independent review (Opus), run on the `main` merge and the 894934f fixes\n\nRun at Blue's request (\"#402 is merged. Merge main into this PR and set the plan title to 96 sessions, 90 active. Then one Claude review run on that merge and on the fixes in 894934f.\", 2026-12-22). `pr-reviewer` checked the 894934f fixes, plus the `main` merge and title change in this PR's three files (894934f..51108c5). The report is verbatim apart from line breaks; nothing was removed.\n\nVerdict: 3 findings (0 critical, 0 high, 2 medium, 1 low). Previous findings: 14 fixed, 0 still open.\n\n- **[MEDIUM] docs/decisions/OSS-connector-profiles.md:61-66.** The record ties S96's allow list to permission rules, which are evaluated deny, then ask, then allow. A wildcard deny would block the allowed read tools too, and denies listed one by one let an unknown tool fall to a prompt. The `PreToolUse` hook, the one switch that can deny everything not on the list, was kept for 1.2 step 3 only. Fix: name the mechanism, a pane-scoped `PreToolUse` hook on `mcp__.*`, marked not verified until it is checked against the installed Claude Code.\n- **[MEDIUM] PR body.** The TLDR is stale at 51108c5. Codex's 👍 on 894934f doesn't carry over, because the title count is new content; #402 is merged; and Blue's 2026-12-22 instruction isn't quoted. Fix: update the body, set the PR to NOT READY until CI and Codex pass on the new head, and quote Blue.\n- **[LOW] OSS record, the ccmcp row.** \"before anything is installed\" should read \"before anything is ported\".\n- **Merge and title check:** correct. There are 96 session rows, 6 of them dropped, so 90 are active. The merge kept main's S73 and its notes, and this PR's S96, its 1.2 item and the decisions entries.\n\n### Builder's response (fixed in 5503cd7)\n\n- **The record's mechanism:** fixed. Read and draft tools get allow rules. A pane-scoped `PreToolUse` hook on `mcp__.*` denies any other connected-app tool, unknown ones included, with no prompt. The record says why a wildcard deny can't be used, and marks the hook not verified until S96's builder checks it against the installed Claude Code.\n- **The TLDR:** updated in the PR body. The PR is NOT READY until CI and Codex pass on 5503cd7, Blue's words are quoted, and #402 is dropped from the merge-order line.\n- **The LOW:** fixed (\"before anything is ported\").\n- Blue allowed one run, so no Claude run checks 5503cd7. Codex reviews it when the PR is marked ready.\n\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
+  },
+  {
+   "id": 7966563815,
+   "user": {
+    "login": "ABlueAgent"
+   },
+   "created_at": "2026-12-22T20:29:30Z",
+   "body": "Worker B takes this run: #732 merged at 20:19 UTC, so I merge `main` and clear the wait.\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
+  },
+  {
+   "id": 7967075467,
+   "user": {
+    "login": "ABlueAgent"
+   },
+   "created_at": "2026-12-22T20:46:24Z",
+   "body": "Handed over (worker B, 2026-12-22 about 20:50 UTC): READY TO MERGE. `main` merged in dbf1635 (only the docs/DECISIONS.md conflict, both entries kept), CI green 7 of 7, `waits-for-merge` removed, marked ready, and Codex passed dbf1635 with no findings. Merge order: any order with #674 and #741. Next: nothing for a builder; once this merges, #729 and #738 (both waiting for it) need `main` merged and their waits cleared.\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
+  },
+  {
+   "id": 7968149488,
+   "user": {
+    "login": "ABlueAgent"
+   },
+   "created_at": "2026-12-22T21:21:27Z",
+   "body": "This session takes #699: reworking it to Blue's 2026-12-22 decision (connected apps move into 1.1: S96 becomes the apps pane, new row S99 for the app choice, tool list and guard). Converted to draft while I work.\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
+  },
+  {
+   "id": 7968400608,
+   "user": {
+    "login": "ABlueAgent"
+   },
+   "created_at": "2026-12-22T21:29:50Z",
+   "body": "## Independent review (Opus), the pass on the connected-apps rework (e17d20e), its delta run (b72eb4a), and the security check\n\nRun by this PR's rework session (a Claude cloud session as `ABlueAgent`, https://claude.ai/code/session_01UWhuMHyS6ahZF5mCKvXvdg) with `pr-reviewer` and `security-reviewer` from `.claude/agents/`. This PR's review runs were used up. Blue asked for the rewrite (2026-12-22, relayed by his main chat), and the task that carried his words asked for one `pr-reviewer` pass and one `security-reviewer` pass on it. The fix batch got one `pr-reviewer` delta run; that is a 🤖 Claude decided item in the TLDR. Under hard rule 6, the security findings below give their title and severity only, and their details go to Blue privately. The `pr-reviewer` reports are summarised from its verbatim output; nothing secret was removed.\n\n### security-reviewer (on the whole diff at e17d20e): 2 findings (0 critical, 0 high, 2 medium)\n- [MEDIUM] S96: the apps pane's own folder and file tools aren't fenced.\n- [MEDIUM] D-172 / S99: one connector check disappears without a decision.\n\n### pr-reviewer, the pass on the rework (delta dbf1635..e17d20e): 5 findings (0 critical, 0 high, 2 medium, 3 low)\n- [MEDIUM] docs/PLAN-1.1.md, row S99: \"then Calendar (read only)\" was credited to Blue's \"Yes to all\", but his approved item (3) is Drive, Canva, Gmail.\n- [MEDIUM] docs/DECISIONS.md D-172 with the 1.2 text: D-172 didn't say what it does to D-152's steps (2) to (4), \"#1, built first\", and the \"lifts S96\" line.\n- [LOW] docs/decisions/OSS-connector-profiles.md: the measurements heading's certainty label didn't say they were relayed and not re-run.\n- [LOW] docs/DECISIONS.md D-172 item (5): the merge days have no time limit.\n- [LOW] docs/research/SMALL-BUSINESS-SKILLS.md still calls this a 1.2 item in PR #699.\n\n### pr-reviewer, the delta run on the fixes (b72eb4a): previous findings 5 fixed, 2 still open (both LOW); new: 1 medium, 3 low\n- [MEDIUM] The TLDR didn't record, as a 🔴 🤖 item, the builder's reading that the apps pane ships without D-152 step 3's refusal; D-172 labelled only part of the readings.\n- [LOW] S96's tests: the inserted clauses broke the sentence's subject.\n- [LOW] S99's tests: \"no allowed tool can set an outside recipient\" could be read against Gmail drafts.\n- [LOW] The Full TLDR's lines weren't updated yet.\n\n### Builder's response\n- **Security, MEDIUM, the apps pane's file tools:** fixed in b72eb4a (S96's row and its tests).\n- **Security, MEDIUM, the connector check:** fixed in b72eb4a, both ways (the 1.2 text, and S99's tests).\n- **Calendar:** fixed in b72eb4a. S99 credits Drive, Canva and Gmail to Blue, and Calendar to the main chat's task (builder's reading).\n- **D-152's steps:** fixed in b72eb4a and 58e538d. D-172 says step (2) moves into S99, steps (3) and (4) stay in 1.2, the rest stays first in the queue, and the \"lifts S96\" line no longer applies, all marked 🤖 builder's readings.\n- **Heading label:** fixed in b72eb4a.\n- **TLDR item:** fixed in the PR body; step 3 is now a 🔴 🤖 item.\n- **Sentence and recipient wording:** fixed in 58e538d.\n- **Full TLDR:** updated.\n- **Merge days and SMALL-BUSINESS-SKILLS.md:** follow-ups (LOW).\n\nNo run checked 58e538d. It changes two test wordings and one label in the decisions log, as the delta run asked; the run cap is spent.\n\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
+  }
+ ],
+ "reviews": [
+  {
+   "id": 6471697815,
+   "user": {
+    "login": "ABlueAI"
+   },
+   "submitted_at": "2026-12-23T01:34:53Z",
+   "body": "",
+   "state": "APPROVED"
+  }
+ ],
+ "reviewComments": [],
+ "reactions": [
+  {
+   "user": {
+    "login": "chatgpt-codex-connector[bot]"
+   },
+   "content": "+1",
+   "created_at": "2026-12-22T21:51:14Z"
+  }
+ ]
+}

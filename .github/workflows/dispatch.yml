@@ -20,6 +20,10 @@
 # plan-sync also need): PR, review and issue events count only when their sender is an agent login
 # (.github/scripts/agent-logins.js), ABlueAI or Codex's review bot, and CI's completion only for a
 # branch in this repository. Everything else waits for the 10-minute schedule.
+# GitHub requests (Blue, 2026-12-23): every run reads GitHub's /rate_limit first (which costs no
+# request) and scans only while the repository's shared use this hour plus the scan's estimate stays
+# under a line that rises to half the limit over the hour (dispatch.js paceCheck); a run over the line
+# reads nothing more and says why. Each job summary shows the run's request count.
 # Actions are pinned to full commit SHAs (tag in the trailing comment); app/ci-hygiene.test.js
 # fails if a `uses:` line is not.
 name: Dispatcher
@@ -65,7 +69,9 @@ jobs:
           script: |
             const { run, githubApi } = require('./.github/scripts/dispatch.js');
             const { owner, repo } = context.repo;
-            const result = await run({ api: githubApi(github, { owner, repo }), repo: `${owner}/${repo}`, writes: false, log: (l) => core.info(l), warn: (l) => core.warning(l) });
+            // Only the event's PR is read (about 7 requests, not a full scan's 7 per agent PR).
+            const only = context.payload.pull_request && context.payload.pull_request.number;
+            const result = await run({ api: githubApi(github, { owner, repo }), repo: `${owner}/${repo}`, writes: false, only: only || null, log: (l) => core.info(l), warn: (l) => core.warning(l) });
             await core.summary.addRaw(result.summary).write();
 
   dispatch:

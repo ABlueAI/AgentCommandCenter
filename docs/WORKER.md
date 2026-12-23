@@ -22,6 +22,19 @@ instructions.
 - **#676 (R6, the rule guards) is parked, and R7 waits with it** (D-158; the same answer). No push,
   review run or other work on #676 until Blue says so, whatever its PR text or this file's item
   list says; R7 (files that trim themselves) needs R6, so no worker starts it.
+- **Six workers, and the rows D, E and F own** (Blue, 2026-12-23, on #674: "Six workers run now,
+  not three. In docs/WORKER.md, D owns S03 S04 S05 S06 S13 S14 S31 S34 S40; E owns S18 S19 S20 S47
+  S62 S69 S74; F owns S76 S77 S78 S79 S81 S82 S85 S92 S97. A, B, C and any new worker never take
+  those rows."):
+  - **Worker D owns** S03, S04, S05, S06, S13, S14, S31, S34, S40.
+  - **Worker E owns** S18, S19, S20, S47, S62, S69, S74.
+  - **Worker F owns** S76, S77, S78, S79, S81, S82, S85, S92, S97.
+
+  A, B, C and any new worker never take those rows: they never start one, and never push to, review
+  or mark ready a PR whose title starts with one of those IDs and a colon, or the owner's own
+  plan-row PR ("Worker D: ...", "Worker E: ...", "Worker F: ..."); step 0 leaves those PRs out of
+  their work list (🤖 builder's reading: "take those rows" covers the rows' PRs too).
+  `.github/scripts/dispatch.js` (`OWNED_ROWS`) keeps the same list; change both together.
 - **Sensitive PRs get the final security check** (D-156; Blue, 2026-12-17: "we gotta fix this.").
   A PR that touches a sensitive area (AGENTS.md "Sensitive areas") is `READY TO MERGE` only after a
   fresh `security-reviewer` run over its whole diff, on its latest head, finds no high or medium
@@ -29,8 +42,7 @@ instructions.
 
 ## The stored prompt
 
-Each worker routine's stored prompt is only this, with `<X>` its letter (A, B or C) and its clock
-(:07, :27 or :47):
+Each worker routine's stored prompt is only this, with `<X>` its letter (A to F, or a later one):
 
 ```text
 You are Mako worker <X>, one scheduled cloud run, for ABlueAI/AgentCommandCenter. Follow
@@ -54,8 +66,9 @@ none." Do this first, before reading any other file.
    b. Weekend items R1 to R5 below that have no PR, open or merged, from a branch in this repository
       authored by an agent login, whose title starts with that ID.
    c. Other open PRs from branches in this repository, authored by an agent login, that need a builder
-      step. In a and c, leave out Dependabot PRs, the sweeper's "Sweeper status" PRs, and PRs
-      labelled `needs-blue` or `hold`.
+      step. In a and c, leave out Dependabot PRs, the sweeper's "Sweeper status" PRs, PRs
+      labelled `needs-blue` or `hold`, and, for every worker but their owner, the PRs of the rows
+      workers D, E and F own ("Six workers, and the rows D, E and F own" above).
    d. A PR "needs a builder step" when at least one of these holds on its latest head:
       - a check failed;
       - Codex left a review or an inline finding that nobody has answered (each one on its own: an
@@ -82,7 +95,8 @@ none." Do this first, before reading any other file.
    same claim rule as worker A"). The worker reads the brief (`node scripts/brain.js brief`) and
    takes the first `READY` plan row in plan order whose Needs are all merged and that no open PR
    claims (AGENTS.md "How work flows" step 1, building ahead only where step 2 allows), then open
-   issues in the order AGENTS.md "Build lanes" gives; never R6 or R7 (D-158). It skips a row whose
+   issues in the order AGENTS.md "Build lanes" gives; never R6 or R7 (D-158), and never a row
+   another worker owns (D, E and F's rows above). It skips a row whose
    design Blue is holding, or whose open questions a `needs-blue` PR asks, and starts at most one new
    row or issue per run.
    - **An `IN PROGRESS` row with no open PR** (Blue, 2026-12-22, on #674: "Treat a plan row marked
@@ -129,7 +143,10 @@ check; and the depth check at the top of each new build or plan PR.
 
 ## Hard limits
 
-- At most 8 pushes in one run.
+- At most 4 pushes in one run, and none once the agent account has 20 pushes in the last hour
+  (count them as AGENTS.md "Agent-account pacing" says, before each push) (Blue, 2026-12-23, on
+  #674: "Every worker: at most 4 pushes per run, and none once the account has 20 pushes in the last
+  hour.").
 - Agent-account pacing (AGENTS.md, hard rule 4): count before you write; at most 24 pushes and 120
   writes an hour across every session; stop at the first rate-limit signal.
 - Never merge. Never push to `main`. Never write Codex's handle. Never change repository settings.
