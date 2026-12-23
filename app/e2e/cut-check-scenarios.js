@@ -737,8 +737,14 @@ const SCENARIOS = [
       ctx.check('the pane is gone', panes === 0, `${panes} pane(s)`);
       ctx.check('nothing was sent to Claude (claude ran only for its sign-in check)',
         stubCalls().filter((c) => c.name === 'claude').every((c) => /\bauth status --json\b/.test(c.args)), JSON.stringify(stubCalls()));
-      const errs = await mainErrors(m);
-      ctx.check('no [main error] line in Logs (a cancel by the user is not an error)', errs.length === 0, errs.join(' | '));
+      // main's timing log (tlog) writes every line as a [main error] line, the successful tree kill
+      // too. That one line, for one pane, is what closing the pane should log; nothing else is excused.
+      const KILLED = /^\[main error\] \[TIMING \+\d+ms\] \[process-tree\] pane close: tree killed for 1 pane\(s\)$/;
+      const log = await m.log();
+      ctx.check('Logs say the downloader\'s process tree was killed, once ("[process-tree] pane close: tree killed for 1 pane(s)")',
+        log.split(/\r?\n/).filter((l) => KILLED.test(l)).length === 1, log.slice(-400));
+      const errs = await mainErrors(m, [KILLED]);
+      ctx.check('no other [main error] line in Logs (a cancel by the user is not an error)', errs.length === 0, errs.join(' | '));
       ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
     },
   },
