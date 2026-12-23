@@ -197,15 +197,75 @@ function harness(over = {}) {
     assert(boxes.length === 1 && t.document.ids.appsList.textContent === '<img src=x onerror=alert(1)>', 'render: labels are plain text; a malformed id is skipped');
   }
 
+  // ---- Blue's first use, in his order (2026-12-22): tick first, then paste, then Open -------------
+  {
+    const t = harness();
+    t.main.choice = { ok: true, state: 'none', notice: null, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }], driveFolderId: null };
+    await t.view.refresh();
+    assert(/in any order/.test(t.document.ids.appsStatus.textContent), 'first use: a new project says the three steps work in any order');
+    const [box] = t.document.ids.appsList.querySelectorAll('input[type="checkbox"]');
+    box.checked = true; box.fire('change');
+    await settle(); await settle();
+    assert(box.checked && t.calls.save.length === 0, 'first use: ticking Google Drive before the link keeps the tick and sends nothing yet');
+    assert(/^Next: paste the link/.test(t.document.ids.appsStatus.textContent) && !/error/.test(t.document.ids.appsStatus.className),
+      'first use: the screen says the next step, not a red refusal');
+    t.document.ids.appsPaneOpen.fire('click');
+    await settle(); await settle();
+    assert(t.calls.open.length === 0 && t.calls.save.length === 0 && /^Next: paste the link/.test(t.document.ids.appsStatus.textContent),
+      'first use: Open before the link says the next step and opens nothing');
+    t.document.ids.appsDriveLink.value = `https://drive.google.com/drive/folders/${FOLDER}`; // pasted, no Enter
+    t.document.ids.appsPaneOpen.fire('click');
+    for (let i = 0; i < 5; i += 1) await settle();
+    assert(t.calls.save.length === 1 && t.calls.save[0].apps.join() === 'google-drive' && t.calls.save[0].driveFolderLink.endsWith(FOLDER),
+      'first use: Open saves the tick and the pasted link together');
+    assert(t.calls.open.length === 1 && /Apps pane open/.test(t.document.ids.appsStatus.textContent), 'first use: then the pane opens');
+  }
+  // The other order: paste first, then tick, then Open.
+  {
+    const t = harness();
+    t.main.choice = { ok: true, state: 'none', notice: null, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }], driveFolderId: null };
+    await t.view.refresh();
+    t.document.ids.appsDriveLink.value = `https://drive.google.com/drive/folders/${FOLDER}`;
+    const [box] = t.document.ids.appsList.querySelectorAll('input[type="checkbox"]');
+    box.checked = true; box.fire('change');
+    for (let i = 0; i < 4; i += 1) await settle();
+    assert(t.calls.save.length === 1 && t.calls.save[0].apps.join() === 'google-drive', 'other order: paste then tick saves both');
+    t.document.ids.appsPaneOpen.fire('click');
+    for (let i = 0; i < 4; i += 1) await settle();
+    assert(t.calls.open.length === 1 && t.calls.save.length === 1, 'other order: Open opens without saving again');
+  }
+  // The screen's two lines about the Google account (index.html).
+  {
+    const html = require('fs').readFileSync(require('path').join(__dirname, 'index.html'), 'utf8');
+    assert(/id="appsDriveFirst"[^>]*>First link Google Drive in your Claude account: https:\/\/claude\.ai\/customize\/connectors</.test(html),
+      'screen: says Google Drive must be linked in Claude first, with the address');
+    assert(/id="appsDriveAccount"[^>]*>Link the agents' own Google account there, not yours: the pane can read everything in the linked account\.</.test(html),
+      'screen: says to link the agents\' own Google account, because the pane can read everything in it');
+    const box = html.slice(html.indexOf('class="group connected-apps"'), html.indexOf('id="appsStatus"'));
+    assert(!/checks|verif/i.test(box.replace(/<!--[\s\S]*?-->/g, '')), 'screen: never says Mako checks which account is linked');
+  }
+
   // ---- the header tag -----------------------------------------------------------------------------
   {
-    const off = H.describeAppsTag({});
-    assert(off.text === 'apps off' && /apps-off/.test(off.cls), 'header: every ordinary pane says "apps off"');
+    const off = H.describeAppsTag({ startsClaude: true });
+    assert(off.text === 'apps off' && /apps-off/.test(off.cls), 'header: a pane that starts Claude Code says "apps off"');
+    // Blue's first use, 2026-12-22: Codex panes said "apps off", though Mako turns nothing off there.
+    assert(H.describeAppsTag({}) === null && H.describeAppsTag({ startsClaude: 'yes' }) === null, 'header: a pane that starts no Claude Code gets no apps tag');
+    const sc = H.startsClaude;
+    assert(sc({ cli: 'claude' }) && sc({ role: 'builder', cli: 'claude' }) && sc({ role: 'video-scout', claudeVideoScout: true }),
+      'header: a bare Claude pane, a role and the Claude Video Scout start Claude Code');
+    assert(!sc({ cli: 'codex' }) && !sc({ cli: 'gemini' }) && !sc({ cli: null }) && !sc({}) && !sc({ role: 'video-scout', videoScout: true }),
+      'header: Codex, Gemini, a shell and the Gemini Video Scout do not (no "apps off" there)');
+    {
+      const appSrc = require('fs').readFileSync(require('path').join(__dirname, 'app.js'), 'utf8');
+      assert(/startsClaude: window\.ccPaneHeader\.startsClaude\(\{ cli, role, videoScout: opts\.videoScout === true, claudeVideoScout: !!claudeVideoScout \}\)/.test(appSrc)
+        && /\.\.\.\(appsTag \? \[appsTag\] : \[\]\)/.test(appSrc), 'header: app.js asks startsClaude and mounts no tag when there is none');
+    }
     const starting = H.describeAppsTag({ appsPane: true });
     assert(starting.text === 'apps: starting' && /apps-on/.test(starting.cls), 'header: an apps pane says it is starting');
     const on = H.describeAppsTag({ appsPane: true, apps: ['Google Drive'] });
     assert(on.text === 'apps: Google Drive', 'header: an apps pane names its apps');
-    assert(H.describeAppsTag({ appsPane: 'true', apps: ['Google Drive'] }).text === 'apps off', 'header: only a strict apps pane shows apps on');
+    assert(H.describeAppsTag({ appsPane: 'true', apps: ['Google Drive'], startsClaude: true }).text === 'apps off', 'header: only a strict apps pane shows apps on');
     const tag = new Element('span'); tag.className = 'pane-tag apps-tag apps-on'; tag.textContent = 'apps: starting';
     const head = { querySelector: (sel) => (sel === '.apps-tag' ? tag : null) };
     assert(H.markApps(head, ['Google Drive']) && tag.textContent === 'apps: Google Drive' && /apps-on/.test(tag.className), 'header: main\'s answer names the apps');

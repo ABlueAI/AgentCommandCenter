@@ -8,11 +8,14 @@
 // environment names that matter) and stays running like an interactive session. No real connector,
 // no network, no Claude sign-in.
 //
-// It checks: the Connected apps screen draws; a script's click (no real input) can neither save a
-// choice nor open the pane; Blue's real clicks save the choice and open the pane; the header names
+// It checks: the Connected apps screen draws, with its two lines on the Google account; a script's
+// click (no real input) can neither save a choice nor open the pane; Blue's first use in his order
+// (tick, paste the link, click Open; a picture of each step) saves the choice and opens the pane;
+// Claude Code's trust entry covers the pane's folder and nothing wider; the header names
 // the apps that are on; the launch line has only ToolSearch, no browser, and
 // none of the off switches, with S99's guard; the pane runs in a Mako-owned folder with no token
-// and no saved prompt history; and closing the pane removes its list and folder.
+// and no saved prompt history; closing the pane removes its list and folder; and a shell pane shows
+// no apps tag.
 
 const fs = require('fs');
 const path = require('path');
@@ -40,7 +43,7 @@ function prepareAppsPaneProfile(profile) {
   const wrapper = path.join(bin, windows ? 'claude-apps.cmd' : 'claude-apps');
   fs.copyFileSync(path.join(__dirname, 'stubs', windows ? 'claude-apps.cmd' : 'claude-apps'), wrapper);
   if (!windows) fs.chmodSync(wrapper, 0o755);
-  return { projects, repo, stub: wrapper, stubLog: path.join(bin, 'apps-stub.log') };
+  return { home: profile, projects, repo, stub: wrapper, stubLog: path.join(bin, 'apps-stub.log') };
 }
 
 async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifactsDir }) {
@@ -77,39 +80,59 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
   catch { fail('"Open apps pane" is not enabled for the selected project'); }
   if (await box.isChecked()) fail('a new project starts with Google Drive ticked');
 
-  // 2. A script's click is not Blue's: no save.
+  const shot = async (name) => {
+    if (!artifactsDir) return;
+    try { fs.mkdirSync(artifactsDir, { recursive: true }); await page.screenshot({ path: path.join(artifactsDir, name), timeout: 10000 }); }
+    catch (e) { fail(`screenshot ${name}: ${oneLine(e)}`); }
+  };
+  await shot('apps-step-0-screen.png');
+  const profileFiles = () => (fs.existsSync(path.join(userData, 'connected-apps'))
+    ? fs.readdirSync(path.join(userData, 'connected-apps')).filter((f) => f.startsWith('profile-')) : []);
+  const panes = () => page.evaluate(() => document.querySelectorAll('.term-pane').length);
+
+  // The screen says Drive must be linked in Claude first, and to link the agents' own account.
+  const notes = await page.evaluate(() => ['appsDriveFirst', 'appsDriveAccount'].map((id) => {
+    const n = document.getElementById(id); return n && n.offsetParent !== null ? n.textContent : null;
+  }));
+  if (!notes[0] || !notes[0].includes('https://claude.ai/customize/connectors')) fail(`the screen does not say to link Google Drive in Claude first (${notes[0]})`);
+  if (!notes[1] || !/agents' own Google account/.test(notes[1])) fail(`the screen does not say to link the agents' own Google account (${notes[1]})`);
+
+  // 2. A script's click is not Blue's: no save. (The link is filled first, so the tick is sent.)
+  await page.fill('#appsDriveLink', `https://drive.google.com/drive/folders/${FOLDER_ID}`);
   await page.evaluate(() => {
     const b = document.querySelector('#appsList input[data-app="google-drive"]');
     b.checked = true; b.dispatchEvent(new Event('change'));
   });
   await waitStatus(/your own click/, 'a script\'s tick was not refused');
-  const profileFiles = () => (fs.existsSync(path.join(userData, 'connected-apps'))
-    ? fs.readdirSync(path.join(userData, 'connected-apps')).filter((f) => f.startsWith('profile-')) : []);
   if (profileFiles().length !== 0) fail('a script\'s tick saved a choice');
+  // The refusal reloads the saved choice: nothing ticked, no link.
+  try { await page.waitForFunction(() => !document.querySelector('#appsList input[data-app="google-drive"]').checked && document.getElementById('appsDriveLink').value === '', null, { timeout: STEP_MS }); }
+  catch { fail('the refused tick was not undone on the screen'); }
 
-  // 3. Blue's real input saves: the folder link (Enter), then the tick (a click).
-  await page.fill('#appsDriveLink', `https://drive.google.com/drive/folders/${FOLDER_ID}`);
-  await page.press('#appsDriveLink', 'Enter');
-  await waitStatus(/Saved/, 'Enter in the folder link did not save it');
-  await box.click();
-  await waitStatus(/Saved\. Open an apps pane/, 'a real tick did not save Google Drive');
-  if (profileFiles().length !== 1) fail(`the choice is not one file in Mako's user data (${profileFiles().length})`);
-
-  // 4. A script's click on the button opens nothing.
-  const panes = () => page.evaluate(() => document.querySelectorAll('.term-pane').length);
+  // 3. A script's click on the button opens nothing.
   const before = await panes();
-  await page.waitForTimeout(3500); // past the gesture window of the real clicks above
+  await page.waitForTimeout(3500); // past the gesture window of any real input above
   await page.evaluate(() => document.getElementById('appsPaneOpen').click());
   await waitStatus(/your own click on "Open apps pane"/, 'a script\'s click on the button was not refused');
   await page.waitForTimeout(500);
   if (fs.existsSync(prepared.stubLog)) fail('a script\'s click started Claude Code');
   if ((await panes()) !== before) fail('a script\'s click left a pane behind');
 
-  // 5. Blue's click opens it.
+  // 4. Blue's first use, in his order (2026-12-22): tick Google Drive first, then paste the folder
+  // link (no Enter), then click Open apps pane. Each step is a picture.
+  await box.click();
+  await waitStatus(/^Next: paste the link/, 'ticking Google Drive first did not say the next step');
+  if (!(await box.isChecked())) fail('ticking Google Drive before the link unticked it');
+  if (await page.evaluate(() => /error/.test(document.getElementById('appsStatus').className))) fail('ticking Google Drive first shows a red message');
+  await shot('apps-step-1-tick.png');
+  await page.fill('#appsDriveLink', `https://drive.google.com/drive/folders/${FOLDER_ID}`);
+  await shot('apps-step-2-paste.png');
   await page.locator('#appsPaneOpen').click();
   try {
     await page.waitForFunction(() => [...document.querySelectorAll('.apps-tag.apps-on')].some((n) => n.textContent === 'apps: Google Drive'), null, { timeout: STEP_MS });
   } catch { fail(`the pane header does not name Google Drive (status: "${await status()}")`); }
+  if (profileFiles().length !== 1) fail(`the choice is not one file in Mako's user data (${profileFiles().length})`);
+  await shot('apps-step-3-open.png');
   let call = null;
   const end = Date.now() + STEP_MS;
   while (!call && Date.now() < end) {
@@ -146,10 +169,22 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
   if (call.env.GH_TOKEN !== null || call.env.GIT_CONFIG_COUNT !== null) fail('the apps pane has a token or a git identity');
   if (call.env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB !== '1') fail('the env scrub is off');
 
-  if (artifactsDir) {
-    try { fs.mkdirSync(artifactsDir, { recursive: true }); await page.screenshot({ path: path.join(artifactsDir, 'apps-pane.png'), timeout: 10000 }); }
-    catch (e) { fail(`screenshot: ${oneLine(e)}`); }
-  }
+  // Claude Code's folder trust: one entry for the parent rooms folder (it covers each pane's own
+  // folder), so no "do you trust this folder?" (Blue's first use). The stand-in never asks, so the
+  // written entry is what is checked, in the smoke's own home folder.
+  try {
+    const claudeJson = JSON.parse(fs.readFileSync(path.join(prepared.home, '.claude.json'), 'utf8'));
+    const keys = Object.keys(claudeJson.projects || {});
+    const roomsKey = rooms.replace(/\\/g, '/');
+    const realKey = fs.realpathSync(rooms).replace(/\\/g, '/');
+    if (!keys.includes(roomsKey) && !keys.includes(realKey)) fail(`no trust entry for the rooms folder (${keys.join(' | ')})`);
+    for (const k of keys) {
+      if (k !== roomsKey && k !== realKey) fail(`a trust entry for something else: ${k}`);
+      else if (claudeJson.projects[k].hasTrustDialogAccepted !== true) fail(`the trust entry ${k} is not accepted`);
+    }
+    const cwdKey = call.cwd.replace(/\\/g, '/');
+    if (!cwdKey.startsWith(`${roomsKey}/`) && !fs.realpathSync(call.cwd).replace(/\\/g, '/').startsWith(`${realKey}/`)) fail('the pane\'s folder is not inside the trusted rooms folder');
+  } catch (e) { fail(`the trust entry: ${oneLine(e)}`); }
 
   // 6. Closing ends it.
   const live = path.join(userData, 'connected-apps', 'live');
@@ -161,18 +196,23 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
     if (fs.readdirSync(live).length || fs.readdirSync(rooms).length) fail('closing the pane left its list or folder');
   } catch (e) { fail(`closing the pane: ${oneLine(e)}`); }
 
-  // 7. Every other pane says "apps off" in its header (seen as it is drawn, so a shell that can't
-  // start on this OS still counts: the header is built before the start).
+  // 7. A shell pane says nothing about apps: Mako turns nothing off there (Blue's first use: Codex
+  // panes said "apps off"). Seen as it is drawn, so a shell that can't start on this OS still counts.
   try {
     await page.evaluate(() => {
-      window.__makoAppsOffSeen = false;
-      const seen = () => [...document.querySelectorAll('.term-pane .apps-tag.apps-off')].some((n) => n.textContent === 'apps off');
-      new MutationObserver(() => { if (seen()) window.__makoAppsOffSeen = true; }).observe(document.body, { childList: true, subtree: true });
+      window.__makoShellHead = null;
+      const look = () => {
+        const heads = [...document.querySelectorAll('.term-pane .term-head')].filter((h) => !h.querySelector('.apps-tag.apps-on'));
+        if (heads.length) window.__makoShellHead = { tags: heads.map((h) => h.querySelectorAll('.apps-tag').length) };
+      };
+      new MutationObserver(look).observe(document.body, { childList: true, subtree: true });
     });
     await page.locator('#newTermShell').click();
-    await page.waitForFunction(() => window.__makoAppsOffSeen === true, null, { timeout: STEP_MS });
-    if (artifactsDir) await page.screenshot({ path: path.join(artifactsDir, 'apps-off-pane.png'), timeout: 10000 }).catch(() => {});
-  } catch (e) { fail(`a shell pane's header does not say "apps off" (${oneLine(e)})`); }
+    await page.waitForFunction(() => window.__makoShellHead !== null, null, { timeout: STEP_MS });
+    const seen = await page.evaluate(() => window.__makoShellHead);
+    if (seen.tags.some((n) => n !== 0)) fail('a shell pane\'s header shows an apps tag');
+    await shot('apps-shell-no-tag.png');
+  } catch (e) { fail(`a shell pane's header (${oneLine(e)})`); }
   return failures;
 }
 

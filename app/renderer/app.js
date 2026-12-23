@@ -618,9 +618,11 @@ async function openInAppTerminal(opts = {}) {
     const headerOpts = { cli, readOnly: role ? ROLES[role].readOnly === true : false, fenced: role ? ROLES[role].fenced === true : false, authority: state.authority, branch: wt && wt.branch ? wt.branch : '' };
     // S96: every header names the apps that are on, or says "apps off". The apps pane has no
     // authority level (its own tool list is its fence), so it shows only its apps.
-    const appsTag = window.ccPaneHeader.describeAppsTag({ appsPane: appsPane !== null });
+    // Only where it is true: no "apps off" on a shell, Codex or Gemini pane (pane-header.js).
+    const appsTag = window.ccPaneHeader.describeAppsTag({ appsPane: appsPane !== null,
+      startsClaude: window.ccPaneHeader.startsClaude({ cli, role, videoScout: opts.videoScout === true, claudeVideoScout: !!claudeVideoScout }) });
     window.ccPaneHeader.mountTags(document, pane.querySelector('.term-head'),
-      appsPane ? [appsTag] : [...window.ccPaneHeader.describeTags(headerOpts), appsTag]);
+      appsPane ? [appsTag] : [...window.ccPaneHeader.describeTags(headerOpts), ...(appsTag ? [appsTag] : [])]);
     // #503: a High launch says in the Logs tab that Claude Code starts it in default mode.
     authorityNotice = window.ccPaneHeader.launchNotice(headerOpts);
     if (appsPane) authorityNotice = null; // the apps pane has no authority level

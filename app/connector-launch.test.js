@@ -125,7 +125,9 @@ const guard = {
   assert(effortAt !== -1 && launch.flags[effortAt + 1] === 'medium' && launch.flags.indexOf('--effort', effortAt + 1) === -1,
     'apps pane: Mako passes one effort level, medium (AGENTS.md: effort on every launch)');
   for (const tool of ['Read', 'Glob', 'Grep', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'Agent', 'Task', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit',
-    'SendMessage', 'PushNotification', 'ReadMcpResourceTool', 'ListMcpResourcesTool', 'McpEvents', 'SlashCommand', 'Workflow']) {
+    'SendMessage', 'PushNotification', 'ReadMcpResourceTool', 'ListMcpResourcesTool', 'McpEvents', 'SlashCommand', 'Workflow',
+    // Every built-in tool that can publish (Blue's first use, 2026-12-22).
+    'SendUserFile', 'RemoteTrigger', 'Artifact', 'ArtifactComments', 'ArtifactData', 'ArtifactCheck', 'SavePlugin']) {
     assert(s.permissions.deny.includes(tool) && !launch.flags[toolsAt + 1].split(',').includes(tool), `apps pane: ${tool} is denied by bare name and not in --tools`);
   }
   assert(policy.neverToolDenyRules().every((r) => s.permissions.deny.includes(r)), 'apps pane: S99\'s never-allowed tool rules are the second wall');

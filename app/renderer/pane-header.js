@@ -118,13 +118,25 @@
     const names = Array.isArray(labels) ? labels.map((l) => clean(l, 40)).filter(Boolean) : [];
     return names.length ? clean(`apps: ${names.join(', ')}`, MAX_APPS_TEXT) : '';
   }
+  // "apps off" only where Mako turns them off: a pane that starts Claude Code (a role, a bare
+  // Claude pane, the Claude Video Scout). A shell, Codex, Gemini or the Gemini Video Scout gets no
+  // apps tag, because Mako switches nothing off there (Blue's first use, 2026-12-22). Returns null
+  // for those.
   function describeAppsTag(opts) {
     const o = opts || {};
     if (o.appsPane === true) {
       const text = appsText(o.apps);
       return { cls: 'apps-tag apps-on', text: text || 'apps: starting', title: text ? `${APPS_ON_TITLE} (${appsText(o.apps).slice(6)})` : 'The apps pane is starting' };
     }
+    if (o.startsClaude !== true) return null;
     return { cls: 'apps-tag apps-off', text: 'apps off', title: APPS_OFF_TITLE };
+  }
+  // Does this launch start Claude Code with apps off? The same cases as main.js appsOffDefinition:
+  // a role (never the Gemini Video Scout), a bare `claude` pane, or the Claude Video Scout.
+  function startsClaude(opts) {
+    const o = opts || {};
+    if (o.videoScout === true) return false;
+    return o.claudeVideoScout === true || (typeof o.role === 'string' && o.role !== '') || o.cli === 'claude';
   }
   // After main starts the apps pane: its tag names the apps main turned on. Returns true when found.
   function markApps(head, labels) {
@@ -138,7 +150,7 @@
     return true;
   }
 
-  const api = { APPS_OFF_TITLE, APPS_ON_TITLE, describeAppsTag, markApps, AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, SWITCHED_TITLE, NOT_SWITCHED_PREFIX, MAX_BRANCH, describeTags, mountTags, launchNotice, markModeSwitch };
+  const api = { APPS_OFF_TITLE, APPS_ON_TITLE, describeAppsTag, markApps, startsClaude, AUTHORITY_TEXT, AUTHORITY_TITLE, HIGH_LAUNCH_NOTICE, SWITCHED_TITLE, NOT_SWITCHED_PREFIX, MAX_BRANCH, describeTags, mountTags, launchNotice, markModeSwitch };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccPaneHeader = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);

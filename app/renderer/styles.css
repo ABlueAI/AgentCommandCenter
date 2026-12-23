@@ -189,6 +189,9 @@ select {
 .apps-status-ok { color: var(--accent); }
 .apps-status-warn { color: var(--mk-composer-ink, #f0c060); }
 .apps-status-error { color: var(--danger); }
+.apps-status-hint { color: var(--fg, inherit); }
+.apps-note { margin: 0; color: var(--muted); font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; user-select: text; }
+.apps-note-warn { color: var(--mk-composer-ink, #f0c060); }
 
 /* ---- controlled-run turn admission bar (Terminals tab) ----
    The host is EMPTY unless a controlled run is configured, and an empty flex/blank div occupies no

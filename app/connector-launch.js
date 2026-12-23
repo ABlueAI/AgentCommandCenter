@@ -47,6 +47,9 @@ const APPS_PANE_DENY = Object.freeze([
   'Agent', 'Task', 'TaskCreate', 'TaskGet', 'TaskList', 'TaskUpdate', 'TaskStop', 'TaskOutput',
   'Skill', 'SlashCommand', 'Workflow',
   'SendMessage', 'PushNotification', 'SendUserFile', 'RemoteTrigger',
+  // The built-in tools that publish a page or a file to claude.ai (the artifact tools, and saving a
+  // plugin), named so the pane's "no publishing" holds by name too (Blue's first use, 2026-12-22).
+  'Artifact', 'ArtifactComments', 'ArtifactData', 'ArtifactCheck', 'SavePlugin',
   'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup',
   'EnterWorktree', 'ExitWorktree', 'EnterPlanMode', 'ExitPlanMode', 'TodoWrite',
   'ReadMcpResourceTool', 'ListMcpResourcesTool', 'McpEvents',

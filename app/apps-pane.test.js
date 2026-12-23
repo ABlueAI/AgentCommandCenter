@@ -33,7 +33,7 @@ const GUARD = Buffer.from('// stand-in guard\n');
 
 function make(over = {}) {
   let clock = 1000000;
-  const state = { selected: repo, version: '2.1.355 (Claude Code)\n' };
+  const state = { selected: repo, version: '2.1.355 (Claude Code)\n', trusted: [] };
   const pane = createAppsPane({
     userDataDir: userData,
     profiles, policy, connectorLaunch,
@@ -44,6 +44,7 @@ function make(over = {}) {
     resolveNode: () => ({ ok: true, exe: 'C:\\node\\node.exe' }),
     resolveClaude: () => ({ ok: true, exe: 'C:\\claude\\claude.exe' }),
     readClaudeVersion: async () => state.version,
+    trustFolder: async (dir) => { state.trusted.push(dir); },
     selectedRepo: () => state.selected,
     projectsRoot: () => projectsRoot,
     now: () => clock,
@@ -152,6 +153,10 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     assert(fs.readFileSync(m[2]).equals(GUARD) && !m[2].startsWith(room) && !m[3].startsWith(room) && !list.logFile.startsWith(room),
       'open: the guard copy, its list and its log live outside the pane\'s folder (it can\'t read or write them)');
     assert(r.labels.join() === 'Google Drive', 'open: the header gets the apps that are on');
+    // Blue's first use, 2026-12-22: every opening asked "do you trust this folder?". The parent
+    // rooms folder is trusted once per opening, and nothing wider (its key covers its subfolders).
+    assert(t.state.trusted.length === 1 && t.state.trusted[0] === path.join(userData, 'connected-apps', 'rooms')
+      && path.dirname(room) === t.state.trusted[0], 'open: Claude Code\'s trust is written for the parent rooms folder, the pane\'s folder\'s parent, and nothing wider');
     const again = await t.pane.prepare(req(), 'apps-pty7');
     assert(!again.ok && /already open/.test(again.error), 'open: one pane id opens once');
 
@@ -184,12 +189,16 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
       ['an old Claude Code', { readClaudeVersion: async () => '2.1.351 (Claude Code)' }, /older than 2\.1\.352/],
       ['an unreadable version', { readClaudeVersion: async () => { throw new Error('timeout'); } }, /couldn't read/],
       ['a garbled version', { readClaudeVersion: async () => 'claude, probably' }, /couldn't read/],
+      ['no trust writer', { trustFolder: undefined }, /trusted in Claude Code/],
+      ['a trust entry that can\'t be written', { trustFolder: async () => { throw Object.assign(new Error('x'), { code: 'UNPARSEABLE' }); } }, /trusted in Claude Code \(UNPARSEABLE\)/],
     ];
     for (const [label, over, re] of cases) {
       const t = make(over);
       const r = await t.pane.prepare(req(), 'apps-pty9');
       assert(!r.ok && re.test(r.error), `fail closed: ${label} refuses ("${r.error}")`);
       assert(fs.readdirSync(path.join(userData, 'connected-apps', 'live')).length === 0, `fail closed: ${label} leaves no list behind`);
+      const roomsNow = path.join(userData, 'connected-apps', 'rooms');
+      assert(!fs.existsSync(roomsNow) || fs.readdirSync(roomsNow).length === 0, `fail closed: ${label} leaves no pane folder behind`);
     }
     const t = make();
     for (const [label, bad] of [

@@ -10,6 +10,8 @@
   // IIFE: classic <script> files share one global scope.
 
   const DRIVE_FOLDER_URL = 'https://drive.google.com/drive/folders/';
+  const DRIVE_APP = 'google-drive';
+  const NEXT_LINK = 'Next: paste the link of the Drive folder drafts go to, then click Open apps pane.';
   const MAX_TEXT = 300;
 
   function clean(text, max) {
@@ -67,7 +69,7 @@
         box.type = 'checkbox';
         box.checked = app.ticked === true;
         box.setAttribute('data-app', app.id);
-        box.addEventListener('change', () => { void save(); });
+        box.addEventListener('change', () => { void onTick(); });
         const name = doc.createElement('span');
         name.className = 'apps-name';
         name.textContent = clean(app.label, 40);
@@ -97,13 +99,40 @@
       const link = el('appsDriveLink');
       if (link) link.value = folderLink(saved.driveFolderId);
       setEnabled(busyFor !== repo);
-      if (res.state === 'ok' || res.state === 'none') status(saved.apps.length ? '' : 'Apps are off. Tick an app to use it in an apps pane.');
+      if (res.state === 'ok' || res.state === 'none') status(saved.apps.length ? '' : 'Apps are off. Tick an app, paste the Drive folder link and click Open apps pane, in any order.');
       else status(res.notice || 'The saved choice could not be read; tick the apps again.', 'warn');
     }
 
     function linkChanged() {
       const link = el('appsDriveLink');
       return !!link && link.value.trim() !== folderLink(saved.driveFolderId);
+    }
+
+    function linkText() {
+      const link = el('appsDriveLink');
+      return link ? link.value.trim() : '';
+    }
+
+    function ticksChanged() {
+      const now = ticked().slice().sort().join(',');
+      return now !== saved.apps.slice().sort().join(',');
+    }
+
+    // Blue's first use, 2026-12-22: ticking Google Drive before pasting its folder link was refused
+    // and the box unticked, and paste then Open found nothing ticked. Now any order works: a tick
+    // that still needs the folder link waits on the screen (nothing is sent), and Open saves the
+    // ticks and the link together first.
+    function needsLink() {
+      return ticked().includes(DRIVE_APP) && !linkText();
+    }
+
+    async function onTick() {
+      if (!loadedFor || busyFor === loadedFor) return false;
+      if (needsLink()) {
+        status(NEXT_LINK, 'hint');
+        return false;
+      }
+      return save();
     }
 
     async function save() {
@@ -141,8 +170,9 @@
     async function open() {
       const repo = loadedFor;
       if (!repo) return;
-      // An edited folder link is saved first (the same click allows one save and one open).
-      if (linkChanged() && !(await save())) return;
+      if (needsLink()) { status(NEXT_LINK, 'hint'); return; }
+      // Edited ticks or folder link are saved first (the same click allows one save and one open).
+      if ((linkChanged() || ticksChanged()) && !(await save())) return;
       if (repo !== loadedFor) return; // another project was selected while the link was saved
       status('Opening the apps pane…');
       let res;
@@ -160,10 +190,10 @@
       // Mount can run after the first refresh, so it never turns them off again.
     }
 
-    return { mount, refresh, save, open, ticked };
+    return { mount, refresh, save, open, ticked, onTick };
   }
 
-  const api = { DRIVE_FOLDER_URL, createAppsView };
+  const api = { DRIVE_APP, DRIVE_FOLDER_URL, NEXT_LINK, createAppsView };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccAppsView = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);

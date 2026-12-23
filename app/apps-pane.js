@@ -13,7 +13,8 @@
 //
 // Fail closed: a damaged or missing choice, no ticked app, a missing guard or node, a Claude Code
 // older than connector-launch.MIN_CLAUDE_VERSION (or one whose version can't be read), or a folder
-// Mako can't make outside every repository refuses, with one plain sentence.
+// Mako can't make outside every repository refuses, with one plain sentence. So does a trust entry
+// Mako can't write (Claude Code would ask "do you trust this folder?" on every opening otherwise).
 
 const path = require('node:path');
 
@@ -33,7 +34,7 @@ function exactKeys(value, keys) {
 function createAppsPane(deps) {
   const {
     userDataDir, profiles, policy, connectorLaunch, fsx, sha256, randomHex,
-    guardSource, resolveNode, resolveClaude, readClaudeVersion,
+    guardSource, resolveNode, resolveClaude, readClaudeVersion, trustFolder,
     selectedRepo, projectsRoot, platform = process.platform, now = () => Date.now(),
   } = deps;
   const fold = (p) => (platform === 'win32' ? p.toLowerCase() : p);
@@ -190,6 +191,14 @@ function createAppsPane(deps) {
       if (!versionCheck.ok) refuse(versionCheck.reason);
 
       makeFolders(project);
+      // Claude Code asks "do you trust this folder?" in a folder it has no entry for, and each pane
+      // gets a new one. One entry for the parent `rooms` folder covers them all (app/claude-trust.js),
+      // and nothing wider. It is written before every open, so an entry Claude Code dropped returns.
+      if (typeof trustFolder !== 'function') refuse("Mako can't mark the apps pane's folder as trusted in Claude Code, so the apps pane stays closed.");
+      try { await trustFolder(roomsDir); } catch (error) {
+        const code = error && error.code ? String(error.code).slice(0, 40) : 'error';
+        refuse(`Mako couldn't mark the apps pane's folder as trusted in Claude Code (${code}), so the apps pane stays closed.`);
+      }
       const tag = `${paneKey}-${randomHex()}`;
       const dir = path.join(roomsDir, tag);
       fsx.mkdirSync(dir); // a fresh, empty folder: it fails if the name exists

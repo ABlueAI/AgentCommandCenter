@@ -3042,6 +3042,33 @@ const CONNECTOR_GUARD = path.join(SCRIPTS_DIR, 'hooks', 'connector-guard.js');
 let connectorGuardSource = null;
 try { connectorGuardSource = fs.readFileSync(CONNECTOR_GUARD); }
 catch { noteCredential('apps pane: the connected-apps guard (scripts/hooks/connector-guard.js) is missing'); }
+// Claude Code's folder trust for the apps pane's `rooms` folder (app/claude-trust.js): the same
+// lock, read inside it, and unique temp file then rename as ensure-output-dir's sandbox entry, so
+// parallel launches never drop each other's entries. Unreadable JSON refuses (code UNPARSEABLE).
+const claudeTrust = require('./claude-trust');
+async function pretrustFolder(dir) {
+  const claudeJsonPath = path.join(process.env.USERPROFILE || app.getPath('home'), '.claude.json');
+  let release;
+  const prev = claudeJsonLock;
+  claudeJsonLock = new Promise((res) => { release = res; });
+  let tmp;
+  try {
+    await prev;
+    let real = dir;
+    try { real = fs.realpathSync.native(dir); } catch { real = dir; }
+    const raw = fs.existsSync(claudeJsonPath) ? fs.readFileSync(claudeJsonPath, 'utf8') : null;
+    const text = claudeTrust.withTrust(raw, [dir, real]);
+    tmp = `${claudeJsonPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, text, 'utf8');
+    fs.renameSync(tmp, claudeJsonPath);
+    tmp = null;
+  } catch (error) {
+    if (tmp) { try { fs.rmSync(tmp, { force: true }); } catch { tlog('apps pane: could not remove a temporary trust file', 'error'); } }
+    throw error;
+  } finally {
+    release();
+  }
+}
 let appsPaneInstance = null;
 function appsPaneController() {
   appsPaneInstance ??= createAppsPane({
@@ -3061,6 +3088,7 @@ function appsPaneController() {
         env: { ...buildPtyEnv({ baseEnv: process.env, fencedRole: true, videoScout: false, paneStatusEnv: {} }) },
       }, (error, stdout) => (error ? reject(error) : resolve(String(stdout))));
     }),
+    trustFolder: (dir) => pretrustFolder(dir),
     selectedRepo: () => loadSettings().selectedRepo || '',
     projectsRoot: () => loadSettings().projectsRoot || '',
   });

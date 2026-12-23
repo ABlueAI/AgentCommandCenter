@@ -102,9 +102,15 @@
       <div class="group connected-apps" aria-labelledby="appsTitle">
         <div class="group-title" id="appsTitle">Connected apps</div>
         <div id="appsProject" class="apps-project muted small">Select a project first.</div>
+        <!-- Blue's first use, 2026-12-22: without a linked Drive the pane opened with no Drive tools and
+             said nothing. He decided on 2026-12-23: "Separate account" (D-142: agents never get his
+             personal files). Mako can't see which Google account is linked, so this says what to do
+             and never that Mako checks it. -->
+        <p id="appsDriveFirst" class="apps-note small">First link Google Drive in your Claude account: https://claude.ai/customize/connectors</p>
+        <p id="appsDriveAccount" class="apps-note apps-note-warn small">Link the agents' own Google account there, not yours: the pane can read everything in the linked account.</p>
         <div id="appsList" class="apps-list"></div>
         <label class="apps-folder" for="appsDriveLink">Drive folder for drafts</label>
-        <input id="appsDriveLink" class="apps-link" type="text" placeholder="Paste the Drive folder link, then Enter" autocomplete="off" spellcheck="false" disabled />
+        <input id="appsDriveLink" class="apps-link" type="text" placeholder="Paste the Drive folder link" autocomplete="off" spellcheck="false" disabled />
         <button id="appsPaneOpen" class="action" type="button" disabled>🔌 Open apps pane</button>
         <div id="appsStatus" class="apps-status" role="status" aria-live="polite"></div>
       </div>
