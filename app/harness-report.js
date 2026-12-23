@@ -1,6 +1,6 @@
 'use strict';
 // Reads the JSON report an Electron test harness writes to stdout (issue #765, AGR-1 of
-// docs/AUDIT-app-gate-reliability.md).
+// docs/history/AUDIT-app-gate-reliability.md).
 //
 // A harness writes one pretty-printed JSON document and exits. If a second failure path fires
 // before the process is gone (render-process-gone, then the pending loadFile rejecting), a second
