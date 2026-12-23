@@ -428,8 +428,8 @@ risk posture from the three ML runtime dependencies.
 
 **Destination and ownership — one item this branch CANNOT durably deliver.** Blue directed that these
 six be added as a named item on the Blue Helm 1.0 release-gate list, owned by **EDA-1**
-(`docs/AUDIT-SCOPE-environment-deployment.md`), each with its own reachability determination and its
-own blocks-1.0 / defer decision. That registration belongs in `BLUE-HELM-MASTER-STATUS.md`, which
+(`docs/history/AUDIT-SCOPE-environment-deployment.md`), each with its own reachability determination and its
+own blocks-1.0 / defer decision. That registration belongs in `docs/history/BLUE-HELM-MASTER-STATUS.md`, which
 this work order's § 12 lists as **Expected unchanged** — and, more decisively, this branch is
 explicitly **not authorized to merge or push** and is required to be removable by deleting it. Any
 release-gate entry written here would vanish with the branch, recreating exactly the "a phrase that

@@ -137,12 +137,17 @@ function heldPlaceholder(ref, source) {
 // A shape is { field: spec }. A spec is { type: 'boolean' }, { type: 'int', min, max } or
 // { type: 'choice', of: [...] }. Every field is required: a missing one is unreadable, never a
 // default.
+// Issue #723: fields are matched as own properties only, so a name the object prototype gives every
+// object (toString, constructor, __proto__) is neither a declared fact nor a present one; and an
+// undeclared field's name, which the worker chose, never goes into the refusal.
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 function checkFacts(shape, facts) {
   if (facts === null || typeof facts !== 'object' || Array.isArray(facts)) throw new FactsError('facts are not an object');
-  for (const k of Object.keys(facts)) if (!(k in shape)) throw new FactsError(`field ${sliceWhole(k, 40)} is not a declared fact`);
+  const undeclared = Object.keys(facts).filter((k) => !own(shape, k)).length;
+  if (undeclared) throw new FactsError(`${undeclared} field${undeclared === 1 ? ' is' : 's are'} not a declared fact`);
   const out = {};
   for (const [k, spec] of Object.entries(shape)) {
-    if (!(k in facts)) throw new FactsError(`field ${k} is missing`);
+    if (!own(facts, k)) throw new FactsError(`field ${k} is missing`);
     const v = facts[k];
     if (spec.type === 'boolean') {
       if (typeof v !== 'boolean') throw new FactsError(`field ${k} is not yes or no`);

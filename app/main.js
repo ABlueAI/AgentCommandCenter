@@ -61,7 +61,7 @@ const { defaultUsageFilePath } = require('./usage/usage-file');
 // role definition is resolved across the documented scopes and refuses when it cannot be
 // established; and the fenced-role declaration must carry the canonical fence hook and declare only
 // allowlisted tools. Admission eligibility is still derived separately (see buildAgentCommand).
-// See docs/BUILDER-HANDOFF-fence-completion.md.
+// See docs/history/BUILDER-HANDOFF-fence-completion.md.
 const { classifyPtyLaunch, KIND: LAUNCH_KIND } = require('./pty-launch-classify');
 // S10: the authority level Blue picks maps to a main-owned Claude permission mode (authority-level.js).
 const { applyAuthority, authorityArgs, modeToSwitchTo } = require('./authority-level');
@@ -2408,7 +2408,7 @@ ipcMain.handle('review-diff', async (e, req) => {
   // with a trusted line before the block that tells the Reviewer to report each one. The notices go
   // back for the renderer to show in Logs.
   let marked;
-  try { marked = spotlight.buildPrompt([spotlight.CODE_HIDDEN_LINE, { untrusted: diff, source: 'code' }]); }
+  try { marked = spotlight.buildPrompt([spotlight.codeHiddenLine(diff), { untrusted: diff, source: 'code' }]); }
   catch (e) { return { ok: false, error: `Could not mark the review diff as untrusted: ${String((e && e.message) || e)}` }; }
   const saved = marked.text + '\n';
   try { fs.writeFileSync(file, saved, 'utf8'); }
@@ -2716,12 +2716,12 @@ const composerLogIpc = createComposerLogIpc({
     return { reason: (composerRecovery && composerRecovery.readBack && composerRecovery.readBack.reason) || 'the event log is not open' };
   },
   statFile: (p) => fs.statSync(p),
-  readTail: (p, start, length) => {
+  readBytes: (p, start, length) => {
     const fd = fs.openSync(p, 'r');
     try {
       const buf = Buffer.alloc(length);
       const got = fs.readSync(fd, buf, 0, length, start);
-      return buf.toString('utf8', 0, got);
+      return buf.subarray(0, got);
     } finally {
       fs.closeSync(fd);
     }
