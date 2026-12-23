@@ -209,7 +209,15 @@ function reviewLeavesNothingOpen(body) {
   const text = String(body || '');
   if (/^[\s*_-]*no (?:critical, )?high or medium(?: findings?)? (?:is |are )?(?:still )?open\b/im.test(text)) return true;
   const later = newestRun(text.split('\n'));
-  if (later) return reviewLeavesNothingOpen(later.join('\n'));
+  if (later) {
+    // The later run's own count covers only new findings; earlier ones still open are on its
+    // "Previous findings" line ("0 fixed, 1 still open"). One above 0 keeps the review open, unless
+    // the reviewer says on that line that they are open "as expected" (#793's run 2: the TLDR fixed in
+    // the body with the comment, and LOWs), which is its call that nothing blocking stays open.
+    const previousOpen = later.some((line) => /\bprevious\b/i.test(line) && !/\bas expected\b/i.test(line)
+      && [...line.matchAll(/\b(\d+)\s+(?:still\s+)?open\b/gi)].some((m) => Number(m[1]) > 0));
+    return !previousOpen && reviewLeavesNothingOpen(later.join('\n'));
+  }
   const lines = text.split('\n');
   const counted = [];
   lines.forEach((line, i) => {
@@ -351,7 +359,9 @@ function mergeList({ open, now, conflicts = null, repo }) {
 // lastWorkerActivity: the newest push or comment by the agent account in the repository (ISO).
 // Work counts as waiting more than an hour when a PR item has had no activity for 60 minutes, or an
 // R-item still has no PR (b: unclaimed backlog waits from the moment it is listed).
-function deadMan({ work, lastWorkerActivity, lastAlertAt, now }) {
+// oldestEventAt: the oldest event the events list reached (ISO), so a null lastWorkerActivity is read
+// as "no activity since the last alert" only when that alert is inside the list's reach.
+function deadMan({ work, lastWorkerActivity, lastAlertAt, oldestEventAt = null, now }) {
   const owned = work.owned || [];
   if (!hasWork(work) && !owned.length) return null;
   const longWait = work.b.length > 0 || [...work.a, ...work.c, ...owned].some((i) => Number.isFinite(i.waitingSince) && (now - i.waitingSince) / 60000 > DEAD_MAN_MINUTES);
@@ -361,7 +371,12 @@ function deadMan({ work, lastWorkerActivity, lastAlertAt, now }) {
   // One alert per silence (Mako main, 2026-12-23: 20 alerts in 24 hours with two PRs open): once an
   // alert is posted, the next comes only after a worker was active again after it. When the events
   // list no longer reaches the last activity, there is no sign of activity since the alert either.
-  if (Number.isFinite(t(lastAlertAt)) && !(t(lastWorkerActivity) > t(lastAlertAt))) return null;
+  // When the list doesn't reach back to that alert either, activity after it can't be ruled out, so
+  // a new alert is posted (review run on 0fbed146); that alert is then inside the list's reach.
+  if (Number.isFinite(t(lastAlertAt))) {
+    if (Number.isFinite(t(lastWorkerActivity))) { if (!(t(lastWorkerActivity) > t(lastAlertAt))) return null; }
+    else if (Number.isFinite(t(oldestEventAt)) && t(oldestEventAt) <= t(lastAlertAt)) return null;
+  }
   const items = [...work.a, ...work.b, ...work.c, ...owned].map((i) => i.id).join(', ');
   const since = Number.isFinite(idle) ? `${Math.round(idle)} minutes` : 'longer than the events list reaches';
   return `${ALERT_MARKER}\nNOT READY: workers idle. Work is waiting (${items}) and the agent account has pushed or commented nothing for ${since}. Check that the worker routines are on (claude.ai routines page) and that a run isn't failing at its start.`;
@@ -675,7 +690,8 @@ async function run({ api, repo, now = Date.now(), conflictsFor = null, fire = nu
     await save(renderMergeList({ ready, work, now, fires, fireNote }));
     const comments = await api.comments(issue.number);
     const lastAlert = comments.filter((c) => c.user && c.user.login === BOT && (c.body || '').includes(ALERT_MARKER)).map((c) => c.created_at).sort().pop();
-    const alert = deadMan({ work, lastWorkerActivity: lastWorker, lastAlertAt: lastAlert, now });
+    const oldestEventAt = (events || []).map((e) => e.created_at).filter((x) => Number.isFinite(t(x))).sort()[0] || null;
+    const alert = deadMan({ work, lastWorkerActivity: lastWorker, lastAlertAt: lastAlert, oldestEventAt, now });
     if (alert) { await api.comment(issue.number, alert); log('dead-man alert posted'); }
   }
   log(fireResult);

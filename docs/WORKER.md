@@ -49,7 +49,8 @@ instructions.
 
 Each worker routine's stored prompt is this, with `<X>` its letter (A to F, or a later one),
 followed by that worker's own "YOUR QUEUE" list exactly as it stands in the prompt today, if it has
-one (Mako main sets those lists; this file never replaces them):
+one (Mako main sets those lists in the routines; this file never replaces them, and changing the
+rest of a stored prompt is Blue's step):
 
 ```text
 You are Mako worker <X>, one scheduled cloud run, for ABlueAI/AgentCommandCenter. Follow
@@ -98,13 +99,16 @@ none." Do this first, before reading any other file.
         one stays open; a count whose low findings make up its total counts as 0 critical, high
         and medium; and a comment that holds several runs is read by its newest one alone, when a
         run heading below the last "Builder's response" names a later run number than any above
-        it), unless its
+        it, and that run's "Previous findings" line counts none still open, unless it says they
+        are open "as expected"), unless its
         TLDR's "Ready to merge" line says "review cap reached" (no more runs are allowed);
       - it carries `waits-for-merge` and either its blocker has merged or closed, or its TLDR names
         no blocker ("waits for #N").
    e. In every list, skip a PR that an agent account pushed to or commented on in the last 20
       minutes, and any PR under a runner lock. A comment by `ABlueAI` is Blue's go-ahead, not a
       reason to skip the PR.
+   f. YOUR QUEUE, when the stored prompt has one, comes before a, b and c: the worker takes the
+      first item in it that can move, and goes to these lists only when none can.
 3. If a, b and c are all empty, or nothing in them can move this run, go to item 4, reading nothing
    else first.
 4. Who starts new work. The pause has ended (D-150), and every worker, A, B, C and any added later,

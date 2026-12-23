@@ -230,7 +230,9 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(alert && alert.includes(d.ALERT_MARKER) && alert.includes('NOT READY: workers idle') && alert.includes('R5') && alert.includes('90 minutes'), 'an alert after 60 idle minutes names the waiting work');
   assert(d.deadMan({ work, lastWorkerActivity: ago(90), lastAlertAt: ago(20), now: NOW }) === null, 'no second alert in the same silence (20 minutes after the first)');
   assert(d.deadMan({ work, lastWorkerActivity: ago(300), lastAlertAt: ago(200), now: NOW }) === null, 'no second alert in the same silence, however long ago the first was (Mako main, 2026-12-23)');
-  assert(d.deadMan({ work, lastWorkerActivity: null, lastAlertAt: ago(200), now: NOW }) === null, 'no second alert when the events list no longer reaches any activity');
+  assert(d.deadMan({ work, lastWorkerActivity: null, lastAlertAt: ago(200), now: NOW }), 'with no activity seen and no sign of how far the events list reaches, a new alert is posted rather than silenced');
+  assert(d.deadMan({ work, lastWorkerActivity: null, lastAlertAt: ago(200), oldestEventAt: ago(300), now: NOW }) === null, 'no second alert when the events list reaches back past the last alert and shows no activity');
+  assert(d.deadMan({ work, lastWorkerActivity: null, lastAlertAt: ago(500), oldestEventAt: ago(300), now: NOW }), 'an alert older than the events list reaches no longer silences a new one (review run on 0fbed146)');
   assert(d.deadMan({ work, lastWorkerActivity: ago(90), lastAlertAt: ago(200), now: NOW }), 'a new silence after activity since the last alert raises a new alert');
   {
     // Mako main's test of b48c591a: 24 hours of 10-minute runs with work waiting and no worker
@@ -566,6 +568,8 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     const runOne = '### pr-reviewer, run 1\nVerdict: 1 finding (0 critical, 1 high, 0 medium, 0 low)\n### Builder\'s response\n- HIGH: fixed in abc1234.\n';
     assert(!d.reviewLeavesNothingOpen(`### pr-reviewer, run 1\nVerdict: 1 finding (0 critical, 1 high, 0 medium, 0 low)\n### Builder\'s response\n- deferred.\n### security-reviewer, run 1\nVerdict: no findings`), 'a heading after the response that names the same run number is not a later run: the response still has to close the HIGH');
     assert(!d.reviewLeavesNothingOpen(`${runOne}### pr-reviewer, run 2\nVerdict: 1 finding (0 critical, 0 high, 1 medium, 0 low)`), 'a later run that counts a MEDIUM is open, whatever the earlier response says');
+    assert(!d.reviewLeavesNothingOpen(`${runOne}### pr-reviewer, run 2\nVerdict: no findings\nPrevious findings: 0 fixed, 1 still open`), 'a later clean run whose "Previous findings" line counts one still open is open (review run on 0fbed146)');
+    assert(d.reviewLeavesNothingOpen(`${runOne}### pr-reviewer, run 2\nVerdict: no findings\nPrevious findings: 1 fixed, 0 still open`), 'a later clean run with none still open is clean');
     // The old reader, for the record: both were left off.
     const old = (body) => { const v = [...body.matchAll(/Verdict:\s*([^\n]*)/gi)].map((m) => m[1]); return /^\s*no (critical, )?high or medium findings? (is |are )?(still )?open\b/im.test(body) || (v.length > 0 && v.every((x) => /^\s*no findings\b/i.test(x))); };
     assert(!old(r699) && !old(r748), 'the reader before this fix read both reviews as open (the miss Blue found)');
