@@ -1913,6 +1913,7 @@ function brainInput(id) {
     status: s ? s.state : 'unknown', statusSince: s ? s.since : t.brain.openedAt, lastOutputAt: t.brain.lastOutputAt,
     staleFrom: s && s.staleFrom ? s.staleFrom : '',
     failedTries: stallWatch ? stallWatch.failedTries(id) : 0, // issue #463: the control room's count
+    recovered: stallWatch ? stallWatch.recovered(id) : false, // its new turn clearly worked since
     usageResetAt: window.ccBrainStage.usageResetAt({ status: s ? s.state : 'unknown', staleFrom: s && s.staleFrom ? s.staleFrom : '', lastOutputAt: t.brain.lastOutputAt },
       brainUsage, Date.now(), window.ccStallWatch),
     lines: screen.lines, linesTruncated: screen.truncated,

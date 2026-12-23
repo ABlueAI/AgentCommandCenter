@@ -122,6 +122,13 @@ process.stdout.write('\ntasks: states, stall watch, usage stop\n');
   eq(B.buildTask(pane('ft8', 'working', { failedTries: 'x', lastOutputAt: NOW }), NOW).stalled, false, 'a count that is not a number counts as 0');
   eq(B.buildTask(pane('ft10', 'unknown', { failedTries: 5, lastOutputAt: NOW }), NOW).stalled, false, 'an unknown that was never working is not stalled by tries');
   eq(B.buildTask(pane('ft11', 'idle', { failedTries: 5, lastOutputAt: NOW }), NOW).stalled, false, 'an idle pane is not stalled by tries');
+  // A pane whose new turn clearly worked after five failed tries is not stalled by them any more.
+  eq(B.buildTask(pane('ft12', 'working', { failedTries: 5, recovered: true, lastOutputAt: NOW }), NOW).stalled, false, 'recovered and working: not stalled by tries');
+  eq(B.buildTask(pane('ft13', 'working', { failedTries: 5, recovered: true, lastOutputAt: NOW }), NOW).state, 'working', 'and shown as working');
+  eq(B.buildTask(pane('ft14', 'unknown', { staleFrom: 'working', failedTries: 5, recovered: true, lastOutputAt: NOW }), NOW).stalled, false, 'recovered then aged into a stale unknown: not stalled by tries');
+  eq(B.buildTask(pane('ft15', 'failed', { failedTries: 6, recovered: true, lastOutputAt: NOW }), NOW).stalled, true, 'failed again: stalled whatever the flag says');
+  eq(B.buildTask(pane('ft16', 'working', { failedTries: 5, recovered: true, lastOutputAt: NOW - B.STALL_SILENCE_MS }), NOW).stalled, true, 'recovered but 20 minutes silent: stalled on silence');
+  eq(B.buildTask(pane('ft17', 'working', { failedTries: 5, recovered: 'yes', lastOutputAt: NOW }), NOW).stalled, true, 'only a true flag counts');
   eq(B.STALL_FAILED_TRIES, require('./stall-watch').FAILED_TRIES, 'the brain tab and the control room stall at the same try');
   const triedUsage = B.buildTask(pane('ft9', 'failed', { failedTries: 9, lastOutputAt: NOW, usageResetAt: NOW + 30 * MIN }), NOW);
   assert(triedUsage.stalled === false && /^Waiting for reset at /.test(triedUsage.word), 'a usage stop wins over failed tries: waiting for reset, never stalled');
