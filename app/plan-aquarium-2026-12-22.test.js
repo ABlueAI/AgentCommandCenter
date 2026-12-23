@@ -39,8 +39,7 @@ assert(byId.has('S20'), 'S20 is a plan row');
 assert(row('S20').title === 'Removing the old layout', 'S20 is "Removing the old layout", the aquarium half gone');
 const s20Kind = (row('S20').status || {}).kind;
 assert(s20Kind === 'needs-blue' || s20Kind === 'done',
-  `S20 waits for Blue (NEEDS BLUE) or is done, never READY (got ${s20Kind || 'no status'})`);
-assert(s20Kind !== 'ready', 'S20 is never READY: its removal waits for Blue\'s 2 working days on the new layout');
+  `S20 waits for Blue (NEEDS BLUE) or is done, never READY: its removal waits for Blue's 2 working days (got ${s20Kind || 'no status'})`);
 assert(needsItems('S20').includes('S18') && needsItems('S20').includes('S19'), 'S20\'s Needs list S18 and S19 as items');
 assert(needsItems('S20').some((n) => n.startsWith("Blue's 2 working days on the new layout")),
   'S20\'s Needs name Blue\'s 2 working days on the new layout');
@@ -49,7 +48,8 @@ process.stdout.write('\nS80: the Composer pane does not wait (D-164)\n');
 assert(byId.has('S80'), 'S80 is a plan row');
 const s80Kind = (row('S80').status || {}).kind;
 assert(s80Kind === 'running' || s80Kind === 'done', `S80 is IN PROGRESS or DONE (got ${s80Kind || 'no status'})`);
-const s80All = flat([row('S80').session, row('S80').needs, row('S80').statusText].join(' '));
+// Every text cell of the row (session, done when, authority, lane, needs, status), so the old date can't come back in any of them.
+const s80All = flat(Object.values(row('S80')).filter((v) => typeof v === 'string').join(' '));
 assert(!/week of 2026-12-28/.test(s80All), 'S80\'s row no longer holds it to the week of 2026-12-28 (D-164 replaced that draft)');
 
 process.stdout.write('\ndocs/DECISIONS.md: D-163 to D-165 with Blue\'s words\n');
