@@ -660,7 +660,10 @@ const SCENARIOS = [
       const stubCalls = () => [claudeDir, links].flatMap((dir) => {
         const file = path.join(dir, 'video-stub.log');
         if (!fs.existsSync(file)) return [];
-        return fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => {
+        // Only whole lines: a stub may be half-way through writing the last one.
+        const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+        lines.pop();
+        return lines.filter(Boolean).map((l) => {
           const [name, pid, cwd, args] = l.split('\t');
           return { name, pid: Number(pid), cwd, args: args || '' };
         });
@@ -672,7 +675,8 @@ const SCENARIOS = [
       const repo = ctx.repo('alpha');
       ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo });
       const m = await ctx.launch({ temp });
-      const tmpdir = await m.app.evaluate(() => require('os').tmpdir());
+      // os.tmpdir() reads TEMP and TMP, as app.getPath('temp') does; require isn't a global there.
+      const tmpdir = await m.app.evaluate(({ app }) => app.getPath('temp'));
       ctx.check('the copy uses the scenario\'s own temporary folder', samePath(tmpdir, temp), tmpdir);
       await m.waitFor(() => typeof document.getElementById('newAgent').onclick === 'function', null, 'New agent');
       await m.page.click('#newAgent');
@@ -681,10 +685,10 @@ const SCENARIOS = [
       await m.page.fill('#taskName', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ');
       await m.page.click('#modalCreate');
 
-      // Wait for the stub downloader: its line in the log, and its partial file in the run folder.
+      // Wait for the stub downloader's line in the log (the download has `-o`; the lookup has --simulate).
       let download = null;
       for (const until = Date.now() + STEP_MS; !download && Date.now() < until;) {
-        download = stubCalls().find((c) => c.name === 'yt-dlp' && !/--simulate/.test(c.args)) || null;
+        download = stubCalls().find((c) => c.name === 'yt-dlp' && !/--simulate/.test(c.args) && / -o /.test(` ${c.args} `)) || null;
         if (!download) await new Promise((res) => setTimeout(res, 200));
       }
       const paneText = () => m.page.evaluate(() => Array.from(document.querySelectorAll('.term-pane'))
@@ -698,12 +702,29 @@ const SCENARIOS = [
       ctx.check('one mako-claude-video- folder exists while it downloads', folders.length === 1, JSON.stringify(folders));
       ctx.check('the downloader works inside it', folders.length === 1 && samePath(download.cwd, path.join(temp, folders[0], 'download')), download.cwd);
 
+      // Only a downloader still running proves the close stops it, so check that first. ESRCH alone
+      // means gone; any other error (a bad process ID) fails the check instead of passing it.
+      const alive = (pid) => {
+        try { process.kill(pid, 0); return true; } catch (e) {
+          if (e.code === 'EPERM') return true;
+          if (e.code === 'ESRCH') return false;
+          throw e;
+        }
+      };
+      if (!ctx.check('the stub downloader is still running before the close', Number.isInteger(download.pid) && download.pid > 0 && alive(download.pid),
+        JSON.stringify(download))) return;
+      let partial = false;
+      for (const until = Date.now() + STEP_MS; !partial && Date.now() < until;) {
+        partial = fs.existsSync(path.join(download.cwd, 'video.mp4.part'));
+        if (!partial) await new Promise((res) => setTimeout(res, 200));
+      }
+      if (!ctx.check('its partial download is in the run folder', partial, download.cwd)) return;
+
       // What Blue would do: open the Terminals view and click the Video Scout pane's ✕.
       await openView(m, 'terminals');
       const scoutPanes = m.page.locator('.term-pane', { has: m.page.locator('.term-head', { hasText: 'Video Scout' }) });
       if (!ctx.check('one Video Scout pane is open', (await scoutPanes.count()) === 1, await paneText())) return;
       await scoutPanes.first().locator('.term-head .x').first().click();
-      const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
       let state = null;
       for (const until = Date.now() + STEP_MS; Date.now() < until;) {
         state = { folders: runFolders(), downloaderAlive: alive(download.pid) };

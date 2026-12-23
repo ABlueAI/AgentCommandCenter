@@ -160,7 +160,7 @@ assert(covered.has(73), 'step 73 has a scenario');
   assert(scout && scout.steps.join() === '73' && typeof scout.skipReason === 'function', 'step 73 is its own Windows-only scenario');
   assert(stub.includes('\\"authMethod\\":\\"claude.ai\\"') && stub.includes('\\"subscriptionType\\":\\"max\\"'),
     'the stub claude reports a Claude.ai subscription, as Video Scout requires');
-  assert(/Thread\.Sleep\(Timeout\.Infinite\)/.test(stub) && /--simulate/.test(stub), 'the stub yt-dlp answers the lookup and then never finishes its download');
+  assert(/Thread\.Sleep\(Timeout\.Infinite\)/.test(stub) && stub.includes('Array.IndexOf(args, "--simulate") >= 0'), 'the stub yt-dlp answers the lookup and then never finishes its download');
 }
 const onlyWindows = SCENARIOS.filter((s) => typeof s.skipReason === 'function');
 assert(onlyWindows.every((s) => s.skipReason.length === 0), 'a skip depends on the platform only, never on an argument');
