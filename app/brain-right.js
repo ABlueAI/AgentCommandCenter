@@ -5,7 +5,8 @@
 //
 // The brief: S84's note, Mako/Briefs/<date>.md in Blue's vault (daily-notes.js writes it at 7:30).
 // Today's note, else the newest of the last BRIEF_DAYS days, so before 7:30 the panel shows
-// yesterday's with its date. Its first BRIEF_HEAD lines are shown; the rest (up to BRIEF_REST
+// yesterday's with its date. Its first BRIEF_HEAD lines are shown (fewer when the last would be a
+// bare heading), with the note's own ran_at time; the rest (up to BRIEF_REST
 // lines) is one click away. Every folder from the vault down is checked to be a real folder, not a
 // link or junction, and the note itself a regular file under BRIEF_MAX_BYTES, as vault-knows.js
 // reads notes.
@@ -65,6 +66,15 @@ function oneLine(v, max) {
 
 // A note line as the panel shows it: no heading marks or bullets, no control or invisible
 // characters, one line, capped. Blank lines are dropped.
+const HEADING_RE = /^\s*#+\s/;
+const RAN_AT_RE = /^ran_at: (\d{4}-\d{2}-\d{2}) ((?:[01]\d|2[0-3]):[0-5]\d)[ \t]*$/m;
+
+// The note's front matter block (between its first two --- lines), or ''.
+function frontMatter(text) {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(String(text).replace(/^\ufeff/, ''));
+  return m ? m[1].replace(/\r/g, '') : '';
+}
+
 function noteLine(raw) {
   const s = String(raw).replace(/^\s*#+\s*/, '').replace(/^\s*[-*]\s+/, '');
   return oneLine(s, MAX_LINE);
@@ -127,11 +137,22 @@ function createBrainRight(deps) {
       if (st.size > BRIEF_MAX_BYTES) return { state: 'error', reason: 'brief-too-large', date, detail: `${st.size} bytes, over ${BRIEF_MAX_BYTES}` };
       let text;
       try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return { state: 'error', reason: 'brief-not-readable', date, detail: errCode(e) }; }
-      const lines = stripFrontMatter(text).split(/\r?\n/).map(noteLine).filter(Boolean)
+      const raw = stripFrontMatter(text).split(/\r?\n/)
+        .map((r) => ({ text: noteLine(r), heading: HEADING_RE.test(r) }))
         // The note's own title repeats the date the panel already shows.
-        .filter((l) => !/^Morning brief, \d{4}-\d{2}-\d{2}$/.test(l));
-      const rest = lines.slice(BRIEF_HEAD);
-      return { state: 'ok', date, head: lines.slice(0, BRIEF_HEAD), rest: rest.slice(0, BRIEF_REST), cut: Math.max(0, rest.length - BRIEF_REST) };
+        .filter((l) => l.text && !/^Morning brief, \d{4}-\d{2}-\d{2}$/.test(l.text));
+      // A heading never ends the head with nothing under it (Mako main's look on aeea7b4: a bare
+      // "Merged overnight" as the third line): it moves to the rest with its lines.
+      let headLen = Math.min(BRIEF_HEAD, raw.length);
+      while (headLen > 0 && raw[headLen - 1].heading) headLen -= 1;
+      const lines = raw.map((l) => l.text);
+      const rest = lines.slice(headLen);
+      const out = { state: 'ok', date, head: lines.slice(0, headLen), rest: rest.slice(0, BRIEF_REST), cut: Math.max(0, rest.length - BRIEF_REST) };
+      // When the note was written (daily-notes.js front matter `ran_at`), so the panel can say how
+      // old its advice is; a note without it (Blue's own) has none.
+      const ran = RAN_AT_RE.exec(frontMatter(text));
+      if (ran && ran[1] === date) out.ranAt = `${ran[1]} ${ran[2]}`;
+      return out;
     }
     return { state: 'none', days: BRIEF_DAYS };
   }

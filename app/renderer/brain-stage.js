@@ -500,6 +500,15 @@
   const textOk = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max;
   const linesOk = (v, max) => Array.isArray(v) && v.length <= max && v.every((l) => textOk(l, 400));
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const RAN_AT_RE = /^\d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d$/;
+  const BRIEF_AT_MIN = 7 * 60 + 30; // daily-notes.js writes the brief at 7:30, local time
+  // "7:30 AM", the way Blue reads a clock.
+  function clock12(h, m) { return `${h % 12 === 0 ? 12 : h % 12}:${pad2(m)} ${h < 12 ? 'AM' : 'PM'}`; }
+  // A local "YYYY-MM-DD HH:MM" -> ms.
+  function localMs(stamp) {
+    const [y, mo, dd, hh, mm] = stamp.split(/[- :]/).map(Number);
+    return new Date(y, mo - 1, dd, hh, mm).getTime();
+  }
 
   // The shape brain-right.js read() answers, checked field by field. -> the model, or null.
   function rightModel(data) {
@@ -508,6 +517,10 @@
     let brief;
     if (b.state === 'ok' && DATE_RE.test(b.date) && linesOk(b.head, 10) && linesOk(b.rest, 200) && Number.isInteger(b.cut) && b.cut >= 0) {
       brief = { state: 'ok', date: b.date, head: b.head.slice(), rest: b.rest.slice(), cut: b.cut };
+      if (b.ranAt !== undefined) {
+        if (typeof b.ranAt !== 'string' || !RAN_AT_RE.test(b.ranAt) || b.ranAt.slice(0, 10) !== b.date) return null;
+        brief.ranAt = b.ranAt;
+      }
     } else if (b.state === 'none' && Number.isInteger(b.days)) {
       brief = { state: 'none', days: b.days };
     } else if (b.state === 'error' && textOk(b.reason, 80) && (b.detail === undefined || typeof b.detail === 'string')) {
@@ -845,12 +858,39 @@
         return;
       }
       if (b.state === 'none') {
+        missingToday(box);
         box.appendChild(h(doc, 'p', 'mk-meta', `No morning brief in the vault's Mako/Briefs folder in the last ${b.days} days. Mako writes it at 7:30 while it runs.`));
         return;
       }
       const today = localDay(now());
-      box.appendChild(h(doc, 'p', 'mk-meta', b.date === today ? `Today's brief, ${b.date}` : `The latest brief, ${b.date} (today's is written at 7:30)`));
-      for (const line of b.head) box.appendChild(h(doc, 'p', 'mk-right-line', line));
+      if (b.date === today) {
+        const at = b.ranAt ? b.ranAt.slice(11).split(':').map(Number) : null;
+        box.appendChild(h(doc, 'p', 'mk-meta', at ? `Today's brief, as of ${clock12(at[0], at[1])}` : `Today's brief, ${b.date} (its time is not in the note)`, { id: 'makoBriefAsOf' }));
+      } else {
+        missingToday(box);
+        box.appendChild(h(doc, 'p', 'mk-meta', `The latest brief, ${b.date}${pastBriefTime() ? '' : ' (today\'s is written at 7:30)'}`, { id: 'makoBriefAsOf' }));
+      }
+      // Its advice is as old as the note: a PR it names that has merged since says so, from the
+      // merges this panel already reads (Mako main's look on aeea7b4).
+      const since = b.ranAt ? localMs(b.ranAt) : localMs(`${b.date} 07:30`);
+      const mergedSince = new Map();
+      const m = st.right && st.right.merges;
+      for (const it of (m && m.items) || []) {
+        const t = Date.parse(it.mergedAt);
+        if (Number.isFinite(t) && t > since) mergedSince.set(it.number, t);
+      }
+      const briefLine = (cls, line) => {
+        const p = h(doc, 'p', cls, line);
+        const named = new Set();
+        for (const hit of line.matchAll(/#(\d{1,7})\b/g)) named.add(Number(hit[1]));
+        for (const n of named) {
+          if (!mergedSince.has(n)) continue;
+          const t = new Date(mergedSince.get(n));
+          p.appendChild(h(doc, 'span', 'mk-right-merged', ` (#${n} merged since, ${localDay(t.getTime()) === today ? '' : `${shortDay(t.toISOString())} `}${clock12(t.getHours(), t.getMinutes())})`, { 'data-merged': String(n) }));
+        }
+        return p;
+      };
+      for (const line of b.head) box.appendChild(briefLine('mk-right-line', line));
       if (!b.rest.length) return;
       const remaining = b.rest.length + b.cut;
       const more = h(doc, 'button', 'mk-btn mk-right-more', st.briefOpen ? 'Show less' : `Show the whole brief (${remaining} more line${remaining === 1 ? '' : 's'})`, { type: 'button', id: 'makoBriefMore', 'data-action': 'briefMore', 'aria-expanded': st.briefOpen ? 'true' : 'false', 'aria-controls': 'makoBriefRest' });
@@ -858,10 +898,17 @@
       box.appendChild(more);
       if (!st.briefOpen) return;
       const rest = h(doc, 'div', 'mk-right-rest', null, { id: 'makoBriefRest' });
-      for (const line of b.rest) rest.appendChild(h(doc, 'p', 'mk-right-line', line));
+      for (const line of b.rest) rest.appendChild(briefLine('mk-right-line', line));
       if (b.cut) rest.appendChild(h(doc, 'p', 'mk-meta', `and ${b.cut} more lines in the note itself (Mako/Briefs/${b.date}.md).`));
       box.appendChild(rest);
       briefRestEl = rest;
+    }
+
+    // Past 7:30 with no note for today, the brief is missing, not still coming.
+    function pastBriefTime() { const t = new Date(now()); return t.getHours() * 60 + t.getMinutes() >= BRIEF_AT_MIN; }
+    function missingToday(box) {
+      if (!pastBriefTime()) return;
+      box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Today's brief is missing: no note for ${localDay(now())} in Mako/Briefs, and it is past 7:30.`, { id: 'makoBriefMissing' }));
     }
 
     // S18: what merged this week, from S62's store (merge-history.js), filled from git and GitHub.

@@ -61,6 +61,7 @@ assert(smoke.titleShowsBoot('Mako (dev) · abc1234') && smoke.titleShowsBoot('Ma
   const v = smoke.verdict(Object.assign({}, good, { unhandled: ['Process failed to launch!'] }));
   assert(v.failures.includes('unhandled rejection: Process failed to launch!'), 'an unhandled rejection is reported by name');
   const src = read('app', 'e2e', 'first-window-smoke.js');
+  assert(/RIGHT_PANEL_WIDTHS = Object\.freeze\(\[1280, 1600, 1920\]\)/.test(src) && /for \(const width of RIGHT_PANEL_WIDTHS\)/.test(src), 'S18: the right panel is measured at 1280, 1600 and 1920 wide');
   const mainBlock = src.slice(src.indexOf('if (require.main === module) {'));
   assert(mainBlock.indexOf("process.on('unhandledRejection', recordUnhandledRejection);") !== -1
     && mainBlock.indexOf("process.on('unhandledRejection'") < mainBlock.indexOf('main()'),
@@ -172,8 +173,8 @@ process.stdout.write('\nthe brain tab (S85)\n');
   const s81 = Object.assign({}, wanted, { brainTabSelected: true, brainPanel: true, backToControl: true, s81Wanted: true });
   // S18 adds the right panel's three checks: the seeded brief's first line, its rest one click away,
   // and "Merged this week" read.
-  const allPass = { convoDrawn: true, sharkThinking: true, ctrlFFind: true, rightBrief: true, rightBriefRest: true, rightMerges: true };
-  assert(smoke.verdict(Object.assign({}, s81, allPass)).ok === true, 'S81 and S18: passes when all six brain-tab checks pass');
+  const allPass = { convoDrawn: true, sharkThinking: true, ctrlFFind: true, rightBrief: true, rightBriefRest: true, rightMerges: true, rightFits: true };
+  assert(smoke.verdict(Object.assign({}, s81, allPass)).ok === true, 'S81 and S18: passes when all seven brain-tab checks pass');
   for (const k of Object.keys(allPass)) {
     assert(!smoke.verdict(Object.assign({}, s81, allPass, { [k]: false })).ok, `fails when ${k} failed`);
     const missing = Object.assign({}, s81, allPass);

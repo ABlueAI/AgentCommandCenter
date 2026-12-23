@@ -51,9 +51,10 @@ const SEEDED_LOG = Object.freeze([
 ]);
 // S18: the morning brief the --brain-tab run seeds in a temporary vault; its first line must show in
 // the right panel, and the rest stays one click away.
+const RIGHT_PANEL_WIDTHS = Object.freeze([1280, 1600, 1920]);
 const SEEDED_BRIEF_FIRST = 'Smoke check: merge #741 first, it is marked ready.';
 function seededBrief(date) {
-  return ['---', 'job: brief', `date: ${date}`, '---', `# Morning brief, ${date}`, '', SEEDED_BRIEF_FIRST,
+  return ['---', 'mako-note: brief', `date: ${date}`, `ran_at: ${date} 07:30`, '---', `# Morning brief, ${date}`, '', SEEDED_BRIEF_FIRST,
     'Usage: not read (the smoke has no usage file).', '', '## Merged overnight', '- #745 "S81: T12 guard tests"', '- #741 "S19: pane status after a restart"',
     '', '## Waits on you', '- nothing'].join('\n') + '\n';
 }
@@ -131,6 +132,7 @@ function verdict(obs) {
       if (obs.s81Wanted && obs.rightBrief !== true) failures.push(`brain tab (S18): the seeded brief's first line is not in the right panel (${obs.rightBriefError || 'not found'})`);
       if (obs.s81Wanted && obs.rightBriefRest !== true) failures.push(`brain tab (S18): one click did not show the rest of the brief (${obs.rightBriefRestError || 'not found'})`);
       if (obs.s81Wanted && obs.rightMerges !== true) failures.push(`brain tab (S18): "Merged this week" was never read (${obs.rightMergesError || 'still "not read yet"'})`);
+      if (obs.s81Wanted && obs.rightFits !== true) failures.push(`brain tab (S18): a line in the right panel is wider than the panel (${obs.rightFitsError || 'never checked'})`);
     }
     for (const e of obs.pageErrors || []) failures.push(`uncaught page error: ${e}`);
     if (obs.speechRuntime !== true) {
@@ -389,6 +391,34 @@ async function run(opts) {
           if (/could not be listed/.test(text)) throw new Error(text.slice(0, 200));
           obs.rightMerges = true;
         } catch (e) { obs.rightMerges = false; obs.rightMergesError = oneLine(e); }
+        // S18 (Mako main's look on aeea7b4): at 1280, 1600 and 1920 wide, no line in the right panel
+        // is wider than the panel or cut off inside it (the state lines once were, in a grid).
+        try {
+          const bad = [];
+          for (const width of RIGHT_PANEL_WIDTHS) {
+            await page.setViewportSize({ width, height: 900 });
+            const found = await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => {
+              const panel = document.getElementById('makoBrainRight');
+              if (!panel) { resolve({ width: window.innerWidth, error: 'no #makoBrainRight' }); return; }
+              const edge = panel.getBoundingClientRect();
+              const over = [];
+              if (panel.scrollWidth > panel.clientWidth + 1) over.push(`the panel scrolls sideways (${panel.scrollWidth} > ${panel.clientWidth})`);
+              for (const n of panel.querySelectorAll('*')) {
+                const r = n.getBoundingClientRect();
+                if (!r.width || !n.textContent.trim()) continue;
+                const cut = n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).overflowX !== 'visible';
+                if (r.right > edge.right + 1 || r.left < edge.left - 1 || cut) over.push(`${n.tagName.toLowerCase()}${n.id ? `#${n.id}` : ''} "${n.textContent.trim().slice(0, 60)}" (${Math.round(r.left)} to ${Math.round(r.right)}, panel ${Math.round(edge.left)} to ${Math.round(edge.right)})`);
+              }
+              resolve({ width: window.innerWidth, over: over.slice(0, 3), lines: panel.querySelectorAll('#makoRightNowDaily li').length });
+            }))));
+            if (found.error) bad.push(`${width}: ${found.error}`);
+            else if (found.width !== width) bad.push(`${width}: the page is ${found.width} wide, not ${width}`);
+            else if (!found.lines) bad.push(`${width}: no brief and summary state line to measure`);
+            else if (found.over.length) bad.push(`${width}: ${found.over.join('; ')}`);
+          }
+          obs.rightFits = bad.length === 0;
+          if (bad.length) obs.rightFitsError = bad.join(' | ').slice(0, 600);
+        } catch (e) { obs.rightFits = false; obs.rightFitsError = oneLine(e); }
         // The picture of the brain tab, its right panel open, for the PR (CI keeps e2e-artifacts once
         // its upload step is on main).
         if (opts.artifactsDir) {

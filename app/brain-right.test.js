@@ -87,13 +87,34 @@ function make(over) {
     eq(out.ok, true, 'the read answers');
     eq(out.brief.state, 'ok', 'today\'s brief is found');
     eq(out.brief.date, today, 'with its date');
-    eq(out.brief.head.length, BRIEF_HEAD, `its first ${BRIEF_HEAD} lines are the head`);
+    // The third line is a heading: it never ends the head bare, it opens the rest (Mako main's look).
+    eq(out.brief.head.length, BRIEF_HEAD - 1, 'a heading as the last head line moves to the rest');
     eq(out.brief.head[0], 'First: merge #741, it is marked ready.', 'the note\'s own title line is not repeated');
     eq(out.brief.head[1], 'Usage: 41% of the week.', 'an invisible direction mark is taken out');
-    eq(out.brief.head[2], 'Merged overnight', 'heading marks are taken off');
-    eq(out.brief.rest[0], 'line 1', 'bullets are taken off the rest');
+    eq(out.brief.rest[0], 'Merged overnight', 'heading marks are taken off, and the heading opens the rest');
+    eq(out.brief.rest[1], 'line 1', 'bullets are taken off the rest');
     eq(out.brief.rest.length, BRIEF_REST, 'the rest is capped');
-    eq(out.brief.cut, 4, 'and what was cut is counted');
+    eq(out.brief.cut, 5, 'and what was cut is counted');
+    eq(out.brief.ranAt, undefined, 'a note with no ran_at has no time');
+  }
+  {
+    const v = vault();
+    const today = localDate(NOW);
+    writeBrief(v.root, today, ['---', 'mako-note: brief', `date: ${today}`, `ran_at: ${today} 07:30`, 'late: false', '---', `# Morning brief, ${today}`, '', 'First: merge #741.', 'Usage: 41%.', 'Third line.', '## Merged overnight', '- none'].join('\r\n'));
+    const out = await make({ vault: v }).r.read();
+    eq(out.brief.ranAt, `${today} 07:30`, 'the note\'s own time comes from its front matter (ran_at)');
+    eq(out.brief.head, ['First: merge #741.', 'Usage: 41%.', 'Third line.'], 'three plain lines stay the head');
+    eq(out.brief.rest, ['Merged overnight', 'none'], 'the heading and its line are the rest');
+  }
+  {
+    const v = vault();
+    const today = localDate(NOW);
+    writeBrief(v.root, today, ['---', `ran_at: ${localDate(NOW - DAY)} 07:30`, '---', 'ran_at: 2026-01-01 07:30', 'Second.', '## A heading last'].join('\n'));
+    const out = await make({ vault: v }).r.read();
+    eq(out.brief.ranAt, undefined, 'a ran_at from another day, or outside the front matter, is not taken');
+    eq([out.brief.head, out.brief.rest], [['ran_at: 2026-01-01 07:30', 'Second.'], ['A heading last']], 'a heading as the third line goes to the rest');
+    writeBrief(v.root, today, '## Only a heading\n');
+    eq((await make({ vault: v }).r.read()).brief.head, [], 'a note that is only a heading has an empty head, never a bare heading');
   }
   {
     const v = vault();
