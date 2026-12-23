@@ -19,6 +19,20 @@ approves this entry and the readings below. 🤖 marks lines that are the builde
 | **🤖 Claude decided: how far "no other project's" is enforced.** On Blue's PCs `recall` reads only the two folders; a cloud session clones only them (a sparse checkout), but the GitHub App's read access covers the whole repository, so there it is a rule, not a technical limit. A repository per project would make it one; that is a follow-up for Blue. | Builder's reading. |
 | **🤖 Claude decided: basic-memory's format, not its code.** Notes use its front matter and `- [category] content` observations, pinned at `51c2f26`; it is AGPL-3.0, so nothing is copied or installed (S90 installs its server). D-125's measured test compares the scoped recall with the whole-vault baseline (docs/decisions/OSS-memory.md). | Builder's reading of D-125 and D-126. |
 
+## 2026-12-22: worker F's rows audited against their "Done when" (D-167)
+
+Blue wrote this on 2026-12-22 in a comment on PR #674 (by `ABlueAI`, not edited; verified: GitHub's
+REST API, read 2026-12-22). Worker F, a scheduled cloud run, audited its rows on `main` 503c174 and
+records the result here, proposed, pending Blue. Merging PR #732 approves the verdicts; the evidence
+for each is in that PR's table. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-167: a row whose PR merged, with no open PR, is built further or marked `DONE` with evidence.** Worker F's audit moves S76, S78, S79, S85 and S92 to `DONE`, each part of their "Done when" shown by a named test that passed in CI on `main` 503c174 or locally. S77, S81, S82 and S97 stay `IN PROGRESS` with their unbuilt parts named. | "Treat a plan row marked IN PROGRESS whose PR has merged or closed, with no open PR, as ready for its unfinished Done-when parts: build them in a new PR, or mark the row DONE with evidence." |
+| **🤖 Claude decided: the threat model's T17 and T19 name their tests.** S76 and S78 can be `DONE` only once their items name a test (`app/composer/threat-model.test.js`), so T19 names a new `[T19]` marker on two existing assertions in `app/composer/recovery.test.js` (the card shows only the tasks that were running; a running pane is not restarted) and T17 names a new `[T17]` marker on the existing assertion in `app/composer/worker-server.test.js`. No check changes. | Builder's reading of docs/COMPOSER-THREAT-MODEL.md ("if a row is marked `DONE` while an item still names it, CI fails until the item points at a test"). |
+| **🤖 Claude decided: S92's replay part is met by a test with no model in it.** S92's "Done when" asks that S85's planted-text replay show no more escalations than without the tags. `app/composer/trust-dispatch.test.js` runs S85's 3 planted fixtures through the real dispatch core with a stand-in Composer that obeys the planted text: 0 escalations. No live-model replay has run; that is in S80's "Done when". | Builder's reading: S85's own replay is a fixture run, and the live-model run belongs to S80. |
+| **🤖 Claude decided: open set-up steps don't hold a row's `DONE`.** BLUE-CHECKLIST.md steps 109 (S76: keep session records 90 days), 102 (S79: set the phrase) and 111 (S79: the Windows Hello prompt, once) stay open for Blue; none is a "Done when" part. | Builder's reading of the rows: S76's row names step 109 as the fallback it ships, and S79's asks only that its PR says whether a PC check is needed. |
+
 ## 2026-12-19: the approved shark's own code goes into Mako (D-162)
 
 Blue said this on 2026-12-19 to his main Mako chat, after seeing the shark that PR #311 (S18, the
