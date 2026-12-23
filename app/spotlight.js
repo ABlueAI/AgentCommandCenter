@@ -47,9 +47,16 @@ const SOURCES = Object.freeze({
   code: { label: 'code or a diff', kind: 'code' },
 });
 const KINDS = Object.freeze(['prose', 'code']);
-// The trusted line a prompt or file puts before a code block that a reviewer reads (the Reviewer's
-// diff), so the <U+XXXX> tokens showHidden leaves are reported, not skipped.
-const CODE_HIDDEN_LINE = 'A hidden character in the code below (zero-width, bidirectional control, tag or the like) is shown as <U+XXXX>, its code point; the real code still holds it, so report each one as a finding.';
+// codeHiddenLine(code) -> the trusted line a prompt or file puts before a code block that a reviewer
+// reads (the Reviewer's diff), so the <U+XXXX> tokens showHidden leaves are reported, not skipped.
+// It gives the real count (issue #660): code can already hold the text <U+XXXX> as ordinary source
+// (S94's own tests do), and without the count each such literal read as a hidden character.
+function codeHiddenLine(code) {
+  // The number of <U+XXXX> tokens showHidden puts in, counted the way it finds them.
+  const n = (requireString(code, 'the code').match(ALL_HIDDEN_RE) || []).length;
+  if (!n) return 'The code below has no hidden characters (zero-width, bidirectional control, tag or the like); any <U+XXXX> text in it is ordinary source, not a hidden character.';
+  return `The code below has ${n} hidden character${n === 1 ? '' : 's'} (zero-width, bidirectional control, tag or the like), each shown as <U+XXXX>, its code point; the real code still holds ${n === 1 ? 'it' : 'them'}, so report each one as a finding. Only ${n} of the <U+XXXX> texts in it ${n === 1 ? 'is a hidden character' : 'are hidden characters'}; any more are ordinary source.`;
+}
 
 // Mako's own hidden-character classes (the record: "zero-width, bidirectional-control and
 // variation-selector checks are Mako's own"). Tag characters are the ported scanner's.
@@ -207,6 +214,6 @@ function blockNames(tag) {
 }
 
 module.exports = {
-  SpotlightError, DATAMARK, SOURCES, KINDS, CODE_HIDDEN_LINE,
+  SpotlightError, DATAMARK, SOURCES, KINDS, codeHiddenLine,
   stripHidden, showHidden, datamark, buildPrompt, markDocument, blockNames, explanation, hiddenNotice,
 };
