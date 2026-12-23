@@ -378,11 +378,13 @@ test('S73 a repeated pane-status view rebuilds nothing, and a real change keeps 
     },
   };
   const trees = [{ path: 'R', branch: 'main' }, { path: 'W/one', branch: 'agent/one', head: 'a'.repeat(40) },
-    { path: 'W/sweep', branch: 'claude/sweeper-status-2026-12-01', head: 'b'.repeat(40) }];
+    { path: 'W/sweep', branch: 'claude/sweeper-status-2026-12-01', head: 'b'.repeat(40) },
+    { path: 'W/R-two', branch: 'agent/two', head: 'c'.repeat(40) }];
   const env = setup({ listWorktrees: async () => trees, agentPrs: async () => ({ ok: true, prs: [] }) }, paneStatus);
   await env.start();
   await env.evaluate("onRepoChange('R')");
   await env.evaluate("openInAppTerminal({ worktree: 'W/one', cli: 'claude' })");
+  await env.evaluate("openInAppTerminal({ worktree: 'W/R-two', cli: 'claude' })");
   env.flushFrames();
   views[0]({ paneId: 'pty1', state: 'working' });
   env.flushFrames();
@@ -412,6 +414,24 @@ test('S73 a repeated pane-status view rebuilds nothing, and a real change keeps 
   views[0]({ paneId: 'pty1', state: 'working' });
   env.flushFrames();
   assert.ok(head() !== oldHead && env.document.activeElement === head(), 'focus on a group header moves to the same header after the rebuild');
+  // Issue #479: focus on a sidebar row's Remove button moves to the same row's Remove button.
+  const rowX = (name) => {
+    const row = list.querySelectorAll('.agent-row').find((r) => r.querySelector('.name').getAttribute('title') === name);
+    return row ? row.querySelector('.x') : null;
+  };
+  const oldX = rowX('W/R-two');
+  assert.ok(oldX && oldX.getAttribute('disabled') === null, 'the <repo>-<task> row has a working Remove');
+  oldX.focus();
+  views[0]({ paneId: 'pty1', state: 'attention' });
+  env.flushFrames();
+  assert.ok(rowX('W/R-two') !== oldX && env.document.activeElement === rowX('W/R-two'), 'focus on a row\'s Remove moves to the same row\'s Remove after the rebuild');
+  // A row whose Remove is disabled takes no focus back (a disabled button can't hold focus).
+  const offX = rowX('W/one');
+  assert.ok(offX && offX.getAttribute('disabled') !== null, 'the non-<repo>-<task> row has Remove disabled');
+  offX.focus();
+  views[0]({ paneId: 'pty1', state: 'working' });
+  env.flushFrames();
+  assert.notEqual(env.document.activeElement, rowX('W/one'), 'a disabled Remove is not focused after the rebuild');
 });
 
 test('S73 an open group\'s worktrees get full cards with working actions after the live cards; a closed group gets none', async () => {
