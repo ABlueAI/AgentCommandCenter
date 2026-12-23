@@ -822,17 +822,20 @@ test('tidy and sync: an incoming change to Obsidian\'s folder or the agent rules
   assert.equal(note.code, 1);
   assert.deepEqual(note.notified, ['note-failed']);
   assert.match(read(v.vault, 'Mako/System/state/note-failures-test-pc.jsonl'), /"stage":"guard"/);
+  // A file outside Mako/ (.obsidian/ included) is never pulled by hand: Blue removes it from the
+  // vault repository. Then only the vault's own AGENTS.md change is left, which he pulls by hand
+  // once he has checked it is his (BLUE-CHECKLIST.md step 56, "Refused to pull").
+  git(other, 'rm', '-r', '--quiet', '.obsidian');
+  git(other, 'commit', '--quiet', '-m', 'remove plug-in');
+  git(other, 'push', '--quiet');
+  const rules = await run(['sync'], v);
+  assert.equal(rules.code, 1);
+  assert.match(rules.err, /Refused to pull: 1 incoming change\(s\) touch files only Blue changes by hand \(AGENTS\.md\)/);
   git(v.vault, 'pull', '--quiet', '--rebase', '--autostash');
-  // The pulled plug-in file is outside Mako/: the sync still pushes Mako/, then fails visibly
-  // until it is out of the vault repository (D-142).
-  const after = await run(['sync'], v);
-  assert.equal(after.code, 1);
-  assert.match(after.err, /tracks 1 file\(s\) outside Mako\/ \(such as \.obsidian\/plugins\/x\/main\.js\)/);
-  assert.equal(git(v.bare, 'show', 'main:Mako/Shared/mine.md'), 'mine');
-  git(v.vault, 'rm', '-r', '--cached', '--quiet', '.obsidian');
-  git(v.vault, 'commit', '--quiet', '-m', 'untrack plug-ins');
+  assert.equal(exists(v.vault, '.obsidian/plugins/x/main.js'), false, 'the plug-in never reached this PC');
   const clean = await run(['sync'], v);
   assert.equal(clean.code, 0, clean.err);
+  assert.equal(git(v.bare, 'show', 'main:Mako/Shared/mine.md'), 'mine');
 });
 
 test('sync: an incoming file outside Mako/ is refused, so a private note git ignores is never overwritten', async () => {
@@ -856,7 +859,9 @@ test('sync: an incoming file outside Mako/ is refused, so a private note git ign
   assert.equal(read(v.vault, 'Notes/x.md'), 'PRIVATE\n');
   // A vault with nothing under Mako/ and none of its own files yet still syncs, committing nothing.
   const bare = makeVault();
-  git(bare.vault, 'rm', '-r', '--quiet', 'Mako');
+  // -f: on Windows the clone checks out CRLF before its config turns autocrlf off, so git sees the
+  // seed file as changed (App tests (Windows) on 9b50c83).
+  git(bare.vault, 'rm', '-r', '-f', '--quiet', 'Mako');
   git(bare.vault, 'commit', '--quiet', '-m', 'empty');
   fs.writeFileSync(path.join(bare.vault, 'diary.md'), 'private\n');
   const empty = await run(['sync'], bare);
@@ -870,6 +875,50 @@ test('sync: an incoming file outside Mako/ is refused, so a private note git ign
   git(o2, 'commit', '--quiet', '-m', 'rules');
   git(o2, 'push', '--quiet');
   assert.match((await run(['sync'], v2)).err, /Refused to pull: 1 incoming change\(s\) touch files only Blue changes by hand \(AGENTS\.md\)/);
+});
+
+test('sync and note: an incoming link is refused before the pull, and no write ever goes through a link', async () => {
+  const v = makeVault();
+  const other = v.clone('other');
+  const outsideDir = tempDir('outside');
+  // An incoming link, committed as a link (git mode 120000) as a PC that allows symbolic links
+  // would push it. Windows' Git doesn't commit links by default, so this part runs off Windows.
+  if (process.platform !== 'win32') {
+    fs.mkdirSync(path.join(other, 'Mako', 'Projects'), { recursive: true });
+    fs.symlinkSync(outsideDir, path.join(other, 'Mako', 'Projects', 'Mako'));
+    git(other, 'add', '.');
+    git(other, 'commit', '--quiet', '-m', 'link');
+    assert.equal(git(other, 'ls-files', '-s', 'Mako/Projects/Mako').split(' ')[0], '120000');
+    git(other, 'push', '--quiet');
+    const before = git(v.vault, 'rev-parse', 'HEAD');
+    const r = await run(['sync'], v);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /Refused to pull: 1 incoming change\(s\) add a link or a submodule \(Mako\/Projects\/Mako\)/);
+    assert.equal(git(v.vault, 'rev-parse', 'HEAD'), before, 'nothing was pulled');
+  }
+  // A link already in the vault folder (a junction on Windows, which needs no admin right): the
+  // note and the failure line are refused, and nothing lands outside the vault.
+  fs.mkdirSync(path.join(v.vault, 'Mako', 'Projects'), { recursive: true });
+  fs.symlinkSync(outsideDir, path.join(v.vault, 'Mako', 'Projects', 'Mako'), 'junction');
+  const note = await run(['note', '--title', 'x', '--task', 'link-t', '--project', 'Mako', '--no-sync'], v);
+  assert.equal(note.code, 1);
+  assert.match(note.err + note.out, /goes through a link \(Mako\)/);
+  assert.deepEqual(fs.readdirSync(outsideDir), [], 'nothing was written outside the vault');
+  assert.throws(() => vm.refuseLinkedPath(v.vault, 'Mako/Projects/Mako/Tasks/a.md'), /goes through a link \(Mako\)/);
+  assert.doesNotThrow(() => vm.refuseLinkedPath(v.vault, 'Mako/Shared/README.md'), 'a plain path, and one not made yet, pass');
+  assert.doesNotThrow(() => vm.refuseLinkedPath(v.vault, 'Mako/Shared/new/a.md'));
+});
+
+test('sync: a Mako/ folder with only empty folders is not named, so a change to a root file still commits', async () => {
+  const v = makeVault();
+  git(v.vault, 'rm', '-r', '-f', '--quiet', 'Mako');
+  git(v.vault, 'commit', '--quiet', '-m', 'empty');
+  fs.mkdirSync(path.join(v.vault, 'Mako', 'Shared'), { recursive: true });
+  fs.mkdirSync(path.join(v.vault, 'Mako', 'Projects'), { recursive: true });
+  fs.writeFileSync(path.join(v.vault, 'CLAUDE.md'), 'vault rules\n');
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(git(v.bare, 'show', 'main:CLAUDE.md'), 'vault rules');
 });
 
 test('tidy: a clone that checks out Windows line endings reads every note', async () => {

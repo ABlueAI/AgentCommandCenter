@@ -173,16 +173,23 @@ Toasts carry fixed text only, never a path, a title or vault text.
   written. A sync or tidy refuses to commit a file with one, and pushes nothing. Every changed
   file is read in full, whatever its size or encoding (UTF-8, UTF-16 and binary).
 - **Incoming changes to what runs.** Before any pull, the scripts fetch and list what would come
-  in. If any of it touches `.obsidian/` (Obsidian runs community plug-ins from there), a
-  `.gitignore`, `.gitattributes` or `.gitmodules`, or the vault's top-level `AGENTS.md` or
-  `CLAUDE.md`, nothing is pulled, the run fails and Blue is told. Only Blue changes those files,
-  so a change to one arriving from GitHub is checked by him first: if it is his own, he runs
-  `git pull --rebase --autostash` in the vault once by hand (BLUE-CHECKLIST.md step 56,
-  "Refused to pull"). `.obsidian/` isn't committed at all (the vault's `.gitignore`).
+  in. If any of it touches a Git file (`.gitignore`, `.gitattributes` or `.gitmodules`) under
+  `Mako/`, or the vault's own top-level `AGENTS.md`, `CLAUDE.md` or `.gitignore`, nothing is
+  pulled, the run fails and Blue is told. Only Blue changes those files, so a change to one
+  arriving from GitHub is checked by him first: if it is his own, he runs
+  `git pull --rebase --autostash` in the vault once by hand (BLUE-CHECKLIST.md step 56, "Refused
+  to pull"). That hand pull is only for those files.
 - **Incoming files outside `Mako/`.** A pull that would bring in any file outside `Mako/` and the
-  vault's own files is refused the same way, before anything is pulled. Blue's private notes are
-  ignored files to git, and a rebase overwrites an ignored file without a word, so such a file
-  could replace one of them. It never belongs in the vault repository: remove it there.
+  vault's own files (`.obsidian/`, where Obsidian runs community plug-ins, `.gitattributes` and
+  `.gitmodules` included) is refused the same way, before anything is pulled. Blue's private
+  notes are ignored files to git, and a rebase overwrites an ignored file without a word, so such
+  a file could replace one of them. It never belongs in the vault repository: remove it from
+  `mako-vault`, never pull it by hand. `.obsidian/` isn't committed at all (the vault's
+  `.gitignore`).
+- **Links.** A pull that would bring in a symbolic link or a submodule is refused before anything
+  is pulled, and every file the scripts write is checked first: if any folder on the way, or the
+  file itself, is a link, the write is refused and Blue is told. A link could otherwise send a
+  note onto his private notes or anywhere on the PC. Remove the link from `mako-vault`.
 - **Where the vault can be.** The vault must be the top of a Git clone. The scripts refuse a
   folder inside this public repository, and a clone whose remote is this repository.
 - **Conflicts.** A conflicting pull is aborted (`git rebase --abort`); nothing is force-pushed.

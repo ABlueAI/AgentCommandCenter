@@ -167,8 +167,23 @@ function readTaskNotes(vault) {
   return taskFiles(vault).map((f) => ({ path: f.path, text: fs.readFileSync(f.full, 'utf8') }));
 }
 
+// Every folder on the way to a file the scripts write, and the file itself, must not be a link: a
+// link that came in from the vault repository (Git checks out symbolic links where it may) could
+// send a note or a state line out of Mako/, onto Blue's private notes or anywhere on the PC. So a
+// link is refused visibly, never followed, before anything is created or written.
+function refuseLinkedPath(vault, rel) {
+  let at = vault;
+  for (const part of rel.split('/')) {
+    at = path.join(at, part);
+    let st;
+    try { st = fs.lstatSync(at); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
+    if (st.isSymbolicLink()) throw Object.assign(new Error(`Refused to write ${rel}: it goes through a link (${part}), which vault memory never follows. Remove the link from the vault repository.`), { stage: 'link' });
+  }
+}
+
 function writeVaultFile(vault, rel, text) {
   const full = path.join(vault, ...rel.split('/'));
+  refuseLinkedPath(vault, rel);
   fs.mkdirSync(path.dirname(full), { recursive: true });
   const old = fs.existsSync(full) ? fs.readFileSync(full, 'utf8') : null;
   if (old === text) return false;
@@ -178,6 +193,7 @@ function writeVaultFile(vault, rel, text) {
 
 function appendJsonl(vault, rel, entry) {
   const full = path.join(vault, ...rel.split('/'));
+  refuseLinkedPath(vault, rel);
   fs.mkdirSync(path.dirname(full), { recursive: true });
   fs.appendFileSync(full, JSON.stringify(entry) + '\n', 'utf8');
 }
@@ -257,6 +273,19 @@ function pullGuarded(vault) {
   const diff = git(vault, ['diff', '--no-renames', '--name-only', '-z', `HEAD...${upstream}`]);
   if (diff.status !== 0) throw Object.assign(new Error(`git pull failed: the incoming changes could not be listed: ${firstLine(diff.stderr)}`), { stage: 'pull' });
   const incoming = diff.stdout.split('\0').filter(Boolean);
+  // An incoming link (or a submodule) could point a later write outside Mako/, so it is refused
+  // before anything is pulled, like a file outside Mako/ (refuseLinkedPath guards the writes too).
+  const raw = git(vault, ['diff', '--no-renames', '--raw', '-z', `HEAD...${upstream}`]);
+  if (raw.status !== 0) throw Object.assign(new Error(`git pull failed: the incoming changes could not be listed: ${firstLine(raw.stderr)}`), { stage: 'pull' });
+  const rawParts = raw.stdout.split('\0');
+  const links = [];
+  for (let i = 0; i + 1 < rawParts.length; i += 2) {
+    const meta = rawParts[i].replace(/^:/, '').split(' ');
+    if (meta[1] === '120000' || meta[1] === '160000') links.push(rawParts[i + 1]);
+  }
+  if (links.length) {
+    throw Object.assign(new Error(`Refused to pull: ${links.length} incoming change(s) add a link or a submodule (${links.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}), which could send a later write outside Mako/. Nothing was pulled. Remove them from the vault repository (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
+  }
   // An incoming file outside Mako/ and the vault's own files would land on Blue's private notes:
   // they are ignored files to git, and a rebase overwrites an ignored file without a word. Such a
   // file never belongs in the vault repository (isSyncedPath), so the pull is refused.
@@ -703,14 +732,18 @@ function isSyncedPath(rel) {
   return p === core.MAKO_DIR || p.startsWith(`${core.MAKO_DIR}/`) || core.ROOT_FILES.includes(p);
 }
 
-// The paths to sync, as git pathspecs: each is named only when it exists or something under it is
-// tracked (git refuses a pathspec that matches nothing, as Mako/ before its first note would).
+// The paths to sync, as git pathspecs: each is named only when git tracks something under it or
+// sees an untracked file there. git refuses a pathspec that matches nothing, as Mako/ would while
+// it holds only empty folders (step 56 part B makes Mako/Shared and Mako/Projects that way).
 function syncedPaths(vault) {
   const all = [core.MAKO_DIR, ...core.ROOT_FILES];
-  const tracked = git(vault, ['ls-files', '-z', '--', ...all]);
-  if (tracked.status !== 0) throw new Error(`git could not list the vault's own files: ${firstLine(tracked.stderr)}`);
-  const files = tracked.stdout.split('\0').filter(Boolean);
-  return all.filter((p) => fs.existsSync(path.join(vault, p)) || files.some((f) => f === p || f.startsWith(`${p}/`)));
+  const files = [];
+  for (const args of [['ls-files', '-z', '--', ...all], ['ls-files', '-z', '--others', '--exclude-standard', '--', ...all]]) {
+    const r = git(vault, args);
+    if (r.status !== 0) throw new Error(`git could not list the vault's own files: ${firstLine(r.stderr)}`);
+    files.push(...r.stdout.split('\0').filter(Boolean));
+  }
+  return all.filter((p) => files.some((f) => f === p || f.startsWith(`${p}/`)));
 }
 
 // Files the vault repository tracks outside what it may hold, or null when git can't list them.
@@ -848,7 +881,7 @@ async function main(argv = process.argv.slice(2), deps = {}) {
   }
 }
 
-module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, REPO_ROOT };
+module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, refuseLinkedPath, REPO_ROOT };
 
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; });

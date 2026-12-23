@@ -1479,9 +1479,12 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     Tell an agent whether it tidied what it should.
   - If a toast says the tidy, the check or the sync failed, the newest note in `Mako/System/Nightly/`
     and the log above say why. Two failures need you in the vault folder. **"Refused to pull"**:
-    a change to `.obsidian/`, a Git file or the vault's `AGENTS.md` or `CLAUDE.md` arrived from
-    GitHub. Look at it on github.com (`mako-vault` > Commits); only if it is yours, run
-    `cd D:\Workspace\Mako-Vault; git pull --rebase --autostash` once on that PC. **A conflict**
+    a change to the vault's `AGENTS.md`, `CLAUDE.md` or a `.gitignore` arrived from GitHub. Look
+    at it on github.com (`mako-vault` > Commits); only if it is yours, run
+    `cd D:\Workspace\Mako-Vault; git pull --rebase --autostash` once on that PC. If the message
+    says the change is outside `Mako/` (`.obsidian/` included) or adds a link, never pull it by
+    hand: delete that file or link in `mako-vault` on github.com (or ask an agent to), and the
+    next sync goes on by itself. **A conflict**
     (you and the tidy changed the same file, such as a project's `Handoff.md`): ask an agent to resolve
     it, or run `cd D:\Workspace\Mako-Vault; git pull --rebase --autostash`, keep the right side and
     finish with `git rebase --continue`. `scripts\register-vault-memory.ps1 -Unregister` removes the
