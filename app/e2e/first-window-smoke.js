@@ -367,8 +367,9 @@ async function run(opts) {
           obs.ctrlFFind = true;
         } catch (e) { obs.ctrlFFind = false; obs.ctrlFError = oneLine(e); }
         // S18: the brief's own first line and this week's merges in the right panel (brain-right.js).
+        // The first answer can wait for git (30 s limit) and GitHub (20 s limit), hence 60 s.
         try {
-          await page.waitForFunction((text) => { const n = document.getElementById('makoRightBrief'); return !!n && n.textContent.includes(text); }, SEEDED_BRIEF_FIRST, { timeout: 15000 });
+          await page.waitForFunction((text) => { const n = document.getElementById('makoRightBrief'); return !!n && n.textContent.includes(text); }, SEEDED_BRIEF_FIRST, { timeout: 60000 });
           obs.rightBrief = true;
         } catch (e) {
           obs.rightBrief = false;

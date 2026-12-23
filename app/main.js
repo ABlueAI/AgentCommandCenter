@@ -2716,12 +2716,14 @@ handleTrustedIpc('brain-right-read', () => {
     brainRight = createBrainRight({
       fs,
       openVault: () => vaultKnows.openVault(),
-      runGit: (args) => git(args, __dirname),
+      // execFile's own timeout ends a git that hangs (brain-right.js also stops waiting at 30 s).
+      runGit: async (args) => (await runHelper('git', args, { cwd: __dirname, windowsHide: true, timeout: 30000 })).trim(),
       fetch: globalThis.fetch,
       store: createMergeHistoryStore({ userDataDir: app.getPath('userData') }),
-      // A source that can't be read is shown in the panel itself, by name and reason; the log keeps
-      // it too. It is not a main-error banner: a checkout with no origin/main is a state, not a fault.
-      log: (line) => tlog(line),
+      // A source that can't be read is shown in the panel itself, by name and reason, and on
+      // stdout. It is not sent to the Logs tab: a "REFUSED" line there is a main-error, and a
+      // checkout with no origin/main (CI's, for one) is a state the panel already names.
+      log: (line) => console.log(line),
     });
   }
   return brainRight.read();

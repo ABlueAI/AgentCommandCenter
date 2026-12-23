@@ -406,6 +406,12 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     eq(stage.setRight({ ok: true, brief: { state: 'none', days: 7 }, merges: { ok: false, reason: 'merge-history-invalid', total: 0, items: [], sources: {} } }), true, 'no brief and a damaged store are valid answers');
     assert(byId(host, 'makoRightBrief').textContent.includes('No morning brief'), 'no brief says so');
     assert(byId(host, 'makoRightMerges').textContent.includes('could not be listed (merge-history-invalid)'), 'a damaged store is named');
+    const empty = (sources) => ({ ok: true, brief: { state: 'none', days: 7 }, merges: { ok: true, total: 0, items: [], sources } });
+    stage.setRight(empty({ git: { ok: false, at: null, reason: 'git-failed (128)' }, github: { ok: false, at: null, reason: 'network-error' } }));
+    assert(byId(host, 'makoRightMerges').textContent.includes('No merges known: neither source could be read yet.'), 'an empty list with no source read says so, not "nothing merged"');
+    stage.setRight(empty({ git: { ok: true, at: new Date(NOW).toISOString(), reason: null }, github: { ok: null, at: null, reason: null } }));
+    const m2 = byId(host, 'makoRightMerges');
+    assert(m2.textContent.includes('Nothing merged in the last 7 days.') && m2.textContent.includes('(git): read '), 'with a source read, an empty week is "nothing merged", and the source says when it was read');
 
     // Ctrl+F finds a node and focuses it.
     eq(stage.find('store'), ['pty2'], 'Ctrl+F finds a node by title');
