@@ -376,5 +376,72 @@ function fixture(over = {}) {
   assert(brain.check(big).some((x) => /the brief is .* over/.test(x)), 'check fails an over-budget brief');
 }
 
+// ---------- part 3: the brief and packs in parts an agent can see whole ----------
+// Claude Code cuts a tool result at about 30,000 characters and shows a short preview, so the brief
+// and the packs print in parts of at most brain.PART_MAX_CHARS (24,000) characters. Never shrunk:
+// the parts' bodies joined are the full text (D-154 keeps every recent decision word for word).
+{
+  const ctx = brain.buildContext(brain.loadMasters({ worktree: true, root: repoRoot, gitRun: datedGit }));
+  const r = brain.briefParts(ctx, { now: NOW });
+  const full = brain.brief(ctx, { now: NOW });
+  assert(r.chunks.join('') === full, `the brief's parts joined equal the full text (${r.parts.length} parts, ${full.length} characters)`);
+  assert(r.parts.every((p) => p.length <= brain.PART_MAX_CHARS), `on the real masters no brief part is over ${brain.PART_MAX_CHARS} characters (${r.parts.map((p) => p.length).join(', ')})`);
+  assert(r.parts.every((p, i) => p.includes(r.chunks[i])), 'each part holds its chunk whole');
+  const p1 = r.parts[0];
+  for (const want of ['## STATUS.md: Now', '## Active plan rows', '## Checklist steps open for Blue', 'Cut by Blue on 2026-12-01 (D-095)', '## Recent decisions, one line each']) {
+    assert(p1.includes(want), `brief part 1 has "${want}"`);
+  }
+  const bb = brain.buildBrief(ctx, { now: NOW });
+  assert(bb.recentEntries.every((h) => p1.includes(h)), 'brief part 1 names every recent decision on its own line');
+  assert(!p1.includes('## Decisions of the last 14 days, word for word') || r.parts.length === 1, 'the recent decisions in full come after part 1');
+  if (r.parts.length > 1) {
+    for (let k = 2; k <= r.parts.length; k++) assert(p1.includes(`node scripts/brain.js brief --part ${k} --worktree --check ${r.check}`), `part 1 gives the exact command for part ${k}`);
+    assert(/Read every part, in order/.test(p1), 'part 1 says to read every part');
+  }
+  // Packs: every active row's pack, the largest packs included, in parts within the limit.
+  let worst = 0;
+  let ok = true;
+  for (const row of [...ctx.rows.values()]) {
+    if (/^(DONE|DROPPED)\b/.test(row.statusText || '')) continue;
+    let pr;
+    try { pr = brain.packParts(ctx, 'row', row.id, { offline: true }); } catch (e) { continue; }
+    if (pr.chunks.join('') !== brain.pack(ctx, 'row', row.id, { offline: true })) ok = false;
+    for (const p of pr.parts) worst = Math.max(worst, p.length);
+  }
+  assert(ok, 'every active row\'s pack parts joined equal its full text');
+  assert(worst > 0 && worst <= brain.PART_MAX_CHARS, `on the real masters no pack part is over ${brain.PART_MAX_CHARS} characters (largest ${worst})`);
+  // Asking for a part that doesn't exist refuses; so does a part whose text changed since part 1.
+  throwsBrain(() => brain.pickPart(r, r.parts.length + 1), /there is no part \d+: this has \d+ parts?/, 'a part past the last refuses');
+  if (r.parts.length > 1) {
+    throwsBrain(() => brain.pickPart(r, 2, '000000000000'), /changed since part 1 was printed/, 'a later part whose check doesn\'t match refuses');
+    assert(brain.pickPart(r, 2, r.check) === r.parts[1], 'a later part with the matching check prints');
+  }
+  assert(brain.pickPart(r) === r.parts[0], 'no --part prints part 1');
+  const out = [];
+  const err = [];
+  const io = { out: { write: (x) => out.push(x) }, err: { write: (x) => err.push(x) } };
+  assert(brain.main(['brief', '--part', '0'], io) === 1 && /--part needs a part number from 1/.test(err.join('')), 'part 0 refuses');
+  assert(brain.main(['brief', '--part', '2', '--all'], io) === 1 && /--all prints every part at once/.test(err.join('')), '--part and --all together refuse');
+  assert(brain.main(['check', '--part', '2', '--worktree'], io) === 1 && /check has no parts/.test(err.join('')), 'check has no parts');
+  err.length = 0;
+  assert(brain.main(['brief', '--part', '9999', '--worktree'], io) === 1 && /there is no part 9999/.test(err.join('')), 'the CLI refuses a part that doesn\'t exist');
+}
+{
+  // A long recent decision continues in the next part with a label, and a line over the limit is cut.
+  const DEC = `# Decisions log\n\n## 2026-12-16: long (D-111)\n\n${'Blue said many words. '.repeat(3000)}\n\n${'Another paragraph of the same entry.\n'.repeat(900)}`;
+  const ctx = brain.buildContext({ files: { status: '# S\n\n## Now\n\nShort.\n\n## Log\n', plan: fs.readFileSync(path.join(repoRoot, 'docs', 'PLAN-1.1.md'), 'utf8'), decisions: DEC, checklist: fs.readFileSync(path.join(repoRoot, 'BLUE-CHECKLIST.md'), 'utf8') }, commit: 'abc123', source: 'origin/main', warnings: [], dates: DATES });
+  const r = brain.briefParts(ctx, { now: NOW });
+  assert(r.chunks.join('') === brain.brief(ctx, { now: NOW }), 'a long decision\'s parts joined equal the full text');
+  assert(r.parts.length >= 4 && r.parts.every((p) => p.length <= brain.PART_MAX_CHARS), `a 66,000-character line and a long entry split into parts within the limit (${r.parts.map((p) => p.length).join(', ')})`);
+  assert(r.parts.slice(1).some((p) => p.includes('(continued from part') && p.includes('a line cut at the end of the part before')), 'a line cut in two says so in the next part');
+  assert(r.parts.slice(1).some((p) => p.includes('(continued from part') && p.includes('----- docs/DECISIONS.md § "2026-12-16: long (D-111)"')), 'a decision that continues is labelled with its entry');
+  assert(r.parts[0].includes('--ref abc123 --check'), 'commands pin the commit the brief was built from');
+  assert(r.parts[r.parts.length - 1].includes(`part ${r.parts.length} of ${r.parts.length}: all of the brief is read`), 'the last part says the whole brief is read');
+  const chunks = brain.chunkText('a\n'.repeat(10) + 'x'.repeat(25) + '\n', 8);
+  assert(chunks.join('') === 'a\n'.repeat(10) + 'x'.repeat(25) + '\n' && chunks.every((c) => c.length <= 8), 'chunkText keeps every character and the budget');
+  const emoji = brain.chunkText('😀'.repeat(10), 5);
+  assert(emoji.join('') === '😀'.repeat(10) && emoji.every((c) => !/^[\uDC00-\uDFFF]/.test(c)), 'chunkText never cuts a surrogate pair');
+}
+
 process.stdout.write(`\nbrain: ${passed} passed, ${failed} failed\n`);
 process.exit(failed ? 1 : 0);

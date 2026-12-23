@@ -121,6 +121,17 @@ jobs:
         working-directory: app
         timeout-minutes: 12
         run: node e2e/cut-checks.js --artifacts e2e-artifacts
+      # The smoke and cut-check screenshots and reports, kept 14 days, after a pass and after a failure.
+      # Anyone can open them (a public repository): they show only each run's temporary profile and
+      # made-up test data. upload-artifact needs no permission beyond the job's.
+      - name: Keep the e2e pictures and reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts
+          path: app/e2e-artifacts/
+          retention-days: 14
+          if-no-files-found: warn
 
   pester:
     name: PowerShell tests (Windows)

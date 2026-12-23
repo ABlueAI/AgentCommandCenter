@@ -54,6 +54,20 @@ for (const [job, check] of [['app', 'App tests (Windows)'], ['pester', 'PowerShe
     `ci.yml job "${job}" is named "${check}"`);
 }
 
+// The e2e job keeps its screenshots and reports after a pass and after a failure, for 14 days, as
+// the last step of the job, with no permission added (the workflow stays contents: read).
+process.stdout.write('\nthe e2e job keeps its pictures\n');
+{
+  const e2eJob = (ci.split(/^  e2e:\s*$/m)[1] || '').split(/^  [a-z][\w-]*:\s*$/m)[0];
+  const up = e2eJob.split(/^      - name: Keep the e2e pictures and reports\s*$/m)[1] || '';
+  assert(/^        if: \$\{\{ always\(\) \}\}\s*$/m.test(up) && /^        uses: actions\/upload-artifact@[0-9a-f]{40} # v\d/m.test(up),
+    'the e2e job uploads with actions/upload-artifact pinned by SHA, on success and on failure');
+  assert(/^          path: app\/e2e-artifacts\/\s*$/m.test(up) && /^          retention-days: 14\s*$/m.test(up),
+    'it uploads app/e2e-artifacts/ (where every e2e step writes) and keeps it 14 days');
+  assert(!/^      - /m.test(up.split(/\r?\n/).slice(1).join('\n')), 'the upload is the e2e job\'s last step, after every step that writes pictures');
+  assert(!/^\s*permissions:/m.test(e2eJob) && /^permissions:\r?\n  contents: read\s*$/m.test(ci), 'no permission is added: the workflow stays contents: read');
+}
+
 const appJob = ci.split(/^  pester:\s*$/m)[0];
 const pesterJob = ci.slice(appJob.length);
 const pesterRunner = fs.readFileSync(path.join(repoRoot, 'scripts', 'run-pester.ps1'), 'utf8');
