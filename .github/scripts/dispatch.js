@@ -159,8 +159,12 @@ function facts(pr, now) {
   // push or such an answer keeps the PR on the work list (Codex finding on b9a0da0).
   const newestReview = reviews.filter((c) => t(c.created_at) > head).sort((x, y) => t(y.created_at) - t(x.created_at))[0];
   const reviewDone = Boolean(newestReview) && reviewLeavesNothingOpen(newestReview.body || '');
-  const lastActivity = Math.max(0, ...[head, ...[...(pr.comments || []), ...(pr.reviewComments || [])].map((c) => t(c.created_at)),
-    ...(pr.reviews || []).map((r) => t(r.submitted_at))].filter(Number.isFinite));
+  // Step 0 e: only an agent account's push or comment makes a PR "active"; a comment by ABlueAI is
+  // Blue's go-ahead, not a reason to skip it, and a Codex review is not a worker on it (Mako main,
+  // 2026-12-23). The head's arrival counts as an agent push: every PR here is an agent PR.
+  const byAgent = (x) => x.user && isAgentLogin(x.user.login);
+  const lastActivity = Math.max(0, ...[head, ...[...(pr.comments || []), ...(pr.reviewComments || [])].filter(byAgent).map((c) => t(c.created_at)),
+    ...(pr.reviews || []).filter(byAgent).map((r) => t(r.submitted_at))].filter(Number.isFinite));
   const liveLock = lockExpiries(body).some((e) => e > now);
   const waitsOn = [...readyLine.matchAll(/waits for #(\d+)/gi)].map((m) => Number(m[1]));
   const blockersDone = waitsOn.length > 0 && waitsOn.every((n) => ['merged', 'closed'].includes((pr.blockers || {})[n]));
@@ -186,9 +190,26 @@ function facts(pr, now) {
 //    closing word. #699's newest review is this form.
 const OPEN_WORDS = /\b(?:still|left|stays?|remains?|kept) open\b|\bnot (?:yet )?(?:fixed|answered)\b|\bunfixed\b|\bwill fix\b|\bto (?:be )?fix(?:ed)?\b|\bfixing\b|\bnext (?:batch|push|run)\b|\bopen:/i;
 const CLOSE_WORDS = /\b(?:fixed|answered|not a (?:bug|finding)|out of scope)\b/i;
+// 4. Each review run is read on its own (Mako main, 2026-12-23: #793 and #798 were left off): when a
+//    later run's heading ("### Run 2, pr-reviewer (delta)", "### pr-reviewer, run 2") comes after the
+//    last "Builder's response" and names a higher run number than any heading above that response,
+//    that later run is the newest review, and only it is read (by rules 1 to 3).
+const RUN_HEADING = /^\s*#{2,6}\s.*\brun\s+(\d+)\b/i;
+const BUILDER_RESPONSE = /^\s*#{2,6}\s*Builder['’]s response\b/i;
+function newestRun(lines) {
+  let resp = -1;
+  lines.forEach((line, i) => { if (BUILDER_RESPONSE.test(line)) resp = i; });
+  if (resp < 0) return null;
+  const runOf = (line) => { const m = RUN_HEADING.exec(line); return m && !/Independent review/i.test(line) ? Number(m[1]) : null; };
+  const before = Math.max(0, ...lines.slice(0, resp).map(runOf).filter((n) => n !== null));
+  const start = lines.findIndex((line, i) => i > resp && runOf(line) !== null && runOf(line) > before);
+  return start < 0 || before === 0 ? null : lines.slice(start);
+}
 function reviewLeavesNothingOpen(body) {
   const text = String(body || '');
   if (/^[\s*_-]*no (?:critical, )?high or medium(?: findings?)? (?:is |are )?(?:still )?open\b/im.test(text)) return true;
+  const later = newestRun(text.split('\n'));
+  if (later) return reviewLeavesNothingOpen(later.join('\n'));
   const lines = text.split('\n');
   const counted = [];
   lines.forEach((line, i) => {
@@ -199,11 +220,15 @@ function reviewLeavesNothingOpen(body) {
     const v = /Verdict:/i.test(line) ? line.slice(line.search(/Verdict:/i) + 8) : line;
     if (/\bno findings\b/i.test(v) && !/\d+\s+(?:critical|high|medium)\b/i.test(v)) return true;
     const n = (sev) => { const m = new RegExp(`(\\d+)\\s+${sev}\\b`, 'i').exec(v); return m ? Number(m[1]) : null; };
+    // "1 finding (0 medium, 1 low)": every finding counted is low, so none is critical, high or
+    // medium (#793's run 2 heading), as long as nothing counts one of those above 0.
+    const total = (/(\d+)\s+findings?\b/i.exec(v) || [])[1];
+    if (total !== undefined && n('low') === Number(total) && ['critical', 'high', 'medium'].every((sev) => !n(sev))) return true;
     return ['critical', 'high', 'medium'].every((sev) => n(sev) === 0);
   };
   if (counted.every((c) => clean(c.line))) return true;
   const last = counted[counted.length - 1].i;
-  const resp = lines.findIndex((line, i) => i > last && /^\s*#{2,6}\s*Builder['’]s response\b/i.test(line));
+  const resp = lines.findIndex((line, i) => i > last && BUILDER_RESPONSE.test(line));
   if (resp < 0) return false;
   const answer = lines.slice(resp + 1);
   if (answer.some((line) => /\b(?:critical|high|medium)\b/i.test(line) && OPEN_WORDS.test(line))) return false;
@@ -333,7 +358,10 @@ function deadMan({ work, lastWorkerActivity, lastAlertAt, now }) {
   if (!longWait) return null;
   const idle = Number.isFinite(t(lastWorkerActivity)) ? minutesAgo(lastWorkerActivity, now) : Infinity;
   if (idle <= DEAD_MAN_MINUTES) return null;
-  if (Number.isFinite(t(lastAlertAt)) && minutesAgo(lastAlertAt, now) <= DEAD_MAN_MINUTES) return null; // one alert an hour
+  // One alert per silence (Mako main, 2026-12-23: 20 alerts in 24 hours with two PRs open): once an
+  // alert is posted, the next comes only after a worker was active again after it. When the events
+  // list no longer reaches the last activity, there is no sign of activity since the alert either.
+  if (Number.isFinite(t(lastAlertAt)) && !(t(lastWorkerActivity) > t(lastAlertAt))) return null;
   const items = [...work.a, ...work.b, ...work.c, ...owned].map((i) => i.id).join(', ');
   const since = Number.isFinite(idle) ? `${Math.round(idle)} minutes` : 'longer than the events list reaches';
   return `${ALERT_MARKER}\nNOT READY: workers idle. Work is waiting (${items}) and the agent account has pushed or commented nothing for ${since}. Check that the worker routines are on (claude.ai routines page) and that a run isn't failing at its start.`;
@@ -389,7 +417,8 @@ const requestLine = ({ requests, estimate, rate, pace }) => {
 const plain = (text) => noMentions(text).replace(/:\/\//g, ': / / ').replace(/\bwww\./gi, 'www .').replace(/[[\]()!<>`*_|#]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
 
 function renderMergeList({ ready, work, mergeOrderNote, now, fires, fireNote = '' }) {
-  const lines = [MARKER, `Updated ${new Date(now).toISOString()} by the dispatcher (.github/workflows/dispatch.yml). It lists, never merges.`, ''];
+  const lines = [MARKER, `Updated ${new Date(now).toISOString()} by the dispatcher (.github/workflows/dispatch.yml). It lists, never merges.`,
+    'On a busy evening this list can be 40 to 60 minutes old: runs that would take the repository past its GitHub request line skip, and the next scheduled run tries again.', ''];
   lines.push('## READY TO MERGE');
   lines.push('A narrower test than AGENTS.md\'s: CI green, a Codex 👍 after the head commit, an "Independent review (Opus)" comment since it that leaves no high or medium finding open, the head pushed by a login other than ABlueAI (read from GitHub\'s activity list), the TLDR\'s line starting READY TO MERGE, and a clean test-merge with `main` and every other open, non-draft PR. A PR whose TLDR says READY TO MERGE but misses one is under "Left off" with why; its own TLDR is the word (for example under D-091, when Codex\'s quota is exhausted).', '');
   if (!ready.length) lines.push('none');

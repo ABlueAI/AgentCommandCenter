@@ -82,7 +82,10 @@ jobs:
       && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     # One dispatch at a time, so two runs never write the issue or fire together; the read-only
-    # scan has no group, so a cancelled scan never shows on a PR.
+    # scan has no group, so a cancelled scan never shows on a PR. Scans that overlap can each pass
+    # paceCheck on the same reading (Codex finding on b48c591a): each reads one PR, about 10
+    # requests (measured: 10 on 2026-12-23), so ten at once overshoot the line by about 100 of the
+    # 2,500 the line leaves spare of the 5,000 limit, and only agent, Blue and Codex events start one.
     concurrency:
       group: dispatcher-dispatch
       cancel-in-progress: false

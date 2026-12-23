@@ -130,7 +130,9 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(steps(pr(1, { draft: true, comments: [openFinding], body: '- **Ready to merge:** NOT READY: review cap reached (one MEDIUM)' })).length === 0, 'a draft at the review cap is not work (no more runs are allowed)');
   assert(!d.reviewLeavesNothingOpen('Verdict: 1 finding (0 critical, 1 high, 0 medium, 0 low)\nIt stays a draft until no high or medium finding is open.'), 'the "No high or medium finding is open" line counts only at the start of a line');
   assert(d.reviewLeavesNothingOpen('Verdict: no findings'), 'a "no findings" verdict is clean');
-  assert(d.reviewLeavesNothingOpen('Verdict: 2 findings (0 critical, 0 high, 0 medium, 2 low)') && !d.reviewLeavesNothingOpen('Verdict: 2 findings (0 critical, 0 high, 2 low)'), 'a verdict that does not state the medium count is not read as clean');
+  assert(d.reviewLeavesNothingOpen('Verdict: 2 findings (0 critical, 0 high, 0 medium, 2 low)') && !d.reviewLeavesNothingOpen('Verdict: 3 findings (0 critical, 0 high, 2 low)'), 'a verdict that does not state the medium count, and whose lows do not make up its total, is not read as clean');
+  assert(d.reviewLeavesNothingOpen('Verdict: 2 findings (0 critical, 0 high, 2 low)') && d.reviewLeavesNothingOpen('### Run 2: 1 finding (0 medium, 1 low)'), 'a count whose lows make up its total is clean (#793\'s run 2 heading)');
+  assert(!d.reviewLeavesNothingOpen('Verdict: 2 findings (1 high, 2 low)'), 'a count with a high above 0 is never clean, whatever its lows say');
   assert(steps(pr(1, { draft: true, labels: [{ name: 'builds-ahead' }] })).length === 0, 'a builds-ahead draft starts no review');
   assert(steps(pr(1, { draft: true, checks: [{ status: 'in_progress' }] })).length === 0, 'a draft with CI running waits');
   const waits = { labels: [{ name: 'waits-for-merge' }], draft: true, comments: [review(30)], body: '- **Ready to merge:** no (waits for #9; conflicts in a.js)' };
@@ -159,14 +161,18 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     pr(14, { ...failing, title: 'Sweeper status 2026-12-11: STATUS.md' }),
     pr(15, { ...failing, user: { login: 'dependabot[bot]' } }),
     pr(16, { ...failing, head: { sha: 'x', repo: { full_name: 'someone/fork' } } }),
-    pr(17, { ...failing, comments: [{ user: { login: 'x' }, created_at: ago(5) }] }),
+    pr(17, { ...failing, comments: [{ user: { login: d.AGENT }, created_at: ago(5) }] }),
     pr(18, { ...failing, body: `<!-- runner-lock: expires=${new Date(NOW + 3600000).toISOString().slice(0, 16)}Z session=s -->` }),
     pr(19, { ...failing, body: `<!-- runner-lock: expires=${new Date(NOW - 3600000).toISOString().slice(0, 16)}Z session=s -->` }),
     pr(20, { ...failing, headDate: ago(10) }),
     pr(21, { ...failing, title: 'R2: from a fork', head: { sha: 'f', repo: { full_name: 'someone/fork' } } }),
     pr(22, { ...failing, title: 'R3: someone else', user: { login: 'someone' } }),
     pr(23, { ...failing, title: 'R1: on hold', labels: [{ name: 'hold' }] }),
-    pr(24, { ...failing, reviews: [{ user: { login: d.CODEX_BOT }, submitted_at: ago(5), body: '' }] }),
+    pr(24, { ...failing, reviews: [{ user: { login: d.AGENT }, submitted_at: ago(5), body: '' }] }),
+    // Step 0 e counts only an agent account's activity (Mako main, 2026-12-23): Blue's comment is his
+    // go-ahead, and a Codex review or someone else's comment is no worker on the PR.
+    pr(25, { ...failing, comments: [{ user: { login: d.HUMAN }, created_at: ago(5), body: 'Go ahead: one more push.' }] }),
+    pr(26, { ...failing, reviews: [{ user: { login: d.CODEX_BOT }, submitted_at: ago(5), body: '' }], comments: [{ user: { login: 'x' }, created_at: ago(5) }] }),
   ];
   const mine = { user: { login: d.AGENT }, head: { repo: { full_name: REPO } } };
   const allPrs = [{ ...mine, title: 'R1: decisions', state: 'open' }, { ...mine, title: 'R2: Context diet', state: 'open' }, { ...mine, title: 'R3: old', state: 'closed', merged_at: null },
@@ -174,8 +180,8 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   const w = d.workList({ open, allPrs, repo: REPO, now: NOW });
   assert(w.a.map((i) => i.id).join() === 'PR #10', 'a: the agent\'s R-item PR that needs a step; a fork\'s, someone else\'s and a held one are never work');
   assert(w.b.map((i) => i.id).join() === 'R3,R5', 'b: R-items with no open or merged agent PR (a closed, unmerged one does not count, nor a fork\'s PR with the title)');
-  assert(w.c.map((i) => i.n).join() === '11,19', 'c: agent PRs needing a step, without needs-blue, hold, the status PR, Dependabot, forks, recent activity or a live lock (a stale lock does not count)');
-  assert(w.skipped.map((s) => s.n).sort().join() === '17,18,20,24', 'skipped: comment, review or push in the last 20 minutes, and a live runner lock');
+  assert(w.c.map((i) => i.n).join() === '11,19,25,26', 'c: agent PRs needing a step, without needs-blue, hold, the status PR, Dependabot, forks, recent agent activity or a live lock (a stale lock, Blue\'s comment and a Codex review do not count)');
+  assert(w.skipped.map((s) => s.n).sort().join() === '17,18,20,24', 'skipped: an agent\'s comment, review or push in the last 20 minutes, and a live runner lock');
   assert(d.firstItem(w).id === 'PR #10', 'a worker takes a before b before c');
   const idle = d.workList({ open: [pr(30)], allPrs: ['R1', 'R2', 'R3', 'R4', 'R5'].map((r) => ({ title: `${r}: x`, state: 'open', user: { login: d.AGENT }, head: { repo: { full_name: REPO } } })), repo: REPO, now: NOW });
   assert(!d.firstItem(idle), 'no work: idle');
@@ -222,7 +228,32 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
   assert(d.deadMan({ work, lastWorkerActivity: ago(30), now: NOW }) === null, 'no alert when a worker was active within 60 minutes');
   const alert = d.deadMan({ work, lastWorkerActivity: ago(90), now: NOW });
   assert(alert && alert.includes(d.ALERT_MARKER) && alert.includes('NOT READY: workers idle') && alert.includes('R5') && alert.includes('90 minutes'), 'an alert after 60 idle minutes names the waiting work');
-  assert(d.deadMan({ work, lastWorkerActivity: ago(90), lastAlertAt: ago(20), now: NOW }) === null, 'at most one alert an hour');
+  assert(d.deadMan({ work, lastWorkerActivity: ago(90), lastAlertAt: ago(20), now: NOW }) === null, 'no second alert in the same silence (20 minutes after the first)');
+  assert(d.deadMan({ work, lastWorkerActivity: ago(300), lastAlertAt: ago(200), now: NOW }) === null, 'no second alert in the same silence, however long ago the first was (Mako main, 2026-12-23)');
+  assert(d.deadMan({ work, lastWorkerActivity: null, lastAlertAt: ago(200), now: NOW }) === null, 'no second alert when the events list no longer reaches any activity');
+  assert(d.deadMan({ work, lastWorkerActivity: ago(90), lastAlertAt: ago(200), now: NOW }), 'a new silence after activity since the last alert raises a new alert');
+  {
+    // Mako main's test of b48c591a: 24 hours of 10-minute runs with work waiting and no worker
+    // activity gave 20 alerts. Now: one.
+    let lastAlertAt = null;
+    let alerts = 0;
+    const start = NOW;
+    const quiet = new Date(start - 120 * 60000).toISOString();
+    for (let m = 0; m <= 24 * 60; m += 10) {
+      const now = start + m * 60000;
+      const waiting = { ...work, a: [{ id: 'PR #9', steps: [], waitingSince: start - 120 * 60000 }] };
+      if (d.deadMan({ work: waiting, lastWorkerActivity: quiet, lastAlertAt, now })) { alerts++; lastAlertAt = new Date(now).toISOString(); }
+    }
+    assert(alerts === 1, `24 hours of silence with two items waiting raise one alert (got ${alerts})`);
+    let more = 0;
+    for (let m = 0; m <= 6 * 60; m += 10) {
+      const now = start + (24 * 60 + m) * 60000;
+      const activity = new Date(start + 24 * 60 * 60000 + 30 * 60000).toISOString(); // a worker run 30 minutes in
+      const seen = now >= Date.parse(activity) ? activity : quiet;
+      if (d.deadMan({ work, lastWorkerActivity: seen, lastAlertAt, now })) { more++; lastAlertAt = new Date(now).toISOString(); }
+    }
+    assert(more === 1, `after a worker run, the next silence raises exactly one more alert (got ${more})`);
+  }
   assert(d.deadMan({ work, lastWorkerActivity: null, now: NOW }).includes('longer than the events list reaches'), 'no worker activity at all still alerts');
 
   assert(d.shouldFire({ work: none, fires: [], now: NOW }).fire === false, 'no fire without work');
@@ -523,6 +554,18 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     assert(d.reviewLeavesNothingOpen(`${two}- MEDIUM 1: fixed in abc1234.\n- MEDIUM 2: answered (not a bug).`), 'two MEDIUM lines that close each one answer "2 medium"');
     assert(d.reviewLeavesNothingOpen(`${two}- MEDIUM ×2 (the two readers): fixed in abc1234.`) && d.reviewLeavesNothingOpen(`${two}- Both mediums: fixed in abc1234.`), 'one line saying how many it closes ("×2", "both") answers them');
     assert(d.reviewLeavesNothingOpen('### a: 1 finding (0 critical, 0 high, 1 medium)\n### b: 1 finding (0 critical, 0 high, 1 medium)\n### Builder\'s response\n- MEDIUM (the same one, from both): fixed.'), 'two reviewers counting one MEDIUM each need it closed once (the largest count, not the sum)');
+    // Each review run on its own (Mako main, 2026-12-23): #793 and #798 were ready, and their newest
+    // review comment holds run 1, the builder's response, then a clean run 2 below it.
+    const runs = JSON.parse(fs.readFileSync(path.join(__dirname, 'test-fixtures', 'dispatch-review-runs.json'), 'utf8')).reviews;
+    const r793 = runs.find((r) => r.pr === 793).body;
+    const r798 = runs.find((r) => r.pr === 798).body;
+    assert(d.reviewLeavesNothingOpen(r793), '#793: a clean run 2 below the builder\'s response leaves nothing open');
+    assert(d.reviewLeavesNothingOpen(r798), '#798: a clean run 2 below the builder\'s response leaves nothing open');
+    assert(!d.reviewLeavesNothingOpen(r798.replace('Verdict: 1 finding (0 critical, 0 high, 0 medium, 1 low). Previous findings', 'Verdict: 1 finding (0 critical, 0 high, 1 medium, 0 low). Previous findings')), '#798 with run 2 counting a MEDIUM: open');
+    assert(!d.reviewLeavesNothingOpen(r793.replace('1 finding (0 medium, 1 low); previous', '1 finding (1 medium, 0 low); previous')), '#793 with run 2 counting a MEDIUM: open');
+    const runOne = '### pr-reviewer, run 1\nVerdict: 1 finding (0 critical, 1 high, 0 medium, 0 low)\n### Builder\'s response\n- HIGH: fixed in abc1234.\n';
+    assert(!d.reviewLeavesNothingOpen(`### pr-reviewer, run 1\nVerdict: 1 finding (0 critical, 1 high, 0 medium, 0 low)\n### Builder\'s response\n- deferred.\n### security-reviewer, run 1\nVerdict: no findings`), 'a heading after the response that names the same run number is not a later run: the response still has to close the HIGH');
+    assert(!d.reviewLeavesNothingOpen(`${runOne}### pr-reviewer, run 2\nVerdict: 1 finding (0 critical, 0 high, 1 medium, 0 low)`), 'a later run that counts a MEDIUM is open, whatever the earlier response says');
     // The old reader, for the record: both were left off.
     const old = (body) => { const v = [...body.matchAll(/Verdict:\s*([^\n]*)/gi)].map((m) => m[1]); return /^\s*no (critical, )?high or medium findings? (is |are )?(still )?open\b/im.test(body) || (v.length > 0 && v.every((x) => /^\s*no findings\b/i.test(x))); };
     assert(!old(r699) && !old(r748), 'the reader before this fix read both reviews as open (the miss Blue found)');
@@ -618,7 +661,15 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     }
     assert(worker.includes('A, B, C and any new worker never take those rows'), 'docs/WORKER.md: A, B, C and any new worker never take the owned rows');
     assert(worker.replace(/\s+/g, ' ').includes('or a "Builder\'s response" heading follows the last count and closes each counted critical, high or medium finding with "fixed" or "answered" (one line per finding, as many as the largest count') && !worker.includes('"Verdict:" line counting one, with no line'), 'docs/WORKER.md step 0 d reads reviews as the script does (run on 71ef701)');
-    assert(worker.includes('At most 4 pushes in one run') && !worker.includes('At most 8 pushes') && worker.includes('none once the agent account has 20 pushes in the last hour'), 'docs/WORKER.md: at most 4 pushes a run, and none once the account has 20 pushes in the last hour');
+    assert(worker.includes('At most 3 pushes in one run') && !worker.includes('At most 4 pushes in one run') && !worker.includes('At most 8 pushes') && worker.includes('none once the agent account has 20 pushes in the last hour'), 'docs/WORKER.md: at most 3 pushes a run, and none once the account has 20 pushes in the last hour');
+    assert(worker.includes("A PR or row named in a worker's own stored queue is that worker's, whatever its title"), 'docs/WORKER.md: a PR in a worker\'s stored queue is that worker\'s (Mako main, 2026-12-23, #757)');
+    assert(/an agent account pushed to or commented on in the last 20\s+minutes/.test(worker) && /A comment by `ABlueAI` is Blue's go-ahead, not a\s+reason to skip/.test(worker), 'docs/WORKER.md step 0 e: only agent activity skips a PR; Blue\'s comment is a go-ahead');
+    assert(/depth check as the TLDR's last part \(D-171/.test(worker) && !worker.includes('depth check at the top'), 'docs/WORKER.md: the depth check is the TLDR\'s last part (D-171)');
+    assert(/stored prompt is this[\s\S]{0,200}"YOUR QUEUE" list exactly as it stands/.test(worker), 'docs/WORKER.md: the short stored prompt keeps each worker\'s YOUR QUEUE');
+    const checklist = fs.readFileSync(path.join(__dirname, '..', 'BLUE-CHECKLIST.md'), 'utf8');
+    const s116 = checklist.slice(checklist.indexOf('- [ ] **116.'), checklist.indexOf('\n## ', checklist.indexOf('- [ ] **116.')));
+    assert(/^- \[ \] \*\*116\. ON HOLD until Mako main says so\./.test(s116), 'BLUE-CHECKLIST.md step 116 says ON HOLD on its first line');
+    assert(/keep each worker's own "YOUR QUEUE"\s+list below it exactly as it is/.test(s116), 'step 116 part 4 keeps each worker\'s YOUR QUEUE');
   }
 
   process.stdout.write(`\ndispatch: ${passed} passed, ${failed} failed\n`);

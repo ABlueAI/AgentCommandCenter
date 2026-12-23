@@ -35,6 +35,11 @@ instructions.
   plan-row PR ("Worker D: ...", "Worker E: ...", "Worker F: ..."); step 0 leaves those PRs out of
   their work list (🤖 builder's reading: "take those rows" covers the rows' PRs too).
   `.github/scripts/dispatch.js` (`OWNED_ROWS`) keeps the same list; change both together.
+  A PR or row named in a worker's own stored queue is that worker's, whatever its title (🤖
+  builder's reading, from Mako main's read of 2026-12-23: #757, titled "S47: ...", is in worker C's
+  stored queue, and without this line it fell to nobody). The dispatcher can't read the stored
+  prompts, so it still leaves such a PR off its fire list as the row owner's; the worker whose queue
+  names it takes it on its own run.
 - **Sensitive PRs get the final security check** (D-156; Blue, 2026-12-17: "we gotta fix this.").
   A PR that touches a sensitive area (AGENTS.md "Sensitive areas") is `READY TO MERGE` only after a
   fresh `security-reviewer` run over its whole diff, on its latest head, finds no high or medium
@@ -42,12 +47,15 @@ instructions.
 
 ## The stored prompt
 
-Each worker routine's stored prompt is only this, with `<X>` its letter (A to F, or a later one):
+Each worker routine's stored prompt is this, with `<X>` its letter (A to F, or a later one),
+followed by that worker's own "YOUR QUEUE" list exactly as it stands in the prompt today, if it has
+one (Mako main sets those lists; this file never replaces them):
 
 ```text
 You are Mako worker <X>, one scheduled cloud run, for ABlueAI/AgentCommandCenter. Follow
 docs/WORKER.md on main. AGENTS.md is the rulebook and wins over it. The run may carry an item ID
-from the dispatcher; it is a hint, and docs/WORKER.md step 0 still decides.
+from the dispatcher; it is a hint, and docs/WORKER.md step 0 still decides. YOUR QUEUE below, if
+there is one, decides what this worker takes first.
 ```
 
 Changing a stored prompt is Blue's step (BLUE-CHECKLIST.md, the step R4 adds).
@@ -87,12 +95,16 @@ none." Do this first, before reading any other file.
         heading follows the last count and closes each counted critical, high or medium finding
         with "fixed" or "answered" (one line per finding, as many as the largest count, or one line
         saying how many: "×2", "both"), and no line of it names one without such a word or says
-        one stays open), unless its
+        one stays open; a count whose low findings make up its total counts as 0 critical, high
+        and medium; and a comment that holds several runs is read by its newest one alone, when a
+        run heading below the last "Builder's response" names a later run number than any above
+        it), unless its
         TLDR's "Ready to merge" line says "review cap reached" (no more runs are allowed);
       - it carries `waits-for-merge` and either its blocker has merged or closed, or its TLDR names
         no blocker ("waits for #N").
-   e. In every list, skip a PR that anyone pushed to or commented on in the last 20 minutes, and any
-      PR under a runner lock.
+   e. In every list, skip a PR that an agent account pushed to or commented on in the last 20
+      minutes, and any PR under a runner lock. A comment by `ABlueAI` is Blue's go-ahead, not a
+      reason to skip the PR.
 3. If a, b and c are all empty, or nothing in them can move this run, go to item 4, reading nothing
    else first.
 4. Who starts new work. The pause has ended (D-150), and every worker, A, B, C and any added later,
@@ -145,14 +157,16 @@ two disagree, this file wins and the script is fixed.
 
 Every PR follows AGENTS.md in full: tests with every change; the review loop (`pr-reviewer`, plus
 the pre-ready reviewers on run 1); Codex's pass under hard rule 9; the TLDR format; the merge-order
-check; and the depth check at the top of each new build or plan PR.
+check; and the depth check as the TLDR's last part (D-171, since #747: the four answers, or one
+line, "Depth check: not needed (...)").
 
 ## Hard limits
 
-- At most 4 pushes in one run, and none once the agent account has 20 pushes in the last hour
-  (count them as AGENTS.md "Agent-account pacing" says, before each push) (Blue, 2026-12-23, on
-  #674: "Every worker: at most 4 pushes per run, and none once the account has 20 pushes in the last
-  hour.").
+- At most 3 pushes in one run, and none once the agent account has 20 pushes in the last hour
+  (count them as AGENTS.md "Agent-account pacing" says, before each push). Blue set 4 on
+  2026-12-23, on #674: "Every worker: at most 4 pushes per run, and none once the account has 20
+  pushes in the last hour."; the workers' stored prompts of 2026-12-23 say "At most 3 pushes this
+  run" (🤖 builder's reading: the stored prompts, set by Mako main, are the later word).
 - Agent-account pacing (AGENTS.md, hard rule 4): count before you write; at most 24 pushes and 120
   writes an hour across every session; stop at the first rate-limit signal.
 - Never merge. Never push to `main`. Never write Codex's handle. Never change repository settings.

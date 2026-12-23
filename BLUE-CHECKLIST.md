@@ -2208,9 +2208,10 @@ refusal until it is done.
 
 ## From R4 (the dispatcher, PR #674)
 
-- [ ] **116. Give the dispatcher its fire token (a new credential, so only you can make it).** About
-  10 minutes, any time after PR #674 merges; until then the dispatcher lists work and keeps the
-  "Merge list" issue but starts no worker. Steps:
+- [ ] **116. ON HOLD until Mako main says so. Give the dispatcher its fire token (a new credential,
+  so only you can make it).** About 10 minutes, after PR #674 merges and once Mako main lifts the
+  hold; until then the dispatcher lists work and keeps the "Merge list" issue but starts no worker.
+  Steps:
   1. GitHub: Settings > Environments > **worker-fire** (it appears after the dispatcher's first run;
      create it if not). Under **Deployment branches and tags**, choose **Selected branches and
      tags** and add `main` only. Do this first, so no branch's workflow can read the token.
@@ -2220,7 +2221,9 @@ refusal until it is done.
   3. Back in the **worker-fire** environment: add the secret `FIRE_TOKEN` (the token) and the
      variable `FIRE_URL` (the URL, `https://api.anthropic.com/v1/claude_code/routines/trig_.../fire`).
   4. Change each worker routine's stored prompt to the short one in docs/WORKER.md "The stored
-     prompt" (that file then carries the instructions).
+     prompt" (that file then carries the instructions), and keep each worker's own "YOUR QUEUE"
+     list below it exactly as it is: copy it from the old prompt before you replace the text, so no
+     worker loses its queue.
   How an agent verifies it: the next dispatcher run's job summary says "fired ..." or "not fired:
   ..." instead of "skipped: no FIRE_TOKEN secret yet", and the worker-fire environment's settings
   page lists `main` as its only deployment branch (Blue's screenshot or words, since an agent can't
