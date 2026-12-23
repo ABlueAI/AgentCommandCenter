@@ -72,6 +72,8 @@ contextBridge.exposeInMainWorld('cc', {
   knowsTopics: () => ipcRenderer.invoke('knows-read', 'topics'),
   // S84: the morning brief's and evening summary's states, for the brain tab's "Right now".
   knowsDaily: () => ipcRenderer.invoke('knows-read', 'daily'),
+  // S18: the brain tab's right panel: the brief's words and this week's merges (app/brain-right.js).
+  brainRightRead: () => ipcRenderer.invoke('brain-right-read'),
   knowsSearch: (query) => ipcRenderer.invoke('knows-search', query),
   knowsOpen: (link) => ipcRenderer.invoke('knows-open', link),
   knowsChooseVault: () => ipcRenderer.invoke('knows-choose-vault'),

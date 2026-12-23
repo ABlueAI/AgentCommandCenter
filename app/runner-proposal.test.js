@@ -710,7 +710,8 @@ assert(!/[@＠]codex/i.test(stored), 'recorded runner prompt never writes Codex\
 
 // D-095 plan rows (Blue, 2026-12-02: "Yes, mark done"): rows that waited only on a PC check Blue cut
 // on 2026-12-01 are DONE with their merged PR, say the check was cut and not tested, never that it
-// passed, and no longer ask for the cut check. S31 still waits on steps 23 and 24, so it stays open.
+// passed, and no longer ask for the cut check. S31 is `DONE (#152)` since Worker D's plan-row audit
+// (corrected 2026-12-23, D-168): Blue's step 23 re-run passed 2026-11-08; step 24 is optional.
 {
   const planText = read('docs', 'PLAN-1.1.md');
   const rowOf = (id) => planText.split('\n').find((l) => l.startsWith(`| ${id} | `)) || '';
@@ -724,9 +725,9 @@ assert(!/[@＠]codex/i.test(stored), 'recorded runner prompt never writes Codex\
       && !/\bpass(ed|es)?\b[^.]*PC check|PC check[^.]*\bpass(ed|es)?\b|Blue's PC|batched PC-check|Blue confirms|Blue can read|Blue sends|voice check/.test(doneWhen),
       `${id} is DONE (#${pr}) as a cut PC check (step ${step}), not a passed one, and no longer asks for it`);
   }
-  assert(/\| IN PROGRESS \(#152\) \|$/.test(rowOf('S31')) && rowOf('S31').includes('Blue\'s re-runs of checklist steps 23 and 24 pass on his PC')
+  assert(/\| DONE \(#152\) \|$/.test(rowOf('S31')) && rowOf('S31').includes('Blue\'s re-run of checklist step 23 passes on his PC (step 24 is optional and holds nothing)')
     && !(rowOf('S31').split(' | ')[2] || '').includes('23, 24 and 40'),
-    'S31 still waits on steps 23 and 24, so it stays open, and no longer asks for cut step 40');
+    'S31 is DONE on step 23\'s re-run (step 24 is optional), and no longer asks for cut step 40');
 }
 
 // Issue #271: docs/RUNNER.md's history notes name the PR they came from (#83, #171), not "this PR",
