@@ -509,7 +509,9 @@ function fakeRun(answers, calls) {
         change();
         return read().then((x) => { assert(/git folder changed/.test(cmp(a, x)), `the git folder: ${label} is caught`); undo(); });
       };
-      await gd('a new tag', () => git('tag', 'evil'), () => git('tag', '-d', 'evil'));
+      const headNow = git('rev-parse', 'HEAD').trim();
+      const stand = git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit-tree', `${headNow}^{tree}`, '-m', 'stand-in').trim();
+      await gd('a replace ref (it changes what git reads)', () => git('replace', '-f', headNow, stand), () => git('replace', '-d', headNow));
       await gd('a config value', () => git('config', 'core.fsmonitor', 'evil'), () => git('config', '--unset', 'core.fsmonitor'));
       const hook = path.join(repo, '.git', 'hooks', 'pre-commit');
       await gd('a new hook', () => fs.writeFileSync(hook, '#!/bin/sh\n'), () => fs.rmSync(hook));
@@ -531,9 +533,12 @@ function fakeRun(answers, calls) {
       og('config', 'branch.lane-b.remote', 'origin');
       og('update-ref', 'refs/remotes/origin/lane-b', 'HEAD');
       assert(cmp(a3, await read()) === null, 'another lane\'s commit, its push -u config and a remote-tracking ref are not caught here');
-      git('branch', 'planted');
-      assert(/git folder changed/.test(cmp(a3, await read())), 'but a new branch no worktree has checked out is caught');
-      git('branch', '-q', '-D', 'planted');
+      git('tag', 'lane-tag'); git('stash', 'list');
+      git('worktree', 'remove', '--force', other); // a lane removed (its branch stays, as remove-agent.ps1 leaves it)
+      assert(cmp(a3, await read()) === null, 'a lane removed during the review, its branch left behind, is not caught here');
+      git('worktree', 'add', '-q', other, 'lane-b'); // and started again on its existing branch (new-agent.ps1)
+      git('tag', '-d', 'lane-tag');
+      assert(cmp(a3, await read()) === null, 'nor a lane started again on its existing branch, nor a tag');
       git('config', 'branch.main.remote', 'evil');
       assert(/git folder changed/.test(cmp(a3, await read())), 'and this branch\'s own config is caught');
       git('config', '--unset', 'branch.main.remote');

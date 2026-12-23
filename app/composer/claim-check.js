@@ -153,6 +153,7 @@ async function readWorktreeState({ run, dir, env }) {
   return { state: 'ok', head, fingerprint: h.digest('hex'), gitdir: gitdir.digest, paths };
 }
 
+const MAX_GITDIR_FILE = 4 * 1024 * 1024;
 // One file's token for gitDirState: 'none' when it is missing, 'link <target>' for a symbolic
 // link (never followed), 'other' for anything not a plain file, else its content's sha256.
 function fileToken(p) {
@@ -161,43 +162,43 @@ function fileToken(p) {
   if (st.isSymbolicLink()) return `link ${fs.readlinkSync(p)}`;
   if (st.isDirectory()) return 'dir';
   if (!st.isFile()) return 'other';
+  if (st.size > MAX_GITDIR_FILE) throw new Error(`${path.basename(p)} in the git folder is larger than ${MAX_GITDIR_FILE} bytes`);
   return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 }
 
 const MAX_HOOKS = 200;
 // The parts of the git folder a review must not write (readWorktreeState above), folded into one
 // sha256. Linked worktrees share refs and the common config, and Mako's lanes are linked worktrees
-// of one repository, so what another lane changes in its normal work is left out (#786 review run
-// 2): the branches checked out in other worktrees, every remote-tracking ref, and other branches'
-// branch.<name>.* config keys (a `git push -u` writes them). What is kept: this worktree's own HEAD
-// file (a branch switch), every other ref (this branch, tags, the stash, branches no worktree has
-// checked out), the rest of the local config, config.worktree, info/exclude, info/attributes and
-// each entry in the default hooks folder. Not covered: a folder the repository's config already
-// names for core.hooksPath or include.path (Mako's repository names neither; a change to the
-// setting itself is caught). -> { digest } or { reason }; a read that fails throws, and the caller
-// refuses.
+// of one repository, so nothing another lane changes in its normal work may count (#786 review runs
+// 2 and 3: a commit, a fetch, `git push -u`, a stash, a lane started or removed). Kept: this
+// worktree's own HEAD file (a branch switch) and its branch's ref, every refs/replace/* ref (it
+// changes what git reads), the local config without other branches' branch.<name>.* keys,
+// config.worktree, info/exclude, info/attributes and each entry in the default hooks folder. Not
+// covered: other branches, tags and the stash (shared with every lane; none runs code or hides a
+// file), and a folder the repository's config already names for core.hooksPath or include.path
+// (Mako's repository names neither; a change to the setting itself is caught).
+// -> { digest } or { reason }; a read that fails throws, and the caller refuses.
 async function gitDirState(run, dir, opts) {
   const mine = await run('git', ['-C', dir, 'rev-parse', '--symbolic-full-name', 'HEAD'], opts);
-  const trees = await run('git', ['-C', dir, 'worktree', 'list', '--porcelain'], opts);
   const refs = await run('git', ['-C', dir, 'for-each-ref', '--format=%(refname)%00%(objectname)'], opts);
   const config = await run('git', ['-C', dir, 'config', '--local', '--no-includes', '--list', '-z'], opts);
   const where = await run('git', ['-C', dir, 'rev-parse', '--path-format=absolute',
     '--git-path', 'HEAD', '--git-path', 'config.worktree', '--git-path', 'info/exclude', '--git-path', 'info/attributes', '--git-common-dir'], opts);
-  if ([mine, trees, refs, config, where].some((x) => typeof x !== 'string')) return { reason: 'git gave no text for the git folder' };
+  if ([mine, refs, config, where].some((x) => typeof x !== 'string')) return { reason: 'git gave no text for the git folder' };
   const files = where.split(/\r?\n/).filter(Boolean);
   if (files.length !== 5 || !files.every((f) => path.win32.isAbsolute(f) || path.posix.isAbsolute(f))) return { reason: 'git gave no path for each part of the git folder' };
   const myRef = mine.trim(); // refs/heads/<name>, or HEAD when detached
   const myBranch = myRef.startsWith('refs/heads/') ? myRef.slice('refs/heads/'.length) : null;
-  const others = new Set(trees.split(/\r?\n/).filter((l) => l.startsWith('branch ')).map((l) => l.slice(7).trim()).filter((r) => r !== myRef));
   const keptRefs = refs.split(/\r?\n/).filter(Boolean).filter((l) => {
     const name = l.split('\0')[0];
-    return !name.startsWith('refs/remotes/') && !others.has(name);
+    return name === myRef || name.startsWith('refs/replace/');
   });
   const keptConfig = config.split('\0').filter(Boolean).filter((entry) => {
     const key = entry.split('\n')[0];
     if (!key.startsWith('branch.')) return true;
     const last = key.lastIndexOf('.');
-    return last > 7 && key.slice(7, last) === myBranch;
+    if (last === 6) return true; // branch.<setting>, no branch name: kept
+    return key.slice(7, last) === myBranch;
   });
   // The default hooks folder, read from the common git folder: --git-path hooks would give the
   // hardened environment's own core.hooksPath (the null device).
