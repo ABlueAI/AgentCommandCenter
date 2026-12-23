@@ -23,7 +23,8 @@
 
   /**
    * deps: {
-   *   launchOne(pane) -> Promise<true|false|'unconfirmed'>  true once main confirmed the pane started,
+   *   launchOne(pane, onRefused(reason)) -> Promise<true|false|'unconfirmed'>  true once main confirmed
+   *                                       the pane started (onRefused hears main's refusal reason),
    *                                       'unconfirmed' when main gave no answer in time (the pane may
    *                                       still start; the result's first notStarted entry is that pane),
    *   refuseStart(what) -> boolean         Pause all's check (true when refused),
@@ -47,6 +48,14 @@
         log(`[crew] refused "${crew.label}": a crew is already starting\n`);
         return { ok: false, started: 0, notStarted: crew.panes.map(paneLabel), reason: 'crew-busy' };
       }
+      // Fix four, item 4: a Builder pane's task is its opening message. A task the opening-prompt rule
+      // refuses (main marked it, crew-presets.js) stops the whole crew before anything starts, naming
+      // the pane and the character, rather than starting some panes or one without its brief.
+      const blocked = crew.panes.map((p, i) => (p && typeof p.openingRefused === 'string' ? `${paneLabel(p, i)}: its task has ${p.openingRefused}, which an opening message can't carry` : null)).filter(Boolean);
+      if (blocked.length) {
+        log(`[crew] refused "${crew.label}" before starting anything: ${blocked.join('; ')}\n`);
+        return { ok: false, started: 0, notStarted: crew.panes.map(paneLabel), reason: 'opening-refused', detail: blocked.join('; ') };
+      }
       running = true;
       let started = 0;
       try {
@@ -58,7 +67,8 @@
             return { ok: false, started, notStarted: rest(), reason: 'paused' };
           }
           let outcome = false;
-          try { outcome = await deps.launchOne(crew.panes[i]); }
+          let refusal = '';
+          try { outcome = await deps.launchOne(crew.panes[i], (why) => { refusal = typeof why === 'string' ? why.slice(0, 80) : ''; }); }
           catch (error) {
             log(`[crew] ${paneLabel(crew.panes[i], i)} threw: ${(error && error.message) || String(error)}\n`);
             outcome = false;
@@ -69,8 +79,8 @@
             return { ok: false, started, notStarted: rest(), reason: 'pane-unconfirmed' };
           }
           if (outcome !== true) {
-            log(`[crew] stopped "${crew.label}" after ${started} of ${crew.panes.length}: ${paneLabel(crew.panes[i], i)} did not start\n`);
-            return { ok: false, started, notStarted: rest(), reason: 'pane-failed' };
+            log(`[crew] stopped "${crew.label}" after ${started} of ${crew.panes.length}: ${paneLabel(crew.panes[i], i)} did not start${refusal ? ` (main refused it: ${refusal})` : ''}\n`);
+            return Object.assign({ ok: false, started, notStarted: rest(), reason: 'pane-failed' }, refusal ? { refusal } : {});
           }
           started += 1;
         }
@@ -90,8 +100,12 @@
     // Each pane's task is shown too (cut to 40 characters), so Blue reads what a crew will brief its
     // panes with before he launches it.
     const cut = (t) => (t.length > 40 ? `${t.slice(0, 39)}…` : t);
+    // A Builder pane opens with its task as its opening message; a Plain pane can't take one, which is
+    // said next to it; a task the opening-prompt rule refuses is named before launch.
     return crew.panes.map((p) => (p.role === 'plain' ? `Plain ${p.cli}` : `Builder${p.hard ? ' (Opus)' : ''}`)
-      + (p.name ? ` "${p.name}"` : '') + (p.task ? `: ${cut(p.task)}` : '')).join(' · ');
+      + (p.name ? ` "${p.name}"` : '') + (p.task ? `: ${cut(p.task)}` : '')
+      + (p.task && p.opensWithoutTask ? ' (opens without its task)' : '')
+      + (typeof p.openingRefused === 'string' ? ` (can't start: ${p.openingRefused} in its task)` : '')).join(' · ');
   }
 
   const api = { MAX_PANES, createCrewLauncher, describeCrew, paneLabel };
