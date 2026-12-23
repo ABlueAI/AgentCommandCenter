@@ -21,6 +21,8 @@
 //                              file whose mako-receipt block passes V4a's checks (parseReceiptMessage)
 //                              and changed no file; anything else is a named failure
 //   findingsOf(text), reviewCard(...)   the findings card the brain tab (S81) draws
+//   compareWorktree(before, after)   #658: the worktree must be unchanged after a read-only review
+//                              (a second guard on Codex's own sandbox; the card turns red if not)
 //
 // Failures refuse visibly (AGENTS.md "Security rules"; "S51 details", S83): a non-zero exit, a
 // missing or empty output file, no exit code, a receipt that doesn't fit, or Codex's usage-limit
@@ -278,6 +280,22 @@ function reviewResult(read, ctx) {
   return { receipt_state: 'ok', receipt: parsed.receipt, text };
 }
 
+// #658: the second guard on read-only. before and after: claim-check.js readWorktreeState()'s
+// answers (state 'ok') from just before the review started and from after it ended.
+// -> null when the worktree is unchanged, or the failure reason the card shows.
+const WORKTREE_CHANGED = 'the worktree changed during a read-only review';
+function compareWorktree(before, after) {
+  const ok = (x) => x && x.state === 'ok' && typeof x.fingerprint === 'string' && x.paths && typeof x.paths === 'object';
+  if (!ok(before) || !ok(after)) return `${WORKTREE_CHANGED}, or Mako could not tell: its state before or after the review is not on record`;
+  if (before.fingerprint === after.fingerprint) return null;
+  if (before.head !== after.head) return `${WORKTREE_CHANGED}: HEAD moved from ${String(before.head).slice(0, 12)} to ${String(after.head).slice(0, 12)}`;
+  const keys = [...new Set([...Object.keys(before.paths), ...Object.keys(after.paths)])].sort();
+  const changed = keys.filter((k) => before.paths[k] !== after.paths[k]);
+  if (changed.length === 0) return `${WORKTREE_CHANGED}: the content of an already changed tracked file differs`;
+  const shown = changed.slice(0, 5).map((k) => oneLine(k)).join(', ');
+  return sliceWhole(`${WORKTREE_CHANGED}: ${shown}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}`, 300);
+}
+
 // ---------------------------------------------------------------------------------------------
 // The findings card
 
@@ -338,5 +356,5 @@ function reviewCard({ lane_id: laneId, result }) {
 module.exports = {
   CODEX_PIN, CARD_TITLE, FAILED_HEADLINE, INTERRUPT_NOTE, REVIEW_EFFORTS, MAX_BRIEF_CHARS, MAX_OUTPUT_BYTES, MAX_FINDINGS,
   ReviewError, buildReviewBrief, psLiteral, reviewCommand, parseCodexVersion, checkPin, createReviewFiles,
-  reviewResult, findingsOf, reviewCard,
+  reviewResult, findingsOf, reviewCard, compareWorktree, WORKTREE_CHANGED,
 };

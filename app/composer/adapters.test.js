@@ -64,6 +64,7 @@ function rig(opts) {
     // S83: the Codex review lane's files and the pinned CLI version.
     review: createReviewFiles({ root: path.join(dir, 'review') }),
     codexVersion: () => CODEX_PIN,
+    worktreeState: async () => ({ state: 'ok', head: 'a'.repeat(40), fingerprint: 'f', paths: {} }),
     ...(o.phrase ? { phraseCheckAvailable: o.phrase } : {}),
     ...(o.usePhrase ? { usePhraseApproval: o.usePhrase } : {}),
   };

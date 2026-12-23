@@ -451,6 +451,69 @@ function fakeRun(answers, calls) {
     }
   }
 
+  console.log('12. readWorktreeState with a real git (#658)');
+  {
+    const { execFileSync } = require('child_process');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'claim-check-wt-'));
+    try {
+      const markers = path.join(root, 'markers');
+      fs.mkdirSync(markers);
+      const repo = path.join(root, 'repo');
+      const git = (...args) => execFileSync('git', ['-C', repo, ...args], { stdio: 'pipe' }).toString();
+      const commit = (msg) => git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', msg);
+      execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'one\n');
+      fs.writeFileSync(path.join(repo, '.gitignore'), 'ignored/\n');
+      git('add', '.');
+      commit('Base');
+      const run = async (cmd, args, opts) => execFileSync(cmd, args, { env: opts.env, windowsHide: true, stdio: 'pipe' }).toString();
+      const read = () => cc.readWorktreeState({ run, dir: repo, env: process.env });
+      // A clean filter the repository's own config names must never run (hardened env, --no-filters).
+      const mark = `echo ran > '${path.join(markers, 'filter').split(path.sep).join('/')}'; cat`;
+      git('config', 'filter.evil.clean', mark);
+      fs.writeFileSync(path.join(repo, '.git', 'info', 'attributes'), '*.txt filter=evil\n');
+
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\n'); // an uncommitted change before the review
+      fs.writeFileSync(path.join(repo, '-n.txt'), 'dash\n'); // an untracked file named like an option
+      const a = await read();
+      assert(a.state === 'ok' && /^[0-9a-f]{40}$/.test(a.head) && /^[0-9a-f]{64}$/.test(a.fingerprint), `a worktree's state is read (${a.reason || 'ok'})`);
+      assert(a.paths['a.txt'] === ' M' && /^\?\? [0-9a-f]{40}$/.test(a.paths['-n.txt']), 'it lists each changed path, and each untracked file with its content id');
+      assert(fs.readdirSync(markers).length === 0, 'no filter the repository\'s config names ran');
+      const b = await read();
+      assert(b.fingerprint === a.fingerprint, 'an unchanged worktree reads the same twice (nothing the read does changes it)');
+      const cmp = require('./codex-review').compareWorktree;
+      assert(cmp(a, b) === null, 'compareWorktree: unchanged');
+
+      fs.mkdirSync(path.join(repo, 'ignored'));
+      fs.writeFileSync(path.join(repo, 'ignored', 'x.txt'), 'x\n');
+      assert((await read()).fingerprint === a.fingerprint, 'not covered, as documented: a file in an ignored folder');
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'one\nthree\n');
+      assert(/already changed tracked file differs/.test(cmp(a, await read())), 'a tracked file changed again is caught');
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\n');
+      fs.writeFileSync(path.join(repo, '-n.txt'), 'other\n');
+      assert(/: -n\.txt$/.test(cmp(a, await read())), 'an untracked file whose content changed is caught');
+      fs.writeFileSync(path.join(repo, '-n.txt'), 'dash\n');
+      fs.writeFileSync(path.join(repo, 'new.txt'), 'new\n');
+      assert(/: new\.txt$/.test(cmp(a, await read())), 'a new file is caught');
+      fs.rmSync(path.join(repo, 'new.txt'));
+      assert(fs.readdirSync(markers).length === 0, 'after every read, still no filter ran');
+      git('config', '--unset', 'filter.evil.clean'); // the fixture's own git add below would run it
+      git('add', 'a.txt');
+      assert(/: a\.txt$/.test(cmp(a, await read())), 'a change staged is caught');
+      git('reset', '-q');
+      assert(cmp(a, await read()) === null, 'and undone, it is the same again');
+      git('add', 'a.txt');
+      commit('Moved');
+      assert(/HEAD moved/.test(cmp(a, await read())), 'a commit is caught');
+      const notAbs = await cc.readWorktreeState({ run, dir: 'repo' });
+      assert(notAbs.state === 'unreadable' && /^worktree unreadable: .*absolute/.test(notAbs.reason), 'a relative folder is refused');
+      const noRepo = await cc.readWorktreeState({ run, dir: path.join(root, 'markers') });
+      assert(noRepo.state === 'unreadable' && /^worktree unreadable: /.test(noRepo.reason), `a folder that isn't a repository is unreadable, never a state (${noRepo.reason})`);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+
   console.log(`\ncomposer-claim-check: ${passed} passed, ${failed} failed`);
   if (failed) process.exit(1);
 })().catch((e) => { console.error(e); process.exit(1); });

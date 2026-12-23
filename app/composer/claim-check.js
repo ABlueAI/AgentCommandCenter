@@ -97,6 +97,53 @@ async function readGitChanges({ run, dir, base, env }) {
   return { state: 'ok', files: files.sort() };
 }
 
+// #658: a fingerprint of a worktree, taken before a read-only Codex review starts and again after
+// it ends (adapters.js compares them), so a gap in Codex's own `--sandbox read-only` is never
+// silent. It covers HEAD, every tracked change's content (staged or not, `git diff --binary HEAD`),
+// the status of every path and every untracked file's content (`git hash-object --no-filters`,
+// which writes nothing). Ignored files and anything outside the worktree are not covered.
+// Hardened git runs, as above. -> { state: 'ok', head, fingerprint, paths: { path: token } }
+//    or { state: 'unreadable', reason }
+async function readWorktreeState({ run, dir, env }) {
+  if (typeof run !== 'function') throw new TypeError('readWorktreeState needs run');
+  const fail = (reason) => ({ state: 'unreadable', reason: `worktree unreadable: ${oneLine(reason, 250)}` });
+  if (typeof dir !== 'string' || !(path.win32.isAbsolute(dir) || path.posix.isAbsolute(dir))) return fail('the worktree is not an absolute path');
+  const hardened = await hardenedGitEnv(run, dir, env);
+  if (hardened.reason) return fail(hardened.reason);
+  const opts = gitOpts(hardened.env);
+  let head, status, diff, untracked;
+  try {
+    head = await run('git', ['-C', dir, 'rev-parse', '--verify', '--end-of-options', 'HEAD^{commit}'], opts);
+    status = await run('git', ['-C', dir, 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=dirty'], opts);
+    diff = await run('git', ['-C', dir, 'diff', '--binary', '--no-renames', ...gitHardening.DIFF_SAFETY_ARGS, '--end-of-options', 'HEAD', '--'], opts);
+    untracked = await run('git', ['-C', dir, 'ls-files', '--others', '--exclude-standard', '-z'], opts);
+  } catch (e) { return fail(errText(e)); }
+  if ([head, status, diff, untracked].some((x) => typeof x !== 'string')) return fail('git gave no text');
+  head = head.trim();
+  if (!/^[0-9a-f]{40}$/.test(head)) return fail('git gave no head commit id');
+  const paths = {};
+  for (const entry of status.split('\0').filter(Boolean)) {
+    if (entry.length < 4 || entry[2] !== ' ') return fail('git status gave an entry Mako cannot read');
+    paths[normPath(entry.slice(3))] = entry.slice(0, 2);
+  }
+  const fresh = untracked.split('\0').filter(Boolean);
+  if (fresh.length > MAX_FILES) return fail(`git lists more than ${MAX_FILES} untracked files`);
+  try {
+    for (let i = 0; i < fresh.length; i += 100) {
+      const part = fresh.slice(i, i + 100);
+      const out = await run('git', ['-C', dir, 'hash-object', '--no-filters', '--', ...part], opts);
+      const ids = typeof out === 'string' ? out.split(/\r?\n/).filter(Boolean) : [];
+      if (ids.length !== part.length || !ids.every((x) => /^[0-9a-f]{40,64}$/.test(x))) return fail('git hash-object gave no id for every untracked file');
+      part.forEach((f, k) => { paths[normPath(f)] = `${paths[normPath(f)] || '??'} ${ids[k]}`; });
+    }
+  } catch (e) { return fail(errText(e)); }
+  const h = crypto.createHash('sha256');
+  h.update(`${head}\0`);
+  for (const k of Object.keys(paths).sort()) h.update(`${k}\0${paths[k]}\0`);
+  h.update(diff);
+  return { state: 'ok', head, fingerprint: h.digest('hex'), paths };
+}
+
 const CI_PASS = new Set(['success', 'neutral', 'skipped']);
 const CI_FAIL = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure', 'stale']);
 
@@ -558,7 +605,7 @@ function createSampleStore({ fs, dir }) {
 
 module.exports = {
   SAMPLE_SIZE, SOURCES, VERDICT_WORDS, ClaimCheckError,
-  readGitChanges, readHead, readCommitted, readCheckRuns, ciFromCheckRuns, compareReceipt, receiptMark, createClaimCheck,
+  readGitChanges, readWorktreeState, readHead, readCommitted, readCheckRuns, ciFromCheckRuns, compareReceipt, receiptMark, createClaimCheck,
   crossCheckBriefs, crossCheckVerdicts, claimsForBlue,
   weekOf, drawWeeklySample, scoreSample, sampleSummaryLine, createSampleStore,
 };
