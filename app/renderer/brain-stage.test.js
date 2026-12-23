@@ -393,6 +393,13 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     brief = byId(host, 'makoRightBrief');
     assert(brief.textContent.includes('Rest line 6') && brief.textContent.includes('and 2 more lines in the note itself'), 'one click shows the rest, and names what was cut');
     eq(byId(host, 'makoBriefMore').getAttribute('aria-expanded'), 'true', 'the button says it is open');
+    // Codex P2 on b507ce0: a redraw keeps where Blue had scrolled the open brief and the panel.
+    byId(host, 'makoBriefRest').scrollTop = 120;
+    byId(host, 'makoBrainRight').scrollTop = 40;
+    const later = JSON.parse(JSON.stringify(rightData));
+    later.merges.sources.git.at = new Date(NOW + 60000).toISOString();
+    eq(stage.setRight(later), true, 'a later read (a new git time) redraws the panel');
+    eq([byId(host, 'makoBriefRest').scrollTop, byId(host, 'makoBrainRight').scrollTop], [120, 40], 'a redraw keeps the open brief\'s and the panel\'s scroll positions');
     let list = byId(host, 'makoRightMergeList');
     eq(list.children.length, 5, 'five merges show at first');
     assert(list.children[0].textContent.startsWith('#760 Merge 1'), 'newest first');

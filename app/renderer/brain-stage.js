@@ -755,8 +755,18 @@
       return card;
     }
 
+    // S18 (Codex P2 on b507ce0): the stage redraws every few seconds, so the panel's and the open
+    // brief's scroll positions are kept across a redraw.
+    let briefRestEl = null;
+    let briefRestScroll = 0;
     function renderRight() {
+      const panelScroll = right.scrollTop || 0;
+      briefRestScroll = briefRestEl ? (briefRestEl.scrollTop || 0) : 0;
+      briefRestEl = null;
       while (right.firstChild) right.removeChild(right.firstChild);
+      try { drawRight(); } finally { right.scrollTop = panelScroll; if (briefRestEl) briefRestEl.scrollTop = briefRestScroll; }
+    }
+    function drawRight() {
       const task = st.focusId ? taskById(st.focusId) : null;
       if (task) {
         const sig = promptSignature(task.prompt);
@@ -834,6 +844,7 @@
       for (const line of b.rest) rest.appendChild(h(doc, 'p', 'mk-right-line', line));
       if (b.cut) rest.appendChild(h(doc, 'p', 'mk-meta', `and ${b.cut} more lines in the note itself (Mako/Briefs/${b.date}.md).`));
       box.appendChild(rest);
+      briefRestEl = rest;
     }
 
     // S18: what merged this week, from S62's store (merge-history.js), filled from git and GitHub.

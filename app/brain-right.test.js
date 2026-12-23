@@ -191,6 +191,28 @@ function make(over) {
     eq(again.logs.length, 2, 'the same failure again is not logged again');
   }
   {
+    // Codex P2 on b507ce0: the listing is read page by page, and an incomplete one says so.
+    const { GITHUB_PAGES } = require('./brain-right');
+    const closedPage = (page, updatedAt) => Array.from({ length: 100 }, (_, i) => {
+      const num = 1000 + page * 100 + i;
+      return { number: num, updated_at: updatedAt, merged_at: i === 0 ? updatedAt : null, merge_commit_sha: (String(num) + 'a'.repeat(40)).slice(0, 40).replace(/[^0-9a-f]/g, 'b'), title: `PR ${num}`, base: { ref: 'main' }, head: { ref: 'x' } };
+    });
+    // Two full pages of recent closed PRs, then a page that reaches before the week.
+    const pages = [closedPage(1, new Date(NOW - DAY).toISOString()), closedPage(2, new Date(NOW - 2 * DAY).toISOString()), closedPage(3, new Date(NOW - 9 * DAY).toISOString())];
+    let calls = 0;
+    const paged = async (url) => { const p = Number(/[?&]page=(\d+)/.exec(url)[1]); calls += 1; return { status: 200, ok: true, headers: { get: () => null }, json: async () => pages[p - 1] || [] }; };
+    const out = await make({ fetch: paged }).r.read();
+    eq([calls, out.merges.sources.github.ok], [3, true], 'pages are read until one reaches before the week');
+    eq(out.merges.items.map((i) => i.number).sort(), [1100, 1200], 'a merge on the second page is listed');
+    // Every page full and recent: the listing stops at the cap and says it is partial.
+    let n2 = 0;
+    const endless = async (url) => { n2 += 1; const p = Number(/[?&]page=(\d+)/.exec(url)[1]); return { status: 200, ok: true, headers: { get: () => null }, json: async () => closedPage(10 + p, new Date(NOW - DAY).toISOString()) }; };
+    const part = await make({ fetch: endless }).r.read();
+    eq(n2, GITHUB_PAGES, `at most ${GITHUB_PAGES} pages are read`);
+    assert(part.merges.sources.github.ok === false && /^partial/.test(part.merges.sources.github.reason), 'an incomplete listing is named partial, never a complete read');
+    eq(part.merges.total, GITHUB_PAGES, 'and the merges it found are still listed');
+  }
+  {
     // gh signed out and no network: git alone fills the list.
     const gitText = gitLog([{ sha: sha('f'), at: new Date(NOW - DAY).toISOString(), number: 736, branch: 'claude/s34', title: 'S34: verdict' }]);
     const out = await make({ gitText, fetch: async () => { throw new TypeError('fetch failed'); } }).r.read();

@@ -41,6 +41,7 @@ const MAX_LINE = 300;
 const MAX_MERGES = 200; // a week's list; more than this is counted, not listed
 const GIT_EVERY_MS = 5 * MINUTE;
 const GITHUB_EVERY_MS = 30 * MINUTE;
+const GITHUB_PAGES = 3; // at most 3 of the 60 unauthenticated requests an hour, every 30 minutes
 const FETCH_TIMEOUT_MS = 20 * 1000;
 const GIT_TIMEOUT_MS = 30 * 1000; // a git that hangs (a slow drive, a stuck helper) becomes a named failure
 
@@ -179,14 +180,22 @@ function createBrainRight(deps) {
 
   async function fromGitHub(since) {
     if (!fetchImpl) return { ok: false, reason: 'no-fetch' };
-    let batch;
+    // Newest update first, page by page, until a page reaches a PR updated before `since` (a merge
+    // in the week was updated in it too) or runs short; past GITHUB_PAGES the listing is partial and
+    // says so (Codex P2 on b507ce0; daily-notes.js readGitHub reads the same way).
+    const batch = [];
+    let reached = false;
     try {
-      batch = await commander.getJson(fetchImpl, `${commander.API}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100`);
+      for (let page = 1; page <= GITHUB_PAGES && !reached; page += 1) {
+        const got = await commander.getJson(fetchImpl, `${commander.API}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=${page}`);
+        if (!Array.isArray(got)) return { ok: false, reason: 'bad-response' };
+        batch.push(...got);
+        if (got.length < 100 || got.some((pr) => pr && Date.parse(pr.updated_at) < since)) reached = true;
+      }
     } catch (e) {
       const code = e instanceof commander.ReadError ? e.code : 'internal-error';
       return { ok: false, reason: code };
     }
-    if (!Array.isArray(batch)) return { ok: false, reason: 'bad-response' };
     const merges = [];
     for (const pr of batch) {
       if (!pr || typeof pr.merged_at !== 'string' || !(Date.parse(pr.merged_at) >= since)) continue;
@@ -203,7 +212,9 @@ function createBrainRight(deps) {
       });
     }
     const bad = record(merges, 'GitHub');
-    return bad ? { ok: false, reason: bad } : { ok: true };
+    if (bad) return { ok: false, reason: bad };
+    // Merges found are kept, but an incomplete listing is never shown as a complete read.
+    return reached ? { ok: true } : { ok: false, reason: `partial (the listing stopped after ${GITHUB_PAGES} pages; older merges may be missing)` };
   }
 
   async function refresh(kind, every, fn, since) {
@@ -274,5 +285,5 @@ function withTimeout(fetchImpl) {
 
 module.exports = {
   createBrainRight, stripFrontMatter, noteLine,
-  BRIEF_DIR, BRIEF_DAYS, BRIEF_HEAD, BRIEF_REST, BRIEF_MAX_BYTES, MAX_MERGES, GIT_EVERY_MS, GIT_TIMEOUT_MS, withLimit, GITHUB_EVERY_MS, WEEK_MS,
+  BRIEF_DIR, BRIEF_DAYS, BRIEF_HEAD, BRIEF_REST, BRIEF_MAX_BYTES, MAX_MERGES, GIT_EVERY_MS, GIT_TIMEOUT_MS, GITHUB_PAGES, withLimit, GITHUB_EVERY_MS, WEEK_MS,
 };
