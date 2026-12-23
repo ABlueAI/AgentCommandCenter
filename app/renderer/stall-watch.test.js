@@ -108,6 +108,44 @@ assert(!w.noteView({ paneId: 'x' }) && !w.noteView(null), 'a malformed view is i
   eq(fw.failedTries('f1'), 0, 'a closed pane is forgotten');
   c += 1;
 }
+// A pane that failed five tries and then recovers stops showing Stalled once its new turn has
+// clearly worked: still `working`, and fresh, past RECOVERED_MS (Blue, 2026-12-23, worker A's queue).
+{
+  let c = 0;
+  const rw = W.createStallWatch({ doc, now: () => c, getHead: () => null });
+  const F = require('../pane-status/pane-status-freshness');
+  assert(W.RECOVERED_MS >= F.MAX_NONTERMINAL_STALE_MS + F.HEARTBEAT_MS * 2, 'recovery waits longer than pane status\'s stale window plus two heartbeats');
+  for (let i = 0; i < 5; i++) { rw.noteView({ paneId: 'r1', state: 'working' }); rw.noteView({ paneId: 'r1', state: 'failed' }); }
+  rw.noteView({ paneId: 'r1', state: 'working' });
+  eq(rw.tick().get('r1').text, 'stalled · 5 failed tries', 'the retry starts: still stalled');
+  c += W.RECOVERED_MS;
+  assert(rw.noteView({ paneId: 'r1', state: 'working' }) === false, 'a fresh working at exactly RECOVERED_MS is not yet a recovery');
+  eq(rw.recovered('r1'), false, 'not recovered yet');
+  c += 2 * MIN;
+  assert(rw.noteView({ paneId: 'r1', state: 'unknown', reason: 'stale' }) === false, 'a stale view proves nothing');
+  eq(rw.recovered('r1'), false, 'still not recovered after a stale view');
+  assert(rw.noteView({ paneId: 'r1', state: 'working' }) === true, 'a fresh working past RECOVERED_MS is a recovery (a change)');
+  eq(rw.recovered('r1'), true, 'recovered');
+  eq(rw.tick().get('r1'), null, 'the header no longer says stalled');
+  eq(rw.failedTries('r1'), 5, 'the count stays');
+  assert(rw.noteView({ paneId: 'r1', state: 'working' }) === false, 'later heartbeats are no change');
+  rw.noteView({ paneId: 'r1', state: 'failed' });
+  eq(rw.recovered('r1'), false, 'one more failure ends the recovery');
+  eq(rw.tick().get('r1').text, 'stalled · 6 failed tries', 'and stalls it again at once');
+  rw.noteView({ paneId: 'r1', state: 'working' });
+  c += W.RECOVERED_MS + 1;
+  rw.noteView({ paneId: 'r1', state: 'working' });
+  eq(rw.recovered('r1'), true, 'it can recover again');
+  c += W.SILENCE_MS;
+  eq(rw.tick().get('r1').text, 'stalled · 23 min silent', 'a recovered pane can still stall on silence');
+  rw.noteView({ paneId: 'r1', state: 'turn ended' });
+  eq([rw.failedTries('r1'), rw.recovered('r1')], [0, false], 'a normal turn end resets both');
+  rw.noteView({ paneId: 'r2', state: 'working' });
+  c += W.RECOVERED_MS + 1;
+  assert(rw.noteView({ paneId: 'r2', state: 'working' }) === false && rw.recovered('r2') === false, 'a pane with no failed tries never counts as recovered');
+  eq(rw.recovered('never-seen'), false, 'a pane the watch never saw is not recovered');
+  eq(W.classify({ state: 'failed', lastOutputMs: c, failedTries: 5, recovered: true }, c, null).kind, 'stalled', 'a failed status is stalled whatever the flag says');
+}
 
 let threw = false;
 try { W.createStallWatch({ doc }); } catch { threw = true; }
