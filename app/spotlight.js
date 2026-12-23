@@ -53,7 +53,8 @@ const KINDS = Object.freeze(['prose', 'code']);
 // reads (the Reviewer's diff), so the <U+XXXX> tokens showHidden leaves are reported, not skipped.
 // It gives the real count and the block lines that hold them (issue #660): code can already hold the
 // text <U+XXXX> as ordinary source (S94's own tests do), and planted code could put a decoy beside a
-// real one, so the line says where the real ones are. Line numbers count from the block's first line.
+// real one, so the line says where the real ones are. Line numbers count the code inside the block:
+// the line right after the BEGIN line is line 1 (PR #761 review run 2).
 const CODE_LINES_NAMED = 20;
 function codeHiddenLine(code) {
   const lines = requireString(code, 'the code').split('\n');
@@ -67,7 +68,7 @@ function codeHiddenLine(code) {
   if (!n) return 'The code below has no hidden characters (zero-width, bidirectional control, tag or the like); any <U+XXXX> text in it is ordinary source, not a hidden character.';
   const named = where.slice(0, CODE_LINES_NAMED).join(', ');
   const more = where.length > CODE_LINES_NAMED ? ` and ${where.length - CODE_LINES_NAMED} more line${where.length - CODE_LINES_NAMED === 1 ? '' : 's'}` : '';
-  const onLines = `on ${where.length === 1 ? 'line' : 'lines'} ${named}${more} of the block (counting its first line as 1)`;
+  const onLines = `on ${where.length === 1 ? 'line' : 'lines'} ${named}${more} of the code inside the block (the line right after the BEGIN line is line 1)`;
   return `The code below has ${n} hidden character${n === 1 ? '' : 's'} (zero-width, bidirectional control, tag or the like), each shown as <U+XXXX>, its code point, ${onLines}; the real code still holds ${n === 1 ? 'it' : 'them'}, so report each one as a finding. Only ${n} of the <U+XXXX> texts in it ${n === 1 ? 'is a hidden character' : 'are hidden characters'}; any other is ordinary source.`;
 }
 
