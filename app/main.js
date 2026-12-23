@@ -2630,12 +2630,12 @@ const composerLogIpc = createComposerLogIpc({
     return { reason: (composerRecovery && composerRecovery.readBack && composerRecovery.readBack.reason) || 'the event log is not open' };
   },
   statFile: (p) => fs.statSync(p),
-  readTail: (p, start, length) => {
+  readBytes: (p, start, length) => {
     const fd = fs.openSync(p, 'r');
     try {
       const buf = Buffer.alloc(length);
       const got = fs.readSync(fd, buf, 0, length, start);
-      return buf.toString('utf8', 0, got);
+      return buf.subarray(0, got);
     } finally {
       fs.closeSync(fd);
     }

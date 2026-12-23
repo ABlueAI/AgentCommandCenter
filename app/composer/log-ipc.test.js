@@ -32,12 +32,13 @@ function make({ trusted = true, target = { file: FILE }, text = logText(3), stat
       calls.stat += 1;
       assert(p === FILE, 'stats the main-owned log path');
       if (statErr) throw statErr;
-      return { size: Buffer.byteLength(state.text, 'utf8'), mtimeMs: state.mtimeMs };
+      return { size: Buffer.isBuffer(state.text) ? state.text.length : Buffer.byteLength(state.text, 'utf8'), mtimeMs: state.mtimeMs };
     },
-    readTail: (p, start, length) => {
+    readBytes: (p, start, length) => {
       calls.read.push({ start, length });
       if (readErr) throw readErr;
-      return Buffer.from(state.text, 'utf8').subarray(start, start + length).toString('utf8');
+      const all = Buffer.isBuffer(state.text) ? state.text : Buffer.from(state.text, 'utf8');
+      return all.subarray(start, start + length);
     },
     logRefusal: (line) => logs.push(line),
   });
@@ -45,8 +46,8 @@ function make({ trusted = true, target = { file: FILE }, text = logText(3), stat
 }
 
 process.stdout.write('\nDependencies are required\n');
-for (const name of ['assessSender', 'getLogFile', 'statFile', 'readTail']) {
-  const deps = { assessSender() {}, getLogFile() {}, statFile() {}, readTail() {} };
+for (const name of ['assessSender', 'getLogFile', 'statFile', 'readBytes']) {
+  const deps = { assessSender() {}, getLogFile() {}, statFile() {}, readBytes() {} };
   delete deps[name];
   let threw = false;
   try { createComposerLogIpc(deps); } catch (e) { threw = new RegExp(name).test(e.message); }
@@ -223,13 +224,101 @@ process.stdout.write('\nThe whole-log pane summary keeps node marks past the tai
   const flaky = createComposerLogIpc({
     assessSender: () => ({ ok: true }), getLogFile: () => ({ file: FILE }),
     statFile: () => ({ size: 10, mtimeMs: fail ? 1 : 2 }),
-    readTail: (p, start) => { if (fail && start === 0 && flaky.reads++ > 0) { const e = new Error('x'); e.code = 'EIO'; throw e; } return 'x'.repeat(9) + '\n'; },
+    readBytes: (p, start) => { if (fail && start === 0 && flaky.reads++ > 0) { const e = new Error('x'); e.code = 'EIO'; throw e; } return Buffer.from('x'.repeat(9) + '\n'); },
   });
   flaky.reads = 0;
   eq(flaky.handleRead({}), { ok: false, reason: 'composer-log-unreadable' }, 'a failed pane-summary read refuses the answer');
   fail = false;
   eq(flaky.handleRead({}).ok, true, 'and the next read starts the summary again');
   assert(FOLD_CHUNK_BYTES >= 64 * 1024, 'each fold read is larger than the longest line the log allows');
+
+  // A read that isn't bytes refuses visibly.
+  const notBytes = createComposerLogIpc({
+    assessSender: () => ({ ok: true }), getLogFile: () => ({ file: FILE }),
+    statFile: () => ({ size: 10, mtimeMs: 1 }), readBytes: () => 'x'.repeat(9) + '\n',
+  });
+  eq(notBytes.handleRead({}), { ok: false, reason: 'composer-log-unreadable' }, 'a read that returns text, not bytes, is refused');
+}
+
+process.stdout.write('\nThe fold counts raw bytes, so a torn multi-byte line never moves it into the next line (issue #710)\n');
+{
+  const at = (seq) => new Date(T0 + seq * 1000).toISOString();
+  const stateRec = (seq, pane, to) => JSON.stringify({ v: 1, seq, at: at(seq), kind: 'state', task_id: 'task-1', pane_id: pane, to });
+  // A message line cut inside a 4-byte character (a kill mid-append), then a whole state record.
+  const torn = Buffer.from(rec(1, 'torn \u{1F988}\u{1F988}'), 'utf8');
+  const cut = torn.subarray(0, torn.length - 5); // ends two bytes into the last emoji
+  assert(Buffer.from(cut.toString('utf8'), 'utf8').length > cut.length, 'the cut decodes to more bytes than it has (the U+FFFD the old count used)');
+  const text = Buffer.concat([cut, Buffer.from('\n' + stateRec(2, 'pane-a', 'working') + '\n' + stateRec(3, 'pane-b', 'working') + '\n')]);
+  const { ipc, calls, state } = make({ text });
+  eq(ipc.handleRead({}).paneRecords.map((r) => r.pane_id), ['pane-a', 'pane-b'], 'both records after the torn line are folded');
+  state.text = Buffer.concat([text, Buffer.from(stateRec(4, 'pane-c', 'working') + '\n')]);
+  state.mtimeMs = 2;
+  const res = ipc.handleRead({});
+  eq(calls.read[calls.read.length - 1].start, text.length, 'the next fold read starts exactly at the old end of the file');
+  eq(res.paneRecords.map((r) => r.pane_id), ['pane-a', 'pane-b', 'pane-c'], 'and the appended record is folded whole');
+}
+
+process.stdout.write('\nA pane record across a fold chunk boundary is folded (issue #710)\n');
+{
+  const { FOLD_CHUNK_BYTES } = require('./log-ipc');
+  const at = (seq) => new Date(T0 + seq * 1000).toISOString();
+  const stateRec = (seq, pane, to) => JSON.stringify({ v: 1, seq, at: at(seq), kind: 'state', task_id: 'task-1', pane_id: pane, to });
+  const lines = [];
+  let size = 0;
+  let seq = 0;
+  const pad = 'y'.repeat(30000);
+  // Fill to just short of the chunk end, so the next record's line straddles it.
+  while (size < FOLD_CHUNK_BYTES - 40000) { seq += 1; const l = rec(seq, pad); lines.push(l); size += Buffer.byteLength(l) + 1; }
+  seq += 1;
+  const straddle = stateRec(seq, 'pane-x', 'working');
+  const fill = rec(seq + 1, 'z'.repeat(FOLD_CHUNK_BYTES - size - 100 - Buffer.byteLength(rec(seq + 1, '')) ));
+  lines.push(fill);
+  size += Buffer.byteLength(fill) + 1;
+  assert(size < FOLD_CHUNK_BYTES && size + Buffer.byteLength(straddle) + 1 > FOLD_CHUNK_BYTES, 'the pane record straddles the first chunk\'s end');
+  lines.push(straddle.replace(`"seq":${seq}`, `"seq":${seq + 2}`));
+  const text = lines.join('\n') + '\n';
+  const { ipc, calls } = make({ text });
+  const res = ipc.handleRead({});
+  eq(res.paneRecords.map((r) => r.pane_id), ['pane-x'], 'the straddling pane record is in the summary');
+  assert(calls.read.filter((c) => c.start > 0 && c.length <= FOLD_CHUNK_BYTES).length >= 1, 'it took a second fold read from the first chunk\'s last line end');
+
+  // A line with no line end longer than a whole chunk (corrupt) is skipped, and a good record after it is kept.
+  const long = Buffer.alloc(FOLD_CHUNK_BYTES + 500, 0x41);
+  const after = Buffer.from('\n' + stateRec(9, 'pane-y', 'working') + '\n');
+  const r2 = make({ text: Buffer.concat([long, after]) }).ipc.handleRead({});
+  eq(r2.paneRecords.map((r) => r.pane_id), ['pane-y'], 'a good record after an over-long line is folded');
+}
+
+process.stdout.write('\nA large log is folded a budget at a time, never all on the first read (issue #715)\n');
+{
+  const { FOLD_CHUNK_BYTES, FOLD_BUDGET_BYTES } = require('./log-ipc');
+  const at = (seq) => new Date(T0 + seq * 1000).toISOString();
+  const stateRec = (seq, pane, to) => JSON.stringify({ v: 1, seq, at: at(seq), kind: 'state', task_id: 'task-1', pane_id: pane, to });
+  const line = rec(2, 'q'.repeat(60000));
+  const n = Math.ceil((FOLD_BUDGET_BYTES * 2.5) / (Buffer.byteLength(line) + 1));
+  // pane-a starts working first and ends its run at the very end: a summary of only the first
+  // budget would show it still working (a false Long run).
+  const parts = [stateRec(1, 'pane-a', 'working')];
+  for (let i = 0; i < n; i += 1) parts.push(line);
+  parts.push(stateRec(3, 'pane-a', 'turn_ended'));
+  const big = Buffer.from(parts.join('\n') + '\n');
+  const { ipc, calls } = make({ text: big });
+  const foldBytes = () => calls.read.slice(1).reduce((a, c) => a + c.length, 0); // the first read is the tail
+  let res = ipc.handleRead({});
+  eq(calls.read[0].start, big.length - TAIL_BYTES, 'the first read of the call is the tail');
+  eq(res.ok, true, 'the first read succeeds');
+  eq([res.paneRecords, res.paneSummaryPending], [null, true], 'it carries no summary yet and says the summary is pending');
+  assert(foldBytes() <= FOLD_BUDGET_BYTES, `the first read folds at most ${FOLD_BUDGET_BYTES} bytes (folded ${foldBytes()})`);
+  assert(res.records.length > 0, 'the tail still comes back, so the conversation draws at once');
+  let reads = 1;
+  while (res.paneSummaryPending && reads < 10) { res = ipc.handleRead({}); reads += 1; }
+  eq(reads, Math.ceil(big.length / FOLD_BUDGET_BYTES), 'an unchanged file goes on folding at each poll until it has caught up');
+  eq(res.paneSummaryPending, undefined, 'then the summary is no longer pending');
+  eq(res.paneRecords.map((r) => [r.pane_id, r.to]), [], 'and pane-a\'s ended run shows no mark (no record kept)');
+  const before = calls.read.length;
+  ipc.handleRead({});
+  eq(calls.read.length, before, 'once caught up, an unchanged file is not read again');
+  assert(FOLD_BUDGET_BYTES >= FOLD_CHUNK_BYTES, 'the budget is at least one chunk');
 }
 
 process.stdout.write(`\ncomposer-log-ipc: ${passed} passed, ${failed} failed\n`);
