@@ -72,7 +72,7 @@ in the middle of a settings write is the recovery tests' job (`app/pane-status/p
 The real app's side of it is the `claude-panes-stub` scenario in `app/e2e/cut-check-scenarios.js`,
 which Windows CI's e2e runs. It quits the real Mako with two Claude panes open, starts it again,
 resumes one pane and starts the other fresh, and checks in the real window that both panes are open
-and that the agent card shows a real branch status, not "status unavailable". It then does the same
+(each in its own tab, read by clicking it, since Dockview keeps only the shown tab in the page) and that the agent card shows a real branch status, not "status unavailable". It then does the same
 restart in the stable copy, the one Blue runs (the dev copy's pane-status controller is a stub that
 sends no view), and checks that each pane's header shows its own status badge with the true state:
 `unknown`, because the pane was opened without the hooks, which the test profile never sets up. It

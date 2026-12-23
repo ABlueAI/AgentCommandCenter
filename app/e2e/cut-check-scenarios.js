@@ -638,21 +638,38 @@ const SCENARIOS = [
       // still shows a real branch status. Each pane's status badge is checked in the stable copy below:
       // the dev copy's pane-status controller is a stub that sends no view (app/instance-profile.js).
       // Pictures of each view go to --artifacts, pass or fail.
+      // Panes are Dockview tabs, and Dockview keeps only the shown tab's content in the page, so each
+      // pane is read by clicking its tab. A tab whose content is not a Claude pane (the Library) is skipped.
       const PANES = '#terminalGrid .term-pane, #terminalDock .term-pane';
+      const readPanes = async () => {
+        const out = [];
+        const tabs = await m.page.$$('.dv-tab');
+        // The old grid layout has no tabs: every pane is in the page, so one read takes them all.
+        for (const tab of (tabs.length ? tabs : [null])) {
+          if (tab) { await tab.click(); await new Promise((r) => setTimeout(r, 300)); }
+          const shown = await m.page.$$eval('.term-pane', (ps) => ps.filter((p) => p.offsetParent !== null).map((p) => {
+            const b = p.querySelector('.pane-status-badge');
+            return { name: ((p.querySelector('.name') || {}).textContent || ''),
+              badge: b ? { state: b.getAttribute('data-pane-status'), title: b.getAttribute('title') } : null };
+          }));
+          out.push(...shown.filter((x) => /^claude · /.test(x.name)));
+        }
+        return { tabs: tabs.length, panes: out };
+      };
       const paneFacts = async () => ({
-        listed: await m.page.$$eval(PANES, (ns) => ns.length),
         anywhere: await m.page.$$eval('.term-pane', (ns) => ns.map((n) => `${(n.querySelector('.name') || {}).textContent || '?'}@${(n.parentElement || {}).id || (n.parentElement || {}).className || '?'}`)),
         stubCalls: calls().length,
         log: ((await m.log()).match(/^\[(pty|resume|pane-status)[^\n]*/gm) || []).slice(-12),
       });
       await openView(m, 'terminals');
-      const twoUp = await m.waitFor((sel) => document.querySelectorAll(sel).length >= 2, PANES, 'both panes after the restart')
-        .then(() => true, () => false);
+      await m.waitFor((sel) => document.querySelectorAll(sel).length >= 1, PANES, 'a pane after the restart').catch(() => {});
+      const devPanes = await readPanes();
       if (ctx.opts.artifactsDir) {
         fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
         await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'claude-panes-stub-after-restart-panes.png'), timeout: 10000 });
       }
-      ctx.check('after the restart both panes are open (the resumed one and the fresh one)', twoUp, JSON.stringify(await paneFacts()));
+      ctx.check('after the restart both panes are open, each in its own tab (the resumed one and the fresh one)', devPanes.panes.length === 2,
+        JSON.stringify({ devPanes, facts: await paneFacts() }));
       await openView(m, 'agents');
       const branchAgain = await m.waitFor(() => {
         const nodes = [...document.querySelectorAll('#agentGrid .branch-status')];
@@ -705,20 +722,15 @@ const SCENARIOS = [
         await m.page.locator('#resumeHost button:text-is("Start fresh")').first().click();
         await waitCalls(sAfter + 2);
       }
-      const badgesUp = await m.waitFor((sel) => {
-        const ps = [...document.querySelectorAll(sel)];
-        return ps.length >= 2 && ps.every((p) => p.querySelector('.pane-status-badge[data-pane-status]'));
-      }, PANES, 'a status badge on each pane').then(() => true, () => false);
-      const badges = await m.page.$$eval(PANES, (ps) => ps.map((p) => {
-        const b = p.querySelector('.pane-status-badge');
-        return b ? { state: b.getAttribute('data-pane-status'), text: b.textContent, title: b.getAttribute('title') } : null;
-      }));
+      await m.waitFor((sel) => document.querySelectorAll(sel).length >= 1, PANES, 'a stable pane after the restart').catch(() => {});
+      const stablePanes = await readPanes();
+      const badges = stablePanes.panes.map((x) => x.badge);
       if (ctx.opts.artifactsDir) {
         fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
         await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'claude-panes-stub-stable-after-restart.png'), timeout: 10000 });
       }
-      ctx.check('stable: after the restart each pane shows its own status badge', badgesUp && badges.length === 2 && badges.every(Boolean),
-        JSON.stringify({ badges, facts: await paneFacts() }));
+      ctx.check('stable: after the restart each of the two panes shows its own status badge', badges.length === 2 && badges.every(Boolean),
+        JSON.stringify({ stablePanes, facts: await paneFacts() }));
       ctx.check('stable: each badge says what is true: unknown, because the pane was opened without the hooks',
         badges.length === 2 && badges.every((b) => b && b.state === 'unknown' && /opened while pane status was not on/.test(b.title || '')), JSON.stringify(badges));
       const sErrs = await mainErrors(m, [NO_TOKEN]);
