@@ -29,7 +29,10 @@ const row = parsePlan(planText).find((s) => s.id === 'S95') || {};
 process.stdout.write('\nS95: the build mode switch (D-117)\n');
 assert(row.title === 'Build mode switch', 'S95 is the "Build mode switch" row');
 assert(row.sensitive === true, 'S95 is marked sensitive');
-assert(row.status && row.status.kind === 'ready', 'S95 is READY');
+// A1-3 (docs/audits/A1-scoped-audit-2026-12.md): the row moves on in normal work (claimed, then
+// built), so this pins only that it stays a live row: READY, IN PROGRESS or DONE, never dropped,
+// held or waiting on Blue without a PR that changes this line.
+assert(row.status && ['ready', 'running', 'done'].includes(row.status.kind), 'S95 is READY, IN PROGRESS or DONE (A1-3)');
 assert(row.needs === 'S77, S78, S94 (lane A order)', 'S95 needs S77 and S78, and comes last in lane A, after S94 (one writer per file set)');
 assert(/Lane A \(S76, S77, S78, S79, S80, S83, then S91 to S94 from\s+2026-12-06, then S95 from 2026-12-09,\s+with\s+S97\s+between\s+S92\s+and\s+S93\s+from\s+2026-12-18;/.test(planText), 'the lane A order lists S95 last (S97 sits between S92 and S93, D-161)');
 const session = flat(row.session || '');
