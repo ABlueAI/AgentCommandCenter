@@ -84,8 +84,10 @@ none." Do this first, before reading any other file.
         none open when it has a line saying none is open ("No high or medium finding is open", "No
         high or medium is open on head …"); or every "Verdict:" line and every heading that gives
         a count says "no findings" or 0 critical, 0 high and 0 medium; or a "Builder's response"
-        heading follows the last count and names each counted critical, high or medium with
-        "fixed" or "answered", and no line of it says one stays open), unless its
+        heading follows the last count and closes each counted critical, high or medium finding
+        with "fixed" or "answered" (one line per finding, as many as the largest count, or one line
+        saying how many: "×2", "both"), and no line of it names one without such a word or says
+        one stays open), unless its
         TLDR's "Ready to merge" line says "review cap reached" (no more runs are allowed);
       - it carries `waits-for-merge` and either its blocker has merged or closed, or its TLDR names
         no blocker ("waits for #N").

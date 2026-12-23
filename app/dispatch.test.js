@@ -516,6 +516,13 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     assert(!d.reviewLeavesNothingOpen(`${hi}- HIGH: deferred.`), 'a HIGH named without "fixed" or "answered" stays open');
     assert(d.reviewLeavesNothingOpen(`${hi}- HIGH (the guard): fixed in abc1234.`), 'a HIGH named as fixed is answered');
     assert(!d.reviewLeavesNothingOpen('Verdict: 1 finding (0 critical, 1 high, 0 medium, 0 low)\n> No high or medium finding is open.'), 'a quoted "none open" line from an earlier run does not clear this run\'s counts');
+    // Codex finding on 129baac: findings are counted, not severities.
+    const two = 'Verdict: 2 findings (0 critical, 0 high, 2 medium, 0 low)\n\n### Builder\'s response\n';
+    assert(!d.reviewLeavesNothingOpen(`${two}- MEDIUM 1: fixed in abc1234.`), '"2 medium" with one MEDIUM answered leaves the other open');
+    assert(!d.reviewLeavesNothingOpen(`${two}- MEDIUM 1: fixed in abc1234.\n- MEDIUM 2: deferred to a follow-up.`), 'a MEDIUM named without a closing word leaves it open, even beside a fixed one');
+    assert(d.reviewLeavesNothingOpen(`${two}- MEDIUM 1: fixed in abc1234.\n- MEDIUM 2: answered (not a bug).`), 'two MEDIUM lines that close each one answer "2 medium"');
+    assert(d.reviewLeavesNothingOpen(`${two}- MEDIUM ×2 (the two readers): fixed in abc1234.`) && d.reviewLeavesNothingOpen(`${two}- Both mediums: fixed in abc1234.`), 'one line saying how many it closes ("×2", "both") answers them');
+    assert(d.reviewLeavesNothingOpen('### a: 1 finding (0 critical, 0 high, 1 medium)\n### b: 1 finding (0 critical, 0 high, 1 medium)\n### Builder\'s response\n- MEDIUM (the same one, from both): fixed.'), 'two reviewers counting one MEDIUM each need it closed once (the largest count, not the sum)');
     // The old reader, for the record: both were left off.
     const old = (body) => { const v = [...body.matchAll(/Verdict:\s*([^\n]*)/gi)].map((m) => m[1]); return /^\s*no (critical, )?high or medium findings? (is |are )?(still )?open\b/im.test(body) || (v.length > 0 && v.every((x) => /^\s*no findings\b/i.test(x))); };
     assert(!old(r699) && !old(r748), 'the reader before this fix read both reviews as open (the miss Blue found)');
@@ -584,6 +591,11 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
     assert(!g([run('App tests', 'success', 10, 1), run('E2E', 'failure', 10, 2)]), 'two checks, one failing, is not green');
     assert(!g([run('App tests', 'success', 10, 1), run('App tests', 'failure', 10, 2)]), 'same start time: the later run (higher id) decides');
     assert(d.latestRuns([run('A', 'success', 10, 1), { ...run('A', 'failure', 5, 2), app: { slug: 'other-app' } }]).length === 2, 'the same name from two apps is two checks');
+    // Codex finding on 129baac: a queued re-run has no started_at yet, and must still replace the run before it.
+    const queued = { id: 3, name: 'App tests', app: { slug: 'github-actions' }, status: 'queued', conclusion: null, started_at: null };
+    assert(!g([run('App tests', 'success', 30, 1), queued]), 'a queued re-run with no start time after a success is not green');
+    assert(d.latestRuns([run('App tests', 'success', 30, 1), queued])[0].status === 'queued', 'latestRuns keeps the queued re-run (higher id)');
+    assert(d.latestRuns([{ name: 'A', started_at: ago(30), conclusion: 'failure' }, { name: 'A', started_at: ago(10), conclusion: 'success' }])[0].conclusion === 'success', 'runs without ids are still ordered by start time');
     const read = [];
     const viaRun = fake({ allChecks: async (sha) => { read.push(sha); return [run('App tests', 'success', 30, 1), run('App tests', 'failure', 10, 2)]; } });
     const r = await d.run({ api: viaRun.api, repo: REPO, now: NOW, writes: false });
@@ -605,7 +617,7 @@ const thumb = (min) => ({ user: { login: d.CODEX_BOT }, content: '+1', created_a
       assert(worker.includes(`**Worker ${who} owns** ${rows.map((x) => `${x}`).join(', ')}`), `docs/WORKER.md lists worker ${who}'s rows as the script does`);
     }
     assert(worker.includes('A, B, C and any new worker never take those rows'), 'docs/WORKER.md: A, B, C and any new worker never take the owned rows');
-    assert(worker.includes('or a "Builder\'s response" heading follows the last count and names each counted critical, high or medium with "fixed" or "answered"') && !worker.includes('"Verdict:" line counting one, with no line'), 'docs/WORKER.md step 0 d reads reviews as the script does (run on 71ef701)');
+    assert(worker.replace(/\s+/g, ' ').includes('or a "Builder\'s response" heading follows the last count and closes each counted critical, high or medium finding with "fixed" or "answered" (one line per finding, as many as the largest count') && !worker.includes('"Verdict:" line counting one, with no line'), 'docs/WORKER.md step 0 d reads reviews as the script does (run on 71ef701)');
     assert(worker.includes('At most 4 pushes in one run') && !worker.includes('At most 8 pushes') && worker.includes('none once the agent account has 20 pushes in the last hour'), 'docs/WORKER.md: at most 4 pushes a run, and none once the account has 20 pushes in the last hour');
   }
 

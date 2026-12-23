@@ -68,8 +68,13 @@ function latestRuns(all) {
   for (const c of all || []) {
     const key = `${(c.app && c.app.slug) || ''}/${c.name || ''}`;
     const old = by.get(key);
-    const newer = !old || (t(c.started_at || c.created_at) || 0) > (t(old.started_at || old.created_at) || 0)
-      || ((t(c.started_at || c.created_at) || 0) === (t(old.started_at || old.created_at) || 0) && (c.id || 0) > (old.id || 0));
+    // A queued re-run has no started_at yet, so it would sort before the run it replaces and an
+    // older success would read as green (Codex finding on 129baac). GitHub gives each check run a
+    // larger id than every earlier one, so the id decides when both runs have one; the start time
+    // decides only for runs without ids.
+    const ids = old && Number.isInteger(c.id) && Number.isInteger(old.id);
+    const newer = !old || (ids ? c.id > old.id
+      : (t(c.started_at || c.created_at) || 0) > (t(old.started_at || old.created_at) || 0));
     if (newer) by.set(key, c);
   }
   return [...by.values()];
@@ -175,8 +180,10 @@ function facts(pr, now) {
 // 3. otherwise, the findings are answered when a "Builder's response" heading follows the last count
 //    and no line of that response says a critical, high or medium one stays open or is still to be
 //    fixed (AGENTS.md step 5: no high or medium finding open, "apart from ones the builder has
-//    answered in the PR"), and each counted severity (critical, high, medium) is named in the
-//    response with "fixed" or "answered" on its line. #699's newest review is this form.
+//    answered in the PR"), each counted finding (critical, high, medium) is closed by a response
+//    line naming its severity with "fixed" or "answered" (as many as the largest count, or one line
+//    that says how many: "×2", "both"), and no response line names a counted severity without a
+//    closing word. #699's newest review is this form.
 const OPEN_WORDS = /\b(?:still|left|stays?|remains?|kept) open\b|\bnot (?:yet )?(?:fixed|answered)\b|\bunfixed\b|\bwill fix\b|\bto (?:be )?fix(?:ed)?\b|\bfixing\b|\bnext (?:batch|push|run)\b|\bopen:/i;
 const CLOSE_WORDS = /\b(?:fixed|answered|not a (?:bug|finding)|out of scope)\b/i;
 function reviewLeavesNothingOpen(body) {
@@ -200,12 +207,29 @@ function reviewLeavesNothingOpen(body) {
   if (resp < 0) return false;
   const answer = lines.slice(resp + 1);
   if (answer.some((line) => /\b(?:critical|high|medium)\b/i.test(line) && OPEN_WORDS.test(line))) return false;
-  // Each severity a count reports must be named in the response with a word that closes it ("fixed",
+  // Each counted severity must be named in the response with a word that closes it ("fixed",
   // "answered"); a response that never mentions a counted HIGH leaves it open (run on 71ef701).
-  const counts = (line) => ['critical', 'high', 'medium'].filter((sev) => { const m = new RegExp(`(\\d+)\\s+${sev}\\b`, 'i').exec(line); return m && Number(m[1]) > 0; });
-  const named = new Set(counted.filter((c) => !clean(c.line)).flatMap((c) => counts(c.line)));
-  if (!named.size) return false; // an unclean count with no number to answer: unreadable, so open
-  return [...named].every((sev) => answer.some((line) => new RegExp(`\\b${sev}\\b`, 'i').test(line) && CLOSE_WORDS.test(line)));
+  // Findings are counted, not severities (Codex finding on 129baac): a heading's "2 medium" needs two
+  // closing MEDIUM lines, or one that says how many it closes ("MEDIUM ×2: fixed", "both mediums"),
+  // and a response line that names a counted severity without a closing word ("MEDIUM 2: deferred")
+  // leaves it open. The need is the largest single count, not the sum: reviewers in one comment
+  // often report the same finding, and real responses answer it once.
+  const need = { critical: 0, high: 0, medium: 0 };
+  for (const c of counted.filter((x) => !clean(x.line))) {
+    for (const sev of Object.keys(need)) { const m = new RegExp(`(\\d+)\\s+${sev}\\b`, 'i').exec(c.line); if (m) need[sev] = Math.max(need[sev], Number(m[1])); }
+  }
+  const named = Object.keys(need).filter((sev) => need[sev] > 0);
+  if (!named.length) return false; // an unclean count with no number to answer: unreadable, so open
+  const names = (line, sev) => new RegExp(`\\b${sev}s?\\b`, 'i').test(line);
+  if (answer.some((line) => named.some((sev) => names(line, sev)) && !CLOSE_WORDS.test(line))) return false;
+  const closes = (line, sev) => {
+    if (!names(line, sev) || !CLOSE_WORDS.test(line)) return 0;
+    const m = new RegExp(`\\b${sev}s?\\s*[x×]\\s*(\\d+)\\b|\\b(\\d+)\\s+${sev}s?\\b`, 'i').exec(line);
+    if (m) return Number(m[1] || m[2]);
+    if (new RegExp(`\\bboth\\s+${sev}s\\b`, 'i').test(line)) return 2;
+    return 1;
+  };
+  return named.every((sev) => answer.reduce((sum, line) => sum + closes(line, sev), 0) >= need[sev]);
 }
 
 // docs/WORKER.md step 0 d: the builder steps a PR needs. Empty means none.
