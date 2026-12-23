@@ -99,7 +99,12 @@ function createComposerLogIpc(deps) {
       const len = Math.min(FOLD_CHUNK_BYTES, size - fold.offset);
       const buf = d.readBytes(file, fold.offset, len);
       if (!Buffer.isBuffer(buf)) throw Object.assign(new Error('not bytes'), { code: 'not-bytes' });
-      if (buf.length === 0) break; // the file shrank since the stat; the next read starts again
+      if (buf.length === 0) {
+        // The file shrank (archived) since the stat: the summary is not whole, so it is not served
+        // or cached; the next read starts it again from the new file.
+        fold = null;
+        return false;
+      }
       budget -= buf.length;
       const nl = buf.lastIndexOf(0x0a);
       if (nl < 0) {

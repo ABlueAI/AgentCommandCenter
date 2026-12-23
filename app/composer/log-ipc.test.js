@@ -162,6 +162,7 @@ process.stdout.write('\nWiring in main.js and preload.js\n');
   const block = main.slice(main.indexOf('const composerLogIpc'), main.indexOf("ipcMain.handle('composer-log-read'"));
   assert(block.length > 0 && !/\bappend\(|writeSync|writeFile|openSync\(p, '[aw]/.test(block), 'the wiring never writes the log');
   assert(/fs\.openSync\(p, 'r'\)/.test(block), 'the log is opened read-only');
+  assert(/readBytes: \(p, start, length\) => \{/.test(block) && /return buf\.subarray\(0, got\);/.test(block), 'readBytes returns only the bytes read, as a Buffer');
 }
 
 process.stdout.write('\nThe whole-log pane summary keeps node marks past the tail (Codex P2 on #500)\n');
@@ -238,6 +239,27 @@ process.stdout.write('\nThe whole-log pane summary keeps node marks past the tai
     statFile: () => ({ size: 10, mtimeMs: 1 }), readBytes: () => 'x'.repeat(9) + '\n',
   });
   eq(notBytes.handleRead({}), { ok: false, reason: 'composer-log-unreadable' }, 'a read that returns text, not bytes, is refused');
+  let n2 = 0;
+  const foldNotBytes = createComposerLogIpc({
+    assessSender: () => ({ ok: true }), getLogFile: () => ({ file: FILE }),
+    statFile: () => ({ size: 10, mtimeMs: 1 }), readBytes: () => (n2++ === 0 ? Buffer.from('x'.repeat(9) + '\n') : 'x'.repeat(9) + '\n'),
+  });
+  eq(foldNotBytes.handleRead({}), { ok: false, reason: 'composer-log-unreadable' }, 'a fold read that returns text, not bytes, is refused too');
+
+  // The file shrinks (archived) between the stat and a fold read: that answer has no summary and
+  // isn't cached, and the next read folds the new file from its start.
+  const big = Buffer.from(stateRec(1, 'pane-a', 'working') + '\n');
+  let shrunk = false;
+  let n3 = 0;
+  const shrinking = createComposerLogIpc({
+    assessSender: () => ({ ok: true }), getLogFile: () => ({ file: FILE }),
+    statFile: () => ({ size: big.length, mtimeMs: 1 }),
+    readBytes: (p, start, len) => { n3 += 1; return (shrunk && n3 === 2) ? Buffer.alloc(0) : big.subarray(start, start + len); },
+  });
+  shrunk = true;
+  const s1 = shrinking.handleRead({});
+  eq([s1.ok, s1.paneRecords, s1.paneSummaryPending], [true, null, true], 'an empty fold read gives no summary and says it is pending');
+  eq(shrinking.handleRead({}).paneRecords.map((r) => r.pane_id), ['pane-a'], 'and the next read, though nothing changed, folds the file again');
 }
 
 process.stdout.write('\nThe fold counts raw bytes, so a torn multi-byte line never moves it into the next line (issue #710)\n');
@@ -246,7 +268,7 @@ process.stdout.write('\nThe fold counts raw bytes, so a torn multi-byte line nev
   const stateRec = (seq, pane, to) => JSON.stringify({ v: 1, seq, at: at(seq), kind: 'state', task_id: 'task-1', pane_id: pane, to });
   // A message line cut inside a 4-byte character (a kill mid-append), then a whole state record.
   const torn = Buffer.from(rec(1, 'torn \u{1F988}\u{1F988}'), 'utf8');
-  const cut = torn.subarray(0, torn.length - 5); // ends two bytes into the last emoji
+  const cut = torn.subarray(0, torn.length - 5); // ends one byte into the last emoji (its lead byte)
   assert(Buffer.from(cut.toString('utf8'), 'utf8').length > cut.length, 'the cut decodes to more bytes than it has (the U+FFFD the old count used)');
   const text = Buffer.concat([cut, Buffer.from('\n' + stateRec(2, 'pane-a', 'working') + '\n' + stateRec(3, 'pane-b', 'working') + '\n')]);
   const { ipc, calls, state } = make({ text });
@@ -280,7 +302,7 @@ process.stdout.write('\nA pane record across a fold chunk boundary is folded (is
   const { ipc, calls } = make({ text });
   const res = ipc.handleRead({});
   eq(res.paneRecords.map((r) => r.pane_id), ['pane-x'], 'the straddling pane record is in the summary');
-  assert(calls.read.filter((c) => c.start > 0 && c.length <= FOLD_CHUNK_BYTES).length >= 1, 'it took a second fold read from the first chunk\'s last line end');
+  assert(calls.read.slice(1).some((c) => c.start === size), 'the second fold read starts just after the first chunk\'s last line end (the first read of the call is the tail)');
 
   // A line with no line end longer than a whole chunk (corrupt) is skipped, and a good record after it is kept.
   const long = Buffer.alloc(FOLD_CHUNK_BYTES + 500, 0x41);
@@ -301,6 +323,7 @@ process.stdout.write('\nA large log is folded a budget at a time, never all on t
   const parts = [stateRec(1, 'pane-a', 'working')];
   for (let i = 0; i < n; i += 1) parts.push(line);
   parts.push(stateRec(3, 'pane-a', 'turn_ended'));
+  parts.push(stateRec(4, 'pane-b', 'working')); // still working at the end: the summary keeps it
   const big = Buffer.from(parts.join('\n') + '\n');
   const { ipc, calls } = make({ text: big });
   const foldBytes = () => calls.read.slice(1).reduce((a, c) => a + c.length, 0); // the first read is the tail
@@ -314,7 +337,7 @@ process.stdout.write('\nA large log is folded a budget at a time, never all on t
   while (res.paneSummaryPending && reads < 10) { res = ipc.handleRead({}); reads += 1; }
   eq(reads, Math.ceil(big.length / FOLD_BUDGET_BYTES), 'an unchanged file goes on folding at each poll until it has caught up');
   eq(res.paneSummaryPending, undefined, 'then the summary is no longer pending');
-  eq(res.paneRecords.map((r) => [r.pane_id, r.to]), [], 'and pane-a\'s ended run shows no mark (no record kept)');
+  eq(res.paneRecords.map((r) => [r.pane_id, r.to]), [['pane-b', 'working']], 'the whole-log summary keeps pane-b\'s run and drops pane-a\'s ended one');
   const before = calls.read.length;
   ipc.handleRead({});
   eq(calls.read.length, before, 'once caught up, an unchanged file is not read again');
