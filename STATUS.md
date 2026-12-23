@@ -28,10 +28,10 @@ history below stays the record. The Log below is the coverage record Job D reads
   push to), #676 (R6, parked by Blue, D-158) and the stale #545, #226, #170, #169 and #134.
 - **Asks for Blue (verified: their latest "@ABlueAI needs Blue:" comments, no reply yet):** #764
   (Fix #405, Remove) has a HIGH security finding (title only: "Remove's status check can run Git
-  inside a submodule, outside the hardening"); #733 asks which Codex version to pin. #674 (R4) and
-  #750 (S96) each ask for one more push and run, which agents may settle (D-090): left for the
-  next fire, which had no PR left under its limit of 8. Older asks stay open on #632, #545, #544,
-  #342, #226, #170, #169 and #134.
+  inside a submodule, outside the hardening"); #733 asks which Codex version to pin; #674 (R4)
+  asks for one more push and run past the allowance Blue gave it on top of the review cap, so this
+  fire left it for Blue; #750 (S96) asks for one more push and run (not settled by this fire).
+  Older asks stay open on #632, #545, #544, #342, #226, #170, #169 and #134.
 - **In progress (drafts):** #797 (A1 follow-up, history links), #793 (LLM Guard retry, builds
   ahead), #786 (Fix #658), #784 (Fix #366, builds ahead), #783 (no-undef test, builds ahead),
   #782 (S19 restart check, builds ahead), #770 (one full last look, held for Blue on its proof),
