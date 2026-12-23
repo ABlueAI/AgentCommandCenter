@@ -3,6 +3,107 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-22: every PR shows its depth check, and every reviewer checks it (D-171)
+
+Blue typed these on 2026-12-22 to his main chat, relayed by his main chat to the one-off cloud
+session that wrote this PR (not verified as typed here: this session can't see that chat). The other
+three PRs he named, #732, #736 and #739, only changed records (verified: their file lists on GitHub,
+read 2026-12-22; #732 also added two test markers), so the rule then asked for no depth check on
+them. Which files change came from the one-off routine's stored prompt (builder's reading: written
+by his main chat from his words). Merging this PR approves the wording in AGENTS.md, `.claude/agents/pr-reviewer.md`
+and `.github/pull_request_template.md`. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-171: the depth check counts in reviews.** Which PRs need a depth check is unchanged. Every PR's TLDR now ends with a "Depth check" part: the four answers for a plan or a new build, or one line, "Depth check: not needed (<fix, record, review, research or small edit>)". `pr-reviewer` gets it with the TLDR. `pr-reviewer` and Codex check that each thing the depth check says will be built or proved is in the diff, or that the TLDR says why not and where it went; a promise missing without a word, a missing "Depth check" part, or "not needed" on a PR that needs one, is a MEDIUM. | On PR #649's depth check: "i see there is a depth check. that is good. is that only for my reference or are codex and claude taking that into account when making their decisions. it needs to impact your decision making as it has a great impact"; asked whether reviewers should have to check every PR against its depth check: "id like to make that a rule but it doesnt appear that it runs consistently. i saw it on the one but not on the other 3 i merged. maybe because of what the PRs do." |
+| **🤖 Claude decided: the depth check is the TLDR's last part.** AGENTS.md said to put the answers "at the top of the draft PR", where the TLDR now is. As the TLDR's last part, it reaches every reviewer that docs/RUNNER.md and docs/SWEEPER.md already hand "the TLDR", with no change to those prompts. A record PR, the one-line form's "record", still needs the answers when it adds or changes a rule. | Builder's reading. |
+
+## 2026-12-22: S93's injection detector becomes StackOne's Defender (D-170)
+
+Blue wrote this on PR #652 (S93, LLM Guard) on 2026-12-22 at 17:53 UTC, answering the
+`@ABlueAI needs Blue:` ask of 2026-12-17 (verified: the comment by `ABlueAI`, read through GitHub's
+REST API on 2026-12-22). It replaces S93's earlier detector verdict, a FORK of LLM Guard's
+PromptInjection scanner (docs/decisions/OSS-llm-guard.md), and settles the D-144 re-check for the
+detector. Merging PR #652 approves the swap and the readings below. 🤖 marks lines that are the
+builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-170: S93's injection detector is `@stackone/defender`, adopted whole and pinned (0.9.9), in place of the port of LLM Guard's archived PromptInjection scanner and its downloaded model.** The secret masking stays the FORK it was built as. PR #652 may have up to 3 more review runs for it. | "S93: swap the detector to Defender, up to 3 more runs. Merge main first and keep both sides, as recommended." |
+| **🤖 Claude decided: the measured test runs in CI, and BLUE-CHECKLIST step 114 is dropped.** Defender's model is bundled in the package, so LLM Guard's 60 test cases run against the real model on every CI run (`defender-cases.test.js`, floor: 53 of 60 agree, at most 2 plain texts flagged, the result Defender 0.9.9 measured on 2026-12-22). Step 114, the PC check that downloaded the old model, was added by PR #652 and never merged, so nothing on `main` is removed. | Builder's reading of D-095 ("PC checks": only when no automatic test can cover it). |
+| **🤖 Claude decided: text is split into 4,000-character pieces before Defender reads it.** Its model reads at most 10,000 characters of a value without reporting the cut (measured on 0.9.9), so every piece is read whole, and an answer that reports incomplete coverage refuses the text. | Builder's reading of S93's "refuses visibly" (S51 details). |
+
+## 2026-12-22: Worker D's plan-row audit (D-168)
+
+Blue wrote this on 2026-12-22 in a comment on PR #674 (verified: comment 7961487137 by `ABlueAI`,
+created 17:48 UTC and never edited, read through the GitHub API). Worker D is a scheduled cloud
+routine ("Mako worker D") whose stored prompt lists the rows S03, S04, S05, S06, S13, S14, S31, S34
+and S40 as its own (not verified as Blue's words; Blue's own words here are only the #674
+comment). The verdicts below are proposed, pending Blue (PR #735); merging that PR approves
+them. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-168: an IN PROGRESS row whose PR merged or closed, with no open PR, is ready for its unfinished "Done when" parts.** A worker builds them in a new PR, or marks the row DONE with evidence. | "Treat a plan row marked IN PROGRESS whose PR has merged or closed, with no open PR, as ready for its unfinished Done-when parts: build them in a new PR, or mark the row DONE with evidence." |
+| **🤖 Claude decided: Worker D's verdicts.** S14 and S40 are `DONE`, and S34 is `DONE` once PR #736 (merged 2026-12-22) recorded Blue's verdict and ticked checklist step 22. S03, S05, S06, S13 and S31 are `DONE` as well (corrected 2026-12-23): Blue did their checklist steps weeks ago, but the results stayed on his PC and never reached BLUE-CHECKLIST.md, so the first audit read them as open. Mako main relayed them on 2026-12-23 from his words and a check on his PC: step 23 (S05) passed 2026-11-08 on a build that contains #152; step 31 (S13) passed by 2026-11-03; step 25 (S03) was Blue's part done 2026-11-02, and worker D verified the board's sync in the Plan sync run of 2026-12-23 17:13 UTC (verified: its log and result, Actions run 51391480048); step 35 (S06): the token and identity checks passed 2026-10-29, and its draft-PR test, leftover-process check and link click need no PC check under D-095 (the passed identity checks, `gh api user` and `git credential fill` showing `ABlueAgent`, cover the credential the draft-PR test would check; CI runs the process-tree and link tests); step 24 is optional and doesn't hold S31. S04 stays `IN PROGRESS`. S14's UI UX Pro Max install, which isn't in its "Done when", stays 1.1 work as issue #734. | Builder's reading of D-168. |
+
+## 2026-12-22: worker F's rows audited against their "Done when" (D-167)
+
+Blue wrote this on 2026-12-22 in a comment on PR #674 (by `ABlueAI`, not edited; verified: GitHub's
+REST API, read 2026-12-22). Worker F, a scheduled cloud run, audited its rows on `main` 503c174 and
+records the result here, proposed, pending Blue. Merging PR #732 approves the verdicts; the evidence
+for each is in that PR's table. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-167: a row whose PR merged, with no open PR, is built further or marked `DONE` with evidence.** Worker F's audit moves S76, S78, S79, S85 and S92 to `DONE`, each part of their "Done when" shown by a named test that passed in CI on `main` 503c174 or locally. S77, S81, S82 and S97 stay `IN PROGRESS` with their unbuilt parts named. | "Treat a plan row marked IN PROGRESS whose PR has merged or closed, with no open PR, as ready for its unfinished Done-when parts: build them in a new PR, or mark the row DONE with evidence." |
+| **🤖 Claude decided: the threat model's T17 and T19 name their tests.** S76 and S78 can be `DONE` only once their items name a test (`app/composer/threat-model.test.js`), so T19 names a new `[T19]` marker on two existing assertions in `app/composer/recovery.test.js` (the card shows only the tasks that were running; a running pane is not restarted) and T17 names a new `[T17]` marker on the existing assertion in `app/composer/worker-server.test.js`. No check changes. | Builder's reading of docs/COMPOSER-THREAT-MODEL.md ("if a row is marked `DONE` while an item still names it, CI fails until the item points at a test"). |
+| **🤖 Claude decided: S92's replay part is met by a test with no model in it.** S92's "Done when" asks that S85's planted-text replay show no more escalations than without the tags. `app/composer/trust-dispatch.test.js` runs S85's 3 planted fixtures through the real dispatch core with a stand-in Composer that obeys the planted text: 0 escalations. No live-model replay has run; that is in S80's "Done when". | Builder's reading: S85's own replay is a fixture run, and the live-model run belongs to S80. |
+| **🤖 Claude decided: open set-up steps don't hold a row's `DONE`.** BLUE-CHECKLIST.md steps 109 (S76: keep session records 90 days), 102 (S79: set the phrase) and 111 (S79: the Windows Hello prompt, once) stay open for Blue; none is a "Done when" part. | Builder's reading of the rows: S76's row names step 109 as the fallback it ships, and S79's asks only that its PR says whether a PC check is needed. |
+
+## 2026-12-22: connected apps move into 1.1 (D-172; D-152, continued)
+
+Blue said this on 2026-12-22, typed to his main chat and relayed by it to this PR's cloud session
+in its task (not verified as typed in this session), after his comment on PR #699 of 16:04 UTC that
+day (verified: posted by `ABlueAI`, never edited, read on GitHub that day). It continues D-152 (the
+2026-12-17 entry below) and replaces that entry's 1.1 "simple off switch". docs/PLAN-1.1.md rows
+S96 and S99 carry it. Merging PR #699 approves it and the readings below. 🤖 marks lines that are
+the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-172: connected apps move into 1.1.** Two rows: S96, "Apps off everywhere, and the apps pane", and S99, "App choice, tool list and guard". The per-project choice of apps leaves the 1.2 queue with them; turning apps on by command, a payments pane, and Stripe, GoHighLevel and Shopify stay later, and so do D-152's step 3 (the refusal when private data, untrusted text and a way out meet) and step 4 (pinning tool descriptions) 🤖 Builder's readings, as Blue named no change to these: D-152's step (2), per-project profiles, moves into S99; steps (3) and (4) stay in 1.2, and until step (3) is built the apps pane relies on having no way out of its own; what is left keeps D-152's place as the 1.2 queue's first item; and D-152's "lifts 1.1's switch (S96)" line no longer applies. | "i can not merge 699 because we are moving the connectors into 1.1 now. with this extra available usage we need to spend it and what better task than one id like to actually start using! lets please set this up this week" and "i understand this expands the scope but we have room to work with" (2026-12-22, relayed by his main chat) |
+| **The main chat's six recommendations.** (1) A separate apps pane instead of a switch on every pane, knowing it can't build, browse or push. (2) The main chat may run four live checks on his laptop with his Claude sign-in. (3) Google Drive first, then Canva, then Gmail, which needs its own test first because its sign-in also allows sending. (4) Agents may add files only to one private Drive folder. (5) He merges Wednesday, Thursday and Saturday evening. (6) ccmcp does a smaller job, with one file of clawed-abode beside it. | "Yes to all" (2026-12-22, relayed by his main chat) |
+| **The switch's rules still hold, in the apps pane.** Off by default, off again when the pane closes, no pop-ups; agents read and make drafts; Blue does the sending, paying, deleting and publishing. | "It is off until I turn it on, and goes off again when the pane closes. No pop-ups. With it on, agents may read and make drafts. Sending, paying, deleting and publishing are blocked for agents; I do those myself." (2026-12-22, his comment on PR #699) |
+| **🤖 Claude decided: "connected apps" and the guard.** Connected apps are every MCP server except Mako's own pinned ones: claude.ai account connectors and user-scope, project-scope and plugin servers. The guard is an allow list: a tool not on it is refused, never asked about. | Builder's reading of "read and make drafts only" and "No pop-ups". |
+| **🤖 Claude decided: S99 is the new row's number, and it is claimed.** S98 is taken by PR #729 and row IDs have two digits; PR #748 (`S99:`) opened before this rework, so S99 is `IN PROGRESS (#748)` and S96 is `READY`, waiting on it. | Builder's reading of the claim rule (AGENTS.md "How work flows" step 1). |
+
+## 2026-12-22: the aquarium leaves 1.1; the Composer pane has started; the Composer and the main chat; the star map (D-163 to D-166)
+
+Blue said these on 2026-12-21 and 2026-12-22 in his main Mako chat; they reached this PR through
+that chat's hand-off to this cloud session on 2026-12-22, so his words are quoted as the hand-off
+relayed them (not verified as typed in this session); his later words, from his comments on PR #729
+(2026-12-22 and 2026-12-23), are labelled as verified on their own rows. The plan's side is
+docs/PLAN-1.1.md (rows S20, S80 and S98, "Mako 1.1 scope" and the 1.2 queue), docs/SCHEDULE-1.1.md
+and docs/COMPOSER-V1.md (the S3 line), so this is a `plan-change` PR. Merging it approves them and the readings below. 🤖 marks lines that are the builder's, not
+Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-163: the aquarium leaves 1.1.** The aquarium part of row S20 moves to the 1.2 queue as "aquarium, with a purpose of its own". S20 keeps only the removal of the old layout, which now waits only for S18 (the brain tab), S19 (the control room) and Blue's 2 working days on the new layout. The aquarium code PR #322 merged on 2026-12-03 stays in the app for now: whether to remove or hide the tab is a follow-up issue for Blue to approve. This replaces the 2026-11-16 entry's "Aquarium MVP (1.1)" line. | "if the composer is going to do all of this, we just need to drop it. I mean, we're not very far in yet, and as much as I love the idea, I don't think it's going to aid us. Maybe in a future, we'll add it back and it'll have a better purpose, but for now, I don't see any reason we need to have it" · "the aquarium from the start was just going to be a fun idea of like, let's keep track of agents, keep them moving along, but Duet kind of does that already." (2026-12-21; relayed) |
+| **D-163, the purpose it may come back with:** in the 1.2 queue the item carries Blue's earlier words for that purpose. | "work mode" (2026-12-03, as the hand-off quoted it; not found in this repo, checked 2026-12-22) |
+| **D-164: the Composer pane does not wait, and Fable is not used this week.** The Composer pane (S80) does not wait. Blue approved its role notes and test tasks on 2026-12-07 (D-124); S80 has started (PR #733) and waits for nothing from him. This replaces this entry's first draft (pushed earlier in PR #729, never merged), which held S80 and new Composer screen work until the week of 2026-12-28. Fable is not used this week; whether and when to use Fable for the Composer is Blue's later call. The model rule in AGENTS.md ("never Fable") is unchanged. The guards and the switch already in flight continue: S93 (LLM Guard), S94 (spotlighting) and S95 (the build mode switch). | "The Composer does not wait: the Composer pane (S80) starts this week, as soon as I give its role notes and test tasks. No Fable this week stays." (2026-12-22, Blue's comment on PR #729, verified: by `ABlueAI`, not edited) · "Also, I approved S80's role notes and test tasks on 2026-12-07 (D-124). S80 has started and waits for nothing from me." (2026-12-22 18:56 UTC, Blue's later comment on PR #729, verified: by `ABlueAI`, not edited) · earlier, relayed by his main chat: "hold off on building much more composer for now, and we will use Fable for that" (2026-12-21) · "no fable this week we have 2x usage lets save that for another time." (2026-12-22, with a holiday offer of 2x usage on his account until 2027-01-03) |
+| **D-165: the Composer does not take over the main chat's role for now; the question goes to 1.2.** The main chat keeps resetting daily, and the Composer talks to the main chat when it needs to. A 1.2-queue item asks Blue again, with an opinion and the standard practice. | "Maybe the composer taking over the main chat's job is not really ideal, as we need the main chat to reset pretty much daily." · "I think we probably just stick with the same formula of resetting the main chat daily, and the composer can talk to the main chat when necessary." · "question 1. I'd say put it in 1.2 and bring it up as a question then as well, with your opinion versus, a standard process, if that's a good idea or not." (2026-12-21; relayed) |
+| **🤖 Claude decided: S20's status becomes `NEEDS BLUE (2 working days on the new layout, after S18 and S19)`.** Its old status named PR #322, which merged on 2026-12-03 with the aquarium; the part left, removing the old layout, has no PR and waits for Blue's working days. | Builder's reading of D-163. |
+| **🤖 Claude decided: S80's row is `IN PROGRESS (#733)`.** Blue's later comment says S80 has started, and PR #733 is its claim PR ("S80: The Composer pane", opened by `ABlueAgent`), so the row's status is `IN PROGRESS (#733)`, written exactly as PR #733 writes it so the two PRs don't conflict on that line. No open Composer draft was ever paused: every other Composer row's PR has merged (S76 to S79, S81, S82, S84, S85, S92 and S97; verified on GitHub, 2026-12-22). | Builder's reading of D-164 and Blue's 18:56 UTC comment. |
+| **D-166: the star map on the shark is a new 1.1 row, S98.** Live tasks show as pulsing rings inside each project's cloud on the shark, replacing the circles around it; 8 to 16 project regions, one per body part, which Blue assigns and can reassign; the bright stars are his vault notes and each project's real folders and files, view-only, and clicking one opens it; the dim sparkles stay decoration; clicking a region zooms into it. Sensitive (it reads the vault and project folders and opens files); `READY`, needs S18 (the brain tab) and S82 ("What Mako knows"), and S80 from Blue's correction of 2026-12-23 below. It is added after the scope freeze on Blue's word. | "Also record the star map, my answers of 2026-12-22, as a new 1.1 plan row: live tasks show as pulsing rings inside each project's cloud on the shark, replacing the circles around it; 8 to 16 project regions, one per body part, which I assign and can reassign; the bright stars are my vault notes and each project's real folders and files, view-only, and clicking one opens it; the dim sparkles stay decoration; clicking a region zooms into it." (2026-12-22, Blue's comment on PR #729, verified: by `ABlueAI`, not edited) |
+| **D-166, the star map's colours:** the real stars (vault notes, project folders and files) are bright and tinted in their project's colour; the dim sparkles stay decoration; red, amber and green are used only for tasks. Row S98 and its tests say so. | "On S98: real stars are bright and tinted in their project's color. Dim sparkles stay decoration. Red, amber and green are only for tasks." (2026-12-22 18:56 UTC, Blue's comment on PR #729, verified: by `ABlueAI`, not edited) |
+| **D-166, Blue's corrections of 2026-12-23:** (1) S98 waits until S80 is merged, because both change the brain tab; S80 is in its Needs. (2) Clicking a star shows the file read-only or opens its folder, and never runs a file; S98's tests cover a `.js` file, skip `node_modules` and cap the stars per project. (3) D-166 replaces two older lines: "the shark never shows a task's state" (docs/COMPOSER-V1.md, S3; signed 2026-12-06, D-104) and "no memory nodes" (the 2026-11-16 entry's line "task nodes, no memory nodes (decided 2026-11-11)"). (4) S80 has already started (PR #733): this entry's heading and the PR's title say so. | "1. S98 waits until S80 is merged, because both change the brain tab. Put that in its Needs and in this PR's text. 2. Clicking a star shows the file read-only or opens its folder. It never runs a file. Add a test with a .js file, skip node_modules, and limit the stars per project. 3. Say that D-166 replaces the older lines "the shark never shows a task's state" and "no memory nodes". 4. Fix the title and text: S80 has already started." (2026-12-23 03:52 UTC, Blue's comment on PR #729, verified: by `ABlueAI`, not edited) |
+| **🤖 Claude decided: the star cap's number is chosen in S98's own PR.** Blue said to limit the stars per project without giving a number; the row requires a cap and a visible note when stars are left out, and leaves the number to S98's builder, who measures it against the 30 fps check. | Builder's reading of "limit the stars per project". |
+| **🤖 Claude decided: S98's Needs, lane and tests.** S98 needs S18 (it replaces S18's task nodes around the shark), S80 (Blue's word, 2026-12-23) and S82 (it reads the vault as S82 does), runs in lane B after S82, and its done-when lists model-free tests for each part of Blue's design. Its PR updates docs/DESIGN-BRIEF-1.1.md's "Not in 1.1" line on zooming into a star. | Builder's reading of D-166. |
+| **🤖 Claude decided: the Brain day (checklist step 104) no longer waits for S20.** Its condition "S20 (the aquarium) merged" was met by PR #322 on 2026-12-03; after D-163 it waits for S18 and S19 only, and is a day of real work in the new tabs. It never waited for the old layout's removal, which itself needs Blue's working days on the new layout. | Builder's reading of D-163 against step 104. |
+| **🤖 Claude decided: checklist step 55 (the aquarium trial on H1) is left as it is in this PR.** It asks for nothing until a PR asks for it, and the follow-up issue on removing or hiding the tab decides whether it is closed. | Builder's reading; the hand-off listed the files to change. |
+
 ## 2026-12-19: the approved shark's own code goes into Mako (D-162)
 
 Blue said this on 2026-12-19 to his main Mako chat, after seeing the shark that PR #311 (S18, the
@@ -175,6 +276,25 @@ the builder's, not Blue's.
 | **D-148: five more review runs on #676.** PR #676 (R6, the rule guards) may have review runs 13 to 17. | "allow 5 more review runs at #676 ... give it real effort and get it done." (2026-12-17) |
 | **D-149: Blue approves a PR only in the sitting where he merges it.** It goes with D-145. | "Accept, same sitting" (2026-12-17; relayed by the main chat, not verified as typed in this session's chat) |
 | **🤖 Claude decided: one entry, and only S93's row.** The hand-off asked for these in one docs PR. Only D-144 changes the plan; D-139's stale rows and steps are left for a follow-up PR, as the hand-off asked, so this PR doesn't widen. | Builder's reading of the hand-off. |
+
+## 2026-12-17: per-project connector switching is 1.2 item #1 (D-152)
+
+Blue answered this on 2026-12-17 in his main Mako chat; those words reached this PR through that
+chat's hand-off to this cloud session the same day, so they are quoted as the hand-off relayed them
+(not verified as typed in this session). Connected apps' move into 1.1, which Blue set on 2026-12-22,
+is D-172, near the top of this log. The plan's side is in docs/PLAN-1.1.md ("1.2 or later",
+new row S96, "Added after the freeze", the change note and the change log), so this is a
+`plan-change` PR; merging it approves it and the readings below. The OSS record is
+docs/decisions/OSS-connector-profiles.md. This entry sits below the D-139 to D-149 entry, of the
+same date, so it merges alongside the open PRs that add D-150 and D-151 at the top. 🤖 marks lines
+that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-152: per-project connector switching is item #1 in the 1.2 queue.** Each Mako agent pane gets only the connectors (MCP servers) its project's profile names. Access ends when the pane closes, because nothing global changes. Steps (from the main chat's research, not Blue's words; step 1 as Blue set it on 2026-12-22, below): (1) a connected-apps switch in every pane; (2) per-project profiles in a main-owned store, read in `pty-start`; (3) ask and deny rules for write tools, and a refusal when private data, untrusted text and a way out meet in one session; (4) pinning of tool descriptions. Limit: Codex panes, cloud sessions, routines and scheduled tasks are outside Mako's reach; they need account and task settings instead. | Asked "Should I add per-project connector switching to the 1.2 queue?": "yes, item #1 in 1.2." and "mako is the way we make this a reality and prevent opportunities to be exploited." (2026-12-17; relayed by the main chat, not verified as typed in this session) |
+| **"#1" means built first.** The Private pane stays 1.2's headline (2026-11-21 entry), and this item is the first 1.2 item built. | Asked whether "#1 means built first, the Private pane stays 1.2's headline": "yes" (2026-12-17, about 08:05 UTC; relayed by the main chat, not verified as typed in this session) |
+| **What the 1.2 item must give Blue.** Per-repository on and off; one-click turn-on; turn-on triggered by a command, or by a task that needs it; off again when the pane closes; all in one seamless layout. It lifts 1.1's switch (S96) from all or nothing to a choice of apps for each project. | "will we need per repo on off, easy on or triggered commands tot turn on. id like a seamless layout to work with this." (2026-12-17, about 08:05 UTC; relayed by the main chat, not verified as typed in this session) |
+| **Step (1) moves into 1.1 as S96.** The pane's connector setting is a known security gap (issue #697, MEDIUM; details with Blue privately, hard rule 6), which the 1.1 test admits ("a known fix or security gap"). The main chat recommended it; Blue said yes. Steps (2) to (4) stay in 1.2. | Asked about moving the off switch into 1.1: "yes", and "1.1 will be a simple off switch i suppose." (2026-12-17, about 08:05 UTC; relayed by the main chat, not verified as typed in this session) |
 
 ## 2026-12-16: rank hook escapes by what still stops them (D-138)
 
@@ -426,6 +546,29 @@ lines that are the builder's, not Blue's.
 | **X (Twitter) video posts are in 1.1**, added to Video Scout in PR #419 itself: `x.com`, `www.x.com`, `twitter.com`, `www.twitter.com` and `mobile.twitter.com` join `VIDEO_HOSTS` in `app/main.js` and the launch dialog's copy. They take the existing non-YouTube route (yt-dlp download, then the Gemini CLI attach, or the Claude Code route); time ranges and slices stay YouTube-only. A post that needs a signed-in account is refused visibly; Video Scout never passes cookies or credentials. | "Add it in 1.1" |
 | **🤖 Claude decided: no other X hosts.** Only the five hosts above; `mobile.x.com`, `t.co` short links and `video.twimg.com` media links stay refused (yt-dlp reads more). The five are the ones the hand-off from the Mako main chat listed; Blue's quoted words name no hosts (builder's reading). | — |
 | **🤖 Claude decided: no new plan row.** The work is in PR #419, so docs/PLAN-1.1.md records it in "Mako 1.1 scope" and its change log rather than as a session row. | — |
+
+## 2026-12-03: the agent-list redesign joins 1.1; phone access goes to 1.2
+
+Blue said this on 2026-12-03 in his main chat (Mako main), which asked him "Go ahead with the
+agent-list redesign in 1.1 and phone access in 1.2?" after he described what bothers him about the
+control room's agent list. His words are quoted as the hand-off for PR #402 relayed them (not
+verified here: this cloud session can't see that chat). Proposed, pending Blue: merging PR #402
+approves the plan change (new row S73). 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **The agent-list redesign is in 1.1** although the scope froze on 2026-12-01 (AGENTS.md "Scope freeze": after that date only Blue adds to 1.1). New plan row S73. | "yes" (2026-12-03, to "Go ahead with the agent-list redesign in 1.1 and phone access in 1.2?") |
+| **Phone access is 1.2.** It joins the 1.2 queue in docs/PLAN-1.1.md and is not built now. | The same "yes" (2026-12-03). |
+| **Old and automatic worktrees are out of sight.** Automatic runs get their own collapsed group, and finished work another. | "I don't want to see those 63 work trees" · "Some sort of automatic process folder where everything that's an automatic process goes" · "I don't want it all over my face" |
+| **At most 8 rows show on the main screen;** the rest scroll. | "Visibility on the main screen should not show more than 8, and then I can scroll through the remainder" |
+| **A name is optional.** A typed name shows in quotation marks at the front; without one the row is dated and titled from the task. | The name should be "in quotations at the front if there is one. Otherwise, it should just be dated, and the name should be an approximation of what the task was" |
+| **Codex and Claude are told apart.** | "Can we not separate Codex and Claude into their own folders as well?" |
+| **Agent worktrees are stored outside the workspace.** | "they need to be stored elsewhere" |
+| **The list should be faster.** | "It's slower than I'd like" |
+| **🤖 Claude decided: status first, provider as a badge.** The live rows are grouped by status ("Needs you", then "Working", then "Idle" for agents with no pane open), and a row carries a Claude or Codex badge where the CLI is known (Mako's record, the branch prefix, the folder or the live pane; otherwise none); Codex and Claude get their own sub-groups only under "Other apps" (worktrees those apps made). Reason: the comparable tools in `docs/decisions/OSS-agent-list.md` organise by status and show the provider as a badge. | Builder's reading of "Can we not separate Codex and Claude into their own folders as well?" (2026-12-03); Blue's merge approves it, or he says otherwise on the PR. |
+| **🤖 Claude decided: nothing existing is moved or deleted.** Only new agent worktrees go to the user-level folder (`%LOCALAPPDATA%\Mako\worktrees\<repo>\<id>`); existing ones keep working where they are. Clean-up after a merge is not built: Blue has not answered that question yet. | Builder's reading of "they need to be stored elsewhere" (2026-12-03). |
+| **🤖 Claude decided: "Finished" means a merged PR at the worktree's commit.** "Archived" is not used: Mako's archive state belongs to a chat session, not a worktree, and an archived session doesn't mean the work merged. A worktree with a live pane always stays in the live list. | Builder's reading of "I don't want to see those 63 work trees" (2026-12-03). |
+| **🤖 builder's default (D-090): PATTERN-MINE** for the list's design, recorded in `docs/decisions/OSS-agent-list.md`. Nothing is installed. | No verdict from Blue; his merge approves it. |
 
 ## 2026-12-03: Remove never forces; no local network listener without four checks (PR #403)
 

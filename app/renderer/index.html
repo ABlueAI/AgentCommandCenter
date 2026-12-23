@@ -303,9 +303,13 @@
   <div id="modal" class="modal-backdrop hidden">
     <div class="modal">
       <h3>New Agent</h3>
-      <label id="taskNameLabel" for="taskName">Task name <span class="muted">(kebab-case)</span></label>
-      <input id="taskName" placeholder="e.g. search-bar" aria-describedby="videoUrlError" />
+      <label id="taskNameLabel" for="taskName">Name <span class="muted">(optional, shown in quotation marks)</span></label>
+      <input id="taskName" placeholder="e.g. Search bar" aria-describedby="videoUrlError" />
       <p id="videoUrlError" class="range-error hidden" role="alert"></p>
+      <div id="agentTaskRow" class="modal-opt">
+        <label for="agentTaskText">Task <span class="muted">(optional, one line; titles the agent until it has a PR)</span></label>
+        <input id="agentTaskText" placeholder="e.g. Add a search bar to the Library" />
+      </div>
       <label>Role</label>
       <div class="agent-choices role-choices">
         <button class="choice active" data-role="builder">🔨 Builder</button>
@@ -393,6 +397,15 @@
         <p class="muted small">Opens the page in Playwright's own Chromium window (no sign-in) and writes what it says to <code>report.md</code>. Read only: it can't click or type, and it reaches only the page's own host. If a robot check appears, complete it yourself in that window (a check served from another host can't load there).</p>
         <button id="sendReportToReviewer" class="ghost" disabled>🔎 Send the last page report to Reviewer</button>
       </div>
+      <!-- S47 piece 1: shown only when crew-presets.json lists a crew (docs/CREW-PRESETS.md). -->
+      <div id="crewRow" class="modal-opt hidden">
+        <label for="crewSelect">Or start a saved crew <span class="muted">(each pane gets its own worktree in this repo)</span></label>
+        <div class="crew-pick">
+          <select id="crewSelect"></select>
+          <button type="button" id="crewLaunch" class="ghost">Launch crew</button>
+        </div>
+        <p id="crewHint" class="muted small"></p>
+      </div>
       <div class="modal-actions">
         <button id="modalCancel" class="ghost">Cancel</button>
         <button id="modalCreate" class="action accent">Create &amp; Launch</button>
@@ -417,6 +430,7 @@
   <script src="../task-name.js"></script>
   <script src="claude-video-settings.js"></script>
   <script src="agent-dom.js"></script>
+  <script src="agent-list.js"></script>
   <script src="branch-status-view.js"></script>
   <script src="authority-choice.js"></script>
   <script src="session-resume-view.js"></script>
@@ -462,6 +476,7 @@
   <script src="needs-you-strip.js"></script>
   <!-- S19: what Pause all does to the panes (process control); app.js creates it. -->
   <script src="pause-all.js"></script>
+  <script src="launch-crew.js"></script>
   <!-- S19: the cheat sheet (keys from S66's one shortcut list); app.js creates it. -->
   <script src="cheat-sheet.js"></script>
   <!-- S19: the stall watch in the pane headers; app.js creates it. -->

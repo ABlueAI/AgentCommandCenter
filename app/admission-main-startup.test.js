@@ -29,6 +29,12 @@ const { randomUUID } = require('crypto');
 const { createSessionMemoryStore, STOP_REASON } = require('./session-memory');
 const childProcess = require('child_process');
 
+// S73: on Windows, main puts new agent worktrees under %LOCALAPPDATA%. No test reaches the real one:
+// before section (9), new-agent is only called with requests refused before the worktree root is
+// resolved (asserted there: no powershell call), and section (9) points LOCALAPPDATA at its own
+// fixture, after the helper-programs instances have read the real one (a per-user Git install lives
+// under it), and restores it in `finally`.
+
 let passed = 0, failed = 0;
 function assert(cond, label) {
   if (cond) { process.stdout.write('  ' + String.fromCharCode(10003) + ' ' + label + '\n'); passed++; }
@@ -243,10 +249,14 @@ const LEDGER = 'admission-ledger.json';
     assert(!fs.existsSync(path.join(r.userDataDir, 'secure.json')), 'credential refusals create no storage file');
 
     const invalidTask = { repo: r.userDataDir, task: '' };
-    const creation = await handled.get('new-agent')(trusted, invalidTask);
+    // S73: new-agent takes { repo, name?, taskText?, provider? }; an empty name is refused, as is the
+    // old `task` field, before any path is built or process started.
+    const creation = await handled.get('new-agent')(trusted, { repo: r.userDataDir, name: '' });
+    const oldShape = await handled.get('new-agent')(trusted, invalidTask);
     const removal = await handled.get('remove-agent')(trusted, invalidTask);
-    assert(!creation.ok && !removal.ok && /cannot remove worktree/i.test(removal.error),
-      'both worktree commands independently refuse a missing task name');
+    assert(!creation.ok && /Name is empty/.test(creation.error) && !oldShape.ok && oldShape.error === 'invalid-request'
+      && !removal.ok && /cannot remove worktree/i.test(removal.error),
+      'both worktree commands independently refuse a bad request (an empty name, the old `task` field (#330\'s invalid-request); a missing task name)');
     assert(r.record.sent.includes('New agent refused: ' + creation.error) && r.record.sent.includes(removal.error),
       'both worktree command refusals reach the window');
 
@@ -264,6 +274,7 @@ const LEDGER = 'admission-ledger.json';
         'branch refs/heads/main',
         '',
         'worktree ' + detached,
+        'HEAD ' + 'a'.repeat(40),
         'detached',
         '',
       ].join('\n'));
@@ -277,14 +288,28 @@ const LEDGER = 'admission-ledger.json';
     deepEqual(gitCalls, []);
     deepEqual(await list(trusted, undefined), []);
     deepEqual(gitCalls, []);
+    // S73: Mako's record of an agent it created is joined to the worktree by folder (one file read,
+    // no extra git call), and the HEAD commit is passed on for "Finished".
+    const record = { id: 'abcdefgh', repo: r.userDataDir, worktree: path.join(r.userDataDir, 'detached fixture'), branch: 'agent/abcdefgh',
+      name: 'Fixture name', taskText: null, provider: 'codex', createdAt: '2026-12-03T10:00:00.000Z', automatic: false };
+    fs.writeFileSync(path.join(r.userDataDir, 'agent-records.json'), JSON.stringify({ version: 1, records: [record] }));
     const listed = await list(trusted, r.userDataDir);
     deepEqual(gitCalls, [{
       command: require('./helper-programs').path('git'), args: ['worktree', 'list', '--porcelain'], cwd: r.userDataDir,
     }]);
     deepEqual(listed, [
       { path: r.userDataDir, branch: 'main' },
-      { path: path.join(r.userDataDir, 'detached fixture'), branch: '(detached)' },
+      { path: path.join(r.userDataDir, 'detached fixture'), branch: '(detached)', head: 'a'.repeat(40),
+        record: { id: 'abcdefgh', name: 'Fixture name', taskText: null, provider: 'codex', createdAt: '2026-12-03T10:00:00.000Z', automatic: false } },
     ]);
+    fs.writeFileSync(path.join(r.userDataDir, 'agent-records.json'), '{broken');
+    const sentBefore = r.record.sent.length;
+    const withoutRecords = await list(trusted, r.userDataDir);
+    await list(trusted, r.userDataDir);
+    assert(withoutRecords.length === 2 && !withoutRecords[1].record && fs.readFileSync(path.join(r.userDataDir, 'agent-records.json'), 'utf8') === '{broken',
+      'a malformed record file is kept as it is and the list still works without it');
+    assert(r.record.sent.slice(sentBefore).filter((line) => /^agent records refused: agent-records-invalid/.test(line)).length === 1,
+      'the refusal is said once in Logs, not on every refresh');
     assert(listed.length === 2, 'worktree IPC parses named and detached entries, including a path with spaces');
   }
 
@@ -876,6 +901,10 @@ const LEDGER = 'admission-ledger.json';
     const gitCalls = [];
     const powershellCalls = [];
     const libraryOutcomes = [];
+    const ghCalls = [];
+    const gitEnvs = []; // #731: the environment of each git run main makes, beside gitCalls
+    const ghOutcomes = [];
+    const psOutcomes = []; // 'create': the worktree script stub makes the worktree with real git
     // The review fixture uses real Git. The stubs record only main's calls and prevent any other
     // child process from running during the all-channel sweep.
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-ipc-'));
@@ -889,6 +918,11 @@ const LEDGER = 'admission-ledger.json';
     const gitExe = helpers.path('git');
     const powershell = process.platform === 'win32' ? helpers.path('powershell') : process.execPath;
     const realGit = (args) => childProcess.execFileSync(gitExe, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const localAppDataBefore = process.env.LOCALAPPDATA;
+    // One name per folder whatever form a path takes: on the Windows runner the temp folder is an 8.3
+    // short (8.3) path while git prints the long form.
+    const realOf = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
+    const sameFolder = (a, b) => (process.platform === 'win32' ? realOf(a).toLowerCase() === realOf(b).toLowerCase() : realOf(a) === realOf(b));
     try {
       for (const dir of [repo, outside]) fs.mkdirSync(dir, { recursive: true });
       realGit(['-C', repo, 'init', '-b', 'main']);
@@ -900,7 +934,14 @@ const LEDGER = 'admission-ledger.json';
       const initialSettings = { projectsRoot: projects, selectedRepo: repo, legacySetting: 'retained' };
       fs.writeFileSync(settingsPath, JSON.stringify(initialSettings));
       let allowReviewGit = false;
-      const r = await bootMain(VALID_ENV, { userDataDir: fixture, powershell, childProcess: {
+      // main.js takes globalThis.fetch when it loads, for the agent list's public fallback: this test
+      // gives it a stub that answers 404, so no test ever reaches GitHub.
+      const fetchCalls = [];
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = async (url) => { fetchCalls.push(String(url)); return { ok: false, status: 404, headers: { get: () => null }, text: async () => '', json: async () => ({}) }; };
+      let r;
+      try {
+      r = await bootMain(VALID_ENV, { userDataDir: fixture, powershell, childProcess: {
         execFile(file, args, options, callback) {
           if (file === powershell && args.includes('-Action')) {
             const next = libraryOutcomes.shift();
@@ -909,10 +950,24 @@ const LEDGER = 'admission-ledger.json';
           }
           if (file === powershell) {
             powershellCalls.push({ args, options });
+            if (psOutcomes.shift() === 'create') {
+              const id = args[args.indexOf('-Task') + 1];
+              const target = args[args.indexOf('-WorktreePath') + 1];
+              try { realGit(['-C', options.cwd, 'worktree', 'add', '-b', `agent/${id}`, target]); callback(null, '', ''); }
+              catch (error) { callback(error, '', String(error.message)); }
+              return;
+            }
             callback(Object.assign(new Error('worktree script failed'), { code: 1 }), '', 'fatal: fixture\x1b[31m reason\u0085\r\nsecond line');  // U+0085 (NEL) is a C1 control: removed (#574)
             return;
           }
+          if (args[0] === 'pr' && args[1] === 'list') {
+            ghCalls.push({ file, args, cwd: options.cwd, env: options.env, maxBuffer: options.maxBuffer });
+            const next = ghOutcomes.shift() || { error: Object.assign(new Error('gh missing'), { code: 'ENOENT' }), stdout: '' };
+            callback(next.error, next.stdout, '');
+            return;
+          }
           gitCalls.push(args);
+          gitEnvs.push({ args, env: options && options.env });
           if (allowReviewGit && file === gitExe) return childProcess.execFile(file, args, options, callback);
           callback(new Error('Unexpected subprocess in the IPC sweep'), '');
         },
@@ -923,6 +978,7 @@ const LEDGER = 'admission-ledger.json';
           throw new Error('Unexpected subprocess in the IPC sweep');
         },
       } });
+      } finally { globalThis.fetch = realFetch; }
       assert(!r.loadError && r.record.windowsCreated === 1, 'all IPC startup registrations ran');
       assert(r.record.handled.has(CH_STATE) && r.record.handled.has('dockview-layout-load'),
         'the sweep includes conditional admission and Dockview channels');
@@ -962,19 +1018,323 @@ const LEDGER = 'admission-ledger.json';
       const trusted = { sender, senderFrame: sender.mainFrame };
       fs.mkdirSync(path.join(projects, 'repo-review'));
       const failedWorktree = { repo, task: 'review' };
-      // new-agent (#330) returns a reason constant and puts the helper's first error line, cleaned of
-      // colour codes and control characters, in the Logs tab; remove-agent returns the line itself.
-      const logsBefore = r.record.mainErrors.length;
-      const created = await r.record.handled.get('new-agent')(trusted, failedWorktree);
-      assert(created.ok === false && created.error === 'worktree-creation-failed'
-        && r.record.mainErrors.slice(logsBefore).includes('New agent refused: worktree-creation-failed (fatal: fixture reason)'),
-      `new-agent reports a failed helper, with its reason on one line, instead of accepting an existing worktree as success (got ${JSON.stringify(created.error)})`);
-      const removed = await r.record.handled.get('remove-agent')(trusted, failedWorktree);
-      assert(removed.ok === false && removed.error === 'remove-agent refused: exit-1: fatal: fixture [31m reason second line',
-        `remove-agent reports a failed helper, with its reason on one line, instead of accepting an existing worktree as success (got ${JSON.stringify(removed.error)})`);
+      // S73: the worktree root is under the fixture on every OS: %LOCALAPPDATA%\Mako\worktrees on
+      // Windows (LOCALAPPDATA points here for this section), <userData>/agent-worktrees-non-windows
+      // elsewhere (userData is the fixture). Both are inside the temp folder until the temp
+      // variables are moved below, so nothing is created before that.
+      process.env.LOCALAPPDATA = path.join(fixture, 'localappdata');
+      const storeRoot = process.platform === 'win32' ? path.join(fixture, 'localappdata') : path.join(fixture, 'agent-worktrees-non-windows');
+      const inStoreRoot = (p) => process.platform === 'win32'
+        ? /^Mako(-dev)?$/.test(path.relative(storeRoot, p).split(path.sep)[0]) && path.relative(storeRoot, p).split(path.sep)[1] === 'worktrees'
+        : p.startsWith(storeRoot + path.sep);
+      const newAgent = r.record.handled.get('new-agent');
+      const agentPrsIpc = r.record.handled.get('agent-prs');
+      // Mako's worktree folder is never inside the temp folder. This fixture is, so the first request
+      // is refused before any folder is made or any process starts.
+      const inTemp = await newAgent(trusted, { repo });
+      assert(inTemp.ok === false && /temp folder/.test(inTemp.error) && powershellCalls.length === 0,
+        `new-agent refuses a worktree folder inside the temp folder before starting anything (got ${JSON.stringify(inTemp.error)})`);
+      assert(!fs.existsSync(path.join(fixture, 'localappdata')) && !fs.existsSync(path.join(fixture, 'agent-worktrees-non-windows')),
+        'the refusal made no folder');
+      const unknownRepo = await newAgent(trusted, { repo: outside });
+      assert(unknownRepo.ok === false && /not one of the repositories/.test(unknownRepo.error) && powershellCalls.length === 0,
+        'new-agent refuses a folder that is not a repository in the projects folder');
+      {
+        // Each reason knownRepo can refuse for is its own message, in new-agent and agent-prs alike.
+        const goodSettings = fs.readFileSync(settingsPath, 'utf8');
+        try {
+          fs.writeFileSync(settingsPath, 'not json');
+          const a = await newAgent(trusted, { repo });
+          const b = await agentPrsIpc(trusted, repo);
+          assert(a.ok === false && /^settings could not be read \(Invalid settings\.json/.test(a.error),
+            `unreadable settings are named as such (got ${JSON.stringify(a.error)})`);
+          assert(b.ok === false && /settings-unreadable/.test(b.error), `agent-prs names unreadable settings (got ${JSON.stringify(b.error)})`);
+          fs.writeFileSync(settingsPath, JSON.stringify({ projectsRoot: path.join(fixture, 'no-such-projects') }));
+          const c = await newAgent(trusted, { repo });
+          const d = await agentPrsIpc(trusted, repo);
+          assert(c.ok === false && c.error === 'the projects folder could not be read (ENOENT).',
+            `an unreadable projects folder is named, with its error code (got ${JSON.stringify(c.error)})`);
+          assert(d.ok === false && /projects-folder-unreadable: the projects folder could not be read \(ENOENT\)/.test(d.error),
+            `agent-prs names an unreadable projects folder (got ${JSON.stringify(d.error)})`);
+        } finally {
+          fs.writeFileSync(settingsPath, goodSettings);
+        }
+        const e = await agentPrsIpc(trusted, outside);
+        assert(e.ok === false && /unknown-repo: the repository is not one of the repositories/.test(e.error),
+          `agent-prs names a folder that is not a repository (got ${JSON.stringify(e.error)})`);
+        assert(powershellCalls.length === 0 && ghCalls.length === 0, 'none of these refusals ran powershell or gh');
+        const notObject = [];
+        for (const request of [null, 'repo', [repo], { repo, provider: 'qwen' }]) notObject.push(await newAgent(trusted, request));
+        for (const request of [{ repo, task: 'old-style' }, { repo, name: 'x', extra: 1 }]) notObject.push(await newAgent(trusted, request));
+        assert(notObject.every((x) => x.ok === false)
+          && [0, 1, 2, 4, 5].every((i) => notObject[i].error === 'invalid-request')
+          && notObject[3].error === 'unknown agent CLI.' && powershellCalls.length === 0,
+        `a non-object request, an unknown or old-style field (#330's invalid-request) and an unknown provider are refused with no powershell call (got ${JSON.stringify(notObject.map((x) => x.error))})`);
+      }
+      const tmpVars = ['TMPDIR', 'TEMP', 'TMP'];
+      const tmpBefore = tmpVars.map((k) => process.env[k]);
+      const moveTemp = () => { for (const k of tmpVars) process.env[k] = path.join(fixture, 'elsewhere-temp'); };
+      const restoreTemp = () => tmpVars.forEach((k, i) => { if (tmpBefore[i] === undefined) delete process.env[k]; else process.env[k] = tmpBefore[i]; });
+      moveTemp();
+      try {
+        // new-agent (#330) returns a reason constant and puts the helper's first error line, cleaned of
+        // colour codes and control characters, in the Logs tab; remove-agent returns the line itself.
+        const logsBefore = r.record.mainErrors.length;
+        const created = await r.record.handled.get('new-agent')(trusted, { repo, name: 'Review fixture' });
+        assert(created.ok === false && created.error === 'worktree-creation-failed'
+          && r.record.mainErrors.slice(logsBefore).includes('New agent refused: worktree-creation-failed (fatal: fixture reason)'),
+        `new-agent reports a failed helper, with its reason on one line, instead of accepting an existing worktree as success (got ${JSON.stringify(created.error)})`);
+        const removed = await r.record.handled.get('remove-agent')(trusted, failedWorktree);
+        assert(removed.ok === false && removed.error === 'remove-agent refused: exit-1: fatal: fixture [31m reason second line',
+          `remove-agent reports a failed helper, with its reason on one line, instead of accepting an existing worktree as success (got ${JSON.stringify(removed.error)})`);
+      } finally {
+        restoreTemp();
+      }
+      {
+        // S73: pull-request data for the agent list: one gh call per repo, cached, and a failure is
+        // one visible line, after which the list works without it.
+        const agentPrs = r.record.handled.get('agent-prs');
+        // Issue #731: each repo's origin is read with real (hardened) git, so gh can be pinned to it.
+        allowReviewGit = true;
+        const withOrigin = (dir, url = 'https://github.com/example-owner/example-repo.git') => realGit(['-C', dir, 'remote', 'add', 'origin', url]);
+        withOrigin(repo);
+        const unknown = await agentPrs(trusted, outside);
+        assert(unknown.ok === false && ghCalls.length === 0, 'agent-prs refuses a folder that is not a known repository, without running gh');
+        const errorsBefore = r.record.mainErrors.length;
+        const [first, second] = await Promise.all([agentPrs(trusted, repo), agentPrs(trusted, repo)]);
+        // Fix four, item 3: with gh failing, git and GitHub's public API are read instead; this repo
+        // has no fetched default branch and the public API (stubbed here) answers 404, so nothing
+        // can be read, and that is said. Issue #731: gh itself was pinned to the origin's repository.
+        assert(first.ok === false && first.error === 'pr-data-unreadable' && second.ok === false && second.error === 'pr-data-unreadable'
+          && /nothing is marked Finished or ready for review/.test(first.note || ''), `a failing gh with no git history or GitHub to read is reported as pr-data-unreadable, with a note for the list (got ${JSON.stringify(first)})`);
+        assert(fetchCalls.length >= 1 && fetchCalls.every((u) => u.startsWith('https://api.github.com/repos/example-owner/example-repo/')),
+          `the public fallback reads the origin's repository on GitHub (got ${JSON.stringify(fetchCalls)})`);
+        assert(ghCalls.length === 1 && ghCalls[0].file === helpers.path('gh')
+          && ghCalls[0].args.join(' ') === 'pr list --repo github.com/example-owner/example-repo --state all --limit 1000 --json number,title,state,isDraft,headRefName,headRefOid,isCrossRepository'
+          && ghCalls[0].maxBuffer === 16 * 1024 * 1024,
+          `concurrent requests share one gh pr list, pinned to the origin's repository, for the newest 1000 PRs with a 16 MiB buffer (got ${JSON.stringify(ghCalls.map((c) => c.args))})`);
+        assert(!sameFolder(ghCalls[0].cwd, repo) && sameFolder(ghCalls[0].cwd, os.tmpdir()),
+          `gh runs in the temp folder, not in the repository (got ${ghCalls[0].cwd})`);
+        {
+          const env = ghCalls[0].env || {};
+          const count = Number(env.GIT_CONFIG_COUNT);
+          const keys = Array.from({ length: count }, (_, i) => env[`GIT_CONFIG_KEY_${i}`]);
+          assert(!('GH_HOST' in env) && env.GH_PROMPT_DISABLED === '1' && env.GIT_ALLOW_PROTOCOL === 'none'
+            && keys.includes('core.fsmonitor') && keys.includes('core.hooksPath')
+            && !Object.keys(env).some((k) => /^GH_REPO$|^GIT_DIR$|^ELECTRON_|^NODE_OPTIONS$/i.test(k)),
+          `gh gets the hardened environment (got ${JSON.stringify(Object.keys(env))})`);
+        }
+        {
+          // The origin is read in a folder an agent can write to: that git run is hardened too.
+          const reads = gitEnvs.filter((c) => c.args.join(' ') === 'remote get-url origin');
+          const env = (reads[0] && reads[0].env) || {};
+          const keys = Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => env[`GIT_CONFIG_KEY_${i}`]);
+          assert(reads.length >= 1 && reads.every((c) => c.env && c.env.GIT_ALLOW_PROTOCOL === 'none')
+            && keys.includes('core.fsmonitor') && keys.includes('core.hooksPath') && !('GH_TOKEN' in env),
+          `the origin read runs git with the hardened environment (got ${reads.length} reads)`);
+        }
+        await agentPrs(trusted, repo);
+        assert(ghCalls.length === 1, 'a failure is cached too, so it is not retried on every refresh');
+        assert(r.record.mainErrors.slice(errorsBefore).filter((l) => /agent-prs: PR data for repo is incomplete: /.test(l)).length === 1,
+          'the failure is one visible line in Logs');
+        const repo2 = path.join(projects, 'repo2');
+        realGit(['init', '-q', '-b', 'main', repo2]);
+        withOrigin(repo2, 'git@github.com:example-owner/repo2.git');
+        const good = { number: 7, title: 'S73: <b>x</b>', state: 'MERGED', isDraft: false, headRefName: 'claude/s73', headRefOid: 'f'.repeat(40), isCrossRepository: false, extra: 'dropped' };
+        ghOutcomes.push({ error: null, stdout: JSON.stringify([good]) });
+        const ok = await agentPrs(trusted, repo2);
+        assert(ghCalls[ghCalls.length - 1].args.slice(2, 4).join(' ') === '--repo github.com/example-owner/repo2',
+          'an ssh origin pins gh to the same github.com repository');
+        assert(ok.ok === true && ok.prs.length === 1 && ok.prs[0].title === good.title && !('extra' in ok.prs[0]),
+          'well-formed gh output is passed on with only the known fields');
+        fs.rmSync(repo2, { recursive: true, force: true });
+        const repo3 = path.join(projects, 'repo3');
+        realGit(['init', '-q', '-b', 'main', repo3]);
+        withOrigin(repo3);
+        ghOutcomes.push({ error: null, stdout: JSON.stringify([Object.assign({}, good, { headRefOid: 'not-a-sha' })]) });
+        const shapeLinesBefore = r.record.mainErrors.length;
+        const bad = await agentPrs(trusted, repo3);
+        assert(bad.ok === false && bad.error === 'gh-invalid-output', 'gh output of an unexpected shape is refused whole, never partly used');
+        assert(r.record.mainErrors.slice(shapeLinesBefore).some((l) => /refused \(entry 0: field headRefOid is not as expected\)/.test(l)),
+          'the refusal names the first failing entry and field, on the error channel');
+        fs.rmSync(repo3, { recursive: true, force: true });
+        // A fresh repo per case: the cache is per repo.
+        const freshRepo = (name) => { const dir = path.join(projects, name); realGit(['init', '-q', '-b', 'main', dir]); withOrigin(dir); return dir; };
+        // Issue #731: no github.com origin, or none at all: gh is never run, and Logs says why
+        // without the URL (it can hold a credential).
+        for (const [name, url, why] of [
+          ['repo-elsewhere', 'https://token123@example.invalid/owner/repo.git', /\(origin-not-github: the origin remote is not a github\.com repository, so gh is not run\)/],
+          ['repo-lookalike', 'https://github.com.example.invalid/owner/repo', /\(origin-not-github: /],
+          ['repo-no-origin', null, /\(exit-2: error: No such remote 'origin'\)/],
+        ]) {
+          const dir = path.join(projects, name);
+          realGit(['init', '-q', '-b', 'main', dir]);
+          if (url) withOrigin(dir, url);
+          const before = r.record.sent.length;
+          const callsBefore = ghCalls.length;
+          const fetchesBefore = fetchCalls.length;
+          const res = await agentPrs(trusted, dir);
+          // Fix four, item 3: the list then falls back to git (nothing to read in this fresh repo).
+          const said = r.record.sent.slice(before);
+          const lines = said.filter((l) => l.includes(`agent-prs: gh gave no PR data for ${name} `));
+          assert(res.ok === false && res.error === 'pr-data-unreadable' && ghCalls.length === callsBefore && fetchCalls.length === fetchesBefore
+            && lines.length === 1 && why.test(lines[0]) && !said.some((l) => /token123|example\.invalid/.test(l)),
+          `${name}: neither gh nor GitHub's API is asked, and one Logs line says why, without the URL (got ${JSON.stringify(said)})`);
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+        {
+          const dir = freshRepo('repo-notjson');
+          const before = r.record.mainErrors.length;
+          ghOutcomes.push({ error: null, stdout: 'nope' });
+          const res = await agentPrs(trusted, dir);
+          assert(res.ok === false && res.error === 'gh-invalid-output'
+            && r.record.mainErrors.slice(before).some((l) => /refused \(the output is not JSON\)/.test(l)), 'output that is not JSON is refused and said so');
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+        {
+          const dir = freshRepo('repo-nofork');
+          ghOutcomes.push({ error: null, stdout: JSON.stringify([Object.assign({}, good, { isCrossRepository: undefined })]) });
+          const res = await agentPrs(trusted, dir);
+          assert(res.ok === false && res.error === 'gh-invalid-output', 'an entry without isCrossRepository is refused');
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+        {
+          const dir = freshRepo('repo-fork');
+          const before = r.record.mainErrors.length;
+          const fork = Object.assign({}, good, { number: 8, headRefName: 'claude/s73', isCrossRepository: true, state: 'OPEN' });
+          const hostile = Object.assign({}, good, { number: 9, headRefName: 'claude/s74', title: 'Looks fine \u202Eexe.txt' });
+          const linebreak = Object.assign({}, good, { number: 10, headRefName: 'claude/s75', title: 'two\nlines' });
+          ghOutcomes.push({ error: null, stdout: JSON.stringify([good, fork, hostile, linebreak]) });
+          const res = await agentPrs(trusted, dir);
+          assert(res.ok === true && res.prs.map((p) => p.number).join(',') === '7,9,10', `a fork PR is dropped, never used (got ${JSON.stringify(res.prs && res.prs.map((p) => p.number))})`);
+          assert(res.ok === true && res.prs[0].title === good.title && res.prs[1].title === null && res.prs[2].title === null,
+            'a title with a direction or control character is kept without its title, and the rest of the data still works');
+          const said = r.record.mainErrors.slice(before).filter((l) => /agent-prs: 2 PR title\(s\) of repo-fork hold control or text-direction characters and are not shown/.test(l));
+          assert(said.length === 1, 'the hidden titles are said once in Logs');
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+        {
+          const dir = freshRepo('repo-many');
+          const before = r.record.mainErrors.length;
+          const many = Array.from({ length: 1000 }, (_, i) => Object.assign({}, good, { number: i + 1, headRefName: `b/${i}` }));
+          ghOutcomes.push({ error: null, stdout: JSON.stringify(many) });
+          const res = await agentPrs(trusted, dir);
+          assert(res.ok === true && res.prs.length === 1000, 'a full page of 1000 PRs is used');
+          assert(r.record.mainErrors.slice(before).filter((l) => /only the newest 1000 PRs of repo-many were read; older merged work is not marked Finished/.test(l)).length === 1,
+            'at the limit, one visible error line says older merged work is not marked Finished');
+          fs.rmSync(dir, { recursive: true, force: true });
+          const dir2 = freshRepo('repo-fewer');
+          const before2 = r.record.mainErrors.length;
+          ghOutcomes.push({ error: null, stdout: JSON.stringify(many.slice(0, 999)) });
+          await agentPrs(trusted, dir2);
+          assert(!r.record.mainErrors.slice(before2).some((l) => /only the newest/.test(l)), 'under the limit, no truncation line');
+          fs.rmSync(dir2, { recursive: true, force: true });
+        }
+        allowReviewGit = false;
+      }
+      {
+        // S73: list-repos lists only real repositories. A linked worktree sibling (its `.git` is a
+        // file) leaves the repo list and the rail; a plain folder never was a repo.
+        realGit(['-C', repo, 'worktree', 'add', '-b', 'sibling-fixture', path.join(projects, 'repo-sibling')]);
+        const listed = await r.record.handled.get('list-repos')(trusted);
+        assert(JSON.stringify(listed.repos) === JSON.stringify([repo]),
+          `list-repos skips a linked worktree sibling and lists only the real repository (got ${JSON.stringify(listed.repos)})`);
+        realGit(['-C', repo, 'worktree', 'remove', '--force', path.join(projects, 'repo-sibling')]);
+        // A folder whose .git can't be stat'ed for another reason than "missing" is skipped and said
+        // once. A .git that links to itself gives ELOOP (links need privileges on some Windows set-ups).
+        const loopDir = path.join(projects, 'repo-loop');
+        fs.mkdirSync(loopDir);
+        let linked = true;
+        try { fs.symlinkSync(path.join(loopDir, '.git'), path.join(loopDir, '.git')); } catch { linked = false; }
+        if (linked) {
+          const before = r.record.mainErrors.length;
+          const again = await r.record.handled.get('list-repos')(trusted);
+          await r.record.handled.get('list-repos')(trusted);
+          const lines = r.record.mainErrors.slice(before).filter((l) => /list-repos: skipped folder repo-loop \(its \.git could not be read: ELOOP\)/.test(l));
+          assert(JSON.stringify(again.repos) === JSON.stringify([repo]) && lines.length === 1,
+            `a folder whose .git can't be read is skipped and said once in Logs (got ${lines.length} lines)`);
+        } else {
+          process.stdout.write('  (no symbolic link could be made here: the unreadable-.git case was not checked)\n');
+        }
+        fs.rmSync(loopDir, { recursive: true, force: true });
+      }
+      {
+        const args = powershellCalls[0].args;
+        const id = args[args.indexOf('-Task') + 1];
+        const target = args[args.indexOf('-WorktreePath') + 1];
+        // Windows: <LOCALAPPDATA>\Mako\worktrees\<repo-key>\<id> (Mako-dev for the dev copy);
+        // elsewhere: <userData>/agent-worktrees-non-windows/<repo-key>/<id>. Both under this fixture.
+        const parts = path.relative(storeRoot, target).split(path.sep);
+        const shape = process.platform === 'win32'
+          ? parts.length === 4 && /^Mako(-dev)?$/.test(parts[0]) && parts[1] === 'worktrees' && /^repo-[0-9a-f]{8}$/.test(parts[2])
+          : parts.length === 2 && /^repo-[0-9a-f]{8}$/.test(parts[0]);
+        assert(/^[a-z][a-z2-7]{7}$/.test(id) && inStoreRoot(target) && shape && path.basename(target) === id
+          && target.startsWith(fixture + path.sep) && !target.startsWith(projects),
+          `new-agent names the worktree with a generated id in Mako's own folder (${process.platform === 'win32' ? '%LOCALAPPDATA%\\Mako\\worktrees' : 'agent-worktrees-non-windows'}), under this fixture, outside the projects folder (got ${id}, ${target})`);
+      }
       assert(powershellCalls.length === 2 && powershellCalls.every(({ args, options }) =>
         args.includes('-File') && args[args.indexOf('-GitExe') + 1] === gitExe && options.shell === false),
       'both worktree scripts receive the resolved Git executable as one argument');
+      {
+        // S73: a successful new-agent, then its record joined by list-worktrees, then the launcher /
+        // pty-start folder check (review-diff uses the same listLauncherAuthorizedDirs), with real git.
+        moveTemp();
+        try {
+          const recordsFile = path.join(fixture, 'agent-records.json');
+          psOutcomes.push('create');
+          // new-agent checks the new worktree against `git worktree list` (#330), so real git runs.
+          allowReviewGit = true;
+          const made = await newAgent(trusted, { repo, name: 'Search bar', taskText: 'Add a search bar', provider: 'codex' });
+          allowReviewGit = false;
+          const call = powershellCalls[powershellCalls.length - 1].args;
+          const sentId = call[call.indexOf('-Task') + 1];
+          const sentPath = call[call.indexOf('-WorktreePath') + 1];
+          assert(made.ok === true && made.id === sentId && made.worktree === realOf(sentPath) && made.branch === `agent/${sentId}` && !('warning' in made),
+            `a successful new-agent returns the id it passed as -Task and the real path of the folder it passed as -WorktreePath (got ${JSON.stringify(made)})`);
+          const stored = JSON.parse(fs.readFileSync(recordsFile, 'utf8')).records;
+          assert(stored.length === 1 && stored[0].id === sentId && stored[0].name === 'Search bar' && stored[0].taskText === 'Add a search bar'
+            && stored[0].provider === 'codex' && stored[0].worktree === realOf(sentPath) && stored[0].automatic === false,
+          `the records file holds exactly one record with what was sent (got ${JSON.stringify(stored)})`);
+          allowReviewGit = true;
+          const items = await r.record.handled.get('list-worktrees')(trusted, repo);
+          allowReviewGit = false;
+          const joined = items.find((it) => sameFolder(it.path, sentPath));
+          assert(joined && joined.branch === `agent/${sentId}` && /^[0-9a-f]{40}$/.test(joined.head || '') && joined.record
+            && joined.record.id === sentId && joined.record.name === 'Search bar' && joined.record.taskText === 'Add a search bar' && joined.record.provider === 'codex',
+          `the next list-worktrees returns the new worktree with its record joined (got ${JSON.stringify(joined)})`);
+
+          // The launcher / pty-start folder check: the new store's worktree and an old sibling pass; a
+          // folder outside both is refused.
+          const sibling = path.join(projects, 'repo-oldtask');
+          realGit(['-C', repo, 'worktree', 'add', '-b', 'oldtask', sibling]);
+          allowReviewGit = true;
+          const reviewDiff = r.record.handled.get('review-diff');
+          const inStore = await reviewDiff(trusted, { worktree: sentPath });
+          const inSibling = await reviewDiff(trusted, { worktree: sibling });
+          const outsideBoth = await reviewDiff(trusted, { worktree: outside });
+          allowReviewGit = false;
+          assert(inStore.ok === true, `a worktree in Mako's new folder passes the launcher folder check (got ${JSON.stringify(inStore)})`);
+          assert(inSibling.ok === true, `an old <repo>-<task> sibling still passes it (got ${JSON.stringify(inSibling)})`);
+          assert(outsideBoth.ok === false && outsideBoth.error === 'not-authorized', 'a folder outside both is refused');
+          realGit(['-C', repo, 'worktree', 'remove', '--force', sibling]);
+
+          // A records file that can't be read: the agent is still made, and the reply carries a warning.
+          fs.writeFileSync(recordsFile, '{ broken');
+          psOutcomes.push('create');
+          const errorsBefore = r.record.mainErrors.length;
+          allowReviewGit = true;
+          const warned = await newAgent(trusted, { repo, name: 'Second' });
+          allowReviewGit = false;
+          assert(warned.ok === true && /^The agent was created, but its record could not be saved \(agent-records-invalid\)/.test(warned.warning || ''),
+            `a record that can't be written gives ok with a warning (got ${JSON.stringify(warned)})`);
+          assert(fs.readFileSync(recordsFile, 'utf8') === '{ broken', 'the unreadable records file is kept as it is');
+          assert(r.record.mainErrors.slice(errorsBefore).some((l) => /new-agent record refused: agent-records-invalid/.test(l)), 'and it is said in Logs');
+          for (const wt of [sentPath, warned.worktree]) realGit(['-C', repo, 'worktree', 'remove', '--force', wt]);
+        } finally {
+          allowReviewGit = false;
+          restoreTemp();
+        }
+      }
       {
         // The Library script's exit decides what reaches the window: its own JSON refusal (exit 1
         // with ok:false) passes through; any other failed exit, or a killed run, is a subprocess failure.
@@ -1006,6 +1366,43 @@ const LEDGER = 'admission-ledger.json';
       const saved = await saveSettings(trusted, approved);
       assert(Object.keys(approved).every((key) => saved[key] === approved[key]) && saved.legacySetting === 'retained',
         'all supported keys save and an existing setting survives');
+      {
+        // S73: agentGroupsOpen holds only the three group ids, each once.
+        const savedText = fs.readFileSync(settingsPath, 'utf8');
+        for (const [value, what] of [[['live'], 'an unknown group'], [['other', 'other'], 'a repeated group'], ['other', 'a value that is not a list']]) {
+          let err;
+          try { await saveSettings(trusted, { agentGroupsOpen: value }); } catch (e) { err = e; }
+          assert(err && /invalid-setting-value/.test(err.message) && fs.readFileSync(settingsPath, 'utf8') === savedText,
+            `agentGroupsOpen: ${what} is refused with invalid-setting-value and nothing is written`);
+        }
+        const okSave = await saveSettings(trusted, { agentGroupsOpen: ['other', 'finished'] });
+        assert(JSON.stringify(okSave.agentGroupsOpen) === '["other","finished"]', 'a valid list of open groups saves');
+        // A bad stored value makes settings.json invalid, as any other invalid setting does.
+        fs.writeFileSync(settingsPath, JSON.stringify(Object.assign(JSON.parse(savedText), { agentGroupsOpen: ['live'] })));
+        let readErr;
+        try { await r.record.handled.get('get-settings')(trusted); } catch (e) { readErr = e; }
+        assert(readErr && /Invalid settings\.json/.test(readErr.message), 'a stored bad agentGroupsOpen is refused like any other invalid setting');
+        fs.writeFileSync(settingsPath, savedText);
+      }
+      {
+        // S73 (D-100): railFavourites holds repo paths, each once, at most 64 of at most 1024 characters.
+        const savedText = fs.readFileSync(settingsPath, 'utf8');
+        for (const [value, what] of [[[repo, repo], 'a repeated repo'], [[''], 'an empty value'], [[7], 'a number'],
+          [['x'.repeat(1025)], 'a value over 1024 characters'], [Array.from({ length: 65 }, (_, i) => `r${i}`), '65 favourites'],
+          [repo, 'a value that is not a list']]) {
+          let err;
+          try { await saveSettings(trusted, { railFavourites: value }); } catch (e) { err = e; }
+          assert(err && /invalid-setting-value/.test(err.message) && fs.readFileSync(settingsPath, 'utf8') === savedText,
+            `railFavourites: ${what} is refused with invalid-setting-value and nothing is written`);
+        }
+        const okFav = await saveSettings(trusted, { railFavourites: [repo, 'D:\\Other\\repo'] });
+        assert(JSON.stringify(okFav.railFavourites) === JSON.stringify([repo, 'D:\\Other\\repo']), 'a valid favourites list saves in its order');
+        fs.writeFileSync(settingsPath, JSON.stringify(Object.assign(JSON.parse(savedText), { railFavourites: [repo, repo] })));
+        let readErr;
+        try { await r.record.handled.get('get-settings')(trusted); } catch (e) { readErr = e; }
+        assert(readErr && /Invalid settings\.json/.test(readErr.message), 'a stored bad railFavourites is refused like any other invalid setting');
+        fs.writeFileSync(settingsPath, savedText);
+      }
 
       allowReviewGit = true;
       const reviewDiff = r.record.handled.get('review-diff');
@@ -1039,6 +1436,7 @@ const LEDGER = 'admission-ledger.json';
       // the fixture is removed (an open lock file fails the removal on Windows with EBUSY).
       for (const fn of r.record.appHandlers.get('will-quit') || []) fn();
     } finally {
+      if (localAppDataBefore === undefined) delete process.env.LOCALAPPDATA; else process.env.LOCALAPPDATA = localAppDataBefore;
       fs.rmSync(fixture, { recursive: true, force: true });
     }
   }

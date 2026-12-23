@@ -58,14 +58,13 @@ whose change-check finds nothing changed stops there and reads none of them; doc
 still need to exist as master files, but them being read every single time is just a waste."; "I
 don't want to lose context right away"):
 
-- **Always, the brief:** `node scripts/brain.js brief`, built from the masters on `main` at read
-  time: STATUS.md's "## Now" with its age in hours (a warning past 6 hours: check GitHub for
-  current PR state), one line per active plan row, "Status values", the checklist steps open for
-  Blue, the next free step number, the steps Blue cut (D-095), every `docs/DECISIONS.md` entry of
-  the last 14 days word for word, and one line per older entry (D-154).
+- **Always, the brief:** `node scripts/brain.js brief`, built from `main` at read time; read every
+  part (part 1 ends with the commands for the rest). It holds "## Now" with its age (past 6 hours,
+  check GitHub for PR state), active rows, "Status values", open and cut (D-095) checklist steps,
+  the next free step, every `docs/DECISIONS.md` entry of the last 14 days word for word, and one
+  line per older entry (D-154).
 - **The pack for the task:** `node scripts/brain.js pack <row|issue|pr|decision|step> <id>`,
-  word-for-word slices of everything the item cites, each labelled with its file, section, lines
-  and commit.
+  labelled word-for-word slices of all the item cites; read every part too.
 - **The full masters only on these triggers:** a plan change; an edit to a rule file (this file,
   `CLAUDE.md`, `.claude/`, `.github/`, `agent-roles/`, docs/RUNNER.md, docs/SWEEPER.md,
   docs/CODEX-BUILDER-LANE.md, docs/WORKER.md, `scripts/brain.js` and its check `app/brain.test.js`); a new decision or checklist step; the sweeper's Job D; an audit; or
@@ -191,9 +190,12 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      check or makes a ready PR wait ("Merge order").
 3. CI runs on Windows. Before marking the PR ready, the builder runs the `pr-reviewer` subagent
    (`.claude/agents/pr-reviewer.md`, Claude Opus, read-only, no shell) on its own PR. On the first
-   run it gives the reviewer only the PR number, the TLDR and the diff saved to a file; on a later
-   run, the delta since the last run and the previous findings instead of the whole diff ("The
-   review loop" below). Never its own reasoning.
+   run it gives the reviewer only the PR number, the TLDR (its "Depth check" part included) and the
+   diff saved to a file; on a later run, the delta since the last run and the previous findings
+   instead of the whole diff ("The review loop" below). Never its own reasoning.
+   - **`pr-reviewer` and Codex check the depth check** (D-171): each thing it says will be built or
+     proved is in the diff, or the TLDR says why not and where it went. A promise missing without a
+     word, a missing "Depth check" part, or "not needed" on a PR that needs one, is a MEDIUM.
    - If the subagent isn't loaded (agent files load only when a session starts; to see which are
      loaded, ask Claude to list its subagents, since Claude Code 2.1.329 removed the `/agents`
      screen), run a fresh Opus agent with read tools only and the body of `pr-reviewer.md` as its instructions, and say so in
@@ -591,7 +593,8 @@ this order: what and why · ready to merge or not · decisions Blue must make (w
 recommendation) · uncertainty and how to check it in under 2 minutes · plan changes · sensitive areas
 touched · test results (CI, local, not covered) · review verdict and open findings · follow-ups
 (low and out-of-scope findings, see "The review loop"). Say "none" rather
-than leaving a line out. Never present an assumption as a fact.
+than leaving a line out. Never present an assumption as a fact. The TLDR ends with its "Depth
+check" part ("Depth check before plans and new builds").
 
 **Certainty labels** (Blue, 2026-11-16). In a TLDR, a reply to a review finding, docs/DECISIONS.md
 and STATUS.md, a claim that a reader can't check from the diff itself carries one of three labels:
@@ -665,13 +668,15 @@ When the plan has to change, change `docs/PLAN-1.1.md` in the same PR, add the `
 put the change first in the TLDR: at the very top as a 🔴 🤖 item when the builder decided it,
 otherwise as the first "Before you merge" item ("The TLDR"). Unmerged plan changes steer nothing.
 
-**Depth check before plans and new builds** (Blue, 2026-11-12). Before writing a plan or starting a
+**Depth check before plans and new builds** (Blue, 2026-11-12 and 2026-12-22). Before writing a plan or starting a
 new build (a new feature, subsystem or tool adoption, or anything that becomes code or a rule; not
 fixes, reviews, research or small edits), answer in a few lines: what a top professional in the field
 would add; what raw material they would start from; which methods and tools they would use; and what
 outside evidence (a test, a measurement, a primary source, an independent reviewer) would prove the
-result right. Put the answers and every question for Blue at the top of the draft PR, rewrite the
-task at the same scope, and flag anything that would grow it instead of doing it.
+result right. Every PR's TLDR ends with a "Depth check" part (D-171): the answers and every
+question for Blue, or one line, "Depth check: not needed (<fix, record, review, research or small
+edit>)"; a record that adds or changes a rule still needs the answers. Rewrite the task at the same scope, and flag anything that would grow it instead of
+doing it.
 
 ## Authority levels
 
@@ -861,6 +866,6 @@ merges a PR, so it is not a merge loop.
 
 ## History
 
-`BLUE-HELM-MASTER-STATUS.md`, the numbered `BLUE-HELM-CHAT-HANDOFF-*.md` files, `docs/BUILDER-HANDOFF-*.md`
+`docs/history/BLUE-HELM-MASTER-STATUS.md`, the numbered `docs/history/BLUE-HELM-CHAT-HANDOFF-*.md` files, `docs/history/BUILDER-HANDOFF-*.md`
 records and pinned `.agent-review-*.diff` files are historical. Read them for background; do not
 recreate their ceremonies (pre-registration commits, hash tables, verdict relays).

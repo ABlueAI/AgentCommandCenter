@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('cc', {
 
   // agents
   newAgent: (a) => ipcRenderer.invoke('new-agent', a),
+  // S73: cached pull-request data for the agent list (one gh call per repo every few minutes).
+  agentPrs: (repo) => ipcRenderer.invoke('agent-prs', repo),
   removeAgent: (a) => ipcRenderer.invoke('remove-agent', a),
   reviewDiff: (a) => ipcRenderer.invoke('review-diff', a),
   // S47: the branch status (ahead/behind, changed files) of a list of worktrees, in the same order;
@@ -52,6 +54,10 @@ contextBridge.exposeInMainWorld('cc', {
   quickLinksPresetsList: () => ipcRenderer.invoke('quick-links-presets-list'),
   quickLinksPresetOpen: (id) => ipcRenderer.invoke('quick-links-preset-open', id),
 
+  // S47 piece 1 (invoke-only): the checked launch-crew presets. There is no crew-launch channel: the
+  // renderer starts each pane through newAgent and the PTY channels, which main checks as usual.
+  crewPresetsList: () => ipcRenderer.invoke('crew-presets-list'),
+
   // S11 usage panel (invoke-only): validated plan-usage numbers from the status-line snapshot.
   usageRead: () => ipcRenderer.invoke('usage-read'),
   // S81: the brain tab's conversation; read-only, no arguments (app/composer/log-ipc.js).
@@ -62,6 +68,8 @@ contextBridge.exposeInMainWorld('cc', {
   knowsTopics: () => ipcRenderer.invoke('knows-read', 'topics'),
   // S84: the morning brief's and evening summary's states, for the brain tab's "Right now".
   knowsDaily: () => ipcRenderer.invoke('knows-read', 'daily'),
+  // S18: the brain tab's right panel: the brief's words and this week's merges (app/brain-right.js).
+  brainRightRead: () => ipcRenderer.invoke('brain-right-read'),
   knowsSearch: (query) => ipcRenderer.invoke('knows-search', query),
   knowsOpen: (link) => ipcRenderer.invoke('knows-open', link),
   knowsChooseVault: () => ipcRenderer.invoke('knows-choose-vault'),

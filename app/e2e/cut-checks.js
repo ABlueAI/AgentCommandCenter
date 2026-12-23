@@ -186,6 +186,11 @@ function createContext(id, root, opts) {
       });
       delete env.Path;
       delete env.ELECTRON_RUN_AS_NODE;
+      // A scenario may move the temp folders into its own folder (lo.tempDir), so main's new-agent,
+      // which refuses a worktree folder inside the temp folder, can create worktrees there.
+      if (lo.tempDir) { fs.mkdirSync(lo.tempDir, { recursive: true }); env.TEMP = lo.tempDir; env.TMP = lo.tempDir; env.TMPDIR = lo.tempDir; }
+      // A scenario that draws the shark asks for Chromium's software WebGL (isolated-profile.js).
+      if (lo.softwareGl) env.MAKO_E2E_SOFTWARE_GL = '1'; else delete env.MAKO_E2E_SOFTWARE_GL;
       if (lo.fakeMedia) env.MAKO_E2E_FAKE_MEDIA = '1'; else delete env.MAKO_E2E_FAKE_MEDIA;
       if (claudeLog) env.MAKO_E2E_CLAUDE_LOG = claudeLog; else delete env.MAKO_E2E_CLAUDE_LOG;
       const args = ['-r', PRELOAD, APP_DIR];
@@ -288,7 +293,7 @@ async function runScenario(s, opts) {
     // still adds can only add a failure to a scenario that has already failed.)
     if (ctx) ctx.cancelled = true;
     // Playwright names what it was waiting for on a later line ("waiting for locator(...)"), and puts
-    // its call log (Electron's stderr included) below that: CI keeps no artifacts, so print it here.
+    // its call log (Electron's stderr included) below that, which no screenshot shows, so print it here.
     const lines = String((e && e.message) || e).replace(/\u001b\[[0-9;]*m/g, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const waiting = lines.find((l) => /waiting for/.test(l));
     result.error = `threw: ${oneLine(e)}${waiting && waiting !== lines[0] ? ` [${waiting.slice(0, 200)}]` : ''}`;
@@ -351,4 +356,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, verdict, oneLine, createContext, PRELOAD };
+module.exports = { parseArgs, verdict, oneLine, createContext, runScenario, PRELOAD };

@@ -486,6 +486,8 @@ installed versions; a lane whose count can't be read shows "tokens unknown", nev
   snout to tail about once a second, core and threads flow faster); Speaking (the whole shark brightens
   and the glow swells with Mako's voice level; no mouth movement).
 - **S3:** the shark never shows a task's state and is never red; the red node does that.
+  Replaced by D-166 (Blue, 2026-12-23; plan row S98): once S98 is built, live tasks show as pulsing
+  rings inside each project's region on the shark. Red, amber and green stay for tasks only.
 - **S8:** Three.js 0.160.0 (MIT), pinned exactly, licence read and scanned, with only EffectComposer,
   RenderPass, UnrealBloomPass, OutputPass and `mergeGeometries`. S18 vendors it.
 - Shape and colours are swappable data: a shape file (format `mako-shark-shape/1`) validated on load;

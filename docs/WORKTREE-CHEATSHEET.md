@@ -34,7 +34,9 @@ git branch -d agent/search-bar
 ```
 
 The helper scripts in `../scripts/` wrap the create/list/remove steps and name folders
-and branches consistently (`<repo>-<task>` / `agent/<task>`).
+and branches consistently (`<repo>-<task>` / `agent/<task>`). Mako's **+ New** names them with a
+short generated id instead (`%LOCALAPPDATA%\Mako\worktrees\<repo-key>\<id>` / `agent/<id>`); the
+optional name you type is only shown in the list.
 
 ## Merging an agent's work back
 Worktrees isolate work; **you still have to merge it**. The reviewed path:

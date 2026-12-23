@@ -5,52 +5,142 @@
 Written by the PR sweeper's Job D (docs/SWEEPER.md) on every status PR, at most 3K tokens; the
 history below stays the record. The Log below is the coverage record Job D reads, not this section.
 
-- **Merged on 2026-12-18 (verified: GitHub's REST API, read about 18:45 UTC, PR sweeper):** #500
-  (S81, the brain tab's conversation and plan card), #708 (small-business skills for the 1.2
-  queue), #540 (S82, "What Mako knows" and Topics) and #651 (S92, the data tags, a FIDES port). S81,
-  S82 and S92 stay `IN PROGRESS`: each "Done when" still has a part no merged test covers yet (S81:
-  the plan card drawn in the app and the Playwright checks that wait for S80 and S48; S82: a topic surviving a
-  Composer restart; S92: the live planted-text replay) (builder's reading of their TLDRs).
-- **Ready for Blue's merge:** #713 (plan change: S97, worker words held back from the Composer,
-  right after S92; it makes S93, S80 and S86 wait for S97), marked ready by its builder with CI
-  green and Codex's 👍 on its head (verified: GitHub's REST API, 18:40 UTC).
-- **Lane A after #651:** #649 (S94, spotlighting) and #652 (S93, LLM Guard) no longer wait for
-  #651, but both now conflict with `main` in the Composer's dispatch code
-  (`app/composer/dispatch-server.js`), so the sweeper asked Blue instead of resolving them (a
-  security path; #652 also has no review run left). Each carries `needs-blue` with a recommended
-  resolution. #667 (S95) builds ahead on #649 and waits with it.
-- **S73 (#402):** the sweeper merged `main` into it on 2026-12-18 (both sides kept); it still waits
-  for Blue's "Allow push and run" for Codex's P2 (review cap reached).
-- **The 1.1 build pause has ended (D-150):** builders take `READY` plan rows and issues again,
-  but the scheduled workers start no new row or issue until docs/WORKER.md (#674, R4) or their
-  stored prompts drop the old pause line (not verified whether the prompts changed). R4 (#674) is a draft at its review cap and waits for Blue's go for one more run. R6 (#676) is parked
-  by Blue (D-158, `HOLD (Blue)`; "Yes, all three", 2026-12-17, relayed by his main chat, not
-  verified as typed), and R7 waits with it. A1's fixes still go into 1.1.
-- **Held for Blue:** #699 (connector profiles) and #411 (S48, vault memory) are drafts he asked to
-  hold; #700 (Duet's credit work) is at its review cap with Codex's P1 open. Older asks stay open on
-  #545, #226, #170, #169 and #134 (code or rule-file conflicts), and on #632, #546, #544 and #342.
-- **Claude Duet is the overnight foreman (D-151):** it starts only once Blue does BLUE-CHECKLIST.md
-  step 119. The scheduled workers A, B and C keep building and the PR sweeper keeps running.
-- **Hook findings are ranked by what still stops them (D-138):** a way past a hook that reads command
-  text ranks MEDIUM at most when a wall outside the hook stops the result. GitHub's rules on `main`
-  are `deletion`, `non_fast_forward`, `pull_request` and `required_status_checks` (D-145; verified
-  by #692's builder as `ABlueAgent`, 2026-12-17).
-- **Guard hardening:** Blue must re-run `scripts\sync-roles.ps1` on each PC before the next fenced
-  pane (BLUE-CHECKLIST.md step 118). The account and push guard gaps stay in issues #683 and #686.
-- **PR sweeper schedule:** every 6 hours from 2026-12-17 (D-114 ended), set back by the daily main
-  chat (not verified; the main chat can read the routine back). Fires at 00:37, 02:37 and 12:37
-  Eastern on 2026-12-17 were outside the default hours; this one, at 13:37 on 2026-12-18, is a
-  default hour, which an hourly schedule would also fire (verified: those fires' clocks).
-- **How to read the brain:** `node scripts/brain.js brief`, which also prints the last 14 days of
-  `docs/DECISIONS.md` word for word (D-154), then `node scripts/brain.js pack <kind> <id>` for the
-  task; the full masters only on AGENTS.md "The shared brain" triggers.
+- **Merged since the last status (verified: GitHub's REST API, read 2026-12-23 about 17:50 UTC,
+  PR sweeper):** 12 PRs, all merged 2026-12-23 between 16:14 and 17:32 UTC by ABlueAI: #763 (four
+  screen fixes), #652 (S93, LLM Guard, with StackOne's Defender, D-170), #772 (#463 and #479, stall
+  and focus), #729 (plan change: the aquarium leaves 1.1, S80 has started, new row S98, D-163 to
+  D-166), #761 (spotlighting follow-ups), #766 (A1: finished records move to docs/history), #762
+  (the brief in parts), #773 (A1-8, schedule note), #774 (#710 and #715, Composer log), #781 (A1-3,
+  plan-test status pins), #785 (#720 and #723) and #788 (S81, Ctrl F in a folded group). S93
+  stays `IN PROGRESS (#652)` and S81 `IN PROGRESS (#500)`: this fire didn't check their "Done
+  when" (not verified).
+- **Ready and saying `READY TO MERGE` in their own TLDRs (builder's reading of their TLDRs; draft
+  state verified by REST this fire):** #791 (Fix #731, sensitive), #789 (Fix #765), #787 (stall
+  watch recovers), #769 (S18, the brain tab's brief and merges) and #760 (S19 branch status).
+  Waiting for Codex's pass: #796, #792, #775 (also for CI), #747 and #735. Dependabot's #794 has
+  no posted review yet.
+- **Waiting on a merge (verified: `waits-for-merge` labels and TLDRs):** #778 waits for #769.
+  #667 (S95): its blocker #781 merged and this fire merged `main` into it (529f37f); its label
+  comes off once CI passes on that head.
+- **`main` merged by this fire (Job A; verified: `git merge-tree` against `main` 2af97d6):**
+  #770, #411, #738, #783, #757 and #667. #757 is `sensitive`: the security-reviewer found nothing
+  in the merge. Still conflicting and left alone: #733 (S80, an `agent/` branch the sweeper doesn't
+  push to), #676 (R6, parked by Blue, D-158) and the stale #545, #226, #170, #169 and #134.
+- **Asks for Blue (verified: their latest "@ABlueAI needs Blue:" comments, no reply yet):** #764
+  (Fix #405, Remove) has a HIGH security finding (title only: "Remove's status check can run Git
+  inside a submodule, outside the hardening"); #733 asks which Codex version to pin; #674 (R4)
+  asks for one more push and run past the allowance Blue gave it on top of the review cap, so this
+  fire left it for Blue; #750 (S96) asks for one more push and run (not settled by this fire).
+  Older asks stay open on #632, #545, #544, #342, #226, #170, #169 and #134.
+- **In progress (drafts):** #797 (A1 follow-up, history links), #793 (LLM Guard retry, builds
+  ahead), #786 (Fix #658), #784 (Fix #366, builds ahead), #783 (no-undef test, builds ahead),
+  #782 (S19 restart check, builds ahead), #770 (one full last look, held for Blue on its proof),
+  #757 (S47 part 2), #738 (worker E's plan rows) and #411 (S48, at its review cap).
+- **The scheduled workers still start no new row or issue** until docs/WORKER.md (#674, R4) or
+  their stored prompts drop the old pause line (D-150; not verified whether the prompts changed).
+- **Blue's newest open steps:** BLUE-CHECKLIST.md steps 120, 119 and 118 (builder's reading of
+  the checklist).
+- **PR sweeper schedule:** this fire started at 12:40 Eastern on 2026-12-23, outside the 6-hour
+  default (01, 07, 13, 19; verified: its clock). Unless Blue called today busy or it was started
+  by hand, the hourly schedule of D-114 was never set back.
+- **How to read the brain:** `node scripts/brain.js brief`, then `node scripts/brain.js pack
+  <kind> <id>` for the task; the full masters only on AGENTS.md "The shared brain" triggers.
 
 ## Log (newest first)
 
 S55 is implemented on its review branch. Independent review and the Windows Firefox profile check
 (checklist step 57) are pending.
 
-Updated 2026-12-18 by the PR sweeper's second status PR of the day (covers main up to 3c0b5da:
+Updated 2026-12-23 by the PR sweeper's second status PR of the day (covers main up to 2af97d6:
+PR #763: four screen fixes (whole notes, the shark click, Finished, the crew task); PR #652: S93,
+LLM Guard, the injection detector as StackOne's Defender (D-170) and secret masking (sensitive);
+S93 stays `IN PROGRESS (#652)`, its "Done when" not checked by this fire; PR #772: Fix #463 and
+#479 (five failed tries stall a brain-tab task; Remove keeps focus); PR #729: plan change
+(`plan-change`), the aquarium leaves 1.1, the Composer pane has started, new row S98 the star map
+(D-163 to D-166); PR #761: Fix #660 and #650, spotlighting follow-ups; PR #766: A1, finished
+records move to docs/history; PR #762: the brief in parts; PR #773: A1-8, the schedule page says
+the plan's order wins; PR #774: Fix #710 and #715, the Composer log's pane summary; PR #781: A1-3,
+two plan tests stop pinning a status; PR #785: Fix #720 and #723; PR #788: S81, Ctrl F finds a
+task inside a folded group; S81 stays `IN PROGRESS (#500)` (summaries: builder's reading of their
+titles; verified: GitHub's REST API, read 2026-12-23 about 17:50 UTC, shows all twelve merged
+2026-12-23 between 16:14 and 17:32 UTC by ABlueAI). #777, the first status PR of the day, merged
+at 17:16 UTC and is not counted. This fire also merged `main` into #770, #411, #738, #783, #757
+and #667 (Job A).
+
+Before that: updated 2026-12-23 by the PR sweeper's first status PR of the day (covers main up to 0aba3fe:
+PR #699: plan change (`plan-change`), connected apps move into 1.1 (D-172): S96 the apps pane and
+new row S99; PR #748: S99, the app choice, tool list and guard (sensitive); S99 stays
+`IN PROGRESS (#748)`, its "Done when" not checked by this fire; PR #752: S73's rail favourites and
+sorting (D-100), S73 `DONE (#752)` by that PR; PR #751: S47's goal-stopping loop, part 1 (the Stop
+hook and its state file); PR #745: S81's T12 guard tests; PR #741: S19's pane status after a
+restart, S19 `DONE (#741)` by that PR; PR #746: S47's launch-crew preset; S47 and S81 stay
+`IN PROGRESS` (summaries: builder's reading of their TLDRs; verified: GitHub's REST API, read
+2026-12-23 about 06:50 UTC, shows all seven merged 2026-12-23 between 01:35 and 02:24 UTC by
+ABlueAI). #753, the third status PR of 2026-12-22, merged at 02:23 UTC and is not counted. This
+fire also pushed 85645a5 to #761 (run 2's medium and its PowerShell CI fix) and posted review runs
+on #761 (run 3) and #770 (run 4).
+
+Before that: updated 2026-12-22 by the PR sweeper's third status PR of the day (covers main up to 4f16d1c:
+PR #402: S73, the agent-list redesign (`plan-change`): the control room's agent list grouped by
+status with at most 8 live rows, collapsed Automatic, Other apps and Finished groups, and new agent
+worktrees stored outside the workspace; S73 stays `IN PROGRESS`: its rail favourites and sorting
+(D-100) are on draft #752; PR #649: S94, spotlighting (sensitive): `app/spotlight.js` marks every
+prompt that carries untrusted text, with LlamaFirewall's hidden-Unicode scanner ported whole; S94
+stays `IN PROGRESS (#649)`: its TLDR leaves the real planted-text replay measurement to Blue; PR
+#732: worker F's plan rows (`plan-change`), S76, S78, S79, S85 and S92 moved to `DONE` with
+evidence in that PR; PR #736: S34's verdict copied into `docs/decisions/OSS-pr-review.md` and
+checklist step 22 ticked; S34's row is left to open PR #735, which edits it (summaries: builder's
+reading of their TLDRs; verified: GitHub's REST API, read 2026-12-23 about 00:45 UTC, shows all four
+merged 2026-12-22 by ABlueAI, between 18:55 and 20:22 UTC). #739, the second status PR of the day,
+merged at 20:23 UTC and is not counted. On 2026-12-23 about 00:45 UTC this fire merged `main` into
+#411 (S48), keeping both docs/DECISIONS.md entries, D-169 above D-167.
+
+Before that: updated 2026-12-22 by the PR sweeper's second status PR of the day (covers main up to 503c174:
+PR #722: S97, worker words held back from the Composer (FIDES's hide-by-default; sensitive): a
+receipt reaches the Composer only as fixed facts and a reference to its held words, which only Blue
+opens (`app/composer/held-words.js`); a failed worker's words go back only to its own one retry; a
+report whose facts can't be read, or whose words can't be stored, holds the lane for Blue. S97 stays
+`IN PROGRESS (#722)`: the "ask" text, the pane's last message, the held-words cards and the planted
+run for every source wait for S80 (summary: builder's reading of #722's TLDR; verified: GitHub's
+REST API, read 2026-12-22 about 18:40 UTC, shows #722 merged 2026-12-22 08:08 UTC by ABlueAI).
+#727, the first status PR of the day, merged at 17:49 UTC and is not counted.
+
+Before that: updated 2026-12-22 by the PR sweeper's first status PR of the day (covers main up to 1d6784e:
+PR #700: Duet's credit work and pre-merge check (D-153): docs/DUET.md gives Claude Duet its own
+read-only credit tasks, the first a pre-merge check of every ready agent PR that only reports and
+holds no PR, with BLUE-CHECKLIST.md step 120 for Blue and a doc test (`app/duet-doc.test.js`);
+AGENTS.md is unchanged (summary: builder's reading of #700's TLDR; verified: GitHub's REST API,
+read 2026-12-22 about 06:45 UTC, shows #700 merged 2026-12-22 01:31 UTC by ABlueAI). It also
+carries the 2026-12-20 status PR #726, never merged, whose entry follows, so #725, #719 and #713
+are covered here; #726 is closed as replaced.
+
+Before that: updated 2026-12-20 by the PR sweeper's first status PR of the day (covers main up to d9063fc:
+PR #725: S18, the brain tab: the approved shark design's own drawing code ported into
+`app/renderer/shark-renderer.js` and wired in, recording D-162 (Blue's go for putting that code in
+the public repo); S18 stays `IN PROGRESS` (#725): its "Done when" still needs 2 working days
+without a blocker and one batched PC-check session (builder's reading of the row; #725's TLDR
+names likeness by eye and frame time on a real GPU as not covered). It also carries yesterday's
+status PR #724, never merged, whose entry follows, so #719 and #713 are covered here; #724 is
+closed as replaced (summary: builder's reading of #725's TLDR; verified: GitHub's REST API, read
+2026-12-21 about 00:45 UTC, shows #725 merged 2026-12-20 18:56 UTC by ABlueAI).
+
+Before that: updated 2026-12-19 by the PR sweeper's first status PR of the day (covers main up to a2db90c:
+PR #719: S84, the morning brief and evening summary, `DONE`: its "Done when" (fixture GitHub
+data tests that both jobs run at their times, write their notes and show in the panels, a failed
+GitHub read shown as a visible error and never an empty brief, and its "S51 details" failure
+paths) is met (verified: "App tests (Windows)" on `main` a2db90c, daily-notes 133 passed and
+knows-ipc 69 passed, 0 failed; its TLDR's "not covered" line, a real Windows sleep and wake, is
+not part of the "Done when"); PR #713: plan change for D-161, new row S97 (worker words held back
+from the Composer) in lane A right after S92, with S93, S80 and S86 waiting for it, and #500's
+follow-ups placed (`plan-change`) (summaries: builder's reading of their TLDRs; verified: GitHub's
+REST API, read 2026-12-19 about 12:50 UTC, shows both merged by ABlueAI). #718, the second status
+PR of 2026-12-18, merged too and doesn't count. On 2026-12-19 this fire merged `main` into #699
+(connector profiles, S96), keeping both sides in docs/PLAN-1.1.md: the S96 row then S97's, both
+"added after the freeze" sentences in the scope note, and #713's change-log line above #699's;
+each side had raised the title to 94 sessions, 88 active, so it now reads 95 and 89 (the plan
+tests composer-plan, plan-build-mode and plan-decisions-2026-12-06 check it; all passed locally).
+
+Before that: updated 2026-12-18 by the PR sweeper's second status PR of the day (covers main up to 3c0b5da:
 PR #500: S81, the brain tab's conversation and plan card, which stays `IN PROGRESS`: the plan
 card drawn in the app and the Playwright checks that wait for S80 and S48 are not covered (its
 TLDR's "not covered" line);
