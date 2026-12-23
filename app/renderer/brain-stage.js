@@ -844,7 +844,10 @@
       const m = st.right ? st.right.merges : null;
       if (!m) { box.appendChild(h(doc, 'p', 'mk-meta', 'Merged this week: not read yet.')); return; }
       if (!m.ok) box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `This week's merges could not be listed (${m.reason}).`));
-      else if (!m.total) box.appendChild(h(doc, 'p', 'mk-meta', 'Nothing merged in the last 7 days.'));
+      else if (!m.total) {
+        const anyRead = Object.values(m.sources || {}).some((x) => x && x.ok === true);
+        box.appendChild(h(doc, 'p', anyRead ? 'mk-meta' : 'mk-meta mk-shark-error', anyRead ? 'Nothing merged in the last 7 days.' : 'No merges known: neither source could be read yet.'));
+      }
       else {
         box.appendChild(h(doc, 'p', 'mk-meta', `${m.total} merged in the last 7 days, newest first`));
         const shown = st.mergesOpen ? m.items : m.items.slice(0, MERGES_SHOWN);

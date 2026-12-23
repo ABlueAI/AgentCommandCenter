@@ -2719,7 +2719,9 @@ handleTrustedIpc('brain-right-read', () => {
       runGit: (args) => git(args, __dirname),
       fetch: globalThis.fetch,
       store: createMergeHistoryStore({ userDataDir: app.getPath('userData') }),
-      log: (line) => { tlog(line); if (win && !win.isDestroyed()) win.webContents.send('main-error', line); },
+      // A source that can't be read is shown in the panel itself, by name and reason; the log keeps
+      // it too. It is not a main-error banner: a checkout with no origin/main is a state, not a fault.
+      log: (line) => tlog(line),
     });
   }
   return brainRight.read();

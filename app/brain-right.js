@@ -42,6 +42,14 @@ const MAX_MERGES = 200; // a week's list; more than this is counted, not listed
 const GIT_EVERY_MS = 5 * MINUTE;
 const GITHUB_EVERY_MS = 30 * MINUTE;
 const FETCH_TIMEOUT_MS = 20 * 1000;
+const GIT_TIMEOUT_MS = 30 * 1000; // a git that hangs (a slow drive, a stuck helper) becomes a named failure
+
+// A promise that refuses with code ETIMEDOUT after `ms`, so a hung call can't hold every later read.
+function withLimit(ms, promise) {
+  let timer;
+  const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })), ms); });
+  return Promise.race([Promise.resolve(promise), limit]).finally(() => clearTimeout(timer));
+}
 
 // eslint-disable-next-line no-control-regex
 const CONTROL_RE = /[\u0000-\u0008\u000b-\u001f\u007f\u0080-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
@@ -135,13 +143,21 @@ function createBrainRight(deps) {
     // One merge recorded under another commit refuses the whole batch: record the rest one by one,
     // and name how many were refused.
     if (r && r.reason === 'merge-history-conflicting-merge') {
-      let refused = 0;
+      // Each refusal is counted under its own reason, so a store that can't be written is never
+      // reported as a commit mismatch.
+      const reasons = new Map();
       for (const m of merges) {
-        let one;
-        try { one = d.store.recordMerge(m); } catch { one = null; }
-        if (!one || !one.ok) refused += 1;
+        let why = null;
+        try {
+          const one = d.store.recordMerge(m);
+          if (!one || !one.ok) why = oneLine((one && one.reason) || 'store-failed', 60);
+        } catch (e) { why = `store-failed (${errCode(e)})`; }
+        if (why) reasons.set(why, (reasons.get(why) || 0) + 1);
       }
-      return refused ? `${source}: ${refused} merge${refused === 1 ? '' : 's'} not recorded (merge-history-conflicting-merge)` : null;
+      if (!reasons.size) return null;
+      const refused = Array.from(reasons.values()).reduce((a, b) => a + b, 0);
+      const list = Array.from(reasons, ([why, count]) => `${why} x${count}`).join(', ');
+      return `${source}: ${refused} merge${refused === 1 ? '' : 's'} not recorded (${list})`;
     }
     return `${source}: not recorded (${oneLine((r && r.reason) || 'store-failed', 60)})`;
   }
@@ -149,9 +165,11 @@ function createBrainRight(deps) {
   async function fromGit(since) {
     let text;
     try {
-      text = await d.runGit(['log', '-z', '--first-parent', '--merges', `--since=${new Date(since).toISOString()}`, `--format=${GIT_LOG_FORMAT}`, 'origin/main']);
+      text = await withLimit(GIT_TIMEOUT_MS, d.runGit(['log', '-z', '--first-parent', '--merges', `--since=${new Date(since).toISOString()}`, `--format=${GIT_LOG_FORMAT}`, 'origin/main']));
     } catch (e) {
-      return { ok: false, reason: `git-failed (${errCode(e)})` };
+      // git's own first line (main.js runHelper keeps it as stderrExcerpt) says why, such as no origin/main.
+      const said = e && typeof e.stderrExcerpt === 'string' ? oneLine(e.stderrExcerpt.split(/\r?\n/).find((l) => l.trim()) || '', 120) : '';
+      return { ok: false, reason: `git-failed (${errCode(e)}${said ? `: ${said}` : ''})` };
     }
     const parsed = parseGitMergeLog(commander.REPO, String(text == null ? '' : text));
     if (!parsed.ok) return { ok: false, reason: oneLine(parsed.reason, 60) };
@@ -163,7 +181,7 @@ function createBrainRight(deps) {
     if (!fetchImpl) return { ok: false, reason: 'no-fetch' };
     let batch;
     try {
-      batch = await commander.getJson(fetchImpl, `${commander.API}/pulls?state=closed&sort=updated&direction=desc&per_page=100`);
+      batch = await commander.getJson(fetchImpl, `${commander.API}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100`);
     } catch (e) {
       const code = e instanceof commander.ReadError ? e.code : 'internal-error';
       return { ok: false, reason: code };
@@ -172,6 +190,8 @@ function createBrainRight(deps) {
     const merges = [];
     for (const pr of batch) {
       if (!pr || typeof pr.merged_at !== 'string' || !(Date.parse(pr.merged_at) >= since)) continue;
+      // Only merges into main: a PR merged into another PR's branch (issue #35) never reached it.
+      if (!pr.base || pr.base.ref !== 'main') continue;
       merges.push({
         repo: commander.REPO,
         number: pr.number,
@@ -227,11 +247,14 @@ function createBrainRight(deps) {
   function read() {
     if (busy) return busy;
     busy = (async () => {
+      // The brief is a local file, read first so a git or network failure can't stop it. The answer
+      // still waits for both sources, at most GIT_TIMEOUT_MS and FETCH_TIMEOUT_MS, and the panel
+      // shows "not read yet" until then.
+      let brief;
+      try { brief = readBrief(); } catch (e) { brief = { state: 'error', reason: 'internal-error', detail: errCode(e) }; }
       const since = now() - WEEK_MS;
       await refresh('git', GIT_EVERY_MS, fromGit, since);
       await refresh('github', GITHUB_EVERY_MS, fromGitHub, since);
-      let brief;
-      try { brief = readBrief(); } catch (e) { brief = { state: 'error', reason: 'internal-error', detail: errCode(e) }; }
       const merges = Object.assign(weekMerges(since), { since: new Date(since).toISOString(), sources: sources() });
       return { ok: true, brief, merges };
     })().finally(() => { busy = null; });
@@ -251,5 +274,5 @@ function withTimeout(fetchImpl) {
 
 module.exports = {
   createBrainRight, stripFrontMatter, noteLine,
-  BRIEF_DIR, BRIEF_DAYS, BRIEF_HEAD, BRIEF_REST, BRIEF_MAX_BYTES, MAX_MERGES, GIT_EVERY_MS, GITHUB_EVERY_MS, WEEK_MS,
+  BRIEF_DIR, BRIEF_DAYS, BRIEF_HEAD, BRIEF_REST, BRIEF_MAX_BYTES, MAX_MERGES, GIT_EVERY_MS, GIT_TIMEOUT_MS, withLimit, GITHUB_EVERY_MS, WEEK_MS,
 };

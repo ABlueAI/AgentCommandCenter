@@ -140,16 +140,18 @@ function make(over) {
       { sha: sha('b'), at: new Date(NOW - 2 * DAY).toISOString(), number: 745, branch: 'claude/s81-t12-tests', title: 'S81: T12 guard tests' },
     ]);
     const fetch = fakeFetch({ body: [
-      { number: 751, merged_at: new Date(NOW - 3600000).toISOString(), merge_commit_sha: sha('c'), title: 'S47: goal loop [link](x) <b>', head: { ref: 'claude/s47-goal-loop' } },
-      { number: 741, merged_at: new Date(NOW - DAY).toISOString(), merge_commit_sha: sha('a'), title: 'S19: pane status after a restart', head: { ref: 'claude/s19-restart-status' } },
-      { number: 700, merged_at: null, merge_commit_sha: sha('d'), title: 'closed, never merged', head: { ref: 'x' } },
-      { number: 600, merged_at: new Date(NOW - 9 * DAY).toISOString(), merge_commit_sha: sha('e'), title: 'too old', head: { ref: 'y' } },
+      { number: 751, merged_at: new Date(NOW - 3600000).toISOString(), merge_commit_sha: sha('c'), title: 'S47: goal loop [link](x) <b>', base: { ref: 'main' }, head: { ref: 'claude/s47-goal-loop' } },
+      { number: 741, merged_at: new Date(NOW - DAY).toISOString(), merge_commit_sha: sha('a'), title: 'S19: pane status after a restart', base: { ref: 'main' }, head: { ref: 'claude/s19-restart-status' } },
+      { number: 700, merged_at: null, merge_commit_sha: sha('d'), title: 'closed, never merged', base: { ref: 'main' }, head: { ref: 'x' } },
+      { number: 610, merged_at: new Date(NOW - DAY).toISOString(), merge_commit_sha: sha('8'), title: 'merged into another PR', base: { ref: 'claude/other' }, head: { ref: 'z' } },
+      { number: 600, merged_at: new Date(NOW - 9 * DAY).toISOString(), merge_commit_sha: sha('e'), title: 'too old', base: { ref: 'main' }, head: { ref: 'y' } },
     ] });
     const m = make({ gitText, fetch });
     const out = await m.r.read();
     eq(out.merges.ok, true, 'the merges are listed');
     eq(out.merges.items.map((i) => i.number), [751, 741, 745], 'git\'s and GitHub\'s merges, once each, newest first');
-    eq(out.merges.total, 3, 'unmerged and older PRs are left out');
+    eq(out.merges.total, 3, 'unmerged, older and not-into-main PRs are left out');
+    assert(/[?&]base=main(&|$)/.test(fetch.calls[0].url), 'GitHub is asked for PRs into main only');
     assert(!/[[\]<>]/.test(out.merges.items[0].title), 'a GitHub title is cleaned of link and HTML characters');
     eq(out.merges.items[1].title, 'S19: pane status after a restart', 'a git merge keeps its PR title');
     eq(m.gitCalls[0].slice(0, 4), ['log', '-z', '--first-parent', '--merges'], 'git reads first-parent merges');
@@ -157,6 +159,9 @@ function make(over) {
     assert(!m.gitCalls[0].some((a) => /^(fetch|pull)$/.test(a)), 'git never fetches');
     eq(fetch.calls.length, 1, 'GitHub is read once');
     assert(!/authorization/i.test(JSON.stringify(fetch.calls[0].opts.headers)), 'with no Authorization header');
+    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+      assert(fetch.calls[0].opts.signal instanceof AbortSignal, 'and with a time limit, so a stalled connection can\'t hold the panel');
+    }
     eq([out.merges.sources.git.ok, out.merges.sources.github.ok], [true, true], 'both sources are named as read');
     const stored = JSON.parse(fs.readFileSync(m.store.filePath, 'utf8'));
     eq(stored.records.length, 3, 'the merges are kept in S62\'s store beneath userData');
@@ -179,6 +184,8 @@ function make(over) {
     eq(after.merges.sources.git, { ok: false, at: null, reason: 'git-failed (ENOENT)' }, 'git\'s failure is named');
     eq([after.merges.sources.github.ok, after.merges.sources.github.reason], [false, 'http-error'], 'and GitHub\'s');
     eq(again.logs.length, 2, 'each failure is logged once');
+    const noRef = make({ gitError: Object.assign(new Error('x'), { code: 128, stderrExcerpt: "\nfatal: bad revision 'origin/main'\n" }) });
+    eq((await noRef.r.read()).merges.sources.git.reason, "git-failed (128: fatal: bad revision 'origin/main')", 'git\'s own reason is shown with its exit code');
     again.advance(GITHUB_EVERY_MS);
     await again.r.read();
     eq(again.logs.length, 2, 'the same failure again is not logged again');
@@ -200,7 +207,7 @@ function make(over) {
     ]);
     const out = await make({ store, gitText }).r.read();
     eq(out.merges.items.map((i) => i.number).sort(), [741, 745], 'the other merge is still recorded');
-    eq(out.merges.sources.git.reason, 'git: 1 merge not recorded (merge-history-conflicting-merge)', 'and the refused one is counted by name');
+    eq(out.merges.sources.git.reason, 'git: 1 merge not recorded (merge-history-conflicting-merge x1)', 'and the refused one is counted by name');
   }
   {
     // A damaged store is named, never shown as "nothing merged".
@@ -212,11 +219,88 @@ function make(over) {
     eq(fs.readFileSync(path.join(dir, FILENAME), 'utf8'), '{ not json', 'and the damaged file is left as it is');
   }
   {
+    // The store outlives a week: older merges and other repositories' are left out of "this week".
+    const store = createMergeHistoryStore({ userDataDir: freshDir() });
+    store.recordMerges([
+      { repo: REPO, number: 500, mergeSha: sha('1'), mergedAt: new Date(NOW - 8 * DAY).toISOString(), title: 'old', branch: null },
+      { repo: 'someone/else', number: 501, mergeSha: sha('2'), mergedAt: new Date(NOW - DAY).toISOString(), title: 'other repo', branch: null },
+      { repo: REPO, number: 502, mergeSha: sha('3'), mergedAt: new Date(NOW - DAY).toISOString(), title: 'this week', branch: null },
+    ]);
+    const out = await make({ store }).r.read();
+    eq([out.merges.items.map((i) => i.number), out.merges.total], [[502], 1], 'a merge older than 7 days and another repository\'s are not listed or counted');
+  }
+  {
+    // A fetch that aborts (the time limit) is named, and the brief still reads.
+    const v = vault();
+    writeBrief(v.root, localDate(NOW), 'Still here.');
+    const out = await make({ vault: v, fetch: async () => { const e = new Error('aborted'); e.name = 'AbortError'; throw e; } }).r.read();
+    eq([out.merges.sources.github.reason, out.brief.head], ['network-error', ['Still here.']], 'an aborted GitHub read is network-error, and the brief still shows');
+  }
+  {
+    // A note that is itself a link, or a folder, is refused; a link's target is never read.
+    const v = vault();
+    const today = localDate(NOW);
+    const outside = path.join(freshDir(), 'secret.md');
+    fs.writeFileSync(outside, 'OUTSIDE TEXT');
+    fs.mkdirSync(path.join(v.root, 'Mako', 'Briefs'), { recursive: true });
+    let linked = true;
+    try { fs.symlinkSync(outside, path.join(v.root, 'Mako', 'Briefs', `${today}.md`), 'file'); } catch { linked = false; }
+    if (linked) {
+      const out = await make({ vault: v }).r.read();
+      assert(out.brief.state === 'error' && out.brief.detail === 'a link, not followed' && !JSON.stringify(out).includes('OUTSIDE TEXT'), 'a brief note that is a link is refused, and its target is not read');
+    } else {
+      assert(true, 'a brief note that is a link: links can\'t be made here, skipped on this machine');
+    }
+    const w = vault();
+    fs.mkdirSync(path.join(w.root, 'Mako', 'Briefs', `${today}.md`), { recursive: true });
+    eq((await make({ vault: w }).r.read()).brief.detail, 'not a file', 'a folder named like a note is refused');
+  }
+  {
+    // A store that refuses for another reason, and git output the parser refuses, are named.
+    const store = { list: () => ({ ok: true, records: [] }), recordMerges: () => ({ ok: false, reason: 'merge-history-full' }), recordMerge: () => ({ ok: false }) };
+    const gitText = gitLog([{ sha: sha('a'), at: new Date(NOW - DAY).toISOString(), number: 741, branch: 'b', title: 'x' }]);
+    eq((await make({ store, gitText }).r.read()).merges.sources.git.reason, 'git: not recorded (merge-history-full)', 'a full store is named');
+    eq((await make({ gitText: 'not a log' }).r.read()).merges.sources.git.ok, false, 'git output that does not parse is refused');
+    const throws = { list: () => ({ ok: true, records: [] }), recordMerges: () => ({ ok: false, reason: 'merge-history-conflicting-merge' }), recordMerge: () => { throw Object.assign(new Error('x'), { code: 'EACCES' }); } };
+    eq((await make({ store: throws, gitText }).r.read()).merges.sources.git.reason, 'git: 1 merge not recorded (store-failed (EACCES) x1)', 'a write error after a conflict is named as itself, not as a conflict');
+  }
+  {
+    // A note saved on Windows: CRLF and a byte-order mark.
+    eq(stripFrontMatter('\ufeff---\r\njob: brief\r\n---\r\nFirst'), 'First', 'CRLF front matter after a BOM is taken off');
+    const v = vault();
+    const today = localDate(NOW);
+    writeBrief(v.root, today, `\ufeff---\r\njob: brief\r\n---\r\n# Morning brief, ${today}\r\n\r\nFirst thing.\r\n`);
+    eq((await make({ vault: v }).r.read()).brief.head, ['First thing.'], 'a CRLF note shows its first content line');
+  }
+  {
+    // The page's bridge sends no arguments.
+    const pre = fs.readFileSync(path.join(__dirname, 'preload.js'), 'utf8');
+    assert(pre.includes("brainRightRead: () => ipcRenderer.invoke('brain-right-read'),"), 'preload exposes brain-right-read with no argument');
+  }
+  {
     // Two reads at once share one run.
     const m = make({});
     const [a, b] = await Promise.all([m.r.read(), m.r.read()]);
     assert(a === b || JSON.stringify(a) === JSON.stringify(b), 'two reads at once get the same answer');
     eq(m.gitCalls.length, 1, 'and run git once');
+  }
+
+  section('time limits');
+  {
+    const { withLimit } = require('./brain-right');
+    let code = null;
+    try { await withLimit(20, new Promise(() => {})); } catch (e) { code = e.code; }
+    eq(code, 'ETIMEDOUT', 'a call that never answers is refused as ETIMEDOUT');
+    eq(await withLimit(1000, Promise.resolve('ok')), 'ok', 'a prompt answer passes through');
+    // The brief is read before the sources: a stalled source can't hold it back.
+    const v = vault();
+    writeBrief(v.root, localDate(NOW), 'Read first.');
+    let briefAt = null;
+    const m = make({ vault: v, deps: { runGit: async () => { briefAt = briefAt === null ? 'after' : briefAt; return ''; } } });
+    const origLstat = fs.lstatSync;
+    fs.lstatSync = function (...a) { if (briefAt === null && String(a[0]).endsWith('.md')) briefAt = 'before'; return origLstat.apply(this, a); };
+    try { await m.r.read(); } finally { fs.lstatSync = origLstat; }
+    eq(briefAt, 'before', 'the brief is read before git runs');
   }
 
   section('dependencies');

@@ -383,6 +383,9 @@ async function run(opts) {
           // Any answer counts (a list, "nothing merged", or a source named as not read): the runner's
           // checkout may have no origin/main, and GitHub may be out of reach.
           await page.waitForFunction(() => { const n = document.getElementById('makoRightMerges'); return !!n && n.textContent.length > 0 && !n.textContent.includes('not read yet'); }, null, { timeout: 30000 });
+          // A source that can't be read is fine here; the store itself failing in a fresh profile is not.
+          const text = await page.evaluate(() => document.getElementById('makoRightMerges').textContent);
+          if (/could not be listed/.test(text)) throw new Error(text.slice(0, 200));
           obs.rightMerges = true;
         } catch (e) { obs.rightMerges = false; obs.rightMergesError = oneLine(e); }
         // The picture of the brain tab, its right panel open, for the PR (CI keeps e2e-artifacts once
