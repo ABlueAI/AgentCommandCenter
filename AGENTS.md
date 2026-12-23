@@ -73,8 +73,6 @@ don't want to lose context right away"):
 - **If the script fails** (a master it can't parse, a citation it can't find, git or GitHub not
   reachable), read the full masters and say so in the PR or session-end message.
 
-docs/RUNNER.md's runner prompts still say to read the masters in full; a runner fire follows them until
-a PR changes them (R1 marks the runner's hourly build role as replaced by the scheduled workers).
 The brief and the pack are views of the masters, never a replacement: a rule or decision lives in a
 master or a rule file, never only in the brief. `app/brain.test.js` fails CI when a master can't be
 parsed or a reference doesn't resolve.
@@ -125,8 +123,7 @@ the next number not used on `main` or by an open PR when the PR opens, and keeps
 Steps already on `main` are never renumbered by a PR after its first review. If two PRs still end
 up with the same number, the one that merges second renumbers only its own new step by merging
 `main`, never by force-pushing. When Blue decides
-something, append it to `docs/DECISIONS.md`. Plans and decisions live in the repo, not in chat history, so Claude, Codex and
-GPT all work from the same facts. Merging a PR is how Blue approves a change to any of them.
+something, append it to `docs/DECISIONS.md`. Merging a PR is how Blue approves a change to any of them.
 
 ## How work flows
 
@@ -139,9 +136,7 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      claim rule (docs/PLAN-1.1.md, "S04 details") is merged and applied.
 2. The builder implements, runs the tests, and opens a pull request using the template. Every PR
    targets `main`; no stacked PRs. If the work depends on an unmerged PR, wait for it to merge, put
-   the change in that PR, or build ahead on it as the next bullet allows. (A PR merged into another
-   PR's branch reaches `main` only indirectly, which is how the false merge-audit alert in issue #35
-   happened.)
+   the change in that PR, or build ahead on it as the next bullet allows.
    - **Build ahead** (D-115; Blue, 2026-12-08: "we're not going to be able to push PR until this is
      ready, but we're building in the background"). When a plan row's only unmet Need is one open
      PR #X, a Claude builder may start the row on a branch cut from #X's head instead of waiting
@@ -184,9 +179,7 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      head only flows into this one), it stays a draft (which GitHub won't merge) until #X is on
      `main`, and it is reviewed only on its own diff after that, so #X's commits reach `main` only
      through #X's own merge and no review sees them twice. That avoids the issue #35 failure. A
-     `builds-ahead` draft is not stalled work: while it carries the label, the commander's reader
-     doesn't count it as a stalled runner PR, and the runner and the PR sweeper start no review on
-     it (docs/RUNNER.md; docs/SWEEPER.md "BUILDS AHEAD", which also clears the label once #X
+     `builds-ahead` draft is not stalled work: while it carries the label, the runner and the PR sweeper start no review on it (docs/RUNNER.md; docs/SWEEPER.md "BUILDS AHEAD", which also clears the label once #X
      merges). It never gets `waits-for-merge`, and, as a draft, it never counts in the merge-order
      check or makes a ready PR wait ("Merge order").
 3. CI runs on Windows. Before marking the PR ready, the builder runs the `pr-reviewer` subagent
@@ -194,9 +187,7 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
    run it gives the reviewer only the PR number, the TLDR and the diff saved to a file; on a later
    run, the delta since the last run and the previous findings instead of the whole diff ("The
    review loop" below). Never its own reasoning.
-   - If the subagent isn't loaded (agent files load only when a session starts; to see which are
-     loaded, ask Claude to list its subagents, since Claude Code 2.1.329 removed the `/agents`
-     screen), run a fresh Opus agent with read tools only and the body of `pr-reviewer.md` as its instructions, and say so in
+   - If the subagent isn't loaded (agent files load only when a session starts; ask Claude to list its subagents), run a fresh Opus agent with read tools only and the body of `pr-reviewer.md` as its instructions, and say so in
      the comment and the TLDR. If neither is possible, the PR stays a draft as
      `NOT READY: review not run (<reason>)` until a later session runs it (for a runner PR, the
      runner's next fire, docs/RUNNER.md step 5a).
@@ -252,8 +243,7 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
      above applies with its file's body.
    - **Codex's pass is required** (Blue, 2026-11-22; "Hard rules" item 9). Since Codex was linked to
      the agent account (BLUE-CHECKLIST.md step 16, 2026-10-20), it reviews agent PRs automatically
-     when one is opened for review or marked ready (its summary on PR #223 names "Draft marked
-     ready" as the trigger). Its pass, from `chatgpt-codex-connector[bot]` only, is either a 👍 (+1)
+     when one is opened for review or marked ready. Its pass, from `chatgpt-codex-connector[bot]` only, is either a 👍 (+1)
      reaction on the PR given after the latest head was pushed (or before it, if every later commit
      only merges `main` with no change beyond resolving a conflict), or a comment by that bot,
      edited by no one else, that names the latest head and says it found no major issues (such as
@@ -344,9 +334,7 @@ GPT all work from the same facts. Merging a PR is how Blue approves a change to 
 
 ### The review loop
 
-Adopted 2026-10-21 (docs/DECISIONS.md), after PR #46, a docs-only PR, took 37 commits and 31 review
-runs: none found a high finding, and after run 6 found nothing, 25 more runs each found a few new,
-mostly low, findings. Every PR follows it, including the builder's own fixes.
+Adopted 2026-10-21 (docs/DECISIONS.md, after docs-only PR #46 took 31 review runs). Every PR follows it, including the builder's own fixes.
 
 - **One scope per PR.** The PR's stated scope is what its TLDR's "What and why" says it does.
   Problems outside it become follow-ups, never more commits in that PR. A PR may bundle up to 5
@@ -414,8 +402,16 @@ mostly low, findings. Every PR follows it, including the builder's own fixes.
   their severity; a high one becomes an issue before the PR is marked ready. After the batch, the
   builder re-runs the reviewer on the delta. The PR isn't marked ready until the latest run shows no
   high or medium finding still open, apart from ones the builder has answered in the PR.
-- **Later runs check only the fixes.** Each later run gets the PR number, the TLDR, the delta since
-  the last run and the previous findings, and checks only those, not the whole PR again.
+- **Later runs check only the fixes, except the last.** Each later run gets the PR number, the
+  TLDR, the delta since the last run and the previous findings, and checks only those.
+- **The run that clears a PR is a full, fresh look** (D-173; Blue, 2026-12-22: "Yes, start both"):
+  the whole diff on the final head, by an agent that saw no earlier run and none of the builder's
+  reasoning, given the TLDR and `node scripts/pr-facts.js <PR>` (`.claude/agents/pr-reviewer.md`,
+  "The final run"). It replaces the last delta run, within the caps below, never an extra run;
+  run 1 is it when it leaves nothing open. A commit that only merges `main` keeps it unless `main`
+  changed a file the PR changes. On a sensitive PR it runs beside the final security check. It
+  blocks only for what Blue or a worker would notice within a week and the TLDR doesn't tell him;
+  a high or security finding keeps its rule.
 - **At most 5 runs per PR, 2 on a docs-only PR** (Blue, 2026-11-16), for any reason, including
   re-runs after merging `main`, apart from the one extra run in "One small last fix" below. A docs-only PR changes only Markdown (`.md`) files and touches no
   sensitive area ("Sensitive areas" below), so a change to this file, `CLAUDE.md`, `.claude/` or
@@ -443,8 +439,7 @@ mostly low, findings. Every PR follows it, including the builder's own fixes.
 
 ### Merge order
 
-Adopted 2026-11-04 (docs/DECISIONS.md), after PRs #145, #154, #157 and #165 each conflicted once
-another merged, and each fix push dismissed Blue's approval. Blue only sees ready PRs that merge in
+Adopted 2026-11-04 (docs/DECISIONS.md). Blue only sees ready PRs that merge in
 any order.
 
 - **The check.** Before marking a PR ready, the builder test-merges its head with `main` plus each
@@ -530,9 +525,7 @@ any order.
 
 ### No PR work under ABlueAI's login
 
-Adopted 2026-11-04 (docs/DECISIONS.md). Blue can't approve a PR that his own login opened or last
-pushed to (`main` needs a code owner's approval of the latest push, and he is the only code owner),
-so PRs #142 and #144 had to be re-opened as #146 and #147.
+Adopted 2026-11-04 (docs/DECISIONS.md): Blue, the only code owner, can't approve a PR that his own login opened or last pushed to.
 
 - A session whose GitHub CLI login (`gh api user --jq .login`) is `ABlueAI` never opens a PR, pushes
   to a PR branch or marks a PR ready. That is the Claude desktop app on Blue's PCs until he removes
@@ -548,9 +541,8 @@ so PRs #142 and #144 had to be re-opened as #146 and #147.
 
 ### The TLDR (top of every PR)
 
-Blue reads only the top block before he merges (Blue, 2026-11-24; docs/DECISIONS.md, D-086), so it
-must make him aware of everything that matters, with what he must check first at the very top
-(Blue, 2026-12-09; docs/DECISIONS.md, D-123). Every PR's TLDR starts with it, in five parts, top to
+Blue reads only the top block before he merges (D-086), so it must tell him everything that
+matters, with what he must check first at the very top (D-123). Every PR's TLDR starts with it, in five parts, top to
 bottom:
 
 1. **🔴 Decided for you (read first):** every 🔴 `🤖 Claude decided:` item (on a Codex PR,
@@ -644,10 +636,10 @@ can't be checked, it doesn't count): the session applies the default the comment
 records it in the TLDR as a `🤖 Claude decided (D-090):` line, edits the comment's opening
 `@ABlueAI needs Blue:` to `Decided under D-090:`, removes the `needs-blue` label and goes on. An
 ask with no recommendation, or one it can't place, stays for Blue, and the session lists it in its
-session-end message. Work as a whole pauses only when Blue pauses the routines (the runner and the
-PR sweeper, on the claude.ai routines page). A full stop is both routines paused; build lanes stop
-with them ("Who does what", "Build lanes"; a lane that can't read the routines stops when the main
-chat or Blue tells it to).
+session-end message. Work as a whole pauses only when Blue pauses the routines that start work
+(the six scheduled workers, Mako worker A to F, and the PR sweeper, on the claude.ai routines page;
+docs/SWEEPER.md "Pause for a night"). A full stop is all of them paused; build lanes stop with them
+("Build lanes"; a lane that can't read the routines stops when the main chat or Blue tells it to).
 
 Default go and D-090 loosen nothing else in this file: the hard rules (with their stop-and-ask when
 one seems to conflict with a task), the review loop's run cap and its finish ("One small last fix"),
@@ -789,9 +781,9 @@ account stays clear of GitHub's abuse detection.
   sessions that the daily main chat starts and restarts, with Mako panes as extra capacity; the
   main chat may start lanes without asking until each 5-hour window is about 95% used. A lane works
   as the agent account under every rule in this file. The main chat starts no lane while the
-  all-day runner routine is paused, and tells its running lanes to stop when it is; a lane ends
-  its turn when Blue or the main chat tells it to stop or, where it can read the routines, before
-  an item when that routine is paused. Otherwise, by the hand-off
+  work routines are paused (the full stop in "Deciding without asking"), and tells its running lanes
+  to stop when they are; a lane ends its turn when Blue or the main chat tells it to stop or,
+  where it can read the routines, before an item when they are paused. Otherwise, by the hand-off
   that relayed D-116 (not verified as Blue's own words), a lane never ends its turn while an item
   in its queue is actionable. Its queue, in order: its own open PRs, to ready; open PRs whose builder has
   ended ("Merge order", "Who waits"; never a fork PR, a Dependabot PR, the sweeper's status PR or a
@@ -816,40 +808,28 @@ account stays clear of GitHub's abuse detection.
   Blue asks; never Fable ("Never fable while it is so expensive and requiring API until this is
   resolved"). Mako passes the effort level on every launch and asks Blue only before Opus 5.5 at max
   effort. No API credits, ever, and no third-party model routing.
-- **Reviewer subagent** (`.claude/agents/pr-reviewer.md`, Claude Opus): the required independent
-  review on every PR, run by the builder before it marks the PR ready (for Codex's and Dependabot's
-  PRs, by a Claude cloud session under the agent account; step 3). Opus at `effort: high`.
+- **Reviewer subagent** (`.claude/agents/pr-reviewer.md`, Claude Opus at `effort: high`): the
+  required review on every PR ("How work flows" step 3 says who runs it).
 - **On-demand helpers** (S40; `.claude/agents/`, Claude Opus, read-only, never started on their
   own): `planner` drafts a plan or a plan row's build steps when a builder or Blue asks, as input
   to the depth check, never instead of it; `agent-evaluator` scores an agent's finished output (a
-  report, a plan, a review) when Blue or a builder asks. docs/HARNESS-CHANGES.md holds
-  harness-optimizer's method as text: a fixed eval set run before and after a change to the agent
-  harness (its own list says which files). A builder uses it when Blue or the plan row asks for a
-  proof run, and may use it for any other harness change; it is not a required gate.
-- **Codex / GPT**: does the smaller tasks and the reviews (Blue, 2026-11-21): the required
-  second reviewer (its pass is needed for `READY TO MERGE`, "Hard rules" item 9; since it was linked to
-  `ABlueAgent`, BLUE-CHECKLIST.md step 16, 2026-10-20, it reviews agent PRs automatically; a
-  re-review goes through draft and ready, step 3), reviewer of the UI sessions Claude
+  report, a plan, a review) when Blue or a builder asks. docs/HARNESS-CHANGES.md's eval method, for a change to the agent harness, is used when Blue or
+  the plan row asks for a proof run, and may be for any other; it is not a required gate.
+- **Codex / GPT**: does the smaller tasks and the reviews (Blue, 2026-11-21): the required second reviewer ("Hard rules" item 9; how it reviews: "How work flows" step 3), reviewer of the UI sessions Claude
   builds, second builder for any plan row or issue, sensitive ones included, except the UI
   sessions, the Composer's dispatch tools and the rules and checks that judge its own PRs (AGENTS.md,
   CLAUDE.md, `.claude/agents/`, docs/RUNNER.md, docs/SWEEPER.md, docs/CODEX-BUILDER-LANE.md,
   `.github/`, the checks that CI runs every suite, and docs/DECISIONS.md entries on the rules; it
-  never loosens a test that reads them; the full list is docs/CODEX-BUILDER-LANE.md item 1), which stay Claude's (Blue, docs/DECISIONS.md 2026-11-25, "Codex's lane, reworded";
-  docs/CODEX-BUILDER-LANE.md item 1), and planning partner. Works in its own `codex/` branch,
+  never loosens a test that reads them; the full list is docs/CODEX-BUILDER-LANE.md item 1), which stay Claude's (docs/CODEX-BUILDER-LANE.md item 1; Blue, 2026-11-25), and planning partner. Works in its own `codex/` branch,
   never Claude's, and keeps building new tasks. Claude fixes every Codex PR's review findings
   (Claude's, Codex's own and failing checks) and merge conflicts itself on its `codex/` branch,
   one fixer per branch at a time, each fix push followed by the usual Opus delta run (Blue,
-  2026-11-27, D-092: "Yes, Claude fixes all"; docs/CODEX-BUILDER-LANE.md item 6). Blue no longer
-  pastes fix requests into the Codex app or comments "Claude fixes #N". A Codex PR that changes
+  2026-11-27, D-092: "Yes, Claude fixes all"; docs/CODEX-BUILDER-LANE.md item 6). A Codex PR that changes
   anything under `.claude/`, `.github/` or `agent-roles/`, or AGENTS.md, CLAUDE.md,
   docs/SWEEPER.md, docs/RUNNER.md, docs/CODEX-BUILDER-LANE.md or `scripts/brain.js`, goes to Blue instead of getting a
   fix push or a `main` merge (docs/CODEX-BUILDER-LANE.md item 6). The fixer is the PR
   sweeper (docs/SWEEPER.md) or a Claude cloud session; Claude otherwise never pushes to a `codex/`
-  branch. This replaces the narrower asks before it (docs-only record PRs, 2026-11-23; security
-  findings, a CRITICAL one included, and a fix request with no push within a day, D-090), which
-  D-092 covers.
-  If Blue drops it, Claude takes its rows after a plan change, and "Hard rules" item 9 would need
-  changing too.
+  branch. 
 - Plans and reviews happen in the repo (PRs, issues, these files), never by copying text between apps.
 
 ## Out of scope unless Blue explicitly approves the guardrails first

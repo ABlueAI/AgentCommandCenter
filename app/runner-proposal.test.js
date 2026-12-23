@@ -355,9 +355,9 @@ const lanes = [
   ['A PR may bundle up to 5 closely related issues, or one plan row plus its direct follow-ups, when its one "What and why" line states that bundle as its scope (D-116;', 'one scope per PR allows a bundle of up to 5 issues or a row plus its follow-ups'],
   ['a bundle is one scope for this loop, and the run caps below are unchanged.', 'a bundle keeps the review loop and its run caps'],
   ['**Build lanes** (D-116; Blue, 2026-12-08: "yes to all"). The main build lanes run as cloud sessions that the daily main chat starts and restarts, with Mako panes as extra capacity; the main chat may start lanes without asking until each 5-hour window is about 95% used.', 'lanes are cloud sessions the main chat starts, up to about 95% of each window'],
-  ['A lane works as the agent account under every rule in this file. The main chat starts no lane while the all-day runner routine is paused, and tells its running lanes to stop when it is; a lane ends its turn when Blue or the main chat tells it to stop', 'a lane keeps every rule and stops with the runner routine'],
+  ['A lane works as the agent account under every rule in this file. The main chat starts no lane while the work routines are paused (the full stop in "Deciding without asking"), and tells its running lanes to stop when they are; a lane ends its turn when Blue or the main chat tells it to stop', 'a lane keeps every rule and stops with the work routines (D-173)'],
   ['a lane never ends its turn while an item in its queue is actionable.', 'a lane never ends its turn with work left'],
-  ['A full stop is both routines paused; build lanes stop with them ("Who does what", "Build lanes"; a lane that can\'t read the routines stops when the main chat or Blue tells it to).', 'a full stop still stops the lanes, those that can\'t read the routines included'],
+  ['A full stop is all of them paused; build lanes stop with them ("Build lanes"; a lane that can\'t read the routines stops when the main chat or Blue tells it to).', 'a full stop still stops the lanes, those that can\'t read the routines included'],
   ['(the runner counts such a marker toward its cap like any other; the main chat, not the cap, paces lanes)', 'a lane\'s lock marker counts toward the runner\'s cap'],
   ['Its queue, in order: its own open PRs, to ready; open PRs whose builder has ended', 'queue: own PRs first, then ended builders\' PRs'],
   ['never a fork PR, a Dependabot PR, the sweeper\'s status PR or a PR under a live runner lock), locking each with a runner-lock marker (docs/RUNNER.md, expiring after `lock_expiry_hours` and refreshed while it works) before working it, so two lanes or a lane and the sweeper never work the same PR', 'queue: ended PRs never forks, and locked before work'],
@@ -586,10 +586,15 @@ assert(runnerFlat.includes('**The all-day runner stays off.**') && runnerFlat.in
   const pauseAt = sweeper.indexOf('### Pause for a night');
   const pauseEnd = pauseAt < 0 ? -1 : sweeper.indexOf('\n## ', pauseAt);
   const pause = pauseAt < 0 || pauseEnd < 0 ? '' : sweeper.slice(pauseAt, pauseEnd).replace(/\s+/g, ' ');
-  assert(pause.includes('Tell Mako main "pause tonight".') && pause.includes('It pauses both routines, the "Mako PR sweeper" and the "Mako all-day runner"')
-    && pause.includes('pause both routines on claude.ai/code/routines, and tell the commander "stop"')
-    && pause.includes('**To resume:** tell Mako main "resume"') && pause.includes('un-pause both yourself'),
-    'docs/SWEEPER.md "Pause for a night" gives both ways to pause and to resume');
+  // D-173 (Blue, 2026-12-22: "Yes, start both"): a pause names every routine that starts work: the
+  // six scheduled workers and the sweeper; the all-day runner stays off, and Duet stops in its chat.
+  assert(pause.includes('Tell Mako main "pause tonight".') && pause.includes('It pauses every routine that starts work')
+    && pause.includes('the six scheduled workers ("Mako worker A" to "Mako worker F", hourly) and the "Mako PR sweeper"')
+    && pause.includes('the "Mako all-day runner" is off for good and stays off') && pause.includes('stop it in its own chat')
+    && pause.includes('pause those seven routines on claude.ai/code/routines, and stop Claude Duet in its own chat')
+    && pause.includes('**To resume:** tell Mako main "resume", which un-pauses the routines it paused, never the old all-day runner')
+    && pause.includes('un-pause the seven yourself') && !pause.includes('Mako command tick') && !pause.includes('tell the commander'),
+    'docs/SWEEPER.md "Pause for a night" pauses the workers and the sweeper, never resumes the runner, and stops Duet');
   assert(pause.includes('may wait for the next 01:37 full sweep') && pause.includes('it can end "Sweeper: nothing to do" without having seen those merges')
     && !pause.includes('tell Mako main when you say "resume"'), 'the pause section says plainly what a pause can delay, with no remedy that does nothing');
   assert(pause.includes('"NOT READY: <routine> pause not applied (<what it read>)"')

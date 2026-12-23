@@ -65,26 +65,25 @@ BLUE-CHECKLIST.md step 70 covers the notifications (its push-trigger part is wit
 Blue asked: "if i need to pause for a night, how should i go about doing so?" This answer is
 🤖 Claude decided (docs/DECISIONS.md, 2026-12-03, the "how Blue pauses for a night" line). Either:
 
-- **Tell Mako main "pause tonight".** It pauses both routines, the "Mako PR sweeper" and the "Mako
-  all-day runner", on claude.ai/code/routines, and reads them back paused; if either isn't paused,
-  it tells Blue at once with "NOT READY: <routine> pause not applied (<what it read>)". They stay
-  paused until Blue says "resume".
-- **Or do it yourself:** pause both routines on claude.ai/code/routines, and tell the commander
-  "stop". The commander is a scheduled task with no chat (docs/COMMANDER.md "Stopping it"): its next
-  tick sees the runner routine paused and starts nothing, so "stop" needs nothing more; to stop its
-  ticks too, turn off the "Mako command tick" task in the desktop app on H1.
+- **Tell Mako main "pause tonight".** It pauses every routine that starts work, on
+  claude.ai/code/routines: the six scheduled workers ("Mako worker A" to "Mako worker F", hourly)
+  and the "Mako PR sweeper" (D-173; the "Mako all-day runner" is off for good and stays off). It
+  reads each one back paused; if any isn't, it tells Blue at once with "NOT READY: <routine> pause
+  not applied (<what it read>)". They stay paused until Blue says "resume". Claude Duet is not a
+  routine there: stop it in its own chat (docs/DUET.md).
+- **Or do it yourself:** pause those seven routines on claude.ai/code/routines, and stop Claude
+  Duet in its own chat.
 
-**To resume:** tell Mako main "resume", which un-pauses both routines and reads them back (if
-either is still paused, "NOT READY: <routine> resume not applied (<what it read>)"). It then starts
+**To resume:** tell Mako main "resume", which un-pauses the routines it paused, never the old
+all-day runner, and reads them back (if any is still paused, "NOT READY: <routine> resume not applied (<what it read>)"). It then starts
 one sweeper fire by hand with the line "Sweeper: full sweep after a resume" added to it, so the
 first fire after the pause does the full sweep (CHANGE-CHECK, issue #413), and reads that fire's
 report back once it has finished: if the report doesn't contain the line "Sweeper: full sweep after
 a resume" (anywhere: a rate-limit or schedule NOT READY line may come first), it tells Blue
 "NOT READY: resume full sweep not applied (<what the report says>)"; if the fire couldn't be
 started, or its report can't be read or never arrives, it tells Blue "NOT READY: resume full sweep
-not checked (<the start error, or why there is no report>)". Or un-pause both yourself on
-claude.ai/code/routines (and turn the "Mako command tick" task back on if you turned it off), and
-tell Mako main "full sweep", which starts that same fire and reads it back the same way. Pausing doesn't stop a fire already running (docs/RUNNER.md "Pause and
+not checked (<the start error, or why there is no report>)". Or un-pause the seven yourself on
+claude.ai/code/routines, and tell Mako main "full sweep", which starts that same fire and reads it back the same way. Pausing doesn't stop a fire already running (docs/RUNNER.md "Pause and
 resume"), and the "Mako evening digest" stays on: it only reads. **What a pause delays:** a merge made during the pause, or in the 6 hours 20 minutes before it,
 is swept by the resume's full-sweep fire above. Without that fire (a resume that skipped it), such
 a merge may wait for the next 01:37 full sweep, up to about a day: a scheduled fire after a long

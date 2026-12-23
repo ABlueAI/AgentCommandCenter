@@ -398,8 +398,8 @@ if (sharedBlocks.length > 0) {
   // "Stopping it"), so the stop line names the routines as the one switch and the tick task as
   // the commander-only stop, and no longer waits for S67 to link the two.
   for (const [needle, label] of [
-    ['Work as a whole pauses only when Blue pauses the routines (the runner and the PR sweeper, on the claude.ai routines page)', 'pausing the routines is the stop'],
-    ['A full stop is both routines paused; build lanes stop with them', 'a full stop is both routines, lanes included (D-116)'],
+    ['Work as a whole pauses only when Blue pauses the routines that start work (the six scheduled workers, Mako worker A to F, and the PR sweeper, on the claude.ai routines page;', 'pausing the work routines is the stop (D-173)'],
+    ['A full stop is all of them paused; build lanes stop with them', 'a full stop is every work routine, lanes included (D-116)'],
   ]) assert(flatSection.includes(needle), `AGENTS.md stop line: ${label}`);
   assert(!flatSection.includes('Until S67 links the two'), 'the stop line no longer waits for S67');
   // D-155 (Blue, 2026-12-17): the H1 commander (S67) is dropped, so its stop switch and tick task
@@ -959,6 +959,42 @@ if (sharedBlocks.length > 0) {
     && decisions.includes('already blocks the result?": "1. Yes" (2026-12-14)')
     && decisions.indexOf('## 2026-12-16: rank hook escapes') < decisions.indexOf('## 2026-12-11:'),
     'docs/DECISIONS.md records D-138 newest first, with Blue\'s words and the date');
+}
+
+// D-173 (Blue, 2026-12-22: "Yes, start both"): the run that clears a PR is a full, fresh look with
+// facts from scripts/pr-facts.js; a pause names every routine that starts work.
+{
+  const read = (...p) => fs.readFileSync(path.join(repoRoot, ...p), 'utf8');
+  const flatOf = (t) => t.replace(/\s+/g, ' ');
+  const agents = flatOf(read('AGENTS.md'));
+  const reviewer = flatOf(read('.claude', 'agents', 'pr-reviewer.md'));
+  const dec = read('docs', 'DECISIONS.md');
+  assert(agents.includes('**The run that clears a PR is a full, fresh look** (D-173; Blue, 2026-12-22: "Yes, start both")')
+    && agents.includes('the whole diff on the final head, by an agent that saw no earlier run and none of the builder\'s reasoning')
+    && agents.includes('`node scripts/pr-facts.js <PR>`') && agents.includes('It replaces the last delta run, within the caps below, never an extra run')
+    && agents.includes('A commit that only merges `main` keeps it unless `main` changed a file the PR changes')
+    && agents.includes('On a sensitive PR it runs beside the final security check')
+    && agents.includes('It blocks only for what Blue or a worker would notice within a week and the TLDR doesn\'t tell him; a high or security finding keeps its rule'),
+    'AGENTS.md "The review loop": the clearing run is full and fresh, inside the caps (D-173)');
+  assert(agents.includes('**Later runs check only the fixes, except the last.**'), 'delta runs stay between run 1 and the final run');
+  assert(reviewer.includes('## The final run: one full, fresh look') && reviewer.includes('**Read the TLDR\'s claims last.**')
+    && reviewer.includes('A ticked box, a "done" or a passing-test line is a claim, not evidence')
+    && ['**Is it plugged in?**', '**Did it keep its promises?**', '**Does it still fit today?**', '**What happens with real data at real size?**', '**What did nobody ever try?**'].every((q) => reviewer.includes(q))
+    && reviewer.includes('it exists; it is substantive (not a stub or a placeholder); it is wired (something imports and calls it); data flows through it')
+    && reviewer.includes('the path of a file holding `node scripts/pr-facts.js <PR>` for that head. You are a fresh agent: you get no earlier run\'s findings and none of the builder\'s reasoning.'),
+    'pr-reviewer.md has the final run: claims last, five questions, the four levels, facts from the script (D-173)');
+  for (const [lic, who] of [['MIT-get-shit-done.txt', 'Lex Christopherson'], ['MIT-BMAD-METHOD.txt', 'BMad Code, LLC'], ['MIT-spec-kit.txt', 'GitHub, Inc.']]) {
+    assert(read('LICENSES', lic).includes(who) && reviewer.includes(`LICENSES/${lic}`) && read('THIRD-PARTY-NOTICES.md').includes(`LICENSES/${lic}`),
+      `the borrowed text's licence ${lic} is in LICENSES/, named in pr-reviewer.md and THIRD-PARTY-NOTICES.md`);
+  }
+  assert(/bdcaab2c752d9a33a1a1ca9acf3a3c81fb991815/.test(reviewer) && /8ab4695d53138a554fb473030fd11cfb47c6dafc/.test(reviewer) && /571736d35db0f0611f2faf90bc0703f2eb632670/.test(reviewer)
+    && read('docs', 'decisions', 'OSS-pr-review.md').includes('### Borrowed text'), 'each borrowed part is pinned to a commit and recorded in docs/decisions/OSS-pr-review.md');
+  assert(fs.existsSync(path.join(repoRoot, 'scripts', 'pr-facts.js')) && fs.existsSync(path.join(repoRoot, 'app', 'pr-facts.test.js')), 'scripts/pr-facts.js and its test exist');
+  assert(dec.includes('## 2026-12-22: one full last look on the final version; pause stops every builder (D-173)')
+    && dec.split('**D-173: ').length === 2 && dec.includes('"Yes, start both"') && dec.includes('we are clearly missing a step.'),
+    'docs/DECISIONS.md records D-173 once, with Blue\'s words');
+  assert(!agents.includes('while the all-day runner routine is paused') && !agents.includes('A full stop is both routines paused'),
+    'no rule still says pausing the old all-day runner stops the build');
 }
 
 process.stdout.write(`\nproject-agents: ${passed} passed, ${failed} failed\n`);
