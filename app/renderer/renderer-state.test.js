@@ -287,6 +287,22 @@ test('S73 the agent list groups by status, keeps groups closed, and re-renders w
   assert.equal(JSON.stringify(saved.at(-1)), JSON.stringify({ agentGroupsOpen: ['finished'] }), 'the open state is saved through settings');
 });
 
+test('S73 a list preference saved through main counts as saved (main replies with a copy of the settings)', async () => {
+  // main's save-settings returns the merged settings, which ipcRenderer.invoke hands back as a copy,
+  // so a list value is never the same array the renderer sent.
+  const env = setup({ saveSettings: async (patch) => JSON.parse(JSON.stringify({ projectsRoot: 'D:\\Workspace', ...patch })) });
+  const banner = env.document.querySelector('#preferenceSaveErrors');
+  await env.evaluate("savePreference('railFavourites', ['D:\\\\W\\\\a', 'D:\\\\W\\\\b'], 'the rail favourites')");
+  await env.evaluate("savePreference('agentGroupsOpen', ['finished'], 'which agent groups are open')");
+  assert.ok(banner.classList.contains('hidden'), 'no "could not save" banner after a save main accepted');
+  assert.equal(banner.textContent, '', 'and no banner text');
+  const bad = setup({ saveSettings: async () => ({ projectsRoot: 'D:\\Workspace', railFavourites: ['other'] }) });
+  const badBanner = bad.document.querySelector('#preferenceSaveErrors');
+  await bad.evaluate("savePreference('railFavourites', ['D:\\\\W\\\\a'], 'the rail favourites')");
+  assert.ok(!badBanner.classList.contains('hidden'), 'a reply holding a different list still shows the banner');
+  assert.match(badBanner.textContent, /Could not save the rail favourites/, 'naming what was not saved');
+});
+
 test('S73 a pane-status push moves its agent under "Needs you"', async () => {
   const views = [];
   const paneStatus = {
@@ -362,11 +378,13 @@ test('S73 a repeated pane-status view rebuilds nothing, and a real change keeps 
     },
   };
   const trees = [{ path: 'R', branch: 'main' }, { path: 'W/one', branch: 'agent/one', head: 'a'.repeat(40) },
-    { path: 'W/sweep', branch: 'claude/sweeper-status-2026-12-01', head: 'b'.repeat(40) }];
+    { path: 'W/sweep', branch: 'claude/sweeper-status-2026-12-01', head: 'b'.repeat(40) },
+    { path: 'W/R-two', branch: 'agent/two', head: 'c'.repeat(40) }];
   const env = setup({ listWorktrees: async () => trees, agentPrs: async () => ({ ok: true, prs: [] }) }, paneStatus);
   await env.start();
   await env.evaluate("onRepoChange('R')");
   await env.evaluate("openInAppTerminal({ worktree: 'W/one', cli: 'claude' })");
+  await env.evaluate("openInAppTerminal({ worktree: 'W/R-two', cli: 'claude' })");
   env.flushFrames();
   views[0]({ paneId: 'pty1', state: 'working' });
   env.flushFrames();
@@ -396,6 +414,24 @@ test('S73 a repeated pane-status view rebuilds nothing, and a real change keeps 
   views[0]({ paneId: 'pty1', state: 'working' });
   env.flushFrames();
   assert.ok(head() !== oldHead && env.document.activeElement === head(), 'focus on a group header moves to the same header after the rebuild');
+  // Issue #479: focus on a sidebar row's Remove button moves to the same row's Remove button.
+  const rowX = (name) => {
+    const row = list.querySelectorAll('.agent-row').find((r) => r.querySelector('.name').getAttribute('title') === name);
+    return row ? row.querySelector('.x') : null;
+  };
+  const oldX = rowX('W/R-two');
+  assert.ok(oldX && oldX.getAttribute('disabled') === null, 'the <repo>-<task> row has a working Remove');
+  oldX.focus();
+  views[0]({ paneId: 'pty1', state: 'attention' });
+  env.flushFrames();
+  assert.ok(rowX('W/R-two') !== oldX && env.document.activeElement === rowX('W/R-two'), 'focus on a row\'s Remove moves to the same row\'s Remove after the rebuild');
+  // A row whose Remove is disabled takes no focus back (a disabled button can't hold focus).
+  const offX = rowX('W/one');
+  assert.ok(offX && offX.getAttribute('disabled') !== null, 'the non-<repo>-<task> row has Remove disabled');
+  offX.focus();
+  views[0]({ paneId: 'pty1', state: 'working' });
+  env.flushFrames();
+  assert.notEqual(env.document.activeElement, rowX('W/one'), 'a disabled Remove is not focused after the rebuild');
 });
 
 test('S73 an open group\'s worktrees get full cards with working actions after the live cards; a closed group gets none', async () => {
