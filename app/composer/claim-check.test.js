@@ -475,6 +475,10 @@ function fakeRun(answers, calls) {
 
       fs.writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\n'); // an uncommitted change before the review
       fs.writeFileSync(path.join(repo, '-n.txt'), 'dash\n'); // an untracked file named like an option
+      // The fixture is armed: plain git (no hardening, filters on) runs the planted filter.
+      execFileSync('git', ['-C', repo, 'hash-object', '--', 'a.txt'], { stdio: 'pipe' });
+      assert(fs.existsSync(path.join(markers, 'filter')), 'the fixture is armed: plain git hash-object runs the planted filter');
+      fs.rmSync(path.join(markers, 'filter'));
       const a = await read();
       assert(a.state === 'ok' && /^[0-9a-f]{40}$/.test(a.head) && /^[0-9a-f]{64}$/.test(a.fingerprint), `a worktree's state is read (${a.reason || 'ok'})`);
       assert(a.paths['a.txt'] === ' M' && /^\?\? [0-9a-f]{40}$/.test(a.paths['-n.txt']), 'it lists each changed path, and each untracked file with its content id');
@@ -496,15 +500,35 @@ function fakeRun(answers, calls) {
       fs.writeFileSync(path.join(repo, 'new.txt'), 'new\n');
       assert(/: new\.txt$/.test(cmp(a, await read())), 'a new file is caught');
       fs.rmSync(path.join(repo, 'new.txt'));
+      fs.writeFileSync(path.join(repo, '__proto__'), 'p\n');
+      const pr = await read();
+      assert(Object.keys(pr.paths).includes('__proto__') && /: __proto__$/.test(cmp(a, pr)), 'an untracked file named __proto__ is listed and caught');
+      fs.rmSync(path.join(repo, '__proto__'));
+      // #786 review run 1: the git folder's parts a review could write to run code later or hide a file.
+      const gd = (label, change, undo) => {
+        change();
+        return read().then((x) => { assert(/git folder changed/.test(cmp(a, x)), `the git folder: ${label} is caught`); undo(); });
+      };
+      await gd('a new tag', () => git('tag', 'evil'), () => git('tag', '-d', 'evil'));
+      await gd('a config value', () => git('config', 'core.fsmonitor', 'evil'), () => git('config', '--unset', 'core.fsmonitor'));
+      const hook = path.join(repo, '.git', 'hooks', 'pre-commit');
+      await gd('a new hook', () => fs.writeFileSync(hook, '#!/bin/sh\n'), () => fs.rmSync(hook));
+      const excl = path.join(repo, '.git', 'info', 'exclude');
+      const exclWas = fs.readFileSync(excl);
+      await gd('an exclude pattern that hides a new file', () => { fs.appendFileSync(excl, 'hidden.txt\n'); fs.writeFileSync(path.join(repo, 'hidden.txt'), 'h\n'); },
+        () => { fs.writeFileSync(excl, exclWas); fs.rmSync(path.join(repo, 'hidden.txt')); });
+      assert(cmp(a, await read()) === null, 'every git-folder change undone, it is the same again');
       assert(fs.readdirSync(markers).length === 0, 'after every read, still no filter ran');
       git('config', '--unset', 'filter.evil.clean'); // the fixture's own git add below would run it
+      assert(/git folder changed/.test(cmp(a, await read())), 'removing a config value is caught too');
+      const a2 = await read(); // the new baseline, without the filter
       git('add', 'a.txt');
-      assert(/: a\.txt$/.test(cmp(a, await read())), 'a change staged is caught');
+      assert(/: a\.txt$/.test(cmp(a2, await read())), 'a change staged is caught');
       git('reset', '-q');
-      assert(cmp(a, await read()) === null, 'and undone, it is the same again');
+      assert(cmp(a2, await read()) === null, 'and undone, it is the same again');
       git('add', 'a.txt');
       commit('Moved');
-      assert(/HEAD moved/.test(cmp(a, await read())), 'a commit is caught');
+      assert(/HEAD moved/.test(cmp(a2, await read())), 'a commit is caught');
       const notAbs = await cc.readWorktreeState({ run, dir: 'repo' });
       assert(notAbs.state === 'unreadable' && /^worktree unreadable: .*absolute/.test(notAbs.reason), 'a relative folder is refused');
       const noRepo = await cc.readWorktreeState({ run, dir: path.join(root, 'markers') });

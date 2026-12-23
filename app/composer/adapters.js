@@ -366,6 +366,9 @@ function createClaudeAdapter(deps) {
 //                          be read once and cached); the lane is pinned to it
 //   launch(req)            as for Claude, and for a review lane it must run req.codex_review.command
 //                          and answer codex_review: true; any other answer is refused (fail closed)
+//   worktreeState(lane)    #658: the lane's worktree state, claim-check.js readWorktreeState() for
+//                          the folder of { repo, task_id, lane_id } (the same identifiers the launch
+//                          request carries: a repo name alone can't pick one task's worktree)
 //   now()                  optional clock
 // `status(pane_id)` here only says whether the pane is still open (null when it is gone): Codex has
 // no pane-status hooks, so the state comes from the exit file the launch line writes.
@@ -415,12 +418,13 @@ function createCodexAdapter(deps) {
     const pin = codexReview.checkPin(version);
     if (pin) throw new AdapterError('launcher_guard_denied', pin);
   }
-  // #658: the worktree's state (claim-check.js readWorktreeState, through deps.worktreeState(repo),
-  // which the app wires to the lane's worktree) just before the review starts, so receipt() can
-  // check that a read-only review left it unchanged. A state that can't be read refuses the start.
-  async function worktreeNow(repo) {
+  // #658: the worktree's state (claim-check.js readWorktreeState, through deps.worktreeState({ repo,
+  // task_id, lane_id }), which the app wires to that lane's own worktree folder) just before the
+  // review starts, so receipt() can check that a read-only review left it unchanged. A state that
+  // can't be read refuses the start.
+  async function worktreeNow(x) {
     let st;
-    try { st = await deps.worktreeState(repo); } catch (e) { return { reason: err(e) }; }
+    try { st = await deps.worktreeState({ repo: x.repo, task_id: x.task_id, lane_id: x.lane_id }); } catch (e) { return { reason: err(e) }; }
     if (!st || st.state !== 'ok' || typeof st.fingerprint !== 'string' || !st.paths || typeof st.paths !== 'object') {
       return { reason: sliceWhole((st && st.reason) || 'no answer', 200) };
     }
@@ -445,7 +449,7 @@ function createCodexAdapter(deps) {
       // run before anything is recorded or written.
       return c.once(s, async () => {
         await pinned();
-        const before = await worktreeNow(s.repo);
+        const before = await worktreeNow(s);
         if (before.reason) throw new AdapterError('launcher_guard_denied', `${BEFORE_UNREADABLE}: ${before.reason}`);
         // The version lookup and the worktree read may wait: Pause all pressed meanwhile stops the start before anything is
         // recorded or launched (the dispatch core checked it before this call; its pane isn't known yet,
@@ -525,7 +529,7 @@ function createCodexAdapter(deps) {
         // once per run; a worktree Mako can't read now is its own read error, read again next tick.
         if (r.receipt_state !== 'none' && r.why !== 'read_error') {
           if (t.worktree_check === undefined) {
-            const after = await worktreeNow(t.repo);
+            const after = await worktreeNow(t);
             if (after.reason) {
               const reason = `the worktree's state could not be read after the review: ${after.reason}`;
               return { pane_id: paneId, receipt_state: 'unreadable', reason, why: 'read_error',
@@ -533,7 +537,11 @@ function createCodexAdapter(deps) {
             }
             t.worktree_check = codexReview.compareWorktree(t.worktree_before, after.state);
           }
-          if (t.worktree_check) r = { receipt_state: 'unreadable', reason: t.worktree_check, ...(r.text !== undefined ? { text: r.text } : {}) };
+          if (t.worktree_check) {
+            // Codex's own failure, if it failed too, stays on the card after the worktree's.
+            const reason = r.receipt_state === 'unreadable' && r.reason ? sliceWhole(`${t.worktree_check}; Codex also failed: ${r.reason}`, 300) : t.worktree_check;
+            r = { receipt_state: 'unreadable', reason, ...(r.text !== undefined ? { text: r.text } : {}) };
+          }
         }
       }
       const event = { kind: 'receipt', pane_id: paneId, receipt_state: r.receipt_state,
@@ -561,7 +569,7 @@ function createCodexAdapter(deps) {
       // can't both launch while one waits on the version lookup (Codex's finding on #646).
       return c.resume(target, approval, async (task) => {
         try { await pinned(); } catch (e) { refuseStart(e && e.message ? e.message : String(e)); }
-        const before = await worktreeNow(task.repo);
+        const before = await worktreeNow(task);
         if (before.reason) refuseStart(`${BEFORE_UNREADABLE}: ${before.reason}`);
         // The version lookup may wait: Pause all pressed meanwhile stops the restart, as it stops a
         // start (the shared gate read Pause all before the wait; the new pane isn't known yet, so

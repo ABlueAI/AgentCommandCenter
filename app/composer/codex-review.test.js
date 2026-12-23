@@ -21,7 +21,7 @@ const { createDispatchCore } = require('./dispatch-server');
 const { assertAdapter, REFUSAL_CODES } = require('./contracts');
 
 // #658: a worktree state as claim-check.js readWorktreeState gives it.
-const WT = (paths, head) => ({ state: 'ok', head: head || 'a'.repeat(40), fingerprint: JSON.stringify([head || 'a', paths || {}]), paths: paths || {} });
+const WT = (paths, head) => ({ state: 'ok', head: head || 'a'.repeat(40), fingerprint: JSON.stringify([head || 'a', paths || {}]), gitdir: 'g'.repeat(64), paths: paths || {} });
 
 let passed = 0, failed = 0;
 function assert(cond, label) {
@@ -489,7 +489,8 @@ async function main() {
       const rw = rig({ worktreeState: async (repo) => { seen.push(repo); return now; } });
       const cw = createCodexAdapter(rw.deps);
       await cw.start(SPEC, { brief: BRIEF });
-      assert(seen.length === 1 && seen[0] === 'AgentCommandCenter', 'the worktree is read once before the review starts, for the lane\'s repository');
+      assert(seen.length === 1 && seen[0].repo === 'AgentCommandCenter' && seen[0].task_id === SPEC.task_id && seen[0].lane_id === SPEC.lane_id,
+        'the worktree is read once before the review starts, for the lane itself (repo, task and lane), not only its repository');
       let wr = await cw.receipt('pane-c1');
       assert(wr.receipt_state === 'none' && seen.length === 1, 'it is not read again while Codex runs');
       finish(rw.calls.find((x) => x[0] === 'launch')[1]);
@@ -514,6 +515,20 @@ async function main() {
         assert(got.receipt_state === 'unreadable' && re.test(got.reason) && got.review_card.state === 'failed' && got.review_card.headline === cr.FAILED_HEADLINE,
           `the card turns red "the worktree changed during a read-only review": ${label}, though Codex's receipt lists no file`);
         assert(rc2.records().some((e) => e.kind === 'receipt' && e.receipt_state === 'unreadable' && /worktree changed/.test(e.reason)), `that failure is recorded: ${label}`);
+      }
+
+      // The worktree changed and Codex's own run failed too: both reasons stay on the card.
+      {
+        now = WT({ 'app/a.js': ' M' });
+        const rc3 = rig({ worktreeState: async () => now });
+        const c3w = createCodexAdapter(rc3.deps);
+        await c3w.start(SPEC, { brief: BRIEF });
+        const req3 = rc3.calls.find((x) => x[0] === 'launch')[1];
+        fs.writeFileSync(req3.codex_review.output_file, GOOD_OUTPUT); fs.writeFileSync(req3.codex_review.exit_file, '1');
+        now = WT({ 'app/a.js': ' M', 'app/new.js': '?? 0123' });
+        const both = await c3w.receipt('pane-c1');
+        assert(both.receipt_state === 'unreadable' && /worktree changed during a read-only review: app\/new\.js; Codex also failed: .*exited with code 1/.test(both.reason),
+          `the worktree's change comes first and Codex's own failure stays after it (${both.reason})`);
       }
 
       // A worktree that can't be read before the review refuses the start: nothing recorded or launched.
@@ -563,6 +578,11 @@ async function main() {
 
       // compareWorktree itself.
       assert(cr.compareWorktree(WT(), WT()) === null, 'equal states: no change');
+      assert(/could not tell/.test(cr.compareWorktree(WT(), undefined)), 'no state after: never read as unchanged');
+      assert(/could not tell/.test(cr.compareWorktree({ ...WT(), gitdir: undefined }, WT())), 'a state with no git-folder digest: never read as unchanged');
+      assert(/git folder changed/.test(cr.compareWorktree(WT(), { ...WT(), fingerprint: 'other', gitdir: 'h'.repeat(64) })), 'a changed git folder (refs, config, excludes, hooks) is named');
+      const proto = Object.create(null); proto.__proto__ = '?? 01';
+      assert(/: __proto__$/.test(cr.compareWorktree(WT(), { ...WT(), fingerprint: 'other', paths: proto })), 'a path named __proto__ is compared like any other');
       assert(/could not tell/.test(cr.compareWorktree(undefined, WT())), 'no state before: never read as unchanged');
       const many = {}; for (let i = 0; i < 8; i++) many[`f${i}`] = '??';
       assert(/f0, f1, f2, f3, f4 and 3 more/.test(cr.compareWorktree(WT(), WT(many))), 'at most five paths are named; the rest are counted');

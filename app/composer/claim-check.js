@@ -22,6 +22,7 @@
 // many it drew. Claim text, Codex's output and CI names are data: shown as text, never acted on.
 
 const crypto = require('crypto');
+const fs = require('fs');
 const path = require('path');
 const gitHardening = require('../git-hardening');
 const { sliceWhole } = require('../slice-whole');
@@ -101,8 +102,12 @@ async function readGitChanges({ run, dir, base, env }) {
 // it ends (adapters.js compares them), so a gap in Codex's own `--sandbox read-only` is never
 // silent. It covers HEAD, every tracked change's content (staged or not, `git diff --binary HEAD`),
 // the status of every path and every untracked file's content (`git hash-object --no-filters`,
-// which writes nothing). Ignored files and anything outside the worktree are not covered.
-// Hardened git runs, as above. -> { state: 'ok', head, fingerprint, paths: { path: token } }
+// which writes nothing), and the repository's git folder where a write could run code later or
+// hide a file from the check (#786 review run 1): every ref (other branches, tags, the stash), the
+// local and worktree config files, info/exclude, info/attributes and each entry in the hooks
+// folder (gitDirState below). Ignored files, the contents of a submodule's own working tree
+// (--ignore-submodules=dirty) and anything else outside the worktree are not covered.
+// Hardened git runs, as above. -> { state: 'ok', head, fingerprint, gitdir, paths: { path: token } }
 //    or { state: 'unreadable', reason }
 async function readWorktreeState({ run, dir, env }) {
   if (typeof run !== 'function') throw new TypeError('readWorktreeState needs run');
@@ -121,7 +126,8 @@ async function readWorktreeState({ run, dir, env }) {
   if ([head, status, diff, untracked].some((x) => typeof x !== 'string')) return fail('git gave no text');
   head = head.trim();
   if (!/^[0-9a-f]{40}$/.test(head)) return fail('git gave no head commit id');
-  const paths = {};
+  // A null-prototype object: an untracked file named __proto__ must stay a key like any other.
+  const paths = Object.create(null);
   for (const entry of status.split('\0').filter(Boolean)) {
     if (entry.length < 4 || entry[2] !== ' ') return fail('git status gave an entry Mako cannot read');
     paths[normPath(entry.slice(3))] = entry[0] + entry[1];
@@ -137,11 +143,49 @@ async function readWorktreeState({ run, dir, env }) {
       part.forEach((f, k) => { paths[normPath(f)] = `${paths[normPath(f)] || '??'} ${ids[k]}`; });
     }
   } catch (e) { return fail(errText(e)); }
+  let gitdir;
+  try { gitdir = await gitDirState(run, dir, opts); } catch (e) { return fail(errText(e)); }
+  if (gitdir.reason) return fail(gitdir.reason);
   const h = crypto.createHash('sha256');
-  h.update(`${head}\0`);
+  h.update(`${head}\0${gitdir.digest}\0`);
   for (const k of Object.keys(paths).sort()) h.update(`${k}\0${paths[k]}\0`);
   h.update(diff);
-  return { state: 'ok', head, fingerprint: h.digest('hex'), paths };
+  return { state: 'ok', head, fingerprint: h.digest('hex'), gitdir: gitdir.digest, paths };
+}
+
+// One file's token for gitDirState: 'none' when it is missing, 'link <target>' for a symbolic
+// link (never followed), 'other' for anything not a plain file, else its content's sha256.
+function fileToken(p) {
+  let st;
+  try { st = fs.lstatSync(p); } catch (e) { if (e && e.code === 'ENOENT') return 'none'; throw e; }
+  if (st.isSymbolicLink()) return `link ${fs.readlinkSync(p)}`;
+  if (st.isDirectory()) return 'dir';
+  if (!st.isFile()) return 'other';
+  return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+}
+
+const MAX_HOOKS = 200;
+// The parts of the git folder a review must not write (readWorktreeState above), folded into one
+// sha256. -> { digest } or { reason }; a read that fails throws, and the caller refuses.
+async function gitDirState(run, dir, opts) {
+  const refs = await run('git', ['-C', dir, 'for-each-ref', '--format=%(refname)%00%(objectname)'], opts);
+  const where = await run('git', ['-C', dir, 'rev-parse', '--path-format=absolute',
+    '--git-path', 'config', '--git-path', 'config.worktree', '--git-path', 'info/exclude', '--git-path', 'info/attributes', '--git-common-dir'], opts);
+  if (typeof refs !== 'string' || typeof where !== 'string') return { reason: 'git gave no text for the git folder' };
+  const files = where.split(/\r?\n/).filter(Boolean);
+  if (files.length !== 5 || !files.every((f) => path.win32.isAbsolute(f) || path.posix.isAbsolute(f))) return { reason: 'git gave no path for each part of the git folder' };
+  // The default hooks folder, read from the common git folder: --git-path hooks would give the
+  // hardened environment's own core.hooksPath (the null device). A hooksPath the repository's
+  // config names elsewhere is caught as a config change.
+  const hooks = path.join(files.pop(), 'hooks');
+  const h = crypto.createHash('sha256');
+  h.update(`refs\0${refs}\0`);
+  for (const f of files) h.update(`${path.basename(f)}\0${fileToken(f)}\0`);
+  let names = [];
+  try { names = fs.readdirSync(hooks).sort(); } catch (e) { if (!e || e.code !== 'ENOENT') throw e; }
+  if (names.length > MAX_HOOKS) return { reason: `the hooks folder holds more than ${MAX_HOOKS} entries` };
+  for (const n of names) h.update(`hooks/${n}\0${fileToken(path.join(hooks, n))}\0`);
+  return { digest: h.digest('hex') };
 }
 
 const CI_PASS = new Set(['success', 'neutral', 'skipped']);
