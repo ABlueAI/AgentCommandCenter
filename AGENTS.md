@@ -182,8 +182,8 @@ something, append it to `docs/DECISIONS.md`. Merging a PR is how Blue approves a
      merges). It never gets `waits-for-merge`, and, as a draft, it never counts in the merge-order
      check or makes a ready PR wait ("Merge order").
 3. CI runs on Windows. Before marking the PR ready, the builder runs the `pr-reviewer` subagent
-   (`.claude/agents/pr-reviewer.md`, Claude Opus, read-only, no shell) on its own PR. On the first run it gives the reviewer only the PR number, the TLDR (its "Depth check" part included), the diff saved to a file
-   and the facts (`pr-facts.js`); on a delta run, the delta since the last run and the previous
+   (`.claude/agents/pr-reviewer.md`, Claude Opus, read-only, no shell) on its own PR. On the first run it gives the reviewer only the PR number, the facts (`pr-facts.js`),
+   the TLDR (its "Depth check" part included) and the diff saved to a file; on a delta run, the delta since the last run and the previous
    findings; on the final run, what "The review loop" below says. Never its own reasoning.
    - **`pr-reviewer` and Codex check the depth check** (D-171): each thing it says will be built or
      proved is in the diff, or the TLDR says why not and where it went. A promise missing without a
