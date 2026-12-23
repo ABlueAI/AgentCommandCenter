@@ -140,6 +140,63 @@ function makeKiller(over, onLog = () => {}) {
   assert(done && calls.length === 0 && logs.length === 0, 'off Windows nothing runs and pty.kill() happens at once');
 }
 
+// --- #776: a successful kill is routine in Logs, and the caller names itself ----------------------
+{
+  // Every routine outcome goes out as a routine line (main.js's tlog default) and must show as
+  // "[main]"; a failure must still show as "[main error]".
+  const lines = [];
+  const { killer } = makeKiller({}, (line, kind = 'routine') => lines.push({ line, channel: channelFor(line, kind) }));
+  killer.killTree(4321, () => {});
+  killer.killTreesSync([11, 12]);
+  assert(lines.length === 2 && lines.every((l) => l.channel === CHANNEL.INFO),
+    '#776: a successful kill, at pane close and at shutdown, shows as [main], not [main error]');
+  assert(lines[0].line === '[process-tree] pane close: process tree stopped for 1 pane(s)',
+    '#776: the pane-close line, word for word');
+}
+{
+  const lines = [];
+  const { killer } = makeKiller({ execFile: (exe, args, opts, cb) => cb(Object.assign(new Error('gone'), { status: 128 })) },
+    (line, kind = 'routine') => lines.push(channelFor(line, kind)));
+  killer.killTree(4321, () => {});
+  assert(lines.length === 1 && lines[0] === CHANNEL.INFO, '#776: an already-exited process is routine too');
+}
+{
+  const lines = [];
+  const { killer } = makeKiller({ execFile: (exe, args, opts, cb) => cb(Object.assign(new Error('denied'), { status: 1 })) },
+    (line, kind = 'routine') => lines.push(channelFor(line, kind)));
+  killer.killTree(4321, () => {});
+  assert(lines.length === 1 && lines[0] === CHANNEL.ERROR, '#776: a failed taskkill still shows as [main error]');
+}
+{
+  const { killer, logs, calls } = makeKiller();
+  let done = 0;
+  killer.killTree(4321, () => { done += 1; }, 'video-scout');
+  assert(done === 1 && calls.length === 1, '#776: a Video Scout kill runs taskkill and then its own done');
+  assert(logs.length === 1 && logs[0] === '[process-tree] Video Scout: process tree stopped for 1 process',
+    '#776: a Video Scout kill names Video Scout, not a pane');
+}
+{
+  const skipped = makeKiller({ resolveTaskkill() { throw Object.assign(new Error('x'), { code: 'taskkill-not-found' }); } });
+  skipped.killer.killTree(4321, () => {}, 'video-scout');
+  assert(skipped.logs.length === 1 && skipped.logs[0].startsWith('[process-tree] Video Scout: taskkill FAILED'),
+    '#776: a Video Scout taskkill that cannot run names Video Scout');
+  const bad = makeKiller({ platform: 'linux' });
+  bad.killer.killTree(-1, () => {}, 'video-scout');
+  assert(bad.logs.length === 0, '#776: off Windows a labelled kill logs nothing, as before');
+  const lines = [];
+  const odd = makeKiller({}, (line, kind = 'routine') => lines.push({ line, channel: channelFor(line, kind) }));
+  let done = 0;
+  odd.killer.killTree(4321, () => { done += 1; }, 'not-a-caller');
+  assert(done === 1 && odd.calls.length === 1, '#776: an unknown caller label still kills the tree');
+  assert(lines[0].channel === CHANNEL.ERROR && /unknown caller label/.test(lines[0].line) && !/not-a-caller/.test(lines[0].line),
+    '#776: an unknown caller label is logged as an error, without echoing the value');
+  assert(/unnamed caller: process tree stopped for 1 process/.test(lines[1].line), '#776: and the kill is logged as "unnamed caller"');
+}
+{
+  const vs = require('fs').readFileSync(path.join(__dirname, 'claude-video-scout.js'), 'utf8');
+  assert(/killTree\(child\.pid, \(\) => \{[\s\S]{0,400}?\}, 'video-scout'\)/.test(vs), '#776: Video Scout passes its own label to killTree');
+}
+
 // --- shutdown: one synchronous taskkill for every pane -------------------------------------------
 {
   const { killer, calls, logs } = makeKiller();
@@ -148,7 +205,7 @@ function makeKiller(over, onLog = () => {}) {
   assert(JSON.stringify(calls[0].args) === JSON.stringify(['/T', '/F', '/PID', '11', '/PID', '12', '/PID', '13']),
     'it covers every pane with a valid PID');
   assert(calls[0].opts.timeout === 5000 && calls[0].opts.stdio === 'ignore', 'it is bounded by a timeout and prints nothing');
-  assert(logs.some((l) => /shutdown: tree killed for 3 pane/.test(l)), 'the shutdown kill is logged');
+  assert(logs.some((l) => /shutdown: process tree stopped for 3 pane/.test(l)), 'the shutdown kill is logged');
 }
 {
   const { killer, logs } = makeKiller({ execFileSync: () => { throw Object.assign(new Error('t'), { code: 'ETIMEDOUT' }); } });
@@ -209,7 +266,7 @@ async function realTree() {
   await new Promise((r) => setTimeout(r, 1000));
   assert(!alive(parent.pid), 'Windows: the parent is gone');
   assert(!alive(grandchild), 'Windows: the detached grandchild is gone too (no leftover node.exe)');
-  assert(logs.some((l) => /tree killed for 1 pane/.test(l)), 'Windows: the kill was logged');
+  assert(logs.some((l) => /process tree stopped for 1 pane/.test(l)), 'Windows: the kill was logged');
   if (grandchild && alive(grandchild)) { try { process.kill(grandchild); } catch {} }
   if (alive(parent.pid)) { try { parent.kill(); } catch {} }
 }
