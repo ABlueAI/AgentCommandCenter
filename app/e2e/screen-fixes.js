@@ -137,7 +137,20 @@ const SCENARIO = {
     ctx.check('4: the Builder pane got its task as its opening message', !!builder && builder.argv.includes(CREW_TASK), builder ? builder.argv.join(' ') : 'no call');
     ctx.check('4: the Plain pane got no opening message', !!plain && !plain.argv.includes('A plain pane task'), plain ? plain.argv.join(' ') : 'no call');
     await m.page.click('.tab[data-tab="terminals"]');
-    const printed = await m.waitFor((task) => [...document.querySelectorAll('.term-pane')].some((p) => (p.textContent || '').includes(`opening message "${task}"`)), CREW_TASK, 'the pane\'s line', STEP_MS)
+    // xterm draws on a canvas, so the pane's text is read from each terminal's own buffer.
+    const printed = await m.waitFor((task) => [...terms.values()].some((t) => {
+      const b = t && t.term && t.term.buffer && t.term.buffer.active;
+      if (!b) return false;
+      let text = '';
+      // A long line wraps onto the next rows (isWrapped): those join with no break and keep their spaces.
+      for (let i = 0; i < b.length; i += 1) {
+        const l = b.getLine(i);
+        const next = b.getLine(i + 1);
+        const wraps = !!(next && next.isWrapped);
+        if (l) text += l.translateToString(!wraps) + (wraps ? '' : '\n');
+      }
+      return text.includes(`opening message "${task}"`);
+    }), CREW_TASK, 'the pane\'s line', STEP_MS)
       .then(() => true, () => false);
     ctx.check('4: the pane shows the opening message it started with', printed);
     await shot(m, 'four-4-crew-task.png');
