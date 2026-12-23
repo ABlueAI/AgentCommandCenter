@@ -1,0 +1,255 @@
+'use strict';
+// S18: the data behind the brain tab's right panel ("Right now"): the morning brief's own words and
+// what merged this week. Main process only; the page gets it through the trusted `brain-right-read`
+// channel (main.js) and draws it with textContent (brain-stage.js setRight).
+//
+// The brief: S84's note, Mako/Briefs/<date>.md in Blue's vault (daily-notes.js writes it at 7:30).
+// Today's note, else the newest of the last BRIEF_DAYS days, so before 7:30 the panel shows
+// yesterday's with its date. Its first BRIEF_HEAD lines are shown; the rest (up to BRIEF_REST
+// lines) is one click away. Every folder from the vault down is checked to be a real folder, not a
+// link or junction, and the note itself a regular file under BRIEF_MAX_BYTES, as vault-knows.js
+// reads notes.
+//
+// This week's merges: app/merge-history.js's store (S62), kept beneath userData so a merge stays
+// listed after a restart. Two sources fill it, both readable with gh signed out:
+//   * git: this checkout's `origin/main` first-parent merge commits (no fetch, no network), at most
+//     once every GIT_EVERY_MS;
+//   * GitHub's public REST API with no token (commander-read.js getJson, as daily-notes.js reads it):
+//     one page of recently closed PRs, at most once every GITHUB_EVERY_MS, so the 60-an-hour
+//     unauthenticated limit is never near. A clone that hasn't fetched still sees the newest merges.
+// A failed source is named in the result with its reason, never dropped; the store's own refusal
+// (a damaged file) is shown as one, and the list is then empty with that reason.
+//
+// Dependencies are passed in (fs, openVault, runGit, fetch, store, clock), so brain-right.test.js
+// runs it against a temporary vault, fake git output and fixture GitHub data.
+
+const nodePath = require('path');
+const { GIT_LOG_FORMAT, parseGitMergeLog } = require('./merge-history');
+const commander = require('./commander-read');
+const { safeTitle } = require('./composer/daily-notes');
+const { sliceWhole } = require('./slice-whole');
+
+const MINUTE = 60 * 1000;
+const DAY = 24 * 60 * MINUTE;
+const WEEK_MS = 7 * DAY;
+const BRIEF_DIR = 'Mako/Briefs';
+const BRIEF_DAYS = 7;
+const BRIEF_HEAD = 3;
+const BRIEF_REST = 120;
+const BRIEF_MAX_BYTES = 64 * 1024;
+const MAX_LINE = 300;
+const MAX_MERGES = 200; // a week's list; more than this is counted, not listed
+const GIT_EVERY_MS = 5 * MINUTE;
+const GITHUB_EVERY_MS = 30 * MINUTE;
+const FETCH_TIMEOUT_MS = 20 * 1000;
+
+// eslint-disable-next-line no-control-regex
+const CONTROL_RE = /[\u0000-\u0008\u000b-\u001f\u007f\u0080-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+
+function pad(n) { return String(n).padStart(2, '0'); }
+function localDate(ms) { const t = new Date(ms); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`; }
+function errCode(e) { return String((e && e.code) || (e && e.name) || 'error').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'error'; }
+function oneLine(v, max) {
+  const s = String(v == null ? '' : v).replace(CONTROL_RE, ' ').replace(/\s+/g, ' ').trim();
+  return s.length > max ? `${sliceWhole(s, max - 1)}…` : s;
+}
+
+// A note line as the panel shows it: no heading marks or bullets, no control or invisible
+// characters, one line, capped. Blank lines are dropped.
+function noteLine(raw) {
+  const s = String(raw).replace(/^\s*#+\s*/, '').replace(/^\s*[-*]\s+/, '');
+  return oneLine(s, MAX_LINE);
+}
+
+function stripFrontMatter(text) {
+  const t = String(text).replace(/^\ufeff/, '');
+  const m = /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(t);
+  return m ? t.slice(m[0].length) : t;
+}
+
+function createBrainRight(deps) {
+  const d = deps || {};
+  for (const name of ['fs', 'openVault', 'runGit', 'store']) {
+    if (!d[name]) throw new Error(`brain-right: ${name} is required.`);
+  }
+  const fs = d.fs;
+  const now = typeof d.now === 'function' ? d.now : () => Date.now();
+  const log = typeof d.log === 'function' ? d.log : () => {};
+  const fetchImpl = typeof d.fetch === 'function' ? withTimeout(d.fetch) : null;
+  const src = {
+    git: { ok: null, at: null, reason: null, lastTry: -Infinity },
+    github: { ok: null, at: null, reason: null, lastTry: -Infinity },
+  };
+  let busy = null;
+
+  // Each folder from the vault root down must be a real folder: lstat looks only at the last part.
+  function linkFree(root, rel) {
+    const parts = rel.split('/');
+    for (let i = 1; i <= parts.length; i += 1) {
+      const p = nodePath.join(root, ...parts.slice(0, i));
+      let st;
+      try { st = fs.lstatSync(p); } catch (e) { return e && e.code === 'ENOENT' ? 'missing' : errCode(e); }
+      if (st.isSymbolicLink()) return `${parts.slice(0, i).join('/')} is a link, not followed`;
+      if (!st.isDirectory()) return `${parts.slice(0, i).join('/')} is not a folder`;
+    }
+    return null;
+  }
+
+  // -> { state: 'ok', date, head, rest, cut } | { state: 'none', days } | { state: 'error', reason, detail, date? }
+  function readBrief() {
+    let v;
+    try { v = d.openVault(); } catch (e) { return { state: 'error', reason: 'vault-not-readable', detail: errCode(e) }; }
+    if (!v || v.ok !== true) return { state: 'error', reason: oneLine((v && v.reason) || 'vault-not-readable', 60), detail: oneLine((v && v.detail) || '', 160) };
+    const chain = linkFree(v.root, BRIEF_DIR);
+    if (chain === 'missing') return { state: 'none', days: BRIEF_DAYS };
+    if (chain) return { state: 'error', reason: 'brief-not-readable', detail: oneLine(chain, 160) };
+    const t = new Date(now());
+    for (let back = 0; back < BRIEF_DAYS; back += 1) {
+      // Calendar days, not 24-hour steps, so a clock change can't skip or repeat a day.
+      const date = localDate(new Date(t.getFullYear(), t.getMonth(), t.getDate() - back, 12).getTime());
+      const file = nodePath.join(v.root, ...BRIEF_DIR.split('/'), `${date}.md`);
+      let st;
+      try { st = fs.lstatSync(file); } catch (e) {
+        if (e && e.code === 'ENOENT') continue;
+        return { state: 'error', reason: 'brief-not-readable', date, detail: errCode(e) };
+      }
+      if (st.isSymbolicLink()) return { state: 'error', reason: 'brief-not-readable', date, detail: 'a link, not followed' };
+      if (!st.isFile()) return { state: 'error', reason: 'brief-not-readable', date, detail: 'not a file' };
+      if (st.size > BRIEF_MAX_BYTES) return { state: 'error', reason: 'brief-too-large', date, detail: `${st.size} bytes, over ${BRIEF_MAX_BYTES}` };
+      let text;
+      try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return { state: 'error', reason: 'brief-not-readable', date, detail: errCode(e) }; }
+      const lines = stripFrontMatter(text).split(/\r?\n/).map(noteLine).filter(Boolean)
+        // The note's own title repeats the date the panel already shows.
+        .filter((l) => !/^Morning brief, \d{4}-\d{2}-\d{2}$/.test(l));
+      const rest = lines.slice(BRIEF_HEAD);
+      return { state: 'ok', date, head: lines.slice(0, BRIEF_HEAD), rest: rest.slice(0, BRIEF_REST), cut: Math.max(0, rest.length - BRIEF_REST) };
+    }
+    return { state: 'none', days: BRIEF_DAYS };
+  }
+
+  function record(merges, source) {
+    if (!merges.length) return null;
+    let r;
+    try { r = d.store.recordMerges(merges); } catch (e) { return `${source}: store-failed (${errCode(e)})`; }
+    if (r && r.ok) return null;
+    // One merge recorded under another commit refuses the whole batch: record the rest one by one,
+    // and name how many were refused.
+    if (r && r.reason === 'merge-history-conflicting-merge') {
+      let refused = 0;
+      for (const m of merges) {
+        let one;
+        try { one = d.store.recordMerge(m); } catch { one = null; }
+        if (!one || !one.ok) refused += 1;
+      }
+      return refused ? `${source}: ${refused} merge${refused === 1 ? '' : 's'} not recorded (merge-history-conflicting-merge)` : null;
+    }
+    return `${source}: not recorded (${oneLine((r && r.reason) || 'store-failed', 60)})`;
+  }
+
+  async function fromGit(since) {
+    let text;
+    try {
+      text = await d.runGit(['log', '-z', '--first-parent', '--merges', `--since=${new Date(since).toISOString()}`, `--format=${GIT_LOG_FORMAT}`, 'origin/main']);
+    } catch (e) {
+      return { ok: false, reason: `git-failed (${errCode(e)})` };
+    }
+    const parsed = parseGitMergeLog(commander.REPO, String(text == null ? '' : text));
+    if (!parsed.ok) return { ok: false, reason: oneLine(parsed.reason, 60) };
+    const bad = record(parsed.merges.map((m) => Object.assign({}, m, { title: m.title === null ? null : oneLine(m.title, 512) || null })), 'git');
+    return bad ? { ok: false, reason: bad } : { ok: true };
+  }
+
+  async function fromGitHub(since) {
+    if (!fetchImpl) return { ok: false, reason: 'no-fetch' };
+    let batch;
+    try {
+      batch = await commander.getJson(fetchImpl, `${commander.API}/pulls?state=closed&sort=updated&direction=desc&per_page=100`);
+    } catch (e) {
+      const code = e instanceof commander.ReadError ? e.code : 'internal-error';
+      return { ok: false, reason: code };
+    }
+    if (!Array.isArray(batch)) return { ok: false, reason: 'bad-response' };
+    const merges = [];
+    for (const pr of batch) {
+      if (!pr || typeof pr.merged_at !== 'string' || !(Date.parse(pr.merged_at) >= since)) continue;
+      merges.push({
+        repo: commander.REPO,
+        number: pr.number,
+        mergeSha: pr.merge_commit_sha,
+        mergedAt: pr.merged_at,
+        // PR titles are text anyone with a PR can write: one line, cleaned (daily-notes.js safeTitle).
+        title: typeof pr.title === 'string' ? safeTitle(pr.title) : null,
+        branch: pr.head && typeof pr.head.ref === 'string' ? oneLine(pr.head.ref, 255) || null : null,
+      });
+    }
+    const bad = record(merges, 'GitHub');
+    return bad ? { ok: false, reason: bad } : { ok: true };
+  }
+
+  async function refresh(kind, every, fn, since) {
+    const s = src[kind];
+    const t = now();
+    if (t - s.lastTry < every) return;
+    s.lastTry = t;
+    let r;
+    try { r = await fn(since); } catch (e) { r = { ok: false, reason: `internal-error (${errCode(e)})` }; }
+    s.ok = r.ok;
+    if (r.ok) { s.at = new Date(t).toISOString(); s.reason = null; }
+    else {
+      if (s.reason !== r.reason) log(`[brain] REFUSED: this week's merges could not be read from ${kind === 'git' ? 'git' : 'GitHub'} (${r.reason})`);
+      s.reason = r.reason;
+    }
+  }
+
+  function weekMerges(since) {
+    let cur;
+    try { cur = d.store.list(); } catch (e) { cur = { ok: false, reason: `store-failed (${errCode(e)})` }; }
+    if (!cur || cur.ok !== true) return { ok: false, reason: oneLine((cur && cur.reason) || 'store-failed', 60), items: [], total: 0 };
+    const repo = commander.REPO.toLowerCase();
+    const week = cur.records
+      .filter((r) => r.repo.toLowerCase() === repo && Date.parse(r.mergedAt) >= since)
+      .sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt) || b.number - a.number);
+    return {
+      ok: true,
+      total: week.length,
+      items: week.slice(0, MAX_MERGES).map((r) => ({ number: r.number, title: r.title === null ? null : oneLine(r.title, 200), session: r.session, mergedAt: r.mergedAt })),
+    };
+  }
+
+  function sources() {
+    const out = {};
+    for (const k of Object.keys(src)) out[k] = { ok: src[k].ok, at: src[k].at, reason: src[k].reason };
+    return out;
+  }
+
+  // -> { ok: true, brief, merges: { ok, total, items, since, sources, reason? } }. One read at a time:
+  // a second call while one runs gets the same answer.
+  function read() {
+    if (busy) return busy;
+    busy = (async () => {
+      const since = now() - WEEK_MS;
+      await refresh('git', GIT_EVERY_MS, fromGit, since);
+      await refresh('github', GITHUB_EVERY_MS, fromGitHub, since);
+      let brief;
+      try { brief = readBrief(); } catch (e) { brief = { state: 'error', reason: 'internal-error', detail: errCode(e) }; }
+      const merges = Object.assign(weekMerges(since), { since: new Date(since).toISOString(), sources: sources() });
+      return { ok: true, brief, merges };
+    })().finally(() => { busy = null; });
+    return busy;
+  }
+
+  return { read, readBrief };
+}
+
+// fetch with a time limit: a stalled connection aborts, and getJson reports it as network-error.
+function withTimeout(fetchImpl) {
+  return (url, opts) => {
+    const timeout = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(FETCH_TIMEOUT_MS) : undefined;
+    return fetchImpl(url, timeout ? { ...(opts || {}), signal: timeout } : opts);
+  };
+}
+
+module.exports = {
+  createBrainRight, stripFrontMatter, noteLine,
+  BRIEF_DIR, BRIEF_DAYS, BRIEF_HEAD, BRIEF_REST, BRIEF_MAX_BYTES, MAX_MERGES, GIT_EVERY_MS, GITHUB_EVERY_MS, WEEK_MS,
+};

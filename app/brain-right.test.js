@@ -1,0 +1,230 @@
+'use strict';
+// Run: node app/brain-right.test.js
+//
+// S18: the brain tab's right panel data (brain-right.js): the morning brief's own words from the
+// vault, and this week's merges from git and GitHub's public API, kept in S62's store. Every case
+// uses a temporary vault and userData, fake git output and fixture GitHub answers; nothing here
+// starts git or reaches the network.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { createBrainRight, stripFrontMatter, BRIEF_HEAD, BRIEF_REST, GIT_EVERY_MS, GITHUB_EVERY_MS } = require('./brain-right');
+const { createMergeHistoryStore, FILENAME } = require('./merge-history');
+
+let passed = 0, failed = 0;
+function assert(cond, label) {
+  if (cond) { process.stdout.write('  ✓ ' + label + '\n'); passed++; }
+  else { process.stderr.write('  x FAIL: ' + label + '\n'); failed++; }
+}
+function eq(a, b, label) { assert(JSON.stringify(a) === JSON.stringify(b), `${label} (got ${JSON.stringify(a)})`); }
+function section(t) { process.stdout.write('\n' + t + '\n'); }
+
+const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-brain-right-'));
+let n = 0;
+function freshDir() { const d = path.join(ROOT, 'd' + (++n)); fs.mkdirSync(d); return d; }
+const pad = (x) => String(x).padStart(2, '0');
+const localDate = (ms) => { const t = new Date(ms); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`; };
+// Noon local time, so the day arithmetic never lands near midnight.
+const NOW = new Date(2026, 11, 22, 12, 0, 0).getTime();
+const DAY = 86400000;
+const sha = (c) => c.repeat(40);
+const REPO = 'ABlueAI/AgentCommandCenter';
+
+function vault() {
+  const root = freshDir();
+  return { root, open: () => ({ ok: true, root }) };
+}
+function writeBrief(root, date, text) {
+  fs.mkdirSync(path.join(root, 'Mako', 'Briefs'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'Mako', 'Briefs', `${date}.md`), text);
+}
+function gitLog(merges) {
+  return merges.map((m) => [m.sha, m.at, `Merge pull request #${m.number} from ABlueAI/${m.branch}`, `${m.title}\n`].join('\0') + '\0').join('');
+}
+function fakeFetch(answer) {
+  const calls = [];
+  const f = async (url, opts) => {
+    calls.push({ url, opts });
+    const a = typeof answer === 'function' ? answer() : answer;
+    return { status: a.status || 200, ok: (a.status || 200) < 400, headers: { get: () => null }, json: async () => a.body, text: async () => JSON.stringify(a.body) };
+  };
+  f.calls = calls;
+  return f;
+}
+function make(over) {
+  const v = over.vault || vault();
+  const store = over.store || createMergeHistoryStore({ userDataDir: freshDir() });
+  let t = over.now || NOW;
+  const gitCalls = [];
+  const logs = [];
+  const r = createBrainRight(Object.assign({
+    fs,
+    openVault: v.open,
+    runGit: async (args) => { gitCalls.push(args); if (over.gitError) throw over.gitError; return over.gitText || ''; },
+    fetch: over.fetch || fakeFetch({ body: [] }),
+    store,
+    now: () => t,
+    log: (l) => logs.push(l),
+  }, over.deps || {}));
+  return { r, v, store, gitCalls, logs, advance: (ms) => { t += ms; } };
+}
+
+(async () => {
+  section('stripFrontMatter');
+  eq(stripFrontMatter('---\njob: brief\n---\n# Morning brief\nline'), '# Morning brief\nline', 'front matter is taken off');
+  eq(stripFrontMatter('no front matter\n---\n'), 'no front matter\n---\n', 'text without it is left alone');
+  eq(stripFrontMatter('---\nnever closed\n'), '---\nnever closed\n', 'an unclosed block is left alone');
+
+  section('the brief: its own first lines, the rest one click away');
+  {
+    const v = vault();
+    const today = localDate(NOW);
+    const rest = Array.from({ length: BRIEF_REST + 4 }, (_, i) => `- line ${i + 1}`);
+    writeBrief(v.root, today, ['---', 'job: brief', `date: ${today}`, '---', `# Morning brief, ${today}`, '', 'First: merge #741, it is marked ready.', 'Usage: 41% \u202eof the week.', '## Merged overnight', ...rest].join('\n'));
+    const { r } = make({ vault: v });
+    const out = await r.read();
+    eq(out.ok, true, 'the read answers');
+    eq(out.brief.state, 'ok', 'today\'s brief is found');
+    eq(out.brief.date, today, 'with its date');
+    eq(out.brief.head.length, BRIEF_HEAD, `its first ${BRIEF_HEAD} lines are the head`);
+    eq(out.brief.head[0], 'First: merge #741, it is marked ready.', 'the note\'s own title line is not repeated');
+    eq(out.brief.head[1], 'Usage: 41% of the week.', 'an invisible direction mark is taken out');
+    eq(out.brief.head[2], 'Merged overnight', 'heading marks are taken off');
+    eq(out.brief.rest[0], 'line 1', 'bullets are taken off the rest');
+    eq(out.brief.rest.length, BRIEF_REST, 'the rest is capped');
+    eq(out.brief.cut, 4, 'and what was cut is counted');
+  }
+  {
+    const v = vault();
+    const yesterday = localDate(NOW - DAY);
+    writeBrief(v.root, yesterday, '# Morning brief\nYesterday\'s first thing.');
+    const out = await make({ vault: v }).r.read();
+    eq([out.brief.state, out.brief.date], ['ok', yesterday], 'before today\'s is written, the newest earlier brief shows with its date');
+    eq(out.brief.rest, [], 'a short note has no rest');
+  }
+  {
+    const v = vault();
+    writeBrief(v.root, localDate(NOW - 8 * DAY), 'too old');
+    eq((await make({ vault: v }).r.read()).brief, { state: 'none', days: 7 }, 'a brief older than 7 days is not shown as the latest');
+    eq((await make({}).r.read()).brief, { state: 'none', days: 7 }, 'no Briefs folder is "none", not an error');
+  }
+  {
+    const out = await make({ vault: { open: () => ({ ok: false, reason: 'vault-not-set', detail: 'no vault folder chosen yet' }) } }).r.read();
+    eq([out.brief.state, out.brief.reason], ['error', 'vault-not-set'], 'no vault folder is named as such');
+  }
+  {
+    const v = vault();
+    const today = localDate(NOW);
+    writeBrief(v.root, today, 'x'.repeat(70 * 1024));
+    eq((await make({ vault: v }).r.read()).brief.reason, 'brief-too-large', 'an oversized note is refused by name');
+  }
+  {
+    const v = vault();
+    const other = freshDir();
+    fs.mkdirSync(path.join(v.root, 'Mako'));
+    let linked = true;
+    try { fs.symlinkSync(other, path.join(v.root, 'Mako', 'Briefs'), 'junction'); } catch { linked = false; }
+    if (linked) {
+      const out = await make({ vault: v }).r.read();
+      assert(out.brief.state === 'error' && /link, not followed/.test(out.brief.detail), 'a Briefs folder that is a link is refused, not followed');
+    } else {
+      assert(true, 'a Briefs folder that is a link: links can\'t be made here, skipped on this machine');
+    }
+  }
+
+  section('this week\'s merges: git, GitHub and the store');
+  {
+    const gitText = gitLog([
+      { sha: sha('a'), at: new Date(NOW - DAY).toISOString(), number: 741, branch: 'claude/s19-restart-status', title: 'S19: pane status after a restart' },
+      { sha: sha('b'), at: new Date(NOW - 2 * DAY).toISOString(), number: 745, branch: 'claude/s81-t12-tests', title: 'S81: T12 guard tests' },
+    ]);
+    const fetch = fakeFetch({ body: [
+      { number: 751, merged_at: new Date(NOW - 3600000).toISOString(), merge_commit_sha: sha('c'), title: 'S47: goal loop [link](x) <b>', head: { ref: 'claude/s47-goal-loop' } },
+      { number: 741, merged_at: new Date(NOW - DAY).toISOString(), merge_commit_sha: sha('a'), title: 'S19: pane status after a restart', head: { ref: 'claude/s19-restart-status' } },
+      { number: 700, merged_at: null, merge_commit_sha: sha('d'), title: 'closed, never merged', head: { ref: 'x' } },
+      { number: 600, merged_at: new Date(NOW - 9 * DAY).toISOString(), merge_commit_sha: sha('e'), title: 'too old', head: { ref: 'y' } },
+    ] });
+    const m = make({ gitText, fetch });
+    const out = await m.r.read();
+    eq(out.merges.ok, true, 'the merges are listed');
+    eq(out.merges.items.map((i) => i.number), [751, 741, 745], 'git\'s and GitHub\'s merges, once each, newest first');
+    eq(out.merges.total, 3, 'unmerged and older PRs are left out');
+    assert(!/[[\]<>]/.test(out.merges.items[0].title), 'a GitHub title is cleaned of link and HTML characters');
+    eq(out.merges.items[1].title, 'S19: pane status after a restart', 'a git merge keeps its PR title');
+    eq(m.gitCalls[0].slice(0, 4), ['log', '-z', '--first-parent', '--merges'], 'git reads first-parent merges');
+    eq(m.gitCalls[0][m.gitCalls[0].length - 1], 'origin/main', 'of origin/main, with no fetch');
+    assert(!m.gitCalls[0].some((a) => /^(fetch|pull)$/.test(a)), 'git never fetches');
+    eq(fetch.calls.length, 1, 'GitHub is read once');
+    assert(!/authorization/i.test(JSON.stringify(fetch.calls[0].opts.headers)), 'with no Authorization header');
+    eq([out.merges.sources.git.ok, out.merges.sources.github.ok], [true, true], 'both sources are named as read');
+    const stored = JSON.parse(fs.readFileSync(m.store.filePath, 'utf8'));
+    eq(stored.records.length, 3, 'the merges are kept in S62\'s store beneath userData');
+
+    // Rarely: a second read within the intervals runs neither source again.
+    m.advance(60 * 1000);
+    await m.r.read();
+    eq([m.gitCalls.length, fetch.calls.length], [1, 1], 'a read a minute later runs neither git nor GitHub again');
+    m.advance(GIT_EVERY_MS);
+    await m.r.read();
+    eq([m.gitCalls.length, fetch.calls.length], [2, 1], `git again after ${GIT_EVERY_MS / 60000} minutes, GitHub not yet`);
+    m.advance(GITHUB_EVERY_MS);
+    await m.r.read();
+    eq(fetch.calls.length, 2, `GitHub again after ${GITHUB_EVERY_MS / 60000} minutes`);
+
+    // A restart (a new reader on the same store) still lists them while both sources fail.
+    const again = make({ store: m.store, gitError: Object.assign(new Error('x'), { code: 'ENOENT' }), fetch: fakeFetch({ status: 500, body: {} }) });
+    const after = await again.r.read();
+    eq(after.merges.items.map((i) => i.number), [751, 741, 745], 'after a restart the stored merges still show');
+    eq(after.merges.sources.git, { ok: false, at: null, reason: 'git-failed (ENOENT)' }, 'git\'s failure is named');
+    eq([after.merges.sources.github.ok, after.merges.sources.github.reason], [false, 'http-error'], 'and GitHub\'s');
+    eq(again.logs.length, 2, 'each failure is logged once');
+    again.advance(GITHUB_EVERY_MS);
+    await again.r.read();
+    eq(again.logs.length, 2, 'the same failure again is not logged again');
+  }
+  {
+    // gh signed out and no network: git alone fills the list.
+    const gitText = gitLog([{ sha: sha('f'), at: new Date(NOW - DAY).toISOString(), number: 736, branch: 'claude/s34', title: 'S34: verdict' }]);
+    const out = await make({ gitText, fetch: async () => { throw new TypeError('fetch failed'); } }).r.read();
+    eq(out.merges.items.map((i) => i.number), [736], 'with no network, git alone lists the week');
+    eq(out.merges.sources.github.reason, 'network-error', 'and GitHub is named as not read');
+  }
+  {
+    // A PR recorded under another commit refuses only itself; the rest are still recorded.
+    const store = createMergeHistoryStore({ userDataDir: freshDir() });
+    store.recordMerge({ repo: REPO, number: 741, mergeSha: sha('9'), mergedAt: new Date(NOW - DAY).toISOString(), title: null, branch: null });
+    const gitText = gitLog([
+      { sha: sha('a'), at: new Date(NOW - DAY).toISOString(), number: 741, branch: 'b', title: 'S19: x' },
+      { sha: sha('b'), at: new Date(NOW - DAY).toISOString(), number: 745, branch: 'c', title: 'S81: y' },
+    ]);
+    const out = await make({ store, gitText }).r.read();
+    eq(out.merges.items.map((i) => i.number).sort(), [741, 745], 'the other merge is still recorded');
+    eq(out.merges.sources.git.reason, 'git: 1 merge not recorded (merge-history-conflicting-merge)', 'and the refused one is counted by name');
+  }
+  {
+    // A damaged store is named, never shown as "nothing merged".
+    const dir = freshDir();
+    fs.writeFileSync(path.join(dir, FILENAME), '{ not json');
+    const out = await make({ store: createMergeHistoryStore({ userDataDir: dir }) }).r.read();
+    eq([out.merges.ok, out.merges.total], [false, 0], 'a damaged store gives no list');
+    assert(typeof out.merges.reason === 'string' && out.merges.reason.startsWith('merge-history-'), 'and names the store\'s reason');
+    eq(fs.readFileSync(path.join(dir, FILENAME), 'utf8'), '{ not json', 'and the damaged file is left as it is');
+  }
+  {
+    // Two reads at once share one run.
+    const m = make({});
+    const [a, b] = await Promise.all([m.r.read(), m.r.read()]);
+    assert(a === b || JSON.stringify(a) === JSON.stringify(b), 'two reads at once get the same answer');
+    eq(m.gitCalls.length, 1, 'and run git once');
+  }
+
+  section('dependencies');
+  let threw = false;
+  try { createBrainRight({ fs }); } catch { threw = true; }
+  assert(threw, 'a missing dependency is refused at once');
+
+  fs.rmSync(ROOT, { recursive: true, force: true });
+  process.stdout.write(`\nbrain-right: ${passed} passed, ${failed} failed\n`);
+  process.exitCode = failed ? 1 : 0;
+})().catch((e) => { process.stderr.write(`brain-right: crashed: ${e && e.stack}\n`); process.exitCode = 1; });

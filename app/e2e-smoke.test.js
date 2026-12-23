@@ -170,12 +170,15 @@ process.stdout.write('\nthe brain tab (S85)\n');
   // S81: on Mako itself the brain-tab run also checks the seeded conversation, the shark's Thinking
   // word and Ctrl F; each must be seen to pass, so a check that never ran fails the run too.
   const s81 = Object.assign({}, wanted, { brainTabSelected: true, brainPanel: true, backToControl: true, s81Wanted: true });
-  assert(smoke.verdict(Object.assign({}, s81, { convoDrawn: true, sharkThinking: true, ctrlFFind: true })).ok === true, 'S81: passes when all three brain-tab checks pass');
-  for (const k of ['convoDrawn', 'sharkThinking', 'ctrlFFind']) {
-    assert(!smoke.verdict(Object.assign({}, s81, { convoDrawn: true, sharkThinking: true, ctrlFFind: true }, { [k]: false })).ok, `S81: fails when ${k} failed`);
-    const missing = Object.assign({}, s81, { convoDrawn: true, sharkThinking: true, ctrlFFind: true });
+  // S18 adds the right panel's three checks: the seeded brief's first line, its rest one click away,
+  // and "Merged this week" read.
+  const allPass = { convoDrawn: true, sharkThinking: true, ctrlFFind: true, rightBrief: true, rightBriefRest: true, rightMerges: true };
+  assert(smoke.verdict(Object.assign({}, s81, allPass)).ok === true, 'S81 and S18: passes when all six brain-tab checks pass');
+  for (const k of Object.keys(allPass)) {
+    assert(!smoke.verdict(Object.assign({}, s81, allPass, { [k]: false })).ok, `fails when ${k} failed`);
+    const missing = Object.assign({}, s81, allPass);
     delete missing[k];
-    assert(!smoke.verdict(missing).ok, `S81: fails when ${k} was never checked`);
+    assert(!smoke.verdict(missing).ok, `fails when ${k} was never checked`);
   }
   const src = read('app', 'e2e', 'first-window-smoke.js');
   assert(/from: 'blue', text: SEEDED_BLUE_TEXT/.test(src) && /seq: 2/.test(src), 'S81: the seeded log ends with a message from Blue (the Thinking check depends on it)');

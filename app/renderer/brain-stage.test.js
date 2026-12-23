@@ -372,6 +372,41 @@ process.stdout.write('\nDOM: mount, nodes, cards, In focus, keys reach the pane\
     assert(byId(host, 'makoRightNowDaily').textContent.includes('daily-malformed'), 'and shown as an error, never dropped');
     eq(stage.setDaily('nope'), false, 'a non-list is refused');
 
+    // S18: the brief's own words and this week's merges in Right now.
+    assert(byId(host, 'makoRightBrief').textContent.includes('not read yet'), 'before a read, the brief says it is not read yet');
+    assert(byId(host, 'makoRightMerges').textContent.includes('not read yet'), 'and so do the merges');
+    assert(!byId(host, 'makoBrainRight').textContent.includes('S62'), 'the out-of-date "history data (S62)" line is gone');
+    const rest = Array.from({ length: 6 }, (_, i) => `Rest line ${i + 1}`);
+    const merges = Array.from({ length: 7 }, (_, i) => ({ number: 760 - i, title: `Merge ${i + 1}`, session: null, mergedAt: new Date(NOW - i * 3600000).toISOString() }));
+    const rightData = {
+      ok: true,
+      brief: { state: 'ok', date: '2026-12-18', head: ['Merge #741 first: it is marked ready.', 'Usage: 41% of the week.', 'Merged overnight'], rest, cut: 2 },
+      merges: { ok: true, total: 7, items: merges, since: new Date(NOW - 7 * 86400000).toISOString(), sources: { git: { ok: true, at: new Date(NOW).toISOString(), reason: null }, github: { ok: false, at: null, reason: 'rate-limited' } } },
+    };
+    eq(stage.setRight(rightData), true, 'setRight takes brain-right.js\'s answer');
+    let brief = byId(host, 'makoRightBrief');
+    assert(brief.textContent.includes('Merge #741 first') && brief.textContent.includes('Usage: 41%'), 'the brief\'s own first lines show');
+    assert(!brief.textContent.includes('Rest line 1'), 'the rest is folded');
+    const briefMore = byId(host, 'makoBriefMore');
+    eq(briefMore.textContent, 'Show the whole brief (8 more lines)', 'one button names how much more there is');
+    briefMore.click();
+    brief = byId(host, 'makoRightBrief');
+    assert(brief.textContent.includes('Rest line 6') && brief.textContent.includes('and 2 more lines in the note itself'), 'one click shows the rest, and names what was cut');
+    eq(byId(host, 'makoBriefMore').getAttribute('aria-expanded'), 'true', 'the button says it is open');
+    let list = byId(host, 'makoRightMergeList');
+    eq(list.children.length, 5, 'five merges show at first');
+    assert(list.children[0].textContent.startsWith('#760 Merge 1'), 'newest first');
+    assert(byId(host, 'makoRightMerges').textContent.includes('7 merged in the last 7 days'), 'the week\'s count shows');
+    byId(host, 'makoMergesMore').click();
+    eq(byId(host, 'makoRightMergeList').children.length, 7, 'Show all lists the whole week');
+    const failed = byId(host, 'makoRightMerges').all((n) => n.attrs['data-source'] === 'github')[0];
+    assert(failed && failed.className.includes('mk-shark-error') && failed.textContent.includes('rate-limited'), 'a source that could not be read is named, with its reason');
+    eq(stage.setRight({ ok: true, brief: { state: 'ok', date: 'today', head: [], rest: [], cut: 0 }, merges: rightData.merges }), false, 'a malformed answer is refused');
+    assert(byId(host, 'makoRightBrief').textContent.includes('right-malformed') && byId(host, 'makoRightMerges').textContent.includes('right-malformed'), 'and shown as an error in both sections');
+    eq(stage.setRight({ ok: true, brief: { state: 'none', days: 7 }, merges: { ok: false, reason: 'merge-history-invalid', total: 0, items: [], sources: {} } }), true, 'no brief and a damaged store are valid answers');
+    assert(byId(host, 'makoRightBrief').textContent.includes('No morning brief'), 'no brief says so');
+    assert(byId(host, 'makoRightMerges').textContent.includes('could not be listed (merge-history-invalid)'), 'a damaged store is named');
+
     // Ctrl+F finds a node and focuses it.
     eq(stage.find('store'), ['pty2'], 'Ctrl+F finds a node by title');
     eq(stage.state().focusId, 'pty2', 'and puts it in focus');
