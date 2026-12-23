@@ -136,7 +136,7 @@ At each check-in outside the daytime hours, Duet:
    `ABlueAgent`, locks the PR with a runner-lock marker first, and follows AGENTS.md.
 4. **Stops there.** One item per check-in.
 
-Not verified: the lock keeps the workers A, B and C off the PR only if their prompts honour
+Not verified: the lock keeps the scheduled workers (A to F) off the PR only if their prompts honour
 runner-lock markers (docs/RUNNER.md); those prompts live in the routines, not in this repo, until
 R4 moves them.
 

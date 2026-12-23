@@ -90,7 +90,7 @@ on 2026-12-07 (issue #305); each row still open says how to check it.
    session (the PR sweeper, docs/SWEEPER.md, or a Claude cloud session) fixes it itself on Codex's
    branch: all of a review run's high and medium findings (and Codex's open findings) in one push,
    or a `main` merge that resolves the conflict, each followed by the usual Opus delta run (AGENTS.md
-   "The review loop"; a `main` merge needs one only if it changed content beyond the conflict). One
+   "The review loop"; a `main` merge needs one only if it changed content beyond the conflict, or changed a file the PR changes after its final run, D-173). One
    fixer per branch at a time: right before pushing, the session fetches again and pushes nothing if
    the head moved since it read it, anyone pushed to the branch in the last 10 minutes, or the PR
    holds a live runner-lock marker; a later fire or session picks it up, and the skip is reported

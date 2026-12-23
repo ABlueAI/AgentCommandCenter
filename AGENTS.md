@@ -183,10 +183,9 @@ something, append it to `docs/DECISIONS.md`. Merging a PR is how Blue approves a
      merges). It never gets `waits-for-merge`, and, as a draft, it never counts in the merge-order
      check or makes a ready PR wait ("Merge order").
 3. CI runs on Windows. Before marking the PR ready, the builder runs the `pr-reviewer` subagent
-   (`.claude/agents/pr-reviewer.md`, Claude Opus, read-only, no shell) on its own PR. On the first
-   run it gives the reviewer only the PR number, the TLDR and the diff saved to a file; on a later
-   run, the delta since the last run and the previous findings instead of the whole diff ("The
-   review loop" below). Never its own reasoning.
+   (`.claude/agents/pr-reviewer.md`, Claude Opus, read-only, no shell) on its own PR. On the first run it gives the reviewer only the PR number, the TLDR, the diff saved to a file
+   and the facts (`pr-facts.js`); on a delta run, the delta since the last run and the previous
+   findings; on the final run, what "The review loop" below says. Never its own reasoning.
    - If the subagent isn't loaded (agent files load only when a session starts; ask Claude to list its subagents), run a fresh Opus agent with read tools only and the body of `pr-reviewer.md` as its instructions, and say so in
      the comment and the TLDR. If neither is possible, the PR stays a draft as
      `NOT READY: review not run (<reason>)` until a later session runs it (for a runner PR, the
@@ -231,7 +230,7 @@ something, append it to `docs/DECISIONS.md`. Merging a PR is how Blue approves a
      runner fire that runs `pr-reviewer` runs them too. Their reports go in the run 1 comment, each
      under its own heading, with the same edits before posting. Their high and medium findings join
      the one fix batch, and the builder passes them to `pr-reviewer`'s run 2 with its own as the
-     previous findings, so it says whether each is fixed; their low findings go to Follow-ups. They
+     previous findings, so it says whether each is fixed (if run 2 is the final run, the builder answers each in the TLDR); their low findings go to Follow-ups. They
      never replace `pr-reviewer` and don't count toward the run cap. Only `security-reviewer` runs
      again, as the **final security check** (D-156): a PR touching a sensitive area is
      `READY TO MERGE` only once a fresh run over its whole diff, on its latest head, finds no high
@@ -241,7 +240,7 @@ something, append it to `docs/DECISIONS.md`. Merging a PR is how Blue approves a
      its way after the second (an open finding, a later push, a spent run cap) keeps the PR
      `NOT READY: final security check` for Blue. If one isn't loaded, the fallback
      above applies with its file's body.
-   - **Codex's pass is required** (Blue, 2026-11-22; "Hard rules" item 9). Since Codex was linked to
+   - **Codex's pass is required** ("Hard rules" item 9). Since Codex was linked to
      the agent account (BLUE-CHECKLIST.md step 16, 2026-10-20), it reviews agent PRs automatically
      when one is opened for review or marked ready. Its pass, from `chatgpt-codex-connector[bot]` only, is either a 👍 (+1)
      reaction on the PR given after the latest head was pushed (or before it, if every later commit
@@ -334,7 +333,7 @@ something, append it to `docs/DECISIONS.md`. Merging a PR is how Blue approves a
 
 ### The review loop
 
-Adopted 2026-10-21 (docs/DECISIONS.md, after docs-only PR #46 took 31 review runs). Every PR follows it, including the builder's own fixes.
+Adopted 2026-10-21 (docs/DECISIONS.md). Every PR follows it, including the builder's own fixes.
 
 - **One scope per PR.** The PR's stated scope is what its TLDR's "What and why" says it does.
   Problems outside it become follow-ups, never more commits in that PR. A PR may bundle up to 5
@@ -409,10 +408,9 @@ Adopted 2026-10-21 (docs/DECISIONS.md, after docs-only PR #46 took 31 review run
   reasoning, given the TLDR and `node scripts/pr-facts.js <PR>` from `main`'s copy
   (`.claude/agents/pr-reviewer.md`, "The final run"; if the script fails or prints nothing,
   `NOT READY: facts not read (<its FAILED line>)`). It replaces the last delta run, within the
-  caps: run 1, which gets the same facts, clears a PR when it leaves nothing open; a clean delta
-  run is followed by the final run, or, with no run left, by "One small last fix". Earlier
+  caps: run 1, which gets the same facts, clears a PR when it leaves nothing open; a clean delta run is followed by the final run, and the last run allowed is always one, never an extra. Earlier
   findings reach it only as the TLDR's answers. A commit that only merges `main` keeps it unless
-  `main` changed a file the PR changes (stricter than "Merging `main`"). It applies wherever a PR
+  `main` changed a file the PR changes. It applies wherever a PR
   is marked ready or ready again, and beside a sensitive PR's final security check. It blocks
   only for what Blue or a worker would notice within a week and the TLDR doesn't tell him; a high
   or security finding keeps its rule.
@@ -423,7 +421,7 @@ Adopted 2026-10-21 (docs/DECISIONS.md, after docs-only PR #46 took 31 review run
   run 5), the builder doesn't ask Blue how to proceed (Blue, 2026-11-25; docs/DECISIONS.md, D-090):
   it decides, as "One small last fix" below says, and writes its diagnosis and choice in the PR, so
   the PR neither spirals nor waits.
-  - **One small last fix** (D-090; it replaces the 2026-11-24 proposal, D-084 to D-086): after the
+  - **One small last fix** (D-090): after the
     last run allowed, the builder chooses, without asking Blue, and marks its choice
     `🤖 Claude decided:` in the TLDR. (a) One more small fix of the open findings (a few lines, in
     files the PR already changes) in one push, with one extra delta run on it. (b) Answer each open
@@ -437,7 +435,8 @@ Adopted 2026-10-21 (docs/DECISIONS.md, after docs-only PR #46 took 31 review run
     as `NOT READY: review cap reached (<findings>)`, with no more runs, and Blue sees it in the
     evening list. A CRITICAL finding follows "How a CRITICAL finding is handled" instead.
 - **Merging `main`** to resolve a conflict needs no new review unless the merge changed content
-  beyond the conflict.
+  beyond the conflict, or `main` changed a file the PR changes after its final run (then a new
+  final run; with no run left, `NOT READY: review cap reached (final run needed after a main merge)`).
 - **No formatting-only commits** (rewraps, reflowed lines) after the first review.
 - **No pushes after the PR is marked ready**, except the four in "How work flows" step 5.
 
@@ -514,8 +513,7 @@ any order.
 - **The sweeper.** Every 6 hours by default, hourly on the days docs/SWEEPER.md "Schedule" names,
   and once by hand when Blue tells his main chat that 3 or more PRs merged (never on a push to
   `main`: Blue removed that trigger on 2026-11-28), the PR sweeper (docs/SWEEPER.md) merges
-  `main` into each conflicting `claude/` and `codex/` PR (Codex's, by D-092, Blue, 2026-11-27, as
-  docs/SWEEPER.md says) and clears every `waits-for-merge` wait whose blocker is merged or closed. Its Job E also moves a PR whose building
+  `main` into each conflicting `claude/` and `codex/` PR (Codex's by D-092) and clears every `waits-for-merge` wait whose blocker is merged or closed. Its Job E also moves a PR whose building
   session has ended through its remaining builder steps to ready ("Who waits" above).
 
 ### Never
@@ -712,8 +710,7 @@ listeners · CI workflows, `.github/`, `.claude/`, repository settings · this f
 
 ### Agent-account pacing
 
-Adopted 2026-11-23 (docs/DECISIONS.md; a hard rule). Blue's numbers, not GitHub's, so the agent
-account stays clear of GitHub's abuse detection.
+Adopted 2026-11-23 (docs/DECISIONS.md; a hard rule).
 
 - **Budget.** Per agent account (today `ABlueAgent`), across every session, routine and Mako pane
   using it: at most 24 pushes and at most 120 GitHub writes (pushes, comments, PR and issue changes,

@@ -971,7 +971,7 @@ if (sharedBlocks.length > 0) {
   const dec = read('docs', 'DECISIONS.md');
   assert(agents.includes('**The run that clears a PR is a full, fresh look** (D-173; Blue, 2026-12-22: "Yes, start both")')
     && agents.includes('the whole diff on the final head, by an agent that saw no earlier run and none of the builder\'s reasoning')
-    && agents.includes('It replaces the last delta run, within the caps: run 1, which gets the same facts, clears a PR when it leaves nothing open; a clean delta run is followed by the final run, or, with no run left, by "One small last fix".')
+    && agents.includes('It replaces the last delta run, within the caps: run 1, which gets the same facts, clears a PR when it leaves nothing open; a clean delta run is followed by the final run, and the last run allowed is always one, never an extra.')
     && agents.includes('Earlier findings reach it only as the TLDR\'s answers.')
     && agents.includes('A commit that only merges `main` keeps it unless `main` changed a file the PR changes')
     && agents.includes('It applies wherever a PR is marked ready or ready again, and beside a sensitive PR\'s final security check.')
@@ -981,7 +981,7 @@ if (sharedBlocks.length > 0) {
   assert(agents.includes("`node scripts/pr-facts.js <PR>` from `main`'s copy")
     && agents.includes("if the script fails or prints nothing, `NOT READY: facts not read (<its FAILED line>)`)")
     && reviewer.includes('**No facts, no final run.**'), 'the facts come from main\'s copy of the script, and missing facts stop the final run');
-  assert(flatOf(read('docs', 'SWEEPER.md')).includes('but was a delta run: run the final run before marking ready (AGENTS.md "The review loop", D-173'),
+  assert(flatOf(read('docs', 'SWEEPER.md')).includes('but was a delta run, or `main` changed a file the PR changes since its final run: run the final run before marking ready (AGENTS.md "The review loop", D-173'),
     'the sweeper\'s Job E runs the final run before marking a PR ready');
   assert(reviewer.includes('## The final run: one full, fresh look') && reviewer.includes('**Read the TLDR\'s claims last.**')
     && reviewer.includes('A ticked box, a "done" or a passing-test line is a claim, not evidence')
