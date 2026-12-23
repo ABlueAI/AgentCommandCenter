@@ -174,7 +174,7 @@ The following was the binding authorization state while §§ 3–11 were researc
 reviews were run. It is **superseded, not reinterpreted**, and is retained because the evidence in this
 record was gathered under it.
 
-Quoted verbatim from `BLUE-HELM-MASTER-STATUS.md` as it read at base `main`
+Quoted verbatim from `docs/history/BLUE-HELM-MASTER-STATUS.md` as it read at base `main`
 `7a102a2498cb48fdc168e20503741509c5daefd3`:
 
 > Cross-provider pane-status indicators still have no Blue verdict, so that separate subsystem remains
@@ -189,7 +189,7 @@ Corroborating verbatim text from the same file's remaining-work entry as it then
 
 At the time those lines were written into this record, this file was the second of those three
 preconditions and the third did not exist. Both statements have since been superseded in
-`BLUE-HELM-MASTER-STATUS.md` by the same commit that records the verdict here.
+`docs/history/BLUE-HELM-MASTER-STATUS.md` by the same commit that records the verdict here.
 
 **The Dockview ADOPT verdict does not apply here, and was not used.** Dockview's own record states the
 boundary verbatim — "keep pane-status indicators separate" — and `AGENTS.md` requires one record and one
@@ -1673,8 +1673,8 @@ The evidence in §§ 3–11, the four review outcomes (three `VERDICT: FAIL`, th
 specified, built, reviewed across four revisions ending in an independent `VERDICT: PASS`, merged into
 `main` at `7afd945314fc3d4430b9030ef3b2a33b1acd1feb`, and closed out at
 `4e6787f6dbafb482138ac4623654aa6bb63e997c`. Its records are
-`docs/PROTOTYPE-EVIDENCE-pane-status-claude-hook.md` (revision 4) and
-`docs/BUILDER-HANDOFF-pane-status-prototype-a-claude.md`.
+`docs/history/PROTOTYPE-EVIDENCE-pane-status-claude-hook.md` (revision 4) and
+`docs/history/BUILDER-HANDOFF-pane-status-prototype-a-claude.md`.
 
 **The `PROTOTYPE` verdict authorized the completed bounded experiment and nothing more.** It never
 authorized production, and this amendment does **not** rewrite it as though it had always meant
@@ -1739,7 +1739,7 @@ Binding preconditions, carried forward:
 * **The unexplained four-turn use against a three-turn authorization must be resolved, or enforceable
   turn accounting must be implemented first.** Experiment A recorded four model turns against three
   authorized and never established the origin of the extra prompt cycle
-  (`docs/PROTOTYPE-EVIDENCE-pane-status-claude-hook.md` § 3.4).
+  (`docs/history/PROTOTYPE-EVIDENCE-pane-status-claude-hook.md` § 3.4).
 * **No additional live run may occur merely to gather convenient evidence.** A paid run requires a
   question it is the only way to answer, declared before the run.
 
@@ -1774,7 +1774,7 @@ into a single "the badge works" claim is wrong.
 Experiment A established as a negative security result that the pane token authenticates **possession
 of the pane environment**, not **reporter identity**: any descendant of the pane's PTY can read the
 token and submit a forged allowlisted event
-(`docs/PROTOTYPE-EVIDENCE-pane-status-claude-hook.md` § 5.1). The badge is therefore **advisory, not
+(`docs/history/PROTOTYPE-EVIDENCE-pane-status-claude-hook.md` § 5.1). The badge is therefore **advisory, not
 authenticated truth**.
 
 **That residual is accepted only while pane status is advisory and human-facing.**

@@ -252,6 +252,10 @@ function front(job, date, ranAt, late, github, clock) {
 
 const bullets = (lines, none) => (lines.length ? capped(lines).map((l) => `- ${l}`) : [`- ${none}`]);
 
+function lateLine(job, clock, firstTry, ranAt) {
+  return `Late (Mako was not running at ${jobTime(job)}); ran at ${hhmm(clock, Number.isFinite(firstTry) ? firstTry : ranAt)}.`;
+}
+
 // -> the note's text. gh: readGitHub's answer for merges since the last evening summary.
 function briefText({ date, ranAt, scheduled, gh, usage, clock, firstTry, tries }) {
   const job = JOBS.brief;
@@ -260,14 +264,16 @@ function briefText({ date, ranAt, scheduled, gh, usage, clock, firstTry, tries }
   const late = (Number.isFinite(firstTry) ? firstTry : ranAt) - scheduled > LATE_AFTER_MS;
   const out = front(job, date, ranAt, late, gh.ok ? 'ok' : gh.error, clock);
   out.push(`# Morning brief, ${date}`, '');
-  if (late) out.push(`Late (Mako was not running at ${jobTime(job)}); ran at ${hhmm(clock, Number.isFinite(firstTry) ? firstTry : ranAt)}.`, '');
-  if (tries > 1) out.push(`Written at ${hhmm(clock, ranAt)}, after ${tries} tries (GitHub could not be read at first).`, '');
   if (!gh.ok) {
-    // Never an empty brief: the failure is the first line, with its code.
+    // Never an empty brief: the failure is the first line, with its code (issue #720: no "could not
+    // be read at first" line before it, which would suggest a later try worked).
     out.push(`GitHub could not be read (${gh.error}${gh.status ? `, HTTP ${gh.status}` : ''}) after ${GITHUB_TRIES} tries ${RETRY_MS / MINUTE} minutes apart: what merged and what waits on you are unknown, not empty. Delete this note to run the brief again.`);
+    if (late) out.push(lateLine(job, clock, firstTry, ranAt));
     out.push(usageLine(usage, ranAt, clock), '');
     return out.join('\n');
   }
+  if (late) out.push(lateLine(job, clock, firstTry, ranAt), '');
+  if (tries > 1) out.push(`Written at ${hhmm(clock, ranAt)}, after ${tries} tries (GitHub could not be read at first).`, '');
   const c = classify(gh.open);
   out.push(firstThing(c));
   out.push(usageLine(usage, ranAt, clock), '');
@@ -290,12 +296,15 @@ function summaryText({ date, ranAt, scheduled, gh, oss, clock, firstTry, tries }
   const late = (Number.isFinite(firstTry) ? firstTry : ranAt) - scheduled > LATE_AFTER_MS;
   const out = front(job, date, ranAt, late, gh.ok ? 'ok' : gh.error, clock);
   out.push(`# Evening summary, ${date}`, '');
-  if (late) out.push(`Late (Mako was not running at ${jobTime(job)}); ran at ${hhmm(clock, Number.isFinite(firstTry) ? firstTry : ranAt)}.`, '');
-  if (tries > 1) out.push(`Written at ${hhmm(clock, ranAt)}, after ${tries} tries (GitHub could not be read at first).`, '');
   if (!gh.ok) {
-    out.push(`GitHub could not be read (${gh.error}${gh.status ? `, HTTP ${gh.status}` : ''}) after ${GITHUB_TRIES} tries ${RETRY_MS / MINUTE} minutes apart: what merged and what is blocked are unknown, not empty. Delete this note to run the summary again.`, '');
+    // The failure is the first line, as in the brief (issue #720).
+    out.push(`GitHub could not be read (${gh.error}${gh.status ? `, HTTP ${gh.status}` : ''}) after ${GITHUB_TRIES} tries ${RETRY_MS / MINUTE} minutes apart: what merged and what is blocked are unknown, not empty. Delete this note to run the summary again.`);
+    if (late) out.push(lateLine(job, clock, firstTry, ranAt));
+    out.push('');
     return out.join('\n');
   }
+  if (late) out.push(lateLine(job, clock, firstTry, ranAt), '');
+  if (tries > 1) out.push(`Written at ${hhmm(clock, ranAt)}, after ${tries} tries (GitHub could not be read at first).`, '');
   const c = classify(gh.open);
   out.push(`${gh.merged.length} PR${gh.merged.length === 1 ? '' : 's'} merged since the morning brief; ${c.blocked.length} blocked.`, '');
   out.push('## Merged today', ...bullets(gh.merged.map(prLine), 'none'));
@@ -349,7 +358,7 @@ function createDailyNotes(deps) {
   const clock = d.clock || LOCAL_CLOCK;
   const log = typeof d.log === 'function' ? d.log : () => {};
   const fetchImpl = d.fetch;
-  const failures = new Map(); // job id -> { date, at, reason, detail }
+  const failures = new Map(); // job id -> { date, at, reason, detail, attempts, firstAt }
   const running = new Set();
   const loggedUnreadable = new Set();
   let seq = 0;
@@ -500,18 +509,20 @@ function createDailyNotes(deps) {
       if (ns.state !== 'absent') { failures.delete(id); continue; }
       const retry = samePrior && samePrior.reason === 'github' ? samePrior : null;
       const attempt = retry ? retry.attempts + 1 : 1;
-      const firstTry = retry ? retry.firstAt : now;
+      // The day's first try, whatever failed before (issue #720): a vault write that fails at 7:30
+      // and works at 7:40 is not late, because Mako was running at 7:30.
+      const firstTry = samePrior && Number.isFinite(samePrior.firstAt) ? samePrior.firstAt : now;
       running.add(id);
       try {
         const r = await runJob(v.root, job, occ, now, attempt, firstTry);
         if (r.ok) failures.delete(id);
         else if (r.retry) failures.set(id, { date: occ.date, at: now, reason: r.reason, detail: r.detail, attempts: attempt, firstAt: firstTry });
         else {
-          failures.set(id, { date: occ.date, at: now, reason: r.reason, detail: r.detail, attempts: 0 });
+          failures.set(id, { date: occ.date, at: now, reason: r.reason, detail: r.detail, attempts: 0, firstAt: firstTry });
           log(`[daily-notes] REFUSED: the ${occ.date} ${job.name.toLowerCase()} was not saved (${r.reason}: ${r.detail})`);
         }
       } catch (e) {
-        failures.set(id, { date: occ.date, at: now, reason: 'internal-error', detail: errCode(e), attempts: 0 });
+        failures.set(id, { date: occ.date, at: now, reason: 'internal-error', detail: errCode(e), attempts: 0, firstAt: firstTry });
         log(`[daily-notes] REFUSED: the ${occ.date} ${job.name.toLowerCase()} failed (internal-error: ${errCode(e)})`);
       } finally {
         running.delete(id);

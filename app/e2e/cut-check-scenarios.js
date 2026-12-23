@@ -58,7 +58,10 @@ const EXPECTED_MAIN_ERRORS = [/^\[main error\] \[audio-permission\] denied check
 // selected. A test profile has no gh sign-in, so Mako says so once per repository by design (the
 // failure is cached for 5 minutes) and the list works without it. Only that exact line is excused,
 // and only once per repository: a repeat is reported by mainErrors() like any other line.
-const NO_PR_DATA = /^\[main error\] \[TIMING \+\d+ms\] agent-prs: GitHub PR data unavailable for ([^\s()]+) \([^\r\n]*\); the agent list shows branches and marks nothing finished or ready for review$/;
+// A test profile has no gh sign-in, and its repositories have no origin on github.com: main says once
+// per repository what of the PR data it could not read (fix four, item 3, main.js fetchAgentPrsWithoutGh).
+// Only the reason a test repository gives (no fetched default branch, GitHub unreachable) is excused.
+const NO_PR_DATA = /^\[main error\] \[TIMING \+\d+ms\] agent-prs: PR data for ([^\s()]+) is incomplete: [^\r\n]* \(git: (?:ok|no-default-branch, [^;\r\n]*); GitHub: network-error\)$/;
 // Wait until at least `count` links were handed to the stub (or 5 seconds pass), and return them all.
 async function waitForOpened(opened, count) {
   const end = Date.now() + 5000;
