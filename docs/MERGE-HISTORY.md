@@ -53,12 +53,12 @@ pull request #N from owner/branch". GitHub puts the PR title on the first line o
 body when its merge message includes it, so such a merge gets its title and, from a `Sxx:` title, its
 plan session. This repository's merge commits carry no body (checked 2026-11-25 on #225 and #282), so
 here the session comes from a branch named like `claude/s62-…`, and the rest go under `other` until a
-caller supplies their titles (for example from GitHub, which S18 would wire). Other merges (a local
+caller supplies their titles (app/brain-right.js, S18, gives them from GitHub's public API). Other merges (a local
 `main` merge, for instance) are skipped and counted, each with its subject, commit and index; output in another format (the
 earlier tab-separated one, or a log read without `-z`) refuses the whole log with the index of the
 record that broke it. Squash
 and rebase merges have no merge commit and aren't seen; this repository uses merge commits. No GitHub token or network call is needed. Running git, and when to do it, is left to the
-caller: the brain tab's history (S18) wires it.
+caller: app/brain-right.js (S18, behind the `brain-right-read` channel) runs it on `origin/main` with no fetch at most every 5 minutes, reads GitHub's public API with no token at most every 30, records both here, and the brain tab's "Right now" lists the last 7 days.
 
 ## The tree
 

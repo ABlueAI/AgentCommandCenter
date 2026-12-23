@@ -10,6 +10,12 @@
   //   * silence = no PTY output for the pane (the app calls noteOutput on every chunk);
   //   * a failed try = a `failed` pane status (Claude Code's StopFailure hook: the turn ended on an
   //     error). The count goes back to 0 when a turn ends normally (`turn ended`) or the pane is idle;
+  //   * a recovered pane = one still `working`, and fresh, more than RECOVERED_MS after its retry began.
+  //     A `working` status ages into a stale unknown 2 minutes after the last hook event
+  //     (pane-status-freshness.js), so a fresh `working` past 3 minutes proves a later hook event: a
+  //     tool call (PreToolUse or PostToolUse) after the retry. It stops showing "stalled · N failed
+  //     tries" then; the count stays, so one more failure stalls it again at once, and a normal turn
+  //     end or idle still resets it (the follow-up to issue #463, item 4 of worker A's stored queue, 2026-12-23);
   //   * a usage stop = a 5-hour or weekly window at 100% or more whose reset is still ahead (S11's
   //     usage figures); a pane that is then silent for a minute, or failed, is waiting for the reset.
   //
@@ -19,6 +25,8 @@
   const SILENCE_MS = 20 * 60 * 1000;
   const FAILED_TRIES = 5;
   const USAGE_SILENCE_MS = 60 * 1000;
+  // Longer than pane status's 2-minute stale window (MAX_NONTERMINAL_STALE_MS), with a minute's margin.
+  const RECOVERED_MS = 3 * 60 * 1000;
 
   // The later reset of the windows that are full (>= 100%) and not yet reset, in ms; else null.
   function usageResetMs(usage, nowMs) {
@@ -39,7 +47,8 @@
 
   /**
    * One pane -> { kind: 'usage-wait' | 'stalled', text } or null.
-   * p: { state, lastOutputMs, failedTries }, nowMs, resetMs (from usageResetMs).
+   * p: { state, lastOutputMs, failedTries, recovered }, nowMs, resetMs (from usageResetMs).
+   * recovered: the pane's new turn has clearly worked since its last failed try (see the top).
    */
   function classify(p, nowMs, resetMs) {
     if (!p || typeof p.state !== 'string') return null;
@@ -48,7 +57,7 @@
     if (resetMs !== null && resetMs !== undefined && ((p.state === 'working' && silentMs >= USAGE_SILENCE_MS) || p.state === 'failed')) {
       return { kind: 'usage-wait', text: `waiting for reset at ${hhmm(resetMs)}` };
     }
-    if (tries >= FAILED_TRIES && (p.state === 'failed' || p.state === 'working')) {
+    if (tries >= FAILED_TRIES && (p.state === 'failed' || (p.state === 'working' && p.recovered !== true))) {
       return { kind: 'stalled', text: `stalled · ${tries} failed tries` };
     }
     if (p.state === 'working' && silentMs >= SILENCE_MS) {
@@ -60,20 +69,20 @@
   /**
    * deps: { doc, getHead(paneId) -> the pane's header element or null, now() -> ms, log(line) }
    * Returns { noteView(view), noteOutput(paneId), setUsage(result), forget(paneId), failedTries(paneId),
-   *           tick() -> Map }.
+   *           recovered(paneId), tick() -> Map }.
    */
   function createStallWatch(deps) {
     if (!deps || !deps.doc || typeof deps.getHead !== 'function') throw new Error('stall-watch: deps-missing');
     const { doc } = deps;
     const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
     const log = typeof deps.log === 'function' ? deps.log : () => {};
-    const panes = new Map(); // paneId -> { state, lastOutputMs, failedTries }
+    const panes = new Map(); // paneId -> { state, lastOutputMs, failedTries, workingSinceMs, recovered }
     let usage = null;
     let paintFailedLogged = false;
 
     function entry(paneId) {
       let p = panes.get(paneId);
-      if (!p) { p = { state: null, lastOutputMs: now(), failedTries: 0 }; panes.set(paneId, p); }
+      if (!p) { p = { state: null, lastOutputMs: now(), failedTries: 0, workingSinceMs: null, recovered: false }; panes.set(paneId, p); }
       return p;
     }
 
@@ -84,11 +93,17 @@
       // Blue is away, so without this a waiting pane would drop out after 2 minutes.
       if (view.state === 'unknown' && view.reason === 'stale') return false;
       const p = entry(view.paneId);
-      if (view.state === p.state) return false;
-      if (view.state === 'failed') p.failedTries += 1;
-      else if (view.state === 'turn ended' || view.state === 'idle') p.failedTries = 0;
+      if (view.state === p.state) {
+        // The heartbeat republishes a fresh `working` every few seconds: past RECOVERED_MS since the
+        // retry began, the new turn has clearly worked (see the top).
+        if (view.state === 'working' && p.failedTries > 0 && !p.recovered && p.workingSinceMs !== null
+          && now() - p.workingSinceMs > RECOVERED_MS) { p.recovered = true; return true; }
+        return false;
+      }
+      if (view.state === 'failed') { p.failedTries += 1; p.recovered = false; }
+      else if (view.state === 'turn ended' || view.state === 'idle') { p.failedTries = 0; p.recovered = false; }
       // Silence is counted from when the pane started working, or from its last output since.
-      if (view.state === 'working' && p.state !== 'working') p.lastOutputMs = now();
+      if (view.state === 'working' && p.state !== 'working') { p.lastOutputMs = now(); p.workingSinceMs = now(); }
       p.state = view.state;
       return true;
     }
@@ -97,6 +112,9 @@
     function forget(paneId) { return panes.delete(paneId); }
     // Issue #463: the brain tab reads the same count, so both tabs stall a pane at the same try.
     function failedTries(paneId) { const p = panes.get(paneId); return p ? p.failedTries : 0; }
+    // The brain tab reads this too, and app.js repaints the headers when noteView reports a recovery,
+    // so both tabs clear a recovered pane's Stalled on the same view.
+    function recovered(paneId) { const p = panes.get(paneId); return p ? p.recovered === true : false; }
 
     function paint(paneId, shown) {
       // A null header is normal (the pane isn't in the page right now); a throw goes to tick's log.
@@ -129,10 +147,10 @@
       return out;
     }
 
-    return { noteView, noteOutput, setUsage, forget, failedTries, tick };
+    return { noteView, noteOutput, setUsage, forget, failedTries, recovered, tick };
   }
 
-  const api = { SILENCE_MS, FAILED_TRIES, USAGE_SILENCE_MS, usageResetMs, hhmm, classify, createStallWatch };
+  const api = { SILENCE_MS, FAILED_TRIES, USAGE_SILENCE_MS, RECOVERED_MS, usageResetMs, hhmm, classify, createStallWatch };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.ccStallWatch = Object.freeze(api);
 })(typeof window !== 'undefined' ? window : globalThis);
