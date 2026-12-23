@@ -1,6 +1,6 @@
 # Historical records
 
-Finished records, moved here unchanged from `docs/` and the repository root by A1's findings A1-1, A1-2, A1-6 and A1-9 (docs/audits/A1-scoped-audit-2026-12.md; D-130). AGENTS.md "History": read them for background, do not recreate their ceremonies. Links inside them still point where they pointed when written.
+Finished records, moved here unchanged from `docs/` and the repository root by A1's findings A1-1, A1-2, A1-6 and A1-9 (docs/audits/A1-scoped-audit-2026-12.md; D-130). AGENTS.md "History": read them for background, do not recreate their ceremonies. Their text is unchanged, except that PR #797 re-pointed 16 relative links that the move left broken, each to its new depth, so they open again (`app/history-links.test.js` checks every relative link here). Three absolute `D:/` paths in BUILDER-HANDOFF-mako-taskbar-identity.md point into a worktree on Blue's PC as it was then, and are left as written.
 
 ## Blue Helm status and chat handoffs (A1-2)
 
