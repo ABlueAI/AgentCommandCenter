@@ -48,13 +48,14 @@ function listFiles(dir, prefix = '') {
   return out;
 }
 
-let failures = 0;
+let passed = 0, failed = 0;
 function check(name, fn) {
   try {
     fn();
+    passed += 1;
     console.log(`  ok - ${name}`);
   } catch (err) {
-    failures += 1;
+    failed += 1;
     console.error(`  FAIL - ${name}\n    ${err.message}`);
   }
 }
@@ -68,11 +69,42 @@ check('the pin names the decided commit and folder', () => {
   assert.ok(Object.keys(pin.files).length > 0, 'the pin lists no files');
 });
 
+// Git's tree object for a folder: entries sorted as git sorts them (a folder compares as its name
+// plus "/"), each `<mode> <name>\0<20-byte hash>`. Hashing the tree built from the pin's file
+// list gives one value, `pin.folderTree`, that anyone can compare with upstream:
+// `git rev-parse 4f2dbb67e64969a9a30ab00742f2d55d66ddec2b:.claude/skills/ui-ux-pro-max`.
+function gitTreeHash(files) {
+  const here = new Map();
+  for (const [rel, sha] of Object.entries(files)) {
+    const [head, ...rest] = rel.split('/');
+    if (rest.length) {
+      if (!here.has(head)) here.set(head, { dir: {} });
+      here.get(head).dir[rest.join('/')] = sha;
+    } else {
+      here.set(head, { sha });
+    }
+  }
+  const entries = [...here].map(([name, v]) => (v.dir
+    ? { name, key: name + '/', mode: '40000', sha: gitTreeHash(v.dir) }
+    : { name, key: name, mode: '100644', sha: v.sha }));
+  entries.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const body = Buffer.concat(entries.map((e) => Buffer.concat([Buffer.from(`${e.mode} ${e.name}\0`), Buffer.from(e.sha, 'hex')])));
+  return crypto.createHash('sha1').update(`tree ${body.length}\0`).update(body).digest('hex');
+}
+
+check('the pinned file list is exactly upstream\'s folder tree at the pin', () => {
+  // Every upstream file at the pin is mode 100644 (checked when the pin was written).
+  assert.strictEqual(gitTreeHash(pin.files), pin.folderTree,
+    'app/ui-ux-pro-max-pin.json\'s files no longer hash to upstream\'s tree');
+  assert.strictEqual(pin.folderTree, 'd69b734e576aa6b430bc11a435aa11d29bc92c8e',
+    'the folder tree differs from upstream 4f2dbb6\'s .claude/skills/ui-ux-pro-max');
+});
+
 check('the folder holds exactly the pinned files, nothing added or missing', () => {
   assert.ok(fs.existsSync(skillDir), `${pin.folder} is missing`);
   const have = listFiles(skillDir).sort();
   const want = Object.keys(pin.files).sort();
-  const extra = have.filter((f) => !pin.files[f]);
+  const extra = have.filter((f) => !Object.hasOwn(pin.files, f));
   const missing = want.filter((f) => !have.includes(f));
   assert.deepStrictEqual({ extra, missing }, { extra: [], missing: [] });
 });
@@ -113,9 +145,20 @@ check('the licence is upstream\'s MIT text, credited in THIRD-PARTY-NOTICES.md',
 check('the plugin, command-line tool and stack parts are not installed', () => {
   // docs/DESIGN-BRIEF-1.1.md section 10: "its plugin, command-line tool and `stack` folder are
   // never installed" (upstream's top-level `.claude-plugin/`, `cli/` and `stack/`).
-  for (const name of ['.claude-plugin', 'cli', 'stack', '.mcp.json', 'skill.json']) {
-    assert.ok(!fs.existsSync(path.join(skillDir, name)), `${name} is inside the skill folder`);
-    assert.ok(!fs.existsSync(path.join(repoRoot, '.claude', 'skills', name)), `${name} is in .claude/skills/`);
+  // The skill folder itself is covered by the exact file-set check; these are where a copy of
+  // upstream's other parts would land.
+  for (const dir of [repoRoot, path.join(repoRoot, '.claude'), path.join(repoRoot, '.claude', 'skills')]) {
+    for (const name of ['.claude-plugin', 'skill.json']) {
+      assert.ok(!fs.existsSync(path.join(dir, name)), `${path.relative(repoRoot, path.join(dir, name))} exists`);
+    }
+  }
+  for (const name of ['cli', 'stack']) {
+    assert.ok(!fs.existsSync(path.join(repoRoot, '.claude', 'skills', name)), `.claude/skills/${name} exists`);
+  }
+  const commands = path.join(repoRoot, '.claude', 'commands');
+  if (fs.existsSync(commands)) {
+    const named = fs.readdirSync(commands).filter((f) => /ui-ux-pro-max/i.test(f));
+    assert.deepStrictEqual(named, [], 'a .claude/commands entry installs the plugin\'s command');
   }
 });
 
@@ -125,7 +168,16 @@ check('the scripts the skill runs stay offline and start no process', () => {
   // adds one has to be scanned again, so this fails until the test is changed on purpose.
   const scripts = Object.keys(pin.files).filter((f) => f.startsWith('scripts/') && !f.startsWith('scripts/tests/') && f.endsWith('.py'));
   assert.ok(scripts.length > 0, 'no shipped scripts found');
-  const banned = /\b(?:import\s+(?:socket|subprocess|requests|http|ftplib|smtplib|asyncio)\b|from\s+(?:socket|subprocess|requests|http|ftplib|smtplib)\b|urllib\.request|urlopen|os\.system|os\.popen|os\.exec|__import__|\beval\(|\bexec\()/;
+  // A tripwire for the next pin, not the gate: a re-pin is scanned again by hand (docs/decisions/
+  // OSS-ui-ux-pro-max.md). It matches a banned module anywhere on an import line, and the calls.
+  const MODULES = 'socket|subprocess|requests|http|urllib3|ssl|ftplib|smtplib|asyncio|multiprocessing|importlib|pty|ctypes|webbrowser|telnetlib|xmlrpc';
+  const banned = new RegExp(`^\\s*(?:from\\s+\\S+\\s+)?import\\s+.*\\b(?:${MODULES})\\b|^\\s*from\\s+(?:${MODULES})\\b|^\\s*from\\s+urllib\\s+import\\s+.*\\brequest\\b|^\\s*from\\s+os\\s+import\\s+.*\\b(?:system|popen|spawn\\w*|exec\\w*|startfile)\\b|urllib\\.request|urlopen|os\\.(?:system|popen|spawn|exec|startfile)|__import__|\\beval\\(|\\bexec\\(`);
+  const planted = ['import json, subprocess', 'from urllib import request', 'from os import system',
+    'os.spawnv(0, "x", [])', 'import importlib', 'from asyncio import run', 'import urllib.request as r', 'x = eval("1")'];
+  const missed = planted.filter((line) => !banned.test(line));
+  assert.deepStrictEqual(missed, [], 'the tripwire misses planted forms');
+  assert.ok(!banned.test('from urllib.parse import parse_qs, quote_plus, urlsplit') && !banned.test('import json'),
+    'the tripwire flags the standard-library imports the scripts really use');
   const hits = [];
   for (const rel of scripts) {
     readLf(path.join(skillDir, rel)).toString('utf8').split('\n').forEach((line, i) => {
@@ -140,7 +192,5 @@ check('Python caches inside the skill are ignored by git', () => {
   assert.ok(ignore.includes('__pycache__/'), '.gitignore lacks __pycache__/');
 });
 
-if (failures) {
-  console.error(`${failures} check(s) failed`);
-  process.exit(1);
-}
+process.stdout.write(`\nui-ux-pro-max-pin: ${passed} passed, ${failed} failed\n`);
+if (failed) process.exit(1);

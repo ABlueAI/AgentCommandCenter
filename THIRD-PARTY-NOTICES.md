@@ -124,7 +124,9 @@ UI UX Pro Max's core skill folder (issue #734, the S14 follow-up; Blue's decisio
 `SKILL.md`: its search command is rooted at the repository instead of `${CLAUDE_PLUGIN_ROOT}`,
 which only a plugin install sets. Upstream's plugin, command-line tool and `stack` folder are not
 installed. `app/ui-ux-pro-max-pin.test.js` checks each file's git blob hash against
-`app/ui-ux-pro-max-pin.json`, read from upstream's tree at the pin.
+`app/ui-ux-pro-max-pin.json`, read from upstream's tree at the pin. The search command works from
+the repository or worktree root. The verdict, the pin-and-scan and the scanner's results are in
+[docs/decisions/OSS-ui-ux-pro-max.md](docs/decisions/OSS-ui-ux-pro-max.md).
 
 | File | Upstream file | Licence | Copyright | Source (pinned) |
 |---|---|---|---|---|
