@@ -10,28 +10,98 @@
 //      Mako's worktrees root, with no link or junction anywhere between the root and the folder;
 //   2. the folder is registered in the repository's `git worktree list`, and its Git directory is
 //      the repository's own (an agent can't repoint its `.git` file at a Git directory it wrote);
-//   3. no uncommitted or untracked file (files Git ignores are not counted, as in Git's own check);
-//   4. every commit on its HEAD is held by a merged PR: on the remote's default branch, or in the
-//      history of a merged PR's head commit.
+//   3. no submodule, and Git has not locked the worktree;
+//   4. no uncommitted or untracked file, and no file Git ignores other than packages, logs and build
+//      output (a .env, media/, outputs/ or a nested worktree would be lost without a word);
+//   5. every commit on its HEAD is held by a merged PR: on the remote's default branch, or in the
+//      history of a merged PR's head commit;
+//   6. no Mako pane is open in the folder (main says so), no link sits at a path Git tracks (on
+//      Windows), and on Windows no other program holds the folder: it is renamed and named back,
+//      which Windows refuses while a program has it or a file in it open.
 //
 // Then every link or junction inside the folder that Git doesn't track is unlinked on its own,
 // never followed (some agents' node_modules is a junction to the main copy), and Git's own
 // `git worktree remove` runs without its force flag, so Git refuses too if the folder changed
-// after the checks. The branch is never deleted.
+// after the checks. If Git fails, the links are put back when Git kept the folder's record, and
+// what is really left is said: "Partly removed" with the folder's path when Git dropped its record
+// or some of the files. The branch is never deleted.
+//
+// Inside Electron, `fs` treats a .asar file as a folder and keeps it open after reading it, so a
+// folder holding one (any `npm ci` of Electron has default_app.asar) could never be removed: Electron's
+// `original-fs`, the plain Node file system, is used there instead.
 //
 // Every Git call runs with app/git-hardening.js's environment (issue #366): main's environment cut
 // to what Git needs, hooks and the file-system monitor off, and every filter and diff command the
 // worktree's config names emptied, so no program an agent named runs as Mako's main process. Dependencies are injected so every rule is tested in plain node (agent-remove.test.js).
 
 const nodePath = require('path');
-const nodeFs = require('fs');
+// Electron's patched fs opens .asar files as folders and holds them open (see above); original-fs
+// is the plain one. Off Electron (plain node, the tests) there is only `fs`.
+const nodeFs = (process.versions && process.versions.electron) ? require('original-fs') : require('fs');
 const gitHardening = require('./git-hardening');
 
 const MAX_UNMERGED_COMMITS = 1000;   // commits on HEAD not yet on the default branch that are read
 const MAX_WALK_ENTRIES = 500000;     // entries the link walk reads before it refuses
+const SHOWN = 3;                      // names a refusal lists before "and N more"
+// Ignored files Remove may delete: packages, logs and build output, by a path part's name (or, for
+// logs, a name ending in .log). Anything else Git ignores is refused (issue #405, item e).
+const DISPOSABLE_IGNORED = new Set([
+  'node_modules', 'logs', 'dist', 'build', 'out', 'coverage', '.cache', '.parcel-cache', '.next',
+  '.turbo', '__pycache__', '.pytest_cache', '.nyc_output',
+]);
+// Mako's agent list reads merged PRs at most every 5 minutes, and GitHub's own data can lag behind.
+const MERGED_LIST_AGE_TEXT = 'Mako\'s list of merged PRs can be up to 20 minutes old: if its PR merged just now, try again later.';
 
 class Refusal extends Error {}
 function refuse(message) { throw new Refusal(message); }
+function listed(names) {
+  return names.slice(0, SHOWN).join(', ') + (names.length > SHOWN ? `, and ${names.length - SHOWN} more` : '');
+}
+
+/** True when Remove may delete this ignored path (relative, "/" separators, a folder ends in "/"). */
+function isDisposableIgnored(rel) {
+  const parts = String(rel).replace(/\/+$/, '').split('/').filter(Boolean);
+  if (!parts.length) return false;
+  if (parts.some((p) => DISPOSABLE_IGNORED.has(p))) return true;
+  return /\.log$/i.test(parts[parts.length - 1]) || /^npm-debug\.log/i.test(parts[parts.length - 1]);
+}
+
+/**
+ * Windows only: refuses while another program holds the folder or a file in it. The folder is
+ * renamed beside itself and named back at once; Windows refuses the rename while a program has the
+ * folder (a terminal's working folder) or a file in it open without sharing. Off Windows a rename
+ * never fails that way, so nothing is checked.
+ */
+function checkNotHeld(dir, { fsImpl = nodeFs, platform = process.platform } = {}) {
+  if (platform !== 'win32') return;
+  const aside = `${dir}.mako-remove-check`;
+  let present = true;
+  try { fsImpl.lstatSync(aside); } catch (e) { if (e && e.code === 'ENOENT') present = false; else refuse(`Not removed: ${aside} could not be read (${(e && e.code) || 'error'}).`); }
+  if (present) refuse(`Not removed: ${aside} is in the way of Mako's check that no program holds the folder. Remove or rename it, then remove the agent again.`);
+  try { fsImpl.renameSync(dir, aside); }
+  catch (e) {
+    const code = (e && e.code) || 'error';
+    if (['EBUSY', 'EPERM', 'EACCES'].includes(code)) {
+      refuse(`Not removed: another program has the folder or a file in it open (Windows said ${code}). Close any terminal, editor or program open in ${dir}, then remove it again.`);
+    }
+    refuse(`Not removed: Mako could not check that no program holds ${dir} (${code}).`);
+  }
+  try { fsImpl.renameSync(aside, dir); }
+  catch (e) {
+    refuse(`Not removed: Mako renamed the folder to ${aside} to check that no program holds it, and could not name it back (${(e && e.code) || 'error'}). Rename it back to ${dir} by hand.`);
+  }
+}
+
+/** Git's locked worktrees, as real-path keys (`git worktree list --porcelain -z`). */
+function lockedWorktrees(text, key) {
+  const out = new Set();
+  for (const block of String(text || '').split('\0\0')) {
+    const fields = block.split('\0').filter(Boolean);
+    if (!fields.length || !fields[0].startsWith('worktree ')) continue;
+    if (fields.some((f) => f === 'locked' || f.startsWith('locked '))) out.add(key(fields[0].slice(9)));
+  }
+  return out;
+}
 
 /** True when `child` is strictly inside `root` (both absolute and already real paths). */
 function isStrictlyInside(root, child, pathImpl = nodePath) {
@@ -84,37 +154,75 @@ async function findLinks(dir, { fsImpl = nodeFs, pathImpl = nodePath, maxEntries
   return links;
 }
 
-/** Unlink one link or junction itself; the folder it points to is never touched. */
+/**
+ * Unlink one link or junction itself; the folder it points to is never touched. Returns what it
+ * pointed at, so it can be put back if Git's remove fails.
+ */
 function unlinkOnly(abs, { fsImpl = nodeFs, platform = process.platform } = {}) {
   const st = fsImpl.lstatSync(abs);
   if (!st.isSymbolicLink()) refuse(`Not removed: ${abs} stopped being a link during removal, so Mako stopped.`);
+  let target = null;
+  try { target = fsImpl.readlinkSync(abs); } catch { target = null; }   // only needed to put it back
   try { fsImpl.unlinkSync(abs); }
   catch (e) {
     // On Windows a junction or a folder symlink is removed with rmdir, which removes the link only.
     if (platform === 'win32' && e && (e.code === 'EPERM' || e.code === 'EISDIR')) fsImpl.rmdirSync(abs);
     else throw e;
   }
+  return target;
+}
+
+/** Put back links unlinked before a Git remove that failed; returns the ones that could not be. */
+function restoreLinks(worktree, unlinked, { fsImpl = nodeFs, pathImpl = nodePath } = {}) {
+  const failed = [];
+  for (const { rel, target } of unlinked) {
+    const abs = pathImpl.join(worktree, ...rel.split('/'));
+    // 'junction' is what Mako's agents use on Windows, and is ignored elsewhere.
+    try {
+      if (typeof target !== 'string' || !target) throw new Error('target unknown');
+      fsImpl.symlinkSync(target, abs, 'junction');
+    } catch { failed.push(rel); }
+  }
+  return failed;
+}
+
+/** What a failed `git worktree remove` really left: { registered, exists, entries }. */
+function whatIsLeft(worktree, want, { listWorktrees, repoDir, folderKey, realpath, fsImpl = nodeFs }) {
+  let exists = false;
+  let entries = null;
+  try { fsImpl.lstatSync(worktree); exists = true; } catch { exists = false; }
+  if (exists) { try { entries = fsImpl.readdirSync(worktree).length; } catch { entries = null; } }
+  let registered = null;
+  try {
+    registered = (listWorktrees(repoDir) || []).some((w) => {
+      try { return folderKey(realpath(w.path)) === want; } catch { return folderKey(w.path) === want; }
+    });
+  } catch { registered = null; }
+  return { registered, exists, entries };
 }
 
 /**
  * Remove a recorded agent's worktree.
- * deps: { id, repoDir, records, root, git(args, cwd) -> Promise<stdout>, listWorktrees(repoDir) -> [{path}],
- *         mergedHeads: string[] | null, folderKey(p), realpath(p), fsImpl, pathImpl, platform }
- * Returns { ok: true, worktree } or { ok: false, error } (never throws for a refusal).
+ * deps: { id, repoDir, records, root, git(args, cwd, env) -> Promise<stdout>, listWorktrees(repoDir) -> [{path}],
+ *         mergedHeads: string[] | null, folderKey(p), realpath(p), paneInFolder(worktree) -> boolean,
+ *         fsImpl, pathImpl, platform }
+ * Returns { ok: true, worktree } or { ok: false, error, partly? } (never throws for a refusal).
  */
 async function removeRecordedAgent(deps) {
   const progress = { unlinked: [] };
   try { return await run(deps, progress); }
   catch (e) {
+    if (e instanceof PartlyRemoved) return { ok: false, partly: true, error: e.message };
     let text = e instanceof Refusal ? e.message : `Not removed: ${errorText(e)}`;
-    // Links already unlinked are said, so "Not removed" never hides a change to the folder.
+    // Links still unlinked are said, so "Not removed" never hides a change to the folder.
     if (progress.unlinked.length) {
-      const shown = progress.unlinked.slice(0, 5).join(', ') + (progress.unlinked.length > 5 ? `, and ${progress.unlinked.length - 5} more` : '');
-      text += ` Mako had already unlinked these links in the folder (their targets untouched): ${shown}.`;
+      text += ` Mako had already unlinked these links in the folder (their targets untouched): ${listed(progress.unlinked.map((u) => u.rel))}.`;
     }
     return { ok: false, error: text };
   }
 }
+
+class PartlyRemoved extends Error {}
 
 // A failed Git call's own words (runHelper keeps its stderr on stderrExcerpt), else the error's first line.
 function errorText(e) {
@@ -125,9 +233,10 @@ function errorText(e) {
 }
 
 async function run({
-  id, repoDir, records, root, git: rawGit, listWorktrees, mergedHeads, folderKey, realpath,
+  id, repoDir, records, root, git: rawGit, listWorktrees, mergedHeads, folderKey, realpath, paneInFolder,
   fsImpl = nodeFs, pathImpl = nodePath, platform = process.platform, env = process.env,
 }, progress = { unlinked: [] }) {
+  if (typeof paneInFolder !== 'function') refuse('Not removed: Mako could not check whether a pane is open in the folder.');
   // 1. The record, for this repository, and a real folder strictly inside the worktrees root.
   const record = (records || []).find((r) => r && r.id === id);
   if (!record) refuse(`Not removed: agent ${id} is not in Mako's agent records, so Mako won't remove its folder.`);
@@ -182,10 +291,33 @@ async function run({
     const shown = gitlinks.slice(0, 3).join(', ') + (gitlinks.length > 3 ? `, and ${gitlinks.length - 3} more` : '');
     refuse(`Not removed: the worktree has a submodule (${shown}), and Mako won't run Git inside it. Remove this agent's folder by hand. Worktree: ${worktree}`);
   }
+  // Locked: Git refuses its remove, so it is refused here, before any link is touched.
+  const worktreeList = await git(['worktree', 'list', '--porcelain', '-z'], repoDir);
+  const want = folderKey(worktree);
+  if (lockedWorktrees(worktreeList, (p) => { try { return folderKey(realpath(p)); } catch { return folderKey(p); } }).has(want)) {
+    refuse(`Not removed: Git has locked this worktree. Unlock it with "git worktree unlock ${worktree}" in the repository if nothing still needs it, then remove it again.`);
+  }
 
-  // 4. No uncommitted or untracked file. (--ignore-submodules=all: never a Git run in a submodule.)
-  const status = await inTree(['status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=all']);
-  const dirty = status.split(/\r?\n/).filter((l) => l !== '').length;
+  // 4. No uncommitted or untracked file (--ignore-submodules=all: never a Git run in a submodule),
+  // nor a file Git ignores apart from packages, logs and build output. --ignored=matching names a
+  // folder an ignore pattern matches once, without listing inside it (a real node_modules stays
+  // quick), and a file by its own path.
+  const status = await inTree(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=all']);
+  const entries = status.split('\0');
+  let dirty = 0;
+  const kept = [];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    if (!entry) continue;
+    const code = entry.slice(0, 2);
+    const rel = entry.slice(3);
+    if (code === '!!') { if (!isDisposableIgnored(rel)) kept.push(rel); continue; }
+    dirty += 1;
+    if (code[0] === 'R' || code[0] === 'C') i += 1;   // a rename or copy is followed by its old path
+  }
+  if (kept.length) {
+    refuse(`Not removed: the worktree has files Git ignores that Remove would delete: ${listed(kept)}. Move them or delete them yourself, then remove it again. Worktree: ${worktree}`);
+  }
 
   // 5. Every commit on HEAD held by a merged PR or the remote's default branch.
   let defaultRef;
@@ -198,13 +330,14 @@ async function run({
   if (!/^[0-9a-f]{40}$/.test(defaultRef)) {
     refuse('Not removed: Mako could not find the remote\'s default branch (origin/HEAD), so it can\'t check that every commit is merged. Run "git remote set-head origin --auto" in the repository, then remove it again.');
   }
-  if (!Array.isArray(mergedHeads)) {
-    refuse('Not removed: GitHub PR data is unavailable (see Logs), so Mako can\'t check that every commit is held by a merged PR.');
-  }
   const unmergedText = await inTree(['rev-list', `--max-count=${MAX_UNMERGED_COMMITS + 1}`, 'HEAD', '--not', defaultRef]);
   const unmerged = unmergedText.split(/\r?\n/).filter((l) => /^[0-9a-f]{40}$/.test(l));
   if (unmerged.length > MAX_UNMERGED_COMMITS) refuse(`Not removed: the worktree has more than ${MAX_UNMERGED_COMMITS} commits that are not on the default branch.`);
   let unheld = unmerged.length;
+  // PR data is needed only for commits that are not on the default branch.
+  if (unheld > 0 && !Array.isArray(mergedHeads)) {
+    refuse('Not removed: GitHub PR data is unavailable (see Logs), so Mako can\'t check that every commit is held by a merged PR.');
+  }
   if (unheld > 0) {
     // A merged PR's head that is one of these commits holds it and every commit below it. (A merged
     // head elsewhere that holds some of them is not counted, so the count can only be too high.)
@@ -219,24 +352,54 @@ async function run({
   if (dirty > 0 || unheld > 0) {
     const files = dirty === 1 ? '1 uncommitted or untracked file' : `${dirty} uncommitted or untracked files`;
     const commits = unheld === 1 ? '1 commit no merged PR holds' : `${unheld} commits no merged PR holds`;
-    refuse(`Not removed: the worktree has ${files} and ${commits}. Commit it, push it and merge its PR, then remove it again. Worktree: ${worktree}`);
+    const age = unheld > 0 ? ` ${MERGED_LIST_AGE_TEXT}` : '';
+    refuse(`Not removed: the worktree has ${files} and ${commits}. Commit it, push it and merge its PR, then remove it again.${age} Worktree: ${worktree}`);
   }
 
-  // 6. Unlink every link Git doesn't track, without following it; then Git's own remove, never forced.
+  // 6. Not in use: no Mako pane open in the folder, no link at a tracked path (Windows), and no
+  // other program holding the folder (Windows). All before any link is cut.
+  if (paneInFolder(worktree)) refuse(`Not removed: a Mako pane is open in this agent's folder. Close its pane first, then remove it again. Worktree: ${worktree}`);
   const links = await findLinks(worktree, { fsImpl, pathImpl });
-  if (links.length) {
-    const tracked = new Set((await inTree(['ls-files', '-z'])).split('\0').filter(Boolean));
-    for (const rel of links) {
-      if (tracked.has(rel)) continue;   // Git made it, and Git removes it as a link
-      unlinkOnly(pathImpl.join(worktree, ...rel.split('/')), { fsImpl, platform });
-      progress.unlinked.push(rel);
-    }
+  const tracked = links.length ? new Set((await inTree(['ls-files', '-z'])).split('\0').filter(Boolean)) : new Set();
+  const trackedLinks = links.filter((rel) => tracked.has(rel));
+  if (platform === 'win32' && trackedLinks.length) {
+    refuse(`Not removed: a link or junction sits at a path Git tracks (${listed(trackedLinks)}), and Mako won't hand it to Git. Remove this agent's folder by hand. Worktree: ${worktree}`);
   }
-  await git(['-c', 'core.fsmonitor=false', 'worktree', 'remove', worktree], repoDir);
+  checkNotHeld(worktree, { fsImpl, platform });
+
+  // 7. Unlink every link Git doesn't track, without following it; then Git's own remove, never forced.
+  for (const rel of links) {
+    if (tracked.has(rel)) continue;   // off Windows only: Git made it, and Git removes it as a link
+    const target = unlinkOnly(pathImpl.join(worktree, ...rel.split('/')), { fsImpl, platform });
+    progress.unlinked.push({ rel, target });
+  }
+  try {
+    await git(['-c', 'core.fsmonitor=false', 'worktree', 'remove', worktree], repoDir);
+  } catch (e) {
+    // What is really left: Git drops its record even when deleting the files fails part way.
+    const left = whatIsLeft(worktree, want, { listWorktrees, repoDir, folderKey, realpath, fsImpl });
+    const said = errorText(e);
+    if (left.registered === true && left.exists) {
+      // Git kept the folder's record: put the links back, so the folder is as it was.
+      const notBack = restoreLinks(worktree, progress.unlinked, { fsImpl, pathImpl });
+      const back = progress.unlinked.filter((u) => !notBack.includes(u.rel)).map((u) => u.rel);
+      progress.unlinked = progress.unlinked.filter((u) => notBack.includes(u.rel));
+      refuse(`Not removed: ${said}${back.length ? ` Mako put back the links it had unlinked (${listed(back)}).` : ''}`);
+    }
+    // The path first: main cuts a long reason at 400 characters, and Git's own words go last.
+    if (left.registered === null) {
+      throw new PartlyRemoved(`Partly removed, maybe: ${worktree}. Git failed, and Mako could not read Git's list to see what is left: check the folder and "git worktree list" in the repository. ${said}`);
+    }
+    const files = left.exists ? `the folder is still there${left.entries === null ? '' : ` with ${left.entries} ${left.entries === 1 ? 'entry' : 'entries'}`}` : 'the folder is gone';
+    const record = left.registered ? 'Git still lists it' : 'Git no longer lists it';
+    const unl = progress.unlinked.length ? ` Its links were unlinked, their targets untouched: ${listed(progress.unlinked.map((u) => u.rel))}.` : '';
+    throw new PartlyRemoved(`Partly removed: ${worktree}. Git failed part way: ${record}, and ${files}. Close what holds it, then delete what is left by hand.${unl} ${said}`);
+  }
   return { ok: true, worktree };
 }
 
 module.exports = {
-  MAX_UNMERGED_COMMITS, MAX_WALK_ENTRIES,
-  removeRecordedAgent, findLinks, isStrictlyInside, checkNoLinkBetween, unlinkOnly,
+  MAX_UNMERGED_COMMITS, MAX_WALK_ENTRIES, MERGED_LIST_AGE_TEXT,
+  removeRecordedAgent, findLinks, isStrictlyInside, checkNoLinkBetween, unlinkOnly, restoreLinks,
+  checkNotHeld, isDisposableIgnored, lockedWorktrees,
 };

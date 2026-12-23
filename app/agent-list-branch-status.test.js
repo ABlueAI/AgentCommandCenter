@@ -91,7 +91,7 @@ function makeApp(worktreesByRepo) {
     },
   });
   vm.runInContext(slice('async function onRepoChange(repo) {', '// The task slug for an app-created worktree'), context);
-  vm.runInContext(slice('function agentRefreshFailedNote(className) {', 'async function removeAgent(target) {'), context);
+  vm.runInContext(slice('function agentRefreshFailedNote(className) {', 'async function removeAgent(target, button) {'), context);
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   return {
     asked, listing, settle, built,

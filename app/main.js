@@ -12,7 +12,18 @@ const gitHardening = require('./git-hardening');
 const ghHardening = require('./gh-hardening');
 const crypto = require('crypto');
 const os = require('os');
-const pty = require('@lydell/node-pty'); // prebuilt ConPTY — powers in-app terminals
+// prebuilt ConPTY — powers in-app terminals. Its spawn is wrapped only to note the folder each pane
+// starts in (issue #405: Remove refuses while a pane is open in an agent's folder), so the pinned
+// pty-start handler is unchanged. A WeakMap, so a pane's entry goes with its pty.
+const ptyCwds = new WeakMap();
+const ptyModule = require('@lydell/node-pty');
+const pty = Object.freeze({
+  spawn(file, args, options) {
+    const p = ptyModule.spawn(file, args, options);
+    if (p && typeof p === 'object' && options && typeof options.cwd === 'string') ptyCwds.set(p, options.cwd);
+    return p;
+  },
+});
 // Video-scout's Gemini model/media-resolution options are untrusted IPC input, same posture as
 // every other renderer-supplied field. The allowlists + arg-building logic live in this small,
 // dependency-free, unit-tested module (see app/video-scout-args.test.js) so they don't have to be
@@ -1985,12 +1996,36 @@ handleTrustedIpc('remove-agent', async (req) => {
 // for that repository, and the folder inside the worktrees root and in that repository's
 // `git worktree list`. Refused, with nothing removed, when it holds uncommitted work or a commit no
 // merged PR holds. Never forced; the branch is kept.
+// The ids whose Remove is running now: a second request for the same id is refused, not queued.
+const removingAgentIds = new Set();
+
+// True when a live Mako pane started in `worktree` or a folder inside it (issue #405, item a).
+function paneInFolder(worktree) {
+  let want;
+  try { want = folderKey(fs.realpathSync.native(worktree)); } catch { want = folderKey(worktree); }
+  for (const p of ptys.values()) {
+    const cwd = ptyCwds.get(p);
+    if (typeof cwd !== 'string' || !cwd) continue;
+    let key;
+    try { key = folderKey(fs.realpathSync.native(cwd)); } catch { key = folderKey(cwd); }
+    if (key === want || agentRemove.isStrictlyInside(want, key, path)) return true;
+  }
+  return false;
+}
+
 async function removeRecordedAgentIpc(req) {
   const refuse = (reason) => {
     const error = reportIpcRefusal('remove-agent', reason);
     return { ok: false, error };
   };
   if (!isLaunchRequest(req, ['repo', 'id']) || !agentStorage.isAgentId(req.id)) return refuse('invalid-request');
+  if (removingAgentIds.has(req.id)) return refuse(`Not removed: Mako is already removing agent ${req.id}.`);
+  removingAgentIds.add(req.id);
+  try { return await removeRecordedAgentChecked(req, refuse); }
+  finally { removingAgentIds.delete(req.id); }
+}
+
+async function removeRecordedAgentChecked(req, refuse) {
   const known = knownRepo(req.repo);
   if (!known.ok) return refuse(known.error);
   const repo = launcherAuthorizer.authorize(known.repo, { repoRootsOnly: true });
@@ -2025,6 +2060,7 @@ async function removeRecordedAgentIpc(req) {
     mergedHeads,
     folderKey,
     realpath: (p) => fs.realpathSync.native(p),
+    paneInFolder,
   });
   if (!res.ok) return refuse(sliceWhole(cleanLogLine(res.error), REMOVE_AGENT_REASON_MAX));
   tlog(`remove-agent: removed ${req.id}`);

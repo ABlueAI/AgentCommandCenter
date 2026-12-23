@@ -3348,7 +3348,7 @@ function agentRowFor(item) {
     status: item.status, colorClass: 'idle', label: item.label, name: item.label.text, path: wt.path,
     provider: item.provider, removable: !!target,
   });
-  if (target) row.querySelector('.x').onclick = () => removeAgent(target);
+  if (target) { const x = row.querySelector('.x'); x.onclick = () => removeAgent(target, x); }
   trackBranchStatusNode(wt.path, row);
   // Issue #479: kept by worktree path, so focus on its Remove button survives a rebuild.
   if (!agentRows.has(wt.path)) agentRows.set(wt.path, row);
@@ -3472,7 +3472,7 @@ function agentCardFor(item, group) {
       else if (act === 'scout') openInAppTerminal({ worktree: wt.path, role: 'codebase-scout', cli: 'claude' });
       else if (act === 'code') cc.openVscode(wt.path);
       else if (act === 'term') cc.openTerminal(wt.path);
-      else if (act === 'rm') { if (target) removeAgent(target); } // disabled button won't fire; guard anyway
+      else if (act === 'rm') { if (target) removeAgent(target, b); } // disabled button won't fire; guard anyway
     };
   });
   agentCards.set(wt.path, card);
@@ -3525,12 +3525,26 @@ const agentCards = new Map();
 // The sidebar rows on screen by worktree path (issue #479), rebuilt by every renderAgentList.
 const agentRows = new Map();
 
-async function removeAgent(target) {
+// Issue #405: the agents whose Remove is running, so a second click starts nothing.
+const removingAgents = new Set();
+
+async function removeAgent(target, button) {
   // Normalized contract: remove-agent returns { ok, error? }. On refusal (e.g. a bypassed renderer
   // sent an invalid name), surface it the same way worktreeOk() does on the create side — log +
   // alert — instead of silently swallowing it (finding L3). target is { id } or { task }
-  // (removeTargetOf).
-  const res = await cc.removeAgent(Object.assign({ repo: state.repo }, target));
+  // (removeTargetOf). The clicked button is disabled while it runs (main refuses a second request
+  // for the same id too).
+  const key = target.id ? `id:${target.id}` : `task:${target.task}`;
+  if (removingAgents.has(key)) return;
+  removingAgents.add(key);
+  if (button) button.setAttribute('disabled', '');
+  let res;
+  try { res = await cc.removeAgent(Object.assign({ repo: state.repo }, target)); }
+  catch (error) { res = { ok: false, error: (error && error.message) || String(error) }; }
+  finally {
+    removingAgents.delete(key);
+    if (button) button.removeAttribute('disabled');
+  }
   if (res && res.ok === false) {
     appendLog(`[agent] remove refused: ${res.error || 'unknown error'}\n`);
     alert(`Could not remove the worktree:\n\n${res.error || 'unknown error'}`);

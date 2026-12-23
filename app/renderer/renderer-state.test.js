@@ -35,6 +35,7 @@ class Element {
   set className(value) { this.classes = new Set(value.split(' ')); }
   setAttribute(name, value) { if (name === 'data-act') this.dataset.act = value; (this.attrs ||= {})[name] = value; }
   getAttribute(name) { return this.attrs && name in this.attrs ? this.attrs[name] : null; }
+  removeAttribute(name) { if (this.attrs) delete this.attrs[name]; }
   set innerHTML(value) { this.textContent = value; }
   set textContent(value) {
     this.children = [];
@@ -274,6 +275,9 @@ test('S73 the agent list groups by status, keeps groups closed, and re-renders w
   const namedX = namedRow.querySelector('.x');
   assert.equal(namedX.getAttribute('disabled'), null, 'a recorded agent\'s row has a working Remove');
   namedX.onclick();
+  assert.notEqual(namedX.getAttribute('disabled'), null, 'Remove is disabled while it runs');
+  namedX.onclick();   // a second click while the first runs sends nothing
+  await nextTurn();
   const namedCard = grid.querySelectorAll('.card').find((c) => /My <b>agent/.test(c.textContent));
   const namedRm = namedCard.querySelectorAll('[data-act]').find((b) => b.dataset.act === 'rm');
   assert.equal(namedRm.getAttribute('disabled'), null, 'and so does its card');

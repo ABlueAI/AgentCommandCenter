@@ -62,6 +62,7 @@ function makeAgent({ commit = false, nested = false } = {}) {
 function deps(record, over = {}) {
   return Object.assign({
     id: record.id, repoDir: repo, records: [record], root, git, listWorktrees, mergedHeads: [], folderKey, realpath,
+    paneInFolder: () => false,
   }, over);
 }
 
@@ -71,7 +72,7 @@ function deps(record, over = {}) {
     runGit(['init', '-q', '-b', 'main', repo], top);
     runGit(['config', 'user.email', 'test@invalid'], repo);
     runGit(['config', 'user.name', 'test'], repo);
-    fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules\n');
+    fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules\n.env\n*.log\ndist/\n.claude/worktrees/\nmedia/\n');
     runGit(['add', '.'], repo);
     runGit(['commit', '-q', '-m', 'init'], repo);
     runGit(['remote', 'add', 'origin', origin], repo);
@@ -123,6 +124,8 @@ function deps(record, over = {}) {
       runGit(['push', '-q', 'origin', a.branch], repo);
       const pushed = await rm.removeRecordedAgent(deps(a));
       assert(pushed.ok === false && /1 commit no merged PR holds/.test(pushed.error), 'a commit pushed to a branch but in no merged PR is still refused');
+      assert(pushed.error.includes(rm.MERGED_LIST_AGE_TEXT) && /up to 20 minutes old/.test(pushed.error),
+        'and it says Mako\'s list of merged PRs can be up to 20 minutes old');
       const head = runGit(['rev-parse', 'HEAD'], a.worktree).trim();
       const noData = await rm.removeRecordedAgent(deps(a, { mergedHeads: null }));
       assert(noData.ok === false && /GitHub PR data is unavailable/.test(noData.error), 'without PR data nothing is removed, and it says why');
@@ -181,9 +184,10 @@ function deps(record, over = {}) {
       assert(statusCall && statusCall.args.includes('--ignore-submodules=all'), 'every status call ignores submodules');
     }
 
-    // Git's own words reach the refusal, and links already unlinked are named.
+    // A Git remove that fails while Git keeps the folder's record: Git's words are shown and the
+    // links Mako unlinked are put back, so the folder is as it was (issue #405, item d).
     {
-      const a = makeAgent();
+      const a = makeAgent({ nested: true });
       const failing = async (args, cwd, env) => {
         if (args.includes('worktree') && args.includes('remove')) {
           throw Object.assign(new Error('Command failed: git worktree remove'), { code: 128, stderrExcerpt: "fatal: cannot remove: Permission denied\n" });
@@ -191,10 +195,129 @@ function deps(record, over = {}) {
         return git(args, cwd, env);
       };
       const res = await rm.removeRecordedAgent(deps(a, { git: failing }));
-      assert(res.ok === false && /Git said: fatal: cannot remove: Permission denied/.test(res.error), `Git's reason is shown (got ${res.error})`);
-      assert(/already unlinked these links[^:]*: node_modules\./.test(res.error), 'and the refusal says the node_modules link was already unlinked');
-      assert(fs.existsSync(a.worktree) && fs.existsSync(sentinel), 'the folder and the junction target are kept');
-      runGit(['worktree', 'remove', a.worktree], repo);   // its junction was already unlinked by Mako
+      assert(res.ok === false && /^Not removed: Git said: fatal: cannot remove: Permission denied/.test(res.error), `Git's reason is shown (got ${res.error})`);
+      assert(/put back the links it had unlinked \(/.test(res.error) && !/already unlinked/.test(res.error), 'and it says the links were put back');
+      for (const rel of ['node_modules', 'app/node_modules', 'app/deep/node_modules']) {
+        const at = path.join(a.worktree, ...rel.split('/'));
+        assert(fs.lstatSync(at).isSymbolicLink() && fs.existsSync(path.join(at, 'keep-me.txt')), `${rel} is a link to the main copy again`);
+      }
+      assert((await rm.removeRecordedAgent(deps(a))).ok === true && fs.existsSync(sentinel), 'and a later Remove works');
+    }
+
+    // A locked worktree is refused before any link is touched (item d).
+    {
+      const a = makeAgent();
+      runGit(['worktree', 'lock', '--reason', 'e2e', a.worktree], repo);
+      const res = await rm.removeRecordedAgent(deps(a));
+      assert(res.ok === false && /Git has locked this worktree/.test(res.error) && /git worktree unlock/.test(res.error), `a locked worktree is refused, saying how to unlock it (got ${res.error})`);
+      assert(fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink(), 'and its node_modules link is untouched');
+      runGit(['worktree', 'unlock', a.worktree], repo);
+      assert((await rm.removeRecordedAgent(deps(a))).ok === true, 'once unlocked it is removed');
+    }
+
+    // Files Git ignores: packages, logs and build output may go; anything else is refused by name (item e).
+    {
+      const a = makeAgent();
+      fs.writeFileSync(path.join(a.worktree, 'run.log'), 'log');
+      fs.mkdirSync(path.join(a.worktree, 'dist'));
+      fs.writeFileSync(path.join(a.worktree, 'dist', 'out.js'), 'x');
+      fs.writeFileSync(path.join(a.worktree, '.env'), 'SECRET=1');
+      fs.mkdirSync(path.join(a.worktree, '.claude', 'worktrees', 'nested'), { recursive: true });
+      fs.writeFileSync(path.join(a.worktree, '.claude', 'worktrees', 'nested', 'work.txt'), 'w');
+      fs.mkdirSync(path.join(a.worktree, 'media'));
+      fs.writeFileSync(path.join(a.worktree, 'media', 'clip.mp4'), 'v');
+      const res = await rm.removeRecordedAgent(deps(a));
+      assert(res.ok === false && /files Git ignores that Remove would delete: /.test(res.error)
+        && /\.env/.test(res.error) && /\.claude\/worktrees\//.test(res.error) && /media\//.test(res.error),
+        `a .env, a nested worktree and media/ are refused by name (got ${res.error})`);
+      assert(!/run\.log|dist\/|node_modules/.test(res.error), 'logs, build output and packages are not named');
+      assert(fs.existsSync(path.join(a.worktree, '.env')) && fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink(), 'nothing is removed');
+      fs.rmSync(path.join(a.worktree, '.env'));
+      fs.rmSync(path.join(a.worktree, '.claude'), { recursive: true });
+      fs.rmSync(path.join(a.worktree, 'media'), { recursive: true });
+      const ok = await rm.removeRecordedAgent(deps(a));
+      assert(ok.ok === true && !fs.existsSync(a.worktree) && fs.existsSync(sentinel), `with only logs, build output and packages left it is removed (got ${JSON.stringify(ok)})`);
+      assert(rm.isDisposableIgnored('app/node_modules/') && rm.isDisposableIgnored('x/y.log') && rm.isDisposableIgnored('build/')
+        && !rm.isDisposableIgnored('.env') && !rm.isDisposableIgnored('outputs/') && !rm.isDisposableIgnored('.blue/')
+        && !rm.isDisposableIgnored('settings.local') && !rm.isDisposableIgnored(''), 'isDisposableIgnored keeps .env, outputs/, .blue/ and *.local');
+    }
+
+    // A live Mako pane in the folder: refused, nothing touched (item a).
+    {
+      const a = makeAgent();
+      const asked = [];
+      const res = await rm.removeRecordedAgent(deps(a, { paneInFolder: (w) => { asked.push(w); return true; } }));
+      assert(res.ok === false && /Close its pane first/.test(res.error) && asked[0] === a.worktree, `an open pane refuses Remove (got ${res.error})`);
+      assert(fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink(), 'and the link is untouched');
+      const noCheck = await rm.removeRecordedAgent(deps(a, { paneInFolder: undefined }));
+      assert(noCheck.ok === false && /could not check whether a pane is open/.test(noCheck.error) && fs.existsSync(a.worktree), 'without the pane check nothing is removed');
+      assert((await rm.removeRecordedAgent(deps(a))).ok === true, 'with the pane closed it is removed');
+    }
+
+    // Windows' "is the folder held" check, with a stand-in file system.
+    {
+      const err = (code) => Object.assign(new Error(code), { code });
+      const base = { lstatSync: () => { throw err('ENOENT'); } };
+      let msg = '';
+      try { rm.checkNotHeld('C:\\w\\a', { platform: 'win32', fsImpl: Object.assign({}, base, { renameSync: () => { throw err('EBUSY'); } }) }); } catch (e) { msg = e.message; }
+      assert(/another program has the folder or a file in it open \(Windows said EBUSY\)/.test(msg), `a held folder is refused (got ${msg})`);
+      const moves = [];
+      msg = '';
+      try {
+        rm.checkNotHeld('C:\\w\\a', { platform: 'win32', fsImpl: Object.assign({}, base, {
+          renameSync: (from, to) => { moves.push([from, to]); if (moves.length === 2) throw err('EPERM'); },
+        }) });
+      } catch (e) { msg = e.message; }
+      assert(/could not name it back/.test(msg) && /Rename it back to C:\\w\\a by hand/.test(msg), `a failed rename back says where the folder is (got ${msg})`);
+      moves.length = 0;
+      rm.checkNotHeld('C:\\w\\a', { platform: 'win32', fsImpl: Object.assign({}, base, { renameSync: (f, t) => moves.push([f, t]) }) });
+      assert(JSON.stringify(moves) === JSON.stringify([['C:\\w\\a', 'C:\\w\\a.mako-remove-check'], ['C:\\w\\a.mako-remove-check', 'C:\\w\\a']]), 'a free folder is renamed aside and back');
+      msg = '';
+      try { rm.checkNotHeld('C:\\w\\a', { platform: 'win32', fsImpl: { lstatSync: () => ({}), renameSync: () => moves.push('x') } }); } catch (e) { msg = e.message; }
+      assert(/in the way of Mako's check/.test(msg), 'a leftover folder in the way is refused, not overwritten');
+      moves.length = 0;
+      rm.checkNotHeld('/w/a', { platform: 'linux', fsImpl: { renameSync: () => moves.push('x') } });
+      assert(moves.length === 0, 'off Windows nothing is renamed');
+    }
+
+    // Windows CI: a real program holding a file open. Mako's own check refuses first; with that
+    // check left out, Git really fails part way, and Remove says "Partly removed" with the path.
+    if (process.platform === 'win32') {
+      const { spawn } = require('child_process');
+      const hold = (file) => new Promise((resolve, reject) => {
+        const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+          `$f = [System.IO.File]::Open('${file.replace(/'/g, "''")}', 'Open', 'Read', 'None'); Write-Output ready; [Console]::In.ReadLine() | Out-Null; $f.Close()`],
+        { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
+        ps.stdout.on('data', (b) => { if (/ready/.test(String(b))) resolve(ps); });
+        ps.on('error', reject);
+        ps.on('exit', (c) => reject(new Error(`the holder exited early (${c})`)));
+      });
+      const a = makeAgent();
+      fs.mkdirSync(path.join(a.worktree, 'sub'));
+      fs.writeFileSync(path.join(a.worktree, 'sub', 'held.txt'), 'held');
+      fs.writeFileSync(path.join(a.worktree, 'sub', 'other.txt'), 'other');
+      runGit(['add', '.'], a.worktree);
+      runGit(['-c', 'user.email=t@invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'held'], a.worktree);
+      const head = runGit(['rev-parse', 'HEAD'], a.worktree).trim();
+      const holder = await hold(path.join(a.worktree, 'sub', 'held.txt'));
+      try {
+        const refused = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head] }));
+        assert(refused.ok === false && /another program has the folder or a file in it open/.test(refused.error),
+          `with a file held open, Remove refuses before cutting a link (got ${refused.error})`);
+        assert(fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink() && listWorktrees(repo).some((w) => folderKey(w.path) === folderKey(a.worktree)),
+          'and the link and Git\'s record are kept');
+        // The same, with the rename check skipped (platform "linux"), so Git meets the held file.
+        rm.unlinkOnly(path.join(a.worktree, 'node_modules'));   // off "win32" the junction would need no rmdir fallback
+        const partly = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head], platform: 'linux' }));
+        const stillListed = listWorktrees(repo).some((w) => folderKey(w.path) === folderKey(a.worktree));
+        assert(partly.ok === false && partly.partly === true && /^Partly removed/.test(partly.error) && partly.error.includes(a.worktree),
+          `a real Git failure part way says "Partly removed" with the folder's path (got ${partly.error}; Git still lists it: ${stillListed})`);
+        assert(fs.existsSync(path.join(a.worktree, 'sub', 'held.txt')), 'the held file is still there');
+      } finally {
+        holder.stdin.end('\n');
+        await new Promise((r) => { holder.removeAllListeners('exit'); holder.on('exit', r); setTimeout(r, 5000); });
+      }
+      try { runGit(['worktree', 'prune'], repo); fs.rmSync(a.worktree, { recursive: true, force: true }); } catch { /* the temp folder is removed at the end */ }
     }
 
     // No origin/HEAD: refused, saying how to fix it.
@@ -255,6 +378,31 @@ function deps(record, over = {}) {
       // The real one still goes.
       const okRes = await rm.removeRecordedAgent(deps(a));
       assert(okRes.ok === true && !fs.existsSync(a.worktree) && fs.existsSync(sentinel), 'the real recorded agent is still removed afterwards');
+    }
+
+    // On Windows, a link at a path Git tracks is refused (security: "Remove leaves a link at a
+    // tracked path to Git"). The main branch gets a tracked link; off Windows "win32" is passed in.
+    {
+      const target = path.join(top, 'tracked-target');
+      fs.mkdirSync(target);
+      fs.writeFileSync(path.join(target, 'keep.txt'), 'keep');
+      const a = makeAgent();
+      const at = path.join(a.worktree, 'linked');
+      junction(target, at);
+      // Off Windows Git tracks it as a link; on Windows (no core.symlinks) Git sees a changed or new
+      // path, and either refusal must hold.
+      runGit(['add', 'linked'], a.worktree);
+      runGit(['-c', 'user.email=t@invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'a tracked link'], a.worktree);
+      const head = runGit(['rev-parse', 'HEAD'], a.worktree).trim();
+      const res = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head], platform: 'win32' }));
+      assert(res.ok === false && /(a link or junction sits at a path Git tracks \(linked\))|uncommitted or untracked/.test(res.error),
+        `a link at a tracked path is refused on Windows (got ${res.error})`);
+      assert(fs.lstatSync(at).isSymbolicLink() && fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink()
+        && fs.existsSync(path.join(target, 'keep.txt')), 'and no link is cut, and its target is untouched');
+      if (process.platform !== 'win32') {
+        const off = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head] }));
+        assert(off.ok === true && fs.existsSync(path.join(target, 'keep.txt')), 'off Windows Git removes a tracked link as a link');
+      }
     }
 
     // The walk stops at its limit.
