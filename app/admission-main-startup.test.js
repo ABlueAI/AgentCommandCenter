@@ -1088,14 +1088,17 @@ const LEDGER = 'admission-ledger.json';
         assert(unknown.ok === false && ghCalls.length === 0, 'agent-prs refuses a folder that is not a known repository, without running gh');
         const errorsBefore = r.record.mainErrors.length;
         const [first, second] = await Promise.all([agentPrs(trusted, repo), agentPrs(trusted, repo)]);
-        assert(first.ok === false && first.error === 'gh-failed' && second.ok === false && second.error === 'gh-failed', 'a missing gh is reported as gh-failed');
+        // Fix four, item 3: with no gh, git and GitHub's public API are read instead; this repo has
+        // neither an origin nor a fetched default branch, so nothing can be read, and that is said.
+        assert(first.ok === false && first.error === 'pr-data-unreadable' && second.ok === false && second.error === 'pr-data-unreadable'
+          && /nothing is marked Finished or ready for review/.test(first.note || ''), 'a missing gh with no git history or GitHub to read is reported as pr-data-unreadable, with a note for the list');
         assert(ghCalls.length === 1 && ghCalls[0].cwd === repo
           && ghCalls[0].args.join(' ') === 'pr list --state all --limit 1000 --json number,title,state,isDraft,headRefName,headRefOid,isCrossRepository'
           && ghCalls[0].maxBuffer === 16 * 1024 * 1024,
           `concurrent requests share one gh pr list in the repo, for the newest 1000 PRs with a 16 MiB buffer (got ${ghCalls.length} calls)`);
         await agentPrs(trusted, repo);
         assert(ghCalls.length === 1, 'a failure is cached too, so it is not retried on every refresh');
-        assert(r.record.mainErrors.slice(errorsBefore).filter((l) => /agent-prs: GitHub PR data unavailable/.test(l)).length === 1,
+        assert(r.record.mainErrors.slice(errorsBefore).filter((l) => /agent-prs: PR data for repo is incomplete: /.test(l)).length === 1,
           'the failure is one visible line in Logs');
         const repo2 = path.join(projects, 'repo2');
         realGit(['init', '-q', '-b', 'main', repo2]);

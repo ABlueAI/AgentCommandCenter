@@ -82,6 +82,22 @@ was taken and what Mako changed. Record:
 | `app/composer/held-words.js` | FIDES's hide-by-default in Microsoft Agent Framework: `python/packages/core/agent_framework/security.py` (`LabelTrackingFunctionMiddleware`'s `auto_hide_untrusted`, `hide_threshold`, `_should_hide` and `_hide_item`, with its variable metadata), ported to JavaScript (S97) | MIT ([text](LICENSES/MIT-agent-framework.txt)) | Copyright (c) Microsoft Corporation | [microsoft/agent-framework@e48a96e](https://github.com/microsoft/agent-framework/tree/e48a96ed0026881e20c1cace1cf514922aca7390) |
 | `app/composer/held-words.test.js` | `TestAutomaticHiding` from `python/packages/core/tests/test_security.py`, ported to plain node tests (S97) | MIT ([text](LICENSES/MIT-agent-framework.txt)) | Copyright (c) Microsoft Corporation | [microsoft/agent-framework@e48a96e](https://github.com/microsoft/agent-framework/tree/e48a96ed0026881e20c1cace1cf514922aca7390) |
 
+## Adapted code (`app/composer/llm-guard/`)
+
+S93 ports named parts of LLM Guard and of the detect-secrets plugins it enables into Mako's own
+files (a FORK of named parts, D-126). Each file's header comment names what was taken and what Mako
+changed. Record: [docs/decisions/OSS-llm-guard.md](docs/decisions/OSS-llm-guard.md). detect-secrets
+has no `NOTICE` file upstream; its LICENSE ends "Copyright 2017-2018 Yelp Inc." The injection
+detector is not a port: it is the `@stackone/defender` npm package, adopted whole (Blue, 2026-12-22).
+
+| File | Upstream files | Licence | Copyright | Source (pinned) |
+|---|---|---|---|---|
+| `app/composer/llm-guard/secrets.js` | LLM Guard `llm_guard/input_scanners/secrets.py` (the scan, the risk score and the redaction, reworked to mask every occurrence by position) | MIT ([text](LICENSES/MIT-llm-guard.txt)) | Copyright (c) Protect AI | [protectai/llm-guard@168c103](https://github.com/protectai/llm-guard/tree/168c1034ffdb33837e7ae6fd6a16b80567c1be03) |
+| `app/composer/llm-guard/secret-patterns.js` | LLM Guard's 94 plugins in `llm_guard/input_scanners/secrets_plugins/`, converted to JavaScript patterns | MIT ([text](LICENSES/MIT-llm-guard.txt)) | Copyright (c) Protect AI | [protectai/llm-guard@168c103](https://github.com/protectai/llm-guard/tree/168c1034ffdb33837e7ae6fd6a16b80567c1be03) |
+| `app/composer/llm-guard/secret-patterns.js` | The 16 detect-secrets plugins LLM Guard enables, in `detect_secrets/plugins/`, converted to JavaScript patterns | Apache-2.0 ([text](LICENSES/Apache-2.0.txt)) | Copyright 2017-2018 Yelp Inc. | [Yelp/detect-secrets@5e14193](https://github.com/Yelp/detect-secrets/tree/5e141933554a0b74e7341841f318be21e895339c) |
+| `app/composer/llm-guard/fixtures/secret-upstream-cases.json` | Test cases from detect-secrets `tests/plugins/` and LLM Guard `tests/input_scanners/test_secrets.py` | Apache-2.0 ([text](LICENSES/Apache-2.0.txt)); MIT ([text](LICENSES/MIT-llm-guard.txt)) | Copyright 2017-2018 Yelp Inc.; Copyright (c) Protect AI | [Yelp/detect-secrets@5e14193](https://github.com/Yelp/detect-secrets/tree/5e141933554a0b74e7341841f318be21e895339c); [protectai/llm-guard@168c103](https://github.com/protectai/llm-guard/tree/168c1034ffdb33837e7ae6fd6a16b80567c1be03) |
+| `app/composer/llm-guard/fixtures/prompt-injection-cases.json` | Test cases from LLM Guard `tests/input_scanners/test_prompt_injection.py` | MIT ([text](LICENSES/MIT-llm-guard.txt)) | Copyright (c) Protect AI | [protectai/llm-guard@168c103](https://github.com/protectai/llm-guard/tree/168c1034ffdb33837e7ae6fd6a16b80567c1be03) |
+
 ## Adapted agent files (`.claude/agents/`)
 
 These project agents (S39 and S40) are edited copies of other projects' agent prompts, or, for
@@ -177,6 +193,10 @@ Read-aloud downloads these when it first runs; none of them is stored in the rep
 - The Kokoro model weights and voice files, from Hugging Face
   (`onnx-community/Kokoro-82M-v1.0-ONNX`), under the terms that repository states.
 
+The Composer's injection detector (S93) downloads nothing: its model is bundled in the
+`@stackone/defender` npm package (Apache-2.0, StackOne; pinned at 0.9.9 in `app/package.json`),
+which `npm ci` installs in `app/node_modules`.
+
 The ONNX Runtime WebAssembly binaries are no longer downloaded: read-aloud and Dictate load them
 from the `onnxruntime-web` (MIT) and `@huggingface/transformers` (Apache-2.0) packages that `npm ci`
 installs in `app/node_modules` (`app/renderer/speech-runtime-paths.js`, issue #274).
@@ -234,6 +254,7 @@ The test treats CRLF as LF for JavaScript, CSS and plain text; it hashes binary 
 | `LICENSES/MIT-ECC.txt` | `326146379f01bb137c0a5d3c54770c1aa31076705c8b88a7f6b26a460f6221b2` |
 | `LICENSES/MIT-LlamaFirewall.txt` | `da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93` |
 | `LICENSES/MIT-kokoro-bundle.txt` | `01fa396390f296fc111c9c6d4e88b0719d6fe0cbeaa3bb1dc276d49feba9e64e` |
+| `LICENSES/MIT-llm-guard.txt` | `31dcbe8e380febbbe677c74631d0d84108bb48fc9de5f8ac2cac5c9862741822` |
 | `LICENSES/MIT-pixel-agents.txt` | `20729e3cb9d06d64cdf78d43070ead3eae96e67a5b35b1aa35b5520906cb8ab5` |
 | `LICENSES/MIT-get-shit-done.txt` | `af0d31f2550b534c14251e14020f3378cf17bd21af7660e7d7b1a2ead4fcdfb4` |
 | `LICENSES/MIT-BMAD-METHOD.txt` | `0aa79baf6328b4a1e694ce10a12ffc36d7666554da128dff0e8fcda0fc536a66` |

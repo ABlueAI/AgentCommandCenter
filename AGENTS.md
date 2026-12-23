@@ -58,14 +58,13 @@ whose change-check finds nothing changed stops there and reads none of them; doc
 still need to exist as master files, but them being read every single time is just a waste."; "I
 don't want to lose context right away"):
 
-- **Always, the brief:** `node scripts/brain.js brief`, built from the masters on `main` at read
-  time: STATUS.md's "## Now" with its age in hours (a warning past 6 hours: check GitHub for
-  current PR state), one line per active plan row, "Status values", the checklist steps open for
-  Blue, the next free step number, the steps Blue cut (D-095), every `docs/DECISIONS.md` entry of
-  the last 14 days word for word, and one line per older entry (D-154).
+- **Always, the brief:** `node scripts/brain.js brief`, built from `main` at read time; read every
+  part (part 1 ends with the commands for the rest). It holds "## Now" with its age (past 6 hours,
+  check GitHub for PR state), active rows, "Status values", open and cut (D-095) checklist steps,
+  the next free step, every `docs/DECISIONS.md` entry of the last 14 days word for word, and one
+  line per older entry (D-154).
 - **The pack for the task:** `node scripts/brain.js pack <row|issue|pr|decision|step> <id>`,
-  word-for-word slices of everything the item cites, each labelled with its file, section, lines
-  and commit.
+  labelled word-for-word slices of all the item cites; read every part too.
 - **The full masters only on these triggers:** a plan change; an edit to a rule file (this file,
   `CLAUDE.md`, `.claude/`, `.github/`, `agent-roles/`, docs/RUNNER.md, docs/SWEEPER.md,
   docs/CODEX-BUILDER-LANE.md, `scripts/brain.js` and its check `app/brain.test.js`); a new decision or checklist step; the sweeper's Job D; an audit; or
@@ -839,6 +838,6 @@ merges a PR, so it is not a merge loop.
 
 ## History
 
-`BLUE-HELM-MASTER-STATUS.md`, the numbered `BLUE-HELM-CHAT-HANDOFF-*.md` files, `docs/BUILDER-HANDOFF-*.md`
+`docs/history/BLUE-HELM-MASTER-STATUS.md`, the numbered `docs/history/BLUE-HELM-CHAT-HANDOFF-*.md` files, `docs/history/BUILDER-HANDOFF-*.md`
 records and pinned `.agent-review-*.diff` files are historical. Read them for background; do not
 recreate their ceremonies (pre-registration commits, hash tables, verdict relays).

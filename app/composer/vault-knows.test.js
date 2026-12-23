@@ -95,7 +95,8 @@ const ov = k.overview();
 {
   assert(ov.ok === true, 'overview reads the vault');
   eq([ov.brief.state, ov.brief.date], ['ok', TODAY], "today's brief is today's file");
-  eq(ov.brief.lines, ['Morning brief', 'Two PRs merged overnight', 'S82 waits on Blue'], 'brief lines, headings and bullets stripped');
+  eq(ov.brief.lines, ['Morning brief', 'Two PRs merged overnight', 'S82 waits on Blue'], 'brief lines, heading marks and bullets stripped');
+  eq([ov.brief.heads, ov.brief.more], [[0], 0], 'the heading is marked, nothing cut');
   eq(ov.brief.link, `Mako/Briefs/${TODAY}.md`, 'the brief links its file');
   eq(ov.decisions.map((x) => [x.date, x.text, x.source]), [
     ['2026-12-08', 'self-running lanes (D-116)', 'repo'],
@@ -242,6 +243,28 @@ process.stdout.write('vault-knows: text is cleaned\n');
   eq(V.clean('x'.repeat(400)).length, 300, 'long text is cut');
   eq(V.plainLinks('see [[Mako/A|the A note]] and [b](http://x)'), 'see the A note and b', 'wiki and Markdown links become their labels');
   eq(V.frontMatter('\ufeff---\ntitle: x\n---\nbody'), { fields: { title: 'x' }, body: 'body' }, 'front matter with a byte-order mark');
+}
+
+process.stdout.write('vault-knows: a whole note, never cut short without saying so\n');
+{
+  const root = path.join(TMP, 'long-vault');
+  const put3 = (rel, text) => { const f = path.join(root, ...rel.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+  // A 45-line evening summary, like the real one that lost its "Still blocked" list at line 14.
+  const body = ['# Evening summary, 2026-12-08', '## Merged today'];
+  for (let i = 1; i <= 38; i += 1) body.push(`- #${i} merged thing ${i}`);
+  body.push('## Still blocked', '- #900 waits for Blue', '- #901 waits for a key', '- #902 waits for H1', '- #903 last line');
+  put3('Mako/Summaries/2026-12-08.md', body.join('\n') + '\n');
+  const kk = V.createVaultKnows({ fs, now: () => new Date(2026, 11, 9, 9, 0), getVaultDir: () => root, getRepoDecisionsFile: () => null, isWin: false });
+  const s = kk.overview().summary;
+  eq(s.lines.length, 45, 'all 45 lines of the summary are kept');
+  eq(s.lines[s.lines.length - 1], '#903 last line', 'the last line of "Still blocked" is there');
+  eq(s.heads, [0, 1, 40], 'the headings are marked as headings');
+  eq(s.more, 0, 'nothing was cut, so no "more lines" count');
+  const huge = ['# Huge'];
+  for (let i = 1; i <= 450; i += 1) huge.push(`line ${i}`);
+  put3('Mako/Summaries/2026-12-08.md', huge.join('\n') + '\n');
+  const h2 = kk.overview().summary;
+  eq([h2.lines.length, h2.more, h2.link], [400, 51, 'Mako/Summaries/2026-12-08.md'], 'past the 400-line safety limit, the count of lines left out and the link are given');
 }
 
 process.stdout.write('vault-knows: S84, the latest evening summary\n');
