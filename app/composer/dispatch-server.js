@@ -77,6 +77,7 @@ const labels = require('./trust-labels');
 const codexReview = require('./codex-review');
 const { receiptMark } = require('./claim-check');
 const heldWords = require('./held-words');
+const { isGuarded } = require('./llm-guard/guard');
 
 const SERVER_NAME = 'mako-dispatch';
 const WAIT_POLL_MS = 500;
@@ -174,6 +175,14 @@ function createDispatchCore(deps) {
   if (typeof d.phraseGate === 'function' && typeof d.phraseUsed !== 'function') throw new TypeError('dispatch core needs phraseUsed with phraseGate');
   // S78: a queued brief is delivered only under the V3a checks, so the core drives the queue.
   for (const n of ['deliverQueued', 'dropQueued', 'isQueued', 'queuedPanes']) if (typeof d.sendPath[n] !== 'function') throw new TypeError(`dispatch core needs the send path's ${n}`);
+  // S93: every provider adapter goes through LLM Guard (llm-guard/guard.js guardAdapter), so no
+  // wiring can send a brief unmasked or hand the Composer a receipt unchecked. The tests of the
+  // core itself pass fakes with unguardedAdaptersForTests; no app file may (guard-wiring.test.js).
+  if (d.unguardedAdaptersForTests !== true) {
+    for (const [name, a] of Object.entries(d.adapters)) {
+      if (a && !isGuarded(a)) throw new TypeError(`dispatch core needs the ${name} adapter wrapped in LLM Guard (guardAdapter)`);
+    }
+  }
   const now = typeof d.now === 'function' ? d.now : () => new Date();
   const randomId = typeof d.randomId === 'function' ? d.randomId : () => crypto.randomBytes(6).toString('hex');
   const onEvent = (e) => { try { d.onEvent(e); } catch { /* the UI is told best effort; the log holds the record */ } };
@@ -475,7 +484,7 @@ function createDispatchCore(deps) {
       const sentAt = now();
       const since = watch.mark();
       const failTickBefore = failTicks.get(p.pane_id) || 0;
-      const out = await d.sendPath.send(adapterFor(p.provider), p.pane_id, built.text);
+      const out = shown(p.pane_id, await d.sendPath.send(adapterFor(p.provider), p.pane_id, built.text));
       if (out && out.delivery === 'delivered') watch.onBriefSent(p.pane_id, sentAt, since);
       if (out && out.delivery === 'queued_waiting_on_you') queuedAtFailTick.set(p.pane_id, failTickBefore);
       if (rebrief) { retryWords.delete(p.pane_id); onEvent({ type: 'rebrief_sent', pane_id: p.pane_id, delivery: out && out.delivery }); }
@@ -837,6 +846,15 @@ function createDispatchCore(deps) {
     return out;
   }
 
+  // A send's warnings (LLM Guard masked secrets in the brief, S93) go to Blue as a warning event;
+  // the answer goes on without them, as read_receipt's does.
+  function shown(paneId, res) {
+    if (!res || !res.warnings) return res;
+    const { warnings, ...rest } = res;
+    onEvent({ type: 'warning', pane_id: paneId, warnings });
+    return rest;
+  }
+
   // Delivers a pane's queued brief once its turn has ended, under the same V3a checks as a brief
   // sent now: the turn that just ended is counted first (held while its receipt may still land;
   // tickWatch delivers it once counted), and a brief queued before a failure was known is dropped
@@ -858,7 +876,7 @@ function createDispatchCore(deps) {
     }
     const at = now();
     const since = watch.mark();
-    const res = await d.sendPath.deliverQueued(id, state);
+    const res = shown(id, await d.sendPath.deliverQueued(id, state));
     if (res && res.delivery === 'delivered') { queuedAtFailTick.delete(id); watch.onBriefSent(id, at, since); }
     return res;
   }

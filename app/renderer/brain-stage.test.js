@@ -108,6 +108,23 @@ process.stdout.write('\ntasks: states, stall watch, usage stop\n');
   eq(B.buildTask(pane('pty13', 'unknown', { lastOutputAt: NOW - 30 * MIN }), NOW).stalled, false, 'an unknown that was never working is not stalled');
   const usage = B.buildTask(pane('pty11', 'working', { lastOutputAt: NOW - 60 * MIN, usageResetAt: NOW + 30 * MIN }), NOW);
   assert(usage.stalled === false && /^Waiting for reset at /.test(usage.word), 'a usage stop is "waiting for reset at", never stalled');
+  // Issue #463: 5 failed tries in a row stall a pane too, while it still prints output.
+  eq(B.STALL_FAILED_TRIES, 5, 'the brain tab stalls at 5 failed tries, as the control room does');
+  const triedOut = B.buildTask(pane('ft1', 'failed', { failedTries: 5, lastOutputAt: NOW }), NOW);
+  eq([triedOut.state, triedOut.stalled, triedOut.word], ['needs', true, 'Stalled'], '5 failed tries, output just now: stalled');
+  const triedWorking = B.buildTask(pane('ft2', 'working', { failedTries: 6, lastOutputAt: NOW }), NOW);
+  eq([triedWorking.state, triedWorking.stalled, triedWorking.word], ['needs', true, 'Stalled'], 'working again after 6 failed tries, still printing: stalled');
+  eq(B.buildTask(pane('ft3', 'failed', { failedTries: 4, lastOutputAt: NOW }), NOW).stalled, false, '4 failed tries: not stalled');
+  eq(B.buildTask(pane('ft4', 'working', { failedTries: 4, lastOutputAt: NOW }), NOW).stalled, false, '4 failed tries while working: not stalled');
+  eq(B.buildTask(pane('ft5', 'turn ended', { failedTries: 7 }), NOW).stalled, false, 'a pane whose turn ended is never stalled by old tries');
+  eq(B.buildTask(pane('ft6', 'attention', { failedTries: 7 }), NOW).stalled, false, 'a pane waiting on Blue is never stalled by tries');
+  eq(B.buildTask(pane('ft7', 'unknown', { staleFrom: 'working', failedTries: 5, lastOutputAt: NOW }), NOW).stalled, true, 'aged from working into a stale unknown with 5 tries: stalled');
+  eq(B.buildTask(pane('ft8', 'working', { failedTries: 'x', lastOutputAt: NOW }), NOW).stalled, false, 'a count that is not a number counts as 0');
+  eq(B.buildTask(pane('ft10', 'unknown', { failedTries: 5, lastOutputAt: NOW }), NOW).stalled, false, 'an unknown that was never working is not stalled by tries');
+  eq(B.buildTask(pane('ft11', 'idle', { failedTries: 5, lastOutputAt: NOW }), NOW).stalled, false, 'an idle pane is not stalled by tries');
+  eq(B.STALL_FAILED_TRIES, require('./stall-watch').FAILED_TRIES, 'the brain tab and the control room stall at the same try');
+  const triedUsage = B.buildTask(pane('ft9', 'failed', { failedTries: 9, lastOutputAt: NOW, usageResetAt: NOW + 30 * MIN }), NOW);
+  assert(triedUsage.stalled === false && /^Waiting for reset at /.test(triedUsage.word), 'a usage stop wins over failed tries: waiting for reset, never stalled');
   const noPrompt = B.buildTask(pane('pty12', 'attention', { lines: ['idle'] }), NOW);
   eq(noPrompt.prompt, null, 'attention without a menu has no prompt (Open pane only)');
   const hostile = B.buildTask(pane('pty13', 'working', { title: '<img src=x onerror=1>\u0007bell' }), NOW);
@@ -257,6 +274,12 @@ process.stdout.write('\ncard keys: only a digit the menu offered, or Esc\n');
   const stalledT = B.buildTask(pane('st1', 'working', { lastOutputAt: NOW - 25 * MIN }), NOW);
   eq(B.keysForAction('interrupt', stalledT, ''), { ok: true, keys: '\u001b' }, 'Interrupt works on a stalled task');
   eq(B.focusState(stalledT), 'working', 'a stalled task keeps the working layout (with Interrupt)');
+  // #772 review: a pane stalled on failed tries whose turn ended on an error is not running.
+  const triedFailed = B.buildTask(pane('tf1', 'failed', { failedTries: 5, lastOutputAt: NOW }), NOW);
+  eq(B.focusState(triedFailed), 'question', 'a failed pane stalled on tries shows the needs-you layout, not Working');
+  eq(B.keysForAction('interrupt', triedFailed, ''), { ok: false, reason: 'not-working' }, 'and Interrupt sends no Esc to it');
+  const triedRunning = B.buildTask(pane('tf2', 'working', { failedTries: 5, lastOutputAt: NOW }), NOW);
+  eq([B.focusState(triedRunning), B.keysForAction('interrupt', triedRunning, '')], ['working', { ok: true, keys: '\u001b' }], 'a pane stalled on tries while still working keeps Interrupt');
   eq(B.buildTask(pane('x9', 'weird-state'), NOW).word, 'Status unknown', 'an unrecognised pane status is shown as unknown, not as queued');
   eq(B.keysForAction('allowOnce', w, ''), { ok: false, reason: 'no-prompt' }, 'no prompt: nothing is sent');
   eq(B.keysForAction('allowOnce', null, sig), { ok: false, reason: 'task-gone' }, 'a gone task: refused');
@@ -690,6 +713,16 @@ function await_(...fns) { steps.push(...fns); }
     sharkB.userClick();
     assert(opened === 1, "Blue's click opens it");
     assert(sB.knowsHost === byId(hostB, 'makoKnows'), 'the stage hands app.js the panel host');
+    // A click on the shark's body (shark-renderer.js) goes through the same isBlueClick check.
+    assert(typeof sB.sharkClicked === 'function', 'the stage hands app.js sharkClicked for a click on the shark\'s body');
+    if (typeof sB.sharkClicked === 'function') {
+      sB.sharkClicked({ isTrusted: false, type: 'click' });
+      assert(opened === 1, 'a body click from code does not open it');
+      sB.sharkClicked({ isTrusted: true, type: 'pointerup' });
+      assert(opened === 1, 'a release that is not a click event does not open it');
+      sB.sharkClicked({ isTrusted: true, type: 'click' });
+      assert(opened === 2, 'Blue\'s click on the body opens it');
+    }
     const hostC = new Node('div');
     const logged = [];
     B.createBrainStage({ doc, host: hostC, now: () => NOW, inFocus: F, onKeys: () => ({ ok: true }), onOpenPane: () => {}, log: (l) => logged.push(l), onShark: () => { throw new Error('x'); } });

@@ -110,6 +110,10 @@ eq(S.nodesWhenGrouped, 0, 'no single nodes while grouped');
 eq(S.nodesFanned, 9, 'a click on the group fans its tasks out');
 eq(S.agedOut, { id: S.agedOutExpectedId, state: 'needs', stalled: true, word: 'Stalled' }, 'a working pane whose status aged into a stale unknown still turns Stalled after 20 silent minutes');
 eq(S.usageStop, { stalled: false, needsYou: false, waiting: true }, 'the same pane in a usage stop (a full 5-hour window) shows Waiting for reset, not Stalled, through brainInput');
+eq(S.triesBefore, { stalled: false, word: 'Failed' }, 'issue #463: after 4 failed tries the pane shows Failed, not Stalled');
+assert(S.triedOut && S.triedOut.stalled === true && S.triedOut.word === 'Stalled' && S.triedOut.state === 'needs', `issue #463: the fifth failed try in a row turns the pane Stalled through the real stall watch (got ${JSON.stringify(S.triedOut)})`);
+assert(S.triedOut && S.triedOut.silentMs < 60000, 'issue #463: it was still printing output, so the 20-minute silence did not do it');
+eq(S.triesCleared, { stalled: false }, 'issue #463: a turn that ends normally clears the count, so working again is not Stalled');
 eq(S.afterOpenTab, 'control', 'Open pane goes to the control room');
 eq([S.viewBeforeOpen, S.viewAfterOpen], ['logs', 'terminals'], 'and to its Terminals view, even when the control room was left on Logs');
 
