@@ -58,6 +58,7 @@ const TRUSTED_ONLY = {
   'app/pty-launch-classify.js': 'passes the opening prompt through to the launch check; it builds no prompt',
   'app/admission-pty-boundary.js': 'refuses an opening prompt on a controlled pane; it builds no prompt',
   'app/session-resume.js': 'refuses an opening prompt on a resumed session; it builds no prompt',
+  'app/goal-loop/goal-launch.js': 'refuses an opening prompt beside a goal; the goal\'s own prompt is the one Blue types in the New Agent dialog, under the opening-prompt check; it builds no prompt',
   'app/renderer/app.js': 'opening prompts are Mako\'s fixed lines (the Reviewer\'s names the block tag main.js returns); the diff and the page report are read as files, marked in main.js',
   'app/composer/stand-in-server.js': 'S75\'s stand-in answers are fixed, made-up states; no worker text',
   'app/composer/worker-server.js': 'the "ask" tool answers a worker with Blue\'s own answer; no untrusted text',

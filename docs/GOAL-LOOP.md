@@ -29,18 +29,41 @@ with ralph-loop's stop-hook script ported to Node one-for-one (a FORK, D-125 and
   the others differ only where expected: in error text (Node's JSON errors are worded differently
   from jq's, and the missing-field message is Mako's), and in Mako's cap change.
 
+## What is built (the wiring, part 2)
+
+- **The New Agent dialog.** Choose Plain with Claude, then tick "Run as a goal loop" and fill in
+  the goal's prompt, an optional done-condition and a cap (1 to 200 rounds, 10 by default). The
+  fields are checked in the dialog first (`app/renderer/goal-choice.js`), and a refusal keeps the
+  dialog open with its reason. A crew pane never gets a goal.
+- **pty-start** (`app/main.js`, `app/goal-loop/goal-launch.js`). A goal is refused, visibly, unless
+  the pane is a bare Claude pane (no role, not fenced, not Video Scout, not Codex or Gemini), with no
+  resume and no other opening prompt, on Windows. Its prompt must pass the opening-prompt rule
+  (`app/opening-prompt.js`: a letter or digit first, then letters, digits, spaces and
+  `. , / ! ? _ : ( ) ' -`), because it is the pane's opening prompt. Then main:
+  1. writes the hook's shim, `goal-loop\goal-stop-hook.cmd` in Mako's user-data folder, before the
+     admission claim;
+  2. after the claim and the session id, writes the state file in the pane's worktree with that
+     session id, so the hook drives this session only;
+  3. starts `claude ... --settings $env:MAKO_GOAL_SETTINGS "<prompt>" --session-id <id>`, where
+     `MAKO_GOAL_SETTINGS` is main's own value (`app/pty-env.js`): one Stop hook, in exec form.
+  A failed command build or spawn removes the state file again, and says so if it can't.
+- **The hook chain**, the one pane status measured on Windows: Claude Code spawns `cmd.exe /d /c
+  <shim>` with no shell; the shim sets `ELECTRON_RUN_AS_NODE=1` for its own child only and runs
+  `app/goal-loop/goal-hook-entry.js` on Mako's own Electron; the shim passes the hook's output and
+  exit code back, since the output is the loop's answer. `goal-hook-entry.js` adds one check in
+  front of the ported hook: a state file with no session id (one Mako didn't write) never drives a
+  Mako pane.
+- **Tests.** `app/goal-loop/goal-launch.test.js` (the checks, the shim, the settings, the state file,
+  the entry, and on Windows the whole chain as Claude Code spawns it), `app/goal-loop/goal-launch-main.test.js`
+  (the command, pty-start's order, the pane environment) and `app/renderer/goal-choice.test.js`
+  (the dialog).
+
 ## Not built yet (the next S47 PR)
 
-- Wiring: a "Goal" choice in the New Agent dialog (prompt, done-condition, cap) that writes the
-  state file in the new pane's worktree and launches the pane with the hook in its `--settings`
-  (a sensitive change: process control and Claude settings).
-- The iteration count in the pane header, from `readGoalState`.
+- The round count in the pane header, from `readGoalState`.
 - Codex panes: Codex CLI's own `/goal` (the OSS record), with the same required cap.
 - The row's "works on a real pane" check.
-- Keeping other writers out: the wiring should require a non-empty session id in the state file,
-  so a file brought in by a checkout or by upstream's own `/ralph-loop` can't drive a Mako pane.
-  The state file and its temp files are already ignored by git in this repository's worktrees
-  (`.gitignore`); a pane in another repository needs them ignored too, for example through
-  `.git/info/exclude`.
-
-Until then nothing in Mako runs the hook: no file outside `app/goal-loop/` requires it.
+- A pane in another repository needs the state file ignored by git there too, for example through
+  `.git/info/exclude`; this repository's `.gitignore` already ignores it.
+- A goal prompt with characters the opening-prompt rule refuses (quotes, `$`, new lines) would need
+  another way into the command line; until then such a prompt is refused in the dialog.

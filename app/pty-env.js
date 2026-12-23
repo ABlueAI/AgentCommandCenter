@@ -14,6 +14,7 @@
 const { stripAdmissionEnv } = require('./admission-budget-config');
 const { CONTROLLED_WEBFETCH } = require('./role-fence-policy');
 const { ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
+const { GOAL_SETTINGS_ENV } = require('./goal-loop/goal-launch');
 const { POLICY_ENV_KEY } = require('./page-reader');
 // S06: the ABlueAgent GitHub identity for unfenced agent panes (agent-git-env.js).
 const { AGENT_GIT_ENV_KEYS, buildAgentGitEnv } = require('./agent-git-env');
@@ -123,7 +124,7 @@ function omitReservedWindowsEnv(baseEnv, reservedNames) {
  * safeStorage supplies no valid key, preventing ambient fallback in both absent-value cases. The
  * controlled-WebFetch mode and page-reader policy names are owned for every pane, emitted or not.
  */
-function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition }) {
+function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, goalSettings }) {
   const mainIssued = { [SUBPROCESS_SCRUB_ENV_KEY]: '1' };
   // S06: an agent pane (main decides, from the classified launch) owns every GitHub/git identity name,
   // emitted or not, so an ambient GH_TOKEN or GIT_CONFIG_* can never stand in for the agent's own.
@@ -152,6 +153,11 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
       mainIssued[ROLE_SETTINGS_ENV] = roleDefinition.settingsArg;
     }
   }
+  // S47 piece 2: a goal pane's --settings (app/goal-loop/goal-launch.js). Owned for every pane, emitted
+  // or not, so an ambient MAKO_GOAL_SETTINGS never reaches a pane; never for a fenced role or Video Scout.
+  if (typeof goalSettings === 'string' && goalSettings && fencedRole !== true && videoScout !== true) {
+    mainIssued[GOAL_SETTINGS_ENV] = goalSettings;
+  }
   const reservedNames = [...new Set([
     ...Object.keys(mainIssued),
     ...PANE_STATUS_ENV_KEYS,
@@ -160,6 +166,7 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
     WEBFETCH_MODE_ENV_KEY,
     POLICY_ENV_KEY,
     ROLE_ARG_ENV, ROLE_SETTINGS_ENV,
+    GOAL_SETTINGS_ENV,
   ])];
   return { mainIssued, reservedNames };
 }
@@ -170,10 +177,10 @@ function buildMainIssuedEnv({ videoScout, geminiKey, paneStatusEnv, fencedRole, 
  * `fencedRole` is computed in main from the standing predicate:
  *   !opts.videoScout && opts.role && FENCED_ROLES.has(opts.role)
  */
-function buildPtyEnv({ baseEnv, fencedRole, videoScout, geminiKey, paneStatusEnv, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition }) {
+function buildPtyEnv({ baseEnv, fencedRole, videoScout, geminiKey, paneStatusEnv, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, goalSettings }) {
   const source = baseEnv && typeof baseEnv === 'object' ? baseEnv : {};
   const { mainIssued, reservedNames } = buildMainIssuedEnv({
-    videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition,
+    videoScout, geminiKey, paneStatusEnv, fencedRole, webFetchMode, pageReaderPolicy, agentGit, agentGitToken, roleDefinition, goalSettings,
   });
   const ambientBase = fencedRole
     ? copyAllowedWindowsEnv(source, FENCED_ENV_ALLOWLIST)

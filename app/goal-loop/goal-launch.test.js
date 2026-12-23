@@ -1,0 +1,232 @@
+'use strict';
+// Run: node app/goal-loop/goal-launch.test.js
+// S47 piece 2, part 2: starting a bare Claude pane as a goal loop (goal-launch.js), the hook's entry
+// script (goal-hook-entry.js), and, on Windows, the whole hook chain as Claude Code spawns it:
+// cmd.exe /d /c <shim> -> the runtime as node -> goal-hook-entry.js -> the ported Stop hook.
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const G = require('./goal-launch');
+const { runGoalHook, stateHasSession } = require('./goal-hook-entry');
+const { STATE_FILE } = require('./stop-hook');
+const { readGoalState } = require('./goal-state');
+const { encodeRoleArg } = require('../role-definition-resolver');
+const shimMod = require('../pane-status/pane-status-runtime-shim');
+
+let passed = 0, failed = 0;
+function assert(condition, label) {
+  if (condition) { process.stdout.write(`  ✓ ${label}\n`); passed += 1; }
+  else { process.stderr.write(`  ✗ FAIL: ${label}\n`); failed += 1; }
+}
+const eq = (a, b, label) => assert(JSON.stringify(a) === JSON.stringify(b), `${label} (got ${JSON.stringify(a)})`);
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'goal-launch-'));
+
+const CLAUDE = { ok: true, kind: 'cli', role: null, cli: 'claude', fenced: false, videoScout: false };
+const GOAL = { prompt: 'Make every test pass', doneCondition: 'ALL TESTS PASS', maxIterations: 5 };
+const SESSION = '0f8fad5b-d9cb-469f-a165-70867728950e';
+
+console.log('goalLaunchRefusal: where a goal is allowed');
+eq(G.goalLaunchRefusal(undefined, CLAUDE, {}), null, 'no goal is no refusal');
+eq(G.goalLaunchRefusal(null, CLAUDE, {}), null, 'a null goal is no refusal');
+eq(G.goalLaunchRefusal(GOAL, CLAUDE, {}), null, 'a good goal on a bare Claude pane passes');
+eq(G.goalLaunchRefusal({ ...GOAL, doneCondition: '' }, CLAUDE, {}), null, 'an empty done-condition (none) passes');
+for (const [launch, label] of [
+  [{ ok: true, kind: 'role', role: 'builder', cli: null, fenced: false, videoScout: false }, 'a role pane'],
+  [{ ok: true, kind: 'role', role: 'web-scout', cli: null, fenced: true, videoScout: false }, 'a fenced role'],
+  [{ ok: true, kind: 'video-scout', role: 'video-scout', cli: null, fenced: false, videoScout: true }, 'Video Scout'],
+  [{ ok: true, kind: 'cli', role: null, cli: 'codex', fenced: false, videoScout: false }, 'a Codex pane'],
+  [{ ok: true, kind: 'cli', role: null, cli: 'gemini', fenced: false, videoScout: false }, 'a Gemini pane'],
+  [{ ok: true, kind: 'shell', role: null, cli: null, fenced: false, videoScout: false }, 'a plain shell'],
+  [{ ...CLAUDE, fenced: true }, 'a Claude pane marked fenced'],
+  [undefined, 'no classification'],
+]) {
+  eq(G.goalLaunchRefusal(GOAL, launch, {}), G.REASON.NOT_CLAUDE_PANE, `refused on ${label}`);
+}
+eq(G.goalLaunchRefusal(GOAL, CLAUDE, { resumeSessionId: SESSION }), G.REASON.WITH_RESUME, 'refused with a resume');
+eq(G.goalLaunchRefusal(GOAL, CLAUDE, { resumeSessionId: null }), null, 'a null resume id is no resume');
+eq(G.goalLaunchRefusal(GOAL, CLAUDE, { initialPrompt: 'hello' }), G.REASON.WITH_OPENING_PROMPT, 'refused with a separate opening prompt');
+
+console.log('goalLaunchRefusal: the fields');
+for (const [goal, reason, label] of [
+  ['text', G.REASON.NOT_OBJECT, 'a string'],
+  [[GOAL], G.REASON.NOT_OBJECT, 'an array'],
+  [{ ...GOAL, extra: 1 }, G.REASON.UNKNOWN_FIELD, 'an unknown field'],
+  [{ ...GOAL, sessionId: SESSION }, G.REASON.UNKNOWN_FIELD, 'a session id from the renderer'],
+  [{ ...GOAL, prompt: '' }, G.REASON.PROMPT_INVALID, 'an empty prompt'],
+  [{ ...GOAL, prompt: 42 }, G.REASON.PROMPT_INVALID, 'a prompt that is not text'],
+  [{ ...GOAL, prompt: 'say "hi"' }, G.REASON.PROMPT_INVALID, 'a prompt with a double quote'],
+  [{ ...GOAL, prompt: 'run $env:X' }, G.REASON.PROMPT_INVALID, 'a prompt with $'],
+  [{ ...GOAL, prompt: 'a`b' }, G.REASON.PROMPT_INVALID, 'a prompt with a backtick'],
+  [{ ...GOAL, prompt: 'line one\nline two' }, G.REASON.PROMPT_INVALID, 'a prompt with a newline'],
+  [{ ...GOAL, prompt: '--settings=x' }, G.REASON.PROMPT_INVALID, 'a prompt that reads as an option'],
+  [{ ...GOAL, prompt: 'a'.repeat(4097) }, G.REASON.PROMPT_INVALID, 'a prompt over 4096 characters'],
+  [{ ...GOAL, maxIterations: 0 }, 'goal-cap-invalid', 'a cap of 0 (upstream\'s unlimited)'],
+  [{ ...GOAL, maxIterations: 201 }, 'goal-cap-invalid', 'a cap over 200'],
+  [{ ...GOAL, maxIterations: '5' }, 'goal-cap-invalid', 'a cap given as text'],
+  [{ ...GOAL, maxIterations: 2.5 }, 'goal-cap-invalid', 'a cap that is not whole'],
+  [{ prompt: GOAL.prompt, doneCondition: 'x' }, 'goal-cap-invalid', 'no cap'],
+  [{ ...GOAL, doneCondition: 'say "done"' }, 'goal-promise-invalid', 'a done-condition with a quote'],
+  [{ ...GOAL, doneCondition: '<b>' }, 'goal-promise-invalid', 'a done-condition with < or >'],
+  [{ ...GOAL, doneCondition: 'two  spaces' }, 'goal-promise-invalid', 'a done-condition with doubled spaces'],
+  [{ ...GOAL, doneCondition: 7 }, 'goal-promise-invalid', 'a done-condition that is not text'],
+]) {
+  eq(G.goalLaunchRefusal(goal, CLAUDE, {}), reason, `refused: ${label}`);
+}
+
+console.log('the shim and the hook settings');
+// Absolute paths on this platform (CI is Windows; a local run may not be).
+const ROOT = process.platform === 'win32' ? 'C:\\' : '/';
+const abs = (...parts) => path.join(ROOT, ...parts);
+const CMD = abs('Windows', 'System32', 'cmd.exe');
+const runtime = abs('Program Files', 'Mako', 'Mako.exe');
+const entry = abs('Program Files', 'Mako', 'resources', 'app', 'goal-loop', 'goal-hook-entry.js');
+const content = G.buildGoalShimContent(runtime, entry);
+eq(content.split('\r\n'), ['@echo off', 'setlocal', 'set "ELECTRON_RUN_AS_NODE=1"', `"${runtime}" "${entry}"`, 'exit /b %ERRORLEVEL%', ''], 'the shim runs the entry on the runtime as node and keeps its exit code');
+assert(!/>nul/.test(content), 'the shim does not discard the hook\'s output (it is the loop\'s answer)');
+assert(G.buildGoalShimContent(abs('a%b', 'x.exe'), entry).includes('"' + abs('a%%b', 'x.exe') + '"'), 'a single % in a path is doubled for the batch file');
+let threw = false;
+try { G.buildGoalShimContent(abs('%a%', 'x.exe'), entry); } catch { threw = true; }
+assert(threw, 'a path with paired % is refused');
+threw = false;
+try { G.buildGoalShimContent('relative\\x.exe', entry); } catch { threw = true; }
+assert(threw, 'a relative runtime path is refused');
+
+const shimPath = abs('Users', 'blue', 'AppData', 'Roaming', 'Mako', 'goal-loop', 'goal-stop-hook.cmd');
+const hook = G.goalHookEntry({ cmdExe: CMD, shimPath });
+eq(hook, { type: 'command', command: CMD, args: ['/d', '/c', shimMod.escapeForCmd(shimPath)], timeout: G.HOOK_TIMEOUT_SECONDS }, 'the hook is exec form: cmd.exe /d /c <the caret-escaped shim>');
+const spaced = G.goalHookEntry({ cmdExe: CMD, shimPath: abs('Users', 'Blue Name', 'x (1)', 'goal-stop-hook.cmd') });
+eq(spaced.args[2], abs('Users', 'Blue^ Name', 'x^ ^(1^)', 'goal-stop-hook.cmd'), 'spaces and cmd metacharacters in the shim path are caret-escaped, as pane status');
+threw = false;
+try { G.goalHookEntry({ cmdExe: 'cmd.exe', shimPath }); } catch { threw = true; }
+assert(threw, 'a cmd.exe that is not an absolute path is refused');
+const settings = G.goalSettings({ cmdExe: CMD, shimPath });
+eq(Object.keys(settings), ['hooks'], 'the settings carry hooks only');
+eq(Object.keys(settings.hooks), ['Stop'], 'one event: Stop');
+eq(settings.hooks.Stop.length, 1, 'one Stop group');
+const arg = G.goalSettingsArg({ cmdExe: CMD, shimPath: abs('Users', 'Blue Name', 'goal-stop-hook.cmd') }, encodeRoleArg);
+assert(!/\s/.test(arg), 'the --settings value is one whitespace-free argument');
+// Windows' argv parser turns 2n+1 backslashes before a quote into n backslashes and a literal quote.
+const decoded = arg.replace(/(\\*)\\"/g, (m, bs) => bs.slice(0, bs.length / 2) + '"');
+eq(JSON.parse(decoded), G.goalSettings({ cmdExe: CMD, shimPath: abs('Users', 'Blue Name', 'goal-stop-hook.cmd') }), 'decoded as Windows argv, the value is exactly the settings');
+threw = false;
+try { G.goalSettingsArg({ cmdExe: CMD, shimPath }); } catch { threw = true; }
+assert(threw, 'goalSettingsArg needs its encoder');
+
+console.log('prepareGoalShim');
+{
+  const dir = tmp();
+  const runtimePath = path.resolve(process.execPath);
+  const entryPath = path.join(__dirname, 'goal-hook-entry.js');
+  const first = G.prepareGoalShim({ userDataPath: dir, runtimePath, entryPath });
+  assert(first.ok === true && first.shimPath === path.join(dir, 'goal-loop', G.SHIM_BASENAME), 'writes the shim under userData/goal-loop');
+  eq(fs.readFileSync(first.shimPath, 'utf8'), G.buildGoalShimContent(runtimePath, entryPath), 'with the expected content');
+  const mtime = fs.statSync(first.shimPath).mtimeMs;
+  const again = G.prepareGoalShim({ userDataPath: dir, runtimePath, entryPath });
+  assert(again.ok && fs.statSync(first.shimPath).mtimeMs === mtime, 'leaves an up-to-date shim alone');
+  fs.writeFileSync(first.shimPath, 'old');
+  const rewritten = G.prepareGoalShim({ userDataPath: dir, runtimePath, entryPath });
+  assert(rewritten.ok && fs.readFileSync(first.shimPath, 'utf8') === G.buildGoalShimContent(runtimePath, entryPath), 'rewrites a shim that differs (a new runtime after an update)');
+  eq(fs.readdirSync(path.join(dir, 'goal-loop')), [G.SHIM_BASENAME], 'leaves no temp file behind');
+  eq(G.prepareGoalShim({ userDataPath: 'relative', runtimePath, entryPath }).reason, G.REASON.SHIM_PATH, 'a relative user-data path is refused');
+  eq(G.prepareGoalShim({ userDataPath: dir, runtimePath: 'x.exe', entryPath }).reason, G.REASON.SHIM_PATH, 'a relative runtime path is refused');
+  const failing = { ...fs, readFileSync: () => { const e = new Error('denied'); e.code = 'EACCES'; throw e; } };
+  const denied = G.prepareGoalShim({ userDataPath: dir, runtimePath, entryPath, fsImpl: failing });
+  eq([denied.ok, denied.reason, denied.code], [false, G.REASON.SHIM_WRITE, 'EACCES'], 'an unreadable shim is a visible refusal with its code');
+  const noRename = { ...fs, readFileSync: () => 'stale', renameSync: () => { const e = new Error('busy'); e.code = 'EBUSY'; throw e; } };
+  const busy = G.prepareGoalShim({ userDataPath: dir, runtimePath, entryPath, fsImpl: noRename, pid: 4242 });
+  eq([busy.ok, busy.reason, busy.code], [false, G.REASON.SHIM_WRITE, 'EBUSY'], 'a failed rename is a visible refusal');
+  assert(!fs.existsSync(first.shimPath + '.tmp.4242'), 'and its temp file is removed');
+}
+
+console.log('startGoalState and undoGoalState');
+{
+  const dir = tmp();
+  const started = G.startGoalState(dir, GOAL, SESSION);
+  assert(started.ok === true && started.file === path.join(dir, STATE_FILE), 'writes the state file in the pane folder');
+  const text = fs.readFileSync(started.file, 'utf8');
+  assert(text.includes('\nsession_id: ' + SESSION + '\n'), 'bound to the pane\'s session id');
+  assert(text.includes('\ncompletion_promise: "ALL TESTS PASS"\n') && text.includes('\nmax_iterations: 5\n'), 'with the done-condition and the cap');
+  eq(readGoalState(dir), { iteration: 1, maxIterations: 5, completionPromise: 'ALL TESTS PASS' }, 'and reads back as round 1 of 5');
+  eq(G.startGoalState(dir, GOAL, SESSION).reason, 'goal-loop-running', 'a second loop in the same folder is refused');
+  assert(G.undoGoalState(dir) === true && !fs.existsSync(started.file), 'undo removes it');
+  assert(G.undoGoalState(dir) === true, 'undo with nothing there is fine');
+  eq(G.startGoalState(dir, GOAL, '').reason, G.REASON.SESSION_MISSING, 'refused without a session id');
+  eq(G.startGoalState(dir, GOAL, undefined).reason, G.REASON.SESSION_MISSING, 'refused with no session id at all');
+  const none = G.startGoalState(dir, { ...GOAL, doneCondition: '' }, SESSION);
+  assert(none.ok && fs.readFileSync(none.file, 'utf8').includes('\ncompletion_promise: null\n'), 'an empty done-condition is written as none');
+  G.undoGoalState(dir);
+  const failing = { ...fs, mkdirSync: () => { const e = new Error('denied'); e.code = 'EPERM'; throw e; } };
+  const denied = G.startGoalState(dir, GOAL, SESSION, { fsImpl: failing });
+  eq([denied.ok, denied.reason, denied.code], [false, G.REASON.STATE_WRITE, 'EPERM'], 'a failed write is a visible refusal with its code');
+  const stuck = { ...fs, rmSync: () => { const e = new Error('busy'); e.code = 'EBUSY'; throw e; } };
+  G.startGoalState(dir, GOAL, SESSION);
+  assert(G.undoGoalState(dir, { fsImpl: stuck }) === false, 'undo says when it could not remove the file');
+}
+
+console.log('goal-hook-entry: a state file Mako did not write');
+{
+  const dir = tmp();
+  eq(stateHasSession(dir), null, 'no file: no loop');
+  fs.mkdirSync(path.join(dir, '.claude'));
+  const foreign = '---\nactive: true\niteration: 1\nsession_id: \nmax_iterations: 5\ncompletion_promise: null\n---\n\nDo it\n';
+  fs.writeFileSync(path.join(dir, STATE_FILE), foreign);
+  eq(stateHasSession(dir), false, 'an empty session id is not Mako\'s');
+  const res = runGoalHook({ hookInput: JSON.stringify({ session_id: SESSION, transcript_path: '/none' }), cwd: dir });
+  eq([res.exitCode, res.stdout], [0, ''], 'the stop goes through');
+  assert(/no session id/.test(res.stderr), 'and stderr says why');
+  eq(fs.readFileSync(path.join(dir, STATE_FILE), 'utf8'), foreign, 'the file is left as it is');
+}
+
+console.log('goal-hook-entry: Mako\'s own state file goes to the ported hook');
+function transcriptWith(dir, text) {
+  const t = path.join(dir, 'transcript.jsonl');
+  // A Claude Code transcript line, as stop-hook.test.js writes them.
+  fs.writeFileSync(t, JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } }) + '\n');
+  return t;
+}
+{
+  const dir = tmp();
+  G.startGoalState(dir, GOAL, SESSION);
+  const t = transcriptWith(dir, 'Still working.');
+  const res = runGoalHook({ hookInput: JSON.stringify({ session_id: SESSION, transcript_path: t }), cwd: dir });
+  const out = JSON.parse(res.stdout);
+  // The state file has a blank line after its front matter, as upstream's setup script writes it, and
+  // the ported hook feeds back every line after the second `---`: the prompt, after that blank line.
+  eq([res.exitCode, out.decision, out.reason], [0, 'block', '\n' + GOAL.prompt], 'not done: the stop is blocked and the prompt fed back');
+  eq(readGoalState(dir).iteration, 2, 'and the round count goes up');
+  const other = runGoalHook({ hookInput: JSON.stringify({ session_id: 'another-session', transcript_path: t }), cwd: dir });
+  eq([other.exitCode, other.stdout], [0, ''], 'another session\'s stop is not touched');
+  const doneT = transcriptWith(dir, 'Finished. <promise>ALL TESTS PASS</promise>');
+  const fin = runGoalHook({ hookInput: JSON.stringify({ session_id: SESSION, transcript_path: doneT }), cwd: dir });
+  assert(fin.exitCode === 0 && fin.stdout === '✅ Ralph loop: Detected <promise>ALL TESTS PASS</promise>\n' && !fs.existsSync(path.join(dir, STATE_FILE)), 'the done-condition said: the stop goes through and the loop ends');
+}
+
+console.log('the whole chain, as Claude Code spawns it (Windows only)');
+if (process.platform !== 'win32') {
+  console.log('  - skipped: cmd.exe exists only on Windows (CI runs this on windows-latest)');
+} else {
+  const userData = tmp();
+  const work = tmp();
+  // A space and a metacharacter in the folder, the case pane status measured.
+  const spacedData = path.join(userData, 'Mako data (1)');
+  fs.mkdirSync(spacedData);
+  const shim = G.prepareGoalShim({ userDataPath: spacedData, runtimePath: process.execPath, entryPath: path.join(__dirname, 'goal-hook-entry.js') });
+  assert(shim.ok, 'the shim is written');
+  const h = G.goalHookEntry({ cmdExe: shimMod.resolveCmdExe(process.env), shimPath: shim.shimPath });
+  G.startGoalState(work, GOAL, SESSION);
+  const t = transcriptWith(work, 'Still working.');
+  // Claude Code's exec form: spawn(command, args) with no shell, the hook input on stdin, cwd the project.
+  const r = spawnSync(h.command, h.args, { cwd: work, input: JSON.stringify({ session_id: SESSION, transcript_path: t }), encoding: 'utf8', windowsHide: true });
+  let out = null;
+  try { out = JSON.parse(r.stdout); } catch { out = null; }
+  eq([r.status, out && out.decision, out && out.reason], [0, 'block', '\n' + GOAL.prompt], 'cmd.exe -> shim -> runtime -> entry blocks the stop and feeds the prompt back');
+  if (r.status !== 0 || !out) process.stderr.write(`    stdout: ${r.stdout}\n    stderr: ${r.stderr}\n`);
+  eq(readGoalState(work).iteration, 2, 'and the state file in the pane folder counts the round');
+  const bad = spawnSync(h.command, h.args, { cwd: work, input: 'not json', encoding: 'utf8', windowsHide: true });
+  eq(bad.status, 5, 'the hook\'s own exit code comes back through the shim');
+}
+
+console.log(`\ngoal-launch: ${passed} passed, ${failed} failed`);
+if (failed) process.exitCode = 1;

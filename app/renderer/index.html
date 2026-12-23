@@ -337,6 +337,19 @@
           <button class="choice cli-choice" data-cli="gemini"><span class="dot gemini"></span>Gemini</button>
         </div>
       </div>
+      <!-- S47 piece 2: a goal loop, for Plain with Claude only (docs/GOAL-LOOP.md). -->
+      <div id="goalRow" class="modal-opt hidden">
+        <label class="check"><input type="checkbox" id="goalEnabled" /> Run as a goal loop <span class="muted">(the same prompt again each round, until the done-condition or the cap)</span></label>
+        <div id="goalFields" class="hidden">
+          <label for="goalPrompt">Goal prompt</label>
+          <input id="goalPrompt" maxlength="4096" placeholder="e.g. Make every test in app pass" />
+          <label for="goalDone">Done when the agent says <span class="muted">(optional; without it the loop runs to the cap)</span></label>
+          <input id="goalDone" maxlength="200" placeholder="e.g. ALL TESTS PASS" />
+          <label for="goalCap">At most this many rounds <span class="muted">(1 to 200)</span></label>
+          <input id="goalCap" type="number" min="1" max="200" step="1" value="10" />
+          <p id="goalError" class="range-error hidden" role="alert"></p>
+        </div>
+      </div>
       <div id="videoScoutOpts" class="modal-opt hidden">
         <label for="videoProviderSelect">Provider</label>
         <select id="videoProviderSelect">
@@ -477,6 +490,7 @@
   <!-- S19: what Pause all does to the panes (process control); app.js creates it. -->
   <script src="pause-all.js"></script>
   <script src="launch-crew.js"></script>
+  <script src="goal-choice.js"></script>
   <!-- S19: the cheat sheet (keys from S66's one shortcut list); app.js creates it. -->
   <script src="cheat-sheet.js"></script>
   <!-- S19: the stall watch in the pane headers; app.js creates it. -->

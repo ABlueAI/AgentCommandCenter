@@ -66,7 +66,9 @@ const { classifyPtyLaunch, KIND: LAUNCH_KIND } = require('./pty-launch-classify'
 // S10: the authority level Blue picks maps to a main-owned Claude permission mode (authority-level.js).
 const { applyAuthority, authorityArgs, modeToSwitchTo } = require('./authority-level');
 const { channelFor, safePhraseKind } = require('./main-log-level');
-const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV } = require('./role-definition-resolver');
+const { createRoleDefinitionResolver, ROLE_ARG_ENV, ROLE_SETTINGS_ENV, encodeRoleArg } = require('./role-definition-resolver');
+// S47 piece 2: a bare Claude pane started as a goal loop (app/goal-loop/goal-launch.js, docs/GOAL-LOOP.md).
+const goalLaunch = require('./goal-loop/goal-launch');
 const { assertFencedRoleDefinition, CLI_DENIED_TOOLS, controlledWebFetchLaunch } = require('./role-fence-policy');
 const { openFenceRefusalLog } = require('./fence-refusal-log');
 const { createPtyStartAuthority } = require('./pty-start-authority');
@@ -333,7 +335,7 @@ function webScoutFenceLogPrefix() {
 //   role set    -> `claude --agent <role> [--model x] [--effort y] [--permission-mode m]` (roles are a Claude feature)
 //   cli only    -> bare CLI (claude/codex/gemini); `claude` may carry `--permission-mode m`
 //   neither     -> undefined => plain PowerShell shell
-function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, launch, webFetch, sessionId, resume, definition, pageReaderConfig) {
+function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, launch, webFetch, sessionId, resume, definition, pageReaderConfig, goalPrompt) {
   // `pageReaderConfig`: the MCP config page-reader-prepare wrote for this pane's sandbox alone (pty-start).
   // S08: `sessionId` is MAIN-MINTED (crypto.randomUUID in pty-start) and re-checked as a UUID before
   // it is spliced in, so only hex digits and hyphens can reach the -Command string. It goes last,
@@ -402,7 +404,16 @@ function buildAgentCommand({ cli, agent, role, model, effort, initialPrompt }, l
   // S10: a bare `claude` pane carries the authority level's permission mode too; S08's session ID goes last.
   // S79: with the safe-phrase rules in its one deny list (the authority level's, or its own).
   if (launch && launch.kind === 'cli' && launch.cli === 'claude') {
-    return AGENT_CMD.claude + (authorityArgs(launch, safePhraseMod.PHRASE_DENY_RULES) || ' --disallowedTools ' + safePhraseMod.phraseDenyList()) + sessionArg;
+    const base = AGENT_CMD.claude + (authorityArgs(launch, safePhraseMod.PHRASE_DENY_RULES) || ' --disallowedTools ' + safePhraseMod.phraseDenyList());
+    // S47 piece 2: a goal pane. `--settings` (one value) ends the variadic deny list before the
+    // prompt; its value is the main-issued MAKO_GOAL_SETTINGS (pty-env.js), never renderer text. The
+    // goal's prompt is the opening prompt, under the same allowlist (openingPromptArg throws on
+    // anything else); pty-start's goal check has already refused an empty one.
+    if (goalPrompt !== undefined) {
+      if (typeof goalPrompt !== 'string' || goalPrompt === '') throw new Error(INVALID_OPENING_PROMPT);
+      return base + ' --settings $env:' + goalLaunch.GOAL_SETTINGS_ENV + openingPromptArg(goalPrompt) + sessionArg;
+    }
+    return base + sessionArg;
   }
   const bare = AGENT_CMD[launch ? launch.cli : (cli || agent)]; // undefined when unknown/falsy -> plain shell
   return bare === AGENT_CMD.claude ? bare + ' --disallowedTools ' + safePhraseMod.phraseDenyList() + sessionArg : bare;
@@ -2911,7 +2922,7 @@ function touchPaneSession(id) {
 const PTY_LAUNCH_FIELDS = new Set([
   'cwd', 'cli', 'agent', 'role', 'authority', 'resumeSessionId', 'model', 'effort', 'initialPrompt',
   'videoScout', 'videoUrl', 'videoModel', 'mediaResolution', 'analysisMode', 'startOffset',
-  'endOffset', 'sliceRanges', 'analysisFocus', 'cols', 'rows',
+  'endOffset', 'sliceRanges', 'analysisFocus', 'cols', 'rows', 'goal',
 ]);
 const MAX_PTY_WRITE_BYTES = 64 * 1024;
 function validPtySize(cols, rows) {
@@ -2934,7 +2945,8 @@ function ptyLaunchInputRefusal(opts, launch) {
     || initialPrompt.includes('\0') || (initialPrompt && launch.kind !== LAUNCH_KIND.ROLE))) {
     return 'invalid-initial-prompt';
   }
-  return null;
+  // S47 piece 2: a goal is checked here, before any claim or file write (goal-launch.js).
+  return goalLaunch.goalLaunchRefusal(opts.goal, launch, opts);
 }
 
 // Each failure has its own bounded reason (the caller prefixes `cwd-`), so a settings, home-folder or
@@ -3116,6 +3128,24 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     return { ok: false, error: resumeCheck.reason };
   }
   const resumeSessionId = resumeCheck.sessionId;
+  // S47 piece 2: a goal pane's Stop hook. Checked (classify) and prepared before the admission claim,
+  // so a refusal here has nothing to hand back. The shim and the settings are main-owned paths only.
+  const goal = opts.goal === undefined || opts.goal === null ? null : opts.goal;
+  let goalSettingsArg;
+  if (goal) {
+    if (process.platform !== 'win32') return refuse(goalLaunch.REASON.NOT_WINDOWS);
+    const shim = goalLaunch.prepareGoalShim({
+      userDataPath: app.getPath('userData'),
+      runtimePath: process.execPath,
+      entryPath: path.join(__dirname, 'goal-loop', 'goal-hook-entry.js'),
+    });
+    if (!shim.ok) return refuseLaunch('Pane launch', shim.reason, shim.code ? boundedDetail(shim.code) : undefined);
+    try {
+      goalSettingsArg = goalLaunch.goalSettingsArg({ cmdExe: paneStatusShim.resolveCmdExe(process.env), shimPath: shim.shimPath }, encodeRoleArg);
+    } catch {
+      return refuse(goalLaunch.REASON.SHIM_PATH);
+    }
+  }
   // Main-owned CLI/script launches keep the flags required by the tool shims.
   const args = ['-NoLogo', '-ExecutionPolicy', 'Bypass', '-NoExit'];
   if (launch.videoScout) {
@@ -3175,13 +3205,36 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   const claudeSessionId = resumeSessionId
     || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === 'claude'))
       ? crypto.randomUUID() : null);
+  // S47 piece 2: the goal's state file, in the pane's folder and bound to its main-minted session id,
+  // so the hook drives this session only. Written after the claim (the id is minted just above); a
+  // refusal hands the claim back. Every later failure before a running process removes it again.
+  let goalStateWritten = false;
+  const undoGoal = () => {
+    if (!goalStateWritten) return;
+    goalStateWritten = false;
+    if (!goalLaunch.undoGoalState(cwd)) {
+      const line = 'Goal loop: the state file .claude/ralph-loop.local.md could not be removed after a failed start; delete it before starting another goal in this folder.';
+      tlog(line);
+      if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
+    }
+  };
+  if (goal) {
+    const started = goalLaunch.startGoalState(cwd, goal, claudeSessionId);
+    if (!started.ok) {
+      closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
+      return refuseLaunch('Pane launch', started.reason, started.code ? boundedDetail(started.code) : undefined);
+    }
+    goalStateWritten = true;
+    tlog(`pty-start: goal loop state written (cap ${goal.maxIterations})`);
+  }
   if (!launch.videoScout) {
     let run;
     try {
-      run = buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig); // role / bare CLI / undefined => plain shell
+      run = buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig, goal ? goal.prompt : undefined); // role / bare CLI / undefined => plain shell
     } catch (error) {
       // #341: the builder refused its own input. The pre-claim check makes this unreachable today; if
       // it ever fires, hand back the admission claim taken above and refuse visibly, never a plain shell.
+      undoGoal();
       closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
       if (error && error.message === INVALID_OPENING_PROMPT) return refuse(INVALID_OPENING_PROMPT);
       // Any other throw is a builder bug: keep its name and message (one bounded line, no prompt text)
@@ -3231,6 +3284,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     agentGit: agentPane,
     agentGitToken,
     roleDefinition: definition,
+    goalSettings: goalSettingsArg,
   });
   let p;
   const envMode = fencedRole ? 'fenced-tier-1' : 'unfenced-current';
@@ -3259,6 +3313,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     // CLASSIC layout a failed start only logs, so the slot stayed bound to a pane with no process and
     // every later Claude pane silently got no status until the app restarted.
     paneStatus.releasePane(id);
+    undoGoal();
     // A durable pre-spawn claim exists but no process does. Close the run and void its remainder; the
     // already-persisted claim is never transferred to another pane.
     closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);

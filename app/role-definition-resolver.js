@@ -187,4 +187,6 @@ module.exports = {
   ROLE_ARG_ENV,
   ROLE_SETTINGS_ENV,
   createRoleDefinitionResolver,
+  // S47 piece 2: the goal pane's --settings use the same encoding (app/goal-loop/goal-launch.js).
+  encodeRoleArg,
 };

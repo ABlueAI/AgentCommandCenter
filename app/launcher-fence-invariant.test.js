@@ -339,8 +339,13 @@ const REGIONS = [
     // Previous pins: 302 / fc8deeab...; branch 334 / def093a0...; main 421 / 0341bc5c...
     start: 'const fencedRole = launch.fenced;',
     end: 'let p;',
-    utf16Length: 453,
-    sha: 'ef7d4bf80686b6cb4e08a968ca6536b97a6bc18131840790a27c011b26afa40d',
+    // Re-pinned for S47's goal panes (goal loop wiring), 453 -> 488: one added buildPtyEnv argument,
+    // `goalSettings: goalSettingsArg,`, the main-built --settings value for a goal pane (undefined for
+    // every other pane). pty-env.js emits it only for an unfenced, non-Video-Scout pane and reserves the
+    // name for every pane (goal-launch-main.test.js).
+    // Previous pin retained: 453 / ef7d4bf80686b6cb4e08a968ca6536b97a6bc18131840790a27c011b26afa40d
+    utf16Length: 488,
+    sha: 'a8e19f3f9a1de519068582f6a714a33fca349ce8e77bbb5f1a0790419d09b6d5',
   },
   {
     name: 'pty-start handler',
@@ -454,8 +459,17 @@ const REGIONS = [
     // units: the fenced-role cwd gate change above, the `let pageReaderConfig = null;` declaration, and
     // buildAgentCommand's new last argument, `pageReaderConfig`. Nothing else in the handler changed.
     // Previous pin retained: 20780 / 998e29a20205f52e30c693232c47ea8678117aeeb45f1b8340362b5698a77165
-    utf16Length: 21124,
-    sha: '58f4ebe5feb6f7a5f2bb1c271bae97a66cf86e2cef71010ab5a4fef4e6ed4ae1',
+    // Re-pinned for S47's goal panes (goal loop wiring), 21124 -> 23347 code units, all additions:
+    // after the resume check and before the admission claim, a goal's off-Windows refusal, its shim
+    // (prepareGoalShim) and --settings value (goalSettingsArg), each refusing visibly; after the
+    // session id is minted, the goal's state file (startGoalState, whose refusal hands the claim back)
+    // and `undoGoal`, called on the builder's refusal and on a failed spawn; buildAgentCommand's new
+    // last argument, the goal's prompt; and the ptyEnv block's argument pinned above. The sender gate,
+    // classification, fenced-role cwd gate, admission claim, WebFetch decision, spawn sink and exit
+    // path are unchanged. goal-launch-main.test.js pins the new order.
+    // Previous pin retained: 21124 / 58f4ebe5feb6f7a5f2bb1c271bae97a66cf86e2cef71010ab5a4fef4e6ed4ae1
+    utf16Length: 23347,
+    sha: '8bd46c545ff7d5068d08e04409beaa5fc40784bb36c42647198b1424d3505c00',
   },
 ];
 
@@ -607,7 +621,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
   const claimAt = handler.indexOf('admissionPaneClaimed = admissionLaunch.controlled === true;');
   const decideAt = handler.indexOf('const webFetch = controlledWebFetchLaunch({');
-  const buildAt = handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig)');
+  const buildAt = handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig, goal ? goal.prompt : undefined)');
   assert(claimAt !== -1 && decideAt > claimAt && buildAt > decideAt,
     'WebFetch: the claim, then the grant decision, then the command — in that order');
   assert((handler.match(/buildAgentCommand\(/g) || []).length === 1,
@@ -628,7 +642,7 @@ assert(!/admissionBudget\.(setAllowance|reset|refund|grant|certify)\b/.test(src)
   const handler = src.slice(hStart, mustFind(src, "ipcMain.on('pty-write'", 'pty-start handler end'));
   const mintAt = handler.indexOf('const claudeSessionId = resumeSessionId\n    || ((launch.kind === LAUNCH_KIND.ROLE || (launch.kind === LAUNCH_KIND.CLI && launch.cli === \'claude\'))\n      ? crypto.randomUUID() : null);');
   assert(mintAt !== -1 && mintAt > handler.indexOf('const webFetch = controlledWebFetchLaunch({')
-    && mintAt < handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig)'),
+    && mintAt < handler.indexOf('buildAgentCommand(opts, launch, webFetch, claudeSessionId, resumeSessionId !== null, definition, pageReaderConfig, goal ? goal.prompt : undefined)'),
     'S08: the session ID is main-minted (crypto.randomUUID) for role and claude CLI panes, before the command');
   assert((handler.match(/opts\.sessionId|opts\[/g) || []).length === 0,
     'S08: the handler never reads a session ID (or any computed field) from the renderer');

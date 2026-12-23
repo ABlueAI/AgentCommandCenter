@@ -515,6 +515,8 @@ process.stdout.write('\n-- main-issued reservation drift matrix --\n');
           'BLUE_HELM_CONTROLLED_WEBFETCH_MODE',
           'BLUE_HELM_PAGE_READER_POLICY',
           'MAKO_LAUNCH_ROLE_ARG', 'MAKO_LAUNCH_ROLE_SETTINGS',
+          // S47 piece 2: a goal pane's --settings name is owned by every pane, issued or not.
+          'MAKO_GOAL_SETTINGS',
         ])];
         if (!Object.keys(mainIssued).every((name) => reservedNames.includes(name))
           || JSON.stringify(reservedNames) !== JSON.stringify(expectedReserved)) {

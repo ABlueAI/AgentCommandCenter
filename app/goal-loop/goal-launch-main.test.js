@@ -1,0 +1,91 @@
+'use strict';
+// Run: node app/goal-loop/goal-launch-main.test.js
+// S47 piece 2, part 2: main.js's goal-pane wiring. The command builder is run in a vm (as
+// fence-launch-flags.test.js does); pty-start's order of checks, writes and undo is read from its
+// source; pty-env.js's MAKO_GOAL_SETTINGS is run directly.
+
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const G = require('./goal-launch');
+const { buildPtyEnv } = require('../pty-env');
+const { authorityArgs } = require('../authority-level');
+const safePhraseMod = require('../composer/safe-phrase');
+const { openingPromptArg, INVALID_OPENING_PROMPT } = require('../opening-prompt');
+
+let passed = 0, failed = 0;
+function assert(condition, label) {
+  if (condition) { process.stdout.write(`  ✓ ${label}\n`); passed += 1; }
+  else { process.stderr.write(`  ✗ FAIL: ${label}\n`); failed += 1; }
+}
+const eq = (a, b, label) => assert(JSON.stringify(a) === JSON.stringify(b), `${label} (got ${JSON.stringify(a)})`);
+
+const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+const start = main.indexOf('function buildAgentCommand(');
+const end = main.indexOf('// Video-scout: download a video', start);
+const build = vm.runInNewContext(main.slice(start, end) + '\nbuildAgentCommand;', {
+  sessionMemoryMod: require('../session-memory'),
+  AGENT_CMD: { claude: 'claude', codex: 'codex', gemini: 'gemini' },
+  VALID_ROLES: new Set(['builder']), VALID_MODELS: new Set(), VALID_EFFORTS: new Set(),
+  CLI_DENIED_TOOLS: [], pageReaderMod: require('../page-reader'), authorityArgs, safePhraseMod,
+  webScoutFenceLogPrefix: () => '', openingPromptArg, INVALID_OPENING_PROMPT, goalLaunch: G,
+});
+const SESSION = '0f8fad5b-d9cb-469f-a165-70867728950e';
+const CLAUDE = { kind: 'cli', role: null, cli: 'claude', fenced: false, videoScout: false };
+
+console.log('the goal pane command');
+const plain = build({}, CLAUDE, null, SESSION, false, undefined, null);
+const goal = build({}, CLAUDE, null, SESSION, false, undefined, null, 'Make every test pass');
+eq(goal, plain.replace(' --session-id ', ' --settings $env:MAKO_GOAL_SETTINGS "Make every test pass" --session-id '),
+  'the same bare Claude command, with --settings from main\'s variable and the prompt before the session id');
+assert(goal.indexOf(' --disallowedTools ') < goal.indexOf(' --settings '), '--settings ends the variadic deny list before the prompt');
+const high = { ...CLAUDE, permissionMode: 'auto' };
+const goalHigh = build({}, high, null, SESSION, false, undefined, null, 'Go');
+assert(goalHigh.startsWith(build({}, high, null, SESSION, false, undefined, null).split(' --session-id ')[0] + ' --settings $env:MAKO_GOAL_SETTINGS "Go"'), 'at an authority level too, the level\'s own lists come first');
+eq(build({}, CLAUDE, null, SESSION, false, undefined, null, undefined), plain, 'no goal: the command is unchanged');
+for (const bad of ['', 'say "x"', '$env:X', 42]) {
+  let threw = null;
+  try { build({}, CLAUDE, null, SESSION, false, undefined, null, bad); } catch (e) { threw = e.message; }
+  eq(threw, INVALID_OPENING_PROMPT, `the builder refuses its own bad goal prompt: ${JSON.stringify(bad)}`);
+}
+const codex = build({}, { kind: 'cli', role: null, cli: 'codex', fenced: false, videoScout: false }, null, null, false, undefined, null, 'Go');
+assert(!codex.includes('--settings'), 'a Codex pane never gets the goal settings (pty-start refuses it before this)');
+
+console.log('pty-start\'s order');
+const ptyAt = main.indexOf("ipcMain.handle('pty-start'");
+const pty = main.slice(ptyAt, main.indexOf('// TURN ADMISSION BUDGET', ptyAt));
+const at = (needle) => { const i = pty.indexOf(needle); assert(i >= 0, `pty-start has: ${needle.slice(0, 70)}`); return i; };
+assert(/'cols', 'rows', 'goal',\n\]\);/.test(main), 'goal is a known pty-start field');
+assert(/return goalLaunch\.goalLaunchRefusal\(opts\.goal, launch, opts\);\n\}/.test(main), 'classification checks the goal (ptyLaunchInputRefusal)');
+const shim = at('goalLaunch.prepareGoalShim(');
+const claim = at('const admissionLaunch = prepareAdmissionPaneLaunch(');
+const minted = at('const claudeSessionId = resumeSessionId');
+const write = at('goalLaunch.startGoalState(cwd, goal, claudeSessionId)');
+const cmd = at("goal ? goal.prompt : undefined); // role / bare CLI");
+const env = at('goalSettings: goalSettingsArg,');
+const spawn = at("p = pty.spawn('powershell.exe'");
+assert(at("if (process.platform !== 'win32') return refuse(goalLaunch.REASON.NOT_WINDOWS);") < shim, 'off Windows a goal is refused before anything is written');
+assert(shim < claim, 'the shim and settings are prepared before the admission claim');
+assert(minted < write && write < cmd && cmd < env && env < spawn, 'the state file is written with the minted session id, before the command, env and spawn');
+const writeBlock = pty.slice(write, cmd);
+assert(/closeAfterFailedSpawn\(admissionBudget, id, admissionLaunch\);\n      return refuseLaunch\('Pane launch', started\.reason/.test(writeBlock), 'a refused state write hands the claim back and refuses visibly');
+const buildCatch = pty.slice(cmd, env);
+assert(/catch \(error\) \{[\s\S]*?undoGoal\(\);\n      closeAfterFailedSpawn/.test(buildCatch), 'a builder refusal removes the state file');
+const spawnCatch = pty.slice(spawn, pty.indexOf("tlog('pty-start: pty.spawn END ok');"));
+assert(/undoGoal\(\);/.test(spawnCatch), 'a failed spawn removes the state file');
+assert(/if \(!goalLaunch\.undoGoalState\(cwd\)\) \{[\s\S]*?main-error/.test(pty), 'an undo that fails is said on the visible error channel');
+
+console.log('MAKO_GOAL_SETTINGS in the pane environment');
+const base = { PATH: 'x', MAKO_GOAL_SETTINGS: 'ambient', mako_goal_settings: 'ambient2' };
+const withGoal = buildPtyEnv({ baseEnv: base, fencedRole: false, videoScout: false, goalSettings: 'SETTINGS' });
+eq(withGoal.MAKO_GOAL_SETTINGS, 'SETTINGS', 'a goal pane gets main\'s value');
+assert(!('mako_goal_settings' in withGoal), 'and no ambient case variant survives');
+const without = buildPtyEnv({ baseEnv: base, fencedRole: false, videoScout: false });
+assert(!Object.keys(without).some((k) => k.toLowerCase() === 'mako_goal_settings'), 'any other pane gets none, the ambient one included');
+const fenced = buildPtyEnv({ baseEnv: base, fencedRole: true, videoScout: false, goalSettings: 'SETTINGS' });
+assert(!Object.keys(fenced).some((k) => k.toLowerCase() === 'mako_goal_settings'), 'never a fenced role');
+const video = buildPtyEnv({ baseEnv: base, fencedRole: false, videoScout: true, goalSettings: 'SETTINGS' });
+assert(!Object.keys(video).some((k) => k.toLowerCase() === 'mako_goal_settings'), 'never Video Scout');
+
+console.log(`\ngoal-launch-main: ${passed} passed, ${failed} failed`);
+if (failed) process.exitCode = 1;
