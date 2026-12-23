@@ -58,12 +58,23 @@ function listed(names) {
   return names.slice(0, SHOWN).join(', ') + (names.length > SHOWN ? `, and ${names.length - SHOWN} more` : '');
 }
 
-/** True when Remove may delete this ignored path (relative, "/" separators, a folder ends in "/"). */
+/**
+ * True when Remove may delete this ignored path (relative, "/" separators, a folder ends in "/").
+ * Decided by the entry itself, never by a folder it sits in: an ignored .env inside a plain out/
+ * folder is kept. A folder is disposable when its own name is packages or build output; a file when
+ * it is a log, or one Mako itself writes in an agent's folder (the Review diff, a goal loop's state).
+ */
 function isDisposableIgnored(rel) {
-  const parts = String(rel).replace(/\/+$/, '').split('/').filter(Boolean);
+  const text = String(rel);
+  const isFolder = text.endsWith('/');
+  const parts = text.replace(/\/+$/, '').split('/').filter(Boolean);
   if (!parts.length) return false;
-  if (parts.some((p) => DISPOSABLE_IGNORED.has(p))) return true;
-  return /\.log$/i.test(parts[parts.length - 1]) || /^npm-debug\.log/i.test(parts[parts.length - 1]);
+  const name = parts[parts.length - 1];
+  if (isFolder) return DISPOSABLE_IGNORED.has(name);
+  if (name === 'node_modules') return true;   // a node_modules link is listed as a file
+  if (/\.log$/i.test(name) || /^npm-debug\.log/i.test(name)) return true;
+  if (parts.length === 1 && /^\.agent-review[^/]*\.diff$/.test(name)) return true;
+  return parts.length === 2 && parts[0] === '.claude' && /^ralph-loop\.local\.md/.test(name);
 }
 
 /**
@@ -223,6 +234,9 @@ async function removeRecordedAgent(deps) {
 }
 
 class PartlyRemoved extends Error {}
+function unlinkedText(progress) {
+  return progress.unlinked.length ? ` Its links were unlinked, their targets untouched: ${listed(progress.unlinked.map((u) => u.rel))}.` : '';
+}
 
 // A failed Git call's own words (runHelper keeps its stderr on stderrExcerpt), else the error's first line.
 function errorText(e) {
@@ -361,7 +375,11 @@ async function run({
   if (paneInFolder(worktree)) refuse(`Not removed: a Mako pane is open in this agent's folder. Close its pane first, then remove it again. Worktree: ${worktree}`);
   const links = await findLinks(worktree, { fsImpl, pathImpl });
   const tracked = links.length ? new Set((await inTree(['ls-files', '-z'])).split('\0').filter(Boolean)) : new Set();
-  const trackedLinks = links.filter((rel) => tracked.has(rel));
+  // A link Git tracks itself, or one Git reads through as a tracked folder (Git for Windows sees a
+  // junction's files as tracked paths under it, as CI showed): either way Git would be handed it.
+  const trackedDirs = new Set();
+  for (const t of tracked) { for (let i = t.indexOf('/'); i > 0; i = t.indexOf('/', i + 1)) trackedDirs.add(t.slice(0, i)); }
+  const trackedLinks = links.filter((rel) => tracked.has(rel) || trackedDirs.has(rel));
   if (platform === 'win32' && trackedLinks.length) {
     refuse(`Not removed: a link or junction sits at a path Git tracks (${listed(trackedLinks)}), and Mako won't hand it to Git. Remove this agent's folder by hand. Worktree: ${worktree}`);
   }
@@ -388,12 +406,11 @@ async function run({
     }
     // The path first: main cuts a long reason at 400 characters, and Git's own words go last.
     if (left.registered === null) {
-      throw new PartlyRemoved(`Partly removed, maybe: ${worktree}. Git failed, and Mako could not read Git's list to see what is left: check the folder and "git worktree list" in the repository. ${said}`);
+      throw new PartlyRemoved(`Partly removed, maybe: ${worktree}. Git failed, and Mako could not read Git's list to see what is left: check the folder and "git worktree list" in the repository.${unlinkedText(progress)} ${said}`);
     }
     const files = left.exists ? `the folder is still there${left.entries === null ? '' : ` with ${left.entries} ${left.entries === 1 ? 'entry' : 'entries'}`}` : 'the folder is gone';
     const record = left.registered ? 'Git still lists it' : 'Git no longer lists it';
-    const unl = progress.unlinked.length ? ` Its links were unlinked, their targets untouched: ${listed(progress.unlinked.map((u) => u.rel))}.` : '';
-    throw new PartlyRemoved(`Partly removed: ${worktree}. Git failed part way: ${record}, and ${files}. Close what holds it, then delete what is left by hand.${unl} ${said}`);
+    throw new PartlyRemoved(`Partly removed: ${worktree}. Git failed part way: ${record}, and ${files}. Close what holds it, then delete what is left by hand.${unlinkedText(progress)} ${said}`);
   }
   return { ok: true, worktree };
 }

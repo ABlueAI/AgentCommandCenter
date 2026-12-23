@@ -42,7 +42,7 @@ const sentinel = path.join(mainCopy, 'keep-me.txt');
 let n = 0;
 function makeAgent({ commit = false, nested = false } = {}) {
   n += 1;
-  const id = `agent${'abcdefghijklmnop'[n]}xy`.slice(0, 8);
+  const id = `agent${'abcdefghijklmnopqrstuvwxyz'[n]}xy`.slice(0, 8);
   const worktree = path.join(key, id);
   runGit(['worktree', 'add', '-q', '-b', `agent/${id}`, worktree, 'origin/main'], repo);
   junction(mainCopy, path.join(worktree, 'node_modules'));
@@ -127,6 +127,10 @@ function deps(record, over = {}) {
       assert(pushed.error.includes(rm.MERGED_LIST_AGE_TEXT) && /up to 20 minutes old/.test(pushed.error),
         'and it says Mako\'s list of merged PRs can be up to 20 minutes old');
       const head = runGit(['rev-parse', 'HEAD'], a.worktree).trim();
+      const clean = makeAgent();
+      const cleanNoData = await rm.removeRecordedAgent(deps(clean, { mergedHeads: null }));
+      assert(cleanNoData.ok === true && !fs.existsSync(clean.worktree),
+        `with every commit on the default branch, no PR data is needed and the agent is removed (got ${JSON.stringify(cleanNoData)})`);
       const noData = await rm.removeRecordedAgent(deps(a, { mergedHeads: null }));
       assert(noData.ok === false && /GitHub PR data is unavailable/.test(noData.error), 'without PR data nothing is removed, and it says why');
       const merged = await rm.removeRecordedAgent(deps(a, { mergedHeads: ['0'.repeat(40), head] }));
@@ -240,6 +244,12 @@ function deps(record, over = {}) {
       assert(rm.isDisposableIgnored('app/node_modules/') && rm.isDisposableIgnored('x/y.log') && rm.isDisposableIgnored('build/')
         && !rm.isDisposableIgnored('.env') && !rm.isDisposableIgnored('outputs/') && !rm.isDisposableIgnored('.blue/')
         && !rm.isDisposableIgnored('settings.local') && !rm.isDisposableIgnored(''), 'isDisposableIgnored keeps .env, outputs/, .blue/ and *.local');
+      assert(!rm.isDisposableIgnored('tools/out/.env') && !rm.isDisposableIgnored('logs/key.pem') && !rm.isDisposableIgnored('dist/media/')
+        && rm.isDisposableIgnored('tools/out/') && rm.isDisposableIgnored('node_modules'),
+        'it decides by the entry itself: an ignored .env inside a plain out/ folder is kept');
+      assert(rm.isDisposableIgnored('.agent-review.diff') && rm.isDisposableIgnored('.agent-review-delta.diff')
+        && rm.isDisposableIgnored('.claude/ralph-loop.local.md') && !rm.isDisposableIgnored('sub/.agent-review.diff'),
+        'the files Mako itself writes in an agent\'s folder (the Review diff, a goal loop\'s state) may go');
     }
 
     // A live Mako pane in the folder: refused, nothing touched (item a).
@@ -399,6 +409,22 @@ function deps(record, over = {}) {
         `a link at a tracked path is refused on Windows (got ${res.error})`);
       assert(fs.lstatSync(at).isSymbolicLink() && fs.lstatSync(path.join(a.worktree, 'node_modules')).isSymbolicLink()
         && fs.existsSync(path.join(target, 'keep.txt')), 'and no link is cut, and its target is untouched');
+      // A junction Git reads through as a tracked folder (what Git for Windows does) is refused too.
+      const b = makeAgent();
+      fs.mkdirSync(path.join(b.worktree, 'pkg'));
+      fs.writeFileSync(path.join(b.worktree, 'pkg', 'keep.txt'), 'keep');
+      runGit(['add', 'pkg'], b.worktree);
+      runGit(['-c', 'user.email=t@invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'a tracked folder'], b.worktree);
+      const bHead = runGit(['rev-parse', 'HEAD'], b.worktree).trim();
+      fs.rmSync(path.join(b.worktree, 'pkg'), { recursive: true });
+      const pkgTarget = path.join(top, 'pkg-target');
+      fs.mkdirSync(pkgTarget);
+      fs.writeFileSync(path.join(pkgTarget, 'keep.txt'), 'keep');
+      junction(pkgTarget, path.join(b.worktree, 'pkg'));
+      const dirRes = await rm.removeRecordedAgent(deps(b, { mergedHeads: [bHead], platform: 'win32' }));
+      assert(dirRes.ok === false && /(sits at a path Git tracks \(pkg\))|uncommitted or untracked/.test(dirRes.error)
+        && fs.lstatSync(path.join(b.worktree, 'pkg')).isSymbolicLink() && fs.existsSync(path.join(pkgTarget, 'keep.txt')),
+        `a junction in place of a tracked folder is refused on Windows, nothing cut (got ${dirRes.error})`);
       if (process.platform !== 'win32') {
         const off = await rm.removeRecordedAgent(deps(a, { mergedHeads: [head] }));
         assert(off.ok === true && fs.existsSync(path.join(target, 'keep.txt')), 'off Windows Git removes a tracked link as a link');
