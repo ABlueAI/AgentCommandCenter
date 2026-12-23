@@ -83,6 +83,7 @@ validation error" or for an answer. The codes are a closed list, each with a fix
 | `launcher_guard_denied` | the launcher's guards (authority, worktree, fence, environment scrub) |
 | `write_outside_lane` | the lane wrote outside its declared files and was stopped |
 | `receipt_unreadable` | the receipt didn't fit its schema or size cap |
+| `llm_guard_refused` | (S93) LLM Guard's secret masking couldn't run on a brief, so nothing was sent |
 | `rebrief_limit_reached` | (S78, V3a) the lane failed twice: no third brief |
 | `receipt_pending` | (S78, V3a) the lane's last turn has just ended and its receipt isn't in yet: it is counted before another brief goes in |
 | `untrusted_needs_blue` | (S92) untrusted data shaped the call: a lane of a plan proposed after untrusted input, a brief written after it at any tier, or an argument naming a stored untrusted value; it waits for Blue's "start" given after that input |

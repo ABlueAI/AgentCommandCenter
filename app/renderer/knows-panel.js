@@ -100,6 +100,30 @@
     return ul;
   }
 
+  // A whole dated note (the brief or the evening summary), every line in order: a heading stays a
+  // heading, the first line carries the note's Open button, and a note past main's safety limit ends
+  // with "N more lines, open the note" and the link, so a cut is never silent.
+  function noteList(doc, n, empty, handlers) {
+    const heads = new Set(Array.isArray(n.heads) ? n.heads : []);
+    const lines = Array.isArray(n.lines) ? n.lines : [];
+    const items = lines.map((l, i) => {
+      const li = line(doc, heads.has(i) ? 'mk-knows-line mk-knows-heading' : 'mk-knows-line', l, i === 0 ? n.link : null, handlers);
+      if (heads.has(i)) {
+        const t = li.children[0]; // line()'s text span
+        t.setAttribute('role', 'heading');
+        t.setAttribute('aria-level', '4');
+      }
+      return li;
+    });
+    const more = Number.isInteger(n.more) && n.more > 0 ? n.more : 0;
+    if (more) {
+      const li = line(doc, 'mk-knows-line mk-knows-more', `${more} more line${more === 1 ? '' : 's'}, open the note`, n.link, handlers);
+      li.setAttribute('data-knows-more', String(more));
+      items.push(li);
+    }
+    return list(doc, items, empty);
+  }
+
   // The Topics list, shared by the panel and the control room. `res` is topics.js list()'s result.
   function renderTopics(doc, res, handlers) {
     const wrap = h(doc, 'div', 'mk-topics');
@@ -227,7 +251,7 @@
     // Today's brief
     const brief = section(doc, 'Today\'s brief', 'brief');
     if (k.brief.state === 'ok') {
-      brief.appendChild(list(doc, k.brief.lines.map((l, i) => line(doc, 'mk-knows-line', l, i === 0 ? k.brief.link : null, handlers)), 'The brief is empty.'));
+      brief.appendChild(noteList(doc, k.brief, 'The brief is empty.', handlers));
     } else if (k.brief.state === 'error') {
       brief.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Today's brief can't be read (${str(k.brief.detail, 160)}).`));
     } else {
@@ -242,7 +266,7 @@
     const sum = section(doc, 'Evening summary', 'summary');
     const sm = k.summary || { state: 'none' };
     if (sm.state === 'ok') {
-      sum.appendChild(list(doc, sm.lines.map((l, i) => line(doc, 'mk-knows-line', l, i === 0 ? sm.link : null, handlers)), 'The summary is empty.'));
+      sum.appendChild(noteList(doc, sm, 'The summary is empty.', handlers));
     } else if (sm.state === 'error') {
       sum.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `The evening summary can't be read (${str(sm.detail, 160)}).`));
     } else {

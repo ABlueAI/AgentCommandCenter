@@ -77,7 +77,7 @@ function rig() {
   const events = [];
   let core;
   const sendPath = createSendPath({ write, sleep: async () => {}, log, confirmMs: 500, pollMs: 250, onNotDelivered: (i) => events.push({ type: 'not_delivered', ...i }), isPaused: () => core.isPaused() });
-  core = createDispatchCore({
+  core = createDispatchCore({ unguardedAdaptersForTests: true,
     log, adapters: { claude: adapter }, repos: () => ['AgentCommandCenter'], sendPath,
     sleep: async (ms) => { clock.t += ms; }, now, randomId: () => `id${++ids}`, onEvent: (e) => events.push(e), worktreeOf: () => '/w/AgentCommandCenter', watch,
     // S95: the core needs the build mode; full tilt here, so it never limits this suite's lanes.

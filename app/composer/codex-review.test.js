@@ -507,7 +507,7 @@ async function main() {
       let clock = Date.parse('2026-12-10T12:00:00Z');
       let core;
       const sendPath = createSendPath({ write: deps.write, sleep: async () => {}, log, confirmMs: 500, pollMs: 250, onNotDelivered: (i) => events.push({ type: 'not_delivered', ...i }), isPaused: () => core.isPaused() });
-      core = createDispatchCore({ log, adapters: { claude, codex }, repos: () => ['AgentCommandCenter'], sendPath,
+      core = createDispatchCore({ unguardedAdaptersForTests: true, log, adapters: { claude, codex }, repos: () => ['AgentCommandCenter'], sendPath,
         sleep: async (ms) => { clock += ms; }, now: () => new Date(clock), randomId: () => 'id1', onEvent: (e) => events.push(e),
         // S95: the core needs the build mode; full tilt here, so it never limits this suite's lanes.
         buildMode: () => require('../build-mode').effectiveMode({ mode: 'full_tilt', ends: '2099-12-31' }, new Date(clock)) });
