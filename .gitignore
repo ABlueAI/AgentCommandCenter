@@ -40,3 +40,6 @@ app/renderer/vendor/transformers.web.min.js
 
 # Local Firefox preset names and URLs
 quick-links-presets.json
+
+# S47 goal loops: a pane's loop state (app/goal-loop/goal-state.js) and its temp files.
+.claude/ralph-loop.local.md*

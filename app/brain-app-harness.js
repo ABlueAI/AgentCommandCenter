@@ -307,6 +307,23 @@ async function scenarioStage() {
   send('pane-status-view', { paneId: ids[2], state: 'working' });
   await sleep(50);
   await run(`terms.get([...terms.keys()][2]).brain.lastOutputAt = Date.now(); brainRefresh(); true`);
+  // Issue #463: a pane that keeps failing while it still prints output turns Stalled at the fifth
+  // failed try in a row, through the real stall watch and brainInput; a turn that ends normally
+  // clears it. Each try prints a line, so silence never stalls it.
+  out.triesBefore = null;
+  for (let i = 1; i <= 5; i++) {
+    send('pty-data', { id: ids[2], data: `try ${i} failed\r\n` });
+    send('pane-status-view', { paneId: ids[2], state: 'failed' });
+    await sleep(50);
+    if (i === 4) out.triesBefore = await run(`(() => { const t = brainStage.state().tasks.find((x) => x.id === [...terms.keys()][2]); return t ? { stalled: t.stalled, word: t.word } : null; })()`);
+    if (i < 5) { send('pane-status-view', { paneId: ids[2], state: 'working' }); await sleep(50); }
+  }
+  out.triedOut = await run(`(() => { const id = [...terms.keys()][2]; const t = brainStage.state().tasks.find((x) => x.id === id); return t ? { state: t.state, stalled: t.stalled, word: t.word, silentMs: Date.now() - terms.get(id).brain.lastOutputAt } : null; })()`);
+  send('pane-status-view', { paneId: ids[2], state: 'turn ended' });
+  await sleep(50);
+  send('pane-status-view', { paneId: ids[2], state: 'working' });
+  await sleep(50);
+  out.triesCleared = await run(`(() => { const t = brainStage.state().tasks.find((x) => x.id === [...terms.keys()][2]); return t ? { stalled: t.stalled } : null; })()`);
 
   // Open pane goes to the control room and shows the pane, even when the control room was left on
   // its Logs view.

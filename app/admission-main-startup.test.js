@@ -1088,14 +1088,17 @@ const LEDGER = 'admission-ledger.json';
         assert(unknown.ok === false && ghCalls.length === 0, 'agent-prs refuses a folder that is not a known repository, without running gh');
         const errorsBefore = r.record.mainErrors.length;
         const [first, second] = await Promise.all([agentPrs(trusted, repo), agentPrs(trusted, repo)]);
-        assert(first.ok === false && first.error === 'gh-failed' && second.ok === false && second.error === 'gh-failed', 'a missing gh is reported as gh-failed');
+        // Fix four, item 3: with no gh, git and GitHub's public API are read instead; this repo has
+        // neither an origin nor a fetched default branch, so nothing can be read, and that is said.
+        assert(first.ok === false && first.error === 'pr-data-unreadable' && second.ok === false && second.error === 'pr-data-unreadable'
+          && /nothing is marked Finished or ready for review/.test(first.note || ''), 'a missing gh with no git history or GitHub to read is reported as pr-data-unreadable, with a note for the list');
         assert(ghCalls.length === 1 && ghCalls[0].cwd === repo
           && ghCalls[0].args.join(' ') === 'pr list --state all --limit 1000 --json number,title,state,isDraft,headRefName,headRefOid,isCrossRepository'
           && ghCalls[0].maxBuffer === 16 * 1024 * 1024,
           `concurrent requests share one gh pr list in the repo, for the newest 1000 PRs with a 16 MiB buffer (got ${ghCalls.length} calls)`);
         await agentPrs(trusted, repo);
         assert(ghCalls.length === 1, 'a failure is cached too, so it is not retried on every refresh');
-        assert(r.record.mainErrors.slice(errorsBefore).filter((l) => /agent-prs: GitHub PR data unavailable/.test(l)).length === 1,
+        assert(r.record.mainErrors.slice(errorsBefore).filter((l) => /agent-prs: PR data for repo is incomplete: /.test(l)).length === 1,
           'the failure is one visible line in Logs');
         const repo2 = path.join(projects, 'repo2');
         realGit(['init', '-q', '-b', 'main', repo2]);
@@ -1315,6 +1318,25 @@ const LEDGER = 'admission-ledger.json';
         let readErr;
         try { await r.record.handled.get('get-settings')(trusted); } catch (e) { readErr = e; }
         assert(readErr && /Invalid settings\.json/.test(readErr.message), 'a stored bad agentGroupsOpen is refused like any other invalid setting');
+        fs.writeFileSync(settingsPath, savedText);
+      }
+      {
+        // S73 (D-100): railFavourites holds repo paths, each once, at most 64 of at most 1024 characters.
+        const savedText = fs.readFileSync(settingsPath, 'utf8');
+        for (const [value, what] of [[[repo, repo], 'a repeated repo'], [[''], 'an empty value'], [[7], 'a number'],
+          [['x'.repeat(1025)], 'a value over 1024 characters'], [Array.from({ length: 65 }, (_, i) => `r${i}`), '65 favourites'],
+          [repo, 'a value that is not a list']]) {
+          let err;
+          try { await saveSettings(trusted, { railFavourites: value }); } catch (e) { err = e; }
+          assert(err && /invalid-setting-value/.test(err.message) && fs.readFileSync(settingsPath, 'utf8') === savedText,
+            `railFavourites: ${what} is refused with invalid-setting-value and nothing is written`);
+        }
+        const okFav = await saveSettings(trusted, { railFavourites: [repo, 'D:\\Other\\repo'] });
+        assert(JSON.stringify(okFav.railFavourites) === JSON.stringify([repo, 'D:\\Other\\repo']), 'a valid favourites list saves in its order');
+        fs.writeFileSync(settingsPath, JSON.stringify(Object.assign(JSON.parse(savedText), { railFavourites: [repo, repo] })));
+        let readErr;
+        try { await r.record.handled.get('get-settings')(trusted); } catch (e) { readErr = e; }
+        assert(readErr && /Invalid settings\.json/.test(readErr.message), 'a stored bad railFavourites is refused like any other invalid setting');
         fs.writeFileSync(settingsPath, savedText);
       }
 
