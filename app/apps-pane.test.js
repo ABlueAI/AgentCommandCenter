@@ -232,8 +232,9 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
   // ---- Windows holds a running process's folder: the list goes at once, the folder on exit ----
   {
     let busy = true;
+    const rmOpts = [];
     const fsBusy = Object.assign({}, fs, {
-      rmSync: (p, o) => { if (busy && o && o.recursive && p.includes(`${path.sep}rooms${path.sep}`)) { const e = new Error('busy'); e.code = 'EBUSY'; throw e; } return fs.rmSync(p, o); },
+      rmSync: (p, o) => { if (o && o.recursive) rmOpts.push(o); if (busy && o && o.recursive && p.includes(`${path.sep}rooms${path.sep}`)) { const e = new Error('busy'); e.code = 'EBUSY'; throw e; } return fs.rmSync(p, o); },
     });
     const t = make({ fsx: fsBusy });
     t.click();
@@ -241,11 +242,13 @@ const req = (extra = {}) => ({ repo, cols: 80, rows: 24, ...extra });
     const r = await t.pane.prepare(req(), 'apps-pty30');
     const settings = JSON.parse(r.args[r.args.indexOf('--settings') + 1]);
     const listFile = /"([^"]+\.json)"/.exec(settings.hooks.PreToolUse[0].hooks[0].command)[1];
-    const first = t.pane.release('apps-pty30');
+    const first = t.pane.release('apps-pty30', { retry: false });
+    assert(rmOpts.length === 1 && !('maxRetries' in rmOpts[0]), 'close: the pass before the kill tries the folder once, with no blocking retries');
     assert(!first.ok && /EBUSY/.test(first.error) && !fs.existsSync(listFile) && fs.existsSync(r.cwd) && t.pane.isOpen('apps-pty30'),
       'close: a busy folder keeps only itself for later; the list is gone at once, so the guard refuses');
     busy = false;
     const second = t.pane.release('apps-pty30');
+    assert(rmOpts.at(-1).maxRetries === 3, 'exit: the pass after the process is gone retries the folder');
     assert(second.ok && second.released && !fs.existsSync(r.cwd) && !t.pane.isOpen('apps-pty30'), 'exit: the folder goes once the process has');
   }
 

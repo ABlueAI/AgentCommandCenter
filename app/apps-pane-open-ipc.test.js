@@ -62,7 +62,7 @@ function harness({ gesture = true, prepared = null, spawnThrows = null, closeDur
   const last = main.indexOf(UNTIL, first);
   if (first < 0 || last < first) throw new Error('main.js apps pane section not found');
   vm.runInNewContext(main.slice(first, last), context, { filename: 'main.js' });
-  return { calls, pendingPaneIds, ptys, child, open: (id = 'pty1') => handlers.get('apps-pane-open')(id, { repo: 'C:\\p', cols: 80, rows: 24 }) };
+  return { calls, context, pendingPaneIds, ptys, child, open: (id = 'pty1') => handlers.get('apps-pane-open')(id, { repo: 'C:\\p', cols: 80, rows: 24 }) };
 }
 
 (async () => {
@@ -106,11 +106,21 @@ function harness({ gesture = true, prepared = null, spawnThrows = null, closeDur
     const t = harness();
     const r = await t.open();
     assert(r.ok && t.ptys.has('pty1') && r.apps.join() === 'Google Drive', 'opens: the pane runs and names its apps');
+    t.pendingPaneIds.add('pty1');
     const again = await t.open();
-    assert(!again.ok, 'opens: a second open of the same pane is refused');
+    assert(!again.ok && /already running/.test(again.error) && t.calls.prepare === 1, 'opens: a second open of a running pane is refused as already running, before prepare');
+    t.pendingPaneIds.delete('pty1');
     t.child.exit();
     assert(t.calls.release.some((c) => c.key === 'apps-pty1' && c.opts && c.opts.retry === true) && !t.ptys.has('pty1'),
       'exit: the apps are released (with retries, the process is gone) and the pane is removed');
+  }
+  {
+    const t = harness();
+    await t.open();
+    t.context.releaseAppsPane('pty1');
+    const close = t.calls.release.at(-1);
+    assert(close && close.key === 'apps-pty1' && close.opts && close.opts.retry === false,
+      'close: the pass before the kill releases with no blocking retries');
   }
   process.stdout.write(`apps-pane-open-ipc: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exitCode = 1;
