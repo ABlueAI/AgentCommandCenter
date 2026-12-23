@@ -869,7 +869,7 @@ you upgrade (step 8).
     2. Turn on Claude's push notifications on the phone and allow them in the phone's settings.
     3. Ask Claude for a harmless test push. Tell an agent whether it arrived.
 
-- [x] **25. Connect the plan board (S03).** *Blue's part done 2026-11-02 (the board, its token and its number; relayed by Mako main from Blue's words and a check on his PC, 2026-12-23). Verified 2026-12-23 by worker D (PR #735): the Plan sync run on `main` 53c8c78 (Actions run 51391480048, 17:13 UTC) had PLAN_BOARD_TOKEN and PLAN_BOARD_NUMBER set, logged no "Board not connected" warning and succeeded, and a board error fails the run (`.github/scripts/plan-sync.js`: "Any error from `api` or `board` propagates"). The board token's expiry, 2027-03-01, came from Mako main's records (relayed to worker D on 2026-12-23; not verified), and its renewal reminder is under "Dated reminders" (the follow-up PR to #735); when it expires, every Plan sync run fails visibly.* *2026-11-16: the tick is folded into the H1 setup day
+- [x] **25. Connect the plan board (S03).** *Blue's part done 2026-11-02 (the board, its token and its number; relayed by Mako main from Blue's words and a check on his PC, 2026-12-23). Verified 2026-12-23 by worker D (PR #735): the Plan sync run on `main` 53c8c78 (Actions run 51391480048, 17:13 UTC) had PLAN_BOARD_TOKEN and PLAN_BOARD_NUMBER set, logged no "Board not connected" warning and succeeded, and a board error fails the run (`.github/scripts/plan-sync.js`: "Any error from `api` or `board` propagates"). The board token's expiry, 2027-03-01, came from Mako main's records (relayed to worker D on 2026-12-23; not verified), and its renewal reminder is under "Dated reminders" (PR #811, the follow-up to #735); when it expires, every Plan sync run fails visibly.* *2026-11-16: the tick is folded into the H1 setup day
   (step 54), and the plan board is paused until after 1.1 (decision sheet), so nothing new is asked
   of you here.* About **10 minutes**, after you merge the S03 PR, #54. The
   plan sync already keeps one issue per session with labels and the "1.1 Month 1" milestone using
@@ -2378,7 +2378,8 @@ You can start on the first one now, which saves time later.
 - **By 2027-02-22:** renew the plan board's token (`PLAN_BOARD_TOKEN`, step 25), a week before it
   expires on 2027-03-01 (that date is from Mako main's records, relayed to worker D on 2026-12-23;
   not verified: signed in as `ABlueAgent`, https://github.com/settings/tokens shows "Mako plan
-  board" with its expiry). Make the new token as step 25 says (classic, only `project`), then,
+  board" with its expiry; check it by 2027-01-24, because step 25 made it on 2026-11-02 with 90
+  days, which would end about 2027-01-31 if it was never renewed). Make the new token as step 25 says (classic, only `project`), then,
   signed in as `ABlueAI`: the repository > Settings > **Environments** > `plan-board` > update the
   secret `PLAN_BOARD_TOKEN`. Then Actions > **Plan sync** > **Run workflow**, and check its summary
   says "Board: synced" before you delete the old token. Tell Claude the new expiry date (never the
