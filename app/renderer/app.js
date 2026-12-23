@@ -4500,7 +4500,9 @@ async function createAgent() {
 // the pane's terminal is opened (and, when `waitForStart` is set, main has acknowledged its PTY),
 // false after saying why in Logs and an alert, or (with `waitForStart`) 'unconfirmed' when main gave
 // no answer within 60 seconds.
-async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText, waitForStart }) {
+// A crew's Builder pane passes `initialPrompt` (its task, its opening message) and `onRefused`, which
+// hears main's refusal reason; the dialog's own launch passes neither and is unchanged.
+async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText, waitForStart, initialPrompt, onRefused }) {
   const meta = role !== 'plain' ? ROLES[role] : null;
   const opened = (opts) => {
     if (!waitForStart) { openInAppTerminal(opts); return true; }
@@ -4515,6 +4517,7 @@ async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name:
       }, 60000);
       const onStarted = (res) => {
         const ok = !!(res && res.ok === true);
+        if (!ok && typeof onRefused === 'function') onRefused(res && typeof res.error === 'string' ? res.error : 'refused');
         if (settled) appendLog(`[agent] the pane in ${opts.worktree} answered after its 60-second wait: ${ok ? 'started' : 'refused'}\n`);
         settle(ok);
       };
@@ -4558,7 +4561,7 @@ async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name:
   const model = hardTask ? 'opus' : undefined;
   const effort = hardTask ? 'xhigh' : undefined;
   appendLog('[TIMING] createAgent: openInAppTerminal (builder)\n');
-  return opened({ worktree: res.worktree, role, cli: 'claude', model, effort, title: `${meta.label} · ${input || agentTaskText || res.id || 'agent'}` });
+  return opened({ worktree: res.worktree, role, cli: 'claude', model, effort, initialPrompt, title: `${meta.label} · ${input || agentTaskText || res.id || 'agent'}` });
 }
 
 
@@ -4572,9 +4575,12 @@ let crewRefreshSeq = 0;    // only the newest crew list read fills the picker
 function crewLauncherNow() {
   if (!crewLauncher) {
     crewLauncher = window.ccLaunchCrew.createCrewLauncher({
-      launchOne: (pane) => launchWorktreeAgent({
+      // Fix four, item 4: a Builder pane gets its task as its opening message (main's pty-start checks
+      // it with opening-prompt.js); a Plain pane can't take one, so it gets none.
+      launchOne: (pane, onRefused) => launchWorktreeAgent({
         repo: crewRepo, role: pane.role, cli: pane.cli, hardTask: pane.hard === true,
-        name: pane.name, taskText: pane.task, waitForStart: true,
+        name: pane.name, taskText: pane.task, waitForStart: true, onRefused,
+        initialPrompt: pane.role === 'builder' && pane.task ? pane.task : undefined,
       }),
       refuseStart: (what) => !!(pauseAll && pauseAll.refuseStart(what)),
       log: appendLog,
@@ -4637,9 +4643,12 @@ async function launchPickedCrew() {
   crewRepo = state.repo;
   const result = await crewLauncherNow().run(crew);
   if (result.ok) return;
-  if (result.reason === 'pane-failed') {
+  if (result.reason === 'opening-refused') {
+    alert(`The crew "${crew.label}" did not start: ${result.detail}. Nothing was started. Change that task in crew-presets.json (docs/CREW-PRESETS.md).`);
+  } else if (result.reason === 'pane-failed') {
     alert(`The crew "${crew.label}" stopped after ${result.started} of ${crew.panes.length} panes. `
-      + `Not started: ${result.notStarted.join(', ')}. See Logs for why.`);
+      + `Not started: ${result.notStarted.join(', ')}. `
+      + (result.refusal ? `Main refused ${result.notStarted[0]}: ${result.refusal}.` : 'See Logs for why.'));
   } else if (result.reason === 'pane-unconfirmed') {
     alert(`The crew "${crew.label}" stopped: main did not confirm that ${result.notStarted[0]} started within `
       + `60 seconds, so it may still be running. Check its pane before starting it again. `

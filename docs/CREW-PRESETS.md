@@ -38,7 +38,7 @@ file, nothing changes in the dialog.
 | `role` | `builder` (Claude, with the Builder role) or `plain` (a plain CLI). Only these two: each pane gets its own worktree, as those two choices in the dialog do. Read-only and fenced roles are refused. |
 | `cli` | A plain pane's CLI: `claude`, `codex` or `gemini`. A builder is always `claude`. |
 | `hard` | Builder only: `true` is the dialog's "Hard task" box (Opus, xhigh effort). |
-| `name`, `task` | Optional, the same as the dialog's Name and Task boxes, with the same checks. |
+| `name`, `task` | Optional, the same as the dialog's Name and Task boxes, with the same checks. A Builder pane's `task` is also its opening message (below), so it may hold only letters, digits, spaces and `. , / ! ? _ : ( ) ' -`, starting with a letter or digit. |
 
 Any other key, or one bad crew, refuses the whole file: the dialog shows the reason (for example
 `crew-pane-role-invalid`) and Logs say so, so a typo is never silently skipped.
@@ -57,6 +57,14 @@ Any other key, or one bad crew, refuses the whole file: the dialog shows the rea
   that pane may still be running (never "not started"), and a late answer is written to Logs.
 - The repository is the one picked when you click Launch crew; picking another mid-crew changes
   nothing for that crew.
+- A Builder pane opens with its `task` as its opening message, so Claude starts on it at once. It goes
+  through the same opening-message check as every other pane (`app/opening-prompt.js`; main checks it
+  again in `pty-start`). A task that check refuses (a `$`, a quote, a `#` at the start, a letter
+  outside A to Z) stops the crew before anything starts, and the alert names the pane and the
+  character, for example `pane 2 (builder): its task has "$" (U+0024)`. Change the task in the file.
+- A Plain pane can't take an opening message (main refuses one for a plain CLI), so its `task` is kept
+  only as the agent's description, and the picker says "opens without its task" next to it.
+- If main refuses a pane's launch, the alert gives main's reason, not only "see Logs".
 - The picker's line under the list shows each pane's role, name and task (cut to 40 characters), so
   you can read what a crew will brief its panes with before launching it.
 - A second crew can't start while one is starting; the dialog says so.
@@ -68,7 +76,13 @@ Any other key, or one bad crew, refuses the whole file: the dialog shows the rea
   and preload's wiring.
 - `app/renderer/launch-crew.test.js`: one pane at a time, Pause all, a failure stopping the crew,
   the busy guard, and app.js's wiring run in a vm: each pane asks `new-agent` for its own worktree
-  and opens its terminal with the dialog's role, CLI, model and effort.
+  and opens its terminal with the dialog's role, CLI, model and effort; a Builder pane with its task
+  as its opening message and a Plain pane with none; a refused task stopping the crew before
+  anything starts; main's refusal reason in the alert.
+- `app/crew-presets.test.js` also checks that a refused task is named by its first character, by the
+  same rule `opening-prompt.js` applies.
+- `app/e2e/cut-check-scenarios.js` ("four-screen-fixes"): the real Mako starts a saved crew with a
+  stub `claude`, and the stub sees the Builder pane's task as its last argument.
 
 Not covered by an automatic test: a crew started on a real Windows pane with real Claude Code and
 Codex panes. That is the row's "works on a real pane" part, still open.
