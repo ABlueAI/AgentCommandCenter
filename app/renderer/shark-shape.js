@@ -178,8 +178,62 @@
     };
   }
 
+  // ---- a click on the shark's body (S82: it opens "What Mako knows") ---------------------------
+
+  /**
+   * Tells a click on the shark from the canvas's other gestures (shark-renderer.js wires it to the
+   * canvas, and asks the GPU-side hit test only through `hit`). A click opens the panel only when:
+   * the left button went down and up within `slop` pixels and `holdMs`; the release is a real input
+   * event (isTrusted, the isBlueClick rule); `hit(x, y)` says the point is on the shark's body, not
+   * the water around it; and no second press follows within `dblMs` (a double-click resets the view
+   * and never opens it). A drag that turns the shark moves more than `slop` and never opens it.
+   * deps: { hit(clientX, clientY) -> boolean, onTap(event), setTimer(fn, ms) -> id, clearTimer(id),
+   *         now() -> ms, slop (6), holdMs (700), dblMs (300) }
+   */
+  function createSharkTap(deps) {
+    const d = deps || {};
+    if (typeof d.hit !== 'function' || typeof d.onTap !== 'function' || typeof d.setTimer !== 'function' || typeof d.clearTimer !== 'function') {
+      throw Object.assign(new Error('shark-tap: deps-missing'), { kind: 'deps-missing' });
+    }
+    const now = typeof d.now === 'function' ? d.now : () => Date.now();
+    const slop = Number.isFinite(d.slop) ? d.slop : 6;
+    const holdMs = Number.isFinite(d.holdMs) ? d.holdMs : 700;
+    const dblMs = Number.isFinite(d.dblMs) ? d.dblMs : 300;
+    let press = null;   // { x, y, t, second }
+    let pending = null; // a timer id: a tap waiting to see whether a second press follows
+    let lastUp = -Infinity;
+    const cancel = () => { if (pending !== null) { d.clearTimer(pending); pending = null; } };
+    function down(e) {
+      if (!e || e.button !== 0) { press = null; return; }
+      const t = now();
+      const second = pending !== null || t - lastUp < dblMs;
+      cancel();
+      press = { x: e.clientX, y: e.clientY, t, second };
+    }
+    function up(e) {
+      const p = press;
+      press = null;
+      if (!p || !e || e.button !== 0) return false;
+      const t = now();
+      lastUp = t;
+      if (p.second) return false;                                                    // a double-click
+      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > slop || t - p.t > holdMs) return false; // a drag or a hold
+      if (e.isTrusted !== true) return false;                                         // isBlueClick
+      let onShark = false;
+      try { onShark = d.hit(e.clientX, e.clientY) === true; } catch { onShark = false; }
+      if (!onShark) return false;                                                     // empty water
+      pending = d.setTimer(() => { pending = null; d.onTap(e); }, dblMs);
+      return true;
+    }
+    // A drag that leaves the canvas, or a lost pointer, is no click.
+    function cancelPress() { press = null; }
+    function dblclick() { cancel(); press = null; }
+    function over(x, y) { try { return d.hit(x, y) === true; } catch { return false; } }
+    return { down, up, cancelPress, dblclick, over, pending: () => pending !== null };
+  }
+
   return {
     FORMAT, MAX_BYTES, FIN_KEYS, STATES, FRAME_RATES, DEFAULT_FRAME_RATE,
-    validateShape, parseShape, createShapeLoader, frameInterval, createSharkClock,
+    validateShape, parseShape, createShapeLoader, frameInterval, createSharkClock, createSharkTap,
   };
 });

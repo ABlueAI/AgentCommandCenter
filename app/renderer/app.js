@@ -2228,6 +2228,9 @@ function startShark(shape) {
         host: brainStage.sharkHost, shape,
         onError: (kind) => { if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); },
         onView: () => { if (sharkClock) sharkClock.start(); },
+        // S82: a click on the shark's body opens "What Mako knows", through brain-stage.js's
+        // isBlueClick check, the same way the Mako button does.
+        onSharkClick: (e) => brainStage.sharkClicked(e),
       });
     } catch (e) {
       const reason = refusalKind(e, 'renderer-failed');

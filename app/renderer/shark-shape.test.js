@@ -149,6 +149,51 @@ process.stdout.write('\nloader: a bad or missing file falls back to the last goo
   try { S.createSharkClock({}); } catch (e) { threw = e.message; }
   eq(threw, 'shark-clock: deps-missing', 'no renderer hooks: refuses to start');
 
+  process.stdout.write('shark-shape: a click on the shark\'s body opens "What Mako knows"; a drag, a double-click and empty water do not\n');
+  {
+    assert(typeof S.createSharkTap === 'function', 'createSharkTap exists');
+    if (typeof S.createSharkTap === 'function') {
+      let t = 0;
+      const timers = new Map();
+      let nextId = 1;
+      const run = () => { const fns = [...timers.values()]; timers.clear(); for (const fn of fns) fn(); };
+      const taps = [];
+      const body = (x, y) => x >= 100 && x <= 200 && y >= 100 && y <= 150; // where the shark is
+      const tap = S.createSharkTap({ hit: body, onTap: (e) => taps.push(e), now: () => t,
+        setTimer: (fn) => { const id = nextId++; timers.set(id, fn); return id; }, clearTimer: (id) => timers.delete(id) });
+      const ev = (x, y, over) => Object.assign({ button: 0, clientX: x, clientY: y, isTrusted: true }, over || {});
+      const click = (x, y, over) => { tap.down(ev(x, y, over)); t += 80; return tap.up(ev(x, y, over)); };
+      click(150, 120); run();
+      eq(taps.length, 1, 'a click on the body opens it');
+      t += 1000; click(20, 20); run();
+      eq(taps.length, 1, 'a click on empty water does not');
+      t += 1000; tap.down(ev(150, 120)); t += 200; tap.up(ev(190, 140)); run();
+      eq(taps.length, 1, 'a drag that turns the shark does not');
+      t += 1000; tap.down(ev(150, 120)); t += 900; tap.up(ev(150, 120)); run();
+      eq(taps.length, 1, 'a long press does not');
+      t += 1000; click(150, 120, { isTrusted: false }); run();
+      eq(taps.length, 1, 'a click from code (not isTrusted) does not');
+      t += 1000; click(150, 120); t += 60; tap.down(ev(150, 120)); t += 60; tap.up(ev(150, 120)); tap.dblclick(); run();
+      eq(taps.length, 1, 'a double-click (which resets the view) does not');
+      t += 1000; click(150, 120, { button: 2 }); run();
+      eq(taps.length, 1, 'a right-click does not');
+      t += 1000; tap.down(ev(150, 120)); tap.cancelPress(); tap.up(ev(150, 120)); run();
+      eq(taps.length, 1, 'a cancelled pointer does not');
+      eq([tap.over(150, 120), tap.over(20, 20)], [true, false], 'over() says when the pointer is on the shark (the hand cursor)');
+      let threw = '';
+      try { S.createSharkTap({}); } catch (e) { threw = e.kind; }
+      eq(threw, 'deps-missing', 'no hit test: refuses to start');
+    }
+    const R = fs.readFileSync(path.join(__dirname, 'shark-renderer.js'), 'utf8');
+    assert(/createSharkTap\(\{\s*hit: onShark, onTap: \(e\) => d\.onSharkClick\(e\)/.test(R), 'the renderer wires the tap to its raycast hit test and onSharkClick');
+    assert(/canvas\.addEventListener\('pointerup', e => tap\.up\(e\)\)/.test(R) && /canvas\.addEventListener\('dblclick', \(\) => tap\.dblclick\(\)\)/.test(R), 'it hears the canvas\'s release and double-click');
+    assert(/classList\.toggle\('mk-shark-over'/.test(R), 'it shows a hand over the shark');
+    const A = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
+    assert(/onSharkClick: \(e\) => brainStage\.sharkClicked\(e\)/.test(A), 'app.js hands the click to brain-stage.js\'s sharkClicked (its isBlueClick check)');
+    const css = fs.readFileSync(path.join(__dirname, 'styles.css'), 'utf8');
+    assert(/\.mk-shark-canvas\.mk-shark-over \{ cursor: pointer; \}/.test(css), 'the hand cursor is in styles.css');
+  }
+
   process.stdout.write(`\nshark-shape: ${passed} passed, ${failed} failed\n`);
   if (failed) process.exit(1);
 })();
