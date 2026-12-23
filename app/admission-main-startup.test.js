@@ -902,6 +902,7 @@ const LEDGER = 'admission-ledger.json';
     const powershellCalls = [];
     const libraryOutcomes = [];
     const ghCalls = [];
+    const gitEnvs = []; // #731: the environment of each git run main makes, beside gitCalls
     const ghOutcomes = [];
     const psOutcomes = []; // 'create': the worktree script stub makes the worktree with real git
     // The review fixture uses real Git. The stubs record only main's calls and prevent any other
@@ -959,6 +960,7 @@ const LEDGER = 'admission-ledger.json';
             return;
           }
           gitCalls.push(args);
+          gitEnvs.push({ args, env: options && options.env });
           if (allowReviewGit && file === gitExe) return childProcess.execFile(file, args, options, callback);
           callback(new Error('Unexpected subprocess in the IPC sweep'), '');
         },
@@ -1107,6 +1109,15 @@ const LEDGER = 'admission-ledger.json';
             && keys.includes('core.fsmonitor') && keys.includes('core.hooksPath')
             && !Object.keys(env).some((k) => /^GH_REPO$|^GIT_DIR$|^ELECTRON_|^NODE_OPTIONS$/i.test(k)),
           `gh gets the hardened environment (got ${JSON.stringify(Object.keys(env))})`);
+        }
+        {
+          // The origin is read in a folder an agent can write to: that git run is hardened too.
+          const reads = gitEnvs.filter((c) => c.args.join(' ') === 'remote get-url origin');
+          const env = (reads[0] && reads[0].env) || {};
+          const keys = Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => env[`GIT_CONFIG_KEY_${i}`]);
+          assert(reads.length >= 1 && reads.every((c) => c.env && c.env.GIT_ALLOW_PROTOCOL === 'none')
+            && keys.includes('core.fsmonitor') && keys.includes('core.hooksPath') && !('GH_TOKEN' in env),
+          `the origin read runs git with the hardened environment (got ${reads.length} reads)`);
         }
         await agentPrs(trusted, repo);
         assert(ghCalls.length === 1, 'a failure is cached too, so it is not retried on every refresh');

@@ -41,6 +41,7 @@ test('pinnedRepo names github.com/OWNER/NAME for every usual GitHub origin', () 
     assert.equal(gh.pinnedRepo(url), 'github.com/ABlueAI/AgentCommandCenter', url);
   }
   assert.equal(gh.pinnedRepo('https://github.com/a-b/c.d_e-f'), 'github.com/a-b/c.d_e-f');
+  assert.equal(gh.pinnedRepo('https://github.com/o/r.github.io'), 'github.com/o/r.github.io');
 });
 
 test('pinnedRepo refuses anything that is not a plain github.com repository', () => {
@@ -50,7 +51,7 @@ test('pinnedRepo refuses anything that is not a plain github.com repository', ()
     'https://github.com/o/r#x', 'https://github.com/o', 'https://github.com/-o/r', 'https://github.com/o-/r',
     'https://github.com/o--p/r', 'https://github.com/o/..', 'https://github.com/o/.', 'https://github.com/o/r r',
     `https://github.com/${'o'.repeat(40)}/r`, 'git@github.com:o/r\nhttps://github.com/x/y', 'C:\\repos\\r', 'file:///c/r',
-    'ext::sh -c touch% /tmp/x', 'https://github.com/o/r\u202e']) {
+    'ext::sh -c touch% /tmp/x', 'https://github.com/o/r\u202e', 'https://github.com/o/r.git.git']) {
     assert.equal(gh.pinnedRepo(url), null, JSON.stringify(url));
   }
 });
@@ -59,7 +60,8 @@ test('prListArgs pins the repository and refuses a value that is not pinned', ()
   assert.deepEqual(gh.prListArgs('github.com/o/r', 1000, FIELDS),
     ['pr', 'list', '--repo', 'github.com/o/r', '--state', 'all', '--limit', '1000', '--json', FIELDS]);
   for (const repo of ['o/r', '--repo=x/y', 'github.com/o/r --web', 'example.invalid/o/r', '', null]) {
-    assert.throws(() => gh.prListArgs(repo, 1000, FIELDS), TypeError, JSON.stringify(repo));
+    assert.throws(() => gh.prListArgs(repo, 1000, FIELDS), (e) => e instanceof TypeError && e.code === 'gh-args-refused'
+      && /pinned github\.com/.test(e.stderrExcerpt), JSON.stringify(repo));
   }
   assert.throws(() => gh.prListArgs('github.com/o/r', 0, FIELDS), TypeError);
   assert.throws(() => gh.prListArgs('github.com/o/r', 1000, '--web'), TypeError);
@@ -69,12 +71,14 @@ test('ghEnv keeps what gh needs and nothing else from main', () => {
   const env = gh.ghEnv({
     PATH: '/bin', APPDATA: 'D:\\appdata', GH_TOKEN: 't1', github_token: 't2', GH_CONFIG_DIR: '/cfg',
     https_proxy: 'http://proxy:1', NO_PROXY: 'localhost', SSL_CERT_FILE: '/ca.pem',
+    HTTP_PROXY: 'http://proxy:2', ALL_PROXY: 'socks5://proxy:3', SSL_CERT_DIR: '/certs', DBUS_SESSION_BUS_ADDRESS: 'unix:path=/bus',
     GH_REPO: 'evil/repo', GH_HOST: 'example.invalid', gh_host: 'example.invalid', GH_ENTERPRISE_TOKEN: 'e', GH_DEBUG: 'api', GH_PAGER: 'sh -c x',
     PAGER: 'x', BROWSER: 'x', GH_BROWSER: 'x', EDITOR: 'x', GIT_DIR: '/x', GIT_CONFIG_GLOBAL: '/x', GIT_SSH_COMMAND: 'x',
     NODE_OPTIONS: '--require x', ANTHROPIC_API_KEY: 'k', ELECTRON_RUN_AS_NODE: '1',
   });
   for (const [k, v] of [['PATH', '/bin'], ['APPDATA', 'D:\\appdata'], ['GH_TOKEN', 't1'], ['github_token', 't2'],
-    ['GH_CONFIG_DIR', '/cfg'], ['https_proxy', 'http://proxy:1'], ['NO_PROXY', 'localhost'], ['SSL_CERT_FILE', '/ca.pem']]) {
+    ['GH_CONFIG_DIR', '/cfg'], ['https_proxy', 'http://proxy:1'], ['NO_PROXY', 'localhost'], ['SSL_CERT_FILE', '/ca.pem'],
+    ['HTTP_PROXY', 'http://proxy:2'], ['ALL_PROXY', 'socks5://proxy:3'], ['SSL_CERT_DIR', '/certs'], ['DBUS_SESSION_BUS_ADDRESS', 'unix:path=/bus']]) {
     assert.equal(env[k], v, k);
   }
   for (const k of ['GH_REPO', 'gh_host', 'GH_ENTERPRISE_TOKEN', 'GH_DEBUG', 'GH_PAGER', 'PAGER', 'BROWSER', 'GH_BROWSER', 'EDITOR',
@@ -83,6 +87,7 @@ test('ghEnv keeps what gh needs and nothing else from main', () => {
   }
   // GH_HOST is never passed: set, gh skips its own sign-in check (gh 2.89, tried 2026-12-23).
   assert.equal('GH_HOST' in env, false);
+  assert.equal(gh.ghEnv({ GITHUB_TOKEN: 't3' }).GITHUB_TOKEN, 't3');
   for (const [k, v] of Object.entries(gh.GH_SETTINGS)) assert.equal(env[k], v, k);
   // git-hardening's settings come with it, for any git gh might run.
   assert.equal(env.GIT_ALLOW_PROTOCOL, 'none');
@@ -95,8 +100,12 @@ test('prListCwd is the temp folder, read at each call', () => {
   assert.equal(gh.prListCwd(), os.tmpdir());
 });
 
+// The real gh, or the reason it is missing. Only "not found" skips; any other refusal fails the test.
 function realGh() {
-  try { return helpers.path('gh'); } catch { return null; }
+  try { return { file: helpers.path('gh') }; } catch (error) {
+    if (error.code === 'gh-not-found') return { missing: error.code };
+    throw error;
+  }
 }
 function runGh(file, args, env) {
   return new Promise((resolve) => {
@@ -106,8 +115,8 @@ function runGh(file, args, env) {
 }
 
 test('signed out, the real gh fails with the hardened arguments and environment (the no-gh path runs)', async (t) => {
-  const file = realGh();
-  if (!file) return skip(t, 'gh is not installed');
+  const { file, missing } = realGh();
+  if (!file) return skip(t, `gh is not installed (${missing})`);
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'mako-gh-signed-out-'));
   try {
     // No token variable and an empty config folder: gh has no sign-in, as on Blue's laptop.
@@ -124,7 +133,7 @@ test('signed out, the real gh fails with the hardened arguments and environment 
 });
 
 test('signed in, the real gh reads PRs through the pinned arguments (MAKO_GH_LIVE=1 only)', async (t) => {
-  const file = realGh();
+  const { file } = realGh();
   if (!file || process.env.MAKO_GH_LIVE !== '1') return skip(t, 'set MAKO_GH_LIVE=1 with gh signed in to run this');
   const res = await runGh(file, gh.prListArgs('github.com/ABlueAI/AgentCommandCenter', 5, FIELDS), gh.ghEnv(process.env));
   assert.equal(res.error, null, res.stderr);

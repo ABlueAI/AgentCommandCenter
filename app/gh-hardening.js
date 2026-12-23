@@ -11,7 +11,9 @@
 //   settings. Prompts, update checks, colour and the spinner are off. No GH_HOST (with it set, gh
 //   skips its own sign-in check), GH_REPO, GH_ENTERPRISE_TOKEN, GH_DEBUG, pager, editor or browser
 //   from main's environment: the host is pinned in --repo.
-// - prListCwd: gh runs in the system temp folder, not in a folder an agent can write to.
+// - prListCwd: gh runs in the system temp folder, not in the agent's repository. Agents run as the
+//   same Windows user and can still write there, so the folder is not the protection: --repo and the
+//   hardened environment above are what guard any git that gh runs.
 //
 // With no sign-in gh fails as before, and the caller's no-gh path runs (Blue's PC has no gh sign-in
 // on purpose).
@@ -45,7 +47,10 @@ function pinnedRepo(remote) {
   const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(text);
   if (!m) return null;
   const [, owner, name] = m;
-  if (!OWNER_RE.test(owner) || owner.includes('--') || !NAME_RE.test(name) || name === '.' || name === '..') return null;
+  // A name still ending in .git (an origin like o/r.git.git) is refused: prListArgs reads it back
+  // as o/r and would refuse it with a less clear reason.
+  if (!OWNER_RE.test(owner) || owner.includes('--') || !NAME_RE.test(name) || name === '.' || name === '..'
+    || /\.git$/i.test(name)) return null;
   return `github.com/${owner}/${name}`;
 }
 
@@ -57,10 +62,13 @@ function ghEnv(env) {
 
 // `gh pr list` for one pinned repository. --repo comes before the rest, and the value is checked
 // again here, so a caller can't pass a folder's guess or an option.
+function argsRefused(why) {
+  return Object.assign(new TypeError(why), { code: 'gh-args-refused', stderrExcerpt: why });
+}
 function prListArgs(repo, limit, fields) {
-  if (typeof repo !== 'string' || pinnedRepo(`https://${repo}`) !== repo) throw new TypeError('gh pr list needs a pinned github.com/OWNER/NAME');
-  if (!Number.isInteger(limit) || limit <= 0) throw new TypeError('gh pr list needs a positive limit');
-  if (typeof fields !== 'string' || !/^[A-Za-z]+(?:,[A-Za-z]+)*$/.test(fields)) throw new TypeError('gh pr list needs a field list');
+  if (typeof repo !== 'string' || pinnedRepo(`https://${repo}`) !== repo) throw argsRefused('gh pr list needs a pinned github.com/OWNER/NAME');
+  if (!Number.isInteger(limit) || limit <= 0) throw argsRefused('gh pr list needs a positive limit');
+  if (typeof fields !== 'string' || !/^[A-Za-z]+(?:,[A-Za-z]+)*$/.test(fields)) throw argsRefused('gh pr list needs a field list');
   return ['pr', 'list', '--repo', repo, '--state', 'all', '--limit', String(limit), '--json', fields];
 }
 
