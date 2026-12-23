@@ -377,7 +377,7 @@ function fixture(over = {}) {
 }
 
 // ---------- part 3: the brief and packs in parts an agent can see whole ----------
-// Claude Code cuts a tool result at about 30,000 characters and shows a short preview, so the brief
+// Claude Code cuts a long tool result to a short preview (about 30,000 characters; see brain.js), so the brief
 // and the packs print in parts of at most brain.PART_MAX_CHARS (24,000) characters. Never shrunk:
 // the parts' bodies joined are the full text (D-154 keeps every recent decision word for word).
 {
@@ -387,6 +387,19 @@ function fixture(over = {}) {
   assert(r.chunks.join('') === full, `the brief's parts joined equal the full text (${r.parts.length} parts, ${full.length} characters)`);
   assert(r.parts.every((p) => p.length <= brain.PART_MAX_CHARS), `on the real masters no brief part is over ${brain.PART_MAX_CHARS} characters (${r.parts.map((p) => p.length).join(', ')})`);
   assert(r.parts.every((p, i) => p.includes(r.chunks[i])), 'each part holds its chunk whole');
+  // A part that starts on a new slice or heading has no "(continued from" label; one that has a label
+  // names the slice it really continues (the last slice header in the parts before it).
+  assert(r.chunks.every((c) => !/----- [^\n]*\n$/.test(c)), 'no part ends on a slice header cut off from its slice');
+  r.chunks.forEach((c, i) => {
+    if (i === 0) return;
+    const before = r.chunks.slice(0, i).join('');
+    const label = /^\(continued from part \d+: (.*)\)$/m.exec(r.parts[i].split('\n')[1] || '');
+    if (/^(----- |## )/.test(c) && before.endsWith('\n')) assert(!label, `brief part ${i + 1} starts on a new slice or heading and has no continuation label`);
+    else if (label) {
+      const heads = before.split('\n').filter((l) => /^----- /.test(l));
+      assert(label[1].endsWith(heads[heads.length - 1] || '(none)'), `brief part ${i + 1}'s label names the slice it continues`);
+    }
+  });
   const p1 = r.parts[0];
   for (const want of ['## STATUS.md: Now', '## Active plan rows', '## Checklist steps open for Blue', 'Cut by Blue on 2026-12-01 (D-095)', '## Recent decisions, one line each']) {
     assert(p1.includes(want), `brief part 1 has "${want}"`);
@@ -401,14 +414,27 @@ function fixture(over = {}) {
   // Packs: every active row's pack, the largest packs included, in parts within the limit.
   let worst = 0;
   let ok = true;
+  const bad = [];
   for (const row of [...ctx.rows.values()]) {
     if (/^(DONE|DROPPED)\b/.test(row.statusText || '')) continue;
     let pr;
-    try { pr = brain.packParts(ctx, 'row', row.id, { offline: true }); } catch (e) { continue; }
-    if (pr.chunks.join('') !== brain.pack(ctx, 'row', row.id, { offline: true })) ok = false;
+    try { pr = brain.packParts(ctx, 'row', row.id, { offline: true }); } catch (e) { bad.push(`${row.id}: ${e.message}`); continue; }
+    if (pr.chunks.join('') !== brain.pack(ctx, 'row', row.id, { offline: true, loadWarnings: false })) ok = false;
     for (const p of pr.parts) worst = Math.max(worst, p.length);
+    if (pr.parts.length > 1 && !pr.parts[0].includes(`pack row ${row.id} --part 2 --worktree --offline --check ${pr.check}`)) bad.push(`${row.id}: part 1 doesn't give part 2's command with --offline`);
   }
+  assert(bad.length === 0, `every active row packs in parts, and offline packs keep --offline in their commands${bad.length ? ': ' + bad.join('; ') : ''}`);
   assert(ok, 'every active row\'s pack parts joined equal its full text');
+  // A pack read with --no-fetch keeps its warning in part 1's header, outside the checked text, so a
+  // later part rebuilt with --ref (no warning) matches the check part 1 printed.
+  const nf = { ...ctx, warnings: ['--no-fetch: read the local origin/main, which may be behind main'] };
+  const big = [...ctx.rows.values()].map((row) => row.id).find((id) => { try { return brain.packParts(ctx, 'row', id, { offline: true }).parts.length > 1; } catch { return false; } });
+  if (big) {
+    const a = brain.packParts(nf, 'row', big, { offline: true });
+    const b = brain.packParts(ctx, 'row', big, { offline: true });
+    assert(a.check === b.check && a.parts[0].split('\n')[1].startsWith('WARNING: --no-fetch') && !a.chunks.join('').includes('WARNING: --no-fetch'),
+      `a --no-fetch pack's later parts match the check from part 1 (${big}); its warning is in part 1's header only`);
+  } else assert(false, 'some active row\'s pack has more than one part (for the --no-fetch check)');
   assert(worst > 0 && worst <= brain.PART_MAX_CHARS, `on the real masters no pack part is over ${brain.PART_MAX_CHARS} characters (largest ${worst})`);
   // Asking for a part that doesn't exist refuses; so does a part whose text changed since part 1.
   throwsBrain(() => brain.pickPart(r, r.parts.length + 1), /there is no part \d+: this has \d+ parts?/, 'a part past the last refuses');
@@ -423,6 +449,8 @@ function fixture(over = {}) {
   assert(brain.main(['brief', '--part', '0'], io) === 1 && /--part needs a part number from 1/.test(err.join('')), 'part 0 refuses');
   assert(brain.main(['brief', '--part', '2', '--all'], io) === 1 && /--all prints every part at once/.test(err.join('')), '--part and --all together refuse');
   assert(brain.main(['check', '--part', '2', '--worktree'], io) === 1 && /check has no parts/.test(err.join('')), 'check has no parts');
+  assert(brain.main(['brief', '--part', '2', '--check', 'xyz'], io) === 1 && /--check needs the 12-character check/.test(err.join('')), 'a malformed check refuses');
+  assert(brain.main(['brief', '--all', '--check', '000000000000'], io) === 1 && /--all prints the current text whole/.test(err.join('')), '--check with --all refuses');
   err.length = 0;
   assert(brain.main(['brief', '--part', '9999', '--worktree'], io) === 1 && /there is no part 9999/.test(err.join('')), 'the CLI refuses a part that doesn\'t exist');
 }
@@ -436,7 +464,23 @@ function fixture(over = {}) {
   assert(r.parts.slice(1).some((p) => p.includes('(continued from part') && p.includes('a line cut at the end of the part before')), 'a line cut in two says so in the next part');
   assert(r.parts.slice(1).some((p) => p.includes('(continued from part') && p.includes('----- docs/DECISIONS.md § "2026-12-16: long (D-111)"')), 'a decision that continues is labelled with its entry');
   assert(r.parts[0].includes('--ref abc123 --check'), 'commands pin the commit the brief was built from');
+  for (let k = 2; k <= r.parts.length; k++) assert(r.parts[0].includes(`node scripts/brain.js brief --part ${k} --ref abc123 --check ${r.check}`), `part 1 gives the exact command for part ${k} (long fixture)`);
+  assert(/Read every part, in order/.test(r.parts[0]), 'part 1 says to read every part (long fixture)');
+  throwsBrain(() => brain.pickPart(r, 2, '000000000000'), /changed since part 1 was printed/, 'a later part whose check doesn\'t match refuses (long fixture)');
+  assert(brain.pickPart(r, 3, r.check) === r.parts[2], 'a later part with the matching check prints (long fixture)');
+  assert(!brain.check(ctx).some((x) => /brief part 1/.test(x)), 'a long recent decision never makes part 1 too big: it goes to the later parts');
+  // Part 1 that can't fit in one part fails check (CI): here, 400 open steps with long titles.
+  const steps = Array.from({ length: 400 }, (_, k) => `- [ ] **${500 + k}. ${'Do a long thing. '.repeat(4)}** Text.`).join('\n\n');
+  const bigFirst = brain.buildContext({ files: { status: '# S\n\n## Now\n\nShort.\n\n## Log\n', plan: fs.readFileSync(path.join(repoRoot, 'docs', 'PLAN-1.1.md'), 'utf8'), decisions: '# D\n\n## 2026-12-16: one (D-111)\n\nx\n', checklist: fs.readFileSync(path.join(repoRoot, 'BLUE-CHECKLIST.md'), 'utf8') + '\n\n## More\n\n' + steps + '\n' }, commit: 'abc123', source: 'origin/main', warnings: [], dates: DATES });
+  const bf = brain.buildBrief(bigFirst, { now: NOW });
+  assert(bf.first.length > brain.PART_MAX_CHARS && brain.check(bigFirst).some((x) => /brief part 1 \(Now, active rows, open steps, recent decisions' lines\) is \d+ characters and doesn't fit in one 24000-character part/.test(x)),
+    `check fails a brief whose part 1 doesn't fit in one part (${bf.first.length} characters)`);
   assert(r.parts[r.parts.length - 1].includes(`part ${r.parts.length} of ${r.parts.length}: all of the brief is read`), 'the last part says the whole brief is read');
+  // Many parts: part 1's footer lists the first commands and never pushes it over the limit.
+  const many = brain.renderParts({ what: 'the test', commit: 'abc123', first: 'x\n', rest: ('y'.repeat(99) + '\n').repeat(12000), cmd: (n, c) => `node scripts/brain.js brief --part ${n} --ref abc123 --check ${c}` });
+  assert(many.parts.length > 40 && many.parts.every((p) => p.length <= brain.PART_MAX_CHARS) && many.chunks.join('') === 'x\n' + ('y'.repeat(99) + '\n').repeat(12000),
+    `${many.parts.length} parts all fit, and the parts joined equal the full text`);
+  assert(many.parts[0].includes('--part 2 ') && /each part's own footer names the next/.test(many.parts[0]) && many.parts[30].includes(`next: node scripts/brain.js brief --part 32 `), 'part 1 lists the first commands and says each later part names the next');
   const chunks = brain.chunkText('a\n'.repeat(10) + 'x'.repeat(25) + '\n', 8);
   assert(chunks.join('') === 'a\n'.repeat(10) + 'x'.repeat(25) + '\n' && chunks.every((c) => c.length <= 8), 'chunkText keeps every character and the budget');
   const emoji = brain.chunkText('😀'.repeat(10), 5);

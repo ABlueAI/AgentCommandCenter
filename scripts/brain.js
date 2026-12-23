@@ -427,12 +427,15 @@ function buildBrief(ctx, { now = Date.now() } = {}) {
   for (const e of recent) rec.push(renderSlice(slice(ctx, 'decisions', e.heading.line, e.end), ctx.commit));
   const recentText = rec.join('\n') + '\n';
 
-  // Part 1 of the brief ends here (splitParts): the Now section, rows, steps and one line per
+  // Part 1 of the brief ends here (briefParts): the Now section, rows, steps and one line per
   // recent decision fit in one tool result, and the rest follows in parts 2 to N.
   out.push(`## Recent decisions, one line each (the last ${RECENT_DAYS} days; each is printed word for word in a later part)`);
   if (!recent.length) out.push('None dated in that window.');
-  for (const e of recent) out.push(`- L${e.heading.line + 1} ${e.heading.text}${e.ids.length ? ` · ${compactIds(e.ids)}` : ''}`);
+  const recentLines = recent.map((e) => `- L${e.heading.line + 1} ${e.heading.text}${e.ids.length ? ` · ${compactIds(e.ids)}` : ''}`);
+  out.push(...recentLines);
   const firstBody = out.join('\n') + '\n';
+  // The recent decisions' lines, like the entries themselves, are outside the 10K-token budget (D-154).
+  const recentIndexChars = recentLines.reduce((n, l) => n + l.length + 1, 0);
   const rest = ['', '## Status values (docs/PLAN-1.1.md, verbatim)', L.plan.slice(sv.line + 1, sectionEnd(ctx.heads.plan, sv, L.plan.length)).join('\n').trim(), ''];
   rest.push(`## Decisions index, older entries (docs/DECISIONS.md, newest first; line · entry · D-numbers)`);
   for (const e of older) {
@@ -441,18 +444,19 @@ function buildBrief(ctx, { now = Date.now() } = {}) {
   }
   const restBody = rest.join('\n') + '\n';
   const body = firstBody + restBody;
+  const budgetChars = body.length - recentIndexChars;
   const head = [`# Mako brief (scripts/brain.js brief) @ ${ctx.commit}`,
     'Built from the masters at read time. The masters stay the record: read one in full on the',
     'triggers in AGENTS.md "The shared brain", and use `node scripts/brain.js pack <kind> <id>` for a task.',
     'Before changing a command, path or quoted string, grep the masters for it: a pack finds only what its item cites or names.',
     `The last ${RECENT_DAYS} days of decisions (${recent.length} entries, ${wordCount(recentText)} words) are printed in full at the end (in the later parts; part 1 lists them one line each) and are not counted in the 10K-token budget.`];
   for (const w of ctx.warnings) head.push(`WARNING: ${w}`);
-  if (body.length > BRIEF_MAX_CHARS) head.push(`WARNING: the brief is over its ${BRIEF_MAX_CHARS}-character (10K-token) budget; tell the PR sweeper's Job D to trim "## Now"`);
+  if (budgetChars > BRIEF_MAX_CHARS) head.push(`WARNING: the brief is over its ${BRIEF_MAX_CHARS}-character (10K-token) budget; tell the PR sweeper's Job D to trim "## Now"`);
   const headText = head.join('\n') + '\n\n';
   return {
     text: headText + body + '\n' + recentText,
     first: headText + firstBody,
-    cappedChars: headText.length + body.length,
+    cappedChars: headText.length + budgetChars,
     recentChars: recentText.length,
     recentWords: wordCount(recentText),
     recentEntries: recent.map((e) => e.heading.text),
@@ -465,8 +469,9 @@ function brief(ctx, opts) {
 
 // ---------- parts ----------
 
-// Claude Code cuts a tool result at about 30,000 characters and shows only a short preview, so a
-// brief or pack read in one go is mostly unseen (measured 2026-12-23: the brief was 96 KB). Nothing
+// Claude Code cuts a long tool result to a short preview (measured 2026-12-23 in a cloud session: a
+// 29,999-character result arrived whole, the 96 KB brief came as a 2 KB preview; Blue's main chat
+// measured the cut at about 30,000 on a Windows PC), so a brief or pack read in one go was mostly unseen. Nothing
 // is shrunk (D-154 keeps every recent decision word for word): the text is split into parts of at
 // most PART_MAX_CHARS each, headers included, and part 1 names the command for every other part.
 // The parts' bodies joined are the full text, which `--all` prints at once for people.
@@ -475,6 +480,7 @@ const PART_MAX_CHARS = 24000;
 // renderParts fails if a rendered part still goes over).
 const PART_RESERVE = 2500;
 const SLICE_HEAD = /^----- (\S+) § /;
+const PART1_COMMANDS = 15;
 
 // Splits text into chunks of at most `budget` characters, at line ends, preferring to break before a
 // slice header ("----- ") or a "## " heading once the chunk is half full. A line longer than the
@@ -490,7 +496,8 @@ function chunkText(text, budget) {
     if (preferBreak) {
       let acc = 0;
       for (let k = 0; k < cur.length; k++) {
-        if (k > 0 && acc >= budget / 2 && (SLICE_HEAD.test(cur[k]) || /^## /.test(cur[k]))) cut = k;
+        // Never between a slice header and its own first line (a decision entry's "## " heading).
+        if (k > 0 && acc >= budget / 2 && (SLICE_HEAD.test(cur[k]) || (/^## /.test(cur[k]) && !SLICE_HEAD.test(cur[k - 1])))) cut = k;
         acc += cur[k].length;
       }
     }
@@ -516,8 +523,10 @@ function chunkText(text, budget) {
 
 // What a chunk that starts mid-way through something continues, for its label: a line cut in two,
 // or a slice (a decision entry, a plan section) begun in the part before.
-function continuation(before) {
+function continuation(before, body) {
   if (!before) return null;
+  // A part that starts on a new slice or "## " heading continues nothing.
+  if (before.endsWith('\n') && (SLICE_HEAD.test(body) || /^## /.test(body))) return null;
   const lines = before.split('\n');
   let slice = null;
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -533,7 +542,7 @@ const shortHash = (t) => require('node:crypto').createHash('sha256').update(t).d
 
 // Splits `first` (which must fit in one part) and `rest` into parts. `cmd(n, check)` returns the
 // command that prints part n. Returns { chunks, parts, check, full }.
-function renderParts({ what, commit, first, rest = '', cmd }) {
+function renderParts({ what, commit, first, rest = '', cmd, notes = [] }) {
   const budget = PART_MAX_CHARS - PART_RESERVE;
   const chunks = [...chunkText(first, budget), ...chunkText(rest, budget)];
   if (!chunks.length) chunks.push('');
@@ -542,12 +551,18 @@ function renderParts({ what, commit, first, rest = '', cmd }) {
   const check = shortHash(chunks.slice(1).join(''));
   const parts = chunks.map((body, i) => {
     const k = i + 1;
-    const head = [`=== ${what}: part ${k} of ${n} @ ${commit}${n > 1 ? ` (check ${check})` : ''} ===`];
-    const cont = continuation(chunks.slice(0, i).join(''));
+    const head = [`=== ${what}: part ${k} of ${n} @ ${commit}${n > 1 ? ` (check ${check})` : ''} ===`, ...(k === 1 ? notes : [])];
+    const cont = continuation(chunks.slice(0, i).join(''), body);
     if (cont) head.push(`(continued from part ${k - 1}: ${cont})`);
     let foot;
     if (n === 1) foot = `=== end of ${what}: this one part is all of it ===`;
-    else if (k === 1) foot = [`=== end of part 1 of ${n}. Read every part, in order; the rest of ${what} is in:`, ...chunks.slice(1).map((_, j) => `  ${cmd(j + 2, check)}`), '==='].join('\n');
+    else if (k === 1) {
+      // At most PART1_COMMANDS commands, so part 1's footer fits its reserve however many parts there are.
+      const listed = Math.min(n, PART1_COMMANDS + 1);
+      foot = [`=== end of part 1 of ${n}. Read every part, in order; the rest of ${what} is in:`,
+        ...Array.from({ length: listed - 1 }, (_, j) => `  ${cmd(j + 2, check)}`),
+        ...(listed < n ? [`  and parts ${listed + 1} to ${n}: each part's own footer names the next.`] : []), '==='].join('\n');
+    }
     else if (k < n) foot = `=== end of part ${k} of ${n}; next: ${cmd(k + 1, check)} ===`;
     else foot = `=== end of part ${n} of ${n}: all of ${what} is read ===`;
     const text = `${head.join('\n')}\n${body}${body.endsWith('\n') || !body ? '' : '\n'}${foot}\n`;
@@ -569,8 +584,8 @@ function briefParts(ctx, opts = {}) {
 }
 
 function packParts(ctx, kind, id, opts = {}) {
-  const text = pack(ctx, kind, id, opts);
-  return renderParts({ what: `the pack for ${kind} ${id}`, commit: ctx.commit, first: text, cmd: partCommand(ctx, ['pack', kind, id], opts) });
+  const text = pack(ctx, kind, id, { ...opts, loadWarnings: false });
+  return renderParts({ what: `the pack for ${kind} ${id}`, commit: ctx.commit, first: text, notes: ctx.warnings.map((w) => `WARNING: ${w}`), cmd: partCommand(ctx, ['pack', kind, id], opts) });
 }
 
 // Picks part `n` (1 if not given); refuses a part that doesn't exist, or a later part whose text
@@ -754,7 +769,7 @@ function ghItem(kind, n, run = execFileSync) {
   return { title: j.title || '', state: j.merged_at ? 'merged' : j.state, url: j.html_url, body: j.body || '', author: (j.user && j.user.login) || '(unknown)' };
 }
 
-function pack(ctx, kind, rawId, { offline = false, gh = ghItem } = {}) {
+function pack(ctx, kind, rawId, { offline = false, gh = ghItem, loadWarnings = true } = {}) {
   const parts = [];
   let main = [];
   let citeText = '';
@@ -807,7 +822,9 @@ function pack(ctx, kind, rawId, { offline = false, gh = ghItem } = {}) {
   const fromHistory = resolveCitations(ctx, historyText, { skip });
   if (fromMasters.unresolved.length) fail(`${header} cites ${fromMasters.unresolved.join(', ')}, not found in the masters at ${ctx.commit}; read the full masters`);
   const fromGitHub = resolveCitations(ctx, citeText, { skip });
-  const warnings = [...ctx.warnings];
+  // Load warnings depend on how the masters were read (--no-fetch), not on the item: packParts prints
+  // them in part 1's header instead, so a later part read with --ref rebuilds the same text.
+  const warnings = loadWarnings ? [...ctx.warnings] : [];
   if (fromHistory.unresolved.length) warnings.push(`the decisions log's history names ${fromHistory.unresolved.join(', ')}, which no master on main holds (renumbered, or in a PR that never merged)`);
   if (fromGitHub.unresolved.length) warnings.push(`${header}'s GitHub text cites ${fromGitHub.unresolved.join(', ')}, not on main at ${ctx.commit} (an open PR may propose it; read it there if the task needs it)`);
   const topics = topicSlices(ctx, citeText);
@@ -862,7 +879,7 @@ function check(ctx) {
   const ctxCheck = d && !d.error && d.commitDate && d.statusChangedAt ? ctx
     : { ...ctx, dates: { commitDate: '9999-12-31T00:00:00Z', statusChangedAt: '9999-12-31T00:00:00Z', statusAgeIsLowerBound: false, error: null } };
   const brief0 = (() => { try { return buildBrief(ctxCheck); } catch (e) { problems.push(`brief: ${e.message}`); return null; } })();
-  // Part 1 must hold the Now section, rows, steps and the recent decisions' lines whole (splitParts).
+  // Part 1 must hold the Now section, rows, steps and the recent decisions' lines whole (briefParts).
   if (brief0) {
     try {
       const r = briefParts(ctxCheck);
@@ -894,6 +911,7 @@ function parseArgs(argv) {
     else rest.push(a);
   }
   if (opts.all && opts.part !== undefined) fail('--all prints every part at once; leave out --part');
+  if (opts.all && opts.check !== undefined) fail('--all prints the current text whole and checks nothing; leave out --check');
   return { opts, rest };
 }
 

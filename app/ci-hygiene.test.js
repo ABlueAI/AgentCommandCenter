@@ -64,6 +64,8 @@ process.stdout.write('\nthe e2e job keeps its pictures\n');
     'the e2e job uploads with actions/upload-artifact pinned by SHA, on success and on failure');
   assert(/^          path: app\/e2e-artifacts\/\s*$/m.test(up) && /^          retention-days: 14\s*$/m.test(up),
     'it uploads app/e2e-artifacts/ (where every e2e step writes) and keeps it 14 days');
+  assert(/^          name: e2e-artifacts\s*$/m.test(up) && /^          if-no-files-found: error\s*$/m.test(up),
+    'the artifact is named e2e-artifacts, and a missing folder fails the step instead of warning');
   assert(!/^      - /m.test(up.split(/\r?\n/).slice(1).join('\n')), 'the upload is the e2e job\'s last step, after every step that writes pictures');
   assert(!/^\s*permissions:/m.test(e2eJob) && /^permissions:\r?\n  contents: read\s*$/m.test(ci), 'no permission is added: the workflow stays contents: read');
 }
