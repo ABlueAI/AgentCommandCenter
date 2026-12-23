@@ -28,6 +28,7 @@ const { validBranchName, validateTask, validateDisplayName, validateTaskText, ha
 // S73: where a new agent's worktree goes (outside the workspace, never temp) and main's record of it.
 const agentStorage = require('./agent-storage');
 const agentRecordsMod = require('./agent-records');
+const agentRemove = require('./agent-remove');
 const { readBuildInfo } = require('./build-info');
 // Navigation-lockdown decisions (deny window.open / off-app navigation) and the shell-free launcher
 // arg builders. Both dependency-free + unit-tested (nav-guard.test.js / launchers.test.js).
@@ -1766,6 +1767,19 @@ function isLaunchRequest(req, fields) {
 // S73: the request is { repo, name?, taskText?, provider? }. The folder and branch use a short id
 // main generates (agent-storage.js), never the display name, and go in Mako's own worktree folder
 // outside the workspace. The name and task text are only stored and shown, as text.
+// Mako's own folder for agent worktrees (agent-storage.js); new-agent puts them there, and
+// remove-agent (issue #405) removes only folders inside it.
+function agentWorktreeRoot(settings) {
+  return agentStorage.resolveWorktreeRoot({
+    platform: process.platform,
+    env: process.env,
+    userDataDir: app.getPath('userData'),
+    tmpDir: os.tmpdir(),
+    extraTempDirs: [process.env.TEMP, process.env.TMP].filter((t) => typeof t === 'string' && t),
+    projectsRoot: settings.projectsRoot,
+    appDirName: instanceProfile.kind === 'dev' ? 'Mako-dev' : 'Mako',
+  });
+}
 const NEW_AGENT_KEYS = ['repo', 'name', 'taskText', 'provider'];
 ipcMain.handle('new-agent', async (e, req) => {
   const refuse = (reason, detail) => refuseLaunch('New agent', reason, detail);
@@ -1802,15 +1816,7 @@ ipcMain.handle('new-agent', async (e, req) => {
   if (!repo.ok) return refuse(repo.reason);
   let settings;
   try { settings = loadSettings(); } catch (error) { return refuse((error && error.message) || 'settings unreadable.'); }
-  const rootRes = agentStorage.resolveWorktreeRoot({
-    platform: process.platform,
-    env: process.env,
-    userDataDir: app.getPath('userData'),
-    tmpDir: os.tmpdir(),
-    extraTempDirs: [process.env.TEMP, process.env.TMP].filter((t) => typeof t === 'string' && t),
-    projectsRoot: settings.projectsRoot,
-    appDirName: instanceProfile.kind === 'dev' ? 'Mako-dev' : 'Mako',
-  });
+  const rootRes = agentWorktreeRoot(settings);
   if (!rootRes.ok) return refuse(agentStorage.REASON_TEXT[rootRes.reason] || rootRes.reason);
   const target = agentStorage.worktreePathFor(rootRes.root, repo.dir, id);
   if (!target.ok) return refuse(agentStorage.REASON_TEXT[target.reason] || target.reason);
@@ -1865,7 +1871,13 @@ ipcMain.handle('new-agent', async (e, req) => {
 });
 
 // Tear down an agent's worktree (branch is preserved by the script).
-handleTrustedIpc('remove-agent', async ({ repo, task }) => {
+handleTrustedIpc('remove-agent', async (req) => {
+  // Issue #405: an agent Mako created in its own worktrees folder is named by its id alone, and
+  // every path comes from main (removeRecordedAgentIpc below).
+  if (req && typeof req === 'object' && !Array.isArray(req) && Object.prototype.hasOwnProperty.call(req, 'id')) {
+    return removeRecordedAgentIpc(req);
+  }
+  const { repo, task } = req || {};
   // Re-validate here INDEPENDENTLY of new-agent — not redundant paranoia. new-agent validates a
   // name the user is typing right now; this path validates a name read back out of PERSISTENT,
   // possibly-hostile state: `task` is taskOf(wt), derived from a worktree folder/branch that may
@@ -1904,6 +1916,55 @@ handleTrustedIpc('remove-agent', async ({ repo, task }) => {
   }
   return { ok: true };
 });
+
+// Issue #405: remove an agent from Mako's own worktrees folder, by its record (app/agent-remove.js).
+// The request is { repo, id }; the repository must be a known one, the id an agent id with a record
+// for that repository, and the folder inside the worktrees root and in that repository's
+// `git worktree list`. Refused, with nothing removed, when it holds uncommitted work or a commit no
+// merged PR holds. Never forced; the branch is kept.
+async function removeRecordedAgentIpc(req) {
+  const refuse = (reason) => {
+    const error = reportIpcRefusal('remove-agent', reason);
+    return { ok: false, error };
+  };
+  if (!isLaunchRequest(req, ['repo', 'id']) || !agentStorage.isAgentId(req.id)) return refuse('invalid-request');
+  const known = knownRepo(req.repo);
+  if (!known.ok) return refuse(known.error);
+  const repo = launcherAuthorizer.authorize(known.repo, { repoRootsOnly: true });
+  if (!repo.ok) return refuse(repo.reason);
+  let settings;
+  try { settings = loadSettings(); } catch (error) { return refuse((error && error.message) || 'settings unreadable.'); }
+  const rootRes = agentWorktreeRoot(settings);
+  if (!rootRes.ok) return refuse(agentStorage.REASON_TEXT[rootRes.reason] || rootRes.reason);
+  let listed;
+  try { listed = agentRecords().list(); }
+  catch (error) { listed = { ok: false, reason: `agent-records-list-threw: ${String((error && error.message) || error).slice(0, 200)}` }; }
+  if (!listed.ok) return refuse(`Not removed: Mako's agent records could not be read (${listed.code ? `${listed.reason} (${listed.code})` : listed.reason}).`);
+  // Merged PRs' head commits, from the same cached `gh pr list` the agent list uses.
+  const key = folderKey(repo.dir);
+  let hit = agentPrCache.get(key);
+  if (!hit || Date.now() - hit.at >= AGENT_PR_TTL_MS) {
+    hit = { at: Date.now(), promise: fetchAgentPrs(repo.dir) };
+    agentPrCache.set(key, hit);
+  }
+  let prs;
+  try { prs = await hit.promise; } catch { prs = { ok: false }; }
+  const mergedHeads = prs && prs.ok ? prs.prs.filter((p) => p.state === 'MERGED').map((p) => p.headRefOid) : null;
+  const res = await agentRemove.removeRecordedAgent({
+    id: req.id,
+    repoDir: repo.dir,
+    records: listed.records,
+    root: rootRes.root,
+    git: (args, cwd) => runHelper('git', args, { cwd, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }),
+    listWorktrees: listGitWorktrees,
+    mergedHeads,
+    folderKey,
+    realpath: (p) => fs.realpathSync.native(p),
+  });
+  if (!res.ok) return refuse(sliceWhole(cleanLogLine(res.error), REMOVE_AGENT_REASON_MAX));
+  tlog(`remove-agent: removed ${req.id}`);
+  return { ok: true };
+}
 
 // Create a dedicated, fenced outputs sandbox for a research role (web-scout/operator) so it
 // runs OUTSIDE any repo. The role launches with cwd = this dir, and its PreToolUse write-fence

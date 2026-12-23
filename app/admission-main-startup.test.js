@@ -1437,6 +1437,20 @@ const LEDGER = 'admission-ledger.json';
     const wholeEmoji = await remove(trusted, { repo: r.userDataDir, task: 'sample-task' });
     assert(wholeEmoji?.ok === false && wholeEmoji.error.endsWith('h'.repeat(298) + '\u{1F988}'),
       'an emoji that fits whole inside the bound is kept (issue #616)');
+
+    // Issue #405: an agent in Mako's own worktrees folder is named by its id alone; main refuses a
+    // malformed request, or a repository it doesn't know, before any Git or PowerShell call.
+    const before = calls.length;
+    for (const [req, label] of [
+      [{ repo: r.userDataDir, id: 'NOT-AN-ID' }, 'an id that is not an agent id'],
+      [{ repo: r.userDataDir, id: 'abcdefgh', worktree: 'C:\\elsewhere' }, 'a request that also names a folder'],
+      [{ repo: r.userDataDir, id: 'abcdefgh' }, 'a repository that is not in the projects folder'],
+    ]) {
+      const res = await remove(trusted, req);
+      assert(res?.ok === false && /^remove-agent refused: /.test(res.error) && r.record.mainErrors.includes(res.error),
+        `remove by id refuses ${label}, visibly (got ${JSON.stringify(res)})`);
+    }
+    assert(calls.length === before, 'and no Git or PowerShell runs for any of them');
   }
 
   process.stdout.write('\nadmission-main-startup: ' + passed + ' passed, ' + failed + ' failed\n');

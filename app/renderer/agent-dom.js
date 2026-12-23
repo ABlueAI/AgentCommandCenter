@@ -28,11 +28,11 @@ function assertSafeAttr(name) {
 
 // Recovery hint shown on a Remove control that had to be disabled because the worktree folder isn't
 // named "<repo>-<task>", so no safe task name can be derived for it (finding M1). Constant text.
-// S73: also true for a worktree in Mako's own worktree folder (named by its short id), which the
-// Remove command does not handle yet.
+// Issue #405: an agent in Mako's own worktree folder (named by its short id) is removable by its
+// record, so this is shown only for a worktree Mako did not create.
 const DISABLED_REMOVE_TIP =
-  "Mako can't remove this worktree from here: its folder isn't a <repo>-<task> sibling of the repo. " +
-  'Remove it from a terminal in the repo: git worktree remove <path>.';
+  "Mako can't remove this worktree from here: Mako didn't create it (its folder is neither in Mako's " +
+  "worktrees folder nor a <repo>-<task> sibling of the repo). Remove it from a terminal in the repo: git worktree remove <path>.";
 
 // Create an element and set only known-safe primitives on it. `text` goes through textContent (never
 // parsed as HTML); `title` and every `attrs` name are checked by assertSafeAttr before setAttribute.
