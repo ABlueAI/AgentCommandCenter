@@ -425,7 +425,7 @@ function createCodexAdapter(deps) {
   async function worktreeNow(x) {
     let st;
     try { st = await deps.worktreeState({ repo: x.repo, task_id: x.task_id, lane_id: x.lane_id }); } catch (e) { return { reason: err(e) }; }
-    if (!st || st.state !== 'ok' || typeof st.fingerprint !== 'string' || !st.paths || typeof st.paths !== 'object') {
+    if (!st || st.state !== 'ok' || typeof st.fingerprint !== 'string' || typeof st.gitdir !== 'string' || !st.paths || typeof st.paths !== 'object') {
       return { reason: sliceWhole((st && st.reason) || 'no answer', 200) };
     }
     return { state: st };

@@ -103,9 +103,9 @@ async function readGitChanges({ run, dir, base, env }) {
 // silent. It covers HEAD, every tracked change's content (staged or not, `git diff --binary HEAD`),
 // the status of every path and every untracked file's content (`git hash-object --no-filters`,
 // which writes nothing), and the repository's git folder where a write could run code later or
-// hide a file from the check (#786 review run 1): every ref (other branches, tags, the stash), the
-// local and worktree config files, info/exclude, info/attributes and each entry in the hooks
-// folder (gitDirState below). Ignored files, the contents of a submodule's own working tree
+// hide a file from the check (#786 review run 1): HEAD's branch, refs, config, info/exclude,
+// info/attributes and the hooks folder, leaving out what other lanes' worktrees change in their
+// normal work (gitDirState below says exactly what). Ignored files, the contents of a submodule's own working tree
 // (--ignore-submodules=dirty) and anything else outside the worktree are not covered.
 // Hardened git runs, as above. -> { state: 'ok', head, fingerprint, gitdir, paths: { path: token } }
 //    or { state: 'unreadable', reason }
@@ -166,20 +166,44 @@ function fileToken(p) {
 
 const MAX_HOOKS = 200;
 // The parts of the git folder a review must not write (readWorktreeState above), folded into one
-// sha256. -> { digest } or { reason }; a read that fails throws, and the caller refuses.
+// sha256. Linked worktrees share refs and the common config, and Mako's lanes are linked worktrees
+// of one repository, so what another lane changes in its normal work is left out (#786 review run
+// 2): the branches checked out in other worktrees, every remote-tracking ref, and other branches'
+// branch.<name>.* config keys (a `git push -u` writes them). What is kept: this worktree's own HEAD
+// file (a branch switch), every other ref (this branch, tags, the stash, branches no worktree has
+// checked out), the rest of the local config, config.worktree, info/exclude, info/attributes and
+// each entry in the default hooks folder. Not covered: a folder the repository's config already
+// names for core.hooksPath or include.path (Mako's repository names neither; a change to the
+// setting itself is caught). -> { digest } or { reason }; a read that fails throws, and the caller
+// refuses.
 async function gitDirState(run, dir, opts) {
+  const mine = await run('git', ['-C', dir, 'rev-parse', '--symbolic-full-name', 'HEAD'], opts);
+  const trees = await run('git', ['-C', dir, 'worktree', 'list', '--porcelain'], opts);
   const refs = await run('git', ['-C', dir, 'for-each-ref', '--format=%(refname)%00%(objectname)'], opts);
+  const config = await run('git', ['-C', dir, 'config', '--local', '--no-includes', '--list', '-z'], opts);
   const where = await run('git', ['-C', dir, 'rev-parse', '--path-format=absolute',
-    '--git-path', 'config', '--git-path', 'config.worktree', '--git-path', 'info/exclude', '--git-path', 'info/attributes', '--git-common-dir'], opts);
-  if (typeof refs !== 'string' || typeof where !== 'string') return { reason: 'git gave no text for the git folder' };
+    '--git-path', 'HEAD', '--git-path', 'config.worktree', '--git-path', 'info/exclude', '--git-path', 'info/attributes', '--git-common-dir'], opts);
+  if ([mine, trees, refs, config, where].some((x) => typeof x !== 'string')) return { reason: 'git gave no text for the git folder' };
   const files = where.split(/\r?\n/).filter(Boolean);
   if (files.length !== 5 || !files.every((f) => path.win32.isAbsolute(f) || path.posix.isAbsolute(f))) return { reason: 'git gave no path for each part of the git folder' };
+  const myRef = mine.trim(); // refs/heads/<name>, or HEAD when detached
+  const myBranch = myRef.startsWith('refs/heads/') ? myRef.slice('refs/heads/'.length) : null;
+  const others = new Set(trees.split(/\r?\n/).filter((l) => l.startsWith('branch ')).map((l) => l.slice(7).trim()).filter((r) => r !== myRef));
+  const keptRefs = refs.split(/\r?\n/).filter(Boolean).filter((l) => {
+    const name = l.split('\0')[0];
+    return !name.startsWith('refs/remotes/') && !others.has(name);
+  });
+  const keptConfig = config.split('\0').filter(Boolean).filter((entry) => {
+    const key = entry.split('\n')[0];
+    if (!key.startsWith('branch.')) return true;
+    const last = key.lastIndexOf('.');
+    return last > 7 && key.slice(7, last) === myBranch;
+  });
   // The default hooks folder, read from the common git folder: --git-path hooks would give the
-  // hardened environment's own core.hooksPath (the null device). A hooksPath the repository's
-  // config names elsewhere is caught as a config change.
+  // hardened environment's own core.hooksPath (the null device).
   const hooks = path.join(files.pop(), 'hooks');
   const h = crypto.createHash('sha256');
-  h.update(`refs\0${refs}\0`);
+  h.update(`refs\0${keptRefs.join('\n')}\0config\0${keptConfig.join('\0')}\0\0`);
   for (const f of files) h.update(`${path.basename(f)}\0${fileToken(f)}\0`);
   let names = [];
   try { names = fs.readdirSync(hooks).sort(); } catch (e) { if (!e || e.code !== 'ENOENT') throw e; }

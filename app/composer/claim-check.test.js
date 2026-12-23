@@ -519,6 +519,29 @@ function fakeRun(answers, calls) {
         () => { fs.writeFileSync(excl, exclWas); fs.rmSync(path.join(repo, 'hidden.txt')); });
       assert(cmp(a, await read()) === null, 'every git-folder change undone, it is the same again');
       assert(fs.readdirSync(markers).length === 0, 'after every read, still no filter ran');
+      // (The other lane's own git add below runs the planted filter: that is the fixture, not a read.)
+      // #786 review run 2: another lane's linked worktree, at work during the review, is not a change here.
+      const other = path.join(root, 'other');
+      git('worktree', 'add', '-q', '-b', 'lane-b', other);
+      const og = (...args) => execFileSync('git', ['-C', other, ...args], { stdio: 'pipe' }).toString();
+      const a3 = await read();
+      fs.writeFileSync(path.join(other, 'b.txt'), 'b\n');
+      og('add', 'b.txt');
+      og('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'Lane B');
+      og('config', 'branch.lane-b.remote', 'origin');
+      og('update-ref', 'refs/remotes/origin/lane-b', 'HEAD');
+      assert(cmp(a3, await read()) === null, 'another lane\'s commit, its push -u config and a remote-tracking ref are not caught here');
+      git('branch', 'planted');
+      assert(/git folder changed/.test(cmp(a3, await read())), 'but a new branch no worktree has checked out is caught');
+      git('branch', '-q', '-D', 'planted');
+      git('config', 'branch.main.remote', 'evil');
+      assert(/git folder changed/.test(cmp(a3, await read())), 'and this branch\'s own config is caught');
+      git('config', '--unset', 'branch.main.remote');
+      git('branch', 'same');
+      const a4 = await read();
+      git('symbolic-ref', 'HEAD', 'refs/heads/same');
+      assert(/git folder changed/.test(cmp(a4, await read())), 'a switch to another branch at the same commit is caught');
+      git('symbolic-ref', 'HEAD', 'refs/heads/main');
       git('config', '--unset', 'filter.evil.clean'); // the fixture's own git add below would run it
       assert(/git folder changed/.test(cmp(a, await read())), 'removing a config value is caught too');
       const a2 = await read(); // the new baseline, without the filter
