@@ -195,7 +195,8 @@
   function keysForAction(action, task, clickedSignature, answerId) {
     if (!task) return { ok: false, reason: 'task-gone' };
     if (action === 'interrupt') {
-      return task.state === 'working' || task.stalled ? { ok: true, keys: '\u001b' } : { ok: false, reason: 'not-working' };
+      // A pane stalled on failed tries while its status is `failed` has no turn running: no Esc (#772).
+      return task.state === 'working' || (task.stalled && task.status !== 'failed') ? { ok: true, keys: '\u001b' } : { ok: false, reason: 'not-working' };
     }
     if (task.state !== 'needs' || !task.prompt) return { ok: false, reason: 'no-prompt' };
     if (promptSignature(task.prompt) !== clickedSignature) return { ok: false, reason: 'prompt-changed' };
@@ -419,7 +420,9 @@
   // The In-focus card's state for a task (in-focus-card.js STATES).
   function focusState(task) {
     if (!task) return null;
-    if (task.stalled) return 'working'; // a stalled task keeps Interrupt (Esc), the thing Blue wants then
+    // A stalled task that is still running keeps Interrupt (Esc), the thing Blue wants then; one
+    // stalled on failed tries whose turn ended on an error (status `failed`) needs him instead.
+    if (task.stalled && task.status !== 'failed') return 'working';
     if (task.state === 'needs') return task.prompt && task.prompt.kind === 'permission' ? 'permission' : 'question';
     if (task.state === 'ended' || task.state === 'exited') return 'finished';
     return 'working';

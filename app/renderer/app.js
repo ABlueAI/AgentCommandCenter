@@ -2717,7 +2717,7 @@ try {
   });
 } catch {
   stallWatch = null;
-  appendLog('[stall-watch] REFUSED: the stall watch did not start (start-failed); pane headers show no stall\n');
+  appendLog('[stall-watch] REFUSED: the stall watch did not start (start-failed); pane headers show no stall, and the brain tab stalls a pane on 20 silent minutes only\n');
 }
 if (stallWatch) {
   let stallBusy = false;
@@ -3206,7 +3206,8 @@ function scheduleAgentRender() {
 }
 
 // Which agent-list control has keyboard focus, as a key that survives a rebuild: a group header by
-// its group id, or a card's button by the card's folder and the button's action. Null otherwise.
+// its group id, a card's button by the card's folder and the button's action, or a sidebar row's
+// Remove button by its worktree path (issue #479). Null otherwise.
 function agentFocusKey() {
   const active = document.activeElement;
   if (!active) return null;
