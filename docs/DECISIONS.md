@@ -3,6 +3,21 @@
 Blue's decisions, newest first, with his words where available. Append only: add a new entry instead
 of editing an old one, and say which entry it replaces. Agents follow the newest entry.
 
+## 2026-12-22: every PR shows its depth check, and every reviewer checks it (D-171)
+
+Blue typed these on 2026-12-22 to his main chat, relayed by his main chat to the one-off cloud
+session that wrote this PR (not verified as typed here: this session can't see that chat). The other
+three PRs he named, #732, #736 and #739, only changed records (verified: their file lists on GitHub,
+read 2026-12-22; #732 also added two test markers), so the rule then asked for no depth check on
+them. Which files change came from the one-off routine's stored prompt (builder's reading: written
+by his main chat from his words). Merging this PR approves the wording in AGENTS.md, `.claude/agents/pr-reviewer.md`
+and `.github/pull_request_template.md`. 🤖 marks lines that are the builder's, not Blue's.
+
+| Decision | Blue's words |
+|---|---|
+| **D-171: the depth check counts in reviews.** Which PRs need a depth check is unchanged. Every PR's TLDR now ends with a "Depth check" part: the four answers for a plan or a new build, or one line, "Depth check: not needed (<fix, record, review, research or small edit>)". `pr-reviewer` gets it with the TLDR. `pr-reviewer` and Codex check that each thing the depth check says will be built or proved is in the diff, or that the TLDR says why not and where it went; a promise missing without a word, a missing "Depth check" part, or "not needed" on a PR that needs one, is a MEDIUM. | On PR #649's depth check: "i see there is a depth check. that is good. is that only for my reference or are codex and claude taking that into account when making their decisions. it needs to impact your decision making as it has a great impact"; asked whether reviewers should have to check every PR against its depth check: "id like to make that a rule but it doesnt appear that it runs consistently. i saw it on the one but not on the other 3 i merged. maybe because of what the PRs do." |
+| **🤖 Claude decided: the depth check is the TLDR's last part.** AGENTS.md said to put the answers "at the top of the draft PR", where the TLDR now is. As the TLDR's last part, it reaches every reviewer that docs/RUNNER.md and docs/SWEEPER.md already hand "the TLDR", with no change to those prompts. A record PR, the one-line form's "record", still needs the answers when it adds or changes a rule. | Builder's reading. |
+
 ## 2026-12-22: S93's injection detector becomes StackOne's Defender (D-170)
 
 Blue wrote this on PR #652 (S93, LLM Guard) on 2026-12-22 at 17:53 UTC, answering the
