@@ -4,7 +4,8 @@
 //
 // What this module owns:
 //   * the task model: one task per live pane, its state from pane status (S06/S07's hook view),
-//     the stall watch (20 minutes of silence; a usage stop is never "stalled"),
+//     the stall watch (20 minutes of silence or 5 failed tries in a row; a usage stop is never
+//     "stalled"),
 //     and the urgency order (needs you on top, oldest first; then held, working, queued, ended);
 //   * the stage layout: up to 8 nodes, then groups by repo (default), by kind, or none; a click on
 //     a group fans its tasks out;
@@ -40,6 +41,9 @@
   });
   const MAX_NODES = 8;
   const STALL_SILENCE_MS = 20 * 60 * 1000;
+  // Issue #463: 5 failed tries in a row (stall-watch.js counts them: a `failed` pane status, back to
+  // 0 on `turn ended` or `idle`) stall a pane too, as the control room's header says.
+  const STALL_FAILED_TRIES = 5;
   const GROUP_MODES = Object.freeze(['repo', 'kind', 'none']);
   const MAX_PROMPT_LINES = 40;
   const MAX_OPTIONS = 6; // the In-focus card shows 6 answers; a longer menu is answered in the pane
@@ -191,7 +195,8 @@
   function keysForAction(action, task, clickedSignature, answerId) {
     if (!task) return { ok: false, reason: 'task-gone' };
     if (action === 'interrupt') {
-      return task.state === 'working' || task.stalled ? { ok: true, keys: '\u001b' } : { ok: false, reason: 'not-working' };
+      // A pane stalled on failed tries while its status is `failed` has no turn running: no Esc (#772).
+      return task.state === 'working' || (task.stalled && task.status !== 'failed') ? { ok: true, keys: '\u001b' } : { ok: false, reason: 'not-working' };
     }
     if (task.state !== 'needs' || !task.prompt) return { ok: false, reason: 'no-prompt' };
     if (promptSignature(task.prompt) !== clickedSignature) return { ok: false, reason: 'prompt-changed' };
@@ -217,8 +222,11 @@
   /**
    * Build one task from what the app knows about a pane.
    * input: { id, title, repo, branch, role, model, authority, holder, status, statusSince,
-   *          lastOutputAt, usageResetAt, held, lines, staleFrom }
+   *          lastOutputAt, usageResetAt, held, lines, staleFrom, failedTries, recovered }
    * staleFrom: 'working' when the pane's status aged from working into a stale unknown.
+   * failedTries: the stall watch's count of failed tries in a row (stall-watch.js), 0 if absent.
+   * recovered: true when the stall watch saw the pane's new turn clearly work since its last failed
+   *   try (stall-watch.js, RECOVERED_MS): a pane still working is then not stalled by its tries.
    * Returns null for an exited pane (it leaves the stage) or input without an id.
    */
   function buildTask(input, now) {
@@ -253,11 +261,16 @@
     const lines = Array.isArray(p.lines) ? p.lines : [];
     for (let i = lines.length - 1; i >= 0; i--) { const l = str(lines[i], 200).trim(); if (l) { task.latest = l; break; } }
     if (task.state === 'needs' && p.status === 'attention') task.prompt = readPrompt(lines, { truncated: p.linesTruncated === true });
-    // Stall watch (V7): a usage stop is never stalled; otherwise 20 minutes of silence.
+    // Stall watch (V7): a usage stop is never stalled; otherwise 5 failed tries in a row (while
+    // failed, or still working until the new turn has clearly worked), or 20 minutes of silence.
     const reset = num(p.usageResetAt);
+    const tries = num(p.failedTries) || 0;
+    const workingNow = task.state === 'working' || (p.status === 'unknown' && p.staleFrom === 'working');
     if (reset !== null && reset > t) {
       task.word = `Waiting for reset at ${clock(reset)}`;
-    } else if (task.state === 'working' || (p.status === 'unknown' && p.staleFrom === 'working')) {
+    } else if (tries >= STALL_FAILED_TRIES && ((workingNow && p.recovered !== true) || p.status === 'failed')) {
+      task.state = 'needs'; task.stalled = true; task.word = 'Stalled';
+    } else if (workingNow) {
       // A hung pane sends no hook events, so pane status ages its `working` into `unknown` (reason
       // stale) after about 2 minutes; the app passes staleFrom 'working' so the watch still runs.
       const last = num(p.lastOutputAt);
@@ -409,7 +422,9 @@
   // The In-focus card's state for a task (in-focus-card.js STATES).
   function focusState(task) {
     if (!task) return null;
-    if (task.stalled) return 'working'; // a stalled task keeps Interrupt (Esc), the thing Blue wants then
+    // A stalled task that is still running keeps Interrupt (Esc), the thing Blue wants then; one
+    // stalled on failed tries whose turn ended on an error (status `failed`) needs him instead.
+    if (task.stalled && task.status !== 'failed') return 'working';
     if (task.state === 'needs') return task.prompt && task.prompt.kind === 'permission' ? 'permission' : 'question';
     if (task.state === 'ended' || task.state === 'exited') return 'finished';
     return 'working';
@@ -477,6 +492,64 @@
     return !!e && e.isTrusted === true && (e.type === undefined || e.type === 'click');
   }
 
+  // S18: the right panel's helpers.
+  const MERGES_SHOWN = 5;
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const pad2 = (n) => String(n).padStart(2, '0');
+  function localDay(ms) { const t = new Date(ms); return `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`; }
+  function shortDay(iso) { const t = new Date(iso); return Number.isFinite(t.getTime()) ? `${DAYS[t.getDay()]} ${t.getDate()}` : 'date unknown'; }
+  function shortTime(iso) { const t = new Date(iso); return Number.isFinite(t.getTime()) ? `${pad2(t.getHours())}:${pad2(t.getMinutes())}` : 'at an unknown time'; }
+  const textOk = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max;
+  const linesOk = (v, max) => Array.isArray(v) && v.length <= max && v.every((l) => textOk(l, 400));
+  const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  const RAN_AT_RE = /^\d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d$/;
+  const BRIEF_AT_MIN = 7 * 60 + 30; // daily-notes.js writes the brief at 7:30, local time
+  // "7:30 AM", the way Blue reads a clock.
+  function clock12(h, m) { return `${h % 12 === 0 ? 12 : h % 12}:${pad2(m)} ${h < 12 ? 'AM' : 'PM'}`; }
+  // A local "YYYY-MM-DD HH:MM" -> ms.
+  function localMs(stamp) {
+    const [y, mo, dd, hh, mm] = stamp.split(/[- :]/).map(Number);
+    return new Date(y, mo - 1, dd, hh, mm).getTime();
+  }
+
+  // The shape brain-right.js read() answers, checked field by field. -> the model, or null.
+  function rightModel(data) {
+    if (!data || data.ok !== true || !data.brief || !data.merges) return null;
+    const b = data.brief;
+    let brief;
+    if (b.state === 'ok' && DATE_RE.test(b.date) && linesOk(b.head, 10) && linesOk(b.rest, 200) && Number.isInteger(b.cut) && b.cut >= 0) {
+      brief = { state: 'ok', date: b.date, head: b.head.slice(), rest: b.rest.slice(), cut: b.cut };
+      if (b.ranAt !== undefined) {
+        if (typeof b.ranAt !== 'string' || !RAN_AT_RE.test(b.ranAt) || b.ranAt.slice(0, 10) !== b.date) return null;
+        brief.ranAt = b.ranAt;
+      }
+    } else if (b.state === 'none' && Number.isInteger(b.days)) {
+      brief = { state: 'none', days: b.days };
+    } else if (b.state === 'error' && textOk(b.reason, 80) && (b.detail === undefined || typeof b.detail === 'string')) {
+      brief = { state: 'error', reason: b.reason, detail: String(b.detail || '').slice(0, 200) };
+      if (DATE_RE.test(b.date || '')) brief.date = b.date;
+    } else return null;
+    const m = data.merges;
+    const sources = {};
+    for (const key of ['git', 'github']) {
+      const s = m.sources && m.sources[key];
+      if (!s) continue;
+      if (s.ok !== null && typeof s.ok !== 'boolean') return null;
+      if (s.at !== null && typeof s.at !== 'string') return null;
+      if (s.reason !== null && !textOk(s.reason, 200)) return null;
+      sources[key] = { ok: s.ok, at: s.at, reason: s.reason };
+    }
+    if (typeof m.ok !== 'boolean' || !Number.isInteger(m.total) || m.total < 0 || !Array.isArray(m.items) || m.items.length > 500) return null;
+    const items = [];
+    for (const it of m.items) {
+      if (!it || !Number.isInteger(it.number) || it.number <= 0 || typeof it.mergedAt !== 'string' || (it.title !== null && !textOk(it.title, 400))) return null;
+      items.push({ number: it.number, title: it.title, mergedAt: it.mergedAt });
+    }
+    const merges = { ok: m.ok, total: m.total, items, sources };
+    if (!m.ok) merges.reason = textOk(m.reason, 80) ? m.reason : 'merges-not-read';
+    return { brief, merges };
+  }
+
   function createBrainStage(deps) {
     const d = deps || {};
     const doc = d.doc;
@@ -491,6 +564,8 @@
       updatedAt: null, frozenAt: null, findQuery: '', findHits: [], notice: '', spent: new Map(),
       marks: new Map(), // S81: pane id -> the words its node shows from the Composer log (V4a, V4d)
       daily: null, // S84: the brief's and summary's state lines, [{ text, error }] (setDaily)
+      right: null, // S18: the brief's words and this week's merges (setRight, from brain-right.js)
+      briefOpen: false, mergesOpen: false, // S18: the "show the rest" toggles, kept across redraws
     };
 
     const root = h(doc, 'div', 'mk-brain', null, { id: 'makoBrain' });
@@ -531,15 +606,19 @@
     const sharkNote = h(doc, 'span', 'mk-meta mk-shark-note', 'Loading the shark\'s shape', { id: 'makoSharkNote', role: 'status' });
     shark.appendChild(sharkNote);
     shark.disabled = true;
-    // S82: with an onShark handler, the shark opens "What Mako knows" (V9), on Blue's own click only.
+    // S82: with an onShark handler, the shark opens "What Mako knows" (V9), on Blue's own click only:
+    // the Mako button (the keyboard way) and a click on the shark's body in the canvas, which
+    // shark-renderer.js hands to sharkClicked below. Both go through the same isBlueClick check.
+    const sharkClicked = (e) => {
+      if (typeof d.onShark !== 'function' || !isBlueClick(e)) return false;
+      try { d.onShark(e); } catch { log('[brain] REFUSED: "What Mako knows" did not open (knows-open-failed)\n'); return false; }
+      return true;
+    };
     if (typeof d.onShark === 'function') {
       shark.disabled = false;
       shark.setAttribute('title', 'What Mako knows');
       shark.setAttribute('aria-controls', 'makoKnows');
-      shark.addEventListener('click', (e) => {
-        if (!isBlueClick(e)) return;
-        try { d.onShark(e); } catch { log('[brain] REFUSED: "What Mako knows" did not open (knows-open-failed)\n'); }
-      });
+      shark.addEventListener('click', sharkClicked);
     }
     field.appendChild(shark);
     const countsLine = h(doc, 'p', 'mk-meta mk-stage-counts', '', { id: 'makoStageCounts' });
@@ -567,7 +646,7 @@
     // S81: the drawn conversation from the Composer's event log (brain-conversation.js renderEntries).
     const convoLogHost = h(doc, 'div', 'mk-convo-history', null, { id: 'makoConvoLog' });
     const cards = h(doc, 'div', 'mk-convo-cards', null, { id: 'makoConvoCards' });
-    const convoNote = h(doc, 'p', 'mk-meta', 'Mako\'s own replies, plan cards and the morning brief come with the conductor (S51). Questions and permission requests from your panes show here now.');
+    const convoNote = h(doc, 'p', 'mk-meta', 'Mako\'s own replies and plan cards come with the conductor (S51); the morning brief is in the right panel. Questions and permission requests from your panes show here now.');
     const box = h(doc, 'form', 'mk-message-box', null, { id: 'makoMessageBox', 'aria-label': 'Message box' });
     const chips = h(doc, 'div', 'mk-chips');
     for (const label of ['Repo: auto', 'Tier: auto', 'Model: auto']) chips.appendChild(h(doc, 'span', 'mk-chip mk-chip-mode', label));
@@ -708,8 +787,18 @@
       return card;
     }
 
+    // S18 (Codex P2 on b507ce0): the stage redraws every few seconds, so the panel's and the open
+    // brief's scroll positions are kept across a redraw.
+    let briefRestEl = null;
+    let briefRestScroll = 0;
     function renderRight() {
+      const panelScroll = right.scrollTop || 0;
+      briefRestScroll = briefRestEl ? (briefRestEl.scrollTop || 0) : 0;
+      briefRestEl = null;
       while (right.firstChild) right.removeChild(right.firstChild);
+      try { drawRight(); } finally { right.scrollTop = panelScroll; if (briefRestEl) briefRestEl.scrollTop = briefRestScroll; }
+    }
+    function drawRight() {
       const task = st.focusId ? taskById(st.focusId) : null;
       if (task) {
         const sig = promptSignature(task.prompt);
@@ -754,7 +843,110 @@
       const dailyLines = st.daily || [{ text: 'Brief and summary: state not read yet.', error: false }];
       for (const l of dailyLines) daily.appendChild(h(doc, 'li', l.error ? 'mk-meta mk-shark-error' : 'mk-meta', l.text));
       right.appendChild(daily);
-      right.appendChild(h(doc, 'p', 'mk-meta', 'Usage and its reset time are in the top bar. Merged-PR history and activity come with the history data (S62).'));
+      renderBrief();
+      renderMerges();
+      right.appendChild(h(doc, 'p', 'mk-meta', 'Usage and its reset time are in the top bar.'));
+    }
+
+    // S18: the morning brief's own first lines, the rest one click away (brain-right.js readBrief).
+    function renderBrief() {
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Morning brief'));
+      const box = h(doc, 'div', 'mk-right-brief', null, { id: 'makoRightBrief' });
+      right.appendChild(box);
+      const b = st.right ? st.right.brief : null;
+      if (!b) { box.appendChild(h(doc, 'p', 'mk-meta', 'Morning brief: not read yet.')); return; }
+      if (b.state === 'error') {
+        box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Morning brief not read (${b.reason}${b.detail ? `: ${b.detail}` : ''})${b.date ? `, ${b.date}` : ''}.`));
+        return;
+      }
+      if (b.state === 'none') {
+        missingToday(box);
+        box.appendChild(h(doc, 'p', 'mk-meta', `No morning brief in the vault's Mako/Briefs folder in the last ${b.days} days. Mako writes it at 7:30 while it runs.`));
+        return;
+      }
+      const today = localDay(now());
+      if (b.date === today) {
+        const at = b.ranAt ? b.ranAt.slice(11).split(':').map(Number) : null;
+        box.appendChild(h(doc, 'p', 'mk-meta', at ? `Today's brief, as of ${clock12(at[0], at[1])}` : `Today's brief, ${b.date} (its time is not in the note)`, { id: 'makoBriefAsOf' }));
+      } else {
+        missingToday(box);
+        box.appendChild(h(doc, 'p', 'mk-meta', `The latest brief, ${b.date}${pastBriefTime() ? '' : ' (today\'s is written at 7:30)'}`, { id: 'makoBriefAsOf' }));
+      }
+      // Its advice is as old as the note: a PR it names that has merged since says so, from the
+      // merges this panel already reads (Mako main's look on aeea7b4).
+      const since = b.ranAt ? localMs(b.ranAt) : localMs(`${b.date} 07:30`);
+      const mergedSince = new Map();
+      const m = st.right && st.right.merges;
+      for (const it of (m && m.items) || []) {
+        const t = Date.parse(it.mergedAt);
+        if (Number.isFinite(t) && t > since) mergedSince.set(it.number, t);
+      }
+      const briefLine = (cls, line) => {
+        const p = h(doc, 'p', cls, line);
+        const named = new Set();
+        for (const hit of line.matchAll(/#(\d{1,7})\b/g)) named.add(Number(hit[1]));
+        for (const n of named) {
+          if (!mergedSince.has(n)) continue;
+          const t = new Date(mergedSince.get(n));
+          p.appendChild(h(doc, 'span', 'mk-right-merged', ` (#${n} merged since, ${localDay(t.getTime()) === today ? '' : `${shortDay(t.toISOString())} `}${clock12(t.getHours(), t.getMinutes())})`, { 'data-merged': String(n) }));
+        }
+        return p;
+      };
+      for (const line of b.head) box.appendChild(briefLine('mk-right-line', line));
+      if (!b.rest.length) return;
+      const remaining = b.rest.length + b.cut;
+      const more = h(doc, 'button', 'mk-btn mk-right-more', st.briefOpen ? 'Show less' : `Show the whole brief (${remaining} more line${remaining === 1 ? '' : 's'})`, { type: 'button', id: 'makoBriefMore', 'data-action': 'briefMore', 'aria-expanded': st.briefOpen ? 'true' : 'false', 'aria-controls': 'makoBriefRest' });
+      more.addEventListener('click', () => { st.briefOpen = !st.briefOpen; render(); });
+      box.appendChild(more);
+      if (!st.briefOpen) return;
+      const rest = h(doc, 'div', 'mk-right-rest', null, { id: 'makoBriefRest' });
+      for (const line of b.rest) rest.appendChild(briefLine('mk-right-line', line));
+      if (b.cut) rest.appendChild(h(doc, 'p', 'mk-meta', `and ${b.cut} more lines in the note itself (Mako/Briefs/${b.date}.md).`));
+      box.appendChild(rest);
+      briefRestEl = rest;
+    }
+
+    // Past 7:30 with no note for today, the brief is missing, not still coming.
+    function pastBriefTime() { const t = new Date(now()); return t.getHours() * 60 + t.getMinutes() >= BRIEF_AT_MIN; }
+    function missingToday(box) {
+      if (!pastBriefTime()) return;
+      box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `Today's brief is missing: no note for ${localDay(now())} in Mako/Briefs, and it is past 7:30.`, { id: 'makoBriefMissing' }));
+    }
+
+    // S18: what merged this week, from S62's store (merge-history.js), filled from git and GitHub.
+    function renderMerges() {
+      right.appendChild(h(doc, 'p', 'mk-overline', 'Merged this week'));
+      const box = h(doc, 'div', 'mk-right-merges', null, { id: 'makoRightMerges' });
+      right.appendChild(box);
+      const m = st.right ? st.right.merges : null;
+      if (!m) { box.appendChild(h(doc, 'p', 'mk-meta', 'Merged this week: not read yet.')); return; }
+      if (!m.ok) box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `This week's merges could not be listed (${m.reason}).`));
+      else if (!m.total) {
+        const anyRead = Object.values(m.sources || {}).some((x) => x && x.ok === true);
+        box.appendChild(h(doc, 'p', anyRead ? 'mk-meta' : 'mk-meta mk-shark-error', anyRead ? 'Nothing merged in the last 7 days.' : 'No merges known: neither source could be read yet.'));
+      }
+      else {
+        box.appendChild(h(doc, 'p', 'mk-meta', `${m.total} merged in the last 7 days, newest first`));
+        const shown = st.mergesOpen ? m.items : m.items.slice(0, MERGES_SHOWN);
+        const ul = h(doc, 'ul', 'mk-right-list', null, { id: 'makoRightMergeList' });
+        for (const it of shown) {
+          ul.appendChild(h(doc, 'li', 'mk-right-line', `#${it.number} ${it.title === null ? '(title not known)' : it.title} · ${shortDay(it.mergedAt)}`, { 'data-pr': String(it.number) }));
+        }
+        box.appendChild(ul);
+        if (m.total > m.items.length && st.mergesOpen) box.appendChild(h(doc, 'p', 'mk-meta', `and ${m.total - m.items.length} more`));
+        if (m.items.length > MERGES_SHOWN) {
+          const more = h(doc, 'button', 'mk-btn mk-right-more', st.mergesOpen ? 'Show fewer' : `Show all ${m.total}`, { type: 'button', id: 'makoMergesMore', 'data-action': 'mergesMore', 'aria-expanded': st.mergesOpen ? 'true' : 'false', 'aria-controls': 'makoRightMergeList' });
+          more.addEventListener('click', () => { st.mergesOpen = !st.mergesOpen; render(); });
+          box.appendChild(more);
+        }
+      }
+      // Where the list came from, and any source that could not be read, by name and reason.
+      for (const [key, name] of [['git', 'This PC\'s copy of main (git)'], ['github', 'GitHub']]) {
+        const s = m.sources && m.sources[key];
+        if (!s || s.ok === null) continue;
+        if (s.ok) box.appendChild(h(doc, 'p', 'mk-meta', `${name}: read ${shortTime(s.at)}`, { 'data-source': key }));
+        else box.appendChild(h(doc, 'p', 'mk-meta mk-shark-error', `${name}: not read (${s.reason})${s.at ? `; last read ${shortTime(s.at)}` : ''}`, { 'data-source': key }));
+      }
     }
 
     // render() rebuilds the nodes, the cards and the right panel, and it runs every few seconds; a
@@ -958,8 +1150,20 @@
         if (JSON.stringify(next) !== JSON.stringify(st.daily)) { st.daily = next; if (!st.paused && !st.focusId) render(); }
         return valid;
       },
-      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null }),
-      root, sharkHost, convoLogHost, knowsHost,
+      // S18: the right panel's brief and merges (brain-right.js read). A malformed answer is refused
+      // (false) and shown as an error in both sections, never dropped.
+      setRight: (data) => {
+        const next = rightModel(data);
+        const valid = next !== null;
+        const shown = valid ? next : {
+          brief: { state: 'error', reason: 'right-malformed', detail: '' },
+          merges: { ok: false, reason: 'right-malformed', total: 0, items: [], sources: {} },
+        };
+        if (JSON.stringify(shown) !== JSON.stringify(st.right)) { st.right = shown; if (!st.paused && !st.focusId) render(); }
+        return valid;
+      },
+      state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null, right: st.right }),
+      root, sharkHost, convoLogHost, knowsHost, sharkClicked,
     };
   }
 
@@ -969,8 +1173,8 @@
   }
 
   return {
-    STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, GROUP_MODES, FROM_PANE_STATUS,
+    STATE_ORDER, STATE_INFO, MAX_NODES, STALL_SILENCE_MS, STALL_FAILED_TRIES, GROUP_MODES, FROM_PANE_STATUS,
     readPrompt, screenLines, promptSignature, allowOnceOption, widens, keysForAction, buildTask, usageResetAt, nextStatus, orderTasks, mostUrgent, stageItems, layoutItems,
-    findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord,
+    findTasks, counts, focusState, focusTask, hoverLine, createBrainStage, isFindChord, rightModel, MERGES_SHOWN,
   };
 });

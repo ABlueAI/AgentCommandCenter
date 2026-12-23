@@ -6,8 +6,12 @@
 // couldn't be read. Alongside, `paneRecords`: a per-pane summary of the whole log, not only the
 // tail, holding just the records that decide a pane's node marks (its receipt in effect and the
 // state record that started its current working run), so a mark never drops because unrelated
-// events pushed its records out of the tail (Codex's P2 on #500). The summary is folded once over
-// the whole file in FOLD_CHUNK_BYTES reads, then only over the bytes appended since.
+// events pushed its records out of the tail (Codex's P2 on #500). The summary is folded over the
+// whole file in FOLD_CHUNK_BYTES reads, at most FOLD_BUDGET_BYTES per brain-tab read so a large log
+// never holds the main process for long (issue #715), then only over the bytes appended since.
+// Until the fold has caught up, the answer says so (`paneSummaryPending`) and carries no summary,
+// so the renderer draws marks from the tail alone rather than from half a log. Line ends are found
+// in the raw bytes, so a torn line with broken UTF-8 never moves the offset (issue #710).
 //
 // Read-only: it never opens the log for writing, never changes the log's own state (event-log.js
 // readBack/append) and takes nothing from the renderer, so no path or record comes from the page.
@@ -21,6 +25,7 @@ const { sliceWhole } = require('../slice-whole');
 const TAIL_BYTES = 2 * 1024 * 1024; // the conversation shows the newest 200 entries; 2 MiB is plenty
 const MAX_RECORDS = 1000;
 const FOLD_CHUNK_BYTES = 2 * 1024 * 1024; // each read of the whole-log fold; above any record's line
+const FOLD_BUDGET_BYTES = 8 * FOLD_CHUNK_BYTES; // the most one brain-tab read folds (16 MiB, issue #715)
 const MAX_PANES = 1000; // panes the summary keeps; the oldest-seen pane is dropped past it
 const RECEIPT_STATES = Object.freeze(['ok', 'unreadable', 'none']);
 
@@ -62,7 +67,8 @@ const REASON = Object.freeze({
 
 function createComposerLogIpc(deps) {
   const d = deps || {};
-  for (const name of ['assessSender', 'getLogFile', 'statFile', 'readTail']) {
+  // readBytes(file, start, length) -> a Buffer of at most `length` bytes from `start`.
+  for (const name of ['assessSender', 'getLogFile', 'statFile', 'readBytes']) {
     if (typeof d[name] !== 'function') throw new Error(`composer-log-ipc: ${name} must be a function.`);
   }
   const logRefusal = typeof d.logRefusal === 'function' ? d.logRefusal : () => {};
@@ -80,25 +86,36 @@ function createComposerLogIpc(deps) {
   let fold = null; // { file, offset, panes }: the whole-log pane summary, folded up to byte offset
 
   // Fold the bytes appended since the last read (the whole file the first time, or after the file
-  // shrank or changed). Only whole lines are folded; a line still being written waits for the
-  // next read. Throws what readTail throws.
+  // shrank or changed), at most FOLD_BUDGET_BYTES this call. Only whole lines are folded; a line
+  // still being written waits for the next read. Line ends and the offset come from the raw bytes,
+  // never from decoded text: a line cut inside a multi-byte character decodes to U+FFFD, which is
+  // longer than the bytes it stands for (issue #710). Returns false while the budget ran out
+  // before `size`, true otherwise. Throws what readBytes throws.
   function foldTo(file, size) {
     if (!fold || fold.file !== file || size < fold.offset) fold = { file, offset: 0, panes: createPaneFold() };
+    let budget = FOLD_BUDGET_BYTES;
     while (fold.offset < size) {
+      if (budget <= 0) return false; // more to fold: the next read goes on from fold.offset
       const len = Math.min(FOLD_CHUNK_BYTES, size - fold.offset);
-      const text = d.readTail(file, fold.offset, len);
-      if (typeof text !== 'string') throw Object.assign(new Error('not text'), { code: 'not-text' });
-      const nl = text.lastIndexOf('\n');
+      const buf = d.readBytes(file, fold.offset, len);
+      if (!Buffer.isBuffer(buf)) throw Object.assign(new Error('not bytes'), { code: 'not-bytes' });
+      if (buf.length === 0) {
+        // The file shrank (archived) since the stat: the summary is not whole, so it is not served
+        // or cached; the next read starts it again from the new file.
+        fold = null;
+        return false;
+      }
+      budget -= buf.length;
+      const nl = buf.lastIndexOf(0x0a);
       if (nl < 0) {
         // No line end in a whole chunk: a line far over any record's size (corrupt); skip it.
-        if (len === FOLD_CHUNK_BYTES) { fold.offset += len; continue; }
+        if (buf.length === FOLD_CHUNK_BYTES) { fold.offset += buf.length; continue; }
         break; // the last line is still being written
       }
-      const whole = text.slice(0, nl + 1);
-      for (const r of parseLogText(whole).records) fold.panes.add(r);
-      fold.offset += Buffer.byteLength(whole, 'utf8');
+      for (const r of parseLogText(buf.toString('utf8', 0, nl + 1)).records) fold.panes.add(r);
+      fold.offset += nl + 1;
     }
-    return fold.panes.records();
+    return true;
   }
 
   function handleRead(event) {
@@ -126,11 +143,12 @@ function createComposerLogIpc(deps) {
     const start = Math.max(0, st.size - TAIL_BYTES);
     let text;
     try {
-      text = d.readTail(file, start, st.size - start);
+      const buf = d.readBytes(file, start, st.size - start);
+      if (!Buffer.isBuffer(buf)) return refuse(REASON.UNREADABLE, 'not bytes');
+      text = buf.toString('utf8');
     } catch (e) {
       return refuse(REASON.UNREADABLE, e && e.code ? e.code : '');
     }
-    if (typeof text !== 'string') return refuse(REASON.UNREADABLE, 'not text');
     let truncated = false;
     if (start > 0) {
       // The read began mid-file: drop the partial first line, which is not a problem in the log.
@@ -141,14 +159,18 @@ function createComposerLogIpc(deps) {
     const parsed = parseLogText(text);
     let records = parsed.records;
     if (records.length > MAX_RECORDS) { records = records.slice(-MAX_RECORDS); truncated = true; }
-    let paneRecords;
+    let caughtUp;
     try {
-      paneRecords = foldTo(file, st.size);
+      caughtUp = foldTo(file, st.size);
     } catch (e) {
       fold = null; // start the summary again on the next read
       return refuse(REASON.UNREADABLE, e && e.code ? e.code : 'pane summary');
     }
-    const result = { ok: true, records, unreadable: parsed.problems.length, truncated, paneRecords };
+    if (!caughtUp) {
+      // Not cached: the next poll goes on folding even if the file hasn't changed.
+      return { ok: true, records, unreadable: parsed.problems.length, truncated, paneRecords: null, paneSummaryPending: true };
+    }
+    const result = { ok: true, records, unreadable: parsed.problems.length, truncated, paneRecords: fold.panes.records() };
     cache = { file, size: st.size, mtimeMs, result };
     return result;
   }
@@ -156,4 +178,4 @@ function createComposerLogIpc(deps) {
   return { handleRead };
 }
 
-module.exports = { TAIL_BYTES, MAX_RECORDS, FOLD_CHUNK_BYTES, MAX_PANES, REASON, createPaneFold, createComposerLogIpc };
+module.exports = { TAIL_BYTES, MAX_RECORDS, FOLD_CHUNK_BYTES, FOLD_BUDGET_BYTES, MAX_PANES, REASON, createPaneFold, createComposerLogIpc };

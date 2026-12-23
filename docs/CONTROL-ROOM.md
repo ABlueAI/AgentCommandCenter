@@ -12,7 +12,7 @@ each piece does, and the signals it reads:
 | Taskbar badge | A red dot on Mako's taskbar button while any pane waits; its description gives the count (Windows only) | pane status in main | `app/needs-you-taskbar.js` |
 | Toasts | Silent; held during quiet hours and shown when they end if the pane still waits | pane status, `uiQuietSince` | `app/pane-status/pane-status-notifications.js` |
 | Pause all | One Esc to each working pane, once; nothing killed; waiting, idle and status-less panes untouched; new panes refused until Resume all, which sends nothing | pane status, S66's paused state | `app/renderer/pause-all.js` |
-| Stall watch | "stalled" in the pane header after 20 minutes of silence while working, or 5 failed turns in a row; "waiting for reset at hh:mm" when a usage window is full | PTY output, pane status, S11's usage figures | `app/renderer/stall-watch.js` |
+| Stall watch | "stalled" in the pane header after 20 minutes of silence while working, or 5 failed turns in a row (cleared once a retry clearly works); "waiting for reset at hh:mm" when a usage window is full | PTY output, pane status, S11's usage figures | `app/renderer/stall-watch.js` |
 | Pane header tags | The branch, and for Claude panes the authority it started at (read-only for fenced roles) | the worktree list, the launch | `app/renderer/pane-header.js` |
 | Right panel | In the three-tab layout, on a window at least 1280 px wide (hidden below, so the panes keep the room): S66's In-focus card for the selected pane; Open pane, Terminal and Interrupt (one Esc) are wired, the rest stay disabled with their reason | pane status | `app/renderer/control-focus.js` |
 | Cheat sheet | The "?" button and a palette command list S66's one shortcut list; spoken phrases come with the Composer; sensitive phrases never appear | `SHORTCUTS` in `shell-nav.js` | `app/renderer/cheat-sheet.js` |
@@ -24,6 +24,10 @@ Builder's reading of the signals (no Blue decision behind them):
   question card for both.
 - A "failed try" is a `failed` status (Claude Code's `StopFailure` hook). The count goes back to 0
   when a turn ends normally or the pane is idle.
+- A pane with failed tries that is still `working`, and fresh, more than 3 minutes after its retry
+  began has recovered: a `working` status ages out 2 minutes after the last hook event, so that
+  proves a later tool call. It stops showing "stalled" on tries in both tabs; the count stays, so a
+  new `failed` stalls it again, and a normal turn end or idle resets both.
 - A usage stop is a 5-hour or weekly window at 100% or more with its reset still ahead.
 - A status that only aged out (`unknown`, reason `stale`: no new hook event for 2 minutes,
   `app/pane-status/pane-status-freshness.js`) is not a change. Every piece above keeps the pane's last
