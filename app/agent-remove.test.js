@@ -19,7 +19,8 @@ function assert(cond, label) {
 const runGit = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
 const git = async (args, cwd) => runGit(args, cwd);
 const realpath = (p) => fs.realpathSync.native(p);
-const folderKey = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
+// main's own folderKey (agent-storage.js), which resolves links: the checks must hold with it.
+const folderKey = (p) => require('./agent-storage').folderKey(p, { realpath });
 const listWorktrees = (repo) => runGit(['worktree', 'list', '--porcelain'], repo)
   .split('\n').filter((l) => l.startsWith('worktree ')).map((l) => ({ path: l.slice(9) }));
 const junction = (target, at) => fs.symlinkSync(target, at, 'junction');   // 'junction' is ignored off Windows
@@ -33,12 +34,18 @@ const mainCopy = path.join(top, 'main-node_modules');   // what an agent's node_
 const sentinel = path.join(mainCopy, 'keep-me.txt');
 
 let n = 0;
-function makeAgent({ commit = false } = {}) {
+function makeAgent({ commit = false, nested = false } = {}) {
   n += 1;
   const id = `agent${'abcdefghijklmnop'[n]}xy`.slice(0, 8);
   const worktree = path.join(key, id);
   runGit(['worktree', 'add', '-q', '-b', `agent/${id}`, worktree, 'origin/main'], repo);
   junction(mainCopy, path.join(worktree, 'node_modules'));
+  if (nested) {
+    // Mako's own layout: app/node_modules, one level down, and one two levels down.
+    fs.mkdirSync(path.join(worktree, 'app', 'deep'), { recursive: true });
+    junction(mainCopy, path.join(worktree, 'app', 'node_modules'));
+    junction(mainCopy, path.join(worktree, 'app', 'deep', 'node_modules'));
+  }
   if (commit) {
     fs.writeFileSync(path.join(worktree, `${id}.txt`), id);
     runGit(['add', '.'], worktree);
@@ -70,14 +77,15 @@ function deps(record, over = {}) {
 
     // findLinks never enters a link.
     {
-      const a = makeAgent();
-      const links = rm.findLinks(a.worktree);
-      assert(links.length === 1 && links[0] === 'node_modules', 'findLinks finds the node_modules junction and does not enter it');
+      const a = makeAgent({ nested: true });
+      const links = (await rm.findLinks(a.worktree)).sort();
+      assert(JSON.stringify(links) === JSON.stringify(['app/deep/node_modules', 'app/node_modules', 'node_modules']),
+        `findLinks finds every junction, nested ones included, and enters none (got ${JSON.stringify(links)})`);
       const res = await rm.removeRecordedAgent(deps(a));
       assert(res.ok === true, `a clean agent with no commits of its own is removed (got ${JSON.stringify(res)})`);
       assert(!fs.existsSync(a.worktree), 'its folder is gone');
-      assert(fs.existsSync(sentinel) && fs.readFileSync(sentinel, 'utf8') === 'the main copy',
-        'the folder its node_modules junction pointed at, and the file in it, are untouched');
+      assert(fs.existsSync(sentinel) && fs.readFileSync(sentinel, 'utf8') === 'the main copy' && fs.readdirSync(mainCopy).length === 1,
+        'the folder its three node_modules junctions pointed at, and the file in it, are untouched');
       assert(runGit(['branch', '--list', a.branch], repo).trim() !== '', 'its branch is kept');
     }
 
@@ -107,6 +115,59 @@ function deps(record, over = {}) {
       assert(fs.existsSync(sentinel), 'the junction target is still untouched');
     }
 
+    // Two commits, with only the older one a merged PR's head: the newer one is still unheld.
+    {
+      const a = makeAgent({ commit: true });
+      const first = runGit(['rev-parse', 'HEAD'], a.worktree).trim();
+      fs.writeFileSync(path.join(a.worktree, 'second.txt'), 'two');
+      runGit(['add', '.'], a.worktree);
+      runGit(['commit', '-q', '-m', 'second'], a.worktree);
+      const second = runGit(['rev-parse', 'HEAD'], a.worktree).trim();
+      const part = await rm.removeRecordedAgent(deps(a, { mergedHeads: [first] }));
+      assert(part.ok === false && /1 commit no merged PR holds/.test(part.error) && fs.existsSync(a.worktree),
+        `a merged head below HEAD holds only the commits under it (got ${part.error})`);
+      const all = await rm.removeRecordedAgent(deps(a, { mergedHeads: [first, second] }));
+      assert(all.ok === true && !fs.existsSync(a.worktree), 'with HEAD merged too, the agent is removed');
+    }
+
+    // A worktree whose .git file points at a Git directory the agent wrote is refused.
+    {
+      const a = makeAgent();
+      const fake = path.join(top, `fake-${a.id}`);
+      runGit(['init', '-q', '-b', 'main', fake], top);
+      runGit(['-c', 'user.email=t@invalid', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x'], fake);
+      fs.writeFileSync(path.join(a.worktree, '.git'), `gitdir: ${path.join(fake, '.git')}\n`);
+      const res = await rm.removeRecordedAgent(deps(a));
+      assert(res.ok === false && /Git directory is elsewhere/.test(res.error) && fs.existsSync(a.worktree),
+        `a repointed .git file is refused and the folder kept (got ${res.error})`);
+    }
+
+    // Git's own words reach the refusal, and links already unlinked are named.
+    {
+      const a = makeAgent();
+      const failing = async (args, cwd) => {
+        if (args.includes('worktree') && args.includes('remove')) {
+          throw Object.assign(new Error('Command failed: git worktree remove'), { code: 128, stderrExcerpt: "fatal: cannot remove: Permission denied\n" });
+        }
+        return runGit(args, cwd);
+      };
+      const res = await rm.removeRecordedAgent(deps(a, { git: failing }));
+      assert(res.ok === false && /Git said: fatal: cannot remove: Permission denied/.test(res.error), `Git's reason is shown (got ${res.error})`);
+      assert(/already unlinked these links[^:]*: node_modules\./.test(res.error), 'and the refusal says the node_modules link was already unlinked');
+      assert(fs.existsSync(a.worktree) && fs.existsSync(sentinel), 'the folder and the junction target are kept');
+      runGit(['worktree', 'remove', a.worktree], repo);
+    }
+
+    // No origin/HEAD: refused, saying how to fix it.
+    {
+      const a = makeAgent();
+      runGit(['remote', 'set-head', 'origin', '-d'], repo);
+      const res = await rm.removeRecordedAgent(deps(a));
+      assert(res.ok === false && /origin\/HEAD/.test(res.error) && fs.existsSync(a.worktree), `a missing origin/HEAD is refused (got ${res.error})`);
+      runGit(['remote', 'set-head', 'origin', 'main'], repo);
+      assert((await rm.removeRecordedAgent(deps(a))).ok === true, 'and removed once it is set');
+    }
+
     // Records and paths come from main, and each wrong one is refused.
     {
       const a = makeAgent();
@@ -126,7 +187,14 @@ function deps(record, over = {}) {
       const viaLink = path.join(key, 'linkedwt');
       junction(a.worktree, viaLink);
       const linked = await rm.removeRecordedAgent(deps(Object.assign({}, a, { worktree: viaLink })));
-      assert(linked.ok === false && /link/.test(linked.error) && fs.existsSync(a.worktree), 'a recorded folder that is itself a link is refused, and the real folder kept');
+      assert(linked.ok === false && /is a link or junction/.test(linked.error) && fs.existsSync(a.worktree),
+        `a recorded folder that is itself a link is refused, with main's link-resolving folderKey, and the real folder kept (got ${linked.error})`);
+      // The same, when the junction points at another agent's worktree inside the root.
+      const c = makeAgent();
+      const aliasPath = path.join(key, 'aliasfld');
+      junction(c.worktree, aliasPath);
+      const alias = await rm.removeRecordedAgent(deps(Object.assign({}, c, { id: 'aliasfld', worktree: aliasPath }), { id: 'aliasfld' }));
+      assert(alias.ok === false && fs.existsSync(c.worktree), 'a record whose folder is a junction to another agent inside the root is refused');
       // A link between the root and the folder.
       const elsewhere = path.join(top, 'elsewhere');
       fs.mkdirSync(elsewhere);
@@ -136,10 +204,26 @@ function deps(record, over = {}) {
       const hop = path.join(root, 'hop');
       junction(elsewhere, hop);
       const hopped = await rm.removeRecordedAgent(deps(Object.assign({}, b, { worktree: path.join(hop, b.id) })));
-      assert(hopped.ok === false && fs.existsSync(moved), `a folder reached through a junction in the worktrees folder is refused (got ${hopped.error})`);
+      assert(hopped.ok === false && /hop is a link or junction/.test(hopped.error) && fs.existsSync(moved),
+        `a folder reached through a junction in the worktrees folder is refused (got ${hopped.error})`);
+      let between = '';
+      try { rm.checkNoLinkBetween(root, path.join(hop, b.id)); } catch (e) { between = e.message; }
+      assert(/is a link or junction/.test(between), 'checkNoLinkBetween refuses a junction between the root and the folder');
+      runGit(['worktree', 'remove', moved], repo);
+      fs.rmSync(aliasPath); fs.rmSync(viaLink);
+      assert((await rm.removeRecordedAgent(deps(c))).ok === true, 'the other agent is still removable on its own record');
       // The real one still goes.
       const okRes = await rm.removeRecordedAgent(deps(a));
       assert(okRes.ok === true && !fs.existsSync(a.worktree) && fs.existsSync(sentinel), 'the real recorded agent is still removed afterwards');
+    }
+
+    // The walk stops at its limit.
+    {
+      const d = path.join(top, 'walk');
+      fs.mkdirSync(d); fs.writeFileSync(path.join(d, 'a'), ''); fs.writeFileSync(path.join(d, 'b'), '');
+      let msg = '';
+      try { await rm.findLinks(d, { maxEntries: 1 }); } catch (e) { msg = e.message; }
+      assert(/more than 1 files and folders/.test(msg), 'findLinks refuses past its entry limit');
     }
 
     // Pure helpers.

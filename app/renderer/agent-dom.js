@@ -136,8 +136,8 @@ function buildAgentRow(doc, opts) {
   if (badge) row.appendChild(badge);
   // S47: the branch status slot, filled later by applyBranchStatus (app.js polls main for it).
   row.appendChild(buildBranchStatus(doc));
-  // removable === false => folder isn't <repo>-<task>, so there is no app-derivable task name to send
-  // to remove-agent (finding M1). Disable the control with a CLI-recovery tooltip instead of wiring a
+  // removable === false => Mako didn't create this worktree (no record, not <repo>-<task>), so there is
+  // nothing safe to send to remove-agent (finding M1; issue #405). Disable the control with a CLI-recovery tooltip instead of wiring a
   // name the main process would (correctly) refuse anyway.
   const removable = opts.removable !== false;
   row.appendChild(el(doc, 'button', {

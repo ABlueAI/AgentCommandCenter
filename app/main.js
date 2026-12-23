@@ -1763,10 +1763,6 @@ function isLaunchRequest(req, fields) {
     && Object.keys(req).every((key) => fields.includes(key));
 }
 
-// Create a worktree with the app's own script and verify the result against git (#330).
-// S73: the request is { repo, name?, taskText?, provider? }. The folder and branch use a short id
-// main generates (agent-storage.js), never the display name, and go in Mako's own worktree folder
-// outside the workspace. The name and task text are only stored and shown, as text.
 // Mako's own folder for agent worktrees (agent-storage.js); new-agent puts them there, and
 // remove-agent (issue #405) removes only folders inside it.
 function agentWorktreeRoot(settings) {
@@ -1780,6 +1776,11 @@ function agentWorktreeRoot(settings) {
     appDirName: instanceProfile.kind === 'dev' ? 'Mako-dev' : 'Mako',
   });
 }
+
+// Create a worktree with the app's own script and verify the result against git (#330).
+// S73: the request is { repo, name?, taskText?, provider? }. The folder and branch use a short id
+// main generates (agent-storage.js), never the display name, and go in Mako's own worktree folder
+// outside the workspace. The name and task text are only stored and shown, as text.
 const NEW_AGENT_KEYS = ['repo', 'name', 'taskText', 'provider'];
 ipcMain.handle('new-agent', async (e, req) => {
   const refuse = (reason, detail) => refuseLaunch('New agent', reason, detail);
@@ -1948,7 +1949,8 @@ async function removeRecordedAgentIpc(req) {
     agentPrCache.set(key, hit);
   }
   let prs;
-  try { prs = await hit.promise; } catch { prs = { ok: false }; }
+  try { prs = await hit.promise; }
+  catch (error) { tlog(`remove-agent: GitHub PR data failed (${helperError(error)})`, 'error'); prs = { ok: false }; }
   const mergedHeads = prs && prs.ok ? prs.prs.filter((p) => p.state === 'MERGED').map((p) => p.headRefOid) : null;
   const res = await agentRemove.removeRecordedAgent({
     id: req.id,

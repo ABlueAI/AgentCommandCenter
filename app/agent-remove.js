@@ -54,7 +54,9 @@ function checkNoLinkBetween(root, dir, { fsImpl = nodeFs, pathImpl = nodePath } 
  * Every link or junction inside `dir` (relative paths, with "/" separators), found without ever
  * following one. A folder is entered only when lstat says it is a real folder.
  */
-function findLinks(dir, { fsImpl = nodeFs, pathImpl = nodePath, maxEntries = MAX_WALK_ENTRIES } = {}) {
+async function findLinks(dir, { fsImpl = nodeFs, pathImpl = nodePath, maxEntries = MAX_WALK_ENTRIES } = {}) {
+  // fs.promises, so a large worktree (a real node_modules) doesn't freeze Mako's window while it is read.
+  const fsp = fsImpl.promises;
   const links = [];
   const stack = [''];
   let seen = 0;
@@ -62,7 +64,7 @@ function findLinks(dir, { fsImpl = nodeFs, pathImpl = nodePath, maxEntries = MAX
     const rel = stack.pop();
     const abs = rel ? pathImpl.join(dir, rel) : dir;
     let entries;
-    try { entries = fsImpl.readdirSync(abs, { withFileTypes: true }); }
+    try { entries = await fsp.readdir(abs, { withFileTypes: true }); }
     catch (e) { refuse(`Not removed: the folder ${abs} could not be read (${(e && e.code) || 'error'}).`); }
     for (const ent of entries) {
       seen += 1;
@@ -71,7 +73,7 @@ function findLinks(dir, { fsImpl = nodeFs, pathImpl = nodePath, maxEntries = MAX
       const childAbs = pathImpl.join(dir, ...childRel.split('/'));
       // lstat as well as the directory entry's own type: either one saying "link" is enough.
       let st;
-      try { st = fsImpl.lstatSync(childAbs); }
+      try { st = await fsp.lstat(childAbs); }
       catch (e) { refuse(`Not removed: ${childAbs} could not be read (${(e && e.code) || 'error'}).`); }
       if (ent.isSymbolicLink() || st.isSymbolicLink()) links.push(childRel);
       else if (st.isDirectory()) stack.push(childRel);
@@ -99,30 +101,55 @@ function unlinkOnly(abs, { fsImpl = nodeFs, platform = process.platform } = {}) 
  * Returns { ok: true, worktree } or { ok: false, error } (never throws for a refusal).
  */
 async function removeRecordedAgent(deps) {
-  try { return await run(deps); }
+  const progress = { unlinked: [] };
+  try { return await run(deps, progress); }
   catch (e) {
-    if (e instanceof Refusal) return { ok: false, error: e.message };
-    return { ok: false, error: `Not removed: ${String((e && e.message) || e).split(/\r?\n/)[0].slice(0, 300)}` };
+    let text = e instanceof Refusal ? e.message : `Not removed: ${errorText(e)}`;
+    // Links already unlinked are said, so "Not removed" never hides a change to the folder.
+    if (progress.unlinked.length) {
+      const shown = progress.unlinked.slice(0, 5).join(', ') + (progress.unlinked.length > 5 ? `, and ${progress.unlinked.length - 5} more` : '');
+      text += ` Mako had already unlinked these links in the folder (their targets untouched): ${shown}.`;
+    }
+    return { ok: false, error: text };
   }
+}
+
+// A failed Git call's own words (runHelper keeps its stderr on stderrExcerpt), else the error's first line.
+function errorText(e) {
+  const pick = (t) => String(t || '').split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
+  const git = pick(e && e.stderrExcerpt);
+  const line = git ? `Git said: ${git}` : pick((e && e.message) || e);
+  return line.slice(0, 300);
 }
 
 async function run({
   id, repoDir, records, root, git, listWorktrees, mergedHeads, folderKey, realpath,
   fsImpl = nodeFs, pathImpl = nodePath, platform = process.platform,
-}) {
+}, progress = { unlinked: [] }) {
   // 1. The record, for this repository, and a real folder strictly inside the worktrees root.
   const record = (records || []).find((r) => r && r.id === id);
   if (!record) refuse(`Not removed: agent ${id} is not in Mako's agent records, so Mako won't remove its folder.`);
   if (folderKey(record.repo) !== folderKey(repoDir)) refuse(`Not removed: agent ${id} was made for another repository.`);
   let realRoot;
   try { realRoot = realpath(root); } catch (e) { refuse(`Not removed: Mako's worktrees folder ${root} could not be read (${(e && e.code) || 'error'}).`); }
+  // The recorded path itself, before any link is resolved (records store the real path new-agent
+  // made): strictly inside the real root as written, and no folder from just below the root down to
+  // it, the folder included, may be a link or junction. (folderKey resolves links, so comparing keys
+  // can't see one.)
+  const recorded = pathImpl.resolve(record.worktree);
+  if (!isStrictlyInside(realRoot, recorded, pathImpl)) refuse(`Not removed: ${recorded} is not inside Mako's worktrees folder ${realRoot}.`);
+  try { fsImpl.lstatSync(recorded); }
+  catch (e) {
+    if (e && e.code === 'ENOENT') refuse(`Not removed: the folder ${recorded} no longer exists. Run "git worktree prune" in the repository to clear it from Git's list.`);
+  }
+  checkNoLinkBetween(realRoot, recorded, { fsImpl, pathImpl });
   let worktree;
   try { worktree = realpath(record.worktree); }
   catch (e) {
     if (e && e.code === 'ENOENT') refuse(`Not removed: the folder ${record.worktree} no longer exists. Run "git worktree prune" in the repository to clear it from Git's list.`);
     refuse(`Not removed: the folder ${record.worktree} could not be read (${(e && e.code) || 'error'}).`);
   }
-  if (folderKey(worktree) !== folderKey(record.worktree)) refuse(`Not removed: ${record.worktree} leads somewhere else through a link, so Mako will not follow it.`);
+  if (pathImpl.relative(worktree, recorded) !== '') refuse(`Not removed: ${record.worktree} leads somewhere else through a link, so Mako will not follow it.`);
   if (!isStrictlyInside(realRoot, worktree, pathImpl)) refuse(`Not removed: ${worktree} is not inside Mako's worktrees folder ${realRoot}.`);
   checkNoLinkBetween(realRoot, worktree, { fsImpl, pathImpl });
 
@@ -145,7 +172,11 @@ async function run({
   // 4. Every commit on HEAD held by a merged PR or the remote's default branch.
   let defaultRef;
   try { defaultRef = (await git(['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/HEAD'], repoDir)).trim(); }
-  catch { defaultRef = ''; }
+  catch (e) {
+    // `--quiet` exits 1 with no output when the ref is missing; any other failure keeps Git's words.
+    if (e && e.code === 1 && !String(e.stderrExcerpt || '').trim()) defaultRef = '';
+    else throw e;
+  }
   if (!/^[0-9a-f]{40}$/.test(defaultRef)) {
     refuse('Not removed: Mako could not find the remote\'s default branch (origin/HEAD), so it can\'t check that every commit is merged. Run "git remote set-head origin --auto" in the repository, then remove it again.');
   }
@@ -174,12 +205,13 @@ async function run({
   }
 
   // 5. Unlink every link Git doesn't track, without following it; then Git's own remove, never forced.
-  const links = findLinks(worktree, { fsImpl, pathImpl });
+  const links = await findLinks(worktree, { fsImpl, pathImpl });
   if (links.length) {
     const tracked = new Set((await inTree(['ls-files', '-z'])).split('\0').filter(Boolean));
     for (const rel of links) {
       if (tracked.has(rel)) continue;   // Git made it, and Git removes it as a link
       unlinkOnly(pathImpl.join(worktree, ...rel.split('/')), { fsImpl, platform });
+      progress.unlinked.push(rel);
     }
   }
   await git(['-c', 'core.fsmonitor=false', 'worktree', 'remove', worktree], repoDir);
