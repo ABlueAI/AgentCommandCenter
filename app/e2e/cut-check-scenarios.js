@@ -740,13 +740,16 @@ const SCENARIOS = [
       ctx.check('the pane is gone', panes === 0, `${panes} pane(s)`);
       ctx.check('nothing was sent to Claude (claude ran only for its sign-in check)',
         stubCalls().filter((c) => c.name === 'claude').every((c) => /\bauth status --json\b/.test(c.args)), JSON.stringify(stubCalls()));
-      // The successful tree kill shows as a [main error] line because its text holds the word
-      // "killed", which Logs count as an error word (issue #776). That one line, for one pane, is what
-      // closing the pane should log; nothing else is excused.
+      // One line says the downloader's tree was stopped. On main today it is a [main error] line,
+      // because "killed" is one of Logs' error words; #792 (issue #776) makes it a routine [main] line
+      // that names Video Scout. Either form, exactly once, so this check holds whichever merges
+      // first. Only that line is excused from the [main error] check below; nothing else is.
       const KILLED = /^\[main error\] \[TIMING \+\d+ms\] \[process-tree\] pane close: tree killed for 1 pane\(s\)$/;
+      const STOPPED = /^\[main\] \[TIMING \+\d+ms\] \[process-tree\] Video Scout: process tree stopped for 1 process$/;
       const log = await m.log();
-      ctx.check('Logs say the downloader\'s process tree was killed, once ("[process-tree] pane close: tree killed for 1 pane(s)")',
-        log.split(/\r?\n/).filter((l) => KILLED.test(l)).length === 1, log.slice(-400));
+      const killLines = log.split(/\r?\n/).filter((l) => KILLED.test(l) || STOPPED.test(l));
+      ctx.check('Logs say the downloader\'s process tree was stopped, once ("[process-tree] pane close: tree killed for 1 pane(s)", or after #776 "[process-tree] Video Scout: process tree stopped for 1 process")',
+        killLines.length === 1, log.slice(-400));
       const errs = await mainErrors(m, [KILLED]);
       ctx.check('no other [main error] line in Logs (a cancel by the user is not an error)', errs.length === 0, errs.join(' | '));
       ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
