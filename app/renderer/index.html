@@ -408,6 +408,15 @@
         <p class="muted small">Opens the page in Playwright's own Chromium window (no sign-in) and writes what it says to <code>report.md</code>. Read only: it can't click or type, and it reaches only the page's own host. If a robot check appears, complete it yourself in that window (a check served from another host can't load there).</p>
         <button id="sendReportToReviewer" class="ghost" disabled>🔎 Send the last page report to Reviewer</button>
       </div>
+      <!-- S47 piece 1: shown only when crew-presets.json lists a crew (docs/CREW-PRESETS.md). -->
+      <div id="crewRow" class="modal-opt hidden">
+        <label for="crewSelect">Or start a saved crew <span class="muted">(each pane gets its own worktree in this repo)</span></label>
+        <div class="crew-pick">
+          <select id="crewSelect"></select>
+          <button type="button" id="crewLaunch" class="ghost">Launch crew</button>
+        </div>
+        <p id="crewHint" class="muted small"></p>
+      </div>
       <div class="modal-actions">
         <button id="modalCancel" class="ghost">Cancel</button>
         <button id="modalCreate" class="action accent">Create &amp; Launch</button>
@@ -479,6 +488,7 @@
   <script src="needs-you-strip.js"></script>
   <!-- S19: what Pause all does to the panes (process control); app.js creates it. -->
   <script src="pause-all.js"></script>
+  <script src="launch-crew.js"></script>
   <!-- S19: the cheat sheet (keys from S66's one shortcut list); app.js creates it. -->
   <script src="cheat-sheet.js"></script>
   <!-- S19: the stall watch in the pane headers; app.js creates it. -->
