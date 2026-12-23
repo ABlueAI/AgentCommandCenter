@@ -1913,6 +1913,7 @@ function brainInput(id) {
     id, title: t.brain.label, repo: t.brain.repo, branch: t.brain.branch, role: t.role || '', authority: t.brain.authority,
     status: s ? s.state : 'unknown', statusSince: s ? s.since : t.brain.openedAt, lastOutputAt: t.brain.lastOutputAt,
     staleFrom: s && s.staleFrom ? s.staleFrom : '',
+    failedTries: stallWatch ? stallWatch.failedTries(id) : 0, // issue #463: the control room's count
     usageResetAt: window.ccBrainStage.usageResetAt({ status: s ? s.state : 'unknown', staleFrom: s && s.staleFrom ? s.staleFrom : '', lastOutputAt: t.brain.lastOutputAt },
       brainUsage, Date.now(), window.ccStallWatch),
     lines: screen.lines, linesTruncated: screen.truncated,
@@ -2721,7 +2722,7 @@ try {
   });
 } catch {
   stallWatch = null;
-  appendLog('[stall-watch] REFUSED: the stall watch did not start (start-failed); pane headers show no stall\n');
+  appendLog('[stall-watch] REFUSED: the stall watch did not start (start-failed); pane headers show no stall, and the brain tab stalls a pane on 20 silent minutes only\n');
 }
 if (stallWatch) {
   let stallBusy = false;
@@ -2782,6 +2783,8 @@ if (needsYouStrip) {
 }
 if (paneStatusBadge) {
   window.ccPaneStatus.onView((view) => {
+    // The stall watch counts a failed try first, so the brain tab's refresh below already sees it.
+    if (stallWatch) stallWatch.noteView(view);
     brainNoteStatus(view);
     aquariumNoteStatus(view);
     if (view && typeof view.paneId === 'string' && view.paneId) {
@@ -2795,7 +2798,6 @@ if (paneStatusBadge) {
     }
     if (needsYouStrip) needsYouStrip.update(view);
     if (pauseAll) pauseAll.noteView(view);
-    if (stallWatch) stallWatch.noteView(view);
     if (controlFocus) controlFocus.noteView(view);
     const shown = paneStatusBadge.update(view);
     if (shown && view && view.paneId) {
@@ -3104,8 +3106,8 @@ async function refreshAgents() {
 // Redraw the sidebar rows and the Agents-view cards. Every redraw tracks its .branch-status nodes
 // afresh, so the poller never keeps a node or a worktree path that is no longer on screen: not the
 // old repo's after a repo switch, nor the detached nodes of a redraw after a failed refresh (#635).
-// It keeps keyboard focus on the same group header or card button, as scheduleAgentRender does, since
-// the PR-data timer below redraws through here every few minutes.
+// It keeps keyboard focus on the same group header, card button or row Remove button, as
+// scheduleAgentRender does, since the PR-data timer below redraws through here every few minutes.
 function renderAgents() {
   branchStatusNodes = new Map();
   const focused = agentFocusKey();
@@ -3205,8 +3207,8 @@ function scheduleAgentRender() {
   agentRenderPending = true;
   requestAnimationFrame(() => {
     agentRenderPending = false;
-    // A status change rebuilds the list and the cards; keyboard focus on a group header or a card's
-    // button moves to the same control in the new ones.
+    // A status change rebuilds the list and the cards; keyboard focus on a group header, a card's
+    // button or a row's Remove button moves to the same control in the new ones.
     const focused = agentFocusKey();
     renderAgentList();
     renderAgentGrid();
@@ -3215,7 +3217,8 @@ function scheduleAgentRender() {
 }
 
 // Which agent-list control has keyboard focus, as a key that survives a rebuild: a group header by
-// its group id, or a card's button by the card's folder and the button's action. Null otherwise.
+// its group id, a card's button by the card's folder and the button's action, or a sidebar row's
+// Remove button by its worktree path (issue #479). Null otherwise.
 function agentFocusKey() {
   const active = document.activeElement;
   if (!active) return null;
@@ -3228,6 +3231,9 @@ function agentFocusKey() {
       return { folder, act: active.getAttribute('data-act') };
     }
   }
+  for (const [folder, row] of agentRows) {
+    if (row.querySelector('.x') === active) return { row: folder };
+  }
   return null;
 }
 
@@ -3236,6 +3242,11 @@ function restoreAgentFocus(key) {
   let target = null;
   if (key.group) {
     target = Array.from($('#agentList').querySelectorAll('.agent-group-head')).find((head) => head.getAttribute('data-group') === key.group) || null;
+  } else if (key.row) {
+    // A row whose Remove is now disabled, or that left the list, takes no focus (as a gone card).
+    const row = agentRows.get(key.row);
+    const x = row ? row.querySelector('.x') : null;
+    if (x && x.getAttribute('disabled') === null) target = x;
   } else {
     const card = agentCards.get(key.folder);
     if (card) target = Array.from(card.querySelectorAll('[data-act]')).find((button) => button.getAttribute('data-act') === key.act) || null;
@@ -3299,6 +3310,8 @@ function agentRowFor(item) {
   });
   if (task) row.querySelector('.x').onclick = () => removeAgent(task);
   trackBranchStatusNode(wt.path, row);
+  // Issue #479: kept by worktree path, so focus on its Remove button survives a rebuild.
+  if (!agentRows.has(wt.path)) agentRows.set(wt.path, row);
   return row;
 }
 
@@ -3315,6 +3328,7 @@ function renderAgentList() {
   // Every rebuild starts a fresh node map: renderAgentList always runs before renderAgentGrid, so
   // the map ends up holding exactly the rows and cards on screen (S47 x S73).
   branchStatusNodes = new Map();
+  agentRows.clear();
   if (state.worktrees.length === 0) {
     if (agentRefreshFailedFor) { list.innerHTML = ''; list.appendChild(agentRefreshFailedNote('empty')); return; }
     list.innerHTML = '<div class="empty">No agents yet. Click <b>+ New</b>.</div>';
@@ -3468,6 +3482,8 @@ function renderAgentGrid() {
 }
 // The cards on screen by worktree path, for the command palette's "Agent:" commands.
 const agentCards = new Map();
+// The sidebar rows on screen by worktree path (issue #479), rebuilt by every renderAgentList.
+const agentRows = new Map();
 
 async function removeAgent(task) {
   // Normalized contract: remove-agent returns { ok, error? }. On refusal (e.g. a bypassed renderer
