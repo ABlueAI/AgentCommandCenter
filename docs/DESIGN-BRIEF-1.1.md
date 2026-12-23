@@ -502,7 +502,7 @@ Blue's standing ask: state his own time up front and keep manual testing short.
 | Needs-you alerts | Mako's own S05 alerts | In Mako |
 | Usage figures | Mako's own S11 usage panel (Claude Code's status line data) | In Mako |
 | Command palette widget | Not chosen: S66 looks for a maintained, dependency-light palette first (OSS first) and records the options, or builds a small one on the combobox pattern | S66 decides and records it |
-| Design rules and checks | UI UX Pro Max, core skill folder, pinned at `4f2dbb6` | **Not installed here** (question 14): a follow-up PR installs it at `.claude/skills/ui-ux-pro-max/`, flagged sensitive; its plugin, command-line tool and `stack` folder are never installed (2026-11-16). Blue: "make sure we use UI UX Pro Max as well." |
+| Design rules and checks | UI UX Pro Max, core skill folder, pinned at `4f2dbb6` | **Not installed here** (question 14): installed at `.claude/skills/ui-ux-pro-max/` by the follow-up for issue #734, flagged sensitive, checked by `app/ui-ux-pro-max-pin.test.js`; its plugin, command-line tool and `stack` folder are never installed (2026-11-16). Blue: "make sure we use UI UX Pro Max as well." |
 
 ## 11. Not in 1.1
 
