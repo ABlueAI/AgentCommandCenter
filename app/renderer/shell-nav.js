@@ -291,7 +291,8 @@
     const tabChoice = normalizeTab(stored.uiTab, tabIds);
     if (tabChoice.fellBack && PARKED_TABS.includes(stored.uiTab)) log(`[shell] the ${stored.uiTab} tab is hidden until 1.2; opening the control room\n`);
     else if (tabChoice.fellBack) log('[shell] stored tab not recognised; opening the control room\n');
-    if (stored.uiShowAquarium !== undefined && stored.uiShowAquarium !== true) log('[shell] stored uiShowAquarium not recognised (only true shows the aquarium tab); the tab stays hidden\n');
+    // false is the plain way to turn it back off, so only other values are reported.
+    if (stored.uiShowAquarium !== undefined && stored.uiShowAquarium !== true && stored.uiShowAquarium !== false) log('[shell] stored uiShowAquarium not recognised (only true shows the aquarium tab); the tab stays hidden\n');
 
     const quietChoice = normalizeSince(stored.uiQuietSince);
     if (quietChoice.fellBack) log('[shell] stored quiet-hours state not recognised; quiet hours off\n');

@@ -115,6 +115,7 @@ eq(f.afterLeftWrap, 'control', 'Left from the first tab wraps to the last');
 assert((f.saves || []).some((s) => s.uiTab === 'brain'), 'the selected tab is saved with the settings');
 eq(f.paletteTabCommands, ['Go to Brain', 'Go to Control room'], '#728: Ctrl K offers only the two shown tabs');
 eq(f.aquariumLog, [], '#728: the hidden aquarium does not start, so nothing of it is in Logs');
+eq(f.falseFlagLogged, false, '#728: a hand-set "uiShowAquarium": false hides the tab with no "not recognised" line');
 eq(f.fontsLoaded, [1, 1], 'Inter and Cascadia Code load from the app (shipped, not fetched)');
 assert(/^"?Mako Inter"?/.test(f.bodyFont || ''), 'the three-tab layout uses Inter');
 assert(f.permissionBorder === true, 'the shared In-focus card renders a permission prompt as a red card');

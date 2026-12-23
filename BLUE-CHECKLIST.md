@@ -145,8 +145,8 @@ push" or "one more review run", so those are not listed here.
 - [Step 105](#from-your-decisions-of-2026-12-06-pr-439), a separate Windows user for agents and
   locked `D:\` folders: done (your word, 2026-12-17); only its proof check is left, listed under
   "PC-check evenings".
-- [Step 55](#from-the-mako-11-decision-sheet-2026-11-16) when S20's PR asks, and
-  [step 56](#from-the-mako-11-decision-sheet-2026-11-16) when S48's PR asks.
+- [Step 56](#from-the-mako-11-decision-sheet-2026-11-16) when S48's PR asks (step 55 was closed
+  as not needed for 1.1 by the PR for issue #728).
 
 **Business, spending and credentials, when you start that work:**
 

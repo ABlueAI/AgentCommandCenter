@@ -64,7 +64,8 @@ async function park() {
 }
 
 async function scenarioFirstRun() {
-  await open('firstRun', { theme: 'obsidian', projectsRoot: 'D:\\Workspace' });
+  // #728: "uiShowAquarium": false (turned back off by hand) acts like no key, with no Logs line.
+  await open('firstRun', { theme: 'obsidian', projectsRoot: 'D:\\Workspace', uiShowAquarium: false });
   const booted = await run(`window.__t.waitFor(() => document.documentElement.getAttribute('data-mako-layout') === 'tabs')`);
   const r = await run(`(async () => {
     const t = window.__t;
@@ -128,6 +129,7 @@ async function scenarioFirstRun() {
     card.remove();
     // #728: the hidden aquarium never starts, so it writes nothing to Logs.
     out.aquariumLog = t.log().split('\\n').filter((l) => l.startsWith('[aquarium]'));
+    out.falseFlagLogged = t.log().includes('stored uiShowAquarium');
     // #728: Ctrl K offers only the two shown tabs.
     t.key('k', { ctrlKey: true });
     out.paletteTabCommands = Array.from(document.querySelectorAll('#makoPaletteList .mk-palette-label')).map((n) => n.textContent).filter((l) => l.startsWith('Go to '));
