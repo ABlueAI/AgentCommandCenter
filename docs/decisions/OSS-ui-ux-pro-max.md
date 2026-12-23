@@ -12,7 +12,8 @@ project skill.
 ## Option
 
 **nextlevelbuilder/ui-ux-pro-max-skill**, its core skill folder `.claude/skills/ui-ux-pro-max/`
-only. Blue named it (docs/research/RESEARCH-mako-1.1-2026-10-16.md, item G), so adopting it is the
+only. Blue named it ("make sure we use UI UX Pro Max as well.", quoted in docs/DESIGN-BRIEF-1.1.md
+section 10, and his tick on the 2026-11-16 decision sheet below), so adopting it is the
 default (AGENTS.md "Engineering rules"). No other option was searched for.
 
 ## Verdict
