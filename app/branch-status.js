@@ -14,18 +14,22 @@
 //   fsmonitor is a command git would start), `--ignore-submodules=all` (no git run inside a
 //   submodule with its own config), and a minimal environment (gitEnv, app/git-hardening.js: no
 //   tokens or keys from main's environment, no inherited GIT_* variable, GIT_ALLOW_PROTOCOL=none).
-//   That environment also carries git-hardening's command-scope keys (core.hooksPath, protocol.allow);
-//   branch status doesn't check that git applied them (commandScopeApplied), so it doesn't count on
-//   them: `git status` starts no hook or transport, and `-c core.fsmonitor=false` works on any git.
+// - Before the status, git lists the folder's config (app/git-hardening.js, CONFIG_LIST_ARGS, issue
+//   #366's branch-status half): the status then runs with worktreeGitEnv, the environment the
+//   Reviewer's diff uses, so every filter program the folder's config names is emptied (a `git
+//   status` runs a clean filter on a file whose timestamps moved) along with its fsmonitor, hooks and
+//   protocols. The listing must show git-hardening's base keys back at command scope
+//   (commandScopeApplied), or the read refuses (`git-config-check-failed`): a git older than 2.31
+//   ignores that config without a word. A filter that is emptied can make a file it would have
+//   cleaned (Git LFS's, for one) count as changed until the agent's own git refreshes the index.
 // - The system config is read, as every other git run Mako makes reads it (S19, 2026-12-22). An
 //   earlier GIT_CONFIG_NOSYSTEM=1 dropped it, so a folder whose safe.directory exception is set at
 //   system scope would get "detected dubious ownership" here while Mako's agent list (main's git())
 //   read it fine, and Git for Windows' core.autocrlf was dropped, so this read could count files the
 //   agent's git calls clean. That was not the cause on Blue's PC (no safe.directory set there): main's
 //   handler named an undefined `execFile`, so git never started (fixed in main.js, 2026-12-23). Reading it trusts it no more than the global config (~/.gitconfig), which was
-//   always read: the safety here comes from the arguments above and the minimal environment, not
-//   from which config files git reads. Still open: issue #366's branch-status half (its details are
-//   in Blue's private notes on #366, AGENTS.md hard rule 6).
+//   always read: the safety here comes from the arguments above, the emptied programs and the
+//   minimal environment, not from which config files git reads.
 //
 // Failures refuse visibly (AGENTS.md "Security rules"): a failed or unreadable status returns
 // { ok: false, error } with a fixed reason; it never comes back as "clean".
@@ -57,6 +61,7 @@ const REASON = Object.freeze({
   TOO_LARGE: 'git-status-too-large',
   TIMED_OUT: 'git-status-timed-out',
   UNPARSEABLE: 'git-status-unparseable',
+  CONFIG_CHECK_FAILED: 'git-config-check-failed',
 });
 
 // Parse porcelain v2 output (with --branch and -z) into counts. Returns null when the text isn't
@@ -106,38 +111,53 @@ function parseStatusV2(text) {
   return sawOid ? st : null;
 }
 
-// Run git status in `dir` (already authorized by the caller) and parse it.
+// One git run in `dir`: resolves { err, stdout, stderr }, a throw from execFile included as err.
+function runGit(execFile, args, opts) {
+  return new Promise((resolve) => {
+    try { execFile('git', args, opts, (err, stdout, stderr) => resolve({ err, stdout, stderr })); }
+    catch (e) { resolve({ err: e, stdout: '', stderr: '' }); }
+  });
+}
+
+// A failed run as { ok: false, error, detail }: a status run that hit the buffer cap or the timeout
+// says so; the config listing's failures are all `git-config-check-failed`.
+function failureOf(r, error) {
+  const err = r.err;
+  if (error === REASON.GIT_FAILED && err && err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') error = REASON.TOO_LARGE;
+  else if (error === REASON.GIT_FAILED && err && err.killed && err.signal) error = REASON.TIMED_OUT;
+  const detail = sliceWhole(String(r.stderr || (err && err.message) || err || '').trim().split(/\r?\n/)[0], 300);
+  return { ok: false, error, detail };
+}
+
+// Run git status in `dir` (already authorized by the caller) and parse it. First git lists the
+// folder's config, so the status runs with every program that config names emptied (issue #366).
 // deps.execFile has node's child_process.execFile signature; injected so tests drive it.
-function readBranchStatus(deps, dir) {
+async function readBranchStatus(deps, dir) {
   const execFile = deps && deps.execFile;
-  if (typeof execFile !== 'function') return Promise.resolve({ ok: false, error: REASON.INVALID_INPUT });
+  if (typeof execFile !== 'function') return { ok: false, error: REASON.INVALID_INPUT };
   if (typeof dir !== 'string' || dir.length === 0 || dir.includes('\0')) {
-    return Promise.resolve({ ok: false, error: REASON.INVALID_INPUT });
+    return { ok: false, error: REASON.INVALID_INPUT };
   }
   const timeout = (deps && Number.isInteger(deps.timeoutMs) && deps.timeoutMs > 0) ? deps.timeoutMs : DEFAULT_TIMEOUT_MS;
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = (r) => { if (!settled) { settled = true; resolve(r); } };
-    try {
-      const opts = { encoding: 'utf8', timeout, maxBuffer: MAX_BUFFER, windowsHide: true };
-      if (deps.env) opts.env = deps.env;
-      execFile('git', ['-C', dir, ...STATUS_ARGS], opts,
-        (err, stdout, stderr) => {
-          if (err) {
-            let error = REASON.GIT_FAILED;
-            if (err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') error = REASON.TOO_LARGE;
-            else if (err.killed && err.signal) error = REASON.TIMED_OUT;
-            const detail = sliceWhole(String(stderr || err.message || '').trim().split(/\r?\n/)[0], 300);
-            done({ ok: false, error, detail });
-            return;
-          }
-          const st = parseStatusV2(String(stdout == null ? '' : stdout));
-          done(st ? Object.assign({ ok: true }, st) : { ok: false, error: REASON.UNPARSEABLE });
-        });
-    } catch (e) {
-      done({ ok: false, error: REASON.GIT_FAILED, detail: sliceWhole(String((e && e.message) || e), 300) });
+  const baseEnv = deps.env || process.env;
+  const listed = await runGit(execFile, ['-C', dir, ...gitHardening.CONFIG_LIST_ARGS],
+    { encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true, env: gitHardening.gitEnv(baseEnv) });
+  if (listed.err) return failureOf(listed, REASON.CONFIG_CHECK_FAILED);
+  let env;
+  try {
+    const listing = String(listed.stdout == null ? '' : listed.stdout);
+    if (!gitHardening.commandScopeApplied(listing)) {
+      return { ok: false, error: REASON.CONFIG_CHECK_FAILED, detail: 'git ignored its command-line config; git 2.31 or later is needed' };
     }
-  });
+    env = gitHardening.worktreeGitEnv(baseEnv, listing);
+  } catch (e) {
+    return { ok: false, error: REASON.CONFIG_CHECK_FAILED, detail: sliceWhole(String((e && e.message) || e), 300) };
+  }
+  const r = await runGit(execFile, ['-C', dir, ...STATUS_ARGS],
+    { encoding: 'utf8', timeout, maxBuffer: MAX_BUFFER, windowsHide: true, env });
+  if (r.err) return failureOf(r, REASON.GIT_FAILED);
+  const st = parseStatusV2(String(r.stdout == null ? '' : r.stdout));
+  return st ? Object.assign({ ok: true }, st) : { ok: false, error: REASON.UNPARSEABLE };
 }
 
 // Read several worktrees for one renderer call. deps.authorize(path) -> { ok, dir } | { ok, reason }

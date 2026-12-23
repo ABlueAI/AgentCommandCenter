@@ -20,6 +20,7 @@ const ERROR_WORDS = Object.freeze({
   'git-status-too-large': 'too many changed files to count',
   'git-status-timed-out': 'git status took too long',
   'git-status-unparseable': 'git status gave output Mako could not read',
+  'git-config-check-failed': 'Mako could not check the folder’s git settings first, so it did not read it',
   'branch-status-invalid-input': 'bad request',
   'not-authorized': 'not in Mako’s list of repos and worktrees under your projects folder',
   'unresolved-path': 'the worktree folder is missing',

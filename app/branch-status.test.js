@@ -28,6 +28,15 @@ const ORD = (xy, p) => `1 ${xy} N... 100644 100644 100644 ${OID} ${OID} ${p}`;
 const REN = (xy, p) => `2 ${xy} N... 100644 100644 100644 ${OID} ${OID} R100 ${p}`;
 const UNM = (xy, p) => `u ${xy} N... 100644 100644 100644 100644 ${OID} ${OID} ${OID} ${p}`;
 
+// Issue #366: readBranchStatus first lists the folder's config (git-hardening's CONFIG_LIST_ARGS).
+// cfg() answers that listing for a stub that only knows the status call: git-hardening's base keys
+// at command scope (so commandScopeApplied holds), plus `extra` scope/name pairs.
+const { BASE_CONFIG, CONFIG_LIST_ARGS } = require('./git-hardening');
+const isConfigList = (args) => JSON.stringify(args.slice(2)) === JSON.stringify(CONFIG_LIST_ARGS);
+const CMD_LISTING = (extra) => BASE_CONFIG.map(([n]) => `command\0${n.toLowerCase()}\0`).join('') + (extra || []).map(([sc, n]) => `${sc}\0${n}\0`).join('');
+const cfg = (fn, extra) => (c, args, o, cb) => (isConfigList(args) ? cb(null, CMD_LISTING(extra), '') : fn(c, args, o, cb));
+const readStub = (deps, dir) => readBranchStatus(Object.assign({}, deps, { execFile: cfg(deps.execFile) }), dir);
+
 async function main() {
   section('parseStatusV2: headers');
   {
@@ -97,7 +106,7 @@ async function main() {
   section('readBranchStatus: the git call (stubbed)');
   {
     let seen = null;
-    const res = await readBranchStatus({ execFile: (cmd, args, opts, cb) => { seen = { cmd, args, opts }; cb(null, Z(...H('b', ['# branch.upstream o/b', '# branch.ab +0 -3'])), ''); } }, 'C:\\repo-wt');
+    const res = await readStub({ execFile: (cmd, args, opts, cb) => { seen = { cmd, args, opts }; cb(null, Z(...H('b', ['# branch.upstream o/b', '# branch.ab +0 -3'])), ''); } }, 'C:\\repo-wt');
     assert(seen.cmd === 'git', 'runs git (no shell)');
     assert(JSON.stringify(seen.args) === JSON.stringify(['-C', 'C:\\repo-wt', ...STATUS_ARGS]), 'git -C <dir> then the fixed status arguments');
     assert(seen.args.includes('--no-optional-locks'), 'takes no optional lock (never races the agent for index.lock)');
@@ -110,24 +119,24 @@ async function main() {
     assert(res.ok === true && res.behind === 3 && res.ahead === 0, 'parsed answer: ok, behind 3');
   }
   {
-    const r = await readBranchStatus({ execFile: (c, a, o, cb) => { const e = new Error('Command failed'); e.code = 128; cb(e, '', 'fatal: not a git repository (or any of the parent directories): .git\nmore'); } }, 'D:\\x');
+    const r = await readStub({ execFile: (c, a, o, cb) => { const e = new Error('Command failed'); e.code = 128; cb(e, '', 'fatal: not a git repository (or any of the parent directories): .git\nmore'); } }, 'D:\\x');
     assert(r.ok === false && r.error === REASON.GIT_FAILED, 'git exits non-zero: git-status-failed');
     assert(r.detail === 'fatal: not a git repository (or any of the parent directories): .git', 'detail is the first stderr line');
   }
   {
-    const r = await readBranchStatus({ execFile: (c, a, o, cb) => { const e = new Error('maxBuffer'); e.code = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'; cb(e, '', ''); } }, 'D:\\x');
+    const r = await readStub({ execFile: (c, a, o, cb) => { const e = new Error('maxBuffer'); e.code = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'; cb(e, '', ''); } }, 'D:\\x');
     assert(r.ok === false && r.error === REASON.TOO_LARGE, 'output past the buffer cap: git-status-too-large');
   }
   {
-    const r = await readBranchStatus({ execFile: (c, a, o, cb) => { const e = new Error('killed'); e.killed = true; e.signal = 'SIGTERM'; cb(e, '', ''); } }, 'D:\\x');
+    const r = await readStub({ execFile: (c, a, o, cb) => { const e = new Error('killed'); e.killed = true; e.signal = 'SIGTERM'; cb(e, '', ''); } }, 'D:\\x');
     assert(r.ok === false && r.error === REASON.TIMED_OUT, 'killed at the timeout: git-status-timed-out');
   }
   {
-    const r = await readBranchStatus({ execFile: (c, a, o, cb) => cb(null, 'garbage', '') }, 'D:\\x');
+    const r = await readStub({ execFile: (c, a, o, cb) => cb(null, 'garbage', '') }, 'D:\\x');
     assert(r.ok === false && r.error === REASON.UNPARSEABLE, 'unreadable output: git-status-unparseable, never clean');
   }
   {
-    const r = await readBranchStatus({ execFile: () => { throw new Error('spawn git ENOENT'); } }, 'D:\\x');
+    const r = await readStub({ execFile: () => { throw new Error('spawn git ENOENT'); } }, 'D:\\x');
     assert(r.ok === false && r.error === REASON.GIT_FAILED && /ENOENT/.test(r.detail), 'execFile throws: git-status-failed with the reason');
   }
   for (const bad of ['', null, 42, 'a\0b']) {
@@ -146,10 +155,10 @@ async function main() {
     let live = 0, peak = 0;
     const deps = {
       authorize: (p) => (p.startsWith('ok') ? { ok: true, dir: 'REAL-' + p } : { ok: false, reason: 'not-authorized' }),
-      execFile: (c, args, o, cb) => {
+      execFile: cfg((c, args, o, cb) => {
         ran.push(args[1]); live++; peak = Math.max(peak, live);
         setTimeout(() => { live--; cb(null, Z(...H(args[1]))); }, 5);
-      },
+      }),
     };
     const paths = ['ok1', 'evil', 'ok2', 'ok3', 'ok4', 'ok5', 'ok6'];
     const res = await readBranchStatuses(deps, paths);
@@ -191,8 +200,58 @@ async function main() {
     assert(JSON.stringify(e) === JSON.stringify(require('./git-hardening').gitEnv({ Path: 'C:\\Windows', SystemRoot: 'C:\\Windows', USERPROFILE: 'D:\\profiles\\b', TEMP: 'C:\\t',
       GH_TOKEN: 'secret', GEMINI_API_KEY: 'k', ANTHROPIC_API_KEY: 'k', GIT_DIR: 'C:\\evil', GIT_CONFIG_GLOBAL: 'C:\\evil', NODE_OPTIONS: '--require x' })), 'the same environment as git-hardening.js (#366), GIT_ALLOW_PROTOCOL=none included');
     let seenEnv = null;
-    await readBranchStatus({ env: e, execFile: (c, a, o, cb) => { seenEnv = o.env; cb(null, Z(...H('b'))); } }, 'D:\\x');
-    assert(seenEnv === e, 'readBranchStatus passes deps.env to git');
+    await readStub({ env: e, execFile: (c, a, o, cb) => { seenEnv = o.env; cb(null, Z(...H('b'))); } }, 'D:\\x');
+    assert(seenEnv && seenEnv.Path === 'C:\\Windows' && seenEnv.GIT_ALLOW_PROTOCOL === 'none' && !('GH_TOKEN' in seenEnv) && !('GIT_DIR' in seenEnv),
+      'readBranchStatus builds the status environment from deps.env, still without tokens or GIT_* from main');
+  }
+
+  section('readBranchStatus: the config listing first, then the status with its programs emptied (issue #366)');
+  {
+    const calls = [];
+    const base = gitEnv({ Path: 'C:\\Windows', GH_TOKEN: 'secret' });
+    const res = await readBranchStatus({ env: base, execFile: (c, args, o, cb) => {
+      calls.push({ args, env: o.env, opts: o });
+      if (isConfigList(args)) cb(null, CMD_LISTING([['local', 'filter.lfs.clean'], ['local', 'filter.lfs.process'], ['local', 'filter.lfs.required'], ['worktree', 'filter.Odd.Name.smudge']]), '');
+      else cb(null, Z(...H('b')), '');
+    } }, 'C:\\wt');
+    assert(res.ok === true && res.head === 'b', 'the status is read');
+    assert(calls.length === 2 && isConfigList(calls[0].args) && calls[0].args[1] === 'C:\\wt', 'git lists the folder\'s config first, in that folder');
+    assert(JSON.stringify(calls[1].args) === JSON.stringify(['-C', 'C:\\wt', ...STATUS_ARGS]), 'then runs the status');
+    assert(calls.every((x) => x.opts.windowsHide === true && x.opts.timeout > 0 && x.opts.maxBuffer > 0 && x.opts.shell === undefined), 'both runs: windowsHide, a timeout, a buffer cap, no shell');
+    assert(JSON.stringify(calls[0].env) === JSON.stringify(base) && !('GH_TOKEN' in calls[0].env), 'the listing runs with the minimal environment and the base keys');
+    const st = calls[1].env;
+    const pairs = new Map();
+    for (let i = 0; i < Number(st.GIT_CONFIG_COUNT); i++) pairs.set(st[`GIT_CONFIG_KEY_${i}`], st[`GIT_CONFIG_VALUE_${i}`]);
+    assert(pairs.get('filter.lfs.clean') === '' && pairs.get('filter.lfs.process') === '' && pairs.get('filter.lfs.required') === 'false',
+      'every filter program the folder\'s config names is emptied, and the filter is no longer required');
+    assert(pairs.get('filter.Odd.Name.smudge') === '', 'a subsection with dots and capitals is kept whole');
+    assert(pairs.get('core.fsmonitor') === 'false' && pairs.get('protocol.allow') === 'never', 'the base keys stay at command scope');
+    assert(!('GH_TOKEN' in st) && st.GIT_ALLOW_PROTOCOL === 'none', 'and the status still gets no token');
+  }
+  {
+    const ran = [];
+    const old = await readBranchStatus({ execFile: (c, args, o, cb) => { ran.push(args); cb(null, isConfigList(args) ? 'global\0user.name\0' : Z(...H('b')), ''); } }, 'D:\\x');
+    assert(old.ok === false && old.error === REASON.CONFIG_CHECK_FAILED && /2\.31/.test(old.detail) && ran.length === 1,
+      'a git that ignores command-scope config (older than 2.31): refused, the status never runs');
+  }
+  {
+    const ran = [];
+    const r = await readBranchStatus({ execFile: (c, args, o, cb) => { ran.push(args); const e = new Error('Command failed'); e.code = 129; cb(e, '', 'error: unknown option `show-scope\'\nusage'); } }, 'D:\\x');
+    assert(r.ok === false && r.error === REASON.CONFIG_CHECK_FAILED && r.detail === 'error: unknown option `show-scope\'' && ran.length === 1,
+      'a failed listing: git-config-check-failed with git\'s first line, the status never runs');
+  }
+  {
+    const ran = [];
+    const r = await readBranchStatus({ execFile: (c, args, o, cb) => { ran.push(args); cb(null, 'command\0core.fsmonitor', ''); } }, 'D:\\x');
+    assert(r.ok === false && r.error === REASON.CONFIG_CHECK_FAILED && ran.length === 1, 'a listing that is not scope and name pairs: refused, never read as "nothing to empty"');
+  }
+  {
+    const r = await readBranchStatus({ execFile: (c, args) => { if (isConfigList(args)) throw new Error('spawn git ENOENT'); } }, 'D:\\x');
+    assert(r.ok === false && r.error === REASON.CONFIG_CHECK_FAILED && /ENOENT/.test(r.detail), 'a listing that cannot start: refused with the reason');
+  }
+  {
+    const r = await readBranchStatus({ execFile: (c, args, o, cb) => { const e = new Error('killed'); e.killed = true; e.signal = 'SIGTERM'; cb(e, '', ''); } }, 'D:\\x');
+    assert(r.ok === false && r.error === REASON.CONFIG_CHECK_FAILED, 'a listing that times out: git-config-check-failed, not a status timeout');
   }
 
   section('listAuthorizedDirs: the folders this channel may read, listed without blocking');
@@ -247,7 +306,7 @@ async function main() {
       isDirectory: () => true, listAuthorizedDirs: listFn, isWin: false,
     });
     const ran = [];
-    const exec = (c, args, o, cb) => { ran.push(args[1]); cb(null, Z(...H('h:' + args[1]))); };
+    const exec = cfg((c, args, o, cb) => { ran.push(args[1]); cb(null, Z(...H('h:' + args[1]))); });
     const res = await answerBranchStatus({
       listAuthorizedDirs: async () => ({ dirs: [D + '/p/repo', D + '/p/repo-agent'], failures: [] }),
       createAuthorizer: mkAuth, execFile: exec,
@@ -284,9 +343,9 @@ async function main() {
     const loneHalf = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
     const long = 'f'.repeat(299) + '\u{1F988}tail';
     const whole = (s) => s === 'f'.repeat(299) && !loneHalf.test(s);
-    const gitFail = await readBranchStatus({ execFile: (c, a, o, cb) => { const e = new Error('Command failed'); e.code = 128; cb(e, '', long + '\nmore'); } }, 'D:\\x');
+    const gitFail = await readStub({ execFile: (c, a, o, cb) => { const e = new Error('Command failed'); e.code = 128; cb(e, '', long + '\nmore'); } }, 'D:\\x');
     assert(gitFail.error === REASON.GIT_FAILED && whole(gitFail.detail), 'git\'s first stderr line cut at 300 drops an emoji it would split (#621)');
-    const thrown = await readBranchStatus({ execFile: () => { throw new Error(long); } }, 'D:\\x');
+    const thrown = await readStub({ execFile: () => { throw new Error(long); } }, 'D:\\x');
     assert(thrown.error === REASON.GIT_FAILED && whole(thrown.detail), 'a thrown spawn error cut at 300 drops an emoji it would split (#621)');
     const authThrows = await readBranchStatuses({ authorize: () => { throw new Error(long); }, execFile: () => {} }, ['a']);
     assert(authThrows[0].error === 'enumeration-failed' && whole(authThrows[0].detail), 'an authorize error cut at 300 drops an emoji it would split (#621)');
@@ -412,6 +471,28 @@ async function main() {
     g(work, 'status', '--porcelain');
     assert(fs.existsSync(marker), 'control: a plain git status does run it (so the check above is real)');
     g(work, 'config', '--unset', 'core.fsmonitor');
+
+    // Issue #366: a clean filter the repository's config names never runs, though git status
+    // compares a file whose timestamp moved by its cleaned content; a plain git status runs it (the
+    // control). The filter is set in the repo's own config, as an agent could set it.
+    g(work, 'stash', '-q', '-u');
+    const filterMarker = path.join(ROOT, 'filter-ran');
+    const filterCmd = path.join(ROOT, 'clean.sh');
+    fs.writeFileSync(filterCmd, '#!/bin/sh\necho ran > "' + filterMarker.replace(/\\/g, '/') + '"\ncat\n');
+    fs.chmodSync(filterCmd, 0o755);
+    fs.writeFileSync(path.join(work, '.gitattributes'), 'f.dat filter=evil\n');
+    fs.writeFileSync(path.join(work, 'f.dat'), 'data\n');
+    g(work, 'add', '.gitattributes', 'f.dat');
+    g(work, 'commit', '-q', '-m', 'filtered file');
+    g(work, 'config', 'filter.evil.clean', '"' + filterCmd.replace(/\\/g, '/') + '"');
+    const later = new Date(Date.now() + 5000);
+    fs.utimesSync(path.join(work, 'f.dat'), later, later);
+    r = await readBranchStatus({ execFile, env: ENV }, work);
+    assert(r.ok === true && !fs.existsSync(filterMarker), `real git: a clean filter set in the repo never runs (got ${JSON.stringify(r)})`);
+    g(work, 'status', '--porcelain');
+    assert(fs.existsSync(filterMarker), 'control: a plain git status does run it (so the check above is real)');
+    g(work, 'config', '--unset', 'filter.evil.clean');
+    g(work, 'stash', 'pop', '-q');
 
     // A merge conflict.
     g(work, 'stash', '-q', '-u');

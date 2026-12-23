@@ -218,6 +218,29 @@ async function main() {
     assert([...own].every((sc) => ours.has(sc)), `scopes the user's git reads (${[...own].join(', ') || 'none'}) are all read by branch status (${[...ours].join(', ') || 'none'})`);
     if (process.platform === 'win32') assert(own.has('system'), 'Git for Windows has a system config here, so the check above is a real one');
 
+    section('21 agents: how long one refresh takes (issue #366: two git runs per folder)');
+    // Blue's laptop held 21 agent folders on 2026-12-23, read in about a second with #760. Each
+    // folder now costs a config listing and then the status, so this times the real handler on 21
+    // folders against a control that runs only the status (one git run per folder, the same
+    // concurrency), and prints both, so Windows CI shows the cost on Windows' process start.
+    for (let i = 0; i < 4; i++) g(alpha, 'worktree', 'add', '-q', '-b', `agent/timing-${i}`, path.join(store, `timing${i}`));
+    const many = agentPaths(alpha);
+    const median = (xs) => xs.slice().sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+    const timeIt = async (fn) => { const t = []; for (let k = 0; k < 5; k++) { const s = Date.now(); await fn(); t.push(Date.now() - s); } return median(t); };
+    let allOk = true;
+    const hardenedMs = await timeIt(async () => { const r = await mainAnswer(projects, many); if (!r.every((x) => x && x.ok)) allOk = false; });
+    const { execFile } = require('child_process');
+    const { STATUS_ARGS } = require('./branch-status');
+    const statusOnce = (dir) => new Promise((resolve, reject) => execFile('git', ['-C', dir, ...STATUS_ARGS],
+      { encoding: 'utf8', windowsHide: true, env: gitEnv(process.env) }, (err) => (err ? reject(err) : resolve())));
+    const controlMs = await timeIt(async () => {
+      let next = 0;
+      await Promise.all(Array.from({ length: CONCURRENCY }, async () => { while (next < many.length) await statusOnce(many[next++]); }));
+    });
+    process.stdout.write(`  timing (${process.platform}, ${os.cpus().length} CPUs): ${many.length} folders, the real handler ${hardenedMs} ms, status only ${controlMs} ms (median of 5)\n`);
+    assert(many.length === 21 && allOk, `all ${many.length} agents get a branch status in the timed runs`);
+    assert(hardenedMs < 5000, `one refresh of ${many.length} folders stays well inside the 20-second poll (${hardenedMs} ms)`);
+
     section('a folder that is not an agent still refuses visibly');
     const res4 = await mainAnswer(projects, [path.join(projects, 'notes'), path.join(store, 'missing')]);
     assert(res4[0].ok === false && view.describeBranchStatus(res4[0]).text === 'status unavailable', `a plain folder: ${why(res4[0])}`);
