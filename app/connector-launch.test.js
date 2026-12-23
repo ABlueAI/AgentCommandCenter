@@ -121,6 +121,9 @@ const guard = {
   const toolsAt = launch.flags.indexOf('--tools');
   assert(toolsAt !== -1 && launch.flags[toolsAt + 1] === 'ToolSearch' && launch.flags.includes('--no-chrome'),
     'apps pane: only ToolSearch, and no browser');
+  const effortAt = launch.flags.indexOf('--effort');
+  assert(effortAt !== -1 && launch.flags[effortAt + 1] === 'medium' && launch.flags.indexOf('--effort', effortAt + 1) === -1,
+    'apps pane: Mako passes one effort level, medium (AGENTS.md: effort on every launch)');
   for (const tool of ['Read', 'Glob', 'Grep', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'Agent', 'Task', 'Skill', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit',
     'SendMessage', 'PushNotification', 'ReadMcpResourceTool', 'ListMcpResourcesTool', 'McpEvents', 'SlashCommand', 'Workflow']) {
     assert(s.permissions.deny.includes(tool) && !launch.flags[toolsAt + 1].split(',').includes(tool), `apps pane: ${tool} is denied by bare name and not in --tools`);

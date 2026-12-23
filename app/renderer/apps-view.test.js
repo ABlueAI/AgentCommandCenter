@@ -117,6 +117,23 @@ function harness(over = {}) {
     t.document.ids.appsDriveLink.fire('keydown', { key: 'Enter' });
     await settle(); await settle();
     assert(t.calls.save.at(-1).driveFolderLink === FOLDER, 'link: Enter saves it');
+    // While a save runs, every control is disabled, so a second change can't be made and dropped
+    // (Codex's P2 on PR #750); they come back once main answers.
+    {
+      let finish;
+      const slow = harness({ api: { get: async () => t.main.choice, save: () => new Promise((r) => { finish = r; }) } });
+      await slow.view.refresh();
+      const slowBoxes = slow.document.ids.appsList.querySelectorAll('input[type="checkbox"]');
+      slowBoxes[0].checked = false;
+      slowBoxes[0].fire('change');
+      await settle();
+      assert(slowBoxes[0].disabled && slow.document.ids.appsDriveLink.disabled && slow.document.ids.appsPaneOpen.disabled,
+        'save: the boxes, the link and the button are disabled while a save runs');
+      finish({ ok: true, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }], driveFolderId: FOLDER });
+      await settle(); await settle();
+      assert(!slowBoxes[0].disabled && !slow.document.ids.appsDriveLink.disabled && !slow.document.ids.appsPaneOpen.disabled,
+        'save: the controls come back once main answers');
+    }
     // A refused save says why and reads the choice again.
     t.main.saveResult = { ok: false, error: 'Only your own click in Mako changes which apps a project may use.' };
     const before = t.calls.get.length;

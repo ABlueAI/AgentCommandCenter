@@ -123,6 +123,7 @@ async function runAppsPaneChecks({ electronApp, page, userData, prepared, artifa
   const argv = call.argv;
   const after = (flag) => { const i = argv.indexOf(flag); return i === -1 ? undefined : argv[i + 1]; };
   if (after('--tools') !== 'ToolSearch') fail(`--tools is ${after('--tools')}`);
+  if (after('--effort') !== 'medium') fail(`--effort is ${after('--effort')}`);
   if (!argv.includes('--no-chrome')) fail('no --no-chrome');
   if (argv.includes('--strict-mcp-config')) fail('the apps pane has --strict-mcp-config (it would hide the ticked app)');
   let settings = null;

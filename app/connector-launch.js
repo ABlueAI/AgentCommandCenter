@@ -51,7 +51,10 @@ const APPS_PANE_DENY = Object.freeze([
   'EnterWorktree', 'ExitWorktree', 'EnterPlanMode', 'ExitPlanMode', 'TodoWrite',
   'ReadMcpResourceTool', 'ListMcpResourcesTool', 'McpEvents',
 ]);
-const APPS_PANE_FLAGS = Object.freeze(['--tools', APPS_PANE_TOOLS, '--no-chrome']);
+// AGENTS.md: Mako passes the effort level on every launch. The apps pane reads and drafts, so
+// medium, as Video Scout's analysis (Codex's P1 on PR #750).
+const APPS_PANE_EFFORT = 'medium';
+const APPS_PANE_FLAGS = Object.freeze(['--tools', APPS_PANE_TOOLS, '--no-chrome', '--effort', APPS_PANE_EFFORT]);
 // No saved prompt history for the apps pane, and Node's own preload switches cleared so nothing can
 // run before the guard (docs/CONNECTED-APPS.md section 3).
 const APPS_PANE_ENV = Object.freeze({ CLAUDE_CODE_SKIP_PROMPT_HISTORY: '1', NODE_OPTIONS: '', NODE_PATH: '' });

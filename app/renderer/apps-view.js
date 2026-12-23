@@ -40,6 +40,9 @@
       const link = el('appsDriveLink');
       if (open) open.disabled = !on;
       if (link) link.disabled = !on;
+      const list = el('appsList');
+      const boxes = list && typeof list.querySelectorAll === 'function' ? list.querySelectorAll('input[type="checkbox"]') : null;
+      if (boxes && typeof boxes.length === 'number') for (const box of Array.from(boxes)) box.disabled = !on;
     }
 
     function ticked() {
@@ -107,12 +110,16 @@
       const repo = loadedFor;
       if (!repo || busy) return false;
       busy = true;
+      // The boxes, the link and the button stay disabled until main answers, so a second change
+      // can't be made and dropped while this save runs (Codex's P2 on PR #750).
+      setEnabled(false);
       const link = el('appsDriveLink');
       let res;
       try {
         res = await deps.api.save({ repo, apps: ticked(), driveFolderLink: link ? link.value : '' });
       } catch { res = { ok: false, error: 'Mako could not save the choice.' }; }
       busy = false;
+      setEnabled(true);
       if (!res || res.ok !== true) {
         const refused = (res && res.error) || 'Mako could not save the choice.';
         status(refused, 'error');
