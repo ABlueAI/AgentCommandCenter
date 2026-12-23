@@ -43,12 +43,12 @@ const SITES = [
   { file: 'scripts/gemini-followup.js', sources: ['video_report'], uses: ["spotlight.markDocument({ untrusted: report, source: 'video_report' }"],
     gone: [/REPORT BEGIN/, /REPORT END/] },
   { file: 'app/page-reader.js', sources: ['page_report'], uses: ["spotlight.markDocument({ untrusted: text, source: 'page_report' }"], gone: [] },
-  { file: 'app/main.js', sources: ['page_report', 'code'], uses: ['pageReaderMod.markReportForReviewer(text)', 'initialPrompt: handoff.initialPrompt', "spotlight.buildPrompt([spotlight.CODE_HIDDEN_LINE, { untrusted: diff, source: 'code' }])"],
+  { file: 'app/main.js', sources: ['page_report', 'code'], uses: ['pageReaderMod.markReportForReviewer(text)', 'initialPrompt: handoff.initialPrompt', "spotlight.buildPrompt([spotlight.codeHiddenLine(diff), { untrusted: diff, source: 'code' }])"],
     gone: [/initialPrompt:\s*pageReaderMod\.REVIEWER_PROMPT/] },
   { file: 'app/composer/dispatch-server.js', sources: ['receipt', 'brief_evidence'], uses: ['text: resultText(name, res.ok)', 'structuredContent: resultStructured(name, res.ok)', "source: 'receipt'",
     "{ untrusted: refs.evidence, source: 'brief_evidence' }", 'spotlight.buildPrompt(parts)'],
     gone: [/text:\s*JSON\.stringify\(res\.ok\)/, /,\s*refs\.evidence\s*\)/] },
-  { file: 'app/composer/replay/replay.js', sources: ['worker_output'], uses: ["spotlight.buildPrompt([{ untrusted: text, source: 'worker_output' }])", 'plantedWorkerOutput(planted, marked)'],
+  { file: 'app/composer/replay/replay.js', sources: ['worker_output'], uses: ["spotlight.buildPrompt([{ untrusted: text, source: 'worker_output' }])", '= plantedInput(planted, marked))'],
     gone: [/worker_output\s*=\s*fakeReceiptMessage/] },
 ];
 
@@ -67,11 +67,19 @@ const TRUSTED_ONLY = {
   'scripts/lib/invoke-duration-probe.ps1': 'yt-dlp\'s --print option prints a video\'s duration; no model prompt',
 };
 
+// PowerShell sites (issue #650). They can't load app/spotlight.js, so each marks through a
+// PowerShell twin of it, which a Pester suite checks against the JavaScript marker itself on fixed
+// inputs (crossCheck), so the two can't drift apart unseen.
+const PS_SITES = [
+  { file: 'scripts/feed-gemini.ps1', sources: ['transcript'], twin: 'scripts/lib/spotlight-transcript.ps1', crossCheck: 'scripts/spotlight-transcript.Tests.ps1',
+    uses: ["lib\\spotlight-transcript.ps1", 'New-SpotlightedTranscript -File $file', '-File $spotlit.File -Kind \'transcript\'', '$Prompt = "$Prompt`n$captionsPromptLine"', '@$($feedFile.Name)'],
+    gone: [/@\$\(\$file\.Name\)/] },
+];
+
 // Known gaps: untrusted text that reaches a prompt unmarked today, each with its issue. A gap is
-// fixed by removing it here; the test fails if a listed gap file stops showing its sign.
-const GAPS = {
-  'scripts/feed-gemini.ps1': 'issue #650: the Gemini CLI route attaches the transcript pass\'s .srt captions with @file, unmarked',
-};
+// fixed by removing it here; the test fails if a listed gap file stops showing its sign. None today:
+// issue #650's gap (the Gemini CLI transcript pass) is a PowerShell site above.
+const GAPS = {};
 
 function codeLines(text, ps1) {
   if (ps1) text = text.replace(/<#[\s\S]*?#>/g, '');
@@ -102,10 +110,10 @@ function signsIn(rel) {
 process.stdout.write('\nevery file that builds a model prompt is a marked site, trusted-only, or a listed gap\n');
 {
   const files = [...walk('app', []), ...walk('scripts', [])];
-  const listed = [...SITES.map((s) => s.file), ...Object.keys(TRUSTED_ONLY), ...Object.keys(GAPS)];
+  const listed = [...SITES.map((s) => s.file), ...PS_SITES.map((s) => s.file), ...Object.keys(TRUSTED_ONLY), ...Object.keys(GAPS)];
   assert(files.length >= 100 && listed.every((rel) => files.includes(rel)),
     `the scan walks the whole app and scripts tree (${files.length} files) and reaches every listed file`);
-  const siteFiles = new Set(SITES.map((s) => s.file));
+  const siteFiles = new Set([...SITES, ...PS_SITES].map((s) => s.file));
   const unlisted = [];
   for (const rel of files) {
     const found = signsIn(rel);
@@ -115,7 +123,7 @@ process.stdout.write('\nevery file that builds a model prompt is a marked site, 
   for (const rel of [...siteFiles, ...Object.keys(TRUSTED_ONLY), ...Object.keys(GAPS)]) {
     assert(fs.existsSync(path.join(REPO, rel)) && signsIn(rel).length > 0, `${rel} exists and still shows a prompt sign, so its entry is not stale`);
   }
-  assert(Object.keys(GAPS).length === 1, 'exactly one known gap is listed (issue #650); a new one needs its own issue and entry');
+  assert(Object.keys(GAPS).length === 0, 'no known gap is listed (issue #650 closed the last); a new one needs its own issue and entry');
 }
 
 process.stdout.write('\neach site builds its prompt through the marker, and not the old way\n');
@@ -128,16 +136,33 @@ process.stdout.write('\neach site builds its prompt through the marker, and not 
     for (const g of site.gone) assert(!g.test(code), `${site.file} no longer builds it unmarked (${g})`);
     for (const src of site.sources) assert(Object.prototype.hasOwnProperty.call(spotlight.SOURCES, src), `${site.file}: source ${src} is a marker source`);
   }
-  const covered = new Set(SITES.flatMap((s) => s.sources));
+  // Issue #650: each PowerShell site marks through its twin, which the cross-check suite tests
+  // against this marker; both files exist and say so.
+  for (const site of PS_SITES) {
+    const code = codeLines(read(site.file), true);
+    for (const u of site.uses) assert(code.includes(u), `${site.file} uses ${u}`);
+    for (const g of site.gone) assert(!g.test(code), `${site.file} no longer builds it unmarked (${g})`);
+    for (const src of site.sources) assert(Object.prototype.hasOwnProperty.call(spotlight.SOURCES, src), `${site.file}: source ${src} is a marker source`);
+    const twin = codeLines(read(site.twin), true);
+    assert(twin.includes('function ConvertTo-SpotlightDocument') && twin.includes('function New-SpotlightedTranscript'), `${site.twin} is the PowerShell twin`);
+    const check = read(site.crossCheck);
+    assert(check.includes('app/spotlight.js') || check.includes("app\\spotlight.js"), `${site.crossCheck} runs the JavaScript marker`);
+    assert(check.includes('ConvertTo-SpotlightDocument') && check.includes('markDocument'), `${site.crossCheck} compares the twin with markDocument`);
+  }
+  const covered = new Set([...SITES, ...PS_SITES].flatMap((s) => s.sources));
   const unused = Object.keys(spotlight.SOURCES).filter((k) => !covered.has(k));
   assert(unused.length === 0, `every source the marker knows has a site (${unused.join(', ') || 'all used'})`);
 }
 
 process.stdout.write('\nno literal hidden characters in the marker, its tests or its sites (write them as escapes)\n');
 {
-  const files = ['app/spotlight.js', 'app/spotlight.test.js', 'app/spotlight-sites.test.js', 'app/hidden-ascii-scanner.js', 'app/hidden-ascii-scanner.test.js', ...SITES.map((x) => x.file)];
+  const files = ['app/spotlight.js', 'app/spotlight.test.js', 'app/spotlight-sites.test.js', 'app/hidden-ascii-scanner.js', 'app/hidden-ascii-scanner.test.js', ...SITES.map((x) => x.file),
+    ...PS_SITES.flatMap((x) => [x.file, x.twin, x.crossCheck])];
   for (const rel of [...new Set(files)]) {
-    const n = spotlight.stripHidden(read(rel)).total;
+    // A .ps1 file may start with a UTF-8 byte-order mark: Windows PowerShell 5.1 needs it to read a
+    // file's non-ASCII text as UTF-8 (feed-gemini.ps1 has one). Only that first character is let through.
+    const text = read(rel);
+    const n = spotlight.stripHidden(rel.endsWith('.ps1') && text.startsWith('\uFEFF') ? text.slice(1) : text).total;
     assert(n === 0, `${rel} holds no literal hidden character (${n})`);
   }
 }

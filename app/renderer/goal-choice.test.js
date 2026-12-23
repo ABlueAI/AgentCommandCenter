@@ -68,7 +68,7 @@ assert(/initialPrompt: opts\.initialPrompt, goal: opts\.goal \|\| undefined,/.te
 assert(/const goal = role === 'plain' \? readGoalChoice\(\) : null;\n  if \(goal === undefined\) return;\n  if \(needsWorktree\) closeModal\(\);/.test(app), 'a refused goal returns before the dialog closes or a worktree is made');
 assert(/launchWorktreeAgent\(\{ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText, goal \}\)/.test(app), 'the dialog hands the goal to the worktree launch');
 assert(/opened\(goal \? \{ worktree: res\.worktree, cli: chosenCli, goal \} : \{ worktree: res\.worktree, cli: chosenCli \}\)/.test(app), 'the Plain launch passes it on');
-assert(/launchOne: \(pane\) => launchWorktreeAgent\(\{\n        repo: crewRepo, role: pane\.role, cli: pane\.cli, hardTask: pane\.hard === true,\n        name: pane\.name, taskText: pane\.task, waitForStart: true,\n      \}\)/.test(app), 'a crew pane never gets a goal');
+assert(/launchOne: \(pane, onRefused\) => launchWorktreeAgent\(\{\n        repo: crewRepo, role: pane\.role, cli: pane\.cli, hardTask: pane\.hard === true,\n        name: pane\.name, taskText: pane\.task, waitForStart: true, onRefused,\n        initialPrompt: pane\.role === 'builder' && pane\.task \? pane\.task : undefined,\n      \}\)/.test(app), 'a crew pane never gets a goal');
 assert(/resetGoalRow\(\);/.test(app.slice(app.indexOf('function openModal()'))), 'opening the dialog resets the goal fields');
 
 console.log(`\ngoal-choice: ${passed} passed, ${failed} failed`);

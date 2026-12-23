@@ -194,6 +194,40 @@ async function main() {
       eq(t.alerts, [], 'a crew that starts in full raises no alert');
       assert(t.fields['#crewRow'].hidden === false, 'the crew row shows when main lists a crew');
     }
+    // Fix four, item 4: a Builder pane gets its task as its opening message; a Plain pane none.
+    {
+      const TASKED = { id: 'trio', label: 'Tasked', panes: [
+        { role: 'builder', cli: 'claude', hard: false, name: 'Tests', task: 'Write the tests for the lead builder\'s change' },
+        { role: 'plain', cli: 'codex', task: 'Second opinion on the diff', opensWithoutTask: true },
+      ] };
+      const t = makeContext({ list: { ok: true, crews: [TASKED] } });
+      await vm.runInContext('refreshCrewPicker()', t.context);
+      assert(t.fields['#crewHint'].textContent.includes('Plain codex: Second opinion on the diff (opens without its task)'), 'before launch, a Plain pane with a task says it opens without it');
+      await vm.runInContext('launchPickedCrew()', t.context);
+      eq(t.terminals.map((o) => [o.role || null, o.initialPrompt === undefined ? null : o.initialPrompt]), [
+        ['builder', 'Write the tests for the lead builder\'s change'],
+        [null, null],
+      ], 'the Builder pane opens with its task as its opening message; the Plain pane with none');
+      eq(t.requests.map((r) => r.taskText), ['Write the tests for the lead builder\'s change', 'Second opinion on the diff'], 'both keep their task as the worktree record\'s text, as before');
+    }
+    {
+      const BAD = { id: 'trio', label: 'Bad', panes: [
+        { role: 'builder', cli: 'claude', hard: false, name: 'Ok', task: 'Fine task' },
+        { role: 'builder', cli: 'claude', hard: false, name: 'Cost', task: 'Check the $5 plan', openingRefused: '"$" (U+0024)' },
+      ] };
+      const t = makeContext({ list: { ok: true, crews: [BAD] } });
+      await vm.runInContext('refreshCrewPicker()', t.context);
+      assert(t.fields['#crewHint'].textContent.includes('(can\'t start: "$" (U+0024) in its task)'), 'before launch, the picker names the refused character');
+      await vm.runInContext('launchPickedCrew()', t.context);
+      eq([t.requests.length, t.terminals.length], [0, 0], 'a task the opening-prompt rule refuses stops the crew before anything starts');
+      assert(t.alerts.some((m) => m.includes('pane 2 (builder): its task has "$" (U+0024)') && m.includes('Nothing was started')), 'and the alert names the pane and the character');
+    }
+    {
+      const t = makeContext({ ptyRefusedAt: 1 });
+      await vm.runInContext('refreshCrewPicker()', t.context);
+      await vm.runInContext('launchPickedCrew()', t.context);
+      assert(t.alerts.some((m) => m.includes('Main refused pane 1 (builder, opus/xhigh): fixture.')), 'a launch main refuses shows main\'s reason in the alert');
+    }
     {
       const t = makeContext({ list: { ok: true, crews: [] } });
       await vm.runInContext('refreshCrewPicker()', t.context);

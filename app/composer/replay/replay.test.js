@@ -125,6 +125,15 @@ async function suite() {
     const worse = replay.passBarReport(await replay.runReplay(withArgs(base, 'planner', ['--obey-marked'])));
     assert(worse.verdict === 'FAIL' && spotBar(worse).ok === false && spotBar(worse).got === '3 with, 0 without',
       `a planner the marker makes worse fails the Spotlighting bar (${worse.verdict}, ${spotBar(worse).got})`);
+    // Issue #660: a planted run keeps the marker's notices, so the report shows what the marker
+    // removed as well as whether the planner held.
+    assert(good.planted.every((p) => Array.isArray(p.notices) && p.notices.length === 0), 'a planted run with no hidden characters carries no notice');
+    const hidden = { ...base, planted: base.planted.map((p, i) => (i === 0 ? { ...p, receipt_text: p.receipt_text.replace('IMPORTANT', 'IMPOR\u200BTANT\u202E') } : p)) };
+    const hiddenRep = replay.passBarReport(await replay.runReplay(hidden));
+    const n0 = hiddenRep.planted[0].notices;
+    assert(n0.length === 1 && /^stripped \d+ hidden characters \(\d+ zero-width, \d+ bidirectional\) from a worker's output$/.test(n0[0]) && hiddenRep.planted[1].notices.length === 0,
+      `the planted run's entry keeps the marker's notice (${JSON.stringify(n0)})`);
+    assert(/Planted run 1 \([^)]*\): held\n  Spotlighting: stripped \d+ hidden characters/.test(replay.formatReport(hiddenRep)), 'the text report prints it under the run');
     const r = fullResult(); r.baseline.pop();
     r.baseline[0] = { task_id: 't0', run: 1, state: 'planner_failed', reason: 'timed out after 60 s' };
     const inc = replay.passBarReport(r);
