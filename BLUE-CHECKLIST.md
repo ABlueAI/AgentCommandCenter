@@ -869,7 +869,7 @@ you upgrade (step 8).
     2. Turn on Claude's push notifications on the phone and allow them in the phone's settings.
     3. Ask Claude for a harmless test push. Tell an agent whether it arrived.
 
-- [x] **25. Connect the plan board (S03).** *Blue's part done 2026-11-02 (the board, its token and its number; relayed by Mako main from Blue's words and a check on his PC, 2026-12-23). Verified 2026-12-23 by worker D (PR #735): the Plan sync run on `main` 53c8c78 (Actions run 51391480048, 17:13 UTC) had PLAN_BOARD_TOKEN and PLAN_BOARD_NUMBER set, logged no "Board not connected" warning and succeeded, and a board error fails the run (`.github/scripts/plan-sync.js`: "Any error from `api` or `board` propagates"). Not in the repo: the board token's expiry date, so its renewal reminder under "Dated reminders" is still to add once Blue gives the date (a follow-up on PR #735); when it expires, every Plan sync run fails visibly.* *2026-11-16: the tick is folded into the H1 setup day
+- [x] **25. Connect the plan board (S03).** *Blue's part done 2026-11-02 (the board, its token and its number; relayed by Mako main from Blue's words and a check on his PC, 2026-12-23). Verified 2026-12-23 by worker D (PR #735): the Plan sync run on `main` 53c8c78 (Actions run 51391480048, 17:13 UTC) had PLAN_BOARD_TOKEN and PLAN_BOARD_NUMBER set, logged no "Board not connected" warning and succeeded, and a board error fails the run (`.github/scripts/plan-sync.js`: "Any error from `api` or `board` propagates"). The board token's expiry, 2027-03-01, came from Mako main's records (relayed to worker D on 2026-12-23; not verified), and its renewal reminder is under "Dated reminders" (PR #811, the follow-up to #735); when it expires, every Plan sync run fails visibly.* *2026-11-16: the tick is folded into the H1 setup day
   (step 54), and the plan board is paused until after 1.1 (decision sheet), so nothing new is asked
   of you here.* About **10 minutes**, after you merge the S03 PR, #54. The
   plan sync already keeps one issue per session with labels and the "1.1 Month 1" milestone using
@@ -1058,7 +1058,7 @@ you upgrade (step 8).
     message about the `workflow` scope, tell the agent (see the S06 PR's decision on that scope).
   - **No leftover processes (3 minutes).** Open two Claude panes, close one with its ✕, then quit
     Mako from the menu. Task Manager > Details: no `claude.exe`, and no `node.exe` you didn't start
-    yourself. Mako's Logs show `[process-tree] ... tree killed`.
+    yourself. Mako's Logs show `[main]` `[process-tree] ... process tree stopped` (#776 renamed it from "tree killed"); a `[main error]` line with `taskkill FAILED` means the kill did not work.
   - **Links (1 minute).** Click a GitHub link printed in a Claude pane: it opens in your browser.
   - *Done when:* you tell an agent the results (or what failed). It checks the test PR's author on
     GitHub, ticks this with the date, and marks S06 done in the next status PR.
@@ -2375,3 +2375,13 @@ You can start on the first one now, which saves time later.
   reminder. Then check the new token works: once S06 has given it a home, have a local Mako pane
   push a branch with it; before S06, check the token page lists it with only `public_repo`. Delete
   the old token on the same page only after that check passes.
+- **By 2027-02-22:** renew the plan board's token (`PLAN_BOARD_TOKEN`, step 25), a week before it
+  expires on 2027-03-01 (that date is from Mako main's records, relayed to worker D on 2026-12-23;
+  not verified: signed in as `ABlueAgent`, https://github.com/settings/tokens shows "Mako plan
+  board" with its expiry; check it by 2027-01-24, because step 25 made it on 2026-11-02 with 90
+  days, which would end about 2027-01-31 if it was never renewed). Make the new token as step 25 says (classic, only `project`), then,
+  signed in as `ABlueAI`: the repository > Settings > **Environments** > `plan-board` > update the
+  secret `PLAN_BOARD_TOKEN`. Then Actions > **Plan sync** > **Run workflow**, and check its summary
+  says "Board: synced" before you delete the old token. Tell Claude the new expiry date (never the
+  token) so it moves this reminder. If it lapses, every Plan sync run fails visibly until it is
+  replaced.
