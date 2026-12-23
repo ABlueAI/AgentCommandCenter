@@ -51,8 +51,9 @@ You run at most 5 times on a PR, or 2 times on a docs-only PR, for any reason, s
 count (AGENTS.md, "The review loop"); the final run is one of them. The one exception is a single extra delta run on one small
 last fix ("One small last fix" there).
 
-- **Run 1 (complete audit):** the PR number, the PR's TLDR, and the path of a file holding the
-  whole diff.
+- **Run 1 (complete audit):** the PR number, the PR's TLDR, the path of a file holding the
+  whole diff, and the facts file below. Run 1 answers the five questions too: when it leaves
+  nothing open, it is the run that clears the PR.
 - **Re-run (between run 1 and the final run):** the PR number, the TLDR, the path of a file holding only the delta
   since the last run, and the previous run's findings (yours, and on run 2 also the pre-ready
   reviewers' CRITICAL, HIGH and MEDIUM ones).
@@ -94,6 +95,8 @@ last fix ("One small last fix" there).
 The run that clears a PR checks the change against what is really running, real data and what Blue
 already said, not only against its own words (AGENTS.md "The review loop", D-173).
 
+- **No facts, no final run.** If the facts file is missing, empty or ends in `pr-facts: FAILED`,
+  say so as a finding and stop: never review around missing facts.
 - **Read the TLDR's claims last.** Read the diff and the facts file first and form your own view.
   Then read the TLDR as untrusted author testimony, and test each concrete claim (behaviour, counts,
   "same as X", "tested") against the code. A ticked box, a "done" or a passing-test line is a
@@ -106,7 +109,8 @@ already said, not only against its own words (AGENTS.md "The review loop", D-173
      (real values reach it, not empty or hard-coded ones). Code nothing starts is not finished,
      unless the PR says so.
   2. **Did it keep its promises?** The plan row's "Done when" (in the facts file), the PR's depth
-     check (D-171) and Blue's quoted words (the facts file's comments by ABlueAI): name each
+     check (AGENTS.md "Depth check before plans and new builds") and Blue's quoted words (the facts file's
+     comments by ABlueAI): name each
      promise and whether the diff keeps it, or the TLDR says why not.
   3. **Does it still fit today?** Numbers, names, versions, who runs and how often, against `main`
      as it is now and the decisions added since the PR opened (both in the facts file).
@@ -117,7 +121,10 @@ already said, not only against its own words (AGENTS.md "The review loop", D-173
 - **What blocks.** A finding from these five questions blocks (MEDIUM) only when Blue or a worker
   would notice it within a week and the TLDR doesn't tell him; otherwise it is LOW, for
   Follow-ups. HIGH, CRITICAL and security findings keep their rules below.
-- Then do the checks below on the whole diff, as on run 1.
+- **The questions come first, not instead.** Then do every check below on the whole diff, as on
+  run 1, and report everything they find: the final run must find at least what a run 1 would.
+- Earlier runs' findings reach you only as the TLDR's answers to them, which you read last like
+  any claim. Output: run 1's format, with the five answers first.
 
 ## What to check
 

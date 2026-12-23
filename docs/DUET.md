@@ -11,7 +11,7 @@ his rules. Two kinds of work:
   which does the work under AGENTS.md. Those sessions run on Blue's plan limits, which Blue accepts
   (D-153).
 
-The scheduled workers A, B and C (D-129) keep doing the hourly building, and the PR sweeper
+The scheduled workers (D-129; six now, "Mako worker A" to "F", Blue on #674, 2026-12-23: "Six workers run now, not three") keep doing the building, and the PR sweeper
 (docs/SWEEPER.md) keeps running. Duet never builds.
 
 AGENTS.md is the rulebook and wins over this page. This page changes no rule file. It adds one
@@ -188,8 +188,8 @@ Each morning, the Morning brief gives:
 - tell Duet "stop the foreman role" in its chat. It then keeps its day job and the credit work; or
 - tell Duet "stop the credit work". It then deletes its own credit-work tasks.
 
-Pausing the routines (the runner and the PR sweeper) is a full stop for the build (AGENTS.md
-"Deciding without asking"). Duet may not be able to see the routines, so Blue or the main chat
+Pausing the routines that start work (the six scheduled workers and the PR sweeper) is a full
+stop for the build (AGENTS.md "Deciding without asking"; docs/SWEEPER.md "Pause for a night"). Duet may not be able to see the routines, so Blue or the main chat
 also tells it to stop then; it then keeps only its day job.
 
 ## The instructions Blue pastes into Duet

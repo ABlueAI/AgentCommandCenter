@@ -123,7 +123,7 @@ the next number not used on `main` or by an open PR when the PR opens, and keeps
 Steps already on `main` are never renumbered by a PR after its first review. If two PRs still end
 up with the same number, the one that merges second renumbers only its own new step by merging
 `main`, never by force-pushing. When Blue decides
-something, append it to `docs/DECISIONS.md`. Merging a PR is how Blue approves a change to any of them.
+something, append it to `docs/DECISIONS.md`. Merging a PR is how Blue approves a change to any of the four masters.
 
 ## How work flows
 
@@ -264,7 +264,7 @@ something, append it to `docs/DECISIONS.md`. Merging a PR is how Blue approves a
      that way; if Codex still doesn't review, the builder goes on with Claude's review alone, without
      asking Blue: the PR is marked ready once step 5's other conditions hold, its line stays
      `NOT READY: no Codex pass (<reason>)` (hard rule 9), and a 🔴 line in its TLDR says so, so Blue
-     decides at the merge (builder's reading of D-090; docs/DECISIONS.md, 2026-11-25), unless
+     decides at the merge (builder's reading of D-090), unless
      Codex's quota is exhausted (next bullet). Never re-trigger it with a
      comment that writes Codex's handle.
    - **Codex's quota** (D-091; Blue, 2026-11-27: "yes continue to ready to merge with claude
@@ -375,7 +375,7 @@ Adopted 2026-10-21 (docs/DECISIONS.md, after docs-only PR #46 took 31 review run
     rank the reviewer gave it without the cap, and a CRITICAL one follows "How a CRITICAL finding
     is handled". This ranks the Claude reviewers' findings; Codex's findings still follow hard
     rule 9.
-  - **How a CRITICAL finding is handled** (builder's reading of D-090; docs/DECISIONS.md, 2026-11-25). The builder
+  - **How a CRITICAL finding is handled** (builder's reading of D-090). The builder
     doesn't wait for Blue to fix it: it fixes it in the next batch (or answers it with evidence if
     it thinks the finding is wrong) and re-runs the reviewer on that delta. It also tells Blue at
     once: it keeps it a draft (converting it back if it was ready), adds the `needs-blue`
@@ -406,12 +406,16 @@ Adopted 2026-10-21 (docs/DECISIONS.md, after docs-only PR #46 took 31 review run
   TLDR, the delta since the last run and the previous findings, and checks only those.
 - **The run that clears a PR is a full, fresh look** (D-173; Blue, 2026-12-22: "Yes, start both"):
   the whole diff on the final head, by an agent that saw no earlier run and none of the builder's
-  reasoning, given the TLDR and `node scripts/pr-facts.js <PR>` (`.claude/agents/pr-reviewer.md`,
-  "The final run"). It replaces the last delta run, within the caps below, never an extra run;
-  run 1 is it when it leaves nothing open. A commit that only merges `main` keeps it unless `main`
-  changed a file the PR changes. On a sensitive PR it runs beside the final security check. It
-  blocks only for what Blue or a worker would notice within a week and the TLDR doesn't tell him;
-  a high or security finding keeps its rule.
+  reasoning, given the TLDR and `node scripts/pr-facts.js <PR>` from `main`'s copy
+  (`.claude/agents/pr-reviewer.md`, "The final run"; if the script fails or prints nothing,
+  `NOT READY: facts not read (<its FAILED line>)`). It replaces the last delta run, within the
+  caps: run 1, which gets the same facts, clears a PR when it leaves nothing open; a clean delta
+  run is followed by the final run, or, with no run left, by "One small last fix". Earlier
+  findings reach it only as the TLDR's answers. A commit that only merges `main` keeps it unless
+  `main` changed a file the PR changes (stricter than "Merging `main`"). It applies wherever a PR
+  is marked ready or ready again, and beside a sensitive PR's final security check. It blocks
+  only for what Blue or a worker would notice within a week and the TLDR doesn't tell him; a high
+  or security finding keeps its rule.
 - **At most 5 runs per PR, 2 on a docs-only PR** (Blue, 2026-11-16), for any reason, including
   re-runs after merging `main`, apart from the one extra run in "One small last fix" below. A docs-only PR changes only Markdown (`.md`) files and touches no
   sensitive area ("Sensitive areas" below), so a change to this file, `CLAUDE.md`, `.claude/` or
@@ -511,8 +515,7 @@ any order.
   and once by hand when Blue tells his main chat that 3 or more PRs merged (never on a push to
   `main`: Blue removed that trigger on 2026-11-28), the PR sweeper (docs/SWEEPER.md) merges
   `main` into each conflicting `claude/` and `codex/` PR (Codex's, by D-092, Blue, 2026-11-27, as
-  docs/SWEEPER.md says) and clears every `waits-for-merge` wait whose blocker is merged or closed, so
-  builders don't need Blue to say "clear the wait on #N". Its Job E also moves a PR whose building
+  docs/SWEEPER.md says) and clears every `waits-for-merge` wait whose blocker is merged or closed. Its Job E also moves a PR whose building
   session has ended through its remaining builder steps to ready ("Who waits" above).
 
 ### Never
@@ -596,8 +599,7 @@ without a source.").
 
 ## Deciding without asking
 
-**Default go** (Blue, 2026-11-24; docs/DECISIONS.md, D-085): "Nothing moves until go" was a
-pre-build rule and no longer applies. Resolve questions yourself from the goal, this repo, the
+**Default go** (D-085): Resolve questions yourself from the goal, this repo, the
 plan, the decisions log, tests and official docs; build on the recommended default; and write each
 open question and assumption in the PR, with the default you took. Blue's merge approves them. A
 plan row needs no separate go from Blue: a row whose only blocker is his go is `READY`
@@ -759,7 +761,7 @@ account stays clear of GitHub's abuse detection.
   DeepSeek, Kimi and Doubao included. It is checked at the pin-and-scan step for every tool. A
   China-origin model named only in an upstream file Mako doesn't ship is not a fail; code Mako takes
   in has such references removed. A scanner whose analysis stage would call such a model runs in
-  static mode only (as SkillSpector did for S39, 2026-11-17). Only Blue makes an exception.
+  static mode only. Only Blue makes an exception.
 - Never paste loose code fragments into security-sensitive paths (IPC, PTY, credentials, validators);
   adopt whole, vetted libraries instead, or port a named part of one with its upstream tests, pinned
   and credited, as the FORK the OSS-first rule above allows (D-126).
@@ -826,7 +828,7 @@ account stays clear of GitHub's abuse detection.
   one fixer per branch at a time, each fix push followed by the usual Opus delta run (Blue,
   2026-11-27, D-092: "Yes, Claude fixes all"; docs/CODEX-BUILDER-LANE.md item 6). A Codex PR that changes
   anything under `.claude/`, `.github/` or `agent-roles/`, or AGENTS.md, CLAUDE.md,
-  docs/SWEEPER.md, docs/RUNNER.md, docs/CODEX-BUILDER-LANE.md or `scripts/brain.js`, goes to Blue instead of getting a
+  docs/SWEEPER.md, docs/RUNNER.md, docs/CODEX-BUILDER-LANE.md, `scripts/pr-facts.js` or `scripts/brain.js`, goes to Blue instead of getting a
   fix push or a `main` merge (docs/CODEX-BUILDER-LANE.md item 6). The fixer is the PR
   sweeper (docs/SWEEPER.md) or a Claude cloud session; Claude otherwise never pushes to a `codex/`
   branch. 
