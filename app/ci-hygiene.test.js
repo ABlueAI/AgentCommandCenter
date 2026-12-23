@@ -54,6 +54,29 @@ for (const [job, check] of [['app', 'App tests (Windows)'], ['pester', 'PowerShe
     `ci.yml job "${job}" is named "${check}"`);
 }
 
+// The e2e job keeps its screenshots and reports only when an earlier step of the job failed (Blue,
+// 2026-12-23: "yes, only save failures"), for 14 days, as the last step of the job, with no
+// permission added (the workflow stays contents: read). A missing folder is a warning, so a job that
+// failed before any picture was written shows only its real red step.
+process.stdout.write('\nthe e2e job keeps its pictures only when a step failed\n');
+{
+  const e2eJob = (ci.split(/^  e2e:\s*$/m)[1] || '').split(/^  [a-z][\w-]*:\s*$/m)[0];
+  const up = e2eJob.split(/^      - name: Keep the e2e pictures and reports\s*$/m)[1] || '';
+  const conds = [...up.matchAll(/^        if:\s*(.*?)\s*$/gm)].map((m) => m[1]);
+  assert(conds.length === 1 && conds[0] === '${{ failure() }}',
+    `the upload runs only when an earlier step failed: one "if: \${{ failure() }}" (found ${JSON.stringify(conds)})`);
+  assert(!/always\(\)|success\(\)|cancelled\(\)|\|\||!\s*failure/.test(conds.join(' ')),
+    'the upload never runs after a pass (no always(), success(), cancelled(), "||" or negated failure())');
+  assert(/^        uses: actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\.0\.2\s*$/m.test(up),
+    'the e2e job uploads with actions/upload-artifact pinned by the same SHA');
+  assert(/^          path: app\/e2e-artifacts\/\s*$/m.test(up) && /^          retention-days: 14\s*$/m.test(up),
+    'it uploads app/e2e-artifacts/ (where every e2e step writes) and keeps it 14 days');
+  assert(/^          name: e2e-artifacts\s*$/m.test(up) && /^          if-no-files-found: warn\s*$/m.test(up),
+    'the artifact is named e2e-artifacts, and a missing folder is a warning, not a second red step');
+  assert(!/^      - /m.test(up.split(/\r?\n/).slice(1).join('\n')), 'the upload is the e2e job\'s last step, after every step that writes pictures');
+  assert(!/^\s*permissions:/m.test(e2eJob) && /^permissions:\r?\n  contents: read\s*$/m.test(ci), 'no permission is added: the workflow stays contents: read');
+}
+
 const appJob = ci.split(/^  pester:\s*$/m)[0];
 const pesterJob = ci.slice(appJob.length);
 const pesterRunner = fs.readFileSync(path.join(repoRoot, 'scripts', 'run-pester.ps1'), 'utf8');

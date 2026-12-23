@@ -293,7 +293,7 @@ async function runScenario(s, opts) {
     // still adds can only add a failure to a scenario that has already failed.)
     if (ctx) ctx.cancelled = true;
     // Playwright names what it was waiting for on a later line ("waiting for locator(...)"), and puts
-    // its call log (Electron's stderr included) below that: CI keeps no artifacts, so print it here.
+    // its call log (Electron's stderr included) below that, which no screenshot shows, so print it here.
     const lines = String((e && e.message) || e).replace(/\u001b\[[0-9;]*m/g, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const waiting = lines.find((l) => /waiting for/.test(l));
     result.error = `threw: ${oneLine(e)}${waiting && waiting !== lines[0] ? ` [${waiting.slice(0, 200)}]` : ''}`;

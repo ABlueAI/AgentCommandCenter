@@ -117,7 +117,7 @@ jobs:
         run: node e2e/first-window-smoke.js --brain-tab --artifacts e2e-artifacts
       # Fix four: the four screen fixes in the real Mako (whole notes, the shark click, Finished
       # without gh, a crew pane's task), with made-up notes and agents; a picture of each goes to
-      # e2e-artifacts (app/e2e/screen-fixes.js).
+      # e2e-artifacts (app/e2e/screen-fixes.js), which the last step keeps only when a step failed.
       - name: Screen fixes (fix four)
         working-directory: app
         timeout-minutes: 6
@@ -128,6 +128,20 @@ jobs:
         working-directory: app
         timeout-minutes: 12
         run: node e2e/cut-checks.js --artifacts e2e-artifacts
+      # The e2e screenshots and reports, kept 14 days, only when an earlier step of this job failed
+      # (Blue, 2026-12-23: "yes, only save failures"); after a pass nothing is uploaded. Anyone can
+      # open them (a public repository): they show only each run's temporary profile and made-up test
+      # data. upload-artifact needs no permission beyond the job's. A job that failed before any step
+      # wrote a picture (npm ci, a negative control) has no folder: that is a warning here, so the step
+      # that really failed stays the only red one.
+      - name: Keep the e2e pictures and reports
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts
+          path: app/e2e-artifacts/
+          retention-days: 14
+          if-no-files-found: warn
 
   pester:
     name: PowerShell tests (Windows)

@@ -5,6 +5,11 @@ Adopted when Blue merges the PR that adds this file (plan row S61). Written from
 answers of 2026-11-23. Row numbers are docs/PLAN-1.1.md's; step numbers are BLUE-CHECKLIST.md's.
 Estimates are planning guesses unless marked measured.
 
+> **Read this first (2026-12-23, A1-8 in docs/audits/A1-scoped-audit-2026-12.md):** docs/PLAN-1.1.md's
+> order and status values win over anything here. The dates and estimates below were set before the
+> 1.1 build paused for the weekend priority on 2026-12-11 (D-128) and resumed on 2026-12-17
+> (D-150), and are not re-estimated.
+
 ## Units
 
 - **Build day:** one agent working one day, ending in one reviewed pull request ready to merge.
