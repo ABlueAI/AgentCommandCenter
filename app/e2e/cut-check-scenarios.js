@@ -664,12 +664,19 @@ const SCENARIOS = [
         fs.mkdirSync(dir, { recursive: true });
         fs.copyFileSync(exe, path.join(dir, `${name}.exe`));
       }
-      // The same lookup main makes, with the folders ctx.launch gives it: each tool must be a stub.
-      const lookup = helpers.createHelperPrograms({ env: Object.assign({}, process.env,
-        { USERPROFILE: ctx.paths.home, LOCALAPPDATA: ctx.paths.local, APPDATA: ctx.paths.appData, ProgramW6432: programRoot }) });
+      // The same lookup main makes, with the folders ctx.launch gives it (cut-checks.js, programRoot):
+      // each tool must be a stub, and Git must still be found outside the scenario's folder.
+      const env = Object.fromEntries(Object.entries(process.env)
+        .filter(([k]) => !/^(ProgramW6432|ProgramFiles|ProgramFiles\(x86\))$/i.test(k)));
+      Object.assign(env, { USERPROFILE: ctx.paths.home, LOCALAPPDATA: ctx.paths.local, APPDATA: ctx.paths.appData,
+        ProgramW6432: programRoot, ProgramFiles: programRoot, 'ProgramFiles(x86)': require('./cut-checks.js').programFiles64() });
+      const lookup = helpers.createHelperPrograms({ env });
       const found = stubs.map(([dir, name]) => [name, path.join(dir, `${name}.exe`), lookup.path(name)]);
       if (!ctx.check('Mako finds the stub copy of each Video Scout tool first', found.every(([, want, got]) => samePath(want, got)),
         JSON.stringify(found))) return;
+      const git = lookup.resolve('git');
+      if (!ctx.check('Mako still finds the real Git, outside the scenario folder', git.ok && !samePath(path.dirname(path.dirname(path.dirname(git.exe))), programRoot),
+        JSON.stringify(git))) return;
       const stubCalls = () => [claudeDir, ytDir, ffDir].flatMap((dir) => {
         const file = path.join(dir, 'video-stub.log');
         if (!fs.existsSync(file)) return [];

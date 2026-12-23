@@ -161,8 +161,10 @@ assert(covered.has(73), 'step 73 has a scenario');
   assert(stub.includes('\\"authMethod\\":\\"claude.ai\\"') && stub.includes('\\"subscriptionType\\":\\"max\\"'),
     'the stub claude reports a Claude.ai subscription, as Video Scout requires');
   const runner = read('app/e2e/cut-checks.js');
-  assert(/if \(lo\.programRoot\) \{[^}]*env\.ProgramW6432 = lo\.programRoot;/.test(runner),
-    'ctx.launch puts a scenario\'s programRoot first among the Program Files roots (ProgramW6432)');
+  assert(runner.includes("Object.assign(env, { ProgramW6432: lo.programRoot, ProgramFiles: lo.programRoot, 'ProgramFiles(x86)': real });"),
+    'ctx.launch puts a scenario\'s programRoot first among the Program Files roots and keeps the real one third');
+  assert(scout.run.toString().includes("ctx.check('Mako still finds the real Git, outside the scenario folder'"),
+    'step 73 checks before launching that the real Git is still found');
   assert(/ctx\.launch\(\{ tempDir: temp, programRoot \}\)/.test(scout.run.toString())
     && scout.run.toString().includes("ctx.check('Mako finds the stub copy of each Video Scout tool first'"),
     'step 73 launches with its own programRoot and checks each tool resolves to its stub before launching');

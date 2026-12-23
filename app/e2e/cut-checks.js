@@ -113,6 +113,12 @@ function loadElectron() {
 }
 
 // One scenario's world: its folders, its seeds, its launches and its checks.
+// The PC's 64-bit Program Files, read from this runner's own environment, whatever the spelling.
+function programFiles64() {
+  const get = (name) => { const k = Object.keys(process.env).find((x) => x.toUpperCase() === name.toUpperCase()); return k ? process.env[k] : ''; };
+  return get('ProgramW6432') || get('ProgramFiles');
+}
+
 function createContext(id, root, opts) {
   const paths = {
     root,
@@ -199,10 +205,13 @@ function createContext(id, root, opts) {
       }
       // A scenario may put its own folder first among the Program Files roots app/helper-programs.js
       // looks under (lo.programRoot, as ProgramW6432): a stub there wins over a tool installed on the
-      // PC, while ProgramFiles keeps finding the real Git. Any other spelling is removed first.
+      // PC. Windows gives a 64-bit child ProgramFiles from ProgramW6432 (CI on a3d4805: Git was then
+      // not found), so the real 64-bit Program Files goes in ProgramFiles(x86), the third root, and
+      // Git is still found. Any other spelling of the three names is removed first.
       if (lo.programRoot) {
-        for (const k of Object.keys(env)) if (/^ProgramW6432$/i.test(k)) delete env[k];
-        env.ProgramW6432 = lo.programRoot;
+        const real = programFiles64();
+        for (const k of Object.keys(env)) if (/^(ProgramW6432|ProgramFiles|ProgramFiles\(x86\))$/i.test(k)) delete env[k];
+        Object.assign(env, { ProgramW6432: lo.programRoot, ProgramFiles: lo.programRoot, 'ProgramFiles(x86)': real });
       }
       // A scenario that draws the shark asks for Chromium's software WebGL (isolated-profile.js).
       if (lo.softwareGl) env.MAKO_E2E_SOFTWARE_GL = '1'; else delete env.MAKO_E2E_SOFTWARE_GL;
@@ -371,4 +380,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, verdict, oneLine, createContext, runScenario, PRELOAD };
+module.exports = { programFiles64, parseArgs, verdict, oneLine, createContext, runScenario, PRELOAD };
