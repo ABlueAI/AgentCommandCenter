@@ -5,6 +5,7 @@ const $ = (sel) => document.querySelector(sel);
 const state = { repo: '', githubUrl: '', worktrees: [], chosenRole: 'builder', chosenCli: 'claude', hardTask: false, theme: 'obsidian', ttsVoice: '', ttsSpeed: 1, videoModel: 'gemini-2.5-flash-lite', mediaResolution: 'MEDIUM', analysisMode: 'transcript', authority: window.ccAuthorityChoice.DEFAULT_LEVEL };
 // S73: the selected repo's cached pull-request data, and which agent-list groups are open.
 state.agentPrs = null;
+state.agentPrsNote = ''; // fix four, item 3: why PR data is incomplete, shown atop the agent list
 state.agentGroupsOpen = new Set();
 const pendingPreferenceSaves = new Map();
 const preferenceSaveErrors = new Map();
@@ -2230,6 +2231,10 @@ function startShark(shape) {
         host: brainStage.sharkHost, shape,
         onError: (kind) => { if (sharkClock) sharkClock.fail(kind); else sharkFailed(kind); },
         onView: () => { if (sharkClock) sharkClock.start(); },
+        // S82: a click on the shark's body opens "What Mako knows", through brain-stage.js's
+        // isBlueClick check, the same way the Mako button does.
+        onSharkClick: (e) => brainStage.sharkClicked(e),
+        log: (line) => appendLog(line),
       });
     } catch (e) {
       const reason = refusalKind(e, 'renderer-failed');
@@ -3045,6 +3050,7 @@ async function onRepoChange(repo) {
     state.githubUrl = '';
     state.worktrees = [];
     state.agentPrs = null;
+    state.agentPrsNote = '';
     agentRefreshFailedFor = '';
     renderAgents();
   }
@@ -3179,7 +3185,12 @@ function requestAgentPrs(repo) {
     if (prs) { agentPrsSeen.add(repo); if (agentPrsUnavailableFor === repo) agentPrsUnavailableFor = ''; }
     else agentPrsUnavailableFor = repo;
     if (repo !== state.repo) return;
-    if (prs === state.agentPrs || (!prs && !state.agentPrs)) return;
+    // Fix four, item 3: what main could not read (no gh, no git history, GitHub not readable) is one
+    // plain line at the top of the agent list, not only in Logs.
+    const note = res && typeof res.note === 'string' ? res.note.slice(0, 300) : '';
+    const noteChanged = note !== state.agentPrsNote;
+    state.agentPrsNote = note;
+    if (!noteChanged && (prs === state.agentPrs || (!prs && !state.agentPrs))) return;
     state.agentPrs = prs;
     scheduleAgentRender();
   }).catch((e) => {
@@ -3328,6 +3339,15 @@ function renderAgentList() {
   const oldLive = list.querySelector('.agent-live');
   const keepScroll = oldLive ? oldLive.scrollTop : 0;
   list.innerHTML = '';
+  if (state.agentPrsNote) {
+    // Text from main, set as text (never HTML).
+    const gap = document.createElement('div');
+    gap.className = 'agent-prs-note muted';
+    gap.id = 'agentPrsNote';
+    gap.setAttribute('role', 'status');
+    gap.textContent = state.agentPrsNote;
+    list.appendChild(gap);
+  }
   const AL = window.ccAgentList;
   const model = agentListModel();
   const live = document.createElement('div');
@@ -4498,7 +4518,9 @@ async function createAgent() {
 // the pane's terminal is opened (and, when `waitForStart` is set, main has acknowledged its PTY),
 // false after saying why in Logs and an alert, or (with `waitForStart`) 'unconfirmed' when main gave
 // no answer within 60 seconds.
-async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText, waitForStart }) {
+// A crew's Builder pane passes `initialPrompt` (its task, its opening message) and `onRefused`, which
+// hears main's refusal reason; the dialog's own launch passes neither and is unchanged.
+async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name: input, taskText: agentTaskText, waitForStart, initialPrompt, onRefused }) {
   const meta = role !== 'plain' ? ROLES[role] : null;
   const opened = (opts) => {
     if (!waitForStart) { openInAppTerminal(opts); return true; }
@@ -4513,6 +4535,7 @@ async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name:
       }, 60000);
       const onStarted = (res) => {
         const ok = !!(res && res.ok === true);
+        if (!ok && typeof onRefused === 'function') onRefused(res && typeof res.error === 'string' ? res.error : 'refused');
         if (settled) appendLog(`[agent] the pane in ${opts.worktree} answered after its 60-second wait: ${ok ? 'started' : 'refused'}\n`);
         settle(ok);
       };
@@ -4556,7 +4579,7 @@ async function launchWorktreeAgent({ repo, role, cli: chosenCli, hardTask, name:
   const model = hardTask ? 'opus' : undefined;
   const effort = hardTask ? 'xhigh' : undefined;
   appendLog('[TIMING] createAgent: openInAppTerminal (builder)\n');
-  return opened({ worktree: res.worktree, role, cli: 'claude', model, effort, title: `${meta.label} · ${input || agentTaskText || res.id || 'agent'}` });
+  return opened({ worktree: res.worktree, role, cli: 'claude', model, effort, initialPrompt, title: `${meta.label} · ${input || agentTaskText || res.id || 'agent'}` });
 }
 
 
@@ -4570,9 +4593,12 @@ let crewRefreshSeq = 0;    // only the newest crew list read fills the picker
 function crewLauncherNow() {
   if (!crewLauncher) {
     crewLauncher = window.ccLaunchCrew.createCrewLauncher({
-      launchOne: (pane) => launchWorktreeAgent({
+      // Fix four, item 4: a Builder pane gets its task as its opening message (main's pty-start checks
+      // it with opening-prompt.js); a Plain pane can't take one, so it gets none.
+      launchOne: (pane, onRefused) => launchWorktreeAgent({
         repo: crewRepo, role: pane.role, cli: pane.cli, hardTask: pane.hard === true,
-        name: pane.name, taskText: pane.task, waitForStart: true,
+        name: pane.name, taskText: pane.task, waitForStart: true, onRefused,
+        initialPrompt: pane.role === 'builder' && pane.task ? pane.task : undefined,
       }),
       refuseStart: (what) => !!(pauseAll && pauseAll.refuseStart(what)),
       log: appendLog,
@@ -4635,9 +4661,12 @@ async function launchPickedCrew() {
   crewRepo = state.repo;
   const result = await crewLauncherNow().run(crew);
   if (result.ok) return;
-  if (result.reason === 'pane-failed') {
+  if (result.reason === 'opening-refused') {
+    alert(`The crew "${crew.label}" did not start: ${result.detail}. Nothing was started. Change that task in crew-presets.json (docs/CREW-PRESETS.md).`);
+  } else if (result.reason === 'pane-failed') {
     alert(`The crew "${crew.label}" stopped after ${result.started} of ${crew.panes.length} panes. `
-      + `Not started: ${result.notStarted.join(', ')}. See Logs for why.`);
+      + `Not started: ${result.notStarted.join(', ')}. `
+      + (result.refusal ? `Main refused ${result.notStarted[0]}: ${result.refusal}.` : 'See Logs for why.'));
   } else if (result.reason === 'pane-unconfirmed') {
     alert(`The crew "${crew.label}" stopped: main did not confirm that ${result.notStarted[0]} started within `
       + `60 seconds, so it may still be running. Check its pane before starting it again. `

@@ -15,6 +15,28 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { validateDisplayName, validateTaskText, hasControlOrBidi } = require('./task-name');
+// Fix four, item 4: a Builder pane's task is its opening message, so it must pass the one rule for an
+// opening prompt (opening-prompt.js, a security path: never widened here). A task it refuses is not
+// a bad file: the crew is listed, and its check names the pane and the first character it refuses,
+// before anything starts (launch-crew.js).
+const { isSafeOpeningPrompt } = require('./opening-prompt');
+// The first character of `text` the opening-prompt rule refuses, as '"$" (U+0024)', or null. Found by
+// asking the rule itself about each longer start of the text (the rule holds for every start of a
+// text it allows), so this never keeps a second copy of the allowed characters.
+function refusedOpeningChar(text) {
+  if (isSafeOpeningPrompt(text)) return null;
+  const chars = Array.from(text);
+  let start = '';
+  for (let i = 0; i < chars.length; i++) {
+    start += chars[i];
+    if (!isSafeOpeningPrompt(start)) {
+      const c = chars[i];
+      const code = c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
+      return `${c === ' ' ? 'a space' : `"${c}"`} (U+${code})${i === 0 ? ' at the start' : ''}`;
+    }
+  }
+  return 'its length'; // within task-name's own cap this can't happen; said, never hidden
+}
 
 const FILE = 'crew-presets.json';
 const MAX_FILE_BYTES = 64 * 1024;
@@ -81,6 +103,13 @@ function checkPane(raw) {
     const check = validateTaskText(raw.task);
     if (!check.ok) return refuse(REASON.PANE_TASK_INVALID);
     pane.task = check.taskText;
+    if (pane.role === 'builder') {
+      const refused = refusedOpeningChar(pane.task);
+      if (refused) pane.openingRefused = refused;
+    } else {
+      // A plain pane can't take an opening message (main's pty-start refuses one for a plain CLI).
+      pane.opensWithoutTask = true;
+    }
   }
   return { ok: true, pane };
 }
@@ -155,6 +184,7 @@ function createCrewPresets({ settingsDir }) {
 }
 
 module.exports = {
+  refusedOpeningChar,
   FILE, MAX_FILE_BYTES, MAX_CREWS, MAX_PANES, MAX_LABEL_LEN, ID_PATTERN, ROLES, PLAIN_CLIS, REASON,
   parseCrews, loadCrews, createCrewPresets,
 };

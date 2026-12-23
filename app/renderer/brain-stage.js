@@ -546,15 +546,19 @@
     const sharkNote = h(doc, 'span', 'mk-meta mk-shark-note', 'Loading the shark\'s shape', { id: 'makoSharkNote', role: 'status' });
     shark.appendChild(sharkNote);
     shark.disabled = true;
-    // S82: with an onShark handler, the shark opens "What Mako knows" (V9), on Blue's own click only.
+    // S82: with an onShark handler, the shark opens "What Mako knows" (V9), on Blue's own click only:
+    // the Mako button (the keyboard way) and a click on the shark's body in the canvas, which
+    // shark-renderer.js hands to sharkClicked below. Both go through the same isBlueClick check.
+    const sharkClicked = (e) => {
+      if (typeof d.onShark !== 'function' || !isBlueClick(e)) return false;
+      try { d.onShark(e); } catch { log('[brain] REFUSED: "What Mako knows" did not open (knows-open-failed)\n'); return false; }
+      return true;
+    };
     if (typeof d.onShark === 'function') {
       shark.disabled = false;
       shark.setAttribute('title', 'What Mako knows');
       shark.setAttribute('aria-controls', 'makoKnows');
-      shark.addEventListener('click', (e) => {
-        if (!isBlueClick(e)) return;
-        try { d.onShark(e); } catch { log('[brain] REFUSED: "What Mako knows" did not open (knows-open-failed)\n'); }
-      });
+      shark.addEventListener('click', sharkClicked);
     }
     field.appendChild(shark);
     const countsLine = h(doc, 'p', 'mk-meta mk-stage-counts', '', { id: 'makoStageCounts' });
@@ -974,7 +978,7 @@
         return valid;
       },
       state: () => ({ tasks: st.tasks.slice(), mode: st.mode, expanded: st.expanded, focusId: st.focusId, paused: st.paused, findHits: st.findHits.slice(), notice: st.notice, marks: new Map(st.marks), daily: st.daily ? st.daily.slice() : null }),
-      root, sharkHost, convoLogHost, knowsHost,
+      root, sharkHost, convoLogHost, knowsHost, sharkClicked,
     };
   }
 
