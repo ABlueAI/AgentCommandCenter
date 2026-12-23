@@ -186,6 +186,11 @@ function createContext(id, root, opts) {
       });
       delete env.Path;
       delete env.ELECTRON_RUN_AS_NODE;
+      // A scenario may move the temp folders into its own folder (lo.tempDir), so main's new-agent,
+      // which refuses a worktree folder inside the temp folder, can create worktrees there.
+      if (lo.tempDir) { fs.mkdirSync(lo.tempDir, { recursive: true }); env.TEMP = lo.tempDir; env.TMP = lo.tempDir; env.TMPDIR = lo.tempDir; }
+      // A scenario that draws the shark asks for Chromium's software WebGL (isolated-profile.js).
+      if (lo.softwareGl) env.MAKO_E2E_SOFTWARE_GL = '1'; else delete env.MAKO_E2E_SOFTWARE_GL;
       if (lo.fakeMedia) env.MAKO_E2E_FAKE_MEDIA = '1'; else delete env.MAKO_E2E_FAKE_MEDIA;
       if (claudeLog) env.MAKO_E2E_CLAUDE_LOG = claudeLog; else delete env.MAKO_E2E_CLAUDE_LOG;
       const args = ['-r', PRELOAD, APP_DIR];
@@ -351,4 +356,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, verdict, oneLine, createContext, PRELOAD };
+module.exports = { parseArgs, verdict, oneLine, createContext, runScenario, PRELOAD };
