@@ -9,6 +9,7 @@ const { pathToFileURL } = require('url');
 const fs = require('fs');
 const helpers = require('./helper-programs');
 const gitHardening = require('./git-hardening');
+const ghHardening = require('./gh-hardening');
 const crypto = require('crypto');
 const os = require('os');
 const pty = require('@lydell/node-pty'); // prebuilt ConPTY — powers in-app terminals
@@ -1671,6 +1672,19 @@ const AGENT_PR_LIMIT = 1000;
 const AGENT_PR_MAX_BUFFER = 16 * 1024 * 1024;
 const agentPrCache = new Map(); // folderKey(repo) -> { at, promise }
 const AGENT_PR_FIELDS = 'number,title,state,isDraft,headRefName,headRefOid,isCrossRepository';
+// github.com/OWNER/NAME from the repo's origin, read with hardened git. A git failure keeps its own
+// code and words; an origin that is not a github.com repository is refused as origin-not-github (the
+// URL itself is never logged: it can hold a credential).
+async function agentPrsRepo(repo) {
+  const origin = await runHelper('git', ['remote', 'get-url', 'origin'],
+    { cwd: repo, env: gitHardening.gitEnv(process.env), windowsHide: true, timeout: 30000 });
+  const pinned = ghHardening.pinnedRepo(origin);
+  if (!pinned) {
+    throw Object.assign(new Error('origin-not-github'),
+      { code: 'origin-not-github', stderrExcerpt: 'the origin remote is not a github.com repository, so gh is not run' });
+  }
+  return pinned;
+}
 // The first field of a gh entry that is not as expected, or null when the entry is well formed.
 function prEntryProblem(p) {
   if (!p || typeof p !== 'object' || Array.isArray(p)) return 'entry';
@@ -1692,9 +1706,9 @@ const agentPrsGapSaid = new Map(); // folderKey(repo) -> the fallback's gap last
 async function fetchAgentPrs(repo) {
   let out;
   try {
-    out = await runHelper('gh', ['pr', 'list', '--state', 'all', '--limit', String(AGENT_PR_LIMIT),
-      '--json', AGENT_PR_FIELDS],
-    { cwd: repo, windowsHide: true, timeout: 30000, maxBuffer: AGENT_PR_MAX_BUFFER });
+    // Issue #731: gh is pinned to the origin's github.com repository and runs hardened, outside the repo.
+    out = await runHelper('gh', ghHardening.prListArgs(await agentPrsRepo(repo), AGENT_PR_LIMIT, AGENT_PR_FIELDS),
+      { cwd: ghHardening.prListCwd(), env: ghHardening.ghEnv(process.env), windowsHide: true, timeout: 30000, maxBuffer: AGENT_PR_MAX_BUFFER });
   } catch (error) {
     const why = `${helperError(error)}${helperDetail(error)}`;
     if (agentPrsGhSaid.get(folderKey(repo)) !== why) {
