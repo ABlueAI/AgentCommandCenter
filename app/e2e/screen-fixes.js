@@ -47,7 +47,9 @@ const SCENARIO = {
       fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
       await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, name), timeout: 10000 });
     };
-    const git = (args, cwd) => require('child_process').execFileSync('git', ['-c', 'user.name=mako-e2e', '-c', 'user.email=mako-e2e@invalid', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    // Through Mako's shared process boundary (absolute path, no shell), as cut-checks.js runs git.
+    const helpers = require('../helper-programs.js');
+    const git = (args, cwd) => String(helpers.execFileSync(helpers.path('git'), ['-c', 'user.name=mako-e2e', '-c', 'user.email=mako-e2e@invalid', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })).trim();
     const calls = ctx.installClaudeStub();
     // Item 3's repository: an agent's worktree with a commit of its own, merged into main by a
     // GitHub-style merge commit, and origin/main moved there as a fetch would. A fresh worktree cut
@@ -78,6 +80,17 @@ const SCENARIO = {
         { role: 'plain', cli: 'claude', name: 'Plain', task: 'A plain pane task' },
       ] }] });
     ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo, vaultDir: vault, authority: 'medium' });
+    // A Builder pane runs the deployed builder role, as on Blue's PC: deploy the roles into the
+    // scenario's own profile with scripts/sync-roles.ps1, as cut-check-scenarios.js's page-reader
+    // scenario does (Windows only, like item 4).
+    if (process.platform === 'win32') {
+      const script = path.join(__dirname, '..', '..', 'scripts', 'sync-roles.ps1');
+      const r = helpers.spawnSync(helpers.path('powershell'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
+        { encoding: 'utf8', timeout: 60000, windowsHide: true, env: Object.assign({}, process.env, { USERPROFILE: ctx.paths.home }) });
+      ctx.check('4: sync-roles.ps1 deployed the builder role into the scenario profile',
+        r.status === 0 && fs.existsSync(path.join(ctx.paths.home, '.claude', 'agents', 'builder.md')),
+        `exit ${r.status}: ${String(r.stderr || r.stdout || (r.error && r.error.message) || '').slice(0, 300)}`);
+    }
 
     const m = await ctx.launch({ tempDir: path.join(ctx.paths.root, 'tmp'), softwareGl: true });
 
