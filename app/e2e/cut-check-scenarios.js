@@ -58,7 +58,10 @@ const EXPECTED_MAIN_ERRORS = [/^\[main error\] \[audio-permission\] denied check
 // selected. A test profile has no gh sign-in, so Mako says so once per repository by design (the
 // failure is cached for 5 minutes) and the list works without it. Only that exact line is excused,
 // and only once per repository: a repeat is reported by mainErrors() like any other line.
-const NO_PR_DATA = /^\[main error\] \[TIMING \+\d+ms\] agent-prs: GitHub PR data unavailable for ([^\s()]+) \([^\r\n]*\); the agent list shows branches and marks nothing finished or ready for review$/;
+// A test profile has no gh sign-in, and its repositories have no origin on github.com: main says once
+// per repository what of the PR data it could not read (fix four, item 3, main.js fetchAgentPrsWithoutGh).
+// Only the reason a test repository gives (no fetched default branch, GitHub unreachable) is excused.
+const NO_PR_DATA = /^\[main error\] \[TIMING \+\d+ms\] agent-prs: PR data for ([^\s()]+) is incomplete: [^\r\n]* \(git: (?:ok|no-default-branch, [^;\r\n]*); GitHub: network-error\)$/;
 // Wait until at least `count` links were handed to the stub (or 5 seconds pass), and return them all.
 async function waitForOpened(opened, count) {
   const end = Date.now() + 5000;
@@ -674,7 +677,7 @@ const SCENARIOS = [
 
       const repo = ctx.repo('alpha');
       ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo });
-      const m = await ctx.launch({ temp });
+      const m = await ctx.launch({ tempDir: temp });
       // os.tmpdir() reads TEMP and TMP, as app.getPath('temp') does; require isn't a global there.
       const tmpdir = await m.app.evaluate(({ app }) => app.getPath('temp'));
       ctx.check('the copy uses the scenario\'s own temporary folder', samePath(tmpdir, temp), tmpdir);
@@ -737,8 +740,9 @@ const SCENARIOS = [
       ctx.check('the pane is gone', panes === 0, `${panes} pane(s)`);
       ctx.check('nothing was sent to Claude (claude ran only for its sign-in check)',
         stubCalls().filter((c) => c.name === 'claude').every((c) => /\bauth status --json\b/.test(c.args)), JSON.stringify(stubCalls()));
-      // main's timing log (tlog) writes every line as a [main error] line, the successful tree kill
-      // too. That one line, for one pane, is what closing the pane should log; nothing else is excused.
+      // The successful tree kill shows as a [main error] line because its text holds the word
+      // "killed", which Logs count as an error word (issue #776). That one line, for one pane, is what
+      // closing the pane should log; nothing else is excused.
       const KILLED = /^\[main error\] \[TIMING \+\d+ms\] \[process-tree\] pane close: tree killed for 1 pane\(s\)$/;
       const log = await m.log();
       ctx.check('Logs say the downloader\'s process tree was killed, once ("[process-tree] pane close: tree killed for 1 pane(s)")',

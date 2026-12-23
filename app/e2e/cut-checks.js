@@ -188,12 +188,17 @@ function createContext(id, root, opts) {
       });
       delete env.Path;
       delete env.ELECTRON_RUN_AS_NODE;
-      // A scenario may give the copy its own temporary folder (os.tmpdir() reads TEMP and TMP on
-      // Windows, TMPDIR elsewhere), so it can check what the copy leaves there. Issue #388.
-      if (lo.temp) {
+      // A scenario may move the temp folders into its own folder (lo.tempDir): main's new-agent,
+      // which refuses a worktree folder inside the temp folder, can then create worktrees there, and
+      // a scenario can check what the copy leaves there (issue #388). os.tmpdir() reads TEMP and TMP
+      // on Windows, TMPDIR elsewhere; any other spelling of those names is removed first.
+      if (lo.tempDir) {
+        fs.mkdirSync(lo.tempDir, { recursive: true });
         for (const k of Object.keys(env)) if (/^(TEMP|TMP|TMPDIR)$/i.test(k)) delete env[k];
-        Object.assign(env, { TEMP: lo.temp, TMP: lo.temp, TMPDIR: lo.temp });
+        Object.assign(env, { TEMP: lo.tempDir, TMP: lo.tempDir, TMPDIR: lo.tempDir });
       }
+      // A scenario that draws the shark asks for Chromium's software WebGL (isolated-profile.js).
+      if (lo.softwareGl) env.MAKO_E2E_SOFTWARE_GL = '1'; else delete env.MAKO_E2E_SOFTWARE_GL;
       if (lo.fakeMedia) env.MAKO_E2E_FAKE_MEDIA = '1'; else delete env.MAKO_E2E_FAKE_MEDIA;
       if (claudeLog) env.MAKO_E2E_CLAUDE_LOG = claudeLog; else delete env.MAKO_E2E_CLAUDE_LOG;
       const args = ['-r', PRELOAD, APP_DIR];
@@ -359,4 +364,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, verdict, oneLine, createContext, PRELOAD };
+module.exports = { parseArgs, verdict, oneLine, createContext, runScenario, PRELOAD };
