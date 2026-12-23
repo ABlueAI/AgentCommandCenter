@@ -219,7 +219,13 @@
       const t = now();
       const second = pending !== null || t - lastUp < dblMs;
       cancel();
-      press = { x: e.clientX, y: e.clientY, t, second };
+      press = { x: e.clientX, y: e.clientY, t, second, moved: false };
+    }
+    // Every move while pressed: once the pointer has gone past `slop`, this press is a drag for good,
+    // even if it comes back near where it started before the release.
+    function move(e) {
+      if (!press || !e || press.moved) return;
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > slop) press.moved = true;
     }
     // The release decides whether this press was a tap on the shark's body.
     function up(e) {
@@ -230,7 +236,7 @@
       const t = now();
       lastUp = t;
       if (p.second) return false;                                                    // a double-click
-      if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > slop || t - p.t > holdMs) return false; // a drag or a hold
+      if (p.moved || Math.hypot(e.clientX - p.x, e.clientY - p.y) > slop || t - p.t > holdMs) return false; // a drag or a hold
       let onShark = false;
       try { onShark = d.hit(e.clientX, e.clientY) === true; } catch (err) { hitFailed(err); onShark = false; }
       armed = onShark;                                                                // false: empty water
@@ -251,7 +257,7 @@
     function cancelPress() { press = null; armed = false; }
     function dblclick() { cancel(); press = null; armed = false; }
     function over(x, y) { try { return d.hit(x, y) === true; } catch (err) { hitFailed(err); return false; } }
-    return { down, up, click, cancelPress, dblclick, over, pending: () => pending !== null };
+    return { down, move, up, click, cancelPress, dblclick, over, pending: () => pending !== null };
   }
 
   return {

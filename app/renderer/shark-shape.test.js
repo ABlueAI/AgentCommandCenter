@@ -171,6 +171,8 @@ process.stdout.write('\nloader: a bad or missing file falls back to the last goo
       t += 1000; tap.down(ev(150, 120)); t += 200; tap.up(ev(190, 140)); tap.click(ev(190, 140)); run();
       eq(taps.length, 1, 'a drag that turns the shark does not');
       t += 1000; tap.down(ev(150, 120)); t += 900; tap.up(ev(150, 120)); tap.click(ev(150, 120)); run();
+      t += 1000; tap.down(ev(150, 120)); t += 50; tap.move(ev(190, 140)); t += 50; tap.move(ev(152, 121)); t += 50; tap.up(ev(152, 121)); tap.click(ev(152, 121)); run();
+      eq(taps.length, 1, 'an out-and-back drag (past the slop, back near the start) does not open it');
       eq(taps.length, 1, 'a long press does not');
       t += 1000; click(150, 120, { isTrusted: false }); run();
       eq(taps.length, 1, 'a click from code (not isTrusted) does not');
@@ -192,7 +194,7 @@ process.stdout.write('\nloader: a bad or missing file falls back to the last goo
     }
     const R = fs.readFileSync(path.join(__dirname, 'shark-renderer.js'), 'utf8');
     assert(/createSharkTap\(\{\s*hit: onShark, onTap: \(e\) => d\.onSharkClick\(e\)/.test(R), 'the renderer wires the tap to its raycast hit test and onSharkClick');
-    assert(/canvas\.addEventListener\('pointerup', e => tap\.up\(e\)\)/.test(R) && /canvas\.addEventListener\('click', e => tap\.click\(e\)\)/.test(R) && /canvas\.addEventListener\('dblclick', \(\) => tap\.dblclick\(\)\)/.test(R), 'it hears the canvas\'s release, click and double-click');
+    assert(/canvas\.addEventListener\('pointerup', e => tap\.up\(e\)\)/.test(R) && /tap\.move\(e\)/.test(R) && /canvas\.addEventListener\('click', e => tap\.click\(e\)\)/.test(R) && /canvas\.addEventListener\('dblclick', \(\) => tap\.dblclick\(\)\)/.test(R), 'it hears the canvas\'s release, click and double-click');
     assert(/classList\.toggle\('mk-shark-over'/.test(R), 'it shows a hand over the shark');
     const A = fs.readFileSync(path.join(__dirname, 'app.js'), 'utf8');
     assert(/onSharkClick: \(e\) => brainStage\.sharkClicked\(e\)/.test(A), 'app.js hands the click to brain-stage.js\'s sharkClicked (its isBlueClick check)');
