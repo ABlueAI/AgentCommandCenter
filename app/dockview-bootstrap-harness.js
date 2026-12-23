@@ -122,7 +122,11 @@ function summarize() {
 // report after the first, named one. dockview-app-harness.js has the same guard.
 let emitted = false;
 function emit(payload, code) {
-  if (emitted) return;
+  if (emitted) {
+    // Kept off stdout, so the first report stays the only one there, but never dropped silently.
+    process.stderr.write(`[harness] later report not written: stage=${JSON.stringify(payload && payload.stage)} error=${JSON.stringify(payload && payload.error)}\n`);
+    return;
+  }
   emitted = true;
   process.stdout.write(JSON.stringify(payload, null, 2) + '\n');
   app.exit(code);

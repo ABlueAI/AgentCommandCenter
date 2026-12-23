@@ -1,7 +1,8 @@
 # Audit — App-Gate Reliability
 
 Status: **CLOSED** (2026-12-23, issue #765: AGR-1 fixed, AGR-2 closed as no longer reproducing;
-see each entry)
+see each entry). Later sections (AGR-3 and the review tails) keep their original wording, where
+AGR-1 and AGR-2 "remain OPEN" as of 2026-08.
 Opened: 2026-08-21
 Base: `e0d9e5347c29cf43d854a8c0272b838790fd4da1` (`main == origin/main`), tree
 `63b3777df4caf81d58bdac02db18b7ccf4db671d`, `app` tree

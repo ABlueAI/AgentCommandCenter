@@ -31,20 +31,30 @@ function objectEnd(text, start) {
   return -1;
 }
 
-// Finds every top-level JSON object in the text that parses, in order. A '{' that doesn't start
-// a parseable object (a log line such as "{ braces }") is skipped, and the scan goes on from the
-// next character. Returns { reports, error }: error says why nothing was found, else null.
+// A candidate report is a '{' at the start of the text or of a line: both harnesses write their
+// report with JSON.stringify(payload, null, 2), so its own '{' starts a line and every nested one
+// is indented. Starting only there means a report cut short (stdout truncated by a timeout or
+// maxBuffer) is never replaced by one of its nested objects, and the scan stays linear-ish.
+function nextCandidate(s, from) {
+  let i = s.indexOf('{', from);
+  while (i > 0 && s[i - 1] !== '\n') i = s.indexOf('{', i + 1);
+  return i;
+}
+
+// Finds every top-level JSON object in the text that parses, in order. A candidate that doesn't
+// parse (a log line such as "{ braces }", or an unclosed report) is skipped for the next
+// line-start '{'. Returns { reports, error }: error says why nothing was found, else null.
 function parseHarnessReports(text) {
   const s = String(text == null ? '' : text);
   const reports = [];
   let lastError = null;
-  let i = s.indexOf('{');
+  let i = nextCandidate(s, 0);
   while (i >= 0) {
     const end = objectEnd(s, i);
     if (end < 0) {
       // An unclosed '{' in a log line must not hide a whole report after it.
       lastError = lastError || `an object starting at position ${i} never closes`;
-      i = s.indexOf('{', i + 1);
+      i = nextCandidate(s, i + 1);
       continue;
     }
     let parsed;
@@ -53,14 +63,10 @@ function parseHarnessReports(text) {
       parsed = JSON.parse(s.slice(i, end));
       ok = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed);
     } catch (e) {
-      lastError = (e && e.message) || String(e);
+      lastError = lastError || (e && e.message) || String(e);
     }
-    if (ok) {
-      reports.push(parsed);
-      i = s.indexOf('{', end);
-    } else {
-      i = s.indexOf('{', i + 1);
-    }
+    i = nextCandidate(s, ok ? end : i + 1);
+    if (ok) reports.push(parsed);
   }
   return { reports, error: reports.length ? null : (lastError || (s.trim() ? 'no JSON object in the output' : 'no output')) };
 }

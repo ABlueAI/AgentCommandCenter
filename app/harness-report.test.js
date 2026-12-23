@@ -32,7 +32,8 @@ process.stdout.write('\ntwo reports: the first, named failure is kept\n');
 {
   let oldThrew = false;
   try { oldSlice(TWO); } catch { oldThrew = true; }
-  assert(oldThrew, 'the old first-to-last-brace slice throws on two reports (the AGR-1 defect)');
+  // Documentation only, not a check of product code: the old slice throws on this input.
+  if (!oldThrew) process.stderr.write('  note: the old slice no longer throws on TWO; the fixture may have changed\n');
   const { reports, error } = parseHarnessReports(TWO);
   assert(reports.length === 2, `both reports are read (saw ${reports.length})`);
   assert(reports[0].stage === 'render-process-gone' && reports[0].error === 'launch-failed',
@@ -46,7 +47,7 @@ process.stdout.write('\ntwo reports: the first, named failure is kept\n');
 process.stdout.write('\none report among log noise\n');
 {
   const report = { ok: true, chain: { note: 'a } and a { inside a string', results: [{ a: 1 }] } };
-  const text = 'Electron warning: { not json }\nunclosed { brace in a log line\n' + pretty(report) + 'trailing log }\n';
+  const text = '{ not json } at a line start\nunclosed { brace in a log line\n{ unclosed at a line start\n' + pretty(report) + 'trailing log }\n';
   const { reports } = parseHarnessReports(text);
   assert(reports.length === 1, `exactly one report is read (saw ${reports.length})`);
   assert(reports[0] && reports[0].ok === true && reports[0].chain.note === report.chain.note,
@@ -65,6 +66,11 @@ process.stdout.write('\nno report: the reason is visible\n');
   const cut = parseHarnessReports('{\n  "ok": false,\n  "stage": "x"\n');
   assert(cut.reports.length === 0 && /never closes/.test(cut.error), 'a report cut short says it never closes');
   assert(parseHarnessReports(null).error === 'no output', 'null stdout is "no output"');
+  const nested = pretty({ ok: false, stage: 'x', chain: { results: [{ ok: true, src: 'a.js' }] }, tail: 'y' });
+  const truncated = nested.slice(0, nested.indexOf('"tail"'));
+  const t = parseHarnessReports(truncated);
+  assert(t.reports.length === 0 && /never closes/.test(t.error),
+    'a truncated report never yields one of its nested objects as "the report"');
   assert(objectEnd('{"a":{"b":1}} x', 0) === 13, 'objectEnd finds the end of a nested object');
 }
 
@@ -75,10 +81,13 @@ process.stdout.write('\nboth Dockview harness tests read reports this way, and t
     assert(/require\('\.\/harness-report'\)/.test(src) && /parseHarnessReports\(run\.stdout\)/.test(src),
       `${file} reads the report with parseHarnessReports`);
     assert(!/lastIndexOf\('\}'\)/.test(src), `${file} no longer slices to the last '}'`);
+    assert(/if \(reports\.length > 1\) \{[^}]*failed\+\+;/.test(src.replace(/\$\{[^}]*\}/g, '')),
+      `${file} counts a second report as a failure`);
+    assert(/if \(report && report\.ok !== true\)/.test(src), `${file} prints a failed report's stage and error`);
   }
   for (const file of ['dockview-bootstrap-harness.js', 'dockview-app-harness.js']) {
     const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
-    assert(/function emit\(payload, code\) \{\s*if \(emitted\) return;\s*emitted = true;/.test(src),
+    assert(/function emit\(payload, code\) \{\s*if \(emitted\) (return;|\{[\s\S]*?return;\s*\})\s*emitted = true;/.test(src),
       `${file}'s emit() writes at most one report`);
   }
 }
