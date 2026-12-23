@@ -145,11 +145,16 @@ const S75_DEPENDENCIES = [['@modelcontextprotocol/sdk', '1.32.2'], ['zod', '4.6.
 for (const [name, version] of S75_DEPENDENCIES) {
   assert(currentPkg.dependencies[name] === version, `S75: ${name} is pinned exactly to ${version}`);
 }
+// S93 (D-170; Blue, 2026-12-22: "S93: swap the detector to Defender") adds StackOne's Defender,
+// pinned exactly, as the Composer's injection detector (docs/decisions/OSS-llm-guard.md).
+const S93_DEPENDENCY = ['@stackone/defender', '0.9.9'];
+assert(currentPkg.dependencies[S93_DEPENDENCY[0]] === S93_DEPENDENCY[1], 'S93: @stackone/defender is pinned exactly to 0.9.9');
 const depsWithoutS15 = Object.assign({}, currentPkg.dependencies);
+delete depsWithoutS15[S93_DEPENDENCY[0]];
 delete depsWithoutS15[S15_DEPENDENCY[0]];
 delete depsWithoutS15[IP_DEPENDENCY[0]];
 for (const [name] of S75_DEPENDENCIES) delete depsWithoutS15[name];
-assert(JSON.stringify(depsWithoutS15) === JSON.stringify(basePkg.dependencies), 'runtime dependencies unchanged from base apart from S15\'s and #162\'s one addition each and S75\'s two');
+assert(JSON.stringify(depsWithoutS15) === JSON.stringify(basePkg.dependencies), 'runtime dependencies unchanged from base apart from S15\'s, #162\'s and S93\'s one addition each and S75\'s two');
 // S36 pins Electron's certificate-advisory fix; S72 (the e2e smoke test, docs/decisions/OSS-e2e-playwright.md)
 // adds playwright-core, pinned exactly, as a dev dependency. Every other dev dependency stays unchanged.
 const S72_DEV_DEPENDENCY = ['playwright-core', '1.65.1'];
@@ -199,7 +204,19 @@ const S72_LOCK = {
 const IP_LOCK = {
   'node_modules/ipaddr.js': ['2.5.0', 'sha512-aq+t5NAc+cS6rZQQVWC2x98CPqGtKKTMDd4Gaodv0wShnItdKg/51djkGJ1hqH+Oy0ivDftCbSLCQob8zso01w=='],
 };
+// S93's two new lockfile entries (Defender and its one dependency), pinned the same way and then set aside.
+const S93_LOCK = {
+  'node_modules/@stackone/defender': ['0.9.9', 'sha512-/3P7dqzsOJUmt13KwRSE6MCAiKI/7CfOCCnaOPDo4xT+JwoMCGYsX5dvrAjRzt1+gGmmzzYqQXT8QgMnDr4cUA==', 'Apache-2.0'],
+  'node_modules/nanoid': ['6.0.2', 'sha512-hIvVOb9Qr1p/9CNNLOe0OlWvgx/ziTsVwKN/GDSsuArN2K0wDiafP3s0SWmsm7o2BdnyS8Z9Z64NFBUbn6ziBg==', 'MIT'],
+};
 const currentLock = JSON.parse(read('package-lock.json'));
+for (const [key, [version, integrity, licence]] of Object.entries(S93_LOCK)) {
+  const entry = currentLock.packages[key] || {};
+  const name = key.slice('node_modules/'.length);
+  assert(entry.version === version && entry.integrity === integrity && entry.license === licence && !entry.dev
+    && entry.resolved === `https://registry.npmjs.org/${name}/-/${name.split('/').pop()}-${version}.tgz` && !entry.hasInstallScript,
+    `S93: ${name} is ${version} (${licence}, no install script) from registry.npmjs.org with the pinned integrity`);
+}
 assert(currentLock.packages[''].devDependencies.electron === currentPkg.devDependencies.electron,
   'S36: lockfile root and manifest agree on the exact Electron pin');
 for (const [key, [version, integrity]] of Object.entries(IP_LOCK)) {
@@ -272,6 +289,7 @@ const withoutOwnVersion = (lockText) => {
     delete lock.packages[''].hasInstallScript;
     if (lock.packages[''].dependencies) delete lock.packages[''].dependencies[S15_DEPENDENCY[0]];
     if (lock.packages[''].dependencies) delete lock.packages[''].dependencies[IP_DEPENDENCY[0]];
+    if (lock.packages[''].dependencies) delete lock.packages[''].dependencies[S93_DEPENDENCY[0]];
     if (lock.packages[''].devDependencies) lock.packages[''].devDependencies.electron = basePkg.devDependencies.electron;
     if (lock.packages[''].devDependencies) delete lock.packages[''].devDependencies[S72_DEV_DEPENDENCY[0]];
     if (lock.packages[''].dependencies) for (const [name] of S75_DEPENDENCIES) delete lock.packages[''].dependencies[name];
@@ -284,6 +302,7 @@ const withoutOwnVersion = (lockText) => {
   // aside, so this comparison holds against a base on either side of S72.
   for (const key of [...Object.keys(S15_LOCK), ...Object.keys(S72_LOCK)]) if (lock.packages) delete lock.packages[key];
   for (const key of Object.keys(IP_LOCK)) if (lock.packages) delete lock.packages[key];
+  for (const key of Object.keys(S93_LOCK)) if (lock.packages) delete lock.packages[key];
   for (const key of Object.keys(AUDIT_FIX)) {
     if (lock.packages && lock.packages[key]) {
       delete lock.packages[key].version;
@@ -294,7 +313,7 @@ const withoutOwnVersion = (lockText) => {
   return JSON.stringify(lock);
 };
 assert(withoutOwnVersion(read('package-lock.json')) === withoutOwnVersion(fromBase('package-lock.json')),
-  'package-lock.json has no dependency delta from base beyond the S02 audit fix, S15\'s three entries, S36\'s Electron pin, #162\'s ipaddr.js, S72\'s playwright-core, S75\'s MCP SDK and the no-undef test\'s ESLint');
+  'package-lock.json has no dependency delta from base beyond the S02 audit fix, S15\'s three entries, S36\'s Electron pin, #162\'s ipaddr.js, S72\'s playwright-core, S75\'s MCP SDK, S93\'s Defender and the no-undef test\'s ESLint');
 const requiredTests = [
   'quick-links-policy.test.js', 'quick-links-store.test.js', 'quick-links-ipc.test.js',
   'quick-links-integration.test.js', 'renderer/quick-links-view.test.js',

@@ -49,7 +49,9 @@ const RECENT_NOTES = 10;
 const RECENT_DECISIONS = 12;
 const UNSURE_NOTES = 30;
 const MAX_UNSURE = 20;
-const BRIEF_LINES = 14;
+// A safety limit far above real notes (a real evening summary had 45 lines). A note longer than
+// this is cut, and the panel says how many lines were left out, with the note's link (`more`).
+const NOTE_LINES = 400;
 const MAX_SERVED = 2000;
 const MAX_PROBLEMS = 20;
 
@@ -262,8 +264,19 @@ function createVaultKnows(deps) {
         return { state: 'error', date, detail: r.detail, link: serve(rel) };
       }
       const { body } = frontMatter(r.text);
-      const lines = body.split(/\r?\n/).map((l) => clean(plainLinks(l.replace(/^#+\s*/, '').replace(/^\s*[-*]\s+/, '')))).filter(Boolean).slice(0, BRIEF_LINES);
-      return { state: 'ok', date, lines, link: serve(rel) };
+      // Every line of the note, in order. `heads` lists which of them were Markdown headings, so the
+      // panel keeps them as headings; `more` counts the lines past NOTE_LINES, never silently dropped.
+      const all = [];
+      const heads = [];
+      for (const raw of body.split(/\r?\n/)) {
+        const head = /^#{1,6}\s+/.test(raw);
+        const text = clean(plainLinks(raw.replace(/^#+\s*/, '').replace(/^\s*[-*]\s+/, '')));
+        if (!text) continue;
+        if (head && all.length < NOTE_LINES) heads.push(all.length);
+        all.push(text);
+      }
+      const lines = all.slice(0, NOTE_LINES);
+      return { state: 'ok', date, lines, heads, more: all.length - lines.length, link: serve(rel) };
     }
     return { state: 'none', date: dates[0] };
   }

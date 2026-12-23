@@ -30,6 +30,7 @@
     "@lydell/node-pty": "^1.2.0-beta.12",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@playwright/mcp": "0.0.86",
+    "@stackone/defender": "0.9.9",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-unicode11": "^0.9.0",
     "@xterm/addon-web-links": "^0.12.0",

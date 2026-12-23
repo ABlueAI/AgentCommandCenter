@@ -1,0 +1,276 @@
+'use strict';
+// Run: node app/e2e/screen-fixes.js [--artifacts <dir>] [--keep]
+//
+// Fix four (the PR "Fix four things on Mako's screen"): the real Mako, started as the dev copy in a
+// fresh `mako-e2e-*` profile through cut-checks.js's harness (isolated-profile.js, the stub
+// `claude`, no real GitHub), with made-up notes and agents, checks each of the four fixes as Blue
+// would see it, and with --artifacts takes one picture of each:
+//   1. four-1-whole-summary.png  "What Mako knows" with a 45-line evening summary, scrolled to its
+//                                last line (the "Still blocked" list a 14-line cut used to drop);
+//   2. four-2-shark-click.png    the panel opened by a real mouse click on the shark's body (a click
+//                                on empty water, checked first, leaves it closed);
+//   3. four-3-finished.png       an agent under "Finished" with no gh sign-in, from git's merge
+//                                commit alone, and the one plain line saying GitHub could not be read;
+//   4. four-4-crew-task.png      a crew's Builder pane, whose stub `claude` prints the opening message
+//                                it was started with: the crew's task.
+// Every check fails the run visibly; nothing is skipped. CI runs it on Windows (the e2e job).
+
+const fs = require('fs');
+const path = require('path');
+const { runScenario, verdict, oneLine } = require('./cut-checks.js');
+
+const SUMMARY_LINES = 45;
+const LAST_LINE = 'S99 waits for Blue on the apps guard';
+const CREW_TASK = "Write the tests for the lead builder's change";
+const STEP_MS = 20000;
+
+function localDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// A made-up 45-line evening summary: a heading, 38 merged PRs, then "Still blocked" with its four.
+function summaryNote(date) {
+  const lines = [`# Evening summary, ${date}`, '## Merged today'];
+  for (let i = 1; i <= 38; i += 1) lines.push(`- #${600 + i} "Made-up change ${i}"`);
+  lines.push('## Still blocked', '- S80 waits for the role prompt', '- R6 parked by Blue', '- #652 needs its final security check', `- ${LAST_LINE}`);
+  if (lines.length !== SUMMARY_LINES) throw new Error(`the fixture summary has ${lines.length} lines, not ${SUMMARY_LINES}`);
+  return `---\ngithub: ok\n---\n${lines.join('\n')}\n`;
+}
+
+const SCENARIO = {
+  id: 'four-screen-fixes',
+  steps: [],
+  title: 'Fix four: whole notes, the shark click, Finished without gh, a crew pane\'s task',
+  async run(ctx) {
+    const shot = async (m, name) => {
+      if (!ctx.opts.artifactsDir) return;
+      fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
+      await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, name), timeout: 10000 });
+    };
+    // Through Mako's shared process boundary (absolute path, no shell), as cut-checks.js runs git.
+    const helpers = require('../helper-programs.js');
+    const git = (args, cwd) => String(helpers.execFileSync(helpers.path('git'), ['-c', 'user.name=mako-e2e', '-c', 'user.email=mako-e2e@invalid', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })).trim();
+    const calls = ctx.installClaudeStub();
+    // Item 3's repository: an agent's worktree with a commit of its own, merged into main by a
+    // GitHub-style merge commit, and origin/main moved there as a fetch would. A fresh worktree cut
+    // after the merge has no commits of its own. The origin is on github.com, which the e2e preload
+    // makes unreachable, so the titles can't be read and the list says so.
+    const repo = ctx.repo('alpha');
+    const done = ctx.agentWorktree(repo, 'done-task');
+    fs.writeFileSync(path.join(done, 'work.txt'), 'done\n');
+    git(['add', 'work.txt'], done);
+    git(['commit', '-q', '-m', 'the agent\'s own work'], done);
+    git(['merge', '-q', '--no-ff', '-m', 'Merge pull request #12 from mako-e2e/agent/done-task', 'agent/done-task'], repo);
+    git(['update-ref', 'refs/remotes/origin/main', 'HEAD'], repo);
+    const fresh = ctx.agentWorktree(repo, 'fresh-task');
+
+    // Item 1's vault: the same summary as today's and yesterday's, so the panel shows it at any hour.
+    const vault = path.join(ctx.paths.root, 'vault');
+    const now = new Date();
+    for (const d of [now, new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12)]) {
+      const f = path.join(vault, 'Mako', 'Summaries', `${localDate(d)}.md`);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, summaryNote(localDate(d)));
+    }
+
+    // Item 4's crew: a Builder pane with a task, and a Plain Claude pane with one (it can't take it).
+    ctx.writeJson(path.join(ctx.userData(), 'crew-presets.json'), { schemaVersion: 1, crews: [{
+      id: 'e2e-crew', label: 'E2E crew', panes: [
+        { role: 'builder', name: 'Tests', task: CREW_TASK },
+        { role: 'plain', cli: 'claude', name: 'Plain', task: 'A plain pane task' },
+      ] }] });
+    ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo, vaultDir: vault, authority: 'medium' });
+    // A Builder pane runs the deployed builder role, as on Blue's PC: deploy the roles into the
+    // scenario's own profile with scripts/sync-roles.ps1, as cut-check-scenarios.js's page-reader
+    // scenario does (Windows only, like item 4).
+    if (process.platform === 'win32') {
+      const script = path.join(__dirname, '..', '..', 'scripts', 'sync-roles.ps1');
+      const r = helpers.spawnSync(helpers.path('powershell'), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
+        { encoding: 'utf8', timeout: 60000, windowsHide: true, env: Object.assign({}, process.env, { USERPROFILE: ctx.paths.home }) });
+      ctx.check('4: sync-roles.ps1 deployed the builder role into the scenario profile',
+        r.status === 0 && fs.existsSync(path.join(ctx.paths.home, '.claude', 'agents', 'builder.md')),
+        `exit ${r.status}: ${String(r.stderr || r.stdout || (r.error && r.error.message) || '').slice(0, 300)}`);
+    }
+
+    const m = await ctx.launch({ tempDir: path.join(ctx.paths.root, 'tmp'), softwareGl: true });
+
+    // ---- 3. Finished with no gh ----
+    await m.page.click('.tab[data-tab="agents"]');
+    const finishedHead = '#agentList .agent-group-head[data-group="finished"]';
+    const headUp = await m.waitFor((sel) => !!document.querySelector(sel), finishedHead, 'the Finished group', STEP_MS).then(() => true, () => false);
+    ctx.check('3: the agent list has a Finished group, with gh not signed in', headUp,
+      await m.page.evaluate(() => (document.getElementById('agentList') || {}).textContent || 'no list'));
+    if (headUp) {
+      const open = await m.page.evaluate((sel) => document.querySelector(sel).getAttribute('aria-expanded'), finishedHead);
+      if (open !== 'true') await m.page.click(finishedHead);
+      const rows = await m.page.$$eval('#agentList .agent-group .agent-group-body', (ns) => ns.map((n) => n.textContent));
+      ctx.check('3: the merged worktree is under Finished', rows.some((t) => /done-task/.test(t)), JSON.stringify(rows));
+      ctx.check('3: the fresh worktree (no commits of its own) is not', !rows.some((t) => /fresh-task/.test(t)), JSON.stringify(rows));
+    }
+    const live = await m.page.$$eval('#agentList .agent-live', (ns) => ns.map((n) => n.textContent).join(' '));
+    ctx.check('3: the fresh worktree stays in the live list', /fresh-task/.test(live), live);
+    const note = await m.page.evaluate(() => { const n = document.getElementById('agentPrsNote'); return n ? n.textContent : ''; });
+    ctx.check('3: one plain line in the list says GitHub could not be read, and Finished comes from git',
+      /GitHub could not be reached\. Finished, and merged PRs. titles, still come from git\./.test(note), note || 'no line');
+    await shot(m, 'four-3-finished.png');
+    void fresh;
+
+    // ---- 4. a crew pane's task ----
+    // A crew makes new worktrees through scripts/new-agent.ps1, which needs Windows PowerShell (Mako
+    // knows no powershell off Windows), so this part runs on Windows only: CI's e2e job runs it.
+    if (process.platform !== 'win32') {
+      process.stdout.write('    - 4: skipped off Windows (new-agent runs Windows PowerShell); CI runs it on Windows\n');
+    } else {
+    await m.page.click('#newAgent');
+    const crewUp = await m.waitFor(() => { const r = document.getElementById('crewRow'); return !!r && !r.classList.contains('hidden'); }, null, 'the crew row', STEP_MS).then(() => true, () => false);
+    ctx.check('4: the New Agent dialog shows the saved crew', crewUp);
+    const hint = await m.page.evaluate(() => (document.getElementById('crewHint') || {}).textContent || '');
+    ctx.check('4: before launch, the Plain pane says it opens without its task', /Plain claude "Plain": A plain pane task \(opens without its task\)/.test(hint), hint);
+    const before = calls().length;
+    if (crewUp) await m.page.click('#crewLaunch');
+    const end = Date.now() + STEP_MS * 2;
+    while (calls().length < before + 2 && Date.now() < end) await new Promise((r) => setTimeout(r, 200));
+    const two = calls().slice(before);
+    const builder = two[0];
+    const plain = two[1];
+    ctx.check('4: the crew started both panes', two.length === 2, JSON.stringify(two.map((c) => c.argv)));
+    ctx.check('4: the Builder pane got its task as its opening message', !!builder && builder.argv.includes(CREW_TASK), builder ? builder.argv.join(' ') : 'no call');
+    ctx.check('4: the Plain pane got no opening message', !!plain && !plain.argv.includes('A plain pane task'), plain ? plain.argv.join(' ') : 'no call');
+    await m.page.click('.tab[data-tab="terminals"]');
+    // xterm draws on a canvas, so the pane's text is read from each terminal's own buffer.
+    const printed = await m.waitFor((task) => [...terms.values()].some((t) => {
+      const b = t && t.term && t.term.buffer && t.term.buffer.active;
+      if (!b) return false;
+      let text = '';
+      // A long line wraps onto the next rows (isWrapped): those join with no break and keep their spaces.
+      for (let i = 0; i < b.length; i += 1) {
+        const l = b.getLine(i);
+        const next = b.getLine(i + 1);
+        const wraps = !!(next && next.isWrapped);
+        if (l) text += l.translateToString(!wraps) + (wraps ? '' : '\n');
+      }
+      return text.includes(`opening message "${task}"`);
+    }), CREW_TASK, 'the pane\'s line', STEP_MS)
+      .then(() => true, () => false);
+    ctx.check('4: the pane shows the opening message it started with', printed);
+    await shot(m, 'four-4-crew-task.png');
+    }
+
+    // ---- 1. the whole summary ----
+    await m.page.click('#makoTab-brain');
+    await m.waitFor(() => { const t = document.getElementById('makoTab-brain'); return !!t && t.getAttribute('aria-selected') === 'true'; }, null, 'the brain tab', STEP_MS);
+    await m.page.click('#makoShark');
+    const knowsUp = await m.waitFor(() => { const k = document.getElementById('makoKnows'); return !!k && !k.hidden && !!k.querySelector('[data-section="summary"] li'); }, null, 'the panel', STEP_MS).then(() => true, () => false);
+    ctx.check('1: the Mako button opens "What Mako knows" (the keyboard way stays)', knowsUp);
+    const sum = await m.page.evaluate(() => [...document.querySelectorAll('#makoKnows [data-section="summary"] .mk-knows-list > li .mk-knows-text')].map((n) => ({ text: n.textContent, heading: n.getAttribute('role') === 'heading' })));
+    ctx.check(`1: all ${SUMMARY_LINES} lines of the summary are shown`, sum.length === SUMMARY_LINES, `${sum.length} lines`);
+    // Today's summary, or yesterday's before 22:00 (the fixture writes both with their own dates).
+    const heads = sum.filter((l) => l.heading).map((l) => l.text);
+    const dates = [localDate(now), localDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12))];
+    ctx.check('1: its headings stay headings', dates.some((dt) => heads.join(' | ') === `Evening summary, ${dt} | Merged today | Still blocked`), JSON.stringify(heads));
+    // Scroll the panel to the summary's last line, and check it is in view inside the panel.
+    const inView = await m.page.evaluate((last) => {
+      const k = document.getElementById('makoKnows');
+      const n = [...k.querySelectorAll('[data-section="summary"] .mk-knows-text')].find((x) => x.textContent === last);
+      if (!n) return 'missing';
+      n.scrollIntoView({ block: 'center' });
+      const a = k.getBoundingClientRect(); const b = n.getBoundingClientRect();
+      return b.top >= a.top && b.bottom <= a.bottom ? 'in view' : `out of view (${Math.round(b.top)} vs ${Math.round(a.top)}..${Math.round(a.bottom)})`;
+    }, LAST_LINE);
+    ctx.check('1: the last line ("Still blocked") scrolls into view inside the panel', inView === 'in view', inView);
+    await shot(m, 'four-1-whole-summary.png');
+    await m.page.click('#makoShark');
+    await m.waitFor(() => document.getElementById('makoKnows').hidden === true, null, 'the panel to close', STEP_MS);
+
+    // ---- 2. a click on the shark's body ----
+    const drawn = await m.waitFor(() => typeof sharkRenderer !== 'undefined' && !!sharkRenderer, null, 'the shark renderer', STEP_MS).then(() => true, () => false);
+    ctx.check('2: the shark renderer started (WebGL is available)', drawn,
+      await m.page.evaluate(() => (document.getElementById('makoSharkNote') || {}).textContent || ''));
+    // A point on the shark's body now (it swims), by the renderer's own hit test, or null.
+    const findBody = () => m.page.evaluate(() => {
+      const c = document.querySelector('.mk-shark-canvas');
+      const r = c.getBoundingClientRect();
+      const cx = (r.left + r.right) / 2;
+      const cy = (r.top + r.bottom) / 2;
+      // From the middle outwards, so the point is well inside the body, not on a fin's edge.
+      for (let d = 0; d < Math.max(r.width, r.height) / 2; d += 6) {
+        for (const [x, y] of [[cx + d, cy], [cx - d, cy], [cx, cy + d], [cx, cy - d]]) {
+          if (document.elementFromPoint(x, y) === c && sharkRenderer.hitShark(x, y)) return { x, y };
+        }
+      }
+      return null;
+    });
+    if (drawn) {
+      // Find a point on the shark's body and one on empty water, with the renderer's own hit test.
+      const points = await m.page.evaluate(() => {
+        const c = document.querySelector('.mk-shark-canvas');
+        const r = c.getBoundingClientRect();
+        let body = null;
+        let water = null;
+        for (let y = r.top + 4; y < r.bottom - 4 && !body; y += 6) {
+          for (let x = r.left + 4; x < r.right - 4; x += 6) {
+            const top = document.elementFromPoint(x, y);
+            if (top !== c) continue;
+            if (sharkRenderer.hitShark(x, y)) { body = { x, y }; break; }
+            if (!water) water = { x, y };
+          }
+        }
+        return { body, water };
+      });
+      ctx.check('2: a point on the shark\'s body and one on empty water were found', !!points.body && !!points.water, JSON.stringify(points));
+      if (points.water) {
+        await m.page.mouse.click(points.water.x, points.water.y);
+        await new Promise((r) => setTimeout(r, 700));
+        ctx.check('2: a click on empty water does not open the panel', await m.page.evaluate(() => document.getElementById('makoKnows').hidden === true));
+      }
+      if (points.body) {
+        const near = await findBody();
+        if (near) { await m.page.mouse.move(near.x - 1, near.y); await m.page.mouse.move(near.x, near.y); }
+        ctx.check('2: the pointer shows a hand over the shark', await m.page.evaluate(() => getComputedStyle(document.querySelector('.mk-shark-canvas')).cursor === 'pointer'));
+        await m.page.mouse.dblclick(points.body.x, points.body.y);
+        await new Promise((r) => setTimeout(r, 700));
+        ctx.check('2: a double-click (the view reset) does not open it', await m.page.evaluate(() => document.getElementById('makoKnows').hidden === true));
+        await m.page.mouse.move(points.body.x, points.body.y);
+        await m.page.mouse.down();
+        await m.page.mouse.move(points.body.x + 60, points.body.y + 20, { steps: 5 });
+        await m.page.mouse.up();
+        await new Promise((r) => setTimeout(r, 700));
+        ctx.check('2: a drag that turns the shark does not open it', await m.page.evaluate(() => document.getElementById('makoKnows').hidden === true));
+        // The drag turned the shark: find the body again, then click it.
+        const again = await findBody();
+        if (again) await m.page.mouse.click(again.x, again.y);
+        const opened = await m.waitFor(() => document.getElementById('makoKnows').hidden === false, null, 'the panel', 5000).then(() => true, () => false);
+        ctx.check('2: a click on the shark\'s body opens "What Mako knows"', !!again && opened, JSON.stringify(again));
+        await m.page.evaluate(() => { document.getElementById('makoKnows').scrollTop = 0; });
+        await shot(m, 'four-2-shark-click.png');
+      }
+    }
+    const pageErrors = m.pageErrors.slice();
+    ctx.check('no uncaught error in the page', pageErrors.length === 0, pageErrors.join(' | '));
+    await m.close();
+  },
+};
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const opts = { artifactsDir: null, keep: false };
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--artifacts' && argv[i + 1] && !argv[i + 1].startsWith('--')) { opts.artifactsDir = path.resolve(argv[i + 1]); i++; }
+    else if (argv[i] === '--keep') opts.keep = true;
+    else { process.stderr.write(`screen-fixes: unknown argument: ${argv[i]}\n`); return 2; }
+  }
+  const result = await runScenario(SCENARIO, opts);
+  const v = verdict([result], { ci: process.env.GITHUB_ACTIONS === 'true' });
+  process.stdout.write(`\nscreen fixes: ${v.ok ? 'PASS' : 'FAIL'}\n`);
+  for (const f of v.failures) process.stdout.write(`  - ${f}\n`);
+  return v.ok ? 0 : 1;
+}
+
+if (require.main === module) {
+  main().then((code) => process.exit(code), (e) => {
+    process.stderr.write(`screen-fixes crashed: ${oneLine(e)}\n${(e && e.stack) || ''}\n`);
+    process.exit(1);
+  });
+}
+
+module.exports = { SCENARIO, SUMMARY_LINES, LAST_LINE, CREW_TASK, summaryNote };
