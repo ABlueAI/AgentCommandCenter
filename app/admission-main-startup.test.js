@@ -953,7 +953,7 @@ const LEDGER = 'admission-ledger.json';
             return;
           }
           if (args[0] === 'pr' && args[1] === 'list') {
-            ghCalls.push({ args, cwd: options.cwd, maxBuffer: options.maxBuffer });
+            ghCalls.push({ file, args, cwd: options.cwd, env: options.env, maxBuffer: options.maxBuffer });
             const next = ghOutcomes.shift() || { error: Object.assign(new Error('gh missing'), { code: 'ENOENT' }), stdout: '' };
             callback(next.error, next.stdout, '');
             return;
@@ -1084,29 +1084,48 @@ const LEDGER = 'admission-ledger.json';
         // S73: pull-request data for the agent list: one gh call per repo, cached, and a failure is
         // one visible line, after which the list works without it.
         const agentPrs = r.record.handled.get('agent-prs');
+        // Issue #731: each repo's origin is read with real (hardened) git, so gh can be pinned to it.
+        allowReviewGit = true;
+        const withOrigin = (dir, url = 'https://github.com/example-owner/example-repo.git') => realGit(['-C', dir, 'remote', 'add', 'origin', url]);
+        withOrigin(repo);
         const unknown = await agentPrs(trusted, outside);
         assert(unknown.ok === false && ghCalls.length === 0, 'agent-prs refuses a folder that is not a known repository, without running gh');
         const errorsBefore = r.record.mainErrors.length;
         const [first, second] = await Promise.all([agentPrs(trusted, repo), agentPrs(trusted, repo)]);
         assert(first.ok === false && first.error === 'gh-failed' && second.ok === false && second.error === 'gh-failed', 'a missing gh is reported as gh-failed');
-        assert(ghCalls.length === 1 && ghCalls[0].cwd === repo
-          && ghCalls[0].args.join(' ') === 'pr list --state all --limit 1000 --json number,title,state,isDraft,headRefName,headRefOid,isCrossRepository'
+        assert(ghCalls.length === 1 && ghCalls[0].file === helpers.path('gh')
+          && ghCalls[0].args.join(' ') === 'pr list --repo github.com/example-owner/example-repo --state all --limit 1000 --json number,title,state,isDraft,headRefName,headRefOid,isCrossRepository'
           && ghCalls[0].maxBuffer === 16 * 1024 * 1024,
-          `concurrent requests share one gh pr list in the repo, for the newest 1000 PRs with a 16 MiB buffer (got ${ghCalls.length} calls)`);
+          `concurrent requests share one gh pr list, pinned to the origin's repository, for the newest 1000 PRs with a 16 MiB buffer (got ${JSON.stringify(ghCalls.map((c) => c.args))})`);
+        assert(!sameFolder(ghCalls[0].cwd, repo) && sameFolder(ghCalls[0].cwd, os.tmpdir()),
+          `gh runs in the temp folder, not in the repository (got ${ghCalls[0].cwd})`);
+        {
+          const env = ghCalls[0].env || {};
+          const count = Number(env.GIT_CONFIG_COUNT);
+          const keys = Array.from({ length: count }, (_, i) => env[`GIT_CONFIG_KEY_${i}`]);
+          assert(!('GH_HOST' in env) && env.GH_PROMPT_DISABLED === '1' && env.GIT_ALLOW_PROTOCOL === 'none'
+            && keys.includes('core.fsmonitor') && keys.includes('core.hooksPath')
+            && !Object.keys(env).some((k) => /^GH_REPO$|^GIT_DIR$|^ELECTRON_|^NODE_OPTIONS$/i.test(k)),
+          `gh gets the hardened environment (got ${JSON.stringify(Object.keys(env))})`);
+        }
         await agentPrs(trusted, repo);
         assert(ghCalls.length === 1, 'a failure is cached too, so it is not retried on every refresh');
         assert(r.record.mainErrors.slice(errorsBefore).filter((l) => /agent-prs: GitHub PR data unavailable/.test(l)).length === 1,
           'the failure is one visible line in Logs');
         const repo2 = path.join(projects, 'repo2');
         realGit(['init', '-q', '-b', 'main', repo2]);
+        withOrigin(repo2, 'git@github.com:example-owner/repo2.git');
         const good = { number: 7, title: 'S73: <b>x</b>', state: 'MERGED', isDraft: false, headRefName: 'claude/s73', headRefOid: 'f'.repeat(40), isCrossRepository: false, extra: 'dropped' };
         ghOutcomes.push({ error: null, stdout: JSON.stringify([good]) });
         const ok = await agentPrs(trusted, repo2);
+        assert(ghCalls[ghCalls.length - 1].args.slice(2, 4).join(' ') === '--repo github.com/example-owner/repo2',
+          'an ssh origin pins gh to the same github.com repository');
         assert(ok.ok === true && ok.prs.length === 1 && ok.prs[0].title === good.title && !('extra' in ok.prs[0]),
           'well-formed gh output is passed on with only the known fields');
         fs.rmSync(repo2, { recursive: true, force: true });
         const repo3 = path.join(projects, 'repo3');
         realGit(['init', '-q', '-b', 'main', repo3]);
+        withOrigin(repo3);
         ghOutcomes.push({ error: null, stdout: JSON.stringify([Object.assign({}, good, { headRefOid: 'not-a-sha' })]) });
         const shapeLinesBefore = r.record.mainErrors.length;
         const bad = await agentPrs(trusted, repo3);
@@ -1115,7 +1134,26 @@ const LEDGER = 'admission-ledger.json';
           'the refusal names the first failing entry and field, on the error channel');
         fs.rmSync(repo3, { recursive: true, force: true });
         // A fresh repo per case: the cache is per repo.
-        const freshRepo = (name) => { const dir = path.join(projects, name); realGit(['init', '-q', '-b', 'main', dir]); return dir; };
+        const freshRepo = (name) => { const dir = path.join(projects, name); realGit(['init', '-q', '-b', 'main', dir]); withOrigin(dir); return dir; };
+        // Issue #731: no github.com origin, or none at all: gh is never run, and Logs says why
+        // without the URL (it can hold a credential).
+        for (const [name, url, why] of [
+          ['repo-elsewhere', 'https://token123@example.invalid/owner/repo.git', /\(origin-not-github: the origin remote is not a github\.com repository, so gh is not run\)/],
+          ['repo-lookalike', 'https://github.com.example.invalid/owner/repo', /\(origin-not-github: /],
+          ['repo-no-origin', null, /\(exit-2: error: No such remote 'origin'\)/],
+        ]) {
+          const dir = path.join(projects, name);
+          realGit(['init', '-q', '-b', 'main', dir]);
+          if (url) withOrigin(dir, url);
+          const before = r.record.mainErrors.length;
+          const callsBefore = ghCalls.length;
+          const res = await agentPrs(trusted, dir);
+          const lines = r.record.mainErrors.slice(before).filter((l) => l.includes(`agent-prs: GitHub PR data unavailable for ${name} `));
+          assert(res.ok === false && res.error === 'gh-failed' && ghCalls.length === callsBefore
+            && lines.length === 1 && why.test(lines[0]) && !lines.some((l) => /token123|example\.invalid/.test(l)),
+          `${name}: gh is not run and one Logs line says why, without the URL (got ${JSON.stringify(lines)})`);
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
         {
           const dir = freshRepo('repo-notjson');
           const before = r.record.mainErrors.length;
@@ -1164,6 +1202,7 @@ const LEDGER = 'admission-ledger.json';
           assert(!r.record.mainErrors.slice(before2).some((l) => /only the newest/.test(l)), 'under the limit, no truncation line');
           fs.rmSync(dir2, { recursive: true, force: true });
         }
+        allowReviewGit = false;
       }
       {
         // S73: list-repos lists only real repositories. A linked worktree sibling (its `.git` is a
