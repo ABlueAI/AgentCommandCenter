@@ -121,6 +121,13 @@ jobs:
         working-directory: app
         timeout-minutes: 12
         run: node e2e/cut-checks.js --artifacts e2e-artifacts
+      # Fix four: the four screen fixes in the real Mako (whole notes, the shark click, Finished
+      # without gh, a crew pane's task), with made-up notes and agents; a picture of each goes to
+      # e2e-artifacts (app/e2e/screen-fixes.js).
+      - name: Screen fixes (fix four)
+        working-directory: app
+        timeout-minutes: 6
+        run: node e2e/screen-fixes.js --artifacts e2e-artifacts
 
   pester:
     name: PowerShell tests (Windows)

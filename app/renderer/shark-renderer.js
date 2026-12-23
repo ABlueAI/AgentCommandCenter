@@ -693,6 +693,7 @@ if (typeof d.onSharkClick === 'function' && window.ccSharkShape && typeof window
   });
   canvas.addEventListener('pointerdown', e => tap.down(e));
   canvas.addEventListener('pointerup', e => tap.up(e));
+  canvas.addEventListener('click', e => tap.click(e));
   canvas.addEventListener('pointercancel', () => tap.cancelPress());
   canvas.addEventListener('dblclick', () => tap.dblclick());
   canvas.addEventListener('pointermove', e => { if (!drag) canvas.classList.toggle('mk-shark-over', tap.over(e.clientX, e.clientY)); });

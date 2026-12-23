@@ -632,9 +632,11 @@ function await_(...fns) { steps.push(...fns); }
     // A click on the shark's body (shark-renderer.js) goes through the same isBlueClick check.
     assert(typeof sB.sharkClicked === 'function', 'the stage hands app.js sharkClicked for a click on the shark\'s body');
     if (typeof sB.sharkClicked === 'function') {
-      sB.sharkClicked({ isTrusted: false });
+      sB.sharkClicked({ isTrusted: false, type: 'click' });
       assert(opened === 1, 'a body click from code does not open it');
-      sB.sharkClicked({ isTrusted: true });
+      sB.sharkClicked({ isTrusted: true, type: 'pointerup' });
+      assert(opened === 1, 'a release that is not a click event does not open it');
+      sB.sharkClicked({ isTrusted: true, type: 'click' });
       assert(opened === 2, 'Blue\'s click on the body opens it');
     }
     const hostC = new Node('div');

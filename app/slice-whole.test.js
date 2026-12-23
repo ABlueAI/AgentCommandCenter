@@ -61,7 +61,7 @@ const PLAIN_CUTS = {
     'sessions.slice(0, MAX_SESSIONS)', // a topic's session list (an array)
   ],
   'composer/vault-knows.js': [
-    'Boolean).slice(0, BRIEF_LINES)', // the brief's lines (an array); each line is cut by clean()
+    'all.slice(0, NOTE_LINES)', // a dated note's lines (an array); each line is cut by clean()
     'out.slice(0, RECENT_DECISIONS)', // the decisions list (an array)
     'files.slice(0, RECENT_NOTES)', // the notes list (an array)
     'files.slice(0, UNSURE_NOTES)', // the notes list (an array)

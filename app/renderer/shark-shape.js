@@ -183,10 +183,11 @@
   /**
    * Tells a click on the shark from the canvas's other gestures (shark-renderer.js wires it to the
    * canvas, and asks the GPU-side hit test only through `hit`). A click opens the panel only when:
-   * the left button went down and up within `slop` pixels and `holdMs`; the release is a real input
-   * event (isTrusted, the isBlueClick rule); `hit(x, y)` says the point is on the shark's body, not
-   * the water around it; and no second press follows within `dblMs` (a double-click resets the view
-   * and never opens it). A drag that turns the shark moves more than `slop` and never opens it.
+   * the left button went down and up within `slop` pixels and `holdMs`; `hit(x, y)` says the point is
+   * on the shark's body, not the water around it; the click event that follows is a real input event
+   * (isTrusted, the isBlueClick rule); and no second press follows within `dblMs` (a double-click
+   * resets the view and never opens it). A drag that turns the shark moves more than `slop` and never
+   * opens it.
    * deps: { hit(clientX, clientY) -> boolean, onTap(event), setTimer(fn, ms) -> id, clearTimer(id),
    *         now() -> ms, slop (6), holdMs (700), dblMs (300) }
    */
@@ -200,36 +201,49 @@
     const holdMs = Number.isFinite(d.holdMs) ? d.holdMs : 700;
     const dblMs = Number.isFinite(d.dblMs) ? d.dblMs : 300;
     let press = null;   // { x, y, t, second }
+    let armed = false;  // the last release was a tap on the body: the click event that follows may open it
     let pending = null; // a timer id: a tap waiting to see whether a second press follows
     let lastUp = -Infinity;
     const cancel = () => { if (pending !== null) { d.clearTimer(pending); pending = null; } };
     function down(e) {
+      armed = false;
       if (!e || e.button !== 0) { press = null; return; }
       const t = now();
       const second = pending !== null || t - lastUp < dblMs;
       cancel();
       press = { x: e.clientX, y: e.clientY, t, second };
     }
+    // The release decides whether this press was a tap on the shark's body.
     function up(e) {
       const p = press;
       press = null;
+      armed = false;
       if (!p || !e || e.button !== 0) return false;
       const t = now();
       lastUp = t;
       if (p.second) return false;                                                    // a double-click
       if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > slop || t - p.t > holdMs) return false; // a drag or a hold
-      if (e.isTrusted !== true) return false;                                         // isBlueClick
       let onShark = false;
       try { onShark = d.hit(e.clientX, e.clientY) === true; } catch { onShark = false; }
-      if (!onShark) return false;                                                     // empty water
+      armed = onShark;                                                                // false: empty water
+      return armed;
+    }
+    // The click event that follows a tap opens the panel after dblMs, unless a second press comes
+    // first. It is the click event itself that is handed on, so the stage's isBlueClick (a trusted
+    // event of type "click") checks it, the same check as the Mako button's.
+    function click(e) {
+      if (!armed) return false;
+      armed = false;
+      if (!e || e.isTrusted !== true) return false;                                   // isBlueClick
+      cancel();
       pending = d.setTimer(() => { pending = null; d.onTap(e); }, dblMs);
       return true;
     }
     // A drag that leaves the canvas, or a lost pointer, is no click.
-    function cancelPress() { press = null; }
-    function dblclick() { cancel(); press = null; }
+    function cancelPress() { press = null; armed = false; }
+    function dblclick() { cancel(); press = null; armed = false; }
     function over(x, y) { try { return d.hit(x, y) === true; } catch { return false; } }
-    return { down, up, cancelPress, dblclick, over, pending: () => pending !== null };
+    return { down, up, click, cancelPress, dblclick, over, pending: () => pending !== null };
   }
 
   return {
