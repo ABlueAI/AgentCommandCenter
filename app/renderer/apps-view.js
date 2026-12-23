@@ -26,7 +26,7 @@
     const el = (id) => doc.getElementById(id);
     let saved = { apps: [], driveFolderId: null };
     let loadedFor = null;
-    let busy = false;
+    let busyFor = null; // the project whose save is waiting for main, or null
 
     function status(text, kind) {
       const box = el('appsStatus');
@@ -96,7 +96,7 @@
       renderApps(res.apps);
       const link = el('appsDriveLink');
       if (link) link.value = folderLink(saved.driveFolderId);
-      setEnabled(true);
+      setEnabled(busyFor !== repo);
       if (res.state === 'ok' || res.state === 'none') status(saved.apps.length ? '' : 'Apps are off. Tick an app to use it in an apps pane.');
       else status(res.notice || 'The saved choice could not be read; tick the apps again.', 'warn');
     }
@@ -108,17 +108,21 @@
 
     async function save() {
       const repo = loadedFor;
-      if (!repo || busy) return false;
-      busy = true;
+      if (!repo || busyFor === repo) return false;
+      busyFor = repo;
       // The boxes, the link and the button stay disabled until main answers, so a second change
-      // can't be made and dropped while this save runs (Codex's P2 on PR #750).
+      // can't be made and dropped while this save runs (Codex's P2 on PR #750). Another project
+      // selected meanwhile gets its own controls; this save's answer then never touches its screen.
       setEnabled(false);
       const link = el('appsDriveLink');
       let res;
       try {
         res = await deps.api.save({ repo, apps: ticked(), driveFolderLink: link ? link.value : '' });
       } catch { res = { ok: false, error: 'Mako could not save the choice.' }; }
-      busy = false;
+      if (busyFor === repo) busyFor = null;
+      // The screen shows another project now: its saved choice was read for it, so this answer,
+      // which belongs to the project it was sent for, changes nothing there (Codex's P2 on 8d7e8ee2).
+      if (repo !== loadedFor) return !!(res && res.ok === true);
       setEnabled(true);
       if (!res || res.ok !== true) {
         const refused = (res && res.error) || 'Mako could not save the choice.';
@@ -139,6 +143,7 @@
       if (!repo) return;
       // An edited folder link is saved first (the same click allows one save and one open).
       if (linkChanged() && !(await save())) return;
+      if (repo !== loadedFor) return; // another project was selected while the link was saved
       status('Opening the apps pane…');
       let res;
       try { res = await deps.openPane(repo); } catch { res = { ok: false, error: 'The apps pane did not open.' }; }

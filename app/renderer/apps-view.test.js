@@ -134,6 +134,39 @@ function harness(over = {}) {
       assert(!slowBoxes[0].disabled && !slow.document.ids.appsDriveLink.disabled && !slow.document.ids.appsPaneOpen.disabled,
         'save: the controls come back once main answers');
     }
+    // A save still waiting for project A when project B is selected never touches B's screen
+    // (Codex's P2 on 8d7e8ee2: B's folder link turned into A's, and B's next save sent A's folder).
+    {
+      const B_FOLDER = '1ZyXwVuTsRqPoNmLkJiHgFe';
+      let finish;
+      const choices = {
+        'C:\\Projects\\shop': { ok: true, state: 'ok', apps: [{ id: 'google-drive', label: 'Google Drive', ticked: true }], driveFolderId: FOLDER },
+        'C:\\Projects\\other': { ok: true, state: 'ok', apps: [{ id: 'google-drive', label: 'Google Drive', ticked: true }], driveFolderId: B_FOLDER },
+      };
+      const sent = [];
+      const two = harness({ api: {
+        get: async (r) => choices[r],
+        save: (req) => { sent.push(req); if (sent.length === 1) return new Promise((r) => { finish = r; }); return Promise.resolve({ ok: true, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: req.apps.length > 0 }], driveFolderId: B_FOLDER }); },
+      } });
+      await two.view.refresh();
+      const boxA = two.document.ids.appsList.querySelectorAll('input[type="checkbox"]')[0];
+      boxA.checked = false;
+      boxA.fire('change');
+      await settle();
+      two.setRepo('C:\\Projects\\other');
+      await two.view.refresh(); await settle();
+      const boxB = two.document.ids.appsList.querySelectorAll('input[type="checkbox"]')[0];
+      assert(!boxB.disabled && two.document.ids.appsDriveLink.value.endsWith(B_FOLDER), 'project change: B gets its own controls and folder while A\'s save waits');
+      finish({ ok: true, apps: [{ id: 'google-drive', label: 'Google Drive', ticked: false }], driveFolderId: FOLDER });
+      await settle(); await settle();
+      assert(two.document.ids.appsDriveLink.value.endsWith(B_FOLDER) && !/Saved/.test(two.document.ids.appsStatus.textContent),
+        'project change: A\'s late answer leaves B\'s folder link and status alone');
+      boxB.checked = false;
+      boxB.fire('change');
+      await settle(); await settle();
+      assert(sent.length === 2 && sent[1].repo === 'C:\\Projects\\other' && sent[1].driveFolderLink.endsWith(B_FOLDER),
+        'project change: B\'s next save sends B\'s own folder');
+    }
     // A refused save says why and reads the choice again.
     t.main.saveResult = { ok: false, error: 'Only your own click in Mako changes which apps a project may use.' };
     const before = t.calls.get.length;
