@@ -71,7 +71,7 @@ code { font-family: var(--mono); color: var(--accent-2); }
   display: flex; flex-direction: column; padding: 12px; gap: 16px; overflow-y: auto;
 }
 .group { display: flex; flex-direction: column; gap: 6px; }
-.group.grow { flex: 1; min-height: 0; }
+.group.grow { flex: 1; min-height: 220px; }
 .group-title {
   display: flex; align-items: center; justify-content: space-between;
   text-transform: uppercase; font-size: 10.5px; letter-spacing: .8px;
