@@ -26,6 +26,15 @@
 //            re-runs the brief start recorded: that brief is masked the same way before the adapter
 //            sees it, and refused with llm_guard_refused (nothing launched) when masking can't run
 //            or pushes it over the Codex lane's cap. A start with no brief passes as is.
+//
+// The detector's outage (follow-up to #652): once the detector process has failed it stays failed
+// until reload() (detector.js). The guard gives each outage exactly one automatic retry: the check
+// that finds the detector failed reloads it once and checks the same text again. If that fails too,
+// the outage is "down": every later check refuses at once, with no further restart (never a loop),
+// and its result carries detector_down plus one plain warning (DETECTOR_DOWN_ACTION, a "Try again"
+// button the app shows; guardAdapter tells notify of it once per outage). retryDetector(), the
+// button's call, reloads it by hand; a check that passes ends the outage, so the next failure gets
+// its own automatic retry.
 // The other three calls pass straight through. notify({ kind, ... }) is told of every flag, mask and
 // refusal, so the app can show it outside the Composer's turn too; a notify that throws is reported
 // in the call's own warnings or refusal.
@@ -54,20 +63,104 @@ function createLlmGuard(deps) {
   if (!d.detector || typeof d.detector.classify !== 'function' || typeof d.detector.load !== 'function') {
     throw new TypeError('LLM Guard needs the injection detector');
   }
+  if (typeof d.detector.reload !== 'function' || typeof d.detector.status !== 'function') {
+    throw new TypeError('LLM Guard needs the injection detector\'s reload() and status() (its one automatic retry)');
+  }
   if (!d.masker || typeof d.masker.mask !== 'function') throw new TypeError('LLM Guard needs the secret masker');
+
+  // The outage: null while the detector works; { id, retried, reason, down, by } once it has failed.
+  // Each outage gets its own id, so guardAdapter tells Blue of each one once (#793 review run 1).
+  let outage = null;
+  let outageSeq = 0;
+  const newOutage = (fields) => ({ id: ++outageSeq, by: 'auto', ...fields });
+  let statusErr = null; // the last error status() threw, named in the outage's reason
+  let retrying = null; // the one automatic retry in flight, shared by checks that arrive meanwhile
+
+  const detectorFailed = () => {
+    // A status() that throws counts as failed on purpose: failing closed means a retry and, at worst,
+    // a refusal, never text passed unchecked. Its error is kept for the outage's reason.
+    try { const st = d.detector.status(); return Boolean(st && st.state === 'failed'); } catch (e) { statusErr = reasonOf(e); return true; }
+  };
+
+  async function runCheck(text, source) {
+    await d.detector.load();
+    const r = await scan(text, (inputs) => d.detector.classify(inputs));
+    outage = null; // a check that ran ends the outage
+    if (r.valid) return { state: 'clean', source, score: r.score, highest: r.highest };
+    return { state: 'flagged', source, score: r.score, highest: r.highest, flagged: r.flagged };
+  }
+
+  function downResult(source) {
+    const how = outage.by === 'manual' ? 'Try again also failed' : 'one automatic retry also failed';
+    const reason = sliceWhole(`${outage.reason}; ${how}, so the check stays off until Try again`, 300);
+    return { state: 'refused', source, reason, detector_down: true, outage_id: outage.id, warning: detectorDownWarning(outage.reason), action: DETECTOR_DOWN_ACTION };
+  }
 
   async function checkIncoming(text, opts) {
     const source = sliceWhole((opts && opts.source) || 'unnamed source', 120);
+    if (outage && outage.down) return downResult(source); // no restart, no loop: Blue's button retries
     try {
-      await d.detector.load();
-      const r = await scan(text, (inputs) => d.detector.classify(inputs));
-      if (r.valid) return { state: 'clean', source, score: r.score, highest: r.highest };
-      return { state: 'flagged', source, score: r.score, highest: r.highest, flagged: r.flagged };
+      return await runCheck(text, source);
     } catch (e) {
       const why = e instanceof DetectorError ? reasonOf(e) : `the check failed (${reasonOf(e)})`;
-      return { state: 'refused', source, reason: why };
+      // Only a detector that has itself failed is an outage (a ready detector that answered one
+      // request with an error just refuses that text).
+      // A check that failed while another's retry is in flight belongs to the same outage (the
+      // retry may already have readied the detector), so it waits for that retry.
+      if (!(e instanceof DetectorError) || (!detectorFailed() && !retrying)) return { state: 'refused', source, reason: why };
+      if (!outage) {
+        outage = newOutage({ retried: false, reason: statusErr ? sliceWhole(`${why} (the detector's status could not be read: ${statusErr})`, 240) : why, down: false });
+        statusErr = null;
+      }
+      if (outage.down) return downResult(source);
+      if (!outage.retried) {
+        outage.retried = true;
+        const attempt = (async () => {
+          try { await d.detector.reload(); return null; } catch (e2) { return e2; }
+        })();
+        retrying = attempt;
+        attempt.then(() => { if (retrying === attempt) retrying = null; });
+      }
+      const reloadErr = await (retrying || Promise.resolve(null));
+      if (reloadErr) {
+        if (outage) { outage.down = true; outage.reason = reasonOf(reloadErr); }
+        return outage ? downResult(source) : { state: 'refused', source, reason: reasonOf(reloadErr) };
+      }
+      try {
+        return await runCheck(text, source);
+      } catch (e3) {
+        const why3 = e3 instanceof DetectorError ? reasonOf(e3) : `the check failed (${reasonOf(e3)})`;
+        if (e3 instanceof DetectorError && detectorFailed()) {
+          if (!outage) outage = newOutage({ retried: true, reason: why3, down: false });
+          outage.down = true;
+          outage.reason = why3;
+          return downResult(source);
+        }
+        // The reload worked and the detector is not failed: that outage is over, so a later failure
+        // gets its own automatic retry (#793 review run 1).
+        if (!detectorFailed()) outage = null;
+        return { state: 'refused', source, reason: why3 };
+      }
     }
   }
+
+  // The warning's button: reload the detector by hand. A reload that works ends the outage (the next
+  // failure gets its own automatic retry again); one that fails keeps it down, with the new reason.
+  async function retryDetector() {
+    try {
+      await d.detector.reload();
+      outage = null;
+      return { ok: true };
+    } catch (e) {
+      const why = reasonOf(e);
+      // A Try again that fails keeps the outage it was pressed for (Blue already has its warning).
+      outage = outage ? { ...outage, retried: true, reason: why, down: true, by: 'manual' } : newOutage({ retried: true, reason: why, down: true, by: 'manual' });
+      return { ok: false, reason: why, warning: detectorDownWarning(why), action: DETECTOR_DOWN_ACTION };
+    }
+  }
+
+  // For the app's warning: whether the detector is down after its automatic retry, and why.
+  const detectorStatus = () => (outage && outage.down ? { down: true, reason: outage.reason } : { down: false });
 
   function maskOutgoing(text, opts) {
     const destination = sliceWhole((opts && opts.destination) || 'unnamed destination', 120);
@@ -81,7 +174,13 @@ function createLlmGuard(deps) {
     }
   }
 
-  return { checkIncoming, maskOutgoing };
+  return { checkIncoming, maskOutgoing, retryDetector, detectorStatus };
+}
+
+// The one plain warning shown once the automatic retry has failed, and its button.
+const DETECTOR_DOWN_ACTION = Object.freeze({ label: 'Try again', call: 'retryDetector' });
+function detectorDownWarning(reason) {
+  return sliceWhole(`The injection check is off: ${reason}. Mako tried once more and it failed again. Worker text is held back until the check runs. Press Try again to restart it.`, 400);
 }
 
 // The text of an ok receipt that a worker wrote: every free-text field (contracts.js Receipt).
@@ -109,6 +208,7 @@ function guardAdapter(adapter, guard, notify) {
     try { notify(event); return null; } catch (e) { return `LLM Guard could not tell Blue directly (${e && e.message ? e.message : String(e)})`; }
   };
   const withNote = (list, note) => (note ? [...list, note] : list);
+  let toldOutage = null; // the id of the last outage whose detector_down warning was told: once per outage
 
   const wrapped = {};
   for (const m of ADAPTER_METHODS) {
@@ -178,7 +278,13 @@ function guardAdapter(adapter, guard, notify) {
     }
     const reason = sliceWhole(`LLM Guard could not check this receipt, so it is held back: ${check.reason}`, 300);
     const note = tell({ kind: 'refused', direction: 'incoming', pane_id: paneId, reason: check.reason });
-    const warnings = withNote([...(r.warnings || []), reason], note);
+    // The detector down after its automatic retry: one warning with a Try again button per outage.
+    let downNote = null;
+    if (check.detector_down && check.outage_id !== toldOutage) {
+      toldOutage = check.outage_id;
+      downNote = tell({ kind: 'detector_down', direction: 'incoming', pane_id: paneId, reason: check.reason, warning: check.warning, action: check.action });
+    }
+    const warnings = withNote(withNote([...(r.warnings || []), reason], note), downNote);
     // An unreadable receipt keeps its own state and cause; only its unchecked reason is replaced.
     if (!whole) return { ...r, reason, warnings };
     const { receipt, ...rest } = r; // eslint-disable-line no-unused-vars
@@ -196,4 +302,4 @@ function guardAdapter(adapter, guard, notify) {
 
 const isGuarded = (adapter) => Boolean(adapter && typeof adapter === 'object' && GUARDED.has(adapter));
 
-module.exports = { createLlmGuard, guardAdapter, isGuarded, receiptText };
+module.exports = { createLlmGuard, guardAdapter, isGuarded, receiptText, DETECTOR_DOWN_ACTION, detectorDownWarning };

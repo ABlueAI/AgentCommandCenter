@@ -518,7 +518,25 @@ const SCENARIOS = [
         while (!(rec = records().find(pred)) && Date.now() < end) await new Promise((r) => setTimeout(r, 150));
         return rec;
       };
+      // S19 (2026-12-23): the agent's row and card show its real branch status, not "status
+      // unavailable". Every request failed on Blue's PC ("execFile is not defined" in main's handler)
+      // while every unit test passed, so this reads it from the real window. One changed file makes
+      // the expected text exact. A picture of the Agents view goes to --artifacts, pass or fail.
+      fs.writeFileSync(path.join(repo, 'e2e-change.txt'), 'changed\n');
       let m = await ctx.launch();
+      await openView(m, 'agents');
+      const branchShown = await m.waitFor(() => {
+        const nodes = [...document.querySelectorAll('#agentGrid .branch-status')];
+        return nodes.length > 0 && nodes.every((n) => !['loading', 'error'].includes(n.getAttribute('data-state')));
+      }, null, 'the agent\'s branch status').then(() => true, () => false);
+      const branchNodes = await m.page.$$eval('.branch-status', (ns) => ns.map((n) => ({ state: n.getAttribute('data-state'), text: n.textContent, title: n.getAttribute('title') })));
+      if (ctx.opts.artifactsDir) {
+        fs.mkdirSync(ctx.opts.artifactsDir, { recursive: true });
+        await m.page.screenshot({ path: path.join(ctx.opts.artifactsDir, 'claude-panes-stub-branch-status.png'), timeout: 10000 });
+      }
+      ctx.check('the agent card shows a real branch status, not "status unavailable"', branchShown
+        && branchNodes.length > 0 && branchNodes.every((n) => n.state !== 'error' && !/status unavailable/.test(n.text)), JSON.stringify(branchNodes));
+      ctx.check('it counts the agent\'s one changed file', branchNodes.some((n) => /1 changed/.test(n.text)), JSON.stringify(branchNodes));
       const setLevel = async (level) => {
         await openView(m, 'terminals');
         await m.page.selectOption('#authoritySelect', level);

@@ -116,15 +116,14 @@ push" or "one more review run", so those are not listed here.
 
 **PC-check evenings** (Tuesdays and Fridays; next: Friday 2026-11-27, then Tuesday 2026-12-01):
 
-- [Step 69](#from-s37-the-account-guard-and-the-powershell-tool) (3 minutes), then
-  [step 35](#any-time-not-blocking) (15 minutes), in that order.
+- [Step 69](#from-s37-the-account-guard-and-the-powershell-tool) (3 minutes). Step 35 was ticked
+  2026-12-23 (PR #735), so the order no longer applies.
 - Proof checks only, once, for two steps you said on 2026-12-17 you've done:
   [step 49](#any-time-not-blocking)'s two login checks (a Claude chat on each PC runs them, a
   minute or two each) and [step 105](#from-your-decisions-of-2026-12-06-pr-439)'s "Verify" (5
   minutes, at H1).
-- [Steps 23 and 24](#any-time-not-blocking) (24 is optional) and
-  [31](#any-time-not-blocking) (its plugin bullet waits for your word on PR #300): the older PC
-  checks, each a few minutes.
+- [Step 24](#any-time-not-blocking), optional, a few minutes. Steps 23 and 31 were ticked
+  2026-12-23 (PR #735).
 - [Step 57](#from-the-mako-11-decision-sheet-2026-11-16) (10 minutes).
 - [Step 93](#from-pr-334-terminal-clipboard-paste-and-links), terminal paste and clipboard (10
   minutes; in neither of your 2026-12-01 lists, so still open). Steps 88, 90, 91 and 96, which you
@@ -138,8 +137,7 @@ push" or "one more review run", so those are not listed here.
 
 **At H1:**
 
-- [Step 54](#from-the-mako-11-decision-sheet-2026-11-16), the H1 setup day (1.5 to 3 hours; it
-  includes step 25's tick). No record shows it done.
+- [Step 54](#from-the-mako-11-decision-sheet-2026-11-16), the H1 setup day (1.5 to 3 hours). No record shows it done.
 - ~~[Step 80](#from-the-h1-commander-pr-282), the commander, once S67's PR (#289) merges.~~ Replaced by
   the scheduled workers (D-129, PR #671); step 115 turns it off.
 - [Step 105](#from-your-decisions-of-2026-12-06-pr-439), a separate Windows user for agents and
@@ -828,7 +826,7 @@ you upgrade (step 8).
   - *Done when:* your verdict is recorded word for word in `docs/decisions/OSS-pr-review.md` and
     docs/DECISIONS.md.
 
-- [ ] **23. S05 needs-you toast on a real Claude pane.** About **2 minutes**, after the S05 PR's
+- [x] **23. S05 needs-you toast on a real Claude pane.** *Passed 2026-11-08, about 10:55 PM ET, on a build that contains #152 (the re-run after S31): Blue, "14 & 23 look good", and on who raised the pop-up, "nope its from mako" (relayed by Mako main from Blue's words and a check on his PC, 2026-12-23; ticked by worker D, PR #735).* About **2 minutes**, after the S05 PR's
   Windows checks pass and Claude Opus has reviewed it, before calling S05 done. Use the S05 branch
   on your PC; fully close and restart Mako after installing that branch's app dependencies.
   - Launch a **new real Claude pane** with Mako's existing pane-status setup enabled (an old pane
@@ -871,7 +869,7 @@ you upgrade (step 8).
     2. Turn on Claude's push notifications on the phone and allow them in the phone's settings.
     3. Ask Claude for a harmless test push. Tell an agent whether it arrived.
 
-- [ ] **25. Connect the plan board (S03).** *2026-11-16: the tick is folded into the H1 setup day
+- [x] **25. Connect the plan board (S03).** *Blue's part done 2026-11-02 (the board, its token and its number; relayed by Mako main from Blue's words and a check on his PC, 2026-12-23). Verified 2026-12-23 by worker D (PR #735): the Plan sync run on `main` 53c8c78 (Actions run 51391480048, 17:13 UTC) had PLAN_BOARD_TOKEN and PLAN_BOARD_NUMBER set, logged no "Board not connected" warning and succeeded, and a board error fails the run (`.github/scripts/plan-sync.js`: "Any error from `api` or `board` propagates"). Not in the repo: the board token's expiry date, so its renewal reminder under "Dated reminders" is still to add once Blue gives the date (a follow-up on PR #735); when it expires, every Plan sync run fails visibly.* *2026-11-16: the tick is folded into the H1 setup day
   (step 54), and the plan board is paused until after 1.1 (decision sheet), so nothing new is asked
   of you here.* About **10 minutes**, after you merge the S03 PR, #54. The
   plan sync already keeps one issue per session with labels and the "1.1 Month 1" milestone using
@@ -947,7 +945,7 @@ you upgrade (step 8).
     whether the issue mention started the task and what context Codex read, in
     docs/CODEX-BUILDER-LANE.md, and ticks this with the date.
 
-- [ ] **31. Obsidian vault and skills on your PC (S13).** About **10 minutes**, after you merge the
+- [x] **31. Obsidian vault and skills on your PC (S13).** *Passed by 2026-11-03: the vault, its test note and the plugin are on his PC, seen again 2026-12-23 (relayed by Mako main from Blue's words and a check on his PC, 2026-12-23; ticked by worker D, PR #735).* About **10 minutes**, after you merge the
   S13 PR, #115.
   - Install the Obsidian app from obsidian.md (free for personal use).
   - Pull `main`, then in PowerShell from the repo folder:
@@ -1034,7 +1032,7 @@ you upgrade (step 8).
   - *Done when:* the S24 session confirms every scope is read-only and ticks this step with the
     date. Any write scope stops the watcher until you remove it.
 
-- [ ] **35. S06 on your PC: agent token, leftover processes, links.** About **15 minutes**, after
+- [x] **35. S06 on your PC: agent token, leftover processes, links.** *The token stored and the identity checks passed 2026-10-29: Blue, "4 complete" (relayed by Mako main from Blue's words and a check on his PC, 2026-12-23). The draft-PR test, the leftover-process check and the link click were not reported separately; 🤖 Claude decided on PR #735 that D-095 asks for no PC check for them (the passed identity checks, `gh api user` and `git credential fill` showing `ABlueAgent` in an agent pane, cover the same credential the draft-PR test would; CI covers the process tree and the links). Ticked by worker D, PR #735.* About **15 minutes**, after
   you merge the S06 PR, #121. Pull `main`, run `npm ci` in `app`, and restart Mako fully.
   - **Token (2 minutes).** Mako shows a 🐙 "ABlueAgent token not stored" banner. Paste step 14's
     token from Bitwarden into it and click **Save encrypted** (never into a chat). The banner turns
@@ -1060,7 +1058,7 @@ you upgrade (step 8).
     message about the `workflow` scope, tell the agent (see the S06 PR's decision on that scope).
   - **No leftover processes (3 minutes).** Open two Claude panes, close one with its ✕, then quit
     Mako from the menu. Task Manager > Details: no `claude.exe`, and no `node.exe` you didn't start
-    yourself. Mako's Logs show `[process-tree] ... tree killed`.
+    yourself. Mako's Logs show `[main]` `[process-tree] ... process tree stopped` (#776 renamed it from "tree killed"); a `[main error]` line with `taskkill FAILED` means the kill did not work.
   - **Links (1 minute).** Click a GitHub link printed in a Claude pane: it opens in your browser.
   - *Done when:* you tell an agent the results (or what failed). It checks the test PR's author on
     GitHub, ticks this with the date, and marks S06 done in the next status PR.
@@ -1355,13 +1353,10 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     from its shortcut, the `ABlueAgent` token saved in Mako's key setup (as in step 35, never in a
     chat), and no `ABlueAI` command-line login (step 49 covers H1).
   - **Folded in, the step 43 re-run:** repeat step 43's Playwright page-reader check on H1.
-  - **Folded in, the step 25 tick:** open Actions > **Plan sync** > the latest run, and tell the
-    agent whether its summary says "Board: synced" and the board shows each session in its column.
-    The agent ticks step 25 with the date. The board itself is paused until after 1.1.
+  - ~~**Folded in, the step 25 tick.**~~ *Step 25 ticked 2026-12-23 (PR #735); nothing to do here.*
   - *Done when:* you tell an agent H1 is set up and what the two folded-in checks showed. It checks
     what it can from a pane on H1 (`gh api user --jq .login` gives an agent login, Mako's build
-    label matches `main`), ticks this with the date, and ticks step 25 if the run and board check
-    out.
+    label matches `main`), ticks this with the date.
 - **55. ~~H1 trial part 2: the aquarium.~~ Not needed for 1.1.** *Closed by the PR for issue #728
   (2026-12-23): D-163 moved the aquarium to the 1.2 queue, and that PR hides its tab, so there is
   nothing to try in 1.1. Not a passed check: no agent asks Blue for it in 1.1. If 1.2 brings the
