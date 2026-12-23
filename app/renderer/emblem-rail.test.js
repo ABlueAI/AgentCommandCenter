@@ -150,5 +150,31 @@ process.stdout.write('\nS73: favourites on the rail\n');
   assert(!drawnLabels.includes('x'), 'a repo listed before them in the picker is not drawn');
 }
 
+// Codex's P2 on 5491197: a repo past the 64-emblem cap can still be favourited, because the repo
+// selected in the picker is always drawn.
+{
+  const eighty = Array.from({ length: 80 }, (_, i) => ({ value: `r${String(i).padStart(2, '0')}`, name: `r${String(i).padStart(2, '0')}` }));
+  const ordered = E.orderRepos(eighty, ['r05']);
+  const capped = E.capRepos(ordered, 'r75', 64);
+  eq(capped.length, 64, 'capRepos keeps the cap');
+  eq(capped[63].value, 'r75', 'a selected repo past the cap takes the last slot');
+  assert(capped[0].value === 'r05' && capped[0].favourite, 'favourites stay first');
+  eq(E.capRepos(ordered, 'r10', 64).map((r) => r.value), ordered.slice(0, 64).map((r) => r.value), 'a selected repo already drawn changes nothing');
+  eq(E.capRepos(ordered, 'gone', 64).length, 64, 'an unknown selection changes nothing');
+  const allFav = E.orderRepos(eighty, eighty.slice(0, 64).map((r) => r.value));
+  assert(E.capRepos(allFav, 'r70', 64).every((r) => r.favourite), 'with 64 favourites none is pushed off for the selection');
+  const hostP = new Node('nav');
+  const saved = [];
+  const rail = E.createEmblemRail({ doc, host: hostP, onSelect: () => {}, log: () => {}, onFavouritesChange: (l) => saved.push(l) });
+  rail.render(eighty, 'r75');
+  const b75 = hostP.all((n) => n.tagName === 'BUTTON').find((b) => b.getAttribute('aria-label').startsWith('r75'));
+  assert(b75 && b75.getAttribute('aria-current') === 'true', 'the selected repo past the cap is drawn on the rail');
+  b75.fire('contextmenu');
+  eq(saved[saved.length - 1], ['r75'], 'and can be favourited there');
+  rail.render(eighty, 'r00');
+  assert(hostP.all((n) => n.tagName === 'BUTTON').some((b) => b.getAttribute('aria-label').startsWith('r75')), 'once favourited it stays on the rail after the selection moves');
+}
+
+
 process.stdout.write(`\nemblem-rail: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);

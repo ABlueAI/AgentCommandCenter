@@ -9,7 +9,9 @@
 // emblem) and moves a favourite up or down (Alt+Up, Alt+Down). Favourites come first, in his order,
 // then every other repo in the picker's order, and the 64-emblem cap applies after that ordering, so
 // a favourite always stays on the rail. A favourite whose folder isn't listed right now is kept in
-// the saved list (a drive that is offline comes back), but not drawn.
+// the saved list (a drive that is offline comes back), but not drawn. The repo selected in the
+// picker is always drawn: past the cap it takes the last non-favourite slot, so any repo can be
+// reached on the rail and favourited there.
 //
 // Dual browser-<script> / CommonJS module; the pure parts are tested in plain node
 // (emblem-rail.test.js), the DOM in the shell's Electron harness.
@@ -43,6 +45,21 @@
     for (const v of favs) if (byValue.has(v)) out.push({ ...byValue.get(v), favourite: true });
     const favSet = new Set(favs);
     for (const r of byValue.values()) if (!favSet.has(r.value)) out.push({ ...r, favourite: false });
+    return out;
+  }
+
+  // The emblems to draw: the ordered list cut to `max`, except that the selected repo, if it is past
+  // the cut, takes the place of the last non-favourite drawn (favourites are never pushed off).
+  // With every slot a favourite, the selected repo is not drawn (a 65th favourite is refused anyway).
+  function capRepos(ordered, selected, max) {
+    const list = Array.isArray(ordered) ? ordered : [];
+    const out = list.slice(0, max);
+    if (!selected || out.some((r) => r.value === selected)) return out;
+    const sel = list.find((r) => r.value === selected);
+    if (!sel) return out;
+    for (let i = out.length - 1; i >= 0; i -= 1) {
+      if (!out[i].favourite) { out[i] = sel; return out; }
+    }
     return out;
   }
 
@@ -125,7 +142,7 @@
     // repos is the picker's full list; the cap applies after favourites are put first.
     function render(repos, selected, focusValue) {
       current = { repos: Array.isArray(repos) ? repos.slice() : [], selected: selected || '' };
-      const drawn = orderRepos(current.repos, favourites).slice(0, MAX_EMBLEMS);
+      const drawn = capRepos(orderRepos(current.repos, favourites), current.selected, MAX_EMBLEMS);
       while (list.firstChild) list.removeChild(list.firstChild);
       for (const r of drawn) {
         const li = doc.createElement('li');
@@ -194,6 +211,6 @@
 
   return {
     SLOTS, MAX_EMBLEMS, MAX_FAVOURITES, MAX_VALUE_LENGTH, colourSlot, emblemLetter,
-    validFavourites, orderRepos, toggleFavourite, moveFavourite, createEmblemRail,
+    validFavourites, orderRepos, capRepos, toggleFavourite, moveFavourite, createEmblemRail,
   };
 });
