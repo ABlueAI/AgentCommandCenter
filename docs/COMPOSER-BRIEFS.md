@@ -9,7 +9,8 @@ loops (`app/composer/daily-notes.js`). No vault text belongs in this public repo
 | Evening summary | 22:00 | Each PR merged since 7:30, anything still blocked, "Proposals" and "How adopted OSS landed" (D-113), and the claim sample's line (S91) | `Mako/Summaries/<YYYY-MM-DD>.md` |
 
 Both show in "What Mako knows" (the brief, the latest summary, and each job's state) and in the
-brain tab's "Right now" (each job's state: done, late, failed with its reason, or missed).
+brain tab's "Right now" (each job's state: done, late, failed with its reason, or missed; and, from S18's
+app/brain-right.js, the latest brief's own first lines with the rest one click away).
 
 ## Where the facts come from
 

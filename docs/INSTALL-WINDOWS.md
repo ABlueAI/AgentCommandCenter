@@ -13,7 +13,7 @@ What this guide is **not**:
   There is no build, package, or installer script in this repository —
   `app/package.json` defines only `postinstall`, `start`, `start:classic`,
   `start:dev`, `dockview:tripwire`, and `test`. Packaging is deferred; see
-  [RELEASE-1.0-FOUR-DAY-PLAN.md](RELEASE-1.0-FOUR-DAY-PLAN.md) § 6.4 and § 6.5.
+  [RELEASE-1.0-FOUR-DAY-PLAN.md](history/RELEASE-1.0-FOUR-DAY-PLAN.md) § 6.4 and § 6.5.
 - It is **not** a clean-machine acceptance result. The clean-machine/VM exercise
   is release item 6 and has **not** run. This document is preparation for that
   exercise, and the exercise may return findings that change it.
@@ -22,10 +22,10 @@ What this guide is **not**:
 
 **Supported 1.0 target:** Blue's owned Windows environment — Windows 11 on x64.
 The daily-driver host is Windows 11 **Home**
-([BUILDER-HANDOFF-backup-recovery-source-scout.md](BUILDER-HANDOFF-backup-recovery-source-scout.md)
+([BUILDER-HANDOFF-backup-recovery-source-scout.md](history/BUILDER-HANDOFF-backup-recovery-source-scout.md)
 § 3), and the runtime that was measured and documented is the unpackaged,
 developer-installed Electron application run from this repository
-(`BLUE-HELM-MASTER-STATUS.md` → "Pane status — packaged-runtime compatibility").
+(`docs/history/BLUE-HELM-MASTER-STATUS.md` → "Pane status — packaged-runtime compatibility").
 Portable family distribution and public distribution are 2.0 items.
 
 Provider accounts are yours. Mako is not a model provider; Claude Code and
@@ -93,7 +93,7 @@ Set-Location $RepoRoot
 ```
 
 `https://github.com/ABlueAI/AgentCommandCenter.git` is this repository's actual
-`origin` remote, corroborated by [PROJECT-STATE.md](PROJECT-STATE.md) ("Repo:
+`origin` remote, corroborated by [PROJECT-STATE.md](history/PROJECT-STATE.md) ("Repo:
 github.com/ABlueAI/AgentCommandCenter"). Note that the **remote repository name
 and the local folder name differ** in Blue's own checkout (`AgentCommandCenter`
 vs `agent-command-center`); neither name is load-bearing, because every later
@@ -345,8 +345,9 @@ Before starting, fully **quit and reopen** the app if you changed anything under
    PowerShell pane opens and accepts input. This exercises the PTY layer,
    `@lydell/node-pty`, and xterm rendering **without any provider**.
 5. **One builder pane starts — only if Claude Code is authenticated.** Agents →
-   **+ New** → **🔨 Builder** → a kebab-case task name. A worktree is created,
-   the pane shows the orange 🔨 badge, and `claude --agent builder` starts.
+   **+ New** → **🔨 Builder** → an optional name. A worktree is created in
+   `%LOCALAPPDATA%\Mako\worktrees`, named with a short generated id on branch
+   `agent/<id>`; the pane shows the orange 🔨 badge, and `claude --agent builder` starts.
    **Stop at the CLI's ready prompt — do not submit a prompt.** Reaching the
    prompt proves launch, wiring, and role deployment; submitting one would
    consume provider usage. *(SMOKE-TEST.md § B, second item.)*
@@ -392,7 +393,7 @@ Recorded so a clean-machine run does not rediscover them as surprises:
 
 1. **No packaged installer in 1.0.** No MSIX, no installer, no packaged runtime,
    no build command. Source-tree only. Packaging is deferred
-   ([RELEASE-1.0-FOUR-DAY-PLAN.md](RELEASE-1.0-FOUR-DAY-PLAN.md) § 6.4, § 6.5).
+   ([RELEASE-1.0-FOUR-DAY-PLAN.md](history/RELEASE-1.0-FOUR-DAY-PLAN.md) § 6.4, § 6.5).
 2. **The clean-machine/VM exercise is still pending.** It is release item 6
    (release plan § 2.6). This guide has not been executed on a clean machine. Its
    output may be a blocker rather than a pass.
@@ -406,7 +407,7 @@ Recorded so a clean-machine run does not rediscover them as surprises:
    edition — policy surfaces, Smart App Control, WDAC/AppLocker availability —
    will not transfer cleanly in either direction. *(Recorded from the release
    preflight; the Home host is corroborated by
-   [BUILDER-HANDOFF-backup-recovery-source-scout.md](BUILDER-HANDOFF-backup-recovery-source-scout.md)
+   [BUILDER-HANDOFF-backup-recovery-source-scout.md](history/BUILDER-HANDOFF-backup-recovery-source-scout.md)
    § 3, while the VM edition is not stated in any tracked file here.)*
 5. **Windows long-path behavior is a required clean-machine finding.** Codex
    turn-diff reference paths under `.git\refs\codex\turn-diffs\checkpoints`
@@ -586,7 +587,7 @@ problem, not a trust problem, and it deserves its own diagnostic work order.
 
 Packaged distribution is **not** a 1.0 item. Portable family distribution and the
 full environment/distribution audit are deferred to 2.0
-([RELEASE-1.0-FOUR-DAY-PLAN.md](RELEASE-1.0-FOUR-DAY-PLAN.md) § 6.4, § 6.5); the
+([RELEASE-1.0-FOUR-DAY-PLAN.md](history/RELEASE-1.0-FOUR-DAY-PLAN.md) § 6.4, § 6.5); the
 1.0 target is one owned Windows environment, with the clean-machine exercise
 retained only to expose hidden dependencies.
 
@@ -596,7 +597,7 @@ same unsigned runtime without adding a trust mechanism does not by itself addres
 Smart App Control. A Microsoft Store MSIX remains the leading **candidate** for a
 zero-recurring-cost signed route and has **not** been prototyped — and packaged
 runtimes are separately untested for pane status
-(`BLUE-HELM-MASTER-STATUS.md` → "Pane status — packaged-runtime compatibility").
+(`docs/history/BLUE-HELM-MASTER-STATUS.md` → "Pane status — packaged-runtime compatibility").
 The full record is
 [SMART-APP-CONTROL-AND-DISTRIBUTION.md](SMART-APP-CONTROL-AND-DISTRIBUTION.md).
 
@@ -613,7 +614,7 @@ The full record is
 - [SMOKE-TEST.md](SMOKE-TEST.md) — the full manual hard-test checklist.
 - [SMART-APP-CONTROL-AND-DISTRIBUTION.md](SMART-APP-CONTROL-AND-DISTRIBUTION.md)
   — the signing/distribution investigation record.
-- [RELEASE-1.0-FOUR-DAY-PLAN.md](RELEASE-1.0-FOUR-DAY-PLAN.md) — 1.0 scope,
+- [RELEASE-1.0-FOUR-DAY-PLAN.md](history/RELEASE-1.0-FOUR-DAY-PLAN.md) — 1.0 scope,
   including the clean-machine exercise and the packaging deferrals.
 - [WORKTREE-CHEATSHEET.md](WORKTREE-CHEATSHEET.md) — the worktree mental model.
 - [../AGENTS.md](../AGENTS.md) and [../CLAUDE.md](../CLAUDE.md) — the binding

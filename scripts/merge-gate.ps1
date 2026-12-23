@@ -29,7 +29,7 @@
   the preflighted merge-tree OID. What the tool proves is "deterministic composition of reviewed
   inputs, gates green" - never "the merge is semantically correct"; that stays with the human.
 
-  Failure behavior and human-controlled recovery are documented in docs/MERGE-GATE.md.
+  Failure behavior and human-controlled recovery are documented in docs/history/MERGE-GATE.md.
   This script contains no push path.
 #>
 [CmdletBinding()]

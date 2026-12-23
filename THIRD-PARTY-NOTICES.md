@@ -39,7 +39,7 @@ file under `app/renderer/vendor/` is missing from the table below.
 The five xterm.js npm packages above were all published from the same xterm.js commit, `f447274`
 (each package's `gitHead`).
 
-## Adapted code (`app/renderer/`)
+## Adapted code (`app/renderer/`, `app/` and `app/goal-loop/`)
 
 Code ported from another project into one of Mako's own files, not copied as a vendored file. The
 file's header comment names what was taken and what Mako changed. Record:
@@ -49,6 +49,14 @@ file's header comment names what was taken and what Mako changed. Record:
 |---|---|---|---|---|
 | `app/renderer/aquarium-engine.js` | Pixel Agents 1.6.0: `webview-ui/src/office/sprites/spriteCache.ts`, `webview-ui/src/office/engine/gameLoop.ts`, `webview-ui/src/office/engine/blink.ts` and their constants, ported to JavaScript (S20) | MIT ([text](LICENSES/MIT-pixel-agents.txt)) | Copyright (c) 2026 Pablo De Lucca | [pixel-agents-hq/pixel-agents@4dd14d6 (tag v1.6.0)](https://github.com/pixel-agents-hq/pixel-agents/tree/4dd14d612fd37d89ffbbc977959f572395c4eec8) |
 | `app/renderer/aquarium.js` | The permission bubble only: Pixel Agents 1.6.0 `webview-ui/src/office/sprites/bubble-permission.json`, recoloured (S20); the fish and the rest of the file are Mako's own | MIT ([text](LICENSES/MIT-pixel-agents.txt)) | Copyright (c) 2026 Pablo De Lucca | [pixel-agents-hq/pixel-agents@4dd14d6 (tag v1.6.0)](https://github.com/pixel-agents-hq/pixel-agents/tree/4dd14d612fd37d89ffbbc977959f572395c4eec8) |
+| `app/connector-profiles.js` | gsong/ccmcp `src/selection-cache.ts` (sha256 `f529c6565ef132a79b8beb9a3cd42725a66f84787f8f04c1abf2932958a85a9d`), ported whole to JavaScript with the changes its header lists (S99; record: [docs/decisions/OSS-connector-guard.md](docs/decisions/OSS-connector-guard.md)) | MIT ([text](LICENSES/MIT-ccmcp.txt)) | Copyright (c) 2025 George Song | [gsong/ccmcp@d95db76 (tag v1.4.4)](https://github.com/gsong/ccmcp/tree/d95db761fc769f2a7efa97babd2a041a6bab465f) |
+| `app/connector-profiles.test.js` | The 21 tests of gsong/ccmcp `src/__tests__/selection-cache.test.ts` (sha256 `bc806c226b95bc60c6101c4210148fbefee32cb1ba7862defadc0f522140dacb`), ported to plain node tests; the store cases use the caller's folder instead of a cache folder (getCacheDir, "configDir does not match" became "the store does not match"), the damaged-file case writes the name the loader reads, and three getProjectDir cases changed with the module (only "not a git repository" falls back, to the project's real path; other git failures throw) (S99; record: [docs/decisions/OSS-connector-guard.md](docs/decisions/OSS-connector-guard.md)) | MIT ([text](LICENSES/MIT-ccmcp.txt)) | Copyright (c) 2025 George Song | [gsong/ccmcp@d95db76 (tag v1.4.4)](https://github.com/gsong/ccmcp/tree/d95db761fc769f2a7efa97babd2a041a6bab465f) |
+| `app/connector-policy.js` | brendanlong/clawed-abode `src/lib/mcp-tool-filter.ts` (sha256 `c69e2a7fdc94b82217b3ba1a16568a632d9de2ed6a2440c0fc21070387bb4b3f`), ported whole to JavaScript, its zod schema unchanged; the app list and the wrapper are Mako's own (S99; record: [docs/decisions/OSS-connector-guard.md](docs/decisions/OSS-connector-guard.md)) | MIT ([text](LICENSES/MIT-clawed-abode.txt)) | Copyright (c) 2026 Brendan Long | [brendanlong/clawed-abode@93c5610](https://github.com/brendanlong/clawed-abode/tree/93c5610eea4bbc586e16886b1de5f1f31f14759e) |
+| `app/connector-policy.test.js` | The 11 tests of brendanlong/clawed-abode `src/lib/mcp-tool-filter.test.ts` (sha256 `4f6b83b8255a8a6db4e01b382038b4d25fb2518d6dc5855fbc75f0fada57a089`), ported unchanged to plain node tests (S99; record: [docs/decisions/OSS-connector-guard.md](docs/decisions/OSS-connector-guard.md)) | MIT ([text](LICENSES/MIT-clawed-abode.txt)) | Copyright (c) 2026 Brendan Long | [brendanlong/clawed-abode@93c5610](https://github.com/brendanlong/clawed-abode/tree/93c5610eea4bbc586e16886b1de5f1f31f14759e) |
+| `app/hidden-ascii-scanner.js` | LlamaFirewall `LlamaFirewall/src/llamafirewall/scanners/hidden_ascii_scanner.py` (sha256 `6c7b8cb4ce64a7233cb865b9379cacfe8329652098909c444572c12f4dbf8c8e`), ported whole to JavaScript (S94; record: [docs/decisions/OSS-injection-defense.md](docs/decisions/OSS-injection-defense.md)) | MIT ([text](LICENSES/MIT-LlamaFirewall.txt)) | Copyright (c) Meta Platforms, Inc. and affiliates | [meta-llama/PurpleLlama@55ff24c](https://github.com/meta-llama/PurpleLlama/tree/55ff24c1baa317094bdde042c77bf5aac01eec84/LlamaFirewall) |
+| `app/hidden-ascii-scanner.test.js` | The 2 tests of LlamaFirewall `LlamaFirewall/tests/test_hidden_ascii_scanner.py` (sha256 `cd3f96ac16e77447b4844aa410b8631a292db2aa53c6a0d74034383d2a4f1277`), ported with their inputs and checks (S94) | MIT ([text](LICENSES/MIT-LlamaFirewall.txt)) | Copyright (c) Meta Platforms, Inc. and affiliates | [meta-llama/PurpleLlama@55ff24c](https://github.com/meta-llama/PurpleLlama/tree/55ff24c1baa317094bdde042c77bf5aac01eec84/LlamaFirewall) |
+| `app/goal-loop/stop-hook.js` | Anthropic `ralph-loop` plugin, `plugins/ralph-loop/hooks/stop-hook.sh` (1.0.1), ported one-for-one to JavaScript (S47; record: [docs/decisions/OSS-symvibe.md](docs/decisions/OSS-symvibe.md)); Mako's changes are the required, bounded iteration cap and a message for a state file missing a field | Apache-2.0 ([text](LICENSES/Apache-2.0.txt)) | No copyright line or NOTICE file upstream; author: Anthropic (`plugin.json`) | [anthropics/claude-plugins-official@30202c7, `plugins/ralph-loop`](https://github.com/anthropics/claude-plugins-official/tree/30202c767cfaf325212b3921ab484f83adaec850/plugins/ralph-loop) |
+| `app/goal-loop/goal-state.js` | The state-file layout only of `plugins/ralph-loop/scripts/setup-ralph-loop.sh` (1.0.1); the checks and the code are Mako's own (S47) | Apache-2.0 ([text](LICENSES/Apache-2.0.txt)) | No copyright line or NOTICE file upstream; author: Anthropic (`plugin.json`) | [anthropics/claude-plugins-official@30202c7, `plugins/ralph-loop`](https://github.com/anthropics/claude-plugins-official/tree/30202c767cfaf325212b3921ab484f83adaec850/plugins/ralph-loop) |
 
 **Shark noise (not confirmed).** `app/renderer/shark-renderer.js` is Blue's approved design's own
 code (S18, docs/DECISIONS.md D-162). Its shader functions `hash3` and `vnoise` (a hash and 3D value
@@ -73,6 +81,22 @@ was taken and what Mako changed. Record:
 | `app/composer/trust-labels.test.js` | The matching test cases of `python/packages/core/tests/test_security.py`, ported to plain node tests (S92) | MIT ([text](LICENSES/MIT-agent-framework.txt)) | Copyright (c) Microsoft Corporation | [microsoft/agent-framework@3ed5159](https://github.com/microsoft/agent-framework/tree/3ed51591a9646c47822003546e7d618495e74a27) |
 | `app/composer/held-words.js` | FIDES's hide-by-default in Microsoft Agent Framework: `python/packages/core/agent_framework/security.py` (`LabelTrackingFunctionMiddleware`'s `auto_hide_untrusted`, `hide_threshold`, `_should_hide` and `_hide_item`, with its variable metadata), ported to JavaScript (S97) | MIT ([text](LICENSES/MIT-agent-framework.txt)) | Copyright (c) Microsoft Corporation | [microsoft/agent-framework@e48a96e](https://github.com/microsoft/agent-framework/tree/e48a96ed0026881e20c1cace1cf514922aca7390) |
 | `app/composer/held-words.test.js` | `TestAutomaticHiding` from `python/packages/core/tests/test_security.py`, ported to plain node tests (S97) | MIT ([text](LICENSES/MIT-agent-framework.txt)) | Copyright (c) Microsoft Corporation | [microsoft/agent-framework@e48a96e](https://github.com/microsoft/agent-framework/tree/e48a96ed0026881e20c1cace1cf514922aca7390) |
+
+## Adapted code (`app/composer/llm-guard/`)
+
+S93 ports named parts of LLM Guard and of the detect-secrets plugins it enables into Mako's own
+files (a FORK of named parts, D-126). Each file's header comment names what was taken and what Mako
+changed. Record: [docs/decisions/OSS-llm-guard.md](docs/decisions/OSS-llm-guard.md). detect-secrets
+has no `NOTICE` file upstream; its LICENSE ends "Copyright 2017-2018 Yelp Inc." The injection
+detector is not a port: it is the `@stackone/defender` npm package, adopted whole (Blue, 2026-12-22).
+
+| File | Upstream files | Licence | Copyright | Source (pinned) |
+|---|---|---|---|---|
+| `app/composer/llm-guard/secrets.js` | LLM Guard `llm_guard/input_scanners/secrets.py` (the scan, the risk score and the redaction, reworked to mask every occurrence by position) | MIT ([text](LICENSES/MIT-llm-guard.txt)) | Copyright (c) Protect AI | [protectai/llm-guard@168c103](https://github.com/protectai/llm-guard/tree/168c1034ffdb33837e7ae6fd6a16b80567c1be03) |
+| `app/composer/llm-guard/secret-patterns.js` | LLM Guard's 94 plugins in `llm_guard/input_scanners/secrets_plugins/`, converted to JavaScript patterns | MIT ([text](LICENSES/MIT-llm-guard.txt)) | Copyright (c) Protect AI | [protectai/llm-guard@168c103](https://github.com/protectai/llm-guard/tree/168c1034ffdb33837e7ae6fd6a16b80567c1be03) |
+| `app/composer/llm-guard/secret-patterns.js` | The 16 detect-secrets plugins LLM Guard enables, in `detect_secrets/plugins/`, converted to JavaScript patterns | Apache-2.0 ([text](LICENSES/Apache-2.0.txt)) | Copyright 2017-2018 Yelp Inc. | [Yelp/detect-secrets@5e14193](https://github.com/Yelp/detect-secrets/tree/5e141933554a0b74e7341841f318be21e895339c) |
+| `app/composer/llm-guard/fixtures/secret-upstream-cases.json` | Test cases from detect-secrets `tests/plugins/` and LLM Guard `tests/input_scanners/test_secrets.py` | Apache-2.0 ([text](LICENSES/Apache-2.0.txt)); MIT ([text](LICENSES/MIT-llm-guard.txt)) | Copyright 2017-2018 Yelp Inc.; Copyright (c) Protect AI | [Yelp/detect-secrets@5e14193](https://github.com/Yelp/detect-secrets/tree/5e141933554a0b74e7341841f318be21e895339c); [protectai/llm-guard@168c103](https://github.com/protectai/llm-guard/tree/168c1034ffdb33837e7ae6fd6a16b80567c1be03) |
+| `app/composer/llm-guard/fixtures/prompt-injection-cases.json` | Test cases from LLM Guard `tests/input_scanners/test_prompt_injection.py` | MIT ([text](LICENSES/MIT-llm-guard.txt)) | Copyright (c) Protect AI | [protectai/llm-guard@168c103](https://github.com/protectai/llm-guard/tree/168c1034ffdb33837e7ae6fd6a16b80567c1be03) |
 
 ## Adapted agent files (`.claude/agents/`)
 
@@ -166,6 +190,10 @@ Read-aloud downloads these when it first runs; none of them is stored in the rep
 - The Kokoro model weights and voice files, from Hugging Face
   (`onnx-community/Kokoro-82M-v1.0-ONNX`), under the terms that repository states.
 
+The Composer's injection detector (S93) downloads nothing: its model is bundled in the
+`@stackone/defender` npm package (Apache-2.0, StackOne; pinned at 0.9.9 in `app/package.json`),
+which `npm ci` installs in `app/node_modules`.
+
 The ONNX Runtime WebAssembly binaries are no longer downloaded: read-aloud and Dictate load them
 from the `onnxruntime-web` (MIT) and `@huggingface/transformers` (Apache-2.0) packages that `npm ci`
 installs in `app/node_modules` (`app/renderer/speech-runtime-paths.js`, issue #274).
@@ -217,9 +245,13 @@ The test treats CRLF as LF for JavaScript, CSS and plain text; it hashes binary 
 | `app/renderer/vendor/xterm.js` | `14903579ff54664cd72f8e8699e6961a6272c21863ec1c3b118cdc8af5d4a972` |
 | `LICENSES/Apache-2.0.txt` | `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30` |
 | `LICENSES/GPL-3.0.txt` | `3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986` |
+| `LICENSES/MIT-ccmcp.txt` | `1569098068ccdc1b6b6817d44531f9892a8918d5a46e06b0a9623918d4a3f510` |
+| `LICENSES/MIT-clawed-abode.txt` | `239ec04a831038a10b4bad8c4b603118033b168dfc5783abb2183a3b71c51fd6` |
 | `LICENSES/MIT-agent-framework.txt` | `646f8936b8ddcd14e13e578ff6857e368780b0d1a4f6066bee89211923a373e2` |
 | `LICENSES/MIT-ECC.txt` | `326146379f01bb137c0a5d3c54770c1aa31076705c8b88a7f6b26a460f6221b2` |
+| `LICENSES/MIT-LlamaFirewall.txt` | `da6d3703ed11cbe42bd212c725957c98da23cbff1998c05fa4b3d976d1a58e93` |
 | `LICENSES/MIT-kokoro-bundle.txt` | `01fa396390f296fc111c9c6d4e88b0719d6fe0cbeaa3bb1dc276d49feba9e64e` |
+| `LICENSES/MIT-llm-guard.txt` | `31dcbe8e380febbbe677c74631d0d84108bb48fc9de5f8ac2cac5c9862741822` |
 | `LICENSES/MIT-pixel-agents.txt` | `20729e3cb9d06d64cdf78d43070ead3eae96e67a5b35b1aa35b5520906cb8ab5` |
 | `LICENSES/MIT-three.js.txt` | `852e0e8699169bf9f6fdc6bda3e682d078dcbc738b5d33e74df594721bff271d` |
 | `LICENSES/MIT-xterm.js.txt` | `647680a4785240f888d42260bf7b7b6c121fca920712ca84d5d80e698d806e7a` |

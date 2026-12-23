@@ -169,7 +169,7 @@ async function main() {
     await withTimeout(client.connect(transport), 8000, 'connect');
     assert(client.getServerVersion().name === SERVER_NAME, 'the worker reaches its own server, not the dispatch server');
     const tools = (await client.listTools()).tools;
-    assert(tools.length === 1 && tools[0].name === 'ask', 'the workers\' tool server lists exactly one tool, "ask"');
+    assert(tools.length === 1 && tools[0].name === 'ask', '[T17] the workers\' tool server lists exactly one tool, "ask"');
     assert(tools[0].inputSchema.additionalProperties === false, 'its input is strict: an extra field is refused');
     for (const name of contracts.TOOL_NAMES) {
       const res = await client.callTool({ name, arguments: {} });

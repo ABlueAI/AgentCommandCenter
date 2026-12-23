@@ -36,8 +36,10 @@ How to read the columns:
   (Salesforce, NetSuite, M365, Yelp, Instagram and others) are not among the plugin's 35 connector
   entries; how a skill reaches them (another connector, or an export) is not verified here.
 - **Works from files or pasted text alone?** "yes" with the clause that says so, quoted from the
-  skill's description or, for the two skills that have one (`cash-flow-snapshot`,
-  `ticket-deflector`), its `compatibility` line; "needs ledger; else" where the description says it requires an accounting ledger but also
+  skill's description, or from its `compatibility` line when the description has no such clause.
+  The script reads `compatibility` for the two skills that have one (`cash-flow-snapshot` and
+  `ticket-deflector`), but only `ticket-deflector`'s quote comes from it; `cash-flow-snapshot`'s
+  comes from its description. "needs ledger; else" where the description says it requires an accounting ledger but also
   names an upload route; "not stated" where the script's list of phrases (in the appendix) found no
   such clause, so a route worded some other way would also show "not stated". "yes" means the
   description names a file or pasted-text route, not that every feature works without a connector.

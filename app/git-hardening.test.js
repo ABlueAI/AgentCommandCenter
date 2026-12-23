@@ -108,8 +108,9 @@ function loadReviewDiff(dependencies) {
   const end = main.indexOf('\n});', start);
   let handler;
   // Buffer is a global in Electron's main process; review-diff uses it to report the saved size (#477).
+  // spotlight is main's require('./spotlight'): the diff is saved Spotlighting-marked (S94).
   vm.runInNewContext(main.slice(start, end + 4), {
-    fs, path, Buffer, ipcMain: { handle: (name, fn) => { handler = fn; } }, ...dependencies,
+    fs, path, Buffer, spotlight: require('./spotlight'), ipcMain: { handle: (name, fn) => { handler = fn; } }, ...dependencies,
   });
   return handler;
 }
