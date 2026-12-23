@@ -10,6 +10,9 @@
 // Not checked: web links (http, https, mailto), in-page anchors, and the three absolute D:/ paths
 // in BUILDER-HANDOFF-mako-taskbar-identity.md, which point into a worktree on Blue's PC as it was
 // when the record was written; their count is pinned so a new one has to be looked at.
+// Only inline links written [text](target) or [text](target "title") on one line are read. Angle-
+// bracket targets, targets with spaces or parentheses, single-quoted titles, links split across
+// lines and reference definitions ([x]: path) are not; none is in docs/history on 2026-12-23.
 
 const fs = require('fs');
 const path = require('path');
@@ -97,5 +100,5 @@ const readme = fs.readFileSync(path.join(historyDir, 'README.md'), 'utf8').repla
 assert(!readme.includes('Links inside them still point where they pointed when written'),
   'README no longer says the links point where they did before the move');
 
-console.log(`\n${passed} passed, ${failed} failed`);
+process.stdout.write(`\nhistory-links: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exit(1);
