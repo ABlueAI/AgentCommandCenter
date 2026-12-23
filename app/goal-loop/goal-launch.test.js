@@ -9,7 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const G = require('./goal-launch');
-const { runGoalHook, stateHasSession } = require('./goal-hook-entry');
+const { runGoalHook, stateHasSession, projectDirFrom, doneInstruction } = require('./goal-hook-entry');
 const { STATE_FILE } = require('./stop-hook');
 const { readGoalState } = require('./goal-state');
 const { encodeRoleArg } = require('../role-definition-resolver');
@@ -207,7 +207,8 @@ function transcriptWith(dir, text) {
   const out = JSON.parse(res.stdout);
   // The state file has a blank line after its front matter, as upstream's setup script writes it, and
   // the ported hook feeds back every line after the second `---`: the prompt, after that blank line.
-  eq([res.exitCode, out.decision, out.reason], [0, 'block', '\n' + GOAL.prompt], 'not done: the stop is blocked and the prompt fed back');
+  eq([res.exitCode, out.decision, out.reason], [0, 'block', '\n' + GOAL.prompt + '\n\n' + doneInstruction(GOAL.doneCondition, 2, GOAL.maxIterations)],
+    'not done: the stop is blocked, and the prompt is fed back with how to finish');
   eq(readGoalState(dir).iteration, 2, 'and the round count goes up');
   const other = runGoalHook({ hookInput: JSON.stringify({ session_id: 'another-session', transcript_path: t }), cwd: dir });
   eq([other.exitCode, other.stdout], [0, ''], 'another session\'s stop is not touched');
@@ -234,14 +235,137 @@ if (process.platform !== 'win32') {
   G.startGoalState(work, GOAL, SESSION);
   const t = transcriptWith(work, 'Still working.');
   // Claude Code's exec form: spawn(command, args) with no shell, the hook input on stdin, cwd the project.
-  const r = spawnSync(h.command, h.args, { cwd: work, input: JSON.stringify({ session_id: SESSION, transcript_path: t }), encoding: 'utf8', windowsHide: true });
+  const r = spawnSync(h.command, h.args, { cwd: work, env: { ...process.env, CLAUDE_PROJECT_DIR: work }, input: JSON.stringify({ session_id: SESSION, transcript_path: t }), encoding: 'utf8', windowsHide: true });
   let out = null;
   try { out = JSON.parse(r.stdout); } catch { out = null; }
-  eq([r.status, out && out.decision, out && out.reason], [0, 'block', '\n' + GOAL.prompt], 'cmd.exe -> shim -> runtime -> entry blocks the stop and feeds the prompt back');
+  eq([r.status, out && out.decision, out && out.reason], [0, 'block', '\n' + GOAL.prompt + '\n\n' + doneInstruction(GOAL.doneCondition, 2, GOAL.maxIterations)],
+    'cmd.exe -> shim -> runtime -> entry blocks the stop and feeds the prompt back with how to finish');
   if (r.status !== 0 || !out) process.stderr.write(`    stdout: ${r.stdout}\n    stderr: ${r.stderr}\n`);
   eq(readGoalState(work).iteration, 2, 'and the state file in the pane folder counts the round');
-  const bad = spawnSync(h.command, h.args, { cwd: work, input: 'not json', encoding: 'utf8', windowsHide: true });
+  const bad = spawnSync(h.command, h.args, { cwd: work, env: { ...process.env, CLAUDE_PROJECT_DIR: work }, input: 'not json', encoding: 'utf8', windowsHide: true });
   eq(bad.status, 5, 'the hook\'s own exit code comes back through the shim');
+}
+
+
+// Blue's main chat, 2026-12-22: (a) an agent that was done in round 1 never learned the tag, so the
+// loop ran all 10 rounds; (b) after `cd app` the hook looked for the state file in app/ and the loop
+// ended at round 1 with no word. Both are run here as a whole session: a fake agent that is done from
+// round 1 and writes the tag only if the text fed back to it names one, and a hook started in a
+// subfolder of the pane's folder. On cc09c2cc both fail (the reason held the prompt alone, and the
+// entry read process.cwd()).
+const doneAgent = (fedBack) => {
+  const m = /exactly as written: (<promise>[^<]*<\/promise>)/.exec(fedBack || '');
+  return 'All tests pass, so the goal is done.' + (m ? '\n' + m[1] : '');
+};
+// One session: the agent answers, the hook runs, until the hook lets the stop through. `hook(dir,
+// input)` runs the hook once and returns { status, stdout, stderr }. Returns the rounds the agent ran.
+function runSession(dir, agent, hook, cap) {
+  let fedBack = null;
+  for (let round = 1; round <= cap + 1; round += 1) {
+    const t = transcriptWith(dir, agent(fedBack));
+    const r = hook(JSON.stringify({ session_id: SESSION, transcript_path: t }));
+    let out = null;
+    try { out = JSON.parse(r.stdout); } catch { out = null; }
+    if (!out || out.decision !== 'block') return { rounds: round, last: r };
+    fedBack = out.reason;
+  }
+  return { rounds: Infinity, last: null };
+}
+const CAP10 = { ...GOAL, maxIterations: 10 };
+
+console.log('a whole goal session: the agent learns how to finish (fault a)');
+{
+  const dir = tmp();
+  G.startGoalState(dir, CAP10, SESSION);
+  const inProcess = (input) => { const r = runGoalHook({ hookInput: input, cwd: dir }); return { status: r.exitCode, stdout: r.stdout, stderr: r.stderr }; };
+  const run = runSession(dir, doneAgent, inProcess, CAP10.maxIterations);
+  eq(run.rounds, 2, 'an agent that is done in round 1 is stopped by round 2, not at the cap of 10');
+  assert(run.last && /Detected <promise>ALL TESTS PASS<\/promise>/.test(run.last.stdout), 'and the loop ends on its done-condition');
+  assert(!fs.existsSync(path.join(dir, STATE_FILE)), 'and the state file is gone');
+  // The instruction names the exact tag, and says not to write it early.
+  const text = doneInstruction('ALL TESTS PASS', 2, 10);
+  assert(text.includes('round 2 of 10') && text.includes('<promise>ALL TESTS PASS</promise>') && /Never write that line/.test(text), 'the instruction gives the round, the cap, the exact tag and the warning');
+  assert(/no done-condition/.test(doneInstruction(null, 3, 5)) && !doneInstruction(null, 3, 5).includes('<promise>'), 'with no done-condition it says the loop runs to its cap, and names no tag');
+  // An agent that is never done still stops at the cap.
+  const dir2 = tmp();
+  G.startGoalState(dir2, { ...GOAL, maxIterations: 3 }, SESSION);
+  const never = runSession(dir2, () => 'Still working.', (input) => { const r = runGoalHook({ hookInput: input, cwd: dir2 }); return { status: r.exitCode, stdout: r.stdout }; }, 3);
+  eq(never.rounds, 3, 'an agent that is never done stops at the cap of 3');
+}
+
+console.log('the pane\'s folder comes from CLAUDE_PROJECT_DIR, not the current folder (fault b)');
+eq(projectDirFrom({ CLAUDE_PROJECT_DIR: path.join(os.tmpdir(), 'wt') }), path.join(os.tmpdir(), 'wt'), 'an absolute CLAUDE_PROJECT_DIR is the folder');
+for (const [env, label] of [[{}, 'missing'], [{ CLAUDE_PROJECT_DIR: '' }, 'empty'], [{ CLAUDE_PROJECT_DIR: 'relative' }, 'relative'], [{ CLAUDE_PROJECT_DIR: path.join(os.tmpdir(), 'a\nb') }, 'with a newline']]) {
+  eq(projectDirFrom(env), null, `CLAUDE_PROJECT_DIR (${label}) is no folder`);
+}
+{
+  const r = runGoalHook({ hookInput: '{}', cwd: null });
+  assert(r.exitCode === 1 && r.stdout === '' && /CLAUDE_PROJECT_DIR/.test(r.stderr), 'with no folder the hook says so and exits 1 (a hook error that never blocks)');
+}
+// The entry script itself, as a process started in a subfolder (node directly, on every platform).
+{
+  const work = tmp();
+  const sub = path.join(work, 'app');
+  fs.mkdirSync(sub);
+  G.startGoalState(work, CAP10, SESSION);
+  const entry = path.join(__dirname, 'goal-hook-entry.js');
+  const spawnEntry = (input) => spawnSync(process.execPath, [entry], { cwd: sub, env: { ...process.env, CLAUDE_PROJECT_DIR: work }, input, encoding: 'utf8' });
+  const t = transcriptWith(work, 'Still working.');
+  const r = spawnEntry(JSON.stringify({ session_id: SESSION, transcript_path: t }));
+  let out = null;
+  try { out = JSON.parse(r.stdout); } catch { out = null; }
+  eq([r.status, out && out.decision], [0, 'block'], 'an agent that moved to a subfolder keeps its loop: the hook started in app/ blocks the stop');
+  eq(readGoalState(work).iteration, 2, 'and the state file in the pane\'s own folder counts the round');
+  assert(!fs.existsSync(path.join(sub, STATE_FILE)), 'and no state file is made in the subfolder');
+  const noEnv = { ...process.env };
+  delete noEnv.CLAUDE_PROJECT_DIR;
+  const r2 = spawnSync(process.execPath, [entry], { cwd: sub, env: noEnv, input: JSON.stringify({ session_id: SESSION, transcript_path: t }), encoding: 'utf8' });
+  assert(r2.status === 1 && r2.stdout === '' && /CLAUDE_PROJECT_DIR/.test(r2.stderr), 'with no CLAUDE_PROJECT_DIR the process exits 1 and says why, never a silent stop');
+}
+
+console.log('both faults through the real chain, as Claude Code spawns it (Windows only)');
+if (process.platform !== 'win32') {
+  console.log('  - skipped: cmd.exe exists only on Windows (CI runs this on windows-latest)');
+} else {
+  const userData = tmp();
+  const spacedData = path.join(userData, 'Mako data (2)');
+  fs.mkdirSync(spacedData);
+  const shim = G.prepareGoalShim({ userDataPath: spacedData, runtimePath: process.execPath, entryPath: path.join(__dirname, 'goal-hook-entry.js') });
+  assert(shim.ok, 'the shim is written');
+  const h = G.goalHookEntry({ cmdExe: shimMod.resolveCmdExe(process.env), shimPath: shim.shimPath });
+  const work = tmp();
+  const sub = path.join(work, 'app');
+  fs.mkdirSync(sub);
+  G.startGoalState(work, CAP10, SESSION);
+  // The agent did `cd app`: the hook runs there, with the pane's folder in CLAUDE_PROJECT_DIR.
+  const viaCmd = (input) => spawnSync(h.command, h.args, { cwd: sub, env: { ...process.env, CLAUDE_PROJECT_DIR: work }, input, encoding: 'utf8', windowsHide: true });
+  const run = runSession(work, doneAgent, viaCmd, CAP10.maxIterations);
+  eq(run.rounds, 2, 'cmd.exe chain, agent in a subfolder: done in round 1, stopped by round 2');
+  if (run.rounds !== 2 && run.last) process.stderr.write(`    stdout: ${run.last.stdout}\n    stderr: ${run.last.stderr}\n`);
+  assert(!fs.existsSync(path.join(work, STATE_FILE)) && !fs.existsSync(path.join(sub, STATE_FILE)), 'and the loop\'s state file is gone, with none left in the subfolder');
+}
+
+
+console.log('endGoalState and clearStoppedGoalState');
+{
+  const dir = tmp();
+  G.startGoalState(dir, GOAL, SESSION);
+  eq(G.endGoalState(dir, 'another-session'), { ok: true, removed: false }, 'a pane ending leaves another session\'s file alone');
+  assert(fs.existsSync(path.join(dir, STATE_FILE)), 'which is still there');
+  eq(G.endGoalState(dir, SESSION), { ok: true, removed: true }, 'its own file goes when its pane ends');
+  eq(G.endGoalState(dir, SESSION), { ok: true, removed: false }, 'no file is no error');
+  const denied = { ...fs, readFileSync: () => { const e = new Error('denied'); e.code = 'EACCES'; throw e; } };
+  eq(G.endGoalState(dir, SESSION, { fsImpl: denied }), { ok: false, code: 'EACCES' }, 'an unreadable file is reported, never ignored');
+  G.startGoalState(dir, GOAL, SESSION);
+  const same = (a, b) => path.resolve(a) === path.resolve(b);
+  eq(G.clearStoppedGoalState(dir, [dir], same), { ok: false, reason: 'goal-loop-live' }, 'a folder a live goal pane runs in is never cleared');
+  assert(fs.existsSync(path.join(dir, STATE_FILE)), 'and its file stays');
+  eq(G.clearStoppedGoalState(dir, [tmp()], same), { ok: true, removed: true }, 'a stopped loop\'s file is cleared');
+  eq(G.clearStoppedGoalState(dir, [], same), { ok: true, removed: false }, 'clearing again finds nothing');
+  eq(G.clearStoppedGoalState(dir, [], () => { throw new Error('x'); }), { ok: true, removed: false }, 'with no live panes the folder compare is never called');
+  eq(G.clearStoppedGoalState(dir, [dir], () => { throw new Error('x'); }), { ok: false, reason: 'goal-clear-check-failed' }, 'a compare that fails refuses');
+  // After the clear, a new goal starts in that folder.
+  assert(G.startGoalState(dir, GOAL, SESSION).ok, 'and a new goal starts there');
 }
 
 console.log(`\ngoal-launch: ${passed} passed, ${failed} failed`);

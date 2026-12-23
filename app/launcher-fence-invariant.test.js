@@ -470,8 +470,14 @@ const REGIONS = [
     // of the same PR: the settings-build refusal keeps its own reason and the error text, and a failed
     // undo names the error's code.
     // Previous pin retained: 21124 / 58f4ebe5feb6f7a5f2bb1c271bae97a66cf86e2cef71010ab5a4fef4e6ed4ae1
-    utf16Length: 23546,
-    sha: '0ea7fed938f5cd1f72b90650e232d9f5b6909f21fc8148d19a66b7df1dacb4d5',
+    // 23546 -> 23985 for Blue's first-use faults on the same PR (2026-12-23), all additions: a
+    // "loop running" refusal says `stoppedLoop` when no live goal pane runs in that folder; after a
+    // successful spawn a goal pane is recorded in `goalPanes`; and the exit path calls endGoalPane(id)
+    // after the PTY handle is dropped, which removes only that pane's own state file. The sender gate,
+    // classification, cwd gates, admission claim, command, env and spawn sink are unchanged.
+    // Previous pin retained: 23546 / 0ea7fed938f5cd1f72b90650e232d9f5b6909f21fc8148d19a66b7df1dacb4d5
+    utf16Length: 23985,
+    sha: 'c8f6569e382890f4193c22881c920ec0c34e9bcd35f68ce0610be0d42b626c6e',
   },
 ];
 

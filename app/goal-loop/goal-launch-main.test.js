@@ -69,7 +69,7 @@ assert(at("if (process.platform !== 'win32') return refuse(goalLaunch.REASON.NOT
 assert(shim < claim, 'the shim and settings are prepared before the admission claim');
 assert(minted < write && write < cmd && cmd < env && env < spawn, 'the state file is written with the minted session id, before the command, env and spawn');
 const writeBlock = pty.slice(write, cmd);
-assert(/closeAfterFailedSpawn\(admissionBudget, id, admissionLaunch\);\n      return refuseLaunch\('Pane launch', started\.reason/.test(writeBlock), 'a refused state write hands the claim back and refuses visibly');
+assert(/closeAfterFailedSpawn\(admissionBudget, id, admissionLaunch\);\n      const refused = refuseLaunch\('Pane launch', started\.reason[^\n]*\n(?:[^\n]*\n){0,3}      return refused;/.test(writeBlock), 'a refused state write hands the claim back and refuses visibly');
 const buildCatch = pty.slice(cmd, env);
 assert(/catch \(error\) \{[\s\S]*?undoGoal\(\);\n      closeAfterFailedSpawn/.test(buildCatch), 'a builder refusal removes the state file');
 const spawnCatch = pty.slice(spawn, pty.indexOf("tlog('pty-start: pty.spawn END ok');"));
@@ -88,6 +88,26 @@ const fenced = buildPtyEnv({ baseEnv: base, fencedRole: true, videoScout: false,
 assert(!Object.keys(fenced).some((k) => k.toLowerCase() === 'mako_goal_settings'), 'never a fenced role');
 const video = buildPtyEnv({ baseEnv: base, fencedRole: false, videoScout: true, goalSettings: 'SETTINGS' });
 assert(!Object.keys(video).some((k) => k.toLowerCase() === 'mako_goal_settings'), 'never Video Scout');
+
+
+console.log('a goal pane\'s loop ends with its pane, and a stopped loop\'s file is cleared only on Blue\'s yes');
+const has = (text, label) => assert(main.includes(text), label);
+has('if (goalStateWritten) goalPanes.set(id, { cwd, sessionId: claudeSessionId });', 'a goal pane is recorded only after its process started and its state file was written');
+{
+  const exitAt = main.indexOf('p.onExit(() => {');
+  const endAt = main.indexOf('endGoalPane(id);', exitAt);
+  assert(exitAt > 0 && endAt > exitAt && endAt < main.indexOf('win.webContents.send(\'pty-exit\'', exitAt), 'the process exit ends the pane\'s loop (its own state file goes)');
+  const retire = main.indexOf('function retirePtyPane(id, stopReason) {');
+  assert(retire > 0 && main.indexOf('endGoalPane(id);', retire) - retire < 300, 'closing the pane ends its loop too');
+}
+has("if (started.reason === 'goal-loop-running' && !goalLoopLiveIn(cwd)) refused.stoppedLoop = true;", 'a "loop running" refusal says stopped only when no live goal pane runs in that folder');
+{
+  const at = main.indexOf("handleTrustedIpc('goal-clear-stopped', (cwd) => {");
+  assert(at > 0, 'the clear goes through the trusted-sender IPC gate');
+  const body = main.slice(at, main.indexOf('\n});', at));
+  assert(body.indexOf('resolvePtyWorkingDirectory(cwd,') > 0 && body.indexOf('resolvePtyWorkingDirectory(cwd,') < body.indexOf('clearStoppedGoalState('), 'the folder passes pty-start\'s own folder check before anything is removed');
+  assert(body.includes('[...goalPanes.values()].map((g) => g.cwd)'), 'and the live goal panes\' folders are passed in, so a running loop is never cleared');
+}
 
 console.log(`\ngoal-launch-main: ${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;

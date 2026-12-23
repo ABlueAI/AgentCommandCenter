@@ -28,6 +28,7 @@ const fs = require('fs');
 const path = require('path');
 const { isSafeOpeningPrompt } = require('../opening-prompt');
 const { checkGoal, writeGoalState, clearGoalState, GoalStateError } = require('./goal-state');
+const { STATE_FILE, _internal: hookInternal } = require('./stop-hook');
 const shimMod = require('../pane-status/pane-status-runtime-shim');
 
 const GOAL_SETTINGS_ENV = 'MAKO_GOAL_SETTINGS';
@@ -176,7 +177,40 @@ function undoGoalState(cwd, deps = {}) {
   }
 }
 
+// When a goal pane's process ends or the pane is closed: remove its state file, but only when the
+// file still names this pane's own session (a file from another session is left alone). Returns
+// { ok:true, removed } or { ok:false, code } (the caller says so in Logs).
+function endGoalState(cwd, sessionId, { fsImpl = fs } = {}) {
+  const file = path.join(cwd, STATE_FILE);
+  let text;
+  try { text = fsImpl.readFileSync(file, 'utf8'); } catch (e) {
+    if (e && e.code === 'ENOENT') return { ok: true, removed: false };
+    return { ok: false, code: e && typeof e.code === 'string' ? e.code : 'unknown' };
+  }
+  const session = hookInternal.fieldValue(hookInternal.frontmatterLines(text), 'session_id');
+  if (typeof sessionId !== 'string' || sessionId === '' || session !== sessionId) return { ok: true, removed: false };
+  try { fsImpl.rmSync(file); } catch (e) {
+    if (e && e.code === 'ENOENT') return { ok: true, removed: false };
+    return { ok: false, code: e && typeof e.code === 'string' ? e.code : 'unknown' };
+  }
+  return { ok: true, removed: true };
+}
+
+// Blue's "clear the stopped loop's file" from the dialog: refused while any live Mako goal pane runs
+// in that folder (`liveDirs`, compared with `sameFolder`), so it can never stop a running loop.
+// Returns { ok:true, removed } or { ok:false, reason } (bounded).
+function clearStoppedGoalState(cwd, liveDirs, sameFolder, deps = {}) {
+  if (typeof sameFolder !== 'function') throw new Error('clearStoppedGoalState: sameFolder is required');
+  let live;
+  try { live = (liveDirs || []).some((d) => sameFolder(d, cwd)); } catch { return { ok: false, reason: 'goal-clear-check-failed' }; }
+  if (live) return { ok: false, reason: 'goal-loop-live' };
+  try { return { ok: true, removed: clearGoalState(cwd, deps) }; } catch (e) {
+    return { ok: false, reason: 'goal-clear-failed', code: e && typeof e.code === 'string' ? e.code : undefined };
+  }
+}
+
 module.exports = {
+  endGoalState, clearStoppedGoalState,
   GOAL_SETTINGS_ENV, GOAL_FIELDS, REASON, SHIM_BASENAME, HOOK_TIMEOUT_SECONDS,
   goalLaunchRefusal, toStateGoal, shimPathFor, buildGoalShimContent, prepareGoalShim,
   goalHookEntry, goalSettings, goalSettingsArg, startGoalState, undoGoalState,

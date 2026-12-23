@@ -52,11 +52,37 @@ with ralph-loop's stop-hook script ported to Node one-for-one (a FORK, D-125 and
 - **The hook chain**, the one pane status measured on Windows: Claude Code spawns `cmd.exe /d /c
   <shim>` with no shell; the shim sets `ELECTRON_RUN_AS_NODE=1` for its own child only and runs
   `app/goal-loop/goal-hook-entry.js` on Mako's own Electron; the shim passes the hook's output and
-  exit code back, since the output is the loop's answer. `goal-hook-entry.js` adds one check in
-  front of the ported hook: a state file with no session id (one Mako didn't write) never drives a
-  Mako pane.
+  exit code back, since the output is the loop's answer. `goal-hook-entry.js` adds three steps
+  around the ported hook (the port itself is unchanged):
+  1. **The pane's own folder.** A hook runs in the session's current folder, which follows the
+     agent's `cd`, so the entry finds the state file through `CLAUDE_PROJECT_DIR`, "the directory
+     the session started in", which stays the same after a `cd` (Claude Code hooks docs, read
+     2026-12-23). With no usable `CLAUDE_PROJECT_DIR`, the hook says so and exits 1 (a hook error that
+     never blocks). Before this, an agent that ran `cd app` ended its loop at round 1 with no word
+     (Blue's main chat, 2026-12-22).
+  2. **No session id, no loop.** A state file with no session id (one Mako didn't write) never
+     drives a Mako pane.
+  3. **The agent is told how to finish.** The pane starts with the goal's prompt only; the
+     done-condition is never put in the launch command. Each time the hook blocks a stop, the text
+     fed back to Claude (the Stop hook's `reason`, which "Tells Claude why it should continue") is the
+     prompt plus one paragraph: the round, the cap, what counts as done and the exact
+     `<promise>...</promise>` line to write. The ported hook's `systemMessage`, which Claude Code
+     shows to the user, is left as it is. So an agent that is done in round 1 learns the line when
+     its first stop is blocked, and the loop ends in round 2. Before this, such an agent never
+     learned it and the loop ran to its cap (Blue's main chat, 2026-12-22).
+- **When the pane ends.** When a goal pane's process exits or the pane is closed, main removes its
+  state file if the file still names that pane's session. If Mako closed mid-loop or crashed, a
+  later goal in that folder is refused as "a loop is already running". When no live goal pane runs
+  there, Mako asks whether to clear the stopped loop's file (`goal-clear-stopped`, which refuses
+  while a live goal pane runs in that folder). After the clear, start the goal again from New Agent.
+- **Claude Code's own limit.** Claude Code ends a turn after a Stop hook has continued it eight
+  times in a row without a tool call (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`; hooks docs, read
+  2026-12-23). A goal loop whose agent calls no tool for eight rounds therefore ends before a higher
+  cap. Mako doesn't change that setting.
 - **Tests.** `app/goal-loop/goal-launch.test.js` (the checks, the shim, the settings, the state file,
-  the entry, and on Windows the whole chain as Claude Code spawns it), `app/goal-loop/goal-launch-main.test.js`
+  the entry, a whole session in which an agent that is done in round 1 is stopped by round 2, a hook
+  started in a subfolder that keeps its loop, and, on Windows, both of those again through the whole
+  chain as Claude Code spawns it), `app/goal-loop/goal-launch-main.test.js`
   (the command, pty-start's order, the pane environment) and `app/renderer/goal-choice.test.js`
   (the dialog).
 
@@ -64,7 +90,7 @@ with ralph-loop's stop-hook script ported to Node one-for-one (a FORK, D-125 and
 
 - The round count in the pane header, from `readGoalState`.
 - Codex panes: Codex CLI's own `/goal` (the OSS record), with the same required cap.
-- The row's "works on a real pane" check.
+- The row's "works on a real pane" check: never tried on a real Claude Code (2026-12-23, PR #757: the cloud session that built the fixes has no Claude Code that can run a Mako pane).
 - A pane in another repository needs the state file ignored by git there too, for example through
   `.git/info/exclude`; this repository's `.gitignore` already ignores it.
 - A goal prompt with characters the opening-prompt rule refuses (quotes, `$`, new lines) would need

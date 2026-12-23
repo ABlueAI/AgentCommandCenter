@@ -1071,7 +1071,12 @@ async function openInAppTerminal(opts = {}) {
   };
   Promise.resolve(startResult).then(
     async (res) => {
-      if (res?.ok === false) { onStartFailed(res.error || 'refused', false); return; }
+      if (res?.ok === false) {
+        onStartFailed(res.error || 'refused', false);
+        // S47 piece 2: a stopped loop's file is in the way (main checked no live goal pane runs there).
+        if (res.error === 'goal-loop-running' && res.stoppedLoop === true && opts.goal) offerClearStoppedGoal(worktree);
+        return;
+      }
       if (res?.ok !== true || res.id !== id) { onStartFailed('unexpected-response', true); return; }
       acknowledgeStart({ ok: true, id });
       if (authorityNotice) appendLog(authorityNotice);
@@ -3962,6 +3967,23 @@ function syncVideoProvider() {
   $('#geminiVideoOptions').classList.toggle('hidden', claude);
   $('#claudeVideoOptions').classList.toggle('hidden', !claude);
   updateModalHint();
+}
+
+// S47 piece 2: a goal was refused because a stopped loop's state file is still in its folder (Mako
+// closed mid-loop, or a crash; main found no live goal pane there). Blue chooses whether to clear it.
+async function offerClearStoppedGoal(worktree) {
+  const ask = 'A goal loop that is no longer running left its file (.claude/ralph-loop.local.md) in this agent\'s folder, so the new goal could not start.\n\nClear that file? Then start the goal again from New Agent.';
+  if (!window.confirm(ask)) { appendLog('[goal] the stopped loop\'s file was kept; no goal started\n'); return; }
+  let r;
+  try { r = await cc.goalClearStopped(worktree); } catch { r = { ok: false, error: 'ipc-rejected' }; }
+  if (r && r.ok === true) {
+    appendLog(`[goal] the stopped loop's file was ${r.removed ? 'cleared' : 'already gone'}\n`);
+    alert('Cleared. Start the goal again from New Agent.');
+  } else {
+    const why = (r && typeof r.error === 'string') ? r.error : 'no answer';
+    appendLog(`[goal] could not clear the stopped loop's file: ${why}\n`);
+    alert('Mako could not clear the stopped loop\'s file (' + why + ').');
+  }
 }
 
 // S47 piece 2: the "Run as a goal loop" choice (goal-choice.js, docs/GOAL-LOOP.md). Shown for Plain

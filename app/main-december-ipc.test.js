@@ -191,6 +191,7 @@ function terminals({ trusted = true, write, resize, kill } = {}) {
     ptys: new Map([[id, pane]]),
     pendingPaneIds: new Set(),
     pendingPaneKills: new Set(),
+    endGoalPane() {}, // S47 piece 2: a closed goal pane ends its loop (goal-launch-main.test.js covers it)
     startedPaneIds: new Set([id]),
     processTree: { killTree: (pid, done) => treeKills.push({ pid, done }) },
     videoScoutRunIds: { remove() {} },

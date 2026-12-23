@@ -79,6 +79,8 @@ contextBridge.exposeInMainWorld('cc', {
   ptyReserve: () => ipcRenderer.invoke('pty-reserve'),
   ptyRelease: (id) => ipcRenderer.send('pty-release', id),
   ptyStart: (id, opts) => ipcRenderer.invoke('pty-start', opts, id),
+  // S47 piece 2: clear a stopped goal loop's state file in a folder (main refuses while a loop runs there).
+  goalClearStopped: (cwd) => ipcRenderer.invoke('goal-clear-stopped', cwd),
   claudeVideoScoutRun: (req) => ipcRenderer.invoke('claude-video-scout-run', req),
   claudeVideoScoutTranscript: (req) => ipcRenderer.invoke('claude-video-scout-transcript', req),
   claudeVideoScoutConfirm: (req) => ipcRenderer.invoke('claude-video-scout-confirm', req),

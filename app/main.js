@@ -627,6 +627,26 @@ const ENTRY_PATH = path.join(__dirname, 'renderer', 'index.html');
 const ENTRY_URL = pathToFileURL(ENTRY_PATH).toString();
 const launcherGate = createTrustedSenderGate({ entryUrl: ENTRY_URL, getTrustedWindow: () => win });
 const ptys = new Map(); // terminal id -> pty process (in-app terminals)
+// S47 piece 2: pane id -> { cwd, sessionId } for each running goal pane. Its state file is removed
+// when the pane's process ends or the pane is closed, and a stopped loop's file can be cleared only
+// in a folder no live goal pane runs in (goal-clear-stopped).
+const goalPanes = new Map();
+function endGoalPane(id) {
+  const g = goalPanes.get(id);
+  if (!g) return;
+  goalPanes.delete(id);
+  const ended = goalLaunch.endGoalState(g.cwd, g.sessionId);
+  if (!ended.ok) {
+    const line = `Goal loop: the state file .claude/ralph-loop.local.md could not be removed when its pane ended (${boundedDetail(ended.code)}); clear it from New Agent or delete it before starting another goal in this folder.`;
+    tlog(line);
+    if (win && !win.isDestroyed()) win.webContents.send('main-error', line);
+  } else if (ended.removed) {
+    tlog('Goal loop: the pane ended, so its state file was removed');
+  }
+}
+function goalLoopLiveIn(dir) {
+  return [...goalPanes.values()].some((g) => sameResumeFolder(g.cwd, dir));
+}
 const pendingPaneIds = new Set();
 const startedPaneIds = new Set(); // Includes exited PTYs whose panes can still open a report.
 let nextPaneId = 0;
@@ -1434,6 +1454,22 @@ handleTrustedIpc('save-settings', async (partial) => {
 // The renderer can check whether a key is stored and save a new value, but the
 // plaintext never travels back across the IPC boundary — it stays in main memory.
 handleTrustedIpc('tlog-reset', () => { tlogReset(); });
+
+// S47 piece 2: clear a stopped goal loop's state file, after Blue says yes in the dialog that follows
+// a "goal-loop-running" refusal. The folder must pass pty-start's own folder check, and no live Mako
+// goal pane may run there, so a running loop is never stopped this way.
+handleTrustedIpc('goal-clear-stopped', (cwd) => {
+  if (typeof cwd !== 'string' || cwd === '') return { ok: false, error: 'goal-clear-bad-folder' };
+  const workingDir = resolvePtyWorkingDirectory(cwd, { kind: LAUNCH_KIND.CLI, cli: 'claude', role: null });
+  if (!workingDir.ok) return { ok: false, error: 'goal-clear-cwd-' + workingDir.reason };
+  const res = goalLaunch.clearStoppedGoalState(workingDir.dir, [...goalPanes.values()].map((g) => g.cwd), sameResumeFolder);
+  if (!res.ok) {
+    tlog(`Goal loop: clearing a stopped loop's file refused: ${res.reason}${res.code ? ` (${boundedDetail(res.code)})` : ''}`);
+    return { ok: false, error: res.reason };
+  }
+  tlog(`Goal loop: a stopped loop's state file was ${res.removed ? 'cleared' : 'already gone'} (Blue's choice in the dialog)`);
+  return { ok: true, removed: res.removed };
+});
 
 // Issue #161: trusted sender first (the same gate as the ABlueAgent token channels), then the
 // store; every refusal shows on the main-error channel (gemini-key-ipc.js).
@@ -3224,7 +3260,11 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     const started = goalLaunch.startGoalState(cwd, goal, claudeSessionId);
     if (!started.ok) {
       closeAfterFailedSpawn(admissionBudget, id, admissionLaunch);
-      return refuseLaunch('Pane launch', started.reason, started.code ? boundedDetail(started.code) : undefined);
+      const refused = refuseLaunch('Pane launch', started.reason, started.code ? boundedDetail(started.code) : undefined);
+      // A loop's file is in the folder, but no live Mako goal pane runs there: the loop has stopped
+      // (Mako closed mid-loop, or a crash). The renderer then offers to clear it (goal-clear-stopped).
+      if (started.reason === 'goal-loop-running' && !goalLoopLiveIn(cwd)) refused.stoppedLoop = true;
+      return refused;
     }
     goalStateWritten = true;
     tlog(`pty-start: goal loop state written (cap ${goal.maxIterations})`);
@@ -3324,6 +3364,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
   tlog('pty-start: pty.spawn END ok');
   ptys.set(id, p);
   startedPaneIds.add(id);
+  if (goalStateWritten) goalPanes.set(id, { cwd, sessionId: claudeSessionId });
   if (claudeSessionId) {
     // Recorded only after a successful spawn, so a refused or failed launch leaves no record.
     // S09: a resumed session opens its existing record again in this pane.
@@ -3364,6 +3405,7 @@ ipcMain.handle('pty-start', (e, opts, id) => {
     pendingPaneKills.delete(p);
     if (ptys.get(id) !== p) return; // an explicit close already handled it
     ptys.delete(id);
+    endGoalPane(id);
     if (claudeSessionId) stopPaneSession(id, sessionMemoryMod.STOP_REASON.EXITED, claudeSessionId);
     // PANE STATUS: publish `exited` first, while the pane is still addressable, then revoke its token.
     paneStatus.notePaneExit(id);
@@ -3440,6 +3482,8 @@ function finishPendingPaneKill(pane) {
 function retirePtyPane(id, stopReason) {
   startedPaneIds.delete(id);
   const p = ptys.get(id);
+  // S47 piece 2: a closed goal pane's loop ends with it (its state file goes, if it is still its own).
+  endGoalPane(id);
   // S06: kill the pane's process tree first (taskkill /T needs the live shell), then pty.kill().
   if (p) {
     ptys.delete(id);
