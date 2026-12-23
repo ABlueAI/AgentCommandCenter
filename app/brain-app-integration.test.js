@@ -9,7 +9,7 @@
 // the permission card has no Allow once;
 // a click on a node opens the In-focus card in its state; Ctrl+F (a real key event) opens find,
 // which finds a node by content; more than 8 tasks group by repo and a click fans them out; with the
-// group folded again, a real Ctrl+F, typed query and Enter open it and focus the match (S81); Open
+// group folded again, a real Ctrl+F and a typed query open it, and Enter focuses the match (S81); Open
 // pane goes to the control room; the shark draws, stops on another tab and pauses with the view,
 // and under reduced motion a window resize redraws its still frame;
 // and nothing is fetched from the network.
@@ -111,9 +111,10 @@ eq(S.zoomFolded, { groups: 1, nodes: 0 }, 'S81: the grouping select folds the gr
 assert(typeof S.zoomExpectedId === 'string' && S.zoomExpectedId.length > 0, 'S81: the folded group holds the task whose question mentions history');
 eq(S.zoomFindFocused, 'makoStageFind', 'S81: a real Ctrl+F with the group folded focuses find');
 eq(S.zoomFound && S.zoomFound.query, 'history', 'S81: the query arrives as real key events');
-eq(S.zoomFound && S.zoomFound.focusedTask, S.zoomExpectedId, 'S81: Enter puts keyboard focus on the matching task inside the folded group (Ctrl F finds a node after zoom)');
+eq(S.zoomFound && S.zoomFound.focusedTask, S.zoomExpectedId, 'S81: Enter puts keyboard focus on the matching task found inside the folded group (Ctrl F finds a node after zoom)');
 eq(S.zoomFound && S.zoomFound.hit, true, 'S81: that node is marked as a find hit');
-eq(S.zoomFound && [S.zoomFound.groups, S.zoomFound.nodes], [0, 9], 'S81: the folded group opened to show it');
+eq(S.zoomTyped, { active: 'makoStageFind', groups: 0, nodes: 9 }, 'S81: typing opens the folded group that holds the match, and focus stays in find');
+eq(S.zoomFound && [S.zoomFound.groups, S.zoomFound.nodes], [0, 9], 'S81: after Enter the group stays open');
 assert(/^1 found; showing /.test((S.zoomFound || {}).status || ''), `S81: the find line names the match (${JSON.stringify((S.zoomFound || {}).status)})`);
 eq(S.agedOut, { id: S.agedOutExpectedId, state: 'needs', stalled: true, word: 'Stalled' }, 'a working pane whose status aged into a stale unknown still turns Stalled after 20 silent minutes');
 eq(S.usageStop, { stalled: false, needsYou: false, waiting: true }, 'the same pane in a usage stop (a full 5-hour window) shows Waiting for reset, not Stalled, through brainInput');

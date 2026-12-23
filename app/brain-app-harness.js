@@ -293,9 +293,9 @@ async function scenarioStage() {
   out.nodesFanned = await run(`window.__t.nodes().length`);
 
   // S81 (row S81's test "Ctrl F finds a node after zoom"): fold the group back (the grouping
-  // select's change folds every group), then a real Ctrl+F, the query typed as real key events and
-  // a real Enter find a task inside the folded group: the group opens and keyboard focus lands on
-  // that task's node, marked as a hit.
+  // select's change folds every group), then a real Ctrl+F and the query typed as real key events:
+  // typing finds the task inside the folded group and opens it while focus stays in the find box;
+  // a real Enter then moves keyboard focus to that task's node, marked as a hit.
   await run(`(() => { const s = document.getElementById('makoStageGroup'); s.value = 'repo'; s.dispatchEvent(new Event('change')); return true; })()`);
   out.zoomFolded = await run(`({ groups: window.__t.groups().length, nodes: window.__t.nodes().length })`);
   out.zoomExpectedId = await run(`(() => { const t = brainStage.state().tasks.find((x) => x.prompt && /history/i.test(x.prompt.question || '')); return t ? t.id : null; })()`);
@@ -309,6 +309,7 @@ async function scenarioStage() {
   await run(`document.getElementById('makoStageFind').select(); true`);
   for (const ch of 'history') win.webContents.sendInputEvent({ type: 'char', keyCode: ch });
   await sleep(100);
+  out.zoomTyped = await run(`(() => { const a = document.activeElement; return { active: a ? a.id : null, groups: window.__t.groups().length, nodes: window.__t.nodes().length }; })()`);
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
   win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
   await sleep(150);
