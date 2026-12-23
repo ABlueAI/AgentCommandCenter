@@ -29,4 +29,5 @@ ok(handler.indexOf('if (!paneHasPrinted)') > handler.indexOf('if (ptys.get(id) !
   'but not for a pane Blue already closed');
 ok(/const \{ paneExitBeforeOutputLine \} = require\('\.\/pane-exit-note'\);/.test(src), 'main.js requires the helper');
 
-console.log('\npane-exit-note: ' + passed + ' passed');
+const failed = 0; // ok() throws on the first failure, so reaching here means none failed
+console.log(`\npane-exit-note: ${passed} passed, ${failed} failed`);

@@ -131,7 +131,8 @@ console.log('pin');
 if (process.platform === 'win32') {
   console.log('the installed binary has the lock');
   {
-    const dir = path.dirname(require.resolve('@lydell/node-pty-' + process.platform + '-' + process.arch + '/package.json'));
+    // The platform package's exports don't include package.json, so read it from node_modules.
+    const dir = path.join(__dirname, 'node_modules', '@lydell', 'node-pty-' + process.platform + '-' + process.arch);
     const installed = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).version;
     ok(installed === PINNED, 'the installed platform package is ' + PINNED + ' (found ' + installed + ')');
     const pdb = fs.readFileSync(path.join(dir, 'prebuilds', process.platform + '-' + process.arch, 'conpty.pdb'));
@@ -176,4 +177,5 @@ console.log('after a crash in the middle of a close, the panes are offered under
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-console.log('\npty-close-race: ' + passed + ' passed');
+const failed = 0; // ok() throws on the first failure, so reaching here means none failed
+console.log(`\npty-close-race: ${passed} passed, ${failed} failed`);

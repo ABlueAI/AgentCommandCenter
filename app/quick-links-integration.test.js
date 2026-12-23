@@ -149,12 +149,18 @@ for (const [name, version] of S75_DEPENDENCIES) {
 // pinned exactly, as the Composer's injection detector (docs/decisions/OSS-llm-guard.md).
 const S93_DEPENDENCY = ['@stackone/defender', '0.9.9'];
 assert(currentPkg.dependencies[S93_DEPENDENCY[0]] === S93_DEPENDENCY[1], 'S93: @stackone/defender is pinned exactly to 0.9.9');
+// PR #815 ("Closing Mako with several agents open can crash it"): @lydell/node-pty moves from
+// ^1.2.0-beta.12 to exactly 1.2.0-beta.19, whose conpty locks the pane list two exiting panes
+// raced on. Pinned here (and in pty-close-race.test.js), then set back to the base's range.
+const NODE_PTY_DEPENDENCY = ['@lydell/node-pty', '1.2.0-beta.19'];
+assert(currentPkg.dependencies[NODE_PTY_DEPENDENCY[0]] === NODE_PTY_DEPENDENCY[1], '#815: @lydell/node-pty is pinned exactly to 1.2.0-beta.19');
 const depsWithoutS15 = Object.assign({}, currentPkg.dependencies);
+if (basePkg.dependencies[NODE_PTY_DEPENDENCY[0]] !== undefined) depsWithoutS15[NODE_PTY_DEPENDENCY[0]] = basePkg.dependencies[NODE_PTY_DEPENDENCY[0]];
 delete depsWithoutS15[S93_DEPENDENCY[0]];
 delete depsWithoutS15[S15_DEPENDENCY[0]];
 delete depsWithoutS15[IP_DEPENDENCY[0]];
 for (const [name] of S75_DEPENDENCIES) delete depsWithoutS15[name];
-assert(JSON.stringify(depsWithoutS15) === JSON.stringify(basePkg.dependencies), 'runtime dependencies unchanged from base apart from S15\'s, #162\'s and S93\'s one addition each and S75\'s two');
+assert(JSON.stringify(depsWithoutS15) === JSON.stringify(basePkg.dependencies), 'runtime dependencies unchanged from base apart from S15\'s, #162\'s and S93\'s one addition each, S75\'s two and #815\'s node-pty pin');
 // S36 pins Electron's certificate-advisory fix; S72 (the e2e smoke test, docs/decisions/OSS-e2e-playwright.md)
 // adds playwright-core, pinned exactly, as a dev dependency. Every other dev dependency stays unchanged.
 const S72_DEV_DEPENDENCY = ['playwright-core', '1.65.1'];
@@ -259,6 +265,24 @@ const s75Bad = Object.entries(S75_PINS).filter(([key, [version, integrity, licen
     && entry.resolved === `https://registry.npmjs.org/${name}/-/${name.split('/').pop()}-${version}.tgz`);
 }).map(([key]) => key);
 assert(s75Bad.length === 0, `S75: every pinned entry matches its version, integrity and licence, from registry.npmjs.org, no install script${s75Bad.length ? ' (bad: ' + s75Bad.join(', ') + ')' : ''}`);
+// #815: the wrapper and its 6 platform packages, each at 1.2.0-beta.19 with the pinned integrity,
+// from registry.npmjs.org and with no install script; then set aside with the root's request for it.
+const NODE_PTY_LOCK = {
+  'node_modules/@lydell/node-pty': 'sha512-/L5do6rkKDreqfWshbcVrb4U49hiGcl2NKe4wMn/XfukEqC209qLIcSdNdD76dZp3d++aHemO49TDIfBgUXsTQ==',
+  'node_modules/@lydell/node-pty-darwin-arm64': 'sha512-EZd2PIxyYyweMQvku/Q0FR2HJ704MSET/fmIjmNmlSJL79Fpw9ZuL1HZfTK+EKKxj4hHuPp1XrESRUZz5aO5aw==',
+  'node_modules/@lydell/node-pty-darwin-x64': 'sha512-8ZLQfpZrLHWjER80OJRV4WYgoO5q/uCGnO7X8q2flcx3bGJ+3U30MjVsTwLB7xltlQ9J/q5m7qah0vDvvONOtg==',
+  'node_modules/@lydell/node-pty-linux-arm64': 'sha512-tT0r1Po/VgbZk2wHyBX5dTJZ+LNa6lkCKBPUYVU9FTU0o7JVL6RCxkAqA6EW+m7w9gTwrZWkwSCjWxPnb9NGkw==',
+  'node_modules/@lydell/node-pty-linux-x64': 'sha512-b7S42RQA6Sh4TMu4gS7xqKngi0UyjV+MIyPKDOCEKGe7eaC7yeP+6pDM2mhg9pS7tp6KOkcl3849cQjZbR+60A==',
+  'node_modules/@lydell/node-pty-win32-arm64': 'sha512-waEKwusRNjDhNaC4nEYcAjnCpcV/Z8rsXt1XHpLRUnMd5qdzhjiQTvFrBqy5oEpGjYFpILznfh0ktqQmNxf8xQ==',
+  'node_modules/@lydell/node-pty-win32-x64': 'sha512-Uwmuo/roPYPa5iSxuW4nQZlSgGYjF+td6oOOgtQvv29VU3BLyT7FiBfflirNbEVAoasy+kdpNkoe4rUbnbPX7Q==',
+};
+for (const [key, integrity] of Object.entries(NODE_PTY_LOCK)) {
+  const entry = currentLock.packages[key] || {};
+  const name = key.slice('node_modules/'.length);
+  assert(entry.version === NODE_PTY_DEPENDENCY[1] && entry.integrity === integrity && !entry.hasInstallScript
+    && entry.resolved === `https://registry.npmjs.org/${name}/-/${name.split('/').pop()}-${NODE_PTY_DEPENDENCY[1]}.tgz`,
+    `#815: ${name} is ${NODE_PTY_DEPENDENCY[1]} from registry.npmjs.org with the pinned integrity and no install script`);
+}
 const withoutOwnVersion = (lockText) => {
   const lock = JSON.parse(lockText);
   delete lock.version;
@@ -268,6 +292,7 @@ const withoutOwnVersion = (lockText) => {
     if (lock.packages[''].dependencies) delete lock.packages[''].dependencies[S15_DEPENDENCY[0]];
     if (lock.packages[''].dependencies) delete lock.packages[''].dependencies[IP_DEPENDENCY[0]];
     if (lock.packages[''].dependencies) delete lock.packages[''].dependencies[S93_DEPENDENCY[0]];
+    if (lock.packages[''].dependencies) delete lock.packages[''].dependencies[NODE_PTY_DEPENDENCY[0]];
     if (lock.packages[''].devDependencies) lock.packages[''].devDependencies.electron = basePkg.devDependencies.electron;
     if (lock.packages[''].devDependencies) delete lock.packages[''].devDependencies[S72_DEV_DEPENDENCY[0]];
     if (lock.packages[''].dependencies) for (const [name] of S75_DEPENDENCIES) delete lock.packages[''].dependencies[name];
@@ -279,6 +304,7 @@ const withoutOwnVersion = (lockText) => {
   for (const key of [...Object.keys(S15_LOCK), ...Object.keys(S72_LOCK)]) if (lock.packages) delete lock.packages[key];
   for (const key of Object.keys(IP_LOCK)) if (lock.packages) delete lock.packages[key];
   for (const key of Object.keys(S93_LOCK)) if (lock.packages) delete lock.packages[key];
+  for (const key of Object.keys(NODE_PTY_LOCK)) if (lock.packages) delete lock.packages[key];
   for (const key of Object.keys(AUDIT_FIX)) {
     if (lock.packages && lock.packages[key]) {
       delete lock.packages[key].version;
@@ -289,7 +315,7 @@ const withoutOwnVersion = (lockText) => {
   return JSON.stringify(lock);
 };
 assert(withoutOwnVersion(read('package-lock.json')) === withoutOwnVersion(fromBase('package-lock.json')),
-  'package-lock.json has no dependency delta from base beyond the S02 audit fix, S15\'s three entries, S36\'s Electron pin, #162\'s ipaddr.js, S72\'s playwright-core, S75\'s MCP SDK and S93\'s Defender');
+  'package-lock.json has no dependency delta from base beyond the S02 audit fix, S15\'s three entries, S36\'s Electron pin, #162\'s ipaddr.js, S72\'s playwright-core, S75\'s MCP SDK, S93\'s Defender and #815\'s node-pty pin');
 const requiredTests = [
   'quick-links-policy.test.js', 'quick-links-store.test.js', 'quick-links-ipc.test.js',
   'quick-links-integration.test.js', 'renderer/quick-links-view.test.js',
