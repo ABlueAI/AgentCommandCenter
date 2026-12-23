@@ -52,6 +52,16 @@ const SEEDED_LOG = Object.freeze([
   { v: 1, seq: 1, at: '2026-12-09T00:00:00Z', kind: 'message', from: 'composer', text: 'Ready when you are.' },
   { v: 1, seq: 2, at: '2026-12-09T00:00:05Z', kind: 'message', from: 'blue', text: SEEDED_BLUE_TEXT },
 ]);
+// S18: the morning brief the --brain-tab run seeds in a temporary vault; its first line must show in
+// the right panel, and the rest stays one click away.
+const RIGHT_PANEL_WIDTHS = Object.freeze([1280, 1600, 1920]);
+const SEEDED_BRIEF_FIRST = 'Smoke check: merge #741 first, it is marked ready.';
+function seededBrief(date) {
+  return ['---', 'mako-note: brief', `date: ${date}`, `ran_at: ${date} 07:30`, '---', `# Morning brief, ${date}`, '', SEEDED_BRIEF_FIRST,
+    'Usage: not read (the smoke has no usage file).', '', '## Merged overnight', '- #745 "S81: T12 guard tests"', '- #741 "S19: pane status after a restart"',
+    '', '## Waits on you', '- nothing'].join('\n') + '\n';
+}
+const localDay = (t) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
 const { pathToFileURL } = require('url');
 const { CONFIG_FILENAME } = require('../quick-links-store');
 const { isIsolated } = require('./smoke-profile');
@@ -124,6 +134,10 @@ function verdict(obs) {
       if (obs.s81Wanted && obs.convoDrawn !== true) failures.push(`brain tab (S81): the seeded event log's line from Blue was not drawn in the conversation (${obs.convoError || 'not found'})`);
       if (obs.s81Wanted && obs.sharkThinking !== true) failures.push(`brain tab (S81): the shark's state word is "${obs.sharkWord}", not Thinking, after a message from Blue`);
       if (obs.s81Wanted && obs.ctrlFFind !== true) failures.push(`brain tab (S81): Ctrl F did not put the keyboard in the stage's find box (${obs.ctrlFError || 'focus elsewhere'})`);
+      if (obs.s81Wanted && obs.rightBrief !== true) failures.push(`brain tab (S18): the seeded brief's first line is not in the right panel (${obs.rightBriefError || 'not found'})`);
+      if (obs.s81Wanted && obs.rightBriefRest !== true) failures.push(`brain tab (S18): one click did not show the rest of the brief (${obs.rightBriefRestError || 'not found'})`);
+      if (obs.s81Wanted && obs.rightMerges !== true) failures.push(`brain tab (S18): "Merged this week" was never read (${obs.rightMergesError || 'still "not read yet"'})`);
+      if (obs.s81Wanted && obs.rightFits !== true) failures.push(`brain tab (S18): a line in the right panel is wider than the panel (${obs.rightFitsError || 'never checked'})`);
     }
     // `appsPaneJudged` is set once the run is over, so the gate before the checks isn't failed by
     // checks that haven't run yet.
@@ -282,7 +296,16 @@ async function run(opts) {
         fs.mkdirSync(projectsRoot);
         // S96: the apps pane run selects a seeded project, which its screen is for.
         if (obs.appsPaneWanted) appsPrepared = appsPaneSmoke.prepareAppsPaneProfile(profile);
-        fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ projectsRoot, selectedRepo: appsPrepared ? appsPrepared.repo : '' }));
+        const settings = { projectsRoot, selectedRepo: appsPrepared ? appsPrepared.repo : '' };
+        if (obs.brainTabWanted) {
+          // S18: a temporary vault with today's morning brief (Mako/Briefs/<date>.md, as S84 writes it).
+          const vaultDir = path.join(profile, 'vault');
+          const today = localDay(new Date());
+          fs.mkdirSync(path.join(vaultDir, 'Mako', 'Briefs'), { recursive: true });
+          fs.writeFileSync(path.join(vaultDir, 'Mako', 'Briefs', `${today}.md`), seededBrief(today));
+          settings.vaultDir = vaultDir;
+        }
+        fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify(settings));
         fs.writeFileSync(path.join(userData, CONFIG_FILENAME), JSON.stringify({ schemaVersion: 1, entries: [] }));
         if (obs.brainTabWanted) {
           // S81: the Composer's event log (S76), read back at start-up and drawn by the brain tab.
@@ -359,6 +382,65 @@ async function run(opts) {
           await page.waitForFunction(() => document.activeElement && document.activeElement.id === 'makoStageFind', null, { timeout: 5000 });
           obs.ctrlFFind = true;
         } catch (e) { obs.ctrlFFind = false; obs.ctrlFError = oneLine(e); }
+        // S18: the brief's own first line and this week's merges in the right panel (brain-right.js).
+        // The first answer can wait for git (30 s limit) and GitHub (20 s limit), hence 60 s.
+        try {
+          await page.waitForFunction((text) => { const n = document.getElementById('makoRightBrief'); return !!n && n.textContent.includes(text); }, SEEDED_BRIEF_FIRST, { timeout: 60000 });
+          obs.rightBrief = true;
+        } catch (e) {
+          obs.rightBrief = false;
+          try { obs.rightBriefError = await page.evaluate(() => { const n = document.getElementById('makoRightBrief'); return n ? n.textContent.slice(0, 200) : 'no #makoRightBrief'; }); } catch { obs.rightBriefError = oneLine(e); }
+        }
+        try {
+          await page.locator('#makoBriefMore').click({ timeout: 5000 });
+          await page.waitForFunction(() => { const n = document.getElementById('makoBriefRest'); return !!n && n.textContent.includes('S19: pane status after a restart'); }, null, { timeout: 5000 });
+          obs.rightBriefRest = true;
+        } catch (e) { obs.rightBriefRest = false; obs.rightBriefRestError = oneLine(e); }
+        try {
+          // Any answer counts (a list, "nothing merged", or a source named as not read): the runner's
+          // checkout may have no origin/main, and GitHub may be out of reach.
+          await page.waitForFunction(() => { const n = document.getElementById('makoRightMerges'); return !!n && n.textContent.length > 0 && !n.textContent.includes('not read yet'); }, null, { timeout: 30000 });
+          // A source that can't be read is fine here; the store itself failing in a fresh profile is not.
+          const text = await page.evaluate(() => document.getElementById('makoRightMerges').textContent);
+          if (/could not be listed/.test(text)) throw new Error(text.slice(0, 200));
+          obs.rightMerges = true;
+        } catch (e) { obs.rightMerges = false; obs.rightMergesError = oneLine(e); }
+        // S18 (Mako main's look on aeea7b4): at 1280, 1600 and 1920 wide, no line in the right panel
+        // is wider than the panel or cut off inside it (the state lines once were, in a grid).
+        try {
+          const bad = [];
+          for (const width of RIGHT_PANEL_WIDTHS) {
+            await page.setViewportSize({ width, height: 900 });
+            const found = await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => {
+              const panel = document.getElementById('makoBrainRight');
+              if (!panel) { resolve({ width: window.innerWidth, error: 'no #makoBrainRight' }); return; }
+              const edge = panel.getBoundingClientRect();
+              const over = [];
+              if (panel.scrollWidth > panel.clientWidth + 1) over.push(`the panel scrolls sideways (${panel.scrollWidth} > ${panel.clientWidth})`);
+              for (const n of panel.querySelectorAll('*')) {
+                const r = n.getBoundingClientRect();
+                if (!r.width || !n.textContent.trim()) continue;
+                const cut = n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).overflowX !== 'visible';
+                if (r.right > edge.right + 1 || r.left < edge.left - 1 || cut) over.push(`${n.tagName.toLowerCase()}${n.id ? `#${n.id}` : ''} "${n.textContent.trim().slice(0, 60)}" (${Math.round(r.left)} to ${Math.round(r.right)}, panel ${Math.round(edge.left)} to ${Math.round(edge.right)})`);
+              }
+              resolve({ width: window.innerWidth, over: over.slice(0, 3), lines: panel.querySelectorAll('#makoRightNowDaily li').length });
+            }))));
+            if (found.error) bad.push(`${width}: ${found.error}`);
+            else if (found.width !== width) bad.push(`${width}: the page is ${found.width} wide, not ${width}`);
+            else if (!found.lines) bad.push(`${width}: no brief and summary state line to measure`);
+            else if (found.over.length) bad.push(`${width}: ${found.over.join('; ')}`);
+          }
+          obs.rightFits = bad.length === 0;
+          if (bad.length) obs.rightFitsError = bad.join(' | ').slice(0, 600);
+        } catch (e) { obs.rightFits = false; obs.rightFitsError = oneLine(e); }
+        // The picture of the brain tab, its right panel open, for the PR (CI keeps e2e-artifacts once
+        // its upload step is on main).
+        if (opts.artifactsDir) {
+          try {
+            fs.mkdirSync(opts.artifactsDir, { recursive: true });
+            await page.screenshot({ path: path.join(opts.artifactsDir, 'brain-right.png'), timeout: 10000 });
+          } catch (e) { stepError('taking the brain tab\'s picture', e); }
+        }
       }
       // Back to the control room: the dev copy remembers the tab, and the next run's #repoSelect
       // check needs the control room's top bar.
