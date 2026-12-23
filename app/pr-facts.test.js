@@ -205,6 +205,63 @@ function fakeGit(over = {}) {
 }
 
 {
+  // Round 2 facts (PR #770's proof misses): rows the PR changes, what they wait for and the rows
+  // that share ground; claim PRs; older lines new text may replace; the worker and push rules.
+  const hdr = '## Sessions\n\n| # | Session | Done when | Auth | Lane | Needs | Status |\n|---|---|---|---|---|---|---|\n';
+  const row = (id, title, needs, status, extra = '') => `| ${id} | **${title}.** ${extra} | Tested. | High | windows | ${needs} | ${status} |\n`;
+  const basePlan = hdr + row('S18', 'Brain tab', 'S66', 'IN PROGRESS (#725)') + row('S80', 'The Composer pane', 'S77', 'NEEDS BLUE (Blue starts it)', "It connects S81's plan card.")
+    + row('S81', 'Brain tab: conversation and plan card', 'S18', 'IN PROGRESS (#500)') + row('S82', 'What Mako knows', 'S18', 'IN PROGRESS (#540)') + row('S66', 'Shared navigation', '', 'DONE (#283)') + row('S77', 'Dispatch server', '', 'IN PROGRESS (#490)');
+  const headPlan = basePlan + row('S98', 'Star map on the shark', 'S18, S82 (lane B order)', 'READY', 'Live tasks show as pulsing rings inside the shark, replacing the task nodes around it.');
+  const BRIEF = '# Brief\n\nThe shark shows only its own state,\nnever a task\'s state (scope S3).\n\nThe header is never red.\n\nNot verified here.\n\nNot verified here.\n\nNot verified here.\n';
+  const addedDiff = `diff --git a/docs/PLAN-1.1.md b/docs/PLAN-1.1.md\n+++ b/docs/PLAN-1.1.md\n@@ -9 +9,2 @@\n+${row('S98', 'Star map on the shark', 'S18, S82 (lane B order)', 'READY', 'Live tasks show as pulsing rings inside the shark, replacing the task nodes around it.').trim()}\n+Not verified here.\n`;
+  const files = [{ filename: 'docs/PLAN-1.1.md' }, { filename: 'docs/WORKER.md' }];
+  const g = fakeGh({
+    [`repos/${R}/pulls/900/files`]: files,
+    [`repos/${R}/pulls?state=open`]: [
+      { number: 733, title: 'S80: The Composer pane', draft: true, created_at: '2026-12-22T18:10:00Z' },
+      { number: 735, title: 'Worker D: plan rows', body: 'Checks S14 and S40.', draft: true, created_at: '2026-12-22T18:27:00Z' },
+      { number: 799, title: 'Worker F: later', body: 'S76', draft: true, created_at: '2026-12-23T05:00:00Z' },
+    ],
+    [`repos/${R}/pulls/733/files`]: [], [`repos/${R}/pulls/735/files`]: [], [`repos/${R}/pulls/799/files`]: [],
+  });
+  const t = fakeGit({
+    [`diff --name-only ${BASE} ${HEAD}`]: 'docs/PLAN-1.1.md\ndocs/WORKER.md\n',
+    [`show ${BASE}:docs/PLAN-1.1.md`]: basePlan, [`show ${HEAD}:docs/PLAN-1.1.md`]: headPlan, 'show origin/main:docs/PLAN-1.1.md': basePlan,
+    [`diff -U0 ${BASE} ${HEAD} -- docs/PLAN-1.1.md`]: addedDiff,
+    'show origin/main:docs/DESIGN-BRIEF-1.1.md': BRIEF,
+    [`show ${HEAD}:docs/PLAN-1.1.md`]: headPlan, [`show ${HEAD}:docs/WORKER.md`]: '- At most 8 pushes in one run.\n',
+    'show origin/main:AGENTS.md': 'at most 24 pushes and 120 GitHub writes an hour\n', 'show origin/main:docs/WORKER.md': new Error("fatal: path 'docs/WORKER.md' does not exist in 'origin/main'"),
+    'show origin/main:docs/DUET.md': 'At 20 pushes or 100 writes, Duet starts no session\n', 'show origin/main:docs/SWEEPER.md': 'nothing here\n', 'show origin/main:docs/RUNNER.md': new Error('fatal: bad object'),
+  });
+  const out = facts.collect(900, { gh: g.gh, git: t.git, now: NOW, before: '2026-12-23T02:00:00Z' });
+  const sec = (title) => { const i = out.indexOf(`## ${title}`); return i < 0 ? '' : out.slice(i, out.indexOf('\n## ', i + 3)); };
+  const rows = sec('Plan rows this PR adds or changes');
+  assert(rows.includes('- S98 (new) · READY · Star map on the shark') && rows.includes('Needs: S18, S82 (lane B order)'), 'a row the PR adds is listed with its Needs');
+  assert(rows.includes('What it waits for, on main: S18 IN PROGRESS (#725); S82 IN PROGRESS (#540)'), 'what the row waits for comes with each blocker\'s status on main');
+  assert(/S80 NEEDS BLUE \(Blue starts it\), open PR #733 \(draft\) \("brain tab"\)/.test(rows), 'a row that names a row with the same title start ("Brain tab") shares ground, with its open claim PR');
+  assert(/S81 IN PROGRESS \(#500\) \(names S18; "brain tab"\)/.test(rows) && !/; S66 /.test(rows) && !/S82 IN PROGRESS \(#540\) \(/.test(rows), 'rows already in its Needs and finished rows are not listed again as sharing ground');
+  const rep = sec('Older lines the new text may replace');
+  assert(rep.includes('docs/DESIGN-BRIEF-1.1.md:3: "never a task\'s state (scope S3)."') || rep.includes("docs/DESIGN-BRIEF-1.1.md:3: \"The shark shows only its own state, never a task's state (scope S3).\""), 'an older "never" line sharing the new row\'s words is a candidate, with its file and line (wrapped prose joined)');
+  assert(!rep.includes('The header is never red') && !rep.includes('Not verified here'), 'a line with no shared words, and boilerplate repeated three times, are not candidates');
+  const wk = sec('Worker and push rules in force');
+  assert(wk.includes('- #735 Worker D: plan rows: names S14, S40') && !wk.includes('#799'), 'open worker PRs with the rows each names; --before leaves out later PRs');
+  assert(wk.includes('- docs/WORKER.md: not on main') && wk.includes('- docs/WORKER.md (this head): 1 line states a push or write limit\n  1: - At most 8 pushes in one run.'), 'a rule file the PR adds is read at its head');
+  assert(wk.includes('  1: At 20 pushes or 100 writes, Duet starts no session') && wk.includes('- docs/SWEEPER.md (main): states no push or write limit') && wk.includes('- docs/RUNNER.md on main: NOT READ (fatal: bad object)'), 'limits on main are quoted; a failed read is NOT READ');
+  assert(wk.includes("The scheduled routines' own prompts (each worker's rows and push limit): NOT READ"), 'the routines\' own limits are NOT READ, never guessed');
+  assert(out.includes('Open PRs opened at or after 2026-12-23T02:00:00Z are left out (--before).'), '--before is said at the top');
+  const cl = facts.collect(900, { gh: fakeGh({ [`repos/${R}/pulls/900`]: { number: 900, title: 'Decisions: about S80', body: '', state: 'open', created_at: '2026-12-20T00:00:00Z', user: { login: 'ABlueAgent' }, head: { sha: HEAD } }, [`repos/${R}/pulls?state=open`]: [{ number: 733, title: 'S80: The Composer pane', draft: true, created_at: '2026-12-22T18:10:00Z' }], [`repos/${R}/pulls/733/files`]: [] }).gh, git: fakeGit({ 'show origin/main:docs/PLAN-1.1.md': basePlan }).git, now: NOW });
+  assert(/- S80 · NEEDS BLUE \(Blue starts it\) · The Composer pane\n  Done when: Tested\.\n  Claimed by open PR #733 \(draft\) \(its status on main is not IN PROGRESS\)/.test(cl), 'a row with an open claim PR whose status on main is not IN PROGRESS says so');
+  // A PR that changes no plan or decision text says so.
+  const none = facts.collect(900, { gh: fakeGh().gh, git: fakeGit({ 'show origin/main:AGENTS.md': 'x\n', 'show origin/main:docs/WORKER.md': 'x\n', 'show origin/main:docs/DUET.md': 'x\n', 'show origin/main:docs/SWEEPER.md': 'x\n', 'show origin/main:docs/RUNNER.md': 'x\n' }).git, now: NOW });
+  assert(none.includes("This PR doesn't change docs/PLAN-1.1.md.") && none.includes('This PR adds no decision, plan or design-brief text.'), 'a PR with no plan or decision text says so');
+  let bad = null;
+  try { facts.collect(900, { gh: fakeGh().gh, git: fakeGit().git, now: NOW, before: 'yesterday' }); } catch (e) { bad = e; }
+  assert(bad instanceof facts.FactsError && /--before needs an ISO time/.test(bad.message), 'a bad --before refuses');
+  assert(facts.lead('Brain tab: conversation and plan card') === 'brain tab' && facts.lead('Brain tab') === 'brain tab', 'a title\'s start is the part before its colon or full stop');
+  assert([...facts.terms("The shark's tasks never show")].join(',') === 'shark,task,show', 'search words drop negations, short words and plurals');
+}
+
+{
   // The CLI refuses bad input; the script makes no write call.
   const err = [];
   const io = { out: { write: () => {} }, err: { write: (s) => err.push(s) } };
