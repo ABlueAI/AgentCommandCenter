@@ -16,7 +16,9 @@
 //
 // Stubs sit only at the process boundary: `shell.openExternal` is replaced in main through
 // `electronApp.evaluate` where a scenario must see which link would open, and a stub `claude` is put
-// first on PATH for the scenarios that open Claude panes. Nothing inside Mako's own code is changed.
+// first on PATH for the scenarios that open Claude panes. Claude Video Scout finds its helper programs
+// only at fixed .exe paths, so its scenario compiles stubs/video-tools-stub.cs and puts the copies at
+// those paths inside the scenario's own profile folders. Nothing inside Mako's own code is changed.
 //
 // Failing visibly (AGENTS.md "Failures refuse visibly"): a failed check, a scenario that throws or
 // passes its timeout, and Playwright's own breakage all fail the run with the scenario and check
@@ -186,6 +188,12 @@ function createContext(id, root, opts) {
       });
       delete env.Path;
       delete env.ELECTRON_RUN_AS_NODE;
+      // A scenario may give the copy its own temporary folder (os.tmpdir() reads TEMP and TMP on
+      // Windows, TMPDIR elsewhere), so it can check what the copy leaves there. Issue #388.
+      if (lo.temp) {
+        for (const k of Object.keys(env)) if (/^(TEMP|TMP|TMPDIR)$/i.test(k)) delete env[k];
+        Object.assign(env, { TEMP: lo.temp, TMP: lo.temp, TMPDIR: lo.temp });
+      }
       if (lo.fakeMedia) env.MAKO_E2E_FAKE_MEDIA = '1'; else delete env.MAKO_E2E_FAKE_MEDIA;
       if (claudeLog) env.MAKO_E2E_CLAUDE_LOG = claudeLog; else delete env.MAKO_E2E_CLAUDE_LOG;
       const args = ['-r', PRELOAD, APP_DIR];

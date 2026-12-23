@@ -79,6 +79,13 @@ async function mainErrors(m, alsoExpected) {
   });
 }
 
+// Two paths name the same folder. .native expands Windows 8.3 short names (the runner's temp
+// folder has one).
+function samePath(a, b) {
+  const f = (p) => { try { p = fs.realpathSync.native(p); } catch { /* compare as given */ } return process.platform === 'win32' ? p.toLowerCase() : p; };
+  return typeof a === 'string' && typeof b === 'string' && f(a) === f(b);
+}
+
 function sessionRecord(sessionId, worktree, ageMs, extra) {
   const at = new Date(Date.now() - ageMs).toISOString();
   return Object.assign({
@@ -494,11 +501,6 @@ const SCENARIOS = [
       const repo = ctx.agentWorktree(main, 'e2e-task');
       const memory = path.join(ctx.userData(), 'session-memory.json');
       const records = () => (fs.existsSync(memory) ? ctx.readJson(memory).records : []);
-      const samePath = (a, b) => {
-        // .native expands Windows 8.3 short names (the runner's temp folder has one).
-        const f = (p) => { try { p = fs.realpathSync.native(p); } catch { /* compare as given */ } return process.platform === 'win32' ? p.toLowerCase() : p; };
-        return typeof a === 'string' && typeof b === 'string' && f(a) === f(b);
-      };
       const argAfter = (argv, flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
       const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
       const waitCalls = async (n) => {
@@ -622,6 +624,101 @@ const SCENARIOS = [
         ((await m.log()).match(/Agent pane started WITHOUT the ABlueAgent token/g) || []).length === 1);
       const errs = await mainErrors(m, [NO_TOKEN]);
       ctx.check('no other [main error] line in Logs', errs.length === 0, errs.join(' | '));
+    },
+  },
+  {
+    // Issue #388: the one part of cut step 73 a runner can do. Step 73 asked Blue to "close its pane
+    // while it is downloading" and check "that no mako-claude-video- folder is left in %TEMP%". The
+    // real chain runs here: the pane's ✕, the cancel IPC, main's abort, taskkill on the downloader's
+    // tree and the folder's removal. Only the helper programs are stubs (stubs/video-tools-stub.cs).
+    id: 'video-scout-close-cleans-up',
+    steps: [73],
+    title: 'closing a Claude Video Scout pane while it downloads stops the downloader and leaves no mako-claude-video- folder',
+    skipReason: () => (process.platform === 'win32' ? null : 'needs Windows: Video Scout finds its tools only at fixed .exe paths, and the stub is compiled with Windows PowerShell'),
+    async run(ctx) {
+      const helpers = require('../helper-programs.js');
+      const build = path.join(ctx.paths.root, 'stub-build');
+      fs.mkdirSync(build, { recursive: true });
+      const exe = path.join(build, 'video-tools-stub.exe');
+      const source = path.join(__dirname, 'stubs', 'video-tools-stub.cs');
+      // Single quotes in PowerShell take the paths literally; a quote inside one is doubled.
+      const q = (p) => `'${p.replace(/'/g, "''")}'`;
+      const r = helpers.spawnSync(helpers.path('powershell'), ['-NoProfile', '-NonInteractive', '-Command',
+        `$ErrorActionPreference = 'Stop'; Add-Type -Path ${q(source)} -OutputAssembly ${q(exe)} -OutputType ConsoleApplication`],
+      { encoding: 'utf8', timeout: 120000, windowsHide: true });
+      if (!ctx.check('Windows PowerShell compiled the stub helper program', r.status === 0 && fs.existsSync(exe),
+        `exit ${r.status}: ${String(r.stderr || r.stdout || (r.error && r.error.message) || '').slice(0, 300)}`)) return;
+      // The fixed paths app/helper-programs.js looks at, under the scenario's own USERPROFILE and
+      // LOCALAPPDATA (ctx.launch points both there). FFmpeg is only looked up, never run: the run is
+      // closed during the download.
+      const claudeDir = path.join(ctx.paths.home, '.local', 'bin');
+      const links = path.join(ctx.paths.local, 'Microsoft', 'WinGet', 'Links');
+      for (const [dir, name] of [[claudeDir, 'claude.exe'], [links, 'yt-dlp.exe'], [links, 'ffprobe.exe'], [links, 'ffmpeg.exe']]) {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.copyFileSync(exe, path.join(dir, name));
+      }
+      const stubCalls = () => [claudeDir, links].flatMap((dir) => {
+        const file = path.join(dir, 'video-stub.log');
+        if (!fs.existsSync(file)) return [];
+        return fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => {
+          const [name, pid, cwd, args] = l.split('\t');
+          return { name, pid: Number(pid), cwd, args: args || '' };
+        });
+      });
+      const temp = path.join(ctx.paths.root, 'temp');
+      fs.mkdirSync(temp, { recursive: true });
+      const runFolders = () => fs.readdirSync(temp).filter((n) => n.startsWith('mako-claude-video-'));
+
+      const repo = ctx.repo('alpha');
+      ctx.writeSettings({ projectsRoot: ctx.paths.projects, selectedRepo: repo });
+      const m = await ctx.launch({ temp });
+      const tmpdir = await m.app.evaluate(() => require('os').tmpdir());
+      ctx.check('the copy uses the scenario\'s own temporary folder', samePath(tmpdir, temp), tmpdir);
+      await m.waitFor(() => typeof document.getElementById('newAgent').onclick === 'function', null, 'New agent');
+      await m.page.click('#newAgent');
+      await m.page.click('.role-choices .choice[data-role="video-scout"]');
+      await m.page.selectOption('#videoProviderSelect', 'claude');
+      await m.page.fill('#taskName', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ');
+      await m.page.click('#modalCreate');
+
+      // Wait for the stub downloader: its line in the log, and its partial file in the run folder.
+      let download = null;
+      for (const until = Date.now() + STEP_MS; !download && Date.now() < until;) {
+        download = stubCalls().find((c) => c.name === 'yt-dlp' && !/--simulate/.test(c.args)) || null;
+        if (!download) await new Promise((res) => setTimeout(res, 200));
+      }
+      const paneText = () => m.page.evaluate(() => Array.from(document.querySelectorAll('.term-pane'))
+        .map((p) => p.textContent).join(' | ').slice(-600));
+      if (!ctx.check('the run reached the download (the stub yt-dlp was started without --simulate)', !!download,
+        `stub calls ${JSON.stringify(stubCalls())}; panes: ${await paneText()}`)) return;
+      const calls = stubCalls();
+      ctx.check('Video Scout checked the Claude sign-in first (claude auth status --json)',
+        calls.some((c) => c.name === 'claude' && /\bauth status --json\b/.test(c.args)), JSON.stringify(calls));
+      const folders = runFolders();
+      ctx.check('one mako-claude-video- folder exists while it downloads', folders.length === 1, JSON.stringify(folders));
+      ctx.check('the downloader works inside it', folders.length === 1 && samePath(download.cwd, path.join(temp, folders[0], 'download')), download.cwd);
+
+      // What Blue would do: open the Terminals view and click the Video Scout pane's ✕.
+      await openView(m, 'terminals');
+      const scoutPanes = m.page.locator('.term-pane', { has: m.page.locator('.term-head', { hasText: 'Video Scout' }) });
+      if (!ctx.check('one Video Scout pane is open', (await scoutPanes.count()) === 1, await paneText())) return;
+      await scoutPanes.first().locator('.term-head .x').first().click();
+      const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+      let state = null;
+      for (const until = Date.now() + STEP_MS; Date.now() < until;) {
+        state = { folders: runFolders(), downloaderAlive: alive(download.pid) };
+        if (state.folders.length === 0 && !state.downloaderAlive) break;
+        await new Promise((res) => setTimeout(res, 200));
+      }
+      ctx.check('closing the pane stops the stub downloader (its process is gone)', state && !state.downloaderAlive, JSON.stringify(state));
+      ctx.check('no mako-claude-video- folder is left in the temporary folder', state && state.folders.length === 0, JSON.stringify(state));
+      const panes = await scoutPanes.count();
+      ctx.check('the pane is gone', panes === 0, `${panes} pane(s)`);
+      ctx.check('nothing was sent to Claude (claude ran only for its sign-in check)',
+        stubCalls().filter((c) => c.name === 'claude').every((c) => /\bauth status --json\b/.test(c.args)), JSON.stringify(stubCalls()));
+      const errs = await mainErrors(m);
+      ctx.check('no [main error] line in Logs (a cancel by the user is not an error)', errs.length === 0, errs.join(' | '));
+      ctx.check('no uncaught page error', m.pageErrors.length === 0, m.pageErrors.join(' | '));
     },
   },
 ];

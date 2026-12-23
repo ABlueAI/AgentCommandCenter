@@ -152,6 +152,16 @@ const covered = new Set(SCENARIOS.flatMap((s) => s.steps));
 // Issue #388: every "Yes" and "Mostly" row (74 is a CI step, pinned below), and the "Part" or
 // "Little" rows S74 took on, plus the step-89 candidate.
 for (const step of [97, 81, 83, 76, 29, 15, 38, 39, 40, 41, 44, 89]) assert(covered.has(step), `step ${step} has a scenario`);
+// Issue #388's last automatable part: step 73's "close its pane while it is downloading".
+assert(covered.has(73), 'step 73 has a scenario');
+{
+  const scout = SCENARIOS.find((s) => s.id === 'video-scout-close-cleans-up');
+  const stub = read('app/e2e/stubs/video-tools-stub.cs');
+  assert(scout && scout.steps.join() === '73' && typeof scout.skipReason === 'function', 'step 73 is its own Windows-only scenario');
+  assert(stub.includes('\\"authMethod\\":\\"claude.ai\\"') && stub.includes('\\"subscriptionType\\":\\"max\\"'),
+    'the stub claude reports a Claude.ai subscription, as Video Scout requires');
+  assert(/Thread\.Sleep\(Timeout\.Infinite\)/.test(stub) && /--simulate/.test(stub), 'the stub yt-dlp answers the lookup and then never finishes its download');
+}
 const onlyWindows = SCENARIOS.filter((s) => typeof s.skipReason === 'function');
 assert(onlyWindows.every((s) => s.skipReason.length === 0), 'a skip depends on the platform only, never on an argument');
 const checklist = read('BLUE-CHECKLIST.md');
@@ -163,7 +173,7 @@ function checklistStep(step) {
   const end = rest.indexOf('\n\n');
   return end < 0 ? rest : rest.slice(0, end);
 }
-for (const step of [97, 15, 81, 83, 44, 29, 41, 38, 76, 39, 40, 74, 45]) {
+for (const step of [97, 15, 81, 83, 44, 29, 41, 38, 76, 39, 40, 74, 45, 73]) {
   const block = checklistStep(step);
   assert(/Cut by Blue, 2026-12-01 \(D-095\)/.test(block) && /stays cut and closed \(D-095\)/.test(block),
     `BLUE-CHECKLIST.md step ${step} stays cut and closed beside its CI note`);
