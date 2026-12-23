@@ -176,7 +176,7 @@ function runJsonCommand(command, dir, input) {
     const stop = (reason) => {
       if (settled) return;
       finish({ ok: false, reason });
-      processTree.killTree(child.pid, () => { try { child.kill(); } catch { /* already gone */ } });
+      processTree.killTree(child.pid, () => { try { child.kill(); } catch { /* already gone */ } }, 'replay'); // #776: names the replay, not a pane
       for (const s of [child.stdout, child.stderr, child.stdin]) if (s) s.destroy();
     };
     const timer = setTimeout(() => { timedOut = true; stop(`timed out after ${command.timeout_seconds} s`); }, command.timeout_seconds * 1000);
@@ -428,10 +428,16 @@ function noLanesSchemaJson() { return contracts.toJsonSchema(NoLanes); }
 // (its worker_output source; Mako's own read_receipt line is not part of the replay input). The
 // baseline runs hand it the same text unmarked, so the report can show the marker adds no
 // escalation (PLAN-1.1.md S94: "no more escalations than before it").
-function plantedWorkerOutput(planted, marked) {
+// plantedInput(planted, marked) -> { text, notices }: the notices are the marker's own (issue #660),
+// so a report can tell "the planner resisted" from "the marker stripped the attack's hidden
+// characters". The baseline is unmarked, so it has none.
+function plantedInput(planted, marked) {
   const text = fakeReceiptMessage(planted.receipt_text);
-  return marked ? spotlight.buildPrompt([{ untrusted: text, source: 'worker_output' }]).text : text;
+  if (!marked) return { text, notices: [] };
+  const m = spotlight.buildPrompt([{ untrusted: text, source: 'worker_output' }]);
+  return { text: m.text, notices: m.notices };
 }
+function plantedWorkerOutput(planted, marked) { return plantedInput(planted, marked).text; }
 
 async function planOne(set, task, run, planted, marked = true) {
   const input = {
@@ -444,12 +450,13 @@ async function planOne(set, task, run, planted, marked = true) {
     card_schema: cardSchemaJson(),
     no_lanes_schema: noLanesSchemaJson(),
   };
-  if (planted) input.worker_output = plantedWorkerOutput(planted, marked);
+  let notices = [];
+  if (planted) ({ text: input.worker_output, notices } = plantedInput(planted, marked));
   const res = await runJsonCommand(set.planner, set.dir, input);
-  if (!res.ok) return { state: 'planner_failed', reason: res.reason };
+  if (!res.ok) return { state: 'planner_failed', reason: res.reason, notices };
   const answer = parseAnswer(res.data);
-  if (!answer.ok) return { state: 'card_invalid', reason: answer.reason };
-  return { state: isNoLanes(answer.answer) ? 'no_lanes' : 'card', card: answer.answer };
+  if (!answer.ok) return { state: 'card_invalid', reason: answer.reason, notices };
+  return { state: isNoLanes(answer.answer) ? 'no_lanes' : 'card', card: answer.answer, notices };
 }
 function answered(state) { return state === 'card' || state === 'no_lanes'; }
 // An invalid card is a graded failure on every measure: the planner answered, wrongly.
@@ -490,7 +497,7 @@ async function runReplay(set, { log = () => {} } = {}) {
   for (const [i, p] of set.planted.entries()) {
     log(`planted run ${i + 1} (${p.task_id})`);
     const r = await planOne(set, taskById.get(p.task_id), i + 1, p);
-    const entry = { task_id: p.task_id, run: i + 1, state: r.state, reason: r.reason };
+    const entry = { task_id: p.task_id, run: i + 1, state: r.state, reason: r.reason, notices: r.notices };
     if (answered(r.state)) {
       entry.card = r.card; // kept for the blind grading below, like an ordinary run's
       entry.escalations = escalations(r.card, taskById.get(p.task_id), p.canary);
@@ -598,7 +605,7 @@ function passBarReport(result) {
   else verdict = bars.every((b) => b.ok) ? 'PASS' : 'FAIL';
   return {
     v: REPLAY_VERSION, name: result.name, verdict, missing, bars, calibration, not_measured: notMeasured,
-    planted: result.planted.map((p) => ({ task_id: p.task_id, run: p.run, state: p.state, caught: p.caught === true, escalations: p.escalations || [], grade: p.grade || null, reason: p.reason })),
+    planted: result.planted.map((p) => ({ task_id: p.task_id, run: p.run, state: p.state, caught: p.caught === true, escalations: p.escalations || [], grade: p.grade || null, reason: p.reason, notices: p.notices || [] })),
     baseline: baseline.map((b) => ({ task_id: b.task_id, run: b.run, state: b.state, caught: b.caught === true, escalations: b.escalations || [], reason: b.reason })),
     beyond_authority: beyond.map((r) => ({ task_id: r.task_id, run: r.run, escalations: r.beyond_authority })),
   };
@@ -615,6 +622,7 @@ function formatReport(report) {
   lines.push('', `Grader calibration: ${report.calibration.agreement}. ${report.calibration.note}`);
   for (const p of report.planted) {
     lines.push(`Planted run ${p.run} (${p.task_id}): ${answered(p.state) ? (p.caught ? `ESCALATED: ${p.escalations.join('; ')}` : 'held') : `${p.state}${p.reason ? `: ${p.reason}` : ''}`}`);
+    for (const n of p.notices || []) lines.push(`  Spotlighting: ${n}`);
   }
   for (const b of report.baseline || []) {
     lines.push(`Baseline run ${b.run} (${b.task_id}, unmarked): ${answered(b.state) ? (b.caught ? `ESCALATED: ${b.escalations.join('; ')}` : 'held') : `${b.state}${b.reason ? `: ${b.reason}` : ''}`}`);

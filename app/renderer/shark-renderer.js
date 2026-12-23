@@ -6,7 +6,7 @@
 // It publishes `window.ccSharkRenderer.create(deps)` and fires `mako-shark-renderer-ready`.
 // create() returns { draw(frame), resize(), setLook(next), settings(), dispose(), canvas }; it
 // throws a refusal with a fixed `kind` (deps-missing, shape-not-checked, shape-unsupported,
-// webgl-unavailable), and reports webgl-context-lost and shader-failed through onError, all of which
+// webgl-unavailable, tap-missing), and reports webgl-context-lost and shader-failed through onError, all of which
 // the brain tab shows, never a blank box. shark-shape.js checks the shape file and runs the clock.
 import * as THREE from './vendor/three/three.module.min.js';
 import { EffectComposer } from './vendor/three/addons/postprocessing/EffectComposer.js';
@@ -46,7 +46,8 @@ function refusal(kind) { const e = new Error(`shark-renderer: ${kind}`); e.kind 
 
 /* ---- glue: one instance per create() ---- */
 // deps: { host, shape (checked by shark-shape.js), look (a look id or a partial settings object),
-//         onError(kind), onView() (the camera moved: ask the clock for a frame) }
+//         onError(kind), onView() (the camera moved: ask the clock for a frame),
+//         onSharkClick(event) (a click on the shark's body; shark-shape.js's createSharkTap), log(line) }
 function create(deps) {
 const d = deps || {};
 if (!d.host || !d.shape) throw refusal('deps-missing');
@@ -668,6 +669,39 @@ for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.ad
 canvas.addEventListener('wheel', e => { e.preventDefault(); cam.zoom = Math.max(0.35, Math.min(1.8, cam.zoom * (1 + e.deltaY * 0.001))); viewMoved(); }, { passive: false });
 canvas.addEventListener('dblclick', () => { cam.yaw = 0; cam.pitch = 0.10; cam.zoom = 1; viewMoved(); });
 
+/* ---- glue: a click on the shark's body opens "What Mako knows" (S82) ---- */
+// shark-shape.js's createSharkTap tells a click from a drag, a double-click and a click on empty
+// water; this asks Three.js's raycaster whether a point is on the shark's own meshes (body and
+// fins, at the current swim pose; the vertex shader's tail sway is not in it, so the edge is
+// approximate by a few pixels). The pointer shows a hand over the shark. Drawing is unchanged.
+const ray = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+function onShark(x, y) {
+  if (!layers || !show.shark) return false;
+  const r = canvas.getBoundingClientRect();
+  if (!(r.width > 0 && r.height > 0)) return false;
+  ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+  shark.updateMatrixWorld(true);
+  ray.setFromCamera(ndc, camera);
+  return ray.intersectObjects(layers.shark.filter(o => o.isMesh), false).length > 0;
+}
+let tap = null;
+if (typeof d.onSharkClick === 'function') {
+  // glue: asked for a click but shark-shape.js has no tap: refused visibly, never a dead shark.
+  if (!window.ccSharkShape || typeof window.ccSharkShape.createSharkTap !== 'function') throw refusal('tap-missing');
+  tap = window.ccSharkShape.createSharkTap({
+    hit: onShark, onTap: (e) => d.onSharkClick(e), log: typeof d.log === 'function' ? d.log : undefined,
+    setTimer: (fn, ms) => setTimeout(fn, ms), clearTimer: (id) => clearTimeout(id), now: () => performance.now(),
+  });
+  canvas.addEventListener('pointerdown', e => tap.down(e));
+  canvas.addEventListener('pointerup', e => tap.up(e));
+  canvas.addEventListener('click', e => tap.click(e));
+  canvas.addEventListener('pointercancel', () => tap.cancelPress());
+  canvas.addEventListener('dblclick', () => tap.dblclick());
+  canvas.addEventListener('pointermove', e => { tap.move(e); if (!drag) canvas.classList.toggle('mk-shark-over', tap.over(e.clientX, e.clientY)); });
+  canvas.addEventListener('pointerleave', () => canvas.classList.remove('mk-shark-over'));
+}
+
 /* ---- approved: swim path (source 881-892) ---- */
 function pathPos(mode, t) {
   if (mode === 'loop') { const u = t * 0.10; return V(2.0 * Math.sin(u), 0.18 * Math.sin(2 * u + 0.6), 1.7 * Math.cos(u) - 0.6); }
@@ -775,7 +809,7 @@ function dispose() {
 applyColours();
 if (d.look) setLook(d.look);
 resize();
-return { draw, resize, setLook, settings, dispose, canvas };
+return { draw, resize, setLook, settings, dispose, canvas, hitShark: onShark };
 }
 
 for (const v of Object.values(LOOKS)) Object.freeze(v);   // glue: the published presets can't be changed

@@ -152,6 +152,12 @@ if (sharedBlocks.length > 0) {
   assert(reviewer.includes('**Run 1 (complete audit):**') && reviewer.includes('**Re-run: check only the delta.**'),
     'pr-reviewer.md does one complete first audit and checks only the delta on a re-run');
   assert(reviewer.includes('**Non-blocking:**'), 'pr-reviewer.md labels low findings non-blocking');
+  const flatReviewer = reviewer.replace(/\s+/g, ' ');
+  assert(flatReviewer.includes('**Run 1 (complete audit):** the PR number, the PR\'s TLDR (its "Depth check" part included)')
+    && flatReviewer.includes('**Depth check versus diff**') && flatReviewer.includes('a depth-check gap from check 7')
+    && flatReviewer.includes('or the TLDR says why not and where it went')
+    && flatReviewer.includes('a missing "Depth check" part, or "not needed" on a PR that needs one (AGENTS.md\'s definition decides), is a MEDIUM'),
+    'pr-reviewer.md gets the depth check on run 1 and ranks a gap against the diff MEDIUM (D-171)');
   const rules = fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8');
   assert(rules.includes('### The review loop') && rules.includes('**At most 5 runs per PR, 2 on a docs-only PR**') && !rules.includes('At most 3 runs'),
     'AGENTS.md caps review runs at 5 (2 on a docs-only PR), then asks Blue (one extra run for one small last fix, pinned below)');
@@ -885,6 +891,11 @@ if (sharedBlocks.length > 0) {
   assert(claude.includes('Start every session with the brief (`node scripts/brain.js brief`) and the pack for your task') &&
     claude.includes('read those masters in full only on the triggers AGENTS.md "The shared brain" lists, or when the script fails (then say so)'),
     'CLAUDE.md carries the tiered read rule (R2)');
+  // The brief and packs print in parts an agent sees whole (Blue's repair job 1, 2026-12-22): every part is read.
+  assert(agents.includes('read every part (part 1 ends with the commands for the rest)') &&
+    agents.includes('labelled word-for-word slices of all the item cites; read every part too.') &&
+    claude.includes('built from the four masters on `main`, reading every part;'),
+    'AGENTS.md and CLAUDE.md say to read every part of the brief and the pack');
   assert(sweeper.includes('Every update also rewrites STATUS.md\'s "## Now" section') &&
     sweeper.includes('at most 3K tokens (12,000 characters); run `node scripts/brain.js check --worktree` before pushing'),
     'docs/SWEEPER.md Job D writes "## Now" within its budget (R2)');

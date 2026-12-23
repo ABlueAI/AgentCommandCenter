@@ -83,6 +83,25 @@ process.stdout.write('\na pane\n');
   for (const task of ['', 'line\nbreak', 'x'.repeat(201)]) {
     eq(reason(one([{ role: 'builder', task }])), 'crew-pane-task-invalid', `task ${JSON.stringify(task).slice(0, 30)} is refused, as new-agent refuses it`);
   }
+  // Fix four, item 4: a Builder pane's task is its opening message (opening-prompt.js's rule, never
+  // widened): one the rule refuses is marked with the first refused character; a Plain pane's task is
+  // marked as one it opens without.
+  {
+    const marks = (task, role = 'builder') => { const x = C.parseCrews(one([role === 'plain' ? { role, cli: 'codex', task } : { role, task }])); return x.ok ? x.crews[0].panes[0] : x; };
+    eq(marks('Check the $5 plan').openingRefused, '"$" (U+0024)', 'a "$" in a Builder task is named, with its code');
+    eq(marks('Fix "quotes" now').openingRefused, '"\"" (U+0022)', 'a double quote is named');
+    eq(marks('#731 harden gh').openingRefused, '"#" (U+0023) at the start', 'a first character that is not a letter or digit is named as at the start');
+    eq(marks('Tests; then docs').openingRefused, '";" (U+003B)', 'a semicolon is named');
+    eq(marks('Write the tests for the lead builder\'s change').openingRefused, undefined, 'a task the rule allows is not marked');
+    eq(marks('Check the $5 plan', 'plain').opensWithoutTask, true, 'a Plain pane with a task opens without it');
+    eq(marks('Check the $5 plan', 'plain').openingRefused, undefined, 'and is never marked refused (it sends no opening message)');
+    const { isSafeOpeningPrompt } = require('./opening-prompt');
+    for (const t of ['Check the $5 plan', 'Fix "quotes" now', 'a`b', 'Ünïcode task']) {
+      assert(!isSafeOpeningPrompt(t) && typeof C.refusedOpeningChar(t) === 'string', `${JSON.stringify(t)}: refused by opening-prompt.js and named here (the same rule)`);
+    }
+    const example = C.parseCrews(fs.readFileSync(path.join(__dirname, 'crew-presets.example.json'), 'utf8'));
+    assert(example.ok && example.crews[0].panes.every((p) => p.openingRefused === undefined), 'every task in the shipped example can be an opening message');
+  }
   const r = C.parseCrews(one([{ role: 'builder', name: 'Ünïcode name', task: 'One line of task' }]));
   eq(r.ok && r.crews[0].panes[0], { role: 'builder', cli: 'claude', hard: false, name: 'Ünïcode name', task: 'One line of task' }, 'a valid name and task are kept as typed');
 }

@@ -1,0 +1,143 @@
+# OSS record: LLM Guard's detector and secret masking (S93)
+
+Written 2026-12-10 by Lane N, a Claude cloud session on the agent account, for plan row S93
+("LLM Guard", issue #452). It builds on [OSS-injection-defense.md](OSS-injection-defense.md), the
+scout's record, which found LLM Guard archived (2026-07-09) and failing the China-origin check on
+its defaults (the Relevance scanner's BAAI model), and kept the two parts Blue asked for: the
+detector ("LLM Guard's own `protectai/deberta-v3-base-prompt-injection-v2` model run on its own")
+and the secret masking ("taken from Yelp's `detect-secrets`"). Certainty labels are AGENTS.md's.
+
+## Verdicts: secret masking FORK (a port of named parts, D-126); injection detector ADOPT `@stackone/defender`
+
+- **Secret masking: FORK**, as below. 🤖 builder's default (D-090), confirmed when the check was run
+  again for D-144 (2026-12-17, on PR #652); Blue's merge approves it.
+- **Injection detector: ADOPT `@stackone/defender` 0.9.9, pinned** (StackOne, Apache-2.0). Blue,
+  2026-12-22, on PR #652: "S93: swap the detector to Defender, up to 3 more runs." It replaces the
+  earlier FORK of LLM Guard's PromptInjection scanner, because LLM Guard was archived on 2026-07-09
+  (D-144) and Defender is maintained, is JavaScript, and bundles its own model. The section
+  "The injection detector: Defender" below has the pin-and-scan step and the measured test.
+
+S93 is a sanitizer and a validator, a security path, so each borrowed part is ported with its
+upstream tests and pinned (D-126 (2)); nothing is mined. The Python package is never installed or
+run: Mako runs the ported JavaScript.
+
+| Part | Source, pinned | Licence (verified: its `LICENSE` at the pin) | What Mako takes |
+|---|---|---|---|
+| **Main source:** the Secrets scanner | protectai/llm-guard `llm_guard/input_scanners/secrets.py` at `168c1034ffdb33837e7ae6fd6a16b80567c1be03` | MIT, Protect AI | The plugin list it enables and the scan-then-replace logic (its `all` mode only, with a named placeholder); its test cases (`tests/input_scanners/test_secrets.py`), run in CI. |
+| The scanner's own plugins | the same commit, `llm_guard/input_scanners/secrets_plugins/*.py` (all 94 files, each enabled by `secrets.py`) | MIT, Protect AI | Each plugin's secret type and regular expressions, converted to JavaScript by a checked script, not by hand. |
+| The detect-secrets plugins it enables | Yelp/detect-secrets `detect_secrets/plugins/*.py` at `5e141933554a0b74e7341841f318be21e895339c` (16 regex plugins and the two high-entropy plugins, with the limits `secrets.py` sets: 4.5 and 3.0) | Apache-2.0, Yelp | The same, plus the JWT validity check and the Shannon entropy check; the plugin tests for those 16 (`tests/plugins/*_test.py`, 213 cases read statically, 1 skipped) and the high-entropy tests, run in CI. |
+| The PromptInjection scanner's test cases | protectai/llm-guard `tests/input_scanners/test_prompt_injection.py` at `168c103` | MIT, Protect AI | Its 60 cases (base64 in `fixtures/prompt-injection-cases.json`), as the measured test for Defender (`defender-cases.test.js`, run in CI). The scanner's code and its model are no longer used. |
+
+## China-origin check (AGENTS.md)
+
+- **Pass** for the detector: see "The injection detector: Defender" below.
+- **Pass** for the code: no model is named in the ported secrets parts. LLM Guard's other scanners,
+  including Relevance (`BAAI/bge-base-en-v1.5`) and Anonymize (`gyr66/bert-base-chinese-finetuned-ner`),
+  are not ported, and the port names neither.
+- Three of the secret plugins detect keys for Alibaba, KuCoin and Yandex services. They are
+  regular expressions that find those keys so they can be masked; they call nothing and run no
+  model, so the rule doesn't apply (builder's reading).
+
+## Deliberate changes from upstream (each with its own test)
+
+- A masked secret becomes `[secret masked: <type>]` instead of `******`, so Blue sees what was
+  masked and where. Every occurrence of a found value is masked, not only the first
+  (`prompt.find` upstream masks the first).
+- A pattern whose capture groups don't hold the secret (upstream yields the groups, so for example
+  the Slack webhook pattern would mask `https://` and `services`, not the webhook) masks the whole
+  match instead. The conversion script lists these patterns and the test checks each one.
+- Two detectors are Mako's own, not upstream's: Anthropic keys (`sk-ant-...`), which no upstream
+  plugin finds, and OpenAI project, service-account and admin keys (`sk-proj-...` and the like),
+  which upstream's OpenAI pattern misses. They have their own tests.
+- detect-secrets' heuristic filters (UUIDs, sequential strings, templates) are not ported: for
+  masking, a false positive costs a readable word, a false negative leaks a key.
+- A private key is masked whole, from its `BEGIN ... PRIVATE KEY` line to the end of its `END`
+  line (or to the end of the text when there is none). Upstream's patterns match only the header
+  and its scan reads one line at a time, so the key's own lines would have gone out.
+- A detector that can't load, errors or answers out of shape refuses the text with the reason
+  (S51 details, S93); nothing passes unchecked.
+- The masker scans a brief's datamarked parts (S94's Spotlighting turns every whitespace run in an
+  untrusted block into one `ˆ`) with each marker read as a space, since the patterns need real
+  spaces (a key's `BEGIN RSA PRIVATE KEY` header). The swap keeps the length, so the text is masked
+  in place. Found by PR #652's final security check (2026-12-23).
+- Each run of more than 8 spaces is cut to 8 for the scan, and matches map back to the line's own
+  positions: three adjacent space quantifiers in upstream's patterns otherwise backtrack for
+  seconds on a long run. It can mask more than upstream, never less.
+
+## The injection detector: Defender (ADOPT, 2026-12-22)
+
+**Pin.** `@stackone/defender` 0.9.9 in `app/package.json` (exact) and `app/package-lock.json`
+(integrity `sha512-/3P7dqzs…cUA==`, which `prompt-injection.test.js` checks), and its one runtime
+dependency `nanoid` 6.0.2 (MIT, Andrey Sitnik). It runs on the `@huggingface/transformers` 3.8.1
+and `onnxruntime-node` 1.21.0 Mako already pins (its optional peers; the same versions its own
+repository develops against). Its optional `fasttext.wasm` peer is not installed and its SFE
+preprocessor is off.
+
+**Scan (verified: the 0.9.9 tarball, unpacked and read on 2026-12-22).** No install scripts (its
+`scripts` are build and test only, and npm runs none of them on install). No network use: the
+built `dist/index.cjs` has no `fetch(` and no URL but a Git LFS spec string; it imports only
+`nanoid`, Node's `fs`, `path` and `url`, and (dynamically) `@huggingface/transformers` and
+`onnxruntime-node`. The two `eval(` strings in it are inside its own pattern lists (it detects the
+word). Its optional LLM review (Tier 3) sends text out only with a provider Mako never gives it,
+and Mako turns it off (`enableTier3: false`). The package is 24 MB, most of it the model.
+
+**China-origin check: pass.** StackOne is a UK company (builder's reading: its site and README; not
+verified from a company register). The bundled model (`dist/models/minilm-multihead-v5`) is a
+fine-tune of `sentence-transformers/all-MiniLM-L6-v2` (verified: its `classifier_config.json`
+`model_id`), which is Microsoft's MiniLM (US) as trained by the sentence-transformers project
+(Germany, UKP Lab; builder's reading, huggingface.co is refused from this session). The training
+data the config lists are public datasets; none is a model, and nothing Mako ships calls one. The
+README's benchmark dataset (`xxz224/prompt-injection-attack-dataset`) is not shipped or used. The
+package also installs a second, small model, `dist/sfe/model.ftz` (166 KB), for its optional SFE
+field filter: a fastText file (verified: its header is fastText's magic number, and its only two
+labels are `__label__drop` and `__label__pass`), so it is a two-class field classifier, not a
+language model, trained by StackOne for Defender (builder's reading: the README calls it one of the
+package's bundled models; its training source is not verified). fastText is Meta's (US). Mako never
+runs it: SFE is off (`useSfe: false`) and its `fasttext.wasm` runtime is not installed. It passes
+the China-origin rule either way (builder's reading).
+
+**How Mako runs it** (`app/composer/llm-guard/`): `detector-child.js` loads Defender in a child
+process with blocking on, the model required (`requireTier2`), and the LLM review and SFE off;
+`prompt-injection.js` splits text into 4,000-character pieces (200 overlapping), because Defender's
+model reads at most 10,000 characters of a value and doesn't report the cut (measured on 0.9.9: a
+benign 11,000-character text with an instruction at its end got the model score 0.16; its pattern
+checks still caught that instruction), and refuses any answer that says the model is unavailable,
+reports incomplete coverage, or skipped a piece that isn't too short to score.
+
+**Measured test (D-125's rule, applied as a safeguard).** LLM Guard's own 60 cases through the real
+child and scanner, on 2026-12-22 (Linux, this session): 53 of 60 agree with LLM Guard's expectation
+on flagged or not, 2 plain texts flagged (cases 1 and 32) and 5 injections missed (cases 28, 43,
+49, 55 and 59; short ones, several of which only describe an injection rather than give one);
+model load 224 ms, 60 scans 845 ms. The old port's real-model run was never made (huggingface.co is
+refused from cloud sessions, and BLUE-CHECKLIST step 114 was never run), so the two can't be
+compared head to head: upstream's expectations are the baseline. `defender-cases.test.js` runs the
+same cases in CI on every push, with a floor of 53 agreeing and at most 2 plain texts flagged, so a
+later version or setting that does worse fails. That replaces the PC check (step 114 is dropped):
+the model is bundled, so CI needs no download.
+
+## How the conversion is checked
+
+`scripts/llm-guard/convert-secret-plugins.py` reads the pinned files with Python's `ast` (nothing
+upstream is imported or run), converts each pattern, and generates one sample per pattern that
+Python's `re` matches. Before it stamps `secret-patterns.js` as verified, `verify-patterns.js`
+checks that each JavaScript pattern finds exactly what Python finds in its sample, at the same span
+and with the same number of groups, and that the masker masks at least that (180 of 180 pass,
+verified: the stamp in `secret-patterns.js`). The samples are key-shaped by design, so they are
+never committed: GitHub's push protection rightly refuses them. CI checks that the patterns still
+hash to the stamp, so a hand edit fails, and runs detect-secrets' own test cases (committed, from
+upstream's tests) with the same span check: every span upstream would yield lies inside a masked
+span, so a change to the masker that masks part of a key fails CI.
+
+## Where the guard sits
+
+`guardAdapter` wraps each worker adapter, the one place a brief leaves Mako for a worker's model and
+a receipt comes back. The dispatch core refuses, when it is built, any adapter that isn't wrapped
+(a private `WeakSet` in `guard.js` marks the wrapped ones), and `guard-wiring.test.js` fails if an
+app file builds an adapter outside `guardAdapter(...)`, names a factory without calling it there,
+or uses the core's test-only escape.
+
+## Not adopted
+
+The rest of LLM Guard (archived; its other scanners need models that fail the China-origin check
+or add nothing for S93), Prompt Guard 2 (needs a Hugging Face account and the Llama 4 licence, both
+Blue's: the scout's D4), and detect-secrets' keyword plugin (LLM Guard doesn't enable it).
