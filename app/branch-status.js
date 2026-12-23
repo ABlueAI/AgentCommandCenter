@@ -13,13 +13,20 @@
 //   running programs the repository's config names: `-c core.fsmonitor=false` (a configured
 //   fsmonitor is a command git would start), `--ignore-submodules=all` (no git run inside a
 //   submodule with its own config), and a minimal environment (gitEnv, app/git-hardening.js: no
-//   tokens or keys from main's environment, no inherited GIT_* variable, hooks and transports off).
+//   tokens or keys from main's environment, no inherited GIT_* variable, GIT_ALLOW_PROTOCOL=none).
+//   That environment also carries git-hardening's command-scope keys (core.hooksPath, protocol.allow);
+//   branch status doesn't check that git applied them (commandScopeApplied), so it doesn't count on
+//   them: `git status` starts no hook or transport, and `-c core.fsmonitor=false` works on any git.
 // - The system config is read, as every other git run Mako makes reads it (S19, 2026-12-22). An
 //   earlier GIT_CONFIG_NOSYSTEM=1 dropped it, so a folder whose safe.directory exception is set at
 //   system scope got "detected dubious ownership" here while Mako's agent list (main's git()) and
 //   Blue's own git read it fine: the agent card said "status unavailable" for a folder that was
 //   fine. It also dropped Git for Windows' core.autocrlf, so this read could count files the agent's
-//   git calls clean. The system config is an administrator's file, not one an agent can write.
+//   git calls clean. Reading it trusts it no more than the global config (~/.gitconfig), which was
+//   always read: the safety here comes from the arguments above and the minimal environment, not
+//   from which config files git reads. Still open (issue #366's branch-status half): filter and diff
+//   drivers named in the worktree's own config are not yet emptied here (git-hardening's
+//   worktreeGitEnv), and `git status` may run a clean filter on a file whose stat changed.
 //
 // Failures refuse visibly (AGENTS.md "Security rules"): a failed or unreadable status returns
 // { ok: false, error } with a fixed reason; it never comes back as "clean".

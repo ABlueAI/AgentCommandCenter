@@ -56,6 +56,17 @@ function mainAnswer(projectsRoot, paths) {
   }, paths);
 }
 
+// mainAnswer mirrors main.js's handler; this pins the parts it copies, so a change there fails here.
+function checkMirror() {
+  const src = fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8');
+  const start = src.indexOf("handleTrustedIpc('worktree-branch-status'");
+  const handler = start === -1 ? '' : src.slice(start, src.indexOf('\n});', start));
+  assert(/const env = branchStatusGitEnv\(process\.env\);/.test(handler), 'main.js: git gets branchStatusGitEnv(process.env), as mainAnswer does');
+  assert(/listBranchStatusDirs\(\{ projectsRoot, readdir: fs\.promises\.readdir, exists: fs\.existsSync, execFile, env \}\)/.test(handler), 'main.js: the listing gets the same deps as mainAnswer');
+  assert(/fs\.realpathSync\.native\(p\)/.test(handler) && /isDirectory: \(p\) => fs\.statSync\(p\)\.isDirectory\(\)/.test(handler), 'main.js: the authorizer resolves with realpathSync.native and fs.statSync, as mainAnswer does');
+  assert(/execFile,\s*\n\s*env,\s*\n\s*\}, worktrees\)/.test(handler), 'main.js: the read gets the same execFile and env');
+}
+
 // main.js's list-worktrees, the paths only.
 function agentPaths(repo) {
   return g(repo, 'worktree', 'list', '--porcelain').split('\n')
@@ -70,6 +81,8 @@ async function main() {
   const projects = path.join(BASE, 'projects');
   const store = path.join(BASE, 'local', 'Mako', 'worktrees', 'alpha-0123abcd');
   const codexHome = path.join(BASE, 'home', '.codex', 'worktrees');
+  section('mainAnswer is still main.js\'s wiring');
+  checkMirror();
   try {
     fs.mkdirSync(projects, { recursive: true });
     fs.mkdirSync(store, { recursive: true });
@@ -170,7 +183,7 @@ async function main() {
 }
 
 main().then(() => {
-  process.stdout.write(`\n${passed} passed, ${failed} failed\n`);
+  process.stdout.write(`\nbranch-status-layouts: ${passed} passed, ${failed} failed\n`);
   process.exit(failed ? 1 : 0);
 }, (e) => {
   process.stderr.write(`x FAIL: ${e && e.stack || e}\n`);
