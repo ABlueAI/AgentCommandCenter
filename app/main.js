@@ -61,7 +61,7 @@ const { defaultUsageFilePath } = require('./usage/usage-file');
 // role definition is resolved across the documented scopes and refuses when it cannot be
 // established; and the fenced-role declaration must carry the canonical fence hook and declare only
 // allowlisted tools. Admission eligibility is still derived separately (see buildAgentCommand).
-// See docs/BUILDER-HANDOFF-fence-completion.md.
+// See docs/history/BUILDER-HANDOFF-fence-completion.md.
 const { classifyPtyLaunch, KIND: LAUNCH_KIND } = require('./pty-launch-classify');
 // S10: the authority level Blue picks maps to a main-owned Claude permission mode (authority-level.js).
 const { applyAuthority, authorityArgs, modeToSwitchTo } = require('./authority-level');
@@ -166,6 +166,7 @@ const { createLayoutStore } = require('./dockview-layout-store');
 // Quick Links: a separate pure URL/config policy, fixed userData store, and trusted open-by-ID IPC.
 // This boundary intentionally does not reuse or modify the legacy open-external handler below.
 const { createQuickLinksPresets } = require('./quick-links-presets');
+const { createCrewPresets } = require('./crew-presets');
 const { createQuickLinksStore } = require('./quick-links-store');
 const sessionMemoryMod = require('./session-memory');
 // S76: the Composer's event log, read back at start-up into the restart-recovery card's data.
@@ -444,12 +445,20 @@ function validateVideoUrl(url) {
 const SETTING_KEYS = new Set([
   'projectsRoot', 'selectedRepo', 'theme', 'ttsVoice', 'ttsSpeed', 'authority',
   'uiLayout', 'uiTab', 'uiQuietSince', 'uiPausedSince', 'uiSharkFrameRate', 'agentGroupsOpen',
+  'railFavourites',
 ]);
 // S73: which collapsed groups of the agent list are open (app/renderer/agent-list.js GROUP_ORDER).
 const AGENT_LIST_GROUPS = ['automatic', 'other', 'finished'];
 function validAgentGroupsOpen(v) {
   return Array.isArray(v) && v.length <= AGENT_LIST_GROUPS.length
     && v.every((g) => AGENT_LIST_GROUPS.includes(g)) && new Set(v).size === v.length;
+}
+// S73 (D-100): the rail's favourite repos in Blue's order: repo paths, each once, at most 64 of at
+// most 1024 characters (the same shape as validFavourites in app/renderer/emblem-rail.js).
+function validRailFavourites(v) {
+  return Array.isArray(v) && v.length <= 64
+    && v.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 1024)
+    && new Set(v).size === v.length;
 }
 const settingsPath = () => path.join(app.getPath('userData'), 'settings.json');
 const defaultSettings = () => ({ projectsRoot: DEFAULT_PROJECTS_ROOT, selectedRepo: '' });
@@ -480,6 +489,7 @@ function validSettingsShape(settings) {
     && typeof settings.projectsRoot === 'string' && !!settings.projectsRoot
     && (settings.selectedRepo === undefined || typeof settings.selectedRepo === 'string')
     && (settings.agentGroupsOpen === undefined || validAgentGroupsOpen(settings.agentGroupsOpen))
+    && (settings.railFavourites === undefined || validRailFavourites(settings.railFavourites))
     && (settings.vaultDir === undefined || typeof settings.vaultDir === 'string');
 }
 function loadSettings() { return readSettings(settingsPath()) ?? defaultSettings(); }
@@ -1359,6 +1369,14 @@ function handleTrustedIpc(channel, handler) {
 }
 
 handleTrustedIpc('get-settings', async () => loadSettings());
+// S47 piece 1: the launch-crew presets Blue saves in crew-presets.json beside settings.json
+// (docs/CREW-PRESETS.md). Read-only: main only reads and checks the file; each pane of a crew is
+// launched through new-agent and pty-start like a hand-made one, so it gets all their checks.
+let crewPresets = null;
+handleTrustedIpc('crew-presets-list', () => {
+  if (!crewPresets) crewPresets = createCrewPresets({ settingsDir: app.getPath('userData') });
+  return crewPresets.list();
+});
 // Build identity for the Terminals bar and window title (build-info.js): this checkout's version,
 // branch and commit, read once on first request. Non-sensitive by construction.
 let buildInfoPromise = null;
@@ -1639,10 +1657,10 @@ handleTrustedIpc('list-worktrees', async (repo) => {
 
 // ---- S73: pull-request data for the agent list ---------------------------------------------------
 // At most one `gh pr list` per repo every AGENT_PR_TTL_MS, shared by every caller while it runs. The
-// renderer never awaits it in a refresh: it re-renders when this lands. With no gh, no sign-in or a
-// failed call, one line says so in Logs and the list works without PR data (titles fall back to the
-// branch; nothing is marked finished or ready for review from it). A failure is cached for the same
-// time, so it is not retried (or logged) on every refresh.
+// renderer never awaits it in a refresh: it re-renders when this lands. With no gh or no sign-in
+// (Blue's PC, for good), fetchAgentPrsWithoutGh reads merged work from git and titles from GitHub's
+// public API instead; what it can't read is one line in Logs and one `note` the list shows. A result
+// is cached for the same time, so it is not retried (or logged) on every refresh.
 const AGENT_PR_TTL_MS = 5 * 60 * 1000;
 // The newest 1000 PRs (this repository is past #400); at that limit one line says older merged work
 // is not marked Finished. 16 MiB holds 1000 entries with titles at GitHub's 256-character maximum
@@ -1663,6 +1681,12 @@ function prEntryProblem(p) {
   if (typeof p.isCrossRepository !== 'boolean') return 'isCrossRepository';
   return null;
 }
+// Fix four, item 3: gh only when it works (on Blue's PC it is signed out for good, BLUE-CHECKLIST.md
+// step 49); otherwise git's merge commits and GitHub's public API (app/agent-prs-fallback.js).
+const agentPrsFallback = require('./agent-prs-fallback');
+const agentPrsPublic = agentPrsFallback.createPublicPrReader({ fetch: globalThis.fetch, now: () => Date.now() });
+const agentPrsGhSaid = new Map(); // folderKey(repo) -> the gh failure last logged, so it is logged once
+const agentPrsGapSaid = new Map(); // folderKey(repo) -> the fallback's gap last logged
 async function fetchAgentPrs(repo) {
   let out;
   try {
@@ -1670,9 +1694,14 @@ async function fetchAgentPrs(repo) {
       '--json', AGENT_PR_FIELDS],
     { cwd: repo, windowsHide: true, timeout: 30000, maxBuffer: AGENT_PR_MAX_BUFFER });
   } catch (error) {
-    tlog(`agent-prs: GitHub PR data unavailable for ${path.basename(repo)} (${helperError(error)}${helperDetail(error)}); the agent list shows branches and marks nothing finished or ready for review`, 'error');
-    return { ok: false, error: 'gh-failed' };
+    const why = `${helperError(error)}${helperDetail(error)}`;
+    if (agentPrsGhSaid.get(folderKey(repo)) !== why) {
+      agentPrsGhSaid.set(folderKey(repo), why);
+      tlog(`agent-prs: gh gave no PR data for ${path.basename(repo)} (${why}); reading merged work from git and titles from GitHub's public API instead`);
+    }
+    return fetchAgentPrsWithoutGh(repo);
   }
+  agentPrsGhSaid.delete(folderKey(repo));
   const refuseShape = (what) => {
     tlog(`agent-prs: GitHub PR data for ${path.basename(repo)} was refused (${what}); the agent list works without it`, 'error');
     return { ok: false, error: 'gh-invalid-output' };
@@ -1688,6 +1717,10 @@ async function fetchAgentPrs(repo) {
   if (list.length === AGENT_PR_LIMIT) {
     tlog(`agent-prs: only the newest ${AGENT_PR_LIMIT} PRs of ${path.basename(repo)} were read; older merged work is not marked Finished`, 'error');
   }
+  return Object.assign(agentPrsKept(repo, list), { source: 'gh' });
+}
+// gh-shaped entries, already checked -> the list the renderer gets.
+function agentPrsKept(repo, list) {
   // A PR from a fork is never used: its branch name is the fork owner's choice and must not label or
   // move one of Blue's rows. A title with control or direction characters is kept without its title,
   // so one hostile title can't take down all PR data.
@@ -1701,6 +1734,37 @@ async function fetchAgentPrs(repo) {
     tlog(`agent-prs: ${hiddenTitles} PR title(s) of ${path.basename(repo)} hold control or text-direction characters and are not shown`, 'error');
   }
   return { ok: true, prs, fetchedAt: new Date().toISOString() };
+}
+// No gh: merged work from git (each "Merge pull request #N" commit's second parent is PR #N's head)
+// and titles and "ready for review" from GitHub's public API, at most 2 requests per repository per
+// 15 minutes. What can't be read is one plain line, `note`, which the agent list shows.
+async function fetchAgentPrsWithoutGh(repo) {
+  const gitEnv = gitHardening.gitEnv(process.env);
+  const run = async (args, cwd) => (await runHelper('git', args, { cwd, env: gitEnv, windowsHide: true, timeout: 30000, maxBuffer: AGENT_PR_MAX_BUFFER })).trim();
+  // The origin names the repository on GitHub. A git failure here is named (origin-unreadable, with
+  // its reason in Logs), never taken for "not on github.com".
+  let gh = null;
+  let originError = '';
+  try { gh = agentPrsFallback.githubRepoOf(remoteToHttps(await run(['remote', 'get-url', 'origin'], repo))); }
+  catch (error) { originError = `${helperError(error)}${helperDetail(error)}`; }
+  const fromGit = await agentPrsFallback.readMergedFromGit(run, repo, gh ? gh.owner : '');
+  const fromApi = gh ? await agentPrsPublic.read(gh.owner, gh.name)
+    : (originError ? { ok: false, error: 'origin-unreadable', detail: originError } : { ok: false, error: 'not-github' });
+  const name = path.basename(repo);
+  const note = agentPrsFallback.noteFor(fromGit, fromApi, !!gh);
+  // One line in Logs when what can be read changes (not on every 5-minute ask); the list shows `note`.
+  const said = note ? `${note} (git: ${fromGit.ok ? 'ok' : `${fromGit.error}, ${fromGit.detail}`}; GitHub: ${fromApi.ok ? 'ok' : `${fromApi.error}${fromApi.status ? ` ${fromApi.status}` : ''}${fromApi.detail ? `, ${fromApi.detail}` : ''}`})` : '';
+  if (agentPrsGapSaid.get(folderKey(repo)) !== said) {
+    agentPrsGapSaid.set(folderKey(repo), said);
+    if (said) tlog(`agent-prs: PR data for ${name} is incomplete: ${said}`, 'error');
+  }
+  // The API's entries get the same check as gh's; a malformed one is left out and counted.
+  const apiList = fromApi.ok ? fromApi.list.filter((p) => !prEntryProblem(p)) : [];
+  const dropped = fromApi.ok ? fromApi.list.length - apiList.length : 0;
+  if (dropped) tlog(`agent-prs: ${dropped} PR(s) from GitHub's public API for ${name} were not as expected and are left out`, 'error');
+  if (!fromGit.ok && !fromApi.ok) return { ok: false, error: 'pr-data-unreadable', note };
+  const list = agentPrsFallback.combine(fromGit.ok ? fromGit.prs : [], apiList).filter((p) => !prEntryProblem(p));
+  return Object.assign(agentPrsKept(repo, list), { source: 'git', note });
 }
 handleTrustedIpc('agent-prs', async (repo) => {
   const known = knownRepo(repo);
@@ -2304,7 +2368,7 @@ ipcMain.handle('review-diff', async (e, req) => {
   // with a trusted line before the block that tells the Reviewer to report each one. The notices go
   // back for the renderer to show in Logs.
   let marked;
-  try { marked = spotlight.buildPrompt([spotlight.CODE_HIDDEN_LINE, { untrusted: diff, source: 'code' }]); }
+  try { marked = spotlight.buildPrompt([spotlight.codeHiddenLine(diff), { untrusted: diff, source: 'code' }]); }
   catch (e) { return { ok: false, error: `Could not mark the review diff as untrusted: ${String((e && e.message) || e)}` }; }
   const saved = marked.text + '\n';
   try { fs.writeFileSync(file, saved, 'utf8'); }
@@ -2612,12 +2676,12 @@ const composerLogIpc = createComposerLogIpc({
     return { reason: (composerRecovery && composerRecovery.readBack && composerRecovery.readBack.reason) || 'the event log is not open' };
   },
   statFile: (p) => fs.statSync(p),
-  readTail: (p, start, length) => {
+  readBytes: (p, start, length) => {
     const fd = fs.openSync(p, 'r');
     try {
       const buf = Buffer.alloc(length);
       const got = fs.readSync(fd, buf, 0, length, start);
-      return buf.toString('utf8', 0, got);
+      return buf.subarray(0, got);
     } finally {
       fs.closeSync(fd);
     }
