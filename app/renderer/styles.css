@@ -320,6 +320,9 @@ input:focus { outline: none; border-color: var(--accent); }
 .role-choices { flex-wrap: wrap; }
 .role-choices .choice { font-size: 12px; padding: 8px 6px; flex: 1 1 30%; }
 .modal-opt { margin-top: 4px; }
+/* S47 piece 1: the crew picker row in the New Agent dialog. */
+.crew-pick { display: flex; gap: 8px; align-items: center; }
+.crew-pick select { flex: 1; min-width: 0; }
 .modal-opt .check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 12.5px; cursor: pointer; }
 .modal-opt .check input { accent-color: var(--accent); }
 .modal-opt select { margin-bottom: 6px; }
