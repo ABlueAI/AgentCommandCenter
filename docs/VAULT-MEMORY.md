@@ -13,8 +13,8 @@ is S48 in [docs/PLAN-1.1.md](PLAN-1.1.md), and the open-source record is
 |---|---|---|
 | **Task note** (`node scripts/vault-memory.js note`) | The PC where an agent finished a task | Pulls, then writes one note per finished task to its project's `Mako/Projects/<project>/Tasks/<year-month>/`. The note is keyed by the task's PR (or `--task <id>`), so running it again updates the same note, and it replaces a note the tidy wrote for that PR. It then commits that file, pulls with rebase and pushes. |
 | **Nightly tidy** (`tidy`, scheduled task "Mako vault tidy", 02:17) | H1 | Pulls the vault. Writes a note for every PR merged in the configured repositories that has none yet (each repository keeps its own place); this covers cloud sessions, which don't write to the vault. Rebuilds each project's `Memory.md`, `Decisions.md` and `Handoff.md` from that project's notes only. Writes `Mako/System/Nightly/<date>.md`. Commits `Mako/` and pushes. |
-| **Morning check** (`check`, scheduled task "Mako vault check", 07:43) | H1 | Fails if today's nightly report is missing, failed, or couldn't be pushed. |
-| **Sync** (`sync`, scheduled task "Mako vault sync", every 15 minutes and at sign-in) | The PC Blue edits the vault on | Commits every change under `Mako/` and the vault's own files (`AGENTS.md`, `CLAUDE.md`, `.gitignore`; S13's `Mako index.md` stays local, since it links private notes), pulls with rebase and pushes, so his edits there reach H1 and the cloud. Nothing outside them is ever committed: his private notes stay on his PCs. |
+| **Morning check** (`check`, scheduled task "Mako vault check", 07:43) | H1, and the PC Blue edits the vault on (it reads the report the sync pulled), so a failed night toasts on the PC he uses | Fails if today's nightly report is missing, failed, or couldn't be pushed. |
+| **Sync** (`sync`, scheduled task "Mako vault sync", every 15 minutes and at sign-in) | The PC Blue edits the vault on | Commits every changed text note under `Mako/` (`.md`, `.canvas`, `.base`, `.json`, `.jsonl`, `.txt`) and the vault's own files (`AGENTS.md`, `CLAUDE.md`, `.gitignore`; S13's `Mako index.md` stays local, since it links private notes), pulls with rebase only when the remote has something new, and pushes, so his edits there reach H1 and the cloud. Nothing else is ever committed: his private notes, every picture, video and other file, and `Mako/Briefs/` and `Mako/Summaries/` stay on his PCs, and the sync says how many files it left out. |
 | **Recall** (`recall <words> --project <name>`) | Any PC, or a cloud session's read-only clone | Keyword search over `Mako/Shared/` and that one project's folder, never another project's or anything outside `Mako/`: every word must match, and results are ranked by how often the words appear, then newest first. A search with no hit is logged as a *recall miss*. |
 | **Scan** (`scan`) | Before a vault's first commit | Lists files under `Mako/` and the vault's own files that look like they hold a credential, reading every file in full (binary and UTF-16 ones too). |
 
@@ -35,7 +35,8 @@ stay outside Mako/."
 AGENTS.md, CLAUDE.md                         S13's vault rules (scripts/new-mako-vault.ps1), untouched
 .gitignore                                   keeps everything but Mako/ and those files out of the repository
 Mako index.md                                S13's index of Blue's notes: it links private ones, so it stays local
-Mako/Briefs/, Mako/Summaries/, Mako/Topics/  the Composer's morning briefs, evening summaries and topics (S84, S82)
+Mako/Briefs/, Mako/Summaries/                the morning briefs and evening summaries Mako writes on each PC (S84): never synced, since two PCs write two files with one name
+Mako/Topics/                                 the Composer's topics (S82)
 Mako/Shared/                                 notes for every project (one basic-memory project)
 Mako/Projects/<project>/                     one folder per project (each its own basic-memory project)
 Mako/Projects/<project>/Memory.md            start here: the project's latest tasks
@@ -46,7 +47,8 @@ Mako/System/Nightly/2026-12-03.md            one report per night (read by Blue 
 Mako/System/state/tidy.json                  the tidy's place in each repository and what it has reported (written only by H1)
 Mako/System/state/recall-misses-<pc>.jsonl   searches that found nothing, one file per PC
 Mako/System/state/note-failures-<pc>.jsonl   task notes that failed, one file per PC (no note text)
-everything else                              Blue's private notes: never committed, never given to an agent
+pictures, videos, any non-note file          stay on the PC: never committed (Blue: "i dont want you to have access to my photos or videos, ever.")
+everything else                              Blue's private notes: never committed, never given to a worker agent
 ```
 
 A project's name is its folder name: letters, digits, `.`, `_` and `-`, at most 64, one path
@@ -120,13 +122,18 @@ The rules for notes come from the pattern-mined projects (OSS-memory.md, "Build 
   2026-12-22, D-169). `recall` takes `--project` and searches only those two; with no `--project` it
   refuses. A folder on the way that is a link is refused, never followed, since it could point at
   another project or at Blue's private notes.
-- **Blue's private notes** stay outside `Mako/`. No agent is given them (D-142, "ever"): `sync`
-  commits only `Mako/` and the vault's own files, `scan` reads only those, and the vault's
-  `.gitignore` (BLUE-CHECKLIST.md step 56) keeps the rest out of the repository. If the vault
-  repository ever tracks a file outside them (a `git add -f`, an old commit), every sync and every
-  nightly tidy fails and says so, until that file is out of the repository
-  (`git rm -r --cached <file>`; the file stays on the PC). A file already pushed stays in the
-  repository's history: Blue decides whether that history needs rewriting.
+- **Blue's private notes** stay outside `Mako/`. No worker agent is given them (D-142, "ever"):
+  `sync` commits only the text notes under `Mako/` and the vault's own files, `scan` reads only
+  those, and the vault's `.gitignore` (BLUE-CHECKLIST.md step 56) keeps the rest out of the
+  repository. If the vault repository ever tracks a file outside them (a `git add -f`, an old
+  commit), or a commit waiting to be pushed touches one, every sync, task note and nightly tidy
+  refuses before anything is pushed and says so, until that file is out of the repository
+  (`git rm -r --cached <file>`, or `git reset --soft @{u}` for an unpushed commit; the file stays
+  on the PC). A file already pushed by an older version stays in the repository's history: Blue
+  decides whether that history needs rewriting. One exception, outside these scripts: since
+  2026-12-22 Blue lets the Composer alone read "The whole vault" for now, on his PC (relayed by
+  Mako main in the worker prompt of 2026-12-23; not verified here as his words). No script here
+  gives it that, and no cloud agent ever gets the private notes: they are never in the repository.
 - **`Mako/System/`** is the tidy's own: the nightly reports and the logs name tasks from every
   project, so agents don't read it. Blue reads the reports in Obsidian; the morning check reads
   only a report's `result`.
@@ -186,6 +193,17 @@ Toasts carry fixed text only, never a path, a title or vault text.
   a file could replace one of them. It never belongs in the vault repository: remove it from
   `mako-vault`, never pull it by hand. `.obsidian/` isn't committed at all (the vault's
   `.gitignore`).
+- **File types.** Under `Mako/`, only text notes (`.md`, `.canvas`, `.base`, `.json`, `.jsonl`,
+  `.txt`) are committed, and never `Mako/Briefs/` or `Mako/Summaries/`. That is in the code
+  (`isSyncedFile` in `scripts/lib/vault-memory-core.js`), not only in the `.gitignore`: each file
+  is named to `git add` one by one, a tracked picture or video refuses the sync, and an incoming
+  one refuses the pull, since it would overwrite the PC's own copy, which git ignores.
+- **Mass removal.** A sync that would remove more than half of the synced files at once (a
+  renamed or moved `Mako` folder does that) is refused, and nothing is committed or pushed. If
+  Blue meant it, he commits the removal once by hand (step 56 says how).
+- **No pull when nothing is new.** The rebase's autostash takes uncommitted typing out of an open
+  note and puts it back, so a note open in Obsidian could vanish or go back for a moment. The pull
+  step runs only when the remote has new commits.
 - **Links.** A pull that would bring in a symbolic link or a submodule is refused before anything
   is pulled, and every file the scripts write is checked first: if any folder on the way, or the
   file itself, is a link, the write is refused and Blue is told. A link could otherwise send a
@@ -202,7 +220,8 @@ Toasts carry fixed text only, never a path, a title or vault text.
 - **One run at a time.** A lock in the clone's `.git` folder keeps two runs apart. A busy lock is
   retried for about 30 seconds; a lock over 30 minutes old counts as stale.
 - **Scheduled tasks.** They run as the signed-in user, interactive, with no stored password. They
-  start late after sleep, stop after 30 minutes, and never run twice at once.
+  start late after sleep, start and keep running on battery, stop after 30 minutes, and never run
+  twice at once.
 
 ## Writing a task note (agents)
 
@@ -257,7 +276,8 @@ are checked.
 [BLUE-CHECKLIST.md step 56](../BLUE-CHECKLIST.md) has the exact lines: per-PC deploy keys, the
 Windows ssh-agent, the two clones, registering the tasks, and the cloud read access.
 `scripts\register-vault-memory.ps1 -Unregister` removes the three scheduled tasks and leaves the
-config and the vault alone. Removing a deploy key on GitHub (the vault repository's Settings >
+config and the vault alone; `-WhatIf` prints what a run would write and register and changes
+nothing. Running it again keeps the config's `projects` map. Removing a deploy key on GitHub (the vault repository's Settings >
 Deploy keys) cuts that PC off.
 
 ## Why no Obsidian sync plug-in

@@ -15,6 +15,8 @@
 //                                             searches Mako/Shared and that project's folder only
 //   node scripts/vault-memory.js sync        commit, pull and push Mako/ and the vault's own files
 //                                             (the PC Blue edits on; scheduled task "Mako vault sync");
+//                                             only text notes under Mako/ (never pictures, videos,
+//                                             Mako/Briefs or Mako/Summaries) and the vault's own files;
 //                                             Blue's private notes outside Mako/ are never committed
 //   node scripts/vault-memory.js scan        list files under Mako/ (and the vault's own files) that
 //                                             look like they hold a credential
@@ -270,6 +272,11 @@ function pullGuarded(vault) {
   const up = git(vault, ['rev-parse', '--verify', '--quiet', '@{u}']);
   if (up.status !== 0) throw Object.assign(new Error('git pull failed: the vault\'s branch has no upstream branch. Run "git push -u origin main" in the vault once (BLUE-CHECKLIST.md step 56).'), { stage: 'pull' });
   const upstream = up.stdout.trim();
+  // Nothing new on the remote: no rebase, so its autostash never takes Blue's unsaved typing out of
+  // an open note and puts it back (Mako main's test of 2026-12-23 saw that 7 times in one hour).
+  const behind = git(vault, ['rev-list', '--count', `HEAD..${upstream}`]);
+  if (behind.status !== 0) throw Object.assign(new Error(`git pull failed: the incoming commits could not be counted: ${firstLine(behind.stderr)}`), { stage: 'pull' });
+  if (behind.stdout.trim() === '0') return false;
   const diff = git(vault, ['diff', '--no-renames', '--name-only', '-z', `HEAD...${upstream}`]);
   if (diff.status !== 0) throw Object.assign(new Error(`git pull failed: the incoming changes could not be listed: ${firstLine(diff.stderr)}`), { stage: 'pull' });
   const incoming = diff.stdout.split('\0').filter(Boolean);
@@ -293,6 +300,12 @@ function pullGuarded(vault) {
   if (outside.length) {
     throw Object.assign(new Error(`Refused to pull: ${outside.length} incoming change(s) are outside Mako/ (${outside.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}), where only Blue's private notes are, so pulling could overwrite one. Nothing was pulled. Check those commits in the vault repository and remove the files there (docs/VAULT-MEMORY.md, "Who reads what").`), { stage: 'guard' });
   }
+  // Under Mako/ too: a picture, a video or a brief that arrives would overwrite the PC's own copy,
+  // which git ignores, so only the note types the sync carries may come in.
+  const leftIn = incoming.filter((p) => !core.isSyncedFile(p));
+  if (leftIn.length) {
+    throw Object.assign(new Error(`Refused to pull: ${leftIn.length} incoming change(s) are files the sync never carries (${leftIn.slice(0, 5).map((f) => core.cleanLine(f, 80)).join(', ')}): not a note type, or in Mako/Briefs or Mako/Summaries, which each PC writes for itself. Nothing was pulled. Remove them from the vault repository (docs/VAULT-MEMORY.md, "Who reads what").`), { stage: 'guard' });
+  }
   const blocked = incoming.filter(core.isProtectedPath);
   if (blocked.length) {
     throw Object.assign(new Error(`Refused to pull: ${blocked.length} incoming change(s) touch files only Blue changes by hand (${blocked.slice(0, 5).join(', ')}). Nothing was pulled. Check those commits in the vault repository; if they are Blue's own, run "git pull --rebase --autostash" in the vault once by hand (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
@@ -304,39 +317,88 @@ function pullGuarded(vault) {
     throw Object.assign(new Error(`git pull failed (nothing was forced; the commit stays local): ${firstLine(rebase.stderr || rebase.stdout)}.${left}`), { stage: 'pull' });
   }
   refuseUnmerged(vault, 'Pulled, but putting back the uncommitted changes conflicted (Git keeps them in its stash)');
+  return true;
 }
 
-// Commit only the given vault paths, then pull (rebase) and push. A credential in any of them
-// refuses the commit; a conflict is aborted, never forced.
+// Refuse before anything is committed or pushed while the vault repository tracks a file the sync
+// must never carry: one outside Mako/ (Blue's private notes, D-142), or under Mako/ a picture, a
+// video or any other non-note type, or Mako/Briefs and Mako/Summaries. Cloud agents can read that
+// repository, so a file tracked there by hand must not reach it with the next push.
+function refuseTrackedUnsynced(vault) {
+  const tracked = trackedFiles(vault);
+  if (tracked === null) throw Object.assign(new Error('Refused to sync: the files the vault repository tracks could not be listed, so whether it holds files outside Mako/ is unknown. Nothing was pushed.'), { stage: 'guard' });
+  const outside = tracked.filter((f) => !isSyncedPath(f));
+  if (outside.length) throw Object.assign(new Error(`Refused to sync, and nothing was pushed: ${outsideMessage(outside)}`), { stage: 'guard' });
+  const left = tracked.filter((f) => !core.isSyncedFile(f));
+  if (left.length) throw Object.assign(new Error(`Refused to sync, and nothing was pushed: ${leftOutMessage(left)}`), { stage: 'guard' });
+}
+
+// The commits a push would send (those the upstream branch doesn't have) must not touch a file the
+// sync never carries, even one added and then removed again: the push would send it all the same.
+function refuseOutgoingUnsynced(vault) {
+  const up = git(vault, ['rev-parse', '--verify', '--quiet', '@{u}']);
+  if (up.status !== 0) throw Object.assign(new Error('git push refused: the vault\'s branch has no upstream branch. Run "git push -u origin main" in the vault once (BLUE-CHECKLIST.md step 56).'), { stage: 'push' });
+  const r = git(vault, ['log', '--format=', '--name-only', '--no-renames', '-z', `${up.stdout.trim()}..HEAD`]);
+  if (r.status !== 0) throw Object.assign(new Error(`git push refused: the commits to push could not be listed: ${firstLine(r.stderr)}`), { stage: 'push' });
+  const files = [...new Set(r.stdout.split(/[\0\n]/).filter(Boolean))];
+  const bad = files.filter((f) => !core.isSyncedFile(f));
+  if (bad.length) {
+    throw Object.assign(new Error(`Refused to push: the commits waiting to go to the vault repository touch ${bad.length} file(s) the sync never carries (such as ${bad.slice(0, 3).map((f) => core.cleanLine(f, 80)).join(', ')}). Nothing was pushed. In the vault, undo those commits with "git reset --soft @{u}" (the files stay on this PC), then let the next sync commit the notes again (docs/VAULT-MEMORY.md, "Who reads what").`), { stage: 'guard' });
+  }
+}
+
+// Commit only the synced files under the given vault paths, then pull (rebase) and push. A
+// credential in any of them refuses the commit; a conflict is aborted, never forced. Every guard runs
+// before anything is sent, so a refusal leaves the vault repository as it was.
 function syncPaths(vault, rels, message) {
   refuseUnmerged(vault, 'Refused to sync');
+  refuseTrackedUnsynced(vault);
   // No paths means nothing to commit (a bare "--" would mean the whole vault): only pull and push.
   const tokens = rels.length ? git(vault, ['status', '--porcelain', '-z', '-uall', '--', ...rels], { allowFail: false }).stdout.split('\0') : [];
   const changed = [];
+  const deleted = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.length < 4) continue;
     changed.push(t.slice(3));
-    if (/[RC]/.test(t.slice(0, 2))) i++; // a rename or copy: the next entry is its old path
+    if (/D/.test(t.slice(0, 2))) deleted.push(t.slice(3));
+    // A rename or copy: the next entry is its old path, which the commit must carry too.
+    if (/[RC]/.test(t.slice(0, 2)) && i + 1 < tokens.length) { i++; changed.push(tokens[i]); if (/R/.test(t.slice(0, 2))) deleted.push(tokens[i]); }
   }
-  for (const rel of changed) {
+  const keep = [...new Set(changed.filter((f) => core.isSyncedFile(f)))];
+  const leftOut = [...new Set(changed.filter((f) => !core.isSyncedFile(f)))].length;
+  // Renaming or moving the Mako folder removes every synced file at once and would push that as
+  // success; more than half of them gone in one sync is refused for Blue to confirm by hand.
+  const gone = deleted.filter((f) => core.isSyncedFile(f));
+  if (gone.length >= 2) {
+    const tracked = (trackedFiles(vault) || []).filter((f) => core.isSyncedFile(f)).length;
+    if (gone.length * 2 > tracked) {
+      throw Object.assign(new Error(`Refused to sync: it would remove ${gone.length} of the ${tracked} synced files (was the Mako folder renamed or moved?). Nothing was committed or pushed. If you meant to remove them, run "git add -A Mako; git commit -m 'Remove notes'" in the vault once, and the next sync pushes it (docs/VAULT-MEMORY.md, "Guards").`), { stage: 'guard' });
+    }
+  }
+  for (const rel of keep) {
     const full = path.join(vault, rel);
     if (!fs.existsSync(full) || !fs.statSync(full).isFile()) continue;
     const hits = fileSecrets(full);
     if (hits.length) throw Object.assign(new Error(`Refused to commit ${rel}: it looks like it holds a credential (${hits.join(', ')}). Remove it from the file.`), { stage: 'secret' });
   }
-  const result = { committed: false, pushed: false };
-  if (changed.length) {
-    git(vault, ['add', '--', ...rels], { allowFail: false });
-    const staged = git(vault, ['diff', '--cached', '--quiet', '--', ...rels]);
+  const result = { committed: false, pushed: false, pulled: false, leftOut };
+  if (keep.length) {
+    // The files are named one by one (never the folders, which would take every file in them),
+    // through standard input so a long list fits on Windows, and literally, so no name is a pattern.
+    const list = keep.join('\0') + '\0';
+    const add = spawnSync('git', ['-C', vault, '--literal-pathspecs', 'add', '--pathspec-from-file=-', '--pathspec-file-nul'], { input: list, encoding: 'utf8', windowsHide: true, timeout: 120000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    if (add.status !== 0) throw Object.assign(new Error(`git add failed: ${firstLine(add.stderr || add.stdout)}`), { stage: 'commit' });
+    const staged = git(vault, ['diff', '--cached', '--quiet']);
     if (staged.status === 1) {
       const id = git(vault, ['config', 'user.email']).stdout.trim() ? [] : ['-c', 'user.name=Mako vault memory', '-c', 'user.email=vault-memory@mako.invalid'];
-      const c = spawnSync('git', ['-C', vault, ...id, '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', message, '--', ...rels], { encoding: 'utf8', windowsHide: true, timeout: 120000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+      const c = spawnSync('git', ['-C', vault, '--literal-pathspecs', ...id, '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', message, '--pathspec-from-file=-', '--pathspec-file-nul'], { input: list, encoding: 'utf8', windowsHide: true, timeout: 120000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
       if (c.status !== 0) throw Object.assign(new Error(`git commit failed: ${firstLine(c.stderr || c.stdout)}`), { stage: 'commit' });
       result.committed = true;
     }
   }
-  pullGuarded(vault);
+  result.pulled = pullGuarded(vault);
+  refuseOutgoingUnsynced(vault);
   const push = git(vault, ['push', '--quiet']);
   if (push.status !== 0) throw Object.assign(new Error(`git push failed (the commit stays local until the next sync): ${firstLine(push.stderr || push.stdout)}`), { stage: 'push' });
   result.pushed = true;
@@ -717,10 +779,8 @@ async function cmdSync(opts, deps) {
   const vault = assertVault(config.vault, { needRemote: true });
   return withLockAsync(vault, deps, async () => {
     const r = syncPaths(vault, syncedPaths(vault), `Vault sync ${hostLabel(deps)} ${deps.now().toISOString().slice(0, 16)}`);
-    deps.out(`Vault sync: ${r.committed ? 'committed and ' : ''}pulled and pushed.\n`);
-    const outside = trackedOutside(vault);
-    if (outside === null) throw new Error('Synced, but the files the vault repository tracks could not be listed, so whether it holds files outside Mako/ is unknown.');
-    if (outside.length) throw new Error(`Synced, but ${outsideMessage(outside)}`);
+    deps.out(`Vault sync: ${r.committed ? 'committed, ' : ''}${r.pulled ? 'pulled' : 'nothing new to pull'} and pushed.\n`);
+    if (r.leftOut) deps.out(`Left ${r.leftOut} file(s) on this PC: the sync carries only text notes (${core.SYNC_TYPES.join(', ')}) and never Mako/Briefs or Mako/Summaries.\n`);
     return 0;
   });
 }
@@ -746,11 +806,21 @@ function syncedPaths(vault) {
   return all.filter((p) => files.some((f) => f === p || f.startsWith(`${p}/`)));
 }
 
-// Files the vault repository tracks outside what it may hold, or null when git can't list them.
-function trackedOutside(vault) {
+// Every file the vault repository tracks, or null when git can't list them.
+function trackedFiles(vault) {
   const r = git(vault, ['ls-files', '-z']);
   if (r.status !== 0) return null;
-  return r.stdout.split('\0').filter(Boolean).filter((f) => !isSyncedPath(f));
+  return r.stdout.split('\0').filter(Boolean);
+}
+
+// Files the vault repository tracks outside what it may hold, or null when git can't list them.
+function trackedOutside(vault) {
+  const t = trackedFiles(vault);
+  return t === null ? null : t.filter((f) => !isSyncedPath(f));
+}
+
+function leftOutMessage(files) {
+  return `the vault repository tracks ${files.length} file(s) under Mako/ that the sync never carries (such as ${files.slice(0, 3).map((f) => core.cleanLine(f, 80)).join(', ')}): only text notes (${core.SYNC_TYPES.join(', ')}) go there, never pictures, videos or Mako/Briefs and Mako/Summaries. In the vault, run "git rm -r --cached" on them (the files stay on this PC) and commit (docs/VAULT-MEMORY.md, "Who reads what").`;
 }
 
 function outsideMessage(files) {
@@ -881,7 +951,7 @@ async function main(argv = process.argv.slice(2), deps = {}) {
   }
 }
 
-module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, refuseLinkedPath, REPO_ROOT };
+module.exports = { main, parseArgs, loadConfig, defaultConfigPath, syncPaths, assertVault, samePathOrInside, isSyncedPath, isSyncedFile: core.isSyncedFile, refuseLinkedPath, REPO_ROOT };
 
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; });

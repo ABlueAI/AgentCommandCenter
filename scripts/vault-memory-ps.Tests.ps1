@@ -99,6 +99,21 @@ Describe 'register-vault-memory: config and task definitions' {
         { Get-MvTaskDefinitions -ScriptsDir 'C:\x' -TidyAt '02:17' -CheckAt '07:43' -Tasks @() } | Should Throw 'at least one'
     }
 
+    It 'takes -Tasks as a list, also as one comma-separated string as -File passes it, and refuses an unknown task' {
+        $d = @(Get-MvTaskDefinitions -ScriptsDir 'C:\x' -TidyAt '02:17' -CheckAt '07:43' -Tasks @('Sync,check'))
+        $d.Count | Should Be 2
+        ($d | ForEach-Object { $_.Mode }) -join ',' | Should Be 'Check,Sync'
+        @(Get-MvTaskDefinitions -ScriptsDir 'C:\x' -TidyAt '02:17' -CheckAt '07:43' -Tasks @('Check')).Count | Should Be 1
+        { Get-MvTaskDefinitions -ScriptsDir 'C:\x' -TidyAt '02:17' -CheckAt '07:43' -Tasks @('Sync,Nope') } | Should Throw 'Not a task'
+    }
+
+    It 'lets every task start and keep running on battery' {
+        $s = Get-MvTaskSettings -Wake $false
+        $s.DisallowStartIfOnBatteries | Should Be $false
+        $s.StopIfGoingOnBatteries | Should Be $false
+        $s.StartWhenAvailable | Should Be $true
+    }
+
     It 'refuses a time that is not HH:mm' {
         { Get-MvTaskDefinitions -ScriptsDir 'C:\x' -TidyAt '2am' -CheckAt '07:43' } | Should Throw 'HH:mm'
         { Get-MvTaskDefinitions -ScriptsDir 'C:\x' -TidyAt '02:17' -CheckAt '25:00' } | Should Throw 'HH:mm'
@@ -133,6 +148,9 @@ Describe 'register-vault-memory: registering (Task Scheduler mocked)' {
             $tidy.Settings.WakeToRun | Should Be $true
             $check.Settings.WakeToRun | Should Be $false
             $tidy.Settings.StartWhenAvailable | Should Be $true
+            $tidy.Settings.DisallowStartIfOnBatteries | Should Be $false
+            $tidy.Settings.StopIfGoingOnBatteries | Should Be $false
+            $check.Settings.DisallowStartIfOnBatteries | Should Be $false
             $tidy.Settings.ExecutionTimeLimit | Should Be 'PT30M'
             ([datetime]@($tidy.Trigger)[0].StartBoundary).ToString('HH:mm') | Should Be '02:17'
             ([datetime]@($check.Trigger)[0].StartBoundary).ToString('HH:mm') | Should Be '07:43'
@@ -164,6 +182,38 @@ Describe 'register-vault-memory: registering (Task Scheduler mocked)' {
             $cfg = Join-Path $root 'vault-memory.json'
             Invoke-MvRegister -Vault $v -TidyAt '02:17' -CheckAt '07:43' -HarvestRepo @('ABlueAI/AgentCommandCenter') -RepoRoot $script:MvRepoRoot -ConfigPath $cfg -ConfigOnly | Out-Null
             Test-Path -LiteralPath $cfg | Should Be $true
+            Assert-MockCalled Register-ScheduledTask -Times 0 -Exactly -Scope It
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'keeps the projects map when run again, and refuses to overwrite a config it cannot read' {
+        $root = New-MvTestRoot
+        try {
+            $v = New-MvTestClone -Root $root
+            $cfg = Join-Path $root 'vault-memory.json'
+            Set-Content -LiteralPath $cfg -Value '{"vault":"D:\\Old","harvestRepos":[],"projects":{"ABlueAI/AgentCommandCenter":"Mako"}}'
+            Invoke-MvRegister -Vault $v -TidyAt '02:17' -CheckAt '07:43' -HarvestRepo @('ABlueAI/AgentCommandCenter') -RepoRoot $script:MvRepoRoot -ConfigPath $cfg -ConfigOnly | Out-Null
+            $c = (Get-Content -LiteralPath $cfg -Raw) | ConvertFrom-Json
+            $c.projects.'ABlueAI/AgentCommandCenter' | Should Be 'Mako'
+            $c.vault | Should Be (Get-MakoVaultFullPath $v)
+            Set-Content -LiteralPath $cfg -Value '{ not json'
+            { Invoke-MvRegister -Vault $v -TidyAt '02:17' -CheckAt '07:43' -HarvestRepo @('a/b') -RepoRoot $script:MvRepoRoot -ConfigPath $cfg -ConfigOnly } | Should Throw "can't be read"
+            (Get-Content -LiteralPath $cfg -Raw).Trim() | Should Be '{ not json'
+        }
+        finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'with -WhatIf (DryRun) prints what it would do, and writes and registers nothing' {
+        $root = New-MvTestRoot
+        try {
+            $v = New-MvTestClone -Root $root
+            $cfg = Join-Path $root 'vault-memory.json'
+            $out = @(Invoke-MvRegister -Vault $v -TidyAt '02:17' -CheckAt '07:43' -HarvestRepo @('ABlueAI/AgentCommandCenter') -Tasks @('Sync,Check') -RepoRoot $script:MvRepoRoot -ConfigPath $cfg -DryRun)
+            ($out -join "`n") | Should Match 'what if: would register \\Mako\\Mako vault check daily at 07:43'
+            ($out -join "`n") | Should Match 'what if: would register \\Mako\\Mako vault sync every 15 minutes'
+            ($out -join "`n") | Should Match 'nothing was written or registered'
+            Test-Path -LiteralPath $cfg | Should Be $false
             Assert-MockCalled Register-ScheduledTask -Times 0 -Exactly -Scope It
         }
         finally { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue }

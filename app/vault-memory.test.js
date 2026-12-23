@@ -1070,7 +1070,8 @@ test('sync: commits every change under Mako/, pulls the other PC\'s work and pus
   git(v.vault, 'commit', '--quiet', '-m', 'by hand');
   const leak = await run(['sync'], v);
   assert.equal(leak.code, 1);
-  assert.match(leak.err, /tracks 1 file\(s\) outside Mako\/ \(such as Notes\/private\.md\)[\s\S]*D-142/);
+  assert.match(leak.err, /Refused to sync, and nothing was pushed: the vault repository tracks 1 file\(s\) outside Mako\/ \(such as Notes\/private\.md\)[\s\S]*D-142/);
+  assert.throws(() => git(v.bare, 'show', 'main:Notes/private.md'), 'a tracked private note never reaches the vault repository');
   const tidy = await run(['tidy'], v);
   assert.equal(tidy.code, 1);
   assert.match(tidy.out, /outside Mako\//);
@@ -1088,12 +1089,16 @@ test('set-up: step 56\'s .gitignore keeps everything but Mako/ and the vault\'s 
   git(dir, 'init', '--quiet');
   fs.writeFileSync(path.join(dir, '.gitignore'), patterns.join('\n') + '\n');
   const files = ['Mako index.md', 'AGENTS.md', 'CLAUDE.md', 'Mako/Shared/a.md', 'Mako/Projects/P/Tasks/2026-12/n.md', 'Mako/System/Nightly/2026-12-03.md',
-    'private.md', 'Notes/diary.md', 'Makoish/x.md', '.obsidian/plugins/x/main.js', 'Mako/.obsidian/x.json', '.trash/old.md', 'Mako/Shared/.trash/old.md'];
+    'private.md', 'Notes/diary.md', 'Makoish/x.md', '.obsidian/plugins/x/main.js', 'Mako/.obsidian/x.json', '.trash/old.md', 'Mako/Shared/.trash/old.md',
+    // Pictures, videos and every other non-note type stay out, and so do each PC's own briefs and summaries.
+    'Mako/Shared/photo.jpg', 'Mako/Shared/photo.heic', 'Mako/Projects/P/clip.mp4', 'Mako/Shared/scan.pdf', 'Mako/Shared/no-type',
+    'Mako/Briefs/2026-12-03.md', 'Mako/Summaries/2026-12-03.md', 'Mako/Shared/board.canvas', 'Mako/System/state/tidy.json'];
   for (const f of files) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), 'x\n'); }
   git(dir, 'add', '-A');
   const tracked = git(dir, 'ls-files').split('\n').filter(Boolean).sort();
-  assert.deepEqual(tracked, ['.gitignore', 'AGENTS.md', 'CLAUDE.md', 'Mako/Projects/P/Tasks/2026-12/n.md', 'Mako/Shared/a.md', 'Mako/System/Nightly/2026-12-03.md'], 'S13\'s "Mako index.md" stays local: it links private notes');
-  assert.ok(tracked.every(vm.isSyncedPath), 'everything it lets in is what sync commits');
+  assert.deepEqual(tracked, ['.gitignore', 'AGENTS.md', 'CLAUDE.md', 'Mako/Projects/P/Tasks/2026-12/n.md', 'Mako/Shared/a.md', 'Mako/Shared/board.canvas', 'Mako/System/Nightly/2026-12-03.md', 'Mako/System/state/tidy.json'], 'S13\'s "Mako index.md" stays local: it links private notes');
+  assert.ok(tracked.every(vm.isSyncedFile), 'everything it lets in is what sync commits');
+  for (const t of core.SYNC_TYPES) assert.ok(patterns.includes(`!/Mako/**/*${t}`), `the .gitignore lets ${t} in, as the sync does`);
 });
 
 test('scan: lists files with credential-shaped text, and passes a clean vault', async () => {
@@ -1125,6 +1130,126 @@ test('config: a bad config file or harvest list is refused visibly', async () =>
   fs.writeFileSync(v.config, JSON.stringify({ vault: v.vault, harvestRepos: ['not a repo'] }));
   assert.match((await run(['check'], v)).err, /"harvestRepos"/);
   assert.equal(vm.defaultConfigPath({ APPDATA: 'C:\\Users\\x\\AppData\\Roaming' }, 'win32'), path.join('C:\\Users\\x\\AppData\\Roaming', 'command-center', 'vault-memory.json'));
+});
+
+test('sync: a private note committed by hand never reaches the vault repository, from a sync or a note, tracked or only in an unpushed commit', async () => {
+  const v = makeVault();
+  const pc2 = v.clone('pc2');
+  fs.writeFileSync(path.join(pc2, 'Mako', 'Shared', 'from-pc2.md'), 'two\n');
+  git(pc2, 'add', '.');
+  git(pc2, 'commit', '--quiet', '-m', 'pc2');
+  git(pc2, 'push', '--quiet');
+  const before = git(v.bare, 'rev-parse', 'main');
+  fs.mkdirSync(path.join(v.vault, 'Notes'));
+  fs.writeFileSync(path.join(v.vault, 'Notes', 'private.md'), 'my private note\n');
+  git(v.vault, 'add', '-f', 'Notes/private.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'by hand');
+  for (const args of [['sync'], ['note', '--task', 't', '--project', 'Mako', '--title', 'T', '--outcome', 'o']]) {
+    const r = await run(args, v);
+    assert.notEqual(r.code, 0, args[0]);
+    assert.match(r.err, /Refused to sync, and nothing was pushed: the vault repository tracks 1 file\(s\) outside Mako\//, args[0]);
+    assert.equal(git(v.bare, 'rev-parse', 'main'), before, `${args[0]}: nothing was pushed`);
+  }
+  // Taken out of the index but still in an unpushed commit: the push would send it, so it is refused.
+  git(v.vault, 'rm', '--cached', '--quiet', 'Notes/private.md');
+  git(v.vault, 'commit', '--quiet', '-m', 'untrack');
+  const out = await run(['sync'], v);
+  assert.equal(out.code, 1);
+  assert.match(out.err, /Refused to push: the commits waiting to go to the vault repository touch 1 file\(s\) the sync never carries \(such as Notes\/private\.md\)/);
+  assert.equal(git(v.bare, 'rev-parse', 'main'), before, 'nothing was pushed');
+  // The message's own fix: undo the unpushed commits (the files stay), and the next sync goes on.
+  git(v.vault, 'reset', '--soft', '@{u}');
+  git(v.vault, 'reset', '--quiet');
+  const ok = await run(['sync'], v);
+  assert.equal(ok.code, 0, ok.err);
+  assert.throws(() => git(v.bare, 'show', 'main:Notes/private.md'));
+  assert.ok(exists(v.vault, 'Notes/private.md'), 'the note stays on the PC');
+  assert.equal(git(v.bare, 'show', 'main:Mako/Shared/from-pc2.md'), 'two', 'the other PC\'s work is still there');
+  assert.ok(git(v.bare, 'ls-tree', '-r', '--name-only', 'main').includes('Mako/Projects/Mako/Tasks/'), 'and the task note went up');
+});
+
+test('sync: only text notes go to the vault repository; pictures, videos, briefs and summaries stay on the PC and are counted', async () => {
+  const v = makeVault();
+  const shared = path.join(v.vault, 'Mako', 'Shared');
+  fs.writeFileSync(path.join(shared, 'note.md'), 'a note\n');
+  fs.writeFileSync(path.join(shared, 'board.canvas'), '{}\n');
+  fs.writeFileSync(path.join(shared, 'photo.JPG'), Buffer.from([0xff, 0xd8, 0xff, 0xe0]));
+  fs.writeFileSync(path.join(shared, 'clip.mp4'), Buffer.from([0, 0, 0, 0x18]));
+  fs.writeFileSync(path.join(shared, 'no-type'), 'x\n');
+  for (const d of ['Briefs', 'Summaries']) {
+    fs.mkdirSync(path.join(v.vault, 'Mako', d));
+    fs.writeFileSync(path.join(v.vault, 'Mako', d, '2026-12-03.md'), `# ${d}\n`);
+  }
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /Left 5 file\(s\) on this PC: the sync carries only text notes \(\.md, \.canvas, \.base, \.json, \.jsonl, \.txt\)/);
+  const remote = git(v.bare, 'ls-tree', '-r', '--name-only', 'main').split('\n');
+  assert.deepEqual(remote.sort(), ['Mako/Shared/README.md', 'Mako/Shared/board.canvas', 'Mako/Shared/note.md']);
+  for (const f of ['photo.JPG', 'clip.mp4']) assert.ok(fs.existsSync(path.join(shared, f)), `${f} stays on the PC`);
+  // A picture tracked by hand is refused before anything is sent.
+  git(v.vault, 'add', 'Mako/Shared/photo.JPG');
+  git(v.vault, 'commit', '--quiet', '-m', 'by hand');
+  const before = git(v.bare, 'rev-parse', 'main');
+  const pic = await run(['sync'], v);
+  assert.equal(pic.code, 1);
+  assert.match(pic.err, /tracks 1 file\(s\) under Mako\/ that the sync never carries \(such as Mako\/Shared\/photo\.JPG\)/);
+  assert.equal(git(v.bare, 'rev-parse', 'main'), before);
+  // One coming from another clone is refused too, so it never overwrites this PC's own copy.
+  git(v.vault, 'reset', '--quiet', '--hard', 'HEAD~1');
+  const pc2 = v.clone('pc2');
+  fs.mkdirSync(path.join(pc2, 'Mako', 'Briefs'));
+  fs.writeFileSync(path.join(pc2, 'Mako', 'Briefs', '2026-12-03.md'), '# from pc2\n');
+  git(pc2, 'add', '.');
+  git(pc2, 'commit', '--quiet', '-m', 'brief');
+  git(pc2, 'push', '--quiet');
+  const brief = await run(['sync'], v);
+  assert.equal(brief.code, 1);
+  assert.match(brief.err, /Refused to pull: 1 incoming change\(s\) are files the sync never carries \(Mako\/Briefs\/2026-12-03\.md\)/);
+  assert.equal(read(v.vault, 'Mako/Briefs/2026-12-03.md'), '# Briefs\n', 'this PC\'s brief is untouched');
+  assert.equal(vm.isSyncedFile('Mako/Projects/x/a.base'), true);
+  assert.equal(vm.isSyncedFile('Mako/summaries/a.md'), false, 'folder names are compared without case, as on Windows');
+  assert.equal(vm.isSyncedFile('Mako/Shared/a.png'), false);
+});
+
+test('sync: with nothing new on the remote there is no pull step, so an open note is never stashed and put back', async () => {
+  const v = makeVault();
+  const first = await run(['sync'], v);
+  assert.equal(first.code, 0, first.err);
+  assert.match(first.out, /nothing new to pull and pushed/);
+  // Blue's typing in a note that git ignores for now (a left-out file) and a stash: no rebase ran.
+  fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', 'typing.png'), 'x');
+  const reflog = git(v.vault, 'reflog').split('\n').length;
+  const again = await run(['sync'], v);
+  assert.equal(again.code, 0, again.err);
+  assert.equal(git(v.vault, 'reflog').split('\n').length, reflog, 'no rebase, no reset: HEAD never moved');
+  assert.throws(() => git(v.vault, 'rev-parse', '--verify', '--quiet', 'refs/stash'), 'no autostash was made');
+  const pc2 = v.clone('pc2');
+  fs.writeFileSync(path.join(pc2, 'Mako', 'Shared', 'new.md'), 'new\n');
+  git(pc2, 'add', '.');
+  git(pc2, 'commit', '--quiet', '-m', 'new');
+  git(pc2, 'push', '--quiet');
+  const pulled = await run(['sync'], v);
+  assert.equal(pulled.code, 0, pulled.err);
+  assert.match(pulled.out, /pulled and pushed/);
+  assert.ok(exists(v.vault, 'Mako/Shared/new.md'));
+});
+
+test('sync: removing more than half of the synced files at once (a renamed Mako folder) is refused for Blue to confirm', async () => {
+  const v = makeVault();
+  for (const n of ['a', 'b', 'c']) fs.writeFileSync(path.join(v.vault, 'Mako', 'Shared', `${n}.md`), `${n}\n`);
+  assert.equal((await run(['sync'], v)).code, 0);
+  const before = git(v.bare, 'rev-parse', 'main');
+  fs.renameSync(path.join(v.vault, 'Mako'), path.join(v.vault, 'Mako-old'));
+  const r = await run(['sync'], v);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /Refused to sync: it would remove 4 of the 4 synced files/);
+  assert.equal(git(v.bare, 'rev-parse', 'main'), before);
+  fs.renameSync(path.join(v.vault, 'Mako-old'), path.join(v.vault, 'Mako'));
+  // Removing one of four is an ordinary sync.
+  fs.rmSync(path.join(v.vault, 'Mako', 'Shared', 'a.md'));
+  const one = await run(['sync'], v);
+  assert.equal(one.code, 0, one.err);
+  assert.throws(() => git(v.bare, 'show', 'main:Mako/Shared/a.md'));
 });
 
 // ---------------------------------------------------------------- run

@@ -1409,7 +1409,11 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     pushes it, and turns on the 15-minute sync. Only `Mako/` and the vault's own files
     (`AGENTS.md`, `CLAUDE.md`, `.gitignore`) go into `mako-vault`: cloud agents can
     read that repository, so your private notes outside `Mako/` stay on your PCs and are never
-    committed (your layout of 2026-12-22, D-169; D-142). Each project's notes go in
+    committed (your layout of 2026-12-22, D-169; D-142). Under `Mako/` too, only text notes go
+    (`.md`, `.canvas`, `.base`, `.json`, `.jsonl`, `.txt`): pictures, videos and every other file
+    stay on your PCs, and so do `Mako\Briefs` and `Mako\Summaries`, which Mako writes on each PC
+    for itself (your rule: "i dont want you to have access to my photos or videos, ever."). The
+    sync enforces both itself, whatever the `.gitignore` says. Each project's notes go in
     `Mako\Projects\<project>\`, and notes for every project in `Mako\Shared\`:
     ```powershell
     cd D:\Workspace\agent-command-center; git switch main; git pull
@@ -1417,7 +1421,7 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     cd D:\Workspace\Mako-Vault; git config core.sshCommand "C:/Windows/System32/OpenSSH/ssh.exe -o BatchMode=yes"
     cd D:\Workspace\Mako-Vault; git config user.name "Blue"; git config user.email "vault@mako.invalid"
     cd D:\Workspace\Mako-Vault; git remote add origin git@github-mako-vault:ABlueAI/mako-vault.git
-    cd D:\Workspace\Mako-Vault; Set-Content -Path .gitignore -Value "/*", "!/Mako/", "!/AGENTS.md", "!/CLAUDE.md", "!/.gitignore", ".obsidian/", ".trash/" -Encoding Ascii
+    cd D:\Workspace\Mako-Vault; Set-Content -Path .gitignore -Value "/*", "!/Mako/", "!/AGENTS.md", "!/CLAUDE.md", "!/.gitignore", "/Mako/**", "!/Mako/**/", "!/Mako/**/*.md", "!/Mako/**/*.canvas", "!/Mako/**/*.base", "!/Mako/**/*.json", "!/Mako/**/*.jsonl", "!/Mako/**/*.txt", "/Mako/Briefs/", "/Mako/Summaries/", ".obsidian/", ".trash/" -Encoding Ascii
     cd D:\Workspace\Mako-Vault; New-Item -ItemType Directory -Force Mako\Shared, Mako\Projects | Out-Null
     cd D:\Workspace\agent-command-center; node scripts\vault-memory.js scan --vault D:\Workspace\Mako-Vault
     ```
@@ -1436,8 +1440,12 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     ```powershell
     cd D:\Workspace\Mako-Vault; git push -u origin main
     cd D:\Workspace\agent-command-center; powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register-vault-memory.ps1 -Vault D:\Workspace\Mako-Vault -Tasks Sync
+    cd D:\Workspace\agent-command-center; powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register-vault-memory.ps1 -Vault D:\Workspace\Mako-Vault -Tasks Check
     ```
-    It prints `registered: \Mako\Mako vault sync every 15 minutes and at sign-in`. If it says
+    They print `registered: \Mako\Mako vault sync every 15 minutes and at sign-in` and
+    `registered: \Mako\Mako vault check daily at 07:43`: the morning check runs on this PC too,
+    so a failed night on H1 shows as a toast on the PC you use. Adding `-WhatIf` to either line
+    prints what it would register and changes nothing. If it says
     access is denied instead, run that last line again in an administrator PowerShell (not
     verified whether a new `\Mako\` task folder needs one). `.obsidian/` stays out of the
     repository: Obsidian runs what is in it, so nothing pulled from GitHub may change it
@@ -1475,6 +1483,13 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     `ABlueAgent` as a collaborator instead: on a personal repository GitHub gives a collaborator
     write access (builder's reading of GitHub's "Permission levels for a personal account
     repository"), and Codex is linked to that account too (step 16).
+  - **Day 1, part E: the agents read the memory (about 2 minutes on each PC that runs Mako's
+    agents).** The builder role now reads its project's `Memory.md` and searches the memory before
+    it starts. Install the new role, then restart Mako fully (close every window):
+    ```powershell
+    cd D:\Workspace\agent-command-center; git switch main; git pull
+    cd D:\Workspace\agent-command-center; powershell -NoProfile -ExecutionPolicy Bypass -File scripts\sync-roles.ps1
+    ```
   - **Day 2 (about 10 minutes):** in Obsidian, open `Mako/System/Nightly/` and read the newest note.
     Tell an agent whether it tidied what it should.
   - If a toast says the tidy, the check or the sync failed, the newest note in `Mako/System/Nightly/`
@@ -1487,8 +1502,12 @@ docs/PLAN-1.1.md "Mako 1.1 scope"). Step numbers 47 and 51 to 53 belong to open 
     next sync goes on by itself. **A conflict**
     (you and the tidy changed the same file, such as a project's `Handoff.md`): ask an agent to resolve
     it, or run `cd D:\Workspace\Mako-Vault; git pull --rebase --autostash`, keep the right side and
-    finish with `git rebase --continue`. `scripts\register-vault-memory.ps1 -Unregister` removes the
-    scheduled tasks; deleting a PC's deploy key on GitHub cuts that PC off.
+    finish with `git rebase --continue`. **"Refused to sync: it would remove"**: more than half of
+    the notes were deleted or moved at once (a renamed `Mako` folder, say); put them back, or, if
+    you meant it, run `cd D:\Workspace\Mako-Vault; git add -A Mako; git commit -m "Remove notes"`
+    once. To turn it all off on a PC (the config and the vault stay):
+    `cd D:\Workspace\agent-command-center; powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register-vault-memory.ps1 -Unregister`.
+    Deleting a PC's deploy key on GitHub cuts that PC off.
   - *Done when:* you tell an agent the first tidy ran (the log line) and what the Day 2 note
     showed, and a cloud session has read the vault (part D). It ticks this with the date; the 3
     unattended nights are S48's own done-when.

@@ -17,21 +17,28 @@
 
   They run only while that user is signed in (no stored password), start late if the PC was
   asleep or off (StartWhenAvailable), the tidy wakes the PC, each stops after 30 minutes and
-  never runs twice at once. Run it again to change them; -Unregister removes all three and leaves
-  the config and the vault alone. Writes no credentials and reads none.
+  never runs twice at once; they start and keep running on battery too. Run it again to change
+  them (a `projects` map already in the config is kept); -Unregister removes all three and leaves
+  the config and the vault alone; -WhatIf prints what it would write and register and changes
+  nothing. -Tasks takes a list (-Tasks Sync,Check). Writes no credentials and reads none.
 .EXAMPLE
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register-vault-memory.ps1 -Vault D:\Vault
 .EXAMPLE
-  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register-vault-memory.ps1 -Vault D:\Vault -Tasks Sync
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register-vault-memory.ps1 -Vault D:\Vault -Tasks Sync,Check
+.EXAMPLE
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\register-vault-memory.ps1 -Vault D:\Vault -WhatIf
 #>
 param(
     [string]$Vault,
     [string]$TidyAt = '02:17',
     [string]$CheckAt = '07:43',
     [string[]]$HarvestRepo = @('ABlueAI/AgentCommandCenter'),
-    [ValidateSet('Tidy', 'Check', 'Sync')][string[]]$Tasks = @('Tidy', 'Check'),
+    # Checked by ConvertTo-MvTaskList, not ValidateSet: through -File, "-Tasks Sync,Check" arrives
+    # as one string, which ValidateSet refused.
+    [string[]]$Tasks = @('Tidy', 'Check'),
     [switch]$ConfigOnly,
-    [switch]$Unregister
+    [switch]$Unregister,
+    [switch]$WhatIf
 )
 
 $script:MvTaskFolder = '\Mako\'
@@ -76,12 +83,48 @@ function Assert-MvVaultClone {
 }
 
 function Get-MvConfigJson {
-    param([Parameter(Mandatory = $true)][string]$VaultPath, [string[]]$Repos)
+    param([Parameter(Mandatory = $true)][string]$VaultPath, [string[]]$Repos, $Projects = $null)
     foreach ($r in $Repos) {
         if ($r -notmatch '^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$') { throw "Not an owner/name repository: '$r'." }
     }
     $obj = [ordered]@{ vault = $VaultPath; harvestRepos = @($Repos) }
-    return ($obj | ConvertTo-Json -Depth 3)
+    if ($null -ne $Projects) { $obj.projects = $Projects }
+    return ($obj | ConvertTo-Json -Depth 4)
+}
+
+# The `projects` map of the config already on this PC (docs/VAULT-MEMORY.md), so running the set-up
+# again keeps it; $null when there is no config or no map. A config that can't be read is refused,
+# never overwritten.
+function Get-MvExistingProjects {
+    param([Parameter(Mandatory = $true)][string]$ConfigPath)
+    if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) { return $null }
+    try { $old = [System.IO.File]::ReadAllText($ConfigPath).TrimStart([char]0xFEFF) | ConvertFrom-Json }
+    catch { throw "The config already at $ConfigPath can't be read, so it isn't overwritten: fix it or delete it, then run this again." }
+    if ($null -eq $old -or -not ($old.PSObject.Properties.Name -contains 'projects')) { return $null }
+    return $old.projects
+}
+
+# -Tasks as a list of Tidy, Check and Sync: each item may itself be a comma-separated list.
+function ConvertTo-MvTaskList {
+    param([string[]]$Tasks)
+    $out = @()
+    foreach ($item in @($Tasks)) {
+        foreach ($part in ([string]$item).Split(',')) {
+            $t = $part.Trim()
+            if (-not $t) { continue }
+            $known = @('Tidy', 'Check', 'Sync') | Where-Object { $_ -eq $t }
+            if (-not $known) { throw "Not a task: '$t'. Give Tidy, Check or Sync with -Tasks." }
+            if ($out -notcontains $known) { $out += $known }
+        }
+    }
+    return , $out
+}
+
+# The settings every task gets. Windows' defaults keep a task from starting on battery and stop it
+# when the PC goes on battery, so a laptop would never sync; both are turned off.
+function Get-MvTaskSettings {
+    param([bool]$Wake)
+    return (New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun:$Wake -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew)
 }
 
 function Get-MvTaskDefinitions {
@@ -94,8 +137,9 @@ function Get-MvTaskDefinitions {
         [pscustomobject]@{ Mode = 'Check'; Name = $script:MvCheckName; At = $CheckAt; Every = 0; Wake = $false; Argument = ($argFormat -f $runner, 'Check') },
         [pscustomobject]@{ Mode = 'Sync'; Name = $script:MvSyncName; At = $null; Every = 15; Wake = $false; Argument = ($argFormat -f $runner, 'Sync') }
     )
-    if (-not $Tasks -or @($Tasks).Count -eq 0) { throw 'Give at least one of Tidy, Check, Sync with -Tasks.' }
-    return @($all | Where-Object { $Tasks -contains $_.Mode })
+    $list = ConvertTo-MvTaskList $Tasks
+    if ($list.Count -eq 0) { throw 'Give at least one of Tidy, Check, Sync with -Tasks.' }
+    return @($all | Where-Object { $list -contains $_.Mode })
 }
 
 function Register-MvTasks {
@@ -116,16 +160,18 @@ function Register-MvTasks {
             $trigger = New-ScheduledTaskTrigger -Daily -At ([datetime]::ParseExact($d.At, 'HH:mm', [Globalization.CultureInfo]::InvariantCulture))
             $when = "daily at $($d.At)"
         }
-        $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun:($d.Wake) -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
+        $settings = Get-MvTaskSettings -Wake ([bool]$d.Wake)
         Register-ScheduledTask -TaskName $d.Name -TaskPath $script:MvTaskFolder -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
         Write-Output ("registered: {0}{1} {2}" -f $script:MvTaskFolder, $d.Name, $when)
     }
 }
 
 function Unregister-MvTasks {
+    param([switch]$DryRun)
     foreach ($name in @($script:MvTidyName, $script:MvCheckName, $script:MvSyncName)) {
         $task = Get-ScheduledTask -TaskName $name -TaskPath $script:MvTaskFolder -ErrorAction SilentlyContinue
-        if ($task) {
+        if ($task -and $DryRun) { Write-Output "what if: would remove $($script:MvTaskFolder)$name" }
+        elseif ($task) {
             Unregister-ScheduledTask -TaskName $name -TaskPath $script:MvTaskFolder -Confirm:$false
             Write-Output "removed: $($script:MvTaskFolder)$name"
         }
@@ -137,13 +183,25 @@ function Invoke-MvRegister {
     param(
         [string]$Vault, [string]$TidyAt, [string]$CheckAt, [string[]]$HarvestRepo, [string[]]$Tasks = @('Tidy', 'Check'),
         [switch]$ConfigOnly, [switch]$Unregister, [Parameter(Mandatory = $true)][string]$RepoRoot,
-        [string]$ConfigPath = (Get-MvConfigPath)
+        [string]$ConfigPath = (Get-MvConfigPath), [switch]$DryRun
     )
-    if ($Unregister) { Unregister-MvTasks; return }
+    if ($Unregister) { Unregister-MvTasks -DryRun:$DryRun; return }
     if ([string]::IsNullOrWhiteSpace($Vault)) { throw 'Give the vault clone with -Vault.' }
     $full = Assert-MvVaultClone -Path $Vault -RepoRoot $RepoRoot
     $defs = Get-MvTaskDefinitions -ScriptsDir (Join-Path $RepoRoot 'scripts') -TidyAt $TidyAt -CheckAt $CheckAt -Tasks $Tasks
-    $json = Get-MvConfigJson -VaultPath $full -Repos $HarvestRepo
+    $json = Get-MvConfigJson -VaultPath $full -Repos $HarvestRepo -Projects (Get-MvExistingProjects -ConfigPath $ConfigPath)
+    if ($DryRun) {
+        Write-Output "what if: would write config: $ConfigPath"
+        foreach ($line in ($json -split "`r?`n")) { Write-Output "    $line" }
+        if (-not $ConfigOnly) {
+            foreach ($d in $defs) {
+                $when = if ($d.Every -gt 0) { "every $($d.Every) minutes and at sign-in" } else { "daily at $($d.At)" }
+                Write-Output ("what if: would register {0}{1} {2}" -f $script:MvTaskFolder, $d.Name, $when)
+            }
+        }
+        Write-Output 'what if: nothing was written or registered.'
+        return
+    }
     $dir = Split-Path -Parent $ConfigPath
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     [System.IO.File]::WriteAllText($ConfigPath, $json + "`n", (New-Object System.Text.UTF8Encoding($false)))
@@ -154,5 +212,5 @@ function Invoke-MvRegister {
 if ($MyInvocation.InvocationName -ne '.') {
     $ErrorActionPreference = 'Stop'
     Invoke-MvRegister -Vault $Vault -TidyAt $TidyAt -CheckAt $CheckAt -HarvestRepo $HarvestRepo -Tasks $Tasks `
-        -ConfigOnly:$ConfigOnly -Unregister:$Unregister -RepoRoot (Split-Path -Parent $PSScriptRoot)
+        -ConfigOnly:$ConfigOnly -Unregister:$Unregister -DryRun:$WhatIf -RepoRoot (Split-Path -Parent $PSScriptRoot)
 }

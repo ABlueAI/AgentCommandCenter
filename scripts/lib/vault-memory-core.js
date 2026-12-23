@@ -20,6 +20,13 @@ const TIDY_STATE_FILE = 'Mako/System/state/tidy.json';
 // .gitignore. With Mako/ they are all the vault repository holds: nothing else is ever committed
 // (docs/VAULT-MEMORY.md). S13's "Mako index.md" stays local: it links Blue's private notes.
 const ROOT_FILES = ['AGENTS.md', 'CLAUDE.md', '.gitignore'];
+// What the sync carries under Mako/: text note types only. Pictures, videos and every other file
+// stay on the PC, whatever the vault's .gitignore says (Blue: "i dont want you to have access to my
+// photos or videos, ever."). .jsonl is the tidy's own logs in Mako/System/state/.
+const SYNC_TYPES = ['.md', '.canvas', '.base', '.json', '.jsonl', '.txt'];
+// Mako writes a morning brief and an evening summary here on every PC that has a vault chosen
+// (app/main.js), so two PCs would make two different files with one name: they never sync.
+const UNSYNCED_DIRS = ['Mako/Briefs', 'Mako/Summaries'];
 const PROJECT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 const HANDOFF_DAYS = 14;
@@ -60,6 +67,19 @@ function findSecretsInBuffer(buf) {
 // refused (docs/VAULT-MEMORY.md, "Guards"): Obsidian runs whatever is in .obsidian/ (community
 // plug-ins are code), Git's own files change what is tracked and how, and the vault's AGENTS.md
 // and CLAUDE.md steer agents that work in it.
+// A vault file the sync carries: one of the vault's own files, or a text note under Mako/ outside
+// Mako/Briefs and Mako/Summaries. Folder names are compared without case, as Windows does.
+function isSyncedFile(rel) {
+  const p = String(rel).replace(/\\/g, '/');
+  if (ROOT_FILES.includes(p)) return true;
+  if (!p.startsWith(`${MAKO_DIR}/`)) return false;
+  const low = p.toLowerCase();
+  if (UNSYNCED_DIRS.some((d) => low === d.toLowerCase() || low.startsWith(`${d.toLowerCase()}/`))) return false;
+  const base = low.split('/').pop();
+  const dot = base.lastIndexOf('.');
+  return dot > 0 && SYNC_TYPES.includes(base.slice(dot));
+}
+
 function isProtectedPath(rel) {
   const p = String(rel).replace(/\\/g, '/');
   const base = p.split('/').pop().toLowerCase();
@@ -489,7 +509,7 @@ function recall(files, query, limit = 10) {
 }
 
 module.exports = {
-  MAKO_DIR, SHARED_DIR, PROJECTS_DIR, SYSTEM_DIR, NIGHTLY_DIR, STATE_DIR, TIDY_STATE_FILE, ROOT_FILES,
+  MAKO_DIR, SHARED_DIR, PROJECTS_DIR, SYSTEM_DIR, NIGHTLY_DIR, STATE_DIR, TIDY_STATE_FILE, ROOT_FILES, SYNC_TYPES, UNSYNCED_DIRS, isSyncedFile,
   HANDOFF_DAYS, MISSING_LOOKBACK_DAYS,
   isProject, projectFor, projectDir, tasksDir, memoryFile, decisionsFile, handoffFile,
   findSecrets, findSecretsInBuffer, isProtectedPath, stripComments, cleanLine, isDate, localDate, addDays, parsePrUrl, taskKey, isKey, notePath,
