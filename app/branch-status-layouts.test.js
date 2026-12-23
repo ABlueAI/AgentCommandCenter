@@ -15,7 +15,7 @@
 //   - a Claude desktop worktree inside the repo (<repo>/.claude/worktrees/<name>)
 //   - a Codex app worktree outside both (~/.codex/worktrees/<id>/<repo>)
 //   - a folder with a space and non-ASCII letters
-//   - more agents than the listing's and the read's concurrency (4), in one batch
+//   - more agents than the listing's and the read's concurrency (CONCURRENCY), in one batch
 //   - beside them, a second repo, a plain folder, and a broken sibling whose `git worktree list` fails
 
 const fs = require('fs');
@@ -221,10 +221,10 @@ async function main() {
     section('21 agents: how long one refresh takes (issue #366: two git runs per folder)');
     // Blue's laptop held 21 agent folders on 2026-12-23, read in about a second with #760. Each
     // folder now costs a config listing and then the status, so this times the real handler on 21
-    // folders against a control that runs only the status (one git run per folder, the same
-    // concurrency), and prints both, so Windows CI shows the cost on Windows' process start.
-    for (let i = 0; i < 4; i++) g(alpha, 'worktree', 'add', '-q', '-b', `agent/timing-${i}`, path.join(store, `timing${i}`));
-    const many = agentPaths(alpha);
+    // folders against a control that runs only the status (one git run per folder, at the
+    // concurrency #760 shipped, 4), and prints both, so Windows CI shows the cost on Windows' process start.
+    for (let i = 0; agentPaths(alpha).length < 21; i++) g(alpha, 'worktree', 'add', '-q', '-b', `agent/timing-${i}`, path.join(store, `timing${i}`));
+    const many = agentPaths(alpha).slice(0, 21);
     const median = (xs) => xs.slice().sort((a, b) => a - b)[Math.floor(xs.length / 2)];
     const timeIt = async (fn) => { const t = []; for (let k = 0; k < 5; k++) { const s = Date.now(); await fn(); t.push(Date.now() - s); } return median(t); };
     let allOk = true;
@@ -235,9 +235,9 @@ async function main() {
       { encoding: 'utf8', windowsHide: true, env: gitEnv(process.env) }, (err) => (err ? reject(err) : resolve())));
     const controlMs = await timeIt(async () => {
       let next = 0;
-      await Promise.all(Array.from({ length: CONCURRENCY }, async () => { while (next < many.length) await statusOnce(many[next++]); }));
+      await Promise.all(Array.from({ length: 4 }, async () => { while (next < many.length) await statusOnce(many[next++]); }));
     });
-    process.stdout.write(`  timing (${process.platform}, ${os.cpus().length} CPUs): ${many.length} folders, the real handler ${hardenedMs} ms, status only ${controlMs} ms (median of 5)\n`);
+    process.stdout.write(`  timing (${process.platform}, ${os.cpus().length} CPUs): ${many.length} folders, the real handler ${hardenedMs} ms at ${CONCURRENCY} at once, status only ${controlMs} ms at 4 (median of 5)\n`);
     assert(many.length === 21 && allOk, `all ${many.length} agents get a branch status in the timed runs`);
     assert(hardenedMs < 5000, `one refresh of ${many.length} folders stays well inside the 20-second poll (${hardenedMs} ms)`);
 
