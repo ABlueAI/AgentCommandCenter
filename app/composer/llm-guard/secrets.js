@@ -18,10 +18,16 @@
 //     the span of its capture groups, or the whole match when the secret runs past them;
 //   - detect-secrets' heuristic filters (UUIDs, sequential strings, templates) are not ported:
 //     a false positive costs a readable word, a false negative leaks a key;
+//   - the scan reads datamarked text (S94's Spotlighting, app/spotlight.js) with each marker read as
+//     a space, since every whitespace run in an untrusted block of a brief is one marker and the
+//     patterns need real spaces (a key's "BEGIN RSA PRIVATE KEY" header, "heroku api key: ..."). The
+//     swap keeps the length, so the spans fit the text as given, and the text is masked as given;
+//   - each run of more than MAX_SPACE_RUN spaces is cut to that length for the scan (see below);
 //   - a pattern that fails to compile, text that isn't a string or is over MAX_MASK_CHARS, or any
 //     error in the scan refuses (MaskerError); the caller never sends unmasked text on a refusal.
 
 const { DETECTORS } = require('./secret-patterns');
+const { DATAMARK } = require('../../spotlight');
 
 // Mako's own detectors (not from upstream; docs/decisions/OSS-llm-guard.md): the keys Mako itself
 // handles that upstream's patterns miss. Anthropic's keys (sk-ant-api03-..., sk-ant-admin01-...)
@@ -201,7 +207,10 @@ function createSecretMasker(options) {
   const compiled = compileDetectors(o.detectors || [...DETECTORS, ...MAKO_DETECTORS], o.entropy !== false);
 
   // find(text) -> [{ type, start, end }], unmerged, in the order found.
-  function find(text) {
+  function find(given) {
+    // A datamark stands for a run of whitespace; scan it as one space (one character for one, so
+    // every span found is a span of the text as given).
+    const text = given.split(DATAMARK).join(' ');
     const found = [];
     for (const [raw, offset] of linesOf(text)) {
       if (!raw) continue;

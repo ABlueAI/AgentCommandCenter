@@ -246,5 +246,23 @@ test('a secret after a long run of spaces is still masked, at its own position',
   assert.equal(r.text, `note:${' '.repeat(40)}[secret masked: ${r.masked[0].type}]${' '.repeat(30)}end`);
 });
 
+test('datamarked text (S94) is scanned with each marker read as a space, and masked as given', () => {
+  const { datamark, DATAMARK } = require('../../spotlight');
+  const masker = createSecretMasker();
+  const KIND = ['RSA', 'PRIVATE', 'KEY'].join(' '); // built, so the repo scan sees no key header
+  const body = 'A'.repeat(64);
+  const pw = '01234567-89ab-cdef-0123-456789abcdef'; // plainly fake: counting hex
+  const plain = `-----BEGIN ${KIND}-----\n${body}\n-----END ${KIND}-----\nheroku api key: ${pw}\nafter the key`;
+  const marked = datamark(plain);
+  assert.ok(marked.includes(DATAMARK) && !marked.includes(' '), 'the datamark replaced every space');
+  const r = masker.mask(marked);
+  assert.equal(r.valid, false);
+  assert.ok(!r.text.includes(body) && !r.text.includes(pw), r.text);
+  assert.ok(r.text.endsWith(`after${DATAMARK}the${DATAMARK}key`), 'the text around the secrets keeps its markers');
+  assert.ok(r.masked.some((m) => /Private Key/.test(m.type)));
+  // The same spans as the unmarked text: one marker for one space keeps every position.
+  assert.deepEqual(r.masked.map((m) => [m.start, m.end]), masker.mask(plain).masked.map((m) => [m.start, m.end]));
+});
+
 process.stdout.write(`\nsecrets.test.js: ${passed} passed, ${failed} failed\n`);
 if (failed) process.exitCode = 1;

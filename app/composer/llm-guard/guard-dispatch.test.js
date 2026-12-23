@@ -128,6 +128,25 @@ const warningsOf = (events) => events.filter((e) => e.type === 'warning').flatMa
     assert.match(warningsOf(r.events).join('\n'), /LLM Guard masked 1 secret \(GitHub Token\) in the brief to pane-1 before it left Mako/);
   });
 
+  await test('send_brief: a private key and a Heroku key in the datamarked evidence are masked too', async () => {
+    // S94 datamarks the evidence (every whitespace run becomes one marker), and the masker's
+    // patterns need real spaces, so it reads each marker as a space (PR #652's final security check).
+    const r = rig();
+    const pane = await startedPane(r);
+    const KIND = ['RSA', 'PRIVATE', 'KEY'].join(' '); // built, so the repo scan sees no key header
+  const body = 'A'.repeat(64);
+    const pem = `-----BEGIN ${KIND}-----\n${body}\n${body}\n-----END ${KIND}-----`;
+    const pw = '01234567-89ab-cdef-0123-456789abcdef'; // plainly fake: counting hex
+    const out = await r.core.handle('c1', 'send_brief', { pane_id: pane, ...BRIEF(), evidence: `The worker pasted this:\n${pem}\nheroku api key: ${pw}` });
+    assert.equal(out.ok && out.ok.delivery, 'delivered', JSON.stringify(out));
+    const typed = r.writes.find((w) => w[1].startsWith('\u001b[200~'))[1];
+    assert.ok(typed.includes('\u02C6'), 'the evidence reached the pane datamarked');
+    assert.ok(!typed.includes(body), 'the key\'s body is masked');
+    assert.ok(!typed.includes(pw), 'the Heroku key is masked');
+    assert.match(typed, /\[secret masked: [^\]]*Private Key/);
+    assert.ok(!JSON.stringify(r.records()).includes(body) && !JSON.stringify(r.records()).includes(pw), 'neither is in the event log');
+  });
+
   await test('a queued brief\'s masking warning reaches Blue when it is delivered', async () => {
     const r = rig();
     const pane = await startedPane(r);

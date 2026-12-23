@@ -56,6 +56,13 @@ run: Mako runs the ported JavaScript.
   and its scan reads one line at a time, so the key's own lines would have gone out.
 - A detector that can't load, errors or answers out of shape refuses the text with the reason
   (S51 details, S93); nothing passes unchecked.
+- The masker scans a brief's datamarked parts (S94's Spotlighting turns every whitespace run in an
+  untrusted block into one `ˆ`) with each marker read as a space, since the patterns need real
+  spaces (a key's `BEGIN RSA PRIVATE KEY` header). The swap keeps the length, so the text is masked
+  in place. Found by PR #652's final security check (2026-12-23).
+- Each run of more than 8 spaces is cut to 8 for the scan, and matches map back to the line's own
+  positions: three adjacent space quantifiers in upstream's patterns otherwise backtrack for
+  seconds on a long run. It can mask more than upstream, never less.
 
 ## The injection detector: Defender (ADOPT, 2026-12-22)
 
