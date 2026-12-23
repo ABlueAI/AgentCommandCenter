@@ -25,6 +25,12 @@ function taskkillArgs(pids) {
   return args;
 }
 
+// #776: the callers of killTree other than a pane close, each with the label its log lines use.
+const CALLERS = Object.freeze({
+  'video-scout': Object.freeze({ where: 'Video Scout', noun: '1 process', fallback: 'its direct child kill' }),
+  'replay': Object.freeze({ where: 'Composer replay', noun: '1 process', fallback: 'its direct child kill' }),
+});
+
 function createProcessTreeKiller(deps) {
   const platform = deps && deps.platform;
   const resolveTaskkill = deps && deps.resolveTaskkill;
@@ -46,28 +52,45 @@ function createProcessTreeKiller(deps) {
     if (!args) return { skip: 'no-valid-pid' };
     return { args };
   }
-  function note(where, count, err) {
+  // #776: a successful kill is routine, so its line avoids the Logs tab's error words ("killed" is
+  // one, app/main-log-level.js) and shows as "[main]"; an already-exited process is routine too.
+  // A taskkill failure keeps its error words. `noun` names what was stopped: panes, or one process
+  // for a caller that isn't a pane (a Video Scout run, a Composer replay command).
+  function note(where, count, err, noun, fallback) {
     // taskkill exits 128 when a PID is already gone; that is a clean outcome, not a failure.
     const code = err && typeof err.status === 'number' ? err.status : (err && err.code);
-    if (!err) log(`[process-tree] ${where}: tree killed for ${count} pane(s)`);
-    else if (code === 128) log(`[process-tree] ${where}: already exited (${count} pane(s))`);
-    else log(`[process-tree] ${where}: taskkill FAILED (${String(code || 'error').slice(0, 40)}); falling back to pty.kill() only`);
+    const what = noun || `${count} pane(s)`;
+    if (!err) log(`[process-tree] ${where}: process tree stopped for ${what}`);
+    else if (code === 128) log(`[process-tree] ${where}: already exited (${what})`);
+    else log(`[process-tree] ${where}: taskkill FAILED (${String(code || 'error').slice(0, 40)}); falling back to ${fallback || 'pty.kill()'} only`);
+  }
+
+  // #776: a caller other than a pane close names itself (Video Scout, the Composer replay), so its line doesn't
+  // say "pane close" or "pty.kill()". Only the labels in CALLERS are accepted; any other value is
+  // logged as an error and the kill still runs, under the label "unnamed caller".
+  function labelFor(caller) {
+    if (caller === undefined) return { where: 'pane close' };
+    if (Object.prototype.hasOwnProperty.call(CALLERS, caller)) return CALLERS[caller];
+    log(`[process-tree] refused an unknown caller label (${typeof caller}); the kill still runs, logged as "unnamed caller"`, 'error');
+    return { where: 'unnamed caller', noun: '1 process', fallback: "the caller's own kill" };
   }
 
   // Pane close: kill the pane's tree, then call `done` (the caller's pty.kill()). Off Windows, or when
   // there is nothing to run, `done` is called at once, so behaviour there is unchanged.
-  function killTree(pid, done) {
+  function killTree(pid, done, caller) {
     const finish = typeof done === 'function' ? done : () => {};
     const p = plan([pid]);
+    if (p.skip === 'not-windows') { finish(); return; }
+    const { where, noun, fallback } = labelFor(caller);
     if (p.skip) {
-      if (p.skip !== 'not-windows') log(`[process-tree] pane close: skipped (${p.skip}); pty.kill() only`, 'error');
+      log(`[process-tree] ${where}: skipped (${p.skip}); ${fallback || 'pty.kill()'} only`, 'error');
       finish();
       return;
     }
     try {
-      execFile(resolveTaskkill(), p.args, Object.assign({ timeout: 5000 }, opts), (err) => { note('pane close', 1, err); finish(); });
+      execFile(resolveTaskkill(), p.args, Object.assign({ timeout: 5000 }, opts), (err) => { note(where, 1, err, noun, fallback); finish(); });
     } catch (err) {
-      note('pane close', 1, err);
+      note(where, 1, err, noun, fallback);
       finish();
     }
   }
@@ -92,4 +115,4 @@ function createProcessTreeKiller(deps) {
   return { killTree, killTreesSync };
 }
 
-module.exports = { createProcessTreeKiller, taskkillArgs };
+module.exports = { createProcessTreeKiller, taskkillArgs, CALLERS };
